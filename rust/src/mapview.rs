@@ -1421,14 +1421,22 @@ pub struct MapKeep {
     /// notebook, page and world point, and its screen point), so a moved view comes back over the same arrangement
     /// with that dot where it was, though the library changed meanwhile
     arr_plot: Rect,
-    anchor: Option<(FixedStr<STORE_ID_LEN>, u32, (f32, f32), (f32, f32))>,
+    anchor: Option<KeptDot>,
+}
+/// The dot a kept view was anchored on: its notebook and page, and its world and screen points then.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct KeptDot {
+    id: FixedStr<STORE_ID_LEN>,
+    pid: u32,
+    world: (f32, f32),
+    screen: (f32, f32),
 }
 /// The Graph's MapKeep now (its notebook pick, view and selected page).
 pub fn mapview_keep(v: &MapView) -> MapKeep {
     let selected = (v.open && v.selected >= 0 && (v.selected as usize) < v.g.nodes.len())
         .then(|| (node_notebook(v, v.selected as usize), v.g.nodes[v.selected as usize].pid));
     let anchor = if v.open && v.scope == MapScope::All && v.mode == GraphMode::All {
-        view_anchor(v).map(|(i, x, y)| (node_notebook(v, i), v.g.nodes[i].pid, (x, y), screen_point(v, (x, y))))
+        view_anchor(v).map(|(i, x, y)| KeptDot { id: node_notebook(v, i), pid: v.g.nodes[i].pid, world: (x, y), screen: screen_point(v, (x, y)) })
     } else {
         None
     };
@@ -1455,11 +1463,11 @@ pub fn mapview_restore(v: &mut MapView, a: &mut App, nav: &Nav, keep: &MapKeep) 
         v.ox = keep.ox;
         v.oy = keep.oy;
         // (the library changed meanwhile, so the groups moved: the dot looked at goes back under its point)
-        if let (true, Some((id, pid, world, (sx, sy)))) = (arranged, keep.anchor) {
-            let i = node_spec(v, &format!("{}:{}", id.as_str(), pid));
-            if let Some(p) = usize::try_from(i).ok().and_then(|i| location(v, i)).filter(|&p| p != world) {
-                v.ox = p.0 - sx / v.zoom;
-                v.oy = p.1 - sy / v.zoom;
+        if let (true, Some(dot)) = (arranged, keep.anchor) {
+            let i = node_spec(v, &format!("{}:{}", dot.id.as_str(), dot.pid));
+            if let Some(p) = usize::try_from(i).ok().and_then(|i| location(v, i)).filter(|&p| p != dot.world) {
+                v.ox = p.0 - dot.screen.0 / v.zoom;
+                v.oy = p.1 - dot.screen.1 / v.zoom;
             }
         }
         v.view_touched = true;
@@ -2013,20 +2021,20 @@ fn render_captions(v: &mut MapView, c: &mut Canvas, grid: &DotGrid, edges: &mut 
         }
     } else {
         // (nothing arranged: each notebook's groups where the layout put them, its biggest the oldest of the biggest)
-        let mut isl: Vec<(u32, [f32; 4], (u32, u32, [f32; 4]))> = vec![(0, EMPTY, (0, u32::MAX, EMPTY)); nb];
+        let mut isl: Vec<Cand> = (0..nb).map(|b| Cand { book: b as u16, nodes: 0, room: false, guest: false, bx: EMPTY, main: EMPTY }).collect();
+        let mut biggest: Vec<(u32, u32)> = vec![(0, u32::MAX); nb];
         for gr in groups.iter().filter(|g| g.nodes > 0 && (g.book as usize) < nb) {
-            let e = &mut isl[gr.book as usize];
-            e.0 += gr.nodes;
-            e.1 = [e.1[0].min(gr.bx[0]), e.1[1].min(gr.bx[1]), e.1[2].max(gr.bx[2]), e.1[3].max(gr.bx[3])];
-            if gr.nodes > e.2.0 || (gr.nodes == e.2.0 && gr.first < e.2.1) {
-                e.2 = (gr.nodes, gr.first, gr.bx);
+            let (e, m) = (&mut isl[gr.book as usize], &mut biggest[gr.book as usize]);
+            e.nodes += gr.nodes;
+            e.bx = [e.bx[0].min(gr.bx[0]), e.bx[1].min(gr.bx[1]), e.bx[2].max(gr.bx[2]), e.bx[3].max(gr.bx[3])];
+            if gr.nodes > m.0 || (gr.nodes == m.0 && gr.first < m.1) {
+                *m = (gr.nodes, gr.first);
+                e.main = gr.bx;
             }
         }
-        for (b, e) in isl.into_iter().enumerate() {
-            if e.0 > 0 {
-                homed[b] = true;
-                cands.push(Cand { book: b as u16, nodes: e.0, room: false, guest: false, bx: e.1, main: e.2.2 });
-            }
+        for e in isl.into_iter().filter(|e| e.nodes > 0) {
+            homed[e.book as usize] = true;
+            cands.push(e);
         }
     }
     // (the notebooks with drawn pages and no group at home: guests in another notebook's groups)
