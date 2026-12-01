@@ -825,8 +825,9 @@ fn ink_fingerprint_page() -> Option<Canvas> {
 #[doc(hidden)]
 pub fn page_ink_fingerprint_page_of(strokes: &[(ToolKind, u8)]) -> Option<Canvas> {
     // (the first ten rows where the page until 2.4 had them, a row more a stroke past them, the page as tall as
-    // its rows need and never shorter than that page's 160 px: so with more than ten rows it is taller, and its
-    // drawing another than that page's even for its first ten)
+    // its rows need, 24 + 14 px a row, never shorter than 160 px: ten rows give 164 px, so even the ten first tips
+    // alone are not the 240 x 160 page 2.1.0 to 2.3 hashed, which test_render_keep's ink_fingerprint_before_2_4
+    // draws by itself)
     let mut p = page_new(240, 160.max(24 + 14 * strokes.len() as i32), PAPER_NARROW);
     // (the tools of page files: the Ink pen draws the fineliner's look, its strokes in every version alike)
     for (row, &(t, tip)) in strokes.iter().enumerate() {

@@ -310,18 +310,20 @@ fn papers_before(c: &mut Canvas, k: PaperKind, region: Rect, dpi: f32) {
 
 fn drawings_kept_under_earlier_papers_are_drawn_again() {
     // 2.3.0 draws the ruled, grid, dot and pattern papers darker (#314): a page kept drawn with the lines before
-    // must be drawn again. The fingerprint before 2.3.0 hashed the ink page alone (ink_fingerprint_before_2_4: 2.4's
-    // ink half has a row for every tip variant more); and a renderer that draws ink as that one did but Graph paper
-    // or Hexagon as main did has another fingerprint too, each paper alone.
+    // must be drawn again. The fingerprint before 2.3.0 hashed the ink page alone (`main`, ink_fingerprint_before_2_4:
+    // 2.4's ink half has a row for every tip variant more); and a renderer that draws ink as this one does but Graph
+    // paper or Hexagon as main did has another fingerprint too, each paper alone (this build's ink half on both sides,
+    // so that only the paper differs).
     let main = ink_fingerprint_before_2_4();
-    let papers_main = page_render_fingerprint_with(main, &papers_before);
+    let ink = page_ink_fingerprint();
+    let papers_main = page_render_fingerprint_with(ink, &papers_before);
     check!(main != 0 && papers_main != 0);
     check!(page_render_fingerprint() != main && page_render_fingerprint() != papers_main);
     for k in [PAPER_GRID, PAPER_HEX] {
         let one = move |c: &mut Canvas, kk: PaperKind, r: Rect, dpi: f32| {
             if kk == k { papers_before(c, kk, r, dpi) } else { paper_render(c, kk, r, dpi) }
         };
-        check!(page_render_fingerprint_with(main, &one) != page_render_fingerprint());
+        check!(page_render_fingerprint_with(ink, &one) != page_render_fingerprint());
     }
     let (w, h) = (600, 800);
     let whole = Rect { x: 0, y: 0, w, h };
