@@ -267,7 +267,12 @@ fn pure(out: &mut String) {
         h = fnv(h, tool_name(t).as_bytes());
         h = fnv_u32(h, brush_tip_current(t) as u32);
         for v in 0..3u8 {
-            h = fnv_u32(h, brush_tip_known(t, v) as u32);
+            // (the C build's tips: those a turned lasso selection gives since 2.4, issue #375, it never had, as it
+            // had no Ink pen; test_lasso_turn.rs checks them)
+            let turned = (t == TOOL_HIGHLIGHTER && v == TIP_HIGHLIGHTER_HORIZONTAL)
+                || (t == TOOL_FOUNTAIN && v >= TIP_FOUNTAIN_TURNED)
+                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT);
+            h = fnv_u32(h, (brush_tip_known(t, v) && !turned) as u32);
         }
     }
     for t in ORDER_C {

@@ -1063,6 +1063,144 @@ pub fn lasso_seeds(g: &Group, dst: &Page, dst_links: &[NavLink], skip: &[usize],
     (ink, links)
 }
 
+// ---- turns and flips (issue #375) ----
+
+/// A quarter turn, a flip, or any of the eight their combinations make (the symmetries of a square), as an
+/// integer matrix: a point (x, y) goes to (m[0][0] x + m[0][1] y, m[1][0] x + m[1][1] y), each row with exactly
+/// one entry of 1 or -1. About the page's origin and in its frame (y down), so a turn of a point only swaps and
+/// negates its coordinates: exact in f32, and four quarter turns or two flips give back the very same bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turn {
+    pub m: [[i8; 2]; 2],
+}
+
+impl Default for Turn {
+    fn default() -> Turn {
+        Turn::IDENT
+    }
+}
+
+impl Turn {
+    /// no turn
+    pub const IDENT: Turn = Turn { m: [[1, 0], [0, 1]] };
+    /// a quarter turn clockwise as the page is seen (y down): right goes down, (x, y) -> (-y, x)
+    pub const RIGHT: Turn = Turn { m: [[0, -1], [1, 0]] };
+    /// a quarter turn counterclockwise: (x, y) -> (y, -x)
+    pub const LEFT: Turn = Turn { m: [[0, 1], [-1, 0]] };
+    /// a mirror left to right: (x, y) -> (-x, y)
+    pub const FLIP_H: Turn = Turn { m: [[-1, 0], [0, 1]] };
+    /// a mirror top to bottom: (x, y) -> (x, -y)
+    pub const FLIP_V: Turn = Turn { m: [[1, 0], [0, -1]] };
+
+    /// This turn, then `next`.
+    pub fn then(self, next: Turn) -> Turn {
+        let (a, b) = (next.m, self.m);
+        let mut m = [[0i8; 2]; 2];
+        for i in 0..2 {
+            for j in 0..2 {
+                m[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j];
+            }
+        }
+        Turn { m }
+    }
+    pub fn is_ident(self) -> bool {
+        self == Turn::IDENT
+    }
+    /// Whether it swaps the axes (a quarter turn, alone or with a flip): a box's width and height trade places.
+    pub fn swaps(self) -> bool {
+        self.m[0][0] == 0
+    }
+    /// Point (x, y) turned: its coordinates swapped and negated, nothing rounded (-0.0 kept as it is).
+    pub fn apply(self, x: f32, y: f32) -> (f32, f32) {
+        let row = |r: [i8; 2]| if r[0] != 0 { r[0] as f32 * x } else { r[1] as f32 * y };
+        (row(self.m[0]), row(self.m[1]))
+    }
+    pub fn apply_i(self, x: i32, y: i32) -> (i32, i32) {
+        let row = |r: [i8; 2]| if r[0] != 0 { r[0] as i32 * x } else { r[1] as i32 * y };
+        (row(self.m[0]), row(self.m[1]))
+    }
+    /// Rect r (the area [x, x + w) x [y, y + h)) turned about the origin: the same area turned, exactly.
+    pub fn rect(self, r: Rect) -> Rect {
+        let (ax, ay) = self.apply_i(r.x, r.y);
+        let (bx, by) = self.apply_i(r.x + r.w, r.y + r.h);
+        Rect { x: ax.min(bx), y: ay.min(by), w: (ax - bx).abs(), h: (ay - by).abs() }
+    }
+}
+
+/// Where a selection with box `b` (page px) goes when it is turned by t on a pw x ph page: the spot (whole
+/// pixels) that puts the group turned about the origin (lasso_turned, whose box is t.rect(b)) back about the
+/// middle of b (an odd difference of width and height puts it half a pixel up and left, the same for every turn
+/// of the same box) and, where its turned box would leave the page, onto it. None when the turned box is wider or
+/// taller than the page.
+pub fn turn_spot(b: Rect, t: Turn, pw: i32, ph: i32) -> Option<Spot> {
+    let tb = t.rect(b);
+    if tb.w > pw || tb.h > ph {
+        return None;
+    }
+    // (twice the middles, so the half pixel is rounded once, the same way for every turn)
+    let dx = (2 * b.x + b.w - (2 * tb.x + tb.w)).div_euclid(2);
+    let dy = (2 * b.y + b.h - (2 * tb.y + tb.h)).div_euclid(2);
+    let x = (tb.x + dx).clamp(0, pw - tb.w);
+    let y = (tb.y + dy).clamp(0, ph - tb.h);
+    Some(Spot { dx: (x - tb.x) as f32, dy: (y - tb.y) as f32, scale: 1.0 })
+}
+
+/// Group g turned by t about the page's origin (issue #375), nothing rounded: each stroke's points, each point's
+/// tilt (the pen's lean, a vector in the page's frame: its two angles swapped and negated as the coordinates are),
+/// and a tip with a direction (the fountain pen's italic nib, the calligraphy pen's upright lean, the highlighter's
+/// edge) given the variant that draws it turned (brush_tip_turned), so that the stroke draws as itself turned;
+/// its carried links' areas and outlines, and its box. Floor markers stay as they are (off the page, where a
+/// marker is recognised). Its coordinates are mostly negative: lasso_place puts it back by a spot (turn_spot).
+/// The identity gives back g's very strokes.
+pub fn lasso_turned(g: &Group, t: Turn, dpi: f32) -> Group {
+    if t.is_ident() {
+        return g.clone();
+    }
+    let strokes = g
+        .strokes
+        .iter()
+        .map(|s| {
+            if is_floor_marker(s) {
+                return s.clone();
+            }
+            let mut c = Box::new(Stroke { tool: s.tool, params: s.params, seed: s.seed, ext: s.ext, pts: Vec::new(), bbox: RECT_EMPTY });
+            let tip = brush_tip_turned(stroke_render_tool(s), stroke_tip(s), t.m);
+            c.ext[2] = (s.ext[2] & 0xF0) | tip;
+            let _ = c.pts.try_reserve_exact(s.pts.len());
+            for q in &s.pts {
+                let mut q = *q;
+                (q.x, q.y) = t.apply(q.x, q.y);
+                (q.tilt_x, q.tilt_y) = t.apply(q.tilt_x, q.tilt_y);
+                stroke_append(&mut c, &q, dpi);
+            }
+            c
+        })
+        .collect();
+    let links = g.links.iter().map(|l| link_turned(l, t)).collect();
+    Group { strokes, links, box_: t.rect(g.box_), ..g.clone_meta() }
+}
+
+/// A carried link turned by t about the page's origin, as lasso_turned turns its group: its area and outline,
+/// exactly (link_placed puts it back with the group's spot).
+pub fn link_turned(l: &NavLink, t: Turn) -> NavLink {
+    let mut o = *l;
+    if l.has_area {
+        o.area = t.rect(l.area);
+        for k in 0..(o.outline.n as usize).min(o.outline.xy.len()) {
+            let (x, y) = t.apply_i(o.outline.xy[k].0 as i32, o.outline.xy[k].1 as i32);
+            o.outline.xy[k] = (x as i16, y as i16);
+        }
+    }
+    o
+}
+
+impl Group {
+    /// The group with no strokes and no links: its page size, source, counts and box.
+    fn clone_meta(&self) -> Group {
+        Group { w: self.w, h: self.h, strokes: Vec::new(), links: Vec::new(), box_: self.box_, src_nb: self.src_nb.clone(), src_pid: self.src_pid, ink: self.ink, carried: self.carried }
+    }
+}
+
 // ---- where a paste goes ----
 
 /// How a group is put down: a point (x, y) goes to (x * scale + dx, y * scale + dy).
@@ -1181,8 +1319,14 @@ fn translated(s: &Stroke, spot: Spot, dpi: f32) -> Box<Stroke> {
                 q.x *= spot.scale;
                 q.y *= spot.scale;
             }
-            q.x += spot.dx;
-            q.y += spot.dy;
+            // (a coordinate not moved is left as it is: x + 0.0 would make a -0.0 a 0.0, and a turned selection
+            // put back where it was gives back its very points, issue #375)
+            if spot.dx != 0.0 {
+                q.x += spot.dx;
+            }
+            if spot.dy != 0.0 {
+                q.y += spot.dy;
+            }
         }
         stroke_append(&mut c, &q, dpi);
     }

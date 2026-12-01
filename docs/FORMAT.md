@@ -419,7 +419,27 @@ does not know with the tip it gives that tool's new strokes.
 |---|---|---|---|
 | any | 0 | the tool's first tip, as every version drew it before variants | |
 | highlighter (4) | 1 | a fixed vertical broad edge | 1.2.0 to 2.0.0-beta.4 drew every highlighter stroke with it, old ones too; recorded on strokes since 2.0.0-beta.5, which draws variant 0 round again |
+| highlighter (4) | 2 | a fixed horizontal broad edge: variant 1 turned a quarter (2.4) | a turned lasso selection's (Turned strokes, below) |
+| fountain pen (5) | 1 | the italic nib at 130 degrees: variant 0's, at 40, turned a quarter (2.4) | a turned lasso selection's (Turned strokes, below) |
+| fountain pen (5) | 2 | the italic nib at 140 degrees: variant 0's mirrored (2.4) | the same |
+| fountain pen (5) | 3 | the italic nib at 50 degrees: variant 0's mirrored and turned a quarter (2.4) | the same |
+| calligraphy pen (9) | 1 | the broad edge whose pen, held upright, leans toward the bottom left, so that the edge rises to the right at 45 degrees (variant 0's leans toward the bottom right) (2.4) | the same |
 | fineliner (6) | 1 | variant 0's round tip: a stroke of the Ink pen, pressure-led ink (2.3.0-beta.2) | how a page file holds the Ink pen, which has no tool id of its own (tool ids stay 0 to 9). Its look is the fineliner's and its widths come from the stroke's own parameters, so every version draws it as 2.3 does: a version that does not know the variant draws the fineliner's current tip, the same round one, and 1.0.0-beta's re-save (0 0 0 in the ext bytes) leaves a fineliner stroke that draws the same. Read as the Ink pen since 2.3.0-beta.2 (its stroke in memory is the Ink pen's, tip 0), and written back as this variant |
+
+**Turned strokes** (2.4, issue #375). A lasso selection turned a quarter or flipped is put down as strokes of the
+same tools, whose points are the old ones turned (their coordinates swapped and negated about the page's origin,
+then moved back by whole pixels), so it draws as the selection turned. What a point stores that has a direction
+turns with it: its tilt, the pen's lean as a vector in the page's frame (tilt_x and tilt_y swapped and negated as
+x and y are, which a page file's hundredths keep exactly). A tip with a direction takes the variant that draws it
+turned: the fountain pen's italic nib (variants 0 to 3: the four angles the eight turns and flips of a square make
+of 40 degrees, a variant's bit 0 saying the axes were swapped and bit 1 that it was mirrored), the calligraphy pen's
+upright lean (variants 0 and 1: a quarter turn or a flip takes either to the other; a lean the pen's tilt gives is
+the points' own, and turns with them), and the highlighter's fixed edge (variants 1 and 2: a quarter turn lays one
+as the other). White ink takes its texture's. No pen draws variants 2 and 3 of the highlighter or the fountain
+pen's and calligraphy pen's 1 to 3: new strokes stay at variant 0 (the highlighter at 1). A version that does not
+know them (2.3 and before) draws such a stroke with that tool's current tip, the nib as it was before the turn
+(its points, widths and darkness are right; only the nib's angle is not), and leaves its page out of compaction,
+as data it reads past; 1.0.0-beta's re-save writes 0. The page format, its version and the tool ids do not change.
 
 On the fineliner's id (6), ext[2]'s low 4 bits say which pen: 0 the fineliner, 1 the Ink pen; any other value is read
 as a fineliner stroke drawn with variant 0's tip, its byte kept as written (and the page left out of compaction, as
@@ -2443,6 +2463,14 @@ tags):
 |---|---|
 | a preview's stamp (`p<page ID>.stamp`) and a card's `thumb.src` ending with the renderer's fingerprint | not a stamp they make, so not current: they draw the preview again as its Pages view opens, and the card as the notebook is next left, with their own lines. Back in 2.3.0 those stamps end with the generation, so it draws them again too |
 | a kept drawing's stamp (`p<page ID>.full.stamp`) whose first part ends with the renderer's fingerprint | another stamp and another renderer: the page is drawn instead, as with a kept drawing of any other build |
+
+What 2.3 and the versions before it do with turned strokes (2.4, issue #375; Tip variants), read in their code at
+the tags:
+
+| new data (2.4) | 2.3 and before |
+|---|---|
+| a stroke of the fountain pen with tip variant 1, 2 or 3, of the calligraphy pen with 1, or of the highlighter with 2 (white ink of those textures too) | a variant they do not know: drawn with the tool's current tip (2.0.0-beta.5 on; the fountain pen at 40 degrees, the calligraphy pen leaning to the bottom right when upright, the highlighter's vertical edge), its byte kept as written on their saves (1.0.0-beta.2 on), and its page left out of compaction. Back in 2.4 it draws turned again |
+| a turned stroke's points and tilts | ordinary points and tilts |
 
 ## Highlighter rendering in 1.2.0
 
