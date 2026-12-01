@@ -444,7 +444,7 @@ Since the two draw such a page otherwise, the renderer's fingerprint has a strok
 sample page of ink from 2.4 on (Disposable page previews): 2.4's fingerprint is another than 2.3's, so neither
 takes the Pages previews, Library cards and kept drawings the other drew, and each draws them again once, at the
 update and after a move back (Moving between versions).
-One exception lasts: an exact-area lasso of 2.2.0 to 2.3.1 that cuts a turned calligraphy stroke (variant 1, at the
+One exception lasts: an exact-area lasso of 2.0.0-beta.2 to 2.3.1 that cuts a turned calligraphy stroke (variant 1, at the
 pen's defaults) starts each piece after the first with a point leaning to the nib the stroke had there as that
 version draws it (variant 0's, unturned), and the piece keeps variant 1. Back in 2.4 such a piece starts with the
 unturned edge and comes round to the turned one along its first millimetres (over about 12 mm for a pen held
@@ -2478,9 +2478,9 @@ the tags:
 
 | new data (2.4) | 2.3 and before |
 |---|---|
-| a stroke of the fountain pen with tip variant 1, 2 or 3, of the calligraphy pen with 1, or of the highlighter with 2 (white ink of those textures too) | a variant they do not know: drawn with the tool's current tip (2.0.0-beta.5 on; the fountain pen at 40 degrees, the calligraphy pen leaning to the bottom right when upright, the highlighter's vertical edge), its byte kept as written on their saves (1.0.0-beta.2 on), and its page left out of compaction. Back in 2.4 the page draws turned again, with one exception: a turned calligraphy stroke their exact-area lasso cut (2.2.0 to 2.3.1) keeps their unturned nib at the start of each piece after the first (Tip variants, Turned strokes) |
+| a stroke of the fountain pen with tip variant 1, 2 or 3, of the calligraphy pen with 1, or of the highlighter with 2 (white ink of those textures too) | a variant they do not know: drawn with the tool's current tip (2.0.0-beta.5 on; the fountain pen at 40 degrees, the calligraphy pen leaning to the bottom right when upright, the highlighter's vertical edge), its byte kept as written on their saves (1.0.0-beta.2 on), and its page left out of compaction. Back in 2.4 the page draws turned again, with one exception: a turned calligraphy stroke their exact-area lasso cut (2.0.0-beta.2 to 2.3.1) keeps their unturned nib at the start of each piece after the first (Tip variants, Turned strokes) |
 | a turned stroke's points and tilts | ordinary points and tilts |
-| a preview's stamp, a card's `thumb.src` and a kept drawing's stamp ending with 2.4's renderer fingerprint (its sample page of ink has a stroke of every tip variant) | another renderer's (2.3.0's and 2.3.1's sample page has no turned tip, so their fingerprint is never 2.4's): not current, so they draw those pictures again with their own nibs, as a Pages view opens, a notebook is left or a page is opened. Back in 2.4 their pictures are not current either and are drawn again, turned. Before 2.3.0 a stamp names no fingerprint and is not current in either direction |
+| a preview's stamp and a card's `thumb.src` ending with 2.4's renderer fingerprint, and a kept drawing's stamp whose first part ends with it and whose tag names it (its sample page of ink has a stroke of every tip variant) | another renderer's (2.3.0's and 2.3.1's sample page has no turned tip, so their fingerprint is never 2.4's): not current, so they draw those pictures again with their own nibs, as a Pages view opens, a notebook is left or a page is opened. Back in 2.4 their pictures are not current either and are drawn again, turned. Before 2.3.0 a preview's stamp and a card's `thumb.src` name no fingerprint, and a kept drawing's tag names the ink-only one of the ten-stroke sample page (2.0.0-beta.1 on): not current in either direction either |
 
 ## Highlighter rendering in 1.2.0
 

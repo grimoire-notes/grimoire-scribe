@@ -963,7 +963,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   ink alone still matches the table. The papers that came after 1.0.0-beta (Cross grid, Isometric,
   Hexagon and Seyes rule) are recorded from 2.3.0 in a table of their own (K_LATER_PAPERS), Seyes's
   render unchanged since 2.2.0. The renderer's whole fingerprint, which every kept drawing, Pages
-  preview and Library card is stamped with, is recorded from 2.3.0 too (K_RENDER_FINGERPRINT).
+  preview and Library card is stamped with, is recorded too (K_RENDER_FINGERPRINT): from 2.3.0, and again
+  in 2.4, whose sample page of ink has a stroke of every tip variant (issue #375; 2.3.0's value is in the
+  comment beside it).
 - tests/test_format.c checks pages against tests/beta_format.h, a frozen copy of the 1.0.0-beta
   page reader and writer (the "Moving between versions" table in docs/FORMAT.md).
 - tests/test_font.c pins text renders by CRC, recorded at 56d931c: all printable ASCII in every
