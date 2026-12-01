@@ -464,11 +464,16 @@ pub const FEED_FRESH_SECS: i64 = 24 * 60 * 60;
 const FEED_CACHE: &str = ".cache/release-feed";
 
 /// Whether `page` is one of the pages `pages` names (`ReleaseFeed::pages`): page_ok, and under that start
-/// with something after it. False for every page when `pages` itself is no https address with a path that
-/// ends in "/" (a bare host would take a whole site).
+/// with a plain path after it: letters, digits and `. - _ ~ + /` only, with no "." or ".." segment and no
+/// escape, so that no browser reads it as a page above the start. False for every page when `pages`
+/// itself is no https address with a path that ends in "/" (a bare host would take a whole site).
 pub fn update_page_in(pages: &str, page: &str) -> bool {
     let path_slashes = pages.strip_prefix("https://").map_or(0, |rest| rest.matches('/').count());
-    page_ok(pages) && pages.ends_with('/') && path_slashes >= 2 && page_ok(page) && page.len() > pages.len() && page.starts_with(pages)
+    let Some(rest) = page.strip_prefix(pages) else { return false };
+    let plain = !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-~+/".contains(&b))
+        && !rest.split('/').any(|segment| segment == "." || segment == "..");
+    page_ok(pages) && pages.ends_with('/') && path_slashes >= 2 && page_ok(page) && plain
 }
 
 /// Whether the platform's feed takes `page` as one of its releases' (update_page_in): what Open and the

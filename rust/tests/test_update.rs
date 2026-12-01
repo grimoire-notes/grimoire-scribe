@@ -150,9 +150,17 @@ fn only_the_feeds_own_pages() {
     check!(update_page_in(PAGES, &format!("{PAGE}v9.0.0")));
     for page in ["https://elsewhere.example/grimoire.apk", "https://forge.example/someone-else/grimoire/releases/tag/v9.0.0",
         "https://forge.example/example/grimoire/releases-of-others/v9", "https://forge.example/example/grimoire/releases/",
-        "https://forge.example.evil.example/example/grimoire/releases/tag/v9", "http://forge.example/example/grimoire/releases/tag/v9"] {
+        "https://forge.example.evil.example/example/grimoire/releases/tag/v9", "http://forge.example/example/grimoire/releases/tag/v9",
+        // (a path a browser would read as a page above the start: dot segments, escapes, backslashes, a query)
+        "https://forge.example/example/grimoire/releases/../../someone-else/grimoire",
+        "https://forge.example/example/grimoire/releases/tag/../../../../evil/app",
+        "https://forge.example/example/grimoire/releases/%2e%2e/%2e%2e/evil/app",
+        "https://forge.example/example/grimoire/releases/..\\..\\evil", "https://forge.example/example/grimoire/releases/./tag/v9",
+        "https://forge.example/example/grimoire/releases/tag/v9?next=https://elsewhere.example/"] {
         check!(!update_page_in(PAGES, page));
     }
+    check!(update_page_in(PAGES, &format!("{PAGE}v9.0.0-beta.1")) && update_page_in(PAGES, &format!("{PAGE}v9.0.0+build.2")));
+    check!(update_page_in(PAGES, "https://forge.example/example/grimoire/releases/tag/v9..0"));
     // A start that is no project's pages takes nothing: a bare host, no closing "/", not https, empty.
     for pages in ["https://forge.example/", "https://forge.example/example/grimoire/releases", "http://forge.example/example/r/", ""] {
         check!(!update_page_in(pages, &format!("{PAGE}v9.0.0")));
