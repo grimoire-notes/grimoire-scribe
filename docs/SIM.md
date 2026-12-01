@@ -401,9 +401,10 @@ text that is looked up says NAME where it says Kindle (i18n.rs, the device's nam
 System > About shows NAME as its title, where it says This computer without the hook
 (z_device_name_3_about). The scenario harness clears it between runs.
 `GRIMOIRE_SIM_RELEASE_FEED=URL` with `GRIMOIRE_SIM_RELEASE_PAGES=START` makes the simulator a platform whose
-builds are announced on a release feed at URL, whose release pages start with START (`sys_release_feed`,
-`ReleaseFeed::pages`; rust/src/update.rs, the release feed): with `GRIMOIRE_SIM_NO_SERVICES=updates` and no
-`GRIMOIRE_UPDATE_SCRIPT`, Settings has Updates for the feed. Both or neither.
+builds are announced on a release feed at URL, whose release pages start with START (or with any of
+several starts, commas between them: `sys_release_feed`, `ReleaseFeed::pages`; rust/src/update.rs, the
+release feed): with `GRIMOIRE_SIM_NO_SERVICES=updates` and no `GRIMOIRE_UPDATE_SCRIPT`, Settings has Updates
+for the feed. Both or neither.
 tests/release-curl/curl stands in for curl when a scenario's `# env:` line puts its folder first in
 `PATH`: it answers `https://releases.test/NAME` with that folder's NAME.json, 0.3 s a download, and
 fails any other address with curl's 22 (tests/scenarios/u_update_5_feed.qs and the ones after it). The

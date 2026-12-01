@@ -413,10 +413,18 @@ pub fn update_request(preview: bool) -> i32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReleaseFeed {
     pub url: &'static str,
-    /// What every release page the card shows or opens starts with: the feed's own project's release
-    /// pages, an https address with a path, ending in "/" ("https://forge.example/owner/app/releases/").
-    /// A release whose page is anywhere else is never shown or opened.
-    pub pages: &'static str,
+    /// What the release pages the card shows or opens start with: the feed's own project's release pages,
+    /// each an https address with a path, ending in "/" ("https://forge.example/owner/app/releases/").
+    /// A release whose page is under none of them is never shown or opened. More than one for a project
+    /// that moves: its builds before the move list the new place beside the old one.
+    pub pages: &'static [&'static str],
+}
+
+impl ReleaseFeed {
+    /// Whether `page` is one of this feed's release pages (update_page_in, under any of `pages`).
+    pub fn takes(&self, page: &str) -> bool {
+        self.pages.iter().any(|start| update_page_in(start, page))
+    }
 }
 
 /// A release of a feed, as the card shows it.
@@ -463,23 +471,23 @@ pub const FEED_FRESH_SECS: i64 = 24 * 60 * 60;
 /// The cache file, in the data folder's disposable caches (docs/FORMAT.md).
 const FEED_CACHE: &str = ".cache/release-feed";
 
-/// Whether `page` is one of the pages `pages` names (`ReleaseFeed::pages`): page_ok, and under that start
-/// with a plain path after it: letters, digits and `. - _ ~ + /` only, with no "." or ".." segment and no
-/// escape, so that no browser reads it as a page above the start. False for every page when `pages`
-/// itself is no https address with a path that ends in "/" (a bare host would take a whole site).
-pub fn update_page_in(pages: &str, page: &str) -> bool {
-    let path_slashes = pages.strip_prefix("https://").map_or(0, |rest| rest.matches('/').count());
-    let Some(rest) = page.strip_prefix(pages) else { return false };
+/// Whether `page` is under `start` (one of `ReleaseFeed::pages`): page_ok, and a plain path after the start:
+/// letters, digits and `. - _ ~ + /` only, with no "." or ".." segment and no escape, so that no browser
+/// reads it as a page above the start. False for every page when `start` itself is no https address with
+/// a path that ends in "/" (a bare host would take a whole site).
+pub fn update_page_in(start: &str, page: &str) -> bool {
+    let path_slashes = start.strip_prefix("https://").map_or(0, |rest| rest.matches('/').count());
+    let Some(rest) = page.strip_prefix(start) else { return false };
     let plain = !rest.is_empty()
         && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-~+/".contains(&b))
         && !rest.split('/').any(|segment| segment == "." || segment == "..");
-    page_ok(pages) && pages.ends_with('/') && path_slashes >= 2 && page_ok(page) && plain
+    page_ok(start) && start.ends_with('/') && path_slashes >= 2 && page_ok(page) && plain
 }
 
 /// Whether the platform's feed takes `page` as one of its releases' (update_page_in): what Open and the
 /// QR code ask before they hand on or draw an address. False without a feed.
 pub fn update_page_allowed(page: &str) -> bool {
-    update_feed().is_some_and(|f| update_page_in(f.pages, page))
+    update_feed().is_some_and(|f| f.takes(page))
 }
 
 /// Whether an answer that came at `checked` is still taken at `now` (unix seconds): under FEED_FRESH_SECS
@@ -521,9 +529,18 @@ fn json_flag(toks: &[JsonTok], t: i32, missing: bool) -> bool {
 }
 
 /// Reads a feed's answer (`ReleaseFeed`): the newest release each branch takes. Drafts, tags that are no
-/// version and releases whose page is not one of `pages` (update_page_in) are passed over. None when the
-/// answer is no JSON array (an error object, a page of HTML, a cut answer).
-pub fn update_feed_read(answer: &[u8], pages: &str) -> Option<FeedAnswer> {
+/// version and releases whose page is not one of the feed's (`ReleaseFeed::takes`) are passed over. None
+/// when the answer is no JSON array (an error object, a page of HTML, a cut answer), and when it lists
+/// releases but every one of them is elsewhere: the project's pages moved, and "up to date" would be
+/// false.
+pub fn update_feed_read(answer: &[u8], feed: ReleaseFeed) -> Option<FeedAnswer> {
+    feed_read(answer, feed).filter(|(got, elsewhere)| *elsewhere == 0 || got.preview.is_some()).map(|(got, _)| got)
+}
+
+/// update_feed_read's reading: the answer, and how many of its releases it passed over because their page
+/// is not one of the feed's.
+fn feed_read(answer: &[u8], feed: ReleaseFeed) -> Option<(FeedAnswer, usize)> {
+    let mut elsewhere = 0usize;
     let mut toks = vec![JsonTok::default(); FEED_TOKENS];
     let n = json_parse(answer, &mut toks);
     if n <= 0 {
@@ -550,7 +567,8 @@ pub fn update_feed_read(answer: &[u8], pages: &str) -> Option<FeedAnswer> {
             continue;
         }
         let Some(page) = json_text(answer, toks, json_get(answer, toks, obj, "html_url"), RELEASE_PAGE_MAX + 2) else { continue };
-        if !update_page_in(pages, &page) {
+        if !feed.takes(&page) {
+            elsewhere += 1;
             continue;
         }
         // (a body the feed leaves null, or cut at 64 KiB, which is far more than the first lines)
@@ -569,8 +587,11 @@ pub fn update_feed_read(answer: &[u8], pages: &str) -> Option<FeedAnswer> {
             }
         }
     }
-    Some(got)
+    Some((got, elsewhere))
 }
+
+/// Between a list's items in the first block's text (update_notes_lines): no comment or code runs past it.
+const ITEM: char = '\u{1}';
 
 /// A link at b[i] (its '['), "[text](target)": where its text ends (the ']') and the index past it.
 fn link_at(b: &[char], i: usize) -> Option<(usize, usize)> {
@@ -582,19 +603,71 @@ fn link_at(b: &[char], i: usize) -> Option<(usize, usize)> {
     Some((close, end + 1))
 }
 
-/// Markdown's inline marks out of a line: a link as its text, an autolink (`<https://...>`) as its address,
-/// a picture as nothing, emphasis, code and strike marks gone, an HTML tag gone, a backslash's escape as
-/// its character.
+/// Where the part of b that a comment or a code span opened at `from` may run to: the next item, or the end.
+fn part_end(b: &[char], from: usize) -> usize {
+    (from..b.len()).find(|&k| b[k] == ITEM).unwrap_or(b.len())
+}
+
+/// Markdown's inline marks out of a block's text, as the release's page shows it: a link as its text, an
+/// autolink (`<https://...>`) as its address, a picture as nothing; a code span's text as it is (`<!--` in
+/// it too); emphasis and strike marks, HTML tags and comments gone (`<!-- ... -->` closed in the same
+/// paragraph or item, `<!-->` and `<!--->` empty ones; one never closed there is text); a backslash's
+/// escape as its character; a line's end as a space. ITEM stays where it is.
 fn inline_plain(b: &[char]) -> String {
     let mut out = String::new();
+    // (where the last search for a comment's end, and for a run of backticks of each length, found
+    // none: an opener before that has none either, so a long text is read once)
+    let mut comment_open_until = 0usize;
+    let mut ticks_open_until: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
         let next = b.get(i + 1).copied().unwrap_or('\0');
+        let at = |k: usize, s: &str| s.chars().enumerate().all(|(j, ch)| b.get(k + j) == Some(&ch));
         match c {
+            ITEM => {
+                out.push(ITEM);
+                i += 1;
+            }
             '\\' if next.is_ascii_punctuation() => {
                 out.push(next);
                 i += 2;
+            }
+            '`' => {
+                let n = (i..b.len()).take_while(|&k| b[k] == '`').count();
+                let open = i + n;
+                let end = part_end(b, open);
+                let known_none = ticks_open_until.iter().any(|&(len, until)| len == n && open < until);
+                let mut close = None;
+                if !known_none {
+                    let mut k = open;
+                    while k < end {
+                        if b[k] == '`' {
+                            let run = (k..end).take_while(|&j| b[j] == '`').count();
+                            if run == n {
+                                close = Some(k);
+                                break;
+                            }
+                            k += run;
+                        } else {
+                            k += 1;
+                        }
+                    }
+                    if close.is_none() {
+                        ticks_open_until.push((n, end));
+                    }
+                }
+                match close {
+                    Some(k) => {
+                        let code: String = b[open..k].iter().map(|&ch| if ch.is_control() { ' ' } else { ch }).collect();
+                        out.push_str(&code);
+                        i = k + n;
+                    }
+                    None => {
+                        out.extend(&b[i..open]);
+                        i = open;
+                    }
+                }
             }
             '!' if next == '[' => match link_at(b, i + 1) {
                 Some((_, end)) => i = end,
@@ -613,16 +686,35 @@ fn inline_plain(b: &[char]) -> String {
                     i += 1;
                 }
             },
-            '*' | '`' => i += 1,
+            '<' if at(i, "<!--") => {
+                // A comment: empty (`<!-->`, `<!--->`), or to the first "-->" before the paragraph or item ends.
+                if at(i + 4, ">") {
+                    i += 5;
+                } else if at(i + 4, "->") {
+                    i += 6;
+                } else {
+                    let end = part_end(b, i + 4);
+                    let close = if i < comment_open_until { None } else { (i + 4..end).find(|&k| at(k, "-->")) };
+                    match close {
+                        Some(k) => i = k + 3,
+                        None => {
+                            comment_open_until = end;
+                            out.push('<');
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            '*' => i += 1,
             '~' | '_' if next == c => i += 2,
             '<' if autolink(&b[i + 1..]).is_some() => {
                 let len = autolink(&b[i + 1..]).unwrap_or(0);
                 out.extend(&b[i + 1..i + 1 + len]);
                 i += len + 2;
             }
-            '<' if next.is_ascii_alphabetic() || next == '/' => match (i + 1..b.len()).find(|&k| b[k] == '>') {
-                Some(close) => i = close + 1,
-                None => {
+            '<' if next.is_ascii_alphabetic() || next == '/' => match (i + 1..b.len()).find(|&k| b[k] == '>' || b[k] == ITEM) {
+                Some(close) if b[close] == '>' => i = close + 1,
+                _ => {
                     out.push(c);
                     i += 1;
                 }
@@ -647,29 +739,6 @@ fn autolink(b: &[char]) -> Option<usize> {
     let inner: String = b[..close].iter().collect();
     let scheme = ["http://", "https://", "mailto:"].iter().any(|s| inner.starts_with(s) && inner.len() > s.len());
     (b[close] == '>' && scheme).then_some(close)
-}
-
-/// A line without its HTML comments (`<!-- ... -->`, which a release's page never shows), one left open
-/// carried to the next lines in `open`; and whether the line held any of a comment.
-fn without_comments(line: &str, open: &mut bool) -> (String, bool) {
-    let mut kept = String::new();
-    let mut rest = line;
-    let mut had = false;
-    loop {
-        if *open {
-            had = true;
-            let Some(end) = rest.find("-->") else { return (kept, true) };
-            rest = &rest[end + 3..];
-            *open = false;
-        }
-        let Some(start) = rest.find("<!--") else {
-            kept.push_str(rest);
-            return (kept, had);
-        };
-        kept.push_str(&rest[..start]);
-        rest = &rest[start + 4..];
-        *open = true;
-    }
 }
 
 /// A line of `---`, `***` or `___` (a rule).
@@ -699,55 +768,102 @@ fn without_block_marks(mut line: &str) -> (&str, bool) {
 }
 
 /// The first lines of a release's notes (Markdown), as the card shows them: the first block of text
-/// that is no heading and no comment (its lines, a list's items each ended as a sentence; HTML comments,
-/// over several lines too, left out as the page leaves them out), as plain text on one line
-/// (inline_plain), at most RELEASE_NOTES_MAX bytes, cut at a space (or, in a long word, on a character's
-/// boundary) with "..." at the cut.
+/// that is no heading, no code and no comment (a paragraph, or a list whose items each end as a sentence),
+/// as plain text on one line (inline_plain), at most RELEASE_NOTES_MAX bytes, cut at a space (or, in a
+/// long word, on a character's boundary) with "..." at the cut.
+///
+/// HTML comments go as the release's page (GitHub's renderer) leaves them out. One that begins a line, a
+/// list item or a quote's line is a block of its own: it ends a paragraph before it, runs to the first
+/// line with "-->" (`<!-->` and `<!--->` end where they begin), or to the end of the notes when none
+/// comes, and the text after its "-->" on that line is a block of its own too. A list item that is only a
+/// comment leaves nothing. One inside a paragraph is gone when it closes in that paragraph, and is text
+/// when it does not; one in a code span, or after a backslash, is text.
 pub fn update_notes_lines(body: &str) -> String {
-    let mut text = String::new();
+    // The first block's text: its lines joined by "\n", ITEM before each list item after the first part.
+    let mut block = String::new();
+    fn add(block: &mut String, text: &str, item: bool) {
+        if !block.is_empty() {
+            block.push(if item { ITEM } else { '\n' });
+        }
+        block.push_str(text);
+    }
     let mut fenced = false;
-    let mut in_comment = false;
+    // (a comment that began a block and has not closed: whether it began a list item's text)
+    let mut comment: Option<bool> = None;
     for raw in body.split('\n') {
-        let raw = raw.trim();
-        let fence = !in_comment && (raw.starts_with("```") || raw.starts_with("~~~"));
+        let line = raw.trim();
+        if let Some(item) = comment {
+            let Some(end) = line.find("-->") else { continue };
+            comment = None;
+            let tail = line[end + 3..].trim();
+            if tail.is_empty() {
+                continue;
+            }
+            if item {
+                add(&mut block, tail, true);
+                continue;
+            }
+            // (the text after a comment block's end: a block of its own, the first if none came before)
+            if block.is_empty() {
+                block.push_str(tail);
+            }
+            break;
+        }
+        let fence = line.starts_with("```") || line.starts_with("~~~");
         if fenced || fence {
             // (a code block's lines are no notes: passed over, or the end of the first block)
             if fence {
                 fenced = !fenced;
             }
-            if text.is_empty() {
+            if block.is_empty() {
                 continue;
             }
             break;
-        }
-        let (kept, had_comment) = without_comments(raw, &mut in_comment);
-        let line = kept.trim();
-        if line.is_empty() && had_comment {
-            // (a line of a comment alone: as if it were not there)
-            continue;
         }
         if line.is_empty() || line.starts_with('#') || rule(line) {
-            if text.is_empty() {
+            if block.is_empty() {
                 continue;
             }
             break;
         }
-        let (line, item) = without_block_marks(line);
-        let plain = inline_plain(&line.chars().collect::<Vec<char>>());
-        let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-        if plain.is_empty() {
+        let (text, item) = without_block_marks(line);
+        if text.starts_with("<!--") {
+            if !item && !block.is_empty() {
+                break;
+            }
+            match text.find("-->") {
+                None => comment = Some(item),
+                Some(end) => {
+                    let tail = text[end + 3..].trim();
+                    if tail.is_empty() {
+                        continue;
+                    }
+                    if item {
+                        add(&mut block, tail, true);
+                        continue;
+                    }
+                    block.push_str(tail);
+                    break;
+                }
+            }
+            continue;
+        }
+        add(&mut block, text, item);
+    }
+    let plain = inline_plain(&block.chars().collect::<Vec<char>>());
+    let mut text = String::new();
+    for part in plain.split(ITEM) {
+        let part = part.split_whitespace().collect::<Vec<_>>().join(" ");
+        if part.is_empty() {
             continue;
         }
         if !text.is_empty() {
-            if item && !text.ends_with(['.', '!', '?', ':', ';']) {
+            if !text.ends_with(['.', '!', '?', ':', ';']) {
                 text.push('.');
             }
             text.push(' ');
         }
-        text.push_str(&plain);
-        if text.len() > RELEASE_NOTES_MAX {
-            break;
-        }
+        text.push_str(&part);
     }
     if text.len() > RELEASE_NOTES_MAX {
         let mut cut = RELEASE_NOTES_MAX - 3;
@@ -794,7 +910,7 @@ pub fn update_feed_cache_read(text: &str, feed: ReleaseFeed, now: i64) -> Option
             "preview" | "stable" => {
                 let mut parts = value.splitn(3, ' ');
                 let (Some(version), Some(page)) = (parts.next(), parts.next()) else { return None };
-                if !version_ok(version) || !update_page_in(feed.pages, page) {
+                if !version_ok(version) || !feed.takes(page) {
                     return None;
                 }
                 let notes: String = parts.next().unwrap_or("").chars().take(RELEASE_NOTES_MAX).collect();
@@ -923,7 +1039,7 @@ pub fn update_release(preview: bool) -> Option<Release> {
     let f = update_feed()?;
     with(|s| {
         let a = s.feed.answer.as_ref().filter(|_| s.feed.from == f.url)?;
-        a.newest(preview).filter(|r| update_page_in(f.pages, &r.page)).cloned()
+        a.newest(preview).filter(|r| f.takes(&r.page)).cloned()
     })
 }
 
@@ -964,11 +1080,21 @@ fn feed_tick(latest: &mut String, why: &mut String, why_cap: usize) -> Option<Up
             return Some(UpdateEvent::Failed);
         }
     };
-    let Some(answer) = update_feed_read(&data, from.pages) else {
+    let Some((answer, elsewhere)) = feed_read(&data, from) else {
         csnprintf!(why, why_cap, "%s", "feed");
         qlog!("update: the release feed's answer is no list of releases (%d bytes)", data.len() as i32);
         return Some(UpdateEvent::Failed);
     };
+    if elsewhere > 0 {
+        let pages = from.pages.join(" ");
+        qlog!("update: %d of the release feed's releases are not under %s: passed over", elsewhere as i32, &pages);
+        if answer.preview.is_none() {
+            // (every release is elsewhere: the project's pages moved, so this is no "up to date" to keep)
+            csnprintf!(why, why_cap, "%s", "feed");
+            qlog!("update: none of the release feed's releases is under %s: the check failed", &pages);
+            return Some(UpdateEvent::Failed);
+        }
+    }
     let now = sys_wall_clock();
     let path = feed_cache_path();
     if let Some(dir) = std::path::Path::new(&path).parent() {
@@ -1001,7 +1127,7 @@ mod tests {
     use super::*;
 
     const PAGES: &str = "https://forge.example/example/grimoire/releases/";
-    const FEED: ReleaseFeed = ReleaseFeed { url: "https://releases.example/list", pages: PAGES };
+    const FEED: ReleaseFeed = ReleaseFeed { url: "https://releases.example/list", pages: &[PAGES] };
 
     fn answer_at(page: &str) -> FeedAnswer {
         let r = Release { version: "99.0.0".into(), page: page.into(), notes: "Install now.".into() };

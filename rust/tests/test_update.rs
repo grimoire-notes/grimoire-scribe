@@ -67,13 +67,13 @@ const NOT_A_LIST: &[u8] = include_bytes!("../../tests/release-curl/notalist.json
 /// The feed's own release pages (`ReleaseFeed::pages`), as the scenarios' GRIMOIRE_SIM_RELEASE_PAGES.
 const PAGES: &str = "https://forge.example/example/grimoire/releases/";
 const PAGE: &str = "https://forge.example/example/grimoire/releases/tag/";
-const FEED: ReleaseFeed = ReleaseFeed { url: "https://releases.example/list", pages: PAGES };
+const FEED: ReleaseFeed = ReleaseFeed { url: "https://releases.example/list", pages: &[PAGES] };
 
 fn a_feed_offers_each_branch_its_newest() {
     // Preview takes the beta; Stable the release, never a beta. The draft (9.2.0), the tag that is no
     // version ("nightly") and the newest release of all, whose page is another project's (9.5.0), are
     // passed over.
-    let got = update_feed_read(NEWER, PAGES);
+    let got = update_feed_read(NEWER, FEED);
     check!(got.is_some());
     let got = got.unwrap_or_default();
     let p = got.newest(true).cloned().unwrap_or_default();
@@ -84,19 +84,19 @@ fn a_feed_offers_each_branch_its_newest() {
     check!(st.version == "9.0.0" && st.page == format!("{PAGE}v9.0.0"));
     check!(st.notes == "The first release of Grimoire 9: Grimoire, the handwritten-notebook app, with pages that turn *twice* as fast.");
     // Read for another project's pages, the same answer offers that project's release alone.
-    let other = update_feed_read(NEWER, "https://forge.example/someone-else/grimoire/releases/").unwrap_or_default();
+    let other = update_feed_read(NEWER, ReleaseFeed { pages: &["https://forge.example/someone-else/grimoire/releases/"], ..FEED }).unwrap_or_default();
     check!(other.newest(false).map(|r| r.version.as_str()) == Some("9.5.0") && other.newest(true) == other.newest(false));
     // Older than this version on both branches: each still names its newest (the page then says up to date).
-    let got = update_feed_read(OLD, PAGES).unwrap_or_default();
+    let got = update_feed_read(OLD, FEED).unwrap_or_default();
     check!(got.newest(true).map(|r| r.version.as_str()) == Some("2.3.0-beta.2"));
     check!(got.newest(false).map(|r| r.version.as_str()) == Some("2.2.0"));
     check!(update_version_cmp("2.2.0", "2.3.0") < 0 && update_version_cmp("2.3.0-beta.2", "2.3.0") < 0);
     // An error object, a page of HTML, a cut answer: no answer at all. An empty list: nothing offered.
-    check!(update_feed_read(NOT_A_LIST, PAGES).is_none());
-    check!(update_feed_read(b"<html><body>Rate limited</body></html>", PAGES).is_none());
-    check!(update_feed_read(&NEWER[..NEWER.len() / 2], PAGES).is_none());
-    check!(update_feed_read(b"", PAGES).is_none());
-    check!(update_feed_read(b"[]", PAGES) == Some(FeedAnswer::default()));
+    check!(update_feed_read(NOT_A_LIST, FEED).is_none());
+    check!(update_feed_read(b"<html><body>Rate limited</body></html>", FEED).is_none());
+    check!(update_feed_read(&NEWER[..NEWER.len() / 2], FEED).is_none());
+    check!(update_feed_read(b"", FEED).is_none());
+    check!(update_feed_read(b"[]", FEED) == Some(FeedAnswer::default()));
 }
 
 fn one(tag: &str, pre: bool, page: &str) -> String {
@@ -105,6 +105,7 @@ fn one(tag: &str, pre: bool, page: &str) -> String {
 
 fn a_feed_picks_by_version_and_flag() {
     const R: &str = "https://f.example/o/r/releases/";
+    const RF: ReleaseFeed = ReleaseFeed { url: "https://f.example/api/o/r/releases", pages: &[R] };
     let at = |name: &str| format!("{R}tag/{name}");
     // Out of order, a tag without its "v", a release whose flag says prerelease, an RC: by version.
     let list = format!(
@@ -115,7 +116,7 @@ fn a_feed_picks_by_version_and_flag() {
         one("v9.0.5-rc.2", false, &at("d")),
         one("v9.0.2", false, &at("e"))
     );
-    let got = update_feed_read(list.as_bytes(), R).unwrap_or_default();
+    let got = update_feed_read(list.as_bytes(), RF).unwrap_or_default();
     check!(got.newest(true).map(|r| r.version.as_str()) == Some("9.0.5-rc.2"));
     check!(got.newest(false).map(|r| (r.version.as_str(), r.page.clone())) == Some(("9.0.3", at("b"))));
     // A page a card cannot show (not https, a space in it, longer than RELEASE_PAGE_MAX) takes its release out.
@@ -127,20 +128,22 @@ fn a_feed_picks_by_version_and_flag() {
         one("v9.0.8", false, &long),
         one("v9.0.7", false, &at("ok"))
     );
-    let got = update_feed_read(list.as_bytes(), R).unwrap_or_default();
+    let got = update_feed_read(list.as_bytes(), RF).unwrap_or_default();
     check!(got.newest(false).map(|r| r.version.as_str()) == Some("9.0.7"));
     // Tags no version: "v9", "9.0", "v9.0.0-alpha.1", "vv9.0.0".
     let list = format!("[{},{},{},{}]", one("v9", false, &at("a")), one("9.0", false, &at("b")),
         one("v9.0.0-alpha.1", true, &at("c")), one("vv9.0.0", false, &at("d")));
-    check!(update_feed_read(list.as_bytes(), R) == Some(FeedAnswer::default()));
+    check!(update_feed_read(list.as_bytes(), RF) == Some(FeedAnswer::default()));
     // Items that are no objects, and a release with no tag, are passed over; the rest are read.
     let list = format!(r#"[1,"x",null,{{"html_url":"{}"}},{}]"#, at("n"), one("v9.0.0", false, &at("a")));
-    check!(update_feed_read(list.as_bytes(), R).unwrap_or_default().newest(false).map(|r| r.version.as_str()) == Some("9.0.0"));
-    // The newest release whose body is null (or missing) is taken, with no notes.
+    check!(update_feed_read(list.as_bytes(), RF).unwrap_or_default().newest(false).map(|r| r.version.as_str()) == Some("9.0.0"));
+    // The newest release of each branch is taken with no notes when its body is missing (the beta, newest of
+    // all) or null (the release, newest of the stable branch).
     let list = format!(
-        r#"[{{"tag_name":"v9.3.0","draft":false,"prerelease":false,"html_url":"{}","body":null}},{{"tag_name":"v9.2.0","prerelease":false,"html_url":"{}"}},{}]"#,
-        at("n"), at("m"), one("v9.0.0", false, &at("a")));
-    let got = update_feed_read(list.as_bytes(), R).unwrap_or_default();
+        r#"[{{"tag_name":"v9.4.0-beta.1","draft":false,"prerelease":true,"html_url":"{}"}},{{"tag_name":"v9.3.0","draft":false,"prerelease":false,"html_url":"{}","body":null}},{}]"#,
+        at("p"), at("n"), one("v9.0.0", false, &at("a")));
+    let got = update_feed_read(list.as_bytes(), RF).unwrap_or_default();
+    check!(got.newest(true).map(|r| (r.version.as_str(), r.notes.as_str())) == Some(("9.4.0-beta.1", "")));
     check!(got.newest(false).map(|r| (r.version.as_str(), r.notes.as_str())) == Some(("9.3.0", "")));
 }
 
@@ -165,9 +168,22 @@ fn only_the_feeds_own_pages() {
     for pages in ["https://forge.example/", "https://forge.example/example/grimoire/releases", "http://forge.example/example/r/", ""] {
         check!(!update_page_in(pages, &format!("{PAGE}v9.0.0")));
     }
-    // Every release of a list whose pages are all elsewhere is passed over.
-    let list = format!("[{},{}]", one("v99.0.0", false, "https://elsewhere.example/grimoire.apk"), one("v98.0.0", true, "https://forge.example/x/y/releases/tag/v98"));
-    check!(update_feed_read(list.as_bytes(), PAGES) == Some(FeedAnswer::default()));
+    // A list whose releases are all elsewhere is no answer (the project's pages moved: "up to date" would be
+    // false); one with some of the feed's own offers those, the others passed over.
+    let elsewhere = format!("[{},{}]", one("v99.0.0", false, "https://elsewhere.example/grimoire.apk"), one("v98.0.0", true, "https://forge.example/x/y/releases/tag/v98"));
+    check!(update_feed_read(elsewhere.as_bytes(), FEED).is_none());
+    let mixed = format!("[{},{}]", one("v99.0.0", false, "https://elsewhere.example/grimoire.apk"), one("v9.0.0", false, &format!("{PAGE}v9.0.0")));
+    check!(update_feed_read(mixed.as_bytes(), FEED).unwrap_or_default().newest(false).map(|r| r.version.as_str()) == Some("9.0.0"));
+    // Drafts and tags that are no version are not "elsewhere": a list of nothing but them offers nothing.
+    let none = r#"[{"tag_name":"v99.0.0","draft":true,"html_url":"https://elsewhere.example/a"},{"tag_name":"nightly","html_url":"https://elsewhere.example/b"}]"#;
+    check!(update_feed_read(none.as_bytes(), FEED) == Some(FeedAnswer::default()));
+    // A project that moves lists its new place beside the old one: pages under either are its own.
+    let moving = ReleaseFeed { pages: &[PAGES, "https://forge.example/new-owner/grimoire/releases/"], ..FEED };
+    check!(moving.takes(&format!("{PAGE}v9.0.0")) && moving.takes("https://forge.example/new-owner/grimoire/releases/tag/v9.1.0"));
+    check!(!moving.takes("https://forge.example/someone-else/grimoire/releases/tag/v9.1.0"));
+    let moved = format!("[{}]", one("v9.1.0", false, "https://forge.example/new-owner/grimoire/releases/tag/v9.1.0"));
+    check!(update_feed_read(moved.as_bytes(), FEED).is_none());
+    check!(update_feed_read(moved.as_bytes(), moving).unwrap_or_default().newest(false).map(|r| r.version.as_str()) == Some("9.1.0"));
 }
 
 fn the_notes_first_lines() {
@@ -179,12 +195,51 @@ fn the_notes_first_lines() {
     check!(update_notes_lines("[text](https://e.example/a) and ![shot](s.png)[b](c) <br/>end [not a link]") == "text and b end [not a link]");
     check!(update_notes_lines("```\ncode\n```\nAfter the fence") == "After the fence");
     check!(update_notes_lines("<!-- a comment -->\nText ~~gone~~ stays\tand\u{7}tabs") == "Text gone stays and tabs");
-    // HTML comments as the page leaves them out: over several lines, before text on its line, inside a
-    // paragraph, and one never closed.
-    check!(update_notes_lines("<!--\nNote to self: hold the build\n-->\nThe real first line.") == "The real first line.");
-    check!(update_notes_lines("<!-- hidden --> Fixes the pen.\nMore.") == "Fixes the pen. More.");
-    check!(update_notes_lines("First.\n<!-- note\nstill the note --> Real text") == "First. Real text");
-    check!(update_notes_lines("Shown.\n<!-- never closed\nhidden\n\nhidden too") == "Shown.");
+    // HTML comments as the release's page leaves them out. Each body's first block is what GitHub's Markdown
+    // renderer (asked through its API, 2026-12-01) shows of it.
+    let github = [
+        // a comment block before the text, over several lines
+        ("<!--\nNote to self: hold the build\n-->\nThe real first line.", "The real first line."),
+        // the text after a comment block's end is a block of its own
+        ("<!-- hidden --> Fixes the pen.\nMore.", "Fixes the pen."),
+        ("<!-- a --> b <!-- c --> d\nNext.", "b d"),
+        // a comment that begins a line ends the paragraph before it
+        ("First.\n<!-- note\nstill the note --> Real text", "First."),
+        ("Para one.\n<!-- c -->\nPara two.", "Para one."),
+        ("Line one\n  <!-- indented comment -->\nLine two", "Line one"),
+        // never closed, it hides the rest of the notes, past blank lines too
+        ("Shown.\n<!-- never closed\nhidden\n\nhidden too", "Shown."),
+        ("<!-- never closed\nhidden\n\nshown or hidden?", ""),
+        // empty comments end where they begin
+        ("<!-->\nThe real first line.", "The real first line."),
+        ("<!--->\nReal notes.", "Real notes."),
+        ("Text <!--> more", "Text more"),
+        ("Text <!---> more", "Text more"),
+        // inside a paragraph: gone when it closes there (over its lines too), text when it does not
+        ("Text with <!-- one --> and <!-- two --> comments.", "Text with and comments."),
+        ("Text <!-- spans\nlines --> joined.", "Text joined."),
+        ("Text <!-- x\n\nmore --> end", "Text <!-- x"),
+        ("Arrows <!-- now\n\nThe pen.", "Arrows <!-- now"),
+        // in a code span, or after a backslash: text
+        ("Use `<!--` to hide a line.\n\nSecond paragraph.", "Use <!-- to hide a line."),
+        ("`code <!--` and `-->` here", "code <!-- and --> here"),
+        ("``<!--`` double ticks and `unclosed tick <!-- x --> end", "<!-- double ticks and `unclosed tick end"),
+        ("Type \\<!-- to start a comment.", "Type <!-- to start a comment."),
+        // a list item that is only a comment leaves nothing; one never closed hides the rest
+        ("- Fixes the pen.\n- <!-- TODO: second item -->\n- Faster pages.", "Fixes the pen. Faster pages."),
+        ("1. Fixes the pen.\n2. <!-- TODO -->\n3. Faster pages.", "Fixes the pen. Faster pages."),
+        ("- <!-- todo\n- Real", ""),
+        // a quote's comment line, and a comment before a heading
+        ("> <!-- quoted comment -->\n> Quote text.", "Quote text."),
+        ("<!-- x -->\n\n## What's new\n\n- The Ink pen.", "The Ink pen."),
+    ];
+    for (body, shown) in github {
+        let got = update_notes_lines(body);
+        if got != shown {
+            eprintln!("  the notes of {body:?} are {got:?}; the page shows {shown:?}");
+        }
+        check!(got == shown);
+    }
     // An autolink as its address; a tag still goes.
     check!(update_notes_lines("Get it at <https://example.com/g.apk>, or <b>here</b>.") == "Get it at https://example.com/g.apk, or here.");
     // Cut on a character's boundary, with "..." at the cut, never past RELEASE_NOTES_MAX bytes.
@@ -197,7 +252,7 @@ fn the_notes_first_lines() {
 }
 
 fn the_answer_is_kept_for_a_day() {
-    let got = update_feed_read(NEWER, PAGES).unwrap_or_default();
+    let got = update_feed_read(NEWER, FEED).unwrap_or_default();
     let text = update_feed_cache_text(FEED.url, 1_700_000_000, &got);
     check!(update_feed_cache_read(&text, FEED, 1_700_000_000) == Some((got.clone(), 1_700_000_000)));
     check!(update_feed_cache_read(&text, FEED, 1_700_000_000 + FEED_FRESH_SECS - 1).is_some());
@@ -221,7 +276,7 @@ fn a_cache_someone_else_wrote_is_no_answer() {
     let planted = format!("feed={}\nchecked=1700000000\nstable=99.0.0 https://elsewhere.example/grimoire.apk Install now.\n", FEED.url);
     check!(update_feed_cache_read(&planted, FEED, 1_700_000_060).is_none());
     let mixed = format!("{}preview=99.0.0 https://forge.example/x/y/releases/tag/v99 Install now.\n",
-        update_feed_cache_text(FEED.url, 1_700_000_000, &update_feed_read(NEWER, PAGES).unwrap_or_default()));
+        update_feed_cache_text(FEED.url, 1_700_000_000, &update_feed_read(NEWER, FEED).unwrap_or_default()));
     check!(update_feed_cache_read(&mixed, FEED, 1_700_000_060).is_none());
     // A time no clock reads (the far past, the far future) is old, never fresh for ever, and never a panic.
     for checked in [i64::MIN, i64::MIN + 1, -1, i64::MAX] {
