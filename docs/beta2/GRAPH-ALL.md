@@ -539,13 +539,14 @@ kept map gets it at its next open, and 2.3 reading the same files still works.
    while its anchor's middle is inside it (a notebook off the plot pins no name to its edge); it is taken when it lies
    wholly inside the plot, overlaps no label or name placed before it and no dot, and no dot of another group comes
    within 16 px of it; of those spots, the first that covers no link line, else the first. The open notebook's name
-   first, then the names with room kept, then by pages; at most 80 drawn and 160 tried a render.
+   first, then the names with room kept, then by pages, the names of notebooks inside another's group last; at most
+   80 drawn and 160 tried a render.
 4. **The tag** (`name_tag`): in Gothic, the carved double octagon of Back and View scaled to the name: a 3 px frame
    with corners cut 12 px and a 2 px line 5 px inside it, solid black on white; in Classic the rounded frame of
    Classic's buttons, no inner line. 56 px tall, 18 px of room at each end, the name in the labels' bold 34 px (at
    most 420 px of it shown, shortened with an ellipsis, as a given name always is: the fit check does not hear of
-   it). A 64 px tag, as the mockup had it, was measured too: no name more, 12 page labels fewer over 128 views, and a
-   first view up to 3% smaller where the height binds.
+   it). A 64 px tag, as the mockup had it, was measured too: no name more, 12 page labels fewer over the 64 measured
+   views, and a first view up to 3% smaller where the height binds.
 5. **A tap on a name** fits the view to that notebook's pages, with its name over them, zoomed in at most 3x (one view
    change and no undo step, as the Fit key's; the view counts as moved, so a refresh or an adopted layout keeps it);
    a second tap on the name while the view is still that one fits the whole map again. A pan, pinch, key or fit in
@@ -559,7 +560,7 @@ kept map gets it at its next open, and 2.3 reading the same files still works.
    `labels.forced`, `labels.far`, `rows`, `fitted`; `ui_at` reads `name.ID` over a tag.
 
 **Measured** (a unit render of the real code, 300 dpi, 8 screens: 1860x2480, 1986x2648, 1920x2560 and 1404x1872, each
-upright and sideways; 8 libraries, 128 views; 2.3.1 against this change):
+upright and sideways; 8 libraries, 64 views; 2.3.1 against this change):
 
 | | 2.3.1 | 2.4.0 |
 |---|---|---|
@@ -568,11 +569,13 @@ upright and sideways; 8 libraries, 128 views; 2.3.1 against this change):
 | page labels over a link line | 94 | 1 (no free spot clear of lines) |
 | page labels nearer another dot than their own | 244 | 0 |
 | groups whose nearest name is another notebook's | 386 of 464 | 1 of 464 (a notebook named by its pages in another's chain) |
-| the library shaped like a real one (6 notebooks, 22 linked pages, one chain across two notebooks) | 0 to 4 of 6 names, zoom 0.97 to 1.73 | 6 of 6 names, zoom 1.17 to 2.00, 20 to 22 of 22 labels, none over a line |
+| the library shaped like a real one (6 notebooks, 22 linked pages, one chain across two notebooks) | 0 to 4 of 6 names, zoom 0.97 to 1.73, 2 labels over a line in 6 of 8 views | 6 of 6 names, zoom 1.17 to 2.00, 19 to 22 page labels, none over a line |
 
 On a 1404x1872 screen 30 notebooks open as a grid of named cards with dots at the 3 px floor (zoom 0.12): every name,
-few page labels; a tap on a name shows that notebook's pages. The arrangement costs 0.3 to 1 ms a fit for the measured
-libraries on the Mac, and under 50 ms at the caps (8000 linked pages in 4000 groups, `the_arrangement_is_cheap_at_the_caps`).
+few page labels; a tap on a name shows that notebook's pages. The arrangement runs only with a fit (never on a pan or
+pinch); at the caps (8000 linked pages in 4000 groups) it took 1.5 ms on the Mac, so some 30 to 45 ms on a Kindle if it is
+20 to 30 times slower, as the layout measured (`the_arrangement_is_cheap_at_the_caps` fails past 50 ms on the Mac), and the
+scenarios that time the pump at the caps (`z_map_big`, `z_map_all_2_big`) pass.
 
 **Tests.** Unit (mapview.rs `names_tests`): every notebook named at first sight on all 8 screens, kept histories
 included, with the busiest page selected too; one notebook's groups side by side under its name, the slide at the
