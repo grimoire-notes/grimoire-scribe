@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0 (unreleased)
+
+<!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
+
 ## 2.3.1 (2026-12-01)
 
 - **Smaller screens** (#360). Grimoire fits a 1404x1872 screen at 300 dpi, the Supernote Nomad's, upright and
