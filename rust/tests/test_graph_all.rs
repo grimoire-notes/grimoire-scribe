@@ -266,6 +266,13 @@ fn groups_are_components_with_their_home_and_box() {
     let g = laid(&[&a, &b]);
     let gs = graph_groups(&g);
     check!(gs.len() == 1 && gs[0].book == 0 && gs[0].nodes == 2 && gs[0].first == 1);
+    // (A's pages 2 and 3 and B's page 1: at home in A, its oldest page A's page 2, not B's page 1)
+    let mut a = page("A", &[1, 2, 3]);
+    to_page(&mut a, 2, 3);
+    to_other(&mut a, 3, "B", 1);
+    let g = laid(&[&a, &b]);
+    let gs = graph_groups(&g);
+    check!(gs.len() == 1 && gs[0].book == 0 && gs[0].nodes == 3 && gs[0].first == 2);
     let nb = NotebookInfo { page_ids: vec![1, 2], ..Default::default() };
     let mut nav = Nav::default();
     nav_init(&mut nav);

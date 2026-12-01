@@ -4521,15 +4521,15 @@ mod names_tests {
         assert!(plan.room.iter().all(|&r| r) && plan.zoom == FIT_MAX && plan.k == 2);
     }
 
-    // A page label goes where it covers no link line when it can (a page in the middle of a straight chain: above or on
-    // a diagonal), and stays nearer its own dot than any other.
+    // A page label goes where it covers no link line when it can (a page in the middle of a straight chain, its right
+    // and left spots free but on the line: above or on a diagonal), and stays nearer its own dot than any other.
     #[test]
     fn a_label_covers_no_line_where_it_need_not() {
         let lib = vec![book("20261101-100000-aaaa", "Chain", 5, &[(1, "First page"), (2, "Middle page"), (3, "Last page")], &[(1, 2), (2, 3)])];
         let mut g = laid(&lib, None);
         let order: Vec<usize> = [1u32, 2, 3].iter().map(|&p| graph_node_in(&g, 0, p) as usize).collect();
         for (k, &i) in order.iter().enumerate() {
-            (g.nodes[i].x, g.nodes[i].y) = (k as f32 * 150.0, 0.0);
+            (g.nodes[i].x, g.nodes[i].y) = (k as f32 * 400.0, 0.0);
         }
         for size in SCREENS {
             let mut v = all_view(&g, &lib, size, "");
