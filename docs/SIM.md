@@ -1075,8 +1075,8 @@ selection: `selection` how many nodes are selected, `selection.pages` their page
 nothing answers where it was with `editor.map.ui_at.400.215` empty. Header controls occupy y=20..170: Back x=20..170, List632..832,
 All848..1148, Around1160..1460; the selection card's buttons occupy the bottom155pixels.
 The notebooks' names and the arrangement of the Graph of all notebooks (2.4.0, issue #381; docs/beta2/GRAPH-ALL.md
-section 12), from the last render, in View: All (all of them read 0 or empty in Adjacent and on the List tab):
-`islands` the notebooks it was to name (each with a drawn page whose box touches the plot), `captions.missing` the
+section 12), from the last render (the names' probes read 0 or empty in Adjacent and on the List tab, where no name is
+drawn; the labels' cover the page labels of any view): `islands` the notebooks it was to name (each with a drawn page whose box touches the plot), `captions.missing` the
 names of those it did not name, sorted and joined by `|` (empty: every one named), `caption.K` the K-th name drawn (from
 1, in the order they were placed) as `x y w h`, its spot (`over`, `main-over`, `under`, `main-under` for a notebook's
 own groups; `pages-over`, `right`, `left`, `pages-under` for a notebook named by its pages in another notebook's group)
