@@ -7,7 +7,8 @@
 // middle of its box, onto the page, refused when it is taller or wider than the page); the tips a turn gives,
 // which compose as the turns do; and a turned stroke drawing as the stroke drawn and turned, pixel for pixel, for
 // the pens whose look has a direction (the fountain pen's italic nib, the calligraphy pen upright and leaning,
-// the highlighter's edge) as for a round one.
+// the highlighter's edge) as for a round one; and every tip variant reaching the renderer's fingerprint, so pictures
+// another version drew of a page with turned strokes are not trusted.
 mod testlib;
 use grimoire::prelude::*;
 use std::collections::HashMap;
@@ -456,6 +457,46 @@ fn links_turn_exactly() {
     check!(link_turned(&bare, Turn::FLIP_H).area == bare.area);
 }
 
+// ---- 6. the renderer's fingerprint sees every tip ----
+
+// Pictures kept of a page (Pages previews, Library cards, kept drawings) are trusted only under the renderer's
+// fingerprint, and a version that does not know a tip variant draws it with its tool's current tip. So every variant
+// this build knows is on the fingerprint's ink page (page.rs page_ink_fingerprint_strokes), and that page drawn with
+// any one of them unknown, as 2.3 draws a turned stroke, is another picture: neither version trusts the other's.
+// A variant added later, or one left off the page, fails here.
+fn every_tip_reaches_the_fingerprint() {
+    let strokes = page_ink_fingerprint_strokes();
+    for t in 0..PAGE_TOOLS as i32 {
+        for v in 0..16u8 {
+            check!(strokes.contains(&(ToolKind(t), v)) == brush_tip_known(ToolKind(t), v));
+        }
+    }
+    for pair in [
+        (TOOL_FOUNTAIN, TIP_FOUNTAIN_TURNED),
+        (TOOL_FOUNTAIN, TIP_FOUNTAIN_MIRRORED),
+        (TOOL_FOUNTAIN, TIP_FOUNTAIN_MIRRORED_TURNED),
+        (TOOL_CALLIGRAPHY, TIP_CALLIGRAPHY_LEANS_LEFT),
+        (TOOL_HIGHLIGHTER, TIP_HIGHLIGHTER_HORIZONTAL),
+    ] {
+        check!(strokes.contains(&pair));
+    }
+    // the ink half of the fingerprint is that page's drawing (at Smooth), hashed
+    let fnv = |c: &Canvas| c.px.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let base = ink_edges_as(InkEdges::Smooth, || page_ink_fingerprint_page_of(&strokes)).unwrap();
+    check!(fnv(&base) == page_ink_fingerprint());
+    for (k, &(t, v)) in strokes.iter().enumerate() {
+        // (the current tip is what a version that does not know a variant draws: nothing to tell apart)
+        if v == TIP_FIRST || v == brush_tip_current(t) {
+            continue;
+        }
+        let mut unknown = strokes.clone();
+        unknown[k] = (t, 15);
+        check!(!brush_tip_known(t, 15));
+        let c = ink_edges_as(InkEdges::Smooth, || page_ink_fingerprint_page_of(&unknown)).unwrap();
+        check!(fnv(&c) != fnv(&base));
+    }
+}
+
 #[test]
 fn test_lasso_turn() {
     run!(turns_compose);
@@ -466,5 +507,6 @@ fn test_lasso_turn() {
     run!(tips_compose_as_the_turns);
     run!(turned_strokes_draw_turned);
     run!(links_turn_exactly);
+    run!(every_tip_reaches_the_fingerprint);
     done();
 }

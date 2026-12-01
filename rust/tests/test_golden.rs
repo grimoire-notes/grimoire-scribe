@@ -232,8 +232,10 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // drawing, Pages preview and Library card is stamped with it, so a fingerprint that changed though nothing draws
 // otherwise (one that took in the version, say) would have every one of them drawn again at each update, and only a
 // recorded value shows it. Recorded again only with a change that draws ink or a paper otherwise, which draws them
-// all again once.
-const K_RENDER_FINGERPRINT: u64 = 0x3583_e261_89a3_8730;
+// all again once: in 2.4 (issue #375) for the tips a turned lasso selection gives, which the ink page draws since
+// (page.rs page_ink_fingerprint_strokes), as 2.3 draws them with their tools' current tips (0x3583_e261_89a3_8730
+// before).
+const K_RENDER_FINGERPRINT: u64 = 0x3e2a_6c76_5440_c736;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();

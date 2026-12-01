@@ -645,8 +645,10 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
     true
 }
 
-/// The renderer's own fingerprint: a small fixed page with a stroke of every tool (ink and white), then every
-/// paper this build draws (paper_every_drawing), drawn and hashed once per process. A drawing kept from an
+/// The renderer's own fingerprint: a small fixed page with a stroke of every tool (ink and white) and of every tip
+/// variant (since 2.4, issue #375: the tips a turned lasso selection gives, which a version before it draws with
+/// its tool's current tip), then every paper this build draws (paper_every_drawing), drawn and hashed once per
+/// process. A drawing kept from an
 /// earlier render (store_load_page_render) is trusted only under the same fingerprint, so a change to how ink or
 /// a paper draws on these pages (a new build, a pen redrawn, a paper's lines darkened, another processor's
 /// floating point; each paper's page has every kind of line it draws) retires every one of them by itself; since
@@ -783,8 +785,9 @@ pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperK
 }
 
 /// The ink half of the renderer's fingerprint: a small fixed page with a stroke of every tool (ink and
-/// white), drawn and hashed (0 when there is no memory for it). The whole fingerprint until 2.3.0. Drawn with Ink
-/// edges at Smooth whatever the setting (2.3, #320), so it is the same in every process.
+/// white), and since 2.4 of every tip variant this build knows (page_ink_fingerprint_strokes), drawn and hashed (0
+/// when there is no memory for it). The whole fingerprint until 2.3.0. Drawn with Ink edges at Smooth whatever the
+/// setting (2.3, #320), so it is the same in every process.
 pub fn page_ink_fingerprint() -> u64 {
     match ink_edges_as(InkEdges::Smooth, ink_fingerprint_page) {
         Some(c) => c.px.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)),
@@ -792,17 +795,48 @@ pub fn page_ink_fingerprint() -> u64 {
     }
 }
 
+/// The strokes of the ink half's page, each its tool and tip variant, in its order: every tool of page files at its
+/// first tip, then every other variant this build knows (brush_tip_known: the highlighter's vertical edge, and since
+/// 2.4 the tips a turned lasso selection gives, issue #375). A variant this build draws otherwise than another build
+/// (a version that does not know it draws it with its tool's current tip) moves the fingerprint, so neither trusts
+/// the other's pictures; a variant added later is on the page by itself (test_lasso_turn.rs checks it).
+#[doc(hidden)]
+pub fn page_ink_fingerprint_strokes() -> Vec<(ToolKind, u8)> {
+    let mut v: Vec<(ToolKind, u8)> = (0..PAGE_TOOLS as i32).map(|t| (ToolKind(t), TIP_FIRST)).collect();
+    for t in 0..PAGE_TOOLS as i32 {
+        // (ext[2]'s low 4 bits: every variant a page file can name)
+        for tip in 1..16u8 {
+            if brush_tip_known(ToolKind(t), tip) {
+                v.push((ToolKind(t), tip));
+            }
+        }
+    }
+    v
+}
+
 // The ink half's page drawn with the setting in force (None when there is no memory for it).
 fn ink_fingerprint_page() -> Option<Canvas> {
-    let mut p = page_new(240, 160, PAPER_NARROW);
+    page_ink_fingerprint_page_of(&page_ink_fingerprint_strokes())
+}
+
+/// The ink half's page with the strokes given (tool and tip variant, one row each, as page_ink_fingerprint_strokes
+/// lists them), drawn with the setting in force: ink_fingerprint_page's, which a test draws with a tip changed to
+/// see the fingerprint move. None when there is no memory for it.
+#[doc(hidden)]
+pub fn page_ink_fingerprint_page_of(strokes: &[(ToolKind, u8)]) -> Option<Canvas> {
+    // (the first ten rows as the page was until 2.4; one more row a stroke past them)
+    let mut p = page_new(240, 160.max(24 + 14 * strokes.len() as i32), PAPER_NARROW);
     // (the tools of page files: the Ink pen draws the fineliner's look, its strokes in every version alike)
-    for t in 0..PAGE_TOOLS as i32 {
+    for (row, &(t, tip)) in strokes.iter().enumerate() {
         let mut prm = ToolParams::default();
-        tool_params_default(ToolKind(t), &mut prm);
-        let mut s = stroke_new(ToolKind(t), &prm, 0x5EED_0000 ^ (t as u32).wrapping_mul(2654435761));
+        tool_params_default(t, &mut prm);
+        let seed = 0x5EED_0000 ^ (t.0 as u32).wrapping_mul(2654435761) ^ (tip as u32) << 20;
+        let mut s = stroke_new(t, &prm, seed);
+        s.ext[2] = (s.ext[2] & 0xF0) | tip;
+        let r = row as f32;
         for k in 0..24 {
             let f = k as f32 / 23.0;
-            let pt = PenSample { x: 12.0 + 216.0 * f, y: 10.0 + 14.0 * t as f32 + 6.0 * (f * 9.0).sin(),
+            let pt = PenSample { x: 12.0 + 216.0 * f, y: 10.0 + 14.0 * r + 6.0 * (f * 9.0).sin(),
                 pressure: 0.2 + 0.7 * f, tilt_x: 30.0 * f - 15.0, tilt_y: 10.0, t_ms: k * 8, ..Default::default() };
             stroke_append(&mut s, &pt, 300.0);
         }

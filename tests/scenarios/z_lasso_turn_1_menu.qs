@@ -5,8 +5,9 @@
 # second row, Rotate left, Rotate right, Flip horizontal and Flip vertical. A quarter turn turns the ink about the
 # middle of its box, which trades its width and height and keeps its middle, one undo step; the selection, its
 # handles and its bar follow it. Four quarter turns give back the very page (every point's bits: each turn puts
-# down the selection before its first turn, turned by all of them together) and the box where it was; so do two
-# flips, and a flip, a flip and two quarter turns that add up to none. Undo takes one turn back, redo does it
+# down the selection before its first turn, turned by all of them together; the word is last in the page's order
+# and carries no erasing, which a turn, as a move, would leave copies of) and the box where it was; so do two
+# flips, and flips and quarter turns that add up to none. Undo takes one turn back, redo does it
 # again, and undoing every turn gives back the page as it was drawn. The page drawn live equals a fresh drawing
 # after every step.
 # (the clock corner held still: its minute's refresh would land among the counted ones)

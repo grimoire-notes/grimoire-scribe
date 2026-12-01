@@ -2463,7 +2463,10 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   each point's tilt (a vector in the page's frame), and the tips with one (`brush_tip_turned`: the fountain pen's
   italic nib, four variants; the calligraphy pen's upright lean, two; the highlighter's fixed edge, vertical or
   flat), so a turned stroke draws as the stroke drawn and turned (test_lasso_turn: within a gray level, pixel for
-  pixel; grain that belongs to the paper shows the tooth of its new place, as a move's). Exactness: moving a turned
+  pixel; grain that belongs to the paper shows the tooth of its new place, as a move's). A version that does not know
+  those tips draws them with their tools' current tips, so the renderer's fingerprint page has a stroke of every
+  tip variant (page.rs `page_ink_fingerprint_strokes`): the pictures 2.3 keeps of a page with turned strokes are not
+  2.4's, nor the reverse, and 2.4 draws every preview, card and kept drawing again once. Exactness: moving a turned
   point back onto the page is an f32 sum, so a turn of the last turn's result would round again; instead the
   selection keeps itself as it was before its first turn (`TurnBase`: the group lifted then, its box, every turn
   since together, and the ids and link seeds the last turn left, which it holds only while they are the
