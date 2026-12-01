@@ -4687,7 +4687,13 @@ fn upd_poll(a: &mut App) {
     } else {
         UPD_FAILED
     };
-    if s.modal == Modal::Updates {
+    if e == UpdateEvent::Done && update_feed().is_some() {
+        // (a release feed's answer holds both branches: the newest of the one the switch is on now,
+        // also when it moved while the fetch ran)
+        let preview = upd_preview(a);
+        lib(a).upd_latest = update_release(preview).map(|r| r.version).unwrap_or_default();
+    }
+    if lib(a).modal == Modal::Updates {
         redraw(a, RefreshMode::Ui);
     }
 }
@@ -4774,8 +4780,8 @@ fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &
 /// Settings > Updates' Grimoire card when the platform's release feed offers a newer version (update.rs,
 /// the release feed): the version, the first lines of its notes, and the way to get it. Where the system
 /// opens links (`opens`), Open hands it the release's page; elsewhere the card shows the page's address
-/// and its QR code, for a phone's camera. Drawn from top's y across its width; returns its height, the code's
-/// symbol (empty without one) and Open's rect.
+/// and its QR code, for a phone's camera. Drawn from top's y across its width; returns its height, the
+/// code's symbol (empty without one) and Open's rect.
 fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i32, Rect, Option<Rect>) {
     let pad = ui_px(24.0);
     let isz = ui_px(96.0);
