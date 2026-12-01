@@ -2178,6 +2178,16 @@ switches to the other one, fitted (2.0.0-beta.2: there is no "Fit:" label any mo
 fits again). Only All and Adjacent are saved (graph.ini still writes
 mode=around for Adjacent).
 
+The Graph of all notebooks (2.4.0, issue #381; docs/beta2/GRAPH-ALL.md section 12) opens at most at 2x, and
+in View: All arranges its groups for the screen, in the view only: each notebook's groups side by side in a card
+under its one name, the cards in rows in the order the notebooks were made, as many a row as suit the plot's
+shape, each group moved whole (graph-all.ini keeps the layout's places, and nothing is written). Each name is a
+tag in the theme's button frame, placed after the selected and open pages' labels and before the others, over
+its notebook's groups (or, for a notebook whose pages are all in another notebook's group, by those pages); a
+tap on it fits the view to that notebook's pages, a second tap the whole map again. Page labels go right of
+their dot when they can, never nearer another dot than their own, and over a link line only when no free spot
+is clear of one.
+
 Nested Library folders are logical slash-separated paths stored in notebook metadata and
 folders.ini. Notebook IDs and physical directories stay fixed. A subtree rename validates all
 new paths and collisions before writing, retaining original metadata for rollback on write failure.
