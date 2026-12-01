@@ -7,21 +7,21 @@
     "grimoire": {
       "name": "Grimoire",
       "author": "Ganten",
-      "description": "Handwriting notebooks for the jailbroken Kindle Scribe. 2.3.0",
+      "description": "Handwriting notebooks for the jailbroken Kindle Scribe. 2.3.1",
       "artifacts": [
         {
-          "url": "https://github.com/ganten1998/grimoire-scribe/releases/download/v2.3.0/grimoire_2.3.9999_kindlehf.kpkg",
+          "url": "https://github.com/ganten1998/grimoire-scribe/releases/download/v2.3.1/grimoire_2.3.19999_kindlehf.kpkg",
           "version": [
             2,
             3,
-            9999
+            19999
           ],
           "dependencies": [],
           "supported_platforms": [
             "kindlehf"
           ],
-          "grimoire_version": "2.3.0",
-          "sha256": "5e7fcea36807c4782739b7b1ee566de96eaafd7ad1c51f480f5a2fefae96e2e3"
+          "grimoire_version": "2.3.1",
+          "sha256": "9927761ab529178bfb95673eb50b2adceaa668b99d9af694e0d8634637d93b59"
         }
       ]
     }
