@@ -791,6 +791,7 @@ shows what the app holds.
 | `library.page`, `library.pages` | the page of cards (from 1) and how many there are |
 | `library.text` | the keyboard's text while it is open |
 | `library.caret` | the same with its caret drawn in as `\|` and a selection in `[` `]` (`ab\|cd`, `a[bc\|]d`), empty while no keyboard is open (2.1.0-beta.2) |
+| `library.landscape` | `1` while New notebook's Landscape is on (the notebook it makes is wider than tall, the screen turned: 2480x1860 on an 1860x2480 Kindle, #357), else `0`; off each time the sheet opens. `tap library new.landscape` turns it |
 | `library.paper` | the paper picked in New notebook, numbered as for `editor.paper`; `notebook` after a page picked with From a notebook... (2.2, #195), as `template` after a template picture |
 | `library.music` | as `editor.music`, for New notebook's Custom music sheet and its picked paper |
 | `display.ink` | `1` while a pen stroke is marked live ink (`display_live_ink`), else `0` |

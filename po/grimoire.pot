@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.3.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-11-30 08:19-0600\n"
+"POT-Creation-Date: 2026-12-01 23:15+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3234,6 +3234,12 @@ msgstr ""
 msgid "Library (top level)"
 msgstr ""
 
+#. TRANSLATORS: New notebook's button (268 px at 29 px, as Rename's): selected, the new notebook's pages are wider
+#. than tall, for writing with the Kindle held sideways (a board for Live view, say); unselected they are upright.
+#: rust/src/library.rs
+msgid "Landscape"
+msgstr ""
+
 #: rust/src/library.rs
 msgid "Create"
 msgstr ""
@@ -5740,10 +5746,6 @@ msgstr ""
 msgid "Pen feel: %s"
 msgstr ""
 
-#: rust/src/pensettings.rs
-msgid "Reset tool"
-msgstr ""
-
 #. TRANSLATORS: over Pen feel's test pad, which the pen draws on with the tool (1180 px at 34 px).
 #: rust/src/pensettings.rs
 msgid "test pad"
@@ -5753,6 +5755,10 @@ msgstr ""
 #. has a black part to try it on (1180 px at 34 px).
 #: rust/src/pensettings.rs
 msgid "test pad (white ink: try it on the black)"
+msgstr ""
+
+#: rust/src/pensettings.rs
+msgid "Reset tool"
 msgstr ""
 
 #. TRANSLATORS: Pen feel's eraser tab: the name of the row that picks how the eraser works, left

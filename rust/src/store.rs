@@ -1639,6 +1639,20 @@ pub fn store_make_id(id: &mut String /* STORE_ID_LEN - 1 bytes */) {
 
 /// With 1 empty page, at the device's page size (recorded as the notebook's).
 pub fn store_create(name: &str, folder: &str, paper: PaperKind, out: &mut NotebookInfo) -> i32 {
+    store_create_oriented(name, folder, paper, false, out)
+}
+
+/// The size of a new notebook's pages on this device: the device's own, upright (the panel's short side
+/// across), or with `landscape` its long side across (2480x1860 on an 1860x2480 Scribe, issue #357).
+pub fn store_new_page_size(landscape: bool) -> (i32, i32) {
+    let (gw, gh) = g_wh();
+    let (short, long) = (gw.min(gh), gw.max(gh));
+    if landscape { (long, short) } else { (short, long) }
+}
+
+/// As store_create, its pages upright or, with `landscape`, wider than tall (store_new_page_size): the
+/// size is the notebook's from then on, as an upright one's is (FORMAT.md, Page size).
+pub fn store_create_oriented(name: &str, folder: &str, paper: PaperKind, landscape: bool, out: &mut NotebookInfo) -> i32 {
     let nb = out;
     *nb = NotebookInfo::default();
     let t = wall_time();
@@ -1659,10 +1673,10 @@ pub fn store_create(name: &str, folder: &str, paper: PaperKind, out: &mut Notebo
     nb.modified = t;
     nb.page_ids = vec![1];
     nb.next_page_id = 2;
-    // the device's page size, the notebook's wherever it is opened later
-    let (gw, gh) = g_wh();
-    nb.page_w = gw;
-    nb.page_h = gh;
+    // the device's page size (turned for a landscape notebook), the notebook's wherever it is opened later
+    let (pw, ph) = store_new_page_size(landscape);
+    nb.page_w = pw;
+    nb.page_h = ph;
     let parent = cformat!("%s/notebooks", &g_root());
     if mkdir_p(&parent) != 0 {
         return -1;
@@ -6091,6 +6105,38 @@ mod tests {
         assert_eq!(f.as_bytes(), "ab cdé".as_bytes());
         clean_line(&mut f, "abcdef\u{e9}".as_bytes()); // the limit falls inside é: it goes
         assert_eq!(f.as_bytes(), b"abcdef");
+    }
+
+    // A landscape notebook (issue #357) gets the device's page turned, 2480x1860 on an 1860x2480 Scribe, in its
+    // notebook.ini and in its first page's file, whichever way the screen was turned at launch; an upright one the
+    // device's own size, as store_create gives.
+    #[test]
+    fn a_landscape_notebook_has_its_long_side_across() {
+        let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let r = base.join(format!("grimoire-store-landscape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        assert_eq!(store_init(r.to_str().unwrap()), 0);
+        let was = g_wh();
+        for (w, h) in [(1860, 2480), (2480, 1860)] {
+            store_set_device(0.0, w, h);
+            assert_eq!(store_new_page_size(true), (2480, 1860));
+            assert_eq!(store_new_page_size(false), (1860, 2480));
+            let (mut land, mut up, mut plain) = (NotebookInfo::default(), NotebookInfo::default(), NotebookInfo::default());
+            assert_eq!(store_create_oriented("Board", "", PAPER_GRID, true, &mut land), 0);
+            assert_eq!(store_create_oriented("Upright", "", PAPER_GRID, false, &mut up), 0);
+            assert_eq!(store_create("Plain", "", PAPER_GRID, &mut plain), 0);
+            for (nb, want) in [(&land, (2480, 1860)), (&up, (1860, 2480)), (&plain, (1860, 2480))] {
+                let mut back = NotebookInfo::default();
+                assert_eq!(store_load_info(nb.id.as_str(), &mut back), 0);
+                assert_eq!((back.page_w, back.page_h), want, "{}", nb.name.as_str());
+                let mut p: Option<Box<Page>> = None;
+                assert_eq!(store_read_page(&back, 0, &mut p), 0);
+                let p = p.unwrap();
+                assert_eq!((p.w, p.h), want, "{}'s first page", nb.name.as_str());
+                assert_eq!(p.paper, PAPER_GRID);
+            }
+        }
+        store_set_device(0.0, was.0, was.1);
     }
 
     // A folder left out of the Graph that lived only through its notebooks' paths (no folders.ini line) goes

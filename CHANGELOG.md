@@ -2,6 +2,11 @@
 
 ## 2.4.0 (unreleased)
 
+- **Landscape notebooks** (#357). New notebook has a Landscape button: the notebook's pages are wider than tall
+  (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
+  its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
+  made with.
+
 <!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
 ## 2.3.1 (2026-12-01)

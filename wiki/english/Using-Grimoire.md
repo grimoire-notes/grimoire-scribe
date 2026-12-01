@@ -12,6 +12,12 @@ move or delete it. Deleted notebooks go to `grimoire/trash`, so nothing is erase
 [Importing](Importing)). **Share** opens the export page (see [Getting Pages Off the
 Kindle](Exporting)). Two fingers swiped down over the Library open the Graph of all notebooks.
 
+**Landscape** in the New notebook sheet makes a notebook whose pages are wider than tall (2480x1860 on
+the Scribe 2022 and 2024), for writing with the Kindle held sideways: there the page fills the screen,
+and its paper, the Pages view, its PDF and PNG exports and Live view are all landscape, which suits a
+projector or a classroom board. A notebook keeps the shape it was made with; held upright, its page
+shows whole across the screen's width.
+
 ## The keyboard
 
 Names can have accents: the **áé** key opens a page of accented letters (enough for Spanish,
