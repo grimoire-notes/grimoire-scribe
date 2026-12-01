@@ -232,6 +232,30 @@ fn the_notes_first_lines() {
         // a quote's comment line, and a comment before a heading
         ("> <!-- quoted comment -->\n> Quote text.", "Quote text."),
         ("<!-- x -->\n\n## What's new\n\n- The Ink pen.", "The Ink pen."),
+        // indented under a list item, a comment is inside it and the list goes on; indented less, it ends
+        // the list
+        ("- Fixes the pen.\n  <!-- TODO: link the issue -->\n- Faster pages.", "Fixes the pen. Faster pages."),
+        ("1. Fixes the pen.\n   <!-- #350 -->\n2. Faster pages.", "Fixes the pen. Faster pages."),
+        ("- A\n  <!-- c\n  more -->\n- B", "A. B"),
+        ("- A\n  <!-- c -->tail\n- B", "A tail. B"),
+        ("- A\n <!-- one space -->\n- B", "A"),
+        // indented 4 or more under a paragraph's line, it goes on the paragraph; 3 or less, it ends it
+        ("Para one.\n    <!-- c -->\nPara two.", "Para one. Para two."),
+        ("Para one.\n\t<!-- c -->\nPara two.", "Para one. Para two."),
+        ("Para one\n    <!-- c\nmore", "Para one <!-- c more"),
+        ("Line one\n   <!-- three spaces -->\nLine two", "Line one"),
+        // a comment the text after a comment block leaves open hides the rest
+        ("<!-- a --> b <!-- c\nNext.", "b"),
+        ("- <!-- a --> b <!-- c\n- d", "b"),
+        // a '<' that is no tag is text, also when a '>' comes on a later line
+        ("Pages load in <a second, twice as fast.\nSettings > Pen picks the width.", "Pages load in <a second, twice as fast. Settings > Pen picks the width."),
+        ("Fixes a crash when width<height.\nPages turn faster -> twice as fast.", "Fixes a crash when width<height. Pages turn faster -> twice as fast."),
+        // a link's target stays on its line, its text in its item
+        ("- See [a](b\n- c) d", "See [a](b. c) d"),
+        // a first paragraph that shows no text (a picture) is passed over, as the page shows the text after it
+        ("![banner](https://example.com/banner.png)\n\nThe Ink pen and faster pages.", "The Ink pen and faster pages."),
+        ("<p align=\"center\"><img src=\"banner.png\"></p>\n\nNotes.", "Notes."),
+        ("<img src=\"banner.png\">\n\nText", "Text"),
     ];
     for (body, shown) in github {
         let got = update_notes_lines(body);
@@ -239,6 +263,18 @@ fn the_notes_first_lines() {
             eprintln!("  the notes of {body:?} are {got:?}; the page shows {shown:?}");
         }
         check!(got == shown);
+    }
+    // A control character the notes hold is a space, never a list's break (the reader marks those with one).
+    check!(update_notes_lines("Fixes\u{1}the pen.") == "Fixes the pen.");
+    check!(update_notes_lines("Text <!-- hidden \u{1} secret --> end.") == "Text end.");
+    check!(update_notes_lines("Use `a\u{1}b` here.") == "Use a b here.");
+    // Long first blocks read in about the time of their length (no stretch searched twice): code spans,
+    // comments and '<' that never close, many to a paragraph.
+    for unit in ["`a` ", "x <!-- ", "<a ", "[a](", "``a` "] {
+        let long = unit.repeat(64 * 1024 / unit.len());
+        let started = std::time::Instant::now();
+        let got = update_notes_lines(&long);
+        check!(got.len() <= RELEASE_NOTES_MAX && started.elapsed() < std::time::Duration::from_millis(250));
     }
     // An autolink as its address; a tag still goes.
     check!(update_notes_lines("Get it at <https://example.com/g.apk>, or <b>here</b>.") == "Get it at https://example.com/g.apk, or here.");

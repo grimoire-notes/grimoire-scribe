@@ -336,7 +336,7 @@ fn drain(s: &mut State) {
 
 /// Reaps the check: UPDATE_EV_DONE with the newest version it offers in *latest ("" when it offers
 /// none), UPDATE_EV_FAILED when the check did not work (no network, no KPM, a release feed's answer that
-/// is no list of releases: *why says which).
+/// is no list of releases or whose releases are all under other pages: *why says which).
 pub fn update_tick(latest: &mut String /* at most UPDATE_VERSION_LEN - 1 bytes */, why: &mut String, why_cap: usize) -> UpdateEvent {
     if let Some(e) = feed_tick(latest, why, why_cap) {
         return e;
@@ -534,13 +534,14 @@ fn json_flag(toks: &[JsonTok], t: i32, missing: bool) -> bool {
 /// releases but every one of them is elsewhere: the project's pages moved, and "up to date" would be
 /// false.
 pub fn update_feed_read(answer: &[u8], feed: ReleaseFeed) -> Option<FeedAnswer> {
-    feed_read(answer, feed).filter(|(got, elsewhere)| *elsewhere == 0 || got.preview.is_some()).map(|(got, _)| got)
+    feed_read(answer, feed).filter(|(got, elsewhere, _)| *elsewhere == 0 || got.preview.is_some()).map(|(got, ..)| got)
 }
 
-/// update_feed_read's reading: the answer, and how many of its releases it passed over because their page
-/// is not one of the feed's.
-fn feed_read(answer: &[u8], feed: ReleaseFeed) -> Option<(FeedAnswer, usize)> {
+/// update_feed_read's reading: the answer, how many of its releases it passed over because their page is
+/// not one of the feed's, and the first such page (for the log: where the project's pages are now).
+fn feed_read(answer: &[u8], feed: ReleaseFeed) -> Option<(FeedAnswer, usize, String)> {
     let mut elsewhere = 0usize;
+    let mut first_elsewhere = String::new();
     let mut toks = vec![JsonTok::default(); FEED_TOKENS];
     let n = json_parse(answer, &mut toks);
     if n <= 0 {
@@ -568,6 +569,9 @@ fn feed_read(answer: &[u8], feed: ReleaseFeed) -> Option<(FeedAnswer, usize)> {
         }
         let Some(page) = json_text(answer, toks, json_get(answer, toks, obj, "html_url"), RELEASE_PAGE_MAX + 2) else { continue };
         if !feed.takes(&page) {
+            if elsewhere == 0 {
+                first_elsewhere = page;
+            }
             elsewhere += 1;
             continue;
         }
@@ -587,25 +591,26 @@ fn feed_read(answer: &[u8], feed: ReleaseFeed) -> Option<(FeedAnswer, usize)> {
             }
         }
     }
-    Some((got, elsewhere))
+    Some((got, elsewhere, first_elsewhere))
 }
 
 /// Between a list's items in the first block's text (update_notes_lines): no comment or code runs past it.
 const ITEM: char = '\u{1}';
 
-/// A link at b[i] (its '['), "[text](target)": where its text ends (the ']') and the index past it.
-fn link_at(b: &[char], i: usize) -> Option<(usize, usize)> {
-    let close = (i + 1..b.len()).find(|&k| b[k] == ']' || b[k] == '[')?;
-    if b[close] != ']' || b.get(close + 1) != Some(&'(') {
+/// A link at b[i] (its '['), "[text](target)": where its text ends (the ']') and the index past it. The
+/// text stays in its list item, the target on its line. `open_until`: where a search for a target's ')'
+/// last found none (a target that starts before it has none either), so no stretch is searched twice.
+fn link_at(b: &[char], i: usize, open_until: &mut usize) -> Option<(usize, usize)> {
+    let close = (i + 1..b.len()).find(|&k| b[k] == ']' || b[k] == '[' || b[k] == ITEM)?;
+    if b[close] != ']' || b.get(close + 1) != Some(&'(') || close + 2 < *open_until {
         return None;
     }
-    let end = (close + 2..b.len()).find(|&k| b[k] == ')')?;
-    Some((close, end + 1))
-}
-
-/// Where the part of b that a comment or a code span opened at `from` may run to: the next item, or the end.
-fn part_end(b: &[char], from: usize) -> usize {
-    (from..b.len()).find(|&k| b[k] == ITEM).unwrap_or(b.len())
+    let stop = (close + 2..b.len()).find(|&k| b[k] == ')' || b[k] == '\n' || b[k] == ITEM).unwrap_or(b.len());
+    if stop < b.len() && b[stop] == ')' {
+        return Some((close, stop + 1));
+    }
+    *open_until = stop;
+    None
 }
 
 /// Markdown's inline marks out of a block's text, as the release's page shows it: a link as its text, an
@@ -615,10 +620,18 @@ fn part_end(b: &[char], from: usize) -> usize {
 /// escape as its character; a line's end as a space. ITEM stays where it is.
 fn inline_plain(b: &[char]) -> String {
     let mut out = String::new();
-    // (where the last search for a comment's end, and for a run of backticks of each length, found
-    // none: an opener before that has none either, so a long text is read once)
+    // Where the part (paragraph or item) that holds each index ends: the next ITEM, or the end.
+    let mut part_ends = vec![b.len(); b.len() + 1];
+    for k in (0..b.len()).rev() {
+        part_ends[k] = if b[k] == ITEM { k } else { part_ends[k + 1] };
+    }
+    let part_end = |k: usize| part_ends[k.min(b.len())];
+    // (where the last search for a comment's end, for a run of backticks of each length, and for a
+    // tag's '>' found none: an opener before that has none either, so no stretch is searched twice)
     let mut comment_open_until = 0usize;
     let mut ticks_open_until: Vec<(usize, usize)> = Vec::new();
+    let mut tag_open_until = 0usize;
+    let mut target_open_until = 0usize;
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
@@ -636,7 +649,7 @@ fn inline_plain(b: &[char]) -> String {
             '`' => {
                 let n = (i..b.len()).take_while(|&k| b[k] == '`').count();
                 let open = i + n;
-                let end = part_end(b, open);
+                let end = part_end(open);
                 let known_none = ticks_open_until.iter().any(|&(len, until)| len == n && open < until);
                 let mut close = None;
                 if !known_none {
@@ -669,14 +682,14 @@ fn inline_plain(b: &[char]) -> String {
                     }
                 }
             }
-            '!' if next == '[' => match link_at(b, i + 1) {
+            '!' if next == '[' => match link_at(b, i + 1, &mut target_open_until) {
                 Some((_, end)) => i = end,
                 None => {
                     out.push(c);
                     i += 1;
                 }
             },
-            '[' => match link_at(b, i) {
+            '[' => match link_at(b, i, &mut target_open_until) {
                 Some((close, end)) => {
                     out.push_str(&inline_plain(&b[i + 1..close]));
                     i = end;
@@ -693,7 +706,7 @@ fn inline_plain(b: &[char]) -> String {
                 } else if at(i + 4, "->") {
                     i += 6;
                 } else {
-                    let end = part_end(b, i + 4);
+                    let end = part_end(i + 4);
                     let close = if i < comment_open_until { None } else { (i + 4..end).find(|&k| at(k, "-->")) };
                     match close {
                         Some(k) => i = k + 3,
@@ -712,13 +725,27 @@ fn inline_plain(b: &[char]) -> String {
                 out.extend(&b[i + 1..i + 1 + len]);
                 i += len + 2;
             }
-            '<' if next.is_ascii_alphabetic() || next == '/' => match (i + 1..b.len()).find(|&k| b[k] == '>' || b[k] == ITEM) {
-                Some(close) if b[close] == '>' => i = close + 1,
-                _ => {
-                    out.push(c);
-                    i += 1;
+            '<' if next.is_ascii_alphabetic() || next == '/' => {
+                // (a tag on its line; a '<' with no '>' after it there is text, as the page shows it)
+                let close = if i < tag_open_until {
+                    None
+                } else {
+                    let stop = (i + 1..b.len()).find(|&k| b[k] == '>' || b[k] == '\n' || b[k] == ITEM).unwrap_or(b.len());
+                    if stop < b.len() && b[stop] == '>' {
+                        Some(stop)
+                    } else {
+                        tag_open_until = stop;
+                        None
+                    }
+                };
+                match close {
+                    Some(close) => i = close + 1,
+                    None => {
+                        out.push(c);
+                        i += 1;
+                    }
                 }
-            },
+            }
             c if c.is_control() => {
                 out.push(' ');
                 i += 1;
@@ -767,89 +794,29 @@ fn without_block_marks(mut line: &str) -> (&str, bool) {
     (line, false)
 }
 
-/// The first lines of a release's notes (Markdown), as the card shows them: the first block of text
-/// that is no heading, no code and no comment (a paragraph, or a list whose items each end as a sentence),
-/// as plain text on one line (inline_plain), at most RELEASE_NOTES_MAX bytes, cut at a space (or, in a
-/// long word, on a character's boundary) with "..." at the cut.
-///
-/// HTML comments go as the release's page (GitHub's renderer) leaves them out. One that begins a line, a
-/// list item or a quote's line is a block of its own: it ends a paragraph before it, runs to the first
-/// line with "-->" (`<!-->` and `<!--->` end where they begin), or to the end of the notes when none
-/// comes, and the text after its "-->" on that line is a block of its own too. A list item that is only a
-/// comment leaves nothing. One inside a paragraph is gone when it closes in that paragraph, and is text
-/// when it does not; one in a code span, or after a backslash, is text.
-pub fn update_notes_lines(body: &str) -> String {
-    // The first block's text: its lines joined by "\n", ITEM before each list item after the first part.
-    let mut block = String::new();
-    fn add(block: &mut String, text: &str, item: bool) {
-        if !block.is_empty() {
-            block.push(if item { ITEM } else { '\n' });
-        }
-        block.push_str(text);
+/// Where the text after a comment block's "-->" goes (update_notes_lines).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tail {
+    /// a block of its own: the comment began a line of no list item
+    Block,
+    /// the list item's text: the comment began the item
+    Item,
+    /// more of the list item it is indented under
+    Inner,
+}
+
+/// Adds a line's text to the first block's: after a list item's ITEM, or after a line's end. A control
+/// character in it is a space (none is taken for ITEM).
+fn notes_add(block: &mut String, text: &str, item: bool) {
+    if !block.is_empty() {
+        block.push(if item { ITEM } else { '\n' });
     }
-    let mut fenced = false;
-    // (a comment that began a block and has not closed: whether it began a list item's text)
-    let mut comment: Option<bool> = None;
-    for raw in body.split('\n') {
-        let line = raw.trim();
-        if let Some(item) = comment {
-            let Some(end) = line.find("-->") else { continue };
-            comment = None;
-            let tail = line[end + 3..].trim();
-            if tail.is_empty() {
-                continue;
-            }
-            if item {
-                add(&mut block, tail, true);
-                continue;
-            }
-            // (the text after a comment block's end: a block of its own, the first if none came before)
-            if block.is_empty() {
-                block.push_str(tail);
-            }
-            break;
-        }
-        let fence = line.starts_with("```") || line.starts_with("~~~");
-        if fenced || fence {
-            // (a code block's lines are no notes: passed over, or the end of the first block)
-            if fence {
-                fenced = !fenced;
-            }
-            if block.is_empty() {
-                continue;
-            }
-            break;
-        }
-        if line.is_empty() || line.starts_with('#') || rule(line) {
-            if block.is_empty() {
-                continue;
-            }
-            break;
-        }
-        let (text, item) = without_block_marks(line);
-        if text.starts_with("<!--") {
-            if !item && !block.is_empty() {
-                break;
-            }
-            match text.find("-->") {
-                None => comment = Some(item),
-                Some(end) => {
-                    let tail = text[end + 3..].trim();
-                    if tail.is_empty() {
-                        continue;
-                    }
-                    if item {
-                        add(&mut block, tail, true);
-                        continue;
-                    }
-                    block.push_str(tail);
-                    break;
-                }
-            }
-            continue;
-        }
-        add(&mut block, text, item);
-    }
+    block.extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
+}
+
+/// A block's text as the card shows it, before the cut: inline_plain, and a list's items each ended as a
+/// sentence.
+fn notes_of(block: &str) -> String {
     let plain = inline_plain(&block.chars().collect::<Vec<char>>());
     let mut text = String::new();
     for part in plain.split(ITEM) {
@@ -865,6 +832,138 @@ pub fn update_notes_lines(body: &str) -> String {
         }
         text.push_str(&part);
     }
+    text
+}
+
+/// A block ends: true when it shows text (it is the first); a block of none (a picture alone, an HTML
+/// line) is passed over, as the page shows the text after it.
+fn notes_block_ends(block: &mut String, in_list: &mut bool) -> bool {
+    if !notes_of(block).is_empty() {
+        return true;
+    }
+    block.clear();
+    *in_list = false;
+    false
+}
+
+/// The text after a comment block's "-->", raw HTML on the page: without the comments in it, and cut at
+/// one it leaves open (true), which hides what follows.
+fn raw_tail(tail: &str) -> (String, bool) {
+    let mut kept = String::new();
+    let mut rest = tail;
+    while let Some(start) = rest.find("<!--") {
+        kept.push_str(&rest[..start]);
+        let after = &rest[start + 4..];
+        let end = if after.starts_with('>') {
+            Some(1)
+        } else if after.starts_with("->") {
+            Some(2)
+        } else {
+            after.find("-->").map(|k| k + 3)
+        };
+        let Some(end) = end else { return (kept, true) };
+        rest = &after[end..];
+    }
+    kept.push_str(rest);
+    (kept, false)
+}
+
+/// Puts the text after a comment block's "-->" where `kind` says; a comment it leaves open keeps hiding
+/// (`comment`). True when it made the first block.
+fn notes_tail(block: &mut String, in_list: &mut bool, tail: &str, kind: Tail, comment: &mut Option<Tail>) -> bool {
+    let (tail, opens) = raw_tail(tail);
+    if opens {
+        *comment = Some(kind);
+    }
+    let tail = tail.trim();
+    if tail.is_empty() {
+        return false;
+    }
+    notes_add(block, tail, kind == Tail::Item);
+    kind == Tail::Block && notes_block_ends(block, in_list)
+}
+
+/// The first lines of a release's notes (Markdown), as the card shows them: the first block of text
+/// that is no heading, no code and no comment, and shows text (a paragraph, or a list whose items each
+/// end as a sentence), as plain text on one line (inline_plain), at most RELEASE_NOTES_MAX bytes, cut at
+/// a space (or, in a long word, on a character's boundary) with "..." at the cut.
+///
+/// HTML comments go as the release's page (GitHub's renderer) leaves them out. One that begins a line, a
+/// list item or a quote's line is a block of its own: it ends a paragraph before it, runs to the first
+/// line with "-->" (`<!-->` and `<!--->` end where they begin), or to the end of the notes when none
+/// comes, and the text after its "-->" on that line is a block of its own too. A list item that is only a
+/// comment leaves nothing. One indented under a list item is inside it (the list goes on), and one
+/// indented 4 or more under a paragraph's line goes on the paragraph. One inside a paragraph is gone when
+/// it closes in that paragraph, and is text when it does not; one in a code span, or after a backslash,
+/// is text.
+pub fn update_notes_lines(body: &str) -> String {
+    // The first block's text: its lines joined by "\n", ITEM before each list item after the first part.
+    let mut block = String::new();
+    // (whether that block is a list, so far)
+    let mut in_list = false;
+    let mut fenced = false;
+    // (a comment that began a block and has not closed, and where the text after its "-->" goes)
+    let mut comment: Option<Tail> = None;
+    for raw in body.split('\n') {
+        let line = raw.trim();
+        let indent: usize = raw.chars().take_while(|&c| c == ' ' || c == '\t').map(|c| if c == '\t' { 4 } else { 1 }).sum();
+        if let Some(kind) = comment {
+            let Some(end) = line.find("-->") else { continue };
+            comment = None;
+            if notes_tail(&mut block, &mut in_list, &line[end + 3..], kind, &mut comment) {
+                break;
+            }
+            continue;
+        }
+        let fence = line.starts_with("```") || line.starts_with("~~~");
+        if fenced || fence {
+            // (a code block's lines are no notes: passed over, or the end of the first block)
+            if fence {
+                fenced = !fenced;
+            }
+            if !block.is_empty() && notes_block_ends(&mut block, &mut in_list) {
+                break;
+            }
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') || rule(line) {
+            if !block.is_empty() && notes_block_ends(&mut block, &mut in_list) {
+                break;
+            }
+            continue;
+        }
+        let (text, item) = without_block_marks(line);
+        if item {
+            in_list = true;
+        }
+        if text.starts_with("<!--") {
+            let mut kind = if item { Tail::Item } else { Tail::Block };
+            if !item && !block.is_empty() {
+                if !in_list && indent >= 4 {
+                    // (a paragraph's line indented 4 or more: the paragraph goes on, its comment an inline one)
+                    notes_add(&mut block, text, false);
+                    continue;
+                }
+                if in_list && indent >= 2 {
+                    // (indented under a list item: a comment inside the item, and the list goes on)
+                    kind = Tail::Inner;
+                } else if notes_block_ends(&mut block, &mut in_list) {
+                    break;
+                }
+            }
+            match text.find("-->") {
+                None => comment = Some(kind),
+                Some(end) => {
+                    if notes_tail(&mut block, &mut in_list, &text[end + 3..], kind, &mut comment) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        notes_add(&mut block, text, item);
+    }
+    let mut text = notes_of(&block);
     if text.len() > RELEASE_NOTES_MAX {
         let mut cut = RELEASE_NOTES_MAX - 3;
         while !text.is_char_boundary(cut) {
@@ -1080,14 +1179,14 @@ fn feed_tick(latest: &mut String, why: &mut String, why_cap: usize) -> Option<Up
             return Some(UpdateEvent::Failed);
         }
     };
-    let Some((answer, elsewhere)) = feed_read(&data, from) else {
+    let Some((answer, elsewhere, first_elsewhere)) = feed_read(&data, from) else {
         csnprintf!(why, why_cap, "%s", "feed");
         qlog!("update: the release feed's answer is no list of releases (%d bytes)", data.len() as i32);
         return Some(UpdateEvent::Failed);
     };
     if elsewhere > 0 {
         let pages = from.pages.join(" ");
-        qlog!("update: %d of the release feed's releases are not under %s: passed over", elsewhere as i32, &pages);
+        qlog!("update: %d of the release feed's releases are not under %s: passed over (the first at %s)", elsewhere as i32, &pages, &first_elsewhere);
         if answer.preview.is_none() {
             // (every release is elsewhere: the project's pages moved, so this is no "up to date" to keep)
             csnprintf!(why, why_cap, "%s", "feed");

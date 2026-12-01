@@ -794,7 +794,7 @@ shows what the app holds.
 | `status.charging` | `1` while the corner shows its bolt, `0` while it does not; empty while it is not shown |
 | `status.front` | `1` while the notebook's page is in front, the only place the corner shows or takes a tap, else `0` |
 | `status.items` | what the status bar's right end shows, `percent charging wifi bluetooth`: the battery's percent (`-1` when none is shown) and `1` while it charges, then each radio `1` on, `0` off, `-1` not shown (no helper of Grimoire's, and nothing from the platform's system: `GRIMOIRE_SIM_SYSTEM_STATUS`) |
-| `library.update` | the Updates sheet's check: `idle`, `checking`, `newer VERSION`, `newest VERSION` or `failed WHY` (`network`, `no-kpm`, `feed`, `failed`; a release feed's: `network` with the Wi-Fi off or no connection, `feed` for an answer that is no list of releases, `failed` for any other) |
+| `library.update` | the Updates sheet's check: `idle`, `checking`, `newer VERSION`, `newest VERSION` or `failed WHY` (`network`, `no-kpm`, `feed`, `failed`; a release feed's: `network` with the Wi-Fi off or no connection, `feed` for an answer that is no list of releases or whose releases are all under other pages than the feed's, `failed` for any other) |
 | `library.update.page` | a release feed's newest release for the branch (rust/src/update.rs, the release feed): its page, empty without one |
 | `library.update.notes` | that release's notes' first lines, the text the card cuts to its lines; empty without one |
 | `library.update.qr` | the release card's QR code: `1` when it holds `library.update.page` module for module, `0` when it does not, empty when the card shows none |

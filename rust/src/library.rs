@@ -340,8 +340,6 @@ struct Item {
     has_children: bool,
 }
 
-/// The screen's state (library.c's, which app.h keeps opaque): library_init makes it, in a.lib.
-/// Its fields are the translator's, from the C struct, by the rules of PORTING.md.
 /// A release feed's Grimoire button as it was drawn (draw_updates; H_UPD_NOW acts on it).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum UpdButton {
@@ -353,6 +351,8 @@ enum UpdButton {
     Ask,
 }
 
+/// The screen's state (library.c's, which app.h keeps opaque): library_init makes it, in a.lib.
+/// Its fields are the translator's, from the C struct, by the rules of PORTING.md.
 #[derive(Default)]
 pub struct LibraryState {
     /// Exit Grimoire?'s highlight is on No (Left and Right move it; Enter presses it)
@@ -572,8 +572,8 @@ pub struct LibraryState {
     upd_why: String,
     upd_pkg_page: i32,
     /// A release feed's card (update.rs): the QR code it drew last (its symbol, quiet zone included), else
-    /// empty; and whether the system refused to open the release's page this run (the card then shows
-    /// the address and its code in place of Open).
+    /// empty; and whether the system refused to open the release's page since Updates was opened (the
+    /// card then shows the address and its code in place of Open, until the page is opened again).
     upd_qr: Rect,
     upd_link_failed: bool,
     /// What a release feed's Grimoire button said when the page was last drawn: a tap does that, whatever
@@ -4710,7 +4710,8 @@ fn upd_poll(a: &mut App) {
 // A release feed's answer holds both branches: the version the page goes by is the newest of the branch
 // the switch is on now, also when it moved while the fetch ran, or by the Update channel action while the
 // page is open; none when that release's page is not one of the feed's (update_release). Before the card
-// is drawn, before Open acts, and when the answer comes. (KPM's check is of one branch: left as it is.)
+// is drawn, when the answer comes, and in the "update" probe; a tap acts on the button as it was drawn
+// (upd_feed_button). (KPM's check is of one branch: left as it is.)
 fn upd_sync_feed(a: &mut App) {
     if lib(a).upd != UPD_DONE || update_feed().is_none() {
         return;
