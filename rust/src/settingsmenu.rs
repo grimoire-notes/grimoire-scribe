@@ -164,7 +164,8 @@ impl Show {
             Show::ClassicOnly => classic,
             Show::Wifi => services.wifi,
             Show::Pairing => services.pairing,
-            Show::Updates => services.updates,
+            // (KPM's updater, or a release feed the platform names: update.rs, update_offered)
+            Show::Updates => crate::update::update_offered(services),
             Show::KOReader => services.koreader,
             Show::Calibration => services.calibration,
         }

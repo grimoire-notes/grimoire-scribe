@@ -3728,6 +3728,13 @@ msgstr ""
 msgid "Grimoire"
 msgstr ""
 
+#. TRANSLATORS: Settings > Updates, where the system has no updater: a newer version is out (%s, as
+#. "2.4.0"), with its notes below and Open (its page in the browser) or its address and QR code.
+#: rust/src/library.rs
+#, c-format
+msgid "Grimoire %s is available."
+msgstr ""
+
 #. TRANSLATORS: Settings > Updates, the row whose switch picks the branch updates come from.
 #: rust/src/library.rs
 msgid "Update branch"

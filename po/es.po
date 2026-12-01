@@ -3797,6 +3797,13 @@ msgstr "Buscar"
 msgid "Grimoire"
 msgstr "Grimoire"
 
+#. TRANSLATORS: Settings > Updates, where the system has no updater: a newer version is out (%s, as
+#. "2.4.0"), with its notes below and Open (its page in the browser) or its address and QR code.
+#: rust/src/library.rs
+#, c-format
+msgid "Grimoire %s is available."
+msgstr "Grimoire %s está disponible."
+
 #. TRANSLATORS: Settings > Updates, the row whose switch picks the branch updates come from.
 #: rust/src/library.rs
 msgid "Update branch"
@@ -6914,10 +6921,6 @@ msgstr "Copiado"
 
 #~ msgid "Invert colors in Grimoire (white on black)"
 #~ msgstr "Invertir los colores en Grimoire (blanco sobre negro)"
-
-#, c-format
-#~ msgid "Grimoire %s is available."
-#~ msgstr "Grimoire %s está disponible."
 
 #~ msgid "Updates: betas and releases (tap for releases only)"
 #~ msgstr "Actualizaciones: betas y versiones (toca para solo versiones)"
