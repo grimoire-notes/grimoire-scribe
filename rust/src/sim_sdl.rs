@@ -1266,16 +1266,16 @@ pub fn sys_device_name() -> &'static str {
         _ => "Kindle",
     })
 }
-/// None, as on the Kindle, or the feed at the address GRIMOIRE_SIM_RELEASE_FEED names (docs/SIM.md): a
-/// platform whose builds are announced on a release feed, for the scenarios of Settings > Updates without
-/// KPM (with `GRIMOIRE_SIM_NO_SERVICES=updates`, and tests/release-curl/curl standing in for curl).
+/// None, as on the Kindle, or the feed at the address GRIMOIRE_SIM_RELEASE_FEED names, whose release pages
+/// start with what GRIMOIRE_SIM_RELEASE_PAGES says (docs/SIM.md; both or none): a platform whose builds are
+/// announced on a release feed, for the scenarios of Settings > Updates without KPM (with
+/// `GRIMOIRE_SIM_NO_SERVICES=updates`, and tests/release-curl/curl standing in for curl).
 pub fn sys_release_feed() -> Option<crate::update::ReleaseFeed> {
-    static URL: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
-    let url = *URL.get_or_init(|| match std::env::var("GRIMOIRE_SIM_RELEASE_FEED") {
-        Ok(url) if !url.is_empty() => Some(Box::leak(url.into_boxed_str())),
-        _ => None,
-    });
-    url.map(|url| crate::update::ReleaseFeed { url })
+    static FEED: std::sync::OnceLock<Option<crate::update::ReleaseFeed>> = std::sync::OnceLock::new();
+    *FEED.get_or_init(|| {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty()).map(|v| &*Box::leak(v.into_boxed_str()));
+        Some(crate::update::ReleaseFeed { url: var("GRIMOIRE_SIM_RELEASE_FEED")?, pages: var("GRIMOIRE_SIM_RELEASE_PAGES")? })
+    })
 }
 /// GRIMOIRE_SIM_OPENS_LINKS (docs/SIM.md): "1" a system with a browser, which takes every link;
 /// "fail" one that says it has a browser and then opens none. Unset: none, as on the Kindle.

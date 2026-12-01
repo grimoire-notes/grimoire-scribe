@@ -15,6 +15,21 @@
     "body": "A draft: never offered."
   },
   {
+    "url": "https://api.forge.example/repos/someone-else/grimoire/releases/7",
+    "html_url": "https://forge.example/someone-else/grimoire/releases/tag/v9.5.0",
+    "id": 7,
+    "author": {"login": "someone-else", "id": 2, "type": "User", "site_admin": false},
+    "tag_name": "v9.5.0",
+    "target_commitish": "main",
+    "name": "Grimoire 9.5.0",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-11-29T12:00:00Z",
+    "published_at": "2026-11-29T12:05:00Z",
+    "assets": [],
+    "body": "A page of another project's: never shown or opened."
+  },
+  {
     "url": "https://api.forge.example/repos/example/grimoire/releases/49",
     "html_url": "https://forge.example/example/grimoire/releases/tag/nightly",
     "id": 49,

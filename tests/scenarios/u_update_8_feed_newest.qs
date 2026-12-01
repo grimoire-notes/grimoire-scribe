@@ -1,7 +1,7 @@
 # settings: status_mode=1
 # settings: updates=preview
 # rust-only
-# env: GRIMOIRE_PACKAGE_STORE_OFFLINE=1 GRIMOIRE_SIM_NO_SERVICES=updates GRIMOIRE_SIM_RELEASE_FEED=https://releases.test/old GRIMOIRE_SIM_OPENS_LINKS=1 PATH=tests/release-curl:/usr/bin:/bin
+# env: GRIMOIRE_PACKAGE_STORE_OFFLINE=1 GRIMOIRE_SIM_NO_SERVICES=updates GRIMOIRE_SIM_RELEASE_FEED=https://releases.test/old GRIMOIRE_SIM_RELEASE_PAGES=https://forge.example/example/grimoire/releases/ GRIMOIRE_SIM_OPENS_LINKS=1 PATH=tests/release-curl:/usr/bin:/bin
 # Settings > Updates with a release feed whose newest versions are older than this one on both branches
 # (rust/src/update.rs, the release feed). The branch switched while the feed is asked: the answer, which holds
 # both, says the newest of the branch the switch is on. Grimoire is up to date; switched back, the other branch's

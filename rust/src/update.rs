@@ -399,15 +399,24 @@ pub fn update_request(preview: bool) -> i32 {
 // the branch changes (`update_open`); Check and Retry always ask. A feed's API may limit how often one
 // address asks. Nothing is fetched while the platform says the Wi-Fi is off (`sys_status`): the check
 // fails at once, as one without a network does.
+//
+// What the card may open or show: only a page of the feed's own project (`ReleaseFeed::pages`). The cache
+// file is in the data folder, which a computer over USB or another app may write, so its text is read as
+// untrusted as the feed's answer: a release whose page is elsewhere is passed over when either is read
+// (update_feed_read, update_feed_cache_read), and Open and the QR code ask again (update_page_allowed).
 
 /// Where a platform's builds are announced: the https address of a list of releases, newest first, in the
 /// shape forges' release APIs share. The answer is a JSON array of objects, each with `tag_name` (a
 /// version as update_version_key reads it, a "v" before it or not), `draft` and `prerelease` (true or
 /// false), `body` (the notes, Markdown) and `html_url` (the release's page, where its build is
 /// downloaded). Other keys are passed over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReleaseFeed {
     pub url: &'static str,
+    /// What every release page the card shows or opens starts with: the feed's own project's release
+    /// pages, an https address with a path, ending in "/" ("https://forge.example/owner/app/releases/").
+    /// A release whose page is anywhere else is never shown or opened.
+    pub pages: &'static str,
 }
 
 /// A release of a feed, as the card shows it.
@@ -454,6 +463,27 @@ pub const FEED_FRESH_SECS: i64 = 24 * 60 * 60;
 /// The cache file, in the data folder's disposable caches (docs/FORMAT.md).
 const FEED_CACHE: &str = ".cache/release-feed";
 
+/// Whether `page` is one of the pages `pages` names (`ReleaseFeed::pages`): page_ok, and under that start
+/// with something after it. False for every page when `pages` itself is no https address with a path that
+/// ends in "/" (a bare host would take a whole site).
+pub fn update_page_in(pages: &str, page: &str) -> bool {
+    let path_slashes = pages.strip_prefix("https://").map_or(0, |rest| rest.matches('/').count());
+    page_ok(pages) && pages.ends_with('/') && path_slashes >= 2 && page_ok(page) && page.len() > pages.len() && page.starts_with(pages)
+}
+
+/// Whether the platform's feed takes `page` as one of its releases' (update_page_in): what Open and the
+/// QR code ask before they hand on or draw an address. False without a feed.
+pub fn update_page_allowed(page: &str) -> bool {
+    update_feed().is_some_and(|f| update_page_in(f.pages, page))
+}
+
+/// Whether an answer that came at `checked` is still taken at `now` (unix seconds): under FEED_FRESH_SECS
+/// old, and not from after `now` (a clock set back asks again). No subtraction can overflow: a cache
+/// file's time is anything its text says.
+fn fresh(checked: i64, now: i64) -> bool {
+    now.checked_sub(checked).is_some_and(|age| (0..FEED_FRESH_SECS).contains(&age))
+}
+
 /// A page a card may show: https, printable ASCII with no space, at most RELEASE_PAGE_MAX bytes.
 fn page_ok(page: &str) -> bool {
     page.len() <= RELEASE_PAGE_MAX && page.starts_with("https://") && page.len() > 8 && page.bytes().all(|b| b.is_ascii_graphic())
@@ -486,9 +516,9 @@ fn json_flag(toks: &[JsonTok], t: i32, missing: bool) -> bool {
 }
 
 /// Reads a feed's answer (`ReleaseFeed`): the newest release each branch takes. Drafts, tags that are no
-/// version and releases without a page a card can show are passed over. None when the answer is no JSON
-/// array (an error object, a page of HTML, a cut answer).
-pub fn update_feed_read(answer: &[u8]) -> Option<FeedAnswer> {
+/// version and releases whose page is not one of `pages` (update_page_in) are passed over. None when the
+/// answer is no JSON array (an error object, a page of HTML, a cut answer).
+pub fn update_feed_read(answer: &[u8], pages: &str) -> Option<FeedAnswer> {
     let mut toks = vec![JsonTok::default(); FEED_TOKENS];
     let n = json_parse(answer, &mut toks);
     if n <= 0 {
@@ -515,7 +545,7 @@ pub fn update_feed_read(answer: &[u8]) -> Option<FeedAnswer> {
             continue;
         }
         let Some(page) = json_text(answer, toks, json_get(answer, toks, obj, "html_url"), RELEASE_PAGE_MAX + 2) else { continue };
-        if !page_ok(&page) {
+        if !update_page_in(pages, &page) {
             continue;
         }
         // (a body the feed leaves null, or cut at 64 KiB, which is far more than the first lines)
@@ -547,8 +577,9 @@ fn link_at(b: &[char], i: usize) -> Option<(usize, usize)> {
     Some((close, end + 1))
 }
 
-/// Markdown's inline marks out of a line: a link as its text, a picture as nothing, emphasis, code and
-/// strike marks gone, an HTML tag gone, a backslash's escape as its character.
+/// Markdown's inline marks out of a line: a link as its text, an autolink (`<https://...>`) as its address,
+/// a picture as nothing, emphasis, code and strike marks gone, an HTML tag gone, a backslash's escape as
+/// its character.
 fn inline_plain(b: &[char]) -> String {
     let mut out = String::new();
     let mut i = 0;
@@ -579,6 +610,11 @@ fn inline_plain(b: &[char]) -> String {
             },
             '*' | '`' => i += 1,
             '~' | '_' if next == c => i += 2,
+            '<' if autolink(&b[i + 1..]).is_some() => {
+                let len = autolink(&b[i + 1..]).unwrap_or(0);
+                out.extend(&b[i + 1..i + 1 + len]);
+                i += len + 2;
+            }
             '<' if next.is_ascii_alphabetic() || next == '/' => match (i + 1..b.len()).find(|&k| b[k] == '>') {
                 Some(close) => i = close + 1,
                 None => {
@@ -597,6 +633,38 @@ fn inline_plain(b: &[char]) -> String {
         }
     }
     out
+}
+
+/// An autolink's address at the start of b (what follows its '<'): its length, when an http, https or
+/// mailto address with no space runs to a '>'.
+fn autolink(b: &[char]) -> Option<usize> {
+    let close = b.iter().position(|&c| c == '>' || c == '<' || c.is_whitespace())?;
+    let inner: String = b[..close].iter().collect();
+    let scheme = ["http://", "https://", "mailto:"].iter().any(|s| inner.starts_with(s) && inner.len() > s.len());
+    (b[close] == '>' && scheme).then_some(close)
+}
+
+/// A line without its HTML comments (`<!-- ... -->`, which a release's page never shows), one left open
+/// carried to the next lines in `open`; and whether the line held any of a comment.
+fn without_comments(line: &str, open: &mut bool) -> (String, bool) {
+    let mut kept = String::new();
+    let mut rest = line;
+    let mut had = false;
+    loop {
+        if *open {
+            had = true;
+            let Some(end) = rest.find("-->") else { return (kept, true) };
+            rest = &rest[end + 3..];
+            *open = false;
+        }
+        let Some(start) = rest.find("<!--") else {
+            kept.push_str(rest);
+            return (kept, had);
+        };
+        kept.push_str(&rest[..start]);
+        rest = &rest[start + 4..];
+        *open = true;
+    }
 }
 
 /// A line of `---`, `***` or `___` (a rule).
@@ -626,15 +694,17 @@ fn without_block_marks(mut line: &str) -> (&str, bool) {
 }
 
 /// The first lines of a release's notes (Markdown), as the card shows them: the first block of text
-/// that is no heading (its lines, a list's items each ended as a sentence), as plain text on one line
+/// that is no heading and no comment (its lines, a list's items each ended as a sentence; HTML comments,
+/// over several lines too, left out as the page leaves them out), as plain text on one line
 /// (inline_plain), at most RELEASE_NOTES_MAX bytes, cut at a space (or, in a long word, on a character's
 /// boundary) with "..." at the cut.
 pub fn update_notes_lines(body: &str) -> String {
     let mut text = String::new();
     let mut fenced = false;
+    let mut in_comment = false;
     for raw in body.split('\n') {
-        let line = raw.trim();
-        let fence = line.starts_with("```") || line.starts_with("~~~");
+        let raw = raw.trim();
+        let fence = !in_comment && (raw.starts_with("```") || raw.starts_with("~~~"));
         if fenced || fence {
             // (a code block's lines are no notes: passed over, or the end of the first block)
             if fence {
@@ -645,7 +715,13 @@ pub fn update_notes_lines(body: &str) -> String {
             }
             break;
         }
-        if line.is_empty() || line.starts_with('#') || line.starts_with("<!--") || rule(line) {
+        let (kept, had_comment) = without_comments(raw, &mut in_comment);
+        let line = kept.trim();
+        if line.is_empty() && had_comment {
+            // (a line of a comment alone: as if it were not there)
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') || rule(line) {
             if text.is_empty() {
                 continue;
             }
@@ -699,8 +775,9 @@ pub fn update_feed_cache_text(feed: &str, checked: i64, answer: &FeedAnswer) -> 
 
 /// The answer a cache file's text holds for `feed`, and when it came, if that is under FEED_FRESH_SECS
 /// before `now` (and not after it: a clock set back asks again). None for another feed's, an older one,
-/// or a text that is not the cache's.
-pub fn update_feed_cache_read(text: &str, feed: &str, now: i64) -> Option<(FeedAnswer, i64)> {
+/// a release whose page is not one of the feed's (the file is in the data folder, which others may
+/// write), or a text that is not the cache's.
+pub fn update_feed_cache_read(text: &str, feed: ReleaseFeed, now: i64) -> Option<(FeedAnswer, i64)> {
     let mut from = None;
     let mut checked = None;
     let mut answer = FeedAnswer::default();
@@ -712,7 +789,7 @@ pub fn update_feed_cache_read(text: &str, feed: &str, now: i64) -> Option<(FeedA
             "preview" | "stable" => {
                 let mut parts = value.splitn(3, ' ');
                 let (Some(version), Some(page)) = (parts.next(), parts.next()) else { return None };
-                if !version_ok(version) || !page_ok(page) {
+                if !version_ok(version) || !update_page_in(feed.pages, page) {
                     return None;
                 }
                 let notes: String = parts.next().unwrap_or("").chars().take(RELEASE_NOTES_MAX).collect();
@@ -727,7 +804,7 @@ pub fn update_feed_cache_read(text: &str, feed: &str, now: i64) -> Option<(FeedA
         }
     }
     let checked = checked?;
-    (from == Some(feed) && checked <= now && now - checked < FEED_FRESH_SECS).then_some((answer, checked))
+    (from == Some(feed.url) && fresh(checked, now)).then_some((answer, checked))
 }
 
 /// What update_tick says next of the feed without a fetch.
@@ -746,7 +823,7 @@ enum FeedNews {
 struct Feed {
     /// the fetch under way, and the feed it asks
     fetch: Option<WidgetFetch>,
-    asking: &'static str,
+    asking: ReleaseFeed,
     news: FeedNews,
     /// the branch the check reports (update_tick's *latest)
     preview: bool,
@@ -779,12 +856,11 @@ fn feed_cache_path() -> String {
 /// (which becomes this run's).
 fn feed_fresh(f: ReleaseFeed) -> bool {
     let now = sys_wall_clock();
-    let fresh = |checked: i64| checked <= now && now - checked < FEED_FRESH_SECS;
-    if with(|s| s.feed.answer.is_some() && s.feed.from == f.url && fresh(s.feed.checked)) {
+    if with(|s| s.feed.answer.is_some() && s.feed.from == f.url && fresh(s.feed.checked, now)) {
         return true;
     }
     let Some(bytes) = read_file_max(&feed_cache_path(), 64 * 1024) else { return false };
-    let Some((answer, checked)) = update_feed_cache_read(&String::from_utf8_lossy(&bytes), f.url, now) else { return false };
+    let Some((answer, checked)) = update_feed_cache_read(&String::from_utf8_lossy(&bytes), f, now) else { return false };
     with(|s| {
         s.feed.answer = Some(answer);
         s.feed.checked = checked;
@@ -807,7 +883,7 @@ fn feed_ask(f: ReleaseFeed, preview: bool) -> bool {
         Ok(fetch) => {
             with(|s| {
                 s.feed.fetch = Some(fetch);
-                s.feed.asking = f.url;
+                s.feed.asking = f;
                 s.feed.preview = preview;
             });
             qlog!("update: asking the release feed for the %s branch", if preview { "preview" } else { "stable" });
@@ -836,9 +912,14 @@ pub fn update_open(preview: bool) -> bool {
     }
 }
 
-/// The branch's newest release in the feed's last answer, for the card: its notes and its page.
+/// The branch's newest release in the platform's feed's last answer, for the card: its notes and its page.
+/// None without a feed, and for a release whose page is not one of the feed's (update_page_in).
 pub fn update_release(preview: bool) -> Option<Release> {
-    with(|s| s.feed.answer.as_ref().and_then(|a| a.newest(preview).cloned()))
+    let f = update_feed()?;
+    with(|s| {
+        let a = s.feed.answer.as_ref().filter(|_| s.feed.from == f.url)?;
+        a.newest(preview).filter(|r| update_page_in(f.pages, &r.page)).cloned()
+    })
 }
 
 /// update_tick's part for the feed: None when the feed has nothing under way (KPM's part then runs).
@@ -878,7 +959,7 @@ fn feed_tick(latest: &mut String, why: &mut String, why_cap: usize) -> Option<Up
             return Some(UpdateEvent::Failed);
         }
     };
-    let Some(answer) = update_feed_read(&data) else {
+    let Some(answer) = update_feed_read(&data, from.pages) else {
         csnprintf!(why, why_cap, "%s", "feed");
         qlog!("update: the release feed's answer is no list of releases (%d bytes)", data.len() as i32);
         return Some(UpdateEvent::Failed);
@@ -888,14 +969,64 @@ fn feed_tick(latest: &mut String, why: &mut String, why_cap: usize) -> Option<Up
     if let Some(dir) = std::path::Path::new(&path).parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if write_file_atomic(&path, update_feed_cache_text(from, now, &answer).as_bytes()) != 0 {
+    if write_file_atomic(&path, update_feed_cache_text(from.url, now, &answer).as_bytes()) != 0 {
         qlog!("update: the release feed's answer could not be kept (it is asked again next time)");
     }
     with(|s| {
         s.feed.answer = Some(answer);
         s.feed.checked = now;
-        s.feed.from = from;
+        s.feed.from = from.url;
     });
     pick(latest);
     Some(UpdateEvent::Done)
+}
+
+/// Unit tests: the feed's answer at hand is `answer`, as if the platform's feed had just given it.
+#[cfg(test)]
+pub(crate) fn test_feed_answer(answer: Option<FeedAnswer>) {
+    let from = sys_release_feed().map_or("", |f| f.url);
+    with(|s| {
+        s.feed.answer = answer;
+        s.feed.from = from;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGES: &str = "https://forge.example/example/grimoire/releases/";
+    const FEED: ReleaseFeed = ReleaseFeed { url: "https://releases.example/list", pages: PAGES };
+
+    fn answer_at(page: &str) -> FeedAnswer {
+        let r = Release { version: "99.0.0".into(), page: page.into(), notes: "Install now.".into() };
+        FeedAnswer { preview: Some(r.clone()), stable: Some(r) }
+    }
+
+    /// The card's release (and so Open's page and the QR code's) is only ever one of the feed's own pages,
+    /// whatever answer is at hand, and only the platform's feed's answer.
+    #[test]
+    fn the_card_gets_only_a_release_of_the_feeds_own_pages() {
+        crate::light::test_release_feed(Some(Some(FEED)));
+        update_init(None, None);
+        with(|s| {
+            s.feed.answer = Some(answer_at("https://elsewhere.example/grimoire.apk"));
+            s.feed.from = FEED.url;
+        });
+        assert_eq!(update_release(false), None);
+        assert_eq!(update_release(true), None);
+        assert!(!update_page_allowed("https://elsewhere.example/grimoire.apk"));
+        let ours = format!("{PAGES}tag/v99.0.0");
+        with(|s| s.feed.answer = Some(answer_at(&ours)));
+        assert_eq!(update_release(true).map(|r| r.page), Some(ours.clone()));
+        assert!(update_page_allowed(&ours));
+        with(|s| s.feed.from = "https://releases.example/other");
+        assert_eq!(update_release(true), None, "another feed's answer");
+        // Without a feed, no page is one to open.
+        crate::light::test_release_feed(Some(None));
+        assert!(!update_page_allowed(&ours));
+        assert_eq!(update_release(true), None);
+        crate::light::test_release_feed(None);
+        with(|s| s.feed = Feed::default());
+    }
 }

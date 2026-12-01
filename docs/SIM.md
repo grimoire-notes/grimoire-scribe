@@ -400,9 +400,10 @@ Kindle's. The scenario harness clears it between runs.
 text that is looked up says NAME where it says Kindle (i18n.rs, the device's name), and Settings >
 System > About shows NAME as its title, where it says This computer without the hook
 (z_device_name_3_about). The scenario harness clears it between runs.
-`GRIMOIRE_SIM_RELEASE_FEED=URL` makes the simulator a platform whose builds are announced on a release
-feed at URL (`sys_release_feed`; rust/src/update.rs, the release feed): with
-`GRIMOIRE_SIM_NO_SERVICES=updates` and no `GRIMOIRE_UPDATE_SCRIPT`, Settings has Updates for the feed.
+`GRIMOIRE_SIM_RELEASE_FEED=URL` with `GRIMOIRE_SIM_RELEASE_PAGES=START` makes the simulator a platform whose
+builds are announced on a release feed at URL, whose release pages start with START (`sys_release_feed`,
+`ReleaseFeed::pages`; rust/src/update.rs, the release feed): with `GRIMOIRE_SIM_NO_SERVICES=updates` and no
+`GRIMOIRE_UPDATE_SCRIPT`, Settings has Updates for the feed. Both or neither.
 tests/release-curl/curl stands in for curl when a scenario's `# env:` line puts its folder first in
 `PATH`: it answers `https://releases.test/NAME` with that folder's NAME.json, 0.3 s a download, and
 fails any other address with curl's 22 (tests/scenarios/u_update_5_feed.qs and the ones after it). The
@@ -410,7 +411,7 @@ answer is kept in the scenario's data root (`.cache/release-feed`) and taken aga
 script's `clock`. `GRIMOIRE_SIM_OPENS_LINKS=1` makes its system one with a browser (`sys_opens_links`,
 `sys_open_link`): the card's Open hands it the release's page, which `link.opened` then says; `fail`, one
 that says it has a browser and opens nothing. Without it the system opens no links, as the Kindle's, and
-the card shows the page's address and its QR code. The scenario harness clears both between runs.
+the card shows the page's address and its QR code. The scenario harness clears all three between runs.
 `GRIMOIRE_TOUCH_TUNE=v1` selects the old tuning table; otherwise the simulator and runner use
 the provisional `TG_TUNE`. The scenario harness clears both hooks between runs. Synthetic
 shapes and `tests/fixtures/touch/synthetic.txt` are regression inputs, not owner evidence.

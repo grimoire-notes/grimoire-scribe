@@ -1,7 +1,7 @@
 # settings: status_mode=1
 # settings: updates=preview
 # rust-only
-# env: GRIMOIRE_PACKAGE_STORE_OFFLINE=1 GRIMOIRE_SIM_NO_SERVICES=updates GRIMOIRE_SIM_RELEASE_FEED=https://releases.test/newer GRIMOIRE_SIM_OPENS_LINKS=1 PATH=tests/release-curl:/usr/bin:/bin
+# env: GRIMOIRE_PACKAGE_STORE_OFFLINE=1 GRIMOIRE_SIM_NO_SERVICES=updates GRIMOIRE_SIM_RELEASE_FEED=https://releases.test/newer GRIMOIRE_SIM_RELEASE_PAGES=https://forge.example/example/grimoire/releases/ GRIMOIRE_SIM_OPENS_LINKS=1 PATH=tests/release-curl:/usr/bin:/bin
 # Settings > Updates on a platform whose system installs apps itself and names a release feed (rust/src/update.rs,
 # the release feed; tests/release-curl/curl stands in for curl, tests/release-curl/newer.json is the answer): the
 # page asks the feed as it opens, and the preview branch's newest is a beta newer than this version, with the

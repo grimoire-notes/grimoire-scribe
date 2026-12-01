@@ -171,7 +171,9 @@ priority over the platform's radios. The default says nothing, as the Kindle and
 
 A platform whose system installs apps itself (no `updates` service) can name the feed its builds are
 announced on (`sys_release_feed`; update.rs, the release feed): the https address of a list of releases
-in the shape forges' release APIs share. Settings then has Updates all the same, for that feed: the page
+in the shape forges' release APIs share, and what its own release pages start with (`ReleaseFeed::pages`,
+the project's releases on its forge): a release whose page is elsewhere is never shown or opened, in the
+feed's answer or in the copy of it kept in the data folder, which others may write. Settings then has Updates all the same, for that feed: the page
 checks it with the fetcher widgets use (`curl`) when it opens, as the Kindle's checks KPM, and says when
 the branch's newest version is newer than this one, with the first lines of its notes. Where the system
 can open links (`sys_opens_links`, `sys_open_link`: an https address handed to its browser, without

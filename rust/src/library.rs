@@ -4687,15 +4687,22 @@ fn upd_poll(a: &mut App) {
     } else {
         UPD_FAILED
     };
-    if e == UpdateEvent::Done && update_feed().is_some() {
-        // (a release feed's answer holds both branches: the newest of the one the switch is on now,
-        // also when it moved while the fetch ran)
-        let preview = upd_preview(a);
-        lib(a).upd_latest = update_release(preview).map(|r| r.version).unwrap_or_default();
-    }
+    upd_sync_feed(a);
     if lib(a).modal == Modal::Updates {
         redraw(a, RefreshMode::Ui);
     }
+}
+
+// A release feed's answer holds both branches: the version the page goes by is the newest of the branch
+// the switch is on now, also when it moved while the fetch ran, or by the Update channel action while the
+// page is open; none when that release's page is not one of the feed's (update_release). Before the card
+// is drawn, before Open acts, and when the answer comes. (KPM's check is of one branch: left as it is.)
+fn upd_sync_feed(a: &mut App) {
+    if lib(a).upd != UPD_DONE || update_feed().is_none() {
+        return;
+    }
+    let preview = upd_preview(a);
+    lib(a).upd_latest = update_release(preview).map(|r| r.version).unwrap_or_default();
 }
 
 // A release feed's check that started with its answer at hand (update_open: one under a day old), or
@@ -4783,6 +4790,10 @@ fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &
 /// and its QR code, for a phone's camera. Drawn from top's y across its width; returns its height, the
 /// code's symbol (empty without one) and Open's rect.
 fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i32, Rect, Option<Rect>) {
+    // (Open and the address with its code are only ever for one of the feed's own release pages, asked
+    // again here: without one, the card has the version and the notes alone)
+    let shown = update_page_allowed(&r.page);
+    let opens = opens && shown;
     let pad = ui_px(24.0);
     let isz = ui_px(96.0);
     // (the KPM card's height: the icon, the title and Open sit as they do there)
@@ -4800,14 +4811,15 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
     let notes_n = if notes.is_empty() { 0 } else { font_wrap_lines(FontFace::Regular, small, &notes, tw, None).clamp(1, 3) };
     let notes_y = top.y + ui_px(66.0) + detail_h;
     let addr_y = notes_y + notes_n * lh + ui_px(8.0);
-    let addr_n = if opens { 0 } else { font_wrap_lines(FontFace::Regular, small, &r.page, tw, None).clamp(1, 2) };
+    let qr = shown && !opens;
+    let addr_n = if qr { font_wrap_lines(FontFace::Regular, small, &r.page, tw, None).clamp(1, 2) } else { 0 };
     // (without Open: the address, and below it the words that say what the code is for)
     let scan = tr("Scan with a phone's camera");
     let scan_y = addr_y + addr_n * lh + ui_px(8.0);
-    let scan_n = if opens { 0 } else { font_wrap_lines(FontFace::Regular, small, scan, tw, None).clamp(1, 2) };
-    let text_bottom = if opens { notes_y + notes_n * lh } else { scan_y + scan_n * lh };
+    let scan_n = if qr { font_wrap_lines(FontFace::Regular, small, scan, tw, None).clamp(1, 2) } else { 0 };
+    let text_bottom = if qr { scan_y + scan_n * lh } else { notes_y + notes_n * lh };
     let mut h = (text_bottom + pad - top.y).max(base_h);
-    if !opens {
+    if qr {
         h = h.max(side + 2 * pad);
     }
     let card = Rect::new(top.x, top.y, top.w, h);
@@ -4830,6 +4842,9 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
         gui_button(c, br, IconKind::Download, tr("Open"), ButtonStyle::Primary);
         return (h, RECT_EMPTY, Some(br));
     }
+    if !qr {
+        return (h, RECT_EMPTY, None);
+    }
     font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, addr_y, tw, addr_n * lh), &r.page, addr_n, 0);
     ui_text(c, FontFace::Regular, small, small, Rect::new(tx, scan_y, tw, scan_n * lh), scan, scan_n, false, 90);
     let sym = crate::qr::ui_qr(c, Rect::new(card.x + card.w - pad - side, card.y + pad, side, side), &r.page, false);
@@ -4840,6 +4855,7 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
 /// Update branch below it), then one row per package the Store has a newer version of. Both checks
 /// start as the page opens; the Store catalog is cached, so the package list survives offline.
 fn draw_updates(a: &mut App) {
+    upd_sync_feed(a);
     let (aw, ah) = (a.w, a.h);
     let preview = upd_preview(a);
     let App { screen: c, lib, store, .. } = a;
@@ -9706,10 +9722,17 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_UPD_NOW => {
+            upd_sync_feed(a);
             if upd_newer(lib(a)) && update_feed().is_some() {
-                // A release feed's newer version: Open hands its page to the system (its browser).
+                // A release feed's newer version: Open hands its page to the system (its browser), only
+                // ever one of the feed's own release pages, asked again here.
                 let page = update_release(upd_preview(a)).map(|r| r.page).unwrap_or_default();
-                if !page.is_empty() && sys_open_link(&page) {
+                if !update_page_allowed(&page) {
+                    qlog!("update: Open has no page of the feed's to hand on");
+                    redraw(a, RefreshMode::Ui);
+                    return;
+                }
+                if sys_open_link(&page) {
                     qlog!("update: the system opens %s", &page);
                 } else {
                     qlog!("update: the system did not open %s: the card shows its address and code", &page);
@@ -12104,6 +12127,10 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
     if a.lib.is_none() {
         return -1;
     }
+    if key == "update" {
+        // (a release feed's version, as the page would draw it now)
+        upd_sync_feed(a);
+    }
     // The last screen title drawn (gui_page_title): whole or cut, and its size in whole px.
     if key == "title" || key == "title.px" {
         let (whole, px) = crate::globalui::gui_title_drawn();
@@ -12636,7 +12663,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         );
     } else if key == "update" {
         // The Updates sheet's check: "idle", "checking", "newer <version>", "newest <version>" or
-        // "failed <why>".
+        // "failed <why>". (A release feed's version is the branch's the switch is on now: upd_sync_feed.)
         if s.upd == UPD_CHECKING {
             csnprintf!(out, cap, "checking");
         } else if s.upd == UPD_DONE {
@@ -16152,6 +16179,75 @@ mod tests {
         i18n_set("en");
         ui_init(300.0);
         ui_set_theme(UiTheme::Gothic);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Settings > Updates' release card (update.rs, the release feed): Open and the QR code are only ever for
+    // one of the feed's own release pages; any other page (a cached answer someone else wrote) gets neither.
+    #[test]
+    fn the_release_card_opens_and_shows_only_the_feeds_own_pages() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 1860, 2480), 0);
+        const PAGES: &str = "https://forge.example/example/grimoire/releases/";
+        crate::light::test_release_feed(Some(Some(ReleaseFeed { url: "https://releases.example/list", pages: PAGES })));
+        update_init(None, None);
+        let ours = Release { version: "9.0.0".into(), page: format!("{PAGES}tag/v9.0.0"), notes: "Notes.".into() };
+        let theirs = Release { page: "https://elsewhere.example/grimoire.apk".into(), ..ours.clone() };
+        let top = Rect::new(60, 300, 1740, 0);
+        let (_, qr, open) = draw_release_card(&mut c, top, &ours, false);
+        assert!(!rect_is_empty(qr) && open.is_none(), "the feed's page: its code");
+        assert!(crate::qr::ui_qr_matches(&c, qr, &ours.page, false));
+        let (_, qr, open) = draw_release_card(&mut c, top, &ours, true);
+        assert!(rect_is_empty(qr) && open.is_some(), "the feed's page: Open");
+        for opens in [false, true] {
+            let (_, qr, open) = draw_release_card(&mut c, top, &theirs, opens);
+            assert!(rect_is_empty(qr) && open.is_none(), "another page: no code and no Open (opens {opens})");
+        }
+        crate::light::test_release_feed(None);
+        canvas_free(&mut c);
+    }
+
+    // A release feed's answer holds both branches: the version the Updates page goes by is the branch's the
+    // switch is on when it draws, also after the Update channel action moved it with the page open; a branch
+    // the answer has nothing on is up to date (no card, no Update that would do nothing).
+    #[test]
+    fn a_feeds_version_follows_the_branch_while_the_page_is_open() {
+        let root = std::env::temp_dir().join(format!("grimoire-feed-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        const PAGES: &str = "https://forge.example/example/grimoire/releases/";
+        crate::light::test_release_feed(Some(Some(ReleaseFeed { url: "https://releases.example/list", pages: PAGES })));
+        update_init(None, None);
+        let at = |v: &str| Release { version: v.into(), page: format!("{PAGES}tag/v{v}"), notes: String::new() };
+        crate::update::test_feed_answer(Some(FeedAnswer { preview: Some(at("99.1.0-beta.1")), stable: Some(at("99.0.0")) }));
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        library_init(&mut a);
+        lib(&mut a).modal = Modal::Updates;
+        lib(&mut a).upd = UPD_DONE;
+        lib(&mut a).upd_latest = "99.1.0-beta.1".into();
+        a.settings.updates = 1;
+        hits_clear(&mut lib(&mut a).hits);
+        draw_updates(&mut a);
+        assert_eq!(lib(&mut a).upd_latest, "99.0.0", "the stable branch's newest, as the switch says now");
+        crate::update::test_feed_answer(Some(FeedAnswer { preview: Some(at("99.1.0-beta.1")), stable: None }));
+        hits_clear(&mut lib(&mut a).hits);
+        draw_updates(&mut a);
+        assert!(!upd_newer(lib(&mut a)), "nothing on the stable branch: up to date");
+        a.settings.updates = 2;
+        assert!(probe(&mut a, "update").starts_with("newer 99.1.0-beta.1"));
+        crate::update::test_feed_answer(None);
+        crate::light::test_release_feed(None);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
     }
 
