@@ -3672,6 +3672,30 @@ They check the headless runner's panel; on the Kindle, check what the screen sho
     notebook it came from, its lines as thick and its gaps as wide (before 2.2 they kept their width in mm and came
     out a little thicker and wider). Undo.
 
+## 2.3.1
+
+From `release/2.3.1`, cut from main at 02a4ad44: 2.3.0 with the 1404x1872 layout fixes (#360: #361 to #365, merged as
+#366 to #370) and #371's test fix, after the owner chose (2026-12-01) a core 2.3.1 for the Supernote build's 2.3 stable
+and its Nomad support. What's new is docs/whatsnew/2.3.1.md (the owner's choice of text). Polish and Japanese still
+show 54 of the 1,276 texts in English each. Automated: each fix's own gate, the five merged with the test fix in one
+gate (tree df7d0fbf, main's), and the full gate on the release commit with the pinned toolchain. At the Kindle
+Scribe's sizes every screen the fixes touch was compared byte for byte before and after; the differences are the
+CHANGELOG's "On the Kindle Scribe too". Crate ages: `rust/Cargo.lock` is 2.3.0's; wasmi, wasmi_collections,
+wasmi_core and wasmi_ir 2.0.3 (2026-11-24) are still younger than two weeks at the tag, the same versions 2.2.0 and
+2.3.0 shipped under the owner's waiver of 2026-11-25. The bump commit's build (`7d96ece5`, build `1899505585ad`, the
+gate's KPM package, its sha256 checked on the Mac and the Scribe) was installed on the owner's Scribe (firmware
+5.20.1.0.2) on 2026-12-01 through KPM (uninstall, then install from the file), which kept the notebooks, settings and
+app cache, with the Scribe left on the stable feed. Asked to look at What's new opening by itself on 2.3.1's notes,
+Pen feel held sideways (sliders in a column beside the curve and test pad, on one page), the link strip held sideways
+clear of the toolbar's Library and Settings buttons, and everything else as in 2.3.0, the owner said: "looks good".
+That build was made with Homebrew's zig 0.17.0 (the `zig` on the Mac's PATH), not the pinned 0.16.0: the CI dry run
+on the commit that recorded it built another Grimoire.sh (14,199,898 bytes against 14,210,138), so nothing was tagged.
+The same tree gated again from an empty `build/` with zig 0.16.0 and rustc 1.97.1 (`81f61887`, build `b0cb6acf43d0`)
+made the dry run's five files byte for byte. That build was installed the same way the same day (the package's sha256
+checked on the Scribe, its Grimoire.sh the gate's), and after a look at writing, a turn sideways and Pen feel held
+sideways, the owner said: "all good go ahead". The tagged commit is that tree with this TESTING text added; its binary
+is byte for byte the one the owner tested (the release gate's cmp).
+
 ## 2.3.0
 
 The first stable release of 2.3, from `release/2.3.0`: 2.3.0-beta.2 (tag `v2.3.0-beta.2` on c2f5de1b, the owner's
