@@ -1479,8 +1479,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
 
 One level. A notebook's `folder` field ("" = top level). The library shows folders first as
 cards; tapping one lists its notebooks (with a back button). New notebooks are created in
-the open folder. Card menu: Rename, Move to folder (pick existing / new via keyboard / top
-level), Delete. A folder's menu: Rename folder, Move folder (the same list, less the folder itself
+the open folder. Card menu: Rename, Duplicate (2.4, issue #321, below), Move to folder (pick existing /
+new via keyboard / top level), Delete. A folder's menu: Rename folder, Move folder (the same list, less the folder itself
 and the folders inside it; it goes with all it holds, and its notebooks' mirror PDFs follow),
 Remove folder (only an empty one). Folders sort by name with accents folded (`cmp_name` in store.c: Latin-1 and
 Latin Extended-A letters compare as their base letters, ß as ss, æ as ae, œ as oe, ĳ as ij, þ as
@@ -3808,6 +3808,33 @@ a page. `bgwork_tplpdf.rs` makes the pages, `bgwork_template.rs` lists them, `tp
   `bgwork_tplpdf.rs`'s unit tests (the count's strict reading, a long name's page part), `browser.rs`'s
   `a_pdfs_card_in_files_offers_its_copy_into_templates`, and the scenarios `z_tpl_h_pdf_pages`, `z_tpl_i_pdf_refused`,
   `z_tpl_j_pdf_cap` and `z_tpl_k_pdf_use_as`.
+
+## Duplicate a notebook (2.4, issue #321)
+
+A notebook's card menu has **Duplicate**, under Rename (`library.rs`, the menu's `H_MORE_DUPLICATE`).
+`store_duplicate_notebook` makes a notebook of its own holding a copy of every page of this one, in the same order,
+through `store_copy_pages_to`: a page file byte for byte (a read-only one too), its ink, its paper, and the
+pictures its pages show (a PDF's imported pages among them), each copy getting an id of its own in the new
+notebook. It is named `Name 2`, `Name 3` and so on where its Library folder has that name already (in any ASCII
+case, as `store_restored` gives one back), cut to fit; it keeps the source's folder, paper and page size, and its
+times are its own. This is how a PDF imported once becomes a sheet per interviewee, per form, or per anything else:
+the user duplicates the notebook the file made instead of importing the file again, which still says "PDF already
+imported."
+
+- **A notebook of its own, but never the book's.** The duplicate is given no `source.ini`, so it holds no PDF's key
+  and no file record: an import, a fill and KOReader's Open this book still find the notebook the file made, and
+  "PDF already imported." stays about that one. Page names and links do not travel with it either (they are the
+  source's, keyed by its page ids): a duplicate is the pages and their ink, not a second copy of the notebook's
+  index.
+- **When and how.** The copy runs in the UI process, as Copy to notebook... does, and the menu closes on it. The new
+  card takes its place in the Library's order when it is done, and there is no toast (the owner's rule of
+  2026-11-04); a copy that cannot be made (the storage full, a page that does not read, `STORE_MAX_PAGES` pages)
+  says "Couldn't copy pages.", the toast Copy to notebook... uses for the same reasons, and the new folder is
+  removed, so nothing half a notebook is left behind.
+- **Strings**: one new text, "Duplicate" ("Duplicar" in Spanish, "Duplikuj" in Polish, "複製" in Japanese).
+- **Tests**: `test_store.rs`'s `a_duplicated_notebook_is_its_pages_once_more` (the name, folder, paper and page
+  size; the ink and the document paper copied, no `source.ini`; the next duplicate's name; the source as it was),
+  and docs/SIM.md's `more.duplicate` row, docs/TESTING.md's Scribe checks.
 
 ## Send a PDF from the Share page (2.2, issue #175)
 

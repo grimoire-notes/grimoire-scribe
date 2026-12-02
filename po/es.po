@@ -4416,6 +4416,13 @@ msgstr "Fuente Terminess en los menús"
 msgid "Save PDF to %s now"
 msgstr "Guardar el PDF en %s ahora"
 
+#. TRANSLATORS: a notebook's menu (1470 px at 44 px in bold): a notebook of its own with a copy of
+#. every page of this one, to write on separately (the PDFs one writes on, each in a notebook of its
+#. own).
+#: rust/src/library.rs
+msgid "Duplicate"
+msgstr "Duplicar"
+
 #: rust/src/library.rs
 msgid "Move to folder"
 msgstr "Mover a una carpeta"

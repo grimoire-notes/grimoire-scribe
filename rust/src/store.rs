@@ -3484,6 +3484,90 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
     0
 }
 
+/// Duplicate (2.4, issue #321): a notebook of its own holding a copy of `src`'s pages, their ink and the pictures
+/// they show, in the same order, each with an id of its own (store_copy_pages_to's rules: a page file byte for
+/// byte, a read-only one too, and an image paper's picture taken along into the new notebook's bg/). Its name is
+/// `src`'s with " 2", " 3" and so on where its Library folder has that name already (in any ASCII case, as
+/// store_restored gives one back), cut to fit; its folder, paper and page size are the source's, and its times are
+/// now. It is given no `source.ini`: it holds no PDF's key and no file record, so an import, a fill and KOReader's
+/// Open this book never take it for the book's notebook, and "PDF already imported." stays about the first. Nor do
+/// the source's page names or links travel with it. 0 with `out` (the new notebook) and `all` (the Library as it is
+/// now, read here for the names taken) updated; -1 with nothing left behind (the new folder removed) when the
+/// source has no page, a page does not read, the storage is full, or the new notebook has more pages than a
+/// notebook may hold.
+pub fn store_duplicate_notebook(src: &NotebookInfo, out: &mut NotebookInfo, all: &mut Vec<NotebookInfo>) -> i32 {
+    *out = NotebookInfo::default();
+    if src.page_ids.is_empty() {
+        return -1;
+    }
+    let _ = store_list(all);
+    let t = wall_time();
+    let taken = |n: &[u8]| all.iter().any(|o| o.folder == src.folder && o.name.as_bytes().eq_ignore_ascii_case(n));
+    let base = src.name.as_str().to_string();
+    let name = if !taken(base.as_bytes()) {
+        base.clone()
+    } else {
+        (2..1000)
+            .map(|k| {
+                let suffix = format!(" {k}");
+                format!("{}{suffix}", cut_at_bytes(&base, STORE_NAME_LEN - 1 - suffix.len()))
+            })
+            .find(|n| !taken(n.as_bytes()))
+            .unwrap_or_else(|| cut_at_bytes(&base, STORE_NAME_LEN - 1).to_string())
+    };
+    let mut nb = NotebookInfo::default();
+    let mut id = String::new();
+    store_make_id(&mut id);
+    nb.id.set(&id);
+    clean_line(&mut nb.name, name.as_bytes());
+    nb.folder = src.folder.clone();
+    nb.paper = src.paper;
+    nb.created = t;
+    nb.modified = t;
+    nb.next_page_id = 1;
+    nb.page_w = src.page_w;
+    nb.page_h = src.page_h;
+    let parent = cformat!("%s/notebooks", &g_root());
+    if mkdir_p(&parent) != 0 {
+        return -1;
+    }
+    // Two notebooks made in the same second must never share a directory: plain mkdir, and a fresh random suffix
+    // if the name is taken (as store_create).
+    let mut attempt = 0;
+    loop {
+        let dir = notebook_dir(nb.id.as_bytes()).unwrap_or_default();
+        let err = match std::fs::DirBuilder::new().mode(0o755).create(&dir) {
+            Ok(()) => break,
+            Err(e) => e.raw_os_error().unwrap_or(0),
+        };
+        if err != libc::EEXIST || attempt >= 8 {
+            qlog!("store: cannot create %s: %s", &dir, &strerror(err));
+            return -1;
+        }
+        let rnd2 = random_hex(4);
+        let mut b = nb.id.as_bytes().to_vec();
+        let at = b.len().saturating_sub(4);
+        b.truncate(at);
+        b.extend_from_slice(rnd2.as_bytes());
+        nb.id.set_bytes(&b);
+        attempt += 1;
+    }
+    // (its bg/, where the pages' pictures go, as a notebook's pictures make theirs: a new notebook has none yet)
+    let mut dst_bg = String::new();
+    if bgimage_dir(nb.id.as_str(), &mut dst_bg, 700) != 0 || mkdir_p(&dst_bg) != 0 {
+        let _ = std::fs::remove_dir_all(notebook_dir(nb.id.as_bytes()).unwrap_or_default());
+        return -1;
+    }
+    let mut copies = Vec::new();
+    if store_copy_pages_to(src, &src.page_ids, &mut nb, 0, &mut copies) != 0 {
+        let _ = std::fs::remove_dir_all(notebook_dir(nb.id.as_bytes()).unwrap_or_default());
+        return -1;
+    }
+    all.push(nb.clone());
+    *out = nb;
+    0
+}
+
 /// A page file of another size than its notebook's: an older version opened it on a screen of
 /// another size (versions before 1.1 scale every page to the screen) and wrote it so after an edit.
 /// Its points go back to the notebook's size. Rules and stroke widths are in mm, the same on every

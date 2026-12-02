@@ -3672,6 +3672,23 @@ They check the headless runner's panel; on the Kindle, check what the screen sho
     notebook it came from, its lines as thick and its gaps as wide (before 2.2 they kept their width in mm and came
     out a little thicker and wider). Undo.
 
+## 2.4, Duplicate a notebook (issue #321): device checks
+
+Not run on a Scribe yet. Automated: `test_store.rs`'s `a_duplicated_notebook_is_its_pages_once_more`, and the
+Library's `more.duplicate` row (docs/SIM.md).
+
+1. **One PDF imported, a notebook a sheet.** Copy a form PDF into `grimoire/import` and let its notebook be made;
+   on the Library, that notebook's card's `...` menu has Duplicate under Rename. Tap it:
+   a card "Name 2" appears in the same folder. Open it: every page is there, the PDF's page under the ink, and
+   writing on it leaves the first notebook as it was. Duplicate again: "Name 3".
+2. **The first notebook stays the book's.** Copy the same PDF into `grimoire/import` again: "PDF already imported."
+   as before, and KOReader's Open this book still opens the notebook the file made (the duplicate has no
+   `source.ini`; `ls /mnt/us/grimoire/notebooks/<its id>/` has none).
+3. **What a duplicate carries.** A notebook whose pages are named and linked, on a template: its duplicate has the
+   ink and the paper, and its pages are unnamed and unlinked (docs/DESIGN.md, Duplicate a notebook).
+4. **Room.** With the storage nearly full (a scan-heavy PDF, less free space than its pictures need), Duplicate says
+   "Couldn't copy pages." and no card appears.
+
 ## 2.3.1
 
 From `release/2.3.1`, cut from main at 02a4ad44: 2.3.0 with the 1404x1872 layout fixes (#360: #361 to #365, merged as

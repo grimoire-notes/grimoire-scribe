@@ -2,7 +2,11 @@
 
 ## 2.4.0 (unreleased)
 
-<!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
+- **Duplicate a notebook** (#321). A notebook's card menu has Duplicate, under Rename: a notebook of its own with
+  a copy of every page, its ink and its paper, an imported PDF's pages included, named "Name 2", "Name 3" and so
+  on in the same folder. A PDF imported once can then be a notebook per sheet it is used for, one per interviewee
+  or form, without importing the file again. The copy holds no PDF's key, so "PDF already imported." and
+  KOReader's Open this book stay about the notebook the file made; page names and links stay there too.
 
 ## 2.3.1 (2026-12-01)
 

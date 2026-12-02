@@ -281,6 +281,9 @@ const H_INK_BACK: i32 = 322;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
+// Duplicate a notebook (2.4, issue #321): its card's menu's row (store_duplicate_notebook). Numbered at the
+// issue's number, apart from other work's ids.
+const H_MORE_DUPLICATE: i32 = 323;
 // The home's global elements (2.3, issue #209): its filter chips (arg: 0 All, 1 Notebooks, 2 Folders),
 // the Sort select and its choices (arg: the sort), the Search button, the + button and its popup's rows
 // (arg: 0 notebook, 1 folder, 2 Share), the apps buttons and the All apps page.
@@ -8097,6 +8100,10 @@ fn draw_modal(a: &mut App) {
                     0,
                     ButtonStyle::Plain,
                 ),
+                // TRANSLATORS: a notebook's menu (1470 px at 44 px in bold): a notebook of its own with a copy of
+                // every page of this one, to write on separately (the PDFs one writes on, each in a notebook of its
+                // own).
+                menu_row(IconKind::Copy, tr("Duplicate"), H_MORE_DUPLICATE, 0, ButtonStyle::Plain),
                 menu_row(
                     IconKind::FolderMove,
                     tr("Move to folder"),
@@ -10007,6 +10014,25 @@ fn act(a: &mut App, h: &Hit) {
                     c_("keyboard", "Name"),
                     name.as_bytes(),
                 );
+            }
+        }
+        // Duplicate (2.4, issue #321): a notebook of its own holding a copy of this one's pages, their ink and their
+        // pictures (store_duplicate_notebook), under a name its folder has free. No source.ini: it holds no PDF's
+        // key, so "PDF already imported." and KOReader's Open this book stay about this one. The new card shows at
+        // its place in the Library's order when the copy is done (no toast: the owner, 2026-11-04).
+        H_MORE_DUPLICATE => {
+            let Some(it) = it.filter(|it| !it.is_folder) else { return };
+            let mut all = std::mem::take(&mut lib(a).books);
+            let src = all[it.nb].clone();
+            let mut dst = NotebookInfo::default();
+            let rc = store_duplicate_notebook(&src, &mut dst, &mut all);
+            lib(a).books = all;
+            lib(a).modal = Modal::None;
+            reload(a);
+            redraw(a, RefreshMode::Full);
+            if rc != 0 {
+                // (a toast as Copy to notebook...'s: Duplicate copied nothing, for the same reasons)
+                app_toast(a, tr("Couldn't copy pages."), 3000);
             }
         }
         H_MORE_MOVE | H_FMORE_MOVE => {
@@ -12361,7 +12387,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         if let Some(hit) = hit {
             name.push_str(match hit.id {
                 H_NEW=>"new",H_NEWFOLDER=>"new-folder",H_SETTINGS=>"settings",H_SHARE=>"share",H_EXIT=>"exit",
-                H_MORE_OPEN=>"more.open",H_MORE_RENAME=>"more.rename",H_MORE_PDF=>"more.pdf",H_MORE_DELETE=>"more.delete",
+                H_MORE_OPEN=>"more.open",H_MORE_RENAME=>"more.rename",H_MORE_DUPLICATE=>"more.duplicate",H_MORE_PDF=>"more.pdf",H_MORE_DELETE=>"more.delete",
                 H_MORE_GRAPH=>"more.graph",H_FMORE_GRAPH=>"fmore.graph",H_DELETE_YES=>"delete.yes",
                 H_SET_THEME=>"theme",H_NEW_CREATE=>"create",H_MORE_MOVE=>"more.move",
                 H_FMORE_RENAME=>"fmore.rename",H_FMORE_MOVE=>"fmore.move",H_FMORE_REMOVE=>"fmore.remove",
@@ -14123,6 +14149,43 @@ mod tests {
         canvas_free(&mut a.screen);
         std::env::remove_var("GRIMOIRE_STORAGE");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Duplicate (2.4, issue #321): a notebook's menu's row makes a notebook of its own in the Library with the same
+    // pages (store_duplicate_notebook; the copy's own test is test_store.rs's), under the next name its folder has
+    // free, and no toast says so (the owner's rule of 2026-11-04).
+    #[test]
+    fn a_notebooks_menu_duplicates_it() {
+        let (mut a, root) = home_app("duplicate");
+        library_enter(&mut a);
+        fn names(a: &mut App) -> Vec<String> {
+            lib(a).books.iter().map(|b| b.name.as_str().to_string()).collect()
+        }
+        let card = |a: &mut App| -> Hit {
+            let s = lib(a);
+            let entries: Vec<(bool, usize)> = s.items.iter().map(|it| (it.is_folder, it.nb)).collect();
+            let books: Vec<String> = s.books.iter().map(|b| b.name.as_str().to_string()).collect();
+            let i = entries.iter().position(|&(folder, nb)| !folder && books[nb] == "A").expect("A's card");
+            s.hits.h.iter().find(|h| h.id == H_CARD_MORE && h.arg == i as i32).copied().expect("A's menu button")
+        };
+        assert!(!names(&mut a).iter().any(|n| n == "A 2"));
+        let row = |a: &mut App, c: Hit| -> Hit {
+            act(a, &c);
+            assert_eq!(lib(a).modal, Modal::More);
+            redraw(a, RefreshMode::Ui);
+            lib(a).hits.h.iter().find(|h| h.id == H_MORE_DUPLICATE).copied().expect("the Duplicate row")
+        };
+        let c = card(&mut a);
+        let r = row(&mut a, c);
+        act(&mut a, &r);
+        assert_eq!(lib(&mut a).modal, Modal::None);
+        assert!(names(&mut a).iter().any(|n| n == "A 2") && names(&mut a).iter().any(|n| n == "A"));
+        // a second duplicate takes the name after that
+        let c = card(&mut a);
+        let r = row(&mut a, c);
+        act(&mut a, &r);
+        assert!(names(&mut a).iter().any(|n| n == "A 3") && !a.toast_visible);
+        home_done(a, root);
     }
 
     // ---- home (2.2, issue #160) ----

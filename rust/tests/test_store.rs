@@ -382,6 +382,53 @@ fn copy_and_insert_fail_without_changing_the_page_list() {
     check!(store_duplicate_page(&mut nb, 0, 1) == 0 && nb.page_ids[1] == next);
 }
 
+// Duplicate (2.4, issue #321): a notebook of its own with every page of the source, its ink and its document
+// paper, under a name its folder has free; no source.ini (so no PDF's key and no file record), and the source as
+// it was. A second duplicate takes the next name.
+fn a_duplicated_notebook_is_its_pages_once_more() {
+    let mut nb = NotebookInfo::default();
+    check!(store_create("Template", "Interviews", PAPER_NARROW, &mut nb) == 0);
+    let mut p = None;
+    check!(store_load_page(&nb, 0, 1860, 2480, &mut p) == 0);
+    let mut pg = p.unwrap();
+    pg.paper = PaperKind(0x51000123); // a document page (an import's)
+    page_add(&mut pg, squiggle(TOOL_PENCIL, 500.0));
+    check!(store_save_page(&nb, 0, &pg) == 0);
+    drop(pg);
+    // A source.ini as an import writes it: the duplicate must not carry it (it would hold the PDF's key).
+    let mut dir = String::new();
+    check!(store_notebook_dir(nb.id.as_str(), &mut dir, 700) == 0);
+    check!(write_file_atomic(&format!("{dir}/source.ini"), b"kind=paged\nbook=0123456789abcdef0123456789abcdef\n") == 0);
+    let mut all = Vec::new();
+    check!(store_list(&mut all) == 0);
+    let before = all.len();
+    let mut dst = NotebookInfo::default();
+    check!(store_duplicate_notebook(&nb, &mut dst, &mut all) == 0);
+    check!(all.len() == before + 1 && all.iter().any(|o| o.id == dst.id));
+    check!(dst.id != nb.id && dst.name.as_str() == "Template 2" && dst.folder.as_str() == "Interviews");
+    check!(dst.npages() == nb.npages() && dst.paper == nb.paper && dst.page_w == nb.page_w && dst.page_h == nb.page_h);
+    check!(dst.page_ids.len() == 1);
+    let mut q = None;
+    check!(store_load_page(&dst, 0, 1860, 2480, &mut q) == 0);
+    // (the page's paper takes a picture id of the new notebook's own: still a document page)
+    check!(q.as_ref().is_some_and(|q| q.strokes.len() == 1 && paper_is_document(q.paper)));
+    drop(q);
+    let mut dst_dir = String::new();
+    check!(store_notebook_dir(dst.id.as_str(), &mut dst_dir, 700) == 0);
+    check!(!exists(&format!("{dst_dir}/source.ini")));
+    // The next duplicate takes the name after that, and the source is as it was.
+    let mut dst2 = NotebookInfo::default();
+    check!(store_duplicate_notebook(&nb, &mut dst2, &mut all) == 0 && dst2.name.as_str() == "Template 3");
+    let mut back = NotebookInfo::default();
+    check!(
+        store_load_info(nb.id.as_str(), &mut back) == 0
+            && back.npages() == 1
+            && back.page_ids[0] == nb.page_ids[0]
+            && back.name.as_str() == "Template"
+    );
+    check!(store_delete(dst.id.as_str()) == 0 && store_delete(dst2.id.as_str()) == 0);
+}
+
 // rand() and srand(1) are the C library's, so the fuzz is the C test's
 fn srand(seed: u32) {
     // SAFETY: srand only sets the C library's generator state.
@@ -1704,6 +1751,7 @@ fn test_store() {
     run!(new_page_after_a_document_page);
     run!(copy_pages_keeps_bytes_and_order);
     run!(copy_and_insert_fail_without_changing_the_page_list);
+    run!(a_duplicated_notebook_is_its_pages_once_more);
     run!(fuzz_deserialize);
     run!(custom_music_paper_roundtrip);
     run!(settings_roundtrip);
