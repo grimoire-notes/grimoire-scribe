@@ -359,7 +359,8 @@ picture in picture from the rail, then use Firefox's own button on the picture.
 On the Kindle: right after writing, tap toolbar buttons, Library buttons and sheet rows with a
 finger while the pen still hovers; each must answer the first time. Drag the brightness slider and
 bring the pen close mid-drag: the value must stay. Type quickly on the naming keyboard. Drag the
-toolbar to the very top. Open the Graph, add a link and reopen it: the map keeps its shape. In the
+toolbar to the very top. Open the Graph, add a link and reopen it: each group keeps its shape (since 2.4.0 the view
+places the groups on the screen: docs/beta2/GRAPH-ALL.md section 12). In the
 browser, try the Live view rail, the size control and picture in picture in each browser you use.
 
 ## 2.0.0-rc.7 (device checks pending)
@@ -4085,3 +4086,27 @@ tell (read grimoire.log over SSH; it names no file):
    `files: the storage keeps no advisory locks` line (if it has, send it).
 4. **The free space**: Settings > System > About right after: the free space grew by about the toast's figure (the
    storage rounds each file up to its blocks, so About may show a little more).
+
+## 2.4, notebook names in the Graph (issue #381): device checks
+
+Not yet run on a device. The Mac's tests cover the rules (docs/beta2/GRAPH-ALL.md section 12: mapview.rs `names_tests`,
+test_graph_all `groups_are_components_with_their_home_and_box`, the scenarios `z_graph_names_*` at 1860x2480,
+1986x2648, 1920x2560 and 1404x1872, upright and sideways). On a Kindle Scribe, a 1920x2560 screen and a 1404x1872 one,
+on the device's own library:
+
+1. **First sight**: open the Graph from the Library (two fingers down) and from a notebook (Pages, Graph), upright
+   and sideways. Every notebook that has linked pages shows its name in a framed tag over its pages without zooming,
+   a notebook's groups side by side under its one name; dots are at most 30 px in radius (the first view is at most
+   1x: no larger than the layout draws them). A notebook whose linked pages are all in other notebooks' groups shows
+   its name next to its pages in one of them.
+2. **Labels**: no page label sits on a link line where there was room elsewhere, and each label is plainly its own
+   dot's (nearer it than any other).
+3. **The order**: the cards go oldest notebook first, row by row. Add a page and a link to an existing notebook and
+   open the Graph again: no other notebook changes row. Make a new notebook with a link: its card comes last (the
+   rows are cut again when the cards cross a step of the grid, or when its name is long enough that a row's names no
+   longer fit across). A turn may cut the rows again for the new shape. Select a page and rename it: nothing moves.
+4. **A tap on a name**: the view fits that notebook's pages, its name over them; a second tap shows the whole map as it
+   opened. Fit and View still give the first view back.
+5. **Nothing written**: note graph-all.ini's size and time (`ls -l --full-time /mnt/us/grimoire/graph-all.ini`) before
+   opening the Graph twice without changing a link: they stay. In Classic (Settings, theme) the tags have Classic's
+   rounded button frame.
