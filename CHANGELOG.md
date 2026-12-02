@@ -2,6 +2,23 @@
 
 ## 2.4.0 (unreleased)
 
+- **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
+  pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
+  sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the
+  screen: each notebook's groups side by side under its one name, the notebooks row by row in the order they were
+  made, so a notebook that grows does not move the others. Every map looks different once after the update (nothing
+  is rewritten: the kept layout is unchanged), and a turn may arrange the rows anew. The first view no longer zooms
+  in (at most 1x), so small maps open with smaller dots. A tap on a name shows that notebook's pages, a second tap
+  the whole map. Page labels no longer cover a link line where there is room elsewhere, and each stays nearer its
+  own dot than any other.
+- Lasso: Rotate left, Rotate right, Flip horizontal and Flip vertical under a selection (a second row of its bar),
+  one undo step each; four quarter turns give back the very ink, and the fountain, calligraphy and highlighter nibs
+  turn with it. The renderer's fingerprint now covers every pen tip, so Pages previews, cards and kept drawings are
+  drawn again once after the update (#375).
+- Settings > Updates on a platform without an updater: Grimoire checks the platform's release feed when the page
+  opens and says when a newer version is out, with the first lines of its notes, and Open (the release's page in the
+  browser) or its address and QR code (#376).
+
 <!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
 ## 2.3.1 (2026-12-01)
