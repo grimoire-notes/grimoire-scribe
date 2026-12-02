@@ -335,14 +335,16 @@ pub fn brush_max_radius(t: ToolKind, p: &ToolParams, dpi: f32) -> f32 {
 }
 
 // Default lean for a pen held nearly upright: toward the bottom right, the way a right hand
-// holds a calligraphy pen. As twice-the-edge-angle: the edge is at 90 degrees to the lean.
+// holds a calligraphy pen (toward the bottom left in tip TIP_CALLIGRAPHY_LEANS_LEFT, a stroke turned a
+// quarter or mirrored). As twice-the-edge-angle: the edge is at 90 degrees to the lean.
 // Returns (cos, sin) of that angle (the C's c2 and s2 out-parameters).
-fn nib_target(p: &ToolParams, tx: f32, ty: f32) -> (f32, f32) {
+fn nib_target(p: &ToolParams, tip: u8, tx: f32, ty: f32) -> (f32, f32) {
     // Lean direction on the page: the pen's top, projected (screen frame, y down).
     let lx = (sane(tx, -89.0, 89.0, 0.0) * PI / 180.0).tan();
     let ly = (sane(ty, -89.0, 89.0, 0.0) * PI / 180.0).tan();
     let w = brush_tilt(p, tx, ty); // 0 = too upright to trust the lean
-    let def2 = -0.5 * PI; // lean 45 deg down-right -> edge at -45 deg -> 2x = -90
+    // lean 45 deg down-right -> edge at -45 deg -> 2x = -90 (down-left: edge at 45 deg -> 2x = 90)
+    let def2 = if tip == TIP_CALLIGRAPHY_LEANS_LEFT { 0.5 * PI } else { -0.5 * PI };
     let mut a2 = def2;
     if w > 0.0 && (lx != 0.0 || ly != 0.0) {
         // Edge angle = lean + 90 deg, so twice it = 2 * lean + 180 deg.
@@ -374,7 +376,7 @@ pub fn brush_tilt_for_nib(p: &ToolParams, c2: f32, s2: f32) -> (f32, f32) {
 /// horizontal (45 = the edge rises to the right at 45 degrees). The broad edge sits at 90
 /// degrees to the pen's lean; a pen held nearly upright gets the default 45 (leaning bottom right).
 pub fn brush_nib_angle(p: &ToolParams, tilt_x: f32, tilt_y: f32) -> f32 {
-    let (c2, s2) = nib_target(p, tilt_x, tilt_y);
+    let (c2, s2) = nib_target(p, TIP_FIRST, tilt_x, tilt_y);
     // Screen angle of the edge (y down) -> pen angle above the horizontal, in 0..180.
     let mut deg = -0.5 * s2.atan2(c2) * 180.0 / PI;
     while deg < 0.0 {
@@ -599,6 +601,21 @@ pub const TIP_HIGHLIGHTER_VERTICAL: u8 = 1;
 /// page files only: the reader makes such a stroke the Ink pen's (tool TOOL_INK_PEN, tip 0) and the
 /// writer gives it back, so no stroke in memory has it (brush_tip_known leaves it out).
 pub const TIP_FINELINER_INK: u8 = 1;
+/// The tips a turned or flipped lasso selection gives a stroke whose tip has a direction (2.4, issue #375),
+/// so that it draws as the stroke turned: no pen draws them. The highlighter's fixed edge laid flat (its
+/// vertical one turned a quarter).
+pub const TIP_HIGHLIGHTER_HORIZONTAL: u8 = 2;
+/// The fountain pen's italic nib, at 40 degrees in its first tip (the page's frame, y down): turned a quarter
+/// (130 degrees), mirrored (140) and mirrored and turned (50). The four are what the eight turns and flips of a
+/// square make of 40 degrees; a variant's bit 0 says the axes were swapped, bit 1 that it was mirrored
+/// (brush_tip_turned).
+pub const TIP_FOUNTAIN_TURNED: u8 = 1;
+pub const TIP_FOUNTAIN_MIRRORED: u8 = 2;
+pub const TIP_FOUNTAIN_MIRRORED_TURNED: u8 = 3;
+/// The calligraphy pen whose pen held upright leans toward the bottom left (its first tip: the bottom right),
+/// so its broad edge rises to the right at 45 degrees where the first tip's falls: the first tip turned a
+/// quarter or mirrored. The lean the pen's tilt gives is the stroke's own (its points' tilt turns with them).
+pub const TIP_CALLIGRAPHY_LEANS_LEFT: u8 = 1;
 /// The tip this version gives new strokes of tool t.
 pub fn brush_tip_current(t: ToolKind) -> u8 {
     if t == TOOL_HIGHLIGHTER {
@@ -609,7 +626,33 @@ pub fn brush_tip_current(t: ToolKind) -> u8 {
 }
 /// Whether this version knows tip variant v of tool t (it draws an unknown one with the current tip).
 pub fn brush_tip_known(t: ToolKind, v: u8) -> bool {
-    v == TIP_FIRST || (t == TOOL_HIGHLIGHTER && v == TIP_HIGHLIGHTER_VERTICAL)
+    v == TIP_FIRST
+        || (t == TOOL_HIGHLIGHTER && (v == TIP_HIGHLIGHTER_VERTICAL || v == TIP_HIGHLIGHTER_HORIZONTAL))
+        || (t == TOOL_FOUNTAIN && v <= TIP_FOUNTAIN_MIRRORED_TURNED)
+        || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
+}
+/// The tip variant a stroke of tool t drawn with tip v takes when its points are turned by m (a quarter turn, a
+/// flip or both: a point (x, y) goes to (m[0][0] x + m[0][1] y, m[1][0] x + m[1][1] y), each row with one entry
+/// of 1 or -1, the page's frame, y down), so that it draws as the stroke turned. A tip with no direction (round)
+/// and one this version does not know stay as they are.
+pub fn brush_tip_turned(t: ToolKind, v: u8, m: [[i8; 2]; 2]) -> u8 {
+    if !brush_tip_known(t, v) {
+        return v;
+    }
+    let swap = m[0][0] == 0;
+    let mirror = (m[0][0] as i32 * m[1][1] as i32 - m[0][1] as i32 * m[1][0] as i32) < 0;
+    match t {
+        // (a fixed edge, vertical or flat: a quarter turn lays it the other way; a flip keeps it)
+        TOOL_HIGHLIGHTER if swap && v == TIP_HIGHLIGHTER_VERTICAL => TIP_HIGHLIGHTER_HORIZONTAL,
+        TOOL_HIGHLIGHTER if swap && v == TIP_HIGHLIGHTER_HORIZONTAL => TIP_HIGHLIGHTER_VERTICAL,
+        // (the nib's axis is a line, so a half turn keeps it: what is left of the turn is whether the axes swap
+        // and whether it mirrors, the variant's two bits)
+        TOOL_FOUNTAIN => v ^ (swap as u8) ^ ((mirror as u8) << 1),
+        // (the upright lean's line, y = x or y = -x: a quarter turn or a flip takes it to the other, a half turn
+        // or a flip across that line keeps it)
+        TOOL_CALLIGRAPHY => v ^ (swap != mirror) as u8,
+        _ => v,
+    }
 }
 
 // Per-tool look that is not user-tweakable.
@@ -619,7 +662,8 @@ enum NibKind {
     None, // NIB_NONE
     Italic,    // NIB_ITALIC
     BroadEdge, // NIB_BROAD_EDGE
-    Vertical,  // NIB_VERTICAL
+    /// a square-cut flat nib at a fixed angle (NIB_VERTICAL: the highlighter's vertical edge, or flat since 2.4)
+    FixedEdge,
 }
 #[derive(Clone, Copy, Debug, Default)]
 struct ToolLook {
@@ -635,6 +679,9 @@ struct ToolLook {
     /// italic: an ellipse at a fixed 40 degrees (fountain pen); broad edge: a
     /// square-cut flat nib turned by the pen's lean (calligraphy)
     nib: NibKind,
+    /// an italic or fixed edge's long axis, (cos, sin) of its angle in the page's frame (y down): the tip
+    /// variant's (a turned stroke's, brush_tip_turned)
+    axis: (f32, f32),
     // Graphite only (pencils use the defaults):
     /// tooth sampled at twice the scale: clumpy charcoal grit
     coarse: bool,
@@ -668,10 +715,12 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
             core: 0.0,
             jitter: 0.0,
             graphite: false,
-            nib: if tip == TIP_HIGHLIGHTER_VERTICAL { NibKind::Vertical } else { NibKind::None },
+            nib: if tip == TIP_HIGHLIGHTER_VERTICAL || tip == TIP_HIGHLIGHTER_HORIZONTAL { NibKind::FixedEdge } else { NibKind::None },
+            axis: if tip == TIP_HIGHLIGHTER_HORIZONTAL { (1.0, 0.0) } else { (0.0, 1.0) },
             ..z
         },
-        TOOL_FOUNTAIN => ToolLook { ink: 8, rim: 0.10, core: 0.0, jitter: 0.0, graphite: false, nib: NibKind::Italic, ..z },
+        // (40 degrees in its first tip; turned or mirrored, the axis swapped or negated: brush_tip_turned)
+        TOOL_FOUNTAIN => ToolLook { ink: 8, rim: 0.10, core: 0.0, jitter: 0.0, graphite: false, nib: NibKind::Italic, axis: italic_axis(tip), ..z },
         TOOL_CALLIGRAPHY => ToolLook { ink: 6, rim: 0.08, core: 0.0, jitter: 0.0, graphite: false, nib: NibKind::BroadEdge, ..z },
         // (the ink pen draws the fineliner's crisp black; its widths come from the pressure)
         TOOL_FINELINER | TOOL_INK_PEN => ToolLook { ink: 5, rim: 0.08, core: 0.0, jitter: 0.0, graphite: false, ..z },
@@ -683,6 +732,7 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
             jitter: 0.12,
             graphite: true,
             nib: NibKind::None,
+            axis: (0.0, 0.0),
             coarse: true,
             rough: 0.95,
             edge: 0.32,
@@ -702,6 +752,19 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
         lk.band = 0.16;
     }
     lk
+}
+
+/// The fountain pen's italic nib axis for tip variant v: 40 degrees (cos, sin; y down) in its first tip, and what
+/// a quarter turn clockwise (x, y) -> (-y, x), a mirror (x, y) -> (-x, y) and both make of it (the axis is a
+/// line: its sign does not matter).
+fn italic_axis(v: u8) -> (f32, f32) {
+    let (c, s) = (0.7660444f32, 0.6427876f32);
+    match v {
+        TIP_FOUNTAIN_TURNED => (-s, c),
+        TIP_FOUNTAIN_MIRRORED => (-c, s),
+        TIP_FOUNTAIN_MIRRORED_TURNED => (s, c),
+        _ => (c, s),
+    }
 }
 
 // Nib shapes: long axis along the edge, the short one this fraction of it.
@@ -1018,13 +1081,11 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
     let lk = look_of(b.tool, b.tip);
     // Calligraphy: the nib follows the pen's lean, lightly smoothed along the stroke (about
     // 1.5 mm), so sensor noise does not wobble the edge. Updated for every dab, inked or not.
-    let mut nca = 0.7660444f32; // italic nib at 40 degrees (fountain pen)
-    let mut nsa = 0.6427876f32;
-    if lk.nib == NibKind::Vertical {
-        nca = 0.0;
-        nsa = 1.0; // fixed vertical edge, independent of the pen's lean
-    } else if lk.nib == NibKind::BroadEdge {
-        let (c2, s2) = nib_target(&b.params, s.tilt_x, s.tilt_y);
+    // (the italic nib at its fixed angle, 40 degrees in the fountain pen's first tip, and a fixed edge, the
+    // highlighter's, independent of the pen's lean: the tip's axis)
+    let (mut nca, mut nsa) = lk.axis;
+    if lk.nib == NibKind::BroadEdge {
+        let (c2, s2) = nib_target(&b.params, b.tip, s.tilt_x, s.tilt_y);
         if !b.nib_init {
             b.nib_init = true;
             b.nib_c = c2;
@@ -1227,7 +1288,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
                         let u = fmla(dx, nca, dy * nsa);
                         let v = fmla(-dx, nsa, dy * nca) / ITALIC_RATIO;
                         d = fmla(u, u, v * v).sqrt();
-                    } else if lk.nib == NibKind::BroadEdge || lk.nib == NibKind::Vertical {
+                    } else if lk.nib == NibKind::BroadEdge || lk.nib == NibKind::FixedEdge {
                         // A flat, square-cut nib (a superellipse): crisp angled ends like a real
                         // broad-edge pen, hairlines along the edge, full width across it.
                         let u = fmla(dx, nca, dy * nsa);
