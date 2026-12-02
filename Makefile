@@ -114,7 +114,8 @@ $(WEB_GEN): $(addprefix web/,$(WEB))
 # copies the binary only when its bytes changed: an unchanged one keeps its time, and what is made
 # from it (the zip) is not made again for nothing.
 CARGO     ?= cargo
-RUST_BIN  ?= $(HOME)/.rustup/toolchains/stable-aarch64-apple-darwin/bin
+# Elsewhere (Linux), where that toolchain is not, rustup's proxies in ~/.cargo/bin.
+RUST_BIN  ?= $(or $(wildcard $(HOME)/.rustup/toolchains/stable-aarch64-apple-darwin/bin),$(HOME)/.cargo/bin)
 RTARGET   ?= $(abspath $(BUILD))/cargo
 RKINDLE   := armv7-unknown-linux-musleabihf
 RCARGO    = cd rust && $(1) PATH="$(RUST_BIN):$$PATH" CARGO_TARGET_DIR="$(RTARGET)" $(CARGO)

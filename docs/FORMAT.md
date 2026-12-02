@@ -183,7 +183,10 @@ the bottom of the page.
   screen's width), as the sleep screen does, except a page a little smaller than the screen
   (within 4% on both axes, larger on neither), which it shows at 100%, centred; the Pages view,
   the thumbnails and every export are made at the page's own size. New pages get the notebook's
-  size. A page file of another size than its notebook's (one a version before 1.1 scaled to
+  size. New notebook's Landscape (issue #357) makes a notebook with the device's size turned,
+  `page_w=2480`, `page_h=1860` on an 1860x2480 Scribe: nothing else marks it, and every reader
+  above takes it as it takes any other size (the paper starts at the page's top left as always,
+  so a landscape page has fewer rules, each as long as the page is wide). A page file of another size than its notebook's (one a version before 1.1 scaled to
   another screen, below) has its points scaled back to the notebook's size when it is opened,
   which puts the ink written on the notebook's own screen back on its lines, and is written at
   that size after an edit. Exports scale it back the same way and leave its file as it is.

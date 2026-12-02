@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.3.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-01 09:21-0600\n"
+"POT-Creation-Date: 2026-12-01 23:15+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3257,6 +3257,12 @@ msgstr ""
 
 #: rust/src/library.rs
 msgid "Library (top level)"
+msgstr ""
+
+#. TRANSLATORS: New notebook's button (268 px at 29 px, as Rename's): selected, the new notebook's pages are wider
+#. than tall, for writing with the Kindle held sideways (a board for Live view, say); unselected they are upright.
+#: rust/src/library.rs
+msgid "Landscape"
 msgstr ""
 
 #: rust/src/library.rs

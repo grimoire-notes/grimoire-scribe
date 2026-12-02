@@ -278,6 +278,8 @@ const H_DARKER_BACK: i32 = 252;
 const H_SET_INK: i32 = 320;
 const H_INK_PICK: i32 = 321;
 const H_INK_BACK: i32 = 322;
+/// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
+const H_NEW_LANDSCAPE: i32 = 323;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
@@ -589,6 +591,9 @@ pub struct LibraryState {
     /// item index for MORE / MOVE / DELETE
     target: i32,
     new_paper: PaperKind,
+    /// New notebook's Landscape is on: the notebook is made with its pages wider than tall
+    /// (store_create_oriented); off again each time the sheet opens, as the paper goes back to its first
+    new_landscape: bool,
     new_name: FixedStr<STORE_NAME_LEN>,
     #[allow(dead_code)] // (the C keeps it and reads it nowhere)
     move_page: i32,
@@ -2971,18 +2976,21 @@ fn draw_new(a: &mut App) {
             k.0 as i32,
         );
     }
-    // Under the tiles: the name with Rename at its right, the folder under them. Beside the tiles: the name, Rename
-    // under it, then the folder, down the column's left edge, the name and the folder on two lines where one does not
-    // hold them.
-    let (name_r, rn, in_y, in_w) = match side {
+    // Under the tiles: the name with Rename at its right, the folder under them with Landscape at its right. Beside
+    // the tiles: the name, Rename under it, then the folder and Landscape under it, down the column's left edge, the
+    // name and the folder on two lines where one does not hold them.
+    let (name_r, rn, in_y, in_w, land) = match side {
         None => {
             let y = ty + g.rows * g.cell_h + ui_px(20.0);
             let rn = Rect::new(in_.x + in_.w - ui_px(300.0), y, ui_px(300.0), ui_px(120.0));
-            (Rect::new(in_.x, y, in_.w - ui_px(330.0), ui_px(120.0)), rn, y + ui_px(140.0), in_.w)
+            let land = Rect::new(rn.x, y + ui_px(140.0), rn.w, rn.h);
+            (Rect::new(in_.x, y, in_.w - ui_px(330.0), ui_px(120.0)), rn, y + ui_px(140.0), in_.w - ui_px(330.0), land)
         }
         Some(sd) => {
             let rn = Rect::new(sd.x, sd.y + ui_px(140.0), ui_px(300.0), ui_px(120.0));
-            (Rect::new(sd.x, sd.y, sd.w, ui_px(120.0)), rn, rn.y + ui_px(140.0), sd.w)
+            let in_y = rn.y + ui_px(140.0);
+            let land = Rect::new(sd.x, in_y + ui_px(140.0), rn.w, rn.h);
+            (Rect::new(sd.x, sd.y, sd.w, ui_px(120.0)), rn, in_y, sd.w, land)
         }
     };
     let in_x = name_r.x;
@@ -3026,6 +3034,19 @@ fn draw_new(a: &mut App) {
             60,
         );
     }
+    // Landscape (issue #357): the notebook's pages wider than tall, its long side across; selected while it is on, as
+    // More layouts... is while a template is chosen. A notebook keeps the size it was made with (FORMAT.md, Page size).
+    // It is Rename's size where there is room, else as tall as leaves 20 px above the buttons' row (the 420 px under
+    // the tiles hold the name, the folder and the buttons, sideways at 1860 x 2480 about 100 px for it).
+    let land_bottom = match side {
+        None => in_.y + in_.h - ui_px(140.0) - ui_px(20.0),
+        Some(sd) => sd.y + sd.h,
+    };
+    let land = Rect::new(land.x, land.y, land.w, land.h.min(land_bottom - land.y).max(ui_px(80.0)));
+    // TRANSLATORS: New notebook's button (268 px at 29 px, as Rename's): selected, the new notebook's pages are wider
+    // than tall, for writing with the Kindle held sideways (a board for Live view, say); unselected they are upright.
+    ui_button(c, land, IconKind::None, tr("Landscape"), if s.new_landscape { ButtonStyle::Selected } else { ButtonStyle::Plain });
+    hits_add(&mut s.hits, land, H_NEW_LANDSCAPE, 0);
     // The four buttons along the bottom, 380 px each. Where the row has not that room (upright at 1404 x 1872, #361:
     // Create was drawn under From a file...) they share it, as the record card's four do, every label at the size the
     // one that needs it most takes in them (ui_button's smaller size, then two lines of it).
@@ -9064,10 +9085,11 @@ fn start_on_template(nb: &mut NotebookInfo, path: &str) -> bool {
 fn create_notebook(a: &mut App) {
     let mut nb = Box::<NotebookInfo>::default();
     let s = lib(a);
-    if store_create(
+    if store_create_oriented(
         s.new_name.as_str(),
         s.cur_folder.as_str(),
         s.new_paper,
+        s.new_landscape,
         &mut nb,
     ) == 0
     {
@@ -9405,6 +9427,7 @@ fn act(a: &mut App, h: &Hit) {
             s.new_name = new_name;
             s.new_name_typed = false;
             s.new_paper = PAPER_NARROW_NM;
+            s.new_landscape = false;
             s.new_tpl.clear();
             s.new_tpl_page = None;
             canvas_free(&mut s.tpl_prev);
@@ -9600,6 +9623,11 @@ fn act(a: &mut App, h: &Hit) {
             );
         }
         H_NEW_CREATE => create_notebook(a),
+        H_NEW_LANDSCAPE => {
+            let s = lib(a);
+            s.new_landscape = !s.new_landscape;
+            redraw(a, RefreshMode::Ui);
+        }
         H_NEW_FILE => files_open(a),
         H_CANCEL => close_modal(a),
         H_SETTINGS_CLOSE => close_settings(a, RefreshMode::Ui),
@@ -12580,7 +12608,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                     (true, true) => "buttons.page.prev", (true, false) => "buttons.page.next",
                     (false, true) => "gestures.page.prev", (false, false) => "gestures.page.next",
                 },
-                H_PAPER => "paper.", H_PAPER_CUSTOM => "paper.custom", H_PAPER_MORE => "paper.more", H_NEW_RENAME => "new.rename", H_NEW_FILE => "new.file",
+                H_PAPER => "paper.", H_PAPER_CUSTOM => "paper.custom", H_PAPER_MORE => "paper.more", H_NEW_RENAME => "new.rename", H_NEW_LANDSCAPE => "new.landscape", H_NEW_FILE => "new.file",
                 H_EXIT_YES => "exit.yes", H_EXIT_NO => "exit.no",
                 H_MERGE_INTO => "merge.into", H_MERGE_BOTH => "merge.both",
                 H_FILES_OPEN => "files-card.open", H_FILES_HIDE => "files-card.hide",
@@ -12806,6 +12834,9 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         csnprintf!(out, cap, "%d", s.cards_redrawn); // after background jobs that changed a card
     } else if key == "picker" {
         csnprintf!(out, cap, "%d", s.tpl_picker.open as i32); // the Templates sheet's From a notebook... pick
+    } else if key == "landscape" {
+        // New notebook's Landscape: 1 while on (the notebook will be made wider than tall, issue #357)
+        csnprintf!(out, cap, "%d", if s.new_landscape { 1 } else { 0 });
     } else if key == "paper" {
         if s.new_tpl_page.is_some() {
             csnprintf!(out, cap, "notebook");

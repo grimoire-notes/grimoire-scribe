@@ -1431,6 +1431,12 @@ msgid "Import %d picture as notebook"
 msgid_plural "Import %d pictures as notebook"
 msgstr[0] "%d枚の画像をノートとしてインポート"
 
+#. TRANSLATORS: New notebook's button (268 px at 29 px, as Rename's): selected, the new notebook's pages are wider
+#. than tall, for writing with the Kindle held sideways (a board for Live view, say); unselected they are upright.
+#: rust/src/library.rs
+msgid "Landscape"
+msgstr "横向き"
+
 #. TRANSLATORS: a held page's sheet in the Pages view, a row (about 950 px at 34 px): give the page
 #. a name (its naming keyboard, titled Page name).
 #: rust/src/browser.rs rust/src/library.rs rust/src/mapview.rs

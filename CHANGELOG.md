@@ -18,6 +18,10 @@
 - Settings > Updates on a platform without an updater: Grimoire checks the platform's release feed when the page
   opens and says when a newer version is out, with the first lines of its notes, and Open (the release's page in the
   browser) or its address and QR code (#376).
+- **Landscape notebooks** (#357). New notebook has a Landscape button: the notebook's pages are wider than tall
+  (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
+  its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
+  made with.
 
 <!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

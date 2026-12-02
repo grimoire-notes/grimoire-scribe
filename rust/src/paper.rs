@@ -1330,6 +1330,10 @@ mod tests {
             &[0xf339380e1571c675, 0xc451fc27ba2c5905, 0x7dc09262628797e5, 0xd11c4eccfbfecdb5, 0xabcffc92687cd305, 0xffdf67689a7d1025, 0xa1a577ec867b4f4d, 0x7d0a1f88d05a335d, 0x52396bab48026e79, 0x9dbffd4321094236, 0xedc263a54419970d, 0x2485b0b039a1df00, 0xac78f8b86a26e4f1, 0x68bdc0c37144fc2d, 0xb5945c44b0cbc9f2, 0x568cc9a05ff4ca05, 0x974594c5fb32a729, 0xf3cbe6c16d68763b, 0x3aef1d6ca4a158e0, 0x28f1f66fe03c1e14],
             &[0xe7a84bdcbe8df3f5, 0x7cabbef0b348ddb5, 0x36639f5ade6ed1b5, 0xaddc14c7b3e70e25, 0xeb953c33fe352e25, 0xa82d9dbfce4a6e25, 0xa734503eb2647ec7, 0xd1b520db89e101c1, 0x55e70ace33180b25, 0xacab7d54913cdda5, 0xeb9971b1bb024af5, 0xa9d94b002c86da39, 0x11e2093e79902c30, 0x7f8663019d32db01, 0x4e4a4f3020f7a6f1, 0x6cb4710b9822f9d1, 0x7b73cdd82fb99ce6, 0x73ff25ba011a9164, 0x080472098184a848, 0xf284801ba8fa76d4],
         ];
+        // The custom music layouts' clefs are the UI font's glyphs, anti-aliased by stb_truetype, the C build.rs
+        // compiles with the host's cc: their edge pixels round as clang on arm64 rounds them (tests/test_font.rs's
+        // OUTLINE_EXACT). Recorded on an Apple Silicon Mac; elsewhere those kinds are drawn but not compared.
+        let glyphs_exact = cfg!(all(target_arch = "aarch64", target_vendor = "apple"));
         let kinds = ruling_kinds();
         for (n, (w, h)) in [(1860, 2480), (1920, 2560)].into_iter().enumerate() {
             assert_eq!(kinds.len(), want[n].len());
@@ -1337,6 +1341,9 @@ mod tests {
                 let mut c = Canvas::default();
                 assert_eq!(canvas_init(&mut c, w, h), 0);
                 paper_render(&mut c, k, Rect::new(0, 0, w, h), 300.0);
+                if !glyphs_exact && i >= PAPER_VIEW_KINDS.len() {
+                    continue;
+                }
                 assert_eq!(fnv(&c), want[n][i], "kind {:#x} at {w}x{h}", k.0);
             }
         }
