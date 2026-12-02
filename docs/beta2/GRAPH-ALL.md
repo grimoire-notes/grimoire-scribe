@@ -521,7 +521,9 @@ kept map gets it at its next open, and 2.3 reading the same files still works.
    root of cards x usable width / height), fewer when a row's names would not fit across: it depends on the number
    of cards, the plot and the names, never on pages or groups, so a notebook that grows moves no other notebook to
    another row, and a notebook made later comes after the newest (the rows are cut again only when the count of
-   cards crosses a step of the grid). A turn changes the plot's shape, so it may cut the rows again. The zoom is the
+   cards crosses a step of the grid). An older notebook that gets its first link, or a group whose home passes to
+   another notebook (most of its pages are that one's now), puts a card in its place by age or takes one away, so
+   the cards after it may change rows. A turn changes the plot's shape, so it may cut the rows again. The zoom is the
    largest at which every card fits, at most 2x (14 halvings of the range, on a log scale); names may cost at most
    half of the zoom the same rows would have without them, past which only the notebooks with the most pages keep a
    band and the other names show where there is room. Room the plot has to spare is spread between the cards of a
@@ -540,7 +542,8 @@ kept map gets it at its next open, and 2.3 reading the same files still works.
    wholly inside the plot, overlaps no label or name placed before it and no dot, and no dot of another group comes
    within 16 px of it; of those spots, the first that covers no link line, else the first. The open notebook's name
    first, then the names with room kept, then by pages, the names of notebooks inside another's group last; at most
-   80 drawn and 160 tried a render.
+   80 drawn and 160 tried a render. They are drawn even when the selected pages' labels alone reach the page labels'
+   cap (a lasso of more than 80 pages below 2x).
 4. **The tag** (`name_tag`): in Gothic, the carved double octagon of Back and View scaled to the name: a 3 px frame
    with corners cut 12 px and a 2 px line 5 px inside it, solid black on white; in Classic the rounded frame of
    Classic's buttons, no inner line. 56 px tall, 18 px of room at each end, the name in the labels' bold 34 px (at
@@ -555,7 +558,9 @@ kept map gets it at its next open, and 2.3 reading the same files still works.
    lower left), above, below, 16 px from its edge. A spot is free when it lies inside the plot, overlaps no label or
    name and no other dot comes within 20 px of it (its own dot's edge is 16 px away: the label reads as that dot's);
    of the free spots the first that covers no link line (an edge grid of the drawn lines, by screen cell) is taken,
-   else the first free one. The page labels' cap (80 below 2x) counts page labels only.
+   else the first free one (the spots are tested in order only until one is free and clear of the lines). The page
+   labels' cap (80 below 2x) counts page labels only. In one notebook's view (past the caps) the lines to the anchors
+   at the plot's edge are not in the edge grid yet: a label there may cover one.
 7. **Probes** (docs/SIM.md): `islands`, `captions.missing`, `caption.K`, `name.ID`, `labels.faults`, `labels.cut`,
    `labels.forced`, `labels.far`, `rows`, `fitted`; `ui_at` reads `name.ID` over a tag.
 
@@ -580,7 +585,8 @@ scenarios that time the pump at the caps (`z_map_big`, `z_map_all_2_big`) pass.
 **Tests.** Unit (mapview.rs `names_tests`): every notebook named at first sight on all 8 screens, kept histories
 included, with the busiest page selected too; one notebook's groups side by side under its name, the slide at the
 plot's edge and no name pinned there; the 2x first view and the bit-for-bit round trips (Adjacent and back, Fit, a
-turn and back); the open page's label, then the names, then the other labels; the names' cap; the probes outside View:
+turn and back); the open page's label, then the names, then the other labels; the names drawn when the selected
+pages' labels fill the page labels' cap; the names' cap; the probes outside View:
 All; a kept graph-all.ini named and never written (bytes and time unchanged, every position the file's); a moved view
 through a rebuild, an adopted layout, and Back over its own arrangement; the tap and the second tap; a notebook named by
 its pages in another's group; a growing notebook keeps the rows and a new one comes last; groups move whole and never

@@ -1671,9 +1671,13 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
         let mut edges = None;
         let first = candidates.iter().take_while(|&&i| is_selected(v, i) || v.g.nodes[i].open).count();
         let mut pages = 0usize;
+        // (the names once, after the selected and open pages' labels: after the loop when there are no others, or
+        // when the page labels' cap was reached among the selected pages' own)
+        let mut named = !(all && v.mode == GraphMode::All);
         for (k, &i) in candidates.iter().enumerate() {
-            if k == first && all && v.mode == GraphMode::All {
+            if k == first && !named {
                 render_captions(v, c, &grid, &mut edges, pr);
+                named = true;
             }
             if k & 63 == 63 {
                 work_pump();
@@ -1683,7 +1687,7 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
             }
             pages += place_label(v, c, nav, &grid, &mut edges, pr, i) as usize;
         }
-        if first == candidates.len() && all && v.mode == GraphMode::All {
+        if !named {
             render_captions(v, c, &grid, &mut edges, pr);
         }
     }
@@ -1937,7 +1941,7 @@ fn place_label(v: &mut MapView, c: &mut Canvas, nav: &Nav, grid: &DotGrid, edges
     ];
     // (another dot's edge no nearer than gap + LABEL_NEAR; the dots' radii here have their 4 px knockouts)
     let near = gap + LABEL_NEAR - 4.0;
-    let free = spots.map(|r| {
+    let free = |r: Rect| {
         rect_intersect(r, pr) == r
             && !v.labels.iter().any(|&old| rect_overlaps(old, r))
             && if all { !grid.near(r, near, |j| j != i) } else { !(0..v.g.nodes.len()).any(|other| {
@@ -1950,13 +1954,21 @@ fn place_label(v: &mut MapView, c: &mut Canvas, nav: &Nav, grid: &DotGrid, edges
                         (cx - nearest_x).hypot(cy - nearest_y) < radius
                     })
             }) }
-    });
-    if !free.iter().any(|&f| f) {
-        return false;
+    };
+    // (the spots in order, each tested only while no free spot clear of the lines was found: the first such spot, else
+    // the first free one; the lines' grid is made at the first free spot of the render)
+    let (mut first_free, mut clear) = (None, None);
+    for (k, &s) in spots.iter().enumerate() {
+        if !free(s) {
+            continue;
+        }
+        first_free.get_or_insert(k);
+        if !edges.get_or_insert_with(|| edge_grid(v, pr)).crosses(s) {
+            clear = Some(k);
+            break;
+        }
     }
-    let lines = edges.get_or_insert_with(|| edge_grid(v, pr));
-    let clear = (0..spots.len()).find(|&k| free[k] && !lines.crosses(spots[k]));
-    let Some(k) = clear.or_else(|| (0..spots.len()).find(|&k| free[k])) else {
+    let Some(k) = clear.or(first_free) else {
         return false;
     };
     let r = spots[k];
@@ -4139,6 +4151,35 @@ mod names_tests {
         assert_eq!(v.labels.len(), v.captions + v.label_nodes.len());
         assert!(v.captions <= NAMES_MAX && v.label_nodes.len() <= LABELS_ALL);
         assert!(v.captions + v.label_nodes.len() > LABELS_ALL, "names count apart from the page labels' cap");
+    }
+
+    // The names come after the selected pages' labels even when those fill the page labels' cap below 2x (a lasso of
+    // more pages than LABELS_ALL): they are drawn all the same.
+    #[test]
+    fn the_names_are_drawn_when_the_selected_pages_fill_the_labels_cap() {
+        // (one notebook's 132 pages in a chain down 6 columns of 22, the last 20 named, the rest selected)
+        let (cols, rows) = (6u32, 22u32);
+        let n = cols * rows;
+        let names: Vec<(u32, String)> = (n - 19..=n).map(|p| (p, format!("Named {p}"))).collect();
+        let named: Vec<(u32, &str)> = names.iter().map(|(p, s)| (*p, s.as_str())).collect();
+        let links: Vec<(u32, u32)> = (1..n).map(|p| (p, p + 1)).collect();
+        let lib = vec![book("20261101-100000-aaaa", "Long chain", n, &named, &links)];
+        let mut g = laid(&lib, None);
+        for p in 1..=n {
+            let i = graph_node_in(&g, 0, p) as usize;
+            let (col, k) = ((p - 1) / rows, (p - 1) % rows);
+            let row = if col % 2 == 0 { k } else { rows - 1 - k };
+            (g.nodes[i].x, g.nodes[i].y) = (col as f32 * 300.0, row as f32 * 87.0);
+        }
+        let mut v = all_view(&g, &lib, (1860, 2480), "");
+        default_fit(&mut v);
+        assert!(v.zoom < 2.0, "{}", v.zoom);
+        v.picked = v.g.nodes.iter().map(|nd| nd.pid <= n - 20).collect();
+        draw(&mut v);
+        assert_eq!(v.label_nodes.len(), LABELS_ALL, "the cap reached among the selected pages' labels");
+        assert!(v.label_nodes.iter().all(|l| is_selected(&v, l.0)));
+        assert_eq!((v.captions, v.caption_want.len()), (1, 1), "the name drawn all the same");
+        assert_eq!(probe(&v, "labels.faults"), "0 0 0");
     }
 
     // (e) At most NAMES_MAX names a render; once the view is panned, only names of notebooks on the plot, none at its
