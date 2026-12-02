@@ -4096,13 +4096,15 @@ on the device's own library:
 
 1. **First sight**: open the Graph from the Library (two fingers down) and from a notebook (Pages, Graph), upright
    and sideways. Every notebook that has linked pages shows its name in a framed tag over its pages without zooming,
-   a notebook's groups side by side under its one name; dots are at most 60 px in radius (the first view is at most
-   2x). A notebook whose linked pages are all in another notebook's group shows its name next to those pages.
+   a notebook's groups side by side under its one name; dots are at most 30 px in radius (the first view is at most
+   1x: no larger than the layout draws them). A notebook whose linked pages are all in other notebooks' groups shows
+   its name next to its pages in one of them.
 2. **Labels**: no page label sits on a link line where there was room elsewhere, and each label is plainly its own
    dot's (nearer it than any other).
 3. **The order**: the cards go oldest notebook first, row by row. Add a page and a link to an existing notebook and
-   open the Graph again: no other notebook changes row. Make a new notebook with a link: its card comes last. A turn
-   may cut the rows again for the new shape.
+   open the Graph again: no other notebook changes row. Make a new notebook with a link: its card comes last (the
+   rows are cut again when the cards cross a step of the grid, or when its name is long enough that a row's names no
+   longer fit across). A turn may cut the rows again for the new shape. Select a page and rename it: nothing moves.
 4. **A tap on a name**: the view fits that notebook's pages, its name over them; a second tap shows the whole map as it
    opened. Fit and View still give the first view back.
 5. **Nothing written**: note graph-all.ini's size and time (`ls -l --full-time /mnt/us/grimoire/graph-all.ini`) before

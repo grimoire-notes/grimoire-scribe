@@ -1082,8 +1082,9 @@ names of those it did not name, sorted and joined by `|` (empty: every one named
 own groups; `pages-over`, `right`, `left`, `pages-under` for a notebook named by its pages in another notebook's group)
 and its notebook's name, `name.ID` notebook ID's name the same way (empty when not drawn), `labels.faults` `O F D`
 (overlapping pairs among the page labels and names, those not wholly inside the plot, names on a dot: `0 0 0`),
-`labels.cut` the page labels and names over a link line where a free spot covered none (`0`), `labels.forced` those
-over one for want of such a spot, `labels.far` the page labels nearer another dot than their own (`0`), `rows` the
+`labels.cut` the page labels and names over a link line while another of their spots was free and covered none (`0`;
+tested again from the drawn labels, names and dots, not from the render's own flag), `labels.forced` those the render
+put over one for want of such a spot, `labels.far` the page labels nearer another dot than their own (`0`), `rows` the
 arrangement's cards row by row (each row its notebooks' ids joined by `,`, the rows by ` | `), and `fitted` the
 notebook a tap on its name fitted the view to (empty for none). A name is a control: `tap panel map.name.ID` (or
 `tap library map.name.ID`) taps it, and `ui_at.X.Y` reads `name.ID` over it. The first tap fits the view to that

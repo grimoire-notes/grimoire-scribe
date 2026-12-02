@@ -126,6 +126,8 @@ pub struct MapView {
     /// line for want of a free spot that covers none) and the notebooks it was to name (each with a drawn page whose
     /// box touches the plot), in View: All of every notebook; each page label's node and rect, and the same flag
     caption_list: Vec<(u16, Rect, u8, bool)>,
+    /// each name's spots as tried (what labels.cut tests again) and the group it names (-1: its notebook's groups)
+    caption_spots: Vec<([Option<Rect>; 4], i32)>,
     caption_want: Vec<u16>,
     label_nodes: Vec<(usize, Rect, bool)>,
     /// All, View: All: where each group sits on the screen and each notebook's name goes (arrange), made with the fit
@@ -133,6 +135,9 @@ pub struct MapView {
     /// the notebook a tap on its name fitted the view to: a second tap on it fits the whole map again. None once the
     /// view is moved or fitted otherwise.
     name_fit: Option<FixedStr<STORE_ID_LEN>>,
+    /// when a tap on a name last changed the view (event ms): a pen's tap on a name or a dot sooner than PEN_REOPEN_MS
+    /// after it is the stylus bouncing, not a second tap
+    name_k: Option<u32>,
     foreign: Vec<ForeignPlace>,
     /// the backlinks generation the anchors were made at
     anchors_gen: u32,
@@ -189,19 +194,22 @@ const ZOOM_MIN: f32 = 0.25;
 const ZOOM_MAX: f32 = 6.0;
 const FIT_MIN: f32 = 0.02;
 // Every fit of the Graph of all notebooks (the open, a turn, View, the Fit key, an adopted layout, a refresh) zooms in
-// no further than this: a small map opens with dots of 21 to 60 px radius, not up to 180, and at 2x every page is
-// still a label candidate ('p. N' included). Keys and pinches still reach ZOOM_MAX, and one notebook's view (past the
-// caps) keeps ZOOM_MAX as its fit's ceiling.
-const FIT_MAX: f32 = 2.0;
-// A tap on a notebook's name fits the view to its pages, zooming in no further than this: half again the first view's
-// ceiling, so a small notebook's pages fill more of the plot without a pinch's 180 px dots.
+// no further than this: the dots at the size the layout gives them (graph_radius: 14 to 30 px radius, three quarters
+// of that for an unnamed page), never magnified at first sight (the owner's report of 2026-12-01: big dots, "zoom out
+// further at first so dots are smaller and names fit"; 2.3.1 opened small maps at up to 6x and the owner's at about
+// 1.7x). Keys and pinches still reach ZOOM_MAX, and one notebook's view (past the caps) keeps ZOOM_MAX as its fit's
+// ceiling.
+const FIT_MAX: f32 = 1.0;
+// A tap on a notebook's name fits the view to its pages, zooming in no further than this, so a small notebook's pages
+// fill more of the plot without a pinch's 180 px dots.
 const NAME_FIT_MAX: f32 = 3.0;
 // A notebook's name in the Graph of all notebooks is a tag: the theme's button frame (Gothic's carved double octagon,
 // as Back and View have it, scaled to the tag; Classic's rounded frame) round the name in the labels' bold 34 px, at
 // most 420 px of it shown. Its height (56 px: a 64 px tag as the mockup had it gave the measured libraries no more
 // names and a few page labels fewer, and a smaller first view where the height binds) and the room at its ends; the gap
-// between it and the dots it names (clear of their 4 px knockouts and of the 3 px floor's); the band a fit keeps over
-// them for it.
+// between it and the dots it names (clear of their rings, the selected one 12 px out, of the Index lozenge 8 px out and
+// of a broken link's square, 16 px from 0.7 of the radius, with 3 px for a dot drawn at the 3 px floor over a smaller
+// box); the band a fit keeps over them for it.
 fn tag_h() -> i32 {
     u(56.0)
 }
@@ -209,7 +217,32 @@ fn tag_pad() -> i32 {
     u(18.0)
 }
 fn caption_gap() -> i32 {
-    u(4.0) + 3
+    u(16.0) + 3
+}
+// A dot's marks (render): a link to the Index (a lozenge at its upper right) and a broken link (a dashed square at its
+// lower right).
+const MARK_INDEX: u8 = 1;
+const MARK_BROKEN: u8 = 2;
+fn mark_flags(n: &GraphNode) -> u8 {
+    (if n.index_links > 0 { MARK_INDEX } else { 0 }) | if n.broken > 0 { MARK_BROKEN } else { 0 }
+}
+// Whether the marks `flags` of a dot at (cx, cy), radius d on the screen, meet rect r with `air` px round them: the
+// lozenge (a diamond u8 to each tip, centred at (cx + d, cy - d)) and the square (u16 a side, from (cx, cy) + 0.7 d), as
+// render draws them.
+fn marks_meet(cx: f32, cy: f32, d: f32, flags: u8, r: Rect, air: f32) -> bool {
+    if flags & MARK_INDEX != 0 {
+        let (lx, ly) = (cx + d, cy - d);
+        let (nx, ny) = (lx.clamp(r.x as f32, (r.x + r.w) as f32), ly.clamp(r.y as f32, (r.y + r.h) as f32));
+        if (lx - nx).abs() + (ly - ny).abs() < u(8.0) as f32 + air {
+            return true;
+        }
+    }
+    flags & MARK_BROKEN != 0
+        && rect_overlaps(rect_inflate(Rect::new((cx + d * 0.7) as i32, (cy + d * 0.7) as i32, u(16.0), u(16.0)), air.ceil() as i32), r)
+}
+// The air kept round a dot's marks by a label or a name drawn near them.
+fn mark_air() -> f32 {
+    u(2.0) as f32
 }
 fn caption_band() -> i32 {
     tag_h() + caption_gap()
@@ -230,7 +263,11 @@ fn full(v: &MapView) -> Rect {
     }
 }
 fn plot(v: &MapView) -> Rect {
-    let bottom = if v.selected >= 0 { u(370.0) } else { u(170.0) };
+    plot_for(v, v.selected >= 0)
+}
+// The plot with the selected page's card up (200 px shorter) or without it.
+fn plot_for(v: &MapView, card: bool) -> Rect {
+    let bottom = if card { u(370.0) } else { u(170.0) };
     Rect {
         x: u(16.0),
         y: gui_status_h() + u(290.0),
@@ -379,6 +416,9 @@ fn label(v: &MapView, nav: &Nav, i: usize) -> String {
 // mode give the same view, bit for bit.
 fn fit_points(v: &mut MapView) {
     let r = plot(v);
+    fit_points_in(v, r);
+}
+fn fit_points_in(v: &mut MapView, r: Rect) {
     let all = v.scope == MapScope::All;
     if all && v.mode == GraphMode::All && arrange(v, r) {
         v.zoom = v.arr.zoom;
@@ -416,6 +456,24 @@ fn default_fit(v: &mut MapView) {
     fit_points(v);
     v.view_touched = false;
     v.name_fit = None;
+}
+// The fit an untouched view gets again when the model changes under it (a rename, a refresh of the library, an adopted
+// layout): View: All of every notebook is arranged for the plot it was arranged for (else the plot with no page's card
+// up), so a page selected meanwhile neither cuts the rows again nor changes the zoom. Other views: default_fit.
+fn refit(v: &mut MapView) {
+    if v.scope != MapScope::All || v.mode != GraphMode::All {
+        default_fit(v);
+        return;
+    }
+    let r = arr_plot(v);
+    fit_points_in(v, r);
+    v.view_touched = false;
+    v.name_fit = None;
+}
+// The plot View: All's groups were last arranged for, else (never arranged: a Graph opened in Adjacent) the plot with no
+// page's card up.
+fn arr_plot(v: &MapView) -> Rect {
+    if v.arr.plot.w > 0 && v.arr.plot.h > 0 { v.arr.plot } else { plot_for(v, false) }
 }
 
 // ---- the arrangement (the Graph of all notebooks, View: All) ----
@@ -644,12 +702,21 @@ fn arrange_plan(v: &MapView, pr: Rect) -> Option<Plan> {
     if bare <= 0.0 {
         return None;
     }
-    let mut room = named.clone();
+    // (room for no more names than a render draws, NAMES_MAX, in the order it draws them: the open notebook's first (one
+    // fewer when that notebook has no card of its own and is named all the same), then the biggest notebooks)
+    let mine = editor_book(v);
+    let mut by_size: Vec<usize> = (0..n).filter(|&i| named[i]).collect();
+    by_size.sort_by_key(|&i| (cards[i].0 != mine, std::cmp::Reverse(cards[i].2), i));
+    let guest_named = mine != u16::MAX && !cards.iter().any(|e| e.0 == mine)
+        && v.book_names.get(mine as usize).is_some_and(|s| !s.is_empty());
+    by_size.truncate(NAMES_MAX - guest_named as usize);
+    let mut room = vec![false; n];
+    for &i in &by_size {
+        room[i] = true;
+    }
     let mut z = p.best(&room);
     if z < NAMES_COST * bare {
         // (the most names, biggest notebooks first, that still fit at NAMES_COST x bare; then the best zoom with them)
-        let mut by_size: Vec<usize> = (0..n).filter(|&i| named[i]).collect();
-        by_size.sort_by_key(|&i| (std::cmp::Reverse(cards[i].2), i));
         let with = |m: usize| {
             let mut r = vec![false; n];
             for &i in &by_size[..m] {
@@ -754,10 +821,10 @@ fn anchor_put(v: &mut MapView, key: Option<(FixedStr<STORE_ID_LEN>, u32, (f32, f
     }
 }
 // The groups arranged again after the model under a moved view changed (an adopted layout, a rebuild): for the plot
-// they were arranged for, the view keeping its zoom.
+// they were arranged for (arr_plot), the view keeping its zoom.
 fn rearrange(v: &mut MapView) {
     if v.scope == MapScope::All && v.mode == GraphMode::All {
-        let pr = v.arr.plot;
+        let pr = arr_plot(v);
         arrange(v, pr);
     }
 }
@@ -1534,6 +1601,7 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
     // (the names and labels of this render only: the probes read 0 on the List tab and in Adjacent)
     v.captions = 0;
     v.caption_list.clear();
+    v.caption_spots.clear();
     v.caption_want.clear();
     v.label_nodes.clear();
     if v.list {render_list(v,c,nav);return;}
@@ -1674,9 +1742,11 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
         // (the names once, after the selected and open pages' labels: after the loop when there are no others, or
         // when the page labels' cap was reached among the selected pages' own)
         let mut named = !(all && v.mode == GraphMode::All);
+        // (the bands the arrangement kept for the names: the labels placed before the names keep off them if they can)
+        let bands = if named { Vec::new() } else { name_bands(v, pr) };
         for (k, &i) in candidates.iter().enumerate() {
             if k == first && !named {
-                render_captions(v, c, &grid, &mut edges, pr);
+                render_captions(v, c, &grid, &mut edges, pr, &bands);
                 named = true;
             }
             if k & 63 == 63 {
@@ -1685,10 +1755,10 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
             if all && v.zoom < 2.0 && pages >= LABELS_ALL {
                 break;
             }
-            pages += place_label(v, c, nav, &grid, &mut edges, pr, i) as usize;
+            pages += place_label(v, c, nav, &grid, &mut edges, pr, i, if named { &[] } else { &bands }) as usize;
         }
         if !named {
-            render_captions(v, c, &grid, &mut edges, pr);
+            render_captions(v, c, &grid, &mut edges, pr, &bands);
         }
     }
     canvas_reset_clip(c);
@@ -1784,7 +1854,8 @@ const LABEL_NEAR: f32 = 4.0;
 // The drawn dots by screen cell, and the largest of them: what a label or a name is tested against.
 #[derive(Default)]
 struct DotGrid {
-    cells: std::collections::HashMap<(i32, i32), Vec<(usize, f32, f32, f32)>>,
+    /// each dot: node, centre, radius with its knockout, its marks (mark_flags)
+    cells: std::collections::HashMap<(i32, i32), Vec<(usize, f32, f32, f32, u8)>>,
     reach: f32,
 }
 impl DotGrid {
@@ -1800,7 +1871,7 @@ impl DotGrid {
         for gy in y0..=y1 {
             for gx in x0..=x1 {
                 let Some(list) = self.cells.get(&(gx, gy)) else { continue };
-                for &(i, cx, cy, radius) in list {
+                for &(i, cx, cy, radius, _) in list {
                     if !counts(i) {
                         continue;
                     }
@@ -1814,6 +1885,21 @@ impl DotGrid {
         }
         false
     }
+    // Whether rect r, with mark_air() round it, covers the marks (marks_meet) of a dot that `counts`.
+    fn marks(&self, r: Rect, counts: impl Fn(usize) -> bool) -> bool {
+        let pad = self.reach * 1.5 + u(24.0) as f32;
+        let (x0, y0) = (((r.x as f32 - pad) / GRID_CELL).floor() as i32, ((r.y as f32 - pad) / GRID_CELL).floor() as i32);
+        let (x1, y1) = ((((r.x + r.w) as f32 + pad) / GRID_CELL).floor() as i32, (((r.y + r.h) as f32 + pad) / GRID_CELL).floor() as i32);
+        for gy in y0..=y1 {
+            for gx in x0..=x1 {
+                let Some(list) = self.cells.get(&(gx, gy)) else { continue };
+                if list.iter().any(|&(i, cx, cy, radius, f)| f != 0 && counts(i) && marks_meet(cx, cy, radius - 4.0, f, r, mark_air())) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 fn dot_grid(v: &MapView) -> DotGrid {
     let mut g = DotGrid::default();
@@ -1822,7 +1908,8 @@ fn dot_grid(v: &MapView) -> DotGrid {
             let (cx, cy) = screen_point(v, p);
             let radius = dot_r(v, i) + 4.0;
             g.reach = g.reach.max(radius);
-            g.cells.entry(((cx / GRID_CELL).floor() as i32, (cy / GRID_CELL).floor() as i32)).or_default().push((i, cx, cy, radius));
+            let f = mark_flags(&v.g.nodes[i]);
+            g.cells.entry(((cx / GRID_CELL).floor() as i32, (cy / GRID_CELL).floor() as i32)).or_default().push((i, cx, cy, radius, f));
         }
     }
     g
@@ -1910,62 +1997,73 @@ fn seg_meets_box(s: [f32; 4], b: (f32, f32, f32, f32)) -> bool {
     t0 <= t1
 }
 
-// Node i's label, right of its dot, else at its upper or lower right, left of it (or at its upper or lower left), above
-// or below, u16 from its edge. A spot is free when it lies wholly
-// inside the plot, overlaps no label or name placed before it, and no other dot comes nearer it than its own dot (by
-// LABEL_NEAR more: the label reads as its dot's); the first free spot that covers no link line is taken, else the first
-// free one. True when the label was drawn.
-fn place_label(v: &mut MapView, c: &mut Canvas, nav: &Nav, grid: &DotGrid, edges: &mut Option<EdgeGrid>, pr: Rect, i: usize) -> bool {
+// Node i's label spots, w x h, u16 from the edge of its dot (radius d at (x, y)): right of it, at its upper and lower
+// right, left of it, at its upper and lower left, above, below (a label goes right of its dot when it can).
+fn label_spots(x: f32, y: f32, d: f32, w: i32, h: i32) -> [Rect; 8] {
+    let r = d + u(16.0) as f32;
+    let e = r * std::f32::consts::FRAC_1_SQRT_2;
+    [
+        Rect { x: (x + r) as i32, y: y as i32 - h / 2, w, h },
+        Rect { x: (x + e) as i32, y: (y - e) as i32 - h, w, h },
+        Rect { x: (x + e) as i32, y: (y + e) as i32, w, h },
+        Rect { x: (x - r) as i32 - w, y: y as i32 - h / 2, w, h },
+        Rect { x: (x - e) as i32 - w, y: (y - e) as i32 - h, w, h },
+        Rect { x: (x - e) as i32 - w, y: (y + e) as i32, w, h },
+        Rect { x: x as i32 - w / 2, y: (y - r) as i32 - h, w, h },
+        Rect { x: x as i32 - w / 2, y: (y + r) as i32, w, h },
+    ]
+}
+// Whether spot r of node i's label is free: wholly inside plot pr, over no label or name drawn (`me` aside: the probes
+// test a drawn label's other spots), no other dot nearer it than its own (by LABEL_NEAR more: the label reads as its
+// dot's), and over no dot's marks (its own Index lozenge and broken link's square included: the label is opaque).
+fn label_free(v: &MapView, grid: &DotGrid, pr: Rect, i: usize, r: Rect, me: Option<Rect>) -> bool {
+    // (another dot's edge no nearer than u16 + LABEL_NEAR; the dots' radii here have their 4 px knockouts)
+    let near = u(16.0) as f32 + LABEL_NEAR - 4.0;
+    let (x, y) = screen_point(v, location(v, i).unwrap());
+    rect_intersect(r, pr) == r
+        && !v.labels.iter().any(|&old| Some(old) != me && rect_overlaps(old, r))
+        && !marks_meet(x, y, dot_r(v, i), mark_flags(&v.g.nodes[i]), r, mark_air())
+        && if v.scope == MapScope::All { !grid.near(r, near, |j| j != i) && !grid.marks(r, |j| j != i) } else { !(0..v.g.nodes.len()).any(|other| {
+            other != i
+                && location(v, other).is_some_and(|p| {
+                    let (cx, cy) = screen_point(v, p);
+                    let radius = v.g.nodes[other].r * v.zoom + 4.0 + near;
+                    let nearest_x = cx.clamp(r.x as f32, (r.x + r.w) as f32);
+                    let nearest_y = cy.clamp(r.y as f32, (r.y + r.h) as f32);
+                    (cx - nearest_x).hypot(cy - nearest_y) < radius
+                        || marks_meet(cx, cy, dot_r(v, other), mark_flags(&v.g.nodes[other]), r, mark_air())
+                })
+        }) }
+}
+// Node i's label at the first of its spots (label_spots) that is free (label_free) and covers no link line, else at the
+// first free one. Spots over `keep_out` (the bands kept for the names, while the selected and open pages' labels go
+// before the names) are taken only when no other spot is free. True when the label was drawn.
+fn place_label(v: &mut MapView, c: &mut Canvas, nav: &Nav, grid: &DotGrid, edges: &mut Option<EdgeGrid>, pr: Rect, i: usize, keep_out: &[(u16, Rect)]) -> bool {
     let all = v.scope == MapScope::All;
     let (x, y) = screen_point(v, location(v, i).unwrap());
-    let gap = u(16.0) as f32;
-    let r = dot_r(v, i) + gap;
     let mut name = if v.g.nodes[i].named {label(v,nav,i)} else {cformat!(tr("p. %d"),page_number(v,i) as i32)};
     if all && v.mode == GraphMode::Around && v.centre >= 0 && v.g.nodes[v.centre as usize].book != v.g.nodes[i].book {
         // (in Around, a page of another notebook than the centre's says which)
         name = format!("{name} ({})", v.book_names.get(v.g.nodes[i].book as usize).map_or("", |s| s.as_str()));
     }
     let w = font_measure(FontFace::Bold, u(34.0) as f32, &name).min(u(320.0)) + u(16.0);
-    let h = u(48.0);
-    // (right, its two diagonals, left, its two, above, below: a label goes right of its dot when it can)
-    let d = r * std::f32::consts::FRAC_1_SQRT_2;
-    let spots = [
-        Rect { x: (x + r) as i32, y: y as i32 - h / 2, w, h },
-        Rect { x: (x + d) as i32, y: (y - d) as i32 - h, w, h },
-        Rect { x: (x + d) as i32, y: (y + d) as i32, w, h },
-        Rect { x: (x - r) as i32 - w, y: y as i32 - h / 2, w, h },
-        Rect { x: (x - d) as i32 - w, y: (y - d) as i32 - h, w, h },
-        Rect { x: (x - d) as i32 - w, y: (y + d) as i32, w, h },
-        Rect { x: x as i32 - w / 2, y: (y - r) as i32 - h, w, h },
-        Rect { x: x as i32 - w / 2, y: (y + r) as i32, w, h },
-    ];
-    // (another dot's edge no nearer than gap + LABEL_NEAR; the dots' radii here have their 4 px knockouts)
-    let near = gap + LABEL_NEAR - 4.0;
-    let free = |r: Rect| {
-        rect_intersect(r, pr) == r
-            && !v.labels.iter().any(|&old| rect_overlaps(old, r))
-            && if all { !grid.near(r, near, |j| j != i) } else { !(0..v.g.nodes.len()).any(|other| {
-                other != i
-                    && location(v, other).is_some_and(|p| {
-                        let (cx, cy) = screen_point(v, p);
-                        let radius = v.g.nodes[other].r * v.zoom + 4.0 + near;
-                        let nearest_x = cx.clamp(r.x as f32, (r.x + r.w) as f32);
-                        let nearest_y = cy.clamp(r.y as f32, (r.y + r.h) as f32);
-                        (cx - nearest_x).hypot(cy - nearest_y) < radius
-                    })
-            }) }
-    };
+    let spots = label_spots(x, y, dot_r(v, i), w, u(48.0));
     // (the spots in order, each tested only while no free spot clear of the lines was found: the first such spot, else
-    // the first free one; the lines' grid is made at the first free spot of the render)
+    // the first free one; the lines' grid is made at the first free spot of the render. Off the names' bands first.)
     let (mut first_free, mut clear) = (None, None);
-    for (k, &s) in spots.iter().enumerate() {
-        if !free(s) {
-            continue;
-        }
-        first_free.get_or_insert(k);
-        if !edges.get_or_insert_with(|| edge_grid(v, pr)).crosses(s) {
-            clear = Some(k);
+    for avoid in [true, false] {
+        if !avoid && (keep_out.is_empty() || first_free.is_some()) {
             break;
+        }
+        for (k, &s) in spots.iter().enumerate() {
+            if avoid && keep_out.iter().any(|b| rect_overlaps(b.1, s)) || !label_free(v, grid, pr, i, s, None) {
+                continue;
+            }
+            first_free.get_or_insert(k);
+            if !edges.get_or_insert_with(|| edge_grid(v, pr)).crosses(s) {
+                clear = Some(k);
+                break;
+            }
         }
     }
     let Some(k) = clear.or(first_free) else {
@@ -1996,24 +2094,60 @@ fn name_tag(c: &mut Canvas, r: Rect, name: &str) {
 // The spots a name is tried at, as the caption.K probe names them.
 const SPOT_WORDS: [&str; 8] = ["over", "main-over", "under", "main-under", "pages-over", "pages-under", "right", "left"];
 
+// A name's spot over (or under) edge y of what it names, centred on x and slid sideways to stay in plot pr: none when x
+// is off the plot (an island off the plot pins no name to its edge).
+fn name_spot(pr: Rect, w: i32, x: f32, y: f32, over: bool) -> Option<Rect> {
+    if x < pr.x as f32 || x > (pr.x + pr.w) as f32 || w > pr.w {
+        return None;
+    }
+    let (h, gap) = (tag_h(), caption_gap());
+    let left = (x as i32 - w / 2).clamp(pr.x, pr.x + pr.w - w);
+    Some(Rect::new(left, if over { y.floor() as i32 - gap - h } else { y.ceil() as i32 + gap }, w, h))
+}
+// The band each card with room (arrange) kept for its notebook's name: the spot over the card its name takes first.
+fn name_bands(v: &MapView, pr: Rect) -> Vec<(u16, Rect)> {
+    v.arr.cards.iter().filter(|d| d.room).filter_map(|d| {
+        let (b0, b1) = (screen_point(v, (d.bx[0], d.bx[1])), screen_point(v, (d.bx[2], d.bx[3])));
+        name_spot(pr, name_tag_w(v, d.book), (b0.0 + b1.0) * 0.5, b0.1, true).map(|r| (d.book, r))
+    }).collect()
+}
+// Whether spot r of notebook `book`'s name is free: wholly inside plot pr, over no label or name drawn (`me` aside: the
+// probes test a drawn name's other spots), no other notebook's band (`bands`), no dot and no dot's marks, and no dot it
+// does not name (`named`) within CAPTION_CLEAR of it.
+fn name_free(v: &MapView, grid: &DotGrid, pr: Rect, bands: &[(u16, Rect)], book: u16, r: Rect, me: Option<Rect>, named: impl Fn(usize) -> bool) -> bool {
+    let clear = (u(CAPTION_CLEAR) as f32 - 4.0).max(0.0);
+    rect_intersect(r, pr) == r
+        && !v.labels.iter().any(|&l| Some(l) != me && rect_overlaps(l, r))
+        && !bands.iter().any(|b| b.0 != book && rect_overlaps(b.1, r))
+        && !grid.hits(r, None)
+        && !grid.marks(r, |_| true)
+        && !grid.near(r, clear, |i| !named(i))
+}
+// The dots a name names: a notebook's, those of its groups (their home is it); a notebook named by its pages in another's
+// group (`comp` >= 0), that group's.
+fn name_names(v: &MapView, groups: &[GraphGroup], book: u16, comp: i32, i: usize) -> bool {
+    let c = v.g.nodes[i].comp;
+    if comp >= 0 { c == comp } else { usize::try_from(c).ok().and_then(|c| groups.get(c)).is_some_and(|g| g.book == book) }
+}
+
 // Each notebook's name (the Graph of all notebooks, View: All), in its tag, placed after the selected and open pages'
-// labels and before the other pages' (render):
+// labels (which keep off the bands kept for the names when they can) and before the other pages' (render):
 // - a notebook with groups at home (most of their pages are its): over them, in the band the arrangement kept (else
 //   over its biggest group, under them, under that group);
-// - a notebook whose pages are all in another notebook's groups (a link across notebooks joined them): over its own
-//   pages there (else right or left of them, or under them).
-// A spot is centred on what it names, slid sideways to stay in the plot while its anchor's middle is inside it (an
-// island off the plot pins no name to its edge), and taken when it lies wholly inside the plot, overlaps no label or
-// name placed before it and no dot, and no dot of another group comes within CAPTION_CLEAR of it. The open notebook's
-// name first, then the names with room kept, then by pages; at most NAMES_MAX drawn and twice that tried. Of the spots
-// taken so, the first that covers no link line wins, else the first. A name is a control: a tap fits the view to its
-// notebook's pages (name_tap).
-fn render_captions(v: &mut MapView, c: &mut Canvas, grid: &DotGrid, edges: &mut Option<EdgeGrid>, pr: Rect) {
+// - a notebook whose pages are all in other notebooks' groups (a link across notebooks joined them): over its own
+//   pages in the group that holds the most of them (the first such group), else right or left of them, or under them.
+// A spot is centred on what it names (name_spot), and taken when it is free (name_free: no other notebook's band
+// either). The open notebook's name first, then the names with room kept, then by pages; at most NAMES_MAX drawn and
+// twice that tried. Of the spots taken so, the first that covers no link line wins, else the first. A name is a
+// control: a tap fits the view to its notebook's pages (name_tap).
+fn render_captions(v: &mut MapView, c: &mut Canvas, grid: &DotGrid, edges: &mut Option<EdgeGrid>, pr: Rect, bands: &[(u16, Rect)]) {
     struct Cand {
         book: u16,
         nodes: u32,
         room: bool,
         guest: bool,
+        // (a guest's: the group it is named in)
+        comp: i32,
         bx: [f32; 4],
         main: [f32; 4],
     }
@@ -2029,11 +2163,11 @@ fn render_captions(v: &mut MapView, c: &mut Canvas, grid: &DotGrid, edges: &mut 
     if !v.arr.cards.is_empty() {
         for d in &v.arr.cards {
             homed[d.book as usize] = true;
-            cands.push(Cand { book: d.book, nodes: d.nodes, room: d.room, guest: false, bx: d.bx, main: d.main });
+            cands.push(Cand { book: d.book, nodes: d.nodes, room: d.room, guest: false, comp: -1, bx: d.bx, main: d.main });
         }
     } else {
         // (nothing arranged: each notebook's groups where the layout put them, its biggest the oldest of the biggest)
-        let mut isl: Vec<Cand> = (0..nb).map(|b| Cand { book: b as u16, nodes: 0, room: false, guest: false, bx: EMPTY, main: EMPTY }).collect();
+        let mut isl: Vec<Cand> = (0..nb).map(|b| Cand { book: b as u16, nodes: 0, room: false, guest: false, comp: -1, bx: EMPTY, main: EMPTY }).collect();
         let mut biggest: Vec<(u32, u32)> = vec![(0, u32::MAX); nb];
         for gr in groups.iter().filter(|g| g.nodes > 0 && (g.book as usize) < nb) {
             let (e, m) = (&mut isl[gr.book as usize], &mut biggest[gr.book as usize]);
@@ -2049,29 +2183,44 @@ fn render_captions(v: &mut MapView, c: &mut Canvas, grid: &DotGrid, edges: &mut 
             cands.push(e);
         }
     }
-    // (the notebooks with drawn pages and no group at home: guests in another notebook's groups)
-    let mut own: Vec<(u32, [f32; 4])> = vec![(0, EMPTY); nb];
+    // (the notebooks with drawn pages and no group at home: guests in other notebooks' groups, each named by its pages in
+    // the group that holds the most of them, the first such group)
+    let mut guests: Vec<(u16, i32, f32, f32, f32)> = Vec::new();
     for i in 0..v.g.nodes.len() {
-        let b = v.g.nodes[i].book as usize;
-        if b < nb && !homed[b] {
+        let n = &v.g.nodes[i];
+        if (n.book as usize) < nb && !homed[n.book as usize] {
             if let Some((x, y)) = location(v, i) {
-                let r = v.g.nodes[i].r;
-                let e = &mut own[b];
-                e.0 += 1;
-                e.1 = [e.1[0].min(x - r), e.1[1].min(y - r), e.1[2].max(x + r), e.1[3].max(y + r)];
+                if guests.try_reserve(1).is_err() {
+                    break;
+                }
+                guests.push((n.book, n.comp, x, y, n.r));
             }
         }
     }
-    for (b, e) in own.into_iter().enumerate() {
-        if e.0 > 0 {
-            cands.push(Cand { book: b as u16, nodes: e.0, room: false, guest: true, bx: e.1, main: e.1 });
+    guests.sort_unstable_by_key(|e| (e.0, e.1));
+    let mut k = 0;
+    while k < guests.len() {
+        let book = guests[k].0;
+        let (mut total, mut best) = (0u32, (0u32, -1i32, EMPTY));
+        while k < guests.len() && guests[k].0 == book {
+            let comp = guests[k].1;
+            let (mut cnt, mut bx) = (0u32, EMPTY);
+            while k < guests.len() && guests[k].0 == book && guests[k].1 == comp {
+                let (_, _, x, y, r) = guests[k];
+                bx = [bx[0].min(x - r), bx[1].min(y - r), bx[2].max(x + r), bx[3].max(y + r)];
+                cnt += 1;
+                k += 1;
+            }
+            total += cnt;
+            if cnt > best.0 {
+                best = (cnt, comp, bx);
+            }
         }
+        cands.push(Cand { book, nodes: total, room: false, guest: true, comp: best.1, bx: best.2, main: best.2 });
     }
     let mine = editor_book(v);
     cands.sort_by_key(|d| (d.book != mine, d.guest, !d.room, std::cmp::Reverse(d.nodes), d.book));
     let (h, gap) = (tag_h(), caption_gap());
-    let clear = (u(CAPTION_CLEAR) as f32 - 4.0).max(0.0);
-    let comp_home = |i: usize| usize::try_from(v.g.nodes[i].comp).ok().and_then(|c| groups.get(c)).map(|g| g.book);
     let mut tried = 0usize;
     for d in &cands {
         let (b0, b1) = (screen_point(v, (d.bx[0], d.bx[1])), screen_point(v, (d.bx[2], d.bx[3])));
@@ -2095,14 +2244,7 @@ fn render_captions(v: &mut MapView, c: &mut Canvas, grid: &DotGrid, edges: &mut 
             continue;
         }
         let (m0, m1) = (screen_point(v, (d.main[0], d.main[1])), screen_point(v, (d.main[2], d.main[3])));
-        // (a spot over or under an edge y, centred on x: none when x is off the plot)
-        let at = |x: f32, y: f32, over: bool| -> Option<Rect> {
-            if x < pr.x as f32 || x > (pr.x + pr.w) as f32 {
-                return None;
-            }
-            let left = (x as i32 - w / 2).clamp(pr.x, pr.x + pr.w - w);
-            Some(Rect::new(left, if over { y.floor() as i32 - gap - h } else { y.ceil() as i32 + gap }, w, h))
-        };
+        let at = |x: f32, y: f32, over: bool| name_spot(pr, w, x, y, over);
         // (a spot beside the box, level with its middle: none when that is off the plot)
         let beside = |right: bool| -> Option<Rect> {
             let y = (b0.1 + b1.1) * 0.5;
@@ -2120,16 +2262,7 @@ fn render_captions(v: &mut MapView, c: &mut Canvas, grid: &DotGrid, edges: &mut 
         } else {
             [(1, at(mmid, m0.1, true)), (3, at(mmid, m1.1, false)), (0, at(bmid, b0.1, true)), (2, at(bmid, b1.1, false))]
         };
-        // (the dots it names: a notebook's, those of its groups; a guest's, those of the groups its pages are in)
-        let mut comps: Vec<i32> = Vec::new();
-        if d.guest {
-            comps.extend(v.g.nodes.iter().filter(|n| n.book == d.book).map(|n| n.comp));
-            comps.sort_unstable();
-            comps.dedup();
-        }
-        let named = |i: usize| if d.guest { comps.binary_search(&v.g.nodes[i].comp).is_ok() } else { comp_home(i) == Some(d.book) };
-        let free = spots.map(|(k, r)| r.filter(|&r| rect_intersect(r, pr) == r && !v.labels.iter().any(|&l| rect_overlaps(l, r))
-            && !grid.hits(r, None) && !grid.near(r, clear, |i| !named(i))).map(|r| (k, r)));
+        let free = spots.map(|(k, r)| r.filter(|&r| name_free(v, grid, pr, bands, d.book, r, None, |i| name_names(v, &groups, d.book, d.comp, i))).map(|r| (k, r)));
         if free.iter().all(|f| f.is_none()) {
             continue;
         }
@@ -2137,12 +2270,13 @@ fn render_captions(v: &mut MapView, c: &mut Canvas, grid: &DotGrid, edges: &mut 
         let lines = edges.get_or_insert_with(|| edge_grid(v, pr));
         let clear_of_lines = free.iter().flatten().find(|&&(_, r)| !lines.crosses(r)).copied();
         let Some((spot, r)) = clear_of_lines.or_else(|| free.iter().flatten().next().copied()) else { continue };
-        if v.labels.try_reserve(1).is_err() || v.caption_list.try_reserve(1).is_err() || v.hits.try_reserve(1).is_err() {
+        if v.labels.try_reserve(1).is_err() || v.caption_list.try_reserve(1).is_err() || v.caption_spots.try_reserve(1).is_err() || v.hits.try_reserve(1).is_err() {
             break;
         }
         name_tag(c, r, name);
         v.labels.push(r);
         v.caption_list.push((d.book, r, spot, clear_of_lines.is_none()));
+        v.caption_spots.push((spots.map(|s| s.1), d.comp));
         v.hits.push(MapHit { rect: r, kind: MapHitKind::Name(d.book), centre: ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32), radius: 0.0 });
         v.captions += 1;
     }
@@ -2320,12 +2454,18 @@ pub fn mapview_pointer(v: &mut MapView, a: &mut App, nav: &Nav, phase: i32, e: &
     } else {
         RECT_EMPTY
     };
-    match hit(v, e.x, e.y) {
+    let pen = e.type_ == InType::PenUp || e.type_ == InType::PenLeave;
+    let kind = hit(v, e.x, e.y);
+    if pen && matches!(kind, Some(MapHitKind::Node(_) | MapHitKind::Name(_))) && v.name_k.is_some_and(|t| e.t_ms.wrapping_sub(t) < PEN_REOPEN_MS) {
+        // (a pen's tap on a name reaching the app as two, as on the Kindle: the second, on the view the first made, is
+        // the stylus bouncing, neither a second tap on the name nor a tap on a dot now under it)
+        return MapResult::None;
+    }
+    match kind {
         Some(MapHitKind::Node(i)) => {
             // A tap selects, a tap on the selected node opens it, by pen as by finger (2.0.0-rc.12: a pen's
             // tap often reached the Kindle as two, which selected and opened at once).
             // A tap on the primary of a selection of several selects it alone first.
-            let pen = e.type_ == InType::PenUp || e.type_ == InType::PenLeave;
             let alone = selected == i as i32 && !had_picked;
             if alone && !(pen && e.t_ms.wrapping_sub(v.selected_k) < PEN_REOPEN_MS) {
                 return open_result(v, i);
@@ -2341,7 +2481,10 @@ pub fn mapview_pointer(v: &mut MapView, a: &mut App, nav: &Nav, phase: i32, e: &
             return MapResult::Target(l.target);
         }
         Some(MapHitKind::Link(_)) => {}
-        Some(MapHitKind::Name(b)) => name_tap(v, b),
+        Some(MapHitKind::Name(b)) => {
+            name_tap(v, b);
+            v.name_k = Some(e.t_ms);
+        }
         Some(MapHitKind::Anchor(i)) => {
             let f = &v.foreign[i];
             // (a broken link of another notebook than the editor's is repaired from that notebook)
@@ -2540,7 +2683,7 @@ pub fn mapview_tick(v: &mut MapView, _a: &mut App, now: u32) -> MapResult {
                 rearrange(v);
                 anchor_put(v, anchor);
             } else {
-                default_fit(v);
+                refit(v);
             }
             v.layout = MapLayout::Done;
         } else {
@@ -2602,16 +2745,21 @@ fn rebuild_all(v: &mut MapView, a: &mut App, nb: &NotebookInfo, nav: &Nav, open_
     v.selected = find(&v.g, selected);
     v.centre = find(&v.g, centre);
     picked_find(v, &picked);
-    if v.mode == GraphMode::Around && !around(v, v.centre) {
+    let was_around = v.mode == GraphMode::Around;
+    if was_around && !around(v, v.centre) {
         v.mode = GraphMode::All;
     }
-    // (View: All: the groups arranged again for the new model; an untouched view is its fit, a moved one keeps its dot)
+    // (View: All: the groups arranged again for the new model; an untouched view is its fit (refit: for the plot it was
+    // arranged for, whatever is selected), a moved one keeps its dot; Adjacent turned to View: All, its centre gone, is
+    // fitted, as the View button's turn is)
     if v.mode == GraphMode::All {
-        if v.view_touched {
+        if was_around {
+            default_fit(v);
+        } else if v.view_touched {
             rearrange(v);
             anchor_put(v, look);
         } else {
-            default_fit(v);
+            refit(v);
         }
     }
     save(v);
@@ -2655,7 +2803,7 @@ pub fn mapview_library_refresh(v: &mut MapView, a: &mut App, nb: &NotebookInfo, 
         v.needs_redraw = false;
     }
     if !v.view_touched {
-        default_fit(v);
+        refit(v);
     }
     v.needs_redraw
 }
@@ -2689,6 +2837,25 @@ pub fn mapview_rebuild(v: &mut MapView, a: &mut App, nb: &NotebookInfo, nav: &Na
     save(v);
     v.needs_redraw = true;
     true
+}
+// The page labels and names the last render drew over a link line while another of their spots was free (label_free,
+// name_free: tested against every label and name drawn, so free then too) and covered none. The render's own flag
+// (forced) plays no part.
+fn labels_cut(v: &MapView) -> usize {
+    let pr = plot(v);
+    let lines = edge_grid(v, pr);
+    let grid = if v.scope == MapScope::All { dot_grid(v) } else { DotGrid::default() };
+    let pages = v.label_nodes.iter().filter(|&&(i, r, _)| {
+        let Some((x, y)) = location(v, i).map(|p| screen_point(v, p)) else { return false };
+        lines.crosses(r) && label_spots(x, y, dot_r(v, i), r.w, r.h).iter().any(|&s| s != r && label_free(v, &grid, pr, i, s, Some(r)) && !lines.crosses(s))
+    }).count();
+    let bands = name_bands(v, pr);
+    let groups = graph_groups(&v.g);
+    let names = v.caption_list.iter().zip(&v.caption_spots).filter(|&(&(b, r, _, _), &(spots, comp))| {
+        lines.crosses(r) && spots.iter().flatten().any(|&s| s != r && !lines.crosses(s)
+            && name_free(v, &grid, pr, &bands, b, s, Some(r), |i| name_names(v, &groups, b, comp, i)))
+    }).count();
+    pages + names
 }
 // The page labels the last render drew nearer another dot than their own (dot edge to label, px).
 fn labels_far(v: &MapView) -> usize {
@@ -2761,11 +2928,7 @@ pub fn mapview_probe(v: &MapView, key: &str, out: &mut String) -> bool {
         }
         // (page labels and names over a link line where a free spot covered none: 0; those over one for want of such a
         // spot)
-        "labels.cut" => {
-            let lines = edge_grid(v, plot(v));
-            let pages = v.label_nodes.iter().filter(|l| !l.2 && lines.crosses(l.1)).count();
-            out.push_str(&(pages + v.caption_list.iter().filter(|c| !c.3 && lines.crosses(c.1)).count()).to_string());
-        }
+        "labels.cut" => out.push_str(&labels_cut(v).to_string()),
         "labels.forced" => out.push_str(&(v.label_nodes.iter().filter(|l| l.2).count() + v.caption_list.iter().filter(|c| c.3).count()).to_string()),
         // (page labels nearer another dot than their own: 0)
         "labels.far" => out.push_str(&labels_far(v).to_string()),
@@ -3955,7 +4118,7 @@ mod names_tests {
         [p.0, p.1, q.0, q.1]
     }
     // The first view: every notebook with a drawn page named, no label or name over another or off the plot, no name on
-    // a dot, no page label nearer another dot than its own or over a link line, at most 2x, every dot inside the plot.
+    // a dot, no page label nearer another dot than its own or over a link line, at most 1x, every dot inside the plot.
     fn assert_first_sight(v: &MapView, what: &str) {
         let pr = plot(v);
         assert_eq!(probe(v, "captions.missing"), "", "{what}");
@@ -4073,18 +4236,28 @@ mod names_tests {
         assert_eq!((v.captions, v.caption_want.len()), (0, 1));
     }
 
-    // (c) The Graph of all notebooks opens at most 2x (a linked pair at exactly 2x, dots of at most 60 px), with the
-    // names' band inside the plot; Adjacent stops at 2x too; one notebook's view keeps its own ceiling; and All, then
+    // (c) The Graph of all notebooks opens at most 1x (a linked pair at exactly 1x, dots of at most 30 px; the library
+    // shaped like the owner's too), with the names' band inside the plot; Adjacent stops at 1x too; one notebook's view keeps its own ceiling; and All, then
     // Adjacent, then All again, the Fit key, and a turn and back give the same view and arrangement, bit for bit.
     #[test]
-    fn the_first_view_opens_at_most_2x_and_comes_back_bit_for_bit() {
+    fn the_first_view_opens_at_most_1x_and_comes_back_bit_for_bit() {
         let lib = vec![meal(&[(1, 2)]), daily()];
         let g = laid(&lib, None);
         for size in SCREENS {
             let mut v = all_view(&g, &lib, size, "");
             default_fit(&mut v);
             assert_eq!(v.zoom, FIT_MAX, "{size:?}");
-            assert!((0..v.g.nodes.len()).all(|i| dot_r(&v, i) <= 60.0), "{size:?}");
+            assert!((0..v.g.nodes.len()).all(|i| dot_r(&v, i) <= GRAPH_R_MIN + GRAPH_R_SPAN), "{size:?}");
+        }
+        // (the library shaped like the owner's: its dots at the size the layout gives them, never larger, where 2.3.1
+        // opened it at 1.6 to 1.7x)
+        let lib = mixed(false);
+        let g = laid(&lib, None);
+        for size in SCREENS {
+            let mut v = all_view(&g, &lib, size, "");
+            default_fit(&mut v);
+            let big = (0..v.g.nodes.len()).map(|i| dot_r(&v, i)).fold(0.0f32, f32::max);
+            assert!(big <= GRAPH_R_MIN + GRAPH_R_SPAN, "{size:?}: a dot of {big} px");
         }
         let lib = vec![thesis(), garden(), daily()];
         let g = laid(&lib, None);
@@ -4112,7 +4285,7 @@ mod names_tests {
             default_fit(&mut v);
             assert_eq!((v.zoom, v.ox, v.oy, v.arr.off.clone()), first, "{size:?}: a turn and back");
         }
-        // One notebook's view (past the caps) still fits a two-page map past 2x.
+        // One notebook's view (past the caps) still fits a two-page map past 1x.
         let nb = NotebookInfo { page_ids: vec![1, 2], ..Default::default() };
         let mut nav = Nav::default();
         nav_init(&mut nav);
@@ -4587,7 +4760,7 @@ mod names_tests {
     #[test]
     fn a_name_keeps_clear_of_other_groups_dots_but_not_its_own() {
         let mut g = DotGrid::default();
-        g.cells.entry((0, 0)).or_default().push((0, 50.0, 50.0, 10.0));
+        g.cells.entry((0, 0)).or_default().push((0, 50.0, 50.0, 10.0, 0));
         g.reach = 10.0;
         let r = Rect::new(70, 40, 100, 20);
         assert!(!g.hits(r, None));
@@ -4619,6 +4792,375 @@ mod names_tests {
         }
         eprintln!("  arrange: 8000 pages in 4000 groups, {best:.1} ms");
         assert!(best < 50.0, "{best} ms");
+    }
+
+    // ---- the review's findings (PR #382) ----
+
+    // Whether a dot's marks (its Index lozenge, its broken link's square, as render draws them) meet rect r.
+    fn mark_meets(v: &MapView, i: usize, r: Rect) -> bool {
+        let Some(p) = location(v, i) else { return false };
+        let (x, y) = screen_point(v, p);
+        let (n, d) = (v.g.nodes[i], dot_r(v, i));
+        let lozenge = n.index_links > 0 && {
+            let (cx, cy) = (x + d, y - d);
+            let (nx, ny) = (cx.clamp(r.x as f32, (r.x + r.w) as f32), cy.clamp(r.y as f32, (r.y + r.h) as f32));
+            (cx - nx).abs() + (cy - ny).abs() < u(8.0) as f32
+        };
+        let square = n.broken > 0 && rect_overlaps(Rect::new((x + d * 0.7) as i32, (y + d * 0.7) as i32, u(16.0), u(16.0)), r);
+        lozenge || square
+    }
+
+    // The open page's label, and a selected page's, keep out of the band the arrangement kept for a notebook's name when
+    // they can. A card's top page with a link going down to its right at 20 degrees: its label's right spot is on the
+    // line and its upper right in the band; the card is tall, so its bottom is at the plot's and there is no room under
+    // it. The name still shows in its band, from the notebook and with that page selected.
+    #[test]
+    fn the_open_and_selected_pages_labels_leave_the_names_band_to_the_name() {
+        const ID: &str = "20261101-100000-aaaa";
+        let lib = vec![book(ID, "A notebook with a long name", 6, &[(1, "Top page"), (2, "Side page"), (3, "Bottom page")], &[(1, 2), (1, 3)])];
+        let place = |g: &mut GraphModel| {
+            for (p, x, y) in [(1u32, 0.0f32, 0.0f32), (2, 300.0, 109.0), (3, 0.0, 2400.0)] {
+                let i = graph_node_in(g, 0, p) as usize;
+                (g.nodes[i].x, g.nodes[i].y) = (x, y);
+            }
+        };
+        let mut opened = laid(&lib, Some((ID, 1)));
+        place(&mut opened);
+        let mut plain = laid(&lib, None);
+        place(&mut plain);
+        for size in SCREENS {
+            let mut v = all_view(&opened, &lib, size, ID);
+            default_fit(&mut v);
+            draw(&mut v);
+            assert_eq!(probe(&v, "captions.missing"), "", "{size:?}: from the notebook");
+            assert_eq!(v.caption_list[0].2, 0, "{size:?}: from the notebook, in its band");
+            assert_eq!(probe(&v, "labels.faults"), "0 0 0", "{size:?}");
+            let mut v = all_view(&plain, &lib, size, "");
+            default_fit(&mut v);
+            v.selected = graph_node_in(&v.g, 0, 1);
+            draw(&mut v);
+            assert_eq!(probe(&v, "captions.missing"), "", "{size:?}: selected");
+            assert_eq!(v.caption_list[0].2, 0, "{size:?}: selected, in its band");
+        }
+    }
+
+    // A notebook whose pages are in two other notebooks' groups (one link into each) is named next to one of its pages,
+    // not over the gap between the groups.
+    #[test]
+    fn a_notebook_with_pages_in_two_groups_is_named_by_one_of_them() {
+        const A: &str = "20261001-100000-0a0a";
+        const B: &str = "20261002-100000-0b0b";
+        const C: &str = "20261003-100000-0c0c";
+        let mut gamma = book(C, "Gamma", 4, &[(1, "Gamma one"), (2, "Gamma two")], &[]);
+        to_other(&mut gamma, 1, A, 1);
+        to_other(&mut gamma, 2, B, 3);
+        let lib = vec![
+            book(A, "Alpha", 3, &[(1, "Alpha one"), (2, "Alpha two"), (3, "Alpha three")], &[(1, 2), (2, 3)]),
+            book(B, "Beta", 3, &[(1, "Beta one"), (2, "Beta two"), (3, "Beta three")], &[(1, 2), (2, 3)]),
+            gamma,
+        ];
+        let g = laid(&lib, None);
+        let c = g.books.iter().position(|b| *b == C).unwrap() as u16;
+        let comps: std::collections::BTreeSet<i32> = g.nodes.iter().filter(|n| n.book == c).map(|n| n.comp).collect();
+        assert_eq!(comps.len(), 2, "Gamma's pages in two groups");
+        for size in SCREENS {
+            let mut v = all_view(&g, &lib, size, "");
+            default_fit(&mut v);
+            draw(&mut v);
+            assert!(v.arr.cards.iter().all(|d| d.book != c), "{size:?}: no group at home");
+            assert_eq!(probe(&v, "captions.missing"), "", "{size:?}");
+            let (_, r, spot, _) = *v.caption_list.iter().find(|e| e.0 == c).unwrap();
+            assert!(spot >= 4, "{size:?}: by its own pages");
+            let near = (0..v.g.nodes.len()).filter(|&i| v.g.nodes[i].book == c).any(|i| {
+                let (x, y) = screen_point(&v, location(&v, i).unwrap());
+                let d = dot_r(&v, i);
+                let gx = ((x - d) - (r.x + r.w) as f32).max(r.x as f32 - (x + d)).max(0.0);
+                let gy = ((y - d) - (r.y + r.h) as f32).max(r.y as f32 - (y + d)).max(0.0);
+                gx.hypot(gy) <= (caption_gap() + 1) as f32
+            });
+            assert!(near, "{size:?}: {r:?} next to one of Gamma's pages");
+        }
+    }
+
+    // An untouched view is not arranged anew for the shorter plot a selected page's card leaves: a rename (the model built
+    // again with the page selected), a refresh of the library and an adopted layout keep the arrangement, the zoom and
+    // the offsets the open made, bit for bit.
+    #[test]
+    fn an_untouched_view_keeps_its_arrangement_through_a_rename_a_refresh_and_an_adopted_layout() {
+        let (root, a, anav) = library_root("untouched");
+        let mut app = App { w: 2480, h: 1860, dpi: 300.0, ..Default::default() };
+        canvas_init(&mut app.screen, app.w, app.h);
+        let mut v = MapView::default();
+        assert!(mapview_open_scoped(&mut v, &mut app, &a, &anav, 1, false, None));
+        let seen = |v: &MapView| {
+            let off: Vec<(u32, u32)> = v.arr.off.iter().map(|o| (o.0.to_bits(), o.1.to_bits())).collect();
+            (v.arr.plot, v.arr.per_row, v.zoom.to_bits(), v.ox.to_bits(), v.oy.to_bits(), off)
+        };
+        let first = seen(&v);
+        assert!(!v.view_touched && !v.arr.cards.is_empty());
+        v.selected = node_spec(&v, &format!("{}:2", a.id.as_str()));
+        assert!(v.selected >= 0 && plot(&v) != first.0, "the card shortens the plot");
+        assert!(mapview_rebuild(&mut v, &mut app, &a, &anav, 1));
+        assert!(v.selected >= 0 && !v.view_touched);
+        assert_eq!(seen(&v), first, "a rename");
+        v.index_gen = libindex_generation().wrapping_add(1);
+        mapview_library_refresh(&mut v, &mut app, &a, &anav, now_ms().wrapping_add(5000));
+        assert_eq!(v.index_gen, libindex_generation(), "refreshed");
+        assert_eq!(seen(&v), first, "a refresh");
+        v.layout = MapLayout::Running;
+        v.job_done = true;
+        mapview_tick(&mut v, &mut app, now_ms().wrapping_add(10_000));
+        assert_eq!(v.layout, MapLayout::Done);
+        assert_eq!(seen(&v), first, "an adopted layout");
+        mapview_close(&mut v);
+        while bg_busy() {
+            let mut k = -1;
+            bg_poll_job(Some(&mut k), None);
+            sleep_ms(2);
+        }
+        mapview_forget_all_ini();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // A name keeps clear of every dot's rings (the selected ring reaches 12 px out) and of every dot's marks (the Index
+    // lozenge, a broken link's square), and so does every page label.
+    #[test]
+    fn names_and_labels_keep_clear_of_every_dots_rings_and_marks() {
+        for lib in [mixed(false), vec![physics(true), daily()], vec![thesis(), garden(), daily()]] {
+            let mut g = laid(&lib, None);
+            for n in &mut g.nodes {
+                (n.index_links, n.broken) = (1, 1);
+            }
+            for size in SCREENS {
+                let mut v = all_view(&g, &lib, size, "");
+                default_fit(&mut v);
+                draw(&mut v);
+                assert_eq!(probe(&v, "captions.missing"), "", "{size:?}");
+                for i in 0..v.g.nodes.len() {
+                    let (x, y) = screen_point(&v, location(&v, i).unwrap());
+                    for &(b, r, _, _) in &v.caption_list {
+                        let (nx, ny) = (x.clamp(r.x as f32, (r.x + r.w) as f32), y.clamp(r.y as f32, (r.y + r.h) as f32));
+                        assert!((x - nx).hypot(y - ny) >= dot_r(&v, i) + 12.0, "{size:?}: notebook {b}'s name {r:?} over node {i}'s ring");
+                        assert!(!mark_meets(&v, i, r), "{size:?}: notebook {b}'s name {r:?} over node {i}'s marks");
+                    }
+                    for &(j, r, _) in &v.label_nodes {
+                        assert!(!mark_meets(&v, i, r), "{size:?}: node {j}'s label {r:?} over node {i}'s marks");
+                    }
+                }
+            }
+        }
+    }
+
+    // A page label keeps clear of its own dot's Index lozenge and broken link's square: a chain's middle page, its right
+    // and left spots on the line, takes neither the diagonal over its lozenge nor the one over its square.
+    #[test]
+    fn a_label_keeps_clear_of_its_dots_marks() {
+        // (notebooks with no name, so no name over the middle page takes its upper right first)
+        let lib = vec![
+            book("20261101-100000-aaaa", "", 5, &[(1, "First page"), (2, "Middle page"), (3, "Last page")], &[(1, 2), (2, 3)]),
+            book("20261102-100000-bbbb", "", 5, &[(1, "First page"), (2, "Middle page"), (3, "Last page"), (4, "Far page")], &[(1, 2), (2, 3), (2, 4)]),
+        ];
+        for (b, marks) in [(0usize, (1, 0)), (1, (0, 1)), (1, (1, 1))] {
+            let one = vec![lib[b].clone()];
+            let mut g = laid(&one, None);
+            let at = |g: &GraphModel, p: u32| graph_node_in(g, 0, p) as usize;
+            for (p, x, y) in [(1u32, 0.0f32, 0.0f32), (2, 400.0, 0.0), (3, 800.0, 0.0), (4, 683.0, -283.0)] {
+                if p <= one[0].pages.len() as u32 && graph_node_in(&g, 0, p) >= 0 {
+                    let i = at(&g, p);
+                    (g.nodes[i].x, g.nodes[i].y) = (x, y);
+                }
+            }
+            let mid = at(&g, 2);
+            (g.nodes[mid].index_links, g.nodes[mid].broken) = marks;
+            for size in SCREENS {
+                for zoomed in [false, true] {
+                    let mut v = all_view(&g, &one, size, "");
+                    default_fit(&mut v);
+                    if zoomed {
+                        // (zoomed in 2x about the middle page, as the keys do)
+                        let pr = plot(&v);
+                        let (cx, cy) = location(&v, mid).unwrap();
+                        v.zoom = 2.0;
+                        v.ox = cx - (pr.x + pr.w / 2) as f32 / v.zoom;
+                        v.oy = cy - (pr.y + pr.h / 2) as f32 / v.zoom;
+                    }
+                    draw(&mut v);
+                    let r = v.label_nodes.iter().find(|l| l.0 == mid).map(|l| l.1).expect("the middle page's label");
+                    assert!(!mark_meets(&v, mid, r), "notebook {b} {marks:?} at {size:?}, zoomed {zoomed}: {r:?}");
+                }
+            }
+        }
+    }
+
+    // A pen's tap on a name that reaches the app as two taps (the stylus bouncing, sooner than PEN_REOPEN_MS) is one tap:
+    // the second neither fits the whole map again nor selects a dot under it; a later tap does.
+    #[test]
+    fn a_pen_bounce_after_a_tap_on_a_name_is_not_a_second_tap() {
+        let lib = mixed(false);
+        let g = laid(&lib, None);
+        let mut v = all_view(&g, &lib, (1920, 2560), "");
+        let mut a = App { w: 1920, h: 2560, dpi: 300.0, ..Default::default() };
+        canvas_init(&mut a.screen, a.w, a.h);
+        canvas_init(&mut v.canvas, a.w, a.h);
+        let mut nav = Nav::default();
+        nav_init(&mut nav);
+        default_fit(&mut v);
+        let whole = full(&v);
+        mapview_draw(&mut v, &mut a, &nav, whole);
+        let pen = |v: &mut MapView, a: &mut App, (x, y): (f32, f32), t: u32| {
+            mapview_pointer(v, a, &nav, 0, &InEvent { type_: InType::PenDown, x, y, t_ms: t, ..Default::default() });
+            mapview_pointer(v, a, &nav, 2, &InEvent { type_: InType::PenUp, x, y, t_ms: t + 30, ..Default::default() })
+        };
+        let name = format!("name.{TRAVEL}");
+        let at = mapview_control_point(&v, &name).unwrap();
+        pen(&mut v, &mut a, at, 1000);
+        assert_eq!(probe(&v, "fitted"), TRAVEL);
+        let fitted = (v.zoom, v.ox, v.oy);
+        let at = mapview_control_point(&v, &name).unwrap();
+        pen(&mut v, &mut a, at, 1100);
+        assert_eq!((probe(&v, "fitted").as_str(), (v.zoom, v.ox, v.oy)), (TRAVEL, fitted), "the bounce on the name");
+        let at = mapview_node_point(&v, &format!("{TRAVEL}:1")).unwrap();
+        pen(&mut v, &mut a, at, 1200);
+        assert_eq!(v.selected, -1, "the bounce on a dot");
+        let at = mapview_control_point(&v, &name).unwrap();
+        pen(&mut v, &mut a, at, 1030 + PEN_REOPEN_MS);
+        assert_eq!(probe(&v, "fitted"), "", "a second tap, later");
+    }
+
+    // The arrangement keeps a band for no more names than a render draws (NAMES_MAX): every band kept has its name.
+    #[test]
+    fn room_is_kept_for_no_more_names_than_a_render_draws() {
+        let lib: Vec<GraphBook> = many(100).into_iter().enumerate().map(|(k, mut b)| {
+            b.name = format!("N{k}");
+            b
+        }).collect();
+        let g = laid(&lib, None);
+        let mut v = all_view(&g, &lib, (1920, 2560), "");
+        let plan = arrange_plan(&v, plot(&v)).unwrap();
+        assert!(plan.room.iter().filter(|&&r| r).count() <= NAMES_MAX, "{} bands", plan.room.iter().filter(|&&r| r).count());
+        default_fit(&mut v);
+        draw(&mut v);
+        let bands = v.arr.cards.iter().filter(|d| d.room).count();
+        assert!(bands > 0);
+        assert!(v.arr.cards.iter().filter(|d| d.room).all(|d| v.caption_list.iter().any(|c| c.0 == d.book)), "every band kept has its name");
+    }
+
+    // A Graph opened in Adjacent and moved, whose centre loses its links in a refresh, turns to View: All arranged (and
+    // fitted), not to the layout's own places under Adjacent's zoom.
+    #[test]
+    fn a_view_opened_in_adjacent_is_arranged_when_it_turns_to_view_all() {
+        let (root, a, mut anav) = library_root("adjacent");
+        let mut app = App { w: 1920, h: 2560, dpi: 300.0, ..Default::default() };
+        canvas_init(&mut app.screen, app.w, app.h);
+        let mut v = MapView::default();
+        assert!(mapview_open_scoped(&mut v, &mut app, &a, &anav, 1, true, None));
+        assert_eq!((v.mode, v.arr.plot), (GraphMode::Around, Rect::default()));
+        v.ox -= 50.0;
+        v.view_touched = true;
+        nav_link_remove(&mut anav, 1, 1);
+        assert_eq!(nav_save_links(a.id.as_str(), &mut anav, &a), 0);
+        libindex_note_links(a.id.as_str(), &anav.links);
+        assert!(mapview_library_refresh(&mut v, &mut app, &a, &anav, now_ms().wrapping_add(5000)));
+        assert_eq!(v.mode, GraphMode::All);
+        assert_eq!(v.arr.cards.len(), 2, "arranged");
+        assert!(!v.view_touched, "fitted");
+        assert_eq!(v.arr.plot, plot(&v));
+        // (rearranging a View: All that was never arranged arranges it for the plot)
+        v.arr = Arrange::default();
+        rearrange(&mut v);
+        assert_eq!((v.arr.cards.len(), v.arr.plot), (2, plot(&v)));
+        mapview_close(&mut v);
+        while bg_busy() {
+            let mut k = -1;
+            bg_poll_job(Some(&mut k), None);
+            sleep_ms(2);
+        }
+        mapview_forget_all_ini();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // labels.cut counts a page label or a name over a link line where a free spot clear of lines was there to take,
+    // whatever the placement flagged: the chain's middle page's label moved onto the line and flagged forced, then the
+    // notebook's name the same.
+    #[test]
+    fn labels_cut_counts_a_label_or_name_over_a_line_where_a_clear_spot_was_free() {
+        let lib = vec![book("20261101-100000-aaaa", "Chain", 5, &[(1, "First page"), (2, "Middle page"), (3, "Last page")], &[(1, 2), (2, 3)])];
+        let mut g = laid(&lib, None);
+        let order: Vec<usize> = [1u32, 2, 3].iter().map(|&p| graph_node_in(&g, 0, p) as usize).collect();
+        for (k, &i) in order.iter().enumerate() {
+            (g.nodes[i].x, g.nodes[i].y) = (k as f32 * 400.0, 0.0);
+        }
+        let mut v = all_view(&g, &lib, (1860, 2480), "");
+        default_fit(&mut v);
+        draw(&mut v);
+        assert_eq!((probe(&v, "labels.cut").as_str(), probe(&v, "labels.forced").as_str()), ("0", "0"));
+        let mid = order[1];
+        let k = v.label_nodes.iter().position(|l| l.0 == mid).unwrap();
+        let old = v.label_nodes[k].1;
+        let (x, y) = screen_point(&v, location(&v, mid).unwrap());
+        let right = Rect { x: (x + dot_r(&v, mid) + u(16.0) as f32) as i32, y: y as i32 - old.h / 2, w: old.w, h: old.h };
+        let at = v.labels.iter().position(|&l| l == old).unwrap();
+        v.labels[at] = right;
+        v.label_nodes[k] = (mid, right, true);
+        assert_eq!(probe(&v, "labels.cut"), "1", "the label");
+        let (b, r, _, _) = v.caption_list[0];
+        let (x0, _) = screen_point(&v, location(&v, order[0]).unwrap());
+        let on = Rect { x: x0 as i32 + 60, y: y as i32 - r.h / 2, w: r.w, h: r.h };
+        let at = v.labels.iter().position(|&l| l == r).unwrap();
+        v.labels[at] = on;
+        v.caption_list[0] = (b, on, 0, true);
+        assert_eq!(probe(&v, "labels.cut"), "2", "and the name");
+    }
+
+    // A notebook's name is in the theme's button frame: solid black lines on all four sides with white inside, the
+    // corners cut (Gothic, with its carved inner line 5 px in) or rounded (Classic, with no inner line).
+    #[test]
+    fn a_names_tag_is_the_themes_button_frame() {
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        let r = Rect::new(20, 20, 320, tag_h());
+        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            ui_set_theme(theme);
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, 360, 100), 0);
+            canvas_fill(&mut c, Rect::new(0, 0, 360, 100), 255);
+            name_tag(&mut c, r, "Ab");
+            let px = |x: i32, y: i32| c.px[(y * c.stride + x) as usize];
+            let column: Vec<u8> = (r.y..r.y + 10).map(|y| px(r.x + r.w - 40, y)).collect();
+            let (mx, my) = (r.x + r.w - 40, r.y + r.h / 2);
+            for (x, y) in [(mx, r.y + 1), (mx, r.y + r.h - 2), (r.x + 1, my), (r.x + r.w - 2, my)] {
+                assert_eq!(px(x, y), 0, "{theme:?}: the frame at ({x}, {y}); the top's column {column:?}");
+            }
+            for (x, y) in [(mx, r.y + 4), (mx, my), (r.x + 4, my)] {
+                assert_eq!(px(x, y), 255, "{theme:?}: white at ({x}, {y}); the top's column {column:?}");
+            }
+            for (x, y) in [(r.x + 1, r.y + 1), (r.x + r.w - 2, r.y + 1), (r.x + 1, r.y + r.h - 2), (r.x + r.w - 2, r.y + r.h - 2)] {
+                assert_eq!(px(x, y), 255, "{theme:?}: the corner ({x}, {y}) is outside");
+            }
+            if theme == UiTheme::Gothic {
+                assert_eq!((px(mx, r.y + 5), px(mx, r.y + 6)), (0, 0), "Gothic: the inner line 5 px in; {column:?}");
+                assert_eq!(px(r.x + 3, r.y + 3), 255, "Gothic: the corner cut");
+            } else {
+                assert!((r.y + 3..r.y + 12).all(|y| px(mx, y) == 255), "Classic: no inner line; {column:?}");
+            }
+            canvas_free(&mut c);
+        }
+        ui_set_theme(UiTheme::Gothic);
+    }
+
+    // Names alone can make the rows fewer cards: the same 30 notebooks, five of them with names long enough that a row's
+    // tags no longer fit across, have fewer cards a row, though their count crossed no step of the grid.
+    #[test]
+    fn long_names_alone_can_make_the_rows_fewer_cards() {
+        let short = many(30);
+        let mut long = short.clone();
+        for b in long.iter_mut().take(5) {
+            b.name = format!("{} with a name long enough to reach the cap", b.name);
+        }
+        let g = laid(&short, None);
+        let (vs, vl) = (all_view(&g, &short, (1920, 2560), ""), all_view(&g, &long, (1920, 2560), ""));
+        let (ks, kl) = (arrange_plan(&vs, plot(&vs)).unwrap().k, arrange_plan(&vl, plot(&vl)).unwrap().k);
+        assert!(kl < ks, "{kl} against {ks}");
     }
 }
 

@@ -2,8 +2,9 @@
 # generate: tests/map_fixture.py --groups split
 # env: GRIMOIRE_CHECK_FIT=1
 # The Graph of all notebooks names every notebook at first sight (2.4.0, issue #381), on the Kindle Scribe,
-# upright and sideways: one notebook with two separate groups of linked pages (5 and 4) and one with no links. Its
-# two groups sit side by side under its one name, in its tag, and every page has its label. Then the same from the
+# upright and sideways: one notebook with two separate groups of linked pages (5 and 4) and one with no links. It
+# is named once, in its tag, with no label or name over a line or nearer another dot (its two groups side by side
+# under the one name: the unit test a_notebooks_groups_sit_side_by_side_under_its_one_name). Then the same from the
 # notebook (the index-map key): the open page ringed, the checks the same.
 clock 1700000000
 wait 300
@@ -17,7 +18,7 @@ swipe 2 930 900 0 400
 expect library.map is graph
 waitfor library.map.layout is done
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 expect library.map.islands is 1
 expect library.map.captions is 1
 expect library.map.captions.missing is
@@ -29,7 +30,7 @@ rotate 1
 wait 600
 expect library.map is graph
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 expect library.map.islands is 1
 expect library.map.captions is 1
 expect library.map.captions.missing is
@@ -49,7 +50,7 @@ wait 100
 expect editor.map is graph
 waitfor editor.map.layout is done
 expect editor.map.touched is 0
-expect editor.map.zoom is 2.00
+expect editor.map.zoom is 1.00
 expect editor.map.islands is 1
 expect editor.map.captions is 1
 expect editor.map.captions.missing is
@@ -61,7 +62,7 @@ rotate 1
 wait 600
 expect editor.map is graph
 expect editor.map.touched is 0
-expect editor.map.zoom is 2.00
+expect editor.map.zoom is 1.00
 expect editor.map.islands is 1
 expect editor.map.captions is 1
 expect editor.map.captions.missing is

@@ -3,8 +3,8 @@
 # generate: tests/map_fixture.py --groups addG2
 # env: GRIMOIRE_CHECK_FIT=1
 # A kept layout (2.4.0, issue #381), a later visit: the notebook of z_graph_names_5_hist_0 has a second group now,
-# placed beside its kept first; on the Kindle Scribe, upright and sideways, its name shows over the two groups,
-# side by side.
+# placed beside its kept first; on the Kindle Scribe, upright and sideways, its name shows (the two groups side by side
+# under it: the unit test every_notebook_is_named_at_first_sight_on_every_screen, its kept histories).
 clock 1700000000
 wait 300
 tap library notebook.20261108-130944-5e1b
@@ -17,7 +17,7 @@ swipe 2 930 900 0 400
 expect library.map is graph
 waitfor library.map.layout is done
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 expect library.map.islands is 1
 expect library.map.captions is 1
 expect library.map.captions.missing is
@@ -29,7 +29,7 @@ rotate 1
 wait 600
 expect library.map is graph
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 expect library.map.islands is 1
 expect library.map.captions is 1
 expect library.map.captions.missing is

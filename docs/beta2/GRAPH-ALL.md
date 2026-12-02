@@ -510,37 +510,50 @@ home notebook, placed pages, box, and oldest page there). Nothing is written and
 kept map gets it at its next open, and 2.3 reading the same files still works.
 
 1. **The first view.** Every fit of the Graph of all notebooks (the open, a turn, View, the Fit key, an adopted
-   layout, a refresh) zooms in at most `FIT_MAX` = 2x: a small map opens with dots of 21 to 60 px radius, and at
-   2x every page is still a label candidate ('p. N' included). Keys and pinches still reach 6x; one notebook's view
-   (past the caps) keeps 6x as its fit's ceiling; Adjacent stops at 2x too.
+   layout, a refresh) zooms in at most `FIT_MAX` = 1x: the dots at the size the layout gives them (14 to 30 px
+   radius), never magnified at first sight (the report's big dots: 2.3.1 opened the reported library at about 1.7x
+   and a small map at up to 6x; a 2x cap, as first built, left the reported library's dots some 20% larger than
+   2.3.1's). Below 2x a page with no name is no label candidate ('p. N' shows from 2x, as in 2.3.1). Keys and pinches
+   still reach 6x; one notebook's view (past the caps) keeps 6x as its fit's ceiling; Adjacent stops at 1x too.
 2. **The arrangement** (`arrange`, View: All). Each notebook with groups at home (most of their pages are its) is a
    card: its groups side by side, oldest first (its lowest page id in them), wrapped into rows no wider than its
-   share of the plot, with a band over them for its name (the tag's 56 px and 7 px under it); a card is at least as
+   share of the plot, with a band over them for its name (the tag's 56 px and 19 px under it, clear of the selected
+   ring 12 px out and of the dots' marks); a card is at least as
    wide as its name. The cards go in rows in the notebooks' order: a notebook's id is the time it was made, so the
    order is their age. A row holds as many cards as make a grid of like cards the plot's shape (round of the square
    root of cards x usable width / height), fewer when a row's names would not fit across: it depends on the number
    of cards, the plot and the names, never on pages or groups, so a notebook that grows moves no other notebook to
-   another row, and a notebook made later comes after the newest (the rows are cut again only when the count of
-   cards crosses a step of the grid). An older notebook that gets its first link, or a group whose home passes to
+   another row, and a notebook made later comes after the newest. The rows are cut again when the count of cards
+   crosses a step of the grid, and also when a name (a new notebook's, or one renamed) makes some row's names too wide
+   to fit across: then every row has one card fewer (`long_names_alone_can_make_the_rows_fewer_cards`). An older notebook that gets its first link, or a group whose home passes to
    another notebook (most of its pages are that one's now), puts a card in its place by age or takes one away, so
    the cards after it may change rows. A turn changes the plot's shape, so it may cut the rows again. The zoom is the
-   largest at which every card fits, at most 2x (14 halvings of the range, on a log scale); names may cost at most
+   largest at which every card fits, at most 1x (14 halvings of the range, on a log scale); names may cost at most
    half of the zoom the same rows would have without them, past which only the notebooks with the most pages keep a
-   band and the other names show where there is room. Room the plot has to spare is spread between the cards of a
+   band and the other names show where there is room. A band is kept for at most 80 names (`NAMES_MAX`, what a render
+   draws), the open notebook's first, then the notebooks with the most pages. Room the plot has to spare is spread between the cards of a
    row (gaps up to 300 px) and between the rows (up to 160 px), so the pages at a card's edge have room for their
    labels. A group moves whole (one offset for all its pages), and no link joins two groups, so no line changes:
    `location()` adds the offset, the one place a node's position is offset, and whatever draws, hits, fits or anchors
-   a node reads it there. When the model changes under a view the user moved (an adopted layout, a rebuild), the
+   a node reads it there. When the model changes under a view nobody moved (a rename, a refresh of the library, an
+   adopted layout), the groups are arranged again for the plot they were arranged for (`refit`), so a page selected
+   meanwhile, whose card shortens the plot by 200 px, neither cuts the rows again nor changes the zoom; a Graph opened
+   in Adjacent that turns to View: All because its centre lost its links is fitted, as the View button's turn is.
+   When the model changes under a view the user moved (an adopted layout, a rebuild), the
    groups are arranged again for the same plot and the dot the view is anchored on stays under its point; the
    Library's kept view (`MapKeep`) carries the plot it was arranged for and that dot, so Back from a notebook comes
    back to the same view though links were added meanwhile.
 3. **The names** (`render_captions`), after the selected and open pages' labels and before every other page label:
    a notebook with groups at home over its card (the band kept for it), else over its biggest group, under the card,
-   under that group; a notebook whose pages are all in another notebook's group over its own pages there, else right
-   of them, left of them, under them. A spot is centred on what it names and slides sideways to stay in the plot
+   under that group; a notebook whose pages are all in other notebooks' groups over its own pages in the group that
+   holds the most of them (the first such group: never over the gap between two groups), else right of them, left of
+   them, under them. A spot is centred on what it names and slides sideways to stay in the plot
    while its anchor's middle is inside it (a notebook off the plot pins no name to its edge); it is taken when it lies
-   wholly inside the plot, overlaps no label or name placed before it and no dot, and no dot of another group comes
-   within 16 px of it; of those spots, the first that covers no link line, else the first. The open notebook's name
+   wholly inside the plot, overlaps no label or name placed before it, no other notebook's band, no dot and no dot's
+   marks (the Index lozenge, a broken link's square), and no dot of another group comes within 16 px of it; of those
+   spots, the first that covers no link line, else the first. The selected and open pages' labels, placed before the
+   names, keep off the bands kept for the names whenever another of their spots is free, so the open notebook's name
+   and a selected page's notebook's keep their band. The open notebook's name
    first, then the names with room kept, then by pages, the names of notebooks inside another's group last; at most
    80 drawn and 160 tried a render. They are drawn even when the selected pages' labels alone reach the page labels'
    cap (a lasso of more than 80 pages below 2x).
@@ -553,19 +566,26 @@ kept map gets it at its next open, and 2.3 reading the same files still works.
 5. **A tap on a name** fits the view to that notebook's pages, with its name over them, zoomed in at most 3x (one view
    change and no undo step, as the Fit key's; the view counts as moved, so a refresh or an adopted layout keeps it);
    a second tap on the name while the view is still that one fits the whole map again. A pan, pinch, key or fit in
-   between forgets it.
+   between forgets it. A pen's tap that reaches the app as two (sooner than `PEN_REOPEN_MS`, 450 ms, as the Kindle
+   delivers one now and then) is one tap: the second neither fits the whole map again nor selects a dot under it.
 6. **Page labels** (`place_label`): right of the dot, else at its upper or lower right, left of it (or at its upper or
    lower left), above, below, 16 px from its edge. A spot is free when it lies inside the plot, overlaps no label or
-   name and no other dot comes within 20 px of it (its own dot's edge is 16 px away: the label reads as that dot's);
+   name and no dot's marks (its own Index lozenge and broken link's square included: the label is opaque, and the
+   diagonal spots would cover them on a large dot), and no other dot comes within 20 px of it (its own dot's edge is
+   16 px away: the label reads as that dot's);
    of the free spots the first that covers no link line (an edge grid of the drawn lines, by screen cell) is taken,
    else the first free one (the spots are tested in order only until one is free and clear of the lines). The page
    labels' cap (80 below 2x) counts page labels only. In one notebook's view (past the caps) the lines to the anchors
    at the plot's edge are not in the edge grid yet: a label there may cover one.
 7. **Probes** (docs/SIM.md): `islands`, `captions.missing`, `caption.K`, `name.ID`, `labels.faults`, `labels.cut`,
-   `labels.forced`, `labels.far`, `rows`, `fitted`; `ui_at` reads `name.ID` over a tag.
+   `labels.forced`, `labels.far`, `rows`, `fitted`; `ui_at` reads `name.ID` over a tag. `labels.cut` tests each label
+   and name over a line again against its other spots, from the drawn labels, names and dots, never from the render's
+   own flag (`labels.forced` is that flag).
 
 **Measured** (a unit render of the real code, 300 dpi, 8 screens: 1860x2480, 1986x2648, 1920x2560 and 1404x1872, each
-upright and sideways; 8 libraries, 64 views; 2.3.1 against this change):
+upright and sideways; 8 libraries, 64 views; 2.3.1 against this change as first built, with its 2x cap and before the
+review's fixes; those make the first views smaller, at most 1x, and so leave fewer page labels at first sight, the
+pages with no name being no candidates below 2x; the library shaped like a real one as fixed is in the table after):
 
 | | 2.3.1 | 2.4.0 |
 |---|---|---|
@@ -584,13 +604,18 @@ scenarios that time the pump at the caps (`z_map_big`, `z_map_all_2_big`) pass.
 
 **Tests.** Unit (mapview.rs `names_tests`): every notebook named at first sight on all 8 screens, kept histories
 included, with the busiest page selected too; one notebook's groups side by side under its name, the slide at the
-plot's edge and no name pinned there; the 2x first view and the bit-for-bit round trips (Adjacent and back, Fit, a
+plot's edge and no name pinned there; the 1x first view and the bit-for-bit round trips (Adjacent and back, Fit, a
 turn and back); the open page's label, then the names, then the other labels; the names drawn when the selected
 pages' labels fill the page labels' cap; the names' cap; the probes outside View:
 All; a kept graph-all.ini named and never written (bytes and time unchanged, every position the file's); a moved view
 through a rebuild, an adopted layout, and Back over its own arrangement; the tap and the second tap; a notebook named by
 its pages in another's group; a growing notebook keeps the rows and a new one comes last; groups move whole and never
-touch; the names' budget; a label clear of a straight chain's line; the arrangement's cost at the caps. test_graph_all:
+touch; the names' budget; a label clear of a straight chain's line; the arrangement's cost at the caps; from the
+review: the open and selected pages' labels leave the names' bands, a notebook with pages in two groups named by one,
+an untouched view kept through a rename, a refresh and an adopted layout, names and labels clear of every dot's rings
+and marks, a label clear of its own dot's marks, a pen's bounce after a tap on a name, room for no more names than a
+render draws, Adjacent turned to View: All arranged, `labels.cut` from the drawing, the tag's frame read pixel by pixel
+in Gothic and Classic, long names alone cutting the rows again. test_graph_all:
 `groups_are_components_with_their_home_and_box`. Scenarios `z_graph_names_*` (GRIMOIRE_CHECK_FIT=1, upright and
 sideways at 1860x2480, 1986x2648, 1920x2560 and 1404x1872, from the Library and from a notebook, a kept history, the
-tap, the rows), and `z_graph_lib_5_pinch` (its first view now 2.00, its spread to 4x so 6x is reached with room).
+tap, the rows), and `z_graph_lib_5_pinch` (its first view now 1.00, its spread to 4x).

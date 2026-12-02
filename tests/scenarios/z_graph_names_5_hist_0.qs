@@ -15,7 +15,7 @@ swipe 2 930 900 0 400
 expect library.map is graph
 waitfor library.map.layout is done
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 expect library.map.islands is 1
 expect library.map.captions is 1
 expect library.map.captions.missing is

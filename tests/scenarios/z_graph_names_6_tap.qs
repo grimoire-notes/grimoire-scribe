@@ -17,7 +17,7 @@ expect screen is library
 swipe 2 960 900 0 400
 expect library.map is graph
 waitfor library.map.layout is done
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 expect library.map.fitted is
 tap library map.name.20260903-191200-8b21
 expect library.map is graph
@@ -32,7 +32,7 @@ shot fitted-8b21
 tap library map.name.20260903-191200-8b21
 expect library.map.fitted is
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 tap library map.name.20260614-101500-5a7e
 expect library.map is graph
 expect library.map.fitted is 20260614-101500-5a7e
@@ -46,6 +46,6 @@ shot fitted-5a7e
 tap library map.name.20260614-101500-5a7e
 expect library.map.fitted is
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 tap library map.back
 expect library.map is 0

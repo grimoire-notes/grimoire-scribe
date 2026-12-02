@@ -4,7 +4,7 @@
 # env: GRIMOIRE_CHECK_FIT=1
 # The Graph of all notebooks names every notebook at first sight (2.4.0, issue #381), on the Kindle Scribe 3
 # (1986x2648), upright and sideways: one notebook with one group of 3 linked pages and one with no links: the
-# first view zooms in no further than 2x (dots of at most 60 px), the name over the group.
+# first view zooms in no further than 1x (dots of at most 30 px), the name over the group.
 clock 1700000000
 wait 300
 tap library notebook.20261112-071230-c0d4
@@ -17,7 +17,7 @@ swipe 2 993 900 0 400
 expect library.map is graph
 waitfor library.map.layout is done
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 expect library.map.islands is 1
 expect library.map.captions is 1
 expect library.map.captions.missing is
@@ -29,7 +29,7 @@ rotate 1
 wait 600
 expect library.map is graph
 expect library.map.touched is 0
-expect library.map.zoom is 2.00
+expect library.map.zoom is 1.00
 expect library.map.islands is 1
 expect library.map.captions is 1
 expect library.map.captions.missing is
