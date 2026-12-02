@@ -630,7 +630,7 @@ shows what the app holds.
 | `editor.page_size` | the open page's own size, `WxH`: its notebook's, so a page that came at the screen's size instead would show here; empty with no notebook open |
 | `editor.stroke_start` | where the open page's newest stroke starts, in page px rounded, `x y`; empty with no stroke |
 | `editor.stroke_points` | sample count of the newest stored stroke, zero with no stroke |
-| `editor.stroke_tip` | the newest stroke's tip variant (src/brush.h: 0 its tool's first tip, 1 the vertical highlighter); empty with no stroke |
+| `editor.stroke_tip` | the newest stroke's tip variant (src/brush.h: 0 its tool's first tip, 1 the vertical highlighter; a turned lasso selection's, 2.4: 2 the horizontal highlighter, 1 to 3 the fountain pen's nib turned, mirrored, or both, 1 the calligraphy pen leaning left, docs/FORMAT.md Tip variants); empty with no stroke |
 | `editor.modal` | what is in front of the page: `none`, `add-pad` (the toolbar's count pad), `find` (the Find sheet), `card` (the long-press card, or Rename's keyboard over it), `linkto` (Link to..., or New page...'s keyboard over it), `links` (the Links bar), `tools` (the tool picker), `paper` (Paper for this page), `music` (Custom music), `display` (the Display sheet), `templates` (the Templates or Photos sheet), `files` (the picture pick its From a file... tile opens, 2.2) or `pages` (the Pages view) |
 | `editor.layers` | whether the screen is what its layers make of it: `ok`, or `X Y`, the first pixel that differs from the screen composed again whole (the page, the panel and then each menu that is up in its order) by more than 64 gray levels (the edges of a frame drawn again over itself differ by a little). A panel drawn over a sheet, the Find sheet's keyboard or the Links bar shows here. The check leaves the screen as it composed it, so it says what was wrong once |
 | `editor.wear` | the DU wear not cleaned yet (display.rs `DuWear`, issue #11): the screen area fast refreshes turned back to paper (the erasers, a dragged selection), in thousandths of the screen, with ` owed` while a toolbar drag owes a clean; past 250 the next pause cleans it with one `clean` refresh, then `0` |
@@ -673,7 +673,7 @@ shows what the app holds.
 | `annotate.luma`, `annotate.gamma` | the open page as the editor holds it, its mean luma (255: white); the darker lines the open notebook was made at as its source.ini says it, `1.0` (no line), `1.5` or `2.0`, empty with no notebook open (2.2) |
 | `editor.screen_composed` | whether the current screen matches a fresh complete composition, without repairing stale pixels |
 | `editor.map.visible` | sorted page IDs actually shown in the current graph view |
-| `editor.map.view` | `all` or `around`, after `fit ` when a pan or pinch has moved the view (the next View press fits it again) |
+| `editor.map.view` | `all` or `adjacent`, the view button's word (a press always switches to the other view, fitted); `editor.map.touched` is `1` once a pan, pinch, key or a tap on a notebook's name has moved the view since it was fitted |
 | `editor.map.stats` | graph nodes (All), orphans (the notebook's, or in All notebooks the library's), valid links, current notebook pages, library page total (from the library index: 0 until its first check) |
 | `editor.page_name`, `editor.index_rows` | the open page's section name (empty if unnamed), and the notebook's named-section count |
 | `editor.pages_tab` | `pages` or `index`, the Pages view's selected tab |
@@ -1083,7 +1083,7 @@ The Index map is a full-screen menu (`editor.map` is `graph`, otherwise `0`). It
 coordinates from another machine. The Graph opens on All notebooks (2.0.0-beta.2): there `PID` is a page of
 the open notebook, and `tap map-node ID:PID` (and the probe `node.ID:PID`) names a page of notebook ID.
 `editor.map.scope` is `all`, or `one` past the caps (one notebook's view), `scope.id` the notebook that view
-shows, `books` the notebooks in All, `captions` the island captions drawn, `broken`
+shows, `books` the notebooks in All, `captions` the notebooks' names drawn, `broken`
 the broken links in All, `building` 1 while the library index is first being built, `selected.id` the
 selected page's notebook, and `visible.ids` the drawn dots as `ID:PID`, sorted (`map.adjacent`, also
 `map.around`, is the card's Adjacent). `view` is the view button's word, `all` or `adjacent` (a tap always
@@ -1091,6 +1091,21 @@ switches, fitted), and `touched` 1 when the view was panned, pinched or zoomed s
 selection: `selection` how many nodes are selected, `selection.pages` their page numbers in order. There is no Notebook chip (removed by the owner's ruling of 2026-11-03): scenarios check that
 nothing answers where it was with `editor.map.ui_at.400.215` empty. Header controls occupy y=20..170: Back x=20..170, List632..832,
 All848..1148, Around1160..1460; the selection card's buttons occupy the bottom155pixels.
+The notebooks' names and the arrangement of the Graph of all notebooks (2.4.0, issue #381; docs/beta2/GRAPH-ALL.md
+section 12), from the last render (the names' probes read 0 or empty in Adjacent and on the List tab, where no name is
+drawn; the labels' cover the page labels of any view): `islands` the notebooks it was to name (each with a drawn page whose box touches the plot), `captions.missing` the
+names of those it did not name, sorted and joined by `|` (empty: every one named), `caption.K` the K-th name drawn (from
+1, in the order they were placed) as `x y w h`, its spot (`over`, `main-over`, `under`, `main-under` for a notebook's
+own groups; `pages-over`, `right`, `left`, `pages-under` for a notebook named by its pages in another notebook's group)
+and its notebook's name, `name.ID` notebook ID's name the same way (empty when not drawn), `labels.faults` `O F D`
+(overlapping pairs among the page labels and names, those not wholly inside the plot, names on a dot: `0 0 0`),
+`labels.cut` the page labels and names over a link line while another of their spots was free and covered none (`0`;
+tested again from the drawn labels, names and dots, not from the render's own flag), `labels.forced` those the render
+put over one for want of such a spot, `labels.far` the page labels nearer another dot than their own (`0`), `rows` the
+arrangement's cards row by row (each row its notebooks' ids joined by `,`, the rows by ` | `), and `fitted` the
+notebook a tap on its name fitted the view to (empty for none). A name is a control: `tap panel map.name.ID` (or
+`tap library map.name.ID`) taps it, and `ui_at.X.Y` reads `name.ID` over it. The first tap fits the view to that
+notebook's pages (at most 3x), the second the whole map again.
 `GRIMOIRE_SIM_MAP_NOMEM=1` refuses map allocation and checks the Index-list fallback.
 `editor.bar.incoming` counts the open page's Linked from rows: distinct other pages linking to it, in
 this notebook and (from the backlinks cache) in others. `editor.map.foreign` counts the Graph's anchors

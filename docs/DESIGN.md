@@ -963,7 +963,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   ink alone still matches the table. The papers that came after 1.0.0-beta (Cross grid, Isometric,
   Hexagon and Seyes rule) are recorded from 2.3.0 in a table of their own (K_LATER_PAPERS), Seyes's
   render unchanged since 2.2.0. The renderer's whole fingerprint, which every kept drawing, Pages
-  preview and Library card is stamped with, is recorded from 2.3.0 too (K_RENDER_FINGERPRINT).
+  preview and Library card is stamped with, is recorded too (K_RENDER_FINGERPRINT): from 2.3.0, and again
+  in 2.4, whose sample page of ink has a stroke of every tip variant (issue #375; 2.3.0's value is in the
+  comment beside it).
 - tests/test_format.c checks pages against tests/beta_format.h, a frozen copy of the 1.0.0-beta
   page reader and writer (the "Moving between versions" table in docs/FORMAT.md).
 - tests/test_font.c pins text renders by CRC, recorded at 56d931c: all printable ASCII in every
@@ -2178,6 +2180,16 @@ switches to the other one, fitted (2.0.0-beta.2: there is no "Fit:" label any mo
 fits again). Only All and Adjacent are saved (graph.ini still writes
 mode=around for Adjacent).
 
+The Graph of all notebooks (2.4.0, issue #381; docs/beta2/GRAPH-ALL.md section 12) opens at most at 1x, and
+in View: All arranges its groups for the screen, in the view only: each notebook's groups side by side in a card
+under its one name, the cards in rows in the order the notebooks were made, as many a row as suit the plot's
+shape, each group moved whole (graph-all.ini keeps the layout's places, and nothing is written). Each name is a
+tag in the theme's button frame, placed after the selected and open pages' labels and before the others, over
+its notebook's groups (or, for a notebook whose pages are all in other notebooks' groups, by its pages in one); a
+tap on it fits the view to that notebook's pages, a second tap the whole map again. Page labels go right of
+their dot when they can, never nearer another dot than their own nor over a dot's marks, and over a link line
+only when no free spot is clear of one.
+
 Nested Library folders are logical slash-separated paths stored in notebook metadata and
 folders.ini. Notebook IDs and physical directories stay fixed. A subtree rename validates all
 new paths and collisions before writing, retaining original metadata for rollback on write failure.
@@ -2449,6 +2461,34 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   that still finds a drag with no owner ends it as a cancel and is swallowed (`sel_down`). Its log line: `lasso:
   drag samples= shows= px= inked= copy=`. Probes: `editor.drag_samples`, `drag_shows`, `drag_shown`, `drag_inked`,
   `drag_copy`, and the runner's `live.frame.stale` (Live view's frame against the screen).
+- Turns (2.4, issue #375; select.rs `sel_turn`, lasso.rs `Turn`, `turn_spot`, `lasso_turned`, `link_turned`, brush.rs
+  `brush_tip_turned`): under a selection the bar has a second row, Rotate left, Rotate right, Flip horizontal and
+  Flip vertical (`SelBtn::TurnLeft` ...; `layout_bar` shares the bar's width among them, their labels at the size
+  the longest needs). A turn is a move whose group is turned first: the eight turns and flips of a square as an
+  integer matrix about the page's origin (a point's coordinates swapped and negated, nothing rounded), then put
+  back about the middle of the selection's box by whole pixels (`turn_spot`; an odd difference of width and height
+  rounds half a pixel up and left, the same for every turn of that box), moved onto the page where the turned box
+  would pass an edge. A quarter turn of a box taller than the page is wide, or wider than it is tall, is refused:
+  its button is greyed and its tap does nothing (`btn_on`); a flip always fits. Through `sel_place_from`, as a move
+  and a resize go: one undo step, the carried erasing turned with the ink, carried link areas and outlines turned
+  (`link_turned`, then `link_placed`), the selection following its ink. What has a direction turns with the points:
+  each point's tilt (a vector in the page's frame), and the tips with one (`brush_tip_turned`: the fountain pen's
+  italic nib, four variants; the calligraphy pen's upright lean, two; the highlighter's fixed edge, vertical or
+  flat), so a turned stroke draws as the stroke drawn and turned (test_lasso_turn: within a gray level, pixel for
+  pixel; grain that belongs to the paper shows the tooth of its new place, as a move's). A version that does not know
+  those tips draws them with their tools' current tips, so the renderer's fingerprint page has a stroke of every
+  tip variant (page.rs `page_ink_fingerprint_strokes`): the pictures 2.3 keeps of a page with turned strokes are not
+  2.4's, nor the reverse, and 2.4 draws every preview, card and kept drawing again once. Exactness: moving a turned
+  point back onto the page is an f32 sum, so a turn of the last turn's result would round again; instead the
+  selection keeps itself as it was before its first turn (`TurnBase`: the group lifted then, its box, every turn
+  since together, and the ids and link seeds the last turn left, which it holds only while they are the
+  selection's), and each turn puts that group down turned by all of them, so four quarter turns or two flips give
+  back the very points and the box where it was. A move, a resize, a paste, a new lasso, the mode button, an undo,
+  Done or a page change drops it. No handle turns freely: a free angle would leave the axis-aligned box and link
+  areas and the nibs' fixed directions, which only quarter turns and flips keep. Probes: `editor.sel_turns` (the
+  turns the row can do now, by their `tap panel select.` names: `rotate-left`, `rotate-right`, `flip-h`, `flip-v`),
+  `editor.sel_turn` (every turn since the selection was made, together: `none`, `right`, `half`, `left`, `flip-h`,
+  `flip-v`, `flip-d`, `flip-a`). Log: `lasso: turn <turn> total <turns> dx= dy=`.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
   stroke is judged by (`judged_samples`, shared with the lift; lengths in fixed point, 1/64 px) keeps its
   winding as the integer sum of the lasso's edges' contributions, computed with the one crossing expression
