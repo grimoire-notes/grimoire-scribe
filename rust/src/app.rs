@@ -4226,6 +4226,8 @@ pub fn app_global_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
             const CHANNELS: [&str; 3] = [n_("Automatic"), n_("Stable"), n_("Preview")];
             // TRANSLATORS: selected update channel, %s is its name; toast, 1700 px at 44 px bold.
             msg = cformat!(tr("Update channel: %s"), tr(CHANNELS[a.settings.updates as usize]));
+            // (a release feed's Updates page, if it is open, shows the branch now: library.rs)
+            crate::library::updates_branch_moved(a);
         }
         _ => return false,
     }

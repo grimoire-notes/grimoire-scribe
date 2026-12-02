@@ -1266,6 +1266,41 @@ pub fn sys_device_name() -> &'static str {
         _ => "Kindle",
     })
 }
+/// None, as on the Kindle, or the feed at the address GRIMOIRE_SIM_RELEASE_FEED names, whose release pages
+/// start with what GRIMOIRE_SIM_RELEASE_PAGES says (one start, or several with commas between them;
+/// docs/SIM.md; both or none): a platform whose builds are announced on a release feed, for the scenarios
+/// of Settings > Updates without KPM (with `GRIMOIRE_SIM_NO_SERVICES=updates`, and tests/release-curl/curl
+/// standing in for curl).
+pub fn sys_release_feed() -> Option<crate::update::ReleaseFeed> {
+    static FEED: std::sync::OnceLock<Option<crate::update::ReleaseFeed>> = std::sync::OnceLock::new();
+    *FEED.get_or_init(|| {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty()).map(|v| &*Box::leak(v.into_boxed_str()));
+        let url = var("GRIMOIRE_SIM_RELEASE_FEED")?;
+        let pages: Vec<&'static str> = var("GRIMOIRE_SIM_RELEASE_PAGES")?.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
+        Some(crate::update::ReleaseFeed { url, pages: Box::leak(pages.into_boxed_slice()) })
+    })
+}
+/// GRIMOIRE_SIM_OPENS_LINKS (docs/SIM.md): "1" a system with a browser, which takes every link;
+/// "fail" one that says it has a browser and then opens none. Unset: none, as on the Kindle.
+fn opens_links_hook() -> &'static str {
+    static HOOK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOOK.get_or_init(|| std::env::var("GRIMOIRE_SIM_OPENS_LINKS").unwrap_or_default())
+}
+pub fn sys_opens_links() -> bool {
+    matches!(opens_links_hook(), "1" | "fail")
+}
+thread_local! {
+    /// The last address the app handed the simulated system to open ("link.opened").
+    static G_LINK_OPENED: RefCell<String> = const { RefCell::new(String::new()) };
+}
+pub fn sys_open_link(url: &str) -> bool {
+    if opens_links_hook() != "1" {
+        return false;
+    }
+    qlog!("sim: the system opens %s", url);
+    G_LINK_OPENED.with(|l| *l.borrow_mut() = url.to_string());
+    true
+}
 pub fn display_broken() -> bool {
     false
 }
@@ -1464,7 +1499,8 @@ impl State {
 // the work pump (work_pump, common.h) since this key was last checked, so a check counts what the
 // lines before it did. "keyboard.draws": how many times an on-screen keyboard was drawn
 // (keyboard_draw, keyboard.h) since this key was last checked, the same way. "keyboard.clipboard": what the
-// keyboard's Cut or Copy took last (keyboard_clipboard), empty before the first.
+// keyboard's Cut or Copy took last (keyboard_clipboard), empty before the first. "link.opened": the last
+// address the app handed the simulated system to open (sys_open_link), empty before the first.
 fn power_probe(key: &[u8], out: &mut String, cap: usize) -> bool {
     if key.starts_with(b"touch.") {
         // touchgest's: what the contact lines' fingers are doing (touchgest_probe)
@@ -1497,6 +1533,10 @@ fn power_probe(key: &[u8], out: &mut String, cap: usize) -> bool {
     }
     if key == b"keyboard.clipboard" {
         csnprintf!(out, cap, "%s", &keyboard_clipboard());
+        return true;
+    }
+    if key == b"link.opened" {
+        csnprintf!(out, cap, "%s", &G_LINK_OPENED.with(|l| l.borrow().clone()));
         return true;
     }
     if key != b"power.pokes" {

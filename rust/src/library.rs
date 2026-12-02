@@ -340,6 +340,17 @@ struct Item {
     has_children: bool,
 }
 
+/// A release feed's Grimoire button as it was drawn (draw_updates; H_UPD_NOW acts on it).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum UpdButton {
+    #[default]
+    None,
+    /// Open, with the drawn release's page
+    Open(String),
+    /// Check or Retry: ask the feed now
+    Ask,
+}
+
 /// The screen's state (library.c's, which app.h keeps opaque): library_init makes it, in a.lib.
 /// Its fields are the translator's, from the C struct, by the rules of PORTING.md.
 #[derive(Default)]
@@ -560,6 +571,14 @@ pub struct LibraryState {
     /// at most 15 bytes
     upd_why: String,
     upd_pkg_page: i32,
+    /// A release feed's card (update.rs): the QR code it drew last (its symbol, quiet zone included), else
+    /// empty; and whether the system refused to open the release's page since Updates was opened (the
+    /// card then shows the address and its code in place of Open, until the page is opened again).
+    upd_qr: Rect,
+    upd_link_failed: bool,
+    /// What a release feed's Grimoire button said when the page was last drawn: a tap does that, whatever
+    /// moved since (the branch, by the Update channel action).
+    upd_button: UpdButton,
     modal: Modal,
     kbp: KbPurpose,
     kb: Keyboard,
@@ -4682,7 +4701,67 @@ fn upd_poll(a: &mut App) {
     } else {
         UPD_FAILED
     };
-    if s.modal == Modal::Updates {
+    upd_sync_feed(a);
+    if lib(a).modal == Modal::Updates {
+        redraw(a, RefreshMode::Ui);
+    }
+}
+
+// A release feed's answer holds both branches: the version the page goes by is the newest of the branch
+// the switch is on now, also when it moved while the fetch ran, or by the Update channel action while the
+// page is open; none when that release's page is not one of the feed's (update_release). Before the card
+// is drawn, when the answer comes, and in the "update" probe; a tap acts on the button as it was drawn
+// (upd_feed_button). (KPM's check is of one branch: left as it is.)
+fn upd_sync_feed(a: &mut App) {
+    if lib(a).upd != UPD_DONE || update_feed().is_none() {
+        return;
+    }
+    let preview = upd_preview(a);
+    lib(a).upd_latest = update_release(preview).map(|r| r.version).unwrap_or_default();
+}
+
+// A release feed's check that started with its answer at hand (update_open: one under a day old), or
+// that asks nothing (the Wi-Fi is off), is taken at once, so the page never shows Checking for it.
+// (KPM's child is left to the tick, as ever.)
+fn upd_poll_feed(a: &mut App) {
+    if update_feed().is_some() {
+        upd_poll(a);
+    }
+}
+
+// A release feed's Grimoire button, as it was drawn: Open hands the drawn release's page to the system
+// (one of the feed's own release pages, asked again here); Check and Retry ask the feed now.
+fn upd_feed_button(a: &mut App) {
+    match lib(a).upd_button.clone() {
+        UpdButton::Open(page) => {
+            if !update_page_allowed(&page) {
+                qlog!("update: Open has no page of the feed's to hand on");
+            } else if sys_open_link(&page) {
+                qlog!("update: the system opens %s", &page);
+                return;
+            } else {
+                qlog!("update: the system did not open %s: the card shows its address and code", &page);
+                lib(a).upd_link_failed = true;
+            }
+            redraw(a, RefreshMode::Ui);
+        }
+        UpdButton::Ask => {
+            if update_check(upd_preview(a)) {
+                lib(a).upd = UPD_CHECKING;
+                upd_poll_feed(a);
+            }
+            redraw(a, RefreshMode::Ui);
+        }
+        UpdButton::None => {}
+    }
+}
+
+/// The Update channel action moved the branch (app.rs) while a release feed's Updates page may be open:
+/// the page is drawn again at once, with the branch's newest from the answer at hand (it holds both), so
+/// its button says what a tap does. KPM's page is left as it was.
+pub fn updates_branch_moved(a: &mut App) {
+    let shown = a.scr == ScreenId::Library || library_settings_active(a);
+    if shown && a.lib.as_ref().is_some_and(|s| s.modal == Modal::Updates) && update_feed().is_some() {
         redraw(a, RefreshMode::Ui);
     }
 }
@@ -4757,10 +4836,78 @@ fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &
     br
 }
 
+/// Settings > Updates' Grimoire card when the platform's release feed offers a newer version (update.rs,
+/// the release feed): the version, the first lines of its notes, and the way to get it. Where the system
+/// opens links (`opens`), Open hands it the release's page; elsewhere the card shows the page's address
+/// and its QR code, for a phone's camera. Drawn from top's y across its width; returns its height, the
+/// code's symbol (empty without one) and Open's rect.
+fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i32, Rect, Option<Rect>) {
+    // (Open and the address with its code are only ever for one of the feed's own release pages, asked
+    // again here: without one, the card has the version and the notes alone)
+    let shown = update_page_allowed(&r.page);
+    let opens = opens && shown;
+    let pad = ui_px(24.0);
+    let isz = ui_px(96.0);
+    // (the KPM card's height: the icon, the title and Open sit as they do there)
+    let base_h = ui_px(154.0);
+    let small = ui_small_size();
+    let lh = (font_ascent(FontFace::Regular, small) + font_descent(FontFace::Regular, small)).max(1);
+    let (bw, bh) = (ui_px(250.0), ui_px(76.0));
+    let side = ui_px(380.0);
+    let tx = top.x + pad + isz + ui_px(20.0);
+    let tw = (top.x + top.w - pad - if opens { bw } else { side } - ui_px(18.0) - tx).max(0);
+    let detail_h = ui_px(48.0);
+    // (the notes as the font draws them: a character no face has is a box, a control nothing)
+    let mut notes = String::new();
+    font_drawable_copy(&r.notes, &mut notes, RELEASE_NOTES_MAX + 1);
+    let notes_n = if notes.is_empty() { 0 } else { font_wrap_lines(FontFace::Regular, small, &notes, tw, None).clamp(1, 3) };
+    let notes_y = top.y + ui_px(66.0) + detail_h;
+    let addr_y = notes_y + notes_n * lh + ui_px(8.0);
+    let qr = shown && !opens;
+    let addr_n = if qr { font_wrap_lines(FontFace::Regular, small, &r.page, tw, None).clamp(1, 2) } else { 0 };
+    // (without Open: the address, and below it the words that say what the code is for)
+    let scan = tr("Scan with a phone's camera");
+    let scan_y = addr_y + addr_n * lh + ui_px(8.0);
+    let scan_n = if qr { font_wrap_lines(FontFace::Regular, small, scan, tw, None).clamp(1, 2) } else { 0 };
+    let text_bottom = if qr { scan_y + scan_n * lh } else { notes_y + notes_n * lh };
+    let mut h = (text_bottom + pad - top.y).max(base_h);
+    if qr {
+        h = h.max(side + 2 * pad);
+    }
+    let card = Rect::new(top.x, top.y, top.w, h);
+    ui_card(c, card, ButtonStyle::Plain);
+    let icon_r = Rect::new(card.x + pad, card.y + (base_h - isz) / 2, isz, isz);
+    ui_frame(c, icon_r, gui_radius(), 255, true, 0);
+    ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
+    ui_icon(c, IconKind::Castle, rect_inflate(icon_r, -ui_px(16.0)), 0);
+    font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, card.y + ui_px(20.0), tw, ui_px(42.0)), tr("Grimoire"), 0);
+    let mut line = String::new();
+    // TRANSLATORS: Settings > Updates, where the system has no updater: a newer version is out (%s, as
+    // "2.4.0"), with its notes below and Open (its page in the browser) or its address and QR code.
+    csnprintf!(&mut line, 300, tr("Grimoire %s is available."), &r.version);
+    ui_text(c, FontFace::Regular, small, small, Rect::new(tx, card.y + ui_px(66.0), tw, detail_h), &line, 1, false, 0);
+    if notes_n > 0 {
+        font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, notes_y, tw, notes_n * lh), &notes, notes_n, 90);
+    }
+    if opens {
+        let br = Rect::new(card.x + card.w - pad - bw, card.y + (base_h - bh) / 2, bw, bh);
+        gui_button(c, br, IconKind::Download, tr("Open"), ButtonStyle::Primary);
+        return (h, RECT_EMPTY, Some(br));
+    }
+    if !qr {
+        return (h, RECT_EMPTY, None);
+    }
+    font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, addr_y, tw, addr_n * lh), &r.page, addr_n, 0);
+    ui_text(c, FontFace::Regular, small, small, Rect::new(tx, scan_y, tw, scan_n * lh), scan, scan_n, false, 90);
+    let sym = crate::qr::ui_qr(c, Rect::new(card.x + card.w - pad - side, card.y + pad, side, side), &r.page, false);
+    (h, sym, None)
+}
+
 /// Settings > Updates, in the shape of a system updater: Grimoire under System Updates (with the
 /// Update branch below it), then one row per package the Store has a newer version of. Both checks
 /// start as the page opens; the Store catalog is cached, so the package list survives offline.
 fn draw_updates(a: &mut App) {
+    upd_sync_feed(a);
     let (aw, ah) = (a.w, a.h);
     let preview = upd_preview(a);
     let App { screen: c, lib, store, .. } = a;
@@ -4775,68 +4922,92 @@ fn draw_updates(a: &mut App) {
     let pkg_head_h = ui_px(54.0);
     let status_h = ui_px(72.0);
     let pad = ui_px(24.0);
-    let avail = update_available();
+    // (KPM's updater, or the platform's release feed: update.rs)
+    let feed = update_feed().is_some();
+    let avail = update_available() || feed;
     let newer = upd_newer(s);
     let (upd, latest, why) = (s.upd, s.upd_latest.clone(), s.upd_why.clone());
+    s.upd_qr = RECT_EMPTY;
+    s.upd_button = UpdButton::None;
 
     // ---- System Updates ----
     let mut y = in_.y;
     font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(in_.x, y, in_.w, section_h), tr("System Updates"), 0);
     y += section_h;
-    let sys_h = ui_px(154.0);
-    let sys_r = Rect::new(in_.x, y, in_.w, sys_h);
-    ui_card(c, sys_r, ButtonStyle::Plain);
-    let isz = ui_px(96.0);
-    let icon_r = Rect::new(sys_r.x + pad, sys_r.y + (sys_h - isz) / 2, isz, isz);
-    ui_frame(c, icon_r, gui_radius(), 255, true, 0);
-    ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
-    ui_icon(c, IconKind::Castle, rect_inflate(icon_r, -ui_px(16.0)), 0);
-    let bw = ui_px(250.0);
-    let bh = ui_px(76.0);
-    let br = Rect::new(sys_r.x + sys_r.w - pad - bw, sys_r.y + (sys_h - bh) / 2, bw, bh);
-    let mut detail = String::new();
-    let mut action = "";
-    let mut action_icon = IconKind::Update;
-    let mut action_style = ButtonStyle::Plain;
-    if !avail || (upd == UPD_FAILED && why == "no-kpm") {
-        detail = tr("System updates use KPM, which isn't installed.").to_string();
-    } else if upd == UPD_CHECKING {
-        detail = tr("Checking for system updates...").to_string();
-        action = tr("Checking...");
-        action_style = ButtonStyle::Disabled;
-    } else if upd == UPD_DONE && newer {
-        // TRANSLATORS: Settings > Updates, the system update's version change (%s is the version
-        // installed, %s the one the update branch offers). No arrow: Atkinson Hyperlegible Next and
-        // Noto Sans have none, and every character of a text must be in every face (test_i18n).
-        csnprintf!(&mut detail, 300, tr("Version %s to %s"), GRIMOIRE_VERSION, &latest);
-        action = tr("Update");
-        action_icon = IconKind::Download;
-        action_style = ButtonStyle::Primary;
-    } else if upd == UPD_DONE {
-        // TRANSLATORS: Settings > Updates, when the system update branch has nothing newer (%s is
-        // the Grimoire version in use).
-        csnprintf!(&mut detail, 300, tr("Grimoire %s is up to date."), GRIMOIRE_VERSION);
-    } else if upd == UPD_FAILED && why == "network" {
-        detail = tr("Couldn't check for system updates. Is Wi-Fi on?").to_string();
-        action = tr("Retry");
-    } else if upd == UPD_FAILED {
-        detail = tr("Couldn't check for system updates.").to_string();
-        action = tr("Retry");
-    } else {
-        detail = tr("System update not checked yet.").to_string();
-        action = tr("Check");
-    }
-    let tx = icon_r.x + icon_r.w + ui_px(20.0);
-    let tw = (br.x - ui_px(18.0) - tx).max(0);
-    font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, sys_r.y + ui_px(20.0), tw, ui_px(42.0)), tr("Grimoire"), 0);
-    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(tx, sys_r.y + ui_px(66.0), tw, sys_h - ui_px(80.0)), &detail, 2, false, 90);
-    if !action.is_empty() {
-        gui_button(c, br, action_icon, action, action_style);
-        if action_style != ButtonStyle::Disabled {
-            hits_add(&mut s.hits, br, H_UPD_NOW, 0);
+    let release = if feed && upd == UPD_DONE && newer { update_release(preview) } else { None };
+    if let Some(r) = release {
+        let opens = sys_opens_links() && !s.upd_link_failed;
+        let (h, qr, open) = draw_release_card(c, Rect::new(in_.x, y, in_.w, 0), &r, opens);
+        s.upd_qr = qr;
+        if let Some(b) = open {
+            hits_add(&mut s.hits, b, H_UPD_NOW, 0);
+            s.upd_button = UpdButton::Open(r.page.clone());
         }
+        y += h + gap;
+    } else {
+        let sys_h = ui_px(154.0);
+        let sys_r = Rect::new(in_.x, y, in_.w, sys_h);
+        ui_card(c, sys_r, ButtonStyle::Plain);
+        let isz = ui_px(96.0);
+        let icon_r = Rect::new(sys_r.x + pad, sys_r.y + (sys_h - isz) / 2, isz, isz);
+        ui_frame(c, icon_r, gui_radius(), 255, true, 0);
+        ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
+        ui_icon(c, IconKind::Castle, rect_inflate(icon_r, -ui_px(16.0)), 0);
+        let bw = ui_px(250.0);
+        let bh = ui_px(76.0);
+        let br = Rect::new(sys_r.x + sys_r.w - pad - bw, sys_r.y + (sys_h - bh) / 2, bw, bh);
+        let mut detail = String::new();
+        let mut action = "";
+        let mut action_icon = IconKind::Update;
+        let mut action_style = ButtonStyle::Plain;
+        if !avail || (upd == UPD_FAILED && why == "no-kpm") {
+            detail = tr("System updates use KPM, which isn't installed.").to_string();
+        } else if upd == UPD_CHECKING {
+            detail = tr("Checking for system updates...").to_string();
+            action = tr("Checking...");
+            action_style = ButtonStyle::Disabled;
+        } else if upd == UPD_DONE && newer {
+            // TRANSLATORS: Settings > Updates, the system update's version change (%s is the version
+            // installed, %s the one the update branch offers). No arrow: Atkinson Hyperlegible Next and
+            // Noto Sans have none, and every character of a text must be in every face (test_i18n).
+            csnprintf!(&mut detail, 300, tr("Version %s to %s"), GRIMOIRE_VERSION, &latest);
+            action = tr("Update");
+            action_icon = IconKind::Download;
+            action_style = ButtonStyle::Primary;
+        } else if upd == UPD_DONE {
+            // TRANSLATORS: Settings > Updates, when the system update branch has nothing newer (%s is
+            // the Grimoire version in use).
+            csnprintf!(&mut detail, 300, tr("Grimoire %s is up to date."), GRIMOIRE_VERSION);
+            if feed {
+                // (a release feed's answer may be up to a day old: Check asks it now)
+                action = tr("Check");
+            }
+        } else if upd == UPD_FAILED && why == "network" {
+            detail = tr("Couldn't check for system updates. Is Wi-Fi on?").to_string();
+            action = tr("Retry");
+        } else if upd == UPD_FAILED {
+            detail = tr("Couldn't check for system updates.").to_string();
+            action = tr("Retry");
+        } else {
+            detail = tr("System update not checked yet.").to_string();
+            action = tr("Check");
+        }
+        let tx = icon_r.x + icon_r.w + ui_px(20.0);
+        let tw = (br.x - ui_px(18.0) - tx).max(0);
+        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, sys_r.y + ui_px(20.0), tw, ui_px(42.0)), tr("Grimoire"), 0);
+        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(tx, sys_r.y + ui_px(66.0), tw, sys_h - ui_px(80.0)), &detail, 2, false, 90);
+        if !action.is_empty() {
+            gui_button(c, br, action_icon, action, action_style);
+            if action_style != ButtonStyle::Disabled {
+                hits_add(&mut s.hits, br, H_UPD_NOW, 0);
+                // (a release feed's card here says Check or Retry: a tap asks the feed)
+                if feed {
+                    s.upd_button = UpdButton::Ask;
+                }
+            }
+        }
+        y = sys_r.y + sys_h + gap;
     }
-    y = sys_r.y + sys_h + gap;
 
     // ---- Update branch ----
     let row = Rect::new(in_.x, y, in_.w, branch_h);
@@ -9581,13 +9752,16 @@ fn act(a: &mut App, h: &Hit) {
         }
         H_UPDATES => {
             // Opening the page starts both checks: KPM for Grimoire (one already under way finishes
-            // first), and the Store catalog for package updates.
+            // first), or the platform's release feed, and the Store catalog for package updates.
             lib(a).upd_pkg_page = 0;
+            // (a refused Open of an earlier visit is forgotten: the system may have a browser again)
+            lib(a).upd_link_failed = false;
             crate::packagestore::updates_open(a);
             if lib(a).upd != UPD_CHECKING {
                 lib(a).upd = UPD_IDLE;
-                if update_check(upd_preview(a)) {
+                if update_open(upd_preview(a)) {
                     lib(a).upd = UPD_CHECKING;
+                    upd_poll_feed(a);
                 }
             }
             open_modal(a, Modal::Updates);
@@ -9597,16 +9771,21 @@ fn act(a: &mut App, h: &Hit) {
             a.settings.updates = if preview { 2 } else { 1 };
             settings_save(&a.settings);
             // What the last check found was the other branch's: ask this one now (a check already
-            // under way is left to finish).
+            // under way is left to finish; a release feed's answer under a day old has both).
             if !update_checking() {
                 lib(a).upd = UPD_IDLE;
-                if update_check(preview) {
+                if update_open(preview) {
                     lib(a).upd = UPD_CHECKING;
+                    upd_poll_feed(a);
                 }
             }
             redraw(a, RefreshMode::Ui);
         }
         H_UPD_NOW => {
+            if update_feed().is_some() {
+                upd_feed_button(a);
+                return;
+            }
             if upd_newer(lib(a)) {
                 if update_request(upd_preview(a)) != 0 {
                     // TRANSLATORS: a toast: the update could not be asked for (the storage is full, say).
@@ -11992,6 +12171,10 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
     if a.lib.is_none() {
         return -1;
     }
+    if key == "update" {
+        // (a release feed's version, as the page would draw it now)
+        upd_sync_feed(a);
+    }
     // The last screen title drawn (gui_page_title): whole or cut, and its size in whole px.
     if key == "title" || key == "title.px" {
         let (whole, px) = crate::globalui::gui_title_drawn();
@@ -12524,7 +12707,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         );
     } else if key == "update" {
         // The Updates sheet's check: "idle", "checking", "newer <version>", "newest <version>" or
-        // "failed <why>".
+        // "failed <why>". (A release feed's version is the branch's the switch is on now: upd_sync_feed.)
         if s.upd == UPD_CHECKING {
             csnprintf!(out, cap, "checking");
         } else if s.upd == UPD_DONE {
@@ -12540,6 +12723,17 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         } else {
             csnprintf!(out, cap, "idle");
         }
+    } else if key == "update.page" || key == "update.notes" {
+        // A release feed's newest release for the branch (update.rs): its page, or the first lines of its
+        // notes; empty without one.
+        let r = update_release(upd_preview(a)).unwrap_or_default();
+        csnprintf!(out, cap, "%s", if key == "update.page" { &r.page } else { &r.notes });
+    } else if key == "update.qr" {
+        // The release card's QR code: 1 when it holds the page's address module for module, 0 when it
+        // does not, empty when the card shows none.
+        let qr = a.lib.as_ref().map_or(RECT_EMPTY, |s| s.upd_qr);
+        let page = update_release(upd_preview(a)).unwrap_or_default().page;
+        csnprintf!(out, cap, "%s", if rect_is_empty(qr) { "" } else if crate::qr::ui_qr_matches(&a.screen, qr, &page, false) { "1" } else { "0" });
     } else if key == "pair" {
         // The Pair sheet: "scanning", "pairing" or "idle", then the controllers found and paired.
         csnprintf!(
@@ -16029,6 +16223,135 @@ mod tests {
         i18n_set("en");
         ui_init(300.0);
         ui_set_theme(UiTheme::Gothic);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Settings > Updates' release card (update.rs, the release feed): Open and the QR code are only ever for
+    // one of the feed's own release pages; any other page (a cached answer someone else wrote) gets neither.
+    #[test]
+    fn the_release_card_opens_and_shows_only_the_feeds_own_pages() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 1860, 2480), 0);
+        const PAGES: &str = "https://forge.example/example/grimoire/releases/";
+        crate::light::test_release_feed(Some(Some(ReleaseFeed { url: "https://releases.example/list", pages: &[PAGES] })));
+        update_init(None, None);
+        let ours = Release { version: "9.0.0".into(), page: format!("{PAGES}tag/v9.0.0"), notes: "Notes.".into() };
+        let theirs = Release { page: "https://elsewhere.example/grimoire.apk".into(), ..ours.clone() };
+        let top = Rect::new(60, 300, 1740, 0);
+        let (_, qr, open) = draw_release_card(&mut c, top, &ours, false);
+        assert!(!rect_is_empty(qr) && open.is_none(), "the feed's page: its code");
+        assert!(crate::qr::ui_qr_matches(&c, qr, &ours.page, false));
+        let (_, qr, open) = draw_release_card(&mut c, top, &ours, true);
+        assert!(rect_is_empty(qr) && open.is_some(), "the feed's page: Open");
+        for opens in [false, true] {
+            let (_, qr, open) = draw_release_card(&mut c, top, &theirs, opens);
+            assert!(rect_is_empty(qr) && open.is_none(), "another page: no code and no Open (opens {opens})");
+        }
+        crate::light::test_release_feed(None);
+        canvas_free(&mut c);
+    }
+
+    // A release feed's answer holds both branches: the version the Updates page goes by is the branch's the
+    // switch is on when it draws, also after the Update channel action moved it with the page open; a branch
+    // the answer has nothing on is up to date (no card, no Update that would do nothing).
+    #[test]
+    fn a_feeds_version_follows_the_branch_while_the_page_is_open() {
+        let root = std::env::temp_dir().join(format!("grimoire-feed-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        const PAGES: &str = "https://forge.example/example/grimoire/releases/";
+        crate::light::test_release_feed(Some(Some(ReleaseFeed { url: "https://releases.example/list", pages: &[PAGES] })));
+        update_init(None, None);
+        let at = |v: &str| Release { version: v.into(), page: format!("{PAGES}tag/v{v}"), notes: String::new() };
+        crate::update::test_feed_answer(Some(FeedAnswer { preview: Some(at("99.1.0-beta.1")), stable: Some(at("99.0.0")) }));
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        library_init(&mut a);
+        lib(&mut a).modal = Modal::Updates;
+        lib(&mut a).upd = UPD_DONE;
+        lib(&mut a).upd_latest = "99.1.0-beta.1".into();
+        a.settings.updates = 1;
+        hits_clear(&mut lib(&mut a).hits);
+        draw_updates(&mut a);
+        assert_eq!(lib(&mut a).upd_latest, "99.0.0", "the stable branch's newest, as the switch says now");
+        crate::update::test_feed_answer(Some(FeedAnswer { preview: Some(at("99.1.0-beta.1")), stable: None }));
+        hits_clear(&mut lib(&mut a).hits);
+        draw_updates(&mut a);
+        assert!(!upd_newer(lib(&mut a)), "nothing on the stable branch: up to date");
+        a.settings.updates = 2;
+        assert!(probe(&mut a, "update").starts_with("newer 99.1.0-beta.1"));
+        crate::update::test_feed_answer(None);
+        crate::light::test_release_feed(None);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // A release feed's Grimoire button does what it said when it was drawn, though the branch moved since
+    // without a draw: a Check asks the feed (never opens the other branch's release), an Open opens the
+    // release it showed (never asks instead).
+    #[test]
+    fn a_feeds_button_does_what_it_said_when_drawn() {
+        let root = std::env::temp_dir().join(format!("grimoire-feed-button-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        const PAGES: &str = "https://forge.example/example/grimoire/releases/";
+        crate::light::test_release_feed(Some(Some(ReleaseFeed { url: "https://releases.example/list", pages: &[PAGES] })));
+        // (the Wi-Fi off: a check asks nothing of the network, and fails at once)
+        crate::light::test_status(Some(crate::status::SystemStatus { wifi: Some(false), ..Default::default() }));
+        update_init(None, None);
+        let at = |v: &str| Release { version: v.into(), page: format!("{PAGES}tag/v{v}"), notes: String::new() };
+        crate::update::test_feed_answer(Some(FeedAnswer { preview: Some(at("99.1.0-beta.1")), stable: None }));
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        library_init(&mut a);
+        lib(&mut a).modal = Modal::Updates;
+        let press = |a: &mut App| act(a, &Hit { r: RECT_EMPTY, id: H_UPD_NOW, arg: 0 });
+        // Stable: up to date, with Check. The branch moves to Preview with no draw; the tap still checks.
+        lib(&mut a).upd = UPD_DONE;
+        a.settings.updates = 1;
+        hits_clear(&mut lib(&mut a).hits);
+        draw_updates(&mut a);
+        assert_eq!(lib(&mut a).upd_button, UpdButton::Ask);
+        a.settings.updates = 2;
+        press(&mut a);
+        assert!(!lib(&mut a).upd_link_failed, "no Open was tried");
+        assert_eq!((lib(&mut a).upd, lib(&mut a).upd_why.as_str()), (UPD_FAILED, "network"), "the feed was asked");
+        // Preview: the beta, with Open (no browser here: NoPlatform refuses). The branch moves back to
+        // Stable with no draw; the tap still opens the drawn page, and asks nothing.
+        lib(&mut a).upd = UPD_DONE;
+        a.settings.updates = 2;
+        crate::update::test_feed_answer(Some(FeedAnswer { preview: Some(at("99.1.0-beta.1")), stable: None }));
+        hits_clear(&mut lib(&mut a).hits);
+        draw_updates(&mut a);
+        assert_eq!(lib(&mut a).upd_button, UpdButton::None, "no browser: the code, and no button");
+        lib(&mut a).upd_button = UpdButton::Open(at("99.1.0-beta.1").page);
+        a.settings.updates = 1;
+        press(&mut a);
+        assert_eq!(lib(&mut a).upd, UPD_DONE, "nothing was asked");
+        assert!(lib(&mut a).upd_link_failed, "the drawn page was handed on (and refused here)");
+        // An Open whose page is no longer one of the feed's hands nothing on.
+        lib(&mut a).upd_link_failed = false;
+        lib(&mut a).upd_button = UpdButton::Open("https://elsewhere.example/grimoire.apk".into());
+        press(&mut a);
+        assert!(!lib(&mut a).upd_link_failed && lib(&mut a).upd == UPD_DONE);
+        crate::update::test_feed_answer(None);
+        crate::light::test_status(None);
+        crate::light::test_release_feed(None);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
     }
 

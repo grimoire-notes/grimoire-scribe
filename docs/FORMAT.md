@@ -73,6 +73,7 @@ root/.cache/pdf/<id>/                   the notebook PDF's page streams, disposa
 root/.cache/files/                      Files' previews of the files its Covers view shows, disposable (2.2; Files' previews)
 root/.cache/packages/                   the worker's pictures of installed apps' icons and of the Package Store's icons and screenshots, disposable (2.3; Packages' pictures)
 root/.cache/trash-emptied               Empty trash's count while it runs, under its request's tag (2.3; The trash)
+root/.cache/release-feed                the last answer of the platform's release feed, taken again for a day, disposable (issue #376; Settings > Updates, rust/src/update.rs)
 ```
 
 `root` is `/mnt/us/grimoire` on the Kindle. A notebook id is the folder's name: letters, digits,

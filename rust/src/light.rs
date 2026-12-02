@@ -274,6 +274,42 @@ thread_local! {
 pub fn test_services(s: Option<Services>) {
     TEST_SERVICES.set(s);
 }
+/// Where this platform's builds are announced (`ReleaseFeed`, update.rs), for a system without an
+/// updater Grimoire drives; None on the Kindle.
+#[inline]
+pub fn sys_release_feed() -> Option<crate::update::ReleaseFeed> {
+    #[cfg(test)]
+    if let Some(f) = TEST_RELEASE_FEED.get() {
+        return f;
+    }
+    active().sys_release_feed()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A unit test's feed in place of the platform's, on that test's thread alone (`test_release_feed`).
+    static TEST_RELEASE_FEED: Cell<Option<Option<crate::update::ReleaseFeed>>> = const { Cell::new(None) };
+}
+
+/// Unit tests: `sys_release_feed` answers `f` on this thread until it is called again with None (the
+/// platform's answer again), as `test_services` does for `sys_services`.
+#[cfg(test)]
+pub fn test_release_feed(f: Option<Option<crate::update::ReleaseFeed>>) {
+    TEST_RELEASE_FEED.set(f);
+}
+
+/// Whether the system can open an address for Grimoire (a browser): `sys_open_link`.
+#[inline]
+pub fn sys_opens_links() -> bool {
+    active().sys_opens_links()
+}
+
+/// Hands an https address to the system to open (a browser), without waiting; false when it could not.
+#[inline]
+pub fn sys_open_link(url: &str) -> bool {
+    active().sys_open_link(url)
+}
+
 /// What the device is called in Grimoire's text: "Kindle" on the Kindle, as the English and every
 /// translation say. Another name is put in its place wherever a text is looked up (i18n.rs, the
 /// device's name).

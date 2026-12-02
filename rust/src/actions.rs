@@ -1425,7 +1425,8 @@ pub fn learn_row_at(group: usize, row: usize) -> Option<LearnRow> {
 
 /// Whether an action does something on this device, so the Buttons and Gestures lists offer it:
 /// Light down / up and Warmth down / up only where there is a front light, Bluetooth controller only
-/// where Grimoire pairs controllers, Update channel only where it looks after updates, and Sleep
+/// where Grimoire pairs controllers, Update channel only where it looks after updates (KPM's, or a release
+/// feed's notice: update.rs, `update_offered`), and Sleep
 /// screen, Sleep now and Sleep after only where the device sleeps when Grimoire asks (light.rs,
 /// `Services`). Every other action is offered. app_global_action keeps a binding written by hand for
 /// one of these from acting. Warmth down / up go by the light alone, not by its warmth: on a light
@@ -1442,7 +1443,7 @@ fn offered_on(id: i32, services: Services, light: impl FnOnce() -> bool) -> bool
     match id {
         SHORTCUT_LIGHT_DOWN | SHORTCUT_LIGHT_UP | SHORTCUT_WARMTH_DOWN | SHORTCUT_WARMTH_UP => light(),
         SHORTCUT_BLUETOOTH_CONTROLLER => services.pairing,
-        SHORTCUT_UPDATE_CHANNEL => services.updates,
+        SHORTCUT_UPDATE_CHANNEL => crate::update::update_offered(services),
         SHORTCUT_SLEEP_SCREEN | SHORTCUT_SLEEP | SHORTCUT_SLEEP_AFTER => services.sleep,
         _ => true,
     }

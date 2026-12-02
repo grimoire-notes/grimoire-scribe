@@ -400,6 +400,19 @@ Kindle's. The scenario harness clears it between runs.
 text that is looked up says NAME where it says Kindle (i18n.rs, the device's name), and Settings >
 System > About shows NAME as its title, where it says This computer without the hook
 (z_device_name_3_about). The scenario harness clears it between runs.
+`GRIMOIRE_SIM_RELEASE_FEED=URL` with `GRIMOIRE_SIM_RELEASE_PAGES=START` makes the simulator a platform whose
+builds are announced on a release feed at URL, whose release pages start with START (or with any of
+several starts, commas between them: `sys_release_feed`, `ReleaseFeed::pages`; rust/src/update.rs, the
+release feed): with `GRIMOIRE_SIM_NO_SERVICES=updates` and no `GRIMOIRE_UPDATE_SCRIPT`, Settings has Updates
+for the feed. Both or neither.
+tests/release-curl/curl stands in for curl when a scenario's `# env:` line puts its folder first in
+`PATH`: it answers `https://releases.test/NAME` with that folder's NAME.json, 0.3 s a download, and
+fails any other address with curl's 22 (tests/scenarios/u_update_5_feed.qs and the ones after it). The
+answer is kept in the scenario's data root (`.cache/release-feed`) and taken again for a day of the
+script's `clock`. `GRIMOIRE_SIM_OPENS_LINKS=1` makes its system one with a browser (`sys_opens_links`,
+`sys_open_link`): the card's Open hands it the release's page, which `link.opened` then says; `fail`, one
+that says it has a browser and opens nothing. Without it the system opens no links, as the Kindle's, and
+the card shows the page's address and its QR code. The scenario harness clears all three between runs.
 `GRIMOIRE_TOUCH_TUNE=v1` selects the old tuning table; otherwise the simulator and runner use
 the provisional `TG_TUNE`. The scenario harness clears both hooks between runs. Synthetic
 shapes and `tests/fixtures/touch/synthetic.txt` are regression inputs, not owner evidence.
@@ -566,6 +579,7 @@ shows what the app holds.
 | `pump.calls` | how many times long work called the work pump (`work_pump`, common.h: on the Kindle it reads the pens meanwhile) since this key was last checked, so `expect pump.calls not -1` only starts the count (the runner answers this one too) |
 | `keyboard.draws` | how many times an on-screen keyboard was drawn whole (`keyboard_draw`, keyboard.h) since this key was last checked, counted the same way (the runner answers this one too) |
 | `keyboard.clipboard` | what the keyboard's Cut or Copy took last (`keyboard_clipboard`: typed text, never the lasso's ink), empty before the first (the runner answers this one too; 2.1.0-beta.2) |
+| `link.opened` | the last address the app handed the simulated system to open (`sys_open_link`, with `GRIMOIRE_SIM_OPENS_LINKS=1`), empty before the first (the runner answers this one) |
 | `screen` | `library`, `editor`, `penset` (pen feel), `calib` or `share` |
 | `toast` | the toast showing, empty if none |
 | `toast.rect` | where the visible toast is, `x y w h` in screen pixels, empty if none |
@@ -780,7 +794,10 @@ shows what the app holds.
 | `status.charging` | `1` while the corner shows its bolt, `0` while it does not; empty while it is not shown |
 | `status.front` | `1` while the notebook's page is in front, the only place the corner shows or takes a tap, else `0` |
 | `status.items` | what the status bar's right end shows, `percent charging wifi bluetooth`: the battery's percent (`-1` when none is shown) and `1` while it charges, then each radio `1` on, `0` off, `-1` not shown (no helper of Grimoire's, and nothing from the platform's system: `GRIMOIRE_SIM_SYSTEM_STATUS`) |
-| `library.update` | the Updates sheet's check: `idle`, `checking`, `newer VERSION`, `newest VERSION` or `failed WHY` (`network`, `no-kpm`, `feed`, `failed`) |
+| `library.update` | the Updates sheet's check: `idle`, `checking`, `newer VERSION`, `newest VERSION` or `failed WHY` (`network`, `no-kpm`, `feed`, `failed`; a release feed's: `network` with the Wi-Fi off or no connection, `feed` for an answer that is no list of releases or whose releases are all under other pages than the feed's, `failed` for any other) |
+| `library.update.page` | a release feed's newest release for the branch (rust/src/update.rs, the release feed): its page, empty without one |
+| `library.update.notes` | that release's notes' first lines, the text the card cuts to its lines; empty without one |
+| `library.update.qr` | the release card's QR code: `1` when it holds `library.update.page` module for module, `0` when it does not, empty when the card shows none |
 | `update.requested` | what Update now asked the launcher for (`preview` or `stable`), empty for nothing |
 | `library.hint` | `1` while the empty Library's (or an empty folder's) two lines show ("No notebooks yet" or "This folder is empty", then "Tap New to start one."), `0` when there are cards, and under every sheet but the keyboard |
 | `library.folder` | the open folder, empty at the top level |
