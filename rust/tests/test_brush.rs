@@ -164,6 +164,11 @@ fn scenario(out: &mut String, ti: usize, var: i32, dpi: f32, mode: i32, rep: u32
     let paper: Rc<Vec<u8>> = Rc::new(make_paper());
     let mut b = BrushState::default();
     brush_begin(&mut b, t, &p, 0xC0FFEE + ti as u32 + rep, dpi);
+    // (the tip the C build drew each tool with: the marker's first, its new strokes having real ink since 2.4)
+    if t == TOOL_MARKER {
+        b.tip = TIP_FIRST;
+        b.solid = ink_edges() == InkEdges::Solid && brush_ink_solid(t, TIP_FIRST, &p, 0);
+    }
     if mode == 2 {
         brush_set_erase(&mut b, None, 0, 0, 0);
     }
@@ -238,7 +243,7 @@ fn pure(out: &mut String) {
             }
             let mut d = 100;
             while d <= 600 {
-                h = fnv_f(h, brush_max_radius(t, &p, d as f32));
+                h = fnv_f(h, brush_max_radius(t, TIP_FIRST, &p, d as f32));
                 d += 125;
             }
             out.push_str(&format!("pure t{} v{} {:016x}\n", t.0, var, h));
@@ -265,13 +270,15 @@ fn pure(out: &mut String) {
             h = fnv_f(h, p.get(i));
         }
         h = fnv(h, tool_name(t).as_bytes());
-        h = fnv_u32(h, brush_tip_current(t) as u32);
+        // (the C build gave new marker strokes its first tip: real ink is 2.4's, issue #388)
+        h = fnv_u32(h, if t == TOOL_MARKER { TIP_FIRST } else { brush_tip_current(t) } as u32);
         for v in 0..3u8 {
             // (the C build's tips: those a turned lasso selection gives since 2.4, issue #375, it never had, as it
             // had no Ink pen; test_lasso_turn.rs checks them)
             let turned = (t == TOOL_HIGHLIGHTER && v == TIP_HIGHLIGHTER_HORIZONTAL)
                 || (t == TOOL_FOUNTAIN && v >= TIP_FOUNTAIN_TURNED)
-                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT);
+                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
+                || (t == TOOL_MARKER && v == TIP_MARKER_INK);
             h = fnv_u32(h, (brush_tip_known(t, v) && !turned) as u32);
         }
     }
@@ -361,7 +368,15 @@ fn brush_matches_the_c_build() {
 // light touch, about a third of a millimetre at the owner's median pressure (0.55), its full 0.55 mm pressed; black
 // all the way, and drawn Solid.
 fn the_ink_pen_takes_the_fineliners_place() {
-    let want: Vec<ToolKind> = ORDER_C.iter().map(|&t| if t == TOOL_FINELINER { TOOL_INK_PEN } else { t }).collect();
+    // (and since 2.4 the Spray has the fountain pen's place, issue #388)
+    let want: Vec<ToolKind> = ORDER_C
+        .iter()
+        .map(|&t| match t {
+            TOOL_FINELINER => TOOL_INK_PEN,
+            TOOL_FOUNTAIN => TOOL_SPRAY,
+            t => t,
+        })
+        .collect();
     check!(TOOL_ORDER[..] == want[..] && TOOL_ORDER[TOOL_PENS / 2] == TOOL_INK_PEN);
     let mut p = ToolParams::default();
     tool_params_default(TOOL_INK_PEN, &mut p);

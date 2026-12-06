@@ -5549,7 +5549,7 @@ fn draw_end_stroke(a: &mut App) {
 /// and the paper right around it, what the eye takes for the erased place), never more than its box. So a
 /// long thin line counts for its length, not for the page its box spans; a word for about its own box.
 fn stroke_wear_area(st: &Stroke, dpi: f32) -> f64 {
-    let tip = 2.0 * brush_max_radius(stroke_render_tool(st), &st.params, dpi);
+    let tip = 2.0 * brush_max_radius(stroke_render_tool(st), stroke_tip(st), &st.params, dpi);
     let band = tip.max(mm_to_px(WEAR_BAND_MM, dpi)) as f64;
     let len: f64 = st.pts.windows(2).map(|w| ((w[1].x - w[0].x) as f64).hypot((w[1].y - w[0].y) as f64)).sum();
     (len * band + band * band).min(st.bbox.w.max(0) as f64 * st.bbox.h.max(0) as f64)
@@ -5578,7 +5578,7 @@ fn dark_near(s_ed: &EditorState, dpi: f32, s: &Stroke, paper: &SharedPaper, rr: 
 ) -> bool {
     let pc = &s_ed.page_canvas;
     let ppx = paper.px.as_deref().unwrap();
-    let reach = brush_max_radius(s.tool, &s.params, dpi) + 2.0;
+    let reach = brush_max_radius(s.tool, stroke_tip(s), &s.params, dpi) + 2.0;
     let n = s.pts.len();
     for j in 0..n {
         let pa = &s.pts[j];

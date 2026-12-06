@@ -150,6 +150,9 @@ fn ink_fingerprint_before_2_4() -> u64 {
     for t in 0..PAGE_TOOLS as i32 {
         let mut prm = ToolParams::default();
         tool_params_default(ToolKind(t), &mut prm);
+        if ToolKind(t) == TOOL_MARKER {
+            pre24_marker(&mut prm); // (the marker's defaults before real ink, issue #388)
+        }
         let mut s = stroke_new(ToolKind(t), &prm, 0x5EED_0000 ^ (t as u32).wrapping_mul(2654435761));
         for k in 0..24 {
             let f = k as f32 / 23.0;

@@ -15,6 +15,11 @@ const SOLID_PENS: [ToolKind; 6] = [TOOL_BALLPOINT, TOOL_FINELINER, TOOL_FOUNTAIN
 fn params(t: ToolKind) -> ToolParams {
     let mut p = ToolParams::default();
     tool_params_default(t, &mut p);
+    // (a marker stroke of its first tip carries the marker's parameters before real ink, issue #388: its new strokes
+    // have TIP_MARKER_INK and the new defaults; test_real_ink.rs draws those)
+    if t == TOOL_MARKER {
+        pre24_marker(&mut p);
+    }
     p
 }
 

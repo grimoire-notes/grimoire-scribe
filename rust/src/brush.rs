@@ -242,7 +242,10 @@ pub fn tool_params_default(t: ToolKind, out: &mut ToolParams) {
         // Owner's 2026-10-30 settings: 0.25..1.00 mm; the angled nib makes it calligraphic.
         TOOL_FOUNTAIN => tp([0.2500, 1.0000, 1.0000, 1.0000, 0.0000, 1.0000, 1.0000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 0.0000]),
         TOOL_FINELINER => tp([0.2500, 0.2500, 1.0000, 1.0000, 0.0000, 1.0000, 1.0000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 1.0000]),
-        TOOL_MARKER => tp([1.0000, 1.0000, 0.9100, 1.0000, 0.0100, 1.0000, 1.0000, 0.0000, 75.0000, 1.5000, 0.0000, 0.1500, 0.5000]),
+        // Real ink (2.4, issue #388): 0.7..1.4 mm with the pressure, a gray of dots at a light touch (half the
+        // dots) to nearly solid pressed (nine in ten), pooling to black where the pen dwells (TIP_MARKER_INK); still
+        // broader on its side, the grain as ever (SOLID_GRAIN_MOST's). Through 2.3: a constant 1.0 mm at 0.91..1.0.
+        TOOL_MARKER => tp([0.7000, 1.4000, 0.5000, 0.9000, 0.0100, 1.0000, 1.0000, 0.0000, 75.0000, 1.5000, 0.0000, 0.1500, 0.5000]),
         // 0.27..0.50 mm, pressure-led with broad shading as the pen leans.
         TOOL_CHARCOAL => tp([0.2700, 0.5000, 0.7500, 1.0000, 0.0000, 1.0000, 0.5000, 25.0000, 90.0000, 4.0000, 0.3500, 0.6500, 0.0000]),
         // A broad, flat nib with a constant 2.0 mm width. The tilt
@@ -328,14 +331,22 @@ pub fn brush_dab(t: ToolKind, p: &ToolParams, s: &PenSample, dpi: f32, radius_px
     let _ = t;
 }
 /// Largest radius any sample of this tool with these params can produce (for bbox padding).
-pub fn brush_max_radius(t: ToolKind, p: &ToolParams, dpi: f32) -> f32 {
+pub fn brush_max_radius(t: ToolKind, tip: u8, p: &ToolParams, dpi: f32) -> f32 {
     let mut w = sane(p.size_min_mm, 0.1, 12.0, 0.3).max(sane(p.size_max_mm, 0.1, 12.0, 0.5));
     w *= 1.0 + sane(p.tilt_size, 0.0, 4.0, 0.0);
     // + 30%: graphite edges follow the paper tooth slightly past the nominal radius. Charcoal
     // reaches further: a rougher edge, and loose specks beyond it.
     let grain = sane(p.grain, 0.0, 1.0, 0.0);
     let k = if t == TOOL_CHARCOAL { 1.0 + (0.5f32 * 0.95 * grain).max(0.40) } else { fmla(0.3f32, grain, 1.0) };
-    let r = fmla(mm_to_px(w, dpi) * 0.5, k, if t == TOOL_CHARCOAL { 1.0 } else { 0.0 });
+    let mut r = fmla(mm_to_px(w, dpi) * 0.5, k, if t == TOOL_CHARCOAL { 1.0 } else { 0.0 });
+    // (a pool spreads past the line: stamp_as grows its dabs by up to pool_grow)
+    if brush_pools(t, tip) {
+        r *= 1.0 + pool_grow(t);
+    }
+    // (a Spray blot lands up to 0.9 of the cloud's radius out and reaches 0.27 of it past that: stamp_spray)
+    if t == TOOL_SPRAY {
+        r *= SPRAY_REACH;
+    }
     if r < 0.5 {
         0.5
     } else {
@@ -485,7 +496,8 @@ pub const SOLID_GRAIN_MOST: f32 = 0.15;
 /// and calligraphy pen, never the pencils, charcoal, the highlighter or the eraser, nor a pen whose darkness was turned
 /// down to a light gray or that was given grain or Tilt lightens.
 pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool {
-    if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
+    // (the Spray's look is its halftone: never Solid)
+    if t == TOOL_ERASER || t == TOOL_SPRAY || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
         return false;
     }
     let lk = look_of(t, tip);
@@ -597,6 +609,16 @@ pub struct BrushState {
     pub solid: bool,
     /// a solid stroke's Smooth values over the pixels it touched (made as it first draws)
     pub shadow: Option<Box<SolidShadow>>,
+    /// Real ink (brush_pools): the pool a dab adds, 0..1 (stamp_as grows and darkens the dab by it); how long the
+    /// pen has stood within POOL_STILL_R of (pool_x, pool_y); when the next still dab is due; the last dab's radius.
+    pub pool_k: f32,
+    pub dwell_ms: f32,
+    pub still_due: f32,
+    pub pool_x: f32,
+    pub pool_y: f32,
+    pub last_r: f32,
+    /// the Spray: blots owed (a fraction carried to the next sample)
+    pub spray_owed: f32,
 }
 
 /// Tip variants (a stroke's ext[2], low 4 bits; docs/FORMAT.md): 0 is a tool's first tip, the one
@@ -655,6 +677,50 @@ pub fn brush_tip_known(t: ToolKind, v: u8) -> bool {
         || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
         || (t == TOOL_MARKER && v == TIP_MARKER_INK)
         || (t == TOOL_INK_PEN && v == TIP_INK_PEN_WET)
+}
+/// Real ink (issue #388): whether strokes of tool t drawn with tip v pool where the pen dwells. The ink
+/// builds up with time, from the points' own t_ms, so a page draws the same every time: where the pen
+/// moves slowly each dab is darker, and where it stands still dabs keep landing on the spot, wider and
+/// darker, toward the ink's black (brush_add). The Spray pools its own way: its blots come with time.
+pub fn brush_pools(t: ToolKind, v: u8) -> bool {
+    (t == TOOL_MARKER && v == TIP_MARKER_INK) || (t == TOOL_INK_PEN && v == TIP_INK_PEN_WET)
+}
+/// How much wider than the line a full pool spreads (x the dab's radius).
+fn pool_grow(t: ToolKind) -> f32 {
+    if t == TOOL_INK_PEN {
+        0.6
+    } else {
+        0.5
+    }
+}
+/// A still pen's pool: one more dab every POOL_STEP_MS, full (as dark and wide as it gets) after POOL_FULL_MS.
+const POOL_STEP_MS: f32 = 12.0;
+const POOL_FULL_MS: f32 = 450.0;
+/// A moving pen's dabs darken as each takes longer: none below POOL_SLOW_MS a dab, up to POOL_SLOW_MOST of a full
+/// pool at POOL_CRAWL_MS.
+const POOL_SLOW_MS: f32 = 4.0;
+const POOL_CRAWL_MS: f32 = 40.0;
+const POOL_SLOW_MOST: f32 = 0.55;
+/// The pen counts as still while it stays within this much of a dab's radius of where it stopped.
+const POOL_STILL_R: f32 = 0.5;
+/// The Spray's halftone threshold at pixel (x, y), 0..1: an 8x8 ordered dither fixed to the page, so a blot's
+/// gray is a regular screen of dots, denser the darker the blot.
+#[inline(always)]
+fn halftone_at(x: i32, y: i32) -> f32 {
+    const BAYER: [u8; 64] = [
+        0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33,
+        9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+    ];
+    (BAYER[((y & 7) * 8 + (x & 7)) as usize] as f32 + 0.5) / 64.0
+}
+/// The paper-fixed stipple threshold at pixel (x, y), 0..1: a dot's ink lands where a dab's coverage is past
+/// it. Two scales mixed, so the dots clump a little as a felt tip's do on paper; fixed to the page, so the dabs
+/// of a stroke (and of strokes over it) build the same dots rather than a smear.
+#[inline(always)]
+fn stipple_at(x: i32, y: i32) -> f32 {
+    let a = (hash2(x as u32, (y as u32) ^ 0x5717) & 0xFFFF) as f32 / 65535.0;
+    let b = (hash2(((x >> 1) as u32) ^ 0x9E37, (y >> 1) as u32) & 0xFFFF) as f32 / 65535.0;
+    fmla(0.6, a, 0.4 * b)
 }
 /// The tip variant a stroke of tool t drawn with tip v takes when its points are turned by m (a quarter turn, a
 /// flip or both: a point (x, y) goes to (m[0][0] x + m[0][1] y, m[1][0] x + m[1][1] y), each row with one entry
@@ -720,6 +786,9 @@ struct ToolLook {
     dust: f32,
     /// half-width of the tooth threshold's soft step (wider = grayer, less speckle)
     band: f32,
+    /// real ink (issue #388): the body is dots where the coverage passes the paper's stipple threshold
+    /// (stipple_at), a gray made of dots, solid where it pools
+    stipple: bool,
 }
 
 /// The fraction of a dab's radius that fades out for tool t (its first tip): what is left inside it
@@ -749,7 +818,10 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
         TOOL_CALLIGRAPHY => ToolLook { ink: 6, rim: 0.08, core: 0.0, jitter: 0.0, graphite: false, nib: NibKind::BroadEdge, ..z },
         // (the ink pen draws the fineliner's crisp black; its widths come from the pressure)
         TOOL_FINELINER | TOOL_INK_PEN => ToolLook { ink: 5, rim: 0.08, core: 0.0, jitter: 0.0, graphite: false, ..z },
+        TOOL_MARKER if tip == TIP_MARKER_INK => ToolLook { ink: 14, rim: 0.45, core: 0.55, stipple: true, ..z },
         TOOL_MARKER => ToolLook { ink: 22, rim: 0.14, core: 0.0, jitter: 0.0, graphite: false, ..z },
+        // (its blots: stamp_spray; this round tip only for white ink in its texture, an erase stroke)
+        TOOL_SPRAY => ToolLook { ink: 14, rim: 0.30, stipple: true, ..z },
         TOOL_CHARCOAL => ToolLook {
             ink: 14,
             rim: 0.0,
@@ -764,6 +836,7 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
             fill: 0.50,
             dust: 0.05,
             band: 0.24,
+            stipple: false,
         },
         // The precise eraser's round hard tip, for erase strokes only (it never deposits ink).
         TOOL_ERASER => ToolLook { ink: 255, rim: 0.08, core: 0.0, jitter: 0.0, graphite: false, ..z },
@@ -909,6 +982,10 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         b.have_prev = true;
         return RECT_EMPTY;
     }
+    if b.tool == TOOL_SPRAY && !b.erase {
+        return spray_add(b, c, s);
+    }
+    let wet = !b.erase && brush_pools(b.tool, b.tip);
     let mut dirty = RECT_EMPTY;
     if !b.have_prev {
         let r;
@@ -916,6 +993,11 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         b.carry = spacing_for(r);
         b.prev = *s;
         b.have_prev = true;
+        b.last_r = r;
+        b.pool_x = s.x;
+        b.pool_y = s.y;
+        b.dwell_ms = 0.0;
+        b.still_due = POOL_STEP_MS;
         return dirty;
     }
     let dx = s.x - b.prev.x;
@@ -926,16 +1008,164 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         b.prev = *s;
         return dirty;
     }
+    // (in signed 64-bit, as interp: times read from a file may run backwards; a long gap counts as a short one)
+    let dt = (s.t_ms as i64 - b.prev.t_ms as i64).clamp(0, 250) as f32;
     let mut d = b.carry;
     while d <= len {
         let m = interp(&b.prev, s, if len > 0.0 { d / len } else { 1.0 });
+        if wet {
+            // the time this dab takes: the sample's time over its share of the way
+            let per = dt * spacing_for(b.last_r) / len.max(1e-3);
+            let k = clampf((per - POOL_SLOW_MS) / (POOL_CRAWL_MS - POOL_SLOW_MS), 0.0, 1.0);
+            b.pool_k = POOL_SLOW_MOST * (k * k) * fmla(-2.0f32, k, 3.0);
+        }
         let (box_, r) = stamp(b, c, &m);
+        b.last_r = r;
         dirty = rect_union(dirty, box_);
         d += spacing_for(r);
     }
     b.carry = d - len;
+    if wet {
+        let (px, py) = (s.x - b.pool_x, s.y - b.pool_y);
+        let still_r = POOL_STILL_R * b.last_r.max(1.0);
+        if fmla(px, px, py * py) > still_r * still_r {
+            // moved on: a new spot to pool at
+            b.pool_x = s.x;
+            b.pool_y = s.y;
+            b.dwell_ms = 0.0;
+            b.still_due = POOL_STEP_MS;
+        } else {
+            b.dwell_ms += dt;
+            while b.dwell_ms >= b.still_due {
+                b.pool_k = (b.still_due / POOL_FULL_MS).min(1.0);
+                let (box_, r) = stamp(b, c, s);
+                b.last_r = r / fmla(pool_grow(b.tool), b.pool_k, 1.0); // (the line's own radius, not the pool's)
+                dirty = rect_union(dirty, box_);
+                b.still_due += POOL_STEP_MS;
+            }
+        }
+        b.pool_k = 0.0;
+    }
     b.prev = *s;
     dirty
+}
+
+/// The Spray (issue #388): blots land at the pen as time passes, SPRAY_PER_MS at full pressure, and a few more
+/// for the way the pen moves, each at a spot of its own in the cloud. So they pop in along the path as it is
+/// drawn, and build up where the pen stands still. Every blot comes from the stroke's seed and its number, so a
+/// page draws the same every time.
+const SPRAY_PER_MS: f32 = 0.45;
+/// How far past the cloud's radius a blot can reach, as a share of it (brush_max_radius; the lasso's reach).
+pub const SPRAY_REACH: f32 = 1.2;
+fn spray_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
+    if !b.have_prev {
+        b.prev = *s;
+        b.have_prev = true;
+        b.spray_owed = 1.0; // a touch leaves a blot
+    }
+    let dt = (s.t_ms as i64 - b.prev.t_ms as i64).clamp(0, 250) as f32;
+    let (dx, dy) = (s.x - b.prev.x, s.y - b.prev.y);
+    let len = fmla(dx, dx, dy * dy).sqrt();
+    if len > 20000.0 {
+        b.prev = *s;
+        return RECT_EMPTY;
+    }
+    let mut r = 0.0f32;
+    let mut op = 0.0f32;
+    brush_dab(b.tool, &b.params, s, b.dpi, &mut r, &mut op);
+    let mut dirty = RECT_EMPTY;
+    if op > 0.0 {
+        let pr = brush_pressure(&b.params, s.pressure);
+        b.spray_owed += dt * SPRAY_PER_MS * fmla(0.6, pr, 0.4) + len / r.max(1.0);
+        let n = b.spray_owed.floor().min(400.0);
+        b.spray_owed -= n;
+        let n = n as u32;
+        for i in 0..n {
+            let m = interp(&b.prev, s, (i + 1) as f32 / n as f32);
+            dirty = rect_union(dirty, stamp_spray(b, c, &m));
+        }
+    }
+    b.prev = *s;
+    dirty
+}
+
+/// One Spray blot near m: a soft round blot of its own size, darkness and place in the cloud (brush_dab's radius),
+/// dense in its middle and fading at its edge, its ink in the paper's stipple dots; overlapping blots darken.
+fn stamp_spray(b: &mut BrushState, c: &mut Canvas, m: &PenSample) -> Rect {
+    let mut r = 0.0f32;
+    let mut op = 0.0f32;
+    brush_dab(b.tool, &b.params, m, b.dpi, &mut r, &mut op);
+    let k = b.dab_index;
+    b.dab_index = b.dab_index.wrapping_add(1);
+    let u = |j: u32| (hash2(b.seed, k.wrapping_mul(5).wrapping_add(j)) & 0xFFFF) as f32 / 65535.0;
+    let (ua, ud, us, uo) = (u(0), u(1), u(2), u(3));
+    // (each blot's own offset into the halftone: blots that overlap fill each other's gaps, so a held spray pools)
+    let hk = hash2(b.seed ^ 0xB10B, k);
+    let (hx, hy) = ((hk & 7) as i32, ((hk >> 3) & 7) as i32);
+    let ang = ua * std::f32::consts::TAU;
+    let dist = r * 0.9 * ud.powf(0.7);
+    let cx = fmla(ang.cos(), dist, m.x);
+    let cy = fmla(ang.sin(), dist, m.y);
+    let rb = (r * fmla(0.2, us * us.sqrt(), 0.07)).max(0.8);
+    let bop = op * fmla(0.75, uo * uo, 0.25);
+    let box_ = rect_intersect(rect_from_points(cx, cy, cx, cy, rb + 1.0), c.clip);
+    if b.dry {
+        if let Some(log) = b.dab_log.as_mut() {
+            let at = PenSample { x: cx, y: cy, ..*m };
+            log.push((at, rb, b.nib_c, b.nib_s));
+        }
+        return box_;
+    }
+    let mask_rc = b.mask.clone();
+    let mask = mask_rc.as_deref();
+    if rect_is_empty(box_) || mask.is_some_and(|mk| !tile_mask_hits(mk, box_)) {
+        return box_;
+    }
+    let lk = look_of(b.tool, b.tip);
+    let paper_rc = b.paper.clone();
+    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false };
+    let solid = b.solid;
+    let mut shadow: Option<Box<SolidShadow>> = if solid { Some(b.shadow.take().unwrap_or_default()) } else { None };
+    let inv = 1.0 / (rb * rb);
+    for y in box_.y..box_.y + box_.h {
+        let mut from = box_.x;
+        while from < box_.x + box_.w {
+            let (rx0, rx1) = match mask {
+                None => (box_.x, box_.x + box_.w),
+                Some(mk) => match tile_mask_run(mk, y, from, box_.x + box_.w) {
+                    Some(run) => run,
+                    None => break,
+                },
+            };
+            from = rx1;
+            let dy = y as f32 + 0.5 - cy;
+            for x in rx0..rx1 {
+                if c.px[(y * c.stride + x) as usize] <= tg.ink {
+                    continue;
+                }
+                let dx = x as f32 + 0.5 - cx;
+                let q = 1.0 - fmla(dx, dx, dy * dy) * inv;
+                if q <= 0.0 {
+                    continue;
+                }
+                // an even disc, a little denser toward its middle, its round edge soft over its last pixel
+                let d = (1.0 - q).sqrt() * rb;
+                let a = bop * fmla(0.35, q, 0.65) * clampf(rb - d + 0.5, 0.0, 1.0);
+                if a <= halftone_at(x + hx, y + hy) {
+                    continue;
+                }
+                if solid {
+                    put_px::<false, true>(&mut tg, c, x, y, 0.85, 0.85, 255, shadow.as_deref_mut());
+                } else {
+                    put_px::<false, false>(&mut tg, c, x, y, 0.85, 0.85, 255, None);
+                }
+            }
+        }
+    }
+    if solid {
+        b.shadow = shadow;
+    }
+    box_
 }
 
 fn spacing_for(r: f32) -> f32 {
@@ -1101,9 +1331,25 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
     let mut r = 0.0f32;
     let mut op = 0.0f32;
     brush_dab(b.tool, &b.params, s, b.dpi, &mut r, &mut op);
+    if b.pool_k > 0.0 && op > 0.0 {
+        // real ink pooling (brush_add): the dab spreads and darkens toward the ink's black
+        r *= fmla(pool_grow(b.tool), b.pool_k, 1.0);
+        op = fmla(1.0 - op, b.pool_k, op);
+    }
     let idx = b.dab_index;
     b.dab_index = b.dab_index.wrapping_add(1);
-    let lk = look_of(b.tool, b.tip);
+    let mut lk = look_of(b.tool, b.tip);
+    // White ink in a real-ink texture: its tool's first tip with a hard edge a pixel past the ink's, at full strength
+    // and with no grain, as real ink lays its dots (each at full strength, out to the line's very edge): so it takes
+    // them out whole, where a soft rim or a lighter touch would leave the dots the fewest dabs reach.
+    let hard = ERASE && lk.stipple;
+    if hard {
+        lk = ToolLook { rim: 0.0, ..look_of(b.tool, TIP_FIRST) };
+        r += 1.0;
+        if op > 0.0 {
+            op = 1.0;
+        }
+    }
     // Calligraphy: the nib follows the pen's lean, lightly smoothed along the stroke (about
     // 1.5 mm), so sensor noise does not wobble the edge. Updated for every dab, inked or not.
     // (the italic nib at its fixed angle, 40 degrees in the fountain pen's first tip, and a fixed edge, the
@@ -1163,7 +1409,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
     let nib_ratio = if lk.nib == NibKind::Italic { ITALIC_RATIO } else { BROAD_RATIO };
     let n = (2.0 * r * (if lk.nib != NibKind::None { nib_ratio } else { 1.0 }) / spacing_for(r)).max(1.0);
     let inv_n = 1.0 / n;
-    let g_eff = grain * fmla(-0.5f32, pr, 1.0);
+    let g_eff = if hard { 0.0 } else { grain * fmla(-0.5f32, pr, 1.0) };
     let r_in = fmla(r, 1.0 - lk.rim, -0.5).max(0.0);
     let r_out = r + 0.5;
     // Graphite: light pressure only reaches the peaks of the tooth, pressing harder fills the
@@ -1333,6 +1579,13 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
                     if g_eff > 0.0 {
                         let v = 1.0 - tooth_at(tooth, x, y);
                         aa *= clampf(fmla(-(g_eff * 1.4 * v), v, 1.0), 0.0, 1.0);
+                    }
+                    if lk.stipple && !ERASE {
+                        // real ink: a dot where the coverage passes the paper's threshold, nothing elsewhere
+                        if aa <= stipple_at(x, y) {
+                            continue;
+                        }
+                        aa = 1.0;
                     }
                     a = aa;
                 }

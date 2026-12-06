@@ -144,6 +144,10 @@ struct Sample {
 pub fn dab_radius(s: &Stroke, q: &PenSample, dpi: f32) -> f32 {
     let (mut r, mut o) = (0.0, 0.0);
     brush_dab(stroke_render_tool(s), &s.params, q, dpi, &mut r, &mut o);
+    // (a Spray stroke's ink is its blots, which land past the cloud's radius: issue #388)
+    if stroke_render_tool(s) == TOOL_SPRAY {
+        r *= SPRAY_REACH;
+    }
     r
 }
 
@@ -219,7 +223,7 @@ struct EraserCuts {
 
 impl EraserCuts {
     fn measure(e: &Stroke, dpi: f32) -> EraserCuts {
-        let reach = brush_max_radius(stroke_render_tool(e), &e.params, dpi) + 2.0;
+        let reach = brush_max_radius(stroke_render_tool(e), stroke_tip(e), &e.params, dpi) + 2.0;
         let rim = brush_rim(stroke_render_tool(e));
         let core: Vec<f32> = e.pts.iter().map(|a| dab_radius(e, a, dpi) * (1.0 - rim) - 0.5).collect();
         let n = e.pts.len();
@@ -575,6 +579,11 @@ fn places_between(a: &Sample, b: &Sample, reached: &dyn Fn(&Sample) -> bool) -> 
 /// the ink's radius of the cut's middle) is judged by what the page shows, as the page renderer erased it.
 pub fn stroke_shown_runs(p: &Page, f: Option<&FloorTable>, s: &Stroke, i: usize, dpi: f32, erasers: &Erasers, d: &Drawn) -> Option<VisibleRuns> {
     let c = d.canvas;
+    // (a Spray stroke's ink is a cloud with gaps by design, so "ink across the stroke here" says nothing of it: the
+    // erasers' reach decides, the estimate's way; it is judged whole anyway, stroke_cuttable)
+    if stroke_render_tool(s) == TOOL_SPRAY {
+        return stroke_visible_runs(p, f, s, i, dpi, erasers);
+    }
     if c.w <= 0 || c.h <= 0 || d.paper_stride < c.w || c.px.len() < (c.h * c.stride) as usize || d.paper.len() < (c.h * d.paper_stride) as usize {
         return stroke_visible_runs(p, f, s, i, dpi, erasers); // (no page to go by: the estimate)
     }
@@ -1553,9 +1562,13 @@ pub fn stroke_dabs(s: &Stroke, dpi: f32) -> Vec<Dab> {
 
 /// Whether the exact-area lasso may cut s: ink, but not a calligraphy stroke whose tilt widens or lightens
 /// it (its nib's smoothing restarts at a cut, and only where the tilt changes nothing but the nib can a
-/// piece start it where it was: stroke_cut). Such a stroke is judged whole, as in whole-strokes mode.
+/// piece start it where it was: stroke_cut). Nor a Spray stroke: its blots are numbered and timed from its start, so
+/// a piece would spray its own (issue #388). Such a stroke is judged whole, as in whole-strokes mode.
 pub fn stroke_cuttable(s: &Stroke) -> bool {
-    stroke_is_ink(s) && !s.pts.is_empty() && (stroke_render_tool(s) != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
+    stroke_is_ink(s)
+        && !s.pts.is_empty()
+        && stroke_render_tool(s) != TOOL_SPRAY
+        && (stroke_render_tool(s) != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
 }
 
 /// What cutting a stroke along a lasso gives.
