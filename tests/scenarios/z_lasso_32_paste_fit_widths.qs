@@ -1,3 +1,6 @@
+# settings: marker.size_min_mm=1.0000
+# settings: marker.size_max_mm=1.0000
+# (the marker at 1.0 mm, as before real ink's 0.7 to 1.4, issue #388: the widths here were measured at it)
 # rust-only
 # generate: tests/lasso_more_fixture.py
 # settings: eraser_mode=1
@@ -43,7 +46,7 @@ pen up 5 1110
 wait 300
 expect editor.select is selected
 expect editor.selected is 1
-expect editor.sel_box is 0 1263 1986 37
+expect editor.sel_box is 0 1256 1986 52
 tap panel select.copy
 wait 100
 tap panel select.done
@@ -62,7 +65,7 @@ wait 100
 tap panel select.paste
 wait 300
 expect editor.strokes is 1
-expect editor.sel_box is 0 1222 1860 35
+expect editor.sel_box is 0 1215 1860 49
 expect editor.stroke_screen_mm is 0.94
 expect editor.live_matches_render is 1
 pentap panel undo
@@ -183,7 +186,7 @@ wait 100
 tap panel select.paste
 wait 300
 expect editor.strokes is 3
-expect editor.sel_box is 0 1222 1860 35
+expect editor.sel_box is 0 1215 1860 49
 expect editor.stroke_screen_mm is 8.00
 expect editor.live_matches_render is 1
 # undone, the page is as it was; redone, the same widths

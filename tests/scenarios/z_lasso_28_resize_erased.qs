@@ -4,6 +4,9 @@
 # settings: ink_edges=smooth
 # settings: current_tool=0
 # settings: draw_tool=0
+# settings: marker.size_min_mm=1.0000
+# settings: marker.size_max_mm=1.0000
+# (the marker at 1.0 mm, as before real ink's 0.7 to 1.4, issue #388: the widths here were measured at it)
 # rust-only
 # Issue #204: a selection made larger or smaller by its corner keeps its erasing in scale. A resize scales each
 # stroke's widths with its points, black ink, white ink and the erasing that goes with it alike (lasso.rs
@@ -96,7 +99,7 @@ wait 300
 expect editor.select is selected
 expect editor.selected is 4
 expect editor.halo is 3
-expect editor.sel_box is 360 645 616 621
+expect editor.sel_box is 360 645 624 621
 expect editor.page_sig_keep is kept
 # made 1.1 times as large by the bottom-right corner: the erased word still shows nothing (no halo, no trace)
 pen down 976 1266
@@ -112,7 +115,7 @@ pen up 1038 1328
 wait 600
 expect editor.select is selected
 expect editor.undo_kind is lasso
-expect editor.sel_box is 360 645 678 683
+expect editor.sel_box is 360 645 682 679
 expect editor.live_matches_render is 1
 expect editor.halo is 3
 expect editor.layered is 0
@@ -147,7 +150,7 @@ pen move 280 1330
 pen up 280 620
 wait 300
 expect editor.selected is 4
-expect editor.sel_box is 360 645 616 621
+expect editor.sel_box is 360 645 624 621
 pen down 976 1266
 pen move 1053 1344
 wait 150
@@ -160,7 +163,7 @@ wait 150
 pen up 1284 1577
 wait 600
 expect editor.select is selected
-expect editor.sel_box is 360 645 924 932
+expect editor.sel_box is 360 645 930 926
 expect editor.live_matches_render is 1
 expect editor.halo is 3
 expect editor.layered is 1
@@ -183,7 +186,7 @@ wait 150
 pen up 1107 1394
 wait 600
 expect editor.select is selected
-expect editor.sel_box is 360 645 745 751
+expect editor.sel_box is 360 645 749 746
 expect editor.live_matches_render is 1
 expect editor.halo is 3
 # (from 4 px inside the selection's left edge, where its frame is drawn: the rules' pixels alone)
@@ -228,7 +231,7 @@ wait 150
 pen up 668 956
 wait 600
 expect editor.select is selected
-expect editor.sel_box is 360 645 308 311
+expect editor.sel_box is 360 645 310 309
 expect editor.live_matches_render is 1
 expect editor.halo is 3
 tap panel select.done
@@ -239,10 +242,11 @@ expect display.dark.543.866.18.12 not 0
 expect display.dark.360.748.270.50 is 540
 expect display.dark.510.868.20.9 is 0
 expect display.dark.513.944.12.8 is 0
-# black ink scales too: the marker line is half as thick (5 rows of the panel, 10 before the resize), so the rows
-# its kept width would cover either side show nothing
+# black ink scales too: the marker line is half as thick (6 rows of the panel, 868 to 873, 12 before the resize), so
+# the rows its kept width would cover either side show nothing (since 2.4 real ink's dots and pools sit it a row
+# higher, issue #388)
 expect display.dark.400.870.70.5 not 0
-expect display.dark.400.866.70.4 is 0
+expect display.dark.400.863.70.4 is 0
 expect display.dark.400.875.70.4 is 0
 shot 02-smaller
 # redo puts the resized page back exactly (page_sig hashes each stroke's parameters with its points, so the
