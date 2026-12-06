@@ -1164,7 +1164,8 @@ fn the_spray_pattern_is_kept_by_name() {
 }
 
 // The marker's pen feel at 2.3's defaults, as 2.3 saved it, loads as real ink's defaults (2.4, #388), and stays so
-// saved and loaded again; a marker changed in one value (a size) loads as it was saved.
+// saved and loaded again; so do the first real-ink test builds' defaults; a marker changed in one value (a size) loads
+// as it was saved.
 fn an_untouched_marker_gets_real_ink() {
     let path = format!("{}/settings.ini", store_root());
     let old = "marker.size_min_mm=1.0000\nmarker.size_max_mm=1.0000\nmarker.opacity_min=0.9100\nmarker.opacity_max=1.0000\n\
@@ -1178,6 +1179,15 @@ fn an_untouched_marker_gets_real_ink() {
     check!(settings_save(&s) == 0);
     let mut again = Settings::default();
     check!(settings_load(&mut again) == 0 && again.tools[TOOL_MARKER.0 as usize] == want);
+    // (the first real-ink test builds' defaults move too)
+    let test = old
+        .replace("marker.size_min_mm=1.0000", "marker.size_min_mm=0.7000")
+        .replace("marker.size_max_mm=1.0000", "marker.size_max_mm=1.4000")
+        .replace("marker.opacity_min=0.9100", "marker.opacity_min=0.5000")
+        .replace("marker.opacity_max=1.0000", "marker.opacity_max=0.9000");
+    check!(write_file_atomic(&path, format!("settings_version=6\n{test}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0 && s.tools[TOOL_MARKER.0 as usize] == want);
     let mine = old.replace("marker.size_max_mm=1.0000", "marker.size_max_mm=1.4000");
     check!(write_file_atomic(&path, format!("settings_version=6\n{mine}").as_bytes()) == 0);
     let mut s = Settings::default();

@@ -5551,15 +5551,19 @@ fn settings_no_fountain(s: &mut Settings) {
     settings_retire_tool(s, TOOL_FOUNTAIN, TOOL_CALLIGRAPHY, "the fountain pen", "the Calligraphy pen");
 }
 
-/// The marker's defaults before real ink (2.4, #388): a constant 1.0 mm at 0.91..1.0, its pen feel's thirteen values
-/// in tool_param_table's order.
-const MARKER_DEFAULTS_PRE_24: [f32; 13] = [1.0, 1.0, 0.91, 1.0, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5];
-/// A marker whose pen feel is still the old defaults, every value as 2.3 wrote it, takes real ink's (2.4, #388): a
-/// gray of dots by the pressure, which the old defaults' near black would hide. A marker changed in any value is the
-/// user's own and stays. (At every load, as the moves above: once moved it no longer matches.)
+/// The marker's defaults before real ink's (2.4, #388), its pen feel's thirteen values in tool_param_table's order:
+/// 2.3's constant 1.0 mm at 0.91..1.0, and the first real-ink test builds' 0.7..1.4 mm at 0.5..0.9 (never released;
+/// the testers' Scribes saved them).
+const MARKER_DEFAULTS_PRE_24: [[f32; 13]; 2] = [
+    [1.0, 1.0, 0.91, 1.0, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5],
+    [0.7, 1.4, 0.5, 0.9, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5],
+];
+/// A marker whose pen feel is still old defaults, every value as written, takes real ink's (2.4, #388): a gray of
+/// dots by the pressure, which the old defaults' near black would hide. A marker changed in any value is the user's
+/// own and stays. (At every load, as the moves above: once moved it no longer matches.)
 fn settings_marker_real_ink(s: &mut Settings) {
     let m = &s.tools[TOOL_MARKER.0 as usize];
-    if (0..ToolParams::COUNT).all(|i| (m.get(i) - MARKER_DEFAULTS_PRE_24[i]).abs() < 5e-5) {
+    if MARKER_DEFAULTS_PRE_24.iter().any(|old| (0..ToolParams::COUNT).all(|i| (m.get(i) - old[i]).abs() < 5e-5)) {
         tool_params_default(TOOL_MARKER, &mut s.tools[TOOL_MARKER.0 as usize]);
         qlog!("settings: the marker's old defaults moved to real ink's");
     }

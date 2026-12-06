@@ -571,7 +571,8 @@ fn ink_after_erasing_is_untouched() {
             }
             core += 1;
             differ += (a.px[(y * W + x) as usize] != b.px[(y * W + x) as usize]) as i64;
-            dark += (b.px[(y * W + x) as usize] < 100) as i64;
+            // (inked, not only near black: real ink's marker is a gray of dots)
+            dark += (b.px[(y * W + x) as usize] < 200) as i64;
         }
     }
     check!(core > 50000 && dark > 1500 && differ == 0);

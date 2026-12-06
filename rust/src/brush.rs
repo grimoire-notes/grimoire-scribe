@@ -242,10 +242,10 @@ pub fn tool_params_default(t: ToolKind, out: &mut ToolParams) {
         // Owner's 2026-10-30 settings: 0.25..1.00 mm; the angled nib makes it calligraphic.
         TOOL_FOUNTAIN => tp([0.2500, 1.0000, 1.0000, 1.0000, 0.0000, 1.0000, 1.0000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 0.0000]),
         TOOL_FINELINER => tp([0.2500, 0.2500, 1.0000, 1.0000, 0.0000, 1.0000, 1.0000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 1.0000]),
-        // Real ink (2.4, issue #388): 0.7..1.4 mm with the pressure, a gray of dots at a light touch (half the
-        // dots) to nearly solid pressed (nine in ten), pooling to black where the pen dwells (TIP_MARKER_INK); still
-        // broader on its side, the grain as ever (SOLID_GRAIN_MOST's). Through 2.3: a constant 1.0 mm at 0.91..1.0.
-        TOOL_MARKER => tp([0.7000, 1.4000, 0.5000, 0.9000, 0.0100, 1.0000, 1.0000, 0.0000, 75.0000, 1.5000, 0.0000, 0.1500, 0.5000]),
+        // Real ink (2.4, issue #388): 0.4..0.9 mm with the pressure, a gray of gray dots, fewer at a light touch
+        // (45 in 100) than pressed (85 in 100), pooling to black where the pen dwells (TIP_MARKER_INK, MARKER_DOT_*);
+        // still broader on its side, the grain as ever. Through 2.3: a constant 1.0 mm at 0.91..1.0.
+        TOOL_MARKER => tp([0.4000, 0.9000, 0.4500, 0.8500, 0.0100, 1.0000, 1.0000, 0.0000, 75.0000, 1.5000, 0.0000, 0.1500, 0.5000]),
         // 0.27..0.50 mm, pressure-led with broad shading as the pen leans.
         TOOL_CHARCOAL => tp([0.2700, 0.5000, 0.7500, 1.0000, 0.0000, 1.0000, 0.5000, 25.0000, 90.0000, 4.0000, 0.3500, 0.6500, 0.0000]),
         // A broad, flat nib with a constant 2.0 mm width. The tilt
@@ -496,11 +496,14 @@ pub const SOLID_GRAIN_MOST: f32 = 0.15;
 /// and calligraphy pen, never the pencils, charcoal, the highlighter or the eraser, nor a pen whose darkness was turned
 /// down to a light gray or that was given grain or Tilt lightens.
 pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool {
-    // (the Spray's look is its halftone: never Solid)
-    if t == TOOL_ERASER || t == TOOL_SPRAY || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
+    if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
         return false;
     }
     let lk = look_of(t, tip);
+    // (real ink's dots, the marker's and the Spray's, are their grays: never Solid, which would make them black)
+    if lk.stipple {
+        return false;
+    }
     let dark = sane(p.opacity_min, 0.0, 1.0, 0.5).max(sane(p.opacity_max, 0.0, 1.0, 1.0));
     let untextured = sane(p.grain, 0.0, 1.0, 0.0) <= SOLID_GRAIN_MOST && sane(p.tilt_opacity, 0.0, 1.0, 0.0) <= 0.0;
     !lk.graphite && untextured && 255.0 - (255.0 - lk.ink as f32) * dark <= SOLID_INK_DARKEST
@@ -736,6 +739,12 @@ const POOL_FULL_MS: f32 = 450.0;
 const POOL_SLOW_MS: f32 = 4.0;
 const POOL_CRAWL_MS: f32 = 40.0;
 const POOL_SLOW_MOST: f32 = 0.55;
+/// The marker's dabs darken by the pen's pace on the page instead (its dabs are too close for a time per dab to tell):
+/// none at MARKER_PACE_FAST mm/s and quicker, up to MARKER_SLOW_MOST of a full pool at MARKER_PACE_CRAWL and slower,
+/// so its gray body shows where the hand slowed, as felt does.
+const MARKER_PACE_FAST: f32 = 50.0;
+const MARKER_PACE_CRAWL: f32 = 8.0;
+const MARKER_SLOW_MOST: f32 = 0.8;
 /// The pen counts as still while it stays within this much of a dab's radius of where it stopped.
 const POOL_STILL_R: f32 = 0.5;
 /// The Spray's halftone threshold at pixel (x, y), 0..1: an 8x8 ordered dither fixed to the page, so a blot's
@@ -747,6 +756,15 @@ fn halftone_at(x: i32, y: i32) -> f32 {
         9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
     ];
     (BAYER[((y & 7) * 8 + (x & 7)) as usize] as f32 + 0.5) / 64.0
+}
+/// Real ink's marker: how dark one of its body's dots is, as a share of the ink's black, from MARKER_DOT_LIGHT to
+/// MARKER_DOT_DARK (each dot its own, fixed to the page: dot_shade_at). So the body is a gray of gray dots that a
+/// slow pen darkens, and only a pool reaches black (stamp_as takes the dot toward full ink by the pool).
+const MARKER_DOT_LIGHT: f32 = 0.35;
+const MARKER_DOT_DARK: f32 = 0.80;
+#[inline(always)]
+fn dot_shade_at(x: i32, y: i32) -> f32 {
+    (hash2((x as u32) ^ 0xD07D, (y as u32).wrapping_mul(3)) & 0xFFFF) as f32 / 65535.0
 }
 /// The paper-fixed stipple threshold at pixel (x, y), 0..1: a dot's ink lands where a dab's coverage is past
 /// it. Two scales mixed, so the dots clump a little as a felt tip's do on paper; fixed to the page, so the dabs
@@ -1049,10 +1067,16 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     while d <= len {
         let m = interp(&b.prev, s, if len > 0.0 { d / len } else { 1.0 });
         if wet {
-            // the time this dab takes: the sample's time over its share of the way
-            let per = dt * spacing_for(b.last_r) / len.max(1e-3);
-            let k = clampf((per - POOL_SLOW_MS) / (POOL_CRAWL_MS - POOL_SLOW_MS), 0.0, 1.0);
-            b.pool_k = POOL_SLOW_MOST * (k * k) * fmla(-2.0f32, k, 3.0);
+            let (k, most) = if b.tool == TOOL_MARKER {
+                // the pen's pace in mm/s (no time between the samples: quick)
+                let pace = if dt > 0.0 { len / dt * 1000.0 * 25.4 / b.dpi } else { f32::INFINITY };
+                (clampf((MARKER_PACE_FAST - pace) / (MARKER_PACE_FAST - MARKER_PACE_CRAWL), 0.0, 1.0), MARKER_SLOW_MOST)
+            } else {
+                // the time this dab takes: the sample's time over its share of the way
+                let per = dt * spacing_for(b.last_r) / len.max(1e-3);
+                (clampf((per - POOL_SLOW_MS) / (POOL_CRAWL_MS - POOL_SLOW_MS), 0.0, 1.0), POOL_SLOW_MOST)
+            };
+            b.pool_k = most * (k * k) * fmla(-2.0f32, k, 3.0);
         }
         let (box_, r) = stamp(b, c, &m);
         b.last_r = r;
@@ -1090,6 +1114,11 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
 /// drawn, and build up where the pen stands still. Every blot comes from the stroke's seed and its number, so a
 /// page draws the same every time.
 const SPRAY_PER_MS: f32 = 0.45;
+/// Where the pen stands or crawls the blots come quicker, so a held spray pools sooner: up to SPRAY_POOL_BOOST more at
+/// SPRAY_STILL_PACE mm/s and slower, none from SPRAY_MOVING_PACE mm/s.
+const SPRAY_POOL_BOOST: f32 = 0.6;
+const SPRAY_STILL_PACE: f32 = 2.0;
+const SPRAY_MOVING_PACE: f32 = 15.0;
 /// How far from the path a Spray blot of pattern `tip` can reach, as a share of the cloud's radius: its place (up to
 /// 0.9 of it out) and its own reach past that (stamp_spray). brush_max_radius and the lasso's reach.
 pub fn spray_reach(tip: u8) -> f32 {
@@ -1133,7 +1162,10 @@ fn spray_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     }
     if op > 0.0 {
         let pr = brush_pressure(&b.params, s.pressure);
-        b.spray_owed += spray_rate(b.tip) * fmla(dt * SPRAY_PER_MS, fmla(0.6, pr, 0.4), len / r.max(1.0));
+        let pace = if dt > 0.0 { len / dt * 1000.0 * 25.4 / b.dpi } else { f32::INFINITY };
+        let still = clampf((SPRAY_MOVING_PACE - pace) / (SPRAY_MOVING_PACE - SPRAY_STILL_PACE), 0.0, 1.0);
+        let per_ms = SPRAY_PER_MS * fmla(SPRAY_POOL_BOOST, still, 1.0);
+        b.spray_owed += spray_rate(b.tip) * fmla(dt * per_ms, fmla(0.6, pr, 0.4), len / r.max(1.0));
         let n = b.spray_owed.floor().min(400.0);
         b.spray_owed -= n;
         let n = n as u32;
@@ -1482,6 +1514,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
     }
     let idx = b.dab_index;
     b.dab_index = b.dab_index.wrapping_add(1);
+    let pool = b.pool_k;
     let mut lk = look_of(b.tool, b.tip);
     // White ink in a real-ink texture: its tool's first tip with a hard edge a pixel past the ink's, at full strength
     // and with no grain, as real ink lays its dots (each at full strength, out to the line's very edge): so it takes
@@ -1729,7 +1762,9 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
                         if aa <= stipple_at(x, y) {
                             continue;
                         }
-                        aa = 1.0;
+                        // its own gray, toward full ink by the pool
+                        let dot = fmla(MARKER_DOT_DARK - MARKER_DOT_LIGHT, dot_shade_at(x, y), MARKER_DOT_LIGHT);
+                        aa = fmla(1.0 - dot, pool, dot);
                     }
                     a = aa;
                 }
