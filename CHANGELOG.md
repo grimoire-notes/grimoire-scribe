@@ -2,6 +2,9 @@
 
 ## 2.4.0 (unreleased)
 
+- Share over Wi-Fi: the page in the browser shows the folders as cards (the newest notebook's thumbnail, the
+  folder's name, how many notebooks, its zip), and a tap opens the folder's own page with its notebooks and a way
+  back, instead of every notebook on one long page. Notebooks in no folder stay on the first page (#386).
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the
