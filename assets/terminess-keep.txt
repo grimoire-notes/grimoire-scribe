@@ -191,7 +191,7 @@ U+2E2C
 # the replacement character
 U+FFFD
 
-# Icons: 88 code points
+# Icons: 89 code points
 # Icons: the app's icons (rust/src/ui.rs, the icon table)
 U+F064F  # md-lead_pencil: the Pencil tool
 U+F0CB6  # md-pencil_outline: the Mechanical pencil tool
@@ -234,6 +234,7 @@ U+F0D12  # md-fountain_pen: the Fountain pen tool (the whole pen)
 U+F0D13  # md-fountain_pen_tip: the Calligraphy tool (the nib; the Fountain pen's until #355)
 U+F0F49  # md-draw: the Ink pen tool (the Fineliner through 2.2) until #388 gave it the quill; unused, kept so the font is unchanged
 U+F0648  # md-grease_pencil: the Marker tool
+U+F0665  # md-spray: the Spray tool (#388)
 U+F0143  # md-chevron_up: moving up
 U+F0140  # md-chevron_down: moving down
 U+F075A  # md-music: music
