@@ -5543,6 +5543,20 @@ fn settings_no_fountain(s: &mut Settings) {
     settings_retire_tool(s, TOOL_FOUNTAIN, TOOL_CALLIGRAPHY, "the fountain pen", "the Calligraphy pen");
 }
 
+/// The marker's defaults before real ink (2.4, #388): a constant 1.0 mm at 0.91..1.0, its pen feel's thirteen values
+/// in tool_param_table's order.
+const MARKER_DEFAULTS_PRE_24: [f32; 13] = [1.0, 1.0, 0.91, 1.0, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5];
+/// A marker whose pen feel is still the old defaults, every value as 2.3 wrote it, takes real ink's (2.4, #388): a
+/// gray of dots by the pressure, which the old defaults' near black would hide. A marker changed in any value is the
+/// user's own and stays. (At every load, as the moves above: once moved it no longer matches.)
+fn settings_marker_real_ink(s: &mut Settings) {
+    let m = &s.tools[TOOL_MARKER.0 as usize];
+    if (0..ToolParams::COUNT).all(|i| (m.get(i) - MARKER_DEFAULTS_PRE_24[i]).abs() < 5e-5) {
+        tool_params_default(TOOL_MARKER, &mut s.tools[TOOL_MARKER.0 as usize]);
+        qlog!("settings: the marker's old defaults moved to real ink's");
+    }
+}
+
 /// A retired tool `old`, in use, on the tool button, before the eraser or pinned, moved to `new` (a pin in its place,
 /// or gone where `new` is pinned already). `old_name` and `new_name` are for the log.
 fn settings_retire_tool(s: &mut Settings, old: ToolKind, new: ToolKind, old_name: &str, new_name: &str) {
@@ -5722,6 +5736,7 @@ pub fn settings_load(s: &mut Settings) -> i32 {
     settings_upgrade(s);
     settings_no_fineliner(s);
     settings_no_fountain(s);
+    settings_marker_real_ink(s);
     if !s.whatsnew_due {
         s.whatsnew_seen.set(GRIMOIRE_VERSION);
     }

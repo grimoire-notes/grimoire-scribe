@@ -22,6 +22,13 @@
   (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
   its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
   made with.
+- **Real ink** (#388). The marker and the Ink pen pool where the pen slows or stands still: the ink builds up with
+  time, darker and a little wider, to near black at a still tap. The marker's body is a gray made of dots, from about
+  half the dots at a light touch to nearly solid pressed, 0.7 to 1.4 mm with the pressure; a marker still at the old
+  defaults moves to these (one you changed keeps yours). The Spray lays soft round blots that pop in along the path as
+  you draw and build up where the pen holds still. Strokes already in your notebooks keep their look: real ink is a
+  new tip, which older versions draw as a plain marker or ink line. Previews, cards and kept drawings are drawn again
+  once after the update.
 - **The Spray** (#388): a new pen in the tool picker, in the Fountain pen's place (and on key 7 of the starter
   keyboard map, as tool:spray). The Fountain pen is offered nowhere since: its strokes in your notebooks draw exactly
   as before, and a Fountain pen you had picked or pinned is the Calligraphy pen after the update (as is a key, button

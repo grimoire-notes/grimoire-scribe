@@ -1146,6 +1146,30 @@ fn the_fineliner_moves_to_the_ink_pen() {
 // Calligraphy pen instead (a pin in its place, or gone where the Calligraphy pen is pinned already), whatever the file's
 // version; the fountain pen's pen feel stays in the file, other pens stay, a second load changes nothing and a second
 // save writes the same file. The Spray is kept as it was saved.
+// The marker's pen feel at 2.3's defaults, as 2.3 saved it, loads as real ink's defaults (2.4, #388), and stays so
+// saved and loaded again; a marker changed in one value (a size) loads as it was saved.
+fn an_untouched_marker_gets_real_ink() {
+    let path = format!("{}/settings.ini", store_root());
+    let old = "marker.size_min_mm=1.0000\nmarker.size_max_mm=1.0000\nmarker.opacity_min=0.9100\nmarker.opacity_max=1.0000\n\
+               marker.pressure_floor=0.0100\nmarker.pressure_ceiling=1.0000\nmarker.pressure_gamma=1.0000\nmarker.tilt_min_deg=0.0000\n\
+               marker.tilt_max_deg=75.0000\nmarker.tilt_size=1.5000\nmarker.tilt_opacity=0.0000\nmarker.grain=0.1500\nmarker.smoothing=0.5000\n";
+    let mut want = ToolParams::default();
+    tool_params_default(TOOL_MARKER, &mut want);
+    check!(write_file_atomic(&path, format!("settings_version=6\n{old}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0 && s.tools[TOOL_MARKER.0 as usize] == want);
+    check!(settings_save(&s) == 0);
+    let mut again = Settings::default();
+    check!(settings_load(&mut again) == 0 && again.tools[TOOL_MARKER.0 as usize] == want);
+    let mine = old.replace("marker.size_max_mm=1.0000", "marker.size_max_mm=1.4000");
+    check!(write_file_atomic(&path, format!("settings_version=6\n{mine}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0);
+    let m = &s.tools[TOOL_MARKER.0 as usize];
+    check!((m.size_max_mm - 1.4).abs() < 1e-6 && (m.opacity_min - 0.91).abs() < 1e-6 && (m.size_min_mm - 1.0).abs() < 1e-6);
+    unlink(&path);
+}
+
 fn the_fountain_pen_moves_to_the_calligraphy_pen() {
     let path = format!("{}/settings.ini", store_root());
     let load = |text: &str| {
@@ -1766,6 +1790,7 @@ fn test_store() {
     run!(status_bar_on_once_after_2_2);
     run!(the_fineliner_moves_to_the_ink_pen);
     run!(the_fountain_pen_moves_to_the_calligraphy_pen);
+    run!(an_untouched_marker_gets_real_ink);
     run!(version_5_moves_run_once);
     run!(the_fineliner_moves_at_every_load);
     run!(whatsnew_due_after_every_update);
