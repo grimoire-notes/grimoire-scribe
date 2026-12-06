@@ -32,15 +32,20 @@ pub const TOOL_CALLIGRAPHY: ToolKind = ToolKind(9);
 /// which every version draws as this one does (the fineliner's look, the widths the stroke's own
 /// parameters give), and white ink in its texture as white fineliner (erase_seed).
 pub const TOOL_INK_PEN: ToolKind = ToolKind(10);
+/// airbrush spray (2.4, issue #388): soft blots of mixed sizes that pop in along the path as time passes, and
+/// build up where the pen stands still. Past PAGE_TOOLS: a page file holds its strokes as the marker's with tip
+/// variant TIP_MARKER_SPRAY (store.rs), which a version that does not know it draws as a marker stroke.
+pub const TOOL_SPRAY: ToolKind = ToolKind(11);
 /// The tools this build knows: settings.ini's per-tool lines, the picker's pens, a stroke's tool in
 /// memory.
-pub const TOOL_COUNT: usize = 11;
+pub const TOOL_COUNT: usize = 12;
 /// The tool ids a page file holds, 0 to 9 for good (docs/FORMAT.md, Version policy): 1.0.0-beta sets
 /// a page with any other aside as damaged, and every later version opens it read-only without
 /// those strokes. A tool past them goes into a page file as one of them with a tip variant.
 pub const PAGE_TOOLS: usize = 10;
-/// The tools it offers: TOOL_ORDER's, every known tool but the retired fineliner.
-pub const TOOL_PICKER: usize = TOOL_COUNT - 1;
+/// The tools it offers: TOOL_ORDER's, every known tool but the retired fineliner and fountain pen (2.4,
+/// issue #388: the Spray has its place; its strokes draw as they always did).
+pub const TOOL_PICKER: usize = TOOL_COUNT - 2;
 
 /// "Pencil", "Mechanical pencil", "Ballpoint", "Eraser", "Highlighter"...
 /// The English names go to grimoire.log too; tool_label is what the screens show.
@@ -60,6 +65,7 @@ pub fn tool_name(t: ToolKind) -> &'static str {
         TOOL_CHARCOAL => nc_("tool", "Charcoal"),
         TOOL_CALLIGRAPHY => nc_("tool", "Calligraphy pen"),
         TOOL_INK_PEN => nc_("tool", "Ink pen"),
+        TOOL_SPRAY => nc_("tool", "Spray"),
         _ => nc_("tool", "Tool"),
     }
 }
@@ -81,7 +87,7 @@ pub static TOOL_ORDER: [ToolKind; TOOL_PICKER] = [
     TOOL_BALLPOINT,
     TOOL_INK_PEN,
     TOOL_MARKER,
-    TOOL_FOUNTAIN,
+    TOOL_SPRAY,
     TOOL_CALLIGRAPHY,
     TOOL_HIGHLIGHTER,
     TOOL_ERASER,
@@ -250,6 +256,9 @@ pub fn tool_params_default(t: ToolKind, out: &mut ToolParams) {
         // the core's brush drawing that sample's own points and pressures matches its stroke widths within 0.14 px
         // rms at every pressure, at this size and a size up (0.8).
         TOOL_INK_PEN => tp([0.1500, 0.5500, 1.0000, 1.0000, 0.0000, 1.0000, 1.3000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 0.5000]),
+        // 4..8.5 mm across (the cloud the blots land in), gray at a light touch, the blots darker pressed; light
+        // smoothing. Its pooling comes from time, not pressure (stamp_spray).
+        TOOL_SPRAY => tp([4.0000, 8.5000, 0.5500, 1.0000, 0.0000, 1.0000, 1.0000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 0.3000]),
         // TOOL_PENCIL and any other: 0.13..0.35 mm: a sharp pencil; tilt still shades wider.
         _ => tp([0.1300, 0.3500, 0.8500, 0.9500, 0.0000, 1.0000, 1.0000, 25.0000, 55.0000, 4.0000, 0.7500, 0.7500, 0.0000]),
     };
@@ -616,12 +625,26 @@ pub const TIP_FOUNTAIN_MIRRORED_TURNED: u8 = 3;
 /// so its broad edge rises to the right at 45 degrees where the first tip's falls: the first tip turned a
 /// quarter or mirrored. The lean the pen's tilt gives is the stroke's own (its points' tilt turns with them).
 pub const TIP_CALLIGRAPHY_LEANS_LEFT: u8 = 1;
+/// Real ink (2.4, issue #388): the marker's stippled gray body, darker where the pen slows and pooling to
+/// near black where it stands still; the Ink pen's line pooling where it starts, stops and pauses; and both
+/// with smoother tails. The tip this version gives new marker and Ink pen strokes (brush_tip_current). An Ink
+/// pen stroke in memory has it as its own variant 1; a page file holds that as the fineliner's
+/// TIP_FINELINER_INK_WET (store.rs), so the reader and writer trade the two as they do TIP_FINELINER_INK.
+pub const TIP_MARKER_INK: u8 = 1;
+pub const TIP_INK_PEN_WET: u8 = 1;
+/// A Spray stroke as page files hold it: the marker's variant 2 (store.rs maps it to TOOL_SPRAY, tip 0, and
+/// back). A version that does not know it draws the stroke with its marker tip.
+pub const TIP_MARKER_SPRAY: u8 = 2;
+/// An Ink pen stroke with TIP_INK_PEN_WET as page files hold it: the fineliner's variant 2. A version that
+/// does not know it draws it with the fineliner's round tip, as it draws TIP_FINELINER_INK.
+pub const TIP_FINELINER_INK_WET: u8 = 2;
 /// The tip this version gives new strokes of tool t.
 pub fn brush_tip_current(t: ToolKind) -> u8 {
-    if t == TOOL_HIGHLIGHTER {
-        TIP_HIGHLIGHTER_VERTICAL
-    } else {
-        TIP_FIRST
+    match t {
+        TOOL_HIGHLIGHTER => TIP_HIGHLIGHTER_VERTICAL,
+        TOOL_MARKER => TIP_MARKER_INK,
+        TOOL_INK_PEN => TIP_INK_PEN_WET,
+        _ => TIP_FIRST,
     }
 }
 /// Whether this version knows tip variant v of tool t (it draws an unknown one with the current tip).
@@ -630,6 +653,8 @@ pub fn brush_tip_known(t: ToolKind, v: u8) -> bool {
         || (t == TOOL_HIGHLIGHTER && (v == TIP_HIGHLIGHTER_VERTICAL || v == TIP_HIGHLIGHTER_HORIZONTAL))
         || (t == TOOL_FOUNTAIN && v <= TIP_FOUNTAIN_MIRRORED_TURNED)
         || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
+        || (t == TOOL_MARKER && v == TIP_MARKER_INK)
+        || (t == TOOL_INK_PEN && v == TIP_INK_PEN_WET)
 }
 /// The tip variant a stroke of tool t drawn with tip v takes when its points are turned by m (a quarter turn, a
 /// flip or both: a point (x, y) goes to (m[0][0] x + m[0][1] y, m[1][0] x + m[1][1] y), each row with one entry

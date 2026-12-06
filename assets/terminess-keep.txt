@@ -232,14 +232,14 @@ U+F00DF  # md-brightness_6: the front light
 U+F0301  # md-invert_colors: inverting the screen
 U+F0D12  # md-fountain_pen: the Fountain pen tool (the whole pen)
 U+F0D13  # md-fountain_pen_tip: the Calligraphy tool (the nib; the Fountain pen's until #355)
-U+F0F49  # md-draw: the Ink pen tool (the Fineliner through 2.2)
+U+F0F49  # md-draw: the Ink pen tool (the Fineliner through 2.2) until #388 gave it the quill; unused, kept so the font is unchanged
 U+F0648  # md-grease_pencil: the Marker tool
 U+F0143  # md-chevron_up: moving up
 U+F0140  # md-chevron_down: moving down
 U+F075A  # md-music: music
 U+F011A  # md-castle: the Gothic style
 U+F00B5  # md-blur: the Charcoal tool
-U+F06D3  # md-feather: the C tree's Calligraphy tool (src/ui.c; the Rust tree's until #355)
+U+F06D3  # md-feather: the Ink pen tool (since #388); the C tree's Calligraphy tool (src/ui.c; the Rust tree's until #355)
 U+F05CA  # md-translate: Language
 U+F0403  # md-pin: pinning
 U+F0570  # md-view_grid: the page grid

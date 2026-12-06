@@ -324,7 +324,7 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
     k[IconKind::Brightness as usize] = 0xF00DF; // md-brightness_6
     k[IconKind::Invert as usize] = 0xF0301; // md-invert_colors
     k[IconKind::Fountain as usize] = 0xF0D12; // md-fountain_pen (the whole pen)
-    k[IconKind::InkPen as usize] = 0xF0F49; // md-draw
+    k[IconKind::InkPen as usize] = 0xF06D3; // md-feather (a quill: the owner, 2026-12-05, issue #388)
     k[IconKind::Marker as usize] = 0xF0648; // md-grease_pencil
     k[IconKind::Up as usize] = 0xF0143; // md-chevron_up
     k[IconKind::Down as usize] = 0xF0140; // md-chevron_down
@@ -372,7 +372,7 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
 
 /// The icon for a drawing tool (ToolKind value).
 pub fn ui_tool_icon(tool: i32) -> IconKind {
-    const K: [IconKind; 11] = [
+    const K: [IconKind; 12] = [
         IconKind::Pencil,
         IconKind::MechPencil,
         IconKind::Ballpoint,
@@ -384,6 +384,7 @@ pub fn ui_tool_icon(tool: i32) -> IconKind {
         IconKind::Charcoal,
         IconKind::Calligraphy,
         IconKind::InkPen,
+        IconKind::Marker, // (the Spray: its own icon to come, issue #388)
     ];
     const _: () = assert!(K.len() == TOOL_COUNT, "an icon for every tool");
     if tool >= 0 && (tool as usize) < K.len() {
@@ -1330,7 +1331,8 @@ mod tests {
         assert_eq!(ui_tool_icon(3), IconKind::Eraser);
         assert_eq!(ui_tool_icon(9), IconKind::Calligraphy);
         assert_eq!(ui_tool_icon(10), IconKind::InkPen);
-        assert_eq!(ui_tool_icon(11), IconKind::Pencil);
+        assert_eq!(ui_tool_icon(11), IconKind::Marker);
+        assert_eq!(ui_tool_icon(12), IconKind::Pencil);
         assert_eq!(ui_tool_icon(-1), IconKind::Pencil);
         assert_eq!(K_ICON_CP[IconKind::None as usize], 0);
         assert!(K_ICON_CP[1..].iter().all(|&cp| cp != 0));

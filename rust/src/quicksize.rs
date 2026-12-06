@@ -42,6 +42,8 @@ const PRESETS: [(ToolKind, [f32; QS_CHIPS]); TOOL_COUNT] = [
     (TOOL_ERASER, [1.0, 2.0, 4.0, 8.0, 12.0]),
     // Its own steps, about 1.4x each, with its default 0.55 in the middle and the step up 0.8.
     (TOOL_INK_PEN, [0.28, 0.4, 0.55, 0.8, 1.1]),
+    // The cloud's width, about 1.4x a step up to the format's 12 mm, its default 8.5 the fourth.
+    (TOOL_SPRAY, [3.0, 4.2, 6.0, 8.5, 12.0]),
 ];
 
 /// Tool `t`'s five chip widths (the max, at full pressure); the pencil's for a tool out of range.

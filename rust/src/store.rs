@@ -3956,12 +3956,22 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
     }
     w_u32(&mut w, p.strokes.len() as u32);
     for s in p.strokes.iter() {
-        // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK; brush.rs)
+        // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK, or
+        // TIP_FINELINER_INK_WET for its real-ink tip; a Spray stroke: the marker's, TIP_MARKER_SPRAY; brush.rs)
         let mut ext = s.ext; // as read (0 for strokes drawn here)
-        if s.tool == TOOL_INK_PEN {
-            ext[2] = (ext[2] & 0xF0) | TIP_FINELINER_INK;
-        }
-        w_u8(&mut w, if s.tool == TOOL_INK_PEN { TOOL_FINELINER.0 as u8 } else { s.tool.0 as u8 });
+        let file_tool = match s.tool {
+            TOOL_INK_PEN => {
+                let v = if ext[2] & 0x0F == TIP_INK_PEN_WET { TIP_FINELINER_INK_WET } else { TIP_FINELINER_INK };
+                ext[2] = (ext[2] & 0xF0) | v;
+                TOOL_FINELINER
+            }
+            TOOL_SPRAY => {
+                ext[2] = (ext[2] & 0xF0) | TIP_MARKER_SPRAY;
+                TOOL_MARKER
+            }
+            t => t,
+        };
+        w_u8(&mut w, file_tool.0 as u8);
         w.extend_from_slice(&ext);
         w_u32(&mut w, s.seed);
         // (each width within the range every reader clamps it to, FORMAT.md: a resized stroke's may be past it
@@ -4186,8 +4196,16 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
             s.ext.copy_from_slice(e);
         }
         // The fineliner's tip variant TIP_FINELINER_INK is an Ink pen stroke (page_serialize writes it back so).
+        // Its TIP_FINELINER_INK_WET is an Ink pen stroke with the real-ink tip, and the marker's TIP_MARKER_SPRAY a
+        // Spray stroke (issue #388).
         if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK {
             s.tool = TOOL_INK_PEN;
+            s.ext[2] &= 0xF0;
+        } else if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK_WET {
+            s.tool = TOOL_INK_PEN;
+            s.ext[2] = (s.ext[2] & 0xF0) | TIP_INK_PEN_WET;
+        } else if s.tool == TOOL_MARKER && stroke_tip(&s) == TIP_MARKER_SPRAY {
+            s.tool = TOOL_SPRAY;
             s.ext[2] &= 0xF0;
         }
         for _ in 0..np {
@@ -5013,6 +5031,7 @@ static K_TOOL_KEYS: [&str; TOOL_COUNT] = [
     "charcoal",
     "calligraphy",
     "inkpen",
+    "spray",
 ];
 
 /// Sleep after's minutes in a new settings.ini (and where "Keep the screen on" is turned off again).
