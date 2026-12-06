@@ -157,8 +157,8 @@ msgstr "Resaltador"
 
 #: rust/src/actions.rs rust/src/brush.rs
 msgctxt "tool"
-msgid "Fountain pen"
-msgstr "Estilográfica"
+msgid "Spray"
+msgstr "Aerosol"
 
 #: rust/src/actions.rs rust/src/brush.rs
 msgctxt "tool"
@@ -1648,6 +1648,11 @@ msgstr "Vaciando la papelera..."
 #: rust/src/browser.rs
 msgid "Making previews..."
 msgstr "Creando vistas previas..."
+
+#: rust/src/brush.rs
+msgctxt "tool"
+msgid "Fountain pen"
+msgstr "Estilográfica"
 
 #: rust/src/brush.rs
 msgctxt "tool"

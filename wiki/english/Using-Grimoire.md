@@ -56,8 +56,8 @@ Templates and photos can become a page's paper; see [Importing](Importing).
 
 ## Pens
 
-Pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, fountain pen, calligraphy pen
-and highlighter. The Ink pen, the default, is pressure-led: a hairline at a light touch, a full line
+Pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, Spray, calligraphy pen and
+highlighter. The Ink pen, the default, is pressure-led: a hairline at a light touch, a full line
 pressed hard. Hold a pen on the toolbar for its sizes: a card of four widths in millimetres
 (the eraser's also has Whole strokes / Precise). Every pen's pressure and tilt response can be
 tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or set to
@@ -69,6 +69,9 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
   like a real one: lean toward the bottom right (a right hand) and you get the classic 45 degree
   italic, thick going down to the right and hairline going up; lean toward the bottom left (a left
   hand) and the nib mirrors. Hold the pen upright and it keeps the 45 degree nib.
+- **The Spray** sprays soft dots that build up the longer you hold the pen in one place. It took
+  the fountain pen's place in 2.4: fountain pen strokes already in your notebooks look as they
+  always did, and a fountain pen you had picked or pinned is now the calligraphy pen.
 
 ## The floating toolbar
 

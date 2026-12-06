@@ -143,24 +143,24 @@ fn walk(mut s: Settings, step: fn(&Settings, bool) -> ToolKind, next: bool, out:
 fn next_tool_walks_the_panels_pens() {
     let mut s = Settings::default();
     settings_default(&mut s);
-    s.draw_tool = TOOL_FOUNTAIN;
+    s.draw_tool = TOOL_SPRAY;
     s.pins[0] = TOOL_HIGHLIGHTER;
     s.pins[1] = TOOL_INK_PEN;
     s.npins = 2;
-    s.current_tool = TOOL_FOUNTAIN;
+    s.current_tool = TOOL_SPRAY;
     s.before_eraser = -1;
     let mut pens = [ToolKind::default(); PANEL_PINS_MAX + 1];
     let mut got = [ToolKind::default(); 6];
-    check!(panel_pens(&s, &mut pens) == 3 && pens[0] == TOOL_FOUNTAIN && pens[1] == TOOL_HIGHLIGHTER && pens[2] == TOOL_INK_PEN);
+    check!(panel_pens(&s, &mut pens) == 3 && pens[0] == TOOL_SPRAY && pens[1] == TOOL_HIGHLIGHTER && pens[2] == TOOL_INK_PEN);
     walk(s, panel_step, true, &mut got, 6);
-    check!(got[0] == TOOL_HIGHLIGHTER && got[1] == TOOL_INK_PEN && got[2] == TOOL_FOUNTAIN);
-    check!(got[3] == TOOL_HIGHLIGHTER && got[4] == TOOL_INK_PEN && got[5] == TOOL_FOUNTAIN);
+    check!(got[0] == TOOL_HIGHLIGHTER && got[1] == TOOL_INK_PEN && got[2] == TOOL_SPRAY);
+    check!(got[3] == TOOL_HIGHLIGHTER && got[4] == TOOL_INK_PEN && got[5] == TOOL_SPRAY);
     walk(s, panel_step, false, &mut got, 3);
-    check!(got[0] == TOOL_INK_PEN && got[1] == TOOL_HIGHLIGHTER && got[2] == TOOL_FOUNTAIN);
+    check!(got[0] == TOOL_INK_PEN && got[1] == TOOL_HIGHLIGHTER && got[2] == TOOL_SPRAY);
     // From the eraser: the pen it goes back to (a pin), or the tool button's once that is off the panel.
     s.current_tool = TOOL_ERASER;
     s.before_eraser = TOOL_HIGHLIGHTER.0;
-    check!(panel_step(&s, true) == TOOL_INK_PEN && panel_step(&s, false) == TOOL_FOUNTAIN);
+    check!(panel_step(&s, true) == TOOL_INK_PEN && panel_step(&s, false) == TOOL_SPRAY);
     s.before_eraser = TOOL_MARKER.0;
     check!(panel_step(&s, true) == TOOL_HIGHLIGHTER && panel_step(&s, false) == TOOL_INK_PEN);
     // The tool button's pen pinned (the button shows a grid): the pins alone, its pin in its place.
@@ -205,11 +205,11 @@ fn next_tool_walks_the_panels_pens() {
 fn picker_step_walks_the_nine() {
     let mut s = Settings::default();
     settings_default(&mut s);
-    s.draw_tool = TOOL_FOUNTAIN;
+    s.draw_tool = TOOL_SPRAY;
     s.pins[0] = TOOL_HIGHLIGHTER;
     s.pins[1] = TOOL_INK_PEN;
     s.npins = 2;
-    s.current_tool = TOOL_FOUNTAIN;
+    s.current_tool = TOOL_SPRAY;
     s.before_eraser = -1;
     let mut nine = [ToolKind::default(); TOOL_PENS];
     walk(s, picker_step, true, &mut nine, TOOL_PENS);

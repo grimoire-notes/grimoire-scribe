@@ -22,6 +22,11 @@
   (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
   its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
   made with.
+- **The Spray** (#388): a new pen in the tool picker, in the Fountain pen's place (and on key 7 of the starter
+  keyboard map, as tool:spray). The Fountain pen is offered nowhere since: its strokes in your notebooks draw exactly
+  as before, and a Fountain pen you had picked or pinned is the Calligraphy pen after the update (as is a key, button
+  or gesture set to tool:fountain). The Ink pen's icon is a quill. New text "Spray": Spanish "Aerosol"; Polish and
+  Japanese show it in English until their translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

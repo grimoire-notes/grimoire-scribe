@@ -479,8 +479,9 @@ fn context_plurals() {
 }
 
 // Labels a language does not have yet, its translator's to give (the screens show them in English there meanwhile):
-// the Ink pen's, new in 2.3.0-beta.2. A language that has one comes off the list (the check below says so).
-const AWAITING: [(&str, &str); 2] = [("ja", "Ink pen"), ("pl", "Ink pen")];
+// the Ink pen's, new in 2.3.0-beta.2, and the Spray's, new in 2.4. A language that has one comes off the list (the check
+// below says so).
+const AWAITING: [(&str, &str); 4] = [("ja", "Ink pen"), ("pl", "Ink pen"), ("ja", "Spray"), ("pl", "Spray")];
 
 // The names of papers, tools and music parts are identifiers (/api/list.json, grimoire.log): English
 // in every language. Their labels, which the screens show, are in the language in use, and every

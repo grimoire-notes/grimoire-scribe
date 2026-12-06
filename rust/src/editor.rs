@@ -5915,8 +5915,13 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
         }
     }
     out.enabled = 1;
-    // (the look's tool: the Ink pen draws the fineliner's, and the browser knows the page files' tools)
-    out.tool = if ps.tool == TOOL_INK_PEN { TOOL_FINELINER.0 as u8 } else { ps.tool.0 as u8 };
+    // (the look's tool: the browser knows the page files' tools, so the Ink pen goes as the fineliner, whose look it
+    // draws, and the Spray as the marker, the tool a page file holds it as)
+    out.tool = match ps.tool {
+        TOOL_INK_PEN => TOOL_FINELINER.0 as u8,
+        TOOL_SPRAY => TOOL_MARKER.0 as u8,
+        t => t.0 as u8,
+    };
     out.white = (ps.act != PenAct::Ink) as u8;
     out.whole = (ps.act == PenAct::Whole) as u8;
     out.width_min = prm.size_min_mm * a.dpi / 25.4 * s.zoom;
@@ -19256,6 +19261,7 @@ mod tests {
         assert_eq!(panel_name(&h(P_TOOL, TOOL_ERASER.0)), "eraser");
         assert_eq!(panel_name(&h(P_TOOL, TOOL_HIGHLIGHTER.0)), "tool:highlighter");
         assert_eq!(panel_name(&h(P_TOOL, TOOL_FINELINER.0)), "tool:fineliner");
+        assert_eq!(panel_name(&h(P_TOOL, TOOL_SPRAY.0)), "tool:spray");
         for (id, name) in [
             (P_GRIP, "grip"),
             (P_COLLAPSE, "collapse"),

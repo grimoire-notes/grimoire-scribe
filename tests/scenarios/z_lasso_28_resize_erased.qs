@@ -48,9 +48,8 @@ eraser line 300 900 960 900 40
 eraser line 300 930 960 930 40
 eraser line 680 1040 680 1160 12
 # white fountain pen: a gap in the other line
-tap panel tool-picker
-wait 100
-tap panel picker.tool:fountain
+# (the fountain pen, which the picker no longer offers: the strokes older notebooks hold)
+tool fountain
 wait 100
 tap panel tool-picker
 wait 100

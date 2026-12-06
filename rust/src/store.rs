@@ -5532,21 +5532,35 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
 /// hand. Its pen feel stays in the file, and its strokes draw as they always did. (Buttons and gestures set to it move
 /// by name: action_by_name.)
 fn settings_no_fineliner(s: &mut Settings) {
-    let moved = |t: ToolKind| if t == TOOL_FINELINER { TOOL_INK_PEN } else { t };
-    if s.current_tool == TOOL_FINELINER || s.draw_tool == TOOL_FINELINER || s.before_eraser == TOOL_FINELINER.0 {
-        qlog!("settings: the fineliner in use moved to the Ink pen");
+    settings_retire_tool(s, TOOL_FINELINER, TOOL_INK_PEN, "the fineliner", "the Ink pen");
+}
+
+/// The Spray took the fountain pen's place in the picker (2.4, #388), and the fountain pen is offered nowhere since:
+/// as with the fineliner, a fountain pen in use, on the tool button, before the eraser or pinned moves at every load,
+/// here to the Calligraphy pen, the nib nearest it. Its pen feel stays in the file, and its strokes draw as they always
+/// did. (Buttons and gestures set to it move by name: action_by_name.)
+fn settings_no_fountain(s: &mut Settings) {
+    settings_retire_tool(s, TOOL_FOUNTAIN, TOOL_CALLIGRAPHY, "the fountain pen", "the Calligraphy pen");
+}
+
+/// A retired tool `old`, in use, on the tool button, before the eraser or pinned, moved to `new` (a pin in its place,
+/// or gone where `new` is pinned already). `old_name` and `new_name` are for the log.
+fn settings_retire_tool(s: &mut Settings, old: ToolKind, new: ToolKind, old_name: &str, new_name: &str) {
+    let moved = |t: ToolKind| if t == old { new } else { t };
+    if s.current_tool == old || s.draw_tool == old || s.before_eraser == old.0 {
+        qlog!("settings: %s in use moved to %s", old_name, new_name);
     }
     s.current_tool = moved(s.current_tool);
     s.draw_tool = moved(s.draw_tool);
     s.before_eraser = moved(ToolKind(s.before_eraser)).0;
     let n = (s.npins.max(0) as usize).min(PANEL_PINS_MAX);
-    if let Some(i) = s.pins[..n].iter().position(|&t| t == TOOL_FINELINER) {
-        qlog!("settings: the pinned fineliner moved to the Ink pen");
-        if s.pins[..n].contains(&TOOL_INK_PEN) {
+    if let Some(i) = s.pins[..n].iter().position(|&t| t == old) {
+        qlog!("settings: the pinned %s moved to %s", old_name.trim_start_matches("the "), new_name);
+        if s.pins[..n].contains(&new) {
             s.pins.copy_within(i + 1..n, i);
             s.npins = n as i32 - 1;
         } else {
-            s.pins[i] = TOOL_INK_PEN;
+            s.pins[i] = new;
         }
     }
 }
@@ -5707,6 +5721,7 @@ pub fn settings_load(s: &mut Settings) -> i32 {
     // version 5 turned it on (#337). A file not read is at this version already: nothing to upgrade.
     settings_upgrade(s);
     settings_no_fineliner(s);
+    settings_no_fountain(s);
     if !s.whatsnew_due {
         s.whatsnew_seen.set(GRIMOIRE_VERSION);
     }

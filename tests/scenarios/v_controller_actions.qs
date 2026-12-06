@@ -19,13 +19,13 @@ wait 300
 expect screen is editor
 key 614 0 1
 wait 60
-expect editor.tool is fountain
+expect editor.tool is spray
 key 305 0 1
 wait 60
 expect editor.tool is eraser
 key 305 0 1
 wait 60
-expect editor.tool is fountain
+expect editor.tool is spray
 # Menus
 key 608 0 1
 wait 100
@@ -41,7 +41,7 @@ wait 100
 expect editor.modal is tools
 key 311 0 1
 wait 60
-expect editor.tool is fountain
+expect editor.tool is spray
 expect editor.modal is tools
 key 616 0 1
 wait 60
@@ -49,7 +49,7 @@ expect editor.tool is calligraphy
 expect editor.modal is tools
 key 615 0 1
 wait 60
-expect editor.tool is fountain
+expect editor.tool is spray
 key 616 0 1
 wait 60
 expect editor.tool is calligraphy
