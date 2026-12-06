@@ -1146,20 +1146,23 @@ fn the_fineliner_moves_to_the_ink_pen() {
 // Calligraphy pen instead (a pin in its place, or gone where the Calligraphy pen is pinned already), whatever the file's
 // version; the fountain pen's pen feel stays in the file, other pens stay, a second load changes nothing and a second
 // save writes the same file. The Spray is kept as it was saved.
-// The Spray's pattern (2.4, #389): settings.ini spray_pattern= by name, no line at Blots; a name this build does not
-// have is Blots and is written back as it was.
+// The Spray's pattern (2.4, #389): settings.ini spray_pattern= by name, no line at Mist; a name this build does not
+// have is Mist, the default, and is written back as it was.
 fn the_spray_pattern_is_kept_by_name() {
     let path = format!("{}/settings.ini", store_root());
     let mut s = Settings::default();
     check!(write_file_atomic(&path, b"settings_version=6\nspray_pattern=rings\n") == 0);
     check!(settings_load(&mut s) == 0 && s.spray_pattern == TIP_SPRAY_RINGS);
     check!(settings_save(&s) == 0 && has_pins_line(&path, "spray_pattern=rings"));
-    s.spray_pattern = TIP_SPRAY_BLOTS;
+    s.spray_pattern = TIP_SPRAY_MIST;
     check!(settings_save(&s) == 0 && !String::from_utf8_lossy(&read_file(&path).unwrap_or_default()).contains("spray_pattern"));
     check!(write_file_atomic(&path, b"settings_version=6\nspray_pattern=zigzag\n") == 0);
     let mut s = Settings::default();
-    check!(settings_load(&mut s) == 0 && s.spray_pattern == TIP_SPRAY_BLOTS);
+    check!(settings_load(&mut s) == 0 && s.spray_pattern == TIP_SPRAY_MIST);
     check!(settings_save(&s) == 0 && has_pins_line(&path, "spray_pattern=zigzag"));
+    // (Blots, no longer the default, is a line of its own)
+    s.spray_pattern = TIP_SPRAY_BLOTS;
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "spray_pattern=blots"));
     unlink(&path);
 }
 

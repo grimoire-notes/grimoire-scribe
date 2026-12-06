@@ -172,15 +172,15 @@ fn white_ink_leaves_no_dots() {
     check!((60..340).all(|x| c.px[(150 * W + x) as usize] >= 180));
 }
 
-// The Spray's patterns (issue #389): the pattern set is the one new Spray strokes take (one this version lacks: Blots);
+// The Spray's patterns (issue #389): the pattern set is the one new Spray strokes take (one this version lacks: Mist, the default);
 // each is known and draws its own way, the same every time from its seed, its ink within brush_max_radius of the path
 // (the box the editor and the lasso reckon a stroke by), and building up where the pen holds still.
 fn spray_patterns() {
-    check!(brush_spray_pattern() == TIP_SPRAY_BLOTS && brush_tip_current(TOOL_SPRAY) == TIP_SPRAY_BLOTS);
+    check!(brush_spray_pattern() == TIP_SPRAY_MIST && brush_tip_current(TOOL_SPRAY) == TIP_SPRAY_MIST);
     brush_spray_pattern_set(TIP_SPRAY_RINGS);
     check!(brush_tip_current(TOOL_SPRAY) == TIP_SPRAY_RINGS);
     brush_spray_pattern_set(SPRAY_PATTERNS);
-    check!(brush_tip_current(TOOL_SPRAY) == TIP_SPRAY_BLOTS);
+    check!(brush_tip_current(TOOL_SPRAY) == TIP_SPRAY_MIST);
     check!(!brush_tip_known(TOOL_SPRAY, SPRAY_PATTERNS));
     let mut p = ToolParams::default();
     tool_params_default(TOOL_SPRAY, &mut p);

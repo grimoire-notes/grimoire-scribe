@@ -671,14 +671,14 @@ pub const TIP_SPRAY_FLECKS: u8 = 4;
 pub const SPRAY_PATTERNS: u8 = 5;
 /// Their names in settings.ini (spray_pattern=), in order.
 pub const SPRAY_PATTERN_NAMES: [&str; SPRAY_PATTERNS as usize] = ["blots", "mist", "splatter", "rings", "flecks"];
-/// The pattern new Spray strokes take (settings.ini's spray_pattern; the Spray's hold sheet sets it).
-static SPRAY_PATTERN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(TIP_SPRAY_BLOTS);
+/// The pattern new Spray strokes take (settings.ini's spray_pattern; the Spray's hold sheet sets it), Mist until set.
+static SPRAY_PATTERN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(TIP_SPRAY_MIST);
 pub fn brush_spray_pattern() -> u8 {
     SPRAY_PATTERN.load(std::sync::atomic::Ordering::Relaxed)
 }
-/// Sets it (a pattern this version does not have: Blots).
+/// Sets it (a pattern this version does not have: Mist, the default).
 pub fn brush_spray_pattern_set(v: u8) {
-    let v = if v < SPRAY_PATTERNS { v } else { TIP_SPRAY_BLOTS };
+    let v = if v < SPRAY_PATTERNS { v } else { TIP_SPRAY_MIST };
     SPRAY_PATTERN.store(v, std::sync::atomic::Ordering::Relaxed);
 }
 /// The pattern's name, for the screens.

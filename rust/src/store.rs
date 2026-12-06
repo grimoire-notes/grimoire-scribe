@@ -5090,7 +5090,7 @@ pub fn settings_default(s: &mut Settings) {
     s.recent_apps.set("files,share,settings,store");
     s.link_areas = false;
     s.ink_edges = 1; // Solid (2.3, #329)
-    s.spray_pattern = TIP_SPRAY_BLOTS; // (2.4, #389)
+    s.spray_pattern = TIP_SPRAY_MIST; // (2.4, #389: Mist, the owner's pick for the default)
 }
 
 /// pen.panel / touch.panel: the panel the calibration was made on, "WxH" (1.1 on). A value that does
@@ -5470,7 +5470,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"pdf_gamma" => s.pdf_gamma = keep_named("pdf_gamma", v, &crate::pdfwork::Gamma::NAMES),
         // 2.3: Ink edges (#320), read strictly: smooth or solid
         b"ink_edges" => s.ink_edges = keep_named("ink_edges", v, &InkEdges::NAMES),
-        b"spray_pattern" => s.spray_pattern = keep_named("spray_pattern", v, &SPRAY_PATTERN_NAMES) as u8,
+        b"spray_pattern" => s.spray_pattern = keep_named_or("spray_pattern", v, &SPRAY_PATTERN_NAMES, TIP_SPRAY_MIST as usize) as u8,
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
@@ -5809,14 +5809,18 @@ fn put_unless_default(b: &mut Vec<u8>, k: &str, v: &str, default: &str) {
 /// name, the default for every caller but ink_edges, whose unknown values read as Smooth) with the value kept to be
 /// written back as it was.
 fn keep_named(k: &str, v: &[u8], names: &[&str]) -> i32 {
+    keep_named_or(k, v, names, 0)
+}
+/// keep_named with names[default] for a value it does not have.
+fn keep_named_or(k: &str, v: &[u8], names: &[&str], default: usize) -> i32 {
     match names.iter().position(|n| n.as_bytes() == v) {
         Some(i) => {
             keep_value(k, v, None);
             i as i32
         }
         None => {
-            keep_value(k, v, Some(names[0]));
-            0
+            keep_value(k, v, Some(names[default]));
+            default as i32
         }
     }
 }
@@ -5983,9 +5987,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     // 2.3: Ink edges (#320), a line only at Smooth, Solid being the default (#329) (or a value this build does not
     // have, written back as it was).
     put_unless_default(&mut b, "ink_edges", InkEdges::from_index(s.ink_edges).name(), InkEdges::Solid.name());
-    // 2.4: the Spray's pattern (#389), a line only away from Blots.
+    // 2.4: the Spray's pattern (#389), a line only away from Mist, the default.
     let pattern = SPRAY_PATTERN_NAMES[(s.spray_pattern as usize).min(SPRAY_PATTERN_NAMES.len() - 1)];
-    put_unless_default(&mut b, "spray_pattern", pattern, SPRAY_PATTERN_NAMES[0]);
+    put_unless_default(&mut b, "spray_pattern", pattern, SPRAY_PATTERN_NAMES[TIP_SPRAY_MIST as usize]);
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());

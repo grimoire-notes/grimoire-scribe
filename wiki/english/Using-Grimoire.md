@@ -74,7 +74,7 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
   always did, and a fountain pen you had picked or pinned is now the calligraphy pen. Hold its
   button for its sizes and its five patterns: Blots (soft round dots), Mist (a fine haze),
   Splatter (ink splats, some with a drip), Rings (hollow circles) and Flecks (short dashes along
-  your stroke). A stroke keeps the pattern it was drawn with.
+  your stroke). Mist is the default; a stroke keeps the pattern it was drawn with.
 
 ## The floating toolbar
 
