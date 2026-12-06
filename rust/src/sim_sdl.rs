@@ -1595,11 +1595,19 @@ fn probe_rect(rest: &[u8]) -> Option<Rect> {
 
 /// "display.dark.X.Y.W.H": how many pixels of that screen rect the simulated panel shows darker than
 /// mid-gray, the colors as drawn (Invert colors undone): what a person sees there, ink and the overlays
-/// drawn over it (issue #187: a selection's halo over erased ink). -1 (unknown key) before there is an App
-/// or a panel, while the panel and the app's screen differ in size (turned sideways), or for a key that is not
-/// exactly four numbers.
+/// drawn over it (issue #187: a selection's halo over erased ink). "display.inked.X.Y.W.H": how many show
+/// any ink at all, the light grays too (darker than INKED_BELOW): real ink's marker is a gray of gray dots, most
+/// of them lighter than mid-gray (issue #388). -1 (unknown key) before there is an App or a panel, while the
+/// panel and the app's screen differ in size (turned sideways), or for a key that is not exactly four numbers.
+const INKED_BELOW: u8 = 240;
 fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> bool {
-    let Some(rest) = key.strip_prefix(b"display.dark.") else { return false };
+    let (rest, below) = if let Some(rest) = key.strip_prefix(b"display.dark.") {
+        (rest, 128u8)
+    } else if let Some(rest) = key.strip_prefix(b"display.inked.") {
+        (rest, INKED_BELOW)
+    } else {
+        return false;
+    };
     let Some(a) = a else { return false };
     let Some(want) = probe_rect(rest) else { return false };
     with(|st| {
@@ -1613,7 +1621,7 @@ fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -
             for x in r.x..r.x + r.w {
                 let shown = st.eink[y as usize * ew as usize + x as usize];
                 let shown = if st.sim_invert { 255 - shown } else { shown };
-                n += (shown < 128) as i64;
+                n += (shown < below) as i64;
             }
         }
         csnprintf!(out, cap, "%lld", n);
