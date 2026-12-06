@@ -820,6 +820,10 @@ pub fn page_ink_fingerprint_strokes() -> Vec<(ToolKind, u8)> {
     // marker variant and a fineliner variant in page files)
     v.push((TOOL_INK_PEN, TIP_INK_PEN_WET));
     v.push((TOOL_SPRAY, TIP_FIRST));
+    // (the Spray's other patterns, issue #389)
+    for pattern in 1..SPRAY_PATTERNS {
+        v.push((TOOL_SPRAY, pattern));
+    }
     v
 }
 

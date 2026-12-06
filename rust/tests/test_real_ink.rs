@@ -118,7 +118,8 @@ fn spray_comes_with_time() {
 // What brush_add says it drew holds every pixel it drew, pools and blots included (the editor redraws only those
 // rects), for a stroke that moves and then stands.
 fn the_dirty_rects_hold_the_ink() {
-    for (t, tip) in [(TOOL_MARKER, TIP_MARKER_INK), (TOOL_INK_PEN, TIP_INK_PEN_WET), (TOOL_SPRAY, TIP_FIRST)] {
+    let sprays = (0..SPRAY_PATTERNS).map(|v| (TOOL_SPRAY, v));
+    for (t, tip) in [(TOOL_MARKER, TIP_MARKER_INK), (TOOL_INK_PEN, TIP_INK_PEN_WET)].into_iter().chain(sprays) {
         let mut pts = line(40.0, 200.0, 150.0, 0.3);
         let t0 = pts.last().unwrap().t_ms;
         pts.extend(hold(200.0, 150.0, 300).into_iter().map(|mut s| {
@@ -167,6 +168,48 @@ fn white_ink_leaves_no_dots() {
     check!((60..340).all(|x| c.px[(150 * W + x) as usize] >= 180));
 }
 
+// The Spray's patterns (issue #389): the pattern set is the one new Spray strokes take (one this version lacks: Blots);
+// each is known and draws its own way, the same every time from its seed, its ink within brush_max_radius of the path
+// (the box the editor and the lasso reckon a stroke by), and building up where the pen holds still.
+fn spray_patterns() {
+    check!(brush_spray_pattern() == TIP_SPRAY_BLOTS && brush_tip_current(TOOL_SPRAY) == TIP_SPRAY_BLOTS);
+    brush_spray_pattern_set(TIP_SPRAY_RINGS);
+    check!(brush_tip_current(TOOL_SPRAY) == TIP_SPRAY_RINGS);
+    brush_spray_pattern_set(SPRAY_PATTERNS);
+    check!(brush_tip_current(TOOL_SPRAY) == TIP_SPRAY_BLOTS);
+    check!(!brush_tip_known(TOOL_SPRAY, SPRAY_PATTERNS));
+    let mut p = ToolParams::default();
+    tool_params_default(TOOL_SPRAY, &mut p);
+    let mut drawn: Vec<Vec<u8>> = Vec::new();
+    for v in 0..SPRAY_PATTERNS {
+        check!(brush_tip_known(TOOL_SPRAY, v));
+        let mut pts = line(60.0, 320.0, 150.0, 0.3);
+        let t0 = pts.last().unwrap().t_ms;
+        pts.extend(hold(320.0, 150.0, 400).into_iter().map(|mut s| {
+            s.t_ms += t0 + 4;
+            s
+        }));
+        let c = draw(TOOL_SPRAY, v, &pts, 21);
+        check!(inked(&c) > 200);
+        check!(draw(TOOL_SPRAY, v, &pts, 21).px == c.px && draw(TOOL_SPRAY, v, &pts, 22).px != c.px);
+        check!(drawn.iter().all(|d| *d != c.px));
+        // within reach of the path (its widest dab, at full pressure: the line is drawn at 0.5)
+        let reach = brush_max_radius(TOOL_SPRAY, v, &p, 300.0);
+        for y in 0..H {
+            for x in 0..W {
+                if c.px[(y * W + x) as usize] < 255 {
+                    let dx = (x as f32 + 0.5 - (x as f32 + 0.5).clamp(60.0, 320.0)).abs();
+                    let dy = (y as f32 + 0.5 - 150.0).abs();
+                    check!(dx * dx + dy * dy <= (reach + 1.5) * (reach + 1.5));
+                }
+            }
+        }
+        // a longer hold, more ink
+        check!(inked(&draw(TOOL_SPRAY, v, &hold(200.0, 150.0, 600), 5)) > inked(&draw(TOOL_SPRAY, v, &hold(200.0, 150.0, 100), 5)));
+        drawn.push(c.px);
+    }
+}
+
 #[test]
 fn test_real_ink() {
     run!(new_strokes_get_real_ink);
@@ -176,5 +219,6 @@ fn test_real_ink() {
     run!(spray_comes_with_time);
     run!(the_dirty_rects_hold_the_ink);
     run!(white_ink_leaves_no_dots);
+    run!(spray_patterns);
     done();
 }

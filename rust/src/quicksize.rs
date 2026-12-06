@@ -1,6 +1,9 @@
 //! Quick sizes (2.1, lane L1): a pen button on the toolbar held HOLD_MS opens a card beside it with five chips,
 //! each a width in millimetres drawn as a short stroke of that tool's own brush. A tap on a chip, or sliding the
 //! contact that opened the card onto one and lifting there, sets the tool's width and closes the card. The eraser's card has a second row, Whole strokes / Precise.
+//! The Spray's has a second row of its five patterns (2.4, #389), each drawn as a short spray at its width now with
+//! the pattern's name under it; a pick sets the pattern for new Spray strokes (settings.ini spray_pattern=) and,
+//! like the eraser's row, leaves the card up.
 //!
 //! An editor-hosted card like linkcard.rs: it draws itself and takes the contacts, and says what was asked
 //! (QsResult); the editor does it. A size is a setting, never a page change: it writes the tool's own
@@ -14,13 +17,15 @@
 //! Layout (logical px at 300 dpi, scaled with ui_px): 24 px padding; a 64 px header (the tool's name at the
 //! left, its width now at the right); 12 px; the chip row, 170 px tall: five size chips, 160 x 170 each (a white
 //! well 136 x 100 with the sample, the width under it), 16 px apart. The eraser's second row is 110 px tall,
-//! 12 px under the chips. 912 x 294 px (the eraser's 416 tall).
+//! 12 px under the chips; the Spray's pattern row is a chip row again, 12 px under the first. 912 x 294 px (the
+//! eraser's 416 tall, the Spray's 476).
 
 use crate::prelude::*;
 
 // Hit ids.
 const QS_CHIP: i32 = 1;
 const QS_MODE: i32 = 3;
+const QS_PATTERN: i32 = 4;
 
 /// The chips of a card.
 pub const QS_CHIPS: usize = 5;
@@ -110,6 +115,8 @@ pub fn quicksize_size(t: ToolKind) -> (i32, i32) {
     let mut h = u(24.0) + u(64.0) + u(12.0) + u(170.0) + u(24.0);
     if t == TOOL_ERASER {
         h += u(12.0) + u(110.0);
+    } else if t == TOOL_SPRAY {
+        h += u(12.0) + u(170.0);
     }
     (w, h)
 }
@@ -131,6 +138,8 @@ pub struct QsLayout {
     pub chips: [Rect; QS_CHIPS],
     /// the eraser's Whole strokes and Precise (empty for a pen)
     pub modes: [Rect; 2],
+    /// the Spray's patterns, TIP_SPRAY_BLOTS first (empty for another tool)
+    pub patterns: [Rect; SPRAY_PATTERNS as usize],
 }
 
 pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
@@ -149,7 +158,14 @@ pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
         modes[0] = Rect { x, y: my, w, h: u(110.0) };
         modes[1] = Rect { x: x + w + u(16.0), y: my, w, h: u(110.0) };
     }
-    QsLayout { header, chips, modes }
+    let mut patterns = [RECT_EMPTY; SPRAY_PATTERNS as usize];
+    if t == TOOL_SPRAY {
+        let py = row_y + u(170.0) + u(12.0);
+        for (i, c) in patterns.iter_mut().enumerate() {
+            *c = Rect { x: x + i as i32 * (u(160.0) + u(16.0)), y: py, w: u(160.0), h: u(170.0) };
+        }
+    }
+    QsLayout { header, chips, modes, patterns }
 }
 
 /// The card's state while it is up (memory only).
@@ -182,6 +198,8 @@ pub enum QsResult {
     Chip(usize),
     /// the eraser's Whole strokes (0) or Precise (1) picked
     Mode(i32),
+    /// a Spray pattern picked
+    Pattern(u8),
     /// a control was pressed or let go without a pick: its rect (`dirty`) is to be refreshed
     Changed,
 }
@@ -223,7 +241,7 @@ fn sample_params(t: ToolKind, i: usize, base: &ToolParams, zoom: f32) -> ToolPar
 
 // The sample in `well` (the canvas's clip is set to it): the tool's own brush at the chip's widths, a ring for the
 // eraser, the highlighter's band over a short black line, white ink as an erase stroke on a black well.
-fn draw_sample(a: &mut App, q: &QuickSize, well: Rect, i: usize) {
+fn draw_sample(a: &mut App, q: &QuickSize, well: Rect, i: usize, pattern: Option<u8>) {
     let (t, dpi) = (q.tool, a.dpi);
     let white = a.settings.white && t != TOOL_ERASER;
     let width = quicksize_presets(t)[i];
@@ -248,6 +266,9 @@ fn draw_sample(a: &mut App, q: &QuickSize, well: Rect, i: usize) {
     }
     let mut b = BrushState::default();
     brush_begin(&mut b, t, &prm, 0x51_5a + i as u32, dpi);
+    if let Some(v) = pattern {
+        b.tip = v;
+    }
     if white {
         brush_set_erase(&mut b, None, 0, 0, 0);
     }
@@ -288,7 +309,7 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
         if !on {
             canvas_rect_outline(&mut a.screen, well, u(2.0), 170);
         }
-        draw_sample(a, q, well, i);
+        draw_sample(a, q, well, i, None);
         let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
         ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, &quicksize_mm_label(width), 1, true, if on { 255 } else { 0 });
         hits_add(&mut q.hits, r, QS_CHIP, i as i32);
@@ -307,6 +328,26 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
             let r = q.lay.modes[i];
             ui_button(&mut a.screen, r, IconKind::None, c_("eraser", MODES[i]), if mode == i as i32 { ButtonStyle::Selected } else { ButtonStyle::Plain });
             hits_add(&mut q.hits, r, QS_MODE, i as i32);
+        }
+    }
+    if t == TOOL_SPRAY {
+        // The patterns, each a spray at the width now (the chip that matches it, else the middle one's), the one
+        // in use selected.
+        let size_chip = now.unwrap_or(QS_CHIPS / 2);
+        let pattern = a.settings.spray_pattern;
+        for v in 0..SPRAY_PATTERNS {
+            let r = q.lay.patterns[v as usize];
+            let on = pattern == v;
+            ui_button(&mut a.screen, r, IconKind::None, "", if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
+            let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: r.w - u(24.0), h: u(100.0) };
+            canvas_fill(&mut a.screen, well, if white { 0 } else { 255 });
+            if !on {
+                canvas_rect_outline(&mut a.screen, well, u(2.0), 170);
+            }
+            draw_sample(a, q, well, size_chip, Some(v));
+            let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
+            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, spray_pattern_name(v), 1, true, if on { 255 } else { 0 });
+            hits_add(&mut q.hits, r, QS_PATTERN, v as i32);
         }
     }
     card
@@ -379,12 +420,14 @@ pub fn quicksize_pointer(q: &mut QuickSize, a: &mut App, ph: i32, ev: &InEvent, 
     match h.id {
         QS_CHIP if (0..QS_CHIPS as i32).contains(&h.arg) => QsResult::Chip(h.arg as usize),
         QS_MODE => QsResult::Mode(h.arg),
+        QS_PATTERN if (0..SPRAY_PATTERNS as i32).contains(&h.arg) => QsResult::Pattern(h.arg as u8),
         _ => QsResult::None,
     }
 }
 
 /// The centre of the card's control `name` for the runner's `tap panel`: `quicksize.0` to `quicksize.4`,
-/// and the eraser's `quicksize.whole` and `quicksize.precise`. None for another name or
+/// the eraser's `quicksize.whole` and `quicksize.precise`, and the Spray's `quicksize.blots` to
+/// `quicksize.flecks` (settings.ini's names). None for another name or
 /// a card that is not up.
 pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> {
     if !q.open {
@@ -393,6 +436,9 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
     let r = match name {
         "whole" if q.tool == TOOL_ERASER => q.lay.modes[0],
         "precise" if q.tool == TOOL_ERASER => q.lay.modes[1],
+        n if q.tool == TOOL_SPRAY && SPRAY_PATTERN_NAMES.contains(&n) => {
+            q.lay.patterns[SPRAY_PATTERN_NAMES.iter().position(|&m| m == n)?]
+        }
         n => *q.lay.chips.get(n.parse::<usize>().ok()?)?,
     };
     Some(((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))
@@ -400,7 +446,8 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
 
 /// The runner's keys for the card, without "editor.quicksize.": "current" (the chip matching the tool's
 /// max width, 0 to 4, or -1), "chip.N" (its label), "rect" (`x y w h`, empty closed), "white" (1 while its
-/// samples are white on black) and "mode" (the eraser's, 0 or 1). false for another key.
+/// samples are white on black), "mode" (the eraser's, 0 or 1) and "pattern" (the Spray's, settings.ini's name, empty
+/// for another card). false for another key.
 pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String, cap: usize) -> bool {
     let t = q.tool;
     if key == "current" {
@@ -419,6 +466,9 @@ pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String
         csnprintf!(out, cap, "%d", (q.open && st.white && t != TOOL_ERASER) as i32);
     } else if key == "mode" {
         csnprintf!(out, cap, "%d", if q.open && t == TOOL_ERASER { st.eraser_mode } else { -1 });
+    } else if key == "pattern" {
+        let name = if q.open && t == TOOL_SPRAY { SPRAY_PATTERN_NAMES.get(st.spray_pattern as usize).copied().unwrap_or("") } else { "" };
+        csnprintf!(out, cap, "%s", name);
     } else {
         return false;
     }

@@ -160,6 +160,41 @@ msgctxt "tool"
 msgid "Spray"
 msgstr ""
 
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): soft round blots.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Blots"
+msgstr ""
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): a fine haze of tiny dots.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Mist"
+msgstr ""
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): ink splats, some with a drip.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Splatter"
+msgstr ""
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): hollow circles.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Rings"
+msgstr ""
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): short dashes along the stroke.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Flecks"
+msgstr ""
+
 #: rust/src/actions.rs rust/src/brush.rs
 msgctxt "tool"
 msgid "Ink pen"

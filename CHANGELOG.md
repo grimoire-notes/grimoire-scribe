@@ -29,6 +29,12 @@
   you draw and build up where the pen holds still. Strokes already in your notebooks keep their look: real ink is a
   new tip, which older versions draw as a plain marker or ink line. Previews, cards and kept drawings are drawn again
   once after the update.
+- **Spray patterns** (#389). Hold the Spray's button: under its sizes is a row of five patterns, each shown as a
+  short spray. Blots (the soft round dots), Mist (a fine haze of tiny dots), Splatter (ink splats, now and then with
+  a drip), Rings (hollow circles) and Flecks (short dashes along the way you draw). Every pattern pops in as you
+  draw and builds up where the pen holds still. A pick is kept for new Spray strokes, and each stroke keeps the
+  pattern it was drawn with. New text: the five names, in Spanish Manchas, Bruma, Salpicado, Anillos and Rayitas;
+  Polish and Japanese show them in English until their translator's text comes.
 - **The Spray** (#388): a new pen in the tool picker, in the Fountain pen's place (and on key 7 of the starter
   keyboard map, as tool:spray). The Fountain pen is offered nowhere since: its strokes in your notebooks draw exactly
   as before, and a Fountain pen you had picked or pinned is the Calligraphy pen after the update (as is a key, button

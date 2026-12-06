@@ -146,7 +146,7 @@ pub fn dab_radius(s: &Stroke, q: &PenSample, dpi: f32) -> f32 {
     brush_dab(stroke_render_tool(s), &s.params, q, dpi, &mut r, &mut o);
     // (a Spray stroke's ink is its blots, which land past the cloud's radius: issue #388)
     if stroke_render_tool(s) == TOOL_SPRAY {
-        r *= SPRAY_REACH;
+        r *= spray_reach(stroke_tip(s));
     }
     r
 }

@@ -6804,6 +6804,16 @@ fn qs_result(a: &mut App, r: QsResult, d: Rect) {
             ed(a).qs_save = 1;
             qs_close(a);
         }
+        // (the Spray's pattern, #389: new Spray strokes take it; the card stays up, as for the eraser's row)
+        QsResult::Pattern(v) => {
+            a.settings.spray_pattern = v;
+            brush_spray_pattern_set(v);
+            let s = ed(a);
+            s.qs_save = 1;
+            let r = s.qs.rect;
+            compose(a, r);
+            app_invalidate(a, r, RefreshMode::Ui);
+        }
         QsResult::Mode(m) => {
             a.settings.eraser_mode = m;
             let s = ed(a);

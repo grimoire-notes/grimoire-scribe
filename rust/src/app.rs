@@ -713,6 +713,7 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     crate::pdfimport::set_darker(crate::pdfwork::Gamma::from_index(a.settings.pdf_gamma));
     // (Ink edges: how every brush this thread begins draws the solid pens, 2.3)
     ink_edges_set(InkEdges::from_index(a.settings.ink_edges));
+    brush_spray_pattern_set(a.settings.spray_pattern);
     let mut shortcuts_path = String::new();
     csnprintf!(&mut shortcuts_path, 600, "%s/shortcuts.ini", &store_root());
     // A starter map nobody edited becomes this build's (grimoire.log says so; no toast); edited files stay.
@@ -3150,6 +3151,11 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
             csnprintf!(out, cap, "%d", v);
             return 0;
         }
+    }
+    // The Spray's pattern (#389), by its settings.ini name.
+    if key == "settings.spray_pattern" {
+        csnprintf!(out, cap, "%s", SPRAY_PATTERN_NAMES.get(st.spray_pattern as usize).copied().unwrap_or(""));
+        return 0;
     }
     if key == "light.intensity" || key == "light.warmth" || key == "light.auto" {
         if key == "light.auto" {

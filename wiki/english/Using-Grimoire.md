@@ -71,7 +71,10 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
   hand) and the nib mirrors. Hold the pen upright and it keeps the 45 degree nib.
 - **The Spray** sprays soft dots that build up the longer you hold the pen in one place. It took
   the fountain pen's place in 2.4: fountain pen strokes already in your notebooks look as they
-  always did, and a fountain pen you had picked or pinned is now the calligraphy pen.
+  always did, and a fountain pen you had picked or pinned is now the calligraphy pen. Hold its
+  button for its sizes and its five patterns: Blots (soft round dots), Mist (a fine haze),
+  Splatter (ink splats, some with a drip), Rings (hollow circles) and Flecks (short dashes along
+  your stroke). A stroke keeps the pattern it was drawn with.
 
 ## The floating toolbar
 

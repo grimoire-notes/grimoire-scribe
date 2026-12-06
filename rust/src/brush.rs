@@ -345,7 +345,7 @@ pub fn brush_max_radius(t: ToolKind, tip: u8, p: &ToolParams, dpi: f32) -> f32 {
     }
     // (a Spray blot lands up to 0.9 of the cloud's radius out and reaches 0.27 of it past that: stamp_spray)
     if t == TOOL_SPRAY {
-        r *= SPRAY_REACH;
+        r *= spray_reach(tip);
     }
     if r < 0.5 {
         0.5
@@ -617,8 +617,9 @@ pub struct BrushState {
     pub pool_x: f32,
     pub pool_y: f32,
     pub last_r: f32,
-    /// the Spray: blots owed (a fraction carried to the next sample)
+    /// the Spray: blots owed (a fraction carried to the next sample), and the way the path last went (Flecks)
     pub spray_owed: f32,
+    pub spray_dir: (f32, f32),
 }
 
 /// Tip variants (a stroke's ext[2], low 4 bits; docs/FORMAT.md): 0 is a tool's first tip, the one
@@ -657,6 +658,38 @@ pub const TIP_INK_PEN_WET: u8 = 1;
 /// A Spray stroke as page files hold it: the marker's variant 2 (store.rs maps it to TOOL_SPRAY, tip 0, and
 /// back). A version that does not know it draws the stroke with its marker tip.
 pub const TIP_MARKER_SPRAY: u8 = 2;
+/// The Spray's patterns (issue #389), its tip variants in memory: the blot each of its sprays lays. A page file holds
+/// a Spray stroke of pattern v as the marker's variant TIP_MARKER_SPRAY + v (store.rs), so 2 to 6.
+pub const TIP_SPRAY_BLOTS: u8 = 0;
+pub const TIP_SPRAY_MIST: u8 = 1;
+pub const TIP_SPRAY_SPLATTER: u8 = 2;
+pub const TIP_SPRAY_RINGS: u8 = 3;
+pub const TIP_SPRAY_FLECKS: u8 = 4;
+pub const SPRAY_PATTERNS: u8 = 5;
+/// Their names in settings.ini (spray_pattern=), in order.
+pub const SPRAY_PATTERN_NAMES: [&str; SPRAY_PATTERNS as usize] = ["blots", "mist", "splatter", "rings", "flecks"];
+/// The pattern new Spray strokes take (settings.ini's spray_pattern; the Spray's hold sheet sets it).
+static SPRAY_PATTERN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(TIP_SPRAY_BLOTS);
+pub fn brush_spray_pattern() -> u8 {
+    SPRAY_PATTERN.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// Sets it (a pattern this version does not have: Blots).
+pub fn brush_spray_pattern_set(v: u8) {
+    let v = if v < SPRAY_PATTERNS { v } else { TIP_SPRAY_BLOTS };
+    SPRAY_PATTERN.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+/// The pattern's name, for the screens.
+pub fn spray_pattern_name(v: u8) -> &'static str {
+    match v {
+        // TRANSLATORS: the Spray's patterns, under their swatches when its icon is held: soft round blots, a fine
+        // haze, ink splats, hollow circles, short dashes along the stroke.
+        TIP_SPRAY_MIST => c_("spray pattern", "Mist"),
+        TIP_SPRAY_SPLATTER => c_("spray pattern", "Splatter"),
+        TIP_SPRAY_RINGS => c_("spray pattern", "Rings"),
+        TIP_SPRAY_FLECKS => c_("spray pattern", "Flecks"),
+        _ => c_("spray pattern", "Blots"),
+    }
+}
 /// An Ink pen stroke with TIP_INK_PEN_WET as page files hold it: the fineliner's variant 2. A version that
 /// does not know it draws it with the fineliner's round tip, as it draws TIP_FINELINER_INK.
 pub const TIP_FINELINER_INK_WET: u8 = 2;
@@ -666,6 +699,7 @@ pub fn brush_tip_current(t: ToolKind) -> u8 {
         TOOL_HIGHLIGHTER => TIP_HIGHLIGHTER_VERTICAL,
         TOOL_MARKER => TIP_MARKER_INK,
         TOOL_INK_PEN => TIP_INK_PEN_WET,
+        TOOL_SPRAY => brush_spray_pattern(),
         _ => TIP_FIRST,
     }
 }
@@ -677,6 +711,7 @@ pub fn brush_tip_known(t: ToolKind, v: u8) -> bool {
         || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
         || (t == TOOL_MARKER && v == TIP_MARKER_INK)
         || (t == TOOL_INK_PEN && v == TIP_INK_PEN_WET)
+        || (t == TOOL_SPRAY && v < SPRAY_PATTERNS)
 }
 /// Real ink (issue #388): whether strokes of tool t drawn with tip v pool where the pen dwells. The ink
 /// builds up with time, from the points' own t_ms, so a page draws the same every time: where the pen
@@ -1055,13 +1090,32 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
 /// drawn, and build up where the pen stands still. Every blot comes from the stroke's seed and its number, so a
 /// page draws the same every time.
 const SPRAY_PER_MS: f32 = 0.45;
-/// How far past the cloud's radius a blot can reach, as a share of it (brush_max_radius; the lasso's reach).
-pub const SPRAY_REACH: f32 = 1.2;
+/// How far from the path a Spray blot of pattern `tip` can reach, as a share of the cloud's radius: its place (up to
+/// 0.9 of it out) and its own reach past that (stamp_spray). brush_max_radius and the lasso's reach.
+pub fn spray_reach(tip: u8) -> f32 {
+    match tip {
+        TIP_SPRAY_MIST => 1.05,
+        // (a splat's ragged edge reaches 1.24 of its 0.24 at most, its drip three times it)
+        TIP_SPRAY_SPLATTER => 1.7,
+        _ => 1.2,
+    }
+}
+/// Blots a pattern lays, against Blots' SPRAY_PER_MS.
+fn spray_rate(tip: u8) -> f32 {
+    match tip {
+        TIP_SPRAY_MIST => 9.0,
+        TIP_SPRAY_SPLATTER => 0.3,
+        TIP_SPRAY_RINGS => 0.5,
+        TIP_SPRAY_FLECKS => 1.5,
+        _ => 1.0,
+    }
+}
 fn spray_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     if !b.have_prev {
         b.prev = *s;
         b.have_prev = true;
         b.spray_owed = 1.0; // a touch leaves a blot
+        b.spray_dir = (0.0, 0.0);
     }
     let dt = (s.t_ms as i64 - b.prev.t_ms as i64).clamp(0, 250) as f32;
     let (dx, dy) = (s.x - b.prev.x, s.y - b.prev.y);
@@ -1074,9 +1128,12 @@ fn spray_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     let mut op = 0.0f32;
     brush_dab(b.tool, &b.params, s, b.dpi, &mut r, &mut op);
     let mut dirty = RECT_EMPTY;
+    if len > 0.5 {
+        b.spray_dir = (dx / len, dy / len);
+    }
     if op > 0.0 {
         let pr = brush_pressure(&b.params, s.pressure);
-        b.spray_owed += dt * SPRAY_PER_MS * fmla(0.6, pr, 0.4) + len / r.max(1.0);
+        b.spray_owed += spray_rate(b.tip) * fmla(dt * SPRAY_PER_MS, fmla(0.6, pr, 0.4), len / r.max(1.0));
         let n = b.spray_owed.floor().min(400.0);
         b.spray_owed -= n;
         let n = n as u32;
@@ -1098,21 +1155,44 @@ fn stamp_spray(b: &mut BrushState, c: &mut Canvas, m: &PenSample) -> Rect {
     let k = b.dab_index;
     b.dab_index = b.dab_index.wrapping_add(1);
     let u = |j: u32| (hash2(b.seed, k.wrapping_mul(5).wrapping_add(j)) & 0xFFFF) as f32 / 65535.0;
-    let (ua, ud, us, uo) = (u(0), u(1), u(2), u(3));
+    let (ua, ud, us, uo, ux) = (u(0), u(1), u(2), u(3), u(4));
+    let u2 = |j: u32| (hash2(b.seed ^ 0x5A17, k.wrapping_mul(7).wrapping_add(j)) & 0xFFFF) as f32 / 65535.0;
     // (each blot's own offset into the halftone: blots that overlap fill each other's gaps, so a held spray pools)
     let hk = hash2(b.seed ^ 0xB10B, k);
     let (hx, hy) = ((hk & 7) as i32, ((hk >> 3) & 7) as i32);
+    let pattern = if b.tip < SPRAY_PATTERNS { b.tip } else { TIP_SPRAY_BLOTS };
     let ang = ua * std::f32::consts::TAU;
-    let dist = r * 0.9 * ud.powf(0.7);
+    // (Mist gathers toward the path, a haze thinning outward; the others fill the cloud more evenly)
+    let dist = if pattern == TIP_SPRAY_MIST { r * 0.95 * (0.5 * (ud + ux)).powf(1.3) } else { r * 0.9 * ud.powf(0.7) };
     let cx = fmla(ang.cos(), dist, m.x);
     let cy = fmla(ang.sin(), dist, m.y);
-    let rb = (r * fmla(0.2, us * us.sqrt(), 0.07)).max(0.8);
-    let bop = op * fmla(0.75, uo * uo, 0.25);
-    let box_ = rect_intersect(rect_from_points(cx, cy, cx, cy, rb + 1.0), c.clip);
+    // The blot: its size, its darkness, and how far past its centre it reaches.
+    let (rb, bop, reach) = match pattern {
+        TIP_SPRAY_MIST => {
+            let rb = mm_to_px(fmla(0.08, us, 0.05), b.dpi).max(0.6);
+            (rb, op * fmla(0.5, uo, 0.4), rb + 1.0)
+        }
+        TIP_SPRAY_SPLATTER => {
+            let rb = (r * fmla(0.18, us * us * us, 0.06)).max(1.0);
+            (rb, op, rb * 3.0 + 1.0)
+        }
+        TIP_SPRAY_RINGS => {
+            let rb = (r * fmla(0.15, us * us.sqrt(), 0.05)).max(2.0);
+            (rb, op * fmla(0.4, uo, 0.6), rb + 1.0)
+        }
+        TIP_SPRAY_FLECKS => {
+            // (half the dash's length)
+            let half = r * fmla(0.12, us, 0.06);
+            (half, op * fmla(0.35, uo, 0.65), half + 2.0)
+        }
+        _ => ((r * fmla(0.2, us * us.sqrt(), 0.07)).max(0.8), op * fmla(0.75, uo * uo, 0.25), 0.0),
+    };
+    let reach = if pattern == TIP_SPRAY_BLOTS { rb + 1.0 } else { reach };
+    let box_ = rect_intersect(rect_from_points(cx, cy, cx, cy, reach), c.clip);
     if b.dry {
         if let Some(log) = b.dab_log.as_mut() {
             let at = PenSample { x: cx, y: cy, ..*m };
-            log.push((at, rb, b.nib_c, b.nib_s));
+            log.push((at, reach - 1.0, b.nib_c, b.nib_s));
         }
         return box_;
     }
@@ -1121,12 +1201,36 @@ fn stamp_spray(b: &mut BrushState, c: &mut Canvas, m: &PenSample) -> Rect {
     if rect_is_empty(box_) || mask.is_some_and(|mk| !tile_mask_hits(mk, box_)) {
         return box_;
     }
+    // Splatter: a ragged edge, three small waves round the splat, and one splat in three trails a drip outward.
+    let (p1, p2, p3) = (u2(0) * 6.283, u2(1) * 6.283, u2(2) * 6.283);
+    let drip = pattern == TIP_SPRAY_SPLATTER && u2(3) < 0.33;
+    let (ddx, ddy) = {
+        let a = u2(4) * std::f32::consts::TAU;
+        (a.cos(), a.sin())
+    };
+    let drip_len = rb * fmla(1.0, u2(5), 1.0);
+    // Rings: the stroke of the circle. Flecks: the dash's way (the path's, turned a little either side) and width.
+    let ring_w = (rb * 0.14).max(1.1);
+    let (fx, fy) = {
+        // (before the pen has moved, any way)
+        let ((px, py), spread) = if b.spray_dir == (0.0, 0.0) { ((1.0, 0.0), std::f32::consts::TAU) } else { (b.spray_dir, 0.8) };
+        let t = (u2(6) - 0.5) * spread;
+        let (ct, st) = (t.cos(), t.sin());
+        (fmla(px, ct, -py * st), fmla(px, st, py * ct))
+    };
+    let fleck_w = mm_to_px(0.12, b.dpi).max(1.0) * fmla(0.6, u2(7), 0.7);
     let lk = look_of(b.tool, b.tip);
     let paper_rc = b.paper.clone();
     let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false };
     let solid = b.solid;
     let mut shadow: Option<Box<SolidShadow>> = if solid { Some(b.shadow.take().unwrap_or_default()) } else { None };
     let inv = 1.0 / (rb * rb);
+    let deposit = match pattern {
+        TIP_SPRAY_MIST => 0.7,
+        TIP_SPRAY_SPLATTER => 0.95,
+        TIP_SPRAY_RINGS | TIP_SPRAY_FLECKS => 0.9,
+        _ => 0.85,
+    };
     for y in box_.y..box_.y + box_.h {
         let mut from = box_.x;
         while from < box_.x + box_.w {
@@ -1144,20 +1248,60 @@ fn stamp_spray(b: &mut BrushState, c: &mut Canvas, m: &PenSample) -> Rect {
                     continue;
                 }
                 let dx = x as f32 + 0.5 - cx;
-                let q = 1.0 - fmla(dx, dx, dy * dy) * inv;
-                if q <= 0.0 {
-                    continue;
-                }
-                // an even disc, a little denser toward its middle, its round edge soft over its last pixel
-                let d = (1.0 - q).sqrt() * rb;
-                let a = bop * fmla(0.35, q, 0.65) * clampf(rb - d + 0.5, 0.0, 1.0);
-                if a <= halftone_at(x + hx, y + hy) {
+                let on = match pattern {
+                    TIP_SPRAY_MIST => {
+                        // a tiny dot, in the paper's stipple
+                        let d = fmla(dx, dx, dy * dy).sqrt();
+                        let a = bop * clampf(rb - d + 0.5, 0.0, 1.0);
+                        a > stipple_at(x, y)
+                    }
+                    TIP_SPRAY_SPLATTER => {
+                        // solid ink: the ragged splat, and its drip thinning to a point
+                        let d = fmla(dx, dx, dy * dy).sqrt();
+                        let th = dy.atan2(dx);
+                        let edge = rb * (1.0 + 0.1 * (3.0 * th + p1).sin() + 0.08 * (7.0 * th + p2).sin() + 0.06 * (13.0 * th + p3).sin());
+                        let mut inside = d < edge;
+                        if !inside && drip {
+                            let along = fmla(dx, ddx, dy * ddy);
+                            if along > 0.0 && along < rb + drip_len {
+                                let across = fmla(-dx, ddy, dy * ddx).abs();
+                                let half = 0.35 * rb * (1.0 - along / (rb + drip_len));
+                                inside = across < half.max(0.5);
+                            }
+                        }
+                        inside && bop > 0.0
+                    }
+                    TIP_SPRAY_RINGS => {
+                        let d = fmla(dx, dx, dy * dy).sqrt();
+                        let a = bop * clampf(fmla(0.5, ring_w, 0.5) - (d - (rb - 0.5 * ring_w)).abs(), 0.0, 1.0);
+                        a > 0.35
+                    }
+                    TIP_SPRAY_FLECKS => {
+                        // a dash: within its width of the segment through the centre along its way
+                        let along = fmla(dx, fx, dy * fy).clamp(-rb, rb);
+                        let (ex, ey) = (dx - along * fx, dy - along * fy);
+                        let d = fmla(ex, ex, ey * ey).sqrt();
+                        bop * clampf(0.5 * fleck_w + 0.5 - d, 0.0, 1.0) > 0.4
+                    }
+                    _ => {
+                        let q = 1.0 - fmla(dx, dx, dy * dy) * inv;
+                        if q <= 0.0 {
+                            false
+                        } else {
+                            // an even disc, a little denser toward its middle, its round edge soft over its last pixel
+                            let d = (1.0 - q).sqrt() * rb;
+                            let a = bop * fmla(0.35, q, 0.65) * clampf(rb - d + 0.5, 0.0, 1.0);
+                            a > halftone_at(x + hx, y + hy)
+                        }
+                    }
+                };
+                if !on {
                     continue;
                 }
                 if solid {
-                    put_px::<false, true>(&mut tg, c, x, y, 0.85, 0.85, 255, shadow.as_deref_mut());
+                    put_px::<false, true>(&mut tg, c, x, y, deposit, deposit, 255, shadow.as_deref_mut());
                 } else {
-                    put_px::<false, false>(&mut tg, c, x, y, 0.85, 0.85, 255, None);
+                    put_px::<false, false>(&mut tg, c, x, y, deposit, deposit, 255, None);
                 }
             }
         }

@@ -231,6 +231,10 @@ pub struct Settings {
     /// Solid; a value this build does not have is Smooth and is written back as it was). brush.rs reads it from
     /// ink_edges(), which app_init and the Settings row set.
     pub ink_edges: i32,
+    /// The Spray's pattern for new strokes (2.4, #389): brush.rs TIP_SPRAY_BLOTS.. (settings.ini spray_pattern=, by
+    /// name, a line only away from Blots; a name this build does not have is Blots and is written back as it was).
+    /// brush.rs reads it from brush_spray_pattern(), which app_init and the Spray's card set.
+    pub spray_pattern: u8,
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -3966,7 +3970,9 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
                 TOOL_FINELINER
             }
             TOOL_SPRAY => {
-                ext[2] = (ext[2] & 0xF0) | TIP_MARKER_SPRAY;
+                // (its pattern v as the marker's variant TIP_MARKER_SPRAY + v, issue #389)
+                let v = if ext[2] & 0x0F < SPRAY_PATTERNS { ext[2] & 0x0F } else { TIP_SPRAY_BLOTS };
+                ext[2] = (ext[2] & 0xF0) | (TIP_MARKER_SPRAY + v);
                 TOOL_MARKER
             }
             t => t,
@@ -4197,16 +4203,16 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
         }
         // The fineliner's tip variant TIP_FINELINER_INK is an Ink pen stroke (page_serialize writes it back so).
         // Its TIP_FINELINER_INK_WET is an Ink pen stroke with the real-ink tip, and the marker's TIP_MARKER_SPRAY a
-        // Spray stroke (issue #388).
+        // Spray stroke (issue #388), and the variants after it its patterns (issue #389).
         if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK {
             s.tool = TOOL_INK_PEN;
             s.ext[2] &= 0xF0;
         } else if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK_WET {
             s.tool = TOOL_INK_PEN;
             s.ext[2] = (s.ext[2] & 0xF0) | TIP_INK_PEN_WET;
-        } else if s.tool == TOOL_MARKER && stroke_tip(&s) == TIP_MARKER_SPRAY {
+        } else if s.tool == TOOL_MARKER && (TIP_MARKER_SPRAY..TIP_MARKER_SPRAY + SPRAY_PATTERNS).contains(&stroke_tip(&s)) {
             s.tool = TOOL_SPRAY;
-            s.ext[2] &= 0xF0;
+            s.ext[2] = (s.ext[2] & 0xF0) | (stroke_tip(&s) - TIP_MARKER_SPRAY);
         }
         for _ in 0..np {
             // (the fields in the file's order: a struct expression reads them in the order written)
@@ -5084,6 +5090,7 @@ pub fn settings_default(s: &mut Settings) {
     s.recent_apps.set("files,share,settings,store");
     s.link_areas = false;
     s.ink_edges = 1; // Solid (2.3, #329)
+    s.spray_pattern = TIP_SPRAY_BLOTS; // (2.4, #389)
 }
 
 /// pen.panel / touch.panel: the panel the calibration was made on, "WxH" (1.1 on). A value that does
@@ -5463,6 +5470,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"pdf_gamma" => s.pdf_gamma = keep_named("pdf_gamma", v, &crate::pdfwork::Gamma::NAMES),
         // 2.3: Ink edges (#320), read strictly: smooth or solid
         b"ink_edges" => s.ink_edges = keep_named("ink_edges", v, &InkEdges::NAMES),
+        b"spray_pattern" => s.spray_pattern = keep_named("spray_pattern", v, &SPRAY_PATTERN_NAMES) as u8,
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
@@ -5971,6 +5979,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     // 2.3: Ink edges (#320), a line only at Smooth, Solid being the default (#329) (or a value this build does not
     // have, written back as it was).
     put_unless_default(&mut b, "ink_edges", InkEdges::from_index(s.ink_edges).name(), InkEdges::Solid.name());
+    // 2.4: the Spray's pattern (#389), a line only away from Blots.
+    let pattern = SPRAY_PATTERN_NAMES[(s.spray_pattern as usize).min(SPRAY_PATTERN_NAMES.len() - 1)];
+    put_unless_default(&mut b, "spray_pattern", pattern, SPRAY_PATTERN_NAMES[0]);
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());

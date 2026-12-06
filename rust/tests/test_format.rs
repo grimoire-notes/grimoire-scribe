@@ -1180,6 +1180,30 @@ fn real_ink_strokes_are_variants() {
     check!(q.strokes[2].tool == TOOL_MARKER && stroke_tip(&q.strokes[2]) == TIP_MARKER_INK);
     let mut again = Vec::new();
     check!(page_serialize(&q, &mut again) == 0 && again == d);
+    // The Spray's patterns, the marker's variants after TIP_MARKER_SPRAY (issue #389), each read back as it was drawn.
+    let mut pg = page_new(1860, 2480, PAPER_MEDIUM);
+    for v in 0..SPRAY_PATTERNS {
+        page_add(&mut pg, wave(TOOL_SPRAY, 300.0 + 200.0 * v as f32, 10 + v as u32, Some(&[0, 0, v])));
+    }
+    let mut d = Vec::new();
+    check!(page_serialize(&pg, &mut d) == 0);
+    let mut q = None;
+    check!(page_deserialize(&d, &mut q) == 0);
+    let Some(q) = q else { return };
+    check!(q.strokes.len() == SPRAY_PATTERNS as usize);
+    for (v, s) in q.strokes.iter().enumerate() {
+        check!(s.tool == TOOL_SPRAY && stroke_tip(s) == v as u8);
+    }
+    let mut again = Vec::new();
+    check!(page_serialize(&q, &mut again) == 0 && again == d);
+    // (a marker variant past them stays a marker's, drawn at its current tip)
+    let mut pg = page_new(1860, 2480, PAPER_MEDIUM);
+    page_add(&mut pg, wave(TOOL_MARKER, 300.0, 30, Some(&[0, 0, TIP_MARKER_SPRAY + SPRAY_PATTERNS])));
+    let mut d = Vec::new();
+    check!(page_serialize(&pg, &mut d) == 0);
+    let mut q = None;
+    check!(page_deserialize(&d, &mut q) == 0);
+    check!(q.is_some_and(|q| q.strokes[0].tool == TOOL_MARKER));
 }
 
 #[test]
