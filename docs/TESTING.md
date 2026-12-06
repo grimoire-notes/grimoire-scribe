@@ -1905,7 +1905,7 @@ On the Scribe:
 8. **Sizes survive.** Pick a size, leave the notebook and Grimoire, come back: the width is kept, and Pen feel's
    Max width shows it.
 9. **Live ink on the largest sizes.** With tools/bench-ink.c (docs/INK-PERFORMANCE.md) on charcoal 2 mm, marker
-   2.8 mm, highlighter 8 mm and the eraser's 12 mm: does live ink keep up? A size whose ink lags is to go.
+   1.8 mm, highlighter 8 mm and the eraser's 12 mm: does live ink keep up? A size whose ink lags is to go.
 10. **Live view.** With Live view on, a pen on the card draws no fast ink; after a pick the next stroke's live ink
     has the new width.
 11. **Five chips on each tool, no Pen feel chip.** Hold every pen and the eraser: five sizes each (the ISO series
