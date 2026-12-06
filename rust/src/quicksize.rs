@@ -35,7 +35,8 @@ const PRESETS: [(ToolKind, [f32; QS_CHIPS]); TOOL_COUNT] = [
     (TOOL_CHARCOAL, [0.5, 0.7, 1.0, 1.4, 2.0]),
     (TOOL_BALLPOINT, [0.25, 0.35, 0.5, 0.7, 1.0]),
     (TOOL_FINELINER, [0.25, 0.35, 0.5, 0.7, 1.0]),
-    (TOOL_MARKER, [0.7, 1.0, 1.4, 2.0, 2.8]),
+    // (real ink's 0.9 mm in the middle, 2.4: #388)
+    (TOOL_MARKER, [0.45, 0.65, 0.9, 1.3, 1.8]),
     (TOOL_FOUNTAIN, [0.5, 0.7, 1.0, 1.4, 2.0]),
     (TOOL_CALLIGRAPHY, [1.0, 1.4, 2.0, 2.8, 4.0]),
     (TOOL_HIGHLIGHTER, [2.0, 2.8, 4.0, 5.6, 8.0]),

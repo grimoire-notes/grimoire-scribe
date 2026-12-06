@@ -17212,7 +17212,7 @@ mod tests {
         others.push(path(TOOL_BALLPOINT, &prm(TOOL_BALLPOINT, Some(0.5)), 81, (40.0, 356.0), (600.0, 358.0), 0.0, 0.9));
         let mut solids: Vec<Box<Stroke>> = Vec::new();
         for (i, (t, pressure)) in [(TOOL_BALLPOINT, 0.1f32), (TOOL_BALLPOINT, 0.3), (TOOL_BALLPOINT, 0.6), (TOOL_BALLPOINT, 1.0),
-            (TOOL_FINELINER, 0.6), (TOOL_FOUNTAIN, 0.6), (TOOL_MARKER, 0.6)].into_iter().enumerate()
+            (TOOL_FINELINER, 0.6), (TOOL_FOUNTAIN, 0.6)].into_iter().enumerate()
         {
             let x = 80.0 + 60.0 * i as f32;
             solids.push(path(t, &prm(t, None), 100 + i as u32, (x, 50.0), (x + 9.0, 392.0), 7.0, pressure));
