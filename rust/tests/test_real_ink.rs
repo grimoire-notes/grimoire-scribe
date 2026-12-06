@@ -90,13 +90,17 @@ fn a_slow_pen_is_darker() {
     check!(inked(&slow) > inked(&quick));
 }
 
-// The marker's body is dots: at its default darkness some pixels on its spine stay paper, and the rest are dark.
+// The marker's body is gray dots: at its default darkness some pixels on its spine stay paper, the rest are inked,
+// and none of them black (only a pool or a crawl takes them there); and it is never Solid, which would.
 fn the_marker_is_dots() {
     let c = draw(TOOL_MARKER, TIP_MARKER_INK, &line(40.0, 360.0, 150.0, 0.8), 3);
     let row: Vec<u8> = (60..340).map(|x| c.px[(150 * W + x) as usize]).collect();
     let paper = row.iter().filter(|&&v| v == 255).count();
-    let dark = row.iter().filter(|&&v| v < 100).count();
-    check!(paper > 10 && dark > 60);
+    let inked = row.iter().filter(|&&v| v < 200).count();
+    check!(paper > 10 && inked > 60 && *row.iter().min().unwrap() > 40);
+    let mut p = ToolParams::default();
+    tool_params_default(TOOL_MARKER, &mut p);
+    check!(!brush_ink_solid(TOOL_MARKER, TIP_MARKER_INK, &p, 0) && brush_ink_solid(TOOL_MARKER, TIP_FIRST, &p, 0));
 }
 
 // The Spray: blots come with time (a longer hold has more ink, darker), along the path as it is drawn (the first half
