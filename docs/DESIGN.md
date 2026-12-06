@@ -14,8 +14,8 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 2. Library: see notebooks, create notebooks, come back to them later (reopens at the last page).
 3. Native pen: Scribe pen over the Wacom EMR digitizer (evdev), pressure + tilt, eraser end.
 4. Drawing tools (three at first, nine now: pencil, mechanical pencil, charcoal, ballpoint,
-   Ink pen, marker, fountain pen, calligraphy pen, highlighter; the Ink pen took the fineliner's
-   place in 2.3.0-beta.2, and is the default tool). Each tool has its OWN
+   Ink pen, marker, Spray, calligraphy pen, highlighter; the Ink pen took the fineliner's
+   place in 2.3.0-beta.2, and is the default tool, and the Spray the fountain pen's in 2.4). Each tool has its OWN
    tweakable pressure and tilt sensitivity (plus width/darkness ranges).
 5. A floating side panel: draggable, collapses into a small box on a click, expands on a
    click. Holds tools, undo/redo, pages, paper, pen settings, back to library.
