@@ -31,6 +31,7 @@ build/shots/l10n/es-gothic/ and es-classic/ show every screen in Spanish.
 | Fineliner | **Marcador fino** | *Rotulador fino* (Spain), *plumón fino* (Chile, Peru), *microfibra* (Argentina). |
 | Ink pen | **Pluma de tinta** | *Pluma* alone is the ballpoint in Mexico and the fountain pen in Spain, beside *Bolígrafo* and *Estilográfica*; *Tinta* alone does not name a pen. |
 | Marker | **Marcador** | *Rotulador* (Spain), *plumón* (Mexico, Chile, Peru). In Spain *marcador* is also a bookmark. |
+| Spray (2.4: the airbrush, in the Fountain pen's place in the tool picker) | **Aerosol** | *Pulverizador* (a spray bottle, not paint), *aerógrafo* (the artist's airbrush, less known), *espray*. |
 | Highlighter | **Resaltador** | *Subrayador* or *fluorescente* (Spain), *marcatextos* (Mexico). |
 | Eraser | **Borrador** | *Goma* (Spain). |
 | Charcoal | **Carboncillo** | |

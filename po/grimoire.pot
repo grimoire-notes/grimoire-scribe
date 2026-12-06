@@ -157,7 +157,7 @@ msgstr ""
 
 #: rust/src/actions.rs rust/src/brush.rs
 msgctxt "tool"
-msgid "Fountain pen"
+msgid "Spray"
 msgstr ""
 
 #: rust/src/actions.rs rust/src/brush.rs
@@ -1608,6 +1608,11 @@ msgstr ""
 #. (one line, about 700 px at 44 px).
 #: rust/src/browser.rs
 msgid "Making previews..."
+msgstr ""
+
+#: rust/src/brush.rs
+msgctxt "tool"
+msgid "Fountain pen"
 msgstr ""
 
 #: rust/src/brush.rs
