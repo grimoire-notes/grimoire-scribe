@@ -1,6 +1,6 @@
 # settings: marker.size_min_mm=1.0000
 # settings: marker.size_max_mm=1.0000
-# (the marker at 1.0 mm, as before real ink's 0.7 to 1.4, issue #388: the widths here were measured at it)
+# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it)
 # rust-only
 # generate: tests/lasso_more_fixture.py
 # settings: eraser_mode=1
@@ -204,9 +204,10 @@ wait 300
 waitfor display.stale.1000.1150.400.150 is 0
 # the cut is 0.9366 times as wide as it was: the line shows up to 2 px from where the cut would end with the
 # eraser's width kept (columns 1154 and 1155, 1244 and 1245: erased with the width kept), and nothing in the cut
+# (display.inked at the cut's ends: real ink's marker body is gray dots, lighter than display.dark counts, #388)
 expect display.dark.1160.1222.80.35 is 160
-expect display.dark.1154.1222.2.35 not 4
-expect display.dark.1244.1222.2.35 not 4
+expect display.inked.1154.1222.2.35 not 4
+expect display.inked.1244.1222.2.35 not 4
 expect display.dark.1100.1222.40.35 not 80
 expect display.dark.1270.1222.40.35 not 80
 shot 01-pasted
