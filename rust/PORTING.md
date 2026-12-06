@@ -187,9 +187,11 @@ for the scenarios.
 
 And it says what the device is called (`sys_device_name`). The English and the translations say
 Kindle; on a platform with another name every looked-up text has that name in its place, "Kindle
-Scribe" as a whole (i18n.rs, the device's name). No string changes for it. Settings > System >
-About shows the name as its title, as it is, where the host build says This computer. The simulator's
-`GRIMOIRE_SIM_DEVICE_NAME` is that name for the scenarios.
+Scribe" as a whole, and "Kindle" with any ending a translation gives it (Polish declines it:
+"Kindla", "Kindlem"; i18n.rs, the device's name). No string changes for it, whether a language
+declines the name or not. Settings > System > About shows the name as its title, as it is, where
+the host build says This computer. The simulator's `GRIMOIRE_SIM_DEVICE_NAME` is that name for the
+scenarios.
 
 A platform whose data root sits inside a larger storage, one the user's other files are in, sets
 `GRIMOIRE_STORAGE` to that storage: the root of Files' All storage and of every storage path Grimoire keeps

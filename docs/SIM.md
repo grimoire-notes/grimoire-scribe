@@ -397,8 +397,8 @@ class gives none, and each radio where Grimoire has no helper of its own for it 
 part it does not take is written to the log. Without it the simulator's system says nothing, as the
 Kindle's. The scenario harness clears it between runs.
 `GRIMOIRE_SIM_DEVICE_NAME=NAME` makes the simulator a platform whose device is called NAME: every
-text that is looked up says NAME where it says Kindle (i18n.rs, the device's name), and Settings >
-System > About shows NAME as its title, where it says This computer without the hook
+text that is looked up says NAME where it says Kindle, in whatever form a translation gives the word
+(i18n.rs, the device's name), and Settings > System > About shows NAME as its title, where it says This computer without the hook
 (z_device_name_3_about). The scenario harness clears it between runs.
 `GRIMOIRE_SIM_RELEASE_FEED=URL` with `GRIMOIRE_SIM_RELEASE_PAGES=START` makes the simulator a platform whose
 builds are announced on a release feed at URL, whose release pages start with START (or with any of
