@@ -138,6 +138,44 @@ fn kept_under(nb: &NotebookInfo, pid: u32, fp: u64) {
     std::fs::write(&stamp, parts.join("|")).unwrap();
 }
 
+/// The renderer's fingerprint as 2.1.0 to 2.2.x wrote it, which hashed its page of ink alone (and the ink half of 2.3's
+/// fingerprint): that page as page.rs made it until 2.4, ten rows on 240 x 160 px, a tool of page files each at its
+/// first tip and at the defaults 2.1.0 to 2.3 share (2.0's sizes were others), drawn at Smooth and hashed. Those
+/// strokes draw as they did then (test_golden's tables, test_brush, test_lasso_render's frozen renderer), so this is
+/// what those versions stamped a kept drawing with on the same processor; on the recording host it is the value
+/// recorded here. Since 2.4 the page has a row for every tip variant too (page.rs page_ink_fingerprint_strokes, issue
+/// #375), so page_ink_fingerprint() is no value an earlier version wrote.
+fn ink_fingerprint_before_2_4() -> u64 {
+    let mut p = page_new(240, 160, PAPER_NARROW);
+    for t in 0..PAGE_TOOLS as i32 {
+        let mut prm = ToolParams::default();
+        tool_params_default(ToolKind(t), &mut prm);
+        let mut s = stroke_new(ToolKind(t), &prm, 0x5EED_0000 ^ (t as u32).wrapping_mul(2654435761));
+        for k in 0..24 {
+            let f = k as f32 / 23.0;
+            let pt = PenSample { x: 12.0 + 216.0 * f, y: 10.0 + 14.0 * t as f32 + 6.0 * (f * 9.0).sin(),
+                pressure: 0.2 + 0.7 * f, tilt_x: 30.0 * f - 15.0, tilt_y: 10.0, t_ms: k * 8 };
+            stroke_append(&mut s, &pt, 300.0);
+        }
+        page_add(&mut p, s);
+    }
+    let mut c = Canvas::default();
+    check!(canvas_init(&mut c, p.w, p.h) == 0);
+    ink_edges_as(InkEdges::Smooth, || page_render(&mut c, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, 300.0));
+    let fp = c.px.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    if std::env::var_os("GRIMOIRE_GOLDEN_PRINT").is_some() {
+        println!("    // INK_FINGERPRINT_BEFORE_2_4: 0x{fp:016x}");
+    } else if RECORDING_HOST {
+        check!(fp == INK_FINGERPRINT_BEFORE_2_4);
+    }
+    fp
+}
+
+/// ink_fingerprint_before_2_4 on the recording host (its libm decides the tilt's tan and atan, as in test_golden),
+/// recorded in 2.4 from that page; another host draws it with its own floating point, as its builds did.
+const INK_FINGERPRINT_BEFORE_2_4: u64 = 0x281f_f1f7_f551_d8c0;
+const RECORDING_HOST: bool = cfg!(all(target_arch = "aarch64", target_os = "macos"));
+
 fn every_paper_is_in_the_fingerprint() {
     // A drawing is kept under the renderer's fingerprint, which since 2.3.0 hashes every paper after the ink: a
     // build that draws any one paper differently has another, and its drawings are drawn again. (It hashed the ink
@@ -148,8 +186,15 @@ fn every_paper_is_in_the_fingerprint() {
         let as_blank = move |c: &mut Canvas, kk: PaperKind, r: Rect, dpi: f32| paper_render(c, if kk == k { PAPER_BLANK } else { kk }, r, dpi);
         check!(page_render_fingerprint_with(ink, &as_blank) != fp);
     }
-    // A drawing kept under the fingerprint before 2.3.0 (the ink's alone) is not read; the same file under this
-    // build's is.
+    // A drawing kept under the fingerprint before 2.3.0 (the ink's alone, as 2.1.0 to 2.2.x wrote it) is not read; the
+    // same file under this build's is.
+    let before = ink_fingerprint_before_2_4();
+    check!(before != 0 && before != ink && before != fp);
+    // (and with this build's papers, which draw as 2.3.0's do, it is 2.3.0's whole fingerprint as test_golden recorded
+    // it then: the page rebuilt here is the one 2.3 hashed)
+    if RECORDING_HOST {
+        check!(page_render_fingerprint_with(before, &paper_render) == 0x3583_e261_89a3_8730);
+    }
     let mut nb = NotebookInfo::default();
     check!(store_create("Before 2.3.0", "", PAPER_NARROW, &mut nb) == 0);
     let (w, h) = (600, 800);
@@ -160,7 +205,7 @@ fn every_paper_is_in_the_fingerprint() {
     check!(canvas_init(&mut drawn, w, h) == 0);
     page_render(&mut drawn, &p, Rect { x: 0, y: 0, w, h }, 300.0);
     check!(store_save_page_render(&nb, pid, &drawn, false));
-    kept_under(&nb, pid, ink);
+    kept_under(&nb, pid, before);
     let mut back = Canvas::default();
     check!(canvas_init(&mut back, w, h) == 0);
     check!(!store_page_render_kept(&nb, pid, w, h, false) && !store_load_page_render(&nb, pid, w, h, &mut back, false));
@@ -265,18 +310,20 @@ fn papers_before(c: &mut Canvas, k: PaperKind, region: Rect, dpi: f32) {
 
 fn drawings_kept_under_earlier_papers_are_drawn_again() {
     // 2.3.0 draws the ruled, grid, dot and pattern papers darker (#314): a page kept drawn with the lines before
-    // must be drawn again. The fingerprint before 2.3.0 hashed the ink page alone, this build's ink half; and a
-    // renderer that draws ink as this one does but Graph paper or Hexagon as main did has another fingerprint
-    // too, each paper alone.
-    let main = page_ink_fingerprint();
-    let papers_main = page_render_fingerprint_with(main, &papers_before);
+    // must be drawn again. The fingerprint before 2.3.0 hashed the ink page alone (`main`, ink_fingerprint_before_2_4:
+    // 2.4's ink half has a row for every tip variant more); and a renderer that draws ink as this one does but Graph
+    // paper or Hexagon as main did has another fingerprint too, each paper alone (this build's ink half on both sides,
+    // so that only the paper differs).
+    let main = ink_fingerprint_before_2_4();
+    let ink = page_ink_fingerprint();
+    let papers_main = page_render_fingerprint_with(ink, &papers_before);
     check!(main != 0 && papers_main != 0);
     check!(page_render_fingerprint() != main && page_render_fingerprint() != papers_main);
     for k in [PAPER_GRID, PAPER_HEX] {
         let one = move |c: &mut Canvas, kk: PaperKind, r: Rect, dpi: f32| {
             if kk == k { papers_before(c, kk, r, dpi) } else { paper_render(c, kk, r, dpi) }
         };
-        check!(page_render_fingerprint_with(main, &one) != page_render_fingerprint());
+        check!(page_render_fingerprint_with(ink, &one) != page_render_fingerprint());
     }
     let (w, h) = (600, 800);
     let whole = Rect { x: 0, y: 0, w, h };
@@ -322,6 +369,56 @@ fn drawings_kept_under_earlier_papers_are_drawn_again() {
     }
 }
 
+// Ink edges (2.3, #320): a page's pictures for the screen are stamped with the renderer of the setting they are drawn
+// under (page_render_fingerprint_screen): Smooth's stamp is as before, Solid's another, and a kept drawing or a Pages
+// preview made under one setting is not shown under the other (a card's source, the page file's identity, differs
+// too). A kept drawing's tag names that renderer in its fingerprint field as well. The fingerprint of Smooth does not
+// depend on the setting.
+fn pictures_follow_ink_edges() {
+    let solid = InkEdges::Solid;
+    let mut nb = NotebookInfo::default();
+    check!(store_create("Edges", "", PAPER_NARROW, &mut nb) == 0);
+    let (w, h) = (600, 800);
+    let p = page_with_ink(w, h);
+    check!(store_save_page(&nb, 0, &p) == 0);
+    let pid = nb.page_ids[0];
+    let smooth_id = store_page_source_identity(&nb, pid).unwrap_or_default();
+    let solid_id = ink_edges_as(solid, || store_page_source_identity(&nb, pid)).unwrap_or_default();
+    check!(smooth_id.ends_with(&format!(":{:016x}", page_render_fingerprint())));
+    check!(solid_id.ends_with(&format!(":{:016x}", page_render_fingerprint_for(solid))));
+    check!(solid_id != smooth_id && smooth_id.rsplit_once(':').map(|x| x.0) == solid_id.rsplit_once(':').map(|x| x.0));
+    check!(ink_edges_as(solid, page_render_fingerprint) == page_render_fingerprint());
+    let whole = Rect { x: 0, y: 0, w, h };
+    let (mut drawn_solid, mut drawn_smooth) = (Canvas::default(), Canvas::default());
+    check!(canvas_init(&mut drawn_solid, w, h) == 0 && canvas_init(&mut drawn_smooth, w, h) == 0);
+    ink_edges_as(solid, || page_render(&mut drawn_solid, &p, whole, 300.0));
+    page_render(&mut drawn_smooth, &p, whole, 300.0);
+    check!(drawn_solid.px != drawn_smooth.px);
+    let mut back = Canvas::default();
+    check!(canvas_init(&mut back, w, h) == 0);
+    // kept under Solid: read under Solid alone, its tag naming the renderer that drew it (stamp|WxH|fingerprint|k2)
+    let tag_fingerprint = || {
+        let tag = std::fs::read_to_string(format!("{}/.page-previews/p{pid}.full.stamp", dir_of(&nb))).unwrap_or_default();
+        tag.split('|').nth(2).unwrap_or_default().to_string()
+    };
+    check!(ink_edges_as(solid, || store_save_page_render(&nb, pid, &drawn_solid, false)));
+    check!(tag_fingerprint() == format!("{:016x}", page_render_fingerprint_for(solid)));
+    check!(ink_edges_as(solid, || store_page_render_kept(&nb, pid, w, h, false)) && !store_page_render_kept(&nb, pid, w, h, false));
+    check!(!store_load_page_render(&nb, pid, w, h, &mut back, false));
+    check!(ink_edges_as(solid, || store_load_page_render(&nb, pid, w, h, &mut back, false)) && back.px == drawn_solid.px);
+    // kept under Smooth: read under Smooth alone, its tag as before
+    check!(store_save_page_render(&nb, pid, &drawn_smooth, false));
+    check!(tag_fingerprint() == format!("{:016x}", page_render_fingerprint()));
+    check!(!ink_edges_as(solid, || store_load_page_render(&nb, pid, w, h, &mut back, false)));
+    check!(store_load_page_render(&nb, pid, w, h, &mut back, false) && back.px == drawn_smooth.px);
+    // a Pages preview made under Solid is not current under Smooth, and the other way round
+    ink_edges_as(solid, || store_save_page_preview(&nb, pid, &drawn_solid));
+    check!(ink_edges_as(solid, || store_page_preview_ok(&nb, pid)) && !store_page_preview_ok(&nb, pid));
+    store_save_page_preview(&nb, pid, &drawn_smooth);
+    check!(store_page_preview_ok(&nb, pid) && !ink_edges_as(solid, || store_page_preview_ok(&nb, pid)));
+    check!(ink_edges() == InkEdges::Smooth);
+}
+
 #[test]
 fn test_render_keep() {
     let root = format!("{}/render-keep-{}", tl_tmp(), std::process::id());
@@ -335,6 +432,7 @@ fn test_render_keep() {
     run!(every_paper_is_in_the_fingerprint);
     run!(every_line_of_every_paper_is_in_the_fingerprint);
     run!(drawings_kept_under_earlier_papers_are_drawn_again);
+    run!(pictures_follow_ink_edges);
     let _ = std::fs::remove_dir_all(&root);
     done(); // (a failed check fails the test: it did not, without this)
 }

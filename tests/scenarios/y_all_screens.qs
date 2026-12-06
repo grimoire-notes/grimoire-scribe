@@ -1,11 +1,14 @@
 # settings: status_mode=1
 # env: GRIMOIRE_CHECK_FIT=1
 # env: GRIMOIRE_SIM_ADDRS=wlan0=192.168.0.20
+# storage: 1
 # Every screen and sheet, upright and sideways, for the fit check: make l10n-check runs this in
 # every language, in Gothic and in Classic, with GRIMOIRE_CHECK_FIT=1, and a run that cuts any
 # text short to fit fails (its shots, build/shots/l10n/<lang>-<style>/, show translators every
 # screen); make scenarios runs it in English and Gothic. Its taps land in both styles, and it
-# checks only what does not depend on the language. It leaves every setting as it found it.
+# checks only what does not depend on the language. It leaves every setting as it found it. It runs on a
+# fixture storage root, its data root the folder grimoire in it as on the Kindle (make l10n-check's runs too), so
+# the texts that name one of Grimoire's folders read as there (grimoire/trash), not with the run's own name.
 # rust-only
 wait 100
 expect screen is library
@@ -406,6 +409,27 @@ tap library pen-button
 wait 50
 tap library pen-button.2
 wait 50
+# Ink edges (2.3, #320): its list, upright and sideways, so its two lines are measured in every language; left with
+# Back, the setting as it was.
+tap library ink-edges
+wait 50
+expect library.sheet is ink-edges
+shot 05-settings-ink-edges-list
+tap library ink-edges.back
+wait 50
+expect library.sheet is settings
+rotate 1
+wait 100
+tap library ink-edges
+wait 50
+expect library.sheet is ink-edges
+shot 05-settings-ink-edges-list-sideways
+tap library ink-edges.back
+wait 50
+rotate 0
+wait 100
+expect library.sheet is settings
+expect settings.ink_edges is solid
 tap library settings.cat.1
 wait 50
 tap library rotate
@@ -672,7 +696,7 @@ pen leave
 expect editor.quicksize is 0
 pentap panel tool-picker
 wait 100
-expect editor.tool is pencil
+expect editor.tool is inkpen
 pentap panel tool-picker
 wait 50
 tap panel picker.tool:mech
@@ -720,15 +744,15 @@ pen leave
 expect editor.quicksize is 0
 pentap panel tool-picker
 wait 50
-tap panel picker.tool:fineliner
+tap panel picker.tool:inkpen
 wait 100
 expect editor.modal is none
 touch down 1768 358
 wait 700
 touch up 1768 358
 wait 100
-expect editor.quicksize is fineliner
-shot 23-quick-sizes-fineliner
+expect editor.quicksize is inkpen
+shot 23-quick-sizes-inkpen
 pentap 400 1200
 wait 150
 pen leave
@@ -823,18 +847,18 @@ expect editor.pin_mode is 1
 shot 24-tools-pin-mode
 tap panel picker.tool:highlighter
 wait 50
-tap panel picker.tool:fineliner
+tap panel picker.tool:inkpen
 wait 50
 tap panel picker.tool:marker
 wait 50
-expect editor.pins is highlighter,fineliner,marker
+expect editor.pins is highlighter,inkpen,marker
 tap panel picker.tool:calligraphy
 wait 50
-expect editor.pins is highlighter,fineliner,marker
+expect editor.pins is highlighter,inkpen,marker
 shot 24-tools-pin-cap
 tap panel picker.tool:highlighter
 wait 50
-tap panel picker.tool:fineliner
+tap panel picker.tool:inkpen
 wait 50
 tap panel picker.tool:marker
 wait 50
@@ -1506,7 +1530,7 @@ wait 100
 expect screen is penset
 tap 1834 289
 wait 50
-pen line 700 600 1500 700 40 0.2 1.0
+pen line 150 1250 900 1350 40 0.2 1.0
 wait 100
 shot 56-penfeel-landscape
 tap 2312 289
@@ -1906,13 +1930,24 @@ tap library folder.A
 wait 100
 # The Apps page's foot buttons, then What's new: the full-screen browser with every version down
 # the left and the selected notes in the reader, upright and sideways; a version tapped in the
-# sidebar, and its X.
+# sidebar, and its X. The home's app row and the Apps page are seen sideways too, where a square's
+# step is narrower: a name that one line does not hold takes two (#332), and one cut short fails.
 tap library back
 wait 100
 shot 77b-library-app-row
+rotate 1
+wait 100
+shot 77c-library-app-row-sideways
+rotate 0
+wait 100
 tap library apps
 wait 100
 shot 78-apps
+rotate 1
+wait 100
+shot 78b-apps-sideways
+rotate 0
+wait 100
 tap library app.whats-new
 wait 100
 expect library.sheet is about

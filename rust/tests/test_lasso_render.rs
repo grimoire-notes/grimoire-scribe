@@ -4,7 +4,7 @@
 // - Frozen-copy identity: a copy of render_layers as it was before floors (kept here, below) and the
 //   current one draw random unlayered pages (ink, precise and white erase strokes, every paper) byte for
 //   byte the same: whole, tile-masked and the ink layer only. Dead markers (layer 0, as a 1.0.0-beta
-//   re-save leaves them) change nothing either. The renderer's fingerprint is unchanged.
+//   re-save leaves them) change nothing either. The renderer's fingerprint is what that copy draws of its page.
 // - Forced floor path: the same pages with a marker of layer 1 at index 0 and every erase stroke scoped
 //   to it draw the same bytes (the floor at the page start is its paper), so the generalisation itself
 //   is proven, not only bypassed.
@@ -204,22 +204,26 @@ fn unlayered_pages_draw_as_before() {
     check!(same == 200);
 }
 
-// The ink half of the renderer's fingerprint stays what 2.0.0-beta.1's whole fingerprint is: floors retire no kept
-// drawing or preview by it. (2.1.0 sets 2.0.0's and 2.0.1's kept drawings aside by their version instead, store.rs
+// The ink half of the renderer's fingerprint is what the renderer before floors draws of its page: floors retire no
+// kept drawing or preview by it. (2.1.0 sets 2.0.0's and 2.0.1's kept drawings aside by their version instead, store.rs
 // RENDER_TAG_VERSION, and knows them by its absence: store_retire_page_render. Since 2.3.0 the fingerprint hashes
 // every paper after the ink, so the darker papers of issue #314 retired the kept drawings once:
-// page_render_fingerprint_with.)
+// page_render_fingerprint_with. Since 2.4 its page of ink has a stroke of every tip variant after 2.0.0-beta.1's ten,
+// page.rs page_ink_fingerprint_strokes, so the turned selections' tips of issue #375 retired them once too.)
 fn ink_fingerprint_unchanged() {
-    // (recorded from 2.0.0-beta.1's renderer on this processor family: the fingerprint is the hash of a
-    // fixed page; floors never run on it, which the identity test above already proves)
-    let mut p = page_new(240, 160, PAPER_NARROW);
-    for t in 0..TOOL_COUNT as i32 {
+    // (the page as page.rs makes it: 2.0.0-beta.1's ten rows, a tool each at its first tip, then a row each for the
+    // other tip variants; floors never run on it, which the identity test above already proves)
+    let strokes = page_ink_fingerprint_strokes();
+    check!(strokes.len() > PAGE_TOOLS as usize && strokes[..PAGE_TOOLS as usize].iter().all(|&(_, tip)| tip == TIP_FIRST));
+    let mut p = page_new(240, 160.max(24 + 14 * strokes.len() as i32), PAPER_NARROW);
+    for (row, &(t, tip)) in strokes.iter().enumerate() {
         let mut prm = ToolParams::default();
-        tool_params_default(ToolKind(t), &mut prm);
-        let mut s = stroke_new(ToolKind(t), &prm, 0x5EED_0000 ^ (t as u32).wrapping_mul(2654435761));
+        tool_params_default(t, &mut prm);
+        let mut s = stroke_new(t, &prm, 0x5EED_0000 ^ (t.0 as u32).wrapping_mul(2654435761) ^ (tip as u32) << 20);
+        s.ext[2] = tip;
         for k in 0..24 {
             let f = k as f32 / 23.0;
-            let pt = PenSample { x: 12.0 + 216.0 * f, y: 10.0 + 14.0 * t as f32 + 6.0 * (f * 9.0).sin(),
+            let pt = PenSample { x: 12.0 + 216.0 * f, y: 10.0 + 14.0 * row as f32 + 6.0 * (f * 9.0).sin(),
                 pressure: 0.2 + 0.7 * f, tilt_x: 30.0 * f - 15.0, tilt_y: 10.0, t_ms: k * 8 };
             stroke_append(&mut s, &pt, 300.0);
         }

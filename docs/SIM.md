@@ -40,8 +40,18 @@ minute of the Display sheet's "Sleep after" last that many milliseconds, so a sc
 timer run out.
 `GRIMOIRE_STORAGE=PATH` (off the Kindle only; compiled out of the Kindle build) stands for the Kindle's
 storage, `/mnt/us`, for the storage layer (`fsview.rs`, 2.1): the root every `StoragePath` is relative to.
-An absolute path, never `/`; without it there is no storage to browse. Nothing reads it yet but the
-tests (`tests/test_fsview.rs`); the scenarios unset it.
+An absolute path, never `/`. Without it the storage is the folder around the data root
+(`pdfimport::storage_root`). The runner sets it for a scenario with `# storage: 1` and unsets it for every other.
+Four more hooks of the same kind (off the Kindle only; compiled out of the Kindle build) say what such a storage
+names otherwise, for a platform whose data root sits inside a larger storage (rust/PORTING.md).
+`GRIMOIRE_PLACE_DOCUMENTS=NAME`, `GRIMOIRE_PLACE_DOWNLOADS=NAME` and `GRIMOIRE_PLACE_FONTS=NAME` are the folders
+at the storage root of Files' Documents, Downloads and Kindle fonts places (unset: the Kindle's `documents`,
+`Downloads` and `fonts`). Each is one name, never a path; set empty, or to anything that is not one name, there is
+no such place. The places keep their labels and their runner names (`files.item.documents`).
+`GRIMOIRE_STORAGE_SYSTEM=NAME/NAME...` names more of the system's folders at the storage root, separated by `/`
+(an empty name and one that begins with a dot are left out): Files lists none of them and its walk refuses them,
+by name in any ASCII case and by identity, as it does the Kindle's own (`system`, `koreader`, ...). It is read
+once, when it is first needed. tests/scenarios/files_43_places_named.qs sets all four.
 
 Live view's raw digitizer has stand-ins (headless runner only; tests/live_pen_stall.py uses them):
 `GRIMOIRE_SIM_RAWPEN=PATH` names a FIFO of `struct input_event` records in the host's layout (x
@@ -69,7 +79,11 @@ still delay the runner, but do not advance app time. Inside a wait, app time mov
 time by what that round idled, and what the machine took besides is made up in one step at the
 wait's end: two timers due inside one wait can then come due together in its last round, their
 refreshes in that round's order and not their own, so a check of their order gives each a wait of
-its own (tests/scenarios/files_12_covers_slow.qs, issue #169). A background job's child works by the
+its own (tests/scenarios/files_12_covers_slow.qs, issue #169). What follows from a timer in that last
+round has no round left before the next line is read: a timer set when another fires (a drawing pass
+that asks for the next one), or work the main loop does a pass after it. Each gets a wait of its own
+too, or a `waitfor` (tests/scenarios/z_kit_redraw_app.qs, y_status_bar_clock.qs, z_app_host.qs,
+issue #323). A background job's child works by the
 real clock beside the app: a preview it writes while the app is still drawing the screen that asked for it
 shows at once, before a count that starts on the next line, so a check of the job's own refresh holds the
 job back with `GRIMOIRE_BG_DELAY_MS` (tests/scenarios/z_rc8_pages_refresh.qs, issue #184).
@@ -97,7 +111,10 @@ Four more:
   translator can try a compiled .po without building again (docs/TRANSLATING.md).
 - `GRIMOIRE_CHECK_FIT=1` (simulator and headless runner only) lists every text cut short to fit,
   once per text and room, as `fit[es]: "..." needs W px, has R`, and the run then ends with
-  `fit: N texts cut short to fit` and exit status 3.
+  `fit: N texts cut short to fit` and exit status 3, whether its `expect` checks passed or failed (the
+  line comes before the runner's `expect:` summary). It hears only of texts cut short: an overlap, or a
+  control drawn off the screen, is a scenario's to check with the probes of rects (`editor.panel_rect`,
+  `editor.at.NAME`, `library.ui_at.X.Y`).
 - `GRIMOIRE_HOST=koreader` starts it as KOReader's Grimoire plugin does (on the Kindle,
   `app/grimoire.sh --hosted koreader` sets it): the Library's Exit reads Back to KOReader, and
   sleep mode 2 shows the page.
@@ -140,7 +157,7 @@ GRIMOIRE_ROOT=/tmp/q GRIMOIRE_SCRIPT=tests/scenarios/a_notebook.qs GRIMOIRE_SHOT
 | `rotate N` | the Kindle now turned N quarter turns clockwise (0..3) |
 | `sleep`, `wake` | the power service announcing the sleep screen, and its end |
 | `upload MODE FILE` | a browser on the Wi-Fi sends FILE (a path in the data root, the rest of the line) to the share server as the Share page's script does (2.2, issue #175): it loads the page for its token, then sends `POST /upload` with the file's bytes and its name percent-encoded, in a thread of its own while the main loop serves it. MODE `send` is the page's own send; `notoken`, `badtoken` and `othersite` send with no token, a wrong one, or another site's Origin. Its answer is `upload.reply.N` (below). Does not end a batch. Wait for each answer before anything forks (the Library's import, a render): the thread is gone once it has it |
-| `waitfor KEY OP VALUE` (`OP`: `is`, `has`, `not`) | let timers run as `wait` does until a probe matches, checking after each flush: the main loop idles its 30 ms a round, as in a `wait` or on the Kindle at rest, and with `GRIMOIRE_SIM_CLOCK=script` each round moves app time on by what it idled. Ends as soon as the condition holds (not later with `GRIMOIRE_SIM_LATE_MS`); fails after 60 seconds of real time, or at once for an unknown key, a malformed check, or a key whose check starts its count again (`display.presents`, `main.longest_unpumped_ms`, `pump.calls`, `keyboard.draws`, `fshape.fired`: each try would clear what it waits for), which it leaves unread for an `expect`: `expect failed (line N): waitfor cannot wait on KEY, which starts again when read` |
+| `waitfor KEY OP VALUE` (`OP`: `is`, `has`, `not`) | let timers run as `wait` does until a probe matches, checking after each flush: the main loop idles its 30 ms a round, as in a `wait` or on the Kindle at rest, and with `GRIMOIRE_SIM_CLOCK=script` each round moves app time on by what it idled. Ends as soon as the condition holds (not later with `GRIMOIRE_SIM_LATE_MS`); fails after 60 seconds of real time, or at once for an unknown key, a malformed check, or a key whose check starts its count again (`display.presents`, `display.unasked`, `main.longest_unpumped_ms`, `pump.calls`, `keyboard.draws`, `fshape.fired`: each try would clear what it waits for), which it leaves unread for an `expect`: `expect failed (line N): waitfor cannot wait on KEY, which starts again when read` |
 | `wait MS` | let timers run (autosave, toasts, the share server); at least MS of real time (more on a busy machine, or with `GRIMOIRE_SIM_LATE_MS`) |
 | `hold [PATH]` | keep timers and the server running until the external test driver stops the process, or resumes the script by creating PATH (no spaces, at most 63 bytes); used to attach Live view's readers before drawing in tests |
 | `waitbg [MS]` | let timers run until no background job is queued or running (an import, a template's picture, a PDF), at most MS (60000 if not given): what it waited for took as long as the machine let it, so it ends with that job's toast up |
@@ -197,7 +214,7 @@ controls are `packages.close` (the X, which closes Settings), `packages.back` (t
 `packages.license-yes`, `packages.license-view`, `packages.license-prev`, `packages.license-next` and
 `packages.qr`; a settings row is `packages.setting.KEY` (or `packages.setting.N`); the repository
 address is typed on the regular keyboard (its Done installs, as Done answers every other keyboard).
-The Package Store is the home app row's fourth built-in app, `library app.store`. Its controls are
+The Package Store is the home app row's second built-in app, `library app.store`. Its controls are
 `store.close`, `store.back`, `store.refresh`, `store.filter.N` (0 all, 1 apps, 2 widgets, 3 installed),
 `store.package.ID`, `store.prev`, `store.next`, `store.shot.prev`, `store.shot.next`,
 `store.install`, `store.trust`, `store.accept`, `store.qr` and `store.retry`, the package page's
@@ -307,7 +324,7 @@ and its X at 1735 95; a submenu's Back is at 125 95 and its X at 1735 95. Tap Se
 Display, Sleep settings and Clock settings pages' rows (`display.NAME`) and the choice lists' rows
 by name (`library.ui_at.X.Y` lists the names), never by place. Pen feel's tabs are one strip, its
 segments' centres at x = 138 + 176 n, y 301, in the order pencil, mechanical pencil, charcoal,
-ballpoint, fineliner, marker, fountain pen, calligraphy pen, highlighter, eraser; its Reset tool is
+ballpoint, Ink pen, marker, fountain pen, calligraphy pen, highlighter, eraser; its Reset tool is
 at the page's foot, left (150 2390 is on it). Sideways (2480x1860): the top bar has New at 1585 95,
 Share 1965 95 and Settings 2155 95; Settings' categories are at x 330, y 286 + 136 n, its rows at x
 1544, y 371 + 134 n, and its X at 2355 95. The first card's menu button is 431 896 (a notebook's or a folder's menu rows are tapped
@@ -359,18 +376,43 @@ physical button bounce, e-ink appearance or owner success rates.
 
 `GRIMOIRE_SIM_TOUCH_SLOTS=N` selects the simulated panel's slot capability.
 `GRIMOIRE_SIM_NO_SERVICES=NAME,...` makes the simulator a platform that leaves the named device
-services to its system (`wifi`, `pairing`, `updates`, `koreader`, `calibration`: light.rs,
-`Services`), so Settings can be run without their rows. The scenario harness clears it between runs.
+services to its system (`wifi`, `pairing`, `updates`, `koreader`, `calibration`, `sleep`: light.rs,
+`Services`), so Settings can be run without their rows, and the Buttons and Gestures lists without the
+actions that need them (actions.rs, `action_offered`). Without `sleep` the Sleep settings page has only
+`display.keep_on`, and the sleep screen is the page whatever `sleep_mode` says. The scenario harness
+clears it between runs.
 `GRIMOIRE_SIM_NO_LIGHT=1` makes it a device without a front light: the Display sheet says so where
-its sliders would be, and Settings calls the row Display. The scenario harness clears it between runs.
+its sliders would be, Settings calls the row Display, and the pull from the top opens no quick settings
+panel (`quick` stays 0). The scenario harness clears it between runs.
 `GRIMOIRE_SIM_LIGHT_SENSOR=1` makes it a Kindle with an ambient-light sensor (the Scribe's two are in
 its wide bezel): the Display page has its Auto brightness row, and `light.auto` follows it (0 off,
 1 on). Ticking it also sets the simulated front light to 18, as the power service would from its
 sensor. Without the hook the simulator has no sensor, as a Kindle without one. The scenario harness
 clears it between runs.
+`GRIMOIRE_SIM_SYSTEM_STATUS=PART,...` makes it a platform whose own system tells the battery and the
+radios (`sys_status`, light.rs): `battery` (the script's `battery`, full until it sets one), `wifi=1` or
+`wifi=0`, and `bluetooth=1` or `bluetooth=0`. The status bar takes the battery where the power supply
+class gives none, and each radio where Grimoire has no helper of its own for it (`GRIMOIRE_WIFI_SCRIPT`,
+`GRIMOIRE_BT_SCRIPT`, or the stand-in `GRIMOIRE_BT_API`, which keep priority). It is read once, and a
+part it does not take is written to the log. Without it the simulator's system says nothing, as the
+Kindle's. The scenario harness clears it between runs.
 `GRIMOIRE_SIM_DEVICE_NAME=NAME` makes the simulator a platform whose device is called NAME: every
 text that is looked up says NAME where it says Kindle, in whatever form a translation gives the word
-(i18n.rs, the device's name). The scenario harness clears it between runs.
+(i18n.rs, the device's name), and Settings > System > About shows NAME as its title, where it says This computer without the hook
+(z_device_name_3_about). The scenario harness clears it between runs.
+`GRIMOIRE_SIM_RELEASE_FEED=URL` with `GRIMOIRE_SIM_RELEASE_PAGES=START` makes the simulator a platform whose
+builds are announced on a release feed at URL, whose release pages start with START (or with any of
+several starts, commas between them: `sys_release_feed`, `ReleaseFeed::pages`; rust/src/update.rs, the
+release feed): with `GRIMOIRE_SIM_NO_SERVICES=updates` and no `GRIMOIRE_UPDATE_SCRIPT`, Settings has Updates
+for the feed. Both or neither.
+tests/release-curl/curl stands in for curl when a scenario's `# env:` line puts its folder first in
+`PATH`: it answers `https://releases.test/NAME` with that folder's NAME.json, 0.3 s a download, and
+fails any other address with curl's 22 (tests/scenarios/u_update_5_feed.qs and the ones after it). The
+answer is kept in the scenario's data root (`.cache/release-feed`) and taken again for a day of the
+script's `clock`. `GRIMOIRE_SIM_OPENS_LINKS=1` makes its system one with a browser (`sys_opens_links`,
+`sys_open_link`): the card's Open hands it the release's page, which `link.opened` then says; `fail`, one
+that says it has a browser and opens nothing. Without it the system opens no links, as the Kindle's, and
+the card shows the page's address and its QR code. The scenario harness clears all three between runs.
 `GRIMOIRE_TOUCH_TUNE=v1` selects the old tuning table; otherwise the simulator and runner use
 the provisional `TG_TUNE`. The scenario harness clears both hooks between runs. Synthetic
 shapes and `tests/fixtures/touch/synthetic.txt` are regression inputs, not owner evidence.
@@ -404,7 +446,11 @@ Use `library.ui_at.X.Y` to check a candidate hit before depending on it. Its
 values include `pair-menu` (Settings' Pair), `gestures`, `updates`, `done`, `settings.back`, `gestures.master`,
 `gestures.group.NAME`, `gestures.row.N`, `gestures.reset`, `gestures.reset.confirm`,
 `gestures.reset.cancel`, `record.use`, `record.retry`, `record.disable` and `record.cancel`. This is a hit-test
-probe, not a coordinate locator; existing unrelated coordinates above remain as documented.
+probe, not a coordinate locator; existing unrelated coordinates above remain as documented. A group whose rows
+do not all fit the page at 90 px (Tools sideways on a screen smaller than the Scribe's, #364) is paged as
+Settings' submenus are: its arrows are `gestures.page.prev` and `gestures.page.next` (`buttons.page.prev` and
+`buttons.page.next` on the Buttons sheet), a row keeps its number N on every page, and an arrow stops a Buttons
+row learning (z_small364_2_tools).
 
 **Recording a gesture in a scenario.** Open Settings > Controls > Gestures and a group; verify each
 candidate tap with `library.ui_at.X.Y`. Tap an action, expect `library.gestures.learning`
@@ -438,7 +484,11 @@ claim from synthetic replay establishes the owner study or the finger-shape free
 A scenario with `# storage: 1` runs on a fixture storage root: the run's root is the storage (`GRIMOIRE_STORAGE`),
 Grimoire's data root its folder `grimoire`, and `# copy: DIR DEST` and `# generate:` work on the storage root
 (tests/files_hostile.py plants links, a FIFO and odd names; tests/files_place_tree.py the tree the Files scenarios
-browse, files of known sizes and times among them). `tap library new` then `tap library new.file` opens the picker;
+browse, files of known sizes and times among them). Without it, the storage is the folder around the data root,
+so the texts that name Grimoire's own folders say `<run name>/<folder>` (`y_own_folders_named/trash`), not
+`grimoire/trash` (tests/scenarios/y_own_folders_named.qs). y_all_screens.qs, z_pdf_darker_5_es_fit.qs and
+z_pdf_darker_6_es_fit_classic.qs have `# storage: 1`, and make l10n-check runs y_all_screens.qs and tests/l10n/fonts.qs
+on a storage root too, so the fit check measures those texts as the Kindle draws them. `tap library new` then `tap library new.file` opens the picker;
 `tap library files-card` opens Files (place mode) from its card in the Library (`# settings: files_card=1`), and
 `files-card-menu` that card's menu, whose rows are `files-card.open` and `files-card.hide` (Cancel is `done`).
 Taps: `tap library files.back`, `files.prev`, `files.next`, `files.row.N` (the Nth row on the screen, from 1),
@@ -457,7 +507,9 @@ answered"): a script waits `wait 500` between the tap that opens one and its ans
 outside; the Library's `delete.yes`), and tests/scenarios/files_18_delete_twice.qs, which taps sooner on purpose,
 runs on the script's clock. In Files: `files.crumb.N` (the Nth part of the
 path bar, from 1: Files, the place, then each folder; the last opens the Go to sheet), `files.sort`,
-`files.show` and `files.view` (its chips), and `files.goto.N` (the Go to sheet's Nth folder or place). Home (2.2,
+`files.show` and `files.view` (its chips), `files.empty` (the Trash place's Empty trash chip, 2.3, issue #330) and
+`files.card.empty` (its question's Empty trash; Cancel is `files.card.cancel`, and the question takes its answer once
+shown, as the Delete question does), and `files.goto.N` (the Go to sheet's Nth folder or place). Home (2.2,
 issue #160): `files.goto.home` (the Go to sheet's first row, "Home: ..."), `files.card.sethome` and
 `files.card.resethome` (Set as home and Reset home to Notebooks, on the Go to sheet and on a folder's card), and in
 the Library `fmore.home` (a folder's menu's Set as home, or Reset home to Notebooks on the folder that is home). In
@@ -471,7 +523,8 @@ the Covers view `files.row.N` and `files.item.NAME` tap a tile (it has no `...`)
 | `files.ready` | `1` once the folder is read; `files.rows` the rows in all, `files.page`, `files.pages`, `files.per_page` |
 | `files.hidden` | entries left out of the folder (links, refused folders, paths too long); `files.capped` `1` at 5,000 entries |
 | `files.row.N`, `files.item.NAME` | a row's name as drawn; `files.sub.N` its second line (`files.sub.NAME` the row of that name's: `files.sub.Trash` the root's Trash row, its path and, once the trash's walk is through, its size); `files.kind.N` (`place`, `folder`, `pdf`, `look`, `show` for "Show Files in Library", and in Files `picture`, `font`, `other`, `link`, `trashed`); `files.status.N` (`waiting`, `importing`, `failed`, `imported` or empty); `files.notes.N` (`1` with "has notes"); `files.keyed.N` (`1` once the PDF's book key was read, which an idle tick does for the rows on screen: `files.notes.N` is settled then); `files.pictures.N` (a folder's count, empty before it is counted) |
-| `files.card` | the open card: `pdf`, `folder`, in Files `picture`, `font`, `other`, `trashed` (a trash entry's), `delete` (the Delete question a card's Delete opens) or `goto` (the Go to sheet), or empty; `files.card.details` its first line (the Go to sheet's title, the question's `Delete "name"?`), `files.card.rows` its rows joined by `|` |
+| `files.card` | the open card: `pdf`, `folder`, in Files `picture`, `font`, `other`, `trashed` (a trash entry's), `delete` (the Delete question a card's Delete opens), `empty` (Empty trash's question, 2.3) or `goto` (the Go to sheet), or empty; `files.card.details` its first line (the Go to sheet's title, the question's `Delete "name"?` or `Empty the trash?`), `files.card.rows` its rows joined by `|`, `files.card.text` what Empty trash's question says under its title (`3 entries (4 KB) will be deleted for good.`) |
+| `files.empty`, `files.none` | `1` while the Trash place's path bar has Empty trash as last drawn (an entry listed, the trash's size known, no Empty trash queued or running), else `0`; what the screen says in place of rows in a folder read with none (`The trash is empty.` in the Trash place, `Nothing here to use.` elsewhere), empty while there are rows (2.3, issue #330) |
 | `files.keyboard`, `files.text` | `1` while Files' rename keyboard is up, else `0`; the name it holds (empty when it is not up) |
 | `files.sort`, `files.show` | Files' order (`name`, `newest`, `size`) and what it lists (`usable`, `all`), as settings.ini has them; `files.sorting` `1` while a new order's stats come in |
 | `files.order`, `files.drawn` | the rows' names in order, joined by `|`; the rows' names as last drawn on the screen (a new order shows there once, when ready) |
@@ -526,13 +579,14 @@ shows what the app holds.
 | `pump.calls` | how many times long work called the work pump (`work_pump`, common.h: on the Kindle it reads the pens meanwhile) since this key was last checked, so `expect pump.calls not -1` only starts the count (the runner answers this one too) |
 | `keyboard.draws` | how many times an on-screen keyboard was drawn whole (`keyboard_draw`, keyboard.h) since this key was last checked, counted the same way (the runner answers this one too) |
 | `keyboard.clipboard` | what the keyboard's Cut or Copy took last (`keyboard_clipboard`: typed text, never the lasso's ink), empty before the first (the runner answers this one too; 2.1.0-beta.2) |
+| `link.opened` | the last address the app handed the simulated system to open (`sys_open_link`, with `GRIMOIRE_SIM_OPENS_LINKS=1`), empty before the first (the runner answers this one) |
 | `screen` | `library`, `editor`, `penset` (pen feel), `calib` or `share` |
 | `toast` | the toast showing, empty if none |
 | `toast.rect` | where the visible toast is, `x y w h` in screen pixels, empty if none |
 | `notice` | the staying notice on the panel (`app_notice`, 2.1: a job's progress drawn in the toast's place until its user clears it), empty if none; a toast goes over it for its time and it comes back after |
-| `notice.key` | which key that notice is: `book` (KOReader's book being added, every screen), `import` (the Library), `fontcheck`, `loading` or `previews` (the screen that asked), empty if none. Its redraws are `ui` presents of its rect in `display.presents`, at most one every 2 s for a new text, never counted toward the Full |
+| `notice.key` | which key that notice is: `book` (KOReader's book being added, every screen), `import` (the Library), `fontcheck`, `loading`, `previews` or `trash` (Files' Empty trash at work, 2.3) (the screen that asked), empty if none. Its redraws are `ui` presents of its rect in `display.presents`, at most one every 2 s for a new text, never counted toward the Full |
 | `asleep` | `1` while the sleep screen is up, else `0` |
-| `asleep.mode` | while asleep, which sleep screen is up, numbered as `settings.sleep_mode` after fallback/override (native PIN forces `2`; unavailable wallpaper uses `0`) (hosted by KOReader, mode 2 reads `0`); empty while awake |
+| `asleep.mode` | while asleep, which sleep screen is up, numbered as `settings.sleep_mode` after fallback/override (native PIN forces `2`; unavailable wallpaper uses `0`) (hosted by KOReader, mode 2 reads `0`; without the `sleep` service of `GRIMOIRE_SIM_NO_SERVICES`, every mode reads `0`); empty while awake |
 | `host` | `koreader` when started as KOReader's Grimoire plugin starts it (`GRIMOIRE_HOST=koreader`), else empty |
 | `wifi.open`, `wifi.busy`, `wifi.failed`, `wifi.state` | the Wi-Fi helper (`GRIMOIRE_WIFI_SCRIPT`; the scenarios' is `tests/fixtures/wifi/helper.sh`): `1` while the Share screen's Wi-Fi card is up, `1` while a helper job runs, `1` when the last one failed, and the radio as the last report had it: `off`, `on`, `connected` or `unknown` |
 | `wifi.current`, `wifi.saved`, `wifi.join` | Settings > Wi-Fi (2.1.0-beta.2): the network connected to, by name (empty for none or not known); how many saved networks the last read listed, `unread` when it could not (or has not yet); the last switch (or add) to a network: `pending`, `connected`, `failed`, empty for none |
@@ -543,7 +597,8 @@ shows what the app holds.
 | `font.own.bytes`, `font.own.drawn` | the bytes of custom font files the UI holds (0: none loaded), and `1` once a custom font has drawn a glyph in this run |
 | `rotation` | the quarter turns applied, 0..3 |
 | `size` | the screen, `1860x2480` or `2480x1860` (`1986x2648` or `2648x1986` under `GRIMOIRE_SIM_SIZE=1986x2648`) |
-| `settings.KEY` | the setting as settings.ini stores it, for `theme` (`gothic` or `classic`), `invert`, `mirror_pdf`, `follow_rotation`, `pinch_zoom`, `side_button` (0 nothing, 1 eraser, 2 highlighter, 3 white ink), `sleep_mode` (0 the page, 1 a pinned page, 2 the Kindle's screensaver, 3 KOReader wallpaper), `sleep_minutes`, `pen.valid` and `touch.valid` (1 once calibrated); `language` (`auto`, `en` or `es`, and `auto` for a value this version does not speak, which settings.ini keeps as it was); `font` (Classic's font, 2.1: `terminess`, `atkinson`, `noto-sans` or `literata`, and `terminess` for a value this version does not have, which settings.ini keeps as it was); `pen.panel` and `touch.panel` (the panel the calibration was made on, `WxH`, empty when not recorded); `home` (2.2: the home folder as settings.ini keeps it, `notebooks/<folder>` or `files/<path>`, empty for Notebooks and after a line that names no home); `pdf_gamma` (2.2: darker lines in imported PDFs, `1.0`, `1.5` or `2.0`, and `1.0` for a value this version does not have, which settings.ini keeps as it was) |
+| `settings.KEY` | the setting as settings.ini stores it, for `theme` (`gothic` or `classic`), `invert`, `mirror_pdf`, `follow_rotation`, `pinch_zoom`, `side_button` (0 nothing, 1 eraser, 2 highlighter, 3 white ink), `sleep_mode` (0 the page, 1 a pinned page, 2 the Kindle's screensaver, 3 KOReader wallpaper), `sleep_minutes`, `pen.valid` and `touch.valid` (1 once calibrated); `language` (`auto`, `en` or `es`, and `auto` for a value this version does not speak, which settings.ini keeps as it was); `font` (Classic's font, 2.1: `terminess`, `atkinson`, `noto-sans` or `literata`, and `terminess` for a value this version does not have, which settings.ini keeps as it was); `pen.panel` and `touch.panel` (the panel the calibration was made on, `WxH`, empty when not recorded); `home` (2.2: the home folder as settings.ini keeps it, `notebooks/<folder>` or `files/<path>`, empty for Notebooks and after a line that names no home); `pdf_gamma` (2.2: darker lines in imported PDFs, `1.0`, `1.5` or `2.0`, and `1.0` for a value this version does not have, which settings.ini keeps as it was); `ink_edges` (2.3: Ink edges, `smooth` or `solid`, and `smooth` for a value this version does not have, which settings.ini keeps as it was) |
+| `ink_edges` | the Ink edges setting the brushes follow now (brush.rs `ink_edges`: `smooth` or `solid`): what app_init and Settings > Pen > Ink edges set from `settings.ink_edges` (2.3) |
 | `settings.saved.home` | the `home=` line settings.ini has on disk now, empty without one: what a start would read, so a script sees that a change was saved when it was made, before `quit` saves the settings (2.2) |
 | `settings.kept.KEY` | the value settings.ini had for a known key that this version could not use as written and keeps to write back as it was (`settings.kept.font` is `comic-sans` for `font=comic-sans`); empty when there is none (2.1) |
 | `settings.TOOL.PARAM` | a tool's pen feel as settings.ini stores it, four decimals: TOOL as for `editor.tool`, PARAM a slider's settings.ini name (`size_min_mm`, `size_max_mm`, `opacity_min`, `opacity_max`, `pressure_floor`, `pressure_ceiling`, `pressure_gamma`, `tilt_min_deg`, `tilt_max_deg`, `tilt_size`, `tilt_opacity`, `grain`, `smoothing`), e.g. `settings.fountain.pressure_gamma` |
@@ -551,10 +606,10 @@ shows what the app holds.
 | `light.auto` | the Kindle's own auto brightness (`com.lab126.powerd flAuto`): 1 on, 0 off, -1 without an ambient-light sensor (`GRIMOIRE_SIM_LIGHT_SENSOR=1` gives it one) |
 | `editor.page`, `editor.pages` | the open page (from 1) and the page count, 0 with no notebook open |
 | `editor.page_chip` | the panel's page chip as it draws it now: the page and the count (`12 / 40`), or the page alone (`1995`) on every page of a notebook where the page and the count would not fit it on some page (#119); empty with no notebook open |
-| `editor.tool` | the pen's tool by its settings.ini name: `pencil`, `mech`, `ballpoint`, `eraser`, `highlighter`, `fountain`, `fineliner`, `marker`, `charcoal` or `calligraphy` |
+| `editor.tool` | the pen's tool by its settings.ini name: `pencil`, `mech`, `ballpoint`, `eraser`, `highlighter`, `fountain`, `fineliner`, `marker`, `charcoal`, `calligraphy` or `inkpen` |
 | `editor.view` | the view: the zoom as `editor.zoom`, then the page point at the screen's top left, `2.25 517 667` (2.0.0-beta.2) |
 | `editor.notebook_back` | how many notebooks Back returns through (links followed into another notebook) and the newest one's id, `1 A`; `0` for none (2.0.0-beta.2) |
-| `editor.zoom` | the zoom with two decimals: `1.00` is the usual view (the page's width fitting the screen's: 100% upright for a notebook of this screen's size; sideways the whole page while `landscape_fit` is on, its default) |
+| `editor.zoom` | the zoom with two decimals: `1.00` is the usual view (the page's width fitting the screen's: 100% upright for a notebook of this screen's size; sideways the whole page while `landscape_fit` is on, its default; 100%, centred, for a page a little smaller than the screen) |
 | `editor.zoomed` | `1` while the view is zoomed or panned, else `0` |
 | `editor.back` | the back list (Back to the page before): `DEPTH TOP`, how many pages it holds and the page number of the newest (`2 3`), `0 0` when it is empty or no notebook is open. Pages deleted since are not counted |
 | `editor.scrolls` | `V H`: whether the page scrolls on the vertical and the horizontal axis now (`1 0`), what touchgest.rs reads to tell a two-finger pan from a swipe: `0 0` at the whole page, with a surface in front that does not pan (the Pages view, a sheet), or with no notebook open |
@@ -571,17 +626,18 @@ shows what the app holds.
 | `editor.bar.peek` | the page number the bar shows above itself, `0` when it shows none (also while it is closed) |
 | `editor.canvas_cache` | what the bar's page canvas cache did since the bar opened, `HITS MISSES ENTRIES`: taps that found their page drawn already, taps that did not (it was read and drawn then, or only partly drawn ahead), and the pages it holds now (the pages the entries go to are got ready, a 160-row band a tick, while nothing touches the screen: `1 0 2`) |
 | `editor.bar.rect` | the bar's card, `x y w h`: upright 20 from each side and 20 above the bottom edge, 316 + 140 R px tall (R rows of chips, 1 to 3; two columns upright, three sideways, two rows at most), and 60 more for its second header line the first three times it opens; empty while it is closed |
-| `editor.scale` | screen px per page px, two decimals: `1.00` for a notebook of this screen's size upright, `1.07` for an 1860x2480 notebook on a 1986x2648 screen, `0.94` the other way; `0.00` with no notebook open |
+| `editor.scale` | screen px per page px, two decimals: `1.00` for a notebook of this screen's size upright, `1.07` for an 1860x2480 notebook on a 1986x2648 screen, `0.94` the other way, `1.00` again for an 1860x2480 notebook on a 1920x2560 screen (within 4%: at 100%, centred, `editor.view` `1.00 -30 -40`); `0.00` with no notebook open |
 | `editor.page_size` | the open page's own size, `WxH`: its notebook's, so a page that came at the screen's size instead would show here; empty with no notebook open |
 | `editor.stroke_start` | where the open page's newest stroke starts, in page px rounded, `x y`; empty with no stroke |
 | `editor.stroke_points` | sample count of the newest stored stroke, zero with no stroke |
-| `editor.stroke_tip` | the newest stroke's tip variant (src/brush.h: 0 its tool's first tip, 1 the vertical highlighter); empty with no stroke |
+| `editor.stroke_tip` | the newest stroke's tip variant (src/brush.h: 0 its tool's first tip, 1 the vertical highlighter; a turned lasso selection's, 2.4: 2 the horizontal highlighter, 1 to 3 the fountain pen's nib turned, mirrored, or both, 1 the calligraphy pen leaning left, docs/FORMAT.md Tip variants); empty with no stroke |
 | `editor.modal` | what is in front of the page: `none`, `add-pad` (the toolbar's count pad), `find` (the Find sheet), `card` (the long-press card, or Rename's keyboard over it), `linkto` (Link to..., or New page...'s keyboard over it), `links` (the Links bar), `tools` (the tool picker), `paper` (Paper for this page), `music` (Custom music), `display` (the Display sheet), `templates` (the Templates or Photos sheet), `files` (the picture pick its From a file... tile opens, 2.2) or `pages` (the Pages view) |
 | `editor.layers` | whether the screen is what its layers make of it: `ok`, or `X Y`, the first pixel that differs from the screen composed again whole (the page, the panel and then each menu that is up in its order) by more than 64 gray levels (the edges of a frame drawn again over itself differ by a little). A panel drawn over a sheet, the Find sheet's keyboard or the Links bar shows here. The check leaves the screen as it composed it, so it says what was wrong once |
 | `editor.wear` | the DU wear not cleaned yet (display.rs `DuWear`, issue #11): the screen area fast refreshes turned back to paper (the erasers, a dragged selection), in thousandths of the screen, with ` owed` while a toolbar drag owes a clean; past 250 the next pause cleans it with one `clean` refresh, then `0` |
 | `editor.panel_at.X.Y` | the name of the panel's button at screen point (X, Y) (the panel's names, above; between two buttons or in the frame's margin beside one, the nearest, as a finger there takes it), empty for none (a greyed-out button), after settling a stale panel as a tap would: the way to check what a raw coordinate hits. Empty while no notebook is open |
 | `editor.strokes` | strokes on the open page (a stroke counts once the pen lifts) |
 | `editor.page_kept` | `1` when the open page came up from its kept drawing (read back, not drawn), else `0` |
+| `editor.settles_sent`, `editor.settles_quiet` | with Ink edges at Solid, the settles after writing since the editor began (Grimoire started, not the notebook opened) that sent a grayscale refresh, and those that sent none, the panel showing already what the page holds (editor.rs `settle_solid`; 2.3). Both stay 0 with Smooth, whose settle refreshes its whole rect as before. The simulator's panel is the record the settle asks (`display_settle_area`): its fast refreshes dither every pixel of their rect, unchanged ones too, where a Kindle's leave an unchanged pixel alone, so over paper lines, gray paper or a picture a simulated Solid settle also sends the grays inside a stroke's frames (across lines drawn at the screen's scale, one rect over the lines crossed and the rows between them: `z_ink_edges_16_ruled_view`); on blank paper it sends what a Kindle's would |
 | `editor.kept_matches_render`, `editor.preview_matches_render` | the open page's kept drawing (`.page-previews/pN.full`) or its Pages preview (`pN.pgm`), when current for its file, against the open page drawn afresh (the preview as shrunk from it): `1` pixel for pixel the same, `0` not, `none` with no current one. A cache is of the page file and the fresh drawing of the page in memory, so check them with the page saved (`editor.unsaved 0`). Each draws a whole page (2.1.0: Clear page and a new paper had kept the old picture in both, z_keep_ghost_*) |
 | `editor.card_matches_render` | the notebook's Library card (`thumb.pgm`) against page 1 drawn afresh (the page in memory, else its file), shrunk as the editor shrinks its canvas for the card or as a closing notebook shrinks page 1's file: `1` the same as either, `0` not, `none` with no card |
 | `editor.loading_toasts` | how many times "Loading page..." went up before a slow page (a page file of 256 KB or more, store_page_slow) with no current kept drawing was drawn as it opened, since the editor began (2.0.0-beta.2) |
@@ -617,7 +673,7 @@ shows what the app holds.
 | `annotate.luma`, `annotate.gamma` | the open page as the editor holds it, its mean luma (255: white); the darker lines the open notebook was made at as its source.ini says it, `1.0` (no line), `1.5` or `2.0`, empty with no notebook open (2.2) |
 | `editor.screen_composed` | whether the current screen matches a fresh complete composition, without repairing stale pixels |
 | `editor.map.visible` | sorted page IDs actually shown in the current graph view |
-| `editor.map.view` | `all` or `around`, after `fit ` when a pan or pinch has moved the view (the next View press fits it again) |
+| `editor.map.view` | `all` or `adjacent`, the view button's word (a press always switches to the other view, fitted); `editor.map.touched` is `1` once a pan, pinch, key or a tap on a notebook's name has moved the view since it was fitted |
 | `editor.map.stats` | graph nodes (All), orphans (the notebook's, or in All notebooks the library's), valid links, current notebook pages, library page total (from the library index: 0 until its first check) |
 | `editor.page_name`, `editor.index_rows` | the open page's section name (empty if unnamed), and the notebook's named-section count |
 | `editor.pages_tab` | `pages` or `index`, the Pages view's selected tab |
@@ -635,6 +691,7 @@ shows what the app holds.
 | `editor.picking` | `new` while the Pages view picks where a new link goes (Link to...'s Choose from the pages...), else empty (it no longer reads `had`: a link held on opens the long-press card) |
 | `editor.link_mode` | `1` while the link-making strip is up (after Add a link: armed, or drawing the lasso), else `0` |
 | `editor.strip` | `new` while the strip is up for a new link (armed or drawing the lasso), `redraw` while it is up for the card's Redraw the area, else `0` |
+| `editor.strip_clear` | while the strip is up: `1` when it stays off the toolbar, `0` when it is over it (whatever shape the toolbar takes: one column or two); empty with no strip (#364) |
 | `editor.lasso` | how many points the lasso being drawn holds (at most 4096), `0` otherwise |
 | `editor.link_area` | the area a new link waits to be given a target for (from the lasso's lift to the pick), `x y w h` in page px; empty otherwise |
 | `editor.undo_kind`, `editor.redo_kind` | the kind of step an undo (a redo) of the open page would apply: `add`, `erase`, `paper`, `clear` or `link`; empty for none |
@@ -669,6 +726,7 @@ shows what the app holds.
 | `editor.music` | the Custom music layout on the Custom music sheet while it is open, else the page's if its paper is custom, else empty: the systems per page, a colon, then the parts top to bottom (`treble`, `bass`, `alto`, `tenor`, `drums`, `plain`, `tab4` to `tab7`, `lyrics`), e.g. `4: treble tab6 bass` |
 | `editor.music_max` | while the editor's Custom music sheet is open, the most systems its layout fits on the page it is for (that page's height), else empty |
 | `library.sheet` | what is open over the cards: `none`, `new` (New notebook), `settings`, `more` (a notebook's menu), `folder-more` (a folder's menu), `move` (Move to), `delete`, `keyboard`, `display`, `music`, `koreader`, `language` (Settings > Language's list), `shortcuts` (Settings > Shortcuts), `buttons` (its Buttons sheet), `pair-menu` (Settings > Pair, 2.0.0-beta.2), `pair` (its Pair a controller... sheet), `wifi` (Settings > Wi-Fi, 2.1.0-beta.2), `updates`, `gestures`, `about` (What's new, Rust only), `font` (Settings > Font, Classic only: 2.1), `merge` (a folder moved or renamed onto a name that is there: 2.1; hits `merge.into`, `merge.both`, Cancel is `done`), `files-more` (the Files card's menu, 2.2) or `exit` (Exit Grimoire?, Esc at the top level: 2.0.0-beta.2) |
+| `library.device.name` | the device's name Settings > System > About shows as its title: the Kindle's model on the Kindle; elsewhere the platform's own device name (`sys_device_name`, rust/PORTING.md) as it is, when that is neither empty nor Kindle (`GRIMOIRE_SIM_DEVICE_NAME` in the simulator); else This computer, in the language in use. It answers on any screen, with the name About would show (issue #275) |
 | `templates.count`, `templates.ready` | the Templates (or Photos) sheet in front, over New notebook or the page: how many templates it offers, and how many of those have their previews; `templates.page`, `templates.pages` its pages of tiles (from 1), `templates.selected` the selected tile's name, `templates.names` the tiles' names in order joined by `\|`, `templates.copying` `1` while its From a file... tile waits for a copy (2.2), all empty while it is closed. `tap library templates.from_file` (over New notebook) and `tap panel templates.from_file` (over the page) tap that tile, `templates.from_notebook` the From a notebook... tile of either host's Templates sheet (2.2, #195), `templates.back` its Back. Over New notebook that tile's pick of a notebook and page is `library.picker` (`1` while it is up), tapped as `tap library elsewhere.book.ID`, `tap library elsewhere.page.N`, `elsewhere.back`, ... (the editor's names, under `library.`) Over the page the picture pick it opens is the editor's: its `files.*` keys and taps are the Library's, asked as `tap panel files.item.NAME` and so on |
 | `library.font.pick` | the Font sheet's highlighted font, by its settings.ini value: a family's id, or `file:<path>` for one of the owner's own (the font in use as the sheet opens; a tap on a row moves it and applies that font at once); empty while the sheet is not up (2.1) |
 | `library.font.rows`, `library.font.checking` | the Font sheet's own fonts (2.1.0-beta.2): how many files of grimoire/fonts it lists, and how many of them are still being checked |
@@ -696,11 +754,16 @@ shows what the app holds.
 | `library.gestures.learning` | action being recorded, or `0` |
 | `library.record` | `0`, `wait`, `pattern touch.N.KIND`, `shape K` (sample count), `checking` or `ready` |
 | `library.record.line` | record card's progress/refusal line, empty without a card |
-| `library.ui_at.X.Y` | semantic name of the Library hit at screen pixel X,Y, empty for none; see recording workflow. The top bar has five buttons (`exit`, `settings`, `share`, `new-folder`, `new`; beta.2's Graph button was taken out again, the owner's ruling of 2026-11-03). A notebook's menu has `more.open`, `more.rename`, `more.move`, `more.pdf`, `more.graph` (Leave out of the Graph, or Show in the Graph) and `more.delete`; a folder's `fmore.rename`, `fmore.move`, `fmore.graph` and `fmore.remove` (Cancel is `done` in both); Move to `move.top`, `move.to.PATH` (a folder by its path, `move.to.School/Math`), `move.new`, `move.prev` and `move.next`. Settings is one page (the new Settings menu, #115): its categories down the left are `settings.cat.N` (0 General, 1 Display, 2 Sleep & Clock, 3 Pen, 4 Controls, 5 System; the page keeps the one picked until Grimoire starts again, so a script taps the category before a row of it: `tap library settings.cat.4`, then `tap library gestures`), and its X is `done`. General's rows are `language`, `updates` and `wifi`; Display's `display`, `theme` (Style), `dark`, `font` (Classic only), `rotate` and `pinch`; Sleep & Clock's `sleep-clock` (Sleep settings) and `clock-settings`; Pen's `pen-feel`, `pen-button`, `eraser-mode` and `calibrate`; Controls' `shortcuts`, `pair-menu` and `gestures`; System's `ko`, `mirror`, `about-device` and `darker-lines` (Darker lines in imported PDFs, 2.2) (tap them by name, never by place). A submenu's Back is `settings.back` (to the page it was opened from) and its X `settings.close` (the whole of Settings closes); a Gestures or Buttons group's Back is `done` (to the list of groups). The Language list has `language.auto` and `language.CODE` (`language.en`, `language.es`, `language.ja`), the pen button's list `pen-button.N` and the eraser's `eraser-mode.N` (N as settings.ini numbers `side_button` and `eraser_mode`), Darker lines' `darker-lines.N` (0 Off, 1 Medium, 2 Strong), each with its Back (`language.back`, `pen-button.back`, `eraser-mode.back`, `darker-lines.back`); About's Back is `about-device.back`. The Display, Sleep settings and Clock settings pages are the Display sheet's (`display.NAME`: `display.back`, `display.done` for its X, `display.brightness`, `display.auto`, `display.warmth`, `display.fit`, `display.newpage`; `display.sleep`, `display.pin`, `display.sleep_after`; `display.time12`, `display.size`, `display.corner`). The Font sheet has `font.terminess`, `font.atkinson`, `font.noto-sans` and `font.literata` (its rows), `font.cancel` (its Back), `font.done` (its X) and `font.add` (Add a font..., 2.2: the font pick over the sheet; no name while it waits for a copy, nor over a notebook's page, where the sheet has no such row); the Shortcuts sheet has `shortcuts.enable`, `shortcuts.device`, `shortcuts.own`, `buttons` and `shortcuts.reload`, the Pair sheet `bluetooth` and `pair`, the Wi-Fi sheet `wifi.radio` (Turn on, Turn off or Retry), `wifi.tab.saved` (the Saved networks button; tapped again it returns to Nearby), `wifi.scan` (Rescan), `wifi.other` (Other..., a hidden network), `wifi.other.open` and `wifi.other.wpa` (its security, after the name), `wifi.other.cancel`, `wifi.net.N` (the Nth saved network row in the list, from 1; drag the list to scroll; the connected row disconnects when tapped), `wifi.delete.N` (that row's trash button), `wifi.near.N` (the Nth scan result row, from 1; its connected row disconnects too) and `done` (a greyed-out row has no name) |
+| `library.ui_at.X.Y` | semantic name of the Library hit at screen pixel X,Y, empty for none; see recording workflow. The home's header has its title, which is no control, with `back` before it in a folder, then its two buttons, `search` and then `settings` at the far right (#332: the bat and the title, `about`, opened What's new from #319 to #332; nothing on the home does now); under it the app row's squares are `app.files`, `app.store` and `app.share`, then `app.ID` for each installed app shown, most recently used first, and `apps` (Show All, the row's last square) (#319), each hit the launcher as drawn: its square and the box its name's lines take, so every letter of a name wider than its square is in it and the paper under a name of one line is in none. (2.2's top bar of five buttons, `exit`, `settings`, `share`, `new-folder` and `new`, is gone since 2.3.) A notebook's menu has `more.open`, `more.rename`, `more.move`, `more.pdf`, `more.graph` (Leave out of the Graph, or Show in the Graph) and `more.delete`; a folder's `fmore.rename`, `fmore.move`, `fmore.graph` and `fmore.remove` (Cancel is `done` in both); Move to `move.top`, `move.to.PATH` (a folder by its path, `move.to.School/Math`), `move.new`, `move.prev` and `move.next`. Settings is one page (the new Settings menu, #115): its categories down the left are `settings.cat.N` (0 General, 1 Display, 2 Sleep & Clock, 3 Pen, 4 Controls, 5 System; the page keeps the one picked until Grimoire starts again, so a script taps the category before a row of it: `tap library settings.cat.4`, then `tap library gestures`), and its X is `done`. General's rows are `language`, `updates`, `wifi` and `kindle-notebooks` (Import Kindle notebooks); Display's `display`, `theme` (Style), `dark`, `font` (Classic only), `rotate` and `pinch`; Sleep & Clock's `sleep-clock` (Sleep settings) and `status-bar` (Status bar); Pen's `pen-feel`, `pen-button`, `eraser-mode`, `calibrate` and `ink-edges` (Ink edges, 2.3); Controls' `shortcuts`, `pair-menu` and `gestures`; System's `ko`, `mirror`, `about-device` and `darker-lines` (Darker lines in imported PDFs, 2.2) (tap them by name, never by place). A submenu's Back is `settings.back` (to the page it was opened from) and its X `settings.close` (the whole of Settings closes); a Gestures or Buttons group's Back is `done` (to the list of groups). The Language list has `language.auto` and `language.CODE` (`language.en`, `language.es`, `language.ja`), the pen button's list `pen-button.N` and the eraser's `eraser-mode.N` (N as settings.ini numbers `side_button` and `eraser_mode`), Darker lines' `darker-lines.N` (0 Off, 1 Medium, 2 Strong), Ink edges' `ink-edges.N` (0 Smooth, 1 Solid), each with its Back (`language.back`, `pen-button.back`, `eraser-mode.back`, `darker-lines.back`, `ink-edges.back`); About's Back is `about-device.back`. The Display, Sleep settings and Status bar pages are the Display sheet's (`display.NAME`: `display.back`, `display.done` for its X, `display.brightness`, `display.auto`, `display.warmth`, `display.fit`, `display.newpage`; `display.sleep`, `display.pin`, `display.sleep_after`, or `display.keep_on` alone where the device's system owns sleep; `display.notebooks`, `display.time12`, `display.size`, the Status bar page's three rows with or without that service). The Font sheet has `font.terminess`, `font.atkinson`, `font.noto-sans` and `font.literata` (its rows), `font.cancel` (its Back), `font.done` (its X) and `font.add` (Add a font..., 2.2: the font pick over the sheet; no name while it waits for a copy, nor over a notebook's page, where the sheet has no such row); the Shortcuts sheet has `shortcuts.enable`, `shortcuts.device`, `shortcuts.own`, `buttons` and `shortcuts.reload`, the Pair sheet `bluetooth` and `pair`, the Wi-Fi sheet `wifi.radio` (Turn on, Turn off or Retry), `wifi.tab.saved` (the Saved networks button; tapped again it returns to Nearby), `wifi.scan` (Rescan), `wifi.other` (Other..., a hidden network), `wifi.other.open` and `wifi.other.wpa` (its security, after the name), `wifi.other.cancel`, `wifi.net.N` (the Nth saved network row in the list, from 1; drag the list to scroll; the connected row disconnects when tapped), `wifi.delete.N` (that row's trash button), `wifi.near.N` (the Nth scan result row, from 1; its connected row disconnects too) and `done` (a greyed-out row has no name) |
+| `library.title`, `library.title.px` | the last screen title drawn (the header of the home, Files, the Store, Apps and every Settings page): `whole`, or `cut` where it was cut short, and its size in whole px. A Gothic title too long for its room takes the blackletter's smaller step (78 px under 112) before it is cut; a Classic one the smaller sizes down to the small one (#365, tests/scenarios/z_small_fit_2_titles.qs) |
+| `library.home.header` | the home's header as its last draw laid it out, its parts left to right by name: `title search settings` at the top level, `back title search settings` in a folder (#332) |
+| `library.home.squares`, `library.home.step`, `library.home.labels` | the home's app row as drawn (#332): its squares left to right, Show All's the last, each `x y w h`, joined by `, `; the steps between neighbouring squares' left edges, a jump over the empty slots before Show All counted as the steps it spans (`226` upright at 300 dpi, `220` sideways: one number when every step is the same); and the lines each square's name took (`1`, or `2` for a name one line does not hold even at its smallest size) |
+| `library.home.marks`, `library.home.mark_ends`, `library.home.marks_in_hits` | the home's marks as drawn (#332), top to bottom, each its name, top row and height in px: `title` (the title rule), `break` (the section break: Gothic's lozenge, Classic's line), `light` (the light rule) and `foot` (the foot rule), joined by `, ` (`title 227 11, break 527 32, light 703 2, foot 2235 11` in Gothic upright at the small bar, every name of one line; the break is centred between the foot of the row's lowest name and the chips, so it is lower when a name takes two lines: `break 545 32` sideways with Sudoku Puzzles on two); each mark's name, first column and the column past its last (#337: the title and foot rules from the screen's left edge to its right, the break and the light rule from margin to margin: `title 0 1860, break 50 1810, light 50 1810, foot 0 1860` upright, `title 0 2480, ...` sideways); and how many of the screen's hits cross a mark where it is drawn, which is `0`: a mark is never in a hit, so a press's fast refresh never sends one |
+| `library.home.foot_axis`, `library.home.fab` | the centre rows of the + button, the two page arrows and the page line between them, which are one row (#332); and the + button's rect and the corners `gui_fab` filled it with, as it returns them: `cut 22` in Gothic (the carved square's corners), `round 24` in Classic (a rounded rectangle at the theme's radius, #332). z_home_ruled also counts the dark pixels of the button's top left corner (`display.dark`), which a disc would leave paper |
 | `library.map`, `library.map.KEY` | the Graph opened from the Library (2.0.0-beta.2: two fingers down over it, or the `index-map` key): `graph` while it shows, else `0`, and every `editor.map.KEY` (below) of it. `library.map.no_notebook` is `1` for it (no notebook open), `library.map.tabs` the tabs drawn (`graph` alone here; `graph list pages` for the editor's). `library.map.picker` is `1` while its notebooks' browser (past the caps) is up, `library.map.keep` `1` while a notebook it opened is in front (Back there comes back to it). `tap library map.NAME` taps its controls (`map.back`, `map.open`, `map.view`), `tap library elsewhere.NAME` its browser's (`elsewhere.folder.PATH`, `elsewhere.book.ID`, `elsewhere.back`), and `tap map-node ID:PID` its nodes |
 | `library.graph.omitted` | the Library's notebooks the Graph of all notebooks leaves out (by their own Leave out of the Graph or a folder's), by id, sorted, space-separated (2.0.0-beta.2) |
-| `library.about.view` | What's new while it is open (else empty): `card` (the card hanging from the bat), `list` (Read all's list of every version's notes) or `note` (a version's notes on the sheet) (2.1.0) |
-| `library.about.page`, `library.about.pages`, `library.about.full` | What's new while it is open (else `0`): the page shown (from 1) and the pages of what it shows (the card: `1`; the list: its pages of rows; a version's notes: `1` since 2.1.0, as they fit one page, unless they do not fit even at the floor, `library.about.body_px`), and `1` on Read all's sheet, the list or a version's notes (the card: `0`). Its hits: `about` (the bat and the name beside it, at the top level; in a folder `back` is where the bat is), `about.close` (Dismiss, on the card, the list and a version's notes), `about.more` (Read all), `about.row.VERSION` (the list's row for VERSION, its newest when it names several: `about.row.2.0.0-beta.1`), `about.back` (Back, on a version's notes), `about.prev`, `about.next`. There is no box since 2.0.0 (the owner's rule of 2026-11-05) |
+| `library.about.view` | What's new while it is open (else empty): `browser`, the full-screen What's new with every version down the left and the selected version's notes in the reader (2.3; before it, `card`, `list` or `note`) (2.1.0) |
+| `library.about.page`, `library.about.pages`, `library.about.full` | What's new while it is open (else `0`): the reader's page shown (from 1) and its pages (`1`, as a version's notes fit one page, unless they do not fit even at the floor, `library.about.body_px`), and `1` while it is open. It opens from the Apps page's `app.whats-new`, and by itself once after an update (#332; the bat and the title, `about`, opened it from #319 to #332). Its hits: `about.close` (the X), `about.row.VERSION` (the versions' row for VERSION, its newest when it names several: `about.row.2.0.0-beta.1`), `about.versions.prev`, `about.versions.next` (the versions' page arrows, when every version does not fit on one page), `about.prev`, `about.next` (the reader's page arrows). There is no box since 2.0.0 (the owner's rule of 2026-11-05) |
 | `library.about.entries`, `library.about.rows`, `library.about.marked` | What's new while it is open (else `0`): the entries of the archive (one for each note, every version with the same notes in one), and on the list (else `0`) its rows on the page shown and the row marked This version (from 1; `0` when no row on the page is the version running) (2.1.0) |
 | `library.about.row.N`, `library.about.row_date.N` | the list's Nth row on the page shown (from 1; else empty): its versions as it names them (`2.0.0`, or `2.0.0, 2.0.0-beta.2` for notes two share), and its date as it shows it (CHANGELOG.md's `2026-11-05`, `unreleased` in the language in use, or empty) (2.1.0) |
 | `library.about.note`, `library.about.signature` | the versions whose notes What's new shows (the card: this version's, the newest when it has none; a version's notes: theirs; else empty), and `1` when the page shown has the signature (on the list `0`) (2.1.0) |
@@ -719,7 +782,9 @@ shows what the app holds.
 | `shortcuts.profiles` | the device profiles in root/shortcuts as their files are now, by slug, each `:on` or `:off` (`pro-2-2dc8-6006:on`); empty for none (2.0.0-beta.2) |
 | `settings.controller` | `1` when the Bluetooth helper starts with Grimoire |
 | `settings.updates` | Settings > Updates' channel: `0` by the version, `1` releases only, `2` betas too |
-| `settings.status_on`, `settings.status_size`, `settings.status_corner` | the clock and battery corner as settings.ini stores it: `1` while it is on, its size, 0 small, 1 medium, 2 large, and its corner, 0 top left, 1 top right, 2 bottom right, 3 bottom left |
+| `settings.status_on`, `settings.status_size`, `settings.status_corner` | the status bar's fields as settings.ini stores them: `status_on` as saved (a tap on a notebook's bar writes `0`, a tap on the top strip `1`, so every notebook and a restart keep the choice), the size, 0 small, 1 medium, 2 large, and the retired corner's place, 0 top left, 1 top right, 2 bottom right, 3 bottom left. A notebook shows the bar while both `status_on` and `settings.status_in_notebooks` are `1` |
+| `status.visible`, `status.zone` | `1` while the bar is shown: on every screen but an app that asks for none, and in a notebook while its bar is shown (a tap on it hides it, as Hide status bar inside Notebooks does, both saved); and the bar's room, `0 0 W H` (`0 0 1860 72` upright at the small size), `0 0 0 0` while it is hidden. Settings and the Pages view opened over a notebook draw a bar of their own and report the notebook's: `0` while a tap has hidden it (tests/scenarios/y_status_restart_1_upgrade_off.qs), and over the Pages view also while Hide status bar inside Notebooks is on. In a notebook the bar is drawn over the page with no background, the page and its ink showing through (tests/scenarios/y_status_bar_over_ink.qs). The toolbar and the popups it opens stand above the bar, and their controls there take a finger and the pen (tests/scenarios/z_toolbar_edges.qs, y_status_bar_toolbar.qs) |
+| `status.groups` | where a notebook's bar draws its two groups now (#337), `LX LY LW LH RX RY RW RH`: the time and the date, then Wi-Fi, Bluetooth and the battery, each box as wide as its group at its widest, `0 0 0 0` for a group not drawn (the right one in the simulator without `GRIMOIRE_WIFI_SCRIPT`, which has no radio and no battery); empty where no notebook's bar is drawn (also while a screen that covers the page is in front, the editor's Display sheet among them: tests/scenarios/y_status_bar_display_sheet.qs). A group steps aside from the toolbar in the bar's rows, or is left out where there is no room, and a popup the toolbar opens over a box leaves that group out while it is up (`50 0 189 72 1636 0 44 72` upright at the small size with Wi-Fi and a pinned pen's toolbar at row 0 from x 1704: tests/scenarios/y_status_bar_toolbar.qs) |
 | `settings.clock_12h` | `1` while the clock and battery corner's time is on the 12-hour clock (`Nov 14, 10:13 PM`), `0` while it is on the 24-hour one |
 | `settings.gestures`, `settings.landscape_fit`, `settings.hints`, `settings.link_areas` | the gestures' settings as settings.ini stores them: `1` while on, `landscape_fit` on by default, `hints` the one-time tips shown as a bitmask (FORMAT.md), `link_areas` `1` while the eye is on |
 | `notebook.last_page` | the open notebook's `last_page` plus 1: the page its notebook.ini reopens it on (a peek of another page never changes it); `0` with no notebook open |
@@ -727,9 +792,12 @@ shows what the app holds.
 | `status.text`, `status.rect` | what the corner says (`Nov 14, 22:13  87%`: the time as the Library's cards write it, or `Nov 14, 10:13 PM` with `settings.clock_12h`, then the percent, which is drawn right of the battery; the time alone when the battery cannot be read) and where it is, `x y w h` in screen pixels; both empty while it is not shown |
 | `status.icon`, `status.fill` | the battery's pixel art, `x y w h` (18 by 9 units, a unit about a tenth of the text's height: 54 by 27 px at the small size), and how many of its 12 columns of charge are lit (`10` at 87%, `1` for any charge, `0` at 0%); empty while it is not shown or has no battery |
 | `status.charging` | `1` while the corner shows its bolt, `0` while it does not; empty while it is not shown |
-| `status.zone` | the corner's square, `x y w h`, where a finger's tap finds it: 14 mm square in the corner `settings.status_corner` names (`0 0 165 165` at 300 dpi), and the indicator's box is part of the corner too while it is shown; a tap also finds the box's place in that corner with 4 mm around it, shown or not (`status_hit`) |
 | `status.front` | `1` while the notebook's page is in front, the only place the corner shows or takes a tap, else `0` |
-| `library.update` | the Updates sheet's check: `idle`, `checking`, `newer VERSION`, `newest VERSION` or `failed WHY` (`network`, `no-kpm`, `feed`, `failed`) |
+| `status.items` | what the status bar's right end shows, `percent charging wifi bluetooth`: the battery's percent (`-1` when none is shown) and `1` while it charges, then each radio `1` on, `0` off, `-1` not shown (no helper of Grimoire's, and nothing from the platform's system: `GRIMOIRE_SIM_SYSTEM_STATUS`) |
+| `library.update` | the Updates sheet's check: `idle`, `checking`, `newer VERSION`, `newest VERSION` or `failed WHY` (`network`, `no-kpm`, `feed`, `failed`; a release feed's: `network` with the Wi-Fi off or no connection, `feed` for an answer that is no list of releases or whose releases are all under other pages than the feed's, `failed` for any other) |
+| `library.update.page` | a release feed's newest release for the branch (rust/src/update.rs, the release feed): its page, empty without one |
+| `library.update.notes` | that release's notes' first lines, the text the card cuts to its lines; empty without one |
+| `library.update.qr` | the release card's QR code: `1` when it holds `library.update.page` module for module, `0` when it does not, empty when the card shows none |
 | `update.requested` | what Update now asked the launcher for (`preview` or `stable`), empty for nothing |
 | `library.hint` | `1` while the empty Library's (or an empty folder's) two lines show ("No notebooks yet" or "This folder is empty", then "Tap New to start one."), `0` when there are cards, and under every sheet but the keyboard |
 | `library.folder` | the open folder, empty at the top level |
@@ -740,6 +808,7 @@ shows what the app holds.
 | `library.page`, `library.pages` | the page of cards (from 1) and how many there are |
 | `library.text` | the keyboard's text while it is open |
 | `library.caret` | the same with its caret drawn in as `\|` and a selection in `[` `]` (`ab\|cd`, `a[bc\|]d`), empty while no keyboard is open (2.1.0-beta.2) |
+| `library.landscape` | `1` while New notebook's Landscape is on (the notebook it makes is wider than tall, the screen turned: 2480x1860 on an 1860x2480 Kindle, #357), else `0`; off each time the sheet opens. `tap library new.landscape` turns it |
 | `library.paper` | the paper picked in New notebook, numbered as for `editor.paper`; `notebook` after a page picked with From a notebook... (2.2, #195), as `template` after a template picture |
 | `library.music` | as `editor.music`, for New notebook's Custom music sheet and its picked paper |
 | `display.ink` | `1` while a pen stroke is marked live ink (`display_live_ink`), else `0` |
@@ -748,6 +817,7 @@ shows what the app holds.
 | `display.last_fast` | `ink` if the last fast refresh was live ink, `wait` if a color panel would have waited for the driver's read after it (docs/DESIGN.md), empty before any |
 | `display.last_fast_rect` | where the last fast refresh was, `x y w h` in screen pixels, empty before any |
 | `display.presents` | the refreshes sent since this key was last checked, in order, each its mode (`fast`, `ui`, `full`, or `clean`: a flash of that rect alone, display.rs) and `x y w h`, joined by `, ` (`fast 50 1510 1760 120, fast 138 1970 167 150`), with `, and N more` past the eighth; empty for none. The check starts the count again, so `expect display.presents not -1` only starts it. The launch's two repaints are among them, each a `ui` of the whole screen, 1.2 s and 3.5 s after the start (mainloop.rs): a scenario that checks a stretch with `is` begins with `wait 3600`, past both, or a slower machine reaches the second one inside the stretch (tests/scenarios/z_pages_find_over.qs, issue #93) |
+| `display.unasked` | how many of the refreshes sent since this key was last checked went with `display_unasked` (display.rs): a refresh nobody asked for, flushed alone as a `ui` (Files' Covers tiles as their previews arrive, a widget frame's timed redraw), never one with anything a tap, a key or the pen asked for in it, nor the cleaning `full`. The check starts the count again, so `expect display.unasked not -1` only starts it (tests/scenarios/files_43_covers_unasked.qs, z_widget_unasked.qs) |
 | `display.stale.X.Y.W.H` | how many pixels of that screen rect the simulated panel shows other than the app's screen holds them now: grays a fast refresh left dithered, or a change never sent. `0` where every change went out and settled. Keep the rect clear of the toast and the clock corner, which the panel shows over the screen |
 | `display.dark.X.Y.W.H` | how many pixels of that screen rect the simulated panel shows darker than mid-gray, the colors as drawn (Invert colors undone): what a person sees there, the page's ink and whatever is drawn over it (2.2: a selection's halo is never drawn over erased ink, tests/scenarios/z_lasso_23_erased_marks.qs). A fast refresh shows the paper's gray rules dark until a grays refresh settles them (the eraser's, the lasso's preview): keep the rect between rules then, or wait. Keep it clear of the toast and the clock corner. `-1` (unknown) for anything but exactly four numbers, and while the panel and the app's screen differ in size (turned sideways) |
 
@@ -764,9 +834,12 @@ key draw nothing, the release refreshes the key alone, and a pause gets one GL16
 
 y_pagesize_1_ksc opens b_library's data on a 1986x2648 screen (fitted notebooks, new pages at the
 notebook's size, Custom music for its page, a scaled calibration, a notebook made there), and
-y_pagesize_2_back takes it back to 1860x2480. y_koreader_hosted runs as the plugin starts Grimoire:
-its shots are 01 and 02 (Back to KOReader in Gothic, upright and sideways), 03 (sleep mode 2 asleep:
-the page) and 04 and 05 (Classic); y_koreader_not_hosted, from the Library, takes no shots and
+y_pagesize_2_back takes it back to 1860x2480. y_rulings_1_sideways turns a Seyes notebook sideways
+(the whole page at 0.75, its paper drawn at the screen's scale: shots 02 and 03), and
+y_rulings_2_other_size opens it on a 1920x2560 screen, sideways at 0.77 (shot 01).
+y_koreader_hosted runs as the plugin starts Grimoire: its shots are 01 and 02 (Back to KOReader in
+Gothic, upright and sideways), 03 (sleep mode 2 asleep: the page) and 04 and 05 (Classic);
+y_koreader_not_hosted, from the Library, takes no shots and
 holds that mode 2 stays the Kindle's own screensaver there (`asleep.mode` 2).
 
 A headless run ends only once the PDF exports it started are written (the app leaves them to
@@ -784,9 +857,10 @@ v_shortcuts_awake and v_shortcuts_disabled set `GRIMOIRE_SLEEP_MINUTE_MS`, v_sho
 `GRIMOIRE_SIM_UPTIME_MS`, y_status_corner sets `TZ=UTC`,
 y_koreader_hosted sets `GRIMOIRE_HOST` as the KOReader plugin's start does and
 y_koreader_not_hosted sets it empty, y_language and z_language_kept set `GRIMOIRE_LANG`,
-y_pagesize_1_ksc sets `GRIMOIRE_SIM_SIZE=1986x2648`, and y_all_screens sets `GRIMOIRE_CHECK_FIT`
-and a made-up `GRIMOIRE_SIM_ADDRS`). The rule first unsets `GRIMOIRE_HOST`, `GRIMOIRE_PASSCODE`,
-`GRIMOIRE_SIM_ADDRS`, `GRIMOIRE_HTTPD_DELAY_MS`, `GRIMOIRE_BG_DELAY_MS`, `GRIMOIRE_SIM_PRESSURE`,
+y_pagesize_1_ksc sets `GRIMOIRE_SIM_SIZE=1986x2648` and y_rulings_2_other_size `1920x2560`,
+and y_all_screens sets `GRIMOIRE_CHECK_FIT` and a made-up `GRIMOIRE_SIM_ADDRS`). The rule first
+unsets `GRIMOIRE_HOST`, `GRIMOIRE_PASSCODE`, `GRIMOIRE_SIM_ADDRS`, `GRIMOIRE_HTTPD_DELAY_MS`,
+`GRIMOIRE_BG_DELAY_MS`, `GRIMOIRE_SIM_PRESSURE`,
 `GRIMOIRE_SIM_STATS`, `GRIMOIRE_SIM_SIZE`, `GRIMOIRE_CHECK_FIT`, `GRIMOIRE_LANG`,
 `GRIMOIRE_L10N_DIR`, `GRIMOIRE_SIM_PEN_BUTTON2` and `GRIMOIRE_SLEEP_MINUTE_MS` (tests/share_check.sh does too), so only
 `# env:` lines set them, and runs every scenario in English (`GRIMOIRE_LANG=en`) unless its
@@ -821,7 +895,9 @@ so is `make l10n-check`'s run of tests/scenarios/y_all_screens.qs, which visits 
 ### Making links
 
 Add a link (`key 38 0`, the Index's Add a link, or the Links bar's New link) shows the strip along the bottom
-(upright at y 2330 to 2460, its Cancel 260 x 100 at x 1565, centre 1695 2395), and the next pen contact on the page
+(upright at y 2330 to 2460, its Cancel 260 x 100 at x 1565, centre 1695 2395; where the toolbar comes down to it,
+sideways or on a screen shorter than the Scribe's, it ends 20 px short of the toolbar, on its side with more room,
+its Cancel at its right end: z_small364_3_link_strip), and the next pen contact on the page
 draws the dashed lasso around the link's area: a `pen line` (or `pen down`, `pen move` lines and `pen up`) is that
 lasso, never ink, whatever the tool. Its box is the area (`editor.link_area`), unless it is under 5 mm both ways (a
 `pentap`): then the strip stays and says so. At the lift Link to... opens: "Where does the link go?" with the chips
@@ -967,6 +1043,19 @@ hold, move away from the track, select 0.30, catch up and track directly within 
 band, resume fine control on either side, release without a jump and check the saved value.
 `penset.tab` is the tab shown (`pencil`, `eraser`, ... as `editor.tool` names them).
 
+Where a drawing tool's thirteen sliders would get less than 72 px each (sideways on a Scribe, either way
+at 1404x1872), Pen feel keeps its rows at 90 px or more and pages them (#362): upright under a smaller
+curve and pad, sideways in a column right of them, the page arrows at the foot's right. `penset.fit` is
+`roomy` (the layout it always had), `stacked` or `columns`; `penset.rows` the slider rows shown,
+`penset.row_h` the height each is given, `penset.page` the page shown of how many (`1/2`);
+`penset.ui_at.X.Y` names the control at a point (`back`, `close`, `tab.TOOL`, `reset`, `pad`, `clear`,
+`slider.PARAM` by its settings.ini key, `eraser.N`, `prev`, `next`; empty for none: check a tap there
+first); `penset.clash` lists the controls, the curve, the readout and the Eraser row's note that overlap
+one another or leave the screen, as `a/b` or `a/screen` (empty for none); `penset.title_cut` is 1 while
+the title as drawn is cut short (in Gothic a long one takes a smaller step, as Classic's does).
+z_penfeel_small_1 to _6 check them at 1404x1872, upright, sideways, from a notebook and in Spanish,
+Polish and Japanese.
+
 ### Smart-shape probes
 
 `settings.shapes` and `settings.shape_hold_ms` report the saved controls. `editor.shape_preview` reports the lowercase kind while
@@ -995,7 +1084,7 @@ The Index map is a full-screen menu (`editor.map` is `graph`, otherwise `0`). It
 coordinates from another machine. The Graph opens on All notebooks (2.0.0-beta.2): there `PID` is a page of
 the open notebook, and `tap map-node ID:PID` (and the probe `node.ID:PID`) names a page of notebook ID.
 `editor.map.scope` is `all`, or `one` past the caps (one notebook's view), `scope.id` the notebook that view
-shows, `books` the notebooks in All, `captions` the island captions drawn, `broken`
+shows, `books` the notebooks in All, `captions` the notebooks' names drawn, `broken`
 the broken links in All, `building` 1 while the library index is first being built, `selected.id` the
 selected page's notebook, and `visible.ids` the drawn dots as `ID:PID`, sorted (`map.adjacent`, also
 `map.around`, is the card's Adjacent). `view` is the view button's word, `all` or `adjacent` (a tap always
@@ -1003,6 +1092,21 @@ switches, fitted), and `touched` 1 when the view was panned, pinched or zoomed s
 selection: `selection` how many nodes are selected, `selection.pages` their page numbers in order. There is no Notebook chip (removed by the owner's ruling of 2026-11-03): scenarios check that
 nothing answers where it was with `editor.map.ui_at.400.215` empty. Header controls occupy y=20..170: Back x=20..170, List632..832,
 All848..1148, Around1160..1460; the selection card's buttons occupy the bottom155pixels.
+The notebooks' names and the arrangement of the Graph of all notebooks (2.4.0, issue #381; docs/beta2/GRAPH-ALL.md
+section 12), from the last render (the names' probes read 0 or empty in Adjacent and on the List tab, where no name is
+drawn; the labels' cover the page labels of any view): `islands` the notebooks it was to name (each with a drawn page whose box touches the plot), `captions.missing` the
+names of those it did not name, sorted and joined by `|` (empty: every one named), `caption.K` the K-th name drawn (from
+1, in the order they were placed) as `x y w h`, its spot (`over`, `main-over`, `under`, `main-under` for a notebook's
+own groups; `pages-over`, `right`, `left`, `pages-under` for a notebook named by its pages in another notebook's group)
+and its notebook's name, `name.ID` notebook ID's name the same way (empty when not drawn), `labels.faults` `O F D`
+(overlapping pairs among the page labels and names, those not wholly inside the plot, names on a dot: `0 0 0`),
+`labels.cut` the page labels and names over a link line while another of their spots was free and covered none (`0`;
+tested again from the drawn labels, names and dots, not from the render's own flag), `labels.forced` those the render
+put over one for want of such a spot, `labels.far` the page labels nearer another dot than their own (`0`), `rows` the
+arrangement's cards row by row (each row its notebooks' ids joined by `,`, the rows by ` | `), and `fitted` the
+notebook a tap on its name fitted the view to (empty for none). A name is a control: `tap panel map.name.ID` (or
+`tap library map.name.ID`) taps it, and `ui_at.X.Y` reads `name.ID` over it. The first tap fits the view to that
+notebook's pages (at most 3x), the second the whole map again.
 `GRIMOIRE_SIM_MAP_NOMEM=1` refuses map allocation and checks the Index-list fallback.
 `editor.bar.incoming` counts the open page's Linked from rows: distinct other pages linking to it, in
 this notebook and (from the backlinks cache) in others. `editor.map.foreign` counts the Graph's anchors
@@ -1067,6 +1171,9 @@ first look too, and `GRIMOIRE_WORK_FAIL_STEP` fails a font worker's step: no fon
 Files' previews (same builds): `GRIMOIRE_PREVIEW_MS=N` is the time one preview may take, every kind's (in place of
 3 s for a PDF's page and a font's sample, 6 s for a picture), and `GRIMOIRE_PREVIEWS_MAX=<files>,<bytes>` the
 limits its cache is pruned past; the PDF, picture and font hooks above reach a preview's worker too.
+Files' Empty trash (same builds, 2.3, issue #330): `GRIMOIRE_EMPTY_TEST_BUSY=1` has each of its runs hold the
+trash's staging folder's lock through a descriptor of its own, as another Empty trash at work on the trash holds it,
+so the run deletes nothing and ends 1 (tests/scenarios/files_49_empty_trash_failed.qs).
 `GRIMOIRE_FONT_GLYPH_US=N` is the CPU time one glyph's draw may take in the check, in microseconds (1 to
 999999999; anything else, or unset, is 5 s, which no real font reaches), and
 `GRIMOIRE_FONT_TEST_SLOW=<slow|once|bold|from>:<glyph>:<us>` is the test charge: the draw of glyph `<glyph>`

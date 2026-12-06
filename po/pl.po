@@ -1439,6 +1439,12 @@ msgstr[0] "Importuj %d obraz jako notatnik"
 msgstr[1] "Importuj %d obrazy jako notatnik"
 msgstr[2] "Importuj %d obrazów jako notatnik"
 
+#. TRANSLATORS: New notebook's button (268 px at 29 px, as Rename's): selected, the new notebook's pages are wider
+#. than tall, for writing with the Kindle held sideways (a board for Live view, say); unselected they are upright.
+#: rust/src/library.rs
+msgid "Landscape"
+msgstr "Poziomo"
+
 #. TRANSLATORS: a held page's sheet in the Pages view, a row (about 950 px at 34 px): give the page
 #. a name (its naming keyboard, titled Page name).
 #: rust/src/browser.rs rust/src/library.rs rust/src/mapview.rs

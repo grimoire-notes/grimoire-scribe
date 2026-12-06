@@ -26,7 +26,7 @@ fn pen_stroke_follows_the_settings() {
     settings_default(&mut s);
     // Defaults: ink with the pen's tool, the eraser takes whole strokes, the button highlights.
     let mut p = pen_stroke(&s, false, false);
-    check!(p.act == PenAct::Ink && p.tool == TOOL_PENCIL);
+    check!(p.act == PenAct::Ink && p.tool == TOOL_INK_PEN);
     check!(pen_stroke(&s, true, false).act == PenAct::Whole);
     p = pen_stroke(&s, false, true);
     check!(p.act == PenAct::Ink && p.tool == TOOL_HIGHLIGHTER);
@@ -485,20 +485,21 @@ fn compaction_leaves_what_it_cannot_write() {
     check!(store_delete(nb.id.as_str()) == 0);
 }
 
-// A tip variant this version knows (the vertical highlighter's, ext[2] = 1) is no newer data: such
-// a page is compacted like any other, and its strokes keep their tip. A variant it does not know
-// (2 on the highlighter) leaves the page as it is.
+// A tip variant this version knows (the vertical highlighter's, ext[2] = 1, and since 2.4 the flat one, 2) is no
+// newer data: such a page is compacted like any other, and its strokes keep their tip. A variant it does not know
+// (3 on the highlighter) leaves the page as it is.
 fn known_tips_are_compacted() {
-    for unknown in 0..2 {
+    // (the tip new highlighter strokes record; a variant this version does not know, 3; and the edge laid flat that a
+    // turned lasso selection gives, 2.4, issue #375, which it knows)
+    for (case, tip) in [TIP_HIGHLIGHTER_VERTICAL, 3, TIP_HIGHLIGHTER_HORIZONTAL].into_iter().enumerate() {
+        let unknown = (case == 1) as i32;
         let mut nb = NotebookInfo::default();
         check!(store_create("Tips", "", PAPER_MEDIUM, &mut nb) == 0);
         let mut p = erased_page(PAPER_MEDIUM);
         let mut hl = line(TOOL_HIGHLIGHTER, 300.0, 1900.0, 1400.0, 1920.0, 0.8, 19);
         stroke_mark_tip(&mut hl);
         check!(stroke_tip(&hl) == TIP_HIGHLIGHTER_VERTICAL);
-        if unknown != 0 {
-            hl.ext[2] = 2;
-        }
+        hl.ext[2] = tip;
         page_add(&mut p, hl);
         check!(store_save_page(&nb, 0, &p) == 0);
         let path = page_path(&nb, 0);
@@ -514,7 +515,7 @@ fn known_tips_are_compacted() {
         check!(store_read_page(&nb, 0, &mut back) == 0 && back.as_ref().is_some_and(|b| !b.strokes.is_empty()));
         if let Some(b) = &back {
             if let Some(last) = b.strokes.last() {
-                check!(last.tool == TOOL_HIGHLIGHTER && last.ext[2] == (if unknown != 0 { 2 } else { TIP_HIGHLIGHTER_VERTICAL }));
+                check!(last.tool == TOOL_HIGHLIGHTER && last.ext[2] == tip);
             }
         }
         if let Some(b) = back {

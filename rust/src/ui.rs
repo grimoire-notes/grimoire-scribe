@@ -58,7 +58,7 @@ pub enum IconKind {
     Brightness = 34,  // ICON_BRIGHTNESS
     Invert = 35,  // ICON_INVERT
     Fountain = 36,  // ICON_FOUNTAIN
-    Fineliner = 37,  // ICON_FINELINER
+    InkPen = 37,  // ICON_INK_PEN (ICON_FINELINER through 2.2)
     Marker = 38,  // ICON_MARKER
     Up = 39,  // ICON_UP
     Down = 40,  // ICON_DOWN
@@ -159,6 +159,17 @@ pub fn ui_frame(c: &mut Canvas, r: Rect, radius: i32, gray: u8, filled: bool, t:
     }
 }
 
+/// ui_frame's shape turned inside out: `gray` over the part of r outside the shape ui_frame fills there (Gothic's
+/// cut corners, Classic's round ones). A Library card paints its paper back over its picture's corners with it, so
+/// nothing of the picture shows past its frame (#332).
+pub fn ui_frame_outside(c: &mut Canvas, r: Rect, radius: i32, gray: u8) {
+    if gothic() {
+        canvas_chamfer_rect_outside(c, r, radius + radius / 4, gray);
+    } else {
+        canvas_round_rect_outside(c, r, radius, gray);
+    }
+}
+
 /// A pointed (equilateral) arch: springers at (x0, ys) and (x1, ys), stroked with width w.
 // (3.14159265f is the C's float literal, not f32::consts::PI)
 #[allow(clippy::approx_constant, clippy::excessive_precision)]
@@ -220,8 +231,10 @@ pub fn ui_rule(c: &mut Canvas, x0: i32, x1: i32, y: i32, t: i32, gray: u8) {
     canvas_hline(c, x0, x1, y + t + ui_px(5.0), ui_px(2.0), gray);
 }
 
-/// An ornamental divider: thin rule broken by a lozenge with two small ones beside it.
-fn ornament(c: &mut Canvas, x0: i32, x1: i32, y: i32, gray: u8) {
+/// An ornamental divider centred on y: thin rule broken by a lozenge with two small ones beside it. Gothic's sheets
+/// draw it under their title, and the home between its app row and its sorting line (globalui.rs
+/// `gui_section_break`, #332).
+pub fn ui_ornament(c: &mut Canvas, x0: i32, x1: i32, y: i32, gray: u8) {
     let mid = (x0 + x1) / 2;
     let gap = ui_px(60.0);
     canvas_hline(c, x0, mid - gap, y - ui_px(1.0), ui_px(2.0), gray);
@@ -310,15 +323,15 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
     k[IconKind::Broom as usize] = 0xF00E2; // md-broom
     k[IconKind::Brightness as usize] = 0xF00DF; // md-brightness_6
     k[IconKind::Invert as usize] = 0xF0301; // md-invert_colors
-    k[IconKind::Fountain as usize] = 0xF0D13; // md-fountain_pen_tip
-    k[IconKind::Fineliner as usize] = 0xF0F49; // md-draw
+    k[IconKind::Fountain as usize] = 0xF0D12; // md-fountain_pen (the whole pen)
+    k[IconKind::InkPen as usize] = 0xF0F49; // md-draw
     k[IconKind::Marker as usize] = 0xF0648; // md-grease_pencil
     k[IconKind::Up as usize] = 0xF0143; // md-chevron_up
     k[IconKind::Down as usize] = 0xF0140; // md-chevron_down
     k[IconKind::Music as usize] = 0xF075A; // md-music
     k[IconKind::Castle as usize] = 0xF011A; // md-castle
     k[IconKind::Charcoal as usize] = 0xF00B5; // md-blur (grainy dots)
-    k[IconKind::Calligraphy as usize] = 0xF06D3; // md-feather (a quill)
+    k[IconKind::Calligraphy as usize] = 0xF0D13; // md-fountain_pen_tip (the nib: it is a broad-edge nib)
     k[IconKind::Language as usize] = 0xF05CA; // md-translate
     k[IconKind::Pin as usize] = 0xF0403; // md-pin
     k[IconKind::Grid as usize] = 0xF0570; // md-view_grid
@@ -359,17 +372,18 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
 
 /// The icon for a drawing tool (ToolKind value).
 pub fn ui_tool_icon(tool: i32) -> IconKind {
-    const K: [IconKind; 10] = [
+    const K: [IconKind; 11] = [
         IconKind::Pencil,
         IconKind::MechPencil,
         IconKind::Ballpoint,
         IconKind::Eraser,
         IconKind::Highlighter,
         IconKind::Fountain,
-        IconKind::Fineliner,
+        IconKind::InkPen, // (the retired fineliner, nowhere offered: the pen it was)
         IconKind::Marker,
         IconKind::Charcoal,
         IconKind::Calligraphy,
+        IconKind::InkPen,
     ];
     const _: () = assert!(K.len() == TOOL_COUNT, "an icon for every tool");
     if tool >= 0 && (tool as usize) < K.len() {
@@ -998,7 +1012,7 @@ pub fn ui_sheet(c: &mut Canvas, card: Rect, title: &str) -> Rect {
                 title,
                 0,
             );
-            ornament(c, card.x + ui_px(60.0), card.x + card.w - ui_px(60.0), card.y + th, 0,
+            ui_ornament(c, card.x + ui_px(60.0), card.x + card.w - ui_px(60.0), card.y + th, 0,
             );
             return ui_sheet_inner(card, true);
         }
@@ -1315,7 +1329,8 @@ mod tests {
         assert_eq!(ui_tool_icon(0), IconKind::Pencil);
         assert_eq!(ui_tool_icon(3), IconKind::Eraser);
         assert_eq!(ui_tool_icon(9), IconKind::Calligraphy);
-        assert_eq!(ui_tool_icon(10), IconKind::Pencil);
+        assert_eq!(ui_tool_icon(10), IconKind::InkPen);
+        assert_eq!(ui_tool_icon(11), IconKind::Pencil);
         assert_eq!(ui_tool_icon(-1), IconKind::Pencil);
         assert_eq!(K_ICON_CP[IconKind::None as usize], 0);
         assert!(K_ICON_CP[1..].iter().all(|&cp| cp != 0));
