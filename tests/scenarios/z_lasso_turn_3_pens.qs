@@ -19,7 +19,8 @@ wait 100
 tap 1564 2254
 wait 200
 expect screen is editor
-action tool:fountain
+# (the fountain pen, which no action or picker offers since 2.4: the strokes older notebooks hold)
+tool fountain
 pen line 300 600 900 600 30 0.7
 pen leave
 action tool:calligraphy

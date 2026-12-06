@@ -1938,6 +1938,10 @@ enum Step {
     /// `action NAME`: the action the Buttons and Gestures sheets call NAME, fired as a key press would (the
     /// screen's centre for a zoom's anchor) in script_step, and the batch ends
     Action(FixedStr<32>),
+    /// `tool NAME`: the tool whose settings.ini name is NAME picked as its action would pick it, any tool this
+    /// build knows, the retired fineliner and fountain pen too (no action, key or picker offers them), in
+    /// script_step, and the batch ends
+    Tool(FixedStr<32>),
     MapNode(FixedStr<48>, bool),
     Library(FixedStr<96>,bool),
     Share(FixedStr<96>,bool),
@@ -2467,6 +2471,16 @@ fn script_step_in(st: &mut State) -> Step {
             let mut name = FixedStr::<32>::new();
             name.set_bytes(b);
             return Step::Action(name);
+        } else if a == b"tool" {
+            // `tool NAME`: as `action tool:NAME`, for every tool this build knows (the strokes older notebooks hold)
+            if st.qh != st.qt {
+                st.unread = Some(line.clone());
+                st.line_no -= 1;
+                return Step::Batch;
+            }
+            let mut name = FixedStr::<32>::new();
+            name.set_bytes(b);
+            return Step::Tool(name);
         } else if a == b"drag" {
             // drag pen|touch x0 y0 x1 y1 steps
             scan_floats(s, 2, &mut v[..5]);
@@ -2775,6 +2789,19 @@ fn script_step(mut a: Option<&mut App>) {
                 });
                 with(|st| if ok.is_none() {
                     err(&bformat("expect failed (line %d): no action %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
+                    st.expect_total += 1;
+                    st.expect_failed += 1;
+                });
+                break;
+            }
+            Step::Tool(name) => {
+                // The tool's own action id (SHORTCUT_TOOL_BASE + its id), which the editor picks for any tool it knows.
+                let ok = a.as_deref_mut().and_then(|a| {
+                    let t = (0..TOOL_COUNT as i32).find(|&t| crate::app::app_probe_tool(ToolKind(t)) == Some(name.as_str()))?;
+                    crate::editor::editor_shortcut(a, SHORTCUT_TOOL_BASE + t).then_some(())
+                });
+                with(|st| if ok.is_none() {
+                    err(&bformat("expect failed (line %d): no tool %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
                     st.expect_total += 1;
                     st.expect_failed += 1;
                 });

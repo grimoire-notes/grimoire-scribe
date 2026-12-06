@@ -774,15 +774,15 @@ pen leave
 expect editor.quicksize is 0
 pentap panel tool-picker
 wait 50
-tap panel picker.tool:fountain
+tap panel picker.tool:spray
 wait 100
 expect editor.modal is none
 touch down 1768 358
 wait 700
 touch up 1768 358
 wait 100
-expect editor.quicksize is fountain
-shot 23-quick-sizes-fountain
+expect editor.quicksize is spray
+shot 23-quick-sizes-spray
 pentap 400 1200
 wait 150
 pen leave

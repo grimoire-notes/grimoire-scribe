@@ -78,9 +78,8 @@ wait 1000
 expect screen is editor
 expect editor.page is 2
 expect editor.strokes is 1
-tap panel tool-picker
-wait 100
-tap panel picker.tool:fountain
+# (the fountain pen, which the picker no longer offers: the strokes older notebooks hold)
+tool fountain
 wait 100
 tap panel tool-picker
 wait 100
