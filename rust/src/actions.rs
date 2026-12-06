@@ -250,8 +250,8 @@ static K_TOOLS: [LearnRow; 12] = [
     ),
     lr(
         None,
-        [SHORTCUT_TOOL_BASE + TOOL_FOUNTAIN.0, 0],
-        IconKind::Fountain,
+        [SHORTCUT_TOOL_BASE + TOOL_SPRAY.0, 0],
+        IconKind::Spray,
     ),
     lr(
         None,
@@ -516,18 +516,18 @@ pub static K_ACTIONS: [(&str, i32); 83] = [
 ];
 
 /// The tools offered, by their action names (TOOL_PICKER: the retired fineliner's "tool:fineliner" is read as the
-/// Ink pen's, action_by_name).
+/// Ink pen's, and the retired fountain pen's "tool:fountain" as the Calligraphy pen's, action_by_name).
 const TOOL_NAMES: [(&str, i32); TOOL_PICKER] = [
     ("tool:pencil", SHORTCUT_TOOL_BASE),
     ("tool:mech", SHORTCUT_TOOL_BASE + 1),
     ("tool:ballpoint", SHORTCUT_TOOL_BASE + 2),
     ("tool:eraser", SHORTCUT_TOOL_BASE + 3),
     ("tool:highlighter", SHORTCUT_TOOL_BASE + 4),
-    ("tool:fountain", SHORTCUT_TOOL_BASE + 5),
     ("tool:marker", SHORTCUT_TOOL_BASE + 7),
     ("tool:charcoal", SHORTCUT_TOOL_BASE + 8),
     ("tool:calligraphy", SHORTCUT_TOOL_BASE + 9),
     ("tool:inkpen", SHORTCUT_TOOL_BASE + 10),
+    ("tool:spray", SHORTCUT_TOOL_BASE + 11),
 ];
 
 static ACTIONS: [ActionInfo; 93] = [
@@ -587,12 +587,13 @@ static ACTIONS: [ActionInfo; 93] = [
         ActionKind::Cycle,
         SRC_ALL,
     ),
+    // (in the fountain pen's place: the retired fountain pen has no action of its own, action_by_name)
     ai(
-        SHORTCUT_TOOL_BASE + 5,
-        "tool:fountain",
-        nc_("tool", "Fountain pen"),
+        SHORTCUT_TOOL_BASE + 11,
+        "tool:spray",
+        nc_("tool", "Spray"),
         Some("tool"),
-        IconKind::Fountain,
+        IconKind::Spray,
         GROUP_TOOLS,
         0,
         ActionKind::Cycle,
@@ -1277,6 +1278,8 @@ pub fn action_by_name(name: &str) -> i32 {
     if name == "status-mode" { return SHORTCUT_STATUS; } // retired display-mode binding
     if name == "index" { return SHORTCUT_INDEX_MAP; } // retired Index list binding: the Graph now
     if name == "tool:fineliner" { return SHORTCUT_TOOL_BASE + TOOL_INK_PEN.0; } // retired pen: the Ink pen took its place
+    // retired pen (2.4, #388): the Spray took its place in the picker, and the Calligraphy pen is the nib nearest it
+    if name == "tool:fountain" { return SHORTCUT_TOOL_BASE + TOOL_CALLIGRAPHY.0; }
     for &(n, id) in TOOL_NAMES.iter() {
         if n == name {
             return id;
@@ -1330,11 +1333,11 @@ static K_PLACES: &[(i32, u8)] = &[
     (SHORTCUT_TOOL_BASE + 2, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 3, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 4, PL_PAGE | PL_PENFEEL),
-    (SHORTCUT_TOOL_BASE + 5, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 7, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 8, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 9, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 10, PL_PAGE | PL_PENFEEL),
+    (SHORTCUT_TOOL_BASE + 11, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_UNDO, PL_PAGE | PL_PAGES),
     (SHORTCUT_REDO, PL_PAGE | PL_PAGES),
     (SHORTCUT_PREV_PAGE, PL_PAGE | PL_PAGES | PL_LIBRARY),

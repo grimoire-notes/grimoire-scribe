@@ -1444,7 +1444,12 @@ fn beta_opens_erase_strokes() {
         check!(beta_format::beta_page_deserialize(&d, &mut bp) == 0);
         check!(bp.strokes.len() == pg.strokes.len());
         for i in 0..bp.strokes.len().min(pg.strokes.len()) {
-            let on_page = if pg.strokes[i].tool == TOOL_INK_PEN { TOOL_FINELINER } else { pg.strokes[i].tool };
+            // (and the Spray's as the marker's, 2.4)
+            let on_page = match pg.strokes[i].tool {
+                TOOL_INK_PEN => TOOL_FINELINER,
+                TOOL_SPRAY => TOOL_MARKER,
+                t => t,
+            };
             check!(bp.strokes[i].tool == on_page.0 as u8 && bp.strokes[i].seed == pg.strokes[i].seed);
         }
         let mut d2: Vec<u8> = Vec::new();
@@ -1459,8 +1464,12 @@ fn beta_opens_erase_strokes() {
         }
         if let Some(q) = q {
             // (its re-save writes 0 0 0 in the ext bytes: an Ink pen stroke comes back as a fineliner one with the
-            // same parameters, which draws the same, as the renders below show)
-            let look = |s: &Stroke| if stroke_render_tool(s) == TOOL_INK_PEN { TOOL_FINELINER } else { stroke_render_tool(s) };
+            // same parameters, which draws the same, as the renders below show; a Spray stroke as a marker one)
+            let look = |s: &Stroke| match stroke_render_tool(s) {
+                TOOL_INK_PEN => TOOL_FINELINER,
+                TOOL_SPRAY => TOOL_MARKER,
+                t => t,
+            };
             for i in 0..q.strokes.len().min(pg.strokes.len()) {
                 check!(q.strokes[i].seed == pg.strokes[i].seed);
                 check!(look(&q.strokes[i]) == look(&pg.strokes[i]));
