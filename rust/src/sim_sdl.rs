@@ -146,6 +146,10 @@ struct State {
     pen_mode: bool,
     presents: [SimPresent; SIM_PRESENTS_KEPT],
     npresents: i32,
+    /// display_unasked: the next refresh is one nobody asked for
+    unasked_next: bool,
+    /// the refreshes sent that way since the script last checked "display.unasked"
+    unasked_presents: i32,
 
     // Simulated front light (the simulator has no light to drive).
     light_i: i32,
@@ -280,6 +284,8 @@ impl Default for State {
             pen_mode: false,
             presents: [SimPresent::default(); SIM_PRESENTS_KEPT],
             npresents: 0,
+            unasked_next: false,
+            unasked_presents: 0,
             light_i: 12,
             light_w: 8,
             light_auto: 0,
@@ -984,6 +990,7 @@ fn sim_dither(v: u8, x: i32, y: i32) -> u8 {
 pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
     with(|st| {
         st.presented = true;
+        let unasked = std::mem::take(&mut st.unasked_next); // (it holds for this one present)
         let r = rect_intersect(r, Rect { x: 0, y: 0, w: st.w, h: st.h });
         // (the C also leaves for a mode outside 0..2, which a RefreshMode cannot be)
         if rect_is_empty(r) {
@@ -999,6 +1006,9 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
             st.presents[st.npresents as usize] = SimPresent { mode, r };
         }
         st.npresents += 1;
+        if unasked {
+            st.unasked_presents += 1;
+        }
         st.stats[mode as usize] += 1;
         if mode == RefreshMode::Fast && st.ink.on {
             st.ink_frames += 1;
@@ -1019,7 +1029,37 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
     });
 }
 
+/// The next present is a refresh nobody asked for (display.rs): counted in "display.unasked" when it goes out.
+pub fn display_unasked(on: bool) {
+    with(|st| st.unasked_next = on);
+}
+
+/// A display.* key as a script's check reads it (display_probe), for the other modules' unit tests; None for a
+/// key it does not know.
+#[cfg(test)]
+pub(crate) fn display_probe_read(key: &str) -> Option<String> {
+    let mut got = String::new();
+    with(|st| st.display_probe(key.as_bytes(), &mut got, GOT_CAP)).then_some(got)
+}
+
 pub fn display_wait() {}
+
+/// display.rs display_settle_area: the simulated panel is the record (it holds what each refresh left there, a fast
+/// one's grays dithered to black and white), compared level by level with the screen; r whole while there is no
+/// panel of the screen's size.
+pub fn display_settle_area(screen: &Canvas, r: Rect) -> Rect {
+    with(|st| {
+        let w = st.w;
+        if st.eink.is_empty() || screen.w != w || screen.h != st.h {
+            return r;
+        }
+        let (eink, invert) = (&st.eink, st.sim_invert);
+        settle_area_by(screen, r, |x, y| {
+            let e = eink[(y * w + x) as usize];
+            (if invert { 255 - e } else { e }) >> 4
+        })
+    })
+}
 
 pub fn display_set_orientation(quarter_turns: i32, w: &mut i32, h: &mut i32) {
     with(|st| {
@@ -1166,6 +1206,46 @@ pub fn sys_battery() -> Battery {
     with(|st| st.battery)
 }
 pub fn sys_battery_reap() {}
+/// Nothing, as on the Kindle, unless GRIMOIRE_SIM_SYSTEM_STATUS names what the platform's system tells
+/// (docs/SIM.md): `battery` (the script's `battery`), `wifi=1` or `wifi=0`, `bluetooth=1` or
+/// `bluetooth=0`, split by commas. A platform whose system owns the battery reading and the radios.
+///
+/// The variable is read once, at the first ask (the bar asks at every draw); a part it does not take is
+/// written to the log then, so a scenario's typo does not pass for a system that says nothing.
+pub fn sys_status() -> SystemStatus {
+    static SAID: std::sync::OnceLock<SystemSaid> = std::sync::OnceLock::new();
+    let &(battery, wifi, bluetooth) = SAID.get_or_init(|| {
+        let Ok(value) = std::env::var("GRIMOIRE_SIM_SYSTEM_STATUS") else {
+            return (false, None, None);
+        };
+        let (said, unknown) = system_status_said(&value);
+        for part in unknown {
+            qlog_str(&format!("sim: GRIMOIRE_SIM_SYSTEM_STATUS: \"{part}\" is not one of battery, wifi=0|1, bluetooth=0|1; left out"));
+        }
+        said
+    });
+    SystemStatus { battery: battery.then(|| with(|st| st.battery)), wifi, bluetooth }
+}
+
+/// What GRIMOIRE_SIM_SYSTEM_STATUS names: the battery (the script's), Wi-Fi and Bluetooth.
+type SystemSaid = (bool, Option<bool>, Option<bool>);
+
+/// GRIMOIRE_SIM_SYSTEM_STATUS's parts (`sys_status`): what it names, and the parts it does not take.
+fn system_status_said(value: &str) -> (SystemSaid, Vec<String>) {
+    let mut said = (false, None, None);
+    let mut unknown = Vec::new();
+    for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match part {
+            "battery" => said.0 = true,
+            "wifi=1" => said.1 = Some(true),
+            "wifi=0" => said.1 = Some(false),
+            "bluetooth=1" => said.2 = Some(true),
+            "bluetooth=0" => said.2 = Some(false),
+            other => unknown.push(other.to_string()),
+        }
+    }
+    (said, unknown)
+}
 pub fn sys_wall_clock() -> i64 {
     with(|st| st.clock).unwrap_or_else(wall_time)
 }
@@ -1185,6 +1265,41 @@ pub fn sys_device_name() -> &'static str {
         Ok(name) if !name.is_empty() => Box::leak(name.into_boxed_str()),
         _ => "Kindle",
     })
+}
+/// None, as on the Kindle, or the feed at the address GRIMOIRE_SIM_RELEASE_FEED names, whose release pages
+/// start with what GRIMOIRE_SIM_RELEASE_PAGES says (one start, or several with commas between them;
+/// docs/SIM.md; both or none): a platform whose builds are announced on a release feed, for the scenarios
+/// of Settings > Updates without KPM (with `GRIMOIRE_SIM_NO_SERVICES=updates`, and tests/release-curl/curl
+/// standing in for curl).
+pub fn sys_release_feed() -> Option<crate::update::ReleaseFeed> {
+    static FEED: std::sync::OnceLock<Option<crate::update::ReleaseFeed>> = std::sync::OnceLock::new();
+    *FEED.get_or_init(|| {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty()).map(|v| &*Box::leak(v.into_boxed_str()));
+        let url = var("GRIMOIRE_SIM_RELEASE_FEED")?;
+        let pages: Vec<&'static str> = var("GRIMOIRE_SIM_RELEASE_PAGES")?.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
+        Some(crate::update::ReleaseFeed { url, pages: Box::leak(pages.into_boxed_slice()) })
+    })
+}
+/// GRIMOIRE_SIM_OPENS_LINKS (docs/SIM.md): "1" a system with a browser, which takes every link;
+/// "fail" one that says it has a browser and then opens none. Unset: none, as on the Kindle.
+fn opens_links_hook() -> &'static str {
+    static HOOK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOOK.get_or_init(|| std::env::var("GRIMOIRE_SIM_OPENS_LINKS").unwrap_or_default())
+}
+pub fn sys_opens_links() -> bool {
+    matches!(opens_links_hook(), "1" | "fail")
+}
+thread_local! {
+    /// The last address the app handed the simulated system to open ("link.opened").
+    static G_LINK_OPENED: RefCell<String> = const { RefCell::new(String::new()) };
+}
+pub fn sys_open_link(url: &str) -> bool {
+    if opens_links_hook() != "1" {
+        return false;
+    }
+    qlog!("sim: the system opens %s", url);
+    G_LINK_OPENED.with(|l| *l.borrow_mut() = url.to_string());
+    true
 }
 pub fn display_broken() -> bool {
     false
@@ -1305,6 +1420,8 @@ impl State {
     // the refreshes sent since this key was last checked, each "fast", "ui", "full" or "clean" and its "x y w h",
     // joined by ", " ("fast 50 1510 1760 120, fast 138 1970 167 150"), with ", and N more" past the
     // eighth, empty for none; the check starts the count again, so a first one only clears it.
+    // "display.unasked" how many of the refreshes sent since this key was last checked went with
+    // display_unasked (a refresh nobody asked for), the count started again the same way.
     fn display_probe(&mut self, key: &[u8], out: &mut String, cap: usize) -> bool {
         if key == b"display.presents" {
             const NAMES: [&str; 4] = ["fast", "ui", "full", "clean"];
@@ -1333,6 +1450,9 @@ impl State {
                 out.push_str(&piece);
             }
             self.npresents = 0;
+        } else if key == b"display.unasked" {
+            csnprintf!(out, cap, "%d", self.unasked_presents);
+            self.unasked_presents = 0;
         } else if key == b"display.last_fast_rect" {
             let r = self.last_fast_rect;
             if self.last_fast < 0 {
@@ -1379,7 +1499,8 @@ impl State {
 // the work pump (work_pump, common.h) since this key was last checked, so a check counts what the
 // lines before it did. "keyboard.draws": how many times an on-screen keyboard was drawn
 // (keyboard_draw, keyboard.h) since this key was last checked, the same way. "keyboard.clipboard": what the
-// keyboard's Cut or Copy took last (keyboard_clipboard), empty before the first.
+// keyboard's Cut or Copy took last (keyboard_clipboard), empty before the first. "link.opened": the last
+// address the app handed the simulated system to open (sys_open_link), empty before the first.
 fn power_probe(key: &[u8], out: &mut String, cap: usize) -> bool {
     if key.starts_with(b"touch.") {
         // touchgest's: what the contact lines' fingers are doing (touchgest_probe)
@@ -1412,6 +1533,10 @@ fn power_probe(key: &[u8], out: &mut String, cap: usize) -> bool {
     }
     if key == b"keyboard.clipboard" {
         csnprintf!(out, cap, "%s", &keyboard_clipboard());
+        return true;
+    }
+    if key == b"link.opened" {
+        csnprintf!(out, cap, "%s", &G_LINK_OPENED.with(|l| l.borrow().clone()));
         return true;
     }
     if key != b"power.pokes" {
@@ -1453,6 +1578,13 @@ fn display_stale(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) 
         csnprintf!(out, cap, "%lld", n);
         true
     })
+}
+
+/// display_stale for a unit test, which has its App at hand: None where the key has no answer.
+#[cfg(test)]
+pub(crate) fn display_stale_read(a: &mut App, key: &str) -> Option<String> {
+    let mut got = String::new();
+    display_stale(Some(a), key.as_bytes(), &mut got, GOT_CAP).then_some(got)
 }
 
 /// The rect a probe key's tail names: exactly four numbers, X.Y.W.H (display.dark).
@@ -1633,11 +1765,12 @@ fn probe_app(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> i
 }
 
 /// The keys whose check starts their count again (docs/SIM.md says so of each): display.presents,
-/// main.longest_unpumped_ms, pump.calls and keyboard.draws (here) and fshape.fired (editor_probe, under
-/// both its names). waitfor refuses them: it tries its check again and again, and each try would clear
-/// what it waits for. (sim_reset_on_read_keys_are_the_docs checks the list against docs/SIM.md.)
-const RESET_ON_READ: [&[u8]; 6] = [
+/// display.unasked, main.longest_unpumped_ms, pump.calls and keyboard.draws (here) and fshape.fired
+/// (editor_probe, under both its names). waitfor refuses them: it tries its check again and again, and each
+/// try would clear what it waits for. (sim_reset_on_read_keys_are_the_docs checks the list against docs/SIM.md.)
+const RESET_ON_READ: [&[u8]; 7] = [
     b"display.presents",
+    b"display.unasked",
     b"main.longest_unpumped_ms",
     b"pump.calls",
     b"keyboard.draws",
@@ -3551,6 +3684,17 @@ fn scan_hex(b: &[u8], h: usize, neg: bool) -> (CNum<'_>, usize) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_system_status_switch_takes_its_parts_and_names_the_rest() {
+        assert_eq!(system_status_said(""), ((false, None, None), vec![]));
+        assert_eq!(system_status_said("battery,wifi=1,bluetooth=0"), ((true, Some(true), Some(false)), vec![]));
+        assert_eq!(system_status_said(" wifi=0 , bluetooth=1 "), ((false, Some(false), Some(true)), vec![]));
+        // a typo is named, not taken for a system that says nothing
+        let (said, unknown) = system_status_said("battery,wifi=on,bluetoth=1");
+        assert_eq!(said, (true, None, None));
+        assert_eq!(unknown, vec!["wifi=on".to_string(), "bluetoth=1".to_string()]);
+    }
+
     fn fresh() {
         with(|st| *st = State::default());
     }
@@ -4088,11 +4232,11 @@ mod tests {
                 assert!(!with(|st| st.expect.pending), "{}", String::from_utf8_lossy(key));
             }
         }
-        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (14, 13));
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (16, 15));
         // An expect still reads them (the count starts again).
         with(|st| st.expect_read(b"expect display.presents is "));
         expect_check(None);
-        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (15, 13));
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (17, 15));
     }
 
     #[test]
@@ -4163,6 +4307,48 @@ mod tests {
         assert!(!SIM_STORAGE_FULL.load(Ordering::Relaxed));
     }
 
+    // display_settle_area (Ink edges, Solid: the settle after writing, 2.3, #320): empty where the panel shows every
+    // level the screen holds, a solid stroke's black and white frame included; the box of what differs, padded by
+    // SETTLE_MARGIN and clipped to the rect asked, after a gray one (dithered by DU) or a pixel made lighter; the rect
+    // whole with no panel of the screen's size.
+    #[test]
+    fn settle_area_is_what_the_panel_shows_otherwise() {
+        fresh();
+        with(|st| st.eink = white_panel(st.w, st.h).unwrap());
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 1860, 2480), 0);
+        let r = Rect { x: 100, y: 100, w: 300, h: 200 };
+        assert_eq!(display_settle_area(&c, r), RECT_EMPTY);
+        // a solid stroke: only 0 on white, its fast frame shows it as it is
+        canvas_fill(&mut c, Rect { x: 150, y: 180, w: 120, h: 5 }, 0);
+        display_present(&c, Rect { x: 140, y: 170, w: 140, h: 25 }, RefreshMode::Fast);
+        assert_eq!(display_settle_area(&c, r), RECT_EMPTY);
+        // a gray within a level of the panel's is not sent
+        canvas_fill(&mut c, Rect { x: 300, y: 120, w: 4, h: 4 }, 250);
+        assert_eq!(display_settle_area(&c, r), RECT_EMPTY);
+        // a gray stroke's fast frame is dithered: the settle sends its box, with the margin
+        canvas_fill(&mut c, Rect { x: 200, y: 220, w: 50, h: 6 }, 128);
+        display_present(&c, Rect { x: 200, y: 220, w: 50, h: 6 }, RefreshMode::Fast);
+        let d = display_settle_area(&c, r);
+        assert!(rect_contains_rect(Rect { x: 197, y: 217, w: 56, h: 12 }, d) && d.w >= 50 && d.h >= 6, "{d:?}");
+        display_present(&c, d, RefreshMode::Ui);
+        assert_eq!(display_settle_area(&c, r), RECT_EMPTY);
+        // a pixel made lighter (the stroke taken back) counts too, clipped to the rect asked
+        canvas_fill(&mut c, Rect { x: 150, y: 180, w: 120, h: 5 }, 255);
+        assert_eq!(display_settle_area(&c, Rect { x: 0, y: 0, w: 200, h: 400 }), Rect { x: 147, y: 177, w: 53, h: 11 });
+        // inverted colors: the panel holds them inverted, the same answer
+        display_present(&c, Rect { x: 0, y: 0, w: 1860, h: 2480 }, RefreshMode::Ui);
+        display_set_invert(true);
+        display_present(&c, Rect { x: 0, y: 0, w: 1860, h: 2480 }, RefreshMode::Ui);
+        assert_eq!(display_settle_area(&c, r), RECT_EMPTY);
+        canvas_fill(&mut c, Rect { x: 110, y: 110, w: 1, h: 1 }, 0);
+        assert_eq!(display_settle_area(&c, r), Rect { x: 107, y: 107, w: 7, h: 7 });
+        display_set_invert(false);
+        // no panel of the screen's size: the rect whole
+        with(|st| st.eink = Vec::new());
+        assert_eq!(display_settle_area(&c, r), r);
+    }
+
     #[test]
     fn display_presents_lists_eight_and_counts_the_rest() {
         fresh();
@@ -4198,6 +4384,34 @@ mod tests {
         assert!(with(|st| st.display_probe(b"display.presents", &mut got, GOT_CAP)));
         assert_eq!(got, "clean 5 6 7 8");
         assert_eq!(with(|st| (st.stats[3], st.area[3])), (1, 56));
+    }
+
+    /// A present that display_unasked was said for is counted in display.unasked; the word holds for that one
+    /// present alone, and the check starts the count again.
+    #[test]
+    fn display_unasked_counts_the_present_it_was_said_for() {
+        fresh();
+        with(|st| st.eink = white_panel(st.w, st.h).unwrap());
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 1860, 2480), 0);
+        let r = Rect { x: 10, y: 20, w: 300, h: 200 };
+        display_unasked(true);
+        display_present(&c, r, RefreshMode::Ui);
+        display_present(&c, r, RefreshMode::Ui); // (nothing said for this one)
+        display_unasked(false);
+        display_present(&c, r, RefreshMode::Ui);
+        let mut got = String::new();
+        assert!(with(|st| st.display_probe(b"display.unasked", &mut got, GOT_CAP)));
+        assert_eq!(got, "1");
+        assert!(with(|st| st.display_probe(b"display.unasked", &mut got, GOT_CAP)));
+        assert_eq!(got, "0");
+        assert!(with(|st| st.display_probe(b"display.presents", &mut got, GOT_CAP)));
+        assert_eq!(got, "ui 10 20 300 200, ui 10 20 300 200, ui 10 20 300 200");
+        // said for a present that shows nothing (off the panel): taken by it all the same
+        display_unasked(true);
+        display_present(&c, Rect { x: -500, y: 0, w: 100, h: 100 }, RefreshMode::Ui);
+        display_present(&c, r, RefreshMode::Ui);
+        assert_eq!(display_probe_read("display.unasked").as_deref(), Some("0"));
     }
 
     #[test]

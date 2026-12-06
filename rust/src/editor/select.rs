@@ -17,6 +17,12 @@
 //! opposite corner, the strokes themselves scaled at the lift, one undo step (`resize_tick`,
 //! `resize_done`, `sel_scale`); the outline and the handles follow the pen, its strips a DU each.
 //!
+//! A second row of the bar turns the selection (issue #375): a quarter turn left or right, a flip left to right or
+//! top to bottom, each one undo step about the middle of its box, kept on the page (`sel_turn`). Each turn puts
+//! down the selection as it was before its first turn, turned by every turn since together (`TurnBase`), so four
+//! quarter turns or two flips give back its very points. No handle turns it freely: a free angle would leave the
+//! box's rect, the link areas' rects and the nibs' directions, which only quarter turns and flips keep exact.
+//!
 //! Not a tool id: a mode beside link making, entered from the tool picker or the bindable `select`
 //! action, left by choosing a pen, the action again, or the bar's Done.
 //!
@@ -52,6 +58,44 @@ pub(super) enum SelBtn {
     /// and with a selection, the same lasso judged again in the other
     Mode,
     Done,
+    /// the turns' row (issue #375): a quarter turn counterclockwise and clockwise, a flip left to right and
+    /// top to bottom
+    TurnLeft,
+    TurnRight,
+    FlipH,
+    FlipV,
+}
+
+/// The turns' row, in its order.
+const TURN_BTNS: [SelBtn; 4] = [SelBtn::TurnLeft, SelBtn::TurnRight, SelBtn::FlipH, SelBtn::FlipV];
+
+/// What a turn button does to the selection.
+fn btn_turn(b: SelBtn) -> Option<Turn> {
+    match b {
+        SelBtn::TurnLeft => Some(Turn::LEFT),
+        SelBtn::TurnRight => Some(Turn::RIGHT),
+        SelBtn::FlipH => Some(Turn::FLIP_H),
+        SelBtn::FlipV => Some(Turn::FLIP_V),
+        _ => None,
+    }
+}
+
+/// The selection as it was before its first turn (issue #375), kept while the selection is what the turns since
+/// made of it: each turn puts down this group turned by all of them together, so no turn rounds a point an earlier
+/// one rounded (a point's turn alone is exact; moving it back onto the page is an f32 sum), and four quarter turns
+/// or two flips give back its very points, tilts and tips.
+struct TurnBase {
+    /// the page, the group lifted at the first turn (its ink and the erasing that goes with it, its links, at
+    /// the page's coordinates then) and the selection's box then
+    pid: u32,
+    group: Group,
+    box0: Rect,
+    /// every turn since, together
+    turn: Turn,
+    /// the selection the last turn left, its ink by identity and its links' seeds: the base holds only while
+    /// the selection is still that one (anything else that changes it drops the base too)
+    ids: Vec<StrokeId>,
+    seeds: Vec<u32>,
 }
 
 /// The lasso's mode for this run of Grimoire (owner question 1: not remembered across restarts): false
@@ -154,6 +198,8 @@ pub(super) struct SelMode {
     pub(super) resize_handle: i32,
     resize_box0: Rect,
     resize_shown: Rect,
+    /// the selection before its first turn, while it is what the turns made of it (TurnBase)
+    turned: Option<Box<TurnBase>>,
 }
 
 /// A drag of the selection as the screen shows it, while `drag` is where the pen has taken it.
@@ -496,8 +542,9 @@ fn layout_bar(a: &mut App) {
     let has_clip = clipboard_has();
     let s = ed(a);
     let st = s.sel.state;
+    let selected = st == SelState::Selected || st == SelState::Dragging;
     let mut kinds: Vec<SelBtn> = Vec::new();
-    if st == SelState::Selected || st == SelState::Dragging {
+    if selected {
         kinds.extend([SelBtn::Copy, SelBtn::Cut, SelBtn::Delete]);
     }
     if has_clip {
@@ -509,7 +556,9 @@ fn layout_bar(a: &mut App) {
     let mw = ui_px(360.0); // (the mode button: its longer names)
     let bh = ui_px(100.0);
     let m = ui_px(15.0);
-    let h = bh + 2 * m;
+    // (with a selection, a second row under the buttons: the turns', issue #375)
+    let rows = if selected { 2 } else { 1 };
+    let h = rows * bh + (rows + 1) * m;
     let n = kinds.len() as i32;
     // (under the box where the screen shows it)
     let off = outline_off(&s.sel).unwrap_or(s.sel.drag);
@@ -557,6 +606,30 @@ fn layout_bar(a: &mut App) {
             (r, b)
         })
         .collect();
+    if selected {
+        // the turns share the bar's width, the last one ending where the row above does
+        let n = TURN_BTNS.len() as i32;
+        let tw = (w - (n + 1) * m) / n;
+        let ty = y + 2 * m + bh;
+        let mut at = x + m;
+        for (k, &b) in TURN_BTNS.iter().enumerate() {
+            let rw = if k as i32 == n - 1 { x + w - m - at } else { tw };
+            s.sel.btns.push((Rect { x: at, y: ty, w: rw, h: bh }, b));
+            at += rw + m;
+        }
+    }
+}
+
+/// Whether bar button b acts now: a quarter turn needs a page wide and tall enough for the selection's box turned
+/// (it is drawn greyed and its tap does nothing otherwise; a flip always fits); the rest always do.
+fn btn_on(s: &EditorState, b: SelBtn) -> bool {
+    match btn_turn(b) {
+        Some(t) if t.swaps() => {
+            let bx = s.sel.box_;
+            !rect_is_empty(bx) && bx.h <= s.pgw && bx.w <= s.pgh
+        }
+        _ => true,
+    }
 }
 
 fn btn_label(b: SelBtn) -> &'static str {
@@ -573,6 +646,15 @@ fn btn_label(b: SelBtn) -> &'static str {
         // TRANSLATORS: Select mode's bar: leaves Select mode.
         SelBtn::Done => c_("select", "Done"),
         SelBtn::Mode => mode_label(exact_mode()),
+        // TRANSLATORS: Select mode's bar, its second row of four buttons (each about 340 px; the label at the
+        // size the longest of the four fits in, 44 px at most): turns the selection a quarter turn counterclockwise.
+        SelBtn::TurnLeft => c_("select", "Rotate left"),
+        // TRANSLATORS: Select mode's bar, second row: turns the selection a quarter turn clockwise.
+        SelBtn::TurnRight => c_("select", "Rotate right"),
+        // TRANSLATORS: Select mode's bar, second row: mirrors the selection left to right.
+        SelBtn::FlipH => c_("select", "Flip horizontal"),
+        // TRANSLATORS: Select mode's bar, second row: mirrors the selection top to bottom.
+        SelBtn::FlipV => c_("select", "Flip vertical"),
     }
 }
 
@@ -631,12 +713,19 @@ pub(super) fn sel_draw(a: &mut App, r: Rect) {
     canvas_set_clip(&mut a.screen, r);
     let s = ed_ref(a);
     let (bar, btns, nlinks) = (s.sel.bar, s.sel.btns.clone(), s.sel.links.len());
+    let on: Vec<bool> = btns.iter().map(|&(_, b)| btn_on(s, b)).collect();
     let pressed = s.sel.pressed.map(|(pr, _)| pr);
     if !hidden && rect_overlaps(r, bar) {
+        // (the turns' labels all at the size the longest one needs, as a grid of buttons draws them)
+        let turn_px = btns
+            .iter()
+            .filter(|(_, b)| btn_turn(*b).is_some())
+            .map(|&(br, b)| ui_button_text_px(br, btn_label(b), ButtonStyle::Plain))
+            .fold(f32::MAX, f32::min);
         let c = &mut a.screen;
         ui_frame(c, bar, ui_px(24.0), 255, true, 0);
         ui_frame(c, bar, ui_px(24.0), 0, false, ui_px(6.0));
-        for (br, b) in &btns {
+        for (k, (br, b)) in btns.iter().enumerate() {
             let mut label = btn_label(*b).to_string();
             if *b == SelBtn::Copy && nlinks > 0 {
                 // TRANSLATORS: Select mode's Copy button when the selection carries links: %d is how many
@@ -645,14 +734,20 @@ pub(super) fn sel_draw(a: &mut App, r: Rect) {
             }
             // (the one a contact holds drawn as the panel's pressed buttons are: its tap answers at once,
             // and a draw made while it is held keeps the look -- issue #50)
-            let st = if pressed == Some(*br) {
+            let st = if !on[k] {
+                ButtonStyle::Disabled
+            } else if pressed == Some(*br) {
                 ButtonStyle::Selected
             } else if *b == SelBtn::Done {
                 ButtonStyle::Primary
             } else {
                 ButtonStyle::Plain
             };
-            ui_button(c, *br, IconKind::None, &label, st);
+            if btn_turn(*b).is_some() {
+                ui_button_text_at(c, *br, &label, st, turn_px);
+            } else {
+                ui_button(c, *br, IconKind::None, &label, st);
+            }
         }
     }
     a.screen.clip = clip;
@@ -789,6 +884,7 @@ pub(super) fn sel_deselect(a: &mut App) {
     s.sel.links.clear();
     s.sel.box_ = RECT_EMPTY;
     s.sel.drag = (0, 0);
+    s.sel.turned = None;
     s.sel.dv = DragView::default(); // (a drag ended by Back, an undo...: its copy of the screen goes)
     layout_bar(a);
     let r = rect_union(r, overlay_rect(a));
@@ -859,6 +955,9 @@ pub(super) fn sel_down(a: &mut App, ev: &InEvent, pen: bool) {
     let s = ed(a);
     s.owner = Owner::Select;
     if let Some(&(r, b)) = s.sel.btns.iter().find(|(r, _)| rect_contains(*r, x, y)) {
+        if !btn_on(s, b) {
+            return; // (a greyed turn: no press, nothing done; the rest of the contact swallowed)
+        }
         // The press shows at once (the panel's buttons' pressed look, a DU of its own) and acts at the
         // lift, so a button that changes nothing visible (Copy) still answers the tap (issue #50).
         // (the rest of the contact is swallowed)
@@ -1712,6 +1811,7 @@ fn sel_take(s: &mut EditorState, plan: CutPlan, page_links: &[NavLink], pts: Vec
     s.sel.kept = pts;
     s.sel.box_ = rect_intersect(b, Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
     s.sel.drag = (0, 0);
+    s.sel.turned = None;
 }
 
 /// The bar's mode button: whole strokes or exact area for the lassos to come; with a selection, its lasso
@@ -2247,6 +2347,11 @@ fn sel_button(a: &mut App, b: SelBtn) {
         SelBtn::Paste => sel_paste(a, None),
         SelBtn::Mode => sel_mode_toggle(a),
         SelBtn::Done => sel_off(a),
+        SelBtn::TurnLeft | SelBtn::TurnRight | SelBtn::FlipH | SelBtn::FlipV => {
+            if let Some(t) = btn_turn(b) {
+                sel_turn(a, t);
+            }
+        }
     }
 }
 
@@ -2398,25 +2503,39 @@ fn spot_box(b: Rect, spot: Spot) -> Rect {
 /// The selection put by spot: moved (a drag released) or scaled (a resize released), one undo step: the ink
 /// off its place, the group at the end of the page with its erasing, carried link areas moved or scaled.
 fn sel_place(a: &mut App, spot: Spot) {
+    let from = sel_ref(a).box_;
+    let _ = sel_place_from(a, spot, Turn::IDENT, from, None);
+    ed(a).sel.turned = None; // (the selection is no longer what its turns made of it)
+}
+
+/// sel_place's work, for a turn too (sel_turn): the selection's ink taken off its place, and a group turned by
+/// `turn` about the page's origin (lasso_turned) and put down by spot at the end of the page with its erasing and
+/// its carried links, one undo step. The group is the one lifted from the selection now, or `base` (a TurnBase's,
+/// lifted at the selection's first turn, whose links are those the selection carries now as they were then);
+/// `from` is its box. The group (at its source's coordinates, not turned) when it was put down; otherwise `base`
+/// back.
+fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<Group>) -> Result<Group, Option<Group>> {
     let dpi = a.dpi;
     if refuse_readonly(a) {
         ed(a).sel.drag = (0, 0);
-        return;
+        return Err(base);
     }
     let s = ed(a);
     let (Some(ih), Some(ip), Some(idx)) = (s.cur_hist(), s.page_ix(), sel_indices(s)) else {
         sel_deselect(a);
-        return;
+        return Err(base);
     };
     let pid = s.open_pid();
     let t0 = now_ms();
     let carried = s.sel.links.clone();
-    // the links first: if they cannot be saved, nothing changes
+    // the links first: if they cannot be saved, nothing changes (a base's links put down, each in place of the
+    // one the selection carries now with its seed)
     let mut records: Vec<(Option<LinkRec>, Option<LinkRec>)> = Vec::new();
     let mut moved_links: Vec<NavLink> = Vec::new();
-    for l in &carried {
-        let Some(m) = link_placed(l, spot, pid, l.seed, l.target.as_str(), s.pgw, s.pgh) else { continue };
-        records.push((Some(link_rec(l)), Some(link_rec(&m))));
+    for l in base.as_ref().map_or(&carried, |g| &g.links) {
+        let Some(m) = link_placed(&link_turned(l, turn), spot, pid, l.seed, l.target.as_str(), s.pgw, s.pgh) else { continue };
+        let now = carried.iter().find(|c| c.seed == l.seed).map(link_rec);
+        records.push((now, Some(link_rec(&m))));
         moved_links.push(m);
     }
     if !records.is_empty() {
@@ -2431,7 +2550,7 @@ fn sel_place(a: &mut App, spot: Spot) {
             s.sel.drag = (0, 0);
             // TRANSLATORS: a toast: a move in Select mode could not save the links it carries.
             app_toast(a, tr("Couldn't save links: nothing moved."), 3000);
-            return;
+            return Err(base);
         }
     }
     let s = ed(a);
@@ -2439,9 +2558,15 @@ fn sel_place(a: &mut App, spot: Spot) {
     let sp = splice_plan(s, ip, &idx);
     let idx: Vec<usize> = sp.as_ref().map_or(idx, |sp| sp.sel.clone());
     let page = s.hist[ip].page.as_deref().unwrap();
-    let mut g = lasso_lift(page, &idx, carried.clone(), dpi);
-    // a resize (a move's spot has scale 1): the widths scale with the points, its erasing's too (issue #204)
-    lasso_scale_widths(&mut g, spot.scale);
+    let mut src = match base {
+        Some(g) => g,
+        None => lasso_lift(page, &idx, carried.clone(), dpi),
+    };
+    // a resize (a move's and a turn's spot have scale 1): the widths scale with the points, its erasing's too
+    // (issue #204)
+    lasso_scale_widths(&mut src, spot.scale);
+    let turned = (!turn.is_ident()).then(|| lasso_turned(&src, turn, dpi));
+    let g = turned.as_ref().unwrap_or(&src);
     let src_seeds = staying_link_seeds(s, pid, &carried);
     // take the selection off
     let page = s.hist[ip].page.as_deref_mut().unwrap();
@@ -2490,7 +2615,7 @@ fn sel_place(a: &mut App, spot: Spot) {
             draw_page(a, rect_union(dirty, e.drawn));
             step_end(ed(a), RECT_EMPTY);
             app_toast(a, tr(TOO_MANY_LAYERS), 3000);
-            return;
+            return Err(Some(src));
         }
     };
     let dst_ms = now_ms().wrapping_sub(t1);
@@ -2525,7 +2650,7 @@ fn sel_place(a: &mut App, spot: Spot) {
     let n = page.strokes.len();
     s.sel.ids = page.strokes[n - n_added..].iter().filter(|st| stroke_is_ink(st)).map(|st| stroke_id(st)).collect();
     s.sel.links = moved_links;
-    let b = spot_box(s.sel.box_, spot);
+    let b = spot_box(turn.rect(from), spot);
     s.sel.box_ = Rect { x: b.x.clamp(0, (s.pgw - b.w).max(0)), y: b.y.clamp(0, (s.pgh - b.h).max(0)), w: b.w, h: b.h };
     s.sel.drag = (0, 0);
     s.boxes.stale = true;
@@ -2535,6 +2660,80 @@ fn sel_place(a: &mut App, spot: Spot) {
     show(a, dirty, RefreshMode::Ui);
     mark_changed(ed(a));
     repaint_panel(a, RefreshMode::Ui);
+    Ok(src)
+}
+
+/// A turn button (issue #375): the selection turned by t about the middle of its box, moved back onto the page by
+/// whole pixels where the turn would take it past an edge, one undo step (as a move: the ink off its place, the
+/// group turned at the end of the page with its erasing, carried link areas and outlines turned). What has a
+/// direction turns with the points (lasso.rs lasso_turned: each point's tilt, and the tips with a direction). The
+/// group put down is the selection before its first turn turned by every turn since together (TurnBase), so four
+/// quarter turns or two flips give back the selection's very points, and the box where it was. A quarter turn
+/// the page has no room for does nothing (its button is greyed, btn_on).
+fn sel_turn(a: &mut App, t: Turn) {
+    if refuse_readonly(a) {
+        return;
+    }
+    let s = ed(a);
+    if s.sel.state != SelState::Selected {
+        return;
+    }
+    if sel_indices(s).is_none() {
+        sel_deselect(a);
+        return;
+    }
+    let pid = s.sel.pid;
+    let seeds: Vec<u32> = s.sel.links.iter().map(|l| l.seed).collect();
+    let base = s.sel.turned.take().filter(|b| b.pid == pid && b.ids == s.sel.ids && b.seeds == seeds);
+    let (box0, total) = match &base {
+        Some(b) => (b.box0, b.turn.then(t)),
+        None => (s.sel.box_, t),
+    };
+    let Some(spot) = turn_spot(box0, total, s.pgw, s.pgh) else {
+        s.sel.turned = base;
+        return;
+    };
+    let before = overlay_rect(a);
+    // (the base's group goes into the step, and comes back with it)
+    let (base, kept) = match base {
+        Some(b) => {
+            let TurnBase { group, box0, turn, .. } = *b;
+            (Some(group), Some((box0, turn)))
+        }
+        None => (None, None),
+    };
+    let r = sel_place_from(a, spot, total, box0, base);
+    let s = ed(a);
+    match r {
+        Ok(group) => {
+            let seeds = s.sel.links.iter().map(|l| l.seed).collect();
+            s.sel.turned = Some(Box::new(TurnBase { pid, group, box0, turn: total, ids: s.sel.ids.clone(), seeds }));
+            qlog!("lasso: turn %s total %s dx=%d dy=%d", turn_name(t), turn_name(total), spot.dx as i32, spot.dy as i32);
+        }
+        // (refused: the page as it was, and the base with it, when there was one and the selection stays)
+        Err(group) => {
+            if let (Some(group), Some((box0, turn)), SelState::Selected) = (group, kept, s.sel.state) {
+                s.sel.turned = Some(Box::new(TurnBase { pid, group, box0, turn, ids: s.sel.ids.clone(), seeds }));
+            }
+        }
+    }
+    let r = rect_union(before, overlay_rect(a));
+    redraw(a, r, RefreshMode::Ui);
+}
+
+/// A turn's name, for the log and the probe editor.sel_turn: none, right, half, left (quarter turns clockwise),
+/// flip-h, flip-v, and flip-d / flip-a (the mirrors across the diagonals: a flip and a quarter turn together).
+fn turn_name(t: Turn) -> &'static str {
+    match t.m {
+        [[1, 0], [0, 1]] => "none",
+        [[0, -1], [1, 0]] => "right",
+        [[-1, 0], [0, -1]] => "half",
+        [[0, 1], [-1, 0]] => "left",
+        [[-1, 0], [0, 1]] => "flip-h",
+        [[1, 0], [0, -1]] => "flip-v",
+        [[0, 1], [1, 0]] => "flip-d",
+        _ => "flip-a",
+    }
 }
 
 /// Cut: Copy, then Delete. Refused whole on a read-only page or when the links it carries cannot be saved
@@ -2685,6 +2884,7 @@ fn sel_delete(a: &mut App, cut: bool) -> bool {
     s.sel.kept.clear();
     s.sel.links.clear();
     s.sel.box_ = RECT_EMPTY;
+    s.sel.turned = None;
     s.boxes.stale = true;
     qlog!("lasso: %s n=%d", if cut { "cut" } else { "delete" }, n as i32);
     layout_bar(a);
@@ -2909,6 +3109,7 @@ pub(super) fn sel_paste(a: &mut App, at: Option<(i32, i32)>) {
     s.sel.ids = page.strokes[n - n_added..].iter().filter(|st| stroke_is_ink(st)).map(|st| stroke_id(st)).collect();
     s.sel.plan.clear(); // (a pasted group is whole strokes: no cut plan, no lasso to judge again)
     s.sel.kept.clear();
+    s.sel.turned = None;
     s.sel.links = new_links;
     s.sel.box_ = rect_intersect(Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
     s.sel.drag = (0, 0);
@@ -2962,6 +3163,19 @@ pub(super) fn sel_probe(a: &App, key: &str) -> Option<String> {
         }
         "page_sig_same" => ((PAGE_SIG.with(|c| c.get()) == page_sig(s)) as i32).to_string(),
         "sel_links" => s.sel.links.len().to_string(),
+        // the turns (issue #375): those the bar's row can do now (a quarter turn the page has no room for is
+        // left out), by their `tap panel select.` names; and every turn since the selection was made, together
+        // (turn_name: "none" before its first turn, and again after four quarter turns)
+        "sel_turns" => {
+            let v: Vec<&str> = s.sel.btns.iter().filter(|(_, b)| btn_turn(*b).is_some() && btn_on(s, *b)).map(|(_, b)| match b {
+                SelBtn::TurnLeft => "rotate-left",
+                SelBtn::TurnRight => "rotate-right",
+                SelBtn::FlipH => "flip-h",
+                _ => "flip-v",
+            }).collect();
+            v.join(" ")
+        }
+        "sel_turn" => turn_name(s.sel.turned.as_ref().filter(|b| b.ids == s.sel.ids).map_or(Turn::IDENT, |b| b.turn)).to_string(),
         "sel_box" => {
             let b = s.sel.box_;
             format!("{} {} {} {}", b.x, b.y, b.w, b.h)
@@ -3051,7 +3265,7 @@ fn page_sig(s: &EditorState) -> u64 {
     h
 }
 
-/// The centre of a bar button for `tap panel select.<copy|cut|delete|paste|done>`.
+/// The centre of a bar button for `tap panel select.<copy|cut|delete|paste|mode|done|rotate-left|rotate-right|flip-h|flip-v>`.
 pub(super) fn sel_control_point(s: &EditorState, name: &str) -> Option<(f32, f32)> {
     let want = match name {
         "copy" => SelBtn::Copy,
@@ -3060,6 +3274,10 @@ pub(super) fn sel_control_point(s: &EditorState, name: &str) -> Option<(f32, f32
         "paste" => SelBtn::Paste,
         "mode" => SelBtn::Mode,
         "done" => SelBtn::Done,
+        "rotate-left" => SelBtn::TurnLeft,
+        "rotate-right" => SelBtn::TurnRight,
+        "flip-h" => SelBtn::FlipH,
+        "flip-v" => SelBtn::FlipV,
         _ => return None,
     };
     s.sel.btns.iter().find(|(_, b)| *b == want).map(|(r, _)| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))

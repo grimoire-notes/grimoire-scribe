@@ -14,7 +14,8 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 2. Library: see notebooks, create notebooks, come back to them later (reopens at the last page).
 3. Native pen: Scribe pen over the Wacom EMR digitizer (evdev), pressure + tilt, eraser end.
 4. Drawing tools (three at first, nine now: pencil, mechanical pencil, charcoal, ballpoint,
-   fineliner, marker, fountain pen, calligraphy pen, highlighter). Each tool has its OWN
+   Ink pen, marker, fountain pen, calligraphy pen, highlighter; the Ink pen took the fineliner's
+   place in 2.3.0-beta.2, and is the default tool). Each tool has its OWN
    tweakable pressure and tilt sensitivity (plus width/darkness ranges).
 5. A floating side panel: draggable, collapses into a small box on a click, expands on a
    click. Holds tools, undo/redo, pages, paper, pen settings, back to library.
@@ -70,14 +71,44 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 
 - The editor's `page_canvas` holds the rendered page (paper + ink) at the notebook's page size,
   not the device's: `use_page_size`, as a notebook opens, makes it and the paper previews again
-  when the size changes, and every page the editor reads comes through `load_page`, at that
-  size. The view maps page to screen (zoom + pan): `view_reset` fits the page's width to the
-  screen's (`zoom_default` = screen width / page width, 1.00 upright for a notebook made on this
-  screen, 1.07 for an 1860x2480 notebook on a 1986x2648 screen), `zoom_min` shows the whole page,
-  and a pinch zooms up to 4x the fit. The sleep screen fits the page to the screen the same way
-  (`canvas_blit_fit`). `App.screen` is what the panel shows: the viewed page plus overlays
-  (floating panel, modals). Overlays are re-drawn on top of the page whenever a region is
-  recomposed.
+  when the size changes, and every page the editor reads comes through `load_page`, at that size.
+  The view maps page to screen (zoom + pan): `view_reset` fits the page's width to the screen's
+  (`zoom_default` = screen width / page width, 1.00 upright for a notebook made on this screen,
+  1.07 for an 1860x2480 notebook on a 1986x2648 screen), `zoom_min` shows the whole page, and a
+  pinch zooms up to 4x the fit. A page a little smaller than the screen (`page_near_view`: no
+  larger on either axis, within 4% on both, not its size, such as an 1860x2480 page on a 1920x2560
+  screen) rests at 100% instead, centred on whole pixels with the desk around it, which is its
+  `zoom_min` too: a fit of a few percent would resample every stroke and the live ink, softer and
+  a few percent larger than written, and at 100% `blit_canvas` copies the page 1:1. The sleep
+  screen fits the page to the screen (`canvas_blit_fit`), whatever its size. `App.screen` is what
+  the panel shows: the viewed page plus overlays (floating panel, modals). Overlays are re-drawn
+  on top of the page whenever a region is recomposed.
+- Off 100% the view samples the page canvas with a two-tap bilinear (`blit_canvas`), and the panel
+  then cuts each gray to its 16. Below 100% (to half), a paper of rulings is drawn at the screen's
+  scale instead (issue #308, `blit_canvas_ruled`): the six ruled kinds, sheet music, graph, the cross
+  grid, Seyes, Cornell, the grand staff, the guitar and bass tabs and the custom music layouts
+  (`paper_view_draws`). `paper_render_view` draws the paper over the rect, every line on whole screen
+  pixels as wide and as gray as on the page, placed by one rounding of its page coordinates (a
+  barline's end and a cross's arms placed from the line they meet, so they still meet it), and the
+  marks some carry (Cornell's labels, the clefs, "TAB", the braces) at the view's scale. The page's
+  ink is sampled over it (`blit_over_paper`). A screen pixel whose taps hold the paper alone (the page
+  canvas equal to `s.paper`, the paper alone at page size, which the first such frame makes:
+  `view_rules`) keeps the drawn paper. One with ink takes each tap as that ink would show over the
+  drawn paper (ink darkens toward its gray: a tap darker than its paper is ink of the darkest gray
+  among the taps over part of the pixel), mixed with the bilinear's weights and rounding, so ink over
+  paper that is white in both comes out exactly as before. Each page row is compared with its paper
+  32 bytes at a time, so the paper costs next to nothing; ink over white paper is `blit_canvas`'s
+  pixel straight away (in a row with ink over a quarter of it, from its rows interpolated as
+  `blit_canvas` does), and only the pixels near a ruling are worked out one by one. Sampled with the
+  page, each line fell at its own fraction of a pixel: at 0.75 (the whole page sideways) Seyes's inner
+  lines came out in four shapes, the heaviest a third darker than the lightest on the 16 grays. The
+  Links bar's preview of another page on the open page's paper is drawn the same way
+  (`peek_rules`). With Ink edges at Solid (2.3, #320) a solid stroke shows in these views as in every
+  scaled one, black or not at all, over the lines as drawn here (the settle with Ink edges at Solid,
+  below). The 100% view, zooms of 100% and more, a pinch's fast frames, the dots, isometric,
+  hex and image papers (round marks, slanted lines and pictures, at fractions of a pixel on the page
+  itself) are sampled from the page as before, and nothing drawn at page size (pages, exports,
+  previews, kept drawings) changes.
 - Screens never call display directly. They call `app_invalidate(app, rect, mode)` and the
   main loop calls `app_flush(app)` after draining all pending input events, so a burst of
   pen samples becomes one refresh.
@@ -87,6 +118,13 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   every 30 UI refreshes), and in the Rust build `RefreshMode::Clean` (GC16 flashing over the given
   rect alone).
   Accumulating different modes keeps the strongest (FULL > CLEAN > UI > FAST).
+- Refreshes nobody asked for (issue #280): a part of the screen that fills in by itself (`app_invalidate_filling`:
+  Files' Covers tiles, a package's picture) or redraws when its time comes (`app_invalidate_unasked`: a widget
+  frame's timed redraw) is a UI refresh like any other, and `app_flush` tells the platform so just before its
+  present (`display_unasked`) when nothing that anything asked for is flushed with it and it was not promoted to
+  the every-30th FULL. A platform that adds a cleaning flash of its own to large grayscale refreshes can leave it
+  out for these, which arrive while nobody touches anything. The Kindle does nothing with it (its UI refreshes
+  never flash), and the timed redraw counts toward the every-30th FULL, and becomes it, as any UI refresh.
 - DU wear (issue #11, display.rs `DuWear`): DU turning a pixel from black to white leaves a faint trace
   of the black, and the GL16 settle after it does not reach that pixel (a partial update drives only the
   pixels whose value changed, and DU already wrote its final white). The toolbar drag's release cleans
@@ -97,6 +135,58 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 - Live stroke: each pen sample batch renders new dabs into page_canvas, recomposes the dirty
   rect, FAST refresh. On pen-up: UI refresh of the stroke bbox so pencil grays come back. A
   press on the panel before that settle settles first, so Undo and Clear answer at once.
+- The settle with Ink edges at Solid (2.3, #320; editor.rs `settle_solid`): the solid pens' strokes hold only
+  black where they changed the page (Brush model, below), so their live frames already put on the panel what the
+  page holds. The settle composes its rect as ever, then asks the display for the part of it the panel shows at
+  another level (value >> 4) than the screen holds now (`display_settle_area`), lighter pixels as well as darker
+  ones (a shape snapped, an undo, the lasso and erasing take ink away), padded by 3 px (`SETTLE_MARGIN`), and
+  refreshes only that in grays, or nothing at all: a solid word on any paper settles with no refresh. That holds
+  in a view that is not 1:1 too (zoomed, or a page fitted sideways), which compose scales: with Solid, a screen
+  pixel whose page pixels include a solid stroke's black (0 where the page's paper is not) is black where that ink
+  has half its weight or more, else what the same view shows with the stroke absent (editor.rs `solid_px`, one
+  rule and one pass, `solid_edges`, for both ways a view is drawn). The sampled view takes the blend with the
+  ink's pixels taken as their paper (`blit_solid_edges`). A view that draws a paper of rulings at the screen's
+  scale (issue #308, above) takes what is left of the taps over the paper it drew, which is that paper itself
+  where nothing else is written, so each line stays whole and even up to the stroke and under its edge
+  (`blit_canvas_ruled`: the answers are worked out over the drawn paper, before the ink is sampled over it, and
+  put over the result; a byte kept for each pixel that reads such ink). So over its paper a solid stroke changes
+  screen pixels only to black there as well, and the frames drawn while writing are the frame the settle
+  composes. Beside other ink (pencil, charcoal, a highlight, a pen given grain, drawn before the stroke or after
+  it) the paper is not taken for the ink alone: where the ink has less than half the weight and one of the four
+  page pixels with any weight is neither such ink nor its own paper, the pixel is the darker of the view's own,
+  which counts the ink as it is, and the view without the stroke (taking only the paper there left a pale outline
+  along the stroke). In the sampled view that is always the bilinear blend, which counts the ink as black. The
+  ruled view's own sampling can be the lighter of the two: it takes the darkest ink among a pixel's page pixels,
+  there the stroke's black, as the gray of all of them, and lays the others over the paper it drew by that. The
+  page does not keep what a solid stroke covers, so where the four show only the ink and paper, other ink the
+  stroke covered there shows as paper, lighter than without the stroke (and in the ruled view some pixels beside
+  other ink, whose sampling the covered ink would have changed, come out lighter or darker): a few pixels a view
+  on a written page, more over dense layers of ink, zoomed in, and where the stroke meets black of the paper's own
+  (a PDF page's text, a template's lines) under a highlight or pencil, as that black counts as paper. In the
+  sampled view such a pixel is lighter by about half the covered ink's darkness at most (the covered pixel weighs
+  less than half); in the ruled view by up to all of it, where the view without the stroke shows the covered ink
+  at its own gray over a line (`rules_tap`) and the pass gives the paper drawn. So the settle of a solid stroke that crosses other ink in such a view may send a small
+  refresh, of the grays beside it. A view at 100% on whole pixels copies the page (a
+  page of the screen's size scrolled, or one a little smaller at rest, issue #303) and has no such pass: nothing
+  is blended there, and the desk comes right up to the page (`view_copies`). The Links bar's view of another page
+  follows the same rule, ruled or sampled, where the open page's paper alone is that page's paper too
+  (`peek_paper`: it tells a solid stroke's black from the paper's own), so the page shows there as it will once
+  it is open; a page on another paper is sampled with no pass, since no paper of its own is kept for it. Only the
+  settle's rect is judged; anything else due goes out as it would. The settle follows the flush of the stroke's
+  own live frames, by order and not by time: the loop handles a batch of input, ticks, then flushes, so a tick
+  that comes to the pen's leaving 150 ms late finds the settle due while the stroke's last frames still wait for
+  the flush. While a refresh waits where the settle's rect is on screen, the tick leaves the settle due (editor.rs
+  `settle_waits_for_flush`); the flush sends the frames, and the next tick settles against a panel that has them.
+  Nothing is flushed from the tick; refreshes waiting elsewhere hold the settle back one pass at most (what waits
+  for the flush is one rect, which two of them can stretch across the stroke); and a settle an action forces
+  (Undo, a tap on the toolbar) is taken at once. The display's contract (display.rs): a platform answers the whole
+  rect unless it knows what it last gave the panel at every pixel of it, so one that keeps no record (the
+  default), or whose last frames may not all have reached the panel as written (a refresh refused or failed, a
+  rotation or inversion since, until a whole grayscale frame; a colour panel, whose live frames are not waited
+  for), refreshes all of it as before; one with a pen mode leaves it when it answers empty, as the grayscale
+  refresh would have (the status bar waits for it). display_fbink.rs answers from `g_shown`, the RAM shadow of the
+  bytes written to the framebuffer, row by row as `copy_row` writes them (`fbpack_level_span`); the simulator from
+  its panel. With Smooth the settle is the UI refresh of its whole rect, as before.
 - The Kindle display keeps the previous logical frame in physical order (+4.6 MB at 1860x2480).
   `fbpack_row` dithers only changed pixels for a FAST refresh. Unchanged gray image paper stays
   gray in the framebuffer, which DU leaves alone; earlier dithered ink stays as it was until the
@@ -144,9 +234,9 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   that changed (a save waits for the storage twice, so it follows the refresh). They are held back while
   the pen is near (any pen event until `IN_PEN_LEAVE`, or until a finger the touch panel lets through: that
   is never the pen's hand), a stroke or another gesture is in progress (`editor_busy`), or the driver is in
-  pen mode (`display_pen_mode_on`: it stays so past a stroke until a grayscale refresh is due, and
-  that refresh waits for the pen's last frame, so a refresh of the corner must not be the one that
-  ends it). Taking it down is not held back by the pen merely being near: a sheet opened under the pen
+  pen mode (`display_pen_mode_on`: it stays so past a stroke until a grayscale refresh is due or, with
+  Ink edges at Solid, a pause after writing sends nothing, and either waits for the pen's last frame,
+  so a refresh of the corner must not be the one that ends it). Taking it down is not held back by the pen merely being near: a sheet opened under the pen
   must not keep the corner over the sheet. A finger tap in the 14 mm corner square, or on the box's place with 4 mm around it (shown or
   not: `status_hit`), turns it on and off: decided at the lift, with the
   finger down in the zone, on no control (`editor_control_at`: the panel, or a link, but
@@ -196,6 +286,40 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   and softer edge, less valley filling at full pressure, and loose specks up to 0.4 r past the
   edge, hashed on page position and the stroke seed. brush_max_radius accounts for all of it.
 - Blend: "deposit" darkens only: dst = dst - (dst - ink) * a, applied per dab.
+- Ink edges (2.3, #320; Settings > Pen, settings.ini `ink_edges`): Smooth draws as above, as every version before
+  2.3 did. Solid, the default (#329), draws the solid pens' strokes in pure black with hard edges. The rule is
+  one function, brush.rs `brush_ink_solid`: ink with no graphite (not the pencils or charcoal), untextured (no
+  more grain than the marker's own 0.15,
+  `SOLID_GRAIN_MOST`, and no Tilt lightens), no colour of a palette (a stroke's ext[0] 0), and a darkest ink of
+  black or a dark gray (`255 - (255 - ink) * max(opacity_min, opacity_max) <= 64`): at the defaults the
+  ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen, never the highlighter, the eraser or an erase
+  stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
+  64 px copied from the canvas as the stroke first reaches them), by the deposit's very arithmetic, and a pixel
+  of the canvas becomes 0 once that is 16 (`SOLID_STEP`) or more below what the pixel was before the stroke;
+  every other pixel keeps its value, so nothing is lightened and a pencil line or a highlight beside the stroke
+  stays as it was. Erase strokes at Solid restore such black whole or not at all (Erase strokes, below). Drawn
+  live sample by sample or replayed, whole, in tiles, from a paste's first stroke or in compaction's pieces
+  (which share the stroke's shadow), the pixels are the same. The setting is read where a
+  brush begins (`brush_begin`, page.rs `stroke_brush_begin`, a thread-local `ink_edges()` that app_init and the
+  row set; Smooth until app_init sets it from settings.ini, before the first screen is drawn and before any
+  background job is forked, each child starting with the main thread's, so a test that draws without settings
+  draws at Smooth), so every picture on the screen follows it: the live frames, the settled page, a page drawn
+  whole, undo, the lasso, the Pages view, previews, cards and Live view. Exports draw inside
+  `ink_edges_as(InkEdges::Smooth, ..)` (export.rs `render_page_links`, which every PDF, PNG, share and mirror
+  page comes through, and a page made into a template's picture); grimoire-export never sets it. The renderer's
+  fingerprint is Smooth's whatever the setting (`page_ink_fingerprint` draws in the Smooth scope); Solid's is
+  `page_render_fingerprint_for(InkEdges::Solid)`: Smooth's with two pages drawn Solid folded in, the ink page and
+  a second one (`page_solid_fingerprint_page`) with white ink and the eraser over a solid line, a marker given
+  grain past the limit and a ballpoint given Tilt lightens, so a later change of the rule's answer for grain or
+  tilt, or of how erasing draws at Solid, moves it. The stamps of the screen's pictures (store.rs
+  `preview_stamp`, `render_tag`) name the one of the setting they were drawn under, so a kept drawing, a
+  preview or a card of the other setting is drawn again once, each when it is next used: a kept drawing as its
+  page opens, a preview as the Pages view shows it, and a notebook's card when the notebook is next opened and
+  left (editor.rs `refresh_library_thumb`: the card's source, thumb.src, is no longer its page's as the stamp
+  names it now), as the cards follow a paper drawn otherwise. Nothing runs per notebook when the setting
+  changes, at a start or as the Library opens, so until then the Library shows a notebook's card as it was drawn
+  under the other setting. A change made over an open notebook drops its undo patches and the pages kept in
+  memory and draws its page again at once (editor.rs `editor_ink_edges_changed`).
 - The eraser removes whole strokes it touches, or with `eraser_mode` 1 (Precise) draws erase
   strokes (below); one pen-down..up is ONE undo step. The eraser end of the pen
   (BTN_TOOL_RUBBER) and holding the side button (BTN_STYLUS) erase regardless of the selected
@@ -217,7 +341,11 @@ draws them. White ink and the precise eraser make them.
   each pixel (`canvas_restore_px`), never past it; a pixel a dab covers fully (coverage 0.999 or
   more) lands exactly on the paper. An erase stroke replays in stroke order like any other, so it
   takes away ink drawn before it, keeps the paper's lines (rules, staves, grid, dots) and leaves
-  later ink alone.
+  later ink alone. With Ink edges at Solid (2.3, #320; Brush model) a solid stroke's black (0 where the paper
+  is not) is restored whole or not at all, the mirror of the solid deposit: the restore Smooth would make goes
+  into the stroke's shadow, and the pixel takes its paper exactly once that is 16 (`SOLID_STEP`) or more above
+  0, else stays 0. So white ink or the precise eraser over solid ink leaves black or the paper, never a half
+  restored gray rim; every other pixel is restored as with Smooth.
 - The paper comes with the brush: `brush_set_erase` takes the paper under the canvas (NULL is
   white, right only for a canvas of ink alone). `stroke_brush_begin` starts a stroke's brush for
   drawing live and for a replay alike, so live drawing still equals re-rendering, as long as the
@@ -267,10 +395,17 @@ draws them. White ink and the precise eraser make them.
   page (tests/test_erase.c, `compaction_is_the_rule`). It only reads the page (the editor's undo
   history holds pointers to its strokes): leave the marked strokes out of a copy. Never call it on
   the UI thread: on the device a heavily erased page can take tens of seconds, past the watchdog's
-  15 s. Its read-only contract suits a forked child, as bgjob.c runs exports.
+  15 s. Its read-only contract suits a forked child, as bgjob.c runs exports. On a page with a stroke
+  Ink edges at Solid draws otherwise (page.rs `stroke_may_be_solid`) it checks under both settings,
+  each with its own reference: a stroke goes only when that changes neither drawing (highlights bring a
+  faint Smooth gray to the highlighter's own gray, as they bring the paper, and leave a solid black under
+  them as it is), so the page reads the same after under either setting, whichever setting is in force
+  when it runs (a page compacted under Smooth can keep a stroke only Solid shows). Such a page takes up to
+  twice the time and twice the canvases (the page and its ink layer, per setting).
 - Memory: a render whose region erase strokes reach allocates a copy of the paper there, up to the
   region's size (4.6 MB for a whole 1860x2480 page, in an export's child too); `page_droppable`
-  needs two page-size canvases (one on white paper) and the pieces of the strokes it draws.
+  needs two page-size canvases (one on white paper), four on a page with a stroke Ink edges at Solid draws
+  otherwise (one pair per setting), and the pieces of the strokes it draws.
 - tests/test_erase.c holds `k_look`, CRCs of erase-stroke renders recorded from the 1.1 engine
   (`GRIMOIRE_GOLDEN_PRINT=1 build/test/test_erase` prints a fresh table). FORMAT.md freezes how an
   erase stroke draws from 1.1 on: re-record it only for a change meant to alter that look before
@@ -761,11 +896,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   failed check, an unknown script line or a leftover `*.tmp` fails the build once every scenario
   has run, and a headless run waits for the PDF exports it started. A `# root: NAME` line starts a
   scenario from another scenario's data (d_persist, x_turn_calibrated and y_pagesize_1_ksc use
-  b_library's, s_passcode_once r_passcode's, y_pagesize_2_back y_pagesize_1_ksc's, z_language_kept
-  y_language's), `# env: K=V` lines set its environment (`GRIMOIRE_PASSCODE` in r_passcode,
+  b_library's, s_passcode_once r_passcode's, y_pagesize_2_back y_pagesize_1_ksc's,
+  y_rulings_2_other_size y_rulings_1_sideways's, z_language_kept y_language's), `# env: K=V` lines
+  set its environment (`GRIMOIRE_PASSCODE` in r_passcode,
   s_passcode_once, t_passcode_left_off and z_annotate_f_passcode, `GRIMOIRE_BG_DELAY_MS` in
   v_leave_from_editor, `GRIMOIRE_HOST` in y_koreader_hosted and y_koreader_not_hosted,
-  `GRIMOIRE_LANG` in y_language and z_language_kept, `GRIMOIRE_SIM_SIZE` in y_pagesize_1_ksc,
+  `GRIMOIRE_LANG` in y_language and z_language_kept, `GRIMOIRE_SIM_SIZE` in y_pagesize_1_ksc and
+  y_rulings_2_other_size,
   `GRIMOIRE_CHECK_FIT` and `GRIMOIRE_SIM_ADDRS` in y_all_screens), `# settings: key=value` lines
   go into its settings.ini, and a `# pdfs: N` line wants exactly N PDFs in its root's PDFs/ folder.
   The rule unsets the test hooks first, so nothing else of the caller's reaches them, and runs
@@ -826,7 +963,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   ink alone still matches the table. The papers that came after 1.0.0-beta (Cross grid, Isometric,
   Hexagon and Seyes rule) are recorded from 2.3.0 in a table of their own (K_LATER_PAPERS), Seyes's
   render unchanged since 2.2.0. The renderer's whole fingerprint, which every kept drawing, Pages
-  preview and Library card is stamped with, is recorded from 2.3.0 too (K_RENDER_FINGERPRINT).
+  preview and Library card is stamped with, is recorded too (K_RENDER_FINGERPRINT): from 2.3.0, and again
+  in 2.4, whose sample page of ink has a stroke of every tip variant (issue #375; 2.3.0's value is in the
+  comment beside it).
 - tests/test_format.c checks pages against tests/beta_format.h, a frozen copy of the 1.0.0-beta
   page reader and writer (the "Moving between versions" table in docs/FORMAT.md).
 - tests/test_font.c pins text renders by CRC, recorded at 56d931c: all printable ASCII in every
@@ -1300,8 +1439,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    came out corrupt (its WebM changed size mid-file). Viewers end with a bye when Live view stops
    (Stop on the card, 10 minutes without a viewer, Grimoire leaving: `app_shutdown` stops them
    before anything else, so no export child inherits a socket and the headless runner never waits
-   for one); on Linux they also have PR_SET_PDEATHSIG, and everywhere they end once their parent
-   has gone.
+   for one); on Linux (and in a build with the `linux-kernel` feature, PORTING.md) they also have
+   PR_SET_PDEATHSIG, and everywhere they end once their parent has gone.
    An icon-only chip says Live view is on: in the top right corner (inside the 50 px margin) on the Library,
    Share and the other screens, and beside the editor's panel on a notebook page (and none while a menu is
    in front of it); it is overlaid at the present like the toast, and the screen guard skips it
@@ -1351,14 +1490,117 @@ th, combining accents dropped), so Álgebra sorts among the A's; names that fold
 bytes. A name, folder or folders.ini line longer than 95 bytes is cut before the UTF-8 character
 that would cross the limit (`clean_line`).
 
+## The home: its header, app squares and rules (2.3, issues #319, #332)
+
+`library.rs` `draw_base`, with the kit's pieces in `globalui.rs`. Every band under the header is placed by one
+function from the band above it (`apps_top`, `title_rule_y`, `filters_top`, `section_break_cy`, `hair_rule_y`,
+`grid_top`; at the foot `fab_rect`, `foot_rule_y` and `pager_rects`), and the drawing, the hits and the
+scenarios' `library.home.*` keys (docs/SIM.md) all read them, so a tap lands where its control is drawn, upright and
+sideways, at every status bar size. The layout is the same in both themes and in a folder; the status bar's size
+moves everything under the header with it, and upright the cards stay two rows at every size.
+
+- **The header** is the one header (`gui_header`): the title (in a folder Back and the folder's name), then Search
+  and Settings at the far right. Nothing on the home opens What's new.
+- **The app row** is even squares (`gui_app_square`, `app_row_slots`, `home_row_squares`): 176 px at 300 dpi, as many
+  as fit between the margins with at least 40 px of paper between two, the same whole number of pixels between every
+  two, the row centred so its first square starts at the left margin and Show All, always the last square, ends at
+  the right one. An app's icon is drawn in a box a whole multiple of 64 px (`gui_app_icon_side`: 128 at 300 dpi), so
+  a package's 64 px icon is scaled by whole pixels. The Apps page lays its launchers out in the same columns.
+- **A long name** (`gui_app_label_fit`) is set whole where two lines can hold it: one line at the small size; else one
+  line at a smaller size down to four fifths of it where the face has sizes between (Classic's faces; Gothic's pixel
+  face has none); else two lines at the small size, broken at a space or between CJK characters. A name has the row's
+  step to fill, centred on its square; in the first and last columns only as much as stays inside the margins
+  (`launcher_label_w`), so a long name there takes the smaller size or the second line sooner. The row keeps two
+  lines' room under every square; a launcher's hit is what `gui_app_square` drew, its square and the box its name's
+  lines take (never wider than the step), so a tap on any letter lands on it and a press covers the whole name. A name
+  two lines cannot hold is broken or cut by font_draw_wrapped, which tells the fit check (make l10n-check runs every
+  language and style).
+- **The rules** (`gui_title_rule`, `gui_section_break`, `gui_hair_rule`, `gui_foot_rule`), each in the paper between
+  two parts, the title rule and the foot rule from the screen's left edge to its right (#337, the owner: "The outer
+  ones at least need to go all the way across the screen") and the two between them from margin to margin, the
+  section break's lozenge on the screen's centre: under the header the title rule (Gothic: 4 px black, 5 px of paper, 2 px black;
+  Classic: one 3 px line), as much paper over it as under it; between the app row and the sorting line the section
+  break, centred in the paper between the foot of the row's lowest name (one line or two) and the chips, which do not
+  move with it (Gothic: the divider under a Gothic sheet's title, a 2 px rule broken by a 16 px lozenge between two of
+  8, `ui_ornament`; Classic: one plain 2 px line of gray 102, a panel level darker than the light rule, no dots, which
+  a screen that pages could take for page dots); under the sorting line the light rule, 2 px of gray 136 (a panel
+  level) in both; and over the foot the title rule turned over (Classic: one 3 px line), placed from the + button so
+  40 px of paper stay between them. No mark lies in a hit's rectangle, so a press's fast refresh (black and white
+  only, `app_press_feedback`) never sends one; they change only when the whole home is drawn again.
+- **The foot**: the page arrows and "Page N of M" stand on the + button's centre line. The + button
+  (`gui_fab`) is Gothic's carved black square and, in Classic, a black rectangle with the theme's round corners
+  (`gui_radius`), the same size; an app's `fab` (docs/APPS.md) is drawn by the same function.
+- **The cards**: a card's picture (a notebook's page, a folder's picture) is held to the frame's shape, Gothic's cut
+  corners or Classic's round ones: `card_frame` paints the paper back outside the shape (`ui_frame_outside`) before
+  the outline, so nothing of a picture shows past the frame.
+
+## A notebook's status bar, the toolbar above it, and one size of text (2.3, issue #337)
+
+`globalui.rs` `gui_status_bar_transparent`, `gui_status_groups_layout`, `status.rs`, `editor.rs` `compose`,
+`editor_bar_heal`. The bar is the plain one of #225: white on every screen, and in a notebook drawn over the page with
+no background. A gray band behind it and, sideways, its items on the desk beside the page ("side mode") were built
+and tried on the Scribe and dropped for 2.3 (the owner: "would it be easier to just drop the gray shade and split box
+entirely? if that's what we have to do we can try that look again", then "Yes, drop everywhere"): on the panel the
+band kept traces of what was drawn onto it or taken off it, which on white do not show.
+
+- **Over a notebook's page.** `compose` draws the bar last, over the page and whatever else reaches the strip, with
+  no background, so the page and its ink show through; `status_reserved` stays 0, so the page keeps the whole screen
+  beneath it, and ink written in the strip goes into the page and shows at once, its live frames reaching the strip as
+  anywhere on the page. A draw of part of the strip repeats the time the whole strip was drawn with
+  (`status_bar_time`). The bar is drawn only inside the rect being composed, where the page was just drawn again
+  under it: drawn over itself outside it, its text's edges would darken on the screen, and a later refresh of that
+  part would show them darker. A screen that covers the page draws a bar of its own (Settings, the Pages view, the
+  editor's Display sheet), and the notebook's is not drawn over it.
+- **One size of text.** The time, the date and the battery's percent are all at `status_text_px`, the time's size (the
+  owner: "make the time and date the same size as well as the batt percentage", "all text in status bar same size"):
+  38 px at the medium bar, scaled with the bar's size (35 px small, 45 px large); only the time is bold, the date is
+  gray 90 as before and the percent black. The bar's height does not change. The date's box runs from after the time
+  to the middle of the screen; on a Scribe upright (1860 px) the widest time of a day and the widest date of a leap
+  year leave it at least 485 px to spare in English, Spanish, Japanese and Polish at every size, both themes and both
+  clocks (globalui.rs's unit test, which also draws them with the fit check's hook), and the text stands centred in
+  the bar with room above and below at every size.
+- **The toolbar stands above the bar.** The owner: "the toolbar must be above" the bar. The toolbar (its grip and
+  collapse button included) and the popups it opens beside it (the tool picker, the Widgets popup, a pen's quick sizes
+  card) are `editor_bar_above`: the bar is drawn round them, never over them. No group of the bar's stands under the
+  toolbar, so none is ever cut: a group the toolbar comes within `gui_gap` of in the bar's rows steps aside along the
+  bar, `gui_gap` clear of it (`gui_status_groups_layout`: Wi-Fi, Bluetooth and the battery to the toolbar's left, past
+  the time and the date too, and the time and the date to its right), and is left out where there is no room for it;
+  a popup standing over a group's box leaves that group out while it is up (`editor_status_groups`). Each group's box
+  is the group at its widest (`gui_status_group_widths`: the time over every minute of a day, the date over every day
+  of a leap year, the right group with every item the device has at every percent; measured once per size, clock,
+  theme, font and language), so a group beside the toolbar never moves at a minute. The layout is decided with the
+  toolbar where it rests (where a drag of it started, while the drag goes on: the toolbar is drawn over the groups
+  then). Where the groups move (the toolbar put down near one, collapsed or grown by a pin, a popup opened over one or
+  closed), `editor_bar_heal`, at the next flush, composes the groups' old and new boxes and joins them to that flush's
+  refresh in grays; it waits while the pen is near or a stroke goes on (`status_busy`), as the minute does. Their
+  controls take a finger there as any notebook control in the top strip does (quick.rs asks `editor_control_at`) and
+  the pen as anywhere, and a press look on one is sent whole.
+- **Sheets start below the bar.** A sheet's card starts a gap under the bar (`gui_sheet_top`, 20 px: `sheet_rect`,
+  `paper_sheet_rect`, the Files Delete question's move), and Custom music, the tallest sheet, 8 px under it
+  (musicbuild.rs `sheet_top`), so sideways at the small bar it keeps the rows it had; no sheet stands over the bar's
+  items.
+- **Hiding it.** A tap on the bar hides it (`status_on` off) and a tap on the top strip brings it back (`status_on` and
+  `status_in_notebooks` on), each saved, so the next notebook opened, this one opened again and a restart keep the
+  choice; the owner: "make the status bar save the previous setting on/off when in notebooks but still on the first
+  time". The first time is a fresh start (`status_on` is on by default) and the first start after an update from 2.2
+  or earlier: the version 5 upgrade (store.rs `settings_upgrade`, run after the retired `status_mode` is read) sets
+  `status_on` once in a file with a `settings_version` of 1 to 4, whatever it held (0 there was 2.2's corner clock
+  turned off); a file at version 5 keeps what a tap saved (docs/FORMAT.md). Settings > Sleep & Clock > Status bar's
+  "Hide status bar inside Notebooks" (`status_in_notebooks`) hides it too; its row is on while either hides the bar,
+  and turning it off brings the bar back. A tap redraws the screen (`app_redraw`), as before #337.
+
 ## What's new, the About sheet (2.0.0; every version's notes, 2.1.0)
 
 `about.rs`. The notes are a file for each version, `docs/whatsnew/VERSION.md` (2.1.0; until then the one
 docs/WHATSNEW.md), compiled in, each a small Markdown: `# ` the title, `## ` a heading, `- ` a bullet, other
 lines a paragraph, `{signature}` where the owner's signature goes. They are the owner's text, not translated.
-The bat in the Library's top bar (or the name beside it) opens What's new as a card hanging from the bat: What's
-new and the version, this version's notes (each heading with its first bullet; notes without headings, every
-bullet and paragraph), the signature, Read all and Dismiss.
+Through 2.2 the bat in the Library's top bar (or the name beside it) opened What's new as a card hanging from the
+bat: What's new and the version, this version's notes (each heading with its first bullet; notes without headings,
+every bullet and paragraph), the signature, Read all and Dismiss. Since 2.3 What's new is a full screen of its own
+(`about_draw`: every version down the left, the notes of the one picked at the right). It opens from the Apps
+page's What's new (Show All on the home), and by itself once after an update. From #319 the bat stood left of the
+home's title and a tap on it or on the title opened What's new; since #332 the home has no bat and nothing on it
+opens What's new (the next section).
 
 - **The notes, a file a version** (2.1.0). build.rs lists `docs/whatsnew/*.md` into `NOTE_FILES`, each with
   the date of CHANGELOG.md's `## VERSION (YYYY-MM-DD)` heading (`unreleased` for `(unreleased)`, none
@@ -1605,7 +1847,10 @@ from the colour page measured above with about 60 MiB of headroom; previews and 
 writer 128, two copies of a 24 MB font; a file's preview 128, a picture or a font read whole; a file copy 64;
 compaction and the default 256; a picture job 512, above its own tighter cap), applied after `child_setup` for each bgjob child, the detached child, the share server's render children
 (128 MiB) and Live view's viewer children (64 MiB). A child that cannot read its own size (`/proc/self/statm`) is
-capped at 1 GiB plus its margin, never left without one. Both caps are Linux's; the host build applies nothing.
+capped at 1 GiB plus its margin, never left without one. Both caps are a Linux kernel's: a build with the
+`linux-kernel` feature (PORTING.md) applies them too, except that a child there that cannot read its size gets no
+address-space cap (an allocator there may hold more than 1 GiB from the start); the host build on macOS applies
+nothing.
 The CI job `sandbox` mirrors a Scribe-sized colour page under the real cap. The mirror logs its pages, how many it
 drew, its time and `VmHWM` ("bg: export of ...: N pages, D drawn, T ms, VmHWM K kB").
 
@@ -1935,6 +2180,16 @@ switches to the other one, fitted (2.0.0-beta.2: there is no "Fit:" label any mo
 fits again). Only All and Adjacent are saved (graph.ini still writes
 mode=around for Adjacent).
 
+The Graph of all notebooks (2.4.0, issue #381; docs/beta2/GRAPH-ALL.md section 12) opens at most at 1x, and
+in View: All arranges its groups for the screen, in the view only: each notebook's groups side by side in a card
+under its one name, the cards in rows in the order the notebooks were made, as many a row as suit the plot's
+shape, each group moved whole (graph-all.ini keeps the layout's places, and nothing is written). Each name is a
+tag in the theme's button frame, placed after the selected and open pages' labels and before the others, over
+its notebook's groups (or, for a notebook whose pages are all in other notebooks' groups, by its pages in one); a
+tap on it fits the view to that notebook's pages, a second tap the whole map again. Page labels go right of
+their dot when they can, never nearer another dot than their own nor over a dot's marks, and over a link line
+only when no free spot is clear of one.
+
 Nested Library folders are logical slash-separated paths stored in notebook metadata and
 folders.ini. Notebook IDs and physical directories stay fixed. A subtree rename validates all
 new paths and collisions before writing, retaining original metadata for rollback on write failure.
@@ -2206,6 +2461,34 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   that still finds a drag with no owner ends it as a cancel and is swallowed (`sel_down`). Its log line: `lasso:
   drag samples= shows= px= inked= copy=`. Probes: `editor.drag_samples`, `drag_shows`, `drag_shown`, `drag_inked`,
   `drag_copy`, and the runner's `live.frame.stale` (Live view's frame against the screen).
+- Turns (2.4, issue #375; select.rs `sel_turn`, lasso.rs `Turn`, `turn_spot`, `lasso_turned`, `link_turned`, brush.rs
+  `brush_tip_turned`): under a selection the bar has a second row, Rotate left, Rotate right, Flip horizontal and
+  Flip vertical (`SelBtn::TurnLeft` ...; `layout_bar` shares the bar's width among them, their labels at the size
+  the longest needs). A turn is a move whose group is turned first: the eight turns and flips of a square as an
+  integer matrix about the page's origin (a point's coordinates swapped and negated, nothing rounded), then put
+  back about the middle of the selection's box by whole pixels (`turn_spot`; an odd difference of width and height
+  rounds half a pixel up and left, the same for every turn of that box), moved onto the page where the turned box
+  would pass an edge. A quarter turn of a box taller than the page is wide, or wider than it is tall, is refused:
+  its button is greyed and its tap does nothing (`btn_on`); a flip always fits. Through `sel_place_from`, as a move
+  and a resize go: one undo step, the carried erasing turned with the ink, carried link areas and outlines turned
+  (`link_turned`, then `link_placed`), the selection following its ink. What has a direction turns with the points:
+  each point's tilt (a vector in the page's frame), and the tips with one (`brush_tip_turned`: the fountain pen's
+  italic nib, four variants; the calligraphy pen's upright lean, two; the highlighter's fixed edge, vertical or
+  flat), so a turned stroke draws as the stroke drawn and turned (test_lasso_turn: within a gray level, pixel for
+  pixel; grain that belongs to the paper shows the tooth of its new place, as a move's). A version that does not know
+  those tips draws them with their tools' current tips, so the renderer's fingerprint page has a stroke of every
+  tip variant (page.rs `page_ink_fingerprint_strokes`): the pictures 2.3 keeps of a page with turned strokes are not
+  2.4's, nor the reverse, and 2.4 draws every preview, card and kept drawing again once. Exactness: moving a turned
+  point back onto the page is an f32 sum, so a turn of the last turn's result would round again; instead the
+  selection keeps itself as it was before its first turn (`TurnBase`: the group lifted then, its box, every turn
+  since together, and the ids and link seeds the last turn left, which it holds only while they are the
+  selection's), and each turn puts that group down turned by all of them, so four quarter turns or two flips give
+  back the very points and the box where it was. A move, a resize, a paste, a new lasso, the mode button, an undo,
+  Done or a page change drops it. No handle turns freely: a free angle would leave the axis-aligned box and link
+  areas and the nibs' fixed directions, which only quarter turns and flips keep. Probes: `editor.sel_turns` (the
+  turns the row can do now, by their `tap panel select.` names: `rotate-left`, `rotate-right`, `flip-h`, `flip-v`),
+  `editor.sel_turn` (every turn since the selection was made, together: `none`, `right`, `half`, `left`, `flip-h`,
+  `flip-v`, `flip-d`, `flip-a`). Log: `lasso: turn <turn> total <turns> dx= dy=`.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
   stroke is judged by (`judged_samples`, shared with the lift; lengths in fixed point, 1/64 px) keeps its
   winding as the integer sum of the lasso's edges' contributions, computed with the one crossing expression
@@ -2676,18 +2959,18 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   not empty, at most 255 bytes, none of `/ \ : * ? " < > |`, no control character, no leading or trailing space,
   no trailing dot, no leading dot (a hidden name Files never lists), and a file keeps its extension in any case.
   It names the first rule broken (`NameRule`), so the screen can say which.
-- **Never a hard delete.** Trash is one rename into a new folder `trash/files-<YYYYMMDD-HHMMSS>-<4 hex>/`, beside
-  its record `.grimoire-trash` (`from=`, `time=`), written with `O_CREAT|O_EXCL|O_NOFOLLOW` and synced before the
-  rename; a failure removes both, so nothing is left. Cut off between the record and the rename (a crash), the
-  item never left: the entry is listed with its record, and Restore removes it, as it does an empty `files-`
-  folder (`Restored::Nothing`, the one case where it puts nothing back). Restore reads the record strictly (a
-  plain file, 4 KiB at most, `O_NOFOLLOW|O_NONBLOCK`), puts the item back where it was when that folder is still
-  there, allowed and not held by an import (a name taken gets " 2", " 3"...), else says why (`FolderGone`,
-  `BadRecord`, `Refused`, `Busy`); a notebook goes back to `notebooks/<id>` from the name `store_delete` gives it
-  or from a record naming that folder, refused while the id is taken. The only removals: the record and its
-  emptied folder after a restore. Pages in the trash are listed, never restored (their place was never kept).
-  The trash is listed by `FsListing` in its slices and read by name alone (`fsview_trash_entries`, newest first
-  by the time in each name); a row's record is read only for the rows on screen (`FsStorage::trash_record`).
+- **Never a hard delete outside the trash.** Trash is one rename into a new folder `trash/files-<YYYYMMDD-HHMMSS>-<4
+  hex>/`, beside its record `.grimoire-trash` (`from=`, `time=`), written with `O_CREAT|O_EXCL|O_NOFOLLOW` and synced
+  before the rename; a failure removes both, so nothing is left. Cut off between the record and the rename (a crash),
+  the item never left: the entry is listed with its record, and Restore removes it, as it does an empty `files-` folder
+  (`Restored::Nothing`, the one case where it puts nothing back). Restore reads the record strictly (a plain file, 4 KiB
+  at most, `O_NOFOLLOW|O_NONBLOCK`), puts the item back where it was when that folder is still there, allowed and not
+  held by an import (a name taken gets " 2", " 3"...), else says why (`FolderGone`, `BadRecord`, `Refused`, `Busy`); a
+  notebook goes back to `notebooks/<id>` from the name `store_delete` gives it or from a record naming that folder,
+  refused while the id is taken. The only removals: the record and its emptied folder after a restore, and the Trash
+  place's Empty trash ("Files: Empty trash", below). Pages in the trash are listed, never restored (their place was
+  never kept). The trash is listed by `FsListing` in its slices and read by name alone (`fsview_trash_entries`, newest
+  first by the time in each name); a row's record is read only for the rows on screen (`FsStorage::trash_record`).
   docs/FORMAT.md, The trash, has the names and the record.
 - **The copy job, `BgKind::CopyFile = 10`** (`bgwork_copy.rs`; 9 is the file previews', below). The request
   (`copy_request`, UI thread) refuses a source in a place a pick never takes from (a name ending in a dot or a
@@ -2995,9 +3278,10 @@ Templates and Photos sheets) offers none of it.
   held item) turns the card into the Library's question, drawn as its sheet (`sheet_rect`, `ui_sheet`): `Delete "name"?`
   (a long name cut with "..." so the question mark stays), "Delete (moves it to grimoire/trash)" and "Keep it". Keep it,
   a tap outside the sheet, Esc and Back move nothing. Only its Delete moves the item: the check again,
-  `FsStorage::trash`, then "Moved to grimoire/trash" and its row gone. Restore undoes it. The trash is cleaned over USB,
-  and a `trash` folder removed whole there is made again as Files opens (as every start makes it; a link at its name is
-  left alone and refused), so Delete does not fail until the next start.
+  `FsStorage::trash`, then "Moved to grimoire/trash" and its row gone. Restore undoes it, until the Trash place's Empty
+  trash deletes it for good ("Files: Empty trash", below). A `trash` folder removed whole over USB is made again as
+  Files opens (as every start makes it; a link at its name is left alone and refused), so Delete does not fail until the
+  next start.
 - **The question is seen before it is answered.** The tap that opens it changes at once what the next tap lands on, and
   the panel shows the question later (a frame takes about 270 ms to show, docs/INK-PERFORMANCE.md), so the second of two
   taps at one place on the card's Delete would answer a question nobody saw. Two things keep it from that, wherever the
@@ -3046,8 +3330,9 @@ Templates and Photos sheets) offers none of it.
   the root or the Trash place first shows in a session and again after each write: regular files at any depth by their
   size (a `files-...` entry counts its item, not its record), no link followed or counted, nothing on another device
   or deeper than 16 folders entered; an entry's size shows once it is read to its end, the total once the walk is
-  through. A file's, folder's or notebook's entry has a card: its name, size and date, and Restore alone (no Empty, no
-  delete: the trash is cleaned over USB). A page's entry has none (its place in its notebook was never kept).
+  through. A file's, folder's or notebook's entry has a card: its name, size and date, and Restore alone (no delete of
+  one entry: the place's Empty trash deletes them all, "Files: Empty trash", below). A page's entry has none (its place
+  in its notebook was never kept).
 - **Restore** (`FsStorage::restore`, after the check): a file or folder goes back where its record says, " 2" when its
   name is taken there: "Restored to %s." with its folder. A notebook (the name `store_delete` gives it, so the
   Library's deletes come back too, or the record form) goes back to `notebooks/<id>`; then `store_restored` gives it "
@@ -3086,6 +3371,96 @@ Templates and Photos sheets) offers none of it.
   row, upright and sideways: the question up and the item where it was; its Delete once it has been shown).
   `test_sec_font_verdict.rs` has the renamed font's verdict: no new check, in Grimoire's own folder and in the cache,
   and at the app's next start.
+
+## Files: Empty trash (2.3, issue #330)
+
+The trash's life: an entry comes in by one rename (the Library's Delete of a notebook, `<id>-<time>`; the Pages view's
+Delete of a page, `<id>-p<page>-<time>`; Files' Delete of a file or folder of Grimoire's own folders, its
+`files-...` folder with the record), the Trash place lists it with its size and date (the newest 5,000), Restore puts
+a notebook, file or folder back, and Empty trash deletes every entry the place lists, for good. Nothing else of
+Grimoire's removes anything there (docs/FORMAT.md, The trash). Before 2.3 the owner emptied it over USB.
+
+- **Where it is.** The Trash place's path bar has no Sort, Show or View chip (it keeps its own order and lists all it
+  holds), so its one chip, at the bar's right as the other places' chips are, is Empty trash (`B_EMPTY`), drawn in the
+  same chip (`draw_path_bar`). It shows only while the place lists an entry, once the trash's size walk is through (the
+  question says it), and while no Empty trash is queued or running (`Browser::empty_offered`): an empty trash has none.
+  The chip comes with no new draw of the rows: the tick draws the path bar again when it comes or goes (`empty_tick`).
+- **It asks first**, in the question's sheet the Delete question uses (`sheet_rect`, `ui_sheet`, the same wait before it
+  takes an answer, `app_ask`): "Empty the trash?", under it "12 entries (3.4 MB) will be deleted for good." (the rows it
+  lists and their bytes from the walk, `TrashSizes::sum_of`, as the question opened; each row's size is rounded up to a
+  whole KB on its own and the total once, as the root's Trash row is, so the rows can add up to more than the question
+  says), then Empty trash (the act, framed as the Delete question's Delete) and Cancel. Cancel, a tap outside the sheet,
+  Esc and Back ask nothing.
+- **The job**, `BgKind::EmptyTrash = 13` (`bgwork_empty.rs`, `FsStorage::empty_trash`). The question's Empty trash keeps
+  the names of the entries the place lists (`empty_request`) and queues the job as one the user waits on; the child is a
+  fork, so it has the names. It opens the trash by the walk and checks its identity (a trash that is a link, or not the
+  folder `FsStorage::open` noted, is not emptied), and acts only on the names it was given, each one name, no dot-name:
+  never the trash itself, never an entry that came in since (it is not named), never anything outside. An entry the
+  place does not list (a link or anything else not a folder or a file at the trash's top, a name that is not UTF-8, a
+  dot-name) is never named, so it stays after Empty trash. A page's file, or an entry that is a link, is one `unlinkat`
+  of the name (a link goes as a link). A folder entry is opened (`O_DIRECTORY|O_NOFOLLOW`, on the storage's device), its
+  lock taken (below), moved in one rename into `trash/.grimoire-emptying/` under a number, checked to be the folder
+  opened (anything swapped in meanwhile goes back and is left), and only there emptied through its descriptor
+  (`clear_dir`: each name looked at with no link followed, a folder entered `O_DIRECTORY|O_NOFOLLOW` on the same device
+  and at most `EMPTY_DEPTH`, 64, down, anything else unlinked as itself) and removed. At the end the staging folder
+  goes, and the trash folder is synced.
+- **Busy entries are left.** A restore, a delete writing its `files-...` folder, and the job each hold the entry's
+  folder's advisory lock (`flock`, `EntryLock`) while they work on it, and each leaves an entry whose lock another
+  holds: the job counts it as left and goes on, a restore says "Couldn't restore.". This holds across processes too (the
+  detached child Grimoire leaves at exit, a run started after it). On a storage that has no advisory locks nothing is
+  held; there, as everywhere, the Trash place offers no card (no Restore) and no Empty trash while a job of its run is
+  queued or running, and the staying notice "Emptying the trash..." says it works. One job at a time holds the staging
+  folder's own lock; another finds it held and does nothing.
+- **Slices.** It holds the only background child while it runs, so a run takes at most `EMPTY_SLICE_MS` (2 s by the
+  machine's clock), then ends `CODE_MORE` (3) and is queued again behind whatever ranks higher (an export, the mirror;
+  its next runs rank with the imports' slices), as a PDF import's slice is. Each run removes something (the time is
+  looked at after each name), and goes on from the first name the run before did not look at (`next` in its count), so
+  each name is looked at once. Measured on the development Mac, a busy one (`rust/tests/test_empty_trash.rs`, printed;
+  four entries in five a page's file, one in seven a notebook's folder of six files, the rest a file's with its record):
+  10 entries in under 1 ms, 1,000 in 170 to 200 ms, 5,000 in 0.85 to 1.1 s, each in one run. The Kindle runs such work
+  several times slower (docs/beta2/PIXEL-LASSO.md, 5 to 8 times; docs/beta2/GRAPH-ALL.md, 20 to 30 times as the safer
+  figure, storage costs not measured there), so 5,000 entries take some 5 to 30 s on it: up to fifteen slices, with
+  whatever else was queued run between them. An export or the mirror asked for meanwhile waits at most one slice; Files'
+  previews (a Covers screen's tiles), the packages' pictures and the Pages view's previews rank after the slices, so
+  they wait for the whole job (some 5 to 30 s for 5,000 entries on the Kindle), while the staying notice says it works.
+  A confirmed Empty trash still running or queued when Grimoire ends goes on in the detached child, its slices back to
+  back.
+- **Cut short** (the power, a killed child): what is left is a trash with fewer entries, every one listed whole and
+  restorable, since a folder entry leaves the listing in one rename before anything in it is removed. At most the entry
+  being removed is half gone, in the staging folder, which no listing shows (a dot-name) and nothing restores from, so
+  no half notebook can be restored into the Library; the next Empty trash removes what that folder holds first. Its
+  bytes count in the root's Trash size meanwhile.
+- **Its end.** Each run adds what it did to `root/.cache/trash-emptied` (entries, bytes of their files, names left, the
+  next name; a `files-...` entry's record is not counted, as the size walk leaves it out, so the toast frees what the
+  question said; a file that has another link outside the trash, on a storage with links, is counted by its size as the
+  walk counts it, though its data stays) under its request's tag (`job=`: the process, the time and the requests made
+  before, given by `empty_request`); a run reads only a count under its own tag, so a count another request's runs wrote
+  (the detached child of a session before, still at work) never moves this request's next name or its toast's figures.
+  At the last run's end (done or failed) `poll_jobs` reads it (`empty_finished`, which removes its own), and the toast
+  says what went and what was freed ("Deleted 12 entries, freed 3.4 MB.", 0 KB for nothing), wherever the user is; when
+  that last run failed (its exit status, `bg_last_exit`, not 0: the trash could not be opened or written, or another
+  Empty trash held its staging folder) and no run deleted anything, it says "Couldn't empty the trash." instead. Files,
+  when it is up, reads the trash again in its slices (`trash_emptied`: the rows, the size walk, the free space), and the
+  Trash place says "The trash is empty." when nothing is left (`none_text`). The Files card's free space is read again,
+  and Settings > System > About reads the storage's figures as it is drawn.
+- **Words** (English in Spanish, Japanese and Polish until they are translated): Empty trash, Empty the trash?, %d
+  entry (%s) will be deleted for good., Emptying the trash..., Deleted %d entry, freed %s., Couldn't empty the trash.,
+  The trash is empty. Reused: Cancel, %d KB.
+- **Logs** (no names): `bg: the trash's emptying: N entries, N KB, N left, in T ms`, each run, and `files: the trash's
+  emptying ended: ...` at the end.
+- **Tests**: `rust/tests/test_empty_trash.rs` (exactly the named entries go and nothing outside; links in the trash,
+  to a file and to a folder outside, go as links and their targets stay; an entry a restore holds stays, and a restore
+  leaves one the job holds; an entry that comes in during the job stays; a run cut short inside an entry leaves it out
+  of the listing and the next run removes it first; names not the trash's own, and a trash that is a link, are
+  refused; a job that finds the staging folder held by another, run as the app runs it, deletes nothing and says so;
+  the times), `browser.rs`'s unit tests (an empty trash offers no Empty trash; the question counts the rows,
+  Cancel asks nothing, its Empty trash asks the job for the rows, and no card or chip while it is queued),
+  `bgwork_empty.rs`'s (the toast), and the scenarios `files_44_empty_trash` (a notebook, a page and a file deleted, then
+  emptied: the toast, the place empty, the Library as it was), `files_45_empty_trash_cancel` (Cancel and a tap outside,
+  in Classic), `files_46_empty_trash_es_fit`, `files_47_empty_trash_ja_fit` and `files_48_empty_trash_pl_fit` (each
+  text checked for fit), `files_49_empty_trash_failed` (the staging folder held: "Couldn't empty the trash.", both
+  entries still listed and restorable), `files_50` to `files_52` (that toast's fit in es, ja and pl) and
+  `files_53_empty_trash_size` (a photo of 3 KB: its row, the question and the toast each say 3 KB).
 
 ## Files: previews and the Covers view (2.2, issue #145)
 
@@ -3178,10 +3553,10 @@ may cost is held to a few seconds a file, behind every other job.
   one Ui refresh of the union of those tiles, the mode a list's rows fill in with, as a refresh that fills in by
   itself (`app_invalidate_filling`): counted toward the cleaning Full like any Ui, and never itself promoted to
   it, so no whole-panel flash lands in the middle of a screen that is arriving; the next refresh a tap asks for
-  is the Full instead. A screen of previews costs one refresh when they come within 2 s, and one more for every
-  2 s they take. Nothing is drawn under an open card: its close (and its opening) refreshes the tiles that
-  changed meanwhile together with the card's rect, whichever row closes it (Cancel, or a picture's Use as
-  template or Use as photo, `copy_in`).
+  is the Full instead. The platform hears that nobody asked for it (`display_unasked`). A screen of previews
+  costs one refresh when they come within 2 s, and one more for every 2 s they take. Nothing is drawn under an
+  open card: its close (and its opening) refreshes the tiles that changed meanwhile together with the card's
+  rect, whichever row closes it (Cancel, or a picture's Use as template or Use as photo, `copy_in`).
 - **The notice** "Making previews..." (`NoticeKey::Previews`, on the Library's screen that asked) stays while a
   preview the screen asked for is being made, from its first second on, as "Loading..." does; not while the
   screen's jobs only wait behind other work, whose own notice shows.
@@ -3843,8 +4218,8 @@ rounded to 0.01 and clamped to 0.10 .. the width (a constant-width tool stays mi
 finite falls back to the tool's default ratio), so a pressure range tuned in Pen feel is kept; the other eleven
 fields are untouched. The rounding and the 0.10 floor mean a run of different picks can drift the min a little.
 The lit chip is the one whose width is `size_max_mm` within 0.005, whatever the min. The chips, full-pressure
-widths in mm, smallest first (pens: the ISO sqrt(2) pen-width series, each step about 1.4x; the mechanical
-pencil: lead sizes; the eraser: doubling, screen mm, 12 the format's largest); a tool's default max is always
+widths in mm, smallest first (pens: the ISO sqrt(2) pen-width series, each step about 1.4x; the Ink pen: its
+own steps of about as much, with its default 0.55 in the middle; the mechanical pencil: lead sizes; the eraser: doubling, screen mm, 12 the format's largest); a tool's default max is always
 one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair still at its old default, FORMAT.md):
 
 | Tool | 1 | 2 | 3 | 4 | 5 |
@@ -3853,12 +4228,14 @@ one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair 
 | Mechanical pencil | 0.3 | 0.5 | 0.7 | 0.9 | 1.3 |
 | Charcoal | 0.5 | 0.7 | 1.0 | 1.4 | 2.0 |
 | Ballpoint | 0.25 | 0.35 | 0.5 | 0.7 | 1.0 |
-| Fineliner | 0.25 | 0.35 | 0.5 | 0.7 | 1.0 |
+| Ink pen | 0.28 | 0.4 | 0.55 | 0.8 | 1.1 |
 | Marker | 0.7 | 1.0 | 1.4 | 2.0 | 2.8 |
 | Fountain pen | 0.5 | 0.7 | 1.0 | 1.4 | 2.0 |
 | Calligraphy pen | 1.0 | 1.4 | 2.0 | 2.8 | 4.0 |
 | Highlighter | 2.0 | 2.8 | 4.0 | 5.6 | 8.0 |
 | Eraser | 1 | 2 | 4 | 8 | 12 |
+
+(The fineliner, offered nowhere since 2.3.0-beta.2, keeps its row in `PRESETS`: 0.25, 0.35, 0.5, 0.7, 1.0.)
 
  `settings_save`
 runs a pass of the loop after the card's close was presented (`qs_save`). White ink shares its pen's sizes (the

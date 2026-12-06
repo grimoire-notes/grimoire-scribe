@@ -53,7 +53,7 @@ impl NotebookInfo {
     }
 }
 
-pub const SETTINGS_VERSION: i32 = 4;
+pub const SETTINGS_VERSION: i32 = 6;
 /// pens pinned to the editor's panel, at most
 pub const PANEL_PINS_MAX: usize = 3;
 
@@ -137,8 +137,8 @@ pub struct Settings {
     /// hides it there, and another tap on the top strip brings it back; the state is saved. Settings
     /// > Sleep & Clock > Status bar can also turn it back on. The other screens' bars are always shown.
     pub status_on: bool,
-    /// and how large it is: 0 small, 1 medium, 2 large (settings.ini status_size). The size scales
-    /// the whole top status bar too, not just the corner clock (globalui.rs).
+    /// and how large it is: 0 small (the default since 2.3, #329), 1 medium, 2 large (settings.ini status_size). The
+    /// size scales the whole top status bar too, not just the corner clock (globalui.rs).
     pub status_size: i32,
     /// and in which corner of the page it sits: 0 top left (the default), 1 top right, 2 bottom right,
     /// 3 bottom left (settings.ini status_corner; the tap zone follows it)
@@ -187,10 +187,11 @@ pub struct Settings {
     pub whatsnew_due: bool,
     /// One-time hints already shown, a bitmask (settings.ini hints; bit numbers: docs/FORMAT.md).
     pub hints: i32,
-    /// The home app row's order, most recently used first (settings.ini `recent_apps`): Files,
-    /// Share, Settings, and installed app packages as `pkg:<id>`, comma separated. A core app missing
-    /// from the line follows in the default order; an app package the package index no longer has is
-    /// ignored when the row is built.
+    /// The apps in the order they were used, most recently used first (settings.ini `recent_apps`):
+    /// Files, Share, Settings, Package Store, and installed app packages as `pkg:<id>`, comma
+    /// separated. A core app missing from the line follows in the default order. The home app row
+    /// takes only the packages' order from it, after Files, Package Store and Share (library.rs
+    /// home_apps, #319); an app package the package index no longer has is ignored there.
     pub recent_apps: FixedStr<512>,
     /// The eye: dotted boxes over the page where a finger tap follows a link (settings.ini link_areas).
     pub link_areas: bool,
@@ -225,6 +226,11 @@ pub struct Settings {
     /// at, by `pdfwork::Gamma`'s index (settings.ini `pdf_gamma`, `Gamma::NAMES`: absent at Off, the default; a value
     /// this build does not have is Off and is written back as it was).
     pub pdf_gamma: i32,
+    /// Ink edges (2.3, #320): how the solid pens draw, by `InkEdges`' index (settings.ini `ink_edges`,
+    /// `InkEdges::NAMES`: absent at solid, the default (#329), so a file without the line, 2.2's among them, reads as
+    /// Solid; a value this build does not have is Smooth and is written back as it was). brush.rs reads it from
+    /// ink_edges(), which app_init and the Settings row set.
+    pub ink_edges: i32,
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -314,12 +320,13 @@ fn app_order_canonical(v: &[u8]) -> String {
     parts.join(",")
 }
 
-/// The home app row's four built-in apps, most recently used first.
+/// The four built-in apps' tokens in recent_apps (Files, Share, Settings, Package Store), most
+/// recently used first. The home app row does not follow them since #319 (library.rs home_apps).
 pub fn settings_app_order(s: &Settings) -> [i32; 4] {
     app_order_from(s.recent_apps.as_str().as_bytes())
 }
 
-/// One entry of recent_apps in the order the file names it, for the home row's interleaved order.
+/// One entry of recent_apps in the order the file names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecentApp {
     Core(i32),
@@ -366,9 +373,9 @@ fn rewrite_recent(s: &mut Settings, text: String) -> bool {
     true
 }
 
-/// Move a built-in `app` (0 Files, 1 Share, 2 Settings, 3 Package Store) to the front of the
-/// home app row. Every other app keeps its place, including installed packages. Returns false
-/// when nothing changes.
+/// Move a built-in `app` (0 Files, 1 Share, 2 Settings, 3 Package Store) to the front of
+/// recent_apps. Every other app keeps its place, including installed packages. The home app row
+/// keeps its pinned three wherever the token is (#319). Returns false when nothing changes.
 pub fn settings_app_used(s: &mut Settings, app: i32) -> bool {
     if !(0..4).contains(&app) {
         return false;
@@ -384,8 +391,9 @@ pub fn settings_app_used(s: &mut Settings, app: i32) -> bool {
     rewrite_recent(s, parts.join(","))
 }
 
-/// Move an installed app package to the front of the home app row. Every other app keeps its
-/// place, including the built-in apps. Returns false when unchanged.
+/// Move an installed app package to the front of recent_apps, and so to the front of the home
+/// app row's apps, after its pinned three. Every other app keeps its place, including the
+/// built-in apps. Returns false when unchanged.
 pub fn settings_package_app_used(s: &mut Settings, id: &str) -> bool {
     if package_token_id(format!("{APP_PACKAGE_PREFIX}{id}").as_bytes()).is_none() {
         return false;
@@ -1631,6 +1639,20 @@ pub fn store_make_id(id: &mut String /* STORE_ID_LEN - 1 bytes */) {
 
 /// With 1 empty page, at the device's page size (recorded as the notebook's).
 pub fn store_create(name: &str, folder: &str, paper: PaperKind, out: &mut NotebookInfo) -> i32 {
+    store_create_oriented(name, folder, paper, false, out)
+}
+
+/// The size of a new notebook's pages on this device: the device's own, upright (the panel's short side
+/// across), or with `landscape` its long side across (2480x1860 on an 1860x2480 Scribe, issue #357).
+pub fn store_new_page_size(landscape: bool) -> (i32, i32) {
+    let (gw, gh) = g_wh();
+    let (short, long) = (gw.min(gh), gw.max(gh));
+    if landscape { (long, short) } else { (short, long) }
+}
+
+/// As store_create, its pages upright or, with `landscape`, wider than tall (store_new_page_size): the
+/// size is the notebook's from then on, as an upright one's is (FORMAT.md, Page size).
+pub fn store_create_oriented(name: &str, folder: &str, paper: PaperKind, landscape: bool, out: &mut NotebookInfo) -> i32 {
     let nb = out;
     *nb = NotebookInfo::default();
     let t = wall_time();
@@ -1651,10 +1673,10 @@ pub fn store_create(name: &str, folder: &str, paper: PaperKind, out: &mut Notebo
     nb.modified = t;
     nb.page_ids = vec![1];
     nb.next_page_id = 2;
-    // the device's page size, the notebook's wherever it is opened later
-    let (gw, gh) = g_wh();
-    nb.page_w = gw;
-    nb.page_h = gh;
+    // the device's page size (turned for a landscape notebook), the notebook's wherever it is opened later
+    let (pw, ph) = store_new_page_size(landscape);
+    nb.page_w = pw;
+    nb.page_h = ph;
     let parent = cformat!("%s/notebooks", &g_root());
     if mkdir_p(&parent) != 0 {
         return -1;
@@ -3934,8 +3956,13 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
     }
     w_u32(&mut w, p.strokes.len() as u32);
     for s in p.strokes.iter() {
-        w_u8(&mut w, s.tool.0 as u8);
-        w.extend_from_slice(&s.ext); // as read (0 for strokes drawn here)
+        // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK; brush.rs)
+        let mut ext = s.ext; // as read (0 for strokes drawn here)
+        if s.tool == TOOL_INK_PEN {
+            ext[2] = (ext[2] & 0xF0) | TIP_FINELINER_INK;
+        }
+        w_u8(&mut w, if s.tool == TOOL_INK_PEN { TOOL_FINELINER.0 as u8 } else { s.tool.0 as u8 });
+        w.extend_from_slice(&ext);
         w_u32(&mut w, s.seed);
         // (each width within the range every reader clamps it to, FORMAT.md: a resized stroke's may be past it
         // in memory, lasso_scale_widths, and is drawn at the range's end)
@@ -4141,7 +4168,7 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
             r.err = true;
             break;
         }
-        if tool as usize >= TOOL_COUNT {
+        if tool as usize >= PAGE_TOOLS {
             // A newer version's tool: the record is laid out the same, so the page reads on.
             // The stroke is left out (never drawn) and the page becomes read-only, so no save
             // here can drop it.
@@ -4157,6 +4184,11 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
         let mut s = stroke_new(ToolKind(tool as i32), &prm, seed);
         if let Some(e) = ext {
             s.ext.copy_from_slice(e);
+        }
+        // The fineliner's tip variant TIP_FINELINER_INK is an Ink pen stroke (page_serialize writes it back so).
+        if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK {
+            s.tool = TOOL_INK_PEN;
+            s.ext[2] &= 0xF0;
         }
         for _ in 0..np {
             // (the fields in the file's order: a struct expression reads them in the order written)
@@ -4372,11 +4404,13 @@ fn page_preview_files(nb: &NotebookInfo, pid: u32) -> Option<(String, String, St
 }
 // What a preview, a card (editor.rs card_page_source) and a kept drawing are of: the page file (inode, size, times),
 // the previews' generation, and since 2.3.0 the renderer that draws them (page.rs page_render_fingerprint, 16 hex
-// digits after a colon). A version that draws a paper or ink otherwise (2.3.0's darker papers, #314) then takes none
-// of the pictures another drew for its own, and draws each again as it is next asked for: a preview as its Pages view
-// opens, a card as its notebook is next left. That holds for pictures an earlier version drew before the update and
-// after it (moved back and forth between versions), for a notebook back from the trash or a backup, and for a job an
-// earlier version left running, with nothing written to make it so and nothing done as the app starts.
+// digits after a colon; with the Ink edges setting in force, page_render_fingerprint_screen: Smooth's is that one,
+// Solid's another, so a picture drawn under one setting is not shown under the other, #320). A version that draws a
+// paper or ink otherwise (2.3.0's darker papers, #314) then takes none of the pictures another drew for its own, and
+// draws each again as it is next asked for: a preview as its Pages view opens, a card as its notebook is next left.
+// That holds for pictures an earlier version drew before the update and after it (moved back and forth between
+// versions), for a notebook back from the trash or a backup, and for a job an earlier version left running, with
+// nothing written to make it so and nothing done as the app starts.
 fn preview_stamp(source: &str) -> Option<String> {
     let st = std::fs::metadata(source).ok()?;
     let generation=std::path::Path::new(source).parent()?.join(".page-previews/generation");
@@ -4391,7 +4425,7 @@ fn preview_renderer() -> String {
     if std::env::var("GRIMOIRE_SIM_PREVIEWS_CURRENT").is_ok_and(|v| v == "1") {
         return String::new();
     }
-    format!(":{:016x}", page_render_fingerprint())
+    format!(":{:016x}", page_render_fingerprint_screen())
 }
 fn preview_tag(path:&str)->Option<String> {
     use std::io::Read;
@@ -4634,7 +4668,7 @@ fn page_render_current(nb: &NotebookInfo, pid: u32) -> bool {
 // 28 s for the owner's two stress pages, saying "Loading page..."), and keeps its drawing again.
 const RENDER_TAG_VERSION: u32 = 2;
 fn render_tag(stamp: &str, w: i32, h: i32, layered: bool) -> String {
-    format!("{stamp}|{w}x{h}|{:016x}|k{RENDER_TAG_VERSION}{}", page_render_fingerprint(), if layered { "|L" } else { "" })
+    format!("{stamp}|{w}x{h}|{:016x}|k{RENDER_TAG_VERSION}{}", page_render_fingerprint_screen(), if layered { "|L" } else { "" })
 }
 // Whether a kept drawing's tag is one 2.0.0 or 2.0.1 wrote (store_retire_page_render): a stamp, |WxH| and a
 // fingerprint, then "|L" or nothing, with no kept drawings' version. Whatever the stamp, size or renderer.
@@ -4978,15 +5012,19 @@ static K_TOOL_KEYS: [&str; TOOL_COUNT] = [
     "marker",
     "charcoal",
     "calligraphy",
+    "inkpen",
 ];
+
+/// Sleep after's minutes in a new settings.ini (and where "Keep the screen on" is turned off again).
+pub const SLEEP_MINUTES_DEFAULT: i32 = 10;
 
 pub fn settings_default(s: &mut Settings) {
     *s = Settings::default();
     for t in 0..TOOL_COUNT {
         tool_params_default(ToolKind(t as i32), &mut s.tools[t]);
     }
-    s.current_tool = TOOL_PENCIL;
-    s.draw_tool = TOOL_PENCIL;
+    s.current_tool = TOOL_INK_PEN;
+    s.draw_tool = TOOL_INK_PEN;
     s.music_layout = music_default();
     s.panel_x = -1;
     s.panel_y = -1;
@@ -4997,7 +5035,7 @@ pub fn settings_default(s: &mut Settings) {
     s.theme = 0;
     s.font = 0; // Terminess
     s.sleep_mode = 0;
-    s.sleep_minutes = 10;
+    s.sleep_minutes = SLEEP_MINUTES_DEFAULT;
     s.http_port = 8765;
     s.language.set("auto");
     s.eraser_mode = 0; // whole strokes, as before 1.1
@@ -5005,7 +5043,7 @@ pub fn settings_default(s: &mut Settings) {
     s.before_eraser = -1;
     s.status_on = true;
     s.status_in_notebooks = true;
-    s.status_size = 1;
+    s.status_size = 0; // small (2.3, #329; medium from 2.0.0-rc.12 to 2.2)
     s.status_corner = 0;
     s.clock_12h = false;
     s.rotation_lock = 0;
@@ -5026,6 +5064,7 @@ pub fn settings_default(s: &mut Settings) {
     s.hints = 0;
     s.recent_apps.set("files,share,settings,store");
     s.link_areas = false;
+    s.ink_edges = 1; // Solid (2.3, #329)
 }
 
 /// pen.panel / touch.panel: the panel the calibration was made on, "WxH" (1.1 on). A value that does
@@ -5403,6 +5442,8 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"home_sort" => s.home_sort = keep_int("home_sort", v, 0, 3),
         // 2.2: darker lines in imported PDFs (issue #173), read strictly: only the three known values
         b"pdf_gamma" => s.pdf_gamma = keep_named("pdf_gamma", v, &crate::pdfwork::Gamma::NAMES),
+        // 2.3: Ink edges (#320), read strictly: smooth or solid
+        b"ink_edges" => s.ink_edges = keep_named("ink_edges", v, &InkEdges::NAMES),
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
@@ -5465,6 +5506,32 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
     true
 }
 
+/// The Ink pen took the fineliner's place (2.3, #350), and the fineliner is offered nowhere since. A fineliner in use,
+/// on the tool button, before the eraser or pinned moves to the Ink pen (a pin in its place, or gone where the Ink pen
+/// is pinned already), so no pen is left that cannot be picked again. This runs at every load, not once: a file at
+/// version 6 can name the fineliner too, saved by a 2.3.0-beta.1 or older build after this one wrote it, or written by
+/// hand. Its pen feel stays in the file, and its strokes draw as they always did. (Buttons and gestures set to it move
+/// by name: action_by_name.)
+fn settings_no_fineliner(s: &mut Settings) {
+    let moved = |t: ToolKind| if t == TOOL_FINELINER { TOOL_INK_PEN } else { t };
+    if s.current_tool == TOOL_FINELINER || s.draw_tool == TOOL_FINELINER || s.before_eraser == TOOL_FINELINER.0 {
+        qlog!("settings: the fineliner in use moved to the Ink pen");
+    }
+    s.current_tool = moved(s.current_tool);
+    s.draw_tool = moved(s.draw_tool);
+    s.before_eraser = moved(ToolKind(s.before_eraser)).0;
+    let n = (s.npins.max(0) as usize).min(PANEL_PINS_MAX);
+    if let Some(i) = s.pins[..n].iter().position(|&t| t == TOOL_FINELINER) {
+        qlog!("settings: the pinned fineliner moved to the Ink pen");
+        if s.pins[..n].contains(&TOOL_INK_PEN) {
+            s.pins.copy_within(i + 1..n, i);
+            s.npins = n as i32 - 1;
+        } else {
+            s.pins[i] = TOOL_INK_PEN;
+        }
+    }
+}
+
 /// Defaults that changed between versions. A saved value still equal to the old default was never
 /// tuned by the owner, so it moves to the new default; anything they changed stays as it is. Each
 /// change applies once, to files from before the version that brought it.
@@ -5498,6 +5565,22 @@ fn settings_upgrade(s: &mut Settings) {
     ];
     if s.version >= SETTINGS_VERSION {
         return;
+    }
+    // Version 5 (2.3, #329): the status bar is small by default. A file a Grimoire saved before it (it has
+    // settings_version) that holds medium, the default from 2.0.0-rc.12 to 2.2, moves to small; small and
+    // large stay. A file without settings_version keeps the size it names: every version that wrote status_size
+    // wrote settings_version too, so such a file was written by hand.
+    if (1..5).contains(&s.version) && s.status_size == 1 {
+        qlog!("settings: status bar size updated medium -> small");
+        s.status_size = 0;
+    }
+    // And a notebook's status bar is on the first time 2.3 starts (#337: the owner asked for it "still on the first
+    // time"): such a file has status_on=1 once, whatever it held (0 there was 2.2's clock and battery corner turned
+    // off). From then on the file is version 5, and keeps what a tap on the bar saves. status_in_notebooks (Hide
+    // status bar inside Notebooks) stays as it is, and so does a file without settings_version.
+    if (1..5).contains(&s.version) && !s.status_on {
+        qlog!("settings: status bar shown in notebooks once after the update");
+        s.status_on = true;
     }
     if s.version < 4 {
         for &(tool, lo, hi) in SIZES_V4.iter() {
@@ -5592,7 +5675,6 @@ pub fn settings_load(s: &mut Settings) -> i32 {
         // written back unchanged (an older version reading the file keeps its meaning), but this
         // version never sets it and never reads it here.
         s.whatsnew_due = s.version > 0 && s.whatsnew_seen.as_str() != GRIMOIRE_VERSION;
-        settings_upgrade(s);
     } else {
         s.version = SETTINGS_VERSION;
     }
@@ -5602,6 +5684,10 @@ pub fn settings_load(s: &mut Settings) -> i32 {
         _ => {}
     }
     s.status_mode = 1;
+    // The upgrades after the retired status_mode, so an old file's status_mode=2 does not hide the bar again after
+    // version 5 turned it on (#337). A file not read is at this version already: nothing to upgrade.
+    settings_upgrade(s);
+    settings_no_fineliner(s);
     if !s.whatsnew_due {
         s.whatsnew_seen.set(GRIMOIRE_VERSION);
     }
@@ -5658,8 +5744,9 @@ fn put_unless_default(b: &mut Vec<u8>, k: &str, v: &str, default: &str) {
     }
 }
 
-/// A settings.ini value that must be one of `names` exactly (2.2's Files keys): its index, else 0 (the
-/// default) with the value kept to be written back as it was.
+/// A settings.ini value that must be one of `names` exactly (2.2's Files keys): its index, else 0 (the first
+/// name, the default for every caller but ink_edges, whose unknown values read as Smooth) with the value kept to be
+/// written back as it was.
 fn keep_named(k: &str, v: &[u8], names: &[&str]) -> i32 {
     match names.iter().position(|n| n.as_bytes() == v) {
         Some(i) => {
@@ -5832,6 +5919,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     } else {
         put(&mut b, "recent_apps", s.recent_apps.as_str());
     }
+    // 2.3: Ink edges (#320), a line only at Smooth, Solid being the default (#329) (or a value this build does not
+    // have, written back as it was).
+    put_unless_default(&mut b, "ink_edges", InkEdges::from_index(s.ink_edges).name(), InkEdges::Solid.name());
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());
@@ -6015,6 +6105,38 @@ mod tests {
         assert_eq!(f.as_bytes(), "ab cdé".as_bytes());
         clean_line(&mut f, "abcdef\u{e9}".as_bytes()); // the limit falls inside é: it goes
         assert_eq!(f.as_bytes(), b"abcdef");
+    }
+
+    // A landscape notebook (issue #357) gets the device's page turned, 2480x1860 on an 1860x2480 Scribe, in its
+    // notebook.ini and in its first page's file, whichever way the screen was turned at launch; an upright one the
+    // device's own size, as store_create gives.
+    #[test]
+    fn a_landscape_notebook_has_its_long_side_across() {
+        let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let r = base.join(format!("grimoire-store-landscape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        assert_eq!(store_init(r.to_str().unwrap()), 0);
+        let was = g_wh();
+        for (w, h) in [(1860, 2480), (2480, 1860)] {
+            store_set_device(0.0, w, h);
+            assert_eq!(store_new_page_size(true), (2480, 1860));
+            assert_eq!(store_new_page_size(false), (1860, 2480));
+            let (mut land, mut up, mut plain) = (NotebookInfo::default(), NotebookInfo::default(), NotebookInfo::default());
+            assert_eq!(store_create_oriented("Board", "", PAPER_GRID, true, &mut land), 0);
+            assert_eq!(store_create_oriented("Upright", "", PAPER_GRID, false, &mut up), 0);
+            assert_eq!(store_create("Plain", "", PAPER_GRID, &mut plain), 0);
+            for (nb, want) in [(&land, (2480, 1860)), (&up, (1860, 2480)), (&plain, (1860, 2480))] {
+                let mut back = NotebookInfo::default();
+                assert_eq!(store_load_info(nb.id.as_str(), &mut back), 0);
+                assert_eq!((back.page_w, back.page_h), want, "{}", nb.name.as_str());
+                let mut p: Option<Box<Page>> = None;
+                assert_eq!(store_read_page(&back, 0, &mut p), 0);
+                let p = p.unwrap();
+                assert_eq!((p.w, p.h), want, "{}'s first page", nb.name.as_str());
+                assert_eq!(p.paper, PAPER_GRID);
+            }
+        }
+        store_set_device(0.0, was.0, was.1);
     }
 
     // A folder left out of the Graph that lived only through its notebooks' paths (no folders.ini line) goes

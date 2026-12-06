@@ -350,27 +350,29 @@ fn sync_dir(dir: &str) {
 // (BG_DECODE_BUDGET) and room for the page picture it makes. Past it an allocation fails, and the
 // job with it (an import keeps its folder), before the Kindle runs out of memory and its kernel
 // picks a process to kill. The decode budget keeps stb_image within it already: this catches the
-// rest. Linux only. (The C also stays out of the sanitizers' builds, whose shadow memory is address
-// space too; a Rust build has none.)
+// rest. A Linux kernel's only: on Linux, and in a build with the `linux-kernel` feature (PORTING.md),
+// where memory an allocator hands out of what it reserved at start is not counted; a process that
+// cannot read its own size is left as it is. (The C also stays out of the sanitizers' builds, whose
+// shadow memory is address space too; a Rust build has none.)
 
 struct MemCap {
     set: bool,
     was: libc::rlimit,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", feature = "linux-kernel"))]
 fn cap_memory() -> MemCap {
     let mut m = MemCap { set: false, was: libc::rlimit { rlim_cur: 0, rlim_max: 0 } };
     cap_memory_linux(&mut m);
     m
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", feature = "linux-kernel")))]
 fn cap_memory() -> MemCap {
     MemCap { set: false, was: libc::rlimit { rlim_cur: 0, rlim_max: 0 } }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", feature = "linux-kernel"))]
 fn cap_memory_linux(m: &mut MemCap) {
     // (the first number of /proc/self/statm: the pages of address space the process holds)
     let Ok(statm) = std::fs::read("/proc/self/statm") else { return };
@@ -1313,7 +1315,9 @@ fn make_page_template(dest: &str, src: &str, index: i32, key: u64, dpi: f32) -> 
         return -1;
     }
     bgimage_take_missing(); // (what drew white before)
-    page_render(&mut c, &page, Rect::new(0, 0, page.w, page.h), dpi);
+    // (with Ink edges at Smooth whatever the setting, as an export draws: the picture is a file, the paper of
+    // pages drawn under either setting, 2.3, #320)
+    ink_edges_as(InkEdges::Smooth, || page_render(&mut c, &page, Rect::new(0, 0, page.w, page.h), dpi));
     if bgimage_take_missing() {
         qlog!("templates: %s: the page's paper picture is missing; no template made", dest);
         return -1;

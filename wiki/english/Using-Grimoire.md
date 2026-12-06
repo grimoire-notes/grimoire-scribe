@@ -12,6 +12,12 @@ move or delete it. Deleted notebooks go to `grimoire/trash`, so nothing is erase
 [Importing](Importing)). **Share** opens the export page (see [Getting Pages Off the
 Kindle](Exporting)). Two fingers swiped down over the Library open the Graph of all notebooks.
 
+**Landscape** in the New notebook sheet makes a notebook whose pages are wider than tall (2480x1860 on
+the Scribe 2022 and 2024), for writing with the Kindle held sideways: there the page fills the screen,
+and its paper, the Pages view, its PDF and PNG exports and Live view are all landscape, which suits a
+projector or a classroom board. A notebook keeps the shape it was made with; held upright, its page
+shows whole across the screen's width.
+
 ## The keyboard
 
 Names can have accents: the **áé** key opens a page of accented letters (enough for Spanish,
@@ -50,8 +56,9 @@ Templates and photos can become a page's paper; see [Importing](Importing).
 
 ## Pens
 
-Pencil, mechanical pencil, charcoal, ballpoint, fineliner, marker, fountain pen, calligraphy pen
-and highlighter. Hold a pen on the toolbar for its sizes: a card of four widths in millimetres
+Pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, fountain pen, calligraphy pen
+and highlighter. The Ink pen, the default, is pressure-led: a hairline at a light touch, a full line
+pressed hard. Hold a pen on the toolbar for its sizes: a card of four widths in millimetres
 (the eraser's also has Whole strokes / Precise). Every pen's pressure and tilt response can be
 tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or set to
 **Precise** only what it touches; the eraser end of the Premium Pen works too.

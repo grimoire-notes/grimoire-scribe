@@ -66,11 +66,14 @@ root/fonts/                             font files the owner copies in, for Clas
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
 root/import/<Name>/                     page pictures to become a notebook at the next start (Imports)
 root/import/.annotate/                  a page KOReader sends to annotate, and its request (Annotated pages)
-root/trash/                             deleted notebooks and pages, moved here, never unlinked; from 2.2 also files and folders of import/, templates/, photos/ and fonts/, each with its record (The trash)
+root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/, each with its record (The trash)
+root/trash/.grimoire-emptying/          what Empty trash is removing, out of every listing; gone when it ends (2.3; The trash)
 root/PDFs/                              the PDF mirror (an export, not data)
 root/.cache/pdf/<id>/                   the notebook PDF's page streams, disposable (2.1.0-beta.2)
 root/.cache/files/                      Files' previews of the files its Covers view shows, disposable (2.2; Files' previews)
 root/.cache/packages/                   the worker's pictures of installed apps' icons and of the Package Store's icons and screenshots, disposable (2.3; Packages' pictures)
+root/.cache/trash-emptied               Empty trash's count while it runs, under its request's tag (2.3; The trash)
+root/.cache/release-feed                the last answer of the platform's release feed, taken again for a day, disposable (issue #376; Settings > Updates, rust/src/update.rs)
 ```
 
 `root` is `/mnt/us/grimoire` on the Kindle. A notebook id is the folder's name: letters, digits,
@@ -177,12 +180,16 @@ the bottom of the page.
 
 - **1.1 on:** a notebook keeps the page size it was made with (`page_w`, `page_h` in
   `notebook.ini`), wherever it is opened. The editor fits the page to the screen (its width to the
-  screen's width), as the sleep screen does; the Pages view, the thumbnails and every export are
-  made at the page's own size. New pages get the notebook's size. A page file of another size
-  than its notebook's (one a version before 1.1 scaled to another screen, below) has its points
-  scaled back to the notebook's size when it is opened, which puts the ink written on the
-  notebook's own screen back on its lines, and is written at that size after an edit. Exports
-  scale it back the same way and leave its file as it is.
+  screen's width), as the sleep screen does, except a page a little smaller than the screen
+  (within 4% on both axes, larger on neither), which it shows at 100%, centred; the Pages view,
+  the thumbnails and every export are made at the page's own size. New pages get the notebook's
+  size. New notebook's Landscape (issue #357) makes a notebook with the device's size turned,
+  `page_w=2480`, `page_h=1860` on an 1860x2480 Scribe: nothing else marks it, and every reader
+  above takes it as it takes any other size (the paper starts at the page's top left as always,
+  so a landscape page has fewer rules, each as long as the page is wide). A page file of another size than its notebook's (one a version before 1.1 scaled to
+  another screen, below) has its points scaled back to the notebook's size when it is opened,
+  which puts the ink written on the notebook's own screen back on its lines, and is written at
+  that size after an edit. Exports scale it back the same way and leave its file as it is.
 - **Before 1.1** (1.0.0-beta, rc.1): every page opens at the screen's size, its points
   scaled when the stored size differs, and a page edited there is written at the screen's size.
   Back in 1.1 such a page goes back to its notebook's size: the ink it had moves back onto its
@@ -201,7 +208,8 @@ drawn after it alone.
   8 marker, 9 charcoal, 10 calligraphy pen. 0 is the precise eraser's round hard tip. Any other
   value (4, which would be the eraser itself, or a tool a later version adds) draws the round tip.
   White ink keeps everything of its tool but the colour (width, nib, grain, pressure and tilt), so
-  white pencil leaves the paper's tooth.
+  white pencil leaves the paper's tooth. White ink with the Ink pen (2.3.0-beta.2) has the
+  fineliner's texture, 7, the look the Ink pen draws with; its parameters keep its widths.
 - **Seed.** The brush hashes seed bits 0 to 23 only (per-dab jitter, charcoal's specks).
 - **Parameters.** The texture tool's settings as the stroke was drawn: for white ink that pen's,
   for the round tip the eraser's. How far past its points the stroke can draw (which sets the area
@@ -415,6 +423,43 @@ does not know with the tip it gives that tool's new strokes.
 |---|---|---|---|
 | any | 0 | the tool's first tip, as every version drew it before variants | |
 | highlighter (4) | 1 | a fixed vertical broad edge | 1.2.0 to 2.0.0-beta.4 drew every highlighter stroke with it, old ones too; recorded on strokes since 2.0.0-beta.5, which draws variant 0 round again |
+| highlighter (4) | 2 | a fixed horizontal broad edge: variant 1 turned a quarter (2.4) | a turned lasso selection's (Turned strokes, below) |
+| fountain pen (5) | 1 | the italic nib at 130 degrees: variant 0's, at 40, turned a quarter (2.4) | a turned lasso selection's (Turned strokes, below) |
+| fountain pen (5) | 2 | the italic nib at 140 degrees: variant 0's mirrored (2.4) | the same |
+| fountain pen (5) | 3 | the italic nib at 50 degrees: variant 0's mirrored and turned a quarter (2.4) | the same |
+| calligraphy pen (9) | 1 | the broad edge whose pen, held upright, leans toward the bottom left, so that the edge rises to the right at 45 degrees (variant 0's leans toward the bottom right) (2.4) | the same |
+| fineliner (6) | 1 | variant 0's round tip: a stroke of the Ink pen, pressure-led ink (2.3.0-beta.2) | how a page file holds the Ink pen, which has no tool id of its own (tool ids stay 0 to 9). Its look is the fineliner's and its widths come from the stroke's own parameters, so every version draws it as 2.3 does: a version that does not know the variant draws the fineliner's current tip, the same round one, and 1.0.0-beta's re-save (0 0 0 in the ext bytes) leaves a fineliner stroke that draws the same. Read as the Ink pen since 2.3.0-beta.2 (its stroke in memory is the Ink pen's, tip 0), and written back as this variant |
+
+**Turned strokes** (2.4, issue #375). A lasso selection turned a quarter or flipped is put down as strokes of the
+same tools, whose points are the old ones turned (their coordinates swapped and negated about the page's origin,
+then moved back by whole pixels), so it draws as the selection turned. What a point stores that has a direction
+turns with it: its tilt, the pen's lean as a vector in the page's frame (tilt_x and tilt_y swapped and negated as
+x and y are, which a page file's hundredths keep exactly). A tip with a direction takes the variant that draws it
+turned: the fountain pen's italic nib (variants 0 to 3: the four angles the eight turns and flips of a square make
+of 40 degrees, a variant's bit 0 saying the axes were swapped and bit 1 that it was mirrored), the calligraphy pen's
+upright lean (variants 0 and 1: a quarter turn or a flip takes either to the other; a lean the pen's tilt gives is
+the points' own, and turns with them), and the highlighter's fixed edge (variants 1 and 2: a quarter turn lays one
+as the other). White ink takes its texture's. No pen draws variants 2 and 3 of the highlighter or the fountain
+pen's and calligraphy pen's 1 to 3: new strokes stay at variant 0 (the highlighter at 1). A version that does not
+know them (2.3 and before) draws such a stroke with that tool's current tip, the nib as it was before the turn
+(its points, widths and darkness are right; only the nib's angle is not), and leaves its page out of compaction,
+as data it reads past; 1.0.0-beta's re-save writes 0. The page format, its version and the tool ids do not change.
+Since the two draw such a page otherwise, the renderer's fingerprint has a stroke of every tip variant on its
+sample page of ink from 2.4 on (Disposable page previews): 2.4's fingerprint is another than 2.3's, so neither
+takes the Pages previews, Library cards and kept drawings the other drew, and each draws them again once, at the
+update and after a move back (Moving between versions).
+One exception lasts: an exact-area lasso of 2.0.0-beta.2 to 2.3.1 that cuts a turned calligraphy stroke (variant 1, at the
+pen's defaults) starts each piece after the first with a point leaning to the nib the stroke had there as that
+version draws it (variant 0's, unturned), and the piece keeps variant 1. Back in 2.4 such a piece starts with the
+unturned edge and comes round to the turned one along its first millimetres (over about 12 mm for a pen held
+upright, whose two nibs are opposite). The points are that version's, so 2.4 draws them as they are.
+
+On the fineliner's id (6), ext[2]'s low 4 bits say which pen: 0 the fineliner, 1 the Ink pen; any other value is read
+as a fineliner stroke drawn with variant 0's tip, its byte kept as written (and the page left out of compaction, as
+data this version reads past). Bits 4 to 7 are kept as they are either way. No version before 2.3.0-beta.2 wrote a
+nonzero ext[2] on a fineliner stroke: 1.0.0-beta writes 0 0 0, versions from 1.0.0-beta.2 keep the ext bytes as they
+read them, and from 2.0.0-beta.5 (#5) a new stroke records the tip it is drawn with, 0 for every tool but the
+highlighter. So variant 1 on that id is always an Ink pen stroke, and nothing else has been written there.
 
 **Paper values** (u32). The top four bits name the namespace.
 
@@ -1780,15 +1825,15 @@ owner's to copy back or delete. Older versions ignore it.
 
 | key | value |
 |---|---|
-| `current_tool` | the tool the pen draws with: a tool id, 0 to 9 |
-| `draw_tool` | the drawing tool the toolbar's tool button shows: 0 to 9 |
+| `current_tool` | the tool the pen draws with: a tool id, 0 to 9, or 10, the Ink pen (2.3.0-beta.2: a tool of the settings and the picker, whose strokes a page file holds as the fineliner's variant 1, Tip variants). 10 is the default since 2.3.0-beta.2 (0, the pencil, before). Older versions read 10 as 9, the calligraphy pen, and write the 10 back until the tool changes |
+| `draw_tool` | the drawing tool the toolbar's tool button shows: as `current_tool` |
 | `panel_x`, `panel_y` | the floating panel's top-left, screen pixels (-1 = the default place) |
 | `panel_collapsed` | 0 or 1 |
 | `side_button` | holding the pen's button: 0 nothing, 1 eraser, 2 highlighter (ink, even with `white`), 3 white ink with the pen's drawing tool (with the eraser picked, the pen a tap on the eraser goes back to: `before_eraser`; since 1.1). Numeric and append-only: a new behaviour takes the next number (1.0.0-beta clamps the value to 0..2: it reads 3 as 2, the highlighter, and saves 2) |
 | `eraser_mode` | the eraser (its button, the pen's eraser end, `side_button` 1): 0 takes whole strokes away (never an erase stroke: that would bring back the ink it covers), 1 is the precise eraser, which draws erase strokes with the round tip (Erase strokes) and the eraser's settings, its widths divided by the zoom (at least 0.10 mm) so that it keeps its size on the screen. Numeric and append-only (since 1.1; 1.0.0-beta drops it and its eraser takes whole strokes away) |
 | `white` | 0 or 1: the drawing tools draw white ink, erase strokes with each tool's own settings and texture (since 1.1; 1.0.0-beta drops it) |
-| `panel_tools` | the pens pinned to the editor's panel under its tool button, in pin order: their names as `<tool>.<param>` has them (below), comma-separated, e.g. `highlighter,fineliner`; empty for none, spaces around a name allowed. A reader keeps the drawing tools it has, each once, in the order given, at most 4: a name it does not have (a later version's pen), `eraser` (the eraser has its own button) and a repeat are left out, and the line is written back as it was until the pins change (below). The pen in use (`current_tool`) always has a button: one that is neither `draw_tool` nor pinned (its pin dropped) becomes `draw_tool` as a notebook opens. Since 1.1; 1.0.0-beta drops it on its next save (it has no pins) |
-| `before_eraser` | the pen in use when the eraser was last picked on the panel: a tool id, 0 to 9 but the eraser's 3, or -1 for none (the default; any other value is read as -1 and written back as it was, below). A tap on the eraser in use goes back to it while it is on the panel (`draw_tool`, or pinned), else to `draw_tool`; while the eraser is in use the pen's button draws white (`side_button` 3) with that pen too. The pen's eraser end and its button never set it. Since 1.1; 1.0.0-beta drops it on its next save (its eraser goes back to `draw_tool`) |
+| `panel_tools` | the pens pinned to the editor's panel under its tool button, in pin order: their names as `<tool>.<param>` has them (below), comma-separated, e.g. `highlighter,inkpen`; empty for none, spaces around a name allowed. A reader keeps the drawing tools it has, each once, in the order given, at most 4: a name it does not have (a later version's pen), `eraser` (the eraser has its own button) and a repeat are left out, and the line is written back as it was until the pins change (below). The pen in use (`current_tool`) always has a button: one that is neither `draw_tool` nor pinned (its pin dropped) becomes `draw_tool` as a notebook opens. Since 1.1; 1.0.0-beta drops it on its next save (it has no pins) |
+| `before_eraser` | the pen in use when the eraser was last picked on the panel: a tool id, 0 to 10 but the eraser's 3, or -1 for none (the default; any other value is read as -1 and written back as it was, below). A tap on the eraser in use goes back to it while it is on the panel (`draw_tool`, or pinned), else to `draw_tool`; while the eraser is in use the pen's button draws white (`side_button` 3) with that pen too. The pen's eraser end and its button never set it. Since 1.1; 1.0.0-beta drops it on its next save (its eraser goes back to `draw_tool`) |
 | `mirror_pdf` | 0 or 1: write `PDFs/<folder>/<name>.pdf` when a notebook closes |
 | `follow_rotation` | 0 or 1 |
 | `invert` | 0 or 1: white on black |
@@ -1800,8 +1845,8 @@ owner's to copy back or delete. Older versions ignore it.
 | `music_layout` | the last custom music layout built: a paper value (decimal) |
 | `theme` | `gothic` or `classic` |
 | `language` | the language of the screens (since 1.1): `auto` (the default, also when the key is missing: the Kindle's own language if Grimoire speaks it, else English), `en` or `es`. A code this version does not speak (a later one's) acts as `auto` and is written back as it was (below). 1.0.0-beta drops it on its next save, so a language picked in Settings goes back to Automatic |
-| `status_on` | 0 or 1: the small clock and battery in a corner of the notebook page (`status_corner`; a tap there turns it on and off, and it shows on the page only, never on the Library or a sheet; docs/KINDLE.md, The clock and battery corner), on by default, small and top left. Since 2.0.0-beta.5; older versions keep the line as one they do not know |
-| `status_size` | its size, 0 small, 1 medium, 2 large (the Display sheet's row), 1 (medium) by default since 2.0.0-rc.12 (0 before), and clamped to 0..2. Since 2.0.0-beta.5, as `status_on` |
+| `status_on` | 0 or 1, on by default. Until 2.2 the small clock and battery in a corner of the notebook page (`status_corner`; a tap there turned it on and off, and it showed on the page only, never on the Library or a sheet; docs/KINDLE.md, The clock and battery corner). The corner is retired: since 2.3 it is whether a notebook shows the status bar over its page. A tap on the bar writes 0 and a tap on the top strip writes 1 (with `status_in_notebooks` 1), so every notebook and the next start keep the choice; a notebook shows the bar only while both this and `status_in_notebooks` are 1 (Settings > Sleep & Clock > Status bar's "Hide status bar inside Notebooks" is on while either is 0). A file saved with a `settings_version` of 1 to 4 that holds 0 reads as 1 once (`settings_version`). Since 2.0.0-beta.5; older versions keep the line as one they do not know |
+| `status_size` | its size, 0 small, 1 medium, 2 large (the Display sheet's row), 0 (small) by default since 2.3 (#329; 1, medium, from 2.0.0-rc.12 to 2.2, 0 before), and clamped to 0..2. A file saved with a `settings_version` of 1 to 4 that holds 1 reads as 0 once (`settings_version`). Since 2.0.0-beta.5, as `status_on` |
 | `gestures` | 0 or 1: touch patterns and one-finger gestures, on by default; off, the touch recognizer does not dispatch these actions. Pinch and pan remain available when pinch zoom is enabled. Since 2.0.0-beta.5; older versions keep the line as one they do not know |
 | `landscape_fit` | 0 or 1: sideways, the editor shows the whole page (the page is as wide as the screen is tall, so it rests at the height of the screen), on by default; off, the page's width fills the screen as it does upright. Since 2.0.0-beta.5, as `gestures` |
 | `hints` | 0 to 2147483647: a bitmask of the one-time tips already shown (bit 0 the first-open tip, 1 the first-link tip (from 2.0.0-beta.6), 3 and 4 a counter 0 to 3 of the Links bar's header hints, 7 the finger-shape reject tip, 9 (from 2.1) the quick sizes tip, set when Pen feel first opens from the toolbar or the sizes card is first used; bits 2 (the link areas tip), 5 (the first smart shape), 6 (the pan hint) and 8 (the sideways hint) were tips 2.0.0-beta.2 left out: no longer written, a file may still have them set; the other bits are for later versions). The quick sizes card writes no other key: a chosen size is the tool's own `size_min_mm` and `size_max_mm`), 0 by default. Since 2.0.0-beta.5, as `gestures` |
@@ -1823,17 +1868,18 @@ owner's to copy back or delete. Older versions ignore it.
 | `home_sort` | the Library's home sort (2.3, issue #209): `1` Name Z-A, `2` Newest first, `3` Oldest first; absent, or `0`, Name A-Z (the default, not written). Clamped to 0..3, and a value this build does not have is written back as it was, as `home_filter`'s is. Written after `home_filter`. Since 2.3; older versions keep the line as one they do not know |
 | `home` | the home folder, where the main menu opens at each start (2.2, issue #160): `notebooks/<folder>`, a Library folder by its path (`notebooks/School/2026`), or `files/<path>`, a folder of the Kindle's storage by its path from the storage root (`files/documents/Planners`); absent, empty or `notebooks`, the Library's top (the default, not written). Read strictly: UTF-8, under 608 bytes, no control character, no absolute path, no empty, `.` or `..` part, never the storage root; a Library folder is looked up by name in the Library's list, a storage folder reached only by Files' walk (no link followed, no refused place, not the trash). A value that is not one of these, or names a folder that is gone or refused, is not used: the Library's top with the toast "Home folder not found.", and the line is taken out at once (unlike `files_sort`'s, it is not written back; a folder that could not be read for another reason keeps it). Written after `home_sort`. Since 2.2, as `files_card` |
 | `pdf_gamma` | darker lines in imported PDFs (2.2, issue #173; Settings > System's Darker lines in imported PDFs row): `1.5` (Medium) or `2.0` (Strong), the gamma a PDF queued from then on draws its gray pages at (Imports: PDFs); absent, or `1.0`, Off (the default, not written). Read exactly as written: any other value is Off and is written back as it was until the setting changes. Written after `home`. Since 2.2; older versions keep the line as one they do not know |
-| `recent_apps` | the Library's app row and the Apps page, most recently used first (2.3): `files`, `share` and `settings`, comma-separated. Opening an app from its tile or another of its entrances moves it to the front; the file is saved only when that order changes. A name this build does not have, or a repeat, is left out, and an app the line does not name follows in the default order (`files,share,settings`). Written after `pdf_gamma`. Since 2.3; older versions keep the line as one they do not know |
-| `status_mode` | Retired status-strip preference. New saves write 1 (corner). Legacy 0 becomes the small enabled top-left corner, 2 becomes an off corner. There is no reserved strip or mode selector. `status-mode` is a compatibility alias for the corner toggle. |
+| `recent_apps` | the apps in the order they were used, most recently used first (2.3): the built-ins `files`, `share`, `settings` and `store` and each installed app package as `pkg:<id>`, comma-separated (`files,share,settings,store` by default). Opening an app from its tile or another of its entrances (Settings from the home's gear) moves it to the front; the file is saved only when that order changes. A word this build does not have, or a repeat, is left out, and a built-in the line does not name follows in the default order. The home's app row and the Apps page take only the `pkg:` tokens from it: Files, the Package Store and Share stand first, always, then the installed apps in the line's order, then the ones it does not name, by name (#319); the built-in names are still written as before, so a build that ordered them reads the line as it did. Written after `pdf_gamma`. Since 2.3; older versions keep the line as one they do not know |
+| `ink_edges` | Ink edges (2.3, #320; Settings > Pen's Ink edges row): `solid`, the solid pens (the ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen in a black or dark gray ink) drawn on the screen in pure black with hard edges (DESIGN.md, Brush model), the default since #329, also when the line is absent (not written); `smooth`, Smooth, soft gray edges as every version before 2.3 draws. Exports draw with Smooth whatever it says. Read exactly as written: any other value is Smooth and is written back as it was until the setting changes. Written after `recent_apps`. Since 2.3; older versions keep the line as one they do not know and draw every stroke as Smooth does |
+| `status_mode` | Retired status-strip preference. New saves write 1 (corner). Legacy 0 becomes the small enabled top-left corner, 2 becomes an off corner (`status_on` 0, which in a file with a `settings_version` of 1 to 4 then reads as 1 once, as `settings_version` says). There is no reserved strip or mode selector. `status-mode` is a compatibility alias for the corner toggle. |
 | `shortcuts_enabled` | 0 or 1: keyboard and controller shortcuts, off by default (`shortcuts.ini`, below). Since 2.0.0-beta.1; 1.1.0-beta.1 and 1.1.0-beta.2 keep the line and have no shortcuts, 1.0.0-beta drops it on its next save |
 | `controller` | 0 or 1: start the Bluetooth helper with Grimoire (Settings > Pair > Bluetooth controller, Settings > Controller before 2.0.0-beta.2; docs/SHORTCUTS.md), off by default; it only starts while shortcuts are on too. Since 2.0.0-beta.5; versions before keep the line (from 1.0.0-beta.2 on) or drop it (1.0.0-beta), and start nothing |
 | `updates` | `stable` (releases only) or `preview` (betas too): which of Grimoire's feeds Settings > Updates checks (docs/KPM.md, Updating). Absent: by the running version (a beta or RC: preview). Since 2.0.0-beta.5; versions before keep or drop it as above |
-| `settings_version` | 4: which default-changing upgrades have run (2: the pencil and mechanical pencil defaults; 3: the ballpoint's smoothing, since 2.0.0-beta.4; 4: the pens' widths moved onto the pen-width series, since 2.1.0). Each moves a value still at its old default, in files from before its version. Version 4 goes by the pair: a tool's `size_min_mm` and `size_max_mm` move to the new default only when BOTH still equal the old default pair (pencil 0.12 and 0.32, charcoal 0.30 and 0.55, ballpoint 0.30 and 0.48, fineliner 0.28, calligraphy pen 1.75, highlighter 5.0, eraser 2.5 and 7.0, each within 0.005); a pair changed in either field stays as it is |
+| `settings_version` | 6: which default-changing upgrades have run (2: the pencil and mechanical pencil defaults; 3: the ballpoint's smoothing, since 2.0.0-beta.4; 4: the pens' widths moved onto the pen-width series, since 2.1.0; 5: the status bar small, and shown in notebooks once, since 2.3; 6: since 2.3.0-beta.2, no upgrade of its own; the fineliner's move below runs at every load). Each moves a value still at its old default, in files from before its version. The fineliner (6), which no picker, action or key offers since the Ink pen took its place, moves to the Ink pen (10) as `current_tool`, `draw_tool` and `before_eraser`, and as a pin in `panel_tools` (in its place, or gone where `inkpen` is pinned already), at every load since 2.3.0-beta.2, whatever the `settings_version`: a file at version 6 can name it too, saved by 2.3.0-beta.1 or older after a later version wrote it, or written by hand. Its `fineliner.` lines stay. Version 5 runs in files at versions 1 to 4 only. Version 5 moves `status_size` 1 (medium, the default from 2.0.0-rc.12 to 2.2) to 0 only in a file that has a `settings_version` (1 to 4): every version that wrote `status_size` wrote it too, so a file without one was written by hand and keeps the size it names. In the same files version 5 sets `status_on` to 1 once, whatever it held (#337: 0 there was 2.2's clock and battery corner turned off), after the retired `status_mode` is read, so a notebook shows the status bar on the first start after the update; `status_in_notebooks` stays as it is, a file without a `settings_version` keeps the `status_on` it names, and a file at version 5 keeps what a tap on the bar saves. Version 4 goes by the pair: a tool's `size_min_mm` and `size_max_mm` move to the new default only when BOTH still equal the old default pair (pencil 0.12 and 0.32, charcoal 0.30 and 0.55, ballpoint 0.30 and 0.48, fineliner 0.28, calligraphy pen 1.75, highlighter 5.0, eraser 2.5 and 7.0, each within 0.005); a pair changed in either field stays as it is |
 | `pen.valid`, `pen.swap`, `pen.ax`, `pen.bx`, `pen.ay`, `pen.by` | pen calibration (0/1, 0/1, then floats) |
 | `pen.panel` | `WxH`: the panel the pen calibration was made on, upright (since 1.1; below) |
 | `touch.valid`, `touch.swap`, `touch.ax`, `touch.bx`, `touch.ay`, `touch.by` | touch calibration |
 | `touch.panel` | `WxH`: the panel the touch calibration was made on (since 1.1) |
-| `<tool>.<param>` | a tool's setting: `<tool>` is `pencil`, `mech`, `ballpoint`, `eraser`, `highlighter`, `fountain`, `fineliner`, `marker`, `charcoal` or `calligraphy`; `<param>` is one of the 13 parameter names above |
+| `<tool>.<param>` | a tool's setting: `<tool>` is `pencil`, `mech`, `ballpoint`, `eraser`, `highlighter`, `fountain`, `fineliner`, `marker`, `charcoal`, `calligraphy` or `inkpen` (2.3.0-beta.2); `<param>` is one of the 13 parameter names above |
 
 A calibration maps the digitizer's axes (u and v, each 0 to 1, swapped when `swap` is 1) to the
 pixels of the panel it was made on: x = ax * u + bx, y = ay * v + by. From 1.1 on, `panel`
@@ -2192,9 +2238,9 @@ older Grimoire keeps this file as it is.
 
 ## The trash: `root/trash/`
 
-Nothing put here is ever unlinked by Grimoire: there is no Empty (the owner cleans it over USB). Each entry is
-one rename on the same storage, so it is instant at any size. Three kinds of entry, told apart by the name
-alone:
+Grimoire unlinks nothing put here but what Files' Trash place empties (Empty trash, 2.3, below): the entries it
+listed when the user confirmed. Each entry is one rename on the same storage, so it is instant at any size. Three
+kinds of entry, told apart by the name alone:
 
 | entry | what it is | written by |
 |---|---|---|
@@ -2227,15 +2273,31 @@ restorable from Grimoire. A path with a line break in it cannot be recorded, so 
 Restore puts a file or folder back in the folder `from=` names, when that folder is still there, no import
 holds it, and it is inside Grimoire's `import/`, `templates/`, `photos/` or `fonts/` (never the folder itself,
 never `import/done` itself); a name taken there gets " 2", " 3" and so on up to " 99" (before a file's
-extension: `Holiday 2.png`). Then the record and the emptied `files-...` folder are removed: the only removal
-the trash ever sees. Anything put into that folder by hand stays there, in a folder with no record. A record
-whose `from=` is `grimoire/notebooks/<id>` over a folder named `<id>` restores that notebook, as `<id>-<time>`
-does (2.2 writes notebooks in the old form; the record form is read so a later version may write it).
+extension: `Holiday 2.png`). Then the record and the emptied `files-...` folder are removed: the only removal the
+trash sees but Empty trash's. Anything put into that folder by hand stays there, in a folder with no record. A record
+whose `from=` is `grimoire/notebooks/<id>` over a folder named `<id>` restores that notebook, as `<id>-<time>` does
+(2.2 writes notebooks in the old form; the record form is read so a later version may write it).
 
 A trash cut off by a crash before its rename leaves a `files-...` folder holding only its record, or nothing,
 while the item is still where it was. Such a folder is listed like any other; Restore removes it (the record,
 then the folder) and puts nothing back. A folder holding anything else and no record that reads is left as it
 is (not restorable from Grimoire).
+
+Empty trash (2.3) deletes the entries the Trash place listed, by name, and nothing else: an entry that comes in
+while it runs stays, and so does every dot-name. A page's file, or an entry that is a link, is one unlink of the
+name itself (a link is never followed). A folder entry is first moved, in one rename, into
+`trash/.grimoire-emptying/` under a number, and only there emptied and removed, its links removed as links; so a
+run cut short (the power, a killed process) leaves the trash with fewer entries, each listed whole, and what was
+half removed in that folder, which no listing shows and nothing restores from; the next Empty trash removes it
+first. While a restore, a delete writing a `files-...` folder or Empty trash works on a folder entry it holds an
+advisory lock on that folder (`flock`), and the others leave an entry whose lock is held; on a storage with no such
+locks nothing is held. Its count while it runs is `root/.cache/trash-emptied`, plain lines `job=`, `entries=`,
+`bytes=`, `left=` and `next=` (the request's tag, the entries removed, the bytes of their files, the names left, the
+next name to look at). A run reads a count only under its own request's tag (a count another request's runs wrote,
+such as the detached child of a session before, is not its own: it starts from the first name and writes over it),
+and Grimoire reads and removes its own when the job ends. A job the detached child finishes after Grimoire exits
+leaves the file, which the next Empty trash asked removes first. An older version lists no dot-name, so it never
+shows the folder or the file.
 
 What older versions do with the trash as 2.2 leaves it: none of them reads `trash/` at all (they only rename
 into it), so a `files-...` folder is never looked at, moved or changed by them, and their own deletes go on
@@ -2414,6 +2476,15 @@ tags):
 |---|---|
 | a preview's stamp (`p<page ID>.stamp`) and a card's `thumb.src` ending with the renderer's fingerprint | not a stamp they make, so not current: they draw the preview again as its Pages view opens, and the card as the notebook is next left, with their own lines. Back in 2.3.0 those stamps end with the generation, so it draws them again too |
 | a kept drawing's stamp (`p<page ID>.full.stamp`) whose first part ends with the renderer's fingerprint | another stamp and another renderer: the page is drawn instead, as with a kept drawing of any other build |
+
+What 2.3 and the versions before it do with turned strokes (2.4, issue #375; Tip variants), read in their code at
+the tags:
+
+| new data (2.4) | 2.3 and before |
+|---|---|
+| a stroke of the fountain pen with tip variant 1, 2 or 3, of the calligraphy pen with 1, or of the highlighter with 2 (white ink of those textures too) | a variant they do not know: drawn with the tool's current tip (2.0.0-beta.5 on; the fountain pen at 40 degrees, the calligraphy pen leaning to the bottom right when upright, the highlighter's vertical edge), its byte kept as written on their saves (1.0.0-beta.2 on), and its page left out of compaction. Back in 2.4 the page draws turned again, with one exception: a turned calligraphy stroke their exact-area lasso cut (2.0.0-beta.2 to 2.3.1) keeps their unturned nib at the start of each piece after the first (Tip variants, Turned strokes) |
+| a turned stroke's points and tilts | ordinary points and tilts |
+| a preview's stamp and a card's `thumb.src` ending with 2.4's renderer fingerprint, and a kept drawing's stamp whose first part ends with it and whose tag names it (its sample page of ink has a stroke of every tip variant) | another renderer's (2.3.0's and 2.3.1's sample page has no turned tip, so their fingerprint is never 2.4's): not current, so they draw those pictures again with their own nibs, as a Pages view opens, a notebook is left or a page is opened. Back in 2.4 their pictures are not current either and are drawn again, turned. Before 2.3.0 a preview's stamp and a card's `thumb.src` name no fingerprint, and a kept drawing's tag names the ink-only one of the ten-stroke sample page (2.0.0-beta.1 on): not current in either direction either |
 
 ## Highlighter rendering in 1.2.0
 
@@ -2594,9 +2665,9 @@ The folder holds three more kinds of file, all disposable too:
   whole page canvas run-length coded (runs of one byte as `(count - 1) | 0x80` then the byte, anything
   else as `count - 1` then that many bytes). Its stamp is the preview's stamp, then `|WxH|` (the page
   size it was drawn at), the renderer's fingerprint in 16 hex digits (a sample page of ink with every tool,
-  and since 2.3.0 every paper after it, each on a sample page with every kind of line it has, drawn and
-  hashed: a change to how ink or a paper draws there changes it, so 2.3.0's darker papers retire every kept
-  drawing once) and, since 2.1.0, the kept drawings'
+  since 2.4 every tip variant too, and since 2.3.0 every paper after it, each on a sample page with every kind of
+  line it has, drawn and hashed: a change to how ink or a paper draws there changes it, so 2.3.0's darker papers
+  retire every kept drawing once, and so do 2.4's turned tips, issue #375) and, since 2.1.0, the kept drawings'
   version (`|k2`), with `|L` after them for a page with floors. Anything that does not match exactly (another page file, size, renderer or layering) is
   never used: the page is drawn instead. The editor keeps one for a page that took a second or more to
   draw (as it opens, and at the idle save), and since 2.0.0-beta.2 the previews job keeps one for each
@@ -2622,7 +2693,10 @@ with the generation) matches no stamp of this one, so each Pages view draws its 
 card is drawn again as its notebook is next left. Nothing is written to make it so, and nothing of it is done as
 the app starts. The same holds for a notebook back from the trash or a backup, and for pictures an older version drew
 between two starts of 2.3.0. Older versions take 2.3.0's previews and cards as not theirs, the same way, and draw
-them again (Moving between versions).
+them again (Moving between versions). Since 2.4 the sample page of ink has a stroke of every tip variant
+the renderer knows (issue #375: the tips a turned lasso selection gives, which 2.3 draws with their tools' current
+tips), so 2.4's fingerprint is another than 2.3's, and the first start of 2.4 draws every preview, card and kept
+drawing again in the same way, once.
 
 ## The notebook PDF and its page streams: `.cache/pdf/<id>/` (2.1.0-beta.2)
 

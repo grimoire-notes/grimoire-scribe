@@ -991,8 +991,7 @@ fn penset_draws(p: &mut Probe) {
         p.screen(w, h);
         for th in 0..2 {
             look(th);
-            for ti in 0..TOOL_COUNT {
-                let tab = TOOL_ORDER[ti];
+            for &tab in TOOL_ORDER.iter() {
                 for mode in 0..3 {
                     p.app.settings.eraser_mode = if mode == 1 { 1 } else { 0 };
                     p.app.settings.white = mode == 2;
@@ -1036,8 +1035,7 @@ fn penset_events(p: &mut Probe) {
     // The pen on the pad, on each tool's tab: the stroke, the readout, the graph's live dot.
     p.screen(1860, 2480);
     look(0);
-    for ti in 0..TOOL_COUNT {
-        let tab = TOOL_ORDER[ti];
+    for &tab in TOOL_ORDER.iter() {
         pen_screen(p, tab);
         pad_stroke(p, false, 100000, 0);
         let label = cformat!("penset pad tool %d", tab.0);
@@ -1182,6 +1180,8 @@ fn penset_events(p: &mut Probe) {
 // both ways (sheets_probe_c_tilt.txt holds the one section that differs).
 // (labels and music were recorded from this build in rc.9: the paper pickers' three rows
 // of six, the Custom music sheet's presets and 8-line tab. The C tree keeps the old pickers.)
+// (#361: Polish Gothic's labels line again, from this build: on grid 4's 192 px tiles a selected "Szeroka, bez
+// marginesu" was cut short in its bold, "bez margin...", and now takes its gap, whole.)
 // (2.3's redesign, #209, draws some of these screens other than the C build does, and their lines were
 // recorded from this build, in sheets_probe_c.txt and in the two files of reviewed pixels below. Classic's
 // corners are rounder and its sheets have no rule under the title: Classic's Custom music sheets and its
@@ -1190,6 +1190,9 @@ fn penset_events(p: &mut Probe) {
 // (canvas_hash_below: the bar shows the time of the run). With the bar a landscape screen holds 9 Index
 // rows for 10, so twenty names take a third screen there: "many index 2" is "(screen 2)". The Pages
 // view's probes and event results are still the C's.)
+// (#337: the sheets start under the status bar, never over its items: the Paper sheet's landscape grid, Custom
+// music's landscape place and the sheets over New notebook's card, which starts lower. Their lines were recorded
+// from this build, in sheets_probe_c.txt and sheets_probe_rust_templates.txt.)
 fn recorded(name: &str) -> String {
     let all = if cfg!(feature = "sim") && name == "penset events" {
         include_str!("fixtures/sheets_probe_c_tilt.txt")
@@ -1252,12 +1255,18 @@ fn same(name: &str, got: &str) {
     check!(bad == 0 && n > 0);
 }
 
-fn setup(root: &str) {
-    let _ = std::fs::remove_dir_all(root);
-    assert_eq!(store_init(root), 0);
+/// The probe's data root, made afresh: "grimoire" in a folder of the run's own (`base`), as /mnt/us/grimoire is on
+/// the Kindle. With no storage root set, the texts that name one of Grimoire's folders name it from the folder
+/// around the data root (pdfimport::own_folder_shown), so the empty Templates and Photos sheets read
+/// "grimoire/templates" and "grimoire/photos", as the C prints them.
+fn setup(base: &str) -> String {
+    let _ = std::fs::remove_dir_all(base);
+    let root = format!("{base}/grimoire");
+    assert_eq!(store_init(&root), 0);
     store_set_device(300.0, 1860, 2480);
     ui_init(300.0);
     assert_eq!(font_init(), 0);
+    root
 }
 
 fn section(p: &mut Probe, name: &str, f: fn(&mut Probe)) {
@@ -1280,8 +1289,8 @@ fn section(p: &mut Probe, name: &str, f: fn(&mut Probe)) {
 
 #[test]
 fn test_sheets_probe() {
-    let root = format!("{}/sheets-{}", tl_tmp(), std::process::id());
-    setup(&root);
+    let base = format!("{}/sheets-{}", tl_tmp(), std::process::id());
+    let root = setup(&base);
     // (a press on a sheet now shows at once, app_press_feedback: the display is open, as for the events)
     #[cfg(feature = "sim")]
     std::env::set_var("GRIMOIRE_SCRIPT", "/dev/null");
@@ -1298,7 +1307,7 @@ fn test_sheets_probe() {
     section(&mut p, "penset draws", penset_draws);
     font_shutdown();
     done();
-    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 // The sections that tap and draw with the pen: they reach app.rs's app_invalidate, app_toast,
@@ -1308,8 +1317,8 @@ fn test_sheets_probe() {
 // that names a script; nothing reads this one.)
 #[test]
 fn test_sheets_probe_events() {
-    let root = format!("{}/sheets-events-{}", tl_tmp(), std::process::id());
-    setup(&root);
+    let base = format!("{}/sheets-events-{}", tl_tmp(), std::process::id());
+    let root = setup(&base);
     #[cfg(feature = "sim")]
     std::env::set_var("GRIMOIRE_SCRIPT", "/dev/null");
     let (mut w, mut h, mut dpi) = (0, 0, 0.0f32);
@@ -1322,5 +1331,5 @@ fn test_sheets_probe_events() {
     section(&mut p, "penset events", penset_events);
     font_shutdown();
     done();
-    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&base);
 }
