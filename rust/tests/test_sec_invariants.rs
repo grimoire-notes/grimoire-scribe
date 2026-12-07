@@ -1187,6 +1187,18 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on(&mut fails, DESIGN, pages, HTTPD, "if ms_since(now, with(|s| s.cl[c].t0)) > 30000 { return client_close(c); // said nothing (more) for 30 s");
     told_on(&mut fails, DESIGN, pages, HTTPD, "const MAX_CHILDREN: usize = 2;");
     told_on(&mut fails, DESIGN, pages, HTTPD, "if st == ClientState::Queued && ms_since(now, t0) > 120000 {");
+    let one = "a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too";
+    told_on(&mut fails, DESIGN, one, HTTPD, "let t = target_read(&path, head);");
+    told_on(&mut fails, DESIGN, one, HTTPD, "if heavy(&t.path) {");
+    told_on(&mut fails, DESIGN, one, HTTPD, "} else if t.path.starts_with(b\"/folder/\") {");
+    told_on(&mut fails, DESIGN, one, HTTPD, "s.cl[c].target = t;");
+    told_on(&mut fails, DESIGN, one, HTTPD, "serve_in_child(next, &t);");
+    let words = "a route's own words spelled with %-escapes are refused (400), only the names it carries may be";
+    told_on(&mut fails, DESIGN, words, HTTPD, "let plain = route_words_plain(spelled, &path);");
+    told_on(&mut fails, DESIGN, words, HTTPD, "if !t.plain {");
+    let here = "an export is made outside a child only when the fork fails";
+    told_on(&mut fails, DESIGN, here, HTTPD, "if !with(|s| s.export_here) {");
+    told_on(&mut fails, DESIGN, here, HTTPD, "s.export_here = true;");
     let live = "sessions in an HttpOnly SameSite=Strict cookie; the key POST is bodyless, its event in a custom header, its preflight refused";
     told_on(&mut fails, DESIGN, live, PAIR, r#""%s=%s; HttpOnly; SameSite=Strict; Path=/""#);
     told_on(&mut fails, DESIGN, live, HTTPD, r#"return respond_text(400, "no body allowed");"#);
