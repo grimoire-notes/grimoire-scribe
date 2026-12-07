@@ -4,10 +4,19 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
-## Layers (#408): L0 built, what waits
+## Layers (#408): L0 and S0 built, what waits
 
 Built (L0, branch `408-layers`, dark): the page format and the renderer of user layers (docs/FORMAT.md, "User
 layers"). No editor path makes a layer yet; every page without layers is written and drawn byte for byte as before.
+
+Built (S0, the render API the editor's layers need, from the speed design of 2026-12-07): page_render_span (strokes
+first..end, a mask from any first, the paper past 0, kept pieces, strokes left out, any number of captures, each
+copying only the mask's tiles); rooms by span for every floor; PieceCache (owned, keyed by address and a key that
+tells a reused address apart, cut in slices with tile marks, its span chosen); LayerRun.opacity and the opacity rule
+in FORMAT.md; SHADOW_TILE, the TileMask sets and runs, canvas_copy_tiles and TileStore (canvas.rs); page_stack_into.
+The pointwise contract is a test now (test_layers pointwise_contract): every tool and tip, white ink and the eraser,
+both Ink edges. A tool that reads its neighbours (a smudge, a blur, a fill) breaks tile redraws, pieces, undo patches
+and the editor's layers alike, and fails it.
 
 Owner rulings (2026-12-07):
 
@@ -21,8 +30,9 @@ Owner rulings (2026-12-07):
 - **16 layers per page** (LAYERS_MAX). The owner: "16 per page - but it has to be fast without sacrificing quality -
   get this underlying logic of layers really figured out here." So render memory does not grow with the layers
   (below), and at least 239 of the 255 floors stay for the lasso's groups.
-- **Opacity is wanted**: `layr` keeps a reserved opacity byte (255 = opaque, the only value written); drawing it is
-  a later phase.
+- **Opacity is wanted**: `layr` keeps an opacity byte (255 = opaque, the only value written). Its rule is fixed in
+  FORMAT.md (17 levels by a screen fixed to the page, a pixel the layer leaves as it was unchanged); drawing it is a
+  later phase.
 
 Owner to confirm (built as the design recommended):
 
@@ -32,22 +42,30 @@ Owner to confirm (built as the design recommended):
 - A `layr` chunk this version cannot read keeps the page writable, its layers shown and unnamed, and refuses hiding,
   naming and moving the bottom layer on it; no landing marker is written there.
 - A hidden bottom layer alone takes a landing marker (a one-layer page then has one marker stroke and a chunk).
+- Merging two layers of different visibility: refuse, or give the merged layer one visibility and draw it again (the
+  speed design's question; page_layer_merge_down keeps the pixels only for two layers both shown or both hidden).
+- Undo of a step on another layer: whether it makes that layer the active one (the editor's caches handle both).
+- The opacity rule's reading: the design asked for 17-step levels with the Shader's dither; FORMAT.md quantises the
+  opacity (k sixteenths of the way from floor to layer) rather than the gray, which keeps a pixel between its floor and
+  the layer and leaves it as it was where the layer drew nothing.
 
 Memory and time (rust/tests/test_layers.rs):
 
 - Before L0, render_from reserved a room per floor up front: N layers each erased across a 1860 x 2480 page took N
-  copies of about 4.6 MB (74 MB at 16). Now each copy takes turns in two rooms, from where it is taken to the last
-  stroke that restores toward it, and a lasso floor keeps a room of its own. On a 400 x 400 page with an erase across
-  every layer: 157,609 bytes for 1, 2 and 16 layers; a nested lasso floor adds its own 8,109 bytes in both; white ink
-  above the bottom layer needs the second room, 315,218 bytes for 2 layers and for 16. Every case draws as the
-  renderer of a room per floor does.
+  copies of about 4.6 MB (74 MB at 16). Now every copy (the paper's, every floor's, flagged or not) takes turns in
+  rooms by the span it is needed over, from where it is taken to the last stroke that restores toward it, and past two
+  canvases at once the region is drawn in halves. On a 400 x 400 page with an erase across every layer: 157,609 bytes
+  for 1, 2 and 16 layers, and for the 16 merged down into one; a lasso group erasing inside a layer's span adds its own
+  8,109 bytes in both (one after it adds nothing); white ink above the bottom layer needs a second room, 315,218 bytes
+  for 2 layers and for 16; six groups inside one another, each erased across the page, 240,000 (under two canvases,
+  320,000). Every case draws as the renderer of a room per floor does.
 - `layers_bench` (ignored; `cargo test --release --test test_layers -- --ignored --nocapture layers_bench`), on the
   Mac: a dense page of 2,400 strokes and 66,766 points with erase strokes throughout, best of 9, each page timed in
-  turn with the same strokes unlayered. 1 layer +0.2%; 4 layers -0.1%; 8 layers -1.1%; 16 layers -0.5%; with one
-  layer hidden, against the same strokes without it: 4 layers -0.7%, 8 layers -1.3%, 16 layers -0.9%. Rooms 9.23 MB
-  for 4 to 16 layers against 4.61 MB unlayered (its white ink sits in every layer, so the paper copy lasts to the
-  end). With the white ink past the first sixteenth of the strokes made precise eraser (so none above the bottom
-  layer): 4.61 MB for 1 to 16 layers, and 4 to 16 layers 3.0% to 5.8% faster than unlayered.
+  turn with the same strokes unlayered (after S0). 1 layer -0.1%; 4 layers -1.1%; 8 layers -1.4%; 16 layers -1.4%;
+  with one layer hidden, against the same strokes without it: 4 layers -0.9%, 8 layers -0.8%, 16 layers -0.8%. Rooms
+  9.23 MB for 4 to 16 layers against 4.61 MB unlayered (its white ink sits in every layer, so the paper copy lasts to
+  the end). With the white ink past the first sixteenth of the strokes made precise eraser (so none above the bottom
+  layer): 4.61 MB for 1 to 16 layers, and 4 to 16 layers 3.7% to 6.1% faster than unlayered.
   Not run on a Scribe.
 
 Waiting:
@@ -58,11 +76,16 @@ Waiting:
   and merge down (page_layer_merge_down).
 - **Rename the floor identifiers** in code (stroke_layer, page_layered, layers_in_use, FLOOR_LAYERS) to say floor,
   after the same wave.
-- **The editor's partial redraw**: page_render_capture and page_render_from_floor are ready for redrawing only the
-  active layer and those above it; nothing calls them yet.
+- **The editor's side (S1 on)**: live ink into the canvas at the insertion point and a masked replay of the shown
+  layers above it, from kept pieces, the active layer's floor captured on the way: page_render_span, its captures and
+  PieceCache are ready; nothing calls them yet. A canvas filled lazily under a live brush must be valid in whole
+  SHADOW_TILE blocks (tile_mask_round_blocks).
+- **SHADOW_TILE twice**: canvas.rs's must equal brush.rs's private one; brush.rs can take canvas.rs's once the brush
+  lanes (#388, #389, #400) merge.
 - **The renderer fingerprint**: L0 recorded 0x81ce_36ca_8b86_5ca9; the integrator records it again once the other
   lanes merge.
-- **Drawing opacity** (the reserved byte).
+- **Drawing opacity** by FORMAT.md's rule (layer_opacity_blend): the layer's floor kept in a room from its marker to
+  the layer's end, the blend at the layer's end over the pixels its strokes reached.
 - **Links in hidden layers**: nav.rs makes a link's box from its ink whatever layer it is in, so a link whose ink is
   hidden still answers a tap. L1 decides.
 - **The lasso across layers** (one layer or every layer) and its moved ink's layer: L1 decides; today the lasso is

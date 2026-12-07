@@ -349,7 +349,7 @@ to the strokes, the paper or the size. Version 1:
 | 1 | u8 n: the entries that follow |
 | per entry: 1 | u8 floor: the layer's marker's ext[1], 0 for the bottom layer |
 | 1 | u8 flags: bit 0 = hidden; the other bits reserved and kept as read |
-| 1 | u8 opacity: 255 = opaque, the only value 2.4 writes. Reserved for drawing a layer at that opacity (the owner wants it, 2026-12-07); 2.4 keeps another value as read and draws the layer opaque |
+| 1 | u8 opacity: 255 = opaque, the only value 2.4 writes. How another value draws is fixed below (Opacity: the owner wants it, 2026-12-07); 2.4 keeps it as read and draws the layer opaque |
 | 1 | u8 len: at most 48 |
 | len | the layer's name, UTF-8; none = unnamed |
 
@@ -366,6 +366,35 @@ to the strokes, the paper or the size. Version 1:
   its place. The page opens writable, its layers drawn, shown and unnamed; hiding, showing, naming and
   moving the bottom layer are refused on it (they would change keys this version cannot read), and no
   landing marker is written (owner to confirm, docs/BACKLOG.md).
+
+**Opacity** is fixed here before any version writes a value other than 255, so that every version that draws it
+draws the same pixels (`layer_opacity_blend` in `rust/src/page.rs`; 2.4 does not draw it yet). A shown layer of
+opacity a is drawn as its strokes draw it, over its floor F (the canvas at its marker, its hidden layers left out;
+for the bottom layer, the paper), giving A. Then each pixel at page position (x, y) becomes
+
+    out = (F * (16 - k) + A * k + 8) / 16, rounded down
+
+where k, from 0 to 16, is a * 16 / 255 rounded down, plus one when (a * 16 mod 255) * 128 > (2 * B + 1) * 255, with
+B the entry at row y mod 8, column x mod 8 of this ordered dither (the Shader's, issue #400, so a page has one screen):
+
+|   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 32 | 8 | 40 | 2 | 34 | 10 | 42 |
+| 1 | 48 | 16 | 56 | 24 | 50 | 18 | 58 | 26 |
+| 2 | 12 | 44 | 4 | 36 | 14 | 46 | 6 | 38 |
+| 3 | 60 | 28 | 52 | 20 | 62 | 30 | 54 | 22 |
+| 4 | 3 | 35 | 11 | 43 | 1 | 33 | 9 | 41 |
+| 5 | 51 | 19 | 59 | 27 | 49 | 17 | 57 | 25 |
+| 6 | 15 | 47 | 7 | 39 | 13 | 45 | 5 | 37 |
+| 7 | 63 | 31 | 55 | 23 | 61 | 29 | 53 | 21 |
+
+So the layer goes k sixteenths of the way from its floor to what its strokes drew: one of 17 levels, the one below
+the opacity or the one above, in proportion, by a screen fixed to the page. A pixel the layer leaves as it was
+(A = F) stays as it was, so a layer still changes only the pixels its strokes reach, and drawing a page again in tiles
+or pieces stays exact; opacity 255 is the layer as drawn and 0 none of it. The layers above draw over the result.
+A rule that changed pixels the layer does not reach (quantising every pixel), or a dither that moved with the view,
+would break both. A version before the one
+that draws it draws every layer opaque.
 
 What older versions do with a page of user layers (tests/test_layers.rs draws it with frozen copies of the
 renderer before floors and of 2.3's; tests/test_format.rs runs it through 1.0.0-beta's frozen reader and

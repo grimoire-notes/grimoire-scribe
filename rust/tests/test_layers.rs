@@ -9,6 +9,9 @@
 // - White ink in a layer paints the paper over the layers below; the precise eraser of a layer takes only its own ink
 //   (the owner, 2026-12-07). The highlighter over a lower layer composites as on a page without layers.
 // - Runs, the insertion point, floors never handed out twice, the capture at a marker and the redraw from a floor.
+// - The editor's render API: the pointwise contract for every tool and tip; page_render_span from any first to any end
+//   over any mask, with captures and kept pieces, against whole drawings; pieces told apart from a reused address; the
+//   stack without allocation; the opacity rule; the masks' sets, runs and blocks, and the tile store.
 // - Memory: the copies of the paper and of every floor take turns in rooms by the spans they are needed over, so a page
 //   of 16 layers, each erased, takes what a page of one takes, and so does the page they leave merged down (two rooms
 //   with white ink above the bottom layer, for 2 layers as for 16); no page takes more than two canvases.
@@ -773,6 +776,403 @@ fn layer_floors_share_one_room() {
     eprintln!("  rooms: 1 layer {one}, 2 layers {two}, 16 layers {sixteen}, 16 merged down {merged_b}; a group inside a layer {two_n} / {sixteen_n}; white ink on top {two_w} / {sixteen_w}; six groups inside one another {nested} bytes");
 }
 
+// ---- the editor's render API (S0): spans, captures, pieces, the stack, masks ----
+
+// The pointwise contract the editor's layers stand on (and tile redraws, pieces and undo patches before them): a stroke
+// changes a pixel by what that pixel was (and the stroke's own copy of it, its solid shadow, and the same pixel of what
+// it restores toward), never by its neighbours. So a stroke drawn over two canvases that differ at scattered pixels
+// leaves them differing at those pixels only: every tool at every tip, white ink of every texture, the precise eraser
+// with no floor and with one (over ink drawn after its floor), at both Ink edges. A tool that reads its neighbours (a
+// smudge, a blur, a fill) fails here.
+fn pointwise_contract() {
+    let (w, h) = (220, 160);
+    let mut strokes: Vec<Box<Stroke>> = Vec::new();
+    let path = |s: &mut Stroke, k0: u32| {
+        for k in 0..40 {
+            let f = k as f32 / 39.0;
+            let q = PenSample { x: fmla(196.0, f, 12.0), y: fmla(30.0, (f * 11.0 + k0 as f32).sin(), 80.0), pressure: fmla(0.7, f, 0.25),
+                tilt_x: fmla(50.0, f, -25.0), tilt_y: 12.0, t_ms: k * 7 };
+            stroke_append(s, &q, DPI);
+        }
+    };
+    for (k, &(t, tip)) in page_ink_fingerprint_strokes().iter().enumerate() {
+        let mut prm = ToolParams::default();
+        tool_params_default(t, &mut prm);
+        let mut s = stroke_new(t, &prm, 0x5EED_0000 ^ k as u32);
+        s.ext[2] = (s.ext[2] & 0xF0) | tip;
+        path(&mut s, k as u32);
+        strokes.push(s);
+    }
+    for k in 0..PAGE_TOOLS as i32 {
+        let texture = ToolKind(k);
+        let mut prm = ToolParams::default();
+        tool_params_default(if texture == TOOL_ERASER { TOOL_ERASER } else { texture }, &mut prm);
+        // (narrower than the ink line it crosses, so some of that line stays)
+        (prm.size_min_mm, prm.size_max_mm) = (1.0, 2.0);
+        let mut s = stroke_new(TOOL_ERASER, &prm, erase_seed(texture, 0x77 + k as u32));
+        path(&mut s, 100 + k as u32);
+        strokes.push(s);
+    }
+    let mut paper_c = canvas(w, h);
+    let bg = page_new(w, h, PAPER_MEDIUM);
+    page_paper_render(&mut paper_c, &bg, Rect { x: 0, y: 0, w, h }, DPI);
+    let pr = Rc::new(paper_c.px.clone());
+    // the canvas under: the paper and random ink; the other, the same with every 37th pixel or so another value
+    SEED.store(0x408_5000, Ordering::Relaxed);
+    let mut under = page_new(w, h, PAPER_MEDIUM);
+    for _ in 0..30 {
+        page_add(&mut under, ink(w, h));
+    }
+    let a0 = render(&under);
+    let mut b0 = a0.clone();
+    let mut differs = vec![false; a0.len()];
+    for (i, px) in b0.iter_mut().enumerate() {
+        if rnd() % 37 == 0 {
+            *px = if *px > 128 { (rnd() % 100) as u8 } else { 155 + (rnd() % 100) as u8 };
+            differs[i] = true;
+        }
+    }
+    let mut bad = 0;
+    for edges in [InkEdges::Smooth, InkEdges::Solid] {
+        for (k, s) in strokes.iter().enumerate() {
+            // with no floor, and (erase strokes) with one: a floor marker before it, the snapshot taken from the canvas
+            for scoped in [false, true] {
+                if scoped && !stroke_is_erase(s) {
+                    continue;
+                }
+                let mut p = page_new(w, h, PAPER_MEDIUM);
+                page_add(&mut p, line(TOOL_BALLPOINT, 1.0, 1.0, 2.0, 2.0, 0.3, 1)); // (stroke 0, never drawn: c holds it)
+                let mut c = copy_stroke(s);
+                if scoped {
+                    // (and ink over the floor for it to take away again)
+                    page_add(&mut p, floor_marker_new(9));
+                    page_add(&mut p, line(TOOL_MARKER, 12.0, 80.0, 208.0, 80.0, 5.0, 3));
+                    c.ext[1] = 9;
+                }
+                page_add(&mut p, c);
+                let draw = |px: &[u8]| {
+                    let mut cv = canvas(w, h);
+                    cv.px.copy_from_slice(px);
+                    let o = SpanOpts { first: 1, paper: Some((&pr, w)), ..Default::default() };
+                    check!(ink_edges_as(edges, || page_render_span(&mut cv, &p, Rect { x: 0, y: 0, w, h }, DPI, o)).is_ok());
+                    cv.px
+                };
+                let (a1, b1) = (draw(&a0), draw(&b0));
+                let leaks = (0..a1.len()).filter(|&i| !differs[i] && a1[i] != b1[i]).count();
+                let drew = (0..a1.len()).filter(|&i| a1[i] != a0[i]).count();
+                if leaks != 0 || drew == 0 {
+                    bad += 1;
+                    eprintln!("  stroke {k} (tool {}, tip {}, scoped {scoped}, {edges:?}): {leaks} pixels changed by their neighbours, {drew} drawn", s.tool.0, s.ext[2] & 15);
+                }
+            }
+        }
+    }
+    check!(bad == 0);
+}
+
+// The page as drawn up to stroke e (its first e strokes, the layers' table kept): what page_render_span must leave from
+// first..end with end = e, and what a capture at e holds.
+fn prefix(p: &Page, e: usize) -> Vec<u8> {
+    let mut q = copy_page(p);
+    while q.strokes.len() > e {
+        let last = q.strokes.len() as i32 - 1;
+        drop(page_remove(&mut q, last));
+    }
+    render(&q)
+}
+
+// page_render_span against whole drawings: on random layered pages, some with a layer hidden, from a random first (a
+// layer's start or anywhere) to a random end, over a random mask of tiles or none, with kept pieces of a random span or
+// none, with captures at random strokes (one before first and one past end, clamped) into a canvas, a buffer and tiles.
+// Over the mask the canvas becomes the page drawn up to end and each capture the page drawn up to its stroke; every other
+// pixel of either stays as it was. A span whose scoped erasure restores toward a floor taken before first is refused
+// and leaves the canvas as it was.
+fn span_and_captures() {
+    let (mut drawn_n, mut refused) = (0, 0);
+    let mut cache = piece_cache_new(DPI, 8.0);
+    for k in 0..60u32 {
+        SEED.store(0x408_5100 + k, Ordering::Relaxed);
+        let paper = PAPERS[k as usize % PAPERS.len()];
+        let mut p = layered_page(150, 190, paper, 1 + (k as usize % 6), 3 + (rnd() % 6) as usize);
+        let st = page_stack(&p);
+        if k % 3 == 1 {
+            page_layer_set_hidden(&mut p, st[rnd() as usize % st.len()].g, true);
+        }
+        let (w, h, n) = (p.w, p.h, p.strokes.len());
+        let end = if k % 5 == 0 { usize::MAX } else { rnd() as usize % (n + 1) };
+        let e = end.min(n);
+        let first = match k % 4 {
+            0 => 0,
+            1 | 2 => st.iter().map(|r| r.start).filter(|&s| s <= e).nth(rnd() as usize % st.len()).unwrap_or(0),
+            _ => rnd() as usize % (e + 1),
+        };
+        let mask = if k % 6 == 5 {
+            None
+        } else {
+            let which: Vec<usize> = (0..n).filter(|_| rnd() % 3 == 0).collect();
+            let mut m = tile_mask_new(w, h).unwrap();
+            for &i in &which {
+                stroke_mark_tiles(&mut m, &p.strokes[i], DPI);
+            }
+            tile_mask_mark(&mut m, Rect { x: (rnd() % 120) as i32, y: (rnd() % 160) as i32, w: 30, h: 20 });
+            tile_mask_seal(&mut m);
+            Some(Rc::new(m))
+        };
+        let inside: Vec<bool> = match &mask {
+            None => vec![true; (w * h) as usize],
+            Some(m) => {
+                let mut v = vec![false; (w * h) as usize];
+                for q in tile_mask_runs(m, whole(&p)) {
+                    for y in q.y..q.y + q.h {
+                        v[(y * w + q.x) as usize..(y * w + q.x + q.w) as usize].fill(true);
+                    }
+                }
+                v
+            }
+        };
+        let mut paper_c = canvas(w, h);
+        page_paper_render(&mut paper_c, &p, whole(&p), DPI);
+        let pr = Rc::new(paper_c.px.clone());
+        // the canvas: the page up to first over the mask, a pattern elsewhere
+        let before = prefix(&p, first);
+        let mut c = canvas(w, h);
+        for (i, px) in c.px.iter_mut().enumerate() {
+            *px = if inside[i] { before[i] } else { 0x5A ^ (i as u8) };
+        }
+        let start = c.px.clone();
+        let ats = [first.saturating_sub(1), first + rnd() as usize % (e - first + 1), first + rnd() as usize % (e - first + 1), e + 3];
+        let mut k0 = canvas(w, h);
+        canvas_fill(&mut k0, whole(&p), 0x77);
+        let mut k1 = canvas(w, h);
+        canvas_fill(&mut k1, whole(&p), 0x77);
+        let mut buf = Rc::new(vec![0x66u8; (w * h) as usize]);
+        let mut tiles = tile_store_new(w, h).unwrap();
+        let mut caps = [
+            Capture { at: ats[0], to: CaptureTo::Canvas(&mut k0) },
+            Capture { at: ats[1], to: CaptureTo::Buf(&mut buf, w) },
+            Capture { at: ats[2], to: CaptureTo::Tiles(&mut tiles) },
+            Capture { at: ats[3], to: CaptureTo::Canvas(&mut k1) },
+        ];
+        let o = SpanOpts { first, end, mask: mask.as_ref(), paper: Some((&pr, w)), pieces: if k % 2 == 0 { Some(&mut cache) } else { None }, captures: &mut caps, ..Default::default() };
+        match page_render_span(&mut c, &p, whole(&p), DPI, o) {
+            Err(Refused) => {
+                refused += 1;
+                check!(first > 0 && c.px == start);
+                continue;
+            }
+            Ok(()) => drawn_n += 1,
+        }
+        let after = prefix(&p, e);
+        let good = (0..c.px.len()).all(|i| c.px[i] == if inside[i] { after[i] } else { start[i] });
+        if !good {
+            eprintln!("  page {k}: strokes {first}..{e} over the mask differ from the page drawn to {e}");
+        }
+        check!(good);
+        let want = |at: usize| prefix(&p, at.clamp(first, e));
+        let (w0, w1, w2, w3) = (want(ats[0]), want(ats[1]), want(ats[2]), want(ats[3]));
+        let mut from_tiles = canvas(w, h);
+        canvas_fill(&mut from_tiles, whole(&p), 0x44);
+        tile_store_get(&tiles, &mut from_tiles, whole(&p));
+        let caught = [(&k0.px, &w0, 0x77u8), (&*buf, &w1, 0x66), (&from_tiles.px, &w2, 0x44), (&k1.px, &w3, 0x77)];
+        for (j, (got, want, fill)) in caught.iter().enumerate() {
+            let ok = (0..got.len()).all(|i| got[i] == if inside[i] { want[i] } else { *fill });
+            if !ok {
+                eprintln!("  page {k}: capture {j} at {} differs", ats[j]);
+            }
+            check!(ok);
+        }
+    }
+    eprintln!("  {drawn_n} spans drawn, {refused} refused; pieces kept {} KB", piece_cache_bytes(&cache) / 1024);
+    check!(drawn_n >= 40 && piece_cache_bytes(&cache) > 0);
+}
+
+// The kept pieces are told apart by more than the address: a stroke changed in place (moved, or turned half a turn
+// about its middle, which keeps its box) is cut again, so the drawing stays the page's. Cutting in slices goes on where
+// it stopped and marks the tiles stroke_mark_tiles marks; forgetting and pruning give the memory back.
+fn kept_pieces() {
+    SEED.store(0x408_5200, Ordering::Relaxed);
+    let mut p = layered_page(200, 240, PAPER_MEDIUM, 3, 8);
+    let n = p.strokes.len();
+    // (pieces of 1 mm: a stroke of many, each drawn from its brush as it stood, which a stroke changed in place would
+    // not match)
+    let mut cache = piece_cache_new(DPI, 1.0);
+    let draw = |p: &Page, cache: &mut PieceCache| {
+        let mut c = canvas(p.w, p.h);
+        check!(page_render_span(&mut c, p, whole(p), DPI, SpanOpts { pieces: Some(cache), ..Default::default() }).is_ok());
+        c.px
+    };
+    check!(draw(&p, &mut cache) == render(&p));
+    let held = piece_cache_bytes(&cache);
+    check!(held > 0);
+    // the longest ink stroke, moved in place, then turned half a turn about its box's middle
+    let i = (0..n).filter(|&i| !stroke_is_erase(&p.strokes[i])).max_by_key(|&i| p.strokes[i].pts.len()).unwrap();
+    let id = stroke_id(&p.strokes[i]);
+    for q in p.strokes[i].pts.iter_mut() {
+        q.x += 9.0;
+    }
+    p.strokes[i].bbox.x += 9;
+    check!(stroke_id(&p.strokes[i]) == id && draw(&p, &mut cache) == render(&p));
+    let b = p.strokes[i].bbox;
+    let (cx, cy) = (b.x as f32 + b.w as f32 / 2.0, b.y as f32 + b.h as f32 / 2.0);
+    let pts: Vec<PenSample> = p.strokes[i].pts.iter().map(|q| PenSample { x: 2.0 * cx - q.x, y: 2.0 * cy - q.y, ..*q }).collect();
+    p.strokes[i].pts = pts;
+    check!(p.strokes[i].bbox == b && draw(&p, &mut cache) == render(&p));
+    // in slices, with marks
+    let mut fresh = piece_cache_new(DPI, 6.0);
+    let mut marks = tile_mask_new(p.w, p.h).unwrap();
+    let mut at = 0;
+    let mut slices = 0;
+    while at < n {
+        at = piece_cache_build(&mut fresh, &p, at, n, 60, Some(&mut marks));
+        slices += 1;
+    }
+    check!(slices > 2);
+    let mut want = tile_mask_new(p.w, p.h).unwrap();
+    for s in &p.strokes {
+        stroke_mark_tiles(&mut want, s, DPI);
+    }
+    tile_mask_seal(&mut want);
+    let same = (0..p.h).step_by(MASK_TILE as usize).all(|y| (0..p.w).step_by(MASK_TILE as usize).all(|x| {
+        let t = Rect { x, y, w: 1, h: 1 };
+        tile_mask_hits(&marks, t) == tile_mask_hits(&want, t)
+    }));
+    check!(same && draw(&p, &mut fresh) == render(&p));
+    let all = piece_cache_bytes(&fresh);
+    piece_cache_forget(&mut fresh, &p.strokes[i]);
+    check!(piece_cache_bytes(&fresh) < all);
+    let gone = page_remove(&mut p, 0);
+    piece_cache_prune(&mut fresh, &p);
+    let pruned = piece_cache_bytes(&fresh);
+    check!(pruned < all);
+    drop(gone);
+    piece_cache_clear(&mut fresh);
+    check!(piece_cache_bytes(&fresh) == 0 && draw(&p, &mut fresh) == render(&p));
+}
+
+// page_stack_into gives page_stack's runs and, taken again, uses its runs and names again; the insertion point from the
+// stack is page_insertion_point's.
+fn stack_into() {
+    SEED.store(0x408_5300, Ordering::Relaxed);
+    let mut p = layered_page(120, 160, PAPER_MEDIUM, 5, 3);
+    let st = page_stack(&p);
+    page_layer_set_name(&mut p, st[2].g, "Sketch");
+    page_layer_set_hidden(&mut p, st[3].g, true);
+    let mut out = Vec::new();
+    page_stack_into(&p, &mut out);
+    check!(out == page_stack(&p) && out[2].name == "Sketch" && out[3].hidden && out.iter().all(|r| r.opacity == 255));
+    let (ptr, name) = (out.as_ptr(), out[2].name.as_ptr());
+    page_stack_into(&p, &mut out);
+    check!(out.as_ptr() == ptr && out[2].name.as_ptr() == name && out == page_stack(&p));
+    for r in &out {
+        check!(layer_stack_insertion_point(&out, r.g) == page_insertion_point(&p, r.g));
+    }
+    check!(layer_stack_insertion_point(&out, 200) == p.strokes.len());
+    // fewer layers: the stack shrinks
+    page_layer_merge_down(&mut p, st[4].g);
+    page_stack_into(&p, &mut out);
+    check!(out.len() == 4 && out == page_stack(&p));
+}
+
+// The opacity rule (docs/FORMAT.md, User layers): a pixel the layer leaves as it was stays; 255 is the layer as drawn,
+// 0 none of it; between, the pixel lies between floor and after, and over an 8 x 8 block the share comes out right.
+fn opacity_rule() {
+    let mut ok = true;
+    for f in (0..=255u32).step_by(15) {
+        for a in (0..=255u32).step_by(17) {
+            for op in [0u8, 1, 64, 128, 200, 254, 255] {
+                for (x, y) in [(0, 0), (3, 5), (7, 7), (1000, 2001)] {
+                    let v = layer_opacity_blend(f as u8, a as u8, op, x, y);
+                    ok &= (f != a || v == f as u8) && (op != 255 || v == a as u8) && (op != 0 || v == f as u8);
+                    ok &= v >= f.min(a) as u8 && v <= f.max(a) as u8;
+                }
+            }
+        }
+    }
+    check!(ok);
+    // over a block, black at opacity 128 over white comes out half gray, within one level
+    let sum: u32 = (0..64).map(|k| layer_opacity_blend(255, 0, 128, k % 8, k / 8) as u32).sum();
+    check!((sum as f32 / 64.0 - 127.0).abs() <= 16.0);
+}
+
+// The masks' sets, their runs and block rounding, canvas_copy_tiles and the tile store, against plain arrays.
+fn masks_and_tiles() {
+    let (w, h) = (150, 100);
+    let cols = (w + MASK_TILE - 1) / MASK_TILE;
+    let rows = (h + MASK_TILE - 1) / MASK_TILE;
+    let tiles = |m: &TileMask| -> Vec<bool> {
+        (0..rows).flat_map(|ty| (0..cols).map(move |tx| (tx, ty))).map(|(tx, ty)| tile_mask_hits(m, Rect { x: tx * MASK_TILE, y: ty * MASK_TILE, w: 1, h: 1 })).collect()
+    };
+    let mut good = true;
+    for k in 0..20u32 {
+        SEED.store(0x408_5400 + k, Ordering::Relaxed);
+        let mut a = tile_mask_new(w, h).unwrap();
+        let mut b = tile_mask_new(w, h).unwrap();
+        for _ in 0..4 {
+            tile_mask_mark(&mut a, Rect { x: (rnd() % 150) as i32, y: (rnd() % 100) as i32, w: 1 + (rnd() % 40) as i32, h: 1 + (rnd() % 30) as i32 });
+            tile_mask_mark(&mut b, Rect { x: (rnd() % 150) as i32, y: (rnd() % 100) as i32, w: 1 + (rnd() % 40) as i32, h: 1 + (rnd() % 30) as i32 });
+        }
+        tile_mask_seal(&mut a);
+        tile_mask_seal(&mut b);
+        let (ta, tb) = (tiles(&a), tiles(&b));
+        for (op, f) in [(0, (|x: bool, y: bool| x | y) as fn(bool, bool) -> bool), (1, |x, y| x & y), (2, |x, y| x & !y)] {
+            let mut m = a.clone();
+            check!(match op {
+                0 => tile_mask_or(&mut m, &b),
+                1 => tile_mask_and(&mut m, &b),
+                _ => tile_mask_andnot(&mut m, &b),
+            });
+            let want: Vec<bool> = ta.iter().zip(&tb).map(|(&x, &y)| f(x, y)).collect();
+            good &= tiles(&m) == want && tile_mask_any(&m) == want.iter().any(|&t| t);
+            // the runs cover exactly the marked pixels, once each
+            let mut cover = vec![0u8; (w * h) as usize];
+            for q in tile_mask_runs(&m, Rect { x: 0, y: 0, w, h }) {
+                for y in q.y..q.y + q.h {
+                    for x in q.x..q.x + q.w {
+                        cover[(y * w + x) as usize] += 1;
+                    }
+                }
+            }
+            good &= (0..h).all(|y| (0..w).all(|x| cover[(y * w + x) as usize] == want[((y / MASK_TILE) * cols + x / MASK_TILE) as usize] as u8));
+        }
+        // block rounding: every tile of a 64 px block with a marked tile
+        let mut r = a.clone();
+        tile_mask_round_blocks(&mut r);
+        let k4 = SHADOW_TILE / MASK_TILE;
+        let want: Vec<bool> = (0..rows).flat_map(|ty| (0..cols).map(move |tx| (tx, ty))).map(|(tx, ty)| {
+            let (bx, by) = (tx / k4 * k4, ty / k4 * k4);
+            (by..(by + k4).min(rows)).any(|y| (bx..(bx + k4).min(cols)).any(|x| ta[(y * cols + x) as usize]))
+        }).collect();
+        good &= tiles(&r) == want;
+        // copies: exactly the marked tiles' pixels
+        let mut src = canvas(w, h);
+        for (i, px) in src.px.iter_mut().enumerate() {
+            *px = (i * 7 % 251) as u8;
+        }
+        let mut dst = canvas(w, h);
+        canvas_fill(&mut dst, Rect { x: 0, y: 0, w, h }, 3);
+        canvas_copy_tiles(&mut dst, &src, &a);
+        let mut st = tile_store_new(w, h).unwrap();
+        for q in tile_mask_runs(&a, Rect { x: 0, y: 0, w, h }) {
+            check!(tile_store_put(&mut st, &src, q));
+        }
+        let mut back = canvas(w, h);
+        canvas_fill(&mut back, Rect { x: 0, y: 0, w, h }, 3);
+        tile_store_get(&st, &mut back, Rect { x: 0, y: 0, w, h });
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                let on = ta[((y / MASK_TILE) * cols + x / MASK_TILE) as usize];
+                good &= dst.px[i] == if on { src.px[i] } else { 3 } && back.px[i] == dst.px[i] && tile_store_holds(&st, x, y) == on;
+            }
+        }
+        good &= tile_store_bytes(&st) == ta.iter().filter(|&&t| t).count() * (MASK_TILE * MASK_TILE) as usize;
+        let mut cleared = a.clone();
+        tile_mask_clear(&mut cleared);
+        good &= !tile_mask_any(&cleared) && tiles(&cleared).iter().all(|&t| !t);
+    }
+    check!(good);
+}
+
 #[test]
 fn test_layers() {
     run!(unlayered_pages_as_before);
@@ -785,6 +1185,12 @@ fn test_layers() {
     run!(floors_never_handed_out_twice);
     run!(capture_and_redraw_from_a_floor);
     run!(layer_floors_share_one_room);
+    run!(pointwise_contract);
+    run!(span_and_captures);
+    run!(kept_pieces);
+    run!(stack_into);
+    run!(opacity_rule);
+    run!(masks_and_tiles);
     done();
 }
 

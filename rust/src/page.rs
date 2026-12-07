@@ -1635,10 +1635,11 @@ pub fn piece_cache_build(ps: &mut PieceCache, p: &Page, from: usize, to: usize, 
             let (id, key) = (stroke_id(s), piece_key(s));
             let held = ps.map.get(&id).is_some_and(|e| e.key == key);
             if !held || marks.is_some() {
+                // (out of memory: stop here, the marks so far sealed)
                 if ps.map.try_reserve(1).is_err() {
-                    return i;
+                    break;
                 }
-                let Some(cut) = cut_stroke(s, p.w, p.h, ps.dpi, ps.span, marks.as_deref_mut()) else { return i };
+                let Some(cut) = cut_stroke(s, p.w, p.h, ps.dpi, ps.span, marks.as_deref_mut()) else { break };
                 if !held {
                     ps.bytes += piece_entry_bytes(&cut);
                     if let Some(old) = ps.map.insert(id, PieceEntry { key, pieces: cut }) {
