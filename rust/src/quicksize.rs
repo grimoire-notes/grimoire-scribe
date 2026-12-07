@@ -50,6 +50,8 @@ const PRESETS: [(ToolKind, [f32; QS_CHIPS]); TOOL_COUNT] = [
     (TOOL_INK_PEN, [0.28, 0.4, 0.55, 0.8, 1.1]),
     // The cloud's width, about 1.4x a step up to the format's 12 mm, its default 8.5 the fourth.
     (TOOL_SPRAY, [3.0, 4.2, 6.0, 8.5, 12.0]),
+    // The wash's width, the pens' sqrt(2) steps from the highlighter's 2.8 up to 11, its default 5.6 in the middle.
+    (TOOL_SHADER, [2.8, 4.0, 5.6, 8.0, 11.0]),
 ];
 
 /// Tool `t`'s five chip widths (the max, at full pressure); the pencil's for a tool out of range.
@@ -241,7 +243,8 @@ fn sample_params(t: ToolKind, i: usize, base: &ToolParams, zoom: f32) -> ToolPar
 }
 
 // The sample in `well` (the canvas's clip is set to it): the tool's own brush at the chip's widths, a ring for the
-// eraser, the highlighter's band over a short black line, white ink as an erase stroke on a black well.
+// eraser, the highlighter's band and the Shader's wash over a short black line, white ink as an erase stroke on a
+// black well (the Shader's in the highlighter's texture, as its white ink draws: erase_seed).
 fn draw_sample(a: &mut App, q: &QuickSize, well: Rect, i: usize, pattern: Option<u8>) {
     let (t, dpi) = (q.tool, a.dpi);
     let white = a.settings.white && t != TOOL_ERASER;
@@ -261,12 +264,12 @@ fn draw_sample(a: &mut App, q: &QuickSize, well: Rect, i: usize, pattern: Option
     let prm = sample_params(t, i, &settings.tools[t.0 as usize], q.zoom);
     if white {
         canvas_fill(screen, well, 0);
-    } else if t == TOOL_HIGHLIGHTER {
+    } else if t == TOOL_HIGHLIGHTER || t == TOOL_SHADER {
         let (a0, a1) = (pts[0], pts[pts.len() - 1]);
         canvas_line_aa(screen, a0.x, (a0.y + a1.y) / 2.0, a1.x, (a0.y + a1.y) / 2.0, u(4.0) as f32, 0);
     }
     let mut b = BrushState::default();
-    brush_begin(&mut b, t, &prm, 0x51_5a + i as u32, dpi);
+    brush_begin(&mut b, if white && t == TOOL_SHADER { TOOL_HIGHLIGHTER } else { t }, &prm, 0x51_5a + i as u32, dpi);
     if let Some(v) = pattern {
         b.tip = v;
     }

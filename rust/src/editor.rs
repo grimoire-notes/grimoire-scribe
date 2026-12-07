@@ -3212,8 +3212,8 @@ fn peek_view(aw: i32, ah: i32, pgw: i32, pgh: i32, fit: bool) -> (f32, f32, f32)
 
 // ---- tool picker ----
 
-// Its pens: tool_order's first TOOL_PENS (brush.h), three to a row, which the picker's next and
-// previous go through in the same order, 1 to 9 (panel.h, picker_step).
+// Its pens: tool_order's first TOOL_PENS (brush.h), three to a row (the tenth, the Shader, alone on the fourth since
+// 2.4), which the picker's next and previous go through in the same order, 1 to 10 (panel.h, picker_step).
 const N_DRAW_TOOLS: usize = TOOL_PENS;
 
 // The ink row under the pens: one choice each, the pens drawing black ink or white (erase strokes:
@@ -5916,10 +5916,11 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
     }
     out.enabled = 1;
     // (the look's tool: the browser knows the page files' tools, so the Ink pen goes as the fineliner, whose look it
-    // draws, and the Spray as the marker, the tool a page file holds it as)
+    // draws, the Spray as the marker and the Shader as the highlighter, the tools a page file holds them as)
     out.tool = match ps.tool {
         TOOL_INK_PEN => TOOL_FINELINER.0 as u8,
         TOOL_SPRAY => TOOL_MARKER.0 as u8,
+        TOOL_SHADER => TOOL_HIGHLIGHTER.0 as u8,
         t => t.0 as u8,
     };
     out.white = (ps.act != PenAct::Ink) as u8;
@@ -11080,8 +11081,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         open_menu(a, action);
         return true;
     }
-    // With the picker closed its next and previous switch through its nine pens, and next and
-    // previous tool through the panel's (or the nine, with fewer than two there): either picks as
+    // With the picker closed its next and previous switch through its ten pens, and next and
+    // previous tool through the panel's (or the ten, with fewer than two there): either picks as
     // its pen's button would, a pinned pen lighting its pin, another going to the tool button.
     if action == SHORTCUT_NEXT_TOOL || action == SHORTCUT_PREV_TOOL {
         action = SHORTCUT_TOOL_BASE + panel_step(&a.settings, action == SHORTCUT_NEXT_TOOL).0;

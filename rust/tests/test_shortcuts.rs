@@ -32,7 +32,8 @@ fn defaults_and_exact_modifiers() {
     check!(m.count == starter_lines() && m.rejected == 0);
     check!(shortcuts_lookup(&m, false, 2, 0) == SHORTCUT_TOOL_BASE + TOOL_PENCIL.0);
     // 1 to 9 in the tool picker's order: 3 the charcoal, 4 the ballpoint, 7 the Spray (the fountain pen's through 2.3).
-    for i in 0..TOOL_PENS {
+    // (The tenth pen, the Shader, 2.4, has no key: 0 is the eraser's.)
+    for i in 0..TOOL_PENS - 1 {
         check!(
             shortcuts_lookup(&m, false, 2 + i as i32, 0) == SHORTCUT_TOOL_BASE + TOOL_ORDER[i].0
         );

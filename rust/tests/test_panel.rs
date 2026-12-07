@@ -194,7 +194,7 @@ fn next_tool_walks_the_panels_pens() {
         check!(nine[i] == TOOL_ORDER[(3 + TOOL_PENS - i) % TOOL_PENS]);
     }
     s.current_tool = TOOL_PENCIL;
-    check!(panel_step(&s, false) == TOOL_HIGHLIGHTER && panel_step(&s, true) == TOOL_MECH_PENCIL);
+    check!(panel_step(&s, false) == TOOL_SHADER && panel_step(&s, true) == TOOL_MECH_PENCIL);
     s.current_tool = TOOL_ERASER;
     s.before_eraser = TOOL_MARKER.0; // (off the panel: from the tool button's ink pen)
     check!(panel_step(&s, true) == TOOL_MARKER && panel_step(&s, false) == TOOL_BALLPOINT);

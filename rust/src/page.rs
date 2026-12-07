@@ -47,10 +47,12 @@ pub fn stroke_render_tool(s: &Stroke) -> ToolKind {
 /// pen's texture is the fineliner's, the look it draws with (a page file has no texture past
 /// PAGE_TOOLS); the stroke's parameters keep its widths.
 pub fn erase_seed(texture: ToolKind, hash: u32) -> u32 {
-    // (and the Spray's the marker's, as page files hold its strokes: issue #388)
+    // (and the Spray's the marker's, as page files hold its strokes: issue #388; the Shader's the highlighter's, the
+    // same way, and with the highlighter's current tip, stroke_mark_tip: issue #400)
     let t = match texture {
         TOOL_INK_PEN => TOOL_FINELINER.0,
         TOOL_SPRAY => TOOL_MARKER.0,
+        TOOL_SHADER => TOOL_HIGHLIGHTER.0,
         t => t.0,
     };
     let top = if t >= 0 && t < PAGE_TOOLS as i32 && t != TOOL_ERASER.0 { t as u32 + 1 } else { 0 };
@@ -824,6 +826,8 @@ pub fn page_ink_fingerprint_strokes() -> Vec<(ToolKind, u8)> {
     for pattern in 1..SPRAY_PATTERNS {
         v.push((TOOL_SPRAY, pattern));
     }
+    // (the Shader's wash, a highlighter variant in page files: issue #400)
+    v.push((TOOL_SHADER, TIP_FIRST));
     v
 }
 

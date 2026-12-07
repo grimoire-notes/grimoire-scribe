@@ -118,10 +118,12 @@ pub enum IconKind {
     Keyboard = 78,
     /// The Spray tool (2.4, Rust only, issue #388)
     Spray = 79,
+    /// The Shader tool (2.4, Rust only, issue #400)
+    Shader = 80,
 }
 impl IconKind {
     /// ICON_COUNT
-    pub const COUNT: usize = 80;
+    pub const COUNT: usize = 81;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -370,12 +372,13 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
     k[IconKind::Bluetooth as usize] = 0xF0339; // md-link_variant (the closest glyph in the subset)
     k[IconKind::Keyboard as usize] = 0xF0570; // md-view_grid (the subset has no keyboard glyph)
     k[IconKind::Spray as usize] = 0xF0665; // md-spray (a spray can and its mist)
+    k[IconKind::Shader as usize] = 0xF1813; // md-brush_variant (a broad flat brush, for the wash)
     k
 };
 
 /// The icon for a drawing tool (ToolKind value).
 pub fn ui_tool_icon(tool: i32) -> IconKind {
-    const K: [IconKind; 12] = [
+    const K: [IconKind; 13] = [
         IconKind::Pencil,
         IconKind::MechPencil,
         IconKind::Ballpoint,
@@ -388,6 +391,7 @@ pub fn ui_tool_icon(tool: i32) -> IconKind {
         IconKind::Calligraphy,
         IconKind::InkPen,
         IconKind::Spray,
+        IconKind::Shader,
     ];
     const _: () = assert!(K.len() == TOOL_COUNT, "an icon for every tool");
     if tool >= 0 && (tool as usize) < K.len() {
@@ -1335,7 +1339,8 @@ mod tests {
         assert_eq!(ui_tool_icon(9), IconKind::Calligraphy);
         assert_eq!(ui_tool_icon(10), IconKind::InkPen);
         assert_eq!(ui_tool_icon(11), IconKind::Spray);
-        assert_eq!(ui_tool_icon(12), IconKind::Pencil);
+        assert_eq!(ui_tool_icon(12), IconKind::Shader);
+        assert_eq!(ui_tool_icon(13), IconKind::Pencil);
         assert_eq!(ui_tool_icon(-1), IconKind::Pencil);
         assert_eq!(K_ICON_CP[IconKind::None as usize], 0);
         assert!(K_ICON_CP[1..].iter().all(|&cp| cp != 0));

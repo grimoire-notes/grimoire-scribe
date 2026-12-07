@@ -34,6 +34,7 @@ const ICONS: [IconKind; IconKind::COUNT - 1] = [
     IconKind::FileOther, IconKind::LinkOff, IconKind::Sort, IconKind::FolderOpen, IconKind::Home,
     IconKind::Calculator, IconKind::Package, IconKind::Calendar, IconKind::Agenda,
     IconKind::Browser, IconKind::Wifi, IconKind::Bluetooth, IconKind::Keyboard, IconKind::Spray,
+    IconKind::Shader,
 ];
 
 fn slider_snap() {

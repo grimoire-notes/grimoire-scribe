@@ -216,7 +216,9 @@ static K_EDITING: [LearnRow; 11] = [
 // TRANSLATORS: (Buttons sheet) the previous and next tool's buttons, in that order (as the other
 // rows, about 1100 px at 44 px in bold, with the buttons' names). They go through the pens on the panel.
 // TRANSLATORS: (Buttons sheet) the buttons that move the open tool picker's choice to its previous and
-// next pen (with it closed, they switch tools through all nine), in that order.
+// next pen (with it closed, they switch tools through all ten), in that order.
+// (The Shader, the tenth pen since 2.4, #400, has no row: twelve, GROUP_ROWS_MAX, are what keep each row 10 mm tall
+// sideways on the Scribe's screen; tool:shader is bound by name, as quick-size is.)
 static K_TOOLS: [LearnRow; 12] = [
     lr(
         None,
@@ -528,9 +530,10 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER] = [
     ("tool:calligraphy", SHORTCUT_TOOL_BASE + 9),
     ("tool:inkpen", SHORTCUT_TOOL_BASE + 10),
     ("tool:spray", SHORTCUT_TOOL_BASE + 11),
+    ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 93] = [
+static ACTIONS: [ActionInfo; 94] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -582,6 +585,18 @@ static ACTIONS: [ActionInfo; 93] = [
         nc_("tool", "Highlighter"),
         Some("tool"),
         IconKind::Highlighter,
+        GROUP_TOOLS,
+        0,
+        ActionKind::Cycle,
+        SRC_ALL,
+    ),
+    // (2.4, #400: the tenth pen)
+    ai(
+        SHORTCUT_TOOL_BASE + 12,
+        "tool:shader",
+        nc_("tool", "Shader"),
+        Some("tool"),
+        IconKind::Shader,
         GROUP_TOOLS,
         0,
         ActionKind::Cycle,

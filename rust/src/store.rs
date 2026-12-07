@@ -3961,7 +3961,8 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
     w_u32(&mut w, p.strokes.len() as u32);
     for s in p.strokes.iter() {
         // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK, or
-        // TIP_FINELINER_INK_WET for its real-ink tip; a Spray stroke: the marker's, TIP_MARKER_SPRAY; brush.rs)
+        // TIP_FINELINER_INK_WET for its real-ink tip; a Spray stroke: the marker's, TIP_MARKER_SPRAY; a Shader stroke:
+        // the highlighter's, TIP_HIGHLIGHTER_SHADER; brush.rs)
         let mut ext = s.ext; // as read (0 for strokes drawn here)
         let file_tool = match s.tool {
             TOOL_INK_PEN => {
@@ -3974,6 +3975,10 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
                 let v = if ext[2] & 0x0F < SPRAY_PATTERNS { ext[2] & 0x0F } else { TIP_SPRAY_BLOTS };
                 ext[2] = (ext[2] & 0xF0) | (TIP_MARKER_SPRAY + v);
                 TOOL_MARKER
+            }
+            TOOL_SHADER => {
+                ext[2] = (ext[2] & 0xF0) | TIP_HIGHLIGHTER_SHADER;
+                TOOL_HIGHLIGHTER
             }
             t => t,
         };
@@ -4203,7 +4208,8 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
         }
         // The fineliner's tip variant TIP_FINELINER_INK is an Ink pen stroke (page_serialize writes it back so).
         // Its TIP_FINELINER_INK_WET is an Ink pen stroke with the real-ink tip, and the marker's TIP_MARKER_SPRAY a
-        // Spray stroke (issue #388), and the variants after it its patterns (issue #389).
+        // Spray stroke (issue #388), and the variants after it its patterns (issue #389). The highlighter's
+        // TIP_HIGHLIGHTER_SHADER is a Shader stroke (issue #400).
         if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK {
             s.tool = TOOL_INK_PEN;
             s.ext[2] &= 0xF0;
@@ -4213,6 +4219,9 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
         } else if s.tool == TOOL_MARKER && (TIP_MARKER_SPRAY..TIP_MARKER_SPRAY + SPRAY_PATTERNS).contains(&stroke_tip(&s)) {
             s.tool = TOOL_SPRAY;
             s.ext[2] = (s.ext[2] & 0xF0) | (stroke_tip(&s) - TIP_MARKER_SPRAY);
+        } else if s.tool == TOOL_HIGHLIGHTER && stroke_tip(&s) == TIP_HIGHLIGHTER_SHADER {
+            s.tool = TOOL_SHADER;
+            s.ext[2] &= 0xF0;
         }
         for _ in 0..np {
             // (the fields in the file's order: a struct expression reads them in the order written)
@@ -5038,6 +5047,7 @@ static K_TOOL_KEYS: [&str; TOOL_COUNT] = [
     "calligraphy",
     "inkpen",
     "spray",
+    "shader",
 ];
 
 /// Sleep after's minutes in a new settings.ini (and where "Keep the screen on" is turned off again).
@@ -6735,6 +6745,48 @@ mod tests {
         f.set_len(PGM_FILE_MAX as u64 + 1).unwrap();
         assert_eq!(store_read_pgm(p, &mut c), -1, "one byte more does not");
         let _ = std::fs::remove_dir_all(&r);
+    }
+
+    // A Shader stroke in a page file (2.4, #400) is the highlighter's, tool id 4, tip variant 3 in ext[2]'s low bits,
+    // its flag bits kept: no tool id past 9. It reads back as the Shader (tip 0), the page an ordinary one written
+    // again byte for byte, and its seed, parameters and points as they were. The highlighter's own variants stay the
+    // highlighter's, and white ink with the Shader has the highlighter's texture.
+    #[test]
+    fn shader_strokes_are_the_highlighters_variant_3() {
+        let mut pg = page_new(1860, 2480, PAPER_MEDIUM);
+        let stroke = |t: ToolKind, y: f32, seed: u32, ext2: u8| {
+            let mut prm = ToolParams::default();
+            tool_params_default(t, &mut prm);
+            let mut s = stroke_new(t, &prm, seed);
+            s.ext[2] = ext2;
+            for k in 0..30 {
+                stroke_append(&mut s, &PenSample { x: 100.0 + 20.0 * k as f32, y, pressure: 0.5, t_ms: 8 * k, ..Default::default() }, 300.0);
+            }
+            s
+        };
+        page_add(&mut pg, stroke(TOOL_SHADER, 300.0, 1, 0x40));
+        page_add(&mut pg, stroke(TOOL_HIGHLIGHTER, 600.0, 2, TIP_HIGHLIGHTER_VERTICAL));
+        page_add(&mut pg, stroke(TOOL_HIGHLIGHTER, 900.0, 3, TIP_HIGHLIGHTER_HORIZONTAL));
+        page_add(&mut pg, stroke(TOOL_ERASER, 1200.0, erase_seed(TOOL_SHADER, 4), 0));
+        assert_eq!(pg.strokes[3].seed >> 24, TOOL_HIGHLIGHTER.0 as u32 + 1);
+        let mut d = Vec::new();
+        assert_eq!(page_serialize(&pg, &mut d), 0);
+        // (the first stroke's record right after the 20-byte header: its tool, then the three ext bytes)
+        assert_eq!((d[20], &d[21..24]), (TOOL_HIGHLIGHTER.0 as u8, &[0, 0, 0x40 | TIP_HIGHLIGHTER_SHADER][..]));
+        let mut q = None;
+        assert_eq!(page_deserialize(&d, &mut q), 0);
+        let q = q.unwrap();
+        assert!(!q.readonly && q.strokes.len() == 4);
+        let s0 = &q.strokes[0];
+        assert!(s0.tool == TOOL_SHADER && s0.ext == [0, 0, 0x40] && s0.seed == 1);
+        assert!(s0.params == pg.strokes[0].params && s0.pts.len() == 30);
+        assert!(s0.pts.iter().zip(pg.strokes[0].pts.iter()).all(|(a, b)| a.x == b.x && a.y == b.y && a.t_ms == b.t_ms));
+        assert!(q.strokes[1].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[1]) == TIP_HIGHLIGHTER_VERTICAL);
+        assert!(q.strokes[2].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[2]) == TIP_HIGHLIGHTER_HORIZONTAL);
+        assert!(stroke_is_erase(&q.strokes[3]) && stroke_render_tool(&q.strokes[3]) == TOOL_HIGHLIGHTER);
+        let mut again = Vec::new();
+        assert_eq!(page_serialize(&q, &mut again), 0);
+        assert!(again == d);
     }
 }
 

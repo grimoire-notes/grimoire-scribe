@@ -610,10 +610,11 @@ fn white_textures_are_deterministic() {
         }
         let w = white(ToolKind(t), 100.0, 330.0, 800.0, 420.0, 60.0, 0.6, 1.0, 30.0, 25.0, 0x00C0FFEE + t as u32);
         // (white ink with the Ink pen has the fineliner's texture, the look it draws with)
-        // (and with the Spray the marker's, as its strokes are in page files)
+        // (and with the Spray the marker's, and with the Shader the highlighter's, as their strokes are in page files)
         let tex = match ToolKind(t) {
             TOOL_INK_PEN => TOOL_FINELINER,
             TOOL_SPRAY => TOOL_MARKER,
+            TOOL_SHADER => TOOL_HIGHLIGHTER,
             t => t,
         };
         check!(stroke_render_tool(&w) == tex);
@@ -1453,6 +1454,7 @@ fn beta_opens_erase_strokes() {
             let on_page = match pg.strokes[i].tool {
                 TOOL_INK_PEN => TOOL_FINELINER,
                 TOOL_SPRAY => TOOL_MARKER, // (issue #388)
+                TOOL_SHADER => TOOL_HIGHLIGHTER, // (issue #400)
                 t => t,
             };
             check!(bp.strokes[i].tool == on_page.0 as u8 && bp.strokes[i].seed == pg.strokes[i].seed);
@@ -1470,10 +1472,12 @@ fn beta_opens_erase_strokes() {
         if let Some(q) = q {
             // (its re-save writes 0 0 0 in the ext bytes: an Ink pen stroke comes back as a fineliner one with the
             // same parameters, which draws the same, as the renders below show)
-            // (a Spray stroke comes back as a marker one: the beta knows no marker variants, and draws it as a marker)
+            // (a Spray stroke comes back as a marker one: the beta knows no marker variants, and draws it as a marker;
+            // a Shader stroke as a highlighter one, the same way)
             let look = |s: &Stroke| match stroke_render_tool(s) {
                 TOOL_INK_PEN => TOOL_FINELINER,
                 TOOL_SPRAY => TOOL_MARKER,
+                TOOL_SHADER => TOOL_HIGHLIGHTER,
                 t => t,
             };
             for i in 0..q.strokes.len().min(pg.strokes.len()) {

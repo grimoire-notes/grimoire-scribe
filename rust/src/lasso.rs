@@ -1563,11 +1563,14 @@ pub fn stroke_dabs(s: &Stroke, dpi: f32) -> Vec<Dab> {
 /// Whether the exact-area lasso may cut s: ink, but not a calligraphy stroke whose tilt widens or lightens
 /// it (its nib's smoothing restarts at a cut, and only where the tilt changes nothing but the nib can a
 /// piece start it where it was: stroke_cut). Nor a Spray stroke: its blots are numbered and timed from its start, so
-/// a piece would spray its own (issue #388). Such a stroke is judged whole, as in whole-strokes mode.
+/// a piece would spray its own (issue #388). Nor a Shader stroke: its wash is one tone however often the stroke goes
+/// over itself, and pieces are strokes of their own, which would darken each other where they meet (issue #400).
+/// Such a stroke is judged whole, as in whole-strokes mode.
 pub fn stroke_cuttable(s: &Stroke) -> bool {
     stroke_is_ink(s)
         && !s.pts.is_empty()
         && stroke_render_tool(s) != TOOL_SPRAY
+        && stroke_render_tool(s) != TOOL_SHADER
         && (stroke_render_tool(s) != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
 }
 
