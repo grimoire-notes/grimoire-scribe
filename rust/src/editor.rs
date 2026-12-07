@@ -101,6 +101,8 @@ const P_WIDGET_SPAWN: i32 = 33;
 const P_WIDGET_MANAGE: i32 = 34;
 /// the tool picker's Select (Select mode, select.rs)
 const P_PICK_SELECT: i32 = 66;
+/// the tool picker's Symmetry row (2.4, #401): the next mode
+const P_PICK_SYMMETRY: i32 = 80;
 
 /// Which input started the current gesture, and what it does.
 #[repr(i32)]
@@ -414,6 +416,13 @@ pub struct EditorState {
     panel_down_k: u32,
     map_rename_pid: u32,
     sh: ShapeHold,
+    /// Symmetry (2.4, #401): the copies kept since the notebook opened, the last lift's copies (how many, and how
+    /// long drawing them onto the page took, ms), and the refreshes their boxes went out in (probes
+    /// editor.symmetry_copies, editor.symmetry_last, editor.symmetry_ms, editor.symmetry_shows)
+    sym_copies: u32,
+    sym_last: u32,
+    sym_ms: u32,
+    sym_shows: u32,
     open: bool,
     /// compose leaves the panel out (editor_live_under_panel: Live view's page under it)
     live_no_panel: bool,
@@ -1724,6 +1733,7 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     if s.tools_open {
         let target=if name=="picker.pin-mode" {Some((P_PIN_MODE,0))}
             else if name=="picker.select" {Some((P_PICK_SELECT,0))}
+            else if name=="picker.symmetry" {Some((P_PICK_SYMMETRY,0))}
             else if let Some(control)=name.strip_prefix("shapes.") {
                 match control {"on"=>Some((P_SHAPES,0)),"hold"=>Some((P_SHAPE_HOLD,0)),"quads"=>Some((P_SHAPE_QUADS,0)),
                     "round"=>Some((P_SHAPE_ROUND,0)),"links"=>Some((P_SHAPE_LINKS,0)),"min"=>Some((P_SHAPE_MIN,0)),"corner"=>Some((P_SHAPE_CORNER,0)),"done"=>Some((P_SHAPE_DONE,0)),_=>None}
@@ -3250,7 +3260,8 @@ fn draw_tools(a: &mut App) {
     let gridw = 2 * ui_px(520.0) + g;
     let inkh = ui_px(120.0);
     let w = gridw + 2 * ui_px(30.0);
-    let h = ui_px(110.0) + rows * bh + (rows - 1) * g + g + inkh + ui_px(40.0);
+    // (and the Symmetry row under the inks, 2.4: inkh + g)
+    let h = ui_px(110.0) + rows * bh + (rows - 1) * g + g + inkh + (g + inkh) + ui_px(40.0);
     let mut x = s.panel.x - w - ui_px(20.0);
     if x < ui_px(10.0) {
         x = s.panel.x + s.panel.w + ui_px(20.0);
@@ -3378,6 +3389,15 @@ fn draw_tools(a: &mut App) {
         if !s.pin_mode {
             hits_add(&mut s.tools_hits, r, P_PICK_INK, i);
         }
+    }
+    // Symmetry (2.4, #401): a row the grid's width under the inks, naming the mode a tap goes on from; selected while
+    // it is on, out of use in Pin mode as the inks are. Beside the ink because both say how the pen in use draws.
+    let r = Rect { x: x + ui_px(30.0), y: iy + inkh + g, w: gridw, h: inkh };
+    let on = st.symmetry != SYMMETRY_OFF;
+    let stl = if s.pin_mode { ButtonStyle::Disabled } else if on { ButtonStyle::Selected } else { ButtonStyle::Plain };
+    ui_button(c, r, IconKind::None, tr(symmetry_label(st.symmetry)), stl);
+    if !s.pin_mode {
+        hits_add(&mut s.tools_hits, r, P_PICK_SYMMETRY, 0);
     }
 }
 
@@ -3847,6 +3867,7 @@ fn compose(a: &mut App, r: Rect) {
     } else {
         blit_view(a, r);
     }
+    draw_symmetry_guide(a, r);
     draw_areas(a, r);
     draw_lasso(a, r);
     sel_draw_halo(a, r);
@@ -4522,13 +4543,18 @@ fn step_begin(s: &mut EditorState, hold: bool) {
 /// It ended, having changed the page canvas inside page rect r: the step it pushed, if any, keeps the
 /// tiles of r that changed (its patch); base mirrors the page canvas again.
 fn step_end(s: &mut EditorState, r: Rect) {
+    step_end_many(s, &[r]);
+}
+/// step_end for a step that changed the page canvas inside several rects (a stroke and its symmetry copies, #401):
+/// one patch of the tiles they meet, and base follows in each.
+fn step_end_many(s: &mut EditorState, rs: &[Rect]) {
     s.base_hold = false;
     if !base_valid(s) {
         return;
     }
     if let Some(h) = s.cur_hist() {
         if s.hist[h].h.pushes != s.step_pushes && !s.picture_missing {
-            if let Some(p) = patch_capture(&s.base, &s.page_canvas, r) {
+            if let Some(p) = patch_capture_many(&s.base, &s.page_canvas, rs) {
                 history_attach_patch(&mut s.hist[h].h, p);
                 let total: usize = s.hist.iter().map(|e| history_patch_bytes(&e.h)).sum();
                 if total > PATCH_CAP {
@@ -4542,7 +4568,9 @@ fn step_end(s: &mut EditorState, r: Rect) {
             }
         }
     }
-    base_follow(s, r);
+    for &r in rs {
+        base_follow(s, r);
+    }
 }
 
 fn draw_page(a: &mut App, r: Rect) {
@@ -5460,20 +5488,183 @@ fn shape_hold_tick(a: &mut App, now: u32) {
     show(a, region, RefreshMode::Fast);
 }
 
-// A stroke ends: draw_end_stroke keeps it (an undo step), and that step keeps the tiles it changed.
+// A stroke ends: draw_end_stroke keeps it (an undo step), and that step keeps the tiles it changed. Its symmetry
+// copies (#401), drawn onto the page there, are in the same step and its patch, and go to the panel after the pen's
+// last frames, each box in a fast refresh of its own (symmetry_show).
 fn draw_end(a: &mut App) {
     let s = ed(a);
     let mut r = s.cur.as_ref().map_or(RECT_EMPTY, |c| c.bbox);
     if let Some(p) = s.sh.preview.as_ref() {
         r = rect_union(r, rect_union(p.region, p.stroke.bbox));
     }
-    draw_end_stroke(a);
-    step_end(ed(a), r);
+    let copies = draw_end_stroke(a);
+    if copies.is_empty() {
+        step_end(ed(a), r);
+        return;
+    }
+    let mut rs = Vec::with_capacity(1 + copies.len());
+    rs.push(r);
+    rs.extend_from_slice(&copies);
+    step_end_many(ed(a), &rs);
+    symmetry_show(a, &copies);
 }
 
-fn draw_end_stroke(a: &mut App) {
+/// The boxes of a stroke's symmetry copies (#401), drawn onto the page canvas as the pen lifted (draw_end_stroke),
+/// put on the panel: first whatever waits to be flushed (the stroke's own last frames), then each box alone in a fast
+/// refresh, as a selection drag's strips go (select.rs drag_present). One rect over a stroke and its mirror would
+/// span the page between them; each box alone is the size of the stroke, a frame the pen mode takes as it takes the
+/// stroke's own (display.rs). The settle after the pen leaves puts their grays right with the stroke's
+/// (draw_end_stroke adds them to it).
+fn symmetry_show(a: &mut App, boxes: &[Rect]) {
+    if !ed_ref(a).open {
+        return;
+    }
+    if !rect_is_empty(a.dirty) {
+        app_flush(a);
+    }
+    for &b in boxes {
+        show(a, b, RefreshMode::Fast);
+        app_flush(a);
+        ed(a).sym_shows += 1;
+    }
+}
+
+// ---- Symmetry's guide and mode (#401) ----
+
+/// Symmetry's guide band, screen px at 300 dpi: two of the dither's cells across (canvas_darken_dither), a light line
+/// with its grain at any zoom.
+fn symmetry_guide_thick() -> i32 {
+    ui_px(4.0).max(2)
+}
+
+/// Whether the screen shows the open page where Symmetry's guide goes over it: the page itself and writable (a peek
+/// at another page, a page that takes no ink and the views that cover the page have no guide).
+fn symmetry_guide_shown(a: &App) -> bool {
+    let s = ed_ref(a);
+    s.open && !s.peek.active && !s.pv.open && !s.map.open && !s.files.open && !s.destination.open
+        && !s.page_canvas.px.is_empty() && s.open_page().is_some_and(|p| !p.readonly)
+}
+
+/// Where Symmetry's guide is on the screen in mode m: the page's vertical centre line (left-right, four ways) and its
+/// horizontal one (top-bottom, four ways), each a band symmetry_guide_thick() wide on the line and as long as the page
+/// shows. Empty for a line the mode has not, and both while the guide is not shown.
+fn symmetry_guide_rects(a: &App, m: i32) -> [Rect; 2] {
+    let mut out = [RECT_EMPTY; 2];
+    if m == SYMMETRY_OFF || !symmetry_guide_shown(a) {
+        return out;
+    }
+    let s = ed_ref(a);
+    let t = symmetry_guide_thick();
+    let page = rect_intersect(page_on_screen(a), Rect { x: 0, y: status_reserved(a), w: a.w, h: a.h });
+    let cx = ((s.pgw as f32 / 2.0 - s.ox) * s.zoom).round() as i32;
+    let cy = ((s.pgh as f32 / 2.0 - s.oy) * s.zoom).round() as i32;
+    if m == SYMMETRY_LEFT_RIGHT || m == SYMMETRY_FOUR_WAYS {
+        out[0] = rect_intersect(Rect { x: cx - t / 2, y: page.y, w: t, h: page.h }, page);
+    }
+    if m == SYMMETRY_TOP_BOTTOM || m == SYMMETRY_FOUR_WAYS {
+        out[1] = rect_intersect(Rect { x: page.x, y: cy - t / 2, w: page.w, h: t }, page);
+    }
+    out
+}
+
+/// Symmetry's guide over the page on the screen inside r (compose: after the page, under everything over it): dashes
+/// of a light dither along each line, anchored to the page's corner so the pieces of a line composed apart line up.
+/// On the screen only: the page canvas, its file and every export are drawn without it. It only darkens, so ink over
+/// it shows as ink; it is 1-bit, so a stroke's fast frames over it show it as it is, and the grayscale refresh that
+/// takes it off (symmetry_guide_refresh) leaves no ghost.
+fn draw_symmetry_guide(a: &mut App, r: Rect) {
+    let rs = symmetry_guide_rects(a, a.settings.symmetry);
+    if rs.iter().all(|b| rect_is_empty(*b)) {
+        return;
+    }
+    let s = ed_ref(a);
+    let (x0, y0) = (((0.0 - s.ox) * s.zoom).floor() as i32, ((0.0 - s.oy) * s.zoom).floor() as i32);
+    let (on, off) = (ui_px(36.0).max(4), ui_px(24.0).max(2));
+    let clip = a.screen.clip;
+    canvas_set_clip(&mut a.screen, rect_intersect(clip, r));
+    for (i, b) in rs.into_iter().enumerate() {
+        let b = rect_intersect(b, r);
+        if rect_is_empty(b) {
+            continue;
+        }
+        // (the vertical line's dashes run down from the page's top, the horizontal one's across from its left)
+        let (lo, hi, origin) = if i == 0 { (b.y, b.y + b.h, y0) } else { (b.x, b.x + b.w, x0) };
+        let mut at = origin + (lo - origin).div_euclid(on + off) * (on + off);
+        while at < hi {
+            let dash = if i == 0 { Rect { x: b.x, y: at, w: b.w, h: on } } else { Rect { x: at, y: b.y, w: on, h: b.h } };
+            canvas_darken_dither(&mut a.screen, rect_intersect(dash, b));
+            at += on + off;
+        }
+    }
+    a.screen.clip = clip;
+}
+
+/// Symmetry's guide put right after its mode changed from `before`: each band where it was and where it is now
+/// composed and refreshed in grays on its own, after whatever waited to be flushed (one rect over a vertical and a
+/// horizontal band would be the whole page; a band in both places is done once).
+fn symmetry_guide_refresh(a: &mut App, before: i32) {
+    let old = symmetry_guide_rects(a, before);
+    let new = symmetry_guide_rects(a, a.settings.symmetry);
+    let mut bands: Vec<Rect> = Vec::new();
+    for b in old.into_iter().chain(new) {
+        if !rect_is_empty(b) && !bands.contains(&b) {
+            bands.push(b);
+        }
+    }
+    if bands.is_empty() {
+        return;
+    }
+    if !rect_is_empty(a.dirty) {
+        app_flush(a);
+    }
+    for b in bands {
+        compose(a, b);
+        app_invalidate(a, b, RefreshMode::Ui);
+        app_flush(a);
+    }
+}
+
+/// Symmetry's mode as the tool picker's row and the action's toast name it (n_: tr() it to show it).
+fn symmetry_label(m: i32) -> &'static str {
+    match m {
+        // TRANSLATORS: Symmetry (each stroke drawn again mirrored about the page's centre lines), the tool picker's row
+        // under the inks (about 1000 px at 34 px in capitals) and its action's toast (about 1700 px at 44 px in bold).
+        SYMMETRY_OFF => n_("Symmetry: Off"),
+        // TRANSLATORS: (as Symmetry: Off) each stroke mirrored left to right too, about the page's vertical centre line.
+        SYMMETRY_LEFT_RIGHT => n_("Symmetry: Left-right"),
+        // TRANSLATORS: (as Symmetry: Off) each stroke mirrored top to bottom too, about the page's horizontal centre line.
+        SYMMETRY_TOP_BOTTOM => n_("Symmetry: Top-bottom"),
+        // TRANSLATORS: (as Symmetry: Off) each stroke drawn four times: as drawn, mirrored left-right, top-bottom and both.
+        _ => n_("Symmetry: Four ways"),
+    }
+}
+
+/// The next Symmetry mode (the `symmetry` action, the tool picker's row): off, left-right, top-bottom, four ways and
+/// off again, kept in settings.ini. The guide follows on the screen, and an open picker's row; the action says the
+/// mode in a toast ("Symmetry: Four ways"), the picker's row shows it instead.
+pub fn editor_symmetry_cycle(a: &mut App, toast: bool) {
+    let before = a.settings.symmetry;
+    a.settings.symmetry = (clampi(before, SYMMETRY_OFF, SYMMETRY_MODES - 1) + 1) % SYMMETRY_MODES;
+    settings_save(&a.settings);
+    symmetry_guide_refresh(a, before);
+    let s = ed_ref(a);
+    if s.tools_open && !s.shapes_menu && !s.pv.open {
+        draw_tools(a);
+        let r = ed_ref(a).tools_rect;
+        app_invalidate(a, r, RefreshMode::Ui);
+    }
+    if toast {
+        app_toast(a, tr(symmetry_label(a.settings.symmetry)), 1500);
+    } else {
+        app_toast_dismiss(a); // (a toast left up from before goes)
+    }
+}
+
+/// The stroke under way kept (an undo step); the boxes of the symmetry copies (#401) kept with it, in its step.
+fn draw_end_stroke(a: &mut App) -> Vec<Rect> {
     let shape_log = a.shape_log;
     let dpi = a.dpi;
+    let sym = a.settings.symmetry;
     let s = ed(a);
     let snapped = s.sh.preview.take();
     if let Some(preview) = snapped {
@@ -5490,40 +5681,108 @@ fn draw_end_stroke(a: &mut App) {
     s.owner = Owner::None;
     s.boxes.stale = true; // (a beta.5 link's ink may have been added to)
     display_pen_mode(false);
-    let Some(st) = st else { return };
+    let Some(st) = st else { return Vec::new() };
     if st.pts.is_empty() {
         stroke_free(st);
-        return;
+        return Vec::new();
     }
     // Settle later, once the writer stops (see settle_now).
     s.settle = rect_union(s.settle, st.bbox);
     s.settle_from = now_ms();
-    if stroke_is_erase(&st) && !s.bs.restored {
-        // An erase stroke that changed no pixel of the page (over blank paper, or ink the eraser
-        // had taken already): not kept, and no undo step that would do nothing. Its fast frames
-        // still settle with the rest.
+    let erase = stroke_is_erase(&st);
+    // Symmetry (#401): the stroke mirrored about the page's centre lines, one copy a mirror, made now from the
+    // stroke as it is kept (a snapped shape's snap). Ink and white ink are; the precise eraser is not (nor the stroke
+    // eraser, the lasso or a link, none of which comes here).
+    let mut copies: Vec<Box<Stroke>> = Vec::new();
+    if stroke_render_tool(&st) != TOOL_ERASER {
+        for (k, &t) in symmetry_turns(sym).iter().enumerate() {
+            let mut c = stroke_mirrored(&st, t, s.pgw, s.pgh, dpi);
+            c.seed = symmetry_seed(st.seed, k as u32 + 1, erase);
+            copies.push(c);
+        }
+    }
+    // An erase stroke that changed no pixel of the page (over blank paper, or ink the eraser had taken already):
+    // not kept, and no undo step that would do nothing (a white copy that did is kept, in a step of its own copies).
+    // Its fast frames still settle with the rest.
+    let first = !erase || s.bs.restored;
+    if !first && copies.is_empty() {
         stroke_free(st);
-        return;
+        return Vec::new();
     }
     // An erase stroke (the precise eraser, white ink) turned ink back to paper under DU: what it swept
     // counts toward a clean (display.rs, DuWear), added once the stroke is kept below. Pen-up work only.
-    let wear = stroke_is_erase(&st).then(|| (st.bbox, stroke_wear_area(&st, dpi)));
+    let mut wear: Vec<(Rect, f64)> = Vec::new();
+    if erase && first {
+        wear.push((st.bbox, stroke_wear_area(&st, dpi)));
+    }
     let h = s.cur_hist();
     let had_undo = h.is_some_and(|i| history_can_undo(&s.hist[i].h));
     let had_redo = h.is_some_and(|i| history_can_redo(&s.hist[i].h));
     let ip = s.page_ix().unwrap();
     let was_empty = s.hist[ip].page.as_deref().unwrap().strokes.is_empty();
-    let erase = stroke_is_erase(&st);
-    // (the stroke's identity survives the move into the page: PORTING.md, wave 2's conventions)
-    let sid = stroke_id(&st);
-    let page = s.hist[ip].page.as_deref_mut().unwrap();
-    page_add(page, st);
-    let kept = page.strokes.last().is_some_and(|x| stroke_id(x) == sid);
-    if let (Some(ih), true) = (h, kept) {
-        let (hh, page) = hist_page(&mut s.hist, ih, ip);
-        let n = page.strokes.len();
-        history_push_add(hh, n as i32 - 1, &page.strokes[n - 1]);
+    // How many strokes this lift appended to the page, the last ones: the stroke and the copies kept, one step.
+    let mut kept_n = 0;
+    if first {
+        // (the stroke's identity survives the move into the page: PORTING.md, wave 2's conventions)
+        let sid = stroke_id(&st);
+        let page = s.hist[ip].page.as_deref_mut().unwrap();
+        page_add(page, st);
+        kept_n += page.strokes.last().is_some_and(|x| stroke_id(x) == sid) as usize;
+    } else {
+        stroke_free(st);
     }
+    let mut boxes = Vec::new();
+    if !copies.is_empty() {
+        let pid = s.nb.page_ids[s.index as usize];
+        let started = now_ms();
+        for mut c in copies {
+            // Ink never shares a seed with a stroke or a link of the page, as a new stroke's (draw_begin): asked
+            // with the stroke and the copies before it on the page.
+            if !erase {
+                c.seed = nav_new_seed_with(&s.nav, Some(&s.dl), s.hist[ip].page.as_deref().unwrap(), pid, c.seed);
+            }
+            let mut d = RECT_EMPTY;
+            let restored = {
+                let mut bs = BrushState::default();
+                let (ppx, pstride) = if erase { (s.paper.px.clone(), s.paper.stride) } else { (None, 0) };
+                stroke_brush_begin(&mut bs, &c, dpi, ppx, 0, 0, pstride);
+                for (i, q) in c.pts.iter().enumerate() {
+                    d = rect_union(d, brush_add(&mut bs, &mut s.page_canvas, q));
+                    if i & 127 == 127 {
+                        work_pump();
+                    }
+                }
+                bs.restored
+            };
+            if erase && !restored {
+                stroke_free(c);
+                continue;
+            }
+            let bbox = rect_intersect(rect_union(c.bbox, d), Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
+            if erase {
+                wear.push((c.bbox, stroke_wear_area(&c, dpi)));
+            }
+            let cid = stroke_id(&c);
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            page_add(page, c);
+            if page.strokes.last().is_some_and(|x| stroke_id(x) == cid) {
+                kept_n += 1;
+                s.settle = rect_union(s.settle, bbox);
+                boxes.push(bbox);
+            }
+        }
+        let ms = now_ms().wrapping_sub(started);
+        s.sym_copies = s.sym_copies.saturating_add(boxes.len() as u32);
+        (s.sym_last, s.sym_ms) = (boxes.len() as u32, ms);
+        if ms >= SYMMETRY_SLOW_MS {
+            qlog!("symmetry: %d copies drawn at the lift in %u ms", boxes.len() as i32, ms);
+        }
+    }
+    if let (Some(ih), true) = (h, kept_n > 0) {
+        let (hh, page) = hist_page(&mut s.hist, ih, ip);
+        history_push_add_last(hh, page, kept_n);
+    }
+    let kept = kept_n > 0;
     let e = if erase && kept {
         let pid = s.nb.page_ids[s.index as usize];
         s.entry_for(pid)
@@ -5538,11 +5797,18 @@ fn draw_end_stroke(a: &mut App) {
     if !had_undo || had_redo || was_empty {
         s.panel_stale = true;
     }
-    if let Some((bbox, area)) = wear {
-        let (sr, z) = (page_to_screen(a, bbox), ed_ref(a).zoom as f64);
-        du_wear_add(&mut a.du_wear, sr, (area * z * z) as i64, now_ms());
+    if kept {
+        for (bbox, area) in wear {
+            let (sr, z) = (page_to_screen(a, bbox), ed_ref(a).zoom as f64);
+            du_wear_add(&mut a.du_wear, sr, (area * z * z) as i64, now_ms());
+        }
     }
+    boxes
 }
+
+/// A lift whose symmetry copies took this long to draw, ms, says so in grimoire.log (the copies are drawn after the
+/// stroke, with the pen up: a long one shows as the copies arriving late, never as the pen lagging).
+const SYMMETRY_SLOW_MS: u32 = 40;
 
 /// The page px a stroke counts as toward DU wear (display.rs, DuWear) when the eraser takes it away, or
 /// an erase stroke sweeps: the band its line lies in, its tip's width but at least WEAR_BAND_MM (the ink
@@ -9171,6 +9437,8 @@ fn tools_tap(a: &mut App) {
             let r=ed(a).tools_rect;app_invalidate(a,r,RefreshMode::Ui);
         }
         P_SHAPE_DONE => close_tools(a),
+        // (the picker stays open, its row naming the new mode: editor_symmetry_cycle draws it again)
+        P_PICK_SYMMETRY => editor_symmetry_cycle(a, false),
         P_PICK_INK => {
             let st = &mut a.settings;
             st.white = K_INKS[clampi(h.arg, 0, N_INKS - 1) as usize].white;
@@ -9899,7 +10167,17 @@ pub fn editor_shape_last(a: &mut App) {
         app_toast(a, tr("No shape in the last stroke."), 3000);
         return;
     }
-    let raw = p.strokes.last().unwrap();
+    // A stroke kept with its symmetry copies (#401) is one step, the page's last strokes: the stroke drawn is snapped
+    // and each copy becomes the snap mirrored as it was, its seed kept, all in one step again. A step of strokes that
+    // are not such a stroke and its mirrors snaps its last, as ever.
+    let ids = &s.hist[hi].h.undo.last().unwrap().ids;
+    let n = p.strokes.len();
+    let mirrors = (ids.len() > 1 && ids.len() <= n)
+        .then(|| &p.strokes[n - ids.len()..])
+        .filter(|step| step.iter().zip(ids.iter()).all(|(x, &id)| stroke_id(x) == id) && !stroke_is_erase(&step[0]))
+        .and_then(|step| symmetry_mirrors_of(&step[0], &step[1..], s.pgw, s.pgh, dpi));
+    let first = n - mirrors.as_ref().map_or(1, |m| m.len() + 1);
+    let raw = &p.strokes[first];
     let mut prm = shape_params(dpi,s.zoom,p.paper,s.pgw);
     prm.quad_mode=policy.0;prm.circle_mode=policy.1;prm.corner=corner as f32/100.0;prm.min_mm=min_mm as f32;
     let started = now_ms();
@@ -9907,12 +10185,26 @@ pub fn editor_shape_last(a: &mut App) {
     shape_report(logging,"last",&result,false,prm.zoom,now_ms().wrapping_sub(started),0);
     let Some(mut shape) = shape_stroke(raw,&result,dpi) else {app_toast(a,tr("No shape in the last stroke."),3000); return;};
     shape.pts.iter_mut().for_each(sample_as_stored);
-    let index = p.strokes.len() as i32 - 1;
+    let mut with: Vec<(i32, Box<Stroke>)> = Vec::new();
+    for (k, t) in mirrors.unwrap_or_default().into_iter().enumerate() {
+        let mut c = stroke_mirrored(&shape, t, s.pgw, s.pgh, dpi);
+        c.seed = p.strokes[first + 1 + k].seed;
+        with.push(((first + 1 + k) as i32, c));
+    }
+    with.insert(0, (first as i32, shape));
+    // (each stroke's place drawn and shown alone: one rect over a stroke and its mirror would span the page)
+    let boxes: Vec<Rect> = with.iter().map(|(i, x)| rect_union(p.strokes[*i as usize].bbox, x.bbox)).collect();
     let (history,page) = hist_page(&mut s.hist,hi,ip);
-    let dirty = history_push_replace(history,page,index,shape);
+    let dirty = history_push_replace_many(history,page,with);
     if rect_is_empty(dirty) {return;}
     s.sh.last_kind = result.kind; s.sh.kept=s.sh.kept.saturating_add(1); mark_changed(s);
-    draw_page(a,dirty); show(a,dirty,RefreshMode::Ui); repaint_panel(a,RefreshMode::Ui); live_reset();
+    for (k, b) in boxes.into_iter().enumerate() {
+        if k > 0 {
+            app_flush(a);
+        }
+        draw_page(a,b); show(a,b,RefreshMode::Ui);
+    }
+    repaint_panel(a,RefreshMode::Ui); live_reset();
 }
 
 // ---- the Links bar ----
@@ -11056,7 +11348,12 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     match action {
         SHORTCUT_SHAPES=>{editor_shapes_toggle(a);return true;},
         SHORTCUT_SHAPE_HOLD=>{editor_shape_hold_cycle(a);return true;},
-        SHORTCUT_SHAPE_LAST=>{editor_shape_last(a);return true;},_=>{}
+        SHORTCUT_SHAPE_LAST=>{editor_shape_last(a);return true;},
+        SHORTCUT_SYMMETRY => {
+            editor_symmetry_cycle(a, true);
+            return true;
+        }
+        _=>{}
     }
     if (SHORTCUT_INVERT..=SHORTCUT_UPDATE_CHANNEL).contains(&action) {
         return app_global_action(a, action, src);
@@ -14707,6 +15004,43 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
                 csnprintf!(out, cap, "%.0f %.0f", x.pts[0].x, x.pts[0].y)}
             _ => csnprintf!(out, cap, "%s", ""),
         };
+    } else if key == "symmetry" {
+        // Symmetry's mode (#401): off, left-right, top-bottom or four-ways.
+        let m = clampi(a.settings.symmetry, SYMMETRY_OFF, SYMMETRY_MODES - 1);
+        csnprintf!(out, cap, "%s", SYMMETRY_NAMES[m as usize]);
+    } else if key == "symmetry_copies" || key == "symmetry_last" || key == "symmetry_ms" || key == "symmetry_shows" {
+        // The symmetry copies kept since the notebook opened, those of the last lift, how long that lift's took to
+        // draw (ms), and the fast refreshes their boxes went out in.
+        let v = match key { "symmetry_copies" => s.sym_copies, "symmetry_last" => s.sym_last, "symmetry_ms" => s.sym_ms, _ => s.sym_shows };
+        csnprintf!(out, cap, "%u", v);
+    } else if key == "guide" {
+        // Symmetry's guide on the screen: each band "x y w h", the vertical line's first, joined by ";"; "none" while
+        // no guide shows.
+        let bands: Vec<String> = symmetry_guide_rects(a, a.settings.symmetry).iter().filter(|b| !rect_is_empty(**b))
+            .map(|b| format!("{} {} {} {}", b.x, b.y, b.w, b.h)).collect();
+        csnprintf!(out, cap, "%s", if bands.is_empty() { "none".to_string() } else { bands.join(";") }.as_str());
+    } else if let Some(n) = key.strip_prefix("stroke.") {
+        // The page's stroke n (0 its first): where it starts and ends, page px rounded, then its look as stroke_look
+        // names it and its tip variant, "x0 y0 x1 y1 LOOK tip T"; empty past the last.
+        let x = n.parse::<usize>().ok().and_then(|n| if has_page { s.open_page().and_then(|p| p.strokes.get(n)) } else { None });
+        match x.filter(|x| !x.pts.is_empty()) {
+            Some(x) => {
+                let t = stroke_render_tool(x);
+                let look = if !stroke_is_erase(x) { app_probe_tool(t).unwrap_or("?").to_string() }
+                    else if t == TOOL_ERASER { "round-tip".to_string() } else { format!("white-{}", app_probe_tool(t).unwrap_or("?")) };
+                let (p, q) = (x.pts[0], x.pts[x.pts.len() - 1]);
+                csnprintf!(out, cap, "%.0f %.0f %.0f %.0f %s tip %d", p.x, p.y, q.x, q.y, look.as_str(), stroke_tip(x) as i32)
+            }
+            None => csnprintf!(out, cap, "%s", ""),
+        };
+    } else if key == "seeds_distinct" {
+        // 1 when no two strokes of the open page share a seed (a link's box is its seed's strokes), else 0.
+        let p = if has_page { s.open_page() } else { None };
+        let mut seeds: Vec<u32> = p.map_or(Vec::new(), |p| p.strokes.iter().map(|x| x.seed).collect());
+        let n = seeds.len();
+        seeds.sort_unstable();
+        seeds.dedup();
+        csnprintf!(out, cap, "%d", (seeds.len() == n) as i32);
     } else if key == "music_max" {
         // The most systems the Custom music sheet's layout fits on the page it is for.
         if s.mb.open {

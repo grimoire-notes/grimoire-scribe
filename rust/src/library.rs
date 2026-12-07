@@ -15316,7 +15316,7 @@ mod tests {
     #[test]
     fn the_buttons_groups_rows() {
         assert_eq!(N_GROUPS, 7);
-        assert_eq!(group_row_count(0), 11); // (Select, 2.0.0-beta.2)
+        assert_eq!(group_row_count(0), 12); // (Select, 2.0.0-beta.2; Symmetry, 2.4)
         // the nine pens, Previous / next tool and in the picker, Smaller / larger size (2.2: the size keys)
         assert_eq!(group_row_count(1), TOOL_PENS as usize + 3);
         assert_eq!(group_row_count(1), GROUP_ROWS_MAX);
@@ -15342,7 +15342,7 @@ mod tests {
         assert_eq!(group_row_count(5), 10);
         assert_eq!(group_row_count(6), 6);
         assert_eq!(binding_row_count(BUTTONS, 6), 4);
-        assert_eq!(binding_row_count(GESTURES, 0), 11); // Hold eraser is pen-only here; Select is there.
+        assert_eq!(binding_row_count(GESTURES, 0), 12); // Hold eraser is pen-only here; Select and Symmetry are there.
         assert_eq!(binding_row_at(BUTTONS, 6, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
         assert_eq!(learn_row_at(1, 0).unwrap().act, [SHORTCUT_TOOL_BASE + TOOL_ORDER[0].0, 0]);
         assert_eq!(learn_row_at(1, TOOL_PENS as usize).unwrap().act, [SHORTCUT_PREV_TOOL, SHORTCUT_NEXT_TOOL]);

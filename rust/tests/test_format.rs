@@ -941,6 +941,38 @@ fn changed_settings_stay_changed() {
     }
 }
 
+// Symmetry (2.4, issue #401): `symmetry=` 0 to 3, no line at off (the default); a mode this version has not (a later
+// one's) is used as four ways and written back as it was until the mode changes. A version before 2.4 does not know
+// the key: like any line it does not know it carries it, after its own keys, unread (settings_carry_unknown_lines),
+// so the mode is there again when this version reads the file. And this version carries a later one's keys beside it.
+fn symmetry_setting_is_kept_and_carried() {
+    let path = format!("{}/settings.ini", store_root());
+    let mut s = Settings::default();
+    unlink(&path);
+    check!(settings_load(&mut s) != 0 && s.symmetry == 0 && settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("symmetry")));
+    for (line, used, back) in [("symmetry=2", 2, "symmetry=2"), ("symmetry=7", 3, "symmetry=7"), ("symmetry=-1", 0, "symmetry=-1")] {
+        let f = format!("side_button=1\n{line}\nsymmetry_axis=diagonal\n");
+        check!(write_file_atomic(&path, f.as_bytes()) == 0);
+        check!(settings_load(&mut s) == 0 && s.symmetry == used);
+        check!(settings_save(&s) == 0);
+        let t = file_text(&path);
+        check!(t.as_ref().is_some_and(|t| has_line(t, back) == 1 && has_line(t, "symmetry_axis=diagonal") == 1));
+    }
+    // changed here: written as set, and gone at off
+    s.symmetry = 3;
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, "symmetry=3") == 1));
+    s.symmetry = 0;
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("symmetry=") && has_line(t, "symmetry_axis=diagonal") == 1));
+    // the line as a version before 2.4 carries it (an unknown line, kept after its known keys) reads as the mode
+    let f = "side_button=1\nink_edges=solid\nsymmetry=1\n";
+    check!(write_file_atomic(&path, f.as_bytes()) == 0);
+    check!(settings_load(&mut s) == 0 && s.symmetry == SYMMETRY_LEFT_RIGHT);
+    unlink(&path);
+}
+
 // A 0/1 setting holding another value (a newer version's third state) is used as on or off and
 // written back as it was until the setting changes; calibration's valid and swap the same.
 fn bool_settings_carry_other_values() {
@@ -1174,6 +1206,7 @@ fn test_format() {
     run!(set_aside_pages_come_back);
     run!(fuzz_new_paths);
     run!(settings_carry_unknown_lines);
+    run!(symmetry_setting_is_kept_and_carried);
     run!(notebook_ini_carries_unknown_lines);
     run!(changed_settings_stay_changed);
     run!(bool_settings_carry_other_values);

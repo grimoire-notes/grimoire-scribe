@@ -3102,7 +3102,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     // Settings, under their settings.ini names.
     let st = &a.settings;
-    let nums: [(&str, i32); 40] = [
+    let nums: [(&str, i32); 41] = [
         ("settings.invert", st.invert as i32),
         ("settings.mirror_pdf", st.mirror_pdf as i32),
         ("settings.follow_rotation", st.follow_rotation as i32),
@@ -3137,6 +3137,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         ("settings.gesture_new_page", st.gesture_new_page as i32),
         ("settings.hints", st.hints),
         ("settings.link_areas", st.link_areas as i32),
+        ("settings.symmetry", st.symmetry),
         ("shortcuts.code", a.last_shortcut_code),
         ("native_pin", a.native_pin as i32),
         ("input.yielded", a.input_yielded as i32),

@@ -1156,28 +1156,27 @@ pub fn lasso_turned(g: &Group, t: Turn, dpi: f32) -> Group {
     if t.is_ident() {
         return g.clone();
     }
-    let strokes = g
-        .strokes
-        .iter()
-        .map(|s| {
-            if is_floor_marker(s) {
-                return s.clone();
-            }
-            let mut c = Box::new(Stroke { tool: s.tool, params: s.params, seed: s.seed, ext: s.ext, pts: Vec::new(), bbox: RECT_EMPTY });
-            let tip = brush_tip_turned(stroke_render_tool(s), stroke_tip(s), t.m);
-            c.ext[2] = (s.ext[2] & 0xF0) | tip;
-            let _ = c.pts.try_reserve_exact(s.pts.len());
-            for q in &s.pts {
-                let mut q = *q;
-                (q.x, q.y) = t.apply(q.x, q.y);
-                (q.tilt_x, q.tilt_y) = t.apply(q.tilt_x, q.tilt_y);
-                stroke_append(&mut c, &q, dpi);
-            }
-            c
-        })
-        .collect();
+    let strokes = g.strokes.iter().map(|s| if is_floor_marker(s) { s.clone() } else { stroke_turned(s, t, dpi) }).collect();
     let links = g.links.iter().map(|l| link_turned(l, t)).collect();
     Group { strokes, links, box_: t.rect(g.box_), ..g.clone_meta() }
+}
+
+/// One stroke turned by t about the page's origin, as lasso_turned turns each of its group's: its points and
+/// their tilts swapped and negated, nothing rounded, and its tip given the variant that draws it turned
+/// (brush_tip_turned). Symmetry's copies (issue #401) are made by it too, so a mirrored stroke is the lasso's flip
+/// of it, bit for bit, put where the mirror puts it (stroke_mirrored).
+pub fn stroke_turned(s: &Stroke, t: Turn, dpi: f32) -> Box<Stroke> {
+    let mut c = Box::new(Stroke { tool: s.tool, params: s.params, seed: s.seed, ext: s.ext, pts: Vec::new(), bbox: RECT_EMPTY });
+    let tip = brush_tip_turned(stroke_render_tool(s), stroke_tip(s), t.m);
+    c.ext[2] = (s.ext[2] & 0xF0) | tip;
+    let _ = c.pts.try_reserve_exact(s.pts.len());
+    for q in &s.pts {
+        let mut q = *q;
+        (q.x, q.y) = t.apply(q.x, q.y);
+        (q.tilt_x, q.tilt_y) = t.apply(q.tilt_x, q.tilt_y);
+        stroke_append(&mut c, &q, dpi);
+    }
+    c
 }
 
 /// A carried link turned by t about the page's origin, as lasso_turned turns its group: its area and outline,
@@ -1306,6 +1305,82 @@ pub fn layers_in_use(p: &Page, busy: &mut [bool; FLOOR_LAYERS]) {
         busy[s.ext[1] as usize] = true;
     }
     busy[0] = true;
+}
+
+// ---- symmetry: a stroke written again mirrored (issue #401) ----
+
+/// Symmetry's modes, as settings.ini `symmetry` numbers them: off, mirrored about the page's vertical centre line
+/// (left-right), about its horizontal one (top-bottom), or about both (four ways: the stroke and three copies).
+pub const SYMMETRY_OFF: i32 = 0;
+pub const SYMMETRY_LEFT_RIGHT: i32 = 1;
+pub const SYMMETRY_TOP_BOTTOM: i32 = 2;
+pub const SYMMETRY_FOUR_WAYS: i32 = 3;
+/// How many modes there are: the `symmetry` action and the tool picker's row step through them in this order.
+pub const SYMMETRY_MODES: i32 = 4;
+/// Their names in the scripts' probes (editor.symmetry).
+pub const SYMMETRY_NAMES: [&str; SYMMETRY_MODES as usize] = ["off", "left-right", "top-bottom", "four-ways"];
+
+/// The mirrors a stroke is written again through in symmetry mode m, one copy each: a flip left to right, top to
+/// bottom, or (four ways) those two and both together, which is the half turn. None for off, or a mode out of
+/// range.
+pub fn symmetry_turns(m: i32) -> &'static [Turn] {
+    const LR: [Turn; 1] = [Turn::FLIP_H];
+    const TB: [Turn; 1] = [Turn::FLIP_V];
+    const FOUR: [Turn; 3] = [Turn::FLIP_H, Turn::FLIP_V, Turn { m: [[-1, 0], [0, -1]] }];
+    match m {
+        SYMMETRY_LEFT_RIGHT => &LR,
+        SYMMETRY_TOP_BOTTOM => &TB,
+        SYMMETRY_FOUR_WAYS => &FOUR,
+        _ => &[],
+    }
+}
+
+/// Where a stroke turned by t about the page's origin (stroke_turned) goes to be its mirror on a pw x ph page: back
+/// across the page by its whole width where t mirrors x, by its whole height where it mirrors y. So a point at x
+/// lands at pw - x (the page's vertical centre line, pw / 2, is the mirror) and pixel column i on column
+/// pw - 1 - i, whether pw is odd or even, sideways notebooks' pages too; a point on the page lands on the page.
+/// Whole pixels, as turn_spot's are: the copy is the lasso's flip of the stroke put down at this spot, and draws
+/// as that flip does. For the flips and the half turn only (symmetry_turns), which keep the axes.
+pub fn symmetry_spot(t: Turn, pw: i32, ph: i32) -> Spot {
+    let (ux, uy) = t.apply(1.0, 1.0);
+    Spot { dx: if ux < 0.0 { pw as f32 } else { 0.0 }, dy: if uy < 0.0 { ph as f32 } else { 0.0 }, scale: 1.0 }
+}
+
+/// Stroke s mirrored by t (one of symmetry_turns) on a pw x ph page: its points, their tilts and its tip turned
+/// (stroke_turned), then moved by symmetry_spot as a placed group's strokes are (translated: a coordinate the
+/// mirror does not move keeps its very bits). Its tool, feel, ext bits and seed are s's: the editor gives each copy
+/// a seed of its own (symmetry_seed).
+pub fn stroke_mirrored(s: &Stroke, t: Turn, pw: i32, ph: i32, dpi: f32) -> Box<Stroke> {
+    translated(&stroke_turned(s, t, dpi), symmetry_spot(t, pw, ph), dpi)
+}
+
+/// The seed symmetry's copy k (1 to 3, in symmetry_turns' order) of a stroke with seed `seed` asks for: the
+/// stroke's own mixed with k, so each copy has one of its own, as every stroke has (a pencil's or charcoal's grain
+/// and specks are hashed on it). An erase stroke's keeps its top byte, the texture it draws with (erase_seed). The
+/// editor then moves an ink copy's off any seed the page's strokes and links hold (nav_new_seed_with), as it does
+/// a new stroke's: a link's box is its seed's strokes.
+pub fn symmetry_seed(seed: u32, k: u32, erase: bool) -> u32 {
+    let mixed = seed ^ k.wrapping_mul(0x9E37_79B9);
+    if erase {
+        (seed & 0xFF00_0000) | (mixed & 0x00FF_FFFF)
+    } else {
+        mixed
+    }
+}
+
+/// The mirrors that made `copies` from `first` on a pw x ph page, one each in order: each copy's points exactly those
+/// of stroke_mirrored(first, t) for one of symmetry_turns(SYMMETRY_FOUR_WAYS), whatever its seed. A stroke and its
+/// symmetry copies, one undo step, are told by it (Shape the last stroke snaps them together). None when a copy is
+/// no such mirror, or there is none.
+pub fn symmetry_mirrors_of(first: &Stroke, copies: &[Box<Stroke>], pw: i32, ph: i32, dpi: f32) -> Option<Vec<Turn>> {
+    if copies.is_empty() {
+        return None;
+    }
+    let same = |m: &Stroke, c: &Stroke| {
+        m.tool == c.tool && m.pts.len() == c.pts.len()
+            && m.pts.iter().zip(&c.pts).all(|(p, q)| p.x.to_bits() == q.x.to_bits() && p.y.to_bits() == q.y.to_bits())
+    };
+    copies.iter().map(|c| symmetry_turns(SYMMETRY_FOUR_WAYS).iter().copied().find(|&t| same(&stroke_mirrored(first, t, pw, ph, dpi), c))).collect()
 }
 
 fn translated(s: &Stroke, spot: Spot, dpi: f32) -> Box<Stroke> {

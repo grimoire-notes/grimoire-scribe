@@ -71,6 +71,9 @@ pub const SHORTCUT_QUICK_SIZE: i32 = 107;
 /// shortcuts.ini or gestures.ini as the Library's other actions are (105 to 107 are the size keys').
 pub const SHORTCUT_FILES: i32 = 108;
 pub const SHORTCUT_HOME: i32 = 109;
+/// Symmetry (2.4, issue #401): the next of its modes, off, left-right, top-bottom and four ways (lasso.rs
+/// SYMMETRY_), which a toast says; the tool picker's Symmetry row steps it too.
+pub const SHORTCUT_SYMMETRY: i32 = 110;
 
 pub const SRC_KEY: u8 = 1;
 pub const SRC_PAD: u8 = 2;
@@ -195,7 +198,7 @@ const fn lr(label: Option<&'static str>, act: [i32; 2], icon: IconKind) -> Learn
     LearnRow { label, act, icon }
 }
 
-static K_EDITING: [LearnRow; 11] = [
+static K_EDITING: [LearnRow; 12] = [
     lr(None, [SHORTCUT_UNDO, 0], IconKind::Undo),
     lr(None, [SHORTCUT_REDO, 0], IconKind::Redo),
     lr(
@@ -211,6 +214,8 @@ static K_EDITING: [LearnRow; 11] = [
     lr(None,[SHORTCUT_SHAPE_HOLD,0],IconKind::Clock),
     lr(None,[SHORTCUT_SHAPE_LAST,0],IconKind::Grid),
     lr(None, [SHORTCUT_SELECT, 0], IconKind::Lasso),
+    // (2.4, #401: the group's twelfth row, GROUP_ROWS_MAX)
+    lr(None, [SHORTCUT_SYMMETRY, 0], IconKind::Copy),
 ];
 
 // TRANSLATORS: (Buttons sheet) the previous and next tool's buttons, in that order (as the other
@@ -432,7 +437,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 83] = [
+pub static K_ACTIONS: [(&str, i32); 84] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -513,6 +518,7 @@ pub static K_ACTIONS: [(&str, i32); 83] = [
     ("quick-size", SHORTCUT_QUICK_SIZE),
     ("files", SHORTCUT_FILES),
     ("home", SHORTCUT_HOME),
+    ("symmetry", SHORTCUT_SYMMETRY),
 ];
 
 /// The tools offered, by their action names (TOOL_PICKER: the retired fineliner's "tool:fineliner" is read as the
@@ -530,7 +536,7 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER] = [
     ("tool:inkpen", SHORTCUT_TOOL_BASE + 10),
 ];
 
-static ACTIONS: [ActionInfo; 93] = [
+static ACTIONS: [ActionInfo; 94] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -1266,6 +1272,12 @@ static ACTIONS: [ActionInfo; 93] = [
         // folder, where Grimoire opens (the Library's top until one is set).
         SHORTCUT_HOME, "home", n_("Home"), None, IconKind::Home,
         GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) the next Symmetry mode:
+        // each stroke drawn again mirrored left to right, top to bottom, four ways, or not at all.
+        SHORTCUT_SYMMETRY, "symmetry", n_("Symmetry"), None, IconKind::Copy,
+        GROUP_EDITING, 0, ActionKind::Cycle, SRC_ALL,
     ),
 ];
 
