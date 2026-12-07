@@ -19,7 +19,8 @@ expect editor.panel_rect is 900 220 128 1734
 pentap panel tool-picker
 wait 200
 expect editor.modal is tools
-expect editor.tools_rect is 734 220 1116 768
+# (904 tall since 2.4: the Symmetry row under the inks, #401)
+expect editor.tools_rect is 734 220 1116 904
 expect editor.shapes_menu is 0
 expect settings.shapes is 1
 expect settings.shape_hold_ms is 550
@@ -65,7 +66,7 @@ wait 300
 pentap panel tool-picker
 wait 200
 expect editor.modal is tools
-expect editor.tools_rect is 826 126 1116 768
+expect editor.tools_rect is 826 126 1116 904
 pentap 300 1700
 wait 200
 expect editor.modal is none
