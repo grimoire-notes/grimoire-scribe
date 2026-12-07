@@ -1560,11 +1560,11 @@ pub fn page_render_fingerprint_dots_with(e: InkEdges, second: &Canvas, third: &C
     }
 }
 /// Dots's third page, what the ink page and Solid's second page do not hold: a pencil line, white ink of the pencil
-/// along it a pixel off (a dot restored whole or not at all), a charcoal line, a highlight across both and a Shader
-/// wash below them (both in dots at Dots), a real-ink marker line (in dots too), a wet Ink pen line (ink feel: as
-/// Smooth or Solid draws it under every setting) and the precise eraser down through them all. So a later change of
-/// the dither, of how erasing restores a dot, or of what the gate leaves out (brush_ink_ruled), moves Dots's
-/// fingerprint.
+/// along it a pixel off (a dot restored whole or not at all), a charcoal line, a highlight across both, a Shader wash
+/// below them and a second one across it (each stroke in dots of its own screen at Dots, so the two washes darken
+/// where they cross), a real-ink marker line (in dots too), a wet Ink pen line (ink feel: as Smooth or Solid draws it
+/// under every setting) and the precise eraser down through them all. So a later change of the dither or its screens,
+/// of how erasing restores a dot, or of what the gate leaves out (brush_ink_ruled), moves Dots's fingerprint.
 #[doc(hidden)]
 pub fn page_dots_fingerprint_page() -> Box<Page> {
     let mut p = page_new(120, 88, PAPER_NARROW);
@@ -1597,6 +1597,12 @@ pub fn page_dots_fingerprint_page() -> Box<Page> {
         stroke_append(&mut shade, &PenSample { x: 20.0 + 9.0 * k as f32, y: 72.0, pressure: 0.6, t_ms: k * 8, ..Default::default() }, 300.0);
     }
     page_add(&mut p, shade);
+    let mut again = stroke_new(TOOL_SHADER, &params(TOOL_SHADER), 0x5EED_041E);
+    stroke_mark_tip(&mut again);
+    for k in 0..10 {
+        stroke_append(&mut again, &PenSample { x: 24.0 + 8.0 * k as f32, y: 62.0 + 2.0 * k as f32, pressure: 0.6, t_ms: k * 8, ..Default::default() }, 300.0);
+    }
+    page_add(&mut p, again);
     let mut marker = stroke_new(TOOL_MARKER, &params(TOOL_MARKER), 0x5EED_041C);
     stroke_mark_tip(&mut marker); // (real ink's tip, the marker's current one)
     for k in 0..12 {

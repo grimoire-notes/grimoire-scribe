@@ -524,12 +524,13 @@ pub fn ink_edges_as<R>(e: InkEdges, f: impl FnOnce() -> R) -> R {
 // Smooth draws the gray strokes (every stroke the per-stroke gate takes that is not a solid pen's: brush_ink_dots) as
 // this file always has, in grays, which the live frames show as dots while the pen is down and the pause's settle
 // then sends again in grays. Dots draws them in black dots on the page itself: a pixel such a stroke reaches becomes 0
-// once the value Smooth would give it is at or below that pixel's threshold in the page's ordered dither (dots_black:
-// HALFTONE, fixed to the page's pixels), and keeps its value otherwise. It is Ink edges' Solid rule with a threshold
-// per pixel in place of SOLID_STEP, the stroke's Smooth values kept in the same shadow (SolidShadow), so a stroke
-// drawn live, replayed, in tiles, in compaction's pieces or pasted gives the same pixels; the live frames then put the
-// page's own pixels on the panel and the settle finds nothing to send. Read where a brush begins, as Ink edges is;
-// exports draw inside ink_look_as(InkLook::SMOOTH, ..).
+// once the value Smooth would give it is at or below that pixel's threshold in the stroke's ordered dither (dots_black:
+// one of DOTS_SCREENS, fixed to the page's pixels, the stroke's own by its seed and first sample: dots_screen), and
+// keeps its value otherwise. It is Ink edges' Solid rule with a threshold per pixel in place of SOLID_STEP, the
+// stroke's Smooth values kept in the same shadow (SolidShadow), so a stroke drawn live, replayed, in tiles, in
+// compaction's pieces or pasted gives the same pixels; the live frames then put the page's own pixels on the panel and
+// the settle finds nothing to send. Read where a brush begins, as Ink edges is; exports draw inside
+// ink_look_as(InkLook::SMOOTH, ..).
 
 /// The two ways the gray strokes draw (settings.ini `gray_ink`, by NAMES).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -537,7 +538,7 @@ pub enum GrayInk {
     /// in grays, as every version before 2.4 drew
     #[default]
     Smooth = 0,
-    /// in black dots of the page's ordered dither, with no second pass after the pen lifts
+    /// in black dots of an ordered dither (each stroke its own of DOTS_SCREENS), with no second pass after the pen lifts
     Dots = 1,
 }
 impl GrayInk {
@@ -708,21 +709,91 @@ pub fn brush_ink_dots(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool 
     brush_ink_ruled(t, tip, colour, InkRule::Dots) && !brush_ink_solid(t, tip, p, colour)
 }
 
-/// The page's 8x8 ordered dither (the Spray's halftone, the Shader's wash levels and Gray ink's dots): entry y * 8 + x
-/// for page pixel (x mod 8, y mod 8). page.rs OPACITY_DITHER is the same table, so the page has one screen.
+/// The page's 8x8 ordered dither (the Spray's halftone and the Shader's wash levels; Gray ink's first screen): entry
+/// y * 8 + x for page pixel (x mod 8, y mod 8). page.rs OPACITY_DITHER is the same table.
 const HALFTONE: [u8; 64] = [
     0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9,
     41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ];
 
+// Gray ink's screens (2.4, #418; the owner's ruling of 2026-12-07, "let overlaps build up darker"). With one screen for
+// the page, a second stroke of a gray over the first meets the same threshold at each pixel and adds no dot, where
+// Smooth darkens. So each dotted stroke takes one of DOTS_SCREENS_N screens (dots_screen), each an 8x8 ordered dither
+// made as HALFTONE is: a pixel's entry has six bits, each the parity of some of the bits of (x mod 8, y mod 8)
+// (DOTS_SCREEN_FORMS; HALFTONE's are x0^y0, y0, x1^y1, y1, x2^y2, y2, most significant first), so every entry 0 to 63
+// comes once in each 8x8 tile and a stroke alone has the share of black pixels it had. The screens were chosen so that
+// any two of them are independent in their upper three bits: in a tile, the 64 pixels give the 64 pairs (one screen's
+// entry / 8, the other's / 8) once each. Then two strokes of a gray s on two screens leave 1 - (1 - s)^2 of the pixels
+// black where they cross, Smooth's composite, exactly where 64 s is a multiple of 8 and within 0.06 of it at every
+// other level, and each screen stays a dispersed dither (HALFTONE's own first; seven in all, as far as such a set goes
+// before its screens turn into stripes). Two strokes on the same screen (one pair in seven) cross as one did before.
+const DOTS_SCREENS_N: usize = 7;
+/// Each screen's six forms, most significant first: bit i of a form takes bit i of p = x0 | x1 << 1 | x2 << 2 |
+/// y0 << 3 | y1 << 4 | y2 << 5 for page pixel (x, y), and the entry's bit is the parity of those bits.
+const DOTS_SCREEN_FORMS: [[u8; 6]; DOTS_SCREENS_N] = [
+    [9, 8, 18, 16, 36, 32], // HALFTONE
+    [15, 3, 36, 1, 4, 16],
+    [57, 10, 21, 24, 1, 2],
+    [41, 11, 23, 19, 1, 2],
+    [13, 20, 35, 23, 1, 4],
+    [45, 17, 7, 9, 18, 1],
+    [47, 14, 16, 3, 22, 1],
+];
+const fn dots_screen_table(forms: [u8; 6]) -> [u8; 64] {
+    let mut t = [0u8; 64];
+    let mut i = 0;
+    while i < 64 {
+        let (x, y) = (i & 7, i >> 3);
+        let p = (x | (y << 3)) as u8;
+        let mut b = 0u8;
+        let mut k = 0;
+        while k < 6 {
+            b = (b << 1) | ((forms[k] & p).count_ones() as u8 & 1);
+            k += 1;
+        }
+        t[i] = b;
+        i += 1;
+    }
+    t
+}
+/// The screens, entry y * 8 + x for page pixel (x mod 8, y mod 8) as HALFTONE's (DOTS_SCREENS[0] is HALFTONE).
+const DOTS_SCREENS: [[u8; 64]; DOTS_SCREENS_N] = {
+    let mut s = [[0u8; 64]; DOTS_SCREENS_N];
+    let mut k = 0;
+    while k < DOTS_SCREENS_N {
+        s[k] = dots_screen_table(DOTS_SCREEN_FORMS[k]);
+        k += 1;
+    }
+    s
+};
+/// The screen a stroke's dots take (an index into DOTS_SCREENS), from what the stroke itself holds and nothing that
+/// changes when other strokes come or go: its seed and its first sample's place, as brush_add first sees them, so live
+/// and replayed, whole, in tiles or in compaction's pieces (whose brushes carry it) it is the same screen. Ink moved or
+/// turned by the lasso has a new first sample and may take another screen, as it is drawn again anyway; so may ink
+/// pasted, whose seed may change.
+pub fn dots_screen(seed: u32, first: &PenSample) -> u8 {
+    (hash2(seed ^ first.x.to_bits().rotate_left(13), first.y.to_bits()) % DOTS_SCREENS_N as u32) as u8
+}
+/// Entry (x, y) of screen k (tests check strokes against it).
+#[doc(hidden)]
+pub fn dots_screen_entry(k: u8, x: i32, y: i32) -> u8 {
+    DOTS_SCREENS[k as usize % DOTS_SCREENS_N][((y & 7) * 8 + (x & 7)) as usize]
+}
+/// The number of screens.
+#[doc(hidden)]
+pub const fn dots_screens() -> usize {
+    DOTS_SCREENS_N
+}
+
 /// Gray ink at Dots (#418): whether a pixel that was `was` before the stroke, whose Smooth value is now `sm`, is black.
-/// It is once sm is at or below the share (b + 0.5) / 64 of was, b the page's dither entry at (x, y) (HALFTONE, in
-/// whole numbers: sm x 128 <= (2b + 1) x was). Over white the share of black pixels is the share of the way Smooth
-/// went toward black; over a gray (a ruled line, a picture) the share of the way from that gray, so a stroke darkens a
-/// line no more than Smooth would. A pixel the stroke leaves as it was is never black (128 > 2b + 1 for every entry).
+/// It is once sm is at or below the share (b + 0.5) / 64 of was, b the stroke's screen's entry at (x, y)
+/// (DOTS_SCREENS, in whole numbers: sm x 128 <= (2b + 1) x was). Over white the share of black pixels is the share of
+/// the way Smooth went toward black; over a gray (a ruled line, a picture) the share of the way from that gray, so a
+/// stroke darkens a line no more than Smooth would. A pixel the stroke leaves as it was is never black (128 > 2b + 1
+/// for every entry).
 #[inline(always)]
-fn dots_black(was: u8, sm: u8, x: i32, y: i32) -> bool {
-    let b = HALFTONE[((y & 7) * 8 + (x & 7)) as usize] as u32;
+fn dots_black(was: u8, sm: u8, x: i32, y: i32, screen: &[u8; 64]) -> bool {
+    let b = screen[((y & 7) * 8 + (x & 7)) as usize] as u32;
     sm as u32 * 128 <= (2 * b + 1) * was as u32
 }
 
@@ -829,8 +900,11 @@ pub struct BrushState {
     /// (put_px).
     pub solid: bool,
     /// Gray ink at Dots and a gray stroke (brush_ink_dots, 2.4, #418): set by brush_begin and stroke_brush_begin, never
-    /// with `solid`; its pixels go black by the page's dither (dots_black) and keep their value otherwise.
+    /// with `solid`; its pixels go black by its screen's dither (dots_black) and keep their value otherwise.
     pub dots: bool,
+    /// the screen its dots take (DOTS_SCREENS): dots_screen of the seed and the first sample, set as brush_add takes
+    /// that sample, whether the brush draws in dots or not
+    pub screen: u8,
     /// a solid or dotted stroke's Smooth values over the pixels it touched (made as it first draws); for the Shader's
     /// wash (stamp_wash), those pixels as they were before the stroke, only read
     pub shadow: Option<Box<SolidShadow>>,
@@ -1353,6 +1427,7 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     let wet = !b.erase && brush_pools(b.tool, b.tip);
     let mut dirty = RECT_EMPTY;
     if !b.have_prev {
+        b.screen = dots_screen(b.seed, s);
         let r;
         (dirty, r) = stamp(b, c, s);
         b.carry = spacing_for(r);
@@ -1585,7 +1660,7 @@ fn stamp_spray(b: &mut BrushState, c: &mut Canvas, m: &PenSample) -> Rect {
     let fleck_w = mm_to_px(0.12, b.dpi).max(1.0) * fmla(0.6, u2(7), 0.7);
     let lk = look_of(b.tool, b.tip);
     let paper_rc = b.paper.clone();
-    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false };
+    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false, screen: &DOTS_SCREENS[b.screen as usize % DOTS_SCREENS_N] };
     let solid = b.solid;
     let dots = b.dots;
     let mut shadow: Option<Box<SolidShadow>> = if solid || dots { Some(b.shadow.take().unwrap_or_default()) } else { None };
@@ -1853,6 +1928,8 @@ struct DabTarget<'a> {
     stride: i32,
     /// erase: set once a pixel is lightened
     restored: bool,
+    /// a dotted stroke's screen (DOTS_SCREENS)
+    screen: &'static [u8; 64],
 }
 
 // One pixel of a dab, the only place a dab writes one: a is the dab's own coverage, ad its share
@@ -1866,7 +1943,7 @@ struct DabTarget<'a> {
 // its paper whole once that is SOLID_STEP or more above 0; until then it stays 0. So white ink or the precise
 // eraser over solid ink leaves black or the paper, never a half restored gray rim. Every other pixel is restored as
 // with Smooth.
-// A dotted stroke's pixel (SOLID and DOTS, Gray ink at Dots, #418): the solid deposit with the page's dither for its
+// A dotted stroke's pixel (SOLID and DOTS, Gray ink at Dots, #418): the solid deposit with its screen's dither for its
 // threshold, the pixel 0 once the shadow's Smooth value is at or below its share of the pixel before the stroke
 // (dots_black). An erase stroke over dots is the one above: a dot is a black pixel like a solid stroke's.
 #[inline(always)]
@@ -1908,7 +1985,7 @@ fn put_px<const ERASE: bool, const SOLID: bool, const DOTS: bool>(t: &mut DabTar
         if v < *sm as i32 {
             *sm = v as u8;
         }
-        let black = if DOTS { dots_black(was, *sm, x, y) } else { was as i32 - *sm as i32 >= SOLID_STEP };
+        let black = if DOTS { dots_black(was, *sm, x, y, t.screen) } else { was as i32 - *sm as i32 >= SOLID_STEP };
         if black {
             c.px[at] = 0;
         }
@@ -2095,7 +2172,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool, const DOTS: b
     let edge_w = (r * lk.edge).max(0.9);
     // (the paper is shared with whoever made it: a count taken for the dab, not a copy)
     let paper_rc = b.paper.clone();
-    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false };
+    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false, screen: &DOTS_SCREENS[b.screen as usize % DOTS_SCREENS_N] };
     let seed = b.seed;
     let tooth: &[u8] = TOOTH.get_or_init(tooth_init);
     // A smooth dab's fully covered pixels all have the same opacity. Work out their
@@ -2308,11 +2385,11 @@ fn wash_level(v: f32, x: i32, y: i32) -> u8 {
 /// grays (wash_level), so the dabs may come in any order, live or replayed, whole, in tiles or in compaction's
 /// pieces (which share the shadow), and give the same pixels. Its box and radius are stamp_as's for the tool (what a
 /// dry brush measures). With Gray ink at Dots (DOTS, #418) a pixel is black once the wash's gray there, b - (b - ink) a
-/// before wash_level puts it in the panel's grays, is at its threshold against b (dots_black's rule), and keeps its
-/// value otherwise: as a pixel takes the most any dab covers it, it is black once any dab's gray is at the threshold,
-/// in any order. So the wash's share of black pixels is its coverage, a light wash sparse dots, a firmer one denser.
-/// (Its panel grays are left out of the rule: they are a dither of their own on the same screen, and the dots would
-/// keep only their 16 steps.)
+/// before wash_level puts it in the panel's grays, is at its threshold against b in the stroke's screen (dots_black's
+/// rule), and keeps its value otherwise: as a pixel takes the most any dab covers it, it is black once any dab's gray
+/// is at the threshold, in any order. So the wash's share of black pixels is its coverage, a light wash sparse dots, a
+/// firmer one denser, and a second wash on another screen darkens it again as Smooth's does. (Its panel grays are left
+/// out of the rule: they are a dither of their own on the page's screen, and the dots would keep only their 16 steps.)
 fn stamp_wash<const DOTS: bool>(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
     let mut r = 0.0f32;
     let mut op = 0.0f32;
@@ -2334,6 +2411,7 @@ fn stamp_wash<const DOTS: bool>(b: &mut BrushState, c: &mut Canvas, s: &PenSampl
     let grain = sane(b.params.grain, 0.0, 1.0, 0.0);
     let g_eff = if grain > 0.0 { grain * fmla(-0.5f32, brush_pressure(&b.params, s.pressure), 1.0) } else { 0.0 };
     let tooth: &[u8] = TOOTH.get_or_init(tooth_init);
+    let screen = &DOTS_SCREENS[b.screen as usize % DOTS_SCREENS_N];
     let mut shadow = b.shadow.take().unwrap_or_default();
     for y in box_.y..box_.y + box_.h {
         let dy = y as f32 + 0.5 - s.y;
@@ -2380,7 +2458,7 @@ fn stamp_wash<const DOTS: bool>(b: &mut BrushState, c: &mut Canvas, s: &PenSampl
                 }
                 let gray = fmla(-(was - ink), a, was);
                 if DOTS {
-                    let b = HALFTONE[((y & 7) * 8 + (x & 7)) as usize] as f32;
+                    let b = screen[((y & 7) * 8 + (x & 7)) as usize] as f32;
                     if gray * 128.0 <= fmla(2.0, b, 1.0) * was {
                         c.px[at] = 0;
                     }
@@ -2419,7 +2497,7 @@ fn stamp(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
     } else if b.solid {
         stamp_as::<false, false, true, false>(b, c, s)
     } else if b.dots {
-        // (Gray ink at Dots, #418: the solid deposit with the page's dither for its threshold)
+        // (Gray ink at Dots, #418: the solid deposit with the stroke's screen for its threshold)
         stamp_as::<false, false, true, true>(b, c, s)
     } else {
         stamp_as::<false, false, false, false>(b, c, s)
@@ -2475,6 +2553,59 @@ pub fn smoother_apply(s: &mut Smoother, amount: f32, io: &mut PenSample) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Gray ink's screens (#418, "let overlaps build up darker"): the first is HALFTONE; each holds every entry once a
+    // tile; any two are independent in their upper three bits (each pair of eighths once a tile), so two strokes of a
+    // gray s crossing leave Smooth's composite 1 - (1 - s)^2 black at every eighth and within 0.06 at every level; and
+    // each is dispersed: below half black (the lightest half of the levels) at most a quarter of its dots on average
+    // touch another (HALFTONE's touch none).
+    #[test]
+    fn the_screens_are_dithers_that_cross_as_smooth_does() {
+        assert_eq!(DOTS_SCREENS[0], HALFTONE);
+        for (k, sc) in DOTS_SCREENS.iter().enumerate() {
+            let mut seen = [false; 64];
+            for &e in sc.iter() {
+                assert!(!seen[e as usize], "screen {k}");
+                seen[e as usize] = true;
+            }
+            let mut touching = 0.0f64;
+            for lv in 1..32u8 {
+                let black = |x: i32, y: i32| sc[((y & 7) * 8 + (x & 7)) as usize] < lv;
+                let mut n = 0;
+                for y in 0..8 {
+                    for x in 0..8 {
+                        n += (black(x, y) && (black(x + 1, y) || black(x + 7, y) || black(x, y + 1) || black(x, y + 7))) as i32;
+                    }
+                }
+                touching += n as f64 / lv as f64;
+            }
+            assert!(touching / 31.0 <= if k == 0 { 0.0 } else { 0.25 }, "screen {k}: {}", touching / 31.0);
+        }
+        for j in 0..DOTS_SCREENS_N {
+            for k in j + 1..DOTS_SCREENS_N {
+                let mut pairs = [false; 64];
+                for i in 0..64 {
+                    let pr = ((DOTS_SCREENS[j][i] >> 3) * 8 + (DOTS_SCREENS[k][i] >> 3)) as usize;
+                    assert!(!pairs[pr], "screens {j} and {k}");
+                    pairs[pr] = true;
+                }
+                for lv in 1..64u32 {
+                    let both = (0..64).filter(|&i| (DOTS_SCREENS[j][i] as u32) < lv && (DOTS_SCREENS[k][i] as u32) < lv).count() as f64;
+                    let union = (2.0 * lv as f64 - both) / 64.0;
+                    let s = lv as f64 / 64.0;
+                    assert!((union - (1.0 - (1.0 - s) * (1.0 - s))).abs() <= 0.06, "screens {j} and {k} at {lv}");
+                }
+            }
+        }
+        // the screen is the stroke's: its seed and first sample, and every screen comes up
+        let q = PenSample { x: 100.25, y: 40.5, pressure: 0.5, ..Default::default() };
+        assert_eq!(dots_screen(7, &q), dots_screen(7, &q));
+        let mut hit = [0; DOTS_SCREENS_N];
+        for seed in 0..700u32 {
+            hit[dots_screen(seed.wrapping_mul(2654435761), &q) as usize] += 1;
+        }
+        assert!(hit.iter().all(|&n| n > 60), "{hit:?}");
+    }
 
     const W: i32 = 400;
     const H: i32 = 300;

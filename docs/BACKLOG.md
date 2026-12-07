@@ -10,9 +10,11 @@ Built on branch 418-dots: Settings > Pen > Gray ink, Dots (the default) or Smoot
 does not draw Solid is page-fixed black dots with no second pass, but ink feel's (the wet Ink pen, the Spray) and
 pixel art's cells (the owner's rulings of 2026-12-07; docs/DESIGN.md, Brush model, Gray ink). Waiting:
 
-- **Strokes over strokes**: the page's one screen means the same gray over itself adds no dots (two Shader passes, two
-  pencil lines of one pressure crossing), where Smooth darkens. A phase of its own per stroke (from its seed) would
-  let overlaps build up as Smooth's do, at the cost of a pattern that shifts from stroke to stroke. Owner to choose.
+- **Strokes over strokes**: decided by the owner on 2026-12-07 ("let overlaps build up darker") and built in round 4
+  of the 2.4 merge: each stroke has its dots on one of seven screens (brush.rs `dots_screen`, from its seed and first
+  sample), so strokes of a gray crossing build up as Smooth's do. One pair of strokes in seven shares a screen and
+  crosses as before. For the owner's eye on a Scribe: the six screens besides the first are a little less even than
+  it (a dot touches another now and then).
 - **Not tried on a Scribe**: the dot density of light washes and highlights, and how Dots reads over handwriting at
   100% and zoomed out (the `solid_edges` pass keeps a dot's page pixel black at a zoom out), are for the owner's eye.
 - **Pixel art's cells** (#406) are left out by the gate's ballpoint tip 1 here; at the merge with 406-pixel-editor its

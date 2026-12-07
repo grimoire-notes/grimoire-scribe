@@ -7,8 +7,9 @@
   the pencils, charcoal, the Highlighter, the Shader, the Marker and pens turned light or given grain or tilt shading.
   They go on the screen as they will stay, and the pause after writing redraws nothing. The dots are as dense as the
   stroke's gray: a light stroke is sparse dots, a firm one dense, the Marker denser where it pooled and black in the
-  pool; over a ruled line they darken it no more than the soft gray would. The wet Ink pen and the Spray keep their
-  look, as do pixel art's cells.
+  pool; over a ruled line they darken it no more than the soft gray would. Strokes build up darker where they cross,
+  as the soft grays do: each stroke has its dots in a pattern of its own, one of seven. The wet Ink pen and the Spray
+  keep their look, as do pixel art's cells.
   Erasing over dots leaves dots or the paper. Smooth draws every stroke in soft grays as before. Exports (PDF, PNG,
   Share) draw the soft grays under either value. Previews, cards and kept drawings are drawn again once after the
   update. New texts: Gray ink, Gray ink: %s, Smooth, Dots and the list's two lines, in Spanish Tinta gris, Suave and

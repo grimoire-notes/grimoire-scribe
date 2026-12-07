@@ -350,7 +350,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   frames already put on the panel what the page holds, and the pause after writing sends nothing (the settle is judged
   against the panel's record, editor.rs `settle_solid`, as with Ink edges at Solid; the probe `editor.settles_quiet`
   counts it). The owner's rulings (2026-12-07): every stroke in dots but ink feel's ("dot feel on everything that's not
-  ink feel"), and the option kept.
+  ink feel"), overlaps that build up darker ("let overlaps build up darker"), and the option kept.
   - Which strokes: one per-stroke gate for both settings, brush.rs `brush_ink_ruled(t, tip, colour, rule)`, its
     exclusions written there alone. Under both settings it leaves to Smooth the eraser and erase strokes (they restore,
     below), a tool this build does not know, a colour of a palette (a stroke's ext[0] not 0), and pixel art's cells
@@ -366,16 +366,34 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
     (`brush_pools`, which says what pools and is not the gate): a slow hand's darker body is denser dots, and a pool,
     near black, lands almost all black. A solid pen's stroke follows Ink edges alone (the marker's first tip among
     them, Solid at the defaults).
-  - The dither: the page's 8x8 ordered dither (brush.rs `HALFTONE`, the table of the Spray's halftone, the Shader's
-    levels and page.rs `OPACITY_DITHER`), indexed by page pixel (x mod 8, y mod 8), the same for every stroke. A
-    dotted stroke is the solid deposit with a threshold per pixel: it keeps its Smooth values in its `SolidShadow`, and
-    a pixel that was `was` before the stroke becomes 0 once its Smooth value `sm` is at or below `(b + 0.5) / 64` of
-    `was`, b the dither's entry there (`sm * 128 <= (2b + 1) * was`, `dots_black`); every other pixel keeps its value.
+  - The dither: an 8x8 ordered dither indexed by page pixel (x mod 8, y mod 8), each stroke its own of seven screens
+    (brush.rs `DOTS_SCREENS`; the first is `HALFTONE`, the table of the Spray's halftone, the Shader's levels and page.rs
+    `OPACITY_DITHER`). A dotted stroke is the solid deposit with a threshold per pixel: it keeps its Smooth values in
+    its `SolidShadow`, and a pixel that was `was` before the stroke becomes 0 once its Smooth value `sm` is at or below
+    `(b + 0.5) / 64` of `was`, b its screen's entry there (`sm * 128 <= (2b + 1) * was`, `dots_black`); every other
+    pixel keeps its value.
     Over white the share of black pixels is the share of the way Smooth went toward black; over a ruled line or a
     picture, the share of the way from that gray, so a stroke darkens a line no more than Smooth would. A pixel the
     stroke leaves as it was is never black. The Shader judges its wash's gray before its 16 panel grays (`stamp_wash`):
-    those levels are a dither of their own on the same screen, and the dots would keep only their steps. So a wash's
+    those levels are a dither of their own on the page's screen, and the dots would keep only their steps. So a wash's
     share of black is its coverage, a light one sparse dots, a firmer one denser.
+  - Overlaps (the owner's ruling of 2026-12-07, "let overlaps build up darker"): with one screen for every stroke, a
+    second stroke of a gray over the first met the same threshold at each pixel and added no dot, where Smooth darkens.
+    Each screen is made as `HALFTONE` is, each of an entry's six bits the parity of some of the bits of (x mod 8,
+    y mod 8) (`DOTS_SCREEN_FORMS`), so every entry comes once a tile and a stroke alone has the share of black it had;
+    and any two screens are independent in their upper three bits (in a tile the 64 pixels give each pair of eighths
+    once). So two strokes of a gray s on two screens leave 1 - (1 - s)^2 of the pixels black where they cross, Smooth's
+    composite, exactly at every eighth and within 0.06 at every level (test_gray_ink: 0.443 for Smooth's 0.447 at 30%,
+    0.670 for 0.673 at 50%), and a second Shader pass darkens as Smooth's does. Seven is as many as such a set goes
+    before its screens turn into stripes (the six besides `HALFTONE` are dispersed: below half black, a quarter of
+    their dots at most touch another on average). Two strokes on the same screen, one pair in seven, cross as one
+    stroke, as every pair did before. A stroke over itself is as before: its own Smooth values in its own screen.
+  - Which screen (`dots_screen`): a hash of the stroke's seed and its first sample's place, as `brush_add` first sees
+    them, nothing that changes when other strokes are added, deleted, undone or compacted (never its index). So it is
+    the same live and replayed, whole, in tiles and in compaction's pieces (whose brushes carry it in
+    `BrushState::screen`), and deleting a stroke leaves every other stroke's dots as they were. Ink moved or turned by
+    the lasso has a new first sample, and pasted ink may have a new seed: either may take another screen, as it is
+    drawn again there anyway.
   - Zoom: the dots are fixed to page pixels at page resolution, and a view scales them as it scales any ink (at a
     zoom out, blit_view's `solid_edges` pass keeps a black page pixel black, as for Solid; at a zoom in each dot is a
     block). Regenerating the pattern per zoom would need each stroke's Smooth values at every view, which the page

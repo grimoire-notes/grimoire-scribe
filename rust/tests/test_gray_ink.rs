@@ -1,11 +1,12 @@
 // Gray ink, Dots or Smooth (2.4, #418; brush.rs brush_ink_ruled, brush_ink_dots and the dotted deposit, page.rs
-// stroke_dots): with Dots a gray stroke (every stroke the per-stroke gate takes that is not a solid pen's) draws as the
-// page's ordered dither of its Smooth drawing against the pixels before it (a pixel goes to 0 once its Smooth value is
-// at or below its share of what was there, any other keeps its value), every way a page is drawn gives the same
+// stroke_dots): with Dots a gray stroke (every stroke the per-stroke gate takes that is not a solid pen's) draws as an
+// ordered dither of its Smooth drawing against the pixels before it (a pixel goes to 0 once its Smooth value is at or
+// below its share of what was there, any other keeps its value), the dither its own of seven screens (brush.rs
+// dots_screen), so strokes of a gray build up where they cross as Smooth's do; every way a page is drawn gives the same
 // pixels, the Shader's wash is dots as dense as its gray, the marker's real ink is dots denser where it pooled, the
 // exclusions (ink feel: the wet Ink pen and the Spray; pixel art's cells) draw as with Smooth, an erase stroke restores
-// a dot whole or not at all, and exports draw Smooth. Smooth is the renderer as
-// before (test_golden's tables and fingerprint, test_ink_edges).
+// a dot whole or not at all, and exports draw Smooth. Smooth is the renderer as before (test_golden's tables and
+// fingerprint, test_ink_edges).
 #![allow(clippy::needless_range_loop)]
 #[path = "testlib/mod.rs"]
 mod testlib;
@@ -15,16 +16,22 @@ use testlib::*;
 
 const DPI: f32 = 300.0;
 
-/// The page's ordered dither (brush.rs HALFTONE, page.rs OPACITY_DITHER): entry y * 8 + x for (x mod 8, y mod 8).
+/// The page's ordered dither (brush.rs HALFTONE, page.rs OPACITY_DITHER): entry y * 8 + x for (x mod 8, y mod 8). Gray
+/// ink's first screen.
 const HALFTONE: [u8; 64] = [
     0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9,
     41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ];
 
+// The screen stroke s's dots take: its seed and its first sample (brush.rs dots_screen, as brush_add takes it).
+fn screen_of(s: &Stroke) -> u8 {
+    dots_screen(s.seed, &s.pts[0])
+}
+
 // The rule, as docs/DESIGN.md (Gray ink) writes it: a pixel that was `was` goes black once its Smooth value `sm` is at or
-// below the share (b + 0.5) / 64 of it, b the dither's entry there.
-fn black_at(was: u8, sm: u8, x: i32, y: i32) -> bool {
-    let b = HALFTONE[((y & 7) * 8 + (x & 7)) as usize] as u32;
+// below the share (b + 0.5) / 64 of it, b the entry there of the stroke's screen.
+fn black_at(was: u8, sm: u8, x: i32, y: i32, screen: u8) -> bool {
+    let b = dots_screen_entry(screen, x, y) as u32;
     was != 0 && sm as u32 * 128 <= (2 * b + 1) * was as u32
 }
 
@@ -239,18 +246,29 @@ fn the_gate_and_the_rule() {
 }
 
 // Every gray stroke over every background, with Ink edges at either value: the Dots drawing is, pixel for pixel, 0 where
-// the Smooth drawing over the same pixels has reached the pixel's threshold (black_at) and the background everywhere
-// else: nothing but 0 changed, no gray made. Over white every stroke has black pixels. (The Shader's dots follow its
+// the Smooth drawing over the same pixels has reached the pixel's threshold in the stroke's screen (black_at) and the
+// background everywhere else: nothing but 0 changed, no gray made. Over white every stroke has black pixels, and the
+// strokes between them take five screens or more. (The Shader's dots follow its
 // coverage rather than its panel grays, so it is held to 0 or the background here, and the_shader_reads_as_a_shade
 // measures its share.)
 fn dots_are_the_dither_of_smooth() {
     let (w, h) = (260, 200);
     let mut crossed = 0i64;
     let strokes = gray_strokes(w, h);
+    let mut screens = vec![false; dots_screens()];
+    for (_, s) in &strokes {
+        screens[screen_of(s) as usize] = true;
+    }
+    check!(screens.iter().filter(|&&b| b).count() >= 5);
+    // (the first screen is the page's dither, HALFTONE)
+    for i in 0..64 {
+        check!(dots_screen_entry(0, i % 8, i / 8) == HALFTONE[i as usize]);
+    }
     for (name, bg) in backgrounds(w, h) {
         for (what, s) in &strokes {
             check!(stroke_may_be_dots(s));
             let exact = s.tool != TOOL_SHADER;
+            let sc = screen_of(s);
             for l in DOTS {
                 let mut smooth = bg.clone();
                 draw(&mut smooth, s, smooth_of(l), None);
@@ -260,7 +278,7 @@ fn dots_are_the_dither_of_smooth() {
                 for i in 0..(w * h) as usize {
                     let (x, y) = (i as i32 % w, i as i32 / w);
                     let pre = bg.px[i];
-                    let want = if black_at(pre, smooth.px[i], x, y) { 0 } else { pre };
+                    let want = if black_at(pre, smooth.px[i], x, y, sc) { 0 } else { pre };
                     wrong += (exact && dots.px[i] != want) as i32;
                     crossed += (exact && want == 0 && pre != 0) as i64;
                     check!(dots.px[i] == 0 || dots.px[i] == pre);
@@ -351,20 +369,34 @@ fn the_exclusions_draw_smooth() {
     }
 }
 
+// n seeds from `from` on whose strokes, starting at `first`, take n different screens.
+fn seeds_apart(first: &PenSample, n: usize, from: u32) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let mut seed = from;
+    while out.len() < n {
+        if !out.iter().any(|&o| dots_screen(o, first) == dots_screen(seed, first)) {
+            out.push(seed);
+        }
+        seed += 1;
+    }
+    out
+}
+
 // The Shader at Dots (the owner's ruling of 2026-12-07): its wash, all light grays, is a shade of black dots as dense
 // as the gray it lays with Smooth. A Shader stroke at the defaults, light, medium and firm: inside the stroke the share
 // of black pixels is the share of the way its Smooth gray goes toward black (the mean of 1 - value / 255 over the same
 // pixels) within 8%, never none, and a firmer stroke is denser (the wash's coverage decides, not its 16 panel grays:
-// stamp_wash). Over a ruled paper's gray lines the same, from the
-// line's gray. A second pass over the same place adds no dots (the page's one screen: the same threshold at each pixel,
-// against a pixel the first pass left as it was), where Smooth's darkens. Its dots are page-fixed: the stroke drawn
-// 3 px to the right has other dots in the same places of the stroke.
+// stamp_wash). Over a ruled paper's gray lines the same, from the line's gray. A second pass over the same place, on
+// another screen (the owner's ruling of 2026-12-07, "let overlaps build up darker"), darkens it as Smooth's does: its
+// share of black is Smooth's two passes' gray within 8% and 0.03. Its dots are page-fixed: the stroke drawn 3 px to the
+// right has other dots in the same places of the stroke.
 fn the_shader_reads_as_a_shade() {
     let (w, h) = (360, 200);
+    let seeds = seeds_apart(&PenSample { x: 30.0, y: 100.0, pressure: 0.5, ..Default::default() }, 2, 200);
     let shade = |pressure: f32, passes: u32, bg: &Canvas, l: InkLook| {
         let mut c = bg.clone();
         for k in 0..passes {
-            let mut s = stroke_new(TOOL_SHADER, &params(TOOL_SHADER), 200 + k);
+            let mut s = stroke_new(TOOL_SHADER, &params(TOOL_SHADER), seeds[k as usize]);
             stroke_mark_tip(&mut s);
             for i in 0..40 {
                 stroke_append(&mut s, &PenSample { x: 30.0 + 7.5 * i as f32, y: 100.0, pressure, t_ms: i * 12, ..Default::default() }, DPI);
@@ -380,7 +412,8 @@ fn the_shader_reads_as_a_shade() {
         }
     }
     let mut last = 0.0f64;
-    for (pressure, passes) in [(0.25f32, 1u32), (0.5, 1), (1.0, 1)] {
+    let mut one_pass = 0.0f64;
+    for (pressure, passes) in [(0.25f32, 1u32), (0.5, 1), (1.0, 1), (0.5, 2)] {
         for (name, bg) in [("white", canvas(w, h)), ("ruled", ruled.clone())] {
             let smooth = shade(pressure, passes, &bg, InkLook::SMOOTH);
             let dots = shade(pressure, passes, &bg, DOTS[0]);
@@ -401,20 +434,33 @@ fn the_shader_reads_as_a_shade() {
             let share = black / n.max(1) as f64;
             let gray = want / n.max(1) as f64;
             check!(n > 2000 && black > 0.0 && gray > 0.05);
-            check!((share - gray).abs() <= 0.08 * gray);
-            if (share - gray).abs() > 0.08 * gray {
+            let slack = if passes == 1 { 0.08 * gray } else { 0.08 * gray + 0.03 };
+            check!((share - gray).abs() <= slack);
+            if (share - gray).abs() > slack {
                 eprintln!("  the Shader at {pressure}, {passes} pass(es), over {name}: {share:.3} black for a gray of {gray:.3}");
             }
-            if name == "white" {
+            if name == "white" && passes == 1 {
                 check!(share > last);
                 last = share;
+                if pressure == 0.5 {
+                    one_pass = share;
+                }
+            }
+            if name == "white" && passes == 2 {
+                // (clearly darker than one pass: most of the way to Smooth's composite of two)
+                check!(share >= one_pass + 0.6 * one_pass * (1.0 - one_pass));
             }
         }
     }
-    // a second pass: Smooth darker, Dots the same pixels
+    // a second pass: Smooth darker, and Dots
     let white = canvas(w, h);
     check!(shade(0.5, 2, &white, InkLook::SMOOTH).px != shade(0.5, 1, &white, InkLook::SMOOTH).px);
-    check!(shade(0.5, 2, &white, DOTS[0]).px == shade(0.5, 1, &white, DOTS[0]).px);
+    for l in DOTS {
+        let (one, two) = (shade(0.5, 1, &white, l), shade(0.5, 2, &white, l));
+        let blacks = |c: &Canvas| c.px.iter().filter(|&&v| v == 0).count();
+        check!(blacks(&two) > blacks(&one) + blacks(&one) / 2);
+        check!(one.px.iter().zip(&two.px).all(|(&a, &b)| a != 0 || b == 0)); // (a dot stays a dot)
+    }
     // page-fixed: the same stroke 3 px to the right is not the same dots moved
     let mut s = stroke_new(TOOL_SHADER, &params(TOOL_SHADER), 300);
     let mut moved = stroke_new(TOOL_SHADER, &params(TOOL_SHADER), 300);
@@ -433,6 +479,160 @@ fn the_shader_reads_as_a_shade() {
         }
     }
     check!(differ > 200);
+}
+
+// Overlaps build up darker (the owner's ruling of 2026-12-07): two crossing strokes of one gray, a ballpoint turned down
+// to 30% and to 50% (about 0.29 and 0.48 of the way to black, each in dots), on two screens. Where they cross, the share
+// of black pixels is clearly more than either has alone (by a fifth of the white each leaves, at the least) and is
+// Smooth's composite there (the mean of 1 - value / 255 of the two drawn Smooth) within 0.07; on the same screen they
+// cross as one stroke (the share where they cross is either's own, within 0.03), as every pair did before. A stroke over
+// itself is as before: a ballpoint at 50% that goes right and comes back along the same line is, pixel for pixel, its
+// Smooth drawing in its own screen (black_at), and the Shader traced twice keeps one even tone (the share where it went
+// twice is the share where it went once, within 0.03). And deleting a stroke leaves every other stroke's dots as they
+// were: on random pages, a page drawn without one stroke is, outside the pixels that stroke reaches, byte for byte the
+// page drawn with it, every stroke taking the screen of its own seed and first sample.
+fn overlaps_build_up_darker() {
+    let (w, h) = (360, 240);
+    let region = |c: &Canvas, x0: i32, y0: i32, n: i32| {
+        let (mut black, mut dark) = (0f64, 0f64);
+        for y in y0..y0 + n {
+            for x in x0..x0 + n {
+                let v = c.px[(y * w + x) as usize];
+                black += (v == 0) as i32 as f64;
+                dark += 1.0 - v as f64 / 255.0;
+            }
+        }
+        (black / (n * n) as f64, dark / (n * n) as f64)
+    };
+    for opacity in [0.3f32, 0.5] {
+        let mut prm = params(TOOL_BALLPOINT);
+        prm.opacity_min = opacity;
+        prm.opacity_max = opacity;
+        prm.size_min_mm = 3.0;
+        prm.size_max_mm = 3.0;
+        let line = |seed: u32, (x0, y0): (f32, f32), (x1, y1): (f32, f32)| {
+            let mut s = stroke_new(TOOL_BALLPOINT, &prm, seed);
+            stroke_mark_tip(&mut s);
+            for k in 0..=40 {
+                let f = k as f32 / 40.0;
+                stroke_append(&mut s, &PenSample { x: x0 + (x1 - x0) * f, y: y0 + (y1 - y0) * f, pressure: 0.6, t_ms: k * 10, ..Default::default() }, DPI);
+            }
+            s
+        };
+        let a0 = PenSample { x: 20.0, y: 120.0, ..Default::default() };
+        let b0 = PenSample { x: 180.0, y: 20.0, ..Default::default() };
+        let sa = seeds_apart(&a0, 1, 900)[0];
+        let mut sb = 900;
+        while dots_screen(sb, &b0) == dots_screen(sa, &a0) {
+            sb += 1;
+        }
+        let mut same = 900;
+        while dots_screen(same, &b0) != dots_screen(sa, &a0) {
+            same += 1;
+        }
+        let across = line(sa, (20.0, 120.0), (340.0, 120.0));
+        check!(stroke_may_be_dots(&across));
+        for (seed_b, apart) in [(sb, true), (same, false)] {
+            let down = line(seed_b, (180.0, 20.0), (180.0, 220.0));
+            check!((screen_of(&across) != screen_of(&down)) == apart);
+            for l in DOTS {
+                let both = |look: InkLook| {
+                    let mut c = canvas(w, h);
+                    draw(&mut c, &across, look, None);
+                    draw(&mut c, &down, look, None);
+                    c
+                };
+                let (dots, smooth) = (both(l), both(smooth_of(l)));
+                check!(dots.px.iter().all(|&v| v == 0 || v == 255));
+                // where they cross (a 20 px square inside both), each alone (inside one, far from the other)
+                let (cross, _) = region(&dots, 170, 110, 20);
+                let (alone_a, _) = region(&dots, 60, 110, 20);
+                let (alone_b, _) = region(&dots, 170, 40, 20);
+                let (_, smooth_cross) = region(&smooth, 170, 110, 20);
+                let most = alone_a.max(alone_b);
+                if apart {
+                    check!(cross >= most + 0.2 * (1.0 - most));
+                    check!((cross - smooth_cross).abs() <= 0.07);
+                } else {
+                    check!((cross - most).abs() <= 0.03);
+                }
+                if (apart && (cross < most + 0.2 * (1.0 - most) || (cross - smooth_cross).abs() > 0.07)) || (!apart && (cross - most).abs() > 0.03) {
+                    eprintln!("  at {opacity}, screens apart {apart}, {l:?}: {cross:.3} where they cross, {alone_a:.3} and {alone_b:.3} alone, Smooth {smooth_cross:.3}");
+                }
+            }
+        }
+    }
+    // a stroke over itself, as before
+    let mut prm = params(TOOL_BALLPOINT);
+    prm.opacity_min = 0.5;
+    prm.opacity_max = 0.5;
+    let mut back = stroke_new(TOOL_BALLPOINT, &prm, 31);
+    stroke_mark_tip(&mut back);
+    for k in 0..60 {
+        let x = if k < 30 { 30.0 + 10.0 * k as f32 } else { 320.0 - 10.0 * (k - 30) as f32 };
+        stroke_append(&mut back, &PenSample { x, y: 100.0, pressure: 0.6, t_ms: k * 10, ..Default::default() }, DPI);
+    }
+    for l in DOTS {
+        let (mut smooth, mut dots) = (canvas(w, h), canvas(w, h));
+        draw(&mut smooth, &back, smooth_of(l), None);
+        draw(&mut dots, &back, l, None);
+        let sc = screen_of(&back);
+        let wrong = (0..(w * h) as usize).filter(|&i| dots.px[i] != if black_at(255, smooth.px[i], i as i32 % w, i as i32 / w, sc) { 0 } else { 255 }).count();
+        check!(wrong == 0 && dots.px.contains(&0));
+    }
+    let mut wash = stroke_new(TOOL_SHADER, &params(TOOL_SHADER), 32);
+    stroke_mark_tip(&mut wash);
+    for k in 0..56 {
+        let x = if k < 31 { 30.0 + 10.0 * k as f32 } else { 330.0 - 10.0 * (k - 30) as f32 };
+        stroke_append(&mut wash, &PenSample { x, y: 100.0, pressure: 0.6, t_ms: k * 12, ..Default::default() }, DPI);
+    }
+    for l in DOTS {
+        let mut c = canvas(w, h);
+        draw(&mut c, &wash, l, None);
+        let (twice, _) = region(&c, 220, 92, 16);
+        let (once, _) = region(&c, 60, 92, 16);
+        check!(once > 0.05 && (twice - once).abs() <= 0.03);
+    }
+    // deleting a stroke
+    let (pw, ph) = (420, 520);
+    for seed in [0x0DE1_0001u32, 0x0DE1_0002] {
+        let p = random_page(pw, ph, seed, 90);
+        for l in DOTS {
+            let all = render(&p, l);
+            for k in [3usize, 17, 44, 70] {
+                let gone = &p.strokes[k];
+                // the pixels it reaches: what its brush draws into, alone (its paper under it, for an erase stroke)
+                let mut reach = RECT_EMPTY;
+                ink_look_as(l, || {
+                    let mut c = canvas(pw, ph);
+                    let mut b = BrushState::default();
+                    stroke_brush_begin(&mut b, gone, DPI, Some(Rc::new(c.px.clone())), 0, 0, c.stride);
+                    for q in &gone.pts {
+                        reach = rect_union(reach, brush_add(&mut b, &mut c, q));
+                    }
+                });
+                let mut q = page_new(pw, ph, p.paper);
+                for (i, s) in p.strokes.iter().enumerate() {
+                    if i != k {
+                        page_add(&mut q, s.clone());
+                    }
+                }
+                let less = render(&q, l);
+                let mut wrong = 0;
+                for y in 0..ph {
+                    for x in 0..pw {
+                        let inside = x >= reach.x && x < reach.x + reach.w && y >= reach.y && y < reach.y + reach.h;
+                        wrong += (!inside && less.px[(y * pw + x) as usize] != all.px[(y * pw + x) as usize]) as i32;
+                    }
+                }
+                check!(wrong == 0);
+                if wrong != 0 {
+                    eprintln!("  page {seed:x} without stroke {k} at {l:?}: {wrong} pixels outside its reach differ");
+                }
+            }
+            check!(p.strokes.iter().filter(|s| stroke_may_be_dots(s)).count() > 20);
+        }
+    }
 }
 
 // The marker's real ink in dots (the owner's ruling of 2026-12-07): a marker stroke at the defaults, quick, then still
@@ -822,7 +1022,8 @@ fn smooth_is_as_before() {
 
 // Dots's fingerprint covers how dots are made: its third page (page_dots_fingerprint_page) drawn with the dots as Ink
 // edges' Solid would draw them, or with white ink restoring dots as Smooth does, gives another fingerprint. The page
-// has the marker's real ink in dots and the wet Ink pen as ink feel.
+// has its dotted strokes on screens other than the first, two Shader washes crossing on two screens, the marker's real
+// ink in dots and the wet Ink pen as ink feel.
 fn dots_fingerprint_follows_the_dither_and_erasing() {
     let second = page_solid_fingerprint_page();
     let third = page_dots_fingerprint_page();
@@ -865,6 +1066,11 @@ fn dots_fingerprint_follows_the_dither_and_erasing() {
             }
         });
         check!(soft3.px != now3.px && page_render_fingerprint_dots_with(l.edges, &now2, &soft3) != fp);
+        // (the dotted strokes on screens of their own, the two washes on two: so a change of the screens moves it too)
+        let screens: Vec<u8> = third.strokes.iter().filter(|s| stroke_may_be_dots(s)).map(|s| screen_of(s)).collect();
+        check!(screens.iter().any(|&k| k != 0));
+        let washes: Vec<u8> = third.strokes.iter().filter(|s| s.tool == TOOL_SHADER).map(|s| screen_of(s)).collect();
+        check!(washes.len() == 2 && washes[0] != washes[1]);
         check!(third.strokes.iter().any(|s| s.tool == TOOL_MARKER && stroke_may_be_dots(s)));
         check!(third.strokes.iter().any(|s| s.tool == TOOL_INK_PEN && !stroke_may_be_dots(s)));
     }
@@ -910,6 +1116,7 @@ fn test_gray_ink() {
     run!(dots_are_the_dither_of_smooth);
     run!(the_exclusions_draw_smooth);
     run!(the_shader_reads_as_a_shade);
+    run!(overlaps_build_up_darker);
     run!(the_marker_pools_in_dots);
     run!(the_shader_tip_keeps_its_gate);
     run!(erasing_over_dots);
