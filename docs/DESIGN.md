@@ -4238,11 +4238,19 @@ fields are untouched. The rounding and the 0.10 floor mean a run of different pi
 The lit chip is the one whose width is `size_max_mm` within 0.005, whatever the min. The chips, full-pressure
 widths in mm, smallest first (pens: the ISO sqrt(2) pen-width series, each step about 1.4x; the Ink pen: its
 own steps of about as much, with its default 0.55 in the middle; the mechanical pencil: lead sizes; the eraser: doubling, screen mm, 12 the format's largest); a tool's default max is always
-one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair still at its old default, FORMAT.md):
+one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair still at its old default, FORMAT.md).
+
+**The Pencil's grades (2.4, issue #393).** The Pencil's chips are pencil grades, 2H, HB, 2B, 4B and 6B (`PENCIL_GRADES`,
+quicksize.rs), and say the grade where the others say millimetres: the chips, the card's header and the size keys'
+toast ("Size: 2B"). A grade writes five pen-feel values together: both widths, both darknesses and the grain (harder
+is finer, lighter and grainier; softer broader, darker and filled), and leaves the other eight. Nothing new is
+stored: the grade lit is the one all five values match within 0.005, and a pencil tuned in Pen feel to no grade
+shows its width in the header and the toast, with no chip lit. HB is the Pencil's default exactly. The names are
+not translated. The mechanical pencil keeps lead widths.
 
 | Tool | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
-| Pencil | 0.25 | 0.35 | 0.5 | 0.7 | 1.0 |
+| Pencil (grades, below) | 2H 0.28 | HB 0.35 | 2B 0.45 | 4B 0.55 | 6B 0.7 |
 | Mechanical pencil | 0.3 | 0.5 | 0.7 | 0.9 | 1.3 |
 | Charcoal | 0.5 | 0.7 | 1.0 | 1.4 | 2.0 |
 | Ballpoint | 0.25 | 0.35 | 0.5 | 0.7 | 1.0 |

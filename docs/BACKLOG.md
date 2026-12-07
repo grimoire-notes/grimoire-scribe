@@ -26,6 +26,30 @@ Brush model; docs/FORMAT.md, Tip variants). Waiting:
   judged on the simulated 16-gray panel and in renders (tests in brush.rs); how it reads on the panel, and whether
   the default opacity (0.24 to 0.32) suits shading over handwriting, is for the owner's eye.
 
+## Tools audit (issue #392, the owner, 2026-12-06): open
+
+The owner asked for an audit of the tools as a feature: which overlap, and what other e-ink drawing and note apps
+offer that Grimoire lacks. The survey is done (several note and drawing apps on e-ink readers and tablets);
+decisions are the owner's. Found:
+
+- **Overlap:** Pencil, Mechanical pencil and Charcoal reach most of each other through Pen feel; Ink pen and
+  Ballpoint are both pressure-led round tips. With the Fineliner retired there is no selectable even-width pen,
+  the most common pen elsewhere. Marker, Highlighter and Spray do not overlap.
+- **Missing, most common first:** layers; saved pens (#397); a translucent shader or wash; lasso restyle (#398);
+  an Area mode for the eraser (#399); filled shapes and a fill bucket; speed response; symmetry; smudge; eraser
+  presets; paper types that change a brush's feel. Already in, though the survey listed them: Smart shapes (lines,
+  polygons, ellipses, arrows, polylines, arcs, angle and grid snap), lasso resize (#37) and turns (#375), the
+  exact-area lasso, Clear page, the side button and the eraser end.
+- **Waiting for the owner:** layers, fill and smudge (each changes the page format), and the overlap questions
+  (an even-width pen in the picker again; merging the pencil variants).
+- **Ahead:** five spray patterns, the pooling marker, tilt-led calligraphy, and the pressure and tilt curves.
+
+## Pencil grades (2.4, issue #393): done on its branch, waits for the device
+
+The Pencil's chips are grades (2H, HB, 2B, 4B, 6B; DESIGN.md, "Quick sizes"). The grade table's values are first
+picks, the owner's to tune on the Scribe and the Manta; the mechanical pencil keeps lead widths. Not decided: more
+grades (4H, 8B) past the card's five chips.
+
 ## Files' Empty trash (2.3, issue #330): what waits
 
 Built: the Trash place's Empty trash chip, its question (how many entries and how much space), the background job that

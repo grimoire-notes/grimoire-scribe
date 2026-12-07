@@ -14,6 +14,10 @@
   in Buttons: bind tool:shader by name. Older versions show its strokes as Highlighter strokes. Previews, cards and
   kept drawings are drawn again once after the update. New text: Shader, in Spanish Sombreador; Polish and Japanese
   show it in English until their translator's text comes.
+- **Pencil grades** (#393). The Pencil's sizes are pencil grades: 2H, HB, 2B, 4B and 6B. Each writes the lead's
+  width, darkness and grain together (2H fine, light and grainy; 6B broad, dark and filled), and the sizes card and
+  the size keys' toast say the grade. HB is the Pencil as it was, so an untouched pencil draws as before; a pencil
+  tuned in Pen feel to no grade shows its width. The mechanical pencil keeps lead widths.
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the

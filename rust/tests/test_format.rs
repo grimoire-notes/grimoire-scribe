@@ -1103,7 +1103,8 @@ fn params_past_their_ranges() {
 }
 
 // Quick sizes (lane L1): every chip of every tool is written by settings_save in the two keys older versions read
-// and comes back as the very same f32s; nothing but those two keys of the tool changes.
+// and comes back as the very same f32s; nothing but those two keys of the tool changes (the Pencil's grades, #393,
+// write darkness and grain too, and those come back as written).
 fn quick_sizes_round_trip() {
     for k in 0..TOOL_COUNT {
         let t = ToolKind(k as i32);
@@ -1120,7 +1121,10 @@ fn quick_sizes_round_trip() {
             let p = back.tools[k];
             check!(p.size_min_mm.to_bits() == s.tools[k].size_min_mm.to_bits());
             check!(p.size_max_mm.to_bits() == s.tools[k].size_max_mm.to_bits());
-            check!((2..ToolParams::COUNT).all(|f| (p.get(f) - before.get(f)).abs() < 1e-4));
+            check!((2..ToolParams::COUNT).all(|f| (p.get(f) - s.tools[k].get(f)).abs() < 1e-4));
+            if !quicksize_graded(t) {
+                check!((2..ToolParams::COUNT).all(|f| (p.get(f) - before.get(f)).abs() < 1e-4));
+            }
             check!(quicksize_current(t, &p) == Some(i));
             check!(p.size_max_mm == quicksize_presets(t)[i]);
         }

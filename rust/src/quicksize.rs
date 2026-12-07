@@ -35,7 +35,8 @@ pub const QS_CHIPS: usize = 5;
 /// mechanical pencil has lead sizes, the eraser doubles (screen millimetres, 12 the format's largest). The tool's
 /// default max is always one of them. One array: the owner's to change.
 const PRESETS: [(ToolKind, [f32; QS_CHIPS]); TOOL_COUNT] = [
-    (TOOL_PENCIL, [0.25, 0.35, 0.5, 0.7, 1.0]),
+    // (the Pencil's grades' widths, PENCIL_GRADES: 2.4, issue #393)
+    (TOOL_PENCIL, [0.28, 0.35, 0.45, 0.55, 0.7]),
     (TOOL_MECH_PENCIL, [0.3, 0.5, 0.7, 0.9, 1.3]),
     (TOOL_CHARCOAL, [0.5, 0.7, 1.0, 1.4, 2.0]),
     (TOOL_BALLPOINT, [0.25, 0.35, 0.5, 0.7, 1.0]),
@@ -54,6 +55,57 @@ const PRESETS: [(ToolKind, [f32; QS_CHIPS]); TOOL_COUNT] = [
     (TOOL_SHADER, [2.8, 4.0, 5.6, 8.0, 11.0]),
 ];
 
+/// A grade of the Pencil's lead (2.4, issue #393): its name, as pencils are marked, and what it writes into the
+/// pen feel (the widths, the darkness and the grain, the other fields as they were). Harder grades are finer and
+/// lighter with more of the paper's tooth showing, softer ones broader and darker, filling it.
+#[derive(Clone, Copy, Debug)]
+pub struct PencilGrade {
+    pub name: &'static str,
+    pub size_min_mm: f32,
+    pub size_max_mm: f32,
+    pub opacity_min: f32,
+    pub opacity_max: f32,
+    pub grain: f32,
+}
+/// The Pencil's five chips, hardest first. HB is the Pencil's default exactly (tool_params_default), so an
+/// untouched pencil is HB. The names are not translated (pencils are marked so everywhere). The owner's to change.
+pub const PENCIL_GRADES: [PencilGrade; QS_CHIPS] = [
+    PencilGrade { name: "2H", size_min_mm: 0.11, size_max_mm: 0.28, opacity_min: 0.55, opacity_max: 0.70, grain: 0.85 },
+    PencilGrade { name: "HB", size_min_mm: 0.13, size_max_mm: 0.35, opacity_min: 0.85, opacity_max: 0.95, grain: 0.75 },
+    PencilGrade { name: "2B", size_min_mm: 0.16, size_max_mm: 0.45, opacity_min: 0.92, opacity_max: 1.0, grain: 0.65 },
+    PencilGrade { name: "4B", size_min_mm: 0.20, size_max_mm: 0.55, opacity_min: 0.96, opacity_max: 1.0, grain: 0.55 },
+    PencilGrade { name: "6B", size_min_mm: 0.25, size_max_mm: 0.70, opacity_min: 1.0, opacity_max: 1.0, grain: 0.45 },
+];
+/// Whether tool t's chips are grades (the Pencil's) rather than widths.
+pub fn quicksize_graded(t: ToolKind) -> bool {
+    t == TOOL_PENCIL
+}
+/// The grade p's pen feel is, every value a grade writes within 0.005 (the tolerance the widths use); None once Pen
+/// feel has tuned one of them to no grade.
+pub fn pencil_grade(p: &ToolParams) -> Option<usize> {
+    let near = |a: f32, b: f32| (a - b).abs() < 0.005;
+    PENCIL_GRADES.iter().position(|g| {
+        near(p.size_min_mm, g.size_min_mm) && near(p.size_max_mm, g.size_max_mm) && near(p.opacity_min, g.opacity_min)
+            && near(p.opacity_max, g.opacity_max) && near(p.grain, g.grain)
+    })
+}
+/// What chip i of tool t says: a grade ("2B") or a width ("0.5 mm").
+pub fn quicksize_chip_label(t: ToolKind, i: usize) -> String {
+    if quicksize_graded(t) {
+        PENCIL_GRADES[i.min(QS_CHIPS - 1)].name.to_string()
+    } else {
+        quicksize_mm_label(quicksize_presets(t)[i.min(QS_CHIPS - 1)])
+    }
+}
+/// What tool t's size is now, where the card's header and the size keys' toast say it: the Pencil's grade, or its
+/// width when Pen feel has tuned it to no grade (and every other tool's width).
+pub fn quicksize_value_label(t: ToolKind, p: &ToolParams) -> String {
+    match quicksize_graded(t).then(|| pencil_grade(p)).flatten() {
+        Some(i) => PENCIL_GRADES[i].name.to_string(),
+        None => quicksize_mm_label(p.size_max_mm),
+    }
+}
+
 /// Tool `t`'s five chip widths (the max, at full pressure); the pencil's for a tool out of range.
 pub fn quicksize_presets(t: ToolKind) -> [f32; QS_CHIPS] {
     PRESETS.iter().find(|(k, _)| *k == t).map_or(PRESETS[0].1, |(_, p)| *p)
@@ -62,6 +114,9 @@ pub fn quicksize_presets(t: ToolKind) -> [f32; QS_CHIPS] {
 /// The chip whose width matches `p`'s size_max_mm within 0.005 mm (the tolerance settings_upgrade uses), whatever
 /// the min; None after Pen feel tuned the max to something between.
 pub fn quicksize_current(t: ToolKind, p: &ToolParams) -> Option<usize> {
+    if quicksize_graded(t) {
+        return pencil_grade(p);
+    }
     quicksize_presets(t).iter().position(|&hi| (p.size_max_mm - hi).abs() < 0.005)
 }
 
@@ -82,6 +137,16 @@ pub fn quicksize_step(t: ToolKind, p: &ToolParams, larger: bool) -> Option<usize
 /// current min/max ratio (its default ratio when the current max is 0 or not finite), rounded to 0.01 and
 /// clamped to 0.10 .. the width; the eleven other fields as they were.
 pub fn quicksize_apply(t: ToolKind, p: &mut ToolParams, i: usize) {
+    if quicksize_graded(t) {
+        // a grade: its widths, darkness and grain; the other eight fields as they were
+        let g = PENCIL_GRADES[i.min(QS_CHIPS - 1)];
+        p.size_min_mm = g.size_min_mm;
+        p.size_max_mm = g.size_max_mm;
+        p.opacity_min = g.opacity_min;
+        p.opacity_max = g.opacity_max;
+        p.grain = g.grain;
+        return;
+    }
     let hi = quicksize_presets(t)[i.min(QS_CHIPS - 1)];
     let ratio = if p.size_max_mm.is_finite() && p.size_max_mm > 0.0 && p.size_min_mm.is_finite() {
         p.size_min_mm / p.size_max_mm
@@ -233,12 +298,12 @@ fn sample_points(well: Rect) -> Vec<PenSample> {
 /// ratio) times the zoom (page millimetres), for the view the next stroke is written in; the eraser's are screen
 /// millimetres and keep their size.
 fn sample_params(t: ToolKind, i: usize, base: &ToolParams, zoom: f32) -> ToolParams {
-    let mut p = *base;
     let z = if t == TOOL_ERASER || !(zoom > 0.0) { 1.0 } else { zoom };
-    let mut picked = *base;
-    quicksize_apply(t, &mut picked, i);
-    p.size_min_mm = picked.size_min_mm * z;
-    p.size_max_mm = picked.size_max_mm * z;
+    // (all a pick writes: a grade's darkness and grain too)
+    let mut p = *base;
+    quicksize_apply(t, &mut p, i);
+    p.size_min_mm *= z;
+    p.size_max_mm *= z;
     p
 }
 
@@ -293,10 +358,10 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
         ui_frame(s, card, u(24.0), 0, false, u(6.0));
     }
     let now = quicksize_current(t, &a.settings.tools[t.0 as usize]);
-    let cur = a.settings.tools[t.0 as usize].size_max_mm;
-    // The header: the tool's name, and at the right its width now (where a width tuned in Pen feel shows).
+    // The header: the tool's name, and at the right its width now (where a width tuned in Pen feel shows), or the
+    // Pencil's grade.
     let h = q.lay.header;
-    let value = quicksize_mm_label(cur);
+    let value = quicksize_value_label(t, &a.settings.tools[t.0 as usize]);
     let vw = (font_measure(FontFace::Regular, ui_small_size(), &value) + u(8.0)).min(h.w / 2);
     ui_text(&mut a.screen, FontFace::Bold, ui_small_size(), ui_small_size() * 0.8,
         Rect { x: h.x + u(8.0), y: h.y, w: h.w - vw - u(24.0), h: h.h }, tool_label(t), 1, false, 0);
@@ -305,7 +370,6 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
     for i in 0..QS_CHIPS {
         let r = q.lay.chips[i];
         let on = now == Some(i);
-        let width = quicksize_presets(t)[i];
         ui_button(&mut a.screen, r, IconKind::None, "", if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
         // (the well stays white inside a Selected chip, so the ink sample stays black on white)
         let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: r.w - u(24.0), h: u(100.0) };
@@ -315,7 +379,7 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
         }
         draw_sample(a, q, well, i, None);
         let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
-        ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, &quicksize_mm_label(width), 1, true, if on { 255 } else { 0 });
+        ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, &quicksize_chip_label(t, i), 1, true, if on { 255 } else { 0 });
         hits_add(&mut q.hits, r, QS_CHIP, i as i32);
     }
     if t == TOOL_ERASER {
@@ -458,7 +522,7 @@ pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String
         let c = if q.open { quicksize_current(t, &st.tools[t.0 as usize]).map_or(-1, |i| i as i32) } else { -1 };
         csnprintf!(out, cap, "%d", c);
     } else if let Some(n) = key.strip_prefix("chip.") {
-        let label = n.parse::<usize>().ok().filter(|&i| q.open && i < QS_CHIPS).map(|i| quicksize_mm_label(quicksize_presets(t)[i]));
+        let label = n.parse::<usize>().ok().filter(|&i| q.open && i < QS_CHIPS).map(|i| quicksize_chip_label(t, i));
         csnprintf!(out, cap, "%s", label.as_deref().unwrap_or(""));
     } else if key == "rect" {
         if q.open {
@@ -521,12 +585,15 @@ mod tests {
     }
 
     /// apply changes fields 0 and 1 only (the other eleven bit for bit), keeps the tool's own min/max ratio
-    /// (a pencil tuned to 0.05..0.32 becomes 0.11..0.70 at the 0.7 chip), a constant-width tool stays min = max,
+    /// (charcoal tuned to 0.05..0.32 becomes 0.22..1.40 at the 1.4 chip), a constant-width tool stays min = max,
     /// an unusable max falls back to the default ratio; current finds the chip by its max whatever the min.
     #[test]
     fn apply_keeps_the_ratio_and_the_other_fields() {
         for k in 0..TOOL_COUNT {
             let t = ToolKind(k as i32);
+            if quicksize_graded(t) {
+                continue; // (grades: the_pencil_picks_grades)
+            }
             let mut p = defaults(t);
             p.grain = 0.123;
             p.smoothing = 0.456;
@@ -550,20 +617,66 @@ mod tests {
             odd.size_max_mm = quicksize_presets(t)[1] + 0.03;
             assert_eq!(quicksize_current(t, &odd), None);
         }
-        let mut p = defaults(TOOL_PENCIL);
+        let mut p = defaults(TOOL_CHARCOAL);
         p.size_min_mm = 0.05;
         p.size_max_mm = 0.32;
-        quicksize_apply(TOOL_PENCIL, &mut p, 3);
-        assert_eq!((p.size_min_mm, p.size_max_mm), (0.11, 0.7));
+        quicksize_apply(TOOL_CHARCOAL, &mut p, 3);
+        assert_eq!((p.size_min_mm, p.size_max_mm), (0.22, 1.4));
         // current ignores the min
-        assert_eq!(quicksize_current(TOOL_PENCIL, &p), Some(3));
-        // a max that is not usable: the default ratio (pencil 0.13/0.35)
+        assert_eq!(quicksize_current(TOOL_CHARCOAL, &p), Some(3));
+        // a max that is not usable: the default ratio (charcoal 0.27/0.50)
         for bad in [0.0, f32::NAN, f32::INFINITY, -1.0] {
-            let mut p = defaults(TOOL_PENCIL);
+            let mut p = defaults(TOOL_CHARCOAL);
             p.size_max_mm = bad;
-            quicksize_apply(TOOL_PENCIL, &mut p, 3);
-            assert_eq!((p.size_min_mm, p.size_max_mm), (0.26, 0.7), "max {bad}");
+            quicksize_apply(TOOL_CHARCOAL, &mut p, 3);
+            assert_eq!((p.size_min_mm, p.size_max_mm), (0.76, 1.4), "max {bad}");
         }
+    }
+
+    /// The Pencil's chips are grades (issue #393): HB is its default exactly; a pick writes the grade's widths,
+    /// darkness and grain and leaves the other eight fields bit for bit; harder is finer and lighter at every
+    /// step; the card and the toast say the grade, or the width once Pen feel has tuned the pencil to no grade.
+    #[test]
+    fn the_pencil_picks_grades() {
+        let d = defaults(TOOL_PENCIL);
+        assert_eq!(pencil_grade(&d), Some(1));
+        assert_eq!(PENCIL_GRADES[1].name, "HB");
+        assert_eq!(quicksize_value_label(TOOL_PENCIL, &d), "HB");
+        let names: Vec<String> = (0..QS_CHIPS).map(|i| quicksize_chip_label(TOOL_PENCIL, i)).collect();
+        assert_eq!(names, ["2H", "HB", "2B", "4B", "6B"]);
+        for w in PENCIL_GRADES.windows(2) {
+            let (h, s) = (w[0], w[1]);
+            assert!(h.size_min_mm < s.size_min_mm && h.size_max_mm < s.size_max_mm, "{} {}", h.name, s.name);
+            assert!(h.opacity_min < s.opacity_min && h.opacity_max <= s.opacity_max && h.grain > s.grain, "{} {}", h.name, s.name);
+        }
+        for (i, g) in PENCIL_GRADES.iter().enumerate() {
+            // the chip widths are the grades' (quicksize_presets, the size keys' order)
+            assert_eq!(quicksize_presets(TOOL_PENCIL)[i], g.size_max_mm);
+            assert!(g.size_min_mm >= 0.10 && g.size_min_mm <= g.size_max_mm && g.opacity_max <= 1.0);
+            let mut p = d;
+            p.smoothing = 0.456;
+            p.pressure_gamma = 1.7;
+            let before = p;
+            quicksize_apply(TOOL_PENCIL, &mut p, i);
+            assert_eq!(quicksize_current(TOOL_PENCIL, &p), Some(i));
+            assert_eq!(quicksize_value_label(TOOL_PENCIL, &p), g.name);
+            assert_eq!((p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max, p.grain),
+                (g.size_min_mm, g.size_max_mm, g.opacity_min, g.opacity_max, g.grain));
+            // (fields 4 to 10 and 12 untouched: grain is 11)
+            for f in (4..ToolParams::COUNT).filter(|&f| f != 11) {
+                assert_eq!(p.get(f).to_bits(), before.get(f).to_bits(), "{} field {f}", g.name);
+            }
+        }
+        // tuned in Pen feel: no grade, and its width is said
+        let mut odd = d;
+        odd.grain = 0.3;
+        assert_eq!((quicksize_current(TOOL_PENCIL, &odd), quicksize_value_label(TOOL_PENCIL, &odd).as_str()), (None, "0.35 mm"));
+        let mut odd = d;
+        odd.size_max_mm = 0.4;
+        assert_eq!((quicksize_current(TOOL_PENCIL, &odd), quicksize_value_label(TOOL_PENCIL, &odd).as_str()), (None, "0.4 mm"));
+        // other tools keep millimetres
+        assert_eq!(quicksize_chip_label(TOOL_MECH_PENCIL, 1), "0.5 mm");
+        assert_eq!(quicksize_value_label(TOOL_FINELINER, &defaults(TOOL_FINELINER)), "0.25 mm");
     }
 
     /// The same pick twice gives the same bytes as once. (A different pick between is not undone: the ratio is
@@ -734,7 +847,7 @@ mod tests {
         assert!(quicksize_probe(&q, &st, "current", &mut out, 64));
         assert_eq!(out, "1");
         assert!(quicksize_probe(&q, &st, "chip.4", &mut out, 64));
-        assert_eq!(out, "1 mm");
+        assert_eq!(out, "6B");
         assert!(!quicksize_probe(&q, &st, "nope", &mut out, 64));
     }
 }
