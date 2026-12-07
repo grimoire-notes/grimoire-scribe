@@ -126,6 +126,25 @@ eraser's Area mode"). Waiting:
 - **Spanish, Japanese and Polish** for the new texts ("Area" in the card and Pen feel, "Takes away what a loop goes
   around" in Settings, the pad's note): in English there until they are translated (`make l10n` not run here).
 
+## Symmetry (2.4, issue #401): what waits, and what is for the owner
+
+Built: the four modes (settings.ini `symmetry`, one for every notebook), the `symmetry` action with its toast, the
+tool picker's Symmetry row, the copies drawn at the lift in one undo step, the screen-only guide, Shape the last
+stroke over a stroke and its copies (docs/DESIGN.md, "Symmetry"). Waiting, by the lane (2026-12-07):
+
+- Live copies. The copies go out at the lift, never with the stroke's frames (the reason is in DESIGN.md). Showing
+  them live without slowing the pen would need the copies' frames kept apart from the stroke's (more than one dirty
+  rect between flushes, or a second flush in the pen's batch) and their brushes off the pen's path; measured on the
+  Kindle first (only the headless runner's numbers exist: 23 ms for three copies of a 300-point charcoal stroke).
+- The owner decides: one mode for every notebook (as built) or one a notebook (notebook.ini); the guide's look (a
+  4 px band of the link outlines' 2 px checker, dashes 36 on and 24 off); whether Symmetry wants a toolbar button
+  or pin beside the picker's row; and a mirror about a line other than the page's middle (a movable axis, or the
+  centre of the view when zoomed), which would need the line kept and drawn and is not built.
+- Live view's quick ink (the browser's early frames of a stroke) shows the stroke alone until the copies' tiles
+  arrive with the lift's refreshes; nothing is wrong in the stream, the copies are only later there.
+- The lasso's Select mode and link making draw no copies by design (only ink and white ink are mirrored); a pasted
+  or moved selection is not mirrored either.
+
 ## Files' Empty trash (2.3, issue #330): what waits
 
 Built: the Trash place's Empty trash chip, its question (how many entries and how much space), the background job that

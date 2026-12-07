@@ -212,7 +212,10 @@ Actions, in the Buttons sheet's groups:
   erasing; in the Area mode the stroke is the loop), `eraser-mode` (Whole strokes, Precise and Area
   in turn, Area since 2.4, which a toast says: "Eraser: Area"), `white` (white
   ink on and off), `clear-page` (as the toolbar's broom: no question, one undo step; from a key,
-  button or gesture a toast says "Page cleared. Undo brings it back.").
+  button or gesture a toast says "Page cleared. Undo brings it back."), `symmetry` (2.4: the next
+  Symmetry mode, Off, Left-right, Top-bottom, Four ways and Off again, which a toast says: "Symmetry:
+  Four ways"; the tool picker's Symmetry row does the same; no key by default, bind it by name, for
+  example `key.y=symmetry`).
 - **Tools**: `tool:pencil`, `tool:mech`, `tool:charcoal`, `tool:ballpoint`, `tool:inkpen`,
   `tool:marker`, `tool:spray`, `tool:calligraphy`, `tool:highlighter`, `tool:shader` (2.4, #400; no row: the
   group's twelve rows are its most, each kept 10 mm tall sideways, so bind it by name), `previous-tool`,
@@ -550,6 +553,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `quick-size` | Menu | Tools (no Buttons row) | Key, pad, touch, shape, pen |
 | `files` | Menu | Menus (no Buttons row) | Key, pad, touch, shape, pen |
 | `home` | OneShot | Menus (no Buttons row) | Key, pad, touch, shape, pen |
+| `symmetry` | Cycle | Editing | Key, pad, touch, shape, pen |
 
 ### The Graph's keys
 

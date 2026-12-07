@@ -43,9 +43,9 @@ fn registry_names_groups_and_labels() {
         "status-corner",
         "gesture-new-page",
     ];
-    let expected_group_rows = [11usize, 12, 11, 7, 9, 10, 6];
+    let expected_group_rows = [12usize, 12, 11, 7, 9, 10, 6]; // (Editing: Symmetry, 2.4)
     check!(ACTION_GROUPS.len() == N_GROUPS && N_GROUPS == expected_group_rows.len());
-    check!(SHORTCUT_LAST == SHORTCUT_HOME && SHORTCUT_HOME == 109 && SHORTCUT_FILES == 108 && SHORTCUT_QUICK_SIZE == 107 && SHORTCUT_SIZE_LARGER == 106 && SHORTCUT_SIZE_SMALLER == 105 && SHORTCUT_PAN_DOWN == 104 && SHORTCUT_GRAPH_VIEW == 100 && SHORTCUT_SELECT_ALL == 95 && SHORTCUT_SAVE == 87 && SHORTCUT_BACK == 88 && SHORTCUT_TWO_FINGER_UP == 89 && SHORTCUT_NEW_NOTEBOOK == 90 && SHORTCUT_NEW_FOLDER == 91 && SHORTCUT_SHARE == 92 && SHORTCUT_SETTINGS == 93 && SHORTCUT_SELECT == 84 && SHORTCUT_SELECT_EXACT == 85 && SHORTCUT_NEW_PAGES == 86 && SHORTCUT_GESTURE_NEW_PAGE == 54 && SHORTCUT_STATUS_MODE == 55);
+    check!(SHORTCUT_LAST == SHORTCUT_SYMMETRY && SHORTCUT_SYMMETRY == 110 && SHORTCUT_HOME == 109 && SHORTCUT_FILES == 108 && SHORTCUT_QUICK_SIZE == 107 && SHORTCUT_SIZE_LARGER == 106 && SHORTCUT_SIZE_SMALLER == 105 && SHORTCUT_PAN_DOWN == 104 && SHORTCUT_GRAPH_VIEW == 100 && SHORTCUT_SELECT_ALL == 95 && SHORTCUT_SAVE == 87 && SHORTCUT_BACK == 88 && SHORTCUT_TWO_FINGER_UP == 89 && SHORTCUT_NEW_NOTEBOOK == 90 && SHORTCUT_NEW_FOLDER == 91 && SHORTCUT_SHARE == 92 && SHORTCUT_SETTINGS == 93 && SHORTCUT_SELECT == 84 && SHORTCUT_SELECT_EXACT == 85 && SHORTCUT_NEW_PAGES == 86 && SHORTCUT_GESTURE_NEW_PAGE == 54 && SHORTCUT_STATUS_MODE == 55);
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
     let mut all = Vec::new();
@@ -62,12 +62,12 @@ fn registry_names_groups_and_labels() {
         check!(id >= 1 && id <= SHORTCUT_LAST);
         all.push(id);
     }
-    check!(K_ACTIONS.len() == old_names.len() + 47);
+    check!(K_ACTIONS.len() == old_names.len() + 48);
     for name in old_names {
         check!(action_by_name(name) != SHORTCUT_NONE);
     }
-    // (94 since 2.4's Shader, issue #400, the tenth pen)
-    check!(all.len() == 94);
+    // (94 since 2.4's Shader, issue #400, the tenth pen; 95 since 2.4's Symmetry, issue #401)
+    check!(all.len() == 95);
     check!(i18n_set("en"));
     for id in all.iter().copied() {
         let info = action_info(id);

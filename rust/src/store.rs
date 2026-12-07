@@ -268,6 +268,11 @@ pub struct Settings {
     /// `panel_saved_pens`): they share the panel's PANEL_PINS_MAX places with `pins`.
     pub saved_pins: [i32; PANEL_PINS_MAX],
     pub nsaved_pins: i32,
+    /// Symmetry (2.4, issue #401): each ink stroke written again mirrored about the page's centre lines, by
+    /// lasso.rs's SYMMETRY_ numbers (settings.ini `symmetry`: absent at 0, off, the default; 1 left-right, 2
+    /// top-bottom, 3 four ways; a larger number reads as four ways and is written back as it was). The `symmetry`
+    /// action and the tool picker's Symmetry row step it.
+    pub symmetry: i32,
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -5151,6 +5156,7 @@ pub fn settings_default(s: &mut Settings) {
     s.link_areas = false;
     s.ink_edges = 1; // Solid (2.3, #329)
     s.spray_pattern = TIP_SPRAY_MIST; // (2.4, #389: Mist, the owner's pick for the default)
+    s.symmetry = 0; // off (2.4, #401)
 }
 
 /// pen.panel / touch.panel: the panel the calibration was made on, "WxH" (1.1 on). A value that does
@@ -5540,6 +5546,8 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         // 2.3: Ink edges (#320), read strictly: smooth or solid
         b"ink_edges" => s.ink_edges = keep_named("ink_edges", v, &InkEdges::NAMES),
         b"spray_pattern" => s.spray_pattern = keep_named_or("spray_pattern", v, &SPRAY_PATTERN_NAMES, TIP_SPRAY_MIST as usize) as u8,
+        // 2.4: Symmetry (#401), 0 to 3; a later version's mode is used as the nearest (four ways) and kept
+        b"symmetry" => s.symmetry = keep_int("symmetry", v, SYMMETRY_OFF, SYMMETRY_MODES - 1),
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
@@ -6369,6 +6377,8 @@ pub fn settings_save(s: &Settings) -> i32 {
     // 2.4: the saved pens (#397), each its lines in the order saved, and their pins, a line only while one is
     // pinned (or a value this build could not use as written, which goes back as it was).
     saved_pens_put(s, &mut b);
+    // 2.4: Symmetry (#401), a line only away from off (or a value this build does not have, written back as it was).
+    put_unless_default(&mut b, "symmetry", &cformat!("%d", clampi(s.symmetry, SYMMETRY_OFF, SYMMETRY_MODES - 1)), "0");
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());

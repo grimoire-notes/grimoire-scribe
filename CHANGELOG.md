@@ -40,6 +40,14 @@
   button, the pen's eraser end, the pen's button set to erase and Erase while held. Pick it on the eraser's sizes
   card (hold the eraser), in Pen feel's Eraser row or in Settings; the eraser-mode button now goes round all three.
   Older versions read Area as Precise.
+- **Symmetry** (#401). Strokes drawn mirrored left-right, top-bottom or four ways: the tool picker's new row under
+  the inks ("Symmetry: Off") steps through the modes, and so does the `symmetry` action from a key, a button or a
+  gesture, with a toast ("Symmetry: Four ways"). Each stroke of ink or white ink is kept with its mirrored copies,
+  ordinary strokes of the same pen (the fountain pen's nib and the calligraphy pen's lean mirrored too), drawn as
+  the pen lifts so the stroke itself is never slowed; one undo takes the stroke and its copies. A smart shape is
+  mirrored as it snapped, and Shape the last stroke snaps the copies with it. The erasers, the lasso and links are
+  not mirrored. A light dashed guide shows each centre line on the screen only, never in the page or an export.
+  The mode is kept for every notebook (settings.ini `symmetry`); older versions keep the line and draw no copies.
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the

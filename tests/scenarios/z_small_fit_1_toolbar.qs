@@ -39,7 +39,9 @@ expect editor.at.library is 1665 1094
 pentap panel tool-picker
 wait 300
 expect editor.modal is tools
-expect editor.tools_rect is 351 220 1116 1028
+# (1164 tall with no saved pen since 2.4: the Shader's fourth row, #400; the Symmetry row, #401; the Saved pens
+# header, #397)
+expect editor.tools_rect is 351 220 1116 1164
 pentap panel picker.pin-mode
 wait 200
 pentap panel picker.tool:highlighter

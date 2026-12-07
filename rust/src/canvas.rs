@@ -355,6 +355,24 @@ pub fn canvas_fill_dither(c: &mut Canvas, r: Rect) {
     }
 }
 
+/// canvas_fill_dither as an overlay that only darkens: the checker's black squares over r, its white ones leaving
+/// what is there, so ink under it stays ink (Symmetry's guide, issue #401). Only 0 is written: a 1-bit refresh shows
+/// it as it is, and a grayscale one takes it off clean. Clipped like canvas_fill.
+pub fn canvas_darken_dither(c: &mut Canvas, r: Rect) {
+    let b = rect_intersect(rect_intersect(r, c.clip), Rect { x: 0, y: 0, w: c.w, h: c.h });
+    if rect_is_empty(b) {
+        return;
+    }
+    for y in b.y..b.y + b.h {
+        let row = (y * c.stride) as usize;
+        for x in b.x..b.x + b.w {
+            if (x.div_euclid(DITHER_CELL) + y.div_euclid(DITHER_CELL)) & 1 == 0 {
+                c.px[row + x as usize] = 0;
+            }
+        }
+    }
+}
+
 /// A rectangle outlined by a dithered band (canvas_fill_dither) `thick` px wide inside r, continuous and
 /// with square corners, over a white halo of `halo` px on both sides of every edge so it reads over ink
 /// and rules alike: the link areas' outline (2.0.0-rc.12; it was canvas_dash_rect's fine dots). Only 0
@@ -1237,6 +1255,20 @@ mod tests {
         canvas_dither_poly(&mut b, &pts[1..], 4, 0);
         assert!(a.px == b.px);
         assert!(a.px.iter().all(|&v| v == 0 || v == 255));
+    }
+
+    #[test]
+    fn the_darkening_dither_keeps_ink_and_blackens_only_the_checkers_black_squares() {
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 8, 4), 0);
+        canvas_fill(&mut c, Rect { x: 0, y: 0, w: 8, h: 4 }, 255);
+        canvas_fill(&mut c, Rect { x: 2, y: 0, w: 2, h: 2 }, 0); // ink where the checker is white
+        canvas_fill(&mut c, Rect { x: 4, y: 0, w: 2, h: 2 }, 120); // gray where it is black
+        canvas_set_clip(&mut c, Rect { x: 0, y: 0, w: 7, h: 4 });
+        canvas_darken_dither(&mut c, Rect { x: -3, y: 0, w: 20, h: 4 });
+        let row = |y: usize| c.px[y * 8..y * 8 + 8].to_vec();
+        assert_eq!(row(0), [0, 0, 0, 0, 0, 0, 255, 255]); // (the last column is outside the clip)
+        assert_eq!(row(2), [255, 255, 0, 0, 255, 255, 0, 255]);
     }
 
     #[test]
