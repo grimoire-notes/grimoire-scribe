@@ -739,6 +739,7 @@ fn rare_notices(out: &mut Vec<String>) -> usize {
     put(cformat!("%s", tr("Calibration saved")));
     put(cformat!(tr("Moved to %s"), "grimoire/trash"));
     put(cformat!(tr("Eraser: %s"), c_("eraser", "Whole strokes"))); // (a controller's Eraser mode)
+    put(cformat!(tr("Eraser: %s"), c_("eraser", "Area"))); // (its third mode, 2.4: a translation may be longer)
     // The Buttons sheet's learn that takes a button from another action, with the longest names.
     put(cformat!(tr("That button is no longer for %s."), c_("tool", "Mechanical pencil")));
     put(cformat!(tr("That button is no longer for %s."), tr("Erase while held")));

@@ -1537,7 +1537,7 @@ mod tests {
                             let cut: Vec<String> = CUTS.with(|c| c.borrow().iter().filter(|t| ours.contains(&t.as_str())).cloned().collect());
                             assert!(cut.is_empty(), "{w}x{h} {theme:?} {family} {lang} mode {mode}: cut short {cut:?}");
                             if theme == UiTheme::Gothic && lang == "en" && mode == 0 {
-                                println!("{w}x{h}: each choice {} px wide, its label {} px", segs[0].w, segs[0].w - 2 * ui_px(16.0));
+                                println!("{w}x{h}: each choice {} px wide, its label {} px; {segs:?}", segs[0].w, segs[0].w - 2 * ui_px(16.0));
                             }
                         }
                     }

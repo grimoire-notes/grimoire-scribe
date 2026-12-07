@@ -321,9 +321,10 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   under the other setting. A change made over an open notebook drops its undo patches and the pages kept in
   memory and draws its page again at once (editor.rs `editor_ink_edges_changed`).
 - The eraser removes whole strokes it touches, or with `eraser_mode` 1 (Precise) draws erase
-  strokes (below); one pen-down..up is ONE undo step. The eraser end of the pen
-  (BTN_TOOL_RUBBER) and holding the side button (BTN_STYLUS) erase regardless of the selected
-  tool.
+  strokes (below), or with `eraser_mode` 2 (Area, 2.4) draws a loop and erases what it encloses at the
+  lift, as the exact-area lasso's Delete does ("The eraser's Area mode", under Lasso select); one
+  pen-down..up is ONE undo step. The eraser end of the pen (BTN_TOOL_RUBBER) and holding the side
+  button (BTN_STYLUS) erase regardless of the selected tool.
 
 ## Erase strokes (the engine for white ink)
 
@@ -2549,6 +2550,21 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   shows a crossing stroke's inside runs of judged samples and a solid tick halfway between an inside and an
   outside sample. Probes: `editor.sel_exact`, `sel_cut`, `page_sig_keep`, `page_sig_same`;
   `tap panel select.mode`.
+- The eraser's Area mode (2.4, issue #399; settings.ini `eraser_mode` 2, inkmode.rs `PenAct::Area`, select.rs
+  `sel_area_begin`, `area_erase`). Every contact the eraser mode applies to (the eraser picked, the pen's eraser
+  end, the pen's button set to erase, Erase while held) starts in `draw_begin` as a lasso in exact area on a
+  Select mode borrowed for that contact (`SelMode.area`, quiet): the same loop, live preview and halo, and the same
+  close (`Lasso::new` closes the loop from the lift back to where it began). The lift judges it as the lasso's lift
+  does (`lasso_done`), then, instead of selecting, hands what it took to `sel_delete`: one `history_push_lasso_at`
+  step, crossing strokes cut along the loop and their outside pieces kept, the erase strokes that go with the ink
+  and the links it carries taken as Delete takes them. A loop around nothing does nothing and pushes no step; a
+  contact cancelled (its lift lost, a sleep, Back) erases nothing. Nothing of Select mode shows: no bar (the
+  overlay's rect is empty, so the Armed bar never joins the one-rect flush), the panel keeps the pen
+  (`sel_mode_shown`), a still pen does not paste (`sel_tick`), and the mode ends with the contact whatever happened
+  (`sel_settle_hold`, `sel_drop`). The early Live ink hook draws nothing for the loop (`editor_live_style`). The
+  refreshes are the lasso's: the preview's merged fast ones while it is drawn, and one Ui refresh at the lift for
+  the loop and the ink that went. Pen feel's practice pad takes whole strokes in this mode, as its note says (a loop
+  on the pad is not offered yet: docs/BACKLOG.md). Log: `eraser: area n= cut= erased=` (n=0 for a loop around nothing).
 
 ## The safe loader and the PDF import (2.1.0-beta.2, lane L5)
 
@@ -4203,7 +4219,7 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
 A pen button on the toolbar held `HOLD_MS` (600 ms), with a finger or the nib, opens a card beside it
 (`quicksize.rs`, hosted by the editor like the long-press card): the tool's name and its width now, five chips
 of widths in millimetres, each with a short stroke of that tool's own brush at the view's zoom (no Pen feel chip:
-Pen feel stays in the tool picker and Settings); the eraser's card has rings in screen millimetres and a second row, Whole strokes / Precise. The buttons:
+Pen feel stays in the tool picker and Settings); the eraser's card has rings in screen millimetres and a second row, Whole strokes / Precise / Area (the third since 2.4, issue #399). The buttons:
 a pinned pen, the eraser and the tool button while it shows a pen (not the grid, the lasso or the folded box).
 The hold makes that pen the pen in use as its tap would (Select mode ends; the eraser in use stays), and the
 lift after a hold never acts. The contact that opened the card (`Owner::QuickSize`, 22) may slide onto a chip

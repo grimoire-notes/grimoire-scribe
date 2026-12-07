@@ -701,7 +701,7 @@ shows what the app holds.
 | `editor.linkto.chips`, `editor.linkto.N`, `editor.linkto.screen` | how many chips it has on all its screens; chip N from 1: `new`, `index`, `recent p<page>`, `p<page>` (an Index entry), then ` current` on a marked target, empty past the last; its pager's screen, `S/T` |
 | `editor.recent` | the targets links were made to this session (Link to...'s Recent targets come from them, then from the back list), as page numbers newest first (`3 2`); empty for none |
 | `editor.quicksize` | the tool's name (`pencil`, `eraser`...) while the quick sizes card is up, else `0` |
-| `editor.quicksize.current` | the chip matching the tool's max width (size_max_mm, whatever the min), 0 to 4, or `-1` (none, or closed); `editor.quicksize.chip.N` its label (`0.5 mm`), `editor.quicksize.rect` the card `x y w h`, `editor.quicksize.white` 1 while its samples are white on black, `editor.quicksize.mode` the eraser's mode (0 whole, 1 precise, `-1` otherwise); `tap panel quicksize.0` to `quicksize.4`, and for the eraser `quicksize.whole` and `quicksize.precise`. `editor.owner` is `quick-size finger\|pen` while the contact that opened it, or one on it, is down; `editor.modal` is `quick-size` |
+| `editor.quicksize.current` | the chip matching the tool's max width (size_max_mm, whatever the min), 0 to 4, or `-1` (none, or closed); `editor.quicksize.chip.N` its label (`0.5 mm`), `editor.quicksize.rect` the card `x y w h`, `editor.quicksize.white` 1 while its samples are white on black, `editor.quicksize.mode` the eraser's mode (0 whole, 1 precise, 2 area since 2.4, `-1` otherwise); `tap panel quicksize.0` to `quicksize.4`, and for the eraser `quicksize.whole`, `quicksize.precise` and `quicksize.area`. `editor.owner` is `quick-size finger\|pen` while the contact that opened it, or one on it, is down; `editor.modal` is `quick-size` |
 | `editor.link_card` | `1` while the long-press card is up, else `0` |
 | `editor.link_card.rows` | its rows in order, space separated (`rename retarget redraw delete`), a disabled one with a leading `-`; `readonly` for a read-only page's card; empty while it is closed |
 | `editor.link_card.title`, `editor.link_card.rect`, `editor.link_card.links` | its title as drawn (`Árbol`, `Page 2`, `The Index`, `Page not here`), its card `x y w h`, and how many links it acts on; empty (or `0`) while it is closed |
@@ -1049,7 +1049,7 @@ curve and pad, sideways in a column right of them, the page arrows at the foot's
 `roomy` (the layout it always had), `stacked` or `columns`; `penset.rows` the slider rows shown,
 `penset.row_h` the height each is given, `penset.page` the page shown of how many (`1/2`);
 `penset.ui_at.X.Y` names the control at a point (`back`, `close`, `tab.TOOL`, `reset`, `pad`, `clear`,
-`slider.PARAM` by its settings.ini key, `eraser.N`, `prev`, `next`; empty for none: check a tap there
+`slider.PARAM` by its settings.ini key, `eraser.N` (N as settings.ini's `eraser_mode`: 0, 1 or 2), `prev`, `next`; empty for none: check a tap there
 first); `penset.clash` lists the controls, the curve, the readout and the Eraser row's note that overlap
 one another or leave the screen, as `a/b` or `a/screen` (empty for none); `penset.title_cut` is 1 while
 the title as drawn is cut short (in Gothic a long one takes a smaller step, as Classic's does).

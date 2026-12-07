@@ -545,10 +545,14 @@ shot 11-penfeel-tab-8
 tap 1723 289
 wait 50
 shot 11-penfeel-tab-9
-tap 1559 1440
+tap 1299 1440
 wait 50
 expect settings.eraser_mode is 1
 shot 11-penfeel-tab-9-precise
+tap 1639 1440
+wait 50
+expect settings.eraser_mode is 2
+shot 11-penfeel-tab-9-area
 tap 1039 1440
 wait 50
 expect settings.eraser_mode is 0

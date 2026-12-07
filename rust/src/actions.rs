@@ -715,13 +715,14 @@ static ACTIONS: [ActionInfo; 93] = [
         ActionKind::Momentary,
         SRC_BUTTONS_PEN,
     ),
+    // (Whole strokes, Precise and Area in turn since 2.4, issue #399: a cycle, no longer a toggle)
     nm(
         SHORTCUT_ERASER_MODE,
         "eraser-mode",
         n_("Eraser mode"),
         GROUP_EDITING,
         IconKind::None,
-        ActionKind::Toggle,
+        ActionKind::Cycle,
     ),
     nm(
         SHORTCUT_CLEAR_PAGE,

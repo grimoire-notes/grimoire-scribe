@@ -4,6 +4,25 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## The eraser's Area mode (2.4, issue #399): what waits, and what is for the owner
+
+Built: `eraser_mode` 2, Area, on the eraser's sizes card, Pen feel's Eraser row, Settings' eraser list and the
+`eraser-mode` action's cycle; a contact the eraser mode applies to draws a loop with the lasso's live preview, and
+the lift erases what it encloses as the exact-area lasso's Delete does, one undo step (docs/DESIGN.md, "The
+eraser's Area mode"). Waiting:
+
+- **For the owner: what goes with the ink.** Area is the exact-area lasso's Delete, so it takes what that Delete
+  takes: the links whose areas the loop carries (their records go with the step and come back with its undo), and
+  not the erase strokes over the ink taken (they stay, erasing nothing, until compaction leaves them out). Erasing
+  a link along with its ink matches Delete; a loop that should keep the links would need its own rule.
+- **Pen feel's pad tries Area as whole strokes**: a loop on the practice pad would need the lasso's preview and
+  Delete on the pad's own strokes. The row's note says so.
+- **Not run on a Scribe**: the loop's preview refreshes and the lift's one Ui refresh are the lasso's, measured in
+  the headless runner only (tests/scenarios/z_eraser_area_1_loop.qs). A pen-drawn loop on the device, its feel and
+  its refreshes, wait for the device check.
+- **Spanish, Japanese and Polish** for the new texts ("Area" in the card and Pen feel, "Takes away what a loop goes
+  around" in Settings, the pad's note): in English there until they are translated (`make l10n` not run here).
+
 ## Files' Empty trash (2.3, issue #330): what waits
 
 Built: the Trash place's Empty trash chip, its question (how many entries and how much space), the background job that
