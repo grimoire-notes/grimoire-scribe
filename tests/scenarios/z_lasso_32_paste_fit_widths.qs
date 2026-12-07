@@ -5,6 +5,9 @@
 # generate: tests/lasso_more_fixture.py
 # settings: eraser_mode=1
 # settings: ink_edges=smooth
+# settings: gray_ink=smooth
+# (the marker's real ink in grays, as measured here: with Gray ink at Dots it is dots since the owner's ruling of
+# 2026-12-07, #418, and the precise eraser's soft edge takes a dot whole, Solid's mirror rule)
 # A paste scaled down to fit a smaller page scales the widths with the points, as a resize does (the owner's ruling
 # of 2026-11-23, after issue #204: lasso.rs lasso_scale_widths, called from sel_paste with paste_spot's scale):
 # black ink, white ink and the erasing carried with the ink alike, kept as scaled in memory and drawn and stored
