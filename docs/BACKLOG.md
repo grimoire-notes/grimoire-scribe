@@ -50,6 +50,36 @@ The Pencil's chips are grades (2H, HB, 2B, 4B, 6B; DESIGN.md, "Quick sizes"). Th
 picks, the owner's to tune on the Scribe and the Manta; the mechanical pencil keeps lead widths. Not decided: more
 grades (4H, 8B) past the card's five chips.
 
+## Saved pens (2.4, issue #397): what waits, and what is for the owner
+
+Built: Save pen, a tap to pick, a hold for Rename, Delete and Done, Pin mode's pins sharing the toolbar's three
+places, settings.ini's `saved_pen.<n>.<field>` and `panel_saved_pens` lines (docs/DESIGN.md, "Saved pens").
+Decided by lane #397, the owner to confirm:
+
+- **A pick writes into the tool's own pen feel** (the issue's simple write), so there is no Save over: a saved pen
+  tuned on in Pen feel is saved again as a new pen (and the old one deleted). Save over in the hold's header
+  (Rename, Delete, Save over, Done) is the obvious addition if it is missed.
+- **Delete asks nothing.** A saved pen is a few numbers and the tool keeps its own settings; a question would make
+  the hold's three buttons four steps. There is no undo of a delete.
+- **The cap is 12**, three rows of the picker, which still fits the shortest screen turned sideways. More would
+  need the picker to scroll or a sheet of its own.
+- **The tip is recorded, not applied**: this build has no per-tool tip choice. A later tip choice would read the
+  saved `tip` and apply it at the pick.
+- **Next and previous tool go by the tools alone**: the pinned saved pens are not among the pens they step
+  through (`panel_step`), nor the picker's own next and previous. Stepping through them would have to pick a
+  saved pen (write its pen feel) on every step.
+- **No quick sizes on a pinned saved pen**: a hold on its button does nothing. Its card would write the tool's
+  width, which unlights the saved pen at once.
+- **No action or key for a saved pen** (Settings > Shortcuts, gestures): a `saved-pen-N` action would need a
+  stable way to name a pen across renames; the number is that, but nothing shows it.
+- **One lit button**: while a pinned saved pen is the pen in use, the tool button and a pinned tool of the same
+  tool draw plain, and the tool button's first tap picks its own pen (which for the same tool is already in use,
+  so it opens the picker). Lighting both was the other choice.
+- **Spanish, Japanese and Polish** for the new texts (Saved pens, Save pen, the two keyboard titles, the two
+  toasts; Rename, Delete and Done are translated already): in English until they are translated.
+- **Not run on a Scribe**: the hold on a cell, the keyboard over the picker, and the toolbar button's name at
+  its small size.
+
 ## Files' Empty trash (2.3, issue #330): what waits
 
 Built: the Trash place's Empty trash chip, its question (how many entries and how much space), the background job that

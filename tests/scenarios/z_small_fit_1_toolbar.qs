@@ -39,7 +39,7 @@ expect editor.at.library is 1665 1094
 pentap panel tool-picker
 wait 300
 expect editor.modal is tools
-expect editor.tools_rect is 351 220 1116 934
+expect editor.tools_rect is 351 220 1116 1028
 pentap panel picker.pin-mode
 wait 200
 pentap panel picker.tool:highlighter

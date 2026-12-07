@@ -204,13 +204,14 @@ pub fn panel_button_pen(s: &Settings) -> ToolKind {
 
 /// Where a tap on the eraser in use goes back to, and what the pen's button draws white with while
 /// the eraser is in use: the pen used just before it (settings.ini before_eraser) while that is
-/// still on the panel, a pin or the tool button's; else the tool button's.
+/// still on the panel, a pin or the tool button's, or a pinned saved pen of that tool (2.4: its pen
+/// feel is the tool's own); else the tool button's.
 pub fn panel_eraser_back(s: &Settings) -> ToolKind {
     let b = s.before_eraser;
     let shown = b >= 0
         && (b as usize) < TOOL_COUNT
         && ToolKind(b) != TOOL_ERASER
-        && (ToolKind(b) == panel_button_pen(s) || settings_pinned(s, ToolKind(b)));
+        && (ToolKind(b) == panel_button_pen(s) || settings_pinned(s, ToolKind(b)) || settings_saved_pin_tool(s, ToolKind(b)));
     if shown {
         ToolKind(b)
     } else {

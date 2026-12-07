@@ -57,6 +57,31 @@ pub const SETTINGS_VERSION: i32 = 6;
 /// pens pinned to the editor's panel, at most
 pub const PANEL_PINS_MAX: usize = 3;
 
+/// Saved pens kept, at most (2.4, #397): with the tool picker's Save pen cell that is four rows of its four
+/// columns, and the picker still fits a 1404 px tall screen sideways.
+pub const SAVED_PENS_MAX: usize = 12;
+/// A saved pen's name: one byte less is kept (the FixedStr's), cut at a character's start as a notebook's is.
+pub const SAVED_PEN_NAME_LEN: usize = 48;
+/// The highest number a saved pen's settings.ini keys take (`saved_pen.<n>.name`).
+pub const SAVED_PEN_ID_MAX: i32 = 999;
+
+/// A saved pen (2.4, #397): the pen in use as it was saved under a name, so that a tuned pen is one tap away.
+/// Picked, it is written into its tool's own pen feel (settings_saved_pick), as a quick size writes a width.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SavedPen {
+    /// its number in settings.ini's keys, 1 to SAVED_PEN_ID_MAX: what a pin names, the same while it is kept
+    pub id: i32,
+    pub name: FixedStr<SAVED_PEN_NAME_LEN>,
+    /// a drawing tool this build offers (never the eraser or the retired fineliner)
+    pub tool: ToolKind,
+    /// the tip variant it was saved with (brush.rs; this build gives a tool's new strokes its one current tip)
+    pub tip: u8,
+    /// it draws white ink (settings.ini white)
+    pub white: bool,
+    /// the thirteen pen-feel fields, as settings.ini's `<tool>.<param>` keep them
+    pub params: ToolParams,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
     /// settings_version from the file (defaults migrate on upgrade)
@@ -235,6 +260,13 @@ pub struct Settings {
     /// name, a line only away from Blots; a name this build does not have is Blots and is written back as it was).
     /// brush.rs reads it from brush_spray_pattern(), which app_init and the Spray's card set.
     pub spray_pattern: u8,
+    /// Saved pens (2.4, #397), in the order they were saved: the first `nsaved` (settings.ini `saved_pen.<n>.*`).
+    pub saved: [SavedPen; SAVED_PENS_MAX],
+    pub nsaved: i32,
+    /// The saved pens pinned to the panel, by number, in pin order, under the pinned tools (settings.ini
+    /// `panel_saved_pens`): they share the panel's PANEL_PINS_MAX places with `pins`.
+    pub saved_pins: [i32; PANEL_PINS_MAX],
+    pub nsaved_pins: i32,
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -455,7 +487,20 @@ struct State {
     g_set_unread: bool,
     /// how many notebook.ini files store_load_info has read (store_info_reads)
     g_info_reads: u32,
+    /// Saved pens (2.4, #397): the file's `saved_pen.<n>.<field>` lines by pen number, in the order each number
+    /// first comes, and its panel_saved_pens value, while settings_load reads it (saved_pens_finish).
+    g_saved_lines: Vec<(i32, Vec<SavedField>)>,
+    g_saved_pins_raw: Option<Vec<u8>>,
+    /// The numbers of the saved pens the file has that this build keeps unread (their lines go back as lines it
+    /// does not know): never given to a new pen, whose lines would mix with theirs.
+    g_saved_carried: Vec<i32>,
+    /// A kept saved pen's lines this build does not know (a later version's field), whole, by its number:
+    /// written back after its own, and gone with it when it is deleted.
+    g_saved_extra: Vec<(i32, Vec<u8>)>,
 }
+
+/// A `saved_pen.<n>.` line's field name and its raw value, as settings.ini has them (saved_pen_line).
+type SavedField = (Vec<u8>, Vec<u8>);
 
 impl State {
     const fn new() -> State {
@@ -474,6 +519,10 @@ impl State {
             g_kept: Vec::new(),
             g_set_unread: false,
             g_info_reads: 0,
+            g_saved_lines: Vec::new(),
+            g_saved_pins_raw: None,
+            g_saved_carried: Vec::new(),
+            g_saved_extra: Vec::new(),
         }
     }
 }
@@ -5153,6 +5202,10 @@ fn forget_unknown_settings() {
     with(|s| {
         s.g_set_unknown = Vec::new();
         s.g_kept.clear();
+        s.g_saved_lines.clear();
+        s.g_saved_pins_raw = None;
+        s.g_saved_carried.clear();
+        s.g_saved_extra.clear();
     });
 }
 
@@ -5196,7 +5249,8 @@ fn keep_value(k: &str, raw: &[u8], used: Option<&str>) {
 }
 
 /// The pinned pens: whether t is one; t pinned after the others, or unpinned (the others keep their
-/// order), false for the eraser, a tool past the list, or a pin past PANEL_PINS_MAX; and their
+/// order), false for the eraser, a tool past the list, or a pin past PANEL_PINS_MAX (the pinned saved
+/// pens' places counted, 2.4: settings_pins_total); and their
 /// settings.ini names in pin order, comma-separated, as panel_tools= has them ("" for none).
 pub fn settings_pinned(s: &Settings, t: ToolKind) -> bool {
     for i in 0..(s.npins.max(0) as usize).min(PANEL_PINS_MAX) {
@@ -5219,8 +5273,8 @@ pub fn settings_toggle_pin(s: &mut Settings, t: ToolKind) -> bool {
         s.npins -= 1;
         return true;
     }
-    if s.npins as usize >= PANEL_PINS_MAX {
-        return false;
+    if settings_pins_total(s) >= PANEL_PINS_MAX as i32 {
+        return false; // (the places the pinned saved pens leave, 2.4)
     }
     s.pins[s.npins as usize] = t;
     s.npins += 1;
@@ -5334,6 +5388,9 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         if head == b"touch" {
             let (pw, ph) = (&mut s.touch_panel_w, &mut s.touch_panel_h);
             return calib_kv(&mut s.touch_calib, pw, ph, key, field, v);
+        }
+        if head == b"saved_pen" {
+            return saved_pen_line(field, v);
         }
         for t in 0..TOOL_COUNT {
             if head != K_TOOL_KEYS[t].as_bytes() {
@@ -5538,6 +5595,8 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
                 },
             );
         }
+        // 2.4: the saved pens pinned to the panel (#397), read once the saved pens are (saved_pens_finish)
+        b"panel_saved_pens" => with(|st| st.g_saved_pins_raw = Some(v.to_vec())),
         _ => return false,
     }
     true
@@ -5712,6 +5771,7 @@ pub fn settings_load(s: &mut Settings) -> i32 {
     } else {
         1
     };
+    saved_pens_finish(s);
     // A settings.ini that is there but was not read is never saved over: the defaults below are used, and
     // settings_save moves the entry aside before it writes.
     let unread = rc != 0 && std::fs::symlink_metadata(&path).is_ok();
@@ -5763,6 +5823,310 @@ pub fn settings_load(s: &mut Settings) -> i32 {
         s.whatsnew_seen.set(GRIMOIRE_VERSION);
     }
     rc
+}
+
+// ---- saved pens (2.4, #397) ----
+
+/// Whether t is a pen a saved pen can be: a drawing tool the picker offers (never the eraser, which has its own
+/// button, nor the retired fineliner, which nothing offers).
+pub fn saved_pen_tool_ok(t: ToolKind) -> bool {
+    TOOL_ORDER[..TOOL_PENS].contains(&t)
+}
+
+/// A pen number as settings.ini writes it: 1 to SAVED_PEN_ID_MAX in plain digits (no sign, no leading zero, so
+/// that one pen has one spelling); None for anything else.
+fn saved_pen_number(v: &[u8]) -> Option<i32> {
+    if v.is_empty() || v.len() > 3 || v[0] == b'0' || !v.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(v.iter().fold(0, |n, &d| n * 10 + (d - b'0') as i32))
+}
+
+/// A `saved_pen.<n>.<field>` line (`field` is what follows `saved_pen.`), kept by its number for saved_pens_finish,
+/// which reads the pen once all its lines are in. False for a line whose number is not one (saved_pen_number) or
+/// that names no field: a line this build does not know, kept as it is.
+fn saved_pen_line(field: &[u8], v: &[u8]) -> bool {
+    let Some(dot) = field.iter().position(|&b| b == b'.') else { return false };
+    let (Some(id), f) = (saved_pen_number(&field[..dot]), &field[dot + 1..]) else { return false };
+    if f.is_empty() {
+        return false;
+    }
+    with(|st| {
+        let at = match st.g_saved_lines.iter().position(|(n, _)| *n == id) {
+            Some(i) => i,
+            None => {
+                st.g_saved_lines.push((id, Vec::new()));
+                st.g_saved_lines.len() - 1
+            }
+        };
+        st.g_saved_lines[at].1.push((f.to_vec(), v.to_vec()));
+    });
+    true
+}
+
+/// The file's saved pens, once settings_load has read every line: each number's lines make one pen, in the order the
+/// numbers first came. A pen whose `tool` this build does not offer (a later version's pen, the eraser, none at
+/// all), and every pen past SAVED_PENS_MAX, is kept unread: its lines go back as lines this build does not know. A
+/// kept pen's missing fields are its tool's defaults; a value it cannot use as written is used as the nearest and
+/// written back as it was, as a tool's own `<tool>.<param>` is (keep_value); a field it does not know goes back
+/// after the pen's own lines. Then panel_saved_pens: the kept pens it names, each once, in its order, in the
+/// places the pinned tools leave.
+fn saved_pens_finish(s: &mut Settings) {
+    let (lines, pins_raw) = with(|st| (std::mem::take(&mut st.g_saved_lines), st.g_saved_pins_raw.take()));
+    s.nsaved = 0;
+    s.nsaved_pins = 0;
+    for (id, fields) in lines {
+        let key = |f: &[u8]| {
+            let mut k = cformat!("saved_pen.%d.", id).into_bytes();
+            k.extend_from_slice(f);
+            k
+        };
+        // (the last tool line counts, as the last line of any key does)
+        let tool = fields
+            .iter()
+            .rev()
+            .find(|(f, _)| f.as_slice() == b"tool")
+            .and_then(|(_, v)| K_TOOL_KEYS.iter().position(|k| k.as_bytes() == v.as_slice()))
+            .map(|t| ToolKind(t as i32))
+            .filter(|&t| saved_pen_tool_ok(t) && (s.nsaved as usize) < SAVED_PENS_MAX);
+        let Some(tool) = tool else {
+            qlog_once!("settings: a saved pen this version cannot use, or past the %d it keeps, is kept unread", SAVED_PENS_MAX as i32);
+            for (f, v) in &fields {
+                settings_unknown(&key(f), v);
+            }
+            with(|st| st.g_saved_carried.push(id));
+            continue;
+        };
+        let mut p = SavedPen { id, tool, tip: brush_tip_current(tool), ..Default::default() };
+        tool_params_default(tool, &mut p.params);
+        for (f, v) in &fields {
+            let k = String::from_utf8_lossy(&key(f)).into_owned();
+            match f.as_slice() {
+                b"name" => clean_line(&mut p.name, v),
+                b"tool" => {}
+                // (a tip variant is four bits of a stroke's ext[2]: docs/FORMAT.md)
+                b"tip" => p.tip = keep_int(&k, v, 0, 15) as u8,
+                b"white" => p.white = keep_bool(&k, v),
+                _ => match tool_param_table().iter().find(|pi| pi.key.as_bytes() == f.as_slice()) {
+                    Some(pi) => {
+                        let x = c_strtof(v);
+                        // (not a number: the tool's default stays, as for `<tool>.<param>`)
+                        if !x.is_nan() {
+                            let c = clampf(x, pi.min, pi.max);
+                            *tool_param_ptr(&mut p.params, pi) = c;
+                            let used = cformat!("%.4f", c);
+                            keep_value(&k, v, if x != c { Some(&used) } else { None });
+                        }
+                    }
+                    None => {
+                        let mut line = key(f);
+                        line.push(b'=');
+                        line.extend_from_slice(v);
+                        line.push(b'\n');
+                        with(|st| st.g_saved_extra.push((id, line)));
+                    }
+                },
+            }
+        }
+        s.saved[s.nsaved as usize] = p;
+        s.nsaved += 1;
+    }
+    let Some(raw) = pins_raw else { return };
+    for part in raw.split(|&b| b == b',') {
+        let mut w = part;
+        while let [b' ', rest @ ..] = w {
+            w = rest;
+        }
+        while let [rest @ .., b' '] = w {
+            w = rest;
+        }
+        let Some(id) = saved_pen_number(w) else { continue };
+        if settings_saved_find(s, id).is_some()
+            && !settings_saved_pinned(s, id)
+            && ((s.npins.max(0) + s.nsaved_pins) as usize) < PANEL_PINS_MAX
+        {
+            s.saved_pins[s.nsaved_pins as usize] = id;
+            s.nsaved_pins += 1;
+        }
+    }
+    let used = settings_saved_pins_text(s);
+    keep_value("panel_saved_pens", &raw, if raw != used.as_bytes() { Some(&used) } else { None });
+}
+
+/// settings_save's lines for the saved pens: each pen's name, tool (as `<tool>.<param>` names it), tip, white and
+/// thirteen fields, in the order saved, its lines this build does not know after them; then panel_saved_pens, a
+/// line only while a saved pen is pinned (or the file's value was kept).
+fn saved_pens_put(s: &Settings, b: &mut Vec<u8>) {
+    let extra = with(|st| st.g_saved_extra.clone());
+    for p in &s.saved[..saved_count(s)] {
+        if !saved_pen_tool_ok(p.tool) {
+            continue; // (no pen any Grimoire could read back)
+        }
+        let k = |f: &str| cformat!("saved_pen.%d.%s", p.id, f);
+        // (one line: a name set by hand in memory with a line break in it would break the file)
+        put(b, &k("name"), &p.name.as_str().replace(['\n', '\r'], " "));
+        put(b, &k("tool"), K_TOOL_KEYS[p.tool.0 as usize]);
+        put_int(b, &k("tip"), p.tip as i32);
+        put_int(b, &k("white"), p.white as i32);
+        for pi in tool_param_table() {
+            put(b, &k(pi.key), &cformat!("%.4f", p.params.get(pi.field)));
+        }
+        for (_, line) in extra.iter().filter(|(id, _)| *id == p.id) {
+            b.extend_from_slice(line);
+        }
+    }
+    put_unless_default(b, "panel_saved_pens", &settings_saved_pins_text(s), "");
+}
+
+/// How many saved pens there are (Settings.nsaved, within its array).
+pub fn settings_saved_count(s: &Settings) -> usize {
+    saved_count(s)
+}
+fn saved_count(s: &Settings) -> usize {
+    (s.nsaved.max(0) as usize).min(SAVED_PENS_MAX)
+}
+
+/// Where saved pen `id` is in Settings.saved, None for no such pen.
+pub fn settings_saved_find(s: &Settings, id: i32) -> Option<usize> {
+    s.saved[..saved_count(s)].iter().position(|p| p.id == id)
+}
+
+/// The pen in use saved after the others under `name` (cut as names are, clean_line): its number, the smallest
+/// from 1 that neither a saved pen nor one kept unread has. None when SAVED_PENS_MAX are saved, or the pen in use is
+/// no pen a saved pen can be (the eraser). Its tip is the one this build gives the tool's new strokes.
+pub fn settings_saved_add(s: &mut Settings, name: &str) -> Option<i32> {
+    let n = saved_count(s);
+    let tool = s.current_tool;
+    if n >= SAVED_PENS_MAX || !saved_pen_tool_ok(tool) {
+        return None;
+    }
+    let carried = with(|st| st.g_saved_carried.clone());
+    let id = (1..=SAVED_PEN_ID_MAX).find(|&id| settings_saved_find(s, id).is_none() && !carried.contains(&id))?;
+    let mut p = SavedPen {
+        id,
+        tool,
+        tip: brush_tip_current(tool),
+        white: s.white,
+        params: s.tools[tool.0 as usize],
+        ..Default::default()
+    };
+    clean_line(&mut p.name, name.as_bytes());
+    s.saved[n] = p;
+    s.nsaved = n as i32 + 1;
+    Some(id)
+}
+
+/// Saved pen `id` named `name` (cut as names are); false for no such pen.
+pub fn settings_saved_rename(s: &mut Settings, id: i32, name: &str) -> bool {
+    let Some(i) = settings_saved_find(s, id) else { return false };
+    clean_line(&mut s.saved[i].name, name.as_bytes());
+    true
+}
+
+/// Saved pen `id` deleted, and unpinned; the others keep their order and their numbers. What the file held for it
+/// that this build kept to write back (a value it could not use, a field it does not know) goes with it. False for
+/// no such pen.
+pub fn settings_saved_delete(s: &mut Settings, id: i32) -> bool {
+    let Some(i) = settings_saved_find(s, id) else { return false };
+    if settings_saved_pinned(s, id) {
+        settings_toggle_saved_pin(s, id);
+    }
+    let n = saved_count(s);
+    s.saved.copy_within(i + 1..n, i);
+    s.saved[n - 1] = SavedPen::default();
+    s.nsaved = n as i32 - 1;
+    let prefix = cformat!("saved_pen.%d.", id);
+    with(|st| {
+        st.g_kept.retain(|e| !e.key.starts_with(&prefix));
+        st.g_saved_extra.retain(|(n, _)| *n != id);
+    });
+    true
+}
+
+/// Saved pen `id` made the pen in use: its thirteen fields written into its tool's own pen feel (clamped to their
+/// ranges), white ink on or off as it was saved, and its tool the pen in use. The tool button takes the tool unless
+/// the saved pen, or the tool itself, has a pin, which then shows it in use. Nothing else changes, and the saved pen
+/// stays as it was saved (Pen feel tunes the tool from there on). False for no such pen.
+pub fn settings_saved_pick(s: &mut Settings, id: i32) -> bool {
+    let Some(i) = settings_saved_find(s, id) else { return false };
+    let p = s.saved[i];
+    if !saved_pen_tool_ok(p.tool) {
+        return false;
+    }
+    let t = &mut s.tools[p.tool.0 as usize];
+    for pi in tool_param_table() {
+        *tool_param_ptr(t, pi) = clampf(p.params.get(pi.field), pi.min, pi.max);
+    }
+    s.white = p.white;
+    s.current_tool = p.tool;
+    if !settings_saved_pinned(s, id) && !settings_pinned(s, p.tool) {
+        s.draw_tool = p.tool;
+    }
+    true
+}
+
+/// Whether saved pen `id` is the pen in use: its tool in use, drawing white ink or not as it was saved, with each
+/// of its thirteen fields (clamped) within 0.00005 of the tool's own, the four decimals settings.ini keeps.
+pub fn settings_saved_in_use(s: &Settings, id: i32) -> bool {
+    let Some(i) = settings_saved_find(s, id) else { return false };
+    let p = &s.saved[i];
+    if s.current_tool != p.tool || s.white != p.white || !saved_pen_tool_ok(p.tool) {
+        return false;
+    }
+    let t = &s.tools[p.tool.0 as usize];
+    tool_param_table().iter().all(|pi| (clampf(p.params.get(pi.field), pi.min, pi.max) - t.get(pi.field)).abs() < 0.00005)
+}
+
+/// The pinned saved pens: whether `id` is one; `id` pinned after the others (in the places the pinned tools leave)
+/// or unpinned (the others keep their order), false for no such pen or no place left; and their numbers in pin
+/// order, comma-separated, as panel_saved_pens has them ("" for none).
+pub fn settings_saved_pinned(s: &Settings, id: i32) -> bool {
+    s.saved_pins[..(s.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX)].contains(&id)
+}
+
+pub fn settings_toggle_saved_pin(s: &mut Settings, id: i32) -> bool {
+    let n = (s.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX);
+    if let Some(i) = s.saved_pins[..n].iter().position(|&p| p == id) {
+        s.saved_pins.copy_within(i + 1..n, i);
+        s.nsaved_pins = n as i32 - 1;
+        return true;
+    }
+    if settings_saved_find(s, id).is_none() || settings_pins_total(s) >= PANEL_PINS_MAX as i32 {
+        return false;
+    }
+    s.saved_pins[n] = id;
+    s.nsaved_pins = n as i32 + 1;
+    true
+}
+
+pub fn settings_saved_pins_text(s: &Settings) -> String {
+    let n = (s.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX);
+    s.saved_pins[..n].iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// Saved pen `id`'s field `f` as settings.ini writes it (`name`, `tool`, `tip`, `white` or a `<param>`), None for no
+/// such pen or field: the probes' settings.saved_pen.N.FIELD.
+pub fn settings_saved_value(s: &Settings, id: i32, f: &str) -> Option<String> {
+    let p = &s.saved[settings_saved_find(s, id)?];
+    Some(match f {
+        "name" => p.name.as_str().to_string(),
+        "tool" => K_TOOL_KEYS.get(p.tool.0 as usize)?.to_string(),
+        "tip" => p.tip.to_string(),
+        "white" => (p.white as i32).to_string(),
+        _ => cformat!("%.4f", p.params.get(tool_param_table().iter().find(|pi| pi.key == f)?.field)),
+    })
+}
+
+/// Whether a pinned saved pen is of tool t: the tool counts as on the panel (panel_eraser_back).
+pub fn settings_saved_pin_tool(s: &Settings, t: ToolKind) -> bool {
+    s.saved_pins[..(s.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX)]
+        .iter()
+        .any(|&id| settings_saved_find(s, id).is_some_and(|i| s.saved[i].tool == t))
+}
+
+/// The panel's pins, the tools' and the saved pens' together: at most PANEL_PINS_MAX.
+pub fn settings_pins_total(s: &Settings) -> i32 {
+    (s.npins.max(0) + s.nsaved_pins.max(0)).min(PANEL_PINS_MAX as i32)
 }
 
 /// longer than any language= this build can use
@@ -6000,6 +6364,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     // 2.4: the Spray's pattern (#389), a line only away from Mist, the default.
     let pattern = SPRAY_PATTERN_NAMES[(s.spray_pattern as usize).min(SPRAY_PATTERN_NAMES.len() - 1)];
     put_unless_default(&mut b, "spray_pattern", pattern, SPRAY_PATTERN_NAMES[TIP_SPRAY_MIST as usize]);
+    // 2.4: the saved pens (#397), each its lines in the order saved, and their pins, a line only while one is
+    // pinned (or a value this build could not use as written, which goes back as it was).
+    saved_pens_put(s, &mut b);
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());

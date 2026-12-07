@@ -4166,7 +4166,8 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
 
 - **One hold, `ui::HOLD_MS` (600 ms).** Every touch hold that offers a control's choices reads it: the link
   hold and Select's paste hold in the editor, the Library's row hold, the Pages view's card hold (its drag
-  hold is `HOLD_MS / 2`), the Links bar's, and a package's PRESS (`kithost.rs` `KitPointer`). Not the pen dwell for shapes (a setting), the pen button's
+  hold is `HOLD_MS / 2`), the Links bar's, a package's PRESS (`kithost.rs` `KitPointer`), and a saved pen in the
+  tool picker (2.4, its Rename and Delete). Not the pen dwell for shapes (a setting), the pen button's
   1200 ms, the power key's 4 s or the keyboard's repeat. rust/tests/test_ui.rs `every_hold_reads_hold_ms`
   fails on a hold of its own number.
 - **One popout's place, `popout.rs` `popout_place(w, h, anchor, screen, avoid)`.** A card beside what was
@@ -4279,3 +4280,69 @@ Refreshes (no display call is added; MXCFB_WAIT_FOR_UPDATE_SUBMISSION is never i
 | a chip left while sliding | Ui (GL16 turns its black back to white exactly; a DU would leave issue #11's trace) | the chip |
 | picked, or closed | Ui | the card |
 | settings.ini written | none | |
+
+## Saved pens (2.4, issue #397)
+
+The pen in use, saved under a name and picked again later: its tool, its tip variant, the 13 pen-feel fields
+(`ToolParams`) and white ink (`store.rs` `SavedPen`, `settings_saved_*`; drawn by `savedpens.rs`, hosted by the
+editor's tool picker). Settings only: no page, no history step, no page format change.
+
+**The simple write.** Picking a saved pen writes its fields into its tool's own pen feel (`settings.tools[tool]`),
+`white` into the ink, and the tool into `current_tool` (`settings_saved_pick`), as a quick size writes a width.
+There is no second, active preset beside the tool's own settings: Pen feel, the quick sizes card, every stroke
+and an older version all see one pen feel per tool, and nothing has to say which preset a stroke was drawn with.
+So a saved pen is "in use" exactly while its tool is the pen in use, the ink matches and the tool's 13 fields
+equal its own within 0.00005 (`settings_saved_in_use`, the `%.4f` that settings.ini writes): tuned on in Pen feel
+or by a quick size, it is no longer lit, and a tap brings it back. The saved pen itself changes only by Rename
+(its name) or Delete; there is no Save over in this version. The pick sets `draw_tool` to its tool (the tool
+button shows it) unless the saved pen or its tool is pinned, as a tool's pick does.
+
+**The tip.** Recorded (`tip`, `brush_tip_current` when saved) but not applied: this build has no per-tool tip
+choice, so every stroke of a tool takes its one tip. The field is there so a later version with a tip choice
+can read the pens saved now.
+
+**The picker's row.** Under the ink row, 16 px below it and as wide as the grid: a header 78 px tall, "Saved
+pens" at the left and Save pen (a plus) at the right, then the saved pens four to a row, 110 px tall and 16 px
+apart, each its tool's icon (hollow for white ink) and its name on up to two lines. The picker grows by a row
+for every four: with the 12 it is 1,240 px tall, which fits the shortest screen turned sideways (1404 px), its top
+moved up as far as it must, as before. Save pen is
+disabled in Pin mode and while the eraser is in use. A cell is Selected while it is the pen in use (in Pin
+mode, while it is pinned).
+
+- **Save pen**: a keyboard docked along the bottom (`Owner::SavedName`, 25) titled "Name the saved pen", with
+  the tool's next free name offered ("Pencil 1", "Pencil 2") and selected, so typing replaces it. Done saves it
+  (an emptied name takes the offered one); Cancel, Back, Close menu or a contact outside the keyboard (a finger
+  at its lift, the pen at its down, swallowed) keep nothing. The first pen saved shows a toast once, "Hold a
+  saved pen to rename or delete it." (hints bit 10). At the cap, a toast says the pens are full instead.
+- **A tap** on a cell picks it and closes the picker (Select mode ends, as for a tool).
+- **A hold** (`HOLD_MS`, editor_tick; the lift does nothing) turns the header into Rename, Delete and Done for
+  that pen, its cell drawn with the thick edge. Any other tap on the picker only lets it go. Rename opens the
+  keyboard titled "Rename the saved pen" with the name there to edit (an emptied name keeps the old one);
+  Delete removes the pen at once (unpinned with it; no question, as the pen feel it holds is a few numbers, and
+  the tool keeps whatever its own settings are); Done lets it go.
+- **Pin mode**: a tap pins or unpins it, under the pinned tools. The two lists share the toolbar's three places
+  (`settings_pins_total`): with three taken, the "Toolbar full" toast, as for a tool. Unpinned while it is the pen
+  in use, its tool goes to the tool button (unless that tool is pinned), as a pinned tool's does.
+
+**On the toolbar.** A pinned saved pen is a button under the pinned tools, its tool's icon over its name (one
+line, shrunk to 0.6 of its size, then cut short). Selected while it is the pen in use; while one is, the tool
+button and a pinned tool of the same tool draw plain, so one button is lit. Its tap picks it (from the eraser
+too). The tool button's first tap then picks the tool button's pen, as with a pinned tool in use. The pen the
+eraser goes back to counts as on the panel when a pinned saved pen has its tool (`panel_eraser_back`), and a
+notebook that opens keeps such a pen in use. Next and previous tool, and the quick sizes card, still go by the
+tools alone (BACKLOG.md).
+
+**The cap.** 12 (`SAVED_PENS_MAX`): three rows of the picker, which then still fits the shortest screen turned
+sideways; a name is at most 47 bytes (`SAVED_PEN_NAME_LEN`), and a pen number at most 999.
+
+**settings.ini** (FORMAT.md, `saved_pen.<n>.<field>` and `panel_saved_pens`): each pen's lines by its number,
+which never changes and is never reused while a line has it, so a later version's pens and fields can be carried
+beside this one's. A file without saved pens gains no line; older versions keep the lines as ones they do not
+know. Probes: `editor.saved_pens`, `editor.saved_pins`, `editor.saved_in_use`, `editor.saved_focus`,
+`settings.saved_pen.<n>.<field>`, `settings.panel_saved_pens` (SIM.md). Tests: rust/tests/test_store.rs
+`saved_pens`, rust/tests/test_format.rs `saved_pens_carried`, `savedpens.rs`'s unit tests, and the scenarios
+z_saved_pens_1_save (save, pick, pin, hold, rename, delete) and z_saved_pens_2_reload (read back, the shared cap).
+
+Refreshes: the picker's own (Ui) for a save, a rename, a delete, a hold and its release, each over the picker's
+old and new rect; the keyboard's typing as every keyboard's (fast, then one GL16 when typing pauses); a pin as
+a tool's pin (the panel and the picker, Ui).
