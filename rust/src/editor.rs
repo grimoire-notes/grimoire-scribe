@@ -18613,7 +18613,16 @@ mod tests {
         let view = PaperView { zoom: s.zoom, ox: s.ox, oy: s.oy, foot: Rect::new(x0, y0, x1 - x0, y1 - y0) };
         assert!(paper_render_view(&mut drawn, PAPER_SEYES, 1860, 2480, 300.0, view, whole));
         let (sx, sy) = (|v: i32| ((v as f32 - s.ox) * s.zoom) as i32, |v: i32| ((v as f32 - s.oy) * s.zoom) as i32);
-        let (mut black, mut light) = (0, 0);
+        // Where a line of the page's own paper is as dark as the highlighter or darker, the page there equals its
+        // paper, so blit_over_paper takes those taps as paper and the paper drawn at the screen's scale shows: at a
+        // crossing of rulings that can be the drawn crossing's lighter gray (a few pixels, wherever the rulings fall
+        // on the screen's columns; Seyes's margin, #394, put one vertical line on such a column).
+        let paper = s.paper.px.as_deref().unwrap();
+        let line_under = |x: i32, y: i32| {
+            let (px, py) = ((x as f32 / s.zoom + s.ox) as i32, (y as f32 / s.zoom + s.oy) as i32);
+            (py - 1..=py + 1).any(|v| (px - 1..=px + 1).any(|u| paper[(v * s.paper.stride + u) as usize] <= 110))
+        };
+        let (mut black, mut light, mut shown) = (0, 0, 0);
         for y in 0..1920 {
             for x in 0..2560 {
                 let i = (y * 2560 + x) as usize;
@@ -18622,12 +18631,16 @@ mod tests {
                     black += 1;
                 }
                 if x > sx(251) && x < sx(898) && y > sy(901) && y < sy(1298) {
-                    assert_eq!(composed[i], drawn.px[i].min(110), "{x},{y}");
+                    if composed[i] == drawn.px[i] && drawn.px[i] > 110 && line_under(x, y) {
+                        shown += 1;
+                    } else {
+                        assert_eq!(composed[i], drawn.px[i].min(110), "{x},{y}");
+                    }
                     light += (drawn.px[i] < 110) as i32;
                 }
             }
         }
-        assert!(black > 80_000 && light > 4_000, "{black} {light}");
+        assert!(black > 80_000 && light > 4_000 && shown <= 16, "{black} {light} {shown}");
     }
 
     #[test]
