@@ -235,8 +235,9 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // all again once: in 2.4 (issue #375) for the tips a turned lasso selection gives, which the ink page draws since
 // (page.rs page_ink_fingerprint_strokes), as 2.3 draws them with their tools' current tips (0x3583_e261_89a3_8730
 // before); and again in 2.4 (issue #388) for real ink, the marker's and the Ink pen's new tips, the Spray and the
-// marker's new defaults, which the ink page draws since (0x3e2a_6c76_5440_c736 before).
-const K_RENDER_FINGERPRINT: u64 = 0x8173_e04f_83f4_ae1c;
+// marker's new defaults, which the ink page draws since (0x3e2a_6c76_5440_c736 before); and again in 2.4 (issue #400)
+// for the Shader, whose wash the ink page draws since (0x8173_e04f_83f4_ae1c before).
+const K_RENDER_FINGERPRINT: u64 = 0x6aa4_0c3e_710f_195f;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();

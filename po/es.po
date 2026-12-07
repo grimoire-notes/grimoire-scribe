@@ -155,6 +155,13 @@ msgctxt "tool"
 msgid "Highlighter"
 msgstr "Resaltador"
 
+#. TRANSLATORS: the drawing tool that lays a light, see-through gray wash for shading and tone (2.4), as the
+#. other tools' names: 268 px at 34 px in Gothic, 284 in Classic, in the tool picker and after "Pen feel:".
+#: rust/src/actions.rs rust/src/brush.rs
+msgctxt "tool"
+msgid "Shader"
+msgstr "Sombreador"
+
 #: rust/src/actions.rs rust/src/brush.rs
 msgctxt "tool"
 msgid "Spray"

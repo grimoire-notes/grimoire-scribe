@@ -800,7 +800,8 @@ fn before_eraser() {
     s.before_eraser = TOOL_MARKER.0;
     check!(settings_save(&s) == 0 && has_pins_line(&path, "before_eraser=7"));
     check!(settings_load(&mut t) == 0 && t.before_eraser == TOOL_MARKER.0);
-    let odd = ["12", "3", "pencil", "4x", ""];
+    // (13 is the first pen no version has: 12 is 2.4's Shader, issue #400)
+    let odd = ["13", "3", "pencil", "4x", ""];
     for i in 0..odd.len() {
         let f = format!("before_eraser={}\n", odd[i]);
         check!(write_file_atomic(&path, f.as_bytes()) == 0);

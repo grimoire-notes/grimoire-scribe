@@ -66,7 +66,8 @@ fn registry_names_groups_and_labels() {
     for name in old_names {
         check!(action_by_name(name) != SHORTCUT_NONE);
     }
-    check!(all.len() == 93);
+    // (94 since 2.4's Shader, issue #400, the tenth pen)
+    check!(all.len() == 94);
     check!(i18n_set("en"));
     for id in all.iter().copied() {
         let info = action_info(id);
@@ -82,7 +83,7 @@ fn registry_names_groups_and_labels() {
             check!(other.is_some_and(|p| p.pair == id && p.group == info.group));
         }
     }
-    check!(ids.len() == 93 && names.len() == 93);
+    check!(ids.len() == 94 && names.len() == 94);
     for (g, want) in expected_group_rows.iter().enumerate() {
         check!(
             group_row_count(g) == *want

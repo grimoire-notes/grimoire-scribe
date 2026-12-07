@@ -1541,8 +1541,9 @@ fn reader_and_rescale_know_the_texture() {
         tool_params_default(ToolKind(t), &mut prm);
         prm.grain = 1.0;
         let mut s = stroke_new(TOOL_ERASER, &prm, erase_seed(ToolKind(t), 3 + t as u32));
-        // (75 px apart, so all twelve tools' strokes fit the half page's 930: the Spray, issue #388, is the twelfth)
-        wave_points(&mut s, (60 + t * 75) as f32, 100.0, (90 + t * 75) as f32, 1100.0, 20.0, 0.5, 1.0, 80.0, 10.0);
+        // (65 px apart, so all thirteen tools' strokes fit the half page's 930: the Spray, issue #388, is the twelfth,
+        // the Shader, issue #400, the thirteenth)
+        wave_points(&mut s, (60 + t * 65) as f32, 100.0, (90 + t * 65) as f32, 1100.0, 20.0, 0.5, 1.0, 80.0, 10.0);
         page_add(&mut half, s);
     }
     check!(store_save_page(&nb, 0, &half) == 0);

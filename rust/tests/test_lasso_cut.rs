@@ -188,7 +188,7 @@ fn cut_draws_the_stroke() {
 /// Thirty random strokes of tool t with tip `tip`, each cut by a random lasso: the pieces drawn equal the stroke
 /// drawn, within the tolerances measured for the tool.
 fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
-    if t == TOOL_SPRAY {
+    if t == TOOL_SPRAY || t == TOOL_SHADER {
         return; // (never cut: stroke_cuttable)
     }
     let (w, h) = (500, 500);
@@ -197,8 +197,8 @@ fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
     for _ in 0..30 {
         let s = stroke(t, tip, w as f32, h as f32);
         if !stroke_cuttable(&s) {
-            // (a calligraphy stroke whose tilt widens or lightens it, or a Spray stroke: judged whole)
-            check!((t == TOOL_CALLIGRAPHY && s.params.tilt_size != 0.0) || t == TOOL_SPRAY);
+            // (a calligraphy stroke whose tilt widens or lightens it, or a Spray or Shader stroke: judged whole)
+            check!((t == TOOL_CALLIGRAPHY && s.params.tilt_size != 0.0) || t == TOOL_SPRAY || t == TOOL_SHADER);
             continue;
         }
         let l = random_lasso(w as f32, h as f32);

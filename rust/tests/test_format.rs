@@ -1206,6 +1206,67 @@ fn real_ink_strokes_are_variants() {
     check!(q.is_some_and(|q| q.strokes[0].tool == TOOL_MARKER));
 }
 
+// The Shader in a page file (2.4, issue #400) is the highlighter's, tool id 4, tip variant 3 (FORMAT.md, Tip
+// variants): no tool id past 9. 1.0.0-beta opens it as a highlighter stroke with its points and parameters, and its
+// re-save (0 0 0 in the ext bytes) leaves a plain highlighter stroke, which reads back as one. This version reads it
+// as the Shader, ext[2]'s flag bits kept, beside the highlighter's own variants, and writes the page again byte for
+// byte. No version knows variant 3 as a highlighter's tip (brush_tip_known), so one that does not read it as the
+// Shader draws the highlighter's current tip and leaves the page out of compaction, as a variant past it is here.
+// White ink with the Shader has the highlighter's texture.
+fn shader_strokes_are_the_highlighters_variant() {
+    let mut pg = page_new(1860, 2480, PAPER_MEDIUM);
+    page_add(&mut pg, wave(TOOL_SHADER, 300.0, 1, Some(&[0, 0, 0x30])));
+    page_add(&mut pg, wave(TOOL_HIGHLIGHTER, 600.0, 2, Some(&[0, 0, TIP_HIGHLIGHTER_VERTICAL])));
+    page_add(&mut pg, wave(TOOL_HIGHLIGHTER, 900.0, 3, Some(&[0, 0, TIP_HIGHLIGHTER_HORIZONTAL])));
+    let mut prm = ToolParams::default();
+    tool_params_default(TOOL_SHADER, &mut prm);
+    let white = stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_SHADER, 4));
+    check!(white.seed >> 24 == TOOL_HIGHLIGHTER.0 as u32 + 1);
+    page_add(&mut pg, white);
+    let mut d = Vec::new();
+    check!(page_serialize(&pg, &mut d) == 0 && d.len() > 20);
+    // (the first stroke's record right after the 20-byte header: its tool, then the three ext bytes)
+    check!(d[20] == TOOL_HIGHLIGHTER.0 as u8 && d[21..24] == [0, 0, 0x30 | TIP_HIGHLIGHTER_SHADER]);
+    // 1.0.0-beta: a highlighter stroke, the same seed, points and parameters
+    let mut bp = BetaPage::default();
+    check!(beta_page_deserialize(&d, &mut bp) == 0 && bp.n == 4);
+    if bp.n == 4 {
+        check!(bp.strokes[0].tool == TOOL_HIGHLIGHTER.0 as u8 && bp.strokes[0].seed == pg.strokes[0].seed);
+        check!(bp.strokes[0].n as usize == pg.strokes[0].pts.len());
+        check!((0..ToolParams::COUNT).all(|f| bp.strokes[0].params[f] == pg.strokes[0].params.get(f)));
+    }
+    beta_page_free(&mut bp);
+    let mut b2 = Vec::new();
+    check!(beta_resave(&d, &mut b2) == 0);
+    let mut r = None;
+    check!(page_deserialize(&b2, &mut r) == 0);
+    check!(r.as_ref().is_some_and(|r| !r.readonly
+        && r.strokes[0].tool == TOOL_HIGHLIGHTER
+        && stroke_tip(&r.strokes[0]) == TIP_FIRST
+        && r.strokes[0].params == pg.strokes[0].params));
+    // this version: the Shader, and the highlighter's variants as they were
+    let mut q = None;
+    check!(page_deserialize(&d, &mut q) == 0);
+    let Some(q) = q else { return };
+    check!(!q.readonly && q.strokes.len() == 4);
+    check!(q.strokes[0].tool == TOOL_SHADER && q.strokes[0].ext == [0, 0, 0x30] && q.strokes[0].params == pg.strokes[0].params);
+    check!(q.strokes[1].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[1]) == TIP_HIGHLIGHTER_VERTICAL);
+    check!(q.strokes[2].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[2]) == TIP_HIGHLIGHTER_HORIZONTAL);
+    check!(stroke_is_erase(&q.strokes[3]) && stroke_render_tool(&q.strokes[3]) == TOOL_HIGHLIGHTER);
+    let mut again = Vec::new();
+    check!(page_serialize(&q, &mut again) == 0 && again == d);
+    // (variant 3 is no highlighter tip to any version; a variant past it stays a highlighter's, drawn at its current
+    // tip, and is data this version reads past)
+    check!(!brush_tip_known(TOOL_HIGHLIGHTER, TIP_HIGHLIGHTER_SHADER) && !brush_tip_known(TOOL_HIGHLIGHTER, TIP_HIGHLIGHTER_SHADER + 1));
+    let mut pg = page_new(1860, 2480, PAPER_MEDIUM);
+    page_add(&mut pg, wave(TOOL_HIGHLIGHTER, 300.0, 30, Some(&[0, 0, TIP_HIGHLIGHTER_SHADER + 1])));
+    let mut d = Vec::new();
+    check!(page_serialize(&pg, &mut d) == 0);
+    let mut q = None;
+    check!(page_deserialize(&d, &mut q) == 0);
+    check!(q.is_some_and(|q| q.strokes[0].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[0]) == TIP_HIGHLIGHTER_SHADER + 1));
+}
+
 #[test]
 fn test_format() {
     let r = format!("{}/format-{}", tl_tmp(), std::process::id());
@@ -1230,6 +1291,7 @@ fn test_format() {
     run!(quick_sizes_round_trip);
     run!(ink_pen_strokes_are_the_fineliners_variant);
     run!(real_ink_strokes_are_variants);
+    run!(shader_strokes_are_the_highlighters_variant);
     let _ = std::fs::remove_dir_all(&r);
     done();
 }

@@ -33,6 +33,7 @@ build/shots/l10n/es-gothic/ and es-classic/ show every screen in Spanish.
 | Marker | **Marcador** | *Rotulador* (Spain), *plumón* (Mexico, Chile, Peru). In Spain *marcador* is also a bookmark. |
 | Spray (2.4: the airbrush, in the Fountain pen's place in the tool picker) | **Aerosol** | *Pulverizador* (a spray bottle, not paint), *aerógrafo* (the artist's airbrush, less known), *espray*. |
 | Spray patterns (2.4: Blots, Mist, Splatter, Rings, Flecks) | **Manchas, Bruma, Salpicado, Anillos, Rayitas** | *Neblina* for Mist (longer); *Salpicaduras* (plural, longer); *Trazos* for Flecks (already Stroke). |
+| Shader (2.4: a soft gray wash that builds up, for shading and tone; a highlighter tip in page files) | **Sombreador** | *Difumino* (a blending stump, which smudges rather than lays tone), *sombreado* (the shading itself, not the tool), *aguada* (a watercolor wash, less known). |
 | Highlighter | **Resaltador** | *Subrayador* or *fluorescente* (Spain), *marcatextos* (Mexico). |
 | Eraser | **Borrador** | *Goma* (Spain). |
 | Charcoal | **Carboncillo** | |

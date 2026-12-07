@@ -109,8 +109,18 @@ const TOOLS: [ToolKind; 11] = [
     TOOL_MARKER,
     TOOL_CHARCOAL,
     TOOL_CALLIGRAPHY,
-    ToolKind(12),
+    C_UNKNOWN,
 ];
+
+/// A tool id no tool has, which the C build probed as its 12, as unknown to it as all past its ten. Since 2.4 12 is
+/// the Shader (issue #400), so the probe passes 13, unknown to every build, and the hash lines name it 12, as the
+/// fixture does: c_id.
+const C_UNKNOWN: ToolKind = ToolKind(13);
+
+/// The id the C build's hash lines give tool t.
+fn c_id(t: ToolKind) -> i32 {
+    if t == C_UNKNOWN { 12 } else { t.0 }
+}
 
 /// The C build's picker order, which the fixture hashed: the build's own but for the Ink pen (2.3), which took the
 /// fineliner's place and which the C never had.
@@ -204,9 +214,9 @@ fn scenario(out: &mut String, ti: usize, var: i32, dpi: f32, mode: i32, rep: u32
     h = fnv_f(h, b.nib_c);
     h = fnv_f(h, b.nib_s);
     if rep != 0 {
-        out.push_str(&format!("stroke t{} v{} dpi{} m{} r{} {:016x}\n", t.0, var, dpi as i32, mode, rep, h));
+        out.push_str(&format!("stroke t{} v{} dpi{} m{} r{} {:016x}\n", c_id(t), var, dpi as i32, mode, rep, h));
     } else {
-        out.push_str(&format!("stroke t{} v{} dpi{} m{} {:016x}\n", t.0, var, dpi as i32, mode, h));
+        out.push_str(&format!("stroke t{} v{} dpi{} m{} {:016x}\n", c_id(t), var, dpi as i32, mode, h));
     }
 }
 
@@ -246,7 +256,7 @@ fn pure(out: &mut String) {
                 h = fnv_f(h, brush_max_radius(t, TIP_FIRST, &p, d as f32));
                 d += 125;
             }
-            out.push_str(&format!("pure t{} v{} {:016x}\n", t.0, var, h));
+            out.push_str(&format!("pure t{} v{} {:016x}\n", c_id(t), var, h));
         }
     }
     // the param table, the defaults, the names and the tips
