@@ -629,10 +629,11 @@ pub struct BrushState {
     /// (stamp_wash), those pixels as they were before the stroke, only read
     pub shadow: Option<Box<SolidShadow>>,
     /// Real ink (brush_pools): the pool a dab adds, 0..1 (stamp_as grows and darkens the dab by it); how long the
-    /// pen has stood within POOL_STILL_R of (pool_x, pool_y); when the next still dab is due; the last dab's radius.
+    /// pen has stood within POOL_STILL_R of (pool_x, pool_y) and when the next still dab is due, in whole
+    /// milliseconds (exact however long the pen stands); the last dab's radius.
     pub pool_k: f32,
-    pub dwell_ms: f32,
-    pub still_due: f32,
+    pub dwell_ms: u64,
+    pub still_due: u64,
     pub pool_x: f32,
     pub pool_y: f32,
     pub last_r: f32,
@@ -752,9 +753,13 @@ fn pool_grow(t: ToolKind) -> f32 {
         0.5
     }
 }
-/// A still pen's pool: one more dab every POOL_STEP_MS, full (as dark and wide as it gets) after POOL_FULL_MS.
-const POOL_STEP_MS: f32 = 12.0;
+/// A still pen's pool: one more dab every POOL_STEP_MS, full (as dark and wide as it gets) after POOL_FULL_MS. Its
+/// clock counts whole milliseconds (a gap between samples counts for at most POOL_GAP_MOST_MS), so a sample lays at
+/// most POOL_GAP_MOST_MS / POOL_STEP_MS + 1 still dabs however long the pen has stood: a float clock stops
+/// counting once its step is lost to its size, and its loop never ends.
+const POOL_STEP_MS: u64 = 12;
 const POOL_FULL_MS: f32 = 450.0;
+const POOL_GAP_MOST_MS: i64 = 250;
 /// A moving pen's dabs darken as each takes longer: none below POOL_SLOW_MS a dab, up to POOL_SLOW_MOST of a full
 /// pool at POOL_CRAWL_MS.
 const POOL_SLOW_MS: f32 = 4.0;
@@ -1077,7 +1082,7 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         b.last_r = r;
         b.pool_x = s.x;
         b.pool_y = s.y;
-        b.dwell_ms = 0.0;
+        b.dwell_ms = 0;
         b.still_due = POOL_STEP_MS;
         return dirty;
     }
@@ -1090,7 +1095,8 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         return dirty;
     }
     // (in signed 64-bit, as interp: times read from a file may run backwards; a long gap counts as a short one)
-    let dt = (s.t_ms as i64 - b.prev.t_ms as i64).clamp(0, 250) as f32;
+    let gap_ms = (s.t_ms as i64 - b.prev.t_ms as i64).clamp(0, POOL_GAP_MOST_MS);
+    let dt = gap_ms as f32;
     let mut d = b.carry;
     while d <= len {
         let m = interp(&b.prev, s, if len > 0.0 { d / len } else { 1.0 });
@@ -1119,12 +1125,14 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
             // moved on: a new spot to pool at
             b.pool_x = s.x;
             b.pool_y = s.y;
-            b.dwell_ms = 0.0;
+            b.dwell_ms = 0;
             b.still_due = POOL_STEP_MS;
         } else {
-            b.dwell_ms += dt;
+            // (whole milliseconds: dwell_ms was below still_due, so this lays at most gap_ms / POOL_STEP_MS + 1 dabs;
+            // still_due as f32 is exact while a pool still grows, and pool_k is 1 past POOL_FULL_MS)
+            b.dwell_ms += gap_ms as u64;
             while b.dwell_ms >= b.still_due {
-                b.pool_k = (b.still_due / POOL_FULL_MS).min(1.0);
+                b.pool_k = (b.still_due as f32 / POOL_FULL_MS).min(1.0);
                 let (box_, r) = stamp(b, c, s);
                 b.last_r = r / fmla(pool_grow(b.tool), b.pool_k, 1.0); // (the line's own radius, not the pool's)
                 dirty = rect_union(dirty, box_);
@@ -1157,6 +1165,10 @@ pub fn spray_reach(tip: u8) -> f32 {
         _ => 1.2,
     }
 }
+/// The most blots one sample lays, and the most it carries on to the next: past them what the way owes is dropped, so
+/// a point that does not move lays at most this many more, however much the samples before it owed. A real stroke owes
+/// far less than this in a sample (its samples a few milliseconds and a few pixels apart).
+const SPRAY_BLOTS_MOST: f32 = 400.0;
 /// Blots a pattern lays, against Blots' SPRAY_PER_MS.
 fn spray_rate(tip: u8) -> f32 {
     match tip {
@@ -1194,8 +1206,8 @@ fn spray_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         let still = clampf((SPRAY_MOVING_PACE - pace) / (SPRAY_MOVING_PACE - SPRAY_STILL_PACE), 0.0, 1.0);
         let per_ms = SPRAY_PER_MS * fmla(SPRAY_POOL_BOOST, still, 1.0);
         b.spray_owed += spray_rate(b.tip) * fmla(dt * per_ms, fmla(0.6, pr, 0.4), len / r.max(1.0));
-        let n = b.spray_owed.floor().min(400.0);
-        b.spray_owed -= n;
+        let n = b.spray_owed.floor().min(SPRAY_BLOTS_MOST);
+        b.spray_owed = (b.spray_owed - n).min(SPRAY_BLOTS_MOST);
         let n = n as u32;
         for i in 0..n {
             let m = interp(&b.prev, s, (i + 1) as f32 / n as f32);

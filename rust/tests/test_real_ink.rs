@@ -83,6 +83,42 @@ fn a_still_pen_pools() {
     }
 }
 
+// A pen held still far longer than a hand holds one ends its stroke in bounded time, and keeps its pool's pace to the
+// last sample: past 2^28 ms (three days, in samples a quarter second apart: the most a gap counts for) a sample still
+// lays one dab per 12 ms of it, and no more. The clock is whole milliseconds; a float one stops counting there, and its
+// loop never ends. (Dry, so the dabs cost their reckoning only; the brush moves on exactly as when it draws.)
+fn a_pen_held_still_for_days_ends() {
+    use std::time::Duration;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut p = ToolParams::default();
+        tool_params_default(TOOL_MARKER, &mut p);
+        let mut b = BrushState::default();
+        brush_begin(&mut b, TOOL_MARKER, &p, 2, 300.0);
+        b.tip = TIP_MARKER_INK;
+        b.dry = true;
+        let mut c = blank();
+        let at = |i: u32| PenSample { x: 200.0, y: 150.0, pressure: 0.5, tilt_x: 0.0, tilt_y: 0.0, t_ms: i * 250 };
+        let n = (1u32 << 28) / 250 + 1000;
+        for i in 0..n - 100 {
+            brush_add(&mut b, &mut c, &at(i));
+        }
+        // the last 100 samples (25 s of standing) with their dabs counted
+        b.dab_log = Some(Vec::new());
+        for i in n - 100..n {
+            brush_add(&mut b, &mut c, &at(i));
+        }
+        let _ = tx.send((b.dab_log.map_or(0, |l| l.len()), b.still_due));
+    });
+    match rx.recv_timeout(Duration::from_secs(300)) {
+        Ok((dabs, due)) => {
+            check!(due > 1u64 << 28);
+            check!(dabs == 25_000 / 12 || dabs == 25_000 / 12 + 1);
+        }
+        Err(_) => check!(false), // (still standing after five minutes: the loop did not end)
+    }
+}
+
 // A slow line is darker than a quick one over the same way.
 fn a_slow_pen_is_darker() {
     let quick = draw(TOOL_MARKER, TIP_MARKER_INK, &line(40.0, 360.0, 150.0, 0.8), 3);
@@ -214,15 +250,47 @@ fn spray_patterns() {
     }
 }
 
+// The Spray's debt is capped: after samples that owe far more than a sample lays (jumps across the page, the most a gap
+// counts for), points that do not move (no way, no time) lay at most one sample's blots more in all, not that many
+// each until the debt is paid. (Dry: the blots counted, none drawn.)
+fn spray_debt_is_capped() {
+    for v in 0..SPRAY_PATTERNS {
+        let mut p = ToolParams::default();
+        tool_params_default(TOOL_SPRAY, &mut p);
+        let mut b = BrushState::default();
+        brush_begin(&mut b, TOOL_SPRAY, &p, 3, 300.0);
+        b.tip = v;
+        b.dry = true;
+        b.dab_log = Some(Vec::new());
+        let mut c = blank();
+        let at = |x: f32, t_ms: u32| PenSample { x, y: 150.0, pressure: 1.0, tilt_x: 0.0, tilt_y: 0.0, t_ms };
+        for i in 0..200u32 {
+            brush_add(&mut b, &mut c, &at(if i % 2 == 0 { 10.0 } else { 19000.0 }, i * 250));
+        }
+        let owed = b.dab_log.as_ref().map_or(0, |l| l.len());
+        // (Mist's jumps owe more than a sample lays: each laid the most, the rest carried)
+        check!(owed > 0 && (v != TIP_SPRAY_MIST || owed >= 199 * 400));
+        check!(b.spray_owed <= 400.0);
+        let t = 199 * 250;
+        for _ in 0..2000 {
+            brush_add(&mut b, &mut c, &at(19000.0, t));
+        }
+        let still = b.dab_log.as_ref().map_or(0, |l| l.len()) - owed;
+        check!(still <= 400);
+    }
+}
+
 #[test]
 fn test_real_ink() {
     run!(new_strokes_get_real_ink);
     run!(a_still_pen_pools);
+    run!(a_pen_held_still_for_days_ends);
     run!(a_slow_pen_is_darker);
     run!(the_marker_is_dots);
     run!(spray_comes_with_time);
     run!(the_dirty_rects_hold_the_ink);
     run!(white_ink_leaves_no_dots);
     run!(spray_patterns);
+    run!(spray_debt_is_capped);
     done();
 }
