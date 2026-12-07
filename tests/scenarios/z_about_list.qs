@@ -77,6 +77,21 @@ expect library.about.marked is 7
 expect library.about.pages is 1
 expect library.about.signature is 1
 shot 04-this-version-sideways
+# 2.4.0's notes, one item for each of its features: whole on one page here too, signed, upright and sideways.
+tap library about.row.2.4.0
+wait 100
+expect library.about.note is 2.4.0
+expect library.about.marked is 1
+expect library.about.pages is 1
+expect library.about.signature is 1
+rotate 0
+wait 200
+expect library.about.note is 2.4.0
+expect library.about.pages is 1
+expect library.about.signature is 1
+shot 05-2-4-0-upright
+rotate 1
+wait 200
 tap library about.close
 wait 100
 expect library.sheet is none
