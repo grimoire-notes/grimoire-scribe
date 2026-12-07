@@ -130,9 +130,9 @@ a resize steps in whole cells (mixed sizes refused), and Apply pen changes the g
 - **The share studio's layers** (to check): the studio recolours paper and ink apart (`?layer=ink` on white, the paper
   put back under it), so the paper's lines may show through white cells there, as through any white ink.
 - **At the merge**: `pixel` is action 111, leaving 110 to #401's `symmetry`; the Menus group has 10 Buttons rows now
-  (the cap is 12). K_RENDER_FINGERPRINT is 0x8b30_ce52_91ef_6bb2 here (the sample page is on white paper, so solid
-  white cells did not move it): whichever of #406 and any other branch that adds a tip variant merges second records
-  it again (`GRIMOIRE_GOLDEN_PRINT=1`). select.rs and lasso.rs changes sit beside #408's layers: `sel_member` replaces
+  (the cap is 12). K_RENDER_FINGERPRINT was 0x8b30_ce52_91ef_6bb2 on the lane (the sample page is on white paper, so
+  solid white cells did not move it); merged with the other 2.4 lanes it is 0xf4ad_2f70_c60e_168e (round 3 of the
+  integration, recorded with `GRIMOIRE_GOLDEN_PRINT=1`). select.rs and lasso.rs changes sit beside #408's layers: `sel_member` replaces
   `stroke_is_ink` in the two ids filters after a place, and lasso.rs `stroke_is_content` (ink and white runs)
   replaces it where the lasso selects (`lasso_enclosed`, `lasso_cut_plan`, lasso_live.rs); `Erasers`,
   `lasso_carried` and page.rs compaction leave white runs out. stickers.rs: `sticker_shows` (content, markers aside)
@@ -311,8 +311,8 @@ Waiting:
 - **SHADOW_TILE twice**: canvas.rs's must equal brush.rs's private one; brush.rs can take canvas.rs's once the brush
   lanes (#388, #389, #400) merge.
 - **The renderer fingerprint**: L0 recorded 0x81ce_36ca_8b86_5ca9 (0x10fd_e49b_953d_b1cd with the hidden layer
-  drawn); with the other 2.4 lanes merged (the integration branch, 2026-12-07) it is 0x9a43_4840_f2f6_80c5, to be
-  recorded again if the merges into main draw otherwise.
+  drawn); with the other 2.4 lanes merged (the integration branch, 2026-12-07) it is 0xf4ad_2f70_c60e_168e
+  (0x9a43_4840_f2f6_80c5 before #406's cells), to be recorded again if the merges into main draw otherwise.
 - **Drawing opacity** by FORMAT.md's rule (layer_opacity_blend): the layer's floor kept in a room from its marker to
   the layer's end, the blend at the layer's end over the pixels its strokes reached.
 - **Links in hidden layers**: nav.rs makes a link's box from its ink whatever layer it is in, so a link whose ink is
