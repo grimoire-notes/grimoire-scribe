@@ -2,6 +2,16 @@
 
 ## 2.4.0 (unreleased)
 
+- **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
+  new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
+  the pencils, charcoal, the Highlighter, the Shader and pens turned light or given grain or tilt shading. They go on
+  the screen as they will stay, and the pause after writing redraws nothing. The dots are as dense as the stroke's
+  gray: a light stroke is sparse dots, a firm one dense; over a ruled line they darken it no more than the soft gray
+  would. Real ink keeps its look (the Marker's real ink, the wet Ink pen and the Spray), as do pixel art's cells.
+  Erasing over dots leaves dots or the paper. Smooth draws every stroke in soft grays as before. Exports (PDF, PNG,
+  Share) draw the soft grays under either value. Previews, cards and kept drawings are drawn again once after the
+  update. New texts: Gray ink, Gray ink: %s, Smooth, Dots and the list's two lines, in Spanish Tinta gris, Suave and
+  Puntos; Polish and Japanese show them in English until their translator's text comes.
 - Share over Wi-Fi: the page in the browser shows the folders as cards (the newest notebook's thumbnail, the
   folder's name, how many notebooks, its zip), and a tap opens the folder's own page with its notebooks and a way
   back, instead of every notebook on one long page. Notebooks in no folder stay on the first page (#386).

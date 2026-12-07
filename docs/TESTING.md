@@ -4087,6 +4087,28 @@ tell (read grimoire.log over SSH; it names no file):
 4. **The free space**: Settings > System > About right after: the free space grew by about the toast's figure (the
    storage rounds each file up to its blocks, so About may show a little more).
 
+## 2.4, Gray ink (issue #418): device checks
+
+Not run on a Scribe. The Mac's tests: `rust/tests/test_gray_ink.rs` (the gate and its exclusions, Dots the page's
+dither of Smooth over every background, the Shader's dots as dense as its gray, the exclusions as Smooth, erasing over
+dots, every way of drawing a page the same, compaction under every look, the fingerprints, exports Smooth),
+`test_render_keep.rs` (each look's stamps), `test_format.rs` and `test_store.rs` (Dots without the line, for a fresh
+start and an update), `test_ink_edges.rs` (the gate's pixel cells), the editor's unit tests (a pencil line, a
+highlight and a Shader wash settle with nothing sent; a pan by an odd offset or a zoom leaves the dots on the page),
+library.rs's (the row and its list), and the scenarios `z_gray_ink_1_dots_settle` and `_2_es_fit` (1404x1872, in
+Spanish, every text checked for fit), with `y_all_screens` visiting the list in every language.
+
+1. **The default.** After the update from 2.3.1, Settings > Pen > Gray ink says Dots.
+2. **Pencil, Dots.** A pencil word on blank paper: it goes on in black dots and nothing changes at the pause after
+   writing. The same with charcoal, a highlight and a Shader wash.
+3. **Density.** A light pencil line and a firm one, a light and a firm Shader wash: the light ones are sparse dots,
+   never nothing; the firm ones denser.
+4. **Real ink.** The Marker, the wet Ink pen and the Spray look as in 2.3.1.
+5. **Zoom and pan.** Zoomed to 200% and back, panned: the dots stay where they are on the page.
+6. **Erase.** White ink and the precise eraser over a dotted line leave dots or paper, no gray rim.
+7. **Smooth.** Gray ink at Smooth: every stroke in soft grays as in 2.3.1, the pencil's pause settling in grays.
+8. **Export.** A PDF of a page with pencil and highlights under Dots shows the soft grays.
+
 ## 2.4, notebook names in the Graph (issue #381): device checks
 
 Not yet run on a device. The Mac's tests cover the rules (docs/beta2/GRAPH-ALL.md section 12: mapview.rs `names_tests`,
