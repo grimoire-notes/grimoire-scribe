@@ -1815,7 +1815,9 @@ ordinary ink once placed: nothing on a page says it came from one.
   its ink strokes, or the sticker does not read.
 - A sticker may hold any stroke a page may hold, ink of any pen, white ink, erase strokes scoped to their floors: a
   reader assumes no more of it than of the clipboard. Pixel art (issue #406) will save into the same folder. At most
-  16 floor markers (of layers 1 to 255; a lasso group has one a floor, a few at most): with more it does not read.
+  16 floor markers (of layers 1 to 255; a lasso group has one a floor, a few at most; a user layer's marker, ext[2]
+  bit 4, is one of them): with more it does not read. Nor does one holding a landing marker (bits 4 and 5), which
+  only a page's writer puts last: a sticker's strokes are read as written, the landing marker not taken out.
 - Its name is its file's name without `.qpg`. Save sticker names it "Sticker N", N the lowest free from 1 (the words
   in the language in use). A name is cleaned: characters that draw as nothing or turn text (format characters,
   direction marks, invisible fillers, joiners, selectors: as from a PDF's name sent from the Share page) go and a

@@ -2560,7 +2560,8 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   test_brush to cover a dry run's for every tool, tip and erase texture) does not read either ("Too large for a sticker."), so no tile holds the sheet
   up while it draws, and no such sticker is placed. A sticker reads with no links and no source whatever its file
   names (`clip_group_parse` passes a sticker's link text over), so a placement never adds a link; a box other than
-  the page's at the origin over its ink, or more than `STICKER_FLOORS_MAX` (16) floor markers, and it does not read.
+  the page's at the origin over its ink, more than `STICKER_FLOORS_MAX` (16) floor markers (a user layer's marker
+  is one, #408), or a landing marker (which only a page's writer puts last), and it does not read.
   A name is shown without the characters that draw as nothing or turn text (`sticker_name_shown`, upload.rs
   `unseen`), and cleaned of them when saved. A tap on a tile closes the sheet and places the sticker (`sel_place_sticker`): Select mode entered when it is
   off (left again if the page refuses), then the paste's own path with the view's centre as its spot

@@ -4344,6 +4344,17 @@ fn read_tail(r: &mut R, p: &mut Page) -> Option<String> {
 /// strokes as it goes (the editor's pumped reader: a page of thousands of strokes is read while the pens
 /// are, on the Kindle).
 fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) -> i32 {
+    page_parse_in(buf, out, quiet, pump, true)
+}
+
+/// page_deserialize_quiet with every stroke as the file has it: a landing marker (store.rs landing_read) neither taken
+/// out nor made an ordinary layer marker. A sticker's reader (clipboard.rs clip_group_parse), which refuses one.
+pub fn page_deserialize_as_written(buf: &[u8], out: &mut Option<Box<Page>>) -> i32 {
+    page_parse_in(buf, out, true, false, false)
+}
+
+/// page_parse, and `landing`: the landing marker taken out (landing_read), as a page's reader does.
+fn page_parse_in(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool, landing: bool) -> i32 {
     *out = None;
     let len = buf.len();
     let mut r = R {
@@ -4459,7 +4470,9 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
     if let Some((a, b)) = tail_layr_span(&p.tail) {
         p.layers = Some(Box::new(layr_parse(&p.tail[a + 8..b])));
     }
-    landing_read(&mut p);
+    if landing {
+        landing_read(&mut p);
+    }
     if unknown_tools != 0 {
         ro = Some(cformat!(
             "%u stroke%s with a tool this version does not have",

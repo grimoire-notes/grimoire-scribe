@@ -36,9 +36,9 @@ pub const STICKER_MAX_BYTES: usize = 4 << 20;
 pub const STICKER_NAME_MAX: usize = KB_TEXT_MAX;
 /// Its file's extension (any case reads).
 pub const STICKER_EXT: &str = ".qpg";
-/// A sticker with more floor markers than this does not read. A lasso group carries one for each floor its erasing is
-/// scoped to, a few at most; each takes one of the page's layers when it is placed, and a copy of what is under it
-/// while it is drawn.
+/// A sticker with more floor markers than this does not read, a user layer's marker (issue #408) counted as one. A lasso
+/// group carries one for each floor its erasing is scoped to, a few at most; each takes one of the page's layers when
+/// it is placed, and a copy of what is under it while it is drawn.
 pub const STICKER_FLOORS_MAX: usize = 16;
 /// The most drawing work a sticker may take (page.rs strokes_work_bound, at the storage's dpi), read before anything is
 /// drawn: about twice the heaviest of 159 pages of handwriting measured (8.8e8). A sticker past it is "Too large for a
@@ -289,7 +289,8 @@ fn header_strokes(buf: &[u8]) -> Option<u32> {
 /// a sticker placed so would have ink missing. TooLarge when drawing it would take more than STICKER_WORK_MAX. NotRead
 /// for anything else that does not read: larger than STICKER_MAX_BYTES, not a page of version 1 or 2, no `CLIP` chunk
 /// or one this version does not know (another format), a critical chunk after it, a box that is not the page's at the
-/// origin over some of its ink, more than STICKER_FLOORS_MAX floor markers.
+/// origin over some of its ink, more than STICKER_FLOORS_MAX floor markers (a user layer's marker is one), a landing
+/// marker.
 pub fn sticker_parse(buf: &[u8]) -> Result<Group, StickerErr> {
     if buf.len() > STICKER_MAX_BYTES {
         return Err(StickerErr::NotRead);
@@ -303,7 +304,12 @@ pub fn sticker_parse(buf: &[u8]) -> Result<Group, StickerErr> {
     if g.box_ != (Rect { x: 0, y: 0, w: g.w, h: g.h }) || !rect_overlaps(ink, g.box_) {
         return Err(StickerErr::NotRead);
     }
-    if g.strokes.iter().filter(|s| s.ext[1] != 0 && is_floor_marker(s)).count() > STICKER_FLOORS_MAX {
+    // (a user layer's marker is a floor marker, and counts with them: issue #408. A landing marker, which only a page's
+    // writer puts last while its top layer is hidden, is in no group the lasso makes: clip_group_parse reads a
+    // sticker's markers as written, and one holding a landing marker does not read.)
+    if g.strokes.iter().filter(|s| s.ext[1] != 0 && is_floor_marker(s)).count() > STICKER_FLOORS_MAX
+        || g.strokes.iter().any(|s| is_layer_marker(s) && s.ext[2] & LANDING_FLAG != 0)
+    {
         return Err(StickerErr::NotRead);
     }
     if strokes_work_bound(&g.strokes, store_dpi()) > STICKER_WORK_MAX {
@@ -674,6 +680,34 @@ mod tests {
         assert!(sticker_parse(&floors(STICKER_FLOORS_MAX)).is_ok());
         assert_eq!(sticker_parse(&floors(STICKER_FLOORS_MAX + 1)).err(), Some(StickerErr::NotRead));
         assert_eq!(sticker_parse(&floors(200)).err(), Some(StickerErr::NotRead));
+        // a user layer's markers (issue #408) are floor markers: they count with the lasso's
+        let layered = |n: usize, layers: usize| {
+            bytes_as(&sg, |x| {
+                x.strokes.retain(|s| !is_floor_marker(s));
+                for k in 0..n {
+                    x.strokes.insert(0, if k < layers { layer_marker_new(k as u8 + 2) } else { floor_marker_new(k as u8 + 2) });
+                }
+            })
+        };
+        assert!(sticker_parse(&layered(STICKER_FLOORS_MAX, 4)).is_ok_and(|x| x.strokes.iter().filter(|s| is_layer_marker(s)).count() == 4));
+        assert_eq!(sticker_parse(&layered(STICKER_FLOORS_MAX + 1, 4)).err(), Some(StickerErr::NotRead));
+        assert_eq!(sticker_parse(&layered(STICKER_FLOORS_MAX + 1, STICKER_FLOORS_MAX + 1)).err(), Some(StickerErr::NotRead));
+        // a landing marker (a layer marker with LANDING_FLAG) is in no sticker: one does not read, last or not
+        let landing = |last: bool| {
+            bytes_as(&sg, |x| {
+                let mut m = layer_marker_new(40);
+                m.ext[2] |= LANDING_FLAG;
+                if last {
+                    x.strokes.push(m);
+                } else {
+                    x.strokes.insert(0, m);
+                }
+            })
+        };
+        assert_eq!(sticker_parse(&landing(true)).err(), Some(StickerErr::NotRead));
+        assert_eq!(sticker_parse(&landing(false)).err(), Some(StickerErr::NotRead));
+        // (the clipboard's reader, a page's, takes it out or makes it a layer marker, as for a page)
+        assert!(clipboard_parse(&landing(false)).is_some_and(|c| !c.strokes.iter().any(|s| s.ext[2] & LANDING_FLAG != 0)));
     }
 
     // A sticker whose drawing would take more than STICKER_WORK_MAX (page.rs strokes_work_bound) is TooLarge, found

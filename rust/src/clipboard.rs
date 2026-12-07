@@ -115,8 +115,10 @@ pub fn clip_group_parse(buf: &[u8], sticker: bool) -> Option<Group> {
         return None;
     }
     let mut out = None;
-    // (quietly: the page reader would log the CLIP chunk, critical on purpose, as a read-only page)
-    if page_deserialize_quiet(buf, &mut out) != 0 {
+    // (quietly: the page reader would log the CLIP chunk, critical on purpose, as a read-only page; a sticker's strokes
+    // as written, a landing marker too, which sticker_parse refuses)
+    let read = if sticker { page_deserialize_as_written(buf, &mut out) } else { page_deserialize_quiet(buf, &mut out) };
+    if read != 0 {
         return None;
     }
     let p = out?;
