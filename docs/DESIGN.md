@@ -2626,6 +2626,65 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   outside sample. Probes: `editor.sel_exact`, `sel_cut`, `page_sig_keep`, `page_sig_same`;
   `tap panel select.mode`.
 
+## Pixel art (2.4, issue #406)
+
+A piece of pixel art is made in the pixel editor and leaves it as ordinary ink: cell strokes (docs/FORMAT.md, Cell
+strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the page and no new row in the tool picker
+(the owner, 2026-12-07); the page format and its version stay.
+
+- The grid (brush.rs `brush_cell_pitch`, `cell_of`, `cell_edge`): one definition for every cell stroke on a page,
+  cells of n x 0.625 mm (n 1 to 19, the stroke's width) from the page's origin, a pixel in the cell its centre is
+  in, worked in f64 so that a cell's edges come out the same wherever they are asked for. `cells_add` walks the cells
+  from the first point's to the last's (Bresenham over cells) and `cell_fill` takes each pixel to the darker of itself
+  and 255 - 17 x level (white ink: the lighter of itself and the paper), so cells are exact at any place, under
+  layers' masks, in dry runs (their rects and the dab log) and in the tile cache. A cell stroke is never Solid
+  (`brush_ink_solid`: a dark gray would turn black at Ink edges' Solid), its reach is a cell and a half
+  (`brush_max_radius`), a turn keeps its variant (`brush_tip_turned`), and its record's box is its cells' union
+  (page.rs `stroke_append`).
+- The converter (pixelart.rs `pixel_group`): the one way a grid becomes strokes. A stroke for each run of same-valued
+  cells in a row, points on the first and last cells' centres; white runs first, as white ink of the ballpoint's
+  texture on the page (ext[1] = 0), then the gray runs; nothing for empty cells, so the eraser's cells let what is under
+  the piece show (the owner's rule: erasing makes see-through, the white swatch paints white). Its seeds come from a
+  hash of the cells, so the same piece makes the same strokes.
+- Placing keeps it on the grid: a group's spot (paste, a sticker, Place) is snapped so that its first cell stroke's
+  first point lands on a cell's middle (lasso.rs `cells_spot`; select.rs `cells_spot_on` also keeps the box on the
+  page), and a move by whole pixels draws the same cells wherever it lands, since a cell is filled whole from the
+  cell the point is in. Selected, the piece's white cells belong to the selection (`sel_member`), so a drag after
+  Place takes them along.
+- The lasso: the exact-area lasso takes a cell stroke whole (`stroke_cuttable`); Apply pen changes its gray alone
+  (`cells_restyled`: the pen's darkest gray, `brush_pen_level`, 1 to 15; white cells skipped), its cells keeping their
+  size; a resize steps in whole cells (`cells_scale`: the box's scale taken to the nearest k with n x k a whole number
+  of steps, at least one step and at most 19; a paste scaled down to fit takes the largest that fits), and a
+  selection of cell strokes of different sizes refuses the handles with a toast (no one scale keeps both on the grid).
+- The editor (pixelart.rs `PixelEd`, the editor's `pix`): a sheet over the whole screen, hosted as the From a file...
+  picker is (`with_modal` in compose, the event, the tick, the probes), so there is no new screen and no leaving the
+  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and Clear,
+  the grid as large as fits, the tools (Pencil, Eraser, Fill, Picker), the 16 swatches (white first, black last, the
+  eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
+  It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
+  two (8-connected), so a fast drag leaves no gap; the pen's eraser end empties cells whatever the tool; fill floods
+  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. A finger paints
+  too, except while the pen is near (palm rejection). One gesture is one undo step (a copy of the grid), 100 kept.
+  Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
+  centre, asking first ("Cells outside the new size will be lost.") when painted cells would go; it is one undo step.
+- On the panel: painted cells are shown at once with fast (DU) refreshes of their rects, which show grays as black or
+  white, and the rect they cover is refreshed clean (RefreshMode::Clean, never GL16) once the pen pauses, by the
+  editor's own rule (`du_wear_tick`: SETTLE_NEAR_MS with the pen near, SETTLE_LEFT_MS once it has gone), never while
+  a contact is down. No dithered preview.
+- Out of the editor: Save sticker writes the piece to the sticker library as "Pixel art N" (the first free number,
+  without regard to case; stickers.rs `sticker_save`) and Place puts it on the open page at the view's centre
+  (`sel_place_sticker`: Select mode, the paste's path, selected, one undo step), the editor closed. Both make the piece
+  at the largest cell size whose piece fits 80% of the view each way (`pixel_fit_steps`); the piece lands fitted, no
+  size is asked for first. A read-only page refuses Place (its toast) and keeps the editor; an empty grid places
+  nothing. The piece stays while Grimoire runs, so Close and opening again find it; after Save sticker or Place it
+  opens on an empty grid of the same size.
+- Entry points: New pixel art in the Stickers sheet's header (left of the title in Gothic, which centres the title;
+  right of the title beside Edit in Classic), hidden in Edit, so neither Rename's keyboard nor the delete question can
+  meet it; and the bindable action `pixel` (Menus, its own row in the Buttons sheet). Back closes Custom's card, then
+  the editor; other actions do nothing while it is open.
+- Probes: `pixel.open`, `pixel.grid`, `pixel.cell.X.Y`, `pixel.count`, `pixel.tool`, `pixel.swatch`, `pixel.undo`,
+  `pixel.redo`, `pixel.card`, `pixel.custom`, `pixel.worn` (docs/SIM.md).
+
 ## The safe loader and the PDF import (2.1.0-beta.2, lane L5)
 
 PDFs are untrusted, and Grimoire runs as root, so no process that writes files parses one. The import is three

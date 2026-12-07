@@ -430,6 +430,7 @@ does not know with the tip it gives that tool's new strokes.
 | fountain pen (5) | 3 | the italic nib at 50 degrees: variant 0's mirrored and turned a quarter (2.4) | the same |
 | calligraphy pen (9) | 1 | the broad edge whose pen, held upright, leans toward the bottom left, so that the edge rises to the right at 45 degrees (variant 0's leans toward the bottom right) (2.4) | the same |
 | fineliner (6) | 1 | variant 0's round tip: a stroke of the Ink pen, pressure-led ink (2.3.0-beta.2) | how a page file holds the Ink pen, which has no tool id of its own (tool ids stay 0 to 9). Its look is the fineliner's and its widths come from the stroke's own parameters, so every version draws it as 2.3 does: a version that does not know the variant draws the fineliner's current tip, the same round one, and 1.0.0-beta's re-save (0 0 0 in the ext bytes) leaves a fineliner stroke that draws the same. Read as the Ink pen since 2.3.0-beta.2 (its stroke in memory is the Ink pen's, tip 0), and written back as this variant |
+| ballpoint (2) | 1 | cells: the whole cells of the page's one grid that the stroke walks, each filled with the panel's gray of the stroke's darkness, darker only (2.4) | pixel art's stored form (Cell strokes, below). White ink of the ballpoint's texture with this variant fills its cells with the paper |
 
 **Turned strokes** (2.4, issue #375). A lasso selection turned a quarter or flipped is put down as strokes of the
 same tools, whose points are the old ones turned (their coordinates swapped and negated about the page's origin,
@@ -461,6 +462,29 @@ data this version reads past). Bits 4 to 7 are kept as they are either way. No v
 nonzero ext[2] on a fineliner stroke: 1.0.0-beta writes 0 0 0, versions from 1.0.0-beta.2 keep the ext bytes as they
 read them, and from 2.0.0-beta.5 (#5) a new stroke records the tip it is drawn with, 0 for every tool but the
 highlighter. So variant 1 on that id is always an Ink pen stroke, and nothing else has been written there.
+
+**Cell strokes** (2.4, issue #406). Pixel art is kept as ordinary strokes: the ballpoint's (tool 2) with tip variant 1.
+A cell stroke fills whole cells of one grid, the same for every cell stroke of a page and wherever the stroke is:
+cells of side n x 0.625 mm, n from 1 to 19, laid from the page's origin (cell i spans i x pitch to (i + 1) x pitch,
+pitch = n x 0.625 mm in page pixels at the panel's 300 dpi, kept fractional). A pixel is in the cell its centre is
+in: column x is in cell floor((x + 0.5) / pitch), and the same for rows. The stroke records n as its width
+(size_min_mm = size_max_mm = n x 0.625; a reader takes n as size_max_mm / 0.625 rounded, 1 to 19) and its gray as its
+darkness (opacity_min = opacity_max = level / 15, level 1 to 15, read back as opacity_max x 15 rounded). Its points
+are the centres of its first and last cells, pressure 1 (one point for a single cell), and it fills the cells a walk
+from the first point's cell to the last point's passes, one cell a step (both axes rounded half up), so a run along a
+row fills every cell between. Each pixel of those cells becomes the darker of itself and 255 - 17 x level, the panel's
+16 grays; a cell stroke never lightens. A piece writes one stroke for each run of same-gray cells in a row. White
+cells are white ink: erase strokes (tool 3) of the ballpoint's texture (seed bits 24 to 31 = 3) with this variant,
+opacity 1 and ext[1] = 0 (the page, not scoped), written before the piece's gray runs. A white run fills each pixel of
+its cells with the lighter of itself and the paper: the paper's lines show there, the ink under it does not. An empty cell
+writes nothing, so whatever is under it shows. A piece of 64 x 64 cells writes at most 4,096 strokes and one of
+128 x 128 at most 16,384, within the clipboard's 20,000. The page format, its version and the tool ids do not change.
+
+Ink edges at Solid leaves a cell stroke's gray as it is: it is never a solid pen's stroke. The exact-area lasso
+takes a cell stroke whole (never cuts it), Apply pen changes its gray alone (the darkest gray of the pen applied,
+1 to 15; white cells stay white), and a resize steps its cells' side in whole steps of 0.625 mm, so its cells stay
+cells of the page's grid (docs/DESIGN.md, Pixel art). Its bounding box (the stroke record's) is the union of the cells
+it fills.
 
 **Paper values** (u32). The top four bits name the namespace.
 
@@ -2545,6 +2569,15 @@ the tags:
 | a stroke of the fountain pen with tip variant 1, 2 or 3, of the calligraphy pen with 1, or of the highlighter with 2 (white ink of those textures too) | a variant they do not know: drawn with the tool's current tip (2.0.0-beta.5 on; the fountain pen at 40 degrees, the calligraphy pen leaning to the bottom right when upright, the highlighter's vertical edge), its byte kept as written on their saves (1.0.0-beta.2 on), and its page left out of compaction. Back in 2.4 the page draws turned again, with one exception: a turned calligraphy stroke their exact-area lasso cut (2.0.0-beta.2 to 2.3.1) keeps their unturned nib at the start of each piece after the first (Tip variants, Turned strokes) |
 | a turned stroke's points and tilts | ordinary points and tilts |
 | a preview's stamp and a card's `thumb.src` ending with 2.4's renderer fingerprint, and a kept drawing's stamp whose first part ends with it and whose tag names it (its sample page of ink has a stroke of every tip variant) | another renderer's (2.3.0's and 2.3.1's sample page has no turned tip, so their fingerprint is never 2.4's): not current, so they draw those pictures again with their own nibs, as a Pages view opens, a notebook is left or a page is opened. Back in 2.4 their pictures are not current either and are drawn again, turned. Before 2.3.0 a preview's stamp and a card's `thumb.src` name no fingerprint, and a kept drawing's tag names the ink-only one of the ten-stroke sample page (2.0.0-beta.1 on): not current in either direction either |
+
+What 2.3 and the versions before it do with pixel art (2.4, issue #406; Tip variants, Cell strokes), read in their
+code at the tags:
+
+| new data (2.4) | 2.3 and before |
+|---|---|
+| a cell stroke (the ballpoint with tip variant 1) | a variant they do not know: drawn with the ballpoint's current tip (2.0.0-beta.5 on), a ballpoint line through its first and last cells' centres, a cell wide, with round ends (the corners of each run's end cells left out) and the ballpoint's soft edge, at about its gray; its byte kept as written on their saves (1.0.0-beta.2 on), and its page left out of compaction. 2.3 with Ink edges at Solid draws the four darkest grays (levels 12 to 15, 51 and darker) black. Their exact-area lasso may cut one (they take it as a line); the pieces keep the variant, and 2.4 draws each piece as the cells between its ends. Back in 2.4 the page draws its cells again |
+| a white cell (white ink of the ballpoint's texture with tip variant 1) | the same: a white line with round ends, of the ballpoint's texture |
+| either, re-saved by 1.0.0-beta | written with 0 0 0 in the ext bytes: a plain ballpoint line (or white ink) from then on, in every version, 2.4 too |
 
 What 2.3 and the versions before it do with stickers (2.4, issue #403):
 

@@ -2,6 +2,14 @@
 
 ## 2.4.0 (unreleased)
 
+- Pixel art: New pixel art in the Stickers sheet's header (and the bindable action `pixel`) opens a pixel editor
+  over the page: a grid of 16, 32 or 64 cells, or Custom (width and height apart, 8 to 128), the panel's 16 grays
+  and white, a pencil, an eraser that empties cells (what lies under the piece shows through), fill and a picker,
+  Undo and Redo, Clear. Save sticker keeps the piece in the sticker library as "Pixel art N"; Place puts it in the
+  middle of the view, fitted to it, selected, in one undo step. A piece is ordinary ink that draws cell for cell
+  wherever it is moved; a resize steps in whole cells, and Apply pen changes its gray alone. Older versions draw
+  it as lines with round ends. The renderer's fingerprint changes again, so Pages previews, cards and kept
+  drawings are drawn again once after the update (#406).
 - Stickers: Save sticker under a selection (its bar's second row) keeps the selected ink in a sticker library, at
   once and without changing the page. The tool picker's Stickers shows the library as tiles with previews; a tap
   places that sticker in the middle of the view, selected to move, resize or turn, in one undo step. A placed
