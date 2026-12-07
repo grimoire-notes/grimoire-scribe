@@ -839,30 +839,44 @@ pub fn stroke_visible(p: &Page, i: usize, dpi: f32) -> bool {
 
 /// The tiles (MASK_TILE px, numbered row by row on a w x h page) a dry run of s's brush draws into.
 pub fn stroke_tiles(s: &Stroke, dpi: f32, w: i32, h: i32) -> Vec<u32> {
+    let mut on = tiles_new(w, h);
+    stroke_tiles_mark(&mut on, s, dpi, w, h);
+    tiles_listed(&on)
+}
+
+/// One mark per MASK_TILE tile of a w x h page, numbered row by row, none set: what stroke_tiles_mark sets, so the
+/// tiles of any number of points and strokes take as many bytes as the page has tiles.
+fn tiles_new(w: i32, h: i32) -> Vec<bool> {
+    let (cols, rows) = ((w.max(0) + MASK_TILE - 1) / MASK_TILE, (h.max(0) + MASK_TILE - 1) / MASK_TILE);
+    vec![false; cols as usize * rows as usize]
+}
+
+/// The tiles set in `on` (tiles_new's), ascending.
+fn tiles_listed(on: &[bool]) -> Vec<u32> {
+    on.iter().enumerate().filter(|&(_, &o)| o).map(|(k, _)| k as u32).collect()
+}
+
+/// Sets in `on` (tiles_new(w, h)'s) the tiles a dry run of s's brush draws into (stroke_tiles).
+fn stroke_tiles_mark(on: &mut [bool], s: &Stroke, dpi: f32, w: i32, h: i32) {
     let page = Rect { x: 0, y: 0, w, h };
     if (s.tool.0 as u32) >= TOOL_COUNT as u32 || w <= 0 || h <= 0 || !rect_overlaps(s.bbox, page) {
-        return Vec::new();
+        return;
     }
     let mut none = Canvas { px: Vec::new(), w, h, stride: w, clip: page };
     let mut b = BrushState::default();
     stroke_brush_begin(&mut b, s, dpi, None, 0, 0, 0);
     b.dry = true;
     let cols = (w + MASK_TILE - 1) / MASK_TILE;
-    let mut v: Vec<u32> = Vec::new();
     for q in &s.pts {
         let r = rect_intersect(brush_add(&mut b, &mut none, q), page);
         if rect_is_empty(r) {
             continue;
         }
         for ty in r.y / MASK_TILE..=(r.y + r.h - 1) / MASK_TILE {
-            for tx in r.x / MASK_TILE..=(r.x + r.w - 1) / MASK_TILE {
-                v.push((ty * cols + tx) as u32);
-            }
+            let row = (ty * cols) as usize;
+            on[row + (r.x / MASK_TILE) as usize..=row + ((r.x + r.w - 1) / MASK_TILE) as usize].fill(true);
         }
     }
-    v.sort_unstable();
-    v.dedup();
-    v
 }
 
 fn meet(a: &[u32], b: &[u32]) -> bool {
@@ -1510,10 +1524,12 @@ pub fn lasso_place(c: &mut Canvas, g: &Group, spot: Spot, seeds: &HashMap<u32, u
                 None => false,
                 Some((pb, st)) => {
                     let cols = (w + MASK_TILE - 1) / MASK_TILE;
-                    let mut tiles: Vec<u32> = mine.iter().flat_map(|&j| stroke_tiles(&t[j], dpi, w, h)).collect();
-                    tiles.sort_unstable();
-                    tiles.dedup();
-                    tiles.iter().all(|&tn| {
+                    // (the strokes' tiles marked together: one mark per tile of the page, however many strokes)
+                    let mut on = tiles_new(w, h);
+                    for &j in &mine {
+                        stroke_tiles_mark(&mut on, &t[j], dpi, w, h);
+                    }
+                    tiles_listed(&on).iter().all(|&tn| {
                         let tr = rect_intersect(Rect { x: (tn as i32 % cols) * MASK_TILE, y: (tn as i32 / cols) * MASK_TILE, w: MASK_TILE, h: MASK_TILE }, r);
                         (tr.y..tr.y + tr.h).all(|y| {
                             let a = (y * c.stride + tr.x) as usize;

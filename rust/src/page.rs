@@ -42,6 +42,25 @@ pub fn stroke_render_tool(s: &Stroke) -> ToolKind {
         TOOL_ERASER
     }
 }
+/// An upper bound on the work page_render does drawing these strokes (brush_walk_work for each stroke's path, at its
+/// render tool's largest radius; floors' copies not counted), read in one pass over the points, so a drawing whose work
+/// is past a budget is refused before it starts (a sticker's preview, stickersheet.rs).
+pub fn strokes_work_bound(strokes: &[Box<Stroke>], dpi: f32) -> f64 {
+    let mut w = 0.0;
+    for s in strokes {
+        let r = brush_max_radius(stroke_render_tool(s), &s.params, dpi);
+        let mut len = 0.0f64;
+        for q in s.pts.windows(2) {
+            let l = ((q[1].x - q[0].x) as f64).hypot((q[1].y - q[0].y) as f64);
+            if l <= 20001.0 {
+                len += l;
+            }
+        }
+        w += brush_walk_work(r, len);
+    }
+    w
+}
+
 /// The seed for a new erase stroke: the texture (a drawing tool, or TOOL_ERASER for the round tip;
 /// anything else is the round tip too) in the top byte, the low 24 bits of hash below it. The Ink
 /// pen's texture is the fineliner's, the look it draws with (a page file has no texture past

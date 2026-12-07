@@ -154,7 +154,8 @@ pub fn stickersheet_picked_err(s: &StickerSheet) -> Option<StickerErr> {
 }
 
 // The sticker in file `file` drawn as a picture no larger than tw x th (never scaled up): its page, its box's size,
-// drawn whole by page_render (which reads the pens as it goes), then fitted.
+// drawn whole by page_render (which reads the pens as it goes), then fitted. One whose drawing would take more than
+// STICKER_WORK_MAX is refused by sticker_read before anything is drawn (crossed out: TooLarge).
 fn render_preview(file: &str, tw: i32, th: i32, dpi: f32) -> Preview {
     let g = match sticker_read(file) {
         Ok(g) => g,
@@ -225,7 +226,7 @@ fn draw_tile(s: &mut StickerSheet, c: &mut Canvas, k: usize, tr: Rect) {
         ui_frame(c, cr, m / 2, 0, true, 0);
         ui_icon(c, IconKind::Check, rect_inflate(cr, -ui_px(10.0)), 255);
     }
-    tile_name(c, tr, &s.list[k].name);
+    tile_name(c, tr, &sticker_name_shown(&s.list[k].name));
     hits_add(&mut s.hits, Rect { x: tr.x, y: tr.y, w: tr.w, h: tr.h + ui_px(90.0) }, SK_HIT_TILE, k as i32);
 }
 
@@ -405,7 +406,7 @@ fn draw_question(s: &mut StickerSheet, c: &mut Canvas) {
 // Rename's keyboard over the sheet, on the chosen sticker's name, along the bottom; the keyboard's rect.
 fn rename_open(s: &mut StickerSheet, a: &mut App) -> Rect {
     let Some(e) = s.chosen.first().and_then(|f| s.list.iter().find(|e| e.file == *f)) else { return RECT_EMPTY };
-    let (file, name) = (e.file.clone(), e.name.clone());
+    let (file, name) = (e.file.clone(), sticker_name_shown(&e.name));
     keyboard_open(&mut s.kb, c_("keyboard", "Name"), name.as_bytes());
     let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
     s.kb.area = keyboard_modal_rect(screen);

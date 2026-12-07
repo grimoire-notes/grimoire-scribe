@@ -471,6 +471,52 @@ fn links_come_along() {
 
 // ---- 4. carrying ----
 
+// The tiles a stroke's dabs reach (stroke_tiles, which lasso_carried and lasso_place read): one mark a tile of the
+// page, set as the dabs reach it, so a stroke of many points back and forth across the page takes as many marks as the
+// page has tiles, however many points it has. The tiles are those a list of every point's tiles, sorted and with
+// repeats taken out, gives.
+fn stroke_tiles_take_a_mark_a_tile() {
+    let (w, h) = (1404, 1872);
+    let page = Rect { x: 0, y: 0, w, h };
+    let (cols, rows) = ((w + MASK_TILE - 1) / MASK_TILE, (h + MASK_TILE - 1) / MASK_TILE);
+    let listed = |s: &Stroke| {
+        let mut none = Canvas { px: Vec::new(), w, h, stride: w, clip: page };
+        let mut b = BrushState::default();
+        stroke_brush_begin(&mut b, s, DPI, None, 0, 0, 0);
+        b.dry = true;
+        let mut v: Vec<u32> = Vec::new();
+        for q in &s.pts {
+            let r = rect_intersect(brush_add(&mut b, &mut none, q), page);
+            if rect_is_empty(r) {
+                continue;
+            }
+            for ty in r.y / MASK_TILE..=(r.y + r.h - 1) / MASK_TILE {
+                for tx in r.x / MASK_TILE..=(r.x + r.w - 1) / MASK_TILE {
+                    v.push((ty * cols + tx) as u32);
+                }
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    for s in [ink(&[(100.0, 100.0), (400.0, 300.0), (90.0, 700.0)], 1), eraser(&[(1300.0, 50.0), (20.0, 1800.0)], 4.0), ink(&[(-50.0, 10.0), (1500.0, 10.0)], 2), ink(&[(-500.0, -500.0), (-100.0, -100.0)], 3)] {
+        check!(stroke_tiles(&s, DPI, w, h) == listed(&s));
+    }
+    // back and forth across the page and down it, corner to corner: every tile, each once
+    let mut prm = ToolParams::default();
+    tool_params_default(TOOL_MARKER, &mut prm);
+    let mut z = stroke_new(TOOL_MARKER, &prm, 5);
+    for k in 0..1000u32 {
+        let (x, y) = (if k % 2 == 0 { 10.0 } else { 1390.0 }, if k % 4 < 2 { 10.0 } else { 1860.0 });
+        stroke_append(&mut z, &PenSample { x, y, pressure: 0.8, t_ms: k * 8, ..Default::default() }, DPI);
+    }
+    let t = Instant::now();
+    let tiles = stroke_tiles(&z, DPI, w, h);
+    check!(tiles.len() == (cols * rows) as usize && tiles.windows(2).all(|p| p[0] < p[1]));
+    eprintln!("  stroke_tiles: {} points corner to corner, {} tiles in {:.0} ms", z.pts.len(), tiles.len(), t.elapsed().as_secs_f64() * 1000.0);
+}
+
 fn erase_strokes_go_with_their_ink() {
     let mut p = page_new(600, 400, PAPER_NARROW);
     page_add(&mut p, eraser(&[(100.0, 100.0), (200.0, 100.0)], 2.0)); // 0: before the ink: not carried
@@ -1199,6 +1245,7 @@ fn test_lasso() {
     run!(halo_follows_the_page);
     run!(halo_across_a_narrow_cut);
     run!(links_come_along);
+    run!(stroke_tiles_take_a_mark_a_tile);
     run!(erase_strokes_go_with_their_ink);
     run!(seeds_kept_when_free);
     run!(targets_across_notebooks);
