@@ -2558,7 +2558,7 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   does (`lasso_done`), then, instead of selecting, hands what it took to `sel_delete`: one `history_push_lasso_at`
   step, crossing strokes cut along the loop and their outside pieces kept, the erase strokes that go with the ink
   and the links it carries taken as Delete takes them. A loop around nothing does nothing and pushes no step; a
-  contact cancelled (its lift lost, a sleep, Back) erases nothing. Nothing of Select mode shows: no bar (the
+  contact cancelled (its lift lost, a sleep) erases nothing. Nothing of Select mode shows: no bar (the
   overlay's rect is empty, so the Armed bar never joins the one-rect flush), the panel keeps the pen
   (`sel_mode_shown`), a still pen does not paste (`sel_tick`), and the mode ends with the contact whatever happened
   (`sel_settle_hold`, `sel_drop`). The early Live ink hook draws nothing for the loop (`editor_live_style`). The
