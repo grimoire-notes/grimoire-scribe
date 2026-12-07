@@ -7141,7 +7141,7 @@ fn draw_settings(a: &mut App) {
                     &mut label_buf,
                     160,
                     tr("Eraser: %s"),
-                    tr(settingsmenu::ERASER_NAMES[clampi(settings.eraser_mode, 0, 1) as usize])
+                    tr(settingsmenu::ERASER_NAMES[clampi(settings.eraser_mode, 0, 2) as usize])
                 );
                 &label_buf
             }
@@ -8498,7 +8498,7 @@ fn draw_modal(a: &mut App) {
             draw_pick_sheet(a, tr("Pen button"), &rows, H_SIDE_PICK, H_SIDE_BACK);
         }
         Modal::EraserMode => {
-            let cur = clampi(a.settings.eraser_mode, 0, 1);
+            let cur = clampi(a.settings.eraser_mode, 0, 2);
             let rows: Vec<(String, i32, bool)> = settingsmenu::ERASER_LABELS
                 .iter()
                 .enumerate()
@@ -10001,10 +10001,10 @@ fn act(a: &mut App, h: &Hit) {
             lib(a).modal = Modal::Settings;
             redraw(a, RefreshMode::Ui);
         }
-        // What the eraser does: whole strokes, or precise (settings.ini eraser_mode).
+        // What the eraser does: whole strokes, precise, or Area (settings.ini eraser_mode).
         H_SET_ERASER => open_modal(a, Modal::EraserMode),
         H_ERASER_PICK => {
-            let pick = clampi(h.arg, 0, 1);
+            let pick = clampi(h.arg, 0, 2);
             if a.settings.eraser_mode != pick {
                 a.settings.eraser_mode = pick;
                 settings_save(&a.settings);
@@ -16020,6 +16020,15 @@ mod tests {
         );
         act(&mut a, &Hit { r: RECT_EMPTY, id: H_ERASER_PICK, arg: 1 });
         assert_eq!(a.settings.eraser_mode, 1);
+        assert_eq!(lib(&mut a).modal, Modal::Settings);
+        // the third choice, Area (2.4, issue #399): listed, picked, and named on the row
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_SET_ERASER, arg: 0 });
+        assert!(
+            a.lib.as_ref().unwrap().hits.h.iter().any(|h| h.id == H_ERASER_PICK && h.arg == 2),
+            "the eraser's Area choice"
+        );
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_ERASER_PICK, arg: 2 });
+        assert_eq!(a.settings.eraser_mode, 2);
         assert_eq!(lib(&mut a).modal, Modal::Settings);
         library_free(&mut a);
         canvas_free(&mut a.screen);

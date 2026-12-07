@@ -141,11 +141,15 @@ expect editor.zoomed is 1
 key 604 0 1
 wait 200
 expect editor.zoomed is 0
-# The eraser's mode
+# The eraser's mode: Whole strokes, Precise and Area in turn (Area since 2.4)
 key 313 0 1
 wait 60
 expect settings.eraser_mode is 1
 expect toast is Eraser: Precise
+key 313 0 1
+wait 60
+expect settings.eraser_mode is 2
+expect toast is Eraser: Area
 key 313 0 1
 wait 60
 expect settings.eraser_mode is 0
@@ -176,6 +180,28 @@ pen up 600 900
 wait 100
 expect editor.strokes is 2
 expect editor.erase_strokes is 1
+# Area: a loop drawn while L2 is down takes the ink it goes around, no ink of its own (the erase stroke over the
+# line stays, erasing nothing now, as the lasso's Delete leaves it); undo brings the line back
+key 313 0 1
+wait 60
+expect settings.eraser_mode is 2
+key 312 0 1
+pen down 200 500 0.6
+pen move 1000 500 0.6
+pen move 1000 1000 0.6
+pen move 200 1000 0.6
+pen move 200 520 0.6
+pen up 200 520
+wait 100
+keyup 312 0 1
+wait 60
+expect editor.strokes is 1
+expect editor.erase_strokes is 1
+expect editor.undo_kind is lasso
+expect editor.select is off
+action undo
+wait 100
+expect editor.strokes is 2
 key 313 0 1
 wait 60
 expect settings.eraser_mode is 0

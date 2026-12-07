@@ -147,7 +147,8 @@ pub struct Settings {
     /// settings.ini language=: "auto" (the Kindle's), or a code of i18n.h's list
     pub language: FixedStr<8>,
     /// the eraser (its button, the eraser end, side_button 1): 0 takes
-    /// whole strokes away, 1 the precise eraser (erase strokes)
+    /// whole strokes away, 1 the precise eraser (erase strokes), 2 Area (2.4: what a loop drawn
+    /// with it encloses goes at the lift)
     pub eraser_mode: i32,
     /// the drawing tools draw white ink (erase strokes, own texture)
     pub white: bool,
@@ -5515,7 +5516,8 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
             s.language.set_bytes(if known { v } else { b"auto" });
             keep_value("language", v, if known { None } else { Some("auto") });
         }
-        b"eraser_mode" => s.eraser_mode = keep_int("eraser_mode", v, 0, 1),
+        // (2, Area, since 2.4: 1.1 to 2.3 read it as 1, the precise eraser, and write the 2 back)
+        b"eraser_mode" => s.eraser_mode = keep_int("eraser_mode", v, 0, 2),
         b"white" => s.white = keep_bool("white", v),
         b"panel_tools" => pins_kv(s, "panel_tools", v),
         b"status_on" => s.status_on = keep_bool("status_on", v),

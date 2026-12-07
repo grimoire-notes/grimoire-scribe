@@ -190,19 +190,25 @@ pub static SIDE_BUTTON_LABELS: [&str; 4] = [
     n_("Draws white while writing"),
 ];
 
-/// What the eraser does (settings.ini eraser_mode 0 or 1): the row's short name, then the submenu's
+/// What the eraser does (settings.ini eraser_mode 0, 1 or 2): the row's short name, then the submenu's
 /// labels.
-pub static ERASER_NAMES: [&str; 2] = [
+pub static ERASER_NAMES: [&str; 3] = [
     // TRANSLATORS: Settings' Pen category, the row that opens the eraser's choices, with the choice in
     // use: "Eraser: Whole strokes".
     n_("Whole strokes"),
     n_("Precise"),
+    // TRANSLATORS: Settings' Pen category, the eraser row's third choice ("Eraser: Area", 2.4): the eraser
+    // draws a loop, and what the loop goes around is erased when the pen lifts.
+    n_("Area"),
 ];
-pub static ERASER_LABELS: [&str; 2] = [
+pub static ERASER_LABELS: [&str; 3] = [
     // TRANSLATORS: the eraser submenu's two choices: it takes every stroke it touches away whole, or
     // only what it touches (as white ink does).
     n_("Takes away whole strokes"),
     n_("Takes away only what it touches"),
+    // TRANSLATORS: the eraser submenu's third choice (2.4): the eraser draws a loop, and what the loop goes
+    // around is taken away when the pen lifts.
+    n_("Takes away what a loop goes around"),
 ];
 
 /// Darker lines in imported PDFs (settings.ini pdf_gamma, by `pdfwork::Gamma`'s index): the levels, as the row shows
@@ -401,7 +407,7 @@ mod tests {
         assert!(matches!(CATEGORIES[5].items[3].show, Show::Always));
         assert_eq!(DARKER_NAMES, ["Off", "Medium", "Strong"]);
         assert_eq!((SIDE_BUTTON_NAMES.len(), SIDE_BUTTON_LABELS.len()), (4, 4));
-        assert_eq!((ERASER_NAMES.len(), ERASER_LABELS.len()), (2, 2));
+        assert_eq!((ERASER_NAMES.len(), ERASER_LABELS.len()), (3, 3)); // (Area, the third, since 2.4)
         assert!(matches!(CATEGORIES[3].items[4].label, Label::InkEdges));
         assert!(matches!(CATEGORIES[3].items[4].show, Show::Always));
         assert_eq!(INK_EDGES_NAMES, ["Smooth", "Solid"]);

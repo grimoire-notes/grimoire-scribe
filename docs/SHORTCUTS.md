@@ -209,7 +209,8 @@ Actions, in the Buttons sheet's groups:
 - **Editing**: `undo`, `redo`, `tool:eraser` (pressed again, it goes back to the pen used before
   it), `hold-eraser` (Erase while held: while its key or button is down, a stroke the pen starts
   erases as its eraser end does, by the eraser's mode; one under way when it is let go keeps
-  erasing), `eraser-mode` (Whole strokes and Precise in turn, which a toast says), `white` (white
+  erasing; in the Area mode the stroke is the loop), `eraser-mode` (Whole strokes, Precise and Area
+  in turn, Area since 2.4, which a toast says: "Eraser: Area"), `white` (white
   ink on and off), `clear-page` (as the toolbar's broom: no question, one undo step; from a key,
   button or gesture a toast says "Page cleared. Undo brings it back.").
 - **Tools**: `tool:pencil`, `tool:mech`, `tool:charcoal`, `tool:ballpoint`, `tool:inkpen`,
@@ -484,7 +485,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `white` | Toggle | Editing | Key, pad, touch, shape, pen |
 | `index` | Menu | Index (read as `index-map`) | Key, pad, touch, shape, pen |
 | `hold-eraser` | Momentary | Editing | Key, pad, pen (hold/drag) |
-| `eraser-mode` | Toggle | Editing | Key, pad, touch, shape, pen |
+| `eraser-mode` | Cycle | Editing | Key, pad, touch, shape, pen |
 | `clear-page` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `first-page` | Step | Pages | Key, pad, touch, shape, pen |
 | `last-page` | Step | Pages | Key, pad, touch, shape, pen |

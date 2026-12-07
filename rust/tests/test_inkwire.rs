@@ -30,7 +30,7 @@ fn pen_stroke_follows_the_settings() {
     check!(pen_stroke(&s, true, false).act == PenAct::Whole);
     p = pen_stroke(&s, false, true);
     check!(p.act == PenAct::Ink && p.tool == TOOL_HIGHLIGHTER);
-    for mode in 0..2 {
+    for mode in 0..3 {
         for white in 0..2 {
             for side in 0..4 {
                 for cur in 0..TOOL_COUNT as i32 {
@@ -39,7 +39,12 @@ fn pen_stroke_follows_the_settings() {
                     s.side_button = side;
                     s.current_tool = ToolKind(cur);
                     s.draw_tool = TOOL_CHARCOAL;
-                    let eraser = if mode != 0 { PenAct::Precise } else { PenAct::Whole };
+                    // (2, Area, since 2.4: the loop, no stroke)
+                    let eraser = match mode {
+                        1 => PenAct::Precise,
+                        2 => PenAct::Area,
+                        _ => PenAct::Whole,
+                    };
                     let pen = if ToolKind(cur) == TOOL_ERASER { TOOL_CHARCOAL } else { ToolKind(cur) };
                     // The eraser end erases, whatever else.
                     for b in 0..2 {
@@ -141,8 +146,9 @@ fn eraser_size_follows_the_zoom() {
     }
 }
 
-// The new keys and side_button's fourth value go through settings.ini as they are; a value past
-// what this version has is used as the nearest one and written back as it was.
+// The new keys and side_button's fourth value go through settings.ini as they are, and eraser_mode's
+// third (2, Area, 2.4); a value past what this version has is used as the nearest one and written back
+// as it was.
 fn settings_round_trip() {
     let path = cformat!("%s/settings.ini", &store_root());
     let mut s = Settings::default();
@@ -154,12 +160,16 @@ fn settings_round_trip() {
     check!(settings_save(&s) == 0);
     let mut b = Settings::default();
     check!(settings_load(&mut b) == 0 && b.eraser_mode == 1 && b.white && b.side_button == 3);
-    let newer = "eraser_mode=2\nwhite=2\nside_button=5\n";
+    s.eraser_mode = 2;
+    check!(settings_save(&s) == 0);
+    check!(settings_load(&mut b) == 0 && b.eraser_mode == 2);
+    check!(settings_save(&b) == 0 && settings_load(&mut b) == 0 && b.eraser_mode == 2);
+    let newer = "eraser_mode=3\nwhite=2\nside_button=5\n";
     check!(write_file_atomic(&path, newer.as_bytes()) == 0);
-    check!(settings_load(&mut b) == 0 && b.eraser_mode == 1 && b.white && b.side_button == 3);
+    check!(settings_load(&mut b) == 0 && b.eraser_mode == 2 && b.white && b.side_button == 3);
     check!(settings_save(&b) == 0);
     let t = read_file(&path).map(|t| String::from_utf8_lossy(&t).into_owned());
-    check!(t.as_deref().is_some_and(|t| t.contains("\neraser_mode=2\n") && t.contains("\nwhite=2\n") && t.contains("\nside_button=5\n")));
+    check!(t.as_deref().is_some_and(|t| t.contains("\neraser_mode=3\n") && t.contains("\nwhite=2\n") && t.contains("\nside_button=5\n")));
     let _ = std::fs::remove_file(&path);
 }
 

@@ -34,6 +34,12 @@
   pen in use: its tool, tip, width, darkness and grain, every stroke keeping its shape and place, in one undo step.
   Erasing is left as it is, a resized selection takes the pen's own width, and the button is greyed while the pen
   would change nothing (#398).
+- **The eraser's Area mode** (#399). A third way the eraser works, beside Whole strokes and Precise: drawn with the
+  eraser, a loop takes away what it goes around when the pen lifts, as a lasso and Delete do, in one undo step. A
+  word the loop crosses is cut along it, the part outside kept. It works wherever the eraser does: the eraser's
+  button, the pen's eraser end, the pen's button set to erase and Erase while held. Pick it on the eraser's sizes
+  card (hold the eraser), in Pen feel's Eraser row or in Settings; the eraser-mode button now goes round all three.
+  Older versions read Area as Precise.
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the

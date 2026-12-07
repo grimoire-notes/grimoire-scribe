@@ -1,6 +1,6 @@
 //! Quick sizes (2.1, lane L1): a pen button on the toolbar held HOLD_MS opens a card beside it with five chips,
 //! each a width in millimetres drawn as a short stroke of that tool's own brush. A tap on a chip, or sliding the
-//! contact that opened the card onto one and lifting there, sets the tool's width and closes the card. The eraser's card has a second row, Whole strokes / Precise.
+//! contact that opened the card onto one and lifting there, sets the tool's width and closes the card. The eraser's card has a second row, Whole strokes / Precise / Area (Area since 2.4, issue #399).
 //! The Spray's has a second row of its five patterns (2.4, #389), each drawn as a short spray at its width now with
 //! the pattern's name under it; a pick sets the pattern for new Spray strokes (settings.ini spray_pattern=) and,
 //! like the eraser's row, leaves the card up.
@@ -17,8 +17,8 @@
 //! Layout (logical px at 300 dpi, scaled with ui_px): 24 px padding; a 64 px header (the tool's name at the
 //! left, its width now at the right); 12 px; the chip row, 170 px tall: five size chips, 160 x 170 each (a white
 //! well 136 x 100 with the sample, the width under it), 16 px apart. The eraser's second row is 110 px tall,
-//! 12 px under the chips; the Spray's pattern row is a chip row again, 12 px under the first. 912 x 294 px (the
-//! eraser's 416 tall, the Spray's 476).
+//! 12 px under the chips: its three modes, 277 px wide each, 16 px apart; the Spray's pattern row is a chip row
+//! again, 12 px under the first. 912 x 294 px (the eraser's 416 tall, the Spray's 476).
 
 use crate::prelude::*;
 
@@ -29,6 +29,10 @@ const QS_PATTERN: i32 = 4;
 
 /// The chips of a card.
 pub const QS_CHIPS: usize = 5;
+
+/// The eraser's modes on its card's second row, as settings.ini eraser_mode numbers them: Whole strokes, Precise
+/// and Area (2.4, issue #399).
+pub const QS_MODES: usize = 3;
 
 /// The full-pressure widths in millimetres of a tool's five chips, smallest first: the pens follow the ISO
 /// sqrt(2) pen-width series (each step about 1.4x), the ink pen steps about as much around its own default, the
@@ -204,8 +208,8 @@ pub fn quicksize_place(t: ToolKind, anchor: Rect, screen: Rect, panel: Rect, avo
 pub struct QsLayout {
     pub header: Rect,
     pub chips: [Rect; QS_CHIPS],
-    /// the eraser's Whole strokes and Precise (empty for a pen)
-    pub modes: [Rect; 2],
+    /// the eraser's Whole strokes, Precise and Area, by settings.ini eraser_mode (empty for a pen)
+    pub modes: [Rect; QS_MODES],
     /// the Spray's patterns, TIP_SPRAY_BLOTS first (empty for another tool)
     pub patterns: [Rect; SPRAY_PATTERNS as usize],
 }
@@ -218,13 +222,18 @@ pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
     for (i, c) in chips.iter_mut().enumerate() {
         *c = Rect { x: x + i as i32 * (u(160.0) + u(16.0)), y: row_y, w: u(160.0), h: u(170.0) };
     }
-    let mut modes = [RECT_EMPTY; 2];
+    let mut modes = [RECT_EMPTY; QS_MODES];
     if t == TOOL_ERASER {
+        // (the row shared out, 16 px between two, the last one ending where the chips do)
         let inner = card.w - 2 * u(24.0);
-        let w = (inner - u(16.0)) / 2;
+        let n = QS_MODES as i32;
+        let w = (inner - (n - 1) * u(16.0)) / n;
         let my = row_y + u(170.0) + u(12.0);
-        modes[0] = Rect { x, y: my, w, h: u(110.0) };
-        modes[1] = Rect { x: x + w + u(16.0), y: my, w, h: u(110.0) };
+        for (i, m) in modes.iter_mut().enumerate() {
+            let mx = x + i as i32 * (w + u(16.0));
+            let mw = if i + 1 == QS_MODES { x + inner - mx } else { w };
+            *m = Rect { x: mx, y: my, w: mw, h: u(110.0) };
+        }
     }
     let mut patterns = [RECT_EMPTY; SPRAY_PATTERNS as usize];
     if t == TOOL_SPRAY {
@@ -264,7 +273,7 @@ pub enum QsResult {
     None,
     /// a chip picked
     Chip(usize),
-    /// the eraser's Whole strokes (0) or Precise (1) picked
+    /// the eraser's Whole strokes (0), Precise (1) or Area (2) picked
     Mode(i32),
     /// a Spray pattern picked
     Pattern(u8),
@@ -383,16 +392,21 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
         hits_add(&mut q.hits, r, QS_CHIP, i as i32);
     }
     if t == TOOL_ERASER {
-        const MODES: [&str; 2] = [
-            // TRANSLATORS: the eraser's sizes card, the first choice of its second row: the eraser takes every
-            // stroke it touches away whole. The same words as Pen feel's Eraser row (468 px at 44 px).
+        const MODES: [&str; QS_MODES] = [
+            // TRANSLATORS: the eraser's sizes card, the first choice of its second row of three: the eraser takes
+            // every stroke it touches away whole. The same words as Pen feel's Eraser row (a button 277 px wide: 245
+            // px at 44 px, or two lines at 34 px).
             nc_("eraser", "Whole strokes"),
             // TRANSLATORS: the eraser's sizes card, the second choice of its second row: the eraser takes away
-            // only what it touches. The same words as Pen feel's Eraser row (468 px at 44 px).
+            // only what it touches. The same words as Pen feel's Eraser row (245 px at 44 px, or two lines at 34 px).
             nc_("eraser", "Precise"),
+            // TRANSLATORS: the eraser's sizes card, the third choice of its second row: the eraser draws a loop, and
+            // what the loop goes around is erased when the pen lifts. The same words as Pen feel's Eraser row (245 px
+            // at 44 px, or two lines at 34 px).
+            nc_("eraser", "Area"),
         ];
         let mode = a.settings.eraser_mode;
-        for i in 0..2 {
+        for i in 0..QS_MODES {
             let r = q.lay.modes[i];
             ui_button(&mut a.screen, r, IconKind::None, c_("eraser", MODES[i]), if mode == i as i32 { ButtonStyle::Selected } else { ButtonStyle::Plain });
             hits_add(&mut q.hits, r, QS_MODE, i as i32);
@@ -494,7 +508,7 @@ pub fn quicksize_pointer(q: &mut QuickSize, a: &mut App, ph: i32, ev: &InEvent, 
 }
 
 /// The centre of the card's control `name` for the runner's `tap panel`: `quicksize.0` to `quicksize.4`,
-/// the eraser's `quicksize.whole` and `quicksize.precise`, and the Spray's `quicksize.blots` to
+/// the eraser's `quicksize.whole`, `quicksize.precise` and `quicksize.area`, and the Spray's `quicksize.blots` to
 /// `quicksize.flecks` (settings.ini's names). None for another name or
 /// a card that is not up.
 pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> {
@@ -504,6 +518,7 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
     let r = match name {
         "whole" if q.tool == TOOL_ERASER => q.lay.modes[0],
         "precise" if q.tool == TOOL_ERASER => q.lay.modes[1],
+        "area" if q.tool == TOOL_ERASER => q.lay.modes[2],
         n if q.tool == TOOL_SPRAY && SPRAY_PATTERN_NAMES.contains(&n) => {
             q.lay.patterns[SPRAY_PATTERN_NAMES.iter().position(|&m| m == n)?]
         }
@@ -514,8 +529,8 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
 
 /// The runner's keys for the card, without "editor.quicksize.": "current" (the chip matching the tool's
 /// max width, 0 to 4, or -1), "chip.N" (its label), "rect" (`x y w h`, empty closed), "white" (1 while its
-/// samples are white on black), "mode" (the eraser's, 0 or 1) and "pattern" (the Spray's, settings.ini's name, empty
-/// for another card). false for another key.
+/// samples are white on black), "mode" (the eraser's, 0, 1 or 2) and "pattern" (the Spray's, settings.ini's name,
+/// empty for another card). false for another key.
 pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String, cap: usize) -> bool {
     let t = q.tool;
     if key == "current" {
@@ -818,12 +833,61 @@ mod tests {
                 assert_eq!(l.chips[4].x + l.chips[4].w + 24, card.x + card.w);
                 if t == TOOL_ERASER {
                     assert!(l.modes.iter().all(|m| rect_contains_rect(card, *m) && m.y >= l.chips[0].y + 170 + 12));
-                    assert!(!rect_overlaps(l.modes[0], l.modes[1]));
+                    // three in a row, 16 px apart, from the chips' left edge to their right one
+                    assert_eq!(l.modes[0].x, l.chips[0].x);
+                    assert_eq!(l.modes[2].x + l.modes[2].w, l.chips[4].x + l.chips[4].w);
+                    for k in 0..2 {
+                        assert_eq!(l.modes[k + 1].x - (l.modes[k].x + l.modes[k].w), 16);
+                        assert!(l.modes[k].w >= 277 && l.modes[k + 1].w >= 277, "{:?}", l.modes);
+                    }
                 } else {
-                    assert_eq!(l.modes, [RECT_EMPTY; 2]);
+                    assert_eq!(l.modes, [RECT_EMPTY; QS_MODES]);
                 }
             }
         }
+    }
+
+    /// The eraser's three modes (Area since 2.4, issue #399) fit their buttons, picked or not, in every look and
+    /// language (the card has the same size on every screen at a dpi): drawn, the fit check (font_set_overflow_hook,
+    /// make l10n-check's) hears of none of their labels cut short.
+    #[test]
+    fn the_eraser_modes_fit_their_buttons() {
+        thread_local! {
+            static CUTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        fn hear(text: &str, _need: i32, _have: i32) {
+            CUTS.with(|c| c.borrow_mut().push(text.to_string()));
+        }
+        up();
+        assert_eq!(font_init(), 0);
+        let mut a = App { w: UP.w, h: UP.h, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, UP.w, UP.h), 0);
+        settings_default(&mut a.settings);
+        let mut q = QuickSize::default();
+        quicksize_open(&mut q, TOOL_ERASER, Rect { x: 1700, y: 600, w: 112, h: 112 }, UP, Rect { x: 1690, y: 220, w: 128, h: 1520 }, &[CORNER], 1.0);
+        font_set_overflow_hook(Some(hear));
+        const STYLES: [(UiTheme, usize); 5] = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+        for (theme, family) in STYLES {
+            ui_set_theme(theme);
+            font_set_family(family);
+            for l in 0..crate::i18n::i18n_language_count() {
+                let lang = crate::i18n::i18n_language_code(l).unwrap();
+                crate::i18n::i18n_set(lang);
+                for mode in 0..QS_MODES as i32 {
+                    a.settings.eraser_mode = mode;
+                    CUTS.with(|c| c.borrow_mut().clear());
+                    quicksize_draw(&mut q, &mut a);
+                    assert_eq!(q.hits.h.iter().filter(|h| h.id == QS_MODE).count(), QS_MODES);
+                    let ours: Vec<&str> = ["Whole strokes", "Precise", "Area"].iter().map(|m| c_("eraser", m)).collect();
+                    let cut: Vec<String> = CUTS.with(|c| c.borrow().iter().filter(|t| ours.contains(&t.as_str())).cloned().collect());
+                    assert!(cut.is_empty(), "{theme:?} {family} {lang} mode {mode}: cut short {cut:?}");
+                }
+            }
+        }
+        font_set_overflow_hook(None);
+        font_set_family(0);
+        ui_set_theme(UiTheme::Gothic);
+        crate::i18n::i18n_set("en");
     }
 
     /// The probe's names and the runner's control points.
@@ -833,7 +897,7 @@ mod tests {
         let mut q = QuickSize::default();
         assert_eq!(quicksize_control_point(&q, "0"), None);
         quicksize_open(&mut q, TOOL_ERASER, Rect { x: 1700, y: 600, w: 112, h: 112 }, UP, Rect { x: 1690, y: 220, w: 128, h: 1520 }, &[CORNER], 1.0);
-        for n in ["0", "1", "2", "3", "4", "whole", "precise"] {
+        for n in ["0", "1", "2", "3", "4", "whole", "precise", "area"] {
             assert!(quicksize_control_point(&q, n).is_some(), "{n}");
         }
         assert_eq!(quicksize_control_point(&q, "5"), None);
@@ -841,6 +905,7 @@ mod tests {
         assert_eq!(quicksize_control_point(&q, "nope"), None);
         quicksize_open(&mut q, TOOL_PENCIL, Rect { x: 1700, y: 600, w: 112, h: 112 }, UP, Rect { x: 1690, y: 220, w: 128, h: 1520 }, &[CORNER], 1.0);
         assert_eq!(quicksize_control_point(&q, "whole"), None);
+        assert_eq!(quicksize_control_point(&q, "area"), None);
         let mut st = Settings::default();
         tool_params_default(TOOL_PENCIL, &mut st.tools[TOOL_PENCIL.0 as usize]);
         let mut out = String::new();
