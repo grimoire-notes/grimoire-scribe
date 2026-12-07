@@ -1690,7 +1690,9 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     // The picture pick over the page (#146): files.* as the Library's; the sheet's From a file... tile and Back
     if let Some(n)=name.strip_prefix("files.") {return s.files.open.then(||s.files.point(n)).flatten();}
     if let Some(n)=name.strip_prefix("templates.") {return (s.ts.open && !s.files.open).then(||tplsheet_point(&s.ts,n)).flatten();}
-    // The Stickers sheet (issue #403): stickers.tile.N, stickers.prev, stickers.next, stickers.cancel
+    // The Stickers sheet (issue #403): stickers.tile.N, stickers.prev, stickers.next, stickers.cancel, stickers.edit,
+    // stickers.rename, stickers.delete, stickers.ask.delete, stickers.ask.keep; Rename's keys, stickers.kb.KEY.
+    if let Some(k)=name.strip_prefix("stickers.kb.") {return kb_key_point(&s.stk.kb, k);}
     if let Some(n)=name.strip_prefix("stickers.") {return stickersheet_point(&s.stk,n);}
     // The card's keyboard while it types a name: card.key.shift, card.key.t, card.key.done.
     if let Some(k)=name.strip_prefix("card.key.") {
@@ -1989,7 +1991,7 @@ fn stickers_picked(a: &mut App) {
         Ok(g) => g,
         Err(e) => {
             qlog!("stickers: a sticker not placed (%s)", sticker_err_name(e));
-            app_toast(a, sticker_err_text(e), 3000);
+            app_toast(a, &sticker_err_text(e), 3000);
             return;
         }
     };
@@ -1997,6 +1999,37 @@ fn stickers_picked(a: &mut App) {
     if sel_place_sticker(a, g) {
         qlog!("stickers: a sticker placed n=%d ms=%u", n, now_ms().wrapping_sub(t0));
     }
+}
+
+/// What the Stickers sheet asked after a contact or Back (stickersheet_pointer, stickersheet_back), d its rect: a
+/// sticker placed, the sheet closed, Rename's keyboard gone (the page under it composed again), or a change drawn.
+fn stickers_result(a: &mut App, r: SkResult, d: Rect) {
+    match r {
+        SkResult::Picked => {
+            compose(a, d);
+            app_invalidate(a, d, RefreshMode::Ui);
+            stickers_picked(a);
+        }
+        SkResult::Cancel => {
+            stickersheet_close(&mut ed(a).stk);
+            compose(a, d);
+            app_invalidate(a, d, RefreshMode::Ui);
+        }
+        SkResult::Redraw => {
+            compose(a, d);
+            app_invalidate(a, d, RefreshMode::Ui);
+        }
+        SkResult::Changed | SkResult::None if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        _ => {}
+    }
+}
+
+/// Back, Go back or Close menu with the Stickers sheet up: one layer of it goes (Rename's keyboard, the Delete
+/// question, Edit), or the sheet from its tiles.
+fn stickers_back(a: &mut App) {
+    let mut d = RECT_EMPTY;
+    let r = with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_back(stk, a, &mut d));
+    stickers_result(a, r, d);
 }
 
 /// Display data only: no mutable editor state escapes to the status renderer.
@@ -2099,11 +2132,11 @@ fn touch_context(a: &App) {
     }
     let Some(s) = a.ed.as_deref() else { return };
     let pans = s.open && !sheet_open(s);
-    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open;
+    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open;
     // The pen's hand rests on the page alone: nothing over it, and never on its panel or the strip.
     let ink = pans && a.scr == ScreenId::Editor && !keyboard_open && matches!(s.lm.state, LmState::Off | LmState::Armed | LmState::Lasso);
     let strip = if matches!(s.lm.state, LmState::Armed | LmState::Lasso) { s.lm.strip } else { RECT_EMPTY };
-    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
+    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
     input_touch_context(TgView {
         scrolls_v: pans && (a.h - status_reserved(a)) as f32 / s.zoom < s.pgh as f32 - 0.5,
         scrolls_h: pans && a.w as f32 / s.zoom < s.pgw as f32 - 0.5,
@@ -4154,8 +4187,10 @@ fn draw_menus(a: &mut App, r: Rect) {
         with_modal(a, |s| &mut s.ts, tplsheet_draw);
     }
     let s = ed_ref(a);
-    if s.stk.open && rect_overlaps(r, s.stk.rect) {
-        with_modal(a, |s| &mut s.stk, stickersheet_draw);
+    if s.stk.open && (rect_overlaps(r, s.stk.rect) || (s.stk.kb.open && rect_overlaps(r, s.stk.kb.area))) {
+        with_modal(a, |s| &mut s.stk, stickersheet_draw); // (Rename's keyboard over it too, and the toasts above it)
+    } else if s.stk.open && s.stk.kb.open {
+        a.toast_floor = s.stk.kb.area.y;
     }
     let s = ed_ref(a);
     if s.dm.open && rect_overlaps(r, s.dm.rect) {
@@ -11061,6 +11096,9 @@ fn close_front(a: &mut App, draw: bool) {
     }
     if s.stk.open {
         r = rect_union(r, s.stk.rect);
+        if s.stk.kb.open {
+            r = rect_union(r, s.stk.kb.area);
+        }
     }
     if s.dm.open {
         r = rect_union(r, s.dm.rect);
@@ -11124,7 +11162,7 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
     if !s.open {
         return None;
     }
-    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
+    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
 }
 
 /// Where a key pressed on the notebook acts (actions.rs app_place): its Graph, its Pages view, else the page.
@@ -11303,6 +11341,19 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             return false;
         }
         qs_close(a);
+    }
+    // The Stickers sheet in Edit (issue #403): Close menu and Back go back one layer of it (Rename's keyboard, the
+    // Delete question, Edit itself); with the keyboard or the question up nothing else acts.
+    let k = &ed_ref(a).stk;
+    if k.open && (k.edit || k.asking || k.kb.open) {
+        if action == SHORTCUT_CLOSE_MENU || action == SHORTCUT_GO_BACK || action == SHORTCUT_BACK {
+            stickers_back(a);
+            return true;
+        }
+        let k = &ed_ref(a).stk;
+        if k.asking || k.kb.open {
+            return false;
+        }
     }
     let Some(s) = a.ed.as_deref_mut() else { return false ;
     };
@@ -13141,7 +13192,7 @@ pub fn editor_event(a: &mut App, ev: &InEvent) {
 /// Whether a gesture on the page (or Space, which does what two fingers up do) is refused now: no page open, or
 /// a keyboard of the Pages view, Find, New page..., the long-press card or the count pad being typed on.
 fn gestures_refused(s: &EditorState) -> bool {
-    !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open
+    !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open
 }
 
 fn editor_gesture(a: &mut App, ev: &InEvent) {
@@ -13524,7 +13575,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
         if s.stk.open {
             s.owner = Owner::Stickers;
             let mut d = RECT_EMPTY;
-            with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_pointer(stk, a, 0, ev.x, ev.y, ev.t_ms, &mut d));
+            with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_pointer(stk, a, 0, ev, &mut d));
             return;
         }
         if s.paper_open {
@@ -13959,21 +14010,11 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
         }
         Owner::Stickers => {
             let mut d = RECT_EMPTY;
-            let r = with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_pointer(stk, a, ph, ev.x, ev.y, ev.t_ms, &mut d));
+            let r = with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_pointer(stk, a, ph, ev, &mut d));
             if ph == 2 {
                 ed(a).owner = Owner::None;
             }
-            if r == SkResult::Picked {
-                compose(a, d);
-                app_invalidate(a, d, RefreshMode::Ui);
-                stickers_picked(a);
-            } else if r == SkResult::Cancel {
-                stickersheet_close(&mut ed(a).stk);
-                compose(a, d);
-                app_invalidate(a, d, RefreshMode::Ui);
-            } else if !rect_is_empty(d) {
-                app_invalidate(a, d, RefreshMode::Ui);
-            }
+            stickers_result(a, r, d);
         }
         Owner::Display => {
             let mut d = RECT_EMPTY;
@@ -14305,6 +14346,13 @@ pub fn editor_tick(a: &mut App, now: u32) {
     let s = ed(a);
     if s.open && s.owner == Owner::None && s.stk.open && with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_tick(stk, a, now, &mut d)) {
         app_invalidate(a, d, RefreshMode::Ui);
+    }
+    // (and its Rename's keyboard: a held delete's repeats, its grayscale refresh once typing pauses)
+    let s = ed(a);
+    if s.open && s.stk.open && s.stk.kb.open {
+        let mut kb = s.stk.kb;
+        app_keyboard_tick(a, &mut kb, now);
+        ed(a).stk.kb = kb;
     }
     if ed(a).open {
         with_pv(a, |pv, a, nb, nav| pagesview_tick(pv, a, nb, nav, now));
@@ -21003,6 +21051,112 @@ mod tests {
         assert_eq!(ed_ref(&a).sel.state, SelState::Off);
         assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
         assert_eq!(undo_depth(&mut a), depth);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The Stickers sheet keeps the library (the owner, 2026-12-07): its header counts them; Edit chooses tiles; Rename
+    // names the one chosen on the keyboard (a name another sticker has, in any case, refused with the keyboard kept up;
+    // a hardware key types too); Delete moves one to Grimoire's trash at once, several after a question that must be
+    // seen first; Back leaves one layer at a time; and Files' Trash restores what went.
+    #[test]
+    fn the_sticker_sheet_renames_and_deletes() {
+        let root = fhold_root("sticker-edit");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        for t in [2000, 2100, 2200] {
+            tap_bar(&mut a, SelBtn::SaveSticker, t);
+        }
+        sel_off(&mut a);
+        app_toast_dismiss(&mut a);
+        let probe = |a: &App, k: &str| stickersheet_probe(&ed_ref(a).stk, k).unwrap();
+        let tap = |a: &mut App, name: &str| {
+            let (x, y) = editor_panel_point(a, &format!("stickers.{name}")).unwrap_or_else(|| panic!("stickers.{name}"));
+            finger(a, InType::TouchDown, x, y);
+            finger(a, InType::TouchUp, x, y);
+            app_flush(a);
+        };
+        stickers_open(&mut a);
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "title"), "Stickers (3)");
+        assert_eq!(probe(&a, "names"), "Sticker 3|Sticker 2|Sticker 1");
+        assert!(stickersheet_point(&ed_ref(&a).stk, "rename").is_none(), "no Rename before Edit");
+        tap(&mut a, "edit");
+        assert_eq!((probe(&a, "edit"), probe(&a, "chosen")), ("1".into(), String::new()));
+        assert!(stickersheet_point(&ed_ref(&a).stk, "cancel").is_none(), "Edit's row has Rename and Delete");
+        tap(&mut a, "tile.0");
+        assert!(ed_ref(&a).stk.open && ed_ref(&a).sel.state == SelState::Off, "a tile in Edit is chosen, not placed");
+        assert_eq!(probe(&a, "chosen"), "Sticker 3");
+        tap(&mut a, "tile.1");
+        assert_eq!(probe(&a, "chosen"), "Sticker 3|Sticker 2");
+        assert!(stickersheet_point(&ed_ref(&a).stk, "rename").is_none(), "Rename for one sticker only");
+        tap(&mut a, "tile.1");
+        // Rename: the name taken (in another case) is refused, the keyboard staying with it
+        tap(&mut a, "rename");
+        assert_eq!((probe(&a, "keyboard"), probe(&a, "text")), ("1".into(), "Sticker 3".into()));
+        assert!(editor_keyboard_area(&a).is_some());
+        tap(&mut a, "kb.del");
+        assert!(app_type_text(&mut a, KbInput::Char('1' as u32)), "a hardware key types on it");
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "text"), "Sticker 1");
+        tap(&mut a, "kb.done");
+        assert_eq!(a.toast.as_str(), "That name is taken.");
+        assert_eq!((probe(&a, "keyboard"), probe(&a, "text")), ("1".into(), "Sticker 1".into()));
+        assert!(a.toast_floor > 0 && a.toast_floor == ed_ref(&a).stk.kb.area.y, "the toast above the keyboard");
+        tap(&mut a, "kb.del");
+        tap(&mut a, "kb.9");
+        tap(&mut a, "kb.done");
+        assert_eq!(probe(&a, "keyboard"), "0");
+        assert_eq!(probe(&a, "names"), "Sticker 9|Sticker 2|Sticker 1");
+        assert_eq!(probe(&a, "chosen"), "Sticker 9");
+        assert!(sticker_read("Sticker 9.qpg").is_ok());
+        assert!(canvas_fresh(&a));
+        // Back: the keyboard, then Edit, one at a time; the sheet stays
+        tap(&mut a, "rename");
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert_eq!((probe(&a, "keyboard"), probe(&a, "edit")), ("0".into(), "1".into()));
+        assert_eq!(probe(&a, "names"), "Sticker 9|Sticker 2|Sticker 1", "a rename cancelled renames nothing");
+        assert!(editor_shortcut(&mut a, SHORTCUT_CLOSE_MENU));
+        assert_eq!((probe(&a, "sheet"), probe(&a, "edit")), ("1".into(), "0".into()));
+        // Delete two: asked first; a tap before the question was shown answers nothing
+        tap(&mut a, "edit");
+        tap(&mut a, "tile.0");
+        tap(&mut a, "tile.1");
+        tap(&mut a, "delete");
+        assert_eq!(probe(&a, "asking"), "1");
+        let (dx, dy) = editor_panel_point(&mut a, "stickers.ask.delete").unwrap();
+        a.asked = Asked::Shown(now_ms());
+        finger(&mut a, InType::TouchDown, dx, dy);
+        finger(&mut a, InType::TouchUp, dx, dy);
+        assert_eq!((probe(&a, "asking"), stickers_list().len()), ("1".into(), 3), "not seen yet: nothing deleted");
+        a.asked = Asked::Shown(now_ms().wrapping_sub(2000));
+        tap(&mut a, "ask.keep");
+        assert_eq!((probe(&a, "asking"), probe(&a, "chosen")), ("0".into(), "Sticker 9|Sticker 2".into()));
+        tap(&mut a, "delete");
+        a.asked = Asked::Shown(now_ms().wrapping_sub(2000));
+        tap(&mut a, "ask.delete");
+        assert_eq!(probe(&a, "asking"), "0");
+        assert_eq!((probe(&a, "names"), probe(&a, "title")), ("Sticker 1".into(), "Stickers (1)".into()));
+        let place = crate::pdfimport::own_folder_shown("trash");
+        assert_eq!(a.toast.as_str(), format!("Moved 2 stickers to {place}"));
+        // Delete one: at once, no question; the library empty, Edit left
+        tap(&mut a, "tile.0");
+        tap(&mut a, "delete");
+        assert_eq!(probe(&a, "asking"), "0");
+        assert_eq!(a.toast.as_str(), format!("Moved to {place}"));
+        assert_eq!((probe(&a, "names"), probe(&a, "edit"), probe(&a, "title")), (String::new(), "0".into(), "Stickers".into()));
+        assert!(stickersheet_point(&ed_ref(&a).stk, "edit").is_none(), "no Edit with nothing to edit");
+        assert!(canvas_fresh(&a));
+        // Files' Trash restores them to grimoire/stickers
+        let parent = root.parent().unwrap().to_str().unwrap().to_string();
+        let st = crate::fsview::FsStorage::open(&parent, root.to_str().unwrap()).unwrap();
+        let entries: Vec<_> = std::fs::read_dir(root.join("trash")).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().into_string().unwrap()).collect();
+        assert_eq!(entries.len(), 3);
+        for e in &entries {
+            assert!(st.restore(e.as_bytes()).is_ok(), "{e}");
+        }
+        let mut names: Vec<String> = stickers_list().into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["Sticker 1", "Sticker 2", "Sticker 9"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

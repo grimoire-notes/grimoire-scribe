@@ -2976,7 +2976,7 @@ fn sel_save_sticker(a: &mut App) {
             qlog!("lasso: sticker saved n=%d carried=%d ms=%u", g.ink as i32, g.carried as i32, now_ms().wrapping_sub(t0));
         }
         Err(e) => {
-            app_toast(a, sticker_err_text(e), 3000);
+            app_toast(a, &sticker_err_text(e), 3000);
             qlog!("lasso: sticker not saved (%s)", sticker_err_name(e));
         }
     }

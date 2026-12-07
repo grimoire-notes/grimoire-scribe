@@ -80,28 +80,27 @@ Decided by lane #397, the owner to confirm:
 - **Not run on a Scribe**: the hold on a cell, the keyboard over the picker, and the toolbar button's name at
   its small size.
 
-## Stickers (2.4, issue #403): what waits, and what is for the owner
+## Stickers (2.4, issue #403): what waits
 
 Built: Save sticker in the selection's bar (its second row), the sticker library in `grimoire/stickers` (docs/FORMAT.md,
 Stickers), the tool picker's Stickers and its sheet of tiles with previews, a tap placing a sticker centred and
-selected in one undo step, and the folder writable in Files (docs/DESIGN.md, Stickers). Waiting (the brief's first
-slice left these for later):
+selected in one undo step, and the sheet as the place the library is kept: its header counts the stickers and has
+Edit, which chooses tiles to rename (on the keyboard) or delete (to Grimoire's trash, asking first for more than one)
+(docs/DESIGN.md, Stickers). The owner's rulings of 2026-12-07: 500 stickers and 4 MiB a sticker (the clipboard's 20,000
+strokes stay, which the 128 x 128 pixel art of #406 fits); the bar's second row at six buttons as built (Classic at
+37.5 px); Files keeps sticker files out of its default list (a collection, not a folder of files: All files shows
+them); a sticker is saved at once as "Sticker N", renamed on the sheet. Waiting:
 
-- **Rename and delete on the sheet**: Files does both for now (with All files: a sticker is not a file Files opens,
-  so its default Show leaves it out). Listing `*.qpg` in `grimoire/stickers` without All files would be a small change
-  in browser.rs `build_rows`.
+- **Sticker packs** (the owner's direction, 2026-12-07: "a great community function"; for a later issue): share and
+  install sets of stickers through the Package Store catalog (a package kind of its own, or a widget/app package's
+  assets), import and export over Wi-Fi share.
 - **Built-in stickers**, shipped with Grimoire, beside the owner's.
-- **Ordering**: the library is newest first by file time; no manual order, pinning or folders.
+- **Ordering, favourites and sections**: the library is newest first by file time; no manual order, pinning,
+  favourites or sections.
 - **A preview cache on disk**: previews are drawn again each time the sheet opens, one a tick (fast for small
   stickers; a dense one takes longer).
 - **A bindable action** (a shortcut, a gesture or a pen button to open the sheet or save a sticker).
 - **A button in the bar's first row** for Save sticker, or one on the panel.
-- **Sharing stickers over Wi-Fi** (the Share page).
-- **For the owner to confirm**: 2 MiB a sticker (and the clipboard's 20,000 strokes); 200 stickers; "Sticker N" as
-  the name given, with no keyboard asking for one at the save.
-- **For the owner**: with Save sticker the sixth button of the bar's second row, Classic draws that row at 37.5 px
-  (35.5 on 1404 x 1872) where it drew five at the usual 44 px; Gothic stays at 34.8. A wider bar on the larger
-  screens would give Classic its 44 px back.
 - **At the merge**: Owner::Stickers is 25, as #409's Owner::SavedName: whichever merges second renumbers its own (a
   discriminant given twice does not compile, and owner_name's list grows by one each). P_PICK_STICKERS is 90, clear of
   #409's 67 to 72 and #401's 80.
