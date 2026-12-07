@@ -2,6 +2,12 @@
 
 ## 2.4.0 (unreleased)
 
+- **User layers in the page format** (#408). The page format and the renderer learn user layers, with no tool to
+  make one yet: a layer is a run of a page's strokes opened by a marked floor marker, and the safe chunk `layr` holds
+  which layers are hidden and their names. A hidden layer is left out of every drawing and export, and a layer's
+  eraser takes away only that layer's ink while white ink paints over the layers below. Older versions keep every
+  byte (2.0.0-beta.2 to 2.3 draw every layer, hidden ones too), a page drawn with 16 layers takes the memory and time
+  of the same strokes in one, and every page without layers stays byte for byte as it was.
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the
