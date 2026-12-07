@@ -242,8 +242,9 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // until the layer controls ship (page.rs LAYERS_HIDE off), as a version before user layers draws it; turning
 // LAYERS_HIDE on records it again. (Each lane alone recorded its own: 0x6aa4_0c3e_710f_195f for #388 to #400,
 // 0xe050_86c0_cb3a_fcec for #394, 0x10fd_e49b_953d_b1cd for #408 (0x81ce_36ca_8b86_5ca9 while the hidden layer was
-// left out); this is the merged renderer's, as test_golden measures it.)
-const K_RENDER_FINGERPRINT: u64 = 0x51d6_9aa9_e6d1_3856;
+// left out); this is the merged renderer's, as test_golden measures it: 0x51d6_9aa9_e6d1_3856 while the hidden layer
+// was left out.)
+const K_RENDER_FINGERPRINT: u64 = 0x9a43_4840_f2f6_80c5;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();

@@ -252,8 +252,9 @@ Waiting:
   SHADOW_TILE blocks (tile_mask_round_blocks).
 - **SHADOW_TILE twice**: canvas.rs's must equal brush.rs's private one; brush.rs can take canvas.rs's once the brush
   lanes (#388, #389, #400) merge.
-- **The renderer fingerprint**: L0 recorded 0x81ce_36ca_8b86_5ca9; with the other 2.4 lanes merged (the integration
-  branch, 2026-12-07) it is 0x51d6_9aa9_e6d1_3856, to be recorded again if the merges into main draw otherwise.
+- **The renderer fingerprint**: L0 recorded 0x81ce_36ca_8b86_5ca9 (0x10fd_e49b_953d_b1cd with the hidden layer
+  drawn); with the other 2.4 lanes merged (the integration branch, 2026-12-07) it is 0x9a43_4840_f2f6_80c5, to be
+  recorded again if the merges into main draw otherwise.
 - **Drawing opacity** by FORMAT.md's rule (layer_opacity_blend): the layer's floor kept in a room from its marker to
   the layer's end, the blend at the layer's end over the pixels its strokes reached.
 - **Links in hidden layers**: nav.rs makes a link's box from its ink whatever layer it is in, so a link whose ink is
