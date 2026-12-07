@@ -277,12 +277,12 @@ fn ink_pen_is_stored_as_the_fineliners_variant() {
     page_add(&mut p, s);
     let f = own_feel(TOOL_INK_PEN);
     restyle_on(&mut p, &[0], TOOL_INK_PEN, &f);
-    // in memory the Ink pen's own tool and first tip, ext[2]'s flags kept
-    check!(p.strokes[0].tool == TOOL_INK_PEN && p.strokes[0].ext == [0, 0, 0x60]);
+    // in memory the Ink pen's own tool and its current tip (the real-ink tip since 2.4, #388), ext[2]'s flags kept
+    check!(p.strokes[0].tool == TOOL_INK_PEN && p.strokes[0].ext == [0, 0, 0x60 | brush_tip_current(TOOL_INK_PEN)]);
     let mut file = Vec::new();
     check!(page_serialize(&p, &mut file) == 0);
     // (a version 1 page: its 16 bytes and the stroke count, then the record: tool, ext[3], seed, the 13 floats)
-    check!(file[20] == TOOL_FINELINER.0 as u8 && file[21..24] == [0, 0, 0x60 | TIP_FINELINER_INK]);
+    check!(file[20] == TOOL_FINELINER.0 as u8 && file[21..24] == [0, 0, 0x60 | TIP_FINELINER_INK_WET]);
     check!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]) == 0x71);
     let mut back = None;
     check!(page_deserialize(&file, &mut back) == 0);

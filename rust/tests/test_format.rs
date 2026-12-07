@@ -827,7 +827,8 @@ fn settings_carry_unknown_lines() {
 // such a version reads (a tool's `<tool>.`, `pen.`, `touch.`), so the rule of settings_carry_unknown_lines keeps
 // them as lines it does not know; and a file with no saved pen gains no line at all. What this version cannot use
 // of a later one's goes back as it was: a pen of a tool it lacks, the pens past its twelve, a field it lacks, a value
-// past its range, a number it would not write, a pin of a pen it does not keep.
+// past its range, a number it would not write, a pin of a pen it does not keep. (The tool no version has is `smudge`:
+// the Spray, a later version's tool when this test was written, is one since 2.4, #388.)
 fn saved_pens_carried() {
     let path = format!("{}/settings.ini", store_root());
     unlink(&path);
@@ -836,7 +837,8 @@ fn saved_pens_carried() {
     let t = file_text(&path).unwrap_or_default();
     check!(!t.contains("saved_pen") && !t.contains("panel_saved_pens"));
     // Every key of a saved pen as this version writes it is one a 2.3 build does not know.
-    s.current_tool = TOOL_FOUNTAIN;
+    // (a pen the picker offers: since 2.4, #388, the Fountain pen is offered nowhere, so a saved pen cannot be one)
+    s.current_tool = TOOL_CALLIGRAPHY;
     check!(settings_saved_add(&mut s, "Nib").is_some() && settings_toggle_saved_pin(&mut s, 1) && settings_save(&s) == 0);
     let t = file_text(&path).unwrap_or_default();
     let ours: Vec<&str> = t.lines().filter(|l| l.starts_with("saved_pen.") || l.starts_with("panel_saved_pens=")).collect();
@@ -848,7 +850,7 @@ fn saved_pens_carried() {
     }
     // A later version's file.
     let f = "saved_pen.3.name=Fog\n\
-             saved_pen.3.tool=spray\n\
+             saved_pen.3.tool=smudge\n\
              saved_pen.3.size_max_mm=4\n\
              saved_pen.1.name=Soft\n\
              saved_pen.1.tool=pencil\n\
@@ -873,7 +875,7 @@ fn saved_pens_carried() {
         // written back as it was, on every save while untouched
         check!(settings_save(&s) == 0);
         let t = file_text(&path).unwrap_or_default();
-        for l in ["saved_pen.3.name=Fog", "saved_pen.3.tool=spray", "saved_pen.3.size_max_mm=4", "saved_pen.01.name=Leading zero",
+        for l in ["saved_pen.3.name=Fog", "saved_pen.3.tool=smudge", "saved_pen.3.size_max_mm=4", "saved_pen.01.name=Leading zero",
                   "saved_pen.x.name=No number", "saved_pen.5.name=No tool", "saved_pen.1.grain=7", "saved_pen.1.colour=12",
                   "saved_pen.1.tip=20", "saved_pen.1.white=2", "panel_saved_pens=3,1,1,44", "saved_pen.1.name=Soft"] {
             check!(has_line(&t, l) == 1);
@@ -886,7 +888,7 @@ fn saved_pens_carried() {
     check!(settings_saved_add(&mut s, "Wide") == Some(2) && settings_saved_add(&mut s, "Wider") == Some(4));
     check!(settings_toggle_saved_pin(&mut s, 4) && settings_save(&s) == 0);
     let t = file_text(&path).unwrap_or_default();
-    check!(has_line(&t, "panel_saved_pens=1,4") == 1 && has_line(&t, "saved_pen.3.tool=spray") == 1);
+    check!(has_line(&t, "panel_saved_pens=1,4") == 1 && has_line(&t, "saved_pen.3.tool=smudge") == 1);
     // Deleted, its kept values and the field this version lacks go with it.
     check!(settings_saved_delete(&mut s, 1) && settings_save(&s) == 0);
     let t = file_text(&path).unwrap_or_default();

@@ -840,7 +840,8 @@ fn saved_pens() {
     check!(has_pins_line(&path, "saved_pen.1.name=HB, sketch = soft") && has_pins_line(&path, "saved_pen.1.tool=pencil"));
     check!(has_pins_line(&path, "saved_pen.1.size_max_mm=0.3500") && has_pins_line(&path, "saved_pen.1.grain=0.9000"));
     check!(has_pins_line(&path, "saved_pen.2.tool=marker") && has_pins_line(&path, "saved_pen.2.white=1"));
-    check!(has_pins_line(&path, "saved_pen.2.tip=0") && has_pins_line(&path, "panel_saved_pens=2"));
+    // (the marker's current tip: real ink's since 2.4, #388)
+    check!(has_pins_line(&path, &format!("saved_pen.2.tip={}", brush_tip_current(TOOL_MARKER))) && has_pins_line(&path, "panel_saved_pens=2"));
     check!(find(&t, "saved_pen.1.").is_some() && find(&t, "saved_pen.1.") < find(&t, "saved_pen.2."));
     let mut back = Settings::default();
     check!(settings_load(&mut back) == 0 && settings_saved_count(&back) == 2);
