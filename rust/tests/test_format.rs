@@ -1391,6 +1391,249 @@ fn shader_strokes_are_the_highlighters_variant() {
     check!(q.is_some_and(|q| q.strokes[0].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[0]) == TIP_HIGHLIGHTER_SHADER + 1));
 }
 
+// ---- user layers (docs/FORMAT.md, User layers; issue #408) ----
+
+// A page of three user layers as the editor writes them: the bottom layer's ink and precise erasure (floor 0); layer 1's
+// ink, its precise erasure scoped to floor 1 and white ink (unscoped: white is a colour); layer 2's ink, named and hidden.
+// So its top layer is hidden, and a landing marker goes last in its file.
+fn layered_page() -> Box<Page> {
+    let mut p = page_new(1860, 2480, PAPER_MEDIUM);
+    page_add(&mut p, wave(TOOL_PENCIL, 300.0, 11, None));
+    page_add(&mut p, wave(TOOL_ERASER, 320.0, 0x00ABCDEF, None));
+    page_add(&mut p, layer_marker_new(1));
+    page_add(&mut p, wave(TOOL_BALLPOINT, 600.0, 22, None));
+    page_add(&mut p, wave(TOOL_ERASER, 620.0, 0x00123456, Some(&[0, 1, 0])));
+    page_add(&mut p, wave(TOOL_ERASER, 640.0, ((TOOL_CHARCOAL.0 + 1) as u32) << 24 | 0x77, None));
+    page_add(&mut p, layer_marker_new(2));
+    page_add(&mut p, wave(TOOL_MARKER, 900.0, 33, None));
+    check!(page_layer_set_hidden(&mut p, 2, true) && page_layer_set_name(&mut p, 2, "Notes"));
+    p
+}
+
+// A chunk's bytes alone.
+fn chunk_bytes(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut v = Vec::new();
+    chunk(&mut v, tag, payload);
+    v
+}
+
+// What every version does with a layered page. The file: the layer markers with ext[2] bit 4, the landing marker last
+// (bits 4 and 5, the first floor no stroke and no entry uses), then `layr`. 1.0.0-beta opens it with every stroke, and its
+// re-save zeroes the ext bytes and drops `layr`: read back here it is one flat layer with dead markers, nothing hidden and
+// no stroke lost. This version (as every version from 1.1.0-beta.1, which keeps ext bytes and safe chunks) carries the
+// bits and the chunk byte for byte, and reads the layers, their eyes and names back, the landing marker left out. And
+// compaction leaves the page as it is.
+fn layers_through_every_version() {
+    let p = layered_page();
+    let n = p.strokes.len();
+    let mut d = Vec::new();
+    check!(page_serialize(&p, &mut d) == 0);
+    let mut rec = [0usize; 16];
+    let mut end = 0;
+    check!(walk(&d, &mut rec, &mut end) as usize == n + 1);
+    check!(d[rec[2] + 1..rec[2] + 4] == [0, 1, LAYER_FLAG] && d[rec[6] + 1..rec[6] + 4] == [0, 2, LAYER_FLAG]);
+    check!(d[rec[4] + 1..rec[4] + 4] == [0, 1, 0] && d[rec[5] + 1..rec[5] + 4] == [0, 0, 0]);
+    check!(d[rec[n]] == TOOL_ERASER.0 as u8 && d[rec[n] + 1..rec[n] + 4] == [0, 3, LAYER_FLAG | LANDING_FLAG]);
+    let layr = chunk_bytes(LAYR_TAG, &[LAYR_VERSION, 0, 1, 2, LAYER_HIDDEN, 255, 5, b'N', b'o', b't', b'e', b's']);
+    check!(d[end..] == layr[..]);
+    // 1.0.0-beta
+    let mut bp = BetaPage::default();
+    check!(beta_page_deserialize(&d, &mut bp) == 0 && bp.n as usize == n + 1);
+    beta_page_free(&mut bp);
+    let mut b2 = Vec::new();
+    check!(beta_resave(&d, &mut b2) == 0);
+    let mut end2 = 0;
+    check!(walk(&b2, &mut rec, &mut end2) as usize == n + 1 && end2 == b2.len());
+    let mut q = None;
+    check!(page_deserialize(&b2, &mut q) == 0);
+    if let Some(q) = q {
+        check!(!q.readonly && q.layers.is_none() && page_stack(&q).len() == 1 && !page_layered(&q));
+        check!(q.strokes.len() == n + 1 && q.strokes.iter().all(|s| s.ext == [0, 0, 0]));
+        check!(is_floor_marker(&q.strokes[2]) && is_floor_marker(&q.strokes[6]) && is_floor_marker(&q.strokes[n]));
+        check!(q.strokes.iter().zip(&p.strokes).all(|(a, b)| a.tool == b.tool && a.seed == b.seed && a.pts.len() == b.pts.len()));
+    }
+    // this version
+    let mut r = None;
+    check!(page_deserialize(&d, &mut r) == 0);
+    let Some(r) = r else { return };
+    check!(!r.readonly && r.strokes.len() == n && r.strokes.iter().zip(&p.strokes).all(|(a, b)| a.ext == b.ext));
+    let st = page_stack(&r);
+    check!(st.len() == 3 && !st[0].hidden && !st[1].hidden && st[2].hidden && st[2].name == "Notes" && st[2].start == 6);
+    check!(r.tail == layr && !page_layers_locked(&r));
+    let mut again = Vec::new();
+    check!(page_serialize(&r, &mut again) == 0 && again == d);
+    // compaction leaves it as it is (its markers' ext bytes and its chunk)
+    let mut nb = NotebookInfo::default();
+    make_notebook("Layers", &mut nb, 1);
+    check!(store_save_page(&nb, 0, &r) == 0);
+    let file = page_file(&nb, nb.page_ids[0]);
+    let before = slurp(&file);
+    check!(before.as_deref() == Some(&d[..]));
+    check!(compact_note_page(nb.id.as_str(), nb.page_ids[0]) == 0);
+    bg_compact_pages(nb.id.as_str(), DPI);
+    check!(slurp(&file) == before);
+}
+
+// A `layr` chunk this version cannot read (another version; or bytes that do not read as version 1: cut short, a name
+// longer than 48 bytes or not UTF-8, a byte after the last entry, nothing at all) is kept byte for byte in its place: the
+// page opens writable, its layers drawn and unnamed, and hiding, naming and moving the bottom layer are refused.
+fn layr_this_version_cannot_read() {
+    let mut long = vec![LAYR_VERSION, 0, 1, 1, 0, 255, 49];
+    long.extend_from_slice(&[b'a'; 49]);
+    let cases: [&[u8]; 6] = [
+        &[2, 0, 1, 1, 1, 255, 0],
+        &long,
+        &[LAYR_VERSION, 0, 2, 1, LAYER_HIDDEN, 255, 0],
+        &[LAYR_VERSION, 0, 1, 1, LAYER_HIDDEN, 255, 0, 9],
+        &[LAYR_VERSION, 0, 1, 1, LAYER_HIDDEN, 255, 2, 0xC3, 0x28],
+        &[],
+    ];
+    for data in cases {
+        let mut p = layered_page();
+        p.layers = None;
+        let mut tail = chunk_bytes(b"note", b"before");
+        tail.extend_from_slice(&chunk_bytes(LAYR_TAG, data));
+        tail.extend_from_slice(&chunk_bytes(b"zz99", b"after"));
+        set_tail(&mut p, &tail);
+        let mut d = Vec::new();
+        check!(page_serialize(&p, &mut d) == 0);
+        let mut q = None;
+        check!(page_deserialize(&d, &mut q) == 0);
+        let Some(mut q) = q else { continue };
+        check!(!q.readonly && page_layers_locked(&q) && q.layers.as_deref().is_some_and(|t| t.unread.as_deref() == Some(data)));
+        let st = page_stack(&q);
+        check!(st.len() == 3 && st.iter().all(|r| !r.hidden && r.name.is_empty()));
+        check!(!page_layer_set_hidden(&mut q, 1, true) && !page_layer_set_name(&mut q, 1, "x"));
+        check!(!page_layers_give_bottom_marker(&mut q, 9) && q.strokes.len() == p.strokes.len());
+        let mut again = Vec::new();
+        check!(page_serialize(&q, &mut again) == 0 && again == d);
+        check!(layr_parse(data).unread.is_some());
+    }
+    // (the 1.1-era test chunk above, `layr` with 01 00 02 00 "base", is such a chunk: carried, test (c))
+    check!(layr_parse(b"\x01\x00\x02\x00base").unread.is_some());
+}
+
+// Entries of version 1 that say nothing true of the page: one whose floor opens no layer (its marker gone, or a lasso
+// group's unflagged marker) is ignored and left out at the next write, unless the history holds its marker; a second
+// entry of a floor is ignored (the first wins) and left out; an entry that says nothing is left out; the chunk goes once
+// nothing is left (or stays for its page flags alone), and is written in its place among the other chunks.
+fn layr_entries_that_say_nothing() {
+    let mut p = layered_page();
+    p.layers = None;
+    page_insert(&mut p, 1, floor_marker_new(5)); // a lasso group's floor, unflagged
+    let entries: &[u8] = &[
+        LAYR_VERSION, 0, 5,
+        1, LAYER_HIDDEN, 255, 0, // layer 1: hidden
+        7, LAYER_HIDDEN, 255, 4, b'G', b'o', b'n', b'e', // floor 7: no marker
+        1, 0, 255, 6, b'S', b'e', b'c', b'o', b'n', b'd', // layer 1 again: ignored
+        5, LAYER_HIDDEN, 255, 0, // the lasso's floor 5: no layer
+        0, 0, 255, 0, // the bottom layer: says nothing
+    ];
+    let note = chunk_bytes(b"note", b"before");
+    let zz = chunk_bytes(b"zz99", b"after");
+    let mut tail = note.clone();
+    tail.extend_from_slice(&chunk_bytes(LAYR_TAG, entries));
+    tail.extend_from_slice(&zz);
+    set_tail(&mut p, &tail);
+    let mut d = Vec::new();
+    check!(page_serialize(&p, &mut d) == 0);
+    let mut q = None;
+    check!(page_deserialize(&d, &mut q) == 0);
+    let Some(mut q) = q else { return };
+    let st = page_stack(&q);
+    check!(st.len() == 3 && !st[0].hidden && st[1].g == 1 && st[1].hidden && st[1].name.is_empty() && !st[2].hidden);
+    check!(st[0].end == 3);
+    // written: layer 1's entry alone, between the same chunks; no landing marker (the top layer is shown)
+    let tail_of = |q: &Page| {
+        let mut b = Vec::new();
+        check!(page_serialize(q, &mut b) == 0);
+        let mut rec = [0usize; 16];
+        let mut end = 0;
+        check!(walk(&b, &mut rec, &mut end) as usize == q.strokes.len());
+        b[end..].to_vec()
+    };
+    let mut want = note.clone();
+    want.extend_from_slice(&chunk_bytes(LAYR_TAG, &[LAYR_VERSION, 0, 1, 1, LAYER_HIDDEN, 255, 0]));
+    want.extend_from_slice(&zz);
+    check!(tail_of(&q) == want);
+    // floor 7 held by an undo step: its entry stays
+    let mut held = [false; FLOOR_LAYERS];
+    held[7] = true;
+    page_layers_hold(&mut q, &held);
+    let mut want7 = note.clone();
+    want7.extend_from_slice(&chunk_bytes(LAYR_TAG, &[LAYR_VERSION, 0, 2, 1, LAYER_HIDDEN, 255, 0, 7, LAYER_HIDDEN, 255, 4, b'G', b'o', b'n', b'e']));
+    want7.extend_from_slice(&zz);
+    check!(tail_of(&q) == want7);
+    page_layers_hold(&mut q, &[false; FLOOR_LAYERS]);
+    // layer 1 shown again: nothing left, no chunk
+    check!(page_layer_set_hidden(&mut q, 1, false));
+    let mut none = note.clone();
+    none.extend_from_slice(&zz);
+    check!(tail_of(&q) == none);
+    // the page flags alone keep it (#405's bit, or a later version's)
+    if let Some(t) = q.layers.as_deref_mut() {
+        t.flags = 1;
+    }
+    let mut flags = note.clone();
+    flags.extend_from_slice(&chunk_bytes(LAYR_TAG, &[LAYR_VERSION, 1, 0]));
+    flags.extend_from_slice(&zz);
+    check!(tail_of(&q) == flags);
+    // a reserved flag or opacity is kept as read
+    let mut r = layered_page();
+    r.layers = Some(Box::new(layr_parse(&[LAYR_VERSION, 0x80, 2, 1, 0x40, 255, 0, 2, 0, 128, 0])));
+    check!(layr_data(&r).as_deref() == Some(&[LAYR_VERSION, 0x80, 2, 1, 0x40, 255, 0, 2, 0, 128, 0][..]));
+    check!(page_stack(&r).iter().all(|l| !l.hidden));
+}
+
+// The landing marker: written last only while the top layer is hidden, on a floor no stroke and no entry uses; left out
+// of the page as it is read. Strokes a version before layers added after it (as 1.1 to 2.3 do: at the page's end, the
+// ext bytes and `layr` kept) are a layer of their own, shown, the marker an ordinary layer marker from then on. A
+// hidden bottom layer alone takes one too; with every floor taken, none is written.
+fn landing_marker() {
+    let p = layered_page();
+    let n = p.strokes.len();
+    let mut d = Vec::new();
+    check!(page_serialize(&p, &mut d) == 0);
+    // an older version's ink after it
+    let mut o = layered_page();
+    let mut m = layer_marker_new(3);
+    m.ext[2] |= LANDING_FLAG;
+    page_add(&mut o, m);
+    page_add(&mut o, wave(TOOL_FINELINER, 1200.0, 44, None));
+    let mut e = Vec::new();
+    check!(page_serialize(&o, &mut e) == 0);
+    let mut rec = [0usize; 16];
+    let mut end = 0;
+    check!(walk(&e, &mut rec, &mut end) as usize == n + 2); // (its top layer is shown: no second marker)
+    let mut q = None;
+    check!(page_deserialize(&e, &mut q) == 0);
+    if let Some(q) = q {
+        check!(q.strokes.len() == n + 2 && q.strokes[n].ext == [0, 3, LAYER_FLAG]);
+        let st = page_stack(&q);
+        check!(st.len() == 4 && st[2].hidden && st[3].g == 3 && !st[3].hidden && st[3].start == n && st[3].end == n + 2);
+    }
+    // the floor: not one an entry names (a held layer's)
+    let mut s = layered_page();
+    check!(page_layer_set_name(&mut s, 3, "Held") && page_layer_set_name(&mut s, 4, "Held too"));
+    let mut b = Vec::new();
+    check!(page_serialize(&s, &mut b) == 0);
+    check!(walk(&b, &mut rec, &mut end) as usize == n + 1 && b[rec[n] + 1..rec[n] + 4] == [0, 5, LAYER_FLAG | LANDING_FLAG]);
+    // a hidden bottom layer alone
+    let mut one = page_new(1860, 2480, PAPER_MEDIUM);
+    page_add(&mut one, wave(TOOL_PENCIL, 300.0, 11, None));
+    check!(page_layer_set_hidden(&mut one, 0, true));
+    check!(page_serialize(&one, &mut b) == 0 && walk(&b, &mut rec, &mut end) == 2 && b[rec[1] + 1..rec[1] + 4] == [0, 1, LAYER_FLAG | LANDING_FLAG]);
+    let mut q = None;
+    check!(page_deserialize(&b, &mut q) == 0 && q.as_ref().is_some_and(|q| q.strokes.len() == 1 && page_stack(q)[0].hidden));
+    // every floor taken (lasso groups on all 255): none, the hidden top layer takes what an older version adds
+    let mut full = layered_page();
+    for g in 3..=255u8 {
+        page_insert(&mut full, 0, floor_marker_new(g));
+    }
+    check!(page_serialize(&full, &mut b) == 0);
+    check!(u32::from_le_bytes([b[16], b[17], b[18], b[19]]) as usize == full.strokes.len());
+}
+
 #[test]
 fn test_format() {
     let r = format!("{}/format-{}", tl_tmp(), std::process::id());
@@ -1418,6 +1661,10 @@ fn test_format() {
     run!(ink_pen_strokes_are_the_fineliners_variant);
     run!(real_ink_strokes_are_variants);
     run!(shader_strokes_are_the_highlighters_variant);
+    run!(layers_through_every_version);
+    run!(layr_this_version_cannot_read);
+    run!(layr_entries_that_say_nothing);
+    run!(landing_marker);
     let _ = std::fs::remove_dir_all(&r);
     done();
 }

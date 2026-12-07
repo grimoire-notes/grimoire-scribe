@@ -135,7 +135,7 @@ version has written it, and 4 (Blank) for any other kind. Readers ignore it in v
 | offset | size | field | meaning |
 |---|---|---|---|
 | 0 | 1 | u8 tool | the tool id (see Registry) |
-| 1 | 3 | u8 ext[3] | colour, layer, flags (see Registry); 0 0 0 for an ordinary stroke |
+| 1 | 3 | u8 ext[3] | colour, floor, flags (see Registry); 0 0 0 for an ordinary stroke |
 | 4 | 4 | u32 seed | drives the brush's jitter and grain; erase strokes use bits 24 to 31 |
 | 8 | 52 | f32 params[13] | the tool's settings when the stroke was drawn, in ToolParams order |
 | 60 | 4 | u32 npts | the number of points |
@@ -246,22 +246,23 @@ brush, blend, texture byte and hash bits; only what it restores toward differs. 
 the paper, so a scoped erase stroke draws exactly what an ordinary one draws.
 
 - **Floor marker.** A tool-3 stroke with exactly one point at (-8192, -8192), pressure 0, tilt 0, t_ms 0,
-  the precise eraser's default parameters, seed 0 (the round tip) and ext[1] = g, the layer it marks.
+  the precise eraser's default parameters, seed 0 (the round tip) and ext[1] = g, the floor it marks (1 to 255;
+  this section called it a layer before 2.4 gave that word to User layers, below).
   It is off every page (pages are at most 1986 x 2648) and inside every reader's -10000..30000 clamp, so
   it draws nothing in any version. A reader recognises one as a tool-3 stroke with one point at
   x <= -5000 and y <= -5000. Scaling a page to another size (Page size) leaves a marker's point where it is.
-- **Floor of layer g:** the canvas as drawn up to, not including, the first marker with ext[1] = g, at its
-  place in the stroke order. A later marker of the same layer is ignored.
-- **Scoped erase stroke:** an erase stroke with ext[1] = g after layer g's first marker restores toward the
-  floor of g instead of the paper. With no marker of g before it, it is an ordinary erase stroke. Since
+- **Floor g:** the canvas as drawn up to, not including, the first marker with ext[1] = g, at its
+  place in the stroke order. A later marker of the same floor is ignored.
+- **Scoped erase stroke:** an erase stroke with ext[1] = g after floor g's first marker restores toward
+  floor g instead of the paper. With no marker of g before it, it is an ordinary erase stroke. Since
   it restores never past its target, a scoped erase stroke never lightens a pixel past its floor.
 - Ink always keeps ext[1] = 0, so deleting ink never moves a floor. Markers are never selected, and the
   stroke eraser never removes an erase stroke (1.1 on).
-- A writer takes a layer no stroke of the page uses (nor any stroke an undo or redo could bring back).
+- A writer takes a floor no stroke of the page uses (nor any stroke an undo or redo could bring back).
   All 255 in use: the paste or move is refused ("Too many moved groups on this page: paste
   elsewhere.").
 - Each scoped erase stroke names its own floor, so groups pasted inside groups need no table: a group
-  lifted with two floors gets two markers and two layers.
+  lifted with two floors gets two markers and two floor numbers.
 - Scoping is written only when it is needed: when the floor is not the paper under the tiles the group's
   erase strokes draw in (ink lies under the group's erasure at its new place). A group pasted over empty
   paper is written with ordinary erase strokes and no marker, and looks the same in every version from
@@ -280,7 +281,7 @@ What older versions do with a page the lasso wrote (Moving between versions has 
 |---|---|---|---|
 | ink moved, pasted or cut, no erasure carried | ordinary strokes | exact | exact |
 | carried erasure, plain (pasted over empty paper) | erase strokes not drawn (as on every page); kept on a re-save | exact | exact |
-| carried erasure, scoped (layer byte and marker) | not drawn; a re-save zeroes the layer bytes, so back in 2.0.0-beta.2 that erasure is ordinary and also lightens the ink under the group's gaps | drawn flat: the erasure also lightens the ink under its gaps, on their screen only; layer bytes and marker kept byte for byte on a re-save; their compaction leaves the page alone | exact |
+| carried erasure, scoped (floor byte and marker) | not drawn; a re-save zeroes the floor bytes, so back in 2.0.0-beta.2 that erasure is ordinary and also lightens the ink under the group's gaps | drawn flat: the erasure also lightens the ink under its gaps, on their screen only; floor bytes and marker kept byte for byte on a re-save; their compaction leaves the page alone | exact |
 | a floor marker | draws nothing; kept with ext zeroed (then a dead stroke) | draws nothing; kept | draws nothing |
 | a page the lasso never touched | as today | as today | as today |
 | an exact-area lasso's cut (the pieces of a cut stroke) | ordinary strokes | ordinary strokes | ordinary strokes |
@@ -289,6 +290,128 @@ An exact-area lasso writes ordinary strokes: a stroke it cuts becomes its pieces
 tool, parameters, ext and seed, whose points are the stroke's own and new ones stored at the file's
 precision; no header, tool id, chunk or settings key changes, and every version from 1.0.0-beta reads,
 draws and re-saves them.
+
+### User layers (2.4, issue #408)
+
+A page may hold user layers: sheets of ink stacked one over another, each of which can be hidden, named
+and erased on its own. They are written with the floors of Scoped erase strokes above, so every version
+from 1.1 keeps them byte for byte and every version from 2.0.0-beta.2 draws them exactly (hidden layers
+shown). In 2.4 no editor tool makes one yet: this is the format and how it draws.
+
+- **A layer is a run of the stroke order.** Layers are stored bottom-up: each one is the strokes from its
+  marker to the next layer's marker (or the end). The **bottom layer** is the strokes before the first
+  layer marker and has no marker, so a page of one layer is written byte for byte as before 2.4.
+- **Layer marker.** A floor marker (its shape as above, ext[1] = g) with ext[2] bit 4 set. Only the first
+  marker of floor g opens a layer, and only when it has the bit: a later marker of that floor, flagged or
+  not, opens nothing, and a lasso group's marker (bit 4 clear) never opens a layer. No version before 2.4
+  draws by a bit of ext[2] past the low 4 (the tip variant), and a marker draws nothing, so the bit changes
+  nothing they draw (their compaction leaves a page with it alone, Compaction).
+- **A layer's erasure is the floor rule.** The precise eraser in the layer of marker g writes ext[1] = g:
+  it restores toward floor g, the canvas as drawn below that marker, so it takes away only that layer's
+  own ink and shows the layers below, never past them. In the bottom layer it writes ext[1] = 0 (the
+  paper). **White ink is a colour, not an eraser** (the owner, 2026-12-07): it is written unscoped,
+  ext[1] = 0, at its layer's place in the order, so it paints the paper over everything below it, and the
+  layers above it draw over it. Every version from 1.1 draws it the same.
+- **Ink in a layer** goes at the layer's end: before the next layer's marker, or at the page's end in the
+  top layer. Ink keeps ext[1] = 0, as on every page.
+- **Hidden layers.** A hidden layer's strokes are not drawn: on the screen, in previews, kept drawings,
+  the notebook's PDFs, exports and share pages (exports show the visible layers only: the owner,
+  2026-12-07). Its marker's floor is still taken at its place, so a layer above it restores toward what
+  is shown below it.
+- **The cap.** The editor gives a page at most 16 layers (the owner, 2026-12-07); a reader draws any
+  number. Layers are per page: each page has its own. The 255 floors are shared with the lasso's groups:
+  16 layers take 15 of them for their markers, and the landing marker (below) at most one more, so at
+  least 239 stay free for groups. A writer takes a free floor for a layer marker as the lasso does for a
+  group (no stroke of the page uses it, nor any stroke an undo or redo could bring back).
+- **Landing marker.** While the top layer is hidden, a version before 2.4 would add its strokes to that
+  hidden layer (at the page's end), out of sight back in 2.4. So a writer then puts one more layer marker
+  last, with ext[2] bits 4 and 5 set, of the first floor no stroke, no `layr` entry and no undo step uses.
+  A reader leaves out a landing marker that is the last stroke (it is no layer, and is written again
+  while the top layer is still hidden). One with strokes after it (an older version added them) opens
+  their layer, shown, and is an ordinary layer marker from then on (bit 5 cleared at the next write).
+  With every floor taken, none is written. A hidden bottom layer alone takes one too.
+- **Moving the bottom layer** (editor tools to come). The bottom layer has no marker, so moving it up
+  gives it the marker of a free floor g at the page's start and rewrites its precise erasers' ext[1] = 0
+  to g (floor g there is the paper, so they look the same; its white ink stays unscoped), and its `layr`
+  entry moves from floor 0 to g. A layer marker that would come first is dropped, the erase strokes of
+  its floor in its layer become ext[1] = 0 (the floor at the start is the paper), and its entry moves to
+  floor 0 (the empty bottom layer's goes). Either way every pixel is drawn as before.
+- **Merging a layer down** clears its marker's bits 4 and 5: the marker is then a group's, its erasure
+  restores toward the same floor, and the page draws the same. Its entry is left out at the next write.
+
+**`layr`**, a safe chunk (lowercase: every version from 1.1.0-beta.1 carries it unread, Chunks), holds
+what a layer has besides its strokes. It is keyed by floor number only (0 = the bottom layer), never by a
+stroke's index, a place on the page or the page's size, so it stays true whatever an older version does
+to the strokes, the paper or the size. Version 1:
+
+| size | field |
+|---|---|
+| 1 | u8 version: 1 |
+| 1 | u8 page flags: bit 0 reserved for issue #405 (text hidden); every bit kept as read |
+| 1 | u8 n: the entries that follow |
+| per entry: 1 | u8 floor: the layer's marker's ext[1], 0 for the bottom layer |
+| 1 | u8 flags: bit 0 = hidden; the other bits reserved and kept as read |
+| 1 | u8 opacity: 255 = opaque, the only value 2.4 writes. How another value draws is fixed below (Opacity: the owner wants it, 2026-12-07); 2.4 keeps it as read and draws the layer opaque |
+| 1 | u8 len: at most 48 |
+| len | the layer's name, UTF-8; none = unnamed |
+
+- **Written only when needed:** the chunk is written when a layer is hidden or named (or an entry has a
+  reserved flag or opacity, or the page flags are not 0), and removed when nothing is left. It is written
+  in place of the page's first `layr` chunk (or after the other chunks), which keep their places; a
+  second `layr` chunk is carried as it was and not read.
+- **Entries that say nothing true:** an entry whose floor opens no layer on the page (its marker gone, or
+  a group's) is ignored, and left out at the next write unless an undo or redo step holds that layer's
+  marker. A second entry of the same floor is ignored (the first wins) and left out. So a page an older
+  version cleared, or whose layer it deleted, keeps a chunk that 2.4 tidies at its next save.
+- **A chunk this version cannot read** (another version, or bytes that do not read as version 1: cut
+  short, a name longer than 48 bytes or not UTF-8, bytes after the last entry) is kept byte for byte in
+  its place. The page opens writable, its layers drawn, shown and unnamed; hiding, showing, naming and
+  moving the bottom layer are refused on it (they would change keys this version cannot read), and no
+  landing marker is written (owner to confirm, docs/BACKLOG.md).
+
+**Opacity** is fixed here before any version writes a value other than 255, so that every version that draws it
+draws the same pixels (`layer_opacity_blend` in `rust/src/page.rs`; 2.4 does not draw it yet). A shown layer of
+opacity a is drawn as its strokes draw it, over its floor F (the canvas at its marker, its hidden layers left out;
+for the bottom layer, the paper), giving A. Then each pixel at page position (x, y) becomes
+
+    out = (F * (16 - k) + A * k + 8) / 16, rounded down
+
+where k, from 0 to 16, is a * 16 / 255 rounded down, plus one when (a * 16 mod 255) * 128 > (2 * B + 1) * 255, with
+B the entry at row y mod 8, column x mod 8 of this ordered dither (the Shader's, issue #400, so a page has one screen):
+
+|   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 32 | 8 | 40 | 2 | 34 | 10 | 42 |
+| 1 | 48 | 16 | 56 | 24 | 50 | 18 | 58 | 26 |
+| 2 | 12 | 44 | 4 | 36 | 14 | 46 | 6 | 38 |
+| 3 | 60 | 28 | 52 | 20 | 62 | 30 | 54 | 22 |
+| 4 | 3 | 35 | 11 | 43 | 1 | 33 | 9 | 41 |
+| 5 | 51 | 19 | 59 | 27 | 49 | 17 | 57 | 25 |
+| 6 | 15 | 47 | 7 | 39 | 13 | 45 | 5 | 37 |
+| 7 | 63 | 31 | 55 | 23 | 61 | 29 | 53 | 21 |
+
+So the layer goes k sixteenths of the way from its floor to what its strokes drew: one of 17 levels, the one below
+the opacity or the one above, in proportion, by a screen fixed to the page. A pixel the layer leaves as it was
+(A = F) stays as it was, so a layer still changes only the pixels its strokes reach, and drawing a page again in tiles
+or pieces stays exact; opacity 255 is the layer as drawn and 0 none of it. The layers above draw over the result.
+A rule that changed pixels the layer does not reach (quantising every pixel), or a dither that moved with the view,
+would break both. A version before the one
+that draws it draws every layer opaque.
+
+What older versions do with a page of user layers (tests/test_layers.rs draws it with frozen copies of the
+renderer before floors and of 2.3's; tests/test_format.rs runs it through 1.0.0-beta's frozen reader and
+writer):
+
+| a page of user layers | 1.0.0-beta, rc.1 | 1.1.0-beta.1 to 2.0.0-beta.1, and the C tree | 2.0.0-beta.2 to 2.3 |
+|---|---|---|---|
+| one layer, nothing hidden or named | as today | as today | as today |
+| each layer's ink | drawn, hidden layers too | drawn, hidden layers too | drawn exactly, hidden layers too |
+| a layer's erasure (scoped to its floor) | not drawn (as every erase stroke); a re-save zeroes ext, so back in 2.4 it is ordinary and also lightens the layers below | drawn flat: it also lightens the lower layers' ink under it, on their screen only; bytes kept | exact |
+| white ink (unscoped) | not drawn (as every erase stroke) | exact | exact |
+| layer markers, the landing marker | draw nothing; kept with ext zeroed (then dead strokes) | draw nothing; kept byte for byte | draw nothing; kept byte for byte |
+| `layr` | ignored; dropped on a re-save, so back in 2.4 every layer is shown and unnamed | carried unread, byte for byte | carried unread, byte for byte |
+| strokes they add | at the page's end; a re-save zeroes ext, so back in 2.4 the page is one layer | at the page's end: in the top layer, or after the landing marker while it is hidden, a layer of its own, shown, back in 2.4. Their eraser and white ink write unscoped erase strokes, which back in 2.4 restore the paper through every layer below them | the same; ink their lasso moves goes to the page's end too, and its groups take floors no stroke uses, never a layer's |
+| compaction | none | leaves the page alone (ext bytes, a chunk) | leaves the page alone (floors) |
 
 ### Compaction
 
@@ -320,6 +443,9 @@ zip, a `grimoire-pull` copy or an older version.
 - A page with floors (Scoped erase strokes, 2.0.0-beta.2) has ext[1] != 0, so every version, 2.0.0-beta.2
   included for now, leaves it as it is (teaching compaction floors is in docs/BACKLOG.md). A move or cut
   lists the source page when the original erase strokes stay behind there.
+- A page of user layers (User layers, 2.4) has floors, so it is left as it is too. Were it judged, it would
+  be judged with every layer drawn, hidden ones too (`page_droppable` draws them all), so the ink of a
+  hidden layer is never taken for erased.
 - A page that is done goes off the list: compacted, with nothing to leave out, missing (there is
   no ink in it), or no longer in the notebook. A page compaction cannot judge stays listed, for a
   later pass or for the version that can: one that does not read, one of another size than its
@@ -407,13 +533,14 @@ plus 1 (0 = a round tip), and a version that draws erase strokes hashes only the
 **ext[3]** (the three spare bytes of the stroke record). 1.0.0-beta writes 0 0 0 on a re-save, and
 from 1.0.0-beta.2 on a version reads, keeps and writes them back. Since 2.0.0-beta.5 a version
 reads ext[2]'s low 4 bits, the tip variant. Since 2.0.0-beta.2 a version reads ext[1] on erase strokes
-(the layer, below and Scoped erase strokes); nothing else in them is interpreted yet.
+(the floor, below and Scoped erase strokes). Since 2.4 a version reads ext[2]'s bits 4 and 5 on floor markers
+(User layers); nothing else in them is interpreted yet.
 
 | byte | meaning | 0 means |
 |---|---|---|
 | ext[0] | colour: an index into one append-only palette (never reordered) | the tool's own gray |
-| ext[1] | layer. On an erase stroke: 0 = the page (it restores toward the paper); 1 to 255 = scoped to that layer's floor (2.0.0-beta.2, Scoped erase strokes). On ink: always 0; other values reserved | the base layer |
-| ext[2] | bits 0 to 3: the tip variant (below); bits 4 to 7: flags, every bit's meaning reserved | the tool's first tip; nothing |
+| ext[1] | floor. On an erase stroke: 0 = the page (it restores toward the paper); 1 to 255 = scoped to that floor (2.0.0-beta.2, Scoped erase strokes; since 2.4 also a user layer's eraser, User layers). On a floor marker: the floor it marks. On ink: always 0; other values reserved | the paper (no floor) |
+| ext[2] | bits 0 to 3: the tip variant (below); bits 4 to 7: flags. On a floor marker (2.4, User layers): bit 4 = it opens a user layer (a layer marker), bit 5 with bit 4 = the landing marker; bits 6 and 7 reserved. On any other stroke every flag bit's meaning is reserved | the tool's first tip; nothing (on a marker: a lasso group's floor) |
 
 **Tip variants.** A tool's tip, the shape of its dabs, changes only by a new variant, which strokes
 drawn with it record. A page already written keeps its look in every later version, and tool ids
@@ -519,6 +646,7 @@ the value and writes it back (version 2).
 | tag | kind | meaning | since |
 |---|---|---|---|
 | `CLIP` | critical | the clipboard's source and its carried links; only in `root/clipboard.qpg`, never in a notebook's page | 2.0.0-beta.2 |
+| `layr` | safe | user layers' eyes, names and opacity, keyed by floor (User layers) | 2.4 |
 
 ### Frozen invariants
 
@@ -535,6 +663,8 @@ the value and writes it back (version 2).
 - How an erase stroke draws (Erase strokes: the texture byte, the hash bits, the blend), from 1.1
   on: a page with erase strokes must look the same in every later version, as any page does.
 - From 2.0.0-beta.2: the floor rule and the floor marker's shape (Scoped erase strokes and floor markers).
+- From 2.4: which marker opens a user layer, the landing marker's meaning and `layr` version 1's layout
+  (User layers).
 - A page with no new data is written byte for byte as 1.0.0-beta writes it.
 - The limits of `settings.ini` and `notebook.ini` given in their own sections below.
 
@@ -1637,7 +1767,7 @@ critical on purpose.
 
 - A version-1 page file: w and h the size of the page the group came from, paper 4 (Blank), its strokes
   the group in page order at that page's coordinates (selected ink, with entirely erased ink left out, and
-  the erase strokes that took parts of it away), floors encoded as on a page with layers numbered from 1
+  the erase strokes that took parts of it away), floors encoded as on a page with floors numbered from 1
   in the group (Scoped erase strokes; every carried erase stroke is scoped there, the first floor at the
   group's start).
 - After the strokes, exactly one critical chunk `CLIP`: a format byte (1); the source notebook's id (u8
@@ -2413,7 +2543,7 @@ marked 1.1 shipped in 1.1.0-beta.1 together with those rules, so for it the last
 
 | new data | 1.0.0-beta, 1.0.0-rc.1 | 1.0.0-beta.2 |
 |---|---|---|
-| ext bytes (colour, layer, flags) | opens the page and ignores them; a re-save writes 0 0 0 | keeps them and writes them back |
+| ext bytes (colour, floor, flags) | opens the page and ignores them; a re-save writes 0 0 0 | keeps them and writes them back |
 | a highlighter stroke's vertical tip (ext[2] = 1, 2.0) | draws it round; a re-save writes 0, so it is round from then on, also in 2.0 | keeps the byte; 1.1 draws it round, 1.2.0 to 2.0.0-beta.4 draw every highlighter stroke vertical |
 | an erase stroke (tool 3, 1.1) | opens the page and draws nothing for it, so erased ink shows again (all but the ink the writer left out) and white ink does not show; keeps the stroke on a re-save; its eraser can delete it | drawn (Erase strokes) |
 | an erase stroke's texture (seed bits 24 to 31, 1.1) | kept, so white ink comes back unchanged in 1.1 after a re-save here | drawn |
@@ -2464,8 +2594,9 @@ marked 1.1 shipped in 1.1.0-beta.1 together with those rules, so for it the last
 | `shortcuts/` (2.0.0-beta.2) | never read | never read: every device uses `shortcuts.ini` (and `controller.ini` from 2.0.0-beta.5) |
 | `gestures.ini` (2.0) | never read | never read: 1.2.0 to 2.0.0-beta.4 have no touch gestures (two fingers only pinch) |
 | the `settings.ini` keys `gestures`, `landscape_fit`, `hints` and `link_areas` (2.0) | unknown lines: dropped on the next save | unknown lines: kept, so turning back to a build before them and forward again keeps what was set |
-| an erase stroke's layer byte and a floor marker (ext[1], 2.0.0-beta.2: Scoped erase strokes) | the marker draws nothing (off the page); a re-save zeroes ext, so a scoped group's erasure becomes ordinary there for good | kept; 1.1 to 2.0.0-beta.1 draw a scoped erasure flat (also over the ink under it, on their screen only) and keep the bytes |
+| an erase stroke's floor byte and a floor marker (ext[1], 2.0.0-beta.2: Scoped erase strokes) | the marker draws nothing (off the page); a re-save zeroes ext, so a scoped group's erasure becomes ordinary there for good | kept; 1.1 to 2.0.0-beta.1 draw a scoped erasure flat (also over the ink under it, on their screen only) and keep the bytes |
 | `root/clipboard.qpg` (2.0.0-beta.2) | never read | never read (versions before 2.0.0-beta.2 look for no file in the data root) |
+| user layers (2.4: layer markers, the landing marker and `layr`, User layers) | every layer drawn, hidden ones too, and no erasure (as on every page); a re-save zeroes ext and drops `layr`, so back in 2.4 the page is one flat layer, its markers dead strokes and its layers' erasure ordinary | kept byte for byte; 1.1 to 2.0.0-beta.1 draw every layer, hidden ones too, and a layer's erasure flat; 2.0.0-beta.2 to 2.3 draw every layer exactly, hidden ones too (User layers has the table) |
 | a page with none of the above | written byte for byte the same | written byte for byte the same |
 
 What 2.0.0 and 2.1.0-beta.1 do with data 2.1.0-beta.2 writes (read in their code at the tags):
@@ -2795,7 +2926,10 @@ between two starts of 2.3.0. Older versions take 2.3.0's previews and cards as n
 them again (Moving between versions). Since 2.4 the sample page of ink has a stroke of every tip variant
 the renderer knows (issue #375: the tips a turned lasso selection gives, which 2.3 draws with their tools' current
 tips), so 2.4's fingerprint is another than 2.3's, and the first start of 2.4 draws every preview, card and kept
-drawing again in the same way, once.
+drawing again in the same way, once. Since 2.4 the sample page of ink also has two user layers (issue #408): a
+line in the first layer above the bottom one, with a precise erase scoped to that layer, and a second layer above it,
+hidden, so a change to how layers draw changes the fingerprint too. A drawing of a page of user layers is of what it
+shows, its hidden layers left out; hiding or showing a layer changes the page file (`layr`), and so its stamp.
 
 ## The notebook PDF and its page streams: `.cache/pdf/<id>/` (2.1.0-beta.2)
 

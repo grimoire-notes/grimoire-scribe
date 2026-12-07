@@ -238,7 +238,8 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // before); and again in 2.4 (issue #388) for real ink, the marker's and the Ink pen's new tips, the Spray and the
 // marker's new defaults, which the ink page draws since (0x3e2a_6c76_5440_c736 before); and again in 2.4 (issue #400)
 // for the Shader, whose wash the ink page draws since (0x8173_e04f_83f4_ae1c before); and in 2.4 (issue #394) for
-// Seyes's margin of whole squares.
+// Seyes's margin of whole squares; and in 2.4 (issue #408) for user layers, two of which the ink page has over its
+// rows since, the upper one hidden (page.rs page_fingerprint_layers), as a version before them shows it.
 const K_RENDER_FINGERPRINT: u64 = 0x6aa4_0c3e_710f_195f;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {

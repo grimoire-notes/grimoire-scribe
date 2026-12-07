@@ -4013,6 +4013,7 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
     if v2 {
         w_u32(&mut w, p.paper.0);
     }
+    let count_at = w.len(); // (a landing marker after the strokes counts too: below)
     w_u32(&mut w, p.strokes.len() as u32);
     for s in p.strokes.iter() {
         // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK, or
@@ -4065,10 +4066,167 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
             w_u32(&mut w, q.t_ms);
         }
     }
-    // The chunks that followed the strokes, as they were read (this version writes none itself).
-    w.extend_from_slice(&p.tail);
+    // While the top user layer is hidden, the landing marker last (docs/FORMAT.md, User layers): its record as this
+    // very loop writes it, out of a page of that one stroke.
+    if let Some(m) = landing_marker(p) {
+        let mut one = page_new(1, 1, PAPER_BLANK);
+        one.strokes.push(m);
+        let mut rec = Vec::new();
+        if page_serialize(&one, &mut rec) == 0 && rec.len() > 20 {
+            w.extend_from_slice(&rec[20..]); // (after its version 1 header and stroke count)
+            w[count_at..count_at + 4].copy_from_slice(&(p.strokes.len() as u32 + 1).to_le_bytes());
+        }
+    }
+    // The chunks that followed the strokes, as they were read; but the user layers' `layr` as the page has it now
+    // (layr_data), in the place the chunk had among them (after them for a new one), and gone once no layer is hidden or
+    // named. No other chunk is written by this version.
+    match p.layers.as_deref() {
+        None => w.extend_from_slice(&p.tail),
+        Some(_) => {
+            let (a, b) = tail_layr_span(&p.tail).unwrap_or((p.tail.len(), p.tail.len()));
+            w.extend_from_slice(&p.tail[..a]);
+            if let Some(d) = layr_data(p) {
+                w.extend_from_slice(LAYR_TAG);
+                w_u32(&mut w, d.len() as u32);
+                w.extend_from_slice(&d);
+            }
+            w.extend_from_slice(&p.tail[b..]);
+        }
+    }
     *out = w;
     0
+}
+
+// ---- user layers: the `layr` chunk and the landing marker (docs/FORMAT.md, User layers; issue #408) ----
+
+/// The first `layr` chunk of a tail of chunks: where its tag starts and where its data ends. The chunks are walked as
+/// read_tail reads them; None when there is none before the end, or before bytes that are not a chunk. A second `layr`
+/// chunk (no version writes one) is carried as any chunk this version does not read.
+fn tail_layr_span(tail: &[u8]) -> Option<(usize, usize)> {
+    let mut at = 0usize;
+    while tail.len() - at >= 8 {
+        let len = u32::from_le_bytes([tail[at + 4], tail[at + 5], tail[at + 6], tail[at + 7]]) as usize;
+        if len > tail.len() - at - 8 {
+            return None;
+        }
+        if &tail[at..at + 4] == LAYR_TAG {
+            return Some((at, at + 8 + len));
+        }
+        at += 8 + len;
+    }
+    None
+}
+
+/// `layr`'s data (after its tag and length) read as version 1 lays it out: u8 version 1, u8 page flags, u8 n, then n
+/// entries of u8 floor, u8 flags, u8 opacity, u8 len, len bytes of name. Anything else is kept unread, byte for byte
+/// (LayerTable.unread): another version, or bytes that do not read so (cut short, a name longer than LAYER_NAME_MAX
+/// bytes or not UTF-8, bytes after the last entry).
+pub fn layr_parse(d: &[u8]) -> LayerTable {
+    let unread = || LayerTable { unread: Some(d.to_vec()), ..Default::default() };
+    if d.len() < 3 || d[0] != LAYR_VERSION {
+        return unread();
+    }
+    let mut at = 3usize;
+    let mut entries = Vec::new();
+    for _ in 0..d[2] {
+        if d.len() - at < 4 {
+            return unread();
+        }
+        let (g, flags, opacity, len) = (d[at], d[at + 1], d[at + 2], d[at + 3] as usize);
+        at += 4;
+        if len > LAYER_NAME_MAX || d.len() - at < len {
+            return unread();
+        }
+        let Ok(name) = std::str::from_utf8(&d[at..at + len]) else { return unread() };
+        at += len;
+        entries.push(LayerEntry { g, flags, opacity, name: name.to_string() });
+    }
+    if at != d.len() {
+        return unread();
+    }
+    LayerTable { unread: None, flags: d[1], entries, held: [0; 4] }
+}
+
+/// The data of the `layr` chunk page_serialize writes for p, or None for none. A chunk this version does not read is
+/// its bytes as read. Of version 1's entries, the first of each floor is written when that floor opens a layer on the
+/// page (or the history holds its marker: page_layers_hold) and it says something (hidden, a name, a reserved flag or
+/// an opacity other than 255); every other entry is left out, and the chunk with them when nothing is left and the page
+/// flags are 0. It names no stroke by its index and no place on the page, so an older version that changes the strokes,
+/// the paper or the page's size leaves it true.
+pub fn layr_data(p: &Page) -> Option<Vec<u8>> {
+    let t = p.layers.as_deref()?;
+    if let Some(d) = &t.unread {
+        return Some(d.clone());
+    }
+    let mut open = [false; FLOOR_LAYERS];
+    for r in page_stack(p) {
+        open[r.g as usize] = true;
+    }
+    let mut seen = [false; FLOOR_LAYERS];
+    let mut d = vec![LAYR_VERSION, t.flags, 0];
+    let mut n = 0u8;
+    for e in &t.entries {
+        let g = e.g as usize;
+        let first = !seen[g];
+        seen[g] = true;
+        let says = e.flags != 0 || e.opacity != 255 || !e.name.is_empty();
+        if !first || !says || !(open[g] || layer_table_holds(t, e.g)) || n == u8::MAX {
+            continue;
+        }
+        // (page_layer_set_name keeps a name within LAYER_NAME_MAX; one set otherwise is cut at a character)
+        let mut len = e.name.len().min(LAYER_NAME_MAX);
+        while !e.name.is_char_boundary(len) {
+            len -= 1;
+        }
+        d.extend_from_slice(&[e.g, e.flags, e.opacity, len as u8]);
+        d.extend_from_slice(&e.name.as_bytes()[..len]);
+        n += 1;
+    }
+    if n == 0 && t.flags == 0 {
+        return None;
+    }
+    d[2] = n;
+    Some(d)
+}
+
+/// The landing marker page_serialize writes last, or None. While the page's top layer is hidden, a version before user
+/// layers would add its strokes to that hidden layer, out of sight back here: after this marker they open a layer of
+/// their own, shown (landing_read). A layer marker with LANDING_FLAG, of the first floor no stroke of the page, no
+/// `layr` entry and no undo step held by the table uses; none when every floor is taken (then they land in the hidden
+/// layer).
+fn landing_marker(p: &Page) -> Option<Box<Stroke>> {
+    let t = p.layers.as_deref()?;
+    if t.unread.is_some() || !page_stack(p).last().is_some_and(|r| r.hidden) {
+        return None;
+    }
+    let mut used = [false; FLOOR_LAYERS];
+    used[0] = true;
+    for s in &p.strokes {
+        used[s.ext[1] as usize] = true;
+    }
+    for e in &t.entries {
+        used[e.g as usize] = true;
+    }
+    let Some(g) = (1..FLOOR_LAYERS).find(|&g| !used[g] && !layer_table_holds(t, g as u8)) else {
+        qlog!("store: no floor left for a landing marker: a version before layers adds to the hidden top layer");
+        return None;
+    };
+    let mut m = layer_marker_new(g as u8);
+    m.ext[2] |= LANDING_FLAG;
+    Some(m)
+}
+
+/// A page just read: its landing marker, when it is the last stroke, is no layer and is left out (page_serialize writes
+/// it again while the top layer is still hidden); one with strokes after it (a version before user layers added them)
+/// opens their layer, shown, and is an ordinary layer marker from now on.
+fn landing_read(p: &mut Page) {
+    let landing = |s: &Stroke| is_layer_marker(s) && s.ext[2] & LANDING_FLAG != 0;
+    if p.strokes.last().is_some_and(|s| landing(s)) {
+        p.strokes.pop();
+    }
+    for s in p.strokes.iter_mut().filter(|s| landing(s)) {
+        s.ext[2] &= !LANDING_FLAG;
+    }
 }
 
 struct R<'a> {
@@ -4296,6 +4454,12 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
         return -1;
     }
     let mut ro = read_tail(&mut r, &mut p);
+    // User layers (docs/FORMAT.md, User layers): the first `layr` chunk read out of the tail, which keeps it as it is,
+    // and the landing marker taken out.
+    if let Some((a, b)) = tail_layr_span(&p.tail) {
+        p.layers = Some(Box::new(layr_parse(&p.tail[a + 8..b])));
+    }
+    landing_read(&mut p);
     if unknown_tools != 0 {
         ro = Some(cformat!(
             "%u stroke%s with a tool this version does not have",
