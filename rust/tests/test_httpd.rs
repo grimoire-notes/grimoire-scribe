@@ -171,8 +171,11 @@ fn the_index_lists_every_notebook_in_its_folder() {
     // the folders are cards that open their own pages (issue #386), the newest notebook's
     // thumbnail on each; their notebooks are on those pages, not here
     check!(has(&t, "<h2>Folders</h2><div class=grid><div class=card><a href='/folder/Empty%20folder/'><div class=name>Empty folder</div></a><div class=meta>empty</div><div class=links><a href='/folder/Empty%20folder.zip'>ZIP</a></div></div>"));
-    let newest = if b.three.modified > b.bare.modified { &b.three } else { &b.bare };
-    check!(has(&t, &format!("<div class=card><a href='/folder/Work%20%26%20%3CPlay%3E/'><img loading=lazy src='/nb/{}/thumb.png' alt=''><div class=name>Work &amp; &lt;Play&gt;</div></a><div class=meta>2 notebooks</div><div class=links><a href='/folder/Work%20%26%20%3CPlay%3E.zip'>ZIP</a></div></div>", newest.id)));
+    // (the newest by its modified time, which counts seconds: two saved in the same second are both the newest, and
+    // the card may show either)
+    let last = b.three.modified.max(b.bare.modified);
+    let newest = [&b.three, &b.bare].into_iter().filter(|nb| nb.modified == last);
+    check!(newest.into_iter().any(|nb| has(&t, &format!("<div class=card><a href='/folder/Work%20%26%20%3CPlay%3E/'><img loading=lazy src='/nb/{}/thumb.png' alt=''><div class=name>Work &amp; &lt;Play&gt;</div></a><div class=meta>2 notebooks</div><div class=links><a href='/folder/Work%20%26%20%3CPlay%3E.zip'>ZIP</a></div></div>", nb.id))));
     check!(has(&t, "<h2>Library</h2><div class=grid>"));
     check!(has(&t, &format!("<a href='/nb/{}'><img loading=lazy src='/nb/{}/thumb.png' alt=''></a>", b.plain.id, b.plain.id)));
     check!(has(&t, "<div class=name>Plain notebook</div>"));
