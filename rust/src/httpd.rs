@@ -14,6 +14,7 @@
 //!   GET /font/<name>.ttf          the page fonts (the binary's own copies: Gothic's, Terminess and the
 //!                                 Classic fonts, font.rs's FONT_FAMILIES)
 //!   GET /font/licenses.txt        the fonts' licenses (assets.rs's FONT_LICENSES)
+//!   GET /folder/<name>/           a folder's page: its notebooks (the index shows the folders)
 //!   GET /folder/<name>.zip        every notebook in a folder
 //!   GET /all.zip                  everything
 //!   GET /api/list.json            machine-readable listing (used by tools/grimoire-pull)
@@ -1296,6 +1297,8 @@ fn script_bare(b: &mut Buf, src: &[u8]) {
     }
 }
 
+/// The share index (issue #386): the folders as cards, each opening its own page (route_folder_page),
+/// then the notebooks in no folder. One page with every notebook in it grew without end.
 fn route_index() {
     let mut nbs: Vec<NotebookInfo> = Vec::new();
     let mut folders: Vec<String> = Vec::new();
@@ -1316,41 +1319,94 @@ fn route_index() {
     html_esc_bold(&mut b, tr("Download everything (zip)").as_bytes());
     buf_printf!(&mut b, "</a></p>");
     upload_box(&mut b);
-    for f in -1..folders.len() as i32 {
-        let folder: &str = if f < 0 { "" } else { &folders[f as usize] };
-        let mut count = 0;
-        for nb in &nbs {
-            count += (nb.folder.as_bytes() == folder.as_bytes()) as i32;
-        }
-        if f < 0 && count == 0 {
-            continue;
-        }
+    if !folders.is_empty() {
         buf_printf!(&mut b, "<h2>");
-        // TRANSLATORS: the share index's heading over the notebooks in no folder.
-        html_esc(&mut b, if f < 0 { tr("Library") } else { folder }.as_bytes());
-        if f >= 0 {
-            buf_printf!(&mut b, " <a class=meta href='/folder/");
-            url_esc(&mut b, folder.as_bytes());
-            buf_printf!(&mut b, ".zip'>(zip)</a>");
-        }
+        html_esc(&mut b, tr("Folders").as_bytes());
         buf_printf!(&mut b, "</h2><div class=grid>");
-        for nb in &nbs {
-            if nb.folder.as_bytes() == folder.as_bytes() {
-                nb_card(&mut b, nb);
-            }
-        }
-        if count == 0 {
-            buf_printf!(&mut b, "<p class=meta>");
-            // TRANSLATORS: on the share index, under a folder with no notebooks.
-            html_esc(&mut b, c_("folder", "empty").as_bytes());
-            buf_printf!(&mut b, "</p>");
+        for folder in &folders {
+            folder_card(&mut b, folder, &nbs);
         }
         buf_printf!(&mut b, "</div>");
     }
-    buf_printf!(&mut b, "<p class=meta style='margin-top:40px'>Grimoire %s</p>", GRIMOIRE_VERSION);
-    download_footer(&mut b);
-    respond(200, "text/html; charset=utf-8", &b, None);
-    buf_free(&mut b);
+    if nbs.iter().any(|nb| nb.folder.as_bytes().is_empty()) {
+        buf_printf!(&mut b, "<h2>");
+        // TRANSLATORS: the share index's heading over the notebooks in no folder.
+        html_esc(&mut b, tr("Library").as_bytes());
+        buf_printf!(&mut b, "</h2><div class=grid>");
+        for nb in nbs.iter().filter(|nb| nb.folder.as_bytes().is_empty()) {
+            nb_card(&mut b, nb);
+        }
+        buf_printf!(&mut b, "</div>");
+    }
+    index_tail(&mut b);
+}
+
+/// A folder on the share index: its newest notebook's thumbnail, its name and how many notebooks it
+/// has, opening the folder's page; and its zip.
+fn folder_card(b: &mut Buf, folder: &str, nbs: &[NotebookInfo]) {
+    let inside = || nbs.iter().filter(|nb| nb.folder.as_bytes() == folder.as_bytes());
+    let count = inside().count() as i32;
+    buf_printf!(b, "<div class=card><a href='/folder/");
+    url_esc(b, folder.as_bytes());
+    buf_printf!(b, "/'>");
+    if let Some(newest) = inside().max_by_key(|nb| nb.modified) {
+        buf_printf!(b, "<img loading=lazy src='/nb/%s/thumb.png' alt=''>", &newest.id);
+    }
+    buf_printf!(b, "<div class=name>");
+    html_esc(b, folder.as_bytes());
+    buf_printf!(b, "</div></a><div class=meta>");
+    if count == 0 {
+        // TRANSLATORS: on the share index, under a folder with no notebooks.
+        html_esc(b, c_("folder", "empty").as_bytes());
+    } else {
+        let mut many = String::new();
+        csnprintf!(&mut many, 64, ng_("%d notebook", "%d notebooks", count as i64), count);
+        html_esc(b, many.as_bytes());
+    }
+    buf_printf!(b, "</div><div class=links><a href='/folder/");
+    url_esc(b, folder.as_bytes());
+    buf_printf!(b, ".zip'>ZIP</a></div></div>");
+}
+
+/// One folder's page (issue #386): a way back to the index, the folder's name and zip, its
+/// notebooks. A folder there is not answers 404.
+fn route_folder_page(folder: &[u8]) {
+    let mut nbs: Vec<NotebookInfo> = Vec::new();
+    let mut folders: Vec<String> = Vec::new();
+    store_list(&mut nbs);
+    store_list_folders_from(&nbs, &mut folders);
+    let Some(folder) = folders.iter().find(|f| f.as_bytes() == folder) else {
+        return respond_text(404, tr("not found"));
+    };
+    let mut b = Buf::default();
+    page_head(&mut b, folder.as_bytes());
+    buf_printf!(&mut b, "<p><a href='/'>&larr; ");
+    html_esc(&mut b, tr("Back").as_bytes());
+    buf_printf!(&mut b, "</a></p><h2>");
+    html_esc(&mut b, folder.as_bytes());
+    buf_printf!(&mut b, " <a class=meta href='/folder/");
+    url_esc(&mut b, folder.as_bytes());
+    buf_printf!(&mut b, ".zip'>(zip)</a></h2><div class=grid>");
+    let mut count = 0;
+    for nb in nbs.iter().filter(|nb| nb.folder.as_bytes() == folder.as_bytes()) {
+        nb_card(&mut b, nb);
+        count += 1;
+    }
+    if count == 0 {
+        buf_printf!(&mut b, "<p class=meta>");
+        html_esc(&mut b, c_("folder", "empty").as_bytes());
+        buf_printf!(&mut b, "</p>");
+    }
+    buf_printf!(&mut b, "</div>");
+    index_tail(&mut b);
+}
+
+/// The index's and a folder page's end: the version, the download footer, and the answer.
+fn index_tail(b: &mut Buf) {
+    buf_printf!(b, "<p class=meta style='margin-top:40px'>Grimoire %s</p>", GRIMOIRE_VERSION);
+    download_footer(b);
+    respond(200, "text/html; charset=utf-8", b, None);
+    buf_free(b);
 }
 
 /// strtol(s, &end, 10) of a C string: the C `long` is wider here than on the Kindle, and the one
@@ -2086,7 +2142,11 @@ fn route(path_in: &[u8]) {
         let folder = &rest[..rest.len().min(STORE_NAME_LEN + 8 - 1)];
         let l = folder.len();
         if l < 5 || &folder[l - 4..] != b".zip" {
-            return respond_text(404, tr("not found"));
+            let name = rest.strip_suffix(b"/").unwrap_or(rest);
+            if name.is_empty() || name.len() >= STORE_NAME_LEN {
+                return respond_text(404, tr("not found"));
+            }
+            return route_folder_page(name);
         }
         let folder = &folder[..l - 4];
         if l - 4 >= STORE_NAME_LEN {
@@ -2795,7 +2855,7 @@ fn handle_request(c: usize) {
     let logged_path: &[u8] = if path.first() != Some(&b'/') {
         b"(not a path)"
     } else if shown.starts_with(b"/folder/") {
-        b"/folder/<name>.zip"
+        if shown.split(|&c| c == b'?').next().unwrap_or(&[]).ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" }
     } else if live {
         bare
     } else {

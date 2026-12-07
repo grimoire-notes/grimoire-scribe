@@ -168,17 +168,16 @@ fn the_index_lists_every_notebook_in_its_folder() {
     check!(has(&t, "rel=icon type=image/svg+xml") && has(&t, "rel=apple-touch-icon"));
     check!(has(&t, "</h1><p class=meta>3 notebooks on your Kindle</p>"));
     check!(has(&t, "<a class=big href='/all.zip'>Download everything (zip)</a>"));
+    // the folders are cards that open their own pages (issue #386), the newest notebook's
+    // thumbnail on each; their notebooks are on those pages, not here
+    check!(has(&t, "<h2>Folders</h2><div class=grid><div class=card><a href='/folder/Empty%20folder/'><div class=name>Empty folder</div></a><div class=meta>empty</div><div class=links><a href='/folder/Empty%20folder.zip'>ZIP</a></div></div>"));
+    let newest = if b.three.modified > b.bare.modified { &b.three } else { &b.bare };
+    check!(has(&t, &format!("<div class=card><a href='/folder/Work%20%26%20%3CPlay%3E/'><img loading=lazy src='/nb/{}/thumb.png' alt=''><div class=name>Work &amp; &lt;Play&gt;</div></a><div class=meta>2 notebooks</div><div class=links><a href='/folder/Work%20%26%20%3CPlay%3E.zip'>ZIP</a></div></div>", newest.id)));
+    check!(has(&t, "<h2>Library</h2><div class=grid>"));
     check!(has(&t, &format!("<a href='/nb/{}'><img loading=lazy src='/nb/{}/thumb.png' alt=''></a>", b.plain.id, b.plain.id)));
     check!(has(&t, "<div class=name>Plain notebook</div>"));
-    // names are text, never markup
-    check!(has(&t, "&lt;b&gt;&quot;quoted&quot; &amp; &#39;single&#39;&lt;/b&gt; &lt;/script&gt;"));
-    check!(!has(&t, "<b>\"quoted\""));
-    check!(has(&t, "<h2>Work &amp; &lt;Play&gt; <a class=meta href='/folder/Work%20%26%20%3CPlay%3E.zip'>(zip)</a></h2>"));
-    check!(has(&t, "<h2>Empty folder <a class=meta href='/folder/Empty%20folder.zip'>(zip)</a></h2>"));
-    check!(has(&t, "<p class=meta>empty</p>"));
-    check!(has(&t, "3 pages"));
     check!(has(&t, "1 page &middot;"));
-    check!(has(&t, &format!("<a href='/nb/{}.pdf'>PDF</a><a href='/nb/{}.zip'>ZIP</a>", b.three.id, b.three.id)));
+    check!(!has(&t, &format!("/nb/{}.pdf", b.three.id)));
     check!(has(&t, &format!("<p class=meta style='margin-top:40px'>Grimoire {}</p>", GRIMOIRE_VERSION)));
     check!(has(&t, "window.GRIMOIRE_DOWNLOAD_WORDS=[\"Preparing PDF...\",\"Preparing PDF: {done} / {total} pages\""));
     check!(t.ends_with("</script></body></html>"));
@@ -186,6 +185,24 @@ fn the_index_lists_every_notebook_in_its_folder() {
     check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "/font/jersey10.ttf?v=") && has(&t, "<body class=gothic>"));
     check!(has(&t, "<style>/* The fonts' licenses: /font/licenses.txt */@font-face{"));
     check!(get("/index.html").body == r.body);
+
+    // a folder's page: back to the index, its name and zip, its notebooks
+    let f = get("/folder/Work%20%26%20%3CPlay%3E/");
+    check!(f.status() == "HTTP/1.0 200 OK");
+    check!(f.header("Content-Type") == Some("text/html; charset=utf-8"));
+    let t = f.text();
+    check!(has(&t, "<p><a href='/'>&larr; Back</a></p><h2>Work &amp; &lt;Play&gt; <a class=meta href='/folder/Work%20%26%20%3CPlay%3E.zip'>(zip)</a></h2><div class=grid>"));
+    // names are text, never markup
+    check!(has(&t, "&lt;b&gt;&quot;quoted&quot; &amp; &#39;single&#39;&lt;/b&gt; &lt;/script&gt;"));
+    check!(!has(&t, "<b>\"quoted\""));
+    check!(has(&t, "3 pages"));
+    check!(has(&t, &format!("<a href='/nb/{}.pdf'>PDF</a><a href='/nb/{}.zip'>ZIP</a>", b.three.id, b.three.id)));
+    check!(!has(&t, "<div class=name>Plain notebook</div>"));
+    check!(t.ends_with("</script></body></html>"));
+    check!(get("/folder/Work%20%26%20%3CPlay%3E").body == f.body);
+    check!(has(&get("/folder/Empty%20folder/").text(), "<div class=grid><p class=meta>empty</p></div>"));
+    check!(get("/folder/No%20such%20folder/").status().starts_with("HTTP/1.0 404"));
+    check!(get("/folder/").status().starts_with("HTTP/1.0 404"));
 }
 
 fn the_listing_is_json_for_scripts() {
