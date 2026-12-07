@@ -787,6 +787,85 @@ fn panel_tools() {
     unlink(&path);
 }
 
+// Saved pens (2.4, #397): the pen in use saved under a name; picked, it is written into its tool's own pen feel
+// and white ink, and it shows as the pen in use while those still match; renamed, deleted (unpinned with it), and
+// pinned in the panel's places the pinned tools leave. settings.ini keeps each as saved_pen.<n>.* lines and the pins
+// as panel_saved_pens, read back the same.
+fn saved_pens() {
+    let path = format!("{}/settings.ini", store_root());
+    let mut s = Settings::default();
+    settings_default(&mut s);
+    // The eraser in use is no pen to save.
+    s.current_tool = TOOL_ERASER;
+    check!(settings_saved_add(&mut s, "Nope").is_none() && settings_saved_count(&s) == 0);
+    // A tuned pencil, then a white marker.
+    s.current_tool = TOOL_PENCIL;
+    s.tools[TOOL_PENCIL.0 as usize].size_max_mm = 0.35;
+    s.tools[TOOL_PENCIL.0 as usize].grain = 0.9;
+    check!(settings_saved_add(&mut s, "2H sketch") == Some(1));
+    check!(settings_saved_in_use(&s, 1));
+    s.current_tool = TOOL_MARKER;
+    s.white = true;
+    s.tools[TOOL_MARKER.0 as usize].opacity_max = 0.5;
+    check!(settings_saved_add(&mut s, "Gray marker") == Some(2));
+    check!(settings_saved_count(&s) == 2 && s.saved[0].name == "2H sketch" && s.saved[1].tool == TOOL_MARKER && s.saved[1].white);
+    check!(!settings_saved_in_use(&s, 1) && settings_saved_in_use(&s, 2));
+    // The pencil tuned on in Pen feel: the saved pen stays as it was saved, and is no longer the pen in use there.
+    s.current_tool = TOOL_PENCIL;
+    s.white = false;
+    s.tools[TOOL_PENCIL.0 as usize].size_max_mm = 1.0;
+    check!(!settings_saved_in_use(&s, 1));
+    check_near!(s.saved[0].params.size_max_mm, 0.35f32, 1e-6);
+    // Picked: the pencil's own pen feel is the saved pen's again, black ink, the pencil on the tool button.
+    s.draw_tool = TOOL_INK_PEN;
+    check!(settings_saved_pick(&mut s, 1) && settings_saved_in_use(&s, 1));
+    check_near!(s.tools[TOOL_PENCIL.0 as usize].size_max_mm, 0.35f32, 1e-6);
+    check!(s.current_tool == TOOL_PENCIL && s.draw_tool == TOOL_PENCIL && !s.white);
+    // The marker picked: white ink on; the pencil's settings stay.
+    check!(settings_saved_pick(&mut s, 2) && s.white && s.current_tool == TOOL_MARKER);
+    check_near!(s.tools[TOOL_PENCIL.0 as usize].size_max_mm, 0.35f32, 1e-6);
+    check!(!settings_saved_pick(&mut s, 7) && !settings_saved_rename(&mut s, 7, "x") && !settings_saved_delete(&mut s, 7));
+    // Pins share the panel's three places with the tools': two tools and one saved pen fill them.
+    check!(settings_toggle_pin(&mut s, TOOL_HIGHLIGHTER) && settings_toggle_pin(&mut s, TOOL_FOUNTAIN));
+    check!(settings_toggle_saved_pin(&mut s, 2) && settings_saved_pinned(&s, 2) && settings_pins_total(&s) == 3);
+    check!(!settings_toggle_saved_pin(&mut s, 1) && !settings_toggle_pin(&mut s, TOOL_MARKER));
+    check!(!settings_toggle_saved_pin(&mut s, 9)); // (no such pen)
+    // A pinned saved pen picked keeps the tool button's pen.
+    s.draw_tool = TOOL_INK_PEN;
+    check!(settings_saved_pick(&mut s, 2) && s.draw_tool == TOOL_INK_PEN);
+    // Written and read back: the same pens, numbers, names, pen feel and pins.
+    check!(settings_saved_rename(&mut s, 1, "HB, sketch = soft"));
+    check!(settings_save(&s) == 0);
+    let t = read_file(&path).unwrap_or_default();
+    check!(has_pins_line(&path, "saved_pen.1.name=HB, sketch = soft") && has_pins_line(&path, "saved_pen.1.tool=pencil"));
+    check!(has_pins_line(&path, "saved_pen.1.size_max_mm=0.3500") && has_pins_line(&path, "saved_pen.1.grain=0.9000"));
+    check!(has_pins_line(&path, "saved_pen.2.tool=marker") && has_pins_line(&path, "saved_pen.2.white=1"));
+    check!(has_pins_line(&path, "saved_pen.2.tip=0") && has_pins_line(&path, "panel_saved_pens=2"));
+    check!(find(&t, "saved_pen.1.").is_some() && find(&t, "saved_pen.1.") < find(&t, "saved_pen.2."));
+    let mut back = Settings::default();
+    check!(settings_load(&mut back) == 0 && settings_saved_count(&back) == 2);
+    check!(back.saved[..2] == s.saved[..2] && back.nsaved_pins == 1 && back.saved_pins[0] == 2);
+    check!(settings_saved_in_use(&back, 2));
+    // Deleted: unpinned with it, the other keeps its number; a new pen takes the smallest free number.
+    check!(settings_saved_delete(&mut back, 2) && back.nsaved_pins == 0 && settings_saved_count(&back) == 1);
+    check!(back.saved[0].id == 1 && settings_saved_find(&back, 2).is_none());
+    back.current_tool = TOOL_CALLIGRAPHY;
+    check!(settings_saved_add(&mut back, "Broad") == Some(2) && back.saved[1].tip == brush_tip_current(TOOL_CALLIGRAPHY));
+    check!(settings_save(&back) == 0 && !has_pins_line(&path, "saved_pen.2.tool=marker") && has_pins_line(&path, "saved_pen.2.tool=calligraphy"));
+    // No pin: no panel_saved_pens line.
+    check!(find(&read_file(&path).unwrap_or_default(), "panel_saved_pens").is_none());
+    // At most SAVED_PENS_MAX.
+    while settings_saved_count(&back) < SAVED_PENS_MAX {
+        check!(settings_saved_add(&mut back, "More").is_some());
+    }
+    check!(settings_saved_add(&mut back, "One too many").is_none());
+    // A name is one line, cut at a character's start within SAVED_PEN_NAME_LEN - 1 bytes.
+    let long = format!("{}ñ\nmore", "a".repeat(SAVED_PEN_NAME_LEN - 2));
+    check!(settings_saved_rename(&mut back, 1, &long) && back.saved[0].name.len() == SAVED_PEN_NAME_LEN - 2);
+    check!(settings_saved_rename(&mut back, 1, "one\ntwo") && back.saved[0].name == "one two");
+    unlink(&path);
+}
+
 // settings.ini's before_eraser: the pen in use when the eraser was picked, -1 for none. A pen this
 // version lacks, the eraser or no number is none, and the line goes back as it was until it changes.
 fn before_eraser() {
@@ -1714,6 +1793,7 @@ fn test_store() {
     run!(settings_upgrade_quick_size_pairs);
     run!(pen_defaults_from_device);
     run!(panel_tools);
+    run!(saved_pens);
     run!(before_eraser);
     run!(status_corner_keys);
     run!(shape_preferences_and_retired_bar_migration);

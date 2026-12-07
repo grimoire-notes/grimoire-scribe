@@ -127,6 +127,7 @@ pub mod linkbar; // the Links bar: the page's links as numbered rows (Rust only,
 pub mod linkcard; // the long-press card: what a held link (or bar row) can do (Rust only, the Index's phase 2)
 pub mod popout; // one popout: a card anchored beside what was held, its place (2.1, DESIGN.md "One popout")
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
+pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
 pub mod live;
 pub mod live_keys;
 pub mod pagesview;
@@ -224,6 +225,7 @@ pub mod prelude {
     pub use crate::linkcard::*;
     pub use crate::popout::*;
     pub use crate::quicksize::*;
+    pub use crate::savedpens::*;
     pub use crate::live::*;
     pub use crate::musicbuild::*;
     pub use crate::nav::*;

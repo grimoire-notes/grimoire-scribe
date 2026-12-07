@@ -3161,6 +3161,19 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         csnprintf!(out, cap, "%d", if key == "light.intensity" { li } else { lw });
         return 0;
     }
+    // A saved pen's field as settings.ini writes it (2.4, #397): "settings.saved_pen.1.name", "settings.saved_pen.1.tool",
+    // "settings.saved_pen.1.size_max_mm" (empty for no such pen or field); and the pinned ones' line,
+    // "settings.panel_saved_pens".
+    if let Some(rest) = key.strip_prefix("settings.saved_pen.") {
+        let (n, f) = rest.split_once('.').unwrap_or((rest, ""));
+        let v = n.parse::<i32>().ok().and_then(|n| settings_saved_value(&a.settings, n, f));
+        csnprintf!(out, cap, "%s", v.as_deref().unwrap_or(""));
+        return 0;
+    }
+    if key == "settings.panel_saved_pens" {
+        csnprintf!(out, cap, "%s", &settings_saved_pins_text(&a.settings));
+        return 0;
+    }
     // A tool's pen feel, as settings.ini writes it: "settings.ballpoint.size_max_mm".
     let tool = key.strip_prefix("settings.");
     let dot = tool.and_then(|t| t.find('.'));

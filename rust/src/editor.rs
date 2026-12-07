@@ -51,6 +51,8 @@ const HINT_FIRST_LINK: i32 = 1 << 1;
 const HINT_FSHAPE: i32 = 1 << 7;
 /// the quick sizes tip was shown (Pen feel opened from the toolbar the first time), or the card was used (2.1)
 const HINT_QUICK_SIZE: i32 = 1 << 9;
+/// the first pen saved in the tool picker said how to rename or delete a saved pen (2.4, #397)
+const HINT_SAVED_PEN: i32 = 1 << 10;
 /// settings.hints' bits 3 and 4: how many times the Links bar showed its second header line (0 to 3)
 const HINT_BAR_SHIFT: i32 = 3;
 const HINT_BAR_MASK: i32 = 3;
@@ -101,6 +103,14 @@ const P_WIDGET_SPAWN: i32 = 33;
 const P_WIDGET_MANAGE: i32 = 34;
 /// the tool picker's Select (Select mode, select.rs)
 const P_PICK_SELECT: i32 = 66;
+// Saved pens (2.4, #397, savedpens.rs): a pinned one on the panel (arg: its number), one in the picker (its number),
+// the picker's Save pen, and the held one's Rename, Delete and Done.
+const P_SAVED: i32 = 67;
+const P_PICK_SAVED: i32 = 68;
+const P_PICK_SAVE: i32 = 69;
+const P_SAVED_RENAME: i32 = 70;
+const P_SAVED_DELETE: i32 = 71;
+const P_SAVED_DONE: i32 = 72;
 
 /// Which input started the current gesture, and what it does.
 #[repr(i32)]
@@ -146,14 +156,16 @@ pub(crate) enum Owner {
     Widgets = 23,
     /// a contact that began on a widget frame (its title, close, minimize, grip or body)
     Widget = 24,
+    /// a contact that began on the keyboard naming a saved pen over the tool picker (2.4, #397)
+    SavedName = 25,
 }
 
 /// The owner's name in grimoire.log and the `editor.owner` probe.
 fn owner_name(o: Owner) -> &'static str {
-    const K: [&str; 25] = [
+    const K: [&str; 26] = [
         "none", "draw", "erase", "panel", "modal", "display", "pages", "tools", "build", "templates", "link", "bar",
         "outside", "find", "lasso", "card", "linkto", "strip", "map", "pen-drag", "select", "add-pad", "quick-size",
-        "widgets", "widget",
+        "widgets", "widget", "saved-name",
     ];
     K[o as usize]
 }
@@ -626,6 +638,14 @@ pub struct EditorState {
     tools_pressed: Option<Rect>,
     /// a press on a Smart shapes slider has come over its track: the knob follows it to the lift
     tools_slider: bool,
+    /// Saved pens (2.4, #397): the saved pen held in the picker, whose Rename, Delete and Done its header shows (its
+    /// number, 0 for none), and that the hold was just reached (the lift after it does nothing)
+    sp_focus: i32,
+    sp_held: bool,
+    /// the keyboard naming a saved pen over the picker, and what it names: 0 the pen in use, saved as a new one, else
+    /// the number of the saved pen it renames
+    sp_kb: Keyboard,
+    sp_naming: i32,
 
     // Widgets (widgets.rs): the open frames, the popup beside the panel, and the contact on one of them.
     pub(crate) widgets: WidgetHost,
@@ -1185,7 +1205,7 @@ fn label_h() -> i32 {
     panel_label_h(g_fit())
 }
 fn npins(st: &Settings) -> i32 {
-    clampi(st.npins, 0, PANEL_PINS_MAX as i32)
+    settings_pins_total(st) // (the pinned tools and the pinned saved pens, 2.4)
 }
 
 fn fit_panel_to(st: &Settings, screen_h: i32) {
@@ -1343,10 +1363,16 @@ fn draws_white(st: &Settings, t: ToolKind) -> bool {
     st.white && t == st.current_tool && (t.0 as u32) < TOOL_COUNT as u32 && t != TOOL_ERASER
 }
 
+// A pinned saved pen is the pen in use (2.4, #397): its own button says so, not its tool's, so one button
+// on the panel shows which pen draws.
+fn saved_pin_in_use(st: &Settings) -> bool {
+    st.saved_pins[..(st.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX)].iter().any(|&id| settings_saved_in_use(st, id))
+}
+
 // A pen's button on the panel (the tool button's, or a pinned one's), selected while it is the pen
-// in use, hollow while that draws white.
+// in use, hollow while that draws white (but while a pinned saved pen shows the pen in use).
 fn draw_pen_button(c: &mut Canvas, st: &Settings, s: &mut EditorState, r: Rect, t: ToolKind) {
-    if s.sel.state != SelState::Off {
+    if s.sel.state != SelState::Off || saved_pin_in_use(st) {
         ui_button(c, r, ui_tool_icon(t.0), "", ButtonStyle::Plain);
     } else if draws_white(st, t) {
         ui_button_hollow(c, r, ui_tool_icon(t.0), ButtonStyle::Selected);
@@ -1416,7 +1442,7 @@ fn draw_panel(a: &mut App) {
     // drawing tool is one of the pins, its pin shows it: the tool button shows a grid instead.
     let dt = button_tool(st);
     let dt_pinned = settings_pinned(st, dt);
-    let dt_sel = !dt_pinned && st.current_tool == dt;
+    let dt_sel = !dt_pinned && st.current_tool == dt && !saved_pin_in_use(st);
     let rt = Rect { x, y, w, h: btn_h() ,
     };
     // (Select mode on: the tool button shows the lasso, selected, so the panel says the pen draws a lasso;
@@ -1447,12 +1473,26 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, rt, P_TOOLPICK, 0);
     s.panel_cells.push(rt);
     y += btn_h() + gap();
-    for i in 0..npins(st) {
+    for i in 0..clampi(st.npins, 0, PANEL_PINS_MAX as i32) {
         let rp = Rect { x, y, w, h: btn_h() ,
         };
         let t = st.pins[i as usize];
         draw_pen_button(c, st, s, rp, t);
         hits_add(&mut s.hits, rp, P_TOOL, t.0);
+        s.panel_cells.push(rp);
+        y += btn_h() + gap();
+    }
+    // The pinned saved pens under the pinned tools (2.4, #397), each its tool's icon over its name.
+    for i in 0..(st.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX - clampi(st.npins, 0, PANEL_PINS_MAX as i32) as usize) {
+        let id = st.saved_pins[i];
+        let Some(k) = settings_saved_find(st, id) else { continue };
+        let rp = Rect { x, y, w, h: btn_h() };
+        let in_use = !selecting && settings_saved_in_use(st, id);
+        savedpens_draw_pin(c, rp, &st.saved[k], if in_use { ButtonStyle::Selected } else { ButtonStyle::Plain });
+        if in_use && st.saved[k].white {
+            s.white_mark = true;
+        }
+        hits_add(&mut s.hits, rp, P_SAVED, id);
         s.panel_cells.push(rp);
         y += btn_h() + gap();
     }
@@ -1586,7 +1626,8 @@ fn panel_hit_at(s: &EditorState, x: f32, y: f32) -> Option<Hit> {
 }
 
 /// The runner's name for a panel button (`tap panel NAME`, `editor.panel_at.X.Y`): grip, collapse,
-/// expand, tool-picker, eraser, tool:NAME (a pinned pen, NAME as `editor.tool` names tools), undo,
+/// expand, tool-picker, eraser, tool:NAME (a pinned pen, NAME as `editor.tool` names tools), saved:N (a pinned
+/// saved pen, N its number in settings.ini, 2.4), undo,
 /// redo, clear, previous, pages (the page chip), next, links, widgets, paper, display, pen-feel, library. "" for a
 /// hit that is not one of the panel's.
 fn panel_name(h: &Hit) -> String {
@@ -1600,6 +1641,7 @@ fn panel_name(h: &Hit) -> String {
             Some(n) => cformat!("tool:%s", n),
             None => cformat!("tool:%d", h.arg),
         },
+        P_SAVED => cformat!("saved:%d", h.arg),
         P_UNDO => "undo".into(),
         P_REDO => "redo".into(),
         P_CLEAR => "clear".into(),
@@ -1664,6 +1706,10 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     if let Some(k)=name.strip_prefix("addpad.key.") {
         return kb_key_point(&s.add_kb, k);
     }
+    // A saved pen's keyboard over the tool picker (2.4): savedpen.key.done, savedpen.key.cancel, savedpen.key.a.
+    if let Some(k)=name.strip_prefix("savedpen.key.") {
+        return kb_key_point(&s.sp_kb, k);
+    }
     // New page...'s naming keyboard (naming.key.done), and Find's picking keyboard (find.key.done).
     if let Some(k)=name.strip_prefix("naming.key.") {
         return (s.lm.state == LmState::Naming).then(|| kb_key_point(&s.lm.kb, k)).flatten();
@@ -1724,6 +1770,13 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     if s.tools_open {
         let target=if name=="picker.pin-mode" {Some((P_PIN_MODE,0))}
             else if name=="picker.select" {Some((P_PICK_SELECT,0))}
+            // The saved pens (2.4): picker.saved:N (N its number), picker.save, and a held one's picker.saved.rename,
+            // picker.saved.delete and picker.saved.done
+            else if name=="picker.save" {Some((P_PICK_SAVE,0))}
+            else if name=="picker.saved.rename" {Some((P_SAVED_RENAME,0))}
+            else if name=="picker.saved.delete" {Some((P_SAVED_DELETE,0))}
+            else if name=="picker.saved.done" {Some((P_SAVED_DONE,0))}
+            else if let Some(n)=name.strip_prefix("picker.saved:") {n.parse::<i32>().ok().map(|n|(P_PICK_SAVED,n))}
             else if let Some(control)=name.strip_prefix("shapes.") {
                 match control {"on"=>Some((P_SHAPES,0)),"hold"=>Some((P_SHAPE_HOLD,0)),"quads"=>Some((P_SHAPE_QUADS,0)),
                     "round"=>Some((P_SHAPE_ROUND,0)),"links"=>Some((P_SHAPE_LINKS,0)),"min"=>Some((P_SHAPE_MIN,0)),"corner"=>Some((P_SHAPE_CORNER,0)),"done"=>Some((P_SHAPE_DONE,0)),_=>None}
@@ -2001,11 +2054,11 @@ fn touch_context(a: &App) {
     }
     let Some(s) = a.ed.as_deref() else { return };
     let pans = s.open && !sheet_open(s);
-    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open;
+    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open;
     // The pen's hand rests on the page alone: nothing over it, and never on its panel or the strip.
     let ink = pans && a.scr == ScreenId::Editor && !keyboard_open && matches!(s.lm.state, LmState::Off | LmState::Armed | LmState::Lasso);
     let strip = if matches!(s.lm.state, LmState::Armed | LmState::Lasso) { s.lm.strip } else { RECT_EMPTY };
-    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
+    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
     input_touch_context(TgView {
         scrolls_v: pans && (a.h - status_reserved(a)) as f32 / s.zoom < s.pgh as f32 - 0.5,
         scrolls_h: pans && a.w as f32 / s.zoom < s.pgw as f32 - 0.5,
@@ -3250,7 +3303,8 @@ fn draw_tools(a: &mut App) {
     let gridw = 2 * ui_px(520.0) + g;
     let inkh = ui_px(120.0);
     let w = gridw + 2 * ui_px(30.0);
-    let h = ui_px(110.0) + rows * bh + (rows - 1) * g + g + inkh + ui_px(40.0);
+    // (and the saved pens' section under the inks, 2.4: savedpens.rs)
+    let h = ui_px(110.0) + rows * bh + (rows - 1) * g + g + inkh + savedpens_height(settings_saved_count(st)) + ui_px(40.0);
     let mut x = s.panel.x - w - ui_px(20.0);
     if x < ui_px(10.0) {
         x = s.panel.x + s.panel.w + ui_px(20.0);
@@ -3378,6 +3432,56 @@ fn draw_tools(a: &mut App) {
         if !s.pin_mode {
             hits_add(&mut s.tools_hits, r, P_PICK_INK, i);
         }
+    }
+    draw_saved_pens(c, st, s, x + ui_px(30.0), iy + inkh + g, gridw);
+}
+
+/// The tool picker's saved pens (2.4, #397; savedpens.rs), from (x, y), w wide: the header, "Saved pens" with Save
+/// pen at its right (out of use in Pin mode and while the eraser is the pen in use), or the held pen's Rename,
+/// Delete and Done; then the saved pens four to a row. A tap on one picks it, in Pin mode pins or unpins it; a hold
+/// on one shows its Rename and Delete (editor_tick).
+fn draw_saved_pens(c: &mut Canvas, st: &Settings, s: &mut EditorState, x: i32, y: i32, w: i32) {
+    let n = settings_saved_count(st);
+    let l = savedpens_layout(x, y, w, n);
+    let focus = if s.pin_mode { None } else { settings_saved_find(st, s.sp_focus) };
+    if focus.is_some() {
+        // TRANSLATORS: the button that renames a saved pen, in the tool picker's Saved pens row while one is held
+        // (one of three side by side, about 340 px at 34 px in capitals beside an icon; shrinks to fit).
+        let rename = tr("Rename");
+        // TRANSLATORS: the button that deletes the saved pen held in the tool picker (the pen's settings only, never
+        // ink), beside Rename (about 340 px at 34 px in capitals beside an icon).
+        let delete = tr("Delete");
+        // TRANSLATORS: the button that ends a saved pen's Rename and Delete in the tool picker, beside them (about
+        // 340 px at 34 px in capitals beside an icon).
+        let done = tr("Done");
+        let parts = [(IconKind::Rename, rename, P_SAVED_RENAME), (IconKind::Trash, delete, P_SAVED_DELETE), (IconKind::Check, done, P_SAVED_DONE)];
+        for (i, (icon, label, id)) in parts.into_iter().enumerate() {
+            savedpens_draw_button(c, l.actions[i], icon, label, if id == P_SAVED_DONE { ButtonStyle::Primary } else { ButtonStyle::Plain });
+            hits_add(&mut s.tools_hits, l.actions[i], id, 0);
+        }
+    } else {
+        let save = savedpens_save_label();
+        let sw = savedpens_button_w(save, ui_px(210.0), w / 2);
+        let sb = Rect { x: x + w - sw, y, w: sw, h: savedpens_header_h() };
+        let can = !s.pin_mode && saved_pen_tool_ok(st.current_tool);
+        savedpens_draw_button(c, sb, IconKind::Plus, save, if can { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+        if can {
+            hits_add(&mut s.tools_hits, sb, P_PICK_SAVE, 0);
+        }
+        let hs = ui_small_size();
+        ui_text(c, FontFace::Caps, hs, hs * 0.8, Rect { x, y, w: sb.x - x - ui_px(16.0), h: sb.h }, savedpens_title(), 1, false, 0);
+    }
+    for (i, r) in l.cells.iter().enumerate() {
+        let p = &st.saved[i];
+        let stl = if Some(i) == focus {
+            ButtonStyle::Primary
+        } else if if s.pin_mode { settings_saved_pinned(st, p.id) } else { settings_saved_in_use(st, p.id) } {
+            ButtonStyle::Selected
+        } else {
+            ButtonStyle::Plain
+        };
+        savedpens_draw_cell(c, *r, p, stl);
+        hits_add(&mut s.tools_hits, *r, P_PICK_SAVED, p.id);
     }
 }
 
@@ -4004,6 +4108,17 @@ fn draw_menus(a: &mut App, r: Rect) {
     let s = ed_ref(a);
     if s.tools_open && rect_overlaps(r, s.tools_rect) {
         draw_tools(a);
+    }
+    // A saved pen's keyboard, over the picker (2.4), along the bottom.
+    let s = ed_ref(a);
+    if s.tools_open && s.sp_kb.open {
+        let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
+        let area = keyboard_modal_rect_docked(screen, s.sp_kb.dock_y);
+        if rect_overlaps(r, area) {
+            let App { screen: c, ed, .. } = a;
+            keyboard_draw(&mut ed.as_deref_mut().unwrap().sp_kb, c, screen);
+        }
+        a.toast_floor = area.y;
     }
     let s = ed_ref(a);
     if s.widgets_open && rect_overlaps(r, s.widgets_rect) {
@@ -9081,7 +9196,10 @@ fn close_tools(a: &mut App) {
     s.tools_open = false;
     s.shapes_menu = false;
     s.pin_mode = false;
-    let r = s.tools_rect;
+    s.sp_focus = 0;
+    s.sp_held = false;
+    let r = if s.sp_kb.open { rect_union(s.tools_rect, s.sp_kb.area) } else { s.tools_rect };
+    keyboard_close(&mut s.sp_kb);
     compose(a, r);
     app_invalidate(a, r, RefreshMode::Ui);
     repaint_panel(a, RefreshMode::Ui);
@@ -9096,11 +9214,25 @@ fn panel_changed(a: &mut App) {
     fit_panel_to(&a.settings, a.h);
     let p = ed(a).panel;
     ed(a).panel = panel_rect_at(a, p.x, p.y);
-    compose(a, old); // (draws the panel and the picker whole, where they are now)
     let s = ed_ref(a);
     let now = rect_union(s.panel, if s.tools_open { s.tools_rect } else { RECT_EMPTY },
     );
+    // Where they were and where they are now: a pin added lengthens the panel past where it was, and compose draws
+    // only inside what it is given (2.4: the button under the new pin was left undrawn on an upright screen).
+    compose(a, rect_union(old, now)); // (draws the panel and the picker whole, where they are now)
     app_invalidate(a, rect_union(old, now), RefreshMode::Ui);
+}
+
+// The toast for a pin the toolbar has no place for (a tool's or a saved pen's).
+fn toolbar_full(a: &mut App) {
+    let mut msg = String::new();
+    // TRANSLATORS: a toast when the tool picker's Pin mode is asked for one more pen than the
+    // toolbar holds: %d is how many it holds, 3 in this version. About 1700 px at 44 px in bold,
+    // or two lines.
+    csnprintf!(&mut msg, 200, ng_("Toolbar full (%d pen). Unpin one first.",
+                                  "Toolbar full (%d pens). Unpin one first.", PANEL_PINS_MAX as i64),
+               PANEL_PINS_MAX as i32);
+    app_toast(a, &msg, 2500);
 }
 
 // Pin mode: a pen pinned to the panel (after the others), or unpinned. Unpinned while in use, it
@@ -9109,14 +9241,7 @@ fn toggle_pin(a: &mut App, t: ToolKind) {
     let st = &mut a.settings;
     let was = settings_pinned(st, t);
     if !settings_toggle_pin(st, t) {
-        let mut msg = String::new();
-        // TRANSLATORS: a toast when the tool picker's Pin mode is asked for one more pen than the
-        // toolbar holds: %d is how many it holds, 3 in this version. About 1700 px at 44 px in bold,
-        // or two lines.
-        csnprintf!(&mut msg, 200, ng_("Toolbar full (%d pen). Unpin one first.",
-                                      "Toolbar full (%d pens). Unpin one first.", PANEL_PINS_MAX as i64),
-                   PANEL_PINS_MAX as i32);
-        app_toast(a, &msg, 2500);
+        toolbar_full(a);
         return;
     }
     if was && st.current_tool == t {
@@ -9128,9 +9253,14 @@ fn toggle_pin(a: &mut App, t: ToolKind) {
 
 // A tap on the tool picker (the press is S->tools_press): a pen picked, which closes it, or in
 // Pin mode pinned or unpinned; Pin or Done, which turn Pin mode on or off; an ink chosen. A tap
-// outside it closes it; one inside, between its buttons, does nothing.
+// outside it closes it; one inside, between its buttons, does nothing. A saved pen (2.4) as a pen;
+// while one is held, a tap on its Rename, Delete or Done, and any other tap on the picker only lets
+// it go. The lift after a hold does nothing.
 fn tools_tap(a: &mut App) {
     let s = ed(a);
+    if std::mem::take(&mut s.sp_held) {
+        return;
+    }
     let p = s.tools_press;
     let Some(h) = hits_find(&s.tools_hits, p.x0, p.y0).copied() else {
         if !rect_contains(s.tools_rect, p.x0 as i32, p.y0 as i32) {
@@ -9141,7 +9271,60 @@ fn tools_tap(a: &mut App) {
     if !press_is_tap(&p, h.r) {
         return;
     }
+    if ed_ref(a).sp_focus != 0 && !matches!(h.id, P_SAVED_RENAME | P_SAVED_DELETE | P_SAVED_DONE) {
+        saved_focus(a, 0);
+        return;
+    }
     match h.id {
+        P_PICK_SAVED => {
+            let id = h.arg;
+            if ed(a).pin_mode {
+                // (the panel and the picker drawn again, or a toast when the toolbar is full)
+                if !settings_toggle_saved_pin(&mut a.settings, id) {
+                    toolbar_full(a);
+                    return;
+                }
+                settings_save(&a.settings);
+                panel_changed(a);
+                return;
+            }
+            sel_off(a); // (choosing a pen leaves Select mode)
+            if settings_saved_pick(&mut a.settings, id) {
+                settings_save(&a.settings);
+            }
+            close_tools(a);
+        }
+        P_PICK_SAVE => {
+            if settings_saved_count(&a.settings) >= SAVED_PENS_MAX {
+                let mut msg = String::new();
+                // TRANSLATORS: a toast when the tool picker's Save pen is tapped with every saved pen's place taken:
+                // %d is how many it keeps, 12 in this version. About 1700 px at 44 px in bold, or two lines.
+                csnprintf!(&mut msg, 200, ng_("Saved pens full (%d pen). Delete one first.",
+                                              "Saved pens full (%d pens). Delete one first.", SAVED_PENS_MAX as i64),
+                           SAVED_PENS_MAX as i32);
+                app_toast(a, &msg, 2500);
+                return;
+            }
+            saved_naming_open(a, 0);
+        }
+        P_SAVED_RENAME => {
+            let id = ed_ref(a).sp_focus;
+            saved_naming_open(a, id);
+        }
+        P_SAVED_DELETE => {
+            let id = ed_ref(a).sp_focus;
+            let pinned = settings_saved_pinned(&a.settings, id);
+            ed(a).sp_focus = 0;
+            if settings_saved_delete(&mut a.settings, id) {
+                settings_save(&a.settings);
+            }
+            // (a row fewer, and a pin fewer on the panel: both laid out again)
+            if pinned {
+                panel_changed(a);
+            }
+            tools_relayout(a);
+        }
+        P_SAVED_DONE => saved_focus(a, 0),
         P_PICK_SELECT => {
             close_tools(a);
             if ed_ref(a).sel.state == SelState::Off {
@@ -9204,12 +9387,120 @@ fn tools_tap(a: &mut App) {
     }
 }
 
+// The picker drawn again where its size may have changed (a saved pen added or deleted, 2.4): where it was and
+// where it is now composed, in one Ui.
+fn tools_relayout(a: &mut App) {
+    let old = ed_ref(a).tools_rect;
+    draw_tools(a);
+    let u = rect_union(old, ed_ref(a).tools_rect);
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+}
+
+// The saved pen `id` held in the picker (its Rename, Delete and Done show in its header), or 0: none.
+fn saved_focus(a: &mut App, id: i32) {
+    let s = ed(a);
+    s.sp_focus = id;
+    s.tools_pressed = None;
+    draw_tools(a);
+    let r = ed(a).tools_rect;
+    app_invalidate(a, r, RefreshMode::Ui);
+}
+
+// Save pen's or Rename's keyboard over the picker (2.4, #397), docked along the bottom: `rename` 0 names the pen in
+// use, offering its tool's next free name, selected so that typing replaces it; else it renames that saved pen,
+// its name there to edit.
+fn saved_naming_open(a: &mut App, rename: i32) {
+    let st = &a.settings;
+    let (title, text, select) = match settings_saved_find(st, rename).filter(|_| rename != 0) {
+        // TRANSLATORS: the title of the keyboard that renames a saved pen (the tool picker's Rename while one is
+        // held); about 1500 px at 44 px.
+        Some(i) => (tr("Rename the saved pen"), st.saved[i].name.as_str().to_string(), false),
+        // TRANSLATORS: the title of the keyboard that names the pen in use as it is saved (the tool picker's Save
+        // pen); about 1500 px at 44 px.
+        None => (tr("Name the saved pen"), savedpens_default_name(st, st.current_tool), true),
+    };
+    let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
+    let s = ed(a);
+    s.sp_naming = rename;
+    keyboard_open(&mut s.sp_kb, title, text.as_bytes());
+    if select {
+        keyboard_select_all(&mut s.sp_kb);
+    }
+    keyboard_set_dock(&mut s.sp_kb, 0);
+    s.sp_kb.area = keyboard_modal_rect_docked(screen, 0);
+    let u = rect_union(s.tools_rect, s.sp_kb.area);
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+}
+
+// The saved pen's keyboard closed, nothing named: the picker as it was (a held pen still held). Its Cancel key has
+// closed it already; the other ways (Back, a contact outside it) close it here.
+fn saved_naming_back(a: &mut App) {
+    let s = ed(a);
+    let u = rect_union(s.sp_kb.area, s.tools_rect);
+    keyboard_close(&mut s.sp_kb);
+    s.sp_naming = 0;
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+}
+
+// The saved pen's keyboard's Done: the pen in use saved under `name` (its offered name when that is empty), or the
+// held pen renamed (an empty name keeps the old one); the hold let go, settings.ini written, and the picker laid
+// out again (a new pen can start a row). The first saved pen's toast says how to rename or delete one (hints bit 10).
+fn saved_naming_done(a: &mut App, name: &str) {
+    let s = ed(a);
+    let (rename, kb_area) = (s.sp_naming, s.sp_kb.area);
+    keyboard_close(&mut s.sp_kb);
+    s.sp_naming = 0;
+    s.sp_focus = 0;
+    let st = &mut a.settings;
+    let mut tip = false;
+    if rename != 0 {
+        if !name.is_empty() {
+            settings_saved_rename(st, rename, name);
+        }
+    } else {
+        let offered = savedpens_default_name(st, st.current_tool);
+        if settings_saved_add(st, if name.is_empty() { &offered } else { name }).is_some() && st.hints & HINT_SAVED_PEN == 0 {
+            st.hints |= HINT_SAVED_PEN;
+            tip = true;
+        }
+    }
+    settings_save(&a.settings);
+    let old = rect_union(kb_area, ed_ref(a).tools_rect);
+    draw_tools(a);
+    let u = rect_union(old, ed_ref(a).tools_rect);
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+    if tip {
+        // TRANSLATORS: a toast, once, after the first pen is saved in the tool picker (about 1300 px at 44 px in
+        // bold, or two lines): holding a saved pen there shows its Rename and Delete.
+        app_toast(a, tr("Hold a saved pen to rename or delete it."), 4000);
+    }
+}
+
+// A finger or the pen on the saved pen's keyboard (typing through the keyboard host).
+fn saved_kb_pointer(a: &mut App, ph: i32, ev: &InEvent) {
+    let mut kb = std::mem::take(&mut ed(a).sp_kb);
+    let r = app_keyboard_pointer(a, &mut kb, ph, ev);
+    let text = kb.text;
+    ed(a).sp_kb = kb;
+    match r {
+        KbResult::Done => saved_naming_done(a, text.as_str().trim()),
+        KbResult::Cancel => saved_naming_back(a),
+        _ => {}
+    }
+}
+
 // The tool picker opens beside the panel, out of Pin mode.
 fn open_tools(a: &mut App) {
     let s = ed(a);
     s.tools_open = true;
     s.shapes_menu = false;
     s.pin_mode = false;
+    s.sp_focus = 0;
+    s.sp_held = false;
     s.tools_y = s.panel.y;
     draw_tools(a);
     let r = ed(a).tools_rect;
@@ -10446,7 +10737,7 @@ fn bar_relayout(a: &mut App) {
 
 fn panel_act(a: &mut App, h: Hit) {
     // Choosing a pen leaves Select mode.
-    if h.id == P_TOOL || (h.id == P_PICK_TOOL && !ed_ref(a).pin_mode) {
+    if h.id == P_TOOL || h.id == P_SAVED || (h.id == P_PICK_TOOL && !ed_ref(a).pin_mode) {
         sel_off(a);
     }
     match h.id {
@@ -10479,6 +10770,15 @@ fn panel_act(a: &mut App, h: Hit) {
                     a.settings.before_eraser = cur.0;
                 }
                 a.settings.current_tool = t;
+            }
+            settings_save(&a.settings);
+            repaint_panel(a, RefreshMode::Ui);
+        }
+        // A pinned saved pen (2.4, #397): picked, it is the pen in use (from the eraser too, which keeps the pen it
+        // goes back to); the one in use already, nothing.
+        P_SAVED => {
+            if settings_saved_in_use(&a.settings, h.arg) || !settings_saved_pick(&mut a.settings, h.arg) {
+                return;
             }
             settings_save(&a.settings);
             repaint_panel(a, RefreshMode::Ui);
@@ -10655,6 +10955,9 @@ fn close_front(a: &mut App, draw: bool) {
         return;
     }
     let mut r = if s.tools_open { rect_union(s.tools_rect, s.panel) } else { RECT_EMPTY };
+    if s.sp_kb.open {
+        r = rect_union(r, s.sp_kb.area);
+    }
     if s.widgets_open {
         r = rect_union(r, s.widgets_rect);
     }
@@ -10729,7 +11032,7 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
     if !s.open {
         return None;
     }
-    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
+    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
 }
 
 /// Where a key pressed on the notebook acts (actions.rs app_place): its Graph, its Pages view, else the page.
@@ -10911,6 +11214,15 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     }
     let Some(s) = a.ed.as_deref_mut() else { return false ;
     };
+    // A saved pen's keyboard over the tool picker (2.4): Close menu and Back close it, nothing named; nothing else
+    // throws the typing away.
+    if s.sp_kb.open {
+        if action == SHORTCUT_CLOSE_MENU || action == SHORTCUT_GO_BACK || action == SHORTCUT_BACK {
+            saved_naming_back(a);
+            return true;
+        }
+        return false;
+    }
     // New page...'s keyboard: Close menu and Back go back to Link to...; nothing else throws the typing away.
     if s.lm.state == LmState::Naming && s.lm.kb.open {
         if action == SHORTCUT_CLOSE_MENU || action == SHORTCUT_GO_BACK || action == SHORTCUT_BACK {
@@ -11764,6 +12076,9 @@ fn close_sheets(a: &mut App) {
     s.mb.open = false;
     s.tools_open = false;
     s.pin_mode = false;
+    s.sp_focus = 0;
+    s.sp_held = false;
+    keyboard_close(&mut s.sp_kb);
     s.widgets_open = false;
     tplsheet_close(&mut s.ts);
 }
@@ -11849,6 +12164,7 @@ pub fn editor_enter(a: &mut App) {
         && st.current_tool != TOOL_ERASER
         && st.current_tool != button_tool(st)
         && !settings_pinned(st, st.current_tool)
+        && !saved_pin_in_use(st)
     {
         st.draw_tool = st.current_tool;
         settings_save(st);
@@ -12730,7 +13046,7 @@ pub fn editor_event(a: &mut App, ev: &InEvent) {
 /// Whether a gesture on the page (or Space, which does what two fingers up do) is refused now: no page open, or
 /// a keyboard of the Pages view, Find, New page..., the long-press card or the count pad being typed on.
 fn gestures_refused(s: &EditorState) -> bool {
-    !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open
+    !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open
 }
 
 fn editor_gesture(a: &mut App, ev: &InEvent) {
@@ -13057,9 +13373,26 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             }
             return;
         }
+        // A saved pen's keyboard over the picker (2.4): a contact on it is its own; one outside it closes it with
+        // nothing named and is swallowed, a finger at the lift, a pen at its down.
+        if s.sp_kb.open {
+            if rect_contains(s.sp_kb.area, ev.x as i32, ev.y as i32) {
+                s.owner = Owner::SavedName;
+                saved_kb_pointer(a, 0, ev);
+            } else {
+                s.owner = Owner::Outside;
+                if pen {
+                    saved_naming_back(a);
+                } else {
+                    press_begin(&mut s.link_press, ev.x, ev.y, ev.t_ms);
+                }
+            }
+            return;
+        }
         if s.tools_open {
             s.owner = Owner::Tools;
             s.tools_slider = false;
+            s.sp_held = false; // (a hold whose lift was cancelled leaves no lift to swallow)
             press_begin(&mut s.tools_press, ev.x, ev.y, ev.t_ms);
             if let Some(h) = hits_find(&s.tools_hits, ev.x, ev.y).copied() {
                 if shape_slider_id(h.id) {
@@ -13355,6 +13688,11 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
             if touch_cancelled(ev) || fs_finish_event(a, ev) || moved {
                 return;
             }
+            // A saved pen's keyboard closes, nothing named (the picker under it stays).
+            if ed_ref(a).sp_kb.open {
+                saved_naming_back(a);
+                return;
+            }
             // The card closes (Rename's keyboard: the rename is cancelled, the card stays); the clock's corner
             // keeps its tap, and the card stays for it (rule 12).
             if ed_ref(a).card.open {
@@ -13414,6 +13752,12 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
         }
         Owner::Widgets => widgets_pointer(a, ph, ev, pen),
         Owner::Widget => widget_pointer(a, ph, ev, pen),
+        Owner::SavedName => {
+            saved_kb_pointer(a, ph, ev);
+            if ph == 2 {
+                ed(a).owner = Owner::None;
+            }
+        }
         Owner::Tools => {
             press_move(&mut s.tools_press, ev.x, ev.y);
             let slider = hits_find(&s.tools_hits, s.tools_press.x0, s.tools_press.y0).filter(|h| shape_slider_id(h.id)).copied();
@@ -13908,6 +14252,24 @@ pub fn editor_tick(a: &mut App, now: u32) {
         let mut kb = std::mem::take(&mut s.add_kb);
         app_keyboard_tick(a, &mut kb, now);
         ed(a).add_kb = kb;
+    }
+    // A saved pen in the tool picker held still (HOLD_MS, 2.4): its Rename, Delete and Done show in the picker's
+    // header; the lift does nothing more (tools_tap).
+    let s = ed(a);
+    if s.open && s.owner == Owner::Tools && s.tools_open && !s.shapes_menu && !s.pin_mode && !s.sp_held
+        && !s.tools_press.moved && now.wrapping_sub(s.tools_press.t0) >= HOLD_MS {
+        let held = hits_find(&s.tools_hits, s.tools_press.x0, s.tools_press.y0).copied().filter(|h| h.id == P_PICK_SAVED);
+        if let Some(h) = held {
+            ed(a).sp_held = true;
+            saved_focus(a, h.arg);
+        }
+    }
+    // Typing on a saved pen's keyboard pauses: its grayscale refresh.
+    let s = ed(a);
+    if s.open && s.sp_kb.open {
+        let mut kb = std::mem::take(&mut s.sp_kb);
+        app_keyboard_tick(a, &mut kb, now);
+        ed(a).sp_kb = kb;
     }
     // Typing on New page...'s keyboard pauses: its grayscale refresh.
     let s = ed(a);
@@ -14536,6 +14898,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             Some(&s.card.kb)
         } else if s.lm.kb.open {
             Some(&s.lm.kb)
+        } else if s.sp_kb.open {
+            Some(&s.sp_kb)
         } else {
             None
         };
@@ -14656,7 +15020,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             return -1;
         }
     } else if (key == "keyboard" || key == "text" || key == "caret")
-        && (s.map_kb.open || s.find.open || s.card.kb.open || s.add_kb.open || s.lm.kb.open)
+        && (s.map_kb.open || s.find.open || s.card.kb.open || s.add_kb.open || s.lm.kb.open || s.sp_kb.open)
     {
         // The keyboard up over the page: the Graph's Rename, Find's (the Pages view's, otherwise), the card's Rename,
         // the toolbar's count pad, New page...'s. Its title, what the field holds, or that with its caret (and a
@@ -14669,6 +15033,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             &s.card.kb
         } else if s.add_kb.open {
             &s.add_kb
+        } else if s.sp_kb.open {
+            &s.sp_kb
         } else {
             &s.lm.kb
         };
@@ -14745,6 +15111,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             "links"
         } else if s.pv.open {
             "pages"
+        } else if s.tools_open && s.sp_kb.open {
+            "saved-name"
         } else if s.tools_open {
             "tools"
         } else if s.mb.open {
@@ -14988,6 +15356,21 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         csnprintf!(out, cap, "%s", if t == TB_GRID { "grid" } else if t == TB_SELECT { "select" } else if t == TB_NONE { "" } else { name.unwrap_or("?") });
     } else if key == "pin_mode" {
         csnprintf!(out, cap, "%d", if s.tools_open && s.pin_mode { 1 } else { 0 });
+    } else if key == "saved_pens" || key == "saved_pins" || key == "saved_in_use" || key == "saved_focus" {
+        // Saved pens (2.4): every saved pen as "N:name" in their order, the pinned ones in pin order, the ones that
+        // are the pen in use, and the one held in the picker; joined by |, empty for none.
+        let n = settings_saved_count(st);
+        let named = |p: &SavedPen| format!("{}:{}", p.id, p.name.as_str());
+        let v: Vec<String> = match key {
+            "saved_pens" => st.saved[..n].iter().map(named).collect(),
+            "saved_pins" => st.saved_pins[..(st.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX)]
+                .iter()
+                .filter_map(|&id| settings_saved_find(st, id).map(|i| named(&st.saved[i])))
+                .collect(),
+            "saved_in_use" => st.saved[..n].iter().filter(|p| settings_saved_in_use(st, p.id)).map(named).collect(),
+            _ => settings_saved_find(st, if s.tools_open { s.sp_focus } else { 0 }).map(|i| named(&st.saved[i])).into_iter().collect(),
+        };
+        csnprintf!(out, cap, "%s", &v.join("|"));
     } else if key == "shapes_menu" {
         csnprintf!(out,cap,"%d",(s.tools_open && s.shapes_menu) as i32);
     } else if key == "link_shape" {
