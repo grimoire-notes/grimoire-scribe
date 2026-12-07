@@ -693,6 +693,8 @@ shows what the app holds.
 | `editor.strip` | `new` while the strip is up for a new link (armed or drawing the lasso), `redraw` while it is up for the card's Redraw the area, else `0` |
 | `editor.strip_clear` | while the strip is up: `1` when it stays off the toolbar, `0` when it is over it (whatever shape the toolbar takes: one column or two); empty with no strip (#364) |
 | `editor.lasso` | how many points the lasso being drawn holds (at most 4096), `0` otherwise |
+| `editor.sel_restyle` | `1` when Select mode's Apply pen (`tap panel select.apply-pen`, 2.4) would change a selected stroke with the pen in use, `0` when it is greyed (issue #398, docs/DESIGN.md Apply pen) |
+| `editor.sel_tools` | the selected ink's tools, each once, in page order, by `editor.tool`'s names separated by spaces (an exact-area cut's inside pieces counted, erase strokes not); empty for none |
 | `editor.link_area` | the area a new link waits to be given a target for (from the lasso's lift to the pick), `x y w h` in page px; empty otherwise |
 | `editor.undo_kind`, `editor.redo_kind` | the kind of step an undo (a redo) of the open page would apply: `add`, `erase`, `paper`, `clear` or `link`; empty for none |
 | `editor.ui_at.X.Y` | the name of what the long-press card or link making shows at screen point (X, Y): on the card `card.rename`, `card.retarget`, `card.redraw`, `card.delete` (a disabled row has none); `strip.cancel`, or on Link to... `linkto.chip.N` (N from 1 across its screens), `linkto.search`, `linkto.pages`, `linkto.cancel`, `linkto.prev`, `linkto.next`; empty for none. The way to check a raw tap on it, as `editor.panel_at` does for the panel |

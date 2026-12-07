@@ -1200,6 +1200,25 @@ Decided by the lane B3 design (docs/beta2/PIXEL-LASSO.md, 2026-11-03) and its bu
 - **Enclosure tuning on real handwriting**: half the visible spine, 1.5 mm short-stroke rule; tested on
   synthetic strokes only.
 
+## Lasso Apply pen (2.4, issue #398): deferred (decided by its builder, 2026-12-07, owner to confirm)
+
+Built: Apply pen, the first button of a selection's second row (docs/DESIGN.md, Apply pen). Waiting:
+
+- **Restyling in place in the stroke order.** Apply pen is a move by zero, so the restyled ink goes to the end of
+  the page's order with its carried erasing, as a moved word does: it can now cover ink drawn after it, and erasing
+  drawn later over it is copied with it. Keeping each stroke where it was in the order would need an undo step that
+  replaces many strokes at their places (today's replace step holds one shape snap) and a cut's pieces put back
+  where the cut stroke was.
+- **Erasing made for a narrower stroke**: a wider pen shows past the white ink that trimmed the old stroke (that ink
+  was never there to erase). Widening the erasing with the ink would be a guess at what the writer meant.
+- **The colour byte** (ext[0]) is kept: the pen in use has no colour to give. When pens carry a colour, Apply pen
+  should take it too.
+- **Saved pens (issue #397)**: `restyle_pen` takes the pen a stroke drawn now would take (`pen_drawing_tool`, its
+  feel from settings). If saved pens change where a new stroke finds its feel, `restyle_pen` must follow.
+- **A key or Buttons row for Apply pen**: it has no action id; a tap on the bar only.
+- **Not run on a Scribe**: the time Apply pen takes on a dense selection (it costs what a move by zero costs, the
+  old place redrawn and the new ink put down) and the greyed button's look on the panel.
+
 ## In progress
 
 - **Pages: drag shows the gap bar only, never makes room** (b2-pv agent, 2026-11-02): the tiles do not

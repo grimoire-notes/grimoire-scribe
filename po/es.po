@@ -2455,8 +2455,9 @@ msgctxt "select"
 msgid "Done"
 msgstr "Listo"
 
-#. TRANSLATORS: Select mode's bar, its second row of four buttons (each about 340 px; the label at the
-#. size the longest of the four fits in, 44 px at most): turns the selection a quarter turn counterclockwise.
+#. TRANSLATORS: Select mode's bar, its second row of five buttons (Apply pen and the four turns, about 1360 px
+#. shared by the width each label needs; the labels at the size the tightest fits in, 44 px at most): turns
+#. the selection a quarter turn counterclockwise.
 #: rust/src/editor/select.rs
 msgctxt "select"
 msgid "Rotate left"
@@ -2479,6 +2480,13 @@ msgstr "Voltear en horizontal"
 msgctxt "select"
 msgid "Flip vertical"
 msgstr "Voltear en vertical"
+
+#. TRANSLATORS: Select mode's bar, the first button of its second row (about 220 px at 44 px): the selected
+#. ink takes the pen in use (its tool, tip, width, darkness and grain), each stroke staying where it is.
+#: rust/src/editor/select.rs
+msgctxt "select"
+msgid "Apply pen"
+msgstr "Aplicar herramienta"
 
 #. TRANSLATORS: Select mode's bar (a button, about 360 px at 44 px): the lasso cuts the strokes it
 #. crosses along its line and takes only the ink inside it. Tapped, it goes back to whole strokes.
