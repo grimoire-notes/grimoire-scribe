@@ -9,8 +9,9 @@
 // - White ink in a layer paints the paper over the layers below; the precise eraser of a layer takes only its own ink
 //   (the owner, 2026-12-07). The highlighter over a lower layer composites as on a page without layers.
 // - Runs, the insertion point, floors never handed out twice, the capture at a marker and the redraw from a floor.
-// - Memory: the layers' floors and the paper copy take turns in a room, so a page of 16 layers, each erased, takes what a
-//   page of one takes (two rooms with white ink above the bottom layer, for 2 layers as for 16).
+// - Memory: the copies of the paper and of every floor take turns in rooms by the spans they are needed over, so a page
+//   of 16 layers, each erased, takes what a page of one takes, and so does the page they leave merged down (two rooms
+//   with white ink above the bottom layer, for 2 layers as for 16); no page takes more than two canvases.
 //
 // layers_bench (ignored) times a generated dense page split into 1, 4, 8 and 16 layers against the same strokes unlayered:
 //   cargo test --release --test test_layers -- --ignored --nocapture layers_bench
@@ -574,7 +575,7 @@ fn darken_only_over_a_lower_layer() {
 // a dead marker or a second marker of a floor opens none. The insertion point is the next layer's marker, or the end.
 fn runs_and_the_insertion_point() {
     let mut p = page_new(200, 200, PAPER_BLANK);
-    check!(page_stack(&p) == vec![LayerRun { g: 0, start: 0, end: 0, hidden: false, name: String::new() }]);
+    check!(page_stack(&p) == vec![LayerRun { g: 0, start: 0, end: 0, hidden: false, opacity: 255, name: String::new() }]);
     check!(page_insertion_point(&p, 0) == 0);
     page_add(&mut p, line(TOOL_PENCIL, 10.0, 10.0, 90.0, 10.0, 0.5, 1)); // 0
     page_add(&mut p, floor_marker_new(4)); // 1: a lasso group's
@@ -687,13 +688,17 @@ fn capture_and_redraw_from_a_floor() {
     check!(ok == 40);
 }
 
-// A page whose every layer erases the same place: the layers' floors take turns in one room, and the paper copy the
-// bottom layer's erasing restores toward is done with before the first of them, so 16 layers take the bytes one layer
-// takes (a lasso group's floor inside a layer its own room more, in both). White ink in an upper layer restores toward
-// the paper there, so then the paper copy and the floors need two rooms, the same for 2 layers as for 16. Every page
-// draws as the renderer of a room per floor does.
+// A page whose every layer erases the same place: the copies take turns in rooms by the spans they are needed over, so
+// 16 layers take the bytes one layer takes, and so do the floors a merge down leaves (unflagged markers now, as the
+// lasso's). A lasso group's floor inside a layer's span (its erasing before the layer's) takes a room more, the same
+// for 2 layers as for 16; one after its layer's erasing takes turns with the rest. White ink in an upper layer
+// restores toward the paper there, so then the paper copy and the floors need two rooms, the same for 2 layers as for
+// 16. Floors whose spans all meet (groups pasted inside one another, each erased across the page) would need a room
+// each: past two canvases the region is drawn in halves, so no page takes more. Every page draws as the renderer of a
+// room per floor does.
 fn layer_floors_share_one_room() {
-    let page_of = |layers: usize, nested: bool, white: bool| {
+    // (`group`: 0 none, 1 inside the middle layer's span, 2 after it)
+    let page_of = |layers: usize, group: u32, white: bool| {
         let mut p = page_new(400, 400, PAPER_NARROW);
         for l in 0..layers {
             if l > 0 {
@@ -701,15 +706,21 @@ fn layer_floors_share_one_room() {
             }
             let y = 20.0 + 22.0 * l as f32;
             page_add(&mut p, line(TOOL_MARKER, 20.0, y, 380.0, y, 3.0, 100 + l as u32));
+            let lasso = |p: &mut Page| {
+                page_add(p, floor_marker_new(100));
+                page_add(p, line(TOOL_BALLPOINT, 200.0, 20.0, 200.0, 380.0, 1.0, 9));
+                let mut e = line(TOOL_ERASER, 150.0, 300.0, 250.0, 300.0, 4.0, erase_seed(TOOL_PENCIL, 8));
+                e.ext[1] = 100;
+                page_add(p, e);
+            };
+            if group == 1 && l == layers / 2 {
+                lasso(&mut p);
+            }
             let mut e = line(TOOL_ERASER, 40.0, 40.0, 360.0, 360.0, 6.0, erase_seed(TOOL_ERASER, 7));
             e.ext[1] = l as u8;
             page_add(&mut p, e);
-            if nested && l == layers / 2 {
-                page_add(&mut p, floor_marker_new(100));
-                page_add(&mut p, line(TOOL_BALLPOINT, 200.0, 20.0, 200.0, 380.0, 1.0, 9));
-                let mut e = line(TOOL_ERASER, 150.0, 300.0, 250.0, 300.0, 4.0, erase_seed(TOOL_PENCIL, 8));
-                e.ext[1] = 100;
-                page_add(&mut p, e);
+            if group == 2 && l == layers / 2 {
+                lasso(&mut p);
             }
         }
         if white {
@@ -723,19 +734,43 @@ fn layer_floors_share_one_room() {
         let mut old = canvas(p.w, p.h);
         frozen_23(&mut old, p, whole(p), DPI, PAGE_LAYER_ALL, None);
         check!(c.px == old.px);
-        page_render_room_bytes()
+        let bytes = page_render_room_bytes();
+        check!(bytes <= 2 * (p.w * p.h) as usize);
+        bytes
     };
-    let one = rooms(&page_of(1, false, false));
-    let two = rooms(&page_of(2, false, false));
-    let sixteen = rooms(&page_of(LAYERS_MAX, false, false));
+    let one = rooms(&page_of(1, 0, false));
+    let two = rooms(&page_of(2, 0, false));
+    let sixteen = rooms(&page_of(LAYERS_MAX, 0, false));
     check!(one > 0 && two == one && sixteen == one);
-    let two_n = rooms(&page_of(2, true, false));
-    let sixteen_n = rooms(&page_of(LAYERS_MAX, true, false));
+    // merged down, every layer into the bottom one
+    let mut merged = page_of(LAYERS_MAX, 0, false);
+    for g in (1..LAYERS_MAX as u8).rev() {
+        check!(page_layer_merge_down(&mut merged, g));
+    }
+    check!(page_stack(&merged).len() == 1 && page_layered(&merged));
+    let merged_b = rooms(&merged);
+    check!(merged_b == one);
+    let two_n = rooms(&page_of(2, 1, false));
+    let sixteen_n = rooms(&page_of(LAYERS_MAX, 1, false));
     check!(two_n > two && sixteen_n == two_n && sixteen_n - sixteen == two_n - two);
-    let two_w = rooms(&page_of(2, false, true));
-    let sixteen_w = rooms(&page_of(LAYERS_MAX, false, true));
-    check!(two_w > two && sixteen_w == two_w && sixteen_w <= 2 * one + 2 * 400 * 40);
-    eprintln!("  rooms: 1 layer {one}, 2 layers {two}, 16 layers {sixteen}; with a nested group {two_n} / {sixteen_n}; with white ink on top {two_w} / {sixteen_w} bytes");
+    check!(rooms(&page_of(2, 2, false)) == two && rooms(&page_of(LAYERS_MAX, 2, false)) == sixteen);
+    let two_w = rooms(&page_of(2, 0, true));
+    let sixteen_w = rooms(&page_of(LAYERS_MAX, 0, true));
+    check!(two_w > two && sixteen_w == two_w);
+    // six groups inside one another, each erased across the page: six page-size copies at once, drawn in halves
+    let mut nest = page_new(400, 400, PAPER_NARROW);
+    page_add(&mut nest, line(TOOL_MARKER, 20.0, 200.0, 380.0, 200.0, 3.0, 1));
+    for g in 101..=106u8 {
+        page_add(&mut nest, floor_marker_new(g));
+        page_add(&mut nest, line(TOOL_FOUNTAIN, 20.0, 30.0 + 50.0 * (g - 100) as f32, 380.0, 60.0 * (g - 100) as f32, 1.5, g as u32));
+    }
+    for g in (101..=106u8).rev() {
+        let mut e = line(TOOL_ERASER, 30.0, 30.0, 370.0, 370.0, 30.0, erase_seed(TOOL_ERASER, g as u32));
+        e.ext[1] = g;
+        page_add(&mut nest, e);
+    }
+    let nested = rooms(&nest);
+    eprintln!("  rooms: 1 layer {one}, 2 layers {two}, 16 layers {sixteen}, 16 merged down {merged_b}; a group inside a layer {two_n} / {sixteen_n}; white ink on top {two_w} / {sixteen_w}; six groups inside one another {nested} bytes");
 }
 
 #[test]

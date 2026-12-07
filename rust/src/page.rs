@@ -309,7 +309,8 @@ pub fn page_render_every_layer(c: &mut Canvas, p: &Page, region: Rect, dpi: f32)
 /// erasing restores toward (the editor's canvas under the active layer, drawn in the same pass as the page). `at` past
 /// the last stroke copies the whole drawing.
 pub fn page_render_capture(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, at: usize, under: &mut Canvas) {
-    render_from(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, None, None, 0, None, false, Some((at, under)));
+    let mut caps = [Capture { at, to: CaptureTo::Canvas(under) }];
+    let _ = page_render_span(c, p, region, dpi, SpanOpts { captures: &mut caps, ..Default::default() });
 }
 /// page_render over the pixels of region in the tiles mask marks (a mask of the canvas's size): each as
 /// page_render draws it, every other pixel left as it was. A pixel is its paper and the dabs over it,
@@ -329,8 +330,7 @@ pub fn page_render_tiles(c: &mut Canvas, p: &Page, region: Rect, mask: &Rc<TileM
 /// own brush): the same pixels, for the tests to say so.
 #[doc(hidden)]
 pub fn page_render_in_pieces(c: &mut Canvas, p: &Page, region: Rect, dpi: f32) {
-    let mut ps = Pieces { p, dpi, pc: Vec::new() };
-    ps.pc.resize_with(p.strokes.len(), || None);
+    let mut ps = piece_cache_new(dpi, COMPACT_PIECE_MM);
     render_layers(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, Some(&mut ps), None, false);
 }
 /// Marks in m the tiles stroke s draws into, as a dry run of its brush measures its dabs.
@@ -379,12 +379,83 @@ struct Piece {
     b: BrushState,
 }
 
-// A page's strokes in pieces, each stroke cut the first time it is drawn so.
-struct Pieces<'a> {
-    p: &'a Page,
+/// Strokes in pieces (Piece), each stroke cut the first time it is drawn so and kept, from one drawing to the next:
+/// compaction's 16 mm pieces, or the editor's of another span, drawn by page_render_span. A stroke is found by its
+/// address (stroke_id), which a stroke freed leaves to the next one made, so each stroke's pieces are kept with what
+/// tells it apart (PieceKey) and are cut again when the stroke at that address is another: pieces drawn for the wrong
+/// stroke would draw the wrong pixels, silently.
+pub struct PieceCache {
+    /// the density its pieces were measured at (a drawing at another draws whole)
     dpi: f32,
-    /// per stroke: its pieces once cut, else None
-    pc: Vec<Option<Vec<Piece>>>,
+    /// a piece ends at the first point that takes its rect past this many px either way
+    span: f32,
+    map: std::collections::HashMap<usize, PieceEntry>,
+    /// the memory its pieces take, near enough (piece_cache_bytes)
+    bytes: usize,
+}
+struct PieceEntry {
+    key: PieceKey,
+    pieces: Vec<Piece>,
+}
+// What tells a stroke apart from the next one made at its address: its tool, seed, flags, points and box, its
+// parameters, and three of its points (a selection turned half a turn about its middle keeps its box).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PieceKey {
+    tool: i32,
+    seed: u32,
+    ext: [u8; 3],
+    n: usize,
+    bbox: Rect,
+    params: u64,
+    pts: u64,
+}
+fn piece_key(s: &Stroke) -> PieceKey {
+    let mix = |h: u64, v: u32| (h ^ v as u64).wrapping_mul(0x100_0000_01b3);
+    let params = (0..ToolParams::COUNT).fold(0xcbf2_9ce4_8422_2325u64, |h, k| mix(h, s.params.get(k).to_bits()));
+    let n = s.pts.len();
+    let pts = [0, n / 2, n.saturating_sub(1)].iter().filter(|&&k| k < n).fold(0xcbf2_9ce4_8422_2325u64, |h, &k| {
+        let q = &s.pts[k];
+        [q.x.to_bits(), q.y.to_bits(), q.pressure.to_bits(), q.tilt_x.to_bits(), q.tilt_y.to_bits(), q.t_ms].iter().fold(h, |h, &v| mix(h, v))
+    });
+    PieceKey { tool: s.tool.0, seed: s.seed, ext: s.ext, n, bbox: s.bbox, params, pts }
+}
+// The memory one entry of pieces takes, near enough: the entry, the map's share, the pieces.
+fn piece_entry_bytes(pieces: &[Piece]) -> usize {
+    std::mem::size_of::<(usize, PieceEntry)>() + 8 + std::mem::size_of_val(pieces)
+}
+
+/// A cache of no pieces for drawings at `dpi`, a piece ending at the first point that takes its rect past `span_mm`
+/// either way (compaction cuts at 16 mm: fewer pieces, more drawn of each).
+pub fn piece_cache_new(dpi: f32, span_mm: f32) -> PieceCache {
+    PieceCache { dpi, span: mm_to_px(span_mm, dpi), map: std::collections::HashMap::new(), bytes: 0 }
+}
+/// The memory the cache's pieces take, near enough.
+pub fn piece_cache_bytes(ps: &PieceCache) -> usize {
+    ps.bytes
+}
+/// Forgets stroke s's pieces (it changed, or is gone; a stroke at its address is told apart anyway, PieceKey).
+pub fn piece_cache_forget(ps: &mut PieceCache, s: &Stroke) {
+    if let Some(e) = ps.map.remove(&stroke_id(s)) {
+        ps.bytes -= piece_entry_bytes(&e.pieces);
+    }
+}
+/// Forgets the pieces of every stroke not on p as it is now (and of a stroke at an address that is another's now).
+pub fn piece_cache_prune(ps: &mut PieceCache, p: &Page) {
+    let on: std::collections::HashMap<usize, &Stroke> = p.strokes.iter().map(|s| (stroke_id(s), &**s)).collect();
+    let mut freed = 0;
+    ps.map.retain(|k, e| {
+        let keep = on.get(k).is_some_and(|s| piece_key(s) == e.key);
+        if !keep {
+            freed += piece_entry_bytes(&e.pieces);
+        }
+        keep
+    });
+    ps.bytes -= freed;
+}
+/// Forgets every piece.
+pub fn piece_cache_clear(ps: &mut PieceCache) {
+    ps.map.clear();
+    ps.bytes = 0;
 }
 
 // ---- floors: scoped erase strokes (docs/FORMAT.md, Scoped erase strokes and floor markers) ----
@@ -522,6 +593,9 @@ pub struct LayerRun {
     pub end: usize,
     /// its `layr` entry says so (never on a page whose `layr` this version cannot read)
     pub hidden: bool,
+    /// its `layr` entry's opacity, 255 (opaque) without one: how it is to be drawn over its floor (layer_opacity_blend;
+    /// this version draws every layer opaque)
+    pub opacity: u8,
     /// its `layr` entry's name, or empty
     pub name: String,
 }
@@ -560,13 +634,73 @@ pub fn page_layer_entry(p: &Page, g: u8) -> Option<&LayerEntry> {
 /// The page's user layers, bottom-up: always the bottom layer (floor 0, from stroke 0), then one for each layer marker
 /// that opens one, each running to the next or to the page's end, with what its `layr` entry says.
 pub fn page_stack(p: &Page) -> Vec<LayerRun> {
-    layer_runs(p)
-        .into_iter()
-        .map(|(g, start, end)| {
-            let e = page_layer_entry(p, g);
-            LayerRun { g, start, end, hidden: e.is_some_and(|e| e.flags & LAYER_HIDDEN != 0), name: e.map_or_else(String::new, |e| e.name.clone()) }
-        })
-        .collect()
+    let mut v = Vec::new();
+    page_stack_into(p, &mut v);
+    v
+}
+
+/// page_stack into `out`, its runs and their names' strings used again: after the first time it takes no memory for a
+/// page of no more layers, nor names no longer than before. The editor takes the stack again after every change to the
+/// strokes, which moves the layers' places.
+pub fn page_stack_into(p: &Page, out: &mut Vec<LayerRun>) {
+    let n = p.strokes.len();
+    let mut k = 0usize;
+    let mut open = |out: &mut Vec<LayerRun>, g: u8, start: usize| {
+        let e = page_layer_entry(p, g);
+        let (hidden, opacity) = (e.is_some_and(|e| e.flags & LAYER_HIDDEN != 0), e.map_or(255, |e| e.opacity));
+        if k < out.len() {
+            let r = &mut out[k];
+            (r.g, r.start, r.end, r.hidden, r.opacity) = (g, start, n, hidden, opacity);
+            r.name.clear();
+            r.name.push_str(e.map_or("", |e| e.name.as_str()));
+        } else {
+            out.push(LayerRun { g, start, end: n, hidden, opacity, name: e.map_or_else(String::new, |e| e.name.clone()) });
+        }
+        if k > 0 {
+            out[k - 1].end = start;
+        }
+        k += 1;
+    };
+    open(out, 0, 0);
+    let mut seen = [false; FLOOR_LAYERS];
+    for (i, s) in p.strokes.iter().enumerate() {
+        if s.ext[1] == 0 || !is_floor_marker(s) {
+            continue;
+        }
+        let g = s.ext[1] as usize;
+        if !seen[g] && (s.ext[2] & LAYER_FLAG) != 0 {
+            open(out, g as u8, i);
+        }
+        seen[g] = true;
+    }
+    out.truncate(k);
+}
+
+/// page_insertion_point from a stack taken since the strokes last changed (page_stack_into): the end of the layer of floor
+/// `active`, or the top layer's end (the page's end) for a floor that opens no layer.
+pub fn layer_stack_insertion_point(stack: &[LayerRun], active: u8) -> usize {
+    stack.iter().find(|r| r.g == active).or(stack.last()).map_or(0, |r| r.end)
+}
+
+/// The 8 x 8 ordered dither fixed to the page that opacity uses (docs/FORMAT.md, User layers): entry y * 8 + x for page
+/// pixel (x mod 8, y mod 8). The Shader's (issue #400), so the page has one screen.
+const OPACITY_DITHER: [u8; 64] = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33,
+    9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+];
+
+/// A pixel of a layer drawn at `opacity` (docs/FORMAT.md, User layers; fixed before any version writes another opacity
+/// than 255, and not drawn yet): `floor` the pixel at the layer's marker, `after` as the layer's strokes leave it, (x, y)
+/// its place on the page. The opacity is one of 17 levels, k / 16, the level below it or the one above by the dither in
+/// proportion, and the pixel goes that share of the way from floor to after. So a pixel the layer leaves as it was stays
+/// as it was (a layer changes only the pixels its strokes reach, and drawing it again in tiles stays exact), 255 is the
+/// layer as drawn and 0 none of it, and every picture of the page has the same pixels.
+pub fn layer_opacity_blend(floor: u8, after: u8, opacity: u8, x: i32, y: i32) -> u8 {
+    let l16 = opacity as u32 * 16;
+    let (lo, rem) = (l16 / 255, l16 % 255);
+    let b = OPACITY_DITHER[((y & 7) * 8 + (x & 7)) as usize] as u32;
+    let k = if rem * 128 > (2 * b + 1) * 255 { lo + 1 } else { lo };
+    ((floor as u32 * (16 - k) + after as u32 * k + 8) / 16) as u8
 }
 
 /// Where a stroke drawn in the layer of floor `active` (0 the bottom layer) goes: the index of the next layer's marker,
@@ -723,8 +857,82 @@ fn skip_hidden(p: &Page, skip: Option<&[bool]>) -> Option<Vec<bool>> {
 // page_render_layers, leaving out the strokes marked in skip and stroke left_out, drawing each stroke
 // from its pieces if ps is given (compaction), and only the tiles of r that mask marks if it is given
 // (page_render_tiles); hidden user layers too when hidden_too (compaction).
-fn render_layers(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, skip: Option<&[bool]>, left_out: i32, ps: Option<&mut Pieces>, mask: Option<&Rc<TileMask>>, hidden_too: bool) {
-    render_from(c, p, region, dpi, layers, skip, left_out, ps, mask, 0, None, hidden_too, None);
+fn render_layers(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, skip: Option<&[bool]>, left_out: i32, ps: Option<&mut PieceCache>, mask: Option<&Rc<TileMask>>, hidden_too: bool) {
+    let mut o = SpanOpts { layers, skip, left_out, pieces: ps, mask, every_layer: hidden_too, ..Default::default() };
+    let _ = render_from(c, p, region, dpi, &mut o);
+}
+
+/// What page_render_span draws: by default (SpanOpts::default()) the whole page, as page_render does.
+pub struct SpanOpts<'a, 'c> {
+    /// The first stroke drawn. c already holds the page as drawn up to it over the region (its paper and strokes
+    /// 0..first, the hidden layers left out); 0 draws the paper first.
+    pub first: usize,
+    /// One past the last stroke drawn (past the page's end: to its end). So 0..end draws the page without the strokes
+    /// from `end` on: the canvas under a layer's insertion point, without the layers above it.
+    pub end: usize,
+    /// Only the pixels of the tiles it marks (a sealed mask of the canvas's size), each as a whole drawing gives it,
+    /// every other pixel left as it was; with first > 0 too. A mask of another size is not this canvas's: all of it.
+    pub mask: Option<&'a Rc<TileMask>>,
+    /// Where the erase strokes that restore toward the paper (white ink, an eraser with no floor) take it from when
+    /// first > 0: the page's paper at page size, with its row stride (None: white). From 0 the paper drawn here is.
+    pub paper: Option<(&'a Rc<Vec<u8>>, i32)>,
+    /// Draw each stroke from its pieces (PieceCache, cut once and kept): the same pixels, a stroke's pieces that do not
+    /// reach the region not drawn at all.
+    pub pieces: Option<&'a mut PieceCache>,
+    /// Copies of the canvas as it stands just before stroke `at` (clamped to first..=end) is drawn, over the region
+    /// (with a mask, its marked tiles only), taken in the same pass.
+    pub captures: &'a mut [Capture<'c>],
+    /// Strokes left out besides the hidden layers' (None: none).
+    pub skip: Option<&'a [bool]>,
+    /// One more stroke left out (-1: none).
+    pub left_out: i32,
+    /// PAGE_LAYER_ALL, or the paper or the ink alone (page_render_layers).
+    pub layers: i32,
+    /// Draw the hidden layers too, as compaction judges a page (every layer shown).
+    pub every_layer: bool,
+}
+impl Default for SpanOpts<'_, '_> {
+    fn default() -> Self {
+        SpanOpts { first: 0, end: usize::MAX, mask: None, paper: None, pieces: None, captures: &mut [], skip: None, left_out: -1, layers: PAGE_LAYER_ALL, every_layer: false }
+    }
+}
+/// A copy page_render_span takes of its canvas as it stands just before stroke `at`.
+pub struct Capture<'c> {
+    pub at: usize,
+    pub to: CaptureTo<'c>,
+}
+/// Where a Capture goes.
+pub enum CaptureTo<'c> {
+    /// a canvas of the page's size
+    Canvas(&'c mut Canvas),
+    /// a buffer of the page's size with its row stride, as an erase stroke's target takes it (unshared while it is
+    /// captured into, or it is copied first: Rc::make_mut)
+    Buf(&'c mut Rc<Vec<u8>>, i32),
+    /// tiles, each taken as it is first captured into (TileStore)
+    Tiles(&'c mut TileStore),
+}
+/// page_render_span drew nothing: a scoped erase stroke from `first` on restores toward a floor taken before `first`,
+/// which only a drawing from an earlier stroke knows. Draw from there (or from 0) instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused;
+
+/// Draws strokes o.first..o.end of p over region onto c (a canvas of the page's size), as one drawing of the whole page
+/// draws them, with what SpanOpts asks: only the tiles of a mask, from the pieces kept of each stroke, copies of the canvas
+/// at strokes on the way, strokes left out. Hidden layers are left out unless o.every_layer. The editor's pass for the
+/// layers: the canvas under the active layer's insertion point (0..end), the layers above it drawn again over the tiles
+/// a stroke changed (first..), the active layer's floor captured on the way. Every pixel is the page's, as page_render
+/// draws it, over the region (and the mask): a drawing goes from each pixel's paper through every dab over it, and each
+/// dab reads only its own pixel (the pointwise contract, which test_layers checks for every tool and tip).
+pub fn page_render_span(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, mut o: SpanOpts) -> Result<(), Refused> {
+    let mut region = region;
+    if let Some(m) = o.mask {
+        if (m.w, m.h) != (c.w, c.h) {
+            o.mask = None;
+        } else {
+            region = rect_intersect(region, tile_mask_bounds(m));
+        }
+    }
+    render_from(c, p, region, dpi, &mut o)
 }
 
 /// Draws strokes `first..` of p over region onto c, a canvas of the page that already holds it as drawn up
@@ -733,7 +941,7 @@ fn render_layers(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, 
 /// with its row stride; None: white). False, drawing nothing, when a scoped erase stroke from `first` on
 /// has its floor before `first` (only a whole drawing knows that floor): draw the region again instead.
 pub fn page_render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, first: usize, paper: Option<(&Rc<Vec<u8>>, i32)>) -> bool {
-    render_from(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, None, None, first.min(p.strokes.len()), paper, false, None)
+    page_render_span(c, p, region, dpi, SpanOpts { first, paper, ..Default::default() }).is_ok()
 }
 
 /// page_render_from starting from a floor: region of `under` (a canvas of the page as drawn up to stroke `at`, which
@@ -746,19 +954,12 @@ pub fn page_render_from_floor(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, 
     page_render_from(c, p, r, dpi, at, paper)
 }
 
-// A floor's snapshot: its room (taken before the paper is drawn), then the canvas over its rect.
-enum FloorBuf {
-    None,
-    Room(Vec<u8>),
-    Ready(Rc<Vec<u8>>),
-}
-
 thread_local! {
     static ROOM_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-/// The bytes the last drawing on this thread took for its copies (render_from's rooms: the paper under the erase strokes
-/// that restore toward it, and the floors), for the tests and the benchmarks to see that a page of many user layers
-/// takes no more than a page of one (test_layers.rs).
+/// The most bytes the last drawing on this thread took at once for its copies (render_from's rooms: the paper under the
+/// erase strokes that restore toward it, and the floors), for the tests and the benchmarks to see that a page of many
+/// user layers takes no more than a page of one, and no page more than two canvases (test_layers.rs).
 #[doc(hidden)]
 pub fn page_render_room_bytes() -> usize {
     ROOM_BYTES.with(|b| b.get())
@@ -769,27 +970,51 @@ fn rect_bytes(q: Rect) -> usize {
     q.w.max(0) as usize * q.h.max(0) as usize
 }
 
-// render_layers from stroke `first` (page_render_from); first = 0 is render_layers itself. Hidden user layers are left
-// out unless hidden_too. With `capture` (at, under), r is copied onto `under` as it stands just before stroke `at`
-// (page_render_capture; only when the ink layer is drawn).
-fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, skip: Option<&[bool]>, left_out: i32, mut ps: Option<&mut Pieces>, mask: Option<&Rc<TileMask>>, first: usize, paper: Option<(&Rc<Vec<u8>>, i32)>, hidden_too: bool, mut capture: Option<(usize, &mut Canvas)>) -> bool {
+// Copies r of c (with a mask, its marked tiles only: the rest of c's pixels there are not this drawing's) to `to`.
+fn capture_copy(to: &mut CaptureTo, c: &Canvas, r: Rect, mask: Option<&Rc<TileMask>>) {
+    let mut put = |q: Rect| match to {
+        CaptureTo::Canvas(k) => canvas_blit(k, c, q, q.x, q.y),
+        CaptureTo::Buf(buf, stride) => {
+            let (px, stride) = (Rc::make_mut(buf), *stride as usize);
+            for y in q.y as usize..(q.y + q.h) as usize {
+                let (to, from) = (y * stride + q.x as usize, y * c.stride as usize + q.x as usize);
+                if let Some(d) = px.get_mut(to..to + q.w as usize) {
+                    d.copy_from_slice(&c.px[from..from + q.w as usize]);
+                }
+            }
+        }
+        CaptureTo::Tiles(st) => {
+            tile_store_put(st, c, q);
+        }
+    };
+    match mask {
+        None => put(r),
+        Some(m) => tile_mask_runs(m, r).for_each(put),
+    }
+}
+
+// page_render_span itself (after its mask is checked): render_layers from stroke o.first to o.end, with its captures.
+fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpts) -> Result<(), Refused> {
     let saved = c.clip;
     let r = rect_intersect(region, saved);
     if rect_is_empty(r) {
-        return true;
+        return Ok(());
     }
     let n = p.strokes.len();
+    let end = o.end.min(n);
+    let first = o.first.min(end);
+    let (layers, left_out, mask, paper) = (o.layers, o.left_out, o.mask, o.paper);
     // Hidden user layers are left out as skip leaves strokes out (None, nothing to do, on a page with no layer hidden).
-    let hid = if hidden_too { None } else { skip_hidden(p, skip) };
-    let skip = hid.as_deref().or(skip);
+    let hid = if o.every_layer { None } else { skip_hidden(p, o.skip) };
+    let skip = hid.as_deref().or(o.skip);
     // (with a mask, a stroke that draws in none of its tiles there draws nothing)
     let meets = |s: &Stroke| mask.is_none_or(|m| tile_mask_hits(m, rect_intersect(s.bbox, r)));
     // Floors: None on every page with no marker, which then draws exactly as it always has.
     let floors = page_floors(p);
     let fl = floors.as_deref();
     if let Some(f) = fl {
-        if first > 0 && (first..n).any(|i| floor_of(p, fl, i) != 0 && (f.at[p.strokes[i].ext[1] as usize] as usize) < first) {
-            return false;
+        if first > 0 && (first..end).any(|i| floor_of(p, fl, i) != 0 && (f.at[p.strokes[i].ext[1] as usize] as usize) < first) {
+            return Err(Refused);
         }
     }
     // Erase strokes restore the paper under them: with the paper layer, a copy of the paper drawn
@@ -799,7 +1024,7 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
     // (the last stroke that restores toward that copy, where it is done with)
     let mut last_u = 0usize;
     if first == 0 && (layers & PAGE_LAYER_PAPER) != 0 && (layers & PAGE_LAYER_INK) != 0 {
-        for i in 0..n {
+        for i in 0..end {
             let q = rect_intersect(p.strokes[i].bbox, r);
             // (a marker reaches into no region: off the page)
             if drawn(skip, left_out, i) && stroke_is_erase(&p.strokes[i]) && meets(&p.strokes[i]) && floor_of(p, fl, i) == 0 && !rect_is_empty(q) {
@@ -809,13 +1034,14 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         }
     }
     let mut ug: Vec<Rect> = Vec::new();
-    let mut fbuf: Vec<FloorBuf> = Vec::new();
+    // (per floor: its snapshot once taken)
+    let mut fbuf: Vec<Option<Rc<Vec<u8>>>> = Vec::new();
     // (per floor: the last stroke that restores toward it, where its snapshot is done with)
     let mut last: Vec<usize> = Vec::new();
     if fl.is_some() && (layers & PAGE_LAYER_INK) != 0 {
         ug = vec![RECT_EMPTY; FLOOR_LAYERS];
         last = vec![0; FLOOR_LAYERS];
-        for i in first..n {
+        for i in first..end {
             let g = floor_of(p, fl, i) as usize;
             let q = rect_intersect(p.strokes[i].bbox, r);
             if g != 0 && drawn(skip, left_out, i) && meets(&p.strokes[i]) && !rect_is_empty(q) {
@@ -823,85 +1049,96 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
                 last[g] = i;
             }
         }
-        fbuf = (0..FLOOR_LAYERS).map(|_| FloorBuf::None).collect();
+        fbuf = vec![None; FLOOR_LAYERS];
     }
-    // Two rooms that copies take turns in (`slots`, each as large as the largest copy it holds), so that the memory of a
-    // drawing does not grow with the user layers. A copy is needed from where it is taken to the last stroke that restores
-    // toward it: the paper copy from the start, a layer's floor from its marker through its own layer's erasing. The next
-    // layer's floor is taken at the next marker, after that, so the layers' floors follow one another in a room; and the
-    // paper copy, when no white ink lies above the bottom layer, is done with before the first of them. So a page of 16
-    // layers, each erased across the page, takes what a page of one takes (two rooms with white ink in an upper layer,
-    // as it restores toward the paper there). Each copy goes into the first room free by its start, in the order they are
-    // taken; one that finds neither free (a layer floor still needed past the next one's marker, which no writer makes)
-    // gets a room of its own, as every lasso floor does (a group's floor lies inside its layer's, so their spans meet).
-    // slot_of[g]: 1 + the room floor g's copy takes turns in (g 0: the paper copy, which takes the first), 0 for its own.
-    let mut slot_of = [0u8; FLOOR_LAYERS];
-    let mut slot_size = [0usize; 2];
-    let mut free_after: [Option<usize>; 2] = [None, None]; // (the last stroke of each room's latest copy)
+    // The copies take turns in rooms, so that the memory of a drawing follows how many copies it needs at once, not how
+    // many floors the page has. A copy is needed from where it is taken to the last stroke that restores toward it: the
+    // paper copy from the start, a floor's from its marker. A user layer's floor is done with at the end of its own
+    // layer's erasing, before the next layer's marker; so is a floor a merged layer left (its marker a group's now), and
+    // most of the lasso's. So the copies go into rooms by those spans (interval packing): each, in the order they are
+    // taken, into a room whose copy is done with by then, the smallest that holds it or else the largest (which grows to
+    // it), or into a room of its own while every room is busy. A page of 16 layers each erased across the page, or the
+    // page they leave merged, takes the bytes of one; white ink above the bottom layer keeps the paper copy to its end,
+    // a second room. Past two canvases at once (copies whose spans meet: groups pasted inside one another, each across
+    // the page) the region is drawn in halves, each needing less (as when the memory is not there).
+    // (start, last, bytes, floor: 0 the paper copy)
+    let mut needs: Vec<(usize, usize, usize, usize)> = Vec::new();
     if !rect_is_empty(u) {
-        slot_of[0] = 1;
-        slot_size[0] = rect_bytes(u);
-        free_after[0] = Some(last_u);
+        needs.push((0, last_u, rect_bytes(u), 0));
     }
     if let Some(f) = fl.filter(|_| !ug.is_empty()) {
-        let mut order: Vec<usize> = (1..FLOOR_LAYERS)
-            .filter(|&g| !rect_is_empty(ug[g]) && f.at[g] >= 0 && p.strokes[f.at[g] as usize].ext[2] & LAYER_FLAG != 0)
-            .collect();
-        order.sort_by_key(|&g| f.at[g]);
-        for g in order {
-            let m = f.at[g] as usize;
-            if let Some(k) = (0..2).find(|&k| free_after[k].is_none_or(|d| d < m)) {
-                slot_of[g] = k as u8 + 1;
-                slot_size[k] = slot_size[k].max(rect_bytes(ug[g]));
-                free_after[k] = Some(last[g]);
+        for g in 1..FLOOR_LAYERS {
+            let m = f.at[g];
+            if !rect_is_empty(ug[g]) && m >= first as i32 && (m as usize) < end {
+                needs.push((m as usize, last[g], rect_bytes(ug[g]), g));
             }
         }
     }
-    // (the rooms for the copies, taken now and filled after the paper is drawn, and at the markers)
-    let mut slots: [Option<Vec<u8>>; 2] = [None, None];
+    needs.sort_unstable_by_key(|&(start, _, _, g)| (start, g));
+    let mut room_size: Vec<usize> = Vec::new();
+    let mut busy_to: Vec<usize> = Vec::new();
+    let mut room_of = [usize::MAX; FLOOR_LAYERS];
+    for &(start, done, size, g) in &needs {
+        let mut pick: Option<usize> = None;
+        for k in (0..room_size.len()).filter(|&k| busy_to[k] < start) {
+            pick = Some(match pick {
+                Some(b) if !((room_size[k] >= size && (room_size[b] < size || room_size[k] < room_size[b])) || (room_size[k] < size && room_size[b] < room_size[k])) => b,
+                _ => k,
+            });
+        }
+        let k = pick.unwrap_or_else(|| {
+            room_size.push(0);
+            busy_to.push(0);
+            room_size.len() - 1
+        });
+        room_size[k] = room_size[k].max(size);
+        busy_to[k] = done;
+        room_of[g] = k;
+    }
+    // (the rooms, taken now and filled after the paper is drawn, and at the markers)
+    // (one for each room, None for one there was no memory for; no copy at all without room for that)
+    let mut rooms: Vec<Option<Vec<u8>>> = Vec::new();
     let mut short = false;
     let mut bytes = 0usize;
-    for k in 0..2 {
-        if !short && slot_size[k] > 0 {
+    if rooms.try_reserve_exact(room_size.len()).is_err() {
+        short = true;
+        room_of = [usize::MAX; FLOOR_LAYERS];
+    } else {
+        for &size in &room_size {
             let mut room = Vec::new();
-            if room.try_reserve_exact(slot_size[k]).is_ok() {
-                slots[k] = Some(room);
-                bytes += slot_size[k];
+            if !short && room.try_reserve_exact(size).is_ok() {
+                bytes += size;
+                rooms.push(Some(room));
             } else {
                 short = true;
+                rooms.push(None);
             }
         }
     }
-    for g in 1..ug.len() {
-        if !short && !rect_is_empty(ug[g]) && slot_of[g] == 0 {
-            let mut room = Vec::new();
-            if room.try_reserve_exact(rect_bytes(ug[g])).is_ok() {
-                fbuf[g] = FloorBuf::Room(room);
-                bytes += rect_bytes(ug[g]);
-            } else {
-                short = true;
-            }
+    let budget = 2 * rect_bytes(Rect { x: 0, y: 0, w: c.w, h: c.h });
+    if (short || bytes > budget) && (r.w > 1 || r.h > 1) {
+        // The same pixels in two halves, each with smaller copies (the hidden layers already in skip).
+        drop(rooms);
+        let mut a = r;
+        let mut b = r;
+        if r.h >= r.w {
+            a.h = r.h / 2;
+            b.y += a.h;
+            b.h -= a.h;
+        } else {
+            a.w = r.w / 2;
+            b.x += a.w;
+            b.w -= a.w;
         }
+        let mut half = SpanOpts { first, end, mask, paper, pieces: o.pieces.as_deref_mut(), captures: &mut *o.captures, skip, left_out, layers, every_layer: true };
+        let ra = render_from(c, p, a, dpi, &mut half);
+        let most = page_render_room_bytes();
+        let mut half = SpanOpts { first, end, mask, paper, pieces: o.pieces.as_deref_mut(), captures: &mut *o.captures, skip, left_out, layers, every_layer: true };
+        let rb = render_from(c, p, b, dpi, &mut half);
+        ROOM_BYTES.with(|x| x.set(x.get().max(most)));
+        return ra.and(rb);
     }
     if short {
-        if r.w > 1 || r.h > 1 {
-            // Out of memory: the same pixels in two halves, each with smaller copies.
-            drop((slots, fbuf));
-            let mut a = r;
-            let mut b = r;
-            if r.h >= r.w {
-                a.h = r.h / 2;
-                b.y += a.h;
-                b.h -= a.h;
-            } else {
-                a.w = r.w / 2;
-                b.x += a.w;
-                b.w -= a.w;
-            }
-            // (the hidden layers already in skip)
-            let ok = render_from(c, p, a, dpi, layers, skip, left_out, ps.as_deref_mut(), mask, first, paper, true, capture.as_mut().map(|(at, k)| (*at, &mut **k)));
-            return render_from(c, p, b, dpi, layers, skip, left_out, ps.as_deref_mut(), mask, first, paper, true, capture) && ok;
-        }
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !LOGGED.load(std::sync::atomic::Ordering::Relaxed) {
             qlog!("page: out of memory, erase strokes restore toward white");
@@ -915,90 +1152,88 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
             // Each tile row's runs of marked tiles. (The copy below then holds the paper only there,
             // and the old canvas elsewhere: the masked dabs read it only there.)
             Some(m) => {
-                let mut y = r.y;
-                while y < r.y + r.h {
-                    let h = (y / MASK_TILE + 1) * MASK_TILE - y;
-                    let h = h.min(r.y + r.h - y);
-                    let mut from = r.x;
-                    while let Some((x0, x1)) = tile_mask_run(m, y, from, r.x + r.w) {
-                        page_paper_render(c, p, Rect { x: x0, y, w: x1 - x0, h }, dpi);
-                        from = x1;
-                    }
-                    y += h;
+                for q in tile_mask_runs(m, r) {
+                    page_paper_render(c, p, q, dpi);
                 }
             }
         }
     }
     if (layers & PAGE_LAYER_INK) == 0 {
-        return true;
+        for cap in o.captures.iter_mut() {
+            capture_copy(&mut cap.to, c, r, mask);
+        }
+        return Ok(());
     }
     // (shared with each erase stroke's brush: the C hands them all the one buffer)
-    let mut copy: Option<Rc<Vec<u8>>> = if slot_of[0] != 0 { slots[0].take() } else { None }.map(|mut room| {
+    let mut copy: Option<Rc<Vec<u8>>> = if room_of[0] != usize::MAX { rooms[room_of[0]].take() } else { None }.map(|mut room| {
         for y in 0..u.h {
             let at = ((u.y + y) * c.stride + u.x) as usize;
             room.extend_from_slice(&c.px[at..at + u.w as usize]);
         }
         Rc::new(room)
     });
+    // (per room: the copy it holds now, by its floor, 0 the paper copy; and the first stroke past which one of them is
+    // done with)
+    let mut holds: Vec<Option<usize>> = vec![None; rooms.len()];
+    let mut release_at = usize::MAX;
+    if copy.is_some() {
+        holds[room_of[0]] = Some(0);
+        release_at = last_u;
+    }
+    // (the captures in the order they are taken: before stroke cap_at, one of first..=end)
+    let cap_at: Vec<usize> = o.captures.iter().map(|k| k.at.clamp(first, end)).collect();
+    let mut order: Vec<usize> = (0..cap_at.len()).collect();
+    order.sort_by_key(|&k| cap_at[k]);
+    let mut next_cap = 0usize;
+    let use_pieces = o.pieces.as_ref().is_some_and(|ps| ps.dpi == dpi);
     let mut b = BrushState::default();
-    // (each room's copy now: its floor, 0 for the paper copy)
-    let mut held: [Option<usize>; 2] = [copy.as_ref().map(|_| 0), None];
-    // (the stroke the capture is taken before: one of first..n, or n for after the last)
-    let cap_at = capture.as_ref().map_or(usize::MAX, |(at, _)| (*at).clamp(first, n));
-    for i in first..n {
+    for i in first..end {
         let s: &Stroke = &p.strokes[i];
         // A room comes back once its copy's last stroke is drawn (the brush lets go of it first). Nothing else holds the
         // copy then; were it held, a room of the same size is taken again (as no memory: toward white).
-        for k in 0..2 {
-            let Some(o) = held[k] else { continue };
-            if (if o == 0 { last_u } else { last[o] }) < i {
+        if i > release_at {
+            release_at = usize::MAX;
+            for k in 0..holds.len() {
+                let Some(h) = holds[k] else { continue };
+                let done = if h == 0 { last_u } else { last[h] };
+                if done >= i {
+                    release_at = release_at.min(done);
+                    continue;
+                }
                 b.paper = None;
-                let snap = if o == 0 {
-                    copy.take()
-                } else if let FloorBuf::Ready(snap) = std::mem::replace(&mut fbuf[o], FloorBuf::None) {
-                    Some(snap)
-                } else {
-                    None
-                };
-                slots[k] = snap.and_then(|snap| match Rc::try_unwrap(snap) {
+                let snap = if h == 0 { copy.take() } else { fbuf[h].take() };
+                rooms[k] = snap.and_then(|snap| match Rc::try_unwrap(snap) {
                     Ok(mut room) => {
                         room.clear();
                         Some(room)
                     }
                     Err(_) => {
                         let mut room = Vec::new();
-                        room.try_reserve_exact(slot_size[k]).ok().map(|_| room)
+                        room.try_reserve_exact(room_size[k]).ok().map(|_| room)
                     }
                 });
-                held[k] = None;
+                holds[k] = None;
             }
         }
-        if let Some((_, k)) = capture.as_mut().filter(|_| cap_at == i) {
-            canvas_blit(k, c, r, r.x, r.y);
+        while next_cap < order.len() && cap_at[order[next_cap]] == i {
+            capture_copy(&mut o.captures[order[next_cap]].to, c, r, mask);
+            next_cap += 1;
         }
         // A floor's snapshot is taken at its marker, drawn or not (a hidden layer's marker too: the layers above it
         // restore toward what is shown below them).
         if let Some(f) = fl {
             let g = s.ext[1] as usize;
-            if g != 0 && f.at[g] == i as i32 && !fbuf.is_empty() {
-                let k = slot_of[g] as usize;
-                let room = if k != 0 {
-                    slots[k - 1].take()
-                } else if let FloorBuf::Room(room) = std::mem::replace(&mut fbuf[g], FloorBuf::None) {
-                    Some(room)
-                } else {
-                    None
-                };
-                if let Some(mut room) = room {
+            if g != 0 && f.at[g] == i as i32 && !fbuf.is_empty() && room_of[g] != usize::MAX {
+                let k = room_of[g];
+                if let Some(mut room) = rooms[k].take() {
                     let q = ug[g];
                     for y in 0..q.h {
                         let at = ((q.y + y) * c.stride + q.x) as usize;
                         room.extend_from_slice(&c.px[at..at + q.w as usize]);
                     }
-                    fbuf[g] = FloorBuf::Ready(Rc::new(room));
-                    if k != 0 {
-                        held[k - 1] = Some(g);
-                    }
+                    fbuf[g] = Some(Rc::new(room));
+                    holds[k] = Some(g);
+                    release_at = release_at.min(last[g]);
                 }
             }
         }
@@ -1012,10 +1247,8 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         let g = floor_of(p, fl, i) as usize;
         let (clip, rest, rx, ry, rstride) = if g != 0 {
             let q = ug[g];
-            let buf = match &fbuf[g] {
-                FloorBuf::Ready(b) => Some(b.clone()),
-                _ => None, // (no memory for it: toward white)
-            };
+            // (None: no memory for it, toward white)
+            let buf = fbuf[g].clone();
             (q, buf, q.x, q.y, q.w)
         } else if first > 0 {
             (r, paper.map(|(b, _)| b.clone()), 0, 0, paper.map_or(0, |(_, st)| st))
@@ -1023,10 +1256,7 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
             (if copy.is_some() && stroke_is_erase(s) { u } else { r }, copy.clone(), u.x, u.y, u.w)
         };
         canvas_set_clip(c, clip);
-        let pcs: Option<&[Piece]> = match ps.as_deref_mut() {
-            Some(ps) => pieces_of(ps, i),
-            None => None,
-        };
+        let pcs: Option<&[Piece]> = if use_pieces { o.pieces.as_deref_mut().and_then(|ps| pieces_of(ps, p, i)) } else { None };
         // The pens are read as it goes (work_pump, common.h): a dense page took 1.2 s on the Kindle.
         // Every 128 points is 3-15 ms there, depending on the tool.
         let Some(pcs) = pcs else {
@@ -1072,11 +1302,12 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         }
         work_pump();
     }
-    if let Some((_, k)) = capture.as_mut().filter(|_| cap_at == n) {
-        canvas_blit(k, c, r, r.x, r.y);
+    // (the captures at `end`: the whole span drawn)
+    for &k in &order[next_cap..] {
+        capture_copy(&mut o.captures[k].to, c, r, mask);
     }
     c.clip = saved;
-    true
+    Ok(())
 }
 
 /// The renderer's own fingerprint: a small fixed page with a stroke of every tool (ink and white) and of every tip
@@ -1334,19 +1565,14 @@ pub fn page_render_thumb(thumb: &mut Canvas, p: &Page, dpi: f32) {
 
 // ---- compaction ----
 
-// Stroke i's pieces, cut now if they are not yet (a piece ends at the first point that takes its
-// rect past 16 mm either way), or None when out of memory: then the stroke is drawn whole.
-fn pieces_of<'a>(ps: &'a mut Pieces, i: usize) -> Option<&'a [Piece]> {
-    if ps.pc[i].is_some() {
-        return ps.pc[i].as_deref();
-    }
-    let p = ps.p;
-    let s: &Stroke = &p.strokes[i];
-    let span = mm_to_px(16.0, ps.dpi);
+// Stroke s cut into pieces of `span` px at most either way (a piece ends at the first point that takes its rect past
+// it), each with the brush as it stands before it, measured by a dry run of the brush that also marks in `marks` the
+// tiles its dabs reach (stroke_mark_tiles' marks). None when out of memory (then the stroke is drawn whole).
+fn cut_stroke(s: &Stroke, w: i32, h: i32, dpi: f32, span: f32, mut marks: Option<&mut TileMask>) -> Option<Vec<Piece>> {
     // no pixels: dry
-    let mut none = Canvas { px: Vec::new(), w: p.w, h: p.h, stride: p.w, clip: Rect { x: 0, y: 0, w: p.w, h: p.h } };
+    let mut none = Canvas { px: Vec::new(), w, h, stride: w, clip: Rect { x: 0, y: 0, w, h } };
     let mut b = BrushState::default();
-    stroke_brush_begin(&mut b, s, ps.dpi, None, 0, 0, 0);
+    stroke_brush_begin(&mut b, s, dpi, None, 0, 0, 0);
     b.dry = true;
     let mut cut: Vec<Piece> = Vec::new();
     let mut k = 0usize;
@@ -1359,7 +1585,11 @@ fn pieces_of<'a>(ps: &'a mut Pieces, i: usize) -> Option<&'a [Piece]> {
         let mut before = b.clone();
         before.dry = false;
         loop {
-            box_ = rect_union(box_, brush_add(&mut b, &mut none, &s.pts[k]));
+            let d = brush_add(&mut b, &mut none, &s.pts[k]);
+            if let Some(m) = marks.as_deref_mut() {
+                tile_mask_mark(m, d);
+            }
+            box_ = rect_union(box_, d);
             k += 1;
             if !(k < s.pts.len() && (box_.w as f32) < span && (box_.h as f32) < span) {
                 break;
@@ -1368,14 +1598,68 @@ fn pieces_of<'a>(ps: &'a mut Pieces, i: usize) -> Option<&'a [Piece]> {
         cut.push(Piece { first, end: k as i32, box_, b: before });
     }
     cut.shrink_to_fit();
-    ps.pc[i] = Some(cut);
-    ps.pc[i].as_deref()
+    Some(cut)
+}
+
+// Stroke i of p's pieces, cut now if they are not yet kept for it (PieceKey), or None when out of memory: then the
+// stroke is drawn whole.
+fn pieces_of<'a>(ps: &'a mut PieceCache, p: &Page, i: usize) -> Option<&'a [Piece]> {
+    let s: &Stroke = &p.strokes[i];
+    let (id, key) = (stroke_id(s), piece_key(s));
+    let fresh = ps.map.get(&id).is_none_or(|e| e.key != key);
+    if fresh {
+        if ps.map.try_reserve(1).is_err() {
+            return None;
+        }
+        let cut = cut_stroke(s, p.w, p.h, ps.dpi, ps.span, None)?;
+        ps.bytes += piece_entry_bytes(&cut);
+        if let Some(old) = ps.map.insert(id, PieceEntry { key, pieces: cut }) {
+            ps.bytes -= piece_entry_bytes(&old.pieces);
+        }
+    }
+    ps.map.get(&id).map(|e| e.pieces.as_slice())
+}
+
+/// Cuts into pieces the strokes from..to of p that the cache does not hold yet (or holds for another stroke at their
+/// address), as compaction and page_render_span would, until `points` of their points are measured; and with `marks`,
+/// marks there the tiles each stroke's dabs reach (stroke_mark_tiles' marks; a stroke already held is measured again
+/// for them). Returns the stroke to go on from (`to` once done), so the editor cuts a page's strokes a slice at a time
+/// between frames, and its marks per layer by the layers' ranges. Out of memory, it stops there.
+pub fn piece_cache_build(ps: &mut PieceCache, p: &Page, from: usize, to: usize, points: usize, mut marks: Option<&mut TileMask>) -> usize {
+    let to = to.min(p.strokes.len());
+    let mut spent = 0usize;
+    let mut i = from;
+    while i < to && spent < points {
+        let s: &Stroke = &p.strokes[i];
+        if (s.tool.0 as u32) < TOOL_COUNT as u32 {
+            let (id, key) = (stroke_id(s), piece_key(s));
+            let held = ps.map.get(&id).is_some_and(|e| e.key == key);
+            if !held || marks.is_some() {
+                if ps.map.try_reserve(1).is_err() {
+                    return i;
+                }
+                let Some(cut) = cut_stroke(s, p.w, p.h, ps.dpi, ps.span, marks.as_deref_mut()) else { return i };
+                if !held {
+                    ps.bytes += piece_entry_bytes(&cut);
+                    if let Some(old) = ps.map.insert(id, PieceEntry { key, pieces: cut }) {
+                        ps.bytes -= piece_entry_bytes(&old.pieces);
+                    }
+                }
+                spent += s.pts.len();
+            }
+        }
+        i += 1;
+    }
+    if let Some(m) = marks {
+        tile_mask_seal(m);
+    }
+    i
 }
 
 // The rects of stroke i's pieces (pieces_of's, copied: the checks below draw while they go through
 // them, and drawing borrows the pieces too).
-fn piece_boxes(ps: &mut Pieces, i: usize) -> Option<Vec<Rect>> {
-    pieces_of(ps, i).map(|pcs| pcs.iter().map(|pc| pc.box_).collect())
+fn piece_boxes(ps: &mut PieceCache, p: &Page, i: usize) -> Option<Vec<Rect>> {
+    pieces_of(ps, p, i).map(|pcs| pcs.iter().map(|pc| pc.box_).collect())
 }
 
 // What compaction works with.
@@ -1384,7 +1668,7 @@ struct Compact<'a> {
     dpi: f32,
     /// the strokes marked so far
     drop: &'a mut [bool],
-    ps: Pieces<'a>,
+    ps: PieceCache,
     // The reference: the page as it is, each layer drawn where a check of that layer first needs
     // it (`ready` per REF_BLOCK square). Marked strokes change nothing, so drawing it without them
     // gives the same pixels and it never goes stale. One per Ink edges setting in `edges` (Smooth, and
@@ -1406,6 +1690,8 @@ struct Compact<'a> {
 }
 
 const REF_BLOCK: i32 = 16;
+/// Compaction's pieces: a piece ends at the first point that takes its rect past this either way.
+const COMPACT_PIECE_MM: f32 = 16.0;
 
 // Makes sure the reference of setting e (an index of edges) and layer l (0 the page, 1 the ink layer) is drawn
 // over r, a rect on the page: the rect around the blocks r meets that are not yet (drawing a block again changes
@@ -1535,7 +1821,7 @@ fn erased_after(p: &Page, i: usize, r: Rect) -> bool {
 // what its pieces draw over, so each piece's rect is checked. Pieces no later erase stroke reaches
 // go first: they show unless later ink covers them, so a stroke that stays is told at once.
 fn ink_matters(x: &mut Compact, i: usize) -> i32 {
-    let Some(boxes) = piece_boxes(&mut x.ps, i) else { return -1 };
+    let Some(boxes) = piece_boxes(&mut x.ps, x.p, i) else { return -1 };
     for pass in 0..2 {
         for r in boxes.iter().copied() {
             if rect_is_empty(r) || erased_after(x.p, i, r) != (pass == 1) {
@@ -1556,7 +1842,7 @@ fn ink_matters(x: &mut Compact, i: usize) -> i32 {
 // else is marked without drawing anything.
 fn erase_matters(x: &mut Compact, j: usize) -> i32 {
     let p = x.p;
-    let Some(mine) = piece_boxes(&mut x.ps, j) else { return -1 };
+    let Some(mine) = piece_boxes(&mut x.ps, x.p, j) else { return -1 };
     for box_ in mine {
         let mut r = RECT_EMPTY;
         let mut i = 0;
@@ -1567,7 +1853,7 @@ fn erase_matters(x: &mut Compact, j: usize) -> i32 {
                 i += 1;
                 continue;
             }
-            let Some(theirs) = piece_boxes(&mut x.ps, i) else { return -1 };
+            let Some(theirs) = piece_boxes(&mut x.ps, x.p, i) else { return -1 };
             for m in theirs {
                 r = rect_union(r, rect_intersect(box_, m));
             }
@@ -1597,11 +1883,10 @@ fn zeroed(n: usize) -> Option<Vec<u8>> {
 fn compact_start(x: &mut Compact) -> i32 {
     let p = x.p;
     let n = p.strokes.len();
-    x.ps = Pieces { p, dpi: x.dpi, pc: Vec::new() };
-    if x.ps.pc.try_reserve_exact(n).is_err() {
+    x.ps = piece_cache_new(x.dpi, COMPACT_PIECE_MM);
+    if x.ps.map.try_reserve(n).is_err() {
         return -1;
     }
-    x.ps.pc.resize_with(n, || None);
     x.blocks_x = (p.w + REF_BLOCK - 1) / REF_BLOCK;
     let blocks = x.blocks_x as usize * ((p.h + REF_BLOCK - 1) / REF_BLOCK) as usize;
     for _ in 0..x.edges.len() {
@@ -1688,7 +1973,7 @@ pub fn page_droppable(p: &Page, dpi: f32, drop: &mut [bool]) -> i32 {
         p,
         dpi,
         drop: &mut drop[..ns],
-        ps: Pieces { p, dpi, pc: Vec::new() },
+        ps: piece_cache_new(dpi, COMPACT_PIECE_MM),
         edges: if p.strokes.iter().any(|s| stroke_may_be_solid(s)) { vec![InkEdges::Smooth, InkEdges::Solid] } else { vec![InkEdges::Smooth] },
         layer: Vec::new(),
         ready: Vec::new(),
