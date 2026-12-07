@@ -438,7 +438,8 @@ fn the_param_table_names_its_fields() {
 // strokes_work_bound (page.rs: brush_walk_work, brush_pool_work, brush_spray_work) is at least what a stroke's dabs
 // take as it draws: each dab's square at its own radius and 32 more, summed over a dry run's dabs (a Spray's blots
 // too), for every tool with every tip it is drawn with (a tip this version does not know draws with the current one:
-// for the Spray, each pattern picked) and every erase texture, at sizes, tilts and pressures across their ranges, along
+// for the Spray, each pattern picked; pixel art's cells, issue #406, among them, counted by their cells: brush_cells_work)
+// and every erase texture (the cells' white runs too), at sizes, tilts and pressures across their ranges, along
 // five ways: moving with steps from a fraction of a pixel to a long jump; moving and standing still in turns, with gaps
 // up to past the most a gap counts for (real ink's still dabs, a Spray pooling); jumps a quarter second apart, then
 // points that neither move nor take time (the Spray's carried blots); a clock that runs back now and then; and a pen
@@ -458,6 +459,10 @@ fn the_work_bound_covers_every_dab() {
     for tex in (0..TOOL_COUNT as i32).map(ToolKind) {
         kinds.push((TOOL_ERASER, erase_seed(tex, 7), 0, TIP_SPRAY_BLOTS));
     }
+    // (pixel art's white runs: white ink of the ballpoint's texture with the cells' tip; its cells are among the tips
+    // above, as brush_tip_known has them)
+    kinds.push((TOOL_ERASER, erase_seed(TOOL_BALLPOINT, 7), TIP_BALLPOINT_CELLS, TIP_SPRAY_BLOTS));
+    check!(kinds.contains(&(TOOL_BALLPOINT, 7, TIP_BALLPOINT_CELLS, TIP_SPRAY_BLOTS)));
     let was = brush_spray_pattern();
     let steps = [0.2f32, 0.7, 2.5, 9.0, 40.0, 700.0];
     let gaps = [12i64, 0, 250, 7, 4000, 13, 1];
@@ -470,7 +475,7 @@ fn the_work_bound_covers_every_dab() {
                 tool_params_default(stroke_render_tool(&Stroke { tool: t, seed, ..Default::default() }), &mut prm);
                 (prm.size_min_mm, prm.size_max_mm, prm.tilt_size) = (lo, hi, tilt);
                 let mut s = stroke_new(t, &prm, seed);
-                if t != TOOL_ERASER {
+                if t != TOOL_ERASER || tip != 0 {
                     s.ext[2] = (s.ext[2] & 0xF0) | tip;
                 }
                 let (mut x, mut y, mut ms) = (300.0f32, 300.0f32, 0i64);
@@ -503,7 +508,11 @@ fn the_work_bound_covers_every_dab() {
                     brush_add(&mut b, &mut none, q);
                 }
                 let took: f64 = b.dab_log.unwrap().iter().map(|d| (2.0 * d.1 as f64 + 3.0).powi(2) + 32.0).sum();
+                // (a cell stroke's bound is its work exactly, a sum of equal cells against their product: equal to
+                // rounding, as the cells' own check below has it)
+                let cells = brush_cells(stroke_render_tool(&s), stroke_tip(&s));
                 let bound = strokes_work_bound(&[s], 300.0);
+                let bound = if cells { bound * (1.0 + 1e-9) } else { bound };
                 check!(took > 0.0 && took <= bound);
                 if took > bound {
                     eprintln!("  tool {} texture {:#x} tip {tip} (pattern {picked}) {lo}..{hi} mm, way {way}: dabs took {took:.0}, bound {bound:.0}", t.0, seed >> 24);
