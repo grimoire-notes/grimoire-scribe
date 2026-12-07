@@ -456,7 +456,7 @@ fn covers_leaving_takes_the_queued_previews_back() {
 fn covers_reads_a_tile_that_comes_back_from_the_cache_in_slices() {
     use grimoire::bgwork_previews::*;
     let root = covers_tree("back", 21);
-    std::fs::write(format!("{root}/documents/Many/notes.txt"), b"no preview").unwrap();
+    std::fs::write(format!("{root}/documents/Many/notes.bin"), b"no preview").unwrap();
     let st = FsStorage::open(&root, &format!("{root}/grimoire")).unwrap();
     let file = |i: usize| {
         let p = sp(&format!("documents/Many/p{i:02}.png"));
@@ -532,8 +532,8 @@ fn covers_reads_a_tile_that_comes_back_from_the_cache_in_slices() {
     assert_eq!((files_probe(&b, "row.1").as_str(), made, files_probe(&b, "asked").as_str()), ("p00.png", 21, "21"));
     chip(&mut b, "show");
     assert_eq!(files_probe(&b, "rows"), "22");
-    // (the text file sorts first: its tile is its icon, the pictures' are their previews)
-    assert_eq!((files_probe(&b, "row.1").as_str(), files_probe(&b, "covers").as_str()), ("notes.txt", "ipppppppp"));
+    // (the other file sorts first: its tile is its icon, the pictures' are their previews)
+    assert_eq!((files_probe(&b, "row.1").as_str(), files_probe(&b, "covers").as_str()), ("notes.bin", "ipppppppp"));
     chip(&mut b, "show");
     assert_eq!(files_probe(&b, "rows"), "21");
     assert_eq!((files_probe(&b, "covers").as_str(), cache_infos(&root)), ("ppppppppp", made));

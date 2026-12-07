@@ -321,7 +321,8 @@ pub fn textnote_new(a: &mut App, folder: Option<StoragePath>) -> bool {
         });
     let Some(path) = made else {
         qlog!("text note: a new note could not be made");
-        // TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line.
+        // TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
+        // 1000 px at 44 px.
         app_toast(a, tr("Couldn't make note."), 3000);
         return false;
     };
@@ -757,7 +758,7 @@ fn apply(a: &mut App, key: Key) -> Did {
         Key::PageUp | Key::PageDown => moved(page(a, key == Key::PageDown, true)),
         Key::Save => {
             if textnote_save_now(a) && !st(a).readonly {
-                // TRANSLATORS: a toast when Ctrl+S saved a text note (one short line).
+                // TRANSLATORS: a toast when Ctrl+S saved a text note. One line of about 600 px at 44 px.
                 app_toast(a, tr("Saved."), 1500);
             }
             Did::Nothing
@@ -1084,7 +1085,8 @@ pub fn textnote_tick(a: &mut App, now: u32) {
     let s = st(a);
     if s.dirty && now.wrapping_sub(s.edited_at) >= SAVE_IDLE_MS && (now.wrapping_sub(s.edited_at) as i32) >= 0 && !textnote_save_now(a) && !st(a).save_told {
         st(a).save_told = true;
-        // TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line.
+        // TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
+        // about 1000 px at 44 px.
         app_toast(a, tr("Couldn't save note."), 4000);
     }
 }

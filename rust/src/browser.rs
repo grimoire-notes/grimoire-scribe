@@ -1150,7 +1150,7 @@ impl Browser {
         let pdfs = self.kinds.contains(&PickKind::Pdf);
         let pictures = self.kinds.contains(&PickKind::Picture);
         let fonts = self.kinds.contains(&PickKind::Font);
-        let texts = self.kinds.contains(&PickKind::Text);
+        let texts = self.kinds.contains(&PickKind::Text) && self.at.as_ref().is_some_and(|p| self.texts_here(p));
         let (Some(l), Some(at)) = (self.listing.as_mut(), self.at.clone()) else { return };
         self.capped = l.capped;
         self.hidden = l.hidden;
@@ -1231,6 +1231,16 @@ impl Browser {
             self.next_from = 0;
         } else {
             self.set_rows(dirs);
+        }
+    }
+
+    /// Whether folder `p` lists its .md and .txt files as text notes (#405): anywhere outside Grimoire's own folder,
+    /// and in its `notes`. Grimoire's other folders hold their own kinds (imports, templates, photos, fonts), and the
+    /// README.txt Grimoire made each of them with is no note: there such a file is another file, as it was.
+    fn texts_here(&self, p: &StoragePath) -> bool {
+        match self.storage.as_ref().and_then(|st| st.grimoire_rel()) {
+            Some(g) if path_under(p, g) => self.place_path(PlaceKind::Notes).is_some_and(|n| path_under(p, &n)),
+            _ => true,
         }
     }
 
@@ -2087,6 +2097,8 @@ impl Browser {
             // a text file (#405): what it is, its size and date, and Open (a tap on its row opens it too)
             RowKind::Text => {
                 details = self.card_details(r);
+                // TRANSLATORS: a card's row in Files (a folder's, and a text file's, which it opens as a text note; a
+                // row of about 800 px at 44 px).
                 rows.push((B_CARD_OPEN, 0, IconKind::Rename, tr("Open").to_string()));
             }
             RowKind::Pdf => {
@@ -4249,6 +4261,64 @@ mod tests {
         assert!(!p.go(sp("grimoire/trash")));
     }
 
+    // Text notes (#405): Files lists .md and .txt files as text rows (Show or not; never in a pick), and grimoire/notes
+    // as its Notes place once the folder is there. A text row's tap opens it, writable only where Rename may write
+    // (inside Grimoire's folders for the user's files, notes among them); its card says "Text" and offers Open. The
+    // header's New text note asks for a note in grimoire/notes. The bytes are read through the walk, `max` + 1 at most.
+    #[test]
+    fn text_files_open_as_notes_and_notes_is_a_writable_place() {
+        let (base, _g) = storage("texts");
+        put_files(&format!("{base}/documents/T"), &[("a.md", 10), ("b.TXT", 10), ("c.markdown", 10)]);
+        put_files(&format!("{base}/grimoire/notes"), &[("n.md", 10)]);
+        put_files(&format!("{base}/grimoire/import"), &[("README.txt", 10)]);
+        i18n_set("en");
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        assert_eq!(row_names(&b), ["Import", "documents", "Notes", "Trash", "All storage"]);
+        assert_eq!(b.row_label(&b.rows[2]), "Notes");
+        assert_eq!(b.row_sub(&b.rows[2]), "grimoire/notes");
+        assert!(b.go(sp("documents/T")));
+        assert_eq!(row_names(&b), ["a.md", "b.TXT"]);
+        assert!(b.rows.iter().all(|r| r.kind == RowKind::Text));
+        let lines = |b: &mut Browser, i: usize| -> (String, Vec<String>) {
+            b.open_card(i);
+            let c = b.card.clone().expect("a card");
+            let (d, rows) = b.card_lines(&c);
+            b.card = None;
+            (d, rows.into_iter().map(|r| r.3).collect())
+        };
+        let (d, rows) = lines(&mut b, 0);
+        assert!(d.starts_with("Text, "), "{d}");
+        assert_eq!(rows, ["Open", "Cancel"]);
+        let mut a = screen_app();
+        let tap = |b: &mut Browser, a: &mut App, id: i32, arg: i32| b.act(a, Hit { id, arg, ..Default::default() });
+        assert_eq!(tap(&mut b, &mut a, B_ROW, 1), BrowserResult::OpenText(sp("documents/T/b.TXT"), false));
+        assert!(b.go(sp("grimoire/notes")));
+        assert_eq!(b.crumbs(), "Files > Notes");
+        let (_, rows) = lines(&mut b, 0);
+        assert_eq!(rows, ["Open", "Rename", "Delete", "Cancel"]);
+        assert_eq!(tap(&mut b, &mut a, B_ROW, 0), BrowserResult::OpenText(sp("grimoire/notes/n.md"), true));
+        assert_eq!(tap(&mut b, &mut a, B_NEW_TEXT, 0), BrowserResult::NewText(Some(sp("grimoire/notes"))));
+        let (path, bytes) = b.read_text(&sp("grimoire/notes/n.md"), 1 << 10).expect("it reads");
+        assert_eq!(path, format!("{base}/grimoire/notes/n.md"));
+        assert_eq!(bytes.len(), 19);
+        assert_eq!(b.read_text(&sp("grimoire/notes/n.md"), 4).map(|(_, b)| b.len()), Some(5));
+        assert!(b.read_text(&sp("grimoire/notes/gone.md"), 4).is_none());
+        // (back from a note: Files at the place's folder, entered as its row is, so Back goes to the root)
+        // (in Grimoire's other folders a text file is another file: its README.txt is no note)
+        assert!(b.go(sp("grimoire/import")));
+        assert!(!b.rows.iter().any(|r| r.kind == RowKind::Text), "{:?}", row_names(&b));
+        let mut r = Browser::default();
+        assert!(r.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        assert!(r.reopen_at(sp("grimoire/notes")));
+        assert!(r.up(now_ms()));
+        assert!(r.at.is_none());
+        let mut p = Browser::default();
+        assert!(p.open(PickSpec::import(), FilesPrefs { card: true, ..Default::default() }));
+        assert!(p.go(sp("documents/T")));
+        assert!(p.rows.is_empty(), "{:?}", row_names(&p));
+    }
+
     // The way to the Files card is the root's last row, in either mode, while the card is not in the Library;
     // once it is, the row is not there.
     #[test]
@@ -4309,7 +4379,7 @@ mod tests {
         put("b.pdf", 3000, 100);
         put("c.png", 2000, 50);
         put("d.ttf", 500, 200);
-        put("e.txt", 4000, 10);
+        put("e.bin", 4000, 10);
         std::os::unix::fs::symlink("a.pdf", format!("{d}/f.pdf")).unwrap();
         i18n_set("en");
         let kinds = |b: &Browser| -> Vec<RowKind> { b.rows.iter().map(|r| r.kind).collect() };
@@ -4331,7 +4401,7 @@ mod tests {
         b.prefs.sort = 0;
         b.prefs.show = 1;
         b.rebuild();
-        assert_eq!(row_names(&b), ["Sub", "a.pdf", "b.pdf", "c.png", "d.ttf", "e.txt", "f.pdf"]);
+        assert_eq!(row_names(&b), ["Sub", "a.pdf", "b.pdf", "c.png", "d.ttf", "e.bin", "f.pdf"]);
         assert_eq!(kinds(&b)[5..], [RowKind::Other, RowKind::Link]);
         assert_eq!(b.row_sub(&b.rows[6]), "link, not followed");
         // entered by newest: no row shows until every stat is in
@@ -4372,7 +4442,7 @@ mod tests {
         let (base, _g) = storage("cards");
         let d = format!("{base}/documents/Sorted");
         std::fs::create_dir_all(&d).unwrap();
-        for (n, size) in [("a.pdf", 1000), ("c.png", 2000), ("d.ttf", 500), ("e.txt", 4000)] {
+        for (n, size) in [("a.pdf", 1000), ("c.png", 2000), ("d.ttf", 500), ("e.bin", 4000)] {
             std::fs::write(format!("{d}/{n}"), vec![b'x'; size]).unwrap();
         }
         std::os::unix::fs::symlink("a.pdf", format!("{d}/f.pdf")).unwrap();
@@ -4391,7 +4461,7 @@ mod tests {
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, sort: 0, show: 1 }));
         assert!(b.go(sp("documents/Sorted")));
-        assert_eq!(row_names(&b), ["a.pdf", "c.png", "d.ttf", "e.txt", "f.pdf"]);
+        assert_eq!(row_names(&b), ["a.pdf", "c.png", "d.ttf", "e.bin", "f.pdf"]);
         let card = |b: &mut Browser, i: usize| -> (String, Vec<String>) {
             b.open_card(i);
             let c = b.card.clone().expect("a card");
@@ -4489,12 +4559,12 @@ mod tests {
     #[test]
     fn a_card_whose_file_is_no_longer_listed_closes() {
         let (base, _g) = storage("showcard2");
-        put_files(&format!("{base}/documents/S"), &[("a.pdf", 1000), ("b.pdf", 3000), ("e.txt", 4000), ("f.txt", 10)]);
+        put_files(&format!("{base}/documents/S"), &[("a.pdf", 1000), ("b.pdf", 3000), ("e.bin", 4000), ("f.bin", 10)]);
         i18n_set("en");
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, sort: 0, show: 1 }));
         assert!(b.go(sp("documents/S")));
-        assert_eq!(row_names(&b), ["a.pdf", "b.pdf", "e.txt", "f.txt"]);
+        assert_eq!(row_names(&b), ["a.pdf", "b.pdf", "e.bin", "f.bin"]);
         b.prefs.sort = 2;
         b.rebuild();
         b.prefs.show = 0;

@@ -78,7 +78,7 @@ fn outside() -> String {
     o
 }
 
-// Writes go only to what is inside Grimoire's import, templates, photos and fonts: never the storage's other
+// Writes go only to what is inside Grimoire's import, templates, photos, fonts and notes: never the storage's other
 // folders, the folder itself, import/done, Grimoire's settings, PDFs, notebooks or trash; never to a name of
 // Grimoire's own, a hidden name, or through a link (one to a folder of the test's own outside the storage, whose
 // file stays as it was).
