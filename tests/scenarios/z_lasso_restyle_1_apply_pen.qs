@@ -67,7 +67,8 @@ expect editor.sel_restyle is 0
 # (the newest stroke is the restyled loop: the eraser's mark goes with the line, before the loop)
 expect editor.stroke_look is marker
 expect editor.stroke_settings is marker
-expect editor.stroke_tip is 0
+# (the marker's current tip, real ink's since #388)
+expect editor.stroke_tip is 1
 # the eraser's mark where it was, and its copy with the restyled line
 expect editor.strokes is 5
 expect editor.undo_kind is lasso
@@ -135,7 +136,8 @@ wait 100
 expect editor.sel_tools is inkpen
 expect editor.stroke_look is inkpen
 expect editor.stroke_settings is inkpen
-expect editor.stroke_tip is 0
+# (the Ink pen's current tip, the wet one since #388)
+expect editor.stroke_tip is 1
 expect editor.sel_restyle is 0
 # (the line's erasing goes with it again: one more copy of the eraser's mark, the last one left behind)
 expect editor.strokes is 6
