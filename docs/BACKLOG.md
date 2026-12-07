@@ -61,8 +61,12 @@ Decided by lane #397, the owner to confirm:
   (Rename, Delete, Save over, Done) is the obvious addition if it is missed.
 - **Delete asks nothing.** A saved pen is a few numbers and the tool keeps its own settings; a question would make
   the hold's three buttons four steps. There is no undo of a delete.
-- **The cap is 12**, three rows of the picker, which still fits the shortest screen turned sideways. More would
-  need the picker to scroll or a sheet of its own.
+- **The cap is 12**, three rows of the picker. More would need the picker to scroll or a sheet of its own.
+- **For the owner: the picker on the 1404x1872 screen turned sideways** (found merging the 2.4 lanes, 2026-12-07).
+  With #400's fourth row of pens and #401's Symmetry row the picker is 1,164 px tall with no saved pen, 1,290 with
+  four, 1,416 with eight and 1,542 with twelve: upright it fits, but sideways (1404 px, 1384 inside the margins)
+  the last rows of saved pens run off the screen past four. The choices: six saved pens to a row, fewer saved pens
+  shown on a short screen, or a section that scrolls.
 - **The tip is recorded, not applied**: this build has no per-tool tip choice. A later tip choice would read the
   saved `tip` and apply it at the pick.
 - **Next and previous tool go by the tools alone**: the pinned saved pens are not among the pens they step

@@ -4528,11 +4528,14 @@ button shows it) unless the saved pen or its tool is pinned, as a tool's pick do
 choice, so every stroke of a tool takes its one tip. The field is there so a later version with a tip choice
 can read the pens saved now.
 
-**The picker's row.** Under the ink row, 16 px below it and as wide as the grid: a header 78 px tall, "Saved
-pens" at the left and Save pen (a plus) at the right, then the saved pens four to a row, 110 px tall and 16 px
-apart, each its tool's icon (hollow for white ink) and its name on up to two lines. The picker grows by a row
-for every four: with the 12 it is 1,240 px tall, which fits the shortest screen turned sideways (1404 px), its top
-moved up as far as it must, as before. Save pen is
+**The picker's row.** Under the Symmetry row (which is under the ink row, 2.4, #401: the one section whose height
+changes goes last, so the rows above it keep their places), 16 px below it and as wide as the grid: a header 78 px
+tall, "Saved pens" at the left and Save pen (a plus) at the right, then the saved pens four to a row, 110 px tall and
+16 px apart, each its tool's icon (hollow for white ink) and its name on up to two lines. The picker grows by a row
+for every four, its top moved up as far as it must, as before: with the Shader's fourth row of pens (#400) and the
+Symmetry row it is 1,164 px tall with no saved pen and 1,542 px with the 12. That fits the 1404x1872 screen upright,
+but turned sideways (1404 px) only up to four saved pens (1,290 px); with more, its foot runs off the screen
+(docs/BACKLOG.md, Saved pens). Save pen is
 disabled in Pin mode and while the eraser is in use. A cell is Selected while it is the pen in use (in Pin
 mode, while it is pinned).
 
