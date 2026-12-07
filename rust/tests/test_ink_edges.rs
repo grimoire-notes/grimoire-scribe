@@ -171,12 +171,13 @@ fn solid_widths_are_the_ones_judged() {
 }
 
 // The rule at the defaults: exactly the ballpoint, fineliner, fountain pen, marker, calligraphy pen and ink pen; a pen turned
-// down to a light gray, a colour of a palette, the pencils, charcoal, the highlighter (either tip) and the eraser never.
+// down to a light gray, a colour of a palette, the pencils, charcoal, the highlighter (either tip), the eraser and pixel
+// art's cells (the ballpoint's tip 1, issue #406: their grays are the piece's) never.
 fn the_rule_takes_the_solid_pens() {
     for t in 0..TOOL_COUNT as i32 {
         let t = ToolKind(t);
         for tip in [TIP_FIRST, TIP_HIGHLIGHTER_VERTICAL] {
-            check!(brush_ink_solid(t, tip, &params(t), 0) == SOLID_PENS.contains(&t));
+            check!(brush_ink_solid(t, tip, &params(t), 0) == (SOLID_PENS.contains(&t) && !brush_cells(t, tip)));
         }
         check!(!brush_ink_solid(t, TIP_FIRST, &params(t), 1));
     }
