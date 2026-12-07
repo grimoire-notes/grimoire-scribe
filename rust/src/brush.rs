@@ -1179,6 +1179,19 @@ fn spray_rate(tip: u8) -> f32 {
         _ => 1.0,
     }
 }
+/// How far past its centre a Spray blot of pattern `tip` reaches at the most, less the pixel stamp_spray adds to it (what
+/// the dab log holds), in a cloud whose radius is at most r: stamp_spray's sizes at their largest, a hundredth more for
+/// rounding. A pattern this version does not know is drawn as Blots. brush_spray_work.
+fn spray_blot_reach_most(tip: u8, r: f32, dpi: f32) -> f32 {
+    let most = match if tip < SPRAY_PATTERNS { tip } else { TIP_SPRAY_BLOTS } {
+        TIP_SPRAY_MIST => mm_to_px(0.13, dpi).max(0.6),
+        TIP_SPRAY_SPLATTER => 3.0 * (r * 0.24).max(1.0),
+        TIP_SPRAY_RINGS => (r * 0.2).max(2.0),
+        TIP_SPRAY_FLECKS => r * 0.18 + 1.0,
+        _ => (r * 0.27).max(0.8),
+    };
+    most + 0.01
+}
 fn spray_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     if !b.have_prev {
         b.prev = *s;
@@ -1395,8 +1408,44 @@ fn spacing_for(r: f32) -> f32 {
 /// closer but covers fewer pixels by more than that, so the bound holds at any pressure. strokes_work_bound uses it.
 pub fn brush_walk_work(r: f32, len: f64) -> f64 {
     let r = if r.is_finite() { r.max(0.5) } else { 0.5 };
+    (len.max(0.0) / spacing_for(r) as f64 + 2.0) * dab_work(r)
+}
+/// One dab's work as brush_walk_work counts it: the pixels of the square around a dab of radius r, and 32 more.
+fn dab_work(r: f32) -> f64 {
+    let r = if r.is_finite() { r.max(0.5) } else { 0.5 };
     let side = 2.0 * r as f64 + 3.0;
-    (len.max(0.0) / spacing_for(r) as f64 + 2.0) * (side * side + 32.0)
+    side * side + 32.0
+}
+/// The time a sample adds after the one before it, as the pooling clock (brush_add) and the Spray (spray_add) count it:
+/// in signed 64-bit, as times read from a file may run backwards, and from 0 to POOL_GAP_MOST_MS (the Spray's 250 ms
+/// too). strokes_work_bound sums it over a stroke.
+pub fn brush_gap_ms(prev_t: u32, t: u32) -> i64 {
+    (t as i64 - prev_t as i64).clamp(0, POOL_GAP_MOST_MS)
+}
+/// An upper bound on the work of a pooling pen's still dabs (brush_pools; brush_add) over a stroke whose gaps
+/// (brush_gap_ms) sum to `ms`: one still dab for every POOL_STEP_MS the pen has stood at its spot, which only the gaps
+/// add to (a still dab takes that much of it, and a new spot starts from none), each at most the stroke's largest
+/// radius r (brush_max_radius, which counts the pool's growth), counted as brush_walk_work counts a dab. The dabs
+/// of the pen's way are brush_walk_work's: spaced by their own radius, the pool's growth with it.
+pub fn brush_pool_work(r: f32, ms: f64) -> f64 {
+    (ms.max(0.0) / POOL_STEP_MS as f64).floor() * dab_work(r)
+}
+/// An upper bound on the work of the Spray's blots (spray_add) over a stroke of `samples` samples, drawn with pattern
+/// `tip` and params `p`, whose gaps (brush_gap_ms) sum to `ms` and whose way sums to `len`: the touch's blot, then all
+/// the samples owe at the most (spray_rate of their time at SPRAY_PER_MS with all of SPRAY_POOL_BOOST, at full
+/// pressure, and of their way over the cloud's smallest radius), and never more than SPRAY_BLOTS_MOST a sample (what
+/// is owed past them is dropped, never laid); each blot counted as a dab of its farthest reach (spray_blot_reach_most)
+/// in the cloud's largest radius, as brush_walk_work counts a dab.
+pub fn brush_spray_work(tip: u8, p: &ToolParams, dpi: f32, ms: f64, len: f64, samples: usize) -> f64 {
+    let dpi = if dpi > 50.0 && dpi < 2000.0 { dpi } else { 300.0 }; // (as brush_begin takes it)
+    let (lo, hi) = (sane(p.size_min_mm, 0.1, 12.0, 0.3), sane(p.size_max_mm, 0.1, 12.0, 0.5));
+    // brush_dab's radius: the width at a pressure between the two, grown by the tilt up to tilt_size, never below 0.5;
+    // spray_add divides the way by it, never by less than 1
+    let r_lo = (mm_to_px(lo.min(hi), dpi) * 0.5).max(1.0);
+    let r_hi = (mm_to_px(lo.max(hi) * (1.0 + sane(p.tilt_size, 0.0, 4.0, 0.0)), dpi) * 0.5).max(0.5);
+    let per_ms = (SPRAY_PER_MS * (1.0 + SPRAY_POOL_BOOST)) as f64;
+    let owed = 1.0 + spray_rate(tip) as f64 * (ms.max(0.0) * per_ms + len.max(0.0) / r_lo as f64);
+    owed.min(SPRAY_BLOTS_MOST as f64 * samples as f64) * dab_work(spray_blot_reach_most(tip, r_hi, dpi))
 }
 
 // Where a dab's pixels go: ink deposited, or for an erase stroke the paper restored.

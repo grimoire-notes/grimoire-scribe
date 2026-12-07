@@ -1832,7 +1832,9 @@ ordinary ink once placed: nothing on a page says it came from one.
   (the clipboard's); a larger selection is "Too large for a sticker.", and a larger file does not read. Nor does a
   sticker whose drawing would take more work than 2,000,000,000 (page.rs `strokes_work_bound`, read from its points
   before anything is drawn: each stroke's path over its brush's dab spacing, a dab counted as the square of its
-  largest radius and 32 more; about twice the heaviest page of handwriting measured): its tile is crossed out, a tap
+  largest radius and 32 more; real ink's still dabs, one for every 12 ms its points' times stand, each gap counted
+  as at most 250 ms; a Spray stroke's blots instead, what its time and way owe at the most, at most 400 a point, each
+  at its pattern's largest reach; about twice the heaviest page of handwriting measured): its tile is crossed out, a tap
   on it says "Too large for a sticker.", and it is not placed.
 - Placed from the Stickers sheet, a sticker goes on the open page by the paste's path (scaled down only to fit a
   smaller page, on the layer a paste lands on), centred in the view, selected, one undo step. A read-only page

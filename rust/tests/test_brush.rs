@@ -434,49 +434,85 @@ fn the_param_table_names_its_fields() {
     }
 }
 
-// strokes_work_bound (page.rs, brush_walk_work) is at least what a stroke's dabs take as it draws: each dab's square at
-// its own radius and 32 more, summed over a dry run's dabs, for every tool and erase texture, at sizes, tilts and
-// pressures across their ranges, along steps from a fraction of a pixel to a long jump.
+// strokes_work_bound (page.rs: brush_walk_work, brush_pool_work, brush_spray_work) is at least what a stroke's dabs
+// take as it draws: each dab's square at its own radius and 32 more, summed over a dry run's dabs (a Spray's blots
+// too), for every tool with every tip it is drawn with (a tip this version does not know draws with the current one:
+// for the Spray, each pattern picked) and every erase texture, at sizes, tilts and pressures across their ranges, along
+// five ways: moving with steps from a fraction of a pixel to a long jump; moving and standing still in turns, with gaps
+// up to past the most a gap counts for (real ink's still dabs, a Spray pooling); jumps a quarter second apart, then
+// points that neither move nor take time (the Spray's carried blots); a clock that runs back now and then; and a pen
+// held still throughout, a quarter second a sample (no way at all: every dab is a still one or a blot).
 fn the_work_bound_covers_every_dab() {
-    let mut kinds: Vec<(ToolKind, u32)> = (0..TOOL_COUNT as i32).map(ToolKind).filter(|&t| t != TOOL_ERASER).map(|t| (t, 7)).collect();
-    for tex in [TOOL_ERASER, TOOL_PENCIL, TOOL_CHARCOAL, TOOL_MARKER, TOOL_CALLIGRAPHY] {
-        kinds.push((TOOL_ERASER, erase_seed(tex, 7)));
-    }
-    let steps = [0.2f32, 0.7, 2.5, 9.0, 40.0, 700.0];
-    let mut worst = 0.0f64;
-    for (t, seed) in kinds {
-        for (lo, hi, tilt) in [(0.1f32, 0.1f32, 0.0f32), (0.2, 3.0, 0.0), (1.0, 12.0, 2.0)] {
-            let mut prm = ToolParams::default();
-            tool_params_default(stroke_render_tool(&Stroke { tool: t, seed, ..Default::default() }), &mut prm);
-            (prm.size_min_mm, prm.size_max_mm, prm.tilt_size) = (lo, hi, tilt);
-            let mut s = stroke_new(t, &prm, seed);
-            let (mut x, mut y) = (300.0f32, 300.0f32);
-            for k in 0..400u32 {
-                let a = k as f32 * 0.37;
-                let d = steps[(k as usize * 5 + k as usize / 7) % steps.len()];
-                (x, y) = (300.0 + (x - 300.0 + d * a.cos()).rem_euclid(1400.0), 300.0 + (y - 300.0 + d * a.sin()).rem_euclid(1400.0));
-                let pressure = (k % 11) as f32 / 10.0;
-                stroke_append(&mut s, &PenSample { x, y, pressure, tilt_x: (k % 7) as f32 * 12.0 - 36.0, tilt_y: (k % 5) as f32 * 15.0 - 30.0, t_ms: k * 8 }, 300.0);
-            }
-            let page = Rect { x: 0, y: 0, w: 2000, h: 2000 };
-            let mut none = Canvas { px: Vec::new(), w: 2000, h: 2000, stride: 2000, clip: page };
-            let mut b = BrushState::default();
-            stroke_brush_begin(&mut b, &s, 300.0, None, 0, 0, 0);
-            b.dry = true;
-            b.dab_log = Some(Vec::new());
-            for q in &s.pts {
-                brush_add(&mut b, &mut none, q);
-            }
-            let took: f64 = b.dab_log.unwrap().iter().map(|d| (2.0 * d.1 as f64 + 3.0).powi(2) + 32.0).sum();
-            let bound = strokes_work_bound(&[s], 300.0);
-            check!(took > 0.0 && took <= bound);
-            if took > bound {
-                eprintln!("  tool {} texture {:#x} {lo}..{hi} mm: dabs took {took:.0}, bound {bound:.0}", t.0, seed >> 24);
-            }
-            worst = worst.max(took / bound);
+    // (tool, seed, tip, the Spray's pattern picked)
+    let mut kinds: Vec<(ToolKind, u32, u8, u8)> = Vec::new();
+    for t in (0..TOOL_COUNT as i32).map(ToolKind).filter(|&t| t != TOOL_ERASER) {
+        for v in (0..16u8).filter(|&v| brush_tip_known(t, v)) {
+            kinds.push((t, 7, v, TIP_SPRAY_BLOTS));
+        }
+        let picked = if t == TOOL_SPRAY { SPRAY_PATTERNS } else { 1 };
+        for p in 0..picked {
+            kinds.push((t, 7, 15, p)); // (a tip no version names yet)
         }
     }
-    eprintln!("  the work bound: a stroke's dabs take at most {:.0}% of it", worst * 100.0);
+    for tex in (0..TOOL_COUNT as i32).map(ToolKind) {
+        kinds.push((TOOL_ERASER, erase_seed(tex, 7), 0, TIP_SPRAY_BLOTS));
+    }
+    let was = brush_spray_pattern();
+    let steps = [0.2f32, 0.7, 2.5, 9.0, 40.0, 700.0];
+    let gaps = [12i64, 0, 250, 7, 4000, 13, 1];
+    let mut worst = [0.0f64; 5];
+    for (t, seed, tip, picked) in kinds {
+        brush_spray_pattern_set(picked);
+        for (lo, hi, tilt) in [(0.1f32, 0.1f32, 0.0f32), (0.2, 3.0, 0.0), (1.0, 12.0, 2.0)] {
+            for way in 0..5usize {
+                let mut prm = ToolParams::default();
+                tool_params_default(stroke_render_tool(&Stroke { tool: t, seed, ..Default::default() }), &mut prm);
+                (prm.size_min_mm, prm.size_max_mm, prm.tilt_size) = (lo, hi, tilt);
+                let mut s = stroke_new(t, &prm, seed);
+                if t != TOOL_ERASER {
+                    s.ext[2] = (s.ext[2] & 0xF0) | tip;
+                }
+                let (mut x, mut y, mut ms) = (300.0f32, 300.0f32, 0i64);
+                let n = if way == 0 { 400u32 } else { 200 };
+                for k in 0..n {
+                    let a = k as f32 * 0.37;
+                    let ku = k as usize;
+                    let (d, gap) = match way {
+                        0 => (steps[(ku * 5 + ku / 7) % steps.len()], 8),
+                        1 if (ku / 20) % 2 == 1 => (0.0, gaps[ku % gaps.len()]),
+                        1 => (steps[ku % 4], 8),
+                        2 if k < n / 2 => (700.0, 250),
+                        2 => (0.0, 0),
+                        3 => (steps[ku % 4], [30i64, -500, 250, 0, 1000][ku % 5]),
+                        _ => (0.0, 250),
+                    };
+                    ms = (ms + gap).max(0);
+                    (x, y) = (300.0 + (x - 300.0 + d * a.cos()).rem_euclid(1400.0), 300.0 + (y - 300.0 + d * a.sin()).rem_euclid(1400.0));
+                    let pressure = if way == 2 { 1.0 } else { (k % 11) as f32 / 10.0 };
+                    let at = PenSample { x, y, pressure, tilt_x: (k % 7) as f32 * 12.0 - 36.0, tilt_y: (k % 5) as f32 * 15.0 - 30.0, t_ms: ms as u32 };
+                    stroke_append(&mut s, &at, 300.0);
+                }
+                let page = Rect { x: 0, y: 0, w: 2000, h: 2000 };
+                let mut none = Canvas { px: Vec::new(), w: 2000, h: 2000, stride: 2000, clip: page };
+                let mut b = BrushState::default();
+                stroke_brush_begin(&mut b, &s, 300.0, None, 0, 0, 0);
+                b.dry = true;
+                b.dab_log = Some(Vec::new());
+                for q in &s.pts {
+                    brush_add(&mut b, &mut none, q);
+                }
+                let took: f64 = b.dab_log.unwrap().iter().map(|d| (2.0 * d.1 as f64 + 3.0).powi(2) + 32.0).sum();
+                let bound = strokes_work_bound(&[s], 300.0);
+                check!(took > 0.0 && took <= bound);
+                if took > bound {
+                    eprintln!("  tool {} texture {:#x} tip {tip} (pattern {picked}) {lo}..{hi} mm, way {way}: dabs took {took:.0}, bound {bound:.0}", t.0, seed >> 24);
+                }
+                worst[way] = worst[way].max(took / bound);
+            }
+        }
+    }
+    brush_spray_pattern_set(was);
+    eprintln!("  the work bound: a stroke's dabs take at most {:.0?}% of it (by way)", worst.map(|w| w * 100.0));
 }
 
 #[test]

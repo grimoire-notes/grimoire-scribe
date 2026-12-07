@@ -2556,7 +2556,8 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   every 300 ms at most or with the page's last (`stickersheet_tick`). No preview is kept on disk. A sticker that does
   not read keeps a crossed-out tile and a tap on it says why, so a later version's sticker never vanishes from the
   list. One whose drawing would take more than `stickers::STICKER_WORK_MAX` (`page::strokes_work_bound`, a bound on
-  its dabs' work read from its points) does not read either ("Too large for a sticker."), so no tile holds the sheet
+  its dabs' work read from its points: the path's dabs, real ink's still dabs and a Spray's blots, each proved by
+  test_brush to cover a dry run's for every tool, tip and erase texture) does not read either ("Too large for a sticker."), so no tile holds the sheet
   up while it draws, and no such sticker is placed. A sticker reads with no links and no source whatever its file
   names (`clip_group_parse` passes a sticker's link text over), so a placement never adds a link; a box other than
   the page's at the origin over its ink, or more than `STICKER_FLOORS_MAX` (16) floor markers, and it does not read.

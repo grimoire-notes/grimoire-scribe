@@ -42,21 +42,38 @@ pub fn stroke_render_tool(s: &Stroke) -> ToolKind {
         TOOL_ERASER
     }
 }
-/// An upper bound on the work page_render does drawing these strokes (brush_walk_work for each stroke's path, at its
-/// render tool's largest radius; floors' copies not counted), read in one pass over the points, so a drawing whose work
-/// is past a budget is refused before it starts (a sticker's preview, stickersheet.rs).
+/// An upper bound on the work page_render does drawing these strokes, read in one pass over the points, so a drawing
+/// whose work is past a budget is refused before it starts (a sticker's preview, stickersheet.rs): for each stroke the
+/// dabs of its path (brush_walk_work, at its render tool's largest radius with the tip it is drawn with), and a pooling
+/// pen's still dabs (brush_pool_work, real ink: issue #388); a Spray stroke's blots instead (brush_spray_work, issue
+/// #389). Floors' copies are not counted.
 pub fn strokes_work_bound(strokes: &[Box<Stroke>], dpi: f32) -> f64 {
+    let dpi = if dpi > 50.0 && dpi < 2000.0 { dpi } else { 300.0 }; // (as brush_begin takes it)
     let mut w = 0.0;
     for s in strokes {
-        let r = brush_max_radius(stroke_render_tool(s), stroke_tip(s), &s.params, dpi);
-        let mut len = 0.0f64;
+        let (t, erase) = (stroke_render_tool(s), stroke_is_erase(s));
+        // (the tip stroke_brush_begin draws it with: its own, or the current one for a tip this version does not know)
+        let known = brush_tip_known(t, stroke_tip(s));
+        let tip = if known { stroke_tip(s) } else { brush_tip_current(t) };
+        let (mut len, mut ms) = (0.0f64, 0.0f64);
         for q in s.pts.windows(2) {
             let l = ((q[1].x - q[0].x) as f64).hypot((q[1].y - q[0].y) as f64);
             if l <= 20001.0 {
                 len += l;
             }
+            ms += brush_gap_ms(q[0].t_ms, q[1].t_ms) as f64;
         }
+        if t == TOOL_SPRAY && !erase {
+            // (a pattern this version does not know is drawn as the one picked now, which may change: the most of any)
+            let tips = if known { tip..tip + 1 } else { 0..SPRAY_PATTERNS };
+            w += tips.map(|v| brush_spray_work(v, &s.params, dpi, ms, len, s.pts.len())).fold(0.0, f64::max);
+            continue;
+        }
+        let r = brush_max_radius(t, tip, &s.params, dpi);
         w += brush_walk_work(r, len);
+        if !erase && brush_pools(t, tip) {
+            w += brush_pool_work(r, ms);
+        }
     }
     w
 }
