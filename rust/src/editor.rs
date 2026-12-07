@@ -9279,10 +9279,15 @@ fn tools_tap(a: &mut App) {
         P_PICK_SAVED => {
             let id = h.arg;
             if ed(a).pin_mode {
-                // (the panel and the picker drawn again, or a toast when the toolbar is full)
+                // (the panel and the picker drawn again, or a toast when the toolbar is full). Unpinned while in
+                // use, its tool goes to the tool button unless a pin of its own shows it, as a pinned tool's does.
                 if !settings_toggle_saved_pin(&mut a.settings, id) {
                     toolbar_full(a);
                     return;
+                }
+                let st = &mut a.settings;
+                if !settings_saved_pinned(st, id) && settings_saved_in_use(st, id) && !settings_pinned(st, st.current_tool) {
+                    st.draw_tool = st.current_tool;
                 }
                 settings_save(&a.settings);
                 panel_changed(a);

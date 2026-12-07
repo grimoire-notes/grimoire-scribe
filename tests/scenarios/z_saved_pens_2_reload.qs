@@ -55,3 +55,25 @@ wait 100
 expect editor.saved_pins is 2:Gray
 expect settings.panel_saved_pens is 2
 expect settings.panel_tools is highlighter,fountain
+# Gray unpinned while it is the pen in use: its marker goes to the tool button, so a button still shows it
+pentap editor picker.pin-mode
+wait 200
+pentap editor picker.tool:calligraphy
+wait 200
+expect editor.draw_tool is calligraphy
+pentap panel saved:2
+wait 100
+expect editor.tool is marker
+expect editor.draw_tool is calligraphy
+expect editor.saved_in_use is 2:Gray
+action tool-picker
+wait 200
+expect editor.modal is tools
+pentap editor picker.pin-mode
+wait 200
+pentap editor picker.saved:2
+wait 100
+expect editor.saved_pins is
+expect settings.panel_saved_pens is
+expect editor.draw_tool is marker
+expect editor.tool is marker
