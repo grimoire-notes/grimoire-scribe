@@ -916,6 +916,45 @@ fn saved_pen_holds_the_shader() {
     unlink(&path);
 }
 
+// A saved Spray (2.4, #397 with #389): its tip is its pattern, settings.ini's spray_pattern when it was saved, and a
+// pick applies it: spray_pattern and the pattern new Spray strokes take (brush_spray_pattern), so a stroke drawn then
+// sprays it. While another pattern is chosen it is not the pen in use. A tip this build has no pattern for (a later
+// version's, or a hand-written line) is kept and changes nothing at a pick.
+fn saved_spray_applies_its_pattern() {
+    let path = format!("{}/settings.ini", store_root());
+    let was = brush_spray_pattern();
+    let mut s = Settings::default();
+    settings_default(&mut s);
+    s.current_tool = TOOL_SPRAY;
+    s.spray_pattern = TIP_SPRAY_RINGS;
+    brush_spray_pattern_set(TIP_SPRAY_RINGS);
+    check!(settings_saved_add(&mut s, "Rings") == Some(1) && s.saved[0].tip == TIP_SPRAY_RINGS && settings_saved_in_use(&s, 1));
+    s.spray_pattern = TIP_SPRAY_FLECKS;
+    brush_spray_pattern_set(TIP_SPRAY_FLECKS);
+    check!(settings_saved_add(&mut s, "Flecks") == Some(2) && s.saved[1].tip == TIP_SPRAY_FLECKS);
+    check!(!settings_saved_in_use(&s, 1) && settings_saved_in_use(&s, 2));
+    // Picked from another pen: the pattern is Rings again, in the settings and for the next stroke.
+    s.current_tool = TOOL_PENCIL;
+    check!(settings_saved_pick(&mut s, 1) && s.current_tool == TOOL_SPRAY);
+    check!(s.spray_pattern == TIP_SPRAY_RINGS && brush_spray_pattern() == TIP_SPRAY_RINGS);
+    check!(settings_saved_in_use(&s, 1) && !settings_saved_in_use(&s, 2));
+    let mut stroke = stroke_new(TOOL_SPRAY, &s.tools[TOOL_SPRAY.0 as usize], 5);
+    stroke_mark_tip(&mut stroke);
+    check!(stroke_tip(&stroke) == TIP_SPRAY_RINGS);
+    // Written and read back: the pattern and each pen's tip.
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "spray_pattern=rings"));
+    check!(has_pins_line(&path, &format!("saved_pen.1.tip={}", TIP_SPRAY_RINGS)) && has_pins_line(&path, &format!("saved_pen.2.tip={}", TIP_SPRAY_FLECKS)));
+    let mut back = Settings::default();
+    check!(settings_load(&mut back) == 0 && back.saved[..2] == s.saved[..2]);
+    check!(settings_saved_pick(&mut back, 2) && back.spray_pattern == TIP_SPRAY_FLECKS && brush_spray_pattern() == TIP_SPRAY_FLECKS);
+    // A tip with no pattern here: the pattern stays, and the pen is in use whatever it is.
+    back.saved[0].tip = 9;
+    check!(settings_saved_pick(&mut back, 1) && back.spray_pattern == TIP_SPRAY_FLECKS && brush_spray_pattern() == TIP_SPRAY_FLECKS);
+    check!(settings_saved_in_use(&back, 1));
+    brush_spray_pattern_set(was);
+    unlink(&path);
+}
+
 // settings.ini's before_eraser: the pen in use when the eraser was picked, -1 for none. A pen this
 // version lacks, the eraser or no number is none, and the line goes back as it was until it changes.
 fn before_eraser() {
@@ -2005,6 +2044,7 @@ fn test_store() {
     run!(panel_tools);
     run!(saved_pens);
     run!(saved_pen_holds_the_shader);
+    run!(saved_spray_applies_its_pattern);
     run!(before_eraser);
     run!(status_corner_keys);
     run!(shape_preferences_and_retired_bar_migration);

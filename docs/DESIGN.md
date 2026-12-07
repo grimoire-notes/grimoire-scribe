@@ -4692,9 +4692,11 @@ or by a quick size, it is no longer lit, and a tap brings it back. The saved pen
 (its name) or Delete; there is no Save over in this version. The pick sets `draw_tool` to its tool (the tool
 button shows it) unless the saved pen or its tool is pinned, as a tool's pick does.
 
-**The tip.** Recorded (`tip`, `brush_tip_current` when saved) but not applied: this build has no per-tool tip
-choice, so every stroke of a tool takes its one tip. The field is there so a later version with a tip choice
-can read the pens saved now. The Highlighter's tips are tools of their own in memory (#400), so a saved pen holds the
+**The tip.** Recorded (`tip`, `brush_tip_current` when saved) and, for the Spray, applied: its tip is its pattern
+(#389, `spray_pattern` when it was saved), which a pick makes the pattern new Spray strokes take again
+(`brush_spray_pattern_set`), and a saved Spray is in use only in its pattern. For the other tools this build has no
+per-tool tip choice, so every stroke of a tool takes its one tip; the field is there so a later version with a tip
+choice can read the pens saved now. The Highlighter's tips are tools of their own in memory (#400), so a saved pen holds the
 Shader as its tool (12, `shader`, the Shader's own pen feel): picked, it makes the Shader the Highlighter's tip
 again (`settings_highlighter_tip_set`: the pen in use, the tool button and a pinned Highlighter), as a saved
 Highlighter makes it the edge; its cell shows the Shader's icon and, unnamed, its name.

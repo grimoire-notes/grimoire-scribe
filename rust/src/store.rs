@@ -6247,7 +6247,8 @@ pub fn settings_saved_find(s: &Settings, id: i32) -> Option<usize> {
 
 /// The pen in use saved after the others under `name` (cut as names are, clean_line): its number, the smallest
 /// from 1 that neither a saved pen nor one kept unread has. None when SAVED_PENS_MAX are saved, or the pen in use is
-/// no pen a saved pen can be (the eraser). Its tip is the one this build gives the tool's new strokes.
+/// no pen a saved pen can be (the eraser). Its tip is the one this build gives the tool's new strokes (the Spray's:
+/// its pattern, spray_pattern).
 pub fn settings_saved_add(s: &mut Settings, name: &str) -> Option<i32> {
     let n = saved_count(s);
     let tool = s.current_tool;
@@ -6256,10 +6257,12 @@ pub fn settings_saved_add(s: &mut Settings, name: &str) -> Option<i32> {
     }
     let carried = with(|st| st.g_saved_carried.clone());
     let id = (1..=SAVED_PEN_ID_MAX).find(|&id| settings_saved_find(s, id).is_none() && !carried.contains(&id))?;
+    // (the Spray's tip is its pattern, settings.ini's spray_pattern: #389)
+    let tip = if tool == TOOL_SPRAY && s.spray_pattern < SPRAY_PATTERNS { s.spray_pattern } else { brush_tip_current(tool) };
     let mut p = SavedPen {
         id,
         tool,
-        tip: brush_tip_current(tool),
+        tip,
         white: s.white,
         params: s.tools[tool.0 as usize],
         ..Default::default()
@@ -6299,7 +6302,8 @@ pub fn settings_saved_delete(s: &mut Settings, id: i32) -> bool {
 
 /// Saved pen `id` made the pen in use: its thirteen fields written into its tool's own pen feel (clamped to their
 /// ranges), white ink on or off as it was saved, and its tool the pen in use. A saved Shader (tool 12) or Highlighter
-/// makes that the Highlighter's tip first, wherever the Highlighter is (settings_highlighter_tip_set, #400). The tool
+/// makes that the Highlighter's tip first, wherever the Highlighter is (settings_highlighter_tip_set, #400), and a
+/// saved Spray's pattern is the Spray's again (spray_pattern, brush_spray_pattern_set, #389). The tool
 /// button takes the tool unless the saved pen, or the tool itself, has a pin, which then shows it in use. Nothing else
 /// changes, and the saved pen stays as it was saved (Pen feel tunes the tool from there on). False for no such pen.
 pub fn settings_saved_pick(s: &mut Settings, id: i32) -> bool {
@@ -6310,6 +6314,12 @@ pub fn settings_saved_pick(s: &mut Settings, id: i32) -> bool {
     }
     if HIGHLIGHTER_TIPS.contains(&p.tool) {
         settings_highlighter_tip_set(s, p.tool);
+    }
+    // A saved Spray's tip is its pattern (#389): the pattern new Spray strokes take again, as its card sets it (a tip
+    // this build has no pattern for leaves the pattern as it is).
+    if p.tool == TOOL_SPRAY && p.tip < SPRAY_PATTERNS {
+        s.spray_pattern = p.tip;
+        brush_spray_pattern_set(p.tip);
     }
     let t = &mut s.tools[p.tool.0 as usize];
     for pi in tool_param_table() {
@@ -6323,12 +6333,16 @@ pub fn settings_saved_pick(s: &mut Settings, id: i32) -> bool {
     true
 }
 
-/// Whether saved pen `id` is the pen in use: its tool in use, drawing white ink or not as it was saved, with each
-/// of its thirteen fields (clamped) within 0.00005 of the tool's own, the four decimals settings.ini keeps.
+/// Whether saved pen `id` is the pen in use: its tool in use, drawing white ink or not as it was saved, a Spray in
+/// the pattern it was saved with (one this build has), with each of its thirteen fields (clamped) within 0.00005 of
+/// the tool's own, the four decimals settings.ini keeps.
 pub fn settings_saved_in_use(s: &Settings, id: i32) -> bool {
     let Some(i) = settings_saved_find(s, id) else { return false };
     let p = &s.saved[i];
     if s.current_tool != p.tool || s.white != p.white || !saved_pen_tool_ok(p.tool) {
+        return false;
+    }
+    if p.tool == TOOL_SPRAY && p.tip < SPRAY_PATTERNS && s.spray_pattern != p.tip {
         return false;
     }
     let t = &s.tools[p.tool.0 as usize];

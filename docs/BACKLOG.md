@@ -88,8 +88,9 @@ Decided by lane #397, the owner to confirm:
   four, 1,416 with eight and 1,542 with twelve: upright it fits, but sideways (1404 px, 1384 inside the margins)
   the last rows of saved pens run off the screen past four. The choices: six saved pens to a row, fewer saved pens
   shown on a short screen, or a section that scrolls.
-- **The tip is recorded, not applied**: this build has no per-tool tip choice. A later tip choice would read the
-  saved `tip` and apply it at the pick.
+- **The tip**: a saved Spray's pattern (its `tip`) is applied at the pick, and a saved Shader picks the Shader as the
+  Highlighter's tip (the integrator, 2026-12-07, round 3); for the other tools it is recorded only, as this build has
+  no other per-tool tip choice. A later tip choice would read the saved `tip` and apply it at the pick.
 - **Next and previous tool go by the tools alone**: the pinned saved pens are not among the pens they step
   through (`panel_step`), nor the picker's own next and previous. Stepping through them would have to pick a
   saved pen (write its pen feel) on every step.
