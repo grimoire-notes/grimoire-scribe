@@ -101,6 +101,8 @@ const P_WIDGET_SPAWN: i32 = 33;
 const P_WIDGET_MANAGE: i32 = 34;
 /// the tool picker's Select (Select mode, select.rs)
 const P_PICK_SELECT: i32 = 66;
+/// the tool picker's Stickers (the Stickers sheet, issue #403; a number apart from the other lanes' new ones)
+const P_PICK_STICKERS: i32 = 90;
 
 /// Which input started the current gesture, and what it does.
 #[repr(i32)]
@@ -146,14 +148,16 @@ pub(crate) enum Owner {
     Widgets = 23,
     /// a contact that began on a widget frame (its title, close, minimize, grip or body)
     Widget = 24,
+    /// a contact that began on the Stickers sheet (issue #403), or outside it (which closes it)
+    Stickers = 25,
 }
 
 /// The owner's name in grimoire.log and the `editor.owner` probe.
 fn owner_name(o: Owner) -> &'static str {
-    const K: [&str; 25] = [
+    const K: [&str; 26] = [
         "none", "draw", "erase", "panel", "modal", "display", "pages", "tools", "build", "templates", "link", "bar",
         "outside", "find", "lasso", "card", "linkto", "strip", "map", "pen-drag", "select", "add-pad", "quick-size",
-        "widgets", "widget",
+        "widgets", "widget", "stickers",
     ];
     K[o as usize]
 }
@@ -723,6 +727,8 @@ pub struct EditorState {
     mb: MusicBuild,
     /// the Templates sheet (More papers...), in the Paper sheet's place
     ts: TplSheet,
+    /// the Stickers sheet (issue #403), from the tool picker's Stickers, in the Paper sheet's place too
+    stk: StickerSheet,
     // The open page's picture (an image paper's) was not there when the page canvas was drawn (a
     // template's, made in the background): it drew white, and is drawn again once a job has ended
     // since (picture_gen: bgimage_generation then).
@@ -1642,6 +1648,8 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     // The picture pick over the page (#146): files.* as the Library's; the sheet's From a file... tile and Back
     if let Some(n)=name.strip_prefix("files.") {return s.files.open.then(||s.files.point(n)).flatten();}
     if let Some(n)=name.strip_prefix("templates.") {return (s.ts.open && !s.files.open).then(||tplsheet_point(&s.ts,n)).flatten();}
+    // The Stickers sheet (issue #403): stickers.tile.N, stickers.prev, stickers.next, stickers.cancel
+    if let Some(n)=name.strip_prefix("stickers.") {return stickersheet_point(&s.stk,n);}
     // The card's keyboard while it types a name: card.key.shift, card.key.t, card.key.done.
     if let Some(k)=name.strip_prefix("card.key.") {
         return s.card.kb.open.then(|| kb_key_point(&s.card.kb, k)).flatten();
@@ -1724,6 +1732,7 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     if s.tools_open {
         let target=if name=="picker.pin-mode" {Some((P_PIN_MODE,0))}
             else if name=="picker.select" {Some((P_PICK_SELECT,0))}
+            else if name=="picker.stickers" {Some((P_PICK_STICKERS,0))}
             else if let Some(control)=name.strip_prefix("shapes.") {
                 match control {"on"=>Some((P_SHAPES,0)),"hold"=>Some((P_SHAPE_HOLD,0)),"quads"=>Some((P_SHAPE_QUADS,0)),
                     "round"=>Some((P_SHAPE_ROUND,0)),"links"=>Some((P_SHAPE_LINKS,0)),"min"=>Some((P_SHAPE_MIN,0)),"corner"=>Some((P_SHAPE_CORNER,0)),"done"=>Some((P_SHAPE_DONE,0)),_=>None}
@@ -1901,6 +1910,42 @@ fn draw_paper_sheet(a: &mut App) {
     hits_add(&mut s.modal_hits, cancel, P_PICK_CANCEL, 0);
 }
 
+/// The tool picker's Stickers (issue #403): the Stickers sheet over the page, on the library as it is now. A read-only
+/// page refuses it, as it refuses Paper: nothing could be placed on it.
+fn stickers_open(a: &mut App) {
+    if refuse_readonly(a) {
+        return;
+    }
+    stickersheet_open(&mut ed(a).stk);
+    let r = with_modal(a, |s| &mut s.stk, stickersheet_draw);
+    app_invalidate(a, r, RefreshMode::Ui);
+}
+
+/// A tile tapped on the Stickers sheet (its rect composed again already): the sheet closes and the sticker is placed
+/// in the middle of the view, selected, one undo step (select.rs sel_place_sticker). One that does not read says why
+/// in a toast and places nothing: gone since the sheet opened, damaged, or a later version's (docs/FORMAT.md,
+/// Stickers).
+fn stickers_picked(a: &mut App) {
+    let s = ed(a);
+    let file = stickersheet_picked(&s.stk).map(|e| e.file.clone());
+    let known = stickersheet_picked_err(&s.stk);
+    stickersheet_close(&mut s.stk);
+    let Some(file) = file else { return };
+    let t0 = now_ms();
+    let g = match known.map_or_else(|| sticker_read(&file), Err) {
+        Ok(g) => g,
+        Err(e) => {
+            qlog!("stickers: a sticker not placed (%s)", sticker_err_name(e));
+            app_toast(a, sticker_err_text(e), 3000);
+            return;
+        }
+    };
+    let n = g.strokes.len() as i32;
+    if sel_place_sticker(a, g) {
+        qlog!("stickers: a sticker placed n=%d ms=%u", n, now_ms().wrapping_sub(t0));
+    }
+}
+
 /// Display data only: no mutable editor state escapes to the status renderer.
 pub fn editor_status_text(a: &App) -> Option<(String, String, String)> {
     let s = a.ed.as_deref()?;
@@ -2012,7 +2057,7 @@ fn touch_context(a: &App) {
         zoom_ok: a.settings.pinch_zoom
             && !s.map_kb.open
             && !s.add_kb.open
-            && !(s.paper_open || s.mb.open || s.ts.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open),
+            && !(s.paper_open || s.mb.open || s.ts.open || s.stk.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open),
         gestures_on: a.settings.gestures,
         record: false,
         keyboard_open,
@@ -3315,7 +3360,18 @@ fn draw_tools(a: &mut App) {
         ui_icon(c, IconKind::Lasso, Rect { x: sb.x + ui_px(14.0), y: sb.y + (hh - hi) / 2, w: hi, h: hi }, 0);
         ui_text(c, FontFace::Caps, hs, hs, Rect { x: sb.x + lx, y: sb.y, w: sb.w - lx - pad, h: hh }, sel, 1, true, 0);
         hits_add(&mut s.tools_hits, sb, P_PICK_SELECT, 0);
-        title_end = sb.x;
+        // Stickers (issue #403), left of Select: the Stickers sheet, the saved selections to place on the page.
+        // TRANSLATORS: the tool picker's button left of Select that opens the Stickers sheet (selections saved with
+        // Select mode's Save sticker, to place on a page again); 116 px at 34 px, the button widens for a longer word
+        // (a quarter of the picker at most: 279 px).
+        let stk = c_("panel", "Stickers");
+        let kw = clampi(lx + font_measure(FontFace::Caps, hs, stk) + pad, ui_px(210.0), w / 4);
+        let kb = Rect { x: sb.x - ui_px(16.0) - kw, y: hb.y, w: kw, h: hh };
+        ui_button(c, kb, IconKind::None, "", ButtonStyle::Plain);
+        ui_icon(c, IconKind::Image, Rect { x: kb.x + ui_px(14.0), y: kb.y + (hh - hi) / 2, w: hi, h: hi }, 0);
+        ui_text(c, FontFace::Caps, hs, hs, Rect { x: kb.x + lx, y: kb.y, w: kb.w - lx - pad, h: hh }, stk, 1, true, 0);
+        hits_add(&mut s.tools_hits, kb, P_PICK_STICKERS, 0);
+        title_end = kb.x;
     }
     let mut title = String::new();
     if s.pin_mode {
@@ -3992,6 +4048,10 @@ fn draw_menus(a: &mut App, r: Rect) {
     let s = ed_ref(a);
     if s.ts.open && rect_overlaps(r, s.ts.rect) {
         with_modal(a, |s| &mut s.ts, tplsheet_draw);
+    }
+    let s = ed_ref(a);
+    if s.stk.open && rect_overlaps(r, s.stk.rect) {
+        with_modal(a, |s| &mut s.stk, stickersheet_draw);
     }
     let s = ed_ref(a);
     if s.dm.open && rect_overlaps(r, s.dm.rect) {
@@ -5041,6 +5101,7 @@ fn close_notebook(a: &mut App) {
     s.paper = SharedPaper::default();
     canvas_free(&mut s.image_prev); // (it may have drawn a picture white: made again from the file)
     tplsheet_close(&mut s.ts);
+    stickersheet_close(&mut s.stk);
     s.picture_missing = false;
     s.white_caches = false;
     s.noted.clear();
@@ -5863,6 +5924,7 @@ fn sheet_open(s: &EditorState) -> bool {
         || s.dm.open
         || s.paper_open
         || s.ts.open
+        || s.stk.open
         || s.lb.open
         || s.find.open
         || s.lt.open
@@ -8196,6 +8258,7 @@ fn lm_check_menus(a: &mut App) {
                 || s.dm.open
                 || s.paper_open
                 || s.ts.open
+                || s.stk.open
                 || s.lb.open
                 || (s.find.open && s.find.mode != FindMode::Pick)
                 || (s.pv.open && !s.pv.picking)
@@ -9147,6 +9210,10 @@ fn tools_tap(a: &mut App) {
             if ed_ref(a).sel.state == SelState::Off {
                 sel_toggle(a);
             }
+        }
+        P_PICK_STICKERS => {
+            close_tools(a);
+            stickers_open(a);
         }
         P_PIN_MODE => {
             let s = ed(a);
@@ -10591,7 +10658,7 @@ fn front_menu(s: &EditorState) -> i32 {
     if s.pv.open {
         return if (s.pv.unified&&!s.pv.picking)||s.pv.index_tab{SHORTCUT_INDEX_MAP}else{SHORTCUT_PAGES};
     }
-    if s.widgets_open {
+    if s.widgets_open || s.stk.open {
         return SHORTCUT_CLOSE_MENU;
     }
     if s.tools_open {
@@ -10666,6 +10733,9 @@ fn close_front(a: &mut App, draw: bool) {
     }
     if s.ts.open {
         r = rect_union(r, s.ts.rect);
+    }
+    if s.stk.open {
+        r = rect_union(r, s.stk.rect);
     }
     if s.dm.open {
         r = rect_union(r, s.dm.rect);
@@ -11741,6 +11811,7 @@ pub fn editor_free(a: &mut App) {
     s.noted = Vec::new();
     musicbuild_free(&mut s.mb);
     tplsheet_close(&mut s.ts);
+    stickersheet_close(&mut s.stk);
     a.ed = None;
 }
 
@@ -11766,6 +11837,7 @@ fn close_sheets(a: &mut App) {
     s.pin_mode = false;
     s.widgets_open = false;
     tplsheet_close(&mut s.ts);
+    stickersheet_close(&mut s.stk);
 }
 
 /// Opens Settings over the notebook, saving the page first (the quick settings panel's Settings
@@ -11983,7 +12055,7 @@ fn pinch(a: &mut App, ev: &InEvent) {
         // legacy one's, with the zoom setting). Regrab sends value 1 (zoom) or 2 (pan).
         let classified = ev.value != 0;
         // (The bar does not pan or zoom the page behind it.)
-        if s.owner != Owner::None || s.paper_open || s.mb.open || s.ts.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open || (!classified && !pinch_zoom) {
+        if s.owner != Owner::None || s.paper_open || s.mb.open || s.ts.open || s.stk.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open || (!classified && !pinch_zoom) {
             return;
         }
         let regrab = s.pinching;
@@ -12156,6 +12228,7 @@ fn corner_sheet_open(s: &EditorState) -> bool {
         || s.dm.open
         || s.paper_open
         || s.ts.open
+        || s.stk.open
         || s.lb.open
         || (s.find.open && s.find.mode != FindMode::Pick)
 }
@@ -12234,7 +12307,7 @@ fn fs_can_arm(a: &App, in_links_bar: bool) -> bool {
     if gesturemap_shapes(&a.gestures).is_empty() && !gesturemap_has_onefinger(&a.gestures) {
         return false;
     }
-    if s.pv.open || s.tools_open || s.widgets_open || s.mb.open || s.dm.open || s.paper_open || s.ts.open || s.find.open || s.lt.open || s.card.open || s.qs.open
+    if s.pv.open || s.tools_open || s.widgets_open || s.mb.open || s.dm.open || s.paper_open || s.ts.open || s.stk.open || s.find.open || s.lt.open || s.card.open || s.qs.open
         || s.lm.state != LmState::Off || s.pv.kb.open || s.find.kb.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open
     {
         return false;
@@ -13093,6 +13166,12 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             );
             return;
         }
+        if s.stk.open {
+            s.owner = Owner::Stickers;
+            let mut d = RECT_EMPTY;
+            with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_pointer(stk, a, 0, ev.x, ev.y, ev.t_ms, &mut d));
+            return;
+        }
         if s.paper_open {
             if !rect_contains(s.paper_rect, ev.x as i32, ev.y as i32) {
                 // Tapping outside the sheet dismisses it.
@@ -13512,6 +13591,24 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
                 ed(a).owner = Owner::None;
             }
         }
+        Owner::Stickers => {
+            let mut d = RECT_EMPTY;
+            let r = with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_pointer(stk, a, ph, ev.x, ev.y, ev.t_ms, &mut d));
+            if ph == 2 {
+                ed(a).owner = Owner::None;
+            }
+            if r == SkResult::Picked {
+                compose(a, d);
+                app_invalidate(a, d, RefreshMode::Ui);
+                stickers_picked(a);
+            } else if r == SkResult::Cancel {
+                stickersheet_close(&mut ed(a).stk);
+                compose(a, d);
+                app_invalidate(a, d, RefreshMode::Ui);
+            } else if !rect_is_empty(d) {
+                app_invalidate(a, d, RefreshMode::Ui);
+            }
+        }
         Owner::Display => {
             let mut d = RECT_EMPTY;
             let r = if touch_cancelled(ev) {
@@ -13836,6 +13933,11 @@ pub fn editor_tick(a: &mut App, now: u32) {
     let mut d = RECT_EMPTY;
     let s = ed(a);
     if s.open && s.owner == Owner::None && with_modal(a, |s| &mut s.ts, |ts, a| tplsheet_tick(ts, a, now, &mut d)) {
+        app_invalidate(a, d, RefreshMode::Ui);
+    }
+    // (the Stickers sheet's previews, one a tick: issue #403)
+    let s = ed(a);
+    if s.open && s.owner == Owner::None && s.stk.open && with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_tick(stk, a, now, &mut d)) {
         app_invalidate(a, d, RefreshMode::Ui);
     }
     if ed(a).open {
@@ -14753,6 +14855,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             "display"
         } else if s.ts.open {
             "templates"
+        } else if s.stk.open {
+            "stickers"
         } else if s.paper_open {
             "paper"
         } else {
@@ -14963,6 +15067,11 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         return pagesview_probe(&s.pv, &s.nb, &s.nav, key, out, cap); // the Pages view's
     } else if let Some(k) = key.strip_prefix("templates.") {
         return tplsheet_probe(&s.ts, k, out, cap); // the Templates sheet over the page
+    } else if let Some(k) = key.strip_prefix("stickers.") {
+        // the sticker library (issue #403): count, the stickers in the folder now; the sheet's keys
+        let v = if k == "count" { Some(stickers_list().len().to_string()) } else { stickersheet_probe(&s.stk, k) };
+        let Some(v) = v else { return -1 };
+        csnprintf!(out, cap, "%s", &v);
     } else if key == "panel" {
         csnprintf!(out, cap, "%s", if s.collapsed { "collapsed" } else { "expanded" });
     } else if key == "panel_rect" {
@@ -20356,6 +20465,126 @@ mod tests {
         assert_eq!((file[20], file[23]), (TOOL_FINELINER.0 as u8, TIP_FINELINER_INK));
         assert!(back.strokes.iter().zip(&p.strokes).all(|(x, y)| same_stroke(x, y)));
         assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ---- stickers (issue #403) ----
+
+    // The word at (400, 600) on the page with white ink across its first stroke, lassoed in Select mode: selected.
+    fn sticker_word(a: &mut App) {
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(a, px, py);
+        let s = ed(a);
+        let ip = s.page_ix().unwrap();
+        let page = s.hist[ip].page.as_deref_mut().unwrap();
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_BALLPOINT, &mut prm);
+        let mut e = stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_BALLPOINT, 0x51));
+        for i in 0..6 {
+            stroke_append(&mut e, &PenSample { x: px - 10.0, y: py - 30.0 + 6.0 * i as f32, pressure: 0.8, ..Default::default() }, 300.0);
+        }
+        page_add(page, e);
+        render_page_full(a);
+        sel_toggle(a);
+        sel_lasso(a, 400.0, 615.0, 120.0, false, 1000);
+        app_flush(a);
+        assert_eq!(ed_ref(a).sel.state, SelState::Selected);
+    }
+
+    // Save sticker in the selection's bar: the selection saved at once into the library as "Sticker N", the page, the
+    // selection and the undo history left as they were (it is no edit), the toast naming it; on a read-only page too.
+    #[test]
+    fn save_sticker_keeps_the_page_and_its_history() {
+        let root = fhold_root("sticker-save");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        let before: Vec<Stroke> = ed_ref(&a).open_page().unwrap().strokes.iter().map(|x| (**x).clone()).collect();
+        let depth = undo_depth(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Selected, "the selection stays");
+        assert_eq!(s.sel.ids.len(), 2);
+        let p = s.open_page().unwrap();
+        assert!(p.strokes.len() == before.len() && p.strokes.iter().zip(&before).all(|(x, y)| same_stroke(x, y)));
+        assert_eq!(undo_depth(&mut a), depth, "no undo step");
+        let list = stickers_list();
+        assert_eq!(list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Sticker 1"]);
+        assert!(a.toast_visible && a.toast.as_str().contains("Sticker 1"), "{}", a.toast.as_str());
+        // what was saved: the word's two strokes and the white ink, its ink's box at the origin
+        let g = sticker_read(&list[0].file).unwrap();
+        assert_eq!((g.ink, g.strokes.iter().filter(|x| stroke_is_erase(x) && !is_floor_marker(x)).count()), (2, 1));
+        assert!(g.links.is_empty() && g.src_nb.is_empty() && g.src_pid == 0);
+        assert_eq!((g.box_.x, g.box_.y), (0, 0));
+        // read-only: saved all the same, without a word about the page
+        ed(&mut a).open_page_mut().unwrap().readonly = true;
+        app_toast_dismiss(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 3000);
+        assert_eq!(stickers_list().len(), 2);
+        assert!(a.toast.as_str().contains("Sticker 2"), "{}", a.toast.as_str());
+        assert_eq!(undo_depth(&mut a), depth);
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // A tile tapped on the Stickers sheet (from the tool picker's Stickers): the sheet closes and the sticker lands
+    // in the middle of the view, selected (Select mode entered for it), through the paste's path: its white ink with
+    // it, the page drawn as a fresh drawing draws it, one undo step that takes it all away. A read-only page refuses
+    // the sheet, and a placement, with nothing changed.
+    #[test]
+    fn a_sticker_placed_lands_selected_in_one_undo_step() {
+        let root = fhold_root("sticker-place");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        sel_off(&mut a);
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        // the sheet: one tile, its preview drawn by the tick
+        open_tools(&mut a);
+        let r = ed_ref(&a).tools_hits.h.iter().find(|h| h.id == P_PICK_STICKERS).map(|h| h.r).expect("Stickers in the picker");
+        assert!(rect_contains_rect(ed_ref(&a).tools_rect, r));
+        let (cx, cy) = ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+        finger(&mut a, InType::TouchDown, cx, cy);
+        finger(&mut a, InType::TouchUp, cx, cy);
+        app_flush(&mut a);
+        let s = ed_ref(&a);
+        assert!(s.stk.open && !s.tools_open);
+        assert_eq!(stickersheet_probe(&s.stk, "names").as_deref(), Some("Sticker 1"));
+        assert_eq!(stickersheet_probe(&s.stk, "ready").as_deref(), Some("0"));
+        editor_tick(&mut a, now_ms());
+        assert_eq!(stickersheet_probe(&ed_ref(&a).stk, "ready").as_deref(), Some("1"));
+        let (tx, ty) = stickersheet_point(&ed_ref(&a).stk, "tile.0").unwrap();
+        finger(&mut a, InType::TouchDown, tx, ty);
+        finger(&mut a, InType::TouchUp, tx, ty);
+        app_flush(&mut a);
+        let s = ed_ref(&a);
+        assert!(!s.stk.open && s.stk.list.is_empty(), "the sheet closed and let go of its list");
+        assert_eq!(s.sel.state, SelState::Selected);
+        let p = s.open_page().unwrap();
+        assert_eq!(p.strokes.iter().filter(|x| stroke_is_ink(x)).count(), 4);
+        assert!(p.strokes.len() >= before + 3, "the word and its white ink");
+        let b = s.sel.box_;
+        let (vx, vy) = (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0);
+        assert!((b.x as f32 + b.w as f32 / 2.0 - vx).abs() <= 2.0 && (b.y as f32 + b.h as f32 / 2.0 - vy).abs() <= 2.0, "centred: {:?}", b);
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        assert!(canvas_fresh(&a));
+        assert!(layers_ok(&mut a));
+        undo_redo(&mut a, true);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert!(canvas_fresh(&a));
+        // read-only: the sheet is refused, and so is a placement, Select mode left off
+        sel_off(&mut a);
+        ed(&mut a).open_page_mut().unwrap().readonly = true;
+        stickers_open(&mut a);
+        assert!(!ed_ref(&a).stk.open);
+        assert_eq!(a.toast.as_str(), tr(K_READONLY_MSG));
+        let g = sticker_read(&stickers_list()[0].file).unwrap();
+        assert!(!sel_place_sticker(&mut a, g));
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert_eq!(undo_depth(&mut a), depth);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

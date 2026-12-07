@@ -3151,7 +3151,6 @@ fn finger_lift(a: &mut App) {
 /// in the middle of the view; centred on `at`, a long press; scaled down, widths too, only to fit a smaller
 /// page), selected, one step with its links.
 pub(super) fn sel_paste(a: &mut App, at: Option<(i32, i32)>) {
-    let dpi = a.dpi;
     if refuse_readonly(a) {
         return;
     }
@@ -3160,10 +3159,45 @@ pub(super) fn sel_paste(a: &mut App, at: Option<(i32, i32)>) {
         app_toast(a, tr("Couldn't read clipboard."), 3000);
         return;
     };
+    sel_paste_group(a, g, at);
+}
+
+/// A sticker tapped on the Stickers sheet (issue #403), already read: placed as a paste is, centred in the view (never
+/// at its box's own place, the page's top left corner: a sticker's box is at the origin), selected so a drag, the
+/// resize handles, the turns and Apply pen work on it, one undo step. Select mode is entered for it when it is off
+/// (Armed, as the tool picker's Select enters it), and left again when the page refuses the sticker (no free layer
+/// for its erasing); a read-only page refuses it first, Select mode left as it was. Whether it was placed.
+pub(super) fn sel_place_sticker(a: &mut App, g: Group) -> bool {
+    if !ed_ref(a).open || refuse_readonly(a) {
+        return false;
+    }
+    let entered = sel_ref(a).state == SelState::Off;
+    if entered {
+        sel_enter(a, false);
+    }
+    let s = ed_ref(a);
+    let page = Rect { x: 0, y: 0, w: s.pgw, h: s.pgh };
+    let v = view_page(a);
+    let v = if rect_is_empty(rect_intersect(v, page)) { page } else { rect_intersect(v, page) };
+    let placed = sel_paste_group(a, g, Some((v.x + v.w / 2, v.y + v.h / 2)));
+    if !placed && entered {
+        sel_off(a);
+    }
+    placed
+}
+
+/// sel_paste's work for a group read already, the clipboard's or a sticker's (sel_place_sticker): put at the end of
+/// the open page through lasso_place and add_placed (the one way a group goes onto a page: so a sticker lands where a
+/// paste does, on whatever layer that is), selected, one step with its links. Whether it was put down.
+pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> bool {
+    let dpi = a.dpi;
+    if refuse_readonly(a) {
+        return false;
+    }
     let view = view_page(a);
     let before = overlay_rect(a);
     let s = ed(a);
-    let (Some(ih), Some(ip)) = (s.cur_hist(), s.page_ix()) else { return };
+    let (Some(ih), Some(ip)) = (s.cur_hist(), s.page_ix()) else { return false };
     let pid = s.open_pid();
     let here = s.nb.id.as_str();
     // offset 3 mm only on its own page while the originals are there (design 6.7): after a Cut it lands
@@ -3199,7 +3233,7 @@ pub(super) fn sel_paste(a: &mut App, at: Option<(i32, i32)>) {
             // TRANSLATORS: a toast: Paste was refused whole because its links do not fit (64 on a page,
             // 4000 in a notebook) or links.ini cannot be written.
             app_toast(a, tr("Couldn't paste: its links don't fit here."), 3000);
-            return;
+            return false;
         }
         let ok = new_links.iter().all(|m| nav_link_put(&mut s.nav, m) == 0);
         if !ok || !save_links(s) {
@@ -3208,7 +3242,7 @@ pub(super) fn sel_paste(a: &mut App, at: Option<(i32, i32)>) {
                 migration_reset(s);
             }
             app_toast(a, tr("Couldn't paste: its links don't fit here."), 3000);
-            return;
+            return false;
         }
     }
     let s = ed(a);
@@ -3229,7 +3263,7 @@ pub(super) fn sel_paste(a: &mut App, at: Option<(i32, i32)>) {
             draw_page(a, e.drawn);
             step_end(ed(a), RECT_EMPTY);
             app_toast(a, tr(TOO_MANY_LAYERS), 3000);
-            return;
+            return false;
         }
     };
     let ms = now_ms().wrapping_sub(t0);
@@ -3283,6 +3317,7 @@ pub(super) fn sel_paste(a: &mut App, at: Option<(i32, i32)>) {
         // notebook's Index.
         app_toast(a, tr("Index links stay in their notebook."), 3000);
     }
+    true
 }
 
 // ---- the scripts' probes ----
