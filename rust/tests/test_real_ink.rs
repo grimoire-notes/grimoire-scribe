@@ -250,6 +250,36 @@ fn spray_patterns() {
     }
 }
 
+// The Spray's debt is capped: after samples that owe far more than a sample lays (jumps across the page, the most a gap
+// counts for), points that do not move (no way, no time) lay at most one sample's blots more in all, not that many
+// each until the debt is paid. (Dry: the blots counted, none drawn.)
+fn spray_debt_is_capped() {
+    for v in 0..SPRAY_PATTERNS {
+        let mut p = ToolParams::default();
+        tool_params_default(TOOL_SPRAY, &mut p);
+        let mut b = BrushState::default();
+        brush_begin(&mut b, TOOL_SPRAY, &p, 3, 300.0);
+        b.tip = v;
+        b.dry = true;
+        b.dab_log = Some(Vec::new());
+        let mut c = blank();
+        let at = |x: f32, t_ms: u32| PenSample { x, y: 150.0, pressure: 1.0, tilt_x: 0.0, tilt_y: 0.0, t_ms };
+        for i in 0..200u32 {
+            brush_add(&mut b, &mut c, &at(if i % 2 == 0 { 10.0 } else { 19000.0 }, i * 250));
+        }
+        let owed = b.dab_log.as_ref().map_or(0, |l| l.len());
+        // (Mist's jumps owe more than a sample lays: each laid the most, the rest carried)
+        check!(owed > 0 && (v != TIP_SPRAY_MIST || owed >= 199 * 400));
+        check!(b.spray_owed <= 400.0);
+        let t = 199 * 250;
+        for _ in 0..2000 {
+            brush_add(&mut b, &mut c, &at(19000.0, t));
+        }
+        let still = b.dab_log.as_ref().map_or(0, |l| l.len()) - owed;
+        check!(still <= 400);
+    }
+}
+
 #[test]
 fn test_real_ink() {
     run!(new_strokes_get_real_ink);
@@ -261,5 +291,6 @@ fn test_real_ink() {
     run!(the_dirty_rects_hold_the_ink);
     run!(white_ink_leaves_no_dots);
     run!(spray_patterns);
+    run!(spray_debt_is_capped);
     done();
 }

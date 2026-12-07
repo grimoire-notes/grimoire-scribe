@@ -1137,6 +1137,10 @@ pub fn spray_reach(tip: u8) -> f32 {
         _ => 1.2,
     }
 }
+/// The most blots one sample lays, and the most it carries on to the next: past them what the way owes is dropped, so
+/// a point that does not move lays at most this many more, however much the samples before it owed. A real stroke owes
+/// far less than this in a sample (its samples a few milliseconds and a few pixels apart).
+const SPRAY_BLOTS_MOST: f32 = 400.0;
 /// Blots a pattern lays, against Blots' SPRAY_PER_MS.
 fn spray_rate(tip: u8) -> f32 {
     match tip {
@@ -1174,8 +1178,8 @@ fn spray_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         let still = clampf((SPRAY_MOVING_PACE - pace) / (SPRAY_MOVING_PACE - SPRAY_STILL_PACE), 0.0, 1.0);
         let per_ms = SPRAY_PER_MS * fmla(SPRAY_POOL_BOOST, still, 1.0);
         b.spray_owed += spray_rate(b.tip) * fmla(dt * per_ms, fmla(0.6, pr, 0.4), len / r.max(1.0));
-        let n = b.spray_owed.floor().min(400.0);
-        b.spray_owed -= n;
+        let n = b.spray_owed.floor().min(SPRAY_BLOTS_MOST);
+        b.spray_owed = (b.spray_owed - n).min(SPRAY_BLOTS_MOST);
         let n = n as u32;
         for i in 0..n {
             let m = interp(&b.prev, s, (i + 1) as f32 / n as f32);
