@@ -210,7 +210,7 @@ pub fn sticker_free_name(names: &[String], name: Option<&str>) -> Option<String>
 /// under its gray ones), which paint white where they are, so a piece whose edge is white is placed centred on all of
 /// it, and one of white cells alone is a sticker too.
 fn sticker_shows(s: &Stroke) -> bool {
-    (stroke_is_ink(s) || stroke_cells(s)) && !is_floor_marker(s)
+    stroke_is_content(s) && !is_floor_marker(s)
 }
 
 /// Group g (a lifted selection, at its page's coordinates) as a sticker: the box of what it shows (sticker_shows)

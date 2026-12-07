@@ -8,7 +8,8 @@
   Undo and Redo, Clear. Save sticker keeps the piece in the sticker library as "Pixel art N"; Place puts it in the
   middle of the view, fitted to it, selected, in one undo step. A piece is ordinary ink that draws cell for cell
   wherever it is moved: its painted cells cover what lies under them, each gray exact and white solid white even on
-  lined paper, while erased cells let it show. A resize steps in whole cells, and Apply pen changes its gray alone.
+  lined paper, while erased cells let it show. A lasso around a placed piece takes all of it, its white cells too,
+  so a move leaves no white behind. A resize steps in whole cells, and Apply pen changes its gray alone.
   Older versions draw it as lines with round ends. The renderer's fingerprint changes again, so Pages previews, cards and kept
   drawings are drawn again once after the update (#406).
 - Stickers: Save sticker under a selection (its bar's second row) keeps the selected ink in a sticker library, at

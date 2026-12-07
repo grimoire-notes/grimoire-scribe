@@ -423,6 +423,117 @@ fn a_resize_steps_in_whole_cells() {
     check!(PixGrid::new(4, 500).w == PIX_MIN && PixGrid::new(4, 500).h == PIX_MAX);
 }
 
+// ---- content, not an eraser ----
+
+// A plain stroke of white ink of the ballpoint's texture (no cells): an eraser, as before.
+fn plain_white(w_mm: f32, pts: &[(f32, f32)]) -> Box<Stroke> {
+    let mut p = ToolParams::default();
+    tool_params_default(TOOL_BALLPOINT, &mut p);
+    (p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max) = (w_mm, w_mm, 1.0, 1.0);
+    let mut s = stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, 11));
+    for &(x, y) in pts {
+        stroke_append(&mut s, &PenSample { x, y, pressure: 1.0, ..Default::default() }, DPI);
+    }
+    s
+}
+
+// A thin black ink line through the given points.
+fn ink_line(pts: &[(f32, f32)]) -> Box<Stroke> {
+    let mut p = ToolParams::default();
+    tool_params_default(TOOL_BALLPOINT, &mut p);
+    (p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max) = (0.5, 0.5, 1.0, 1.0);
+    let mut s = stroke_new(TOOL_BALLPOINT, &p, 21);
+    let (a, b) = (pts[0], pts[pts.len() - 1]);
+    for k in 0..=30 {
+        let t = k as f32 / 30.0;
+        stroke_append(&mut s, &PenSample { x: a.0 + (b.0 - a.0) * t, y: a.1 + (b.1 - a.1) * t, pressure: 1.0, ..Default::default() }, DPI);
+    }
+    s
+}
+
+fn rect_lasso(x0: f32, y0: f32, x1: f32, y1: f32) -> Lasso {
+    Lasso::new(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]).unwrap()
+}
+
+// Pixel art's white runs are content (lasso.rs stroke_white_cells): a lasso selects one alone as it selects ink, by
+// its spine, and the exact-area lasso takes it whole; it is never carried as erasing with other ink, and the ink under
+// it is judged as drawn (not erased: the lasso, Copy). Plain white ink keeps the eraser's rules: alone it is never
+// selected, and after selected ink it goes with it.
+fn white_runs_are_content_to_the_lasso() {
+    let n = 10;
+    let p10 = pitch(n) as f32;
+    let mid = |i: i32| (i as f32 + 0.5) * p10;
+    // a white run alone, cells 2 to 5 of row 1
+    let run = cells(n, PIX_WHITE, &[(mid(2), mid(1)), (mid(5), mid(1))]);
+    check!(stroke_white_cells(&run) && stroke_is_content(&run) && !stroke_is_ink(&run));
+    let pg = page(800, 400, vec![run.clone()]);
+    let around = rect_lasso(mid(2) - 50.0, mid(1) - 50.0, mid(5) + 50.0, mid(1) + 50.0);
+    check!(lasso_select(&pg, &[], &around, DPI).strokes == vec![0]);
+    // the exact-area lasso: three of its four cells inside, taken whole (never cut)
+    let three = rect_lasso(mid(2) - 50.0, mid(1) - 50.0, mid(4) + 20.0, mid(1) + 50.0);
+    let plan = lasso_cut_plan(&pg, &[], &three, DPI, lasso_enclosed(&pg, &three, DPI));
+    check!(plan.whole == vec![0] && plan.cut.is_empty());
+    // plain white ink alone: never selected
+    let plain = plain_white(5.0, &[(mid(2), mid(1)), (mid(5), mid(1))]);
+    check!(!stroke_white_cells(&plain) && !stroke_is_content(&plain));
+    let pg = page(800, 400, vec![plain]);
+    check!(lasso_select(&pg, &[], &around, DPI).strokes.is_empty());
+    // carried: plain white ink over selected ink goes with it, a white run over it does not
+    let line = ink_line(&[(mid(1), mid(1)), (mid(6), mid(1))]);
+    let pg = page(800, 400, vec![line.clone(), plain_white(5.0, &[(mid(2), mid(1)), (mid(3), mid(1))]), run.clone()]);
+    check!(lasso_carried(&pg, &[0], DPI) == vec![1]);
+    // the ink under a white run is judged as drawn: a long line mostly under the run, a lasso round the part that
+    // shows (a fifth of it), does not take it, where with the run judged an eraser the part that shows would
+    let long = ink_line(&[(20.0, mid(1)), (620.0, mid(1))]);
+    let cover = cells(n, PIX_WHITE, &[(mid(2), mid(1)), (mid(8), mid(1))]);
+    check!(cover.bbox.x <= 150 && cover.bbox.x + cover.bbox.w >= 640);
+    let pg = page(800, 400, vec![long.clone(), cover.clone()]);
+    let shows = rect_lasso(0.0, mid(1) - 40.0, 140.0, mid(1) + 40.0);
+    check!(lasso_select(&pg, &[], &shows, DPI).strokes.is_empty());
+    let pg_plain = page(800, 400, vec![long.clone(), plain_white(12.0, &[(mid(2), mid(1)), (mid(8) + 40.0, mid(1))])]);
+    check!(lasso_select(&pg_plain, &[], &shows, DPI).strokes == vec![0]);
+    // Copy keeps ink a white run covers entirely (covered, not erased); plain white ink over all of it is erasing
+    let short = ink_line(&[(mid(3), mid(1)), (mid(5), mid(1))]);
+    let pg = page(800, 400, vec![short.clone(), cover.clone()]);
+    check!(stroke_visible(&pg, 0, DPI));
+    let pg = page(800, 400, vec![short, plain_white(12.0, &[(mid(2), mid(1)), (mid(6), mid(1))])]);
+    check!(!stroke_visible(&pg, 0, DPI));
+}
+
+// Compaction (page.rs page_droppable) leaves pixel art as it is: its white runs, though erase strokes, even where they
+// paint white over the paper's lines with no ink under them (which "an erase stroke only lightens" would take for
+// nothing), and the ink a white run covers, though a plain eraser crosses it and what is left of it is all covered (a
+// piece moved shows it again). The plain eraser stays, and ink plain erasing took away entirely, off the piece, still
+// goes.
+fn compaction_keeps_pixel_art() {
+    let n = 4;
+    let mut g = PixGrid::new(20, 12);
+    for y in 0..12 {
+        for x in 0..20 {
+            g.set(x, y, if (x + y) % 3 == 0 { 9 } else { PIX_WHITE });
+        }
+    }
+    let grp = pixel_group(&g, n, DPI);
+    check!(grp.w < 620 && grp.h < 380);
+    // ink under the piece, the piece, a plain eraser across the piece and the ink, and off the piece ink a plain
+    // eraser takes away entirely
+    let mut strokes = vec![ink_line(&[(30.0, 60.0), (300.0, 60.0)])];
+    strokes.extend(grp.strokes.iter().cloned());
+    strokes.push(plain_white(3.0, &[(150.0, 30.0), (150.0, 90.0)]));
+    strokes.push(ink_line(&[(640.0, 400.0), (680.0, 400.0)]));
+    strokes.push(plain_white(8.0, &[(620.0, 400.0), (700.0, 400.0)]));
+    let mut p = page_new(720, 440, PAPER_GRID);
+    for s in strokes {
+        page_add(&mut p, s);
+    }
+    let mut drop = vec![false; p.strokes.len()];
+    let nd = page_droppable(&p, DPI, &mut drop);
+    let (piece, last) = (grp.strokes.len(), p.strokes.len() - 1);
+    check!(nd >= 1 && drop[last - 1]);
+    check!(drop.iter().enumerate().filter(|&(_, &d)| d).all(|(i, _)| i == last - 1 || i == last));
+    check!(!drop[0] && !drop[1..=piece].iter().any(|&d| d) && !drop[piece + 1]);
+}
+
 // ---- the worst pieces ----
 
 // The most strokes a piece of 128 x 128 makes, and the work its drawing takes at the largest cells: a row of w cells
@@ -600,6 +711,8 @@ fn test_pixel() {
     run!(solid_ink_edges_keep_the_grays);
     run!(apply_pen_changes_the_gray_alone);
     run!(a_resize_steps_in_whole_cells);
+    run!(white_runs_are_content_to_the_lasso);
+    run!(compaction_keeps_pixel_art);
     run!(the_worst_pieces_fit_the_caps);
     run!(fill_is_four_connected);
     run!(the_fit_size_fills_most_of_the_view);

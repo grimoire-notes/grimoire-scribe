@@ -1086,14 +1086,21 @@ fn differs(x: &mut Compact, r: Rect, k: i32) -> i32 {
     d
 }
 
-// Whether an erase stroke after stroke i reaches into r.
+// Whether an erase stroke after stroke i reaches into r (pixel art's white runs aside: content, lasso.rs
+// stroke_white_cells).
 fn erased_after(p: &Page, i: usize, r: Rect) -> bool {
     for j in i + 1..p.strokes.len() {
-        if stroke_is_erase(&p.strokes[j]) && rect_overlaps(p.strokes[j].bbox, r) {
+        if stroke_is_erase(&p.strokes[j]) && !stroke_white_cells(&p.strokes[j]) && rect_overlaps(p.strokes[j].bbox, r) {
             return true;
         }
     }
     false
+}
+
+// Whether one of pixel art's white runs after stroke i reaches into r: ink there is covered, not erased, and comes
+// back when the piece is moved, so compaction never leaves it out.
+fn cells_over(p: &Page, i: usize, r: Rect) -> bool {
+    p.strokes[i + 1..].iter().any(|s| stroke_white_cells(s) && rect_overlaps(s.bbox, r))
 }
 
 // Whether leaving out ink stroke i changes the page (1, 0, or -1 out of memory). It can change only
@@ -1115,10 +1122,10 @@ fn ink_matters(x: &mut Compact, i: usize) -> i32 {
     0
 }
 
-// The same for erase stroke j. It only lightens, and a pixel no ink before it darkened is at its
+// The same for erase stroke j. It only gives the paper back, and a pixel no ink before it changed is at its
 // paper already, so it can change only where its pieces meet the pieces of earlier ink that is
-// not marked (inside that ink's bbox): those rects are checked, and an erase stroke over nothing
-// else is marked without drawing anything.
+// not marked (inside that ink's bbox; pixel art's white runs count as ink, as they paint white over the paper's
+// lines): those rects are checked, and an erase stroke over nothing else is marked without drawing anything.
 fn erase_matters(x: &mut Compact, j: usize) -> i32 {
     let p = x.p;
     let Some(mine) = piece_boxes(&mut x.ps, j) else { return -1 };
@@ -1127,7 +1134,9 @@ fn erase_matters(x: &mut Compact, j: usize) -> i32 {
         let mut i = 0;
         while i < j && !rect_is_empty(box_) {
             let s: &Stroke = &p.strokes[i];
-            let ink = !stroke_is_erase(s) && (s.tool.0 as u32) < TOOL_COUNT as u32;
+            // (pixel art's white runs are content: one that paints white over the paper's lines changes the page
+            // where no ink is, so an erase stroke over it is checked there too)
+            let ink = (!stroke_is_erase(s) && (s.tool.0 as u32) < TOOL_COUNT as u32) || stroke_white_cells(s);
             if x.drop[i] || !ink || !rect_overlaps(s.bbox, box_) {
                 i += 1;
                 continue;
@@ -1267,6 +1276,11 @@ pub fn page_droppable(p: &Page, dpi: f32, drop: &mut [bool]) -> i32 {
             let s: &Stroke = &p.strokes[i];
             let skip = (s.tool.0 as u32) >= TOOL_COUNT as u32 || stroke_is_erase(s) != (pass == 1) // (ink or erase, by the pass)
                 || (pass == 0 && !erased_after(p, i, s.bbox)) // only erasing makes ink go
+                // pixel art's white runs and the ink under them stay (content: a white run paints white where the
+                // paper's lines were, which "an erase stroke only lightens" would not see, and a piece moved shows
+                // again the ink it covered)
+                || stroke_white_cells(s)
+                || (pass == 0 && cells_over(p, i, s.bbox))
                 || rect_is_empty(rect_intersect(s.bbox, page));
             if !skip {
                 let d = if pass != 0 { erase_matters(&mut x, i) } else { ink_matters(&mut x, i) };

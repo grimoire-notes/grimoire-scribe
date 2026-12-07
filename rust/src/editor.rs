@@ -2570,8 +2570,9 @@ const RECIP_24: [u32; 256] = {
 // One screen pixel of blit_over_paper: v the paper drawn there, p and q the page and its paper at the bilinear's
 // four taps (top left, top right, bottom left, bottom right; the bottom ones the top ones again where the page's
 // rows are one), wf and wy blit_canvas's weights. The taps that weigh (the right ones unless wf is 0, the bottom
-// ones if `bottom`) decide: the paper alone keeps v; a tap lighter than its paper (nothing a pen draws makes one)
-// gives blit_canvas's value; ink gives each tap over v (rules_tap), mixed as blit_canvas mixes.
+// ones if `bottom`) decide: the paper alone keeps v; a tap lighter than its paper (no pen makes one; pixel art's white
+// and light cells over a ruling do) gives blit_canvas's value; ink gives each tap over v (rules_tap), mixed as
+// blit_canvas mixes.
 //
 // Where every tap that weighs has the paper drawn here (q == v: ink on white paper, most of a written page), each
 // tap is p over v (rules_tap(p, v, k, v) is p), so the pixel is blit_canvas's, worked out straight away.
@@ -21080,6 +21081,175 @@ mod tests {
         // Back closes it
         assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
         assert!(!ed_ref(&a).pix.open);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Whether every cell of the pieces on the open page shows exactly on the page canvas: each pixel of a white run
+    // (a white cell, or the base under gray ones) the gray of the gray run over it, or 255, whatever the paper and
+    // the ink under it.
+    fn pixel_cells_exact(a: &App) -> bool {
+        let s = ed_ref(a);
+        let p = s.open_page().unwrap();
+        let pc = &s.page_canvas;
+        let page = Rect { x: 0, y: 0, w: p.w, h: p.h };
+        let grays: Vec<(Rect, u8)> =
+            p.strokes.iter().filter(|st| stroke_cells(st) && stroke_is_ink(st)).map(|st| (st.bbox, brush_cell_gray(brush_cell_level(&st.params)))).collect();
+        p.strokes.iter().filter(|st| stroke_white_cells(st)).all(|st| {
+            let b = rect_intersect(st.bbox, page);
+            (b.y..b.y + b.h).all(|y| {
+                (b.x..b.x + b.w).all(|x| {
+                    let want = grays.iter().find(|g| rect_contains(g.0, x, y)).map_or(255, |g| g.1);
+                    pc.px[(y * pc.stride + x) as usize] == want
+                })
+            })
+        })
+    }
+
+    // A placed piece is content (issue #406; lasso.rs stroke_white_cells). Over black ink on grid paper: Place, end
+    // Select mode, then a fresh lasso around the piece selects all of it, its white base too, and none of the ink
+    // under it; a drag moves it whole: where it was the page is its ink and paper again (no white patch), and where it
+    // lands every gray cell is its gray and every white cell 255, over the lines and the ink. From that selection Save
+    // sticker keeps the white base, a quarter turn and a resize keep the piece whole and exact, Cut takes all of it
+    // (the page as it was before the piece), and Paste brings it back whole.
+    #[test]
+    fn pixel_piece_moves_whole_with_a_fresh_lasso() {
+        let root = fhold_root("pixel-lasso");
+        let mut a = fshape_app();
+        apply_paper(&mut a, PAPER_GRID);
+        let cy = {
+            let s = ed_ref(&a);
+            s.oy + a.h as f32 / s.zoom / 2.0
+        };
+        // three black bars across the page, under where the piece lands
+        {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            let pw = s.pgw as f32;
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            (prm.size_min_mm, prm.size_max_mm, prm.opacity_min, prm.opacity_max) = (2.0, 2.0, 1.0, 1.0);
+            for k in 0..3 {
+                let mut st = stroke_new(TOOL_BALLPOINT, &prm, 0x500 + k);
+                for i in 0..=40 {
+                    stroke_append(&mut st, &PenSample { x: 10.0 + (pw - 20.0) * i as f32 / 40.0, y: cy - 30.0 + 30.0 * k as f32, pressure: 1.0, ..Default::default() }, 300.0);
+                }
+                page_add(page, st);
+            }
+        }
+        render_page_full(&mut a);
+        let bars = ed_ref(&a).open_page().unwrap().strokes.len();
+        // a piece of 14 x 8 painted cells (light and dark grays, white) on a grid of 40 x 24
+        pixel_show(&mut a);
+        let mut g = PixGrid::new(40, 24);
+        for y in 8..16 {
+            for x in 12..26 {
+                g.set(x, y, [PIX_WHITE, 3, 15, 8, PIX_WHITE, 11][((x + 2 * y) % 6) as usize]);
+            }
+        }
+        ed(&mut a).pix.grid = g;
+        assert!(pixel_place(&mut a));
+        let cells_of = |a: &App| ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|st| st.bbox).collect::<Vec<Rect>>();
+        let piece = ed_ref(&a).open_page().unwrap().strokes.len() - bars;
+        let whites = ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).count();
+        assert!(piece > 8 && whites == 8, "{piece} strokes, {whites} white runs");
+        assert!(pixel_cells_exact(&a), "placed: exact over the bars and the lines");
+        // the page without the piece, to compare with where it was
+        let bare = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let mut rp = page_new(p.w, p.h, p.paper);
+            for st in p.strokes.iter().filter(|st| !stroke_cells(st)) {
+                page_add(&mut rp, st.clone());
+            }
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, p.w, p.h), 0);
+            page_render(&mut c, &rp, Rect { x: 0, y: 0, w: p.w, h: p.h }, a.dpi);
+            c
+        };
+        let old = cells_of(&a).iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r));
+        let at = |c: &Canvas, x: i32, y: i32| c.px[(y * c.stride + x) as usize];
+        // (the bars and the lines are under it: what a white patch would hide)
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| at(&bare, x, y) < 100)));
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| (120..250).contains(&at(&bare, x, y)))));
+        // out of Select mode, then a fresh lasso around the piece
+        sel_off(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        sel_toggle(&mut a);
+        let (scx, scy) = on_screen(&a, (old.x + old.w / 2) as f32, (old.y + old.h / 2) as f32);
+        let r = 0.5 * ((old.w * old.w + old.h * old.h) as f32).sqrt() * ed_ref(&a).zoom + 20.0;
+        sel_lasso(&mut a, scx, scy, r, false, 4000);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        assert_eq!(ed_ref(&a).sel.ids.len(), piece, "the whole piece, white base and all, and none of the bars");
+        // a drag to the right, clear of where it was
+        let dx = old.w as f32 * ed_ref(&a).zoom + 40.0;
+        pen_event(&mut a, InType::PenDown, false, scx, scy, 5000);
+        for k in 1..=20 {
+            pen_event(&mut a, InType::PenMove, false, scx + dx * k as f32 / 20.0, scy, 5000 + 10 * k as u32);
+        }
+        pen_event(&mut a, InType::PenUp, false, scx + dx, scy, 5300);
+        app_flush(&mut a);
+        let moved = cells_of(&a);
+        assert_eq!(moved.len(), piece);
+        let now = moved.iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r));
+        assert!(now.x >= old.x + old.w && (now.y - old.y).abs() <= 1, "{:?} from {:?}", now, old);
+        assert_eq!(ed_ref(&a).sel.ids.len(), piece);
+        assert!(canvas_fresh(&a));
+        let pc = ed_ref(&a).page_canvas.clone();
+        assert!((old.y..old.y + old.h).all(|y| (old.x..old.x + old.w).all(|x| at(&pc, x, y) == at(&bare, x, y))), "no patch where it was");
+        assert!(pixel_cells_exact(&a), "moved: exact where it landed");
+        assert!((now.y..now.y + now.h).any(|y| (now.x..now.x + now.w).any(|x| at(&bare, x, y) < 100)), "over the bars there too");
+        // Apply pen with a lighter pen: the grays take its gray, the white base stays as it was
+        let whites_of = |a: &App| {
+            let mut v: Vec<(Rect, [u8; 3], u32)> = ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).map(|st| (st.bbox, st.ext, st.params.opacity_max.to_bits())).collect();
+            v.sort_by_key(|w| (w.0.y, w.0.x));
+            v
+        };
+        let grays_of = |a: &App| ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st) && stroke_is_ink(st)).map(|st| st.params.opacity_max.to_bits()).collect::<Vec<u32>>();
+        let (w0, g0) = (whites_of(&a), grays_of(&a));
+        {
+            let st = &mut a.settings;
+            (st.current_tool, st.draw_tool) = (TOOL_MARKER, TOOL_MARKER);
+            st.tools[TOOL_MARKER.0 as usize].opacity_max = 0.4;
+        }
+        tap_bar(&mut a, SelBtn::Restyle, 5800);
+        assert_eq!(whites_of(&a), w0, "the white base as it was");
+        assert!(grays_of(&a) != g0 && grays_of(&a).len() == g0.len(), "the grays restyled");
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "restyled");
+        // Save sticker: the white base with it
+        tap_bar(&mut a, SelBtn::SaveSticker, 6000);
+        let list = stickers_list();
+        assert_eq!(list.len(), 1);
+        let sg = sticker_read(&list[0].file).unwrap();
+        assert_eq!((sg.strokes.len(), sg.strokes.iter().filter(|st| stroke_white_cells(st)).count()), (piece, whites));
+        // a quarter turn: whole and exact
+        tap_bar(&mut a, SelBtn::TurnRight, 6100);
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "turned");
+        // a resize by the bottom-right handle: whole cells, every run of one size, exact
+        let n0 = cells_steps(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b));
+        let bs = box_screen(ed_ref(&a), ed_ref(&a).sel.box_);
+        let (hx, hy) = ((bs.x + bs.w) as f32, (bs.y + bs.h) as f32);
+        pen_event(&mut a, InType::PenDown, false, hx, hy, 7000);
+        assert_eq!(ed_ref(&a).sel.resize_handle, 4);
+        pen_event(&mut a, InType::PenMove, false, hx + bs.w as f32, hy + bs.h as f32, 7010);
+        editor_tick(&mut a, now_ms());
+        pen_event(&mut a, InType::PenUp, false, hx + bs.w as f32, hy + bs.h as f32, 7020);
+        app_flush(&mut a);
+        let n1 = cells_steps(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b));
+        assert!(n1.is_some_and(|n| n > 0 && Some(n) > n0), "{n1:?} from {n0:?}");
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "resized");
+        // Cut: all of it, the page as before the piece; Paste: all of it back
+        tap_bar(&mut a, SelBtn::Cut, 8000);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), bars);
+        assert!(canvas_fresh(&a) && ed_ref(&a).page_canvas.px[..bare.px.len()] == bare.px[..]);
+        sel_paste(&mut a, None);
+        app_flush(&mut a);
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).count(), whites);
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "pasted");
         std::fs::remove_dir_all(root).unwrap();
     }
 

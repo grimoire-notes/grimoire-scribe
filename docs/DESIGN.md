@@ -2656,10 +2656,22 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
 - Placing keeps it on the grid: a group's spot (paste, a sticker, Place) is snapped so that its first cell stroke's
   first point lands on a cell's middle (lasso.rs `cells_spot`; select.rs `cells_spot_on` also keeps the box on the
   page), and a move by whole pixels draws the same cells wherever it lands, since a cell is filled whole from the
-  cell the point is in. Selected, the piece's white runs belong to the selection (`sel_member`), so a drag after
-  Place takes them along.
-- The lasso: the exact-area lasso takes a cell stroke whole (`stroke_cuttable`); Apply pen changes its gray alone
-  (`cells_restyled`: the pen's darkest gray, `brush_pen_level`, 1 to 15; white cells skipped), its cells keeping their
+  cell the point is in.
+- Content, not an eraser (the owner, 2026-12-07): a white run (lasso.rs `stroke_white_cells`: white ink with the cell
+  variant, not a floor marker) is an erase stroke on the page but content everywhere a stroke's part is asked
+  (`stroke_is_content`: ink and white runs). The lasso selects one by its spine as it selects ink, the live preview
+  too, so a fresh lasso around a placed piece takes all of it, white base and white cells with the grays; it is never
+  carried as erasing with other selected ink (`lasso_carried`), and hides no ink from the lasso's judgement
+  (`Erasers` leaves it out), so ink under a piece is covered, not erased, and a move shows it again where the piece
+  was. Selected, it is a member of the selection (`sel_member`) and goes on no floor (`lasso_lift`), so it paints
+  white wherever the piece lands; Copy, Cut, Paste, Save sticker, the turns and a resize take it with the piece.
+  Compaction (page.rs `page_droppable`) never leaves one out, nor ink a white run covers (`cells_over`), and an
+  eraser over a white run is judged where it paints over the lines too. Plain white ink and the erasers keep their
+  rules (never selected alone, carried after selected ink). The stroke eraser still passes over erase strokes, white
+  runs among them (docs/BACKLOG.md).
+- The lasso: the exact-area lasso takes a cell stroke whole (`stroke_cuttable`), white runs too (judged as the
+  whole-strokes lasso judges them); Apply pen changes its gray alone
+  (`cells_restyled`: the pen's darkest gray, `brush_pen_level`, 1 to 15; white runs skipped), its cells keeping their
   size; a resize steps in whole cells (`cells_scale`: the box's scale taken to the nearest k with n x k a whole number
   of steps, at least one step and at most 19; a paste scaled down to fit takes the largest that fits), and a
   selection of cell strokes of different sizes refuses the handles with a toast (no one scale keeps both on the grid).

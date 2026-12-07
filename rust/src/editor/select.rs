@@ -393,10 +393,10 @@ fn sel_cells(s: &EditorState) -> Option<i32> {
     cells_steps(sel_indices(s)?.into_iter().map(|i| &*p.strokes[i]))
 }
 
-/// Whether a stroke placed with the selection is one of it: ink, and pixel art's white cells (issue #406), which go
-/// where its ink goes, though they are erase strokes.
+/// Whether a stroke placed with the selection is one of it: ink, and pixel art's white runs (issue #406), content
+/// though they are erase strokes (lasso.rs stroke_white_cells).
 fn sel_member(st: &Stroke) -> bool {
-    stroke_is_ink(st) || stroke_cells(st)
+    stroke_is_content(st)
 }
 
 /// Spot `spot` for a group put down with cell strokes (issue #406; first: its first, at its source's coordinates,

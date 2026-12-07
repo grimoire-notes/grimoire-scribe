@@ -125,9 +125,24 @@ fn floor_index(p: &Page, f: Option<&FloorTable>, i: usize) -> i64 {
     }
 }
 
-/// Whether s is ink (tools 0 to 9 but the eraser): the strokes a lasso selects.
+/// Whether s is ink (tools 0 to 9 but the eraser).
 pub fn stroke_is_ink(s: &Stroke) -> bool {
     !stroke_is_erase(s) && (s.tool.0 as u32) < TOOL_COUNT as u32
+}
+
+/// Whether s is one of pixel art's white runs (issue #406): white ink with the cells' tip, a white cell or the base
+/// laid under gray ones. Though an erase stroke on the page, it is content, not an eraser (the owner, 2026-12-07):
+/// the lasso selects it as it selects ink (lasso_enclosed, lasso_cut_plan, and the live preview), never carries it
+/// as erasing with other ink (lasso_carried), and judges no ink hidden under it (Erasers), so a piece moves whole
+/// and the ink it covered is there again where it was. Compaction keeps it and the ink it covers (page.rs
+/// page_droppable). Plain white ink and the erasers stay erasers.
+pub fn stroke_white_cells(s: &Stroke) -> bool {
+    stroke_is_erase(s) && !is_floor_marker(s) && stroke_cells(s)
+}
+
+/// Whether s is what a lasso selects: ink, and pixel art's white runs (stroke_white_cells).
+pub fn stroke_is_content(s: &Stroke) -> bool {
+    stroke_is_ink(s) || stroke_white_cells(s)
 }
 
 // ---- enclosure: the visible spine ----
@@ -257,9 +272,11 @@ pub struct Erasers {
 }
 
 impl Erasers {
-    /// The erase strokes of p that may hide ink.
+    /// The erase strokes of p that may hide ink (pixel art's white runs are content: stroke_white_cells).
     pub fn new(p: &Page) -> Erasers {
-        let at: Vec<usize> = (0..p.strokes.len()).filter(|&j| stroke_is_erase(&p.strokes[j]) && !is_floor_marker(&p.strokes[j])).collect();
+        let at: Vec<usize> = (0..p.strokes.len())
+            .filter(|&j| stroke_is_erase(&p.strokes[j]) && !is_floor_marker(&p.strokes[j]) && !stroke_white_cells(&p.strokes[j]))
+            .collect();
         Erasers { cuts: (0..at.len()).map(|_| OnceCell::new()).collect(), at, plain: false, tests: Cell::new(0) }
     }
     /// The same, judged by the rule written out (hides_plain): every segment of each, its core measured
@@ -760,7 +777,8 @@ pub fn lasso_select(p: &Page, links: &[NavLink], l: &Lasso, dpi: f32) -> Selecti
     lasso_select_from(p, links, l, lasso_enclosed(p, l, dpi))
 }
 
-/// Which ink strokes of p lasso l encloses, before the links' rules (one flag per stroke).
+/// Which ink strokes of p lasso l encloses, before the links' rules (one flag per stroke), pixel art's white runs
+/// judged as ink (stroke_is_content).
 pub fn lasso_enclosed(p: &Page, l: &Lasso, dpi: f32) -> Vec<bool> {
     let floors = page_floors(p);
     let f = floors.as_deref();
@@ -768,7 +786,7 @@ pub fn lasso_enclosed(p: &Page, l: &Lasso, dpi: f32) -> Vec<bool> {
     let mut on = vec![false; p.strokes.len()];
     for i in 0..p.strokes.len() {
         let s = &p.strokes[i];
-        if stroke_is_ink(s) && !s.pts.is_empty() && rect_overlaps(s.bbox, l.bounds) && encloses(p, f, i, l, dpi, &erasers) {
+        if stroke_is_content(s) && !s.pts.is_empty() && rect_overlaps(s.bbox, l.bounds) && encloses(p, f, i, l, dpi, &erasers) {
             on[i] = true;
         }
     }
@@ -894,7 +912,8 @@ fn meet(a: &[u32], b: &[u32]) -> bool {
 /// The erase strokes that go with selected ink `sel` (ascending): every one (markers aside) that came
 /// after some selected stroke whose index is after its floor, whose box meets that stroke's, and whose
 /// dabs' tiles meet its tiles. Carrying one too many is harmless: over no group ink it restores pixels
-/// already at its floor.
+/// already at its floor. Pixel art's white runs are never carried: they are content, selected or not as ink is
+/// (stroke_white_cells).
 pub fn lasso_carried(p: &Page, sel: &[usize], dpi: f32) -> Vec<usize> {
     let Some(&first) = sel.first() else { return Vec::new() };
     let floors = page_floors(p);
@@ -903,7 +922,7 @@ pub fn lasso_carried(p: &Page, sel: &[usize], dpi: f32) -> Vec<usize> {
     let mut out = Vec::new();
     for e in first + 1..p.strokes.len() {
         let es = &p.strokes[e];
-        if !stroke_is_erase(es) || is_floor_marker(es) {
+        if !stroke_is_erase(es) || is_floor_marker(es) || stroke_white_cells(es) {
             continue;
         }
         let fe = floor_index(p, f, e);
@@ -985,8 +1004,8 @@ pub fn lasso_lift(p: &Page, sel: &[usize], links: Vec<NavLink>, dpi: f32) -> Gro
         }
         let mut c = copy_stroke(&p.strokes[i]);
         if stroke_is_erase(&c) && sel.binary_search(&i).is_ok() {
-            // (pixel art's white cells, selected with the piece, issue #406: on no floor, they paint the paper's
-            // white over what lies under them wherever the piece goes)
+            // (pixel art's white runs, selected as content, issue #406: on no floor, they paint white over what lies
+            // under them wherever the piece goes)
             c.ext[1] = 0;
         } else if stroke_is_erase(&c) {
             c.ext[1] = layer_of(floor_index(p, f, i));
@@ -1907,7 +1926,8 @@ pub fn lasso_cut_plan(p: &Page, links: &[NavLink], l: &Lasso, dpi: f32, on_whole
     };
     for i in 0..p.strokes.len() {
         let s = &p.strokes[i];
-        if !stroke_is_ink(s) || s.pts.is_empty() {
+        // (pixel art's white runs as ink is: never cut, so taken whole as the whole-strokes rule decides)
+        if !stroke_is_content(s) || s.pts.is_empty() {
             continue;
         }
         if linked.contains(&s.seed) || !stroke_cuttable(s) {
