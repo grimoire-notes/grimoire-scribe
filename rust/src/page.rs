@@ -117,8 +117,43 @@ pub struct Page {
     pub strokes: Vec<Box<Stroke>>,
     /// chunks after the last stroke, written back as they were (the C's tail, tail_len)
     pub tail: Vec<u8>,
+    /// The user layers' `layr` chunk, read out of the tail (docs/FORMAT.md, User layers; store.rs reads it), or set
+    /// since by page_layer_set_hidden and page_layer_set_name. None: the page has none, and page_serialize writes the
+    /// tail as it is. Some: page_serialize writes this in place of the tail's first `layr` chunk (or after the other
+    /// chunks), so the tail's own copy of it may be older.
+    pub layers: Option<Box<LayerTable>>,
     /// from a newer Grimoire (or not all readable): shown, never changed or written
     pub readonly: bool,
+}
+
+/// A page's `layr` chunk (docs/FORMAT.md, User layers): which of its user layers are hidden and what they are called,
+/// keyed by the floor of each layer's marker (0 for the bottom layer), as version 1 lays it out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayerTable {
+    /// The chunk's data as read when this version cannot read it (another version, or bytes that do not read as
+    /// version 1 lays them out): written back byte for byte, its layers drawn and unnamed, and hiding and naming a
+    /// layer refused on the page (page_layers_locked). None for a chunk this version reads.
+    pub unread: Option<Vec<u8>>,
+    /// version 1's page flags: bit 0 reserved for the text hidden (#405), the others reserved; kept as read
+    pub flags: u8,
+    /// version 1's entries in the chunk's order (the first of a floor counts)
+    pub entries: Vec<LayerEntry>,
+    /// The floors whose markers an undo or redo step holds (page_layers_hold): their entries outlive their markers at
+    /// a write, so a layer deleted and brought back keeps its name and its eye. A bit per floor; never written.
+    pub held: [u64; 4],
+}
+
+/// One layer's entry in `layr` version 1.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayerEntry {
+    /// the floor of the layer's marker; 0 the bottom layer, which has none
+    pub g: u8,
+    /// bit 0 LAYER_HIDDEN; the others reserved, kept as read
+    pub flags: u8,
+    /// reserved (255 = opaque, which this version draws whatever it says), kept as read
+    pub opacity: u8,
+    /// at most LAYER_NAME_MAX bytes of UTF-8; empty for none (the layer's place names it)
+    pub name: String,
 }
 
 pub fn stroke_new(t: ToolKind, p: &ToolParams, seed: u32) -> Box<Stroke> {
@@ -248,7 +283,9 @@ pub fn page_clear_strokes(p: &mut Page) {
 /// Renders paper + every stroke intersecting region, clipped to region. Strokes are
 /// replayed from their first sample with brush_add so the result equals the live render.
 /// A stroke with a tool this build does not know is never drawn. Erase strokes restore the paper
-/// drawn here (a copy of it where they reach into the region).
+/// drawn here (a copy of it where they reach into the region). Hidden user layers are left out, here
+/// and in every drawing below but page_render_every_layer (docs/FORMAT.md, User layers): the screen,
+/// thumbnails, previews, exports and share pages all come through render_from.
 pub fn page_render(c: &mut Canvas, p: &Page, region: Rect, dpi: f32) {
     page_render_layers(c, p, region, dpi, PAGE_LAYER_ALL)
 }
@@ -261,7 +298,18 @@ pub const PAGE_LAYER_PAPER: i32 = 1;
 pub const PAGE_LAYER_INK: i32 = 2;
 pub const PAGE_LAYER_ALL: i32 = 3;
 pub fn page_render_layers(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32) {
-    render_layers(c, p, region, dpi, layers, None, -1, None, None)
+    render_layers(c, p, region, dpi, layers, None, -1, None, None, false)
+}
+/// page_render with the hidden user layers drawn too, as compaction judges a page (every layer shown).
+pub fn page_render_every_layer(c: &mut Canvas, p: &Page, region: Rect, dpi: f32) {
+    render_layers(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, None, None, true)
+}
+/// page_render, also copying region onto `under` (a canvas of the page's size, as c is) as it stood just before stroke
+/// `at` was drawn: the paper and the shown strokes before it. At a layer's marker that is the layer's floor, what its
+/// erasing restores toward (the editor's canvas under the active layer, drawn in the same pass as the page). `at` past
+/// the last stroke copies the whole drawing.
+pub fn page_render_capture(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, at: usize, under: &mut Canvas) {
+    render_from(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, None, None, 0, None, false, Some((at, under)));
 }
 /// page_render over the pixels of region in the tiles mask marks (a mask of the canvas's size): each as
 /// page_render draws it, every other pixel left as it was. A pixel is its paper and the dabs over it,
@@ -275,7 +323,7 @@ pub fn page_render_tiles(c: &mut Canvas, p: &Page, region: Rect, mask: &Rc<TileM
         page_render(c, p, region, dpi); // (not this canvas's: all of it)
         return;
     }
-    render_layers(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, None, Some(mask))
+    render_layers(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, None, Some(mask), false)
 }
 /// page_render as compaction draws a region (render_layers with the page's strokes in pieces, each piece from its
 /// own brush): the same pixels, for the tests to say so.
@@ -283,7 +331,7 @@ pub fn page_render_tiles(c: &mut Canvas, p: &Page, region: Rect, mask: &Rc<TileM
 pub fn page_render_in_pieces(c: &mut Canvas, p: &Page, region: Rect, dpi: f32) {
     let mut ps = Pieces { p, dpi, pc: Vec::new() };
     ps.pc.resize_with(p.strokes.len(), || None);
-    render_layers(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, Some(&mut ps), None);
+    render_layers(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, Some(&mut ps), None, false);
 }
 /// Marks in m the tiles stroke s draws into, as a dry run of its brush measures its dabs.
 pub fn stroke_mark_tiles(m: &mut TileMask, s: &Stroke, dpi: f32) {
@@ -414,11 +462,269 @@ pub fn floor_of(p: &Page, f: Option<&FloorTable>, i: usize) -> u8 {
     }
 }
 
+// ---- user layers (docs/FORMAT.md, User layers; issue #408) ----
+//
+// A user layer is a run of the page's stroke order, the runs stored bottom-up, so drawing the strokes in their order (as
+// every version does) draws the layers in theirs. The bottom layer is the strokes before the first layer marker and has no
+// marker of its own: a page of one layer is the page every version writes. Each layer above it opens with a layer marker,
+// a floor marker (above) with LAYER_FLAG in ext[2]. Erasing in a layer is the floor rule: a precise eraser stroke of the
+// layer names its marker's floor in ext[1], so it restores toward the layers below as drawn and never past them; in the
+// bottom layer it names 0, the paper. Ink keeps ext[1] = 0, and so does white ink (the owner, 2026-12-07: white is a
+// colour the user chose, so it paints the paper over every layer below it, as older versions draw it too). Which layers
+// are hidden, and their names, are the page's `layr` chunk (Page.layers), keyed by those floors. Nothing here runs on a page with no layer marker and no `layr` chunk: such a page
+// draws, and is written, exactly as before.
+
+/// ext[2] bit 4 on a floor marker: the marker opens a user layer. A lasso group's markers keep it 0, and no reader before
+/// 2.4 looks at it (page_floors reads ext[1], stroke_tip ext[2]'s low 4 bits).
+pub const LAYER_FLAG: u8 = 0x10;
+/// ext[2] bit 5 on a layer marker: the landing marker, which a writer puts last while the top layer is hidden, so that
+/// what a version before layers appends after it is a layer of its own, shown (store.rs reads it and writes it).
+pub const LANDING_FLAG: u8 = 0x20;
+/// The most layers the editor gives a page (the owner, 2026-12-07). With them, at least FLOOR_LAYERS - 1 - (LAYERS_MAX
+/// - 1) = 240 floors stay for the lasso's groups (239 while a landing marker takes one). A page with more (another
+/// version's) is drawn with all of them, and its drawing takes the memory of one layer's (render_from's shared room).
+pub const LAYERS_MAX: usize = 16;
+/// A `layr` entry's flags: the layer is hidden.
+pub const LAYER_HIDDEN: u8 = 1;
+/// The longest name a `layr` entry holds, in bytes of UTF-8.
+pub const LAYER_NAME_MAX: usize = 48;
+/// The user layers' chunk: lowercase, so every version from 1.1.0-beta.1 carries it unread (docs/FORMAT.md, Chunks).
+pub const LAYR_TAG: &[u8; 4] = b"layr";
+/// The version of `layr` this version reads and writes.
+pub const LAYR_VERSION: u8 = 1;
+
+/// Whether s is a precise eraser stroke: an erase stroke with the round tip (texture byte 0; Erase strokes), not a floor
+/// marker. In a user layer above the bottom one it takes the layer's floor (ext[1] = g); white ink (any other texture
+/// byte) keeps ext[1] = 0 and paints the paper over the layers below.
+pub fn stroke_is_precise_erase(s: &Stroke) -> bool {
+    stroke_is_erase(s) && s.seed >> 24 == 0 && !is_floor_marker(s)
+}
+
+/// The marker of a user layer on floor g (1 to 255, one no stroke of the page uses and no undo or redo could bring
+/// back): floor_marker_new(g) with LAYER_FLAG.
+pub fn layer_marker_new(g: u8) -> Box<Stroke> {
+    let mut s = floor_marker_new(g);
+    s.ext[2] |= LAYER_FLAG;
+    s
+}
+/// Whether s is a layer marker: a floor marker of a floor 1 to 255 with LAYER_FLAG (whether it opens a layer is
+/// page_stack's: only the first marker of its floor does).
+pub fn is_layer_marker(s: &Stroke) -> bool {
+    s.ext[1] != 0 && (s.ext[2] & LAYER_FLAG) != 0 && is_floor_marker(s)
+}
+
+/// One user layer of a page (page_stack): strokes start..end, its marker first (none for the bottom layer, g 0).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayerRun {
+    /// the floor of its marker; 0 the bottom layer
+    pub g: u8,
+    pub start: usize,
+    pub end: usize,
+    /// its `layr` entry says so (never on a page whose `layr` this version cannot read)
+    pub hidden: bool,
+    /// its `layr` entry's name, or empty
+    pub name: String,
+}
+
+// The page's layers as (floor, start, end), bottom-up. A layer marker opens one only as the first marker of its floor: a
+// later marker of the same floor changes no floor (page_floors), so neither does it start a layer.
+fn layer_runs(p: &Page) -> Vec<(u8, usize, usize)> {
+    let mut v: Vec<(u8, usize, usize)> = vec![(0, 0, p.strokes.len())];
+    let mut seen = [false; FLOOR_LAYERS];
+    for (i, s) in p.strokes.iter().enumerate() {
+        if s.ext[1] == 0 || !is_floor_marker(s) {
+            continue;
+        }
+        let g = s.ext[1] as usize;
+        if !seen[g] && (s.ext[2] & LAYER_FLAG) != 0 {
+            if let Some(last) = v.last_mut() {
+                last.2 = i;
+            }
+            v.push((g as u8, i, p.strokes.len()));
+        }
+        seen[g] = true;
+    }
+    v
+}
+
+/// The `layr` entry of floor g (the first, when the chunk names a floor twice), or None: none, or a chunk this version
+/// cannot read.
+pub fn page_layer_entry(p: &Page, g: u8) -> Option<&LayerEntry> {
+    let t = p.layers.as_deref()?;
+    if t.unread.is_some() {
+        return None;
+    }
+    t.entries.iter().find(|e| e.g == g)
+}
+
+/// The page's user layers, bottom-up: always the bottom layer (floor 0, from stroke 0), then one for each layer marker
+/// that opens one, each running to the next or to the page's end, with what its `layr` entry says.
+pub fn page_stack(p: &Page) -> Vec<LayerRun> {
+    layer_runs(p)
+        .into_iter()
+        .map(|(g, start, end)| {
+            let e = page_layer_entry(p, g);
+            LayerRun { g, start, end, hidden: e.is_some_and(|e| e.flags & LAYER_HIDDEN != 0), name: e.map_or_else(String::new, |e| e.name.clone()) }
+        })
+        .collect()
+}
+
+/// Where a stroke drawn in the layer of floor `active` (0 the bottom layer) goes: the index of the next layer's marker,
+/// or the page's end for the top layer (and for a floor that opens no layer).
+pub fn page_insertion_point(p: &Page, active: u8) -> usize {
+    layer_runs(p).into_iter().find(|&(g, _, _)| g == active).map_or(p.strokes.len(), |(_, _, end)| end)
+}
+
+/// Whether the page's `layr` chunk is one this version cannot read: then its layers are drawn and unnamed, and hiding,
+/// showing and naming them is refused (page_layer_set_hidden and page_layer_set_name say false), as are the changes that
+/// would move its keys (page_layers_give_bottom_marker, page_layers_drop_first_marker). Its bytes are written back as read.
+pub fn page_layers_locked(p: &Page) -> bool {
+    p.layers.as_deref().is_some_and(|t| t.unread.is_some())
+}
+
+// The entry of floor g to change, made when there is none (a new chunk, and a new entry, as the first change needs them).
+fn layer_entry_mut(p: &mut Page, g: u8) -> &mut LayerEntry {
+    let t = p.layers.get_or_insert_with(Default::default);
+    let k = match t.entries.iter().position(|e| e.g == g) {
+        Some(k) => k,
+        None => {
+            t.entries.push(LayerEntry { g, flags: 0, opacity: 255, name: String::new() });
+            t.entries.len() - 1
+        }
+    };
+    &mut t.entries[k]
+}
+
+/// Hides or shows the layer of floor g (0 the bottom layer) in the page's `layr` chunk, written at the next save (and
+/// left out of it once no layer is hidden or named). Not an undo step here: the caller drops the history's kept tiles
+/// (history_trim_patches), as the picture changes between steps. False, changing nothing, on a read-only page and on
+/// one whose chunk this version cannot read (page_layers_locked).
+pub fn page_layer_set_hidden(p: &mut Page, g: u8, hidden: bool) -> bool {
+    if p.readonly || page_layers_locked(p) {
+        return false;
+    }
+    let e = layer_entry_mut(p, g);
+    e.flags = if hidden { e.flags | LAYER_HIDDEN } else { e.flags & !LAYER_HIDDEN };
+    true
+}
+
+/// Names the layer of floor g (empty: no name). False, changing nothing, for a name longer than LAYER_NAME_MAX bytes, on
+/// a read-only page and on one whose chunk this version cannot read.
+pub fn page_layer_set_name(p: &mut Page, g: u8, name: &str) -> bool {
+    if p.readonly || page_layers_locked(p) || name.len() > LAYER_NAME_MAX {
+        return false;
+    }
+    layer_entry_mut(p, g).name = name.to_string();
+    true
+}
+
+/// Tells the page which floors' markers its undo history holds (history_layers_in_use's `used`): a `layr` entry of one
+/// of them is written even while its marker is off the page, so that undoing a layer's deletion brings back its eye and
+/// its name. Without it, an entry whose floor opens no layer is left out at the next write.
+pub fn page_layers_hold(p: &mut Page, used: &[bool; FLOOR_LAYERS]) {
+    if let Some(t) = p.layers.as_deref_mut() {
+        t.held = [0; 4];
+        for (g, &u) in used.iter().enumerate() {
+            if u {
+                t.held[g / 64] |= 1 << (g % 64);
+            }
+        }
+    }
+}
+/// Whether t holds floor g's entry (page_layers_hold).
+pub fn layer_table_holds(t: &LayerTable, g: u8) -> bool {
+    t.held[g as usize / 64] & (1 << (g as usize % 64)) != 0
+}
+
+/// Merges the layer of floor g into the layer below: its marker loses LAYER_FLAG (and LANDING_FLAG) and stays a floor
+/// marker, so the layer's erase strokes restore toward the same floor and the page draws the same pixels while the two
+/// layers were both shown (or both hidden). Its `layr` entry is left out at the next write unless the history holds the
+/// marker's flagged twin. False when no layer of floor g is on the page (the bottom layer has nothing to merge into).
+pub fn page_layer_merge_down(p: &mut Page, g: u8) -> bool {
+    let Some((_, start, _)) = layer_runs(p).into_iter().find(|&(f, _, _)| f == g && f != 0) else { return false };
+    p.strokes[start].ext[2] &= !(LAYER_FLAG | LANDING_FLAG);
+    true
+}
+
+/// The bottom layer made an ordinary layer, before it moves up the stack: a layer marker of floor g (a free one, as
+/// layer_marker_new needs) put first, and the bottom layer's precise eraser strokes that restored toward the paper
+/// (ext[1] = 0) scoped to it, so that they never reach the layers it moves above. Its white ink stays as it is: it paints
+/// the paper over whatever is below it, there as here. The floor at the page's start is the paper, so the page draws the same pixels (test_layers.rs); the
+/// bottom layer is then empty, and its `layr` entry becomes floor g's. False, changing nothing, for floor 0 and on a page
+/// whose chunk this version cannot read.
+pub fn page_layers_give_bottom_marker(p: &mut Page, g: u8) -> bool {
+    if g == 0 || page_layers_locked(p) {
+        return false;
+    }
+    let end = layer_runs(p)[0].2;
+    for s in p.strokes[..end].iter_mut() {
+        if stroke_is_precise_erase(s) && s.ext[1] == 0 {
+            s.ext[1] = g;
+        }
+    }
+    page_insert(p, 0, layer_marker_new(g));
+    if let Some(t) = p.layers.as_deref_mut() {
+        t.entries.retain(|e| e.g != g);
+        for e in t.entries.iter_mut().filter(|e| e.g == 0) {
+            e.g = g;
+        }
+    }
+    true
+}
+
+/// A layer marker that a move left first taken out (the layer above an empty bottom layer becomes the bottom layer): its
+/// layer's erase strokes of its floor restore toward the paper again (ext[1] = 0), as the floor at the page's start was
+/// the paper, so the page draws the same pixels and the floor is free again. Its `layr` entry becomes the bottom layer's (the empty bottom layer's is
+/// dropped). False, changing nothing, when the first stroke opens no layer, and on a page whose chunk this version
+/// cannot read.
+pub fn page_layers_drop_first_marker(p: &mut Page) -> bool {
+    let runs = layer_runs(p);
+    if runs.len() < 2 || runs[1].1 != 0 || page_layers_locked(p) {
+        return false;
+    }
+    let (g, _, end) = runs[1];
+    drop(page_remove(p, 0));
+    for s in p.strokes[..end - 1].iter_mut() {
+        if stroke_is_erase(s) && !is_floor_marker(s) && s.ext[1] == g {
+            s.ext[1] = 0;
+        }
+    }
+    if let Some(t) = p.layers.as_deref_mut() {
+        t.entries.retain(|e| e.g != 0);
+        for e in t.entries.iter_mut().filter(|e| e.g == g) {
+            e.g = 0;
+        }
+    }
+    true
+}
+
+// The strokes render_from leaves out: those marked in skip, and those of hidden layers. None when that is skip itself (no
+// layer hidden: every page without a `layr` chunk saying so), so such a page pays nothing more. A hidden layer's marker
+// is left out too, which changes nothing (it draws nothing, and its floor is still taken at it: render_from).
+fn skip_hidden(p: &Page, skip: Option<&[bool]>) -> Option<Vec<bool>> {
+    let t = p.layers.as_deref()?;
+    if t.unread.is_some() || !t.entries.iter().any(|e| e.flags & LAYER_HIDDEN != 0) {
+        return None;
+    }
+    let hidden: Vec<(usize, usize)> = page_stack(p).into_iter().filter(|r| r.hidden).map(|r| (r.start, r.end)).collect();
+    if hidden.is_empty() {
+        return None;
+    }
+    let mut v = match skip {
+        Some(s) => s.to_vec(),
+        None => vec![false; p.strokes.len()],
+    };
+    for (a, b) in hidden {
+        v[a..b].fill(true);
+    }
+    Some(v)
+}
+
 // page_render_layers, leaving out the strokes marked in skip and stroke left_out, drawing each stroke
 // from its pieces if ps is given (compaction), and only the tiles of r that mask marks if it is given
-// (page_render_tiles).
-fn render_layers(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, skip: Option<&[bool]>, left_out: i32, ps: Option<&mut Pieces>, mask: Option<&Rc<TileMask>>) {
-    render_from(c, p, region, dpi, layers, skip, left_out, ps, mask, 0, None);
+// (page_render_tiles); hidden user layers too when hidden_too (compaction).
+fn render_layers(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, skip: Option<&[bool]>, left_out: i32, ps: Option<&mut Pieces>, mask: Option<&Rc<TileMask>>, hidden_too: bool) {
+    render_from(c, p, region, dpi, layers, skip, left_out, ps, mask, 0, None, hidden_too, None);
 }
 
 /// Draws strokes `first..` of p over region onto c, a canvas of the page that already holds it as drawn up
@@ -427,7 +733,17 @@ fn render_layers(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, 
 /// with its row stride; None: white). False, drawing nothing, when a scoped erase stroke from `first` on
 /// has its floor before `first` (only a whole drawing knows that floor): draw the region again instead.
 pub fn page_render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, first: usize, paper: Option<(&Rc<Vec<u8>>, i32)>) -> bool {
-    render_from(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, None, None, first.min(p.strokes.len()), paper)
+    render_from(c, p, region, dpi, PAGE_LAYER_ALL, None, -1, None, None, first.min(p.strokes.len()), paper, false, None)
+}
+
+/// page_render_from starting from a floor: region of `under` (a canvas of the page as drawn up to stroke `at`, which
+/// page_render_capture gives at a layer's marker) copied onto c, then strokes `at..` drawn over it. So the editor draws
+/// again only the active layer and the layers above it, and gets the pixels of a whole drawing. False as
+/// page_render_from says (after the copy): draw the region whole instead.
+pub fn page_render_from_floor(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, under: &Canvas, at: usize, paper: Option<(&Rc<Vec<u8>>, i32)>) -> bool {
+    let r = rect_intersect(region, c.clip);
+    canvas_blit(c, under, r, r.x, r.y);
+    page_render_from(c, p, r, dpi, at, paper)
 }
 
 // A floor's snapshot: its room (taken before the paper is drawn), then the canvas over its rect.
@@ -437,14 +753,35 @@ enum FloorBuf {
     Ready(Rc<Vec<u8>>),
 }
 
-// render_layers from stroke `first` (page_render_from); first = 0 is render_layers itself.
-fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, skip: Option<&[bool]>, left_out: i32, mut ps: Option<&mut Pieces>, mask: Option<&Rc<TileMask>>, first: usize, paper: Option<(&Rc<Vec<u8>>, i32)>) -> bool {
+thread_local! {
+    static ROOM_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+/// The bytes the last drawing on this thread took for its copies (render_from's rooms: the paper under the erase strokes
+/// that restore toward it, and the floors), for the tests and the benchmarks to see that a page of many user layers
+/// takes no more than a page of one (test_layers.rs).
+#[doc(hidden)]
+pub fn page_render_room_bytes() -> usize {
+    ROOM_BYTES.with(|b| b.get())
+}
+
+// The bytes of a copy of rect q.
+fn rect_bytes(q: Rect) -> usize {
+    q.w.max(0) as usize * q.h.max(0) as usize
+}
+
+// render_layers from stroke `first` (page_render_from); first = 0 is render_layers itself. Hidden user layers are left
+// out unless hidden_too. With `capture` (at, under), r is copied onto `under` as it stands just before stroke `at`
+// (page_render_capture; only when the ink layer is drawn).
+fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, skip: Option<&[bool]>, left_out: i32, mut ps: Option<&mut Pieces>, mask: Option<&Rc<TileMask>>, first: usize, paper: Option<(&Rc<Vec<u8>>, i32)>, hidden_too: bool, mut capture: Option<(usize, &mut Canvas)>) -> bool {
     let saved = c.clip;
     let r = rect_intersect(region, saved);
     if rect_is_empty(r) {
         return true;
     }
     let n = p.strokes.len();
+    // Hidden user layers are left out as skip leaves strokes out (None, nothing to do, on a page with no layer hidden).
+    let hid = if hidden_too { None } else { skip_hidden(p, skip) };
+    let skip = hid.as_deref().or(skip);
     // (with a mask, a stroke that draws in none of its tiles there draws nothing)
     let meets = |s: &Stroke| mask.is_none_or(|m| tile_mask_hits(m, rect_intersect(s.bbox, r)));
     // Floors: None on every page with no marker, which then draws exactly as it always has.
@@ -468,41 +805,80 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
     }
     let mut ug: Vec<Rect> = Vec::new();
     let mut fbuf: Vec<FloorBuf> = Vec::new();
+    // (per floor: the last stroke that restores toward it, where its snapshot is done with)
+    let mut last: Vec<usize> = Vec::new();
     if fl.is_some() && (layers & PAGE_LAYER_INK) != 0 {
         ug = vec![RECT_EMPTY; FLOOR_LAYERS];
+        last = vec![0; FLOOR_LAYERS];
         for i in first..n {
             let g = floor_of(p, fl, i) as usize;
             if g != 0 && drawn(skip, left_out, i) && meets(&p.strokes[i]) {
                 ug[g] = rect_union(ug[g], rect_intersect(p.strokes[i].bbox, r));
+                last[g] = i;
             }
         }
         fbuf = (0..FLOOR_LAYERS).map(|_| FloorBuf::None).collect();
     }
+    // User layers' floors share one room (`shared`, as large as the largest of them): a layer's floor is needed from its
+    // marker to the last stroke that restores toward it, its own layer's, and the next layer's floor is taken at the next
+    // marker, after that. So a page of 16 layers, each erased across the page, takes the memory of a page of two, not 16
+    // page-size copies. A layer floor still needed past the next one's marker (no writer makes one) keeps a room of its
+    // own, as every lasso floor does (a group's floor lies inside its layer's, so their spans meet).
+    let mut sharing: Vec<bool> = Vec::new();
+    let mut shared_size = 0usize;
+    if let Some(f) = fl.filter(|_| !ug.is_empty()) {
+        sharing = vec![false; FLOOR_LAYERS];
+        let mut order: Vec<usize> = (1..FLOOR_LAYERS)
+            .filter(|&g| !rect_is_empty(ug[g]) && f.at[g] >= 0 && p.strokes[f.at[g] as usize].ext[2] & LAYER_FLAG != 0)
+            .collect();
+        order.sort_by_key(|&g| f.at[g]);
+        let mut done_at: Option<usize> = None; // (the last stroke of the floor last given the room)
+        for g in order {
+            if done_at.is_none_or(|d| d < f.at[g] as usize) {
+                sharing[g] = true;
+                done_at = Some(last[g]);
+                shared_size = shared_size.max(rect_bytes(ug[g]));
+            }
+        }
+    }
     // (the rooms for the copies, taken now and filled after the paper is drawn, and at the markers)
     let mut copy: Option<Vec<u8>> = None;
+    let mut shared: Option<Vec<u8>> = None;
     let mut short = false;
+    let mut bytes = 0usize;
     if !rect_is_empty(u) {
         let mut room = Vec::new();
-        if room.try_reserve_exact(u.w as usize * u.h as usize).is_ok() {
+        if room.try_reserve_exact(rect_bytes(u)).is_ok() {
             copy = Some(room);
+            bytes += rect_bytes(u);
         } else {
             short = true;
         }
     }
     for g in 1..ug.len() {
-        if !short && !rect_is_empty(ug[g]) {
+        if !short && !rect_is_empty(ug[g]) && !sharing[g] {
             let mut room = Vec::new();
-            if room.try_reserve_exact(ug[g].w as usize * ug[g].h as usize).is_ok() {
+            if room.try_reserve_exact(rect_bytes(ug[g])).is_ok() {
                 fbuf[g] = FloorBuf::Room(room);
+                bytes += rect_bytes(ug[g]);
             } else {
                 short = true;
             }
         }
     }
+    if !short && shared_size > 0 {
+        let mut room = Vec::new();
+        if room.try_reserve_exact(shared_size).is_ok() {
+            shared = Some(room);
+            bytes += shared_size;
+        } else {
+            short = true;
+        }
+    }
     if short {
         if r.w > 1 || r.h > 1 {
             // Out of memory: the same pixels in two halves, each with smaller copies.
-            drop((copy, fbuf));
+            drop((copy, fbuf, shared));
             let mut a = r;
             let mut b = r;
             if r.h >= r.w {
@@ -514,8 +890,9 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
                 b.x += a.w;
                 b.w -= a.w;
             }
-            let ok = render_from(c, p, a, dpi, layers, skip, left_out, ps.as_deref_mut(), mask, first, paper);
-            return render_from(c, p, b, dpi, layers, skip, left_out, ps.as_deref_mut(), mask, first, paper) && ok;
+            // (the hidden layers already in skip)
+            let ok = render_from(c, p, a, dpi, layers, skip, left_out, ps.as_deref_mut(), mask, first, paper, true, capture.as_mut().map(|(at, k)| (*at, &mut **k)));
+            return render_from(c, p, b, dpi, layers, skip, left_out, ps.as_deref_mut(), mask, first, paper, true, capture) && ok;
         }
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !LOGGED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -523,6 +900,7 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         }
         LOGGED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    ROOM_BYTES.with(|b| b.set(bytes));
     if first == 0 && (layers & PAGE_LAYER_PAPER) != 0 {
         match mask {
             None => page_paper_render(c, p, r, dpi),
@@ -555,19 +933,48 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         Rc::new(room)
     });
     let mut b = BrushState::default();
+    // (the floor whose snapshot the shared room holds now, 0 for none)
+    let mut in_shared = 0usize;
+    // (the stroke the capture is taken before: one of first..n, or n for after the last)
+    let cap_at = capture.as_ref().map_or(usize::MAX, |(at, _)| (*at).clamp(first, n));
     for i in first..n {
         let s: &Stroke = &p.strokes[i];
-        // A floor's snapshot is taken at its marker, drawn or not.
+        // The shared room comes back once its floor's last stroke is drawn (the brush lets go of it first).
+        if in_shared != 0 && last[in_shared] < i {
+            b.paper = None;
+            if let FloorBuf::Ready(snap) = std::mem::replace(&mut fbuf[in_shared], FloorBuf::None) {
+                shared = Rc::try_unwrap(snap).ok().map(|mut room| {
+                    room.clear();
+                    room
+                });
+            }
+            in_shared = 0;
+        }
+        if let Some((_, k)) = capture.as_mut().filter(|_| cap_at == i) {
+            canvas_blit(k, c, r, r.x, r.y);
+        }
+        // A floor's snapshot is taken at its marker, drawn or not (a hidden layer's marker too: the layers above it
+        // restore toward what is shown below them).
         if let Some(f) = fl {
             let g = s.ext[1] as usize;
             if g != 0 && f.at[g] == i as i32 && !fbuf.is_empty() {
-                if let FloorBuf::Room(mut room) = std::mem::replace(&mut fbuf[g], FloorBuf::None) {
+                let room = if sharing[g] {
+                    shared.take()
+                } else if let FloorBuf::Room(room) = std::mem::replace(&mut fbuf[g], FloorBuf::None) {
+                    Some(room)
+                } else {
+                    None
+                };
+                if let Some(mut room) = room {
                     let q = ug[g];
                     for y in 0..q.h {
                         let at = ((q.y + y) * c.stride + q.x) as usize;
                         room.extend_from_slice(&c.px[at..at + q.w as usize]);
                     }
                     fbuf[g] = FloorBuf::Ready(Rc::new(room));
+                    if sharing[g] {
+                        in_shared = g;
+                    }
                 }
             }
         }
@@ -640,6 +1047,9 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
             next = pc.end;
         }
         work_pump();
+    }
+    if let Some((_, k)) = capture.as_mut().filter(|_| cap_at == n) {
+        canvas_blit(k, c, r, r.x, r.y);
     }
     c.clip = saved;
     true
@@ -785,8 +1195,8 @@ pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperK
 }
 
 /// The ink half of the renderer's fingerprint: a small fixed page with a stroke of every tool (ink and
-/// white), and since 2.4 of every tip variant this build knows (page_ink_fingerprint_strokes), drawn and hashed (0
-/// when there is no memory for it). The whole fingerprint until 2.3.0. Drawn with Ink edges at Smooth whatever the
+/// white), and since 2.4 of every tip variant this build knows (page_ink_fingerprint_strokes) and two user layers over
+/// them, the upper one hidden (page_fingerprint_layers), drawn and hashed (0 when there is no memory for it). The whole fingerprint until 2.3.0. Drawn with Ink edges at Smooth whatever the
 /// setting (2.3, #320), so it is the same in every process.
 pub fn page_ink_fingerprint() -> u64 {
     match ink_edges_as(InkEdges::Smooth, ink_fingerprint_page) {
@@ -820,8 +1230,9 @@ fn ink_fingerprint_page() -> Option<Canvas> {
 }
 
 /// The ink half's page with the strokes given (tool and tip variant, one row each, as page_ink_fingerprint_strokes
-/// lists them), drawn with the setting in force: ink_fingerprint_page's, which a test draws with a tip changed to
-/// see the fingerprint move. None when there is no memory for it.
+/// lists them), and since 2.4 its two user layers over them (page_fingerprint_layers), drawn with the setting in force:
+/// ink_fingerprint_page's, which a test draws with a tip changed to see the fingerprint move. None when there is no
+/// memory for it.
 #[doc(hidden)]
 pub fn page_ink_fingerprint_page_of(strokes: &[(ToolKind, u8)]) -> Option<Canvas> {
     // (the first ten rows where the page until 2.4 had them, a row more a stroke past them, the page as tall as
@@ -845,6 +1256,7 @@ pub fn page_ink_fingerprint_page_of(strokes: &[(ToolKind, u8)]) -> Option<Canvas
         }
         page_add(&mut p, s);
     }
+    page_fingerprint_layers(&mut p);
     let mut c = Canvas::default();
     if canvas_init(&mut c, p.w, p.h) != 0 {
         return None;
@@ -852,6 +1264,37 @@ pub fn page_ink_fingerprint_page_of(strokes: &[(ToolKind, u8)]) -> Option<Canvas
     // (a few milliseconds that read no pens: work_pump_off)
     work_pump_off(|| page_render(&mut c, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, 300.0));
     Some(c)
+}
+
+/// The user layers the ink half's page has over its rows since 2.4 (issue #408): layer 1, a fineliner line down the
+/// page across every row, and the precise eraser of that layer over the line's upper half, which takes the line away
+/// there and leaves the rows under it (the floor rule); then layer 2, a ballpoint line across the page, hidden. A version
+/// before user layers draws that page otherwise (the hidden line shown; before floors, the eraser taking the rows too),
+/// so neither trusts the other's pictures.
+#[doc(hidden)]
+pub fn page_fingerprint_layers(p: &mut Page) {
+    let line = |t: ToolKind, seed: u32, (x0, y0): (f32, f32), (x1, y1): (f32, f32), size_mm: f32| {
+        let mut prm = ToolParams::default();
+        tool_params_default(t, &mut prm);
+        prm.size_min_mm = size_mm;
+        prm.size_max_mm = size_mm;
+        let mut s = stroke_new(t, &prm, seed);
+        for k in 0..24 {
+            let f = k as f32 / 23.0;
+            let pt = PenSample { x: fmla(x1 - x0, f, x0), y: fmla(y1 - y0, f, y0), pressure: 0.3 + 0.6 * f, t_ms: k * 8, ..Default::default() };
+            stroke_append(&mut s, &pt, 300.0);
+        }
+        s
+    };
+    let h = p.h as f32;
+    page_add(p, layer_marker_new(1));
+    page_add(p, line(TOOL_FINELINER, 0x5EED_0408, (120.0, 4.0), (120.0, h - 4.0), 0.8));
+    let mut e = line(TOOL_ERASER, erase_seed(TOOL_ERASER, 0x0408), (120.0, 2.0), (120.0, h / 2.0), 2.0);
+    e.ext[1] = 1;
+    page_add(p, e);
+    page_add(p, layer_marker_new(2));
+    page_add(p, line(TOOL_BALLPOINT, 0x5EED_0409, (8.0, 8.0), (232.0, h - 8.0), 0.5));
+    page_layer_set_hidden(p, 2, true);
 }
 
 /// Renders the whole page then box-downsamples into thumb (thumb size sets the scale).
@@ -971,7 +1414,7 @@ fn ref_ready(x: &mut Compact, e: usize, l: usize, r: Rect) {
         canvas_fill(&mut x.layer[e][l], t, 255); // the ink layer starts white
     }
     let _edges = InkEdgesScope::new(x.edges[e]);
-    render_layers(&mut x.layer[e][l], x.p, t, x.dpi, if l != 0 { PAGE_LAYER_INK } else { PAGE_LAYER_ALL }, Some(&*x.drop), -1, Some(&mut x.ps), None);
+    render_layers(&mut x.layer[e][l], x.p, t, x.dpi, if l != 0 { PAGE_LAYER_INK } else { PAGE_LAYER_ALL }, Some(&*x.drop), -1, Some(&mut x.ps), None, true);
     for by in my0..=my1 {
         let at = (by * x.blocks_x + mx0) as usize;
         x.ready[e][l][at..at + (mx1 - mx0 + 1) as usize].fill(1);
@@ -1003,7 +1446,7 @@ fn differs_in(x: &mut Compact, e: usize, l: usize, r: Rect, k: i32) -> i32 {
     }
     {
         let _edges = InkEdgesScope::new(x.edges[e]);
-        render_layers(&mut x.layer[e][l], x.p, r, x.dpi, if l != 0 { PAGE_LAYER_INK } else { PAGE_LAYER_ALL }, Some(&*x.drop), k, Some(&mut x.ps), None);
+        render_layers(&mut x.layer[e][l], x.p, r, x.dpi, if l != 0 { PAGE_LAYER_INK } else { PAGE_LAYER_ALL }, Some(&*x.drop), k, Some(&mut x.ps), None, true);
     }
     let mut same = true;
     let c = &mut x.layer[e][l];
@@ -1199,6 +1642,10 @@ fn compact_start(x: &mut Compact) -> i32 {
 /// (stroke_may_be_solid), a stroke is left out only when that changes neither drawing, so the page reads the same
 /// after under either setting (a solid stroke's black pixel and its Smooth gray are not restored alike by an
 /// eraser's soft rim). Such a page takes up to twice the time and two more page-size canvases.
+///
+/// User layers (2.4, #408): the page is judged with every layer shown (render_layers' hidden_too), so a hidden layer's
+/// ink is kept exactly when it would be kept shown. Pages with layers stay out of compaction for now in every version
+/// (their markers' ext bytes: bgwork_compact.rs holds_newer_data), so this is only what a later version starts from.
 pub fn page_droppable(p: &Page, dpi: f32, drop: &mut [bool]) -> i32 {
     let ns = p.strokes.len();
     let mut any = false;
