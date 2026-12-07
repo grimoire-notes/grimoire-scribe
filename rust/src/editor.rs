@@ -20951,6 +20951,178 @@ mod tests {
         assert_eq!(names, ["Sticker 1", "Sticker 2", "Sticker 9"]);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    // ---- pixel art (issue #406) ----
+
+    // A pen tap (down and up) at screen point (x, y).
+    fn pen_tap_at(a: &mut App, (x, y): (f32, f32), t: u32) {
+        pen_event(a, InType::PenDown, false, x, y, t);
+        pen_event(a, InType::PenUp, false, x, y, t + 30);
+    }
+
+    // A finger tap at the pixel editor's control `name` (pixelart.rs pixel_point).
+    fn pixel_tap(a: &mut App, name: &str) {
+        let (x, y) = pixel_point(&ed_ref(a).pix, name).unwrap_or_else(|| panic!("no pixel.{name}"));
+        finger(a, InType::TouchDown, x, y);
+        finger(a, InType::TouchUp, x, y);
+        app_flush(a);
+    }
+
+    fn pixel_cell(a: &App, x: i32, y: i32) -> String {
+        pixel_probe(&ed_ref(a).pix, &format!("cell.{x}.{y}")).unwrap()
+    }
+
+    // The pixel editor, from the Stickers sheet's New pixel art: the pen paints cells (a drag walks every cell between
+    // its samples), each gesture an undo step of its own, white with the white swatch; a fill undone; the fast
+    // refreshes cleaned once the pen has gone. Place closes it and the piece lands in the middle of the view,
+    // selected with its white cells, drawn as a fresh drawing draws it, one undo step that takes it all away; dragged,
+    // its white cells go with it. Opened again, it starts on an empty grid.
+    #[test]
+    fn pixel_place_lands_selected_in_one_undo_step() {
+        let root = fhold_root("pixel-place");
+        let mut a = fshape_app();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        stickers_open(&mut a);
+        assert!(ed_ref(&a).stk.open);
+        let (x, y) = stickersheet_point(&ed_ref(&a).stk, "pixel").expect("New pixel art in the header");
+        finger(&mut a, InType::TouchDown, x, y);
+        finger(&mut a, InType::TouchUp, x, y);
+        app_flush(&mut a);
+        let s = ed_ref(&a);
+        assert!(s.pix.open && !s.stk.open);
+        assert_eq!(pixel_probe(&s.pix, "grid").as_deref(), Some("32x32"));
+        assert!(editor_bar_groups(&a).is_none() && rect_is_empty(editor_live_panel(&a)), "it covers the page and its bar");
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let q = pt(&a, "cell.1.1");
+        pen_tap_at(&mut a, q, 1000);
+        let ((x0, y0), (x1, y1)) = (pt(&a, "cell.2.5"), pt(&a, "cell.9.5"));
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 1100);
+        pen_event(&mut a, InType::PenMove, false, x1, y1, 1110);
+        pen_event(&mut a, InType::PenUp, false, x1, y1, 1120);
+        assert_eq!(pixel_cell(&a, 1, 1), "15");
+        assert!((2..=9).all(|x| pixel_cell(&a, x, 5) == "15") && pixel_cell(&a, 10, 5) == "0");
+        assert_eq!(pixel_depths(&ed_ref(&a).pix), (2, 0));
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "worn").as_deref(), Some("1"));
+        // white: the swatch, a pen tap
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1200);
+        pixel_tap(&mut a, "swatch.0");
+        let q = pt(&a, "cell.4.8");
+        pen_tap_at(&mut a, q, 1300);
+        assert_eq!(pixel_cell(&a, 4, 8), "16");
+        // a fill of the empty cells, undone
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1400);
+        pixel_tap(&mut a, "tool.fill");
+        pixel_tap(&mut a, "swatch.5");
+        let q = pt(&a, "cell.20.20");
+        pen_tap_at(&mut a, q, 1500);
+        assert_eq!((pixel_cell(&a, 20, 20), pixel_cell(&a, 0, 0), pixel_cell(&a, 4, 8)), ("5".into(), "5".into(), "16".into()));
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1600);
+        pixel_tap(&mut a, "undo");
+        assert_eq!((pixel_cell(&a, 20, 20), pixel_probe(&ed_ref(&a).pix, "count").unwrap()), ("0".into(), "10".into()));
+        assert_eq!(pixel_depths(&ed_ref(&a).pix), (3, 1));
+        // the clean, after the pause
+        editor_tick(&mut a, now_ms().wrapping_add(2000));
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "worn").as_deref(), Some("0"));
+        // Place
+        pixel_tap(&mut a, "place");
+        let s = ed_ref(&a);
+        assert!(!s.pix.open);
+        assert_eq!(s.sel.state, SelState::Selected);
+        let p = s.open_page().unwrap();
+        let cells: Vec<&Stroke> = p.strokes[before..].iter().map(|b| &**b).collect();
+        assert_eq!(cells.len(), 3, "a run each and the white cell");
+        assert!(cells.iter().all(|st| stroke_cells(st)));
+        assert!(stroke_is_erase(cells[0]) && cells[0].ext[1] == 0, "the white cell first, on no floor");
+        assert_eq!(s.sel.ids.len(), 3, "selected with its white cell");
+        let b = s.sel.box_;
+        let (vx, vy) = (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0);
+        let n = brush_cell_steps(&cells[1].params);
+        let half = n as f32 * mm_to_px(CELL_MM, a.dpi);
+        assert!((b.x as f32 + b.w as f32 / 2.0 - vx).abs() <= half && (b.y as f32 + b.h as f32 / 2.0 - vy).abs() <= half, "centred: {:?}", b);
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        assert!(canvas_fresh(&a));
+        assert!(layers_ok(&mut a));
+        // a drag takes the white cell along
+        let white0 = ed_ref(&a).open_page().unwrap().strokes.iter().find(|st| stroke_is_erase(st)).map(|st| st.bbox).unwrap();
+        let (sx, sy) = on_screen(&a, (b.x + b.w / 2) as f32, (b.y + b.h / 2) as f32);
+        pen_event(&mut a, InType::PenDown, false, sx, sy, 3000);
+        for k in 1..=10 {
+            pen_event(&mut a, InType::PenMove, false, sx + 12.0 * k as f32, sy, 3000 + 10 * k as u32);
+        }
+        pen_event(&mut a, InType::PenUp, false, sx + 120.0, sy, 3200);
+        app_flush(&mut a);
+        let p = ed_ref(&a).open_page().unwrap();
+        let whites: Vec<Rect> = p.strokes.iter().filter(|st| stroke_is_erase(st)).map(|st| st.bbox).collect();
+        assert_eq!(whites.len(), 1, "no white cell left behind");
+        assert!(whites[0].x > white0.x && whites[0].y == white0.y, "{:?} from {:?}", whites[0], white0);
+        assert_eq!(ed_ref(&a).sel.ids.len(), 3);
+        assert!(canvas_fresh(&a));
+        // two steps back: the page as it was
+        undo_redo(&mut a, true);
+        undo_redo(&mut a, true);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert!(canvas_fresh(&a));
+        // opened again (the `pixel` action): an empty grid, the piece having been placed
+        sel_off(&mut a);
+        assert!(editor_shortcut(&mut a, SHORTCUT_PIXEL));
+        assert!(ed_ref(&a).pix.open);
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"));
+        // Back closes it
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert!(!ed_ref(&a).pix.open);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // On a read-only page the pixel editor opens (from its action), Place says why it does nothing and the editor
+    // stays, the page and its history as they were; Save sticker works there, as "Pixel art 1". An empty grid places
+    // nothing either. A Custom size that would crop cells asks first.
+    #[test]
+    fn pixel_place_is_refused_on_a_read_only_page() {
+        let root = fhold_root("pixel-readonly");
+        let mut a = fshape_app();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        pixel_show(&mut a);
+        pixel_tap(&mut a, "place");
+        assert!(ed_ref(&a).pix.open && a.toast.as_str().contains("paint"), "{}", a.toast.as_str());
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let q = pt(&a, "cell.30.30");
+        pen_tap_at(&mut a, q, 1000);
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1100);
+        ed(&mut a).open_page_mut().unwrap().readonly = true;
+        app_toast_dismiss(&mut a);
+        pixel_tap(&mut a, "place");
+        assert!(ed_ref(&a).pix.open);
+        assert_eq!(a.toast.as_str(), tr(K_READONLY_MSG));
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert_eq!(undo_depth(&mut a), depth);
+        // Save sticker
+        app_toast_dismiss(&mut a);
+        pixel_tap(&mut a, "save");
+        assert!(a.toast.as_str().contains("Pixel art 1"), "{}", a.toast.as_str());
+        let list = stickers_list();
+        assert_eq!(list.len(), 1);
+        let g = sticker_read(&list[0].file).unwrap();
+        assert!(g.strokes.len() == 1 && stroke_cells(&g.strokes[0]));
+        // Custom 16 x 16: cell (30, 30) would go, so it asks; Resize crops
+        pixel_tap(&mut a, "size.custom");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "custom").as_deref(), Some("32x32"));
+        pixel_tap(&mut a, "w-8");
+        pixel_tap(&mut a, "w-8");
+        pixel_tap(&mut a, "h-8");
+        pixel_tap(&mut a, "h-8");
+        pixel_tap(&mut a, "ok");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "card").as_deref(), Some("lose"));
+        pixel_tap(&mut a, "ok");
+        let s = &ed_ref(&a).pix;
+        assert_eq!((pixel_probe(s, "grid").unwrap(), pixel_probe(s, "count").unwrap(), pixel_probe(s, "card").unwrap()), ("16x16".into(), "0".into(), "none".into()));
+        pixel_tap(&mut a, "undo");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "grid").as_deref(), Some("32x32"));
+        assert_eq!(pixel_cell(&a, 30, 30), "15");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 pub fn editor_map_point(a: &App, spec: &str) -> Option<(f32, f32)> {
