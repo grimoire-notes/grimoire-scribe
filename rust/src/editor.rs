@@ -21350,8 +21350,10 @@ mod tests {
         assert_eq!(ink.len(), 2);
         for (x, was) in ink.iter().zip(&before[..2]) {
             assert!(x.tool == TOOL_MARKER && stroke_tip(x) == brush_tip_current(TOOL_MARKER) && params_same(&x.params, &pen));
+            // (the tip aside: the marker's new strokes take its real-ink tip since 2.4, #388, and so does Apply pen)
             let mut back = (*x).clone();
             (back.tool, back.params) = (was.tool, was.params);
+            back.ext[2] = (back.ext[2] & 0xF0) | (was.ext[2] & 0x0F);
             assert!(same_stroke(&back, was), "its points, seed and ext kept");
         }
         assert_eq!(s.sel.ids, ink.iter().map(|x| stroke_id(x)).collect::<Vec<_>>(), "the selection follows its ink");
@@ -21384,8 +21386,9 @@ mod tests {
     }
 
     // Apply pen's pen is the one ink is drawn with: with the eraser in use, the pen the tool button shows; the Ink pen
-    // as every stroke in memory has it (tool TOOL_INK_PEN, its first tip), which the page file holds as the
-    // fineliner's with tip variant TIP_FINELINER_INK; and white ink drawn or not, the selection stays ink.
+    // as every stroke in memory has it (tool TOOL_INK_PEN, its current tip: the real-ink tip since 2.4, #388), which the
+    // page file holds as the fineliner's with tip variant TIP_FINELINER_INK_WET; and white ink drawn or not, the
+    // selection stays ink.
     #[test]
     fn apply_pen_takes_the_pen_ink_is_drawn_with() {
         let root = fhold_root("restyle-ink");
@@ -21407,7 +21410,7 @@ mod tests {
         let p = ed_ref(&a).open_page().unwrap();
         assert_eq!(p.strokes.len(), 2);
         for x in &p.strokes {
-            assert!(x.tool == TOOL_INK_PEN && stroke_tip(x) == 0 && stroke_is_ink(x));
+            assert!(x.tool == TOOL_INK_PEN && stroke_tip(x) == brush_tip_current(TOOL_INK_PEN) && stroke_is_ink(x));
             assert!(params_same(&x.params, &a.settings.tools[TOOL_INK_PEN.0 as usize]));
         }
         let mut file = Vec::new();
@@ -21416,8 +21419,8 @@ mod tests {
         assert_eq!(page_deserialize(&file, &mut back), 0);
         let back = back.unwrap();
         // (the first record, after the 16 bytes every page starts with and the stroke count: tool 6, ext[2] the Ink
-        // pen's variant; read back as the Ink pen)
-        assert_eq!((file[20], file[23]), (TOOL_FINELINER.0 as u8, TIP_FINELINER_INK));
+        // pen's real-ink variant; read back as the Ink pen)
+        assert_eq!((file[20], file[23]), (TOOL_FINELINER.0 as u8, TIP_FINELINER_INK_WET));
         assert!(back.strokes.iter().zip(&p.strokes).all(|(x, y)| same_stroke(x, y)));
         assert!(canvas_fresh(&a));
         std::fs::remove_dir_all(root).unwrap();
