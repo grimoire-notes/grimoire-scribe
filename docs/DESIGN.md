@@ -2511,11 +2511,40 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   with the fresh seed a cut gives it), the parts outside left as they were. The button is greyed, and its tap does
   nothing, while no selected stroke would change (`restyle_changes`: another tool, another tip, any field's bits),
   so it never makes an empty undo step. Its label, "Apply pen", is the row's shortest that says what it does; the
-  row shares the bar's width in proportion to each label's need, so on the smallest screen (1404x1872) Classic still
-  draws all five at the usual 44 px and Gothic at 34.8 px, the size the turns alone already had there (select.rs
-  `apply_pen_fits_the_second_row`, six sizes, both styles); the bar's size is the turns' bar's. Probes:
+  row shares the bar's width in proportion to each label's need, so on the smallest screen (1404x1872) Classic drew
+  all five at the usual 44 px and Gothic at 34.8 px, the size the turns alone already had there; with Save sticker
+  the sixth (below) Classic draws the row at 37.5 px (35.5 on 1404x1872) and Gothic still at 34.8 (select.rs
+  `apply_pen_fits_the_second_row`, six sizes, both styles); the bar's size is the turns' bar's. A share narrower
+  than its label needs on two lines at the small size (`ui_button_two_line_w`: a translation's longest line at its
+  best break) is raised to that width, the other shares paying in proportion, so no word is cut
+  (`the_second_row_cuts_no_word_in_translations`: Spanish on 1404x1872 had cut Aplicar herramienta). Probes:
   `editor.sel_restyle` (1 while Apply pen acts), `editor.sel_tools` (the selected ink's tools, each once, in page
   order). Log: `lasso: restyle tool=<tool> changed=<strokes>`.
+- Stickers (2.4, issue #403; stickers.rs, stickersheet.rs, select.rs `sel_save_sticker`, `sel_place_sticker`,
+  `sel_paste_group`): a selection saved to place again. Save sticker, the second row's second button
+  (`SelBtn::SaveSticker`, `tap panel select.save-sticker`), lifts the selection as Copy lifts it (`sel_lift_visible`,
+  the part of `sel_copy` both share: the visible selected ink and its carried erasing, the page left as it was) and
+  writes it at once as `root/stickers/Sticker N.qpg` (docs/FORMAT.md, Stickers): its ink box moved to the origin
+  (lasso.rs `translated`, floor markers left in place), no links (the owner: a placed sticker is ordinary ink; the
+  toast says "without its links" when it had some), no source. It is no edit: no undo step, the selection stays,
+  and a read-only page saves too. The tool picker's Stickers, left of Select in its title row (not in Pin mode),
+  opens the Stickers sheet in the Paper sheet's place and grid (`paper_sheet_rect`, as the Templates sheet): the
+  library newest first, a page of tiles at a time, an empty state that says how a sticker is made. Previews are drawn
+  in the editor's own process, one tile a tick from the editor's tick while no contact is down: the sticker read and
+  drawn by plain `page_render` (which reads the pens as it goes, so a dense sticker never stalls the pen), fitted into
+  its tile and never enlarged, kept while its page of tiles is on screen; the tiles drawn go to the panel together,
+  every 300 ms at most or with the page's last (`stickersheet_tick`). No preview is kept on disk. A sticker that does
+  not read keeps a crossed-out tile and a tap on it says why, so a later version's sticker never vanishes from the
+  list. A tap on a tile closes the sheet and places the sticker (`sel_place_sticker`): Select mode entered when it is
+  off (left again if the page refuses), then the paste's own path with the view's centre as its spot
+  (`sel_paste_group`, the part of `sel_paste` after the clipboard's read: `lasso_place` and `add_placed`, so a
+  sticker lands on the layer a paste lands on and the layers editor's contract holds), selected, one undo step. A
+  read-only page refuses the sheet, as it refuses Paper. Renaming and deleting are Files': `stickers` is one of
+  Grimoire's folders for the user's files (fsview.rs `OWN_WRITABLE`, `write_zone`), so Rename, Delete and Restore
+  work there as in `templates/`. Probes: `stickers.count` (the folder's, any screen), `stickers.sheet`,
+  `stickers.names`, `stickers.ready`, `stickers.failed`, `stickers.page`, `stickers.pages`. Log: `lasso: sticker
+  saved n= carried= ms=`, `stickers: saved one (<strokes> strokes, <bytes> bytes)`, `stickers: the sheet opened on
+  <n> stickers`, `stickers: a sticker placed n= ms=`; names never.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
   stroke is judged by (`judged_samples`, shared with the lift; lengths in fixed point, 1/64 px) keeps its
   winding as the integer sum of the lasso's edges' contributions, computed with the one crossing expression

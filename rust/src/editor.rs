@@ -20481,7 +20481,7 @@ mod tests {
         tool_params_default(TOOL_BALLPOINT, &mut prm);
         let mut e = stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_BALLPOINT, 0x51));
         for i in 0..6 {
-            stroke_append(&mut e, &PenSample { x: px - 10.0, y: py - 30.0 + 6.0 * i as f32, pressure: 0.8, ..Default::default() }, 300.0);
+            stroke_append(&mut e, &PenSample { x: px - 10.0, y: fmla(6.0, i as f32, py - 30.0), pressure: 0.8, ..Default::default() }, 300.0);
         }
         page_add(page, e);
         render_page_full(a);
