@@ -32,8 +32,8 @@ fn defaults_and_exact_modifiers() {
     check!(m.count == starter_lines() && m.rejected == 0);
     check!(shortcuts_lookup(&m, false, 2, 0) == SHORTCUT_TOOL_BASE + TOOL_PENCIL.0);
     // 1 to 9 in the tool picker's order: 3 the charcoal, 4 the ballpoint, 7 the Spray (the fountain pen's through 2.3).
-    // (The tenth pen, the Shader, 2.4, has no key: 0 is the eraser's.)
-    for i in 0..TOOL_PENS - 1 {
+    // (The Shader, the Highlighter's tip since 2.4, has no key: 9 picks the Highlighter with its tip in use.)
+    for i in 0..TOOL_PENS {
         check!(
             shortcuts_lookup(&m, false, 2 + i as i32, 0) == SHORTCUT_TOOL_BASE + TOOL_ORDER[i].0
         );
@@ -174,7 +174,7 @@ fn every_action_by_name() {
         named += 1;
         check!(shortcut_action(name) == a);
     }
-    check!(named == 10 + 8 + 27 + 22 + 4 + 2 - 1 + 3 + 7 + 1 + 5 + 3 + 2 + 1 + 1 + 1); // (+1: pixel, 2.4's pixel editor, issue #406) (+1: tool:shader, 2.4's tenth pen, issue #400) (+1: symmetry, 2.4) (+3: size-smaller, size-larger and quick-size, 2.2) (+2: files and home, 2.2) (+7: save, back, two-finger-up, new-notebook, new-folder, share and settings, 2.0.0-beta.2's keyboard scheme; +1: select-all; +5: the Graph's graph-view and four pans) (+3: select, select-exact and new-pages, 2.0.0-beta.2) the tools, the first actions, and 2.0.0-beta.5 (the clock corner two, the Index five, the swipe-adds-a-page toggle; Rust only); 2.0.0-rc.8 reads "index" only as another name for the Graph (index-map)
+    check!(named == 10 + 8 + 27 + 22 + 4 + 2 - 1 + 3 + 7 + 1 + 5 + 3 + 2 + 1 + 1 + 1); // (+1: pixel, 2.4's pixel editor, issue #406) (+1: tool:shader, 2.4's Highlighter tip, issue #400) (+1: symmetry, 2.4) (+3: size-smaller, size-larger and quick-size, 2.2) (+2: files and home, 2.2) (+7: save, back, two-finger-up, new-notebook, new-folder, share and settings, 2.0.0-beta.2's keyboard scheme; +1: select-all; +5: the Graph's graph-view and four pans) (+3: select, select-exact and new-pages, 2.0.0-beta.2) the tools, the first actions, and 2.0.0-beta.5 (the clock corner two, the Index five, the swipe-adds-a-page toggle; Rust only); 2.0.0-rc.8 reads "index" only as another name for the Graph (index-map)
     let path = format!("{}/shortcuts-new.ini", tl_tmp());
     let text = "pad.L2=hold-eraser\npad.R2=eraser-mode\npad.600=clear-page\npad.601=first-page\n\
                 pad.602=last-page\npad.603=new-page\npad.604=fit-page\npad.605=pages\n\

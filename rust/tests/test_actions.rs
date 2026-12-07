@@ -49,8 +49,9 @@ fn registry_names_groups_and_labels() {
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
     let mut all = Vec::new();
-    // (the tools offered: the retired fineliner has no action, its name reads as the Ink pen's)
-    for t in TOOL_ORDER {
+    // (the tools offered: the retired fineliner has no action, its name reads as the Ink pen's; the Shader, the
+    // Highlighter's tip since 2.4, #400, has its own, tool:shader)
+    for t in TOOL_ORDER.iter().chain([TOOL_SHADER].iter()) {
         all.push(SHORTCUT_TOOL_BASE + t.0);
     }
     check!(action_info(SHORTCUT_TOOL_BASE + TOOL_FINELINER.0).is_none());
@@ -66,7 +67,7 @@ fn registry_names_groups_and_labels() {
     for name in old_names {
         check!(action_by_name(name) != SHORTCUT_NONE);
     }
-    // (94 since 2.4's Shader, issue #400, the tenth pen; 95 since 2.4's Symmetry, issue #401; 96 since 2.4's Pixel art, issue #406)
+    // (94 since 2.4's Shader, issue #400, the Highlighter's tip, bound by name; 95 since 2.4's Symmetry, issue #401; 96 since 2.4's Pixel art, issue #406)
     check!(all.len() == 96);
     check!(i18n_set("en"));
     for id in all.iter().copied() {

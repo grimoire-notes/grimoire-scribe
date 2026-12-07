@@ -5,15 +5,18 @@
 - Share over Wi-Fi: the page in the browser shows the folders as cards (the newest notebook's thumbnail, the
   folder's name, how many notebooks, its zip), and a tap opens the folder's own page with its notebooks and a way
   back, instead of every notebook on one long page. Notebooks in no folder stay on the first page (#386).
-- **The Shader** (#400): a new pen for shading and tone, the tool picker's tenth, alone on its last row after the
-  Highlighter. It lays a broad, soft, see-through gray wash, 4 to 5.6 mm with the pressure (five sizes from 2.8 to
-  11 mm on its button), a little wider on its side. One pass is a light gray, about a quarter to a third of the way to
-  black; passes of separate strokes build up where they overlap, but a stroke never darkens itself where it doubles
-  back, and writing under it stays black. It lands on the screen's grays without bands, and Ink edges' Solid leaves it
-  gray. With white ink it erases as the Highlighter's white does. It has no digit on the starter keyboard map and no row
-  in Buttons: bind tool:shader by name. Older versions show its strokes as Highlighter strokes. Previews, cards and
-  kept drawings are drawn again once after the update. New text: Shader, in Spanish Sombreador; Polish and Japanese
-  show it in English until their translator's text comes.
+- **The Shader** (#400): a new tip of the Highlighter for shading and tone. Hold the Highlighter's button: its sizes
+  card has a second row with its two tips, its own edge and the Shader. The tool picker stays nine pens in three rows;
+  with the Shader chosen, the picker's Highlighter, key 9, next and previous tool and a pen button set to the
+  Highlighter draw with the Shader until the edge is chosen again. The Shader keeps its own sizes and Pen feel, apart
+  from the Highlighter's. It lays a broad, soft, see-through gray wash, 4 to 5.6 mm with the pressure (five sizes from
+  2.8 to 11 mm on its card), a little wider on its side. One pass is a light gray, about a quarter to a third of the
+  way to black; passes of separate strokes build up where they overlap, but a stroke never darkens itself where it
+  doubles back, and writing under it stays black. It lands on the screen's grays without bands, and Ink edges' Solid
+  leaves it gray. With white ink it erases as the Highlighter's white does. tool:shader, bound by name, picks the
+  Highlighter with the Shader tip. Older versions show its strokes as Highlighter strokes. Previews, cards and kept
+  drawings are drawn again once after the update. New text: Shader, in Spanish Sombreador; Polish and Japanese show it
+  in English until their translator's text comes.
 - **Pencil grades** (#393). The Pencil's sizes are pencil grades: 2H, HB, 2B, 4B and 6B. Each writes the lead's
   width, darkness and grain together (2H fine, light and grainy; 6B broad, dark and filled), and the sizes card and
   the size keys' toast say the grade. HB is the Pencil as it was, so an untouched pencil draws as before; a pencil

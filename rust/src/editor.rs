@@ -3456,8 +3456,9 @@ fn peek_view(aw: i32, ah: i32, pgw: i32, pgh: i32, fit: bool) -> (f32, f32, f32)
 
 // ---- tool picker ----
 
-// Its pens: tool_order's first TOOL_PENS (brush.h), three to a row (the tenth, the Shader, alone on the fourth since
-// 2.4), which the picker's next and previous go through in the same order, 1 to 10 (panel.h, picker_step).
+// Its pens: tool_order's first TOOL_PENS (brush.h), three to a row, which the picker's next and previous go through
+// in the same order, 1 to 9 (panel.h, picker_step). The Highlighter stands for its tips too (2.4, #400: the Shader is
+// one, which its card picks): it is selected while either is in use, and picks the one its tip is set to.
 const N_DRAW_TOOLS: usize = TOOL_PENS;
 
 // The ink row under the pens: one choice each, the pens drawing black ink or white (erase strokes:
@@ -3608,8 +3609,8 @@ fn draw_tools(a: &mut App) {
         let name = if t == TOOL_MECH_PENCIL { c_("tool", "Mechanical") }
                    else if t == TOOL_CALLIGRAPHY { c_("tool", "Calligraphy") }
                    else { tool_label(t) };
-        // Selected: the pen in use, or in Pin mode a pen pinned.
-        let sel = if s.pin_mode { settings_pinned(st, t) } else { st.current_tool == t };
+        // Selected: the pen in use, or in Pin mode a pen pinned (the Highlighter: either of its tips).
+        let sel = if s.pin_mode { settings_pinned(st, settings_tool_pen(st, t)) } else { picker_tool(st.current_tool) == t };
         ui_button(c, r, ui_tool_icon(t.0), name, if sel { ButtonStyle::Selected } else { ButtonStyle::Plain },
         );
         hits_add(&mut s.tools_hits, r, P_PICK_TOOL, t.0);
@@ -7450,6 +7451,19 @@ fn qs_result(a: &mut App, r: QsResult, d: Rect) {
             compose(a, r);
             app_invalidate(a, r, RefreshMode::Ui);
         }
+        // (one of the Highlighter's tips, #400: the Highlighter draws with it from now on, the pen in use (the card's,
+        // since the hold) and wherever else the Highlighter is on the toolbar; the card stays up, now the tip's own,
+        // its sizes and header that tool's; the toolbar shows the tip's icon)
+        QsResult::Tip(t) => {
+            settings_highlighter_tip_set(&mut a.settings, t);
+            let s = ed(a);
+            s.qs_save = 1;
+            s.qs.tool = t;
+            s.qs.lay = quicksize_layout(t, s.qs.rect);
+            let r = rect_union(s.qs.rect, s.panel);
+            compose(a, r);
+            app_invalidate(a, r, RefreshMode::Ui);
+        }
         QsResult::Mode(m) => {
             a.settings.eraser_mode = m;
             let s = ed(a);
@@ -9917,7 +9931,8 @@ fn tools_tap(a: &mut App) {
             app_invalidate(a, r, RefreshMode::Ui);
         }
         P_PICK_TOOL => {
-            let t = ToolKind(h.arg);
+            // (the Highlighter is the one its tip is set to, its edge or the Shader: 2.4, #400)
+            let t = settings_tool_pen(&a.settings, ToolKind(h.arg));
             if ed(a).pin_mode {
                 toggle_pin(a, t); // (the panel and the picker drawn again, or a toast at the cap)
                 return;
@@ -11986,8 +12001,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         open_menu(a, action);
         return true;
     }
-    // With the picker closed its next and previous switch through its ten pens, and next and
-    // previous tool through the panel's (or the ten, with fewer than two there): either picks as
+    // With the picker closed its next and previous switch through its nine pens, and next and
+    // previous tool through the panel's (or the nine, with fewer than two there): either picks as
     // its pen's button would, a pinned pen lighting its pin, another going to the tool button.
     if action == SHORTCUT_NEXT_TOOL || action == SHORTCUT_PREV_TOOL {
         action = SHORTCUT_TOOL_BASE + panel_step(&a.settings, action == SHORTCUT_NEXT_TOOL).0;
@@ -11996,12 +12011,25 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     }
     if action >= SHORTCUT_TOOL_BASE && action < SHORTCUT_TOOL_BASE + TOOL_COUNT as i32 {
         sel_off(a);
-        let t = ToolKind(action - SHORTCUT_TOOL_BASE);
+        // The Highlighter's action picks it with its tip in use; tool:shader picks it with the Shader, which is its
+        // tip from then on, wherever it shows (2.4, #400).
+        let mut t = ToolKind(action - SHORTCUT_TOOL_BASE);
+        let tip_moved = t == TOOL_SHADER && settings_tool_pen(&a.settings, t) != t;
+        let was = a.settings.current_tool;
+        if tip_moved {
+            settings_highlighter_tip_set(&mut a.settings, t);
+        }
+        t = settings_tool_pen(&a.settings, t);
         if t != TOOL_ERASER && !settings_pinned(&a.settings, t) {
             a.settings.draw_tool = t;
         }
         panel_act(a, Hit { id: P_TOOL, arg: t.0, ..Default::default() },
         );
+        // (the Highlighter in use took the Shader tip: panel_act found its pen in use already)
+        if tip_moved && HIGHLIGHTER_TIPS.contains(&was) {
+            settings_save(&a.settings);
+            repaint_panel(a, RefreshMode::Ui);
+        }
     } else if action == SHORTCUT_UNDO || action == SHORTCUT_REDO {
         panel_act(a, Hit { id: if action == SHORTCUT_UNDO { P_UNDO } else { P_REDO }, ..Default::default() },
         );
@@ -20375,6 +20403,58 @@ mod tests {
         if still.iter().any(|&v| v != 0 && v != 255) {
             assert!(landed.iter().any(|&v| v != 0 && v != 255), "its grays come back on release");
         }
+    }
+
+    // The tool picker's pens are nine, three rows of three under its title and above its ink row, 768 px tall at 300
+    // dpi to the inks as before 2.4 (the Shader is the Highlighter's tip, #400, no pen of the picker's own), then the
+    // Symmetry row (#401) and the Saved pens section (#397), 998 px with no saved pen: the picker's order,
+    // left to right and down, each a P_PICK_TOOL hit, none of them the Shader's. With the Shader the pen in use (the
+    // Highlighter's tip), the Highlighter's button is the one drawn selected, and in Pin mode a pinned Shader is the
+    // Highlighter pinned.
+    #[test]
+    fn the_picker_is_three_rows_of_three() {
+        let mut a = app(1860, 2480, 1860, 2480);
+        settings_default(&mut a.settings);
+        a.settings.current_tool = TOOL_PENCIL;
+        a.settings.draw_tool = TOOL_PENCIL;
+        let s = ed(&mut a);
+        s.panel = Rect { x: 1860 - 156, y: 220, w: 128, h: 1520 };
+        s.tools_y = 220;
+        s.tools_open = true;
+        draw_tools(&mut a);
+        let s = ed_ref(&a);
+        assert_eq!(s.tools_rect.h, 768 + ui_px(16.0) + ui_px(120.0) + savedpens_height(0));
+        assert_eq!(s.tools_rect.h, 998);
+        let pens: Vec<Hit> = s.tools_hits.h.iter().filter(|h| h.id == P_PICK_TOOL).copied().collect();
+        assert_eq!(pens.len(), 9);
+        assert!(pens.iter().zip(TOOL_ORDER[..TOOL_PENS].iter()).all(|(h, t)| h.arg == t.0));
+        let mut rows: Vec<i32> = pens.iter().map(|h| h.r.y).collect();
+        rows.dedup();
+        let mut cols: Vec<i32> = pens.iter().map(|h| h.r.x).collect();
+        cols.sort();
+        cols.dedup();
+        assert_eq!((rows.len(), cols.len()), (3, 3));
+        assert!(pens.chunks(3).all(|row| row.iter().all(|h| h.r.y == row[0].r.y)));
+        let inks: Vec<Hit> = s.tools_hits.h.iter().filter(|h| h.id == P_PICK_INK).copied().collect();
+        assert!(inks.len() == 2 && inks.iter().all(|i| i.r.y > pens[8].r.y + pens[8].r.h));
+        assert!(rect_contains_rect(s.tools_rect, rect_union(pens[0].r, inks[1].r)));
+        // The Shader in use: the Highlighter's button drawn selected, the others plain (its dark fill)
+        let hl = pens[TOOL_PENS - 1].r;
+        let pencil = pens[0].r;
+        let dark = |a: &App, r: Rect| (r.y + 8..r.y + r.h - 8).flat_map(|y| (r.x + 8..r.x + r.w - 8).map(move |x| (x, y))).filter(|&(x, y)| a.screen.px[(y * a.screen.stride + x) as usize] < 128).count();
+        let (hl_off, pencil_on) = (dark(&a, hl), dark(&a, pencil));
+        settings_highlighter_tip_set(&mut a.settings, TOOL_SHADER);
+        a.settings.current_tool = TOOL_SHADER;
+        draw_tools(&mut a);
+        assert!(dark(&a, hl) > hl_off && dark(&a, pencil) < pencil_on, "the Highlighter selected, the pencil not");
+        assert!(ed_ref(&a).tools_hits.h.iter().all(|h| !(h.id == P_PICK_TOOL && h.arg == TOOL_SHADER.0)));
+        // Pin mode: the Shader pinned is the Highlighter pinned
+        a.settings.pins[0] = TOOL_SHADER;
+        a.settings.npins = 1;
+        a.settings.current_tool = TOOL_PENCIL;
+        ed(&mut a).pin_mode = true;
+        draw_tools(&mut a);
+        assert!(dark(&a, hl) > hl_off, "the pinned Shader shows as the Highlighter pinned");
     }
 
     #[test]

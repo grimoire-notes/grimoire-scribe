@@ -3,7 +3,10 @@
 //! contact that opened the card onto one and lifting there, sets the tool's width and closes the card. The eraser's card has a second row, Whole strokes / Precise / Area (Area since 2.4, issue #399).
 //! The Spray's has a second row of its five patterns (2.4, #389), each drawn as a short spray at its width now with
 //! the pattern's name under it; a pick sets the pattern for new Spray strokes (settings.ini spray_pattern=) and,
-//! like the eraser's row, leaves the card up.
+//! like the eraser's row, leaves the card up. The Highlighter's has a second row of its two tips (2.4, #400), its own
+//! edge and the Shader's wash, each drawn as a short stroke of that tool at its own width now with its name under it;
+//! a pick makes that tip the Highlighter's (settings.ini highlighter_tip=; the pen in use with it) and leaves the card
+//! up, the card then the tip's: its sizes and its header are the picked tool's own.
 //!
 //! An editor-hosted card like linkcard.rs: it draws itself and takes the contacts, and says what was asked
 //! (QsResult); the editor does it. A size is a setting, never a page change: it writes the tool's own
@@ -18,7 +21,8 @@
 //! left, its width now at the right); 12 px; the chip row, 170 px tall: five size chips, 160 x 170 each (a white
 //! well 136 x 100 with the sample, the width under it), 16 px apart. The eraser's second row is 110 px tall,
 //! 12 px under the chips: its three modes, 277 px wide each, 16 px apart; the Spray's pattern row is a chip row
-//! again, 12 px under the first. 912 x 294 px (the eraser's 416 tall, the Spray's 476).
+//! again, 12 px under the first, and so is the Highlighter's tip row, its two chips each half the row. 912 x 294 px
+//! (the eraser's 416 tall, the Spray's and the Highlighter's 476).
 
 use crate::prelude::*;
 
@@ -26,6 +30,7 @@ use crate::prelude::*;
 const QS_CHIP: i32 = 1;
 const QS_MODE: i32 = 3;
 const QS_PATTERN: i32 = 4;
+const QS_TIP: i32 = 5;
 
 /// The chips of a card.
 pub const QS_CHIPS: usize = 5;
@@ -187,10 +192,15 @@ pub fn quicksize_size(t: ToolKind) -> (i32, i32) {
     let mut h = u(24.0) + u(64.0) + u(12.0) + u(170.0) + u(24.0);
     if t == TOOL_ERASER {
         h += u(12.0) + u(110.0);
-    } else if t == TOOL_SPRAY {
+    } else if t == TOOL_SPRAY || has_tips(t) {
         h += u(12.0) + u(170.0);
     }
     (w, h)
+}
+
+/// Whether `t`'s card has the Highlighter's tip row: the Highlighter's, or its Shader tip's (2.4, #400).
+fn has_tips(t: ToolKind) -> bool {
+    HIGHLIGHTER_TIPS.contains(&t)
 }
 
 /// Where the card for `t` goes: beside the held button `anchor`, off the panel, clear of the clock's corner and
@@ -212,6 +222,8 @@ pub struct QsLayout {
     pub modes: [Rect; QS_MODES],
     /// the Spray's patterns, TIP_SPRAY_BLOTS first (empty for another tool)
     pub patterns: [Rect; SPRAY_PATTERNS as usize],
+    /// the Highlighter's tips, HIGHLIGHTER_TIPS' order (empty for another tool)
+    pub tips: [Rect; HIGHLIGHTER_TIPS.len()],
 }
 
 pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
@@ -242,7 +254,15 @@ pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
             *c = Rect { x: x + i as i32 * (u(160.0) + u(16.0)), y: py, w: u(160.0), h: u(170.0) };
         }
     }
-    QsLayout { header, chips, modes, patterns }
+    let mut tips = [RECT_EMPTY; HIGHLIGHTER_TIPS.len()];
+    if has_tips(t) {
+        let inner = card.w - 2 * u(24.0);
+        let w = (inner - u(16.0)) / 2;
+        let ty = row_y + u(170.0) + u(12.0);
+        tips[0] = Rect { x, y: ty, w, h: u(170.0) };
+        tips[1] = Rect { x: x + w + u(16.0), y: ty, w, h: u(170.0) };
+    }
+    QsLayout { header, chips, modes, patterns, tips }
 }
 
 /// The card's state while it is up (memory only).
@@ -277,6 +297,8 @@ pub enum QsResult {
     Mode(i32),
     /// a Spray pattern picked
     Pattern(u8),
+    /// one of the Highlighter's tips picked (HIGHLIGHTER_TIPS)
+    Tip(ToolKind),
     /// a control was pressed or let go without a pick: its rect (`dirty`) is to be refreshed
     Changed,
 }
@@ -316,11 +338,12 @@ fn sample_params(t: ToolKind, i: usize, base: &ToolParams, zoom: f32) -> ToolPar
     p
 }
 
-// The sample in `well` (the canvas's clip is set to it): the tool's own brush at the chip's widths, a ring for the
-// eraser, the highlighter's band and the Shader's wash over a short black line, white ink as an erase stroke on a
-// black well (the Shader's in the highlighter's texture, as its white ink draws: erase_seed).
-fn draw_sample(a: &mut App, q: &QuickSize, well: Rect, i: usize, pattern: Option<u8>) {
-    let (t, dpi) = (q.tool, a.dpi);
+// The sample in `well` (the canvas's clip is set to it): tool t's own brush at its chip i's widths (t the card's, or
+// one of the Highlighter's tips), a ring for the eraser, the highlighter's band and the Shader's wash over a short
+// black line, white ink as an erase stroke on a black well (the Shader's in the highlighter's texture, as its white
+// ink draws: erase_seed).
+fn draw_sample(a: &mut App, q: &QuickSize, t: ToolKind, well: Rect, i: usize, pattern: Option<u8>) {
+    let dpi = a.dpi;
     let white = a.settings.white && t != TOOL_ERASER;
     let width = quicksize_presets(t)[i];
     let App { screen, settings, .. } = &mut *a;
@@ -386,7 +409,7 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
         if !on {
             canvas_rect_outline(&mut a.screen, well, u(2.0), 170);
         }
-        draw_sample(a, q, well, i, None);
+        draw_sample(a, q, t, well, i, None);
         let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
         ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, &quicksize_chip_label(t, i), 1, true, if on { 255 } else { 0 });
         hits_add(&mut q.hits, r, QS_CHIP, i as i32);
@@ -426,10 +449,29 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
             if !on {
                 canvas_rect_outline(&mut a.screen, well, u(2.0), 170);
             }
-            draw_sample(a, q, well, size_chip, Some(v));
+            draw_sample(a, q, t, well, size_chip, Some(v));
             let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
             ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, spray_pattern_name(v), 1, true, if on { 255 } else { 0 });
             hits_add(&mut q.hits, r, QS_PATTERN, v as i32);
+        }
+    }
+    if has_tips(t) {
+        // The tips, each a stroke of its own tool at its own width now (the chip that matches it, else the middle
+        // one's) with the tool's name under it, the one in use (the card's) selected.
+        for (i, &k) in HIGHLIGHTER_TIPS.iter().enumerate() {
+            let r = q.lay.tips[i];
+            let on = k == t;
+            ui_button(&mut a.screen, r, IconKind::None, "", if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
+            let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: r.w - u(24.0), h: u(100.0) };
+            canvas_fill(&mut a.screen, well, if white { 0 } else { 255 });
+            if !on {
+                canvas_rect_outline(&mut a.screen, well, u(2.0), 170);
+            }
+            let size_chip = quicksize_current(k, &a.settings.tools[k.0 as usize]).unwrap_or(QS_CHIPS / 2);
+            draw_sample(a, q, k, well, size_chip, None);
+            let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
+            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, tool_label(k), 1, true, if on { 255 } else { 0 });
+            hits_add(&mut q.hits, r, QS_TIP, i as i32);
         }
     }
     card
@@ -503,14 +545,15 @@ pub fn quicksize_pointer(q: &mut QuickSize, a: &mut App, ph: i32, ev: &InEvent, 
         QS_CHIP if (0..QS_CHIPS as i32).contains(&h.arg) => QsResult::Chip(h.arg as usize),
         QS_MODE => QsResult::Mode(h.arg),
         QS_PATTERN if (0..SPRAY_PATTERNS as i32).contains(&h.arg) => QsResult::Pattern(h.arg as u8),
+        QS_TIP if (0..HIGHLIGHTER_TIPS.len() as i32).contains(&h.arg) => QsResult::Tip(HIGHLIGHTER_TIPS[h.arg as usize]),
         _ => QsResult::None,
     }
 }
 
 /// The centre of the card's control `name` for the runner's `tap panel`: `quicksize.0` to `quicksize.4`,
-/// the eraser's `quicksize.whole`, `quicksize.precise` and `quicksize.area`, and the Spray's `quicksize.blots` to
-/// `quicksize.flecks` (settings.ini's names). None for another name or
-/// a card that is not up.
+/// the eraser's `quicksize.whole`, `quicksize.precise` and `quicksize.area`, the Spray's `quicksize.blots` to
+/// `quicksize.flecks` and the Highlighter's `quicksize.edge` and `quicksize.shader` (settings.ini's names). None for
+/// another name or a card that is not up.
 pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> {
     if !q.open {
         return None;
@@ -522,6 +565,7 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
         n if q.tool == TOOL_SPRAY && SPRAY_PATTERN_NAMES.contains(&n) => {
             q.lay.patterns[SPRAY_PATTERN_NAMES.iter().position(|&m| m == n)?]
         }
+        n if has_tips(q.tool) && HIGHLIGHTER_TIP_NAMES.contains(&n) => q.lay.tips[HIGHLIGHTER_TIP_NAMES.iter().position(|&m| m == n)?],
         n => *q.lay.chips.get(n.parse::<usize>().ok()?)?,
     };
     Some(((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))
@@ -529,8 +573,9 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
 
 /// The runner's keys for the card, without "editor.quicksize.": "current" (the chip matching the tool's
 /// max width, 0 to 4, or -1), "chip.N" (its label), "rect" (`x y w h`, empty closed), "white" (1 while its
-/// samples are white on black), "mode" (the eraser's, 0, 1 or 2) and "pattern" (the Spray's, settings.ini's name,
-/// empty for another card). false for another key.
+/// samples are white on black), "mode" (the eraser's, 0, 1 or 2), "pattern" (the Spray's, settings.ini's name, empty
+/// for another card) and "tip" (the Highlighter's tip the card shows, settings.ini's name, empty for another card).
+/// false for another key.
 pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String, cap: usize) -> bool {
     let t = q.tool;
     if key == "current" {
@@ -551,6 +596,9 @@ pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String
         csnprintf!(out, cap, "%d", if q.open && t == TOOL_ERASER { st.eraser_mode } else { -1 });
     } else if key == "pattern" {
         let name = if q.open && t == TOOL_SPRAY { SPRAY_PATTERN_NAMES.get(st.spray_pattern as usize).copied().unwrap_or("") } else { "" };
+        csnprintf!(out, cap, "%s", name);
+    } else if key == "tip" {
+        let name = HIGHLIGHTER_TIPS.iter().position(|&k| q.open && k == t).map_or("", |i| HIGHLIGHTER_TIP_NAMES[i]);
         csnprintf!(out, cap, "%s", name);
     } else {
         return false;
@@ -914,5 +962,46 @@ mod tests {
         assert!(quicksize_probe(&q, &st, "chip.4", &mut out, 64));
         assert_eq!(out, "6B");
         assert!(!quicksize_probe(&q, &st, "nope", &mut out, 64));
+    }
+
+    /// The Highlighter's card, and its Shader tip's (2.4, #400): a second row of two chips, its edge and the Shader in
+    /// HIGHLIGHTER_TIPS' order, each half the row, under the size chips and inside the card, 476 tall as the
+    /// Spray's; the probe and the runner name them by settings.ini's names; no other card has them. The card's
+    /// sizes are its own tool's (the Shader's five are not the highlighter's).
+    #[test]
+    fn the_highlighters_card_offers_its_tips() {
+        up();
+        let button = Rect { x: 1700, y: 600, w: 112, h: 112 };
+        let panel = Rect { x: 1690, y: 220, w: 128, h: 1520 };
+        let mut st = Settings::default();
+        for k in 0..TOOL_COUNT {
+            tool_params_default(ToolKind(k as i32), &mut st.tools[k]);
+        }
+        let mut out = String::new();
+        for (i, &t) in HIGHLIGHTER_TIPS.iter().enumerate() {
+            assert_eq!(quicksize_size(t), (912, 476));
+            let mut q = QuickSize::default();
+            quicksize_open(&mut q, t, button, UP, panel, &[CORNER], 1.0);
+            let l = q.lay;
+            assert!(l.tips.iter().all(|r| rect_contains_rect(q.rect, *r) && r.y >= l.chips[0].y + 170 + 12 && r.h == 170));
+            assert!(!rect_overlaps(l.tips[0], l.tips[1]) && l.tips[0].x < l.tips[1].x && l.tips[0].w == l.tips[1].w);
+            assert_eq!((l.tips[0].x, l.tips[1].x + l.tips[1].w), (l.chips[0].x, l.chips[4].x + l.chips[4].w));
+            assert_eq!(l.patterns, [RECT_EMPTY; SPRAY_PATTERNS as usize]);
+            let (e, sh) = (quicksize_control_point(&q, "edge").unwrap(), quicksize_control_point(&q, "shader").unwrap());
+            assert!(rect_contains(l.tips[0], e.0 as i32, e.1 as i32) && rect_contains(l.tips[1], sh.0 as i32, sh.1 as i32));
+            assert!(quicksize_probe(&q, &st, "tip", &mut out, 64));
+            assert_eq!(out, HIGHLIGHTER_TIP_NAMES[i]);
+            assert!(quicksize_probe(&q, &st, "chip.0", &mut out, 64));
+            assert_eq!(out, quicksize_mm_label(quicksize_presets(t)[0]));
+        }
+        assert_ne!(quicksize_presets(TOOL_SHADER), quicksize_presets(TOOL_HIGHLIGHTER));
+        for t in [TOOL_PENCIL, TOOL_SPRAY, TOOL_ERASER] {
+            let mut q = QuickSize::default();
+            quicksize_open(&mut q, t, button, UP, panel, &[CORNER], 1.0);
+            assert_eq!(q.lay.tips, [RECT_EMPTY; 2]);
+            assert_eq!((quicksize_control_point(&q, "edge"), quicksize_control_point(&q, "shader")), (None, None));
+            assert!(quicksize_probe(&q, &st, "tip", &mut out, 64));
+            assert_eq!(out, "");
+        }
     }
 }

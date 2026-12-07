@@ -15,13 +15,13 @@ expect screen is editor
 expect editor.page_size is 2480x1860
 pentap panel tool-picker
 wait 200
-expect editor.tools_rect is 568 220 1116 1164
+expect editor.tools_rect is 568 220 1116 998
 shot 01-picker-off
 pentap panel picker.symmetry
 wait 200
 expect editor.symmetry is left-right
 expect toast is
-expect editor.tools_rect is 568 220 1116 1164
+expect editor.tools_rect is 568 220 1116 998
 shot 02-picker-left-right
 pentap panel tool-picker
 wait 200

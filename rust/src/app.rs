@@ -3224,6 +3224,11 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         csnprintf!(out, cap, "%s", SPRAY_PATTERN_NAMES.get(st.spray_pattern as usize).copied().unwrap_or(""));
         return 0;
     }
+    // The Highlighter's tip (#400), by its settings.ini name.
+    if key == "settings.highlighter_tip" {
+        csnprintf!(out, cap, "%s", HIGHLIGHTER_TIP_NAMES.get(st.highlighter_tip as usize).copied().unwrap_or(""));
+        return 0;
+    }
     if key == "light.intensity" || key == "light.warmth" || key == "light.auto" {
         if key == "light.auto" {
             csnprintf!(out, cap, "%d", light_auto());

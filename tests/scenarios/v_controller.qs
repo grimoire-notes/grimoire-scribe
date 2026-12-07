@@ -197,8 +197,7 @@ expect editor.page is 1
 expect editor.tool is pencil
 key 318 0 1
 wait 80
-# (previous tool from the pencil, with no pens pinned: the picker's last, the Shader since 2.4, #400)
-expect editor.tool is shader
+expect editor.tool is highlighter
 key 320 0 1
 wait 80
 expect editor.tool is pencil

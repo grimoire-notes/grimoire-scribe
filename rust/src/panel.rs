@@ -240,30 +240,29 @@ pub fn panel_pens(s: &Settings, out: &mut [ToolKind; PANEL_PINS_MAX + 1]) -> i32
 /// The next or previous of n pens, round from the last to the first, after the pen in use. The
 /// eraser is not one of them: from it the step is from the pen it goes back to, so erasing keeps
 /// the place. A pen in use that is not among them (settings.ini changed by hand) steps to the first
-/// or the last.
+/// or the last. The Shader is the Highlighter's place (its tip, 2.4, #400: picker_tool), and a step to the
+/// Highlighter is to it with its tip in use (settings_tool_pen).
 pub fn panel_step_among(s: &Settings, pens: &[ToolKind], next: bool) -> ToolKind {
     let n = pens.len();
     let cur = if s.current_tool == TOOL_ERASER { panel_eraser_back(s) } else { s.current_tool };
     let mut at: i32 = -1;
     for (i, p) in pens.iter().enumerate() {
-        if *p == cur {
+        if picker_tool(*p) == picker_tool(cur) {
             at = i as i32;
         }
     }
-    if at < 0 {
-        return pens[if next { 0 } else { n - 1 }];
-    }
-    pens[(at as usize + if next { 1 } else { n - 1 }) % n]
+    let to = if at < 0 { pens[if next { 0 } else { n - 1 }] } else { pens[(at as usize + if next { 1 } else { n - 1 }) % n] };
+    settings_tool_pen(s, to)
 }
 
-/// The tool picker's next or previous pen: its ten in its order (tool_order's first TOOL_PENS),
+/// The tool picker's next or previous pen: its nine in its order (tool_order's first TOOL_PENS),
 /// which picker-next and picker-previous go through.
 pub fn picker_step(s: &Settings, next: bool) -> ToolKind {
     panel_step_among(s, &TOOL_ORDER[..TOOL_PENS], next)
 }
 
 /// Next or previous tool: the pens on the panel alone, so a press never leaves them for the tool
-/// picker; with fewer than two there, the picker's ten (as picker_step).
+/// picker; with fewer than two there, the picker's nine (as picker_step).
 pub fn panel_step(s: &Settings, next: bool) -> ToolKind {
     let mut pens = [ToolKind::default(); PANEL_PINS_MAX + 1];
     let n = panel_pens(s, &mut pens);

@@ -1636,6 +1636,59 @@ fn landing_marker() {
     check!(u32::from_le_bytes([b[16], b[17], b[18], b[19]]) as usize == full.strokes.len());
 }
 
+// The Highlighter's Shader tip (2.4, issue #400) draws a Shader stroke: picked as the Highlighter with that tip
+// (settings_tool_pen), the stroke is the Shader's in memory, with the Shader's own pen feel, and the highlighter's
+// variant 3 in the page file, byte for byte as before the Shader was a tip. Read back it is the Shader's again and
+// draws as it did: the wash (every pixel one of the panel's grays, a light gray however often the stroke crosses
+// itself), not the highlighter's band, which the same points draw with its edge.
+fn the_shader_tip_is_variant_3_and_draws_its_wash() {
+    let mut st = Settings::default();
+    settings_default(&mut st);
+    st.tools[TOOL_SHADER.0 as usize].size_max_mm = 8.0; // (its own, the highlighter's untouched)
+    settings_highlighter_tip_set(&mut st, TOOL_SHADER);
+    let pen = settings_tool_pen(&st, TOOL_HIGHLIGHTER);
+    check!(pen == TOOL_SHADER && st.tools[TOOL_HIGHLIGHTER.0 as usize].size_max_mm == 5.6);
+    let mut pg = page_new(1860, 2480, PAPER_BLANK);
+    let mut ink = stroke_new(pen, &st.tools[pen.0 as usize], 7);
+    // (a path that doubles back over itself)
+    for i in 0..40 {
+        let f = (if i < 20 { i } else { 39 - i }) as f32;
+        stroke_append(&mut ink, &PenSample { x: fmla(f, 30.0, 300.0), y: 400.0 + (i / 20) as f32 * 6.0, pressure: 0.6, t_ms: i as u32 * 8, ..Default::default() }, DPI);
+    }
+    check!(stroke_tip(&ink) == TIP_FIRST && ink.params.size_max_mm == 8.0);
+    page_add(&mut pg, ink);
+    let mut d = Vec::new();
+    check!(page_serialize(&pg, &mut d) == 0 && d.len() > 24);
+    check!(d[20] == TOOL_HIGHLIGHTER.0 as u8 && d[21..24] == [0, 0, TIP_HIGHLIGHTER_SHADER]);
+    let mut q = None;
+    check!(page_deserialize(&d, &mut q) == 0);
+    let Some(q) = q else { return };
+    check!(q.strokes[0].tool == TOOL_SHADER && stroke_tip(&q.strokes[0]) == TIP_FIRST && q.strokes[0].params == pg.strokes[0].params);
+    let mut again = Vec::new();
+    check!(page_serialize(&q, &mut again) == 0 && again == d);
+    let r = Rect { x: 200, y: 300, w: 1000, h: 200 };
+    let render = |p: &Page| {
+        let mut c = Canvas::default();
+        canvas_init(&mut c, 1860, 2480);
+        page_render(&mut c, p, r, DPI);
+        let px: Vec<u8> = (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).map(|(x, y)| c.px[(y * c.stride + x) as usize]).collect();
+        canvas_free(&mut c);
+        px
+    };
+    let (drawn, read) = (render(&pg), render(&q));
+    check!(drawn == read);
+    let inked: Vec<u8> = read.iter().copied().filter(|&v| v != 255).collect();
+    check!(inked.len() > 20_000 && inked.iter().all(|&v| v % 17 == 0 && v >= 153));
+    // (the same points with the highlighter's edge: its band, not the wash)
+    let mut hl = page_new(1860, 2480, PAPER_BLANK);
+    let mut band = q.strokes[0].clone();
+    band.tool = TOOL_HIGHLIGHTER;
+    band.ext[2] = TIP_HIGHLIGHTER_VERTICAL;
+    page_add(&mut hl, band);
+    let other = render(&hl);
+    check!(other != read && other.iter().any(|&v| v != 255 && v % 17 != 0));
+}
+
 #[test]
 fn test_format() {
     let r = format!("{}/format-{}", tl_tmp(), std::process::id());
@@ -1667,6 +1720,7 @@ fn test_format() {
     run!(layr_this_version_cannot_read);
     run!(layr_entries_that_say_nothing);
     run!(landing_marker);
+    run!(the_shader_tip_is_variant_3_and_draws_its_wash);
     let _ = std::fs::remove_dir_all(&r);
     done();
 }

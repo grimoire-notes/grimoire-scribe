@@ -36,7 +36,7 @@ expect editor.modal is tools
 expect editor.pin_mode is 1
 shot 01-pin-mode
 # The ink row is out of use in Pin mode: White there does nothing
-pentap 1425 1044
+pentap 1425 878
 wait 200
 expect settings.white is 0
 expect editor.pin_mode is 1

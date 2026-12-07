@@ -601,12 +601,13 @@ fn draw_all(a: &mut App) {
         // The tools are one card divided into segments, not a row of separate cards: the tool in
         // use is the strip's dark segment, and one rule separates each two.
         let strip = Rect { x: m, y: ty, w: aw - 2 * m, h: tabh };
-        let sel = TOOL_ORDER.iter().position(|&t| t == s.tab).map(|i| i as i32).unwrap_or(-1);
+        // (the Highlighter's tab is its tips', the Shader's among them: 2.4, #400; the title names the one shown)
+        let sel = TOOL_ORDER.iter().position(|&t| t == picker_tool(s.tab)).map(|i| i as i32).unwrap_or(-1);
         let segs = crate::library::settings_strip(c, strip, TOOL_ORDER.len() as i32, sel);
         for (i, &t) in TOOL_ORDER.iter().enumerate() {
             let r = segs[i];
             // With this many tools the tabs are icons only; the title names the selected one.
-            let on = s.tab == t;
+            let on = picker_tool(s.tab) == t;
             ui_icon(c, ui_tool_icon(t.0), rect_inflate(r, -ui_px(14.0)), if on { 255 } else { 0 });
             hits_add(&mut s.hits, r, H_TAB, t.0);
         }
@@ -1011,9 +1012,9 @@ fn pad_sample(a: &mut App, ev: &InEvent, first: bool) {
 
 /// Pen feel's own button and Close menu: Back
 /// A controller's Pen feel button (the editor's opened it) or Close menu: Back, while nothing is held.
-// A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page (the tenth pen, the
-// Shader, has no digit there either: tool:shader is bound by name); Esc (back) as
-// Back. Ctrl+S writes the settings now.
+// A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page (the Highlighter's
+// shows its tip in use; tool:shader, bound by name, the Shader's, 2.4, #400); Esc (back) as Back. Ctrl+S writes the
+// settings now.
 pub fn pensettings_shortcut(a: &mut App, action: i32) -> bool {
     let tool = (SHORTCUT_TOOL_BASE..SHORTCUT_TOOL_BASE + TOOL_COUNT as i32).contains(&action);
     if !tool && !matches!(action, SHORTCUT_PEN_FEEL | SHORTCUT_CLOSE_MENU | SHORTCUT_BACK | SHORTCUT_SAVE) {
@@ -1030,6 +1031,7 @@ pub fn pensettings_shortcut(a: &mut App, action: i32) -> bool {
     }
     if tool {
         let t = ToolKind(action - SHORTCUT_TOOL_BASE);
+        let t = if t == TOOL_SHADER { t } else { settings_tool_pen(&a.settings, t) };
         if st(a).tab != t {
             show_tab(a, t);
         }
@@ -1189,7 +1191,11 @@ pub fn pensettings_event(a: &mut App, ev: &InEvent) {
             let to = if s.ret == ScreenId::Penset { ScreenId::Library } else { s.ret };
             app_switch(a, to);
         }
-        H_TAB => show_tab(a, ToolKind(h.arg)),
+        // (the Highlighter's tab: the values of its tip in use, its edge's or the Shader's, 2.4, #400)
+        H_TAB => {
+            let t = settings_tool_pen(&a.settings, ToolKind(h.arg));
+            show_tab(a, t);
+        }
         H_RESET => {
             let tab = st(a).tab;
             tool_params_default(tab, &mut a.settings.tools[tab.0 as usize]);

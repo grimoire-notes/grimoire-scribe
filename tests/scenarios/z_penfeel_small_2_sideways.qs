@@ -17,7 +17,7 @@ wait 100
 tap library pen-feel
 wait 200
 expect screen is penset
-tap 130 297
+tap 138 297
 wait 100
 expect penset.tab is pencil
 expect penset.fit is columns
@@ -56,14 +56,14 @@ tap 1805 1040
 wait 100
 expect penset.param.smoothing is 1.0000
 shot 03-page-2
-tap 1257 297
+tap 1377 297
 wait 100
 expect penset.tab is calligraphy
 expect penset.page is 2/2
 expect penset.title_cut is 0
 expect penset.clash is
 # The eraser's tab: its handwriting on the pad, its row and note beside it
-tap 1741 297
+tap 1732 297
 wait 100
 expect penset.tab is eraser
 expect penset.rows is 2

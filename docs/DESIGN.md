@@ -13,10 +13,10 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 1. Paper: narrow rule, medium (college) rule, wide rule, sheet music. (Blank is a bonus 5th.)
 2. Library: see notebooks, create notebooks, come back to them later (reopens at the last page).
 3. Native pen: Scribe pen over the Wacom EMR digitizer (evdev), pressure + tilt, eraser end.
-4. Drawing tools (three at first, ten now: pencil, mechanical pencil, charcoal, ballpoint,
-   Ink pen, marker, Spray, calligraphy pen, highlighter, Shader; the Ink pen took the fineliner's
-   place in 2.3.0-beta.2, and is the default tool, the Spray the fountain pen's in 2.4, and the
-   Shader came as a tenth in 2.4, #400). Each tool has its OWN
+4. Drawing tools (three at first, nine now: pencil, mechanical pencil, charcoal, ballpoint,
+   Ink pen, marker, Spray, calligraphy pen, highlighter; the Ink pen took the fineliner's
+   place in 2.3.0-beta.2, and is the default tool, and the Spray the fountain pen's in 2.4; the
+   highlighter has a second tip since 2.4, the Shader, #400, a tool of its own in memory). Each tool has its OWN
    tweakable pressure and tilt sensitivity (plus width/darkness ranges).
 5. A floating side panel: draggable, collapses into a small box on a click, expands on a
    click. Holds tools, undo/redo, pages, paper, pen settings, back to library.
@@ -321,7 +321,10 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   changes, at a start or as the Library opens, so until then the Library shows a notebook's card as it was drawn
   under the other setting. A change made over an open notebook drops its undo patches and the pages kept in
   memory and draws its page again at once (editor.rs `editor_ink_edges_changed`).
-- Wash (the Shader, 2.4, #400; brush.rs `stamp_wash`): a broad, soft, see-through gray for shading and tone. Each
+- Wash (the Shader, 2.4, #400; brush.rs `stamp_wash`): a broad, soft, see-through gray for shading and tone. The
+  screens offer the Shader as the highlighter's second tip (`HIGHLIGHTER_TIPS`, the highlighter's sizes card, Quick
+  sizes); in memory it is a tool of its own (`TOOL_SHADER`): its strokes, its own Pen feel (`shader.*`), the pen in
+  use. Each
   pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a` (the
   deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half of
   its radius (the soft edge) and the paper's tooth when the stroke has grain. The pixel keeps the darker of what it
@@ -4545,7 +4548,7 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
 A pen button on the toolbar held `HOLD_MS` (600 ms), with a finger or the nib, opens a card beside it
 (`quicksize.rs`, hosted by the editor like the long-press card): the tool's name and its width now, five chips
 of widths in millimetres, each with a short stroke of that tool's own brush at the view's zoom (no Pen feel chip:
-Pen feel stays in the tool picker and Settings); the eraser's card has rings in screen millimetres and a second row, Whole strokes / Precise / Area (the third since 2.4, issue #399). The buttons:
+Pen feel stays in the tool picker and Settings); the eraser's card has rings in screen millimetres and a second row, Whole strokes / Precise / Area (the third since 2.4, issue #399). The Spray's card has a second row of its patterns, the highlighter's (2.4, #400) a second row of its two tips, its own edge and the Shader, each a stroke of that tool over its name. The buttons:
 a pinned pen, the eraser and the tool button while it shows a pen (not the grid, the lasso or the folded box).
 The hold makes that pen the pen in use as its tap would (Select mode ends; the eraser in use stays), and the
 lift after a hold never acts. The contact that opened the card (`Owner::QuickSize`, 22) may slide onto a chip
@@ -4587,6 +4590,15 @@ not translated. The mechanical pencil keeps lead widths.
 | Eraser | 1 | 2 | 4 | 8 | 12 |
 
 (The fineliner, offered nowhere since 2.3.0-beta.2, keeps its row in `PRESETS`: 0.25, 0.35, 0.5, 0.7, 1.0.)
+
+A tip picked on the highlighter's card (2.4, #400) becomes the highlighter's tip (`highlighter_tip`, FORMAT.md) and
+the pen in use, and the card stays up as that tip's: the Shader's chips are its own and write the Shader's
+`size_max_mm`, never the highlighter's. The tool picker keeps nine pens in three rows; while the Shader is the tip,
+the picker's Highlighter (drawn selected while the Shader is in use), key 9, next and previous tool, a pinned
+highlighter and `side_button` 2 draw with it (store.rs `settings_tool_pen`), and Pen feel shows its values on the
+Highlighter's tab ("Pen feel: Shader"). Every place that holds a pen (`current_tool`, `draw_tool`, the pins,
+`before_eraser`) holds the tip in use (`settings_highlighter_tip_set`), so a file that names the Shader there opens
+with the Shader as the tip.
 
  `settings_save`
 runs a pass of the loop after the card's close was presented (`qs_save`). White ink shares its pen's sizes (the

@@ -177,10 +177,10 @@ row learns them.
 
 ## shortcuts.ini
 
-The default keyboard is the scheme above: 1–9 for the first nine drawing tools in the tool picker's order
+The default keyboard is the scheme above: 1–9 for the nine drawing tools in the tool picker's order
 (left to right, then down: pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, Spray,
 calligraphy pen, highlighter; key 5 was the fineliner's until 2.3.0-beta.2, key 7 the fountain pen's until 2.4;
-the Shader, the picker's tenth pen since 2.4, has no digit: bind `tool:shader` by name), 0 and E for the eraser, W for white ink, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for
+key 9 picks the highlighter with its tip in use, its edge or, since 2.4, the Shader), 0 and E for the eraser, W for white ink, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for
 undo/redo, left/right and PageUp/PageDown for pages, [ and ] for tool cycling (before 2.0.0-beta.2
 PageUp/PageDown cycled tools), and Shift+[ and Shift+] for the pen's size (2.2).
 Gamepad defaults use the Linux gamepad convention: South undo, East eraser, North redo, West white,
@@ -217,8 +217,9 @@ Actions, in the Buttons sheet's groups:
   Four ways"; the tool picker's Symmetry row does the same; no key by default, bind it by name, for
   example `key.y=symmetry`).
 - **Tools**: `tool:pencil`, `tool:mech`, `tool:charcoal`, `tool:ballpoint`, `tool:inkpen`,
-  `tool:marker`, `tool:spray`, `tool:calligraphy`, `tool:highlighter`, `tool:shader` (2.4, #400; no row: the
-  group's twelve rows are its most, each kept 10 mm tall sideways, so bind it by name), `previous-tool`,
+  `tool:marker`, `tool:spray`, `tool:calligraphy`, `tool:highlighter` (its tip in use, since 2.4),
+  `tool:shader` (2.4, #400: the highlighter with the Shader, which becomes its tip; no row: the group's twelve rows are its most, each kept
+  10 mm tall sideways, so bind it by name), `previous-tool`,
   `next-tool`, `picker-previous`, `picker-next` (the Buttons sheet's Previous / next in the picker),
   `size-smaller` and `size-larger` (Smaller / larger size, below), `quick-size` (no row: bind it by name).
   `tool:fineliner`, the retired fineliner's name (the Ink pen took its place in 2.3.0-beta.2), is read
@@ -269,7 +270,8 @@ pen and the pinned pens, top to bottom as the toolbar shows them, from the last 
 back. Pressed again and again they keep to the toolbar, so the highlight never jumps into the tool
 picker and back. With fewer than two pens on the toolbar they step to the tool picker's next or
 previous pen in its order instead, and that pen goes to the tool button. With none pinned that walks
-all ten, from the Shader round to the pencil and back. With only the tool button's own pen
+all nine, from the highlighter round to the pencil and back (the highlighter with its tip in use: with
+the Shader its tip, the Shader). With only the tool button's own pen
 pinned (the button shows a grid), the first press brings the picker's next or previous pen onto the
 tool button, and from then on they go between those two, as with any two pens on the toolbar. The
 eraser is not among them: from the eraser they step from the pen it goes back to (with the Spray
@@ -277,10 +279,10 @@ on the tool button and the highlighter and the Ink pen pinned: highlighter, eras
 the Ink pen); the eraser's own button goes back to that pen itself. They do nothing while the tool
 picker is open.
 
-`picker-previous` and `picker-next` step through the tool picker's ten pens in its order (the Shader
-last, after the highlighter, since 2.4). While
+`picker-previous` and `picker-next` step through the tool picker's nine pens in its order (the
+highlighter with its tip in use). While
 the picker is open (not while it pins pens) they move its choice and leave it open. With it closed
-they switch tools through all ten, from the eraser as above (marker, eraser, next in the picker:
+they switch tools through all nine, from the eraser as above (marker, eraser, next in the picker:
 the Spray): a pinned pen is picked as a tap on its pin picks it (the tool button keeps its
 pen), another goes to the tool button. The starter mappings give them no key or button.
 

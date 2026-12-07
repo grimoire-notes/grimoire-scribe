@@ -16,7 +16,7 @@ tap library pen-feel
 wait 200
 expect screen is penset
 # The pencil's tab: seven sliders, 90 px each, nothing over anything or off the screen
-tap 109 297
+tap 115 297
 wait 100
 expect penset.tab is pencil
 expect penset.fit is stacked
@@ -54,7 +54,7 @@ wait 100
 expect penset.param.smoothing is 1.0000
 shot 02-page-2
 # The calligraphy pen's tab keeps the page: its tilt sliders' longer names are whole
-tap 935 297
+tap 1025 297
 wait 100
 expect penset.tab is calligraphy
 expect penset.page is 2/2
@@ -62,7 +62,7 @@ expect penset.title_cut is 0
 expect penset.clash is
 shot 03-calligraphy
 # The mechanical pencil's: its long title is whole
-tap 227 297
+tap 245 297
 wait 100
 expect penset.tab is mech
 expect penset.title_cut is 0
@@ -71,7 +71,7 @@ wait 100
 expect penset.page is 1/2
 expect penset.ui_at.900.1097 is slider.size_min_mm
 # The eraser's tab: two sliders and its Eraser row on one page, no arrows
-tap 1292 297
+tap 1287 297
 wait 100
 expect penset.tab is eraser
 expect penset.rows is 2
@@ -94,7 +94,7 @@ tap 786 1316
 wait 100
 expect settings.eraser_mode is 0
 # Reset tool puts the pencil's back as it came
-tap 109 297
+tap 115 297
 wait 100
 expect penset.param.pressure_gamma is 0.2500
 tap 150 1782

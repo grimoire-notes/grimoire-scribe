@@ -145,11 +145,11 @@ pentap panel tool-picker
 wait 200
 expect editor.modal is tools
 # A hold on the marker's cell: its Rename, Delete and Done; the lift picks nothing
-expect editor.at.picker.saved:2 is 992 1405
-touch down 992 1405
+expect editor.at.picker.saved:2 is 992 1239
+touch down 992 1239
 wait 700
 expect editor.saved_focus is 2:Marker 1
-touch up 992 1405
+touch up 992 1239
 wait 200
 expect editor.modal is tools
 expect editor.saved_focus is 2:Marker 1
@@ -163,9 +163,9 @@ expect editor.modal is tools
 expect editor.saved_focus is
 expect editor.tool is marker
 # Rename: the name there to edit; Gray
-touch down 992 1405
+touch down 992 1239
 wait 700
-touch up 992 1405
+touch up 992 1239
 wait 200
 pentap editor picker.saved.rename
 wait 200
@@ -201,10 +201,10 @@ wait 200
 expect toast is
 expect editor.saved_pens is 1:2H|2:Gray|3:Marker 1
 expect editor.saved_in_use is 3:Marker 1
-expect editor.at.picker.saved:3 is 1260 1405
-touch down 1260 1405
+expect editor.at.picker.saved:3 is 1260 1239
+touch down 1260 1239
 wait 700
-touch up 1260 1405
+touch up 1260 1239
 wait 200
 expect editor.saved_focus is 3:Marker 1
 pentap editor picker.saved.delete
@@ -215,9 +215,9 @@ expect editor.saved_focus is
 expect settings.saved_pen.3.tool is
 shot 09-deleted
 # Held, then Done: nothing changes
-touch down 992 1405
+touch down 992 1239
 wait 700
-touch up 992 1405
+touch up 992 1239
 wait 200
 pentap editor picker.saved.done
 wait 200
