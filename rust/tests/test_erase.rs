@@ -571,7 +571,8 @@ fn ink_after_erasing_is_untouched() {
             }
             core += 1;
             differ += (a.px[(y * W + x) as usize] != b.px[(y * W + x) as usize]) as i64;
-            dark += (b.px[(y * W + x) as usize] < 100) as i64;
+            // (inked, not only near black: real ink's marker is a gray of dots)
+            dark += (b.px[(y * W + x) as usize] < 200) as i64;
         }
     }
     check!(core > 50000 && dark > 1500 && differ == 0);
@@ -609,7 +610,13 @@ fn white_textures_are_deterministic() {
         }
         let w = white(ToolKind(t), 100.0, 330.0, 800.0, 420.0, 60.0, 0.6, 1.0, 30.0, 25.0, 0x00C0FFEE + t as u32);
         // (white ink with the Ink pen has the fineliner's texture, the look it draws with)
-        let tex = if ToolKind(t) == TOOL_INK_PEN { TOOL_FINELINER } else { ToolKind(t) };
+        // (and with the Spray the marker's, and with the Shader the highlighter's, as their strokes are in page files)
+        let tex = match ToolKind(t) {
+            TOOL_INK_PEN => TOOL_FINELINER,
+            TOOL_SPRAY => TOOL_MARKER,
+            TOOL_SHADER => TOOL_HIGHLIGHTER,
+            t => t,
+        };
         check!(stroke_render_tool(&w) == tex);
         check!(w.seed >> 24 == if tex == TOOL_ERASER { 0 } else { tex.0 as u32 + 1 });
         let mut restored = false;
@@ -1444,7 +1451,12 @@ fn beta_opens_erase_strokes() {
         check!(beta_format::beta_page_deserialize(&d, &mut bp) == 0);
         check!(bp.strokes.len() == pg.strokes.len());
         for i in 0..bp.strokes.len().min(pg.strokes.len()) {
-            let on_page = if pg.strokes[i].tool == TOOL_INK_PEN { TOOL_FINELINER } else { pg.strokes[i].tool };
+            let on_page = match pg.strokes[i].tool {
+                TOOL_INK_PEN => TOOL_FINELINER,
+                TOOL_SPRAY => TOOL_MARKER, // (issue #388)
+                TOOL_SHADER => TOOL_HIGHLIGHTER, // (issue #400)
+                t => t,
+            };
             check!(bp.strokes[i].tool == on_page.0 as u8 && bp.strokes[i].seed == pg.strokes[i].seed);
         }
         let mut d2: Vec<u8> = Vec::new();
@@ -1460,7 +1472,14 @@ fn beta_opens_erase_strokes() {
         if let Some(q) = q {
             // (its re-save writes 0 0 0 in the ext bytes: an Ink pen stroke comes back as a fineliner one with the
             // same parameters, which draws the same, as the renders below show)
-            let look = |s: &Stroke| if stroke_render_tool(s) == TOOL_INK_PEN { TOOL_FINELINER } else { stroke_render_tool(s) };
+            // (a Spray stroke comes back as a marker one: the beta knows no marker variants, and draws it as a marker;
+            // a Shader stroke as a highlighter one, the same way)
+            let look = |s: &Stroke| match stroke_render_tool(s) {
+                TOOL_INK_PEN => TOOL_FINELINER,
+                TOOL_SPRAY => TOOL_MARKER,
+                TOOL_SHADER => TOOL_HIGHLIGHTER,
+                t => t,
+            };
             for i in 0..q.strokes.len().min(pg.strokes.len()) {
                 check!(q.strokes[i].seed == pg.strokes[i].seed);
                 check!(look(&q.strokes[i]) == look(&pg.strokes[i]));
@@ -1522,7 +1541,9 @@ fn reader_and_rescale_know_the_texture() {
         tool_params_default(ToolKind(t), &mut prm);
         prm.grain = 1.0;
         let mut s = stroke_new(TOOL_ERASER, &prm, erase_seed(ToolKind(t), 3 + t as u32));
-        wave_points(&mut s, (60 + t * 85) as f32, 100.0, (90 + t * 85) as f32, 1100.0, 20.0, 0.5, 1.0, 80.0, 10.0);
+        // (65 px apart, so all thirteen tools' strokes fit the half page's 930: the Spray, issue #388, is the twelfth,
+        // the Shader, issue #400, the thirteenth)
+        wave_points(&mut s, (60 + t * 65) as f32, 100.0, (90 + t * 65) as f32, 1100.0, 20.0, 0.5, 1.0, 80.0, 10.0);
         page_add(&mut half, s);
     }
     check!(store_save_page(&nb, 0, &half) == 0);

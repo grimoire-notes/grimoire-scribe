@@ -15317,14 +15317,17 @@ mod tests {
     fn the_buttons_groups_rows() {
         assert_eq!(N_GROUPS, 7);
         assert_eq!(group_row_count(0), 11); // (Select, 2.0.0-beta.2)
-        // the nine pens, Previous / next tool and in the picker, Smaller / larger size (2.2: the size keys)
-        assert_eq!(group_row_count(1), TOOL_PENS as usize + 3);
+        // the nine pens before the Shader (2.4: it is bound by name, actions.rs K_TOOLS), Previous / next tool and in the
+        // picker, Smaller / larger size (2.2: the size keys)
+        assert_eq!(group_row_count(1), TOOL_PENS as usize + 2);
         assert_eq!(group_row_count(1), GROUP_ROWS_MAX);
-        let size = learn_row_at(1, TOOL_PENS as usize + 2).unwrap();
+        let size = learn_row_at(1, TOOL_PENS as usize + 1).unwrap();
         assert_eq!((size.label, size.act), (Some("Smaller / larger size"), [SHORTCUT_SIZE_SMALLER, SHORTCUT_SIZE_LARGER]));
         assert_eq!((binding_row_count(BUTTONS, 1), binding_row_count(GESTURES, 1)), (12, 12));
         assert_eq!(binding_row_index(BUTTONS, 1, SHORTCUT_SIZE_LARGER), Some(11));
         assert_eq!(binding_row_index(GESTURES, 1, SHORTCUT_SIZE_SMALLER), Some(11));
+        // (the Shader has no row)
+        assert!((0..N_GROUPS).all(|g| binding_row_index(BUTTONS, g, SHORTCUT_TOOL_BASE + TOOL_SHADER.0).is_none()));
         // (quick-size has no row: it is bound by name)
         assert!((0..N_GROUPS).all(|g| binding_row_index(BUTTONS, g, SHORTCUT_QUICK_SIZE).is_none()));
         // Zoom and scrolling are Pages rows; Index owns links and naming.
@@ -15345,7 +15348,7 @@ mod tests {
         assert_eq!(binding_row_count(GESTURES, 0), 11); // Hold eraser is pen-only here; Select is there.
         assert_eq!(binding_row_at(BUTTONS, 6, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
         assert_eq!(learn_row_at(1, 0).unwrap().act, [SHORTCUT_TOOL_BASE + TOOL_ORDER[0].0, 0]);
-        assert_eq!(learn_row_at(1, TOOL_PENS as usize).unwrap().act, [SHORTCUT_PREV_TOOL, SHORTCUT_NEXT_TOOL]);
+        assert_eq!(learn_row_at(1, TOOL_PENS as usize - 1).unwrap().act, [SHORTCUT_PREV_TOOL, SHORTCUT_NEXT_TOOL]);
         for g in 0..N_GROUPS {
             for i in 0..group_row_count(g) {
                 let r = learn_row_at(g, i).unwrap();

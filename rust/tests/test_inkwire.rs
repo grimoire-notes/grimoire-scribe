@@ -487,11 +487,12 @@ fn compaction_leaves_what_it_cannot_write() {
 
 // A tip variant this version knows (the vertical highlighter's, ext[2] = 1, and since 2.4 the flat one, 2) is no
 // newer data: such a page is compacted like any other, and its strokes keep their tip. A variant it does not know
-// (3 on the highlighter) leaves the page as it is.
+// (4 on the highlighter: 3 is the Shader's since 2.4, issue #400, which reads as a Shader stroke) leaves the page as it
+// is.
 fn known_tips_are_compacted() {
-    // (the tip new highlighter strokes record; a variant this version does not know, 3; and the edge laid flat that a
+    // (the tip new highlighter strokes record; a variant this version does not know, 4; and the edge laid flat that a
     // turned lasso selection gives, 2.4, issue #375, which it knows)
-    for (case, tip) in [TIP_HIGHLIGHTER_VERTICAL, 3, TIP_HIGHLIGHTER_HORIZONTAL].into_iter().enumerate() {
+    for (case, tip) in [TIP_HIGHLIGHTER_VERTICAL, TIP_HIGHLIGHTER_SHADER + 1, TIP_HIGHLIGHTER_HORIZONTAL].into_iter().enumerate() {
         let unknown = (case == 1) as i32;
         let mut nb = NotebookInfo::default();
         check!(store_create("Tips", "", PAPER_MEDIUM, &mut nb) == 0);

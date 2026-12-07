@@ -31,14 +31,15 @@ fn defaults_and_exact_modifiers() {
     shortcuts_load(&mut m, "/nonexistent/grimoire-shortcuts.ini");
     check!(m.count == starter_lines() && m.rejected == 0);
     check!(shortcuts_lookup(&m, false, 2, 0) == SHORTCUT_TOOL_BASE + TOOL_PENCIL.0);
-    // 1 to 9 in the tool picker's order: 3 the charcoal, 4 the ballpoint, 7 the fountain pen.
-    for i in 0..TOOL_PENS {
+    // 1 to 9 in the tool picker's order: 3 the charcoal, 4 the ballpoint, 7 the Spray (the fountain pen's through 2.3).
+    // (The tenth pen, the Shader, 2.4, has no key: 0 is the eraser's.)
+    for i in 0..TOOL_PENS - 1 {
         check!(
             shortcuts_lookup(&m, false, 2 + i as i32, 0) == SHORTCUT_TOOL_BASE + TOOL_ORDER[i].0
         );
     }
     check!(shortcuts_lookup(&m, false, 4, 0) == SHORTCUT_TOOL_BASE + TOOL_CHARCOAL.0);
-    check!(shortcuts_lookup(&m, false, 8, 0) == SHORTCUT_TOOL_BASE + TOOL_FOUNTAIN.0);
+    check!(shortcuts_lookup(&m, false, 8, 0) == SHORTCUT_TOOL_BASE + TOOL_SPRAY.0);
     check!(shortcuts_lookup(&m, false, 44, KEYMOD_CTRL) == SHORTCUT_UNDO);
     check!(shortcuts_lookup(&m, false, 44, KEYMOD_CTRL | KEYMOD_SHIFT) == SHORTCUT_REDO);
     check!(shortcuts_lookup(&m, false, 44, KEYMOD_ALT) == SHORTCUT_NONE);
@@ -173,7 +174,7 @@ fn every_action_by_name() {
         named += 1;
         check!(shortcut_action(name) == a);
     }
-    check!(named == 10 + 8 + 27 + 22 + 4 + 2 - 1 + 3 + 7 + 1 + 5 + 3 + 2); // (+3: size-smaller, size-larger and quick-size, 2.2) (+2: files and home, 2.2) (+7: save, back, two-finger-up, new-notebook, new-folder, share and settings, 2.0.0-beta.2's keyboard scheme; +1: select-all; +5: the Graph's graph-view and four pans) (+3: select, select-exact and new-pages, 2.0.0-beta.2) the tools, the first actions, and 2.0.0-beta.5 (the clock corner two, the Index five, the swipe-adds-a-page toggle; Rust only); 2.0.0-rc.8 reads "index" only as another name for the Graph (index-map)
+    check!(named == 10 + 8 + 27 + 22 + 4 + 2 - 1 + 3 + 7 + 1 + 5 + 3 + 2 + 1); // (+1: tool:shader, 2.4's tenth pen, issue #400) (+3: size-smaller, size-larger and quick-size, 2.2) (+2: files and home, 2.2) (+7: save, back, two-finger-up, new-notebook, new-folder, share and settings, 2.0.0-beta.2's keyboard scheme; +1: select-all; +5: the Graph's graph-view and four pans) (+3: select, select-exact and new-pages, 2.0.0-beta.2) the tools, the first actions, and 2.0.0-beta.5 (the clock corner two, the Index five, the swipe-adds-a-page toggle; Rust only); 2.0.0-rc.8 reads "index" only as another name for the Graph (index-map)
     let path = format!("{}/shortcuts-new.ini", tl_tmp());
     let text = "pad.L2=hold-eraser\npad.R2=eraser-mode\npad.600=clear-page\npad.601=first-page\n\
                 pad.602=last-page\npad.603=new-page\npad.604=fit-page\npad.605=pages\n\
@@ -570,8 +571,8 @@ fn starter_maps_and_their_upgrade() {
 }
 
 // The Ink pen on key 5 (2.3.0-beta.2, #350), in the fineliner's place in the picker: the starter map names it, and
-// the starter 2.2 to 2.3.0-beta.1 wrote (the fixture, byte for byte: this build's with the fineliner on key 5),
-// unedited, becomes this build's at the start. Edited, it is kept as it is, and its key 5 picks the Ink pen all the
+// the starter 2.2 to 2.3.0-beta.1 wrote (the fixture, byte for byte: this build's with the fineliner on key 5 and the
+// fountain pen on key 7), unedited, becomes this build's at the start. Edited, it is kept as it is, and its key 5 picks the Ink pen all the
 // same: the retired fineliner's name reads as the Ink pen's, in any shortcuts file.
 fn the_ink_pen_on_key_5() {
     const KEY_5: i32 = 6; // (the Linux evdev code)
@@ -583,7 +584,7 @@ fn the_ink_pen_on_key_5() {
     check!(m.rejected == 0 && shortcuts_lookup_at(&m, false, KEY_5, 0, PL_PAGE) == ink);
     check!(shortcuts_lookup_at(&m, false, KEY_5, 0, PL_PENFEEL) == ink);
     let old22 = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/keys-2-2-starter/shortcuts.ini"));
-    check!(old22 == k.replace("key.5=tool:inkpen\n", "key.5=tool:fineliner\n") && old22 != k);
+    check!(old22 == k.replace("key.5=tool:inkpen\n", "key.5=tool:fineliner\n").replace("key.7=tool:spray\n", "key.7=tool:fountain\n") && old22 != k);
     check!(shortcuts_is_starter(old22.as_bytes()));
     let path = format!("{}/shortcuts-ink-pen.ini", tl_tmp());
     let cp = format!("{}/controller-ink-pen.ini", tl_tmp());
@@ -598,6 +599,39 @@ fn the_ink_pen_on_key_5() {
     check!(read_file(&path).as_deref() == Some(edited.as_bytes()));
     shortcuts_load_all(&mut m, &path, &cp);
     check!(m.rejected == 0 && shortcuts_lookup_at(&m, false, KEY_5, 0, PL_PAGE) == ink);
+    unlink(&path);
+}
+
+// The Spray on key 7 (2.4, #388), in the fountain pen's place in the picker: the starter map names it, and the starter
+// 2.3.0-beta.2 to 2.3 wrote (the fixture, byte for byte: this build's with the fountain pen on key 7), unedited,
+// becomes this build's at the start. Edited, it is kept as it is, and its key 7 picks the Calligraphy pen: the retired
+// fountain pen's name reads as the Calligraphy pen's, in any shortcuts file.
+fn the_spray_on_key_7() {
+    const KEY_7: i32 = 8; // (the Linux evdev code)
+    let spray = SHORTCUT_TOOL_BASE + TOOL_SPRAY.0;
+    let calligraphy = SHORTCUT_TOOL_BASE + TOOL_CALLIGRAPHY.0;
+    let k = shortcuts_starter();
+    check!(k.contains("key.7=tool:spray\n") && !k.contains("fountain"));
+    let mut m = Shortcuts::default();
+    shortcuts_load(&mut m, "/nonexistent/grimoire-shortcuts.ini");
+    check!(m.rejected == 0 && shortcuts_lookup_at(&m, false, KEY_7, 0, PL_PAGE) == spray);
+    check!(shortcuts_lookup_at(&m, false, KEY_7, 0, PL_PENFEEL) == spray);
+    let old23 = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/keys-2-3-starter/shortcuts.ini"));
+    check!(old23 == k.replace("key.7=tool:spray\n", "key.7=tool:fountain\n") && old23 != k);
+    check!(shortcuts_is_starter(old23.as_bytes()));
+    let path = format!("{}/shortcuts-spray.ini", tl_tmp());
+    let cp = format!("{}/controller-spray.ini", tl_tmp());
+    for text in [old23.to_string(), old23.replace('\n', "\r\n")] {
+        check!(write_file_atomic(&path, text.as_bytes()) == 0);
+        check!(shortcuts_upgrade_starter(&path));
+        check!(read_file(&path).as_deref() == Some(k.as_bytes()));
+    }
+    let edited = format!("{old23}key.q=undo\n");
+    check!(write_file_atomic(&path, edited.as_bytes()) == 0);
+    check!(!shortcuts_upgrade_starter(&path));
+    check!(read_file(&path).as_deref() == Some(edited.as_bytes()));
+    shortcuts_load_all(&mut m, &path, &cp);
+    check!(m.rejected == 0 && shortcuts_lookup_at(&m, false, KEY_7, 0, PL_PAGE) == calligraphy);
     unlink(&path);
 }
 
@@ -664,5 +698,6 @@ fn test_shortcuts() {
     run!(starter_maps_and_their_upgrade);
     run!(the_size_keys_starter_keys);
     run!(the_ink_pen_on_key_5);
+    run!(the_spray_on_key_7);
     done();
 }

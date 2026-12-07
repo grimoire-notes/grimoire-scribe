@@ -227,6 +227,14 @@ fn ink_fingerprint_unchanged() {
                 pressure: 0.2 + 0.7 * f, tilt_x: 30.0 * f - 15.0, tilt_y: 10.0, t_ms: k * 8 };
             stroke_append(&mut s, &pt, 300.0);
         }
+        // (real ink's rows end with the pen still a third of a second, issue #388)
+        if brush_pools(t, tip) || t == TOOL_SPRAY {
+            let mut last = s.pts[s.pts.len() - 1];
+            for _ in 0..40 {
+                last.t_ms += 8;
+                stroke_append(&mut s, &last, 300.0);
+            }
+        }
         page_add(&mut p, s);
     }
     let mut c = canvas(p.w, p.h);

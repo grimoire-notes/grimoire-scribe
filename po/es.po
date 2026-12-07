@@ -155,10 +155,52 @@ msgctxt "tool"
 msgid "Highlighter"
 msgstr "Resaltador"
 
+#. TRANSLATORS: the drawing tool that lays a light, see-through gray wash for shading and tone (2.4), as the
+#. other tools' names: 268 px at 34 px in Gothic, 284 in Classic, in the tool picker and after "Pen feel:".
 #: rust/src/actions.rs rust/src/brush.rs
 msgctxt "tool"
-msgid "Fountain pen"
-msgstr "Estilográfica"
+msgid "Shader"
+msgstr "Sombreador"
+
+#: rust/src/actions.rs rust/src/brush.rs
+msgctxt "tool"
+msgid "Spray"
+msgstr "Aerosol"
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): soft round blots.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Blots"
+msgstr "Manchas"
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): a fine haze of tiny dots.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Mist"
+msgstr "Bruma"
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): ink splats, some with a drip.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Splatter"
+msgstr "Salpicado"
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): hollow circles.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Rings"
+msgstr "Anillos"
+
+#. TRANSLATORS: the Spray's patterns, under their swatches when its icon is held
+#. (136 px at 44 px): short dashes along the stroke.
+#: rust/src/brush.rs
+msgctxt "spray pattern"
+msgid "Flecks"
+msgstr "Rayitas"
 
 #: rust/src/actions.rs rust/src/brush.rs
 msgctxt "tool"
@@ -1648,6 +1690,11 @@ msgstr "Vaciando la papelera..."
 #: rust/src/browser.rs
 msgid "Making previews..."
 msgstr "Creando vistas previas..."
+
+#: rust/src/brush.rs
+msgctxt "tool"
+msgid "Fountain pen"
+msgstr "Estilográfica"
 
 #: rust/src/brush.rs
 msgctxt "tool"

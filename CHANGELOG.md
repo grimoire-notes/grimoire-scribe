@@ -5,6 +5,15 @@
 - Share over Wi-Fi: the page in the browser shows the folders as cards (the newest notebook's thumbnail, the
   folder's name, how many notebooks, its zip), and a tap opens the folder's own page with its notebooks and a way
   back, instead of every notebook on one long page. Notebooks in no folder stay on the first page (#386).
+- **The Shader** (#400): a new pen for shading and tone, the tool picker's tenth, alone on its last row after the
+  Highlighter. It lays a broad, soft, see-through gray wash, 4 to 5.6 mm with the pressure (five sizes from 2.8 to
+  11 mm on its button), a little wider on its side. One pass is a light gray, about a quarter to a third of the way to
+  black; passes of separate strokes build up where they overlap, but a stroke never darkens itself where it doubles
+  back, and writing under it stays black. It lands on the screen's grays without bands, and Ink edges' Solid leaves it
+  gray. With white ink it erases as the Highlighter's white does. It has no digit on the starter keyboard map and no row
+  in Buttons: bind tool:shader by name. Older versions show its strokes as Highlighter strokes. Previews, cards and
+  kept drawings are drawn again once after the update. New text: Shader, in Spanish Sombreador; Polish and Japanese
+  show it in English until their translator's text comes.
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the
@@ -25,6 +34,24 @@
   (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
   its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
   made with.
+- **Real ink** (#388). The marker and the Ink pen pool where the pen slows or stands still: the ink builds up with
+  time, darker and a little wider, to near black at a still tap. The marker's body is a gray made of gray dots, fewer
+  at a light touch than pressed, 0.4 to 0.9 mm with the pressure, darker where the hand slows and black only where it
+  pools; Ink edges' Solid leaves it as it is. A marker still at the old defaults moves to these (one you changed keeps
+  yours). The Spray lays its spray along the path as you draw, building up quickly where the pen holds still. Strokes already in your notebooks keep their look: real ink is a
+  new tip, which older versions draw as a plain marker or ink line. Previews, cards and kept drawings are drawn again
+  once after the update.
+- **Spray patterns** (#389). Hold the Spray's button: under its sizes is a row of five patterns, each shown as a
+  short spray. Blots (the soft round dots), Mist (a fine haze of tiny dots), Splatter (ink splats, now and then with
+  a drip), Rings (hollow circles) and Flecks (short dashes along the way you draw). Every pattern pops in as you
+  draw and builds up where the pen holds still. Mist is the default; a pick is kept for new Spray strokes, and each stroke keeps the
+  pattern it was drawn with. New text: the five names, in Spanish Manchas, Bruma, Salpicado, Anillos and Rayitas;
+  Polish and Japanese show them in English until their translator's text comes.
+- **The Spray** (#388): a new pen in the tool picker, in the Fountain pen's place (and on key 7 of the starter
+  keyboard map, as tool:spray). The Fountain pen is offered nowhere since: its strokes in your notebooks draw exactly
+  as before, and a Fountain pen you had picked or pinned is the Calligraphy pen after the update (as is a key, button
+  or gesture set to tool:fountain). The Ink pen's icon is a quill. New text "Spray": Spanish "Aerosol"; Polish and
+  Japanese show it in English until their translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

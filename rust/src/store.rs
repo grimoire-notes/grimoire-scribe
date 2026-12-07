@@ -231,6 +231,10 @@ pub struct Settings {
     /// Solid; a value this build does not have is Smooth and is written back as it was). brush.rs reads it from
     /// ink_edges(), which app_init and the Settings row set.
     pub ink_edges: i32,
+    /// The Spray's pattern for new strokes (2.4, #389): brush.rs TIP_SPRAY_BLOTS.. (settings.ini spray_pattern=, by
+    /// name, a line only away from Blots; a name this build does not have is Blots and is written back as it was).
+    /// brush.rs reads it from brush_spray_pattern(), which app_init and the Spray's card set.
+    pub spray_pattern: u8,
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -3956,12 +3960,29 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
     }
     w_u32(&mut w, p.strokes.len() as u32);
     for s in p.strokes.iter() {
-        // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK; brush.rs)
+        // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK, or
+        // TIP_FINELINER_INK_WET for its real-ink tip; a Spray stroke: the marker's, TIP_MARKER_SPRAY; a Shader stroke:
+        // the highlighter's, TIP_HIGHLIGHTER_SHADER; brush.rs)
         let mut ext = s.ext; // as read (0 for strokes drawn here)
-        if s.tool == TOOL_INK_PEN {
-            ext[2] = (ext[2] & 0xF0) | TIP_FINELINER_INK;
-        }
-        w_u8(&mut w, if s.tool == TOOL_INK_PEN { TOOL_FINELINER.0 as u8 } else { s.tool.0 as u8 });
+        let file_tool = match s.tool {
+            TOOL_INK_PEN => {
+                let v = if ext[2] & 0x0F == TIP_INK_PEN_WET { TIP_FINELINER_INK_WET } else { TIP_FINELINER_INK };
+                ext[2] = (ext[2] & 0xF0) | v;
+                TOOL_FINELINER
+            }
+            TOOL_SPRAY => {
+                // (its pattern v as the marker's variant TIP_MARKER_SPRAY + v, issue #389)
+                let v = if ext[2] & 0x0F < SPRAY_PATTERNS { ext[2] & 0x0F } else { TIP_SPRAY_BLOTS };
+                ext[2] = (ext[2] & 0xF0) | (TIP_MARKER_SPRAY + v);
+                TOOL_MARKER
+            }
+            TOOL_SHADER => {
+                ext[2] = (ext[2] & 0xF0) | TIP_HIGHLIGHTER_SHADER;
+                TOOL_HIGHLIGHTER
+            }
+            t => t,
+        };
+        w_u8(&mut w, file_tool.0 as u8);
         w.extend_from_slice(&ext);
         w_u32(&mut w, s.seed);
         // (each width within the range every reader clamps it to, FORMAT.md: a resized stroke's may be past it
@@ -4186,8 +4207,20 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
             s.ext.copy_from_slice(e);
         }
         // The fineliner's tip variant TIP_FINELINER_INK is an Ink pen stroke (page_serialize writes it back so).
+        // Its TIP_FINELINER_INK_WET is an Ink pen stroke with the real-ink tip, and the marker's TIP_MARKER_SPRAY a
+        // Spray stroke (issue #388), and the variants after it its patterns (issue #389). The highlighter's
+        // TIP_HIGHLIGHTER_SHADER is a Shader stroke (issue #400).
         if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK {
             s.tool = TOOL_INK_PEN;
+            s.ext[2] &= 0xF0;
+        } else if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK_WET {
+            s.tool = TOOL_INK_PEN;
+            s.ext[2] = (s.ext[2] & 0xF0) | TIP_INK_PEN_WET;
+        } else if s.tool == TOOL_MARKER && (TIP_MARKER_SPRAY..TIP_MARKER_SPRAY + SPRAY_PATTERNS).contains(&stroke_tip(&s)) {
+            s.tool = TOOL_SPRAY;
+            s.ext[2] = (s.ext[2] & 0xF0) | (stroke_tip(&s) - TIP_MARKER_SPRAY);
+        } else if s.tool == TOOL_HIGHLIGHTER && stroke_tip(&s) == TIP_HIGHLIGHTER_SHADER {
+            s.tool = TOOL_SHADER;
             s.ext[2] &= 0xF0;
         }
         for _ in 0..np {
@@ -5013,6 +5046,8 @@ static K_TOOL_KEYS: [&str; TOOL_COUNT] = [
     "charcoal",
     "calligraphy",
     "inkpen",
+    "spray",
+    "shader",
 ];
 
 /// Sleep after's minutes in a new settings.ini (and where "Keep the screen on" is turned off again).
@@ -5065,6 +5100,7 @@ pub fn settings_default(s: &mut Settings) {
     s.recent_apps.set("files,share,settings,store");
     s.link_areas = false;
     s.ink_edges = 1; // Solid (2.3, #329)
+    s.spray_pattern = TIP_SPRAY_MIST; // (2.4, #389: Mist, the owner's pick for the default)
 }
 
 /// pen.panel / touch.panel: the panel the calibration was made on, "WxH" (1.1 on). A value that does
@@ -5444,6 +5480,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"pdf_gamma" => s.pdf_gamma = keep_named("pdf_gamma", v, &crate::pdfwork::Gamma::NAMES),
         // 2.3: Ink edges (#320), read strictly: smooth or solid
         b"ink_edges" => s.ink_edges = keep_named("ink_edges", v, &InkEdges::NAMES),
+        b"spray_pattern" => s.spray_pattern = keep_named_or("spray_pattern", v, &SPRAY_PATTERN_NAMES, TIP_SPRAY_MIST as usize) as u8,
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
@@ -5513,21 +5550,53 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
 /// hand. Its pen feel stays in the file, and its strokes draw as they always did. (Buttons and gestures set to it move
 /// by name: action_by_name.)
 fn settings_no_fineliner(s: &mut Settings) {
-    let moved = |t: ToolKind| if t == TOOL_FINELINER { TOOL_INK_PEN } else { t };
-    if s.current_tool == TOOL_FINELINER || s.draw_tool == TOOL_FINELINER || s.before_eraser == TOOL_FINELINER.0 {
-        qlog!("settings: the fineliner in use moved to the Ink pen");
+    settings_retire_tool(s, TOOL_FINELINER, TOOL_INK_PEN, "the fineliner", "the Ink pen");
+}
+
+/// The Spray took the fountain pen's place in the picker (2.4, #388), and the fountain pen is offered nowhere since:
+/// as with the fineliner, a fountain pen in use, on the tool button, before the eraser or pinned moves at every load,
+/// here to the Calligraphy pen, the nib nearest it. Its pen feel stays in the file, and its strokes draw as they always
+/// did. (Buttons and gestures set to it move by name: action_by_name.)
+fn settings_no_fountain(s: &mut Settings) {
+    settings_retire_tool(s, TOOL_FOUNTAIN, TOOL_CALLIGRAPHY, "the fountain pen", "the Calligraphy pen");
+}
+
+/// The marker's defaults before real ink's (2.4, #388), its pen feel's thirteen values in tool_param_table's order:
+/// 2.3's constant 1.0 mm at 0.91..1.0, and the first real-ink test builds' 0.7..1.4 mm at 0.5..0.9 (never released;
+/// the testers' Scribes saved them).
+const MARKER_DEFAULTS_PRE_24: [[f32; 13]; 2] = [
+    [1.0, 1.0, 0.91, 1.0, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5],
+    [0.7, 1.4, 0.5, 0.9, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5],
+];
+/// A marker whose pen feel is still old defaults, every value as written, takes real ink's (2.4, #388): a gray of
+/// dots by the pressure, which the old defaults' near black would hide. A marker changed in any value is the user's
+/// own and stays. (At every load, as the moves above: once moved it no longer matches.)
+fn settings_marker_real_ink(s: &mut Settings) {
+    let m = &s.tools[TOOL_MARKER.0 as usize];
+    if MARKER_DEFAULTS_PRE_24.iter().any(|old| (0..ToolParams::COUNT).all(|i| (m.get(i) - old[i]).abs() < 5e-5)) {
+        tool_params_default(TOOL_MARKER, &mut s.tools[TOOL_MARKER.0 as usize]);
+        qlog!("settings: the marker's old defaults moved to real ink's");
+    }
+}
+
+/// A retired tool `old`, in use, on the tool button, before the eraser or pinned, moved to `new` (a pin in its place,
+/// or gone where `new` is pinned already). `old_name` and `new_name` are for the log.
+fn settings_retire_tool(s: &mut Settings, old: ToolKind, new: ToolKind, old_name: &str, new_name: &str) {
+    let moved = |t: ToolKind| if t == old { new } else { t };
+    if s.current_tool == old || s.draw_tool == old || s.before_eraser == old.0 {
+        qlog!("settings: %s in use moved to %s", old_name, new_name);
     }
     s.current_tool = moved(s.current_tool);
     s.draw_tool = moved(s.draw_tool);
     s.before_eraser = moved(ToolKind(s.before_eraser)).0;
     let n = (s.npins.max(0) as usize).min(PANEL_PINS_MAX);
-    if let Some(i) = s.pins[..n].iter().position(|&t| t == TOOL_FINELINER) {
-        qlog!("settings: the pinned fineliner moved to the Ink pen");
-        if s.pins[..n].contains(&TOOL_INK_PEN) {
+    if let Some(i) = s.pins[..n].iter().position(|&t| t == old) {
+        qlog!("settings: the pinned %s moved to %s", old_name.trim_start_matches("the "), new_name);
+        if s.pins[..n].contains(&new) {
             s.pins.copy_within(i + 1..n, i);
             s.npins = n as i32 - 1;
         } else {
-            s.pins[i] = TOOL_INK_PEN;
+            s.pins[i] = new;
         }
     }
 }
@@ -5688,6 +5757,8 @@ pub fn settings_load(s: &mut Settings) -> i32 {
     // version 5 turned it on (#337). A file not read is at this version already: nothing to upgrade.
     settings_upgrade(s);
     settings_no_fineliner(s);
+    settings_no_fountain(s);
+    settings_marker_real_ink(s);
     if !s.whatsnew_due {
         s.whatsnew_seen.set(GRIMOIRE_VERSION);
     }
@@ -5748,14 +5819,18 @@ fn put_unless_default(b: &mut Vec<u8>, k: &str, v: &str, default: &str) {
 /// name, the default for every caller but ink_edges, whose unknown values read as Smooth) with the value kept to be
 /// written back as it was.
 fn keep_named(k: &str, v: &[u8], names: &[&str]) -> i32 {
+    keep_named_or(k, v, names, 0)
+}
+/// keep_named with names[default] for a value it does not have.
+fn keep_named_or(k: &str, v: &[u8], names: &[&str], default: usize) -> i32 {
     match names.iter().position(|n| n.as_bytes() == v) {
         Some(i) => {
             keep_value(k, v, None);
             i as i32
         }
         None => {
-            keep_value(k, v, Some(names[0]));
-            0
+            keep_value(k, v, Some(names[default]));
+            default as i32
         }
     }
 }
@@ -5922,6 +5997,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     // 2.3: Ink edges (#320), a line only at Smooth, Solid being the default (#329) (or a value this build does not
     // have, written back as it was).
     put_unless_default(&mut b, "ink_edges", InkEdges::from_index(s.ink_edges).name(), InkEdges::Solid.name());
+    // 2.4: the Spray's pattern (#389), a line only away from Mist, the default.
+    let pattern = SPRAY_PATTERN_NAMES[(s.spray_pattern as usize).min(SPRAY_PATTERN_NAMES.len() - 1)];
+    put_unless_default(&mut b, "spray_pattern", pattern, SPRAY_PATTERN_NAMES[TIP_SPRAY_MIST as usize]);
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());
@@ -6667,6 +6745,48 @@ mod tests {
         f.set_len(PGM_FILE_MAX as u64 + 1).unwrap();
         assert_eq!(store_read_pgm(p, &mut c), -1, "one byte more does not");
         let _ = std::fs::remove_dir_all(&r);
+    }
+
+    // A Shader stroke in a page file (2.4, #400) is the highlighter's, tool id 4, tip variant 3 in ext[2]'s low bits,
+    // its flag bits kept: no tool id past 9. It reads back as the Shader (tip 0), the page an ordinary one written
+    // again byte for byte, and its seed, parameters and points as they were. The highlighter's own variants stay the
+    // highlighter's, and white ink with the Shader has the highlighter's texture.
+    #[test]
+    fn shader_strokes_are_the_highlighters_variant_3() {
+        let mut pg = page_new(1860, 2480, PAPER_MEDIUM);
+        let stroke = |t: ToolKind, y: f32, seed: u32, ext2: u8| {
+            let mut prm = ToolParams::default();
+            tool_params_default(t, &mut prm);
+            let mut s = stroke_new(t, &prm, seed);
+            s.ext[2] = ext2;
+            for k in 0..30 {
+                stroke_append(&mut s, &PenSample { x: 100.0 + 20.0 * k as f32, y, pressure: 0.5, t_ms: 8 * k, ..Default::default() }, 300.0);
+            }
+            s
+        };
+        page_add(&mut pg, stroke(TOOL_SHADER, 300.0, 1, 0x40));
+        page_add(&mut pg, stroke(TOOL_HIGHLIGHTER, 600.0, 2, TIP_HIGHLIGHTER_VERTICAL));
+        page_add(&mut pg, stroke(TOOL_HIGHLIGHTER, 900.0, 3, TIP_HIGHLIGHTER_HORIZONTAL));
+        page_add(&mut pg, stroke(TOOL_ERASER, 1200.0, erase_seed(TOOL_SHADER, 4), 0));
+        assert_eq!(pg.strokes[3].seed >> 24, TOOL_HIGHLIGHTER.0 as u32 + 1);
+        let mut d = Vec::new();
+        assert_eq!(page_serialize(&pg, &mut d), 0);
+        // (the first stroke's record right after the 20-byte header: its tool, then the three ext bytes)
+        assert_eq!((d[20], &d[21..24]), (TOOL_HIGHLIGHTER.0 as u8, &[0, 0, 0x40 | TIP_HIGHLIGHTER_SHADER][..]));
+        let mut q = None;
+        assert_eq!(page_deserialize(&d, &mut q), 0);
+        let q = q.unwrap();
+        assert!(!q.readonly && q.strokes.len() == 4);
+        let s0 = &q.strokes[0];
+        assert!(s0.tool == TOOL_SHADER && s0.ext == [0, 0, 0x40] && s0.seed == 1);
+        assert!(s0.params == pg.strokes[0].params && s0.pts.len() == 30);
+        assert!(s0.pts.iter().zip(pg.strokes[0].pts.iter()).all(|(a, b)| a.x == b.x && a.y == b.y && a.t_ms == b.t_ms));
+        assert!(q.strokes[1].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[1]) == TIP_HIGHLIGHTER_VERTICAL);
+        assert!(q.strokes[2].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[2]) == TIP_HIGHLIGHTER_HORIZONTAL);
+        assert!(stroke_is_erase(&q.strokes[3]) && stroke_render_tool(&q.strokes[3]) == TOOL_HIGHLIGHTER);
+        let mut again = Vec::new();
+        assert_eq!(page_serialize(&q, &mut again), 0);
+        assert!(again == d);
     }
 }
 

@@ -47,7 +47,14 @@ pub fn stroke_render_tool(s: &Stroke) -> ToolKind {
 /// pen's texture is the fineliner's, the look it draws with (a page file has no texture past
 /// PAGE_TOOLS); the stroke's parameters keep its widths.
 pub fn erase_seed(texture: ToolKind, hash: u32) -> u32 {
-    let t = if texture == TOOL_INK_PEN { TOOL_FINELINER.0 } else { texture.0 };
+    // (and the Spray's the marker's, as page files hold its strokes: issue #388; the Shader's the highlighter's, the
+    // same way, and with the highlighter's current tip, stroke_mark_tip: issue #400)
+    let t = match texture {
+        TOOL_INK_PEN => TOOL_FINELINER.0,
+        TOOL_SPRAY => TOOL_MARKER.0,
+        TOOL_SHADER => TOOL_HIGHLIGHTER.0,
+        t => t.0,
+    };
     let top = if t >= 0 && t < PAGE_TOOLS as i32 && t != TOOL_ERASER.0 { t as u32 + 1 } else { 0 };
     top << 24 | (hash & 0xFFFFFF)
 }
@@ -138,7 +145,7 @@ pub fn stroke_append(s: &mut Stroke, pt: &PenSample, dpi: f32) {
     }
     s.pts.push(*pt);
     // An erase stroke reaches as far as its texture's tool does (white charcoal's specks).
-    let pad = brush_max_radius(stroke_render_tool(s), &s.params, dpi) + 2.0;
+    let pad = brush_max_radius(stroke_render_tool(s), stroke_tip(s), &s.params, dpi) + 2.0;
     s.bbox = rect_union(s.bbox, rect_from_points(pt.x, pt.y, pt.x, pt.y, pad));
 }
 
@@ -811,6 +818,16 @@ pub fn page_ink_fingerprint_strokes() -> Vec<(ToolKind, u8)> {
             }
         }
     }
+    // (2.4, issue #388: the tools past PAGE_TOOLS whose look is their own, the Ink pen's real ink and the Spray, a
+    // marker variant and a fineliner variant in page files)
+    v.push((TOOL_INK_PEN, TIP_INK_PEN_WET));
+    v.push((TOOL_SPRAY, TIP_FIRST));
+    // (the Spray's other patterns, issue #389)
+    for pattern in 1..SPRAY_PATTERNS {
+        v.push((TOOL_SPRAY, pattern));
+    }
+    // (the Shader's wash, a highlighter variant in page files: issue #400)
+    v.push((TOOL_SHADER, TIP_FIRST));
     v
 }
 
@@ -842,6 +859,14 @@ pub fn page_ink_fingerprint_page_of(strokes: &[(ToolKind, u8)]) -> Option<Canvas
             let pt = PenSample { x: 12.0 + 216.0 * f, y: 10.0 + 14.0 * r + 6.0 * (f * 9.0).sin(),
                 pressure: 0.2 + 0.7 * f, tilt_x: 30.0 * f - 15.0, tilt_y: 10.0, t_ms: k * 8, ..Default::default() };
             stroke_append(&mut s, &pt, 300.0);
+        }
+        // (real ink: the pen then stands still a third of a second, so the pool is on the page too)
+        if brush_pools(t, tip) || t == TOOL_SPRAY {
+            let mut last = s.pts[s.pts.len() - 1];
+            for _ in 0..40 {
+                last.t_ms += 8;
+                stroke_append(&mut s, &last, 300.0);
+            }
         }
         page_add(&mut p, s);
     }

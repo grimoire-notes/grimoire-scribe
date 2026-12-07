@@ -109,8 +109,18 @@ const TOOLS: [ToolKind; 11] = [
     TOOL_MARKER,
     TOOL_CHARCOAL,
     TOOL_CALLIGRAPHY,
-    ToolKind(12),
+    C_UNKNOWN,
 ];
+
+/// A tool id no tool has, which the C build probed as its 12, as unknown to it as all past its ten. Since 2.4 12 is
+/// the Shader (issue #400), so the probe passes 13, unknown to every build, and the hash lines name it 12, as the
+/// fixture does: c_id.
+const C_UNKNOWN: ToolKind = ToolKind(13);
+
+/// The id the C build's hash lines give tool t.
+fn c_id(t: ToolKind) -> i32 {
+    if t == C_UNKNOWN { 12 } else { t.0 }
+}
 
 /// The C build's picker order, which the fixture hashed: the build's own but for the Ink pen (2.3), which took the
 /// fineliner's place and which the C never had.
@@ -164,6 +174,11 @@ fn scenario(out: &mut String, ti: usize, var: i32, dpi: f32, mode: i32, rep: u32
     let paper: Rc<Vec<u8>> = Rc::new(make_paper());
     let mut b = BrushState::default();
     brush_begin(&mut b, t, &p, 0xC0FFEE + ti as u32 + rep, dpi);
+    // (the tip the C build drew each tool with: the marker's first, its new strokes having real ink since 2.4)
+    if t == TOOL_MARKER {
+        b.tip = TIP_FIRST;
+        b.solid = ink_edges() == InkEdges::Solid && brush_ink_solid(t, TIP_FIRST, &p, 0);
+    }
     if mode == 2 {
         brush_set_erase(&mut b, None, 0, 0, 0);
     }
@@ -199,9 +214,9 @@ fn scenario(out: &mut String, ti: usize, var: i32, dpi: f32, mode: i32, rep: u32
     h = fnv_f(h, b.nib_c);
     h = fnv_f(h, b.nib_s);
     if rep != 0 {
-        out.push_str(&format!("stroke t{} v{} dpi{} m{} r{} {:016x}\n", t.0, var, dpi as i32, mode, rep, h));
+        out.push_str(&format!("stroke t{} v{} dpi{} m{} r{} {:016x}\n", c_id(t), var, dpi as i32, mode, rep, h));
     } else {
-        out.push_str(&format!("stroke t{} v{} dpi{} m{} {:016x}\n", t.0, var, dpi as i32, mode, h));
+        out.push_str(&format!("stroke t{} v{} dpi{} m{} {:016x}\n", c_id(t), var, dpi as i32, mode, h));
     }
 }
 
@@ -238,10 +253,10 @@ fn pure(out: &mut String) {
             }
             let mut d = 100;
             while d <= 600 {
-                h = fnv_f(h, brush_max_radius(t, &p, d as f32));
+                h = fnv_f(h, brush_max_radius(t, TIP_FIRST, &p, d as f32));
                 d += 125;
             }
-            out.push_str(&format!("pure t{} v{} {:016x}\n", t.0, var, h));
+            out.push_str(&format!("pure t{} v{} {:016x}\n", c_id(t), var, h));
         }
     }
     // the param table, the defaults, the names and the tips
@@ -265,13 +280,15 @@ fn pure(out: &mut String) {
             h = fnv_f(h, p.get(i));
         }
         h = fnv(h, tool_name(t).as_bytes());
-        h = fnv_u32(h, brush_tip_current(t) as u32);
+        // (the C build gave new marker strokes its first tip: real ink is 2.4's, issue #388)
+        h = fnv_u32(h, if t == TOOL_MARKER { TIP_FIRST } else { brush_tip_current(t) } as u32);
         for v in 0..3u8 {
             // (the C build's tips: those a turned lasso selection gives since 2.4, issue #375, it never had, as it
             // had no Ink pen; test_lasso_turn.rs checks them)
             let turned = (t == TOOL_HIGHLIGHTER && v == TIP_HIGHLIGHTER_HORIZONTAL)
                 || (t == TOOL_FOUNTAIN && v >= TIP_FOUNTAIN_TURNED)
-                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT);
+                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
+                || (t == TOOL_MARKER && v == TIP_MARKER_INK);
             h = fnv_u32(h, (brush_tip_known(t, v) && !turned) as u32);
         }
     }
@@ -361,8 +378,19 @@ fn brush_matches_the_c_build() {
 // light touch, about a third of a millimetre at the owner's median pressure (0.55), its full 0.55 mm pressed; black
 // all the way, and drawn Solid.
 fn the_ink_pen_takes_the_fineliners_place() {
-    let want: Vec<ToolKind> = ORDER_C.iter().map(|&t| if t == TOOL_FINELINER { TOOL_INK_PEN } else { t }).collect();
-    check!(TOOL_ORDER[..] == want[..] && TOOL_ORDER[TOOL_PENS / 2] == TOOL_INK_PEN);
+    // (and since 2.4 the Spray has the fountain pen's place, issue #388, and the Shader is a tenth pen after the
+    // highlighter, on a row of its own, issue #400: the Ink pen is the middle of the first nine)
+    let mut want: Vec<ToolKind> = ORDER_C
+        .iter()
+        .map(|&t| match t {
+            TOOL_FINELINER => TOOL_INK_PEN,
+            TOOL_FOUNTAIN => TOOL_SPRAY,
+            t => t,
+        })
+        .collect();
+    let eraser = want.iter().position(|&t| t == TOOL_ERASER).unwrap();
+    want.insert(eraser, TOOL_SHADER);
+    check!(TOOL_ORDER[..] == want[..] && TOOL_ORDER[(TOOL_PENS - 1) / 2] == TOOL_INK_PEN && TOOL_ORDER[TOOL_PENS - 1] == TOOL_SHADER);
     let mut p = ToolParams::default();
     tool_params_default(TOOL_INK_PEN, &mut p);
     let mm = |q: f32| {

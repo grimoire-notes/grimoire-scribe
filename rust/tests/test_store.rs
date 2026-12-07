@@ -776,12 +776,12 @@ fn panel_tools() {
     );
     check!(settings_load(&mut s) == 0 && s.npins == 3 && s.pins[2] == TOOL_CALLIGRAPHY);
     // Written by hand with spaces, and with nothing between commas.
-    let spaced = "panel_tools= fountain ,, marker,\n";
+    let spaced = "panel_tools= spray ,, marker,\n";
     check!(write_file_atomic(&path, spaced.as_bytes()) == 0);
     check!(
         settings_load(&mut t) == 0
             && t.npins == 2
-            && t.pins[0] == TOOL_FOUNTAIN
+            && t.pins[0] == TOOL_SPRAY
             && t.pins[1] == TOOL_MARKER
     );
     unlink(&path);
@@ -800,7 +800,8 @@ fn before_eraser() {
     s.before_eraser = TOOL_MARKER.0;
     check!(settings_save(&s) == 0 && has_pins_line(&path, "before_eraser=7"));
     check!(settings_load(&mut t) == 0 && t.before_eraser == TOOL_MARKER.0);
-    let odd = ["12", "3", "pencil", "4x", ""];
+    // (13 is the first pen no version has: 12 is 2.4's Shader, issue #400)
+    let odd = ["13", "3", "pencil", "4x", ""];
     for i in 0..odd.len() {
         let f = format!("before_eraser={}\n", odd[i]);
         check!(write_file_atomic(&path, f.as_bytes()) == 0);
@@ -1131,14 +1132,105 @@ fn the_fineliner_moves_to_the_ink_pen() {
         let s = load(&format!("panel_tools={pins}\n"));
         check!(s.npins == 2 && s.pins[..2] == want);
     }
-    let s = load("settings_version=4\ncurrent_tool=2\ndraw_tool=5\nbefore_eraser=0\npanel_tools=highlighter\n");
-    check!(s.current_tool == TOOL_BALLPOINT && s.draw_tool == TOOL_FOUNTAIN && s.before_eraser == TOOL_PENCIL.0);
+    let s = load("settings_version=4\ncurrent_tool=2\ndraw_tool=7\nbefore_eraser=0\npanel_tools=highlighter\n");
+    check!(s.current_tool == TOOL_BALLPOINT && s.draw_tool == TOOL_MARKER && s.before_eraser == TOOL_PENCIL.0);
     check!(s.npins == 1 && s.pins[0] == TOOL_HIGHLIGHTER);
     let s = load("settings_version=6\ncurrent_tool=6\npanel_tools=fineliner\n");
     check!(s.current_tool == TOOL_INK_PEN && s.npins == 1 && s.pins[0] == TOOL_INK_PEN);
     unlink(&path);
     let mut f = Settings::default();
     check!(settings_load(&mut f) != 0 && f.current_tool == TOOL_INK_PEN && f.draw_tool == TOOL_INK_PEN);
+}
+
+// The Spray took the fountain pen's place in the picker (2.4, #388), and the fountain pen is offered nowhere since: at
+// every load, a pen in use, tool button's pen, pen before the eraser or a pin that is the fountain pen is the
+// Calligraphy pen instead (a pin in its place, or gone where the Calligraphy pen is pinned already), whatever the file's
+// version; the fountain pen's pen feel stays in the file, other pens stay, a second load changes nothing and a second
+// save writes the same file. The Spray is kept as it was saved.
+// The Spray's pattern (2.4, #389): settings.ini spray_pattern= by name, no line at Mist; a name this build does not
+// have is Mist, the default, and is written back as it was.
+fn the_spray_pattern_is_kept_by_name() {
+    let path = format!("{}/settings.ini", store_root());
+    let mut s = Settings::default();
+    check!(write_file_atomic(&path, b"settings_version=6\nspray_pattern=rings\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.spray_pattern == TIP_SPRAY_RINGS);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "spray_pattern=rings"));
+    s.spray_pattern = TIP_SPRAY_MIST;
+    check!(settings_save(&s) == 0 && !String::from_utf8_lossy(&read_file(&path).unwrap_or_default()).contains("spray_pattern"));
+    check!(write_file_atomic(&path, b"settings_version=6\nspray_pattern=zigzag\n") == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0 && s.spray_pattern == TIP_SPRAY_MIST);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "spray_pattern=zigzag"));
+    // (Blots, no longer the default, is a line of its own)
+    s.spray_pattern = TIP_SPRAY_BLOTS;
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "spray_pattern=blots"));
+    unlink(&path);
+}
+
+// The marker's pen feel at 2.3's defaults, as 2.3 saved it, loads as real ink's defaults (2.4, #388), and stays so
+// saved and loaded again; so do the first real-ink test builds' defaults; a marker changed in one value (a size) loads
+// as it was saved.
+fn an_untouched_marker_gets_real_ink() {
+    let path = format!("{}/settings.ini", store_root());
+    let old = "marker.size_min_mm=1.0000\nmarker.size_max_mm=1.0000\nmarker.opacity_min=0.9100\nmarker.opacity_max=1.0000\n\
+               marker.pressure_floor=0.0100\nmarker.pressure_ceiling=1.0000\nmarker.pressure_gamma=1.0000\nmarker.tilt_min_deg=0.0000\n\
+               marker.tilt_max_deg=75.0000\nmarker.tilt_size=1.5000\nmarker.tilt_opacity=0.0000\nmarker.grain=0.1500\nmarker.smoothing=0.5000\n";
+    let mut want = ToolParams::default();
+    tool_params_default(TOOL_MARKER, &mut want);
+    check!(write_file_atomic(&path, format!("settings_version=6\n{old}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0 && s.tools[TOOL_MARKER.0 as usize] == want);
+    check!(settings_save(&s) == 0);
+    let mut again = Settings::default();
+    check!(settings_load(&mut again) == 0 && again.tools[TOOL_MARKER.0 as usize] == want);
+    // (the first real-ink test builds' defaults move too)
+    let test = old
+        .replace("marker.size_min_mm=1.0000", "marker.size_min_mm=0.7000")
+        .replace("marker.size_max_mm=1.0000", "marker.size_max_mm=1.4000")
+        .replace("marker.opacity_min=0.9100", "marker.opacity_min=0.5000")
+        .replace("marker.opacity_max=1.0000", "marker.opacity_max=0.9000");
+    check!(write_file_atomic(&path, format!("settings_version=6\n{test}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0 && s.tools[TOOL_MARKER.0 as usize] == want);
+    let mine = old.replace("marker.size_max_mm=1.0000", "marker.size_max_mm=1.4000");
+    check!(write_file_atomic(&path, format!("settings_version=6\n{mine}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0);
+    let m = &s.tools[TOOL_MARKER.0 as usize];
+    check!((m.size_max_mm - 1.4).abs() < 1e-6 && (m.opacity_min - 0.91).abs() < 1e-6 && (m.size_min_mm - 1.0).abs() < 1e-6);
+    unlink(&path);
+}
+
+fn the_fountain_pen_moves_to_the_calligraphy_pen() {
+    let path = format!("{}/settings.ini", store_root());
+    let load = |text: &str| {
+        let mut s = Settings::default();
+        check!(write_file_atomic(&path, text.as_bytes()) == 0);
+        check!(settings_load(&mut s) == 0);
+        s
+    };
+    let s = load("settings_version=6\ncurrent_tool=5\ndraw_tool=5\nbefore_eraser=5\npanel_tools=fountain,marker\nfountain.size_max_mm=1.2000\n");
+    check!(s.current_tool == TOOL_CALLIGRAPHY && s.draw_tool == TOOL_CALLIGRAPHY && s.before_eraser == TOOL_CALLIGRAPHY.0);
+    check!(s.npins == 2 && s.pins[0] == TOOL_CALLIGRAPHY && s.pins[1] == TOOL_MARKER);
+    check!((s.tools[TOOL_FOUNTAIN.0 as usize].size_max_mm - 1.2).abs() < 1e-6);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "current_tool=9") && has_pins_line(&path, "draw_tool=9"));
+    check!(has_pins_line(&path, "before_eraser=9") && has_pins_line(&path, "panel_tools=calligraphy,marker"));
+    check!(has_pins_line(&path, "fountain.size_max_mm=1.2000"));
+    let saved = read_file(&path).unwrap_or_default();
+    let mut again = Settings::default();
+    check!(settings_load(&mut again) == 0 && again.current_tool == TOOL_CALLIGRAPHY && again.npins == 2);
+    check!(settings_save(&again) == 0 && read_file(&path).unwrap_or_default() == saved);
+    for (pins, want) in [("marker,calligraphy,fountain", [TOOL_MARKER, TOOL_CALLIGRAPHY]), ("fountain,calligraphy,marker", [TOOL_CALLIGRAPHY, TOOL_MARKER])] {
+        let s = load(&format!("panel_tools={pins}\n"));
+        check!(s.npins == 2 && s.pins[..2] == want);
+    }
+    let s = load("settings_version=3\ncurrent_tool=5\npanel_tools=fountain\n");
+    check!(s.current_tool == TOOL_CALLIGRAPHY && s.npins == 1 && s.pins[0] == TOOL_CALLIGRAPHY);
+    let s = load("settings_version=6\ncurrent_tool=11\ndraw_tool=11\nbefore_eraser=11\npanel_tools=spray\n");
+    check!(s.current_tool == TOOL_SPRAY && s.draw_tool == TOOL_SPRAY && s.before_eraser == TOOL_SPRAY.0);
+    check!(s.npins == 1 && s.pins[0] == TOOL_SPRAY);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "current_tool=11") && has_pins_line(&path, "panel_tools=spray"));
+    unlink(&path);
 }
 
 // Version 5's status bar moves run once, in a file before version 5: a file a 2.3 build saved at version 5 keeps the
@@ -1728,6 +1820,9 @@ fn test_store() {
     run!(settings_from_2_2_are_solid_and_small);
     run!(status_bar_on_once_after_2_2);
     run!(the_fineliner_moves_to_the_ink_pen);
+    run!(the_fountain_pen_moves_to_the_calligraphy_pen);
+    run!(an_untouched_marker_gets_real_ink);
+    run!(the_spray_pattern_is_kept_by_name);
     run!(version_5_moves_run_once);
     run!(the_fineliner_moves_at_every_load);
     run!(whatsnew_due_after_every_update);

@@ -330,7 +330,7 @@ fn pad_targets_seed(a: &mut App) {
     // The source was written at 300 dpi. Fit its ink, without its page's empty margins or paper.
     let mut ink = RECT_EMPTY;
     for s in p.strokes.iter() {
-        let r = brush_max_radius(stroke_render_tool(s), &s.params, 300.0) + 2.0;
+        let r = brush_max_radius(stroke_render_tool(s), stroke_tip(s), &s.params, 300.0) + 2.0;
         for pt in s.pts.iter() {
             ink = rect_union(ink, rect_from_points(pt.x, pt.y, pt.x, pt.y, r));
         }
@@ -1004,7 +1004,8 @@ fn pad_sample(a: &mut App, ev: &InEvent, first: bool) {
 
 /// Pen feel's own button and Close menu: Back
 /// A controller's Pen feel button (the editor's opened it) or Close menu: Back, while nothing is held.
-// A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page; Esc (back) as
+// A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page (the tenth pen, the
+// Shader, has no digit there either: tool:shader is bound by name); Esc (back) as
 // Back. Ctrl+S writes the settings now.
 pub fn pensettings_shortcut(a: &mut App, action: i32) -> bool {
     let tool = (SHORTCUT_TOOL_BASE..SHORTCUT_TOOL_BASE + TOOL_COUNT as i32).contains(&action);

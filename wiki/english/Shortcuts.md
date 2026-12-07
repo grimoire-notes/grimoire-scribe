@@ -78,8 +78,8 @@ lines always come from `shortcuts.ini`.
 ## shortcuts.ini
 
 The default keyboard maps 1–9 to the nine drawing tools in the tool picker's order (pencil,
-mechanical pencil, charcoal, ballpoint, Ink pen, marker, fountain pen, calligraphy pen,
-highlighter), 0 and E to the eraser, W to white ink, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y to undo and
+mechanical pencil, charcoal, ballpoint, Ink pen, marker, Spray, calligraphy pen,
+highlighter; the Shader has no key: bind `tool:shader`), 0 and E to the eraser, W to white ink, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y to undo and
 redo, left/right and PageUp/PageDown to pages, [ and ] to tool cycling, and Shift+[ and Shift+] to
 the pen's size.
 

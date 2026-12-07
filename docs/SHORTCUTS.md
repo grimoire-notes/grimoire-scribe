@@ -177,9 +177,10 @@ row learns them.
 
 ## shortcuts.ini
 
-The default keyboard is the scheme above: 1–9 for the nine drawing tools in the tool picker's order
-(left to right, then down: pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, fountain pen,
-calligraphy pen, highlighter; key 5 was the fineliner's until 2.3.0-beta.2), 0 and E for the eraser, W for white ink, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for
+The default keyboard is the scheme above: 1–9 for the first nine drawing tools in the tool picker's order
+(left to right, then down: pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, Spray,
+calligraphy pen, highlighter; key 5 was the fineliner's until 2.3.0-beta.2, key 7 the fountain pen's until 2.4;
+the Shader, the picker's tenth pen since 2.4, has no digit: bind `tool:shader` by name), 0 and E for the eraser, W for white ink, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for
 undo/redo, left/right and PageUp/PageDown for pages, [ and ] for tool cycling (before 2.0.0-beta.2
 PageUp/PageDown cycled tools), and Shift+[ and Shift+] for the pen's size (2.2).
 Gamepad defaults use the Linux gamepad convention: South undo, East eraser, North redo, West white,
@@ -212,11 +213,13 @@ Actions, in the Buttons sheet's groups:
   ink on and off), `clear-page` (as the toolbar's broom: no question, one undo step; from a key,
   button or gesture a toast says "Page cleared. Undo brings it back.").
 - **Tools**: `tool:pencil`, `tool:mech`, `tool:charcoal`, `tool:ballpoint`, `tool:inkpen`,
-  `tool:marker`, `tool:fountain`, `tool:calligraphy`, `tool:highlighter`, `previous-tool`,
+  `tool:marker`, `tool:spray`, `tool:calligraphy`, `tool:highlighter`, `tool:shader` (2.4, #400; no row: the
+  group's twelve rows are its most, each kept 10 mm tall sideways, so bind it by name), `previous-tool`,
   `next-tool`, `picker-previous`, `picker-next` (the Buttons sheet's Previous / next in the picker),
   `size-smaller` and `size-larger` (Smaller / larger size, below), `quick-size` (no row: bind it by name).
   `tool:fineliner`, the retired fineliner's name (the Ink pen took its place in 2.3.0-beta.2), is read
-  as `tool:inkpen` wherever it is bound, and written so at the next save.
+  as `tool:inkpen` wherever it is bound, and written so at the next save. `tool:fountain`, the retired
+  fountain pen's name (the Spray took its place in 2.4), is read as `tool:calligraphy` the same way.
 - **Pages**: `previous-page`, `next-page`, `first-page`, `last-page`, `new-page` (a page on the
   notebook's own paper right after the open one, which opens; the Pages view's New page adds one there too, but
   leaves the view up), `new-pages` (the count pad the toolbar's + opens when held: how many blank pages to add
@@ -259,18 +262,19 @@ pen and the pinned pens, top to bottom as the toolbar shows them, from the last 
 back. Pressed again and again they keep to the toolbar, so the highlight never jumps into the tool
 picker and back. With fewer than two pens on the toolbar they step to the tool picker's next or
 previous pen in its order instead, and that pen goes to the tool button. With none pinned that walks
-all nine, from the highlighter round to the pencil and back. With only the tool button's own pen
+all ten, from the Shader round to the pencil and back. With only the tool button's own pen
 pinned (the button shows a grid), the first press brings the picker's next or previous pen onto the
 tool button, and from then on they go between those two, as with any two pens on the toolbar. The
-eraser is not among them: from the eraser they step from the pen it goes back to (with the fountain
-pen on the tool button and the highlighter and the Ink pen pinned: highlighter, eraser, next tool:
+eraser is not among them: from the eraser they step from the pen it goes back to (with the Spray
+on the tool button and the highlighter and the Ink pen pinned: highlighter, eraser, next tool:
 the Ink pen); the eraser's own button goes back to that pen itself. They do nothing while the tool
 picker is open.
 
-`picker-previous` and `picker-next` step through the tool picker's nine pens in its order. While
+`picker-previous` and `picker-next` step through the tool picker's ten pens in its order (the Shader
+last, after the highlighter, since 2.4). While
 the picker is open (not while it pins pens) they move its choice and leave it open. With it closed
-they switch tools through all nine, from the eraser as above (marker, eraser, next in the picker:
-the fountain pen): a pinned pen is picked as a tap on its pin picks it (the tool button keeps its
+they switch tools through all ten, from the eraser as above (marker, eraser, next in the picker:
+the Spray): a pinned pen is picked as a tap on its pin picks it (the tool button keeps its
 pen), another goes to the tool button. The starter mappings give them no key or button.
 
 `size-smaller` and `size-larger` (2.2; Shift+[ and Shift+] in the starter map) take the pen in use to the next
@@ -465,11 +469,12 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `tool:ballpoint` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:eraser` | Cycle | Editing | Key, pad, touch, shape, pen |
 | `tool:highlighter` | Cycle | Tools | Key, pad, touch, shape, pen |
-| `tool:fountain` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:marker` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:charcoal` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:calligraphy` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:inkpen` | Cycle | Tools | Key, pad, touch, shape, pen |
+| `tool:spray` | Cycle | Tools | Key, pad, touch, shape, pen |
+| `tool:shader` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `undo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `redo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `previous-page` | Step | Pages | Key, pad, touch, shape, pen |

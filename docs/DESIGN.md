@@ -13,9 +13,10 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 1. Paper: narrow rule, medium (college) rule, wide rule, sheet music. (Blank is a bonus 5th.)
 2. Library: see notebooks, create notebooks, come back to them later (reopens at the last page).
 3. Native pen: Scribe pen over the Wacom EMR digitizer (evdev), pressure + tilt, eraser end.
-4. Drawing tools (three at first, nine now: pencil, mechanical pencil, charcoal, ballpoint,
-   Ink pen, marker, fountain pen, calligraphy pen, highlighter; the Ink pen took the fineliner's
-   place in 2.3.0-beta.2, and is the default tool). Each tool has its OWN
+4. Drawing tools (three at first, ten now: pencil, mechanical pencil, charcoal, ballpoint,
+   Ink pen, marker, Spray, calligraphy pen, highlighter, Shader; the Ink pen took the fineliner's
+   place in 2.3.0-beta.2, and is the default tool, the Spray the fountain pen's in 2.4, and the
+   Shader came as a tenth in 2.4, #400). Each tool has its OWN
    tweakable pressure and tilt sensitivity (plus width/darkness ranges).
 5. A floating side panel: draggable, collapses into a small box on a click, expands on a
    click. Holds tools, undo/redo, pages, paper, pen settings, back to library.
@@ -292,8 +293,8 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   more grain than the marker's own 0.15,
   `SOLID_GRAIN_MOST`, and no Tilt lightens), no colour of a palette (a stroke's ext[0] 0), and a darkest ink of
   black or a dark gray (`255 - (255 - ink) * max(opacity_min, opacity_max) <= 64`): at the defaults the
-  ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen, never the highlighter, the eraser or an erase
-  stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
+  ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen, never the highlighter, the Shader, the eraser
+  or an erase stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
   64 px copied from the canvas as the stroke first reaches them), by the deposit's very arithmetic, and a pixel
   of the canvas becomes 0 once that is 16 (`SOLID_STEP`) or more below what the pixel was before the stroke;
   every other pixel keeps its value, so nothing is lightened and a pencil line or a highlight beside the stroke
@@ -320,6 +321,23 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   changes, at a start or as the Library opens, so until then the Library shows a notebook's card as it was drawn
   under the other setting. A change made over an open notebook drops its undo patches and the pages kept in
   memory and draws its page again at once (editor.rs `editor_ink_edges_changed`).
+- Wash (the Shader, 2.4, #400; brush.rs `stamp_wash`): a broad, soft, see-through gray for shading and tone. Each
+  pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a` (the
+  deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half of
+  its radius (the soft edge) and the paper's tooth when the stroke has grain. The pixel keeps the darker of what it
+  holds and that, so a stroke that goes back over itself never darkens itself (the "before" is the stroke's own
+  `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read), while a
+  second stroke over the first multiplies again: two passes give about `255 * (1 - a)^2`, and black under the wash
+  stays black. The result lands on the panel's 16 grays (multiples of 17): the 8x8 ordered dither (`halftone_at`)
+  picks one of the two nearest levels at each pixel, so a wash has no bands on e-ink and its pattern is fixed to the
+  page. Taking the darker of the two does not depend on the order the dabs come in, so the wash is the same live,
+  replayed, whole, in tiles, in compaction's pieces and from either half of a stroke. Defaults: 4.0 to 5.6 mm with
+  the pressure, opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the
+  way to black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`, as the stippled marker's
+  dots). The lasso judges a Shader stroke whole (`stroke_cuttable`): its pieces would be strokes of their own, which
+  darken each other where they meet. Its round tip keeps its variant when turned. White ink with the Shader is the
+  highlighter's white (its texture and tip: an erase stroke records a texture by page tool id, FORMAT.md); a soft
+  round white wash waits for the owner (docs/BACKLOG.md).
 - The eraser removes whole strokes it touches, or with `eraser_mode` 1 (Precise) draws erase
   strokes (below); one pen-down..up is ONE undo step. The eraser end of the pen
   (BTN_TOOL_RUBBER) and holding the side button (BTN_STYLUS) erase regardless of the selected
@@ -4233,6 +4251,7 @@ one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair 
 | Fountain pen | 0.5 | 0.7 | 1.0 | 1.4 | 2.0 |
 | Calligraphy pen | 1.0 | 1.4 | 2.0 | 2.8 | 4.0 |
 | Highlighter | 2.0 | 2.8 | 4.0 | 5.6 | 8.0 |
+| Shader | 2.8 | 4.0 | 5.6 | 8.0 | 11 |
 | Eraser | 1 | 2 | 4 | 8 | 12 |
 
 (The fineliner, offered nowhere since 2.3.0-beta.2, keeps its row in `PRESETS`: 0.25, 0.35, 0.5, 0.7, 1.0.)

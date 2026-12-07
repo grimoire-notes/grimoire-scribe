@@ -81,7 +81,9 @@ fn dab_log_is_the_draw() {
     let mut bad = 0;
     for t in 0..TOOL_COUNT as i32 {
         let t = ToolKind(t);
-        if t == TOOL_ERASER {
+        // (the Spray's dabs are its blots, each of its own size and place in the cloud, and it is never cut:
+        // stroke_cuttable)
+        if t == TOOL_ERASER || t == TOOL_SPRAY {
             continue;
         }
         for tip in [TIP_FIRST, TIP_HIGHLIGHTER_VERTICAL] {
@@ -101,14 +103,19 @@ fn dab_log_is_the_draw() {
                 if b.dab_index as usize != dabs.len() || dabs.is_empty() {
                     bad += 1;
                 }
-                // in order along the points, each radius the brush's own for its sample
+                // in order along the points, each radius the brush's own for its sample (a pool's wider)
                 if dabs.windows(2).any(|w| w[1].seg < w[0].seg) || dabs[0].seg != 0 {
                     bad += 1;
                 }
                 for d in &dabs {
                     let (mut r, mut o) = (0.0, 0.0);
                     brush_dab(stroke_render_tool(&s), &s.params, &d.m, DPI, &mut r, &mut o);
-                    bad += (r != d.r) as i32;
+                    // (real ink pools where the pen slows or stands, issue #388: there a dab spreads, up to half again)
+                    if brush_pools(stroke_render_tool(&s), stroke_tip(&s)) {
+                        bad += !(d.r >= r && d.r <= r * 1.5 + 1e-3) as i32;
+                    } else {
+                        bad += (r != d.r) as i32;
+                    }
                 }
             }
         }
@@ -169,6 +176,9 @@ fn cut_draws_the_stroke() {
         (TOOL_FOUNTAIN, TIP_FOUNTAIN_MIRRORED_TURNED),
         (TOOL_CALLIGRAPHY, TIP_CALLIGRAPHY_LEANS_LEFT),
         (TOOL_HIGHLIGHTER, TIP_HIGHLIGHTER_HORIZONTAL),
+        // real ink (issue #388): the marker's and the Ink pen's new strokes
+        (TOOL_MARKER, TIP_MARKER_INK),
+        (TOOL_INK_PEN, TIP_INK_PEN_WET),
     ] {
         check!(brush_tip_known(t, tip));
         cut_draws_with(t, tip, false);
@@ -178,14 +188,17 @@ fn cut_draws_the_stroke() {
 /// Thirty random strokes of tool t with tip `tip`, each cut by a random lasso: the pieces drawn equal the stroke
 /// drawn, within the tolerances measured for the tool.
 fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
+    if t == TOOL_SPRAY || t == TOOL_SHADER {
+        return; // (never cut: stroke_cuttable)
+    }
     let (w, h) = (500, 500);
     let (mut cuts, mut px_off, mut px_all, mut worst, mut worst_mean) = (0, 0usize, 0usize, 0, 0.0f64);
     let mut prefix_off = 0usize;
     for _ in 0..30 {
         let s = stroke(t, tip, w as f32, h as f32);
         if !stroke_cuttable(&s) {
-            // (a calligraphy stroke whose tilt widens or lightens it: judged whole)
-            check!(t == TOOL_CALLIGRAPHY && s.params.tilt_size != 0.0);
+            // (a calligraphy stroke whose tilt widens or lightens it, or a Spray or Shader stroke: judged whole)
+            check!((t == TOOL_CALLIGRAPHY && s.params.tilt_size != 0.0) || t == TOOL_SPRAY || t == TOOL_SHADER);
             continue;
         }
         let l = random_lasso(w as f32, h as f32);
@@ -224,6 +237,11 @@ fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
         // (measured 2026-11-03: largest 54, worst mean 0.39 of a level over the stroke's box)
         check!(worst <= 64);
         check!(worst_mean <= 0.5);
+    } else if t == TOOL_MARKER && tip == TIP_MARKER_INK {
+        // real ink's stipple dot is all or nothing, so a coverage a hair across its threshold at a cut flips a whole
+        // dot: rare, counted (measured 2026-12-05: 3 of 857,754 px)
+        check!(px_off * 20000 <= px_all);
+        check!(worst_mean <= 0.01);
     } else if t == TOOL_CALLIGRAPHY {
         // the nib seeded at the cut (brush_tilt_for_nib): its 0.01 degree tilt (measured: largest 6)
         check!(worst <= 8);

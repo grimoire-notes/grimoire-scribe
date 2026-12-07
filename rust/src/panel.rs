@@ -255,14 +255,14 @@ pub fn panel_step_among(s: &Settings, pens: &[ToolKind], next: bool) -> ToolKind
     pens[(at as usize + if next { 1 } else { n - 1 }) % n]
 }
 
-/// The tool picker's next or previous pen: its nine in its order (tool_order's first TOOL_PENS),
+/// The tool picker's next or previous pen: its ten in its order (tool_order's first TOOL_PENS),
 /// which picker-next and picker-previous go through.
 pub fn picker_step(s: &Settings, next: bool) -> ToolKind {
     panel_step_among(s, &TOOL_ORDER[..TOOL_PENS], next)
 }
 
 /// Next or previous tool: the pens on the panel alone, so a press never leaves them for the tool
-/// picker; with fewer than two there, the picker's nine (as picker_step).
+/// picker; with fewer than two there, the picker's ten (as picker_step).
 pub fn panel_step(s: &Settings, next: bool) -> ToolKind {
     let mut pens = [ToolKind::default(); PANEL_PINS_MAX + 1];
     let n = panel_pens(s, &mut pens);

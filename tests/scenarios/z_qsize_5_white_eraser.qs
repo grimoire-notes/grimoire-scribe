@@ -26,7 +26,7 @@ pen leave
 # White ink on (the tool picker's White)
 pentap panel tool-picker
 wait 50
-pentap 1425 878
+pentap editor picker.ink.1
 wait 50
 pentap 300 1800
 wait 100

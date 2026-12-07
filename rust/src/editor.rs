@@ -3212,8 +3212,8 @@ fn peek_view(aw: i32, ah: i32, pgw: i32, pgh: i32, fit: bool) -> (f32, f32, f32)
 
 // ---- tool picker ----
 
-// Its pens: tool_order's first TOOL_PENS (brush.h), three to a row, which the picker's next and
-// previous go through in the same order, 1 to 9 (panel.h, picker_step).
+// Its pens: tool_order's first TOOL_PENS (brush.h), three to a row (the tenth, the Shader, alone on the fourth since
+// 2.4), which the picker's next and previous go through in the same order, 1 to 10 (panel.h, picker_step).
 const N_DRAW_TOOLS: usize = TOOL_PENS;
 
 // The ink row under the pens: one choice each, the pens drawing black ink or white (erase strokes:
@@ -5549,7 +5549,7 @@ fn draw_end_stroke(a: &mut App) {
 /// and the paper right around it, what the eye takes for the erased place), never more than its box. So a
 /// long thin line counts for its length, not for the page its box spans; a word for about its own box.
 fn stroke_wear_area(st: &Stroke, dpi: f32) -> f64 {
-    let tip = 2.0 * brush_max_radius(stroke_render_tool(st), &st.params, dpi);
+    let tip = 2.0 * brush_max_radius(stroke_render_tool(st), stroke_tip(st), &st.params, dpi);
     let band = tip.max(mm_to_px(WEAR_BAND_MM, dpi)) as f64;
     let len: f64 = st.pts.windows(2).map(|w| ((w[1].x - w[0].x) as f64).hypot((w[1].y - w[0].y) as f64)).sum();
     (len * band + band * band).min(st.bbox.w.max(0) as f64 * st.bbox.h.max(0) as f64)
@@ -5578,7 +5578,7 @@ fn dark_near(s_ed: &EditorState, dpi: f32, s: &Stroke, paper: &SharedPaper, rr: 
 ) -> bool {
     let pc = &s_ed.page_canvas;
     let ppx = paper.px.as_deref().unwrap();
-    let reach = brush_max_radius(s.tool, &s.params, dpi) + 2.0;
+    let reach = brush_max_radius(s.tool, stroke_tip(s), &s.params, dpi) + 2.0;
     let n = s.pts.len();
     for j in 0..n {
         let pa = &s.pts[j];
@@ -5915,8 +5915,14 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
         }
     }
     out.enabled = 1;
-    // (the look's tool: the Ink pen draws the fineliner's, and the browser knows the page files' tools)
-    out.tool = if ps.tool == TOOL_INK_PEN { TOOL_FINELINER.0 as u8 } else { ps.tool.0 as u8 };
+    // (the look's tool: the browser knows the page files' tools, so the Ink pen goes as the fineliner, whose look it
+    // draws, the Spray as the marker and the Shader as the highlighter, the tools a page file holds them as)
+    out.tool = match ps.tool {
+        TOOL_INK_PEN => TOOL_FINELINER.0 as u8,
+        TOOL_SPRAY => TOOL_MARKER.0 as u8,
+        TOOL_SHADER => TOOL_HIGHLIGHTER.0 as u8,
+        t => t.0 as u8,
+    };
     out.white = (ps.act != PenAct::Ink) as u8;
     out.whole = (ps.act == PenAct::Whole) as u8;
     out.width_min = prm.size_min_mm * a.dpi / 25.4 * s.zoom;
@@ -6798,6 +6804,16 @@ fn qs_result(a: &mut App, r: QsResult, d: Rect) {
             quicksize_apply(t, &mut a.settings.tools[t.0 as usize], i);
             ed(a).qs_save = 1;
             qs_close(a);
+        }
+        // (the Spray's pattern, #389: new Spray strokes take it; the card stays up, as for the eraser's row)
+        QsResult::Pattern(v) => {
+            a.settings.spray_pattern = v;
+            brush_spray_pattern_set(v);
+            let s = ed(a);
+            s.qs_save = 1;
+            let r = s.qs.rect;
+            compose(a, r);
+            app_invalidate(a, r, RefreshMode::Ui);
         }
         QsResult::Mode(m) => {
             a.settings.eraser_mode = m;
@@ -11065,8 +11081,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         open_menu(a, action);
         return true;
     }
-    // With the picker closed its next and previous switch through its nine pens, and next and
-    // previous tool through the panel's (or the nine, with fewer than two there): either picks as
+    // With the picker closed its next and previous switch through its ten pens, and next and
+    // previous tool through the panel's (or the ten, with fewer than two there): either picks as
     // its pen's button would, a pinned pen lighting its pin, another going to the tool button.
     if action == SHORTCUT_NEXT_TOOL || action == SHORTCUT_PREV_TOOL {
         action = SHORTCUT_TOOL_BASE + panel_step(&a.settings, action == SHORTCUT_NEXT_TOOL).0;
@@ -17207,7 +17223,7 @@ mod tests {
         others.push(path(TOOL_BALLPOINT, &prm(TOOL_BALLPOINT, Some(0.5)), 81, (40.0, 356.0), (600.0, 358.0), 0.0, 0.9));
         let mut solids: Vec<Box<Stroke>> = Vec::new();
         for (i, (t, pressure)) in [(TOOL_BALLPOINT, 0.1f32), (TOOL_BALLPOINT, 0.3), (TOOL_BALLPOINT, 0.6), (TOOL_BALLPOINT, 1.0),
-            (TOOL_FINELINER, 0.6), (TOOL_FOUNTAIN, 0.6), (TOOL_MARKER, 0.6)].into_iter().enumerate()
+            (TOOL_FINELINER, 0.6), (TOOL_FOUNTAIN, 0.6)].into_iter().enumerate()
         {
             let x = 80.0 + 60.0 * i as f32;
             solids.push(path(t, &prm(t, None), 100 + i as u32, (x, 50.0), (x + 9.0, 392.0), 7.0, pressure));
@@ -19256,6 +19272,7 @@ mod tests {
         assert_eq!(panel_name(&h(P_TOOL, TOOL_ERASER.0)), "eraser");
         assert_eq!(panel_name(&h(P_TOOL, TOOL_HIGHLIGHTER.0)), "tool:highlighter");
         assert_eq!(panel_name(&h(P_TOOL, TOOL_FINELINER.0)), "tool:fineliner");
+        assert_eq!(panel_name(&h(P_TOOL, TOOL_SPRAY.0)), "tool:spray");
         for (id, name) in [
             (P_GRIP, "grip"),
             (P_COLLAPSE, "collapse"),
