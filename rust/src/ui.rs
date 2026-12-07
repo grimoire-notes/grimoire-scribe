@@ -600,6 +600,19 @@ pub fn ui_button_need_w(h: i32, icon: IconKind, label: &str, st: ButtonStyle) ->
     let ts = if icon != IconKind::None { icon_label_px(in_h) } else { text_label_px(in_h) };
     font_measure(FontFace::Caps, ts, label) + 2 * label_inset(carved(ui_px(90.0), h), st)
 }
+/// The width a button h px tall (and at least 90 px wide) needs to show its label alone whole at the small size, on
+/// the two lines a label too long for its button takes (ui_text): the label on one line, or broken at the space that
+/// leaves the longer line shortest, with the label's insets. For a row that shares its width by what its labels need
+/// (the selection's bar's second row, select.rs), so that a translation that goes on two lines cuts no word.
+pub fn ui_button_two_line_w(h: i32, label: &str, st: ButtonStyle) -> i32 {
+    if label.is_empty() {
+        return 0;
+    }
+    let px = text_label_px(h - 2 * ui_px(8.0)).min(ui_small_size());
+    let m = |t: &str| font_measure(FontFace::Caps, px, t.trim());
+    let best = label.match_indices(' ').map(|(i, _)| m(&label[..i]).max(m(&label[i + 1..]))).fold(m(label), i32::min);
+    best + 2 * label_inset(carved(ui_px(90.0), h), st)
+}
 
 // ---- rows and lists: the one Settings row design ----
 

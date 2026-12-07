@@ -93,6 +93,7 @@ pub mod history;
 pub mod lasso; // lasso select, copy, cut, paste, move (the pure part)
 pub mod lasso_live; // the lasso's live selection preview (the pure part)
 pub mod clipboard; // root/clipboard.qpg
+pub mod stickers; // root/stickers/: saved lasso selections, placed again (2.4, issue #403)
 pub mod shape;
 pub mod graph;
 pub mod musicbuild;
@@ -128,6 +129,7 @@ pub mod linkcard; // the long-press card: what a held link (or bar row) can do (
 pub mod popout; // one popout: a card anchored beside what was held, its place (2.1, DESIGN.md "One popout")
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
 pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
+pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
 pub mod live;
 pub mod live_keys;
 pub mod pagesview;
@@ -219,6 +221,7 @@ pub mod prelude {
     pub use crate::lasso::*;
     pub use crate::lasso_live::*;
     pub use crate::clipboard::*;
+    pub use crate::stickers::*;
     pub use crate::linkoutline::*;
     pub use crate::light::*;
     pub use crate::linkbar::*;
@@ -226,6 +229,7 @@ pub mod prelude {
     pub use crate::popout::*;
     pub use crate::quicksize::*;
     pub use crate::savedpens::*;
+    pub use crate::stickersheet::*;
     pub use crate::live::*;
     pub use crate::musicbuild::*;
     pub use crate::nav::*;

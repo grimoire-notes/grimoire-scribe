@@ -1,0 +1,504 @@
+//! stickers.rs: the sticker library, `root/stickers/` (issue #403; docs/FORMAT.md, Stickers).
+//!
+//! A sticker is a lasso selection kept to be placed again on any page: one file a sticker, `<Name>.qpg`, in the
+//! clipboard file's layout (clipboard.rs): a version-1 page the size of the sticker's box, Blank paper, its strokes
+//! moved to the origin (floor markers left where they are, as every move leaves them), and the critical `CLIP` chunk
+//! with an empty source id, page id 0, the box at the origin and no links (the owner, 2026-12-07: a sticker keeps no
+//! link of the selection it was saved from; a placed copy is ordinary ink, which a link can be made on).
+//!
+//! Unlike the clipboard, which every start deletes, sticker files outlive the session, and so cross versions both
+//! ways. The rules for that (FORMAT.md, Stickers): a sticker with a stroke whose tool this version does not know is
+//! refused whole (page_parse leaves such a stroke out, so its file holds more strokes than the page read: the header's
+//! count tells), never placed with ink missing; a tip variant this version does not know is placed as it is, its ext
+//! bytes kept (the page it lands on is then left out of compaction, as for any such stroke); chunks a later version
+//! adds after `CLIP` that are safe to copy are passed over. A sticker need not come from the lasso: pixel art pieces
+//! (issue #406) will be saved here as ordinary sticker files too.
+//!
+//! Names are the owner's: never logged. They are cleaned up for the Kindle's storage (FAT: no `/ \ : * ? " < > |` or
+//! control characters, no leading dot, no trailing dot or space), and a name taken there, compared without regard to
+//! case, gets " 2" to " 99". Files renames and deletes stickers (`stickers` is one of Grimoire's folders for the
+//! user's files: fsview.rs), so the library lists whatever plain `*.qpg` files the folder holds, newest first.
+
+use crate::prelude::*;
+
+/// The library's folder in the data root.
+pub const STICKERS_DIR: &str = "stickers";
+/// At most this many stickers: a save past it is refused (the owner to confirm).
+pub const STICKERS_MAX: usize = 200;
+/// A sticker file larger than this is not saved or read (the owner to confirm): far under the clipboard's 16 MiB, so
+/// a preview's read and parse stay short on the Kindle and 200 of them stay under half a gigabyte.
+pub const STICKER_MAX_BYTES: usize = 2 << 20;
+/// A sticker's name is at most this many bytes, as a name typed on the keyboard is.
+pub const STICKER_NAME_MAX: usize = KB_TEXT_MAX;
+/// Its file's extension (any case reads).
+pub const STICKER_EXT: &str = ".qpg";
+
+/// Why a sticker was not saved or placed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StickerErr {
+    /// a selection with no ink left to save (all of it erased)
+    Empty,
+    /// larger than STICKER_MAX_BYTES, or more than the clipboard's strokes
+    TooLarge,
+    /// STICKERS_MAX stickers already
+    Full,
+    /// no free name (the name and " 2" to " 99" all taken)
+    NameTaken,
+    /// the folder or the file could not be written
+    Write,
+    /// not there any more, or not a sticker this version reads
+    NotRead,
+    /// holds strokes of a tool this version does not have (a later version's): refused whole
+    NewerPen,
+}
+
+/// The toast for a sticker not saved or not placed.
+pub fn sticker_err_text(e: StickerErr) -> &'static str {
+    match e {
+        // TRANSLATORS: a toast: Save sticker found no ink in the selection to save (all of it erased).
+        StickerErr::Empty => tr("Nothing to save as a sticker."),
+        // TRANSLATORS: a toast: Save sticker refused a selection too large for a sticker (2 MB, or 20,000 strokes).
+        StickerErr::TooLarge => tr("Too large for a sticker."),
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the sticker library holds the most
+        // stickers it can (200); Files deletes stickers, in grimoire/stickers.
+        StickerErr::Full => tr("Stickers full. Delete some in Files first."),
+        // TRANSLATORS: a toast: a sticker could not be saved under its name or any numbered one.
+        StickerErr::NameTaken => tr("Couldn't save sticker: name taken."),
+        // TRANSLATORS: a toast: the sticker file could not be written (the storage full, say).
+        StickerErr::Write => tr("Couldn't save sticker."),
+        // TRANSLATORS: a toast: a sticker tapped on the Stickers sheet could not be read (gone, damaged, or saved
+        // in a form this version does not know).
+        StickerErr::NotRead => tr("Couldn't read sticker."),
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a sticker tapped on the Stickers
+        // sheet holds ink of a pen this version of Grimoire does not have (saved by a newer one), so it is not
+        // placed rather than placed with ink missing.
+        StickerErr::NewerPen => tr("Couldn't place: this sticker uses a pen this version doesn't have."),
+    }
+}
+
+/// Its name in grimoire.log.
+pub fn sticker_err_name(e: StickerErr) -> &'static str {
+    match e {
+        StickerErr::Empty => "no ink",
+        StickerErr::TooLarge => "too large",
+        StickerErr::Full => "the library is full",
+        StickerErr::NameTaken => "no free name",
+        StickerErr::Write => "not written",
+        StickerErr::NotRead => "does not read",
+        StickerErr::NewerPen => "a tool this version does not have",
+    }
+}
+
+pub fn stickers_dir() -> String {
+    format!("{}/{}", store_root(), STICKERS_DIR)
+}
+
+/// A sticker as the library lists it: its file's name, the name shown (the file's without the extension), and its
+/// time (seconds and nanoseconds), the order's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StickerEntry {
+    pub file: String,
+    pub name: String,
+    pub mtime: (i64, i64),
+}
+
+/// The stem of a sticker file's name: the name without its `.qpg` (any case), None for any other name.
+fn sticker_stem(file: &str) -> Option<&str> {
+    let n = file.len().checked_sub(STICKER_EXT.len())?;
+    (n > 0 && file.is_char_boundary(n) && file[n..].eq_ignore_ascii_case(STICKER_EXT)).then(|| &file[..n])
+}
+
+/// The library: the plain `*.qpg` files of the folder (a link, a folder or anything else is not a sticker), newest
+/// first (equal times: the higher name first, by name_cmp, so "Sticker 2" before "Sticker 1" on a storage whose
+/// times are whole seconds), at most STICKERS_MAX of them. A name the storage's zones refuse (a dot-name, one that
+/// ends in a dot or a space: fsview.rs part_refused) or that is not UTF-8 is not listed. No folder: none.
+pub fn stickers_list() -> Vec<StickerEntry> {
+    let Ok(dir) = std::fs::read_dir(stickers_dir()) else { return Vec::new() };
+    let mut v: Vec<StickerEntry> = Vec::new();
+    for e in dir.flatten() {
+        let Ok(file) = e.file_name().into_string() else { continue };
+        let Some(stem) = sticker_stem(&file) else { continue };
+        if crate::fsview::part_refused(file.as_bytes()) || crate::fsview::part_refused(stem.as_bytes()) {
+            continue;
+        }
+        // (the entry itself: a link is not followed)
+        let Ok(md) = e.metadata() else { continue };
+        if !md.file_type().is_file() {
+            continue;
+        }
+        use std::os::unix::fs::MetadataExt;
+        v.push(StickerEntry { name: stem.to_string(), mtime: (md.mtime(), md.mtime_nsec()), file });
+    }
+    v.sort_by(|a, b| b.mtime.cmp(&a.mtime).then_with(|| name_cmp(&b.name, &a.name)));
+    v.truncate(STICKERS_MAX);
+    v
+}
+
+/// A name made fit for a sticker's file on the Kindle's storage: the characters FAT refuses (`/ \ : * ? " < > |`)
+/// and control characters become "-", dots and spaces at either end go, and it is cut to STICKER_NAME_MAX bytes on a
+/// character's edge. Empty when nothing is left.
+pub fn sticker_name_clean(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        let bad = matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || ch.is_control();
+        let ch = if bad { '-' } else { ch };
+        if out.len() + ch.len_utf8() > STICKER_NAME_MAX {
+            break;
+        }
+        out.push(ch);
+    }
+    out.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string()
+}
+
+/// The names in the folder now, lowercased (every entry's: a folder at a name takes it as well), for a name's
+/// test as a case-insensitive storage makes it.
+fn names_taken() -> Vec<String> {
+    std::fs::read_dir(stickers_dir()).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).map(|n| n.to_lowercase()).collect()).unwrap_or_default()
+}
+
+fn taken(names: &[String], stem: &str) -> bool {
+    let want = format!("{stem}{STICKER_EXT}").to_lowercase();
+    names.iter().any(|n| *n == want)
+}
+
+/// The name a new sticker takes: `name` cleaned (sticker_name_clean), or " 2" to " 99" after it where that is taken;
+/// with no name (or none left once cleaned) the first "Sticker N" free, N from 1. None when every one is taken.
+pub fn sticker_free_name(names: &[String], name: Option<&str>) -> Option<String> {
+    let base = name.map(sticker_name_clean).unwrap_or_default();
+    if base.is_empty() {
+        for n in 1..=10_000 {
+            let mut s = String::new();
+            // TRANSLATORS: the name a sticker is saved under (Save sticker in Select mode), a file name in
+            // grimoire/stickers that Files can change: %d counts from 1, the first number no sticker has.
+            csnprintf!(&mut s, 128, tr("Sticker %d"), n);
+            let s = sticker_name_clean(&s);
+            if !s.is_empty() && !taken(names, &s) {
+                return Some(s);
+            }
+        }
+        return None;
+    }
+    if !taken(names, &base) {
+        return Some(base);
+    }
+    (2..=99).map(|n| format!("{base} {n}")).find(|s| !taken(names, s))
+}
+
+/// Group g (a lifted selection, at its page's coordinates) as a sticker: its ink's box moved to the origin (every
+/// stroke's points by the same whole pixels; floor markers left where they are, as lasso.rs translated leaves them),
+/// the page the box's size, no links, no source. None with no ink.
+pub fn sticker_group(g: &Group, dpi: f32) -> Option<Group> {
+    let mut b = RECT_EMPTY;
+    for s in g.strokes.iter().filter(|s| stroke_is_ink(s) && !is_floor_marker(s)) {
+        b = rect_union(b, s.bbox);
+    }
+    if g.w > 0 && g.h > 0 {
+        b = rect_intersect(b, Rect { x: 0, y: 0, w: g.w, h: g.h });
+    }
+    if rect_is_empty(b) {
+        return None;
+    }
+    let spot = Spot { dx: -b.x as f32, dy: -b.y as f32, scale: 1.0 };
+    let strokes = g.strokes.iter().map(|s| translated(s, spot, dpi)).collect();
+    Some(Group {
+        w: b.w,
+        h: b.h,
+        strokes,
+        links: Vec::new(),
+        box_: Rect { x: 0, y: 0, w: b.w, h: b.h },
+        src_nb: String::new(),
+        src_pid: 0,
+        ink: g.ink,
+        carried: g.carried,
+    })
+}
+
+/// The bytes of sticker group g (sticker_group's): the clipboard file's layout, at most STICKER_MAX_BYTES.
+pub fn sticker_bytes(g: &Group) -> Result<Vec<u8>, StickerErr> {
+    let b = clipboard_bytes(g).ok_or(StickerErr::TooLarge)?;
+    if b.len() > STICKER_MAX_BYTES {
+        return Err(StickerErr::TooLarge);
+    }
+    Ok(b)
+}
+
+/// Saves the lifted selection g as a new sticker, under `name` (cleaned, numbered where taken) or the next free
+/// "Sticker N": the folder made if it is not there, the file written atomically (tmp, fsync, rename). The name it
+/// was saved under.
+pub fn sticker_save(g: &Group, name: Option<&str>, dpi: f32) -> Result<String, StickerErr> {
+    let sg = sticker_group(g, dpi).ok_or(StickerErr::Empty)?;
+    let bytes = sticker_bytes(&sg)?;
+    let dir = stickers_dir();
+    match std::fs::create_dir(&dir) {
+        Ok(()) => qlog!("stickers: made the sticker folder"),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => {
+            qlog!("stickers: the folder could not be made (%s)", &e.to_string());
+            return Err(StickerErr::Write);
+        }
+    }
+    if stickers_list().len() >= STICKERS_MAX {
+        return Err(StickerErr::Full);
+    }
+    let stem = sticker_free_name(&names_taken(), name).ok_or(StickerErr::NameTaken)?;
+    if write_file_atomic(&format!("{dir}/{stem}{STICKER_EXT}"), &bytes) != 0 {
+        return Err(StickerErr::Write);
+    }
+    qlog!("stickers: saved one (%d strokes, %d bytes)", sg.strokes.len() as i32, bytes.len() as i32);
+    Ok(stem)
+}
+
+/// How many strokes a page file's header says it holds (version 1 and 2), None for anything else.
+fn header_strokes(buf: &[u8]) -> Option<u32> {
+    if buf.get(..4)? != b"QPG1" {
+        return None;
+    }
+    let at = match u16::from_le_bytes(buf.get(4..6)?.try_into().ok()?) {
+        1 => 16,
+        2 => 20,
+        _ => return None,
+    };
+    Some(u32::from_le_bytes(buf.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// A sticker file's bytes read back as a group (clip_group_parse, later safe-to-copy chunks passed over). NewerPen
+/// when the page read holds fewer strokes than its header says: page_parse leaves out a stroke of a tool this
+/// version does not have, and a sticker placed so would have ink missing. NotRead for anything else that does not
+/// read: larger than STICKER_MAX_BYTES, not a page of version 1 or 2, no `CLIP` chunk or one this version does not
+/// know (another format), a critical chunk after it.
+pub fn sticker_parse(buf: &[u8]) -> Result<Group, StickerErr> {
+    if buf.len() > STICKER_MAX_BYTES {
+        return Err(StickerErr::NotRead);
+    }
+    let ns = header_strokes(buf).ok_or(StickerErr::NotRead)?;
+    let g = clip_group_parse(buf, true).ok_or(StickerErr::NotRead)?;
+    if (g.strokes.len() as u64) < ns as u64 {
+        return Err(StickerErr::NewerPen);
+    }
+    Ok(g)
+}
+
+/// The sticker in file `file` of the folder (a name stickers_list gave), read: a plain file only (a link is not
+/// followed), at most STICKER_MAX_BYTES.
+pub fn sticker_read(file: &str) -> Result<Group, StickerErr> {
+    if file.contains('/') || crate::fsview::part_refused(file.as_bytes()) || sticker_stem(file).is_none() {
+        return Err(StickerErr::NotRead);
+    }
+    let buf = read_file_max(&format!("{}/{}", stickers_dir(), file), STICKER_MAX_BYTES).ok_or(StickerErr::NotRead)?;
+    sticker_parse(&buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DPI: f32 = 300.0;
+
+    fn stroke(tool: ToolKind, pts: &[(f32, f32)], seed: u32) -> Box<Stroke> {
+        let mut s = stroke_new(tool, &ToolParams::default(), seed);
+        for &(x, y) in pts {
+            stroke_append(&mut s, &PenSample { x, y, pressure: 0.6, ..Default::default() }, DPI);
+        }
+        s
+    }
+
+    // A group as the lasso lifts it from a 1000 x 800 page: a ballpoint line and a pencil one, a precise eraser's
+    // mark scoped to the group's first floor (its marker first), and a link.
+    fn lifted() -> Group {
+        let mut erase = stroke(TOOL_ERASER, &[(320.0, 280.0), (320.0, 340.0)], 9);
+        erase.ext[1] = 1;
+        let strokes = vec![
+            floor_marker_new(1),
+            stroke(TOOL_BALLPOINT, &[(300.0, 300.0), (500.0, 320.0)], 11),
+            stroke(TOOL_PENCIL, &[(310.0, 400.0), (450.0, 380.0)], 12),
+            erase,
+        ];
+        let link = NavLink { pid: 3, seed: 77, has_area: true, area: Rect { x: 200, y: 200, w: 40, h: 40 }, ..Default::default() };
+        let mut box_ = RECT_EMPTY;
+        for s in strokes.iter().filter(|s| stroke_is_ink(s) && !is_floor_marker(s)) {
+            box_ = rect_union(box_, s.bbox);
+        }
+        box_ = rect_union(box_, link.area);
+        Group { w: 1000, h: 800, strokes, links: vec![link], box_, src_nb: "20261207-101010-ab12".into(), src_pid: 3, ink: 2, carried: 1 }
+    }
+
+    // A data root of the test's own (the store's root is the thread's).
+    fn with_root(tag: &str) -> std::path::PathBuf {
+        let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let r = base.join(format!("grimoire-stickers-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        assert_eq!(store_init(r.to_str().unwrap()), 0);
+        r
+    }
+
+    // A sticker is the group moved to the origin by its ink's box, whole pixels, every point by the same amount; a
+    // floor marker's points stay where they are; the links and the source go; the box is at the origin, the page its
+    // size.
+    #[test]
+    fn group_moves_to_the_origin() {
+        let g = lifted();
+        let ink = rect_union(g.strokes[1].bbox, g.strokes[2].bbox);
+        let sg = sticker_group(&g, DPI).unwrap();
+        assert_eq!((sg.w, sg.h), (ink.w, ink.h));
+        assert_eq!(sg.box_, Rect { x: 0, y: 0, w: ink.w, h: ink.h });
+        assert!(sg.links.is_empty(), "links are not carried (the owner, 2026-12-07)");
+        assert_eq!((sg.src_nb.as_str(), sg.src_pid), ("", 0));
+        assert_eq!(sg.strokes.len(), g.strokes.len());
+        // the marker untouched, bit for bit
+        assert!(is_floor_marker(&sg.strokes[0]));
+        for (a, b) in sg.strokes[0].pts.iter().zip(&g.strokes[0].pts) {
+            assert_eq!((a.x.to_bits(), a.y.to_bits()), (b.x.to_bits(), b.y.to_bits()));
+        }
+        // every other point moved by (-ink.x, -ink.y), its ext kept (the eraser's layer)
+        for k in 1..g.strokes.len() {
+            for (a, b) in sg.strokes[k].pts.iter().zip(&g.strokes[k].pts) {
+                assert_eq!((a.x, a.y), (b.x - ink.x as f32, b.y - ink.y as f32));
+            }
+            assert_eq!(sg.strokes[k].ext, g.strokes[k].ext);
+        }
+        // no ink: nothing to save
+        let only_erase = Group { strokes: vec![g.strokes[3].clone()], ..g.clone() };
+        assert!(sticker_group(&only_erase, DPI).is_none());
+    }
+
+    // Saved and read back: the very strokes of the sticker group, no links even when the selection had some, and the
+    // file in the clipboard's layout with an empty source.
+    #[test]
+    fn round_trip() {
+        let _root = with_root("stickers_round_trip");
+        let g = lifted();
+        assert_eq!(sticker_save(&g, None, DPI), Ok("Sticker 1".to_string()));
+        let list = stickers_list();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].file.as_str(), list[0].name.as_str()), ("Sticker 1.qpg", "Sticker 1"));
+        let back = sticker_read(&list[0].file).unwrap();
+        let sg = sticker_group(&g, DPI).unwrap();
+        assert_eq!(back.strokes.len(), sg.strokes.len());
+        for (a, b) in back.strokes.iter().zip(&sg.strokes) {
+            assert_eq!((a.tool, a.seed, a.ext, a.pts.len()), (b.tool, b.seed, b.ext, b.pts.len()));
+            for (p, q) in a.pts.iter().zip(&b.pts) {
+                assert_eq!((p.x, p.y), (q.x, q.y));
+            }
+        }
+        assert!(back.links.is_empty());
+        assert_eq!((back.src_nb.as_str(), back.src_pid, back.box_), ("", 0, sg.box_));
+        assert_eq!((back.ink, back.carried), (2, 1));
+        // the clipboard's reader takes the same bytes (the layout is the clipboard's)
+        let bytes = std::fs::read(format!("{}/Sticker 1.qpg", stickers_dir())).unwrap();
+        assert!(clipboard_parse(&bytes).is_some());
+    }
+
+    // Names: cleaned for FAT, "Sticker N" the first free N, a taken name numbered " 2" on, compared without regard to
+    // case; the list newest first, only plain *.qpg files whose names the zones take.
+    #[test]
+    fn names_and_list() {
+        assert_eq!(sticker_name_clean("  a/b:c*d?e\"f<g>h|i\u{7}  "), "a-b-c-d-e-f-g-h-i-");
+        assert_eq!(sticker_name_clean("..hidden. "), "hidden");
+        assert_eq!(sticker_name_clean(" . "), "");
+        let long = "é".repeat(80);
+        let c = sticker_name_clean(&long);
+        assert!(c.len() <= STICKER_NAME_MAX && c.chars().all(|ch| ch == 'é'));
+        let names: Vec<String> = ["sticker 1.qpg", "STAR.QPG", "star 2.qpg", "Sticker 3.qpg"].iter().map(|s| s.to_lowercase()).collect();
+        assert_eq!(sticker_free_name(&names, None).as_deref(), Some("Sticker 2"));
+        assert_eq!(sticker_free_name(&names, Some("Star")).as_deref(), Some("Star 3"));
+        assert_eq!(sticker_free_name(&names, Some("Moon")).as_deref(), Some("Moon"));
+        assert_eq!(sticker_free_name(&names, Some(" ... ")).as_deref(), Some("Sticker 2"));
+        let full: Vec<String> = std::iter::once("x.qpg".to_string()).chain((2..=99).map(|n| format!("x {n}.qpg"))).collect();
+        assert_eq!(sticker_free_name(&full, Some("X")), None);
+
+        let _root = with_root("stickers_names");
+        let g = lifted();
+        assert_eq!(sticker_save(&g, None, DPI).as_deref(), Ok("Sticker 1"));
+        assert_eq!(sticker_save(&g, Some("Star"), DPI).as_deref(), Ok("Star"));
+        assert_eq!(sticker_save(&g, Some("STAR"), DPI).as_deref(), Ok("STAR 2"));
+        assert_eq!(sticker_save(&g, None, DPI).as_deref(), Ok("Sticker 2"));
+        let dir = stickers_dir();
+        // what is not listed: a dot-name, another extension, a folder, a link
+        std::fs::write(format!("{dir}/.hidden.qpg"), b"x").unwrap();
+        std::fs::write(format!("{dir}/notes.txt"), b"x").unwrap();
+        std::fs::create_dir(format!("{dir}/Folder.qpg")).unwrap();
+        std::os::unix::fs::symlink(format!("{dir}/Star.qpg"), format!("{dir}/Link.qpg")).unwrap();
+        // the order: newest first; equal times, the higher name first
+        let t = |f: &str, s: i64| {
+            let c = std::ffi::CString::new(format!("{dir}/{f}")).unwrap();
+            let tv = [libc::timeval { tv_sec: s as _, tv_usec: 0 }; 2];
+            // SAFETY: a NUL-terminated path and two timevals.
+            assert_eq!(unsafe { libc::utimes(c.as_ptr(), tv.as_ptr()) }, 0);
+        };
+        t("Sticker 1.qpg", 1_700_000_100);
+        t("Star.qpg", 1_700_000_300);
+        t("STAR 2.qpg", 1_700_000_200);
+        t("Sticker 2.qpg", 1_700_000_100);
+        let names: Vec<String> = stickers_list().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["Star", "STAR 2", "Sticker 2", "Sticker 1"]);
+        // a file of another case is still the sticker's name
+        assert!(sticker_read("Star.qpg").is_ok());
+        assert_eq!(sticker_read("../Star.qpg").err(), Some(StickerErr::NotRead));
+        assert_eq!(sticker_read("Link.qpg").err(), Some(StickerErr::NotRead));
+        assert_eq!(sticker_read("Gone.qpg").err(), Some(StickerErr::NotRead));
+    }
+
+    // The caps: STICKERS_MAX stickers, and a sticker past STICKER_MAX_BYTES (or the clipboard's strokes) is not
+    // saved; nothing is written either way.
+    #[test]
+    fn caps() {
+        let _root = with_root("stickers_caps");
+        let g = lifted();
+        let dir = stickers_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes = sticker_bytes(&sticker_group(&g, DPI).unwrap()).unwrap();
+        for n in 0..STICKERS_MAX {
+            std::fs::write(format!("{dir}/s{n}.qpg"), &bytes).unwrap();
+        }
+        assert_eq!(sticker_save(&g, None, DPI), Err(StickerErr::Full));
+        assert_eq!(stickers_list().len(), STICKERS_MAX);
+        std::fs::remove_file(format!("{dir}/s0.qpg")).unwrap();
+        assert!(sticker_save(&g, None, DPI).is_ok());
+        // too large: a stroke of many points past 2 MiB (18 bytes a point)
+        let pts: Vec<(f32, f32)> = (0..(STICKER_MAX_BYTES / 16 + 10)).map(|k| (100.0 + (k % 500) as f32, 100.0 + (k / 500) as f32 * 0.01)).collect();
+        let big = Group { strokes: vec![stroke(TOOL_BALLPOINT, &pts, 5)], ..g.clone() };
+        assert_eq!(sticker_save(&big, None, DPI), Err(StickerErr::TooLarge));
+        // a file past the cap is not read
+        let mut huge = bytes.clone();
+        huge.resize(STICKER_MAX_BYTES + 1, 0);
+        assert_eq!(sticker_parse(&huge).err(), Some(StickerErr::NotRead));
+    }
+
+    // Across versions: a sticker holding a stroke of a tool this version does not have is refused whole (the page
+    // reader leaves such a stroke out, so the header's count is more than the strokes read); a tip variant it does not
+    // know reads, its byte kept; a later version's safe-to-copy chunk after CLIP is passed over, a critical one or
+    // another CLIP format refuses the file.
+    #[test]
+    fn later_versions() {
+        let g = lifted();
+        let mut sg = sticker_group(&g, DPI).unwrap();
+        // an unknown tip variant of the ballpoint
+        sg.strokes[1].ext[2] = (sg.strokes[1].ext[2] & 0xF0) | 0x0E;
+        let bytes = sticker_bytes(&sg).unwrap();
+        let back = sticker_parse(&bytes).unwrap();
+        assert_eq!(back.strokes[1].ext[2] & 0x0F, 0x0E, "an unknown tip variant is kept as it is");
+        // the first ink stroke's tool byte made 12 (a tool id past PAGE_TOOLS): after the header and the stroke count
+        // (20 bytes) and the marker's record (64 bytes, its point count the last 4, then 18 bytes a point)
+        let n0 = u32::from_le_bytes(bytes[20 + 60..20 + 64].try_into().unwrap()) as usize;
+        let at = 20 + 64 + 18 * n0;
+        let mut newer = bytes.clone();
+        assert_eq!(newer[at], sg.strokes[1].tool.0 as u8);
+        newer[at] = 12;
+        assert_eq!(sticker_parse(&newer).err(), Some(StickerErr::NewerPen));
+        // the clipboard's reader would have taken it, a stroke short
+        assert_eq!(clipboard_parse(&newer).map(|g| g.strokes.len()), Some(sg.strokes.len() - 1));
+        // a later chunk, safe to copy: read; critical: refused; the clipboard takes neither
+        let chunk = |tag: &[u8; 4]| [&bytes[..], tag, &3u32.to_le_bytes(), b"abc"].concat();
+        assert!(sticker_parse(&chunk(b"name")).is_ok());
+        assert!(clipboard_parse(&chunk(b"name")).is_none());
+        assert_eq!(sticker_parse(&chunk(b"NAME")).err(), Some(StickerErr::NotRead));
+        assert_eq!(sticker_parse(&[&bytes[..], b"nam"].concat()).err(), Some(StickerErr::NotRead));
+        // another CLIP format
+        let clip = bytes.windows(4).rposition(|w| w == CLIP_TAG).unwrap();
+        let mut other = bytes.clone();
+        other[clip + 8] = 2;
+        assert_eq!(sticker_parse(&other).err(), Some(StickerErr::NotRead));
+        // not a page at all
+        assert_eq!(sticker_parse(b"QPG9....").err(), Some(StickerErr::NotRead));
+    }
+}

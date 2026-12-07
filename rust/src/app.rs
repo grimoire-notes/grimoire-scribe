@@ -3035,8 +3035,9 @@ fn append_cut(out: &mut String, cap: usize, piece: &str) {
 /// and its rect, "" if none), "notice" and "notice.key" (the staying notice's text and key on the panel), "asleep" (0|1), "asleep.mode", "host", "rotation" (0..3), "size"
 /// (WxH), "language", "bg.busy", "bg.children", "settings.<settings.ini key>" for a few and for
 /// every tool's pen feel ("settings.ballpoint.size_max_mm"), "light.intensity", "light.warmth",
-/// and "editor.*", "library.*", "penset.*" (below), "annotate.*" (app.c) and "templates.*" (the
-/// open Templates sheet: New notebook's on the Library, else the editor's); docs/SIM.md has them
+/// and "editor.*", "library.*", "penset.*" (below), "annotate.*" (app.c), "templates.*" (the
+/// open Templates sheet: New notebook's on the Library, else the editor's) and "stickers.*" (the sticker
+/// library and the editor's Stickers sheet, issue #403); docs/SIM.md has them
 /// all. 0 and the value in out, -1 for an unknown key. (The C finds the App through g_probe_app; the
 /// runner passes it here: sim_sdl.rs's probe point is handed the App by mainloop.rs.)
 pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
@@ -3096,6 +3097,16 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     if let Some(k) = key.strip_prefix("penset.") {
         return pensettings_probe(a, k, out, cap);
+    }
+    // The sticker library (issue #403): stickers.count from the folder on any screen, the Stickers sheet's keys from
+    // the editor's.
+    if let Some(k) = key.strip_prefix("stickers.") {
+        if k == "count" || a.ed.is_none() {
+            let Some(v) = (if k == "count" { Some(stickers_list().len().to_string()) } else { stickersheet_probe(&StickerSheet::default(), k) }) else { return -1 };
+            csnprintf!(out, cap, "%s", &v);
+            return 0;
+        }
+        return editor_probe(a, key, out, cap);
     }
     // The Templates sheet (tplsheet.h): New notebook's on the Library, else the editor's.
     if key.starts_with("templates.") {

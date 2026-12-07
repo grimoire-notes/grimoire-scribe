@@ -102,6 +102,14 @@ fn u32_of(d: &mut &[u8]) -> Option<u32> {
 /// too large, more than CLIP_MAX_STROKES strokes, no `CLIP` chunk or one cut off or malformed, or
 /// links that do not parse.
 pub fn clipboard_parse(buf: &[u8]) -> Option<Group> {
+    clip_group_parse(buf, false)
+}
+
+/// clipboard_parse's reader, for a sticker too (stickers.rs, issue #403), whose file is the clipboard's layout.
+/// `later_chunks`: chunks after `CLIP` whose tag starts with a lowercase letter (safe to copy) are passed over, so a
+/// later version may add one to a sticker and this one still reads it; a critical chunk there still refuses the
+/// file. The clipboard never outlives the session, so it takes no such chunk: exactly one, `CLIP`.
+pub fn clip_group_parse(buf: &[u8], later_chunks: bool) -> Option<Group> {
     if buf.len() > CLIP_MAX_BYTES {
         return None;
     }
@@ -120,10 +128,18 @@ pub fn clipboard_parse(buf: &[u8]) -> Option<Group> {
         return None;
     }
     let len = u32_of(&mut t)? as usize;
-    if t.len() != len {
+    if t.len() < len || (t.len() != len && !later_chunks) {
         return None;
     }
-    let mut d = t;
+    let (mut d, mut rest) = t.split_at(len);
+    // (a sticker's later chunks: each whole, and safe to copy)
+    while !rest.is_empty() {
+        let tag = take(&mut rest, 4)?;
+        let n = u32_of(&mut rest)? as usize;
+        if !tag[0].is_ascii_lowercase() || !tag.iter().all(|c| c.is_ascii_alphanumeric()) || take(&mut rest, n).is_none() {
+            return None;
+        }
+    }
     if take(&mut d, 1)?[0] != CLIP_FORMAT {
         return None;
     }
@@ -161,16 +177,9 @@ pub fn clipboard_parse(buf: &[u8]) -> Option<Group> {
 /// The clipboard file's bytes: a plain file at its name (a link there is not followed, and the open never
 /// waits: util::open_read_nofollow) of at most CLIP_MAX_BYTES, read whole; None otherwise, and when a read
 /// fails midway.
+/// (util's read_file_max is that reader for any path, a sticker's too: stickers.rs.)
 fn clipboard_file() -> Option<Vec<u8>> {
-    use std::io::Read;
-    let (f, md) = open_read_nofollow(&clipboard_path()).ok()?;
-    if md.len() > CLIP_MAX_BYTES as u64 {
-        return None;
-    }
-    let mut buf = Vec::new();
-    // (one byte past the limit is asked for: a file that grew since the fstat is told from one that fits)
-    f.take(CLIP_MAX_BYTES as u64 + 1).read_to_end(&mut buf).ok()?;
-    (buf.len() <= CLIP_MAX_BYTES).then_some(buf)
+    read_file_max(&clipboard_path(), CLIP_MAX_BYTES)
 }
 
 /// The clipboard file as it is now (its bytes, or None when there is none), so a Cut that copied and then

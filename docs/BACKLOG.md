@@ -80,6 +80,34 @@ Decided by lane #397, the owner to confirm:
 - **Not run on a Scribe**: the hold on a cell, the keyboard over the picker, and the toolbar button's name at
   its small size.
 
+## Stickers (2.4, issue #403): what waits, and what is for the owner
+
+Built: Save sticker in the selection's bar (its second row), the sticker library in `grimoire/stickers` (docs/FORMAT.md,
+Stickers), the tool picker's Stickers and its sheet of tiles with previews, a tap placing a sticker centred and
+selected in one undo step, and the folder writable in Files (docs/DESIGN.md, Stickers). Waiting (the brief's first
+slice left these for later):
+
+- **Rename and delete on the sheet**: Files does both for now (with All files: a sticker is not a file Files opens,
+  so its default Show leaves it out). Listing `*.qpg` in `grimoire/stickers` without All files would be a small change
+  in browser.rs `build_rows`.
+- **Built-in stickers**, shipped with Grimoire, beside the owner's.
+- **Ordering**: the library is newest first by file time; no manual order, pinning or folders.
+- **A preview cache on disk**: previews are drawn again each time the sheet opens, one a tick (fast for small
+  stickers; a dense one takes longer).
+- **A bindable action** (a shortcut, a gesture or a pen button to open the sheet or save a sticker).
+- **A button in the bar's first row** for Save sticker, or one on the panel.
+- **Sharing stickers over Wi-Fi** (the Share page).
+- **For the owner to confirm**: 2 MiB a sticker (and the clipboard's 20,000 strokes); 200 stickers; "Sticker N" as
+  the name given, with no keyboard asking for one at the save.
+- **For the owner**: with Save sticker the sixth button of the bar's second row, Classic draws that row at 37.5 px
+  (35.5 on 1404 x 1872) where it drew five at the usual 44 px; Gothic stays at 34.8. A wider bar on the larger
+  screens would give Classic its 44 px back.
+- **At the merge**: Owner::Stickers is 25, as #409's Owner::SavedName: whichever merges second renumbers its own (a
+  discriminant given twice does not compile, and owner_name's list grows by one each). P_PICK_STICKERS is 90, clear of
+  #409's 67 to 72 and #401's 80.
+- **Spanish, Japanese and Polish** for the new strings: in English there until they are translated (`make l10n` was
+  not run on this branch).
+
 ## Files' Empty trash (2.3, issue #330): what waits
 
 Built: the Trash place's Empty trash chip, its question (how many entries and how much space), the background job that
@@ -1275,6 +1303,25 @@ Decided by the lane B3 design (docs/beta2/PIXEL-LASSO.md, 2026-11-03) and its bu
   scoped group flat, as 1.1 to 2.0.0-beta.1 do.
 - **Enclosure tuning on real handwriting**: half the visible spine, 1.5 mm short-stroke rule; tested on
   synthetic strokes only.
+
+## Lasso Apply pen (2.4, issue #398): deferred (decided by its builder, 2026-12-07, owner to confirm)
+
+Built: Apply pen, the first button of a selection's second row (docs/DESIGN.md, Apply pen). Waiting:
+
+- **Restyling in place in the stroke order.** Apply pen is a move by zero, so the restyled ink goes to the end of
+  the page's order with its carried erasing, as a moved word does: it can now cover ink drawn after it, and erasing
+  drawn later over it is copied with it. Keeping each stroke where it was in the order would need an undo step that
+  replaces many strokes at their places (today's replace step holds one shape snap) and a cut's pieces put back
+  where the cut stroke was.
+- **Erasing made for a narrower stroke**: a wider pen shows past the white ink that trimmed the old stroke (that ink
+  was never there to erase). Widening the erasing with the ink would be a guess at what the writer meant.
+- **The colour byte** (ext[0]) is kept: the pen in use has no colour to give. When pens carry a colour, Apply pen
+  should take it too.
+- **Saved pens (issue #397)**: `restyle_pen` takes the pen a stroke drawn now would take (`pen_drawing_tool`, its
+  feel from settings). If saved pens change where a new stroke finds its feel, `restyle_pen` must follow.
+- **A key or Buttons row for Apply pen**: it has no action id; a tap on the bar only.
+- **Not run on a Scribe**: the time Apply pen takes on a dense selection (it costs what a move by zero costs, the
+  old place redrawn and the new ink put down) and the greyed button's look on the panel.
 
 ## In progress
 

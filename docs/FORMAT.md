@@ -63,10 +63,11 @@ root/.update-failed                     an update KPM could not install: told at
 root/templates/                         pictures the owner copies in to use as paper, and PDFs, a template a page (Templates; Template PDFs, 2.2)
 root/photos/                            photos the owner copies in, each to be a page's paper (2.0; Photos)
 root/fonts/                             font files the owner copies in, for Classic's text (2.1.0-beta.2; Your own fonts)
+root/stickers/<Name>.qpg                selections Save sticker saved, placed again from the Stickers sheet (2.4, issue #403; Stickers)
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
 root/import/<Name>/                     page pictures to become a notebook at the next start (Imports)
 root/import/.annotate/                  a page KOReader sends to annotate, and its request (Annotated pages)
-root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/, each with its record (The trash)
+root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/ (2.4: and stickers/), each with its record (The trash)
 root/trash/.grimoire-emptying/          what Empty trash is removing, out of every listing; gone when it ends (2.3; The trash)
 root/PDFs/                              the PDF mirror (an export, not data)
 root/.cache/pdf/<id>/                   the notebook PDF's page streams, disposable (2.1.0-beta.2)
@@ -1633,6 +1634,50 @@ critical on purpose.
   every link is kept exactly, `index` included. A paste that would pass 64 links on the page or 4000 in the notebook, or carries
   links while links.ini cannot be written, is refused whole.
 
+### Stickers: `root/stickers/` (2.4, issue #403)
+
+Selections saved with Select mode's Save sticker (the selection's bar, its second row), to be placed on a page again
+from the tool picker's Stickers. One file a sticker, `<Name>.qpg`, written once, atomically (`.tmp`, fsync, rename),
+and never written again by Grimoire; the folder is made at the first save. `stickers/` is one of Grimoire's folders
+for the user's files (as `templates/`, `photos/` and `fonts/`): Files renames a sticker and moves it to the trash and
+back (The trash), and lists it with All files, its Show chip's other choice. A sticker is ordinary ink once placed:
+nothing on a page says it came from one.
+
+- The clipboard's layout (The clipboard): a version-1 page file whose w and h are the size of the selection's ink
+  box (the box of its ink strokes, cut to the page: not its erase strokes, its floor markers or its link areas),
+  paper 4 (Blank); its strokes the selection as Copy lifts it (the selected ink still visible, the erase strokes
+  that took parts of it away, floors encoded as on a page), every point moved by the same whole pixels so that the
+  ink box's top left corner is 0, 0 (floor markers stay where they are, off the page, as a lasso move leaves them).
+  Then exactly one critical chunk `CLIP`, format 1, with an empty source id, source page id 0, the box 0, 0, w, h
+  and no links: the selection's links are not carried (the owner, on #403), and the toast says "without its links"
+  when it had some.
+- A sticker may hold any stroke a page may hold, ink of any pen, white ink, erase strokes scoped to their floors: a
+  reader assumes no more of it than of the clipboard. Pixel art (issue #406) will save into the same folder.
+- Its name is its file's name without `.qpg`. Save sticker names it "Sticker N", N the lowest free from 1 (the words
+  in the language in use). A name is cleaned for FAT: `\ / : * ? " < > |` and control characters become `-`, dots
+  and white space at either end go, at most 96 bytes; a name taken, without regard to case, gets " 2" up to " 99".
+- The library is the folder's plain files (a link is not followed) whose UTF-8 names end in `.qpg` in any case and
+  are not names Files' zones refuse (a dot-name, one ending in a dot or a space, `*.sdr`), newest first by their
+  modification time, then by name, at most 200: Save sticker refuses a 201st ("Stickers full. Delete some in Files
+  first."). A sticker is at most 2 MiB (2,097,152 bytes) and 20,000 strokes (the clipboard's); a larger selection is
+  "Too large for a sticker.", and a larger file does not read.
+- Placed from the Stickers sheet, a sticker goes on the open page by the paste's path (scaled down only to fit a
+  smaller page, on the layer a paste lands on), centred in the view, selected, one undo step. A read-only page
+  refuses the sheet and the placement. Save sticker is no edit: no undo step, and it works on a read-only page.
+
+Across versions (what 2.4 does with a sticker a later version writes; a later version keeps to these so that 2.4
+reads what it can and refuses the rest whole, never placing less than was saved):
+
+- A stroke of a tool 2.4 does not know: the page reader leaves it out, so the page holds fewer strokes than its
+  header counts. Such a sticker is refused whole, "Couldn't place: this sticker uses a pen this version doesn't
+  have.", and its tile is crossed out; placed without that ink it would be another picture.
+- A tip variant 2.4 does not know (Tip variants): placed as it is, drawn with the tool's current tip and its byte
+  kept, as on a page.
+- A safe-to-copy chunk after `CLIP` (its tag's first letter lowercase): passed over. A critical chunk there, a
+  `CLIP` of another format, or a page version above 2: the sticker does not read ("Couldn't read sticker.", its tile
+  crossed out).
+- The page's paper is never placed (a sticker's is Blank); a paper kind 2.4 does not know changes nothing.
+
 ## `widgets.ini` (2.2, issue #200)
 
 The editor's open widgets, one line each: an installed package's id (`com.example.timer`). A line
@@ -2254,7 +2299,7 @@ kinds of entry, told apart by the name alone:
 |---|---|---|
 | `<id>-<time>` | a notebook's folder, as it was in `notebooks/` | every version (Library > Delete) |
 | `<id>-p<page id>-<time>` | a page file (`p<page id>.qpg`) | every version (the Pages view's Delete) |
-| `files-<YYYYMMDD-HHMMSS>-<4 hex>/` | a folder holding one file or folder of `import/`, `templates/`, `photos/` or `fonts/` under its own name, and `.grimoire-trash`, its record | 2.2 on (the storage layer, `fsview.rs`) |
+| `files-<YYYYMMDD-HHMMSS>-<4 hex>/` | a folder holding one file or folder of `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/`) under its own name, and `.grimoire-trash`, its record | 2.2 on (the storage layer, `fsview.rs`) |
 
 `<time>` is unix seconds; `<YYYYMMDD-HHMMSS>` is the local time and `<4 hex>` four lowercase hex digits
 (random), so two in one second have two folders. A page's place in its notebook is kept nowhere, so a page is
@@ -2279,7 +2324,7 @@ return, no key this version does not know). A record that does not read so leave
 restorable from Grimoire. A path with a line break in it cannot be recorded, so such an item is not trashed.
 
 Restore puts a file or folder back in the folder `from=` names, when that folder is still there, no import
-holds it, and it is inside Grimoire's `import/`, `templates/`, `photos/` or `fonts/` (never the folder itself,
+holds it, and it is inside Grimoire's `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/`; never the folder itself,
 never `import/done` itself); a name taken there gets " 2", " 3" and so on up to " 99" (before a file's
 extension: `Holiday 2.png`). Then the record and the emptied `files-...` folder are removed: the only removal the
 trash sees but Empty trash's. Anything put into that folder by hand stays there, in a folder with no record. A record
@@ -2499,6 +2544,14 @@ the tags:
 | a stroke of the fountain pen with tip variant 1, 2 or 3, of the calligraphy pen with 1, or of the highlighter with 2 (white ink of those textures too) | a variant they do not know: drawn with the tool's current tip (2.0.0-beta.5 on; the fountain pen at 40 degrees, the calligraphy pen leaning to the bottom right when upright, the highlighter's vertical edge), its byte kept as written on their saves (1.0.0-beta.2 on), and its page left out of compaction. Back in 2.4 the page draws turned again, with one exception: a turned calligraphy stroke their exact-area lasso cut (2.0.0-beta.2 to 2.3.1) keeps their unturned nib at the start of each piece after the first (Tip variants, Turned strokes) |
 | a turned stroke's points and tilts | ordinary points and tilts |
 | a preview's stamp and a card's `thumb.src` ending with 2.4's renderer fingerprint, and a kept drawing's stamp whose first part ends with it and whose tag names it (its sample page of ink has a stroke of every tip variant) | another renderer's (2.3.0's and 2.3.1's sample page has no turned tip, so their fingerprint is never 2.4's): not current, so they draw those pictures again with their own nibs, as a Pages view opens, a notebook is left or a page is opened. Back in 2.4 their pictures are not current either and are drawn again, turned. Before 2.3.0 a preview's stamp and a card's `thumb.src` name no fingerprint, and a kept drawing's tag names the ink-only one of the ten-stroke sample page (2.0.0-beta.1 on): not current in either direction either |
+
+What 2.3 and the versions before it do with stickers (2.4, issue #403):
+
+| new data (2.4) | 2.3 and before |
+|---|---|
+| `root/stickers/` and its `*.qpg` files | never read: no version before 2.4 looks for the folder. 2.2 and 2.3's Files list it as a folder of the storage, its stickers with All files, and offer no Rename or Delete there (it is not one of their folders for the user's files) |
+| `trash/files-.../` holding a sticker, its record's `from=` under `grimoire/stickers` | listed in 2.2 and 2.3's Trash, not restorable there (their Restore takes `import/`, `templates/`, `photos/` and `fonts/` alone); emptied by 2.3's Empty trash as any entry. Back in 2.4 it restores |
+| a page with a sticker placed on it | an ordinary page: a placed sticker is the paste of its strokes, ink and erase strokes as a paste writes them (Scoped erase strokes) |
 
 ## Highlighter rendering in 1.2.0
 

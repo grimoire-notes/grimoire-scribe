@@ -2481,8 +2481,8 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   `drag_copy`, and the runner's `live.frame.stale` (Live view's frame against the screen).
 - Turns (2.4, issue #375; select.rs `sel_turn`, lasso.rs `Turn`, `turn_spot`, `lasso_turned`, `link_turned`, brush.rs
   `brush_tip_turned`): under a selection the bar has a second row, Rotate left, Rotate right, Flip horizontal and
-  Flip vertical (`SelBtn::TurnLeft` ...; `layout_bar` shares the bar's width among them, their labels at the size
-  the longest needs). A turn is a move whose group is turned first: the eight turns and flips of a square as an
+  Flip vertical (`SelBtn::TurnLeft` ...; `layout_bar` shares the bar's width among them and Apply pen, below, each
+  in proportion to the width its label needs, their labels at the size the tightest needs). A turn is a move whose group is turned first: the eight turns and flips of a square as an
   integer matrix about the page's origin (a point's coordinates swapped and negated, nothing rounded), then put
   back about the middle of the selection's box by whole pixels (`turn_spot`; an odd difference of width and height
   rounds half a pixel up and left, the same for every turn of that box), moved onto the page where the turned box
@@ -2507,6 +2507,62 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   turns the row can do now, by their `tap panel select.` names: `rotate-left`, `rotate-right`, `flip-h`, `flip-v`),
   `editor.sel_turn` (every turn since the selection was made, together: `none`, `right`, `half`, `left`, `flip-h`,
   `flip-v`, `flip-d`, `flip-a`). Log: `lasso: turn <turn> total <turns> dx= dy=`.
+- Apply pen (2.4, issue #398; select.rs `sel_restyle`, `restyle_pen`, `sel_ink`, lasso.rs `lasso_restyled`,
+  `restyle_changes`): the second row's first button (`SelBtn::Restyle`, `tap panel select.apply-pen`) gives every
+  selected ink stroke the pen in use: its tool, the tip that pen's new strokes get (`brush_tip_current`: the
+  highlighter's vertical edge, every other pen's first tip) and every field of its Pen feel (all thirteen
+  ToolParams), each stroke keeping its points, its seed and its other ext bits (the colour byte, ext[2]'s flags). The
+  pen in use is the one the next stroke would be drawn with (`pen_drawing_tool`: the tool button's pen while the
+  eraser is in use, as a stroke drawn then takes) with its feel from settings; white mode is not a pen and is not
+  applied (ink stays ink). Each stroke is made again as the pen draws one (`stroke_new`, `stroke_mark_tip`, each
+  point appended), so its box is the new pen's reach and it draws pixel for pixel as the same points drawn with that
+  pen (test_lasso_restyle, eight pairs of pens). The Ink pen keeps its own tool in memory and is written as the
+  fineliner with tip variant 1, as every Ink pen stroke is (docs/FORMAT.md): the page format is unchanged. Widths a
+  resize scaled (`lasso_scale_widths`) become the pen's own, as drawn at 100%: Apply pen means "this, drawn with my
+  pen", and a resize after it scales them again. Erase strokes (white ink, the precise eraser's marks) and floor
+  markers are left as they are. It is a move by zero whose group is restyled first (`sel_place_from` with a pen, as
+  a turn is a move whose group is turned): one undo step, and an undo gives back the very page. As with a move, the
+  restyled ink goes to the end of the stroke order with its carried erasing copied unchanged, and the erasing left
+  behind still erases what was under it; a wider pen can show past erasing made for the narrower stroke (that ink
+  was never there to erase), and a page with no free floor layer refuses it as it refuses a move. Carried link areas
+  stay where they are and no link record is written. With Exact area the plan's inside pieces are restyled (each
+  with the fresh seed a cut gives it), the parts outside left as they were. The button is greyed, and its tap does
+  nothing, while no selected stroke would change (`restyle_changes`: another tool, another tip, any field's bits),
+  so it never makes an empty undo step. Its label, "Apply pen", is the row's shortest that says what it does; the
+  row shares the bar's width in proportion to each label's need, so on the smallest screen (1404x1872) Classic drew
+  all five at the usual 44 px and Gothic at 34.8 px, the size the turns alone already had there; with Save sticker
+  the sixth (below) Classic draws the row at 37.5 px (35.5 on 1404x1872) and Gothic still at 34.8 (select.rs
+  `apply_pen_fits_the_second_row`, six sizes, both styles); the bar's size is the turns' bar's. A share narrower
+  than its label needs on two lines at the small size (`ui_button_two_line_w`: a translation's longest line at its
+  best break) is raised to that width, the other shares paying in proportion, so no word is cut
+  (`the_second_row_cuts_no_word_in_translations`: Spanish on 1404x1872 had cut Aplicar herramienta). Probes:
+  `editor.sel_restyle` (1 while Apply pen acts), `editor.sel_tools` (the selected ink's tools, each once, in page
+  order). Log: `lasso: restyle tool=<tool> changed=<strokes>`.
+- Stickers (2.4, issue #403; stickers.rs, stickersheet.rs, select.rs `sel_save_sticker`, `sel_place_sticker`,
+  `sel_paste_group`): a selection saved to place again. Save sticker, the second row's second button
+  (`SelBtn::SaveSticker`, `tap panel select.save-sticker`), lifts the selection as Copy lifts it (`sel_lift_visible`,
+  the part of `sel_copy` both share: the visible selected ink and its carried erasing, the page left as it was) and
+  writes it at once as `root/stickers/Sticker N.qpg` (docs/FORMAT.md, Stickers): its ink box moved to the origin
+  (lasso.rs `translated`, floor markers left in place), no links (the owner: a placed sticker is ordinary ink; the
+  toast says "without its links" when it had some), no source. It is no edit: no undo step, the selection stays,
+  and a read-only page saves too. The tool picker's Stickers, left of Select in its title row (not in Pin mode),
+  opens the Stickers sheet in the Paper sheet's place and grid (`paper_sheet_rect`, as the Templates sheet): the
+  library newest first, a page of tiles at a time, an empty state that says how a sticker is made. Previews are drawn
+  in the editor's own process, one tile a tick from the editor's tick while no contact is down: the sticker read and
+  drawn by plain `page_render` (which reads the pens as it goes, so a dense sticker never stalls the pen), fitted into
+  its tile and never enlarged, kept while its page of tiles is on screen; the tiles drawn go to the panel together,
+  every 300 ms at most or with the page's last (`stickersheet_tick`). No preview is kept on disk. A sticker that does
+  not read keeps a crossed-out tile and a tap on it says why, so a later version's sticker never vanishes from the
+  list. A tap on a tile closes the sheet and places the sticker (`sel_place_sticker`): Select mode entered when it is
+  off (left again if the page refuses), then the paste's own path with the view's centre as its spot
+  (`sel_paste_group`, the part of `sel_paste` after the clipboard's read: `lasso_place` and `add_placed`, so a
+  sticker lands on the layer a paste lands on and the layers editor's contract holds), selected, one undo step. A
+  read-only page refuses the sheet, as it refuses Paper. Renaming and deleting are Files': `stickers` is one of
+  Grimoire's folders for the user's files (fsview.rs `OWN_WRITABLE`, `write_zone`), so Rename, Delete and Restore
+  work there as in `templates/`. Probes: `stickers.count` (the folder's, any screen), `stickers.sheet`,
+  `stickers.names`, `stickers.ready`, `stickers.failed`, `stickers.page`, `stickers.pages`. Log: `lasso: sticker
+  saved n= carried= ms=`, `stickers: saved one (<strokes> strokes, <bytes> bytes)`, `stickers: the sheet opened on
+  <n> stickers`, `stickers: a sticker placed n= ms=`; names never.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
   stroke is judged by (`judged_samples`, shared with the lift; lengths in fixed point, 1/64 px) keeps its
   winding as the integer sum of the lasso's edges' contributions, computed with the one crossing expression

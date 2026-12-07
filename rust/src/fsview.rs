@@ -56,8 +56,9 @@ const SYSTEM: [&[u8]; 9] =
 const OWN_REFUSED: [&[u8]; 4] = [b"app", b"notebooks", b"bluetooth", b".cache"];
 /// Grimoire's folders a pick never offers from (a mirror PDF, a trashed notebook).
 const OWN_NOT_PICKED: [&[u8]; 2] = [b"PDFs", b"trash"];
-/// Grimoire's folders that hold the user's files (writes go only to what is inside them).
-const OWN_WRITABLE: [&[u8]; 4] = [b"import", b"templates", b"photos", b"fonts"];
+/// Grimoire's folders that hold the user's files (writes go only to what is inside them). The sticker library (2.4,
+/// issue #403): Files renames its stickers and moves them to the trash, and Restore puts them back.
+const OWN_WRITABLE: [&[u8]; 5] = [b"import", b"templates", b"photos", b"fonts", b"stickers"];
 
 /// The storage root for the browser: /mnt/us on the Kindle when Grimoire's own folder is inside it; elsewhere
 /// GRIMOIRE_STORAGE (an absolute path, not "/"), the simulator's and the tests' hook, compiled out of the Kindle
@@ -272,14 +273,19 @@ fn eq_nocase(a: &[u8], b: &[u8]) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
+/// Whether the zones refuse a path with the name n in it, whatever folder it is in: a dot-name, a name that ends in a
+/// dot or a space, and a KOReader sidecar (`.sdr`). The sticker library lists no such name either (stickers.rs).
+pub(crate) fn part_refused(n: &[u8]) -> bool {
+    n.first() == Some(&b'.') || matches!(n.last(), Some(b'.' | b' ')) || (n.len() >= 4 && eq_nocase(&n[n.len() - 4..], b".sdr"))
+}
+
 /// The zone of a path, given where Grimoire's own folder is (relative to the root). Names compare without
 /// regard to ASCII case, as a case-insensitive storage finds them. A part that ends in a dot or a space is
 /// refused: no name on the Kindle's storage ends so (vfat drops both), and such a part would name another entry.
 /// (The system's folders and Grimoire's own are refused by identity too: `FsStorage::open_dir`.)
 fn zone_of(grimoire: Option<&StoragePath>, p: &StoragePath, pick: bool) -> FsZone {
     let comps: Vec<&[u8]> = p.components().collect();
-    let odd_end = |n: &[u8]| matches!(n.last(), Some(b'.' | b' '));
-    if comps.iter().any(|n| n.first() == Some(&b'.') || odd_end(n) || (n.len() >= 4 && eq_nocase(&n[n.len() - 4..], b".sdr"))) {
+    if comps.iter().any(|n| part_refused(n)) {
         return FsZone::Refused;
     }
     if comps.first().is_some_and(|n| is_system(n)) {
@@ -1506,9 +1512,10 @@ fn log_failed(what: &str, e: FsWriteErr) -> FsWriteErr {
 }
 
 impl FsStorage {
-    /// Which of Grimoire's folders for the user's files `p` is inside ("import", "templates", "photos", "fonts"),
-    /// None when it may not be written: the allow-list. Only what is inside one of them, never the folder itself,
-    /// nor `import/done` (where imports file their originals), nor a dot-name or anything else the zones refuse.
+    /// Which of Grimoire's folders for the user's files `p` is inside ("import", "templates", "photos", "fonts",
+    /// "stickers"), None when it may not be written: the allow-list. Only what is inside one of them, never the folder
+    /// itself, nor `import/done` (where imports file their originals), nor a dot-name or anything else the zones
+    /// refuse.
     fn write_zone(&self, p: &StoragePath) -> Option<&'static str> {
         let g = self.grimoire.as_ref()?;
         if zone_of(Some(g), p, false) != FsZone::Writable {
@@ -1519,7 +1526,7 @@ impl FsStorage {
         if comps.len() < gl + 2 || (comps.len() == gl + 2 && eq_nocase(comps[gl], b"import") && eq_nocase(comps[gl + 1], b"done")) {
             return None;
         }
-        ["import", "templates", "photos", "fonts"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes()))
+        ["import", "templates", "photos", "fonts", "stickers"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes()))
     }
 
     /// Whether rename and trash may act on `p` (the allow-list, `write_zone`): what Files' cards offer Rename and
