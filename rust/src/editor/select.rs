@@ -627,15 +627,37 @@ fn layout_bar(a: &mut App) {
         // is not they all shrink alike (issue #398: in five equal shares Classic would draw the row at about 35 px
         // on a 1404 x 1872 screen and 37 on an 1860 x 2480 one, where it draws all five at 44; the bar's size stays
         // the turns' bar's)
+        // A share that falls short of the width its label needs on two lines at the small size (a translation's
+        // longest word, issue #403's sixth button: Spanish on a 1404 x 1872 screen) is raised to that width, the
+        // others' shares paying for it in proportion; when the row cannot give every label that much, the shares
+        // stay by need alone.
         let need: Vec<i64> = ROW2_BTNS.iter().map(|&b| ui_button_need_w(bh, IconKind::None, btn_label(b), ButtonStyle::Plain).max(1) as i64).collect();
-        let total: i64 = need.iter().sum();
+        let least: Vec<i64> = ROW2_BTNS.iter().map(|&b| ui_button_two_line_w(bh, btn_label(b), ButtonStyle::Plain) as i64).collect();
         let n = ROW2_BTNS.len() as i32;
         let room = (w - (n + 1) * m).max(n) as i64;
+        let mut raised = vec![false; ROW2_BTNS.len()];
+        if least.iter().sum::<i64>() <= room {
+            loop {
+                let left = room - (0..raised.len()).filter(|&k| raised[k]).map(|k| least[k]).sum::<i64>();
+                let by: i64 = (0..raised.len()).filter(|&k| !raised[k]).map(|k| need[k]).sum();
+                let short: Vec<usize> = (0..raised.len()).filter(|&k| !raised[k] && left * need[k] < least[k] * by.max(1)).collect();
+                if short.is_empty() {
+                    break;
+                }
+                short.iter().for_each(|&k| raised[k] = true);
+            }
+        }
+        let left = room - (0..raised.len()).filter(|&k| raised[k]).map(|k| least[k]).sum::<i64>();
+        let by: i64 = (0..raised.len()).filter(|&k| !raised[k]).map(|k| need[k]).sum::<i64>().max(1);
         let ty = y + 2 * m + bh;
-        let (mut at, mut sum) = (x + m, 0i64);
+        let (mut at, mut sum, mut fixed) = (x + m, 0i64, 0i64);
         for (k, &b) in ROW2_BTNS.iter().enumerate() {
-            sum += need[k];
-            let end = if k as i32 == n - 1 { x + w - m } else { x + (k as i32 + 1) * m + (room * sum / total) as i32 };
+            if raised[k] {
+                fixed += least[k];
+            } else {
+                sum += need[k];
+            }
+            let end = if k as i32 == n - 1 { x + w - m } else { x + (k as i32 + 1) * m + (fixed + left * sum / by) as i32 };
             s.sel.btns.push((Rect { x: at, y: ty, w: end - at, h: bh }, b));
             at = end + m;
         }
@@ -3501,6 +3523,33 @@ mod tests {
         s.sel.box_ = Rect { x: w / 3, y: h / 4, w: 400, h: 200 };
         layout_bar(&mut a);
         a
+    }
+
+    // In Spanish, Polish and Japanese, whose labels for the row go on two lines on the smaller screens, every button of
+    // the second row is wide enough for its label on two lines at the small size, so no word is cut (issue #403's sixth
+    // button left Aplicar herramienta 169 px for the 186 its longest word needs, on 1404 x 1872 in Gothic).
+    #[test]
+    fn the_second_row_cuts_no_word_in_translations() {
+        let mut spoken = 0;
+        for lang in ["es", "pl", "ja", "de", "fr"] {
+            if !i18n_set(lang) {
+                continue;
+            }
+            spoken += 1;
+            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+                ui_set_theme(theme);
+                for (w, h) in [(1404, 1872), (1860, 2480), (1872, 1404), (2480, 1860)] {
+                    let a = bar_on(w, h);
+                    for &(r, b) in ed_ref(&a).sel.btns.iter().filter(|(_, b)| in_row2(*b)) {
+                        let least = ui_button_two_line_w(r.h, btn_label(b), ButtonStyle::Plain);
+                        assert!(r.w >= least, "{lang} {theme:?} {w}x{h}: {:?} {} px wide, needs {least}", btn_label(b), r.w);
+                    }
+                }
+            }
+        }
+        i18n_set("en");
+        ui_set_theme(UiTheme::Gothic);
+        assert!(spoken >= 3, "the catalogs read");
     }
 
     // Apply pen leads the bar's second row (issue #398), Save sticker after it (issue #403), and the six buttons share

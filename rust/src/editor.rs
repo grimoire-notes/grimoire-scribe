@@ -15068,9 +15068,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
     } else if let Some(k) = key.strip_prefix("templates.") {
         return tplsheet_probe(&s.ts, k, out, cap); // the Templates sheet over the page
     } else if let Some(k) = key.strip_prefix("stickers.") {
-        // the sticker library (issue #403): count, the stickers in the folder now; the sheet's keys
-        let v = if k == "count" { Some(stickers_list().len().to_string()) } else { stickersheet_probe(&s.stk, k) };
-        let Some(v) = v else { return -1 };
+        // the Stickers sheet over the page (issue #403; app_probe answers stickers.count, of the folder)
+        let Some(v) = stickersheet_probe(&s.stk, k) else { return -1 };
         csnprintf!(out, cap, "%s", &v);
     } else if key == "panel" {
         csnprintf!(out, cap, "%s", if s.collapsed { "collapsed" } else { "expanded" });

@@ -186,8 +186,8 @@ fn draw_empty(c: &mut Canvas, r: Rect) {
     // sideways 2180).
     font_draw_centered(c, FontFace::Bold, ui_title_size(), w, tr("No stickers yet"), 0);
     // TRANSLATORS: under it, how to make one, centred (up to 4 lines of 1560 px at 44 px, sideways 2180): Select and
-    // Save sticker as the tool picker and Select mode's bar name them.
-    let text = tr("Select ink with Select in this tool picker, then tap Save sticker under the selection. Files renames and deletes stickers, in the stickers folder.");
+    // Save sticker as the tool picker and Select mode's bar name them; All files as Files' Show chip names it.
+    let text = tr("Select ink with Select in the tool picker, then tap Save sticker under the selection. To rename or delete stickers, open grimoire/stickers in Files and show All files.");
     let line = ui_px(62.0);
     let n = clampi(font_wrap_lines(FontFace::Regular, ui_text_size(), text, w.w, None), 1, 4);
     font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect { x: w.x, y: w.y + ui_px(150.0), w: w.w, h: n * line }, text, 4, line, true, 0);
@@ -317,7 +317,9 @@ pub fn stickersheet_tick(s: &mut StickerSheet, a: &mut App, now: u32, dirty: &mu
     let first = (s.page * s.per) as usize;
     let last = (first + s.per as usize).min(s.list.len());
     if let Some(k) = (first..last).find(|&k| matches!(s.previews[k], Preview::Waiting)) {
-        let (tw, th) = s.tile;
+        // (inside the tile's frame with room round it: a sticker's ink reaches its box's edges)
+        let pad = ui_px(24.0);
+        let (tw, th) = (s.tile.0 - 2 * pad, s.tile.1 - 2 * pad);
         let t0 = now_ms();
         s.previews[k] = render_preview(&s.list[k].file, tw, th, a.dpi);
         if let Preview::Failed(e) = s.previews[k] {
