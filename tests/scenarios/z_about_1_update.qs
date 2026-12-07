@@ -9,10 +9,10 @@ expect screen is library
 expect library.sheet is about
 expect library.about.view is browser
 expect library.about.full is 1
-expect library.about.entries is 10
-expect library.about.rows is 10
+expect library.about.entries is 11
+expect library.about.rows is 11
 expect library.about.note is 2.3.1
-expect library.about.marked is 1
+expect library.about.marked is 2
 expect settings.whatsnew_seen not 1.2.0
 expect settings.whatsnew_seen not
 shot 01-after-update

@@ -1,5 +1,7 @@
 # settings: status_mode=1
 # settings: ink_edges=solid
+# settings: gray_ink=smooth
+# (Gray ink at Smooth, 2.4, #418: the wash in grays; at Dots it is dots, tests/scenarios/z_gray_ink_1_dots_settle.qs)
 # The Shader (2.4, #400), the tool picker's tenth pen, alone on its fourth row: a pass lays a light gray wash on blank
 # paper, every pixel of its middle showing ink (display.inked) and none darker than mid-gray (display.dark), with Ink
 # edges at Solid (it is never Solid), and its pause settles it in grays. A pass across it builds the tone up where the
