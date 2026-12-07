@@ -635,11 +635,6 @@ pub const SOLID_INK_DARKEST: f32 = 64.0;
 /// pixel a solid stroke draws. A pen given more is a textured one.
 pub const SOLID_GRAIN_MOST: f32 = 0.15;
 
-/// Pixel art's cell strokes (issue #406, on its own branch): the ballpoint's tip variant 1, whose cells are each one of
-/// the panel's 16 grays by design. Named here for the gate alone (brush_ink_ruled), so the rule holds whatever else
-/// the gate becomes.
-const TIP_BALLPOINT_PIXEL_ART: u8 = 1;
-
 /// Which ink setting the per-stroke gate is asked for (brush_ink_ruled): Ink edges' Solid or Gray ink's Dots.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InkRule {
@@ -651,8 +646,9 @@ pub enum InkRule {
 /// t, tip variant `tip` and colour byte (a stroke's ext[0]) may be drawn other than Smooth draws it, Solid
 /// (InkRule::Solid, brush_ink_solid) or in dots (InkRule::Dots, brush_ink_dots). It leaves to Smooth, under every
 /// setting:
-/// - under both: the eraser, a tool this build does not know, a colour of a palette, and pixel art's cells (the
-///   ballpoint's tip variant 1, issue #406: exact grays by design);
+/// - under both: the eraser, a tool this build does not know, a colour of a palette, and pixel art's cells (brush_cells:
+///   the ballpoint's TIP_BALLPOINT_CELLS, issue #406, exact grays by design; their white runs are erase strokes, the
+///   eraser's already);
 /// - under Dots: real ink's feel (issue #388), the tips whose ink pools where the pen dwells or lies in its own dots
 ///   (brush_real_ink): the marker's real-ink tip, the Ink pen's wet tip and the Spray, every pattern. Ink edges keeps
 ///   its own rule for them, as before: the wet Ink pen is Solid at the defaults, a stippled look never.
@@ -662,7 +658,8 @@ pub fn brush_ink_ruled(t: ToolKind, tip: u8, colour: u8, rule: InkRule) -> bool 
     if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
         return false;
     }
-    if t == TOOL_BALLPOINT && tip == TIP_BALLPOINT_PIXEL_ART {
+    // (pixel art's cells, issue #406, brush_cells: the one place either setting leaves them out)
+    if brush_cells(t, tip) {
         return false;
     }
     rule == InkRule::Solid || !brush_real_ink(t, tip)
@@ -687,11 +684,8 @@ pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool
     if !brush_ink_ruled(t, tip, colour, InkRule::Solid) {
         return false;
     }
-    // (pixel art's cells, issue #406: each is its gray by design, and a dark one, 51 or darker, would pass the rule
-    // below and turn black)
-    if brush_cells(t, tip) {
-        return false;
-    }
+    // (pixel art's cells, issue #406, never reach here: the gate leaves them out, as a dark cell, 51 or darker, would
+    // pass the rule below and turn black)
     let lk = look_of(t, tip);
     // (real ink's dots, the marker's and the Spray's, are their grays: never Solid, which would make them black; nor
     // the Shader's wash, a light gray by design, issue #400, however dark Pen feel makes it: Gray ink's alone)

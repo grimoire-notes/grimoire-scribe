@@ -271,8 +271,9 @@ fn dots_are_the_dither_of_smooth() {
 
 // The exclusions draw at Dots exactly as at Smooth, over pencil dots, solid ink and a ruled paper's lines: real ink's
 // tips (the marker's real-ink tip, the Spray in each pattern, the wet Ink pen turned light or given grain), pixel art's
-// cells (a ballpoint stroke recording tip 1, which this build draws with the ballpoint's round tip), a colour of a
-// palette, and the solid pens with Ink edges at Smooth.
+// cells (a ballpoint stroke with TIP_BALLPOINT_CELLS, issue #406: each cell its exact gray) and their white runs (white
+// ink of the ballpoint's texture with that tip: solid white), a colour of a palette, and the solid pens with Ink edges
+// at Smooth.
 fn the_exclusions_draw_smooth() {
     let (w, h) = (260, 200);
     let mut bg = backgrounds(w, h).remove(5).1; // the pencil dots
@@ -305,8 +306,13 @@ fn the_exclusions_draw_smooth() {
         prm.opacity_max = opacity;
         prm.opacity_min = opacity;
         let mut s = wave(TOOL_BALLPOINT, &prm, 35, w, h, h as f32 * 0.5, 0.6, 0.6, 0.0, 0.0);
-        s.ext[2] = 1;
+        s.ext[2] = TIP_BALLPOINT_CELLS;
+        check!(brush_cells(stroke_render_tool(&s), stroke_tip(&s)));
         strokes.push((format!("a cell stroke at {opacity}"), s, false));
+        let mut white = wave(TOOL_ERASER, &prm, erase_seed(TOOL_BALLPOINT, 37), w, h, h as f32 * 0.5, 0.6, 0.6, 0.0, 0.0);
+        white.ext[2] = TIP_BALLPOINT_CELLS;
+        check!(brush_cells(stroke_render_tool(&white), stroke_tip(&white)));
+        strokes.push((format!("a white run at {opacity}"), white, false));
     }
     let mut coloured = wave(TOOL_PENCIL, &params(TOOL_PENCIL), 36, w, h, h as f32 * 0.5, 0.6, 0.6, 0.0, 0.0);
     coloured.ext[0] = 3;

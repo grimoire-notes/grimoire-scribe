@@ -353,8 +353,8 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   - Which strokes: one per-stroke gate for both settings, brush.rs `brush_ink_ruled(t, tip, colour, rule)`, its
     exclusions written there alone. Under both settings it leaves to Smooth the eraser and erase strokes (they restore,
     below), a tool this build does not know, a colour of a palette (a stroke's ext[0] not 0), and pixel art's cells
-    (the ballpoint's tip variant 1, #406, exact grays by design; a stroke that records that tip is left out whatever
-    tip draws it here, page.rs `stroke_ruled`). Under Dots alone it leaves out real ink's feel (#388,
+    (`brush_cells`: the ballpoint's tip variant 1, #406, exact grays by design, and their white runs, which are erase
+    strokes; the one place either setting leaves them out, page.rs `stroke_ruled`). Under Dots alone it leaves out real ink's feel (#388,
     `brush_real_ink`): the marker's real-ink tip (`TIP_MARKER_INK`, the marker's variant 1 in page files), the Ink
     pen's wet tip (`TIP_INK_PEN_WET`, the fineliner's variant 2 in files, `TIP_FINELINER_INK_WET`) and the Spray,
     every pattern (the marker's variants 2 to 6 in files). Those draw as Smooth does; Ink edges keeps its own rule for
