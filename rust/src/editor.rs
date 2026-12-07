@@ -416,8 +416,8 @@ pub struct EditorState {
     panel_down_k: u32,
     map_rename_pid: u32,
     sh: ShapeHold,
-    /// Symmetry (2.4, #401): the copies kept since the notebook opened, the last lift's copies (how many, and how
-    /// long drawing them onto the page took, ms), and the refreshes their boxes went out in (probes
+    /// Symmetry (2.4, #401): the copies kept since the editor began, the last lift's copies (how many, and how long
+    /// drawing them onto the page took, ms), and the refreshes their boxes went out in (probes
     /// editor.symmetry_copies, editor.symmetry_last, editor.symmetry_ms, editor.symmetry_shows)
     sym_copies: u32,
     sym_last: u32,
@@ -3390,8 +3390,8 @@ fn draw_tools(a: &mut App) {
             hits_add(&mut s.tools_hits, r, P_PICK_INK, i);
         }
     }
-    // Symmetry (2.4, #401): a row the grid's width under the inks, naming the mode a tap goes on from; selected while
-    // it is on, out of use in Pin mode as the inks are. Beside the ink because both say how the pen in use draws.
+    // Symmetry (2.4, #401): a row the grid's width under the inks, naming the mode in force (a tap steps to the next);
+    // selected while it is on, out of use in Pin mode as the inks are. Beside the ink: both say how the pen draws.
     let r = Rect { x: x + ui_px(30.0), y: iy + inkh + g, w: gridw, h: inkh };
     let on = st.symmetry != SYMMETRY_OFF;
     let stl = if s.pin_mode { ButtonStyle::Disabled } else if on { ButtonStyle::Selected } else { ButtonStyle::Plain };

@@ -2550,6 +2550,70 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   outside sample. Probes: `editor.sel_exact`, `sel_cut`, `page_sig_keep`, `page_sig_same`;
   `tap panel select.mode`.
 
+## Symmetry (2.4, issue #401)
+
+Each ink stroke written again mirrored about the page's centre lines: Left-right (about the vertical one), Top-bottom
+(about the horizontal one) or Four ways (both, and the two together, three copies). settings.ini `symmetry` keeps the
+mode for every notebook (docs/FORMAT.md); the `symmetry` action (110, Editing, a Cycle: off, left-right, top-bottom,
+four ways and off again) says the new mode in a toast ("Symmetry: Four ways"), and the tool picker's row under the
+inks ("Symmetry: Off", selected while on, out of use in Pin mode as the inks are) steps it with the picker staying
+open and no toast. The row is in the picker because the inks are: both say how the pen in use draws, and the
+picker is where the pen is chosen; the toolbar is fitted and has no room to spare.
+
+- What is mirrored: a stroke drawn with the pen (`Owner::Draw`) whose look is a drawing tool's, ink and white ink
+  (`stroke_render_tool` not the eraser). The precise eraser's strokes are not, nor the stroke eraser, the lasso and
+  Select mode, link making and the links' own strokes, none of which draws through `draw_end_stroke`. A smart shape
+  is mirrored as it snapped: the copies are made at the lift from the stroke as it is kept, the held snap swapped in
+  first; while the pen holds still only the stroke's snap shows.
+- A copy (lasso.rs `stroke_mirrored`): the stroke turned by the mirror about the page's origin (`stroke_turned`, the
+  per-stroke body of `lasso_turned`: points, tilts negated across the mirror, the tip's mirrored variant from
+  `brush_tip_turned`) and moved back across the page by its whole width where the mirror flips x, its whole height
+  where it flips y (`symmetry_spot`, whole pixels as `turn_spot`'s; `translated` leaves a coordinate the mirror does
+  not move with its very bits). So it is the lasso's flip of the stroke put down at that spot, bit for bit, and draws
+  exactly as that twin does (test_symmetry); a point at x lands at width - x, pixel column i on column width - 1 - i
+  whether the width is odd or even, a point on the page on the page, a point on the centre line on itself. The page's
+  own size counts (`pgw` x `pgh`), so a landscape notebook's 2480 x 1860 page mirrors about its own middle upright
+  and sideways. Grain that belongs to the paper (the pencils' tooth) shows the tooth of the copy's place, as a moved
+  or turned stroke's does.
+- Seeds: copy k (1 to 3) asks for the stroke's seed mixed with k (`symmetry_seed`), then an ink copy's goes through
+  `nav_new_seed_with`, as a new stroke's: no copy shares a seed with a stroke or a link of the page (a link's box is
+  its seed's strokes, and a link made around the stroke must not take its mirror), and the stroke's look hashed on the
+  seed stays a stroke's own. An erase stroke's copies keep its top byte, the texture white ink draws with.
+- White ink: each of the stroke and its copies is kept only where it whitened something (`BrushState.restored`), as a
+  lone erase stroke is; a white stroke over blank paper whose mirror crosses ink keeps that copy alone.
+- One step: the stroke and its copies are the page's last strokes, one Add step (history.rs `history_push_add_last`;
+  undo's `take_off` and redo's `put_back` walk all of them, grimoire.log's undo line says "an add of 4 strokes"), and
+  one patch of the tiles their boxes meet (`patch_capture_many` from `step_end_many`: the tiles between a stroke and
+  its mirror are never compared). Shape the last stroke over such a step snaps the stroke and makes each copy that
+  snap mirrored as it was, its seed kept, one Replace step of them all (`history_push_replace_many`; Replace undoes
+  and redoes every stroke it holds); the copies are told by their points (`symmetry_mirrors_of`), and a step of
+  strokes that are not a stroke and its mirrors snaps its last as before.
+- At the lift, not live: the copies are drawn onto the page canvas when the pen lifts (`draw_end_stroke`) and go out
+  then, never during the stroke. Live copies would draw one to three more brushes on the pen's own path before each
+  of its frames, and the screen keeps one dirty rect between flushes (`app_invalidate`), so every frame would span
+  the page between the stroke and its mirror, out of the pen mode's small-update path; the pen's own frames would be
+  slower and larger. At the lift `symmetry_show` flushes what waits (the stroke's last frames), then shows each
+  copy's box alone in one fast refresh, flushed on its own: a frame the size of the stroke, which the driver, still
+  in the pen mode just after the stroke, takes as it takes the stroke's (a gray refresh there would wait for the pen's
+  last update, display_fbink.rs `pen_leave`). The boxes join the settle after the pen leaves, which puts their grays
+  right with the stroke's. Measured in the headless runner: the stroke's frames stay its own size (`fast 595 774 112
+  34`), and the lift adds exactly one fast refresh per copy (`fast 1152 592 418 218`; tests/scenarios/
+  z_symmetry_1_draw.qs); three copies of a 300-point charcoal stroke take 23 ms to draw there. grimoire.log says a
+  lift whose copies took 40 ms or more (`symmetry: N copies drawn at the lift in M ms`).
+- The guide (`draw_symmetry_guide`): a light dashed band 4 px wide on each centre line of the mode, drawn in
+  `compose` over the page and under everything on it, as long as the page shows; dashes of the link outlines' 2 px
+  checker (`canvas_darken_dither`), which only darkens (ink over it stays ink) and is 1-bit (a stroke's fast frames
+  over it show it as it is), anchored to the page's corner so pieces composed apart line up. It is never in the page
+  canvas, so never in the page file, its previews, kept drawings or exports (Live view shows the screen, guide and
+  all). No guide over a peek at another page, a page that takes no ink, or the views that cover the page. A mode
+  change composes each band where it was and where it is now and refreshes each in grays on its own
+  (`symmetry_guide_refresh`; one rect over both lines would be the whole page): a grayscale refresh takes the 1-bit
+  pixels off with no ghost.
+- Probes: `editor.symmetry` (`off`, `left-right`, `top-bottom`, `four-ways`), `editor.guide` (the bands on the screen,
+  `x y w h` joined by `;`, or `none`), `editor.symmetry_copies`, `symmetry_last`, `symmetry_ms`, `symmetry_shows`,
+  `editor.stroke.N` (where stroke N starts and ends, its look and tip), `editor.seeds_distinct`, `settings.symmetry`;
+  the picker's row is `tap panel picker.symmetry`. Scenarios: z_symmetry_1_draw to z_symmetry_5_shapes.
+
 ## The safe loader and the PDF import (2.1.0-beta.2, lane L5)
 
 PDFs are untrusted, and Grimoire runs as root, so no process that writes files parses one. The import is three
