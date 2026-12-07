@@ -1360,7 +1360,10 @@ pub fn layers_in_use(p: &Page, busy: &mut [bool; FLOOR_LAYERS]) {
     busy[0] = true;
 }
 
-fn translated(s: &Stroke, spot: Spot, dpi: f32) -> Box<Stroke> {
+/// Stroke s put down by spot (a point (x, y) to (x * scale + dx, y * scale + dy)), its box made again; a floor
+/// marker's points are left where they are (off the page, where a marker is recognised). Also a sticker's move to
+/// the origin (stickers.rs, issue #403).
+pub(crate) fn translated(s: &Stroke, spot: Spot, dpi: f32) -> Box<Stroke> {
     let mut c = Box::new(Stroke { tool: s.tool, params: s.params, seed: s.seed, ext: s.ext, pts: Vec::new(), bbox: RECT_EMPTY });
     let _ = c.pts.try_reserve_exact(s.pts.len());
     let marker = is_floor_marker(s);
