@@ -4,6 +4,28 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## The Shader (2.4, issue #400): what waits, and what is for the owner
+
+Built: the Shader, a tenth pen (TOOL_SHADER, 12 in memory; the highlighter's tip variant 3 in page files), its wash
+(brush.rs `stamp_wash`: a multiply of what was there before the stroke, dithered onto the panel's grays, the darker of
+the two kept, so a stroke never darkens itself), its five quick sizes, its Pen feel tab and `tool:shader` (docs/DESIGN.md,
+Brush model; docs/FORMAT.md, Tip variants). Waiting:
+
+- **White ink with the Shader** draws the highlighter's white (its texture and its vertical edge), as the Spray's
+  draws the marker's: an erase stroke names its texture by a page tool id. A soft round white wash would need the
+  highlighter's variant 3 on erase strokes as well, and older versions would draw those with the highlighter's
+  edge. Kept as the highlighter's for now (the integrator, 2026-12-07): owner to confirm.
+- **No row in Buttons** (deferred, the integrator, 2026-12-07): the Tools group has twelve rows, GROUP_ROWS_MAX, the
+  most that keep each row 10 mm tall sideways on the Scribe's screen. `tool:shader` is bound by name in
+  shortcuts.ini, as `quick-size` is; a thirteenth row needs the group paged or split. No digit on the starter
+  keyboard map either (1 to 9 are the first nine pens).
+- **Live view** (the browser) draws a Shader stroke's live ink with the highlighter's look while it is drawn (it knows
+  the page files' tools, editor.rs `editor_live_style`); the page it settles to is the wash. A wash of its own there
+  waits.
+- **Not tried on a Scribe**: the wash's dither and its single-pass gray (about 190 light, 174 pressed, of 255) were
+  judged on the simulated 16-gray panel and in renders (tests in brush.rs); how it reads on the panel, and whether
+  the default opacity (0.24 to 0.32) suits shading over handwriting, is for the owner's eye.
+
 ## Files' Empty trash (2.3, issue #330): what waits
 
 Built: the Trash place's Empty trash chip, its question (how many entries and how much space), the background job that

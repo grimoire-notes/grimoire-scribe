@@ -2,6 +2,15 @@
 
 ## 2.4.0 (unreleased)
 
+- **The Shader** (#400): a new pen for shading and tone, the tool picker's tenth, alone on its last row after the
+  Highlighter. It lays a broad, soft, see-through gray wash, 4 to 5.6 mm with the pressure (five sizes from 2.8 to
+  11 mm on its button), a little wider on its side. One pass is a light gray, about a quarter to a third of the way to
+  black; passes of separate strokes build up where they overlap, but a stroke never darkens itself where it doubles
+  back, and writing under it stays black. It lands on the screen's grays without bands, and Ink edges' Solid leaves it
+  gray. With white ink it erases as the Highlighter's white does. It has no digit on the starter keyboard map and no row
+  in Buttons: bind tool:shader by name. Older versions show its strokes as Highlighter strokes. Previews, cards and
+  kept drawings are drawn again once after the update. New text: Shader, in Spanish Sombreador; Polish and Japanese
+  show it in English until their translator's text comes.
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the

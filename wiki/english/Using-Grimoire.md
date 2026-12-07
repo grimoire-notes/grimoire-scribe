@@ -56,8 +56,8 @@ Templates and photos can become a page's paper; see [Importing](Importing).
 
 ## Pens
 
-Pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, Spray, calligraphy pen and
-highlighter. The Ink pen, the default, is pressure-led: a hairline at a light touch, a full line
+Pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, Spray, calligraphy pen,
+highlighter and Shader. The Ink pen, the default, is pressure-led: a hairline at a light touch, a full line
 pressed hard. Hold a pen on the toolbar for its sizes: a card of four widths in millimetres
 (the eraser's also has Whole strokes / Precise). Every pen's pressure and tilt response can be
 tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or set to
@@ -75,6 +75,10 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
   button for its sizes and its five patterns: Blots (soft round dots), Mist (a fine haze),
   Splatter (ink splats, some with a drip), Rings (hollow circles) and Flecks (short dashes along
   your stroke). Mist is the default; a stroke keeps the pattern it was drawn with.
+- **The Shader** (2.4) lays a broad, soft, see-through gray for shading and tone. One pass is a
+  light gray; go over it with another stroke and the tone builds up, while one stroke that doubles
+  back on itself stays one even tone. Writing under it stays black. It is the tool picker's last
+  pen, after the highlighter; with white ink it erases as the highlighter's white does.
 
 ## The floating toolbar
 
