@@ -1,6 +1,8 @@
 # settings: status_mode=1
 # settings: ink_edges=solid
-# The Shader (2.4, #400), the tool picker's tenth pen, alone on its fourth row: a pass lays a light gray wash on blank
+# settings: highlighter_tip=shader
+# The Shader (2.4, #400), the Highlighter's tip (set here in settings.ini, so the picker's Highlighter picks it; the
+# Highlighter's card picks it in z_shader_2_tip): a pass lays a light gray wash on blank
 # paper, every pixel of its middle showing ink (display.inked) and none darker than mid-gray (display.dark), with Ink
 # edges at Solid (it is never Solid), and its pause settles it in grays. A pass across it builds the tone up where the
 # two cross, darker there than either alone. A pass over a solid ballpoint line leaves every black pixel of it black and
@@ -21,7 +23,7 @@ expect screen is editor
 pentap panel tool-picker
 wait 100
 expect editor.modal is tools
-pentap 872 893
+pentap panel picker.tool:highlighter
 expect editor.tool is shader
 expect editor.modal is none
 # One pass: light gray, never Solid
@@ -54,7 +56,8 @@ pen leave
 wait 2000
 expect display.dark.250.1160.1100.100 is 5224
 pentap panel tool-picker
-pentap 872 893
+wait 100
+pentap panel picker.tool:highlighter
 expect editor.tool is shader
 pen line 280 1210 1320 1210 40 0.8 0.8
 pen leave

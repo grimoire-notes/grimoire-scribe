@@ -40,6 +40,8 @@ pub const TOOL_SPRAY: ToolKind = ToolKind(11);
 /// tone, however often it goes over itself, and darkens what is under it, so strokes that cross build up darker and
 /// writing under it stays black. Past PAGE_TOOLS: a page file holds its strokes as the highlighter's with tip
 /// variant TIP_HIGHLIGHTER_SHADER (store.rs), which a version that does not know it draws as a highlighter stroke.
+/// The screens offer it as the Highlighter's tip (HIGHLIGHTER_TIPS), not a button of its own; in memory it stays a
+/// tool of its own: its strokes, its pen feel (settings.ini's shader.* lines), the pen in use.
 pub const TOOL_SHADER: ToolKind = ToolKind(12);
 /// The tools this build knows: settings.ini's per-tool lines, the picker's pens, a stroke's tool in
 /// memory.
@@ -48,10 +50,10 @@ pub const TOOL_COUNT: usize = 13;
 /// a page with any other aside as damaged, and every later version opens it read-only without
 /// those strokes. A tool past them goes into a page file as one of them with a tip variant.
 pub const PAGE_TOOLS: usize = 10;
-/// The tools it offers: TOOL_ORDER's, every known tool but the retired fineliner and fountain pen (2.4,
-/// issue #388: the Spray has its place; its strokes draw as they always did). The Shader is the tenth pen (2.4,
-/// issue #400).
-pub const TOOL_PICKER: usize = TOOL_COUNT - 2;
+/// The tools with a button of their own: TOOL_ORDER's, every known tool but the retired fineliner and fountain pen
+/// (2.4, issue #388: the Spray has its place; its strokes draw as they always did) and the Shader, the Highlighter's
+/// tip (2.4, issue #400: picker_tool).
+pub const TOOL_PICKER: usize = TOOL_COUNT - 3;
 
 /// "Pencil", "Mechanical pencil", "Ballpoint", "Eraser", "Highlighter"...
 /// The English names go to grimoire.log too; tool_label is what the screens show.
@@ -72,8 +74,9 @@ pub fn tool_name(t: ToolKind) -> &'static str {
         TOOL_CALLIGRAPHY => nc_("tool", "Calligraphy pen"),
         TOOL_INK_PEN => nc_("tool", "Ink pen"),
         TOOL_SPRAY => nc_("tool", "Spray"),
-        // TRANSLATORS: the drawing tool that lays a light, see-through gray wash for shading and tone (2.4), as the
-        // other tools' names: 268 px at 34 px in Gothic, 284 in Classic, in the tool picker and after "Pen feel:".
+        // TRANSLATORS: the drawing tool that lays a light, see-through gray wash for shading and tone (2.4), the
+        // Highlighter's second tip: on the Highlighter's sizes card, beside "Highlighter", and after "Pen feel:";
+        // as the other tools' names, 268 px at 34 px in Gothic, 284 in Classic.
         TOOL_SHADER => nc_("tool", "Shader"),
         _ => nc_("tool", "Tool"),
     }
@@ -84,10 +87,10 @@ pub fn tool_label(t: ToolKind) -> &'static str {
 }
 
 /// The tool picker's pens in its order, three to a row (dry media, then pens, then the nibs and the
-/// highlighter, then the Shader on a row of its own since 2.4), then the eraser: the order of next and previous in
-/// the picker (the first TOOL_PENS; next and previous tool too, with fewer than two pens on the panel), Pen feel's
-/// tabs and the controller's Buttons sheet. The Ink pen is the middle of the picker's first three rows (the
-/// fineliner's place through 2.2).
+/// highlighter), then the eraser: the order of next and previous in the picker (the first TOOL_PENS; next and
+/// previous tool too, with fewer than two pens on the panel), Pen feel's tabs and the controller's Buttons sheet.
+/// The Ink pen is the middle of the picker's three rows (the fineliner's place through 2.2). The Shader is no pen
+/// of its own here: the Highlighter stands for it (picker_tool, HIGHLIGHTER_TIPS).
 pub const TOOL_PENS: usize = TOOL_PICKER - 1;
 pub static TOOL_ORDER: [ToolKind; TOOL_PICKER] = [
     TOOL_PENCIL,
@@ -99,9 +102,25 @@ pub static TOOL_ORDER: [ToolKind; TOOL_PICKER] = [
     TOOL_SPRAY,
     TOOL_CALLIGRAPHY,
     TOOL_HIGHLIGHTER,
-    TOOL_SHADER,
     TOOL_ERASER,
 ];
+
+/// The Highlighter's tips as the screens offer them (2.4, issue #400): its own fixed edge, then the Shader's wash.
+/// Each is a tool in memory, with its own pen feel and its own strokes; the Highlighter's button (the picker's,
+/// Pen feel's tab) stands for both, and the Highlighter's card (quicksize.rs) picks between them. Which one the
+/// Highlighter draws with is settings.ini's highlighter_tip (store.rs settings_tool_pen).
+pub const HIGHLIGHTER_TIPS: [ToolKind; 2] = [TOOL_HIGHLIGHTER, TOOL_SHADER];
+/// Their names in settings.ini (highlighter_tip=), in order.
+pub const HIGHLIGHTER_TIP_NAMES: [&str; 2] = ["edge", "shader"];
+/// The tool with a button of its own (TOOL_ORDER's) that tool t is picked as: the Highlighter for the Shader, its
+/// tip; every other tool itself.
+pub fn picker_tool(t: ToolKind) -> ToolKind {
+    if t == TOOL_SHADER {
+        TOOL_HIGHLIGHTER
+    } else {
+        t
+    }
+}
 
 /// Every field is user-tweakable per tool (pensettings.c draws one slider per entry of
 /// tool_param_table). Stored in settings.ini and snapshotted into each stroke.
@@ -2046,18 +2065,28 @@ mod tests {
         s as f32 / (r.w * r.h) as f32
     }
 
-    // The Shader is the picker's tenth pen, after the highlighter, with one tip in memory (a page file's highlighter
-    // variant is store.rs's to trade): round, so a turned or flipped selection keeps it; never Solid; a page file's
-    // variant is none of the highlighter's own.
+    // The Shader is the Highlighter's tip on the screens (no button of its own: the picker's nine pens and the
+    // eraser are TOOL_ORDER, the Highlighter its ninth) and a tool of its own in memory, with one tip (a page file's
+    // highlighter variant is store.rs's to trade): round, so a turned or flipped selection keeps it, as it keeps the
+    // page file's variant, which is none of the highlighter's own; never Solid.
     #[test]
-    fn the_shader_is_a_pen_of_its_own() {
-        assert_eq!(TOOL_ORDER[TOOL_PENS - 1], TOOL_SHADER);
+    fn the_shader_is_the_highlighters_tip() {
+        assert_eq!((TOOL_PENS, TOOL_ORDER.len()), (9, 10));
+        assert_eq!(TOOL_ORDER[TOOL_PENS - 1], TOOL_HIGHLIGHTER);
         assert_eq!(TOOL_ORDER[TOOL_PENS], TOOL_ERASER);
+        assert!(!TOOL_ORDER.contains(&TOOL_SHADER));
+        assert_eq!(HIGHLIGHTER_TIPS, [TOOL_HIGHLIGHTER, TOOL_SHADER]);
+        assert_eq!(HIGHLIGHTER_TIP_NAMES, ["edge", "shader"]);
+        assert_eq!(picker_tool(TOOL_SHADER), TOOL_HIGHLIGHTER);
+        assert!((0..TOOL_COUNT as i32).map(ToolKind).filter(|&t| t != TOOL_SHADER).all(|t| picker_tool(t) == t));
+        assert!(HIGHLIGHTER_TIPS.iter().all(|&t| TOOL_ORDER.contains(&picker_tool(t))));
         assert_eq!(brush_tip_current(TOOL_SHADER), TIP_FIRST);
         assert!(brush_tip_known(TOOL_SHADER, TIP_FIRST) && !brush_tip_known(TOOL_SHADER, 1));
         assert!(!brush_tip_known(TOOL_HIGHLIGHTER, TIP_HIGHLIGHTER_SHADER));
         for m in [[[0, -1], [1, 0]], [[0, 1], [-1, 0]], [[-1, 0], [0, -1]], [[-1, 0], [0, 1]], [[1, 0], [0, -1]], [[0, 1], [1, 0]], [[0, -1], [-1, 0]]] {
             assert_eq!(brush_tip_turned(TOOL_SHADER, TIP_FIRST, m), TIP_FIRST);
+            // (the vertical and flat edges trade places on a quarter turn; the Shader's page-file variant stays)
+            assert_eq!(brush_tip_turned(TOOL_HIGHLIGHTER, TIP_HIGHLIGHTER_SHADER, m), TIP_HIGHLIGHTER_SHADER);
         }
         let p = defaults(TOOL_SHADER);
         assert!(!brush_ink_solid(TOOL_SHADER, TIP_FIRST, &p, 0));

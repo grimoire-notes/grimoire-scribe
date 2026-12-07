@@ -19,7 +19,7 @@ expect editor.panel_rect is 900 220 128 1734
 pentap panel tool-picker
 wait 200
 expect editor.modal is tools
-expect editor.tools_rect is 734 220 1116 934
+expect editor.tools_rect is 734 220 1116 768
 expect editor.shapes_menu is 0
 expect settings.shapes is 1
 expect settings.shape_hold_ms is 550
@@ -27,7 +27,7 @@ expect settings.shape_hold_ms is 550
 pentap editor picker.pin-mode
 wait 200
 expect editor.pin_mode is 1
-pentap 1591 1044
+pentap 1591 878
 wait 200
 expect settings.white is 0
 expect editor.pin_mode is 1
@@ -65,7 +65,7 @@ wait 300
 pentap panel tool-picker
 wait 200
 expect editor.modal is tools
-expect editor.tools_rect is 826 126 1116 934
+expect editor.tools_rect is 826 126 1116 768
 pentap 300 1700
 wait 200
 expect editor.modal is none

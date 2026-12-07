@@ -378,9 +378,9 @@ fn brush_matches_the_c_build() {
 // light touch, about a third of a millimetre at the owner's median pressure (0.55), its full 0.55 mm pressed; black
 // all the way, and drawn Solid.
 fn the_ink_pen_takes_the_fineliners_place() {
-    // (and since 2.4 the Spray has the fountain pen's place, issue #388, and the Shader is a tenth pen after the
-    // highlighter, on a row of its own, issue #400: the Ink pen is the middle of the first nine)
-    let mut want: Vec<ToolKind> = ORDER_C
+    // (and since 2.4 the Spray has the fountain pen's place, issue #388; the Shader, issue #400, is the Highlighter's
+    // tip, no pen of the picker's own, so the picker is the C build's three rows of three)
+    let want: Vec<ToolKind> = ORDER_C
         .iter()
         .map(|&t| match t {
             TOOL_FINELINER => TOOL_INK_PEN,
@@ -388,9 +388,8 @@ fn the_ink_pen_takes_the_fineliners_place() {
             t => t,
         })
         .collect();
-    let eraser = want.iter().position(|&t| t == TOOL_ERASER).unwrap();
-    want.insert(eraser, TOOL_SHADER);
-    check!(TOOL_ORDER[..] == want[..] && TOOL_ORDER[(TOOL_PENS - 1) / 2] == TOOL_INK_PEN && TOOL_ORDER[TOOL_PENS - 1] == TOOL_SHADER);
+    check!(TOOL_ORDER[..] == want[..] && TOOL_PENS == 9 && TOOL_ORDER[(TOOL_PENS - 1) / 2] == TOOL_INK_PEN);
+    check!(TOOL_ORDER[TOOL_PENS - 1] == TOOL_HIGHLIGHTER && !TOOL_ORDER.contains(&TOOL_SHADER));
     let mut p = ToolParams::default();
     tool_params_default(TOOL_INK_PEN, &mut p);
     let mm = |q: f32| {

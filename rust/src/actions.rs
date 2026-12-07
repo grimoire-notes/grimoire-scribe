@@ -216,9 +216,9 @@ static K_EDITING: [LearnRow; 11] = [
 // TRANSLATORS: (Buttons sheet) the previous and next tool's buttons, in that order (as the other
 // rows, about 1100 px at 44 px in bold, with the buttons' names). They go through the pens on the panel.
 // TRANSLATORS: (Buttons sheet) the buttons that move the open tool picker's choice to its previous and
-// next pen (with it closed, they switch tools through all ten), in that order.
-// (The Shader, the tenth pen since 2.4, #400, has no row: twelve, GROUP_ROWS_MAX, are what keep each row 10 mm tall
-// sideways on the Scribe's screen; tool:shader is bound by name, as quick-size is.)
+// next pen (with it closed, they switch tools through all nine), in that order.
+// (The Shader, the Highlighter's tip since 2.4, #400, has no row: the Highlighter's picks it with its tip in use, and
+// tool:shader, which picks the Highlighter with that tip, is bound by name, as quick-size is.)
 static K_TOOLS: [LearnRow; 12] = [
     lr(
         None,
@@ -517,9 +517,10 @@ pub static K_ACTIONS: [(&str, i32); 83] = [
     ("home", SHORTCUT_HOME),
 ];
 
-/// The tools offered, by their action names (TOOL_PICKER: the retired fineliner's "tool:fineliner" is read as the
-/// Ink pen's, and the retired fountain pen's "tool:fountain" as the Calligraphy pen's, action_by_name).
-const TOOL_NAMES: [(&str, i32); TOOL_PICKER] = [
+/// The tools offered, by their action names: TOOL_PICKER's and the Shader's, the Highlighter's tip (2.4, #400:
+/// tool:shader picks the Highlighter with it). The retired fineliner's "tool:fineliner" is read as the Ink pen's, and
+/// the retired fountain pen's "tool:fountain" as the Calligraphy pen's (action_by_name).
+const TOOL_NAMES: [(&str, i32); TOOL_PICKER + 1] = [
     ("tool:pencil", SHORTCUT_TOOL_BASE),
     ("tool:mech", SHORTCUT_TOOL_BASE + 1),
     ("tool:ballpoint", SHORTCUT_TOOL_BASE + 2),
@@ -590,7 +591,7 @@ static ACTIONS: [ActionInfo; 94] = [
         ActionKind::Cycle,
         SRC_ALL,
     ),
-    // (2.4, #400: the tenth pen)
+    // (2.4, #400: the Highlighter with its Shader tip)
     ai(
         SHORTCUT_TOOL_BASE + 12,
         "tool:shader",

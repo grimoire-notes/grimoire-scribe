@@ -43,8 +43,8 @@ pub fn pen_drawing_tool(s: &Settings) -> ToolKind {
 
 /// What a stroke does that the pen starts with its eraser end on the page (`eraser_end`) or with its
 /// side button held (`side`). The eraser end always erases. The side button erases (side_button 1),
-/// highlights with ink, whatever `white` says (2), draws white with the pen's drawing tool (3) or
-/// does nothing (0). Otherwise the pen's tool: the eraser is the precise one with eraser_mode 1 and
+/// highlights with ink, whatever `white` says (2: the Highlighter with its tip in use, its edge or the Shader,
+/// 2.4, #400), draws white with the pen's drawing tool (3) or does nothing (0). Otherwise the pen's tool: the eraser is the precise one with eraser_mode 1 and
 /// the stroke eraser with 0, and a drawing tool draws white while `white` is set.
 pub fn pen_stroke(s: &Settings, eraser_end: bool, side: bool) -> PenStroke {
     let eraser = PenStroke { act: if s.eraser_mode == 1 { PenAct::Precise } else { PenAct::Whole }, tool: TOOL_ERASER };
@@ -56,7 +56,7 @@ pub fn pen_stroke(s: &Settings, eraser_end: bool, side: bool) -> PenStroke {
             return eraser;
         }
         if s.side_button == 2 {
-            return PenStroke { act: PenAct::Ink, tool: TOOL_HIGHLIGHTER };
+            return PenStroke { act: PenAct::Ink, tool: settings_tool_pen(s, TOOL_HIGHLIGHTER) };
         }
         if s.side_button == 3 {
             return PenStroke { act: PenAct::White, tool: pen_drawing_tool(s) };

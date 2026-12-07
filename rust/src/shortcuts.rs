@@ -37,7 +37,7 @@ pub const SHORTCUT_FOLD_PANEL: i32 = 40;
 pub const SHORTCUT_LIBRARY: i32 = 41;
 pub const SHORTCUT_CLOSE_MENU: i32 = 42;
 /// Next and previous in the tool picker: its choice while it is open, else the tool, through its
-/// ten pens (next and previous tool go through the panel's).
+/// nine pens (next and previous tool go through the panel's).
 pub const SHORTCUT_PICKER_PREV: i32 = 43;
 pub const SHORTCUT_PICKER_NEXT: i32 = 44;
 /// From the page itself: the Index's Add a link without the Pages view (the next ink stroke is its

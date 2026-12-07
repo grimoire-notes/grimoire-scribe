@@ -18,7 +18,7 @@ wait 200
 expect screen is penset
 expect penset.fit is stacked
 expect penset.row_h is 90
-tap 109 297
+tap 115 297
 wait 100
 expect penset.tab is pencil
 expect penset.title_cut is 0
@@ -31,7 +31,7 @@ expect penset.clash is
 shot u-pencil-page-2
 tap 1029 1782
 wait 100
-tap 227 297
+tap 245 297
 wait 100
 expect penset.tab is mech
 expect penset.title_cut is 0
@@ -43,7 +43,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1029 1782
 wait 100
-tap 345 297
+tap 375 297
 wait 100
 expect penset.tab is charcoal
 expect penset.title_cut is 0
@@ -55,7 +55,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1029 1782
 wait 100
-tap 463 297
+tap 505 297
 wait 100
 expect penset.tab is ballpoint
 expect penset.title_cut is 0
@@ -67,7 +67,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1029 1782
 wait 100
-tap 581 297
+tap 635 297
 wait 100
 expect penset.tab is inkpen
 expect penset.title_cut is 0
@@ -79,7 +79,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1029 1782
 wait 100
-tap 699 297
+tap 765 297
 wait 100
 expect penset.tab is marker
 expect penset.title_cut is 0
@@ -91,7 +91,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1029 1782
 wait 100
-tap 817 297
+tap 895 297
 wait 100
 expect penset.tab is spray
 expect penset.title_cut is 0
@@ -103,7 +103,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1029 1782
 wait 100
-tap 935 297
+tap 1025 297
 wait 100
 expect penset.tab is calligraphy
 expect penset.title_cut is 0
@@ -116,7 +116,7 @@ expect penset.clash is
 shot u-calligraphy-page-2
 tap 1029 1782
 wait 100
-tap 1053 297
+tap 1155 297
 wait 100
 expect penset.tab is highlighter
 expect penset.title_cut is 0
@@ -128,19 +128,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1029 1782
 wait 100
-tap 1171 297
-wait 100
-expect penset.tab is shader
-expect penset.title_cut is 0
-expect penset.clash is
-expect penset.page is 1/2
-tap 1289 1782
-wait 100
-expect penset.page is 2/2
-expect penset.clash is
-tap 1029 1782
-wait 100
-tap 1292 297
+tap 1287 297
 wait 100
 expect penset.tab is eraser
 expect penset.title_cut is 0
@@ -148,13 +136,13 @@ expect penset.clash is
 expect penset.page is 1/1
 shot u-eraser
 # The readout's readings, the pencil's and the calligraphy pen's (it reads its nib), are whole too
-tap 109 297
+tap 115 297
 wait 100
 pen line 700 600 1300 700 40 0.2 1.0 30 10
 wait 200
 pen leave
 wait 100
-tap 935 297
+tap 1025 297
 wait 100
 pen line 700 600 1300 700 40 0.2 1.0 30 10
 wait 200
@@ -165,7 +153,7 @@ rotate 1
 wait 300
 expect penset.fit is columns
 expect penset.row_h is 116
-tap 130 297
+tap 138 297
 wait 100
 expect penset.tab is pencil
 expect penset.title_cut is 0
@@ -178,7 +166,7 @@ expect penset.clash is
 shot s-pencil-page-2
 tap 1497 1314
 wait 100
-tap 291 297
+tap 315 297
 wait 100
 expect penset.tab is mech
 expect penset.title_cut is 0
@@ -190,7 +178,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1497 1314
 wait 100
-tap 452 297
+tap 492 297
 wait 100
 expect penset.tab is charcoal
 expect penset.title_cut is 0
@@ -202,7 +190,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1497 1314
 wait 100
-tap 613 297
+tap 669 297
 wait 100
 expect penset.tab is ballpoint
 expect penset.title_cut is 0
@@ -214,7 +202,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1497 1314
 wait 100
-tap 774 297
+tap 846 297
 wait 100
 expect penset.tab is inkpen
 expect penset.title_cut is 0
@@ -226,7 +214,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1497 1314
 wait 100
-tap 935 297
+tap 1023 297
 wait 100
 expect penset.tab is marker
 expect penset.title_cut is 0
@@ -238,7 +226,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1497 1314
 wait 100
-tap 1096 297
+tap 1200 297
 wait 100
 expect penset.tab is spray
 expect penset.title_cut is 0
@@ -250,7 +238,7 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1497 1314
 wait 100
-tap 1257 297
+tap 1377 297
 wait 100
 expect penset.tab is calligraphy
 expect penset.title_cut is 0
@@ -263,7 +251,7 @@ expect penset.clash is
 shot s-calligraphy-page-2
 tap 1497 1314
 wait 100
-tap 1418 297
+tap 1554 297
 wait 100
 expect penset.tab is highlighter
 expect penset.title_cut is 0
@@ -275,32 +263,20 @@ expect penset.page is 2/2
 expect penset.clash is
 tap 1497 1314
 wait 100
-tap 1579 297
-wait 100
-expect penset.tab is shader
-expect penset.title_cut is 0
-expect penset.clash is
-expect penset.page is 1/2
-tap 1757 1314
-wait 100
-expect penset.page is 2/2
-expect penset.clash is
-tap 1497 1314
-wait 100
-tap 1741 297
+tap 1732 297
 wait 100
 expect penset.tab is eraser
 expect penset.title_cut is 0
 expect penset.clash is
 expect penset.page is 1/1
 shot s-eraser
-tap 130 297
+tap 138 297
 wait 100
 pen line 150 1060 700 1160 40 0.2 1.0 30 10
 wait 200
 pen leave
 wait 100
-tap 1257 297
+tap 1377 297
 wait 100
 pen line 150 1060 700 1160 40 0.2 1.0 30 10
 wait 200

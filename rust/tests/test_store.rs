@@ -1167,6 +1167,73 @@ fn the_spray_pattern_is_kept_by_name() {
     unlink(&path);
 }
 
+// The Highlighter's tip (2.4, #400): settings.ini highlighter_tip= by name, no line at its edge; a name this build does
+// not have is the edge, written back as it was. The Shader in use, on the tool button, pinned or before the eraser,
+// as a test build of 2.4 saved it when the Shader was a pen of its own (current_tool=12, panel_tools=shader, no
+// highlighter_tip line), loads as the Highlighter with its Shader tip, every one of those places kept; with both the
+// Highlighter and the Shader pinned, one pin is left. The Shader's own pen feel (shader.*) stays its own, apart from
+// the highlighter's. Its edge picked again, those places are the Highlighter's.
+fn the_highlighters_tip_is_kept() {
+    let path = format!("{}/settings.ini", store_root());
+    let load = |text: &str| {
+        let mut s = Settings::default();
+        check!(write_file_atomic(&path, text.as_bytes()) == 0);
+        check!(settings_load(&mut s) == 0);
+        s
+    };
+    let text = |s: &Settings| {
+        check!(settings_save(s) == 0);
+        String::from_utf8_lossy(&read_file(&path).unwrap_or_default()).into_owned()
+    };
+    // (a fresh file: the edge, no line)
+    let s = load("settings_version=6\n");
+    check!(s.highlighter_tip == 0 && settings_tool_pen(&s, TOOL_HIGHLIGHTER) == TOOL_HIGHLIGHTER);
+    check!(settings_tool_pen(&s, TOOL_SHADER) == TOOL_HIGHLIGHTER && settings_tool_pen(&s, TOOL_MARKER) == TOOL_MARKER);
+    check!(!text(&s).contains("highlighter_tip"));
+    // (by name; the pen in use from before the eraser follows)
+    let s = load("settings_version=6\nhighlighter_tip=shader\ncurrent_tool=3\nbefore_eraser=4\n");
+    check!(s.highlighter_tip == 1 && settings_tool_pen(&s, TOOL_HIGHLIGHTER) == TOOL_SHADER && s.before_eraser == TOOL_SHADER.0);
+    check!(text(&s).contains("\nhighlighter_tip=shader\n") && text(&s).contains("\nbefore_eraser=12\n"));
+    let s = load("settings_version=6\nhighlighter_tip=fan\n");
+    check!(s.highlighter_tip == 0 && text(&s).contains("\nhighlighter_tip=fan\n"));
+    // A test build's Shader, a pen of its own: in use, on the tool button, pinned, before the eraser, its own feel
+    let s = load("settings_version=6\ncurrent_tool=12\ndraw_tool=12\nbefore_eraser=12\npanel_tools=shader,marker\n\
+                  shader.size_max_mm=8.0000\nhighlighter.size_max_mm=4.0000\n");
+    check!(s.highlighter_tip == 1 && s.current_tool == TOOL_SHADER && s.draw_tool == TOOL_SHADER && s.before_eraser == TOOL_SHADER.0);
+    check!(s.npins == 2 && s.pins[0] == TOOL_SHADER && s.pins[1] == TOOL_MARKER);
+    check!(s.tools[TOOL_SHADER.0 as usize].size_max_mm == 8.0 && s.tools[TOOL_HIGHLIGHTER.0 as usize].size_max_mm == 4.0);
+    let saved = text(&s);
+    check!(saved.contains("\ncurrent_tool=12\n") && saved.contains("\ndraw_tool=12\n") && saved.contains("\npanel_tools=shader,marker\n"));
+    check!(saved.contains("\nhighlighter_tip=shader\n") && saved.contains("\nshader.size_max_mm=8.0000\n"));
+    check!(saved.contains("\nhighlighter.size_max_mm=4.0000\n"));
+    let again = load(&saved);
+    check!(again == s && text(&again) == saved);
+    // (the Shader pinned and in use with the Highlighter on the tool button: the pen in use names the tip)
+    let s = load("settings_version=6\ncurrent_tool=12\ndraw_tool=4\npanel_tools=shader\n");
+    check!(s.highlighter_tip == 1 && s.current_tool == TOOL_SHADER && s.draw_tool == TOOL_SHADER && s.pins[0] == TOOL_SHADER);
+    // (the Highlighter in use, the Shader pinned: the edge, and the pin the Highlighter's; both pinned: one pin)
+    let s = load("settings_version=6\ncurrent_tool=4\npanel_tools=shader,pencil\n");
+    check!(s.highlighter_tip == 0 && s.npins == 2 && s.pins[0] == TOOL_HIGHLIGHTER && s.pins[1] == TOOL_PENCIL);
+    let s = load("settings_version=6\ncurrent_tool=0\ndraw_tool=0\npanel_tools=highlighter,shader,marker\n");
+    check!(s.highlighter_tip == 0 && s.npins == 2 && s.pins[0] == TOOL_HIGHLIGHTER && s.pins[1] == TOOL_MARKER);
+    let s = load("settings_version=6\ncurrent_tool=0\ndraw_tool=0\npanel_tools=shader,highlighter\n");
+    check!(s.highlighter_tip == 1 && s.npins == 1 && s.pins[0] == TOOL_SHADER);
+    check!(text(&s).contains("\npanel_tools=shader\n"));
+    // Its edge picked again
+    let mut s = load("settings_version=6\ncurrent_tool=12\ndraw_tool=12\npanel_tools=shader\n");
+    settings_highlighter_tip_set(&mut s, TOOL_HIGHLIGHTER);
+    check!(s.highlighter_tip == 0 && s.current_tool == TOOL_HIGHLIGHTER && s.draw_tool == TOOL_HIGHLIGHTER && s.pins[0] == TOOL_HIGHLIGHTER);
+    let saved = text(&s);
+    check!(!saved.contains("highlighter_tip") && saved.contains("\ncurrent_tool=4\n") && saved.contains("\npanel_tools=highlighter\n"));
+    // The pen button's highlighter is the Highlighter with its tip in use
+    let mut s = load("settings_version=6\ncurrent_tool=0\nside_button=2\n");
+    check!(pen_stroke(&s, false, true) == PenStroke { act: PenAct::Ink, tool: TOOL_HIGHLIGHTER });
+    settings_highlighter_tip_set(&mut s, TOOL_SHADER);
+    check!(pen_stroke(&s, false, true) == PenStroke { act: PenAct::Ink, tool: TOOL_SHADER });
+    check!(pen_stroke(&s, false, false) == PenStroke { act: PenAct::Ink, tool: TOOL_PENCIL });
+    unlink(&path);
+}
+
 // The marker's pen feel at 2.3's defaults, as 2.3 saved it, loads as real ink's defaults (2.4, #388), and stays so
 // saved and loaded again; so do the first real-ink test builds' defaults; a marker changed in one value (a size) loads
 // as it was saved.
@@ -1823,6 +1890,7 @@ fn test_store() {
     run!(the_fountain_pen_moves_to_the_calligraphy_pen);
     run!(an_untouched_marker_gets_real_ink);
     run!(the_spray_pattern_is_kept_by_name);
+    run!(the_highlighters_tip_is_kept);
     run!(version_5_moves_run_once);
     run!(the_fineliner_moves_at_every_load);
     run!(whatsnew_due_after_every_update);
