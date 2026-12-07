@@ -48,8 +48,12 @@ key 305 0 1
 key 311 0 1
 wait 60
 expect editor.tool is marker
-# Past the picker's ninth pen (the highlighter, key 9) next tool is its first again.
+# Past the picker's ninth pen (the highlighter, key 9) next tool is its tenth, the Shader (2.4, #400), which has no
+# key, and then its first again.
 key 10 0
+key 311 0 1
+wait 60
+expect editor.tool is shader
 key 311 0 1
 wait 60
 expect editor.tool is pencil

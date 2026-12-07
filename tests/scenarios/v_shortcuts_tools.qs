@@ -10,11 +10,11 @@
 # bottom and round again, so pressed again and again the highlight never leaves the panel. The
 # eraser is not one of them: from it they step from the pen it goes back to, its pen from before (a
 # pin or the tool button's) or, once that is off the panel, the tool button's. The tool picker's
-# next and previous (R2 313, L2 312, from controller.ini) go through its nine pens in its order: with
+# next and previous (R2 313, L2 312, from controller.ini) go through its ten pens in its order: with
 # it closed they switch tools (a pinned pen lights its pin and the tool button keeps its pen, as a
 # pinned pen picked in the picker does); with it open they move its choice and it stays open, where
 # next and previous tool leave it as it is; while it pins they do nothing. With fewer than two pens
-# on the panel, next and previous tool go through the picker's nine.
+# on the panel, next and previous tool go through the picker's ten (the Shader the tenth since 2.4, #400).
 # rust-only
 wait 150
 tap library add
@@ -74,22 +74,22 @@ key 305 0 1
 key 310 0 1
 wait 60
 expect editor.tool is highlighter
-# The picker's next with it closed: its nine, from the highlighter round to the pencil, which goes to
-# the tool button; previous back to the highlighter (its pin), the calligraphy pen, the Spray
+# The picker's next with it closed: its ten, from the highlighter to the Shader and round to the pencil, each
+# going to the tool button; previous back past the Shader to the highlighter (its pin), the calligraphy pen, the Spray
+key 313 0 1
+wait 60
+expect editor.tool is shader
+expect editor.tool_button is shader
+expect editor.modal is none
 key 313 0 1
 wait 60
 expect editor.tool is pencil
 expect editor.tool_button is pencil
-expect editor.modal is none
-key 313 0 1
-wait 60
-expect editor.tool is mech
-expect editor.tool_button is mech
 key 312 0 1
 key 312 0 1
 wait 60
 expect editor.tool is highlighter
-expect editor.tool_button is pencil
+expect editor.tool_button is shader
 key 312 0 1
 wait 60
 expect editor.tool is calligraphy
@@ -132,8 +132,8 @@ expect editor.tool is highlighter
 expect editor.tool_button is calligraphy
 key 313 0 1
 wait 60
-expect editor.tool is pencil
-expect editor.tool_button is pencil
+expect editor.tool is shader
+expect editor.tool_button is shader
 key 312 0 1
 key 312 0 1
 wait 60
@@ -152,7 +152,7 @@ key 313 0 1
 wait 60
 expect editor.tool is calligraphy
 # Both pens unpinned there: one pen on the panel, and next and previous tool go through the picker's
-# nine, the tool button showing each
+# ten, the tool button showing each
 pentap 1504 727
 wait 200
 pentap 1188 561
@@ -170,7 +170,7 @@ expect editor.tool is highlighter
 expect editor.tool_button is highlighter
 key 311 0 1
 wait 60
-expect editor.tool is pencil
+expect editor.tool is shader
 key 310 0 1
 key 310 0 1
 wait 60

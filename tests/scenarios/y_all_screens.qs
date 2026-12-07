@@ -515,40 +515,43 @@ shot 11-penfeel-tab-0
 pen line 700 600 1500 700 40 0.2 1.0
 wait 100
 shot 11-penfeel-tab-0-drawn
-tap 307 289
+tap 290 289
 wait 50
 shot 11-penfeel-tab-1
-tap 484 289
+tap 450 289
 wait 50
 shot 11-penfeel-tab-2
-tap 661 289
+tap 610 289
 wait 50
 shot 11-penfeel-tab-3
-tap 838 289
+tap 770 289
 wait 50
 shot 11-penfeel-tab-4
-tap 1015 289
+tap 930 289
 wait 50
 shot 11-penfeel-tab-5
-tap 1192 289
+tap 1090 289
 wait 50
 shot 11-penfeel-tab-6
-tap 1369 289
+tap 1250 289
 wait 50
 shot 11-penfeel-tab-7
 pen line 700 600 1500 700 40 0.2 1.0
 wait 100
 shot 11-penfeel-tab-7-drawn
-tap 1546 289
+tap 1410 289
 wait 50
 shot 11-penfeel-tab-8
-tap 1723 289
+tap 1570 289
 wait 50
 shot 11-penfeel-tab-9
+tap 1730 289
+wait 50
+shot 11-penfeel-tab-10
 tap 1559 1440
 wait 50
 expect settings.eraser_mode is 1
-shot 11-penfeel-tab-9-precise
+shot 11-penfeel-tab-10-precise
 tap 1039 1440
 wait 50
 expect settings.eraser_mode is 0
@@ -836,7 +839,7 @@ pentap panel tool-picker
 wait 50
 expect editor.modal is tools
 shot 24-tools
-pentap 1425 878
+pentap editor picker.ink.1
 wait 50
 expect settings.white is 1
 expect editor.white_mark is 1
@@ -878,7 +881,7 @@ wait 100
 expect screen is editor
 pentap panel tool-picker
 wait 50
-pentap 951 878
+pentap editor picker.ink.0
 wait 50
 expect settings.white is 0
 pentap 872 561
