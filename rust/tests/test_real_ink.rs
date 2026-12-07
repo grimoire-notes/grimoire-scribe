@@ -83,6 +83,42 @@ fn a_still_pen_pools() {
     }
 }
 
+// A pen held still far longer than a hand holds one ends its stroke in bounded time, and keeps its pool's pace to the
+// last sample: past 2^28 ms (three days, in samples a quarter second apart: the most a gap counts for) a sample still
+// lays one dab per 12 ms of it, and no more. The clock is whole milliseconds; a float one stops counting there, and its
+// loop never ends. (Dry, so the dabs cost their reckoning only; the brush moves on exactly as when it draws.)
+fn a_pen_held_still_for_days_ends() {
+    use std::time::Duration;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut p = ToolParams::default();
+        tool_params_default(TOOL_MARKER, &mut p);
+        let mut b = BrushState::default();
+        brush_begin(&mut b, TOOL_MARKER, &p, 2, 300.0);
+        b.tip = TIP_MARKER_INK;
+        b.dry = true;
+        let mut c = blank();
+        let at = |i: u32| PenSample { x: 200.0, y: 150.0, pressure: 0.5, tilt_x: 0.0, tilt_y: 0.0, t_ms: i * 250 };
+        let n = (1u32 << 28) / 250 + 1000;
+        for i in 0..n - 100 {
+            brush_add(&mut b, &mut c, &at(i));
+        }
+        // the last 100 samples (25 s of standing) with their dabs counted
+        b.dab_log = Some(Vec::new());
+        for i in n - 100..n {
+            brush_add(&mut b, &mut c, &at(i));
+        }
+        let _ = tx.send((b.dab_log.map_or(0, |l| l.len()), b.still_due));
+    });
+    match rx.recv_timeout(Duration::from_secs(300)) {
+        Ok((dabs, due)) => {
+            check!(due > 1u64 << 28);
+            check!(dabs == 25_000 / 12 || dabs == 25_000 / 12 + 1);
+        }
+        Err(_) => check!(false), // (still standing after five minutes: the loop did not end)
+    }
+}
+
 // A slow line is darker than a quick one over the same way.
 fn a_slow_pen_is_darker() {
     let quick = draw(TOOL_MARKER, TIP_MARKER_INK, &line(40.0, 360.0, 150.0, 0.8), 3);
@@ -218,6 +254,7 @@ fn spray_patterns() {
 fn test_real_ink() {
     run!(new_strokes_get_real_ink);
     run!(a_still_pen_pools);
+    run!(a_pen_held_still_for_days_ends);
     run!(a_slow_pen_is_darker);
     run!(the_marker_is_dots);
     run!(spray_comes_with_time);
