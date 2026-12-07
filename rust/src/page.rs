@@ -482,7 +482,7 @@ pub const LAYER_FLAG: u8 = 0x10;
 pub const LANDING_FLAG: u8 = 0x20;
 /// The most layers the editor gives a page (the owner, 2026-12-07). With them, at least FLOOR_LAYERS - 1 - (LAYERS_MAX
 /// - 1) = 240 floors stay for the lasso's groups (239 while a landing marker takes one). A page with more (another
-/// version's) is drawn with all of them, and its drawing takes the memory of one layer's (render_from's shared room).
+/// version's) is drawn with all of them, and its drawing takes the memory of one layer's (render_from's rooms in turn).
 pub const LAYERS_MAX: usize = 16;
 /// A `layr` entry's flags: the layer is hidden.
 pub const LAYER_HIDDEN: u8 = 1;
@@ -796,10 +796,15 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
     // here, of the part of r their bboxes reach (u); without it, white. (Scoped ones restore toward
     // their floor instead: a copy of the canvas at its marker, of the part of r theirs reach, ug.)
     let mut u = RECT_EMPTY;
+    // (the last stroke that restores toward that copy, where it is done with)
+    let mut last_u = 0usize;
     if first == 0 && (layers & PAGE_LAYER_PAPER) != 0 && (layers & PAGE_LAYER_INK) != 0 {
         for i in 0..n {
-            if drawn(skip, left_out, i) && stroke_is_erase(&p.strokes[i]) && meets(&p.strokes[i]) && floor_of(p, fl, i) == 0 {
-                u = rect_union(u, rect_intersect(p.strokes[i].bbox, r));
+            let q = rect_intersect(p.strokes[i].bbox, r);
+            // (a marker reaches into no region: off the page)
+            if drawn(skip, left_out, i) && stroke_is_erase(&p.strokes[i]) && meets(&p.strokes[i]) && floor_of(p, fl, i) == 0 && !rect_is_empty(q) {
+                u = rect_union(u, q);
+                last_u = i;
             }
         }
     }
@@ -812,51 +817,63 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         last = vec![0; FLOOR_LAYERS];
         for i in first..n {
             let g = floor_of(p, fl, i) as usize;
-            if g != 0 && drawn(skip, left_out, i) && meets(&p.strokes[i]) {
-                ug[g] = rect_union(ug[g], rect_intersect(p.strokes[i].bbox, r));
+            let q = rect_intersect(p.strokes[i].bbox, r);
+            if g != 0 && drawn(skip, left_out, i) && meets(&p.strokes[i]) && !rect_is_empty(q) {
+                ug[g] = rect_union(ug[g], q);
                 last[g] = i;
             }
         }
         fbuf = (0..FLOOR_LAYERS).map(|_| FloorBuf::None).collect();
     }
-    // User layers' floors share one room (`shared`, as large as the largest of them): a layer's floor is needed from its
-    // marker to the last stroke that restores toward it, its own layer's, and the next layer's floor is taken at the next
-    // marker, after that. So a page of 16 layers, each erased across the page, takes the memory of a page of two, not 16
-    // page-size copies. A layer floor still needed past the next one's marker (no writer makes one) keeps a room of its
-    // own, as every lasso floor does (a group's floor lies inside its layer's, so their spans meet).
-    let mut sharing: Vec<bool> = Vec::new();
-    let mut shared_size = 0usize;
+    // Two rooms that copies take turns in (`slots`, each as large as the largest copy it holds), so that the memory of a
+    // drawing does not grow with the user layers. A copy is needed from where it is taken to the last stroke that restores
+    // toward it: the paper copy from the start, a layer's floor from its marker through its own layer's erasing. The next
+    // layer's floor is taken at the next marker, after that, so the layers' floors follow one another in a room; and the
+    // paper copy, when no white ink lies above the bottom layer, is done with before the first of them. So a page of 16
+    // layers, each erased across the page, takes what a page of one takes (two rooms with white ink in an upper layer,
+    // as it restores toward the paper there). Each copy goes into the first room free by its start, in the order they are
+    // taken; one that finds neither free (a layer floor still needed past the next one's marker, which no writer makes)
+    // gets a room of its own, as every lasso floor does (a group's floor lies inside its layer's, so their spans meet).
+    // slot_of[g]: 1 + the room floor g's copy takes turns in (g 0: the paper copy, which takes the first), 0 for its own.
+    let mut slot_of = [0u8; FLOOR_LAYERS];
+    let mut slot_size = [0usize; 2];
+    let mut free_after: [Option<usize>; 2] = [None, None]; // (the last stroke of each room's latest copy)
+    if !rect_is_empty(u) {
+        slot_of[0] = 1;
+        slot_size[0] = rect_bytes(u);
+        free_after[0] = Some(last_u);
+    }
     if let Some(f) = fl.filter(|_| !ug.is_empty()) {
-        sharing = vec![false; FLOOR_LAYERS];
         let mut order: Vec<usize> = (1..FLOOR_LAYERS)
             .filter(|&g| !rect_is_empty(ug[g]) && f.at[g] >= 0 && p.strokes[f.at[g] as usize].ext[2] & LAYER_FLAG != 0)
             .collect();
         order.sort_by_key(|&g| f.at[g]);
-        let mut done_at: Option<usize> = None; // (the last stroke of the floor last given the room)
         for g in order {
-            if done_at.is_none_or(|d| d < f.at[g] as usize) {
-                sharing[g] = true;
-                done_at = Some(last[g]);
-                shared_size = shared_size.max(rect_bytes(ug[g]));
+            let m = f.at[g] as usize;
+            if let Some(k) = (0..2).find(|&k| free_after[k].is_none_or(|d| d < m)) {
+                slot_of[g] = k as u8 + 1;
+                slot_size[k] = slot_size[k].max(rect_bytes(ug[g]));
+                free_after[k] = Some(last[g]);
             }
         }
     }
     // (the rooms for the copies, taken now and filled after the paper is drawn, and at the markers)
-    let mut copy: Option<Vec<u8>> = None;
-    let mut shared: Option<Vec<u8>> = None;
+    let mut slots: [Option<Vec<u8>>; 2] = [None, None];
     let mut short = false;
     let mut bytes = 0usize;
-    if !rect_is_empty(u) {
-        let mut room = Vec::new();
-        if room.try_reserve_exact(rect_bytes(u)).is_ok() {
-            copy = Some(room);
-            bytes += rect_bytes(u);
-        } else {
-            short = true;
+    for k in 0..2 {
+        if !short && slot_size[k] > 0 {
+            let mut room = Vec::new();
+            if room.try_reserve_exact(slot_size[k]).is_ok() {
+                slots[k] = Some(room);
+                bytes += slot_size[k];
+            } else {
+                short = true;
+            }
         }
     }
     for g in 1..ug.len() {
-        if !short && !rect_is_empty(ug[g]) && !sharing[g] {
+        if !short && !rect_is_empty(ug[g]) && slot_of[g] == 0 {
             let mut room = Vec::new();
             if room.try_reserve_exact(rect_bytes(ug[g])).is_ok() {
                 fbuf[g] = FloorBuf::Room(room);
@@ -866,19 +883,10 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
             }
         }
     }
-    if !short && shared_size > 0 {
-        let mut room = Vec::new();
-        if room.try_reserve_exact(shared_size).is_ok() {
-            shared = Some(room);
-            bytes += shared_size;
-        } else {
-            short = true;
-        }
-    }
     if short {
         if r.w > 1 || r.h > 1 {
             // Out of memory: the same pixels in two halves, each with smaller copies.
-            drop((copy, fbuf, shared));
+            drop((slots, fbuf));
             let mut a = r;
             let mut b = r;
             if r.h >= r.w {
@@ -925,7 +933,7 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         return true;
     }
     // (shared with each erase stroke's brush: the C hands them all the one buffer)
-    let copy: Option<Rc<Vec<u8>>> = copy.map(|mut room| {
+    let mut copy: Option<Rc<Vec<u8>>> = if slot_of[0] != 0 { slots[0].take() } else { None }.map(|mut room| {
         for y in 0..u.h {
             let at = ((u.y + y) * c.stride + u.x) as usize;
             room.extend_from_slice(&c.px[at..at + u.w as usize]);
@@ -933,22 +941,37 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         Rc::new(room)
     });
     let mut b = BrushState::default();
-    // (the floor whose snapshot the shared room holds now, 0 for none)
-    let mut in_shared = 0usize;
+    // (each room's copy now: its floor, 0 for the paper copy)
+    let mut held: [Option<usize>; 2] = [copy.as_ref().map(|_| 0), None];
     // (the stroke the capture is taken before: one of first..n, or n for after the last)
     let cap_at = capture.as_ref().map_or(usize::MAX, |(at, _)| (*at).clamp(first, n));
     for i in first..n {
         let s: &Stroke = &p.strokes[i];
-        // The shared room comes back once its floor's last stroke is drawn (the brush lets go of it first).
-        if in_shared != 0 && last[in_shared] < i {
-            b.paper = None;
-            if let FloorBuf::Ready(snap) = std::mem::replace(&mut fbuf[in_shared], FloorBuf::None) {
-                shared = Rc::try_unwrap(snap).ok().map(|mut room| {
-                    room.clear();
-                    room
+        // A room comes back once its copy's last stroke is drawn (the brush lets go of it first). Nothing else holds the
+        // copy then; were it held, a room of the same size is taken again (as no memory: toward white).
+        for k in 0..2 {
+            let Some(o) = held[k] else { continue };
+            if (if o == 0 { last_u } else { last[o] }) < i {
+                b.paper = None;
+                let snap = if o == 0 {
+                    copy.take()
+                } else if let FloorBuf::Ready(snap) = std::mem::replace(&mut fbuf[o], FloorBuf::None) {
+                    Some(snap)
+                } else {
+                    None
+                };
+                slots[k] = snap.and_then(|snap| match Rc::try_unwrap(snap) {
+                    Ok(mut room) => {
+                        room.clear();
+                        Some(room)
+                    }
+                    Err(_) => {
+                        let mut room = Vec::new();
+                        room.try_reserve_exact(slot_size[k]).ok().map(|_| room)
+                    }
                 });
+                held[k] = None;
             }
-            in_shared = 0;
         }
         if let Some((_, k)) = capture.as_mut().filter(|_| cap_at == i) {
             canvas_blit(k, c, r, r.x, r.y);
@@ -958,8 +981,9 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
         if let Some(f) = fl {
             let g = s.ext[1] as usize;
             if g != 0 && f.at[g] == i as i32 && !fbuf.is_empty() {
-                let room = if sharing[g] {
-                    shared.take()
+                let k = slot_of[g] as usize;
+                let room = if k != 0 {
+                    slots[k - 1].take()
                 } else if let FloorBuf::Room(room) = std::mem::replace(&mut fbuf[g], FloorBuf::None) {
                     Some(room)
                 } else {
@@ -972,8 +996,8 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
                         room.extend_from_slice(&c.px[at..at + q.w as usize]);
                     }
                     fbuf[g] = FloorBuf::Ready(Rc::new(room));
-                    if sharing[g] {
-                        in_shared = g;
+                    if k != 0 {
+                        held[k - 1] = Some(g);
                     }
                 }
             }

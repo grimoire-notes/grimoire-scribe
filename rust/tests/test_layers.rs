@@ -9,7 +9,8 @@
 // - White ink in a layer paints the paper over the layers below; the precise eraser of a layer takes only its own ink
 //   (the owner, 2026-12-07). The highlighter over a lower layer composites as on a page without layers.
 // - Runs, the insertion point, floors never handed out twice, the capture at a marker and the redraw from a floor.
-// - Memory: the layers' floors share one room, so a page of 16 layers, each erased, takes what a page of two takes.
+// - Memory: the layers' floors and the paper copy take turns in a room, so a page of 16 layers, each erased, takes what a
+//   page of one takes (two rooms with white ink above the bottom layer, for 2 layers as for 16).
 //
 // layers_bench (ignored) times a generated dense page split into 1, 4, 8 and 16 layers against the same strokes unlayered:
 //   cargo test --release --test test_layers -- --ignored --nocapture layers_bench
@@ -686,11 +687,13 @@ fn capture_and_redraw_from_a_floor() {
     check!(ok == 40);
 }
 
-// A page whose every layer erases the same place: the floors of its layers share one room, so 16 layers take the bytes
-// two take (and a lasso group's floor inside a layer its own room more, in both), and draw as the renderer of a room per
-// floor does.
+// A page whose every layer erases the same place: the layers' floors take turns in one room, and the paper copy the
+// bottom layer's erasing restores toward is done with before the first of them, so 16 layers take the bytes one layer
+// takes (a lasso group's floor inside a layer its own room more, in both). White ink in an upper layer restores toward
+// the paper there, so then the paper copy and the floors need two rooms, the same for 2 layers as for 16. Every page
+// draws as the renderer of a room per floor does.
 fn layer_floors_share_one_room() {
-    let page_of = |layers: usize, nested: bool| {
+    let page_of = |layers: usize, nested: bool, white: bool| {
         let mut p = page_new(400, 400, PAPER_NARROW);
         for l in 0..layers {
             if l > 0 {
@@ -709,6 +712,9 @@ fn layer_floors_share_one_room() {
                 page_add(&mut p, e);
             }
         }
+        if white {
+            page_add(&mut p, line(TOOL_ERASER, 40.0, 360.0, 360.0, 40.0, 2.0, erase_seed(TOOL_BALLPOINT, 9)));
+        }
         p
     };
     let rooms = |p: &Page| {
@@ -719,16 +725,17 @@ fn layer_floors_share_one_room() {
         check!(c.px == old.px);
         page_render_room_bytes()
     };
-    let one = rooms(&page_of(1, false));
-    let two = rooms(&page_of(2, false));
-    let sixteen = rooms(&page_of(LAYERS_MAX, false));
-    check!(one > 0 && two > one && sixteen == two);
-    let two_n = rooms(&page_of(2, true));
-    let sixteen_n = rooms(&page_of(LAYERS_MAX, true));
+    let one = rooms(&page_of(1, false, false));
+    let two = rooms(&page_of(2, false, false));
+    let sixteen = rooms(&page_of(LAYERS_MAX, false, false));
+    check!(one > 0 && two == one && sixteen == one);
+    let two_n = rooms(&page_of(2, true, false));
+    let sixteen_n = rooms(&page_of(LAYERS_MAX, true, false));
     check!(two_n > two && sixteen_n == two_n && sixteen_n - sixteen == two_n - two);
-    // (and a room per floor would have taken about 15 times the floor's rect)
-    check!(sixteen < one * 3);
-    eprintln!("  rooms: 1 layer {one}, 2 layers {two}, 16 layers {sixteen}, with a nested group {two_n} / {sixteen_n} bytes");
+    let two_w = rooms(&page_of(2, false, true));
+    let sixteen_w = rooms(&page_of(LAYERS_MAX, false, true));
+    check!(two_w > two && sixteen_w == two_w && sixteen_w <= 2 * one + 2 * 400 * 40);
+    eprintln!("  rooms: 1 layer {one}, 2 layers {two}, 16 layers {sixteen}; with a nested group {two_n} / {sixteen_n}; with white ink on top {two_w} / {sixteen_w} bytes");
 }
 
 #[test]
@@ -794,17 +801,21 @@ fn split(p: &Page, layers: usize) -> Box<Page> {
     q
 }
 
-fn timed(p: &Page) -> (f64, usize) {
-    let mut c = canvas(p.w, p.h);
-    let mut best = f64::MAX;
-    let mut rooms = 0;
-    for _ in 0..3 {
-        let t = Instant::now();
-        page_render(&mut c, p, whole(p), DPI);
-        best = best.min(ms(t));
-        rooms = page_render_room_bytes();
+// The best of 9 drawings of each page, the two taken in turn so that a busy machine slows both alike; and the room
+// bytes of each.
+fn timed(a: &Page, b: &Page) -> ((f64, usize), (f64, usize)) {
+    let mut c = canvas(a.w, a.h);
+    let mut best = [f64::MAX; 2];
+    let mut rooms = [0usize; 2];
+    for _ in 0..9 {
+        for (k, p) in [a, b].into_iter().enumerate() {
+            let t = Instant::now();
+            page_render(&mut c, p, whole(p), DPI);
+            best[k] = best[k].min(ms(t));
+            rooms[k] = page_render_room_bytes();
+        }
     }
-    (best, rooms)
+    ((best[0], rooms[0]), (best[1], rooms[1]))
 }
 
 #[test]
@@ -813,27 +824,35 @@ fn layers_bench() {
     SEED.store(0x408_B00, Ordering::Relaxed);
     let flat = dense_page(2400);
     let npts: usize = flat.strokes.iter().map(|s| s.pts.len()).sum();
-    eprintln!("dense page {}x{}: {} strokes, {} points", flat.w, flat.h, flat.strokes.len(), npts);
-    let (t0, r0) = timed(&flat);
-    eprintln!("  unlayered             {t0:8.1} ms, rooms {:6.2} MB", r0 as f64 / 1e6);
-    for layers in [1usize, 4, 8, 16] {
-        let mut p = split(&flat, layers);
-        let (t, r) = timed(&p);
-        eprintln!("  {layers:2} layers, all shown {t:8.1} ms ({:+5.1}%), rooms {:6.2} MB", (t / t0 - 1.0) * 100.0, r as f64 / 1e6);
-        if layers > 1 {
-            let g = page_stack(&p)[1].g;
-            page_layer_set_hidden(&mut p, g, true);
-            let (t, r) = timed(&p);
-            // (against the same page with that layer's strokes left out, drawn flat)
-            let st = page_stack(&p);
-            let mut without = copy_page(&flat);
-            let hidden_len = st[1].end - st[1].start - 1;
-            for _ in 0..hidden_len {
-                drop(page_remove(&mut without, st[1].start as i32));
+    eprintln!("dense page {}x{}: {} strokes, {} points (best of 9, each against the same strokes unlayered)", flat.w, flat.h, flat.strokes.len(), npts);
+    let report = |what: &str, base: (f64, usize), now: (f64, usize)| {
+        eprintln!("  {what:<22} {:7.1} ms against {:7.1} ms ({:+5.1}%), rooms {:5.2} MB against {:5.2} MB",
+            now.0, base.0, (now.0 / base.0 - 1.0) * 100.0, now.1 as f64 / 1e6, base.1 as f64 / 1e6);
+    };
+    // (and with no white ink above the bottom layer, whose paper copy then takes turns with the floors)
+    let mut no_white = copy_page(&flat);
+    let per = no_white.strokes.len().div_ceil(16);
+    for s in no_white.strokes[per..].iter_mut() {
+        if stroke_is_erase(s) && !stroke_is_precise_erase(s) {
+            s.seed &= 0xFFFFFF; // (white ink made the precise eraser, its points and widths kept)
+        }
+    }
+    for (name, base) in [("", &flat), (", no white ink up", &no_white)] {
+        for layers in [1usize, 4, 8, 16] {
+            let mut p = split(base, layers);
+            let (b, t) = timed(base, &p);
+            report(&format!("{layers} layers{name}"), b, t);
+            if layers > 1 && name.is_empty() {
+                let st = page_stack(&p);
+                page_layer_set_hidden(&mut p, st[1].g, true);
+                // (against the same strokes without that layer's)
+                let mut without = copy_page(base);
+                for _ in 0..st[1].end - st[1].start - 1 {
+                    drop(page_remove(&mut without, st[1].start as i32));
+                }
+                let (b, t) = timed(&without, &p);
+                report(&format!("{layers} layers, one hidden"), b, t);
             }
-            let (tw, _) = timed(&without);
-            eprintln!("  {layers:2} layers, one hidden {t:8.1} ms ({:+5.1}% against the same strokes unlayered), rooms {:6.2} MB",
-                (t / tw - 1.0) * 100.0, r as f64 / 1e6);
         }
     }
 }
