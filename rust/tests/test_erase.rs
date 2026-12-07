@@ -965,14 +965,22 @@ fn compaction_drops_only_what_changes_nothing() {
 // The compaction rule the slow way: in stroke order, ink first, then erase strokes, a stroke on the
 // page is marked when the page and its ink layer, drawn whole without it and the strokes marked
 // before it, are what they are without those alone. Only ink a later erase stroke's bbox reaches
-// is a candidate. Under both Ink edges settings (2.3, #320): a stroke is marked only when that holds
-// under each.
+// is a candidate. Under both Ink edges settings (2.3, #320) and both Gray ink settings (2.4, #418), the four looks
+// together: a stroke is marked only when that holds under each.
 fn droppable_slowly(p: &Page, drop: &mut [bool]) -> i32 {
-    droppable_slowly_under(p, drop, &[InkEdges::Smooth, InkEdges::Solid])
+    droppable_slowly_under(p, drop, &LOOKS)
 }
 
-// The same, under the settings given.
-fn droppable_slowly_under(p: &Page, drop: &mut [bool], edges: &[InkEdges]) -> i32 {
+// The four looks of the two ink settings.
+const LOOKS: [InkLook; 4] = [
+    InkLook::SMOOTH,
+    InkLook { edges: InkEdges::Solid, gray: GrayInk::Smooth },
+    InkLook { edges: InkEdges::Smooth, gray: GrayInk::Dots },
+    InkLook { edges: InkEdges::Solid, gray: GrayInk::Dots },
+];
+
+// The same, under the looks given.
+fn droppable_slowly_under(p: &Page, drop: &mut [bool], edges: &[InkLook]) -> i32 {
     let mut n = 0;
     let mut any = false;
     for i in 0..p.strokes.len() {
@@ -994,7 +1002,7 @@ fn droppable_slowly_under(p: &Page, drop: &mut [bool], edges: &[InkEdges]) -> i3
         for l in 0..2 {
             canvas_init(&mut c[l], p.w, p.h);
         }
-        ink_edges_as(e, || {
+        ink_look_as(e, || {
             page_render(&mut c[0], p, all, DPI);
             page_render_layers(&mut c[1], p, all, DPI, PAGE_LAYER_INK);
         });
@@ -1017,7 +1025,7 @@ fn droppable_slowly_under(p: &Page, drop: &mut [bool], edges: &[InkEdges]) -> i3
             let v = page_without(p, drop);
             let mut same = true;
             for (k, &e) in edges.iter().enumerate() {
-                ink_edges_as(e, || {
+                ink_look_as(e, || {
                     page_render(&mut without[0], &v, all, DPI);
                     canvas_fill(&mut without[1], all, 255);
                     page_render_layers(&mut without[1], &v, all, DPI, PAGE_LAYER_INK);
@@ -1169,16 +1177,16 @@ fn compaction_keeps_what_solid_shows() {
     let nf = page_droppable(&p, DPI, &mut fast);
     check!(nf == droppable_slowly(&p, &mut slow) && fast == slow);
     check!(!fast[0]);
-    droppable_slowly_under(&p, &mut smooth_only, &[InkEdges::Smooth]);
+    droppable_slowly_under(&p, &mut smooth_only, &[InkLook::SMOOTH]);
     check!(smooth_only[0]);
-    // without what it marked, the page draws the same under either setting
+    // without what it marked, the page draws the same under every look
     let v = page_without(&p, &fast);
-    for e in [InkEdges::Smooth, InkEdges::Solid] {
+    for e in LOOKS {
         let (mut a, mut b) = (Canvas::default(), Canvas::default());
         canvas_init(&mut a, p.w, p.h);
         canvas_init(&mut b, p.w, p.h);
         let all = Rect { x: 0, y: 0, w: p.w, h: p.h };
-        ink_edges_as(e, || {
+        ink_look_as(e, || {
             page_render(&mut a, &p, all, DPI);
             page_render(&mut b, &v, all, DPI);
         });

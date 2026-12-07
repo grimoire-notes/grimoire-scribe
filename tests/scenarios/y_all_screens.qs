@@ -430,6 +430,26 @@ rotate 0
 wait 100
 expect library.sheet is settings
 expect settings.ink_edges is solid
+# Gray ink (2.4, #418): its list the same way, the setting as it was (Dots, the default).
+tap library gray-ink
+wait 50
+expect library.sheet is gray-ink
+shot 05-settings-gray-ink-list
+tap library gray-ink.back
+wait 50
+expect library.sheet is settings
+rotate 1
+wait 100
+tap library gray-ink
+wait 50
+expect library.sheet is gray-ink
+shot 05-settings-gray-ink-list-sideways
+tap library gray-ink.back
+wait 50
+rotate 0
+wait 100
+expect library.sheet is settings
+expect settings.gray_ink is dots
 tap library settings.cat.1
 wait 50
 tap library rotate

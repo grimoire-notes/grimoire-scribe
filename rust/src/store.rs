@@ -257,6 +257,12 @@ pub struct Settings {
     /// Solid; a value this build does not have is Smooth and is written back as it was). brush.rs reads it from
     /// ink_edges(), which app_init and the Settings row set.
     pub ink_edges: i32,
+    /// Gray ink (2.4, #418): how the gray strokes draw (the pencils, charcoal, real ink's marker, the Spray, a pen given
+    /// grain, Tilt lightens or a light gray), by `GrayInk`'s index (settings.ini `gray_ink`, `GrayInk::NAMES`: absent at
+    /// dots, the default, so a fresh install and a file from before 2.4 alike read as Dots; a value this build does not
+    /// have is Smooth and is written back as it was). brush.rs reads it from gray_ink(), which app_init and the Settings
+    /// row set.
+    pub gray_ink: i32,
     /// The Spray's pattern for new strokes (2.4, #389): brush.rs TIP_SPRAY_BLOTS.. (settings.ini spray_pattern=, by
     /// name, a line only away from Blots; a name this build does not have is Blots and is written back as it was).
     /// brush.rs reads it from brush_spray_pattern(), which app_init and the Spray's card set.
@@ -5337,6 +5343,7 @@ pub fn settings_default(s: &mut Settings) {
     s.recent_apps.set("files,share,settings,store");
     s.link_areas = false;
     s.ink_edges = 1; // Solid (2.3, #329)
+    s.gray_ink = 1; // Dots (2.4, #418)
     s.spray_pattern = TIP_SPRAY_MIST; // (2.4, #389: Mist, the owner's pick for the default)
     s.symmetry = 0; // off (2.4, #401)
     s.highlighter_tip = 0; // (2.4, #400: its own edge)
@@ -5728,6 +5735,8 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"pdf_gamma" => s.pdf_gamma = keep_named("pdf_gamma", v, &crate::pdfwork::Gamma::NAMES),
         // 2.3: Ink edges (#320), read strictly: smooth or solid
         b"ink_edges" => s.ink_edges = keep_named("ink_edges", v, &InkEdges::NAMES),
+        // 2.4: Gray ink (#418), read strictly: smooth or dots
+        b"gray_ink" => s.gray_ink = keep_named("gray_ink", v, &GrayInk::NAMES),
         b"spray_pattern" => s.spray_pattern = keep_named_or("spray_pattern", v, &SPRAY_PATTERN_NAMES, TIP_SPRAY_MIST as usize) as u8,
         // 2.4: Symmetry (#401), 0 to 3; a later version's mode is used as the nearest (four ways) and kept
         b"symmetry" => s.symmetry = keep_int("symmetry", v, SYMMETRY_OFF, SYMMETRY_MODES - 1),
@@ -6424,8 +6433,8 @@ fn put_unless_default(b: &mut Vec<u8>, k: &str, v: &str, default: &str) {
 }
 
 /// A settings.ini value that must be one of `names` exactly (2.2's Files keys): its index, else 0 (the first
-/// name, the default for every caller but ink_edges, whose unknown values read as Smooth) with the value kept to be
-/// written back as it was.
+/// name, the default for every caller but ink_edges and gray_ink, whose unknown values read as Smooth) with the value
+/// kept to be written back as it was.
 fn keep_named(k: &str, v: &[u8], names: &[&str]) -> i32 {
     keep_named_or(k, v, names, 0)
 }
@@ -6605,6 +6614,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     // 2.3: Ink edges (#320), a line only at Smooth, Solid being the default (#329) (or a value this build does not
     // have, written back as it was).
     put_unless_default(&mut b, "ink_edges", InkEdges::from_index(s.ink_edges).name(), InkEdges::Solid.name());
+    // 2.4: Gray ink (#418), a line only at Smooth, Dots being the default (or a value this build does not have, written
+    // back as it was).
+    put_unless_default(&mut b, "gray_ink", GrayInk::from_index(s.gray_ink).name(), GrayInk::Dots.name());
     // 2.4: the Spray's pattern (#389), a line only away from Mist, the default.
     let pattern = SPRAY_PATTERN_NAMES[(s.spray_pattern as usize).min(SPRAY_PATTERN_NAMES.len() - 1)];
     put_unless_default(&mut b, "spray_pattern", pattern, SPRAY_PATTERN_NAMES[TIP_SPRAY_MIST as usize]);

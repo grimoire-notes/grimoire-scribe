@@ -4180,6 +4180,14 @@ msgstr ""
 msgid "Ink edges: %s"
 msgstr ""
 
+#. TRANSLATORS: Settings' Pen category row that opens the Gray ink choices, with the one in use
+#. ("Gray ink: Dots"): how the pencils and the other gray strokes are drawn on the screen. About
+#. 1000 px at 44 px with the longest choice.
+#: rust/src/library.rs
+#, c-format
+msgid "Gray ink: %s"
+msgstr ""
+
 #: rust/src/library.rs
 #, c-format
 msgid "Mirror PDFs to %s (USB)"
@@ -4538,6 +4546,12 @@ msgstr ""
 #. TRANSLATORS: the title of the list of how the pens' strokes are drawn (Settings > Pen): Smooth or Solid.
 #: rust/src/library.rs
 msgid "Ink edges"
+msgstr ""
+
+#. TRANSLATORS: the title of the list of how the pencils and the other gray strokes are drawn (Settings >
+#. Pen): Smooth or Dots.
+#: rust/src/library.rs
+msgid "Gray ink"
 msgstr ""
 
 #: rust/src/library.rs
@@ -5970,6 +5984,30 @@ msgstr ""
 
 #: rust/src/settingsmenu.rs
 msgid "Solid: pens in hard black, no second redraw"
+msgstr ""
+
+#. TRANSLATORS: Settings' Pen category, the row that opens the Gray ink choices, with the one in use ("Gray ink:
+#. Dots"): how the pencils and the other gray strokes are drawn, in soft grays or in black dots. A word each, about
+#. 200 px at 44 px.
+#: rust/src/settingsmenu.rs
+msgctxt "gray ink"
+msgid "Smooth"
+msgstr ""
+
+#: rust/src/settingsmenu.rs
+msgctxt "gray ink"
+msgid "Dots"
+msgstr ""
+
+#. TRANSLATORS: the Gray ink list's two choices (Settings > Pen), each one line, about 1100 px at 44 px: the pencils'
+#. and the other gray strokes in soft grays, which the screen draws again once you stop writing; or the same
+#. strokes as black dots, as they show while you write, which need no second drawing.
+#: rust/src/settingsmenu.rs
+msgid "Smooth: soft grays, redrawn after writing"
+msgstr ""
+
+#: rust/src/settingsmenu.rs
+msgid "Dots: pencils in black dots, no second redraw"
 msgstr ""
 
 #: rust/src/settingsmenu.rs

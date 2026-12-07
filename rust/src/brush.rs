@@ -513,10 +513,117 @@ impl Drop for InkEdgesScope {
         ink_edges_set(self.0);
     }
 }
-/// f run with the setting at e, then the setting as it was: exports draw so with Smooth.
+/// f run with the setting at e, then the setting as it was (Gray ink left as it is: ink_look_as sets both).
 pub fn ink_edges_as<R>(e: InkEdges, f: impl FnOnce() -> R) -> R {
     let _scope = InkEdgesScope::new(e);
     f()
+}
+
+// ---- Gray ink: Dots or Smooth (2.4, #418) ----
+//
+// Smooth draws the gray strokes (every stroke the per-stroke gate takes that is not a solid pen's: brush_ink_dots) as
+// this file always has, in grays, which the live frames show as dots while the pen is down and the pause's settle
+// then sends again in grays. Dots draws them in black dots on the page itself: a pixel such a stroke reaches becomes 0
+// once the value Smooth would give it is at or below that pixel's threshold in the page's ordered dither (dots_black:
+// HALFTONE, fixed to the page's pixels), and keeps its value otherwise. It is Ink edges' Solid rule with a threshold
+// per pixel in place of SOLID_STEP, the stroke's Smooth values kept in the same shadow (SolidShadow), so a stroke
+// drawn live, replayed, in tiles, in compaction's pieces or pasted gives the same pixels; the live frames then put the
+// page's own pixels on the panel and the settle finds nothing to send. Read where a brush begins, as Ink edges is;
+// exports draw inside ink_look_as(InkLook::SMOOTH, ..).
+
+/// The two ways the gray strokes draw (settings.ini `gray_ink`, by NAMES).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GrayInk {
+    /// in grays, as every version before 2.4 drew
+    #[default]
+    Smooth = 0,
+    /// in black dots of the page's ordered dither, with no second pass after the pen lifts
+    Dots = 1,
+}
+impl GrayInk {
+    /// settings.ini's values, by index (absent at "dots", Settings' default since #418).
+    pub const NAMES: [&'static str; 2] = ["smooth", "dots"];
+    /// The setting at index i (Settings.gray_ink); any other index is Smooth.
+    pub fn from_index(i: i32) -> GrayInk {
+        if i == 1 {
+            GrayInk::Dots
+        } else {
+            GrayInk::Smooth
+        }
+    }
+    pub fn name(self) -> &'static str {
+        GrayInk::NAMES[self as usize]
+    }
+}
+
+thread_local! {
+    // (as INK_EDGES: Smooth until app_init sets it from settings.ini, where Dots is the default (#418), so a test or a
+    // golden that draws without settings draws at Smooth, as it always has)
+    static GRAY_INK: std::cell::Cell<GrayInk> = const { std::cell::Cell::new(GrayInk::Smooth) };
+}
+/// The Gray ink setting the brushes begun on this thread follow.
+pub fn gray_ink() -> GrayInk {
+    GRAY_INK.with(|c| c.get())
+}
+/// Sets it (app_init from settings.ini, and Settings > Pen > Gray ink).
+pub fn gray_ink_set(g: GrayInk) {
+    GRAY_INK.with(|c| c.set(g));
+}
+/// The setting while it lives, the one before it given back as it drops (a panic unwinding included).
+pub struct GrayInkScope(GrayInk);
+impl GrayInkScope {
+    pub fn new(g: GrayInk) -> GrayInkScope {
+        let was = gray_ink();
+        gray_ink_set(g);
+        GrayInkScope(was)
+    }
+}
+impl Drop for GrayInkScope {
+    fn drop(&mut self) {
+        gray_ink_set(self.0);
+    }
+}
+/// f run with the setting at g, then the setting as it was (Ink edges left as it is).
+pub fn gray_ink_as<R>(g: GrayInk, f: impl FnOnce() -> R) -> R {
+    let _scope = GrayInkScope::new(g);
+    f()
+}
+
+/// Both ink settings together: how a page is drawn on this thread now. Pictures of a page are kept under the
+/// fingerprint of the look they were drawn with (page.rs page_render_fingerprint_look).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InkLook {
+    pub edges: InkEdges,
+    pub gray: GrayInk,
+}
+impl InkLook {
+    /// Every stroke in grays, as before 2.3: what exports, template pictures and the PDF cache draw with.
+    pub const SMOOTH: InkLook = InkLook { edges: InkEdges::Smooth, gray: GrayInk::Smooth };
+}
+/// The look the brushes begun on this thread follow.
+pub fn ink_look() -> InkLook {
+    InkLook { edges: ink_edges(), gray: gray_ink() }
+}
+/// Both settings while it lives, the ones before it given back as it drops.
+pub struct InkLookScope {
+    _edges: InkEdgesScope,
+    _gray: GrayInkScope,
+}
+impl InkLookScope {
+    pub fn new(l: InkLook) -> InkLookScope {
+        InkLookScope { _edges: InkEdgesScope::new(l.edges), _gray: GrayInkScope::new(l.gray) }
+    }
+}
+/// f run with both settings at l, then as they were: exports draw so with InkLook::SMOOTH.
+pub fn ink_look_as<R>(l: InkLook, f: impl FnOnce() -> R) -> R {
+    let _scope = InkLookScope::new(l);
+    f()
+}
+/// Whether some ink is drawn black or not at all now (Ink edges at Solid, Gray ink at Dots): then the pause's settle
+/// is judged against what the panel shows (editor.rs settle_solid), a scaled view keeps a black pixel of the page black
+/// (editor.rs solid_edges), and an erase stroke restores a black pixel whole or not at all (put_px).
+pub fn ink_black_or_none() -> bool {
+    ink_edges() == InkEdges::Solid || gray_ink() == GrayInk::Dots
 }
 
 /// Ink edges at Solid: a pixel a solid stroke darkens by this much or more (out of 255, against the pixel's value
@@ -528,14 +635,56 @@ pub const SOLID_INK_DARKEST: f32 = 64.0;
 /// pixel a solid stroke draws. A pen given more is a textured one.
 pub const SOLID_GRAIN_MOST: f32 = 0.15;
 
+/// Pixel art's cell strokes (issue #406, on its own branch): the ballpoint's tip variant 1, whose cells are each one of
+/// the panel's 16 grays by design. Named here for the gate alone (brush_ink_ruled), so the rule holds whatever else
+/// the gate becomes.
+const TIP_BALLPOINT_PIXEL_ART: u8 = 1;
+
+/// Which ink setting the per-stroke gate is asked for (brush_ink_ruled): Ink edges' Solid or Gray ink's Dots.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InkRule {
+    Solid,
+    Dots,
+}
+
+/// The per-stroke gate of both ink settings, its exclusions written here alone (2.4, #418): whether a stroke of tool
+/// t, tip variant `tip` and colour byte (a stroke's ext[0]) may be drawn other than Smooth draws it, Solid
+/// (InkRule::Solid, brush_ink_solid) or in dots (InkRule::Dots, brush_ink_dots). It leaves to Smooth, under every
+/// setting:
+/// - under both: the eraser, a tool this build does not know, a colour of a palette, and pixel art's cells (the
+///   ballpoint's tip variant 1, issue #406: exact grays by design);
+/// - under Dots: real ink's feel (issue #388), the tips whose ink pools where the pen dwells or lies in its own dots
+///   (brush_real_ink): the marker's real-ink tip, the Ink pen's wet tip and the Spray, every pattern. Ink edges keeps
+///   its own rule for them, as before: the wet Ink pen is Solid at the defaults, a stippled look never.
+/// Every other stroke the Solid rule does not take is Dots's, the highlighter (every tip) and the Shader among them
+/// (the owner's ruling of 2026-12-07). docs/DESIGN.md, Gray ink, lists them.
+pub fn brush_ink_ruled(t: ToolKind, tip: u8, colour: u8, rule: InkRule) -> bool {
+    if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
+        return false;
+    }
+    if t == TOOL_BALLPOINT && tip == TIP_BALLPOINT_PIXEL_ART {
+        return false;
+    }
+    rule == InkRule::Solid || !brush_real_ink(t, tip)
+}
+
+/// Real ink's feel (issue #388), which Gray ink's Dots leaves as Smooth draws it (brush_ink_ruled): strokes of tool t
+/// with tip v that pool where the pen dwells (brush_pools: the marker's TIP_MARKER_INK, the Ink pen's TIP_INK_PEN_WET),
+/// and the Spray, whose blots pool their own way, every pattern. In page files: the marker's variant 1, the fineliner's
+/// variant 2 (TIP_FINELINER_INK_WET) and the marker's variants 2 to 6 (TIP_MARKER_SPRAY + pattern), which the reader
+/// gives back as these.
+pub fn brush_real_ink(t: ToolKind, v: u8) -> bool {
+    brush_pools(t, v) || t == TOOL_SPRAY
+}
+
 /// The rule, written once: whether a stroke of tool t, tip variant `tip`, settings p and colour byte (a stroke's
-/// ext[0]) is drawn Solid when Ink edges is Solid. Ink of an opaque, untextured pen (not the pencils' or
-/// charcoal's graphite, no more grain than SOLID_GRAIN_MOST, no shading by tilt), no colour of a palette, and a
-/// darkest ink of black or a dark gray: at the defaults the ballpoint, fineliner, ink pen, fountain pen, marker
+/// ext[0]) is drawn Solid when Ink edges is Solid. A stroke the gate takes (brush_ink_ruled), of an opaque,
+/// untextured pen (not the pencils' or charcoal's graphite, no more grain than SOLID_GRAIN_MOST, no shading by tilt),
+/// and a darkest ink of black or a dark gray: at the defaults the ballpoint, fineliner, ink pen, fountain pen, marker
 /// and calligraphy pen, never the pencils, charcoal, the highlighter or the eraser, nor a pen whose darkness was turned
 /// down to a light gray or that was given grain or Tilt lightens.
 pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool {
-    if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
+    if !brush_ink_ruled(t, tip, colour, InkRule::Solid) {
         return false;
     }
     // (pixel art's cells, issue #406: each is its gray by design, and a dark one, 51 or darker, would pass the rule
@@ -545,13 +694,39 @@ pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool
     }
     let lk = look_of(t, tip);
     // (real ink's dots, the marker's and the Spray's, are their grays: never Solid, which would make them black; nor
-    // the Shader's wash, a light gray by design, issue #400)
+    // the Shader's wash, a light gray by design, issue #400, however dark Pen feel makes it: Gray ink's alone)
     if lk.stipple || lk.wash {
         return false;
     }
     let dark = sane(p.opacity_min, 0.0, 1.0, 0.5).max(sane(p.opacity_max, 0.0, 1.0, 1.0));
     let untextured = sane(p.grain, 0.0, 1.0, 0.0) <= SOLID_GRAIN_MOST && sane(p.tilt_opacity, 0.0, 1.0, 0.0) <= 0.0;
     !lk.graphite && untextured && 255.0 - (255.0 - lk.ink as f32) * dark <= SOLID_INK_DARKEST
+}
+
+/// Gray ink's rule (2.4, #418): whether such a stroke is drawn in dots when Gray ink is Dots. Every stroke the gate
+/// takes for Dots that the Solid rule does not: the pencils, charcoal, the highlighter (every tip), the Shader, and a
+/// pen turned down to a light gray or given grain or Tilt lightens; never real ink's tips (brush_real_ink). A solid
+/// pen's stroke follows Ink edges alone, Smooth or Solid.
+pub fn brush_ink_dots(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool {
+    brush_ink_ruled(t, tip, colour, InkRule::Dots) && !brush_ink_solid(t, tip, p, colour)
+}
+
+/// The page's 8x8 ordered dither (the Spray's halftone, the Shader's wash levels and Gray ink's dots): entry y * 8 + x
+/// for page pixel (x mod 8, y mod 8). page.rs OPACITY_DITHER is the same table, so the page has one screen.
+const HALFTONE: [u8; 64] = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9,
+    41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+];
+
+/// Gray ink at Dots (#418): whether a pixel that was `was` before the stroke, whose Smooth value is now `sm`, is black.
+/// It is once sm is at or below the share (b + 0.5) / 64 of was, b the page's dither entry at (x, y) (HALFTONE, in
+/// whole numbers: sm x 128 <= (2b + 1) x was). Over white the share of black pixels is the share of the way Smooth
+/// went toward black; over a gray (a ruled line, a picture) the share of the way from that gray, so a stroke darkens a
+/// line no more than Smooth would. A pixel the stroke leaves as it was is never black (128 > 2b + 1 for every entry).
+#[inline(always)]
+fn dots_black(was: u8, sm: u8, x: i32, y: i32) -> bool {
+    let b = HALFTONE[((y & 7) * 8 + (x & 7)) as usize] as u32;
+    sm as u32 * 128 <= (2 * b + 1) * was as u32
 }
 
 // A solid stroke's shadow: its Smooth values over the pixels it has touched, in tiles of SHADOW_TILE square
@@ -653,10 +828,14 @@ pub struct BrushState {
     /// stroke_dabs). None = nothing kept (every draw).
     pub dab_log: Option<Vec<(PenSample, f32, f32, f32)>>,
     /// Ink edges at Solid and a solid pen's stroke (brush_ink_solid): set by brush_begin and stroke_brush_begin;
-    /// on an erase brush (brush_set_erase), Ink edges at Solid: a solid stroke's black is restored whole (put_px).
+    /// on an erase brush (brush_set_erase), Ink edges at Solid or Gray ink at Dots: a black pixel is restored whole
+    /// (put_px).
     pub solid: bool,
-    /// a solid stroke's Smooth values over the pixels it touched (made as it first draws); for the Shader's wash
-    /// (stamp_wash), those pixels as they were before the stroke, only read
+    /// Gray ink at Dots and a gray stroke (brush_ink_dots, 2.4, #418): set by brush_begin and stroke_brush_begin, never
+    /// with `solid`; its pixels go black by the page's dither (dots_black) and keep their value otherwise.
+    pub dots: bool,
+    /// a solid or dotted stroke's Smooth values over the pixels it touched (made as it first draws); for the Shader's
+    /// wash (stamp_wash), those pixels as they were before the stroke, only read
     pub shadow: Option<Box<SolidShadow>>,
     /// Real ink (brush_pools): the pool a dab adds, 0..1 (stamp_as grows and darkens the dab by it); how long the
     /// pen has stood within POOL_STILL_R of (pool_x, pool_y) and when the next still dab is due, in whole
@@ -877,11 +1056,7 @@ const POOL_STILL_R: f32 = 0.5;
 /// gray is a regular screen of dots, denser the darker the blot.
 #[inline(always)]
 fn halftone_at(x: i32, y: i32) -> f32 {
-    const BAYER: [u8; 64] = [
-        0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33,
-        9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
-    ];
-    (BAYER[((y & 7) * 8 + (x & 7)) as usize] as f32 + 0.5) / 64.0
+    (HALFTONE[((y & 7) * 8 + (x & 7)) as usize] as f32 + 0.5) / 64.0
 }
 /// Real ink's marker: how dark one of its body's dots is, as a share of the ink's black, from MARKER_DOT_LIGHT to
 /// MARKER_DOT_DARK (each dot its own, fixed to the page: dot_shade_at). So the body is a gray of gray dots that a
@@ -1140,6 +1315,7 @@ pub fn brush_begin(b: &mut BrushState, t: ToolKind, p: &ToolParams, seed: u32, d
     b.dpi = if dpi > 50.0 && dpi < 2000.0 { dpi } else { 300.0 };
     b.tip = brush_tip_current(t);
     b.solid = ink_edges() == InkEdges::Solid && brush_ink_solid(t, b.tip, p, 0);
+    b.dots = gray_ink() == GrayInk::Dots && brush_ink_dots(t, b.tip, p, 0);
 }
 /// Puts b (just begun) in erase mode, for an erase stroke: white ink with the tool's texture, or
 /// the precise eraser's round hard tip (TOOL_ERASER). Its dabs lighten each pixel toward the paper
@@ -1149,9 +1325,10 @@ pub fn brush_begin(b: &mut BrushState, t: ToolKind, p: &ToolParams, seed: u32, d
 /// right for a canvas of ink alone, wrong over paper with lines (it would wipe them).
 pub fn brush_set_erase(b: &mut BrushState, paper: Option<std::rc::Rc<Vec<u8>>>, x0: i32, y0: i32, stride: i32) {
     b.erase = true;
-    // (with Ink edges at Solid, a solid stroke's black comes back to its paper whole or not at all: put_px; any
-    // other pixel is restored as with Smooth)
-    b.solid = ink_edges() == InkEdges::Solid;
+    // (with Ink edges at Solid or Gray ink at Dots, a black pixel, a solid stroke's or a dot, comes back to its paper
+    // whole or not at all: put_px; any other pixel is restored as with Smooth)
+    b.solid = ink_black_or_none();
+    b.dots = false;
     b.restored = false;
     b.paper = paper;
     b.paper_x0 = x0;
@@ -1413,7 +1590,8 @@ fn stamp_spray(b: &mut BrushState, c: &mut Canvas, m: &PenSample) -> Rect {
     let paper_rc = b.paper.clone();
     let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false };
     let solid = b.solid;
-    let mut shadow: Option<Box<SolidShadow>> = if solid { Some(b.shadow.take().unwrap_or_default()) } else { None };
+    let dots = b.dots;
+    let mut shadow: Option<Box<SolidShadow>> = if solid || dots { Some(b.shadow.take().unwrap_or_default()) } else { None };
     let inv = 1.0 / (rb * rb);
     let deposit = match pattern {
         TIP_SPRAY_MIST => 0.7,
@@ -1489,14 +1667,16 @@ fn stamp_spray(b: &mut BrushState, c: &mut Canvas, m: &PenSample) -> Rect {
                     continue;
                 }
                 if solid {
-                    put_px::<false, true>(&mut tg, c, x, y, deposit, deposit, 255, shadow.as_deref_mut());
+                    put_px::<false, true, false>(&mut tg, c, x, y, deposit, deposit, 255, shadow.as_deref_mut());
+                } else if dots {
+                    put_px::<false, true, true>(&mut tg, c, x, y, deposit, deposit, 255, shadow.as_deref_mut());
                 } else {
-                    put_px::<false, false>(&mut tg, c, x, y, deposit, deposit, 255, None);
+                    put_px::<false, false, false>(&mut tg, c, x, y, deposit, deposit, 255, None);
                 }
             }
         }
     }
-    if solid {
+    if solid || dots {
         b.shadow = shadow;
     }
     box_
@@ -1689,8 +1869,11 @@ struct DabTarget<'a> {
 // its paper whole once that is SOLID_STEP or more above 0; until then it stays 0. So white ink or the precise
 // eraser over solid ink leaves black or the paper, never a half restored gray rim. Every other pixel is restored as
 // with Smooth.
+// A dotted stroke's pixel (SOLID and DOTS, Gray ink at Dots, #418): the solid deposit with the page's dither for its
+// threshold, the pixel 0 once the shadow's Smooth value is at or below its share of the pixel before the stroke
+// (dots_black). An erase stroke over dots is the one above: a dot is a black pixel like a solid stroke's.
 #[inline(always)]
-fn put_px<const ERASE: bool, const SOLID: bool>(t: &mut DabTarget, c: &mut Canvas, x: i32, y: i32, ad: f32, a: f32, paper: u8, sh: Option<&mut SolidShadow>) {
+fn put_px<const ERASE: bool, const SOLID: bool, const DOTS: bool>(t: &mut DabTarget, c: &mut Canvas, x: i32, y: i32, ad: f32, a: f32, paper: u8, sh: Option<&mut SolidShadow>) {
     if SOLID && ERASE {
         let at = (y * c.stride + x) as usize;
         if c.px[at] == 0 && paper != 0 {
@@ -1728,7 +1911,8 @@ fn put_px<const ERASE: bool, const SOLID: bool>(t: &mut DabTarget, c: &mut Canva
         if v < *sm as i32 {
             *sm = v as u8;
         }
-        if was as i32 - *sm as i32 >= SOLID_STEP {
+        let black = if DOTS { dots_black(was, *sm, x, y) } else { was as i32 - *sm as i32 >= SOLID_STEP };
+        if black {
             c.px[at] = 0;
         }
         return;
@@ -1815,13 +1999,14 @@ fn share(m: &mut ShareMemo, a: f32, inv_n: f32) -> f32 {
     v
 }
 
-// One dab, and its radius (what spaces the next). `erase`, `dry` and `solid` are constants at each call (stamp),
-// so each gets a copy of its own: the ink copy is the dab as it was before erase strokes, with no erase
-// test left in its pixel loop, and no solid one (Ink edges, Smooth: as before 2.3).
+// One dab, and its radius (what spaces the next). `erase`, `dry`, `solid` and `dots` are constants at each call
+// (stamp), so each gets a copy of its own: the ink copy is the dab as it was before erase strokes, with no erase
+// test left in its pixel loop, and no solid or dotted one (Ink edges and Gray ink at Smooth: as before 2.3). DOTS
+// comes only with SOLID (a dotted stroke is drawn as a solid one, its threshold the page's dither: put_px).
 // (Every `a * b + c` of the C that clang contracts is an fmla: PORTING.md, Floating point. The sites
 // were read off the C build's IR, one by one.)
 #[inline(always)]
-fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
+fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool, const DOTS: bool>(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
     let mut r = 0.0f32;
     let mut op = 0.0f32;
     brush_dab(b.tool, &b.params, s, b.dpi, &mut r, &mut op);
@@ -2039,7 +2224,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
                         }
                         let a = op * 0.75 * fmla(0.5f32, t, 0.5);
                         let ad = share(memo, a, inv_n);
-                        put_px::<ERASE, SOLID>(&mut tg, c, x, y, ad, a, paper, shadow.as_deref_mut());
+                        put_px::<ERASE, SOLID, DOTS>(&mut tg, c, x, y, ad, a, paper, shadow.as_deref_mut());
                         continue;
                     }
                     let prof = clampf((r_out - de) / edge_w, 0.0, 1.0);
@@ -2090,7 +2275,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool>(b: &mut Brush
                     continue;
                 }
                 let ad = if !lk.graphite && g_eff <= 0.0 && a == op { core_ad } else { share(memo, a, inv_n) };
-                put_px::<ERASE, SOLID>(&mut tg, c, x, y, ad, a, paper, shadow.as_deref_mut());
+                put_px::<ERASE, SOLID, DOTS>(&mut tg, c, x, y, ad, a, paper, shadow.as_deref_mut());
             }
         }
     }
@@ -2125,8 +2310,13 @@ fn wash_level(v: f32, x: i32, y: i32) -> u8 {
 /// whose dabs crowd, keeps one even tone. Each pixel then becomes the darker of itself and that value in the panel's
 /// grays (wash_level), so the dabs may come in any order, live or replayed, whole, in tiles or in compaction's
 /// pieces (which share the shadow), and give the same pixels. Its box and radius are stamp_as's for the tool (what a
-/// dry brush measures).
-fn stamp_wash(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
+/// dry brush measures). With Gray ink at Dots (DOTS, #418) a pixel is black once the wash's gray there, b - (b - ink) a
+/// before wash_level puts it in the panel's grays, is at its threshold against b (dots_black's rule), and keeps its
+/// value otherwise: as a pixel takes the most any dab covers it, it is black once any dab's gray is at the threshold,
+/// in any order. So the wash's share of black pixels is its coverage, a light wash sparse dots, a firmer one denser.
+/// (Its panel grays are left out of the rule: they are a dither of their own on the same screen, and the dots would
+/// keep only their 16 steps.)
+fn stamp_wash<const DOTS: bool>(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
     let mut r = 0.0f32;
     let mut op = 0.0f32;
     brush_dab(b.tool, &b.params, s, b.dpi, &mut r, &mut op);
@@ -2191,7 +2381,15 @@ fn stamp_wash(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) 
                 if was <= ink {
                     continue;
                 }
-                let v = wash_level(fmla(-(was - ink), a, was), x, y);
+                let gray = fmla(-(was - ink), a, was);
+                if DOTS {
+                    let b = HALFTONE[((y & 7) * 8 + (x & 7)) as usize] as f32;
+                    if gray * 128.0 <= fmla(2.0, b, 1.0) * was {
+                        c.px[at] = 0;
+                    }
+                    continue;
+                }
+                let v = wash_level(gray, x, y);
                 if v < now {
                     c.px[at] = v;
                 }
@@ -2204,7 +2402,7 @@ fn stamp_wash(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) 
 
 fn stamp(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
     if b.dry {
-        let out = stamp_as::<false, true, false>(b, c, s);
+        let out = stamp_as::<false, true, false, false>(b, c, s);
         let (nc, ns) = (b.nib_c, b.nib_s);
         if let Some(log) = b.dab_log.as_mut() {
             log.push((*s, out.1, nc, ns));
@@ -2212,15 +2410,22 @@ fn stamp(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
         return out;
     }
     if b.erase && b.solid {
-        stamp_as::<true, false, true>(b, c, s)
+        stamp_as::<true, false, true, false>(b, c, s)
     } else if b.erase {
-        stamp_as::<true, false, false>(b, c, s)
+        stamp_as::<true, false, false, false>(b, c, s)
     } else if b.tool == TOOL_SHADER {
-        stamp_wash(b, c, s)
+        if b.dots {
+            stamp_wash::<true>(b, c, s)
+        } else {
+            stamp_wash::<false>(b, c, s)
+        }
     } else if b.solid {
-        stamp_as::<false, false, true>(b, c, s)
+        stamp_as::<false, false, true, false>(b, c, s)
+    } else if b.dots {
+        // (Gray ink at Dots, #418: the solid deposit with the page's dither for its threshold)
+        stamp_as::<false, false, true, true>(b, c, s)
     } else {
-        stamp_as::<false, false, false>(b, c, s)
+        stamp_as::<false, false, false, false>(b, c, s)
     }
 }
 

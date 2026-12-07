@@ -294,7 +294,9 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   `SOLID_GRAIN_MOST`, and no Tilt lightens), no colour of a palette (a stroke's ext[0] 0), and a darkest ink of
   black or a dark gray (`255 - (255 - ink) * max(opacity_min, opacity_max) <= 64`): at the defaults the
   ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen, never the highlighter, the Shader, the eraser
-  or an erase stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
+  or an erase stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). Since 2.4 (#418) the
+  rule first asks the per-stroke gate it shares with Gray ink (`brush_ink_ruled`, below), which also leaves out pixel
+  art's cells. A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
   64 px copied from the canvas as the stroke first reaches them), by the deposit's very arithmetic, and a pixel
   of the canvas becomes 0 once that is 16 (`SOLID_STEP`) or more below what the pixel was before the stroke;
   every other pixel keeps its value, so nothing is lightened and a pencil line or a highlight beside the stroke
@@ -337,10 +339,64 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   replayed, whole, in tiles, in compaction's pieces and from either half of a stroke. Defaults: 4.0 to 5.6 mm with
   the pressure, opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the
   way to black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`, as the stippled marker's
-  dots). The lasso judges a Shader stroke whole (`stroke_cuttable`): its pieces would be strokes of their own, which
+  dots); with Gray ink at Dots its wash is dots (Gray ink, below). The lasso judges a Shader stroke whole
+  (`stroke_cuttable`): its pieces would be strokes of their own, which
   darken each other where they meet. Its round tip keeps its variant when turned. White ink with the Shader is the
   highlighter's white (its texture and tip: an erase stroke records a texture by page tool id, FORMAT.md); a soft
   round white wash waits for the owner (docs/BACKLOG.md).
+- Gray ink (2.4, #418; Settings > Pen, the row after Ink edges, settings.ini `gray_ink`): Dots, the default (a fresh
+  install and an update alike: a settings.ini without the line reads as Dots), or Smooth, every stroke as 2.3 drew it.
+  With Dots every stroke Ink edges does not draw Solid lands on the page as black dots, with no second pass: its live
+  frames already put on the panel what the page holds, and the pause after writing sends nothing (the settle is judged
+  against the panel's record, editor.rs `settle_solid`, as with Ink edges at Solid; the probe `editor.settles_quiet`
+  counts it). The owner's rule (2026-12-07): every stroke in dots but real ink's, and the option kept.
+  - Which strokes: one per-stroke gate for both settings, brush.rs `brush_ink_ruled(t, tip, colour, rule)`, its
+    exclusions written there alone. Under both settings it leaves to Smooth the eraser and erase strokes (they restore,
+    below), a tool this build does not know, a colour of a palette (a stroke's ext[0] not 0), and pixel art's cells
+    (the ballpoint's tip variant 1, #406, exact grays by design; a stroke that records that tip is left out whatever
+    tip draws it here, page.rs `stroke_ruled`). Under Dots alone it leaves out real ink's feel (#388,
+    `brush_real_ink`): the marker's real-ink tip (`TIP_MARKER_INK`, the marker's variant 1 in page files), the Ink
+    pen's wet tip (`TIP_INK_PEN_WET`, the fineliner's variant 2 in files, `TIP_FINELINER_INK_WET`) and the Spray,
+    every pattern (the marker's variants 2 to 6 in files). Those draw as Smooth does; Ink edges keeps its own rule for
+    them (the wet Ink pen Solid at the defaults, a stippled look never). Dots's rule, `brush_ink_dots`, is every stroke
+    the gate takes for Dots that `brush_ink_solid` does not: at the defaults the pencils, charcoal, the highlighter
+    (every tip) and the Shader, and any pen turned down to a light gray or given grain or Tilt lightens. A solid pen's
+    stroke follows Ink edges alone.
+  - The dither: the page's 8x8 ordered dither (brush.rs `HALFTONE`, the table of the Spray's halftone, the Shader's
+    levels and page.rs `OPACITY_DITHER`), indexed by page pixel (x mod 8, y mod 8), the same for every stroke. A
+    dotted stroke is the solid deposit with a threshold per pixel: it keeps its Smooth values in its `SolidShadow`, and
+    a pixel that was `was` before the stroke becomes 0 once its Smooth value `sm` is at or below `(b + 0.5) / 64` of
+    `was`, b the dither's entry there (`sm * 128 <= (2b + 1) * was`, `dots_black`); every other pixel keeps its value.
+    Over white the share of black pixels is the share of the way Smooth went toward black; over a ruled line or a
+    picture, the share of the way from that gray, so a stroke darkens a line no more than Smooth would. A pixel the
+    stroke leaves as it was is never black. The Shader judges its wash's gray before its 16 panel grays (`stamp_wash`):
+    those levels are a dither of their own on the same screen, and the dots would keep only their steps. So a wash's
+    share of black is its coverage, a light one sparse dots, a firmer one denser.
+  - Zoom: the dots are fixed to page pixels at page resolution, and a view scales them as it scales any ink (at a
+    zoom out, blit_view's `solid_edges` pass keeps a black page pixel black, as for Solid; at a zoom in each dot is a
+    block). Regenerating the pattern per zoom would need each stroke's Smooth values at every view, which the page
+    canvas does not keep, and every zoom or pan would draw the page's gray ink again; at page resolution the page
+    canvas, kept drawings, previews, cards, undo patches, the lasso and replay hold the same pixels whatever the view,
+    and a pan by any offset leaves each dot where it is on the page.
+  - Strokes over strokes: a later stroke's "before" is the page as drawn, dots and all, so where an earlier stroke
+    left a pixel as it was the later one meets the same threshold there: the same gray over itself adds no dots (two
+    Shader passes, two pencil lines of one pressure crossing), where Smooth darkens. A darker stroke adds the dots of
+    its own darker share.
+  - Erasing: erase strokes restore a black pixel whole or not at all when either setting is on (`brush_set_erase`
+    sets `solid`; Erase strokes, below): a dot takes its paper back once the restore in the stroke's shadow reaches
+    `SOLID_STEP`, else stays 0. Erasing over dots leaves dots or paper, never a gray.
+  - The same pixels every way: live sample by sample, replayed, whole, in tiles, from a paste's first stroke, moved
+    strokes (drawn again at their new place, with the page's dots there), in compaction's pieces (which share the
+    stroke's shadow). The setting is a thread-local beside Ink edges' (`gray_ink()`, `InkLook` for both), Smooth until
+    app_init sets it from settings.ini; a change applies as Ink edges' does (`editor_ink_edges_changed`).
+  - Exports draw Smooth under either value (`ink_look_as(InkLook::SMOOTH, ..)` in export.rs and for a template's
+    picture). Each of the four looks has its renderer's fingerprint (page.rs `page_render_fingerprint_look`): Smooth
+    with Smooth is `page_render_fingerprint` (test_golden's `K_RENDER_FINGERPRINT`, unchanged), Solid with Smooth is
+    Ink edges' Solid one (unchanged), and each look with Dots its own, Ink edges' fingerprint folded with the ink page,
+    Solid's second page and a third (`page_dots_fingerprint_page`: a pencil line, white ink along it, charcoal, a
+    highlight, a Shader wash, a real-ink marker line and the precise eraser) drawn under it. The stamps of the screen's
+    pictures name the look in force (`page_render_fingerprint_screen`), so kept drawings, previews and cards drawn
+    under 2.3 are drawn again once, each when next used.
 - The eraser removes whole strokes it touches, or with `eraser_mode` 1 (Precise) draws erase
   strokes (below), or with `eraser_mode` 2 (Area, 2.4) draws a loop and erases what it encloses at the
   lift, as the exact-area lasso's Delete does ("The eraser's Area mode", under Lasso select); one
@@ -367,7 +423,8 @@ draws them. White ink and the precise eraser make them.
   is not) is restored whole or not at all, the mirror of the solid deposit: the restore Smooth would make goes
   into the stroke's shadow, and the pixel takes its paper exactly once that is 16 (`SOLID_STEP`) or more above
   0, else stays 0. So white ink or the precise eraser over solid ink leaves black or the paper, never a half
-  restored gray rim; every other pixel is restored as with Smooth.
+  restored gray rim; every other pixel is restored as with Smooth. With Gray ink at Dots (2.4, #418) erase strokes
+  restore the same way, so erasing over dots leaves dots or the paper.
 - The paper comes with the brush: `brush_set_erase` takes the paper under the canvas (NULL is
   white, right only for a canvas of ink alone). `stroke_brush_begin` starts a stroke's brush for
   drawing live and for a replay alike, so live drawing still equals re-rendering, as long as the
@@ -423,11 +480,14 @@ draws them. White ink and the precise eraser make them.
   faint Smooth gray to the highlighter's own gray, as they bring the paper, and leave a solid black under
   them as it is), so the page reads the same after under either setting, whichever setting is in force
   when it runs (a page compacted under Smooth can keep a stroke only Solid shows). Such a page takes up to
-  twice the time and twice the canvases (the page and its ink layer, per setting).
+  twice the time and twice the canvases (the page and its ink layer, per setting). Gray ink (2.4, #418) the same:
+  a page with a stroke Dots draws otherwise (`stroke_may_be_dots`) is checked under each look it may be drawn with
+  (`compact_looks`: Smooth, Solid, Dots, both), up to four times the time and the canvases.
 - Memory: a render whose region erase strokes reach allocates a copy of the paper there, up to the
   region's size (4.6 MB for a whole 1860x2480 page, in an export's child too); `page_droppable`
   needs two page-size canvases (one on white paper), four on a page with a stroke Ink edges at Solid draws
-  otherwise (one pair per setting), and the pieces of the strokes it draws.
+  otherwise (one pair per setting), up to eight with Gray ink's looks too (#418), and the pieces of the strokes it
+  draws.
 - tests/test_erase.c holds `k_look`, CRCs of erase-stroke renders recorded from the 1.1 engine
   (`GRIMOIRE_GOLDEN_PRINT=1 build/test/test_erase` prints a fresh table). FORMAT.md freezes how an
   erase stroke draws from 1.1 on: re-record it only for a change meant to alter that look before

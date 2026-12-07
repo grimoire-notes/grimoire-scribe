@@ -424,6 +424,73 @@ fn pictures_follow_ink_edges() {
     check!(ink_edges() == InkEdges::Smooth);
 }
 
+// Gray ink (2.4, #418): the same for its two values, with either Ink edges. Each of the four looks has a renderer of
+// its own (page_render_fingerprint_look): Gray ink at Smooth keeps Ink edges' two as they were, and Dots gives each
+// another, so a picture made at Dots is not shown at Smooth and the other way round, under either Ink edges. A kept
+// drawing's tag names its look's renderer; Smooth's fingerprint does not depend on the settings.
+fn pictures_follow_gray_ink() {
+    let looks = [
+        InkLook::SMOOTH,
+        InkLook { edges: InkEdges::Solid, gray: GrayInk::Smooth },
+        InkLook { edges: InkEdges::Smooth, gray: GrayInk::Dots },
+        InkLook { edges: InkEdges::Solid, gray: GrayInk::Dots },
+    ];
+    let fps: Vec<u64> = looks.iter().map(|&l| page_render_fingerprint_look(l)).collect();
+    check!(fps[0] == page_render_fingerprint() && fps[1] == page_render_fingerprint_for(InkEdges::Solid));
+    for i in 0..4 {
+        check!(fps[i] != 0 && ink_look_as(looks[i], page_render_fingerprint_screen) == fps[i]);
+        check!(ink_look_as(looks[i], page_render_fingerprint) == fps[0]);
+        for j in 0..i {
+            check!(fps[i] != fps[j]);
+        }
+    }
+    let mut nb = NotebookInfo::default();
+    check!(store_create("Gray", "", PAPER_NARROW, &mut nb) == 0);
+    let (w, h) = (600, 800);
+    let p = page_with_ink(w, h);
+    check!(store_save_page(&nb, 0, &p) == 0);
+    let pid = nb.page_ids[0];
+    let ids: Vec<String> = looks.iter().map(|&l| ink_look_as(l, || store_page_source_identity(&nb, pid)).unwrap_or_default()).collect();
+    for i in 0..4 {
+        check!(ids[i].ends_with(&format!(":{:016x}", fps[i])));
+        check!(ids[i].rsplit_once(':').map(|x| x.0) == ids[0].rsplit_once(':').map(|x| x.0));
+    }
+    let whole = Rect { x: 0, y: 0, w, h };
+    let drawn: Vec<Canvas> = looks
+        .iter()
+        .map(|&l| {
+            let mut c = Canvas::default();
+            check!(canvas_init(&mut c, w, h) == 0);
+            ink_look_as(l, || page_render(&mut c, &p, whole, 300.0));
+            c
+        })
+        .collect();
+    // (the page's charcoal line is in dots at Dots: each Dots drawing differs from its Smooth one)
+    check!(drawn[2].px != drawn[0].px && drawn[3].px != drawn[1].px);
+    let tag_fingerprint = || {
+        let tag = std::fs::read_to_string(format!("{}/.page-previews/p{pid}.full.stamp", dir_of(&nb))).unwrap_or_default();
+        tag.split('|').nth(2).unwrap_or_default().to_string()
+    };
+    let mut back = Canvas::default();
+    check!(canvas_init(&mut back, w, h) == 0);
+    for i in 0..4 {
+        // kept under look i: read under it alone, its tag naming its renderer
+        check!(ink_look_as(looks[i], || store_save_page_render(&nb, pid, &drawn[i], false)));
+        check!(tag_fingerprint() == format!("{:016x}", fps[i]));
+        for j in 0..4 {
+            check!(ink_look_as(looks[j], || store_page_render_kept(&nb, pid, w, h, false)) == (i == j));
+            check!(ink_look_as(looks[j], || store_load_page_render(&nb, pid, w, h, &mut back, false)) == (i == j));
+        }
+        check!(ink_look_as(looks[i], || store_load_page_render(&nb, pid, w, h, &mut back, false)) && back.px == drawn[i].px);
+        // a Pages preview made under look i is current under it alone
+        ink_look_as(looks[i], || store_save_page_preview(&nb, pid, &drawn[i]));
+        for j in 0..4 {
+            check!(ink_look_as(looks[j], || store_page_preview_ok(&nb, pid)) == (i == j));
+        }
+    }
+    check!(ink_look() == InkLook::SMOOTH);
+}
+
 #[test]
 fn test_render_keep() {
     let root = format!("{}/render-keep-{}", tl_tmp(), std::process::id());
@@ -438,6 +505,7 @@ fn test_render_keep() {
     run!(every_line_of_every_paper_is_in_the_fingerprint);
     run!(drawings_kept_under_earlier_papers_are_drawn_again);
     run!(pictures_follow_ink_edges);
+    run!(pictures_follow_gray_ink);
     let _ = std::fs::remove_dir_all(&root);
     done(); // (a failed check fails the test: it did not, without this)
 }

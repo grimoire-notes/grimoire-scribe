@@ -1114,14 +1114,15 @@ fn fresh_settings_are_solid_and_small() {
     let mut s = Settings::default();
     settings_default(&mut s);
     check!(s.ink_edges == 1 && s.status_size == 0 && s.status_on && s.status_in_notebooks);
+    check!(s.gray_ink == GrayInk::Dots as i32); // (Gray ink at Dots, 2.4, #418)
     let mut t = Settings::default();
     check!(settings_load(&mut t) != 0 && !exists(&path));
-    check!(t.ink_edges == 1 && t.status_size == 0 && t.status_on && t.status_in_notebooks);
+    check!(t.ink_edges == 1 && t.status_size == 0 && t.status_on && t.status_in_notebooks && t.gray_ink == GrayInk::Dots as i32);
     check!(t.version == SETTINGS_VERSION && SETTINGS_VERSION == 6);
     check!(settings_save(&t) == 0 && has_pins_line(&path, "status_size=0") && has_pins_line(&path, "settings_version=6"));
-    check!(read_file(&path).is_some_and(|f| find(&f, "ink_edges").is_none()));
+    check!(read_file(&path).is_some_and(|f| find(&f, "ink_edges").is_none() && find(&f, "gray_ink").is_none()));
     let mut u = Settings::default();
-    check!(settings_load(&mut u) == 0 && u.ink_edges == 1 && u.status_size == 0);
+    check!(settings_load(&mut u) == 0 && u.ink_edges == 1 && u.status_size == 0 && u.gray_ink == GrayInk::Dots as i32);
     unlink(&path);
 }
 

@@ -1063,6 +1063,44 @@ fn symmetry_setting_is_kept_and_carried() {
     unlink(&path);
 }
 
+// Gray ink (2.4, #418): Dots for a fresh install (no settings.ini) and for an update (a settings.ini of an earlier
+// version, which has no gray_ink line), and Dots is written as no line. Smooth is written as gray_ink=smooth and read
+// back; a value this version does not know reads as Smooth and is written back as it was until the setting changes.
+fn gray_ink_setting_is_dots_unless_set() {
+    let path = format!("{}/settings.ini", store_root());
+    let mut s = Settings::default();
+    unlink(&path);
+    check!(settings_load(&mut s) != 0 && s.gray_ink == GrayInk::Dots as i32);
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("gray_ink")));
+    // a 2.3 file: Ink edges and the rest, no gray_ink
+    let f = "side_button=1\nink_edges=smooth\nstatus_bar=1\n";
+    check!(write_file_atomic(&path, f.as_bytes()) == 0);
+    s = Settings::default();
+    check!(settings_load(&mut s) == 0 && s.gray_ink == GrayInk::Dots as i32 && s.ink_edges == InkEdges::Smooth as i32);
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("gray_ink") && has_line(t, "ink_edges=smooth") == 1));
+    // set to Smooth: written, and read back
+    s.gray_ink = GrayInk::Smooth as i32;
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, "gray_ink=smooth") == 1));
+    let mut back = Settings::default();
+    check!(settings_load(&mut back) == 0 && back.gray_ink == GrayInk::Smooth as i32);
+    // a later version's value: Smooth here, kept as it was
+    let f = "side_button=1\ngray_ink=stipple\n";
+    check!(write_file_atomic(&path, f.as_bytes()) == 0);
+    check!(settings_load(&mut s) == 0 && GrayInk::from_index(s.gray_ink) == GrayInk::Smooth);
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, "gray_ink=stipple") == 1));
+    // gray_ink=dots as written by hand reads as Dots, and is written as no line
+    let f = "side_button=1\ngray_ink=dots\n";
+    check!(write_file_atomic(&path, f.as_bytes()) == 0);
+    check!(settings_load(&mut s) == 0 && s.gray_ink == GrayInk::Dots as i32);
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("gray_ink")));
+    unlink(&path);
+}
+
 // A 0/1 setting holding another value (a newer version's third state) is used as on or off and
 // written back as it was until the setting changes; calibration's valid and swap the same.
 fn bool_settings_carry_other_values() {
@@ -1704,6 +1742,7 @@ fn test_format() {
     run!(fuzz_new_paths);
     run!(settings_carry_unknown_lines);
     run!(symmetry_setting_is_kept_and_carried);
+    run!(gray_ink_setting_is_dots_unless_set);
     run!(notebook_ini_carries_unknown_lines);
     run!(changed_settings_stay_changed);
     run!(saved_pens_carried);

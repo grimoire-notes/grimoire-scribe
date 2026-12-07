@@ -34,6 +34,7 @@ build/shots/l10n/es-gothic/ and es-classic/ show every screen in Spanish.
 | Spray (2.4: the airbrush, in the Fountain pen's place in the tool picker) | **Aerosol** | *Pulverizador* (a spray bottle, not paint), *aerógrafo* (the artist's airbrush, less known), *espray*. |
 | Spray patterns (2.4: Blots, Mist, Splatter, Rings, Flecks) | **Manchas, Bruma, Salpicado, Anillos, Rayitas** | *Neblina* for Mist (longer); *Salpicaduras* (plural, longer); *Trazos* for Flecks (already Stroke). |
 | Shader (2.4: a soft gray wash that builds up, for shading and tone; the highlighter's second tip) | **Sombreador** | *Difumino* (a blending stump, which smudges rather than lays tone), *sombreado* (the shading itself, not the tool), *aguada* (a watercolor wash, less known). |
+| Gray ink: Smooth, Dots (2.4: Settings > Pen, how the pencils and the other gray strokes show, beside Ink edges) | **Tinta gris: Suave, Puntos** | *Suave*, not *Suaves* as Ink edges' choice: it agrees with *tinta*. *Puntos* (the dots themselves) rather than *Punteado* or *Trama*. |
 | Highlighter | **Resaltador** | *Subrayador* or *fluorescente* (Spain), *marcatextos* (Mexico). |
 | Eraser | **Borrador** | *Goma* (Spain). |
 | Charcoal | **Carboncillo** | |

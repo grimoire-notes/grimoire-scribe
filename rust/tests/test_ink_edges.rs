@@ -177,7 +177,7 @@ fn solid_widths_are_the_ones_judged() {
 
 // The rule at the defaults: exactly the ballpoint, fineliner, fountain pen, marker (its first tip), calligraphy pen and ink pen; a pen turned
 // down to a light gray, a colour of a palette, the pencils, charcoal, the highlighter (either tip), the eraser and pixel
-// art's cells (the ballpoint's tip 1, issue #406: their grays are the piece's) never.
+// art's cells (the ballpoint's tip 1, issue #406, which the per-stroke gate leaves out since #418) never.
 fn the_rule_takes_the_solid_pens() {
     for t in 0..TOOL_COUNT as i32 {
         let t = ToolKind(t);

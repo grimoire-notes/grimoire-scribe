@@ -4,6 +4,22 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## Gray ink (2.4, issue #418): what waits, and what is for the owner
+
+Built on branch 418-dots: Settings > Pen > Gray ink, Dots (the default) or Smooth; with Dots every stroke Ink edges
+does not draw Solid is page-fixed black dots with no second pass, but real ink's tips and pixel art's cells (the
+owner's rule of 2026-12-07; docs/DESIGN.md, Brush model, Gray ink). Waiting:
+
+- **Strokes over strokes**: the page's one screen means the same gray over itself adds no dots (two Shader passes, two
+  pencil lines of one pressure crossing), where Smooth darkens. A phase of its own per stroke (from its seed) would
+  let overlaps build up as Smooth's do, at the cost of a pattern that shifts from stroke to stroke. Owner to choose.
+- **Not tried on a Scribe**: the dot density of light washes and highlights, and how Dots reads over handwriting at
+  100% and zoomed out (the `solid_edges` pass keeps a dot's page pixel black at a zoom out), are for the owner's eye.
+- **Pixel art's cells** (#406) are left out by the gate's ballpoint tip 1 here; at the merge with 406-pixel-editor its
+  `brush_cells` and this test meet in `brush_ink_solid` and test_ink_edges (keep one check).
+- **What's new**: docs/whatsnew/2.4.0.md has the Gray ink note alone, a draft for the release's list.
+- **Polish and Japanese**: the six new texts wait for their translator.
+
 ## The Shader (2.4, issue #400): what waits, and what is for the owner
 
 Built: the Shader, the highlighter's second tip on the screens (the owner, 2026-12-07: "shader as a highlighter

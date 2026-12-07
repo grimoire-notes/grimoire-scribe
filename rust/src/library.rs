@@ -66,6 +66,9 @@ enum Modal {
     /// Settings > Pen > Ink edges (2.3, #320, Rust only; a number of its own, beside Darker lines'): Smooth or Solid, as
     /// the eraser's list
     InkEdges = 386,
+    /// Settings > Pen > Gray ink (2.4, #418, Rust only; a number of its own, beside Ink edges'): Smooth or Dots, as Ink
+    /// edges' list
+    GrayInk = 387,
     /// The home's All apps page (2.3, issue #209, Rust only; numbered past the C's sheets as Exit's)
     Apps = 301,
     /// The home's + slide-up (2.3, issue #209): New notebook, New folder, Import over Wi-Fi
@@ -278,6 +281,11 @@ const H_DARKER_BACK: i32 = 252;
 const H_SET_INK: i32 = 320;
 const H_INK_PICK: i32 = 321;
 const H_INK_BACK: i32 = 322;
+// Settings > Pen's Gray ink row (2.4, #418), its list's choices (arg: GrayInk's index, 0 Smooth, 1 Dots) and its
+// Back. (Numbered at the issue's number, as Ink edges'.)
+const H_SET_GRAY: i32 = 418;
+const H_GRAY_PICK: i32 = 419;
+const H_GRAY_BACK: i32 = 420;
 /// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
 const H_NEW_LANDSCAPE: i32 = 323;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
@@ -6991,6 +6999,7 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         AboutDevice => H_SET_DEVICE,
         DarkerLines => H_SET_DARKER,
         InkEdges => H_SET_INK,
+        GrayInk => H_SET_GRAY,
     }
 }
 
@@ -7169,6 +7178,19 @@ fn draw_settings(a: &mut App) {
                     // ("Ink edges: Solid"): how the pens' strokes are drawn on the screen.
                     tr("Ink edges: %s"),
                     c_(settingsmenu::INK_EDGES_CTX, settingsmenu::INK_EDGES_NAMES[clampi(settings.ink_edges, 0, 1) as usize])
+                );
+                &label_buf
+            }
+            settingsmenu::Label::GrayInk => {
+                label_buf.clear();
+                csnprintf!(
+                    &mut label_buf,
+                    160,
+                    // TRANSLATORS: Settings' Pen category row that opens the Gray ink choices, with the one in use
+                    // ("Gray ink: Dots"): how the pencils and the other gray strokes are drawn on the screen. About
+                    // 1000 px at 44 px with the longest choice.
+                    tr("Gray ink: %s"),
+                    c_(settingsmenu::GRAY_INK_CTX, settingsmenu::GRAY_INK_NAMES[clampi(settings.gray_ink, 0, 1) as usize])
                 );
                 &label_buf
             }
@@ -8532,6 +8554,17 @@ fn draw_modal(a: &mut App) {
             // TRANSLATORS: the title of the list of how the pens' strokes are drawn (Settings > Pen): Smooth or Solid.
             draw_pick_sheet(a, tr("Ink edges"), &rows, H_INK_PICK, H_INK_BACK);
         }
+        Modal::GrayInk => {
+            let cur = clampi(a.settings.gray_ink, 0, 1);
+            let rows: Vec<(String, i32, bool)> = settingsmenu::GRAY_INK_LABELS
+                .iter()
+                .enumerate()
+                .map(|(i, label)| (tr(label).to_string(), i as i32, i as i32 == cur))
+                .collect();
+            // TRANSLATORS: the title of the list of how the pencils and the other gray strokes are drawn (Settings >
+            // Pen): Smooth or Dots.
+            draw_pick_sheet(a, tr("Gray ink"), &rows, H_GRAY_PICK, H_GRAY_BACK);
+        }
         Modal::DeviceInfo => draw_device(a),
         Modal::LinkQr => draw_link(a),
         Modal::Kb => {
@@ -9018,6 +9051,7 @@ fn settings_sheet(m: Modal) -> bool {
             | Modal::EraserMode
             | Modal::DarkerLines
             | Modal::InkEdges
+            | Modal::GrayInk
             | Modal::DeviceInfo
             | Modal::LinkQr
             | Modal::Updates
@@ -10052,6 +10086,24 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_INK_BACK => {
+            lib(a).modal = Modal::Settings;
+            redraw(a, RefreshMode::Ui);
+        }
+        // Gray ink (settings.ini gray_ink, 2.4, #418): as Ink edges, for the gray strokes.
+        H_SET_GRAY => open_modal(a, Modal::GrayInk),
+        H_GRAY_PICK => {
+            let pick = clampi(h.arg, 0, 1);
+            if a.settings.gray_ink != pick {
+                a.settings.gray_ink = pick;
+                settings_save(&a.settings);
+                gray_ink_set(GrayInk::from_index(pick));
+                let _ = page_render_fingerprint_screen();
+                crate::editor::editor_ink_edges_changed(a);
+            }
+            lib(a).modal = Modal::Settings;
+            redraw(a, RefreshMode::Ui);
+        }
+        H_GRAY_BACK => {
             lib(a).modal = Modal::Settings;
             redraw(a, RefreshMode::Ui);
         }
@@ -11249,7 +11301,7 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::FolderPicture => tap(a, H_LOOK_BACK),
         Modal::FolderLook => tap(a, H_LOOK_DONE),
         Modal::Language | Modal::Koreader | Modal::Shortcuts | Modal::PairMenu | Modal::Updates | Modal::Wifi
-        | Modal::SideButton | Modal::EraserMode | Modal::DarkerLines | Modal::InkEdges | Modal::DeviceInfo => {
+        | Modal::SideButton | Modal::EraserMode | Modal::DarkerLines | Modal::InkEdges | Modal::GrayInk | Modal::DeviceInfo => {
             if modal == Modal::Updates {
                 crate::packagestore::updates_close(a);
             }
@@ -12484,6 +12536,8 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         csnprintf!(out, cap, "darker-lines");
     } else if key == "sheet" && s.modal == Modal::InkEdges {
         csnprintf!(out, cap, "ink-edges");
+    } else if key == "sheet" && s.modal == Modal::GrayInk {
+        csnprintf!(out, cap, "gray-ink");
     } else if key == "sheet" && s.modal == Modal::DeviceInfo {
         csnprintf!(out, cap, "about-device");
     } else if key == "device.name" {
@@ -12682,6 +12736,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_SET_ERASER => "eraser-mode", H_ERASER_PICK => "eraser-mode.", H_ERASER_BACK => "eraser-mode.back",
                 H_SET_DARKER => "darker-lines", H_DARKER_PICK => "darker-lines.", H_DARKER_BACK => "darker-lines.back",
                 H_SET_INK => "ink-edges", H_INK_PICK => "ink-edges.", H_INK_BACK => "ink-edges.back",
+                H_SET_GRAY => "gray-ink", H_GRAY_PICK => "gray-ink.", H_GRAY_BACK => "gray-ink.back",
                 H_SET_KINDLE => "kindle-notebooks",
                 H_SET_PINCH => "pinch", H_SET_MIRROR => "mirror",
                 H_SET_DEVICE => "about-device", H_DEVICE_BACK => "about-device.back",
@@ -12690,7 +12745,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
             if hit.id == H_LANG_PICK {
                 name.push_str(i18n_language_code(hit.arg).unwrap_or("auto"));
             }
-            if matches!(hit.id, H_SIDE_PICK | H_ERASER_PICK | H_DARKER_PICK | H_INK_PICK) { name.push_str(&hit.arg.to_string()); }
+            if matches!(hit.id, H_SIDE_PICK | H_ERASER_PICK | H_DARKER_PICK | H_INK_PICK | H_GRAY_PICK) { name.push_str(&hit.arg.to_string()); }
             // A folder look's tiles by name (2.3, issue #230): the icon's, or the picture's file name.
             if hit.id == H_LOOK_ICON {
                 name.push_str(FOLDER_ICONS.get(hit.arg as usize).map_or("", |def| def.name));
@@ -15884,7 +15939,7 @@ mod tests {
             dm.open = false;
             lib(&mut a).dm = dm;
             let pen = rows(&mut a, settings_cat_of(settingsmenu::SettingId::InkEdges));
-            assert!(pen.contains(&H_SET_INK) && pen.contains(&H_SET_PENS), "without sleep {without}: Pen's rows");
+            assert!(pen.contains(&H_SET_INK) && pen.contains(&H_SET_GRAY) && pen.contains(&H_SET_PENS), "without sleep {without}: Pen's rows");
         }
         test_services(None);
         library_free(&mut a);
@@ -16174,6 +16229,57 @@ mod tests {
         assert!(ini.lines().any(|l| l == "ink_edges=smooth"), "saved when picked:\n{ini}");
         library_free(&mut a);
         canvas_free(&mut a.screen);
+        i18n_set("en");
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Settings > Pen > Gray ink (2.4, #418): the row after Ink edges shows the setting in use ("Gray ink: Dots") and
+    // opens its list as Ink edges' does; a pick is saved, is what every brush begun from then on follows, and comes back
+    // to Settings. Back changes nothing; Dots, the default, leaves no line in settings.ini, Smooth is gray_ink=smooth.
+    #[test]
+    fn gray_ink_row_opens_its_list_and_a_pick_is_kept() {
+        let root = std::env::temp_dir().join(format!("grimoire-gray-ink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        library_init(&mut a);
+        gray_ink_set(GrayInk::Smooth);
+        lib(&mut a).modal = Modal::Settings;
+        lib(&mut a).settings_cat = settings_cat_of(settingsmenu::SettingId::GrayInk);
+        assert_eq!(lib(&mut a).settings_cat, 3, "the Pen category");
+        hits_clear(&mut lib(&mut a).hits);
+        draw_settings(&mut a);
+        let ids: Vec<i32> = a.lib.as_ref().unwrap().hits.h.iter().map(|h| h.id).collect();
+        let (ink, gray) = (ids.iter().position(|&i| i == H_SET_INK), ids.iter().position(|&i| i == H_SET_GRAY));
+        assert!(ink.is_some() && gray.is_some() && ink < gray, "the Pen row, after Ink edges: {ids:?}");
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_SET_GRAY, arg: 0 });
+        assert_eq!(lib(&mut a).modal, Modal::GrayInk);
+        for g in 0..2 {
+            assert!(a.lib.as_ref().unwrap().hits.h.iter().any(|h| h.id == H_GRAY_PICK && h.arg == g), "choice {g}");
+        }
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_GRAY_BACK, arg: 0 });
+        assert_eq!((a.settings.gray_ink, lib(&mut a).modal, gray_ink()), (0, Modal::Settings, GrayInk::Smooth));
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_SET_GRAY, arg: 0 });
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_GRAY_PICK, arg: 1 });
+        assert_eq!((a.settings.gray_ink, lib(&mut a).modal, gray_ink()), (1, Modal::Settings, GrayInk::Dots));
+        let ini = std::fs::read_to_string(root.join("settings.ini")).unwrap_or_default();
+        assert!(ini.lines().any(|l| l.starts_with("settings_version=")) && !ini.contains("gray_ink"), "saved when picked, no line:\n{ini}");
+        // Smooth again: its line
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_SET_GRAY, arg: 0 });
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_GRAY_PICK, arg: 0 });
+        assert_eq!((a.settings.gray_ink, gray_ink()), (0, GrayInk::Smooth));
+        let ini = std::fs::read_to_string(root.join("settings.ini")).unwrap_or_default();
+        assert!(ini.lines().any(|l| l == "gray_ink=smooth"), "saved when picked:\n{ini}");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        gray_ink_set(GrayInk::Smooth);
         i18n_set("en");
         ui_init(300.0);
         ui_set_theme(UiTheme::Gothic);
