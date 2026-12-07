@@ -1194,6 +1194,58 @@ pub fn link_turned(l: &NavLink, t: Turn) -> NavLink {
     o
 }
 
+// ---- restyling with the pen in use (issue #398) ----
+
+/// Whether stroke s restyled with pen t and its feel p (lasso_restyled) would be another stroke: it is ink, and
+/// its tool, its tip or any field of its feel (bit for bit) is not the pen's as a stroke drawn with it now has
+/// them. Select mode's Apply pen is greyed while no selected stroke would change, so a tap never makes an undo
+/// step that changes nothing.
+pub fn restyle_changes(s: &Stroke, t: ToolKind, p: &ToolParams) -> bool {
+    stroke_is_ink(s)
+        && (s.tool != t
+            || stroke_tip(s) != brush_tip_current(t)
+            || (0..ToolParams::COUNT).any(|i| s.params.get(i).to_bits() != p.get(i).to_bits()))
+}
+
+/// Group g with its ink restyled with a pen (issue #398): each ink stroke made again as a stroke drawn with tool t
+/// and its feel p now is made (editor.rs draw_begin: stroke_new with the pen's tool and every field of its feel,
+/// then stroke_mark_tip, the tip this version gives the tool's new strokes), with the stroke's own points and
+/// seed; its other ext bits are kept (the colour, the layer byte, ext[2]'s flags) and its box made again for the
+/// new tool's reach. The Ink pen is TOOL_INK_PEN here, as every stroke in memory has it: the page file's writer
+/// gives it the fineliner's id and tip variant TIP_FINELINER_INK. Widths a resize scaled (lasso_scale_widths)
+/// become the pen's own, as drawn at 100%. Erase strokes (white ink, the precise eraser's marks) and floor markers
+/// are left as they are: the erasing that goes with the ink takes away what it took, and ink made wider than the
+/// erasing that cut it shows past its edges. The links stay as they are; the box is the restyled ink's and the
+/// links' areas, on the source page, as lasso_lift makes it.
+pub fn lasso_restyled(g: &Group, t: ToolKind, p: &ToolParams, dpi: f32) -> Group {
+    let strokes: Vec<Box<Stroke>> = g
+        .strokes
+        .iter()
+        .map(|s| {
+            if !stroke_is_ink(s) {
+                return s.clone();
+            }
+            let mut c = stroke_new(t, p, s.seed);
+            c.ext = s.ext;
+            stroke_mark_tip(&mut c);
+            let _ = c.pts.try_reserve_exact(s.pts.len());
+            for q in &s.pts {
+                stroke_append(&mut c, q, dpi);
+            }
+            c
+        })
+        .collect();
+    let mut box_ = RECT_EMPTY;
+    for s in strokes.iter().filter(|s| stroke_is_ink(s)) {
+        box_ = rect_union(box_, s.bbox);
+    }
+    for l in g.links.iter().filter(|l| l.has_area) {
+        box_ = rect_union(box_, l.area);
+    }
+    let page = Rect { x: 0, y: 0, w: g.w, h: g.h };
+    Group { strokes, links: g.links.clone(), box_: rect_intersect(box_, page), ..g.clone_meta() }
+}
+
 impl Group {
     /// The group with no strokes and no links: its page size, source, counts and box.
     fn clone_meta(&self) -> Group {

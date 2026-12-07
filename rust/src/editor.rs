@@ -20203,6 +20203,161 @@ mod tests {
         assert_eq!(ed_ref(&a).sel.state, SelState::Off);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    // ---- Apply pen (issue #398) ----
+
+    // The page canvas is the open page drawn afresh, pixel for pixel (the probe editor.live_matches_render).
+    fn canvas_fresh(a: &App) -> bool {
+        let s = ed_ref(a);
+        let mut c = Canvas::default();
+        if canvas_init(&mut c, s.pgw, s.pgh) != 0 {
+            return false;
+        }
+        page_render(&mut c, s.open_page().unwrap(), Rect { x: 0, y: 0, w: s.pgw, h: s.pgh }, a.dpi);
+        let n = (c.stride * c.h) as usize;
+        s.page_canvas.stride == c.stride && s.page_canvas.px[..n] == c.px[..n]
+    }
+
+    // Two strokes the same, bit for bit: tool, seed, ext, every field of the feel, every point.
+    fn same_stroke(x: &Stroke, y: &Stroke) -> bool {
+        let pts = |s: &Stroke| s.pts.iter().map(|q| [q.x.to_bits(), q.y.to_bits(), q.pressure.to_bits(), q.tilt_x.to_bits(), q.tilt_y.to_bits(), q.t_ms]).collect::<Vec<_>>();
+        x.tool == y.tool && x.seed == y.seed && x.ext == y.ext && params_same(&x.params, &y.params) && pts(x) == pts(y)
+    }
+
+    // A pen tap on the bar's button b.
+    fn tap_bar(a: &mut App, b: SelBtn, t: u32) {
+        let r = ed_ref(a).sel.btns.iter().find(|(_, k)| *k == b).map(|(r, _)| *r).unwrap();
+        let (cx, cy) = ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+        pen_event(a, InType::PenDown, false, cx, cy, t);
+        pen_event(a, InType::PenUp, false, cx, cy, t + 10);
+        app_flush(a);
+    }
+
+    // With a selection up, Apply pen gives the selected ink the pen in use: its tool, its tip and every field of its
+    // pen feel, each stroke keeping its points and its seed, one undo step, the selection following its ink. White
+    // ink in the selection is left as it is. The button greys once no selected stroke would change, and a tap on it
+    // then does nothing; undo gives back the very strokes, redo the restyled ones, and the page canvas is the page
+    // drawn afresh after each.
+    #[test]
+    fn apply_pen_restyles_the_selection_with_the_pen_in_use() {
+        let root = fhold_root("restyle");
+        let mut a = fshape_app();
+        for t in 0..TOOL_COUNT {
+            tool_params_default(ToolKind(t as i32), &mut a.settings.tools[t]);
+        }
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        // white ink across the word's first stroke: it goes with the ink it takes away
+        {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            let mut e = stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_BALLPOINT, 0x51));
+            for i in 0..6 {
+                stroke_append(&mut e, &PenSample { x: px - 10.0, y: py - 30.0 + 6.0 * i as f32, pressure: 0.8, ..Default::default() }, 300.0);
+            }
+            page_add(page, e);
+        }
+        render_page_full(&mut a);
+        let before: Vec<Stroke> = ed_ref(&a).open_page().unwrap().strokes.iter().map(|x| (**x).clone()).collect();
+        // the pen in use: the marker, its feel made its own
+        let st = &mut a.settings;
+        st.current_tool = TOOL_MARKER;
+        st.draw_tool = TOOL_MARKER;
+        st.tools[TOOL_MARKER.0 as usize].size_max_mm = 2.7;
+        st.tools[TOOL_MARKER.0 as usize].opacity_max = 0.83;
+        let pen = a.settings.tools[TOOL_MARKER.0 as usize];
+        sel_toggle(&mut a);
+        sel_lasso(&mut a, 400.0, 615.0, 120.0, false, 1000);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        let probe = |a: &App, k: &str| sel_probe(a, k).unwrap();
+        assert_eq!((probe(&a, "sel_tools"), probe(&a, "sel_restyle")), ("ballpoint".into(), "1".into()));
+        let depth = undo_depth(&mut a);
+        tap_bar(&mut a, SelBtn::Restyle, 2000);
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Selected);
+        let p = s.open_page().unwrap();
+        let ink: Vec<&Stroke> = p.strokes.iter().filter(|x| stroke_is_ink(x)).map(|x| &**x).collect();
+        assert_eq!(ink.len(), 2);
+        for (x, was) in ink.iter().zip(&before[..2]) {
+            assert!(x.tool == TOOL_MARKER && stroke_tip(x) == brush_tip_current(TOOL_MARKER) && params_same(&x.params, &pen));
+            let mut back = (*x).clone();
+            (back.tool, back.params) = (was.tool, was.params);
+            assert!(same_stroke(&back, was), "its points, seed and ext kept");
+        }
+        assert_eq!(s.sel.ids, ink.iter().map(|x| stroke_id(x)).collect::<Vec<_>>(), "the selection follows its ink");
+        // the white ink, as it was: where it was, and its copy that goes with the ink
+        let white: Vec<&Stroke> = p.strokes.iter().filter(|x| stroke_is_erase(x)).map(|x| &**x).collect();
+        assert_eq!(white.len(), 2);
+        assert!(white.iter().all(|x| same_stroke(x, &before[2])));
+        assert_eq!((probe(&a, "sel_tools"), probe(&a, "sel_restyle")), ("marker".into(), "0".into()));
+        assert!(canvas_fresh(&a));
+        assert!(layers_ok(&mut a));
+        // greyed: a tap changes nothing
+        let now: Vec<Stroke> = ed_ref(&a).open_page().unwrap().strokes.iter().map(|x| (**x).clone()).collect();
+        tap_bar(&mut a, SelBtn::Restyle, 3000);
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        assert!(ed_ref(&a).open_page().unwrap().strokes.iter().zip(&now).all(|(x, y)| same_stroke(x, y)));
+        // undo: the very strokes back, in their order
+        undo_redo(&mut a, true);
+        app_flush(&mut a);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.len(), before.len());
+        assert!(p.strokes.iter().zip(&before).all(|(x, y)| same_stroke(x, y)), "undo gives back the very strokes");
+        assert!(canvas_fresh(&a));
+        // redo: restyled again
+        undo_redo(&mut a, false);
+        app_flush(&mut a);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert!(p.strokes.iter().zip(&now).all(|(x, y)| same_stroke(x, y)) && p.strokes.len() == now.len());
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Apply pen's pen is the one ink is drawn with: with the eraser in use, the pen the tool button shows; the Ink pen
+    // as every stroke in memory has it (tool TOOL_INK_PEN, its first tip), which the page file holds as the
+    // fineliner's with tip variant TIP_FINELINER_INK; and white ink drawn or not, the selection stays ink.
+    #[test]
+    fn apply_pen_takes_the_pen_ink_is_drawn_with() {
+        let root = fhold_root("restyle-ink");
+        let mut a = fshape_app();
+        for t in 0..TOOL_COUNT {
+            tool_params_default(ToolKind(t as i32), &mut a.settings.tools[t]);
+        }
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        let st = &mut a.settings;
+        st.current_tool = TOOL_ERASER;
+        st.draw_tool = TOOL_INK_PEN;
+        st.white = true;
+        sel_toggle(&mut a);
+        sel_lasso(&mut a, 400.0, 615.0, 120.0, false, 1000);
+        app_flush(&mut a);
+        tap_bar(&mut a, SelBtn::Restyle, 2000);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.len(), 2);
+        for x in &p.strokes {
+            assert!(x.tool == TOOL_INK_PEN && stroke_tip(x) == 0 && stroke_is_ink(x));
+            assert!(params_same(&x.params, &a.settings.tools[TOOL_INK_PEN.0 as usize]));
+        }
+        let mut file = Vec::new();
+        assert_eq!(page_serialize(p, &mut file), 0);
+        let mut back = None;
+        assert_eq!(page_deserialize(&file, &mut back), 0);
+        let back = back.unwrap();
+        // (the first record, after the 16 bytes every page starts with and the stroke count: tool 6, ext[2] the Ink
+        // pen's variant; read back as the Ink pen)
+        assert_eq!((file[20], file[23]), (TOOL_FINELINER.0 as u8, TIP_FINELINER_INK));
+        assert!(back.strokes.iter().zip(&p.strokes).all(|(x, y)| same_stroke(x, y)));
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 pub fn editor_map_point(a: &App, spec: &str) -> Option<(f32, f32)> {
