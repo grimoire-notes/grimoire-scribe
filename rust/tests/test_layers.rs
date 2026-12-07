@@ -4,7 +4,9 @@
 // - Older renderers: a frozen copy of the renderer before floors (1.1 to 2.0.0-beta.1) draws a layered page flat, as the
 //   page with every floor byte zeroed draws here; a frozen copy of the renderer before user layers (render_from as
 //   2.0.0-beta.2 to 2.3 have it) draws an unlayered page, and a layered page with every layer shown, exactly as this one.
-// - A hidden layer is left out here only, and the layers above it draw as over what is shown below them.
+// - Hidden layers draw, as in older renderers, until the editor's layer controls ship (LAYERS_HIDE off): a page whose
+//   `layr` hides its top layer shows the ink after it. With the switch on (layers_hide_for_tests), a hidden layer is
+//   left out here only, and the layers above it draw as over what is shown below them.
 // - Merging a layer down (LAYER_FLAG cleared) and the bottom layer's normalisation draw the same bytes.
 // - White ink in a layer paints the paper over the layers below; the precise eraser of a layer takes only its own ink
 //   (the owner, 2026-12-07). The highlighter over a lower layer composites as on a page without layers.
@@ -27,6 +29,15 @@ use std::time::Instant;
 use testlib::*;
 
 const DPI: f32 = 300.0;
+
+/// f with hidden layers left out of this thread's drawings (layers_hide_for_tests), as they will be once the editor's
+/// layer controls ship; drawn again after, as LAYERS_HIDE has them until then.
+fn hiding<R>(f: impl FnOnce() -> R) -> R {
+    layers_hide_for_tests(true);
+    let r = f();
+    layers_hide_for_tests(LAYERS_HIDE);
+    r
+}
 
 static SEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 fn rnd() -> u32 {
@@ -406,10 +417,33 @@ fn layered_pages_in_older_renderers() {
     check!(same == 120 && flat == 120);
 }
 
-// A hidden layer is left out of every drawing (whole, tiles, ink layer), and the layers above it draw as on the page
-// without its strokes: their floors are what is shown below them. Older renderers show it (as page_render_every_layer
-// draws it). The bottom layer hides too.
+// Until the editor's layer controls ship, a hidden layer draws (LAYERS_HIDE off): every drawing (whole, tiles, ink
+// layer) is page_render_every_layer's and the older renderer's, so nothing a `layr` chunk hides is out of sight. With
+// the switch on, a hidden layer is left out of every drawing, and the layers above it draw as on the page without its
+// strokes: their floors are what is shown below them. Older renderers show it (as page_render_every_layer draws it). The
+// bottom layer hides too.
 fn hidden_layers() {
+    check!(!LAYERS_HIDE && !layers_hide());
+    for k in 0..20u32 {
+        SEED.store(0x408_210 + k, Ordering::Relaxed);
+        let paper = PAPERS[k as usize % PAPERS.len()];
+        let mut p = layered_page(160, 200, paper, 2 + (k as usize % 6), 3 + (rnd() % 6) as usize);
+        let st = page_stack(&p);
+        let g = st[rnd() as usize % st.len()].g;
+        let mut shown = canvas(p.w, p.h);
+        page_render_every_layer(&mut shown, &p, whole(&p), DPI);
+        let which: Vec<usize> = (0..p.strokes.len()).filter(|_| rnd() % 5 == 0).collect();
+        let before = draws(&p, &which, None);
+        check!(page_layer_set_hidden(&mut p, g, true) && page_stack(&p).iter().any(|r| r.hidden));
+        let now = draws(&p, &which, None);
+        let mut old = canvas(p.w, p.h);
+        frozen_23(&mut old, &p, whole(&p), DPI, PAGE_LAYER_ALL, None);
+        check!(now == before && now.0 == shown.px && old.px == shown.px);
+    }
+    hiding(hidden_layers_left_out);
+}
+
+fn hidden_layers_left_out() {
     let mut ok = 0;
     for k in 0..80u32 {
         SEED.store(0x408_200 + k, Ordering::Relaxed);
@@ -452,6 +486,34 @@ fn hidden_layers() {
         check!(t.px == now.0);
     }
     check!(ok == 80);
+}
+
+// A page whose `layr` says its top layer is hidden, with ink added after it (where the editor and older versions add
+// it): until the editor's layer controls ship every stroke draws, on the screen, in tiles and in the ink layer, as on
+// the page with no `layr` chunk, and the page written and read back keeps its hidden flag and still draws it all.
+fn ink_after_a_hidden_top_layer_shows() {
+    for paper in PAPERS {
+        let mut flat = page_new(200, 160, paper);
+        page_add(&mut flat, line(TOOL_BALLPOINT, 20.0, 40.0, 180.0, 40.0, 1.0, 31));
+        page_add(&mut flat, layer_marker_new(1));
+        page_add(&mut flat, line(TOOL_FINELINER, 20.0, 80.0, 180.0, 80.0, 1.0, 32));
+        let mut p = copy_page(&flat);
+        check!(page_layer_set_hidden(&mut p, 1, true));
+        page_add(&mut p, line(TOOL_MARKER, 100.0, 20.0, 100.0, 140.0, 3.0, 33));
+        page_add(&mut flat, line(TOOL_MARKER, 100.0, 20.0, 100.0, 140.0, 3.0, 33));
+        check!(page_stack(&p).last().is_some_and(|r| r.hidden && r.end == p.strokes.len()));
+        let all: Vec<usize> = (0..p.strokes.len()).collect();
+        check!(draws(&p, &all, None) == draws(&flat, &all, None));
+        let mut b: Vec<u8> = Vec::new();
+        let mut back: Option<Box<Page>> = None;
+        check!(page_serialize(&p, &mut b) == 0 && page_deserialize(&b, &mut back) == 0);
+        check!(back.as_ref().is_some_and(|q| page_stack(q).last().is_some_and(|r| r.hidden) && render(q) == render(&flat)));
+        if let Some(q) = back {
+            page_free(q);
+        }
+        // with the switch on, the new ink is in the hidden layer, and goes out of sight with it
+        check!(hiding(|| render(&p)) != render(&flat));
+    }
 }
 
 // Merging a layer into the one below (its marker's LAYER_FLAG cleared) and the bottom layer's normalisation (a marker put
@@ -567,10 +629,12 @@ fn darken_only_over_a_lower_layer() {
         page_insert(&mut p, 1, layer_marker_new(1));
         check!(render(&p) == render(&flat));
         check!(page_layer_set_hidden(&mut p, 0, true));
+        // (drawn while LAYERS_HIDE is off, as before it was hidden)
+        check!(render(&p) == render(&flat));
         let mut upper = page_new(200, 160, paper);
         page_add(&mut upper, copy_stroke(&flat.strokes[1]));
         page_add(&mut upper, copy_stroke(&flat.strokes[2]));
-        check!(render(&p) == render(&upper));
+        check!(hiding(|| render(&p)) == render(&upper));
     }
 }
 
@@ -760,7 +824,8 @@ fn layer_floors_share_one_room() {
     let two_w = rooms(&page_of(2, 0, true));
     let sixteen_w = rooms(&page_of(LAYERS_MAX, 0, true));
     check!(two_w > two && sixteen_w == two_w);
-    // six groups inside one another, each erased across the page: six page-size copies at once, drawn in halves
+    // six groups inside one another, each erased across the page: six page-size copies, past the budget, so drawn in
+    // halves; their bytes are summed before any is taken (rooms() fails on the 960,000 bytes taking them first would take)
     let mut nest = page_new(400, 400, PAPER_NARROW);
     page_add(&mut nest, line(TOOL_MARKER, 20.0, 200.0, 380.0, 200.0, 3.0, 1));
     for g in 101..=106u8 {
@@ -1178,15 +1243,16 @@ fn test_layers() {
     run!(unlayered_pages_as_before);
     run!(layered_pages_in_older_renderers);
     run!(hidden_layers);
+    run!(ink_after_a_hidden_top_layer_shows);
     run!(merge_and_normalisation_draw_the_same);
     run!(white_ink_paints_the_eraser_erases);
     run!(darken_only_over_a_lower_layer);
     run!(runs_and_the_insertion_point);
     run!(floors_never_handed_out_twice);
-    run!(capture_and_redraw_from_a_floor);
+    hiding(|| run!(capture_and_redraw_from_a_floor));
     run!(layer_floors_share_one_room);
     run!(pointwise_contract);
-    run!(span_and_captures);
+    hiding(|| run!(span_and_captures));
     run!(kept_pieces);
     run!(stack_into);
     run!(opacity_rule);
@@ -1291,7 +1357,7 @@ fn layers_bench() {
                 for _ in 0..st[1].end - st[1].start - 1 {
                     drop(page_remove(&mut without, st[1].start as i32));
                 }
-                let (b, t) = timed(&without, &p);
+                let (b, t) = hiding(|| timed(&without, &p));
                 report(&format!("{layers} layers, one hidden"), b, t);
             }
         }

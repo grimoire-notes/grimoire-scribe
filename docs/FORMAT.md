@@ -317,7 +317,10 @@ shown). In 2.4 no editor tool makes one yet: this is the format and how it draws
 - **Hidden layers.** A hidden layer's strokes are not drawn: on the screen, in previews, kept drawings,
   the notebook's PDFs, exports and share pages (exports show the visible layers only: the owner,
   2026-12-07). Its marker's floor is still taken at its place, so a layer above it restores toward what
-  is shown below it.
+  is shown below it. Until the editor's layer controls ship, this version draws hidden layers too, as
+  older versions do (page.rs `LAYERS_HIDE`, off): no stroke of a page is out of sight, however its
+  `layr` chunk came to hide it. The flag is read and written back as it was, and the landing marker is
+  still written.
 - **The cap.** The editor gives a page at most 16 layers (the owner, 2026-12-07); a reader draws any
   number. Layers are per page: each page has its own. The 255 floors are shared with the lasso's groups:
   16 layers take 15 of them for their markers, and the landing marker (below) at most one more, so at
@@ -2938,8 +2941,10 @@ the renderer knows (issue #375: the tips a turned lasso selection gives, which 2
 tips), so 2.4's fingerprint is another than 2.3's, and the first start of 2.4 draws every preview, card and kept
 drawing again in the same way, once. Since 2.4 the sample page of ink also has two user layers (issue #408): a
 line in the first layer above the bottom one, with a precise erase scoped to that layer, and a second layer above it,
-hidden, so a change to how layers draw changes the fingerprint too. A drawing of a page of user layers is of what it
-shows, its hidden layers left out; hiding or showing a layer changes the page file (`layr`), and so its stamp.
+hidden, so a change to how layers draw changes the fingerprint too (until the layer controls ship that layer is
+drawn, as every hidden layer is; turning `LAYERS_HIDE` on changes the fingerprint). A drawing of a page of user layers
+is of what it shows, its hidden layers left out once they hide; hiding or showing a layer changes the page file
+(`layr`), and so its stamp.
 
 ## The notebook PDF and its page streams: `.cache/pdf/<id>/` (2.1.0-beta.2)
 

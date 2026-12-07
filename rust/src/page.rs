@@ -858,10 +858,36 @@ pub fn page_layers_drop_first_marker(p: &mut Page) -> bool {
     true
 }
 
-// The strokes render_from leaves out: those marked in skip, and those of hidden layers. None when that is skip itself (no
-// layer hidden: every page without a `layr` chunk saying so), so such a page pays nothing more. A hidden layer's marker
-// is left out too, which changes nothing (it draws nothing, and its floor is still taken at it: render_from).
+/// Whether drawings leave out the user layers a page's `layr` chunk says are hidden. Off until the editor's layer controls
+/// ship (#408's L1 turns it on, with the editor's ink going into the top shown layer): until then every layer draws, as a
+/// version before user layers draws it (the owner, 2026-12-07: hidden layers show in older versions), so no stroke of a
+/// page, however its `layr` chunk came to say so, is out of sight. The flag is still read, reported by page_stack and
+/// written back as it was, and the landing marker is still written while the top layer is hidden (store.rs), so what a
+/// version before layers adds after it stays shown once layers hide.
+pub const LAYERS_HIDE: bool = false;
+thread_local! {
+    static LAYERS_HIDE_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(LAYERS_HIDE) };
+}
+/// Whether this thread's drawings leave hidden layers out: LAYERS_HIDE, unless a test said otherwise
+/// (layers_hide_for_tests).
+pub fn layers_hide() -> bool {
+    LAYERS_HIDE_HERE.with(|h| h.get())
+}
+/// Tests only: hidden layers left out (true) or drawn (false) by this thread's drawings, whatever LAYERS_HIDE says, so
+/// the drawings that leave them out are tested before they ship.
+#[doc(hidden)]
+pub fn layers_hide_for_tests(on: bool) {
+    LAYERS_HIDE_HERE.with(|h| h.set(on));
+}
+
+// The strokes render_from leaves out: those marked in skip, and those of hidden layers while layers_hide(). None when that
+// is skip itself (no layer hidden: every page without a `layr` chunk saying so; or hidden layers drawn), so such a page
+// pays nothing more. A hidden layer's marker is left out too, which changes nothing (it draws nothing, and its floor is
+// still taken at it: render_from).
 fn skip_hidden(p: &Page, skip: Option<&[bool]>) -> Option<Vec<bool>> {
+    if !layers_hide() {
+        return None;
+    }
     let t = p.layers.as_deref()?;
     if t.unread.is_some() || !t.entries.iter().any(|e| e.flags & LAYER_HIDDEN != 0) {
         return None;
@@ -1126,7 +1152,13 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
     let mut rooms: Vec<Option<Vec<u8>>> = Vec::new();
     let mut short = false;
     let mut bytes = 0usize;
-    if rooms.try_reserve_exact(room_size.len()).is_err() {
+    let budget = 2 * rect_bytes(Rect { x: 0, y: 0, w: c.w, h: c.h });
+    let splits = r.w > 1 || r.h > 1;
+    // (the rooms' bytes summed before any is taken: past the budget the region is drawn in halves, and none is taken here)
+    let halve = splits && room_size.iter().fold(0usize, |a, &n| a.saturating_add(n)) > budget;
+    if halve {
+        // (none taken: the halves below take their own)
+    } else if rooms.try_reserve_exact(room_size.len()).is_err() {
         short = true;
         room_of = [usize::MAX; FLOOR_LAYERS];
     } else {
@@ -1141,10 +1173,12 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
             }
         }
     }
-    let budget = 2 * rect_bytes(Rect { x: 0, y: 0, w: c.w, h: c.h });
-    if (short || bytes > budget) && (r.w > 1 || r.h > 1) {
+    // (what this drawing took at once, taken before it is drawn in halves too: test_layers holds it to the budget)
+    ROOM_BYTES.with(|b| b.set(bytes));
+    if (halve || short || bytes > budget) && splits {
         // The same pixels in two halves, each with smaller copies (the hidden layers already in skip).
         drop(rooms);
+        let taken = bytes;
         let mut a = r;
         let mut b = r;
         if r.h >= r.w {
@@ -1161,7 +1195,7 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
         let most = page_render_room_bytes();
         let mut half = SpanOpts { first, end, mask, paper, pieces: o.pieces.as_deref_mut(), captures: &mut *o.captures, skip, left_out, layers, every_layer: true };
         let rb = render_from(c, p, b, dpi, &mut half);
-        ROOM_BYTES.with(|x| x.set(x.get().max(most)));
+        ROOM_BYTES.with(|x| x.set(x.get().max(most).max(taken)));
         return ra.and(rb);
     }
     if short {
@@ -1171,7 +1205,6 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
         }
         LOGGED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    ROOM_BYTES.with(|b| b.set(bytes));
     if first == 0 && (layers & PAGE_LAYER_PAPER) != 0 {
         match mask {
             None => page_paper_render(c, p, r, dpi),
@@ -1567,9 +1600,10 @@ pub fn page_ink_fingerprint_page_of(strokes: &[(ToolKind, u8)]) -> Option<Canvas
 
 /// The user layers the ink half's page has over its rows since 2.4 (issue #408): layer 1, a fineliner line down the
 /// page across every row, and the precise eraser of that layer over the line's upper half, which takes the line away
-/// there and leaves the rows under it (the floor rule); then layer 2, a ballpoint line across the page, hidden. A version
-/// before user layers draws that page otherwise (the hidden line shown; before floors, the eraser taking the rows too),
-/// so neither trusts the other's pictures.
+/// there and leaves the rows under it (the floor rule); then layer 2, a ballpoint line across the page, hidden. While
+/// LAYERS_HIDE is off the hidden line is drawn, as a version before user layers draws it, and turning it on changes the
+/// fingerprint. A version before floors draws that page otherwise (the eraser taking the rows too), so neither trusts
+/// the other's pictures.
 #[doc(hidden)]
 pub fn page_fingerprint_layers(p: &mut Page) {
     let line = |t: ToolKind, seed: u32, (x0, y0): (f32, f32), (x1, y1): (f32, f32), size_mm: f32| {
