@@ -13,10 +13,13 @@ decisions are the owner's. Found:
 - **Overlap:** Pencil, Mechanical pencil and Charcoal reach most of each other through Pen feel; Ink pen and
   Ballpoint are both pressure-led round tips. With the Fineliner retired there is no selectable even-width pen,
   the most common pen elsewhere. Marker, Highlighter and Spray do not overlap.
-- **Missing, most common first:** layers; saved pen presets (favourites); hold-to-straighten and more shapes
-  (arrows, filled shapes, angle snap); a region eraser and clear-page; eraser presets; a translucent shader or
-  wash; lasso regrey, resize and opacity; fill bucket; speed response; smudge; symmetry; paper types that change a brush's
-  feel. (Side button and eraser end: already in.) The issue's comment has the ranked list.
+- **Missing, most common first:** layers; saved pens (#397); a translucent shader or wash; lasso restyle (#398);
+  an Area mode for the eraser (#399); filled shapes and a fill bucket; speed response; symmetry; smudge; eraser
+  presets; paper types that change a brush's feel. Already in, though the survey listed them: Smart shapes (lines,
+  polygons, ellipses, arrows, polylines, arcs, angle and grid snap), lasso resize (#37) and turns (#375), the
+  exact-area lasso, Clear page, the side button and the eraser end.
+- **Waiting for the owner:** layers, fill and smudge (each changes the page format), and the overlap questions
+  (an even-width pen in the picker again; merging the pencil variants).
 - **Ahead:** five spray patterns, the pooling marker, tilt-led calligraphy, and the pressure and tilt curves.
 
 ## Pencil grades (2.4, issue #393): done on its branch, waits for the device
