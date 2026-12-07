@@ -422,6 +422,44 @@ fn the_shader_reads_as_a_shade() {
     check!(differ > 200);
 }
 
+// The Shader as the Highlighter's tip (#400 with #418): the pen the tip gives is the Shader's own kind still
+// (TOOL_SHADER in memory), and the gate takes it as before: Dots's, never Solid's, never real ink's. Its page file holds
+// it as the highlighter's variant 3 and reads it back as the Shader, so a stroke drawn with the tip, saved and read
+// again, draws as the stroke drawn: its wash at Smooth, black dots and paper alone at Dots.
+fn the_shader_tip_keeps_its_gate() {
+    let mut st = Settings::default();
+    settings_default(&mut st);
+    settings_highlighter_tip_set(&mut st, TOOL_SHADER);
+    let pen = settings_tool_pen(&st, TOOL_HIGHLIGHTER);
+    let prm = st.tools[pen.0 as usize];
+    check!(pen == TOOL_SHADER && picker_tool(pen) == TOOL_HIGHLIGHTER);
+    check!(brush_ink_ruled(pen, TIP_FIRST, 0, InkRule::Solid) && brush_ink_ruled(pen, TIP_FIRST, 0, InkRule::Dots));
+    check!(!brush_real_ink(pen, TIP_FIRST) && !brush_ink_solid(pen, TIP_FIRST, &prm, 0) && brush_ink_dots(pen, TIP_FIRST, &prm, 0));
+    let (w, h) = (360, 200);
+    let mut s = stroke_new(pen, &prm, 77);
+    stroke_mark_tip(&mut s);
+    for i in 0..40 {
+        stroke_append(&mut s, &PenSample { x: 30.0 + 7.5 * i as f32, y: 100.0, pressure: 0.6, t_ms: i * 12, ..Default::default() }, DPI);
+    }
+    check!(stroke_may_be_dots(&s) && !stroke_may_be_solid(&s));
+    let mut pg = page_new(1860, 2480, PAPER_BLANK);
+    page_add(&mut pg, s.clone());
+    let mut d = Vec::new();
+    check!(page_serialize(&pg, &mut d) == 0 && d.len() > 24 && d[20] == TOOL_HIGHLIGHTER.0 as u8 && d[23] == TIP_HIGHLIGHTER_SHADER);
+    let mut q = None;
+    check!(page_deserialize(&d, &mut q) == 0);
+    let Some(q) = q else { return };
+    let back = &q.strokes[0];
+    check!(back.tool == TOOL_SHADER && stroke_tip(back) == TIP_FIRST && stroke_may_be_dots(back));
+    for (k, l) in [InkLook::SMOOTH, DOTS[0], DOTS[1]].into_iter().enumerate() {
+        let (mut a, mut b) = (canvas(w, h), canvas(w, h));
+        draw(&mut a, &s, l, None);
+        draw(&mut b, back, l, None);
+        check!(a.px == b.px && a.px.iter().any(|&v| v != 255));
+        check!(k == 0 || a.px.iter().all(|&v| v == 0 || v == 255));
+    }
+}
+
 // White ink of every texture and the precise eraser over pencil dots, at Dots: a dot takes its paper whole where the
 // Smooth restore lightens it by SOLID_STEP or more and stays 0 where it does not (Ink edges' mirror for erasing, which
 // Dots shares), and every other pixel is restored as with Smooth. So erasing over dots leaves dots or paper, never a
@@ -810,6 +848,7 @@ fn test_gray_ink() {
     run!(dots_are_the_dither_of_smooth);
     run!(the_exclusions_draw_smooth);
     run!(the_shader_reads_as_a_shade);
+    run!(the_shader_tip_keeps_its_gate);
     run!(erasing_over_dots);
     run!(dots_draw_the_same_every_way);
     run!(compaction_keeps_every_look);

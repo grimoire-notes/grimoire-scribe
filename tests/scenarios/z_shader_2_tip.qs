@@ -22,7 +22,8 @@ wait 400
 expect screen is editor
 expect editor.tool is pencil
 expect settings.highlighter_tip is edge
-# The picker: nine pens, three rows (768 px tall, as before the Shader)
+# The picker: nine pens, three rows (768 px to the inks, as before the Shader; 998 with the Symmetry row and the Saved
+# pens header)
 pentap panel tool-picker
 wait 200
 expect editor.modal is tools

@@ -81,9 +81,21 @@ wait 2000
 expect editor.strokes is 4
 expect editor.settles_quiet is 4
 expect editor.settles_sent is 0
-pentap panel tool-picker
-wait 100
-pentap 872 893
+# (the Shader is the Highlighter's tip, 2.4, #400: picked on the Highlighter's card, its button held; its chip 2, its
+# default size, closes the card)
+expect editor.at.tool-picker is 1768 358
+touch down 1768 358
+wait 700
+touch up 1768 358
+wait 200
+expect editor.quicksize is highlighter
+tap panel quicksize.shader
+wait 200
+expect editor.quicksize is shader
+expect editor.quicksize.current is 2
+tap panel quicksize.2
+wait 200
+expect editor.quicksize is 0
 expect editor.tool is shader
 pen line 300 1600 1300 1600 40 0.6 0.6
 pen leave
