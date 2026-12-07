@@ -63,10 +63,11 @@ root/.update-failed                     an update KPM could not install: told at
 root/templates/                         pictures the owner copies in to use as paper, and PDFs, a template a page (Templates; Template PDFs, 2.2)
 root/photos/                            photos the owner copies in, each to be a page's paper (2.0; Photos)
 root/fonts/                             font files the owner copies in, for Classic's text (2.1.0-beta.2; Your own fonts)
+root/notes/                             text notes, plain .md files Files' New text note makes (2.4; Text notes)
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
 root/import/<Name>/                     page pictures to become a notebook at the next start (Imports)
 root/import/.annotate/                  a page KOReader sends to annotate, and its request (Annotated pages)
-root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/, each with its record (The trash)
+root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/ (2.4: and notes/), each with its record (The trash)
 root/trash/.grimoire-emptying/          what Empty trash is removing, out of every listing; gone when it ends (2.3; The trash)
 root/PDFs/                              the PDF mirror (an export, not data)
 root/.cache/pdf/<id>/                   the notebook PDF's page streams, disposable (2.1.0-beta.2)
@@ -813,6 +814,20 @@ with two it is left alone until the file changes (another key). A file that does
 afresh. It is read only when the entry at its name is a plain file of at most 1 KiB: a link there is not
 followed, a FIFO is not waited on, and anything else there is no guard file. Deleting it only forgets the
 strikes.
+
+### Text notes: `root/notes/` (2.4, issue #405)
+
+Plain text, UTF-8, one file a note: what the note screen shows is the file as it is, its markdown (headings,
+lists, tasks, `**bold**`) styled on screen and never rewritten. Files' New text note makes the folder when it is
+not there, and in it an empty `Note YYYY-MM-DD.md` (the date of the day it was made; ` 2` to ` 99` before `.md`
+when that name is taken), never over anything; a new note left empty is removed as it is left. Grimoire reads any
+`.md` or `.txt` file Files lists as a note (Grimoire's other folders' text files excepted, their `README.txt`
+among them), at most 256 KiB (262,144 bytes; a longer file is not opened), and writes one back only inside its
+folders for the user's files (`notes`, `import`, `templates`, `photos`, `fonts`): the Kindle's own folders, and a
+file that is not UTF-8, are read only. A note is written atomically (`<file>.tmp`, fsync, rename) a moment after
+typing stops and whenever the screen is left; a file read with CR LF line breaks is written back with CR LF. No
+other file goes with a note: nothing else in `notes/` is Grimoire's, and an older version leaves the folder alone
+(Files lists its files as other files).
 
 ### Imports: `root/import/<Name>/`
 
