@@ -178,7 +178,7 @@ fn download_begin(id: &[u8]) -> Option<usize> {
 // handed to a forked child. Each has its own buffer, so a new connection is never answered from
 // an older one's request, and a slow or idle one (browsers open spare connections) holds up
 // nobody.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClientState {
     Free,    // C_FREE
     Reading, // C_READING
@@ -206,6 +206,9 @@ struct Client {
     download: Option<usize>,
     /// once its answer is out, Draining rather than closed (an upload refused while its body may still come)
     drain: bool,
+    /// a Queued render's request as handle_request read it: the child (or, with no fork, start_renders) answers
+    /// this, the value it was classified by, and never reads the request again
+    target: Target,
 }
 impl Client {
     fn new() -> Client {
@@ -220,8 +223,23 @@ impl Client {
             seq: 0,
             download: None,
             drain: false,
+            target: Target::default(),
         }
     }
+}
+
+/// A request's target read once (target_read): `path` is the path with its %-escapes decoded, the one value that
+/// decides whether a render child answers the request (heavy), what the log shows and what route answers, in the UI
+/// process and in the child alike; `query` is the query as it came (each value is decoded where it is read).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Target {
+    /// a HEAD request: the answer without its body
+    head: bool,
+    path: Vec<u8>,
+    query: Vec<u8>,
+    /// the route's own words are spelled plainly in the path as it came (route_words_plain); a target that is not
+    /// is refused before it is classified
+    plain: bool,
 }
 
 /// Where the upload is (issue #175): one at a time.
@@ -290,6 +308,9 @@ struct State {
     download_next: u32,
     child_response: bool,
     child_head: bool,
+    /// start_renders answers a render in the UI process because the fork failed: the one time respond_made makes an
+    /// export outside a render child
+    export_here: bool,
     listen: i32,
     dpi: f32,
     gothic: bool,
@@ -324,6 +345,7 @@ impl Default for State {
             download_next: 0,
             child_response: false,
             child_head: false,
+            export_here: false,
             listen: -1,
             dpi: 300.0,
             gothic: true,
@@ -554,6 +576,7 @@ fn client_close(i: usize) {
         c.req[0] = 0;
         c.sent = 0;
         c.drain = false;
+        c.target = Target::default();
         buf_free(&mut c.out);
         // An upload's connection closed under it, however (the browser gone, a timeout, the server stopping): its bytes
         // go with it (the temporary file is removed as its Part drops). Its yes, when it came, ended it first.
@@ -934,12 +957,17 @@ impl Sink for ExactSink<'_> {
 /// at a time) and sends that with its length; with no room for a spool it makes the file twice, a
 /// first time to count it and a second time into the connection, which must give exactly that many
 /// bytes (a notebook saved between the two makings fails the download, never answers it with another
-/// length). A file past 4 GiB fails: its length is not said on the 32-bit Kindle. Anywhere but a render
-/// child (the fork failed: the export runs in-process) it is made into a Buf and answered as every
-/// answer is. `make` is told whether this is the first making of the file (the one that reports the
-/// pages made).
+/// length). A file past 4 GiB fails: its length is not said on the 32-bit Kindle. Outside a render child it
+/// is made only when the fork failed (start_renders' export_here): then into a Buf, answered as every answer
+/// is. Anywhere else in the UI process it is refused: every export route is heavy, so one asked for here is a
+/// request classified otherwise than it was routed. `make` is told whether this is the first making of the
+/// file (the one that reports the pages made).
 fn respond_made(ctype: &str, name: Option<&[u8]>, make: &mut dyn FnMut(&mut dyn Sink, bool) -> i32) {
     if !with(|s| s.child_response) {
+        if !with(|s| s.export_here) {
+            qlog!("httpd: an export was asked for outside a render child; refused");
+            return respond_text(500, tr("export failed"));
+        }
         let mut b = Buf::default();
         let rc = make(&mut BufSink(&mut b), true);
         if rc == 0 {
@@ -2077,18 +2105,11 @@ fn atoi(s: &[u8]) -> i32 {
     strtol10(s).clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
 
-fn route(path_in: &[u8]) {
-    let path_in = cbytes(path_in);
-    let mut query: Vec<u8> = Vec::new();
-    let mut raw = path_in;
-    if let Some(q) = path_in.iter().position(|&b| b == b'?') {
-        // strlcpy_q(query, q + 1, sizeof query)
-        let rest = &path_in[q + 1..];
-        query = rest[..rest.len().min(127)].to_vec();
-        raw = &path_in[..q];
-    }
-    let path = url_decode(raw);
-    let path = &path[..];
+/// The answer to a target as target_read read it: its path decoded once, as heavy classified it.
+fn route(t: &Target) {
+    // strlcpy_q(query, q + 1, sizeof query)
+    let query = t.query[..t.query.len().min(127)].to_vec();
+    let path = &t.path[..];
     if contains(path, b"..") {
         return respond_text(400, "bad path");
     }
@@ -2713,6 +2734,8 @@ pub fn httpd_upload_answer(serial: u32, import: bool) -> Option<Result<String, i
     Some(r)
 }
 
+/// Whether a request is a render, answered by a forked child: `path` is its target's decoded path (Target), the
+/// value route answers, so every export route is one.
 fn heavy(path: &[u8]) -> bool {
     if path.starts_with(b"/all.zip") || path.starts_with(b"/folder/") {
         return true;
@@ -2721,6 +2744,63 @@ fn heavy(path: &[u8]) -> bool {
         return false;
     }
     contains(path, b".pdf") || contains(path, b".zip") || (contains(path, b".png") && !contains(path, b"thumb.png"))
+}
+
+/// A request target (the request line's second word: a path and its query) read once: the path's %-escapes decoded,
+/// the query kept as it came. Everything after this reads the Target, never the request line again.
+fn target_read(raw: &[u8], head: bool) -> Target {
+    let raw = cbytes(raw);
+    let (spelled, query) = match raw.iter().position(|&b| b == b'?') {
+        Some(q) => (&raw[..q], raw[q + 1..].to_vec()),
+        None => (raw, Vec::new()),
+    };
+    let path = url_decode(spelled);
+    let plain = route_words_plain(spelled, &path);
+    Target { head, path, query, plain }
+}
+
+/// Whether the words of the route `path` names (the path decoded) stand as they are in `spelled` (the same path as it
+/// came). A %-escape, or a '+' (which url_decode reads as a space), may spell only a name a route carries: a folder's
+/// name before its ".zip", a font's name, a download's token, a notebook's id, a page's number. It never spells a
+/// route's own words ("/nb/", "/folder/", ".pdf", ".zip", ".png", "/studio", "/all.zip", the fixed pages), nor a '.'
+/// or '/' that would move where a name ends. A path so spelled names one route, read decoded or as it came.
+fn route_words_plain(spelled: &[u8], path: &[u8]) -> bool {
+    // `spelled` is `pre`, then a name, then `suf`, where the name decodes to what `path` has between the same words
+    fn named(spelled: &[u8], path: &[u8], pre: &[u8], suf: &[u8]) -> bool {
+        let words = pre.len() + suf.len();
+        spelled.len() >= words
+            && path.len() >= words
+            && spelled.starts_with(pre)
+            && spelled.ends_with(suf)
+            && path.starts_with(pre)
+            && path.ends_with(suf)
+            && url_decode(&spelled[pre.len()..spelled.len() - suf.len()]) == path[pre.len()..path.len() - suf.len()]
+    }
+    if path.starts_with(b"/folder/") {
+        let suf: &[u8] = if path.ends_with(b".zip") { b".zip" } else { b"" };
+        return named(spelled, path, b"/folder/", suf);
+    }
+    for pre in [&b"/font/"[..], b"/api/download/"] {
+        if path.starts_with(pre) {
+            return named(spelled, path, pre, b"");
+        }
+    }
+    if let Some(rest) = path.strip_prefix(b"/nb/") {
+        let Some(srest) = spelled.strip_prefix(b"/nb/") else { return false };
+        // the id runs to its first '.' or '/' (as route reads it) in both, and is the same id
+        let cut = |s: &[u8]| s.iter().position(|&b| b == b'.' || b == b'/').unwrap_or(s.len());
+        let (il, sl) = (cut(rest), cut(srest));
+        if url_decode(&srest[..sl]) != rest[..il] {
+            return false;
+        }
+        let (after, safter) = (&rest[il..], &srest[sl..]);
+        // after it the route's words as they are, but for a page's number in "/<n>.png"
+        if scan_page_png(after).is_some_and(|(_, end)| end == after.len()) {
+            return named(safter, after, b"/", b".png");
+        }
+        return safter == after;
+    }
+    spelled == path
 }
 
 // Milliseconds since t (signed, so a t taken a moment after `now` is not 49 days ago).
@@ -2765,8 +2845,9 @@ fn scan_request_line(req: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((method, s[b..i].to_vec()))
 }
 
-// Child side of a heavy request: render, send everything (blocking), exit.
-fn serve_in_child(c: usize, method: &[u8], path: &[u8]) -> ! {
+// Child side of a heavy request: render, send everything (blocking), exit. `t` is the target handle_request
+// classified, answered as it was classified.
+fn serve_in_child(c: usize, t: &Target) -> ! {
     work_pump_set(None); // the pens are Grimoire's to read (common.h), never a child's
     input_forget_signal_pipe(); // (its numbers are closed below, and the render's files take them)
     let keep = with(|s| s.cl[c].fd);
@@ -2809,9 +2890,9 @@ fn serve_in_child(c: usize, method: &[u8], path: &[u8]) -> ! {
     with(|s| {
         s.cur = c;
         s.child_response = true;
-        s.child_head = method == b"HEAD";
+        s.child_head = t.head;
     });
-    route(path);
+    route(t);
     // SAFETY: shutdown of the connection's write side, then _exit, which ends the child at once and
     // runs none of the parent's exit handlers or flushes (PORTING.md, The process model).
     unsafe {
@@ -2844,18 +2925,22 @@ fn handle_request(c: usize) {
         // address (as a page on another site would).
         return respond_text(400, tr("use the address shown on the Kindle"));
     }
+    // The target is read once: its decoded path classifies the request (a render or not, Live view or
+    // not, what the log shows) and is what route answers, here or in a render child.
+    let t = target_read(&path, head);
     // grimoire.log goes to public bug reports: a folder's name (the user's own words) stays out,
     // however the path is spelled, and so does anything that is not a plain path (a request in
     // proxy form carries this Kindle's address).
-    let shown = url_decode(&path);
-    // Nor does Live view's code or token, nor its query at all.
-    let live = shown.starts_with(b"/live") && (shown.len() == 5 || shown[5] == b'/' || shown[5] == b'?');
+    // Nor does Live view's code or token, nor its query at all (nor a '?' spelled as an escape: the
+    // log line comes before such a path is refused).
+    let live = t.path.starts_with(b"/live") && (t.path.len() == 5 || t.path[5] == b'/' || t.path[5] == b'?');
     let bare = &path[..path.iter().position(|&b| b == b'?').unwrap_or(path.len())];
-    // (the log is text: a byte that is not UTF-8 shows as U+FFFD there)
+    // (the log is text: a byte that is not UTF-8 shows as U+FFFD there; it shows the path as it came,
+    // which has no white space, never the decoded one)
     let logged_path: &[u8] = if path.first() != Some(&b'/') {
         b"(not a path)"
-    } else if shown.starts_with(b"/folder/") {
-        if shown.split(|&c| c == b'?').next().unwrap_or(&[]).ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" }
+    } else if t.path.starts_with(b"/folder/") {
+        if t.path.ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" }
     } else if live {
         bare
     } else {
@@ -2863,31 +2948,32 @@ fn handle_request(c: usize) {
     };
     let logged = String::from_utf8_lossy(logged_path).into_owned();
     qlog!("httpd: %s %s", &String::from_utf8_lossy(&method).into_owned(), &logged);
-    if heavy(&path) && owners() & HTTPD_SHARE == 0 {
-        route(&path); // (refused: no render for it)
+    if !t.plain {
+        // (a route's own words spelled with %-escapes: one spelling of each route is answered)
+        return respond_text(400, "bad path");
+    }
+    if heavy(&t.path) && owners() & HTTPD_SHARE == 0 {
+        route(&t); // (refused: no render for it)
         return;
     }
-    if heavy(&path) {
-        let query = path.iter().position(|&b| b == b'?');
-        let ext = path.windows(4).position(|w| w == b".pdf");
-        if method == b"GET" && path.starts_with(b"/nb/") {
-            if let (Some(ext), Some(query)) = (ext, query) {
-                let after = path.get(ext + 4).copied().unwrap_or(0);
-                if after == 0 || after == b'?' {
-                    if let Some(token) = query_get(&path[query + 1..], "progress", 64) {
-                        let d = download_begin(&token);
-                        with(|s| s.cl[c].download = d);
-                        if d.is_none() {
-                            return respond_text(400, "invalid or busy download identifier");
-                        }
-                    }
+    if heavy(&t.path) {
+        let pdf = t.path.windows(4).position(|w| w == b".pdf");
+        if !head && t.path.starts_with(b"/nb/") && pdf.is_some_and(|i| i + 4 == t.path.len()) {
+            if let Some(token) = query_get(&t.query, "progress", 64) {
+                let d = download_begin(&token);
+                with(|s| s.cl[c].download = d);
+                if d.is_none() {
+                    return respond_text(400, "invalid or busy download identifier");
                 }
             }
         }
-        with(|s| s.cl[c].st = ClientState::Queued); // start_renders() takes it from here; t0 = when the request came in
+        with(|s| {
+            s.cl[c].target = t;
+            s.cl[c].st = ClientState::Queued; // start_renders() takes it from here; t0 = when the request came in
+        });
         return;
     }
-    route(&path);
+    route(&t);
     if method == b"HEAD" {
         with(|s| keep_headers(&mut s.cl[c].out));
     }
@@ -2901,6 +2987,11 @@ fn peer_gone(fd: i32) -> bool {
     let r = unsafe { libc::recv(fd, &mut b as *mut u8 as *mut libc::c_void, 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
     let e = errno();
     r == 0 || (r < 0 && e != libc::EAGAIN && e != libc::EWOULDBLOCK && e != libc::EINTR)
+}
+
+/// The target a Queued render answers: the one handle_request classified it by.
+fn queued_target(c: usize) -> Target {
+    with(|s| s.cl[c].target.clone())
 }
 
 // Queued renders start oldest first while a child slot is free; one whose browser has gone is
@@ -2930,8 +3021,8 @@ fn start_renders() {
         if slot < 0 {
             return;
         }
-        let req = with(|s| cbytes(&s.cl[next].req[..s.cl[next].reqlen]).to_vec());
-        let (method, path) = scan_request_line(&req).unwrap_or_default();
+        // (the target handle_request classified: the child answers that, never the request read again)
+        let t = queued_target(next);
         with(|s| s.served += 1);
         let d = with(|s| s.cl[next].download);
         if let Some(d) = d {
@@ -2944,7 +3035,7 @@ fn start_renders() {
         let pid = unsafe { libc::fork() };
         if pid == 0 {
             crate::pdfimport::lock_close_in_child(); // (the import lock is the UI's: DESIGN.md 3.9)
-            serve_in_child(next, &method, &path);
+            serve_in_child(next, &t);
         }
         if pid > 0 {
             with(|s| {
@@ -2955,13 +3046,17 @@ fn start_renders() {
             continue;
         }
         qlog!("httpd: fork failed (%s), exporting in-process", &strerror(errno()));
-        with(|s| s.cur = next);
-        route(&path);
+        with(|s| {
+            s.cur = next;
+            s.export_here = true;
+        });
+        route(&t);
+        with(|s| s.export_here = false);
         if let Some(d) = d {
             with(|s| s.download_busy[d] = false);
             shared(d).state.store(DL_FAILED, SeqCst);
         }
-        if method == b"HEAD" {
+        if t.head {
             with(|s| keep_headers(&mut s.cl[next].out));
         }
     }
@@ -3472,12 +3567,142 @@ mod tests {
 
     #[test]
     fn renders_are_the_requests_that_take_a_child() {
+        let heavy_target = |t: &str| heavy(&target_read(t.as_bytes(), false).path);
         for yes in ["/all.zip", "/all.zip?x", "/folder/x", "/folder/", "/nb/id.pdf", "/nb/id.zip", "/nb/id/1.png", "/nb/id/1.png?f=2", "/nb/id.pdf?progress=1"] {
-            assert!(heavy(yes.as_bytes()), "{yes}");
+            assert!(heavy_target(yes), "{yes}");
         }
-        for no in ["/", "/nb/id", "/nb/id/studio", "/nb/id/thumb.png", "/nb/id/studio?p=2", "/font/x.zip", "/api/list.json", "/live", "/icon.svg", "/ALL.ZIP"] {
-            assert!(!heavy(no.as_bytes()), "{no}");
+        for no in ["/", "/nb/id", "/nb/id/studio", "/nb/id/thumb.png", "/nb/id/studio?p=2", "/font/x.zip", "/api/list.json", "/live", "/icon.svg", "/ALL.ZIP", "/nb/id?x=.pdf"] {
+            assert!(!heavy_target(no), "{no}");
         }
+    }
+
+    #[test]
+    fn a_target_is_decoded_once_and_its_route_words_are_plain() {
+        let t = target_read(b"/folder/Work%20%26%20%3CPlay%3E.zip?x=%31", true);
+        assert_eq!(t, Target { head: true, path: b"/folder/Work & <Play>.zip".to_vec(), query: b"x=%31".to_vec(), plain: true });
+        let plain = |raw: &str| target_read(raw.as_bytes(), false).plain;
+        // names a route carries may be spelled with escapes (and a '+' is a space there, as the C reads it)
+        for ok in [
+            "/", "/index.html", "/icon.svg?v=1", "/api/list.json", "/live", "/live/pair?code=123%20456", "/all.zip",
+            "/folder/Work%20%26%20%3CPlay%3E.zip", "/folder/a+b.zip", "/folder/a%2Ezip.zip", "/folder/x",
+            "/font/jersey10%2Ettf", "/api/download/%61b", "/nb/id", "/nb/id/", "/nb/a%62c.pdf", "/nb/id/%201.png",
+            "/nb/id/%2B1.png?f=2", "/nb/%zz", "/nb/id/studio?p=%32", "/nb/id/thumb.png", "http://10.0.0.1/",
+        ] {
+            assert!(plain(ok), "{ok}");
+        }
+        // a route's own words never are, nor a '.' or '/' that moves where a name ends
+        for no in [
+            "/%61ll.zip", "/all%2Ezip", "/all.zi%70", "/all.zip+", "/%2Fall.zip", "%2Fall.zip", "/index%2Ehtml", "/api/list%2Ejson",
+            "/live%2Fstream", "/l%69ve", "/fo%6Cder/x.zip", "/folder%2Fx.zip", "/folder/x%2Ezip", "/folder/x.zi%70",
+            "/f%6Fnt/x", "/api%2Fdownload/x", "/n%62/id.pdf", "/nb%2Fid.pdf", "/nb/id%2Epdf", "/nb/id.%70df", "/nb/id%2Ezip",
+            "/nb/id/1%2Epng", "/nb/id/1.pn%67", "/nb/id%2F1.png", "/nb/id/studi%6F", "/nb/id/thumb%2Epng",
+            "/nb/id%2Fthumb.png", "/nb/%2e%2e/x",
+        ] {
+            assert!(!plain(no), "{no}");
+        }
+    }
+
+    /// A path in parts: (bytes, whether they are a name the route carries rather than its own words).
+    type Spelled = &'static [(&'static str, bool)];
+    const RENDERS: [Spelled; 6] = [
+        &[("/all.zip", false)],
+        &[("/folder/", false), ("Work", true), (".zip", false)],
+        &[("/nb/", false), ("id", true), (".pdf", false)],
+        &[("/nb/", false), ("id", true), (".zip", false)],
+        &[("/nb/", false), ("id", true), ("/", false), ("12", true), (".png", false)],
+        &[("/nb/", false), ("id", true), ("/", false), ("3", true), (".png", false)],
+    ];
+
+    #[test]
+    fn every_render_spelled_any_way_is_a_render_or_refused() {
+        let esc = |b: u8, lower: bool| if lower { format!("%{b:02x}") } else { format!("%{b:02X}") };
+        for parts in RENDERS {
+            let path: String = parts.iter().map(|p| p.0).collect();
+            assert!(heavy(path.as_bytes()), "{path}");
+            // every byte spelled as an escape, one at a time (both cases of hex), then all of them at once
+            let mut spellings: Vec<(String, bool)> = Vec::new();
+            let mut at = 0;
+            for &(part, name) in parts.iter() {
+                for k in 0..part.len() {
+                    for lower in [false, true] {
+                        let b = path.as_bytes()[at + k];
+                        let s = format!("{}{}{}", &path[..at + k], esc(b, lower), &path[at + k + 1..]);
+                        spellings.push((s, name));
+                    }
+                }
+                at += part.len();
+            }
+            spellings.push((path.bytes().map(|b| esc(b, false)).collect(), false));
+            spellings.push((path.clone(), true));
+            for (s, plain) in spellings {
+                for q in ["", "?f=2", "?progress=ab"] {
+                    let raw = format!("{s}{q}");
+                    let t = target_read(raw.as_bytes(), false);
+                    // the decoded path is the one value, and it is a render however it was spelled
+                    assert_eq!(t.path, path.as_bytes(), "{raw}");
+                    assert!(heavy(&t.path), "{raw}");
+                    // a route's own words spelled otherwise are refused; a name so spelled is not
+                    assert_eq!(t.plain, plain, "{raw}");
+                }
+            }
+        }
+    }
+
+    /// handle_request on a request line in connection 0, with Share keeping the server.
+    fn handled(line: &str) -> (ClientState, Target, Vec<u8>) {
+        with(|s| {
+            s.owners = HTTPD_SHARE;
+            s.cl[0] = Client { st: ClientState::Reading, fd: -1, ..Client::new() };
+            let req = format!("{line}\r\n\r\n");
+            s.cl[0].req[..req.len()].copy_from_slice(req.as_bytes());
+            s.cl[0].reqlen = req.len();
+        });
+        handle_request(0);
+        with(|s| (s.cl[0].st, s.cl[0].target.clone(), s.cl[0].out.data.clone()))
+    }
+
+    /// The server's state back as it was before a test drove it (tests share a thread when they run one at a time).
+    fn state_reset() {
+        with(|s| *s = State::default());
+    }
+
+    #[test]
+    fn a_queued_render_answers_the_target_it_was_classified_by() {
+        for parts in RENDERS {
+            let path: String = parts.iter().map(|p| p.0).collect();
+            for (raw, head) in [(path.clone(), false), (format!("{path}?f=2"), true)] {
+                let method = if head { "HEAD" } else { "GET" };
+                let (st, t, _) = handled(&format!("{method} {raw} HTTP/1.0"));
+                assert_eq!(st, ClientState::Queued, "{raw}");
+                assert!(heavy(&t.path), "{raw}");
+                // what the child (or the in-process answer when the fork fails) routes is what was classified
+                assert_eq!(queued_target(0), target_read(raw.as_bytes(), head), "{raw}");
+                assert_eq!(queued_target(0).path, path.as_bytes(), "{raw}");
+            }
+            // a route's words spelled with an escape: refused here, never queued and never routed
+            let first_word = parts[0].0;
+            let raw = format!("%{:02X}{}{}", first_word.as_bytes()[0], &first_word[1..], &path[first_word.len()..]);
+            let (st, t, out) = handled(&format!("GET {raw} HTTP/1.0"));
+            assert_eq!(st, ClientState::Writing, "{raw}");
+            assert!(out.starts_with(b"HTTP/1.0 400 ") && out.ends_with(b"bad path\n"), "{raw}");
+            assert_eq!(t, Target::default(), "{raw}");
+        }
+        state_reset();
+    }
+
+    #[test]
+    fn an_export_is_made_in_the_ui_process_only_when_the_fork_failed() {
+        for raw in ["/all.zip", "/folder/x.zip"] {
+            with(|s| {
+                s.owners = HTTPD_SHARE;
+                s.cur = 0;
+                s.cl[0] = Client { st: ClientState::Reading, fd: -1, ..Client::new() };
+            });
+            route(&target_read(raw.as_bytes(), false));
+            let out = with(|s| s.cl[0].out.data.clone());
+            assert!(out.starts_with(b"HTTP/1.0 500 "), "{raw}: {}", String::from_utf8_lossy(&out));
+        }
+        state_reset();
     }
 
     #[test]

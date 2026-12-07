@@ -450,6 +450,23 @@ fn refusals_and_the_words_they_use() {
     check!(r.status() == "HTTP/1.0 400 Bad Request" && r.text() == "request too large\n");
     // a %xx that is not hex ends the path as a C string does
     check!(get("/nb/%zz").text() == "not found\n");
+    // a route's own words are spelled plainly (only a name it carries may be escaped): each route has one spelling
+    let (three, plain) = (b.three.id.as_str(), b.plain.id.as_str());
+    for p in [
+        "/%61ll.zip".to_string(),
+        "/all%2Ezip".to_string(),
+        "/%66older/Work.zip".to_string(),
+        "/folder/Work%2Ezip".to_string(),
+        format!("/nb/{three}%2Epdf"),
+        format!("/nb/{plain}.%7Aip"),
+        format!("/nb/{plain}/1%2Epng"),
+        format!("/nb/{plain}%2F1.png"),
+        format!("/n%62/{three}.pdf"),
+    ] {
+        let r = get(&p);
+        check!(r.status() == "HTTP/1.0 400 Bad Request" && r.text() == "bad path\n");
+    }
+    check!(get(&format!("/nb/{plain}/%31.png")).status() == "HTTP/1.0 200 OK");
 }
 
 fn the_server_counts_what_it_answers() {
