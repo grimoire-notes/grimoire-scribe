@@ -3,8 +3,10 @@
 # blank paper. Its live frames put only black dots on the panel, the page's own (each pixel black once its gray would
 # reach the dither's threshold there, the rest paper), so right after them the panel already shows the page as it
 # will settle (display.stale 0 over the word, read while the pen is still down), and the pause after writing sends
-# nothing (no refresh at all: editor.settles_quiet counts it). A charcoal line, a highlight and a Shader wash the
-# same (every stroke Ink edges does not draw Solid is in dots, but real ink's). The page is the strokes drawn afresh.
+# nothing (no refresh at all: editor.settles_quiet counts it). A charcoal line, a highlight, a Shader wash and a marker
+# line with a pause in it the same (every stroke Ink edges does not draw Solid is in dots but ink feel's, the wet Ink
+# pen's and the Spray's: the owner's ruling of 2026-12-07; the marker's real ink, its pool too). The page is the
+# strokes drawn afresh.
 # (A first stroke before them makes Undo available, which the panel shows with a refresh of its own.)
 # rust-only
 wait 3600
@@ -71,7 +73,7 @@ expect editor.settles_quiet is 3
 expect editor.settles_sent is 0
 expect display.stale.200.300.1200.1200 is 0
 expect editor.live_matches_render is 1
-# A highlight across the word and a Shader wash below it: in dots too (every stroke but real ink's), nothing sent
+# A highlight across the word and a Shader wash below it: in dots too (every stroke but ink feel's), nothing sent
 pentap panel tool-picker
 pentap 1504 727
 expect editor.tool is highlighter
@@ -107,4 +109,27 @@ expect display.inked.400.1590.800.20 not 0
 expect display.stale.200.300.1300.1400 is 0
 expect editor.live_matches_render is 1
 shot 03-highlight-and-shade
+# A marker line (its real ink, the marker's current tip) that stops a moment and pools: dots too, nothing sent
+pentap panel tool-picker
+pentap 1504 561
+expect editor.tool is marker
+pen down 300 1900 0.6 40 30
+pen move 500 1900 0.6 40 30
+pen move 700 1900 0.6 40 30
+wait 300
+pen move 700 1900 0.6 40 30
+wait 300
+pen move 701 1900 0.6 40 30
+pen move 900 1900 0.6 40 30
+pen move 1200 1900 0.6 40 30
+pen up 1200 1900
+pen leave
+wait 2000
+expect editor.strokes is 6
+expect editor.settles_quiet is 6
+expect editor.settles_sent is 0
+expect display.inked.300.1880.900.40 not 0
+expect display.stale.200.300.1300.1700 is 0
+expect editor.live_matches_render is 1
+shot 04-marker
 quit

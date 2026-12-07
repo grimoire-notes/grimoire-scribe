@@ -1561,9 +1561,10 @@ pub fn page_render_fingerprint_dots_with(e: InkEdges, second: &Canvas, third: &C
 }
 /// Dots's third page, what the ink page and Solid's second page do not hold: a pencil line, white ink of the pencil
 /// along it a pixel off (a dot restored whole or not at all), a charcoal line, a highlight across both and a Shader
-/// wash below them (both in dots at Dots), a real-ink marker line (Smooth under every setting: real ink's feel) and
-/// the precise eraser down through them all. So a later change of the dither, of how erasing restores a dot, or of
-/// what the gate leaves out (brush_ink_ruled), moves Dots's fingerprint.
+/// wash below them (both in dots at Dots), a real-ink marker line (in dots too), a wet Ink pen line (ink feel: as
+/// Smooth or Solid draws it under every setting) and the precise eraser down through them all. So a later change of
+/// the dither, of how erasing restores a dot, or of what the gate leaves out (brush_ink_ruled), moves Dots's
+/// fingerprint.
 #[doc(hidden)]
 pub fn page_dots_fingerprint_page() -> Box<Page> {
     let mut p = page_new(120, 88, PAPER_NARROW);
@@ -1602,6 +1603,12 @@ pub fn page_dots_fingerprint_page() -> Box<Page> {
         stroke_append(&mut marker, &PenSample { x: 14.0 + 8.0 * k as f32, y: 81.0, pressure: 0.6, t_ms: k * 30, ..Default::default() }, 300.0);
     }
     page_add(&mut p, marker);
+    let mut wet = stroke_new(TOOL_INK_PEN, &params(TOOL_INK_PEN), 0x5EED_041D);
+    stroke_mark_tip(&mut wet); // (the wet tip, the Ink pen's current one)
+    for k in 0..12 {
+        stroke_append(&mut wet, &PenSample { x: 14.0 + 8.0 * k as f32, y: 86.0, pressure: 0.6, t_ms: k * 30, ..Default::default() }, 300.0);
+    }
+    page_add(&mut p, wet);
     let mut across = stroke_new(TOOL_ERASER, &params(TOOL_ERASER), erase_seed(TOOL_ERASER, 0x0419));
     for k in 0..21 {
         stroke_append(&mut across, &PenSample { x: 80.0, y: 4.0 + 4.0 * k as f32, pressure: 0.5, t_ms: k * 8, ..Default::default() }, 300.0);

@@ -649,11 +649,12 @@ pub enum InkRule {
 /// - under both: the eraser, a tool this build does not know, a colour of a palette, and pixel art's cells (brush_cells:
 ///   the ballpoint's TIP_BALLPOINT_CELLS, issue #406, exact grays by design; their white runs are erase strokes, the
 ///   eraser's already);
-/// - under Dots: real ink's feel (issue #388), the tips whose ink pools where the pen dwells or lies in its own dots
-///   (brush_real_ink): the marker's real-ink tip, the Ink pen's wet tip and the Spray, every pattern. Ink edges keeps
-///   its own rule for them, as before: the wet Ink pen is Solid at the defaults, a stippled look never.
-/// Every other stroke the Solid rule does not take is Dots's, the highlighter (every tip) and the Shader among them
-/// (the owner's ruling of 2026-12-07). docs/DESIGN.md, Gray ink, lists them.
+/// - under Dots: ink feel (brush_ink_feel), the Ink pen's wet tip and the Spray, every pattern (the owner's ruling of
+///   2026-12-07, "dot feel on everything that's not ink feel"). Ink edges keeps its own rule for them, as before: the
+///   wet Ink pen is Solid at the defaults, the Spray never.
+/// Every other stroke the Solid rule does not take is Dots's: the highlighter (every tip), the Shader and the marker
+/// (every tip: real ink's, issue #388, whose pools show as denser dots, and the first) among them (the owner's rulings
+/// of 2026-12-07). docs/DESIGN.md, Gray ink, lists them.
 pub fn brush_ink_ruled(t: ToolKind, tip: u8, colour: u8, rule: InkRule) -> bool {
     if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
         return false;
@@ -662,16 +663,17 @@ pub fn brush_ink_ruled(t: ToolKind, tip: u8, colour: u8, rule: InkRule) -> bool 
     if brush_cells(t, tip) {
         return false;
     }
-    rule == InkRule::Solid || !brush_real_ink(t, tip)
+    rule == InkRule::Solid || !brush_ink_feel(t, tip)
 }
 
-/// Real ink's feel (issue #388), which Gray ink's Dots leaves as Smooth draws it (brush_ink_ruled): strokes of tool t
-/// with tip v that pool where the pen dwells (brush_pools: the marker's TIP_MARKER_INK, the Ink pen's TIP_INK_PEN_WET),
-/// and the Spray, whose blots pool their own way, every pattern. In page files: the marker's variant 1, the fineliner's
+/// Ink feel, which Gray ink's Dots leaves as Smooth draws it (brush_ink_ruled; the owner's ruling of 2026-12-07, "dot
+/// feel on everything that's not ink feel"): the Ink pen's wet tip (TIP_INK_PEN_WET, issue #388: a pen of ink, Solid
+/// at the defaults) and the Spray, every pattern (its blots its own dots already). Not the marker: its real-ink tip
+/// pools (brush_pools) in dots, denser where the pen dwelt, black where a pool is. In page files: the fineliner's
 /// variant 2 (TIP_FINELINER_INK_WET) and the marker's variants 2 to 6 (TIP_MARKER_SPRAY + pattern), which the reader
-/// gives back as these.
-pub fn brush_real_ink(t: ToolKind, v: u8) -> bool {
-    brush_pools(t, v) || t == TOOL_SPRAY
+/// gives back as these. (brush_pools, which says what pools, is another question and stays as it is.)
+pub fn brush_ink_feel(t: ToolKind, v: u8) -> bool {
+    (t == TOOL_INK_PEN && v == TIP_INK_PEN_WET) || t == TOOL_SPRAY
 }
 
 /// The rule, written once: whether a stroke of tool t, tip variant `tip`, settings p and colour byte (a stroke's
@@ -688,7 +690,8 @@ pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool
     // pass the rule below and turn black)
     let lk = look_of(t, tip);
     // (real ink's dots, the marker's and the Spray's, are their grays: never Solid, which would make them black; nor
-    // the Shader's wash, a light gray by design, issue #400, however dark Pen feel makes it: Gray ink's alone)
+    // the Shader's wash, a light gray by design, issue #400, however dark Pen feel makes it: Gray ink's alone, as the
+    // marker's real-ink tip is)
     if lk.stipple || lk.wash {
         return false;
     }
@@ -698,9 +701,9 @@ pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool
 }
 
 /// Gray ink's rule (2.4, #418): whether such a stroke is drawn in dots when Gray ink is Dots. Every stroke the gate
-/// takes for Dots that the Solid rule does not: the pencils, charcoal, the highlighter (every tip), the Shader, and a
-/// pen turned down to a light gray or given grain or Tilt lightens; never real ink's tips (brush_real_ink). A solid
-/// pen's stroke follows Ink edges alone, Smooth or Solid.
+/// takes for Dots that the Solid rule does not: the pencils, charcoal, the highlighter (every tip), the Shader, the
+/// marker's real-ink tip, and a pen turned down to a light gray or given grain or Tilt lightens; never ink feel
+/// (brush_ink_feel). A solid pen's stroke follows Ink edges alone, Smooth or Solid.
 pub fn brush_ink_dots(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool {
     brush_ink_ruled(t, tip, colour, InkRule::Dots) && !brush_ink_solid(t, tip, p, colour)
 }

@@ -2,8 +2,9 @@
 // stroke_dots): with Dots a gray stroke (every stroke the per-stroke gate takes that is not a solid pen's) draws as the
 // page's ordered dither of its Smooth drawing against the pixels before it (a pixel goes to 0 once its Smooth value is
 // at or below its share of what was there, any other keeps its value), every way a page is drawn gives the same
-// pixels, the Shader's wash is dots as dense as its gray, the exclusions (real ink's tips, pixel art's cells) draw as
-// with Smooth, an erase stroke restores a dot whole or not at all, and exports draw Smooth. Smooth is the renderer as
+// pixels, the Shader's wash is dots as dense as its gray, the marker's real ink is dots denser where it pooled, the
+// exclusions (ink feel: the wet Ink pen and the Spray; pixel art's cells) draw as with Smooth, an erase stroke restores
+// a dot whole or not at all, and exports draw Smooth. Smooth is the renderer as
 // before (test_golden's tables and fingerprint, test_ink_edges).
 #![allow(clippy::needless_range_loop)]
 #[path = "testlib/mod.rs"]
@@ -115,11 +116,11 @@ fn backgrounds(w: i32, h: i32) -> Vec<(&'static str, Canvas)> {
     out
 }
 
-// The gray strokes Dots draws, each with a name: the pencils and charcoal, the highlighter (each tip), the Shader, and
-// the solid pens turned down to a light gray, given grain or shaded by tilt.
+// The gray strokes Dots draws, each with a name: the pencils and charcoal, the highlighter (each tip), the Shader, the
+// marker's real ink, and the solid pens turned down to a light gray, given grain or shaded by tilt.
 fn gray_strokes(w: i32, h: i32) -> Vec<(String, Box<Stroke>)> {
     let mut v = Vec::new();
-    for (i, t) in [TOOL_PENCIL, TOOL_MECH_PENCIL, TOOL_CHARCOAL, TOOL_HIGHLIGHTER, TOOL_SHADER].into_iter().enumerate() {
+    for (i, t) in [TOOL_PENCIL, TOOL_MECH_PENCIL, TOOL_CHARCOAL, TOOL_HIGHLIGHTER, TOOL_SHADER, TOOL_MARKER].into_iter().enumerate() {
         for (j, &(p0, p1)) in [(0.15, 0.15), (0.5, 0.5), (1.0, 1.0), (0.05, 0.95)].iter().enumerate() {
             v.push((format!("{} at {p0}..{p1}", tool_name(t)), wave(t, &params(t), 100 + i as u32 * 10 + j as u32, w, h, h as f32 * 0.5, p0, p1, 35.0, 25.0)));
         }
@@ -143,35 +144,43 @@ fn gray_strokes(w: i32, h: i32) -> Vec<(String, Box<Stroke>)> {
     v
 }
 
-// The gate and the rules at the defaults (the owner's rule of 2026-12-07: every stroke in dots but real ink's): Dots
-// takes the pencils, charcoal, the highlighter (every tip) and the Shader, and a solid pen only turned down to a light
-// gray, given grain or shaded by tilt; never a solid pen as it is (Ink edges' alone). The gate leaves out, for both
-// settings, pixel art's cells (the ballpoint's tip 1), a colour of a palette, the eraser and a tool this build does not
-// know; for Dots alone, real ink's tips (brush_real_ink: the marker's real-ink tip, the Ink pen's wet tip, the Spray),
-// at any darkness and texture, which keep Ink edges' rule (the wet Ink pen Solid at the defaults). The Shader is never
-// Solid, however dark Pen feel makes it.
+// The gate and the rules at the defaults (the owner's rulings of 2026-12-07: "dot feel on everything that's not ink
+// feel"): Dots takes the pencils, charcoal, the highlighter (every tip), the Shader and the marker's real ink, and a
+// solid pen only turned down to a light gray, given grain or shaded by tilt; never a solid pen as it is (Ink edges'
+// alone, the marker's first tip among them). The gate leaves out, for both settings, pixel art's cells (the
+// ballpoint's tip 1), a colour of a palette, the eraser and a tool this build does not know; for Dots alone, ink feel
+// (brush_ink_feel: the Ink pen's wet tip and the Spray), at any darkness and texture, which keep Ink edges' rule (the
+// wet Ink pen Solid at the defaults). The Shader and the marker's real ink are never Solid, however dark Pen feel makes
+// them.
 fn the_gate_and_the_rule() {
     let gray = [TOOL_PENCIL, TOOL_MECH_PENCIL, TOOL_CHARCOAL, TOOL_HIGHLIGHTER, TOOL_SHADER];
-    let real = [(TOOL_MARKER, TIP_MARKER_INK), (TOOL_INK_PEN, TIP_INK_PEN_WET)];
+    let real = [(TOOL_INK_PEN, TIP_INK_PEN_WET)];
     for t in 0..TOOL_COUNT as i32 {
         let t = ToolKind(t);
         let p = params(t);
         let tip = brush_tip_current(t);
         let want = gray.contains(&t);
-        check!(brush_ink_dots(t, tip, &p, 0) == want);
+        check!(brush_ink_dots(t, tip, &p, 0) == (want || t == TOOL_MARKER));
         check!(brush_ink_dots(t, TIP_FIRST, &p, 0) == want);
         check!(!(brush_ink_dots(t, tip, &p, 0) && brush_ink_solid(t, tip, &p, 0)));
         check!(!brush_ink_dots(t, tip, &p, 3) && !brush_ink_solid(t, tip, &p, 3));
         for v in 0..16u8 {
-            check!(brush_real_ink(t, v) == (real.contains(&(t, v)) || t == TOOL_SPRAY));
+            check!(brush_ink_feel(t, v) == (real.contains(&(t, v)) || t == TOOL_SPRAY));
         }
     }
     for tip in [TIP_HIGHLIGHTER_VERTICAL, TIP_HIGHLIGHTER_HORIZONTAL] {
         check!(brush_ink_dots(TOOL_HIGHLIGHTER, tip, &params(TOOL_HIGHLIGHTER), 0));
     }
-    // the marker's first tip is a solid pen; its real-ink tip is neither (stippled: never Solid; real ink: never dots)
+    // the marker's first tip is a solid pen (Ink edges' alone); its real-ink tip is Dots's (stippled: never Solid), at
+    // any darkness, and still pools (brush_pools)
     check!(brush_ink_solid(TOOL_MARKER, TIP_FIRST, &params(TOOL_MARKER), 0) && !brush_ink_dots(TOOL_MARKER, TIP_FIRST, &params(TOOL_MARKER), 0));
-    check!(!brush_ink_dots(TOOL_MARKER, TIP_MARKER_INK, &params(TOOL_MARKER), 0) && !brush_ink_solid(TOOL_MARKER, TIP_MARKER_INK, &params(TOOL_MARKER), 0));
+    let mut dark_marker = params(TOOL_MARKER);
+    dark_marker.opacity_min = 1.0;
+    dark_marker.opacity_max = 1.0;
+    for p in [params(TOOL_MARKER), dark_marker] {
+        check!(brush_ink_dots(TOOL_MARKER, TIP_MARKER_INK, &p, 0) && !brush_ink_solid(TOOL_MARKER, TIP_MARKER_INK, &p, 0));
+    }
+    check!(brush_pools(TOOL_MARKER, TIP_MARKER_INK) && brush_pools(TOOL_INK_PEN, TIP_INK_PEN_WET) && !brush_ink_feel(TOOL_MARKER, TIP_MARKER_INK));
     // the wet Ink pen is Solid at the defaults, as before
     check!(brush_ink_solid(TOOL_INK_PEN, TIP_INK_PEN_WET, &params(TOOL_INK_PEN), 0));
     // the exclusions of both settings, at any darkness and texture
@@ -190,7 +199,7 @@ fn the_gate_and_the_rule() {
         check!(!brush_ink_dots(t, tip, &p, 0) && !brush_ink_solid(t, tip, &p, 0));
     }
     check!(brush_ink_dots(TOOL_BALLPOINT, TIP_FIRST, &light, 0));
-    // Dots's alone: real ink's tips, turned light, given grain or shaded, are never dots, and are the Solid rule's
+    // Dots's alone: ink feel, turned light, given grain or shaded, is never dots, and is the Solid rule's
     let mut light_ink = params(TOOL_INK_PEN);
     light_ink.opacity_min = 0.2;
     light_ink.opacity_max = 0.3;
@@ -209,7 +218,7 @@ fn the_gate_and_the_rule() {
             check!(!brush_ink_dots(t, tip, &p, 0));
         }
     }
-    check!(brush_ink_dots(TOOL_INK_PEN, TIP_FIRST, &light_ink, 0)); // (the Ink pen's first tip is no real ink)
+    check!(brush_ink_dots(TOOL_INK_PEN, TIP_FIRST, &light_ink, 0)); // (the Ink pen's first tip is no ink feel)
     let mut dark = params(TOOL_SHADER);
     dark.opacity_min = 1.0;
     dark.opacity_max = 1.0;
@@ -269,8 +278,8 @@ fn dots_are_the_dither_of_smooth() {
     check!(crossed > 200_000);
 }
 
-// The exclusions draw at Dots exactly as at Smooth, over pencil dots, solid ink and a ruled paper's lines: real ink's
-// tips (the marker's real-ink tip, the Spray in each pattern, the wet Ink pen turned light or given grain), pixel art's
+// The exclusions draw at Dots exactly as at Smooth, over pencil dots, solid ink and a ruled paper's lines: ink feel (the
+// Spray in each pattern, the wet Ink pen at the defaults, turned light or given grain), pixel art's
 // cells (a ballpoint stroke with TIP_BALLPOINT_CELLS, issue #406: each cell its exact gray) and their white runs (white
 // ink of the ballpoint's texture with that tip: solid white), a colour of a palette, and the solid pens with Ink edges
 // at Smooth.
@@ -284,9 +293,6 @@ fn the_exclusions_draw_smooth() {
         }
     }
     let mut strokes: Vec<(String, Box<Stroke>, bool)> = Vec::new();
-    for (j, &(p0, p1)) in [(0.2f32, 0.2f32), (0.6, 0.6), (0.1, 1.0)].iter().enumerate() {
-        strokes.push((format!("real ink's marker at {p0}..{p1}"), wave(TOOL_MARKER, &params(TOOL_MARKER), 30 + j as u32, w, h, h as f32 * 0.5, p0, p1, 30.0, 40.0), false));
-    }
     for v in 0..SPRAY_PATTERNS {
         let mut s = wave(TOOL_SPRAY, &params(TOOL_SPRAY), 40 + v as u32, w, h, h as f32 * 0.5, 0.3, 1.0, 0.0, 0.0);
         s.ext[2] = (s.ext[2] & 0xF0) | v;
@@ -301,6 +307,13 @@ fn the_exclusions_draw_smooth() {
         check!(stroke_tip(&s) == TIP_INK_PEN_WET);
         strokes.push((format!("the wet Ink pen, {what}"), s, false));
     }
+    // (at the defaults, written slowly so it pools: Solid's with Ink edges at Solid, Smooth's at Smooth)
+    let mut slow = stroke_new(TOOL_INK_PEN, &params(TOOL_INK_PEN), 51);
+    stroke_mark_tip(&mut slow);
+    for k in 0..40 {
+        stroke_append(&mut slow, &PenSample { x: 20.0 + 5.5 * k as f32, y: 100.0, pressure: 0.6, t_ms: k * 40, ..Default::default() }, DPI);
+    }
+    strokes.push(("the wet Ink pen at the defaults, slow".into(), slow, true));
     for opacity in [1.0f32, 0.3] {
         let mut prm = params(TOOL_BALLPOINT);
         prm.opacity_max = opacity;
@@ -422,8 +435,54 @@ fn the_shader_reads_as_a_shade() {
     check!(differ > 200);
 }
 
+// The marker's real ink in dots (the owner's ruling of 2026-12-07): a marker stroke at the defaults, quick, then still
+// for 600 ms, then quick again. Its body is dots (0 or white, nothing else: no gray for the pause after writing to send
+// again), its pool is denser black than its quick body by far, and the middle of a full pool lands black.
+fn the_marker_pools_in_dots() {
+    let (w, h) = (360, 200);
+    let mut s = stroke_new(TOOL_MARKER, &params(TOOL_MARKER), 41);
+    stroke_mark_tip(&mut s);
+    check!(stroke_tip(&s) == TIP_MARKER_INK && stroke_may_be_dots(&s));
+    let mut t = 0u32;
+    let mut put = |s: &mut Stroke, x: f32, dt: u32| {
+        t += dt;
+        stroke_append(s, &PenSample { x, y: 100.0, pressure: 0.6, t_ms: t, ..Default::default() }, DPI);
+    };
+    for k in 0..20 {
+        put(&mut s, 30.0 + 6.0 * k as f32, 4);
+    }
+    for _ in 0..12 {
+        put(&mut s, 150.0, 50);
+    }
+    for k in 1..20 {
+        put(&mut s, 150.0 + 8.0 * k as f32, 4);
+    }
+    let share = |c: &Canvas, x0: i32, x1: i32, y0: i32, y1: i32| {
+        let mut n = 0;
+        let mut black = 0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                n += 1;
+                black += (c.px[(y * w + x) as usize] == 0) as i32;
+            }
+        }
+        black as f64 / n as f64
+    };
+    for l in DOTS {
+        let mut c = canvas(w, h);
+        draw(&mut c, &s, l, None);
+        check!(c.px.iter().all(|&v| v == 0 || v == 255) && c.px.contains(&0));
+        let body = share(&c, 50, 120, 97, 104);
+        let pool = share(&c, 147, 154, 97, 104);
+        check!(pool >= body + 0.3 && pool >= 0.9);
+        if pool < body + 0.3 || pool < 0.9 {
+            eprintln!("  the marker at {l:?}: its pool {pool:.3} black, its body {body:.3}");
+        }
+    }
+}
+
 // The Shader as the Highlighter's tip (#400 with #418): the pen the tip gives is the Shader's own kind still
-// (TOOL_SHADER in memory), and the gate takes it as before: Dots's, never Solid's, never real ink's. Its page file holds
+// (TOOL_SHADER in memory), and the gate takes it as before: Dots's, never Solid's, never ink feel's. Its page file holds
 // it as the highlighter's variant 3 and reads it back as the Shader, so a stroke drawn with the tip, saved and read
 // again, draws as the stroke drawn: its wash at Smooth, black dots and paper alone at Dots.
 fn the_shader_tip_keeps_its_gate() {
@@ -434,7 +493,7 @@ fn the_shader_tip_keeps_its_gate() {
     let prm = st.tools[pen.0 as usize];
     check!(pen == TOOL_SHADER && picker_tool(pen) == TOOL_HIGHLIGHTER);
     check!(brush_ink_ruled(pen, TIP_FIRST, 0, InkRule::Solid) && brush_ink_ruled(pen, TIP_FIRST, 0, InkRule::Dots));
-    check!(!brush_real_ink(pen, TIP_FIRST) && !brush_ink_solid(pen, TIP_FIRST, &prm, 0) && brush_ink_dots(pen, TIP_FIRST, &prm, 0));
+    check!(!brush_ink_feel(pen, TIP_FIRST) && !brush_ink_solid(pen, TIP_FIRST, &prm, 0) && brush_ink_dots(pen, TIP_FIRST, &prm, 0));
     let (w, h) = (360, 200);
     let mut s = stroke_new(pen, &prm, 77);
     stroke_mark_tip(&mut s);
@@ -762,7 +821,8 @@ fn smooth_is_as_before() {
 }
 
 // Dots's fingerprint covers how dots are made: its third page (page_dots_fingerprint_page) drawn with the dots as Ink
-// edges' Solid would draw them, or with white ink restoring dots as Smooth does, gives another fingerprint.
+// edges' Solid would draw them, or with white ink restoring dots as Smooth does, gives another fingerprint. The page
+// has the marker's real ink in dots and the wet Ink pen as ink feel.
 fn dots_fingerprint_follows_the_dither_and_erasing() {
     let second = page_solid_fingerprint_page();
     let third = page_dots_fingerprint_page();
@@ -805,6 +865,8 @@ fn dots_fingerprint_follows_the_dither_and_erasing() {
             }
         });
         check!(soft3.px != now3.px && page_render_fingerprint_dots_with(l.edges, &now2, &soft3) != fp);
+        check!(third.strokes.iter().any(|s| s.tool == TOOL_MARKER && stroke_may_be_dots(s)));
+        check!(third.strokes.iter().any(|s| s.tool == TOOL_INK_PEN && !stroke_may_be_dots(s)));
     }
 }
 
@@ -848,6 +910,7 @@ fn test_gray_ink() {
     run!(dots_are_the_dither_of_smooth);
     run!(the_exclusions_draw_smooth);
     run!(the_shader_reads_as_a_shade);
+    run!(the_marker_pools_in_dots);
     run!(the_shader_tip_keeps_its_gate);
     run!(erasing_over_dots);
     run!(dots_draw_the_same_every_way);

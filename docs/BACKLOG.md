@@ -7,8 +7,8 @@ why. Newest decisions first within each section.
 ## Gray ink (2.4, issue #418): what waits, and what is for the owner
 
 Built on branch 418-dots: Settings > Pen > Gray ink, Dots (the default) or Smooth; with Dots every stroke Ink edges
-does not draw Solid is page-fixed black dots with no second pass, but real ink's tips and pixel art's cells (the
-owner's rule of 2026-12-07; docs/DESIGN.md, Brush model, Gray ink). Waiting:
+does not draw Solid is page-fixed black dots with no second pass, but ink feel's (the wet Ink pen, the Spray) and
+pixel art's cells (the owner's rulings of 2026-12-07; docs/DESIGN.md, Brush model, Gray ink). Waiting:
 
 - **Strokes over strokes**: the page's one screen means the same gray over itself adds no dots (two Shader passes, two
   pencil lines of one pressure crossing), where Smooth darkens. A phase of its own per stroke (from its seed) would

@@ -349,19 +349,23 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   With Dots every stroke Ink edges does not draw Solid lands on the page as black dots, with no second pass: its live
   frames already put on the panel what the page holds, and the pause after writing sends nothing (the settle is judged
   against the panel's record, editor.rs `settle_solid`, as with Ink edges at Solid; the probe `editor.settles_quiet`
-  counts it). The owner's rule (2026-12-07): every stroke in dots but real ink's, and the option kept.
+  counts it). The owner's rulings (2026-12-07): every stroke in dots but ink feel's ("dot feel on everything that's not
+  ink feel"), and the option kept.
   - Which strokes: one per-stroke gate for both settings, brush.rs `brush_ink_ruled(t, tip, colour, rule)`, its
     exclusions written there alone. Under both settings it leaves to Smooth the eraser and erase strokes (they restore,
     below), a tool this build does not know, a colour of a palette (a stroke's ext[0] not 0), and pixel art's cells
     (`brush_cells`: the ballpoint's tip variant 1, #406, exact grays by design, and their white runs, which are erase
-    strokes; the one place either setting leaves them out, page.rs `stroke_ruled`). Under Dots alone it leaves out real ink's feel (#388,
-    `brush_real_ink`): the marker's real-ink tip (`TIP_MARKER_INK`, the marker's variant 1 in page files), the Ink
-    pen's wet tip (`TIP_INK_PEN_WET`, the fineliner's variant 2 in files, `TIP_FINELINER_INK_WET`) and the Spray,
-    every pattern (the marker's variants 2 to 6 in files). Those draw as Smooth does; Ink edges keeps its own rule for
-    them (the wet Ink pen Solid at the defaults, a stippled look never). Dots's rule, `brush_ink_dots`, is every stroke
-    the gate takes for Dots that `brush_ink_solid` does not: at the defaults the pencils, charcoal, the highlighter
-    (every tip) and the Shader, and any pen turned down to a light gray or given grain or Tilt lightens. A solid pen's
-    stroke follows Ink edges alone.
+    strokes; the one place either setting leaves them out, page.rs `stroke_ruled`). Under Dots alone it leaves out ink
+    feel (`brush_ink_feel`): the Ink pen's wet tip (`TIP_INK_PEN_WET`, the fineliner's variant 2 in files,
+    `TIP_FINELINER_INK_WET`, #388) and the Spray, every pattern (the marker's variants 2 to 6 in files), its blots its
+    own dots already. Those draw as Smooth does; Ink edges keeps its own rule for them (the wet Ink pen Solid at the
+    defaults, the Spray never). Dots's rule, `brush_ink_dots`, is every stroke the gate takes for Dots that
+    `brush_ink_solid` does not: at the defaults the pencils, charcoal, the highlighter (every tip), the Shader and the
+    marker's real-ink tip (`TIP_MARKER_INK`, the marker's variant 1 in page files: stippled, so never Solid), and any
+    pen turned down to a light gray or given grain or Tilt lightens. The marker's real ink still pools
+    (`brush_pools`, which says what pools and is not the gate): a slow hand's darker body is denser dots, and a pool,
+    near black, lands almost all black. A solid pen's stroke follows Ink edges alone (the marker's first tip among
+    them, Solid at the defaults).
   - The dither: the page's 8x8 ordered dither (brush.rs `HALFTONE`, the table of the Spray's halftone, the Shader's
     levels and page.rs `OPACITY_DITHER`), indexed by page pixel (x mod 8, y mod 8), the same for every stroke. A
     dotted stroke is the solid deposit with a threshold per pixel: it keeps its Smooth values in its `SolidShadow`, and
