@@ -255,7 +255,8 @@ the paper, so a scoped erase stroke draws exactly what an ordinary one draws.
   floor of g instead of the paper. With no marker of g before it, it is an ordinary erase stroke. Since
   it restores never past its target, a scoped erase stroke never lightens a pixel past its floor.
 - Ink always keeps ext[1] = 0, so deleting ink never moves a floor. Markers are never selected, and the
-  stroke eraser never removes an erase stroke (1.1 on).
+  stroke eraser never removes an erase stroke (1.1 on), but for pixel art's white runs, which are content
+  (2.4; Cell strokes).
 - A writer takes a layer no stroke of the page uses (nor any stroke an undo or redo could bring back).
   All 255 in use: the paste or move is refused ("Too many moved groups on this page: paste
   elsewhere.").
@@ -486,8 +487,8 @@ turns): a piece of 64 x 64 cells at most 4,160 and one of 128 x 128 at most 16,5
 page format, its version and the tool ids do not change.
 
 Ink edges at Solid leaves a cell stroke's gray as it is: it is never a solid pen's stroke. A white run is content,
-not an eraser: the lasso selects it as it selects ink (never carried as erasing with other ink), and compaction keeps
-it and the ink it covers. The exact-area lasso takes a cell stroke whole (never cuts it), Apply pen changes its gray alone (the darkest gray of the pen applied,
+not an eraser: the lasso selects it as it selects ink (never carried as erasing with other ink), the stroke eraser
+takes it as it takes ink, and compaction keeps it and the ink it covers. The exact-area lasso takes a cell stroke whole (never cuts it), Apply pen changes its gray alone (the darkest gray of the pen applied,
 1 to 15; white cells stay white), and a resize steps its cells' side in whole steps of 0.625 mm, so its cells stay
 cells of the page's grid (docs/DESIGN.md, Pixel art). Its bounding box (the stroke record's) is the union of the cells
 it fills. Drawing it takes a fill of each cell its walk passes, which the drawing-work bound of a sticker counts cell
@@ -2586,7 +2587,7 @@ code at the tags:
 | new data (2.4) | 2.3 and before |
 |---|---|
 | a cell stroke (the ballpoint with tip variant 1) | a variant they do not know: drawn with the ballpoint's current tip (2.0.0-beta.5 on), a ballpoint line through its first and last cells' centres, a cell wide, with round ends (the corners of each run's end cells left out) and the ballpoint's soft edge, at about its gray; its byte kept as written on their saves (1.0.0-beta.2 on), and its page left out of compaction. 2.3 with Ink edges at Solid draws the four darkest grays (levels 12 to 15, 51 and darker) black. Their exact-area lasso may cut one (they take it as a line); the pieces keep the variant, and 2.4 draws each piece as the cells between its ends. Back in 2.4 the page draws its cells again |
-| a white run (white ink of the ballpoint's texture with tip variant 1: a white cell, or the base under painted cells) | the same: a white line with round ends, of the ballpoint's texture, which gives the paper back (the paper's lines show through it) where 2.4 paints solid white; their lasso takes it as white ink (not selected alone, carried after selected ink) |
+| a white run (white ink of the ballpoint's texture with tip variant 1: a white cell, or the base under painted cells) | the same: a white line with round ends, of the ballpoint's texture, which gives the paper back (the paper's lines show through it) where 2.4 paints solid white; their lasso takes it as white ink (not selected alone, carried after selected ink), and their stroke eraser leaves it |
 | either, re-saved by 1.0.0-beta | written with 0 0 0 in the ext bytes: a plain ballpoint line (or white ink) from then on, in every version, 2.4 too |
 
 What 2.3 and the versions before it do with stickers (2.4, issue #403):

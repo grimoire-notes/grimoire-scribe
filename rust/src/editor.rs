@@ -5809,7 +5809,10 @@ fn dark_near(s_ed: &EditorState, dpi: f32, s: &Stroke, paper: &SharedPaper, rr: 
 // INK_SHOWS somewhere in that reach, as page_droppable tells ink that matters. Both are drawn afresh
 // from the page as it is now (without the strokes this sweep took off, which the page canvas may
 // still show), over the page canvas, which gets its own pixels back. 1 or 0; -1 out of memory.
-fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> i32 {
+// Pixel art (issue #406): `over` (cover_taken) is drawn over both, as it hid stroke i when the sweep began, and a
+// white run (`white`) is judged as black ink in its place would be, since white over white paper shows no
+// difference: its cells show where no later eraser took them away and nothing later covers them.
+fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, white: bool, over: Vec<Box<Stroke>>) -> i32 {
     let dpi = a.dpi;
     let s = ed(a);
     let mut keep = Canvas::default();
@@ -5823,6 +5826,20 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     let ip = s.page_ix().unwrap();
     let pc = &mut s.page_canvas;
     let page = s.hist[ip].page.as_deref_mut().unwrap();
+    let n0 = page.strokes.len();
+    if page.strokes.try_reserve(over.len()).is_err() {
+        return -1;
+    }
+    page.strokes.extend(over); // (taken off again below)
+    // (a white run's black stand-in: the same cells as ink of the darkest gray, swapped back below)
+    let own = white.then(|| {
+        let w = page_remove(page, i);
+        let mut b = w.clone();
+        b.tool = TOOL_BALLPOINT;
+        (b.params.opacity_min, b.params.opacity_max) = (1.0, 1.0);
+        page_insert(page, i, b);
+        w
+    });
     canvas_blit(&mut keep, pc, rr, 0, 0); // (put back below)
     page_render(pc, page, rr, dpi);
     canvas_blit(&mut with, pc, rr, 0, 0);
@@ -5830,7 +5847,8 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     // page_insert cannot fail).
     let st = page_remove(page, i);
     page_render(pc, page, rr, dpi);
-    page_insert(page, i, st);
+    page_insert(page, i, own.unwrap_or(st));
+    page.strokes.truncate(n0);
     let mut shows = false;
     let mut y = 0;
     while y < rr.h && !shows {
@@ -5851,6 +5869,22 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     shows as i32
 }
 
+// The copies of the white runs (pixel art, issue #406) this sweep has taken off the page that lay over stroke i when
+// it began (after it in s.snap, the page's order then) and meet r: what hid stroke i there. Judged with them, ink a
+// piece covered stays hidden while the piece is erased, rather than going with it in the same sweep.
+fn cover_taken(s: &EditorState, i: usize, r: Rect) -> Vec<Box<Stroke>> {
+    let near: Vec<&Box<Stroke>> = s.removed.iter().filter(|w| stroke_white_cells(w) && rect_overlaps(w.bbox, r)).collect();
+    if near.is_empty() {
+        return Vec::new();
+    }
+    let id = stroke_id(&s.open_page().unwrap().strokes[i]);
+    let Some(at) = s.snap.iter().position(|&x| x == id) else { return Vec::new() };
+    // (one pass over the snapshot, however many runs a large piece has near: a set of theirs, then of those later)
+    let ids: std::collections::HashSet<StrokeId> = near.iter().map(|w| stroke_id(w)).collect();
+    let later: std::collections::HashSet<StrokeId> = s.snap[at + 1..].iter().copied().filter(|x| ids.contains(x)).collect();
+    near.into_iter().filter(|w| later.contains(&stroke_id(w))).cloned().collect()
+}
+
 // Whether the stroke eraser's segment (x0, y0)-(x1, y1), r wide each side, touches ink of stroke i
 // (page px) that shows. A stroke no erase stroke drawn after it reaches shows wherever it is, as
 // before 1.1. One that white ink or the precise eraser drawn after it reaches shows only where its
@@ -5858,18 +5892,22 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
 // nor where all there is to see is ink drawn later over that place, or a paper darker than it. That
 // takes drawing the page there twice, so first the page canvas is held to the paper (S->paper):
 // where nothing in reach is darker than the paper, nothing of it shows (scrubbing over white ink).
+// Pixel art's white runs (issue #406) are content here too: one shows as its cells would in black (own_ink_shows),
+// and white runs this sweep took off still hide what they covered (cover_taken).
 fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> bool {
     let dpi = a.dpi;
     let s = ed(a);
     let page = s.open_page().unwrap();
     let st = &page.strokes[i as usize];
+    let white = stroke_white_cells(st);
     let mut covered = false;
     let mut k = i as usize + 1;
     while k < page.strokes.len() && !covered {
         covered = stroke_is_erase(&page.strokes[k]) && rect_overlaps(page.strokes[k].bbox, st.bbox);
         k += 1;
     }
-    if !covered {
+    let over = cover_taken(s, i as usize, st.bbox);
+    if !covered && over.is_empty() {
         return true;
     }
     let pc = &s.page_canvas;
@@ -5890,7 +5928,9 @@ fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, 
     let paper = page_paper(s, dpi);
     let s = ed(a);
     let pc = &s.page_canvas;
+    // (a white run is not darker than its paper: it is told by own_ink_shows alone)
     if paper
+        && !white
         && s.paper.w == pc.w
         && s.paper.h == pc.h
         && !dark_near(s, dpi, &s.open_page().unwrap().strokes[i as usize], &s.paper, rr, x0, y0, x1, y1, rp,
@@ -5898,7 +5938,7 @@ fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, 
     {
         return false;
     }
-    own_ink_shows(a, i, rr, x0, y0, x1, y1, rp) != 0 // (out of memory: as before)
+    own_ink_shows(a, i, rr, x0, y0, x1, y1, rp, white, over) != 0 // (out of memory: as before)
 }
 
 fn erase_segment(a: &mut App, sx: f32, sy: f32, pressure: f32) {
@@ -5921,8 +5961,9 @@ fn erase_segment(a: &mut App, sx: f32, sy: f32, pressure: f32) {
         let (ex, ey) = (s.ex, s.ey);
         let st = &s.hist[ip].page.as_deref().unwrap().strokes[i as usize];
         // Erase strokes stay: taking one away would bring back the ink it covers. Ink they took
-        // away is not there to touch (touches_visible_ink).
-        let passed = stroke_is_erase(st) || !stroke_hit_segment(st, ex, ey, x, y, r, dpi);
+        // away is not there to touch (touches_visible_ink). Pixel art's white runs are content, not erasers (lasso.rs
+        // stroke_white_cells): one the eraser touches goes as ink does, so erasing a piece takes all of it.
+        let passed = (stroke_is_erase(st) && !stroke_white_cells(st)) || !stroke_hit_segment(st, ex, ey, x, y, r, dpi);
         if passed || !touches_visible_ink(a, i, ex, ey, x, y, r) {
             continue;
         }
@@ -21250,6 +21291,205 @@ mod tests {
         assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
         assert_eq!(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).count(), whites);
         assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "pasted");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The stroke eraser (Whole strokes), `mm` wide, dragged along page points `pts` (screen samples every 3 px), then
+    // the pen lifted.
+    fn stroke_erase(a: &mut App, mm: f32, pts: &[(f32, f32)], t0: u32) {
+        let st = &mut a.settings;
+        (st.current_tool, st.eraser_mode) = (TOOL_ERASER, 0);
+        let e = &mut st.tools[TOOL_ERASER.0 as usize];
+        (e.size_min_mm, e.size_max_mm) = (mm, mm);
+        let mut t = t0;
+        let (x, y) = on_screen(a, pts[0].0, pts[0].1);
+        pen_event(a, InType::PenDown, false, x, y, t);
+        for w in pts.windows(2) {
+            let (p, q) = (on_screen(a, w[0].0, w[0].1), on_screen(a, w[1].0, w[1].1));
+            let k = (((q.0 - p.0).hypot(q.1 - p.1) / 3.0).ceil() as i32).max(1);
+            for j in 1..=k {
+                let f = j as f32 / k as f32;
+                t += 8;
+                pen_event(a, InType::PenMove, false, p.0 + (q.0 - p.0) * f, p.1 + (q.1 - p.1) * f, t);
+            }
+        }
+        let (x, y) = on_screen(a, pts[pts.len() - 1].0, pts[pts.len() - 1].1);
+        pen_event(a, InType::PenUp, false, x, y, t + 8);
+        app_flush(a);
+    }
+
+    // The stroke eraser takes pixel art's white runs as it takes ink (issue #406: content, not erasers). A white run
+    // alone, which shows nothing on blank paper, goes when the eraser touches it, one undo step bringing it back; plain
+    // white ink stays where it is, as before. Where plain erasing took part of a white run away, the eraser over that
+    // part alone leaves it (nothing of it is there to touch), and over the rest takes it.
+    #[test]
+    fn stroke_eraser_takes_a_white_run() {
+        let root = fhold_root("pixel-erase-run");
+        let mut a = fshape_app();
+        let (cx, cy) = {
+            let s = ed_ref(&a);
+            (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0)
+        };
+        let pitch = 4.0 * mm_to_px(CELL_MM, a.dpi);
+        let mid = |c: f32| ((c / pitch).floor() + 0.5) * pitch;
+        let run = |a: &App| {
+            let mut p = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut p);
+            (p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max) = (4.0 * CELL_MM, 4.0 * CELL_MM, 1.0, 1.0);
+            let mut st = stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, 0x4061));
+            st.ext[2] = TIP_BALLPOINT_CELLS;
+            for x in [mid(cx - 6.0 * pitch), mid(cx + 6.0 * pitch)] {
+                stroke_append(&mut st, &PenSample { x, y: mid(cy), pressure: 1.0, ..Default::default() }, a.dpi);
+            }
+            st
+        };
+        let plain = |a: &App, x0: f32, x1: f32| {
+            let mut p = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut p);
+            (p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max) = (3.0, 3.0, 1.0, 1.0);
+            let mut st = stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, 0x4062));
+            for x in [x0, x1] {
+                stroke_append(&mut st, &PenSample { x, y: mid(cy), pressure: 1.0, ..Default::default() }, a.dpi);
+            }
+            st
+        };
+        let add = |a: &mut App, st: Box<Stroke>| {
+            let s = ed(a);
+            let ip = s.page_ix().unwrap();
+            page_add(s.hist[ip].page.as_deref_mut().unwrap(), st);
+            render_page_full(a);
+        };
+        let count = |a: &App| ed_ref(a).open_page().unwrap().strokes.len();
+        let across = [(cx, cy - 3.0 * pitch), (cx, cy + 3.0 * pitch)];
+        // a white run alone: taken, one step; undo brings it back
+        let w = run(&a);
+        assert!(stroke_white_cells(&w));
+        add(&mut a, w);
+        let depth = undo_depth(&mut a);
+        stroke_erase(&mut a, 1.0, &across, 1000);
+        assert_eq!(count(&a), 0, "the white run went");
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        assert!(canvas_fresh(&a));
+        undo_redo(&mut a, true);
+        assert!(count(&a) == 1 && stroke_white_cells(&ed_ref(&a).open_page().unwrap().strokes[0]));
+        assert!(canvas_fresh(&a));
+        // plain white ink alone stays
+        undo_redo(&mut a, true);
+        while count(&a) > 0 {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            stroke_free(page_remove(s.hist[ip].page.as_deref_mut().unwrap(), 0));
+        }
+        let pw = plain(&a, cx - 80.0, cx + 80.0);
+        add(&mut a, pw);
+        stroke_erase(&mut a, 1.0, &across, 2000);
+        assert_eq!(count(&a), 1, "plain white ink stays");
+        // a white run with its left half erased by plain white ink: the eraser over that half leaves it, over the
+        // right half takes it
+        let s = ed(&mut a);
+        let ip = s.page_ix().unwrap();
+        stroke_free(page_remove(s.hist[ip].page.as_deref_mut().unwrap(), 0));
+        let w = run(&a);
+        let b = w.bbox;
+        add(&mut a, w);
+        let pw = plain(&a, b.x as f32 - 30.0, cx - 2.0 * pitch);
+        add(&mut a, pw);
+        let left = [(cx - 4.0 * pitch, cy - 3.0 * pitch), (cx - 4.0 * pitch, cy + 3.0 * pitch)];
+        stroke_erase(&mut a, 1.0, &left, 3000);
+        assert_eq!(count(&a), 2, "nothing of it there to touch");
+        let right = [(cx + 4.0 * pitch, cy - 3.0 * pitch), (cx + 4.0 * pitch, cy + 3.0 * pitch)];
+        stroke_erase(&mut a, 1.0, &right, 4000);
+        assert!(count(&a) == 1 && !stroke_white_cells(&ed_ref(&a).open_page().unwrap().strokes[0]), "the run went, the eraser stayed");
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Stroke-erasing a placed piece takes all of it (issue #406): over black bars on grid paper, the eraser dragged
+    // along every row of the piece, inside it, leaves the page pixel for pixel as it was before the piece (the bars
+    // it covered stay, though the piece went from over them in the same sweep), in one undo step, and one Undo
+    // brings the piece back whole and exact.
+    #[test]
+    fn stroke_eraser_takes_a_whole_piece() {
+        let root = fhold_root("pixel-erase-piece");
+        let mut a = fshape_app();
+        apply_paper(&mut a, PAPER_GRID);
+        let cy = {
+            let s = ed_ref(&a);
+            s.oy + a.h as f32 / s.zoom / 2.0
+        };
+        {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            let pw = s.pgw as f32;
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            (prm.size_min_mm, prm.size_max_mm, prm.opacity_min, prm.opacity_max) = (2.0, 2.0, 1.0, 1.0);
+            for k in 0..3 {
+                let mut st = stroke_new(TOOL_BALLPOINT, &prm, 0x600 + k);
+                for i in 0..=40 {
+                    stroke_append(&mut st, &PenSample { x: 10.0 + (pw - 20.0) * i as f32 / 40.0, y: cy - 30.0 + 30.0 * k as f32, pressure: 1.0, ..Default::default() }, 300.0);
+                }
+                page_add(page, st);
+            }
+        }
+        render_page_full(&mut a);
+        let bars = ed_ref(&a).open_page().unwrap().strokes.len();
+        pixel_show(&mut a);
+        let mut g = PixGrid::new(40, 24);
+        for y in 8..16 {
+            for x in 12..26 {
+                g.set(x, y, [PIX_WHITE, 3, 15, 8, PIX_WHITE, 11][((x + 2 * y) % 6) as usize]);
+            }
+        }
+        ed(&mut a).pix.grid = g;
+        assert!(pixel_place(&mut a));
+        sel_off(&mut a);
+        let piece = ed_ref(&a).open_page().unwrap().strokes.len() - bars;
+        let bare = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let mut rp = page_new(p.w, p.h, p.paper);
+            for st in p.strokes.iter().filter(|st| !stroke_cells(st)) {
+                page_add(&mut rp, st.clone());
+            }
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, p.w, p.h), 0);
+            page_render(&mut c, &rp, Rect { x: 0, y: 0, w: p.w, h: p.h }, a.dpi);
+            c
+        };
+        let (old, pitch) = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let cells: Vec<&Stroke> = p.strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b).collect();
+            (cells.iter().fold(RECT_EMPTY, |u, st| rect_union(u, st.bbox)), brush_cell_pitch(&cells[0].params, a.dpi) as f32)
+        };
+        // (the bars run under it: what the eraser must leave)
+        let at = |c: &Canvas, x: i32, y: i32| c.px[(y * c.stride + x) as usize];
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| at(&bare, x, y) < 100)));
+        // along each row, there and back, inside the piece by more than the eraser's reach
+        let zoom = ed_ref(&a).zoom;
+        let mm = (pitch * zoom * 0.5 / mm_to_px(1.0, a.dpi)).max(0.1);
+        let reach = mm_to_px(mm, a.dpi) * 0.5 / zoom;
+        let (x0, x1) = (old.x as f32 + reach + 3.0, (old.x + old.w) as f32 - reach - 3.0);
+        let rows = (old.h as f32 / pitch).round() as i32;
+        let mut path = Vec::new();
+        for k in 0..rows {
+            let y = old.y as f32 + (k as f32 + 0.5) * pitch;
+            let (p, q) = if k % 2 == 0 { (x0, x1) } else { (x1, x0) };
+            path.push((p, y));
+            path.push((q, y));
+        }
+        let depth = undo_depth(&mut a);
+        stroke_erase(&mut a, mm, &path, 5000);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!((p.strokes.len(), p.strokes.iter().filter(|st| stroke_cells(st)).count()), (bars, 0), "the piece went, the bars stayed");
+        assert_eq!(undo_depth(&mut a), depth + 1, "one step");
+        assert!(canvas_fresh(&a));
+        assert!(ed_ref(&a).page_canvas.px[..bare.px.len()] == bare.px[..], "the page as it was before the piece");
+        // one Undo: the piece back whole and exact
+        undo_redo(&mut a, true);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.iter().filter(|st| stroke_cells(st)).count(), piece);
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "undone");
         std::fs::remove_dir_all(root).unwrap();
     }
 

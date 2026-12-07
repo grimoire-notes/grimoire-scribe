@@ -2666,9 +2666,13 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   was. Selected, it is a member of the selection (`sel_member`) and goes on no floor (`lasso_lift`), so it paints
   white wherever the piece lands; Copy, Cut, Paste, Save sticker, the turns and a resize take it with the piece.
   Compaction (page.rs `page_droppable`) never leaves one out, nor ink a white run covers (`cells_over`), and an
-  eraser over a white run is judged where it paints over the lines too. Plain white ink and the erasers keep their
-  rules (never selected alone, carried after selected ink). The stroke eraser still passes over erase strokes, white
-  runs among them (docs/BACKLOG.md).
+  eraser over a white run is judged where it paints over the lines too. The stroke eraser takes a white run it
+  touches as it takes ink (editor.rs `erase_segment`), so erasing a piece takes all of it: a white run shows where
+  its cells would in black (`own_ink_shows` judges a black stand-in, as white over white paper shows no difference),
+  so a part plain erasing took away is not there to touch, and the white runs a sweep takes off still hide, for the
+  rest of that sweep, the ink they covered when it began (`cover_taken`), so the ink under a piece stays when the
+  piece goes. Plain white ink and the erasers keep their rules (never selected alone, carried after selected ink,
+  never taken by the stroke eraser).
 - The lasso: the exact-area lasso takes a cell stroke whole (`stroke_cuttable`), white runs too (judged as the
   whole-strokes lasso judges them); Apply pen changes its gray alone
   (`cells_restyled`: the pen's darkest gray, `brush_pen_level`, 1 to 15; white runs skipped), its cells keeping their

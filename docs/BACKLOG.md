@@ -21,10 +21,6 @@ a resize steps in whole cells (mixed sizes refused), and Apply pen changes the g
 - **Edit pixels** on a placed piece: a selection of cell strokes of one size back into the editor.
 - **A pixel grid paper**: the page's cell grid shown as a paper, so a piece's place can be seen before Place.
 - **A package capability**: pixel art in packages (a palette, a starter piece, a catalog kind).
-- **The stroke eraser and white runs**: the stroke eraser passes over erase strokes (taking one away would bring
-  back the ink it covers), and pixel art's white runs are erase strokes on the page, so over a piece it takes the
-  grays and leaves the white base. The lasso already treats them as content (docs/DESIGN.md, Pixel art); the stroke
-  eraser would want the same rule, with `own_ink_shows` telling a white run that shows (it lightens, not darkens).
 - **The drag preview**: a drag shows the piece where the pen has it, by whole pixels; at the lift it is drawn on the
   page's grid, so it can land up to a cell away from the preview. Snapping the preview to cells would show the
   landing.
@@ -38,7 +34,9 @@ a resize steps in whole cells (mixed sizes refused), and Apply pen changes the g
   `stroke_is_ink` in the two ids filters after a place, and lasso.rs `stroke_is_content` (ink and white runs)
   replaces it where the lasso selects (`lasso_enclosed`, `lasso_cut_plan`, lasso_live.rs); `Erasers`,
   `lasso_carried` and page.rs compaction leave white runs out. stickers.rs: `sticker_shows` (content, markers aside)
-  makes the sticker box and the read's box check.
+  makes the sticker box and the read's box check. editor.rs: the stroke eraser (`erase_segment`,
+  `touches_visible_ink`, `own_ink_shows`, the new `cover_taken`) takes white runs; a branch that changes the eraser
+  (#399's Area) merges beside it.
 - **Spanish, Japanese and Polish** for the new strings: in English there until they are translated (`make l10n` was
   not run on this branch).
 
