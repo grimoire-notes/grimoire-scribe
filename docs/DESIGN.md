@@ -2578,7 +2578,10 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   ToolParams), each stroke keeping its points, its seed and its other ext bits (the colour byte, ext[2]'s flags). The
   pen in use is the one the next stroke would be drawn with (`pen_drawing_tool`: the tool button's pen while the
   eraser is in use, as a stroke drawn then takes) with its feel from settings; white mode is not a pen and is not
-  applied (ink stays ink). Each stroke is made again as the pen draws one (`stroke_new`, `stroke_mark_tip`, each
+  applied (ink stays ink). Apply pen offers no list of tools, so every pen the picker can give is one it applies: the
+  Highlighter's Shader tip (#400) is the Shader in use, its own kind and feel, and Apply pen gives the selection
+  Shader strokes (the highlighter's variant 3 in the page file); the edge picked again, the Highlighter's own. Each
+  stroke is made again as the pen draws one (`stroke_new`, `stroke_mark_tip`, each
   point appended), so its box is the new pen's reach and it draws pixel for pixel as the same points drawn with that
   pen (test_lasso_restyle, eight pairs of pens). The Ink pen keeps its own tool in memory and is written as the
   fineliner with tip variant 1, as every Ink pen stroke is (docs/FORMAT.md): the page format is unchanged. Widths a

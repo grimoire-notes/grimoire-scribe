@@ -21830,6 +21830,62 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // Apply pen with the Highlighter's Shader tip in use (#402 with #400): Apply pen offers no list of tools, it takes
+    // the pen in use (restyle_pen, pen_drawing_tool), and the Shader picked as the Highlighter's tip is that pen, its own
+    // kind (TOOL_SHADER) and feel; so the selection takes the Shader, from the eraser too (the tool button's Shader). Its
+    // strokes go to the page file as the highlighter's variant 3 and read back as the Shader. With the edge picked
+    // again, the Highlighter's own.
+    #[test]
+    fn apply_pen_offers_the_shader_tip() {
+        let root = fhold_root("restyle-shader");
+        let mut a = fshape_app();
+        for t in 0..TOOL_COUNT {
+            tool_params_default(ToolKind(t as i32), &mut a.settings.tools[t]);
+        }
+        a.settings.tools[TOOL_SHADER.0 as usize].size_max_mm = 7.0;
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        settings_highlighter_tip_set(&mut a.settings, TOOL_SHADER);
+        let pen = settings_tool_pen(&a.settings, TOOL_HIGHLIGHTER);
+        assert_eq!(pen, TOOL_SHADER);
+        a.settings.current_tool = pen;
+        a.settings.draw_tool = pen;
+        sel_toggle(&mut a);
+        sel_lasso(&mut a, 400.0, 615.0, 120.0, false, 1000);
+        app_flush(&mut a);
+        let shader = |a: &App| {
+            let p = ed_ref(a).open_page().unwrap();
+            assert_eq!(p.strokes.len(), 2);
+            for x in &p.strokes {
+                assert!(x.tool == TOOL_SHADER && stroke_tip(x) == brush_tip_current(TOOL_SHADER) && stroke_is_ink(x));
+                assert!(params_same(&x.params, &a.settings.tools[TOOL_SHADER.0 as usize]) && x.params.size_max_mm == 7.0);
+            }
+            let mut file = Vec::new();
+            assert_eq!(page_serialize(p, &mut file), 0);
+            assert_eq!((file[20], file[23]), (TOOL_HIGHLIGHTER.0 as u8, TIP_HIGHLIGHTER_SHADER));
+            let mut back = None;
+            assert_eq!(page_deserialize(&file, &mut back), 0);
+            assert!(back.unwrap().strokes.iter().zip(&p.strokes).all(|(x, y)| same_stroke(x, y)));
+        };
+        tap_bar(&mut a, SelBtn::Restyle, 2000);
+        shader(&a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        // The edge picked again: the Highlighter's own
+        settings_highlighter_tip_set(&mut a.settings, TOOL_HIGHLIGHTER);
+        assert_eq!(a.settings.current_tool, TOOL_HIGHLIGHTER);
+        tap_bar(&mut a, SelBtn::Restyle, 3000);
+        assert!(ed_ref(&a).open_page().unwrap().strokes.iter().all(|x| x.tool == TOOL_HIGHLIGHTER && stroke_tip(x) == TIP_HIGHLIGHTER_VERTICAL));
+        // The Shader again, the eraser in use: the tool button's Shader
+        settings_highlighter_tip_set(&mut a.settings, TOOL_SHADER);
+        a.settings.current_tool = TOOL_ERASER;
+        assert_eq!(a.settings.draw_tool, TOOL_SHADER);
+        tap_bar(&mut a, SelBtn::Restyle, 4000);
+        shader(&a);
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     // ---- stickers (issue #403) ----
 
     // The word at (400, 600) on the page with white ink across its first stroke, lassoed in Select mode: selected.
