@@ -612,6 +612,8 @@ pub struct LibraryState {
     map_picker: NotebookPicker,
     map_keep: Option<MapKeep>,
     map_return: bool,
+    /// Back from a text note Files opened (#405): Files again at this folder as the Library enters (None: the root)
+    text_return: Option<Option<StoragePath>>,
     /// Home (2.2, issue #160; home.rs). The main menu has not been used yet in this run: while that is so it
     /// opens at home as it comes in front (library_enter), and the first contact, gesture or action on it ends
     /// that. A home inside Files that waited as Grimoire started: for What's new (open over the Library at the
@@ -10813,6 +10815,24 @@ fn files_result(a: &mut App, r: BrowserResult) {
             redraw(a, RefreshMode::Ui);
             app_toast_dismiss(a);
         }
+        // A text file's tap or its card's Open (#405): read through the walk, opened as a text note; Files closes as
+        // the Library leaves, and its Back opens Files again at this folder (library_files_return)
+        BrowserResult::OpenText(p, writable) => {
+            let folder = lib(a).files.folder();
+            match lib(a).files.read_text(&p, crate::textedit::TEXT_MAX) {
+                Some((path, bytes)) => {
+                    crate::textnote::textnote_open(a, &path, folder, &bytes, writable, false);
+                }
+                // TRANSLATORS: a toast when a text file tapped in Files could not be read (gone since it was listed, or a
+                // link). One line of about 1000 px at 44 px.
+                None => app_toast(a, tr("Couldn't open file."), 3000),
+            }
+        }
+        // Files' New text note (#405): an empty note made in grimoire/notes and opened; its Back comes to Files in
+        // that folder, the new note listed
+        BrowserResult::NewText(notes) => {
+            crate::textnote::textnote_new(a, notes);
+        }
         BrowserResult::LookAgain => {
             import_scan(a.dpi);
             with_files(a, |b, a| {
@@ -11442,8 +11462,26 @@ pub fn library_enter(a: &mut App) {
             graph_open(a, Some(keep));
         }
     }
+    // (Back from a text note Files opened, #405: Files again, at the folder it was opened from)
+    if let Some(folder) = lib(a).text_return.take().filter(|_| !relayout) {
+        // (a folder gone since stays at Files' root, its toast said)
+        if files_place(a) {
+            if let Some(f) = folder {
+                with_files(a, |b, _| b.reopen_at(f));
+            }
+            lib(a).pressed = None;
+            a.toast_floor = 0;
+        }
+    }
     input_touch_context(library_touch_view(a));
     redraw(a, RefreshMode::Full);
+}
+
+/// A text note going back (#405): the Library opens Files at `folder` (None: Files' root) as it next enters.
+pub fn library_files_return(a: &mut App, folder: Option<StoragePath>) {
+    if let Some(s) = a.lib.as_deref_mut() {
+        s.text_return = Some(folder);
+    }
 }
 
 pub fn library_leave(a: &mut App) {

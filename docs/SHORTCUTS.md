@@ -593,6 +593,32 @@ offers all of them. A line written by hand for one that is not offered does noth
 light's: they toast that there is no front light. `warmth-down` and `warmth-up` on a light without
 warmth stay listed and toast that the Kindle has no warmth control.
 
+### A text note's keys (2.4, issue #405)
+
+On a text note (Files opens a `.md` or `.txt` file as one) a paired keyboard types into the note before any
+shortcut, with or without its on-screen keyboard up. These keys are fixed, not shortcuts.ini lines:
+
+| key | does |
+|---|---|
+| a character key, Space | types it (the US layout, as every keyboard of Grimoire's types) |
+| Enter | a line break; after a list item's marker the next line starts with it (a number one more, a task's box unchecked), and on an item that holds nothing but its marker the marker goes (the list ends) |
+| Tab | four spaces |
+| Backspace, Delete | the character before the caret, after it (or the selection) |
+| Ctrl+Backspace, Ctrl+Delete | the word before the caret, after it |
+| Left, Right | a character; Ctrl+Left and Ctrl+Right a word |
+| Up, Down | a line as shown (a wrapped line's parts each one), keeping the column through shorter lines |
+| Home, End | the start and end of the line as shown; Ctrl+Home and Ctrl+End the note's start and end |
+| Page Up, Page Down | a screen of the note, the caret going along |
+| Shift with any move | selects |
+| Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V | select all, copy, cut, paste (the clipboard every keyboard of Grimoire's shares) |
+| Ctrl+S | writes the note now (it is written anyway a moment after typing stops, and on leaving) |
+| Esc | closes the on-screen keyboard when it is up, else leaves the note |
+
+Cmd works as Ctrl. A key held down repeats, as the on-screen keyboard's delete does: after 400 ms, then about 15
+a second, until it is let go. Every other key goes on to the shortcuts, where only `back` acts on this screen.
+While a note is open the keyboard is read even with Enable shortcuts off, the setting given back as the note is
+left (provisional: docs/BACKLOG.md).
+
 ## Live view keys
 
 While a browser shows Live view and its page has focus, the keyboard of that computer runs

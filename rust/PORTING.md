@@ -259,6 +259,11 @@ notebook.ini write in store.rs, `libindex_note_gone` in `store_delete`, `libinde
 `map-node <notebook id>:<page id>` form. The C tree's Graph stays one notebook's; a notebook it changes is
 read again at the next check by its three stamps.
 
+Text notes (2.4, issue #405) are Rust only too: `textedit.rs`, `notemd.rs` and `textnote.rs`, `ScreenId::Text`
+(SCR_COUNT is 6 here), Files' text rows, its Notes place and New text note button (browser.rs), `notes` in
+fsview's write allow-list, `keyboard_clipboard_set`, the runner's `tap text NAME` and `textnote.*` probes. The C
+tree has none of them; tests/scenarios/text_*.qs are `# rust-only`.
+
 Live view's version 3 (2.0.0-beta.5) is Rust only too: the pen viewers' own reader of the raw
 digitizer (`input_raw_pen`, `live_set_raw_map`, `live_set_capture`, `live_set_blocked`, the
 `live_raw_*` functions), samples known by the kernel's microseconds (`InEvent.k_us`), the editor's

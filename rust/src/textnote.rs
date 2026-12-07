@@ -1,0 +1,1190 @@
+//! The text note screen (Rust only, issue #405, Phase 0): a plain `.md` or `.txt` file typed and read on the Kindle.
+//! Files opens one (a text file's row), and its header's New text note makes one in Grimoire's own `notes` folder
+//! (never the Kindle's documents folder, which the Kindle's own reader lists). The file stays plain text: the screen
+//! styles each line as basic markdown as it is typed (notemd.rs), headings larger in the bold face, list items with
+//! a hanging indent, tasks with a box a tap checks, `**bold**` in the bold face, the markers kept on screen in a
+//! lighter gray so what the caret edits is what is seen. The text and its layout are textedit.rs's.
+//!
+//! - Typing: a paired keyboard types straight into the note (its key hook in app.rs comes before every keyboard and
+//!   shortcut): the characters, Enter a line break (carrying a list's marker on), Tab four spaces, Backspace and
+//!   Delete, the arrows by character and visual line, Home and End, Page Up and Page Down, with Shift selecting and
+//!   Ctrl (or Cmd) moving and deleting by word, Ctrl with Home and End to the note's ends, and Ctrl with A, C, X, V
+//!   and S. A held key repeats as the on-screen keyboard's delete does (hidkeys drops the kernel's own repeat): the
+//!   key's press starts it, its release ends it. On the Kindle a paired keyboard is read only while Settings >
+//!   Shortcuts is on; the note reads it while it is open whatever that says, and gives the setting back on leaving.
+//! - The on-screen keyboard is the one every name is typed on, as a line to compose: its Done puts the line in at the
+//!   caret and starts a new line (the keyboard stays up for the next), its Cancel closes it, putting in first what
+//!   is still on its line, so nothing typed is lost. The header's keyboard button opens and closes it.
+//! - Pen or finger: a tap puts the caret there (on a task's box, checks or unchecks it); the pen dragged selects; a
+//!   finger swiped up or down turns a screen of the note.
+//! - Refresh: a key redraws only the visual lines it changed, each run of them one fast refresh, and once typing
+//!   pauses one grayscale refresh cleans what the fast ones left, as every keyboard does.
+//! - Saving: atomic (a temporary file, fsync, rename), a moment after the last edit, and on leaving, at sleep, at the
+//!   power key and when Grimoire leaves. A file outside Grimoire's folders for the user's files, or one that is not
+//!   UTF-8, is opened read only (Files writes nowhere else).
+
+use crate::fsview::StoragePath;
+use crate::notemd::{md_enter, md_line, md_toggle, Block, Enter, Span};
+use crate::prelude::*;
+use crate::textedit::{move_home_end, move_line, LineRef, Shaper, TextBuf, TextLayout, TEXT_MAX};
+
+// Hit ids.
+const H_BACK: i32 = 1;
+const H_KEYS: i32 = 2;
+
+/// Typing paused this long: the note is written.
+const SAVE_IDLE_MS: u32 = 2000;
+/// A save that failed is tried again this long after.
+const SAVE_RETRY_MS: u32 = 10000;
+/// Typing paused this long: one grayscale refresh of what the fast ones drew (the keyboard's KB_SETTLE_MS).
+const SETTLE_MS: u32 = 900;
+/// The gray a marker is drawn in (`#`, `- `, `**`): lighter than the text, still read.
+const MARKER_GRAY: u8 = 0x80;
+/// What Tab types.
+const TAB: &str = "    ";
+
+/// What a paragraph of a note looks like: its heading level (0 for none), its parts as drawn, where a list item's
+/// own text starts (its later lines are indented to it; 0 for none), and a task's box (its place, checked).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteFmt {
+    level: u8,
+    spans: Vec<Span>,
+    hang: usize,
+    task: Option<(usize, bool)>,
+}
+
+/// The size of a paragraph's text: the body text's, a heading's larger (levels 4 to 6 are the body's size, bold).
+fn px_of(level: u8) -> f32 {
+    let t = ui_text_size();
+    match level {
+        1 => t * 1.6,
+        2 => t * 1.3,
+        3 => t * 1.15,
+        _ => t,
+    }
+}
+
+/// The width of each of a task box's three characters (`[`, the space or `x`, `]`): a third of what `[ ]` measures,
+/// so a box checked is as wide as one unchecked and a tap on it moves nothing after it.
+fn box_char_w(px: f32) -> i32 {
+    font_measure(FontFace::Regular, px, "[ ]") / 3
+}
+
+fn face_of(bold: bool) -> FontFace {
+    if bold {
+        FontFace::Bold
+    } else {
+        FontFace::Regular
+    }
+}
+
+/// The layout's measures: the theme's text faces (as every screen's text, they follow the theme and the font
+/// chosen), markdown's styles from each paragraph's own text.
+struct NoteShaper;
+
+impl Shaper for NoteShaper {
+    type Fmt = NoteFmt;
+    fn format(&self, para: &str) -> NoteFmt {
+        let m = md_line(para);
+        let (level, hang, task) = match m.block {
+            Block::Heading(n) => (n, 0, None),
+            Block::Item => (0, m.marker_end, None),
+            Block::Task(done) => (0, m.marker_end, Some((m.box_at, done))),
+            Block::Plain => (0, 0, None),
+        };
+        NoteFmt { level, spans: m.spans(para.len()), hang, task }
+    }
+    fn line_h(&self, f: &NoteFmt) -> i32 {
+        (px_of(f.level) * 1.45).round_ties_even() as i32
+    }
+    fn indent(&self, para: &str, f: &NoteFmt, first: bool) -> i32 {
+        if first || f.hang == 0 {
+            0
+        } else {
+            self.width(para, f, 0, f.hang)
+        }
+    }
+    fn width(&self, para: &str, f: &NoteFmt, from: usize, to: usize) -> i32 {
+        let px = px_of(f.level);
+        let mut w = 0;
+        for sp in &f.spans {
+            let (a, b) = (sp.start.max(from), sp.end.min(to));
+            if a < b && sp.boxed {
+                // (the box's characters are one byte each)
+                w += box_char_w(px) * (b - a) as i32;
+            } else if a < b {
+                w += font_measure(face_of(sp.bold), px, &para[a..b]);
+            }
+        }
+        w
+    }
+}
+
+/// What a key does on a note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Key {
+    /// what keyboard_key_input says: a character, Backspace, Left, Right, Home, End (Shift: selecting), Ctrl with A,
+    /// C, X and V, Esc (Cancel) and Enter (Done, a line break here)
+    Kb(KbInput),
+    Up(bool),
+    Down(bool),
+    WordLeft(bool),
+    WordRight(bool),
+    DocStart(bool),
+    DocEnd(bool),
+    PageUp,
+    PageDown,
+    Tab,
+    Delete,
+    DeleteWordBack,
+    DeleteWordForward,
+    Save,
+}
+
+impl Key {
+    /// A held key acts again (hidkeys drops the kernel's repeat): what types, deletes or moves the caret.
+    fn repeats(self) -> bool {
+        match self {
+            Key::Kb(k) => matches!(k, KbInput::Char(_) | KbInput::Backspace | KbInput::Left(_) | KbInput::Right(_) | KbInput::Done),
+            Key::Save | Key::DocStart(_) | Key::DocEnd(_) => false,
+            _ => true,
+        }
+    }
+}
+
+/// What a paired keyboard's key (Linux evdev code, KEYMOD_* bits) does on a note: keyboard_key_input's keys, and the
+/// note's own: Up and Down (103, 108), Page Up and Page Down (104, 109), Tab (15), Delete (111), Ctrl (or Cmd) with
+/// Left and Right a word, with Home and End the note's start and end, with Backspace and Delete a word, and with S a
+/// save. None for any other key, which goes on to the shortcuts.
+fn note_key(code: i32, mods: u32) -> Option<Key> {
+    let shift = mods & KEYMOD_SHIFT as u32 != 0;
+    let cmd = mods & (KEYMOD_CTRL | KEYMOD_META) as u32 != 0 && mods & KEYMOD_ALT as u32 == 0;
+    let plain = mods & (KEYMOD_CTRL | KEYMOD_ALT | KEYMOD_META) as u32 == 0;
+    Some(match code {
+        103 if plain => Key::Up(shift),
+        108 if plain => Key::Down(shift),
+        104 if plain => Key::PageUp,
+        109 if plain => Key::PageDown,
+        15 if plain && !shift => Key::Tab,
+        111 if cmd => Key::DeleteWordForward,
+        111 if plain => Key::Delete,
+        14 if cmd => Key::DeleteWordBack,
+        105 if cmd => Key::WordLeft(shift),
+        106 if cmd => Key::WordRight(shift),
+        102 if cmd => Key::DocStart(shift),
+        107 if cmd => Key::DocEnd(shift),
+        31 if cmd => Key::Save,
+        _ => return keyboard_key_input(code, mods).map(Key::Kb),
+    })
+}
+
+/// A held key: its code (its release ends it), what it does, and when it acts next.
+#[derive(Clone, Copy, Debug)]
+struct Hold {
+    code: i32,
+    key: Key,
+    at: u32,
+}
+
+/// What a contact in progress is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Drag {
+    #[default]
+    None,
+    /// on a header button (its id), pressed
+    Header(i32),
+    /// the pen selecting from where it came down
+    Select,
+    /// a finger: a tap or a swipe, decided at its lift
+    Finger,
+    /// on a task's box: its paragraph's start
+    Box(usize),
+    /// on the on-screen keyboard
+    Keys,
+}
+
+/// One visual line as drawn: what decides its pixels (compared to draw again only what changed).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Row {
+    y: i32,
+    h: i32,
+    text: String,
+    spans: Vec<(usize, usize, bool, bool, bool)>,
+    level: u8,
+    indent: i32,
+    caret: Option<i32>,
+    sel: Option<(i32, i32)>,
+}
+
+/// The screen's state, which textnote_init makes (a.tn).
+#[derive(Default)]
+pub struct TextNoteState {
+    pub open: bool,
+    /// the file (an absolute path), the folder Files listed it in (opened again on Back), and its name
+    path: String,
+    folder: Option<StoragePath>,
+    name: String,
+    readonly: bool,
+    /// the file's line breaks were CR LF: written back so
+    crlf: bool,
+    /// made by New text note in this visit: still empty on leaving, it is removed
+    fresh: bool,
+    buf: TextBuf,
+    lay: TextLayout<NoteFmt>,
+    /// the visual line at the top of the body
+    first: usize,
+    /// edits not written yet, and when the last was made (a failed save moves it on)
+    dirty: bool,
+    edited_at: u32,
+    save_told: bool,
+    /// Back once found the note could not be saved: a second within a minute leaves anyway
+    leave_warned_at: u32,
+    /// the on-screen keyboard, as a line to compose
+    kb: Keyboard,
+    hits: HitList,
+    pressed: Option<Rect>,
+    press: Press,
+    drag: Drag,
+    /// where the note's lines are drawn, the rows as last drawn, and the scroll bar's thumb as last drawn
+    body: Rect,
+    rows: Vec<Row>,
+    bar: Option<(i32, i32)>,
+    /// the task boxes on screen: where (a tap's target), and their paragraph's start
+    boxes: Vec<(Rect, usize)>,
+    hold: Option<Hold>,
+    /// the grayscale refresh due once typing pauses, and what it covers
+    settle_at: u32,
+    settle_rect: Rect,
+    /// the paired keyboard is read because the note asked (Settings > Shortcuts is off)
+    keys_forced: bool,
+    /// written so far in this visit (the runner's)
+    saves: u32,
+}
+
+fn st(a: &mut App) -> &mut TextNoteState {
+    a.tn.as_deref_mut().unwrap()
+}
+
+/// The shaper's generation: what lays the whole note out again when it changes (the theme, the font, the size).
+fn generation() -> u64 {
+    ((ui_theme() as u64) << 48) ^ ((font_look() as u64) << 32) ^ ui_text_size().to_bits() as u64
+}
+
+// ---- opening, saving, leaving ----
+
+/// Opens the note on `bytes`, the file at `path` (absolute) as Files read it, from Files' folder `folder` (opened
+/// again on Back). `writable`: inside Grimoire's folders for the user's files, where Files writes; anything else,
+/// and a file that is not UTF-8, opens read only. `fresh`: New text note made it just now (empty). False, with a
+/// toast, for a file larger than a note may be.
+pub fn textnote_open(a: &mut App, path: &str, folder: Option<StoragePath>, bytes: &[u8], writable: bool, fresh: bool) -> bool {
+    if bytes.len() > TEXT_MAX {
+        // TRANSLATORS: a toast when a text file tapped in Files is larger than a text note may be (256 KB). One line
+        // of about 1500 px at 44 px.
+        app_toast(a, tr("File too large to open."), 3000);
+        return false;
+    }
+    let (text, utf8) = match std::str::from_utf8(bytes) {
+        Ok(t) => (t.to_string(), true),
+        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), false),
+    };
+    let crlf = text.contains("\r\n");
+    let text = if crlf { text.replace("\r\n", "\n") } else { text };
+    let name = path.rsplit('/').next().unwrap_or(path).to_string();
+    let s = st(a);
+    *s = TextNoteState { open: true, path: path.to_string(), folder, name, readonly: !writable || !utf8, crlf, fresh, buf: TextBuf::new(&text), ..Default::default() };
+    qlog!("text note: opened (%d bytes%s%s)", bytes.len() as i32, if s.readonly { ", read only" } else { "" }, if crlf { ", CR LF" } else { "" });
+    app_switch(a, ScreenId::Text);
+    true
+}
+
+/// The name a new note takes in `dir`: "Note" and the date, then " 2" up to " 99" while that is taken.
+fn new_name(dir: &str) -> Option<String> {
+    let tm = local_tm(sys_wall_clock());
+    let base = cformat!("Note %04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    (1..100).map(|n| if n == 1 { format!("{base}.md") } else { format!("{base} {n}.md") }).find(|n| std::fs::symlink_metadata(format!("{dir}/{n}")).is_err())
+}
+
+/// New text note (Files' header): an empty `.md` made in Grimoire's `notes` folder (made first when it is not
+/// there), never over a file that is (the name is taken with O_EXCL), and opened. `folder`: that folder as Files
+/// names it (opened again on Back). False, with a toast, when it could not be made.
+pub fn textnote_new(a: &mut App, folder: Option<StoragePath>) -> bool {
+    let dir = format!("{}/notes", store_root().trim_end_matches('/'));
+    // (a real folder only: a link put there is not followed, as Files' walk follows none)
+    let _ = std::fs::create_dir(&dir);
+    let made = std::fs::symlink_metadata(&dir)
+        .is_ok_and(|m| m.is_dir())
+        .then(|| new_name(&dir))
+        .flatten()
+        .and_then(|n| {
+            let p = format!("{dir}/{n}");
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&p).ok().map(|_| p)
+        });
+    let Some(path) = made else {
+        qlog!("text note: a new note could not be made");
+        // TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
+        // 1000 px at 44 px.
+        app_toast(a, tr("Couldn't make note."), 3000);
+        return false;
+    };
+    textnote_open(a, &path, folder, b"", true, true)
+}
+
+/// The note written now if it has edits not written yet. True when nothing is left unwritten.
+pub fn textnote_save_now(a: &mut App) -> bool {
+    let Some(s) = a.tn.as_deref_mut() else { return true };
+    if !s.open || !s.dirty || s.readonly {
+        return true;
+    }
+    let data = if s.crlf { s.buf.text().replace('\n', "\r\n") } else { s.buf.text().to_string() };
+    if write_file_atomic(&s.path, data.as_bytes()) != 0 {
+        qlog!("text note: could not be saved (%d bytes)", data.len() as i32);
+        s.edited_at = now_ms().wrapping_add(SAVE_RETRY_MS - SAVE_IDLE_MS);
+        return false;
+    }
+    s.dirty = false;
+    s.save_told = false;
+    s.saves += 1;
+    true
+}
+
+/// At sleep, a wake Grimoire did not see the sleep of, and the power key: the note written, and a held key let go
+/// (its release may never come).
+pub fn textnote_suspend(a: &mut App) -> bool {
+    if let Some(s) = a.tn.as_deref_mut() {
+        s.hold = None;
+    }
+    textnote_save_now(a)
+}
+
+/// Back (and Esc): the note written, then back to Files at its folder. A note that cannot be written stays, with a
+/// toast, once; Back again within a minute leaves without it.
+pub fn textnote_back(a: &mut App) {
+    if !textnote_save_now(a) {
+        let now = now_ms();
+        let s = st(a);
+        if s.leave_warned_at == 0 || now.wrapping_sub(s.leave_warned_at) > 60000 {
+            s.leave_warned_at = now | 1;
+            // TRANSLATORS: a toast when Back on a text note could not write it (a full storage): Back again leaves
+            // without the latest changes. One line of about 1700 px at 44 px, or two.
+            app_toast(a, tr("Couldn't save note. Back again to leave anyway."), 6000);
+            return;
+        }
+        qlog!("text note: left without its last changes");
+        st(a).dirty = false;
+    }
+    let folder = st(a).folder.clone();
+    crate::library::library_files_return(a, folder);
+    app_switch(a, ScreenId::Library);
+}
+
+pub fn textnote_init(a: &mut App) {
+    a.tn = Some(Box::default());
+}
+
+pub fn textnote_free(a: &mut App) {
+    a.tn = None;
+}
+
+pub fn textnote_enter(a: &mut App) {
+    if !app_shortcuts_on(a) && !st(a).keys_forced {
+        // (the paired keyboard is read while a note is open, Shortcuts on or off: given back on leaving)
+        input_shortcuts_enable(true);
+        st(a).keys_forced = true;
+    }
+    touch_context(a);
+    draw_all(a);
+}
+
+pub fn textnote_leave(a: &mut App) {
+    if a.relayout {
+        return;
+    }
+    textnote_save_now(a);
+    let s = st(a);
+    s.hold = None;
+    if s.fresh && s.buf.is_empty() && !s.readonly {
+        // (New text note left with nothing typed: the empty file it made goes)
+        let _ = std::fs::remove_file(&s.path);
+        qlog!("text note: an empty new note was removed");
+    }
+    if std::mem::take(&mut s.keys_forced) {
+        let on = app_shortcuts_on(a);
+        input_shortcuts_enable(on);
+    }
+    let s = st(a);
+    keyboard_close(&mut s.kb);
+    s.open = false;
+    s.rows.clear();
+}
+
+/// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.
+pub fn textnote_keyboard_area(a: &App) -> Option<Rect> {
+    a.tn.as_deref().filter(|s| s.open && s.kb.open).map(|s| s.kb.area)
+}
+
+/// What touchgest needs of the screen: no gestures (a finger's swipe turns a screen of the note, as one finger),
+/// and the keyboard's keys while it is up (typing rolls over).
+fn touch_context(a: &mut App) {
+    let s = st(a);
+    input_touch_context(TgView { keyboard_open: s.kb.open, keys: if s.kb.open { s.kb.area } else { RECT_EMPTY }, ..TgView::default() });
+}
+
+// ---- drawing ----
+
+/// The whole screen drawn into a.screen (the caller refreshes it): the header with the file's name, Back and the
+/// keyboard button, the note's lines, and the keyboard while it is up.
+fn draw_all(a: &mut App) {
+    let (aw, ah) = (a.w, a.h);
+    let full = Rect::new(0, 0, aw, ah);
+    canvas_fill(&mut a.screen, full, 255);
+    let (readonly, name) = (st(a).readonly, st(a).name.clone());
+    let title = if readonly {
+        // TRANSLATORS: a text note's title (the header, about 1200 px at 56 px) for a file it cannot change (outside
+        // Grimoire's folders, or not UTF-8 text): %s is the file's name.
+        cformat!(tr("%s (read only)"), name.as_str())
+    } else {
+        name
+    };
+    let actions: &[(IconKind, i32)] = if readonly { &[] } else { &[(IconKind::Keyboard, H_KEYS)] };
+    let (head, acts) = crate::globalui::gui_header(&mut a.screen, aw, &title, true, actions);
+    let m = crate::globalui::gui_margin();
+    let s = st(a);
+    hits_clear(&mut s.hits);
+    hits_add(&mut s.hits, head.back, H_BACK, 0);
+    for (r, id) in acts {
+        hits_add(&mut s.hits, r, id, 0);
+    }
+    let kb_top = if s.kb.open { keyboard_area(&s.kb, full).y } else { ah };
+    let top = head.foot + ui_px(20.0);
+    let bottom = if s.kb.open { kb_top - ui_px(16.0) } else { ah - m };
+    s.body = Rect::new(m, top, aw - 2 * m, (bottom - top).max(ui_px(60.0)));
+    s.rows.clear();
+    s.bar = None;
+    paint(a, true, true);
+    let App { screen, tn, .. } = a;
+    let s = tn.as_deref_mut().unwrap();
+    let floor = if s.kb.open {
+        keyboard_draw(&mut s.kb, screen, full);
+        s.kb.area.y
+    } else {
+        0
+    };
+    a.toast_floor = floor;
+}
+
+/// The scroll bar's track: a thin strip at the body's right edge, inside the margin.
+fn bar_track(body: Rect) -> Rect {
+    Rect::new(body.x + body.w + ui_px(8.0), body.y, ui_px(10.0), body.h)
+}
+
+/// The visual line g's rect on screen, its top `y0` below the body's top (the first line shown's y).
+fn row_rect(body: Rect, l: &LineRef, y0: i32) -> Rect {
+    Rect::new(body.x, body.y + l.y - y0, body.w, l.h)
+}
+
+/// The note's lines drawn as they are now: the layout follows the text, the caret is kept on screen (`follow`), and
+/// each line whose pixels would change is drawn again. `full`: every line drawn (the caller refreshes the screen);
+/// otherwise each run of changed lines is refreshed on the fast waveform, on its own, and the grayscale refresh
+/// that cleans them is due once typing pauses.
+fn paint(a: &mut App, full: bool, follow: bool) {
+    let sh = NoteShaper;
+    let gen = generation();
+    let s = st(a);
+    let body = s.body;
+    s.lay.sync(&mut s.buf, &sh, body.w, gen);
+    let text = s.buf.text();
+    let lines = s.lay.lines.max(1);
+    s.first = s.first.min(lines - 1);
+    // the caret on screen: the first line moved just enough
+    if follow {
+        let g = s.lay.line_of(s.buf.caret(), s.buf.at_end);
+        if g < s.first {
+            s.first = g;
+        } else {
+            let lg = s.lay.line(&sh, text, g);
+            let top = s.lay.line(&sh, text, s.first).y;
+            if lg.y + lg.h - top > body.h {
+                let need = lg.y + lg.h - body.h;
+                let mut f = s.lay.line_at_y(need);
+                if s.lay.line(&sh, text, f).y < need {
+                    f += 1;
+                }
+                s.first = f.min(g);
+            }
+        }
+    }
+    // the rows: from the first, every line that fits whole
+    let y0 = s.lay.line(&sh, text, s.first).y;
+    let (sel0, sel1) = s.buf.selection();
+    let caret_g = (!s.readonly && sel0 == sel1).then(|| s.lay.line_of(s.buf.caret(), s.buf.at_end));
+    let mut want: Vec<(Row, LineRef)> = Vec::new();
+    let mut boxes = Vec::new();
+    for g in s.first..lines {
+        let l = s.lay.line(&sh, text, g);
+        if l.y + l.h - y0 > body.h && !want.is_empty() {
+            break;
+        }
+        let p = &s.lay.paras[l.para];
+        let pt = &text[p.start..p.end];
+        let (ls, le) = (l.start - p.start, l.end - p.start);
+        let col = |off: usize| l.indent + sh.width(pt, &p.fmt, ls, off.clamp(l.start, l.end) - p.start);
+        let caret = (caret_g == Some(g)).then(|| col(s.buf.caret()));
+        let sel = (sel0 < sel1 && sel0 <= l.end && sel1 > l.start).then(|| {
+            let x0 = col(sel0.max(l.start));
+            let mut x1 = col(sel1.min(l.end));
+            // (a selection that goes on past this line: the line's end shown selected too)
+            if sel1 > l.end {
+                x1 += ui_px(12.0);
+            }
+            (x0, x1)
+        });
+        let spans = p.fmt.spans.iter().filter(|sp| sp.end > ls && sp.start < le).map(|sp| (sp.start.max(ls) - ls, sp.end.min(le) - ls, sp.bold, sp.marker, sp.boxed)).collect();
+        if let Some((at, _)) = p.fmt.task.filter(|&(at, _)| at >= ls && at + 3 <= le) {
+            let x = body.x + col(p.start + at);
+            let w = sh.width(pt, &p.fmt, at, at + 3);
+            boxes.push((rect_inflate(Rect::new(x, body.y + l.y - y0, w, l.h), ui_px(20.0)), p.start));
+        }
+        let row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, level: p.fmt.level, indent: l.indent, caret, sel };
+        want.push((row, l));
+    }
+    s.boxes = boxes;
+    // the scroll bar: its thumb as the share of the note shown, where it is (none while the note fits)
+    let shown = want.last().map_or(0, |(r, _)| r.y + r.h);
+    let total = s.lay.height.max(1);
+    let bar = (total > body.h).then(|| {
+        let track = bar_track(body);
+        let h = ((track.h as i64 * shown as i64) / total as i64).max(ui_px(40.0) as i64) as i32;
+        let y = track.y + ((track.h - h) as i64 * y0 as i64 / (total - shown).max(1) as i64) as i32;
+        (y, h.min(track.h))
+    });
+    // what to draw again: every row in full, else the rows that differ from what was drawn (and those gone)
+    let old = std::mem::take(&mut s.rows);
+    let mut dirty: Vec<(i32, i32)> = Vec::new();
+    let App { screen, tn, .. } = a;
+    let s = tn.as_deref_mut().unwrap();
+    let text = s.buf.text();
+    if full {
+        canvas_fill(screen, rect_union(body, bar_track(body)), 255);
+    }
+    for (k, (row, l)) in want.iter().enumerate() {
+        if !full && old.get(k) == Some(row) {
+            continue;
+        }
+        let r = row_rect(body, l, y0);
+        let p = &s.lay.paras[l.para];
+        draw_row(screen, r, row, &text[l.start..l.end], &p.fmt);
+        dirty.push((r.y, r.y + r.h));
+    }
+    // (rows drawn before below the last now: cleared)
+    let end_y = want.last().map_or(body.y, |(r, _)| body.y + r.y + r.h);
+    if !full {
+        if let Some(last) = old.iter().filter(|r| body.y + r.y + r.h > end_y).map(|r| body.y + r.y + r.h).max() {
+            canvas_fill(screen, Rect::new(body.x, end_y, body.w, last - end_y), 255);
+            dirty.push((end_y, last));
+        }
+    }
+    let bar_changed = full || bar != s.bar;
+    if bar_changed {
+        let track = bar_track(body);
+        canvas_fill(screen, track, 255);
+        if let Some((y, h)) = bar {
+            canvas_fill(screen, Rect::new(track.x + ui_px(3.0), y, track.w - ui_px(6.0), h), 0);
+        }
+    }
+    s.rows = want.into_iter().map(|(r, _)| r).collect();
+    s.bar = bar;
+    if full {
+        return;
+    }
+    // runs of changed rows, each one fast refresh of its own, the bar's strip with the run beside it
+    dirty.sort_unstable();
+    let mut runs: Vec<(i32, i32)> = Vec::new();
+    for (y, e) in dirty {
+        match runs.last_mut() {
+            Some(last) if y <= last.1 => last.1 = last.1.max(e),
+            _ => runs.push((y, e)),
+        }
+    }
+    let mut rects: Vec<Rect> = runs.iter().map(|&(y, e)| Rect::new(body.x, y, body.w, e - y)).collect();
+    if bar_changed {
+        let track = bar_track(body);
+        if bar.is_some() || s.bar.is_some() || full {
+            rects.push(track);
+        }
+    }
+    for r in rects {
+        let s = st(a);
+        s.settle_rect = rect_union(s.settle_rect, r);
+        app_invalidate(a, r, RefreshMode::Fast);
+        app_flush(a);
+    }
+    let s = st(a);
+    if !rect_is_empty(s.settle_rect) {
+        s.settle_at = now_ms().wrapping_add(SETTLE_MS).max(1);
+    }
+}
+
+/// One visual line drawn into its rect: cleared, its parts in their faces (markers lighter, a task's box as a box),
+/// the selection inverted, the caret.
+fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str, fmt: &NoteFmt) {
+    canvas_fill(c, r, 255);
+    canvas_set_clip(c, r);
+    let px = px_of(fmt.level);
+    let (asc, desc) = (font_ascent(FontFace::Regular, px), font_descent(FontFace::Regular, px));
+    let base = r.y + (r.h - asc - desc) / 2 + asc;
+    let mut x = r.x + row.indent;
+    for &(a, b, bold, marker, boxed) in &row.spans {
+        let part = &text[a..b];
+        let w = if boxed { box_char_w(px) * (b - a) as i32 } else { font_measure(face_of(bold), px, part) };
+        if boxed && b - a == 3 {
+            // a task's box, the side of the text's capitals, centred in the room its three characters take
+            let side = asc.min(w).max(ui_px(16.0));
+            let bx = Rect::new(x + (w - side) / 2, base - side, side, side);
+            let t = ui_px(4.0).max(2);
+            canvas_rect_outline(c, bx, t, 0);
+            if fmt.task.is_some_and(|(_, done)| done) {
+                let (x0, y0, s) = (bx.x as f32, bx.y as f32, side as f32);
+                let (ax, ay) = (fmla(s, 0.2, x0), fmla(s, 0.5, y0));
+                let (bx, by) = (fmla(s, 0.42, x0), fmla(s, 0.75, y0));
+                let (cx, cy) = (fmla(s, 0.82, x0), fmla(s, 0.22, y0));
+                canvas_line_aa(c, ax, ay, bx, by, t as f32, 0);
+                canvas_line_aa(c, bx, by, cx, cy, t as f32, 0);
+            }
+        } else {
+            font_draw(c, face_of(bold), px, x, base, part, if marker { MARKER_GRAY } else { 0 });
+        }
+        x += w;
+    }
+    if let Some((x0, x1)) = row.sel {
+        canvas_invert(c, rect_intersect(Rect::new(r.x + x0, r.y, x1 - x0, r.h), r));
+    }
+    if let Some(cx) = row.caret {
+        let bar = Rect::new((r.x + cx - ui_px(2.0)).min(r.x + r.w - ui_px(4.0)), r.y + r.h / 8, ui_px(4.0).max(2), r.h - r.h / 4);
+        canvas_fill(c, bar, 0);
+    }
+    canvas_reset_clip(c);
+}
+
+// ---- editing ----
+
+/// The caret's paragraph: where it starts and ends in the text.
+fn para_around(text: &str, at: usize) -> (usize, usize) {
+    let s = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let e = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    (s, e)
+}
+
+/// Enter: a line break at the caret (in place of a selection), a list's marker carried on to the new line, or on
+/// an empty item its marker taken away (ending the list).
+fn newline(buf: &mut TextBuf) -> bool {
+    if buf.has_selection() {
+        return buf.replace_selection("\n");
+    }
+    let at = buf.caret();
+    let (ps, pe) = para_around(buf.text(), at);
+    match md_enter(&buf.text()[ps..pe], at - ps) {
+        Enter::Plain => buf.replace_selection("\n"),
+        Enter::Continue(m) => buf.replace_selection(&format!("\n{m}")),
+        Enter::End => {
+            buf.set_caret(ps, false);
+            buf.set_caret(pe, true);
+            buf.replace_selection("")
+        }
+    }
+}
+
+/// What a key did: nothing, an edit, a move of the caret (or the selection), or the note's Esc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Did {
+    Nothing,
+    Edited,
+    Moved,
+    Esc,
+}
+
+/// A key applied to the note.
+fn apply(a: &mut App, key: Key) -> Did {
+    let sh = NoteShaper;
+    let s = st(a);
+    let ro = s.readonly;
+    let edited = |changed: bool| if changed { Did::Edited } else { Did::Nothing };
+    let moved = |changed: bool| if changed { Did::Moved } else { Did::Nothing };
+    // (the layout as the text is now, for the moves by visual line)
+    let gen = generation();
+    s.lay.sync(&mut s.buf, &sh, s.body.w, gen);
+    let buf = &mut s.buf;
+    match key {
+        Key::Kb(KbInput::Cancel) => Did::Esc,
+        Key::Kb(KbInput::Char(c)) if !ro => edited(char::from_u32(c).is_some_and(|ch| buf.replace_selection(ch.encode_utf8(&mut [0u8; 4])))),
+        Key::Kb(KbInput::Backspace) if !ro => edited(buf.backspace()),
+        Key::Kb(KbInput::Done) if !ro => edited(newline(buf)),
+        Key::Tab if !ro => edited(buf.replace_selection(TAB)),
+        Key::Delete if !ro => edited(buf.delete_forward()),
+        Key::DeleteWordBack if !ro => edited(buf.delete_word(false)),
+        Key::DeleteWordForward if !ro => edited(buf.delete_word(true)),
+        Key::Kb(KbInput::Left(x)) => moved(buf.move_char(true, false, x)),
+        Key::Kb(KbInput::Right(x)) => moved(buf.move_char(false, false, x)),
+        Key::WordLeft(x) => moved(buf.move_char(true, true, x)),
+        Key::WordRight(x) => moved(buf.move_char(false, true, x)),
+        Key::DocStart(x) => moved(buf.move_doc(false, x)),
+        Key::DocEnd(x) => moved(buf.move_doc(true, x)),
+        Key::Kb(KbInput::Home(x)) => moved(move_home_end(buf, &s.lay, &sh, false, x)),
+        Key::Kb(KbInput::End(x)) => moved(move_home_end(buf, &s.lay, &sh, true, x)),
+        Key::Up(x) => moved(move_line(buf, &s.lay, &sh, false, x)),
+        Key::Down(x) => moved(move_line(buf, &s.lay, &sh, true, x)),
+        Key::Kb(KbInput::SelectAll) => {
+            let was = buf.selection();
+            buf.select_all();
+            moved(was != buf.selection())
+        }
+        Key::Kb(KbInput::Copy) => {
+            if buf.has_selection() {
+                keyboard_clipboard_set(buf.selected());
+            }
+            Did::Nothing
+        }
+        Key::Kb(KbInput::Cut) => {
+            if !buf.has_selection() {
+                return Did::Nothing;
+            }
+            keyboard_clipboard_set(buf.selected());
+            if ro {
+                Did::Nothing
+            } else {
+                edited(buf.replace_selection(""))
+            }
+        }
+        Key::Kb(KbInput::Paste) if !ro => edited(buf.replace_selection(&keyboard_clipboard())),
+        Key::PageUp | Key::PageDown => moved(page(a, key == Key::PageDown, true)),
+        Key::Save => {
+            if textnote_save_now(a) && !st(a).readonly {
+                // TRANSLATORS: a toast when Ctrl+S saved a text note. One line of about 600 px at 44 px.
+                app_toast(a, tr("Saved."), 1500);
+            }
+            Did::Nothing
+        }
+        _ => Did::Nothing,
+    }
+}
+
+/// A screen of the note on (`down`) or back: the line after the last shown at the top, or the screen above it,
+/// one line of the last kept. With `caret` the caret goes along, to the same x on the new top line (Page Up and
+/// Page Down); a swipe leaves it. False when the note did not move.
+fn page(a: &mut App, down: bool, caret: bool) -> bool {
+    let sh = NoteShaper;
+    let s = st(a);
+    let text = s.buf.text();
+    let lines = s.lay.lines.max(1);
+    let shown = s.rows.len().max(1);
+    let to = if down {
+        (s.first + shown.saturating_sub(1).max(1)).min(lines - 1)
+    } else {
+        let top = s.lay.line(&sh, text, s.first).y;
+        let last = s.lay.line(&sh, text, (s.first + shown.saturating_sub(1)).min(lines - 1));
+        let need = top - (s.body.h - (last.y + last.h - top).min(s.body.h)) - (s.body.h - last.h).max(0);
+        let mut f = s.lay.line_at_y(need.max(0));
+        if s.lay.line(&sh, text, f).y < need {
+            f += 1;
+        }
+        f.min(s.first.saturating_sub(1))
+    };
+    if to == s.first {
+        return false;
+    }
+    s.first = to;
+    if caret {
+        let x = s.buf.goal_x.unwrap_or_else(|| s.lay.x_of(&sh, s.buf.text(), s.buf.caret(), s.buf.at_end));
+        let (off, at_end) = s.lay.offset_at(&sh, s.buf.text(), to, x);
+        s.buf.set_caret_at(off, at_end, false);
+        s.buf.goal_x = Some(x);
+    }
+    true
+}
+
+/// After a key: the edit noted for the save, and the lines drawn again (the caret kept on screen).
+fn after(a: &mut App, did: Did) {
+    match did {
+        Did::Nothing | Did::Esc => return,
+        Did::Edited => {
+            let s = st(a);
+            s.dirty = true;
+            s.edited_at = now_ms();
+        }
+        Did::Moved => {}
+    }
+    paint(a, false, true);
+}
+
+/// A paired keyboard's key on the note (app.rs calls it before every keyboard and shortcut while the note is in
+/// front): true when the note took it. Esc closes the on-screen keyboard when it is up, else leaves the note.
+pub fn textnote_key(a: &mut App, ev: &InEvent) -> bool {
+    if a.scr != ScreenId::Text || !st(a).open {
+        return false;
+    }
+    let Some(key) = note_key(ev.value, ev.key_mods) else { return false };
+    // (a new key ends a hold, and a key that repeats starts its own)
+    st(a).hold = key.repeats().then(|| Hold { code: ev.value, key, at: now_ms().wrapping_add(KB_HOLD_MS).max(1) });
+    let did = apply(a, key);
+    if did == Did::Esc {
+        st(a).hold = None;
+        if st(a).kb.open {
+            composer_close(a);
+        } else {
+            textnote_back(a);
+        }
+        return true;
+    }
+    after(a, did);
+    true
+}
+
+/// A key let go: the hold it started ends.
+pub fn textnote_key_up(a: &mut App, ev: &InEvent) {
+    if let Some(s) = a.tn.as_deref_mut() {
+        if s.hold.is_some_and(|h| h.code == ev.value) {
+            s.hold = None;
+        }
+    }
+}
+
+// ---- the on-screen keyboard as a composer ----
+
+/// The header's keyboard button: the keyboard up (empty, on its letters page) or, while it is up, closed as its
+/// Cancel closes it.
+fn composer_toggle(a: &mut App) {
+    if st(a).kb.open {
+        composer_close(a);
+        return;
+    }
+    // TRANSLATORS: the label at the left of the on-screen keyboard's text line on a text note: the line typed there
+    // goes into the note at the caret when Done is tapped (keep it short: about 200 px at 44 px in bold).
+    let title = c_("keyboard", "Line");
+    keyboard_open(&mut st(a).kb, title, b"");
+    draw_all(a);
+    touch_context(a);
+    app_invalidate_all(a, RefreshMode::Ui);
+}
+
+/// The keyboard's Done: its line put in at the caret with a line break after it (Enter's, a list's marker carried
+/// on), the line emptied for the next, the keyboard kept up on the page it was on.
+fn composer_done(a: &mut App) {
+    let s = st(a);
+    let line = s.kb.text.as_str().to_string();
+    if !s.readonly {
+        s.buf.replace_selection(&line);
+        newline(&mut s.buf);
+        s.dirty = true;
+        s.edited_at = now_ms();
+    }
+    s.kb.open = true;
+    s.kb.text.clear();
+    s.kb.caret = 0;
+    s.kb.anchor = 0;
+    s.kb.scroll = 0;
+    paint(a, false, true);
+    let full = Rect::new(0, 0, a.w, a.h);
+    let App { screen, tn, .. } = a;
+    let s = tn.as_deref_mut().unwrap();
+    keyboard_draw(&mut s.kb, screen, full);
+    let field = keyboard_field_rect(s.kb.area);
+    s.kb.settle_at = now_ms().wrapping_add(SETTLE_MS).max(1);
+    app_invalidate(a, field, RefreshMode::Fast);
+    app_flush(a);
+}
+
+/// The keyboard closed (its Cancel, Esc, the header's button): what is still on its line is put in at the caret
+/// first (no line break), and the note's lines take the room it leaves.
+fn composer_close(a: &mut App) {
+    let s = st(a);
+    keyboard_close(&mut s.kb);
+    let line = s.kb.text.as_str().to_string();
+    s.kb.text.clear();
+    if !line.is_empty() && !s.readonly {
+        s.buf.replace_selection(&line);
+        s.dirty = true;
+        s.edited_at = now_ms();
+    }
+    draw_all(a);
+    touch_context(a);
+    app_invalidate_all(a, RefreshMode::Ui);
+}
+
+// ---- pen and finger ----
+
+/// The caret's place under (x, y) on the body: the visual line there (the last shown below them), the nearest
+/// boundary on it.
+fn place_at(s: &mut TextNoteState, x: f32, y: f32, extend: bool) -> bool {
+    let sh = NoteShaper;
+    let text = s.buf.text();
+    let top = s.lay.line(&sh, text, s.first).y;
+    let last_shown = s.first + s.rows.len().saturating_sub(1);
+    let g = s.lay.line_at_y(top + (y as i32 - s.body.y).max(0)).clamp(s.first, last_shown.max(s.first));
+    let (off, at_end) = s.lay.offset_at(&sh, text, g, x as i32 - s.body.x);
+    let before = (s.buf.caret(), s.buf.anchor(), s.buf.at_end);
+    s.buf.set_caret_at(off, at_end, extend);
+    before != (s.buf.caret(), s.buf.anchor(), s.buf.at_end)
+}
+
+/// A tap on a task's box (the paragraph that starts at `ps`): `[ ]` becomes `[x]` and back, an edit of one byte
+/// that leaves the caret where it was.
+fn toggle_box(a: &mut App, ps: usize) {
+    let s = st(a);
+    if s.readonly {
+        return;
+    }
+    let (_, pe) = para_around(s.buf.text(), ps);
+    let Some((off, to)) = md_toggle(&s.buf.text()[ps..pe]) else { return };
+    let (caret, anchor) = (s.buf.caret(), s.buf.anchor());
+    s.buf.set_caret(ps + off, false);
+    s.buf.set_caret(ps + off + 1, true);
+    s.buf.replace_selection(to);
+    s.buf.set_caret(anchor, false);
+    s.buf.set_caret(caret, true);
+    s.dirty = true;
+    s.edited_at = now_ms();
+    paint(a, false, false);
+}
+
+pub fn textnote_event(a: &mut App, ev: &InEvent) {
+    let phase = app_pointer_phase(ev);
+    if phase < 0 || !st(a).open {
+        return;
+    }
+    let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp);
+    let (x, y) = (ev.x, ev.y);
+    if phase == 0 {
+        let s = st(a);
+        s.drag = Drag::None;
+        press_begin(&mut s.press, x, y, ev.t_ms);
+        if s.kb.open && rect_contains(s.kb.area, x as i32, y as i32) {
+            s.drag = Drag::Keys;
+        } else if let Some(h) = hits_find(&s.hits, x, y).copied() {
+            s.drag = Drag::Header(h.id);
+            s.pressed = Some(h.r);
+            app_press_feedback(a, h.r);
+            return;
+        } else if let Some(&(_, ps)) = s.boxes.iter().find(|(r, _)| rect_contains(*r, x as i32, y as i32)) {
+            s.drag = Drag::Box(ps);
+            return;
+        } else if rect_contains(rect_inflate(s.body, ui_px(20.0)), x as i32, y as i32) {
+            if pen {
+                s.drag = Drag::Select;
+                let shift = ev.key_mods & KEYMOD_SHIFT as u32 != 0;
+                if place_at(s, x, y, shift) {
+                    paint(a, false, false);
+                }
+            } else {
+                s.drag = Drag::Finger;
+            }
+            return;
+        }
+    }
+    let drag = st(a).drag;
+    if drag == Drag::Keys {
+        let mut kb = std::mem::take(&mut st(a).kb);
+        let r = app_keyboard_pointer(a, &mut kb, phase, ev);
+        st(a).kb = kb;
+        if phase == 2 {
+            st(a).drag = Drag::None;
+        }
+        match r {
+            KbResult::Done => composer_done(a),
+            KbResult::Cancel => composer_close(a),
+            _ => {}
+        }
+        return;
+    }
+    press_move(&mut st(a).press, x, y);
+    match drag {
+        Drag::Select if phase == 1 => {
+            if place_at(st(a), x, y, true) {
+                paint(a, false, false);
+            }
+        }
+        _ if phase != 2 => {}
+        Drag::Header(id) => {
+            let mut p = st(a).pressed.take();
+            let r = app_press_release(a, &mut p);
+            if !rect_is_empty(r) {
+                app_invalidate(a, r, RefreshMode::Ui);
+            }
+            let hit = hits_find(&st(a).hits, x, y).is_some_and(|h| h.id == id);
+            st(a).drag = Drag::None;
+            if hit {
+                match id {
+                    H_BACK => textnote_back(a),
+                    H_KEYS => composer_toggle(a),
+                    _ => {}
+                }
+            }
+        }
+        Drag::Box(ps) => {
+            st(a).drag = Drag::None;
+            let s = st(a);
+            if !s.press.moved && s.boxes.iter().any(|(r, b)| *b == ps && rect_contains(*r, x as i32, y as i32)) {
+                toggle_box(a, ps);
+            }
+        }
+        Drag::Finger => {
+            st(a).drag = Drag::None;
+            let p = st(a).press;
+            let (dx, dy) = (p.x - p.x0, p.y - p.y0);
+            if dy.abs() > ui_px(150.0) as f32 && dy.abs() > dx.abs() {
+                // (up: on through the note, as a page is turned forward; down: back)
+                if page(a, dy < 0.0, false) {
+                    paint(a, false, false);
+                }
+            } else if !p.moved && place_at(st(a), p.x0, p.y0, false) {
+                paint(a, false, false);
+            }
+        }
+        _ => st(a).drag = Drag::None,
+    }
+}
+
+pub fn textnote_tick(a: &mut App, now: u32) {
+    if !st(a).open {
+        return;
+    }
+    // a held key: again when due, as many as came due up to the keyboard's batch, never while the panel is still
+    // busy with the last fast refresh (the text shown is never more than one refresh behind)
+    if let Some(h) = st(a).hold {
+        let late = now.wrapping_sub(h.at);
+        if (late as i32) >= 0 && !display_fast_busy() {
+            let due = 1 + late / KB_REPEAT_MS;
+            let mut did = Did::Nothing;
+            for _ in 0..due.min(KB_REPEAT_BATCH) {
+                match apply(a, h.key) {
+                    Did::Edited => did = Did::Edited,
+                    Did::Moved if did == Did::Nothing => did = Did::Moved,
+                    _ => {}
+                }
+            }
+            if let Some(hh) = st(a).hold.as_mut() {
+                hh.at = h.at.wrapping_add(due * KB_REPEAT_MS).max(1);
+            }
+            if did == Did::Nothing {
+                st(a).hold = None; // (nothing more to do: the start, the end, the cap)
+            }
+            after(a, did);
+        }
+    }
+    // the on-screen keyboard's own: its held delete, and its grayscale refresh once typing pauses
+    if st(a).kb.open {
+        let mut kb = std::mem::take(&mut st(a).kb);
+        app_keyboard_tick(a, &mut kb, now);
+        st(a).kb = kb;
+    }
+    let s = st(a);
+    if s.settle_at != 0 && (now.wrapping_sub(s.settle_at) as i32) >= 0 && st(a).hold.is_none() {
+        let s = st(a);
+        s.settle_at = 0;
+        let r = std::mem::replace(&mut s.settle_rect, RECT_EMPTY);
+        app_invalidate(a, r, RefreshMode::Ui);
+    }
+    let s = st(a);
+    if s.dirty && now.wrapping_sub(s.edited_at) >= SAVE_IDLE_MS && (now.wrapping_sub(s.edited_at) as i32) >= 0 && !textnote_save_now(a) && !st(a).save_told {
+        st(a).save_told = true;
+        // TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
+        // about 1000 px at 44 px.
+        app_toast(a, tr("Couldn't save note."), 4000);
+    }
+}
+
+// ---- the runner's ----
+
+/// What the runner's `textnote.*` checks read (docs/SIM.md): open, name, readonly, dirty, saves, keys (the paired
+/// keyboard read because the note asked), keyboard and keyboard.text (the on-screen keyboard's line), text and file
+/// (the note as typed, and the file as it is on the storage; a line break as `\n`, a tab as `\t`), caret, anchor,
+/// selection, line (the caret's visual line), lines, first (the first line shown), rows (lines shown), body (where
+/// the lines are drawn, `x y w h`), hold (the code of the key held down that repeats, 0 for none), line.N.text
+/// and line.N.style (`plain`, `h1` to `h6`, `item`, `task`, `done`), line.N.bold (its bold parts, joined by `|`).
+pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
+    let sh = NoteShaper;
+    let Some(s) = a.tn.as_deref_mut() else { return -1 };
+    let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
+    let gen = generation();
+    if s.open && s.body.w > 0 {
+        s.lay.sync(&mut s.buf, &sh, s.body.w, gen);
+    }
+    let text = s.buf.text();
+    let v: String = match key {
+        "open" => (s.open as i32).to_string(),
+        "name" => s.name.clone(),
+        "readonly" => (s.readonly as i32).to_string(),
+        "dirty" => (s.dirty as i32).to_string(),
+        "saves" => s.saves.to_string(),
+        "keys" => (s.keys_forced as i32).to_string(),
+        "keyboard" => (s.kb.open as i32).to_string(),
+        "keyboard.text" => s.kb.text.as_str().to_string(),
+        "text" => esc(text),
+        "file" => std::fs::read(&s.path).map_or("-".to_string(), |b| esc(&String::from_utf8_lossy(&b))),
+        "caret" => s.buf.caret().to_string(),
+        "anchor" => s.buf.anchor().to_string(),
+        "selection" => esc(s.buf.selected()),
+        "line" => s.lay.line_of(s.buf.caret(), s.buf.at_end).to_string(),
+        "lines" => s.lay.lines.to_string(),
+        "first" => s.first.to_string(),
+        "rows" => s.rows.len().to_string(),
+        "hold" => s.hold.map_or(0, |h| h.code).to_string(),
+        "body" => format!("{} {} {} {}", s.body.x, s.body.y, s.body.w, s.body.h),
+        _ => {
+            let Some(rest) = key.strip_prefix("line.") else { return -1 };
+            let (n, what) = rest.split_once('.').unwrap_or((rest, ""));
+            let Ok(g) = n.parse::<usize>() else { return -1 };
+            if g >= s.lay.lines {
+                String::new()
+            } else {
+                let l = s.lay.line(&sh, text, g);
+                let p = &s.lay.paras[l.para];
+                match what {
+                    "text" => esc(&text[l.start..l.end]),
+                    "style" => match (p.fmt.level, p.fmt.task, p.fmt.hang) {
+                        (1..=6, _, _) => format!("h{}", p.fmt.level),
+                        (_, Some((_, true)), _) => "done".into(),
+                        (_, Some(_), _) => "task".into(),
+                        (_, _, h) if h > 0 => "item".into(),
+                        _ => "plain".into(),
+                    },
+                    "bold" => {
+                        let pt = &text[p.start..p.end];
+                        let parts: Vec<&str> = p.fmt.spans.iter().filter(|sp| sp.bold && !sp.marker && p.fmt.level == 0).map(|sp| &pt[sp.start..sp.end]).collect();
+                        parts.join("|")
+                    }
+                    _ => return -1,
+                }
+            }
+        }
+    };
+    csnprintf!(out, cap, "%s", &v);
+    0
+}
+
+/// Where the runner's `tap text NAME` taps (docs/SIM.md): `back`, `keyboard` (the header's), `line.N` (visual line
+/// N's start, while shown) and `line.N.end` (past its end), `box.N` (the Nth task box shown, from 1). None for a
+/// control not on the screen now.
+pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
+    let s = a.tn.as_deref().filter(|s| s.open)?;
+    let mid = |r: Rect| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+    let id = match name {
+        "back" => Some(H_BACK),
+        "keyboard" => Some(H_KEYS),
+        _ => None,
+    };
+    if let Some(id) = id {
+        return s.hits.h.iter().find(|h| h.id == id).map(|h| mid(h.r));
+    }
+    if let Some(k) = name.strip_prefix("box.") {
+        let k: usize = k.parse().ok()?;
+        return s.boxes.get(k.checked_sub(1)?).map(|(r, _)| mid(*r));
+    }
+    let rest = name.strip_prefix("line.")?;
+    let (n, end) = match rest.strip_suffix(".end") {
+        Some(n) => (n, true),
+        None => (rest, false),
+    };
+    let g: usize = n.parse().ok()?;
+    let row = s.rows.get(g.checked_sub(s.first)?)?;
+    let y = (s.body.y + row.y + row.h / 2) as f32;
+    Some((if end { (s.body.x + s.body.w - ui_px(4.0)) as f32 } else { (s.body.x + row.indent) as f32 }, y))
+}

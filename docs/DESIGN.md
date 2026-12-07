@@ -3092,8 +3092,8 @@ into them. Files' cards rename and delete, and its Trash place restores ("Files:
 issue #144)", below); the copy is called by a picture's Use as template and Use as photo, and by the Templates and
 Photos sheets' From a file... tile (issue #146, "From a file... and Use as template" below).
 
-- **Where it may write: an allow-list.** Only what is inside `grimoire/import`, `templates`, `photos` and
-  `fonts` (`FsStorage::write_zone`), never the folder itself and never `import/done` itself (what is inside it
+- **Where it may write: an allow-list.** Only what is inside `grimoire/import`, `templates`, `photos`,
+  `fonts` and `notes` (the text notes, #405; `FsStorage::write_zone`), never the folder itself and never `import/done` itself (what is inside it
   may be); never a dot-name, nor any other place the zones refuse, nor the rest of the storage (read-only, D26).
   A restore writes in one more place: a notebook's folder back into `grimoire/notebooks`, by its id, the folder
   known by its identity. Every path goes through the walk (no link at any component, one device), and the trash
@@ -3409,8 +3409,8 @@ trash, and the Trash place puts an entry back. Pick mode (New notebook's From a 
 Templates and Photos sheets) offers none of it.
 
 - **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files:
-  what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is inside `import`, `templates`, `photos` and
-  `fonts`, never the folder itself nor `import/done` itself). Every other place stays read only, and so do PDF copies
+  what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is inside `import`, `templates`, `photos`,
+  `fonts` and `notes`, never the folder itself nor `import/done` itself). Every other place stays read only, and so do PDF copies
   and the trash itself. The two rows follow the rows a card has for its kind (a folder's Open and its import, a PDF's
   import, a picture's Use as template and Use as photo, issue #146) and stand above Cancel: a template's card is Use
   as photo, Rename, Delete, Cancel.
@@ -3850,6 +3850,83 @@ Files (`browser.rs`) has the rows that set it and the home folder as the top.
   the path bar after the home action, KOReader's PDF hand-over, a hand-over that opens nothing, a gone home at a
   KOReader start, the Files card hidden, What's new, the Exit question through a turn and a sleep, and a start in
   Covers). docs/TESTING.md has the Scribe's checks.
+
+## Text notes (2.4, issue #405, Phase 0; Rust only)
+
+A text note is a plain `.md` or `.txt` file on the Kindle's storage, typed and read on its own screen,
+`ScreenId::Text` (`textnote.rs`). The file stays plain text, the markdown in it visible as typed: the screen styles
+each line, it never rewrites one. Three modules: `textedit.rs` is the engine (the text, the caret, the selection and
+the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is the screen.
+
+- **Opening.** Files lists `.md` and `.txt` files as text rows (`RowKind::Text`, Show or not, never in a picker)
+  outside Grimoire's own folder and in its `notes`: Grimoire's other folders hold their own kinds, and the
+  `README.txt` each was made with is no note (there a text file is another file, as before). A tap on the row
+  opens the note; its card says "Text", its size and date, and offers Open (and Rename and Delete where Files
+  writes). The bytes are read through the walk (`Browser::read_text`: no link on the way, a plain file, at most
+  256 KiB and one byte, a longer file refused with "File too large to open."). The note may write the file only
+  where Files' Rename may (`FsStorage::can_write`: inside Grimoire's folders for the user's files, `notes` among
+  them); anywhere else, and a file that is not UTF-8, it opens read only, its title saying so. A file with CR LF line
+  breaks is edited with LF and written back with CR LF.
+- **New text note** is Files' one header button (a plus, Files only, never a picker). It makes `grimoire/notes` when
+  it is not there (a real folder: a link there is not followed) and an empty `Note YYYY-MM-DD.md` in it (then
+  `Note YYYY-MM-DD 2.md` up to ` 99`), taken with `O_EXCL` so nothing is ever replaced, and opens it. A new note
+  left with nothing typed is removed as it is left. `notes` is in fsview's write allow-list (`OWN_WRITABLE`,
+  `write_zone`), so Files renames, deletes and restores notes as it does the other folders' files, and the root
+  lists it as the Notes place once it is there. Back from a note opens Files again at the folder it was opened
+  from (`library_files_return`; the Library reopens Files as it enters), a place's folder entered as its row is.
+- **The engine.** `TextBuf` holds the text (at most 256 KiB, `TEXT_MAX`; control characters but line breaks and
+  tabs are dropped as text comes in, typed or pasted), the caret and the selection's anchor, always on character
+  boundaries. The wrapper is its own, greedy, returning byte spans: a line breaks after a run of white space and
+  between wide characters (kana, CJK), its trailing spaces hang past the edge, and a word wider than the line is
+  split between characters. The layout is kept per paragraph (`TextLayout`): an edit says which bytes before it
+  and after it stayed (`take_damage`), and only the paragraphs it touched are laid out again (a theme, a font or a
+  width changed lays out all). A caret at a soft wrap belongs to the line it ends (`at_end`) after End, else to the
+  next; Up and Down keep the x the caret had (`goal_x`) through shorter lines, Up on the first line goes to the
+  start and Down on the last to the end.
+- **Keys.** A paired keyboard types into the note ahead of every keyboard and shortcut (`textnote_key`, called in
+  `app_event_screens` before `app_text_key`): the characters as every keyboard types them (`keyboard_key_input`),
+  Enter a line break, Tab four spaces, Backspace and Delete, the arrows, Home and End, Page Up and Page Down,
+  Shift selecting, Ctrl (or Cmd) with Left and Right by word, with Backspace and Delete a word, with Home and End
+  to the note's ends, with A, C, X and V, and with S a save. docs/SHORTCUTS.md lists them. Esc closes the
+  on-screen keyboard when it is up, else leaves the note. Any other key goes on to the shortcuts, where only Back
+  acts on this screen. A held key repeats as the on-screen keyboard's delete does (`KB_HOLD_MS`, then every
+  `KB_REPEAT_MS`, at most `KB_REPEAT_BATCH` a refresh, waiting while the last fast refresh is on the panel): its
+  press starts the hold, its release (`textnote_key_up`) ends it, and so do another key, sleep and the power key.
+  hidkeys drops the kernel's own repeat, so this is the only one.
+- **Shortcuts off (provisional).** On the Kindle a paired keyboard is read only while Settings > Shortcuts is on.
+  While a note is open it is read whatever that says (`input_shortcuts_enable(true)`), no shortcut acting (they
+  stay off), and the setting is given back as the note is left. docs/BACKLOG.md asks the owner to confirm this.
+- **The on-screen keyboard** is the single-line one every name is typed on, used as a line to compose (no keys
+  sent one by one): the header's keyboard button opens it empty. Its Done puts the line in at the caret followed by
+  Enter's line break (a list's marker carried on) and stays up, empty, for the next line: Done in every other
+  keyboard means "this text is finished", and here a finished line is the closest thing to it. Its Cancel, Esc and
+  the button again close it, putting in first what is still on its line, without a break, so nothing typed is lost.
+  A paired keyboard still types into the note while it is up.
+- **Pen and finger.** A tap puts the caret at the nearest character boundary of the line under it; a tap on a
+  task's box checks or unchecks it; the pen dragged selects (with Shift held, a pen tap extends the selection); a
+  finger swiped up or down more than 150 px turns a screen of the note, the caret left where it is (Page Up and Page
+  Down take it along, to the same x).
+- **Markdown, as typed.** `#` to `######` and a space are headings, in the bold face, levels 1 to 3 at 1.6, 1.3 and
+  1.15 times the text's size and the rest at its size; `- `, `* `, `+ `, and a number with `.` or `)` and a space
+  are list items, their later lines indented to the item's text; an item whose text starts with `[ ]` or `[x]` is a
+  task, its box drawn as a box (each of its three characters a third of what `[ ]` measures, so checking it moves
+  nothing), and a tap on it changes the one byte between its brackets, the caret staying where it was. `**bold**`
+  pairs (their text not starting or ending with white space) are in the bold face. Every marker stays on screen, in
+  a lighter gray (0x80), so what the caret moves over is what is seen. Italic is not styled: no built-in family has
+  an italic face. Enter after an item's marker starts the next line with the same marker (a number one more, a box
+  unchecked); on an item that holds nothing but its marker it removes the marker, ending the list.
+- **Refresh.** The screen keeps each visual line as drawn (its text, styles, caret and selection); a key draws again
+  only the lines that differ, clearing each row before its glyphs (the font's blit is a lerp, not darken-only) and
+  clipping to it, and refreshes each run of changed lines with one fast (DU) refresh of its own (`app_invalidate`
+  and `app_flush` per run). Once typing pauses for 900 ms (`KB_SETTLE_MS`'s) one grayscale refresh covers what the
+  fast ones drew. Measured in tests/scenarios/text_3_keys.qs: a character typed is one fast refresh of its line
+  and then one grayscale refresh of it; a line break is one fast refresh of the lines from the caret's down, then
+  one grayscale. The whole screen refreshes only as the note opens, and as the keyboard opens or closes.
+- **Saving** is atomic (`write_file_atomic`: a temporary file, fsync, rename), 2 s after the last edit, and on
+  leaving, at sleep, at a wake Grimoire did not see the sleep of, at the power key, at the 4 s hold that leaves
+  Grimoire and at every shutdown (`app_shutdown`). A save that fails is tried again every 10 s, said once; Back on
+  a note that cannot be written says so once and leaves at a second Back within a minute. The path is the one the
+  walk read; the rename replaces whatever stands at the name rather than writing through it.
 
 ## Darker lines in imported PDFs (2.2, issue #173)
 
@@ -4353,7 +4430,7 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
   on the root's device, and Grimoire's notebooks (for a pick also its PDFs and trash) are refused by `st_dev`
   and `st_ino` whatever the case of the name. Zones by name in any case: the system's folders, dot-entries,
   `*.sdr`, a name ending in a dot or a space (no name on the Kindle's storage ends so) and Grimoire's own refused;
-  its import, templates, photos and fonts writable; the rest read-only. The refused folders are recognised by
+  its import, templates, photos, fonts and notes writable; the rest read-only. The refused folders are recognised by
   identity as well as by name: `FsStorage::open` notes the `st_dev` and `st_ino` of the system's folders at the
   root and of Grimoire's own refused folders (`FsStorage.refused`), and the walk refuses a folder that has one of
   them, whatever name reached it. Every caller of the walk has this: Files, the picker, a home, a font the

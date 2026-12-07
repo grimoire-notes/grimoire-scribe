@@ -145,6 +145,31 @@ stroke over a stroke and its copies (docs/DESIGN.md, "Symmetry"). Waiting, by th
 - The lasso's Select mode and link making draw no copies by design (only ink and white ink are mirrored); a pasted
   or moved selection is not mirrored either.
 
+## Text notes (2.4, issue #405, Phase 0): what waits, and what is for the owner
+
+Built: the text note screen, a paired keyboard's keys on it with held keys repeating, the on-screen keyboard as a
+line to compose, taps, pen selection and swipes, Files' text rows and New text note in `grimoire/notes`, basic
+markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (docs/DESIGN.md, "Text notes").
+
+- **Owner to confirm: the paired keyboard is read while a note is open even with Settings > Shortcuts off**, the
+  setting given back as the note is left (no shortcut acts meanwhile). Taken so a note can be typed into without
+  turning shortcuts on; the alternative is to type only with Shortcuts on, as every other keyboard of Grimoire's.
+- **Owner to confirm: what the on-screen keyboard's Done does** on a note. Taken: the line goes in at the caret with
+  a line break, and the keyboard stays up, empty, for the next line; Cancel, Esc and the header's button close it,
+  putting in what is still on its line. A relay mode (each key sent to the note as typed) is not built.
+- **Owner to confirm: New text note is Files' header button (a plus)**, the notes made in `grimoire/notes`, named
+  `Note YYYY-MM-DD.md`. The Notes place shows in Files' root once that folder is there.
+- **Files' Show chip** still says "PDFs, pictures, fonts" while text files are listed with them: a new text would
+  need translating, so the words wait for the translators' next round.
+- **Not built (Phase 0's scope)**: undo and redo on a note; italic (no built-in family has an italic face);
+  relay typing from the on-screen keyboard; text boxes on a page; the lasso on text; Find in a note; exporting a
+  note; links from a note; renaming a note from its screen (Files' card renames it).
+- **A note opened from a folder outside Grimoire's** is read only (the storage outside Grimoire's folders stays read
+  only, D26). Editing the Kindle's own documents would need that rule changed.
+- **Large notes**: a 256 KiB note in one paragraph is laid out whole after each edit in it (the layout is kept per
+  paragraph); not timed on a Scribe. docs/TESTING.md has no device check for text notes yet.
+- **Spanish, Japanese and Polish** for the new texts: in English until they are translated.
+
 ## Files' Empty trash (2.3, issue #330): what waits
 
 Built: the Trash place's Empty trash chip, its question (how many entries and how much space), the background job that

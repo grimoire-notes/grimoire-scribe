@@ -504,6 +504,12 @@ pub fn keyboard_clipboard() -> String {
     G_CLIP.with(|c| c.borrow().clone())
 }
 
+/// The clipboard set from elsewhere: a text note's Cut and Copy (textnote.rs), so Paste on any keyboard types what
+/// a note's Ctrl+C took, and the other way.
+pub fn keyboard_clipboard_set(text: &str) {
+    G_CLIP.with(|c| *c.borrow_mut() = text.to_string());
+}
+
 // Cut (cut) or Copy: the selection to the clipboard, and with cut out of the text. False with nothing selected.
 fn copy_selection(kb: &mut Keyboard, cut: bool) -> bool {
     norm(kb);

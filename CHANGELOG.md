@@ -48,6 +48,12 @@
   mirrored as it snapped, and Shape the last stroke snaps the copies with it. The erasers, the lasso and links are
   not mirrored. A light dashed guide shows each centre line on the screen only, never in the page or an export.
   The mode is kept for every notebook (settings.ini `symmetry`); older versions keep the line and draw no copies.
+- **Text notes**. Files opens `.md` and `.txt` files as notes to read and type, and its new plus button makes a
+  note in Grimoire's own Notes folder. A paired keyboard types straight in (arrows, Page Up and Down, word moves,
+  Shift to select, copy and paste, held keys repeat), and the on-screen keyboard adds a line at a time. A tap puts
+  the caret there, the pen selects, a swipe turns a screen. Headings, lists, bold and task boxes show as you type,
+  the markdown kept as it is, and a tap on a box checks it. A note is saved a moment after you stop typing and
+  whenever you leave it; only the changed lines refresh. Files outside Grimoire's folders open read only (#405).
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the
