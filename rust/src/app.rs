@@ -3107,6 +3107,15 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         }
         return editor_probe(a, key, out, cap);
     }
+    // The pixel editor (issue #406): pixel.*, the editor's, or its keys as a closed editor answers them.
+    if let Some(k) = key.strip_prefix("pixel.") {
+        if a.ed.is_none() {
+            let Some(v) = pixel_probe(&PixelEd::default(), k) else { return -1 };
+            csnprintf!(out, cap, "%s", &v);
+            return 0;
+        }
+        return editor_probe(a, key, out, cap);
+    }
     // The Templates sheet (tplsheet.h): New notebook's on the Library, else the editor's.
     if key.starts_with("templates.") {
         return if a.scr == ScreenId::Library { library_probe(a, key, out, cap) } else { editor_probe(a, key, out, cap) };

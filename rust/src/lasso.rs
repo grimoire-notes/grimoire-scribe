@@ -219,7 +219,7 @@ struct EraserCuts {
 
 impl EraserCuts {
     fn measure(e: &Stroke, dpi: f32) -> EraserCuts {
-        let reach = brush_max_radius(stroke_render_tool(e), &e.params, dpi) + 2.0;
+        let reach = brush_max_radius(stroke_render_tool(e), stroke_tip(e), &e.params, dpi) + 2.0;
         let rim = brush_rim(stroke_render_tool(e));
         let core: Vec<f32> = e.pts.iter().map(|a| dab_radius(e, a, dpi) * (1.0 - rim) - 0.5).collect();
         let n = e.pts.len();
@@ -984,7 +984,11 @@ pub fn lasso_lift(p: &Page, sel: &[usize], links: Vec<NavLink>, dpi: f32) -> Gro
             next_floor += 1;
         }
         let mut c = copy_stroke(&p.strokes[i]);
-        if stroke_is_erase(&c) {
+        if stroke_is_erase(&c) && sel.binary_search(&i).is_ok() {
+            // (pixel art's white cells, selected with the piece, issue #406: on no floor, they paint the paper's
+            // white over what lies under them wherever the piece goes)
+            c.ext[1] = 0;
+        } else if stroke_is_erase(&c) {
             c.ext[1] = layer_of(floor_index(p, f, i));
         } else {
             c.ext[1] = 0;
@@ -1215,10 +1219,32 @@ pub fn link_turned(l: &NavLink, t: Turn) -> NavLink {
 /// them. Select mode's Apply pen is greyed while no selected stroke would change, so a tap never makes an undo
 /// step that changes nothing.
 pub fn restyle_changes(s: &Stroke, t: ToolKind, p: &ToolParams) -> bool {
+    if stroke_is_ink(s) && stroke_cells(s) {
+        return cells_restyled(s, t, p).is_some_and(|c| c.params.opacity_max.to_bits() != s.params.opacity_max.to_bits() || c.params.opacity_min.to_bits() != s.params.opacity_min.to_bits());
+    }
     stroke_is_ink(s)
         && (s.tool != t
             || stroke_tip(s) != brush_tip_current(t)
             || (0..ToolParams::COUNT).any(|i| s.params.get(i).to_bits() != p.get(i).to_bits()))
+}
+
+/// Whether s is one of pixel art's cell strokes (issue #406: the ballpoint's tip variant TIP_BALLPOINT_CELLS), ink
+/// or white ink.
+pub fn stroke_cells(s: &Stroke) -> bool {
+    brush_cells(stroke_render_tool(s), stroke_tip(s))
+}
+
+// Apply pen on a cell stroke (issue #406): the same cells, their size and tip kept, in the gray of the darkest ink
+// pen t draws with feel p (brush_pen_level), so a piece of pixel art takes the pen's darkness and stays pixel art.
+// None for a pen that draws no ink (the eraser).
+fn cells_restyled(s: &Stroke, t: ToolKind, p: &ToolParams) -> Option<Box<Stroke>> {
+    if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 {
+        return None;
+    }
+    let mut c = Box::new(s.clone());
+    let o = brush_pen_level(t, p) as f32 / 15.0;
+    (c.params.opacity_min, c.params.opacity_max) = (o, o);
+    Some(c)
 }
 
 /// Group g with its ink restyled with a pen (issue #398): each ink stroke made again as a stroke drawn with tool t
@@ -1227,7 +1253,8 @@ pub fn restyle_changes(s: &Stroke, t: ToolKind, p: &ToolParams) -> bool {
 /// seed; its other ext bits are kept (the colour, the layer byte, ext[2]'s flags) and its box made again for the
 /// new tool's reach. The Ink pen is TOOL_INK_PEN here, as every stroke in memory has it: the page file's writer
 /// gives it the fineliner's id and tip variant TIP_FINELINER_INK. Widths a resize scaled (lasso_scale_widths)
-/// become the pen's own, as drawn at 100%. Erase strokes (white ink, the precise eraser's marks) and floor markers
+/// become the pen's own, as drawn at 100%. Pixel art's cell strokes (issue #406) keep their tool, tip, cells and
+/// size, and take the pen's darkness alone (cells_restyled). Erase strokes (white ink, the precise eraser's marks) and floor markers
 /// are left as they are: the erasing that goes with the ink takes away what it took, and ink made wider than the
 /// erasing that cut it shows past its edges. The links stay as they are; the box is the restyled ink's and the
 /// links' areas, on the source page, as lasso_lift makes it.
@@ -1238,6 +1265,9 @@ pub fn lasso_restyled(g: &Group, t: ToolKind, p: &ToolParams, dpi: f32) -> Group
         .map(|s| {
             if !stroke_is_ink(s) {
                 return s.clone();
+            }
+            if stroke_cells(s) {
+                return cells_restyled(s, t, p).unwrap_or_else(|| s.clone());
             }
             let mut c = stroke_new(t, p, s.seed);
             c.ext = s.ext;
@@ -1305,6 +1335,52 @@ pub fn paste_spot(b: Rect, view: Rect, pw: i32, ph: i32, offset: bool, at: Optio
     } else {
         Spot { dx: x as f32 - b.x as f32 * scale, dy: y as f32 - b.y as f32 * scale, scale }
     }
+}
+
+// ---- pixel art's cells where a group goes (issue #406) ----
+
+/// The cell size n (cells of n x CELL_MM) the cell strokes among `strokes` share (pixel art, issue #406): None when
+/// none is a cell stroke, Some(0) when their sizes differ.
+pub fn cells_steps<'a>(strokes: impl IntoIterator<Item = &'a Stroke>) -> Option<i32> {
+    let mut n = None;
+    for s in strokes.into_iter().filter(|s| !is_floor_marker(s) && stroke_cells(s)) {
+        let m = brush_cell_steps(&s.params);
+        match n {
+            None => n = Some(m),
+            Some(k) if k != m => return Some(0),
+            _ => {}
+        }
+    }
+    n
+}
+
+/// A resize's scale k for cells of n steps (issue #406): the nearest whole cell size n' / n, n' from 1 to
+/// CELL_STEPS_MAX, so the cells stay whole cells of the page's grid. `down`: the largest no more than k (a paste
+/// that must fit the page), at least 1 / n.
+pub fn cells_scale(n: i32, k: f32, down: bool) -> f32 {
+    if n <= 0 || !k.is_finite() || k <= 0.0 {
+        return 1.0;
+    }
+    let m = n as f32 * k;
+    let m = if down { (m + 1e-4).floor() } else { m.round() } as i32;
+    m.clamp(1, CELL_STEPS_MAX) as f32 / n as f32
+}
+
+/// `spot` moved by less than half a cell so that the first point of cell stroke c, turned by `turn` (lasso_turned)
+/// and put down by it, lies at the middle of a cell of the size it will have (its n x spot.scale), and so every point
+/// of every cell stroke the pixel editor laid with it (pixelart.rs pixel_group: cell middles, whole cells apart):
+/// they are then half a cell from any cell's edge, where no rounding of a float can take one into the next cell, and
+/// the piece keeps its shape exactly wherever it is moved, turned or resized to.
+pub fn cells_spot(c: &Stroke, turn: Turn, spot: Spot, dpi: f32) -> Spot {
+    let Some(q) = c.pts.first() else { return spot };
+    let n = ((brush_cell_steps(&c.params) as f32 * spot.scale).round() as i32).clamp(1, CELL_STEPS_MAX);
+    let pitch = n as f64 * mm_to_px(CELL_MM, dpi) as f64;
+    let (x, y) = turn.apply(q.x, q.y);
+    let snap = |v: f32, d: f32| {
+        let at = v as f64 * spot.scale as f64 + d as f64;
+        (d as f64 + ((at / pitch).floor() + 0.5) * pitch - at) as f32
+    };
+    Spot { dx: snap(x, spot.dx), dy: snap(y, spot.dy), scale: spot.scale }
 }
 
 /// A carried link put down at `spot` on a pw x ph page, with its new seed and target: its area (and
@@ -1625,8 +1701,13 @@ pub fn stroke_dabs(s: &Stroke, dpi: f32) -> Vec<Dab> {
 /// Whether the exact-area lasso may cut s: ink, but not a calligraphy stroke whose tilt widens or lightens
 /// it (its nib's smoothing restarts at a cut, and only where the tilt changes nothing but the nib can a
 /// piece start it where it was: stroke_cut). Such a stroke is judged whole, as in whole-strokes mode.
+/// Pixel art's cell strokes (issue #406) are judged whole too: a run of cells cut at a dab would be cut through a
+/// cell, which is not a thing a cell can be.
 pub fn stroke_cuttable(s: &Stroke) -> bool {
-    stroke_is_ink(s) && !s.pts.is_empty() && (stroke_render_tool(s) != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
+    stroke_is_ink(s)
+        && !s.pts.is_empty()
+        && (stroke_render_tool(s) != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
+        && !stroke_cells(s)
 }
 
 /// What cutting a stroke along a lasso gives.

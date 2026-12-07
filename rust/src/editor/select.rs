@@ -212,6 +212,9 @@ pub(super) struct SelMode {
     pub(super) resize_handle: i32,
     resize_box0: Rect,
     resize_shown: Rect,
+    /// the resize's pixel art cells (issue #406): the cell size its cell strokes share, which it steps in whole cells
+    /// (0: no cell strokes)
+    resize_cells: i32,
     /// the selection before its first turn, while it is what the turns made of it (TurnBase)
     turned: Option<Box<TurnBase>>,
 }
@@ -347,7 +350,11 @@ fn resize_box(s: &EditorState, from: Rect, handle: i32, px: f32, py: f32) -> Rec
     let kw = if d0x > 0.0 { s.pgw as f32 - ax } else { ax } / from.w as f32;
     let kh = if d0y > 0.0 { s.pgh as f32 - ay } else { ay } / from.h as f32;
     let k = if k.is_finite() { k } else { 1.0 };
-    let k = k.clamp(kmin, kw.min(kh).max(kmin));
+    let kmax = kw.min(kh).max(kmin);
+    let k = k.clamp(kmin, kmax);
+    // (pixel art, issue #406: whole cells, the nearest size its cells can take, the page's room allowing)
+    let n = s.sel.resize_cells;
+    let k = if n > 0 { Some(cells_scale(n, k, false)).filter(|&q| q <= kmax).unwrap_or_else(|| cells_scale(n, kmax, true)) } else { k };
     let w = (from.w as f32 * k).round().max(1.0) as i32;
     let h = (from.h as f32 * k).round().max(1.0) as i32;
     let x = if d0x > 0.0 { ax.round() as i32 } else { ax.round() as i32 - w };
@@ -379,6 +386,46 @@ fn sel_indices(s: &EditorState) -> Option<Vec<usize>> {
     (out.len() == s.sel.ids.len()).then_some(out)
 }
 
+/// Pixel art (issue #406): the cell size the selection's cell strokes share (lasso.rs cells_steps): None with none,
+/// Some(0) when they differ.
+fn sel_cells(s: &EditorState) -> Option<i32> {
+    let p = s.open_page()?;
+    cells_steps(sel_indices(s)?.into_iter().map(|i| &*p.strokes[i]))
+}
+
+/// Whether a stroke placed with the selection is one of it: ink, and pixel art's white cells (issue #406), which go
+/// where its ink goes, though they are erase strokes.
+fn sel_member(st: &Stroke) -> bool {
+    stroke_is_ink(st) || stroke_cells(st)
+}
+
+/// Spot `spot` for a group put down with cell strokes (issue #406; first: its first, at its source's coordinates,
+/// turned by `turn` first): moved by less than half a cell so their points sit on their cells' middles
+/// (lasso.rs cells_spot), and by a whole cell more where that would take box `b` (where spot puts it) off the page.
+fn cells_spot_on(s: &EditorState, first: Option<&Stroke>, turn: Turn, spot: Spot, b: Rect, dpi: f32) -> Spot {
+    let Some(c) = first else { return spot };
+    let mut out = cells_spot(c, turn, spot, dpi);
+    let n = ((brush_cell_steps(&c.params) as f32 * spot.scale).round() as i32).clamp(1, CELL_STEPS_MAX);
+    let pitch = n as f32 * mm_to_px(CELL_MM, dpi);
+    let bx = spot_box(b, out);
+    if bx.x < 0 {
+        out.dx += pitch;
+    } else if bx.x + bx.w > s.pgw && bx.x >= pitch as i32 {
+        out.dx -= pitch;
+    }
+    if bx.y < 0 {
+        out.dy += pitch;
+    } else if bx.y + bx.h > s.pgh && bx.y >= pitch as i32 {
+        out.dy -= pitch;
+    }
+    out
+}
+
+// The first cell stroke with points among `strokes` (floor markers passed over).
+fn first_cells<'a>(mut strokes: impl Iterator<Item = &'a Stroke>) -> Option<&'a Stroke> {
+    strokes.find(|st| !is_floor_marker(st) && stroke_cells(st) && !st.pts.is_empty())
+}
+
 /// Exact area: the indices on the open page of the strokes the plan cuts, in the plan's order (ascending
 /// on the page when it was made); None when one is gone.
 fn plan_indices(s: &EditorState) -> Option<Vec<usize>> {
@@ -387,7 +434,7 @@ fn plan_indices(s: &EditorState) -> Option<Vec<usize>> {
 }
 
 /// The page rect the open view shows.
-fn view_page(a: &App) -> Rect {
+pub(super) fn view_page(a: &App) -> Rect {
     let s = ed_ref(a);
     let top = status_reserved(a);
     let (x0, y0) = (s.ox, s.oy + top as f32 / s.zoom);
@@ -1040,8 +1087,17 @@ pub(super) fn sel_down(a: &mut App, ev: &InEvent, pen: bool) {
     to_page(s, ev.x, ev.y, &mut px, &mut py);
     if s.sel.state == SelState::Selected {
         let handle = resize_at(s, x, y);
+        let cells = if handle > 0 { sel_cells(s).unwrap_or(0) } else { 0 };
+        if handle > 0 && cells == 0 && sel_cells(s).is_some() {
+            // (pixel art of more than one cell size, issue #406: no whole-cell step suits them all)
+            // TRANSLATORS: a toast: a resize handle of a selection holding pieces of pixel art whose cells differ in
+            // size, which cannot all be resized in whole cells.
+            app_toast(a, c_("pixel", "Pixel art of different cell sizes can't be resized together."), 3000);
+            return;
+        }
         if handle > 0 {
             // a corner handle resizes the box about its opposite corner (one undo step at the lift)
+            s.sel.resize_cells = cells;
             s.sel.state = SelState::Dragging;
             s.sel.resize_handle = handle;
             s.sel.resize_box0 = s.sel.box_;
@@ -2552,6 +2608,15 @@ fn sel_scale(a: &mut App, from: Rect, to: Rect, handle: i32) {
     if !k.is_finite() || k <= 0.02 {
         return;
     }
+    // (pixel art, issue #406: its cells' size in whole steps, as resize_box showed it)
+    let k = match sel_cells(ed_ref(a)) {
+        Some(0) => return,
+        Some(n) => cells_scale(n, k, false),
+        None => k,
+    };
+    if k == 1.0 {
+        return;
+    }
     let (ax, ay) = resize_anchor(from, handle);
     sel_place(a, Spot { dx: ax - ax * k, dy: ay - ay * k, scale: k });
 }
@@ -2592,6 +2657,17 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
     };
     let pid = s.open_pid();
     let t0 = now_ms();
+    // pixel art's cells kept on their cells' middles wherever they go (issue #406)
+    let spot = if pen.is_some() {
+        spot
+    } else {
+        let first = match &base {
+            Some(g) => first_cells(g.strokes.iter().map(|b| &**b)),
+            None => s.hist[ip].page.as_deref().and_then(|p| first_cells(idx.iter().map(|&i| &*p.strokes[i]))),
+        };
+        cells_spot_on(s, first, turn, spot, turn.rect(from), dpi)
+    };
+    let s = ed(a);
     let carried = s.sel.links.clone();
     // the links first: if they cannot be saved, nothing changes (a base's links put down, each in place of the
     // one the selection carries now with its seed)
@@ -2720,7 +2796,7 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
     // the selection follows its ink
     let page = s.hist[ip].page.as_deref().unwrap();
     let n = page.strokes.len();
-    s.sel.ids = page.strokes[n - n_added..].iter().filter(|st| stroke_is_ink(st)).map(|st| stroke_id(st)).collect();
+    s.sel.ids = page.strokes[n - n_added..].iter().filter(|st| sel_member(st)).map(|st| stroke_id(st)).collect();
     s.sel.links = moved_links;
     let b = if restyled.is_some() { g.box_ } else { spot_box(turn.rect(from), spot) };
     s.sel.box_ = Rect { x: b.x.clamp(0, (s.pgw - b.w).max(0)), y: b.y.clamp(0, (s.pgh - b.h).max(0)), w: b.w, h: b.h };
@@ -3226,6 +3302,16 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
     // where it was
     let same_page = g.src_nb == here && g.src_pid == pid && s.hist[ip].page.as_deref().is_some_and(|p| group_originals_on(p, &g));
     let spot = paste_spot(g.box_, view, s.pgw, s.pgh, same_page, at, dpi);
+    // pixel art (issue #406): scaled down to fit only in whole cells, and its cells on their middles
+    let spot = match cells_steps(g.strokes.iter().map(|b| &**b)) {
+        Some(n) if n > 0 && spot.scale != 1.0 => {
+            let k = cells_scale(n, spot.scale, true);
+            let (x, y) = (spot.dx + g.box_.x as f32 * spot.scale, spot.dy + g.box_.y as f32 * spot.scale);
+            Spot { dx: x - g.box_.x as f32 * k, dy: y - g.box_.y as f32 * k, scale: k }
+        }
+        _ => spot,
+    };
+    let spot = cells_spot_on(s, first_cells(g.strokes.iter().map(|b| &**b)), Turn::IDENT, spot, g.box_, dpi);
     // the links: targets as they read from here, fresh seeds, limits checked before anything changes
     let page = s.hist[ip].page.as_deref().unwrap();
     let dst_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid).copied().collect();
@@ -3311,7 +3397,7 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
     let y1 = ((b.y + b.h) as f32 * spot.scale + spot.dy).ceil() as i32;
     s.sel.state = SelState::Selected;
     s.sel.pid = pid;
-    s.sel.ids = page.strokes[n - n_added..].iter().filter(|st| stroke_is_ink(st)).map(|st| stroke_id(st)).collect();
+    s.sel.ids = page.strokes[n - n_added..].iter().filter(|st| sel_member(st)).map(|st| stroke_id(st)).collect();
     s.sel.plan.clear(); // (a pasted group is whole strokes: no cut plan, no lasso to judge again)
     s.sel.kept.clear();
     s.sel.turned = None;

@@ -129,6 +129,7 @@ pub mod linkcard; // the long-press card: what a held link (or bar row) can do (
 pub mod popout; // one popout: a card anchored beside what was held, its place (2.1, DESIGN.md "One popout")
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
 pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
+pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
 pub mod live;
 pub mod live_keys;
 pub mod pagesview;
@@ -228,6 +229,7 @@ pub mod prelude {
     pub use crate::popout::*;
     pub use crate::quicksize::*;
     pub use crate::stickersheet::*;
+    pub use crate::pixelart::*;
     pub use crate::live::*;
     pub use crate::musicbuild::*;
     pub use crate::nav::*;

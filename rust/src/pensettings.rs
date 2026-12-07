@@ -330,7 +330,7 @@ fn pad_targets_seed(a: &mut App) {
     // The source was written at 300 dpi. Fit its ink, without its page's empty margins or paper.
     let mut ink = RECT_EMPTY;
     for s in p.strokes.iter() {
-        let r = brush_max_radius(stroke_render_tool(s), &s.params, 300.0) + 2.0;
+        let r = brush_max_radius(stroke_render_tool(s), stroke_tip(s), &s.params, 300.0) + 2.0;
         for pt in s.pts.iter() {
             ink = rect_union(ink, rect_from_points(pt.x, pt.y, pt.x, pt.y, r));
         }

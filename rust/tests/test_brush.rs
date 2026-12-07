@@ -238,7 +238,7 @@ fn pure(out: &mut String) {
             }
             let mut d = 100;
             while d <= 600 {
-                h = fnv_f(h, brush_max_radius(t, &p, d as f32));
+                h = fnv_f(h, brush_max_radius(t, TIP_FIRST, &p, d as f32));
                 d += 125;
             }
             out.push_str(&format!("pure t{} v{} {:016x}\n", t.0, var, h));
@@ -268,10 +268,12 @@ fn pure(out: &mut String) {
         h = fnv_u32(h, brush_tip_current(t) as u32);
         for v in 0..3u8 {
             // (the C build's tips: those a turned lasso selection gives since 2.4, issue #375, it never had, as it
-            // had no Ink pen; test_lasso_turn.rs checks them)
+            // had no Ink pen; test_lasso_turn.rs checks them; nor pixel art's cells, issue #406, which test_pixel.rs
+            // checks)
             let turned = (t == TOOL_HIGHLIGHTER && v == TIP_HIGHLIGHTER_HORIZONTAL)
                 || (t == TOOL_FOUNTAIN && v >= TIP_FOUNTAIN_TURNED)
-                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT);
+                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
+                || brush_cells(t, v);
             h = fnv_u32(h, (brush_tip_known(t, v) && !turned) as u32);
         }
     }

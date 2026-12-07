@@ -85,7 +85,8 @@ fn dab_log_is_the_draw() {
             continue;
         }
         for tip in [TIP_FIRST, TIP_HIGHLIGHTER_VERTICAL] {
-            if !brush_tip_known(t, tip) {
+            // (pixel art's cells, issue #406, have no dabs to cut at: stroke_cuttable leaves them whole)
+            if !brush_tip_known(t, tip) || brush_cells(t, tip) {
                 continue;
             }
             for _ in 0..20 {

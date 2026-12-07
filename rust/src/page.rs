@@ -48,7 +48,7 @@ pub fn stroke_render_tool(s: &Stroke) -> ToolKind {
 pub fn strokes_work_bound(strokes: &[Box<Stroke>], dpi: f32) -> f64 {
     let mut w = 0.0;
     for s in strokes {
-        let r = brush_max_radius(stroke_render_tool(s), &s.params, dpi);
+        let r = brush_max_radius(stroke_render_tool(s), stroke_tip(s), &s.params, dpi);
         let mut len = 0.0f64;
         for q in s.pts.windows(2) {
             let l = ((q[1].x - q[0].x) as f64).hypot((q[1].y - q[0].y) as f64);
@@ -156,8 +156,15 @@ pub fn stroke_append(s: &mut Stroke, pt: &PenSample, dpi: f32) {
         }
     }
     s.pts.push(*pt);
+    let (t, tip) = (stroke_render_tool(s), stroke_tip(s));
+    // A cell stroke's box is its cells (pixel art, issue #406): the cell of each point and those walked between
+    // them lie in the rect their corners make.
+    if brush_cells(t, tip) {
+        s.bbox = rect_union(s.bbox, brush_cell_rect(&s.params, dpi, pt.x, pt.y));
+        return;
+    }
     // An erase stroke reaches as far as its texture's tool does (white charcoal's specks).
-    let pad = brush_max_radius(stroke_render_tool(s), &s.params, dpi) + 2.0;
+    let pad = brush_max_radius(t, tip, &s.params, dpi) + 2.0;
     s.bbox = rect_union(s.bbox, rect_from_points(pt.x, pt.y, pt.x, pt.y, pad));
 }
 

@@ -729,6 +729,9 @@ pub struct EditorState {
     ts: TplSheet,
     /// the Stickers sheet (issue #403), from the tool picker's Stickers, in the Paper sheet's place too
     stk: StickerSheet,
+    /// the pixel editor (issue #406), over the whole screen, from the Stickers sheet's New pixel art or the `pixel`
+    /// action; its piece stays while Grimoire runs
+    pix: PixelEd,
     // The open page's picture (an image paper's) was not there when the page canvas was drawn (a
     // template's, made in the background): it drew white, and is drawn again once a job has ended
     // since (picture_gen: bgimage_generation then).
@@ -1652,6 +1655,8 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     // stickers.rename, stickers.delete, stickers.ask.delete, stickers.ask.keep; Rename's keys, stickers.kb.KEY.
     if let Some(k)=name.strip_prefix("stickers.kb.") {return kb_key_point(&s.stk.kb, k);}
     if let Some(n)=name.strip_prefix("stickers.") {return stickersheet_point(&s.stk,n);}
+    // The pixel editor (issue #406): pixel.cell.X.Y, pixel.tool.pencil, pixel.place ... (pixelart.rs pixel_point)
+    if let Some(n)=name.strip_prefix("pixel.") {return pixel_point(&s.pix,n);}
     // The card's keyboard while it types a name: card.key.shift, card.key.t, card.key.done.
     if let Some(k)=name.strip_prefix("card.key.") {
         return s.card.kb.open.then(|| kb_key_point(&s.card.kb, k)).flatten();
@@ -1966,6 +1971,10 @@ fn stickers_result(a: &mut App, r: SkResult, d: Rect) {
             compose(a, d);
             app_invalidate(a, d, RefreshMode::Ui);
         }
+        SkResult::NewPixel => {
+            stickersheet_close(&mut ed(a).stk);
+            pixel_show(a);
+        }
         SkResult::Changed | SkResult::None if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
         _ => {}
     }
@@ -1977,6 +1986,99 @@ fn stickers_back(a: &mut App) {
     let mut d = RECT_EMPTY;
     let r = with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_back(stk, a, &mut d));
     stickers_result(a, r, d);
+}
+
+// ---- the pixel editor (2.4, issue #406) ----
+
+/// The pixel editor over the whole screen (the Stickers sheet's New pixel art, the `pixel` action): the sheets in front
+/// of the page closed first. It opens on a read-only page too (Save sticker works there; Place says why it does not).
+pub(crate) fn pixel_show(a: &mut App) {
+    if !ed_ref(a).open {
+        return;
+    }
+    close_sheets(a);
+    pixel_open(&mut ed(a).pix);
+    compose_all(a, RefreshMode::Full);
+}
+
+// The pixel editor closed (Close, Back, or after Place): the page and its panel drawn again.
+fn pixel_hide(a: &mut App) {
+    pixel_close(&mut ed(a).pix);
+    compose_all(a, RefreshMode::Full);
+}
+
+// What a contact on the pixel editor asked.
+fn pixel_result(a: &mut App, r: PxResult) {
+    match r {
+        PxResult::Fast(d) => app_invalidate(a, d, RefreshMode::Fast),
+        PxResult::Ui(d) if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        PxResult::Close => pixel_hide(a),
+        PxResult::Save => pixel_save(a),
+        PxResult::Place => {
+            pixel_place(a);
+        }
+        _ => {}
+    }
+}
+
+// The piece as ink at the cell size that fits the view (pixelart.rs pixel_fit_steps), its cells' size in steps.
+fn pixel_piece(a: &App) -> (Group, i32) {
+    let s = ed_ref(a);
+    let page = Rect { x: 0, y: 0, w: s.pgw, h: s.pgh };
+    let v = rect_intersect(view_page(a), page);
+    let v = if rect_is_empty(v) { page } else { v };
+    let n = pixel_fit_steps(&s.pix.grid, v.w, v.h, a.dpi);
+    (pixel_group(&s.pix.grid, n, a.dpi), n)
+}
+
+// Save sticker: the piece into the sticker library as the next free "Pixel art N", at the size Place would give it
+// now, a toast that says so; the editor stays. Not an undo step: the page does not change (so on a read-only page
+// too).
+fn pixel_save(a: &mut App) {
+    let t0 = now_ms();
+    let dpi = a.dpi;
+    let (g, n) = pixel_piece(a);
+    let name = pixel_sticker_name();
+    match sticker_save(&g, name.as_deref(), dpi) {
+        Ok(name) => {
+            let mut msg = String::new();
+            // TRANSLATORS: a toast after Save sticker in Select mode (about 1700 px at 44 px in bold, or two
+            // lines): %s is the sticker's name ("Sticker 3"), which Files can rename in grimoire/stickers.
+            csnprintf!(&mut msg, 300, tr("Saved to Stickers as \"%s\"."), &name);
+            app_toast(a, &msg, 3000);
+            pixel_output(&mut ed(a).pix);
+            qlog!("pixel: saved as a sticker (%dx%d, n=%d, %d strokes, ms=%u)", ed_ref(a).pix.grid.w, ed_ref(a).pix.grid.h, n, g.strokes.len() as i32, now_ms().wrapping_sub(t0));
+        }
+        Err(e) => {
+            app_toast(a, &sticker_err_text(e), 3000);
+            qlog!("pixel: not saved as a sticker (%s)", sticker_err_name(e));
+        }
+    }
+}
+
+/// Place: the editor closes and the piece lands on the open page as a sticker does (select.rs sel_place_sticker): in
+/// the middle of the view, fitted to it, selected, one undo step. A read-only page refuses it, and an empty grid has
+/// nothing to place: the editor stays, and a toast says why. Whether it was placed.
+fn pixel_place(a: &mut App) -> bool {
+    if refuse_readonly(a) {
+        return false;
+    }
+    if ed_ref(a).pix.grid.count() == 0 {
+        // TRANSLATORS: a toast: the pixel editor's Place, or Save sticker, with no cell painted.
+        app_toast(a, c_("pixel", "Nothing to place: paint some cells first."), 3000);
+        return false;
+    }
+    let t0 = now_ms();
+    let (g, n) = pixel_piece(a);
+    let strokes = g.strokes.len() as i32;
+    pixel_close(&mut ed(a).pix);
+    let placed = sel_place_sticker(a, g);
+    if placed {
+        pixel_output(&mut ed(a).pix);
+        qlog!("pixel: placed (n=%d, %d strokes, ms=%u)", n, strokes, now_ms().wrapping_sub(t0));
+    }
+    compose_all(a, RefreshMode::Full);
+    placed
 }
 
 /// Display data only: no mutable editor state escapes to the status renderer.
@@ -3863,6 +3965,7 @@ fn areas_toggle(a: &mut App, _button: Rect) {
 fn compose(a: &mut App, r: Rect) {
     if crate::library::library_settings_active(a) {crate::library::library_settings_redraw(a);return;}
     if ed_ref(a).files.open {with_modal(a,|s|&mut s.files,|b,a|b.draw(a));return;}
+    if ed_ref(a).pix.open {with_modal(a,|s|&mut s.pix,|p,a|{pixel_draw(p,a);});return;}
     if ed_ref(a).destination.open {with_modal(a,|s|&mut s.destination,|p,a|p.draw(a));return;}
     if ed_ref(a).map.open {
         map_draw(a, r);
@@ -4002,7 +4105,7 @@ pub fn editor_status_groups(a: &App) -> crate::globalui::StatusGroups {
 /// Graph, the Display sheet, the Pages view but its overlay), which draws its own bar or none.
 pub fn editor_bar_groups(a: &App) -> Option<crate::globalui::StatusGroups> {
     let s = a.ed.as_deref()?;
-    let covered = crate::library::library_settings_active(a) || s.files.open || s.destination.open || s.map.open || s.dm.open || (s.pv.open && !s.pv.overlay);
+    let covered = crate::library::library_settings_active(a) || s.files.open || s.pix.open || s.destination.open || s.map.open || s.dm.open || (s.pv.open && !s.pv.overlay);
     let shown = a.settings.status_on && a.settings.status_in_notebooks && crate::globalui::gui_status_visible();
     (a.scr == ScreenId::Editor && s.open && !covered && shown).then(|| editor_status_groups(a))
 }
@@ -4231,7 +4334,7 @@ fn draw_panel_over(a: &mut App) {
 pub fn editor_live_panel(a: &App) -> Rect {
     if crate::library::library_settings_active(a) {return RECT_EMPTY;}
     match a.ed.as_deref() {
-        Some(s) if s.open && !s.pv.open && !s.map.open && !s.destination.open && !s.files.open => s.panel,
+        Some(s) if s.open && !s.pv.open && !s.map.open && !s.destination.open && !s.files.open && !s.pix.open => s.panel,
         _ => RECT_EMPTY,
     }
 }
@@ -4242,7 +4345,7 @@ pub fn editor_live_panel(a: &App) -> Rect {
 pub fn editor_live_hole(a: &App) -> Rect {
     if crate::library::library_settings_active(a) {return RECT_EMPTY;}
     match a.ed.as_deref() {
-        Some(s) if s.open && !s.pv.open && !s.files.open => s.panel,
+        Some(s) if s.open && !s.pv.open && !s.files.open && !s.pix.open => s.panel,
         _ => RECT_EMPTY,
     }
 }
@@ -5645,7 +5748,7 @@ fn draw_end_stroke(a: &mut App) {
 /// and the paper right around it, what the eye takes for the erased place), never more than its box. So a
 /// long thin line counts for its length, not for the page its box spans; a word for about its own box.
 fn stroke_wear_area(st: &Stroke, dpi: f32) -> f64 {
-    let tip = 2.0 * brush_max_radius(stroke_render_tool(st), &st.params, dpi);
+    let tip = 2.0 * brush_max_radius(stroke_render_tool(st), stroke_tip(st), &st.params, dpi);
     let band = tip.max(mm_to_px(WEAR_BAND_MM, dpi)) as f64;
     let len: f64 = st.pts.windows(2).map(|w| ((w[1].x - w[0].x) as f64).hypot((w[1].y - w[0].y) as f64)).sum();
     (len * band + band * band).min(st.bbox.w.max(0) as f64 * st.bbox.h.max(0) as f64)
@@ -5674,7 +5777,7 @@ fn dark_near(s_ed: &EditorState, dpi: f32, s: &Stroke, paper: &SharedPaper, rr: 
 ) -> bool {
     let pc = &s_ed.page_canvas;
     let ppx = paper.px.as_deref().unwrap();
-    let reach = brush_max_radius(s.tool, &s.params, dpi) + 2.0;
+    let reach = brush_max_radius(s.tool, stroke_tip(s), &s.params, dpi) + 2.0;
     let n = s.pts.len();
     for j in 0..n {
         let pa = &s.pts[j];
@@ -5951,6 +6054,7 @@ const PAGE_CLEARED: &str = n_("Page cleared. Undo brings it back.");
 fn sheet_open(s: &EditorState) -> bool {
     s.destination.open
         || s.files.open
+        || s.pix.open
         || s.map.open
         || s.pv.open
         || s.tools_open
@@ -5973,6 +6077,7 @@ fn sheet_open(s: &EditorState) -> bool {
 pub fn editor_pen_not_ink(a: &App) -> bool {
     a.ed.as_deref().is_some_and(|s| {
         s.map.open
+            || s.pix.open
             || s.owner == Owner::PenDrag
             || s.pb_drag.is_some()
             || s.sh.preview.is_some()
@@ -10918,6 +11023,18 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             _ => return false,
         }
     }
+    // The pixel editor (issue #406): Esc and Back take its card down, else close it; the page's actions wait under it.
+    if s.pix.open {
+        if matches!(action, SHORTCUT_GO_BACK | SHORTCUT_CLOSE_MENU | SHORTCUT_BACK) {
+            if pixel_back(&mut ed(a).pix) {
+                let r = with_modal(a, |s| &mut s.pix, pixel_draw);
+                app_invalidate(a, r, RefreshMode::Ui);
+            } else {
+                pixel_hide(a);
+            }
+        }
+        return true;
+    }
     if action == SHORTCUT_HOLD_ERASER {
         s.hold_eraser_key = true;
         s.hold_eraser = true;
@@ -11233,6 +11350,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         qs_key(a);
     } else if action == SHORTCUT_SELECT {
         sel_toggle(a);
+    } else if action == SHORTCUT_PIXEL {
+        pixel_show(a);
     } else if action == SHORTCUT_SELECT_EXACT {
         sel_exact_action(a);
     } else if action == SHORTCUT_ADD_LINK {
@@ -11889,6 +12008,7 @@ fn close_sheets(a: &mut App) {
     s.widgets_open = false;
     tplsheet_close(&mut s.ts);
     stickersheet_close(&mut s.stk);
+    pixel_close(&mut s.pix);
 }
 
 /// Opens Settings over the notebook, saving the page first (the quick settings panel's Settings
@@ -12272,6 +12392,7 @@ pub fn editor_page_in_front(a: &App) -> bool {
 fn corner_sheet_open(s: &EditorState) -> bool {
     s.destination.open
         || s.files.open
+        || s.pix.open
         || s.map.open
         || s.pv.open
         || s.tools_open
@@ -12899,6 +13020,19 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
         if ph >= 0 {
             let r = with_modal(a, |s| &mut s.files, |b, a| b.pointer(a, ph, ev));
             files_result(a, r);
+        }
+        return;
+    }
+    // The pixel editor (issue #406): every contact is its; the pen's coming and going times its clean.
+    if ed_ref(a).pix.open {
+        let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp | InType::PenHover);
+        if pen || ev.type_ == InType::PenLeave {
+            pixel_hover(&mut ed(a).pix, pen, now_ms());
+        }
+        let ph = app_pointer_phase(ev);
+        if ph >= 0 {
+            let r = with_modal(a, |s| &mut s.pix, |p, a| pixel_pointer(p, a, ph, ev));
+            pixel_result(a, r);
         }
         return;
     }
@@ -13900,6 +14034,14 @@ pub fn editor_tick(a: &mut App, now: u32) {
         idle_save(a, now);
         return;
     }
+    // (the pixel editor, issue #406: the clean of its fast refreshes once the pen pauses, and the page's idle save)
+    if ed_ref(a).pix.open {
+        if let Some(r) = pixel_tick(&mut ed(a).pix, now) {
+            app_invalidate(a, r, RefreshMode::Clean);
+        }
+        idle_save(a, now);
+        return;
+    }
     if !a.asleep && !ed_ref(a).pv.open && !ed_ref(a).destination.open && !editor_busy(a)
         && now.wrapping_sub(a.last_input)>1000 && now.wrapping_sub(ed_ref(a).previews_checked)>1000 {
         ed(a).previews_checked=now;
@@ -14879,7 +15021,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         }
     } else if key == "modal" {
         // What is in front (input goes to the first one open, in this order).
-        let m = if crate::library::library_settings_active(a) {"settings"} else if s.files.open {"files"} else if s.map.open {
+        let m = if crate::library::library_settings_active(a) {"settings"} else if s.files.open {"files"} else if s.pix.open {"pixel"} else if s.map.open {
             "map"
         } else if s.add_kb.open {
             "add-pad"
@@ -15115,6 +15257,10 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         return pagesview_probe(&s.pv, &s.nb, &s.nav, key, out, cap); // the Pages view's
     } else if let Some(k) = key.strip_prefix("templates.") {
         return tplsheet_probe(&s.ts, k, out, cap); // the Templates sheet over the page
+    } else if let Some(k) = key.strip_prefix("pixel.") {
+        // the pixel editor (issue #406)
+        let Some(v) = pixel_probe(&s.pix, k) else { return -1 };
+        csnprintf!(out, cap, "%s", &v);
     } else if let Some(k) = key.strip_prefix("stickers.") {
         // the Stickers sheet over the page (issue #403; app_probe answers stickers.count, of the folder)
         let Some(v) = stickersheet_probe(&s.stk, k) else { return -1 };
