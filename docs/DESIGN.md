@@ -3710,7 +3710,11 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   tabs are dropped as text comes in, typed or pasted), the caret and the selection's anchor, always on character
   boundaries. The wrapper is its own, greedy, returning byte spans: a line breaks after a run of white space and
   between wide characters (kana, CJK), its trailing spaces hang past the edge, and a word wider than the line is
-  split between characters. The layout is kept per paragraph (`TextLayout`): an edit says which bytes before it
+  split between characters. It is linear in a paragraph's length (`wrap`): each break opportunity is found once, a
+  word is measured at most at the end of one line and the start of the next, one of more bytes than its line has
+  pixels (and 256, `LONG_WORD_BYTES`) is split without being measured whole, and a width costs the markdown spans it
+  meets, found by a search (`NoteShaper::width`), so a paragraph as long as a note may be lays out at open and after
+  each key in time linear in its length. The layout is kept per paragraph (`TextLayout`): an edit says which bytes before it
   and after it stayed (`take_damage`), and only the paragraphs it touched are laid out again (a theme, a font or a
   width changed lays out all). A caret at a soft wrap belongs to the line it ends (`at_end`) after End, else to the
   next; Up and Down keep the x the caret had (`goal_x`) through shorter lines, Up on the first line goes to the
