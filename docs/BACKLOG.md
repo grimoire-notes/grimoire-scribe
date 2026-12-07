@@ -4,50 +4,42 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
-## Pixel art (2.4, issue #406): what waits, and what is for the owner
+## Pixel art (2.4, issue #406): what waits
 
 Built (lane 1): cell strokes (the ballpoint's tip variant 1, docs/FORMAT.md, Cell strokes) on one grid of the page,
 the pixel editor as a sheet over the whole screen (16, 32, 64 and Custom 8 to 128 each way; the 16 grays and white;
 pencil, eraser, fill, picker; Undo and Redo of 100 gestures; Clear; crop or pad around the centre with a question),
 Save sticker ("Pixel art N") and Place (fitted, selected, one undo step; refused on a read-only page), New pixel art in
 the Stickers sheet's header and the action `pixel` (docs/DESIGN.md, Pixel art). The owner's rulings of 2026-12-07 are
-built as given. Waiting (lane 2):
+built as given, and so are the owner's answers to lane 1's questions the same day: gray cells are opaque (a white base
+under every painted run), white cells are solid white even on lined paper, a sticker's box takes the white cells, a
+finger paints while the pen is away, the piece is kept between openings, Place and Save sticker fit 80% of the view,
+a resize steps in whole cells (mixed sizes refused), and Apply pen changes the gray alone. Waiting (lane 2):
 
 - **Line and rectangle** tools in the editor.
 - **Mirror** drawing (left and right, top and bottom).
 - **Edit pixels** on a placed piece: a selection of cell strokes of one size back into the editor.
 - **A pixel grid paper**: the page's cell grid shown as a paper, so a piece's place can be seen before Place.
 - **A package capability**: pixel art in packages (a palette, a starter piece, a catalog kind).
-- **A fresh lasso and white cells**: a lasso around a placed piece selects its gray runs; its white cells are white
-  ink, which a lasso does not select, so a move leaves those over empty paper behind. After Place, a paste or a
-  move of the piece they are members of the selection (select.rs `sel_member`). Selecting them with their piece
-  wants a rule for white ink that is not pixel art.
+- **A fresh lasso and white runs**: a lasso around a placed piece selects its gray runs; its white runs (the white
+  cells and the base under every gray one) are white ink, which a lasso does not select, so a move leaves them behind
+  as white where the piece was, and its grays land darker only where it goes. After Place, a paste or a move of the
+  piece they are members of the selection (select.rs `sel_member`). Selecting them with their piece wants a rule for
+  white ink that is not pixel art.
 - **The drag preview**: a drag shows the piece where the pen has it, by whole pixels; at the lift it is drawn on the
   page's grid, so it can land up to a cell away from the preview. Snapping the preview to cells would show the
   landing.
 - **Across restarts**: the piece in the editor lasts while Grimoire runs (a restart starts an empty grid).
+- **The share studio's layers** (to check): the studio recolours paper and ink apart (`?layer=ink` on white, the paper
+  put back under it), so the paper's lines may show through white cells there, as through any white ink.
 - **At the merge**: `pixel` is action 111, leaving 110 to #401's `symmetry`; the Menus group has 10 Buttons rows now
-  (the cap is 12). K_RENDER_FINGERPRINT is 0x8b30_ce52_91ef_6bb2 here: whichever of #406 and any other branch that
-  adds a tip variant merges second records it again (`GRIMOIRE_GOLDEN_PRINT=1`). select.rs and lasso.rs changes sit
-  beside #408's layers: `sel_member` replaces `stroke_is_ink` in the two ids filters after a place.
+  (the cap is 12). K_RENDER_FINGERPRINT is 0x8b30_ce52_91ef_6bb2 here (the sample page is on white paper, so solid
+  white cells did not move it): whichever of #406 and any other branch that adds a tip variant merges second records
+  it again (`GRIMOIRE_GOLDEN_PRINT=1`). select.rs and lasso.rs changes sit beside #408's layers: `sel_member` replaces
+  `stroke_is_ink` in the two ids filters after a place. stickers.rs: `sticker_shows` (ink, and pixel art's white runs)
+  makes the sticker box and the read's box check.
 - **Spanish, Japanese and Polish** for the new strings: in English there until they are translated (`make l10n` was
   not run on this branch).
-
-For the owner to confirm (built as described, each easy to change):
-
-- **Grays over ink are darker only**: a light gray cell over black ink shows the ink (as the brief's fill rule).
-  Painting the paper first under every gray, as white cells do, would make each gray exact over ink too.
-- **White cells show the paper's lines**: white ink restores to the paper, so on ruled or dotted paper the lines
-  show through white cells; ink under them does not.
-- **A sticker's box is its ink box**: a piece whose edge is white cells is centred on its gray cells when placed
-  from the sheet, the white cells outside that box.
-- **A finger paints too**, while the pen is away (palm rejection while it is near); the pen's eraser end empties
-  cells whatever the tool.
-- **The piece lasts between openings** while Grimoire runs, and starts empty after Save sticker or Place.
-- **Place and Save sticker size the piece** as large as fits 80% of the view each way, in whole steps of 0.625 mm
-  (at most 19 steps, 11.9 mm a cell).
-- **Resize steps in whole cells** (the nearest cell size, never a refusal); a selection mixing cell sizes refuses the
-  handles with a toast. **Apply pen changes the gray alone** (never skips a cell stroke); white cells stay white.
 
 ## Stickers (2.4, issue #403): what waits
 

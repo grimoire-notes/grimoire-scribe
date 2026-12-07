@@ -2,10 +2,13 @@
 //
 // A cell stroke (the ballpoint's tip variant 1, TIP_BALLPOINT_CELLS) fills whole cells of the page's one grid: side
 // n x 0.625 mm from the page's origin, a pixel in the cell its centre lies in, each cell the panel's gray of the
-// stroke's level (255 - 17 x level), darker only. pixel_group makes a piece's strokes (a run of same-valued cells in a
-// row each; white cells as white ink laid first; nothing for empty cells), and the page draws the piece cell for cell
-// wherever it is put. Ink edges at Solid leaves its grays; white cells cover the ink under them where empty cells let
-// it show; Apply pen changes their gray alone; a resize steps in whole cells; a sticker keeps them.
+// stroke's level (255 - 17 x level), darker only; white ink with that tip paints its cells 255 on any paper.
+// pixel_group makes a piece's strokes (a white base for each run of painted cells in a row, laid first, then a
+// stroke for each run of same-gray cells; nothing for empty cells), and the page draws the piece cell for cell
+// wherever it is put. Every painted cell covers what lies under it (ink, the paper's lines) where empty cells let it
+// show; Ink edges at Solid leaves its grays; Apply pen changes their gray alone; a resize steps in whole cells; a
+// sticker keeps them, its box over white cells too; and the worst pieces stay within the clipboard's stroke cap and
+// the sticker's work budget.
 mod testlib;
 use grimoire::prelude::*;
 use testlib::*;
@@ -93,14 +96,21 @@ fn pattern(w: i32, h: i32, seed: u32) -> PixGrid {
     g
 }
 
-// What cell (x, y) of piece g put at cell offset (ox, oy) shows on canvas c over paper `under` (that cell's gray
-// before the piece).
+// What a cell of value v shows over `under` (that pixel before the piece): an empty cell what was there, a painted
+// one its own gray, white 255, whatever was under it.
 fn expect_cell(v: u8, under: u8) -> u8 {
     match v {
         0 => under,
         PIX_WHITE => 255,
-        l => under.min(brush_cell_gray(l as i32)),
+        l => brush_cell_gray(l as i32),
     }
+}
+
+// The runs of a row of g whose cells share a key (0 for none): what pixel_group makes a stroke of.
+fn runs_of(g: &PixGrid, key: impl Fn(u8) -> u8) -> usize {
+    (0..g.h)
+        .map(|y| (0..g.w).filter(|&x| key(g.get(x, y)) != 0 && (x == 0 || key(g.get(x - 1, y)) != key(g.get(x, y)))).count())
+        .sum()
 }
 
 // ---- the renderer ----
@@ -184,13 +194,14 @@ fn a_piece_reads_back_cell_for_cell() {
     for (n, seed) in [(1, 1u32), (3, 2), (6, 3)] {
         let g = pattern(24, 17, seed);
         let grp = pixel_group(&g, n, DPI);
-        // one stroke a run, white runs first, every one a cell stroke with its gray
-        let runs: usize = (0..g.h)
-            .map(|y| (0..g.w).filter(|&x| g.get(x, y) != 0 && (x == 0 || g.get(x - 1, y) != g.get(x, y))).count())
-            .sum();
-        check!(grp.strokes.len() == runs && grp.ink + grp.carried == runs);
+        // a white base for each run of painted cells, first, then a stroke for each run of one gray; every one a cell
+        // stroke
+        let whites = runs_of(&g, |v| (v != 0) as u8);
+        let grays = runs_of(&g, |v| if v == PIX_WHITE { 0 } else { v });
+        check!(grp.strokes.len() == whites + grays && grp.carried == whites && grp.ink == grays);
         let first_ink = grp.strokes.iter().position(|s| stroke_is_ink(s)).unwrap_or(grp.strokes.len());
-        check!(grp.strokes[..first_ink].iter().all(|s| stroke_is_erase(s) && s.ext[1] == 0));
+        check!(first_ink == whites);
+        check!(grp.strokes[..first_ink].iter().all(|s| stroke_is_erase(s) && s.ext[1] == 0 && s.params.opacity_max == 1.0));
         check!(grp.strokes[first_ink..].iter().all(|s| stroke_is_ink(s)));
         check!(grp.strokes.iter().all(|s| stroke_tip(s) == TIP_BALLPOINT_CELLS && brush_cell_steps(&s.params) == n && s.pts.len() <= 2));
         let pg = page(grp.w + 40, grp.h + 40, grp.strokes.clone());
@@ -233,14 +244,15 @@ fn a_piece_keeps_its_shape_wherever_it_is_moved() {
 
 // ---- over ink, and the settings ----
 
-// Ink under the piece: white cells paint the paper's white over it, empty cells let it show, gray cells darken it
-// only.
-fn white_covers_and_empty_shows_through() {
+// Ink under the piece: a gray cell is its own gray over it, lighter or darker, a white cell white, and an empty cell
+// lets it show.
+fn painted_cells_cover_and_empty_shows_through() {
     let n = 3;
     let mut g = PixGrid::new(8, 8);
     for x in 0..8 {
         g.set(x, 2, PIX_WHITE);
         g.set(x, 5, 4);
+        g.set(x, 6, if x % 2 == 0 { 2 } else { 13 });
     }
     let grp = pixel_group(&g, n, DPI);
     // a black bar across every cell under the piece, drawn first
@@ -266,11 +278,61 @@ fn white_covers_and_empty_shows_through() {
         }
     }
     check!(bad == 0);
-    // (the bars are dark there: white is what covered them, not the paper showing)
-    let (mx, my) = mid_px(3, 2, n);
-    check!(px(&under, mx, my) < 60 && px(&c, mx, my) == 255);
+    // (the bars are dark there: the cells covered them, not the paper showing)
+    for (x, y, want) in [(3, 2, 255), (3, 5, brush_cell_gray(4)), (0, 6, brush_cell_gray(2))] {
+        let (mx, my) = mid_px(x, y, n);
+        check!(px(&under, mx, my) < 60 && px(&c, mx, my) == want);
+    }
     let (mx, my) = mid_px(3, 3, n);
     check!(px(&c, mx, my) == px(&under, mx, my) && px(&c, mx, my) < 60);
+}
+
+// On lined paper: every pixel of a white cell is 255 and of a gray cell its gray, the lines under them hidden, and an
+// empty cell is the paper. Other white ink still gives the paper back, lines and all.
+fn white_cells_are_white_on_lined_paper() {
+    let n = 2;
+    let mut g = PixGrid::new(40, 40);
+    for y in 0..40 {
+        for x in 0..40 {
+            g.set(x, y, [PIX_WHITE, 0, 6, PIX_WHITE, 15, 0][((x + 2 * y) % 6) as usize]);
+        }
+    }
+    let grp = pixel_group(&g, n, DPI);
+    let (w, h) = (grp.w + 20, grp.h + 20);
+    let mut paper = page_new(w, h, PAPER_GRID);
+    let bare = render(&paper);
+    for s in grp.strokes.iter().cloned() {
+        page_add(&mut paper, s);
+    }
+    let c = render(&paper);
+    let (mut bad, mut lines_hidden_white, mut lines_hidden_gray, mut lines_shown) = (0, 0, 0, 0);
+    for y in 0..grp.h {
+        for x in 0..grp.w {
+            let v = g.get(cell_of_px(x, n) as i32, cell_of_px(y, n) as i32);
+            let (got, was) = (px(&c, x, y), px(&bare, x, y));
+            bad += (got != expect_cell(v, was)) as i32;
+            if was < 255 {
+                match v {
+                    0 => lines_shown += 1,
+                    PIX_WHITE => lines_hidden_white += 1,
+                    _ => lines_hidden_gray += 1,
+                }
+            }
+        }
+    }
+    check!(bad == 0);
+    check!(lines_hidden_white > 0 && lines_hidden_gray > 0 && lines_shown > 0);
+    // plain white ink (the round eraser's) over the same lines gives them back
+    let mut prm = ToolParams::default();
+    tool_params_default(TOOL_ERASER, &mut prm);
+    (prm.size_min_mm, prm.size_max_mm) = (8.0, 8.0);
+    let mut e = stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_ERASER, 3));
+    for k in 0..2 {
+        stroke_append(&mut e, &PenSample { x: 30.0 + 200.0 * k as f32, y: 60.0, pressure: 1.0, ..Default::default() }, DPI);
+    }
+    let mut plain = page_new(w, h, PAPER_GRID);
+    page_add(&mut plain, e);
+    check!(render(&plain).px == bare.px);
 }
 
 // Ink edges at Solid: a cell's gray stays its gray (a dark one is not made black), while plain ballpoint ink of the
@@ -361,6 +423,58 @@ fn a_resize_steps_in_whole_cells() {
     check!(PixGrid::new(4, 500).w == PIX_MIN && PixGrid::new(4, 500).h == PIX_MAX);
 }
 
+// ---- the worst pieces ----
+
+// The most strokes a piece of 128 x 128 makes, and the work its drawing takes at the largest cells: a row of w cells
+// gives at most w + 1 strokes (a checkerboard of two grays: its white base and a gray a cell), so 16,512, within the
+// clipboard's CLIP_MAX_STROKES; cell and empty by turns gives a base and a gray a cell (16,384); one gray all over two a
+// row (256). At 19 steps a cell (the largest) each painted cell is filled twice (the base, its gray), which
+// strokes_work_bound counts exactly, under STICKER_WORK_MAX; and the checkerboard saves as a sticker that reads back.
+fn the_worst_pieces_fit_the_caps() {
+    let side = PIX_MAX;
+    let fill = |f: &dyn Fn(i32, i32) -> u8| {
+        let mut g = PixGrid::new(side, side);
+        for y in 0..side {
+            for x in 0..side {
+                g.set(x, y, f(x, y));
+            }
+        }
+        g
+    };
+    let checker = fill(&|x, y| if (x + y) % 2 == 0 { 3 } else { 11 });
+    let alternate = fill(&|x, _| if x % 2 == 0 { 9 } else { 0 });
+    let one = fill(&|_, _| 15);
+    let white_gray = fill(&|x, y| if (x + y) % 2 == 0 { PIX_WHITE } else { 7 });
+    let n = CELL_STEPS_MAX;
+    for (g, want) in [(&checker, 128 * 129), (&alternate, 128 * 128), (&one, 256), (&white_gray, 128 + 128 * 64)] {
+        let grp = pixel_group(g, n, DPI);
+        check!(grp.strokes.len() == want);
+        check!(grp.strokes.len() <= CLIP_MAX_STROKES);
+    }
+    check!(pixel_group(&checker, 1, DPI).strokes.len() == 128 * 129);
+    // the work: every painted cell twice, a dab of half the cell's side each, as the dab log counts it
+    let grp = pixel_group(&checker, n, DPI);
+    let half = (0.5 * pitch(n)) as f32 as f64;
+    let cell = (2.0 * half + 3.0).powi(2) + 32.0;
+    let work = strokes_work_bound(&grp.strokes, DPI);
+    check!((work - 2.0 * (128 * 128) as f64 * cell).abs() <= 1e-9 * work);
+    check!(work < STICKER_WORK_MAX);
+    eprintln!("  the worst piece: {} strokes, work {:.3e} of {:.0e}", grp.strokes.len(), work, STICKER_WORK_MAX);
+    let root = std::env::temp_dir().join(format!("grimoire-pixel-worst-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    check!(store_init(root.to_str().unwrap()) == 0);
+    let saved = sticker_save(&grp, Some("worst"), DPI);
+    check!(saved.is_ok());
+    let list = stickers_list();
+    check!(list.len() == 1);
+    if let Some(e) = list.first() {
+        let back = sticker_read(&e.file);
+        check!(back.as_ref().map(|b| b.strokes.len()).ok() == Some(128 * 129));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ---- the editor's grid ----
 
 fn fill_is_four_connected() {
@@ -436,18 +550,60 @@ fn stored_in_a_page_and_a_sticker() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// A piece whose edge is white cells: the sticker's box is all of its cells (white ones included), so placed from the
+// sheet it is centred on all of it; and it reads back so. A piece of white cells alone saves too.
+fn a_sticker_box_takes_white_cells() {
+    let n = 2;
+    let mut g = PixGrid::new(10, 9);
+    for y in 0..9 {
+        for x in 0..10 {
+            g.set(x, y, if (3..6).contains(&x) && (3..5).contains(&y) { 12 } else { PIX_WHITE });
+        }
+    }
+    let grp = pixel_group(&g, n, DPI);
+    let all = grp.strokes.iter().fold(RECT_EMPTY, |b, s| rect_union(b, s.bbox));
+    let ink = grp.strokes.iter().filter(|s| stroke_is_ink(s)).fold(RECT_EMPTY, |b, s| rect_union(b, s.bbox));
+    check!(grp.box_ == all && all.w > ink.w && all.h > ink.h && all.x == 0 && all.y == 0);
+    let sg = sticker_group(&grp, DPI);
+    check!(sg.as_ref().map(|x| (x.box_, x.w, x.h)) == Some((Rect { x: 0, y: 0, w: all.w, h: all.h }, all.w, all.h)));
+    let root = std::env::temp_dir().join(format!("grimoire-pixel-box-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    check!(store_init(root.to_str().unwrap()) == 0);
+    check!(sticker_save(&grp, Some("edge"), DPI).is_ok());
+    let mut white = PixGrid::new(8, 8);
+    white.set(2, 2, PIX_WHITE);
+    white.set(3, 2, PIX_WHITE);
+    check!(sticker_save(&pixel_group(&white, n, DPI), Some("white"), DPI).is_ok());
+    for e in stickers_list() {
+        let back = sticker_read(&e.file);
+        check!(back.is_ok());
+        if let Ok(b) = back {
+            // (moved to the origin by whole pixels, a cell stroke takes the cells its points land in, whose edges can
+            // fall a pixel from the old ones moved: the box is all of its cells to a pixel)
+            let shown = b.strokes.iter().fold(RECT_EMPTY, |r, s| rect_union(r, s.bbox));
+            check!(b.box_ == Rect { x: 0, y: 0, w: b.w, h: b.h });
+            check!(shown.x.abs() <= 1 && shown.y.abs() <= 1 && (shown.w - b.w).abs() <= 1 && (shown.h - b.h).abs() <= 1);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn test_pixel() {
     run!(a_cell_fills_its_cell_exactly);
     run!(a_run_and_a_slant_fill_the_cells_walked);
     run!(a_piece_reads_back_cell_for_cell);
     run!(a_piece_keeps_its_shape_wherever_it_is_moved);
-    run!(white_covers_and_empty_shows_through);
+    run!(painted_cells_cover_and_empty_shows_through);
+    run!(white_cells_are_white_on_lined_paper);
     run!(solid_ink_edges_keep_the_grays);
     run!(apply_pen_changes_the_gray_alone);
     run!(a_resize_steps_in_whole_cells);
+    run!(the_worst_pieces_fit_the_caps);
     run!(fill_is_four_connected);
     run!(the_fit_size_fills_most_of_the_view);
     run!(stored_in_a_page_and_a_sticker);
+    run!(a_sticker_box_takes_white_cells);
     done();
 }

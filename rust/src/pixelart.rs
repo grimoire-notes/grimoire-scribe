@@ -8,9 +8,9 @@
 //! gesture is one undo step (a copy of the grid, 16 KB at the most), up to PIX_UNDO_MAX of them.
 //!
 //! Out of it: Save sticker (into the sticker library, as "Pixel art N") and Place (on the open page, fitted to the
-//! view, selected, one undo step). Either way the grid becomes cell strokes (brush.rs TIP_BALLPOINT_CELLS): a stroke a
-//! run of same-valued cells in a row, white ink for white cells laid before the ink, nothing for empty ones
-//! (docs/FORMAT.md, Tip variants).
+//! view, selected, one undo step). Either way the grid becomes cell strokes (brush.rs TIP_BALLPOINT_CELLS): a white
+//! base for each run of painted cells in a row, then a stroke for each run of same-gray cells, so every painted cell
+//! covers what lies under it; nothing for empty ones (docs/FORMAT.md, Cell strokes).
 //!
 //! On the panel, cells painted show at once with fast (DU) refreshes of their own rects, which draw grays as black or
 //! white; the rect they cover is flashed clean (RefreshMode::Clean) once the pen pauses, as the editor cleans what
@@ -171,11 +171,17 @@ fn piece_seed(base: u32, k: u32) -> u32 {
 
 /// Piece g as ink, its cells n steps of CELL_MM (1 to CELL_STEPS_MAX) on the page's grid, its top left cell at the
 /// page's origin: a group as a lifted selection is (lasso.rs Group), which the paste (Place) and the sticker library
-/// (Save sticker) take as they take any. One cell stroke a run of same-valued cells in a row (its points the middles
-/// of the run's first and last cells, one point for one cell, pressure 1; widths n x CELL_MM, opacity level / 15):
-/// first the white runs, as white ink of the ballpoint's texture with the cells' tip, not scoped to any floor (so
-/// they paint the paper's white over what lies under them, the owner's rule of 2026-12-07); then the gray ones. Empty
-/// cells give nothing. The group's box is its cells', white ones included; its page the grid's size.
+/// (Save sticker) take as they take any. Every cell painted covers what lies under it (the owner's rulings of
+/// 2026-12-07: a gray cell is its own gray whatever ink is beneath, a white cell is white even on lined paper), so
+/// the piece is laid in two passes. First a white base: one white cell stroke for each run of painted cells in a row,
+/// whatever their values (white ink of the ballpoint's texture with the cells' tip, which paints white, not the paper;
+/// not scoped to any floor, so it covers the layers below). Then the grays: one cell stroke for each run of
+/// same-gray cells in a row, its gray exact over the white. A white cell is the base alone. Each stroke's points are
+/// the middles of its run's first and last cells (one point for one cell), pressure 1; widths n x CELL_MM, opacity
+/// level / 15 (white: 1). Empty cells give nothing, so what lies under them shows. A row of w cells gives at most
+/// w + 1 strokes (a white base and w grays of alternating values), so 128 x 128 cells give at most 16,512, under the
+/// clipboard's 20,000. The group's box is its cells' (the white base covers every painted cell); its page the grid's
+/// size.
 pub fn pixel_group(g: &PixGrid, n: i32, dpi: f32) -> Group {
     let n = n.clamp(1, CELL_STEPS_MAX);
     let mut prm = ToolParams::default();
@@ -188,47 +194,48 @@ pub fn pixel_group(g: &PixGrid, n: i32, dpi: f32) -> Group {
     for &v in &g.cells {
         base = (base ^ v as u32).wrapping_mul(0x0100_0193);
     }
-    // the runs: (row, first cell, last cell, value)
-    let mut runs: Vec<(i32, i32, i32, u8)> = Vec::new();
-    for y in 0..g.h {
-        let mut x = 0;
-        while x < g.w {
-            let v = g.get(x, y);
-            let mut e = x;
-            while e + 1 < g.w && g.get(e + 1, y) == v {
-                e += 1;
+    // The runs of a row whose cells share a key (row, first cell, last cell, value): the white base's runs key every
+    // painted cell alike, the grays' their value.
+    let runs = |key: &dyn Fn(u8) -> u8| {
+        let mut v: Vec<(i32, i32, i32, u8)> = Vec::new();
+        for y in 0..g.h {
+            let mut x = 0;
+            while x < g.w {
+                let k = key(g.get(x, y));
+                let mut e = x;
+                while e + 1 < g.w && key(g.get(e + 1, y)) == k {
+                    e += 1;
+                }
+                if k != 0 {
+                    v.push((y, x, e, k));
+                }
+                x = e + 1;
             }
-            if v != 0 {
-                runs.push((y, x, e, v));
-            }
-            x = e + 1;
         }
-    }
-    let mut strokes: Vec<Box<Stroke>> = Vec::with_capacity(runs.len());
+        v
+    };
+    let whites = runs(&|c| if c != 0 { PIX_WHITE } else { 0 });
+    let grays = runs(&|c| if c == PIX_WHITE { 0 } else { c });
+    let mut strokes: Vec<Box<Stroke>> = Vec::with_capacity(whites.len() + grays.len());
     let mut box_ = RECT_EMPTY;
-    let (mut ink, mut white) = (0usize, 0usize);
-    for pass_white in [true, false] {
-        for &(y, x0, x1, v) in runs.iter().filter(|r| (r.3 == PIX_WHITE) == pass_white) {
-            let k = strokes.len() as u32;
-            let mut p = prm;
-            let o = if v == PIX_WHITE { 1.0 } else { v as f32 / 15.0 };
-            (p.opacity_min, p.opacity_max) = (o, o);
-            let mut s = if v == PIX_WHITE {
-                white += 1;
-                stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, piece_seed(base, k)))
-            } else {
-                ink += 1;
-                stroke_new(TOOL_BALLPOINT, &p, piece_seed(base, k))
-            };
-            s.ext[2] = TIP_BALLPOINT_CELLS;
-            let q = PenSample { x: mid(x0), y: mid(y), pressure: 1.0, ..Default::default() };
-            stroke_append(&mut s, &q, dpi);
-            if x1 > x0 {
-                stroke_append(&mut s, &PenSample { x: mid(x1), ..q }, dpi);
-            }
-            box_ = rect_union(box_, s.bbox);
-            strokes.push(s);
+    for &(y, x0, x1, v) in whites.iter().chain(grays.iter()) {
+        let k = strokes.len() as u32;
+        let mut p = prm;
+        let o = if v == PIX_WHITE { 1.0 } else { v as f32 / 15.0 };
+        (p.opacity_min, p.opacity_max) = (o, o);
+        let mut s = if v == PIX_WHITE {
+            stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, piece_seed(base, k)))
+        } else {
+            stroke_new(TOOL_BALLPOINT, &p, piece_seed(base, k))
+        };
+        s.ext[2] = TIP_BALLPOINT_CELLS;
+        let q = PenSample { x: mid(x0), y: mid(y), pressure: 1.0, ..Default::default() };
+        stroke_append(&mut s, &q, dpi);
+        if x1 > x0 {
+            stroke_append(&mut s, &PenSample { x: mid(x1), ..q }, dpi);
         }
+        box_ = rect_union(box_, s.bbox);
+        strokes.push(s);
     }
     let last = brush_cell_rect(&prm, dpi, mid(g.w - 1), mid(g.h - 1));
     Group {
@@ -239,8 +246,8 @@ pub fn pixel_group(g: &PixGrid, n: i32, dpi: f32) -> Group {
         box_,
         src_nb: String::new(),
         src_pid: 0,
-        ink,
-        carried: white,
+        ink: grays.len(),
+        carried: whites.len(),
     }
 }
 

@@ -206,12 +206,19 @@ pub fn sticker_free_name(names: &[String], name: Option<&str>) -> Option<String>
     (2..=99).map(|n| format!("{base} {n}")).find(|s| !taken(names, s))
 }
 
-/// Group g (a lifted selection, at its page's coordinates) as a sticker: its ink's box moved to the origin (every
-/// stroke's points by the same whole pixels; floor markers left where they are, as lasso.rs translated leaves them),
-/// the page the box's size, no links, no source. None with no ink.
+/// Whether stroke s shows in a sticker's box: ink, and pixel art's white runs (issue #406: its white cells and the base
+/// under its gray ones), which paint white where they are, so a piece whose edge is white is placed centred on all of
+/// it, and one of white cells alone is a sticker too.
+fn sticker_shows(s: &Stroke) -> bool {
+    (stroke_is_ink(s) || stroke_cells(s)) && !is_floor_marker(s)
+}
+
+/// Group g (a lifted selection, at its page's coordinates) as a sticker: the box of what it shows (sticker_shows)
+/// moved to the origin (every stroke's points by the same whole pixels; floor markers left where they are, as lasso.rs
+/// translated leaves them), the page the box's size, no links, no source. None when it shows nothing.
 pub fn sticker_group(g: &Group, dpi: f32) -> Option<Group> {
     let mut b = RECT_EMPTY;
-    for s in g.strokes.iter().filter(|s| stroke_is_ink(s) && !is_floor_marker(s)) {
+    for s in g.strokes.iter().filter(|s| sticker_shows(s)) {
         b = rect_union(b, s.bbox);
     }
     if g.w > 0 && g.h > 0 {
@@ -289,7 +296,7 @@ fn header_strokes(buf: &[u8]) -> Option<u32> {
 /// a sticker placed so would have ink missing. TooLarge when drawing it would take more than STICKER_WORK_MAX. NotRead
 /// for anything else that does not read: larger than STICKER_MAX_BYTES, not a page of version 1 or 2, no `CLIP` chunk
 /// or one this version does not know (another format), a critical chunk after it, a box that is not the page's at the
-/// origin over some of its ink, more than STICKER_FLOORS_MAX floor markers.
+/// origin over some of what it shows (its ink, or pixel art's white runs), more than STICKER_FLOORS_MAX floor markers.
 pub fn sticker_parse(buf: &[u8]) -> Result<Group, StickerErr> {
     if buf.len() > STICKER_MAX_BYTES {
         return Err(StickerErr::NotRead);
@@ -299,7 +306,7 @@ pub fn sticker_parse(buf: &[u8]) -> Result<Group, StickerErr> {
     if (g.strokes.len() as u64) < ns as u64 {
         return Err(StickerErr::NewerPen);
     }
-    let ink = g.strokes.iter().filter(|s| stroke_is_ink(s) && !is_floor_marker(s)).fold(RECT_EMPTY, |b, s| rect_union(b, s.bbox));
+    let ink = g.strokes.iter().filter(|s| sticker_shows(s)).fold(RECT_EMPTY, |b, s| rect_union(b, s.bbox));
     if g.box_ != (Rect { x: 0, y: 0, w: g.w, h: g.h }) || !rect_overlaps(ink, g.box_) {
         return Err(StickerErr::NotRead);
     }

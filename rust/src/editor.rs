@@ -20974,9 +20974,9 @@ mod tests {
 
     // The pixel editor, from the Stickers sheet's New pixel art: the pen paints cells (a drag walks every cell between
     // its samples), each gesture an undo step of its own, white with the white swatch; a fill undone; the fast
-    // refreshes cleaned once the pen has gone. Place closes it and the piece lands in the middle of the view,
-    // selected with its white cells, drawn as a fresh drawing draws it, one undo step that takes it all away; dragged,
-    // its white cells go with it. Opened again, it starts on an empty grid.
+    // refreshes cleaned once the pen has gone. Place closes it and the piece lands in the middle of the view (its box
+    // over the white cell at its edge too), selected with its white base, drawn as a fresh drawing draws it, one undo
+    // step that takes it all away; dragged, its white base goes with it. Opened again, it starts on an empty grid.
     #[test]
     fn pixel_place_lands_selected_in_one_undo_step() {
         let root = fhold_root("pixel-place");
@@ -21031,20 +21031,29 @@ mod tests {
         assert_eq!(s.sel.state, SelState::Selected);
         let p = s.open_page().unwrap();
         let cells: Vec<&Stroke> = p.strokes[before..].iter().map(|b| &**b).collect();
-        assert_eq!(cells.len(), 3, "a run each and the white cell");
+        // a white base under each painted run of rows 1, 5 and 8 (the white cell's), on no floor and first; then the
+        // two black runs
+        assert_eq!(cells.len(), 5, "three white bases and two black runs");
         assert!(cells.iter().all(|st| stroke_cells(st)));
-        assert!(stroke_is_erase(cells[0]) && cells[0].ext[1] == 0, "the white cell first, on no floor");
-        assert_eq!(s.sel.ids.len(), 3, "selected with its white cell");
+        assert!(cells[..3].iter().all(|st| stroke_is_erase(st) && st.ext[1] == 0), "the white bases first, on no floor");
+        assert!(cells[3..].iter().all(|st| stroke_is_ink(st)));
+        assert_eq!(s.sel.ids.len(), 5, "selected with its white base");
         let b = s.sel.box_;
         let (vx, vy) = (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0);
-        let n = brush_cell_steps(&cells[1].params);
-        let half = n as f32 * mm_to_px(CELL_MM, a.dpi);
-        assert!((b.x as f32 + b.w as f32 / 2.0 - vx).abs() <= half && (b.y as f32 + b.h as f32 / 2.0 - vy).abs() <= half, "centred: {:?}", b);
+        let pitch = brush_cell_steps(&cells[3].params) as f32 * mm_to_px(CELL_MM, a.dpi);
+        // (rows 1 to 8 and columns 1 to 9: the white cell of row 8 is in the box it is centred by, to a cell)
+        assert!((b.h as f32 - 8.0 * pitch).abs() <= 2.0 && (b.w as f32 - 9.0 * pitch).abs() <= 2.0, "{:?} at {pitch}", b);
+        assert!((b.x as f32 + b.w as f32 / 2.0 - vx).abs() <= pitch && (b.y as f32 + b.h as f32 / 2.0 - vy).abs() <= pitch, "centred: {:?}", b);
         assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
         assert!(canvas_fresh(&a));
         assert!(layers_ok(&mut a));
-        // a drag takes the white cell along
-        let white0 = ed_ref(&a).open_page().unwrap().strokes.iter().find(|st| stroke_is_erase(st)).map(|st| st.bbox).unwrap();
+        // a drag takes the white base along
+        let whites_of = |a: &App| {
+            let mut v: Vec<Rect> = ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_is_erase(st)).map(|st| st.bbox).collect();
+            v.sort_by_key(|r| (r.y, r.x));
+            v
+        };
+        let white0 = whites_of(&a);
         let (sx, sy) = on_screen(&a, (b.x + b.w / 2) as f32, (b.y + b.h / 2) as f32);
         pen_event(&mut a, InType::PenDown, false, sx, sy, 3000);
         for k in 1..=10 {
@@ -21052,11 +21061,10 @@ mod tests {
         }
         pen_event(&mut a, InType::PenUp, false, sx + 120.0, sy, 3200);
         app_flush(&mut a);
-        let p = ed_ref(&a).open_page().unwrap();
-        let whites: Vec<Rect> = p.strokes.iter().filter(|st| stroke_is_erase(st)).map(|st| st.bbox).collect();
-        assert_eq!(whites.len(), 1, "no white cell left behind");
-        assert!(whites[0].x > white0.x && whites[0].y == white0.y, "{:?} from {:?}", whites[0], white0);
-        assert_eq!(ed_ref(&a).sel.ids.len(), 3);
+        let whites = whites_of(&a);
+        assert_eq!(whites.len(), 3, "no white base left behind");
+        assert!(whites.iter().zip(&white0).all(|(w, w0)| w.x > w0.x && w.y == w0.y), "{:?} from {:?}", whites, white0);
+        assert_eq!(ed_ref(&a).sel.ids.len(), 5);
         assert!(canvas_fresh(&a));
         // two steps back: the page as it was
         undo_redo(&mut a, true);
@@ -21105,7 +21113,7 @@ mod tests {
         let list = stickers_list();
         assert_eq!(list.len(), 1);
         let g = sticker_read(&list[0].file).unwrap();
-        assert!(g.strokes.len() == 1 && stroke_cells(&g.strokes[0]));
+        assert!(g.strokes.len() == 2 && g.strokes.iter().all(|st| stroke_cells(st)) && stroke_is_erase(&g.strokes[0]));
         // Custom 16 x 16: cell (30, 30) would go, so it asks; Resize crops
         pixel_tap(&mut a, "size.custom");
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "custom").as_deref(), Some("32x32"));

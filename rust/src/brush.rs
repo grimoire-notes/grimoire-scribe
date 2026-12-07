@@ -632,8 +632,9 @@ pub const TIP_CALLIGRAPHY_LEANS_LEFT: u8 = 1;
 /// the page's origin, whose side is its width (a whole number n of CELL_MM, 1 to CELL_STEPS_MAX), each the panel's
 /// gray of its darkness (level = opacity x 15, the cell 255 - 17 x level, darker only, as all ink); its points are
 /// cell centres, and the cells between two of them are walked (an 8-connected line of cells) and filled too. White
-/// ink with this tip (an erase stroke of the ballpoint's texture) gives the cells back to what it restores toward. A
-/// version that does not know it draws the stroke with the ballpoint's round tip: bars through the cell centres.
+/// ink with this tip (an erase stroke of the ballpoint's texture) paints its cells 255, solid white on any paper (other
+/// white ink gives the paper back). A version that does not know it draws the stroke with the ballpoint's round tip:
+/// bars through the cell centres, the white ones giving the paper back.
 pub const TIP_BALLPOINT_CELLS: u8 = 1;
 /// The grid's step (mm): a cell's side is n of them, 1 to CELL_STEPS_MAX, so the cells of every size share the
 /// page's grid lines (2.5 mm cells sit on 1.25 mm ones, 5 mm cells in Graph paper's squares).
@@ -1013,7 +1014,35 @@ pub fn brush_walk_work(r: f32, len: f64) -> f64 {
     (len.max(0.0) / spacing_for(r) as f64 + 2.0) * (side * side + 32.0)
 }
 
+/// The work a cell stroke with feel p and these points does (cells_add, point by point), counted exactly as
+/// brush_walk_work counts a dab: each cell filled as the square around a dab of half the cell's side, and 32 more.
+/// The cells are the walk's own: the first point's, then for each next point the walk bridges (cells_bridged) the
+/// cells of the line from the previous point's cell to its own, the previous one left out; a cell walked twice is
+/// counted twice. A cell's pixels are at most its side rounded up and one more each way, inside that square.
+/// strokes_work_bound uses it for cell strokes, whose reach (brush_max_radius) is not their dabs'.
+pub fn brush_cells_work(p: &ToolParams, pts: &[PenSample], dpi: f32) -> f64 {
+    let pitch = brush_cell_pitch(p, dpi) as f64;
+    let mut cells = if pts.is_empty() { 0.0f64 } else { 1.0 };
+    for q in pts.windows(2) {
+        if cells_bridged(&q[0], &q[1]) {
+            let (di, dj) = (cell_of(q[1].x, pitch) - cell_of(q[0].x, pitch), cell_of(q[1].y, pitch) - cell_of(q[0].y, pitch));
+            cells += di.abs().max(dj.abs()) as f64;
+        }
+    }
+    // (the side as the dab log has it: half the pitch in f32, doubled)
+    let side = fmla(2.0, (0.5 * pitch) as f32 as f64, 3.0);
+    cells * fmla(side, side, 32.0)
+}
+
 // ---- cells (pixel art, issue #406: TIP_BALLPOINT_CELLS) ----
+
+// Whether a cell stroke's walk bridges the step from sample a to sample b: a jump past 20000 px is not bridged, as
+// brush_add's. cells_add and brush_cells_work both ask it, so the work counted is the work done.
+#[inline]
+fn cells_bridged(a: &PenSample, b: &PenSample) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    fmla(dx, dx, dy * dy).sqrt() <= 20000.0
+}
 
 // brush_add for a cell stroke: the first point fills its cell; each next one the cells of the 8-connected line from
 // the previous point's cell to its own, that one left out (it is filled already). The walk depends on the cells
@@ -1026,8 +1055,7 @@ fn cells_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     if !b.have_prev {
         dirty = cell_fill(b, c, to.0, to.1, pitch, s);
     } else {
-        let (dx, dy) = (s.x - b.prev.x, s.y - b.prev.y);
-        if fmla(dx, dx, dy * dy).sqrt() <= 20000.0 {
+        if cells_bridged(&b.prev, s) {
             let from = (cell_of(b.prev.x, pitch), cell_of(b.prev.y, pitch));
             let (di, dj) = (to.0 - from.0, to.1 - from.1);
             let n = di.abs().max(dj.abs());
@@ -1044,7 +1072,7 @@ fn cells_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
 }
 
 // One cell (i, j) of a cell stroke: its pixels inside the canvas's clip (and the mask's marked tiles) filled with
-// the stroke's gray, darker only, or for white ink given back to the paper under them (erase mode). The rect it
+// the stroke's gray, darker only, or for white ink painted white (erase mode, whatever the paper). The rect it
 // covers in the clip; nothing for a level of 0, as a dab of no opacity draws nothing. Dry: the rect alone (and the
 // dab log, a dab the cell's size at its centre).
 fn cell_fill(b: &mut BrushState, c: &mut Canvas, i: i64, j: i64, pitch: f64, s: &PenSample) -> Rect {
@@ -1066,8 +1094,6 @@ fn cell_fill(b: &mut BrushState, c: &mut Canvas, i: i64, j: i64, pitch: f64, s: 
         return r;
     }
     let gray = brush_cell_gray(level);
-    let paper_rc = b.paper.clone();
-    let paper = paper_rc.as_deref();
     let mut restored = false;
     for y in r.y..r.y + r.h {
         let mut from = r.x;
@@ -1088,22 +1114,11 @@ fn cell_fill(b: &mut BrushState, c: &mut Canvas, i: i64, j: i64, pitch: f64, s: 
                 }
                 continue;
             }
-            // (white ink: each pixel the lighter of itself and its paper, the erase fast path's restore_span)
-            match paper {
-                None => {
-                    restored |= row.iter().any(|&v| v != 255);
-                    row.fill(255);
-                }
-                Some(pp) => {
-                    let pat = ((y - b.paper_y0) as isize * b.paper_stride as isize + (x0 - b.paper_x0) as isize) as usize;
-                    for (v, p) in row.iter_mut().zip(&pp[pat..pat + (x1 - x0) as usize]) {
-                        if *v < *p {
-                            *v = *p;
-                            restored = true;
-                        }
-                    }
-                }
-            }
+            // White cells are solid white, the paper's lines and pictures included (the owner's ruling of 2026-12-07):
+            // unlike other white ink, which gives the paper back, a cell stroke's paints 255, so a white cell, and
+            // the white base under a gray one, is the same on any paper.
+            restored |= row.iter().any(|&v| v != 255);
+            row.fill(255);
         }
     }
     if restored {

@@ -44,10 +44,16 @@ pub fn stroke_render_tool(s: &Stroke) -> ToolKind {
 }
 /// An upper bound on the work page_render does drawing these strokes (brush_walk_work for each stroke's path, at its
 /// render tool's largest radius; floors' copies not counted), read in one pass over the points, so a drawing whose work
-/// is past a budget is refused before it starts (a sticker's preview, stickersheet.rs).
+/// is past a budget is refused before it starts (a sticker's preview, stickersheet.rs). A cell stroke (pixel art, issue
+/// #406) is counted by its cells instead (brush_cells_work): its reach is a cell and a half, but it fills each cell
+/// once, not a dab at every step of its path.
 pub fn strokes_work_bound(strokes: &[Box<Stroke>], dpi: f32) -> f64 {
     let mut w = 0.0;
     for s in strokes {
+        if brush_cells(stroke_render_tool(s), stroke_tip(s)) {
+            w += brush_cells_work(&s.params, &s.pts, dpi);
+            continue;
+        }
         let r = brush_max_radius(stroke_render_tool(s), stroke_tip(s), &s.params, dpi);
         let mut len = 0.0f64;
         for q in s.pts.windows(2) {

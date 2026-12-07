@@ -63,8 +63,8 @@ pentap panel pixel.place
 wait 400
 expect pixel.open is 0
 expect editor.select is selected
-expect editor.selected is 2
-expect editor.strokes is 2
+expect editor.selected is 4
+expect editor.strokes is 4
 pentap panel select.done
 wait 200
 pentap panel tool-picker

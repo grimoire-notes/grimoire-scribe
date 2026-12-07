@@ -2636,20 +2636,27 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   cells of n x 0.625 mm (n 1 to 19, the stroke's width) from the page's origin, a pixel in the cell its centre is
   in, worked in f64 so that a cell's edges come out the same wherever they are asked for. `cells_add` walks the cells
   from the first point's to the last's (Bresenham over cells) and `cell_fill` takes each pixel to the darker of itself
-  and 255 - 17 x level (white ink: the lighter of itself and the paper), so cells are exact at any place, under
-  layers' masks, in dry runs (their rects and the dab log) and in the tile cache. A cell stroke is never Solid
+  and 255 - 17 x level (white ink with the variant: 255, whatever the paper, where other white ink gives the paper
+  back), so cells are exact at any place, under layers' masks, in dry runs (their rects and the dab log) and in the
+  tile cache. A cell stroke is never Solid
   (`brush_ink_solid`: a dark gray would turn black at Ink edges' Solid), its reach is a cell and a half
   (`brush_max_radius`), a turn keeps its variant (`brush_tip_turned`), and its record's box is its cells' union
-  (page.rs `stroke_append`).
-- The converter (pixelart.rs `pixel_group`): the one way a grid becomes strokes. A stroke for each run of same-valued
-  cells in a row, points on the first and last cells' centres; white runs first, as white ink of the ballpoint's
-  texture on the page (ext[1] = 0), then the gray runs; nothing for empty cells, so the eraser's cells let what is under
-  the piece show (the owner's rule: erasing makes see-through, the white swatch paints white). Its seeds come from a
-  hash of the cells, so the same piece makes the same strokes.
+  (page.rs `stroke_append`). Its drawing work is counted cell for cell (`brush_cells_work`, which page.rs
+  `strokes_work_bound` uses for a sticker's budget): each cell the walk fills, as the dab log has it, exactly.
+- The converter (pixelart.rs `pixel_group`): the one way a grid becomes strokes. Every painted cell covers what lies
+  under it (the owner's rulings of 2026-12-07: a gray cell is its own gray over any ink, a white cell white even on
+  lined paper), so it lays a white base first, one white cell stroke for each run of painted cells in a row whatever
+  their values (white ink of the ballpoint's texture on the page, ext[1] = 0, so it covers the layers below too), then
+  a stroke for each run of same-gray cells, exact over the white; points on the first and last cells' centres. A white
+  cell is the base alone. Nothing for empty cells, so the eraser's cells let what is under the piece show (erasing
+  makes see-through, the white swatch paints white). A row of w cells gives at most w + 1 strokes: 16,512 for 128 x
+  128 (a checkerboard of two grays), 16,384 for cell and empty by turns, 256 for one gray all over; at the largest
+  cells the worst takes about a third of a sticker's work budget. Its seeds come from a hash of the cells, so the same
+  piece makes the same strokes.
 - Placing keeps it on the grid: a group's spot (paste, a sticker, Place) is snapped so that its first cell stroke's
   first point lands on a cell's middle (lasso.rs `cells_spot`; select.rs `cells_spot_on` also keeps the box on the
   page), and a move by whole pixels draws the same cells wherever it lands, since a cell is filled whole from the
-  cell the point is in. Selected, the piece's white cells belong to the selection (`sel_member`), so a drag after
+  cell the point is in. Selected, the piece's white runs belong to the selection (`sel_member`), so a drag after
   Place takes them along.
 - The lasso: the exact-area lasso takes a cell stroke whole (`stroke_cuttable`); Apply pen changes its gray alone
   (`cells_restyled`: the pen's darkest gray, `brush_pen_level`, 1 to 15; white cells skipped), its cells keeping their
@@ -2673,7 +2680,9 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   a contact is down. No dithered preview.
 - Out of the editor: Save sticker writes the piece to the sticker library as "Pixel art N" (the first free number,
   without regard to case; stickers.rs `sticker_save`) and Place puts it on the open page at the view's centre
-  (`sel_place_sticker`: Select mode, the paste's path, selected, one undo step), the editor closed. Both make the piece
+  (`sel_place_sticker`: Select mode, the paste's path, selected, one undo step), the editor closed. Either way the
+  piece's box is all of its cells, white ones included (a sticker's box takes pixel art's white runs: stickers.rs
+  `sticker_shows`), so a piece whose edge is white is centred on all of it, and white cells alone save. Both make the piece
   at the largest cell size whose piece fits 80% of the view each way (`pixel_fit_steps`); the piece lands fitted, no
   size is asked for first. A read-only page refuses Place (its toast) and keeps the editor; an empty grid places
   nothing. The piece stays while Grimoire runs, so Close and opening again find it; after Save sticker or Place it
