@@ -83,6 +83,41 @@ Decided by lane #397, the owner to confirm:
   toasts; Rename, Delete and Done are translated already): in English until they are translated.
 - **Not run on a Scribe**: the hold on a cell, the keyboard over the picker, and the toolbar button's name at
   its small size.
+## Pixel art (2.4, issue #406): what waits
+
+Built (lane 1): cell strokes (the ballpoint's tip variant 1, docs/FORMAT.md, Cell strokes) on one grid of the page,
+the pixel editor as a sheet over the whole screen (16, 32, 64 and Custom 8 to 128 each way; the 16 grays and white;
+pencil, eraser, fill, picker; Undo and Redo of 100 gestures; Clear; crop or pad around the centre with a question),
+Save sticker ("Pixel art N") and Place (fitted, selected, one undo step; refused on a read-only page), New pixel art in
+the Stickers sheet's header and the action `pixel` (docs/DESIGN.md, Pixel art). The owner's rulings of 2026-12-07 are
+built as given, and so are the owner's answers to lane 1's questions the same day: gray cells are opaque (a white base
+under every painted run), white cells are solid white even on lined paper, a sticker's box takes the white cells, a
+finger paints while the pen is away, the piece is kept between openings, Place and Save sticker fit 80% of the view,
+a resize steps in whole cells (mixed sizes refused), and Apply pen changes the gray alone. Waiting (lane 2):
+
+- **Line and rectangle** tools in the editor.
+- **Mirror** drawing (left and right, top and bottom).
+- **Edit pixels** on a placed piece: a selection of cell strokes of one size back into the editor.
+- **A pixel grid paper**: the page's cell grid shown as a paper, so a piece's place can be seen before Place.
+- **A package capability**: pixel art in packages (a palette, a starter piece, a catalog kind).
+- **The drag preview**: a drag shows the piece where the pen has it, by whole pixels; at the lift it is drawn on the
+  page's grid, so it can land up to a cell away from the preview. Snapping the preview to cells would show the
+  landing.
+- **Across restarts**: the piece in the editor lasts while Grimoire runs (a restart starts an empty grid).
+- **The share studio's layers** (to check): the studio recolours paper and ink apart (`?layer=ink` on white, the paper
+  put back under it), so the paper's lines may show through white cells there, as through any white ink.
+- **At the merge**: `pixel` is action 111, leaving 110 to #401's `symmetry`; the Menus group has 10 Buttons rows now
+  (the cap is 12). K_RENDER_FINGERPRINT is 0x8b30_ce52_91ef_6bb2 here (the sample page is on white paper, so solid
+  white cells did not move it): whichever of #406 and any other branch that adds a tip variant merges second records
+  it again (`GRIMOIRE_GOLDEN_PRINT=1`). select.rs and lasso.rs changes sit beside #408's layers: `sel_member` replaces
+  `stroke_is_ink` in the two ids filters after a place, and lasso.rs `stroke_is_content` (ink and white runs)
+  replaces it where the lasso selects (`lasso_enclosed`, `lasso_cut_plan`, lasso_live.rs); `Erasers`,
+  `lasso_carried` and page.rs compaction leave white runs out. stickers.rs: `sticker_shows` (content, markers aside)
+  makes the sticker box and the read's box check. editor.rs: the stroke eraser (`erase_segment`,
+  `touches_visible_ink`, `own_ink_shows`, the new `cover_taken`) takes white runs; a branch that changes the eraser
+  (#399's Area) merges beside it.
+- **Spanish, Japanese and Polish** for the new strings: in English there until they are translated (`make l10n` was
+  not run on this branch).
 
 ## Stickers (2.4, issue #403): what waits
 

@@ -284,11 +284,13 @@ fn pure(out: &mut String) {
         h = fnv_u32(h, if t == TOOL_MARKER { TIP_FIRST } else { brush_tip_current(t) } as u32);
         for v in 0..3u8 {
             // (the C build's tips: those a turned lasso selection gives since 2.4, issue #375, it never had, as it
-            // had no Ink pen; test_lasso_turn.rs checks them)
+            // had no Ink pen; test_lasso_turn.rs checks them; nor pixel art's cells, issue #406, which test_pixel.rs
+            // checks)
             let turned = (t == TOOL_HIGHLIGHTER && v == TIP_HIGHLIGHTER_HORIZONTAL)
                 || (t == TOOL_FOUNTAIN && v >= TIP_FOUNTAIN_TURNED)
                 || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
-                || (t == TOOL_MARKER && v == TIP_MARKER_INK);
+                || (t == TOOL_MARKER && v == TIP_MARKER_INK)
+                || brush_cells(t, v);
             h = fnv_u32(h, (brush_tip_known(t, v) && !turned) as u32);
         }
     }
@@ -513,6 +515,44 @@ fn the_work_bound_covers_every_dab() {
     }
     brush_spray_pattern_set(was);
     eprintln!("  the work bound: a stroke's dabs take at most {:.0?}% of it (by way)", worst.map(|w| w * 100.0));
+    // Cell strokes (pixel art, issue #406) are counted by their cells (brush_cells_work), exactly: what a dry run's
+    // dabs take (one a cell filled, half its side) is the bound, to rounding, for ink and white ink, at the smallest,
+    // a middle and the largest cells, along steps from inside a cell to long jumps, with a jump past 20000 px (not
+    // bridged, there or back) among them.
+    for n in [1, 4, CELL_STEPS_MAX] {
+        for white in [false, true] {
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            let w = n as f32 * CELL_MM;
+            (prm.size_min_mm, prm.size_max_mm, prm.opacity_min, prm.opacity_max) = (w, w, 0.6, 0.6);
+            let mut s = if white { stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_BALLPOINT, 7)) } else { stroke_new(TOOL_BALLPOINT, &prm, 7) };
+            s.ext[2] = TIP_BALLPOINT_CELLS;
+            let (mut x, mut y) = (300.0f32, 300.0f32);
+            for k in 0..400u32 {
+                let a = k as f32 * 0.37;
+                let d = steps[(k as usize * 5 + k as usize / 7) % steps.len()];
+                (x, y) = (300.0 + (x - 300.0 + d * a.cos()).rem_euclid(1400.0), 300.0 + (y - 300.0 + d * a.sin()).rem_euclid(1400.0));
+                let far = if k == 200 { 25_000.0 } else { 0.0 };
+                stroke_append(&mut s, &PenSample { x: x + far, y, pressure: 1.0, t_ms: k * 8, ..Default::default() }, 300.0);
+            }
+            check!(brush_cells(stroke_render_tool(&s), stroke_tip(&s)));
+            let page = Rect { x: 0, y: 0, w: 2000, h: 2000 };
+            let mut none = Canvas { px: Vec::new(), w: 2000, h: 2000, stride: 2000, clip: page };
+            let mut b = BrushState::default();
+            stroke_brush_begin(&mut b, &s, 300.0, None, 0, 0, 0);
+            b.dry = true;
+            b.dab_log = Some(Vec::new());
+            for q in &s.pts {
+                brush_add(&mut b, &mut none, q);
+            }
+            let took: f64 = b.dab_log.unwrap().iter().map(|d| (2.0 * d.1 as f64 + 3.0).powi(2) + 32.0).sum();
+            let bound = strokes_work_bound(&[s], 300.0);
+            check!(took > 0.0 && (took - bound).abs() <= 1e-9 * bound);
+            if (took - bound).abs() > 1e-9 * bound {
+                eprintln!("  cells of {n} steps, white {white}: dabs took {took:.0}, bound {bound:.0}");
+            }
+        }
+    }
 }
 
 #[test]

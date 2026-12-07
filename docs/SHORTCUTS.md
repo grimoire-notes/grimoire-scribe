@@ -260,6 +260,9 @@ Actions, in the Buttons sheet's groups:
   `status-corner` (the next of the page's four corners for it, clockwise from the top left, as the Display
   sheet's corner cell does; docs/KINDLE.md, The clock and battery corner). With no notebook page in front
   they change the setting and say so with a toast, since it shows on a page only.
+  `pixel` (2.4, issue #406) opens the pixel editor over a notebook page, as the Stickers sheet's New pixel art
+  does (docs/DESIGN.md, Pixel art); it has its own row in the Buttons sheet's Menus group, and does nothing
+  without a notebook page in front.
 
 `previous-tool` and `next-tool` step through the pens on the editor's toolbar alone: the tool button's
 pen and the pinned pens, top to bottom as the toolbar shows them, from the last round to the first and
@@ -554,6 +557,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `files` | Menu | Menus (no Buttons row) | Key, pad, touch, shape, pen |
 | `home` | OneShot | Menus (no Buttons row) | Key, pad, touch, shape, pen |
 | `symmetry` | Cycle | Editing | Key, pad, touch, shape, pen |
+| `pixel` | OneShot | Menus | Key, pad, touch, shape, pen |
 
 ### The Graph's keys
 

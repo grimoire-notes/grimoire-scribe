@@ -2726,6 +2726,90 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
   `editor.stroke.N` (where stroke N starts and ends, its look and tip), `editor.seeds_distinct`, `settings.symmetry`;
   the picker's row is `tap panel picker.symmetry`. Scenarios: z_symmetry_1_draw to z_symmetry_5_shapes.
 
+## Pixel art (2.4, issue #406)
+
+A piece of pixel art is made in the pixel editor and leaves it as ordinary ink: cell strokes (docs/FORMAT.md, Cell
+strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the page and no new row in the tool picker
+(the owner, 2026-12-07); the page format and its version stay.
+
+- The grid (brush.rs `brush_cell_pitch`, `cell_of`, `cell_edge`): one definition for every cell stroke on a page,
+  cells of n x 0.625 mm (n 1 to 19, the stroke's width) from the page's origin, a pixel in the cell its centre is
+  in, worked in f64 so that a cell's edges come out the same wherever they are asked for. `cells_add` walks the cells
+  from the first point's to the last's (Bresenham over cells) and `cell_fill` takes each pixel to the darker of itself
+  and 255 - 17 x level (white ink with the variant: 255, whatever the paper, where other white ink gives the paper
+  back), so cells are exact at any place, under layers' masks, in dry runs (their rects and the dab log) and in the
+  tile cache. A cell stroke is never Solid
+  (`brush_ink_solid`: a dark gray would turn black at Ink edges' Solid), its reach is a cell and a half
+  (`brush_max_radius`), a turn keeps its variant (`brush_tip_turned`), and its record's box is its cells' union
+  (page.rs `stroke_append`). Its drawing work is counted cell for cell (`brush_cells_work`, which page.rs
+  `strokes_work_bound` uses for a sticker's budget): each cell the walk fills, as the dab log has it, exactly.
+- The converter (pixelart.rs `pixel_group`): the one way a grid becomes strokes. Every painted cell covers what lies
+  under it (the owner's rulings of 2026-12-07: a gray cell is its own gray over any ink, a white cell white even on
+  lined paper), so it lays a white base first, one white cell stroke for each run of painted cells in a row whatever
+  their values (white ink of the ballpoint's texture on the page, ext[1] = 0, so it covers the layers below too), then
+  a stroke for each run of same-gray cells, exact over the white; points on the first and last cells' centres. A white
+  cell is the base alone. Nothing for empty cells, so the eraser's cells let what is under the piece show (erasing
+  makes see-through, the white swatch paints white). A row of w cells gives at most w + 1 strokes: 16,512 for 128 x
+  128 (a checkerboard of two grays), 16,384 for cell and empty by turns, 256 for one gray all over; at the largest
+  cells the worst takes about a third of a sticker's work budget. Its seeds come from a hash of the cells, so the same
+  piece makes the same strokes.
+- Placing keeps it on the grid: a group's spot (paste, a sticker, Place) is snapped so that its first cell stroke's
+  first point lands on a cell's middle (lasso.rs `cells_spot`; select.rs `cells_spot_on` also keeps the box on the
+  page), and a move by whole pixels draws the same cells wherever it lands, since a cell is filled whole from the
+  cell the point is in.
+- Content, not an eraser (the owner, 2026-12-07): a white run (lasso.rs `stroke_white_cells`: white ink with the cell
+  variant, not a floor marker) is an erase stroke on the page but content everywhere a stroke's part is asked
+  (`stroke_is_content`: ink and white runs). The lasso selects one by its spine as it selects ink, the live preview
+  too, so a fresh lasso around a placed piece takes all of it, white base and white cells with the grays; it is never
+  carried as erasing with other selected ink (`lasso_carried`), and hides no ink from the lasso's judgement
+  (`Erasers` leaves it out), so ink under a piece is covered, not erased, and a move shows it again where the piece
+  was. Selected, it is a member of the selection (`sel_member`) and goes on no floor (`lasso_lift`), so it paints
+  white wherever the piece lands; Copy, Cut, Paste, Save sticker, the turns and a resize take it with the piece.
+  Compaction (page.rs `page_droppable`) never leaves one out, nor ink a white run covers (`cells_over`), and an
+  eraser over a white run is judged where it paints over the lines too. The stroke eraser takes a white run it
+  touches as it takes ink (editor.rs `erase_segment`), so erasing a piece takes all of it: a white run shows where
+  its cells would in black (`own_ink_shows` judges a black stand-in, as white over white paper shows no difference),
+  so a part plain erasing took away is not there to touch, and the white runs a sweep takes off still hide, for the
+  rest of that sweep, the ink they covered when it began (`cover_taken`), so the ink under a piece stays when the
+  piece goes. Plain white ink and the erasers keep their rules (never selected alone, carried after selected ink,
+  never taken by the stroke eraser).
+- The lasso: the exact-area lasso takes a cell stroke whole (`stroke_cuttable`), white runs too (judged as the
+  whole-strokes lasso judges them); Apply pen changes its gray alone
+  (`cells_restyled`: the pen's darkest gray, `brush_pen_level`, 1 to 15; white runs skipped), its cells keeping their
+  size; a resize steps in whole cells (`cells_scale`: the box's scale taken to the nearest k with n x k a whole number
+  of steps, at least one step and at most 19; a paste scaled down to fit takes the largest that fits), and a
+  selection of cell strokes of different sizes refuses the handles with a toast (no one scale keeps both on the grid).
+- The editor (pixelart.rs `PixelEd`, the editor's `pix`): a sheet over the whole screen, hosted as the From a file...
+  picker is (`with_modal` in compose, the event, the tick, the probes), so there is no new screen and no leaving the
+  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and Clear,
+  the grid as large as fits, the tools (Pencil, Eraser, Fill, Picker), the 16 swatches (white first, black last, the
+  eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
+  It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
+  two (8-connected), so a fast drag leaves no gap; the pen's eraser end empties cells whatever the tool; fill floods
+  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. A finger paints
+  too, except while the pen is near (palm rejection). One gesture is one undo step (a copy of the grid), 100 kept.
+  Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
+  centre, asking first ("Cells outside the new size will be lost.") when painted cells would go; it is one undo step.
+- On the panel: painted cells are shown at once with fast (DU) refreshes of their rects, which show grays as black or
+  white, and the rect they cover is refreshed clean (RefreshMode::Clean, never GL16) once the pen pauses, by the
+  editor's own rule (`du_wear_tick`: SETTLE_NEAR_MS with the pen near, SETTLE_LEFT_MS once it has gone), never while
+  a contact is down. No dithered preview.
+- Out of the editor: Save sticker writes the piece to the sticker library as "Pixel art N" (the first free number,
+  without regard to case; stickers.rs `sticker_save`) and Place puts it on the open page at the view's centre
+  (`sel_place_sticker`: Select mode, the paste's path, selected, one undo step), the editor closed. Either way the
+  piece's box is all of its cells, white ones included (a sticker's box takes pixel art's white runs: stickers.rs
+  `sticker_shows`), so a piece whose edge is white is centred on all of it, and white cells alone save. Both make the piece
+  at the largest cell size whose piece fits 80% of the view each way (`pixel_fit_steps`); the piece lands fitted, no
+  size is asked for first. A read-only page refuses Place (its toast) and keeps the editor; an empty grid places
+  nothing. The piece stays while Grimoire runs, so Close and opening again find it; after Save sticker or Place it
+  opens on an empty grid of the same size.
+- Entry points: New pixel art in the Stickers sheet's header (left of the title in Gothic, which centres the title;
+  right of the title beside Edit in Classic), hidden in Edit, so neither Rename's keyboard nor the delete question can
+  meet it; and the bindable action `pixel` (Menus, its own row in the Buttons sheet). Back closes Custom's card, then
+  the editor; other actions do nothing while it is open.
+- Probes: `pixel.open`, `pixel.grid`, `pixel.cell.X.Y`, `pixel.count`, `pixel.tool`, `pixel.swatch`, `pixel.undo`,
+  `pixel.redo`, `pixel.card`, `pixel.custom`, `pixel.worn` (docs/SIM.md).
+
 ## The safe loader and the PDF import (2.1.0-beta.2, lane L5)
 
 PDFs are untrusted, and Grimoire runs as root, so no process that writes files parses one. The import is three

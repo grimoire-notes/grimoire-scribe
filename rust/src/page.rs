@@ -46,12 +46,17 @@ pub fn stroke_render_tool(s: &Stroke) -> ToolKind {
 /// whose work is past a budget is refused before it starts (a sticker's preview, stickersheet.rs): for each stroke the
 /// dabs of its path (brush_walk_work, at its render tool's largest radius with the tip it is drawn with), and a pooling
 /// pen's still dabs (brush_pool_work, real ink: issue #388); a Spray stroke's blots instead (brush_spray_work, issue
-/// #389). Floors' copies are not counted.
+/// #389). A cell stroke (pixel art, issue #406) is counted by its cells instead (brush_cells_work): its reach is a
+/// cell and a half, but it fills each cell once, not a dab at every step of its path. Floors' copies are not counted.
 pub fn strokes_work_bound(strokes: &[Box<Stroke>], dpi: f32) -> f64 {
     let dpi = if dpi > 50.0 && dpi < 2000.0 { dpi } else { 300.0 }; // (as brush_begin takes it)
     let mut w = 0.0;
     for s in strokes {
         let (t, erase) = (stroke_render_tool(s), stroke_is_erase(s));
+        if brush_cells(t, stroke_tip(s)) {
+            w += brush_cells_work(&s.params, &s.pts, dpi);
+            continue;
+        }
         // (the tip stroke_brush_begin draws it with: its own, or the current one for a tip this version does not know)
         let known = brush_tip_known(t, stroke_tip(s));
         let tip = if known { stroke_tip(s) } else { brush_tip_current(t) };
@@ -215,8 +220,15 @@ pub fn stroke_append(s: &mut Stroke, pt: &PenSample, dpi: f32) {
         }
     }
     s.pts.push(*pt);
+    let (t, tip) = (stroke_render_tool(s), stroke_tip(s));
+    // A cell stroke's box is its cells (pixel art, issue #406): the cell of each point and those walked between
+    // them lie in the rect their corners make.
+    if brush_cells(t, tip) {
+        s.bbox = rect_union(s.bbox, brush_cell_rect(&s.params, dpi, pt.x, pt.y));
+        return;
+    }
     // An erase stroke reaches as far as its texture's tool does (white charcoal's specks).
-    let pad = brush_max_radius(stroke_render_tool(s), stroke_tip(s), &s.params, dpi) + 2.0;
+    let pad = brush_max_radius(t, tip, &s.params, dpi) + 2.0;
     s.bbox = rect_union(s.bbox, rect_from_points(pt.x, pt.y, pt.x, pt.y, pad));
 }
 
@@ -1903,14 +1915,21 @@ fn differs(x: &mut Compact, r: Rect, k: i32) -> i32 {
     d
 }
 
-// Whether an erase stroke after stroke i reaches into r.
+// Whether an erase stroke after stroke i reaches into r (pixel art's white runs aside: content, lasso.rs
+// stroke_white_cells).
 fn erased_after(p: &Page, i: usize, r: Rect) -> bool {
     for j in i + 1..p.strokes.len() {
-        if stroke_is_erase(&p.strokes[j]) && rect_overlaps(p.strokes[j].bbox, r) {
+        if stroke_is_erase(&p.strokes[j]) && !stroke_white_cells(&p.strokes[j]) && rect_overlaps(p.strokes[j].bbox, r) {
             return true;
         }
     }
     false
+}
+
+// Whether one of pixel art's white runs after stroke i reaches into r: ink there is covered, not erased, and comes
+// back when the piece is moved, so compaction never leaves it out.
+fn cells_over(p: &Page, i: usize, r: Rect) -> bool {
+    p.strokes[i + 1..].iter().any(|s| stroke_white_cells(s) && rect_overlaps(s.bbox, r))
 }
 
 // Whether leaving out ink stroke i changes the page (1, 0, or -1 out of memory). It can change only
@@ -1932,10 +1951,10 @@ fn ink_matters(x: &mut Compact, i: usize) -> i32 {
     0
 }
 
-// The same for erase stroke j. It only lightens, and a pixel no ink before it darkened is at its
+// The same for erase stroke j. It only gives the paper back, and a pixel no ink before it changed is at its
 // paper already, so it can change only where its pieces meet the pieces of earlier ink that is
-// not marked (inside that ink's bbox): those rects are checked, and an erase stroke over nothing
-// else is marked without drawing anything.
+// not marked (inside that ink's bbox; pixel art's white runs count as ink, as they paint white over the paper's
+// lines): those rects are checked, and an erase stroke over nothing else is marked without drawing anything.
 fn erase_matters(x: &mut Compact, j: usize) -> i32 {
     let p = x.p;
     let Some(mine) = piece_boxes(&mut x.ps, x.p, j) else { return -1 };
@@ -1944,7 +1963,9 @@ fn erase_matters(x: &mut Compact, j: usize) -> i32 {
         let mut i = 0;
         while i < j && !rect_is_empty(box_) {
             let s: &Stroke = &p.strokes[i];
-            let ink = !stroke_is_erase(s) && (s.tool.0 as u32) < TOOL_COUNT as u32;
+            // (pixel art's white runs are content: one that paints white over the paper's lines changes the page
+            // where no ink is, so an erase stroke over it is checked there too)
+            let ink = (!stroke_is_erase(s) && (s.tool.0 as u32) < TOOL_COUNT as u32) || stroke_white_cells(s);
             if x.drop[i] || !ink || !rect_overlaps(s.bbox, box_) {
                 i += 1;
                 continue;
@@ -2087,6 +2108,11 @@ pub fn page_droppable(p: &Page, dpi: f32, drop: &mut [bool]) -> i32 {
             let s: &Stroke = &p.strokes[i];
             let skip = (s.tool.0 as u32) >= TOOL_COUNT as u32 || stroke_is_erase(s) != (pass == 1) // (ink or erase, by the pass)
                 || (pass == 0 && !erased_after(p, i, s.bbox)) // only erasing makes ink go
+                // pixel art's white runs and the ink under them stay (content: a white run paints white where the
+                // paper's lines were, which "an erase stroke only lightens" would not see, and a piece moved shows
+                // again the ink it covered)
+                || stroke_white_cells(s)
+                || (pass == 0 && cells_over(p, i, s.bbox))
                 || rect_is_empty(rect_intersect(s.bbox, page));
             if !skip {
                 let d = if pass != 0 { erase_matters(&mut x, i) } else { ink_matters(&mut x, i) };

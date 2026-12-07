@@ -133,6 +133,7 @@ pub mod popout; // one popout: a card anchored beside what was held, its place (
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
 pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
 pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
+pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
 pub mod live;
 pub mod live_keys;
 pub mod pagesview;
@@ -233,6 +234,7 @@ pub mod prelude {
     pub use crate::quicksize::*;
     pub use crate::savedpens::*;
     pub use crate::stickersheet::*;
+    pub use crate::pixelart::*;
     pub use crate::live::*;
     pub use crate::musicbuild::*;
     pub use crate::nav::*;

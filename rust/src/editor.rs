@@ -758,6 +758,9 @@ pub struct EditorState {
     ts: TplSheet,
     /// the Stickers sheet (issue #403), from the tool picker's Stickers, in the Paper sheet's place too
     stk: StickerSheet,
+    /// the pixel editor (issue #406), over the whole screen, from the Stickers sheet's New pixel art or the `pixel`
+    /// action; its piece stays while Grimoire runs
+    pix: PixelEd,
     // The open page's picture (an image paper's) was not there when the page canvas was drawn (a
     // template's, made in the background): it drew white, and is drawn again once a job has ended
     // since (picture_gen: bgimage_generation then).
@@ -1703,6 +1706,8 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     // stickers.rename, stickers.delete, stickers.ask.delete, stickers.ask.keep; Rename's keys, stickers.kb.KEY.
     if let Some(k)=name.strip_prefix("stickers.kb.") {return kb_key_point(&s.stk.kb, k);}
     if let Some(n)=name.strip_prefix("stickers.") {return stickersheet_point(&s.stk,n);}
+    // The pixel editor (issue #406): pixel.cell.X.Y, pixel.tool.pencil, pixel.place ... (pixelart.rs pixel_point)
+    if let Some(n)=name.strip_prefix("pixel.") {return pixel_point(&s.pix,n);}
     // The card's keyboard while it types a name: card.key.shift, card.key.t, card.key.done.
     if let Some(k)=name.strip_prefix("card.key.") {
         return s.card.kb.open.then(|| kb_key_point(&s.card.kb, k)).flatten();
@@ -2029,6 +2034,10 @@ fn stickers_result(a: &mut App, r: SkResult, d: Rect) {
             compose(a, d);
             app_invalidate(a, d, RefreshMode::Ui);
         }
+        SkResult::NewPixel => {
+            stickersheet_close(&mut ed(a).stk);
+            pixel_show(a);
+        }
         SkResult::Changed | SkResult::None if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
         _ => {}
     }
@@ -2040,6 +2049,99 @@ fn stickers_back(a: &mut App) {
     let mut d = RECT_EMPTY;
     let r = with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_back(stk, a, &mut d));
     stickers_result(a, r, d);
+}
+
+// ---- the pixel editor (2.4, issue #406) ----
+
+/// The pixel editor over the whole screen (the Stickers sheet's New pixel art, the `pixel` action): the sheets in front
+/// of the page closed first. It opens on a read-only page too (Save sticker works there; Place says why it does not).
+pub(crate) fn pixel_show(a: &mut App) {
+    if !ed_ref(a).open {
+        return;
+    }
+    close_sheets(a);
+    pixel_open(&mut ed(a).pix);
+    compose_all(a, RefreshMode::Full);
+}
+
+// The pixel editor closed (Close, Back, or after Place): the page and its panel drawn again.
+fn pixel_hide(a: &mut App) {
+    pixel_close(&mut ed(a).pix);
+    compose_all(a, RefreshMode::Full);
+}
+
+// What a contact on the pixel editor asked.
+fn pixel_result(a: &mut App, r: PxResult) {
+    match r {
+        PxResult::Fast(d) => app_invalidate(a, d, RefreshMode::Fast),
+        PxResult::Ui(d) if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        PxResult::Close => pixel_hide(a),
+        PxResult::Save => pixel_save(a),
+        PxResult::Place => {
+            pixel_place(a);
+        }
+        _ => {}
+    }
+}
+
+// The piece as ink at the cell size that fits the view (pixelart.rs pixel_fit_steps), its cells' size in steps.
+fn pixel_piece(a: &App) -> (Group, i32) {
+    let s = ed_ref(a);
+    let page = Rect { x: 0, y: 0, w: s.pgw, h: s.pgh };
+    let v = rect_intersect(view_page(a), page);
+    let v = if rect_is_empty(v) { page } else { v };
+    let n = pixel_fit_steps(&s.pix.grid, v.w, v.h, a.dpi);
+    (pixel_group(&s.pix.grid, n, a.dpi), n)
+}
+
+// Save sticker: the piece into the sticker library as the next free "Pixel art N", at the size Place would give it
+// now, a toast that says so; the editor stays. Not an undo step: the page does not change (so on a read-only page
+// too).
+fn pixel_save(a: &mut App) {
+    let t0 = now_ms();
+    let dpi = a.dpi;
+    let (g, n) = pixel_piece(a);
+    let name = pixel_sticker_name();
+    match sticker_save(&g, name.as_deref(), dpi) {
+        Ok(name) => {
+            let mut msg = String::new();
+            // TRANSLATORS: a toast after Save sticker in Select mode (about 1700 px at 44 px in bold, or two
+            // lines): %s is the sticker's name ("Sticker 3"), which Files can rename in grimoire/stickers.
+            csnprintf!(&mut msg, 300, tr("Saved to Stickers as \"%s\"."), &name);
+            app_toast(a, &msg, 3000);
+            pixel_output(&mut ed(a).pix);
+            qlog!("pixel: saved as a sticker (%dx%d, n=%d, %d strokes, ms=%u)", ed_ref(a).pix.grid.w, ed_ref(a).pix.grid.h, n, g.strokes.len() as i32, now_ms().wrapping_sub(t0));
+        }
+        Err(e) => {
+            app_toast(a, &sticker_err_text(e), 3000);
+            qlog!("pixel: not saved as a sticker (%s)", sticker_err_name(e));
+        }
+    }
+}
+
+/// Place: the editor closes and the piece lands on the open page as a sticker does (select.rs sel_place_sticker): in
+/// the middle of the view, fitted to it, selected, one undo step. A read-only page refuses it, and an empty grid has
+/// nothing to place: the editor stays, and a toast says why. Whether it was placed.
+fn pixel_place(a: &mut App) -> bool {
+    if refuse_readonly(a) {
+        return false;
+    }
+    if ed_ref(a).pix.grid.count() == 0 {
+        // TRANSLATORS: a toast: the pixel editor's Place, or Save sticker, with no cell painted.
+        app_toast(a, c_("pixel", "Nothing to place: paint some cells first."), 3000);
+        return false;
+    }
+    let t0 = now_ms();
+    let (g, n) = pixel_piece(a);
+    let strokes = g.strokes.len() as i32;
+    pixel_close(&mut ed(a).pix);
+    let placed = sel_place_sticker(a, g);
+    if placed {
+        pixel_output(&mut ed(a).pix);
+        qlog!("pixel: placed (n=%d, %d strokes, ms=%u)", n, strokes, now_ms().wrapping_sub(t0));
+    }
+    compose_all(a, RefreshMode::Full);
+    placed
 }
 
 /// Display data only: no mutable editor state escapes to the status renderer.
@@ -2531,8 +2633,9 @@ const RECIP_24: [u32; 256] = {
 // One screen pixel of blit_over_paper: v the paper drawn there, p and q the page and its paper at the bilinear's
 // four taps (top left, top right, bottom left, bottom right; the bottom ones the top ones again where the page's
 // rows are one), wf and wy blit_canvas's weights. The taps that weigh (the right ones unless wf is 0, the bottom
-// ones if `bottom`) decide: the paper alone keeps v; a tap lighter than its paper (nothing a pen draws makes one)
-// gives blit_canvas's value; ink gives each tap over v (rules_tap), mixed as blit_canvas mixes.
+// ones if `bottom`) decide: the paper alone keeps v; a tap lighter than its paper (no pen makes one; pixel art's white
+// and light cells over a ruling do) gives blit_canvas's value; ink gives each tap over v (rules_tap), mixed as
+// blit_canvas mixes.
 //
 // Where every tap that weighs has the paper drawn here (q == v: ink on white paper, most of a written page), each
 // tap is p over v (rules_tap(p, v, k, v) is p), so the pixel is blit_canvas's, worked out straight away.
@@ -3988,6 +4091,7 @@ fn areas_toggle(a: &mut App, _button: Rect) {
 fn compose(a: &mut App, r: Rect) {
     if crate::library::library_settings_active(a) {crate::library::library_settings_redraw(a);return;}
     if ed_ref(a).files.open {with_modal(a,|s|&mut s.files,|b,a|b.draw(a));return;}
+    if ed_ref(a).pix.open {with_modal(a,|s|&mut s.pix,|p,a|{pixel_draw(p,a);});return;}
     if ed_ref(a).destination.open {with_modal(a,|s|&mut s.destination,|p,a|p.draw(a));return;}
     if ed_ref(a).map.open {
         map_draw(a, r);
@@ -4128,7 +4232,7 @@ pub fn editor_status_groups(a: &App) -> crate::globalui::StatusGroups {
 /// Graph, the Display sheet, the Pages view but its overlay), which draws its own bar or none.
 pub fn editor_bar_groups(a: &App) -> Option<crate::globalui::StatusGroups> {
     let s = a.ed.as_deref()?;
-    let covered = crate::library::library_settings_active(a) || s.files.open || s.destination.open || s.map.open || s.dm.open || (s.pv.open && !s.pv.overlay);
+    let covered = crate::library::library_settings_active(a) || s.files.open || s.pix.open || s.destination.open || s.map.open || s.dm.open || (s.pv.open && !s.pv.overlay);
     let shown = a.settings.status_on && a.settings.status_in_notebooks && crate::globalui::gui_status_visible();
     (a.scr == ScreenId::Editor && s.open && !covered && shown).then(|| editor_status_groups(a))
 }
@@ -4368,7 +4472,7 @@ fn draw_panel_over(a: &mut App) {
 pub fn editor_live_panel(a: &App) -> Rect {
     if crate::library::library_settings_active(a) {return RECT_EMPTY;}
     match a.ed.as_deref() {
-        Some(s) if s.open && !s.pv.open && !s.map.open && !s.destination.open && !s.files.open => s.panel,
+        Some(s) if s.open && !s.pv.open && !s.map.open && !s.destination.open && !s.files.open && !s.pix.open => s.panel,
         _ => RECT_EMPTY,
     }
 }
@@ -4379,7 +4483,7 @@ pub fn editor_live_panel(a: &App) -> Rect {
 pub fn editor_live_hole(a: &App) -> Rect {
     if crate::library::library_settings_active(a) {return RECT_EMPTY;}
     match a.ed.as_deref() {
-        Some(s) if s.open && !s.pv.open && !s.files.open => s.panel,
+        Some(s) if s.open && !s.pv.open && !s.files.open && !s.pix.open => s.panel,
         _ => RECT_EMPTY,
     }
 }
@@ -6093,7 +6197,10 @@ fn dark_near(s_ed: &EditorState, dpi: f32, s: &Stroke, paper: &SharedPaper, rr: 
 // INK_SHOWS somewhere in that reach, as page_droppable tells ink that matters. Both are drawn afresh
 // from the page as it is now (without the strokes this sweep took off, which the page canvas may
 // still show), over the page canvas, which gets its own pixels back. 1 or 0; -1 out of memory.
-fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> i32 {
+// Pixel art (issue #406): `over` (cover_taken) is drawn over both, as it hid stroke i when the sweep began, and a
+// white run (`white`) is judged as black ink in its place would be, since white over white paper shows no
+// difference: its cells show where no later eraser took them away and nothing later covers them.
+fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, white: bool, over: Vec<Box<Stroke>>) -> i32 {
     let dpi = a.dpi;
     let s = ed(a);
     let mut keep = Canvas::default();
@@ -6107,6 +6214,20 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     let ip = s.page_ix().unwrap();
     let pc = &mut s.page_canvas;
     let page = s.hist[ip].page.as_deref_mut().unwrap();
+    let n0 = page.strokes.len();
+    if page.strokes.try_reserve(over.len()).is_err() {
+        return -1;
+    }
+    page.strokes.extend(over); // (taken off again below)
+    // (a white run's black stand-in: the same cells as ink of the darkest gray, swapped back below)
+    let own = white.then(|| {
+        let w = page_remove(page, i);
+        let mut b = w.clone();
+        b.tool = TOOL_BALLPOINT;
+        (b.params.opacity_min, b.params.opacity_max) = (1.0, 1.0);
+        page_insert(page, i, b);
+        w
+    });
     canvas_blit(&mut keep, pc, rr, 0, 0); // (put back below)
     page_render(pc, page, rr, dpi);
     canvas_blit(&mut with, pc, rr, 0, 0);
@@ -6114,7 +6235,8 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     // page_insert cannot fail).
     let st = page_remove(page, i);
     page_render(pc, page, rr, dpi);
-    page_insert(page, i, st);
+    page_insert(page, i, own.unwrap_or(st));
+    page.strokes.truncate(n0);
     let mut shows = false;
     let mut y = 0;
     while y < rr.h && !shows {
@@ -6135,6 +6257,22 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     shows as i32
 }
 
+// The copies of the white runs (pixel art, issue #406) this sweep has taken off the page that lay over stroke i when
+// it began (after it in s.snap, the page's order then) and meet r: what hid stroke i there. Judged with them, ink a
+// piece covered stays hidden while the piece is erased, rather than going with it in the same sweep.
+fn cover_taken(s: &EditorState, i: usize, r: Rect) -> Vec<Box<Stroke>> {
+    let near: Vec<&Box<Stroke>> = s.removed.iter().filter(|w| stroke_white_cells(w) && rect_overlaps(w.bbox, r)).collect();
+    if near.is_empty() {
+        return Vec::new();
+    }
+    let id = stroke_id(&s.open_page().unwrap().strokes[i]);
+    let Some(at) = s.snap.iter().position(|&x| x == id) else { return Vec::new() };
+    // (one pass over the snapshot, however many runs a large piece has near: a set of theirs, then of those later)
+    let ids: std::collections::HashSet<StrokeId> = near.iter().map(|w| stroke_id(w)).collect();
+    let later: std::collections::HashSet<StrokeId> = s.snap[at + 1..].iter().copied().filter(|x| ids.contains(x)).collect();
+    near.into_iter().filter(|w| later.contains(&stroke_id(w))).cloned().collect()
+}
+
 // Whether the stroke eraser's segment (x0, y0)-(x1, y1), r wide each side, touches ink of stroke i
 // (page px) that shows. A stroke no erase stroke drawn after it reaches shows wherever it is, as
 // before 1.1. One that white ink or the precise eraser drawn after it reaches shows only where its
@@ -6142,18 +6280,22 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
 // nor where all there is to see is ink drawn later over that place, or a paper darker than it. That
 // takes drawing the page there twice, so first the page canvas is held to the paper (S->paper):
 // where nothing in reach is darker than the paper, nothing of it shows (scrubbing over white ink).
+// Pixel art's white runs (issue #406) are content here too: one shows as its cells would in black (own_ink_shows),
+// and white runs this sweep took off still hide what they covered (cover_taken).
 fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> bool {
     let dpi = a.dpi;
     let s = ed(a);
     let page = s.open_page().unwrap();
     let st = &page.strokes[i as usize];
+    let white = stroke_white_cells(st);
     let mut covered = false;
     let mut k = i as usize + 1;
     while k < page.strokes.len() && !covered {
         covered = stroke_is_erase(&page.strokes[k]) && rect_overlaps(page.strokes[k].bbox, st.bbox);
         k += 1;
     }
-    if !covered {
+    let over = cover_taken(s, i as usize, st.bbox);
+    if !covered && over.is_empty() {
         return true;
     }
     let pc = &s.page_canvas;
@@ -6174,7 +6316,9 @@ fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, 
     let paper = page_paper(s, dpi);
     let s = ed(a);
     let pc = &s.page_canvas;
+    // (a white run is not darker than its paper: it is told by own_ink_shows alone)
     if paper
+        && !white
         && s.paper.w == pc.w
         && s.paper.h == pc.h
         && !dark_near(s, dpi, &s.open_page().unwrap().strokes[i as usize], &s.paper, rr, x0, y0, x1, y1, rp,
@@ -6182,7 +6326,7 @@ fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, 
     {
         return false;
     }
-    own_ink_shows(a, i, rr, x0, y0, x1, y1, rp) != 0 // (out of memory: as before)
+    own_ink_shows(a, i, rr, x0, y0, x1, y1, rp, white, over) != 0 // (out of memory: as before)
 }
 
 fn erase_segment(a: &mut App, sx: f32, sy: f32, pressure: f32) {
@@ -6205,8 +6349,9 @@ fn erase_segment(a: &mut App, sx: f32, sy: f32, pressure: f32) {
         let (ex, ey) = (s.ex, s.ey);
         let st = &s.hist[ip].page.as_deref().unwrap().strokes[i as usize];
         // Erase strokes stay: taking one away would bring back the ink it covers. Ink they took
-        // away is not there to touch (touches_visible_ink).
-        let passed = stroke_is_erase(st) || !stroke_hit_segment(st, ex, ey, x, y, r, dpi);
+        // away is not there to touch (touches_visible_ink). Pixel art's white runs are content, not erasers (lasso.rs
+        // stroke_white_cells): one the eraser touches goes as ink does, so erasing a piece takes all of it.
+        let passed = (stroke_is_erase(st) && !stroke_white_cells(st)) || !stroke_hit_segment(st, ex, ey, x, y, r, dpi);
         if passed || !touches_visible_ink(a, i, ex, ey, x, y, r) {
             continue;
         }
@@ -6339,6 +6484,7 @@ const PAGE_CLEARED: &str = n_("Page cleared. Undo brings it back.");
 fn sheet_open(s: &EditorState) -> bool {
     s.destination.open
         || s.files.open
+        || s.pix.open
         || s.map.open
         || s.pv.open
         || s.tools_open
@@ -6361,6 +6507,7 @@ fn sheet_open(s: &EditorState) -> bool {
 pub fn editor_pen_not_ink(a: &App) -> bool {
     a.ed.as_deref().is_some_and(|s| {
         s.map.open
+            || s.pix.open
             || s.owner == Owner::PenDrag
             || s.pb_drag.is_some()
             || s.sh.preview.is_some()
@@ -11545,6 +11692,18 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             _ => return false,
         }
     }
+    // The pixel editor (issue #406): Esc and Back take its card down, else close it; the page's actions wait under it.
+    if s.pix.open {
+        if matches!(action, SHORTCUT_GO_BACK | SHORTCUT_CLOSE_MENU | SHORTCUT_BACK) {
+            if pixel_back(&mut ed(a).pix) {
+                let r = with_modal(a, |s| &mut s.pix, pixel_draw);
+                app_invalidate(a, r, RefreshMode::Ui);
+            } else {
+                pixel_hide(a);
+            }
+        }
+        return true;
+    }
     if action == SHORTCUT_HOLD_ERASER {
         s.hold_eraser_key = true;
         s.hold_eraser = true;
@@ -11874,6 +12033,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         qs_key(a);
     } else if action == SHORTCUT_SELECT {
         sel_toggle(a);
+    } else if action == SHORTCUT_PIXEL {
+        pixel_show(a);
     } else if action == SHORTCUT_SELECT_EXACT {
         sel_exact_action(a);
     } else if action == SHORTCUT_ADD_LINK {
@@ -12541,6 +12702,7 @@ fn close_sheets(a: &mut App) {
     s.widgets_open = false;
     tplsheet_close(&mut s.ts);
     stickersheet_close(&mut s.stk);
+    pixel_close(&mut s.pix);
 }
 
 /// Opens Settings over the notebook, saving the page first (the quick settings panel's Settings
@@ -12925,6 +13087,7 @@ pub fn editor_page_in_front(a: &App) -> bool {
 fn corner_sheet_open(s: &EditorState) -> bool {
     s.destination.open
         || s.files.open
+        || s.pix.open
         || s.map.open
         || s.pv.open
         || s.tools_open
@@ -13552,6 +13715,19 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
         if ph >= 0 {
             let r = with_modal(a, |s| &mut s.files, |b, a| b.pointer(a, ph, ev));
             files_result(a, r);
+        }
+        return;
+    }
+    // The pixel editor (issue #406): every contact is its; the pen's coming and going times its clean.
+    if ed_ref(a).pix.open {
+        let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp | InType::PenHover);
+        if pen || ev.type_ == InType::PenLeave {
+            pixel_hover(&mut ed(a).pix, pen, now_ms());
+        }
+        let ph = app_pointer_phase(ev);
+        if ph >= 0 {
+            let r = with_modal(a, |s| &mut s.pix, |p, a| pixel_pointer(p, a, ph, ev));
+            pixel_result(a, r);
         }
         return;
     }
@@ -14578,6 +14754,14 @@ pub fn editor_tick(a: &mut App, now: u32) {
     // page's other work waits until it closes)
     if ed_ref(a).files.open {
         with_modal(a, |s| &mut s.files, |b, a| b.tick(a, now));
+        idle_save(a, now);
+        return;
+    }
+    // (the pixel editor, issue #406: the clean of its fast refreshes once the pen pauses, and the page's idle save)
+    if ed_ref(a).pix.open {
+        if let Some(r) = pixel_tick(&mut ed(a).pix, now) {
+            app_invalidate(a, r, RefreshMode::Clean);
+        }
         idle_save(a, now);
         return;
     }
@@ -15619,7 +15803,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         }
     } else if key == "modal" {
         // What is in front (input goes to the first one open, in this order).
-        let m = if crate::library::library_settings_active(a) {"settings"} else if s.files.open {"files"} else if s.map.open {
+        let m = if crate::library::library_settings_active(a) {"settings"} else if s.files.open {"files"} else if s.pix.open {"pixel"} else if s.map.open {
             "map"
         } else if s.add_kb.open {
             "add-pad"
@@ -15857,6 +16041,10 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         return pagesview_probe(&s.pv, &s.nb, &s.nav, key, out, cap); // the Pages view's
     } else if let Some(k) = key.strip_prefix("templates.") {
         return tplsheet_probe(&s.ts, k, out, cap); // the Templates sheet over the page
+    } else if let Some(k) = key.strip_prefix("pixel.") {
+        // the pixel editor (issue #406)
+        let Some(v) = pixel_probe(&s.pix, k) else { return -1 };
+        csnprintf!(out, cap, "%s", &v);
     } else if let Some(k) = key.strip_prefix("stickers.") {
         // the Stickers sheet over the page (issue #403; app_probe answers stickers.count, of the folder)
         let Some(v) = stickersheet_probe(&s.stk, k) else { return -1 };
@@ -21714,6 +21902,554 @@ mod tests {
         let mut names: Vec<String> = stickers_list().into_iter().map(|e| e.name).collect();
         names.sort();
         assert_eq!(names, ["Sticker 1", "Sticker 2", "Sticker 9"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ---- pixel art (issue #406) ----
+
+    // A pen tap (down and up) at screen point (x, y).
+    fn pen_tap_at(a: &mut App, (x, y): (f32, f32), t: u32) {
+        pen_event(a, InType::PenDown, false, x, y, t);
+        pen_event(a, InType::PenUp, false, x, y, t + 30);
+    }
+
+    // A finger tap at the pixel editor's control `name` (pixelart.rs pixel_point).
+    fn pixel_tap(a: &mut App, name: &str) {
+        let (x, y) = pixel_point(&ed_ref(a).pix, name).unwrap_or_else(|| panic!("no pixel.{name}"));
+        finger(a, InType::TouchDown, x, y);
+        finger(a, InType::TouchUp, x, y);
+        app_flush(a);
+    }
+
+    fn pixel_cell(a: &App, x: i32, y: i32) -> String {
+        pixel_probe(&ed_ref(a).pix, &format!("cell.{x}.{y}")).unwrap()
+    }
+
+    // The pixel editor, from the Stickers sheet's New pixel art: the pen paints cells (a drag walks every cell between
+    // its samples), each gesture an undo step of its own, white with the white swatch; a fill undone; the fast
+    // refreshes cleaned once the pen has gone. Place closes it and the piece lands in the middle of the view (its box
+    // over the white cell at its edge too), selected with its white base, drawn as a fresh drawing draws it, one undo
+    // step that takes it all away; dragged, its white base goes with it. Opened again, it starts on an empty grid.
+    #[test]
+    fn pixel_place_lands_selected_in_one_undo_step() {
+        let root = fhold_root("pixel-place");
+        let mut a = fshape_app();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        stickers_open(&mut a);
+        assert!(ed_ref(&a).stk.open);
+        let (x, y) = stickersheet_point(&ed_ref(&a).stk, "pixel").expect("New pixel art in the header");
+        finger(&mut a, InType::TouchDown, x, y);
+        finger(&mut a, InType::TouchUp, x, y);
+        app_flush(&mut a);
+        let s = ed_ref(&a);
+        assert!(s.pix.open && !s.stk.open);
+        assert_eq!(pixel_probe(&s.pix, "grid").as_deref(), Some("32x32"));
+        assert!(editor_bar_groups(&a).is_none() && rect_is_empty(editor_live_panel(&a)), "it covers the page and its bar");
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let q = pt(&a, "cell.1.1");
+        pen_tap_at(&mut a, q, 1000);
+        let ((x0, y0), (x1, y1)) = (pt(&a, "cell.2.5"), pt(&a, "cell.9.5"));
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 1100);
+        pen_event(&mut a, InType::PenMove, false, x1, y1, 1110);
+        pen_event(&mut a, InType::PenUp, false, x1, y1, 1120);
+        assert_eq!(pixel_cell(&a, 1, 1), "15");
+        assert!((2..=9).all(|x| pixel_cell(&a, x, 5) == "15") && pixel_cell(&a, 10, 5) == "0");
+        assert_eq!(pixel_depths(&ed_ref(&a).pix), (2, 0));
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "worn").as_deref(), Some("1"));
+        // white: the swatch, a pen tap
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1200);
+        pixel_tap(&mut a, "swatch.0");
+        let q = pt(&a, "cell.4.8");
+        pen_tap_at(&mut a, q, 1300);
+        assert_eq!(pixel_cell(&a, 4, 8), "16");
+        // a fill of the empty cells, undone
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1400);
+        pixel_tap(&mut a, "tool.fill");
+        pixel_tap(&mut a, "swatch.5");
+        let q = pt(&a, "cell.20.20");
+        pen_tap_at(&mut a, q, 1500);
+        assert_eq!((pixel_cell(&a, 20, 20), pixel_cell(&a, 0, 0), pixel_cell(&a, 4, 8)), ("5".into(), "5".into(), "16".into()));
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1600);
+        pixel_tap(&mut a, "undo");
+        assert_eq!((pixel_cell(&a, 20, 20), pixel_probe(&ed_ref(&a).pix, "count").unwrap()), ("0".into(), "10".into()));
+        assert_eq!(pixel_depths(&ed_ref(&a).pix), (3, 1));
+        // the clean, after the pause
+        editor_tick(&mut a, now_ms().wrapping_add(2000));
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "worn").as_deref(), Some("0"));
+        // Place
+        pixel_tap(&mut a, "place");
+        let s = ed_ref(&a);
+        assert!(!s.pix.open);
+        assert_eq!(s.sel.state, SelState::Selected);
+        let p = s.open_page().unwrap();
+        let cells: Vec<&Stroke> = p.strokes[before..].iter().map(|b| &**b).collect();
+        // a white base under each painted run of rows 1, 5 and 8 (the white cell's), on no floor and first; then the
+        // two black runs
+        assert_eq!(cells.len(), 5, "three white bases and two black runs");
+        assert!(cells.iter().all(|st| stroke_cells(st)));
+        assert!(cells[..3].iter().all(|st| stroke_is_erase(st) && st.ext[1] == 0), "the white bases first, on no floor");
+        assert!(cells[3..].iter().all(|st| stroke_is_ink(st)));
+        assert_eq!(s.sel.ids.len(), 5, "selected with its white base");
+        let b = s.sel.box_;
+        let (vx, vy) = (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0);
+        let pitch = brush_cell_steps(&cells[3].params) as f32 * mm_to_px(CELL_MM, a.dpi);
+        // (rows 1 to 8 and columns 1 to 9: the white cell of row 8 is in the box it is centred by, to a cell)
+        assert!((b.h as f32 - 8.0 * pitch).abs() <= 2.0 && (b.w as f32 - 9.0 * pitch).abs() <= 2.0, "{:?} at {pitch}", b);
+        assert!((b.x as f32 + b.w as f32 / 2.0 - vx).abs() <= pitch && (b.y as f32 + b.h as f32 / 2.0 - vy).abs() <= pitch, "centred: {:?}", b);
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        assert!(canvas_fresh(&a));
+        assert!(layers_ok(&mut a));
+        // a drag takes the white base along
+        let whites_of = |a: &App| {
+            let mut v: Vec<Rect> = ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_is_erase(st)).map(|st| st.bbox).collect();
+            v.sort_by_key(|r| (r.y, r.x));
+            v
+        };
+        let white0 = whites_of(&a);
+        let (sx, sy) = on_screen(&a, (b.x + b.w / 2) as f32, (b.y + b.h / 2) as f32);
+        pen_event(&mut a, InType::PenDown, false, sx, sy, 3000);
+        for k in 1..=10 {
+            pen_event(&mut a, InType::PenMove, false, sx + 12.0 * k as f32, sy, 3000 + 10 * k as u32);
+        }
+        pen_event(&mut a, InType::PenUp, false, sx + 120.0, sy, 3200);
+        app_flush(&mut a);
+        let whites = whites_of(&a);
+        assert_eq!(whites.len(), 3, "no white base left behind");
+        assert!(whites.iter().zip(&white0).all(|(w, w0)| w.x > w0.x && w.y == w0.y), "{:?} from {:?}", whites, white0);
+        assert_eq!(ed_ref(&a).sel.ids.len(), 5);
+        assert!(canvas_fresh(&a));
+        // two steps back: the page as it was
+        undo_redo(&mut a, true);
+        undo_redo(&mut a, true);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert!(canvas_fresh(&a));
+        // opened again (the `pixel` action): an empty grid, the piece having been placed
+        sel_off(&mut a);
+        assert!(editor_shortcut(&mut a, SHORTCUT_PIXEL));
+        assert!(ed_ref(&a).pix.open);
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"));
+        // Back closes it
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert!(!ed_ref(&a).pix.open);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Whether every cell of the pieces on the open page shows exactly on the page canvas: each pixel of a white run
+    // (a white cell, or the base under gray ones) the gray of the gray run over it, or 255, whatever the paper and
+    // the ink under it.
+    fn pixel_cells_exact(a: &App) -> bool {
+        let s = ed_ref(a);
+        let p = s.open_page().unwrap();
+        let pc = &s.page_canvas;
+        let page = Rect { x: 0, y: 0, w: p.w, h: p.h };
+        let grays: Vec<(Rect, u8)> =
+            p.strokes.iter().filter(|st| stroke_cells(st) && stroke_is_ink(st)).map(|st| (st.bbox, brush_cell_gray(brush_cell_level(&st.params)))).collect();
+        p.strokes.iter().filter(|st| stroke_white_cells(st)).all(|st| {
+            let b = rect_intersect(st.bbox, page);
+            (b.y..b.y + b.h).all(|y| {
+                (b.x..b.x + b.w).all(|x| {
+                    let want = grays.iter().find(|g| rect_contains(g.0, x, y)).map_or(255, |g| g.1);
+                    pc.px[(y * pc.stride + x) as usize] == want
+                })
+            })
+        })
+    }
+
+    // A placed piece is content (issue #406; lasso.rs stroke_white_cells). Over black ink on grid paper: Place, end
+    // Select mode, then a fresh lasso around the piece selects all of it, its white base too, and none of the ink
+    // under it; a drag moves it whole: where it was the page is its ink and paper again (no white patch), and where it
+    // lands every gray cell is its gray and every white cell 255, over the lines and the ink. From that selection Save
+    // sticker keeps the white base, a quarter turn and a resize keep the piece whole and exact, Cut takes all of it
+    // (the page as it was before the piece), and Paste brings it back whole.
+    #[test]
+    fn pixel_piece_moves_whole_with_a_fresh_lasso() {
+        let root = fhold_root("pixel-lasso");
+        let mut a = fshape_app();
+        apply_paper(&mut a, PAPER_GRID);
+        let cy = {
+            let s = ed_ref(&a);
+            s.oy + a.h as f32 / s.zoom / 2.0
+        };
+        // three black bars across the page, under where the piece lands
+        {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            let pw = s.pgw as f32;
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            (prm.size_min_mm, prm.size_max_mm, prm.opacity_min, prm.opacity_max) = (2.0, 2.0, 1.0, 1.0);
+            for k in 0..3 {
+                let mut st = stroke_new(TOOL_BALLPOINT, &prm, 0x500 + k);
+                for i in 0..=40 {
+                    stroke_append(&mut st, &PenSample { x: 10.0 + (pw - 20.0) * i as f32 / 40.0, y: cy - 30.0 + 30.0 * k as f32, pressure: 1.0, ..Default::default() }, 300.0);
+                }
+                page_add(page, st);
+            }
+        }
+        render_page_full(&mut a);
+        let bars = ed_ref(&a).open_page().unwrap().strokes.len();
+        // a piece of 14 x 8 painted cells (light and dark grays, white) on a grid of 40 x 24
+        pixel_show(&mut a);
+        let mut g = PixGrid::new(40, 24);
+        for y in 8..16 {
+            for x in 12..26 {
+                g.set(x, y, [PIX_WHITE, 3, 15, 8, PIX_WHITE, 11][((x + 2 * y) % 6) as usize]);
+            }
+        }
+        ed(&mut a).pix.grid = g;
+        assert!(pixel_place(&mut a));
+        let cells_of = |a: &App| ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|st| st.bbox).collect::<Vec<Rect>>();
+        let piece = ed_ref(&a).open_page().unwrap().strokes.len() - bars;
+        let whites = ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).count();
+        assert!(piece > 8 && whites == 8, "{piece} strokes, {whites} white runs");
+        assert!(pixel_cells_exact(&a), "placed: exact over the bars and the lines");
+        // the page without the piece, to compare with where it was
+        let bare = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let mut rp = page_new(p.w, p.h, p.paper);
+            for st in p.strokes.iter().filter(|st| !stroke_cells(st)) {
+                page_add(&mut rp, st.clone());
+            }
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, p.w, p.h), 0);
+            page_render(&mut c, &rp, Rect { x: 0, y: 0, w: p.w, h: p.h }, a.dpi);
+            c
+        };
+        let old = cells_of(&a).iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r));
+        let at = |c: &Canvas, x: i32, y: i32| c.px[(y * c.stride + x) as usize];
+        // (the bars and the lines are under it: what a white patch would hide)
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| at(&bare, x, y) < 100)));
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| (120..250).contains(&at(&bare, x, y)))));
+        // out of Select mode, then a fresh lasso around the piece
+        sel_off(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        sel_toggle(&mut a);
+        let (scx, scy) = on_screen(&a, (old.x + old.w / 2) as f32, (old.y + old.h / 2) as f32);
+        let r = 0.5 * ((old.w * old.w + old.h * old.h) as f32).sqrt() * ed_ref(&a).zoom + 20.0;
+        sel_lasso(&mut a, scx, scy, r, false, 4000);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        assert_eq!(ed_ref(&a).sel.ids.len(), piece, "the whole piece, white base and all, and none of the bars");
+        // a drag to the right, clear of where it was
+        let dx = old.w as f32 * ed_ref(&a).zoom + 40.0;
+        pen_event(&mut a, InType::PenDown, false, scx, scy, 5000);
+        for k in 1..=20 {
+            pen_event(&mut a, InType::PenMove, false, scx + dx * k as f32 / 20.0, scy, 5000 + 10 * k as u32);
+        }
+        pen_event(&mut a, InType::PenUp, false, scx + dx, scy, 5300);
+        app_flush(&mut a);
+        let moved = cells_of(&a);
+        assert_eq!(moved.len(), piece);
+        let now = moved.iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r));
+        assert!(now.x >= old.x + old.w && (now.y - old.y).abs() <= 1, "{:?} from {:?}", now, old);
+        assert_eq!(ed_ref(&a).sel.ids.len(), piece);
+        assert!(canvas_fresh(&a));
+        let pc = ed_ref(&a).page_canvas.clone();
+        assert!((old.y..old.y + old.h).all(|y| (old.x..old.x + old.w).all(|x| at(&pc, x, y) == at(&bare, x, y))), "no patch where it was");
+        assert!(pixel_cells_exact(&a), "moved: exact where it landed");
+        assert!((now.y..now.y + now.h).any(|y| (now.x..now.x + now.w).any(|x| at(&bare, x, y) < 100)), "over the bars there too");
+        // Apply pen with a lighter pen: the grays take its gray, the white base stays as it was
+        let whites_of = |a: &App| {
+            let mut v: Vec<(Rect, [u8; 3], u32)> = ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).map(|st| (st.bbox, st.ext, st.params.opacity_max.to_bits())).collect();
+            v.sort_by_key(|w| (w.0.y, w.0.x));
+            v
+        };
+        let grays_of = |a: &App| ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st) && stroke_is_ink(st)).map(|st| st.params.opacity_max.to_bits()).collect::<Vec<u32>>();
+        let (w0, g0) = (whites_of(&a), grays_of(&a));
+        {
+            let st = &mut a.settings;
+            (st.current_tool, st.draw_tool) = (TOOL_MARKER, TOOL_MARKER);
+            st.tools[TOOL_MARKER.0 as usize].opacity_max = 0.4;
+        }
+        tap_bar(&mut a, SelBtn::Restyle, 5800);
+        assert_eq!(whites_of(&a), w0, "the white base as it was");
+        assert!(grays_of(&a) != g0 && grays_of(&a).len() == g0.len(), "the grays restyled");
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "restyled");
+        // Save sticker: the white base with it
+        tap_bar(&mut a, SelBtn::SaveSticker, 6000);
+        let list = stickers_list();
+        assert_eq!(list.len(), 1);
+        let sg = sticker_read(&list[0].file).unwrap();
+        assert_eq!((sg.strokes.len(), sg.strokes.iter().filter(|st| stroke_white_cells(st)).count()), (piece, whites));
+        // a quarter turn: whole and exact
+        tap_bar(&mut a, SelBtn::TurnRight, 6100);
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "turned");
+        // a resize by the bottom-right handle: whole cells, every run of one size, exact
+        let n0 = cells_steps(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b));
+        let bs = box_screen(ed_ref(&a), ed_ref(&a).sel.box_);
+        let (hx, hy) = ((bs.x + bs.w) as f32, (bs.y + bs.h) as f32);
+        pen_event(&mut a, InType::PenDown, false, hx, hy, 7000);
+        assert_eq!(ed_ref(&a).sel.resize_handle, 4);
+        pen_event(&mut a, InType::PenMove, false, hx + bs.w as f32, hy + bs.h as f32, 7010);
+        editor_tick(&mut a, now_ms());
+        pen_event(&mut a, InType::PenUp, false, hx + bs.w as f32, hy + bs.h as f32, 7020);
+        app_flush(&mut a);
+        let n1 = cells_steps(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b));
+        assert!(n1.is_some_and(|n| n > 0 && Some(n) > n0), "{n1:?} from {n0:?}");
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "resized");
+        // Cut: all of it, the page as before the piece; Paste: all of it back
+        tap_bar(&mut a, SelBtn::Cut, 8000);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), bars);
+        assert!(canvas_fresh(&a) && ed_ref(&a).page_canvas.px[..bare.px.len()] == bare.px[..]);
+        sel_paste(&mut a, None);
+        app_flush(&mut a);
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).count(), whites);
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "pasted");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The stroke eraser (Whole strokes), `mm` wide, dragged along page points `pts` (screen samples every 3 px), then
+    // the pen lifted.
+    fn stroke_erase(a: &mut App, mm: f32, pts: &[(f32, f32)], t0: u32) {
+        let st = &mut a.settings;
+        (st.current_tool, st.eraser_mode) = (TOOL_ERASER, 0);
+        let e = &mut st.tools[TOOL_ERASER.0 as usize];
+        (e.size_min_mm, e.size_max_mm) = (mm, mm);
+        let mut t = t0;
+        let (x, y) = on_screen(a, pts[0].0, pts[0].1);
+        pen_event(a, InType::PenDown, false, x, y, t);
+        for w in pts.windows(2) {
+            let (p, q) = (on_screen(a, w[0].0, w[0].1), on_screen(a, w[1].0, w[1].1));
+            let k = (((q.0 - p.0).hypot(q.1 - p.1) / 3.0).ceil() as i32).max(1);
+            for j in 1..=k {
+                let f = j as f32 / k as f32;
+                t += 8;
+                pen_event(a, InType::PenMove, false, p.0 + (q.0 - p.0) * f, p.1 + (q.1 - p.1) * f, t);
+            }
+        }
+        let (x, y) = on_screen(a, pts[pts.len() - 1].0, pts[pts.len() - 1].1);
+        pen_event(a, InType::PenUp, false, x, y, t + 8);
+        app_flush(a);
+    }
+
+    // The stroke eraser takes pixel art's white runs as it takes ink (issue #406: content, not erasers). A white run
+    // alone, which shows nothing on blank paper, goes when the eraser touches it, one undo step bringing it back; plain
+    // white ink stays where it is, as before. Where plain erasing took part of a white run away, the eraser over that
+    // part alone leaves it (nothing of it is there to touch), and over the rest takes it.
+    #[test]
+    fn stroke_eraser_takes_a_white_run() {
+        let root = fhold_root("pixel-erase-run");
+        let mut a = fshape_app();
+        let (cx, cy) = {
+            let s = ed_ref(&a);
+            (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0)
+        };
+        let pitch = 4.0 * mm_to_px(CELL_MM, a.dpi);
+        let mid = |c: f32| ((c / pitch).floor() + 0.5) * pitch;
+        let run = |a: &App| {
+            let mut p = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut p);
+            (p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max) = (4.0 * CELL_MM, 4.0 * CELL_MM, 1.0, 1.0);
+            let mut st = stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, 0x4061));
+            st.ext[2] = TIP_BALLPOINT_CELLS;
+            for x in [mid(cx - 6.0 * pitch), mid(cx + 6.0 * pitch)] {
+                stroke_append(&mut st, &PenSample { x, y: mid(cy), pressure: 1.0, ..Default::default() }, a.dpi);
+            }
+            st
+        };
+        let plain = |a: &App, x0: f32, x1: f32| {
+            let mut p = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut p);
+            (p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max) = (3.0, 3.0, 1.0, 1.0);
+            let mut st = stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, 0x4062));
+            for x in [x0, x1] {
+                stroke_append(&mut st, &PenSample { x, y: mid(cy), pressure: 1.0, ..Default::default() }, a.dpi);
+            }
+            st
+        };
+        let add = |a: &mut App, st: Box<Stroke>| {
+            let s = ed(a);
+            let ip = s.page_ix().unwrap();
+            page_add(s.hist[ip].page.as_deref_mut().unwrap(), st);
+            render_page_full(a);
+        };
+        let count = |a: &App| ed_ref(a).open_page().unwrap().strokes.len();
+        let across = [(cx, cy - 3.0 * pitch), (cx, cy + 3.0 * pitch)];
+        // a white run alone: taken, one step; undo brings it back
+        let w = run(&a);
+        assert!(stroke_white_cells(&w));
+        add(&mut a, w);
+        let depth = undo_depth(&mut a);
+        stroke_erase(&mut a, 1.0, &across, 1000);
+        assert_eq!(count(&a), 0, "the white run went");
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        assert!(canvas_fresh(&a));
+        undo_redo(&mut a, true);
+        assert!(count(&a) == 1 && stroke_white_cells(&ed_ref(&a).open_page().unwrap().strokes[0]));
+        assert!(canvas_fresh(&a));
+        // plain white ink alone stays
+        undo_redo(&mut a, true);
+        while count(&a) > 0 {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            stroke_free(page_remove(s.hist[ip].page.as_deref_mut().unwrap(), 0));
+        }
+        let pw = plain(&a, cx - 80.0, cx + 80.0);
+        add(&mut a, pw);
+        stroke_erase(&mut a, 1.0, &across, 2000);
+        assert_eq!(count(&a), 1, "plain white ink stays");
+        // a white run with its left half erased by plain white ink: the eraser over that half leaves it, over the
+        // right half takes it
+        let s = ed(&mut a);
+        let ip = s.page_ix().unwrap();
+        stroke_free(page_remove(s.hist[ip].page.as_deref_mut().unwrap(), 0));
+        let w = run(&a);
+        let b = w.bbox;
+        add(&mut a, w);
+        let pw = plain(&a, b.x as f32 - 30.0, cx - 2.0 * pitch);
+        add(&mut a, pw);
+        let left = [(cx - 4.0 * pitch, cy - 3.0 * pitch), (cx - 4.0 * pitch, cy + 3.0 * pitch)];
+        stroke_erase(&mut a, 1.0, &left, 3000);
+        assert_eq!(count(&a), 2, "nothing of it there to touch");
+        let right = [(cx + 4.0 * pitch, cy - 3.0 * pitch), (cx + 4.0 * pitch, cy + 3.0 * pitch)];
+        stroke_erase(&mut a, 1.0, &right, 4000);
+        assert!(count(&a) == 1 && !stroke_white_cells(&ed_ref(&a).open_page().unwrap().strokes[0]), "the run went, the eraser stayed");
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Stroke-erasing a placed piece takes all of it (issue #406): over black bars on grid paper, the eraser dragged
+    // along every row of the piece, inside it, leaves the page pixel for pixel as it was before the piece (the bars
+    // it covered stay, though the piece went from over them in the same sweep), in one undo step, and one Undo
+    // brings the piece back whole and exact.
+    #[test]
+    fn stroke_eraser_takes_a_whole_piece() {
+        let root = fhold_root("pixel-erase-piece");
+        let mut a = fshape_app();
+        apply_paper(&mut a, PAPER_GRID);
+        let cy = {
+            let s = ed_ref(&a);
+            s.oy + a.h as f32 / s.zoom / 2.0
+        };
+        {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            let pw = s.pgw as f32;
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            (prm.size_min_mm, prm.size_max_mm, prm.opacity_min, prm.opacity_max) = (2.0, 2.0, 1.0, 1.0);
+            for k in 0..3 {
+                let mut st = stroke_new(TOOL_BALLPOINT, &prm, 0x600 + k);
+                for i in 0..=40 {
+                    stroke_append(&mut st, &PenSample { x: 10.0 + (pw - 20.0) * i as f32 / 40.0, y: cy - 30.0 + 30.0 * k as f32, pressure: 1.0, ..Default::default() }, 300.0);
+                }
+                page_add(page, st);
+            }
+        }
+        render_page_full(&mut a);
+        let bars = ed_ref(&a).open_page().unwrap().strokes.len();
+        pixel_show(&mut a);
+        let mut g = PixGrid::new(40, 24);
+        for y in 8..16 {
+            for x in 12..26 {
+                g.set(x, y, [PIX_WHITE, 3, 15, 8, PIX_WHITE, 11][((x + 2 * y) % 6) as usize]);
+            }
+        }
+        ed(&mut a).pix.grid = g;
+        assert!(pixel_place(&mut a));
+        sel_off(&mut a);
+        let piece = ed_ref(&a).open_page().unwrap().strokes.len() - bars;
+        let bare = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let mut rp = page_new(p.w, p.h, p.paper);
+            for st in p.strokes.iter().filter(|st| !stroke_cells(st)) {
+                page_add(&mut rp, st.clone());
+            }
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, p.w, p.h), 0);
+            page_render(&mut c, &rp, Rect { x: 0, y: 0, w: p.w, h: p.h }, a.dpi);
+            c
+        };
+        let (old, pitch) = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let cells: Vec<&Stroke> = p.strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b).collect();
+            (cells.iter().fold(RECT_EMPTY, |u, st| rect_union(u, st.bbox)), brush_cell_pitch(&cells[0].params, a.dpi) as f32)
+        };
+        // (the bars run under it: what the eraser must leave)
+        let at = |c: &Canvas, x: i32, y: i32| c.px[(y * c.stride + x) as usize];
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| at(&bare, x, y) < 100)));
+        // along each row, there and back, inside the piece by more than the eraser's reach
+        let zoom = ed_ref(&a).zoom;
+        let mm = (pitch * zoom * 0.5 / mm_to_px(1.0, a.dpi)).max(0.1);
+        let reach = mm_to_px(mm, a.dpi) * 0.5 / zoom;
+        let (x0, x1) = (old.x as f32 + reach + 3.0, (old.x + old.w) as f32 - reach - 3.0);
+        let rows = (old.h as f32 / pitch).round() as i32;
+        let mut path = Vec::new();
+        for k in 0..rows {
+            let y = old.y as f32 + (k as f32 + 0.5) * pitch;
+            let (p, q) = if k % 2 == 0 { (x0, x1) } else { (x1, x0) };
+            path.push((p, y));
+            path.push((q, y));
+        }
+        let depth = undo_depth(&mut a);
+        stroke_erase(&mut a, mm, &path, 5000);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!((p.strokes.len(), p.strokes.iter().filter(|st| stroke_cells(st)).count()), (bars, 0), "the piece went, the bars stayed");
+        assert_eq!(undo_depth(&mut a), depth + 1, "one step");
+        assert!(canvas_fresh(&a));
+        assert!(ed_ref(&a).page_canvas.px[..bare.px.len()] == bare.px[..], "the page as it was before the piece");
+        // one Undo: the piece back whole and exact
+        undo_redo(&mut a, true);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.iter().filter(|st| stroke_cells(st)).count(), piece);
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "undone");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // On a read-only page the pixel editor opens (from its action), Place says why it does nothing and the editor
+    // stays, the page and its history as they were; Save sticker works there, as "Pixel art 1". An empty grid places
+    // nothing either. A Custom size that would crop cells asks first.
+    #[test]
+    fn pixel_place_is_refused_on_a_read_only_page() {
+        let root = fhold_root("pixel-readonly");
+        let mut a = fshape_app();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        pixel_show(&mut a);
+        pixel_tap(&mut a, "place");
+        assert!(ed_ref(&a).pix.open && a.toast.as_str().contains("paint"), "{}", a.toast.as_str());
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let q = pt(&a, "cell.30.30");
+        pen_tap_at(&mut a, q, 1000);
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1100);
+        ed(&mut a).open_page_mut().unwrap().readonly = true;
+        app_toast_dismiss(&mut a);
+        pixel_tap(&mut a, "place");
+        assert!(ed_ref(&a).pix.open);
+        assert_eq!(a.toast.as_str(), tr(K_READONLY_MSG));
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert_eq!(undo_depth(&mut a), depth);
+        // Save sticker
+        app_toast_dismiss(&mut a);
+        pixel_tap(&mut a, "save");
+        assert!(a.toast.as_str().contains("Pixel art 1"), "{}", a.toast.as_str());
+        let list = stickers_list();
+        assert_eq!(list.len(), 1);
+        let g = sticker_read(&list[0].file).unwrap();
+        assert!(g.strokes.len() == 2 && g.strokes.iter().all(|st| stroke_cells(st)) && stroke_is_erase(&g.strokes[0]));
+        // Custom 16 x 16: cell (30, 30) would go, so it asks; Resize crops
+        pixel_tap(&mut a, "size.custom");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "custom").as_deref(), Some("32x32"));
+        pixel_tap(&mut a, "w-8");
+        pixel_tap(&mut a, "w-8");
+        pixel_tap(&mut a, "h-8");
+        pixel_tap(&mut a, "h-8");
+        pixel_tap(&mut a, "ok");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "card").as_deref(), Some("lose"));
+        pixel_tap(&mut a, "ok");
+        let s = &ed_ref(&a).pix;
+        assert_eq!((pixel_probe(s, "grid").unwrap(), pixel_probe(s, "count").unwrap(), pixel_probe(s, "card").unwrap()), ("16x16".into(), "0".into(), "none".into()));
+        pixel_tap(&mut a, "undo");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "grid").as_deref(), Some("32x32"));
+        assert_eq!(pixel_cell(&a, 30, 30), "15");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -238,11 +238,12 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // before); and again in 2.4 for the 2.4 lanes merged together (0x3e2a_6c76_5440_c736 before): real ink (issue #388),
 // the marker's and the Ink pen's new tips, the Spray and the marker's new defaults; the Shader (issue #400), whose wash
 // the ink page draws since; Seyes's margin of whole squares (issue #394); and user layers (issue #408), two of which
-// the ink page has over its rows since, the upper one hidden (page.rs page_fingerprint_layers). The hidden one is drawn
+// the ink page has over its rows since, the upper one hidden (page.rs page_fingerprint_layers); and pixel art's cells
+// (issue #406), the ballpoint's tip variant 1, which 2.3 draws as round bars. The hidden one is drawn
 // until the layer controls ship (page.rs LAYERS_HIDE off), as a version before user layers draws it; turning
 // LAYERS_HIDE on records it again. (Each lane alone recorded its own: 0x6aa4_0c3e_710f_195f for #388 to #400,
 // 0xe050_86c0_cb3a_fcec for #394, 0x10fd_e49b_953d_b1cd for #408 (0x81ce_36ca_8b86_5ca9 while the hidden layer was
-// left out); this is the merged renderer's, as test_golden measures it: 0x51d6_9aa9_e6d1_3856 while the hidden layer
+// left out), 0x8b30_ce52_91ef_6bb2 for #406; this is the merged renderer's, as test_golden measures it: 0x51d6_9aa9_e6d1_3856 while the hidden layer
 // was left out.)
 const K_RENDER_FINGERPRINT: u64 = 0x9a43_4840_f2f6_80c5;
 

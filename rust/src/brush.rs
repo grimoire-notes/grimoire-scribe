@@ -344,8 +344,14 @@ pub fn brush_dab(t: ToolKind, p: &ToolParams, s: &PenSample, dpi: f32, radius_px
     *opacity = clampf(o, 0.0, 1.0);
     let _ = t;
 }
-/// Largest radius any sample of this tool with these params can produce (for bbox padding).
+/// Largest radius any sample of this tool, drawn with tip variant `tip`, with these params can produce (for bbox
+/// padding).
 pub fn brush_max_radius(t: ToolKind, tip: u8, p: &ToolParams, dpi: f32) -> f32 {
+    // (a cell stroke fills the whole cell its point is in, wherever in the cell the point lies: its far corner is
+    // at most the cell's diagonal away, under 1.5 of its side)
+    if brush_cells(t, tip) {
+        return (1.5 * brush_cell_pitch(p, dpi)).max(0.5);
+    }
     let mut w = sane(p.size_min_mm, 0.1, 12.0, 0.3).max(sane(p.size_max_mm, 0.1, 12.0, 0.5));
     w *= 1.0 + sane(p.tilt_size, 0.0, 4.0, 0.0);
     // + 30%: graphite edges follow the paper tooth slightly past the nominal radius. Charcoal
@@ -511,6 +517,11 @@ pub const SOLID_GRAIN_MOST: f32 = 0.15;
 /// down to a light gray or that was given grain or Tilt lightens.
 pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool {
     if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
+        return false;
+    }
+    // (pixel art's cells, issue #406: each is its gray by design, and a dark one, 51 or darker, would pass the rule
+    // below and turn black)
+    if brush_cells(t, tip) {
         return false;
     }
     let lk = look_of(t, tip);
@@ -718,6 +729,75 @@ pub const TIP_FINELINER_INK_WET: u8 = 2;
 /// (brush_tip_known leaves it out of the highlighter's). A version that does not know it draws the stroke with the
 /// highlighter's current tip, the vertical edge.
 pub const TIP_HIGHLIGHTER_SHADER: u8 = 3;
+/// Pixel art's cell strokes (2.4, issue #406): the ballpoint's variant 1, which no pen draws; the pixel editor
+/// (pixelart.rs pixel_group) writes them. A cell stroke fills whole square cells of the page's one grid, anchored at
+/// the page's origin, whose side is its width (a whole number n of CELL_MM, 1 to CELL_STEPS_MAX), each the panel's
+/// gray of its darkness (level = opacity x 15, the cell 255 - 17 x level, darker only, as all ink); its points are
+/// cell centres, and the cells between two of them are walked (an 8-connected line of cells) and filled too. White
+/// ink with this tip (an erase stroke of the ballpoint's texture) paints its cells 255, solid white on any paper (other
+/// white ink gives the paper back). A version that does not know it draws the stroke with the ballpoint's round tip:
+/// bars through the cell centres, the white ones giving the paper back.
+pub const TIP_BALLPOINT_CELLS: u8 = 1;
+/// The grid's step (mm): a cell's side is n of them, 1 to CELL_STEPS_MAX, so the cells of every size share the
+/// page's grid lines (2.5 mm cells sit on 1.25 mm ones, 5 mm cells in Graph paper's squares).
+pub const CELL_MM: f32 = 0.625;
+/// The largest n: 19 x 0.625 = 11.875 mm, under the 12 mm every reader clamps a width to.
+pub const CELL_STEPS_MAX: i32 = 19;
+/// Whether tool t (a stroke's render tool) with tip variant `tip` draws cells.
+#[inline]
+pub fn brush_cells(t: ToolKind, tip: u8) -> bool {
+    t == TOOL_BALLPOINT && tip == TIP_BALLPOINT_CELLS
+}
+/// A cell stroke's n: its width in whole steps of CELL_MM (the nearest, 1 to CELL_STEPS_MAX). A resize scales the
+/// width in memory (lasso.rs lasso_scale_widths), so the nearest step is what it means.
+pub fn brush_cell_steps(p: &ToolParams) -> i32 {
+    ((sane(p.size_max_mm, 0.1, 12.0, 0.5) / CELL_MM).round() as i32).clamp(1, CELL_STEPS_MAX)
+}
+/// A cell stroke's cell side in page px at dpi: n x CELL_MM, a float (the grid's one definition: cell i spans
+/// i x pitch to (i + 1) x pitch from the page's origin).
+pub fn brush_cell_pitch(p: &ToolParams, dpi: f32) -> f32 {
+    brush_cell_steps(p) as f32 * mm_to_px(CELL_MM, if dpi > 50.0 && dpi < 2000.0 { dpi } else { 300.0 })
+}
+/// A cell stroke's level, 0 to 15: its darkness in the panel's sixteenths (0 draws nothing).
+pub fn brush_cell_level(p: &ToolParams) -> i32 {
+    ((sane(p.opacity_max, 0.0, 1.0, 1.0) * 15.0).round() as i32).clamp(0, 15)
+}
+/// The gray a cell of level l (0 to 15) is filled with: the panel's 16 grays, 255 to 0.
+#[inline]
+pub fn brush_cell_gray(l: i32) -> u8 {
+    (255 - 17 * l.clamp(0, 15)) as u8
+}
+/// The panel level (1 to 15) of the darkest ink pen t draws with feel p: what Apply pen gives a cell stroke (lasso.rs
+/// lasso_restyled), its cells keeping their size.
+pub fn brush_pen_level(t: ToolKind, p: &ToolParams) -> i32 {
+    let lk = look_of(t, brush_tip_current(t));
+    let dark = sane(p.opacity_min, 0.0, 1.0, 0.5).max(sane(p.opacity_max, 0.0, 1.0, 1.0));
+    let gray = fmla(-(255.0 - lk.ink as f32), dark, 255.0);
+    (((255.0 - gray) / 17.0).round() as i32).clamp(1, 15)
+}
+// The cell of the grid of side `pitch` that page coordinate v is in (floor(v / pitch)), in f64 so that a cell's
+// index and its edges come out the same wherever they are asked for. A coordinate past any page is held at 1e7.
+#[inline]
+fn cell_of(v: f32, pitch: f64) -> i64 {
+    let v = if v.is_nan() { 0.0 } else { (v as f64).clamp(-1.0e7, 1.0e7) };
+    (v / pitch).floor() as i64
+}
+// The first pixel column (or row) of cell i: the pixels whose centres lie in it, x + 0.5 in [i x pitch, (i + 1) x
+// pitch). Two cells side by side share this edge, so the cells cover the page without a gap or an overlap.
+#[inline]
+fn cell_edge(i: i64, pitch: f64) -> i32 {
+    (i as f64 * pitch - 0.5).ceil().clamp(-1.0e9, 1.0e9) as i32
+}
+fn cell_rect(i: i64, j: i64, pitch: f64) -> Rect {
+    let (x0, y0) = (cell_edge(i, pitch), cell_edge(j, pitch));
+    Rect { x: x0, y: y0, w: cell_edge(i + 1, pitch) - x0, h: cell_edge(j + 1, pitch) - y0 }
+}
+/// The page px of the cell that page point (x, y) is in, for a cell stroke with params p at dpi: what its point
+/// there draws, and what its box covers (page.rs stroke_append).
+pub fn brush_cell_rect(p: &ToolParams, dpi: f32, x: f32, y: f32) -> Rect {
+    let pitch = brush_cell_pitch(p, dpi) as f64;
+    cell_rect(cell_of(x, pitch), cell_of(y, pitch), pitch)
+}
 /// The tip this version gives new strokes of tool t.
 pub fn brush_tip_current(t: ToolKind) -> u8 {
     match t {
@@ -737,6 +817,7 @@ pub fn brush_tip_known(t: ToolKind, v: u8) -> bool {
         || (t == TOOL_MARKER && v == TIP_MARKER_INK)
         || (t == TOOL_INK_PEN && v == TIP_INK_PEN_WET)
         || (t == TOOL_SPRAY && v < SPRAY_PATTERNS)
+        || brush_cells(t, v)
 }
 /// Real ink (issue #388): whether strokes of tool t drawn with tip v pool where the pen dwells. The ink
 /// builds up with time, from the points' own t_ms, so a page draws the same every time: where the pen
@@ -821,6 +902,8 @@ pub fn brush_tip_turned(t: ToolKind, v: u8, m: [[i8; 2]; 2]) -> u8 {
         // (the upright lean's line, y = x or y = -x: a quarter turn or a flip takes it to the other, a half turn
         // or a flip across that line keeps it)
         TOOL_CALLIGRAPHY => v ^ (swap != mirror) as u8,
+        // (the ballpoint's cells, TIP_BALLPOINT_CELLS, are square: turned or flipped they are the same cells, and
+        // the points turn with them)
         _ => v,
     }
 }
@@ -1067,6 +1150,9 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         b.prev = *s;
         b.have_prev = true;
         return RECT_EMPTY;
+    }
+    if brush_cells(b.tool, b.tip) {
+        return cells_add(b, c, s);
     }
     if b.tool == TOOL_SPRAY && !b.erase {
         return spray_add(b, c, s);
@@ -1446,6 +1532,119 @@ pub fn brush_spray_work(tip: u8, p: &ToolParams, dpi: f32, ms: f64, len: f64, sa
     let per_ms = (SPRAY_PER_MS * (1.0 + SPRAY_POOL_BOOST)) as f64;
     let owed = 1.0 + spray_rate(tip) as f64 * (ms.max(0.0) * per_ms + len.max(0.0) / r_lo as f64);
     owed.min(SPRAY_BLOTS_MOST as f64 * samples as f64) * dab_work(spray_blot_reach_most(tip, r_hi, dpi))
+}
+
+/// The work a cell stroke with feel p and these points does (cells_add, point by point), counted exactly as
+/// brush_walk_work counts a dab: each cell filled as the square around a dab of half the cell's side, and 32 more.
+/// The cells are the walk's own: the first point's, then for each next point the walk bridges (cells_bridged) the
+/// cells of the line from the previous point's cell to its own, the previous one left out; a cell walked twice is
+/// counted twice. A cell's pixels are at most its side rounded up and one more each way, inside that square.
+/// strokes_work_bound uses it for cell strokes, whose reach (brush_max_radius) is not their dabs'.
+pub fn brush_cells_work(p: &ToolParams, pts: &[PenSample], dpi: f32) -> f64 {
+    let pitch = brush_cell_pitch(p, dpi) as f64;
+    let mut cells = if pts.is_empty() { 0.0f64 } else { 1.0 };
+    for q in pts.windows(2) {
+        if cells_bridged(&q[0], &q[1]) {
+            let (di, dj) = (cell_of(q[1].x, pitch) - cell_of(q[0].x, pitch), cell_of(q[1].y, pitch) - cell_of(q[0].y, pitch));
+            cells += di.abs().max(dj.abs()) as f64;
+        }
+    }
+    // (the side as the dab log has it: half the pitch in f32, doubled)
+    let side = fmla(2.0, (0.5 * pitch) as f32 as f64, 3.0);
+    cells * fmla(side, side, 32.0)
+}
+
+// ---- cells (pixel art, issue #406: TIP_BALLPOINT_CELLS) ----
+
+// Whether a cell stroke's walk bridges the step from sample a to sample b: a jump past 20000 px is not bridged, as
+// brush_add's. cells_add and brush_cells_work both ask it, so the work counted is the work done.
+#[inline]
+fn cells_bridged(a: &PenSample, b: &PenSample) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    fmla(dx, dx, dy * dy).sqrt() <= 20000.0
+}
+
+// brush_add for a cell stroke: the first point fills its cell; each next one the cells of the 8-connected line from
+// the previous point's cell to its own, that one left out (it is filled already). The walk depends on the cells
+// alone, so a stroke drawn from any of its points on (a compaction piece's brush) fills what the whole stroke fills
+// there. A jump past 20000 px is not bridged, as brush_add's.
+fn cells_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
+    let pitch = brush_cell_pitch(&b.params, b.dpi) as f64;
+    let to = (cell_of(s.x, pitch), cell_of(s.y, pitch));
+    let mut dirty = RECT_EMPTY;
+    if !b.have_prev {
+        dirty = cell_fill(b, c, to.0, to.1, pitch, s);
+    } else {
+        if cells_bridged(&b.prev, s) {
+            let from = (cell_of(b.prev.x, pitch), cell_of(b.prev.y, pitch));
+            let (di, dj) = (to.0 - from.0, to.1 - from.1);
+            let n = di.abs().max(dj.abs());
+            // (k / n of the way, rounded half up, in whole cells: a row or a column is every cell along it)
+            let step = |d: i64, k: i64| (2 * d * k + n).div_euclid(2 * n);
+            for k in 1..=n {
+                dirty = rect_union(dirty, cell_fill(b, c, from.0 + step(di, k), from.1 + step(dj, k), pitch, s));
+            }
+        }
+    }
+    b.prev = *s;
+    b.have_prev = true;
+    dirty
+}
+
+// One cell (i, j) of a cell stroke: its pixels inside the canvas's clip (and the mask's marked tiles) filled with
+// the stroke's gray, darker only, or for white ink painted white (erase mode, whatever the paper). The rect it
+// covers in the clip; nothing for a level of 0, as a dab of no opacity draws nothing. Dry: the rect alone (and the
+// dab log, a dab the cell's size at its centre).
+fn cell_fill(b: &mut BrushState, c: &mut Canvas, i: i64, j: i64, pitch: f64, s: &PenSample) -> Rect {
+    let level = brush_cell_level(&b.params);
+    if level == 0 {
+        return RECT_EMPTY;
+    }
+    let r = rect_intersect(cell_rect(i, j, pitch), c.clip);
+    if b.dry {
+        if let Some(log) = b.dab_log.as_mut() {
+            let m = PenSample { x: ((i as f64 + 0.5) * pitch) as f32, y: ((j as f64 + 0.5) * pitch) as f32, ..*s };
+            log.push((m, (0.5 * pitch) as f32, b.nib_c, b.nib_s));
+        }
+        return r;
+    }
+    let mask_rc = b.mask.clone();
+    let mask = mask_rc.as_deref();
+    if rect_is_empty(r) || mask.is_some_and(|m| !tile_mask_hits(m, r)) {
+        return r;
+    }
+    let gray = brush_cell_gray(level);
+    let mut restored = false;
+    for y in r.y..r.y + r.h {
+        let mut from = r.x;
+        while from < r.x + r.w {
+            let (x0, x1) = match mask {
+                None => (r.x, r.x + r.w),
+                Some(m) => match tile_mask_run(m, y, from, r.x + r.w) {
+                    Some(run) => run,
+                    None => break,
+                },
+            };
+            from = x1;
+            let at = (y * c.stride + x0) as usize;
+            let row = &mut c.px[at..at + (x1 - x0) as usize];
+            if !b.erase {
+                for v in row.iter_mut() {
+                    *v = (*v).min(gray);
+                }
+                continue;
+            }
+            // White cells are solid white, the paper's lines and pictures included (the owner's ruling of 2026-12-07):
+            // unlike other white ink, which gives the paper back, a cell stroke's paints 255, so a white cell, and
+            // the white base under a gray one, is the same on any paper.
+            restored |= row.iter().any(|&v| v != 255);
+            row.fill(255);
+        }
+    }
+    if restored {
+        b.restored = true;
+    }
+    r
 }
 
 // Where a dab's pixels go: ink deposited, or for an erase stroke the paper restored.

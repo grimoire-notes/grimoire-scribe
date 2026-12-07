@@ -15378,8 +15378,10 @@ mod tests {
         assert_eq!(group_row_count(3), 7);
         assert_eq!(ACTION_GROUPS[3].probe, "index");
         assert_eq!(learn_row_at(3, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
-        assert_eq!(group_row_count(4), 9);
-        assert!(learn_row_at(4, 9).is_none());
+        // (Menus: its last row Pixel art's, issue #406)
+        assert_eq!(group_row_count(4), 10);
+        assert_eq!(learn_row_at(4, 9).unwrap().act, [SHORTCUT_PIXEL, 0]);
+        assert!(learn_row_at(4, 10).is_none());
         assert_eq!(group_row_count(5), 10);
         assert_eq!(group_row_count(6), 6);
         assert_eq!(binding_row_count(BUTTONS, 6), 4);

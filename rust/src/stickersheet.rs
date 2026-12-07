@@ -38,6 +38,8 @@ pub const SK_HIT_RENAME: i32 = 6;
 pub const SK_HIT_DELETE: i32 = 7;
 pub const SK_HIT_ASK_DELETE: i32 = 8;
 pub const SK_HIT_ASK_KEEP: i32 = 9;
+/// New pixel art (issue #406), in the header beside the title
+pub const SK_HIT_PIXEL: i32 = 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SkResult {
@@ -52,6 +54,8 @@ pub enum SkResult {
     Picked,
     /// Cancel, or a tap outside the sheet: closed
     Cancel,
+    /// New pixel art (issue #406): closed; the host opens the pixel editor
+    NewPixel,
 }
 
 /// A tile's preview.
@@ -284,6 +288,15 @@ pub fn stickersheet_draw(s: &mut StickerSheet, a: &mut App) -> Rect {
         let er = Rect { x: s.rect.x + s.rect.w - side - ew, y: s.rect.y + top, w: ew, h: eh };
         ui_button(c, er, IconKind::None, label, if s.edit { ButtonStyle::Selected } else { ButtonStyle::Plain });
         hits_add(&mut s.hits, er, SK_HIT_EDIT, 0);
+    }
+    // (New pixel art, issue #406: in the header's room beside the title, but in Edit)
+    if !s.edit {
+        let right = s.hits.h.iter().find(|h| h.id == SK_HIT_EDIT).map_or(s.rect.x + s.rect.w, |h| h.r.x);
+        let pr = pixel_entry_rect(s.rect, &title, right);
+        if !rect_is_empty(pr) {
+            ui_button(c, pr, IconKind::None, pixel_entry_label(), ButtonStyle::Plain);
+            hits_add(&mut s.hits, pr, SK_HIT_PIXEL, 0);
+        }
     }
     let gap = paper_label_gap(g.cols, g.tw, in_.w);
     s.per = (g.cols * g.rows).max(1);
@@ -659,6 +672,11 @@ fn tap_up(s: &mut StickerSheet, a: &mut App, dirty: &mut Rect) -> SkResult {
             *dirty = s.rect;
             SkResult::Changed
         }
+        SK_HIT_PIXEL => {
+            *dirty = s.rect;
+            s.open = false;
+            SkResult::NewPixel
+        }
         _ => SkResult::None,
     }
 }
@@ -733,8 +751,9 @@ pub fn stickersheet_probe(s: &StickerSheet, key: &str) -> Option<String> {
 }
 
 /// Where the runner's `stickers.NAME` taps (docs/SIM.md): tile.N (the list's N-th tile, from 0, while its page is
-/// shown), prev, next, cancel, edit (Edit, or Done in Edit), rename, delete, ask.delete, ask.keep; None for another
-/// name, one not drawn now, or with the sheet closed. (Rename's keys, stickers.kb.KEY, are the editor's.)
+/// shown), prev, next, cancel, edit (Edit, or Done in Edit), rename, delete, ask.delete, ask.keep, pixel (New pixel art,
+/// issue #406); None for another name, one not drawn now, or with the sheet closed. (Rename's keys, stickers.kb.KEY,
+/// are the editor's.)
 pub fn stickersheet_point(s: &StickerSheet, name: &str) -> Option<(f32, f32)> {
     if !s.open {
         return None;
@@ -744,6 +763,7 @@ pub fn stickersheet_point(s: &StickerSheet, name: &str) -> Option<(f32, f32)> {
         "next" => (SK_HIT_NEXT, 0),
         "cancel" => (SK_HIT_CANCEL, 0),
         "edit" => (SK_HIT_EDIT, 0),
+        "pixel" => (SK_HIT_PIXEL, 0),
         "rename" => (SK_HIT_RENAME, 0),
         "delete" => (SK_HIT_DELETE, 0),
         "ask.delete" => (SK_HIT_ASK_DELETE, 0),

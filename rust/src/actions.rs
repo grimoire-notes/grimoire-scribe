@@ -74,6 +74,9 @@ pub const SHORTCUT_HOME: i32 = 109;
 /// Symmetry (2.4, issue #401): the next of its modes, off, left-right, top-bottom and four ways (lasso.rs
 /// SYMMETRY_), which a toast says; the tool picker's Symmetry row steps it too.
 pub const SHORTCUT_SYMMETRY: i32 = 110;
+/// Pixel art (2.4, issue #406): the pixel editor over the page, as the Stickers sheet's New pixel art opens it. No
+/// default key; bound by name (`pixel`). 110 is Symmetry's (issue #401).
+pub const SHORTCUT_PIXEL: i32 = 111;
 
 pub const SRC_KEY: u8 = 1;
 pub const SRC_PAD: u8 = 2;
@@ -331,7 +334,7 @@ static K_INDEX: [LearnRow; 7] = [
     lr(None, [SHORTCUT_LINK_AREAS, 0], IconKind::Eye),
 ];
 
-static K_MENUS: [LearnRow; 9] = [
+static K_MENUS: [LearnRow; 10] = [
     lr(None, [SHORTCUT_TOOL_PICKER, 0], IconKind::Grid),
     lr(None, [SHORTCUT_PAPER, 0], IconKind::Paper),
     lr(None, [SHORTCUT_DISPLAY, 0], IconKind::Brightness),
@@ -341,6 +344,7 @@ static K_MENUS: [LearnRow; 9] = [
     lr(None, [SHORTCUT_CLOSE_MENU, 0], IconKind::Close),
     lr(None, [SHORTCUT_STATUS, 0], IconKind::Clock),
     lr(None, [SHORTCUT_STATUS_CORNER, 0], IconKind::Clock),
+    lr(None, [SHORTCUT_PIXEL, 0], IconKind::Grid),
 ];
 
 static K_SCREEN: [LearnRow; 10] = [
@@ -439,7 +443,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 84] = [
+pub static K_ACTIONS: [(&str, i32); 85] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -521,6 +525,7 @@ pub static K_ACTIONS: [(&str, i32); 84] = [
     ("files", SHORTCUT_FILES),
     ("home", SHORTCUT_HOME),
     ("symmetry", SHORTCUT_SYMMETRY),
+    ("pixel", SHORTCUT_PIXEL),
 ];
 
 /// The tools offered, by their action names (TOOL_PICKER: the retired fineliner's "tool:fineliner" is read as the
@@ -539,7 +544,7 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER] = [
     ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 95] = [
+static ACTIONS: [ActionInfo; 96] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -1295,6 +1300,12 @@ static ACTIONS: [ActionInfo; 95] = [
         // each stroke drawn again mirrored left to right, top to bottom, four ways, or not at all.
         SHORTCUT_SYMMETRY, "symmetry", n_("Symmetry"), None, IconKind::Copy,
         GROUP_EDITING, 0, ActionKind::Cycle, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (shortcuts and gestures lists, about 1100 px at 44 px in bold) on a page: opens the pixel
+        // editor, which draws a piece of pixel art cell by cell to save as a sticker or place on the page.
+        SHORTCUT_PIXEL, "pixel", n_("Pixel art"), None, IconKind::Grid,
+        GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
     ),
 ];
 
