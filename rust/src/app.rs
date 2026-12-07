@@ -720,6 +720,8 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     crate::pdfimport::set_darker(crate::pdfwork::Gamma::from_index(a.settings.pdf_gamma));
     // (Ink edges: how every brush this thread begins draws the solid pens, 2.3)
     ink_edges_set(InkEdges::from_index(a.settings.ink_edges));
+    // (Gray ink: how it draws the gray strokes, 2.4, #418)
+    gray_ink_set(GrayInk::from_index(a.settings.gray_ink));
     brush_spray_pattern_set(a.settings.spray_pattern);
     let mut shortcuts_path = String::new();
     csnprintf!(&mut shortcuts_path, 600, "%s/shortcuts.ini", &store_root());
@@ -804,8 +806,8 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     // renderer drew are drawn again, #314), and after the fonts just loaded and the panel's density, which its papers
     // draw Cornell's headings, the clefs and Seyes with. It writes nothing and reads no notebook.
     let _ = page_render_fingerprint();
-    // (and the one of the Ink edges setting in force, which the screen's pictures are stamped with: page.rs
-    // page_render_fingerprint_screen)
+    // (and the one of the Ink edges and Gray ink settings in force, which the screen's pictures are stamped with:
+    // page.rs page_render_fingerprint_screen)
     let _ = page_render_fingerprint_screen();
     for op in K_SCREENS.iter() {
         (op.init)(a);
@@ -3437,6 +3439,12 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     } else if key == "ink_edges" {
         // the setting the brushes follow now (brush.rs ink_edges): smooth or solid
         csnprintf!(out, cap, "%s", ink_edges().name());
+    } else if key == "settings.gray_ink" {
+        // Gray ink as settings.ini says it (2.4, #418): smooth or dots
+        csnprintf!(out, cap, "%s", GrayInk::from_index(st.gray_ink).name());
+    } else if key == "gray_ink" {
+        // the setting the brushes follow now (brush.rs gray_ink): smooth or dots
+        csnprintf!(out, cap, "%s", gray_ink().name());
     } else if key == "settings.home" {
         // the home folder as settings.ini keeps it (2.2): empty for Notebooks, notebooks/<folder>, files/<path>
         csnprintf!(out, cap, "%s", st.home.as_str());

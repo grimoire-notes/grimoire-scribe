@@ -2264,6 +2264,10 @@ fn zoomed(a: &App) -> bool {
 // that stroke absent, and beside other ink the darker of that and the view's own pixel. So over its paper a solid
 // stroke changes screen pixels only to black, the rulings beside and under it are the view's own, and the frames
 // drawn while writing are the frame the settle composes; beside other ink nothing is lighter than without it.
+// With Gray ink at Dots (2.4, #418) the same rule takes a gray stroke's dots, black pixels of the page as a solid
+// stroke's are: the dots are the page's own pixels, so a view that is not 1:1 scales them with the page (a dot is a
+// screen pixel or more where it has half of the pixel's weight) rather than making them again at the screen's pixels,
+// and they stay where they are on the page as the view pans.
 fn blit_view(a: &mut App, r: Rect) {
     let top = status_reserved(a);
     let r = rect_intersect(r, Rect { x: 0, y: top, w: a.w, h: a.h - top ,
@@ -2276,7 +2280,7 @@ fn blit_view(a: &mut App, r: Rect) {
     // Not at 100% on whole pixels, where the page is copied and nothing is blended (view_copies).
     let solid = {
         let s = ed_ref(a);
-        ink_edges() == InkEdges::Solid && !s.fast_blit && !rect_is_empty(r) && !view_copies(s.zoom, s.ox, s.oy)
+        ink_black_or_none() && !s.fast_blit && !rect_is_empty(r) && !view_copies(s.zoom, s.ox, s.oy)
     };
     if solid {
         let s = ed(a);
@@ -4037,7 +4041,7 @@ fn compose(a: &mut App, r: Rect) {
         // open page's paper alone is its paper too (peek_paper), which tells a solid stroke's black from the
         // paper's own. A page on another paper is sampled with no pass (no paper of its own is kept for it), and a
         // view that copies the page has none (view_copies). Nothing is written here, so no settle counts on it.
-        let solid = ink_edges() == InkEdges::Solid && !rect_is_empty(r) && !view_copies(zoom, ox, oy);
+        let solid = ink_black_or_none() && !rect_is_empty(r) && !view_copies(zoom, ox, oy);
         let passed = solid && rules.is_none() && {
             let s = ed(a);
             peek_paper(s, slot).is_some_and(|k| rules_paper(s, k, dpi).is_some())
@@ -14424,7 +14428,7 @@ fn settle_now_in(a: &mut App) {
     }
     if !rect_is_empty(s.settle) {
         let r = s.settle;
-        if ink_edges() == InkEdges::Solid {
+        if ink_black_or_none() {
             settle_solid(a, r);
         } else {
             show(a, r, RefreshMode::Ui);
@@ -14437,9 +14441,10 @@ fn settle_now_in(a: &mut App) {
     ed(a).panel_stale = false;
 }
 
-// Ink edges at Solid (2.3, #320): whether the pause's settle (editor_tick) waits for this pass's flush. The settle
-// judges what the panel shows (settle_solid), so it is taken only after the flush that put the stroke's last live
-// frames there, and a tick comes before its pass's flush (mainloop.rs: the input batch, the tick, the flush). While
+// Ink edges at Solid (2.3, #320), or Gray ink at Dots (2.4, #418): whether the pause's settle (editor_tick) waits
+// for this pass's flush. The settle judges what the panel shows (settle_solid), so it is taken only after the flush
+// that put the stroke's last live frames there, and a tick comes before its pass's flush (mainloop.rs: the input
+// batch, the tick, the flush). While
 // something still waits for the flush where the settle's rect is on screen (App.dirty: the frames of a stroke this
 // very pass handled, when the loop comes to the pen's leaving SETTLE_LEFT_MS late), the settle stays due; the flush
 // sends the frames and empties App.dirty, and the next tick takes the settle. Taken at once it would find the panel
@@ -14450,7 +14455,7 @@ fn settle_now_in(a: &mut App) {
 // settle an action forces (settle_now from Undo, a tap on the toolbar, Settings) is taken at once; and under the
 // Pages view nothing is settled at all (settle_now_in).
 fn settle_waits_for_flush(a: &App) -> bool {
-    if ink_edges() != InkEdges::Solid || rect_is_empty(a.dirty) {
+    if !ink_black_or_none() || rect_is_empty(a.dirty) {
         return false;
     }
     let s = ed_ref(a);
@@ -14461,7 +14466,9 @@ fn settle_waits_for_flush(a: &App) -> bool {
 // where the panel shows another level than the screen now holds (display_settle_area: the platform's record of what
 // it last gave the panel, lighter pixels as well as darker ones, with a margin), and not at all where it shows them
 // all: a solid stroke's live frames put its pixels on the panel as the page has them, so it needs no second pass.
-// Only r is judged: anything else due (the panel's own repaint, a toolbar change) goes out as it would.
+// Only r is judged: anything else due (the panel's own repaint, a toolbar change) goes out as it would. With Gray ink
+// at Dots (2.4, #418) every settle is this one: a gray stroke's dots are the page's pixels too, and what is still drawn
+// in grays (a wash, a pen at Ink edges' Smooth) is found and sent.
 fn settle_solid(a: &mut App, r: Rect) {
     let sr = page_to_screen(a, r);
     if rect_is_empty(sr) {
@@ -14483,7 +14490,8 @@ fn settle_solid(a: &mut App, r: Rect) {
 /// drawn ahead), and its open page is drawn again with the new one at once, before anything can keep a picture of
 /// the canvas (a kept drawing's or a preview's stamp names the setting it is written under, store.rs): as a page
 /// opens, with "Loading page..." first when it is slow and has no drawing kept under the new setting. Its card
-/// follows. With no notebook open there is nothing to do: a notebook opens with the setting in force.
+/// follows. With no notebook open there is nothing to do: a notebook opens with the setting in force. Gray ink
+/// (Settings > Pen, 2.4, #418) changes the picture of a page the same way and calls this too.
 pub fn editor_ink_edges_changed(a: &mut App) {
     let Some(s) = a.ed.as_deref_mut() else { return };
     if !s.open {
@@ -16615,6 +16623,134 @@ mod tests {
             assert!(!a.dirty_unasked && a.dirty_mode == RefreshMode::Ui, "widget {widget}: asked for");
             app_flush(&mut a);
             assert_eq!(unasked().as_deref(), Some("0"), "widget {widget}: the settle's present goes without the hint");
+        }
+    }
+
+    // Gray ink at Dots (2.4, #418): the pause after a pencil line, a highlight and a Shader wash settles with nothing sent
+    // (editor.settles_quiet), with Ink edges at either value: their pixels on the page are 0 or the page's paper as it
+    // was, which the live frames put on the panel as they are, and the page canvas is the page drawn afresh. At Smooth
+    // the same strokes' settles send their grays, as before.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn with_gray_ink_at_dots_a_pencil_line_settles_with_nothing_sent() {
+        for edges in [InkEdges::Solid, InkEdges::Smooth] {
+            for gray in [GrayInk::Dots, GrayInk::Smooth] {
+                let _look = InkLookScope::new(InkLook { edges, gray });
+                let mut a = fshape_app_of(1860, 2480);
+                let counts = |a: &App| (ed_ref(a).settles_quiet, ed_ref(a).settles_sent);
+                let what = format!("{edges:?}, {gray:?}");
+                for (k, tool) in [TOOL_PENCIL, TOOL_HIGHLIGHTER, TOOL_SHADER].into_iter().enumerate() {
+                    let t = now_ms();
+                    line_in_one_batch(&mut a, tool, 400.0, 1000.0, 900.0 + 300.0 * k as f32, t);
+                    app_flush(&mut a);
+                    a.last_input = t.wrapping_add(SETTLE_LEFT_MS + 250);
+                    editor_tick(&mut a, t.wrapping_add(SETTLE_LEFT_MS + 250));
+                    let n = k as u32 + 1;
+                    if gray == GrayInk::Dots {
+                        assert_eq!(counts(&a), (n, 0), "{what}: {} settles with nothing sent", tool_name(tool));
+                    } else if edges == InkEdges::Solid {
+                        assert_eq!(counts(&a), (0, n), "{what}: the grays of {} are sent", tool_name(tool));
+                    }
+                    app_flush(&mut a);
+                }
+                let s = ed_ref(&a);
+                let pc = &s.page_canvas;
+                let inked = pc.px[..(pc.stride * pc.h) as usize].iter().filter(|&&v| v != 255).count();
+                let gray_px = pc.px[..(pc.stride * pc.h) as usize].iter().filter(|&&v| v != 255 && v != 0).count();
+                assert!(inked > 1000, "{what}: the line is drawn ({inked} px)");
+                assert_eq!(gray_px == 0, gray == GrayInk::Dots, "{what}: {gray_px} px of gray");
+                assert!(canvas_fresh(&a), "{what}: the page canvas is the page drawn afresh");
+                app_flush(&mut a);
+            }
+        }
+    }
+
+    // Gray ink at Dots (#418): the dots are fixed to the page, not to the screen. A pencil line written with the view
+    // panned by an odd offset (37 px across, 11 down), or zoomed to 200% and panned by 301, 501, leaves on the page
+    // exactly what the page drawn afresh holds (page_render, which knows no view): black dots on white, no gray. The
+    // screen shows page pixel (x, y) at (x - 37, y - 11), each dot where it is on the page, and at 200% as a 2 x 2
+    // block. Panning after the line moves the dots with the page and leaves the page as it was.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn with_gray_ink_at_dots_a_pan_by_an_odd_offset_leaves_the_dots_on_the_page() {
+        let _look = InkLookScope::new(InkLook { edges: InkEdges::Solid, gray: GrayInk::Dots });
+        let (pw, ph) = (1860, 2480);
+        let (sw, sh) = (1000, 1300);
+        // a pencil line through page points (400..800, 700) written at view (zoom, ox, oy): the app after it
+        let draw_at = |zoom: f32, ox: f32, oy: f32| -> App {
+            {
+                let (mut w, mut h) = (0, 0);
+                crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+            }
+            let mut a = app(sw, sh, pw, ph);
+            a.scr = ScreenId::Editor;
+            a.settings.status_on = false;
+            a.settings.status_mode = 2;
+            a.settings.gestures = true;
+            a.settings.hints |= HINT_FSHAPE;
+            a.settings.hints |= HINT_BAR_MASK << HINT_BAR_SHIFT;
+            let s = ed(&mut a);
+            nav_init(&mut s.nav);
+            s.open = true;
+            s.nb.page_ids = vec![1];
+            let i = s.entry_for(1).unwrap();
+            s.hist[i].page = Some(page_new(pw, ph, PAPER_BLANK));
+            s.page = Some(1);
+            assert_eq!(canvas_init(&mut s.page_canvas, pw, ph), 0);
+            render_page_full(&mut a);
+            let s = ed(&mut a);
+            (s.zoom, s.ox, s.oy) = (zoom, ox, oy);
+            compose_all(&mut a, RefreshMode::Ui);
+            app_flush(&mut a);
+            let to_screen = |x: f32, y: f32| ((x - ox) * zoom, (y - oy) * zoom);
+            let (x0, y) = to_screen(400.0, 700.0);
+            let (x1, _) = to_screen(800.0, 700.0);
+            line_in_one_batch(&mut a, TOOL_PENCIL, x0, x1, y, now_ms());
+            app_flush(&mut a);
+            let s = ed_ref(&a);
+            assert_eq!((s.zoom, s.ox, s.oy), (zoom, ox, oy), "the view as set");
+            assert_eq!(s.open_page().unwrap().strokes.len(), 1);
+            a
+        };
+        let page_of = |a: &App| -> Vec<u8> {
+            let pc = &ed_ref(a).page_canvas;
+            pc.px[..(pc.stride * pc.h) as usize].to_vec()
+        };
+        for (zoom, ox, oy) in [(1.0f32, 0.0f32, 0.0f32), (1.0, 37.0, 11.0), (2.0, 301.0, 501.0)] {
+            let a = draw_at(zoom, ox, oy);
+            let what = format!("at {zoom}, panned by {ox}, {oy}");
+            let page = page_of(&a);
+            assert!(canvas_fresh(&a), "{what}: the page canvas is the page drawn afresh");
+            assert!(page.iter().filter(|&&v| v == 0).count() > 200 && page.iter().all(|&v| v == 0 || v == 255), "{what}: black dots on white");
+            // the screen: page pixel (x, y) under screen pixel ((x - ox) * zoom, (y - oy) * zoom)
+            let stride = a.screen.stride as usize;
+            let (z, ox, oy) = (zoom as usize, ox as usize, oy as usize);
+            let mut dots = 0;
+            for y in 650..760usize {
+                for x in 380..820usize.min(ox + sw as usize / z) {
+                    let v = page[y * pw as usize + x];
+                    for (dx, dy) in [(0, 0), (z - 1, z - 1)] {
+                        let (sx, sy) = ((x - ox) * z + dx, (y - oy) * z + dy);
+                        assert_eq!(a.screen.px[sy * stride + sx], v, "{what}: screen {sx},{sy} for page {x},{y}");
+                    }
+                    dots += (v == 0) as i32;
+                }
+            }
+            assert!(dots > 200, "{what}: {dots} dots compared");
+        }
+        // panning after the line: the page is as it was, the screen moved by the pan
+        let mut a = draw_at(1.0, 0.0, 0.0);
+        let before = page_of(&a);
+        let s = ed(&mut a);
+        (s.ox, s.oy) = (37.0, 11.0);
+        compose_all(&mut a, RefreshMode::Ui);
+        app_flush(&mut a);
+        assert!(page_of(&a) == before, "the page unchanged by the pan");
+        let stride = a.screen.stride as usize;
+        for y in 650..760usize {
+            for x in 380..820usize {
+                assert_eq!(a.screen.px[(y - 11) * stride + (x - 37)], before[y * pw as usize + x], "after the pan at {},{}", x - 37, y - 11);
+            }
         }
     }
 

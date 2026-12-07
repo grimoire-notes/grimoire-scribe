@@ -80,22 +80,40 @@ pub fn stroke_brush_begin(b: &mut BrushState, s: &Stroke, dpi: f32, paper: Optio
         b.tip = stroke_tip(s);
     }
     if erase {
-        brush_set_erase(b, paper, x0, y0, stride); // (Solid or not by the setting: brush_set_erase)
+        brush_set_erase(b, paper, x0, y0, stride); // (Solid or not by the settings: brush_set_erase)
     } else {
         b.solid = stroke_solid(s, b.tip);
+        b.dots = stroke_dots(s, b.tip);
     }
 }
 
 /// Whether stroke s, drawn with tip variant `tip`, is drawn Solid now: Ink edges at Solid (ink_edges) and a
 /// stroke the rule takes (stroke_may_be_solid). Pages reach the rule here alone.
 pub fn stroke_solid(s: &Stroke, tip: u8) -> bool {
-    ink_edges() == InkEdges::Solid && !stroke_is_erase(s) && brush_ink_solid(s.tool, tip, &s.params, s.ext[0])
+    ink_edges() == InkEdges::Solid && !stroke_is_erase(s) && stroke_ruled(s, InkRule::Solid) && brush_ink_solid(s.tool, tip, &s.params, s.ext[0])
 }
 /// Whether stroke s is drawn Solid when Ink edges is Solid (brush_ink_solid with its own tip and colour).
 pub fn stroke_may_be_solid(s: &Stroke) -> bool {
     let t = stroke_render_tool(s);
     let tip = if brush_tip_known(t, stroke_tip(s)) { stroke_tip(s) } else { brush_tip_current(t) };
-    !stroke_is_erase(s) && brush_ink_solid(s.tool, tip, &s.params, s.ext[0])
+    !stroke_is_erase(s) && stroke_ruled(s, InkRule::Solid) && brush_ink_solid(s.tool, tip, &s.params, s.ext[0])
+}
+/// Whether stroke s, drawn with tip variant `tip`, is drawn in dots now (2.4, #418): Gray ink at Dots (gray_ink) and
+/// a stroke Gray ink's rule takes (stroke_may_be_dots). Pages reach the rule here alone.
+pub fn stroke_dots(s: &Stroke, tip: u8) -> bool {
+    gray_ink() == GrayInk::Dots && !stroke_is_erase(s) && stroke_ruled(s, InkRule::Dots) && brush_ink_dots(s.tool, tip, &s.params, s.ext[0])
+}
+/// Whether stroke s is drawn in dots when Gray ink is Dots (brush_ink_dots with its own tip and colour).
+pub fn stroke_may_be_dots(s: &Stroke) -> bool {
+    let t = stroke_render_tool(s);
+    let tip = if brush_tip_known(t, stroke_tip(s)) { stroke_tip(s) } else { brush_tip_current(t) };
+    !stroke_is_erase(s) && stroke_ruled(s, InkRule::Dots) && brush_ink_dots(s.tool, tip, &s.params, s.ext[0])
+}
+/// The per-stroke gate (brush_ink_ruled) for `rule`, asked with the tip s records, as well as with the one it is drawn
+/// with (the rules above): a tip this version does not know is drawn with its tool's current one, and pixel art's
+/// cells (the ballpoint's tip 1, #406) stay as Smooth draws them here too, under every setting.
+fn stroke_ruled(s: &Stroke, rule: InkRule) -> bool {
+    brush_ink_ruled(s.tool, stroke_tip(s), s.ext[0], rule)
 }
 
 /// a notebook id with its terminator (STORE_ID_LEN)
@@ -1286,13 +1304,14 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
                 continue;
             }
             if pc.first != next {
-                // (the pieces of one stroke share its solid shadow, as the stroke drawn whole has one: a pixel two
-                // of them reach is drawn as the whole stroke draws it; and a piece's brush, measured dry, is Solid
-                // or not by the setting now)
+                // (the pieces of one stroke share its solid or dotted shadow, as the stroke drawn whole has one: a
+                // pixel two of them reach is drawn as the whole stroke draws it; and a piece's brush, measured dry, is
+                // Solid, in dots or neither by the settings now)
                 let shadow = if first_piece { None } else { b.shadow.take() };
                 b = pc.b.clone();
                 b.shadow = shadow;
                 b.solid = stroke_solid(s, b.tip);
+                b.dots = stroke_dots(s, b.tip);
                 if stroke_is_erase(s) {
                     brush_set_erase(&mut b, rest.clone(), rx, ry, rstride);
                 }
@@ -1329,8 +1348,8 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
 /// 160 px) has no line on it: a paper drawn differently kept its old drawings (#314). Seyes is drawn at the
 /// panel's density, which the display sets as it opens, and Cornell's headings and the clefs in the fonts
 /// app_init loads: both before any page is drawn or this is taken (paper_set_panel_ppi, font_init).
-/// It is the renderer's with Ink edges at Smooth whatever the setting (page_ink_fingerprint draws Smooth): what the PDF
-/// cache, and every picture drawn with Smooth, are kept under. page_render_fingerprint_for names either.
+/// It is the renderer's with Ink edges and Gray ink at Smooth whatever the settings (page_ink_fingerprint draws Smooth):
+/// what the PDF cache, and every picture drawn with Smooth, are kept under. page_render_fingerprint_look names each look.
 pub fn page_render_fingerprint() -> u64 {
     static FP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *FP.get_or_init(|| page_render_fingerprint_with(page_ink_fingerprint(), &paper_render))
@@ -1342,7 +1361,8 @@ pub fn page_render_fingerprint() -> u64 {
 /// ink, to which strokes the rule takes, to how white ink and the eraser restore a solid stroke, or to any paper,
 /// changes it too. Pictures drawn for the screen (Pages previews, Library cards, kept drawings) are stamped with the
 /// one of the setting they were drawn under (page_render_fingerprint_screen), and none is shown under the other. 0
-/// when there is no memory for a page.
+/// when there is no memory for a page. Both with Gray ink at Smooth whatever the thread's (2.4, #418), as they were
+/// before it: Dots's are page_render_fingerprint_look's.
 pub fn page_render_fingerprint_for(e: InkEdges) -> u64 {
     static SOLID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     match e {
@@ -1354,7 +1374,7 @@ pub fn page_render_fingerprint_for(e: InkEdges) -> u64 {
                 return 0;
             }
             // (a few milliseconds that read no pens: work_pump_off)
-            ink_edges_as(InkEdges::Solid, || work_pump_off(|| page_render(&mut c, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, 300.0)));
+            ink_look_as(SOLID_SMOOTH, || work_pump_off(|| page_render(&mut c, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, 300.0)));
             page_render_fingerprint_solid_with(&c)
         }),
     }
@@ -1365,7 +1385,7 @@ pub fn page_render_fingerprint_for(e: InkEdges) -> u64 {
 #[doc(hidden)]
 pub fn page_render_fingerprint_solid_with(second: &Canvas) -> u64 {
     let fp = page_render_fingerprint();
-    match ink_edges_as(InkEdges::Solid, ink_fingerprint_page) {
+    match ink_look_as(SOLID_SMOOTH, ink_fingerprint_page) {
         Some(c) if fp != 0 => {
             let folded = fnv_words(fp ^ 0x5011_d000_0000_0320, &c.px[..(c.w * c.h) as usize]);
             fnv_words(folded, &second.px[..(second.w * second.h) as usize])
@@ -1413,9 +1433,106 @@ pub fn page_solid_fingerprint_page() -> Box<Page> {
     p
 }
 
-/// The fingerprint of the renderer as the screen draws now: with the Ink edges setting in force (ink_edges).
+/// Ink edges at Solid with Gray ink at Smooth: the look Solid's fingerprint is taken in.
+const SOLID_SMOOTH: InkLook = InkLook { edges: InkEdges::Solid, gray: GrayInk::Smooth };
+
+/// The fingerprint of the renderer with both ink settings at l (2.4, #418). With Gray ink at Smooth it is Ink edges'
+/// (page_render_fingerprint_for: Smooth's is page_render_fingerprint, as before). With Dots it is that one with three
+/// pages drawn at l folded into it: the ink page (every tool and tip), Solid's second page (a pen given grain or Tilt
+/// lightens, which Gray ink's rule takes, and white ink and the eraser over a solid line) and a page of what Dots does
+/// besides (page_dots_fingerprint_page), taken once per process for each Ink edges: a change to how dots are made,
+/// to which strokes the gate or either rule takes, or to how erasing restores a dot, changes it. So Dots's pictures are
+/// never shown at Smooth or the other way round. 0 when there is no memory for a page.
+pub fn page_render_fingerprint_look(l: InkLook) -> u64 {
+    static DOTS: [std::sync::OnceLock<u64>; 2] = [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    if l.gray == GrayInk::Smooth {
+        return page_render_fingerprint_for(l.edges);
+    }
+    *DOTS[l.edges as usize].get_or_init(|| {
+        let mut drawn = Vec::with_capacity(2);
+        for p in [page_solid_fingerprint_page(), page_dots_fingerprint_page()] {
+            let mut c = Canvas::default();
+            if canvas_init(&mut c, p.w, p.h) != 0 {
+                return 0;
+            }
+            // (a few milliseconds that read no pens: work_pump_off)
+            ink_look_as(l, || work_pump_off(|| page_render(&mut c, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, 300.0)));
+            drawn.push(c);
+        }
+        page_render_fingerprint_dots_with(l.edges, &drawn[0], &drawn[1])
+    })
+}
+/// Dots's fingerprint with Ink edges at e and `second` and `third` as the drawings of its second and third pages:
+/// page_render_fingerprint_look is this with Solid's second page and page_dots_fingerprint_page as page_render draws
+/// them at that look. A test passes pages drawn by another rule to see that the fingerprint tells them apart. 0 when
+/// there is no memory for a page.
+#[doc(hidden)]
+pub fn page_render_fingerprint_dots_with(e: InkEdges, second: &Canvas, third: &Canvas) -> u64 {
+    let fp = page_render_fingerprint_for(e);
+    match ink_look_as(InkLook { edges: e, gray: GrayInk::Dots }, ink_fingerprint_page) {
+        Some(c) if fp != 0 => {
+            let folded = fnv_words(fp ^ 0xD075_0000_0000_0418, &c.px[..(c.w * c.h) as usize]);
+            let folded = fnv_words(folded, &second.px[..(second.w * second.h) as usize]);
+            fnv_words(folded, &third.px[..(third.w * third.h) as usize])
+        }
+        _ => 0,
+    }
+}
+/// Dots's third page, what the ink page and Solid's second page do not hold: a pencil line, white ink of the pencil
+/// along it a pixel off (a dot restored whole or not at all), a charcoal line, a highlight across both and a Shader
+/// wash below them (both in dots at Dots), a real-ink marker line (Smooth under every setting: real ink's feel) and
+/// the precise eraser down through them all. So a later change of the dither, of how erasing restores a dot, or of
+/// what the gate leaves out (brush_ink_ruled), moves Dots's fingerprint.
+#[doc(hidden)]
+pub fn page_dots_fingerprint_page() -> Box<Page> {
+    let mut p = page_new(120, 88, PAPER_NARROW);
+    let line = |t: ToolKind, seed: u32, y: f32, prm: &ToolParams| {
+        let mut s = stroke_new(t, prm, seed);
+        for k in 0..16 {
+            let f = k as f32 / 15.0;
+            let pt = PenSample { x: 10.0 + 100.0 * f, y, pressure: 0.3 + 0.6 * f, tilt_x: 30.0, tilt_y: 20.0, t_ms: k * 8 };
+            stroke_append(&mut s, &pt, 300.0);
+        }
+        s
+    };
+    let params = |t: ToolKind| {
+        let mut prm = ToolParams::default();
+        tool_params_default(t, &mut prm);
+        prm
+    };
+    page_add(&mut p, line(TOOL_PENCIL, 0x5EED_0418, 24.0, &params(TOOL_PENCIL)));
+    page_add(&mut p, line(TOOL_ERASER, erase_seed(TOOL_PENCIL, 0x0418), 25.0, &params(TOOL_PENCIL)));
+    page_add(&mut p, line(TOOL_CHARCOAL, 0x5EED_0419, 52.0, &params(TOOL_CHARCOAL)));
+    let mut hl = stroke_new(TOOL_HIGHLIGHTER, &params(TOOL_HIGHLIGHTER), 0x5EED_041A);
+    stroke_mark_tip(&mut hl);
+    for k in 0..12 {
+        stroke_append(&mut hl, &PenSample { x: 30.0 + 5.0 * k as f32, y: 14.0 + 6.0 * k as f32, pressure: 0.7, t_ms: k * 8, ..Default::default() }, 300.0);
+    }
+    page_add(&mut p, hl);
+    let mut shade = stroke_new(TOOL_SHADER, &params(TOOL_SHADER), 0x5EED_041B);
+    stroke_mark_tip(&mut shade);
+    for k in 0..10 {
+        stroke_append(&mut shade, &PenSample { x: 20.0 + 9.0 * k as f32, y: 72.0, pressure: 0.6, t_ms: k * 8, ..Default::default() }, 300.0);
+    }
+    page_add(&mut p, shade);
+    let mut marker = stroke_new(TOOL_MARKER, &params(TOOL_MARKER), 0x5EED_041C);
+    stroke_mark_tip(&mut marker); // (real ink's tip, the marker's current one)
+    for k in 0..12 {
+        stroke_append(&mut marker, &PenSample { x: 14.0 + 8.0 * k as f32, y: 81.0, pressure: 0.6, t_ms: k * 30, ..Default::default() }, 300.0);
+    }
+    page_add(&mut p, marker);
+    let mut across = stroke_new(TOOL_ERASER, &params(TOOL_ERASER), erase_seed(TOOL_ERASER, 0x0419));
+    for k in 0..21 {
+        stroke_append(&mut across, &PenSample { x: 80.0, y: 4.0 + 4.0 * k as f32, pressure: 0.5, t_ms: k * 8, ..Default::default() }, 300.0);
+    }
+    page_add(&mut p, across);
+    p
+}
+
+/// The fingerprint of the renderer as the screen draws now: with the Ink edges and Gray ink settings in force
+/// (ink_look).
 pub fn page_render_fingerprint_screen() -> u64 {
-    page_render_fingerprint_for(ink_edges())
+    page_render_fingerprint_look(ink_look())
 }
 
 // FNV-1a over px, eight bytes at a time (a byte at a time for the rest), with the state's high half folded into
@@ -1459,9 +1576,9 @@ pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperK
 /// The ink half of the renderer's fingerprint: a small fixed page with a stroke of every tool (ink and
 /// white), and since 2.4 of every tip variant this build knows (page_ink_fingerprint_strokes) and two user layers over
 /// them, the upper one hidden (page_fingerprint_layers), drawn and hashed (0 when there is no memory for it). The whole fingerprint until 2.3.0. Drawn with Ink edges at Smooth whatever the
-/// setting (2.3, #320), so it is the same in every process.
+/// setting (2.3, #320), and Gray ink at Smooth too (2.4, #418), so it is the same in every process.
 pub fn page_ink_fingerprint() -> u64 {
-    match ink_edges_as(InkEdges::Smooth, ink_fingerprint_page) {
+    match ink_look_as(InkLook::SMOOTH, ink_fingerprint_page) {
         Some(c) => c.px.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)),
         None => 0,
     }
@@ -1697,10 +1814,11 @@ struct Compact<'a> {
     ps: PieceCache,
     // The reference: the page as it is, each layer drawn where a check of that layer first needs
     // it (`ready` per REF_BLOCK square). Marked strokes change nothing, so drawing it without them
-    // gives the same pixels and it never goes stale. One per Ink edges setting in `edges` (Smooth, and
-    // Solid too on a page with a stroke the setting draws otherwise: stroke_may_be_solid): a stroke is
-    // left out only when that changes neither drawing.
-    edges: Vec<InkEdges>,
+    // gives the same pixels and it never goes stale. One per look of the two ink settings in `looks` (Smooth, Solid
+    // too on a page with a stroke Ink edges draws otherwise, stroke_may_be_solid, and Dots too on one with a stroke
+    // Gray ink draws otherwise, stroke_may_be_dots, and each with the other: compact_looks): a stroke is left out only
+    // when that changes none of the drawings.
+    looks: Vec<InkLook>,
     /// per setting: the page, the ink layer
     layer: Vec<[Canvas; 2]>,
     ready: Vec<[Vec<u8>; 2]>,
@@ -1749,7 +1867,7 @@ fn ref_ready(x: &mut Compact, e: usize, l: usize, r: Rect) {
     if l != 0 {
         canvas_fill(&mut x.layer[e][l], t, 255); // the ink layer starts white
     }
-    let _edges = InkEdgesScope::new(x.edges[e]);
+    let _look = InkLookScope::new(x.looks[e]);
     render_layers(&mut x.layer[e][l], x.p, t, x.dpi, if l != 0 { PAGE_LAYER_INK } else { PAGE_LAYER_ALL }, Some(&*x.drop), -1, Some(&mut x.ps), None, true);
     for by in my0..=my1 {
         let at = (by * x.blocks_x + mx0) as usize;
@@ -1781,7 +1899,7 @@ fn differs_in(x: &mut Compact, e: usize, l: usize, r: Rect, k: i32) -> i32 {
         canvas_fill(&mut x.layer[e][l], r, 255);
     }
     {
-        let _edges = InkEdgesScope::new(x.edges[e]);
+        let _look = InkLookScope::new(x.looks[e]);
         render_layers(&mut x.layer[e][l], x.p, r, x.dpi, if l != 0 { PAGE_LAYER_INK } else { PAGE_LAYER_ALL }, Some(&*x.drop), k, Some(&mut x.ps), None, true);
     }
     let mut same = true;
@@ -1809,10 +1927,10 @@ fn row_marked(x: &Compact, y: i32, r: Rect) -> bool {
 }
 
 // The same for both layers: the page over r, then the ink layer over the runs of rows of r where
-// the paper has marks; under each setting of edges, until one differs.
+// the paper has marks; under each look of looks, until one differs.
 fn differs(x: &mut Compact, r: Rect, k: i32) -> i32 {
     let mut d = 0;
-    for e in 0..x.edges.len() {
+    for e in 0..x.looks.len() {
         d = differs_in(x, e, 0, r, k);
         let mut y = r.y;
         while x.ink_too && d == 0 && y < r.y + r.h {
@@ -1915,7 +2033,7 @@ fn compact_start(x: &mut Compact) -> i32 {
     }
     x.blocks_x = (p.w + REF_BLOCK - 1) / REF_BLOCK;
     let blocks = x.blocks_x as usize * ((p.h + REF_BLOCK - 1) / REF_BLOCK) as usize;
-    for _ in 0..x.edges.len() {
+    for _ in 0..x.looks.len() {
         let mut layer = [Canvas::default(), Canvas::default()];
         let (Some(r0), Some(r1)) = (zeroed(blocks), zeroed(blocks)) else {
             return -1;
@@ -1943,7 +2061,7 @@ fn compact_start(x: &mut Compact) -> i32 {
             }
         }
     }
-    for e in 0..x.edges.len() {
+    for e in 0..x.looks.len() {
         if x.ink_too && canvas_init(&mut x.layer[e][1], p.w, p.h) != 0 {
             return -1;
         }
@@ -1952,6 +2070,25 @@ fn compact_start(x: &mut Compact) -> i32 {
 }
 
 // (compact_free: nothing to do by hand, the buffers drop with x)
+
+// The looks compaction judges page p under: Smooth; Ink edges at Solid when a stroke may be drawn Solid; Gray ink at
+// Dots when one may be drawn in dots (2.4, #418); and both when both. A look no stroke is drawn otherwise under is left
+// out, as it draws the page as one in the list does.
+fn compact_looks(p: &Page) -> Vec<InkLook> {
+    let solid = p.strokes.iter().any(|s| stroke_may_be_solid(s));
+    let dots = p.strokes.iter().any(|s| stroke_may_be_dots(s));
+    let mut v = vec![InkLook::SMOOTH];
+    if solid {
+        v.push(InkLook { edges: InkEdges::Solid, gray: GrayInk::Smooth });
+    }
+    if dots {
+        v.push(InkLook { edges: InkEdges::Smooth, gray: GrayInk::Dots });
+    }
+    if solid && dots {
+        v.push(InkLook { edges: InkEdges::Solid, gray: GrayInk::Dots });
+    }
+    v
+}
 
 /// Compaction, for privacy: erased ink stays in the page until it is dropped (zips and
 /// grimoire-pull copy the page files), and every erase stroke replays on each render. Marks
@@ -1976,7 +2113,9 @@ fn compact_start(x: &mut Compact) -> i32 {
 /// Both Ink edges settings (2.3, #320): on a page with a stroke Solid draws otherwise than Smooth
 /// (stroke_may_be_solid), a stroke is left out only when that changes neither drawing, so the page reads the same
 /// after under either setting (a solid stroke's black pixel and its Smooth gray are not restored alike by an
-/// eraser's soft rim). Such a page takes up to twice the time and two more page-size canvases.
+/// eraser's soft rim). Such a page takes up to twice the time and two more page-size canvases. Gray ink (2.4, #418)
+/// the same way: on a page with a stroke Dots draws otherwise (stroke_may_be_dots), Dots's drawing too, and on a page
+/// with both kinds each look of the two settings (compact_looks): up to four times the time and six more canvases.
 ///
 /// User layers (2.4, #408): the page is judged with every layer shown (render_layers' hidden_too), so a hidden layer's
 /// ink is kept exactly when it would be kept shown. Pages with layers stay out of compaction for now in every version
@@ -2000,7 +2139,7 @@ pub fn page_droppable(p: &Page, dpi: f32, drop: &mut [bool]) -> i32 {
         dpi,
         drop: &mut drop[..ns],
         ps: piece_cache_new(dpi, COMPACT_PIECE_MM),
-        edges: if p.strokes.iter().any(|s| stroke_may_be_solid(s)) { vec![InkEdges::Smooth, InkEdges::Solid] } else { vec![InkEdges::Smooth] },
+        looks: compact_looks(p),
         layer: Vec::new(),
         ready: Vec::new(),
         blocks_x: 0,

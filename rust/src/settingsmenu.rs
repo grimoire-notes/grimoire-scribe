@@ -91,6 +91,8 @@ pub enum Label {
     DarkerLines,
     /// Ink edges, with the setting in use (2.3, #320).
     InkEdges,
+    /// Gray ink, with the setting in use (2.4, #418).
+    GrayInk,
 }
 
 /// What a row does. `library::setting_hit` maps it to the hit id that `act` already handles.
@@ -120,6 +122,7 @@ pub enum SettingId {
     AboutDevice,
     DarkerLines,
     InkEdges,
+    GrayInk,
 }
 
 /// The state a check row shows, or None for a row drawn as text.
@@ -240,6 +243,24 @@ pub static INK_EDGES_LABELS: [&str; 2] = [
     n_("Solid: pens in hard black, no second redraw"),
 ];
 
+/// Gray ink (settings.ini gray_ink, by `GrayInk`'s index): the row's short names, translated with their context,
+/// `c_(GRAY_INK_CTX, ..)`, then the list's labels (2.4, #418).
+pub const GRAY_INK_CTX: &str = "gray ink";
+pub static GRAY_INK_NAMES: [&str; 2] = [
+    // TRANSLATORS: Settings' Pen category, the row that opens the Gray ink choices, with the one in use ("Gray ink:
+    // Dots"): how the pencils and the other gray strokes are drawn, in soft grays or in black dots. A word each, about
+    // 200 px at 44 px.
+    nc_("gray ink", "Smooth"),
+    nc_("gray ink", "Dots"),
+];
+pub static GRAY_INK_LABELS: [&str; 2] = [
+    // TRANSLATORS: the Gray ink list's two choices (Settings > Pen), each one line, about 1100 px at 44 px: the pencils'
+    // and the other gray strokes in soft grays, which the screen draws again once you stop writing; or the same
+    // strokes as black dots, as they show while you write, which need no second drawing.
+    n_("Smooth: soft grays, redrawn after writing"),
+    n_("Dots: pencils in black dots, no second redraw"),
+];
+
 /// The style row's two labels: the current theme in parentheses, as Rotation names its two
 /// orientations.
 pub const STYLE_GOTHIC: &str = n_("Style (Gothic)");
@@ -254,7 +275,8 @@ pub const DISPLAY_NO_LIGHT: &str = n_("Display");
 /// page shows; the layout never hardcodes a category or a row.
 // TRANSLATORS: Settings' categories, down the left of its page, each with its icon: General's
 // (language, updates, Wi-Fi, Kindle notebooks), Display's (front light, theme, dark mode, font, rotation, zoom), Sleep &
-// Clock's (sleep screen, timer, clock), the Pen's (tool settings, its button, the eraser, calibration, ink edges),
+// Clock's (sleep screen, timer, clock), the Pen's (tool settings, its button, the eraser, calibration, ink edges, gray
+// ink),
 // Controls'
 // (shortcuts, pairing, gestures), and System's (KOReader, USB PDF mirroring, about the device,
 // darker lines in imported PDFs).
@@ -295,6 +317,8 @@ pub static CATEGORIES: &[Category] = &[
         Item::open(IconKind::Target, n_("Calibrate pen and touch"), SettingId::Calibration).when(Show::Calibration),
         // (last, so the rows above it keep their places)
         Item::value(IconKind::Ballpoint, Label::InkEdges, SettingId::InkEdges),
+        // (after Ink edges, its companion for the gray strokes, 2.4, #418)
+        Item::value(IconKind::Pencil, Label::GrayInk, SettingId::GrayInk),
     ]),
     Category::new(n_("Controls"), IconKind::Gamepad, &[
         Item::open(IconKind::Gamepad, n_("Shortcuts: keys and controller buttons"), SettingId::Shortcuts),
@@ -364,10 +388,10 @@ mod tests {
         assert_eq!(ids(0), vec![SettingId::Language, SettingId::Updates, SettingId::Wifi, SettingId::KindleImport]);
         assert_eq!(ids(1), vec![SettingId::Display, SettingId::Theme, SettingId::DarkMode, SettingId::Font, SettingId::Rotate, SettingId::Pinch]);
         assert_eq!(ids(2), vec![SettingId::SleepSettings, SettingId::ClockSettings]);
-        assert_eq!(ids(3), vec![SettingId::PenFeel, SettingId::SideButton, SettingId::EraserMode, SettingId::Calibration, SettingId::InkEdges]);
+        assert_eq!(ids(3), vec![SettingId::PenFeel, SettingId::SideButton, SettingId::EraserMode, SettingId::Calibration, SettingId::InkEdges, SettingId::GrayInk]);
         assert_eq!(ids(4), vec![SettingId::Shortcuts, SettingId::Pair, SettingId::Gestures]);
         assert_eq!(ids(5), vec![SettingId::KOReader, SettingId::Mirror, SettingId::AboutDevice, SettingId::DarkerLines]);
-        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 24);
+        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 25);
 
         assert_eq!(text(2, 0), "Sleep settings");
         assert_eq!(text(2, 1), "Status bar");
@@ -412,5 +436,9 @@ mod tests {
         assert!(matches!(CATEGORIES[3].items[4].show, Show::Always));
         assert_eq!(INK_EDGES_NAMES, ["Smooth", "Solid"]);
         assert_eq!(INK_EDGES_LABELS.len(), crate::brush::InkEdges::NAMES.len());
+        assert!(matches!(CATEGORIES[3].items[5].label, Label::GrayInk));
+        assert!(matches!(CATEGORIES[3].items[5].show, Show::Always));
+        assert_eq!(GRAY_INK_NAMES, ["Smooth", "Dots"]);
+        assert_eq!(GRAY_INK_LABELS.len(), crate::brush::GrayInk::NAMES.len());
     }
 }
