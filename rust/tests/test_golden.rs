@@ -235,8 +235,10 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // all again once: in 2.4 (issue #375) for the tips a turned lasso selection gives, which the ink page draws since
 // (page.rs page_ink_fingerprint_strokes), as 2.3 draws them with their tools' current tips (0x3583_e261_89a3_8730
 // before); and again in 2.4 (issue #408) for user layers, two of which the ink page has over its rows since, the upper
-// one hidden (page.rs page_fingerprint_layers), as a version before them shows it (0x3e2a_6c76_5440_c736 before).
-const K_RENDER_FINGERPRINT: u64 = 0x81ce_36ca_8b86_5ca9;
+// one hidden (page.rs page_fingerprint_layers; 0x3e2a_6c76_5440_c736 before). The hidden one is drawn until the layer
+// controls ship (page.rs LAYERS_HIDE off), as a version before user layers draws it (0x81ce_36ca_8b86_5ca9 while it was
+// left out); turning LAYERS_HIDE on records it again.
+const K_RENDER_FINGERPRINT: u64 = 0x10fd_e49b_953d_b1cd;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();
