@@ -39,9 +39,9 @@ pentap editor picker.pin-mode
 wait 200
 pentap editor picker.tool:highlighter
 wait 100
-pentap editor picker.tool:fountain
+pentap editor picker.tool:ballpoint
 wait 100
-expect editor.pins is highlighter,fountain
+expect editor.pins is highlighter,ballpoint
 pentap editor picker.saved:2
 wait 100
 expect toast is Toolbar full (3 pens). Unpin one first.
@@ -54,7 +54,7 @@ pentap editor picker.saved:2
 wait 100
 expect editor.saved_pins is 2:Gray
 expect settings.panel_saved_pens is 2
-expect settings.panel_tools is highlighter,fountain
+expect settings.panel_tools is highlighter,ballpoint
 # Gray unpinned while it is the pen in use: its marker goes to the tool button, so a button still shows it
 pentap editor picker.pin-mode
 wait 200

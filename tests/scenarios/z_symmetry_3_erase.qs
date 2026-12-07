@@ -29,7 +29,7 @@ eraser line 500 640 500 780 10
 wait 700
 expect editor.strokes is 1
 expect editor.undo_kind is erase
-expect editor.stroke.0 is 1560 700 1163 720 inkpen tip 0
+expect editor.stroke.0 is 1560 700 1163 720 inkpen tip 1
 expect editor.symmetry_copies is 1
 expect editor.live_matches_render is 1
 tap panel undo

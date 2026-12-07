@@ -43,14 +43,15 @@ expect display.presents not -1
 pen move 700 800 0.6
 expect display.presents is fast 595 774 112 34
 pen up 700 800
-expect display.presents is fast 1152 592 418 218
+# (the wet Ink pen's box since #388, its ink spreading 2 px further)
+expect display.presents is fast 1150 590 422 222
 pen leave
 wait 700
 expect editor.strokes is 2
 expect editor.symmetry_last is 1
 expect editor.symmetry_shows is 1
-expect editor.stroke.0 is 300 600 700 800 inkpen tip 0
-expect editor.stroke.1 is 1560 600 1160 800 inkpen tip 0
+expect editor.stroke.0 is 300 600 700 800 inkpen tip 1
+expect editor.stroke.1 is 1560 600 1160 800 inkpen tip 1
 expect editor.seeds_distinct is 1
 expect editor.undo_kind is add
 expect editor.live_matches_render is 1
@@ -75,8 +76,8 @@ expect display.dark.1000.1234.200.8 not 400
 pen line 300 900 650 500 30 0.7 0.7
 wait 700
 expect editor.strokes is 4
-expect editor.stroke.2 is 300 900 649 501 inkpen tip 0
-expect editor.stroke.3 is 300 1580 649 1979 inkpen tip 0
+expect editor.stroke.2 is 300 900 649 501 inkpen tip 1
+expect editor.stroke.3 is 300 1580 649 1979 inkpen tip 1
 expect editor.live_matches_render is 1
 # four ways: four strokes from one
 key 21 0
@@ -87,10 +88,10 @@ pen curve 450 750 60 40 0.7 2
 wait 700
 expect editor.strokes is 8
 expect editor.symmetry_last is 3
-expect editor.stroke.4 is 450 750 809 749 inkpen tip 0
-expect editor.stroke.5 is 1410 750 1051 749 inkpen tip 0
-expect editor.stroke.6 is 450 1730 809 1731 inkpen tip 0
-expect editor.stroke.7 is 1410 1730 1051 1731 inkpen tip 0
+expect editor.stroke.4 is 450 750 809 749 inkpen tip 1
+expect editor.stroke.5 is 1410 750 1051 749 inkpen tip 1
+expect editor.stroke.6 is 450 1730 809 1731 inkpen tip 1
+expect editor.stroke.7 is 1410 1730 1051 1731 inkpen tip 1
 expect editor.seeds_distinct is 1
 expect editor.live_matches_render is 1
 shot 03-four-ways

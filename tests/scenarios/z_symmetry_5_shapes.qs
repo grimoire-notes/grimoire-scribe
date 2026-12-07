@@ -101,8 +101,8 @@ pen leave
 wait 1100
 expect editor.strokes is 2
 expect editor.stroke_shape is circle
-expect editor.stroke.0 is 700 900 700 900 inkpen tip 0
-expect editor.stroke.1 is 1160 900 1160 900 inkpen tip 0
+expect editor.stroke.0 is 700 900 700 900 inkpen tip 1
+expect editor.stroke.1 is 1160 900 1160 900 inkpen tip 1
 expect editor.undo_kind is add
 expect editor.live_matches_render is 1
 tap panel undo
@@ -138,10 +138,10 @@ wait 300
 expect editor.undo_kind is replace
 expect editor.strokes is 6
 expect editor.stroke_points not 5
-expect editor.stroke.2 is 300 1300 300 1300 inkpen tip 0
-expect editor.stroke.3 is 1560 1300 1560 1300 inkpen tip 0
-expect editor.stroke.4 is 300 1180 300 1180 inkpen tip 0
-expect editor.stroke.5 is 1560 1180 1560 1180 inkpen tip 0
+expect editor.stroke.2 is 300 1300 300 1300 inkpen tip 1
+expect editor.stroke.3 is 1560 1300 1560 1300 inkpen tip 1
+expect editor.stroke.4 is 300 1180 300 1180 inkpen tip 1
+expect editor.stroke.5 is 1560 1180 1560 1180 inkpen tip 1
 expect editor.stroke_turn_deg is 90
 expect editor.live_matches_render is 1
 tap panel undo
