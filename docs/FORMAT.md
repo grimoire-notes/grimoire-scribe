@@ -1633,10 +1633,12 @@ critical on purpose.
 
 Selections saved with Select mode's Save sticker (the selection's bar, its second row), to be placed on a page again
 from the tool picker's Stickers. One file a sticker, `<Name>.qpg`, written once, atomically (`.tmp`, fsync, rename),
-and never written again by Grimoire; the folder is made at the first save. `stickers/` is one of Grimoire's folders
-for the user's files (as `templates/`, `photos/` and `fonts/`): Files renames a sticker and moves it to the trash and
-back (The trash), and lists it with All files, its Show chip's other choice. A sticker is ordinary ink once placed:
-nothing on a page says it came from one.
+and never written again by Grimoire; the folder is made at the first save. The Stickers sheet is where the library
+is kept (the owner, 2026-12-07): its Edit renames a sticker (the file renamed in place, its bytes untouched) and moves
+stickers to the trash, through the storage layer Files writes with, so Files' Trash restores them (The trash).
+`stickers/` is one of Grimoire's folders for the user's files (as `templates/`, `photos/` and `fonts/`), so Files with
+All files, its Show chip's other choice, renames and deletes them too; its default Show leaves them out. A sticker is
+ordinary ink once placed: nothing on a page says it came from one.
 
 - The clipboard's layout (The clipboard): a version-1 page file whose w and h are the size of the selection's ink
   box (the box of its ink strokes, cut to the page: not its erase strokes, its floor markers or its link areas),
@@ -1651,11 +1653,14 @@ nothing on a page says it came from one.
 - Its name is its file's name without `.qpg`. Save sticker names it "Sticker N", N the lowest free from 1 (the words
   in the language in use). A name is cleaned for FAT: `\ / : * ? " < > |` and control characters become `-`, dots
   and white space at either end go, at most 96 bytes; a name taken, without regard to case, gets " 2" up to " 99".
+  Rename on the sheet takes Files' rules for a name instead of cleaning it (a character FAT refuses, a dot or a space
+  at either end, past 96 bytes: refused, saying why), and refuses a name another sticker has without regard to case
+  ("That name is taken."); a change of case alone goes through. The extension keeps the case it had.
 - The library is the folder's plain files (a link is not followed) whose UTF-8 names end in `.qpg` in any case and
   are not names Files' zones refuse (a dot-name, one ending in a dot or a space, `*.sdr`), newest first by their
-  modification time, then by name, at most 200: Save sticker refuses a 201st ("Stickers full. Delete some in Files
-  first."). A sticker is at most 2 MiB (2,097,152 bytes) and 20,000 strokes (the clipboard's); a larger selection is
-  "Too large for a sticker.", and a larger file does not read.
+  modification time (a rename keeps it), then by name, at most 500 (the owner, 2026-12-07): Save sticker refuses a
+  501st ("Stickers full (500). Delete some first."). A sticker is at most 4 MiB (4,194,304 bytes) and 20,000 strokes
+  (the clipboard's); a larger selection is "Too large for a sticker.", and a larger file does not read.
 - Placed from the Stickers sheet, a sticker goes on the open page by the paste's path (scaled down only to fit a
   smaller page, on the layer a paste lands on), centred in the view, selected, one undo step. A read-only page
   refuses the sheet and the placement. Save sticker is no edit: no undo step, and it works on a read-only page.

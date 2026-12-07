@@ -5,8 +5,9 @@
 - Stickers: Save sticker under a selection (its bar's second row) keeps the selected ink in a sticker library, at
   once and without changing the page. The tool picker's Stickers shows the library as tiles with previews; a tap
   places that sticker in the middle of the view, selected to move, resize or turn, in one undo step. A placed
-  sticker is ordinary ink (links are not saved with it). Files renames and deletes stickers, in grimoire/stickers
-  (#403).
+  sticker is ordinary ink (links are not saved with it). The sheet's header counts the stickers, and its Edit
+  renames them or moves them to Grimoire's trash, where Files' Trash can restore them. Up to 500 stickers of up to
+  4 MB each (#403).
 - Lasso: Apply pen under a selection (the first button of its bar's second row) redraws the selected ink with the
   pen in use: its tool, tip, width, darkness and grain, every stroke keeping its shape and place, in one undo step.
   Erasing is left as it is, a resized selection takes the pen's own width, and the button is greyed while the pen

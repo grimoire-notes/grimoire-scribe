@@ -2529,7 +2529,8 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   toast says "without its links" when it had some), no source. It is no edit: no undo step, the selection stays,
   and a read-only page saves too. The tool picker's Stickers, left of Select in its title row (not in Pin mode),
   opens the Stickers sheet in the Paper sheet's place and grid (`paper_sheet_rect`, as the Templates sheet): the
-  library newest first, a page of tiles at a time, an empty state that says how a sticker is made. Previews are drawn
+  library newest first, a page of tiles at a time, its count in the header ("Stickers (12)"), an empty state that
+  invites a first sticker from a selection. Previews are drawn
   in the editor's own process, one tile a tick from the editor's tick while no contact is down: the sticker read and
   drawn by plain `page_render` (which reads the pens as it goes, so a dense sticker never stalls the pen), fitted into
   its tile and never enlarged, kept while its page of tiles is on screen; the tiles drawn go to the panel together,
@@ -2539,10 +2540,23 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   off (left again if the page refuses), then the paste's own path with the view's centre as its spot
   (`sel_paste_group`, the part of `sel_paste` after the clipboard's read: `lasso_place` and `add_placed`, so a
   sticker lands on the layer a paste lands on and the layers editor's contract holds), selected, one undo step. A
-  read-only page refuses the sheet, as it refuses Paper. Renaming and deleting are Files': `stickers` is one of
-  Grimoire's folders for the user's files (fsview.rs `OWN_WRITABLE`, `write_zone`), so Rename, Delete and Restore
-  work there as in `templates/`. Probes: `stickers.count` (the folder's, any screen), `stickers.sheet`,
-  `stickers.names`, `stickers.ready`, `stickers.failed`, `stickers.page`, `stickers.pages`. Log: `lasso: sticker
+  read-only page refuses the sheet, as it refuses Paper. The sheet is where the library is kept (the owner,
+  2026-12-07: Files leaves sticker files out of its default list, a collection is not a folder of files). Edit, at
+  its header's right (Done while on), turns a tap on a tile into choosing it, and the bottom row into Rename (one
+  chosen) and Delete (one or more). Rename opens the on-screen keyboard over the sheet on the name
+  (`stickers::sticker_rename`): Files' rules for a name (`fsview_name_check`, its words for a refusal) and no name
+  another sticker has without regard to case, a refused name kept on the keyboard to change; the file is renamed
+  through the storage layer (`FsStorage::rename`, never over an entry). Delete moves the stickers chosen to Grimoire's
+  trash as Files' Delete does (`stickers::sticker_trash`, `FsStorage::trash`, a record beside each), one at once and
+  more than one after a question in the sheet ("Delete 3 stickers?", Keep them or Delete) that must have been shown
+  before it is answered (`app_ask`, `app_asked_seen`); one toast says where they went, and Files' Trash restores
+  them to `grimoire/stickers`. Back (and Close menu) goes one layer at a time: the keyboard, the question, Edit, the
+  sheet. The keyboard is the editor's like any other (`editor_keyboard_area`, its tick, the touch context), so a
+  hardware keyboard types on it. `stickers` stays one of Grimoire's folders for the user's files (fsview.rs
+  `OWN_WRITABLE`, `write_zone`), so trash and restore work, and Files with All files renames and deletes there too.
+  Probes: `stickers.count` (the folder's, any screen), `stickers.sheet`, `stickers.names`, `stickers.ready`,
+  `stickers.failed`, `stickers.page`, `stickers.pages`, `stickers.title`, `stickers.edit`, `stickers.chosen`,
+  `stickers.asking`, `stickers.keyboard`, `stickers.text`. Log: `lasso: sticker
   saved n= carried= ms=`, `stickers: saved one (<strokes> strokes, <bytes> bytes)`, `stickers: the sheet opened on
   <n> stickers`, `stickers: a sticker placed n= ms=`; names never.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
