@@ -276,7 +276,7 @@ pen), another goes to the tool button. The starter mappings give them no key or 
 `size-smaller` and `size-larger` (2.2; Shift+[ and Shift+] in the starter map) take the pen in use to the next
 smaller or larger of its five quick sizes, the chips of the card a pen held on the toolbar opens, as a tap on that
 chip would: a setting (no undo step), written to settings.ini a moment later. A width tuned in Pen feel between two
-chips goes to the one of the two that way. Each step says the size in a short toast ("Size: 0.5 mm", 1.2 s; a step
+chips goes to the one of the two that way. Each step says the size in a short toast ("Size: 0.5 mm", the Pencil's grade, "Size: 2B", 1.2 s; a step
 while it shows takes its place), as the light keys' toasts say the level ("Light 12 of 24"), since nothing else on
 the screen shows the size. At the smallest or the largest the size stays and the toast still says it. With Select
 mode on (the lasso has no size) they do nothing. `quick-size` opens that card from a key or a gesture, beside the

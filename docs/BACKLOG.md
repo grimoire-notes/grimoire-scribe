@@ -4,6 +4,26 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## Tools audit (issue #392, the owner, 2026-12-06): open
+
+The owner asked for an audit of the tools as a feature: which overlap, and what other e-ink drawing and note apps
+offer that Grimoire lacks. The survey is done (several note and drawing apps on e-ink readers and tablets);
+decisions are the owner's. Found:
+
+- **Overlap:** Pencil, Mechanical pencil and Charcoal reach most of each other through Pen feel; Ink pen and
+  Ballpoint are both pressure-led round tips. With the Fineliner retired there is no selectable even-width pen,
+  the most common pen elsewhere. Marker, Highlighter and Spray do not overlap.
+- **Missing, most common first:** layers; saved pen presets (favourites); hold-to-straighten and more shapes
+  (arrows, filled shapes, angle snap); a region eraser and clear-page; eraser presets; a translucent shader or
+  wash; lasso regrey, resize and opacity; fill bucket; speed response; smudge; symmetry.
+- **Ahead:** five spray patterns, the pooling marker, tilt-led calligraphy, and the pressure and tilt curves.
+
+## Pencil grades (2.4, issue #393): done on its branch, waits for the device
+
+The Pencil's chips are grades (2H, HB, 2B, 4B, 6B; DESIGN.md, "Quick sizes"). The grade table's values are first
+picks, the owner's to tune on the Scribe and the Manta; the mechanical pencil keeps lead widths. Not decided: more
+grades (4H, 8B) past the card's five chips.
+
 ## Files' Empty trash (2.3, issue #330): what waits
 
 Built: the Trash place's Empty trash chip, its question (how many entries and how much space), the background job that

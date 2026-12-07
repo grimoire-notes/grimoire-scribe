@@ -6854,9 +6854,10 @@ fn size_step(a: &mut App, larger: bool) {
         quicksize_apply(t, p, i);
         ed(a).qs_save = 1;
     }
-    let size = quicksize_mm_label(a.settings.tools[t.0 as usize].size_max_mm);
+    let size = quicksize_value_label(t, &a.settings.tools[t.0 as usize]);
     // TRANSLATORS: a short toast (about 1700 px at 44 px in bold; up 1.2 s) after a key or a button stepped the pen
-    // in use to the next of its quick sizes; %s is the width as the sizes card writes it ("0.5 mm").
+    // in use to the next of its quick sizes; %s is the width as the sizes card writes it ("0.5 mm"), or the
+    // Pencil's grade ("2B").
     app_toast(a, &cformat!(tr("Size: %s"), &size), 1200);
 }
 
@@ -15430,7 +15431,7 @@ mod tests {
     }
 
     /// The size keys (2.2). A step sets the pen in use's next chip as a tap on it would (a setting, written a pass
-    /// later) and says the size in a short toast, the card's millimetres; at an end the size stays and the toast
+    /// later) and says the size in a short toast, the card's millimetres (the Pencil's grade, #393); at an end the size stays and the toast
     /// still says it. The eraser steps through its own chips. With Select mode on (the lasso has no size) nothing
     /// changes and no toast shows. quick-size's card goes beside the pen in use's button (the tool button while it
     /// shows that pen, a pinned pen, the eraser) or beside the folded box, and with Select mode on nowhere.
@@ -15443,28 +15444,28 @@ mod tests {
         a.settings.current_tool = TOOL_PENCIL;
         quicksize_apply(TOOL_PENCIL, &mut a.settings.tools[TOOL_PENCIL.0 as usize], 1);
         size_step(&mut a, true);
-        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.5, "Size: 0.5 mm"));
+        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.45, "Size: 2B"));
         assert_eq!(ed_ref(&a).qs_save, 1);
         assert!(a.toast_visible && a.toast_until.wrapping_sub(now_ms()) <= 1200);
-        for (want, toast) in [(0.7, "Size: 0.7 mm"), (1.0, "Size: 1 mm"), (1.0, "Size: 1 mm"), (1.0, "Size: 1 mm")] {
+        for (want, toast) in [(0.55, "Size: 4B"), (0.7, "Size: 6B"), (0.7, "Size: 6B"), (0.7, "Size: 6B")] {
             size_step(&mut a, true);
             assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (want, toast));
         }
         for _ in 0..6 {
             size_step(&mut a, false);
         }
-        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.25, "Size: 0.25 mm"));
+        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.28, "Size: 2H"));
         a.settings.current_tool = TOOL_ERASER;
         quicksize_apply(TOOL_ERASER, &mut a.settings.tools[TOOL_ERASER.0 as usize], 3);
         size_step(&mut a, true);
         assert_eq!((max(&a, TOOL_ERASER), a.toast.as_str()), (12.0, "Size: 12 mm"));
-        assert_eq!(max(&a, TOOL_PENCIL), 0.25);
+        assert_eq!(max(&a, TOOL_PENCIL), 0.28);
         // Select mode: nothing at all
         a.settings.current_tool = TOOL_PENCIL;
         app_toast(&mut a, "before", 3000);
         ed(&mut a).sel.state = SelState::Armed;
         size_step(&mut a, true);
-        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.25, "before"));
+        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.28, "before"));
         // quick-size's place
         let hit = |id: i32, arg: i32, x: i32| Hit { r: Rect { x, y: 400, w: 112, h: 112 }, id, arg };
         let s = ed(&mut a);
