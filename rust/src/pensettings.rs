@@ -739,8 +739,8 @@ fn draw_all(a: &mut App) {
         return;
     }
     // What the eraser does (settings.ini eraser_mode; its button in the editor, the pen's eraser
-    // end, the pen's button set to erase): two choices right of the row's name, where a slider row
-    // has its name and its track.
+    // end, the pen's button set to erase): three choices right of the row's name, where a slider row
+    // has its name and its track (Area, the third, since 2.4).
     let eraser_mode = a.settings.eraser_mode;
     let App { screen: c, ps, .. } = &mut *a;
     let s = ps.as_deref_mut().expect("Pen feel's state");
@@ -748,22 +748,26 @@ fn draw_all(a: &mut App) {
     let row = if short { Rect { x: lay.list.x, y: y + ui_px(24.0), w: lay.list.w, h: ui_px(120.0) } } else { Rect { x: m, y: y + ui_px(24.0), w: aw - 2 * m, h: ui_px(120.0) } };
     let name_w = row.w * 42 / 100;
     // TRANSLATORS: Pen feel's eraser tab: the name of the row that picks how the eraser works, left
-    // of its two choices, as a slider's name is left of it (720 px at 44 px, or two lines at 34 px).
+    // of its three choices, as a slider's name is left of it (720 px at 44 px, or two lines at 34 px).
     let name = tr("Eraser:");
     ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect { x: row.x, y: row.y, w: name_w - ui_px(16.0), h: row.h }, name, 2, false, 0);
-    const MODES: [&str; 2] = [
-        // TRANSLATORS: the first choice of Pen feel's Eraser row: the eraser takes every stroke it
-        // touches away whole (as before 1.1). 468 px at 44 px, or two lines at 34 px.
+    const MODES: [&str; 3] = [
+        // TRANSLATORS: the first choice of Pen feel's Eraser row of three: the eraser takes every
+        // stroke it touches away whole (as before 1.1). 308 px at 44 px on a Scribe upright, or two
+        // lines at 34 px; 163 px in the narrowest window, two lines at 34 px.
         nc_("eraser", "Whole strokes"),
         // TRANSLATORS: the second choice of Pen feel's Eraser row: the eraser takes away only what
-        // it touches, as white ink does, keeping the paper's lines (468 px at 44 px).
+        // it touches, as white ink does, keeping the paper's lines (308 px at 44 px, 163 px narrowest).
         nc_("eraser", "Precise"),
+        // TRANSLATORS: the third choice of Pen feel's Eraser row (2.4): the eraser draws a loop, and
+        // what the loop goes around is erased when the pen lifts (308 px at 44 px, 163 px narrowest).
+        nc_("eraser", "Area"),
     ];
-    // The two choices are one card divided into segments, as the tools are: the one in use is its
-    // dark segment, and one rule separates them.
+    // The three choices are one card divided into segments, as the tools are: the one in use is its
+    // dark segment, and a rule separates each from the next.
     let strip = Rect { x: row.x + name_w, y: row.y, w: row.w - name_w, h: row.h };
-    let segs = crate::library::settings_strip(c, strip, 2, eraser_mode);
-    for i in 0..2 {
+    let segs = crate::library::settings_strip(c, strip, MODES.len() as i32, eraser_mode);
+    for i in 0..MODES.len() as i32 {
         let r = segs[i as usize];
         let on = eraser_mode == i;
         ui_text(
@@ -784,6 +788,9 @@ fn draw_all(a: &mut App) {
     let mut note = tr("The eraser removes whole strokes; harder pressure = bigger reach.");
     // TRANSLATORS: under Pen feel's Eraser row while the precise eraser is picked (1760 px at 44 px).
     if eraser_mode == 1 { note = tr("The eraser takes away only what it touches; harder pressure = bigger reach."); }
+    // TRANSLATORS: under Pen feel's Eraser row while Area is picked (1760 px at 44 px): in a notebook the eraser
+    // draws a loop, and what it goes around is erased when the pen lifts; this test pad tries it as Whole strokes.
+    if eraser_mode == 2 { note = tr("The eraser erases what a loop drawn with it goes around; this pad takes whole strokes."); }
     if short {
         // (the sliders' column: a note longer than it drops to the smaller size, then to more lines)
         let lh = font_ascent(FontFace::Regular, ui_small_size()) + font_descent(FontFace::Regular, ui_small_size());
@@ -1479,6 +1486,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The Eraser row's three choices (Area since 2.4, issue #399) fit their segments, and the row's name and note
+    // theirs, at every screen size the scenarios test, upright and sideways, in every look and language, with each
+    // choice picked: drawn, the fit check (font_set_overflow_hook, make l10n-check's) hears of none of them cut
+    // short, and nothing on the screen overlaps (clashes). The room each choice has prints with --nocapture.
+    #[test]
+    fn the_eraser_rows_three_choices_fit() {
+        thread_local! {
+            static CUTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        fn hear(text: &str, _need: i32, _have: i32) {
+            CUTS.with(|c| c.borrow_mut().push(text.to_string()));
+        }
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        font_set_overflow_hook(Some(hear));
+        const STYLES: [(UiTheme, usize); 5] = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+        let langs: Vec<&str> = (0..crate::i18n::i18n_language_count()).filter_map(crate::i18n::i18n_language_code).collect();
+        for (w, h) in [(1860, 2480), (1986, 2648), (1404, 1872)] {
+            for (w, h) in [(w, h), (h, w)] {
+                let mut a = App { w, h, dpi: 300.0, ..Default::default() };
+                assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+                settings_default(&mut a.settings);
+                pensettings_init(&mut a);
+                st(&mut a).tab = TOOL_ERASER;
+                for (theme, family) in STYLES {
+                    ui_set_theme(theme);
+                    font_set_family(family);
+                    for &lang in &langs {
+                        i18n_set(lang);
+                        for mode in 0..3 {
+                            a.settings.eraser_mode = mode;
+                            CUTS.with(|c| c.borrow_mut().clear());
+                            pensettings_enter(&mut a);
+                            let s = st(&mut a);
+                            let segs: Vec<Rect> = s.hits.h.iter().filter(|x| x.id == H_ERASER_MODE).map(|x| x.r).collect();
+                            assert_eq!(segs.len(), 3, "{w}x{h}");
+                            assert!(rect_contains_rect(s.eraser_row, segs[0]) && rect_contains_rect(s.eraser_row, segs[2]));
+                            let clash = clashes(s, w, h);
+                            assert!(clash.is_empty(), "{w}x{h} {theme:?} {family} {lang} mode {mode}: {clash:?}");
+                            let mut ours: Vec<&str> = ["Whole strokes", "Precise", "Area"].iter().map(|m| c_("eraser", m)).collect();
+                            ours.extend([
+                                tr("Eraser:"),
+                                tr("The eraser removes whole strokes; harder pressure = bigger reach."),
+                                tr("The eraser takes away only what it touches; harder pressure = bigger reach."),
+                                tr("The eraser erases what a loop drawn with it goes around; this pad takes whole strokes."),
+                            ]);
+                            let cut: Vec<String> = CUTS.with(|c| c.borrow().iter().filter(|t| ours.contains(&t.as_str())).cloned().collect());
+                            assert!(cut.is_empty(), "{w}x{h} {theme:?} {family} {lang} mode {mode}: cut short {cut:?}");
+                            if theme == UiTheme::Gothic && lang == "en" && mode == 0 {
+                                println!("{w}x{h}: each choice {} px wide, its label {} px", segs[0].w, segs[0].w - 2 * ui_px(16.0));
+                            }
+                        }
+                    }
+                }
+                pensettings_free(&mut a);
+            }
+        }
+        font_set_overflow_hook(None);
+        font_set_family(0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
     }
 
     // Ctrl+S in Pen feel writes the settings, with no toast since the owner's toast pass (2026-11-04): a setting

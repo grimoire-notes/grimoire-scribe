@@ -156,6 +156,10 @@ pub(super) struct SelMode {
     /// entered by a finger's hold and nothing of the mode drawn yet (the panel still shows the pen): leaving
     /// it so redraws nothing
     quiet: bool,
+    /// borrowed by the eraser's Area loop (issue #399, sel_area_begin): its lasso is the loop, judged in exact
+    /// area, and its lift deletes what it encloses instead of selecting it; the mode shows nothing of itself (no
+    /// bar, no outline, the panel's pen kept) and ends with the contact
+    pub(super) area: bool,
     /// the live preview of the lasso being drawn (docs/beta2/PIXEL-LASSO.md 2): what it would select now,
     /// a halo on that ink; None when the page could not be read, or an edit made it stale
     live: Option<Box<LassoLive>>,
@@ -385,8 +389,8 @@ fn view_page(a: &App) -> Rect {
 /// a drag moves it).
 fn overlay_rect(a: &App) -> Rect {
     let m = sel_ref(a);
-    if !matches!(m.state, SelState::Selected | SelState::Dragging | SelState::Armed) {
-        return RECT_EMPTY;
+    if !matches!(m.state, SelState::Selected | SelState::Dragging | SelState::Armed) || m.area {
+        return RECT_EMPTY; // (the eraser's Area loop has no overlay: nothing of Select mode shows)
     }
     let mut r = if bar_hidden(m) { RECT_EMPTY } else { m.bar };
     if m.state != SelState::Armed && !rect_is_empty(m.box_) {
@@ -838,10 +842,11 @@ pub(super) fn sel_hold_reset(s: &mut EditorState) {
 }
 
 /// Select mode a held button entered ends once it is let go and nothing is selected (a lasso still being
-/// drawn finishes first); so does one a finger's hold entered, once nothing is selected.
+/// drawn finishes first); so does one a finger's hold entered, once nothing is selected, and one the
+/// eraser's Area loop borrowed, once its loop is done.
 fn sel_settle_hold(a: &mut App) {
     let m = sel_ref(a);
-    if ((m.by_hold && !m.holding) || m.by_finger) && m.state == SelState::Armed {
+    if ((m.by_hold && !m.holding) || m.by_finger || m.area) && m.state == SelState::Armed {
         sel_off(a);
     }
 }
@@ -899,10 +904,48 @@ pub(super) fn sel_drop(s: &mut EditorState) {
         if s.owner == Owner::Select {
             s.owner = Owner::None;
         }
-        let keep = !s.sel.by_finger;
+        let keep = !s.sel.by_finger && !s.sel.area;
         let (by_hold, holding) = (s.sel.by_hold, s.sel.holding);
         s.sel = SelMode { state: if keep { SelState::Armed } else { SelState::Off }, by_hold, holding, ..Default::default() };
     }
+}
+
+// ---- the eraser's Area mode (issue #399) ----
+
+/// The eraser's Area mode (settings.ini eraser_mode 2): a pen contact the eraser starts on the page (its button, the
+/// pen's eraser end, the pen's button set to erase, Erase while held; draw_begin) draws a loop as Select mode's lasso
+/// does, with its live preview in exact area, its halo on what will go. At the lift what the loop encloses goes as
+/// that lasso's Delete takes it (lasso_done, area_erase): one undo step, crossing strokes cut along the loop, the
+/// erasing over the ink left as it is. A loop around nothing does nothing. The loop closes from the lift back to
+/// where it began, as the lasso does (Lasso::new). Select mode is borrowed for the contact alone, quietly: no bar,
+/// no outline, the panel's pen kept (sel_mode_shown), no paste on a still pen (sel_tick); it ends with the contact
+/// whatever happened (sel_settle_hold), and a contact cancelled (its lift lost, sleep) erases nothing.
+pub(super) fn sel_area_begin(a: &mut App, ev: &InEvent) {
+    let dpi = a.dpi;
+    let s = ed(a);
+    s.sel = SelMode { area: true, quiet: true, ..Default::default() };
+    let (mut px, mut py) = (0.0, 0.0);
+    to_page(s, ev.x, ev.y, &mut px, &mut py);
+    lasso_begin_at(s, px, py, false, ev.t_ms, dpi);
+    s.owner = Owner::Select;
+}
+
+/// The Area loop lifted around ink it took (`n` strokes, `ncut` of them cut, now the selection): Delete takes it
+/// off, one undo step, and the borrowed Select mode ends. One Ui refresh covers the loop, its preview's refreshes
+/// and the place the ink left (`drawn`, the lift's; sel_delete's and sel_off's rects join in the one flush).
+fn area_erase(a: &mut App, drawn: Rect, n: usize, ncut: usize) {
+    let s = ed(a);
+    s.sel.lift_rect = drawn;
+    s.sel.lasso_rect = drawn; // (sel_off draws the loop away with the mode)
+    let done = sel_delete(a, false);
+    qlog!("eraser: area n=%d cut=%d erased=%d", n as i32, ncut as i32, done as i32);
+    sel_off(a); // (when Delete was refused: the mode ends all the same)
+}
+
+/// Whether Select mode shows itself now (the panel's tool button as the lasso, its pens unselected): on, and not
+/// borrowed by the eraser's Area loop, which keeps the panel as it was.
+pub(super) fn sel_mode_shown(s: &EditorState) -> bool {
+    s.sel.state != SelState::Off && !s.sel.area
 }
 
 // ---- the pointer ----
@@ -1037,6 +1080,7 @@ fn lasso_begin_at(s: &mut EditorState, px: f32, py: f32, finger: bool, t: u32, d
     // Shift held on a paired keyboard as the lasso begins flips the mode for this lasso; Alt (Option on an
     // Apple keyboard) does too
     s.sel.exact = exact_mode() != (hidkeys_mods_held() & (KEYMOD_SHIFT | KEYMOD_ALT) != 0);
+    s.sel.exact |= s.sel.area; // (the eraser's Area loop always erases exactly what it encloses)
     s.sel.kept.clear();
     s.sel.plan.clear();
     s.sel.visible.borrow_mut().clear();
@@ -1696,7 +1740,7 @@ fn lasso_done(a: &mut App) {
     let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid).copied().collect();
     let t0 = now_ms();
     let mut reused = false;
-    let exact = s.sel.exact;
+    let exact = s.sel.exact || s.sel.area;
     let picked = match (&lasso, s.open_page()) {
         (Some(l), Some(p)) => {
             let on = match live.as_deref().filter(|lv| lv.holds(p)) {
@@ -1727,6 +1771,12 @@ fn lasso_done(a: &mut App) {
     let Some((plan, _)) = picked.filter(|(plan, _)| !plan.is_empty() && !unseen) else {
         ed(a).sel.lift_rect = drawn;
         redraw(a, drawn, RefreshMode::Ui);
+        if sel_ref(a).area {
+            // (the eraser's loop around nothing: nothing erased, no undo step and no toast; its Select mode ends)
+            qlog!("eraser: area n=0");
+            sel_settle_hold(a);
+            return;
+        }
         if erasure_there && !unseen {
             // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a lasso in Select mode went
             // around only white ink or eraser marks, which are not objects: they move with the ink they cover.
@@ -1753,6 +1803,10 @@ fn lasso_done(a: &mut App) {
     sel_take(s, plan, &page_links, pts);
     s.sel.visible_key.set(key);
     s.sel.visible.borrow_mut().extend(handed);
+    if s.sel.area {
+        area_erase(a, drawn, n, ncut);
+        return;
+    }
     qlog!("lasso: select n=%d cut=%d links=%d exact=%d ms=%u", n as i32, ncut as i32, s.sel.links.len() as i32, exact as i32, ms);
     let quiet = std::mem::take(&mut s.sel.quiet);
     layout_bar(a);
@@ -2906,7 +2960,7 @@ pub(super) fn sel_tick(a: &mut App, now: u32) {
     drag_tick(a, now);
     preview_tick(a, now);
     let m = sel_ref(a);
-    if m.state != SelState::Lasso || m.finger || !m.still || now.wrapping_sub(m.down_at) < HOLD_MS || ed_ref(a).owner != Owner::Select {
+    if m.state != SelState::Lasso || m.finger || m.area || !m.still || now.wrapping_sub(m.down_at) < HOLD_MS || ed_ref(a).owner != Owner::Select {
         return;
     }
     if !clipboard_has() {

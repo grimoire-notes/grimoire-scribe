@@ -1346,7 +1346,7 @@ fn draws_white(st: &Settings, t: ToolKind) -> bool {
 // A pen's button on the panel (the tool button's, or a pinned one's), selected while it is the pen
 // in use, hollow while that draws white.
 fn draw_pen_button(c: &mut Canvas, st: &Settings, s: &mut EditorState, r: Rect, t: ToolKind) {
-    if s.sel.state != SelState::Off {
+    if sel_mode_shown(s) {
         ui_button(c, r, ui_tool_icon(t.0), "", ButtonStyle::Plain);
     } else if draws_white(st, t) {
         ui_button_hollow(c, r, ui_tool_icon(t.0), ButtonStyle::Selected);
@@ -1370,7 +1370,7 @@ fn draw_panel(a: &mut App) {
         ui_frame(c, p, ui_px(22.0), 0, false, ui_px(2.0));
         let mut ir = rect_inflate(p, -ui_px(20.0));
         ir.h -= ui_px(12.0);
-        if s.sel.state != SelState::Off {
+        if sel_mode_shown(s) {
             ui_icon(c, IconKind::Lasso, ir, 0);
         } else if draws_white(st, st.current_tool) {
             ui_icon_hollow(c, ui_tool_icon(st.current_tool.0), ir, 0, 255);
@@ -1421,7 +1421,7 @@ fn draw_panel(a: &mut App) {
     };
     // (Select mode on: the tool button shows the lasso, selected, so the panel says the pen draws a lasso;
     // a tap still opens the picker, where a pen leaves Select mode)
-    let selecting = s.sel.state != SelState::Off;
+    let selecting = sel_mode_shown(s);
     let dt_sel = dt_sel && !selecting;
     if selecting {
         ui_button(c, rt, IconKind::Lasso, "", ButtonStyle::Selected);
@@ -5297,6 +5297,12 @@ fn draw_begin(a: &mut App, ev: &InEvent) {
     if ps.act == PenAct::White && st.current_tool == TOOL_ERASER {
         ps.tool = eraser_back(st);
     }
+    if ps.act == PenAct::Area {
+        // The eraser's Area mode (issue #399): the contact draws a loop as Select mode's lasso does, and what it
+        // encloses goes at the lift, one undo step (select.rs sel_area_begin). Never ink, nor live ink.
+        sel_area_begin(a, ev);
+        return;
+    }
     if ps.act == PenAct::Whole {
         s.owner = Owner::Erase;
         step_begin(s, true); // (the sweep draws the page again as it goes: base keeps it as it was)
@@ -5903,6 +5909,9 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
     let momentary = (ev.side_button && pb_momentary(a, PenBtn::Button))
         || (ev.side_button2 && pb_momentary(a, PenBtn::Button2));
     let mut ps = pen_stroke(st, ev.eraser || s.hold_eraser || momentary, ev.side_button);
+    if ps.act == PenAct::Area {
+        return; // (the eraser's Area loop draws no ink: the app draws the loop, as the lasso's)
+    }
     if ps.act == PenAct::White && st.current_tool == TOOL_ERASER {
         ps.tool = eraser_back(st);
     }
@@ -11230,13 +11239,21 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         let c = ed(a).collapsed;
         set_collapsed(a, !c);
     } else if action == SHORTCUT_ERASER_MODE {
-        a.settings.eraser_mode = if a.settings.eraser_mode == 1 { 0 } else { 1 };
+        // Whole strokes, Precise and Area in turn (Area since 2.4, issue #399); a value past them (none is kept in
+        // memory: settings.ini's is read into 0 to 2) starts the round again.
+        a.settings.eraser_mode = if (0..2).contains(&a.settings.eraser_mode) { a.settings.eraser_mode + 1 } else { 0 };
         settings_save(&a.settings);
         let mut msg = String::new();
+        let name = match a.settings.eraser_mode {
+            1 => c_("eraser", "Precise"),
+            // TRANSLATORS: the eraser's third mode in the toast "Eraser: %s" a controller's button shows (2.4): the
+            // eraser draws a loop, and what the loop goes around is erased when the pen lifts. As Pen feel names it.
+            2 => c_("eraser", "Area"),
+            _ => c_("eraser", "Whole strokes"),
+        };
         // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a controller's button
-        // changed the eraser to the one named, as Pen feel names it: Whole strokes or Precise.
-        csnprintf!(&mut msg, 160, tr("Eraser: %s"),
-                   if a.settings.eraser_mode == 1 { c_("eraser", "Precise") } else { c_("eraser", "Whole strokes") });
+        // changed the eraser to the one named, as Pen feel names it: Whole strokes, Precise or Area.
+        csnprintf!(&mut msg, 160, tr("Eraser: %s"), name);
         app_toast(a, &msg, 1500);
     } else if action == SHORTCUT_WHITE {
         a.settings.white = !a.settings.white;
@@ -16664,6 +16681,143 @@ mod tests {
         // a held select under the open bar does nothing either
         pb_out(&mut a, PbOut::HoldBegin(PenBtn::Button), 2400);
         assert!(!ed_ref(&a).sel.holding);
+    }
+
+    // A pen event of the pen's eraser end (screen px).
+    fn eraser_event(a: &mut App, type_: InType, x: f32, y: f32, t_ms: u32) {
+        if matches!(type_, InType::PenUp | InType::PenLeave) { app_pen_feedback_end(a); }
+        editor_event(a, &InEvent { type_, eraser: true, x, y, t_ms, ..Default::default() });
+    }
+
+    // The eraser's Area mode (issue #399): a contact of the eraser (its button picked, the pen's eraser end) draws a
+    // loop with no ink and no early live ink, Select mode borrowed quietly (no bar, the panel's pen kept), its preview
+    // haloing what will go; at the lift what the loop encloses is gone, one undo step that undo and redo take back and
+    // forth, the ink outside kept; a loop around nothing is no step; a cancelled loop erases nothing.
+    #[test]
+    fn eraser_area_erases_what_its_loop_encloses() {
+        let mut a = fshape_app();
+        a.settings.eraser_mode = 2;
+        a.settings.current_tool = TOOL_ERASER;
+        let strokes = |a: &App| ed_ref(a).open_page().unwrap().strokes.len();
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        to_page(ed(&mut a), 400.0, 1100.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        assert_eq!(strokes(&a), 4);
+        let depth = undo_depth(&mut a);
+        // no early live ink for the loop
+        let ev = InEvent { type_: InType::PenDown, x: 300.0, y: 500.0, ..Default::default() };
+        let mut style = LiveStyle::default();
+        editor_live_style(&a, &ev, &mut style);
+        assert_eq!(style.enabled, 0);
+        let canvas = ed_ref(&a).page_canvas.px.clone();
+        pen_event(&mut a, InType::PenDown, false, 300.0, 500.0, 1000);
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Lasso);
+        assert!(s.sel.area && s.sel.exact, "the loop judges in exact area");
+        assert_eq!(s.owner, Owner::Select);
+        assert!(editor_pen_not_ink(&a));
+        assert!(!sel_mode_shown(ed_ref(&a)));
+        let ring = [(400.0, 495.0), (500.0, 500.0), (505.0, 600.0), (500.0, 700.0), (400.0, 705.0), (300.0, 700.0), (295.0, 600.0), (300.0, 510.0)];
+        for (k, &(x, y)) in ring.iter().enumerate() {
+            pen_event(&mut a, InType::PenMove, false, x, y, 1010 + 10 * k as u32);
+        }
+        // the preview halos the word the loop goes around (a pause folds it in), and no hold pastes
+        editor_tick(&mut a, 1090 + HOLD_MS + 100);
+        assert_eq!(sel_probe(&a, "halo").as_deref(), Some("2"));
+        assert_eq!(ed_ref(&a).sel.state, SelState::Lasso);
+        // the panel drawn now keeps the pen, not Select mode's lasso
+        repaint_panel(&mut a, RefreshMode::Ui);
+        assert_ne!(ed_ref(&a).tool_button_shows, TB_SELECT);
+        assert_eq!(ed_ref(&a).page_canvas.px, canvas, "the loop draws no ink on the page");
+        assert_eq!(strokes(&a), 4);
+        pen_event(&mut a, InType::PenUp, false, 300.0, 510.0, 1300);
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Off);
+        assert!(!s.sel.area);
+        assert_eq!(s.owner, Owner::None);
+        assert_eq!(strokes(&a), 2, "the word inside went, the one below stayed");
+        assert!(ed_ref(&a).open_page().unwrap().strokes.iter().all(|st| st.bbox.y > 900));
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        assert!(!bar_drawn(&a), "no bar");
+        undo_redo(&mut a, true);
+        assert_eq!(strokes(&a), 4);
+        undo_redo(&mut a, false);
+        assert_eq!(strokes(&a), 2);
+        // a loop around nothing: nothing erased, no step
+        let depth = undo_depth(&mut a);
+        sel_lasso(&mut a, 800.0, 1100.0, 60.0, false, 2000);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        assert_eq!((strokes(&a), undo_depth(&mut a)), (2, depth));
+        // a loop cancelled (its lift lost): nothing erased, no step
+        eraser_event(&mut a, InType::PenDown, 300.0, 1000.0, 3000);
+        for (k, &(x, y)) in ring.iter().enumerate() {
+            eraser_event(&mut a, InType::PenMove, x, y + 500.0, 3010 + 10 * k as u32);
+        }
+        owner_cancel(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        assert_eq!((strokes(&a), undo_depth(&mut a)), (2, depth));
+        // the pen's eraser end with a pen picked is the Area eraser too
+        a.settings.current_tool = TOOL_BALLPOINT;
+        eraser_event(&mut a, InType::PenDown, 300.0, 1000.0, 4000);
+        assert!(ed_ref(&a).sel.area);
+        for (k, &(x, y)) in ring.iter().enumerate() {
+            eraser_event(&mut a, InType::PenMove, x, y + 500.0, 4010 + 10 * k as u32);
+        }
+        eraser_event(&mut a, InType::PenUp, 300.0, 1010.0, 4200);
+        assert_eq!((strokes(&a), undo_depth(&mut a)), (0, depth + 1));
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+    }
+
+    // The loop cuts a stroke it crosses as the exact-area lasso does: the part inside goes, the part outside stays
+    // where it was, in the one step.
+    #[test]
+    fn eraser_area_cuts_what_its_loop_crosses() {
+        let mut a = fshape_app();
+        a.settings.eraser_mode = 2;
+        a.settings.current_tool = TOOL_ERASER;
+        let s = ed(&mut a);
+        let ip = s.page_ix().unwrap();
+        let page = s.hist[ip].page.as_deref_mut().unwrap();
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_BALLPOINT, &mut prm);
+        let mut st = stroke_new(TOOL_BALLPOINT, &prm, 0x400);
+        for i in 0..40 {
+            stroke_append(&mut st, &PenSample { x: 200.0 + 15.0 * i as f32, y: 600.0, pressure: 0.6, ..Default::default() }, 300.0);
+        }
+        page_add(page, st);
+        render_page_full(&mut a);
+        let depth = undo_depth(&mut a);
+        // a loop around the stroke's left half (page x 200 to about 480)
+        let (x0, y0) = on_screen(&a, 150.0, 500.0);
+        let (x1, y1) = on_screen(&a, 480.0, 700.0);
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 1000);
+        for (k, &(x, y)) in [(x1, y0), (x1, y1), (x0, y1), (x0, y0 + 5.0)].iter().enumerate() {
+            pen_event(&mut a, InType::PenMove, false, x, y, 1010 + 10 * k as u32);
+        }
+        pen_event(&mut a, InType::PenUp, false, x0, y0 + 5.0, 1100);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.len(), 1, "the outside piece stays");
+        assert!(p.strokes[0].bbox.x > 470 && p.strokes[0].bbox.x + p.strokes[0].bbox.w > 780, "{:?}", p.strokes[0].bbox);
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        undo_redo(&mut a, true);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.len(), 1);
+        assert!(p.strokes[0].bbox.x < 210, "the whole stroke back");
+    }
+
+    // The eraser-mode action goes round the three modes, a toast naming each.
+    #[test]
+    fn eraser_mode_action_cycles_the_three_modes() {
+        let mut a = fshape_app();
+        a.settings.eraser_mode = 0;
+        for (want, name) in [(1, "Eraser: Precise"), (2, "Eraser: Area"), (0, "Eraser: Whole strokes")] {
+            assert!(editor_shortcut_at(&mut a, SHORTCUT_ERASER_MODE, 500.0, 700.0, ActionSrc::Key));
+            assert_eq!(a.settings.eraser_mode, want);
+            assert!(a.toast_visible);
+            assert_eq!(a.toast.as_str(), name);
+        }
     }
 
     #[test]
