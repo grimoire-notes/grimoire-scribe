@@ -867,6 +867,55 @@ fn saved_pens() {
     unlink(&path);
 }
 
+// A saved pen holding the Shader (2.4, #397 with #400): saved while the Highlighter's Shader tip is the pen in use, it
+// records tool 12 (settings.ini `saved_pen.N.tool=shader`, the Shader's own pen feel) and reads back the same. Picked
+// while the Highlighter is at its edge, it makes the Shader the Highlighter's tip again (settings_highlighter_tip_set:
+// the pen in use, the tool button and a pinned Highlighter) with its saved feel, and is the pen in use; a saved
+// Highlighter picked then gives the edge back. Its cell shows the Shader (its icon and, unnamed, its name).
+fn saved_pen_holds_the_shader() {
+    let path = format!("{}/settings.ini", store_root());
+    let mut s = Settings::default();
+    settings_default(&mut s);
+    check!(saved_pen_tool_ok(TOOL_SHADER) && saved_pen_tool_ok(TOOL_HIGHLIGHTER) && !saved_pen_tool_ok(TOOL_ERASER));
+    settings_highlighter_tip_set(&mut s, TOOL_SHADER);
+    s.current_tool = settings_tool_pen(&s, TOOL_HIGHLIGHTER);
+    s.draw_tool = s.current_tool;
+    s.tools[TOOL_SHADER.0 as usize].size_max_mm = 9.0;
+    check!(s.current_tool == TOOL_SHADER);
+    check!(settings_saved_add(&mut s, "Wash") == Some(1));
+    check!(s.saved[0].tool == TOOL_SHADER && s.saved[0].tip == brush_tip_current(TOOL_SHADER) && settings_saved_in_use(&s, 1));
+    check!(settings_saved_value(&s, 1, "tool").as_deref() == Some("shader"));
+    // The edge again, a pinned Highlighter, another pen in use and on the tool button.
+    settings_highlighter_tip_set(&mut s, TOOL_HIGHLIGHTER);
+    s.current_tool = TOOL_HIGHLIGHTER;
+    check!(settings_saved_add(&mut s, "Edge") == Some(2));
+    check!(settings_toggle_pin(&mut s, TOOL_HIGHLIGHTER) && s.pins[0] == TOOL_HIGHLIGHTER);
+    s.current_tool = TOOL_PENCIL;
+    s.draw_tool = TOOL_PENCIL;
+    s.tools[TOOL_SHADER.0 as usize].size_max_mm = 5.0;
+    check!(!settings_saved_in_use(&s, 1) && settings_tool_pen(&s, TOOL_HIGHLIGHTER) == TOOL_HIGHLIGHTER);
+    // Picked: the Shader is the Highlighter's tip again, everywhere the Highlighter is, and the pen in use.
+    check!(settings_saved_pick(&mut s, 1));
+    check!(s.highlighter_tip == 1 && settings_tool_pen(&s, TOOL_HIGHLIGHTER) == TOOL_SHADER && s.pins[0] == TOOL_SHADER);
+    check!(s.current_tool == TOOL_SHADER && settings_saved_in_use(&s, 1) && !settings_saved_in_use(&s, 2));
+    check_near!(s.tools[TOOL_SHADER.0 as usize].size_max_mm, 9.0f32, 1e-6);
+    // (the pinned Highlighter shows it: the tool button keeps its pen)
+    check!(s.draw_tool == TOOL_PENCIL);
+    // The saved Highlighter: its edge back.
+    check!(settings_saved_pick(&mut s, 2) && s.highlighter_tip == 0 && s.current_tool == TOOL_HIGHLIGHTER && s.pins[0] == TOOL_HIGHLIGHTER);
+    // Written and read back: tool=shader, the same pen.
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "saved_pen.1.tool=shader") && has_pins_line(&path, "saved_pen.1.size_max_mm=9.0000"));
+    let mut back = Settings::default();
+    check!(settings_load(&mut back) == 0 && settings_saved_count(&back) == 2 && back.saved[..2] == s.saved[..2]);
+    check!(settings_saved_pick(&mut back, 1) && back.current_tool == TOOL_SHADER && back.highlighter_tip == 1);
+    // Its cell: the Shader's icon, and its name for a pen saved unnamed.
+    check!(ui_tool_icon(back.saved[0].tool.0) == IconKind::Shader);
+    let mut unnamed = back.saved[0];
+    unnamed.name = Default::default();
+    check!(savedpens_label(&unnamed) == tool_label(TOOL_SHADER));
+    unlink(&path);
+}
+
 // settings.ini's before_eraser: the pen in use when the eraser was picked, -1 for none. A pen this
 // version lacks, the eraser or no number is none, and the line goes back as it was until it changes.
 fn before_eraser() {
@@ -1955,6 +2004,7 @@ fn test_store() {
     run!(pen_defaults_from_device);
     run!(panel_tools);
     run!(saved_pens);
+    run!(saved_pen_holds_the_shader);
     run!(before_eraser);
     run!(status_corner_keys);
     run!(shape_preferences_and_retired_bar_migration);

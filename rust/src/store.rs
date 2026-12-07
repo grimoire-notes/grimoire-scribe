@@ -6081,9 +6081,10 @@ pub fn settings_load(s: &mut Settings) -> i32 {
 // ---- saved pens (2.4, #397) ----
 
 /// Whether t is a pen a saved pen can be: a drawing tool the picker offers (never the eraser, which has its own
-/// button, nor the retired fineliner, which nothing offers).
+/// button, nor the retired fineliner, which nothing offers), the Shader among them: the Highlighter's tip since 2.4
+/// (#400), a tool of its own in memory, offered through the Highlighter.
 pub fn saved_pen_tool_ok(t: ToolKind) -> bool {
-    TOOL_ORDER[..TOOL_PENS].contains(&t)
+    TOOL_ORDER[..TOOL_PENS].contains(&t) || HIGHLIGHTER_TIPS.contains(&t)
 }
 
 /// A pen number as settings.ini writes it: 1 to SAVED_PEN_ID_MAX in plain digits (no sign, no leading zero, so
@@ -6297,14 +6298,18 @@ pub fn settings_saved_delete(s: &mut Settings, id: i32) -> bool {
 }
 
 /// Saved pen `id` made the pen in use: its thirteen fields written into its tool's own pen feel (clamped to their
-/// ranges), white ink on or off as it was saved, and its tool the pen in use. The tool button takes the tool unless
-/// the saved pen, or the tool itself, has a pin, which then shows it in use. Nothing else changes, and the saved pen
-/// stays as it was saved (Pen feel tunes the tool from there on). False for no such pen.
+/// ranges), white ink on or off as it was saved, and its tool the pen in use. A saved Shader (tool 12) or Highlighter
+/// makes that the Highlighter's tip first, wherever the Highlighter is (settings_highlighter_tip_set, #400). The tool
+/// button takes the tool unless the saved pen, or the tool itself, has a pin, which then shows it in use. Nothing else
+/// changes, and the saved pen stays as it was saved (Pen feel tunes the tool from there on). False for no such pen.
 pub fn settings_saved_pick(s: &mut Settings, id: i32) -> bool {
     let Some(i) = settings_saved_find(s, id) else { return false };
     let p = s.saved[i];
     if !saved_pen_tool_ok(p.tool) {
         return false;
+    }
+    if HIGHLIGHTER_TIPS.contains(&p.tool) {
+        settings_highlighter_tip_set(s, p.tool);
     }
     let t = &mut s.tools[p.tool.0 as usize];
     for pi in tool_param_table() {

@@ -4694,7 +4694,10 @@ button shows it) unless the saved pen or its tool is pinned, as a tool's pick do
 
 **The tip.** Recorded (`tip`, `brush_tip_current` when saved) but not applied: this build has no per-tool tip
 choice, so every stroke of a tool takes its one tip. The field is there so a later version with a tip choice
-can read the pens saved now.
+can read the pens saved now. The Highlighter's tips are tools of their own in memory (#400), so a saved pen holds the
+Shader as its tool (12, `shader`, the Shader's own pen feel): picked, it makes the Shader the Highlighter's tip
+again (`settings_highlighter_tip_set`: the pen in use, the tool button and a pinned Highlighter), as a saved
+Highlighter makes it the edge; its cell shows the Shader's icon and, unnamed, its name.
 
 **The picker's row.** Under the Symmetry row (which is under the ink row, 2.4, #401: the one section whose height
 changes goes last, so the rows above it keep their places), 16 px below it and as wide as the grid: a header 78 px
