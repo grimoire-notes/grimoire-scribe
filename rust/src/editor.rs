@@ -655,6 +655,15 @@ pub struct EditorState {
     /// number, 0 for none), and that the hold was just reached (the lift after it does nothing)
     sp_focus: i32,
     sp_held: bool,
+    /// The Saved pens section's scrolling on a short screen (2.4, the owner's yes of 2026-12-07): the first row of pens
+    /// shown, the rows shown and the rows there are (draw_tools sets both), and where the rows shown are; a press that
+    /// came down on them while some are hidden (sp_drag: the first row then), and that it went past the slop and
+    /// scrolled, so its lift picks nothing (sp_dragged).
+    sp_top: i32,
+    sp_rows: (i32, i32),
+    sp_view: Rect,
+    sp_drag: Option<i32>,
+    sp_dragged: bool,
     /// the keyboard naming a saved pen over the picker, and what it names: 0 the pen in use, saved as a new one, else
     /// the number of the saved pen it renames
     sp_kb: Keyboard,
@@ -3499,8 +3508,13 @@ fn draw_tools(a: &mut App) {
     let gridw = 2 * ui_px(520.0) + g;
     let inkh = ui_px(120.0);
     let w = gridw + 2 * ui_px(30.0);
-    // (and under the inks the Symmetry row, 2.4: g + inkh, then the saved pens' section, 2.4: savedpens.rs)
-    let h = ui_px(110.0) + rows * bh + (rows - 1) * g + g + inkh + (g + inkh) + savedpens_height(settings_saved_count(st)) + ui_px(40.0);
+    // (and under the inks the Symmetry row, 2.4: g + inkh, then the saved pens' section, 2.4: savedpens.rs, its rows of
+    // pens as many as the screen's height inside the margins has room for, the others scrolled to: savedpens_rows)
+    let base = ui_px(110.0) + rows * bh + (rows - 1) * g + g + inkh + (g + inkh) + savedpens_height(0) + ui_px(40.0);
+    let (shown, total) = savedpens_rows(settings_saved_count(st), ah - 2 * ui_px(10.0) - base);
+    s.sp_rows = (shown, total);
+    s.sp_top = clampi(s.sp_top, 0, total - shown);
+    let h = base + savedpens_height_rows(shown) - savedpens_height(0);
     let mut x = s.panel.x - w - ui_px(20.0);
     if x < ui_px(10.0) {
         x = s.panel.x + s.panel.w + ui_px(20.0);
@@ -3660,7 +3674,11 @@ fn draw_tools(a: &mut App) {
 /// on one shows its Rename and Delete (editor_tick).
 fn draw_saved_pens(c: &mut Canvas, st: &Settings, s: &mut EditorState, x: i32, y: i32, w: i32) {
     let n = settings_saved_count(st);
-    let l = savedpens_layout(x, y, w, n);
+    let (shown, total) = s.sp_rows;
+    let l = savedpens_layout_rows(x, y, w, n, s.sp_top, shown);
+    s.sp_view = l.rows;
+    // (the rows shown, on a screen too short for all of them: a bar in the picker's right margin beside them)
+    savedpens_draw_scroll(c, l.rows, x + w + ui_px(8.0), ui_px(8.0), s.sp_top, shown, total);
     let focus = if s.pin_mode { None } else { settings_saved_find(st, s.sp_focus) };
     if focus.is_some() {
         // TRANSLATORS: the button that renames a saved pen, in the tool picker's Saved pens row while one is held
@@ -3689,7 +3707,7 @@ fn draw_saved_pens(c: &mut Canvas, st: &Settings, s: &mut EditorState, x: i32, y
         let hs = ui_small_size();
         ui_text(c, FontFace::Caps, hs, hs * 0.8, Rect { x, y, w: sb.x - x - ui_px(16.0), h: sb.h }, savedpens_title(), 1, false, 0);
     }
-    for (i, r) in l.cells.iter().enumerate() {
+    for (i, r) in l.cells.iter().enumerate().filter(|(_, r)| !rect_is_empty(**r)) {
         let p = &st.saved[i];
         let stl = if Some(i) == focus {
             ButtonStyle::Primary
@@ -9814,7 +9832,7 @@ fn toggle_pin(a: &mut App, t: ToolKind) {
 // it go. The lift after a hold does nothing.
 fn tools_tap(a: &mut App) {
     let s = ed(a);
-    if std::mem::take(&mut s.sp_held) {
+    if std::mem::take(&mut s.sp_held) || std::mem::take(&mut s.sp_dragged) {
         return;
     }
     let p = s.tools_press;
@@ -10030,9 +10048,13 @@ fn saved_naming_done(a: &mut App, name: &str) {
         }
     } else {
         let offered = savedpens_default_name(st, st.current_tool);
-        if settings_saved_add(st, if name.is_empty() { &offered } else { name }).is_some() && st.hints & HINT_SAVED_PEN == 0 {
+        let added = settings_saved_add(st, if name.is_empty() { &offered } else { name }).is_some();
+        if added && st.hints & HINT_SAVED_PEN == 0 {
             st.hints |= HINT_SAVED_PEN;
             tip = true;
+        }
+        if added {
+            ed(a).sp_top = i32::MAX; // (the last row, where the new pen is: draw_tools holds it to the rows there are)
         }
     }
     settings_save(&a.settings);
@@ -10061,6 +10083,32 @@ fn saved_kb_pointer(a: &mut App, ph: i32, ev: &InEvent) {
     }
 }
 
+// A press on the saved pens' rows gone past the slop (2.4, the owner's yes of 2026-12-07): the rows scroll a row for
+// every row pitch it has gone up or down from where it came down, held to the rows there are, and the picker is drawn
+// again when the first row shown changes. The press is a drag from then on: its pressed look goes, and its lift picks
+// nothing (tools_tap), nor does the hold (editor_tick, the press moved).
+fn saved_rows_drag(a: &mut App, y: f32) {
+    let s = ed(a);
+    let Some(top0) = s.sp_drag else { return };
+    if !std::mem::replace(&mut s.sp_dragged, true) {
+        let mut pressed = s.tools_pressed.take();
+        let back = app_press_release(a, &mut pressed);
+        if !rect_is_empty(back) {
+            app_invalidate(a, back, RefreshMode::Ui);
+        }
+    }
+    let s = ed(a);
+    let rows = ((s.tools_press.y0 - y) / savedpens_row_pitch() as f32).round() as i32;
+    let top = clampi(top0 + rows, 0, s.sp_rows.1 - s.sp_rows.0);
+    if top == s.sp_top {
+        return;
+    }
+    s.sp_top = top;
+    draw_tools(a);
+    let r = ed_ref(a).tools_rect;
+    app_invalidate(a, r, RefreshMode::Ui);
+}
+
 // The tool picker opens beside the panel, out of Pin mode.
 fn open_tools(a: &mut App) {
     let s = ed(a);
@@ -10069,6 +10117,7 @@ fn open_tools(a: &mut App) {
     s.pin_mode = false;
     s.sp_focus = 0;
     s.sp_held = false;
+    s.sp_top = 0;
     s.tools_y = s.panel.y;
     draw_tools(a);
     let r = ed(a).tools_rect;
@@ -14063,6 +14112,10 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             s.tools_slider = false;
             s.sp_held = false; // (a hold whose lift was cancelled leaves no lift to swallow)
             press_begin(&mut s.tools_press, ev.x, ev.y, ev.t_ms);
+            // (on the saved pens' rows while some are scrolled away: a drag past the slop scrolls them)
+            let scrolls = s.sp_rows.0 < s.sp_rows.1 && !s.shapes_menu && rect_contains(s.sp_view, ev.x as i32, ev.y as i32);
+            s.sp_drag = if scrolls { Some(s.sp_top) } else { None };
+            s.sp_dragged = false;
             if let Some(h) = hits_find(&s.tools_hits, ev.x, ev.y).copied() {
                 if shape_slider_id(h.id) {
                     // A slider answers the first contact (no pressed look: its knob goes there).
@@ -14455,10 +14508,15 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
                 }
                 return;
             }
+            if s.sp_drag.is_some() && s.tools_press.moved && !touch_cancelled(ev) {
+                saved_rows_drag(a, ev.y);
+            }
+            let s = ed(a);
             if ph != 2 {
                 return;
             }
             s.owner = Owner::None;
+            s.sp_drag = None;
             let mut pressed = s.tools_pressed.take();
             let back = app_press_release(a, &mut pressed);
             if !rect_is_empty(back) {
@@ -16110,6 +16168,14 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         csnprintf!(out, cap, "%s", if t == TB_GRID { "grid" } else if t == TB_SELECT { "select" } else if t == TB_NONE { "" } else { name.unwrap_or("?") });
     } else if key == "pin_mode" {
         csnprintf!(out, cap, "%d", if s.tools_open && s.pin_mode { 1 } else { 0 });
+    } else if key == "saved_rows" {
+        // Saved pens' rows in the open picker (2.4): "top shown total", the first shown from 0 (all shown but on a
+        // screen too short for them); empty while the picker is closed.
+        if s.tools_open && !s.shapes_menu {
+            csnprintf!(out, cap, "%d %d %d", s.sp_top, s.sp_rows.0, s.sp_rows.1);
+        } else {
+            csnprintf!(out, cap, "%s", "");
+        }
     } else if key == "saved_pens" || key == "saved_pins" || key == "saved_in_use" || key == "saved_focus" {
         // Saved pens (2.4): every saved pen as "N:name" in their order, the pinned ones in pin order, the ones that
         // are the pen in use, and the one held in the picker; joined by |, empty for none.

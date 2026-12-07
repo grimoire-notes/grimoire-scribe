@@ -4708,10 +4708,16 @@ Highlighter makes it the edge; its cell shows the Shader's icon and, unnamed, it
 changes goes last, so the rows above it keep their places), 16 px below it and as wide as the grid: a header 78 px
 tall, "Saved pens" at the left and Save pen (a plus) at the right, then the saved pens four to a row, 110 px tall and
 16 px apart, each its tool's icon (hollow for white ink) and its name on up to two lines. The picker grows by a row
-for every four, its top moved up as far as it must, as before: with the Shader's fourth row of pens (#400) and the
-Symmetry row it is 1,164 px tall with no saved pen and 1,542 px with the 12. That fits the 1404x1872 screen upright,
-but turned sideways (1404 px) only up to four saved pens (1,290 px); with more, its foot runs off the screen
-(docs/BACKLOG.md, Saved pens). Save pen is
+for every four, its top moved up as far as it must, as before: with the nine pens in three rows (#400) and the
+Symmetry row it is 998 px tall with no saved pen and 1,376 px with the 12, which fits the 1404x1872 screen upright and
+sideways (1,384 px inside its margins). On a screen too short for every row (the owner's yes of 2026-12-07) the
+section shows as many whole rows as fit, never fewer than one (`savedpens_rows`), each its usual height, and scrolls:
+a drag that comes down on the rows and goes past the slop (`press_move`'s 30 px) moves them a row for every 126 px
+(a row and its gap) it goes up or down, held to the rows there are, and picks nothing (`saved_rows_drag`; the hold
+does not come either); a contact that stays within the slop is a tap and picks the pen under it, as before. A thin
+bar in the picker's right margin, as tall as the rows shown, shows which rows those are (a black thumb over a light
+track; none while every row shows). The picker opens at the first row; a pen saved puts its row, the last, in view.
+Save pen is
 disabled in Pin mode and while the eraser is in use. A cell is Selected while it is the pen in use (in Pin
 mode, while it is pinned).
 
@@ -4744,7 +4750,7 @@ sideways; a name is at most 47 bytes (`SAVED_PEN_NAME_LEN`), and a pen number at
 **settings.ini** (FORMAT.md, `saved_pen.<n>.<field>` and `panel_saved_pens`): each pen's lines by its number,
 which never changes and is never reused while a line has it, so a later version's pens and fields can be carried
 beside this one's. A file without saved pens gains no line; older versions keep the lines as ones they do not
-know. Probes: `editor.saved_pens`, `editor.saved_pins`, `editor.saved_in_use`, `editor.saved_focus`,
+know. Probes: `editor.saved_pens`, `editor.saved_pins`, `editor.saved_in_use`, `editor.saved_focus`, `editor.saved_rows`,
 `settings.saved_pen.<n>.<field>`, `settings.panel_saved_pens` (SIM.md). Tests: rust/tests/test_store.rs
 `saved_pens`, rust/tests/test_format.rs `saved_pens_carried`, `savedpens.rs`'s unit tests, and the scenarios
 z_saved_pens_1_save (save, pick, pin, hold, rename, delete) and z_saved_pens_2_reload (read back, the shared cap).

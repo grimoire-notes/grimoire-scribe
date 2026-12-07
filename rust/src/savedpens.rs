@@ -11,7 +11,10 @@
 //! Layout (logical px at 300 dpi, scaled with ui_px), under the picker's ink row, 16 px below it and as wide as its
 //! grid: a header row 78 px tall (the title row's buttons' height) with "Saved pens" at the left and Save pen at the
 //! right, or, while a saved pen is held, its Rename, Delete and Done side by side; then, 16 px under it, the saved
-//! pens four to a row, 110 px tall and 16 px apart, each its tool's icon and its name.
+//! pens four to a row, 110 px tall and 16 px apart, each its tool's icon and its name. On a screen too short for all
+//! the rows (the owner's yes of 2026-12-07) the section shows as many whole rows as fit, at least one, and scrolls a
+//! row at a time by a drag over them (savedpens_rows, savedpens_layout_rows; the editor takes the drag), with a thin
+//! bar at its right saying which rows show (savedpens_draw_scroll).
 
 use crate::prelude::*;
 
@@ -36,12 +39,27 @@ fn cell_h() -> i32 {
 /// The height the Saved pens section adds under the ink row for `n` saved pens: its gap, its header, and the rows
 /// of pens with the gaps between (none without a pen).
 pub fn savedpens_height(n: usize) -> i32 {
-    let rows = (n as i32 + SP_COLS - 1) / SP_COLS;
-    let mut h = gap() + savedpens_header_h();
-    if rows > 0 {
-        h += gap() + rows * cell_h() + (rows - 1) * gap();
-    }
-    h
+    savedpens_height_rows((n as i32 + SP_COLS - 1) / SP_COLS)
+}
+
+/// The same for a section showing `rows` rows of pens: each adds a gap and a row (savedpens_row_pitch).
+pub fn savedpens_height_rows(rows: i32) -> i32 {
+    gap() + savedpens_header_h() + rows.max(0) * savedpens_row_pitch()
+}
+
+/// How far apart the rows of pens are, top to top: a row and the gap under it. A drag over them scrolls a row for every
+/// pitch it goes (the editor's tools pointer).
+pub fn savedpens_row_pitch() -> i32 {
+    gap() + cell_h()
+}
+
+/// The rows of `n` saved pens the section shows when `room` px are left for them under its header (the screen's
+/// height inside the picker's margins, less the rest of the picker): all of them while they fit, else as many whole
+/// rows as fit, never fewer than one; and how many rows there are. (shown, total)
+pub fn savedpens_rows(n: usize, room: i32) -> (i32, i32) {
+    let total = (n as i32 + SP_COLS - 1) / SP_COLS;
+    let fit = (room / savedpens_row_pitch()).max(1);
+    (total.min(fit), total)
 }
 
 /// Where the section's parts are, for a section whose top-left (its header's) is (x, y), `w` wide, with `n` pens.
@@ -50,10 +68,20 @@ pub struct SpLayout {
     pub header: Rect,
     /// the header's three buttons while a pen is held: Rename, Delete, Done
     pub actions: [Rect; 3],
+    /// each pen's cell, in order; RECT_EMPTY for one in a row the section does not show (scrolled away)
     pub cells: Vec<Rect>,
+    /// where the rows shown are, from the first row's top to the last's foot (empty without a pen): what a drag
+    /// scrolls
+    pub rows: Rect,
 }
 
 pub fn savedpens_layout(x: i32, y: i32, w: i32, n: usize) -> SpLayout {
+    savedpens_layout_rows(x, y, w, n, 0, i32::MAX)
+}
+
+/// The same, showing `shown` rows of pens from row `top` (savedpens_rows; top clamped so the rows shown are rows
+/// there are): the first shown row in the first row's place, the cells of the others empty.
+pub fn savedpens_layout_rows(x: i32, y: i32, w: i32, n: usize, top: i32, shown: i32) -> SpLayout {
     let hh = savedpens_header_h();
     let header = Rect { x, y, w, h: hh };
     let aw = (w - 2 * gap()) / 3;
@@ -61,16 +89,34 @@ pub fn savedpens_layout(x: i32, y: i32, w: i32, n: usize) -> SpLayout {
     for (i, r) in actions.iter_mut().enumerate() {
         *r = Rect { x: x + i as i32 * (aw + gap()), y, w: aw, h: hh };
     }
+    let total = (n as i32 + SP_COLS - 1) / SP_COLS;
+    let shown = shown.clamp(0, total);
+    let top = top.clamp(0, total - shown);
     let cw = (w - (SP_COLS - 1) * gap()) / SP_COLS;
+    let y0 = y + hh + gap();
     let cells = (0..n as i32)
-        .map(|i| Rect {
-            x: x + (i % SP_COLS) * (cw + gap()),
-            y: y + hh + gap() + (i / SP_COLS) * (cell_h() + gap()),
-            w: cw,
-            h: cell_h(),
+        .map(|i| {
+            let row = i / SP_COLS - top;
+            if row < 0 || row >= shown {
+                return RECT_EMPTY;
+            }
+            Rect { x: x + (i % SP_COLS) * (cw + gap()), y: y0 + row * savedpens_row_pitch(), w: cw, h: cell_h() }
         })
         .collect();
-    SpLayout { header, actions, cells }
+    let rows = if shown > 0 { Rect { x, y: y0, w, h: shown * savedpens_row_pitch() - gap() } } else { RECT_EMPTY };
+    SpLayout { header, actions, cells, rows }
+}
+
+/// The scroll bar of a section showing `shown` of `total` rows from row `top`, beside its rows (`rows`, the layout's)
+/// at x, `w` wide: a light track as tall as the rows and a black thumb over the rows shown. Nothing while every row
+/// shows.
+pub fn savedpens_draw_scroll(c: &mut Canvas, rows: Rect, x: i32, w: i32, top: i32, shown: i32, total: i32) {
+    if shown >= total || total <= 0 || rect_is_empty(rows) {
+        return;
+    }
+    canvas_fill(c, Rect { x, y: rows.y, w, h: rows.h }, 204);
+    let (y0, y1) = (rows.y + rows.h * top / total, rows.y + rows.h * (top + shown) / total);
+    canvas_fill(c, Rect { x, y: y0, w, h: y1 - y0 }, 0);
 }
 
 /// The name a saved pen shows: its own (as the screens show a notebook's, ui_name_label), or its tool's for one
@@ -219,6 +265,31 @@ mod tests {
         assert_eq!(l.actions[0].x, 100);
         assert_eq!((l.actions[1].x, l.actions[2].x, l.actions[2].w), (100 + 341 + 16, 100 + 2 * (341 + 16), 341));
         assert!(l.actions.iter().all(|r| r.y == 1000 && r.h == 78));
+    }
+
+    // A short screen (the owner's yes of 2026-12-07): the rows that fit, at least one; scrolled by whole rows, the first
+    // shown in the first row's place, the others' cells empty; top held to the rows there are.
+    #[test]
+    fn rows_scroll_on_a_short_screen() {
+        ui_init(300.0);
+        assert_eq!(savedpens_row_pitch(), 126);
+        assert_eq!(savedpens_height_rows(3), savedpens_height(SAVED_PENS_MAX));
+        assert_eq!(savedpens_rows(SAVED_PENS_MAX, 3 * 126), (3, 3));
+        assert_eq!(savedpens_rows(SAVED_PENS_MAX, 3 * 126 - 1), (2, 3));
+        assert_eq!(savedpens_rows(SAVED_PENS_MAX, 0), (1, 3));
+        assert_eq!(savedpens_rows(5, -40), (1, 2));
+        assert_eq!(savedpens_rows(0, 500), (0, 0));
+        let all = savedpens_layout(100, 1000, 1056, 12);
+        assert_eq!(all.rows, Rect { x: 100, y: 1000 + 78 + 16, w: 1056, h: 3 * 110 + 2 * 16 });
+        let l = savedpens_layout_rows(100, 1000, 1056, 12, 1, 2);
+        assert!(l.cells[..4].iter().all(|r| rect_is_empty(*r)));
+        assert_eq!(l.cells[4], all.cells[0]);
+        assert_eq!(l.cells[11], all.cells[7]);
+        assert_eq!(l.rows, Rect { x: 100, y: 1000 + 78 + 16, w: 1056, h: 2 * 110 + 16 });
+        // past the last row: held there
+        assert_eq!(savedpens_layout_rows(100, 1000, 1056, 12, 9, 2), l);
+        let one = savedpens_layout_rows(100, 1000, 1056, 9, 2, 1);
+        assert_eq!((one.cells[8], one.cells.iter().filter(|r| !rect_is_empty(**r)).count()), (all.cells[0], 1));
     }
 
     #[test]

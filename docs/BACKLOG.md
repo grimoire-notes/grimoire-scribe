@@ -83,11 +83,12 @@ Decided by lane #397, the owner to confirm:
 - **Delete asks nothing.** A saved pen is a few numbers and the tool keeps its own settings; a question would make
   the hold's three buttons four steps. There is no undo of a delete.
 - **The cap is 12**, three rows of the picker. More would need the picker to scroll or a sheet of its own.
-- **For the owner: the picker on the 1404x1872 screen turned sideways** (found merging the 2.4 lanes, 2026-12-07).
-  With #400's fourth row of pens and #401's Symmetry row the picker is 1,164 px tall with no saved pen, 1,290 with
-  four, 1,416 with eight and 1,542 with twelve: upright it fits, but sideways (1404 px, 1384 inside the margins)
-  the last rows of saved pens run off the screen past four. The choices: six saved pens to a row, fewer saved pens
-  shown on a short screen, or a section that scrolls.
+- **The picker on a short screen** (found merging the 2.4 lanes, 2026-12-07; the owner chose a section that scrolls
+  the same day). Built in round 3 of the merge: on a screen too short for every row the section shows the whole rows
+  that fit and scrolls by a drag over them (docs/DESIGN.md, Saved pens). With #400's pens three rows of three again
+  the picker is 998 px tall with no saved pen and 1,376 with twelve, so the 1404x1872 screen shows every row sideways
+  too (1,384 px inside its margins): the scrolling shows on shorter screens (z_saved_pens_4_scroll_short, 1264x1680
+  sideways: one row of three).
 - **The tip**: a saved Spray's pattern (its `tip`) is applied at the pick, and a saved Shader picks the Shader as the
   Highlighter's tip (the integrator, 2026-12-07, round 3); for the other tools it is recorded only, as this build has
   no other per-tool tip choice. A later tip choice would read the saved `tip` and apply it at the pick.

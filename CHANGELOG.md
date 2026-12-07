@@ -36,7 +36,9 @@
   Kindle page, 16 whole squares and a 29.5 mm margin, where it was 30 mm).
 - **Saved pens** (#397). The tool picker's Save pen keeps the pen in use (its tool, pen feel and ink) under a name,
   up to 12; a tap on one picks it again, a hold renames or deletes it, and Pin mode pins it to the toolbar beside
-  the pinned tools (three places in all). Kept in settings.ini only; older versions keep the lines as they are.
+  the pinned tools (three places in all). A saved Spray brings back its pattern and a saved Shader its tip. On a
+  screen too short for every row of saved pens, the rows that fit show and a drag over them scrolls the others into
+  view. Kept in settings.ini only; older versions keep the lines as they are.
 - Pixel art: New pixel art in the Stickers sheet's header (and the bindable action `pixel`) opens a pixel editor
   over the page: a grid of 16, 32 or 64 cells, or Custom (width and height apart, 8 to 128), the panel's 16 grays
   and white, a pencil, an eraser that empties cells (what lies under the piece shows through), fill and a picker,
