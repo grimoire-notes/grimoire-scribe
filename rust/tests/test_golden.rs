@@ -219,12 +219,13 @@ const K_DARKER_PAPERS: [(&str, u32); 34] = [
 // The papers that came after 1.0.0-beta (PAPER_RETICLE..PAPER_SEYES), recorded from 2.3.0 on 2026-11-26 (issue
 // #314) at Seyes's panel scale 1 (paper_set_panel_ppi: the simulator's, the tests' and the host exporter's), so
 // that they hold from then on as the papers above do: Seyes rule as the owner tuned it in 2.0.0-beta.2 and 2.1.0
-// (its render here is 2.2.0's, byte for byte), Cross grid, Isometric and Hexagon as #314 drew them darker.
+// (its render here is 2.2.0's, byte for byte), Cross grid, Isometric and Hexagon as #314 drew them darker. Seyes
+// recorded again in 2.4 (issue #394), whose margin shrinks to a whole number of 8 mm squares (0x8746ab47 before).
 const K_LATER_PAPERS: [(&str, u32); 4] = [
     ("paper 17", 0x585397f1),
     ("paper 18", 0x936f8509),
     ("paper 19", 0x58706660),
-    ("paper 20", 0x8746ab47),
+    ("paper 20", 0xf9a26516),
 ];
 
 // The renderer's whole fingerprint (page.rs page_render_fingerprint: the ink page, then every paper on a page of its
@@ -234,8 +235,8 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // recorded value shows it. Recorded again only with a change that draws ink or a paper otherwise, which draws them
 // all again once: in 2.4 (issue #375) for the tips a turned lasso selection gives, which the ink page draws since
 // (page.rs page_ink_fingerprint_strokes), as 2.3 draws them with their tools' current tips (0x3583_e261_89a3_8730
-// before).
-const K_RENDER_FINGERPRINT: u64 = 0x3e2a_6c76_5440_c736;
+// before), and in 2.4 (issue #394) for Seyes's margin of whole squares (0x3e2a_6c76_5440_c736 before).
+const K_RENDER_FINGERPRINT: u64 = 0xe050_86c0_cb3a_fcec;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();
