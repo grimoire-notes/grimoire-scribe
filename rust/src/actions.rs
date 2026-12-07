@@ -1409,6 +1409,8 @@ pub fn app_place(a: &App) -> u8 {
     match a.scr {
         ScreenId::Library if crate::library::library_graph_shown(a) => PL_GRAPH,
         ScreenId::Library | ScreenId::Share | ScreenId::Calib => PL_LIBRARY,
+        // (a text note: its keys are its own, textnote_key; a shortcut that is not its key looks in the Library's)
+        ScreenId::Text => PL_LIBRARY,
         ScreenId::Penset => PL_PENFEEL,
         ScreenId::Editor if crate::library::library_settings_active(a) => PL_PAGE,
         ScreenId::Editor => crate::editor::editor_place(a),

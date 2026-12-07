@@ -81,6 +81,8 @@ const B_CARD_FONT: i32 = 90;
 // (the runner taps `empty` and `card.empty`).
 const B_EMPTY: i32 = 100;
 const B_EMPTY_YES: i32 = B_EMPTY + 1;
+// Text notes (#405): Files' header button New text note. A block of its own, from 110 (the runner taps `newtext`).
+const B_NEW_TEXT: i32 = 110;
 
 /// What a task can pick, or Files lists as usable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +93,8 @@ pub enum PickKind {
     Picture,
     /// a font file (.ttf, .otf)
     Font,
+    /// a text file (.md, .txt): Files opens it as a text note (textnote.rs, #405)
+    Text,
 }
 
 /// Pick mode (a task asks for a file) or place mode (Files: the user browses).
@@ -142,7 +146,7 @@ impl PickSpec {
     /// Files, the place (2.2): every kind Grimoire can use, from its root.
     pub fn place() -> PickSpec {
         PickSpec {
-            kinds: &[PickKind::Pdf, PickKind::PictureFolder, PickKind::Picture, PickKind::Font],
+            kinds: &[PickKind::Pdf, PickKind::PictureFolder, PickKind::Picture, PickKind::Font, PickKind::Text],
             title: tr("Files"),
             start: None,
             mode: BrowseMode::Place,
@@ -211,6 +215,12 @@ pub enum BrowserResult {
     GoHome,
     SetHome(StoragePath),
     ResetHome,
+    /// A text file's tap, or its card's Open (#405): the host opens it as a text note, which may write it when
+    /// `writable` (inside Grimoire's folders for the user's files, as Rename is)
+    OpenText(StoragePath, bool),
+    /// Files' header button New text note: the host makes a note in grimoire/notes (this folder, as Files names it,
+    /// None when Grimoire's folder is outside the storage) and opens it
+    NewText(Option<StoragePath>),
 }
 
 /// What follows a refused act of a card (its toast said why): the keyboard stays up with the name, to be put right;
@@ -336,6 +346,8 @@ pub enum RowKind {
     /// an entry of Grimoire's trash, listed by the time in its name (a notebook by its name) with its size: never
     /// entered; a file's, a folder's or a notebook's card offers Restore alone (2.2, issue #144), a page has none
     Trashed,
+    /// Files (#405): a text file (.md, .txt), which a tap opens as a text note
+    Text,
 }
 
 /// A root row's place. Pick mode's root has Import, Documents, Downloads and All storage (the font pick's: the
@@ -353,14 +365,17 @@ enum PlaceKind {
     PdfCopies,
     Trash,
     All,
+    /// grimoire/notes, where New text note makes its notes (#405)
+    Notes,
 }
 
 /// The root's places in order, each with its folder: in Grimoire's folder (`true`) or at the storage root (there by the
 /// Kindle's name, or off the Kindle by the one its variable gives: `place_path`).
-const PLACES: [(PlaceKind, bool, &str); 10] = [
+const PLACES: [(PlaceKind, bool, &str); 11] = [
     (PlaceKind::Import, true, "import"),
     (PlaceKind::Documents, false, "documents"),
     (PlaceKind::Downloads, false, "Downloads"),
+    (PlaceKind::Notes, true, "notes"),
     (PlaceKind::Templates, true, "templates"),
     (PlaceKind::Photos, true, "photos"),
     (PlaceKind::Fonts, true, "fonts"),
@@ -384,6 +399,7 @@ fn place_name(k: PlaceKind) -> &'static str {
         PlaceKind::PdfCopies => "PDF copies",
         PlaceKind::Trash => "Trash",
         PlaceKind::All => "All storage",
+        PlaceKind::Notes => "Notes",
     }
 }
 
@@ -628,6 +644,11 @@ pub(crate) fn is_pdf(n: &[u8]) -> bool {
     n.len() > 4 && n[n.len() - 4..].eq_ignore_ascii_case(b".pdf")
 }
 
+/// A text file Files opens as a text note (#405): `.md` or `.txt`.
+pub(crate) fn is_text(n: &[u8]) -> bool {
+    [b".md".as_slice(), b".txt"].iter().any(|e| n.len() > e.len() && n[n.len() - e.len()..].eq_ignore_ascii_case(e))
+}
+
 pub(crate) fn is_font(n: &[u8]) -> bool {
     [b".ttf".as_slice(), b".otf"].iter().any(|e| n.len() > e.len() && n[n.len() - e.len()..].eq_ignore_ascii_case(e))
 }
@@ -747,6 +768,32 @@ pub fn files_free_line() -> Option<String> {
 
 impl Browser {
     // ---- opening and listing ----
+
+    /// The folder shown (None at the root): where a text note opened from it comes back to (#405).
+    pub fn folder(&self) -> Option<StoragePath> {
+        self.at.clone()
+    }
+
+    /// Files at folder `p` again, from its root, as `open` enters a spec's start (a place's folder entered as its
+    /// row would be, so Back goes up to the root from it): Back from a text note (#405). False when it does not open.
+    pub fn reopen_at(&mut self, p: StoragePath) -> bool {
+        let from_root = self.rows.iter().any(|r| r.kind == RowKind::Place && r.path == p);
+        let ok = self.enter(p, from_root, now_ms());
+        self.list_now();
+        ok
+    }
+
+    /// A text file's bytes, read through the walk (no link on the way, a plain file, never waited on), at most
+    /// `max` + 1 of them (more says it is too large), with its absolute path: what a text note opens (#405). None
+    /// when it does not open.
+    pub fn read_text(&self, p: &StoragePath, max: usize) -> Option<(String, Vec<u8>)> {
+        use std::io::Read;
+        let fd = self.storage.as_ref()?.open_file(p, false).ok()?;
+        let mut bytes = Vec::new();
+        std::fs::File::from(fd).take(max as u64 + 1).read_to_end(&mut bytes).ok()?;
+        let (root, _) = root_dir()?;
+        Some((format!("{}/{}", root.trim_end_matches('/'), p.to_string_lossy()), bytes))
+    }
 
     /// Opens the browser at its root with the Files card not in the Library (the tests'): open's.
     pub fn open_pick(&mut self, spec: PickSpec) -> bool {
@@ -952,6 +999,7 @@ impl Browser {
                 PlaceKind::Import,
                 PlaceKind::Documents,
                 PlaceKind::Downloads,
+                PlaceKind::Notes,
                 PlaceKind::Templates,
                 PlaceKind::Photos,
                 PlaceKind::Fonts,
@@ -1102,6 +1150,7 @@ impl Browser {
         let pdfs = self.kinds.contains(&PickKind::Pdf);
         let pictures = self.kinds.contains(&PickKind::Picture);
         let fonts = self.kinds.contains(&PickKind::Font);
+        let texts = self.kinds.contains(&PickKind::Text);
         let (Some(l), Some(at)) = (self.listing.as_mut(), self.at.clone()) else { return };
         self.capped = l.capped;
         self.hidden = l.hidden;
@@ -1122,6 +1171,7 @@ impl Browser {
                 FsKind::File if pdfs && is_pdf(&e.name) => RowKind::Pdf,
                 FsKind::File if pictures && is_picture(&e.name) => RowKind::Picture,
                 FsKind::File if fonts && is_font(&e.name) => RowKind::Font,
+                FsKind::File if texts && is_text(&e.name) => RowKind::Text,
                 FsKind::File if show_all => RowKind::Other,
                 FsKind::Link if show_all => RowKind::Link,
                 _ => continue,
@@ -1512,6 +1562,9 @@ impl Browser {
             PlaceKind::Documents => tr("Documents"),
             // TRANSLATORS: the file picker's row for the Kindle's Downloads folder (44 px in a row).
             PlaceKind::Downloads => tr("Downloads"),
+            // TRANSLATORS: Files' row for grimoire/notes, where text notes are kept and New text note makes them (44 px
+            // in a row of 150 px).
+            PlaceKind::Notes => tr("Notes"),
             // TRANSLATORS: the file picker's row for the whole Kindle storage, less Grimoire's own notebooks (44 px in a row).
             PlaceKind::All => tr("All storage"),
             PlaceKind::Templates => tr("Templates"),
@@ -1554,7 +1607,7 @@ impl Browser {
             },
             RowKind::Look | RowKind::ShowCard => String::new(),
             RowKind::Pdf | RowKind::Dir if self.under_import() && r.status != RowStatus::None => self.status_text(&r.status),
-            RowKind::Pdf | RowKind::Picture | RowKind::Font | RowKind::Other => self.row_sub_plain(r),
+            RowKind::Pdf | RowKind::Picture | RowKind::Font | RowKind::Other | RowKind::Text => self.row_sub_plain(r),
             // TRANSLATORS: Files with Show all: the second line of a row that is a link, which Grimoire never follows
             // (34 px, under the link's name).
             RowKind::Link => tr("link, not followed").to_string(),
@@ -1953,6 +2006,7 @@ impl Browser {
             PlaceKind::PdfCopies => IconKind::Pdf,
             PlaceKind::Trash => IconKind::Trash,
             PlaceKind::All => IconKind::Files,
+            PlaceKind::Notes => IconKind::Rename,
         }
     }
 
@@ -2029,6 +2083,11 @@ impl Browser {
             // Files (2.2): any other file says what it is, its size and date
             RowKind::Other => {
                 details = self.card_details(r);
+            }
+            // a text file (#405): what it is, its size and date, and Open (a tap on its row opens it too)
+            RowKind::Text => {
+                details = self.card_details(r);
+                rows.push((B_CARD_OPEN, 0, IconKind::Rename, tr("Open").to_string()));
             }
             RowKind::Pdf => {
                 details = if self.pick() { self.row_sub_plain(r) } else { self.card_details(r) };
@@ -2114,6 +2173,9 @@ impl Browser {
             RowKind::Pdf => "PDF",
             RowKind::Picture => tr("Picture"),
             RowKind::Font => tr("Font"),
+            // TRANSLATORS: a Files card's first line for a text file (.md or .txt), which opens as a text note, before
+            // its size and date ("Text, 2 KB, Oct 3"; 34 px).
+            RowKind::Text => tr("Text"),
             // TRANSLATORS: a Files card's first line for a file Grimoire cannot use, before its size and date ("File,
             // 2 KB, Oct 3"; 34 px).
             _ => tr("File"),
@@ -2223,7 +2285,7 @@ impl Browser {
     /// user's files (fsview's allow-list: what is inside import, templates, photos and fonts; never elsewhere).
     fn writable(&self, r: &Row) -> bool {
         self.mode == BrowseMode::Place
-            && matches!(r.kind, RowKind::Pdf | RowKind::Dir | RowKind::Picture | RowKind::Font | RowKind::Other)
+            && matches!(r.kind, RowKind::Pdf | RowKind::Dir | RowKind::Picture | RowKind::Font | RowKind::Other | RowKind::Text)
             && self.storage.as_ref().is_some_and(|st| st.can_write(&r.path))
     }
 
@@ -2602,9 +2664,14 @@ impl Browser {
         // (no Back at the folder that is home, 2.2, issue #160: nothing is further up for it, as at the Library's
         // top, and the title stands where the Library's does; the path bar's parts still open the folders above)
         let home = self.at_home();
-        let (head, _) = gui_header(c, aw, self.title, !home, &[]);
+        // (Files' one header button, New text note, #405: the picker has none)
+        let actions: &[(IconKind, i32)] = if self.mode == BrowseMode::Place { &[(IconKind::Plus, B_NEW_TEXT)] } else { &[] };
+        let (head, acts) = gui_header(c, aw, self.title, !home, actions);
         if !home {
             hits_add(&mut self.hits, head.back, B_BACK, 0);
+        }
+        for (r, id) in acts {
+            hits_add(&mut self.hits, r, id, 0);
         }
         let th = head.foot;
         // the band: Files and the free space at the root, else the path (in Files the path bar)
@@ -2867,7 +2934,7 @@ impl Browser {
     /// trash is queued or running (2.3, issue #330): its rows are being deleted.
     fn has_card(&self, i: usize) -> bool {
         self.rows.get(i).is_some_and(|r| {
-            matches!(r.kind, RowKind::Pdf | RowKind::Dir | RowKind::Picture | RowKind::Font | RowKind::Other) || (Self::restorable(r) && !crate::bgwork_empty::empty_pending())
+            matches!(r.kind, RowKind::Pdf | RowKind::Dir | RowKind::Picture | RowKind::Font | RowKind::Other | RowKind::Text) || (Self::restorable(r) && !crate::bgwork_empty::empty_pending())
         })
     }
 
@@ -2882,6 +2949,7 @@ impl Browser {
             (RowKind::Place, Some(PlaceKind::Fonts | PlaceKind::KindleFonts)) => IconKind::Font,
             (RowKind::Place, Some(PlaceKind::PdfCopies)) => IconKind::Pdf,
             (RowKind::Place, Some(PlaceKind::Trash)) => IconKind::Trash,
+            (RowKind::Place, Some(PlaceKind::Notes)) => IconKind::Rename,
             (RowKind::Place, _) => IconKind::Files,
             (RowKind::Dir, _) => IconKind::Folder,
             (RowKind::Pdf, _) => IconKind::Pdf,
@@ -2890,6 +2958,7 @@ impl Browser {
             (RowKind::Picture, _) => IconKind::Image,
             (RowKind::Font, _) => IconKind::Font,
             (RowKind::Other, _) => IconKind::FileOther,
+            (RowKind::Text, _) => IconKind::Rename,
             (RowKind::Link, _) => IconKind::LinkOff,
             (RowKind::Trashed, _) if row.trash.as_ref().is_some_and(|t| t.kind == TrashKind::File) => IconKind::FileOther,
             (RowKind::Trashed, _) if row.dir => IconKind::Notebook,
@@ -3201,6 +3270,7 @@ impl Browser {
                 }
                 self.redraw_full(a);
             }
+            B_NEW_TEXT => return BrowserResult::NewText(self.place_path(PlaceKind::Notes)),
             B_PREV | B_NEXT => {
                 self.turn(h.id == B_NEXT, ah);
                 self.redraw(a, RefreshMode::Ui);
@@ -3291,8 +3361,13 @@ impl Browser {
                         self.redraw(a, RefreshMode::Ui);
                         return BrowserResult::ShowInLibrary;
                     }
+                    // a text file's tap (#405): opened as a text note, which writes it only where Rename may
+                    RowKind::Text if h.id == B_ROW => {
+                        let w = self.writable(&row);
+                        return BrowserResult::OpenText(row.path.clone(), w);
+                    }
                     // a picture's, a font's or another file's card (Files): what it is, and what can be done today
-                    RowKind::Picture | RowKind::Font | RowKind::Other => {
+                    RowKind::Picture | RowKind::Font | RowKind::Other | RowKind::Text => {
                         self.open_card(i);
                         self.show_card(a);
                     }
@@ -3385,7 +3460,11 @@ impl Browser {
                 BrowserResult::None
             }
             B_CARD_OPEN => {
-                self.card = None;
+                let c = self.card.take();
+                if let Some(r) = c.as_ref().and_then(|c| self.card_row(c)).filter(|r| r.kind == RowKind::Text).cloned() {
+                    let w = self.writable(&r);
+                    return BrowserResult::OpenText(path, w);
+                }
                 if self.enter(path, false, now_ms()) {
                     self.redraw_full(a);
                 } else {
@@ -3886,6 +3965,7 @@ impl Browser {
                     Some(RowKind::Font) => "font".to_string(),
                     Some(RowKind::Other) => "other".to_string(),
                     Some(RowKind::Trashed) => "trashed".to_string(),
+                    Some(RowKind::Text) => "text".to_string(),
                     _ => "folder".to_string(),
                 },
             }),
@@ -3975,6 +4055,7 @@ impl Browser {
                         RowKind::Other => "other",
                         RowKind::Link => "link",
                         RowKind::Trashed => "trashed",
+                        RowKind::Text => "text",
                     }),
                 }
             }
@@ -4034,6 +4115,7 @@ impl Browser {
             "show" => find(B_SHOW, 0),
             "view" => find(B_VIEW, 0),
             "empty" => find(B_EMPTY, 0),
+            "newtext" => find(B_NEW_TEXT, 0),
             _ => {
                 let (what, n) = name.split_once('.')?;
                 // the rows on screen, in order: their B_ROW hits

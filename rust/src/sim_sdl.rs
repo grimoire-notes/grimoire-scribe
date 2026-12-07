@@ -1941,6 +1941,8 @@ enum Step {
     MapNode(FixedStr<48>, bool),
     Library(FixedStr<96>,bool),
     Share(FixedStr<96>,bool),
+    /// `tap text NAME` / `pentap text NAME`: a text note's control (textnote_control_point, #405)
+    Text(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
     Strokes(FixedStr<512>,usize,u32,usize),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
@@ -2425,6 +2427,16 @@ fn script_step_in(st: &mut State) -> Step {
             if b==b"share" {
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Share(name,a==b"pentap");
             }
+            if b == b"text" {
+                if st.qh != st.qt {
+                    st.unread = Some(line.clone());
+                    st.line_no -= 1;
+                    return Step::Batch;
+                }
+                let mut name = FixedStr::new();
+                name.set_bytes(sc.word(95).unwrap_or(b""));
+                return Step::Text(name, a == b"pentap");
+            }
             if b==b"library" {
                 if st.qh!=st.qt {st.unread=Some(line.clone());st.line_no-=1;return Step::Batch;}
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Library(name,a==b"pentap");
@@ -2820,6 +2832,18 @@ fn script_step(mut a: Option<&mut App>) {
                 with(|st|match at {Some((x,y))=>st.tap_events(x,y,pen),None=>{
                     err(format!("expect failed (line {}): no share control {}\n",st.line_no,name.as_str()).as_bytes());st.expect_total+=1;st.expect_failed+=1;
                 }});break;
+            }
+            Step::Text(name, pen) => {
+                let at = a.as_deref().and_then(|a| crate::textnote::textnote_control_point(a, name.as_str()));
+                with(|st| match at {
+                    Some((x, y)) => st.tap_events(x, y, pen),
+                    None => {
+                        err(format!("expect failed (line {}): no text note control {}\n", st.line_no, name.as_str()).as_bytes());
+                        st.expect_total += 1;
+                        st.expect_failed += 1;
+                    }
+                });
+                break;
             }
             Step::Library(name,pen)=>{
                 let at=a.as_deref_mut().and_then(|a|crate::library::library_control_point(a,name.as_str()));

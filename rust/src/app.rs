@@ -11,10 +11,11 @@ pub enum ScreenId {
     Penset = 2,  // SCR_PENSET
     Calib = 3,  // SCR_CALIB
     Share = 4,  // SCR_SHARE
+    Text = 5,  // a text note (textnote.rs, Rust only, #405)
 }
 impl ScreenId {
     /// SCR_COUNT
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 }
 
 /// Screen modules keep their own state; each allocates it in its *_init (library.rs, editor.rs,
@@ -24,6 +25,7 @@ pub use crate::editor::EditorState;
 pub use crate::library::LibraryState;
 pub use crate::pensettings::PenSetState;
 pub use crate::share::ShareState;
+pub use crate::textnote::TextNoteState;
 
 /// The one App of a process (mainloop.rs owns it, boxed). There is no global pointer to it: what the
 /// C reaches through one (app_probe's g_probe_app, live_hover's g_live_app) is passed or mirrored
@@ -156,6 +158,8 @@ pub struct App {
     pub ps: Option<Box<PenSetState>>,
     pub cal: Option<Box<CalibState>>,
     pub share: Option<Box<ShareState>>,
+    /// a text note (textnote.rs)
+    pub tn: Option<Box<TextNoteState>>,
     /// The power button press being followed (its release decides which fallback it needs).
     /// 0 none
     pub power_down_at: u32,
@@ -217,6 +221,7 @@ pub use crate::pensettings::{
     pensettings_enter, pensettings_event, pensettings_free, pensettings_init, pensettings_leave, pensettings_tick,
 };
 pub use crate::share::{share_enter, share_event, share_free, share_init, share_leave, share_tick};
+pub use crate::textnote::{textnote_enter, textnote_event, textnote_free, textnote_init, textnote_leave, textnote_tick};
 
 // Cross-screen entry points: the screens' (documented at their definitions), and app.c's own.
 pub use crate::calibrate::calibrate_open;
@@ -379,6 +384,8 @@ static K_SCREENS: [ScreenOps; ScreenId::COUNT] = [
     // SCR_SHARE
     ScreenOps { init: share_init, free_: share_free, enter: share_enter, leave: share_leave, event: share_event, tick: share_tick ,
     },
+    // a text note (Rust only)
+    ScreenOps { init: textnote_init, free_: textnote_free, enter: textnote_enter, leave: textnote_leave, event: textnote_event, tick: textnote_tick },
 ];
 
 fn ops(s: ScreenId) -> &'static ScreenOps {
@@ -865,6 +872,9 @@ pub fn app_shutdown(a: &mut App) {
     if a.scr == ScreenId::Editor {
         editor_save_now(a);
     }
+    if a.scr == ScreenId::Text {
+        crate::textnote::textnote_save_now(a);
+    }
     (ops(a.scr).leave)(a);
     settings_save(&a.settings);
     // The viewers stop before anything else is freed, and before bg_detach_rest: a detached export
@@ -974,6 +984,7 @@ pub fn app_keyboard_area(a: &App) -> Option<Rect> {
     match a.scr {
         ScreenId::Library => crate::library::library_keyboard_area(a),
         ScreenId::Editor => crate::editor::editor_keyboard_area(a),
+        ScreenId::Text => crate::textnote::textnote_keyboard_area(a),
         _ => None,
     }
 }
@@ -1050,6 +1061,14 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
         // (only Esc acts there: back to where Share was opened from)
         return action == SHORTCUT_BACK && crate::share::share_back(a);
     }
+    if a.scr == ScreenId::Text {
+        // (a text note: Back leaves it, as its Esc does; no other shortcut acts over the note)
+        if action == SHORTCUT_BACK {
+            crate::textnote::textnote_back(a);
+            return true;
+        }
+        return false;
+    }
     if a.scr == ScreenId::Library {
         // (the Graph as a place of its own: index-map opens it from the Library, go-back closes it)
         if crate::library::library_shortcut(a, action) { return true; }
@@ -1117,6 +1136,13 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             note_input(a);
             return;
         }
+        // A text note in front types a paired keyboard's keys into the note (textnote.rs), its on-screen keyboard up
+        // or not, before any keyboard or shortcut: the characters, Enter a line break, Tab, the arrows by character
+        // and line, Page Up and Page Down, Delete, and its Ctrl keys. Any other key goes on to the shortcuts.
+        if !a.asleep && !ev.gamepad && !a.quick.open && crate::textnote::textnote_key(a, ev) {
+            note_input(a);
+            return;
+        }
         // A keyboard that types a name, a page, Find, a password or a search takes the keys that type and edit text
         // (the characters, Space, Backspace, Enter its Done, Esc its Cancel, the arrows, Home and End, and Ctrl or
         // Cmd with A, C, X and V) before any shortcut or the sheet it is over: none of them reaches what is under it.
@@ -1181,6 +1207,10 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             a.hold_code = 0;
             editor_hold_eraser(a, !a.live_holds.is_empty());
         }
+        // (a text note's held key repeats until its release)
+        if a.scr == ScreenId::Text {
+            crate::textnote::textnote_key_up(a, ev);
+        }
         // (an open app is told a key was let go, as it is told one was pressed)
         if !a.asleep && crate::apphost::apphost_open(a) {
             crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, false);
@@ -1209,6 +1239,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         qlog!("power button: saving");
         if a.scr == ScreenId::Editor {
             editor_save_now(a);
+        }
+        if a.scr == ScreenId::Text {
+            crate::textnote::textnote_suspend(a);
         }
         // It replaces the press before it: a fallback that one left waiting must not go off while
         // this key is down (a sleep request in the middle of a hold: press, see nothing, then hold).
@@ -1270,6 +1303,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             live_set_state(LIVE_ASLEEP);
             if a.scr == ScreenId::Editor && !editor_suspend(a) {
                 qlog!("wake: could not save the interrupted page; keeping it in memory");
+            }
+            if a.scr == ScreenId::Text && !crate::textnote::textnote_suspend(a) {
+                qlog!("wake: could not save the open text note; keeping it in memory");
             }
         }
         app_wake(a);
@@ -1915,6 +1951,9 @@ fn app_sleep(a: &mut App) {
     if a.scr == ScreenId::Editor && !editor_suspend(a) {
         qlog!("sleep: could not save the open page; keeping it in memory");
     }
+    if a.scr == ScreenId::Text && !crate::textnote::textnote_suspend(a) {
+        qlog!("sleep: could not save the open text note; keeping it in memory");
+    }
     if a.scr == ScreenId::Share {
         share_sleep(a);
     }
@@ -2032,7 +2071,11 @@ fn app_wake(a: &mut App) {
 // the Kindle needs its pen and touch back) it leaves at once, and the log says what was lost.
 fn app_leave(a: &mut App) {
     a.power_down_at = 0; // the press is spent: its release, if it is read at all, asks for nothing
-    let saved = a.scr != ScreenId::Editor || editor_save_now(a);
+    let saved = match a.scr {
+        ScreenId::Editor => editor_save_now(a),
+        ScreenId::Text => crate::textnote::textnote_save_now(a),
+        _ => true,
+    };
     let now = now_ms();
     if !saved {
         qlog!("leaving: the open page could not be saved");
@@ -3030,7 +3073,7 @@ fn append_cut(out: &mut String, cap: usize, piece: &str) {
 }
 
 /// The headless runner's `expect` checks read the app's state through this (tests only; cheap).
-/// Keys: "screen" (library|editor|penset|calib|share), "toast" and "toast.rect" (the visible toast
+/// Keys: "screen" (library|editor|penset|calib|share|text), "toast" and "toast.rect" (the visible toast
 /// and its rect, "" if none), "notice" and "notice.key" (the staying notice's text and key on the panel), "asleep" (0|1), "asleep.mode", "host", "rotation" (0..3), "size"
 /// (WxH), "language", "bg.busy", "bg.children", "settings.<settings.ini key>" for a few and for
 /// every tool's pen feel ("settings.ballpoint.size_max_mm"), "light.intensity", "light.warmth",
@@ -3039,7 +3082,7 @@ fn append_cut(out: &mut String, cap: usize, piece: &str) {
 /// all. 0 and the value in out, -1 for an unknown key. (The C finds the App through g_probe_app; the
 /// runner passes it here: sim_sdl.rs's probe point is handed the App by mainloop.rs.)
 pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
-    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share"];
+    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text"];
     if cap == 0 {
         return -1;
     }
@@ -3048,6 +3091,9 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     if let Some(k) = key.strip_prefix("annotate.") {
         return annotate_app_probe(a, k, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("textnote.") {
+        return crate::textnote::textnote_probe(a, k, out, cap);
     }
     if let Some(k) = key.strip_prefix("status.") {
         return status_probe(a, k, out, cap);

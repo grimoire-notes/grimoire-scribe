@@ -56,8 +56,9 @@ const SYSTEM: [&[u8]; 9] =
 const OWN_REFUSED: [&[u8]; 4] = [b"app", b"notebooks", b"bluetooth", b".cache"];
 /// Grimoire's folders a pick never offers from (a mirror PDF, a trashed notebook).
 const OWN_NOT_PICKED: [&[u8]; 2] = [b"PDFs", b"trash"];
-/// Grimoire's folders that hold the user's files (writes go only to what is inside them).
-const OWN_WRITABLE: [&[u8]; 4] = [b"import", b"templates", b"photos", b"fonts"];
+/// Grimoire's folders that hold the user's files (writes go only to what is inside them). `notes` holds the text
+/// notes New text note makes (#405).
+const OWN_WRITABLE: [&[u8]; 5] = [b"import", b"templates", b"photos", b"fonts", b"notes"];
 
 /// The storage root for the browser: /mnt/us on the Kindle when Grimoire's own folder is inside it; elsewhere
 /// GRIMOIRE_STORAGE (an absolute path, not "/"), the simulator's and the tests' hook, compiled out of the Kindle
@@ -1506,7 +1507,7 @@ fn log_failed(what: &str, e: FsWriteErr) -> FsWriteErr {
 }
 
 impl FsStorage {
-    /// Which of Grimoire's folders for the user's files `p` is inside ("import", "templates", "photos", "fonts"),
+    /// Which of Grimoire's folders for the user's files `p` is inside ("import", "templates", "photos", "fonts", "notes"),
     /// None when it may not be written: the allow-list. Only what is inside one of them, never the folder itself,
     /// nor `import/done` (where imports file their originals), nor a dot-name or anything else the zones refuse.
     fn write_zone(&self, p: &StoragePath) -> Option<&'static str> {
@@ -1519,7 +1520,7 @@ impl FsStorage {
         if comps.len() < gl + 2 || (comps.len() == gl + 2 && eq_nocase(comps[gl], b"import") && eq_nocase(comps[gl + 1], b"done")) {
             return None;
         }
-        ["import", "templates", "photos", "fonts"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes()))
+        ["import", "templates", "photos", "fonts", "notes"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes()))
     }
 
     /// Whether rename and trash may act on `p` (the allow-list, `write_zone`): what Files' cards offer Rename and

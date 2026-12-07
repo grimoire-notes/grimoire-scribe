@@ -118,6 +118,8 @@ pub mod editor;
 pub mod erasersample; // header only (the bytes are in assets.rs)
 pub mod findsheet; // the Find sheet: go to a page by its number or name (Rust only, the Index's phase 1)
 pub mod textedit; // the multi-line text engine of text notes: buffer, caret, selection, layout (Rust only, #405)
+pub mod notemd; // basic markdown of text notes: headings, lists, tasks, bold (Rust only, #405)
+pub mod textnote; // the text note screen: a .md or .txt typed and read (Rust only, #405)
 pub mod fsview; // one storage layer: the walk, zones, listing and stats of the Kindle's storage (2.1), and its writes in Grimoire's folders (2.2)
 pub mod home; // the home folder: settings.ini's home= read strictly, and what it names (2.2)
 pub mod httpd;
