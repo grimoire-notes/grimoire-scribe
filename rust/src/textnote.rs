@@ -107,7 +107,10 @@ impl Shaper for NoteShaper {
     fn width(&self, para: &str, f: &NoteFmt, from: usize, to: usize) -> i32 {
         let px = px_of(f.level);
         let mut w = 0;
-        for sp in &f.spans {
+        // (the spans are in order and do not overlap: those before `from` are passed over by a search, and the walk
+        // stops at `to`, so a width costs its own spans and not the paragraph's)
+        let first = f.spans.partition_point(|sp| sp.end <= from);
+        for sp in f.spans[first..].iter().take_while(|sp| sp.start < to) {
             let (a, b) = (sp.start.max(from), sp.end.min(to));
             if a < b && sp.boxed {
                 // (the box's characters are one byte each)
@@ -1187,4 +1190,49 @@ pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     let row = s.rows.get(g.checked_sub(s.first)?)?;
     let y = (s.body.y + row.y + row.h / 2) as f32;
     Some((if end { (s.body.x + s.body.w - ui_px(4.0)) as f32 } else { (s.body.x + row.indent) as f32 }, y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A width costs the spans it meets, not the paragraph's (they are in order: a search finds the first): a paragraph
+    // of bold words as long as a text may be (four spans a word) and one unbroken word as long each lay out, and lay out
+    // again after a key typed in the middle, in bounded time; and a width over part of a paragraph is what walking
+    // every span gives.
+    #[test]
+    fn a_long_paragraph_lays_out_in_bounded_time() {
+        assert_eq!(font_init(), 0);
+        let sh = NoteShaper;
+        let n = TEXT_MAX - 64;
+        let bold = "**bo** ".repeat(n / 7);
+        let word = "a".repeat(n);
+        for text in [&bold, &word] {
+            let t = std::time::Instant::now();
+            let mut b = TextBuf::new(text);
+            let mut l = TextLayout::default();
+            l.sync(&mut b, &sh, 1200, 1);
+            assert!(l.lines > 100);
+            assert!(text == &word || l.paras[0].fmt.spans.len() >= 4 * (n / 7), "{}", l.paras[0].fmt.spans.len());
+            b.set_caret(text.len() / 2, false);
+            assert!(b.replace_selection("x"));
+            l.sync(&mut b, &sh, 1200, 1);
+            assert!(t.elapsed().as_secs() < 30, "{:?}", t.elapsed());
+        }
+        let p = "- [ ] **one** two **three** four";
+        let f = sh.format(p);
+        let px = px_of(f.level);
+        for (a, z) in [(0, p.len()), (2, 9), (6, 20), (9, 9), (12, p.len()), (0, 1), (p.len(), p.len())] {
+            let mut every = 0;
+            for sp in &f.spans {
+                let (x, y) = (sp.start.max(a), sp.end.min(z));
+                if x < y && sp.boxed {
+                    every += box_char_w(px) * (y - x) as i32;
+                } else if x < y {
+                    every += font_measure(face_of(sp.bold), px, &p[x..y]);
+                }
+            }
+            assert_eq!(sh.width(p, &f, a, z), every, "{a}..{z}");
+        }
+    }
 }

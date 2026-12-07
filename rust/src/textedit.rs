@@ -395,20 +395,46 @@ fn seen_end(p: &str, from: usize, to: usize) -> usize {
     from + p[from..to].trim_end_matches(char::is_whitespace).len()
 }
 
+/// A word's seen part of more bytes than this, or than its line has pixels, is cut between characters as a word wider
+/// than the line is, without being measured whole: what a note draws takes a pixel or more for each byte (but
+/// characters that draw as nothing and marks drawn over a letter), and measuring a long word whole at each of its lines
+/// made it cost its length once for every line it filled.
+const LONG_WORD_BYTES: usize = 256;
+
 /// A paragraph's visual lines at width `w` (the starts of the lines after the first, relative to it): greedily, as
 /// many break opportunities on a line as fit, the white space at a line's end hanging past it. A word wider than a
-/// whole line is cut between characters, at least one a line.
+/// whole line is cut between characters, at least one a line. Linear in the paragraph's length: each break
+/// opportunity is found once (a long word is not scanned again for each of its lines), a word is measured at most at
+/// the end of one line and the start of the next, and one longer than LONG_WORD_BYTES and its line's pixels not at all.
 pub fn wrap<S: Shaper>(sh: &S, p: &str, fmt: &S::Fmt, w: i32) -> Vec<u32> {
     let mut breaks = Vec::new();
+    let (first_indent, indent) = (sh.indent(p, fmt, true), sh.indent(p, fmt, false));
+    // the segment from a position: the next break opportunity, and where what is seen of it ends; kept for the
+    // positions before that break, which give the same (a word cut over many lines is scanned once)
+    let mut kept: Option<(usize, usize, usize)> = None;
+    let mut segment = |pos: usize| -> (usize, usize) {
+        if let Some((from, nb, vis)) = kept {
+            if from <= pos && pos < nb {
+                return (nb, vis.max(pos));
+            }
+        }
+        let nb = next_break(p, pos);
+        let vis = seen_end(p, pos, nb);
+        kept = Some((pos, nb, vis));
+        (nb, vis)
+    };
     let mut ls = 0usize;
     while ls < p.len() {
-        let avail = (w - sh.indent(p, fmt, breaks.is_empty())).max(1);
+        let avail = (w - if breaks.is_empty() { first_indent } else { indent }).max(1);
+        let longest = (avail as usize).max(LONG_WORD_BYTES);
         let mut pos = ls;
         let mut acc = 0i32; // the width of p[ls..pos], white space included
         let mut best: Option<usize> = None;
         while pos < p.len() {
-            let nb = next_break(p, pos);
-            let vis = seen_end(p, pos, nb);
+            let (nb, vis) = segment(pos);
+            if vis - pos > longest {
+                break;
+            }
             let seen = sh.width(p, fmt, pos, vis);
             if acc + seen <= avail {
                 acc += seen + sh.width(p, fmt, vis, nb);
@@ -934,6 +960,63 @@ mod tests {
         let mut f = TextLayout::default();
         f.sync(&mut fresh, &Mono, 120, 1);
         assert_eq!(l.paras, f.paras);
+    }
+
+    /// Mono, counting what it measures: a byte for each byte of a width asked, and one more for the asking.
+    struct Counted(std::cell::Cell<usize>);
+    impl Shaper for Counted {
+        type Fmt = bool;
+        fn format(&self, p: &str) -> bool {
+            Mono.format(p)
+        }
+        fn line_h(&self, f: &bool) -> i32 {
+            Mono.line_h(f)
+        }
+        fn indent(&self, p: &str, f: &bool, first: bool) -> i32 {
+            Mono.indent(p, f, first)
+        }
+        fn width(&self, p: &str, f: &bool, from: usize, to: usize) -> i32 {
+            self.0.set(self.0.get() + (to - from) + 1);
+            Mono.width(p, f, from, to)
+        }
+    }
+
+    // Wrapping is linear in a paragraph's length, at open and at each key: one paragraph of words as long as a text
+    // may be, one unbroken word as long, and a word with as much white space after it, each laid out measuring a few
+    // times its length in bytes (a long word was measured again, and scanned to its end, for each of its lines), with
+    // the lines it had; and a key typed in the middle lays it out again for as little, as a layout from scratch would.
+    #[test]
+    fn wrapping_is_linear_in_a_paragraphs_length() {
+        let n = TEXT_MAX - 64;
+        let words = "word ".repeat(n / 5);
+        let long = "a".repeat(n);
+        let spaced = format!("{}{}b", "a".repeat(n / 2), " ".repeat(n / 2));
+        let t = std::time::Instant::now();
+        for (name, text) in [("words", &words), ("one word", &long), ("a word and its white space", &spaced)] {
+            let sh = Counted(Default::default());
+            let mut b = TextBuf::new(text);
+            let mut l = TextLayout::default();
+            l.sync(&mut b, &sh, 100, 1);
+            assert!(sh.0.get() <= 4 * text.len(), "{name}: {} bytes measured for {}", sh.0.get(), text.len());
+            // ten characters a line, the white space after the last of the word hanging and "b" on its own line
+            let br = &l.paras[0].breaks;
+            let cut = if name == "a word and its white space" { br.len() - 1 } else { br.len() };
+            assert!(br[..cut].iter().enumerate().all(|(k, &x)| x as usize == 10 * (k + 1)), "{name}");
+            if cut < br.len() {
+                assert_eq!(br[cut] as usize, text.len() - 1);
+            }
+            // a key in the middle
+            b.set_caret(text.len() / 2, false);
+            assert!(b.replace_selection("x"));
+            sh.0.set(0);
+            l.sync(&mut b, &sh, 100, 1);
+            assert!(sh.0.get() <= 4 * text.len(), "{name}, a key: {} bytes measured", sh.0.get());
+            let mut fresh = TextBuf::new(b.text());
+            let mut f = TextLayout::default();
+            f.sync(&mut fresh, &Mono, 100, 1);
+            assert_eq!(l.paras, f.paras, "{name}");
+        }
+        assert!(t.elapsed().as_secs() < 60, "{:?}", t.elapsed());
     }
 
     #[test]
