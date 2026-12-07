@@ -106,10 +106,11 @@ pub fn clipboard_parse(buf: &[u8]) -> Option<Group> {
 }
 
 /// clipboard_parse's reader, for a sticker too (stickers.rs, issue #403), whose file is the clipboard's layout.
-/// `later_chunks`: chunks after `CLIP` whose tag starts with a lowercase letter (safe to copy) are passed over, so a
+/// `sticker`: chunks after `CLIP` whose tag starts with a lowercase letter (safe to copy) are passed over, so a
 /// later version may add one to a sticker and this one still reads it; a critical chunk there still refuses the
-/// file. The clipboard never outlives the session, so it takes no such chunk: exactly one, `CLIP`.
-pub fn clip_group_parse(buf: &[u8], later_chunks: bool) -> Option<Group> {
+/// file. The clipboard never outlives the session, so it takes no such chunk: exactly one, `CLIP`. A sticker carries
+/// no links either: its link text is passed over unread, and the group has none.
+pub fn clip_group_parse(buf: &[u8], sticker: bool) -> Option<Group> {
     if buf.len() > CLIP_MAX_BYTES {
         return None;
     }
@@ -128,7 +129,7 @@ pub fn clip_group_parse(buf: &[u8], later_chunks: bool) -> Option<Group> {
         return None;
     }
     let len = u32_of(&mut t)? as usize;
-    if t.len() < len || (t.len() != len && !later_chunks) {
+    if t.len() < len || (t.len() != len && !sticker) {
         return None;
     }
     let (mut d, mut rest) = t.split_at(len);
@@ -154,11 +155,11 @@ pub fn clip_group_parse(buf: &[u8], later_chunks: bool) -> Option<Group> {
         *x = u32_of(&mut d)? as i32;
     }
     let tl = u32_of(&mut d)? as usize;
-    let text = std::str::from_utf8(take(&mut d, tl)?).ok()?;
+    let text = take(&mut d, tl)?;
     if !d.is_empty() {
         return None;
     }
-    let links = nav_links_from_lines(text)?;
+    let links = if sticker { Vec::new() } else { nav_links_from_lines(std::str::from_utf8(text).ok()?)? };
     let ink = p.strokes.iter().filter(|s| stroke_is_ink(s)).count();
     let carried = p.strokes.iter().filter(|s| stroke_is_erase(s) && !is_floor_marker(s)).count();
     Some(Group {

@@ -2555,7 +2555,13 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   its tile and never enlarged, kept while its page of tiles is on screen; the tiles drawn go to the panel together,
   every 300 ms at most or with the page's last (`stickersheet_tick`). No preview is kept on disk. A sticker that does
   not read keeps a crossed-out tile and a tap on it says why, so a later version's sticker never vanishes from the
-  list. A tap on a tile closes the sheet and places the sticker (`sel_place_sticker`): Select mode entered when it is
+  list. One whose drawing would take more than `stickers::STICKER_WORK_MAX` (`page::strokes_work_bound`, a bound on
+  its dabs' work read from its points) does not read either ("Too large for a sticker."), so no tile holds the sheet
+  up while it draws, and no such sticker is placed. A sticker reads with no links and no source whatever its file
+  names (`clip_group_parse` passes a sticker's link text over), so a placement never adds a link; a box other than
+  the page's at the origin over its ink, or more than `STICKER_FLOORS_MAX` (16) floor markers, and it does not read.
+  A name is shown without the characters that draw as nothing or turn text (`sticker_name_shown`, upload.rs
+  `unseen`), and cleaned of them when saved. A tap on a tile closes the sheet and places the sticker (`sel_place_sticker`): Select mode entered when it is
   off (left again if the page refuses), then the paste's own path with the view's centre as its spot
   (`sel_paste_group`, the part of `sel_paste` after the clipboard's read: `lasso_place` and `add_placed`, so a
   sticker lands on the layer a paste lands on and the layers editor's contract holds), selected, one undo step. A

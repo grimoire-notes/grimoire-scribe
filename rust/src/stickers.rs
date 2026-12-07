@@ -36,13 +36,22 @@ pub const STICKER_MAX_BYTES: usize = 4 << 20;
 pub const STICKER_NAME_MAX: usize = KB_TEXT_MAX;
 /// Its file's extension (any case reads).
 pub const STICKER_EXT: &str = ".qpg";
+/// A sticker with more floor markers than this does not read. A lasso group carries one for each floor its erasing is
+/// scoped to, a few at most; each takes one of the page's layers when it is placed, and a copy of what is under it
+/// while it is drawn.
+pub const STICKER_FLOORS_MAX: usize = 16;
+/// The most drawing work a sticker may take (page.rs strokes_work_bound, at the storage's dpi), read before anything is
+/// drawn: about twice the heaviest of 159 pages of handwriting measured (8.8e8). A sticker past it is "Too large for a
+/// sticker.": its tile crossed out and not placed, rather than the sheet held up while it draws.
+pub const STICKER_WORK_MAX: f64 = 2e9;
 
 /// Why a sticker was not saved or placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StickerErr {
     /// a selection with no ink left to save (all of it erased)
     Empty,
-    /// larger than STICKER_MAX_BYTES, or more than the clipboard's strokes
+    /// larger than STICKER_MAX_BYTES, or more than the clipboard's strokes; or, read, more work to draw than
+    /// STICKER_WORK_MAX
     TooLarge,
     /// STICKERS_MAX stickers already
     Full,
@@ -62,7 +71,8 @@ pub fn sticker_err_text(e: StickerErr) -> String {
     match e {
         // TRANSLATORS: a toast: Save sticker found no ink in the selection to save (all of it erased).
         StickerErr::Empty => t(tr("Nothing to save as a sticker.")),
-        // TRANSLATORS: a toast: Save sticker refused a selection too large for a sticker (4 MB, or 20,000 strokes).
+        // TRANSLATORS: a toast: Save sticker refused a selection too large for a sticker (4 MB, or 20,000 strokes), or
+        // a sticker tapped on the Stickers sheet would take too long to draw.
         StickerErr::TooLarge => t(tr("Too large for a sticker.")),
         // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the sticker library holds the most
         // stickers it can (%d, 500); the Stickers sheet's Edit deletes some.
@@ -139,12 +149,19 @@ pub fn stickers_list() -> Vec<StickerEntry> {
     v
 }
 
-/// A name made fit for a sticker's file on the Kindle's storage: the characters FAT refuses (`/ \ : * ? " < > |`)
-/// and control characters become "-", dots and spaces at either end go, and it is cut to STICKER_NAME_MAX bytes on a
-/// character's edge. Empty when nothing is left.
+/// A sticker's name as it is shown (its tile, Rename's keyboard): a character that draws as nothing or turns text
+/// (upload.rs unseen: format characters, direction marks, invisible fillers, joiners, selectors) left out, and a line
+/// or paragraph separator a space, so the name shown is the characters it draws.
+pub fn sticker_name_shown(name: &str) -> String {
+    name.chars().filter(|&c| !crate::upload::unseen(c)).map(|c| if matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect()
+}
+
+/// A name made fit for a sticker's file on the Kindle's storage: what sticker_name_shown leaves out goes, the
+/// characters FAT refuses (`/ \ : * ? " < > |`) and control characters become "-", dots and spaces at either end go,
+/// and it is cut to STICKER_NAME_MAX bytes on a character's edge. Empty when nothing is left.
 pub fn sticker_name_clean(name: &str) -> String {
     let mut out = String::new();
-    for ch in name.chars() {
+    for ch in sticker_name_shown(name).chars() {
         let bad = matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || ch.is_control();
         let ch = if bad { '-' } else { ch };
         if out.len() + ch.len_utf8() > STICKER_NAME_MAX {
@@ -266,20 +283,35 @@ fn header_strokes(buf: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(buf.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// A sticker file's bytes read back as a group (clip_group_parse, later safe-to-copy chunks passed over). NewerPen
-/// when the page read holds fewer strokes than its header says: page_parse leaves out a stroke of a tool this
-/// version does not have, and a sticker placed so would have ink missing. NotRead for anything else that does not
-/// read: larger than STICKER_MAX_BYTES, not a page of version 1 or 2, no `CLIP` chunk or one this version does not
-/// know (another format), a critical chunk after it.
+/// A sticker file's bytes read back as a group (clip_group_parse, later safe-to-copy chunks passed over), with no
+/// links and no source whatever its `CLIP` chunk says, so placing it never adds a link. NewerPen when the page read
+/// holds fewer strokes than its header says: page_parse leaves out a stroke of a tool this version does not have, and
+/// a sticker placed so would have ink missing. TooLarge when drawing it would take more than STICKER_WORK_MAX. NotRead
+/// for anything else that does not read: larger than STICKER_MAX_BYTES, not a page of version 1 or 2, no `CLIP` chunk
+/// or one this version does not know (another format), a critical chunk after it, a box that is not the page's at the
+/// origin over some of its ink, more than STICKER_FLOORS_MAX floor markers.
 pub fn sticker_parse(buf: &[u8]) -> Result<Group, StickerErr> {
     if buf.len() > STICKER_MAX_BYTES {
         return Err(StickerErr::NotRead);
     }
     let ns = header_strokes(buf).ok_or(StickerErr::NotRead)?;
-    let g = clip_group_parse(buf, true).ok_or(StickerErr::NotRead)?;
+    let mut g = clip_group_parse(buf, true).ok_or(StickerErr::NotRead)?;
     if (g.strokes.len() as u64) < ns as u64 {
         return Err(StickerErr::NewerPen);
     }
+    let ink = g.strokes.iter().filter(|s| stroke_is_ink(s) && !is_floor_marker(s)).fold(RECT_EMPTY, |b, s| rect_union(b, s.bbox));
+    if g.box_ != (Rect { x: 0, y: 0, w: g.w, h: g.h }) || !rect_overlaps(ink, g.box_) {
+        return Err(StickerErr::NotRead);
+    }
+    if g.strokes.iter().filter(|s| s.ext[1] != 0 && is_floor_marker(s)).count() > STICKER_FLOORS_MAX {
+        return Err(StickerErr::NotRead);
+    }
+    if strokes_work_bound(&g.strokes, store_dpi()) > STICKER_WORK_MAX {
+        return Err(StickerErr::TooLarge);
+    }
+    g.links.clear();
+    g.src_nb.clear();
+    g.src_pid = 0;
     Ok(g)
 }
 
@@ -501,6 +533,13 @@ mod tests {
         assert_eq!(sticker_name_clean("  a/b:c*d?e\"f<g>h|i\u{7}  "), "a-b-c-d-e-f-g-h-i-");
         assert_eq!(sticker_name_clean("..hidden. "), "hidden");
         assert_eq!(sticker_name_clean(" . "), "");
+        // what draws as nothing or turns text goes (as from a PDF's name: upload.rs), on the tile and in Rename too
+        assert_eq!(sticker_name_clean("Star\u{202e}gpj.\u{200b}exe"), "Stargpj.exe");
+        assert_eq!(sticker_name_clean("\u{2066}\u{feff}\u{200d} Moon \u{2069}"), "Moon");
+        assert_eq!(sticker_name_clean("\u{200b}\u{2060}"), "");
+        assert_eq!(sticker_name_clean("a\u{2028}b"), "a b");
+        assert_eq!(sticker_name_shown("Star\u{202e}gpj.\u{200b}exe"), "Stargpj.exe");
+        assert_eq!(sticker_name_shown("Star 2"), "Star 2");
         let long = "é".repeat(80);
         let c = sticker_name_clean(&long);
         assert!(c.len() <= STICKER_NAME_MAX && c.chars().all(|ch| ch == 'é'));
@@ -569,6 +608,102 @@ mod tests {
         let mut huge = bytes.clone();
         huge.resize(STICKER_MAX_BYTES + 1, 0);
         assert_eq!(sticker_parse(&huge).err(), Some(StickerErr::NotRead));
+    }
+
+    // Sticker group sg's bytes in the clipboard's layout, sg changed by f first: what a sticker file made some other
+    // way may say.
+    fn bytes_as(sg: &Group, f: impl FnOnce(&mut Group)) -> Vec<u8> {
+        let mut sg = sg.clone();
+        f(&mut sg);
+        clipboard_bytes(&sg).unwrap()
+    }
+
+    // What a sticker file may say: whatever links and source its CLIP chunk names (the open notebook's id, say), it
+    // reads with none, so placing it adds no link (the clipboard's reader still sees them); its box is the page's at
+    // the origin over some of its ink, or it does not read; and so with more than STICKER_FLOORS_MAX floor markers.
+    #[test]
+    fn a_sticker_reads_with_no_links_its_box_and_floors_checked() {
+        let g = lifted();
+        let sg = sticker_group(&g, DPI).unwrap();
+        assert!(sticker_parse(&bytes_as(&sg, |_| {})).is_ok());
+        let mut l = g.links[0];
+        l.target.set("n:20261207-101010-ab12:p3");
+        let linked = bytes_as(&sg, |x| {
+            x.links = vec![l, NavLink { seed: 78, ..l }];
+            x.src_nb = "20261207-101010-ab12".into();
+            x.src_pid = 3;
+        });
+        let c = clipboard_parse(&linked).unwrap();
+        assert_eq!((c.links.len(), c.src_nb.as_str(), c.src_pid), (2, "20261207-101010-ab12", 3), "the file names them");
+        let back = sticker_parse(&linked).unwrap();
+        assert!(back.links.is_empty());
+        assert_eq!((back.src_nb.as_str(), back.src_pid), ("", 0));
+        assert_eq!(back.strokes.len(), sg.strokes.len());
+        // link text that is no link at all is passed over unread: a sticker has none
+        let mut odd = linked.clone();
+        let at = odd.windows(4).rposition(|w| w == b"n:20").unwrap();
+        odd[at] = 0xff;
+        assert!(clipboard_parse(&odd).is_none());
+        assert!(sticker_parse(&odd).is_ok_and(|x| x.links.is_empty()));
+        // the box: the page's, at the origin, over some ink
+        let (w, h) = (sg.w, sg.h);
+        for b in [Rect { x: 1, y: 0, w, h }, Rect { x: 0, y: -1, w, h }, Rect { x: 0, y: 0, w: w - 1, h }, Rect { x: 0, y: 0, w, h: h + 1 }, Rect { x: 0, y: 0, w: 20000, h: 20000 }] {
+            assert_eq!(sticker_parse(&bytes_as(&sg, |x| x.box_ = b)).err(), Some(StickerErr::NotRead), "{b:?}");
+        }
+        let away = bytes_as(&sg, |x| {
+            for s in x.strokes.iter_mut().filter(|s| !is_floor_marker(s)) {
+                for p in s.pts.iter_mut() {
+                    p.x += 5000.0;
+                }
+            }
+        });
+        assert_eq!(sticker_parse(&away).err(), Some(StickerErr::NotRead), "its ink away from its box");
+        let no_ink = bytes_as(&sg, |x| x.strokes.retain(|s| !stroke_is_ink(s)));
+        assert_eq!(sticker_parse(&no_ink).err(), Some(StickerErr::NotRead));
+        // floors: STICKER_FLOORS_MAX markers read, one more does not (a dead marker, layer 0, is no floor)
+        let floors = |n: usize| {
+            bytes_as(&sg, |x| {
+                x.strokes.retain(|s| !is_floor_marker(s));
+                for k in 0..n {
+                    x.strokes.insert(0, floor_marker_new(k as u8 + 2));
+                }
+                x.strokes.insert(0, floor_marker_new(0));
+            })
+        };
+        assert_eq!(STICKER_FLOORS_MAX, 16);
+        assert!(sticker_parse(&floors(STICKER_FLOORS_MAX)).is_ok());
+        assert_eq!(sticker_parse(&floors(STICKER_FLOORS_MAX + 1)).err(), Some(StickerErr::NotRead));
+        assert_eq!(sticker_parse(&floors(200)).err(), Some(StickerErr::NotRead));
+    }
+
+    // A sticker whose drawing would take more than STICKER_WORK_MAX (page.rs strokes_work_bound) is TooLarge, found
+    // from its points before anything is drawn: a few broad charcoal strokes back and forth across a large box, a few
+    // KB of file. The heaviest real page measured is well under the cap.
+    #[test]
+    fn a_sticker_too_heavy_to_draw_is_refused_before_it_draws() {
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_CHARCOAL, &mut prm);
+        (prm.size_min_mm, prm.size_max_mm) = (12.0, 12.0);
+        let heavy = |n: usize| {
+            let mut s = stroke_new(TOOL_CHARCOAL, &prm, 3);
+            for k in 0..n {
+                let x = if k % 2 == 0 { 50.0 } else { 3950.0 };
+                stroke_append(&mut s, &PenSample { x, y: 50.0 + (k % 300) as f32 * 10.0, pressure: 1.0, ..Default::default() }, DPI);
+            }
+            let g = Group { w: 4000, h: 4000, strokes: vec![s], box_: Rect { x: 0, y: 0, w: 4000, h: 4000 }, ink: 1, ..Default::default() };
+            clipboard_bytes(&g).unwrap()
+        };
+        let light = heavy(2);
+        assert!(sticker_parse(&light).is_ok());
+        let bytes = heavy(400);
+        assert!(bytes.len() < 64 << 10);
+        let mut out = None;
+        assert_eq!(page_deserialize_quiet(&bytes, &mut out), 0);
+        assert!(strokes_work_bound(&out.unwrap().strokes, store_dpi()) > STICKER_WORK_MAX);
+        let t = std::time::Instant::now();
+        assert_eq!(sticker_parse(&bytes).err(), Some(StickerErr::TooLarge));
+        assert!(t.elapsed().as_secs() < 5, "refused from its points, not drawn");
+        assert_eq!(sticker_err_text(StickerErr::TooLarge), "Too large for a sticker.");
     }
 
     // Rename (the Stickers sheet's Edit): through the storage layer, Files' rules for a name, a name another sticker

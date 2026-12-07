@@ -434,10 +434,56 @@ fn the_param_table_names_its_fields() {
     }
 }
 
+// strokes_work_bound (page.rs, brush_walk_work) is at least what a stroke's dabs take as it draws: each dab's square at
+// its own radius and 32 more, summed over a dry run's dabs, for every tool and erase texture, at sizes, tilts and
+// pressures across their ranges, along steps from a fraction of a pixel to a long jump.
+fn the_work_bound_covers_every_dab() {
+    let mut kinds: Vec<(ToolKind, u32)> = (0..TOOL_COUNT as i32).map(ToolKind).filter(|&t| t != TOOL_ERASER).map(|t| (t, 7)).collect();
+    for tex in [TOOL_ERASER, TOOL_PENCIL, TOOL_CHARCOAL, TOOL_MARKER, TOOL_CALLIGRAPHY] {
+        kinds.push((TOOL_ERASER, erase_seed(tex, 7)));
+    }
+    let steps = [0.2f32, 0.7, 2.5, 9.0, 40.0, 700.0];
+    let mut worst = 0.0f64;
+    for (t, seed) in kinds {
+        for (lo, hi, tilt) in [(0.1f32, 0.1f32, 0.0f32), (0.2, 3.0, 0.0), (1.0, 12.0, 2.0)] {
+            let mut prm = ToolParams::default();
+            tool_params_default(stroke_render_tool(&Stroke { tool: t, seed, ..Default::default() }), &mut prm);
+            (prm.size_min_mm, prm.size_max_mm, prm.tilt_size) = (lo, hi, tilt);
+            let mut s = stroke_new(t, &prm, seed);
+            let (mut x, mut y) = (300.0f32, 300.0f32);
+            for k in 0..400u32 {
+                let a = k as f32 * 0.37;
+                let d = steps[(k as usize * 5 + k as usize / 7) % steps.len()];
+                (x, y) = (300.0 + (x - 300.0 + d * a.cos()).rem_euclid(1400.0), 300.0 + (y - 300.0 + d * a.sin()).rem_euclid(1400.0));
+                let pressure = (k % 11) as f32 / 10.0;
+                stroke_append(&mut s, &PenSample { x, y, pressure, tilt_x: (k % 7) as f32 * 12.0 - 36.0, tilt_y: (k % 5) as f32 * 15.0 - 30.0, t_ms: k * 8 }, 300.0);
+            }
+            let page = Rect { x: 0, y: 0, w: 2000, h: 2000 };
+            let mut none = Canvas { px: Vec::new(), w: 2000, h: 2000, stride: 2000, clip: page };
+            let mut b = BrushState::default();
+            stroke_brush_begin(&mut b, &s, 300.0, None, 0, 0, 0);
+            b.dry = true;
+            b.dab_log = Some(Vec::new());
+            for q in &s.pts {
+                brush_add(&mut b, &mut none, q);
+            }
+            let took: f64 = b.dab_log.unwrap().iter().map(|d| (2.0 * d.1 as f64 + 3.0).powi(2) + 32.0).sum();
+            let bound = strokes_work_bound(&[s], 300.0);
+            check!(took > 0.0 && took <= bound);
+            if took > bound {
+                eprintln!("  tool {} texture {:#x} {lo}..{hi} mm: dabs took {took:.0}, bound {bound:.0}", t.0, seed >> 24);
+            }
+            worst = worst.max(took / bound);
+        }
+    }
+    eprintln!("  the work bound: a stroke's dabs take at most {:.0}% of it", worst * 100.0);
+}
+
 #[test]
 fn test_brush() {
     run!(brush_matches_the_c_build);
     run!(the_param_table_names_its_fields);
     run!(the_ink_pen_takes_the_fineliners_place);
+    run!(the_work_bound_covers_every_dab);
     done();
 }

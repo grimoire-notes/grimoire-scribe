@@ -21546,6 +21546,71 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // A sticker's file may name links and a source (the open notebook and page, say): it is placed with none, the
+    // notebook's links as they were. One whose drawing would take more than STICKER_WORK_MAX is crossed out on the
+    // sheet, and tapped it is not placed ("Too large for a sticker."), the page and its history as they were.
+    #[test]
+    fn a_sticker_places_no_links_and_one_too_heavy_is_not_placed() {
+        let root = fhold_root("sticker-links");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        sel_off(&mut a);
+        let dir = stickers_dir();
+        let file = format!("{dir}/Sticker 1.qpg");
+        let mut g = clipboard_parse(&std::fs::read(&file).unwrap()).unwrap();
+        let s = ed_ref(&a);
+        let seed = g.strokes.iter().find(|x| stroke_is_ink(x)).unwrap().seed;
+        let mut l = NavLink { pid: 1, seed, has_area: true, area: Rect { x: 0, y: 0, w: 40, h: 40 }, ..Default::default() };
+        l.target.set(&format!("n:{}:p{}", s.nb.id.as_str(), s.open_pid()));
+        g.links = vec![l];
+        g.src_nb = s.nb.id.as_str().to_string();
+        g.src_pid = s.open_pid();
+        std::fs::write(&file, clipboard_bytes(&g).unwrap()).unwrap();
+        assert_eq!(clipboard_parse(&std::fs::read(&file).unwrap()).unwrap().links.len(), 1, "the file names a link");
+        // broad charcoal back and forth across a large box: a few KB, far past STICKER_WORK_MAX
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_CHARCOAL, &mut prm);
+        (prm.size_min_mm, prm.size_max_mm) = (12.0, 12.0);
+        let mut h = stroke_new(TOOL_CHARCOAL, &prm, 3);
+        for k in 0..400 {
+            stroke_append(&mut h, &PenSample { x: if k % 2 == 0 { 50.0 } else { 3950.0 }, y: 50.0 + (k % 300) as f32 * 10.0, pressure: 1.0, ..Default::default() }, 300.0);
+        }
+        let heavy = Group { w: 4000, h: 4000, strokes: vec![h], box_: Rect { x: 0, y: 0, w: 4000, h: 4000 }, ink: 1, ..Default::default() };
+        std::fs::write(format!("{dir}/Heavy.qpg"), clipboard_bytes(&heavy).unwrap()).unwrap();
+        let links = ed_ref(&a).nav.links.len();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        let tile = |a: &mut App, name: &str| {
+            stickers_open(a);
+            for k in 0..4 {
+                editor_tick(a, now_ms().wrapping_add(1000 * k));
+            }
+            let s = &ed_ref(a).stk;
+            assert_eq!(stickersheet_probe(s, "ready").as_deref(), Some("2"));
+            assert_eq!(stickersheet_probe(s, "failed").as_deref(), Some("1"), "the heavy one crossed out");
+            let names = stickersheet_probe(s, "names").unwrap();
+            let k = names.split('|').position(|n| n == name).unwrap();
+            let (tx, ty) = stickersheet_point(s, &format!("tile.{k}")).unwrap();
+            finger(a, InType::TouchDown, tx, ty);
+            finger(a, InType::TouchUp, tx, ty);
+            app_flush(a);
+        };
+        tile(&mut a, "Heavy");
+        assert!(!ed_ref(&a).stk.open);
+        assert_eq!(a.toast.as_str(), "Too large for a sticker.");
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert_eq!(undo_depth(&mut a), depth);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        tile(&mut a, "Sticker 1");
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Selected, "placed");
+        assert!(s.open_page().unwrap().strokes.len() > before);
+        assert_eq!(s.nav.links.len(), links, "no link added");
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     // The Stickers sheet keeps the library (the owner, 2026-12-07): its header counts them; Edit chooses tiles; Rename
     // names the one chosen on the keyboard (a name another sticker has, in any case, refused with the keyboard kept up;
     // a hardware key types too); Delete moves one to Grimoire's trash at once, several after a question that must be

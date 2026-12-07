@@ -1388,6 +1388,17 @@ fn spacing_for(r: f32) -> f32 {
     (0.15 * r).max(0.5)
 }
 
+/// An upper bound on the work a brush whose largest radius is r (brush_max_radius) does walking a path len px long (the
+/// lengths of the segments it bridges: one past 20,000 px draws nothing, brush_add): its dabs, the first at the start,
+/// each counted as the pixels of the square around it and 32 more for its own reckoning. The dabs follow one another
+/// along the path at spacing_for their radius, the spacing carried from segment to segment; a smaller dab is spaced
+/// closer but covers fewer pixels by more than that, so the bound holds at any pressure. strokes_work_bound uses it.
+pub fn brush_walk_work(r: f32, len: f64) -> f64 {
+    let r = if r.is_finite() { r.max(0.5) } else { 0.5 };
+    let side = 2.0 * r as f64 + 3.0;
+    (len.max(0.0) / spacing_for(r) as f64 + 2.0) * (side * side + 32.0)
+}
+
 // Where a dab's pixels go: ink deposited, or for an erase stroke the paper restored.
 struct DabTarget<'a> {
     ink: u8,
