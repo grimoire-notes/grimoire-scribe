@@ -15,7 +15,8 @@ decisions are the owner's. Found:
   the most common pen elsewhere. Marker, Highlighter and Spray do not overlap.
 - **Missing, most common first:** layers; saved pen presets (favourites); hold-to-straighten and more shapes
   (arrows, filled shapes, angle snap); a region eraser and clear-page; eraser presets; a translucent shader or
-  wash; lasso regrey, resize and opacity; fill bucket; speed response; smudge; symmetry.
+  wash; lasso regrey, resize and opacity; fill bucket; speed response; smudge; symmetry; paper types that change a brush's
+  feel. (Side button and eraser end: already in.) The issue's comment has the ranked list.
 - **Ahead:** five spray patterns, the pooling marker, tilt-led calligraphy, and the pressure and tilt curves.
 
 ## Pencil grades (2.4, issue #393): done on its branch, waits for the device
