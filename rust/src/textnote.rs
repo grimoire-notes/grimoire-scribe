@@ -64,6 +64,12 @@ fn px_of(level: u8) -> f32 {
     }
 }
 
+/// The width of each of a task box's three characters (`[`, the space or `x`, `]`): a third of what `[ ]` measures,
+/// so a box checked is as wide as one unchecked and a tap on it moves nothing after it.
+fn box_char_w(px: f32) -> i32 {
+    font_measure(FontFace::Regular, px, "[ ]") / 3
+}
+
 fn face_of(bold: bool) -> FontFace {
     if bold {
         FontFace::Bold
@@ -103,7 +109,10 @@ impl Shaper for NoteShaper {
         let mut w = 0;
         for sp in &f.spans {
             let (a, b) = (sp.start.max(from), sp.end.min(to));
-            if a < b {
+            if a < b && sp.boxed {
+                // (the box's characters are one byte each)
+                w += box_char_w(px) * (b - a) as i32;
+            } else if a < b {
                 w += font_measure(face_of(sp.bold), px, &para[a..b]);
             }
         }
@@ -625,7 +634,7 @@ fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str, fmt: &NoteFmt) {
     let mut x = r.x + row.indent;
     for &(a, b, bold, marker, boxed) in &row.spans {
         let part = &text[a..b];
-        let w = font_measure(face_of(bold), px, part);
+        let w = if boxed { box_char_w(px) * (b - a) as i32 } else { font_measure(face_of(bold), px, part) };
         if boxed && b - a == 3 {
             // a task's box, the side of the text's capitals, centred in the room its three characters take
             let side = asc.min(w).max(ui_px(16.0));
@@ -1086,7 +1095,7 @@ pub fn textnote_tick(a: &mut App, now: u32) {
 /// keyboard read because the note asked), keyboard and keyboard.text (the on-screen keyboard's line), text and file
 /// (the note as typed, and the file as it is on the storage; a line break as `\n`, a tab as `\t`), caret, anchor,
 /// selection, line (the caret's visual line), lines, first (the first line shown), rows (lines shown), body (where
-/// the lines are drawn, `x y w h`), line.N.text
+/// the lines are drawn, `x y w h`), hold (the code of the key held down that repeats, 0 for none), line.N.text
 /// and line.N.style (`plain`, `h1` to `h6`, `item`, `task`, `done`), line.N.bold (its bold parts, joined by `|`).
 pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     let sh = NoteShaper;
@@ -1115,6 +1124,7 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
         "lines" => s.lay.lines.to_string(),
         "first" => s.first.to_string(),
         "rows" => s.rows.len().to_string(),
+        "hold" => s.hold.map_or(0, |h| h.code).to_string(),
         "body" => format!("{} {} {} {}", s.body.x, s.body.y, s.body.w, s.body.h),
         _ => {
             let Some(rest) = key.strip_prefix("line.") else { return -1 };
