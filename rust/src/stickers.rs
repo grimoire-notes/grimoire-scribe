@@ -16,18 +16,22 @@
 //!
 //! Names are the owner's: never logged. They are cleaned up for the Kindle's storage (FAT: no `/ \ : * ? " < > |` or
 //! control characters, no leading dot, no trailing dot or space), and a name taken there, compared without regard to
-//! case, gets " 2" to " 99". Files renames and deletes stickers (`stickers` is one of Grimoire's folders for the
-//! user's files: fsview.rs), so the library lists whatever plain `*.qpg` files the folder holds, newest first.
+//! case, gets " 2" to " 99". The Stickers sheet's Edit renames and deletes them (sticker_rename, sticker_trash),
+//! through the storage layer Files writes with (`stickers` is one of Grimoire's folders for the user's files:
+//! fsview.rs), so a sticker deleted there goes to Grimoire's trash and Files' Trash restores it; Files with All files
+//! renames and deletes them too. The library lists whatever plain `*.qpg` files the folder holds, newest first.
 
+use crate::fsview::{fsview_name_check, FsStat, FsStorage, FsWriteErr, NameRule, StoragePath};
 use crate::prelude::*;
 
 /// The library's folder in the data root.
 pub const STICKERS_DIR: &str = "stickers";
-/// At most this many stickers: a save past it is refused (the owner to confirm).
-pub const STICKERS_MAX: usize = 200;
-/// A sticker file larger than this is not saved or read (the owner to confirm): far under the clipboard's 16 MiB, so
-/// a preview's read and parse stay short on the Kindle and 200 of them stay under half a gigabyte.
-pub const STICKER_MAX_BYTES: usize = 2 << 20;
+/// At most this many stickers: a save past it is refused (the owner, 2026-12-07: "be a bit more generous").
+pub const STICKERS_MAX: usize = 500;
+/// A sticker file larger than this is not saved or read (the owner, 2026-12-07): under the clipboard's 16 MiB, so a
+/// preview's read and parse stay short on the Kindle. The clipboard's 20,000 strokes stay the stroke cap, which the
+/// largest pixel art piece planned (issue #406, 128 x 128) fits.
+pub const STICKER_MAX_BYTES: usize = 4 << 20;
 /// A sticker's name is at most this many bytes, as a name typed on the keyboard is.
 pub const STICKER_NAME_MAX: usize = KB_TEXT_MAX;
 /// Its file's extension (any case reads).
@@ -53,26 +57,27 @@ pub enum StickerErr {
 }
 
 /// The toast for a sticker not saved or not placed.
-pub fn sticker_err_text(e: StickerErr) -> &'static str {
+pub fn sticker_err_text(e: StickerErr) -> String {
+    let t = |s: &str| s.to_string();
     match e {
         // TRANSLATORS: a toast: Save sticker found no ink in the selection to save (all of it erased).
-        StickerErr::Empty => tr("Nothing to save as a sticker."),
-        // TRANSLATORS: a toast: Save sticker refused a selection too large for a sticker (2 MB, or 20,000 strokes).
-        StickerErr::TooLarge => tr("Too large for a sticker."),
+        StickerErr::Empty => t(tr("Nothing to save as a sticker.")),
+        // TRANSLATORS: a toast: Save sticker refused a selection too large for a sticker (4 MB, or 20,000 strokes).
+        StickerErr::TooLarge => t(tr("Too large for a sticker.")),
         // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the sticker library holds the most
-        // stickers it can (200); Files deletes stickers, in grimoire/stickers.
-        StickerErr::Full => tr("Stickers full. Delete some in Files first."),
+        // stickers it can (%d, 500); the Stickers sheet's Edit deletes some.
+        StickerErr::Full => cformat!(tr("Stickers full (%d). Delete some first."), STICKERS_MAX as i32),
         // TRANSLATORS: a toast: a sticker could not be saved under its name or any numbered one.
-        StickerErr::NameTaken => tr("Couldn't save sticker: name taken."),
+        StickerErr::NameTaken => t(tr("Couldn't save sticker: name taken.")),
         // TRANSLATORS: a toast: the sticker file could not be written (the storage full, say).
-        StickerErr::Write => tr("Couldn't save sticker."),
+        StickerErr::Write => t(tr("Couldn't save sticker.")),
         // TRANSLATORS: a toast: a sticker tapped on the Stickers sheet could not be read (gone, damaged, or saved
         // in a form this version does not know).
-        StickerErr::NotRead => tr("Couldn't read sticker."),
+        StickerErr::NotRead => t(tr("Couldn't read sticker.")),
         // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a sticker tapped on the Stickers
         // sheet holds ink of a pen this version of Grimoire does not have (saved by a newer one), so it is not
         // placed rather than placed with ink missing.
-        StickerErr::NewerPen => tr("Couldn't place: this sticker uses a pen this version doesn't have."),
+        StickerErr::NewerPen => t(tr("Couldn't place: this sticker uses a pen this version doesn't have.")),
     }
 }
 
@@ -169,7 +174,7 @@ pub fn sticker_free_name(names: &[String], name: Option<&str>) -> Option<String>
         for n in 1..=10_000 {
             let mut s = String::new();
             // TRANSLATORS: the name a sticker is saved under (Save sticker in Select mode), a file name in
-            // grimoire/stickers that Files can change: %d counts from 1, the first number no sticker has.
+            // grimoire/stickers that the Stickers sheet's Rename changes: %d counts from 1, the first number no sticker has.
             csnprintf!(&mut s, 128, tr("Sticker %d"), n);
             let s = sticker_name_clean(&s);
             if !s.is_empty() && !taken(names, &s) {
@@ -286,6 +291,107 @@ pub fn sticker_read(file: &str) -> Result<Group, StickerErr> {
     }
     let buf = read_file_max(&format!("{}/{}", stickers_dir(), file), STICKER_MAX_BYTES).ok_or(StickerErr::NotRead)?;
     sticker_parse(&buf)
+}
+
+/// The storage layer Files writes with, opened on the storage that holds the data root (the Kindle's /mnt/us; off the
+/// Kindle GRIMOIRE_STORAGE, or the folder around the data root when that is not inside it), so a sticker renamed or
+/// trashed here is renamed or trashed as Files would, its trash record naming the path Files' Restore reads.
+fn sticker_storage() -> Option<FsStorage> {
+    let g = store_root();
+    let root = crate::pdfimport::grimoire_rel()
+        .and_then(|_| crate::pdfimport::storage_root())
+        .or_else(|| std::path::Path::new(&g).parent().and_then(|p| p.to_str()).filter(|p| !p.is_empty()).map(str::to_string))?;
+    FsStorage::open(&root, &g).ok()
+}
+
+/// Sticker `file`'s path on that storage, and its stat as it is now (what a write compares with before it acts).
+fn sticker_at(st: &FsStorage, file: &str) -> Option<(StoragePath, FsStat)> {
+    let p = st.grimoire_rel()?.join(STICKERS_DIR.as_bytes())?.join(file.as_bytes())?;
+    let stat = st.stat(&p, false).ok()?;
+    Some((p, stat))
+}
+
+/// What a rename did: the sticker's new file, or nothing (no name typed, or the name it had).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StickerRenamed {
+    To(String),
+    Unchanged,
+}
+
+/// Why a rename was refused: the toast, and whether the keyboard stays up with the name typed, to be changed (a name
+/// the rules refuse, one taken), or closes (the sticker gone or changed, an import at work, a write that failed).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StickerRenameErr {
+    pub text: String,
+    pub keep_typing: bool,
+}
+
+/// Renames sticker `file` to `name` (the name shown: its file's is `name` and the extension it had), as Files'
+/// Rename does (FsStorage::rename: never over an entry, only while it is the file listed): a name FAT cannot hold is
+/// refused (fsview_name_check, Files' rules and words), and so is one another sticker has, compared without regard
+/// to case (a rename of its own case goes through). Nothing typed, or the name it has: nothing done.
+pub fn sticker_rename(file: &str, name: &str) -> Result<StickerRenamed, StickerRenameErr> {
+    let refuse = |text: String, keep_typing: bool| Err(StickerRenameErr { text, keep_typing });
+    let Some(stem) = sticker_stem(file).filter(|_| !file.contains('/')) else {
+        // TRANSLATORS: a toast on the Stickers sheet: the sticker could not be renamed (gone since the sheet opened,
+        // or the storage refused). One line.
+        return refuse(tr("Couldn't rename.").to_string(), false);
+    };
+    if name.is_empty() || name == stem {
+        return Ok(StickerRenamed::Unchanged);
+    }
+    let new_file = format!("{name}{}", &file[stem.len()..]);
+    if name.len() > STICKER_NAME_MAX {
+        return refuse(crate::browser::name_refusal(NameRule::TooLong, file.as_bytes(), new_file.as_bytes()), true);
+    }
+    // (the name shown by the folder's rules, as the list reads it: no dot or space at its end either, and then the
+    // file's with its extension)
+    let rule = fsview_name_check(stem.as_bytes(), name.as_bytes(), true).and_then(|_| fsview_name_check(file.as_bytes(), new_file.as_bytes(), false));
+    if let Err(rule) = rule {
+        return refuse(crate::browser::name_refusal(rule, file.as_bytes(), new_file.as_bytes()), true);
+    }
+    if crate::fsview::part_refused(name.as_bytes()) {
+        return refuse(tr("Couldn't rename.").to_string(), true);
+    }
+    let own = file.to_lowercase();
+    if names_taken().iter().any(|n| *n != own && *n == new_file.to_lowercase()) {
+        // TRANSLATORS: a toast over the rename keyboard on the Stickers sheet: another sticker has the name typed
+        // (compared without regard to capitals), and nothing is ever replaced. One line of about 1500 px at 44 px.
+        return refuse(tr("That name is taken.").to_string(), true);
+    }
+    let Some(st) = sticker_storage() else { return refuse(tr("Couldn't rename.").to_string(), false) };
+    let Some((p, stat)) = sticker_at(&st, file) else { return refuse(tr("Couldn't rename.").to_string(), false) };
+    match st.rename(&p, &stat, new_file.as_bytes()) {
+        Ok(_) => {
+            qlog!("stickers: renamed one");
+            Ok(StickerRenamed::To(new_file))
+        }
+        Err(FsWriteErr::Name(rule)) => refuse(crate::browser::name_refusal(rule, file.as_bytes(), new_file.as_bytes()), true),
+        Err(FsWriteErr::Exists) => refuse(tr("That name is taken.").to_string(), true),
+        Err(FsWriteErr::TooLong) => refuse(crate::browser::name_refusal(NameRule::TooLong, file.as_bytes(), new_file.as_bytes()), true),
+        Err(e) => {
+            qlog!("stickers: a rename was refused (%s)", &format!("{e:?}"));
+            refuse(tr("Couldn't rename.").to_string(), false)
+        }
+    }
+}
+
+/// Moves sticker `file` to Grimoire's trash as Files' Delete does (FsStorage::trash: one rename beside its record,
+/// never deleted, so Files' Trash lists it and restores it to grimoire/stickers). The trash entry's name.
+pub fn sticker_trash(file: &str) -> Result<Vec<u8>, FsWriteErr> {
+    if sticker_stem(file).is_none() || file.contains('/') {
+        return Err(FsWriteErr::Refused);
+    }
+    let st = sticker_storage().ok_or(FsWriteErr::Refused)?;
+    let (p, stat) = sticker_at(&st, file).ok_or(FsWriteErr::Changed)?;
+    let entry = st.trash(&p, &stat)?;
+    qlog!("stickers: one went to the trash");
+    Ok(entry)
+}
+
+/// The trash as the texts that name Grimoire's folders name it ("grimoire/trash" on the Kindle).
+pub fn sticker_trash_label() -> String {
+    crate::pdfimport::own_folder_shown("trash")
 }
 
 #[cfg(test)]
@@ -438,7 +544,7 @@ mod tests {
         assert_eq!(sticker_read("Gone.qpg").err(), Some(StickerErr::NotRead));
     }
 
-    // The caps: STICKERS_MAX stickers, and a sticker past STICKER_MAX_BYTES (or the clipboard's strokes) is not
+    // The caps (the owner, 2026-12-07): 500 stickers, and a sticker past 4 MiB (or the clipboard's strokes) is not
     // saved; nothing is written either way.
     #[test]
     fn caps() {
@@ -454,14 +560,59 @@ mod tests {
         assert_eq!(stickers_list().len(), STICKERS_MAX);
         std::fs::remove_file(format!("{dir}/s0.qpg")).unwrap();
         assert!(sticker_save(&g, None, DPI).is_ok());
-        // too large: a stroke of many points past 2 MiB (18 bytes a point)
-        let pts: Vec<(f32, f32)> = (0..(STICKER_MAX_BYTES / 16 + 10)).map(|k| (100.0 + (k % 500) as f32, 100.0 + (k / 500) as f32 * 0.01)).collect();
-        let big = Group { strokes: vec![stroke(TOOL_BALLPOINT, &pts, 5)], ..g.clone() };
+        assert_eq!((STICKERS_MAX, STICKER_MAX_BYTES), (500, 4 << 20), "the owner's caps, 2026-12-07");
+        // too large: three strokes of many points, together past 4 MiB (18 bytes a point)
+        let pts: Vec<(f32, f32)> = (0..STICKER_MAX_BYTES / 18 / 2).map(|k| (100.0 + (k % 500) as f32, fmla((k / 500) as f32, 0.01, 100.0))).collect();
+        let big = Group { strokes: (0..3).map(|k| stroke(TOOL_BALLPOINT, &pts, 5 + k)).collect(), ..g.clone() };
         assert_eq!(sticker_save(&big, None, DPI), Err(StickerErr::TooLarge));
         // a file past the cap is not read
         let mut huge = bytes.clone();
         huge.resize(STICKER_MAX_BYTES + 1, 0);
         assert_eq!(sticker_parse(&huge).err(), Some(StickerErr::NotRead));
+    }
+
+    // Rename (the Stickers sheet's Edit): through the storage layer, Files' rules for a name, a name another sticker
+    // has refused without regard to case (the keyboard stays up), its own case changed, nothing typed or its own name
+    // a rename of nothing. Delete: to Grimoire's trash with a record, and Files' Restore puts it back.
+    #[test]
+    fn rename_and_trash() {
+        let root = with_root("stickers_rename");
+        let g = lifted();
+        assert_eq!(sticker_save(&g, None, DPI).as_deref(), Ok("Sticker 1"));
+        assert_eq!(sticker_save(&g, None, DPI).as_deref(), Ok("Sticker 2"));
+        let names = || stickers_list().into_iter().map(|e| e.name).collect::<Vec<_>>();
+        let taken = Err(StickerRenameErr { text: "That name is taken.".into(), keep_typing: true });
+        assert_eq!(sticker_rename("Sticker 2.qpg", "sticker 1"), taken);
+        assert_eq!(sticker_rename("Sticker 2.qpg", "STICKER 1"), taken);
+        assert_eq!(sticker_rename("Sticker 2.qpg", "Sticker 2"), Ok(StickerRenamed::Unchanged));
+        assert_eq!(sticker_rename("Sticker 2.qpg", ""), Ok(StickerRenamed::Unchanged));
+        let r = sticker_rename("Sticker 2.qpg", "a:b").unwrap_err();
+        assert!(r.keep_typing && r.text == "Name can't contain :", "{r:?}");
+        assert!(sticker_rename("Sticker 2.qpg", " Star").unwrap_err().keep_typing);
+        assert!(sticker_rename("Sticker 2.qpg", "Star.").unwrap_err().keep_typing);
+        assert!(sticker_rename("Sticker 2.qpg", &"x".repeat(STICKER_NAME_MAX + 1)).unwrap_err().keep_typing);
+        let mut both = names();
+        both.sort();
+        assert_eq!(both, ["Sticker 1", "Sticker 2"], "nothing renamed");
+        assert_eq!(sticker_rename("Sticker 2.qpg", "Star"), Ok(StickerRenamed::To("Star.qpg".into())));
+        assert_eq!(sticker_rename("Star.qpg", "STAR"), Ok(StickerRenamed::To("STAR.qpg".into())), "its own case");
+        let mut now = names();
+        now.sort();
+        assert_eq!(now, ["STAR", "Sticker 1"]);
+        assert!(sticker_read("STAR.qpg").is_ok());
+        assert_eq!(sticker_rename("Gone.qpg", "Moon").map_err(|e| e.keep_typing), Err(false));
+        // to the trash, and back
+        let entry = sticker_trash("STAR.qpg").unwrap();
+        assert_eq!(names(), ["Sticker 1"]);
+        assert!(root.join("trash").join(String::from_utf8(entry.clone()).unwrap()).join("STAR.qpg").is_file());
+        assert_eq!(sticker_trash("STAR.qpg"), Err(FsWriteErr::Changed));
+        let st = sticker_storage().unwrap();
+        assert!(st.restore(&entry).is_ok());
+        let mut back = names();
+        back.sort();
+        assert_eq!(back, ["STAR", "Sticker 1"]);
+        // (the storage named from the environment, which other tests set: only its end is the test's)
+        assert!(sticker_trash_label().ends_with("/trash"));
     }
 
     // Across versions: a sticker holding a stroke of a tool this version does not have is refused whole (the page

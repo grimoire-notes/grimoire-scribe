@@ -1506,7 +1506,14 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
             ui_icon(c, icon, rect_inflate(key.r, -ui_px(16.0)), fg);
             continue;
         }
-        let ks = if utf8_count(lab) > 1 { ui_text_size() } else { ui_title_size() };
+        let mut ks = if utf8_count(lab) > 1 { ui_text_size() } else { ui_title_size() };
+        // A named key's word wider than its key, as on a screen narrower than the 1860 px the keys are sized for
+        // (1404 x 1872 in Spanish: "Cancelar"), is drawn smaller until it fits, down to the small text size, rather
+        // than cut short.
+        let room = key.r.w - ui_px(20.0);
+        while utf8_count(lab) > 1 && ks > ui_small_size() && font_measure(FontFace::Bold, ks, lab) > room {
+            ks -= 1.0;
+        }
         font_draw_centered(c, FontFace::Bold, ks, key.r, lab, fg);
         if key.code == KB_KEY_SHIFT && kb.shift == KbShift::Caps {
             caps_bar(c, key.r, ks, lab);
