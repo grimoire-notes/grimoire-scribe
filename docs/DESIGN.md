@@ -383,17 +383,21 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
     y mod 8) (`DOTS_SCREEN_FORMS`), so every entry comes once a tile and a stroke alone has the share of black it had;
     and any two screens are independent in their upper three bits (in a tile the 64 pixels give each pair of eighths
     once). So two strokes of a gray s on two screens leave 1 - (1 - s)^2 of the pixels black where they cross, Smooth's
-    composite, exactly at every eighth and within 0.06 at every level (test_gray_ink: 0.443 for Smooth's 0.447 at 30%,
-    0.670 for 0.673 at 50%), and a second Shader pass darkens as Smooth's does. Seven is as many as such a set goes
+    composite, exactly at every eighth and within 0.06 at every level (test_gray_ink: 0.468 for Smooth's 0.447 at 30%,
+    0.698 for 0.673 at 50%), and a second Shader pass darkens as Smooth's does. Seven is as many as such a set goes
     before its screens turn into stripes (the six besides `HALFTONE` are dispersed: below half black, a quarter of
     their dots at most touch another on average). Two strokes on the same screen, one pair in seven, cross as one
     stroke, as every pair did before. A stroke over itself is as before: its own Smooth values in its own screen.
-  - Which screen (`dots_screen`): a hash of the stroke's seed and its first sample's place, as `brush_add` first sees
-    them, nothing that changes when other strokes are added, deleted, undone or compacted (never its index). So it is
-    the same live and replayed, whole, in tiles and in compaction's pieces (whose brushes carry it in
-    `BrushState::screen`), and deleting a stroke leaves every other stroke's dots as they were. Ink moved or turned by
-    the lasso has a new first sample, and pasted ink may have a new seed: either may take another screen, as it is
-    drawn again there anyway.
+  - Which screen (`dots_screen`): a hash of the stroke's seed alone, set where its brush begins (`brush_begin`, in
+    `BrushState::screen`). The page file keeps the seed byte for byte, and nothing changes it when other strokes are
+    added, deleted, undone or compacted (never the stroke's index). So the screen is the same live and replayed, whole,
+    in tiles, in compaction's pieces (whose brushes carry it), read back from the file and after an undo, and deleting
+    a stroke leaves every other stroke's dots as they were. The exact-area lasso's pieces keep their stroke's seed, so
+    a piece left where it was keeps the stroke's dots (a screen taken from the stroke's first sample as well would give
+    a piece after the first a screen of its own, and its dots would move when its page was next drawn from the file:
+    test_gray_ink `dots_survive_the_lasso_cut`). Moved ink keeps its seed unless another stroke on the page has
+    it, and pasted ink may get a fresh one: then it may take another screen, as it is drawn again there anyway. Strokes
+    that share a seed share a screen: the pieces of one stroke, and the ink of a link drawn before 2.0.0-beta.6.
   - Zoom: the dots are fixed to page pixels at page resolution, and a view scales them as it scales any ink (at a
     zoom out, blit_view's `solid_edges` pass keeps a black page pixel black, as for Solid; at a zoom in each dot is a
     block). Regenerating the pattern per zoom would need each stroke's Smooth values at every view, which the page

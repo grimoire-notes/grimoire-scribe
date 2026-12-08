@@ -525,7 +525,7 @@ pub fn ink_edges_as<R>(e: InkEdges, f: impl FnOnce() -> R) -> R {
 // this file always has, in grays, which the live frames show as dots while the pen is down and the pause's settle
 // then sends again in grays. Dots draws them in black dots on the page itself: a pixel such a stroke reaches becomes 0
 // once the value Smooth would give it is at or below that pixel's threshold in the stroke's ordered dither (dots_black:
-// one of DOTS_SCREENS, fixed to the page's pixels, the stroke's own by its seed and first sample: dots_screen), and
+// one of DOTS_SCREENS, fixed to the page's pixels, the stroke's own by its seed: dots_screen), and
 // keeps its value otherwise. It is Ink edges' Solid rule with a threshold per pixel in place of SOLID_STEP, the
 // stroke's Smooth values kept in the same shadow (SolidShadow), so a stroke drawn live, replayed, in tiles, in
 // compaction's pieces or pasted gives the same pixels; the live frames then put the page's own pixels on the panel and
@@ -766,13 +766,15 @@ const DOTS_SCREENS: [[u8; 64]; DOTS_SCREENS_N] = {
     }
     s
 };
-/// The screen a stroke's dots take (an index into DOTS_SCREENS), from what the stroke itself holds and nothing that
-/// changes when other strokes come or go: its seed and its first sample's place, as brush_add first sees them, so live
-/// and replayed, whole, in tiles or in compaction's pieces (whose brushes carry it) it is the same screen. Ink moved or
-/// turned by the lasso has a new first sample and may take another screen, as it is drawn again anyway; so may ink
-/// pasted, whose seed may change.
-pub fn dots_screen(seed: u32, first: &PenSample) -> u8 {
-    (hash2(seed ^ first.x.to_bits().rotate_left(13), first.y.to_bits()) % DOTS_SCREENS_N as u32) as u8
+/// The screen a stroke's dots take (an index into DOTS_SCREENS): a hash of its seed alone, which the page file keeps
+/// byte for byte and nothing changes when other strokes come or go (never its index). So it is the same screen live
+/// and replayed, whole, in tiles, in compaction's pieces, read back from the file, after an undo, and in every piece the
+/// exact-area lasso cuts it into (the pieces keep its seed: a piece left where it was keeps the stroke's dots, which a
+/// screen from a piece's own first sample would not). Moved ink keeps its seed unless another stroke on the page has it;
+/// pasted ink may get a fresh one: then it may take another screen, as it is drawn again there anyway. Strokes that share
+/// a seed share a screen: the pieces of one stroke, and the ink of a link drawn before 2.0.0-beta.6.
+pub fn dots_screen(seed: u32) -> u8 {
+    (hash2(seed, 0x0418_D075) % DOTS_SCREENS_N as u32) as u8
 }
 /// Entry (x, y) of screen k (tests check strokes against it).
 #[doc(hidden)]
@@ -902,8 +904,8 @@ pub struct BrushState {
     /// Gray ink at Dots and a gray stroke (brush_ink_dots, 2.4, #418): set by brush_begin and stroke_brush_begin, never
     /// with `solid`; its pixels go black by its screen's dither (dots_black) and keep their value otherwise.
     pub dots: bool,
-    /// the screen its dots take (DOTS_SCREENS): dots_screen of the seed and the first sample, set as brush_add takes
-    /// that sample, whether the brush draws in dots or not
+    /// the screen its dots take (DOTS_SCREENS): dots_screen of the seed, set by brush_begin, whether the brush draws in
+    /// dots or not
     pub screen: u8,
     /// a solid or dotted stroke's Smooth values over the pixels it touched (made as it first draws); for the Shader's
     /// wash (stamp_wash), those pixels as they were before the stroke, only read
@@ -1383,6 +1385,7 @@ pub fn brush_begin(b: &mut BrushState, t: ToolKind, p: &ToolParams, seed: u32, d
     b.tool = t;
     b.params = *p;
     b.seed = seed;
+    b.screen = dots_screen(seed);
     b.dpi = if dpi > 50.0 && dpi < 2000.0 { dpi } else { 300.0 };
     b.tip = brush_tip_current(t);
     b.solid = ink_edges() == InkEdges::Solid && brush_ink_solid(t, b.tip, p, 0);
@@ -1427,7 +1430,6 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     let wet = !b.erase && brush_pools(b.tool, b.tip);
     let mut dirty = RECT_EMPTY;
     if !b.have_prev {
-        b.screen = dots_screen(b.seed, s);
         let r;
         (dirty, r) = stamp(b, c, s);
         b.carry = spacing_for(r);
@@ -2597,14 +2599,17 @@ mod tests {
                 }
             }
         }
-        // the screen is the stroke's: its seed and first sample, and every screen comes up
-        let q = PenSample { x: 100.25, y: 40.5, pressure: 0.5, ..Default::default() };
-        assert_eq!(dots_screen(7, &q), dots_screen(7, &q));
-        let mut hit = [0; DOTS_SCREENS_N];
+        // the screen is the stroke's seed's, and every screen comes up, for spread seeds and for seeds one apart
+        assert_eq!(dots_screen(7), dots_screen(7));
+        let (mut spread, mut near) = ([0; DOTS_SCREENS_N], [0; DOTS_SCREENS_N]);
         for seed in 0..700u32 {
-            hit[dots_screen(seed.wrapping_mul(2654435761), &q) as usize] += 1;
+            spread[dots_screen(seed.wrapping_mul(2654435761)) as usize] += 1;
+            near[dots_screen(0x5EED_0000 + seed) as usize] += 1;
         }
-        assert!(hit.iter().all(|&n| n > 60), "{hit:?}");
+        assert!(spread.iter().chain(&near).all(|&n| n > 60), "{spread:?} {near:?}");
+        let mut b = BrushState::default();
+        brush_begin(&mut b, TOOL_PENCIL, &ToolParams::default(), 0x1234_5678, 300.0);
+        assert_eq!(b.screen, dots_screen(0x1234_5678));
     }
 
     const W: i32 = 400;

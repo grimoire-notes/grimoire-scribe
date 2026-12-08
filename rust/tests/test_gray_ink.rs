@@ -5,12 +5,14 @@
 // dots_screen), so strokes of a gray build up where they cross as Smooth's do; every way a page is drawn gives the same
 // pixels, the Shader's wash is dots as dense as its gray, the marker's real ink is dots denser where it pooled, the
 // exclusions (ink feel: the wet Ink pen and the Spray; pixel art's cells) draw as with Smooth, an erase stroke restores
-// a dot whole or not at all, and exports draw Smooth. Smooth is the renderer as before (test_golden's tables and
+// a dot whole or not at all, the dots are where they were after the page file, the lasso's cut, compaction and a paste,
+// and exports draw Smooth. Smooth is the renderer as before (test_golden's tables and
 // fingerprint, test_ink_edges).
 #![allow(clippy::needless_range_loop)]
 #[path = "testlib/mod.rs"]
 mod testlib;
 use grimoire::prelude::*;
+use std::collections::HashSet;
 use std::rc::Rc;
 use testlib::*;
 
@@ -23,9 +25,9 @@ const HALFTONE: [u8; 64] = [
     41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ];
 
-// The screen stroke s's dots take: its seed and its first sample (brush.rs dots_screen, as brush_add takes it).
+// The screen stroke s's dots take: its seed's (brush.rs dots_screen, as brush_begin takes it).
 fn screen_of(s: &Stroke) -> u8 {
-    dots_screen(s.seed, &s.pts[0])
+    dots_screen(s.seed)
 }
 
 // The rule, as docs/DESIGN.md (Gray ink) writes it: a pixel that was `was` goes black once its Smooth value `sm` is at or
@@ -369,12 +371,12 @@ fn the_exclusions_draw_smooth() {
     }
 }
 
-// n seeds from `from` on whose strokes, starting at `first`, take n different screens.
-fn seeds_apart(first: &PenSample, n: usize, from: u32) -> Vec<u32> {
+// n seeds from `from` on whose strokes take n different screens.
+fn seeds_apart(n: usize, from: u32) -> Vec<u32> {
     let mut out: Vec<u32> = Vec::new();
     let mut seed = from;
     while out.len() < n {
-        if !out.iter().any(|&o| dots_screen(o, first) == dots_screen(seed, first)) {
+        if !out.iter().any(|&o| dots_screen(o) == dots_screen(seed)) {
             out.push(seed);
         }
         seed += 1;
@@ -392,7 +394,7 @@ fn seeds_apart(first: &PenSample, n: usize, from: u32) -> Vec<u32> {
 // right has other dots in the same places of the stroke.
 fn the_shader_reads_as_a_shade() {
     let (w, h) = (360, 200);
-    let seeds = seeds_apart(&PenSample { x: 30.0, y: 100.0, pressure: 0.5, ..Default::default() }, 2, 200);
+    let seeds = seeds_apart(2, 200);
     let shade = |pressure: f32, passes: u32, bg: &Canvas, l: InkLook| {
         let mut c = bg.clone();
         for k in 0..passes {
@@ -490,7 +492,7 @@ fn the_shader_reads_as_a_shade() {
 // Smooth drawing in its own screen (black_at), and the Shader traced twice keeps one even tone (the share where it went
 // twice is the share where it went once, within 0.03). And deleting a stroke leaves every other stroke's dots as they
 // were: on random pages, a page drawn without one stroke is, outside the pixels that stroke reaches, byte for byte the
-// page drawn with it, every stroke taking the screen of its own seed and first sample.
+// page drawn with it, every stroke taking the screen of its own seed.
 fn overlaps_build_up_darker() {
     let (w, h) = (360, 240);
     let region = |c: &Canvas, x0: i32, y0: i32, n: i32| {
@@ -519,15 +521,13 @@ fn overlaps_build_up_darker() {
             }
             s
         };
-        let a0 = PenSample { x: 20.0, y: 120.0, ..Default::default() };
-        let b0 = PenSample { x: 180.0, y: 20.0, ..Default::default() };
-        let sa = seeds_apart(&a0, 1, 900)[0];
-        let mut sb = 900;
-        while dots_screen(sb, &b0) == dots_screen(sa, &a0) {
+        let sa = 900;
+        let mut sb = sa + 1;
+        while dots_screen(sb) == dots_screen(sa) {
             sb += 1;
         }
-        let mut same = 900;
-        while dots_screen(same, &b0) != dots_screen(sa, &a0) {
+        let mut same = sa + 1;
+        while dots_screen(same) != dots_screen(sa) {
             same += 1;
         }
         let across = line(sa, (20.0, 120.0), (340.0, 120.0));
@@ -631,6 +631,302 @@ fn overlaps_build_up_darker() {
                 }
             }
             check!(p.strokes.iter().filter(|s| stroke_may_be_dots(s)).count() > 20);
+        }
+    }
+}
+
+// A xorshift for the tests below, from `seed`.
+fn xorshift(seed: u32) -> impl FnMut() -> u32 {
+    let mut g = seed | 1;
+    move || {
+        g ^= g << 13;
+        g ^= g >> 17;
+        g ^= g << 5;
+        g
+    }
+}
+
+// The strokes that go to dots, each tool and tip with the Pen feel that sends it there: the pencils, charcoal, the
+// highlighter's three tips, the Shader, the marker's real ink, and pens turned light or given grain or Tilt lightens.
+fn dotted_kinds() -> Vec<(ToolKind, u8, ToolParams)> {
+    let mut out = Vec::new();
+    for t in [TOOL_PENCIL, TOOL_MECH_PENCIL, TOOL_CHARCOAL, TOOL_SHADER] {
+        out.push((t, TIP_FIRST, params(t)));
+    }
+    for tip in [TIP_FIRST, TIP_HIGHLIGHTER_VERTICAL, TIP_HIGHLIGHTER_HORIZONTAL] {
+        out.push((TOOL_HIGHLIGHTER, tip, params(TOOL_HIGHLIGHTER)));
+    }
+    out.push((TOOL_MARKER, TIP_MARKER_INK, params(TOOL_MARKER)));
+    for t in [TOOL_BALLPOINT, TOOL_FOUNTAIN, TOOL_FINELINER, TOOL_INK_PEN, TOOL_CALLIGRAPHY] {
+        let mut light = params(t);
+        light.opacity_min = 0.35;
+        light.opacity_max = 0.45;
+        out.push((t, TIP_FIRST, light));
+    }
+    let mut grain = params(TOOL_BALLPOINT);
+    grain.grain = 0.6;
+    out.push((TOOL_BALLPOINT, TIP_FIRST, grain));
+    let mut tilt = params(TOOL_FOUNTAIN);
+    tilt.tilt_opacity = 0.5;
+    out.push((TOOL_FOUNTAIN, TIP_FIRST, tilt));
+    out
+}
+
+// A wandering stroke of kind k on a w x h page from `rnd`: a full 32-bit seed, points off the pixel grid, the pen's
+// pressure and tilt varying, every point as the editor keeps it (sample_as_stored, as draw_sample does).
+fn wandering(k: &(ToolKind, u8, ToolParams), rnd: &mut dyn FnMut() -> u32, w: i32, h: i32) -> Box<Stroke> {
+    let f = |r: u32| (r % 10000) as f32 / 10000.0;
+    let mut s = stroke_new(k.0, &k.2, rnd());
+    s.ext[2] = (s.ext[2] & 0xF0) | k.1;
+    let (mut x, mut y) = (f(rnd()) * w as f32, f(rnd()) * h as f32);
+    let mut ang = f(rnd()) * 6.28;
+    let n = 2 + rnd() % 50;
+    let step = 2.0 + f(rnd()) * 12.0;
+    for j in 0..n {
+        let mut q = PenSample { x, y, pressure: 0.15 + 0.85 * f(rnd()), tilt_x: -50.0 + 100.0 * f(rnd()), tilt_y: -50.0 + 100.0 * f(rnd()), t_ms: j * (3 + rnd() % 40) };
+        sample_as_stored(&mut q);
+        stroke_append(&mut s, &q, DPI);
+        ang += -0.6 + 1.2 * f(rnd());
+        x += ang.cos() * step;
+        y += ang.sin() * step;
+    }
+    s
+}
+
+// p written as a page file and read back.
+fn reread(p: &Page) -> Box<Page> {
+    let mut buf = Vec::new();
+    check!(page_serialize(p, &mut buf) == 0);
+    let mut out = None;
+    check!(page_deserialize(&buf, &mut out) == 0);
+    out.unwrap_or_else(|| page_new(p.w, p.h, p.paper))
+}
+
+// p's paper, then each stroke drawn over it sample by sample, as the editor draws them live.
+fn live(p: &Page, l: InkLook) -> Canvas {
+    let mut paper = canvas(p.w, p.h);
+    page_paper_render(&mut paper, p, Rect { x: 0, y: 0, w: p.w, h: p.h }, DPI);
+    let mut c = paper.clone();
+    for s in &p.strokes {
+        draw(&mut c, s, l, Some(&paper));
+    }
+    c
+}
+
+// The screen a stroke's dots take is its seed's alone (dots_screen), which the page file keeps byte for byte, as the
+// lasso's pieces, a move, compaction and undo do: so a page drawn live under Dots, written, read back and drawn again
+// shows every dot where it was. Random pages of the strokes that go to dots (dotted_kinds), crossing one another over a
+// ruled paper, 40 pages of 8 strokes, each drawn live sample by sample at both Dots looks, then written and read back
+// and drawn whole: byte for byte the live canvas. Every stroke read back is on the screen it was drawn on, and the
+// strokes take every screen.
+fn dots_survive_the_page_file() {
+    let (w, h) = (300, 360);
+    let kinds = dotted_kinds();
+    let mut rnd = xorshift(0x0418_F11E);
+    let mut screens = [0u32; 7];
+    let (mut pages, mut wrong) = (0, 0);
+    for _ in 0..40 {
+        let mut p = page_new(w, h, PAPER_MEDIUM);
+        for _ in 0..8 {
+            let k = &kinds[(rnd() % kinds.len() as u32) as usize];
+            page_add(&mut p, wandering(k, &mut rnd, w, h));
+        }
+        let q = reread(&p);
+        check!(q.strokes.len() == p.strokes.len());
+        for (a, b) in p.strokes.iter().zip(&q.strokes) {
+            check!(stroke_may_be_dots(a) && screen_of(a) == screen_of(b) && a.seed == b.seed);
+            screens[screen_of(a) as usize % 7] += 1;
+        }
+        for l in DOTS {
+            let (was, now) = (live(&p, l), render(&q, l));
+            pages += 1;
+            wrong += (was.px != now.px) as i32;
+            check!(was.px.contains(&0));
+        }
+    }
+    check!(wrong == 0);
+    if wrong != 0 {
+        eprintln!("  {wrong} of {pages} pages drawn live differ from the page read back");
+    }
+    check!(screens.iter().all(|&n| n > 10));
+}
+
+// A random lasso round the middle of a w x h page.
+fn random_lasso(rnd: &mut dyn FnMut() -> u32, w: f32, h: f32) -> Lasso {
+    let f = |r: u32| (r % 10000) as f32 / 10000.0;
+    loop {
+        let (cx, cy) = (w * (0.3 + 0.4 * f(rnd())), h * (0.3 + 0.4 * f(rnd())));
+        let n = 3 + rnd() % 12;
+        let pts: Vec<(f32, f32)> = (0..n)
+            .map(|k| {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU;
+                let r = 20.0 + f(rnd()) * w * 0.4;
+                (cx + r * a.cos(), cy + r * a.sin())
+            })
+            .collect();
+        if let Some(l) = Lasso::new(&pts) {
+            return l;
+        }
+    }
+}
+
+// The exact-area lasso's pieces (lasso.rs stroke_cut: ink strokes of the stroke's tool, parameters, ext and seed, a
+// piece after the first starting at a dab of the stroke) keep their stroke's dots: on its screen, every piece, so a
+// piece the lasso leaves where it was shows the dots the stroke showed there. Random dotted strokes cut by random
+// lassos, at both Dots looks: every piece on the stroke's screen; drawn one after another, the pieces are the stroke
+// drawn whole but where the cut changes the deposit itself (the pencils' and charcoal's per-dab jitter re-rolls after a
+// cut, as at Smooth: a grain change in single pixels; and where two pieces meet the second's dots are judged against
+// the first's, its own shadow, as since Dots came), pinned as a share of the strokes' boxes; and the pieces written and
+// read back draw byte for byte as before.
+fn dots_survive_the_lasso_cut() {
+    let (w, h) = (360, 360);
+    let kinds = dotted_kinds();
+    let mut rnd = xorshift(0x0418_C077);
+    let (mut cuts, mut moved_screens) = (0, 0);
+    let (mut off_jitter, mut all_jitter, mut off, mut all) = (0usize, 0usize, 0usize, 0usize);
+    let mut round_trip_wrong = 0;
+    for i in 0..160 {
+        let k = &kinds[i % kinds.len()];
+        let s = wandering(k, &mut rnd, w, h);
+        if !stroke_cuttable(&s) {
+            check!(k.0 == TOOL_SHADER || (k.0 == TOOL_CALLIGRAPHY && s.params.tilt_size != 0.0));
+            continue;
+        }
+        let l = random_lasso(&mut rnd, w as f32, h as f32);
+        let Cut::Pieces(pieces) = stroke_cut(&s, DPI, &|x, y| l.inside(x, y)) else { continue };
+        cuts += 1;
+        for (pc, _) in &pieces {
+            check!(pc.seed == s.seed);
+            moved_screens += (screen_of(pc) != screen_of(&s)) as i32;
+        }
+        let jitter = k.0 == TOOL_PENCIL || k.0 == TOOL_MECH_PENCIL || k.0 == TOOL_CHARCOAL;
+        let mut whole = page_new(w, h, PAPER_NARROW);
+        page_add(&mut whole, s.clone());
+        let mut cut = page_new(w, h, PAPER_NARROW);
+        for (pc, _) in &pieces {
+            page_add(&mut cut, pc.clone());
+        }
+        let back = reread(&cut);
+        for l in DOTS {
+            let (a, b) = (render(&whole, l), render(&cut, l));
+            let n = a.px.iter().zip(&b.px).filter(|(x, y)| x != y).count();
+            let area = (s.bbox.w * s.bbox.h) as usize;
+            if jitter {
+                off_jitter += n;
+                all_jitter += area;
+            } else {
+                off += n;
+                all += area;
+            }
+            round_trip_wrong += (render(&back, l).px != b.px) as i32;
+        }
+    }
+    check!(cuts >= 40 && moved_screens == 0 && round_trip_wrong == 0);
+    // (measured 2026-12-07, 50 cuts: 152 of 665,430 px for the jittered tools, 1,490 of 2,541,270 for the others, the
+    // most where a highlighter's pieces meet; with every stroke on one screen, as Dots drew before the screens, 156 and
+    // 1,516; with a screen from each piece's own first sample, 4,716 and 60,362)
+    check!(off_jitter * 1000 <= all_jitter);
+    check!(off * 1000 <= all);
+    eprintln!("  {cuts} cuts: {off_jitter} of {all_jitter} px differ for the jittered tools, {off} of {all} for the others");
+}
+
+// Compaction keeps every dot: random pages with erase strokes (random_page: about one stroke in seven an erase stroke,
+// every point as the editor keeps it), and a pencil line and a highlight the eraser then takes whole, drawn live at both
+// Dots looks; the strokes compaction marks (page_droppable) left out, the page written and read back is drawn byte for
+// byte as the live canvas.
+fn dots_survive_compaction() {
+    let (w, h) = (420, 520);
+    for seed in [0x0418_C0A1u32, 0x0418_C0A2, 0x0418_C0A3] {
+        let r = random_page(w, h, seed, 120);
+        let mut p = page_new(w, h, r.paper);
+        for s in &r.strokes {
+            let mut a = Box::new(Stroke { pts: Vec::new(), bbox: RECT_EMPTY, ..(**s).clone() });
+            for q in &s.pts {
+                let mut q = *q;
+                sample_as_stored(&mut q);
+                stroke_append(&mut a, &q, DPI);
+            }
+            page_add(&mut p, a);
+        }
+        for (t, y) in [(TOOL_PENCIL, 40.0f32), (TOOL_HIGHLIGHTER, 70.0)] {
+            let mut s = stroke_new(t, &params(t), seed ^ 0x77);
+            stroke_mark_tip(&mut s);
+            for k in 0..12 {
+                stroke_append(&mut s, &PenSample { x: 40.0 + 10.0 * k as f32, y, pressure: 0.6, t_ms: k * 10, ..Default::default() }, DPI);
+            }
+            page_add(&mut p, s);
+        }
+        let mut big = params(TOOL_ERASER);
+        big.size_min_mm = 12.0;
+        big.size_max_mm = 12.0;
+        let mut e = stroke_new(TOOL_ERASER, &big, erase_seed(TOOL_ERASER, 0));
+        for k in 0..30 {
+            stroke_append(&mut e, &PenSample { x: 20.0 + 6.0 * k as f32, y: 55.0, pressure: 1.0, t_ms: k * 10, ..Default::default() }, DPI);
+        }
+        page_add(&mut p, e);
+        let mut drop = vec![false; p.strokes.len()];
+        check!(page_droppable(&p, DPI, &mut drop) >= 0);
+        let mut q = page_new(w, h, p.paper);
+        for (i, s) in p.strokes.iter().enumerate() {
+            if !drop[i] {
+                page_add(&mut q, s.clone());
+            }
+        }
+        let q = reread(&q);
+        for l in DOTS {
+            check!(live(&p, l).px == render(&q, l).px);
+        }
+        check!(drop.iter().any(|&d| d));
+    }
+}
+
+// A paste keeps every dot it draws: a group of dotted strokes lifted from a page (lasso_lift) and put down on another
+// at a smaller scale and an offset (lasso_place, which draws it onto the page's canvas as it goes, as the editor
+// shows a paste), their seeds as lasso_seeds gives them (some taken on the destination: fresh ones), the strokes
+// appended; the page written and read back is drawn byte for byte as that canvas, at both Dots looks.
+fn dots_survive_a_paste() {
+    let (w, h) = (360, 420);
+    let kinds = dotted_kinds();
+    let mut rnd = xorshift(0x0418_9A57);
+    for _ in 0..12 {
+        let mut src = page_new(w, h, PAPER_BLANK);
+        for _ in 0..10 {
+            let k = &kinds[(rnd() % kinds.len() as u32) as usize];
+            page_add(&mut src, wandering(k, &mut rnd, w, h));
+        }
+        let mut dst = page_new(w, h, PAPER_MEDIUM);
+        for k in 0..6 {
+            // (the first two with seeds of the group's strokes: those take fresh ones)
+            let mut s = wandering(&kinds[(rnd() % kinds.len() as u32) as usize], &mut rnd, w, h);
+            if k < 2 {
+                s.seed = src.strokes[k].seed;
+            }
+            page_add(&mut dst, s);
+        }
+        let sel: Vec<usize> = (0..src.strokes.len()).collect();
+        let g = lasso_lift(&src, &sel, Vec::new(), DPI);
+        let (seeds, _) = lasso_seeds(&g, &dst, &[], &[], &HashSet::new(), false);
+        check!(seeds.len() >= 2);
+        for l in DOTS {
+            let mut c = render(&dst, l);
+            let mut paper = canvas(w, h);
+            page_paper_render(&mut paper, &dst, Rect { x: 0, y: 0, w, h }, DPI);
+            let pr = Rc::new(paper.px.clone());
+            let placed = ink_look_as(l, || {
+                lasso_place(&mut c, &g, Spot { dx: 21.5, dy: 13.25, scale: 0.9366 }, &seeds, Some((&pr, w)), &[false; FLOOR_LAYERS], DPI)
+            });
+            let Ok(placed) = placed else {
+                check!(false);
+                continue;
+            };
+            let mut after = page_new(w, h, dst.paper);
+            for s in &dst.strokes {
+                page_add(&mut after, s.clone());
+            }
+            for s in placed.strokes {
+                page_add(&mut after, s);
+            }
+            check!(render(&reread(&after), l).px == c.px);
         }
     }
 }
@@ -1118,6 +1414,10 @@ fn test_gray_ink() {
     run!(the_shader_reads_as_a_shade);
     run!(overlaps_build_up_darker);
     run!(the_marker_pools_in_dots);
+    run!(dots_survive_the_page_file);
+    run!(dots_survive_the_lasso_cut);
+    run!(dots_survive_compaction);
+    run!(dots_survive_a_paste);
     run!(the_shader_tip_keeps_its_gate);
     run!(erasing_over_dots);
     run!(dots_draw_the_same_every_way);

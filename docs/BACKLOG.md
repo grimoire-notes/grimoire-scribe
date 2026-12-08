@@ -11,8 +11,8 @@ does not draw Solid is page-fixed black dots with no second pass, but ink feel's
 pixel art's cells (the owner's rulings of 2026-12-07; docs/DESIGN.md, Brush model, Gray ink). Waiting:
 
 - **Strokes over strokes**: decided by the owner on 2026-12-07 ("let overlaps build up darker") and built in round 4
-  of the 2.4 merge: each stroke has its dots on one of seven screens (brush.rs `dots_screen`, from its seed and first
-  sample), so strokes of a gray crossing build up as Smooth's do. One pair of strokes in seven shares a screen and
+  of the 2.4 merge: each stroke has its dots on one of seven screens (brush.rs `dots_screen`, from its seed), so
+  strokes of a gray crossing build up as Smooth's do. One pair of strokes in seven shares a screen and
   crosses as before. For the owner's eye on a Scribe: the six screens besides the first are a little less even than
   it (a dot touches another now and then).
 - **Not tried on a Scribe**: the dot density of light washes and highlights, and how Dots reads over handwriting at
