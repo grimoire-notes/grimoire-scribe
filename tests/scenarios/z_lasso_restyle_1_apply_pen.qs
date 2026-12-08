@@ -67,7 +67,7 @@ expect editor.sel_restyle is 0
 # (the newest stroke is the restyled loop: the eraser's mark goes with the line, before the loop)
 expect editor.stroke_look is marker
 expect editor.stroke_settings is marker
-# (the marker's current tip, real ink's since #388)
+# (the marker's current tip, real ink's since #388, a felt tip since #432)
 expect editor.stroke_tip is 1
 # the eraser's mark where it was, and its copy with the restyled line
 expect editor.strokes is 5

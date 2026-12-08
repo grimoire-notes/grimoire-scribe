@@ -1859,14 +1859,13 @@ pub fn stroke_dabs(s: &Stroke, dpi: f32) -> Vec<Dab> {
     out
 }
 
-/// Whether the exact-area lasso may cut s: ink, but not a calligraphy stroke whose tilt widens or lightens
-/// it (its nib's smoothing restarts at a cut, and only where the tilt changes nothing but the nib can a
-/// piece start it where it was: stroke_cut). Nor a Spray stroke: its blots are numbered and timed from its start, so
-/// a piece would spray its own (issue #388). Nor a Shader stroke: its wash is one tone however often the stroke goes
-/// over itself, and pieces are strokes of their own, which would darken each other where they meet (issue #400).
-/// Such a stroke is judged whole, as in whole-strokes mode.
-/// Pixel art's cell strokes (issue #406) are judged whole too: a run of cells cut at a dab would be cut through a
-/// cell, which is not a thing a cell can be.
+/// Whether the exact-area lasso may cut s: ink, but not a calligraphy stroke whose tilt widens or lightens it (its
+/// nib's smoothing restarts at a cut, and only where the tilt changes nothing but the nib can a piece start it where it
+/// was: stroke_cut). Nor a Spray stroke: its blots are numbered and timed from its start, so a piece would spray its
+/// own (issue #388). Nor a Shader stroke: within a pass its wash takes the most any dab covers a pixel (stamp_wash),
+/// and pieces are strokes of their own, which would darken each other where they meet (issue #400). Such a stroke is
+/// judged whole, as in whole-strokes mode. Pixel art's cell strokes (issue #406) are judged whole too: a run of cells
+/// cut at a dab would be cut through a cell, which is not a thing a cell can be.
 pub fn stroke_cuttable(s: &Stroke) -> bool {
     stroke_is_ink(s)
         && !s.pts.is_empty()

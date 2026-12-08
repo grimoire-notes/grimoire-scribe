@@ -182,7 +182,7 @@ fn the_rule_takes_the_solid_pens() {
     for t in 0..TOOL_COUNT as i32 {
         let t = ToolKind(t);
         for tip in [TIP_FIRST, TIP_HIGHLIGHTER_VERTICAL] {
-            // (real ink's marker, its tip 1, is a gray of dots: never Solid)
+            // (real ink's marker, its tip 1, is a felt tip whose haze is its look: never Solid)
             let real_ink = t == TOOL_MARKER && tip == TIP_MARKER_INK;
             check!(brush_ink_solid(t, tip, &params(t), 0) == (SOLID_PENS.contains(&t) && !real_ink && !brush_cells(t, tip)));
         }
