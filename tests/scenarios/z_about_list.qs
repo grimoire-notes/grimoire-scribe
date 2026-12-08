@@ -5,7 +5,7 @@
 # changes by version"): newest first, this version's row selected, each with its version and date.
 # A tap on a version shows its notes in the reader, whole on one page (the owner, 2026-11-07:
 # "fit all"; about.rs note_fit), with the signature at their end and no page arrows. There is no
-# Back layer: the X and Esc close What's new. The rows are docs/whatsnew/'s notes as this build sees
+# Back layer: the X closes What's new, and Esc (its Back, 2.4) returns to the Apps page it came from. The rows are docs/whatsnew/'s notes as this build sees
 # them (VERSION 2.4.0-beta.1, dated 2026-12-07 by the changelog and the one marked): every release sets them
 # again (docs/RELEASING.md, The bump commit).
 # rust-only
@@ -98,7 +98,7 @@ expect library.sheet is none
 expect library.about.view is
 rotate 0
 wait 200
-# The keyboard: Esc closes; Right and Left do nothing on notes that fit.
+# The keyboard: Esc is Back, to the Apps page (301) it came from; Right and Left do nothing on notes that fit.
 tap library apps
 tap library app.whats-new
 wait 100
@@ -110,6 +110,9 @@ key 105 0
 wait 50
 expect library.about.page is 1
 key 1 0
+wait 100
+expect library.sheet is 301
+tap library apps.close
 wait 100
 expect library.sheet is none
 quit

@@ -258,5 +258,12 @@ passcode.
 - **Pixel art** (2.4): **New pixel art** in the Stickers sheet's header opens a grid to draw cell by cell, with the
   16 grays and white, a pencil, an eraser, fill and a picker. Only the pen paints there: a finger or the side of your
   hand on the grid changes nothing, so your hand can rest on the screen while you draw. Fingers still tap the
-  editor's buttons (tools, swatches, sizes, Undo, Close, Save sticker, Place). **Save sticker** asks for a name, as
-  above (on "Pixel art 1"); **Place** puts the piece on the page, selected.
+  editor's buttons (tools, swatches, sizes, Undo, Close, Save sticker, Place), but not while the pen is near the
+  screen or for a moment after it lifts (under a second), so the palm coming off the last stroke presses nothing.
+  The pen taps the buttons at any time. A finger's **Place**, **Close** and **New** also need a plain tap on the
+  button: a hand sliding over one does not press it. **Save sticker** asks for a name, as above (on "Pixel art 1");
+  **Place** puts the piece on the page, selected.
+- **Your piece is kept.** The editor always opens on the piece you left, even after **Place**, **Save sticker**,
+  **Close** or a restart of Grimoire, so a Place by mistake costs nothing: undo it on the page and open the editor
+  again. To start a new piece, tap **New** beside Undo and Redo; Undo brings the old one back while the editor is open.
+  The piece is kept in `grimoire/pixel-draft.txt` (Undo's history is not, after a restart).
