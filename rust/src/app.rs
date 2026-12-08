@@ -2533,6 +2533,16 @@ fn link_tick(a: &mut App, now: u32) {
     let active = a.settings.link_on && !a.asleep;
     crate::link::set_enabled(active, a.settings.http_port);
 
+    // The computer closed its Live view (`POST /link/live/stop`): the streams go now, not when the
+    // wait for a viewer runs out.
+    if crate::link::live_hung_up() {
+        if live_on() {
+            live_view_stop(a, false);
+            qlog!("link: live view off (the computer closed it)");
+        }
+        crate::link::live_forgotten();
+    }
+
     // Live view asked for by the computer (`GET /link/live`): the streams start here, with no Share
     // screen, and stop again a few seconds after nobody watches (no browser tab left open).
     if active && crate::link::live_asked() {

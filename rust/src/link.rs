@@ -648,8 +648,9 @@ pub fn screen_frame() -> Option<(Vec<u8>, i32, i32)> {
 // --- Live view, for a paired computer ---------------------------------------
 
 /// Live view asked for by the computer: 0 none, 1 asked (the app starts it next tick), 2 running,
-/// with nobody watching it starts again. The streams are the Share screen's Live view, so nothing
-/// about the picture differs: this is only who may watch it, and with no card or code here.
+/// 3 the computer closed it (the app turns it off next tick). The streams are the Share screen's
+/// Live view, so nothing about the picture differs: this is only who may watch it, and with no card
+/// or code here.
 static LIVE_LINK: AtomicU32 = AtomicU32::new(0);
 /// When a viewer was last seen (ms), for the stop after nobody has watched for a while.
 static LIVE_SEEN_MS: AtomicU32 = AtomicU32::new(0);
@@ -688,6 +689,17 @@ pub fn live_seen(now: u32) {
 /// Nobody has watched for a while: the streams can go.
 pub fn live_idle(now: u32) -> bool {
     LIVE_LINK.load(SeqCst) == 2 && now.wrapping_sub(LIVE_SEEN_MS.load(SeqCst)) > LIVE_NONE_MS
+}
+
+/// The computer let go of Live view (`POST /link/live/stop`): the streams go at the next tick,
+/// rather than when the wait for a viewer runs out (a closed tab the Kindle cannot see go).
+pub fn live_hang_up() {
+    LIVE_LINK.store(3, SeqCst);
+}
+
+/// Whether a paired computer has closed its Live view.
+pub fn live_hung_up() -> bool {
+    LIVE_LINK.load(SeqCst) == 3
 }
 
 /// The streams are off again (or could not start): the next ask starts them afresh.
@@ -847,6 +859,18 @@ mod tests {
         let (px, w, h) = screen_frame().expect("a frame");
         assert_eq!((w, h), (2, 2));
         assert_eq!(px, vec![90; 4]);
+    }
+
+    #[test]
+    fn live_view_stops_when_the_computer_says_so() {
+        live_ask();
+        assert!(live_asked());
+        live_began();
+        assert!(live_running());
+        live_hang_up();
+        assert!(live_hung_up());
+        live_forgotten();
+        assert!(!live_hung_up() && !live_running() && !live_asked());
     }
 
     #[test]
