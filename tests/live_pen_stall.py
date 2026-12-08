@@ -40,6 +40,18 @@ def get(path, cookie=None, keep=False):
     c.close()
     return r.status, dict(r.getheaders()), body
 
+def post(path, form, cookie=None):
+    # a pairing form's POST, as the browser sends it (issue #422: no GET pairs)
+    c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=10)
+    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+    if cookie:
+        headers['Cookie'] = cookie
+    c.request('POST', path, body=form.encode(), headers=headers)
+    r = c.getresponse()
+    body = r.read()
+    c.close()
+    return r.status, dict(r.getheaders()), body
+
 
 def mono():
     t = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
@@ -93,7 +105,7 @@ def run(mode, name=None):
         if code is None:
             check(mode + ': the card made a code', False)
             return None
-        st, hd, _ = get('/live/pair?code=' + code)
+        st, hd, _ = post('/live/pair', 'code=' + code)
         session = hd.get('Set-Cookie', '').split(';')[0]
         conn, r = get('/live/pen', session, keep=True)
         # the hello and its reset, then the feeder starts

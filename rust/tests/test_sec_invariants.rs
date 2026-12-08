@@ -1183,11 +1183,20 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on(&mut fails, DESIGN, "never under a name the import's scan takes", UPLOAD, r#"pub const PART_NAME: &str = "share-upload.part";"#);
     told_on(&mut fails, DESIGN, "one a crash left is removed at the next start (`upload_sweep`, from `share_init`)", SHARE, "if crate::upload::upload_sweep() {");
     // the network table: each row's limits and rules
-    let pages = "Host must name the Kindle by address; 16 connections, a 4096-byte request, 30 s idle; renders forked, 2 at a time, others queued 2 minutes at most";
+    let pairing = "the code or the QR token only in a POST of at most 1024 bytes, from the server's own page; a wrong one costs its address 2 s, doubling to 60 s, before the next is looked at; five wrong codes lock the code 30 s, not the QR token; one invitation at a time, single use, 300 s";
+    told_on(&mut fails, DESIGN, pairing, HTTPD, "const FORM_MAX: usize = 1024;");
+    told_on(&mut fails, DESIGN, pairing, PAIR, "pub const PAIR_WAIT_MAX_S: i64 = 60;");
+    told_on(&mut fails, DESIGN, pairing, PAIR, "pub const PAIR_LOCK_S: i64 = 30;");
+    told_on(&mut fails, DESIGN, pairing, PAIR, "pub const PAIR_LIFETIME_S: i64 = 300;");
+    let pages = "Host must name the Kindle by address; an Origin must be the server's own, and a request another site's page makes is refused; 16 connections, a 4096-byte request whose head is in within 10 s, 30 s idle, a reader at 4 KB/s once 60 s have gone; renders forked, 2 at a time, others queued 2 minutes at most";
     told_on(&mut fails, DESIGN, pages, HTTPD, "if !host_ok(&req) {");
+    told_on(&mut fails, DESIGN, pages, HTTPD, "fn site_check(req: &[u8], method: &[u8], path: &[u8]) -> Site {");
     told_on(&mut fails, DESIGN, pages, HTTPD, "const MAX_CLIENTS: usize = 16;");
     told_on(&mut fails, DESIGN, pages, HTTPD, "req: [u8; 4096],");
-    told_on(&mut fails, DESIGN, pages, HTTPD, "if ms_since(now, with(|s| s.cl[c].t0)) > 30000 { return client_close(c); // said nothing (more) for 30 s");
+    told_on(&mut fails, DESIGN, pages, HTTPD, "const HEAD_MS: u32 = 10_000;");
+    told_on(&mut fails, DESIGN, pages, HTTPD, "if ms_since(now, t0) > 30000 { return client_close(c); // said nothing (more) for 30 s");
+    told_on(&mut fails, DESIGN, pages, HTTPD, "const MIN_RATE: u64 = 4096;");
+    told_on(&mut fails, DESIGN, pages, HTTPD, "const SLOW_AFTER_MS: u32 = 60_000;");
     told_on(&mut fails, DESIGN, pages, HTTPD, "const MAX_CHILDREN: usize = 2;");
     told_on(&mut fails, DESIGN, pages, HTTPD, "if st == ClientState::Queued && ms_since(now, t0) > 120000 {");
     let one = "a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too";
@@ -1202,8 +1211,9 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     let here = "an export is made outside a child only when the fork fails";
     told_on(&mut fails, DESIGN, here, HTTPD, "if !with(|s| s.export_here) {");
     told_on(&mut fails, DESIGN, here, HTTPD, "s.export_here = true;");
-    let live = "sessions in an HttpOnly SameSite=Strict cookie; the key POST is bodyless, its event in a custom header, its preflight refused";
-    told_on(&mut fails, DESIGN, live, PAIR, r#""%s=%s; HttpOnly; SameSite=Strict; Path=/""#);
+    let live = "sessions in an HttpOnly SameSite=Strict cookie, counted only from the address that paired; the key POST is bodyless, its event in a custom header, its preflight refused";
+    told_on(&mut fails, DESIGN, live, PAIR, r#""%s=%s; HttpOnly; SameSite=Strict; Path=/%s""#);
+    told_on(&mut fails, DESIGN, live, PAIR, "let from = |p: u32| peer.is_none_or(|q| q == p);");
     told_on(&mut fails, DESIGN, live, HTTPD, r#"return respond_text(400, "no body allowed");"#);
     told_on(&mut fails, DESIGN, live, HTTPD, r#"let Some(event) = header_get(req, "X-Grimoire-Key", 32) else {"#);
     told_on(&mut fails, DESIGN, live, HTTPD, r#"return respond_text(405, "GET only");"#);

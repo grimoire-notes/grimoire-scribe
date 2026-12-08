@@ -156,8 +156,9 @@ mod tests {
     fn session(scope: u32) -> String {
         assert_eq!(pair_begin(scope, 0), PAIR_OK);
         let mut token = String::new();
-        assert_eq!(pair_redeem(&pair_code(), 0, &mut token), PAIR_OK);
-        format!("grimoire_session={token}")
+        assert_eq!(pair_redeem(&pair_code(), scope, 1, 0, 0, &mut token), PAIR_OK);
+        let name = if scope == PAIR_SEND { PAIR_SHARE_COOKIE_NAME } else { PAIR_COOKIE_NAME };
+        format!("{name}={token}")
     }
     fn queue() -> LiveKeys {
         pair_reset();

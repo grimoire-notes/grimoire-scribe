@@ -13,6 +13,7 @@ body.monitor{margin:0;padding:0;overflow:hidden}
 body.monitor .stage .screen,body.pip .stage .screen{outline:0}
 body.pip{margin:0;height:100vh;overflow:hidden;display:grid;place-items:center;background:#000}
 body.pip .stage{margin:0}
+body.paused .stage .screen,body.paused .stage .pen{opacity:.3;filter:grayscale(1)}
 .code input{font:inherit;font-size:1.6em;letter-spacing:.3em;width:7.5em;padding:6px 10px;color:var(--fg);background:var(--field);border:2px solid var(--fg);border-radius:8px}
 .code button{font:inherit;font-size:1.2em;margin-left:10px;padding:8px 16px;color:var(--bg);background:var(--fg);border:2px solid var(--fg);border-radius:8px}
 .code .err{color:#f77}

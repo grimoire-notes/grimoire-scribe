@@ -76,13 +76,13 @@
 //!                the screen's epoch moved on, or a PNG could not be made). A new watermark comes in a
 //!                batch of its own when no pixel changed.
 //!   4 ping       nothing: sent after 15 s without a batch, or (/live/pen) without a sample
-//!   5 state      u8 LIVE_AWAKE, LIVE_ASLEEP, LIVE_PAIRING or LIVE_BYE; u8 1 when Grimoire shows its
+//!   5 state      u8 LIVE_AWAKE, LIVE_ASLEEP, LIVE_PAIRING, LIVE_BYE or LIVE_PRIVATE; u8 1 when Grimoire shows its
 //!                colors inverted (white on black: the frame never is), else 0; u8 the front light's
 //!                warmth, 0..LIGHT_MAX, or LIVE_NO_WARMTH (no warm light, or not known). First thing
 //!                on every stream, then whenever any of them changes (/live/pen: the state only).
 //!                Any but LIVE_AWAKE takes the pen, the quick ink and the toast away, and nothing of
-//!                the screen or the pen is sent while it lasts: the pairing code and the Kindle's own
-//!                passcode are never streamed. (Back to LIVE_AWAKE, the toast layer comes again if
+//!                the screen or the pen is sent while it lasts: the pairing code, a password typed on the
+//!                Kindle (LIVE_PRIVATE, issue #422) and the Kindle's own passcode are never streamed. (Back to LIVE_AWAKE, the toast layer comes again if
 //!                the Kindle shows a toast then.)
 //!   6 pen        u16 x, y in the screen's pixels (the tiles'), u8 LIVE_PEN_AWAY, LIVE_PEN_HOVER or
 //!                LIVE_PEN_TOUCH: where the Kindle's pen is, for the browser to draw over the picture
@@ -123,7 +123,7 @@
 
 use crate::prelude::*;
 use std::cell::RefCell;
-use std::sync::atomic::{fence, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{fence, AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed, Ordering::SeqCst};
 
 
 pub const LIVE_TILE: i32 = 64;
@@ -142,6 +142,14 @@ pub const LIVE_AWAKE: i32 = 0;
 pub const LIVE_ASLEEP: i32 = 1;
 pub const LIVE_PAIRING: i32 = 2;
 pub const LIVE_BYE: i32 = 3;
+/// a secret is being typed on the Kindle (a password keyboard is up, issue #422): nothing is sent while it is,
+/// and the browser shows Live view paused (live_set_private)
+pub const LIVE_PRIVATE: i32 = 4;
+
+/// The state the app last set (live_set_state), and whether a secret is being typed (live_set_private): the state
+/// the viewers are told is LIVE_PRIVATE while both are LIVE_AWAKE and a secret. The UI thread's alone.
+static BASE_STATE: AtomicI32 = AtomicI32::new(LIVE_AWAKE);
+static PRIVATE: AtomicBool = AtomicBool::new(false);
 pub const LIVE_HELLO: i32 = 1;
 pub const LIVE_TILE_FRAME: i32 = 2;
 pub const LIVE_BATCH: i32 = 3;
@@ -628,6 +636,8 @@ pub fn live_start(w: i32, h: i32) -> i32 {
     sh.w.store(w as u32, SeqCst);
     sh.h.store(h as u32, SeqCst);
     sh.state.store(LIVE_AWAKE as u32, SeqCst);
+    BASE_STATE.store(LIVE_AWAKE, Relaxed);
+    PRIVATE.store(false, Relaxed); // (the app's next present tells it again if a secret is being typed)
     sh.warmth.store(LIVE_NO_WARMTH as u32, SeqCst);
     sh.epoch.store(1, SeqCst);
     sh.ink_epoch.store(1, SeqCst); // (nothing presented in it yet: ack_ink stays 0 until app_flush)
@@ -765,8 +775,34 @@ pub fn live_reset() {
 }
 
 /// LIVE_AWAKE, LIVE_ASLEEP or LIVE_PAIRING (the pairing card is up: nothing is sent while it is).
-/// Any but LIVE_AWAKE takes the pen and the toast away.
+/// Any but LIVE_AWAKE takes the pen and the toast away. While a secret is typed (live_set_private), LIVE_AWAKE is
+/// told as LIVE_PRIVATE.
 pub fn live_set_state(state: i32) {
+    BASE_STATE.store(state, Relaxed);
+    publish_state(if state == LIVE_AWAKE && PRIVATE.load(Relaxed) { LIVE_PRIVATE } else { state });
+}
+
+/// Whether a secret is being typed on the Kindle (a password keyboard is up, issue #422): while it is, the
+/// viewers are told LIVE_PRIVATE and send nothing of the screen, the pen or its samples, and the browser shows
+/// Live view paused. The app tells it before the present that shows the keyboard, and takes it back after the
+/// present that takes the keyboard away (so the frame the browsers are sent again holds the screen without it).
+pub fn live_set_private(on: bool) {
+    if PRIVATE.swap(on, Relaxed) == on {
+        return;
+    }
+    qlog!("live: %s", if on { "paused while a password is typed" } else { "going on" });
+    let base = BASE_STATE.load(Relaxed);
+    if base == LIVE_AWAKE {
+        publish_state(if on { LIVE_PRIVATE } else { LIVE_AWAKE });
+    }
+}
+
+/// The state as the viewers are told it (LIVE_PRIVATE among them), -1 while Live view is off.
+pub fn live_state() -> i32 {
+    frame().map_or(-1, |f| f.sh().state.load(SeqCst) as i32)
+}
+
+fn publish_state(state: i32) {
     let Some(f) = frame() else { return };
     let sh = f.sh();
     // The state first, then (for the pairing card) its pixels: a viewer that reads them sees the

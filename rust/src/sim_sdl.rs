@@ -1969,19 +1969,23 @@ struct Sent {
     code: Option<String>,
 }
 static UPLOADS: std::sync::Mutex<Vec<Sent>> = std::sync::Mutex::new(Vec::new());
+/// The cookie of the browser the `upload` lines stand for, once it has paired with Share (issue #422): one browser,
+/// paired once, by the QR code's token as a phone's camera would.
+static SIM_COOKIE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// A browser on the Wi-Fi sending `file` (its whole path) to the share server on `port`, in a thread of its own (the main loop serves
-/// it meanwhile): it loads the Share page for its token, then sends the file's bytes as web/upload.js does, its name
-/// percent-encoded, and waits for the answer (the Kindle's question's). The thread ends with its answer; the scripts
-/// wait for it (upload.reply.N) before anything forks.
-fn sim_upload(port: i32, mode: String, file: String) {
+/// it meanwhile): it pairs first, with the QR code's token `pair` (the Share screen's, read on the main thread; empty
+/// on a trusted network), unless it has or the mode is `unpaired`; it loads the Share page for its token, then sends
+/// the file's bytes as web/upload.js does, its name percent-encoded, and waits for the answer (the Kindle's
+/// question's). The thread ends with its answer; the scripts wait for it (upload.reply.N) before anything forks.
+fn sim_upload(port: i32, mode: String, file: String, pair: String) {
     let slot = {
         let mut u = UPLOADS.lock().unwrap_or_else(|e| e.into_inner());
         u.push(Sent::default());
         u.len() - 1
     };
     std::thread::spawn(move || {
-        let r = sim_upload_run(port as u16, &mode, &file, slot).unwrap_or_else(|e| format!("error {e}"));
+        let r = sim_upload_run(port as u16, &mode, &file, &pair, slot).unwrap_or_else(|e| format!("error {e}"));
         UPLOADS.lock().unwrap_or_else(|e| e.into_inner())[slot].reply = Some(r);
     });
 }
@@ -2012,9 +2016,30 @@ fn sim_code(out: &[u8]) -> Option<String> {
     (line.len() >= 5 && line[..4].iter().all(u8::is_ascii_digit) && line[4] == b'\n').then(|| String::from_utf8_lossy(&line[..4]).into_owned())
 }
 
-fn sim_upload_run(port: u16, mode: &str, file: &str, slot: usize) -> Result<String, String> {
+/// The `Cookie:` line of the browser the `upload` lines stand for, paired first with `token` (the QR code's) when it
+/// has not yet; "" when it cannot (a trusted network has no invitation, and needs none). Held while it pairs, so that
+/// two sends at once pair once.
+fn sim_pair(port: u16, token: &str) -> Result<String, String> {
+    let mut c = SIM_COOKIE.lock().unwrap_or_else(|e| e.into_inner());
+    if c.is_empty() && !token.is_empty() {
+        let form = format!("t={token}");
+        let head = format!(
+            "POST /pair HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n",
+            form.len()
+        );
+        let r = sim_http(port, &head, form.as_bytes(), |_| {})?;
+        let r = String::from_utf8_lossy(&r);
+        if let Some(v) = r.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")) {
+            *c = v.split(';').next().unwrap_or("").to_string();
+        }
+    }
+    Ok(if c.is_empty() { String::new() } else { format!("Cookie: {}\r\n", *c) })
+}
+
+fn sim_upload_run(port: u16, mode: &str, file: &str, pair: &str, slot: usize) -> Result<String, String> {
     let body = std::fs::read(file).map_err(|e| e.to_string())?;
-    let page = sim_http(port, &format!("GET / HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n"), b"", |_| {})?;
+    let cookie = if mode == "unpaired" { String::new() } else { sim_pair(port, pair)? };
+    let page = sim_http(port, &format!("GET / HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n{cookie}\r\n"), b"", |_| {})?;
     let page = String::from_utf8_lossy(&page);
     const AT: &str = "window.GRIMOIRE_UPLOAD={\"token\":\"";
     let token: String = page.find(AT).map(|i| page[i + AT.len()..].chars().take_while(|c| c.is_ascii_hexdigit()).collect()).unwrap_or_default();
@@ -2029,7 +2054,7 @@ fn sim_upload_run(port: u16, mode: &str, file: &str, slot: usize) -> Result<Stri
         _ => format!("X-Grimoire-Token: {token}\r\n"),
     };
     let head = format!(
-        "POST /upload HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\n{token}X-Grimoire-Name: {name}\r\n\r\n",
+        "POST /upload HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\n{token}X-Grimoire-Name: {name}\r\n{cookie}\r\n",
         body.len()
     );
     let r = sim_http(port, &head, &body, |out| {
@@ -2753,11 +2778,12 @@ fn script_step_in(st: &mut State) -> Step {
             return Step::Batch;
         } else if a == b"upload" {
             // `upload MODE FILE`: a browser on the Wi-Fi sends FILE (a path in the data root, the rest of the line)
-            // as the Share page's script does (MODE send), with no token (notoken), a wrong one (badtoken), or
-            // from another site's page (othersite). Its answer is upload.reply.N (N from 1, in order).
+            // as the Share page's script does (MODE send), with no token (notoken), a wrong one (badtoken), from
+            // another site's page (othersite), or from a browser that never paired (unpaired; the others pair once,
+            // with the QR code's token). Its answer is upload.reply.N (N from 1, in order).
             sc.space();
             let file = String::from_utf8_lossy(sc.s[sc.i..].trim_ascii()).into_owned();
-            if !matches!(b, b"send" | b"notoken" | b"badtoken" | b"othersite") || file.is_empty() {
+            if !matches!(b, b"send" | b"notoken" | b"badtoken" | b"othersite" | b"unpaired") || file.is_empty() {
                 err(&bformat("script: bad upload line: %s", &[B::S(s)]));
                 st.expect_unknown_line();
                 continue;
@@ -2859,8 +2885,10 @@ fn script_step(mut a: Option<&mut App>) {
             }
             Step::Upload(mode, file) => {
                 let port = a.as_deref().map_or(8765, |a| a.settings.http_port);
-                // (the data root is this thread's to read: the browser's thread is given the whole path)
-                sim_upload(port, mode, format!("{}/{file}", store_root()));
+                // (the data root is this thread's to read: the browser's thread is given the whole path, and the QR
+                // code's token, pairing's state being this thread's too)
+                let pair = if crate::pair::pair_scopes() & crate::pair::PAIR_SEND != 0 { crate::pair::pair_qr_token() } else { String::new() };
+                sim_upload(port, mode, format!("{}/{file}", store_root()), pair);
             }
             Step::Share(name,pen)=>{
                 let at=a.as_deref().and_then(|a|crate::share::share_control_point(a,name.as_str()));

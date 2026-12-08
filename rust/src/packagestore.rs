@@ -18,8 +18,8 @@ use crate::pkgpics::{picture_cached, picture_request, Ask, Cached, PicForm, PicS
 use crate::prelude::*;
 use crate::sha256::sha256_of;
 
-/// The catalog this build publishes. A test or a mirror can point `GRIMOIRE_PACKAGE_STORE_URL`
-/// at another `index.json`.
+/// The catalog this build publishes. A test or the simulator can point `GRIMOIRE_PACKAGE_STORE_URL`
+/// at another `index.json` (never the Kindle's build, issue #422).
 pub const DEFAULT_CATALOG_URL: &str = "https://raw.githubusercontent.com/grimoire-notes/package-store-contents/main/index.json";
 
 const H_CLOSE: i32 = 801;
@@ -388,16 +388,24 @@ pub(crate) fn store_at_rest(ui: &PackageStoreUi) -> bool {
     ui.pressed.is_none() && !ui.kb.open
 }
 
+/// The catalog's address: this build's own (DEFAULT_CATALOG_URL); the simulator's runs and the tests may name
+/// another (`GRIMOIRE_PACKAGE_STORE_URL`), which the Kindle's build never reads (issue #422).
 fn catalog_url() -> String {
-    std::env::var("GRIMOIRE_PACKAGE_STORE_URL")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| s.starts_with("https://") && s.len() <= WIDGET_PKG_URL_MAX)
-        .unwrap_or_else(|| DEFAULT_CATALOG_URL.to_string())
+    #[cfg(any(test, feature = "sim"))]
+    if let Some(url) = std::env::var("GRIMOIRE_PACKAGE_STORE_URL").ok().map(|s| s.trim().to_string()).filter(|s| s.starts_with("https://") && s.len() <= WIDGET_PKG_URL_MAX) {
+        return url;
+    }
+    DEFAULT_CATALOG_URL.to_string()
 }
 
+/// Whether the Store fetches nothing (the simulator's runs and the tests, `GRIMOIRE_PACKAGE_STORE_OFFLINE`; never the
+/// Kindle's build).
 fn offline() -> bool {
-    std::env::var_os("GRIMOIRE_PACKAGE_STORE_OFFLINE").is_some_and(|v| !v.is_empty())
+    #[cfg(any(test, feature = "sim"))]
+    if std::env::var_os("GRIMOIRE_PACKAGE_STORE_OFFLINE").is_some_and(|v| !v.is_empty()) {
+        return true;
+    }
+    false
 }
 
 /// The address a fetch asks when its answer must not be one a cache kept: the address with a query
@@ -500,12 +508,71 @@ fn read_cached_asset(key: &str, cap: usize) -> Option<Vec<u8>> {
     read_file_max(&asset_cache_path(key), cap)
 }
 
+/// The Store's asset cache (`package-store/assets/`: the icons, screenshots and licenses it fetched) is held to
+/// this many files and bytes: past either after a write, its oldest files go (issue #422).
+const ASSET_CACHE_FILES: usize = 1024;
+const ASSET_CACHE_BYTES: u64 = 64 << 20;
+
+/// A fetched asset kept under its key, never through a link (a planted one, in Grimoire's folder or the cache's),
+/// then the cache held to its limits (asset_cache_tidy).
 fn write_cached_asset(key: &str, data: &[u8]) {
+    if safe_key(key).as_deref() != Some(key) {
+        return;
+    }
     let path = asset_cache_path(key);
+    if !no_link_below(&store_root(), &path) {
+        return;
+    }
     if let Some(parent) = path.rsplit_once('/').map(|(p, _)| p) {
         let _ = mkdir_p(parent);
     }
-    let _ = write_file_atomic(&path, data);
+    if no_link_below(&store_root(), &path) && write_file_atomic(&path, data) == 0 {
+        asset_cache_tidy(std::path::Path::new(&format!("{}/assets", cache_root())), ASSET_CACHE_FILES, ASSET_CACHE_BYTES);
+    }
+}
+
+/// The asset cache `dir` held to `max_files` files and `max_bytes` bytes: past either, its oldest files go (by
+/// their time), down to three quarters of each. Folders and files are listed without following a link (one is
+/// neither entered nor counted nor removed), and a cache folder reached through one is left alone. How many went.
+fn asset_cache_tidy(dir: &std::path::Path, max_files: usize, max_bytes: u64) -> usize {
+    use std::os::unix::fs::MetadataExt;
+    let shown = dir.to_string_lossy();
+    if shown.starts_with(&store_root()) && !no_link_below(&store_root(), &shown) {
+        return 0;
+    }
+    let mut files: Vec<(i64, u64, std::path::PathBuf)> = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() && dirs.len() + files.len() < 8 * max_files {
+                dirs.push(e.path());
+            } else if t.is_file() {
+                if let Ok(m) = e.metadata() {
+                    files.push((m.mtime(), m.len(), e.path()));
+                }
+            }
+        }
+    }
+    let mut count = files.len();
+    let mut bytes: u64 = files.iter().map(|f| f.1).sum();
+    if count <= max_files && bytes <= max_bytes {
+        return 0;
+    }
+    files.sort();
+    let mut gone = 0;
+    for (_, len, path) in files {
+        if count <= max_files * 3 / 4 && bytes <= max_bytes / 4 * 3 {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            gone += 1;
+        }
+        count -= 1;
+        bytes = bytes.saturating_sub(len);
+    }
+    gone
 }
 
 fn write_cached_index(data: &[u8]) {
@@ -3565,6 +3632,39 @@ mod tests {
         assert!(shot_coming(&ui));
         ui.drop_waits(&|stage| stage == FetchStage::Screenshot);
         assert!(!shot_coming(&ui) && ui.pic_waits.is_empty());
+    }
+
+    // The asset cache past its limits loses its oldest files, down to three quarters of each; a link in it is never
+    // followed nor removed, and a cache under its limits is left as it is.
+    #[test]
+    fn the_asset_cache_keeps_within_its_limits() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let dir = base.join(format!("grimoire-asset-cache-{}", std::process::id()));
+        let outside = base.join(format!("grimoire-asset-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(dir.join("packages/a/screens")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("kept"), b"x").unwrap();
+        symlink(&outside, dir.join("packages/elsewhere")).unwrap();
+        let t0 = std::time::SystemTime::now() - std::time::Duration::from_secs(1000);
+        for k in 0..8 {
+            let p = dir.join(format!("packages/a/screens/{k}.png"));
+            std::fs::write(&p, vec![0u8; 100]).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t0 + std::time::Duration::from_secs(k * 10)).unwrap();
+        }
+        assert_eq!(asset_cache_tidy(&dir, 8, 800), 0);
+        // past the files' limit (4): down to three quarters of it, the oldest five going
+        assert_eq!(asset_cache_tidy(&dir, 4, 10_000), 5);
+        let left: Vec<String> = (0..8).filter(|k| dir.join(format!("packages/a/screens/{k}.png")).exists()).map(|k| k.to_string()).collect();
+        assert_eq!(left, ["5", "6", "7"]);
+        // past the bytes' limit (280 of 300): down to three quarters of it (210), the oldest one going
+        assert_eq!(asset_cache_tidy(&dir, 100, 280), 1);
+        assert!(!dir.join("packages/a/screens/5.png").exists() && dir.join("packages/a/screens/6.png").exists());
+        assert!(outside.join("kept").exists() && dir.join("packages/elsewhere").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     // A data root of its own with a saved catalog of `n` packages, each with an icon file and two screenshots in
