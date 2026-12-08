@@ -419,9 +419,12 @@ fn owners() -> u32 {
 fn cur_fd() -> i32 {
     with(|s| s.cl[s.cur].fd)
 }
-/// g_cur->req, as the C string it is
+/// g_cur->req: the request as it came, its body's bytes too
 fn cur_req() -> Vec<u8> {
-    with(|s| cbytes(&s.cl[s.cur].req[..s.cl[s.cur].reqlen]).to_vec())
+    // The request as it came, body included: a PDF's bytes are binary, and cutting the copy at the
+    // first NUL would drop the body bytes that came in with the head (`route_link_send` takes them
+    // from here, and they are gone from the socket already).
+    with(|s| s.cl[s.cur].req[..s.cl[s.cur].reqlen].to_vec())
 }
 
 fn reap_children() {
@@ -2887,7 +2890,8 @@ fn link_upload_finish(c: usize) {
     match part.map_or(Err(libc::EBADF), |p| p.commit(&name)) {
         Ok(_) => {
             qlog!("link: a PDF was kept in import/; the import takes it from there");
-            crate::pdfimport::rescan_soon();
+            // (wherever the Kindle is: the computer's owner may be nowhere near it)
+            crate::pdfimport::rescan_now_from_link();
             let mut b = Buf::default();
             buf_puts(&mut b, "{\"ok\":true}");
             respond_json(&b);
@@ -3130,6 +3134,12 @@ pub fn httpd_upload_question() -> Option<(u32, String, u64, String)> {
 /// Where the upload is (the runner's checks).
 pub fn httpd_upload_state() -> UploadState {
     upload_state()
+}
+
+/// A PDF from a paired computer is coming in now: the Kindle is doing that work, so it must not doze
+/// off in the middle of it (the computer's owner is nowhere near the Kindle to touch it awake).
+pub fn httpd_link_upload_busy() -> bool {
+    with(|s| s.upload.st == UploadState::Receiving && s.upload.link.is_some())
 }
 
 /// The upload under way ends without a yes (sleep; Share's own leaving goes through httpd_release).

@@ -2304,10 +2304,12 @@ fn pdf_import_said(a: &mut App, id: &str, fin: crate::pdfimport::Finished, alway
 }
 
 // The Library's rescan of import/ (a PDF copied in while Grimoire runs): when the Library comes in front, at most
-// every 10 s, and again after 5 s while a file waits to hold still. No timer runs while the editor is in front.
+// every 10 s, and again after 5 s while a file waits to hold still. No timer runs while the editor is in front,
+// but a PDF a paired computer sent is taken wherever the Kindle is: nobody is at it to bring the Library in front.
 pub fn app_import_rescan(a: &mut App, entering: bool) {
     let now = now_ms();
-    if a.asleep || a.scr != ScreenId::Library || crate::pdfimport::fill_busy().is_some() || !crate::pdfimport::scan_due(now, entering) {
+    let anywhere = crate::pdfimport::scan_anywhere();
+    if a.asleep || (!anywhere && a.scr != ScreenId::Library) || crate::pdfimport::fill_busy().is_some() || !crate::pdfimport::scan_due(now, entering) {
         return;
     }
     crate::pdfimport::scan_noted(now);
@@ -2363,9 +2365,8 @@ fn pdf_import_tick(a: &mut App, now: u32) {
     } else {
         pdf_import_told(a, "", fin);
     }
-    if a.scr == ScreenId::Library {
-        app_import_rescan(a, false);
-    }
+    // (the Library's rescan; a PDF the link took is taken even when the Library is not in front)
+    app_import_rescan(a, false);
 }
 
 // A background job that finished: an import says how it went (the Library shows its new notebook),
@@ -2530,7 +2531,15 @@ pub fn app_tick(a: &mut App, now: u32) {
 // and the Kindle is awake: a sleeping Kindle answers nothing, which is what the computer sees as
 // offline. Discovery's thread is started and stopped with the same condition.
 fn link_tick(a: &mut App, now: u32) {
-    let active = a.settings.link_on && !a.asleep;
+    // A PDF coming in from the computer is the Kindle being used, by someone who is not at it: the
+    // idle timer is fed so the Kindle does not go to sleep half way through the body (a doze there
+    // used to leave the send to be answered, on the next wake, as "too slow"), and the server is
+    // kept up until the file is in even if the Kindle was already asleep when it started.
+    let sending = crate::httpd::httpd_link_upload_busy();
+    if sending {
+        a.last_input = now;
+    }
+    let active = a.settings.link_on && (!a.asleep || sending);
     crate::link::set_enabled(active, a.settings.http_port);
 
     // The computer closed its Live view (`POST /link/live/stop`): the streams go now, not when the
