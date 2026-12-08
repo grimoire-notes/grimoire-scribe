@@ -2970,7 +2970,7 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   selection of cell strokes of different sizes refuses the handles with a toast (no one scale keeps both on the grid).
 - The editor (pixelart.rs `PixelEd`, the editor's `pix`): a sheet over the whole screen, hosted as the From a file...
   picker is (`with_modal` in compose, the event, the tick, the probes), so there is no new screen and no leaving the
-  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and Clear,
+  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and New,
   the grid as large as fits, the tools (Pencil, Eraser, Fill, Picker), the 16 swatches (white first, black last, the
   eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
   It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
@@ -2979,8 +2979,17 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   paints (2.4, the owner on 2.4.0-beta.1: "palm rejection or just off for hand inputs"; pixelart.rs `pointer_in`): a
   finger or a palm on the grid paints, erases, fills and picks nothing, as a finger never inks a notebook page. A
   finger taps the controls, unless the panel calls it palm-sized (TOUCH_F_BROAD, at its down or on a move), it came
-  down while the pen is near (the hand that holds it) or the touch layer cancels it; while the pen's contact is down a
-  hand's contacts change nothing of it (`press_pen`). One gesture is one undo step (a copy of the grid), 100 kept.
+  down while the pen is in range or under PEN_HAND_MS (700 ms) after its last sign, the later of its stroke's lift and
+  its leaving range (`pen_hand`: the writing hand; the owner on 2.4.0-beta.1, Place "accidentally pressed FREQUENTLY"
+  by the palm lifting off the last stroke), the pen came in range before it lifted, or the touch layer cancels it;
+  while the pen's contact is down a hand's contacts change nothing of it (`press_pen`). TOUCH_F_BROAD is never set on
+  the devices (nothing calls touchgest_set_palm_major), so the pen's range and the time are the guard. 700 ms: the
+  pen leaves range within a few hundred ms of the lift and the heel of the hand comes off the glass in the same
+  motion, right over the bottom row; the notebook's finger hold waits FHOLD_PEN_MS (500 ms) after the pen for the
+  same hand, and the bottom row under the heel takes 200 ms more; a finger aimed at a control comes later than that.
+  A finger's Place, Close and New must also come down and lift on the button without sliding (Press `moved`), so a
+  palm sliding over one taps nothing; the pen's tap on any control always works. One gesture is one undo step (a copy
+  of the grid), 100 kept.
   Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
   centre, asking first ("Cells outside the new size will be lost.") when painted cells would go; it is one undo step.
 - On the panel: painted cells are shown at once with fast (DU) refreshes of their rects, which show grays as black or
@@ -2996,14 +3005,24 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   `sticker_shows`), so a piece whose edge is white is centred on all of it, and white cells alone save. Both make the piece
   at the largest cell size whose piece fits 80% of the view each way (`pixel_fit_steps`); the piece lands fitted, no
   size is asked for first. A read-only page refuses Place (its toast) and keeps the editor; an empty grid places
-  nothing. The piece stays while Grimoire runs, so Close and opening again find it; after Save sticker or Place it
-  opens on an empty grid of the same size.
+  nothing.
+- Nothing it holds is lost (2.4, the owner on 2.4.0-beta.1: "should someone spend 30 minutes on a sticker only to
+  accidentally press "place" ... their progress will die"). The piece is a draft, root/pixel-draft.txt
+  (docs/FORMAT.md, Pixel art draft; `pixel_draft_save`, `pixel_draft_read`), written atomically whenever the editor
+  closes for any reason (Close, Back, Place: `pixel_close`), whenever Grimoire saves everything (editor.rs
+  `pixel_keep` in `editor_save_now`, `editor_suspend`, `editor_leave`: quitting, the power button, sleep, leaving the
+  screen; a stroke under way counts) and DRAFT_SAVE_MS (2 s) after a change with no contact down (`pixel_tick`), only
+  when it changed. Read at the editor's first opening after a start. The editor opens on it every time: Place and
+  Save sticker leave it as it is (a placed piece is both on the page and still in the editor), so a slip is undone
+  on the page and the work goes on. The only way to empty it is New (the history row's third button, where Clear's
+  broom was: the grid emptied as one undo step), so a New by mistake is undone too while the editor is up. The undo
+  steps are not written (up to 100 grids of 16 KB): after a restart the piece opens with none.
 - Entry points: New pixel art in the Stickers sheet's header (left of the title in Gothic, which centres the title;
   right of the title beside Edit in Classic), hidden in Edit, so neither Rename's keyboard nor the delete question can
   meet it; and the bindable action `pixel` (Menus, its own row in the Buttons sheet). Back closes Custom's card, then
   the editor; other actions do nothing while it is open.
 - Probes: `pixel.open`, `pixel.grid`, `pixel.cell.X.Y`, `pixel.count`, `pixel.tool`, `pixel.swatch`, `pixel.undo`,
-  `pixel.redo`, `pixel.card`, `pixel.custom`, `pixel.worn` (docs/SIM.md).
+  `pixel.redo`, `pixel.card`, `pixel.custom`, `pixel.worn`, `pixel.draft` (docs/SIM.md).
 
 ## The safe loader and the PDF import (2.1.0-beta.2, lane L5)
 

@@ -2120,7 +2120,9 @@ pub(crate) fn pixel_show(a: &mut App) {
         return;
     }
     close_sheets(a);
-    pixel_open(&mut ed(a).pix);
+    let s = ed(a);
+    pixel_open(&mut s.pix);
+    pixel_pen_sync(&mut s.pix, s.pen_near);
     compose_all(a, RefreshMode::Full);
 }
 
@@ -2299,7 +2301,6 @@ fn sticker_naming_done(a: &mut App, typed: &str) {
             let ms = now_ms().wrapping_sub(n.t0);
             match n.from {
                 StnFrom::Pixel { w, h, n: steps } => {
-                    pixel_output(&mut ed(a).pix);
                     qlog!("pixel: saved as a sticker (%dx%d, n=%d, %d strokes, ms=%u)", w, h, steps, ready.strokes as i32, ms);
                 }
                 StnFrom::Lasso { ink, carried } => qlog!("lasso: sticker saved n=%d carried=%d ms=%u", ink, carried, ms),
@@ -2346,8 +2347,9 @@ fn sticker_naming_pointer(a: &mut App, ph: i32, ev: &InEvent) {
 }
 
 /// Place: the editor closes and the piece lands on the open page as a sticker does (select.rs sel_place_sticker): in
-/// the middle of the view, fitted to it, selected, one undo step. A read-only page refuses it, and an empty grid has
-/// nothing to place: the editor stays, and a toast says why. Whether it was placed.
+/// the middle of the view, fitted to it, selected, one undo step. The piece stays in the editor and its draft: opened
+/// again, it is there to go on with. A read-only page refuses it, and an empty grid has nothing to place: the editor
+/// stays, and a toast says why. Whether it was placed.
 fn pixel_place(a: &mut App) -> bool {
     if refuse_readonly(a) {
         return false;
@@ -2363,7 +2365,6 @@ fn pixel_place(a: &mut App) -> bool {
     pixel_close(&mut ed(a).pix);
     let placed = sel_place_sticker(a, g);
     if placed {
-        pixel_output(&mut ed(a).pix);
         qlog!("pixel: placed (n=%d, %d strokes, ms=%u)", n, strokes, now_ms().wrapping_sub(t0));
     }
     compose_all(a, RefreshMode::Full);
@@ -5844,7 +5845,16 @@ pub fn editor_picture_made(a: &mut App) {
 }
 
 pub fn editor_save_now(a: &mut App) -> bool {
+    pixel_keep(a);
     save_page(a)
+}
+
+// The pixel editor's piece written to its draft if it changed (pixelart.rs pixel_draft_save): with the page whenever
+// Grimoire saves everything (quitting, the power button, sleep, leaving the editor's screen).
+fn pixel_keep(a: &mut App) {
+    if let Some(s) = a.ed.as_deref_mut() {
+        pixel_draft_save(&mut s.pix);
+    }
 }
 
 // ---- ink ----
@@ -13881,6 +13891,7 @@ pub fn editor_leave(a: &mut App) {
         lm_drop(ed(a)); // (a link being made is not made, silently)
         files_drop(a); // (the picture pick goes with the screen, its staying notice too)
     }
+    pixel_keep(a);
     save_page(a);
     links_flush(a);
     write_thumb_if_needed(a);
@@ -13923,6 +13934,7 @@ pub fn editor_suspend(a: &mut App) -> bool {
     s.pinching = false;
     pb_reset(s);
     s.hold_eraser = false; // (its release may never come: the Kindle sleeps, native PIN input takes the keys)
+    pixel_keep(a);
     let ok = save_page(a);
     links_flush(a); // (a failure keeps the areas for later: the page's save says whether to stay)
     ok
@@ -23635,7 +23647,7 @@ mod tests {
         pixel_show(&mut a);
         let q = pixel_point(&ed_ref(&a).pix, "cell.10.10").unwrap();
         pen_tap_at(&mut a, q, 1000);
-        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1100);
+        pen_away(&mut a);
         pixel_tap(&mut a, "save");
         assert_eq!((ed_probe(&mut a, "text"), ed_probe(&mut a, "modal")), ("Pixel art 1".into(), "sticker-name".into()));
         assert!(stickers_list().is_empty());
@@ -23661,10 +23673,12 @@ mod tests {
         assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
         assert!(ed_ref(&a).pix.open && !ed_ref(&a).stn.kb.open, "Esc cancels the naming, not the editor");
         assert_eq!(stickers_list().len(), 2);
-        // an empty grid: no keyboard, the editor's word for it
+        // closed and opened again, the piece saved is still there; emptied (New), no keyboard, the editor's word for it
         assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
         assert!(!ed_ref(&a).pix.open);
         pixel_show(&mut a);
+        assert_eq!(pixel_cell(&a, 10, 10), "15");
+        pixel_tap(&mut a, "new");
         app_toast_dismiss(&mut a);
         pixel_tap(&mut a, "save");
         assert!(!ed_ref(&a).stn.kb.open && a.toast_visible, "refused at once: {}", a.toast.as_str());
@@ -23731,6 +23745,202 @@ mod tests {
         app_flush(&mut a);
         assert_eq!((probe(&a, "count"), probe(&a, "undo")), ("19".into(), "1".into()), "cells 2..=20 of row 5, one step");
         assert_eq!((probe(&a, "cell.10.12"), probe(&a, "cell.11.12")), ("0".into(), "0".into()), "the palm painted nothing");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The pixel editor's controls wait for the writing hand (the owner on 2.4.0-beta.1: Place "accidentally pressed
+    // FREQUENTLY ... with palm as they are lifting from the last stroke"): a finger's tap on Place, Close, New or a tool
+    // does nothing while the pen is in range, nor PEN_HAND_MS after it left (300 ms after, Place still does nothing),
+    // nor when the pen comes in range before the finger lifts; the pen's tap on a control always works; a finger that
+    // comes down off Place and lifts on it, or slides over it, places nothing. After the window a finger's tap works.
+    #[test]
+    fn the_pixel_editors_controls_wait_for_the_writing_hand() {
+        let root = fhold_root("pixel-hand");
+        let mut a = fshape_app();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        pixel_show(&mut a);
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let probe = |a: &App, k: &str| pixel_probe(&ed_ref(a).pix, k).unwrap();
+        let ((x0, y0), (x1, y1)) = (pt(&a, "cell.3.4"), pt(&a, "cell.12.4"));
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 1000);
+        pen_event(&mut a, InType::PenMove, false, x1, y1, 1050);
+        pen_event(&mut a, InType::PenUp, false, x1, y1, 1100);
+        app_flush(&mut a);
+        assert_eq!((probe(&a, "count"), probe(&a, "undo")), ("10".into(), "1".into()));
+        // the pen still in range: no finger tap does anything
+        for name in ["place", "close", "new", "tool.eraser", "swatch.3", "undo"] {
+            pixel_tap(&mut a, name);
+            let p = &ed_ref(&a).pix;
+            assert!(p.open, "{name}");
+            assert_eq!((probe(&a, "count"), probe(&a, "tool"), probe(&a, "swatch"), probe(&a, "undo")), ("10".into(), "pencil".into(), "15".into(), "1".into()), "{name}");
+        }
+        // gone from range 300 ms ago (its stroke lifted then too): Place still does nothing
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1200);
+        pixel_pen_ago(&mut ed(&mut a).pix, 300);
+        pixel_tap(&mut a, "place");
+        assert!(ed_ref(&a).pix.open, "300 ms after the pen: the palm's tap");
+        pixel_pen_ago(&mut ed(&mut a).pix, PEN_HAND_MS - 1);
+        pixel_tap(&mut a, "close");
+        assert!(ed_ref(&a).pix.open, "just inside the window");
+        // the pen's tap on a control works while it is in range
+        let q = pt(&a, "tool.fill");
+        pen_tap_at(&mut a, q, 1300);
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "tool"), "fill", "the pen taps a tool");
+        let q = pt(&a, "tool.pencil");
+        pen_tap_at(&mut a, q, 1400);
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "tool"), "pencil");
+        // past the window: a finger's tap on a tool works
+        pen_away(&mut a);
+        pixel_tap(&mut a, "tool.eraser");
+        assert_eq!(probe(&a, "tool"), "eraser", "a finger's tap after the window");
+        pixel_tap(&mut a, "tool.pencil");
+        // a finger down on a tool, the pen coming in range before it lifts: no tap
+        let er = pt(&a, "tool.eraser");
+        finger(&mut a, InType::TouchDown, er.0, er.1);
+        pen_event(&mut a, InType::PenHover, false, 500.0, 500.0, now_ms());
+        finger(&mut a, InType::TouchUp, er.0, er.1);
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "tool"), "pencil", "the pen came near during the press");
+        pen_away(&mut a);
+        // a finger down off Place (on Save sticker, beside it) that lifts on Place: nothing; nor one sliding over it
+        let (pl, sv) = (pt(&a, "place"), pt(&a, "save"));
+        finger(&mut a, InType::TouchDown, sv.0, sv.1);
+        for i in 1..=6 {
+            finger(&mut a, InType::TouchMove, sv.0 + (pl.0 - sv.0) * i as f32 / 6.0, pl.1);
+        }
+        finger(&mut a, InType::TouchUp, pl.0, pl.1);
+        app_flush(&mut a);
+        assert!(ed_ref(&a).pix.open && !ed_ref(&a).stn.kb.open, "down off Place, up on it: no Place, no Save");
+        finger(&mut a, InType::TouchDown, pl.0 - 60.0, pl.1);
+        finger(&mut a, InType::TouchMove, pl.0 + 60.0, pl.1);
+        finger(&mut a, InType::TouchUp, pl.0 + 60.0, pl.1);
+        app_flush(&mut a);
+        assert!(ed_ref(&a).pix.open, "a slide over Place places nothing");
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        // a deliberate tap: placed
+        pixel_tap(&mut a, "place");
+        assert!(!ed_ref(&a).pix.open && ed_ref(&a).sel.state == SelState::Selected);
+        assert!(ed_ref(&a).open_page().unwrap().strokes.len() > before);
+        // the pen's Place closes it with the pen in range, which leaves while it is closed: opened again (a while
+        // later), a finger's tap works, and with the pen in range at the opening none does
+        sel_off(&mut a);
+        pixel_show(&mut a);
+        let q = pt(&a, "place");
+        pen_tap_at(&mut a, q, 1500);
+        assert!(!ed_ref(&a).pix.open, "the pen's Place");
+        sel_off(&mut a);
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, now_ms());
+        pixel_show(&mut a);
+        pixel_pen_ago(&mut ed(&mut a).pix, 10 * PEN_HAND_MS);
+        pixel_tap(&mut a, "tool.fill");
+        assert_eq!(probe(&a, "tool"), "fill", "the pen gone while it was closed");
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        pen_event(&mut a, InType::PenHover, false, 500.0, 500.0, now_ms());
+        pixel_show(&mut a);
+        pixel_tap(&mut a, "tool.pencil");
+        assert_eq!(probe(&a, "tool"), "fill", "the pen in range at the opening");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The pixel editor's draft (root/pixel-draft.txt; the owner on 2.4.0-beta.1: "their progress will die"): written at
+    // Close, at Place (the piece both on the page and still in the editor), when Grimoire saves everything, and
+    // DRAFT_SAVE_MS after a change without a close; read at the first opening after a restart (a new App) on the same
+    // cells and size; New empties it (an undo step, the empty grid the draft then). Its text round-trips every value;
+    // what is not a draft (another first line, a size out of range, a short row, a stray character) opens an empty grid.
+    #[test]
+    fn the_pixel_draft_survives_place_close_and_a_restart() {
+        let root = fhold_root("pixel-draft");
+        let path = pixel_draft_path();
+        assert!(path.starts_with(root.to_str().unwrap()) && path.ends_with("/pixel-draft.txt"), "{path}");
+        let draft = || std::fs::read(pixel_draft_path()).ok().and_then(|b| pixel_draft_parse(&b));
+        let mut a = fshape_app();
+        pixel_show(&mut a);
+        assert!(draft().is_none(), "nothing written for an empty grid opened");
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let ((x0, y0), (x1, y1)) = (pt(&a, "cell.5.7"), pt(&a, "cell.9.7"));
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 1000);
+        pen_event(&mut a, InType::PenMove, false, x1, y1, 1050);
+        pen_event(&mut a, InType::PenUp, false, x1, y1, 1100);
+        pen_away(&mut a);
+        // a pause in the drawing writes it, not before
+        editor_tick(&mut a, now_ms().wrapping_add(DRAFT_SAVE_MS / 4));
+        assert!(draft().is_none(), "not during the pause's first part");
+        editor_tick(&mut a, now_ms().wrapping_add(DRAFT_SAVE_MS + 10));
+        assert_eq!(draft().map(|g| g.count()), Some(5), "the pause written");
+        // Close writes the latest
+        pixel_tap(&mut a, "swatch.0");
+        let q = pt(&a, "cell.1.1");
+        pen_tap_at(&mut a, q, 1200);
+        pen_away(&mut a);
+        pixel_tap(&mut a, "close");
+        assert!(!ed_ref(&a).pix.open);
+        let g = draft().unwrap();
+        assert_eq!((g.w, g.h, g.count(), g.get(1, 1)), (32, 32, 6, PIX_WHITE));
+        assert!(!std::path::Path::new(&format!("{path}.tmp")).exists());
+        // Place: on the page, and still the draft and the editor's
+        pixel_show(&mut a);
+        assert_eq!(pixel_cell(&a, 1, 1), "16");
+        let q = pt(&a, "cell.20.20");
+        pen_tap_at(&mut a, q, 1300);
+        pen_away(&mut a);
+        pixel_tap(&mut a, "place");
+        assert!(!ed_ref(&a).pix.open && ed_ref(&a).sel.state == SelState::Selected);
+        assert_eq!(draft().map(|g| g.count()), Some(7), "placed and kept");
+        sel_off(&mut a);
+        // a stroke under way when Grimoire saves everything (quitting): written
+        pixel_show(&mut a);
+        assert_eq!(pixel_cell(&a, 20, 20), "16");
+        let q = pt(&a, "cell.25.3");
+        pen_event(&mut a, InType::PenDown, false, q.0, q.1, 1400);
+        let _ = editor_save_now(&mut a); // (the test's page has no notebook file to save to: the draft is what counts here)
+        assert_eq!(draft().map(|g| g.count()), Some(8), "the stroke under way too");
+        pen_event(&mut a, InType::PenUp, false, q.0, q.1, 1450);
+        pen_away(&mut a);
+        // a restart: a new Grimoire opens it on the draft
+        drop(a);
+        let mut a = fshape_app();
+        pixel_show(&mut a);
+        assert_eq!((pixel_cell(&a, 1, 1), pixel_cell(&a, 20, 20), pixel_cell(&a, 25, 3)), ("16".into(), "16".into(), "16".into()));
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("8"));
+        // New: emptied as an undo step, and the empty grid is the draft at Close
+        pixel_tap(&mut a, "new");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"));
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "undo").as_deref(), Some("1"));
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert!(!ed_ref(&a).pix.open);
+        assert_eq!(draft().map(|g| g.count()), Some(0));
+        drop(a);
+        let mut a = fshape_app();
+        pixel_show(&mut a);
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"), "New's empty grid after a restart");
+        // a custom size and every value round-trip
+        let mut g = PixGrid::new(40, 9);
+        for (i, v) in (0..=PIX_WHITE).enumerate() {
+            g.set(i as i32, (i % 9) as i32, v);
+        }
+        let b = pixel_draft_bytes(&g);
+        assert!(b.starts_with(b"grimoire pixel draft 1\n40 9\n"));
+        assert_eq!(pixel_draft_parse(&b).as_ref(), Some(&g));
+        // what is not a draft
+        let text = String::from_utf8(b.clone()).unwrap();
+        for bad in [
+            text.replacen("draft 1", "draft 2", 1),
+            text.replacen("40 9", "200 9", 1),
+            text.replacen("40 9", "40 10", 1),
+            text.replacen("\n.", "\n", 1),
+            text.replacen('.', "x", 1),
+            format!("{text}....\n"),
+            String::new(),
+        ] {
+            assert!(pixel_draft_parse(bad.as_bytes()).is_none(), "{bad:?}");
+        }
+        drop(a);
+        std::fs::write(&path, b"not a draft").unwrap();
+        let mut a = fshape_app();
+        pixel_show(&mut a);
+        assert_eq!((pixel_probe(&ed_ref(&a).pix, "grid").unwrap(), pixel_probe(&ed_ref(&a).pix, "count").unwrap()), ("32x32".into(), "0".into()));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -23861,6 +24071,12 @@ mod tests {
         pen_event(a, InType::PenUp, false, x, y, t + 30);
     }
 
+    // The pen out of range, long enough ago that a finger may tap the pixel editor's controls (pixelart.rs PEN_HAND_MS).
+    fn pen_away(a: &mut App) {
+        pen_event(a, InType::PenLeave, false, 0.0, 0.0, now_ms());
+        pixel_pen_ago(&mut ed(a).pix, 10 * PEN_HAND_MS);
+    }
+
     // A finger tap at the pixel editor's control `name` (pixelart.rs pixel_point).
     fn pixel_tap(a: &mut App, name: &str) {
         let (x, y) = pixel_point(&ed_ref(a).pix, name).unwrap_or_else(|| panic!("no pixel.{name}"));
@@ -23877,7 +24093,8 @@ mod tests {
     // its samples), each gesture an undo step of its own, white with the white swatch; a fill undone; the fast
     // refreshes cleaned once the pen has gone. Place closes it and the piece lands in the middle of the view (its box
     // over the white cell at its edge too), selected with its white base, drawn as a fresh drawing draws it, one undo
-    // step that takes it all away; dragged, its white base goes with it. Opened again, it starts on an empty grid.
+    // step that takes it all away; dragged, its white base goes with it. Opened again, the piece is there (its draft),
+    // and New empties it as an undo step.
     #[test]
     fn pixel_place_lands_selected_in_one_undo_step() {
         let root = fhold_root("pixel-place");
@@ -23906,19 +24123,19 @@ mod tests {
         assert_eq!(pixel_depths(&ed_ref(&a).pix), (2, 0));
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "worn").as_deref(), Some("1"));
         // white: the swatch, a pen tap
-        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1200);
+        pen_away(&mut a);
         pixel_tap(&mut a, "swatch.0");
         let q = pt(&a, "cell.4.8");
         pen_tap_at(&mut a, q, 1300);
         assert_eq!(pixel_cell(&a, 4, 8), "16");
         // a fill of the empty cells, undone
-        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1400);
+        pen_away(&mut a);
         pixel_tap(&mut a, "tool.fill");
         pixel_tap(&mut a, "swatch.5");
         let q = pt(&a, "cell.20.20");
         pen_tap_at(&mut a, q, 1500);
         assert_eq!((pixel_cell(&a, 20, 20), pixel_cell(&a, 0, 0), pixel_cell(&a, 4, 8)), ("5".into(), "5".into(), "16".into()));
-        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1600);
+        pen_away(&mut a);
         pixel_tap(&mut a, "undo");
         assert_eq!((pixel_cell(&a, 20, 20), pixel_probe(&ed_ref(&a).pix, "count").unwrap()), ("0".into(), "10".into()));
         assert_eq!(pixel_depths(&ed_ref(&a).pix), (3, 1));
@@ -23973,11 +24190,19 @@ mod tests {
         app_flush(&mut a);
         assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
         assert!(canvas_fresh(&a));
-        // opened again (the `pixel` action): an empty grid, the piece having been placed
+        // opened again (the `pixel` action): the piece placed is still there, and New empties it, undoably (the pen
+        // that dragged the selection gone first: in range, it holds the fingers back)
         sel_off(&mut a);
         assert!(editor_shortcut(&mut a, SHORTCUT_PIXEL));
         assert!(ed_ref(&a).pix.open);
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("10"));
+        pixel_tap(&mut a, "new");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("10"), "the pen still in range");
+        pen_away(&mut a);
+        pixel_tap(&mut a, "new");
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"));
+        pixel_tap(&mut a, "undo");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("10"));
         // Back closes it
         assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
         assert!(!ed_ref(&a).pix.open);
@@ -24367,7 +24592,7 @@ mod tests {
         let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
         let q = pt(&a, "cell.30.30");
         pen_tap_at(&mut a, q, 1000);
-        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1100);
+        pen_away(&mut a);
         ed(&mut a).open_page_mut().unwrap().readonly = true;
         app_toast_dismiss(&mut a);
         pixel_tap(&mut a, "place");
