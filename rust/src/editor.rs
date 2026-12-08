@@ -362,6 +362,49 @@ struct ShapeHold {
 }
 struct ShapePreview { saved: Canvas, region: Rect, raw_n: usize, stroke: Box<Stroke> }
 
+/// Symmetry drawn live (2.4, issue #429): the copies of the stroke under way (#401), drawn onto the page canvas as the
+/// pen moves, each the stroke mirrored sample by sample (lasso.rs symmetry_sample), so the copies the lift keeps are the
+/// ones the screen showed. The pen's own frame of a pass always goes first: the copies follow in the tick, after it
+/// is flushed (sym_follow_tick), each copy's new box in a fast refresh of its own.
+#[derive(Default)]
+struct SymLive {
+    /// the mode the stroke began in, kept to its lift; SYMMETRY_OFF for a stroke Symmetry leaves alone (Symmetry
+    /// off, the precise eraser), whose samples cost nothing more
+    mode: i32,
+    /// made (sym_ready) at the first follow, after the pen's first frame went out
+    ready: bool,
+    /// in symmetry_turns' order
+    copies: Vec<SymCopy>,
+    /// the copy the next slice of a follow starts with, so a follow cut short by its budget goes on with the next
+    next: usize,
+    /// when the copies were last all on the panel (the tick's clock), and whether a follow stopped at its budget
+    /// with work left (the next tick goes on without waiting SYM_FOLLOW_MS)
+    caught_up_at: u32,
+    behind: bool,
+}
+
+struct SymCopy {
+    turn: Turn,
+    /// the copy as far as drawn (symmetry_copy_new, its seed its own: sym_ready)
+    stroke: Box<Stroke>,
+    bs: BrushState,
+    /// how many of the stroke's points it has drawn
+    drawn: usize,
+    /// page px its dabs drew into: all of them, and those not yet on the panel
+    reach: Rect,
+    owed: Rect,
+    /// while the stroke's held shape shows (ShapePreview): the copy's snap, the snap mirrored
+    snap: Option<SymSnap>,
+}
+
+/// A copy's snap, as the stroke's ShapePreview: what the page canvas held under the copy and its snap (region), and
+/// the snap mirrored, drawn there.
+struct SymSnap {
+    saved: Canvas,
+    region: Rect,
+    stroke: Box<Stroke>,
+}
+
 /// How a widget drag shows its newest place: a dithered border at the frame's new rect over a copy of
 /// the screen without the border's old strips, as a selection's drag does (select.rs). The frame itself
 /// stays where it was until the lift, so no page or frame content is composed while the contact moves.
@@ -439,6 +482,8 @@ pub struct EditorState {
     sym_last: u32,
     sym_ms: u32,
     sym_shows: u32,
+    /// the copies of the stroke under way, drawn live (#429)
+    sym: SymLive,
     open: bool,
     /// compose leaves the panel out (editor_live_under_panel: Live view's page under it)
     live_no_panel: bool,
@@ -2538,7 +2583,7 @@ fn zoomed(a: &App) -> bool {
 
 // Draws the visible page into a screen rect: bilinear sampling for grayscale frames (below 100% on a
 // paper of rulings, the paper drawn at the screen's scale and the ink sampled over it: view_rules),
-// nearest-neighbor during live fast (DU) pinch/pan previews, and a gray desk outside the page. Input is
+// nearest-neighbor during live fast (DU) pinch/pan previews, and the desk outside the page (desk_px). Input is
 // pumped every 64 rows (work_pump, common.h).
 //
 // With Ink edges at Solid (#320) a grayscale frame of a view that is not 1:1 follows one rule (solid_px), in the
@@ -3065,10 +3110,10 @@ fn blit_over_paper(screen: &mut Canvas, pc: &Canvas, paper: &[u8], pstride: i32,
         let fy = (y as f32 + 0.5) / zoom + oy - 0.5;
         let py = fy.floor() as i32;
         if py < -1 || py >= pc.h || desk_l >= desk_r {
-            row.fill(205);
+            desk_row(row, r.x, y);
         } else {
-            row[..desk_l].fill(205);
-            row[desk_r..].fill(205);
+            desk_row(&mut row[..desk_l], r.x, y);
+            desk_row(&mut row[desk_r..], r.x + desk_r as i32, y);
             let wy = ((fy - py as f32) * 255.0) as u32;
             let iwy = 255 - wy;
             let py0 = clampi(py, 0, pc.h - 1) as usize;
@@ -3240,6 +3285,43 @@ fn blit_hrow(
     }
 }
 
+/// The desk: what a view that does not fill the screen shows around the page (a landscape page held upright, an
+/// upright page sideways, a page zoomed out or a little smaller than the screen, a pinch's frames). An ordered dither
+/// of pure black and pure white, fixed to the screen's pixels: the black ones at an even column of an even row, one
+/// in each 2x2 cell, a light gray (a quarter black) as the flat gray 205 it was (issue #430). That flat gray came out
+/// a shade lighter on the panel where a grays refresh (GL16) drew it back after the toolbar, a menu or a toast stood
+/// on it than where the page's flashing refresh (GC16) drew it: a strip of the toolbar's width above and below it.
+/// Black and white come out the same under every waveform, so no refresh leaves a strip of another shade, and none
+/// flashes for it. The finest regular pattern at that level: one period of 2 pixels, no texture of its own to see at
+/// 300 dpi. Fixed to the screen, not the page, so it holds still while the page pans or a pinch scales it, and a
+/// rect drawn again fits the desk around it.
+pub fn desk_px(x: i32, y: i32) -> u8 {
+    if (x | y) & 1 == 0 {
+        0
+    } else {
+        255
+    }
+}
+
+/// The desk (desk_px) along `row`, the screen's row y from column x0.
+fn desk_row(row: &mut [u8], x0: i32, y: i32) {
+    row.fill(255);
+    if y & 1 == 0 {
+        for p in row.iter_mut().skip((x0 & 1) as usize).step_by(2) {
+            *p = 0;
+        }
+    }
+}
+
+/// The desk (desk_px) over r of the screen (within its clip, as canvas_fill).
+fn desk_fill(screen: &mut Canvas, r: Rect) {
+    let r = rect_intersect(rect_intersect(r, screen.clip), Rect { x: 0, y: 0, w: screen.w, h: screen.h });
+    for y in r.y..r.y + r.h {
+        let at = y as usize * screen.stride as usize + r.x as usize;
+        desk_row(&mut screen.px[at..at + r.w as usize], r.x, y);
+    }
+}
+
 // Fast nearest-neighbor blit for live interactive pinch / pen-drag DU previews: avoids bilinear's
 // per-pixel multiply/divide and avoids creating bilinear gray halos that dither in 1-bit DU mode.
 fn blit_canvas_fast(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r: Rect) {
@@ -3247,7 +3329,7 @@ fn blit_canvas_fast(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f3
         return;
     }
     if pc.w <= 0 || pc.h <= 0 || zoom <= 0.0 {
-        canvas_fill(screen, r, 205);
+        desk_fill(screen, r);
         return;
     }
     let w = r.w as usize;
@@ -3278,15 +3360,23 @@ fn blit_canvas_fast(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f3
         let dst_off = y as usize * screen.stride as usize + r.x as usize;
         let py = ((y as f64 + 0.5) * inv_z + oy64).floor() as i32;
         if py < 0 || py >= pc.h {
-            screen.px[dst_off..dst_off + w].fill(205);
+            desk_row(&mut screen.px[dst_off..dst_off + w], r.x, y);
             prev_py = i32::MIN;
         } else if py == prev_py {
-            // Zoomed in (> 1x): consecutive screen rows hit the same source row -> memcpy.
+            // Zoomed in (> 1x): consecutive screen rows hit the same source row -> memcpy. (The desk beside the page
+            // is the screen's own row's: its dither is not the row above's.)
             screen.px.copy_within(prev_dst..prev_dst + w, dst_off);
+            let dst_row = &mut screen.px[dst_off..dst_off + w];
+            if mid_l > 0 {
+                desk_row(&mut dst_row[..mid_l], r.x, y);
+            }
+            if mid_r < w {
+                desk_row(&mut dst_row[mid_r..w], r.x + mid_r as i32, y);
+            }
         } else {
             let dst_row = &mut screen.px[dst_off..dst_off + w];
             if mid_l > 0 {
-                dst_row[..mid_l].fill(205);
+                desk_row(&mut dst_row[..mid_l], r.x, y);
             }
             if mid_l < mid_r {
                 let src_row = &pc.px[py as usize * pc.stride as usize..][..pc.w as usize];
@@ -3304,7 +3394,7 @@ fn blit_canvas_fast(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f3
                 }
             }
             if mid_r < w {
-                dst_row[mid_r..w].fill(205);
+                desk_row(&mut dst_row[mid_r..w], r.x + mid_r as i32, y);
             }
             prev_py = py;
             prev_dst = dst_off;
@@ -3328,7 +3418,7 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
         return;
     }
     if pc.w <= 0 || pc.h <= 0 || zoom <= 0.0 {
-        canvas_fill(screen, r, 205);
+        desk_fill(screen, r);
         return;
     }
     let w = r.w as usize;
@@ -3358,13 +3448,13 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
                 let dst_off = y as usize * screen.stride as usize + r.x as usize;
                 let dst = &mut screen.px[dst_off..dst_off + w];
                 if rect_is_empty(on) || y < on.y || y >= on.y + on.h {
-                    dst.fill(205);
+                    desk_row(dst, r.x, y);
                 } else {
                     let (l, n) = ((on.x - r.x) as usize, on.w as usize);
                     let src_off = (y + oy as i32) as usize * pc.stride as usize + (on.x + ox as i32) as usize;
-                    dst[..l].fill(205);
+                    desk_row(&mut dst[..l], r.x, y);
                     dst[l..l + n].copy_from_slice(&pc.px[src_off..src_off + n]);
-                    dst[l + n..].fill(205);
+                    desk_row(&mut dst[l + n..], r.x + (l + n) as i32, y);
                 }
                 if (row & 63) == 63 {
                     work_pump();
@@ -3420,7 +3510,7 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
             let fy = (y as f32 + 0.5) / zoom + oy - 0.5;
             let py = fy.floor() as i32;
             if py < -1 || py >= pc.h {
-                screen.px[dst_off..dst_off + w].fill(205);
+                desk_row(&mut screen.px[dst_off..dst_off + w], r.x, y);
             } else {
                 let wy = ((fy - py as f32) * 255.0) as u32;
                 let iwy = 255 - wy;
@@ -3443,7 +3533,7 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
                 }
                 let dst_row = &mut screen.px[dst_off..dst_off + w];
                 if desk_l > 0 {
-                    dst_row[..desk_l].fill(205);
+                    desk_row(&mut dst_row[..desk_l], r.x, y);
                 }
                 if py1 == py0 || wy == 0 {
                     for (d, &t) in dst_row[desk_l..desk_r].iter_mut().zip(&r0[desk_l..desk_r]) {
@@ -3459,7 +3549,7 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
                     }
                 }
                 if desk_r < w {
-                    dst_row[desk_r..w].fill(205);
+                    desk_row(&mut dst_row[desk_r..w], r.x + desk_r as i32, y);
                 }
             }
             if ((y - r.y) & 63) == 63 {
@@ -5892,6 +5982,13 @@ fn draw_begin(a: &mut App, ev: &InEvent) {
     s.sh.still_fired = false;
     s.sh.preview = None;
     s.sh.last_kind = ShapeKind::None;
+    // Symmetry (#401) drawn live (#429): ink and white ink have copies, the precise eraser none. Only the mode is
+    // noted here: the copies are made and drawn after the pen's first frame (sym_follow_tick), so the stroke's first
+    // ink waits for nothing more. (With Symmetry off this is the one test.)
+    let mode = if symmetry_turns(st.symmetry).is_empty() || stroke_render_tool(&cur) == TOOL_ERASER { SYMMETRY_OFF } else { st.symmetry };
+    if mode != SYMMETRY_OFF || s.sym.mode != SYMMETRY_OFF {
+        s.sym = SymLive { mode, ..SymLive::default() };
+    }
     s.cur = Some(cur);
     step_begin(s, false); // (live ink goes straight onto the page canvas: base keeps the page under it)
     smoother_reset(&mut s.sm);
@@ -5929,6 +6026,8 @@ fn draw_sample(a: &mut App, ev: &InEvent) {
         if !shape_anchor_moved(s.sh.anchor,(ev.x,ev.y),dpi,true) { return; }
         let preview = s.sh.preview.take().unwrap();
         canvas_blit(&mut s.page_canvas, &preview.saved, Rect { x:0,y:0,w:preview.region.w,h:preview.region.h }, preview.region.x, preview.region.y);
+        // (the copies' snaps go too, before the stroke draws on: #429)
+        sym_snap_drop(s);
         let mut dirty = preview.region;
         for pt in &s.cur.as_ref().unwrap().pts[preview.raw_n..] {
             dirty = rect_union(dirty, brush_add(&mut s.bs, &mut s.page_canvas, pt));
@@ -5987,12 +6086,24 @@ fn shape_hold_tick(a: &mut App, now: u32) {
     stroke.pts.iter_mut().for_each(sample_as_stored);
     let region = rect_intersect(rect_union(raw.bbox, stroke.bbox), Rect {x:0,y:0,w:s.pgw,h:s.pgh});
     if rect_is_empty(region) { return; }
-    let mut saved = Canvas::default();
-    if canvas_init(&mut saved, region.w, region.h) != 0 { if logging {qlog!("shape: hold none nomem");} return; }
-    canvas_blit(&mut saved, &s.page_canvas, region, 0, 0);
     let raw_n = raw.pts.len();
+    // Symmetry drawn live (#429): the copies caught up to the stroke first, so what is kept under each snap holds
+    // them as far as the stroke goes; then each copy's snap (the snap mirrored) saved over like the stroke's, or no
+    // snap at all without the memory for them.
+    sym_catch_up(s, dpi);
+    if !sym_snap_begin(s, &stroke, dpi) { if logging {qlog!("shape: hold none nomem");} return; }
+    let mut saved = Canvas::default();
+    if canvas_init(&mut saved, region.w, region.h) != 0 {
+        sym_snap_cancel(s);
+        if logging {qlog!("shape: hold none nomem");}
+        return;
+    }
+    canvas_blit(&mut saved, &s.page_canvas, region, 0, 0);
     let render_started = now_ms();
+    // (the page under the stroke and under every copy drawn again before any snap is drawn: a region drawn again
+    // over a snap drawn before it would take it off, and leave base holding it)
     draw_page(a, region);
+    sym_snap_clear(a);
     let s = ed(a);
     let mut bs = BrushState::default();
     stroke_brush_begin(&mut bs, &stroke, dpi, None, 0, 0, 0);
@@ -6000,22 +6111,29 @@ fn shape_hold_tick(a: &mut App, now: u32) {
         brush_add(&mut bs, &mut s.page_canvas, pt);
         if i & 7 == 0 { work_pump(); }
     }
+    sym_snap_draw(s, dpi);
     s.sh.last_kind = r.kind;
     s.sh.preview = Some(ShapePreview { saved, region, raw_n, stroke });
     shape_report(logging,"hold",&r,prm.burst,prm.zoom,elapsed,now_ms().wrapping_sub(render_started));
     show(a, region, RefreshMode::Fast);
+    sym_snap_show(a);
 }
 
 // A stroke ends: draw_end_stroke keeps it (an undo step), and that step keeps the tiles it changed. Its symmetry
-// copies (#401), drawn onto the page there, are in the same step and its patch, and go to the panel after the pen's
-// last frames, each box in a fast refresh of its own (symmetry_show).
+// copies (#401), drawn onto the page as the pen moved (#429), are in the same step and its patch; what they drew since
+// their last refresh goes to the panel after the pen's last frames, each box in a fast refresh of its own
+// (symmetry_show).
 fn draw_end(a: &mut App) {
+    // (with copies drawn live, the pen's own last frames go to the panel before the copies' last points are drawn)
+    if ed_ref(a).sym.mode != SYMMETRY_OFF && ed_ref(a).open && !rect_is_empty(a.dirty) {
+        app_flush(a);
+    }
     let s = ed(a);
     let mut r = s.cur.as_ref().map_or(RECT_EMPTY, |c| c.bbox);
     if let Some(p) = s.sh.preview.as_ref() {
         r = rect_union(r, rect_union(p.region, p.stroke.bbox));
     }
-    let copies = draw_end_stroke(a);
+    let (copies, owed) = draw_end_stroke(a);
     if copies.is_empty() {
         step_end(ed(a), r);
         return;
@@ -6024,15 +6142,15 @@ fn draw_end(a: &mut App) {
     rs.push(r);
     rs.extend_from_slice(&copies);
     step_end_many(ed(a), &rs);
-    symmetry_show(a, &copies);
+    symmetry_show(a, &owed);
 }
 
-/// The boxes of a stroke's symmetry copies (#401), drawn onto the page canvas as the pen lifted (draw_end_stroke),
-/// put on the panel: first whatever waits to be flushed (the stroke's own last frames), then each box alone in a fast
-/// refresh, as a selection drag's strips go (select.rs drag_present). One rect over a stroke and its mirror would
-/// span the page between them; each box alone is the size of the stroke, a frame the pen mode takes as it takes the
-/// stroke's own (display.rs). The settle after the pen leaves puts their grays right with the stroke's
-/// (draw_end_stroke adds them to it).
+/// Boxes of a stroke's symmetry copies (#401) put on the panel: first whatever waits to be flushed (the stroke's own
+/// frames), then each box alone in a fast refresh, as a selection drag's strips go (select.rs drag_present). One rect
+/// over a stroke and its mirror would span the page between them; each box alone is the size of the stroke's own
+/// frames, which the pen mode takes as it takes them (display.rs): the live copies' (sym_follow), the lift's (what
+/// they drew since their last refresh) and a held shape's snaps (sym_snap_show). The settle after the pen leaves puts
+/// their grays right with the stroke's (draw_end_stroke adds the copies to it).
 fn symmetry_show(a: &mut App, boxes: &[Rect]) {
     if !ed_ref(a).open {
         return;
@@ -6042,9 +6160,359 @@ fn symmetry_show(a: &mut App, boxes: &[Rect]) {
     }
     for &b in boxes {
         show(a, b, RefreshMode::Fast);
+        if !rect_is_empty(a.dirty) {
+            app_flush(a);
+            ed(a).sym_shows += 1;
+        }
+    }
+}
+
+// ---- Symmetry drawn live (#429) ----
+//
+// A stroke's copies are drawn onto the page canvas while the pen moves, sample by sample mirrored from the stroke's
+// own (the very points the lift used to mirror at once), each with a brush of its own begun with the copy's seed, so
+// the copies the lift keeps are what the screen showed. The pen comes first: draw_sample draws only the stroke, as
+// with Symmetry off; the tick, once the loop has caught up with the pen, flushes the pen's frame and only then lets
+// the copies draw what they have not, one copy a slice, each slice's box in a fast refresh of its own (sym_follow).
+// So a copy is a frame or so behind the stroke, and the stroke's frames wait for nothing of theirs. Their refreshes
+// go out as the stroke's do (display_present, fast, while the stroke is live ink: no wait at the driver).
+
+/// How often the copies follow the stroke, ms: about one frame of the panel (85 Hz, 11.8 ms on the Scribe 2:
+/// docs/INK-PERFORMANCE.md), so a copy keeps within a frame of the stroke while the driver gets one update a copy a
+/// frame, not one a pen sample.
+const SYM_FOLLOW_MS: u32 = 12;
+/// A follow draws and refreshes for about this long at most, us (it stops at the first point or refresh past it):
+/// the pen's samples come about 3 ms apart and its own frame goes out well within one on the Kindle (ink-metrics'
+/// pen->submit, p50 0.5 to 0.8 ms in pen mode), so the copies keep to the start of the gap and the next sample finds
+/// the loop free. A follow cut short goes on at the next tick.
+const SYM_FOLLOW_BUDGET_US: u128 = 1000;
+/// The points a slice of a follow draws of one copy, at most: a slice is that copy's new points and their refresh.
+const SYM_SLICE_PTS: usize = 8;
+
+/// Whether the follows go unpaced: in a script's batches (the headless runner) they take neither the clock's pace
+/// nor the budget, so what a scenario sees does not depend on how fast the machine runs it (mainloop.rs
+/// script_batch: the 8 ms batch the same way). Unit tests may ask for it too (SYM_UNPACED).
+fn sym_unpaced() -> bool {
+    #[cfg(test)]
+    if SYM_UNPACED.with(|u| u.get()) {
+        return true;
+    }
+    #[cfg(feature = "sim")]
+    let batch = crate::sim_sdl::input_script_batch();
+    #[cfg(not(feature = "sim"))]
+    let batch = false;
+    batch
+}
+#[cfg(test)]
+thread_local! {
+    static SYM_UNPACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SYM_BUDGET_US: std::cell::Cell<u128> = const { std::cell::Cell::new(SYM_FOLLOW_BUDGET_US) };
+}
+/// SYM_FOLLOW_BUDGET_US, or (unit tests) the budget a test asks for: the latency bench scales it as it scales the
+/// host's times toward the Kindle's.
+fn sym_budget_us() -> u128 {
+    #[cfg(test)]
+    return SYM_BUDGET_US.with(|b| b.get());
+    #[cfg(not(test))]
+    SYM_FOLLOW_BUDGET_US
+}
+
+/// The tick's part (editor_tick, after the held shape's): while a stroke with copies is drawn and the loop has caught
+/// up with the pen (input_drained), the pen's frame is flushed and the copies follow (sym_follow): at most every
+/// SYM_FOLLOW_MS once they are all on the panel, at once while a follow cut short has work left, unpaced in a
+/// script. Not while a held shape shows: the copies show its snap mirrored then (sym_snap_begin).
+fn sym_follow_tick(a: &mut App, now: u32) {
+    let s = ed_ref(a);
+    if s.sym.mode == SYMMETRY_OFF || s.owner != Owner::Draw || !s.open || s.sh.preview.is_some() || !a.input_drained {
+        return;
+    }
+    let Some(cur) = s.cur.as_deref() else { return };
+    let n = cur.pts.len();
+    if s.sym.ready && !s.sym.copies.iter().any(|c| c.drawn < n || !rect_is_empty(c.owed)) {
+        return;
+    }
+    let unpaced = sym_unpaced();
+    if !unpaced && s.sym.ready && !s.sym.behind && now.wrapping_sub(s.sym.caught_up_at) < SYM_FOLLOW_MS {
+        return;
+    }
+    // the pen's own frame first: nothing the copies do waits in front of it
+    if !rect_is_empty(a.dirty) {
+        app_flush(a);
+    }
+    sym_follow(a, now, unpaced);
+}
+
+/// The copies follow the stroke: made at the first follow (sym_ready), then slice after slice, one copy at a time from
+/// where the last follow stopped, each draws up to SYM_SLICE_PTS of the stroke's points it has not and its new box goes
+/// out in a fast refresh, until all are on the panel or (paced) the budget is spent.
+fn sym_follow(a: &mut App, now: u32, unpaced: bool) {
+    let dpi = a.dpi;
+    let started = std::time::Instant::now();
+    let budget = sym_budget_us();
+    let until = (!unpaced).then_some((started, budget));
+    sym_ready(ed(a), dpi);
+    loop {
+        let s = ed(a);
+        let n = s.cur.as_ref().map_or(0, |c| c.pts.len());
+        let count = s.sym.copies.len();
+        let work = |c: &SymCopy| c.drawn < n || !rect_is_empty(c.owed);
+        let Some(k) = (0..count).map(|i| (s.sym.next + i) % count).find(|&k| work(&s.sym.copies[k])) else {
+            s.sym.behind = false;
+            s.sym.caught_up_at = now;
+            return;
+        };
+        sym_draw(s, k, SYM_SLICE_PTS, dpi, until);
+        s.sym.next = (k + 1) % count;
+        sym_show_owed(a, k);
+        if !unpaced && started.elapsed().as_micros() >= budget {
+            let s = ed(a);
+            s.sym.behind = s.sym.copies.iter().any(|c| c.drawn < n || !rect_is_empty(c.owed));
+            if !s.sym.behind {
+                s.sym.caught_up_at = now;
+            }
+            return;
+        }
+    }
+}
+
+/// The copies of the stroke under way made, once (the first follow, a held shape's or the lift's catch-up): each the
+/// stroke's own mirror with no point yet (symmetry_copy_new), its brush begun, and the seed the lift gave it before
+/// #429: the stroke's mixed with the copy's number (symmetry_seed), an ink copy's then moved off every seed the page's
+/// strokes and links hold, the stroke's and the copies' before it included (sym_free_seed).
+fn sym_ready(s: &mut EditorState, dpi: f32) {
+    if s.sym.ready || s.sym.mode == SYMMETRY_OFF {
+        return;
+    }
+    let Some(cur) = s.cur.as_deref() else { return };
+    let erase = stroke_is_erase(cur);
+    let pid = s.nb.page_ids[s.index as usize];
+    let Some(ip) = s.page_ix() else { return };
+    let page = s.hist[ip].page.as_deref().unwrap();
+    let mut taken: Vec<u32> = if erase { Vec::new() } else { vec![cur.seed] };
+    let mut copies = Vec::new();
+    for (k, &t) in symmetry_turns(s.sym.mode).iter().enumerate() {
+        let mut c = symmetry_copy_new(cur, t);
+        let mut seed = symmetry_seed(cur.seed, k as u32 + 1, erase);
+        if !erase {
+            seed = sym_free_seed(&s.nav, &s.dl, page, pid, seed, &taken);
+            taken.push(seed);
+        }
+        c.seed = seed;
+        let mut bs = BrushState::default();
+        let (ppx, pstride) = if erase { (s.paper.px.clone(), s.paper.stride) } else { (None, 0) };
+        stroke_brush_begin(&mut bs, &c, dpi, ppx, 0, 0, pstride);
+        copies.push(SymCopy { turn: t, stroke: c, bs, drawn: 0, reach: RECT_EMPTY, owed: RECT_EMPTY, snap: None });
+    }
+    s.sym.copies = copies;
+    s.sym.ready = true;
+}
+
+/// The seed `want` for an ink copy: nav_new_seed_with's answer on the page as it is, moved on along the same chain
+/// past any of `taken` (the stroke's and the copies' before it, which the lift found on the page with it): the seed
+/// the lift gave it before #429.
+fn sym_free_seed(nav: &Nav, dl: &DocLinks, page: &Page, pid: u32, mut want: u32, taken: &[u32]) -> u32 {
+    for _ in 0..64 {
+        let w = nav_new_seed_with(nav, Some(dl), page, pid, want);
+        if !taken.contains(&w) {
+            return w;
+        }
+        want = w.wrapping_mul(2654435761).wrapping_add(0x9e3779b9);
+    }
+    want
+}
+
+/// Copy k draws the stroke's next points, at most max, and (until: a follow's start and budget) none past the
+/// budget after the first: each mirrored (symmetry_sample) and added to the copy, then drawn onto the page canvas
+/// with the copy's brush, as the lift drew a copy before #429 (the same points, seed and brush begun the same way:
+/// the same dabs). Where they drew is owed to the panel.
+fn sym_draw(s: &mut EditorState, k: usize, max: usize, dpi: f32, until: Option<(std::time::Instant, u128)>) {
+    let (pw, ph) = (s.pgw, s.pgh);
+    let Some(cur) = s.cur.as_deref() else { return };
+    let c = &mut s.sym.copies[k];
+    let end = cur.pts.len().min(c.drawn.saturating_add(max));
+    for i in c.drawn..end {
+        let q = symmetry_sample(&cur.pts[i], c.turn, pw, ph);
+        let had = c.stroke.pts.len();
+        stroke_append(&mut c.stroke, &q, dpi);
+        if c.stroke.pts.len() > had {
+            let d = brush_add(&mut c.bs, &mut s.page_canvas, &q);
+            c.reach = rect_union(c.reach, d);
+            c.owed = rect_union(c.owed, d);
+        }
+        c.drawn = i + 1;
+        if until.is_some_and(|(t, us)| t.elapsed().as_micros() >= us) {
+            break;
+        }
+    }
+}
+
+/// What copy k drew since its last refresh, on the page, put on the panel in a fast refresh of its own (nothing when
+/// it is off the screen).
+fn sym_show_owed(a: &mut App, k: usize) {
+    let s = ed(a);
+    let page = Rect { x: 0, y: 0, w: s.pgw, h: s.pgh };
+    let b = rect_intersect(std::mem::replace(&mut s.sym.copies[k].owed, RECT_EMPTY), page);
+    if rect_is_empty(b) {
+        return;
+    }
+    show(a, b, RefreshMode::Fast);
+    if !rect_is_empty(a.dirty) {
         app_flush(a);
         ed(a).sym_shows += 1;
     }
+}
+
+/// The copies made if they are not (sym_ready) and caught up with every point of the stroke, drawn onto the page
+/// canvas without a refresh (what they drew stays owed): at the lift before they are kept, and before a held shape
+/// saves what is under them. The pens are pumped as the lift's drawing of the copies pumped them before #429.
+fn sym_catch_up(s: &mut EditorState, dpi: f32) {
+    if s.sym.mode == SYMMETRY_OFF {
+        return;
+    }
+    sym_ready(s, dpi);
+    for k in 0..s.sym.copies.len() {
+        while s.sym.copies[k].drawn < s.cur.as_ref().map_or(0, |c| c.pts.len()) {
+            sym_draw(s, k, 128, dpi, None);
+            work_pump();
+        }
+    }
+}
+
+/// Where stroke st reaches on a w x h page: the boxes its brush's dabs draw into, as a dry run measures them
+/// (stroke_mark_tiles' way), past its box where wet ink pools.
+fn sym_reach(st: &Stroke, w: i32, h: i32, dpi: f32) -> Rect {
+    let mut none = Canvas { px: Vec::new(), w, h, stride: w, clip: Rect { x: 0, y: 0, w, h } };
+    let mut b = BrushState::default();
+    stroke_brush_begin(&mut b, st, dpi, None, 0, 0, 0);
+    b.dry = true;
+    st.pts.iter().fold(RECT_EMPTY, |r, q| rect_union(r, brush_add(&mut b, &mut none, q)))
+}
+
+/// A held shape shows (shape_hold_tick), the copies caught up: each copy's snap made (the snap mirrored, with the
+/// copy's seed) and what the page canvas holds where the copy and its snap reach saved, as the stroke's ShapePreview
+/// saves its region. False, with no snap kept, without the memory.
+fn sym_snap_begin(s: &mut EditorState, snap: &Stroke, dpi: f32) -> bool {
+    let (pw, ph) = (s.pgw, s.pgh);
+    let page = Rect { x: 0, y: 0, w: pw, h: ph };
+    for k in 0..s.sym.copies.len() {
+        let c = &s.sym.copies[k];
+        let mut m = stroke_mirrored(snap, c.turn, pw, ph, dpi);
+        m.seed = c.stroke.seed;
+        let region = rect_intersect(rect_union(rect_union(c.stroke.bbox, c.reach), rect_union(m.bbox, sym_reach(&m, pw, ph, dpi))), page);
+        let mut saved = Canvas::default();
+        if !rect_is_empty(region) {
+            if canvas_init(&mut saved, region.w, region.h) != 0 {
+                sym_snap_cancel(s);
+                return false;
+            }
+            canvas_blit(&mut saved, &s.page_canvas, region, 0, 0);
+        }
+        s.sym.copies[k].snap = Some(SymSnap { saved, region, stroke: m });
+    }
+    true
+}
+
+/// The copies' snaps let go before any was drawn (no memory for the stroke's own).
+fn sym_snap_cancel(s: &mut EditorState) {
+    for c in &mut s.sym.copies {
+        c.snap = None;
+    }
+}
+
+/// The page drawn again where each copy's snap goes (draw_page: the page without the stroke and its copies, which it
+/// does not hold yet), before any snap is drawn.
+fn sym_snap_clear(a: &mut App) {
+    let regions: Vec<Rect> = ed_ref(a).sym.copies.iter().filter_map(|c| c.snap.as_ref().map(|n| n.region)).collect();
+    for r in regions.into_iter().filter(|r| !rect_is_empty(*r)) {
+        draw_page(a, r);
+    }
+}
+
+/// Each copy's snap drawn, in turn after the stroke's snap (the order the page will hold them in), each with a brush
+/// of its own.
+fn sym_snap_draw(s: &mut EditorState, dpi: f32) {
+    for c in &mut s.sym.copies {
+        let Some(n) = c.snap.as_ref() else { continue };
+        let mut bs = BrushState::default();
+        stroke_brush_begin(&mut bs, &n.stroke, dpi, None, 0, 0, 0);
+        for (i, q) in n.stroke.pts.iter().enumerate() {
+            brush_add(&mut bs, &mut s.page_canvas, q);
+            if i & 7 == 0 {
+                work_pump();
+            }
+        }
+    }
+}
+
+/// The copies' snaps on the panel after the stroke's (which shape_hold_tick has shown): each snap's region, which holds
+/// all the copy drew before, in a fast refresh of its own.
+fn sym_snap_show(a: &mut App) {
+    let s = ed(a);
+    let mut regions = Vec::new();
+    for c in &mut s.sym.copies {
+        if let Some(n) = c.snap.as_ref() {
+            regions.push(n.region);
+            c.owed = RECT_EMPTY;
+        }
+    }
+    if !regions.is_empty() {
+        symmetry_show(a, &regions);
+    }
+}
+
+/// The held shape left (the pen moved on: draw_sample): each copy's snap taken off, the page canvas under it as it was
+/// (the copy as far as it was drawn), and its region owed to the panel; the next tick puts it there.
+fn sym_snap_drop(s: &mut EditorState) {
+    for c in s.sym.copies.iter_mut() {
+        let Some(n) = c.snap.take() else { continue };
+        if !rect_is_empty(n.region) {
+            canvas_blit(&mut s.page_canvas, &n.saved, Rect { x: 0, y: 0, w: n.region.w, h: n.region.h }, n.region.x, n.region.y);
+            c.owed = rect_union(c.owed, n.region);
+        }
+        s.sym.behind = true;
+    }
+}
+
+/// A stroke and its copies just kept, the page's last n strokes, drawn live in turns: where two of them drew over
+/// the same pixels, those took their dabs in another order than a fresh render gives them (each stroke whole, in page
+/// order), a level apart here and there. The tiles two of them drew into (stroke_mark_tiles) are drawn again from the
+/// page, so the page canvas is what a fresh render draws; base keeps the page before the stroke until the step's
+/// patch is taken (step_end_many). Only where their boxes meet, which a stroke away from the centre lines never does.
+fn sym_redraw_overlaps(a: &mut App, n: usize) -> Option<Rect> {
+    let dpi = a.dpi;
+    let s = ed(a);
+    let page = s.open_page()?;
+    if n < 2 || page.strokes.len() < n {
+        return None;
+    }
+    let last = &page.strokes[page.strokes.len() - n..];
+    // (a stroke's box holds its dabs, brush_max_radius: a pixel more for their rounding)
+    let boxes: Vec<Rect> = last.iter().map(|x| rect_inflate(x.bbox, 2)).collect();
+    if !(0..n).any(|i| (0..i).any(|j| rect_overlaps(boxes[i], boxes[j]))) {
+        return None;
+    }
+    let (w, h) = (s.page_canvas.w, s.page_canvas.h);
+    let (mut seen, mut twice, mut one) = (tile_mask_new(w, h)?, tile_mask_new(w, h)?, tile_mask_new(w, h)?);
+    for (i, x) in last.iter().enumerate() {
+        tile_mask_clear(&mut one);
+        stroke_mark_tiles(&mut one, x, dpi);
+        tile_mask_seal(&mut one);
+        if i > 0 {
+            let mut both = one.clone();
+            tile_mask_and(&mut both, &seen);
+            tile_mask_or(&mut twice, &both);
+        }
+        tile_mask_or(&mut seen, &one);
+    }
+    tile_mask_seal(&mut twice);
+    if !tile_mask_any(&twice) {
+        return None;
+    }
+    let r = tile_mask_bounds(&twice);
+    let hold = std::mem::replace(&mut s.base_hold, true);
+    draw_page_in(a, r, Some(Rc::new(twice)));
+    ed(a).base_hold = hold;
+    Some(r)
 }
 
 // ---- Symmetry's guide and mode (#401) ----
@@ -6178,13 +6646,20 @@ pub fn editor_symmetry_cycle(a: &mut App, toast: bool) {
     }
 }
 
-/// The stroke under way kept (an undo step); the boxes of the symmetry copies (#401) kept with it, in its step.
-fn draw_end_stroke(a: &mut App) -> Vec<Rect> {
+/// The stroke under way kept (an undo step), with its symmetry copies (#401), drawn as the pen moved (#429): the
+/// boxes the copies kept drew into, for its step, and what of them is not on the panel yet.
+fn draw_end_stroke(a: &mut App) -> (Vec<Rect>, Vec<Rect>) {
     let shape_log = a.shape_log;
     let dpi = a.dpi;
-    let sym = a.settings.symmetry;
     let s = ed(a);
+    // The copies caught up with the stroke's last points (a held shape's show its snap mirrored already).
+    let started = now_ms();
+    if s.sh.preview.is_none() {
+        sym_catch_up(s, dpi);
+    }
+    let sym = std::mem::take(&mut s.sym);
     let snapped = s.sh.preview.take();
+    let held = snapped.is_some();
     if let Some(preview) = snapped {
         s.cur = Some(preview.stroke);
         s.sh.kept=s.sh.kept.saturating_add(1);
@@ -6199,33 +6674,34 @@ fn draw_end_stroke(a: &mut App) -> Vec<Rect> {
     s.owner = Owner::None;
     s.boxes.stale = true; // (a beta.5 link's ink may have been added to)
     display_pen_mode(false);
-    let Some(st) = st else { return Vec::new() };
+    let Some(st) = st else { return (Vec::new(), Vec::new()) };
     if st.pts.is_empty() {
         stroke_free(st);
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     // Settle later, once the writer stops (see settle_now).
     s.settle = rect_union(s.settle, st.bbox);
     s.settle_from = now_ms();
     let erase = stroke_is_erase(&st);
-    // Symmetry (#401): the stroke mirrored about the page's centre lines, one copy a mirror, made now from the
-    // stroke as it is kept (a snapped shape's snap). Ink and white ink are; the precise eraser is not (nor the stroke
-    // eraser, the lasso or a link, none of which comes here).
-    let mut copies: Vec<Box<Stroke>> = Vec::new();
-    if stroke_render_tool(&st) != TOOL_ERASER {
-        for (k, &t) in symmetry_turns(sym).iter().enumerate() {
-            let mut c = stroke_mirrored(&st, t, s.pgw, s.pgh, dpi);
-            c.seed = symmetry_seed(st.seed, k as u32 + 1, erase);
-            copies.push(c);
+    // Symmetry (#401): the stroke mirrored about the page's centre lines, one copy a mirror, drawn as the pen moved
+    // (#429: SymLive), each point for point the stroke's mirror (stroke_mirrored), or a held shape's snap mirrored.
+    // Ink and white ink have them; the precise eraser not (nor the stroke eraser, the lasso or a link, none of which
+    // comes here). Each with what it drew (its box, and what of it the panel has not shown) and whether it changed
+    // a pixel (an erase copy that did not is not kept, as the stroke is not).
+    let copies: Vec<(Box<Stroke>, Rect, Rect, bool)> = sym.copies.into_iter().map(|c| match c.snap {
+        Some(n) => {
+            let r = rect_union(n.region, n.stroke.bbox);
+            (n.stroke, r, c.owed, true)
         }
-    }
+        None => (c.stroke, c.reach, c.owed, c.bs.restored),
+    }).collect();
     // An erase stroke that changed no pixel of the page (over blank paper, or ink the eraser had taken already):
     // not kept, and no undo step that would do nothing (a white copy that did is kept, in a step of its own copies).
     // Its fast frames still settle with the rest.
     let first = !erase || s.bs.restored;
     if !first && copies.is_empty() {
         stroke_free(st);
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     // An erase stroke (the precise eraser, white ink) turned ink back to paper under DU: what it swept
     // counts toward a clean (display.rs, DuWear), added once the stroke is kept below. Pen-up work only.
@@ -6250,33 +6726,26 @@ fn draw_end_stroke(a: &mut App) -> Vec<Rect> {
         stroke_free(st);
     }
     let mut boxes = Vec::new();
+    let mut owed = Vec::new();
+    // (a copy whose seed the page took while the pen was down, drawn again with the one it gets: sym_free_seed)
+    let mut reseeded = Vec::new();
     if !copies.is_empty() {
         let pid = s.nb.page_ids[s.index as usize];
-        let started = now_ms();
-        for mut c in copies {
+        for (mut c, d, show, restored) in copies {
             // Ink never shares a seed with a stroke or a link of the page, as a new stroke's (draw_begin): asked
-            // with the stroke and the copies before it on the page.
+            // with the stroke and the copies before it on the page, as sym_ready asked when the copy was made.
+            let bbox = rect_intersect(rect_union(c.bbox, d), Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
             if !erase {
-                c.seed = nav_new_seed_with(&s.nav, Some(&s.dl), s.hist[ip].page.as_deref().unwrap(), pid, c.seed);
-            }
-            let mut d = RECT_EMPTY;
-            let restored = {
-                let mut bs = BrushState::default();
-                let (ppx, pstride) = if erase { (s.paper.px.clone(), s.paper.stride) } else { (None, 0) };
-                stroke_brush_begin(&mut bs, &c, dpi, ppx, 0, 0, pstride);
-                for (i, q) in c.pts.iter().enumerate() {
-                    d = rect_union(d, brush_add(&mut bs, &mut s.page_canvas, q));
-                    if i & 127 == 127 {
-                        work_pump();
-                    }
+                let seed = nav_new_seed_with(&s.nav, Some(&s.dl), s.hist[ip].page.as_deref().unwrap(), pid, c.seed);
+                if seed != c.seed {
+                    c.seed = seed;
+                    reseeded.push(bbox);
                 }
-                bs.restored
-            };
+            }
             if erase && !restored {
                 stroke_free(c);
                 continue;
             }
-            let bbox = rect_intersect(rect_union(c.bbox, d), Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
             if erase {
                 wear.push((c.bbox, stroke_wear_area(&c, dpi)));
             }
@@ -6287,13 +6756,8 @@ fn draw_end_stroke(a: &mut App) -> Vec<Rect> {
                 kept_n += 1;
                 s.settle = rect_union(s.settle, bbox);
                 boxes.push(bbox);
+                owed.push(rect_intersect(show, bbox));
             }
-        }
-        let ms = now_ms().wrapping_sub(started);
-        s.sym_copies = s.sym_copies.saturating_add(boxes.len() as u32);
-        (s.sym_last, s.sym_ms) = (boxes.len() as u32, ms);
-        if ms >= SYMMETRY_SLOW_MS {
-            qlog!("symmetry: %d copies drawn at the lift in %u ms", boxes.len() as i32, ms);
         }
     }
     if let (Some(ih), true) = (h, kept_n > 0) {
@@ -6321,7 +6785,32 @@ fn draw_end_stroke(a: &mut App) -> Vec<Rect> {
             du_wear_add(&mut a.du_wear, sr, (area * z * z) as i64, now_ms());
         }
     }
-    boxes
+    if !boxes.is_empty() {
+        // The copies drawn live in turns with the stroke, what the page canvas holds where two of them met drawn
+        // again as a fresh render draws it (sym_redraw_overlaps; not for a held shape, whose snaps were drawn whole,
+        // in the page's order), and a copy given another seed drawn again whole. What changed goes to the panel
+        // with the rest.
+        if !held {
+            if let Some(r) = sym_redraw_overlaps(a, kept_n) {
+                owed.push(r);
+            }
+        }
+        for r in reseeded {
+            let s = ed(a);
+            let hold = std::mem::replace(&mut s.base_hold, true);
+            draw_page(a, r);
+            ed(a).base_hold = hold;
+            owed.push(r);
+        }
+        let s = ed(a);
+        let ms = now_ms().wrapping_sub(started);
+        s.sym_copies = s.sym_copies.saturating_add(boxes.len() as u32);
+        (s.sym_last, s.sym_ms) = (boxes.len() as u32, ms);
+        if ms >= SYMMETRY_SLOW_MS {
+            qlog!("symmetry: %d copies kept at the lift in %u ms", boxes.len() as i32, ms);
+        }
+    }
+    (boxes, owed)
 }
 
 /// A lift whose symmetry copies took this long to draw, ms, says so in grimoire.log (the copies are drawn after the
@@ -15197,6 +15686,7 @@ pub fn editor_tick(a: &mut App, now: u32) {
         }
     }
     shape_hold_tick(a, now);
+    sym_follow_tick(a, now); // (Symmetry drawn live, #429: after the held shape's, which the copies follow)
     link_shape_tick(a, now);
     if ed_ref(a).open && a.input_drained {
         let state = fs_tick(&mut ed(a).fs, now);
@@ -16147,8 +16637,9 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         let m = clampi(a.settings.symmetry, SYMMETRY_OFF, SYMMETRY_MODES - 1);
         csnprintf!(out, cap, "%s", SYMMETRY_NAMES[m as usize]);
     } else if key == "symmetry_copies" || key == "symmetry_last" || key == "symmetry_ms" || key == "symmetry_shows" {
-        // The symmetry copies kept since the notebook opened, those of the last lift, how long that lift's took to
-        // draw (ms), and the fast refreshes their boxes went out in.
+        // The symmetry copies kept since the notebook opened, those of the last lift, how long that lift took over
+        // them (ms: their last points drawn and the copies kept), and the fast refreshes their boxes went out in, as
+        // the pen moved (#429) and at the lift.
         let v = match key { "symmetry_copies" => s.sym_copies, "symmetry_last" => s.sym_last, "symmetry_ms" => s.sym_ms, _ => s.sym_shows };
         csnprintf!(out, cap, "%u", v);
     } else if key == "guide" {
@@ -17151,6 +17642,436 @@ mod tests {
         assert!(rect_is_empty(ed_ref(&a).settle));
         assert!(!rect_is_empty(a.dirty) && a.dirty_mode == RefreshMode::Ui);
         assert_eq!(counts(&a), (2, 0));
+    }
+
+    // ---- Symmetry drawn live: the pen's own frames timed against the copies' ----
+
+    /// One pass of the loop for one pen sample, host time in us: from its event to the end of its own frame's
+    /// present (`pen`, None when the sample drew nothing new), to the end of the pass (`pass`: the tick and the
+    /// flush, the copies' work in them too), and how many presents went out in the pass.
+    #[cfg(feature = "sim")]
+    struct SymPass {
+        pen: Option<f64>,
+        pass: f64,
+        presents: usize,
+    }
+
+    /// A stroke of n samples about (x0, y0) on the open page, each handled as the loop handles a sample that comes
+    /// alone (its event, a tick, a flush), the tick's clock moving on period_ms a sample from t0. Each pass is
+    /// pushed to out; the pass of the lift (its event, the tick and the flush) is returned, in us. The pen's frame is
+    /// the first present of a pass that drew: it holds the screen rect the sample dirtied.
+    #[cfg(feature = "sim")]
+    fn sym_bench_stroke(a: &mut App, x0: f32, y0: f32, n: usize, t0: u32, period_ms: u32, out: &mut Vec<SymPass>) -> f64 {
+        use std::time::Instant;
+        let us = |a: Instant, b: Instant| b.duration_since(a).as_secs_f64() * 1e6;
+        for i in 0..=n {
+            let f = i as f32;
+            let now = t0.wrapping_add(i as u32 * period_ms);
+            let ev = InEvent {
+                type_: if i == 0 { InType::PenDown } else if i == n { InType::PenUp } else { InType::PenMove },
+                x: x0 + f * 1.4 + 38.0 * (f * 0.13).sin(),
+                y: y0 + 70.0 * (f * 0.061).sin() + 22.0 * (f * 0.29).cos(),
+                pressure: 0.55 + 0.25 * (f * 0.05).sin(),
+                tilt_x: 12.0 * (f * 0.02).cos(),
+                tilt_y: -18.0,
+                t_ms: now,
+                k_ms: now,
+                ..Default::default()
+            };
+            if i == n {
+                app_pen_feedback_end(a);
+            }
+            let _ = crate::sim_sdl::sim_present_log(true);
+            let began = Instant::now();
+            editor_event(a, &ev);
+            let drew = a.dirty;
+            a.input_drained = true;
+            // (the lift's tick on the app's own clock, as the stroke's keeping times its settle: none is due yet)
+            editor_tick(a, if i == n { now_ms() } else { now });
+            app_flush(a);
+            let ended = Instant::now();
+            let log = crate::sim_sdl::sim_present_log(false);
+            if i == n {
+                editor_event(a, &InEvent { type_: InType::PenLeave, x: ev.x, y: ev.y, t_ms: now, ..Default::default() });
+                return us(began, ended);
+            }
+            let pen = (!rect_is_empty(drew)).then(|| {
+                // the pen's own frame goes out first, before anything the pass does after it
+                assert!(rect_contains_rect(log[0].2, drew), "the pen's frame first: {:?} then {:?}", drew, log.iter().map(|p| p.2).collect::<Vec<_>>());
+                assert_eq!(log[0].1, RefreshMode::Fast);
+                us(began, log[0].0)
+            });
+            out.push(SymPass { pen, pass: us(began, ended), presents: log.len() });
+        }
+        0.0
+    }
+
+    /// The passes of a stroke laid on the loop's clock: sample i comes period_us after sample i - 1 and waits
+    /// for the passes before it to end; the host's times are scaled by k, and each present adds submit_us (the
+    /// driver's ioctl, which the simulator has not). The pen's latency of each sample that drew, in us: from
+    /// its coming to its own frame's present, as the Kindle's ink-metrics report times pen->submit.
+    #[cfg(feature = "sim")]
+    fn sym_bench_model(passes: &[SymPass], period_us: f64, k: f64, submit_us: f64) -> Vec<f64> {
+        let (mut free, mut lat) = (0.0f64, Vec::new());
+        for (i, p) in passes.iter().enumerate() {
+            let came = i as f64 * period_us;
+            let start = came.max(free);
+            if let Some(pen) = p.pen {
+                lat.push(start + pen * k + submit_us - came);
+            }
+            free = start + p.pass * k + submit_us * p.presents as f64;
+        }
+        lat
+    }
+
+    #[cfg(feature = "sim")]
+    fn sym_pct(v: &[f64], pct: f64) -> f64 {
+        if v.is_empty() {
+            return 0.0;
+        }
+        let mut s = v.to_vec();
+        s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        s[(((s.len() as f64) * pct / 100.0).ceil() as usize).clamp(1, s.len()) - 1]
+    }
+
+    // Symmetry drawn live: the pen's own frame of each sample goes out before anything the copies do in the same
+    // pass, in every mode, and the pen's latency on the loop's clock (samples 3 ms apart, as the Scribe 2 reports
+    // them) is printed for Symmetry off, left-right and four ways, on the host and scaled toward the Kindle (the
+    // host's work 20 times as long, about what bench-ink and the screen copy measure, docs/INK-PERFORMANCE.md, and
+    // 130 us a present for the driver's ioctl, the ink-metrics log's submit average in pen mode). Its checks are
+    // loose (the order, and that every case ran), so the gate can run it; GRIMOIRE_SYMLIVE_BENCH=1 draws 40
+    // strokes a case for the numbers (run it with --release -- --nocapture).
+    #[cfg(feature = "sim")]
+    #[test]
+    fn symmetry_live_latency() {
+        let big = std::env::var("GRIMOIRE_SYMLIVE_BENCH").is_ok_and(|v| v == "1");
+        let (strokes, n) = if big { (40, 200) } else { (2, 60) };
+        // (the follows' budget scaled as the host's times are, toward the Kindle's: SYM_FOLLOW_BUDGET_US there)
+        SYM_BUDGET_US.with(|b| b.set(SYM_FOLLOW_BUDGET_US / 20));
+        eprintln!("symmetry live latency, {strokes} strokes of {n} samples a case, samples 3 ms apart");
+        eprintln!("{:<11} {:<10} {:>22} {:>22} {:>10} {:>9} {:>9}", "mode", "tool", "host pen p50/p95/max us", "kindle model p50/p95 ms", "pass us", "presents", "lift ms");
+        let modes = [("off", SYMMETRY_OFF), ("left-right", SYMMETRY_LEFT_RIGHT), ("four-ways", SYMMETRY_FOUR_WAYS)];
+        for tool in [TOOL_BALLPOINT, TOOL_INK_PEN, TOOL_PENCIL, TOOL_MARKER, TOOL_CHARCOAL, TOOL_SHADER] {
+            // (the modes take turns stroke by stroke, so whatever else the machine does weighs on each alike)
+            let mut apps: Vec<App> = modes
+                .iter()
+                .map(|&(_, mode)| {
+                    let mut a = fshape_app_of(1860, 2480);
+                    tool_params_default(tool, &mut a.settings.tools[tool.0 as usize]);
+                    a.settings.current_tool = tool;
+                    a.settings.draw_tool = tool;
+                    a.settings.shapes = false;
+                    a.settings.symmetry = mode;
+                    a
+                })
+                .collect();
+            let mut host = vec![Vec::new(); modes.len()];
+            let mut model = vec![Vec::new(); modes.len()];
+            let mut lifts = vec![Vec::new(); modes.len()];
+            let (mut pass, mut presents) = (vec![0.0; modes.len()], vec![0usize; modes.len()]);
+            let mut t = now_ms();
+            for k in 0..strokes {
+                // (top left: the copies land in the other quarters)
+                let (x0, y0) = (120.0 + (k % 4) as f32 * 90.0, 160.0 + (k % 9) as f32 * 110.0);
+                for (m, a) in apps.iter_mut().enumerate() {
+                    let mut out = Vec::new();
+                    lifts[m].push(sym_bench_stroke(a, x0, y0, n, t, 3, &mut out) / 1000.0);
+                    host[m].extend(out.iter().filter_map(|p| p.pen));
+                    model[m].extend(sym_bench_model(&out, 3000.0, 20.0, 130.0));
+                    pass[m] += out.iter().map(|p| p.pass).sum::<f64>() / out.len() as f64;
+                    presents[m] += out.iter().map(|p| p.presents).sum::<usize>();
+                    // (a pause between strokes: the lift's settle, untimed)
+                    if !rect_is_empty(ed_ref(a).settle) {
+                        settle_now(a);
+                        app_flush(a);
+                    }
+                }
+                t = t.wrapping_add(n as u32 * 3 + 400);
+            }
+            let passes = (strokes * n) as f64;
+            for (m, &(name, mode)) in modes.iter().enumerate() {
+                eprintln!(
+                    "{:<11} {:<10} {:>8.1} {:>6.1} {:>6.0} {:>10.2} {:>10.2} {:>10.1} {:>9.2} {:>9.2}",
+                    name,
+                    tool_name(tool),
+                    sym_pct(&host[m], 50.0),
+                    sym_pct(&host[m], 95.0),
+                    sym_pct(&host[m], 100.0),
+                    sym_pct(&model[m], 50.0) / 1000.0,
+                    sym_pct(&model[m], 95.0) / 1000.0,
+                    pass[m] / strokes as f64,
+                    presents[m] as f64 / passes,
+                    sym_pct(&lifts[m], 50.0)
+                );
+                assert!(host[m].len() as f64 > passes * 0.5, "most samples drew a frame of their own");
+                let strokes_kept = ed_ref(&apps[m]).open_page().unwrap().strokes.len();
+                assert_eq!(strokes_kept, strokes * (1 + symmetry_turns(mode).len()));
+            }
+        }
+        SYM_BUDGET_US.with(|b| b.set(SYM_FOLLOW_BUDGET_US));
+    }
+
+    /// The open page drawn afresh, as editor.live_matches_render draws it.
+    #[cfg(feature = "sim")]
+    fn page_afresh(a: &App) -> Canvas {
+        let s = ed_ref(a);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, s.pgw, s.pgh), 0);
+        page_render(&mut c, s.open_page().unwrap(), Rect { x: 0, y: 0, w: s.pgw, h: s.pgh }, a.dpi);
+        c
+    }
+
+    /// How many pixels of canvas c in rect r are inked (darker than the blank paper's white).
+    #[cfg(feature = "sim")]
+    fn inked_in(c: &Canvas, r: Rect) -> usize {
+        let r = rect_intersect(r, Rect { x: 0, y: 0, w: c.w, h: c.h });
+        (r.y..r.y + r.h).map(|y| (r.x..r.x + r.w).filter(|&x| c.px[(y * c.stride + x) as usize] < 250).count()).sum()
+    }
+
+    /// A sample handled as the loop handles one that comes alone: its event, a tick at now, a flush. The presents it
+    /// sent, in order.
+    #[cfg(feature = "sim")]
+    fn sym_pass(a: &mut App, type_: InType, x: f32, y: f32, now: u32) -> Vec<(RefreshMode, Rect)> {
+        sym_pass_drew(a, type_, x, y, now).1
+    }
+    /// sym_pass, with the screen rect the sample itself drew (empty: its dab was not due yet).
+    #[cfg(feature = "sim")]
+    fn sym_pass_drew(a: &mut App, type_: InType, x: f32, y: f32, now: u32) -> (Rect, Vec<(RefreshMode, Rect)>) {
+        let _ = crate::sim_sdl::sim_present_log(true);
+        if type_ == InType::PenUp {
+            app_pen_feedback_end(a);
+        }
+        let ev = InEvent { type_, x, y, pressure: 0.6, t_ms: now, k_ms: now, ..Default::default() };
+        editor_event(a, &ev);
+        let drew = a.dirty;
+        a.input_drained = true;
+        editor_tick(a, now);
+        app_flush(a);
+        let log = crate::sim_sdl::sim_present_log(false).into_iter().map(|p| (p.1, p.2)).collect();
+        if type_ == InType::PenUp {
+            editor_event(a, &InEvent { type_: InType::PenLeave, x, y, t_ms: now, ..Default::default() });
+        }
+        (drew, log)
+    }
+
+    /// Where page point (x, y) lands by mirror t on a w x h page (lasso.rs symmetry_sample).
+    #[cfg(feature = "sim")]
+    fn sym_at(t: Turn, x: f32, y: f32, w: i32, h: i32) -> (i32, i32) {
+        let q = symmetry_sample(&PenSample { x, y, ..Default::default() }, t, w, h);
+        (q.x as i32, q.y as i32)
+    }
+
+    // Symmetry drawn live (#429), as the loop draws it (each sample its event, a tick, a flush), in each mode, for a
+    // pen, a pencil and the Shader: each pass sends the stroke's own frame first, then a fast refresh of each copy's
+    // new box at the copy's place; before the lift every copy has drawn at its mirrored place on the page canvas and
+    // nothing has drawn where no copy goes. At the lift the copies kept are the stroke mirrored point for point
+    // (stroke_mirrored) with the seeds the lift gave them before, and the page canvas is a fresh render of the page:
+    // for a stroke away from the centre lines the very canvas the screen showed before the lift (no jump), for one
+    // over both centre lines (its copies cross it) once the tiles two of them drew into are drawn again.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn symmetry_copies_are_drawn_as_the_pen_moves() {
+        SYM_UNPACED.with(|u| u.set(true));
+        let (w, h) = (1860, 2480);
+        for tool in [TOOL_INK_PEN, TOOL_PENCIL, TOOL_SHADER] {
+            for mode in [SYMMETRY_LEFT_RIGHT, SYMMETRY_TOP_BOTTOM, SYMMETRY_FOUR_WAYS] {
+                for crossing in [false, true] {
+                    let mut a = fshape_app_of(w, h);
+                    tool_params_default(tool, &mut a.settings.tools[tool.0 as usize]);
+                    a.settings.current_tool = tool;
+                    a.settings.draw_tool = tool;
+                    a.settings.shapes = false;
+                    a.settings.symmetry = mode;
+                    let turns = symmetry_turns(mode);
+                    let (x0, y0) = if crossing { (860.0, 1180.0) } else { (300.0, 400.0) };
+                    let pt = |k: usize| (x0 + k as f32 * 3.5, y0 + 40.0 * (k as f32 * 0.1).sin() + k as f32 * 2.0);
+                    let n = 40;
+                    let t0 = now_ms();
+                    let mut drawn = 0;
+                    for k in 0..n {
+                        let (x, y) = pt(k);
+                        let (drew, ps) = sym_pass_drew(&mut a, if k == 0 { InType::PenDown } else { InType::PenMove }, x, y, t0 + 3 * k as u32);
+                        assert!(ps.iter().all(|p| p.0 == RefreshMode::Fast), "fast refreshes: {ps:?}");
+                        assert!(ps.len() <= 1 + turns.len());
+                        if rect_is_empty(drew) {
+                            continue; // (the brush's next dab not due yet: nor the copies')
+                        }
+                        drawn += 1;
+                        // the stroke's own frame first, at the pen
+                        assert!(rect_contains_rect(ps[0].1, drew), "the pen's frame first: {ps:?}, the pen's {drew:?}");
+                        // then each copy's new box, at the copy's place
+                        let (px, py) = (drew.x + drew.w / 2, drew.y + drew.h / 2);
+                        for &t in turns {
+                            let (cx, cy) = sym_at(t, px as f32 + 0.5, py as f32 + 0.5, w, h);
+                            assert!(ps[1..].iter().any(|p| rect_contains(rect_inflate(p.1, 1), cx, cy)), "{:?}'s box at {cx} {cy}: {ps:?}", t.m);
+                        }
+                    }
+                    assert!(drawn > n / 2);
+                    // before the lift: ink at every copy's place, none where no copy goes
+                    let (mx, my) = pt(n / 2);
+                    let c = &ed_ref(&a).page_canvas;
+                    for &t in turns {
+                        let (cx, cy) = sym_at(t, mx, my, w, h);
+                        assert!(inked_in(c, Rect { x: cx - 6, y: cy - 6, w: 12, h: 12 }) > 0, "{:?}: no ink at {cx} {cy}", t.m);
+                    }
+                    if !crossing {
+                        let quarters = [(0, 0), (1, 0), (0, 1), (1, 1)];
+                        let inked = |q: (i32, i32)| inked_in(c, Rect { x: q.0 * w / 2, y: q.1 * h / 2, w: w / 2, h: h / 2 }) > 0;
+                        let want = |q: (i32, i32)| q == (0, 0) || turns.iter().any(|t| (t.m[0][0] < 0) as i32 == q.0 && (t.m[1][1] < 0) as i32 == q.1);
+                        assert!(quarters.iter().all(|&q| inked(q) == want(q)), "{mode}: ink in the quarters the copies go to alone");
+                    }
+                    let shown = ed_ref(&a).page_canvas.px.clone();
+                    let (x, y) = pt(n - 1);
+                    sym_pass(&mut a, InType::PenUp, x, y, t0 + 3 * n as u32);
+                    let s = ed_ref(&a);
+                    let page = s.open_page().unwrap();
+                    assert_eq!(page.strokes.len(), 1 + turns.len());
+                    for (k, &t) in turns.iter().enumerate() {
+                        let m = stroke_mirrored(&page.strokes[0], t, w, h, a.dpi);
+                        let c = &page.strokes[1 + k];
+                        let bits = |s: &Stroke| s.pts.iter().map(|q| (q.x.to_bits(), q.y.to_bits(), q.pressure.to_bits(), q.tilt_x.to_bits(), q.tilt_y.to_bits(), q.t_ms)).collect::<Vec<_>>();
+                        assert!(bits(c) == bits(&m) && c.bbox == m.bbox && c.ext == m.ext && c.tool == m.tool && c.params == m.params);
+                        assert_eq!(c.seed, symmetry_seed(page.strokes[0].seed, k as u32 + 1, false), "the lift's seed");
+                    }
+                    let fresh = page_afresh(&a);
+                    assert!(s.page_canvas.px == fresh.px, "{} {mode} crossing {crossing}: the page canvas is the page", tool_name(tool));
+                    if !crossing {
+                        assert!(shown == s.page_canvas.px, "the copies kept are the ones shown");
+                    }
+                    assert!(s.sym.copies.is_empty() && s.sym.mode == SYMMETRY_OFF, "nothing kept of the live copies");
+                }
+            }
+        }
+        SYM_UNPACED.with(|u| u.set(false));
+    }
+
+    // Symmetry drawn live (#429), paced as on the Kindle: the copies follow the stroke at most every SYM_FOLLOW_MS
+    // of the tick's clock once they are all on the panel (about one refresh a copy a frame of the panel, not one a pen
+    // sample), each pass's first refresh is the stroke's own frame, a tick with the copies all shown sends nothing of
+    // theirs, and Symmetry off makes no copy and sends nothing more. The lift keeps what was shown.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn symmetry_copies_follow_a_frame_at_a_time() {
+        let (w, h) = (1860, 2480);
+        for mode in [SYMMETRY_OFF, SYMMETRY_LEFT_RIGHT, SYMMETRY_FOUR_WAYS] {
+            let mut a = fshape_app_of(w, h);
+            tool_params_default(TOOL_BALLPOINT, &mut a.settings.tools[TOOL_BALLPOINT.0 as usize]);
+            (a.settings.current_tool, a.settings.draw_tool) = (TOOL_BALLPOINT, TOOL_BALLPOINT);
+            a.settings.shapes = false;
+            a.settings.symmetry = mode;
+            let copies = symmetry_turns(mode).len();
+            let n = 120;
+            let t0 = now_ms();
+            let mut theirs = 0;
+            for k in 0..n {
+                let (x, y) = (300.0 + k as f32 * 2.0, 500.0 + 30.0 * (k as f32 * 0.07).sin());
+                let (drew, ps) = sym_pass_drew(&mut a, if k == 0 { InType::PenDown } else { InType::PenMove }, x, y, t0 + 3 * k as u32);
+                if !rect_is_empty(drew) {
+                    assert!(rect_contains_rect(ps[0].1, drew), "the pen's frame first: {ps:?}");
+                    theirs += ps.len() - 1;
+                } else {
+                    theirs += ps.len();
+                }
+            }
+            // (on a loaded machine a follow cut short by its budget goes on at the next tick: a few more)
+            let frames = (n * 3) as usize / SYM_FOLLOW_MS as usize + 1;
+            assert!(theirs >= frames * copies / 2 && theirs <= 2 * frames * copies + copies, "{mode}: {theirs} refreshes for {copies} copies over {frames} frames");
+            if mode == SYMMETRY_OFF {
+                assert_eq!(theirs, 0);
+                assert!(ed_ref(&a).sym.copies.is_empty());
+            }
+            // the copies all caught up within a few frames of the tick's clock
+            let mut t = t0 + 3 * n as u32;
+            for _ in 0..50 {
+                t += SYM_FOLLOW_MS;
+                editor_tick(&mut a, t);
+                app_flush(&mut a);
+            }
+            let s = ed_ref(&a);
+            let len = s.cur.as_ref().unwrap().pts.len();
+            assert!(s.sym.copies.iter().all(|c| c.drawn == len && rect_is_empty(c.owed)));
+            let shown = s.page_canvas.px.clone();
+            sym_pass(&mut a, InType::PenUp, 540.0, 500.0, t);
+            assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), 1 + copies);
+            assert!(ed_ref(&a).page_canvas.px == shown && shown == page_afresh(&a).px);
+        }
+    }
+
+    // Symmetry drawn live (#429) with a shape held still: the copies, caught up with the stroke, show the snap
+    // mirrored with it (each copy's snap drawn after the stroke's, the page's order: the page canvas is the page with
+    // the snap and its mirrors, exactly), and the lift keeps the snap and its mirrors. Moved on, the snaps go: each copy
+    // is back as it was drawn and goes on with the stroke, and the lift keeps the stroke as drawn.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn symmetry_copies_snap_with_a_held_shape() {
+        SYM_UNPACED.with(|u| u.set(true));
+        let (w, h) = (1860, 2480);
+        for moved_on in [false, true] {
+            for mode in [SYMMETRY_LEFT_RIGHT, SYMMETRY_FOUR_WAYS] {
+                let mut a = fshape_app_of(w, h);
+                tool_params_default(TOOL_INK_PEN, &mut a.settings.tools[TOOL_INK_PEN.0 as usize]);
+                (a.settings.current_tool, a.settings.draw_tool) = (TOOL_INK_PEN, TOOL_INK_PEN);
+                a.settings.shapes = true;
+                a.settings.shape_hold_ms = 600;
+                a.settings.symmetry = mode;
+                let turns = symmetry_turns(mode);
+                let t0 = now_ms().wrapping_add(5000); // (no burst: the last lift is long past)
+                let n = 74;
+                let at = |k: usize| {
+                    let r = (k as f32 * 5.0 + 90.0).to_radians();
+                    (500.0 + 200.0 * r.sin(), 900.0 - 200.0 * r.cos())
+                };
+                for k in 0..n {
+                    let (x, y) = at(k);
+                    sym_pass(&mut a, if k == 0 { InType::PenDown } else { InType::PenMove }, x, y, t0 + 8 * k as u32);
+                }
+                // held still: the snap, and its mirrors
+                let (x, y) = at(n - 1);
+                let held = t0 + 8 * n as u32 + 1500;
+                let _ = crate::sim_sdl::sim_present_log(true);
+                editor_tick(&mut a, held);
+                app_flush(&mut a);
+                let ps = crate::sim_sdl::sim_present_log(false);
+                let s = ed_ref(&a);
+                let Some(preview) = s.sh.preview.as_ref() else { panic!("no snap: {:?}", s.sh.last_reason) };
+                assert_eq!(ps.len(), 1 + turns.len(), "the snap's refresh, then each copy's");
+                let mut expect = s.open_page().unwrap().clone();
+                page_add(&mut expect, preview.stroke.clone());
+                for c in &s.sym.copies {
+                    let n = c.snap.as_ref().unwrap();
+                    assert!(n.stroke.seed == c.stroke.seed);
+                    page_add(&mut expect, n.stroke.clone());
+                }
+                let mut want = Canvas::default();
+                assert_eq!(canvas_init(&mut want, w, h), 0);
+                page_render(&mut want, &expect, Rect { x: 0, y: 0, w, h }, a.dpi);
+                assert!(s.page_canvas.px == want.px, "the snap and its mirrors, in the page's order");
+                let snapped = preview.stroke.clone();
+                if moved_on {
+                    // moved on: the snaps go, the copies go on with the stroke
+                    for k in 0..20 {
+                        sym_pass(&mut a, InType::PenMove, x + 15.0 + k as f32 * 6.0, y + k as f32 * 3.0, held + 8 * k as u32);
+                    }
+                    assert!(ed_ref(&a).sh.preview.is_none() && ed_ref(&a).sym.copies.iter().all(|c| c.snap.is_none()));
+                }
+                sym_pass(&mut a, InType::PenUp, x, y, held + 400);
+                let s = ed_ref(&a);
+                let page = s.open_page().unwrap();
+                assert_eq!(page.strokes.len(), 1 + turns.len());
+                if !moved_on {
+                    assert!(page.strokes[0].pts.len() == snapped.pts.len(), "the snap kept");
+                } else {
+                    assert!(page.strokes[0].pts.len() > n, "the stroke kept as drawn");
+                }
+                for (k, &t) in turns.iter().enumerate() {
+                    let m = stroke_mirrored(&page.strokes[0], t, w, h, a.dpi);
+                    assert!(page.strokes[1 + k].pts.iter().zip(&m.pts).all(|(p, q)| p.x.to_bits() == q.x.to_bits() && p.y.to_bits() == q.y.to_bits()));
+                    assert_eq!(page.strokes[1 + k].pts.len(), m.pts.len());
+                }
+                assert!(s.page_canvas.px == page_afresh(&a).px, "moved on {moved_on} {mode}: the page canvas is the page");
+            }
+        }
+        SYM_UNPACED.with(|u| u.set(false));
     }
 
     // Ink edges at Solid with the hint of a refresh nobody asked for (display_unasked, app.rs app_flush_in): the hint
@@ -18660,7 +19581,7 @@ mod tests {
                         let (px, py) = (x + ox as i32, y + oy as i32);
                         let on = (0..pc.w).contains(&px) && (0..pc.h).contains(&py);
                         screen.px[y as usize * screen.stride as usize + x as usize] =
-                            if on { pc.px[py as usize * pc.stride as usize + px as usize] } else { 205 };
+                            if on { pc.px[py as usize * pc.stride as usize + px as usize] } else { desk_px(x, y) };
                     }
                 }
                 return;
@@ -18686,7 +19607,7 @@ mod tests {
                 for i in 0..r.w {
                     let x = ix[i as usize];
                     if row_out || x < -1 || x >= pc.w {
-                        screen.px[dst + (r.x + i) as usize] = 205;
+                        screen.px[dst + (r.x + i) as usize] = desk_px(r.x + i, y);
                         continue;
                     }
                     let x0 = clampi(x, 0, pc.w - 1) as usize;
@@ -18727,7 +19648,8 @@ mod tests {
             blit_canvas_fast(&mut fast, &pc, zoom, ox, oy, r);
             // Desk corners at half-zoom must match, and interior samples must match exact source pixels.
             if zoom < 1.0 && ox < -5.0 {
-                assert_eq!(fast.px[0], 205);
+                let st = fast.stride as usize;
+                assert_eq!((fast.px[0], fast.px[1], fast.px[st], fast.px[st + 1]), (0, 255, 255, 255));
             }
             if zoom == 1.0 && ox == 0.0 && oy == 0.0 {
                 assert_eq!(fast.px, pc.px);
@@ -18735,6 +19657,59 @@ mod tests {
             // At 100% on whole pixels the fast preview and the grays' blit draw the same pixels, the desk too.
             if zoom == 1.0 {
                 assert_eq!(fast.px, got.px, "fast and bilinear differ at zoom={zoom} ox={ox} oy={oy}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_desk_is_black_and_white_fixed_to_the_screen() {
+        // The desk (issue #430): one black pixel at the even column of an even row in each 2x2 cell, the rest white,
+        // a quarter black; no other value, so every waveform draws it the same.
+        let n: usize = (0..4).flat_map(|y| (0..4).map(move |x| (x, y))).filter(|&(x, y)| desk_px(x, y) == 0).count();
+        assert_eq!(n, 4);
+        assert!((0..8).all(|y| (0..8).all(|x| matches!(desk_px(x, y), 0 | 255))));
+        // A row drawn from any column, odd or even, is the screen's own: a rect drawn again fits the desk around it.
+        let mut row = [7u8; 9];
+        desk_row(&mut row, 3, 4);
+        assert_eq!(row, [255, 0, 255, 0, 255, 0, 255, 0, 255]);
+        desk_row(&mut row, 3, 5);
+        assert_eq!(row, [255; 9]);
+        // Every blit draws it so wherever the page leaves the screen: the grays' blit, the fast preview (zoomed in,
+        // whose rows that read one page row are copied: the desk beside them is each row's own) and 100% on whole
+        // pixels; and a pan or a scale of the page leaves the desk's pixels as they were.
+        let mut pc = Canvas::default();
+        assert_eq!(canvas_init(&mut pc, 40, 30), 0);
+        canvas_fill(&mut pc, Rect::new(0, 0, 40, 30), 128);
+        for (zoom, ox, oy) in [(0.5f32, -30.0f32, -20.0f32), (0.75, -9.5, -7.25), (1.0, -7.0, -5.0), (2.0, -8.0, -6.0), (2.5, -7.3, 2.0)] {
+            for fast in [false, true] {
+                let mut screen = Canvas::default();
+                assert_eq!(canvas_init(&mut screen, 64, 48), 0);
+                let r = Rect::new(0, 0, 64, 48);
+                if fast {
+                    blit_canvas_fast(&mut screen, &pc, zoom, ox, oy, r);
+                } else {
+                    blit_canvas(&mut screen, &pc, zoom, ox, oy, r);
+                }
+                // (a drawn part of the rect again, from an odd column and row, draws the same pixels)
+                let mut part = screen.clone();
+                let q = Rect::new(3, 5, 31, 27);
+                if fast {
+                    blit_canvas_fast(&mut part, &pc, zoom, ox, oy, q);
+                } else {
+                    blit_canvas(&mut part, &pc, zoom, ox, oy, q);
+                }
+                assert_eq!(part.px, screen.px, "zoom={zoom} ox={ox} oy={oy} fast={fast}");
+                let mut desk = 0;
+                for y in 0..48 {
+                    for x in 0..64 {
+                        let v = screen.px[(y * screen.stride + x) as usize];
+                        if v != 128 {
+                            assert_eq!(v, desk_px(x, y), "{x},{y} zoom={zoom} ox={ox} oy={oy} fast={fast}");
+                            desk += 1;
+                        }
+                    }
+                }
+                assert!(desk > 0, "zoom={zoom} ox={ox} oy={oy}");
             }
         }
     }
@@ -19909,7 +20884,7 @@ mod tests {
         s.ox = -32.0;
         s.oy = -24.0;
         blit_view(&mut a, Rect::new(0, 0, 64, 48));
-        assert_eq!(a.screen.px[0], 205);
+        assert_eq!((a.screen.px[0], a.screen.px[1]), (desk_px(0, 0), desk_px(1, 0)));
         let pc = &ed_ref(&a).page_canvas;
         // Screen (32, 24) samples page (32.5, 24.5): its four pixels, half each way.
         let w = (0.5f32 * 255.0) as u32;
@@ -20119,7 +21094,7 @@ mod tests {
         let pc = ed_ref(&a).page_canvas.clone();
         let want = |x: i32, y: i32| -> u8 {
             let (px, py) = (x - 2, y - 1);
-            if (0..96).contains(&px) && (0..77).contains(&py) { pc.px[py as usize * pc.stride as usize + px as usize] } else { 205 }
+            if (0..96).contains(&px) && (0..77).contains(&py) { pc.px[py as usize * pc.stride as usize + px as usize] } else { desk_px(x, y) }
         };
         for r in [Rect::new(0, 0, 100, 80), Rect::new(0, 0, 10, 10), Rect::new(90, 70, 10, 10), Rect::new(40, 30, 10, 10), Rect::new(98, 0, 2, 80), Rect::new(0, 78, 100, 2)] {
             for fast in [false, true] {
@@ -20168,7 +21143,7 @@ mod tests {
         let pc = ed_ref(&a).page_canvas.clone();
         let want = |x: i32, y: i32| -> u8 {
             let (px, py) = (x - 2, y - 1);
-            if (0..96).contains(&px) && (0..77).contains(&py) { pc.px[py as usize * pc.stride as usize + px as usize] } else { 205 }
+            if (0..96).contains(&px) && (0..77).contains(&py) { pc.px[py as usize * pc.stride as usize + px as usize] } else { desk_px(x, y) }
         };
         let _solid = InkEdgesScope::new(InkEdges::Solid);
         for r in [Rect::new(0, 0, 100, 80), Rect::new(0, 0, 10, 10), Rect::new(90, 70, 10, 10), Rect::new(1, 0, 3, 80), Rect::new(0, 0, 100, 3)] {
@@ -20290,20 +21265,23 @@ mod tests {
                 assert!(ink_spread(&faint) > least && ink_spread(&verticals) > least, "{aw}x{ah} cut {cut}: {} {}", ink_spread(&faint), ink_spread(&verticals));
             }
             // The desk is where blit_canvas has it: around the footprint view_span gives, which the drawn paper
-            // fills (its grays alone, none of them the desk's 205).
+            // fills (a page of one gray, 128, fills it with that gray alone; the desk is its dither, desk_px).
             let (x0, x1) = view_span(s.zoom, s.ox, pw);
             let (y0, y1) = view_span(s.zoom, s.oy, ph);
-            let mut white = Canvas::default();
-            assert_eq!(canvas_init(&mut white, pw, ph), 0);
+            let mut gray = Canvas::default();
+            assert_eq!(canvas_init(&mut gray, pw, ph), 0);
+            canvas_fill(&mut gray, Rect::new(0, 0, pw, ph), 128);
             let mut desk = Canvas::default();
             assert_eq!(canvas_init(&mut desk, aw, ah), 0);
-            blit_canvas(&mut desk, &white, s.zoom, s.ox, s.oy, whole);
+            blit_canvas(&mut desk, &gray, s.zoom, s.ox, s.oy, whole);
             for y in 0..ah {
                 for x in 0..aw {
                     let i = (y * aw + x) as usize;
                     let inside = x >= x0 && x < x1 && y >= y0 && y < y1;
-                    assert_eq!(desk.px[i] == 205, !inside, "{x},{y}");
-                    assert_eq!(ruled.px[i] == 205, !inside, "{x},{y}");
+                    assert_eq!(desk.px[i], if inside { 128 } else { desk_px(x, y) }, "{x},{y}");
+                    if !inside {
+                        assert_eq!(ruled.px[i], desk_px(x, y), "{x},{y}");
+                    }
                 }
             }
         }
@@ -20561,7 +21539,7 @@ mod tests {
             let (y0, y1) = view_span(s.zoom, s.oy, ph);
             let mut want = Canvas::default();
             assert_eq!(canvas_init(&mut want, aw, ah), 0);
-            canvas_fill(&mut want, whole, 205);
+            desk_fill(&mut want, whole);
             let view = PaperView { zoom: s.zoom, ox: s.ox, oy: s.oy, foot: Rect::new(x0, y0, x1 - x0, y1 - y0) };
             assert!(paper_render_view(&mut want, k, pw, ph, 300.0, view, whole));
             let mut worked = 0;
