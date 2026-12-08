@@ -938,7 +938,7 @@ lists acceptance targets and decision rules; synthetic fixtures cannot satisfy t
 6. Tap the clock corner: its clock still toggles. Start a deliberate shape there: it can fire.
 7. Hold a row to clear. Reset restores built-ins and confirms when shapes exist. Cancel a
    recording and try an unwritable gesture file: neither should change live bindings.
-8. Shortcuts > Buttons has seven groups. Try light, invert, rotation lock, theme, language,
+8. Shortcuts > Buttons has nine groups (Selection and Pens, 2.4, last). Try light, invert, rotation lock, theme, language,
    sleep after, sleep screen (all four modes, including KOReader wallpaper) and Whole page
    sideways on keys and on gestures/shapes. Enable shortcuts and Bluetooth controller must
    be learnable by touch, shapes or pen, never keys/pads. Check the toasts for changes with no visible effect.

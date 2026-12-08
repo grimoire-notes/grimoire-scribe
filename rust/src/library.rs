@@ -11000,6 +11000,7 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
                 library_home(a);
                 return true;
             }
+            SHORTCUT_NEW_NOTE => return library_new_note(a),
             _ => return false,
         }
     }
@@ -11046,6 +11047,8 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         // Files' two (2.2, no default key): Files, whether or not its card is in the Library; home, the home folder
         SHORTCUT_FILES => files_open_place(a),
         SHORTCUT_HOME => library_home(a),
+        // (2.4, no default key: Files' New text note, from the Library too)
+        SHORTCUT_NEW_NOTE => return library_new_note(a),
         // Left and Right: the list's previous and next screen, as its arrows (while there is one).
         SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE => {
             let want = if action == SHORTCUT_NEXT_PAGE { H_NEXT } else { H_PREV };
@@ -11054,6 +11057,26 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
             }
         }
         _ => return false,
+    }
+    true
+}
+
+/// The new-note action (2.4): a new text note, as Files' New text note makes one (textnote.rs textnote_new), from
+/// Files or from the Library, where Files opens first (unseen: the note comes in front at once), so that Back from the
+/// note goes to Files at the Notes folder, where it is listed, as Back from one Files made does. Not over a picker
+/// (Files in pick mode); with no storage to browse, Files' own toast. False when it does not act.
+fn library_new_note(a: &mut App) -> bool {
+    if files_in_front(a) {
+        if lib(a).files.mode != BrowseMode::Place {
+            return false;
+        }
+    } else if !files_place(a) {
+        files_opened(a, false);
+        return true;
+    }
+    let notes = lib(a).files.notes_path();
+    if !crate::textnote::textnote_new(a, notes) {
+        files_opened(a, true); // (Files shown, under the toast that says why)
     }
     true
 }
@@ -14374,6 +14397,48 @@ mod tests {
     // A gesture bound to files or home (gestures.ini) acts while Files is up, as its key does: home leaves Files for
     // the Library's top, files goes to Files' root. And the Files card is no menu's notebook: a menu's target that
     // lands on it reads as none.
+    // The new-note action (2.4, no default key): from the Library, Files not up, a new text note in Grimoire's notes
+    // folder, open in front, as Files' New text note makes one; Back from it goes to Files at that folder, where such
+    // notes are listed (an empty one is let go of as it closes). From Files, the same. Under a sheet, nothing.
+    #[test]
+    fn new_note_makes_a_note_from_the_library_and_from_files() {
+        let root = std::env::temp_dir().join(format!("grimoire-new-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("documents")).unwrap();
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        crate::textnote::textnote_init(&mut a);
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        let notes = || std::fs::read_dir(root.join("grimoire/notes")).map(|d| d.count()).unwrap_or(0);
+        assert!(!files_shown(&a));
+        assert!(library_shortcut(&mut a, SHORTCUT_NEW_NOTE));
+        assert_eq!((a.scr, notes()), (ScreenId::Text, 1));
+        crate::textnote::textnote_back(&mut a);
+        assert_eq!((a.scr, notes()), (ScreenId::Library, 0), "the empty note let go of");
+        assert!(files_shown(&a), "Back: Files");
+        let (mut out, h) = (String::new(), a.h);
+        assert!(lib(&mut a).files.probe(h, "place", &mut out) && out == "grimoire/notes", "{out}");
+        // from Files
+        assert!(library_shortcut(&mut a, SHORTCUT_NEW_NOTE));
+        assert_eq!((a.scr, notes()), (ScreenId::Text, 1));
+        crate::textnote::textnote_back(&mut a);
+        assert!(files_shown(&a));
+        files_close(&mut a, true);
+        // under a sheet: nothing
+        lib(&mut a).modal = Modal::Settings;
+        assert!(!library_shortcut(&mut a, SHORTCUT_NEW_NOTE));
+        assert_eq!((a.scr, notes()), (ScreenId::Library, 0));
+        crate::textnote::textnote_free(&mut a);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn files_gestures_act_in_files_and_the_card_is_no_target() {
         let root = std::env::temp_dir().join(format!("grimoire-files-gestures-{}", std::process::id()));
@@ -15086,8 +15151,8 @@ mod tests {
         assert_eq!(text, "no gesture");
         assert!(binding_row_index(GESTURES, 0, SHORTCUT_HOLD_ERASER).is_some());
         for action in [SHORTCUT_PEN_PAN, SHORTCUT_PEN_ZOOM] {
-            assert!(binding_row_index(GESTURES, 2, action).is_some());
-            assert!(binding_row_index(BUTTONS, 2, action).is_none());
+            assert!(binding_row_index(GESTURES, GROUP_PAGES, action).is_some());
+            assert!(binding_row_index(BUTTONS, GROUP_PAGES, action).is_none());
         }
     }
 
@@ -15222,7 +15287,7 @@ mod tests {
         assert!(lib(&mut a).gestures_reset_confirm);
         act(&mut a, &Hit { id: H_GESTURES_RESET_CANCEL, ..Default::default() });
         assert!(!lib(&mut a).gestures_reset_confirm);
-        lib(&mut a).gestures_group = 2;
+        lib(&mut a).gestures_group = GROUP_PAGES as i32;
         act(&mut a, &Hit { id: H_GESTURE_ROW, arg: 2, ..Default::default() });
         assert_eq!(lib(&mut a).record_action, SHORTCUT_ZOOM_OUT);
         assert_eq!(lib(&mut a).record_next_action, SHORTCUT_ZOOM_IN);
@@ -15408,41 +15473,56 @@ mod tests {
 
     #[test]
     fn the_buttons_groups_rows() {
-        assert_eq!(N_GROUPS, 7);
-        assert_eq!(group_row_count(0), 12); // (Select, 2.0.0-beta.2; Symmetry, 2.4)
+        assert_eq!(N_GROUPS, 9); // (Selection and Pens, 2.4: the newer features' controls)
+        assert_eq!(group_row_count(GROUP_EDITING), 12); // (Select, 2.0.0-beta.2; Symmetry, 2.4)
+        // The selection's bar (2.4): Rotate left / right, the flips, Apply pen, Save sticker.
+        assert_eq!((GROUP_SELECTION, group_row_count(GROUP_SELECTION)), (7, 5)); // (after System: the groups before keep their places)
+        assert_eq!(ACTION_GROUPS[GROUP_SELECTION].probe, "selection");
+        let turn = learn_row_at(GROUP_SELECTION, 0).unwrap();
+        assert_eq!((turn.label, turn.act), (Some("Rotate left / right"), [SHORTCUT_ROTATE_LEFT, SHORTCUT_ROTATE_RIGHT]));
+        assert_eq!(learn_row_at(GROUP_SELECTION, 4).unwrap().act, [SHORTCUT_SAVE_STICKER, 0]);
+        assert_eq!((binding_row_count(BUTTONS, GROUP_SELECTION), binding_row_count(GESTURES, GROUP_SELECTION)), (5, 5));
         // the nine pens, Previous / next tool and in the picker, Smaller / larger size (2.2: the size keys)
-        assert_eq!(group_row_count(1), TOOL_PENS as usize + 3);
-        assert_eq!(group_row_count(1), GROUP_ROWS_MAX);
-        let size = learn_row_at(1, TOOL_PENS as usize + 2).unwrap();
+        assert_eq!(group_row_count(GROUP_TOOLS), TOOL_PENS as usize + 3);
+        assert_eq!(group_row_count(GROUP_TOOLS), GROUP_ROWS_MAX);
+        let size = learn_row_at(GROUP_TOOLS, TOOL_PENS as usize + 2).unwrap();
         assert_eq!((size.label, size.act), (Some("Smaller / larger size"), [SHORTCUT_SIZE_SMALLER, SHORTCUT_SIZE_LARGER]));
-        assert_eq!((binding_row_count(BUTTONS, 1), binding_row_count(GESTURES, 1)), (12, 12));
-        assert_eq!(binding_row_index(BUTTONS, 1, SHORTCUT_SIZE_LARGER), Some(11));
-        assert_eq!(binding_row_index(GESTURES, 1, SHORTCUT_SIZE_SMALLER), Some(11));
-        // (the Shader, the Highlighter's tip since 2.4, has no row: tool:shader is bound by name)
-        assert!((0..N_GROUPS).all(|g| binding_row_index(BUTTONS, g, SHORTCUT_TOOL_BASE + TOOL_SHADER.0).is_none()));
-        // (quick-size has no row: it is bound by name)
-        assert!((0..N_GROUPS).all(|g| binding_row_index(BUTTONS, g, SHORTCUT_QUICK_SIZE).is_none()));
+        assert_eq!((binding_row_count(BUTTONS, GROUP_TOOLS), binding_row_count(GESTURES, GROUP_TOOLS)), (12, 12));
+        assert_eq!(binding_row_index(BUTTONS, GROUP_TOOLS, SHORTCUT_SIZE_LARGER), Some(11));
+        assert_eq!(binding_row_index(GESTURES, GROUP_TOOLS, SHORTCUT_SIZE_SMALLER), Some(11));
+        // The pens' newer controls (2.4): the Shader (tool:shader, the Highlighter with that tip: Tools is full), the
+        // Spray's pattern, Previous / next saved pen, Save pen, Gray ink.
+        assert_eq!((GROUP_PENS, group_row_count(GROUP_PENS)), (8, 5));
+        assert_eq!(ACTION_GROUPS[GROUP_PENS].probe, "pens");
+        assert_eq!(binding_row_index(BUTTONS, GROUP_PENS, SHORTCUT_TOOL_BASE + TOOL_SHADER.0), Some(0));
+        assert_eq!(learn_row_at(GROUP_PENS, 2).unwrap().act, [SHORTCUT_SAVED_PEN_PREV, SHORTCUT_SAVED_PEN_NEXT]);
+        assert_eq!(learn_row_at(GROUP_PENS, 4).unwrap().act, [SHORTCUT_GRAY_INK, 0]);
+        // (quick-size has no row: it is bound by name; nor new-note, the Library's, as files and home)
+        for id in [SHORTCUT_QUICK_SIZE, SHORTCUT_NEW_NOTE, SHORTCUT_FILES, SHORTCUT_HOME] {
+            assert!((0..N_GROUPS).all(|g| binding_row_index(BUTTONS, g, id).is_none()));
+        }
         // Zoom and scrolling are Pages rows; Index owns links and naming.
-        assert_eq!(group_row_count(2), 11);
-        assert_eq!(binding_row_count(BUTTONS, 2), 9);
-        assert_eq!(binding_row_count(GESTURES, 2), 11);
-        assert_eq!(learn_row_at(2, 2).unwrap().act, [SHORTCUT_ZOOM_OUT, SHORTCUT_ZOOM_IN]);
-        assert_eq!(learn_row_at(2, 7).unwrap().act, [SHORTCUT_LANDSCAPE_FIT, 0]);
-        assert_eq!(learn_row_at(2, 8).unwrap().act, [SHORTCUT_GESTURE_NEW_PAGE, 0]);
-        assert_eq!(group_row_count(3), 7);
-        assert_eq!(ACTION_GROUPS[3].probe, "index");
-        assert_eq!(learn_row_at(3, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
-        // (Menus: its last row Pixel art's, issue #406)
-        assert_eq!(group_row_count(4), 10);
-        assert_eq!(learn_row_at(4, 9).unwrap().act, [SHORTCUT_PIXEL, 0]);
-        assert!(learn_row_at(4, 10).is_none());
-        assert_eq!(group_row_count(5), 10);
-        assert_eq!(group_row_count(6), 6);
-        assert_eq!(binding_row_count(BUTTONS, 6), 4);
-        assert_eq!(binding_row_count(GESTURES, 0), 12); // Hold eraser is pen-only here; Select and Symmetry are there.
-        assert_eq!(binding_row_at(BUTTONS, 6, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
-        assert_eq!(learn_row_at(1, 0).unwrap().act, [SHORTCUT_TOOL_BASE + TOOL_ORDER[0].0, 0]);
-        assert_eq!(learn_row_at(1, TOOL_PENS as usize).unwrap().act, [SHORTCUT_PREV_TOOL, SHORTCUT_NEXT_TOOL]);
+        assert_eq!(group_row_count(GROUP_PAGES), 11);
+        assert_eq!(binding_row_count(BUTTONS, GROUP_PAGES), 9);
+        assert_eq!(binding_row_count(GESTURES, GROUP_PAGES), 11);
+        assert_eq!(learn_row_at(GROUP_PAGES, 2).unwrap().act, [SHORTCUT_ZOOM_OUT, SHORTCUT_ZOOM_IN]);
+        assert_eq!(learn_row_at(GROUP_PAGES, 7).unwrap().act, [SHORTCUT_LANDSCAPE_FIT, 0]);
+        assert_eq!(learn_row_at(GROUP_PAGES, 8).unwrap().act, [SHORTCUT_GESTURE_NEW_PAGE, 0]);
+        assert_eq!(group_row_count(GROUP_INDEX), 7);
+        assert_eq!(ACTION_GROUPS[GROUP_INDEX].probe, "index");
+        assert_eq!(learn_row_at(GROUP_INDEX, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
+        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4)
+        assert_eq!(group_row_count(GROUP_MENUS), 11);
+        assert_eq!(learn_row_at(GROUP_MENUS, 9).unwrap().act, [SHORTCUT_PIXEL, 0]);
+        assert_eq!(learn_row_at(GROUP_MENUS, 10).unwrap().act, [SHORTCUT_STICKERS, 0]);
+        assert!(learn_row_at(GROUP_MENUS, 11).is_none());
+        assert_eq!(group_row_count(GROUP_SCREEN), 10);
+        assert_eq!(group_row_count(GROUP_SYSTEM), 6);
+        assert_eq!(binding_row_count(BUTTONS, GROUP_SYSTEM), 4);
+        assert_eq!(binding_row_count(GESTURES, GROUP_EDITING), 12); // Hold eraser is pen-only here; Select and Symmetry are there.
+        assert_eq!(binding_row_at(BUTTONS, GROUP_SYSTEM, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
+        assert_eq!(learn_row_at(GROUP_TOOLS, 0).unwrap().act, [SHORTCUT_TOOL_BASE + TOOL_ORDER[0].0, 0]);
+        assert_eq!(learn_row_at(GROUP_TOOLS, TOOL_PENS as usize).unwrap().act, [SHORTCUT_PREV_TOOL, SHORTCUT_NEXT_TOOL]);
         for g in 0..N_GROUPS {
             for i in 0..group_row_count(g) {
                 let r = learn_row_at(g, i).unwrap();
@@ -16028,22 +16108,22 @@ mod tests {
         let lit = light_available(); // (the simulator has a front light, the host's build none)
         let hidden = [SHORTCUT_SLEEP_SCREEN, SHORTCUT_SLEEP, SHORTCUT_SLEEP_AFTER, SHORTCUT_BLUETOOTH_CONTROLLER, SHORTCUT_UPDATE_CHANNEL];
         let light_rows = if lit { 0 } else { 2 };
-        assert_eq!(binding_row_count(GESTURES, 5), 10 - light_rows);
+        assert_eq!(binding_row_count(GESTURES, GROUP_SCREEN), 10 - light_rows);
         if lit {
             // A light read without warmth keeps Warmth down / up (and a binding made there in sight).
             test_light_cached(10, -1);
-            assert_eq!(binding_row_count(GESTURES, 5), 10);
-            assert!(binding_row_index(GESTURES, 5, SHORTCUT_WARMTH_UP).is_some());
+            assert_eq!(binding_row_count(GESTURES, GROUP_SCREEN), 10);
+            assert!(binding_row_index(GESTURES, GROUP_SCREEN, SHORTCUT_WARMTH_UP).is_some());
             test_light_cached(-1, -1);
         }
-        assert_eq!((binding_row_count(GESTURES, 6), binding_row_count(BUTTONS, 6)), (6, 4));
+        assert_eq!((binding_row_count(GESTURES, GROUP_SYSTEM), binding_row_count(BUTTONS, GROUP_SYSTEM)), (6, 4));
         test_services(Some(Services::without("sleep,pairing,updates")));
         // Screen: no Sleep screen, no Sleep now. System: Gestures, Shortcuts and Language for gestures;
         // Gestures and Language for buttons.
-        assert_eq!(binding_row_count(GESTURES, 5), 8 - light_rows);
-        assert_eq!(binding_row_count(BUTTONS, 5), 8 - light_rows);
-        assert_eq!((binding_row_count(GESTURES, 6), binding_row_count(BUTTONS, 6)), (3, 2));
-        assert_eq!(binding_row_at(BUTTONS, 6, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
+        assert_eq!(binding_row_count(GESTURES, GROUP_SCREEN), 8 - light_rows);
+        assert_eq!(binding_row_count(BUTTONS, GROUP_SCREEN), 8 - light_rows);
+        assert_eq!((binding_row_count(GESTURES, GROUP_SYSTEM), binding_row_count(BUTTONS, GROUP_SYSTEM)), (3, 2));
+        assert_eq!(binding_row_at(BUTTONS, GROUP_SYSTEM, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
         for kind in [BUTTONS, GESTURES] {
             for g in 0..N_GROUPS {
                 let n = binding_row_count(kind, g);
@@ -16058,10 +16138,10 @@ mod tests {
                 assert!((0..N_GROUPS).all(|g| binding_row_index(kind, g, id).is_none()));
             }
         }
-        assert_eq!(binding_row_index(GESTURES, 5, SHORTCUT_LIGHT_UP).is_some(), lit);
-        assert_eq!(binding_row_index(GESTURES, 5, SHORTCUT_MIRROR_PDF), Some(7 - light_rows));
+        assert_eq!(binding_row_index(GESTURES, GROUP_SCREEN, SHORTCUT_LIGHT_UP).is_some(), lit);
+        assert_eq!(binding_row_index(GESTURES, GROUP_SCREEN, SHORTCUT_MIRROR_PDF), Some(7 - light_rows));
         test_services(None);
-        assert_eq!(binding_row_index(GESTURES, 5, SHORTCUT_SLEEP), Some(9 - light_rows));
+        assert_eq!(binding_row_index(GESTURES, GROUP_SCREEN, SHORTCUT_SLEEP), Some(9 - light_rows));
     }
 
     // Settings > Pen (2.1): the pen button's choices and the eraser's, each opening its own list as

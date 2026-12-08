@@ -140,10 +140,12 @@ Older versions refuse the new action names (`save`, `back`, `two-finger-up`, `ne
 
 **Settings > Shortcuts > Buttons...** shows what each button does and learns new ones (the device
 shown's own while they are on, above). Its list
-has seven registry groups: **Editing** (undo, redo, erase and clear), **Tools** (pens, tool
-steps and the pen's size), **Pages** (page movement, zoom, scroll and sideways behavior), **Index** (links, finding
-and naming), **Menus** (surfaces, toolbar and status), **Screen** (light, warmth, rotation and
-appearance) and **System** (gesture switch, language, sleep after and update channel).
+has nine registry groups: **Editing** (undo, redo, erase and clear), **Tools** (pens, tool steps and the pen's
+size), **Pages** (page movement, zoom, scroll and sideways behavior), **Index** (links, finding and naming), **Menus**
+(surfaces, toolbar and status), **Screen** (light, warmth, rotation and appearance), **System** (gesture switch,
+language, sleep after and update channel), and since 2.4 **Selection** (the selection bar's turns, flips, Apply pen
+and Save sticker) and **Pens** (the Shader, the Spray's pattern, saved pens and Gray ink), last so that the groups
+before keep their places.
 The registry table below gives the exact membership and source restrictions. Open a group,
 tap a row, then press the button; Done goes back up to the list. One button per action: a button
 that did something else does this now (a toast says which action lost it), and the action's other
@@ -216,15 +218,29 @@ Actions, in the Buttons sheet's groups:
   Symmetry mode, Off, Left-right, Top-bottom, Four ways and Off again, which a toast says: "Symmetry:
   Four ways"; the tool picker's Symmetry row does the same; no key by default, bind it by name, for
   example `key.y=symmetry`).
+- **Selection** (2.4, the owner on 2.4.0-beta.1: the newer features wireable): the selection bar's second row,
+  each acting as its button's tap with ink selected in Select mode, and doing nothing otherwise (nor while its
+  button is greyed: a quarter turn the page has no room for, Apply pen with nothing to change): `rotate-left` and
+  `rotate-right` (a quarter turn counterclockwise and clockwise, one row: Rotate left / right), `flip-horizontal`,
+  `flip-vertical`, `apply-pen` (the selected ink takes the pen in use) and `save-sticker` (Save sticker's naming
+  keyboard, below). No key by default: bind them by name, for example `key.r=rotate-right`.
 - **Tools**: `tool:pencil`, `tool:mech`, `tool:charcoal`, `tool:ballpoint`, `tool:inkpen`,
   `tool:marker`, `tool:spray`, `tool:calligraphy`, `tool:highlighter` (its tip in use, since 2.4),
-  `tool:shader` (2.4, #400: the highlighter with the Shader, which becomes its tip; no row: the group's twelve rows are its most, each kept
-  10 mm tall sideways, so bind it by name), `previous-tool`,
+  `tool:shader` (2.4, #400: the highlighter with the Shader, which becomes its tip; its row is the Pens group's
+  first, the Tools group's twelve rows being its most, each kept 10 mm tall sideways), `previous-tool`,
   `next-tool`, `picker-previous`, `picker-next` (the Buttons sheet's Previous / next in the picker),
   `size-smaller` and `size-larger` (Smaller / larger size, below), `quick-size` (no row: bind it by name).
   `tool:fineliner`, the retired fineliner's name (the Ink pen took its place in 2.3.0-beta.2), is read
   as `tool:inkpen` wherever it is bound, and written so at the next save. `tool:fountain`, the retired
   fountain pen's name (the Spray took its place in 2.4), is read as `tool:calligraphy` the same way.
+- **Pens** (2.4): `tool:shader` (above), `spray-pattern` (the Spray's next pattern for its new strokes, Blots,
+  Mist, Splatter, Rings and Flecks in turn, as its sizes card picks one, which a toast says: "Spray: Rings"; the pen
+  in use stays), `saved-pen-previous` and `saved-pen-next` (one row: the saved pen before or after the one in use,
+  in the tool picker's order and round, picked as a tap on it picks it, its name in a toast; with none in use, the
+  last or the first; with none saved, a toast says so), `save-pen` (the tool picker with Save pen's naming keyboard
+  over it, opened when nothing is in front, or over the picker up; not for the eraser, as the picker's button) and
+  `gray-ink` (Gray ink's Dots and Smooth in turn, as Settings > Pen picks one, which a toast says: "Gray ink:
+  Smooth"). They act on a notebook page; no key by default.
 - **Pages**: `previous-page`, `next-page`, `first-page`, `last-page`, `new-page` (a page on the
   notebook's own paper right after the open one, which opens; the Pages view's New page adds one there too, but
   leaves the view up), `new-pages` (the count pad the toolbar's + opens when held: how many blank pages to add
@@ -250,7 +266,9 @@ Actions, in the Buttons sheet's groups:
 - **Files** (2.2): `files` (opens Files, the Kindle's storage to browse, whether or not its card is in the
   Library; inside Files, its root) and `home` (the Library's top, out of any folder and out of Files). They act in
   the Library only, have no default key and no row in the Buttons or Gestures sheets: bind them in shortcuts.ini
-  (`key.f=files`) or gestures.ini, as the Library's `new-notebook` and `share`.
+  (`key.f=files`) or gestures.ini, as the Library's `new-notebook` and `share`. `new-note` (2.4, issue #405) is
+  bound the same way: in the Library or in Files, a new text note in Grimoire's notes folder, open at once, as
+  Files' New text note makes one; from the Library, Back from the note goes to Files at that folder.
 - **The Graph** (2.0.0-beta.2): `graph-view` (View: All
   and View: Adjacent in turn, fitted, as the view button) and `pan-left`, `pan-right`, `pan-up`, `pan-down`
   (the view moves a sixth of the plot that way). They act only in the Graph, from the Library or a notebook, and
@@ -263,7 +281,9 @@ Actions, in the Buttons sheet's groups:
   they change the setting and say so with a toast, since it shows on a page only.
   `pixel` (2.4, issue #406) opens the pixel editor over a notebook page, as the Stickers sheet's New pixel art
   does (docs/DESIGN.md, Pixel art); it has its own row in the Buttons sheet's Menus group, and does nothing
-  without a notebook page in front.
+  without a notebook page in front. `stickers` (2.4) opens the Stickers sheet over a notebook page, as the tool
+  picker's Stickers does, and closes it pressed again, as a menu's own button; its row is the Menus group's last.
+  Placing a sticker is a tap on its tile in the sheet: no action.
 
 `previous-tool` and `next-tool` step through the pens on the editor's toolbar alone: the tool button's
 pen and the pinned pens, top to bottom as the toolbar shows them, from the last round to the first and
@@ -458,10 +478,12 @@ Names below are the persistent INI values; numeric ids are internal. The new act
 56..77, preserving 54 (`gesture-new-page`) and 55 (`status-mode`); later actions retain 78..81,
 pen pan/zoom use 82/83, `select` 84, `select-exact` 85, `new-pages` 86, `save` to `settings` 87 to 93,
 `select-all` 95, the Graph's `graph-view` 100 and `pan-left`, `pan-right`, `pan-up`, `pan-down` 101 to 104,
-the size keys' `size-smaller`, `size-larger` and `quick-size` 105 to 107 (2.2), and Files' `files` 108 and `home`
-109 (2.2).
+the size keys' `size-smaller`, `size-larger` and `quick-size` 105 to 107 (2.2), Files' `files` 108 and `home`
+109 (2.2), `symmetry` 110 and `pixel` 111 (2.4), and the 2.4 features' `stickers` 112, `save-sticker` 113,
+`rotate-left` 114, `rotate-right` 115, `flip-horizontal` 116, `flip-vertical` 117, `apply-pen` 118, `save-pen` 119,
+`saved-pen-previous` 120, `saved-pen-next` 121, `spray-pattern` 122, `gray-ink` 123 and `new-note` 124.
 Groups are Editing, Tools,
-Pages, Index, Menus, Screen and System. `tool:pencil` remains a compatibility entry even though
+Pages, Index, Menus, Screen, System, Selection and Pens (2.4's two last). `tool:pencil` remains a compatibility entry even though
 the current Tools learning list starts with the mechanical pencil.
 
 Toggle changes a boolean; Menu opens/closes a surface; Step moves one increment; Cycle advances
@@ -483,7 +505,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `tool:calligraphy` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:inkpen` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:spray` | Cycle | Tools | Key, pad, touch, shape, pen |
-| `tool:shader` | Cycle | Tools | Key, pad, touch, shape, pen |
+| `tool:shader` | Cycle | Pens | Key, pad, touch, shape, pen |
 | `undo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `redo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `previous-page` | Step | Pages | Key, pad, touch, shape, pen |
@@ -560,6 +582,16 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `home` | OneShot | Menus (no Buttons row) | Key, pad, touch, shape, pen |
 | `symmetry` | Cycle | Editing | Key, pad, touch, shape, pen |
 | `pixel` | OneShot | Menus | Key, pad, touch, shape, pen |
+| `stickers` | Menu | Menus | Key, pad, touch, shape, pen |
+| `save-sticker` | Menu | Selection | Key, pad, touch, shape, pen |
+| `rotate-left`, `rotate-right` | OneShot | Selection | Key, pad, touch, shape, pen |
+| `flip-horizontal`, `flip-vertical` | OneShot | Selection | Key, pad, touch, shape, pen |
+| `apply-pen` | OneShot | Selection | Key, pad, touch, shape, pen |
+| `save-pen` | Menu | Pens | Key, pad, touch, shape, pen |
+| `saved-pen-previous`, `saved-pen-next` | Step | Pens | Key, pad, touch, shape, pen |
+| `spray-pattern` | Cycle | Pens | Key, pad, touch, shape, pen |
+| `gray-ink` | Toggle | Pens | Key, pad, touch, shape, pen |
+| `new-note` | OneShot | Menus (no Buttons row; Library) | Key, pad, touch, shape, pen |
 
 ### The Graph's keys
 
