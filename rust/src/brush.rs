@@ -37,12 +37,11 @@ pub const TOOL_INK_PEN: ToolKind = ToolKind(10);
 /// variant TIP_MARKER_SPRAY (store.rs), which a version that does not know it draws as a marker stroke.
 pub const TOOL_SPRAY: ToolKind = ToolKind(11);
 /// a translucent gray wash for shading and tone (2.4, issue #400): a broad soft round tip whose stroke lays one even
-/// tone however slowly it goes, and darkens what is under it, so strokes that cross build up darker, as does a stroke
-/// where it crosses or goes back over itself (the owner's ruling of 2026-12-08), and writing under it stays black. Past
-/// PAGE_TOOLS: a page file holds its strokes as the highlighter's with tip variant TIP_HIGHLIGHTER_SHADER (store.rs),
-/// which a version that does not know it draws as a highlighter stroke. The screens offer it as the Highlighter's tip
-/// (HIGHLIGHTER_TIPS), not a button of its own; in memory it stays a tool of its own: its strokes, its pen feel
-/// (settings.ini's shader.* lines), the pen in use.
+/// tone, however often it goes over itself, and darkens what is under it, so strokes that cross build up darker and
+/// writing under it stays black. Past PAGE_TOOLS: a page file holds its strokes as the highlighter's with tip
+/// variant TIP_HIGHLIGHTER_SHADER (store.rs), which a version that does not know it draws as a highlighter stroke.
+/// The screens offer it as the Highlighter's tip (HIGHLIGHTER_TIPS), not a button of its own; in memory it stays a
+/// tool of its own: its strokes, its pen feel (settings.ini's shader.* lines), the pen in use.
 pub const TOOL_SHADER: ToolKind = ToolKind(12);
 /// The tools this build knows: settings.ini's per-tool lines, the picker's pens, a stroke's tool in
 /// memory.
@@ -815,8 +814,8 @@ pub struct SolidShadow {
     tiles: Vec<Box<[u8; (SHADOW_TILE * SHADOW_TILE) as usize]>>,
     /// the last tile reached: its key + 1 (0 none) and index
     last: (u32, usize),
-    /// the Shader's passes (stamp_wash): a word for each pixel of each tile, beside `tiles` (WASH_*); none for any
-    /// other stroke
+    /// a stroke drawn a pass at a time (the highlighter's, PASS_*): a word for each pixel of each tile, beside
+    /// `tiles`; none for any other stroke
     pass: Vec<Box<[u32; (SHADOW_TILE * SHADOW_TILE) as usize]>>,
 }
 impl std::fmt::Debug for SolidShadow {
@@ -854,15 +853,30 @@ impl SolidShadow {
         };
         &mut self.tiles[slot][(((y & (SHADOW_TILE - 1)) << SHADOW_SHIFT) | (x & (SHADOW_TILE - 1))) as usize]
     }
-    // The shadow's pixel (x, y) as px gives it (for the Shader: the pixel before the stroke), and its pass word.
+    // The shadow's pixel (x, y) for dab k of leg `leg` of a stroke drawn a pass at a time (PASS_*): px's, the pixel
+    // before the stroke when the stroke first reaches it, and that again as a later pass begins over it, so each pass
+    // composes from the pixel before the stroke and none over another.
     #[inline(always)]
-    fn wash_px(&mut self, c: &Canvas, x: i32, y: i32) -> (u8, &mut u32) {
-        let was = *self.px(c, x, y);
+    fn pass_px(&mut self, c: &Canvas, x: i32, y: i32, k: u32, leg: u8) -> &mut u8 {
+        let _ = self.px(c, x, y);
         let slot = self.last.1;
         while self.pass.len() <= slot {
             self.pass.push(Box::new([0u32; (SHADOW_TILE * SHADOW_TILE) as usize]));
         }
-        (was, &mut self.pass[slot][(((y & (SHADOW_TILE - 1)) << SHADOW_SHIFT) | (x & (SHADOW_TILE - 1))) as usize])
+        let at = (((y & (SHADOW_TILE - 1)) << SHADOW_SHIFT) | (x & (SHADOW_TILE - 1))) as usize;
+        let k = k & PASS_DAB;
+        let (sm, word) = (&mut self.tiles[slot][at], &mut self.pass[slot][at]);
+        let me = (leg as u32) << 16 | PASS_REACHED | k;
+        if *word & PASS_REACHED == 0 {
+            *word = (*sm as u32) << 24 | me;
+        } else {
+            let later = (*word >> 16) as u8 != leg || k.wrapping_sub(*word & PASS_DAB) & PASS_DAB > PASS_GAP;
+            if later {
+                *sm = (*word >> 24) as u8;
+            }
+            *word = (*word & 0xFF00_0000) | me;
+        }
+        sm
     }
 }
 
@@ -947,6 +961,12 @@ pub struct BrushState {
     pub dwell_walk: f32,
     pub dwell_held: bool,
     pub dwell_dab: PenSample,
+    /// A stroke drawn a pass at a time (brush_one_pass, PASS_*): its leg, counted up each time the way turns back on
+    /// itself, the last point at least PASS_STEP from the one before (where the way was last measured), and a point
+    /// trailing half a dab's radius behind it (the way it was going).
+    pub pass_leg: u8,
+    pub pass_q: (f32, f32),
+    pub pass_t: (f32, f32),
 }
 
 /// Tip variants (a stroke's ext[2], low 4 bits; docs/FORMAT.md): 0 is a tool's first tip, the one
@@ -1126,6 +1146,48 @@ pub fn brush_tip_known(t: ToolKind, v: u8) -> bool {
 /// darker, toward the ink's black (brush_add). The Spray pools its own way: its blots come with time.
 pub fn brush_pools(t: ToolKind, v: u8) -> bool {
     (t == TOOL_MARKER && v == TIP_MARKER_INK) || (t == TOOL_INK_PEN && v == TIP_INK_PEN_WET)
+}
+/// The passes of a stroke drawn a pass at a time (brush_one_pass): a pass over a pixel is a run of the stroke's dabs
+/// that reach it one after another along one leg of its way. A later pass begins where PASS_GAP or more dabs in a row
+/// went by without reaching the pixel (the stroke went away and came back: a loop, a crossing, a zigzag's next leg),
+/// or where the way turned back on itself, a new leg (pass_turn: back and forth over a word, whose turns a wide tip
+/// never leaves). The dabs of one pass reach a pixel each in turn (one at the very rim, where a dab's coverage is
+/// nothing to see, may miss one or two as the width changes), so no pass is taken for two. A pixel's word beside the
+/// stroke's shadow (SolidShadow.pass): bits 24 to 31 the pixel before the stroke, 16 to 23 the leg of its pass, bit 15
+/// set once the stroke has reached it, and bits 0 to 14 the number of the last dab that did (dab_index, modulo 2^15).
+const PASS_GAP: u32 = 4;
+const PASS_REACHED: u32 = 0x8000;
+const PASS_DAB: u32 = 0x7FFF;
+/// The way turns back where its next PASS_STEP or more of travel goes more than 120 degrees from the way it was going
+/// over the last half of the dab's radius (at least PASS_STEP): pass_turn.
+const PASS_STEP: f32 = 1.0;
+const PASS_TURN_COS: f32 = -0.5;
+/// Whether a stroke of tool t with tip v is drawn a pass at a time (the owner's ruling of 2026-12-08, issue #432:
+/// "shader tool and highlighter should be exempt for now from the self stroke - crossing behavior"): the highlighter's,
+/// every tip. Its dabs compose within a pass as every pen's do (PASS_*), so a stroke that never comes back over itself
+/// draws as ever; where it does, crossing itself, looping or going back and forth over a word, a pixel is the darkest
+/// of its passes, each composed from the pixel before the stroke, never one over another: one stroke keeps one tone.
+/// (The Shader's wash takes the most any dab of its stroke gives a pixel, stamp_wash, so it never darkens itself
+/// either.) Separate strokes still build up where they overlap (the owner's ruling of 2026-12-07, "let overlaps build
+/// up darker").
+pub fn brush_one_pass(t: ToolKind, _v: u8) -> bool {
+    t == TOOL_HIGHLIGHTER
+}
+// (the tests' way to draw a highlighter stroke with every dab composing over every other, as before brush_one_pass)
+#[cfg(test)]
+thread_local! {
+    static ONE_PASS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[inline(always)]
+fn one_pass_off() -> bool {
+    #[cfg(test)]
+    {
+        ONE_PASS_OFF.with(|f| f.get())
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 /// The marker's felt tip (TIP_MARKER_INK), whose pool is a slight one (MARKER_POOL_*).
 #[inline]
@@ -1534,6 +1596,9 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         b.still_due = POOL_STEP_MS;
         dwell_at(b, s);
         b.dwell_dab = *s;
+        b.pass_leg = 0;
+        b.pass_q = (s.x, s.y);
+        b.pass_t = (s.x, s.y);
         return dirty;
     }
     let dx = s.x - b.prev.x;
@@ -1545,6 +1610,9 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         dwell_at(b, s);
         b.dwell_dab = *s;
         return dirty;
+    }
+    if !b.erase && brush_one_pass(b.tool, b.tip) {
+        pass_turn(b, s);
     }
     // (in signed 64-bit, as interp: times read from a file may run backwards; a long gap counts as a short one)
     let gap_ms = (s.t_ms as i64 - b.prev.t_ms as i64).clamp(0, POOL_GAP_MOST_MS);
@@ -1619,6 +1687,33 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     }
     b.prev = *s;
     dirty
+}
+// The way of a stroke drawn a pass at a time reaches s (PASS_*): once it is PASS_STEP or more from where it was last
+// measured, the way from there to s turns back on itself if it goes more than 120 degrees from the way it was going
+// (from the trailing point to there), and a new leg begins, its way from the turn; otherwise the trailing point
+// follows half the dab's radius behind. From the points alone, so live, replayed and in pieces agree.
+fn pass_turn(b: &mut BrushState, s: &PenSample) {
+    let (qx, qy) = b.pass_q;
+    let (ux, uy) = (s.x - qx, s.y - qy);
+    let ul = fmla(ux, ux, uy * uy).sqrt();
+    if !(ul >= PASS_STEP) {
+        return;
+    }
+    let (tx, ty) = b.pass_t;
+    let (hx, hy) = (qx - tx, qy - ty);
+    let hl = fmla(hx, hx, hy * hy).sqrt();
+    if hl >= PASS_STEP && fmla(ux, hx, uy * hy) < PASS_TURN_COS * ul * hl {
+        b.pass_leg = b.pass_leg.wrapping_add(1);
+        b.pass_t = (qx, qy);
+    } else {
+        let trail = (0.5 * b.last_r).max(PASS_STEP);
+        let (wx, wy) = (s.x - tx, s.y - ty);
+        let wl = fmla(wx, wx, wy * wy).sqrt();
+        if wl > trail {
+            b.pass_t = (s.x - wx * (trail / wl), s.y - wy * (trail / wl));
+        }
+    }
+    b.pass_q = (s.x, s.y);
 }
 // The pen comes to stand at s: a new spot, nothing wandered there yet, nothing held back (DWELL_*).
 fn dwell_at(b: &mut BrushState, s: &PenSample) {
@@ -1791,7 +1886,7 @@ fn stamp_spray(b: &mut BrushState, c: &mut Canvas, m: &PenSample) -> Rect {
     let fleck_w = mm_to_px(0.12, b.dpi).max(1.0) * fmla(0.6, u2(7), 0.7);
     let lk = look_of(b.tool, b.tip);
     let paper_rc = b.paper.clone();
-    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false, screen: &DOTS_SCREENS[b.screen as usize % DOTS_SCREENS_N] };
+    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false, screen: &DOTS_SCREENS[b.screen as usize % DOTS_SCREENS_N], pass: None };
     let solid = b.solid;
     let dots = b.dots;
     let mut shadow: Option<Box<SolidShadow>> = if solid || dots { Some(b.shadow.take().unwrap_or_default()) } else { None };
@@ -2061,6 +2156,9 @@ struct DabTarget<'a> {
     restored: bool,
     /// a dotted stroke's screen (DOTS_SCREENS)
     screen: &'static [u8; 64],
+    /// a stroke drawn a pass at a time (the highlighter's, issue #432: brush_one_pass): the dab's number and leg, so
+    /// each pass of the stroke over a pixel composes from the pixel before the stroke (SolidShadow::pass_px)
+    pass: Option<(u32, u8)>,
 }
 
 // One pixel of a dab, the only place a dab writes one: a is the dab's own coverage, ad its share
@@ -2108,7 +2206,10 @@ fn put_px<const ERASE: bool, const SOLID: bool, const DOTS: bool>(t: &mut DabTar
         if was == 0 {
             return;
         }
-        let sm = sh.px(c, x, y);
+        let sm = match t.pass {
+            Some((k, leg)) => sh.pass_px(c, x, y, k, leg),
+            None => sh.px(c, x, y),
+        };
         if *sm <= t.ink {
             return;
         }
@@ -2123,6 +2224,22 @@ fn put_px<const ERASE: bool, const SOLID: bool, const DOTS: bool>(t: &mut DabTar
         return;
     }
     if !ERASE {
+        if let (Some((k, leg)), Some(sh)) = (t.pass, sh) {
+            // a stroke drawn a pass at a time: the pass composes in the shadow, from the pixel before the stroke, by
+            // canvas_deposit_px_in's arithmetic, and the pixel is the darkest any pass made it
+            let sm = sh.pass_px(c, x, y, k, leg);
+            if *sm > t.ink {
+                let v = (fmla(-((*sm - t.ink) as f32), ad, *sm as f32) + 0.5) as i32;
+                if v < *sm as i32 {
+                    *sm = v as u8;
+                }
+            }
+            let at = (y * c.stride + x) as usize;
+            if *sm < c.px[at] {
+                c.px[at] = *sm;
+            }
+            return;
+        }
         // (stamp_as clips the dab's box to the canvas's clip, so every pixel here is inside it)
         canvas_deposit_px_in(c, x, y, t.ink, ad);
         return;
@@ -2305,7 +2422,9 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool, const DOTS: b
     let edge_w = (r * lk.edge).max(0.9);
     // (the paper is shared with whoever made it: a count taken for the dab, not a copy)
     let paper_rc = b.paper.clone();
-    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false, screen: &DOTS_SCREENS[b.screen as usize % DOTS_SCREENS_N] };
+    // (one stroke, one tone: the highlighter's passes, issue #432)
+    let pass = if !ERASE && brush_one_pass(b.tool, b.tip) && !one_pass_off() { Some((idx, b.pass_leg)) } else { None };
+    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false, screen: &DOTS_SCREENS[b.screen as usize % DOTS_SCREENS_N], pass };
     let seed = b.seed;
     let tooth: &[u8] = TOOTH.get_or_init(tooth_init);
     // A smooth dab's fully covered pixels all have the same opacity. Work out their
@@ -2321,8 +2440,9 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool, const DOTS: b
     // SAFETY: the memo is this thread's own and stamp_as never runs inside itself, so this is the
     // only reference to it while the dab is drawn.
     let memo: &mut ShareMemo = SHARE.with(|m| unsafe { &mut *m.get() });
-    // (a solid stroke's shadow, out of the brush while the dab draws, back at its end)
-    let mut shadow: Option<Box<SolidShadow>> = if SOLID { Some(b.shadow.take().unwrap_or_default()) } else { None };
+    // (a solid stroke's shadow, out of the brush while the dab draws, back at its end; a stroke drawn a pass at a time
+    // has one too, whose pixels are each pass's)
+    let mut shadow: Option<Box<SolidShadow>> = if SOLID || pass.is_some() { Some(b.shadow.take().unwrap_or_default()) } else { None };
     // A round dab draws nothing past this far from its centre (a textured one's tooth and dust reach
     // further, by at most half its roughness and the dust's width; a nib's shape is not round): each
     // row visits only the pixels within it, plus a pixel's margin that no rounding can cross, and the
@@ -2483,7 +2603,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool, const DOTS: b
     if tg.restored {
         b.restored = true;
     }
-    if SOLID {
+    if SOLID || pass.is_some() {
         b.shadow = shadow;
     }
     (box_, r)
@@ -2502,43 +2622,25 @@ fn wash_level(v: f32, x: i32, y: i32) -> u8 {
     (k * WASH_STEP).min(255.0) as u8
 }
 
-/// The Shader's passes (stamp_wash): a pass of the stroke over a pixel is the run of its dabs that reach it one after
-/// another; once WASH_PASS_GAP or more dabs in a row have gone by without reaching it, the next one that does is a
-/// later pass (the stroke went away and came back: a loop, a zigzag, a turn back over itself). The dabs of one pass
-/// reach a pixel each in turn (a pixel at the very rim, where a dab's coverage is nothing to see, may miss one or two
-/// as the width changes), so no pass is taken for two. A pixel's word in the shadow (SolidShadow.pass): bits 24 to 31
-/// the pixel before its pass (the value before the stroke, then what the passes before it left), 16 to 23 the most any
-/// dab of the pass covers it (in 255ths), bit 15 set once the stroke has reached it, and bits 0 to 14 the number of the
-/// last dab that did (dab_index, modulo 2^15).
-const WASH_PASS_GAP: u32 = 4;
-const WASH_REACHED: u32 = 0x8000;
-const WASH_DAB: u32 = 0x7FFF;
-
 /// One dab of the Shader (issue #400): a soft round tip, its outer `rim` of the radius fading on a smoothstep, whose
 /// coverage a (the dab's opacity, the fade, and the paper's tooth where Pen feel gives it grain) takes a pixel from
-/// what it was before the pass, b, to b - (b - ink) a: a multiply toward black, so black stays black, writing under
-/// the wash stays as dark as it was, and a stroke over another darkens it again. Within one pass (WASH_PASS_GAP) a
-/// pixel takes the most any dab of the pass covers it, never their sum, so a slow stroke whose dabs crowd keeps the
-/// tone of a quick one (and a still pen lays no more dabs: DWELL_*); a later pass of the stroke over the same pixel
-/// multiplies again from what the passes before it left, so a stroke that crosses or goes back over itself builds up
-/// darker there, as the highlighter's does and as two strokes do (the owner's ruling of 2026-12-08). The value before
-/// the stroke is the stroke's shadow's (SolidShadow, copied from the canvas as the stroke first reaches a tile), and
-/// each pixel's pass beside it (SolidShadow.pass); both follow the dabs' numbers alone, never the canvas, so live or
-/// replayed, whole, in tiles or in compaction's pieces (which share the shadow) the same pixels come out. Each pixel
-/// then becomes the darker of itself and the pass's value in the panel's grays (wash_level), so the dabs of a pass may
-/// come in any order. Its box and radius are stamp_as's for the tool (what a dry brush measures). With Gray ink at Dots
-/// (DOTS, #418) a pixel is black once the wash's gray there, b - (b - ink) a before wash_level puts it in the panel's
-/// grays, is at its threshold in the stroke's screen against the pixel before the stroke (dots_black's rule), and
-/// keeps its value otherwise: as a pixel takes the most any dab of a pass covers it, it is black once any dab's gray is
-/// at the threshold, in any order. So the wash's share of black pixels is its coverage, a light wash sparse dots, a
-/// firmer one denser, and a later pass of the stroke, or a second wash on another screen, darkens it again as Smooth's
-/// does. (Its panel grays are left out of the rule: they are a dither of their own on the page's screen, and the dots
-/// would keep only their 16 steps.)
+/// what it was before the stroke, b, to b - (b - ink) a: a multiply toward black, so black stays black, writing
+/// under the wash stays as dark as it was, and a stroke over another darkens it again. The value before the stroke
+/// is the stroke's shadow's (SolidShadow, copied from the canvas as the stroke first reaches a tile), so a pixel
+/// takes the most any dab of the stroke covers it, never their sum: a stroke that goes over itself, or a slow one
+/// whose dabs crowd, keeps one even tone. Each pixel then becomes the darker of itself and that value in the panel's
+/// grays (wash_level), so the dabs may come in any order, live or replayed, whole, in tiles or in compaction's
+/// pieces (which share the shadow), and give the same pixels. Its box and radius are stamp_as's for the tool (what a
+/// dry brush measures). With Gray ink at Dots (DOTS, #418) a pixel is black once the wash's gray there, b - (b - ink) a
+/// before wash_level puts it in the panel's grays, is at its threshold against b in the stroke's screen (dots_black's
+/// rule), and keeps its value otherwise: as a pixel takes the most any dab covers it, it is black once any dab's gray
+/// is at the threshold, in any order. So the wash's share of black pixels is its coverage, a light wash sparse dots, a
+/// firmer one denser, and a second wash on another screen darkens it again as Smooth's does. (Its panel grays are left
+/// out of the rule: they are a dither of their own on the page's screen, and the dots would keep only their 16 steps.)
 fn stamp_wash<const DOTS: bool>(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
     let mut r = 0.0f32;
     let mut op = 0.0f32;
     brush_dab(b.tool, &b.params, s, b.dpi, &mut r, &mut op);
-    let k = b.dab_index & WASH_DAB;
     b.dab_index = b.dab_index.wrapping_add(1);
     if op <= 0.0 {
         return (RECT_EMPTY, r);
@@ -2597,25 +2699,11 @@ fn stamp_wash<const DOTS: bool>(b: &mut BrushState, c: &mut Canvas, s: &PenSampl
                 if a <= 0.002 {
                     continue;
                 }
-                let (was, word) = shadow.wash_px(c, x, y);
-                let was = was as f32;
+                let was = *shadow.px(c, x, y) as f32;
                 if was <= ink {
                     continue;
                 }
-                // (the pixel before this pass, and the most the pass has covered it so far)
-                let (mut base, mut most) = (was, 0u32);
-                if *word & WASH_REACHED != 0 {
-                    base = (*word >> 24) as f32;
-                    most = (*word >> 16) & 0xFF;
-                    if k.wrapping_sub(*word & WASH_DAB) & WASH_DAB > WASH_PASS_GAP {
-                        // a later pass: from what the passes before it left
-                        base = (fmla(-(base - ink), most as f32 / 255.0, base) + 0.5).floor().clamp(ink, 255.0);
-                        most = 0;
-                    }
-                }
-                most = most.max((a * 255.0 + 0.5) as u32).min(255);
-                *word = (base as u32) << 24 | most << 16 | WASH_REACHED | k;
-                let gray = fmla(-(base - ink), a, base);
+                let gray = fmla(-(was - ink), a, was);
                 if DOTS {
                     let b = screen[((y & 7) * 8 + (x & 7)) as usize] as f32;
                     if gray * 128.0 <= fmla(2.0, b, 1.0) * was {
@@ -2907,26 +2995,11 @@ mod tests {
         assert!(row(150 + r as i32 + 6) == 255.0);
     }
 
-    // A stroke builds up where it goes over itself, as the highlighter's does and as two strokes do (the owner's ruling
-    // of 2026-12-08): one stroke drawn as an X is darker where it crosses itself than along either leg, toward the gray
-    // two passes make, 255 (1 - a)^2, and as dark there as the X drawn as two strokes (a level's dither apart); there
-    // and back along a zigzag darkens every pixel the way back goes over again (none lighter), toward two passes on the
-    // way's spine. A slow stroke whose samples crowd is still no darker than a quick one: one pass, however many dabs.
+    // A stroke that goes over itself keeps one tone: there and back along a zigzag is no darker than the way there
+    // (a pixel takes the most any dab covers it, so at most a level's dither apart where the dabs fall otherwise),
+    // and a slow stroke whose samples crowd is no darker than a quick one.
     #[test]
-    fn a_stroke_builds_up_where_it_goes_over_itself() {
-        let x = [(40.0, 40.0), (360.0, 260.0), (360.0, 40.0), (40.0, 260.0)];
-        let mut one = white();
-        draw(&mut one, TOOL_SHADER, &path(&x, 0.5), 5);
-        let leg = mean(&one, Rect { x: 76, y: 62, w: 8, h: 8 });
-        let cross = mean(&one, Rect { x: 196, y: 146, w: 8, h: 8 });
-        let a = 1.0 - leg / 255.0;
-        assert!(cross < leg - 35.0, "leg {leg}, crossing {cross}");
-        assert!((cross - 255.0 * (1.0 - a) * (1.0 - a)).abs() < 8.0, "leg {leg}, crossing {cross}");
-        let mut two = white();
-        draw(&mut two, TOOL_SHADER, &path(&x[..2], 0.5), 5);
-        draw(&mut two, TOOL_SHADER, &path(&x[2..], 0.5), 6);
-        let cross_two = mean(&two, Rect { x: 196, y: 146, w: 8, h: 8 });
-        assert!((cross - cross_two).abs() < 4.0, "one stroke {cross}, two strokes {cross_two}");
+    fn a_stroke_does_not_darken_itself() {
         let way = [(40.0, 100.0), (120.0, 200.0), (200.0, 100.0), (280.0, 200.0), (360.0, 100.0)];
         let mut there = white();
         draw(&mut there, TOOL_SHADER, &path(&way, 0.5), 3);
@@ -2934,11 +3007,9 @@ mod tests {
         back.extend(way.iter().rev().skip(1));
         let mut both = white();
         draw(&mut both, TOOL_SHADER, &path(&back, 0.5), 3);
-        assert!(there.px.iter().zip(both.px.iter()).all(|(&a, &b)| b <= a));
-        // (on the way's spine, between its corners: (160, 150) is halfway from (120, 200) to (200, 100))
-        let (once, twice) = (mean(&there, Rect { x: 156, y: 146, w: 8, h: 8 }), mean(&both, Rect { x: 156, y: 146, w: 8, h: 8 }));
-        let a = 1.0 - once / 255.0;
-        assert!(twice < once - 35.0 && (twice - 255.0 * (1.0 - a) * (1.0 - a)).abs() < 8.0, "once {once}, twice {twice}");
+        let all = Rect { x: 0, y: 0, w: W, h: H };
+        assert!((mean(&there, all) - mean(&both, all)).abs() < 0.2, "{} {}", mean(&there, all), mean(&both, all));
+        assert!(there.px.iter().zip(both.px.iter()).all(|(&a, &b)| (a as i32 - b as i32).abs() <= 17));
         // (crowded: the same line sampled every 0.2 px, each sample its own dabs)
         let mut slow = white();
         let pts: Vec<PenSample> = (0..=1600).map(|k| PenSample { x: 40.0 + k as f32 * 0.2, y: 150.0, pressure: 0.5, t_ms: k * 8, ..Default::default() }).collect();
@@ -2947,6 +3018,78 @@ mod tests {
         draw(&mut quick, TOOL_SHADER, &path(&[(40.0, 150.0), (360.0, 150.0)], 0.5), 4);
         let mid = Rect { x: 80, y: 120, w: 240, h: 60 };
         assert!((mean(&slow, mid) - mean(&quick, mid)).abs() < 0.5);
+    }
+
+    // The highlighter keeps one tone a stroke (the owner's ruling of 2026-12-08, brush_one_pass), every tip, in Smooth
+    // and in dots. One stroke drawn as an X is no darker where it crosses itself than along a leg (in dots within the
+    // dither's grain), where every dab composing made it as dark as the X drawn as two strokes, which still build up.
+    // There and back along a zigzag, turning straight back at its end, takes back at least three quarters of the
+    // darkening every dab composing gave it (the round tip all of it, within a third of a level over the canvas; the
+    // edge's stripes, a dab's spacing apart, fall elsewhere on the way back). And a stroke that never comes back draws
+    // as ever: byte for byte the pixels of every dab composing, its ends among them, at any pressure.
+    #[test]
+    fn a_highlighter_stroke_keeps_one_tone() {
+        let x = [(40.0, 40.0), (360.0, 260.0), (360.0, 40.0), (40.0, 260.0)];
+        let way = [(40.0, 100.0), (120.0, 200.0), (200.0, 100.0), (280.0, 200.0), (360.0, 100.0)];
+        let mut back = way.to_vec();
+        back.extend(way.iter().rev().skip(1));
+        let with = |look: GrayInk, tip: u8, off: bool, strokes: &[&[(f32, f32)]]| {
+            let _g = GrayInkScope::new(look);
+            ONE_PASS_OFF.with(|f| f.set(off));
+            let mut c = white();
+            for (k, w) in strokes.iter().enumerate() {
+                let mut b = brush_for(TOOL_HIGHLIGHTER, tip, &defaults(TOOL_HIGHLIGHTER));
+                // (each stroke its own screen, as seeds give them: two strokes on one screen are the same dots)
+                b.seed = 5 + k as u32;
+                b.screen = k as u8;
+                for q in path(w, 0.5) {
+                    brush_add(&mut b, &mut c, &q);
+                }
+            }
+            ONE_PASS_OFF.with(|f| f.set(false));
+            c
+        };
+        let all = Rect { x: 0, y: 0, w: W, h: H };
+        // (means of 16 x 16 px: a leg's spine and the crossing; in dots a dither's two periods each way)
+        let (at_leg, at_cross) = (Rect { x: 72, y: 58, w: 16, h: 16 }, Rect { x: 192, y: 142, w: 16, h: 16 });
+        for look in [GrayInk::Smooth, GrayInk::Dots] {
+            for tip in [TIP_FIRST, TIP_HIGHLIGHTER_VERTICAL, TIP_HIGHLIGHTER_HORIZONTAL] {
+                let one = with(look, tip, false, &[&x]);
+                let (leg, cross) = (mean(&one, at_leg), mean(&one, at_cross));
+                let was = mean(&with(look, tip, true, &[&x]), at_cross);
+                let two = mean(&with(look, tip, false, &[&x[..2], &x[2..]]), at_cross);
+                let near = if look == GrayInk::Dots { 10.0 } else { 2.0 };
+                assert!((cross - leg).abs() <= near, "{look:?} tip {tip}: leg {leg}, crossing {cross}");
+                assert!(was < leg - 25.0 && two < leg - 25.0, "{look:?} tip {tip}: leg {leg}, composed {was}, two strokes {two}");
+                let there = mean(&with(look, tip, false, &[&way]), all);
+                let both = mean(&with(look, tip, false, &[&back]), all);
+                let composed = mean(&with(look, tip, true, &[&back]), all);
+                assert!(there - both <= 0.25 * (there - composed) && there - composed > 5.0, "{look:?} tip {tip}: there {there}, and back {both}, composed {composed}");
+                if tip == TIP_FIRST {
+                    assert!((there - both).abs() < 0.3, "{look:?}: there {there}, and back {both}");
+                }
+            }
+        }
+        // a stroke that never comes back: the pixels of every dab composing, in Smooth and in dots, at any pressure
+        let line: &[(f32, f32)] = &[(40.0, 150.0), (200.0, 120.0), (360.0, 180.0)];
+        for look in [GrayInk::Smooth, GrayInk::Dots] {
+            for tip in [TIP_FIRST, TIP_HIGHLIGHTER_VERTICAL] {
+                for pr in [0.1f32, 0.5, 1.0] {
+                    let draw_it = |off: bool| {
+                        let _g = GrayInkScope::new(look);
+                        ONE_PASS_OFF.with(|f| f.set(off));
+                        let mut c = white();
+                        let mut b = brush_for(TOOL_HIGHLIGHTER, tip, &defaults(TOOL_HIGHLIGHTER));
+                        for q in path(line, pr) {
+                            brush_add(&mut b, &mut c, &q);
+                        }
+                        ONE_PASS_OFF.with(|f| f.set(false));
+                        c
+                    };
+                    assert!(draw_it(false).px == draw_it(true).px, "{look:?} tip {tip} pressure {pr}: drawn as ever");
+                }
+            }
+        }
     }
 
     // Strokes build up: where two cross, the second darkens the first again by its own share (a multiply), so the
@@ -3144,8 +3287,9 @@ mod tests {
 
     // A later pass over a spot the pen was held at builds up darker there, as any pass over ink does: held, then away
     // and back across it in the same stroke, the spot is darker after (each pen whose spot is not already as dark as it
-    // goes), and no pen leaves it lighter. And the pens that do build up while
-    // held still do: the real-ink marker (both tips) and the wet Ink pen pool, and the Spray lays blots while held.
+    // goes; the highlighter's and the Shader's, one pass a stroke, are as dark as they go after the first), and no pen
+    // leaves it lighter. And the pens that do build up while held still do: the real-ink marker and the wet Ink pen
+    // pool, and the Spray lays blots while held.
     #[test]
     fn a_pass_over_a_held_spot_builds_up() {
         for look in [GrayInk::Smooth, GrayInk::Dots] {

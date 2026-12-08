@@ -5,12 +5,13 @@
 # settings: gray_ink=smooth
 # settings: current_tool=12
 # settings: draw_tool=12
-# The Shader (2.4, #400) builds up where one stroke crosses itself, as the highlighter's does and as two strokes
-# do (the owner's ruling of 2026-12-08; brush.rs WASH_PASS_GAP), with Gray ink at Smooth: one stroke
-# right along y 700, up, left along y 450 and down through its own first leg at (800, 700). Where it crosses
-# itself it is darker than along either leg alone (the 40 dark pixels in the first two squares are the paper's
-# rule under the wash); and a slow stroke (its samples a fifth of a pixel apart) is no darker than a quick one,
-# both one pass (the squares between the paper's rules). Through 2.4.0-beta.1 the crossing was the legs' tone.
+# The Shader (2.4, #400) keeps one tone where one stroke crosses itself, as the highlighter does (the owner's
+# ruling of 2026-12-08: "shader tool and highlighter should be exempt for now from the self stroke - crossing
+# behavior"; brush.rs stamp_wash, brush_one_pass), with Gray ink at Smooth: one stroke right along
+# y 700, up, left along y 450 and down through its own first leg at (800, 700). Where it crosses itself it is
+# no darker than along either leg alone (the dark pixels in the first two squares are the paper's rule under the
+# wash); and a slow stroke (its samples a fifth of a pixel apart) is no darker than a quick one (the squares
+# between the paper's rules). Separate strokes still build up where they overlap.
 # rust-only
 wait 3600
 clock 1700000000
@@ -253,7 +254,7 @@ pen up 800 950
 pen leave
 wait 2000
 expect editor.strokes is 1
-expect display.dark.780.680.40.40 is 1059
+expect display.dark.780.680.40.40 is 40
 expect display.inked.780.680.40.40 is 1600
 expect display.dark.480.680.40.40 is 40
 expect display.inked.480.680.40.40 is 1600

@@ -357,6 +357,33 @@ const STILL_PEN: [(&str, &str); 6] = [
     ("stroke t12 v2 dpi226 m6 8cea26a9d8d6dbe2", "stroke t12 v2 dpi226 m6 f9a79b4ef7454a3d"),
 ];
 
+/// And one stroke, one tone (2.4, brush.rs brush_one_pass, the owner's ruling of 2026-12-08: "shader tool and
+/// highlighter should be exempt for now from the self stroke - crossing behavior"): the probe's random strokes wander
+/// back over themselves (each sample steps up to 10 px either way, the highlighter's dab wider than that), so every
+/// line the highlighter inks, all three variants' at both resolutions on white, on the gradient and clipped, draws
+/// otherwise: a pixel the stroke reaches again after leaving it, or after turning back, is the darkest of its passes,
+/// not the passes composed. Its erase and dry lines are the C build's.
+const ONE_PASS: [(&str, &str); 18] = [
+    ("stroke t4 v0 dpi300 m0 e8b0c9a7016d483b", "stroke t4 v0 dpi300 m0 000faf933d0f8cda"),
+    ("stroke t4 v0 dpi300 m1 9edd1463a77093e6", "stroke t4 v0 dpi300 m1 12be3e7516e5e094"),
+    ("stroke t4 v0 dpi300 m6 b139c3246d73b652", "stroke t4 v0 dpi300 m6 d7d23a6e9ff02262"),
+    ("stroke t4 v0 dpi226 m0 c9b88c4ef070ac9f", "stroke t4 v0 dpi226 m0 837a267ac0b157b2"),
+    ("stroke t4 v0 dpi226 m1 0563e06e3c0c138e", "stroke t4 v0 dpi226 m1 6f643dc0960c14d3"),
+    ("stroke t4 v0 dpi226 m6 f16368f0d3693a26", "stroke t4 v0 dpi226 m6 a5248139a862b181"),
+    ("stroke t4 v1 dpi300 m0 45db6ef447ebc6fd", "stroke t4 v1 dpi300 m0 6e33a84cdd33014c"),
+    ("stroke t4 v1 dpi300 m1 182b151d79d5ead5", "stroke t4 v1 dpi300 m1 7e268877a5ce6510"),
+    ("stroke t4 v1 dpi300 m6 17fbde0ea0514286", "stroke t4 v1 dpi300 m6 d02906cf341fb84b"),
+    ("stroke t4 v1 dpi226 m0 81c0c5cf6a61e8f9", "stroke t4 v1 dpi226 m0 f873eab3ba00977b"),
+    ("stroke t4 v1 dpi226 m1 5112fb997b2f7ac4", "stroke t4 v1 dpi226 m1 edaa977802ad274b"),
+    ("stroke t4 v1 dpi226 m6 ccb072ea4d422b24", "stroke t4 v1 dpi226 m6 eb386fa6ca0f9ef9"),
+    ("stroke t4 v2 dpi300 m0 a660f08c2a31ed28", "stroke t4 v2 dpi300 m0 3e13a8157051a250"),
+    ("stroke t4 v2 dpi300 m1 d7375ef6d4db92d7", "stroke t4 v2 dpi300 m1 94e9a9d23d7b1bd5"),
+    ("stroke t4 v2 dpi300 m6 e8cb8e223e5e941f", "stroke t4 v2 dpi300 m6 47bd247cb55534ab"),
+    ("stroke t4 v2 dpi226 m0 d3b43a7a0157955c", "stroke t4 v2 dpi226 m0 bc6262603cd55a03"),
+    ("stroke t4 v2 dpi226 m1 81107231c85301e7", "stroke t4 v2 dpi226 m1 eaaaa1030259420f"),
+    ("stroke t4 v2 dpi226 m6 2bb15f6ae39563a5", "stroke t4 v2 dpi226 m6 74f4246af009eb24"),
+];
+
 // The deterministic renderer, hashed scenario by scenario against what the C build drew.
 fn brush_matches_the_c_build() {
     let mut out = String::new();
@@ -378,10 +405,10 @@ fn brush_matches_the_c_build() {
         return;
     }
     let want: &str = include_str!("fixtures/brush_probe_c.txt");
-    // (the C build's lines as this build draws them where it draws otherwise on purpose: STILL_PEN)
+    // (the C build's lines as this build draws them where it draws otherwise on purpose: STILL_PEN, ONE_PASS)
     let want: String = want
         .lines()
-        .map(|w| match STILL_PEN.iter().find(|(c, _)| *c == w) {
+        .map(|w| match STILL_PEN.iter().chain(ONE_PASS.iter()).find(|(c, _)| *c == w) {
             Some((_, now)) => format!("{now}\n"),
             None => format!("{w}\n"),
         })

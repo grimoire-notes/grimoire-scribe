@@ -489,11 +489,9 @@ fn the_shader_reads_as_a_shade() {
 // Smooth's composite there (the mean of 1 - value / 255 of the two drawn Smooth) within 0.07; on the same screen they
 // cross as one stroke (the share where they cross is either's own, within 0.03), as every pair did before. A stroke over
 // itself is as before: a ballpoint at 50% that goes right and comes back along the same line is, pixel for pixel, its
-// Smooth drawing in its own screen (black_at); and the Shader traced twice builds up where it went twice, as two strokes
-// do (the owner's ruling of 2026-12-08; through 2.4.0-beta.1 it kept one tone): more of it is black there than where
-// it went once, by a fifth of the white that leaves at the least, and as much as its Smooth drawing there within 0.07.
-// And deleting a stroke leaves every other stroke's dots as they
-// were: on random pages, a page drawn without one stroke is, outside the pixels that stroke reaches, byte for byte the
+// Smooth drawing in its own screen (black_at), and the Shader and the highlighter traced twice keep one even tone (the
+// share where it went twice is the share where it went once, within 0.03; the owner's ruling of 2026-12-08, one stroke
+// one tone, brush_one_pass). And deleting a stroke leaves every other stroke's dots as they were: on random pages, a page drawn without one stroke is, outside the pixels that stroke reaches, byte for byte the
 // page drawn with it, every stroke taking the screen of its own seed.
 fn overlaps_build_up_darker() {
     let (w, h) = (360, 240);
@@ -583,23 +581,23 @@ fn overlaps_build_up_darker() {
         check!(wrong == 0 && dots.px.contains(&0));
     }
     // (right from 30 to 330, then back to 180: once at 60, twice at 220)
-    let mut wash = stroke_new(TOOL_SHADER, &params(TOOL_SHADER), 32);
-    stroke_mark_tip(&mut wash);
-    for k in 0..46 {
-        let x = if k < 31 { 30.0 + 10.0 * k as f32 } else { 330.0 - 10.0 * (k - 30) as f32 };
-        stroke_append(&mut wash, &PenSample { x, y: 100.0, pressure: 0.6, t_ms: k * 12, ..Default::default() }, DPI);
-    }
-    for l in DOTS {
-        let (mut c, mut smooth) = (canvas(w, h), canvas(w, h));
-        draw(&mut c, &wash, l, None);
-        draw(&mut smooth, &wash, smooth_of(l), None);
-        let (twice, _) = region(&c, 220, 92, 16);
-        let (once, _) = region(&c, 60, 92, 16);
-        let (_, smooth_twice) = region(&smooth, 220, 92, 16);
-        let built = once > 0.05 && twice >= once + 0.2 * (1.0 - once) && (twice - smooth_twice).abs() <= 0.07;
-        check!(built);
-        if !built {
-            eprintln!("  the Shader traced twice at {l:?}: {twice:.3} black where twice, {once:.3} where once, Smooth {smooth_twice:.3}");
+    for t in [TOOL_SHADER, TOOL_HIGHLIGHTER] {
+        let mut wash = stroke_new(t, &params(t), 32);
+        stroke_mark_tip(&mut wash);
+        for k in 0..46 {
+            let x = if k < 31 { 30.0 + 10.0 * k as f32 } else { 330.0 - 10.0 * (k - 30) as f32 };
+            stroke_append(&mut wash, &PenSample { x, y: 100.0, pressure: 0.6, t_ms: k * 12, ..Default::default() }, DPI);
+        }
+        for l in DOTS {
+            let mut c = canvas(w, h);
+            draw(&mut c, &wash, l, None);
+            let (twice, _) = region(&c, 220, 92, 16);
+            let (once, _) = region(&c, 60, 92, 16);
+            let even = once > 0.05 && (twice - once).abs() <= 0.03;
+            check!(even);
+            if !even {
+                eprintln!("  {} traced twice at {l:?}: {twice:.3} black where twice, {once:.3} where once", tool_name(t));
+            }
         }
     }
     // deleting a stroke

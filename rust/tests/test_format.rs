@@ -1677,9 +1677,8 @@ fn landing_marker() {
 // The Highlighter's Shader tip (2.4, issue #400) draws a Shader stroke: picked as the Highlighter with that tip
 // (settings_tool_pen), the stroke is the Shader's in memory, with the Shader's own pen feel, and the highlighter's
 // variant 3 in the page file, byte for byte as before the Shader was a tip. Read back it is the Shader's again and
-// draws as it did: the wash (every pixel one of the panel's grays: a light gray along one pass, and where the stroke
-// goes back over itself the gray two passes make, as two strokes do, the owner's ruling of 2026-12-08), not the
-// highlighter's band, which the same points draw with its edge.
+// draws as it did: the wash (every pixel one of the panel's grays, a light gray however often the stroke crosses
+// itself), not the highlighter's band, which the same points draw with its edge.
 fn the_shader_tip_is_variant_3_and_draws_its_wash() {
     let mut st = Settings::default();
     settings_default(&mut st);
@@ -1717,9 +1716,7 @@ fn the_shader_tip_is_variant_3_and_draws_its_wash() {
     let (drawn, read) = (render(&pg), render(&q));
     check!(drawn == read);
     let inked: Vec<u8> = read.iter().copied().filter(|&v| v != 255).collect();
-    check!(inked.len() > 20_000 && inked.iter().all(|&v| v % 17 == 0 && v >= 119));
-    // (one pass is 153 and lighter; the way back over it is two passes, 255 (1 - 0.288)^2, about 129: 119 and 136)
-    check!(inked.iter().filter(|&&v| v >= 153).count() > 10_000 && inked.iter().any(|&v| v < 153));
+    check!(inked.len() > 20_000 && inked.iter().all(|&v| v % 17 == 0 && v >= 153));
     // (the same points with the highlighter's edge: its band, not the wash)
     let mut hl = page_new(1860, 2480, PAPER_BLANK);
     let mut band = q.strokes[0].clone();

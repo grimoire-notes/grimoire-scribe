@@ -321,6 +321,24 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   points alone, so live, replayed, in tiles and in pieces agree. Every pen but the wet Ink pen (whose pool is as it
   was), the Spray (whose blots come with time) and erase strokes; the marker's felt tip takes it too, its pool its
   time's alone. Strokes saved before draw a still spot as one pass now, not as the blot they drew.
+- One stroke, one tone (2.4, the owner's ruling of 2026-12-08: "shader tool and highlighter should be exempt for now
+  from the self stroke - crossing behavior"; brush.rs `brush_one_pass`, `PASS_*`): a highlighter stroke, every tip,
+  never darkens itself where it crosses itself, loops or goes back and forth over a word, in Smooth, in dots and in
+  exports. Its dabs compose within a pass as every pen's do (each the spacing-compensated share), and a pixel is the
+  darkest of the stroke's passes over it, each composed from the pixel before the stroke, never one over another. A
+  pass is a run of dabs that reach the pixel one after another along one leg of the way: `PASS_GAP` (4) dabs that miss
+  it end it (a loop, a crossing, a zigzag's next leg), and so does the way turning back on itself, more than 120
+  degrees from where it was going over the last half radius (`pass_turn`; a wide tip never leaves the pixels at a
+  turn, so the gap alone would compose the turn twice). Each pixel's word beside the stroke's `SolidShadow` (16 KB for
+  each 64 px tile the stroke reaches, gone with the stroke's brush) holds the pixel before the stroke, the leg and the
+  last dab's number, so it follows the points alone: live, replayed, in tiles and in compaction's pieces (which carry
+  the brush as it stood) agree. Separate strokes still build up where they overlap, and so do the pieces of a lasso
+  cut where the cut parts two passes (`stroke_cuttable`). Against 2.3.1: a stroke whose dabs never come back to a
+  pixel draws byte for byte as before; a crossing, a loop and the inside of a sharp turn (which a round tip leaves and
+  reaches again) are the tone of one pass where 2.3.1 composed two; back and forth along a line, at least three
+  quarters of the darkening the way back gave is gone (all of it with the round tip; the edge's stripes, a dab's
+  spacing apart, fall elsewhere on the way back). The Shader's wash takes the most any dab of its stroke gives a
+  pixel, so it never darkens itself either (Wash, below).
 - Felt tip (2.4, the marker's real ink, `TIP_MARKER_INK`, its tip for new strokes; the owner's ruling of 2026-12-08:
   "a larger size range and different median", "some of that same haze that the highlighter and shader achieve",
   "dark enough with slight pooling"): a dab is a dark core in a soft haze (`felt_profile`): the outer
@@ -375,30 +393,23 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 - Wash (the Shader, 2.4, #400; brush.rs `stamp_wash`): a broad, soft, see-through gray for shading and tone. The
   screens offer the Shader as the highlighter's second tip (`HIGHLIGHTER_TIPS`, the highlighter's sizes card, Quick
   sizes); in memory it is a tool of its own (`TOOL_SHADER`): its strokes, its own Pen feel (`shader.*`), the pen in
-  use. Each
-  pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a` (the
-  deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half of
-  its radius (the soft edge) and the paper's tooth when the stroke has grain. Within one pass of the stroke over a
-  pixel (the run of its dabs that reach it one after another, `WASH_PASS_GAP`) the pixel takes the most any of them
-  covers it, never their sum, so a slow stroke whose samples crowd keeps a quick one's tone (the "before" is the
-  stroke's own `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read). A
-  later pass, where the stroke crosses or goes back over itself, multiplies again from what the passes before it
-  left, as a second stroke over the first does (the owner's ruling of 2026-12-08, "the shader mode doesn't make
-  looped strokes darker at the intersection - the highlighter mode DOES"; through 2.4.0-beta.1 a stroke never
-  darkened itself): two passes give about `255 * (1 - a)^2`, and black under the wash stays black. Each pixel's pass
-  is a word beside the shadow's tile (`SolidShadow.pass`: the pixel before the pass, the most the pass covers it, the
-  number of the last dab that reached it), so it follows the dabs' numbers alone. The result lands on the panel's 16
-  grays (multiples of 17): the 8x8 ordered dither (`halftone_at`) picks one of the two nearest levels at each pixel,
-  so a wash has no bands on e-ink and its pattern is fixed to the page. Taking the darker of the two does not depend
-  on the order the dabs of a pass come in, so the wash is the same live, replayed, whole, in tiles and in
-  compaction's pieces (which share the shadow and its passes). Defaults: 4.0 to 5.6 mm with the pressure,
-  opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the
-  way to black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`, as the marker's felt
-  tip); with Gray ink at Dots its wash is dots (Gray ink, below). The lasso judges a Shader stroke whole
-  (`stroke_cuttable`): its pieces would be strokes of their own, which
-  darken each other where they meet. Its round tip keeps its variant when turned. White ink with the Shader is the
-  highlighter's white (its texture and tip: an erase stroke records a texture by page tool id, FORMAT.md); a soft
-  round white wash waits for the owner (docs/BACKLOG.md).
+  use. Each pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a`
+  (the deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half
+  of its radius (the soft edge) and the paper's tooth when the stroke has grain. The pixel keeps the darker of what it
+  holds and that, so a stroke that goes back over itself never darkens itself (the owner's ruling of 2026-12-08:
+  "shader tool and highlighter should be exempt for now from the self stroke - crossing behavior"; the "before" is the
+  stroke's own `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read),
+  while a second stroke over the first multiplies again: two passes give about `255 * (1 - a)^2`, and black under the
+  wash stays black. The result lands on the panel's 16 grays (multiples of 17): the 8x8 ordered dither (`halftone_at`)
+  picks one of the two nearest levels at each pixel, so a wash has no bands on e-ink and its pattern is fixed to the
+  page. Taking the darker of the two does not depend on the order the dabs come in, so the wash is the same live,
+  replayed, whole, in tiles, in compaction's pieces and from either half of a stroke. Defaults: 4.0 to 5.6 mm with the
+  pressure, opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the way to
+  black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`, as the marker's felt tip); with
+  Gray ink at Dots its wash is dots (Gray ink, below). The lasso judges a Shader stroke whole (`stroke_cuttable`): its
+  pieces would be strokes of their own, which darken each other where they meet. Its round tip keeps its variant when
+  turned. White ink with the Shader is the highlighter's white (its texture and tip: an erase stroke records a texture
+  by page tool id, FORMAT.md); a soft round white wash waits for the owner (docs/BACKLOG.md).
 - Gray ink (2.4, #418; Settings > Pen, the row after Ink edges, settings.ini `gray_ink`): Dots, the default (a fresh
   install and an update alike: a settings.ini without the line reads as Dots), or Smooth, every stroke as 2.3 drew it.
   With Dots every stroke Ink edges does not draw Solid lands on the page as black dots, with no second pass: its live

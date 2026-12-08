@@ -70,6 +70,8 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
   0.5 to 3.5 mm.
 - Holding a pen still adds nothing after its first touch, except the pens whose ink pools (the
   marker and the Ink pen) and the Spray.
+- **The highlighter** keeps one even tone through a stroke, even where the stroke crosses or goes
+  back over itself (2.4); go over it with another stroke and the tone builds up.
 - **The calligraphy pen** is a broad-edge nib that sits at 90 degrees to the way the pen leans,
   like a real one: lean toward the bottom right (a right hand) and you get the classic 45 degree
   italic, thick going down to the right and hairline going up; lean toward the bottom left (a left
@@ -81,8 +83,8 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
   Splatter (ink splats, some with a drip), Rings (hollow circles) and Flecks (short dashes along
   your stroke). Mist is the default; a stroke keeps the pattern it was drawn with.
 - **The Shader** (2.4) lays a broad, soft, see-through gray for shading and tone. One pass is a
-  light gray; go over it with another stroke and the tone builds up, and so does one stroke where
-  it crosses or doubles back over itself. Writing under it stays black. It is a tip of the highlighter:
+  light gray; go over it with another stroke and the tone builds up, while one stroke that doubles
+  back on itself stays one even tone. Writing under it stays black. It is a tip of the highlighter:
   hold the highlighter's button, and its card's second row has the highlighter's own edge and the
   Shader. Once chosen, the highlighter draws with the Shader until you choose the edge again; the
   Shader keeps its own sizes and pen settings. With white ink it erases as the highlighter's white

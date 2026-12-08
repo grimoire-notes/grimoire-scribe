@@ -23,11 +23,12 @@
   Highlighter draw with the Shader until the edge is chosen again. The Shader keeps its own sizes and Pen feel, apart
   from the Highlighter's. It lays a broad, soft, see-through gray wash, 4 to 5.6 mm with the pressure (five sizes from
   2.8 to 11 mm on its card), a little wider on its side. One pass is a light gray, about a quarter to a third of the
-  way to black; passes build up where they overlap, and writing under it stays black. It lands on the screen's grays
-  without bands, and Ink edges' Solid leaves it gray. With white ink it erases as the Highlighter's white does.
-  tool:shader, bound by name, picks the Highlighter with the Shader tip. Older versions show its strokes as
-  Highlighter strokes. Previews, cards and kept drawings are drawn again once after the update. New text: Shader, in
-  Spanish Sombreador; Polish and Japanese show it in English until their translator's text comes.
+  way to black; passes of separate strokes build up where they overlap, but a stroke never darkens itself where it
+  doubles back, and writing under it stays black. It lands on the screen's grays without bands, and Ink edges' Solid
+  leaves it gray. With white ink it erases as the Highlighter's white does. tool:shader, bound by name, picks the
+  Highlighter with the Shader tip. Older versions show its strokes as Highlighter strokes. Previews, cards and kept
+  drawings are drawn again once after the update. New text: Shader, in Spanish Sombreador; Polish and Japanese show it
+  in English until their translator's text comes.
 - **Pencil grades** (#393). The Pencil's sizes are pencil grades: 2H, HB, 2B, 4B and 6B. Each writes the lead's
   width, darkness and grain together (2H fine, light and grainy; 6B broad, dark and filled), and the sizes card and
   the size keys' toast say the grade. HB is the Pencil as it was, so an untouched pencil draws as before; a pencil
@@ -147,8 +148,10 @@
 - A pen held still no longer darkens and spreads: charcoal, the pencils and every pen but the Marker, the Ink pen and
   the Spray add nothing after their first touch however long the pen stands, and a later pass over the spot still
   builds up. In notebooks you already have, a spot where the pen stood draws as one pass (#432).
-- The Shader builds up where one stroke crosses or doubles back over itself, as two strokes do, while a slow stroke
-  stays one pass (#432).
+- A Highlighter stroke no longer darkens itself where it crosses, loops or goes back over itself, in Smooth, in Dots
+  and in exports, as the Shader never does: one stroke is one even tone, and separate strokes still build up where
+  they overlap. In notebooks you already have, a Highlighter stroke is lighter where it crossed or went back over
+  itself, the inside of a sharp turn among them; everywhere else it draws as before (#432).
 - The Spray builds up by degrees where the pen holds still, every pattern alike, so a held spray pools gradually
   rather than at once (#432).
 - **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
