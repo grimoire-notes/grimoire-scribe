@@ -612,6 +612,10 @@ pub struct LibraryState {
     pressed: Option<Hit>,
     /// when the finger went down on it (a Buttons row held HOLD_MS: forget_row)
     pressed_at: u32,
+    /// A finger swiped across the cards, and across Files' rows (2.4, issue #440: library_swipe, files_swipe), each
+    /// started by its own landing.
+    swipe: PageSwipe,
+    files_swipe: PageSwipe,
     /// The Graph as a place of its own (2.0.0-beta.2, the owner's ruling of 2026-11-03): opened from the
     /// Library (two fingers down, the index-map key) on every notebook, with no notebook
     /// open. Its notebooks' browser (past the caps); what it keeps while a notebook it opened is in front; and whether
@@ -751,6 +755,13 @@ fn hair_rule_y() -> i32 {
 /// The foot rule's top: placed from the + button, so 40 px of paper stay between the rule and the button.
 fn foot_rule_y(aw: i32, ah: i32) -> i32 {
     fab_rect(aw, ah).y - ui_px(40.0) - gui_title_rule_h()
+}
+/// Where the cards are, from screen edge to screen edge between the light rule and the foot rule: a finger that lands
+/// here may swipe the page (library_swipe, 2.4, issue #440); one on the header, the app row, the chips, the pager or
+/// the + button never does.
+fn cards_area(aw: i32, ah: i32) -> Rect {
+    let top = hair_rule_y();
+    Rect::new(0, top, aw, foot_rule_y(aw, ah) - top)
 }
 fn card_label_h() -> i32 {
     ui_px(150.0)
@@ -10910,6 +10921,9 @@ fn files_event(a: &mut App, ev: &InEvent) {
     if ph < 0 {
         return;
     }
+    if files_swipe(a, ph, ev) {
+        return;
+    }
     let r = with_files(a, |b, a| b.pointer(a, ph, ev));
     files_result(a, r);
 }
@@ -10960,7 +10974,12 @@ fn library_gesture(a: &mut App, ev: &InEvent) {
         return;
     }
     let Some(key) = gesturemap_key_of_id(ev.value) else { return };
-    match gesturemap_action(&a.gestures, key) {
+    library_gesture_action(a, gesturemap_action(&a.gestures, key));
+}
+
+/// A gesture's action over the cards: what library_gesture does with it, and with a finger's swipe bound to it.
+fn library_gesture_action(a: &mut App, action: i32) {
+    match action {
         SHORTCUT_INDEX_MAP => {
             graph_open(a, None);
         }
@@ -10969,6 +10988,84 @@ fn library_gesture(a: &mut App, ev: &InEvent) {
         SHORTCUT_HOME => library_home(a),
         _ => {}
     }
+}
+
+// ---- one finger swiped across the cards or Files' rows (2.4, issue #440) ----
+//
+// The owner: "why not use normal swipe navigation for the main menu? And the files menu for that matter?" One finger
+// swiped left across the cards (or Files' rows) is the next page, swiped right the previous one, as in a notebook and
+// as the arrows turn it. It is the notebook's swipe in every way: the same stroke and gates (ui.rs PageSwipe over
+// fingershape.rs), and the same binding, gestures.ini's touch.1.left and touch.1.right (Next page and Previous page
+// unless the user changed them) under the same Gestures setting. So a swipe a user rebound does what it does in a
+// notebook where the place has that action (the Library: the Graph, Files, home; Files: Files and home, as their
+// gestures do), and nothing where it has not; a swipe bound to nothing is no swipe here either, and its lift is the
+// tap or the nothing it always was. A swipe that was taken lets go of the card or row it began on, untapped.
+
+/// The action a finger's swipe has on a paged list: gestures.ini's for one finger that way, as in a notebook (whose
+/// built-ins are Next page to the left and Previous page to the right). SHORTCUT_NONE with gestures off, for a swipe
+/// up or down (no list turns that way), and for a swipe bound to nothing.
+fn swipe_action(a: &App, dir: FsSwipe) -> i32 {
+    let kind = match dir {
+        FsSwipe::Left => TouchKind::Left,
+        FsSwipe::Right => TouchKind::Right,
+        FsSwipe::Up | FsSwipe::Down => return SHORTCUT_NONE,
+    };
+    if !a.settings.gestures {
+        return SHORTCUT_NONE;
+    }
+    gesturemap_action(&a.gestures, GestureKey::Touch { fingers: 1, kind })
+}
+
+/// The cards' contacts, before their tap handling (the Library in front with nothing over it): a finger landing in
+/// the cards' area starts a swipe, and at its lift a swipe that has an action does it (Next page and Previous page as
+/// the arrows, nothing at either end: no page drawn, no flash). True when the lift was taken.
+fn library_swipe(a: &mut App, ph: i32, ev: &InEvent) -> bool {
+    if ph == 0 {
+        let armed = a.settings.gestures && rect_contains(cards_area(a.w, a.h), ev.x as i32, ev.y as i32);
+        let dpi = a.dpi;
+        lib(a).swipe.down(ev, dpi, armed);
+        return false;
+    }
+    let Some(dir) = lib(a).swipe.track(ev) else { return false };
+    let action = swipe_action(a, dir);
+    if action == SHORTCUT_NONE {
+        return false;
+    }
+    // (the card it began on is let go, as a lift away from it is)
+    if let Some(h) = lib(a).pressed.take() {
+        canvas_invert(&mut a.screen, h.r);
+        app_invalidate(a, h.r, RefreshMode::Ui);
+    }
+    if matches!(action, SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE) {
+        library_shortcut(a, action);
+    } else {
+        library_gesture_action(a, action);
+    }
+    true
+}
+
+/// Files' contacts, before the browser's (Files in front): a finger landing on its rows (or Covers tiles), with no
+/// card or keyboard over them, starts a swipe, and at its lift a swipe that has an action does it: Next page and
+/// Previous page turn the rows as the pager's arrows do (nothing at either end), files and home as Files' gestures
+/// do. True when the lift was taken.
+fn files_swipe(a: &mut App, ph: i32, ev: &InEvent) -> bool {
+    if ph == 0 {
+        let armed = a.settings.gestures && lib(a).files.swipe_area().is_some_and(|r| rect_contains(r, ev.x as i32, ev.y as i32));
+        let dpi = a.dpi;
+        lib(a).files_swipe.down(ev, dpi, armed);
+        return false;
+    }
+    let Some(dir) = lib(a).files_swipe.track(ev) else { return false };
+    let action = swipe_action(a, dir);
+    // (a card the row's hold opened meanwhile takes its own lift)
+    if action == SHORTCUT_NONE || lib(a).files.swipe_area().is_none() {
+        return false;
+    }
+    with_files(a, |b, a| b.let_go(a));
+    if matches!(action, SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE | SHORTCUT_FILES | SHORTCUT_HOME) {
+        library_shortcut(a, action);
+    }
+    true
 }
 
 /// A key's or a controller's action on the Library (app.rs, before the global actions): index-map opens the
@@ -11812,6 +11909,15 @@ fn library_event_in(a: &mut App, ev: &InEvent) {
     if ph == 0 && is_popup_modal(modal) && hits_find(&lib(a).hits, ev.x, ev.y).is_none() {
         close_modal(a);
         return;
+    }
+    // (a finger swiped across the cards: only over the Library itself, never under a sheet, or over Settings opened
+    // from a notebook)
+    if modal == Modal::None && a.scr == ScreenId::Library {
+        if library_swipe(a, ph, ev) {
+            return;
+        }
+    } else {
+        lib(a).swipe.cancel();
     }
     if ph == 0 {
         // The question before a notebook is deleted takes its Delete once it has been shown, never before
@@ -13778,6 +13884,129 @@ mod tests {
             }
         }
         crate::globalui::gui_status_style(1, false);
+    }
+
+    // One finger swiped across the cards turns their page (2.4, issue #440): left the next page, right the previous,
+    // as the arrows turn it (the same frame, the same refresh) and as in a notebook (fingershape.rs's swipe through
+    // gestures.ini's touch.1.left and right). At either end nothing is drawn at all. A short, slow or diagonal stroke,
+    // the pen, a palm and a second finger turn nothing; a swipe that ends on the card it began on does not open it, and
+    // a tap still does. Bound to nothing, or with gestures off, a swipe is no swipe here (its lift is as before); bound
+    // to an action the Library has not, it does nothing.
+    #[test]
+    fn a_finger_swiped_across_the_cards_turns_their_page() {
+        let root = std::env::temp_dir().join(format!("grimoire-home-swipe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(store_add_folder("Shelf"), 0);
+        for i in 0..20 {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_create(&format!("N{i:02}"), "", PAPER_BLANK, &mut nb), 0);
+        }
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        assert!(a.settings.gestures);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        redraw(&mut a, RefreshMode::Ui);
+        let (w, h) = (a.w, a.h);
+        let pages = (lib(&mut a).items.len() as i32 + per_page(&a) - 1) / per_page(&a);
+        assert_eq!(pages, 3, "21 cards, 8 a page");
+        let ev = |type_: InType, x: i32, y: i32, t_ms: u32, value: i32| InEvent { type_, x: x as f32, y: y as f32, t_ms, value, ..Default::default() };
+        let clock = std::cell::Cell::new(10_000u32);
+        // a straight path of a finger (or the pen) over `ms`, a move every 13 ms, 2 s after the last
+        let stroke = |a: &mut App, (down, mv, up): (InType, InType, InType), (x0, y0): (i32, i32), (x1, y1): (i32, i32), ms: u32, value: i32| {
+            let t = clock.get() + 2000;
+            clock.set(t + ms);
+            library_event(a, &ev(down, x0, y0, t, value));
+            let n = (ms / 13).max(1);
+            for i in 1..=n {
+                let (x, y) = (x0 + (x1 - x0) * i as i32 / n as i32, y0 + (y1 - y0) * i as i32 / n as i32);
+                library_event(a, &ev(mv, x, y, t + ms * i / n, value));
+            }
+            library_event(a, &ev(up, x1, y1, t + ms, 0));
+        };
+        let finger = (InType::TouchDown, InType::TouchMove, InType::TouchUp);
+        let pen = (InType::PenDown, InType::PenMove, InType::PenUp);
+        let c0 = card_rect(w, h, 0);
+        let cy = c0.y + c0.h / 3;
+        let page = |a: &mut App| lib(a).page;
+        // left: the next page, as the arrow draws it, the whole screen refreshed as the arrow refreshes it
+        a.dirty = RECT_EMPTY;
+        stroke(&mut a, finger, (1500, cy), (600, cy + 20), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        assert_eq!((a.dirty, a.dirty_mode), (Rect::new(0, 0, w, h), RefreshMode::Ui));
+        assert_eq!(a.scr, ScreenId::Library);
+        let swiped = a.screen.px.clone();
+        act(&mut a, &Hit { id: H_PREV, ..Default::default() });
+        act(&mut a, &Hit { id: H_NEXT, ..Default::default() });
+        assert!(a.screen.px == swiped, "the arrow's page 2 is the swipe's");
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!(page(&mut a), 2, "the last page");
+        // past the last page: nothing turns and nothing is drawn (it began where the last page has no card)
+        let empty = card_rect(w, h, 7);
+        assert!(!lib(&mut a).hits.h.iter().any(|h| h.id == H_CARD && rect_contains(h.r, empty.x + empty.w - 20, empty.y + 100)));
+        a.dirty = RECT_EMPTY;
+        stroke(&mut a, finger, (empty.x + empty.w - 20, empty.y + 100), (empty.x + empty.w - 920, empty.y + 100), 200, 0);
+        assert_eq!(page(&mut a), 2);
+        assert!(rect_is_empty(a.dirty), "nothing drawn at the end: {:?}", a.dirty);
+        // right, beginning and ending on one card: the previous page, the card not opened
+        let gate = fs_mm_px(FS_GATES.swipe_mm10, (a.dpi / 25.4 * 100.0).round() as i32);
+        assert!(c0.w - 30 > gate, "a card is wider than a swipe: {} px, {gate}", c0.w);
+        stroke(&mut a, finger, (c0.x + 10, cy), (c0.x + c0.w - 20, cy), 150, 0);
+        assert_eq!(page(&mut a), 1);
+        assert!(lib(&mut a).pressed.is_none());
+        assert_eq!((a.scr, probe(&mut a, "folder")), (ScreenId::Library, String::new()), "no card opened");
+        // too short, too slow, diagonal, up, the pen, a palm: nothing turns
+        stroke(&mut a, finger, (1000, cy), (700, cy), 150, 0);
+        stroke(&mut a, finger, (1500, cy), (600, cy), 1200, 0);
+        stroke(&mut a, finger, (1400, cy), (900, cy + 500), 200, 0);
+        stroke(&mut a, finger, (1000, cy + 600), (1000, cy), 200, 0);
+        stroke(&mut a, pen, (1500, cy), (600, cy), 200, 0);
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, TOUCH_F_BROAD);
+        assert_eq!(page(&mut a), 1);
+        // a second finger came: the first finger's stream ends off the screen, and nothing turns
+        let t = clock.get() + 2000;
+        clock.set(t + 200);
+        library_event(&mut a, &ev(InType::TouchDown, 1500, cy, t, 0));
+        for i in 1..=12 {
+            library_event(&mut a, &ev(InType::TouchMove, 1500 - 70 * i, cy, t + 13 * i as u32, 0));
+        }
+        library_event(&mut a, &ev(InType::TouchUp, -10000, -10000, t + 170, TOUCH_F_CANCEL));
+        assert_eq!(page(&mut a), 1);
+        // on the arrows, the + button or the chips a swipe is not the cards'
+        let (pr, ..) = pager_rects(w, h);
+        stroke(&mut a, finger, (pr.x + 900, pr.y + pr.h / 2), (pr.x + 20, pr.y + pr.h / 2), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        // touch.1.left bound to nothing: no swipe here either; to Zoom in: nothing (the Library has no zoom); gestures off:
+        // no swipe
+        let left = GestureKey::Touch { fingers: 1, kind: TouchKind::Left };
+        gesturemap_set(&mut a.gestures, left, SHORTCUT_NONE);
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        gesturemap_set(&mut a.gestures, left, SHORTCUT_ZOOM_IN);
+        assert_eq!(swipe_action(&a, FsSwipe::Left), SHORTCUT_ZOOM_IN);
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!((page(&mut a), lib(&mut a).modal, a.scr), (1, Modal::None, ScreenId::Library));
+        gesturemap_defaults(&mut a.gestures);
+        a.settings.gestures = false;
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        a.settings.gestures = true;
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!(page(&mut a), 2, "on again");
+        stroke(&mut a, finger, (600, cy), (1500, cy), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        // a tap still opens a card: the folder's
+        let at = lib(&mut a).items.iter().position(|it| it.is_folder).expect("the folder's card") as i32;
+        lib(&mut a).page = at / per_page(&a);
+        redraw(&mut a, RefreshMode::Ui);
+        let r = card_rect(w, h, at % per_page(&a));
+        stroke(&mut a, finger, (r.x + r.w / 2, r.y + r.h / 3), (r.x + r.w / 2 + 6, r.y + r.h / 3 + 4), 80, 0);
+        assert_eq!(probe(&mut a, "folder"), "Shelf", "tapped open");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // The page arrows and "Page N of M" stand on the + button's centre line (#332; they were 27 px under it), upright
