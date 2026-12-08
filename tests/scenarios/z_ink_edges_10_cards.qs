@@ -46,7 +46,11 @@ pen line 300 1760 1500 1770 30 0.6 0.6
 pen line 300 1840 1500 1850 30 0.6 0.6
 pen line 300 1920 1500 1930 30 0.6 0.6
 pen leave
-wait 2000
+wait 800
+# (left before the idle save, 2 s after the last lift, which would make the page's Pages preview: a card drawn again
+# while that preview is current comes from it, editor.rs refresh_library_thumb, not from the page's file as the last
+# card below; a CI runner under load once took the 2 s here before the tap)
+expect editor.preview_matches_render is none
 pentap panel library
 wait 600
 expect screen is library
