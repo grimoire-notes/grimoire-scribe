@@ -24,6 +24,14 @@ tap library gestures
 wait 50
 expect library.sheet is gestures
 shot p3-gestures
+# sideways the list's twelve rows (2.4's Selection and Pens groups among them) still fit one page, a little shorter,
+# Reset gestures the last
+rotate 1
+wait 100
+shot p3-gestures-sideways
+expect library.ui_at.1240.1749 is gestures.reset
+rotate 0
+wait 100
 tap library gestures.group.editing
 wait 50
 expect library.gestures_group is editing
