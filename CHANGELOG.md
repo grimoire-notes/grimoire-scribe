@@ -58,7 +58,9 @@
 - Pixel art: New pixel art in the Stickers sheet's header (and the bindable action `pixel`) opens a pixel editor
   over the page: a grid of 16, 32 or 64 cells, or Custom (width and height apart, 8 to 128), the panel's 16 grays
   and white, a pencil, an eraser that empties cells (what lies under the piece shows through), fill and a picker,
-  Undo and Redo, Clear. Save sticker keeps the piece in the sticker library as "Pixel art N"; Place puts it in the
+  Undo and Redo, Clear. Only the pen paints: a finger or a palm on the grid changes no cell (fingers still tap the
+  editor's buttons). Save sticker keeps the piece in the sticker library under the name typed on its keyboard,
+  which opens at once on "Pixel art N" (Done keeps that name, Cancel saves nothing); Place puts it in the
   middle of the view, fitted to it, selected, in one undo step. A piece is ordinary ink that draws cell for cell
   wherever it is moved: its painted cells cover what lies under them, each gray exact and white solid white even on
   lined paper, while erased cells let it show. A lasso around a placed piece takes all of it, its white cells too,
@@ -66,12 +68,27 @@
   the piece covered. A resize steps in whole cells, and Apply pen changes its gray alone.
   Older versions draw it as lines with round ends. The renderer's fingerprint changes again, so Pages previews, cards and kept
   drawings are drawn again once after the update (#406).
-- Stickers: Save sticker under a selection (its bar's second row) keeps the selected ink in a sticker library, at
-  once and without changing the page. The tool picker's Stickers shows the library as tiles with previews; a tap
+- Stickers: Save sticker under a selection (its bar's second row) keeps the selected ink in a sticker library without
+  changing the page. A keyboard opens at once to name it, on the name it would take ("Sticker 3") selected, so typing
+  replaces it and Done keeps it; a paired keyboard types there too, and Cancel (or Esc) saves nothing, the selection
+  staying. The tool picker's Stickers shows the library as tiles with previews; a tap
   places that sticker in the middle of the view, selected to move, resize or turn, in one undo step. A placed
   sticker is ordinary ink (links are not saved with it). The sheet's header counts the stickers, and its Edit
   renames them or moves them to Grimoire's trash, where Files' Trash can restore them. Up to 500 stickers of up to
-  4 MB each (#403).
+  4 MB each (#403). New text: Name the sticker; Spanish, Polish and Japanese show it in English until their
+  translator's text comes.
+- **The 2.4 features from keys and buttons**. Every new control can be bound to a key, a controller's button or a
+  gesture, none by default: the selection bar's `rotate-left`, `rotate-right`, `flip-horizontal`, `flip-vertical`,
+  `apply-pen` and `save-sticker` (each with ink selected), `stickers` (the Stickers sheet, closed again by the same
+  key), `save-pen`, `saved-pen-previous` and `saved-pen-next` (the saved pen before or after the one in use, its
+  name in a toast), `spray-pattern` (the Spray's next pattern, "Spray: Rings"), `gray-ink` (Dots or Smooth, "Gray
+  ink: Smooth") and, in the Library or Files, `new-note` (a new text note). `tool:shader`, `symmetry`, `pixel`,
+  `eraser-mode` (with Area) and the size keys (with the pencil grades) were bindable already. Settings > Shortcuts >
+  Buttons and Gestures list them in two new groups at the end, Selection and Pens, and Stickers at the end of Menus;
+  `new-note` is bound by name, as `files` and `home`. New texts: Selection..., Selection, Pens..., Pens, Rotate left /
+  right, Previous / next saved pen, Previous saved pen, Next saved pen, Spray pattern, New text note, Spray: %s and
+  No saved pens yet. Save one in the tool picker.; Spanish, Polish and Japanese show them in English until their
+  translator's text comes.
 - Lasso: Apply pen under a selection (the first button of its bar's second row) redraws the selected ink with the
   pen in use: its tool, tip, width, darkness and grain, every stroke keeping its shape and place, in one undo step.
   Erasing is left as it is, a resized selection takes the pen's own width, and the button is greyed while the pen

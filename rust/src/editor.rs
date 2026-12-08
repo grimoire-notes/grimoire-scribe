@@ -815,6 +815,8 @@ pub struct EditorState {
     /// the pixel editor (issue #406), over the whole screen, from the Stickers sheet's New pixel art or the `pixel`
     /// action; its piece stays while Grimoire runs
     pix: PixelEd,
+    /// Save sticker's naming keyboard (2.4), over the selection or the pixel editor, and the sticker it names
+    stn: StickerNaming,
     // The open page's picture (an image paper's) was not there when the page canvas was drawn (a
     // template's, made in the background): it drew white, and is drawn again once a job has ended
     // since (picture_gen: bgimage_generation then).
@@ -1788,6 +1790,10 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     if let Some(k)=name.strip_prefix("savedpen.key.") {
         return kb_key_point(&s.sp_kb, k);
     }
+    // Save sticker's naming keyboard (2.4): stickername.key.done, stickername.key.cancel, stickername.key.m.
+    if let Some(k)=name.strip_prefix("stickername.key.") {
+        return kb_key_point(&s.stn.kb, k);
+    }
     // New page...'s naming keyboard (naming.key.done), and Find's picking keyboard (find.key.done).
     if let Some(k)=name.strip_prefix("naming.key.") {
         return (s.lm.state == LmState::Naming).then(|| kb_key_point(&s.lm.kb, k)).flatten();
@@ -2148,28 +2154,194 @@ fn pixel_piece(a: &App) -> (Group, i32) {
     (pixel_group(&s.pix.grid, n, a.dpi), n)
 }
 
-// Save sticker: the piece into the sticker library as the next free "Pixel art N", at the size Place would give it
-// now, a toast that says so; the editor stays. Not an undo step: the page does not change (so on a read-only page
-// too).
+// Save sticker: the piece, at the size Place would give it now, made ready for the sticker library, and the naming
+// keyboard over the editor on the next free "Pixel art N" (sticker_naming_open); its Done saves it, and the editor
+// stays. Not an undo step: the page does not change (so on a read-only page too).
 fn pixel_save(a: &mut App) {
-    let t0 = now_ms();
-    let dpi = a.dpi;
     let (g, n) = pixel_piece(a);
-    let name = pixel_sticker_name();
-    match sticker_save(&g, name.as_deref(), dpi) {
+    let (w, h) = (ed_ref(a).pix.grid.w, ed_ref(a).pix.grid.h);
+    sticker_naming_open(a, &g, StnFrom::Pixel { w, h, n }, false);
+}
+
+// ---- Save sticker's name (2.4, the owner's finding on 2.4.0-beta.1) ----
+
+/// Where Save sticker's naming keyboard was opened from: the selection's bar (its ink and carried strokes, for the
+/// log) or the pixel editor (the piece's grid and its cells' size in steps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StnFrom {
+    Lasso { ink: i32, carried: i32 },
+    Pixel { w: i32, h: i32, n: i32 },
+}
+
+impl Default for StnFrom {
+    fn default() -> Self {
+        StnFrom::Lasso { ink: 0, carried: 0 }
+    }
+}
+
+/// Save sticker's naming keyboard (2.4, the owner on 2.4.0-beta.1: "putting the name in right when you make the
+/// actual sticker itself just makes more sense"): the sticker made ready before it opened (stickers.rs
+/// sticker_prepare), the name offered (the one it takes with none typed), and where it came from.
+#[derive(Default)]
+pub(crate) struct StickerNaming {
+    kb: Keyboard,
+    ready: Option<StickerReady>,
+    offered: String,
+    from: StnFrom,
+    /// the selection had links, which a sticker leaves on the page (the toast says so)
+    had_links: bool,
+    /// the contact under way came down on the keyboard (it types); one that came down off it cancels at its lift
+    on_kb: bool,
+    t0: u32,
+}
+
+/// Save sticker, from the selection's bar or the pixel editor: the sticker made ready (stickers.rs sticker_prepare),
+/// then a keyboard over the selection or the editor, docked along the bottom, to name it, on the name it takes with
+/// none typed ("Sticker 3", or "Pixel art 2" for a piece) selected so that typing replaces it, as Save pen's keyboard
+/// and a new notebook's name open. What would refuse the save (no ink left, too large, the library full) says so in
+/// a toast at once, and no keyboard opens.
+fn sticker_naming_open(a: &mut App, g: &Group, from: StnFrom, had_links: bool) {
+    let t0 = now_ms();
+    let pixel = matches!(from, StnFrom::Pixel { .. });
+    let ready = sticker_prepare(g, a.dpi);
+    let offered = if pixel { pixel_sticker_name() } else { sticker_next_name() };
+    let (ready, offered) = match (ready, offered) {
+        (Ok(r), Some(o)) => (r, o),
+        (r, _) => {
+            let e = r.err().unwrap_or(StickerErr::NameTaken);
+            app_toast(a, &sticker_err_text(e), 3000);
+            stn_log_refused(pixel, e);
+            return;
+        }
+    };
+    let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
+    let s = ed(a);
+    s.stn = StickerNaming { ready: Some(ready), offered, from, had_links, t0, ..Default::default() };
+    // TRANSLATORS: the title of the keyboard that names a sticker as it is saved (Save sticker in Select mode's bar,
+    // or in the pixel editor), about 1500 px at 44 px; the name it would take with none typed ("Sticker 3") is in the
+    // field, selected.
+    let title = tr("Name the sticker");
+    let offered = s.stn.offered.clone();
+    keyboard_open(&mut s.stn.kb, title, offered.as_bytes());
+    keyboard_select_all(&mut s.stn.kb);
+    keyboard_set_dock(&mut s.stn.kb, 0);
+    s.stn.kb.area = keyboard_modal_rect_docked(screen, 0);
+    // (the whole screen: the selection's box and bar go while the keyboard is up, as under a sheet, beside it too)
+    compose_all(a, RefreshMode::Ui);
+}
+
+/// Save sticker's keyboard, where r meets it, over the selection or the pixel editor (laid out again as it is drawn:
+/// a turn changes the screen it is on), and the toasts above it.
+fn draw_sticker_naming(a: &mut App, r: Rect) {
+    let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
+    let s = ed(a);
+    if !s.stn.kb.open {
+        return;
+    }
+    let area = keyboard_modal_rect_docked(screen, s.stn.kb.dock_y);
+    s.stn.kb.area = area;
+    if rect_overlaps(r, area) {
+        let App { screen: c, ed, .. } = a;
+        keyboard_draw(&mut ed.as_deref_mut().unwrap().stn.kb, c, screen);
+    }
+    a.toast_floor = area.y;
+}
+
+// The keyboard put away, the sticker made ready let go of: the screen drawn again (what it covered, and the
+// selection's box and bar back), the toasts down to their usual place.
+fn sticker_naming_close(a: &mut App) -> StickerNaming {
+    let n = std::mem::take(&mut ed(a).stn);
+    // (its own Done and Cancel keys have closed the keyboard already: where it was says it was up)
+    if n.kb.open || !rect_is_empty(n.kb.area) {
+        a.toast_floor = 0;
+        compose_all(a, RefreshMode::Ui);
+    }
+    n
+}
+
+/// Save sticker's keyboard's Cancel (its key, Esc, Back, Close menu, or a tap off it): the sticker is not made, the
+/// selection or the pixel editor as it was. As Save pen's Cancel saves no pen.
+fn sticker_naming_cancel(a: &mut App) {
+    let n = sticker_naming_close(a);
+    if n.ready.is_some() {
+        qlog!("%s: sticker not saved (its naming cancelled)", if matches!(n.from, StnFrom::Pixel { .. }) { "pixel" } else { "lasso" });
+    }
+}
+
+/// Save sticker's keyboard's Done (or Enter): the sticker saved under the name typed, cleaned for the storage
+/// (stickers.rs sticker_name_clean) and numbered where another sticker has it; nothing typed, or the name offered left
+/// as it was, saves it under the name it takes with none ("Sticker N", "Pixel art N": the first free now). A toast
+/// says the name it was saved under; the selection, or the pixel editor, stays.
+fn sticker_naming_done(a: &mut App, typed: &str) {
+    let n = sticker_naming_close(a);
+    let Some(ready) = n.ready else { return };
+    let pixel = matches!(n.from, StnFrom::Pixel { .. });
+    let typed = sticker_name_clean(typed);
+    let name = if typed.is_empty() || typed == n.offered {
+        if pixel { pixel_sticker_name() } else { None }
+    } else {
+        Some(typed)
+    };
+    match sticker_write(&ready, name.as_deref()) {
         Ok(name) => {
             let mut msg = String::new();
-            // TRANSLATORS: a toast after Save sticker in Select mode (about 1700 px at 44 px in bold, or two
-            // lines): %s is the sticker's name ("Sticker 3"), which Files can rename in grimoire/stickers.
-            csnprintf!(&mut msg, 300, tr("Saved to Stickers as \"%s\"."), &name);
+            if n.had_links {
+                // TRANSLATORS: a toast after Save sticker in Select mode, when the selection had links (about 1700 px
+                // at 44 px in bold, or two lines): %s is the sticker's name ("Sticker 3"); a sticker keeps the ink
+                // alone, and its links stay where they are on the page.
+                csnprintf!(&mut msg, 300, tr("Saved to Stickers as \"%s\", without its links."), &name);
+            } else {
+                // TRANSLATORS: a toast after Save sticker in Select mode (about 1700 px at 44 px in bold, or two
+                // lines): %s is the sticker's name ("Sticker 3"), which Files can rename in grimoire/stickers.
+                csnprintf!(&mut msg, 300, tr("Saved to Stickers as \"%s\"."), &name);
+            }
             app_toast(a, &msg, 3000);
-            pixel_output(&mut ed(a).pix);
-            qlog!("pixel: saved as a sticker (%dx%d, n=%d, %d strokes, ms=%u)", ed_ref(a).pix.grid.w, ed_ref(a).pix.grid.h, n, g.strokes.len() as i32, now_ms().wrapping_sub(t0));
+            let ms = now_ms().wrapping_sub(n.t0);
+            match n.from {
+                StnFrom::Pixel { w, h, n: steps } => {
+                    pixel_output(&mut ed(a).pix);
+                    qlog!("pixel: saved as a sticker (%dx%d, n=%d, %d strokes, ms=%u)", w, h, steps, ready.strokes as i32, ms);
+                }
+                StnFrom::Lasso { ink, carried } => qlog!("lasso: sticker saved n=%d carried=%d ms=%u", ink, carried, ms),
+            }
         }
         Err(e) => {
             app_toast(a, &sticker_err_text(e), 3000);
-            qlog!("pixel: not saved as a sticker (%s)", sticker_err_name(e));
+            stn_log_refused(pixel, e);
         }
+    }
+}
+
+// grimoire.log's line for a sticker refused (the piece's, or the selection's), as before the naming keyboard.
+fn stn_log_refused(pixel: bool, e: StickerErr) {
+    if pixel {
+        qlog!("pixel: not saved as a sticker (%s)", sticker_err_name(e));
+    } else {
+        qlog!("lasso: sticker not saved (%s)", sticker_err_name(e));
+    }
+}
+
+/// A contact while Save sticker's keyboard is up: every one is its. On it, it types (a hardware key's input too:
+/// app_type_text); one that came down off it cancels the sticker at its lift, as a tap off a sticker's Rename does.
+fn sticker_naming_pointer(a: &mut App, ph: i32, ev: &InEvent) {
+    if ph == 0 {
+        let on = a.kb_inject.is_some() || rect_contains(ed_ref(a).stn.kb.area, ev.x as i32, ev.y as i32);
+        ed(a).stn.on_kb = on;
+    }
+    if !ed_ref(a).stn.on_kb {
+        if ph == 2 && !touch_cancelled(ev) {
+            sticker_naming_cancel(a);
+        }
+        return;
+    }
+    let mut kb = ed_ref(a).stn.kb;
+    let r = app_keyboard_pointer(a, &mut kb, ph, ev);
+    let text = kb.text.as_str().to_string();
+    ed(a).stn.kb = kb;
+    match r {
+        KbResult::Done => sticker_naming_done(a, text.trim()),
+        KbResult::Cancel => sticker_naming_cancel(a),
+        _ => {}
     }
 }
 
@@ -2298,11 +2470,11 @@ fn touch_context(a: &App) {
     }
     let Some(s) = a.ed.as_deref() else { return };
     let pans = s.open && !sheet_open(s);
-    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open;
+    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open;
     // The pen's hand rests on the page alone: nothing over it, and never on its panel or the strip.
     let ink = pans && a.scr == ScreenId::Editor && !keyboard_open && matches!(s.lm.state, LmState::Off | LmState::Armed | LmState::Lasso);
     let strip = if matches!(s.lm.state, LmState::Armed | LmState::Lasso) { s.lm.strip } else { RECT_EMPTY };
-    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
+    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
     input_touch_context(TgView {
         scrolls_v: pans && (a.h - status_reserved(a)) as f32 / s.zoom < s.pgh as f32 - 0.5,
         scrolls_h: pans && a.w as f32 / s.zoom < s.pgw as f32 - 0.5,
@@ -4204,7 +4376,7 @@ fn areas_toggle(a: &mut App, _button: Rect) {
 fn compose(a: &mut App, r: Rect) {
     if crate::library::library_settings_active(a) {crate::library::library_settings_redraw(a);return;}
     if ed_ref(a).files.open {with_modal(a,|s|&mut s.files,|b,a|b.draw(a));return;}
-    if ed_ref(a).pix.open {with_modal(a,|s|&mut s.pix,|p,a|{pixel_draw(p,a);});return;}
+    if ed_ref(a).pix.open {with_modal(a,|s|&mut s.pix,|p,a|{pixel_draw(p,a);});draw_sticker_naming(a,r);return;}
     if ed_ref(a).destination.open {with_modal(a,|s|&mut s.destination,|p,a|p.draw(a));return;}
     if ed_ref(a).map.open {
         map_draw(a, r);
@@ -4296,6 +4468,7 @@ fn compose(a: &mut App, r: Rect) {
     }
     draw_menus(a, r);
     sel_draw(a, r);
+    draw_sticker_naming(a, r); // (Save sticker's name, over the selection and its bar)
     let strip = Rect::new(0, 0, a.w, gui_status_h());
     let whole = rect_contains_rect(r, strip);
     // (the Display sheet is a full screen with a bar of its own, dispmenu_draw: the notebook's is not drawn over it,
@@ -7011,6 +7184,7 @@ fn sheet_open(s: &EditorState) -> bool {
         || s.lt.open
         || s.card.open
         || s.qs.open
+        || s.stn.kb.open
 }
 
 /// Whether the pen's next contact is no ink: the Links bar is up (a tap on it, or outside it, which closes or
@@ -7020,6 +7194,7 @@ pub fn editor_pen_not_ink(a: &App) -> bool {
     a.ed.as_deref().is_some_and(|s| {
         s.map.open
             || s.pix.open
+            || s.stn.kb.open
             || s.owner == Owner::PenDrag
             || s.pb_drag.is_some()
             || s.sh.preview.is_some()
@@ -10362,19 +10537,7 @@ fn tools_tap(a: &mut App) {
             }
             close_tools(a);
         }
-        P_PICK_SAVE => {
-            if settings_saved_count(&a.settings) >= SAVED_PENS_MAX {
-                let mut msg = String::new();
-                // TRANSLATORS: a toast when the tool picker's Save pen is tapped with every saved pen's place taken:
-                // %d is how many it keeps, 12 in this version. About 1700 px at 44 px in bold, or two lines.
-                csnprintf!(&mut msg, 200, ng_("Saved pens full (%d pen). Delete one first.",
-                                              "Saved pens full (%d pens). Delete one first.", SAVED_PENS_MAX as i64),
-                           SAVED_PENS_MAX as i32);
-                app_toast(a, &msg, 2500);
-                return;
-            }
-            saved_naming_open(a, 0);
-        }
+        P_PICK_SAVE => saved_pen_save(a),
         P_SAVED_RENAME => {
             let id = ed_ref(a).sp_focus;
             saved_naming_open(a, id);
@@ -10480,6 +10643,77 @@ fn saved_focus(a: &mut App, id: i32) {
     draw_tools(a);
     let r = ed(a).tools_rect;
     app_invalidate(a, r, RefreshMode::Ui);
+}
+
+// The picker's Save pen, and the save-pen action with the picker up (2.4): its naming keyboard, or a toast when every
+// saved pen's place is taken.
+fn saved_pen_save(a: &mut App) {
+    if settings_saved_count(&a.settings) >= SAVED_PENS_MAX {
+        let mut msg = String::new();
+        // TRANSLATORS: a toast when the tool picker's Save pen is tapped with every saved pen's place taken:
+        // %d is how many it keeps, 12 in this version. About 1700 px at 44 px in bold, or two lines.
+        csnprintf!(&mut msg, 200, ng_("Saved pens full (%d pen). Delete one first.",
+                                      "Saved pens full (%d pens). Delete one first.", SAVED_PENS_MAX as i64),
+                   SAVED_PENS_MAX as i32);
+        app_toast(a, &msg, 2500);
+        return;
+    }
+    saved_naming_open(a, 0);
+}
+
+// saved-pen-previous and saved-pen-next (2.4): the saved pen before or after the one in use, in the picker's order
+// (round from the last to the first; with none in use, the last or the first), picked as a tap on it in the picker
+// picks it (Select mode left), its name in a toast. With none saved, a toast says so.
+fn saved_pen_step(a: &mut App, next: bool) -> bool {
+    let st = &a.settings;
+    let n = settings_saved_count(st);
+    if n == 0 {
+        // TRANSLATORS: a toast when a key, a controller's button or a gesture asks for the previous or the next saved
+        // pen and none is saved (the tool picker's Save pen saves one). About 1700 px at 44 px in bold, or two lines.
+        app_toast(a, tr("No saved pens yet. Save one in the tool picker."), 2500);
+        return true;
+    }
+    let i = match (0..n).find(|&i| settings_saved_in_use(st, st.saved[i].id)) {
+        Some(i) if next => (i + 1) % n,
+        Some(i) => (i + n - 1) % n,
+        None if next => 0,
+        None => n - 1,
+    };
+    let (id, name) = (st.saved[i].id, st.saved[i].name.as_str().to_string());
+    sel_off(a);
+    if !settings_saved_pick(&mut a.settings, id) {
+        return false;
+    }
+    settings_save(&a.settings);
+    repaint_panel(a, RefreshMode::Ui);
+    app_toast(a, &name, 1200);
+    true
+}
+
+// spray-pattern (2.4): the Spray's next pattern, in its card's order and round, for its new strokes (as the card
+// picks one: no stroke drawn changes, the pen in use stays), named in a toast.
+fn spray_pattern_step(a: &mut App) {
+    let v = (brush_spray_pattern() + 1) % SPRAY_PATTERNS;
+    a.settings.spray_pattern = v;
+    brush_spray_pattern_set(v);
+    settings_save(&a.settings);
+    // TRANSLATORS: a short toast (about 1700 px at 44 px in bold) after a key, a controller's button or a gesture
+    // picked the Spray's next pattern; %s is its name as the Spray's card writes it under its swatch (Mist, Rings).
+    app_toast(a, &cformat!(tr("Spray: %s"), spray_pattern_name(v)), 1200);
+}
+
+// gray-ink (2.4): Gray ink's Dots and Smooth in turn, as Settings > Pen picks one (the page drawn again in it), the
+// one now in a toast with Settings' words.
+fn gray_ink_toggle(a: &mut App) {
+    let pick = if a.settings.gray_ink == 1 { 0 } else { 1 };
+    a.settings.gray_ink = pick;
+    settings_save(&a.settings);
+    gray_ink_set(GrayInk::from_index(pick));
+    let _ = page_render_fingerprint_screen();
+    editor_ink_edges_changed(a);
+    compose_all(a, RefreshMode::Ui);
+    let name = c_(crate::settingsmenu::GRAY_INK_CTX, crate::settingsmenu::GRAY_INK_NAMES[pick as usize]);
+    app_toast(a, &cformat!(tr("Gray ink: %s"), name), 1500);
 }
 
 // Save pen's or Rename's keyboard over the picker (2.4, #397), docked along the bottom: `rename` 0 names the pen in
@@ -12021,7 +12255,12 @@ fn front_menu(s: &EditorState) -> i32 {
     if s.pv.open {
         return if (s.pv.unified&&!s.pv.picking)||s.pv.index_tab{SHORTCUT_INDEX_MAP}else{SHORTCUT_PAGES};
     }
-    if s.widgets_open || s.stk.open {
+    // (the Stickers sheet is the stickers action's menu since 2.4: that action closes it, as another menu's opens
+    // that one in its place)
+    if s.stk.open {
+        return SHORTCUT_STICKERS;
+    }
+    if s.widgets_open {
         return SHORTCUT_CLOSE_MENU;
     }
     if s.tools_open {
@@ -12047,6 +12286,7 @@ fn menu_action(action: i32) -> bool {
         || action == SHORTCUT_DISPLAY
         || action == SHORTCUT_PEN_FEEL
         || action == SHORTCUT_LIBRARY
+        || action == SHORTCUT_STICKERS
         || action == SHORTCUT_CLOSE_MENU
 }
 
@@ -12136,6 +12376,8 @@ fn open_menu(a: &mut App, action: i32) {
         ),
         SHORTCUT_LIBRARY => panel_act(a, Hit { id: P_LIBRARY, ..Default::default() },
         ),
+        // (the tool picker's Stickers, 2.4: the sheet over the page, a read-only page refusing it)
+        SHORTCUT_STICKERS => stickers_open(a),
         // Nothing in front: a link being made is not made.
         SHORTCUT_CLOSE_MENU if ed(a).lm.state != LmState::Off => link_cancel(a),
         _ => {}
@@ -12168,7 +12410,7 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
     if !s.open {
         return None;
     }
-    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
+    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
 }
 
 /// Where a key pressed on the notebook acts (actions.rs app_place): its Graph, its Pages view, else the page.
@@ -12218,6 +12460,15 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     let Some(s) = a.ed.as_deref_mut() else { return false ;
     };
     if !s.open || asleep || action == 0 {
+        return false;
+    }
+    // Save sticker's naming keyboard (2.4): Close menu, Back and Go back are its Cancel (no sticker made); nothing
+    // else acts while it is up, over the selection or the pixel editor.
+    if s.stn.kb.open {
+        if matches!(action, SHORTCUT_CLOSE_MENU | SHORTCUT_GO_BACK | SHORTCUT_BACK) {
+            sticker_naming_cancel(a);
+            return true;
+        }
         return false;
     }
     if s.destination.open {
@@ -12523,6 +12774,21 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         bar_cancel(a);
         return true;
     }
+    // Save pen (2.4): the tool picker's Save pen, its naming keyboard over the picker, which opens first when nothing
+    // is in front; not over Pin mode or the shapes' menu, nor for the eraser, which no saved pen can be (the picker's
+    // button is greyed then).
+    if action == SHORTCUT_SAVE_PEN {
+        let picker = s.tools_open && !s.pin_mode && !s.shapes_menu && !s.pv.open;
+        if !(picker || !sheet_open(s)) || !saved_pen_tool_ok(a.settings.current_tool) {
+            return false;
+        }
+        if !picker {
+            open_tools(a);
+        }
+        ed(a).sp_focus = 0;
+        saved_pen_save(a);
+        return true;
+    }
     if sheet_open(s) {
         return false;
     }
@@ -12532,6 +12798,24 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         SHORTCUT_SHAPE_LAST=>{editor_shape_last(a);return true;},
         SHORTCUT_SYMMETRY => {
             editor_symmetry_cycle(a, true);
+            return true;
+        }
+        // The selection bar's second row from a key, a button or a gesture (2.4): each as its button's tap, with ink
+        // selected and the button not greyed (a quarter turn the page has no room for, Apply pen with nothing to
+        // change); else nothing.
+        SHORTCUT_ROTATE_LEFT => return sel_bar_action(a, SelBtn::TurnLeft),
+        SHORTCUT_ROTATE_RIGHT => return sel_bar_action(a, SelBtn::TurnRight),
+        SHORTCUT_FLIP_H => return sel_bar_action(a, SelBtn::FlipH),
+        SHORTCUT_FLIP_V => return sel_bar_action(a, SelBtn::FlipV),
+        SHORTCUT_APPLY_PEN => return sel_bar_action(a, SelBtn::Restyle),
+        SHORTCUT_SAVE_STICKER => return sel_bar_action(a, SelBtn::SaveSticker),
+        SHORTCUT_SAVED_PEN_PREV | SHORTCUT_SAVED_PEN_NEXT => return saved_pen_step(a, action == SHORTCUT_SAVED_PEN_NEXT),
+        SHORTCUT_SPRAY_PATTERN => {
+            spray_pattern_step(a);
+            return true;
+        }
+        SHORTCUT_GRAY_INK => {
+            gray_ink_toggle(a);
             return true;
         }
         _=>{}
@@ -13273,6 +13557,7 @@ fn close_sheets(a: &mut App) {
     tplsheet_close(&mut s.ts);
     stickersheet_close(&mut s.stk);
     pixel_close(&mut s.pix);
+    s.stn = StickerNaming::default();
 }
 
 /// Opens Settings over the notebook, saving the page first (the quick settings panel's Settings
@@ -13674,7 +13959,7 @@ fn corner_sheet_open(s: &EditorState) -> bool {
 /// corner's square (one docked at the bottom, with the corner at the bottom).
 fn keyboard_over_corner(a: &App, s: &EditorState) -> bool {
     let sq = status_square(a);
-    [&s.card.kb, &s.lm.kb, &s.find.kb, &s.add_kb].iter().any(|kb| kb.open && rect_overlaps(kb.area, sq))
+    [&s.card.kb, &s.lm.kb, &s.find.kb, &s.add_kb, &s.stn.kb].iter().any(|kb| kb.open && rect_overlaps(kb.area, sq))
 }
 
 /// Whether (x, y) is on a surface of the card, Link to..., Find PICK or the strip: a control, never the corner's.
@@ -14240,7 +14525,7 @@ pub fn editor_event(a: &mut App, ev: &InEvent) {
 /// Whether a gesture on the page (or Space, which does what two fingers up do) is refused now: no page open, or
 /// a keyboard of the Pages view, Find, New page..., the long-press card or the count pad being typed on.
 fn gestures_refused(s: &EditorState) -> bool {
-    !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open
+    !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open
 }
 
 fn editor_gesture(a: &mut App, ev: &InEvent) {
@@ -14279,6 +14564,14 @@ fn editor_gesture(a: &mut App, ev: &InEvent) {
 }
 
 fn editor_event_in(a: &mut App, ev: &InEvent) {
+    // Save sticker's naming keyboard (2.4), over the selection or the pixel editor: every contact is its.
+    if ed_ref(a).stn.kb.open {
+        let ph = app_pointer_phase(ev);
+        if ph >= 0 {
+            sticker_naming_pointer(a, ph, ev);
+        }
+        return;
+    }
     // The picture pick over the page (#146): every contact is its (no gesture does anything there, as in pick mode)
     if ed_ref(a).files.open {
         let ph = app_pointer_phase(ev);
@@ -15333,6 +15626,13 @@ pub fn editor_tick(a: &mut App, now: u32) {
         compose(a,r);
         app_invalidate(a,r,RefreshMode::Ui);
     }
+    // Typing on Save sticker's keyboard pauses (2.4): its grayscale refresh, over the selection or the pixel editor.
+    let s = ed(a);
+    if s.open && s.stn.kb.open {
+        let mut kb = s.stn.kb;
+        app_keyboard_tick(a, &mut kb, now);
+        ed(a).stn.kb = kb;
+    }
     // (the picture pick over the page: its listing, rows and hold, and the page's idle save as over any sheet; the
     // page's other work waits until it closes)
     if ed_ref(a).files.open {
@@ -16155,6 +16455,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             Some(&s.lm.kb)
         } else if s.sp_kb.open {
             Some(&s.sp_kb)
+        } else if s.stn.kb.open {
+            Some(&s.stn.kb)
         } else {
             None
         };
@@ -16275,7 +16577,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             return -1;
         }
     } else if (key == "keyboard" || key == "text" || key == "caret")
-        && (s.map_kb.open || s.find.open || s.card.kb.open || s.add_kb.open || s.lm.kb.open || s.sp_kb.open)
+        && (s.map_kb.open || s.find.open || s.card.kb.open || s.add_kb.open || s.lm.kb.open || s.sp_kb.open || s.stn.kb.open)
     {
         // The keyboard up over the page: the Graph's Rename, Find's (the Pages view's, otherwise), the card's Rename,
         // the toolbar's count pad, New page...'s. Its title, what the field holds, or that with its caret (and a
@@ -16290,6 +16592,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             &s.add_kb
         } else if s.sp_kb.open {
             &s.sp_kb
+        } else if s.stn.kb.open {
+            &s.stn.kb
         } else {
             &s.lm.kb
         };
@@ -16388,7 +16692,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         }
     } else if key == "modal" {
         // What is in front (input goes to the first one open, in this order).
-        let m = if crate::library::library_settings_active(a) {"settings"} else if s.files.open {"files"} else if s.pix.open {"pixel"} else if s.map.open {
+        let m = if crate::library::library_settings_active(a) {"settings"} else if s.stn.kb.open {"sticker-name"} else if s.files.open {"files"} else if s.pix.open {"pixel"} else if s.map.open {
             "map"
         } else if s.add_kb.open {
             "add-pad"
@@ -22745,6 +23049,28 @@ mod tests {
         app_flush(a);
     }
 
+    // A finger tap on Save sticker's naming keyboard's key k (2.4): "done", "cancel", "del", a letter.
+    fn sticker_name_key(a: &mut App, k: &str) {
+        let (x, y) = editor_panel_point(a, &format!("stickername.key.{k}")).unwrap_or_else(|| panic!("no stickername.key.{k}"));
+        finger(a, InType::TouchDown, x, y);
+        finger(a, InType::TouchUp, x, y);
+        app_flush(a);
+    }
+
+    // What editor_probe says of key (a scenario's `expect editor.KEY`).
+    fn ed_probe(a: &mut App, key: &str) -> String {
+        let mut out = String::new();
+        editor_probe(a, key, &mut out, 256);
+        out
+    }
+
+    // Save sticker in the selection's bar, then Done on its naming keyboard: saved under the name it offers.
+    fn save_sticker_done(a: &mut App, t: u32) {
+        tap_bar(a, SelBtn::SaveSticker, t);
+        assert!(ed_ref(a).stn.kb.open, "Save sticker's naming keyboard");
+        sticker_name_key(a, "done");
+    }
+
     // With a selection up, Apply pen gives the selected ink the pen in use: its tool, its tip and every field of its
     // pen feel, each stroke keeping its points and its seed, one undo step, the selection following its ink. White
     // ink in the selection is left as it is. The button greys once no selected stroke would change, and a tap on it
@@ -22954,8 +23280,9 @@ mod tests {
         assert_eq!(ed_ref(a).sel.state, SelState::Selected);
     }
 
-    // Save sticker in the selection's bar: the selection saved at once into the library as "Sticker N", the page, the
-    // selection and the undo history left as they were (it is no edit), the toast naming it; on a read-only page too.
+    // Save sticker in the selection's bar: the naming keyboard (2.4) on "Sticker N", nothing saved before its Done,
+    // which saves the selection into the library under that name, the page, the selection and the undo history left
+    // as they were (it is no edit), the toast naming it; on a read-only page too.
     #[test]
     fn save_sticker_keeps_the_page_and_its_history() {
         let root = fhold_root("sticker-save");
@@ -22964,6 +23291,8 @@ mod tests {
         let before: Vec<Stroke> = ed_ref(&a).open_page().unwrap().strokes.iter().map(|x| (**x).clone()).collect();
         let depth = undo_depth(&mut a);
         tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        assert!(ed_ref(&a).stn.kb.open && stickers_list().is_empty(), "named first");
+        sticker_name_key(&mut a, "done");
         let s = ed_ref(&a);
         assert_eq!(s.sel.state, SelState::Selected, "the selection stays");
         assert_eq!(s.sel.ids.len(), 2);
@@ -22981,7 +23310,7 @@ mod tests {
         // read-only: saved all the same, without a word about the page
         ed(&mut a).open_page_mut().unwrap().readonly = true;
         app_toast_dismiss(&mut a);
-        tap_bar(&mut a, SelBtn::SaveSticker, 3000);
+        save_sticker_done(&mut a, 3000);
         assert_eq!(stickers_list().len(), 2);
         assert!(a.toast.as_str().contains("Sticker 2"), "{}", a.toast.as_str());
         assert_eq!(undo_depth(&mut a), depth);
@@ -22998,7 +23327,7 @@ mod tests {
         let root = fhold_root("sticker-place");
         let mut a = fshape_app();
         sticker_word(&mut a);
-        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        save_sticker_done(&mut a, 2000);
         sel_off(&mut a);
         let before = ed_ref(&a).open_page().unwrap().strokes.len();
         let depth = undo_depth(&mut a);
@@ -23058,7 +23387,7 @@ mod tests {
         let root = fhold_root("sticker-links");
         let mut a = fshape_app();
         sticker_word(&mut a);
-        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        save_sticker_done(&mut a, 2000);
         sel_off(&mut a);
         let dir = stickers_dir();
         let file = format!("{dir}/Sticker 1.qpg");
@@ -23125,7 +23454,7 @@ mod tests {
         let mut a = fshape_app();
         sticker_word(&mut a);
         for t in [2000, 2100, 2200] {
-            tap_bar(&mut a, SelBtn::SaveSticker, t);
+            save_sticker_done(&mut a, t);
         }
         sel_off(&mut a);
         app_toast_dismiss(&mut a);
@@ -23218,6 +23547,309 @@ mod tests {
         let mut names: Vec<String> = stickers_list().into_iter().map(|e| e.name).collect();
         names.sort();
         assert_eq!(names, ["Sticker 1", "Sticker 2", "Sticker 9"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Save sticker's naming keyboard (2.4, the owner on 2.4.0-beta.1): it opens at once over the selection, docked
+    // along the bottom, titled "Name the sticker", on the name the sticker would take ("Sticker 1") selected; a name
+    // typed replaces it (on its keys or a hardware keyboard's) and is the sticker's, cleaned for the storage; an empty
+    // name, or the offered one left, saves it as "Sticker N". Cancel saves nothing, whichever way it comes (its key,
+    // Esc, Close menu, a tap off the keyboard), the selection staying; while it is up no other action acts. The
+    // selection is the same before and after, and so is the undo history.
+    #[test]
+    fn save_sticker_asks_its_name_first() {
+        let root = fhold_root("sticker-name");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        let depth = undo_depth(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        let kb = ed_ref(&a).stn.kb;
+        assert!(kb.open && kb.area.y > a.h / 4 && kb.area.y + kb.area.h > a.h - ui_px(60.0), "docked along the bottom: {:?}", kb.area);
+        assert!(layers_ok(&mut a), "the screen as compose makes it, the selection's box and bar gone under the keyboard");
+        assert_eq!((ed_probe(&mut a, "keyboard"), ed_probe(&mut a, "text"), ed_probe(&mut a, "modal")), ("Name the sticker".into(), "Sticker 1".into(), "sticker-name".into()));
+        assert_eq!(ed_probe(&mut a, "caret"), "[|Sticker 1]", "selected, so typing replaces it");
+        assert_eq!(editor_keyboard_area(&a), Some(kb.area), "a hardware key types on it");
+        assert!(!editor_shortcut(&mut a, SHORTCUT_UNDO) && !editor_shortcut(&mut a, SHORTCUT_ROTATE_RIGHT), "nothing else acts under it");
+        // typed: on its keys and a hardware keyboard's, cleaned for the storage
+        sticker_name_key(&mut a, "m");
+        assert!(app_type_text(&mut a, KbInput::Char('o' as u32)));
+        assert!(app_type_text(&mut a, KbInput::Char('/' as u32)));
+        sticker_name_key(&mut a, "n");
+        assert_eq!(ed_probe(&mut a, "text"), "mo/n");
+        sticker_name_key(&mut a, "done");
+        assert!(!ed_ref(&a).stn.kb.open && ed_ref(&a).sel.state == SelState::Selected, "the selection stays");
+        assert!(layers_ok(&mut a), "the selection's box and bar back");
+        assert_eq!(stickers_list().iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["mo-n"]);
+        assert_eq!(a.toast.as_str(), "Saved to Stickers as \"mo-n\".");
+        assert!(a.toast_floor == 0 || a.toast_floor == a.h, "the toast floor down again with the keyboard: {}", a.toast_floor);
+        // emptied: the name it offers ("Sticker 1": the first free)
+        tap_bar(&mut a, SelBtn::SaveSticker, 3000);
+        assert_eq!(ed_probe(&mut a, "text"), "Sticker 1");
+        sticker_name_key(&mut a, "del");
+        assert_eq!(ed_probe(&mut a, "text"), "");
+        sticker_name_key(&mut a, "done");
+        let mut names: Vec<String> = stickers_list().into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["Sticker 1", "mo-n"]);
+        // Done on the offered name, from a hardware keyboard's Enter: the next free one
+        tap_bar(&mut a, SelBtn::SaveSticker, 4000);
+        assert_eq!(ed_probe(&mut a, "text"), "Sticker 2");
+        assert!(app_type_text(&mut a, KbInput::Done));
+        app_flush(&mut a);
+        assert!(!ed_ref(&a).stn.kb.open);
+        assert_eq!(stickers_list().len(), 3);
+        assert!(a.toast.as_str().contains("Sticker 2"), "{}", a.toast.as_str());
+        // Cancel: its key, Esc, Close menu, a tap off the keyboard; nothing saved, the selection as it was
+        for (k, way) in ["key", "esc", "close-menu", "off"].iter().enumerate() {
+            app_toast_dismiss(&mut a);
+            tap_bar(&mut a, SelBtn::SaveSticker, 5000 + 100 * k as u32);
+            assert!(ed_ref(&a).stn.kb.open, "{way}");
+            match *way {
+                "key" => sticker_name_key(&mut a, "cancel"),
+                "esc" => assert!(editor_shortcut(&mut a, SHORTCUT_BACK)),
+                "close-menu" => assert!(editor_shortcut(&mut a, SHORTCUT_CLOSE_MENU)),
+                _ => {
+                    finger(&mut a, InType::TouchDown, 500.0, 60.0);
+                    finger(&mut a, InType::TouchUp, 500.0, 60.0);
+                    app_flush(&mut a);
+                }
+            }
+            let s = ed_ref(&a);
+            assert!(!s.stn.kb.open && s.stn.ready.is_none(), "{way}");
+            assert_eq!((s.sel.state, s.sel.ids.len()), (SelState::Selected, 2), "{way}");
+            assert_eq!(stickers_list().len(), 3, "{way}: nothing saved");
+            assert!(!a.toast_visible, "{way}: no toast");
+        }
+        assert_eq!(undo_depth(&mut a), depth, "no undo step");
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The pixel editor's Save sticker asks the name as well (the owner: "Make sure it's the case in the Pixel art
+    // editor as well"): "Pixel art 1" offered and kept by Done, a typed name used, Cancel saving nothing; the editor
+    // stays through all three, and Esc under the keyboard is its Cancel, not the editor's.
+    #[test]
+    fn pixel_save_asks_its_name_first() {
+        let root = fhold_root("pixel-name");
+        let mut a = fshape_app();
+        pixel_show(&mut a);
+        let q = pixel_point(&ed_ref(&a).pix, "cell.10.10").unwrap();
+        pen_tap_at(&mut a, q, 1000);
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1100);
+        pixel_tap(&mut a, "save");
+        assert_eq!((ed_probe(&mut a, "text"), ed_probe(&mut a, "modal")), ("Pixel art 1".into(), "sticker-name".into()));
+        assert!(stickers_list().is_empty());
+        sticker_name_key(&mut a, "done");
+        assert_eq!(stickers_list().iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Pixel art 1"]);
+        assert!(ed_ref(&a).pix.open);
+        // typed
+        pixel_tap(&mut a, "save");
+        assert_eq!(ed_probe(&mut a, "text"), "Pixel art 2");
+        for k in ["s", "u", "n"] {
+            sticker_name_key(&mut a, k);
+        }
+        sticker_name_key(&mut a, "done");
+        let mut names: Vec<String> = stickers_list().into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["Pixel art 1", "sun"]);
+        assert_eq!(a.toast.as_str(), "Saved to Stickers as \"sun\".");
+        // Cancel: its key, then Esc; the editor stays (its card, if any, too), nothing saved
+        pixel_tap(&mut a, "save");
+        sticker_name_key(&mut a, "cancel");
+        assert!(ed_ref(&a).pix.open && !ed_ref(&a).stn.kb.open);
+        pixel_tap(&mut a, "save");
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert!(ed_ref(&a).pix.open && !ed_ref(&a).stn.kb.open, "Esc cancels the naming, not the editor");
+        assert_eq!(stickers_list().len(), 2);
+        // an empty grid: no keyboard, the editor's word for it
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert!(!ed_ref(&a).pix.open);
+        pixel_show(&mut a);
+        app_toast_dismiss(&mut a);
+        pixel_tap(&mut a, "save");
+        assert!(!ed_ref(&a).stn.kb.open && a.toast_visible, "refused at once: {}", a.toast.as_str());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The pixel editor paints with the pen alone (the owner on 2.4.0-beta.1: "make sure that the pixel art editor has
+    // palm rejection or just off for hand inputs"): a finger's drag or tap on the grid changes no cell with any tool
+    // (pencil, eraser, fill, picker) and makes no undo step; a palm-sized finger taps no control, nor one the touch
+    // layer cancels; a finger's tap on a tool still picks it; the pen paints; a palm landing on the grid while the pen
+    // draws (and its cancel) leaves the pen's stroke going, one undo step.
+    #[test]
+    fn the_pixel_editor_paints_with_the_pen_alone() {
+        let root = fhold_root("pixel-pen-alone");
+        let mut a = fshape_app();
+        pixel_show(&mut a);
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let probe = |a: &App, k: &str| pixel_probe(&ed_ref(a).pix, k).unwrap();
+        let ((x0, y0), (x1, y1)) = (pt(&a, "cell.2.5"), pt(&a, "cell.20.5"));
+        let finger_drag = |a: &mut App, value: i32| {
+            finger_v(a, InType::TouchDown, x0, y0, value);
+            for i in 1..=6 {
+                let f = i as f32 / 6.0;
+                finger_v(a, InType::TouchMove, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, value);
+            }
+            finger_v(a, InType::TouchUp, x1, y1, value);
+            app_flush(a);
+        };
+        // a finger's drag and taps over the grid, with each tool: no cell, no undo step
+        for tool in ["pencil", "eraser", "fill", "picker"] {
+            pixel_tap(&mut a, &format!("tool.{tool}"));
+            assert_eq!(probe(&a, "tool"), tool, "a finger's tap on a tool picks it");
+            finger_drag(&mut a, 0);
+            finger_drag(&mut a, TOUCH_F_BROAD);
+            let q = pt(&a, "cell.7.7");
+            finger(&mut a, InType::TouchDown, q.0, q.1);
+            finger(&mut a, InType::TouchUp, q.0, q.1);
+            app_flush(&mut a);
+            assert_eq!((probe(&a, "count"), probe(&a, "undo"), probe(&a, "tool")), ("0".into(), "0".into(), tool.into()), "{tool}");
+        }
+        // a palm-sized finger taps no control; nor does a finger the touch layer cancels, nor one turned palm-sized
+        let er = pt(&a, "tool.eraser");
+        finger_v(&mut a, InType::TouchDown, er.0, er.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchUp, er.0, er.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchDown, er.0, er.1, 0);
+        finger_v(&mut a, InType::TouchUp, -10000.0, -10000.0, TOUCH_F_CANCEL);
+        finger_v(&mut a, InType::TouchDown, er.0, er.1, 0);
+        finger_v(&mut a, InType::TouchMove, er.0, er.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchUp, er.0, er.1, 0);
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "tool"), "picker");
+        pixel_tap(&mut a, "tool.pencil");
+        assert_eq!(probe(&a, "tool"), "pencil");
+        // the pen paints, one undo step for its stroke, a palm landing on the grid while it draws (then cancelled)
+        // leaving the stroke going
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 2000);
+        pen_event(&mut a, InType::PenMove, false, (x0 + x1) / 2.0, y0, 2050);
+        let q = pt(&a, "cell.10.12");
+        finger_v(&mut a, InType::TouchDown, q.0, q.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchMove, q.0 + 40.0, q.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchUp, -10000.0, -10000.0, TOUCH_F_CANCEL);
+        pen_event(&mut a, InType::PenMove, false, x1, y1, 2100);
+        pen_event(&mut a, InType::PenUp, false, x1, y1, 2150);
+        app_flush(&mut a);
+        assert_eq!((probe(&a, "count"), probe(&a, "undo")), ("19".into(), "1".into()), "cells 2..=20 of row 5, one step");
+        assert_eq!((probe(&a, "cell.10.12"), probe(&a, "cell.11.12")), ("0".into(), "0".into()), "the palm painted nothing");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The 2.4 features' actions (the owner on 2.4.0-beta.1: "make sure that the controls are wireable for any newer
+    // features"), each from a key as its button or its card does it: the selection bar's six with ink selected (and
+    // none without), Stickers opening and closing its sheet, Save pen the picker with its keyboard, the saved pens
+    // stepped through and round, the Spray's pattern, Gray ink.
+    #[test]
+    fn the_2_4_features_act_from_a_key() {
+        let root = fhold_root("actions-2-4");
+        let mut a = fshape_app();
+        // the selection's: nothing without a selection
+        for act in SHORTCUT_SAVE_STICKER..=SHORTCUT_APPLY_PEN {
+            assert!(!editor_shortcut(&mut a, act), "{}", action_label(act));
+        }
+        sticker_word(&mut a);
+        let box0 = ed_ref(&a).sel.box_;
+        let depth = undo_depth(&mut a);
+        assert!(editor_shortcut(&mut a, SHORTCUT_ROTATE_RIGHT));
+        app_flush(&mut a);
+        let b = ed_ref(&a).sel.box_;
+        assert!((b.w - box0.h).abs() <= 2 && (b.h - box0.w).abs() <= 2, "a quarter turn: {box0:?} to {b:?}");
+        assert_eq!(sel_probe(&a, "sel_turn").as_deref(), Some("right"));
+        assert!(undo_depth(&mut a) > depth, "an undo step");
+        assert!(editor_shortcut(&mut a, SHORTCUT_ROTATE_LEFT));
+        assert_eq!(sel_probe(&a, "sel_turn").as_deref(), Some("none"));
+        assert!(editor_shortcut(&mut a, SHORTCUT_FLIP_H));
+        assert_eq!(sel_probe(&a, "sel_turn").as_deref(), Some("flip-h"));
+        assert!(editor_shortcut(&mut a, SHORTCUT_FLIP_V));
+        assert_eq!(sel_probe(&a, "sel_turn").as_deref(), Some("half"));
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        assert!(canvas_fresh(&a));
+        // Apply pen: greyed while no selected stroke would change, then the pen in use's
+        for t in 0..TOOL_COUNT {
+            tool_params_default(ToolKind(t as i32), &mut a.settings.tools[t]);
+        }
+        (a.settings.current_tool, a.settings.draw_tool) = (TOOL_BALLPOINT, TOOL_BALLPOINT);
+        let restyle = sel_probe(&a, "sel_restyle").unwrap();
+        assert_eq!(editor_shortcut(&mut a, SHORTCUT_APPLY_PEN), restyle == "1");
+        (a.settings.current_tool, a.settings.draw_tool) = (TOOL_MARKER, TOOL_MARKER);
+        assert_eq!(sel_probe(&a, "sel_restyle").as_deref(), Some("1"));
+        let d = undo_depth(&mut a);
+        assert!(editor_shortcut(&mut a, SHORTCUT_APPLY_PEN));
+        app_flush(&mut a);
+        assert_eq!(undo_depth(&mut a), d + 1);
+        assert!(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|x| stroke_is_ink(x)).all(|x| x.tool == TOOL_MARKER));
+        // Save sticker: its naming keyboard, as the bar's button
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVE_STICKER));
+        assert_eq!(ed_probe(&mut a, "modal"), "sticker-name");
+        sticker_name_key(&mut a, "done");
+        assert_eq!(stickers_list().len(), 1);
+        sel_off(&mut a);
+        // Stickers: its sheet, closed by the same action; another menu's opens that one in its place
+        assert!(editor_shortcut(&mut a, SHORTCUT_STICKERS));
+        assert!(ed_ref(&a).stk.open);
+        assert!(editor_shortcut(&mut a, SHORTCUT_STICKERS));
+        assert!(!ed_ref(&a).stk.open);
+        assert!(editor_shortcut(&mut a, SHORTCUT_STICKERS));
+        assert!(editor_shortcut(&mut a, SHORTCUT_TOOL_PICKER));
+        assert!(!ed_ref(&a).stk.open && ed_ref(&a).tools_open);
+        assert!(editor_shortcut(&mut a, SHORTCUT_CLOSE_MENU));
+        assert!(!ed_ref(&a).tools_open);
+        // Save pen: the picker and its keyboard (Done saves the pen in use under the name offered); with the
+        // picker up, its keyboard over it; never for the eraser
+        (a.settings.current_tool, a.settings.draw_tool) = (TOOL_BALLPOINT, TOOL_BALLPOINT);
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVE_PEN));
+        assert!(ed_ref(&a).tools_open && ed_ref(&a).sp_kb.open);
+        assert_eq!(ed_probe(&mut a, "keyboard"), "Name the saved pen");
+        assert!(app_type_text(&mut a, KbInput::Done));
+        app_flush(&mut a);
+        assert_eq!(settings_saved_count(&a.settings), 1);
+        (a.settings.current_tool, a.settings.draw_tool) = (TOOL_MARKER, TOOL_MARKER);
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVE_PEN), "with the picker up");
+        assert!(ed_ref(&a).sp_kb.open);
+        assert!(app_type_text(&mut a, KbInput::Done));
+        app_flush(&mut a);
+        assert_eq!(settings_saved_count(&a.settings), 2);
+        assert!(editor_shortcut(&mut a, SHORTCUT_CLOSE_MENU));
+        a.settings.current_tool = TOOL_ERASER;
+        assert!(!editor_shortcut(&mut a, SHORTCUT_SAVE_PEN) && !ed_ref(&a).tools_open, "no saved pen is an eraser");
+        // the saved pens: the next after the one in use, round; the previous; none in use: the first or the last
+        let (p1, p2) = (a.settings.saved[0].id, a.settings.saved[1].id);
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVED_PEN_NEXT));
+        assert!(settings_saved_in_use(&a.settings, p1) && a.settings.current_tool == TOOL_BALLPOINT);
+        assert_eq!(a.toast.as_str(), a.settings.saved[0].name.as_str());
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVED_PEN_NEXT));
+        assert!(settings_saved_in_use(&a.settings, p2) && a.settings.current_tool == TOOL_MARKER);
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVED_PEN_NEXT));
+        assert!(settings_saved_in_use(&a.settings, p1), "round to the first");
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVED_PEN_PREV));
+        assert!(settings_saved_in_use(&a.settings, p2), "round to the last");
+        a.settings.current_tool = TOOL_ERASER;
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVED_PEN_PREV));
+        assert!(settings_saved_in_use(&a.settings, p2), "none in use: the last");
+        // the Spray's pattern: the next, round, for its new strokes; the pen in use stays
+        let tool = a.settings.current_tool;
+        brush_spray_pattern_set(TIP_SPRAY_FLECKS);
+        a.settings.spray_pattern = TIP_SPRAY_FLECKS;
+        assert!(editor_shortcut(&mut a, SHORTCUT_SPRAY_PATTERN));
+        assert_eq!((a.settings.spray_pattern, brush_spray_pattern()), (TIP_SPRAY_BLOTS, TIP_SPRAY_BLOTS));
+        assert_eq!(a.toast.as_str(), "Spray: Blots");
+        assert!(editor_shortcut(&mut a, SHORTCUT_SPRAY_PATTERN));
+        assert_eq!((a.settings.spray_pattern, a.toast.as_str()), (TIP_SPRAY_MIST, "Spray: Mist"));
+        assert_eq!(a.settings.current_tool, tool);
+        // Gray ink: Dots and Smooth in turn, the page drawn again in it
+        let was = a.settings.gray_ink;
+        assert!(editor_shortcut(&mut a, SHORTCUT_GRAY_INK));
+        assert_eq!(a.settings.gray_ink, 1 - was);
+        assert_eq!(a.toast.as_str(), if was == 0 { "Gray ink: Dots" } else { "Gray ink: Smooth" });
+        assert!(canvas_fresh(&a));
+        assert!(editor_shortcut(&mut a, SHORTCUT_GRAY_INK));
+        assert_eq!(a.settings.gray_ink, was);
+        gray_ink_set(GrayInk::from_index(was));
+        brush_spray_pattern_set(TIP_SPRAY_MIST);
+        // none saved: a toast says so
+        a.settings.nsaved = 0;
+        assert!(editor_shortcut(&mut a, SHORTCUT_SAVED_PEN_NEXT));
+        assert_eq!(a.toast.as_str(), "No saved pens yet. Save one in the tool picker.");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -23486,7 +24118,7 @@ mod tests {
         assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
         assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "restyled");
         // Save sticker: the white base with it
-        tap_bar(&mut a, SelBtn::SaveSticker, 6000);
+        save_sticker_done(&mut a, 6000);
         let list = stickers_list();
         assert_eq!(list.len(), 1);
         let sg = sticker_read(&list[0].file).unwrap();
@@ -23743,9 +24375,12 @@ mod tests {
         assert_eq!(a.toast.as_str(), tr(K_READONLY_MSG));
         assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
         assert_eq!(undo_depth(&mut a), depth);
-        // Save sticker
+        // Save sticker: its naming keyboard on "Pixel art 1", which Done keeps
         app_toast_dismiss(&mut a);
         pixel_tap(&mut a, "save");
+        assert_eq!((ed_probe(&mut a, "keyboard"), ed_probe(&mut a, "text"), ed_probe(&mut a, "modal")), ("Name the sticker".into(), "Pixel art 1".into(), "sticker-name".into()));
+        sticker_name_key(&mut a, "done");
+        assert!(ed_ref(&a).pix.open && !ed_ref(&a).stn.kb.open, "the editor stays");
         assert!(a.toast.as_str().contains("Pixel art 1"), "{}", a.toast.as_str());
         let list = stickers_list();
         assert_eq!(list.len(), 1);

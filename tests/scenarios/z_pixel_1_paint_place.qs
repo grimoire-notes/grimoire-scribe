@@ -3,9 +3,9 @@
 # rust-only
 # Pixel art (issue #406): the pixel editor from the Stickers sheet's New pixel art, a sheet over the whole screen. The
 # pen paints cells, the white swatch paints white, a gray swatch its gray; fill floods the empty cells and Undo takes
-# it back; the picker takes a cell's gray. The fast refreshes are cleaned once the pen has gone. Save sticker saves
-# "Pixel art 1"; Place puts the piece on the page, selected with its white base (under its painted cells), one undo
-# step that Undo takes away.
+# it back; the picker takes a cell's gray. The fast refreshes are cleaned once the pen has gone. Save sticker opens
+# its naming keyboard (2.4) on "Pixel art 1", whose Done saves it so; Place puts the piece on the page, selected with
+# its white base (under its painted cells), one undo step that Undo takes away.
 # The `pixel` action opens it again, on an empty grid (the piece was placed), and Back closes it.
 # (the clock corner held still: its minute's refresh would land among the counted ones)
 clock 1700000000
@@ -66,6 +66,12 @@ expect pixel.worn is 0
 shot 01-cleaned
 pentap panel pixel.save
 wait 300
+expect editor.modal is sticker-name
+expect editor.text is Pixel art 1
+expect stickers.count is 0
+pentap panel stickername.key.done
+wait 300
+expect editor.modal is pixel
 expect stickers.count is 1
 expect toast has Pixel art 1
 pentap panel pixel.place

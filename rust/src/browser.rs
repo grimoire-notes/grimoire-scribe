@@ -969,6 +969,12 @@ impl Browser {
     /// Downloads and the Kindle's fonts have the folder that GRIMOIRE_PLACE_DOCUMENTS, GRIMOIRE_PLACE_DOWNLOADS and
     /// GRIMOIRE_PLACE_FONTS name off the Kindle, when set (None, no such place, when set empty:
     /// `fsview_place_folder`). The labels and the runner's names stay the same.
+    /// Grimoire's Notes folder as Files names it, where New text note makes its notes (#405; the new-note action's,
+    /// 2.4): None when Grimoire's folder is outside the storage, or Files has not opened on one.
+    pub fn notes_path(&self) -> Option<StoragePath> {
+        self.place_path(PlaceKind::Notes)
+    }
+
     fn place_path(&self, k: PlaceKind) -> Option<StoragePath> {
         let &(_, own, name) = PLACES.iter().find(|p| p.0 == k)?;
         if !own {

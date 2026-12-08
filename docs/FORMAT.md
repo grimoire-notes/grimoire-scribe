@@ -1854,8 +1854,9 @@ ordinary ink once placed: nothing on a page says it came from one.
   16 floor markers (of layers 1 to 255; a lasso group has one a floor, a few at most; a user layer's marker, ext[2]
   bit 4, is one of them): with more it does not read. Nor does one holding a landing marker (bits 4 and 5), which
   only a page's writer puts last: a sticker's strokes are read as written, the landing marker not taken out.
-- Its name is its file's name without `.qpg`. Save sticker names it "Sticker N", N the lowest free from 1 (the words
-  in the language in use). A name is cleaned: characters that draw as nothing or turn text (format characters,
+- Its name is its file's name without `.qpg`. Save sticker asks for it (2.4), offering "Sticker N", N the
+  lowest free from 1, or for pixel art "Pixel art N" (the words in the language in use), which a name typed replaces;
+  nothing typed saves under the name offered. A name is cleaned: characters that draw as nothing or turn text (format characters,
   direction marks, invisible fillers, joiners, selectors: as from a PDF's name sent from the Share page) go and a
   line or paragraph separator becomes a space, which is also how a name is shown (its tile, Rename's keyboard); then
   for FAT, `\ / : * ? " < > |` and control characters become `-`, dots and white space at either end go, at most 96

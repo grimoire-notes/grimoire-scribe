@@ -406,6 +406,8 @@ pub struct PixelEd {
     card_rect: Rect,
     hits: HitList,
     press: Press,
+    /// the press is the pen's (else a finger's, on a control): a hand's contacts leave the pen's alone
+    press_pen: bool,
     pressed: Option<Rect>,
     /// a gesture on the grid: the grid before it (an undo step if it changed anything), the cell last painted,
     /// whether it empties cells (the Eraser, or the pen's eraser end)
@@ -883,9 +885,13 @@ fn pixel_worn(p: &mut PixelEd, r: Rect, now: u32) {
     p.wear_at = now;
 }
 
-/// Pointer phase 0 down / 1 move / 2 up (pen or finger; the pen's eraser end empties cells whatever the tool). A
-/// finger coming down while the pen is near is the hand that holds it, and does nothing. The cells a Fast result
-/// painted are counted for the clean that pixel_tick asks for after the pause.
+/// Pointer phase 0 down / 1 move / 2 up (the pen's eraser end empties cells whatever the tool). Only the pen paints
+/// (2.4, the owner on 2.4.0-beta.1: "palm rejection or just off for hand inputs"): a finger or a palm on the grid
+/// paints, erases, fills and picks nothing, as a finger never inks a notebook page. A finger taps the editor's
+/// controls as before, unless the panel calls it palm-sized (TOUCH_F_BROAD, at its down or on a move: no tap, as the
+/// kit hosts take it), or it came down while the pen is near (the hand that holds it), or the touch layer cancels it
+/// (the pen came, a second finger). While the pen's contact is down, a hand's contacts change nothing of it. The cells
+/// a Fast result painted are counted for the clean that pixel_tick asks for after the pause.
 pub fn pixel_pointer(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResult {
     let r = pointer_in(p, a, phase, ev);
     if let PxResult::Fast(f) = r {
@@ -900,25 +906,47 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     }
     let (x, y, t) = (ev.x, ev.y, ev.t_ms);
     let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp);
+    // (a palm landing while the pen draws, or the finger the pen's coming cancels: the pen's gesture goes on)
+    if !pen && p.press.down && p.press_pen {
+        return PxResult::None;
+    }
+    let broad = !pen && ev.value & TOUCH_F_BROAD != 0;
     if phase == 0 {
-        if !pen && p.pen_near {
+        let on_grid = p.card == Card::None && rect_contains(p.gridr, x as i32, y as i32);
+        if !pen && (p.pen_near || broad || on_grid) {
             p.press.down = false;
             return PxResult::None;
         }
+        // (the pen down while a finger's press shows: that press let go, untapped)
+        let released = if pen { app_press_release(a, &mut p.pressed) } else { RECT_EMPTY };
         press_begin(&mut p.press, x, y, t);
+        p.press_pen = pen;
         p.before = None;
-        if p.card == Card::None && rect_contains(p.gridr, x as i32, y as i32) {
+        let r = if on_grid {
             let cell = cell_at(p, x, y);
-            return grid_down(p, a, cell, pen && ev.eraser);
-        }
-        if let Some(&h) = find_hit(p, x, y) {
-            app_press_feedback(a, h.r);
-            p.pressed = Some(h.r);
-        }
-        return PxResult::None;
+            grid_down(p, a, cell, pen && ev.eraser)
+        } else {
+            if let Some(&h) = find_hit(p, x, y) {
+                app_press_feedback(a, h.r);
+                p.pressed = Some(h.r);
+            }
+            PxResult::None
+        };
+        return match r {
+            _ if rect_is_empty(released) => r,
+            PxResult::Fast(f) | PxResult::Ui(f) => PxResult::Ui(rect_union(f, released)),
+            PxResult::None => PxResult::Ui(released),
+            r => r,
+        };
     }
     if !p.press.down {
         return PxResult::None;
+    }
+    // A finger's press on a control the panel now calls palm-sized, or one the touch layer cancels: let go, untapped.
+    if !pen && (broad || touch_cancelled(ev)) {
+        p.press.down = false;
+        let released = app_press_release(a, &mut p.pressed);
+        return if rect_is_empty(released) { PxResult::None } else { PxResult::Ui(released) };
     }
     if p.before.is_some() {
         let r = grid_move(p, a, cell_at(p, x, y));
