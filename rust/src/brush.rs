@@ -1649,8 +1649,10 @@ fn dwell_at(b: &mut BrushState, s: &PenSample) {
 /// The Spray (issue #388): blots land at the pen as time passes, SPRAY_PER_MS at full pressure, and a few more
 /// for the way the pen moves, each at a spot of its own in the cloud. So they pop in along the path as it is
 /// drawn, and build up where the pen stands still. Every blot comes from the stroke's seed and its number, so a
-/// page draws the same every time.
-const SPRAY_PER_MS: f32 = 0.45;
+/// page draws the same every time. 0.32 since the owner's ruling of 2026-12-08 ("a little too fast to pool"): 0.45
+/// through 2.4.0-beta.1, so a held spray takes about 1.4 times as long to pool, every pattern at its own share of it
+/// (spray_rate). A stroke drawn before redraws at this rate: its blots are its seed's and its time's, not kept.
+const SPRAY_PER_MS: f32 = 0.32;
 /// Where the pen stands or crawls the blots come quicker, so a held spray pools sooner: up to SPRAY_POOL_BOOST more at
 /// SPRAY_STILL_PACE mm/s and slower, none from SPRAY_MOVING_PACE mm/s.
 const SPRAY_POOL_BOOST: f32 = 0.6;
@@ -3276,6 +3278,28 @@ mod tests {
         }
         for x in 100..300 {
             assert!(c.px[(150 * W + x) as usize] < 128, "a gap at {x}: {}", c.px[(150 * W + x) as usize]);
+        }
+    }
+
+    // The Spray's rate (the owner's ruling of 2026-12-08, "a little too fast to pool"): held still a second at full
+    // pressure, each pattern lays SPRAY_PER_MS x (1 + SPRAY_POOL_BOOST) blots a millisecond times its share
+    // (spray_rate), and the touch's one: Blots 513, Mist 4609, Splatter 154, Rings 257, Flecks 769 (at 0.45 through
+    // 2.4.0-beta.1: 721, 6481, 217, 361, 1081).
+    #[test]
+    fn a_held_spray_lays_its_rate() {
+        let pats = [(TIP_SPRAY_BLOTS, 513), (TIP_SPRAY_MIST, 4609), (TIP_SPRAY_SPLATTER, 154), (TIP_SPRAY_RINGS, 257), (TIP_SPRAY_FLECKS, 769)];
+        for (tip, want) in pats {
+            let mut b = BrushState::default();
+            brush_begin(&mut b, TOOL_SPRAY, &defaults(TOOL_SPRAY), 7, 300.0);
+            b.tip = tip;
+            b.dry = true;
+            b.dab_log = Some(Vec::new());
+            let mut c = white();
+            for k in 0..=200u32 {
+                brush_add(&mut b, &mut c, &PenSample { x: 200.0, y: 150.0, pressure: 1.0, t_ms: k * 5, ..Default::default() });
+            }
+            let n = b.dab_log.as_ref().map_or(0, |l| l.len()) as i32;
+            assert!((n - want).abs() <= 1, "pattern {tip}: {n} blots in a second, wanted {want}");
         }
     }
 }

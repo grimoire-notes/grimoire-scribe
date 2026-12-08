@@ -249,8 +249,9 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // before): the marker's felt tip (variant 7), which the ink page draws in a row of its own since, and its new defaults,
 // which its other rows (variants 0 and 1) are drawn with. (The Shader's passes and the still pen, brush.rs WASH_* and
 // DWELL_*, of the same issue, are not why: no row goes back over itself, and none stands still but the pooling rows and
-// the Spray's.)
-const K_RENDER_FINGERPRINT: u64 = 0x2584_d102_948e_747e;
+// the Spray's.) And again for the Spray's rate (#432, SPRAY_PER_MS 0.45 to 0.32; 0x2584_d102_948e_747e before), whose
+// rows on the ink page lay fewer blots since.
+const K_RENDER_FINGERPRINT: u64 = 0xe654_736d_e795_24a1;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();
