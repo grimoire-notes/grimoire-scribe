@@ -16,8 +16,14 @@
 //! white; the rect they cover is flashed clean (RefreshMode::Clean) once the pen pauses, as the editor cleans what
 //! the eraser's fast refreshes leave (editor.rs du_wear_tick). No dithered preview.
 //!
-//! The piece stays while Grimoire runs: the editor opened again shows it as it was left, unless it was saved or
-//! placed since its last change, when it opens on an empty grid of the same size.
+//! Nothing it holds is lost (2.4, the owner on 2.4.0-beta.1: "should someone spend 30 minutes on a sticker only to
+//! accidentally press "place" with palm ... their progress will die"). The piece is a draft, root/pixel-draft.txt
+//! (docs/FORMAT.md, Pixel art draft): written atomically whenever the editor closes for any reason (Close, Back,
+//! Place, a notebook or Grimoire closing: editor_save_now) and DRAFT_SAVE_MS after its last change, and read at the
+//! editor's first opening after a start. The editor opens on it every time: Place and Save sticker leave it as it is,
+//! so the user can go straight back and keep working; only New (an undo step) empties it. The undo steps stay in
+//! memory only. And a finger's tap on the controls waits PEN_HAND_MS after the pen (pointer_in): the palm of the hand
+//! lifting off the last stroke taps nothing.
 
 use crate::prelude::*;
 use std::collections::VecDeque;
@@ -35,6 +41,22 @@ pub const PIX_UNDO_MAX: usize = 100;
 const PIX_FIRST: i32 = 32;
 /// Place and Save sticker make the piece as large as fits this share of the view each way (cells of whole steps).
 const FIT_SHARE: f32 = 0.8;
+/// A finger taps none of the editor's controls while the pen is in range, nor this long after its last sign (the
+/// later of its stroke's lift and its leaving range), measured with now_ms(). The hand that writes lifts off its last
+/// stroke with the pen and its palm together: the pen leaves range within a few hundred ms, and the palm's heel,
+/// which lies right over Place, Save sticker and Close at the bottom, comes off the glass in that same motion (the
+/// owner on 2.4.0-beta.1: Place "accidentally pressed FREQUENTLY"). The notebook's finger hold waits FHOLD_PEN_MS
+/// (500 ms) after the pen leaves range for the same hand; the bottom row under the heel takes 200 ms more. A finger
+/// meant for a control comes later than that: the pen laid down, the hand moved and aimed. A pen's tap is never held
+/// back. (The panel's palm size, TOUCH_F_BROAD, is not set on the devices: nothing calls touchgest_set_palm_major.)
+pub const PEN_HAND_MS: u32 = 700;
+/// The piece is written to its draft this long after its last change, with no contact down (and at every close): a
+/// pause in the drawing, never during a stroke, at most one write in this time.
+pub const DRAFT_SAVE_MS: u32 = 2000;
+/// The draft's file and its largest size (128 rows of 128 cells and their line ends, and the two header lines).
+const DRAFT_NAME: &str = "pixel-draft.txt";
+const DRAFT_MAX_BYTES: usize = 32 * 1024;
+const DRAFT_MAGIC: &str = "grimoire pixel draft 1";
 
 /// A piece: w x h cells, row after row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -396,8 +418,9 @@ pub struct PixelEd {
     undo: VecDeque<PixGrid>,
     redo: Vec<PixGrid>,
     card: Card,
-    /// saved or placed since its last change: opened again, it starts on an empty grid
-    output: bool,
+    /// changed since the draft was last written, and when (now_ms)
+    dirty: bool,
+    edited_at: u32,
     /// as last drawn: the whole of it, where the grid may go, the grid and a cell's side (screen px), the card
     rect: Rect,
     area: Rect,
@@ -417,9 +440,10 @@ pub struct PixelEd {
     /// the screen rect of the fast refreshes not cleaned yet, and when the last was added (now_ms)
     wear: Rect,
     wear_at: u32,
-    /// the pen near the screen (hovering), and when it left
+    /// the pen near the screen (hovering), when it left, and when its last contact lifted (now_ms)
     pen_near: bool,
     pen_left: u32,
+    pen_up: u32,
 }
 
 // The value the swatch paints a cell with.
@@ -440,17 +464,14 @@ fn value_gray(v: u8) -> u8 {
     }
 }
 
-/// Opens it: on the piece as it was left, or on an empty grid of its size when that was saved or placed since its
-/// last change.
+/// Opens it, on the piece as it was left: at the first opening after a start, the draft's (pixel_draft_read). New
+/// starts another piece.
 pub fn pixel_open(p: &mut PixelEd) {
     if !p.started {
         *p = PixelEd { started: true, swatch: 15, ..Default::default() };
-    }
-    if p.output {
-        p.grid = PixGrid::new(p.grid.w, p.grid.h);
-        p.undo.clear();
-        p.redo.clear();
-        p.output = false;
+        if let Some(g) = pixel_draft_read() {
+            p.grid = g;
+        }
     }
     p.open = true;
     p.card = Card::None;
@@ -459,8 +480,15 @@ pub fn pixel_open(p: &mut PixelEd) {
     qlog!("pixel: the editor opened on %dx%d (%d cells painted)", p.grid.w, p.grid.h, p.grid.count() as i32);
 }
 
-/// Closes it, the piece kept for the next opening.
+/// Closes it (Close, Back, Place, a notebook closing), the piece kept for the next opening and written to its draft
+/// (a gesture under way an undo step first).
 pub fn pixel_close(p: &mut PixelEd) {
+    if let Some(before) = p.before.take() {
+        if before != p.grid {
+            push_undo(p, before);
+        }
+    }
+    pixel_draft_save(p);
     p.open = false;
     p.card = Card::None;
     p.before = None;
@@ -470,9 +498,103 @@ pub fn pixel_close(p: &mut PixelEd) {
     hits_clear(&mut p.hits);
 }
 
-/// The piece was saved or placed: opened again, the editor starts on an empty grid (unless it changes first).
-pub fn pixel_output(p: &mut PixelEd) {
-    p.output = true;
+// ---- the draft (2.4: docs/FORMAT.md, Pixel art draft) ----
+
+/// root/pixel-draft.txt.
+pub fn pixel_draft_path() -> String {
+    format!("{}/{}", store_root(), DRAFT_NAME)
+}
+
+// A cell's character in the draft: '.' empty, 1 to 9 and a to f the grays 1 to 15, w white.
+fn draft_char(v: u8) -> u8 {
+    match v {
+        0 => b'.',
+        1..=9 => b'0' + v,
+        10..=15 => b'a' + (v - 10),
+        _ => b'w',
+    }
+}
+
+fn draft_value(c: u8) -> Option<u8> {
+    Some(match c {
+        b'.' => 0,
+        b'1'..=b'9' => c - b'0',
+        b'a'..=b'f' => c - b'a' + 10,
+        b'w' => PIX_WHITE,
+        _ => return None,
+    })
+}
+
+/// The draft's bytes for g: the magic line, "W H", then a line of W characters for each of its H rows.
+pub fn pixel_draft_bytes(g: &PixGrid) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 + ((g.w + 1) * g.h) as usize);
+    out.extend_from_slice(format!("{DRAFT_MAGIC}\n{} {}\n", g.w, g.h).as_bytes());
+    for row in g.cells.chunks(g.w.max(1) as usize) {
+        out.extend(row.iter().map(|&v| draft_char(v)));
+        out.push(b'\n');
+    }
+    out
+}
+
+/// A draft's grid from its bytes, or None when they are not one: another first line, a size outside PIX_MIN..PIX_MAX,
+/// a row of another length, a character that is no cell, rows missing or left over.
+pub fn pixel_draft_parse(b: &[u8]) -> Option<PixGrid> {
+    let text = std::str::from_utf8(b).ok()?;
+    let mut lines = text.strip_suffix('\n').unwrap_or(text).split('\n');
+    if lines.next()? != DRAFT_MAGIC {
+        return None;
+    }
+    let (w, h) = lines.next()?.split_once(' ')?;
+    let (w, h): (i32, i32) = (w.parse().ok()?, h.parse().ok()?);
+    if !(PIX_MIN..=PIX_MAX).contains(&w) || !(PIX_MIN..=PIX_MAX).contains(&h) {
+        return None;
+    }
+    let mut g = PixGrid::new(w, h);
+    for y in 0..h {
+        let row = lines.next()?.as_bytes();
+        if row.len() != w as usize {
+            return None;
+        }
+        for (x, &c) in row.iter().enumerate() {
+            g.cells[(y * w) as usize + x] = draft_value(c)?;
+        }
+    }
+    lines.next().is_none().then_some(g)
+}
+
+/// The draft as it is on disk, or None (there is none, it is too large, a link or a folder, or it does not read: the
+/// editor then starts on an empty grid, and its next write replaces it).
+pub fn pixel_draft_read() -> Option<PixGrid> {
+    let b = read_file_max(&pixel_draft_path(), DRAFT_MAX_BYTES)?;
+    let g = pixel_draft_parse(&b);
+    match &g {
+        Some(g) => qlog!("pixel: the draft read (%dx%d, %d cells painted)", g.w, g.h, g.count() as i32),
+        None => qlog!("pixel: the draft does not read (%d bytes): an empty grid", b.len() as i32),
+    }
+    g
+}
+
+/// The piece written to its draft when it changed since the last write, a gesture under way included (atomically: a
+/// .tmp, fsync, rename, so a crash mid-write leaves the draft before it). False when the write failed (tried again
+/// DRAFT_SAVE_MS later). Grimoire saving everything (editor_save_now, editor_suspend, editor_leave) writes it too.
+pub fn pixel_draft_save(p: &mut PixelEd) -> bool {
+    if !p.dirty && p.before.as_ref().is_none_or(|b| *b == p.grid) {
+        return true;
+    }
+    if write_file_atomic(&pixel_draft_path(), &pixel_draft_bytes(&p.grid)) != 0 {
+        qlog!("pixel: the draft not written");
+        p.edited_at = now_ms();
+        return false;
+    }
+    p.dirty = false;
+    qlog!("pixel: the draft written (%dx%d, %d cells painted)", p.grid.w, p.grid.h, p.grid.count() as i32);
+    true
+}
+
+// The piece changed (an undo step, an undo or a redo): its draft is due.
+fn edited(p: &mut PixelEd) {
+    p.dirty = true;
+    p.edited_at = now_ms();
 }
 
 /// Back, Go back or Close menu: the card over the grid goes, if one is up (true; draw it again); else false, for the
@@ -571,7 +693,15 @@ fn draw_history(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
     let (u, r, n) = (!p.undo.is_empty(), !p.redo.is_empty(), p.grid.count() > 0);
     button(p, c, rs[0], IconKind::Undo, "", st(u), H_UNDO, 0);
     button(p, c, rs[1], IconKind::Redo, "", st(r), H_REDO, 0);
-    button(p, c, rs[2], IconKind::Broom, "", st(n), H_CLEAR, 0);
+    button(p, c, rs[2], IconKind::None, new_label(), st(n), H_CLEAR, 0);
+}
+
+// New's word (its button's width follows it upright).
+fn new_label() -> &'static str {
+    // TRANSLATORS: the pixel editor's button beside Undo and Redo (about 240 px at 44 px; wider takes room from the
+    // grid sizes): empties the grid to start a new piece. The editor otherwise always opens on the last piece, kept as
+    // a draft (Place and Save sticker keep it too); Undo brings the emptied piece back.
+    c_("pixel", "New")
 }
 
 fn draw_tools(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
@@ -597,7 +727,7 @@ fn draw_swatches(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
 
 fn draw_outputs(p: &mut PixelEd, c: &mut Canvas, close: Rect, save: Rect, place: Rect) {
     // TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
-    // the editor (the piece is kept for its next opening while Grimoire runs).
+    // the editor (the piece is kept, as a draft, for its next opening).
     button(p, c, close, IconKind::None, c_("pixel", "Close"), ButtonStyle::Plain, H_CLOSE, 0);
     // TRANSLATORS: the pixel editor's: saves the piece into the sticker library (the Stickers sheet), as "Pixel art 1".
     button(p, c, save, IconKind::None, c_("pixel", "Save sticker"), ButtonStyle::Plain, H_SAVE, 0);
@@ -696,7 +826,9 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
     if portrait {
         let top = Rect { h: bh, ..in_ };
         let iw = bh;
-        let hist = Rect { x: top.x + top.w - 3 * iw - 2 * gap, w: 3 * iw + 2 * gap, ..top };
+        // (Undo and Redo icons, then New as wide as its word needs, at least two icons)
+        let nw = ui_button_need_w(bh, IconKind::None, new_label(), ButtonStyle::Plain).min(top.w / 4).max(2 * iw);
+        let hist = Rect { x: top.x + top.w - 2 * iw - nw - 2 * gap, w: 2 * iw + nw + 2 * gap, ..top };
         let sizes = Rect { w: hist.x - top.x - 2 * gap, ..top };
         let bottom = Rect { y: in_.y + in_.h - bh, h: bh, ..in_ };
         let sw = ((in_.w - 15 * sgap) / 16).min(ui_px(110.0));
@@ -706,7 +838,9 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
         (p.gridr, p.cs) = grid_geom(p.area, p.grid.w, p.grid.h);
         draw_grid(p, c);
         draw_sizes(p, c, &row(sizes, 4, gap));
-        draw_history(p, c, &row(hist, 3, gap));
+        let undo = Rect { w: iw, ..hist };
+        let redo = Rect { x: undo.x + iw + gap, ..undo };
+        draw_history(p, c, &[undo, redo, Rect { x: redo.x + iw + gap, w: nw, ..hist }]);
         draw_tools(p, c, &row(tools, 4, gap));
         draw_swatches(p, c, &row(swr, 16, sgap));
         let bs = row(bottom, 3, gap);
@@ -759,7 +893,7 @@ fn push_undo(p: &mut PixelEd, before: PixGrid) {
         p.undo.pop_front();
     }
     p.redo.clear();
-    p.output = false;
+    edited(p);
 }
 
 // A resize to w x h, one undo step.
@@ -906,6 +1040,9 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     }
     let (x, y, t) = (ev.x, ev.y, ev.t_ms);
     let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp);
+    if pen && phase == 2 {
+        p.pen_up = now_ms();
+    }
     // (a palm landing while the pen draws, or the finger the pen's coming cancels: the pen's gesture goes on)
     if !pen && p.press.down && p.press_pen {
         return PxResult::None;
@@ -913,7 +1050,7 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     let broad = !pen && ev.value & TOUCH_F_BROAD != 0;
     if phase == 0 {
         let on_grid = p.card == Card::None && rect_contains(p.gridr, x as i32, y as i32);
-        if !pen && (p.pen_near || broad || on_grid) {
+        if !pen && (pen_hand(p, now_ms()) || broad || on_grid) {
             p.press.down = false;
             return PxResult::None;
         }
@@ -942,8 +1079,9 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     if !p.press.down {
         return PxResult::None;
     }
-    // A finger's press on a control the panel now calls palm-sized, or one the touch layer cancels: let go, untapped.
-    if !pen && (broad || touch_cancelled(ev)) {
+    // A finger's press on a control the panel now calls palm-sized, or one the touch layer cancels, or one the pen came
+    // near during (its hand's, PEN_HAND_MS): let go, untapped.
+    if !pen && (broad || touch_cancelled(ev) || (phase == 2 && pen_hand(p, now_ms()))) {
         p.press.down = false;
         let released = app_press_release(a, &mut p.pressed);
         return if rect_is_empty(released) { PxResult::None } else { PxResult::Ui(released) };
@@ -978,6 +1116,28 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     }
 }
 
+// The pen in range, or its last sign (its stroke's lift, its leaving range) under PEN_HAND_MS before `now`: a finger
+// now is the hand that holds it, and taps nothing.
+fn pen_hand(p: &PixelEd, now: u32) -> bool {
+    let recent = |t: u32| t != 0 && now.wrapping_sub(t) < PEN_HAND_MS;
+    p.pen_near || recent(p.pen_up) || recent(p.pen_left)
+}
+
+/// The pen's range as the editor saw it while this was closed, at its opening: its comings and goings reach
+/// pixel_hover only while it is open, so a pen that was in range at its last closing (a pen's tap on Place) and has
+/// gone since no longer holds the fingers back, and one in range now does.
+pub fn pixel_pen_sync(p: &mut PixelEd, near: bool) {
+    p.pen_near = near;
+}
+
+/// Tests: the pen's last lift and leaving range as if `ms` ago (the window measured without waiting).
+#[cfg(test)]
+pub fn pixel_pen_ago(p: &mut PixelEd, ms: u32) {
+    let t = now_ms().wrapping_sub(ms);
+    p.pen_up = if p.pen_up != 0 { t } else { 0 };
+    p.pen_left = if p.pen_left != 0 { t } else { 0 };
+}
+
 // The hit at (x, y) that may be tapped now: with a card up, only the card's.
 fn find_hit(p: &PixelEd, x: f32, y: f32) -> Option<&Hit> {
     let card = p.card != Card::None;
@@ -995,6 +1155,10 @@ fn tap(p: &mut PixelEd, a: &mut App) -> PxResult {
     if !press_is_tap(&p.press, h.r) {
         return PxResult::None;
     }
+    // (a finger's Place, Close or Clear: down and lift on it without sliding, so a palm sliding over taps none)
+    if !p.press_pen && p.press.moved && matches!(h.id, H_PLACE | H_CLOSE | H_CLEAR) {
+        return PxResult::None;
+    }
     match h.id {
         H_SIZE if (h.arg as usize) < PIX_SIZES.len() => {
             let n = PIX_SIZES[h.arg as usize];
@@ -1004,12 +1168,12 @@ fn tap(p: &mut PixelEd, a: &mut App) -> PxResult {
         H_UNDO => {
             let Some(g) = p.undo.pop_back() else { return PxResult::None };
             p.redo.push(std::mem::replace(&mut p.grid, g));
-            p.output = false;
+            edited(p);
         }
         H_REDO => {
             let Some(g) = p.redo.pop() else { return PxResult::None };
             p.undo.push_back(std::mem::replace(&mut p.grid, g));
-            p.output = false;
+            edited(p);
         }
         H_CLEAR => {
             if p.grid.count() == 0 {
@@ -1052,7 +1216,13 @@ fn tap(p: &mut PixelEd, a: &mut App) -> PxResult {
 /// paused (the editor's rule, du_wear_tick: with the pen near, SETTLE_NEAR_MS since the last; with it gone,
 /// SETTLE_LEFT_MS since then and since the last), never while a contact is down. None when nothing is due.
 pub fn pixel_tick(p: &mut PixelEd, now: u32) -> Option<Rect> {
-    if !p.open || rect_is_empty(p.wear) || p.press.down {
+    if !p.open || p.press.down {
+        return None;
+    }
+    if p.dirty && now.wrapping_sub(p.edited_at) >= DRAFT_SAVE_MS {
+        pixel_draft_save(p);
+    }
+    if rect_is_empty(p.wear) {
         return None;
     }
     let since = now.wrapping_sub(p.wear_at);
@@ -1067,7 +1237,8 @@ pub fn pixel_tick(p: &mut PixelEd, now: u32) -> Option<Rect> {
 /// The headless runner's "pixel.*" keys (key without the prefix; docs/SIM.md): open (1 while it is up), grid (WxH),
 /// cell.X.Y (0 empty, 1 to 15 a gray's level, 16 white), count (cells not empty), tool, swatch (0 white, 1 to 15),
 /// undo and redo (the steps waiting), card (none, custom, lose), custom (Custom's WxH while its card is up), worn (1
-/// while fast refreshes wait for their clean). None for a key it does not know.
+/// while fast refreshes wait for their clean), draft (the cells painted in root/pixel-draft.txt as it is on disk, with
+/// its size: "WxH N", or none). None for a key it does not know.
 pub fn pixel_probe(p: &PixelEd, key: &str) -> Option<String> {
     if let Some(xy) = key.strip_prefix("cell.") {
         let (x, y) = xy.split_once('.')?;
@@ -1092,12 +1263,15 @@ pub fn pixel_probe(p: &PixelEd, key: &str) -> Option<String> {
             _ => String::new(),
         },
         "worn" => (!rect_is_empty(p.wear) as i32).to_string(),
+        "draft" => read_file_max(&pixel_draft_path(), DRAFT_MAX_BYTES)
+            .and_then(|b| pixel_draft_parse(&b))
+            .map_or_else(|| "none".to_string(), |g| format!("{}x{} {}", g.w, g.h, g.count())),
         _ => return None,
     })
 }
 
 /// Where the runner's `pixel.NAME` taps (docs/SIM.md): cell.X.Y (that cell's middle), size.16, size.32, size.64,
-/// size.custom, undo, redo, clear, tool.pencil (eraser, fill, picker), swatch.N (0 white to 15 black), close, save,
+/// size.custom, undo, redo, new (or clear), tool.pencil (eraser, fill, picker), swatch.N (0 white to 15 black), close, save,
 /// place, and on a card w-8, w-1, w+1, w+8, h-8 ... h+8, ok, cancel. None for another name, one not drawn now, or with
 /// it closed.
 pub fn pixel_point(p: &PixelEd, name: &str) -> Option<(f32, f32)> {
@@ -1118,7 +1292,7 @@ pub fn pixel_point(p: &PixelEd, name: &str) -> Option<(f32, f32)> {
         "size.custom" => (H_SIZE, PIX_SIZES.len() as i32),
         "undo" => (H_UNDO, 0),
         "redo" => (H_REDO, 0),
-        "clear" => (H_CLEAR, 0),
+        "clear" | "new" => (H_CLEAR, 0),
         "close" => (H_CLOSE, 0),
         "save" => (H_SAVE, 0),
         "place" => (H_PLACE, 0),

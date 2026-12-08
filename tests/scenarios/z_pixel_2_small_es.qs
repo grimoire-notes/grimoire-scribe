@@ -7,7 +7,8 @@
 # Pixel art (issue #406) on a 1404 x 1872 screen, in Spanish, every text checked for fit: the Stickers sheet with its
 # New pixel art in the header, empty and beside Edit, upright and sideways; the pixel editor upright and sideways
 # (the grid, the size chips, the tools, the 16 swatches, Close, Save sticker and Place), its Custom card and the
-# question before cells are cropped. A piece of 64 x 64 painted and placed sideways: selected, one undo step.
+# question before cells are cropped. A piece of 64 x 64 painted and placed sideways: selected, one undo step; opened
+# again, the piece is still there (2.4: its draft).
 clock 1700000000
 wait 300
 expect size is 1404x1872
@@ -81,7 +82,7 @@ shot 05-sheet-sideways
 pentap panel stickers.pixel
 wait 300
 expect pixel.open is 1
-expect pixel.count is 0
+expect pixel.count is 2
 expect pixel.grid is 64x64
 rotate 0
 wait 500
