@@ -1,0 +1,862 @@
+//! Link to Napture: a paired computer reads this Kindle's notebooks without the Share screen.
+//!
+//! Share and Live view keep the server up only while their screen is open, and their pairing is a
+//! one-session code. A link is the opposite: a device (Napture, in another repository) pairs once,
+//! with a code shown here, and stays paired across restarts. The pair is a key, not a token, so the
+//! computer's requests are signed (HMAC-SHA256) rather than carrying a session cookie.
+//!
+//! The shape is Syncthing's, scaled down to two devices:
+//!
+//! * `link.ini` (in `grimoire/.link`) holds this Kindle's X25519 secret and the paired computers'
+//!   public keys and derived link keys; nothing else is needed to answer after a restart.
+//! * A thread announces the Kindle over UDP 47823 (`GRIMOIRE-LINK/1 {...}`) and answers probes, so
+//!   the computer never types an IP address. The thread lives only while the link is on and the
+//!   Kindle is awake.
+//! * `POST /link/pair/begin`, then a 6-digit code shown in a toast here, then
+//!   `POST /link/pair/finish`: the code authenticates an X25519 exchange, so a machine in the middle
+//!   cannot complete the pairing even though the network is plain HTTP.
+//! * Signed requests carry `X-Grimoire-Id`, `X-Grimoire-Ts`, `X-Grimoire-Nonce` and
+//!   `X-Grimoire-Sig` over the method, the path, the timestamp, the nonce and the body's SHA-256.
+//!
+//! The server side lives in httpd.rs (`HTTPD_LINK`, `/link/*`); this module owns the keys, pairs,
+//! pairing state, signatures and the discovery thread. There is no relay here: across networks the
+//! computer needs a VPN (Tailscale, say) or a relay, which is a server, not this app.
+
+use crate::prelude::*;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::SeqCst};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The UDP port the discovery announcements and probes use (both repositories agree on it).
+pub const DISCOVERY_PORT: u16 = 47823;
+const ANNOUNCEMENT_PREFIX: &str = "GRIMOIRE-LINK/1 ";
+const PROBE: &[u8] = b"GRIMOIRE-LINK-PROBE/1";
+pub const PROTOCOL_VERSION: i32 = 1;
+/// How long a shown code is good for: long enough to type on a computer, short enough to expire.
+const PAIR_LIFETIME_S: i64 = 300;
+/// A signed request's timestamp may be this far off before it is refused.
+const CLOCK_SKEW_S: i64 = 300;
+/// Nonces remembered for replay refusal; an entry older than CLOCK_SKEW_S is dropped.
+const SEEN_MAX: usize = 256;
+
+/// One paired computer.
+#[derive(Clone)]
+struct Peer {
+    id: String,
+    name: String,
+    /// the computer's X25519 public key, 32 bytes
+    pubkey: [u8; 32],
+    /// the link key both sides derived at pairing
+    key: [u8; 32],
+}
+
+/// A pairing waiting for its code.
+struct Pending {
+    session: String,
+    code: String,
+    client_id: String,
+    client_name: String,
+    client_pub: [u8; 32],
+    expires: i64,
+}
+
+struct State {
+    /// this Kindle's X25519 secret (32 bytes)
+    secret: [u8; 32],
+    id: String,
+    name: String,
+    peers: Vec<Peer>,
+    pending: Option<Pending>,
+    /// (nonce, when it was used), oldest first
+    seen: Vec<(String, i64)>,
+    /// what the app should toast next (the pairing code)
+    notice: Option<String>,
+    loaded: bool,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+static DISCOVERY: AtomicBool = AtomicBool::new(false);
+static ANNOUNCE_PORT: AtomicI32 = AtomicI32::new(8765);
+/// When the app last tried to take the server for the link (ms), so a busy port is retried every
+/// few seconds instead of every loop.
+static SERVER_TRY_MS: AtomicU32 = AtomicU32::new(0);
+
+/// True at most once every 5 s: when the app may try to start the link's server again.
+pub fn server_due(now: u32) -> bool {
+    let last = SERVER_TRY_MS.load(SeqCst);
+    if now.wrapping_sub(last) < 5000 && last != 0 {
+        return false;
+    }
+    SERVER_TRY_MS.store(now, SeqCst);
+    true
+}
+
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        *guard = Some(State {
+            secret: [0u8; 32],
+            id: String::new(),
+            name: "Kindle Scribe".to_string(),
+            peers: Vec::new(),
+            pending: None,
+            seen: Vec::new(),
+            notice: None,
+            loaded: false,
+        });
+    }
+    f(guard.as_mut().unwrap())
+}
+
+fn now_s() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+// --- Bytes: hex, base64, randomness, SPKI ------------------------------------
+
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 15) as usize] as char);
+    }
+    out
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let digit = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks(2) {
+        out.push(digit(pair[0])? << 4 | digit(pair[1])?);
+    }
+    Some(out)
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let mut acc = 0u32;
+    let mut bits = 0;
+    for c in text.bytes() {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b'\n' | b'\r' | b' ' | b'\t' => continue,
+            _ => return None,
+        } as u32;
+        acc = (acc << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn random_bytes(n: usize) -> Option<Vec<u8>> {
+    let mut out = vec![0u8; n];
+    if crate::util::random_fill(&mut out) {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// An X25519 public key as the SubjectPublicKeyInfo DER Napture sends and reads.
+const SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
+];
+
+fn spki_wrap(key: &[u8; 32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(SPKI_PREFIX.len() + 32);
+    out.extend_from_slice(&SPKI_PREFIX);
+    out.extend_from_slice(key);
+    out
+}
+
+fn spki_unwrap(der: &[u8]) -> Option<[u8; 32]> {
+    if der.len() != SPKI_PREFIX.len() + 32 || der[..SPKI_PREFIX.len()] != SPKI_PREFIX {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&der[SPKI_PREFIX.len()..]);
+    Some(key)
+}
+
+// --- HMAC-SHA256, HKDF and X25519 -------------------------------------------
+
+fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&crate::sha256::sha256(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Vec::new();
+    let mut outer = Vec::new();
+    for i in 0..64 {
+        inner.push(block[i] ^ 0x36);
+        outer.push(block[i] ^ 0x5c);
+    }
+    for part in parts {
+        inner.extend_from_slice(part);
+    }
+    outer.extend_from_slice(&crate::sha256::sha256(&inner));
+    crate::sha256::sha256(&outer)
+}
+
+fn hmac_hex(key: &[u8], parts: &[&[u8]]) -> String {
+    hex(&hmac(key, parts))
+}
+
+/// HKDF-SHA256 (RFC 5869) for one 32-byte output, as Napture's crypto.hkdfSync does it.
+fn hkdf_sha256(shared: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
+    let prk = hmac(salt, &[shared]);
+    hmac(&prk, &[info, &[0x01]])
+}
+
+fn x25519_public(secret: &[u8; 32]) -> Option<[u8; 32]> {
+    use x25519_dalek::{PublicKey, StaticSecret};
+    let secret = StaticSecret::from(*secret);
+    Some(PublicKey::from(&secret).to_bytes())
+}
+
+fn x25519_shared(secret: &[u8; 32], peer: &[u8; 32]) -> Option<[u8; 32]> {
+    use x25519_dalek::{PublicKey, StaticSecret};
+    let secret = StaticSecret::from(*secret);
+    let shared = secret.diffie_hellman(&PublicKey::from(*peer));
+    if shared.as_bytes().iter().all(|&b| b == 0) {
+        return None;
+    }
+    Some(*shared.as_bytes())
+}
+
+fn device_id(public: &[u8; 32]) -> String {
+    hex(&crate::sha256::sha256(public)[..8])
+}
+
+fn format_code(code: &str) -> String {
+    if code.len() == 6 {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
+}
+
+// --- The peer file ----------------------------------------------------------
+
+fn state_path() -> String {
+    format!("{}/.link/state", crate::store::store_root())
+}
+
+fn state_dir() -> String {
+    format!("{}/.link", crate::store::store_root())
+}
+
+fn ensure_loaded() {
+    with_state(|s| {
+        if s.loaded {
+            return;
+        }
+        s.loaded = true;
+        if let Ok(text) = std::fs::read_to_string(state_path()) {
+            for line in text.lines() {
+                let mut parts = line.splitn(5, ' ');
+                match parts.next() {
+                    Some("device") => {
+                        let id = parts.next().unwrap_or("");
+                        let secret = parts.next().unwrap_or("");
+                        let name = parts.next().unwrap_or("");
+                        if id.len() >= 16 && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                            s.id = id.to_string();
+                        }
+                        if let Some(bytes) = unhex(secret).filter(|b| b.len() == 32) {
+                            s.secret.copy_from_slice(&bytes);
+                        }
+                        if !name.is_empty() {
+                            s.name = name.to_string();
+                        }
+                    }
+                    Some("peer") => {
+                        let id = parts.next().unwrap_or("");
+                        let key = parts.next().unwrap_or("");
+                        let pubkey = parts.next().unwrap_or("");
+                        let name = parts.next().unwrap_or("Napture").trim();
+                        if id.len() < 16 || id.len() > 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                            continue;
+                        }
+                        let Some(key) = unhex(key).filter(|b| b.len() == 32) else { continue };
+                        let Some(pubkey) = unbase64(pubkey).and_then(|bytes| spki_unwrap(&bytes)) else { continue };
+                        let mut link_key = [0u8; 32];
+                        link_key.copy_from_slice(&key);
+                        s.peers.push(Peer {
+                            id: id.to_string(),
+                            name: if name.is_empty() { "Napture".to_string() } else { name.to_string() },
+                            pubkey,
+                            key: link_key,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if s.secret.iter().all(|&b| b == 0) {
+            if let Some(bytes) = random_bytes(32) {
+                s.secret.copy_from_slice(&bytes);
+            }
+        }
+        if s.id.is_empty() {
+            if let Some(public) = x25519_public(&s.secret) {
+                s.id = device_id(&public);
+            }
+        }
+        save_locked(s);
+    });
+}
+
+fn save_locked(s: &State) {
+    let Some(name) = s.name.split(|c| c == '\n' || c == '\r').next() else { return };
+    let mut text = String::new();
+    text.push_str("# Grimoire link (Napture). The secret never leaves this Kindle.\n");
+    text.push_str(&format!("device {} {} {}\n", s.id, hex(&s.secret), name));
+    for peer in &s.peers {
+        let peer_name = peer.name.split(|c| c == '\n' || c == '\r').next().unwrap_or("Napture");
+        text.push_str(&format!(
+            "peer {} {} {} {}\n",
+            peer.id,
+            hex(&peer.key),
+            base64(&spki_wrap(&peer.pubkey)),
+            peer_name
+        ));
+    }
+    let _ = std::fs::create_dir_all(state_dir());
+    // The link keys are as private as the notebooks: owner-only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(state_dir()) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o700);
+            let _ = std::fs::set_permissions(state_dir(), perms);
+        }
+    }
+    let path = state_path();
+    if std::fs::write(&path, text).is_err() {
+        qlog!("link: could not write %s", &path);
+    }
+    // The link keys are as private as the notebooks: owner-only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o600);
+            let _ = std::fs::set_permissions(&path, perms);
+        }
+    }
+}
+
+// --- Pairing ----------------------------------------------------------------
+
+/// Starts a pairing, shows its code here, and returns the session the computer must finish with.
+pub fn pair_begin(client_id: &str, client_name: &str, client_pub_b64: &str) -> Option<String> {
+    ensure_loaded();
+    if client_id.len() < 16 || client_id.len() > 64 || !client_id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let client_key = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der))?;
+
+    let session = hex(&random_bytes(16)?);
+    let value = random_bytes(4)?;
+    let number = u32::from_be_bytes([value[0], value[1], value[2], value[3]]) % 1_000_000;
+    let code = format!("{:06}", number);
+    let name: String = client_name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    let name = if name.trim().is_empty() { "Napture".to_string() } else { name };
+
+    with_state(|s| {
+        s.pending = Some(Pending {
+            session: session.clone(),
+            code: code.clone(),
+            client_id: client_id.to_string(),
+            client_name: name,
+            client_pub: client_key,
+            expires: now_s() + PAIR_LIFETIME_S,
+        });
+        s.notice = Some(format!(
+            "{} {}",
+            tr("Napture link code:"),
+            format_code(&code)
+        ));
+    });
+    qlog!("link: pairing started (a code is on screen)");
+    Some(session)
+}
+
+/// Finishes a pairing: the code proves the exchange, and the derived key is kept for good.
+/// Returns (this Kindle's id, its name, its public key base64, the proof the computer checks).
+pub fn pair_finish(
+    session: &str,
+    code: &str,
+    client_id: &str,
+    _client_name: &str,
+    client_pub_b64: &str,
+) -> Option<(String, String, String, String)> {
+    ensure_loaded();
+    let client_key = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der))?;
+
+    let (secret, id, name) = with_state(|s| (s.secret, s.id.clone(), s.name.clone()));
+    let public = x25519_public(&secret)?;
+    let public_b64 = base64(&spki_wrap(&public));
+
+    let mut proof = String::new();
+    let ok = with_state(|s| {
+        let Some(pending) = s.pending.as_ref() else { return false };
+        if pending.session != session
+            || pending.code != code.trim()
+            || pending.client_id != client_id
+            || pending.client_pub != client_key
+            || now_s() > pending.expires
+        {
+            return false;
+        }
+        let Some(shared) = x25519_shared(&secret, &client_key) else { return false };
+        let salt = format!("{}:{}", session, code.trim());
+        let key = hkdf_sha256(&shared, salt.as_bytes(), b"grimoire-link-v1");
+        proof = hmac_hex(&key, &[b"grimoire-pair-v1:", session.as_bytes()]);
+
+        let peer = Peer {
+            id: client_id.to_string(),
+            name: pending.client_name.clone(),
+            pubkey: client_key,
+            key,
+        };
+        // TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
+        // ("Linked to lucbook").
+        let linked = format!("{} {}", tr("Linked to"), peer.name);
+        s.peers.retain(|p| p.id != peer.id);
+        s.peers.push(peer);
+        s.pending = None;
+        s.notice = Some(linked);
+        save_locked(s);
+        true
+    });
+    if !ok {
+        return None;
+    }
+    qlog!("link: a computer paired");
+    Some((id, name, public_b64, proof))
+}
+
+/// Cancels a pending pairing (link turned off, say).
+pub fn pair_cancel() {
+    with_state(|s| {
+        s.pending = None;
+        s.notice = None;
+    });
+}
+
+/// The code the app should show, once.
+pub fn take_notice() -> Option<String> {
+    with_state(|s| s.notice.take())
+}
+
+/// Forgets a paired computer.
+pub fn unlink(peer_id: &str) {
+    ensure_loaded();
+    with_state(|s| {
+        s.peers.retain(|p| p.id != peer_id);
+        save_locked(s);
+    });
+    qlog!("link: a computer was unlinked");
+}
+
+/// Whether any computer is paired (for the settings row's summary, if it wants one).
+pub fn paired_count() -> usize {
+    ensure_loaded();
+    with_state(|s| s.peers.len())
+}
+
+// --- Signed requests --------------------------------------------------------
+
+/// Checks a request's signature. `path` is the request target exactly as it arrived (query
+/// included), which is what the computer signs. The nonce is remembered, so a replay is refused.
+pub fn verify_signature(
+    peer_id: &str,
+    method: &[u8],
+    path: &[u8],
+    timestamp: &[u8],
+    nonce: &[u8],
+    body: &[u8],
+    signature: &[u8],
+) -> bool {
+    let hash = hex(&crate::sha256::sha256(body));
+    verify_signature_hash(peer_id, method, path, timestamp, nonce, hash.as_bytes(), signature)
+}
+
+/// The same check when the body's SHA-256 is already known (hex), as for an upload streamed to
+/// disk: the signature covers that hash, and the bytes are compared against it once they are in.
+pub fn verify_signature_hash(
+    peer_id: &str,
+    method: &[u8],
+    path: &[u8],
+    timestamp: &[u8],
+    nonce: &[u8],
+    body_hash_hex: &[u8],
+    signature: &[u8],
+) -> bool {
+    ensure_loaded();
+    let Ok(timestamp) = std::str::from_utf8(timestamp).unwrap_or("").parse::<i64>() else {
+        return false;
+    };
+    if (now_s() - timestamp).abs() > CLOCK_SKEW_S {
+        return false;
+    }
+    if nonce.len() < 8 || nonce.len() > 128 {
+        return false;
+    }
+    let nonce = String::from_utf8_lossy(nonce).into_owned();
+    let expected = with_state(|s| {
+        let peer = s.peers.iter().find(|p| p.id == peer_id)?;
+        Some(hmac_hex(
+            &peer.key,
+            &[
+                method,
+                b"\n",
+                path,
+                b"\n",
+                timestamp.to_string().as_bytes(),
+                b"\n",
+                nonce.as_bytes(),
+                b"\n",
+                body_hash_hex,
+            ],
+        ))
+    });
+    let Some(expected) = expected else { return false };
+    if expected.as_bytes() != signature {
+        return false;
+    }
+    with_state(|s| {
+        let now = now_s();
+        s.seen.retain(|(_, at)| now - *at <= CLOCK_SKEW_S);
+        if s.seen.iter().any(|(used, _)| *used == nonce) {
+            return false;
+        }
+        if s.seen.len() >= SEEN_MAX {
+            s.seen.remove(0);
+        }
+        s.seen.push((nonce, now));
+        true
+    })
+}
+
+// --- The screen, for a paired computer's mirror -----------------------------
+
+/// When a computer last asked for a frame (ms), and when the screen was last copied.
+static MIRROR_LAST_MS: AtomicU32 = AtomicU32::new(0);
+static SCREEN_COPY_MS: AtomicU32 = AtomicU32::new(0);
+/// The screen at half size, as last copied while a mirror watched it.
+static SCREEN: Mutex<Option<Canvas>> = Mutex::new(None);
+
+/// Whether a computer asked for a frame in the last few seconds.
+pub fn mirror_wanted(now: u32) -> bool {
+    let last = MIRROR_LAST_MS.load(SeqCst);
+    last != 0 && now.wrapping_sub(last) < 4000
+}
+
+/// A mirror asked just now: keep the screen fresh for a moment longer.
+pub fn note_mirror_request(now: u32) {
+    MIRROR_LAST_MS.store(now, SeqCst);
+}
+
+/// Copies the screen at half size, at most every 400 ms, while a mirror watches: a quarter of the
+/// pixels keeps the PNG small and the copy cheap on the Kindle.
+pub fn publish_screen(screen: &Canvas, now: u32) {
+    if !mirror_wanted(now) || screen.w < 2 || screen.h < 2 {
+        return;
+    }
+    let last = SCREEN_COPY_MS.load(SeqCst);
+    if last != 0 && now.wrapping_sub(last) < 400 {
+        return;
+    }
+    SCREEN_COPY_MS.store(now, SeqCst);
+
+    let (w, h) = (screen.w / 2, screen.h / 2);
+    let stride = screen.stride as usize;
+    let mut px = vec![0u8; w as usize * h as usize];
+    for y in 0..h as usize {
+        let row = (y * 2) * stride;
+        for x in 0..w as usize {
+            let i = row + x * 2;
+            let a = screen.px.get(i).copied().unwrap_or(255) as u16;
+            let b = screen.px.get(i + 1).copied().unwrap_or(a as u8) as u16;
+            let c = screen.px.get(i + stride).copied().unwrap_or(a as u8) as u16;
+            let d = screen.px.get(i + stride + 1).copied().unwrap_or(a as u8) as u16;
+            px[y * w as usize + x] = ((a + b + c + d) / 4) as u8;
+        }
+    }
+    let mut guard = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(Canvas { px, w, h, stride: w, clip: Rect::new(0, 0, w, h) });
+}
+
+/// The last copy, for the PNG route: its pixels (row-major, w wide) and size.
+pub fn screen_frame() -> Option<(Vec<u8>, i32, i32)> {
+    let guard = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().map(|c| (c.px.clone(), c.w, c.h))
+}
+
+// --- Live view, for a paired computer ---------------------------------------
+
+/// Live view asked for by the computer: 0 none, 1 asked (the app starts it next tick), 2 running,
+/// with nobody watching it starts again. The streams are the Share screen's Live view, so nothing
+/// about the picture differs: this is only who may watch it, and with no card or code here.
+static LIVE_LINK: AtomicU32 = AtomicU32::new(0);
+/// When a viewer was last seen (ms), for the stop after nobody has watched for a while.
+static LIVE_SEEN_MS: AtomicU32 = AtomicU32::new(0);
+/// How long the streams stay on with no browser connected (a closed tab, a laptop asleep).
+const LIVE_NONE_MS: u32 = 8_000;
+
+/// The computer asked for Live view (the route's 503 says to try again in a moment). The ask is
+/// taken even from 2: the streams may have stopped under them (Live view ends itself, the Kindle
+/// slept), and the next tick starts them again.
+pub fn live_ask() {
+    LIVE_LINK.store(1, SeqCst);
+}
+
+/// Whether the app should turn the streams on now.
+pub fn live_asked() -> bool {
+    LIVE_LINK.load(SeqCst) == 1
+}
+
+/// The streams are on for the computer; forget the ask.
+pub fn live_began() {
+    LIVE_LINK.store(2, SeqCst);
+    LIVE_SEEN_MS.store(now_ms(), SeqCst);
+}
+
+pub fn live_running() -> bool {
+    LIVE_LINK.load(SeqCst) == 2
+}
+
+/// A viewer is connected (the app sees them each tick): live view stays on.
+pub fn live_seen(now: u32) {
+    if LIVE_LINK.load(SeqCst) == 2 {
+        LIVE_SEEN_MS.store(now, SeqCst);
+    }
+}
+
+/// Nobody has watched for a while: the streams can go.
+pub fn live_idle(now: u32) -> bool {
+    LIVE_LINK.load(SeqCst) == 2 && now.wrapping_sub(LIVE_SEEN_MS.load(SeqCst)) > LIVE_NONE_MS
+}
+
+/// The streams are off again (or could not start): the next ask starts them afresh.
+pub fn live_forgotten() {
+    LIVE_LINK.store(0, SeqCst);
+}
+
+// --- Discovery --------------------------------------------------------------
+
+fn announcement(port: i32) -> Option<String> {
+    ensure_loaded();
+    let (id, name) = with_state(|s| (s.id.clone(), s.name.clone()));
+    let public = with_state(|s| x25519_public(&s.secret))?;
+    let name = name.replace('"', "'");
+    Some(format!(
+        "{}{{\"v\":{},\"id\":\"{}\",\"name\":\"{}\",\"port\":{},\"pub\":\"{}\"}}",
+        ANNOUNCEMENT_PREFIX,
+        PROTOCOL_VERSION,
+        id,
+        name,
+        port,
+        base64(&spki_wrap(&public))
+    ))
+}
+
+/// Turns the link on (the server owner is httpd's job) and keeps discovery running while awake.
+pub fn set_enabled(on: bool, port: i32) {
+    if !on {
+        stop_discovery();
+        return;
+    }
+    ensure_loaded();
+    let port = if (1024..=65535).contains(&port) { port } else { 8765 };
+    if DISCOVERY.load(SeqCst) {
+        if ANNOUNCE_PORT.load(SeqCst) == port {
+            return;
+        }
+        stop_discovery();
+    }
+    ANNOUNCE_PORT.store(port, SeqCst);
+    DISCOVERY.store(true, SeqCst);
+    std::thread::spawn(move || discovery_loop());
+}
+
+fn stop_discovery() {
+    DISCOVERY.store(false, SeqCst);
+}
+
+fn discovery_loop() {
+    let socket = match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
+        Ok(socket) => socket,
+        Err(e) => {
+            qlog!("link: discovery could not listen on %d: %s", DISCOVERY_PORT as i32, &e.to_string());
+            return;
+        }
+    };
+    let _ = socket.set_broadcast(true);
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(400)));
+    let mut last_announce = Instant::now() - Duration::from_secs(60);
+    let mut buf = [0u8; 2048];
+
+    while DISCOVERY.load(SeqCst) {
+        if last_announce.elapsed() >= Duration::from_secs(15) {
+            if let Some(text) = announcement(ANNOUNCE_PORT.load(SeqCst)) {
+                let _ = socket.send_to(text.as_bytes(), (Ipv4Addr::BROADCAST, DISCOVERY_PORT));
+            }
+            last_announce = Instant::now();
+        }
+        match socket.recv_from(&mut buf) {
+            Ok((n, from)) => {
+                if buf[..n].starts_with(PROBE) {
+                    if let Some(text) = announcement(ANNOUNCE_PORT.load(SeqCst)) {
+                        let target: SocketAddr = from;
+                        let _ = socket.send_to(text.as_bytes(), target);
+                    }
+                }
+            }
+            Err(e) => match e.kind() {
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {}
+                _ => break,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_round_trips() {
+        let bytes: Vec<u8> = (0..40u8).collect();
+        assert_eq!(unbase64(&base64(&bytes)).unwrap(), bytes);
+        assert_eq!(base64(b"a"), "YQ==");
+        assert_eq!(base64(b"ab"), "YWI=");
+        assert_eq!(base64(b"abc"), "YWJj");
+    }
+
+    #[test]
+    fn spki_wraps_and_unwraps() {
+        let key = [7u8; 32];
+        assert_eq!(spki_unwrap(&spki_wrap(&key)).unwrap(), key);
+        assert!(spki_unwrap(&[0u8; 40]).is_none());
+    }
+
+    #[test]
+    fn hmac_matches_the_rfc_vector() {
+        // RFC 4231, test case 2.
+        let mac = hmac(b"Jefe", &[b"what do ya want ", b"for nothing?"]);
+        assert_eq!(hex(&mac), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    }
+
+    #[test]
+    fn hkdf_matches_rfc5869_case_1() {
+        let ikm = [0x0bu8; 22];
+        let salt: Vec<u8> = (0..13u8).map(|i| i as u8).collect();
+        let info: Vec<u8> = (0xf0..0xfau8).collect();
+        let output = hkdf_sha256(&ikm, &salt, &info);
+        assert_eq!(hex(&output), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf");
+    }
+
+    #[test]
+    fn both_sides_derive_the_same_link_key() {
+        // The computer's side of the handshake (Napture: X25519 + HKDF-SHA256 + HMAC).
+        let kindle_secret = [1u8; 32];
+        let client_secret = [2u8; 32];
+        let kindle_public = x25519_public(&kindle_secret).unwrap();
+        let client_public = x25519_public(&client_secret).unwrap();
+
+        let salt = b"session:123456";
+        let kindle_key = hkdf_sha256(
+            &x25519_shared(&kindle_secret, &client_public).unwrap(),
+            salt,
+            b"grimoire-link-v1",
+        );
+        let client_key = hkdf_sha256(
+            &x25519_shared(&client_secret, &kindle_public).unwrap(),
+            salt,
+            b"grimoire-link-v1",
+        );
+        assert_eq!(kindle_key, client_key);
+        assert_eq!(
+            hmac_hex(&kindle_key, &[b"grimoire-pair-v1:", b"session"]),
+            hmac_hex(&client_key, &[b"grimoire-pair-v1:", b"session"])
+        );
+    }
+
+    #[test]
+    fn the_mirror_keeps_a_half_size_screen_while_watched() {
+        let mut screen = Canvas::default();
+        crate::canvas::canvas_init(&mut screen, 4, 4);
+        for b in screen.px.iter_mut() {
+            *b = 90;
+        }
+        note_mirror_request(1_000);
+        publish_screen(&screen, 1_000);
+        let (px, w, h) = screen_frame().expect("a frame");
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(px, vec![90; 4]);
+    }
+
+    #[test]
+    fn signatures_need_the_key() {
+        let key = [5u8; 32];
+        let body = b"{\"x\":1}";
+        let sig = hmac(
+            &key,
+            &[b"GET", b"\n", b"/link/manifest", b"\n", b"1700000000", b"\n", b"abcd1234", b"\n", hex(&crate::sha256::sha256(body)).as_bytes()],
+        );
+        assert_ne!(hex(&sig), hex(&[0u8; 32]));
+    }
+}

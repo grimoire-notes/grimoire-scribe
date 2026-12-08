@@ -597,6 +597,9 @@ $(BUILD)/dist/Grimoire.zip: $(BUILD)/kindle/grimoire kindle/Grimoire.sh kindle/a
 	    echo "(share/doc/rust/COPYRIGHT-library.html, here as text):"; echo; \
 	    python3 -I -c 'import html, re, sys; t = open(sys.argv[1], encoding="utf-8").read(); t = re.sub(r"(?is)<(script|style)\b.*?</\1>", "", t); t = html.unescape(re.sub(r"<[^>]+>", "", t)); t = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+\n", "\n", t)); sys.stdout.buffer.write((t.strip() + "\n").encode("utf-8"))' "$$doc"; \
 	  } > $(PKG)/app/licenses/rust-std-LICENSE.txt
+	# The license tool reads every locked crate's manifest with --frozen, including crates no target
+	# compiles (fiat-crypto, behind curve25519): fetch the lock first so a clean tree has them.
+	set -e; PATH="$(RUST_BIN):$$PATH" $(CARGO) fetch --locked --manifest-path rust/Cargo.toml
 	set -e; PATH="$(RUST_BIN):$$PATH" python3 -I tools/crate_licenses.py rust $(PKG)/app/licenses/rust-crates.txt $(CARGO)
 	set -e; libc=$$(cd rust && PATH="$(RUST_BIN):$$PATH" $(CARGO) metadata --format-version 1 --frozen | \
 	    python3 -I -c 'import json, os, sys; p = [p for p in json.load(sys.stdin)["packages"] if p["name"] == "libc"]; print(len(p) == 1 and os.path.dirname(p[0]["manifest_path"]) + " " + p[0]["version"] or "")'); \

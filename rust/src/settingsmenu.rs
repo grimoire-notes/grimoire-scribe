@@ -123,6 +123,7 @@ pub enum SettingId {
     DarkerLines,
     InkEdges,
     GrayInk,
+    Link,
 }
 
 /// The state a check row shows, or None for a row drawn as text.
@@ -133,6 +134,7 @@ pub enum Check {
     PinchZoom,
     MirrorPdf,
     DarkMode,
+    Link,
 }
 
 impl Check {
@@ -143,6 +145,7 @@ impl Check {
             Check::PinchZoom => Some(s.pinch_zoom),
             Check::MirrorPdf => Some(s.mirror_pdf),
             Check::DarkMode => Some(s.invert),
+            Check::Link => Some(s.link_on),
         }
     }
 }
@@ -287,6 +290,9 @@ pub static CATEGORIES: &[Category] = &[
         // TRANSLATORS: (Settings) the row that opens the Wi-Fi submenu: the radio and the Kindle's
         // saved networks.
         Item::open(IconKind::Share, n_("Wi-Fi"), SettingId::Wifi).when(Show::Wifi),
+        // TRANSLATORS: Settings' General category row: keeps the share server up for a computer
+        // paired through Napture, without the Share screen.
+        Item::toggle(IconKind::Link, n_("Link to Napture"), SettingId::Link, Check::Link),
         // TRANSLATORS: Settings' General category row: imports the notebooks of the Kindle's own notebook app.
         // (last, so the rows above it keep their places)
         Item::open(IconKind::Notebook, n_("Import Kindle notebooks"), SettingId::KindleImport),
@@ -385,18 +391,19 @@ mod tests {
             CATEGORIES.iter().map(|c| c.title).collect::<Vec<_>>(),
             vec!["General", "Display", "Sleep & Clock", "Pen", "Controls", "System"]
         );
-        assert_eq!(ids(0), vec![SettingId::Language, SettingId::Updates, SettingId::Wifi, SettingId::KindleImport]);
+        assert_eq!(ids(0), vec![SettingId::Language, SettingId::Updates, SettingId::Wifi, SettingId::Link, SettingId::KindleImport]);
         assert_eq!(ids(1), vec![SettingId::Display, SettingId::Theme, SettingId::DarkMode, SettingId::Font, SettingId::Rotate, SettingId::Pinch]);
         assert_eq!(ids(2), vec![SettingId::SleepSettings, SettingId::ClockSettings]);
         assert_eq!(ids(3), vec![SettingId::PenFeel, SettingId::SideButton, SettingId::EraserMode, SettingId::Calibration, SettingId::InkEdges, SettingId::GrayInk]);
         assert_eq!(ids(4), vec![SettingId::Shortcuts, SettingId::Pair, SettingId::Gestures]);
         assert_eq!(ids(5), vec![SettingId::KOReader, SettingId::Mirror, SettingId::AboutDevice, SettingId::DarkerLines]);
-        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 25);
+        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 26);
 
         assert_eq!(text(2, 0), "Sleep settings");
         assert_eq!(text(2, 1), "Status bar");
         assert_eq!(text(0, 2), "Wi-Fi");
-        assert_eq!(text(0, 3), "Import Kindle notebooks");
+        assert_eq!(text(0, 3), "Link to Napture");
+        assert_eq!(text(0, 4), "Import Kindle notebooks");
         assert_eq!(text(5, 0), "KOReader");
         assert_eq!(text(5, 2), "About: device and storage");
         assert!(matches!(CATEGORIES[1].items[0].label, Label::Display));
