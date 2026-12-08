@@ -2891,8 +2891,12 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
   It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
   two (8-connected), so a fast drag leaves no gap; the pen's eraser end empties cells whatever the tool; fill floods
-  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. A finger paints
-  too, except while the pen is near (palm rejection). One gesture is one undo step (a copy of the grid), 100 kept.
+  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. Only the pen
+  paints (2.4, the owner on 2.4.0-beta.1: "palm rejection or just off for hand inputs"; pixelart.rs `pointer_in`): a
+  finger or a palm on the grid paints, erases, fills and picks nothing, as a finger never inks a notebook page. A
+  finger taps the controls, unless the panel calls it palm-sized (TOUCH_F_BROAD, at its down or on a move), it came
+  down while the pen is near (the hand that holds it) or the touch layer cancels it; while the pen's contact is down a
+  hand's contacts change nothing of it (`press_pen`). One gesture is one undo step (a copy of the grid), 100 kept.
   Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
   centre, asking first ("Cells outside the new size will be lost.") when painted cells would go; it is one undo step.
 - On the panel: painted cells are shown at once with fast (DU) refreshes of their rects, which show grays as black or

@@ -235,3 +235,15 @@ passcode.
   three), then Done. Each gets its own button under the pen button. From another tool, including
   the eraser, tap the top pen button once to select its pen and again to open the picker. If the
   button shows a grid, it opens the picker directly.
+
+## Stickers and pixel art
+
+- **Stickers** (2.4): select ink with the lasso and tap **Save sticker** in the selection's second row. A keyboard
+  opens at once to name the sticker, on the name it would take ("Sticker 3") already selected: type a name to replace
+  it, or tap **Done** to keep it. **Cancel** saves nothing. The tool picker's **Stickers** shows them as tiles; tap
+  one to place it in the middle of the page, selected to move, resize or turn.
+- **Pixel art** (2.4): **New pixel art** in the Stickers sheet's header opens a grid to draw cell by cell, with the
+  16 grays and white, a pencil, an eraser, fill and a picker. Only the pen paints there: a finger or the side of your
+  hand on the grid changes nothing, so your hand can rest on the screen while you draw. Fingers still tap the
+  editor's buttons (tools, swatches, sizes, Undo, Close, Save sticker, Place). **Save sticker** asks for a name, as
+  above (on "Pixel art 1"); **Place** puts the piece on the page, selected.

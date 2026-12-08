@@ -22693,6 +22693,69 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // The pixel editor paints with the pen alone (the owner on 2.4.0-beta.1: "make sure that the pixel art editor has
+    // palm rejection or just off for hand inputs"): a finger's drag or tap on the grid changes no cell with any tool
+    // (pencil, eraser, fill, picker) and makes no undo step; a palm-sized finger taps no control, nor one the touch
+    // layer cancels; a finger's tap on a tool still picks it; the pen paints; a palm landing on the grid while the pen
+    // draws (and its cancel) leaves the pen's stroke going, one undo step.
+    #[test]
+    fn the_pixel_editor_paints_with_the_pen_alone() {
+        let root = fhold_root("pixel-pen-alone");
+        let mut a = fshape_app();
+        pixel_show(&mut a);
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let probe = |a: &App, k: &str| pixel_probe(&ed_ref(a).pix, k).unwrap();
+        let ((x0, y0), (x1, y1)) = (pt(&a, "cell.2.5"), pt(&a, "cell.20.5"));
+        let finger_drag = |a: &mut App, value: i32| {
+            finger_v(a, InType::TouchDown, x0, y0, value);
+            for i in 1..=6 {
+                let f = i as f32 / 6.0;
+                finger_v(a, InType::TouchMove, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, value);
+            }
+            finger_v(a, InType::TouchUp, x1, y1, value);
+            app_flush(a);
+        };
+        // a finger's drag and taps over the grid, with each tool: no cell, no undo step
+        for tool in ["pencil", "eraser", "fill", "picker"] {
+            pixel_tap(&mut a, &format!("tool.{tool}"));
+            assert_eq!(probe(&a, "tool"), tool, "a finger's tap on a tool picks it");
+            finger_drag(&mut a, 0);
+            finger_drag(&mut a, TOUCH_F_BROAD);
+            let q = pt(&a, "cell.7.7");
+            finger(&mut a, InType::TouchDown, q.0, q.1);
+            finger(&mut a, InType::TouchUp, q.0, q.1);
+            app_flush(&mut a);
+            assert_eq!((probe(&a, "count"), probe(&a, "undo"), probe(&a, "tool")), ("0".into(), "0".into(), tool.into()), "{tool}");
+        }
+        // a palm-sized finger taps no control; nor does a finger the touch layer cancels, nor one turned palm-sized
+        let er = pt(&a, "tool.eraser");
+        finger_v(&mut a, InType::TouchDown, er.0, er.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchUp, er.0, er.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchDown, er.0, er.1, 0);
+        finger_v(&mut a, InType::TouchUp, -10000.0, -10000.0, TOUCH_F_CANCEL);
+        finger_v(&mut a, InType::TouchDown, er.0, er.1, 0);
+        finger_v(&mut a, InType::TouchMove, er.0, er.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchUp, er.0, er.1, 0);
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "tool"), "picker");
+        pixel_tap(&mut a, "tool.pencil");
+        assert_eq!(probe(&a, "tool"), "pencil");
+        // the pen paints, one undo step for its stroke, a palm landing on the grid while it draws (then cancelled)
+        // leaving the stroke going
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 2000);
+        pen_event(&mut a, InType::PenMove, false, (x0 + x1) / 2.0, y0, 2050);
+        let q = pt(&a, "cell.10.12");
+        finger_v(&mut a, InType::TouchDown, q.0, q.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchMove, q.0 + 40.0, q.1, TOUCH_F_BROAD);
+        finger_v(&mut a, InType::TouchUp, -10000.0, -10000.0, TOUCH_F_CANCEL);
+        pen_event(&mut a, InType::PenMove, false, x1, y1, 2100);
+        pen_event(&mut a, InType::PenUp, false, x1, y1, 2150);
+        app_flush(&mut a);
+        assert_eq!((probe(&a, "count"), probe(&a, "undo")), ("19".into(), "1".into()), "cells 2..=20 of row 5, one step");
+        assert_eq!((probe(&a, "cell.10.12"), probe(&a, "cell.11.12")), ("0".into(), "0".into()), "the palm painted nothing");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     // The 2.4 features' actions (the owner on 2.4.0-beta.1: "make sure that the controls are wireable for any newer
     // features"), each from a key as its button or its card does it: the selection bar's six with ink selected (and
     // none without), Stickers opening and closing its sheet, Save pen the picker with its keyboard, the saved pens

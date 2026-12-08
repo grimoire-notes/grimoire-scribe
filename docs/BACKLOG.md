@@ -117,7 +117,8 @@ Save sticker ("Pixel art N") and Place (fitted, selected, one undo step; refused
 the Stickers sheet's header and the action `pixel` (docs/DESIGN.md, Pixel art). The owner's rulings of 2026-12-07 are
 built as given, and so are the owner's answers to lane 1's questions the same day: gray cells are opaque (a white base
 under every painted run), white cells are solid white even on lined paper, a sticker's box takes the white cells, a
-finger paints while the pen is away, the piece is kept between openings, Place and Save sticker fit 80% of the view,
+finger paints while the pen is away (reversed by the owner on 2.4.0-beta.1, #431: only the pen paints, "palm
+rejection or just off for hand inputs"), the piece is kept between openings, Place and Save sticker fit 80% of the view,
 a resize steps in whole cells (mixed sizes refused), and Apply pen changes the gray alone. Waiting (lane 2):
 
 - **Line and rectangle** tools in the editor.
