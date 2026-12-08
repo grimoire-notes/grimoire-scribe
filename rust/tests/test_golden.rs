@@ -272,11 +272,13 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // defaults, and the Spray's rows at its new rate (SPRAY_PER_MS 0.32), fewer blots. (The Shader's passes and the still
 // pen, brush.rs WASH_* and DWELL_*, of the same issue, are not why: no row goes back over itself, and none stands
 // still but the pooling rows and the Spray's. The issue's branch had 0x2584_d102_948e_747e and 0xe654_736d_e795_24a1
-// while the felt tip was a variant of its own, never released.) And again for one stroke, one tone (issue #432, the
-// owner's ruling of 2026-12-08, brush.rs brush_one_pass; 0xffe5_23a2_dae4_7abc before): the highlighter's rows,
-// whose zigzags reach the inside of their turns again on the way out, keep one tone there. (The Shader's wash, back
-// to 2.4.0-beta.1's, draws its rows as before: no row goes back over itself.)
-const K_RENDER_FINGERPRINT: u64 = 0xa446_1567_d6fa_f659;
+// while the felt tip was a variant of its own, never released.) And again, once, for one stroke, one tone and the
+// marker as a solid line (issue #432, the owner's rulings of 2026-12-08; 0xffe5_23a2_dae4_7abc before): the
+// highlighter's rows (brush.rs brush_one_pass), whose zigzags reach the inside of their turns again on the way out,
+// keep one tone there; and the marker's real-ink row (variant 1) draws 2.3's solid line, the first tip's, with its
+// slight pool, not the felt tip's dark core in a soft edge. (0xa446_1567_d6fa_f659 with the highlighter's change
+// alone. The Shader's wash, back to 2.4.0-beta.1's, draws its rows as before: no row goes back over itself.)
+const K_RENDER_FINGERPRINT: u64 = 0x717f_a5b4_e22a_02f7;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();

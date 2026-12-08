@@ -1405,8 +1405,8 @@ fn the_highlighters_tip_is_kept() {
 
 // The marker's pen feel at 2.3's defaults, as 2.3 saved it, loads as real ink's defaults (2.4, #388), and stays so
 // saved and loaded again; so do the first real-ink test builds' defaults and 2.4.0-beta.1's; a 2.3 marker changed in
-// one value (a size) loads as it was saved, and a beta.1 one changed in its widths alone keeps them and takes the felt
-// tip's feel.
+// one value (a size) loads as it was saved, and a beta.1 one changed in its widths alone keeps them and takes real
+// ink's feel.
 fn an_untouched_marker_gets_real_ink() {
     let path = format!("{}/settings.ini", store_root());
     let old = "marker.size_min_mm=1.0000\nmarker.size_max_mm=1.0000\nmarker.opacity_min=0.9100\nmarker.opacity_max=1.0000\n\
@@ -1435,7 +1435,7 @@ fn an_untouched_marker_gets_real_ink() {
     check!(settings_load(&mut s) == 0);
     let m = &s.tools[TOOL_MARKER.0 as usize];
     check!((m.size_max_mm - 1.4).abs() < 1e-6 && (m.opacity_min - 0.91).abs() < 1e-6 && (m.size_min_mm - 1.0).abs() < 1e-6);
-    // 2.4.0-beta.1's defaults move whole to the felt tip's (the owner's ruling of 2026-12-08); its feel with a width
+    // 2.4.0-beta.1's defaults move whole to the solid line's (the owner's rulings of 2026-12-08); its feel with a width
     // picked (a quick size chip of its: 1.3 mm, the min at its ratio) moves too, the widths kept; its feel changed in
     // one value more (a darkness) stays whole
     let beta = old

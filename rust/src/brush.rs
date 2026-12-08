@@ -271,11 +271,11 @@ pub fn tool_params_default(t: ToolKind, out: &mut ToolParams) {
         // Owner's 2026-10-30 settings: 0.25..1.00 mm; the angled nib makes it calligraphic.
         TOOL_FOUNTAIN => tp([0.2500, 1.0000, 1.0000, 1.0000, 0.0000, 1.0000, 1.0000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 0.0000]),
         TOOL_FINELINER => tp([0.2500, 0.2500, 1.0000, 1.0000, 0.0000, 1.0000, 1.0000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 1.0000]),
-        // The felt tip (TIP_MARKER_INK, the owner's ruling of 2026-12-08): 0.9..1.2 mm with the pressure (a pressed
-        // felt tip spreads a little), its core 0.90..0.98 of the way to black in a soft haze, pooling a little where
-        // the pen slows or stands (MARKER_*); broader on its side, no grain. In 2.4's test builds (the same tip's
-        // stippled look, issue #388): 0.4..0.9 mm, a gray of gray dots at 0.45..0.85, grain 0.15. Through 2.3: a
-        // constant 1.0 mm at 0.91..1.0.
+        // Real ink's marker (TIP_MARKER_INK, the owner's pick of 2026-12-08): a solid line, 0.9..1.2 mm with the
+        // pressure, 0.90..0.98 of the way to black (Solid where Ink edges says Solid, as 2.3's marker), pooling a
+        // little where the pen slows or stands (MARKER_*); broader on its side, no grain. In 2.4's test builds:
+        // 0.4..0.9 mm, a gray of gray dots at 0.45..0.85, grain 0.15 (the same tip's stippled look, issue #388), then
+        // these widths in a haze (a felt tip, never released). Through 2.3: a constant 1.0 mm at 0.91..1.0.
         TOOL_MARKER => tp([0.9000, 1.2000, 0.9000, 0.9800, 0.0100, 1.0000, 1.0000, 0.0000, 75.0000, 1.5000, 0.0000, 0.0000, 0.5000]),
         // 0.27..0.50 mm, pressure-led with broad shading as the pen leans.
         TOOL_CHARCOAL => tp([0.2700, 0.5000, 0.7500, 1.0000, 0.0000, 1.0000, 0.5000, 25.0000, 90.0000, 4.0000, 0.3500, 0.6500, 0.0000]),
@@ -655,9 +655,10 @@ pub enum InkRule {
 /// - under Dots: ink feel (brush_ink_feel), the Ink pen's wet tip and the Spray, every pattern (the owner's ruling of
 ///   2026-12-07, "dot feel on everything that's not ink feel"). Ink edges keeps its own rule for them, as before: the
 ///   wet Ink pen is Solid at the defaults, the Spray never.
-/// Every other stroke the Solid rule does not take is Dots's: the highlighter (every tip), the Shader and the marker
-/// (every tip: real ink's, issue #388, whose pools show as denser dots, and the first) among them (the owner's rulings
-/// of 2026-12-07). docs/DESIGN.md, Gray ink, lists them.
+/// Every other stroke the Solid rule does not take is Dots's: the highlighter (every tip) and the Shader among them
+/// (the owner's rulings of 2026-12-07). The marker, either tip (real ink's, issue #388, a solid line since the owner's
+/// pick of 2026-12-08, and the first), is a solid pen, which follows Ink edges alone: dots only when turned down to a
+/// light gray or given grain or Tilt lightens. docs/DESIGN.md, Gray ink, lists them.
 pub fn brush_ink_ruled(t: ToolKind, tip: u8, colour: u8, rule: InkRule) -> bool {
     if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 || colour != 0 {
         return false;
@@ -671,8 +672,8 @@ pub fn brush_ink_ruled(t: ToolKind, tip: u8, colour: u8, rule: InkRule) -> bool 
 
 /// Ink feel, which Gray ink's Dots leaves as Smooth draws it (brush_ink_ruled; the owner's ruling of 2026-12-07, "dot
 /// feel on everything that's not ink feel"): the Ink pen's wet tip (TIP_INK_PEN_WET, issue #388: a pen of ink, Solid at
-/// the defaults) and the Spray, every pattern (its blots its own dots already). Not the marker: its real-ink tip, the
-/// felt tip, is dots, its haze sparse ones and its core nearly all black, and where it pools (brush_pools) all black.
+/// the defaults) and the Spray, every pattern (its blots its own dots already). Not the marker: its real-ink tip is a
+/// solid pen as its first tip is (brush_ink_solid), Solid or Smooth by Ink edges, never dots at its darkness.
 /// In page files: the fineliner's variant 2 (TIP_FINELINER_INK_WET) and the marker's variants 2 to 6 (TIP_MARKER_SPRAY
 /// + pattern), which the reader gives back as these. (brush_pools, which says what pools, is another question and stays
 /// as it is.)
@@ -693,10 +694,9 @@ pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool
     // (pixel art's cells, issue #406, never reach here: the gate leaves them out, as a dark cell, 51 or darker, would
     // pass the rule below and turn black)
     let lk = look_of(t, tip);
-    // (the Spray's dots are its grays: never Solid, which would make them black; nor the marker's felt tip, whose haze
-    // is its look, nor the Shader's wash, a light gray by design, issue #400, however dark Pen feel makes it: Gray
-    // ink's alone, as the felt tip is)
-    if lk.stipple || lk.wash || lk.haze > 0.0 {
+    // (the Spray's dots are its grays: never Solid, which would make them black; nor the Shader's wash, a light gray
+    // by design, issue #400, however dark Pen feel makes it: Gray ink's alone)
+    if lk.stipple || lk.wash {
         return false;
     }
     let dark = sane(p.opacity_min, 0.0, 1.0, 0.5).max(sane(p.opacity_max, 0.0, 1.0, 1.0));
@@ -705,8 +705,8 @@ pub fn brush_ink_solid(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool
 }
 
 /// Gray ink's rule (2.4, #418): whether such a stroke is drawn in dots when Gray ink is Dots. Every stroke the gate
-/// takes for Dots that the Solid rule does not: the pencils, charcoal, the highlighter (every tip), the Shader, the
-/// marker's real-ink tip, and a pen turned down to a light gray or given grain or Tilt lightens; never ink feel
+/// takes for Dots that the Solid rule does not: the pencils, charcoal, the highlighter (every tip), the Shader, and a
+/// pen turned down to a light gray or given grain or Tilt lightens; never ink feel
 /// (brush_ink_feel). A solid pen's stroke follows Ink edges alone, Smooth or Solid.
 pub fn brush_ink_dots(t: ToolKind, tip: u8, p: &ToolParams, colour: u8) -> bool {
     brush_ink_ruled(t, tip, colour, InkRule::Dots) && !brush_ink_solid(t, tip, p, colour)
@@ -995,14 +995,14 @@ pub const TIP_FOUNTAIN_MIRRORED_TURNED: u8 = 3;
 /// so its broad edge rises to the right at 45 degrees where the first tip's falls: the first tip turned a
 /// quarter or mirrored. The lean the pen's tilt gives is the stroke's own (its points' tilt turns with them).
 pub const TIP_CALLIGRAPHY_LEANS_LEFT: u8 = 1;
-/// Real ink (2.4, issue #388): the marker's felt tip (its look the owner's rulings of 2026-12-08: "some of that same
-/// haze that the highlighter and shader achieve", "dark enough with slight pooling", as a permanent felt marker is): a
-/// dark core in a soft haze (MARKER_*, felt_profile), a little darker where the pen slows and pooling a little where it
-/// stands still, the slight pool bounded (MARKER_POOL_*), and no more dabs from a still pen's wandering samples
+/// Real ink (2.4, issue #388): the marker's solid line (the owner's pick of 2026-12-08, "A, the solid line": 2.3's
+/// marker, look_of, Solid where Ink edges says Solid), pooling a little where it stands still and a little wider where
+/// the hand slows, the slight pool bounded (MARKER_POOL_*), and no more dabs from a still pen's wandering samples
 /// (DWELL_*); the Ink pen's line pooling where it starts, stops and pauses; and both with smoother tails. The tip this
 /// version gives new marker and Ink pen strokes (brush_tip_current). Test builds drew the marker's as a stippled gray
-/// body pooling to near black; its strokes draw as the felt tip since (the owner's ruling of 2026-12-08, "Reuse the
-/// 2.4 type"), and a version before 2.4 draws them with its current marker tip, variant 0. An Ink pen stroke in memory
+/// body pooling to near black, then as a dark core in a haze; its strokes draw as the solid line since (the owner's
+/// ruling of 2026-12-08, "Reuse the 2.4 type"), and a version before 2.4 draws them with its current marker tip,
+/// variant 0, the same line without the pool. An Ink pen stroke in memory
 /// has it as its own variant 1; a page file holds that as the fineliner's TIP_FINELINER_INK_WET (store.rs), so the
 /// reader and writer trade the two as they do TIP_FINELINER_INK.
 pub const TIP_MARKER_INK: u8 = 1;
@@ -1189,22 +1189,22 @@ fn one_pass_off() -> bool {
         false
     }
 }
-/// The marker's felt tip (TIP_MARKER_INK), whose pool is a slight one (MARKER_POOL_*).
+/// The marker's real ink (TIP_MARKER_INK), whose pool is a slight one (MARKER_POOL_*).
 #[inline]
-fn felt_tip(t: ToolKind, v: u8) -> bool {
+fn slight_pool(t: ToolKind, v: u8) -> bool {
     t == TOOL_MARKER && v == TIP_MARKER_INK
 }
-/// How much wider than the line a full pool spreads (x the dab's radius): the felt tip's a little (MARKER_POOL_*).
+/// How much wider than the line a full pool spreads (x the dab's radius): the marker's a little (MARKER_POOL_*).
 fn pool_grow(t: ToolKind, v: u8) -> f32 {
     if t == TOOL_INK_PEN {
         0.6
-    } else if felt_tip(t, v) {
+    } else if slight_pool(t, v) {
         MARKER_POOL_GROW
     } else {
         0.5
     }
 }
-/// The felt tip's pool is a slight one (TIP_MARKER_INK; the owner's ruling of 2026-12-08, "dark enough with slight
+/// The marker's pool is a slight one (TIP_MARKER_INK; the owner's ruling of 2026-12-08, "dark enough with slight
 /// pooling"): a still pen's pool grows for MARKER_POOL_MS and no further, to MARKER_POOL_MOST of a full pool (its dabs
 /// that much of the way from the pen's opacity to the ink's black, and MARKER_POOL_GROW x MARKER_POOL_MOST wider than
 /// the line); a small bloom on a still tap, where the test builds' stippled look grew to a full pool, half again as
@@ -1224,14 +1224,13 @@ const POOL_GAP_MOST_MS: i64 = 250;
 const POOL_SLOW_MS: f32 = 4.0;
 const POOL_CRAWL_MS: f32 = 40.0;
 const POOL_SLOW_MOST: f32 = 0.55;
-/// The marker's dabs darken by the pen's pace on the page instead (its dabs are too close for a time per dab to tell):
+/// The marker's dabs pool by the pen's pace on the page instead (its dabs are too close for a time per dab to tell):
 /// none at MARKER_PACE_FAST mm/s and quicker, up to MARKER_SLOW_MOST of a full pool at MARKER_PACE_CRAWL and slower,
-/// so its gray body shows where the hand slowed, as felt does.
+/// so its line is a little wider (and in Smooth grays darker) where the hand slowed. (0.8 in 2.4's test builds,
+/// whose stippled gray showed it more.)
 const MARKER_PACE_FAST: f32 = 50.0;
 const MARKER_PACE_CRAWL: f32 = 8.0;
-const MARKER_SLOW_MOST: f32 = 0.8;
-/// The felt tip's (TIP_MARKER_INK): it darkens a little where the hand slowed.
-const FELT_SLOW_MOST: f32 = 0.4;
+const MARKER_SLOW_MOST: f32 = 0.4;
 /// The pen counts as still while it stays within this much of a dab's radius of where it stopped.
 const POOL_STILL_R: f32 = 0.5;
 /// A still pen, for every pen that does not pool (brush_pools) and is not the Spray: the owner's ruling of 2026-12-08,
@@ -1264,25 +1263,6 @@ fn dwell_r(b: &BrushState) -> f32 {
 #[inline(always)]
 fn halftone_at(x: i32, y: i32) -> f32 {
     (HALFTONE[((y & 7) * 8 + (x & 7)) as usize] as f32 + 0.5) / 64.0
-}
-/// The marker's felt tip (TIP_MARKER_INK; its look the owner's ruling of 2026-12-08): a dark core, MARKER_INK at the
-/// pen's opacity, in a haze over the outer MARKER_HAZE_RIM of the radius, MARKER_HAZE of the core's darkness
-/// (felt_profile: ToolLook.haze). The stroke's dabs compose as any pen's (put_px), so a pass is the pen's opacity on
-/// the spine and two passes, a crossing or a stroke over it, darken it again; with Gray ink at Dots its grays are dots
-/// on the stroke's screen, the haze sparse ones, the core nearly all black (#418); never Solid (brush_ink_solid). Where
-/// the pen slows or stands, it pools a little (MARKER_POOL_*).
-const MARKER_INK: u8 = 0;
-const MARKER_HAZE_RIM: f32 = 0.45;
-const MARKER_HAZE: f32 = 0.4;
-/// The core's edge falls to the haze over this share of the rim (felt_profile).
-const HAZE_SHOULDER: f32 = 0.25;
-/// A felt tip's coverage at t, 1 within the core and falling linearly to 0 at the dab's edge across the rim: the core's
-/// edge on a smoothstep over the rim's first HAZE_SHOULDER, down to `haze` of it, and the haze on a smoothstep of its
-/// own out to the edge (the Shader's fade, stamp_wash).
-#[inline(always)]
-fn felt_profile(t: f32, haze: f32) -> f32 {
-    let kc = clampf((t - (1.0 - HAZE_SHOULDER)) / HAZE_SHOULDER, 0.0, 1.0);
-    fmla(1.0 - haze, (kc * kc) * fmla(-2.0f32, kc, 3.0), haze * (t * t) * fmla(-2.0f32, t, 3.0))
 }
 /// The paper-fixed stipple threshold at pixel (x, y), 0..1: a dot's ink lands where a blot's coverage is past it (the
 /// Spray's Mist). Two scales mixed, so the dots clump a little as ink's do on paper; fixed to the page, so the blots of
@@ -1365,10 +1345,6 @@ struct ToolLook {
     /// the Shader's wash (issue #400): the stroke's own coverage sets each pixel, not each dab's, toward `ink` from
     /// what the pixel was before the stroke, in the panel's grays (stamp_wash)
     wash: bool,
-    /// a felt tip's haze (the marker's real ink, 2.4): the outer `rim` of the radius is a haze this share of the core's
-    /// darkness, the core's own edge falling to it over the first HAZE_SHOULDER of the rim and the haze fading out to
-    /// the edge on a smoothstep, as the Shader's does (felt_profile); 0 for every other tip
-    haze: f32,
 }
 
 /// The fraction of a dab's radius that fades out for tool t (its first tip): what is left inside it
@@ -1398,8 +1374,8 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
         TOOL_CALLIGRAPHY => ToolLook { ink: 6, rim: 0.08, core: 0.0, jitter: 0.0, graphite: false, nib: NibKind::BroadEdge, ..z },
         // (the ink pen draws the fineliner's crisp black; its widths come from the pressure)
         TOOL_FINELINER | TOOL_INK_PEN => ToolLook { ink: 5, rim: 0.08, core: 0.0, jitter: 0.0, graphite: false, ..z },
-        // (real ink's felt tip: a dark core in a soft haze, felt_profile, TIP_MARKER_INK)
-        TOOL_MARKER if tip == TIP_MARKER_INK => ToolLook { ink: MARKER_INK, rim: MARKER_HAZE_RIM, haze: MARKER_HAZE, ..z },
+        // (every tip: real ink's, TIP_MARKER_INK, draws 2.3's solid line, the owner's pick of 2026-12-08; its pool is
+        // brush_add's)
         TOOL_MARKER => ToolLook { ink: 22, rim: 0.14, core: 0.0, jitter: 0.0, graphite: false, ..z },
         // (its blots: stamp_spray; this round tip only for white ink in its texture, an erase stroke)
         TOOL_SPRAY => ToolLook { ink: 14, rim: 0.30, stipple: true, ..z },
@@ -1422,7 +1398,6 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
             band: 0.24,
             stipple: false,
             wash: false,
-            haze: 0.0,
         },
         // The precise eraser's round hard tip, for erase strokes only (it never deposits ink).
         TOOL_ERASER => ToolLook { ink: 255, rim: 0.08, core: 0.0, jitter: 0.0, graphite: false, ..z },
@@ -1578,10 +1553,10 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
         return spray_add(b, c, s);
     }
     let wet = !b.erase && brush_pools(b.tool, b.tip);
-    // (a still pen lays no more dabs on its way: DWELL_*; nor the marker's felt tip, whose pool is its time's alone,
+    // (a still pen lays no more dabs on its way: DWELL_*; nor the marker's real ink, whose pool is its time's alone,
     // slight and bounded (MARKER_POOL_*); not the wet Ink pen, whose pool is as it was, nor an erase stroke)
-    let felt = felt_tip(b.tool, b.tip);
-    let dwells = !b.erase && (!wet || felt);
+    let slight = slight_pool(b.tool, b.tip);
+    let dwells = !b.erase && (!wet || slight);
     let mut dirty = RECT_EMPTY;
     if !b.have_prev {
         let r;
@@ -1645,7 +1620,7 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
             let (k, most) = if b.tool == TOOL_MARKER {
                 // the pen's pace in mm/s (no time between the samples: quick)
                 let pace = if dt > 0.0 { len / dt * 1000.0 * 25.4 / b.dpi } else { f32::INFINITY };
-                (clampf((MARKER_PACE_FAST - pace) / (MARKER_PACE_FAST - MARKER_PACE_CRAWL), 0.0, 1.0), if felt { FELT_SLOW_MOST } else { MARKER_SLOW_MOST })
+                (clampf((MARKER_PACE_FAST - pace) / (MARKER_PACE_FAST - MARKER_PACE_CRAWL), 0.0, 1.0), MARKER_SLOW_MOST)
             } else {
                 // the time this dab takes: the sample's time over its share of the way
                 let per = dt * spacing_for(b.last_r) / len.max(1e-3);
@@ -1675,8 +1650,8 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
             // (whole milliseconds: dwell_ms was below still_due, so this lays at most gap_ms / POOL_STEP_MS + 1 dabs;
             // still_due as f32 is exact while a pool still grows, and pool_k is 1 past POOL_FULL_MS)
             b.dwell_ms += gap_ms as u64;
-            while b.dwell_ms >= b.still_due && (!felt || b.still_due <= MARKER_POOL_MS) {
-                b.pool_k = (b.still_due as f32 / POOL_FULL_MS).min(1.0) * if felt { MARKER_POOL_MOST } else { 1.0 };
+            while b.dwell_ms >= b.still_due && (!slight || b.still_due <= MARKER_POOL_MS) {
+                b.pool_k = (b.still_due as f32 / POOL_FULL_MS).min(1.0) * if slight { MARKER_POOL_MOST } else { 1.0 };
                 let (box_, r) = stamp(b, c, s);
                 b.last_r = r / fmla(pool_grow(b.tool, b.tip), b.pool_k, 1.0); // (the line's own radius, not the pool's)
                 dirty = rect_union(dirty, box_);
@@ -2340,10 +2315,10 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool, const DOTS: b
     let idx = b.dab_index;
     b.dab_index = b.dab_index.wrapping_add(1);
     let mut lk = look_of(b.tool, b.tip);
-    // White ink in a real-ink texture: its tool's first tip with a hard edge a pixel past the ink's, at full strength
-    // and with no grain, as real ink lays its dots (each at full strength, out to the line's very edge): so it takes
+    // White ink in the Spray's texture: its tool's first tip with a hard edge a pixel past the ink's, at full strength
+    // and with no grain, as the Spray lays its dots (each at full strength, out to the blot's very edge): so it takes
     // them out whole, where a soft rim or a lighter touch would leave the dots the fewest dabs reach.
-    let hard = ERASE && (lk.stipple || lk.haze > 0.0);
+    let hard = ERASE && lk.stipple;
     if hard {
         lk = ToolLook { rim: 0.0, ..look_of(b.tool, TIP_FIRST) };
         r += 1.0;
@@ -2407,11 +2382,8 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool, const DOTS: b
     // Spacing compensation: about 2r/spacing dabs cover a pixel on the stroke's spine, so
     // each dab deposits the fraction that composes to `op` overall.
     // (A nib only overlaps itself across its narrow axis: its ratio of the round tip.)
-    // (A felt tip's dabs compose to its opacity over its core, out to the middle of the core's edge: its haze is the
-    // haze's own.)
     let nib_ratio = if lk.nib == NibKind::Italic { ITALIC_RATIO } else { BROAD_RATIO };
-    let across = if lk.nib != NibKind::None { nib_ratio } else if lk.haze > 0.0 { 1.0 - lk.rim * (1.0 - 0.5 * HAZE_SHOULDER) } else { 1.0 };
-    let n = (2.0 * r * across / spacing_for(r)).max(1.0);
+    let n = (2.0 * r * (if lk.nib != NibKind::None { nib_ratio } else { 1.0 }) / spacing_for(r)).max(1.0);
     let inv_n = 1.0 / n;
     let g_eff = if hard { 0.0 } else { grain * fmla(-0.5f32, pr, 1.0) };
     let r_in = fmla(r, 1.0 - lk.rim, -0.5).max(0.0);
@@ -2579,9 +2551,6 @@ fn stamp_as<const ERASE: bool, const DRY: bool, const SOLID: bool, const DOTS: b
                         continue;
                     }
                     let mut prof = if d <= r_in { 1.0 } else { (r_out - d) / (r_out - r_in) };
-                    if lk.haze > 0.0 {
-                        prof = felt_profile(prof, lk.haze);
-                    }
                     if lk.core > 0.0 {
                         prof = (prof * fmla(lk.core, 1.0 - d / r_out, 1.0)).min(1.0);
                     }
@@ -3343,8 +3312,9 @@ mod tests {
                     at = ink(&c);
                 }
             }
-            // (the felt tip's pool is a slight one: a tenth more ink; the others' a fifth, the Spray's blots a quarter)
-            let more = if t == TOOL_SPRAY { at / 4 } else if t == TOOL_MARKER { at / 10 } else { at / 5 };
+            // (the marker's pool is a slight one: a twentieth more ink; the others' a fifth, the Spray's blots a
+            // quarter)
+            let more = if t == TOOL_SPRAY { at / 4 } else if t == TOOL_MARKER { at / 20 } else { at / 5 };
             assert!(ink(&c) > at + more, "{} tip {tip}: {at} at 0.2 s, {} at 2 s", tool_name(t), ink(&c));
         }
     }

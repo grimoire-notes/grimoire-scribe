@@ -65,9 +65,8 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
 
 - **Charcoal** is grainy and crumbly, darker the harder you press; lay the pen low and it shades
   broad and soft with the side of the stick.
-- **The marker** is a felt tip: a dark line with a soft haze along its edges, darker where lines
-  cross, with a small bloom where you slow down or hold it still. Hold its button for widths from
-  0.5 to 3.5 mm.
+- **The marker** draws a solid black line, with a slight pool where you rest the pen or slow
+  down. Hold its button for widths from 0.5 to 3.5 mm.
 - Holding a pen still adds nothing after its first touch, except the pens whose ink pools (the
   marker and the Ink pen) and the Spray.
 - **The highlighter** keeps one even tone through a stroke, even where the stroke crosses or goes

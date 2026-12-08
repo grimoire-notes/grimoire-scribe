@@ -4,12 +4,12 @@
 
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
-  the pencils, charcoal, the Highlighter, the Shader, the Marker and pens turned light or given grain or tilt shading.
-  They go on the screen as they will stay, and the pause after writing redraws nothing. The dots are as dense as the
-  stroke's gray: a light stroke is sparse dots, a firm one dense, the Marker's line nearly all black with sparse dots
-  along its soft edge; over a ruled line they darken it no more than the soft gray would. Strokes build up darker
-  where they cross, as the soft grays do: each stroke has its dots in a pattern of its own, one of seven. The wet Ink
-  pen and the Spray keep their look, as do pixel art's cells.
+  the pencils, charcoal, the Highlighter, the Shader and pens turned light or given grain or tilt shading. They go on
+  the screen as they will stay, and the pause after writing redraws nothing. The dots are as dense as the stroke's
+  gray: a light stroke is sparse dots, a firm one dense; over a ruled line they darken it no more than the soft gray
+  would. Strokes build up darker where they cross, as the soft grays do: each stroke has its dots in a pattern of its
+  own, one of seven. The Marker stays a solid line, as Ink edges draws the other pens; the wet Ink pen and the Spray
+  keep their look, as do pixel art's cells.
   Erasing over dots leaves dots or the paper. Smooth draws every stroke in soft grays as before. Exports (PDF, PNG,
   Share) draw the soft grays under either value. Previews, cards and kept drawings are drawn again once after the
   update. New texts: Gray ink, Gray ink: %s, Smooth, Dots and the list's two lines, in Spanish Tinta gris, Suave and
@@ -129,10 +129,10 @@
   (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
   its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
   made with.
-- **Real ink** (#388, #432). The marker is a felt tip: a dark core with a soft edge, 0.9 to 1.2 mm with the pressure,
-  its sizes 0.5 to 3.5 mm (0.5, 0.8, 1.2, 2 and 3.5 on its card). It is a little darker where the hand slows, and
-  where the pen stands still it pools slightly, a small bloom that stops growing after about a third of a second.
-  With Gray ink at Smooth and in exports its edge is a soft gray; Ink edges' Solid leaves it as it is. The Ink pen
+- **Real ink** (#388, #432). The marker draws a solid black line, 0.9 to 1.2 mm with the pressure, its sizes 0.5 to
+  3.5 mm (0.5, 0.8, 1.2, 2 and 3.5 on its card). Where the pen rests or the hand slows it pools slightly, a small
+  spot that stops growing after about a third of a second. Ink edges draws it solid as it does the other pens, and
+  Gray ink never turns it into dots; with Ink edges at Smooth and in exports its edge is a soft gray. The Ink pen
   pools where the pen slows or stands still: the ink builds up with time, darker and a little wider, to near black at
   a still tap. A marker still at the old defaults moves to these (one you changed keeps yours). The Spray lays its
   spray along the path as you draw, building up where the pen holds still. Strokes already in your notebooks keep

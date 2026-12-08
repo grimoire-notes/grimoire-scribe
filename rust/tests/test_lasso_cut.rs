@@ -254,8 +254,9 @@ fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
         check!(worst_mean <= 0.05);
         check!(px_off * 500 <= px_all);
     } else {
-        // the rare one-level f32 pixel, counted (real ink's marker among them since its felt tip, #432: measured
-        // 2026-12-08, 109 of 814,773 px, largest 1; its stippled look of 2.4.0-beta.1 flipped a whole dot at a cut)
+        // the rare one-level f32 pixel, counted (real ink's marker among them, its solid line since #432: measured
+        // 2026-12-08, 132 of 814,773 px, largest 1; the stippled look of 2.4's test builds flipped a whole dot at a
+        // cut)
         check!(worst <= 2);
         check!(px_off * 2000 <= px_all);
     }

@@ -1736,7 +1736,7 @@ fn probe_rect(rest: &[u8]) -> Option<Rect> {
 /// "display.dark.X.Y.W.H": how many pixels of that screen rect the simulated panel shows darker than mid-gray, the
 /// colors as drawn (Invert colors undone): what a person sees there, ink and the overlays drawn over it (issue #187: a
 /// selection's halo over erased ink). "display.inked.X.Y.W.H": how many show any ink at all, the light grays too
-/// (darker than INKED_BELOW): a highlight, a wash, a felt tip's haze, and through 2.4.0-beta.1 real ink's marker, a
+/// (darker than INKED_BELOW): a highlight, a wash, and through 2.4.0-beta.1 real ink's marker, a
 /// gray of gray dots, most of them lighter than mid-gray (issue #388). -1 (unknown key) before there is an App or a
 /// panel, while the panel and the app's screen differ in size (turned sideways), or for a key that is not exactly four
 /// numbers.

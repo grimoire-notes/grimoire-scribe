@@ -6,10 +6,10 @@
 # settings: draw_tool=0
 # settings: marker.size_min_mm=1.0000
 # settings: marker.size_max_mm=1.0000
-# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it. Its felt
-# tip, #432, reaches 4 px less past its line's end than 2.4.0-beta.1's stippled one, with no grain and a slighter
-# pool: brush_max_radius 19.2 px, not 23.1, so the selection's box is 4 px narrower, and a resize by the same drag
-# scales it a little more)
+# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it. Its real
+# ink since #432, a solid line, reaches 4 px less past its line's end than 2.4.0-beta.1's stippled one, with no
+# grain and a slighter pool: brush_max_radius 19.2 px, not 23.1, so the selection's box is 4 px narrower, and a
+# resize by the same drag scales it a little more)
 # rust-only
 # Issue #204: a selection made larger or smaller by its corner keeps its erasing in scale. A resize scales each
 # stroke's widths with its points, black ink, white ink and the erasing that goes with it alike (lasso.rs

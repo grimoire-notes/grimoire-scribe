@@ -1,6 +1,6 @@
 // Not a port of a C test: real ink (issue #388). The marker's TIP_MARKER_INK and the Ink pen's TIP_INK_PEN_WET pool
-// where the pen dwells, from the points' own times (the marker's a slight, bounded pool); the marker is a felt tip, a
-// dark core in a soft haze (the owner's rulings of 2026-12-08); the Spray's blots come with time along the path and
+// where the pen dwells, from the points' own times (the marker's a slight, bounded pool); the marker's line is 2.3's
+// solid one (the owner's pick of 2026-12-08); the Spray's blots come with time along the path and
 // build up where the pen stands still. Each draws the same every time, what brush_add returns holds all it drew, and
 // white ink in their textures erases whole (no dots left behind).
 mod testlib;
@@ -54,9 +54,9 @@ fn darkest(c: &Canvas) -> u8 {
     *c.px.iter().min().unwrap()
 }
 
-// The new strokes of the marker and the Ink pen get real ink (the marker's a felt tip since the owner's rulings of
-// 2026-12-08, the same variant 2.4.0-beta.1 drew stippled); this version knows the tips, and no other marker variant
-// but the Spray's, which is the marker's variant in page files only.
+// The new strokes of the marker and the Ink pen get real ink (the marker's a solid line since the owner's pick of
+// 2026-12-08, the same variant 2.4's test builds drew stippled, then in a haze); this version knows the tips, and no
+// other marker variant but the Spray's, which is the marker's variant in page files only.
 fn new_strokes_get_real_ink() {
     check!(brush_tip_current(TOOL_MARKER) == TIP_MARKER_INK && brush_tip_current(TOOL_INK_PEN) == TIP_INK_PEN_WET);
     check!(brush_tip_known(TOOL_MARKER, TIP_MARKER_INK) && brush_tip_known(TOOL_INK_PEN, TIP_INK_PEN_WET));
@@ -93,7 +93,7 @@ fn a_still_pen_pools() {
 // last sample: past 2^28 ms (three days, in samples a quarter second apart: the most a gap counts for) a sample still
 // lays one dab per 12 ms of it, and no more. The clock is whole milliseconds; a float one stops counting there, and its
 // loop never ends. (Dry, so the dabs cost their reckoning only; the brush moves on exactly as when it draws. The wet Ink
-// pen's: the marker's felt tip stops pooling after MARKER_POOL_MS.)
+// pen's: the marker's stops pooling after MARKER_POOL_MS.)
 fn a_pen_held_still_for_days_ends() {
     use std::time::Duration;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -133,27 +133,26 @@ fn a_slow_pen_is_darker() {
     check!(inked(&slow) > inked(&quick));
 }
 
-// The marker's felt tip (TIP_MARKER_INK, the owner's rulings of 2026-12-08: "some of that same haze that the
-// highlighter and shader achieve", "dark enough with slight pooling", as a permanent felt marker is): at the defaults
-// its line is a dark core, nearly black along its spine (a pass at 0.5 is 0.94 of the way to black), in a haze of
-// light gray beside it on either side, a few pixels of it; never Solid, so the haze stays. Held still it blooms a
-// little: darker and a little wider than the line, at most MARKER_POOL_GROW x MARKER_POOL_MOST (0.18) wider, and held
-// five times as long it is the same spot, not a bigger one.
-fn the_felt_tip_is_a_dark_core_in_a_haze() {
-    let c = draw(TOOL_MARKER, TIP_MARKER_INK, &line(40.0, 360.0, 150.0, 0.8), 3);
+// The marker's real ink (TIP_MARKER_INK, the owner's pick of 2026-12-08, "A, the solid line"; "dark enough with
+// slight pooling"): its line is 2.3's marker line, a solid pen as the first tip is (Solid where Ink edges says Solid,
+// never dots at its darkness), so a quick stroke draws pixel for pixel as the first tip draws it. Held still it pools
+// a little: as dark and a little wider than the line, at most MARKER_POOL_GROW x MARKER_POOL_MOST (0.18) wider, and
+// held five times as long it is the same spot, not a bigger one.
+fn the_marker_is_a_solid_line() {
+    let quick = line(40.0, 360.0, 150.0, 0.8);
+    let c = draw(TOOL_MARKER, TIP_MARKER_INK, &quick, 3);
+    check!(c.px == draw(TOOL_MARKER, TIP_FIRST, &quick, 3).px);
     let col: Vec<u8> = (130..171).map(|y| c.px[(y * W + 200) as usize]).collect();
     let spine = col[20];
-    let core = col.iter().filter(|&&v| v < 60).count();
-    let haze = col.iter().filter(|&&v| (140..250).contains(&v)).count();
     let width = col.iter().filter(|&&v| v < 255).count();
-    check!(spine <= 25 && core >= 6 && haze >= 3 && width >= core + haze);
-    if !(spine <= 25 && core >= 6 && haze >= 3) {
-        eprintln!("  the felt tip's column: {col:?}");
-    }
     let p = params_of(TOOL_MARKER);
-    check!(!brush_ink_solid(TOOL_MARKER, TIP_MARKER_INK, &p, 0) && brush_ink_solid(TOOL_MARKER, TIP_FIRST, &p, 0));
-    check!(brush_ink_dots(TOOL_MARKER, TIP_MARKER_INK, &p, 0));
-    // held: a little wider and darker than the line, and no more for holding on
+    // (drawn here as Smooth draws it: ink 22 at the pen's 0.90 to 0.98, measured 42 on the spine; Solid makes it black)
+    check!(spine <= 50 && brush_ink_solid(TOOL_MARKER, TIP_MARKER_INK, &p, 0) && brush_ink_solid(TOOL_MARKER, TIP_FIRST, &p, 0));
+    if spine > 50 {
+        eprintln!("  the marker's column: {col:?}");
+    }
+    check!(!brush_ink_dots(TOOL_MARKER, TIP_MARKER_INK, &p, 0));
+    // held: a little wider and as dark as the line, and no more for holding on
     let held = draw(TOOL_MARKER, TIP_MARKER_INK, &hold(200.0, 150.0, 600), 3);
     let longer = draw(TOOL_MARKER, TIP_MARKER_INK, &hold(200.0, 150.0, 3000), 3);
     check!(held.px == longer.px);
@@ -161,7 +160,7 @@ fn the_felt_tip_is_a_dark_core_in_a_haze() {
     let spot_width = spot.iter().filter(|&&v| v < 255).count();
     check!(spot[20] <= spine && spot_width >= width && (spot_width as f32) <= width as f32 * 1.18 + 3.0);
     if !(spot_width >= width && (spot_width as f32) <= width as f32 * 1.18 + 3.0) {
-        eprintln!("  the felt tip held: {spot_width} px across, the line {width}");
+        eprintln!("  the marker held: {spot_width} px across, the line {width}");
     }
 }
 
@@ -313,7 +312,7 @@ fn test_real_ink() {
     run!(a_still_pen_pools);
     run!(a_pen_held_still_for_days_ends);
     run!(a_slow_pen_is_darker);
-    run!(the_felt_tip_is_a_dark_core_in_a_haze);
+    run!(the_marker_is_a_solid_line);
     run!(spray_comes_with_time);
     run!(the_dirty_rects_hold_the_ink);
     run!(white_ink_leaves_no_dots);

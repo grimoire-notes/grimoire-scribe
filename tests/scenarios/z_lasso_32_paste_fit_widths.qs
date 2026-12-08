@@ -1,8 +1,8 @@
 # settings: marker.size_min_mm=1.0000
 # settings: marker.size_max_mm=1.0000
-# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it. Its felt
-# tip, #432, reaches 4 px less either side of its line than 2.4.0-beta.1's stippled one, with no grain and a
-# slighter pool, so the selection's box is 8 px less tall, 7 pasted at 0.9366)
+# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it. Its real
+# ink since #432, a solid line, reaches 4 px less either side of its line than 2.4.0-beta.1's stippled one, with no
+# grain and a slighter pool, so the selection's box is 8 px less tall, 7 pasted at 0.9366)
 # rust-only
 # generate: tests/lasso_more_fixture.py
 # settings: eraser_mode=1
@@ -209,7 +209,7 @@ wait 300
 waitfor display.stale.1000.1150.400.150 is 0
 # the cut is 0.9366 times as wide as it was: the line shows up to 2 px from where the cut would end with the
 # eraser's width kept (columns 1154 and 1155, 1244 and 1245: erased with the width kept), and nothing in the cut
-# (display.inked at the cut's ends: the marker's edge is a haze, lighter than display.dark counts, #388 and #432)
+# (display.inked at the cut's ends: the marker's light gray edge pixels too, which display.dark misses, #388)
 expect display.dark.1160.1222.80.35 is 160
 expect display.inked.1154.1222.2.35 not 4
 expect display.inked.1244.1222.2.35 not 4
