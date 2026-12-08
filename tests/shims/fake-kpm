@@ -7,3 +7,8 @@ else
     l=gone
 fi
 echo "kpm $* (launcher $l)" >>"${SHIM_LOG:?}"
+# Its feed list has Grimoire's remote stable feed in it, as an install from before 2.4 left it,
+# so update.sh has a feed to take out.
+if [ "${1:-}" = list-repo ]; then
+    echo "- grimoirestable - https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/stable/manifest.json"
+fi

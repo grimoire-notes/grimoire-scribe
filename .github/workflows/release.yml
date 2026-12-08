@@ -504,6 +504,12 @@ jobs:
           # The artifact arrived whole: every file SHA256SUMS.txt names, with those bytes (the
           # Kindle's three).
           (cd build/kpm && shasum -a 256 -c SHA256SUMS.txt && test "$(wc -l < SHA256SUMS.txt)" -eq 3)
+          # The maintainer's signature of the release's KPM manifest, made offline on the Mac and attached
+          # to the release as it was created (docs/RELEASING.md, Signing): it must be a listed maintainer
+          # key's signature of the manifest this run built, or nothing is uploaded and no feed is written.
+          # This job never holds a private key.
+          gh release download "$TAG" --pattern manifest.json.sig --dir "$RUNNER_TEMP/signature" --clobber
+          python3 -I tools/release_sig.py verify build/kpm/manifest.json "$RUNNER_TEMP/signature/manifest.json.sig"
           # Idempotent when rerunning publication: existing assets must have identical bytes.
           for file in build/kpm/*.zip build/kpm/*.kpkg build/kpm/SHA256SUMS.txt; do
             name=$(basename "$file")
@@ -530,7 +536,8 @@ jobs:
           else
             exit "$status"
           fi
-          python3 tools/kpm-feed.py build/kpm/manifest.json "$RUNNER_TEMP/grimoire-feed"
+          python3 tools/kpm-feed.py build/kpm/manifest.json "$RUNNER_TEMP/grimoire-feed" \
+            --signature "$RUNNER_TEMP/signature/manifest.json.sig"
           cd "$RUNNER_TEMP/grimoire-feed"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

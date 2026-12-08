@@ -17,7 +17,7 @@ case "$ZIP" in /*) ;; *) ZIP=$REPO/$ZIP ;; esac
 W=$(cd "$(dirname "$ZIP")/.." && pwd)/launcher-check
 SHIMS=$REPO/tests/shims
 export LC_ALL=C  # Grimoire.sh ends in a binary archive
-unset KOREADER_DIR FAKE_MODE FAKE_EXIT_STATE SHIM_HOLD SHIM_NICE GRIMOIRE_WD_TICK GRIMOIRE_WD_FIRST GRIMOIRE_WD_STALE GRIMOIRE_KPM \
+unset KOREADER_DIR FAKE_MODE FAKE_NO_PACKAGE FAKE_EXIT_STATE SHIM_HOLD SHIM_NICE GRIMOIRE_WD_TICK GRIMOIRE_WD_FIRST GRIMOIRE_WD_STALE GRIMOIRE_KPM \
     STOP_FRAMEWORK AWESOME_STOPPED PILLOW_HARD_DISABLED FAKE_KO_PARENT FAKE_KO_HOLDS GRIMOIRE_ANNOTATE GRIMOIRE_DEV
 rm -rf "$W" && mkdir -p "$W"
 fail=0
@@ -198,9 +198,11 @@ suite() {
     sh "$DOC" --unpack-only
     check "$s retired DPI cache: local edit kept" has "$retired" '-- local modification'
 
-    # Settings > Updates' Update now: Grimoire asks (the request file the launcher named) and leaves.
-    # The launcher restores the Kindle UI, then hands the update to a copy of update.sh, which waits
-    # for it to be gone (KPM's hooks refuse while it runs), installs with KPM, and starts Grimoire again.
+    # Settings > Updates' Update now: Grimoire writes the package it verified and its one-package
+    # feed to grimoire/.cache/update/, asks (the request file the launcher named) and leaves. The
+    # launcher restores the Kindle UI, then hands the update to a copy of update.sh, which waits for
+    # it to be gone (KPM's hooks refuse while it runs), takes Grimoire's remote feeds out of KPM,
+    # installs from the local feed only, takes the feed away, and starts Grimoire again.
     tree update
     sh "$DOC" --unpack-only
     fake
@@ -213,8 +215,23 @@ suite() {
     check "$s update: KPM is done" wait_until 100 has "$SHIM_LOG" "kpm launch grimoire"
     check "$s update: KPM installs once the launcher is gone, then starts Grimoire" \
         in_order "kpm --fbink -y install grimoire (launcher gone)" "kpm launch grimoire (launcher gone)"
+    check "$s update: the remote feed is out before the local feed goes in" \
+        in_order "kpm remove-repo grimoirestable (launcher gone)" \
+        "kpm add-repo file://$US/grimoire/.cache/update/manifest.json (launcher gone)" \
+        "kpm --fbink -y install grimoire (launcher gone)"
+    check "$s update: the local feed is taken away" [ ! -e "$US/grimoire/.cache/update" ]
     check "$s update: the request is used up" [ ! -e "$GRIMOIRE_TMP/grimoire-update" ]
     check "$s update: nothing failed" [ ! -e "$US/grimoire/.update-failed" ]
+    # A request with no verified package beside it installs nothing, and says so at the next start.
+    : >"$SHIM_LOG"
+    FAKE_MODE=update FAKE_NO_PACKAGE=1 GRIMOIRE_KPM="$SHIMS/fake-kpm" GRIMOIRE_WD_TICK=0.2 sh "$APP/grimoire.sh" &
+    check "$s update, nothing verified: the launcher finishes" finish $! 150
+    check "$s update, nothing verified: Grimoire starts again" wait_until 100 has "$SHIM_LOG" "kpm launch grimoire"
+    check "$s update, nothing verified: KPM installs nothing" lacks "$SHIM_LOG" "kpm --fbink -y install"
+    check "$s update, nothing verified: KPM gets no feed" lacks "$SHIM_LOG" "kpm add-repo"
+    check "$s update, nothing verified: the failure is kept for the next start" \
+        has "$US/grimoire/.update-failed" "no verified update"
+    rm -f "$US/grimoire/.update-failed"
     # A start with no request starts no update, even with an old request left behind.
     : >"$SHIM_LOG"
     echo stable >"$GRIMOIRE_TMP/grimoire-update"

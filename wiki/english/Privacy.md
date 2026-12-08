@@ -29,6 +29,8 @@
 - **Wi-Fi passwords are never kept.** A password typed on the Kindle goes straight to Grimoire's
   Wi-Fi helper and is wiped from the keyboard; the helper keeps only the networks' names.
 - **Packages and updates are fetched over HTTPS** (TLS 1.2 or later) by the Kindle's own `curl`,
-  which starts with none of Grimoire's settings or environment.
+  which starts with none of Grimoire's settings or environment. The Package Store's catalog and
+  Grimoire's own updates are signed by Grimoire's maintainers and used only when the signature is
+  valid.
 - **Your fonts stay on the Kindle.** Grimoire never copies a font of yours into a page, a PDF or
   anywhere else, and never sends it anywhere.

@@ -1,0 +1,10 @@
+# The maintainers' release keys (issue #426, docs/RELEASING.md "Signing"): Ed25519 public keys, one a line, as
+# 64 hex digits (the raw 32-byte key), then a space and whose key it is. A signature by ANY key listed here is
+# accepted on the Store's catalog, its revocation list and Grimoire's own updates. The private halves are kept
+# offline by each maintainer and never enter this repository.
+#
+# Adding a maintainer is one line here (and a build): the line of the key `openssl pkey -pubin -in KEY.pub
+# -outform DER | tail -c 32 | xxd -p -c 64` prints. Taking one away is deleting its line; builds that already
+# shipped keep accepting it until they are updated (DESIGN.md, "Package and update provenance").
+# rust/src/sigs.rs reads this file into the binary; tools/release_sig.py reads it on the Mac and in CI.
+9ef20b4d6998b8fa67d108ea09ece3c3ba97e05a3239090ebdbaa5b601fbfc55 ganten1998 (owner), made 2026-12-07

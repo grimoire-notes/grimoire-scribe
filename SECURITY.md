@@ -41,6 +41,18 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - The Package Store, widget installs, update checks and apps' web requests use the Kindle's own `curl`, started by its absolute path with none of Grimoire's environment, over HTTPS with TLS 1.2 or later (apps' plain `http://` requests stay plain).
 - The Kindle's build reads no environment override for the Store's address or the device model.
 - The Store's cache of fetched pictures and licenses is held to 1024 files and 64 MB; the oldest go first.
+
+### Signed catalog, signed updates (since 2.4, issue #426)
+- Grimoire's maintainers sign the Package Store's catalog and every Grimoire release with Ed25519 keys kept offline on their own computers. The public keys are built into Grimoire (`rust/src/maintainer_keys.txt`); a signature by any listed key is accepted. CI builds and checks a release but never holds a private key.
+- A catalog whose signature is missing or does not match is not used. The catalog pins each package to the SHA-256 of its code and to the permissions it declares: a package whose files or permissions differ from those pins is not installed. An update of a package installed from the Store is installed only when it is the build the signed catalog lists.
+- The signed catalog can withdraw a package or one build of it. A withdrawn package stops running at once; its saved data is kept until you remove it, and a withdrawn build cannot be installed again.
+- Settings > Updates offers a Grimoire release only when its signature is valid, and installs only a package whose SHA-256 is the one the signed release gives. KPM installs Grimoire from that verified copy alone: Grimoire takes its own remote feeds out of KPM.
+- The owner's release key has the fingerprint (SHA-256 of the raw 32-byte public key) `be4f72a5db42fc298da5cb16bf9566ee66fb5a969b89c9f1678e21468282fb75`. docs/RELEASING.md, Signing, has how releases are signed and how a key is added.
+
+### Package consent (since 2.4, issue #426)
+- Before a package is installed, its trust page shows where it comes from and what it may do. An update or a package of the same id that changes its permissions, its source or its author asks again and shows what changed; an older version is called out. Updates that change none of those install without asking.
+- Saved data stays with the source it came from: a package of the same id from another source never receives it. Uninstall asks whether to delete the saved data (the default) or keep it; kept data returns only to a later install from the same source.
+- Installing from a repository address and from the `packages/import` folder needs **Developer mode** (Settings > System), off by default. A package found in `packages/import` is shown on its trust page and installed only when you tap Install.
  
 ### Fonts and External Files
 - Your fonts stay on the Kindle. Grimoire never copies a font into a page, PDF, or anywhere else, and never sends them anywhere.

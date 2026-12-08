@@ -4896,3 +4896,96 @@ manifest and JSON limits, the PNG reader), test_lasso.rs `floor_copies_are_budge
 `a_page_held_back_after_a_crash_opens_as_a_placeholder_until_open_anyway` and
 `a_page_too_heavy_to_show_is_a_placeholder_and_its_file_stays`, `library.rs`'s
 `library_cards_in_memory_keep_to_their_budget` and `childcaps.rs`'s `every_childs_cpu_budget_holds_each_workers_own`.
+
+## Package and update provenance (2.4, issue #426)
+
+What Grimoire installs, from the Package Store or as its own update, is what its maintainers signed. Grimoire
+runs as root, so a package's code and Grimoire's own are trusted only once their bytes are tied to a maintainer's
+key; the network, the hosts and CI are not trusted with that.
+
+**Keys and signatures** (`sigs.rs`). A signature is a detached Ed25519 signature: the 64 raw bytes of `FILE.sig`
+over the exact bytes of `FILE` (RFC 8032, the bytes `openssl pkeyutl -sign -rawin` writes). The maintainers' public
+keys are a list built into the binary, `maintainer_keys.txt` (one line each: 64 hex digits and whose key it is),
+read once and refused whole if a line is malformed or a key is listed twice; a signature by any listed key is
+accepted (`verify`). Adding a maintainer is one line. The verifier is the ed25519-compact crate (pure Rust, no
+dependencies, built without its default features); the test and simulator builds also list a test key whose secret
+is the SHA-256 of a public sentence (`TEST_KEY`, `tests/sign_fixture.py`), which a Kindle build never lists. The
+private keys never come near the repository or CI: the maintainer signs on their own Mac (`tools/sign-release.sh`,
+OpenSSL), and `tools/release_sig.py` (with `tools/ed25519_ref.py`, RFC 8032's algorithm in plain Python) verifies
+on the Mac and in the publish job.
+
+**The Store's catalog** (`packagestore.rs`). The catalog is fetched with its signature (`index.json.sig`, a second
+fetch of at most 65 bytes) and used only when the signature is a listed key's (`catalog_verified`); the pair is kept
+together (`write_cached_index` writes the signature first) and verified again when the saved catalog is read, so a
+catalog changed on the Kindle's storage is not used either. Each entry pins `sha256`, the SHA-256 of the artifact its
+manifest must name, and `capabilities`, the permissions it must declare, neither more nor fewer
+(`capability_set`): an entry without both is passed over, and an install whose manifest or downloaded artifact
+differs is refused before anything is written (`accept_manifest`, `install_from_pending`). A package installed from
+the Store (`store_source`: its manifest is the catalog's) is updated from the Packages page only to the build the
+saved, verified catalog pins (`store_pins_hold`). `tools/store-pins.py` fills the pins from the manifests before
+the catalog is signed.
+
+**Withdrawn packages** (`pkgtrust.rs`). The signed catalog's `revoked` list names an id, with a SHA-256 for one
+build or none for every build. Grimoire keeps the verified list in `packages/revoked.txt` (`apply_revocations`) and
+marks each matching installed package `"revoked": true` in its index, one way: a withdrawn package's code is never
+loaded again (`widget_package_artifact`, `app_package_artifact` refuse it), its saved data stays until the user
+removes it, and a withdrawn build is refused at install.
+
+**Grimoire's own updates** (`update.rs`, `kindle/app/update.sh`). KPM installs Grimoire, but only from a copy Grimoire
+verified. `update.sh check` says KPM is there and takes Grimoire's remote feeds out of KPM (so neither KPM's own
+upgrade nor a later install can take an unverified Grimoire from them). Grimoire then fetches the channel's
+`release.json`, the release's KPM manifest as the release built it, and `release.json.sig`, and offers the release
+only when the signature is a listed key's and the manifest names a package whose KPM number is its version's, at an
+https address, with a SHA-256 (`update_release_read`; else the check fails with "unsigned" or "feed"). Update
+downloads the package (`update_download`, at most 32 MiB, 15 minutes), checks its SHA-256 against the signed
+manifest ("mismatch": deleted, nothing installed), and writes it to `.cache/update/` with a one-package KPM feed
+beside it (`update_local_feed`: the channel's feed id, the package named relative to the feed). The request is
+written and Grimoire leaves as before; `update.sh install` adds the local feed to KPM, refreshes it, installs
+`grimoire`, takes the feed and the folder away, and writes `.update-failed` when there is no verified package or KPM
+fails. Closing Settings while the package downloads drops the download (`update_download_cancel`): Grimoire never
+leaves under a screen the user went on to.
+
+**Publication.** The publish job never holds a private key. The maintainer signs the dry run's `manifest.json` on
+the Mac (the bytes are CI's: the build is reproducible) and attaches `manifest.json.sig` to the GitHub release as it
+is created; the job verifies it against the manifest it built and stops before uploading anything when it is missing
+or not a listed key's, then `tools/kpm-feed.py --signature` writes each channel's `release.json` (the signed bytes)
+and `release.json.sig` beside `manifest.json`, which the builds before 2.4.0 keep reading through KPM. Rollout: those
+builds install the first signing release unverified, as every update before; from it on, unsigned updates and
+catalogs are refused. docs/RELEASING.md, Signing, has the steps.
+
+Tests: `sigs.rs` (RFC 8032's vectors; a good signature, one by the second listed key, an unlisted key, other bytes,
+a flipped bit, a missing, cut or newline-ended signature, an empty list), `update.rs`'s
+`only_a_signed_release_is_offered`, `packagestore.rs`'s `only_a_signed_catalog_is_used`,
+`an_entry_without_its_pins_is_passed_over`, `a_manifest_that_differs_from_the_pins_is_refused`,
+`a_revoked_package_stops_running_and_keeps_its_data` and `a_store_package_updates_only_to_the_pinned_build`,
+tests/test_update_sh.py, tests/test_release_sig.py, tests/test_kpm.py's signed feed, and the scenarios
+u_update_1 (a signed update downloaded, verified, then left for) and u_update_13_refused (a package of other bytes
+deleted; a release signed by an unlisted key not offered).
+
+## Package consent (2.4, issue #426)
+
+Nothing is installed, replaced or deleted without the user having been shown it.
+
+**The trust page says what changes** (`pkgtrust.rs` `changes`, `consent_lines`). Before a package is installed, from
+the Store or the Packages page, its trust page shows its source (`source_key`: a GitHub repository as
+`github.com/owner/repo`, another address as its host and folder, the import folder as itself) and what it may do,
+then what the install changes of the package installed under its id: a version OLDER than the installed one, another
+source, another author, permissions added or taken away, and what becomes of saved data. Update all and the Updates
+page install an update without asking only when its capabilities, source and author are the installed one's; any
+other is left for its own page ("%d need your approval").
+
+**Saved data stays with its source.** A package's saved data (`state/` in its folder) goes on to an install only from
+the source it came from (`state_carries`); an install from another source starts with none, and the replaced
+version's folder is deleted with the other source's data. Uninstall asks: delete its data (the default, first) or
+keep it; kept data records its source (`kept-source`) and returns only to a later install from that source.
+
+**Developer mode** (`settings.ini` `developer`, Settings > System, off by default) gates installs from a repository
+address (the Store's and the Packages page's Install from repository...) and the `packages/import` folder. With it
+on, each package found in the import folder is offered on its trust page, one after another, and installed only by
+Install; Not now leaves it in the folder.
+
+Tests: `pkgtrust.rs` (every changed field asks, the older-version warning, kept data returns only to its own source,
+a same-id package from another source takes no data, an app's uninstall keeps or deletes), `packagestore.rs`'s
+`a_repository_left_in_the_import_folder_is_offered_then_installed`, `settingsmenu.rs`'s rows, and the scenarios
+z_package_consent (the trust page of a same-id package from another source, with its data's fate) and
+z_package_uninstall_choice (the uninstall choice, keep).

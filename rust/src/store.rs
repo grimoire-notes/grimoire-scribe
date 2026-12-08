@@ -145,6 +145,10 @@ pub struct Settings {
     /// Settings > Share over Wi-Fi > Trusted network (issue #422): Share answers every browser on the network
     /// without a pairing code, as before 2.4. Off by default: each new browser pairs once.
     pub share_trusted: bool,
+    /// Settings > System > Developer mode (issue #426): installs from a repository (the Package Store's Install
+    /// from GitHub, the Packages page's Install from repository...) and from `packages/import/` are offered. Off by
+    /// default.
+    pub developer: bool,
     /// the "passcode paused while Grimoire is open" notice was shown once
     pub passcode_told: bool,
     /// settings.ini language=: "auto" (the Kindle's), or a code of i18n.h's list
@@ -5384,6 +5388,7 @@ pub fn settings_default(s: &mut Settings) {
     s.sleep_minutes = SLEEP_MINUTES_DEFAULT;
     s.http_port = 8765;
     s.share_trusted = false;
+    s.developer = false;
     s.language.set("auto");
     s.eraser_mode = 0; // whole strokes, as before 1.1
     s.white = false;
@@ -5776,6 +5781,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"http_port" => s.http_port = clampi(c_atoi(v), 1024, 65535),
         b"passcode_told" => s.passcode_told = keep_bool("passcode_told", v),
         b"share_trusted" => s.share_trusted = keep_bool("share_trusted", v),
+        b"developer" => s.developer = keep_bool("developer", v),
         b"language" => {
             // A language this version does not speak (a newer one's) acts as auto, and stays in the file.
             let known = std::str::from_utf8(v).is_ok_and(i18n_setting_known);
@@ -6716,6 +6722,8 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "symmetry", &cformat!("%d", clampi(s.symmetry, SYMMETRY_OFF, SYMMETRY_MODES - 1)), "0");
     // 2.4: Share over Wi-Fi's trusted network (#422), a line only while it is on.
     put_unless_default(&mut b, "share_trusted", if s.share_trusted { "1" } else { "0" }, "0");
+    // 2.4: Developer mode (#426), a line only while it is on.
+    put_unless_default(&mut b, "developer", if s.developer { "1" } else { "0" }, "0");
     // 2.4: the Highlighter's tip (#400), a line only away from its own edge.
     let tip = HIGHLIGHTER_TIP_NAMES[(s.highlighter_tip as usize).min(HIGHLIGHTER_TIP_NAMES.len() - 1)];
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
