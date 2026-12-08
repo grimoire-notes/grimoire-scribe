@@ -147,6 +147,10 @@
 - Share over Wi-Fi reads a request's address once: that one decoded path decides whether a render child answers it,
   what the log shows and what is answered, and a request that spells a route's own words with %-escapes is refused
   (#415).
+- The desk around a page that does not fill the screen (a landscape page held upright, an upright page sideways or
+  zoomed out) no longer keeps a lighter strip above and below the toolbar, nor where a menu, card or toast stood. The
+  desk is a fine even pattern of black and white dots now, a light gray much like before, which the screen draws the
+  same way however it is refreshed, so nothing can leave a strip on it and nothing flashes for it (#430).
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).

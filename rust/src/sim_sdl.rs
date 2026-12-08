@@ -132,6 +132,16 @@ struct State {
     sim_invert: bool,
     /// what the simulated panel shows
     eink: Vec<u8>,
+    /// For each pixel of eink, the waveform that last drove it as the Kindle's driver would (WAVE_*): a GC16 every
+    /// pixel of its rect (a Full the whole panel), a GL16 the pixels whose gray changed, a DU those whose sent value
+    /// changed (fbpack_row_cached leaves the others alone). "display.waves.X.Y.W.H" reads it.
+    waves: Vec<u8>,
+    /// For each pixel, the gray last sent to the panel (display_fbink.rs's `previous`), which a DU compares with.
+    sent: Vec<u8>,
+    /// For each pixel, what the Kindle's framebuffer would hold (display_fbink.rs's `g_shown`, the colors as drawn): a
+    /// fast refresh dithers only the pixels whose sent gray changed (fbpack_row_cached), where `eink` dithers its
+    /// whole rect. A grays refresh drives the pixels whose byte changes from it (`waves`).
+    kshown: Vec<u8>,
     stats: [i32; 4],
     ink_frames: i32,
     area: [i64; 4],
@@ -275,6 +285,9 @@ impl Default for State {
             presented: false,
             sim_invert: false,
             eink: Vec::new(),
+            waves: Vec::new(),
+            sent: Vec::new(),
+            kshown: Vec::new(),
             stats: [0; 4],
             ink_frames: 0,
             area: [0; 4],
@@ -970,6 +983,12 @@ pub fn display_open(w: &mut i32, h: &mut i32, dpi: &mut f32) -> i32 {
     0
 }
 
+/// The waveforms State.waves records (display_fbink.rs's for each mode): none yet, DU, GL16, GC16.
+const WAVE_NONE: u8 = 0;
+const WAVE_DU: u8 = 1;
+const WAVE_GL16: u8 = 2;
+const WAVE_GC16: u8 = 3;
+
 // Same 8x8 ordered dither as display_fbink.c, so simulator shots look like the device.
 fn sim_dither(v: u8, x: i32, y: i32) -> u8 {
     const B: [u8; 64] = [
@@ -1015,18 +1034,76 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
         }
         st.area[mode as usize] += r.w as i64 * r.h as i64;
         let (w, invert) = (st.w as usize, st.sim_invert);
+        if st.waves.len() != st.eink.len() {
+            st.waves = vec![WAVE_NONE; st.eink.len()];
+            st.sent = vec![255; st.eink.len()];
+            st.kshown = vec![255; st.eink.len()];
+        }
+        if mode == RefreshMode::Full && !st.waves.is_empty() {
+            st.waves.fill(WAVE_GC16); // (the Kindle's Full flashes the whole panel, whatever its rect)
+        }
+        let wave = match mode {
+            RefreshMode::Fast => WAVE_DU,
+            RefreshMode::Ui => WAVE_GL16,
+            RefreshMode::Full | RefreshMode::Clean => WAVE_GC16,
+        };
+        let State { eink, waves, sent, kshown, .. } = st;
         for y in r.y..r.y + r.h {
             let s = &screen.px[y as usize * screen.stride as usize..];
-            let d = &mut st.eink[y as usize * w..];
+            let row = y as usize * w;
+            let d = &mut eink[row..];
             for x in r.x..r.x + r.w {
                 let i = x as usize;
                 d[i] = if mode == RefreshMode::Fast { sim_dither(s[i], x, y) } else { s[i] }; // DU is 1-bit
                 if invert {
                     d[i] = 255 - d[i];
                 }
+                if let (Some(wv), Some(sv), Some(ks)) = (waves.get_mut(row + i), sent.get_mut(row + i), kshown.get_mut(row + i)) {
+                    // (as the Kindle's: a fast refresh changes only the pixels whose sent gray changed; a grays refresh
+                    // drives those whose framebuffer byte changed; a flashing one drives every pixel)
+                    let driven = match mode {
+                        RefreshMode::Fast => *sv != s[i],
+                        RefreshMode::Ui => *ks != s[i],
+                        RefreshMode::Full | RefreshMode::Clean => true,
+                    };
+                    if driven {
+                        *wv = wave;
+                    }
+                    if mode != RefreshMode::Fast {
+                        *ks = s[i];
+                    } else if driven {
+                        *ks = sim_dither(s[i], x, y);
+                    }
+                    *sv = s[i];
+                }
             }
         }
     });
+    #[cfg(test)]
+    PRESENT_LOG.with(|l| {
+        if let Some(v) = l.borrow_mut().as_mut() {
+            v.push((std::time::Instant::now(), mode, r));
+        }
+    });
+}
+
+// Tests, in the simulator's build: each present as it went out (when it was done, its mode and rect), the
+// main thread's, for the unit tests that time the pen's frames against what follows them (editor.rs,
+// symmetry_live_latency).
+#[cfg(test)]
+thread_local! {
+    static PRESENT_LOG: RefCell<Option<Vec<(std::time::Instant, RefreshMode, Rect)>>> = const { RefCell::new(None) };
+}
+
+/// Tests: the presents logged since the last call (none while off), and the log on or off from now.
+#[cfg(test)]
+pub(crate) fn sim_present_log(on: bool) -> Vec<(std::time::Instant, RefreshMode, Rect)> {
+    PRESENT_LOG.with(|l| {
+        let mut l = l.borrow_mut();
+        let was = l.take().unwrap_or_default();
+        *l = on.then(Vec::new);
+        was
+    })
 }
 
 /// The next present is a refresh nobody asked for (display.rs): counted in "display.unasked" when it goes out.
@@ -1580,6 +1657,69 @@ fn display_stale(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) 
     })
 }
 
+/// "display.desk.X.Y.W.H": how many pixels of that screen rect the simulated panel shows other than the desk around a
+/// notebook's page (editor.rs desk_px: its dither of pure black and white, fixed to the screen), the colors as drawn
+/// (Invert colors undone). 0 where all of the rect shows the desk, whatever refreshes drew it. -1 (unknown key) for a
+/// key that is not four numbers or before a panel.
+fn display_desk(key: &[u8], out: &mut String, cap: usize) -> bool {
+    let Some(rest) = key.strip_prefix(b"display.desk.") else { return false };
+    let Some(want) = probe_rect(rest) else { return false };
+    with(|st| {
+        let ew = st.w;
+        if st.eink.is_empty() {
+            return false;
+        }
+        let r = rect_intersect(want, Rect { x: 0, y: 0, w: ew, h: st.h });
+        let mut n = 0i64;
+        for y in r.y..r.y + r.h {
+            for x in r.x..r.x + r.w {
+                let v = st.eink[y as usize * ew as usize + x as usize];
+                let v = if st.sim_invert { 255 - v } else { v };
+                if v != crate::editor::desk_px(x, y) {
+                    n += 1;
+                }
+            }
+        }
+        csnprintf!(out, cap, "%lld", n);
+        true
+    })
+}
+
+/// "display.waves.X.Y.W.H": which waveform last drove the pixels of that screen rect, as the Kindle's driver would
+/// (State.waves): each one that did with its count of pixels, `gc16`, `gl16`, `du` and `none` (never driven since the
+/// panel was made or turned), in that order, joined by `, ` (`gc16 25600`, `gc16 20000, gl16 5600`). On the panel a
+/// mid gray shows a shade lighter or darker by the waveform that drove it last, so a rect of one gray reads as one
+/// shade only where one waveform drew it all. -1 (unknown key) for a key that is not four numbers or before a panel.
+fn display_waves(key: &[u8], out: &mut String, cap: usize) -> bool {
+    let Some(rest) = key.strip_prefix(b"display.waves.") else { return false };
+    let Some(want) = probe_rect(rest) else { return false };
+    with(|st| {
+        let ew = st.w;
+        if st.eink.is_empty() {
+            return false;
+        }
+        let r = rect_intersect(want, Rect { x: 0, y: 0, w: ew, h: st.h });
+        let mut n = [0i64; 4];
+        for y in r.y..r.y + r.h {
+            for x in r.x..r.x + r.w {
+                let wv = st.waves.get(y as usize * ew as usize + x as usize).copied().unwrap_or(WAVE_NONE);
+                n[wv as usize & 3] += 1;
+            }
+        }
+        out.clear();
+        for (k, name) in [(WAVE_GC16, "gc16"), (WAVE_GL16, "gl16"), (WAVE_DU, "du"), (WAVE_NONE, "none")] {
+            if n[k as usize] > 0 {
+                if !out.is_empty() {
+                    out.push_str(", ");
+                }
+                out.push_str(&format!("{name} {}", n[k as usize]));
+            }
+        }
+        out.truncate(cap);
+        true
+    })
+}
+
 /// display_stale for a unit test, which has its App at hand: None where the key has no answer.
 #[cfg(test)]
 pub(crate) fn display_stale_read(a: &mut App, key: &str) -> Option<String> {
@@ -1810,6 +1950,8 @@ fn expect_check_as(gone: bool, mut a: Option<&mut App>) {
         && !with(|st| st.display_probe(&key, &mut got, GOT_CAP))
         && !display_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !display_dark(a.as_deref_mut(), &key, &mut got, GOT_CAP)
+        && !display_waves(&key, &mut got, GOT_CAP)
+        && !display_desk(&key, &mut got, GOT_CAP)
         && !live_toast_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !live_frame_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !live_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
