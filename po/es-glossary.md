@@ -195,6 +195,7 @@ build/shots/l10n/es-gothic/ and es-classic/ show every screen in Spanish.
 | tap; 2-finger tap | **toque; toque con 2 dedos** | Direction rows: *1 dedo hacia arriba*, *2 dedos hacia abajo*, *3 dedos a la izquierda*, *2 dedos a la derecha*. |
 | no gesture | **sin gesto** | A binding's empty state, not *ninguno*. |
 | Screen... / Screen; System... / System | **Pantalla... / Pantalla; Sistema... / Sistema** | Seven shared groups: Edición, Herramientas, Páginas, Índice, Menús, Pantalla, Sistema. |
+| Selection... / Selection; Pens... / Pens (2.4's two groups: the selection bar's actions; the pens' own settings, the Shader, Spray pattern, saved pens, Gray ink) | **Selección... / Selección; Ajustes de herramientas... / Ajustes de herramientas** | A pen in the tool sense is *herramienta*, and *Herramientas...* is already Tools... (the tools one by one), so the pens' group says what it holds. *Opciones de herramientas...*; *Plumas...*, set aside as for saved pens. Its rows: *Patrón del aerosol*, *Herramienta guardada anterior / siguiente*. |
 | Do the gesture for %s | **Haz el gesto para %s** | Record card title; the substituted action is the registry's existing translated label/context. |
 | Use; Try again; Reset gestures | **Usar; Otra vez; Restablecer los gestos** | Use saves; Try again starts a fresh attempt; Reset restores built-ins and deletes recorded shapes after confirmation. |
 | Now for %s. Use moves it here. | **Ahora es para %s. Usar lo trae aquí.** | Names the action losing a pattern. Shape version: *Es la figura de %s. Usar la trae aquí.* |
