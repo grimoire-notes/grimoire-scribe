@@ -2349,6 +2349,17 @@ fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method:
         client_close(with(|s| s.cur)); // the viewer child owns the connection now
         return;
     }
+    if path == b"/link/live/stop" {
+        // The computer closed its Live view: the streams go at the next tick, not when the wait for
+        // a viewer runs out (a closed tab is a connection the Kindle only sees go by timeout).
+        crate::link::live_hang_up();
+        qlog!("link: the computer closed Live view");
+        let mut b = Buf::default();
+        buf_puts(&mut b, "{\"ok\":true}");
+        respond_json(&b);
+        buf_free(&mut b);
+        return;
+    }
     if path == b"/link/screen.png" {
         // A mirror asks for frames: keep the screen copy fresh while it does.
         crate::link::note_mirror_request(now_ms());
