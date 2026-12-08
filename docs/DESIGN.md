@@ -1696,6 +1696,24 @@ moves everything under the header with it, and upright the cards stay two rows a
 - **The cards**: a card's picture (a notebook's page, a folder's picture) is held to the frame's shape, Gothic's cut
   corners or Classic's round ones: `card_frame` paints the paper back outside the shape (`ui_frame_outside`) before
   the outline, so nothing of a picture shows past the frame.
+- **Back from the All apps page** (2.4, the owner on 2.4.0-beta.1: "Apps --> About ... Press back from this menu and
+  -- it instantly takes you "back" to the SETTINGS menu when the previous menu was actually the apps menu", then "yes
+  apps tiles should return to apps"). What the page opens returns to it on Back: What's new and About (its foot
+  links), Files, Share, the Package Store and an installed app (its tiles); the package manager (Manage apps...) did
+  already. One flag, `LibraryState.apps_return`, says so: `home_app` sets it after a tile or a link opened from the
+  page (`modal == Apps` as it was tapped) and clears it from the home row; every other way in clears it (the files
+  action and the Files card through `files_open_place`, Share from the + button or Live view through `share_open`,
+  Settings > System > About through `H_SET_DEVICE`, the first start's What's new, `home_go`); a Back takes it.
+  - The Backs that return: Files' Back at its root (its header's Back, Esc, the device's Back; at a home inside Files,
+    the page rather than Exit Grimoire?) in `files_close`; Share's Esc in `share_back`; the Store's Esc and the device's
+    Back (`packagestore.rs store_back`, `store_backed`; its list has no Back arrow, its X alone as Share's, and a
+    package's Back arrow is still its list); an installed app's Back (APP_LEAVE_ACTIONS' SHORTCUT_BACK,
+    app.rs `app_shortcut_action`), while Home and the system swipe go home; About's Back (`H_DEVICE_BACK`), What's
+    new's Back and Esc (`about_back`). Each lands on the page as it was, on the same page of launchers
+    (`library_back_to_apps` for the screens that are not the Library's sheets).
+  - What closes completely still does, and clears the flag: an X (Share's, the Store's, Settings', What's new's), Share
+    stopping or a browser pairing, an app closing itself or failing (`library_app_closed`), an import started from
+    Files.
 
 ## Swiping the Library's and Files' pages (2.4, issue #440)
 

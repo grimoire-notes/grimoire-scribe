@@ -573,11 +573,12 @@ pub struct LibraryState {
     wifi: WifiSheet,
     /// The Wi-Fi submenu was opened from Share's bottom button: Back or X returns to Share.
     share_wifi_return: bool,
-    /// What's new or About was opened from the All apps page's foot (2.4, the owner on 2.4.0-beta.1: "Apps --> About
-    /// ... Press back from this menu and -- it instantly takes you "back" to the SETTINGS menu when the previous menu
-    /// was actually the apps menu"): its Back (the button, Esc, the device's Back) returns to that page; the X still
-    /// closes everything, as Settings' does. Opened any other way (Settings > System, the first start after an
-    /// update), Back goes where it went before.
+    /// What's new or About, or a tile (Files, Share, the Package Store, an installed app), was opened from the All apps
+    /// page (2.4, the owner on 2.4.0-beta.1: "Apps --> About ... Press back from this menu and -- it instantly takes
+    /// you "back" to the SETTINGS menu when the previous menu was actually the apps menu"; and "yes apps tiles should
+    /// return to apps"): its Back (the button, Esc, the device's Back) returns to that page; an X or a close button
+    /// still closes everything. Opened any other way (the home row, Settings > System, a shortcut or a gesture, the
+    /// first start), Back goes where it went before. Every way in sets or clears it; a Back takes it.
     apps_return: bool,
     // The Updates sheet: its check (UPD_*), the newest version it found, why it failed, and the
     // page of package updates it shows.
@@ -7718,6 +7719,8 @@ pub(crate) fn library_app_used(a: &mut App, app: i32) {
 /// rest installed app packages. What's new and About are the All apps page's links at the foot, not
 /// app tiles.
 fn home_app(a: &mut App, app: i32) {
+    // (a tile of the All apps page, not the home row's: its Back comes back to the page, apps_return)
+    let from_apps = lib(a).modal == Modal::Apps;
     if app >= H_APP_PKG_BASE {
         let i = (app - H_APP_PKG_BASE) as usize;
         let Some(it) = crate::apppkg::app_package_list().get(i).cloned() else { return };
@@ -7725,23 +7728,27 @@ fn home_app(a: &mut App, app: i32) {
         if settings_package_app_used(&mut a.settings, &it.id) {
             settings_save(&a.settings);
         }
-        crate::apphost::apphost_launch(a, &it.id);
+        let launched = crate::apphost::apphost_launch(a, &it.id);
+        lib(a).apps_return = from_apps && launched;
         return;
     }
     match app {
         0 => {
             lib(a).modal = Modal::None;
             files_open_place(a);
+            lib(a).apps_return = from_apps && files_shown(a);
         }
         1 => {
             lib(a).modal = Modal::None;
             share_open(a);
+            lib(a).apps_return = from_apps;
         }
         3 => {
             // The Package Store is a Library sheet of its own: it opens without the Settings stack.
             library_app_used(a, 3);
             lib(a).modal = Modal::Store;
             crate::packagestore::store_open(a);
+            lib(a).apps_return = from_apps;
             crate::library::store_redraw(a);
         }
         6 => {
@@ -10749,6 +10756,7 @@ fn files_open_font(a: &mut App) {
 /// Files, the place (2.2): from the Files card, its menu's Open, and the `files` action (whether or not the card is
 /// in the Library), over the Library as it is.
 fn files_open_place(a: &mut App) {
+    lib(a).apps_return = false; // (the All apps page's tile sets it again: home_app)
     library_app_used(a, 0);
     let ok = files_place(a);
     files_opened(a, ok);
@@ -10783,13 +10791,14 @@ fn files_opened(a: &mut App, ok: bool) {
 }
 
 /// The picker closed: back to New notebook's sheet (a cancel) or the Library (an import started). Files (place
-/// mode) always goes back to the Library.
+/// mode) goes back to the Library, or on its Back to the All apps page it was opened from (apps_return).
 fn files_close(a: &mut App, to_library: bool) {
     let s = lib(a);
+    let to_apps = s.files.mode == BrowseMode::Place && std::mem::take(&mut s.apps_return) && !to_library;
     let to_library = to_library || s.files.mode == BrowseMode::Place;
     s.files.close();
     if to_library {
-        s.modal = Modal::None;
+        s.modal = if to_apps { Modal::Apps } else { Modal::None };
     }
     app_notice_clear(a, NoticeKey::Loading);
     app_notice_clear(a, NoticeKey::Previews);
@@ -10959,6 +10968,11 @@ fn files_event(a: &mut App, ev: &InEvent) {
 /// top; a home folder that no longer opens (gone over USB while it was shown) is left upward as any folder that is
 /// gone (`Browser::at_home_root`). Always taken.
 fn files_back(a: &mut App) -> bool {
+    // (opened from the All apps page, Back at the home goes back there, not to Exit Grimoire?)
+    if lib(a).files.at_home_root() && lib(a).apps_return {
+        files_close(a, false);
+        return true;
+    }
     if lib(a).files.at_home_root() {
         lib(a).exit_no = false;
         open_modal(a, Modal::Exit);
@@ -11275,6 +11289,7 @@ pub fn library_handover_tried(a: &mut App, opening: bool) {
 /// that Grimoire does not enter, is `home_lost`. A Library folder is a name in the Library's own list, just read;
 /// a folder inside Files is checked through fsview's walk before Files is opened at it (`home_files`).
 fn home_go(a: &mut App) {
+    lib(a).apps_return = false;
     let refused = std::mem::take(&mut a.settings.home_refused);
     let home = (!refused).then(|| home_of(a));
     let s = lib(a);
@@ -11460,8 +11475,9 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::Font => tap(a, H_FONT_CANCEL),
         Modal::Gestures if reset_asked => tap(a, H_GESTURES_RESET_CANCEL),
         Modal::Gestures => tap(a, H_GESTURES_DONE),
+        Modal::Store => crate::packagestore::store_back(a),
         Modal::New | Modal::Settings | Modal::More | Modal::FolderMore | Modal::Move | Modal::Delete
-        | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort | Modal::Store => close_modal(a),
+        | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort => close_modal(a),
     }
     true
 }
@@ -11503,7 +11519,7 @@ pub fn library_modal_key(a: &mut App, code: i32) -> bool {
         }
         Modal::Store => {
             if code == 1 {
-                close_modal(a);
+                crate::packagestore::store_back(a);
             }
             true
         }
@@ -14703,6 +14719,91 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The All apps page's tiles go back to it (the owner on 2.4.0-beta.1: "yes apps tiles should return to apps"):
+    // Files opened from the page comes back to it on Back at its root (after a folder, one Back a level), and the
+    // Package Store on its Back (the library's Back, Esc, its list's Back) while its X closes it to the Library. Opened
+    // from the home row or the files action, Files' and the Store's Back go to the Library as before, also after a
+    // tile of the page was left by the home action. (Share and an installed app: z_apps_back.)
+    #[test]
+    fn apps_tiles_go_back_to_the_apps_page() {
+        let root = std::env::temp_dir().join(format!("grimoire-apps-tiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("documents")).unwrap();
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        std::env::set_var("GRIMOIRE_PACKAGE_STORE_OFFLINE", "1");
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        let tap = |a: &mut App, id: i32, arg: i32| act(a, &Hit { id, arg, ..Default::default() });
+        let modal = |a: &mut App| lib(a).modal;
+        // Files, from the page and from the home row
+        for from_apps in [true, false] {
+            lib(&mut a).modal = Modal::None;
+            if from_apps {
+                tap(&mut a, H_APPS, 0);
+            }
+            tap(&mut a, H_APP, 0);
+            assert!(files_shown(&a) && modal(&mut a) == Modal::None, "{from_apps}");
+            // (in a folder: Back walks up to Files' root first, Files staying)
+            assert!(lib(&mut a).files.go(crate::fsview::StoragePath::new(b"documents").unwrap()));
+            assert!(library_back(&mut a));
+            assert!(files_shown(&a) && modal(&mut a) == Modal::None, "{from_apps}: a folder's Back stays in Files");
+            for _ in 0..4 {
+                if !files_shown(&a) {
+                    break;
+                }
+                assert_eq!(modal(&mut a), Modal::None);
+                assert!(library_back(&mut a));
+            }
+            assert!(!files_shown(&a));
+            assert_eq!(modal(&mut a), if from_apps { Modal::Apps } else { Modal::None }, "Files' Back ({from_apps})");
+        }
+        // Files from the page left by the home action; then from the files action: Back is the Library
+        lib(&mut a).modal = Modal::None;
+        tap(&mut a, H_APPS, 0);
+        tap(&mut a, H_APP, 0);
+        assert!(files_shown(&a));
+        assert!(library_shortcut(&mut a, SHORTCUT_HOME) && !files_shown(&a));
+        assert!(library_shortcut(&mut a, SHORTCUT_FILES) && files_shown(&a));
+        assert!(library_back(&mut a) && !files_shown(&a));
+        assert_eq!(modal(&mut a), Modal::None, "the files action's Files: Back is the Library");
+        // the Package Store from the page: each Back comes back to it, its X closes it
+        for way in ["back", "esc", "list-back", "x"] {
+            lib(&mut a).modal = Modal::None;
+            tap(&mut a, H_APPS, 0);
+            tap(&mut a, H_APP, 3);
+            assert!(modal(&mut a) == Modal::Store && a.store.open, "{way}");
+            match way {
+                "back" => assert!(library_back(&mut a)),
+                "esc" => assert!(library_modal_key(&mut a, 1)),
+                "list-back" => crate::packagestore::store_back(&mut a),
+                _ => {
+                    redraw(&mut a, RefreshMode::Ui);
+                    let (x, y) = crate::packagestore::store_control_point(&a.store, "close").expect("the Store's X");
+                    for (ph, type_) in [(0, InType::TouchDown), (2, InType::TouchUp)] {
+                        crate::packagestore::store_pointer(&mut a, ph, &InEvent { type_, x, y, ..Default::default() });
+                    }
+                }
+            }
+            assert!(!a.store.open, "{way}");
+            assert_eq!(modal(&mut a), if way == "x" { Modal::None } else { Modal::Apps }, "the Store's {way}");
+        }
+        // the Package Store from the home row: Back is the Library
+        lib(&mut a).modal = Modal::None;
+        tap(&mut a, H_APP, 3);
+        assert_eq!(modal(&mut a), Modal::Store);
+        assert!(library_back(&mut a));
+        assert_eq!(modal(&mut a), Modal::None, "the home row's Store: Back is the Library");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_PACKAGE_STORE_OFFLINE");
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn files_gestures_act_in_files_and_the_card_is_no_target() {
         let root = std::env::temp_dir().join(format!("grimoire-files-gestures-{}", std::process::id()));
@@ -17432,8 +17533,33 @@ pub(crate) fn packages_closed(a:&mut App) {
 /// The Package Store draws itself whole, over the Library: its own redraw and close.
 pub(crate) fn store_redraw(a:&mut App) {redraw(a,RefreshMode::Ui);}
 pub(crate) fn store_closed(a:&mut App) {
-    if let Some(s)=a.lib.as_deref_mut() { s.modal=Modal::None; s.pressed=None; }
+    if let Some(s)=a.lib.as_deref_mut() { s.modal=Modal::None; s.pressed=None; s.apps_return=false; }
     redraw(a,RefreshMode::Ui);
+}
+/// The Package Store closed by a Back (packagestore.rs store_back): back to the All apps page when it was opened from
+/// there (apps_return), else as its X closes it.
+pub(crate) fn store_backed(a: &mut App) {
+    let to_apps = a.lib.as_deref_mut().is_some_and(|s| std::mem::take(&mut s.apps_return));
+    store_closed(a);
+    if to_apps {
+        open_modal(a, Modal::Apps);
+    }
+}
+
+/// Another screen's Back (Share's, an installed app's) returned to the Library: the All apps page again when that
+/// screen was opened from it (`to_apps`: library_take_apps_return before it left).
+pub(crate) fn library_back_to_apps(a: &mut App, to_apps: bool) {
+    if to_apps && a.scr == ScreenId::Library && a.lib.is_some() {
+        lib(a).modal = Modal::Apps;
+        redraw(a, RefreshMode::Full);
+        input_touch_context(library_touch_view(a));
+    }
+}
+
+/// apps_return taken (a Back about to leave a screen the All apps page opened), or cleared (any other way out, or a
+/// way in from elsewhere: Share opened from the home or Live view, an app closed by Home or by itself).
+pub(crate) fn library_take_apps_return(a: &mut App) -> bool {
+    a.lib.as_deref_mut().is_some_and(|s| std::mem::take(&mut s.apps_return))
 }
 
 /// The app was just made the whole screen: no Library sheet is in front of it.
@@ -17449,6 +17575,7 @@ pub(crate) fn library_app_launched(a: &mut App) {
 pub(crate) fn library_app_closed(a: &mut App) {
     if let Some(s) = a.lib.as_deref_mut() {
         s.pressed = None;
+        s.apps_return = false; // (a Back that returns to the All apps page took it first: app.rs)
     }
     redraw(a, RefreshMode::Full);
 }
