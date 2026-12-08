@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 06:24-0600\n"
+"POT-Creation-Date: 2026-12-08 17:14-0600\n"
 "PO-Revision-Date: 2026-11-10 00:00+0000\n"
 "Last-Translator: nebuff\n"
 "Language-Team: Japanese\n"
@@ -6310,8 +6310,17 @@ msgctxt "pixel"
 msgid "Custom"
 msgstr "カスタム楽譜"
 
+#. TRANSLATORS: the pixel editor's button beside Undo and Redo (about 240 px at 44 px; wider takes room from the
+#. grid sizes): empties the grid to start a new piece. The editor otherwise always opens on the last piece, kept as
+#. a draft (Place and Save sticker keep it too); Undo brings the emptied piece back.
+#: rust/src/pixelart.rs
+#, fuzzy
+msgctxt "pixel"
+msgid "New"
+msgstr "新規"
+
 #. TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
-#. the editor (the piece is kept for its next opening while Grimoire runs).
+#. the editor (the piece is kept, as a draft, for its next opening).
 #: rust/src/pixelart.rs
 #, fuzzy
 msgctxt "pixel"
@@ -7605,9 +7614,6 @@ msgstr "コピーされました"
 
 #~ msgid "Clock corner: bottom left"
 #~ msgstr "時計の角：左下"
-
-#~ msgid "New"
-#~ msgstr "新規"
 
 #~ msgid "Clock and battery on (shown on notebook pages)."
 #~ msgstr ""
