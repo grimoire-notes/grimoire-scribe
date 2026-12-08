@@ -1,7 +1,9 @@
 # settings: status_mode=1
-# env: GRIMOIRE_UPDATE_SCRIPT=tests/fake_update.sh FAKE_UPDATE_FAIL=5
-# Settings > Updates when the check (as the page opens) cannot reach the feed (update.sh's status 5: no
-# network): it says so, and its button asks again rather than updating; X closes Settings.
+# rust-only
+# env: GRIMOIRE_UPDATE_SCRIPT=tests/fake_update.sh PATH=tests/update-curl:/usr/bin:/bin
+# Settings > Updates when the check (as the page opens) cannot reach the channel's signed release
+# (tests/update-curl answers curl's status for no network, 6): it says so, and its button asks again
+# rather than updating; X closes Settings.
 wait 150
 tap library settings
 wait 200

@@ -650,7 +650,7 @@ $(BUILD)/dist/source-date: FORCE
 FORCE:
 
 # KPM v2 accepts only numeric version triples; the builder preserves prerelease ordering.
-KPM_BASE_URL ?= https://github.com/ganten1998/grimoire-scribe/releases/download/v$(VERSION)
+KPM_BASE_URL ?= https://github.com/grimoire-notes/grimoire-scribe/releases/download/v$(VERSION)
 .PHONY: kpm-package kpm-check kopatch-check
 .PHONY: dist
 dist: kpm-package
@@ -665,6 +665,7 @@ kopatch-check:
 kpm-check: kpm-package
 	python3 -m unittest discover -s tests -p 'test_kpm.py' -v
 	python3 -I tests/test_update_sh.py
+	python3 -I tests/test_release_sig.py -v
 
 # Everything that can be verified without the Kindle: make rust-check (unit tests, every scripted
 # scenario, the languages, the share server against a real HTTP client, Live view, Bluetooth, the

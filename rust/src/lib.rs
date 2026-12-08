@@ -50,6 +50,7 @@ pub mod koreader;
 pub mod md5; // MD5 and KOReader's partial MD5, a book's key (2.1)
 pub mod nbk; // Kindle Scribe notebooks: .notebooks/<id>/nbk read into pages (2.3, issue #196)
 pub mod sha256; // SHA-256, the digest of a file's whole contents (2.2.0)
+pub mod sigs; // the maintainers' Ed25519 signatures on the Store's catalog and the update feed (issue #426)
 pub mod latency;
 pub mod linkoutline;
 pub mod pair;
@@ -158,6 +159,7 @@ pub mod apppkg; // app packages: manifests, installs, the apps index and app set
 pub mod appicon; // built-in and bundled .ico icons for app launchers (2.3)
 pub mod apphost; // the full-screen web app host and its safe close (2.3)
 pub mod packagestore; // the Package Store: a GitHub catalog of apps and widgets, with screenshots (Rust only)
+pub mod pkgtrust; // package consent: sources, capability changes, kept data and revocations (issue #426)
 
 // ---- wave 4: the platform and the main loop ----
 pub mod display; // display.h: the types; the functions are the build's platform's
@@ -272,6 +274,7 @@ pub mod prelude {
     pub use crate::appicon::*;
     pub use crate::apphost::*;
     pub use crate::packagestore::*;
+    pub use crate::pkgtrust::*;
     pub use crate::util::*;
     pub use crate::{buf_printf, cformat, csnprintf, qlog};
 }

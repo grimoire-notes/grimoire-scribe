@@ -3390,6 +3390,15 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         while out.ends_with('\n') {
             out.pop();
         }
+    } else if key == "update.local" {
+        // What Update left for the launcher in the data folder (update.rs UPDATE_LOCAL_DIR): its files' names,
+        // sorted, space-separated; empty for none.
+        let dir = format!("{}/{}", store_root(), crate::update::UPDATE_LOCAL_DIR);
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        names.sort();
+        csnprintf!(out, cap, "%s", &names.join(" "));
     } else if let Some(action) = key.strip_prefix("pads.") {
         // The controller buttons for an action, as the files name them: "pads.undo" -> "East" ("" none).
         let mut codes = [0i32; 4];

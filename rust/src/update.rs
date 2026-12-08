@@ -1,10 +1,13 @@
-//! update.h: Settings > Updates (docs/KPM.md, Updates). Grimoire's updates come through KPM, the
-//! Kindle's package manager, from Grimoire's own feed: kindle/app/update.sh adds the chosen channel's
-//! feed to KPM (and takes the other channel's away: KPM installs the newest Grimoire any feed it knows
-//! lists), refreshes KPM's index and lists what it offers. KPM does the downloading (Grimoire has no
-//! HTTPS of its own). An update itself cannot run inside Grimoire (KPM's hooks refuse while it runs):
-//! Grimoire writes the request and leaves, and the launcher hands it to update.sh, which installs the
-//! newest Grimoire with KPM once the launcher is gone, and starts it again.
+//! update.h: Settings > Updates (docs/KPM.md, Updates). Grimoire's updates are installed by KPM, the
+//! Kindle's package manager, but only ones Grimoire has verified (issue #426, DESIGN.md "Package and update
+//! provenance"). The check: kindle/app/update.sh says KPM is there (and takes Grimoire's remote feeds out of
+//! KPM, so KPM itself never installs an unverified Grimoire); then Grimoire fetches its channel's
+//! `release.json` and the signature beside it (`release.json.sig`) and verifies the signature with the
+//! maintainers' keys built in (sigs.rs). Only a signed release is offered. Update: Grimoire downloads the
+//! release's package, checks its SHA-256 against the signed release, and writes it with a one-package KPM feed
+//! beside it in the data folder (`.cache/update/`). An update itself cannot run inside Grimoire (KPM's hooks
+//! refuse while it runs): Grimoire writes the request and leaves, and the launcher hands it to update.sh, which
+//! installs that verified package with KPM from the local feed once the launcher is gone, and starts it again.
 //!
 //! A platform whose system has no updater Grimoire drives has a second source: a release feed it names
 //! (`ReleaseFeed`, below), which the page checks and links. Nothing is installed from it.
@@ -13,8 +16,41 @@ use crate::prelude::*;
 use std::cell::RefCell;
 use std::ffi::CString;
 
-pub const UPDATE_FEED_PREVIEW: &str = "https://raw.githubusercontent.com/ganten1998/grimoire-scribe/kpm/preview/manifest.json";
-pub const UPDATE_FEED_STABLE: &str = "https://raw.githubusercontent.com/ganten1998/grimoire-scribe/kpm/stable/manifest.json";
+/// The channels' KPM feeds (for a first install by hand, and the builds before signed updates).
+pub const UPDATE_FEED_PREVIEW: &str = "https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/preview/manifest.json";
+pub const UPDATE_FEED_STABLE: &str = "https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/stable/manifest.json";
+/// The channels' signed releases: each the release's KPM manifest as it was built, with `release.json.sig`
+/// beside it (tools/kpm-feed.py writes both; docs/RELEASING.md, Signing).
+pub const UPDATE_RELEASE_PREVIEW: &str = "https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/preview/release.json";
+pub const UPDATE_RELEASE_STABLE: &str = "https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/stable/release.json";
+/// Where a test fetches the channels' signed releases from instead (`<base>/preview/release.json`,
+/// `<base>/stable/release.json`): update_release_base.
+static RELEASE_BASE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Names another place for the channels' signed releases (`<base>/<channel>/release.json`), or None for
+/// Grimoire's own (UPDATE_RELEASE_PREVIEW, UPDATE_RELEASE_STABLE). For tests: nothing in the app calls it.
+pub fn update_release_base(base: Option<&str>) {
+    *RELEASE_BASE.lock().unwrap_or_else(|e| e.into_inner()) = base.map(str::to_string);
+}
+
+/// The channel's signed release's address.
+fn release_url(preview: bool) -> String {
+    let channel = if preview { "preview" } else { "stable" };
+    match RELEASE_BASE.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
+        Some(base) => format!("{base}/{channel}/release.json"),
+        None => (if preview { UPDATE_RELEASE_PREVIEW } else { UPDATE_RELEASE_STABLE }).to_string(),
+    }
+}
+
+/// A release.json at most (bytes).
+pub const RELEASE_JSON_MAX: usize = 64 * 1024;
+/// Grimoire's package at most (bytes): the zip is held under 8 MiB, the package is about its size.
+pub const UPDATE_PACKAGE_MAX: usize = 32 << 20;
+/// How long the package's download may take (seconds): slow Wi-Fi, a few megabytes.
+const UPDATE_DOWNLOAD_SECS: u64 = 15 * 60;
+/// Where the verified package and its one-package KPM feed are written, in the data folder (update.sh installs
+/// from `<root>/.cache/update/manifest.json` and deletes the folder after).
+pub const UPDATE_LOCAL_DIR: &str = ".cache/update";
 pub const UPDATE_VERSION_LEN: usize = 24;
 
 // ---- pure parts (tests/test_update.c) ----
@@ -199,11 +235,13 @@ struct State {
     len: usize,
     /// the release feed's check, where the platform names one (below)
     feed: Feed,
+    /// the signed release's check and the package's download, after KPM's check (below)
+    signed: Signed,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { script: FixedStr::default(), request: FixedStr::default(), pid: 0, fd: -1, out: Vec::new(), len: 0, feed: Feed::default() }
+        State { script: FixedStr::default(), request: FixedStr::default(), pid: 0, fd: -1, out: Vec::new(), len: 0, feed: Feed::default(), signed: Signed::default() }
     }
 }
 
@@ -238,7 +276,7 @@ pub fn update_available() -> bool {
 }
 
 pub fn update_checking() -> bool {
-    with(|s| s.pid > 0 || s.feed.fetch.is_some() || s.feed.news != FeedNews::None)
+    with(|s| s.pid > 0 || s.feed.fetch.is_some() || s.feed.news != FeedNews::None || (s.signed.fetch.is_some() && s.signed.stage != SignedStage::Package))
 }
 
 /// Checks the channel (preview or stable) in a forked child; false while one is under way. Without KPM,
@@ -307,6 +345,8 @@ pub fn update_check(preview: bool) -> bool {
         s.len = 0;
         s.out.clear();
         s.out.resize(OUT_MAX + 1, 0);
+        s.signed.preview = preview;
+        s.signed.release = None;
     });
     qlog!("update: checking the %s channel", if preview { "preview" } else { "stable" });
     true
@@ -341,6 +381,9 @@ pub fn update_tick(latest: &mut String /* at most UPDATE_VERSION_LEN - 1 bytes *
     if let Some(e) = feed_tick(latest, why, why_cap) {
         return e;
     }
+    if let Some(e) = signed_tick(latest, why, why_cap) {
+        return e;
+    }
     // The status once the check has ended; nothing while it runs (or when none was started).
     let status = with(|s| {
         if s.pid <= 0 {
@@ -371,9 +414,298 @@ pub fn update_tick(latest: &mut String /* at most UPDATE_VERSION_LEN - 1 bytes *
         qlog!("update: the check did not work (%s, status %d)", &*why, code);
         return UpdateEvent::Failed;
     }
-    with(|s| latest_of(&s.out[..s.len], latest));
-    qlog!("update: the channel offers %s", if !latest.is_empty() { &**latest } else { "no Grimoire" });
-    UpdateEvent::Done
+    // KPM is there: the channel's signed release is asked for next (signed_tick reports it).
+    let preview = with(|s| s.signed.preview);
+    let url = crate::packagestore::fresh_url(&release_url(preview));
+    match WidgetFetch::start(&url, RELEASE_JSON_MAX) {
+        Ok(fetch) => {
+            with(|s| {
+                s.signed.fetch = Some(fetch);
+                s.signed.stage = SignedStage::Release;
+                s.signed.json.clear();
+            });
+            UpdateEvent::None
+        }
+        Err(e) => {
+            csnprintf!(why, why_cap, "%s", "failed");
+            qlog!("update: the signed release cannot be asked for: %s", &e);
+            UpdateEvent::Failed
+        }
+    }
+}
+
+// ---- the signed release ----
+//
+// What KPM installs is only ever a package Grimoire verified first: the channel's `release.json` (the release's
+// KPM manifest as the release built it) must carry a signature by one of the maintainers' keys built in
+// (`release.json.sig`, sigs.rs), and the package downloaded must have the SHA-256 that signed manifest gives.
+// A release with no signature, or a wrong one, is not offered: the check fails with "unsigned". The package is
+// then written with a KPM feed of its own beside it (`update_local_feed`), which update.sh installs from.
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SignedStage {
+    #[default]
+    Release,
+    Sig,
+    Package,
+}
+
+#[derive(Default)]
+struct Signed {
+    stage: SignedStage,
+    fetch: Option<WidgetFetch>,
+    /// the channel checked
+    preview: bool,
+    /// release.json's bytes while its signature is fetched
+    json: Vec<u8>,
+    /// the verified release the check found, for Update
+    release: Option<SignedRelease>,
+}
+
+/// What a signed release.json says of Grimoire's package.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignedRelease {
+    /// the Grimoire version (at most UPDATE_VERSION_LEN - 1 bytes)
+    pub version: String,
+    /// its KPM number, which KPM orders by (update_version_key's)
+    pub kpm: [u32; 3],
+    /// the package's https address
+    pub url: String,
+    /// the package's SHA-256, in lower-case hex
+    pub sha256: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+}
+
+impl SignedRelease {
+    /// The package's file name, as tools/kpm-package.py names it.
+    pub fn file_name(&self) -> String {
+        format!("grimoire_{}.{}.{}_kindlehf.kpkg", self.kpm[0], self.kpm[1], self.kpm[2])
+    }
+}
+
+fn jtext(data: &[u8], toks: &[JsonTok], obj: i32, key: &str, cap: usize) -> Option<String> {
+    let v = json_get(data, toks, obj, key);
+    (v >= 0).then_some(())?;
+    json_text(data, toks, v, cap)
+}
+
+/// A release.json and its signature (the 64 bytes of release.json.sig): the release, when a maintainer's key
+/// signed those exact bytes and they name a Grimoire package whose KPM number is its version's, at an https
+/// address, with a SHA-256. Else "unsigned" (no signature, or not one of the keys') or "feed" (signed but not a
+/// release this build reads).
+pub fn update_release_read(json: &[u8], sig: &[u8]) -> Result<SignedRelease, &'static str> {
+    if crate::sigs::verify(json, sig).is_err() {
+        return Err("unsigned");
+    }
+    let mut toks = vec![JsonTok::default(); 512];
+    let n = json_parse(json, &mut toks);
+    if n < 0 || !json_keys_unique(json, &toks[..n as usize]) {
+        return Err("feed");
+    }
+    let toks = &toks[..n as usize];
+    let pkgs = json_get(json, toks, 0, "packages");
+    let g = if pkgs >= 0 { json_get(json, toks, pkgs, "grimoire") } else { -1 };
+    let arts = if g >= 0 { json_get(json, toks, g, "artifacts") } else { -1 };
+    if arts < 0 || toks[arts as usize].type_ != JsonType::Array || toks[arts as usize].size < 1 {
+        return Err("feed");
+    }
+    let a = json_item(toks, arts, 0);
+    let version = jtext(json, toks, a, "grimoire_version", UPDATE_VERSION_LEN - 1).ok_or("feed")?;
+    let url = jtext(json, toks, a, "url", 512).ok_or("feed")?;
+    let sha256 = jtext(json, toks, a, "sha256", 80).ok_or("feed")?.to_ascii_lowercase();
+    let mut kpm = [0u32; 3];
+    let triple = json_get(json, toks, a, "version");
+    if triple < 0 || toks[triple as usize].type_ != JsonType::Array || toks[triple as usize].size != 3 {
+        return Err("feed");
+    }
+    for (i, k) in kpm.iter_mut().enumerate() {
+        let mut v = 0i32;
+        let t = json_item(toks, triple, i as i32);
+        if t < 0 || !json_int(json, &toks[t as usize], &mut v) || v < 0 {
+            return Err("feed");
+        }
+        *k = v as u32;
+    }
+    let mut want = [0u32; 3];
+    if !update_version_key(&version, &mut want) || want != kpm || !url.starts_with("https://") || !crate::widgetpkg::sha_ok(&sha256) {
+        return Err("feed");
+    }
+    Ok(SignedRelease {
+        version,
+        kpm,
+        url,
+        sha256,
+        name: jtext(json, toks, g, "name", 80).unwrap_or_else(|| "Grimoire".into()),
+        author: jtext(json, toks, g, "author", 80).unwrap_or_default(),
+        description: jtext(json, toks, g, "description", 300).unwrap_or_default(),
+    })
+}
+
+fn json_quoted(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The one-package KPM feed beside a verified package: the channel's feed id (so KPM sees the update it always
+/// did), the package named relative to the feed, which KPM resolves beside it.
+pub fn update_local_feed(r: &SignedRelease, preview: bool) -> String {
+    let channel = if preview { "preview" } else { "stable" };
+    format!(
+        "{{\n  \"manifest_version\": 2,\n  \"id\": \"grimoire{channel}\",\n  \"name\": \"Grimoire {channel}\",\n  \"description\": \"Grimoire's verified update\",\n  \"packages\": {{\n    \"grimoire\": {{\n      \"name\": {},\n      \"author\": {},\n      \"description\": {},\n      \"artifacts\": [\n        {{\n          \"url\": {},\n          \"version\": [{}, {}, {}],\n          \"dependencies\": [],\n          \"supported_platforms\": [\"kindlehf\"],\n          \"grimoire_version\": {},\n          \"sha256\": {}\n        }}\n      ]\n    }}\n  }}\n}}\n",
+        json_quoted(&r.name),
+        json_quoted(&r.author),
+        json_quoted(&r.description),
+        json_quoted(&r.file_name()),
+        r.kpm[0],
+        r.kpm[1],
+        r.kpm[2],
+        json_quoted(&r.version),
+        json_quoted(&r.sha256)
+    )
+}
+
+/// update_tick's part for the signed release: None when it has nothing under way.
+fn signed_tick(latest: &mut String, why: &mut String, why_cap: usize) -> Option<UpdateEvent> {
+    let stage = with(|s| s.signed.fetch.as_ref().map(|_| s.signed.stage))?;
+    if stage == SignedStage::Package {
+        return None;
+    }
+    let (got, code) = with(|s| s.signed.fetch.as_mut().map(|f| (f.tick(), f.exit_code())))?;
+    let Some(got) = got else { return Some(UpdateEvent::None) };
+    with(|s| s.signed.fetch = None);
+    let data = match got {
+        Ok(data) => data,
+        Err(e) => {
+            // (curl's 6, 7 and 28: no host, no connection, no answer in time; release.json.sig missing: unsigned)
+            let w = if matches!(code, 6 | 7 | 28) { "network" } else if stage == SignedStage::Sig { "unsigned" } else { "feed" };
+            csnprintf!(why, why_cap, "%s", w);
+            qlog!("update: the signed release could not be fetched (%s): %s", w, &e);
+            return Some(UpdateEvent::Failed);
+        }
+    };
+    if stage == SignedStage::Release {
+        let preview = with(|s| s.signed.preview);
+        let url = crate::packagestore::fresh_url(&format!("{}.sig", release_url(preview)));
+        return Some(match WidgetFetch::start(&url, crate::sigs::SIG_FILE_MAX) {
+            Ok(fetch) => {
+                with(|s| {
+                    s.signed.json = data;
+                    s.signed.fetch = Some(fetch);
+                    s.signed.stage = SignedStage::Sig;
+                });
+                UpdateEvent::None
+            }
+            Err(e) => {
+                csnprintf!(why, why_cap, "%s", "failed");
+                qlog!("update: the release's signature cannot be asked for: %s", &e);
+                UpdateEvent::Failed
+            }
+        });
+    }
+    let json = with(|s| std::mem::take(&mut s.signed.json));
+    match update_release_read(&json, &data) {
+        Ok(r) => {
+            latest.clear();
+            latest.push_str(&r.version);
+            qlog!("update: the channel offers %s, signed", &r.version);
+            with(|s| s.signed.release = Some(r));
+            Some(UpdateEvent::Done)
+        }
+        Err(w) => {
+            csnprintf!(why, why_cap, "%s", w);
+            qlog!("update: the channel's release is refused (%s): nothing is offered", w);
+            Some(UpdateEvent::Failed)
+        }
+    }
+}
+
+/// The verified release the last check found, if any.
+pub fn update_signed_release() -> Option<SignedRelease> {
+    with(|s| s.signed.release.clone())
+}
+
+/// Update: downloads the package of the release the check verified (update_signed_release). False when there is
+/// none, or a download is under way or could not start.
+pub fn update_download() -> bool {
+    let Some(r) = update_signed_release() else { return false };
+    if with(|s| s.signed.fetch.is_some()) {
+        return false;
+    }
+    match WidgetFetch::start(&r.url, UPDATE_PACKAGE_MAX) {
+        Ok(fetch) => {
+            with(|s| {
+                s.signed.fetch = Some(fetch.with_timeout(UPDATE_DOWNLOAD_SECS));
+                s.signed.stage = SignedStage::Package;
+            });
+            qlog!("update: downloading Grimoire %s", &r.version);
+            true
+        }
+        Err(e) => {
+            qlog!("update: the download cannot start: %s", &e);
+            false
+        }
+    }
+}
+
+/// Drops a download under way and what an earlier one left in the data folder.
+pub fn update_download_cancel() {
+    if with(|s| s.signed.stage == SignedStage::Package && s.signed.fetch.take().is_some()) {
+        qlog!("update: the download is dropped (Settings closed)");
+    }
+    let _ = std::fs::remove_dir_all(format!("{}/{UPDATE_LOCAL_DIR}", store_root()));
+}
+
+/// Whether the package is downloading.
+pub fn update_downloading() -> bool {
+    with(|s| s.signed.fetch.is_some() && s.signed.stage == SignedStage::Package)
+}
+
+/// The download's end: None while it runs (or none was started); Ok once the package, its SHA-256 the signed
+/// release's, is written with its local feed in the data folder (UPDATE_LOCAL_DIR); else why not: "network",
+/// "download" (the download failed), "mismatch" (other bytes than the signed release's: deleted) or "storage".
+pub fn update_download_tick() -> Option<Result<(), &'static str>> {
+    if !update_downloading() {
+        return None;
+    }
+    let (got, code) = with(|s| s.signed.fetch.as_mut().map(|f| (f.tick(), f.exit_code())))?;
+    let got = got?;
+    with(|s| s.signed.fetch = None);
+    let r = update_signed_release()?;
+    let data = match got {
+        Ok(d) => d,
+        Err(e) => {
+            qlog!("update: the download failed: %s", &e);
+            return Some(Err(if matches!(code, 6 | 7 | 28) { "network" } else { "download" }));
+        }
+    };
+    if !crate::sha256::sha256_of(&data).eq_ignore_ascii_case(&r.sha256) {
+        qlog!("update: the download is not the signed release's package (%d bytes): refused", data.len() as i32);
+        return Some(Err("mismatch"));
+    }
+    let dir = format!("{}/{UPDATE_LOCAL_DIR}", store_root());
+    let _ = std::fs::remove_dir_all(&dir);
+    let preview = with(|s| s.signed.preview);
+    if std::fs::create_dir_all(&dir).is_err()
+        || write_file_atomic(&format!("{dir}/{}", r.file_name()), &data) != 0
+        || write_file_atomic(&format!("{dir}/manifest.json"), update_local_feed(&r, preview).as_bytes()) != 0
+    {
+        let _ = std::fs::remove_dir_all(&dir);
+        qlog!("update: the verified package could not be written to %s", &dir);
+        return Some(Err("storage"));
+    }
+    qlog!("update: Grimoire %s downloaded and verified", &r.version);
+    Some(Ok(()))
 }
 
 /// Writes the request ("preview" or "stable") for the launcher. 0, or -1 when it could not.
@@ -1231,6 +1563,42 @@ mod tests {
     fn answer_at(page: &str) -> FeedAnswer {
         let r = Release { version: "99.0.0".into(), page: page.into(), notes: "Install now.".into() };
         FeedAnswer { preview: Some(r.clone()), stable: Some(r) }
+    }
+
+    fn release_json(version: &str, kpm: [u32; 3], sha: &str) -> String {
+        format!(
+            "{{\n  \"manifest_version\": 2,\n  \"id\": \"grimoirepreview\",\n  \"packages\": {{\n    \"grimoire\": {{\n      \"name\": \"Grimoire\",\n      \"author\": \"Ganten\",\n      \"description\": \"Handwriting notebooks. {version}\",\n      \"artifacts\": [{{\"url\": \"https://github.com/grimoire-notes/grimoire-scribe/releases/download/v{version}/grimoire_{}.{}.{}_kindlehf.kpkg\", \"version\": [{}, {}, {}], \"grimoire_version\": \"{version}\", \"sha256\": \"{sha}\"}}]\n    }}\n  }}\n}}\n",
+            kpm[0], kpm[1], kpm[2], kpm[0], kpm[1], kpm[2]
+        )
+    }
+
+    // Only a release a maintainer's key signed is offered: signed by the test key (the simulator's and the tests'),
+    // it reads; without its signature, with another key's or over other bytes it is "unsigned"; signed but naming a
+    // KPM number other than its version's, or no https address, it is "feed".
+    #[test]
+    fn only_a_signed_release_is_offered() {
+        let sha = "ab".repeat(32);
+        let json = release_json("9.0.0-beta.9", [9, 0, 1009], &sha);
+        let sig = crate::sigs::test_sign(json.as_bytes());
+        let r = update_release_read(json.as_bytes(), &sig).unwrap();
+        assert_eq!((r.version.as_str(), r.kpm, r.sha256.as_str()), ("9.0.0-beta.9", [9, 0, 1009], sha.as_str()));
+        assert_eq!(r.file_name(), "grimoire_9.0.1009_kindlehf.kpkg");
+        assert_eq!(update_release_read(json.as_bytes(), &[]), Err("unsigned"), "missing");
+        let stranger = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([9; 32])).sk.sign(json.as_bytes(), None);
+        assert_eq!(update_release_read(json.as_bytes(), stranger.as_ref()), Err("unsigned"), "the wrong key");
+        let mut other = json.clone().into_bytes();
+        other[40] ^= 1;
+        assert_eq!(update_release_read(&other, &sig), Err("unsigned"), "other bytes");
+        let wrong = release_json("9.0.0-beta.9", [9, 0, 9999], &sha);
+        assert_eq!(update_release_read(wrong.as_bytes(), &crate::sigs::test_sign(wrong.as_bytes())), Err("feed"));
+        let plain = json.replace("https://github.com", "http://github.com");
+        assert_eq!(update_release_read(plain.as_bytes(), &crate::sigs::test_sign(plain.as_bytes())), Err("feed"));
+        // the local feed KPM installs from names the verified package beside it, under the channel's feed id
+        let feed = update_local_feed(&r, true);
+        assert!(feed.contains("\"id\": \"grimoirepreview\"") && feed.contains("\"url\": \"grimoire_9.0.1009_kindlehf.kpkg\"") && feed.contains(&sha));
+        let mut toks = vec![JsonTok::default(); 256];
+        assert!(json_parse(feed.as_bytes(), &mut toks) > 0, "{feed}");
+        assert!(update_local_feed(&r, false).contains("\"id\": \"grimoirestable\""));
     }
 
     /// The card's release (and so Open's page and the QR code's) is only ever one of the feed's own pages,

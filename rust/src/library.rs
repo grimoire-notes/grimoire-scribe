@@ -289,6 +289,8 @@ const H_INK_BACK: i32 = 322;
 const H_SET_GRAY: i32 = 418;
 const H_GRAY_PICK: i32 = 419;
 const H_GRAY_BACK: i32 = 420;
+// Settings > System's Developer mode switch (issue #426; numbered at the issue's number).
+const H_SET_DEVELOPER: i32 = 426;
 /// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
 const H_NEW_LANDSCAPE: i32 = 323;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
@@ -4750,6 +4752,8 @@ const UPD_IDLE: i32 = 0;
 const UPD_CHECKING: i32 = 1;
 const UPD_DONE: i32 = 2;
 const UPD_FAILED: i32 = 3;
+/// Update was tapped: the signed release's package is downloading and being verified (update.rs).
+const UPD_DOWNLOADING: i32 = 4;
 
 // Which channel's updates: the setting, or by the version (a beta or an RC: preview).
 fn upd_preview(a: &App) -> bool {
@@ -4762,6 +4766,10 @@ fn upd_newer(s: &LibraryState) -> bool {
 
 // The update check's news (from library_tick).
 fn upd_poll(a: &mut App) {
+    if lib(a).upd == UPD_DOWNLOADING {
+        upd_poll_download(a);
+        return;
+    }
     let s = lib(a);
     if s.upd != UPD_CHECKING {
         return;
@@ -4776,6 +4784,41 @@ fn upd_poll(a: &mut App) {
         UPD_FAILED
     };
     upd_sync_feed(a);
+    if lib(a).modal == Modal::Updates {
+        redraw(a, RefreshMode::Ui);
+    }
+}
+
+// Update's download: once the package is verified and written beside its local feed, the request is written and
+// Grimoire leaves for the launcher (update.sh installs it); a download that failed, or whose bytes are not the
+// signed release's, ends on the card with its reason.
+fn upd_poll_download(a: &mut App) {
+    // Settings closed while it downloaded: Grimoire never leaves under a page the user went on to; the
+    // download is dropped, and Update offers it again.
+    if lib(a).modal != Modal::Updates {
+        update_download_cancel();
+        lib(a).upd = UPD_DONE;
+        return;
+    }
+    let Some(res) = update_download_tick() else { return };
+    match res {
+        Ok(()) => {
+            if update_request(upd_preview(a)) != 0 {
+                lib(a).upd = UPD_FAILED;
+                lib(a).upd_why = "storage".to_string();
+                app_toast(a, tr("Couldn't start update"), 3000);
+            } else {
+                qlog!("update: leaving so KPM can install the verified %s", &lib(a).upd_latest);
+                crate::packagestore::updates_close(a);
+                app_leave_for_update(a);
+                return;
+            }
+        }
+        Err(why) => {
+            lib(a).upd = UPD_FAILED;
+            lib(a).upd_why = why.to_string();
+        }
+    }
     if lib(a).modal == Modal::Updates {
         redraw(a, RefreshMode::Ui);
     }
@@ -5056,8 +5099,28 @@ fn draw_updates(a: &mut App) {
                 // (a release feed's answer may be up to a day old: Check asks it now)
                 action = tr("Check");
             }
+        } else if upd == UPD_DOWNLOADING {
+            // TRANSLATORS: Settings > Updates, while Update downloads the new version and checks it against its
+            // signature (two lines of about 900 px at 30 px).
+            detail = tr("Downloading and verifying the update...").to_string();
+            action = tr("Downloading...");
+            action_style = ButtonStyle::Disabled;
         } else if upd == UPD_FAILED && why == "network" {
             detail = tr("Couldn't check for system updates. Is Wi-Fi on?").to_string();
+            action = tr("Retry");
+        } else if upd == UPD_FAILED && why == "unsigned" {
+            // TRANSLATORS: Settings > Updates, when the update branch's release has no valid signature by
+            // Grimoire's maintainers (two lines of about 900 px at 30 px).
+            detail = tr("The update is not signed by Grimoire's maintainers, so it is not offered.").to_string();
+            action = tr("Retry");
+        } else if upd == UPD_FAILED && why == "mismatch" {
+            // TRANSLATORS: Settings > Updates, when the downloaded package is not the one the signed release names
+            // (two lines of about 900 px at 30 px).
+            detail = tr("The download did not match the signed update, so it was deleted.").to_string();
+            action = tr("Retry");
+        } else if upd == UPD_FAILED && matches!(why.as_str(), "download" | "storage") {
+            // TRANSLATORS: Settings > Updates, when the update could not be downloaded or saved.
+            detail = tr("Couldn't download the update.").to_string();
             action = tr("Retry");
         } else if upd == UPD_FAILED {
             detail = tr("Couldn't check for system updates.").to_string();
@@ -7050,6 +7113,7 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         DarkerLines => H_SET_DARKER,
         InkEdges => H_SET_INK,
         GrayInk => H_SET_GRAY,
+        Developer => H_SET_DEVELOPER,
     }
 }
 
@@ -9935,6 +9999,9 @@ fn act(a: &mut App, h: &Hit) {
             open_modal(a, Modal::Updates);
         }
         H_UPD_CHANNEL => {
+            if lib(a).upd == UPD_DOWNLOADING {
+                return;
+            }
             let preview = !upd_preview(a);
             a.settings.updates = if preview { 2 } else { 1 };
             settings_save(&a.settings);
@@ -9950,19 +10017,22 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_UPD_NOW => {
+            if lib(a).upd == UPD_DOWNLOADING {
+                return;
+            }
             if update_feed().is_some() {
                 upd_feed_button(a);
                 return;
             }
             if upd_newer(lib(a)) {
-                if update_request(upd_preview(a)) != 0 {
+                // The verified release's package is downloaded and checked first (upd_poll_download leaves).
+                if !update_download() {
                     // TRANSLATORS: a toast: the update could not be asked for (the storage is full, say).
                     app_toast(a, tr("Couldn't start update"), 3000);
                     return;
                 }
-                qlog!("update: leaving so KPM can install %s", &lib(a).upd_latest);
-                crate::packagestore::updates_close(a);
-                app_leave_for_update(a);
+                lib(a).upd = UPD_DOWNLOADING;
+                redraw(a, RefreshMode::Ui);
                 return;
             }
             // Nothing newer (a failed or idle check): the button asks again.
@@ -10070,6 +10140,12 @@ fn act(a: &mut App, h: &Hit) {
         H_SET_PINCH => {
             a.settings.pinch_zoom = !a.settings.pinch_zoom;
             settings_save(&a.settings);
+            redraw(a, RefreshMode::Ui);
+        }
+        H_SET_DEVELOPER => {
+            a.settings.developer = !a.settings.developer;
+            settings_save(&a.settings);
+            a.store.developer = a.settings.developer;
             redraw(a, RefreshMode::Ui);
         }
         H_SET_THEME => {
@@ -12845,7 +12921,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_SET_INK => "ink-edges", H_INK_PICK => "ink-edges.", H_INK_BACK => "ink-edges.back",
                 H_SET_GRAY => "gray-ink", H_GRAY_PICK => "gray-ink.", H_GRAY_BACK => "gray-ink.back",
                 H_SET_KINDLE => "kindle-notebooks",
-                H_SET_PINCH => "pinch", H_SET_MIRROR => "mirror",
+                H_SET_PINCH => "pinch", H_SET_MIRROR => "mirror", H_SET_DEVELOPER => "developer",
                 H_SET_DEVICE => "about-device", H_DEVICE_BACK => "about-device.back",
                 _ => "",
             });
@@ -12938,6 +13014,8 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         // "failed <why>". (A release feed's version is the branch's the switch is on now: upd_sync_feed.)
         if s.upd == UPD_CHECKING {
             csnprintf!(out, cap, "checking");
+        } else if s.upd == UPD_DOWNLOADING {
+            csnprintf!(out, cap, "downloading");
         } else if s.upd == UPD_DONE {
             csnprintf!(
                 out,

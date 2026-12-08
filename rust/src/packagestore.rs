@@ -47,6 +47,7 @@ const H_LICENSE: i32 = 822;
 const H_LICENSE_PREV: i32 = 823;
 const H_LICENSE_NEXT: i32 = 824;
 const H_AGREE: i32 = 825;
+const H_UNINSTALL_KEEP: i32 = 826;
 /// A card of the Installed tab in a hit: `H_CARD`'s argument from this number up is an index into
 /// `PackageStoreUi::installed` rather than the catalog.
 const INSTALLED_CARD: i32 = 10_000;
@@ -54,6 +55,8 @@ const INSTALLED_CARD: i32 = 10_000;
 const INDEX_MAX: usize = 512 * 1024;
 const INDEX_TOKENS: usize = 32 * 1024;
 const PACKAGE_MAX: usize = 200;
+/// The revocations a catalog lists at most.
+const REVOKED_MAX: usize = 512;
 const SCREENSHOT_MAX: usize = crate::pkgpics::SHOT_FILE_MAX;
 const INSTALL_ICON_MAX: usize = crate::apppkg::APP_ICON_MAX;
 const LICENSE_MAX: usize = 256 * 1024;
@@ -129,6 +132,11 @@ pub struct StorePackage {
     screenshots: Vec<StoreAsset>,
     pub tags: Vec<String>,
     pub added: String,
+    /// the catalog's pins (issue #426): the SHA-256 of the artifact its manifest must name, and the capabilities
+    /// it must declare, neither more nor fewer; an install whose manifest differs is refused. Required in a
+    /// catalog entry (an entry without them is passed over); empty for an installed package's own entry.
+    pub sha256: String,
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -138,6 +146,8 @@ pub struct StoreIndex {
     pub updated: String,
     pub featured: String,
     pub packages: Vec<StorePackage>,
+    /// the builds the catalog's maintainers withdrew (pkgtrust.rs `apply_revocations`)
+    pub revoked: Vec<Revocation>,
 }
 
 /// One installed package the catalog has a newer version of.
@@ -151,6 +161,8 @@ pub struct PackageUpdate {
 enum FetchStage {
     #[default]
     Catalog,
+    /// the catalog's signature (`index.json.sig`), asked for once the catalog came
+    CatalogSig,
     /// GitHub's repository answer, for its default branch (a repository install)
     Branch,
     Manifest,
@@ -234,6 +246,18 @@ pub struct PackageStoreUi {
     pub installed: Vec<StorePackage>,
     /// what importing the developers' packages left in `packages/import/` said, for the list's note
     pub dev_note: String,
+    /// Settings > System > Developer mode, as the Store opened: installs from a repository and from
+    /// `packages/import/` are offered only with it on
+    pub developer: bool,
+    /// the folders of `packages/import/` whose package is not installed at its version, offered one at a time on
+    /// the trust page; and the one offered now (empty when the trust page offers no developer import)
+    dev_queue: Vec<String>,
+    dev_dir: String,
+    /// what the trust page says of the install on offer: its source, its capabilities and what it changes
+    /// (pkgtrust.rs `consent_lines`), worked out as the page opens
+    pub consent: Vec<String>,
+    /// the catalog's bytes while its signature is fetched
+    catalog_data: Vec<u8>,
     /// the one keyboard: a Search's text, or a repository to install from
     pub kb: Keyboard,
     kb_for: KbFor,
@@ -414,7 +438,7 @@ fn offline() -> bool {
 /// a catalog or a manifest pushed a moment ago is read only from an address it has not seen. An
 /// address with no room left for the query is fetched as it is (`fetch_address_ok` takes at most
 /// WIDGET_PKG_URL_MAX bytes).
-fn fresh_url(url: &str) -> String {
+pub(crate) fn fresh_url(url: &str) -> String {
     let mark = if url.contains('?') { '&' } else { '?' };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let fresh = format!("{url}{mark}v={now}");
@@ -575,12 +599,28 @@ fn asset_cache_tidy(dir: &std::path::Path, max_files: usize, max_bytes: u64) -> 
     gone
 }
 
-fn write_cached_index(data: &[u8]) {
+/// Keeps a verified catalog and its signature (each is checked again when read back: load_cached_index).
+fn write_cached_index(data: &[u8], sig: &[u8]) {
     let path = catalog_cache_path();
     if let Some(parent) = path.rsplit_once('/').map(|(p, _)| p) {
         let _ = mkdir_p(parent);
     }
+    let _ = write_file_atomic(&format!("{path}.sig"), sig);
     let _ = write_file_atomic(&path, data);
+}
+
+/// A catalog whose signature (the 64 bytes of `index.json.sig`) is a maintainer's (sigs.rs), parsed, its
+/// revocations applied. A catalog no listed key signed is not used at all, saved copy or fetched one.
+fn catalog_verified(data: &[u8], sig: &[u8], base: &str) -> Result<StoreIndex, String> {
+    if let Err(e) = crate::sigs::verify(data, sig) {
+        qlog!("package store: the catalog's signature is refused (%s)", if e == crate::sigs::SigError::Malformed { "no signature" } else { "no maintainer's key signed it" });
+        // TRANSLATORS: the Package Store's error page, when the catalog it fetched (or kept) has no valid signature by
+        // Grimoire's maintainers (a page about 1500 px wide at 34 px; two or three lines).
+        return Err(tr("The Store's catalog is not signed by Grimoire's maintainers, so it was not used.").to_string());
+    }
+    let index = store_index_parse(data, base)?;
+    apply_revocations(&index.revoked);
+    Ok(index)
 }
 
 // ---- catalog parsing ----
@@ -680,6 +720,13 @@ pub fn store_index_parse(data: &[u8], base: &str) -> Result<StoreIndex, String> 
         if index.packages.iter().any(|p| p.id == id) {
             continue;
         }
+        // (the pins: an entry without both cannot be installed safely, and is not listed)
+        let sha256 = jstr(data, toks, it, "sha256", 80).to_ascii_lowercase();
+        let caps = json_get(data, toks, it, "capabilities");
+        if !crate::widgetpkg::sha_ok(&sha256) || caps < 0 || toks[caps as usize].type_ != JsonType::Array {
+            continue;
+        }
+        let capabilities = capability_set(&jlist(data, toks, it, "capabilities", 16));
         let manifest = jstr(data, toks, it, "manifest", 1024);
         let Some(manifest_url) = resolve_url(base, &manifest) else { continue };
         let icon = icon_ref(base, &jstr(data, toks, it, "icon", 1024));
@@ -706,7 +753,24 @@ pub fn store_index_parse(data: &[u8], base: &str) -> Result<StoreIndex, String> 
             screenshots,
             tags: jlist(data, toks, it, "tags", 12),
             added: jstr(data, toks, it, "added", 64),
+            sha256,
+            capabilities,
         });
+    }
+    // The withdrawn builds: `"revoked": [{"id": ..., "sha256": ...}]`, a missing sha256 for every build of the id.
+    let rv = json_get(data, toks, 0, "revoked");
+    if rv >= 0 && toks[rv as usize].type_ == JsonType::Array {
+        for i in 0..toks[rv as usize].size.min(REVOKED_MAX as i32) {
+            let it = json_item(toks, rv, i);
+            if it < 0 || toks[it as usize].type_ != JsonType::Object {
+                continue;
+            }
+            let id = jstr(data, toks, it, "id", 128);
+            let sha = jstr(data, toks, it, "sha256", 80).to_ascii_lowercase();
+            if store_id_ok(&id) && (sha.is_empty() || crate::widgetpkg::sha_ok(&sha)) {
+                index.revoked.push(Revocation { id, sha256: sha });
+            }
+        }
     }
     if index.packages.is_empty() {
         return Err("The Store catalog has no packages that this Grimoire can show.".into());
@@ -756,11 +820,43 @@ fn start_catalog(ui: &mut PackageStoreUi) {
     }
 }
 
+/// Whether a package's source is the Store's own catalog repository: its updates must then be the builds the
+/// signed catalog pins, wherever they are fetched from (the Packages page's Check for updates and Update all too).
+pub fn store_source(source: &str) -> bool {
+    let catalog = catalog_url();
+    if same_source(source, &catalog) {
+        return true;
+    }
+    // (a catalog elsewhere than a GitHub repository: a manifest under the catalog's own folder)
+    let plain = |u: &str| u.trim().split(['?', '#']).next().unwrap_or("").to_string();
+    let base = plain(&catalog).rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string());
+    base.starts_with("https://") && plain(source).starts_with(&format!("{base}/"))
+}
+
+/// For an update of a package installed from the Store, fetched by the Packages page: whether its manifest is the
+/// build the saved, verified catalog pins (the same version, artifact and capabilities). An error says to update it
+/// from the Store when there is no verified catalog, or it lists another build.
+pub fn store_pins_hold(p: &WidgetPackage) -> Result<(), String> {
+    // TRANSLATORS: the Packages page, when a package installed from the Package Store is updated from its own page:
+    // updates of such a package come from the Store (a line of about 1500 px at 34 px).
+    let refused = || tr("This package came from the Package Store: update it there.").to_string();
+    let data = read_file_max(&catalog_cache_path(), INDEX_MAX).ok_or_else(refused)?;
+    let sig = read_file_max(&format!("{}.sig", catalog_cache_path()), crate::sigs::SIG_FILE_MAX).unwrap_or_default();
+    let index = catalog_verified(&data, &sig, &catalog_url()).map_err(|_| refused())?;
+    let listed = index.packages.iter().find(|x| x.id == p.id).ok_or_else(refused)?;
+    let (sha, _) = widget_package_artifact_digest(p);
+    if update_version_cmp(&p.version, &listed.version) != 0 || !sha.eq_ignore_ascii_case(&listed.sha256) || capability_set(&p.capabilities) != listed.capabilities {
+        return Err(refused());
+    }
+    Ok(())
+}
+
 fn load_cached_index(ui: &mut PackageStoreUi) -> bool {
     let Some(data) = read_file_max(&catalog_cache_path(), INDEX_MAX) else {
         return false;
     };
-    match store_index_parse(&data, &ui.index_url) {
+    let sig = read_file_max(&format!("{}.sig", catalog_cache_path()), crate::sigs::SIG_FILE_MAX).unwrap_or_default();
+    match catalog_verified(&data, &sig, &ui.index_url) {
         Ok(index) => {
             ui.index = index;
             true
@@ -773,7 +869,7 @@ fn load_cached_index(ui: &mut PackageStoreUi) -> bool {
 }
 
 pub fn store_open(a: &mut App) {
-    import_development(a);
+    a.store.developer = a.settings.developer;
     let ui = &mut a.store;
     ui.open = true;
     ui.view = StoreView::List;
@@ -800,11 +896,16 @@ pub fn store_open(a: &mut App) {
         ui.view = StoreView::Busy;
         ui.status = tr("Reading the Store...").to_string();
     }
+    // (a revocation the saved catalog applied is in the Installed tab at once)
+    refresh_installed(&mut a.store);
+    // A developer's packages, each on the trust page in front of the list (Developer mode only).
+    import_development(a);
 }
 
 /// Opens the package half of Settings > Updates. It uses the Store's cached catalog, icons and
 /// install path, but never puts the Store screen in front of the Library.
 pub fn updates_open(a: &mut App) {
+    a.store.developer = a.settings.developer;
     let ui = &mut a.store;
     ui.updates_center = true;
     ui.update_installing = false;
@@ -1099,7 +1200,9 @@ fn dev_rel_ok(p: &str) -> bool {
 /// A package already installed at that version and artifact is left alone; a newer one, and a rebuilt
 /// one at the same version, replaces it with its state kept. Returns the package's id and what the
 /// note should say, empty when there is nothing to say.
-fn import_dev_folder(dir: &str, w: i32, h: i32) -> Result<(String, String), String> {
+/// A folder of `packages/import/` read: its manifest's text and the package it describes, and whether that is
+/// already installed (at its version and artifact, or newer), so there is nothing to offer.
+fn dev_import_read(dir: &str) -> Result<(String, WidgetPackage, bool), String> {
     let label = dir.rsplit('/').next().unwrap_or(dir).to_string();
     let text = read_file_max(&format!("{dir}/package.yaml"), WIDGET_PKG_MANIFEST_MAX)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -1110,13 +1213,20 @@ fn import_dev_folder(dir: &str, w: i32, h: i32) -> Result<(String, String), Stri
     }
     let (want_sha, _) = widget_package_artifact_digest(&p);
     let installed = if p.type_ == "app" { app_package_installed(&p.id) } else { widget_package_installed(&p.id) };
-    if let Some(it) = installed.as_ref() {
+    let current = installed.as_ref().is_some_and(|it| {
         let rebuilt = it.version == p.version && !it.sha.eq_ignore_ascii_case(want_sha);
         let newer = update_version_cmp(&p.version, &it.version) > 0;
-        if !newer && !rebuilt {
-            // (already installed, or at a version newer than the folder was left at)
-            return Ok((p.id.clone(), String::new()));
-        }
+        // (already installed, or at a version newer than the folder was left at)
+        !newer && !rebuilt
+    });
+    Ok((text, p, current))
+}
+
+fn import_dev_folder(dir: &str, w: i32, h: i32) -> Result<(String, String), String> {
+    let label = dir.rsplit('/').next().unwrap_or(dir).to_string();
+    let (text, p, current) = dev_import_read(dir)?;
+    if current {
+        return Ok((p.id.clone(), String::new()));
     }
     if !dev_rel_ok(&p.artifact.path) {
         return Err(format!("{label}: artifact.path is not a safe relative path"));
@@ -1136,9 +1246,9 @@ fn import_dev_folder(dir: &str, w: i32, h: i32) -> Result<(String, String), Stri
     } else {
         None
     };
-    // (the source an install records: the repository the package names, when it names one)
-    let repository = p.repository.trim();
-    let source = if repository.starts_with("https://") { repository.to_string() } else { String::new() };
+    // (the source an install records: the import folder, never the repository the manifest claims, so a package
+    // tried here and the published one are two sources and never share saved data)
+    let source = DEV_IMPORT_SOURCE.to_string();
     let it = if p.type_ == "app" {
         app_package_install(&text, &artifact, icon.as_deref(), &source, w, h)
     } else {
@@ -1149,21 +1259,22 @@ fn import_dev_folder(dir: &str, w: i32, h: i32) -> Result<(String, String), Stri
     Ok((it.id.clone(), format!("{} {}", tr("Imported"), it.name)))
 }
 
-/// Imports every package left in `packages/import/` and writes what happened on the note the Store's
-/// list shows: what was imported, and what could not be (so a developer sees a bad manifest or a
-/// missing artifact without the log).
-fn import_development_for(ui: &mut PackageStoreUi, w: i32, h: i32) {
-    let mut imported = Vec::new();
+/// Gathers the packages left in `packages/import/` that are not installed at their version (one folder an id) into
+/// the queue the trust page offers, one at a time, and writes what could not be read on the note the Store's list
+/// shows (so a developer sees a bad manifest or a missing artifact without the log). Nothing is installed here: a
+/// developer import is never silent (DESIGN.md "Package consent").
+fn import_development_for(ui: &mut PackageStoreUi) {
     let mut failed = Vec::new();
     let mut seen: Vec<String> = Vec::new();
+    ui.dev_queue.clear();
     for dir in dev_import_folders() {
-        match import_dev_folder(&dir, w, h) {
+        match dev_import_read(&dir) {
             // (one package per id: two folders of one id would replace each other on every open)
-            Ok((id, _)) if seen.contains(&id) => {}
-            Ok((id, line)) => {
-                seen.push(id);
-                if !line.is_empty() {
-                    imported.push(line);
+            Ok((_, p, _)) if seen.contains(&p.id) => {}
+            Ok((_, p, current)) => {
+                seen.push(p.id.clone());
+                if !current {
+                    ui.dev_queue.push(dir);
                 }
             }
             Err(e) => {
@@ -1173,25 +1284,122 @@ fn import_development_for(ui: &mut PackageStoreUi, w: i32, h: i32) {
         }
     }
     let mut note = String::new();
-    if !imported.is_empty() {
-        note = format!("{}: {}", tr("Imported from packages/import"), imported.join(", "));
-    }
     if !failed.is_empty() {
-        if !note.is_empty() {
-            note.push_str(" · ");
-        }
         note.push_str(&format!("{}: {}", tr("Couldn't import"), failed.join("; ")));
     }
     ui.dev_note = note;
 }
 
-/// What the Store does as it opens: a developer's packages are put in before anything is listed.
-fn import_development(a: &mut App) {
-    let (w, h) = (a.w, a.h - status_reserved(a));
-    import_development_for(&mut a.store, w, h);
-    if !a.store.dev_note.is_empty() {
-        refresh_installed(&mut a.store);
+/// The next developer import on the trust page, if the queue holds one: its manifest checked for its kind, then
+/// shown with its source (the import folder), its capabilities and what it changes. A folder that no longer reads
+/// goes on the note and the next is offered. False when none is left.
+fn dev_offer_next(ui: &mut PackageStoreUi, w: i32, h: i32) -> bool {
+    ui.dev_dir.clear();
+    while !ui.dev_queue.is_empty() {
+        let dir = ui.dev_queue.remove(0);
+        let read = dev_import_read(&dir).and_then(|(text, p, current)| validate_for_kind(&p, &p.type_.clone(), w, h).map(|_| (text, p, current)));
+        let (text, p, current) = match read {
+            Ok(x) => x,
+            Err(e) => {
+                if !ui.dev_note.is_empty() {
+                    ui.dev_note.push_str(" · ");
+                }
+                ui.dev_note.push_str(&format!("{}: {}", tr("Couldn't import"), e));
+                continue;
+            }
+        };
+        if current {
+            continue;
+        }
+        let icon = if p.type_ == "widget" && !p.spec.icon.trim().is_empty() { widget_icon(&p.spec.icon) } else { IconKind::Package };
+        let pkg = StorePackage {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            version: p.version.clone(),
+            kind: p.type_.clone(),
+            author: p.author.clone(),
+            summary: p.description.clone(),
+            description: p.description.clone(),
+            license: p.license.clone(),
+            repository: p.repository.clone(),
+            manifest_url: DEV_IMPORT_SOURCE.to_string(),
+            icon: StoreIconRef::Glyph(icon),
+            ..Default::default()
+        };
+        let changes = crate::pkgtrust::changes(&p.type_, &p.id, &p.capabilities, &p.author, &p.version, DEV_IMPORT_SOURCE);
+        ui.consent = consent_lines(&changes, &p.capabilities, DEV_IMPORT_SOURCE);
+        ui.manifest_yaml = text;
+        ui.selected = Some(pkg.id.clone());
+        ui.repo_pkg = Some(pkg);
+        ui.repo_install = true;
+        ui.manifest = Some(p);
+        ui.dev_dir = dir;
+        ui.status.clear();
+        ui.error.clear();
+        ui.view = StoreView::Trust;
+        return true;
     }
+    false
+}
+
+/// The trust page's continue for a developer import: the folder is installed (its files read again, the package
+/// manager's checks on the way in), then the next one is offered, else the Installed tab shows.
+fn dev_import_accept(ui: &mut PackageStoreUi, w: i32, h: i32) {
+    let dir = std::mem::take(&mut ui.dev_dir);
+    match import_dev_folder(&dir, w, h) {
+        Ok((_, line)) if !line.is_empty() => {
+            if !ui.dev_note.is_empty() {
+                ui.dev_note.push_str(" · ");
+            }
+            ui.dev_note.push_str(&line);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            qlog!("packages: %s", &e);
+            if !ui.dev_note.is_empty() {
+                ui.dev_note.push_str(" · ");
+            }
+            ui.dev_note.push_str(&format!("{}: {}", tr("Couldn't import"), e));
+        }
+    }
+    dev_import_next(ui, w, h);
+}
+
+/// After a developer import was installed or passed over ("Not now"): the next one, else the Installed tab.
+fn dev_import_next(ui: &mut PackageStoreUi, w: i32, h: i32) {
+    ui.dev_dir.clear();
+    ui.repo_install = false;
+    ui.repo_pkg = None;
+    ui.manifest = None;
+    ui.manifest_yaml.clear();
+    ui.consent.clear();
+    ui.selected = None;
+    if !dev_offer_next(ui, w, h) {
+        refresh_installed(ui);
+        ui.view = StoreView::List;
+        ui.filter = 3;
+        ui.page = 0;
+    }
+}
+
+/// What the Store does as it opens or refreshes, with Developer mode on: the packages a developer left in
+/// `packages/import/` are offered on the trust page, one at a time. With it off, a folder there is only noted.
+fn import_development(a: &mut App) {
+    a.store.dev_queue.clear();
+    a.store.dev_dir.clear();
+    if !a.settings.developer {
+        a.store.dev_note = if dev_import_folders().is_empty() {
+            String::new()
+        } else {
+            // TRANSLATORS: the Package Store list's note (one line of about 1500 px at 30 px) when packages/import
+            // holds a package and Settings > System > Developer mode is off.
+            tr("Turn on Developer mode in Settings > System to import packages/import.").to_string()
+        };
+        return;
+    }
+    let (w, h) = (a.w, a.h - status_reserved(a));
+    import_development_for(&mut a.store);
+    dev_offer_next(&mut a.store, w, h);
 }
 
 /// Which package index `id` is in, whether it is installed at all.
@@ -1279,6 +1487,9 @@ fn begin_install(a: &mut App) {
 /// Starts installing a package that is not in the catalog: `user/repo`, a GitHub address, or an
 /// https `.yaml`. Its manifest, artifact and hashes are checked as a catalog install's are.
 fn begin_repo_install(a: &mut App, input: &str) {
+    if !a.settings.developer {
+        return;
+    }
     let mut input = input.trim().to_string();
     // A pasted GitHub page address (https://github.com/user/repo) is the same repository as its
     // user/repo shorthand.
@@ -1374,6 +1585,8 @@ fn after_repo_manifest(ui: &mut PackageStoreUi, data: &[u8], w: i32, h: i32) {
         icon: StoreIconRef::Glyph(icon),
         ..Default::default()
     };
+    let changes = crate::pkgtrust::changes(&p.type_, &p.id, &p.capabilities, &p.author, &p.version, &ui.manifest_url);
+    ui.consent = consent_lines(&changes, &p.capabilities, &ui.manifest_url);
     ui.selected = Some(pkg.id.clone());
     ui.repo_pkg = Some(pkg);
     ui.manifest = Some(p);
@@ -1442,13 +1655,19 @@ fn install_from_pending(a: &mut App, icon: Option<&[u8]>) -> Result<(String, Str
     let kind = if a.store.repo_install {
         m.type_.clone()
     } else {
-        a.store
+        let listed = a.store
             .index
             .packages
             .iter()
             .find(|p| p.id == m.id)
-            .map(|p| p.kind.clone())
-            .ok_or_else(|| tr("That package is no longer in the Store.").to_string())?
+            .ok_or_else(|| tr("That package is no longer in the Store.").to_string())?;
+        // (the bytes downloaded are the ones the signed catalog pins)
+        if !sha256_of(&artifact).eq_ignore_ascii_case(&listed.sha256) {
+            // TRANSLATORS: the Package Store's install error, when the package's code is not what the signed catalog
+            // lists (a page about 1500 px wide at 34 px; two lines).
+            return Err(tr("The package's files are not the ones the Store's catalog lists.").to_string());
+        }
+        listed.kind.clone()
     };
     let it = if kind == "app" {
         app_package_install(&manifest, &artifact, icon, &source, a.w, a.h - status_reserved(a))?
@@ -1776,6 +1995,19 @@ fn accept_manifest(ui: &mut PackageStoreUi, data: &[u8], w: i32, h: i32) -> Resu
     if update_version_cmp(&p.version, &selected.version) != 0 {
         return Err(tr("The manifest's version does not match its Store listing.").to_string());
     }
+    // The catalog's pins: the artifact and the capabilities the signed catalog lists, exactly.
+    let (want_sha, _) = widget_package_artifact_digest(&p);
+    if selected.sha256.is_empty() || !want_sha.eq_ignore_ascii_case(&selected.sha256) {
+        qlog!("package store: %s's manifest names another artifact than the catalog pins", &selected.id);
+        // TRANSLATORS: as the same text above (the package's code is not what the signed catalog lists).
+        return Err(tr("The package's files are not the ones the Store's catalog lists.").to_string());
+    }
+    if capability_set(&p.capabilities) != selected.capabilities {
+        qlog!("package store: %s's manifest declares other capabilities than the catalog pins", &selected.id);
+        // TRANSLATORS: the Package Store's install error, when the package's manifest declares other permissions than
+        // the signed catalog lists (a page about 1500 px wide at 34 px; two lines).
+        return Err(tr("The package asks for other permissions than the Store's catalog lists.").to_string());
+    }
     ui.manifest_yaml = text.into_owned();
     ui.artifact_url = widget_package_artifact_url(&ui.manifest_url, &p).unwrap_or_default();
     ui.icon_url = if selected.kind == "app" { app_package_icon_url(&ui.manifest_url, &p) } else { None };
@@ -1791,6 +2023,8 @@ fn accept_manifest(ui: &mut PackageStoreUi, data: &[u8], w: i32, h: i32) -> Resu
 fn after_manifest(ui: &mut PackageStoreUi, data: &[u8], w: i32, h: i32) {
     match accept_manifest(ui, data, w, h) {
         Ok(p) => {
+            let changes = crate::pkgtrust::changes(&p.type_, &p.id, &p.capabilities, &p.author, &p.version, &ui.manifest_url);
+            ui.consent = consent_lines(&changes, &p.capabilities, &ui.manifest_url);
             ui.manifest = Some(p);
             ui.status.clear();
             ui.error.clear();
@@ -1818,6 +2052,17 @@ fn after_update_manifest(a: &mut App, data: &[u8]) {
     let h = a.h - status_reserved(a);
     match accept_manifest(&mut a.store, data, w, h) {
         Ok(p) => {
+            // An update that changes what the package may do, where it comes from or who makes it is never
+            // installed from here: the Store's trust page shows the difference and asks first.
+            let source = a.store.manifest_url.clone();
+            if crate::pkgtrust::changes(&p.type_, &p.id, &p.capabilities, &p.author, &p.version, &source).needs_consent() {
+                let mut msg = String::new();
+                // TRANSLATORS: Settings > Updates, under a package's row (about 1400 px at 30 px, up to three
+                // lines). %s is the package's name.
+                csnprintf!(&mut msg, 500, tr("This update of %s changes its permissions, its source or its author. Open it in the Store to review the changes."), &p.name);
+                update_failed(a, msg);
+                return;
+            }
             // The update would install terms the user never agreed to: it waits for an accept in the
             // Store's package page, where the license can be read first.
             let was = a.store.selected_package().map(installed_license).unwrap_or_default();
@@ -1876,53 +2121,70 @@ fn start_update_icon(a: &mut App) {
     }
 }
 
+fn catalog_failed(a: &mut App, e: String) -> bool {
+    a.store.refreshing = false;
+    if a.store.index.packages.is_empty() {
+        a.store.error = e;
+        a.store.view = StoreView::Error;
+    } else {
+        a.store.status = e;
+    }
+    true
+}
+
+/// The catalog's fetch: the catalog, then its signature beside it (`index.json.sig`, by an address no cache has
+/// seen, so the two are of one publication), then the pair verified and saved together.
 fn tick_catalog(a: &mut App) -> bool {
     let Some(mut job) = a.store.catalog_job.take() else { return false };
     let Some(res) = job.fetch.tick() else {
         a.store.catalog_job = Some(job);
         return false;
     };
+    let data = match (job.stage, res) {
+        (FetchStage::Catalog, Ok(data)) => {
+            return match WidgetFetch::start(&fresh_url(&format!("{}.sig", job.url)), crate::sigs::SIG_FILE_MAX) {
+                Ok(fetch) => {
+                    a.store.catalog_data = data;
+                    a.store.catalog_job = Some(FetchJob { stage: FetchStage::CatalogSig, fetch, url: job.url, key: String::new() });
+                    false
+                }
+                Err(e) => catalog_failed(a, e),
+            };
+        }
+        (FetchStage::CatalogSig, Ok(sig)) => (std::mem::take(&mut a.store.catalog_data), sig),
+        (FetchStage::CatalogSig, Err(e)) => {
+            a.store.catalog_data.clear();
+            qlog!("package store: the catalog's signature could not be fetched: %s", &e);
+            // TRANSLATORS: the Package Store's error page, when the catalog's signature file could not be fetched (a
+            // page about 1500 px wide at 34 px; two lines).
+            return catalog_failed(a, tr("The Store's catalog has no signature, so it was not used.").to_string());
+        }
+        (_, Err(e)) => return catalog_failed(a, e),
+        (_, Ok(_)) => return false,
+    };
     a.store.refreshing = false;
-    match res {
-        Ok(data) => match store_index_parse(&data, &job.url) {
-            Ok(index) => {
-                write_cached_index(&data);
-                let selected = a.store.selected.clone();
-                a.store.index = index;
-                a.store.reset_list_icons();
-                a.store.selected = selected.filter(|id| a.store.index.packages.iter().any(|p| &p.id == id));
-                if a.store.selected.is_none() {
-                    a.store.clear_selection();
-                }
-                if a.store.view == StoreView::Busy || a.store.view == StoreView::Error {
-                    a.store.view = StoreView::List;
-                }
-                a.store.status = format!("{} {}", tr("Updated"), a.store.index.updated);
-                a.store.error.clear();
-                if !a.store.index.packages.is_empty() && a.store.view == StoreView::List {
-                    a.store.page = 0;
-                }
-                true
+    match catalog_verified(&data.0, &data.1, &job.url) {
+        Ok(index) => {
+            write_cached_index(&data.0, &data.1);
+            let selected = a.store.selected.clone();
+            a.store.index = index;
+            a.store.reset_list_icons();
+            a.store.selected = selected.filter(|id| a.store.index.packages.iter().any(|p| &p.id == id));
+            if a.store.selected.is_none() {
+                a.store.clear_selection();
             }
-            Err(e) => {
-                if a.store.index.packages.is_empty() {
-                    a.store.error = e;
-                    a.store.view = StoreView::Error;
-                } else {
-                    a.store.status = e;
-                }
-                true
+            if a.store.view == StoreView::Busy || a.store.view == StoreView::Error {
+                a.store.view = StoreView::List;
             }
-        },
-        Err(e) => {
-            if a.store.index.packages.is_empty() {
-                a.store.error = e;
-                a.store.view = StoreView::Error;
-            } else {
-                a.store.status = e;
+            a.store.status = format!("{} {}", tr("Updated"), a.store.index.updated);
+            a.store.error.clear();
+            if !a.store.index.packages.is_empty() && a.store.view == StoreView::List {
+                a.store.page = 0;
             }
+            refresh_installed(&mut a.store);
             true
         }
+        Err(e) => catalog_failed(a, e),
     }
 }
 
@@ -2276,13 +2538,13 @@ fn start_next_license(a: &mut App) {
 
 /// Removes the selected package from the Kindle (its files, not the user's layout) and returns to
 /// the Installed tab.
-fn uninstall_selected(a: &mut App) {
+fn uninstall_selected(a: &mut App, keep: bool) {
     let Some(pkg) = a.store.selected_package().cloned() else { return };
     let kind = installed_kind(&pkg.id).unwrap_or(pkg.kind.as_str());
     let res = if kind == "app" {
-        app_package_remove(&pkg.id, true)
+        app_package_remove(&pkg.id, keep)
     } else {
-        widget_package_remove(&pkg.id, true)
+        widget_package_remove(&pkg.id, keep)
     };
     match res {
         Ok(()) => {
@@ -2346,6 +2608,12 @@ fn tapped(a: &mut App, h: Hit) {
                     a.store.drop_waits(&|stage| stage == FetchStage::License);
                     redraw(a);
                 }
+                StoreView::Trust if !a.store.dev_dir.is_empty() => {
+                    // (Not now: this one is passed over until the Store opens again)
+                    let (w, h) = (a.w, a.h - status_reserved(a));
+                    dev_import_next(&mut a.store, w, h);
+                    redraw(a);
+                }
                 StoreView::Trust | StoreView::Error if a.store.repo_install => {
                     a.store.view = StoreView::List;
                     a.store.error.clear();
@@ -2388,7 +2656,7 @@ fn tapped(a: &mut App, h: Hit) {
             keyboard_open(&mut a.store.kb, tr("Search packages"), a.store.query.as_bytes());
             redraw(a);
         }
-        H_REPO => {
+        H_REPO if a.store.developer => {
             a.store.view = StoreView::InstallRepo;
             a.store.kb_for = KbFor::Repo;
             a.store.error.clear();
@@ -2426,7 +2694,8 @@ fn tapped(a: &mut App, h: Hit) {
             a.store.view = StoreView::Remove;
             redraw(a);
         }
-        H_UNINSTALL_YES => uninstall_selected(a),
+        H_UNINSTALL_YES => uninstall_selected(a, false),
+        H_UNINSTALL_KEEP => uninstall_selected(a, true),
         H_PREV => {
             a.store.page = (a.store.page - 1).max(0);
             redraw(a);
@@ -2444,6 +2713,11 @@ fn tapped(a: &mut App, h: Hit) {
             redraw(a);
         }
         H_INSTALL => begin_install(a),
+        H_TRUST if !a.store.dev_dir.is_empty() => {
+            let (w, h) = (a.w, a.h - status_reserved(a));
+            dev_import_accept(&mut a.store, w, h);
+            redraw(a);
+        }
         H_TRUST => after_trust(a),
         H_AGREE => {
             a.store.install_job = None;
@@ -2548,18 +2822,25 @@ struct StorePage {
 }
 
 fn store_page(c: &mut Canvas, aw: i32, ah: i32, title: &str, back: bool, tools: bool) -> StorePage {
+    store_page_with(c, aw, ah, title, back, tools, false)
+}
+
+/// store_page, with the list's tools: Refresh, Search and (`repo`, Developer mode only) Install from GitHub.
+fn store_page_with(c: &mut Canvas, aw: i32, ah: i32, title: &str, back: bool, tools: bool, repo: bool) -> StorePage {
     canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
     let mut actions: Vec<(IconKind, i32)> = Vec::with_capacity(4);
     if tools {
         actions.push((IconKind::Update, 0));
         actions.push((IconKind::Search, 0));
-        actions.push((IconKind::Download, 0));
+        if repo {
+            actions.push((IconKind::Download, 0));
+        }
     }
     actions.push((IconKind::Close, 0));
     let (head, rects) = gui_header(c, aw, title, back, &actions);
     let pad = gui_margin();
     let close = rects.last().map_or(RECT_EMPTY, |r| r.0);
-    let tool = |i: usize| if tools { rects.get(i).map_or(RECT_EMPTY, |r| r.0) } else { RECT_EMPTY };
+    let tool = |i: usize| if tools && (i < 2 || repo) { rects.get(i).map_or(RECT_EMPTY, |r| r.0) } else { RECT_EMPTY };
     StorePage {
         content: Rect::new(pad, head.foot, aw - 2 * pad, ah - head.foot - pad),
         back: head.back,
@@ -2681,7 +2962,7 @@ fn draw_package_card(c: &mut Canvas, r: Rect, p: &StorePackage, featured: bool, 
 }
 
 fn draw_list(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
-    let page = store_page(c, aw, ah, tr("Package Store"), false, true);
+    let page = store_page_with(c, aw, ah, tr("Package Store"), false, true, ui.developer);
     draw_header_hits(ui, &page);
     let area = page.content;
     let gap = gui_gap();
@@ -3164,7 +3445,9 @@ fn draw_trust(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     }
     let notice_h = if notice.is_empty() { 0 } else { ui_px(110.0) };
     let notice_r = Rect::new(area.x, cancel.y - ui_px(14.0) - notice_h, area.w, notice_h);
-    // Laid out from the buttons up, so the description takes what is left and never their room.
+    // Where it comes from, what it may do and what it changes of what is installed (pkgtrust.rs), then the
+    // warning. Laid out from the buttons up, so the warning takes what is left and never their room.
+    let top = consent_draw(c, Rect::new(area.x, top, area.w, (notice_r.y - top).max(0)), &ui.consent) + ui_px(10.0);
     let desc_h = (notice_r.y - ui_px(14.0) - top).max(0);
     draw_description(c, Rect::new(area.x, top, area.w, desc_h), &StorePackage { description: warn, ..p.clone() });
     if !notice.is_empty() {
@@ -3172,7 +3455,10 @@ fn draw_trust(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     }
     gui_button_row(c, button, IconKind::Download, tr("I trust the author, continue"), ButtonStyle::Primary);
     hits_add(&mut ui.hits, button, H_TRUST, 0);
-    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), cancel, tr("Back to the package"), 1, true, 120);
+    // TRANSLATORS: the trust page's link for a package a developer left in packages/import: pass it over until
+    // the Store opens again (about 1500 px at 30 px).
+    let back_label = if ui.dev_dir.is_empty() { tr("Back to the package") } else { tr("Not now") };
+    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), cancel, back_label, 1, true, 120);
     hits_add(&mut ui.hits, cancel, H_BACK, 0);
 }
 
@@ -3338,19 +3624,28 @@ fn draw_remove(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     csnprintf!(
         &mut text,
         1200,
-        tr("Uninstall %s? Its widget or app is closed and its files are deleted. Your layout is kept."),
+        // TRANSLATORS: the Package Store's uninstall page (wraps, about 1500 px at 40 px, up to six lines). %s is
+        // the package's name.
+        tr("Uninstall %s? Its widget or app is closed and its files are deleted. Its saved data (its settings and what it stored) is deleted too, unless you keep it. Your layout is kept."),
         &p.name
     );
-    draw_description(c, Rect::new(area.x, area.y, area.w, ui_px(320.0)), &StorePackage { description: text, ..p.clone() });
+    draw_description(c, Rect::new(area.x, area.y, area.w, ui_px(380.0)), &StorePackage { description: text, ..p.clone() });
+    // Delete is the first choice and the default; keeping the data is the other one, chosen by name. Cancel goes
+    // back to the package with nothing removed.
     let bh = ui_px(100.0);
     let gap = ui_px(14.0);
-    let bw = (area.w - gap) / 2;
-    let yes = Rect::new(area.x, area.y + area.h - bh, bw, bh);
-    gui_button_row(c, yes, IconKind::Close, tr("Uninstall"), ButtonStyle::Primary);
+    let cancel = Rect::new(area.x, area.y + area.h - bh, area.w, bh);
+    let keep = Rect::new(area.x, cancel.y - gap - bh, area.w, bh);
+    let yes = Rect::new(area.x, keep.y - gap - bh, area.w, bh);
+    // TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
+    // everything of the package, its saved data included (the default) ...
+    gui_button_row(c, yes, IconKind::Close, tr("Uninstall and delete its data"), ButtonStyle::Primary);
     hits_add(&mut ui.hits, yes, H_UNINSTALL_YES, 0);
-    let keep = Rect::new(area.x + bw + gap, yes.y, bw, bh);
-    gui_button_row(c, keep, IconKind::Back, tr("Keep it"), ButtonStyle::Plain);
-    hits_add(&mut ui.hits, keep, H_BACK, 0);
+    // TRANSLATORS: ... or remove the package but keep its saved data for a later install from the same source.
+    gui_button_row(c, keep, IconKind::Close, tr("Uninstall, keep its data"), ButtonStyle::Plain);
+    hits_add(&mut ui.hits, keep, H_UNINSTALL_KEEP, 0);
+    gui_button_row(c, cancel, IconKind::Back, tr("Cancel"), ButtonStyle::Plain);
+    hits_add(&mut ui.hits, cancel, H_BACK, 0);
 }
 
 fn draw_install_repo(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
@@ -3480,6 +3775,9 @@ pub fn store_probe(ui: &PackageStoreUi, key: &str) -> Option<String> {
         "list.icons" => ui.list_icons.iter().filter(|icon| !icon.px.is_empty()).count().to_string(),
         "status" => ui.status.clone(),
         "dev.note" => ui.dev_note.clone(),
+        "developer" => (ui.developer as i32).to_string(),
+        "dev.queue" => ui.dev_queue.len().to_string(),
+        "consent" => ui.consent.join(" | "),
         "desc.more" => (ui.desc_more as i32).to_string(),
         "desc.page" => ui.desc_page.to_string(),
         "license" => ui.license_text.chars().take(120).collect::<String>(),
@@ -3487,7 +3785,24 @@ pub fn store_probe(ui: &PackageStoreUi, key: &str) -> Option<String> {
         "license.page" => ui.license_page.to_string(),
         "error" => ui.error.clone(),
         "page" => ui.page.to_string(),
-        _ => return None,
+        _ => {
+            // `package.ID`: the installed version or "none"; `package.ID.state`: "kept" while its saved data is
+            // there (installed or kept by an uninstall), else "none"; `package.ID.revoked`: 1 or 0.
+            let rest = key.strip_prefix("package.")?;
+            let (id, what) = match rest.rsplit_once('.') {
+                Some((id, w)) if matches!(w, "state" | "revoked") => (id, w),
+                _ => (rest, ""),
+            };
+            let it = app_package_installed(id).or_else(|| widget_package_installed(id));
+            match what {
+                "state" => {
+                    let kept = [app_package_dir(id), widget_package_dir(id)].iter().any(|d| std::fs::metadata(format!("{d}/state")).is_ok());
+                    if kept { "kept" } else { "none" }.to_string()
+                }
+                "revoked" => (it.is_some_and(|it| package_withdrawn(&it)) as i32).to_string(),
+                _ => it.map_or_else(|| "none".to_string(), |it| it.version),
+            }
+        }
     })
 }
 
@@ -3502,6 +3817,7 @@ pub fn store_control_point(ui: &PackageStoreUi, name: &str) -> Option<(f32, f32)
         "install" => H_INSTALL,
         "uninstall" => H_UNINSTALL,
         "uninstall-yes" => H_UNINSTALL_YES,
+        "uninstall-keep" => H_UNINSTALL_KEEP,
         "trust" => H_TRUST,
         "qr" => H_QR,
         "retry" => H_RETRY,
@@ -3556,7 +3872,7 @@ mod tests {
              "category":"Tools","summary":"An app.","description":"A longer app.","license":"MIT",
              "repository":"https://github.com/example/app","manifest":"packages/com.example.app/package.yaml",
              "icon":"packages/com.example.app/icon.ico","screenshots":["packages/com.example.app/screens/1.png"],
-             "tags":["one","two"]}
+             "tags":["one","two"],"sha256":"abababababababababababababababababababababababababababababababab","capabilities":["storage:app-local"]}
           ]
         }"#
     }
@@ -3571,6 +3887,153 @@ mod tests {
         assert_eq!(p.screenshots[0].url, "https://example.org/store/packages/com.example.app/screens/1.png");
         assert_eq!(p.screenshots[0].key, "packages/com.example.app/screens/1.png");
         assert!(matches!(p.icon, StoreIconRef::Image(_)));
+        assert_eq!(p.sha256, "ab".repeat(32));
+        assert_eq!(p.capabilities, vec!["storage:app-local".to_string()]);
+    }
+
+    // An entry without both pins (the artifact's SHA-256 and the capabilities, an empty list being one) is not
+    // listed: it could not be installed against the catalog. The revocation list is read beside the packages.
+    #[test]
+    fn an_entry_without_its_pins_is_passed_over() {
+        let entry = |extra: &str| format!(r#"{{"id":"com.example.app","name":"E","version":"1.0.0","type":"app","manifest":"p/package.yaml"{extra}}}"#);
+        let parse = |e: String| store_index_parse(format!(r#"{{"version":1,"packages":[{e}]}}"#).as_bytes(), "https://example.org/index.json");
+        assert!(parse(entry("")).is_err());
+        assert!(parse(entry(r#","capabilities":[]"#)).is_err());
+        assert!(parse(entry(&format!(r#","sha256":"{}""#, "ab".repeat(32)))).is_err());
+        assert!(parse(entry(&format!(r#","sha256":"abc","capabilities":[]"#))).is_err());
+        let i = parse(entry(&format!(r#","sha256":"{}","capabilities":[]"#, "AB".repeat(32)))).unwrap();
+        assert_eq!(i.packages[0].sha256, "ab".repeat(32));
+        let json = format!(
+            r#"{{"version":1,"packages":[{}],"revoked":[{{"id":"com.example.bad","sha256":"{}"}},{{"id":"com.example.gone"}},{{"id":"bad id"}}]}}"#,
+            entry(&format!(r#","sha256":"{}","capabilities":[]"#, "ab".repeat(32))),
+            "cd".repeat(32)
+        );
+        let i = store_index_parse(json.as_bytes(), "https://example.org/index.json").unwrap();
+        assert_eq!(i.revoked, vec![Revocation { id: "com.example.bad".into(), sha256: "cd".repeat(32) }, Revocation { id: "com.example.gone".into(), sha256: String::new() }]);
+    }
+
+    fn signed_root(name: &str) -> std::path::PathBuf {
+        let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let root = base.join(format!("grimoire-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        root
+    }
+
+    // The catalog is used only with a maintainer's signature beside it: fetched or saved, a catalog whose signature
+    // is missing, cut, another key's or over other bytes is refused whole, and the saved one is read again with its
+    // signature each time.
+    #[test]
+    fn only_a_signed_catalog_is_used() {
+        let _root = signed_root("signed");
+        let data = catalog();
+        let good = crate::sigs::test_sign(data);
+        assert!(catalog_verified(data, &good, "https://example.org/store/index.json").is_ok());
+        assert!(catalog_verified(data, &[], "https://example.org/store/index.json").is_err(), "no signature");
+        assert!(catalog_verified(data, &good[..63], "https://example.org/store/index.json").is_err(), "cut");
+        let mut other = data.to_vec();
+        other.extend_from_slice(b" ");
+        assert!(catalog_verified(&other, &good, "https://example.org/store/index.json").is_err(), "other bytes");
+        let stranger = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([7; 32])).sk.sign(data, None);
+        assert!(catalog_verified(data, stranger.as_ref(), "https://example.org/store/index.json").is_err(), "an unlisted key");
+        // the saved copy: kept with its signature, refused without it
+        let mut ui = PackageStoreUi { index_url: "https://example.org/store/index.json".into(), ..Default::default() };
+        write_cached_index(data, &good);
+        assert!(load_cached_index(&mut ui) && ui.index.packages.len() == 1);
+        std::fs::remove_file(format!("{}.sig", catalog_cache_path())).unwrap();
+        let mut ui = PackageStoreUi { index_url: "https://example.org/store/index.json".into(), ..Default::default() };
+        assert!(!load_cached_index(&mut ui) && ui.index.packages.is_empty());
+    }
+
+    fn timer_yaml(version: &str, bytes: &[u8], caps: &str) -> String {
+        format!(
+            "name: Timer\nid: com.example.timer\ntype: widget\nversion: {version}\nauthor: Jane\ndescription: A timer.\nlicense: MIT\nmin_grimoire_version: 2.0.0\nplatforms: [all]\nartifact:\n  path: module.bin\n  sha256: {}\n  size: {}\ncapabilities: [{caps}]\nspec:\n  runtime: wasm\n  entry: _start\n  size:\n    mode: fixed\n    default: [220, 160]\n",
+            sha256_of(bytes),
+            bytes.len()
+        )
+    }
+
+    fn timer_listing(sha: &str, caps: &[&str]) -> StorePackage {
+        StorePackage {
+            id: "com.example.timer".into(),
+            name: "Timer".into(),
+            version: "1.0.0".into(),
+            kind: "widget".into(),
+            sha256: sha.into(),
+            capabilities: caps.iter().map(|c| c.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    // A catalog install's manifest is held to the catalog's pins: its artifact (by SHA-256) and its capabilities,
+    // exactly; the bytes downloaded are checked against the pin again before they are written.
+    #[test]
+    fn a_manifest_that_differs_from_the_pins_is_refused() {
+        let _root = signed_root("pins");
+        let bytes = b"\0asm\x01\0\0\0";
+        let yaml = timer_yaml("1.0.0", bytes, "editor:overlay, storage:widget-local");
+        widget_package_parse(&yaml).and_then(|p| widget_package_validate(&p, 1860, 2400)).unwrap();
+        let accept = |listing: StorePackage| {
+            let mut ui = PackageStoreUi { index: StoreIndex { packages: vec![listing], ..Default::default() }, selected: Some("com.example.timer".into()), ..Default::default() };
+            accept_manifest(&mut ui, yaml.as_bytes(), 1860, 2400).map(|_| ())
+        };
+        assert!(accept(timer_listing(&sha256_of(bytes), &["editor:overlay", "storage:widget-local"])).is_ok());
+        let err = accept(timer_listing(&"00".repeat(32), &["editor:overlay", "storage:widget-local"])).unwrap_err();
+        assert!(err.contains("not the ones the Store's catalog lists"), "{err}");
+        let err = accept(timer_listing(&sha256_of(bytes), &["editor:overlay"])).unwrap_err();
+        assert!(err.contains("other permissions"), "{err}");
+        let err = accept(timer_listing(&sha256_of(bytes), &["editor:overlay", "network:http", "storage:widget-local"])).unwrap_err();
+        assert!(err.contains("other permissions"), "{err}");
+    }
+
+    // A revocation in a verified catalog turns the installed build off (its code no longer loads) and leaves its saved
+    // data; a build it lists can no longer be installed; another build of the id is untouched.
+    #[test]
+    fn a_revoked_package_stops_running_and_keeps_its_data() {
+        let root = signed_root("revoked");
+        let bytes = b"\0asm\x01\0\0\0";
+        let yaml = timer_yaml("1.0.0", bytes, "editor:overlay, storage:widget-local");
+        let it = widget_package_install(&yaml, bytes, "https://github.com/jane/timer", 1860, 2400).unwrap();
+        let state = root.join("packages/widgets/com.example.timer/state");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("runtime.bin"), b"the user's data").unwrap();
+        assert!(widget_package_artifact("com.example.timer").is_ok());
+        // another build listed: nothing happens
+        assert!(apply_revocations(&[Revocation { id: it.id.clone(), sha256: "cd".repeat(32) }]).is_empty());
+        assert!(widget_package_artifact("com.example.timer").is_ok());
+        // this build listed: off, one way, its data kept
+        assert_eq!(apply_revocations(&[Revocation { id: it.id.clone(), sha256: it.sha.clone() }]), vec!["Timer".to_string()]);
+        assert!(widget_package_installed("com.example.timer").unwrap().revoked);
+        assert_eq!(widget_package_artifact("com.example.timer").unwrap_err(), PACKAGE_WITHDRAWN);
+        assert_eq!(std::fs::read(state.join("runtime.bin")).unwrap(), b"the user's data");
+        assert!(apply_revocations(&[]).is_empty());
+        assert!(widget_package_installed("com.example.timer").unwrap().revoked, "a later catalog without it does not turn it back on");
+        // and the build can no longer be installed, from anywhere
+        assert!(apply_revocations(&[Revocation { id: it.id.clone(), sha256: String::new() }]).is_empty());
+        assert_eq!(widget_package_install(&yaml, bytes, "https://github.com/jane/timer", 1860, 2400).unwrap_err(), PACKAGE_REVOKED);
+    }
+
+    // An update from the Packages page of a package that came from the Store must be the build the saved, verified
+    // catalog pins.
+    #[test]
+    fn a_store_package_updates_only_to_the_pinned_build() {
+        let _root = signed_root("store-pins");
+        let bytes = b"\0asm\x01\0\0\0";
+        let p = widget_package_parse(&timer_yaml("1.0.0", bytes, "editor:overlay, storage:widget-local")).unwrap();
+        assert!(store_pins_hold(&p).is_err(), "no saved catalog");
+        let entry = |sha: &str, caps: &str| format!(
+            r#"{{"version":1,"packages":[{{"id":"com.example.timer","name":"Timer","version":"1.0.0","type":"widget","manifest":"packages/t/package.yaml","sha256":"{sha}","capabilities":[{caps}]}}]}}"#
+        );
+        let save = |json: String| write_cached_index(json.as_bytes(), &crate::sigs::test_sign(json.as_bytes()));
+        save(entry(&sha256_of(bytes), r#""editor:overlay","storage:widget-local""#));
+        assert!(store_pins_hold(&p).is_ok());
+        save(entry(&"00".repeat(32), r#""editor:overlay","storage:widget-local""#));
+        assert!(store_pins_hold(&p).is_err());
+        save(entry(&sha256_of(bytes), r#""editor:overlay""#));
+        assert!(store_pins_hold(&p).is_err());
+        assert!(store_source("https://raw.githubusercontent.com/grimoire-notes/package-store-contents/main/packages/t/package.yaml"));
+        assert!(!store_source("https://github.com/jane/timer"));
     }
 
     // A picture the worker made goes to the slots that show its file: every card whose package names it and has
@@ -3580,10 +4043,10 @@ mod tests {
     fn a_picture_goes_to_the_slots_that_show_its_file() {
         let json = r#"{"version": 1, "packages": [
             {"id":"com.example.app","name":"Example","version":"1.0.0","type":"app","manifest":"packages/com.example.app/package.yaml",
-             "icon":"packages/shared/icon.png","screenshots":["packages/com.example.app/screens/1.png","packages/com.example.app/screens/2.png"]},
+             "icon":"packages/shared/icon.png","screenshots":["packages/com.example.app/screens/1.png","packages/com.example.app/screens/2.png"],"sha256":"abababababababababababababababababababababababababababababababab","capabilities":[]},
             {"id":"com.example.other","name":"Other","version":"1.0.0","type":"app","manifest":"packages/com.example.other/package.yaml",
-             "icon":"packages/shared/icon.png","screenshots":["packages/com.example.other/screens/1.png"]},
-            {"id":"com.example.glyph","name":"Glyph","version":"1.0.0","type":"widget","manifest":"packages/com.example.glyph/package.yaml","icon":"package"}
+             "icon":"packages/shared/icon.png","screenshots":["packages/com.example.other/screens/1.png"],"sha256":"abababababababababababababababababababababababababababababababab","capabilities":[]},
+            {"id":"com.example.glyph","name":"Glyph","version":"1.0.0","type":"widget","manifest":"packages/com.example.glyph/package.yaml","icon":"package","sha256":"abababababababababababababababababababababababababababababababab","capabilities":[]}
           ]}"#;
         let mut ui = PackageStoreUi { index: store_index_parse(json.as_bytes(), "https://example.org/store/index.json").unwrap(), ..Default::default() };
         ui.reset_list_icons();
@@ -3683,7 +4146,7 @@ mod tests {
                 std::fs::write(&path, b"a picture's file").unwrap();
             }
             packages.push(format!(
-                r#"{{"id":"p{k}","name":"P {k}","version":"1.0.0","type":"app","manifest":"packages/p{k}/package.yaml","icon":"packages/p{k}/icon.png","screenshots":["packages/p{k}/screens/1.png","packages/p{k}/screens/2.png"]}}"#
+                r#"{{"id":"p{k}","name":"P {k}","version":"1.0.0","type":"app","manifest":"packages/p{k}/package.yaml","icon":"packages/p{k}/icon.png","screenshots":["packages/p{k}/screens/1.png","packages/p{k}/screens/2.png"],"sha256":"abababababababababababababababababababababababababababababababab","capabilities":[]}}"#
             ));
         }
         let json = format!(r#"{{"version": 1, "packages": [{}]}}"#, packages.join(","));
@@ -3812,11 +4275,12 @@ mod tests {
         assert!(!tick_pictures(&mut ui) && ui.pic_waits.is_empty());
     }
 
-    // A package cloned into `packages/import/` is installed as the Store opens, and again only when the folder
-    // holds something newer (a higher version, or the same one rebuilt); a version older than the installed one
-    // is left alone. It is in the Installed tab through the same index an install writes.
+    // A package cloned into `packages/import/` is offered on the trust page as the Store opens (Developer mode), one at
+    // a time, and installed only when the trust page is accepted; again only when the folder holds something newer (a
+    // higher version, or the same one rebuilt); a version older than the installed one is left alone. Not now passes
+    // it over. Its source is the import folder, never the repository its manifest names.
     #[test]
-    fn a_repository_left_in_the_import_folder_is_installed() {
+    fn a_repository_left_in_the_import_folder_is_offered_then_installed() {
         let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let root = base.join(format!("grimoire-store-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -3826,37 +4290,48 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let write = |version: &str, bytes: &[u8]| {
             let yaml = format!(
-                "name: Dev App\nid: com.example.dev\ntype: app\nversion: {version}\nauthor: Tests\ndescription: In the import folder.\nlicense: MIT\nartifact:\n  path: app.wasm\n  sha256: {}\n  size: {}\nspec:\n  runtime: wasm\n  entry: _start\n",
+                "name: Dev App\nid: com.example.dev\ntype: app\nversion: {version}\nauthor: Tests\ndescription: In the import folder.\nlicense: MIT\nrepository: https://github.com/someone/published\nartifact:\n  path: app.wasm\n  sha256: {}\n  size: {}\nspec:\n  runtime: wasm\n  entry: _start\n",
                 sha256_of(bytes),
                 bytes.len()
             );
             std::fs::write(dir.join("package.yaml"), yaml).unwrap();
             std::fs::write(dir.join("app.wasm"), bytes).unwrap();
         };
+        let offer = |ui: &mut PackageStoreUi| {
+            import_development_for(ui);
+            dev_offer_next(ui, 1860, 2400)
+        };
         write("1.0.0", b"a module");
         let mut ui = PackageStoreUi::default();
-        import_development_for(&mut ui, 1860, 2400);
+        assert!(offer(&mut ui), "offered");
+        assert_eq!(ui.view, StoreView::Trust);
+        assert!(app_package_installed("com.example.dev").is_none(), "nothing is installed before the trust page is accepted");
+        assert!(ui.consent[0].contains("packages/import"), "{:?}", ui.consent);
+        // Not now: passed over, nothing installed
+        dev_import_next(&mut ui, 1860, 2400);
+        assert!(app_package_installed("com.example.dev").is_none());
+        assert_eq!(ui.view, StoreView::List);
+        // accepted: installed, from the import folder
+        assert!(offer(&mut ui));
+        dev_import_accept(&mut ui, 1860, 2400);
         let it = app_package_installed("com.example.dev").expect("the folder's package is installed");
-        assert_eq!(it.version, "1.0.0");
+        assert_eq!((it.version.as_str(), it.source_url.as_str()), ("1.0.0", DEV_IMPORT_SOURCE));
         assert!(ui.dev_note.contains("Dev App"), "{}", ui.dev_note);
-        // (the same folder again: nothing installed, nothing said)
-        ui.dev_note.clear();
-        import_development_for(&mut ui, 1860, 2400);
-        assert!(ui.dev_note.is_empty(), "{}", ui.dev_note);
-        // a rebuild at the same version replaces it
+        // (the same folder again: nothing offered)
+        assert!(!offer(&mut ui));
+        // a rebuild at the same version is offered and replaces it
         write("1.0.0", b"a newer module");
-        import_development_for(&mut ui, 1860, 2400);
-        assert!(ui.dev_note.contains("Dev App"));
+        assert!(offer(&mut ui));
+        dev_import_accept(&mut ui, 1860, 2400);
         assert_eq!(app_package_installed("com.example.dev").unwrap().sha, sha256_of(b"a newer module"));
         // a newer version updates it
         write("1.1.0", b"a newer module");
-        import_development_for(&mut ui, 1860, 2400);
+        assert!(offer(&mut ui));
+        dev_import_accept(&mut ui, 1860, 2400);
         assert_eq!(app_package_installed("com.example.dev").unwrap().version, "1.1.0");
         // an older one is left alone
         write("1.0.0", b"a newer module");
-        ui.dev_note.clear();
-        import_development_for(&mut ui, 1860, 2400);
-        assert!(ui.dev_note.is_empty(), "{}", ui.dev_note);
+        assert!(!offer(&mut ui));
         assert_eq!(app_package_installed("com.example.dev").unwrap().version, "1.1.0");
     }
 

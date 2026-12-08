@@ -771,7 +771,7 @@ fn semver_ok(v: &str) -> bool {
     true
 }
 
-fn sha_ok(s: &str) -> bool {
+pub(crate) fn sha_ok(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -948,6 +948,9 @@ pub struct WidgetInstall {
     pub sha: String,
     pub installed_at: i64,
     pub source_url: String,
+    /// turned off by a signed catalog's revocation (pkgtrust.rs `apply_revocations`): its code no longer loads; its
+    /// files and saved data stay until the user removes it. One way: only a new install clears it.
+    pub revoked: bool,
 }
 
 fn root() -> String {
@@ -1009,6 +1012,9 @@ pub fn widget_package_index_save(items: &[WidgetInstall]) -> i32 {
         json_escape(&it.sha, &mut s);
         s.push_str(&format!(",\"installed_at\":{},\"source_url\":", it.installed_at));
         json_escape(&it.source_url, &mut s);
+        if it.revoked {
+            s.push_str(",\"revoked\":true");
+        }
         s.push('}');
     }
     s.push_str("\n  ]\n}\n");
@@ -1020,6 +1026,9 @@ pub fn widget_package_index_save(items: &[WidgetInstall]) -> i32 {
 /// is given). The manifest check holds a package's name, version, author and description to it, so what an
 /// install writes into the index is what is read back.
 pub const WIDGET_PKG_TEXT_MAX: usize = 1023;
+
+/// What an install of a withdrawn build says (pkgtrust.rs `revoked`).
+pub const PACKAGE_REVOKED: &str = "The Package Store withdrew this build of the package, so it cannot be installed.";
 
 /// Whether a package's name or author shows every character it holds as itself: no control character, and none that
 /// draws nothing or turns the text's direction (crate::upload::unseen).
@@ -1079,9 +1088,17 @@ pub fn widget_package_index_load() -> Vec<WidgetInstall> {
                 if v >= 0 && json_int(&data, &toks[v as usize], &mut n2) { n2 as i64 } else { 0 }
             },
             source_url: json_get_str(&data, &toks[..n as usize], it, "source_url"),
+            revoked: index_flag(&data, &toks[..n as usize], it, "revoked"),
         });
     }
     out
+}
+
+/// A true or false of an index entry: false when it is missing or anything else.
+pub(crate) fn index_flag(text: &[u8], toks: &[JsonTok], obj: i32, key: &str) -> bool {
+    let v = json_get(text, toks, obj, key);
+    let mut b = false;
+    v >= 0 && json_bool(&toks[v as usize], &mut b) && b
 }
 
 pub fn widget_package_installed(id: &str) -> Option<WidgetInstall> {
@@ -1109,6 +1126,10 @@ pub fn widget_package_artifact(id: &str) -> Result<(WidgetPackage, Vec<u8>), Str
     let installed = || "The widget package is not installed.".to_string();
     let it = widget_package_installed(id).ok_or_else(installed)?;
     let m = parse_installed(&it).ok_or_else(installed)?;
+    if package_withdrawn(&it) {
+        qlog!("widget %s: its module is not loaded: the build was withdrawn", id);
+        return Err(PACKAGE_WITHDRAWN.to_string());
+    }
     match package_artifact(&widget_package_dir(id), WIDGET_PKG_DIR, &it, &m) {
         Ok(bytes) => Ok((m, bytes)),
         Err(why) => {
@@ -1117,6 +1138,9 @@ pub fn widget_package_artifact(id: &str) -> Result<(WidgetPackage, Vec<u8>), Str
         }
     }
 }
+
+/// What a load of a withdrawn package's code says (pkgtrust.rs `apply_revocations`).
+pub const PACKAGE_WITHDRAWN: &str = "This package was withdrawn by the Package Store, so it no longer runs. Its saved data is kept until you remove it.";
 
 /// An installed package's module, for a load: a widget's (above) or an app's (apppkg.rs). `folder` is the
 /// package's own folder, `packages` where the packages of its kind are kept (WIDGET_PKG_DIR, APP_PKG_DIR: the
@@ -1188,11 +1212,17 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
     if !got.eq_ignore_ascii_case(want_sha) {
         return Err("The artifact's SHA-256 does not match the manifest.".into());
     }
+    if revoked(&p.id, &got) {
+        return Err(PACKAGE_REVOKED.into());
+    }
     let index = widget_package_index_load();
     if index.len() >= WIDGET_PKG_COUNT_MAX && !index.iter().any(|x| x.id == p.id) {
         return Err("No more widget packages can be installed.".into());
     }
     let dir = widget_package_dir(&p.id);
+    // Whose saved data the id's folder holds: it goes with the install only from that same source.
+    let was_installed = index.iter().any(|x| x.id == p.id);
+    let carries = state_carries(prior_state_source(index.iter().find(|x| x.id == p.id), &dir).as_deref(), source_url);
     let stage = format!("{}/{}/.install-{}", root(), WIDGET_PKG_DIR, std::process::id());
     let _ = std::fs::remove_dir_all(&stage);
     if std::fs::create_dir_all(&stage).is_err() {
@@ -1226,8 +1256,9 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
         let _ = std::fs::remove_dir_all(&stage);
         return Err(format!("Could not put the package in place: {e}"));
     }
-    // The package's own state survives an update; it is never part of the artifact.
-    if std::fs::metadata(format!("{old}/state")).is_ok() {
+    // The package's own state survives an update from its source; it is never part of the artifact. Another
+    // source's (a same-id package from elsewhere) is deleted below, once the install is in place.
+    if carries && std::fs::metadata(format!("{old}/state")).is_ok() {
         let _ = std::fs::rename(format!("{old}/state"), format!("{dir}/state"));
     }
     let it = WidgetInstall {
@@ -1241,6 +1272,7 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
         sha: got,
         installed_at: now_secs(),
         source_url: source_url.to_string(),
+        revoked: false,
     };
     let mut next: Vec<WidgetInstall> = index.into_iter().filter(|x| x.id != it.id).collect();
     next.push(it.clone());
@@ -1255,16 +1287,22 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
         }
         return Err("Could not save the package index.".into());
     }
+    // (another source's data goes; so does what a removed package left, its data taken or not)
+    if !carries || !was_installed {
+        let _ = std::fs::remove_dir_all(&old);
+    }
     widget_catalog_invalidate();
     Ok(it)
 }
 
-/// Removes an installed package and its files. The `state` folder is kept when `keep_state` is set.
+/// Removes an installed package and its files. The `state` folder is kept when `keep_state` is set, with the source
+/// it was installed from beside it (pkgtrust.rs `remove_finish`); else nothing of it is left, `.previous` included.
 pub fn widget_package_remove(id: &str, keep_state: bool) -> Result<(), String> {
     if !widget_id_ok(id) {
         return Err("That id is not a widget package's.".into());
     }
     let dir = widget_package_dir(id);
+    let source = widget_package_installed(id).map(|it| it.source_url).unwrap_or_default();
     if keep_state {
         let state = format!("{dir}/state");
         if std::fs::metadata(&state).is_ok() {
@@ -1281,6 +1319,7 @@ pub fn widget_package_remove(id: &str, keep_state: bool) -> Result<(), String> {
     } else {
         let _ = std::fs::remove_dir_all(&dir);
     }
+    remove_finish(&dir, keep_state, &source);
     let mut index = widget_package_index_load();
     index.retain(|p| p.id != id);
     if widget_package_index_save(&index) != 0 {
@@ -1455,6 +1494,8 @@ pub struct WidgetFetch {
     err: Vec<u8>,
     cap: usize,
     started: std::time::Instant,
+    /// how long it may take (FETCH_TIMEOUT unless `with_timeout` gave more: a download of Grimoire itself)
+    timeout: std::time::Duration,
     finished: bool,
     /// curl's exit status once it ended (0 until then; -1 for a child killed or stopped by a signal)
     code: i32,
@@ -1599,7 +1640,7 @@ impl WidgetFetch {
             libc::fcntl(p[0], libc::F_SETFL, libc::fcntl(p[0], libc::F_GETFL, 0) | libc::O_NONBLOCK);
             libc::fcntl(e[0], libc::F_SETFL, libc::fcntl(e[0], libc::F_GETFL, 0) | libc::O_NONBLOCK);
         }
-        Ok(WidgetFetch { pid, fd: p[0], err_fd: e[0], data: Vec::with_capacity(cap.min(64 * 1024)), err: Vec::new(), cap, started: std::time::Instant::now(), finished: false, code: 0 })
+        Ok(WidgetFetch { pid, fd: p[0], err_fd: e[0], data: Vec::with_capacity(cap.min(64 * 1024)), err: Vec::new(), cap, started: std::time::Instant::now(), timeout: FETCH_TIMEOUT, finished: false, code: 0 })
     }
 
     fn read_into(fd: i32, out: &mut Vec<u8>, cap: usize) {
@@ -1644,6 +1685,12 @@ impl WidgetFetch {
         }
     }
 
+    /// The fetch may take `secs` seconds in place of FETCH_TIMEOUT's 45 (a download of Grimoire's own package).
+    pub fn with_timeout(mut self, secs: u64) -> WidgetFetch {
+        self.timeout = std::time::Duration::from_secs(secs);
+        self
+    }
+
     /// curl's exit status after `tick` gave a failure it ended with (6, 7 and 28: no host, no connection,
     /// no answer in time); 0 before, and for a fetch this side stopped (too large, too slow).
     pub fn exit_code(&self) -> i32 {
@@ -1665,7 +1712,7 @@ impl WidgetFetch {
                 self.stop();
                 return Some(Err("The answer is larger than the package manager accepts.".into()));
             }
-            if self.started.elapsed() >= FETCH_TIMEOUT {
+            if self.started.elapsed() >= self.timeout {
                 self.stop();
                 return Some(Err("The repository did not answer in time.".into()));
             }
@@ -2252,9 +2299,11 @@ spec:
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         assert_eq!(store_init(root.to_str().unwrap()), 0);
-        // A package, and one whose id is that id with `.previous` after it: the second is not installed.
-        let it = widget_package_install(&manifest("com.example.test"), b"test", "", 1860, 2480).unwrap();
-        let e = widget_package_install(&manifest("com.example.test.previous"), b"test", "", 1860, 2480).unwrap_err();
+        // A package, and one whose id is that id with `.previous` after it: the second is not installed. (Both from
+        // one source: the saved data goes on with an update from the source it came from, issue #426.)
+        const SRC: &str = "https://github.com/example/test";
+        let it = widget_package_install(&manifest("com.example.test"), b"test", SRC, 1860, 2480).unwrap();
+        let e = widget_package_install(&manifest("com.example.test.previous"), b"test", SRC, 1860, 2480).unwrap_err();
         assert!(e.contains("`id` cannot end in `.previous`"), "{e}");
         assert!(!root.join("packages/widgets/com.example.test.previous").exists());
         // An update of the first keeps the replaced version in that folder, which is nobody else's; the index and
@@ -2262,7 +2311,7 @@ spec:
         let state = format!("{}/state", widget_package_dir(&it.id));
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(format!("{state}/session"), b"keep").unwrap();
-        widget_package_install(&manifest("com.example.test").replace("version: 1.2.0", "version: 1.3.0"), b"test", "", 1860, 2480).unwrap();
+        widget_package_install(&manifest("com.example.test").replace("version: 1.2.0", "version: 1.3.0"), b"test", SRC, 1860, 2480).unwrap();
         let kept = std::fs::read_to_string(root.join("packages/widgets/com.example.test.previous/package.yaml")).unwrap();
         assert!(kept.contains("version: 1.2.0") && kept.contains("id: com.example.test\n"));
         assert_eq!(std::fs::read(format!("{state}/session")).unwrap(), b"keep");

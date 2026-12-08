@@ -21,6 +21,28 @@
   Share over Wi-Fi page (Trusted network: no pairing code, Any browser on this Wi-Fi can open Share., Paired
   browsers: %d, %s, last used %s, Forget paired browsers, Paired browsers forgotten.); Spanish, Polish and Japanese
   show them in English until their translator's text comes.
+- **Signed updates and a signed Package Store** (#426). Settings > Updates offers a Grimoire release only when one
+  of Grimoire's maintainers signed it, downloads its package, checks it byte for byte against the signed release,
+  and only then leaves for KPM to install it; Grimoire's feeds are taken out of KPM, so KPM installs no Grimoire
+  that Grimoire has not verified. The Package Store uses its catalog only when it is signed, and the catalog pins
+  each package's code and permissions: a package whose files or permissions differ is not installed, and a package
+  installed from the Store updates only to the build the catalog lists. The signed catalog can withdraw a package:
+  it stops running and keeps its saved data until you remove it. The maintainers' public keys are built in, and
+  adding one is a line (docs/RELEASING.md, Signing). The feeds moved to the grimoire-notes organization.
+- **Package consent** (#426). The trust page shows where a package comes from and what it may do. An update or a
+  package of the same id that changes its permissions, its source or its author asks again and shows what changed,
+  and an older version is called out; Update all leaves such updates for their own page. Saved data stays with the
+  source it came from: a package of the same id from another source starts without it. Uninstall asks whether to
+  delete the saved data (the first choice) or keep it. Installing from a repository address and from the
+  packages/import folder needs **Developer mode** (Settings > System), off by default, and a package in
+  packages/import is offered on its trust page instead of being installed by itself.
+- New texts: Developer mode: install from repositories; the trust page's lines (Source: %s, It may: %s., It asks for
+  no permissions., the version, source, author and permission changes, what becomes of the saved data, the import
+  folder, unknown, and the three permissions' words); Uninstall and delete its data, Uninstall, keep its data, Remove
+  and delete its data, Remove, keep its data and the uninstall question; Not now; the withdrawn note; the catalog's
+  and the update's signature refusals; Downloading..., Downloading and verifying the update..., Couldn't download
+  the update. and the mismatch; %d need your approval; Spanish, Polish and Japanese show them in English until their
+  translator's text comes.
 
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:

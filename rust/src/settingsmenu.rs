@@ -125,6 +125,8 @@ pub enum SettingId {
     DarkerLines,
     InkEdges,
     GrayInk,
+    /// Settings > System > Developer mode (issue #426): installs from repositories and packages/import
+    Developer,
 }
 
 /// The state a check row shows, or None for a row drawn as text.
@@ -135,6 +137,7 @@ pub enum Check {
     PinchZoom,
     MirrorPdf,
     DarkMode,
+    Developer,
 }
 
 impl Check {
@@ -145,6 +148,7 @@ impl Check {
             Check::PinchZoom => Some(s.pinch_zoom),
             Check::MirrorPdf => Some(s.mirror_pdf),
             Check::DarkMode => Some(s.invert),
+            Check::Developer => Some(s.developer),
         }
     }
 }
@@ -337,6 +341,10 @@ pub static CATEGORIES: &[Category] = &[
         // storage used.
         Item::open(IconKind::Castle, n_("About: device and storage"), SettingId::AboutDevice),
         Item::value(IconKind::Pdf, Label::DarkerLines, SettingId::DarkerLines),
+        // TRANSLATORS: Settings' System category, an on/off row (about 1300 px at 44 px beside its switch): with it on,
+        // the Package Store and the Packages page install from any GitHub repository or address, and from the
+        // packages/import folder, not only from the Store's signed catalog. Off by default.
+        Item::toggle(IconKind::Gear, n_("Developer mode: install from repositories"), SettingId::Developer, Check::Developer),
     ]),
 ];
 
@@ -395,8 +403,11 @@ mod tests {
         assert_eq!(ids(2), vec![SettingId::SleepSettings, SettingId::ClockSettings]);
         assert_eq!(ids(3), vec![SettingId::PenFeel, SettingId::SideButton, SettingId::EraserMode, SettingId::Calibration, SettingId::InkEdges, SettingId::GrayInk]);
         assert_eq!(ids(4), vec![SettingId::Shortcuts, SettingId::Pair, SettingId::Gestures]);
-        assert_eq!(ids(5), vec![SettingId::KOReader, SettingId::Mirror, SettingId::AboutDevice, SettingId::DarkerLines]);
-        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 26);
+        assert_eq!(ids(5), vec![SettingId::KOReader, SettingId::Mirror, SettingId::AboutDevice, SettingId::DarkerLines, SettingId::Developer]);
+        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 27);
+        // (Developer mode, last of System: an on/off row, off unless settings.ini says developer=1)
+        assert_eq!(text(5, 4), "Developer mode: install from repositories");
+        assert!(matches!(CATEGORIES[5].items[4].check, Check::Developer));
 
         assert_eq!(text(2, 0), "Sleep settings");
         assert_eq!(text(2, 1), "Status bar");
