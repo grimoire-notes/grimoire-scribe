@@ -49,6 +49,9 @@ enum Modal {
     /// Settings > Wi-Fi (2.1.0-beta.2, Rust only; a number of its own as Merge's): the radio, the network
     /// connected to and the Kindle's saved networks, a tap switching to one (wifi.rs)
     Wifi = 360,
+    /// Settings > General > Share over Wi-Fi (2.4, issue #422, Rust only; a number of its own beside Wifi's): the
+    /// trusted network switch, the browsers paired with Share, and Forget them
+    ShareMenu = 365,
     /// Settings > Pen > the pen button (Rust only; a number of its own as Wifi's): what holding the
     /// side button while writing does, as Language's list of choices
     SideButton = 370,
@@ -291,6 +294,11 @@ const H_NEW_LANDSCAPE: i32 = 323;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
+// 2.4 (issue #422): Settings > General's Share over Wi-Fi row, and its sheet's Trusted network switch and Forget
+// paired browsers. (Numbered apart from the ids other work of the same release adds.)
+const H_SHARE_MENU: i32 = 430;
+const H_SHARE_TRUST: i32 = 431;
+const H_SHARE_FORGET: i32 = 432;
 // The home's global elements (2.3, issue #209): its filter chips (arg: 0 All, 1 Notebooks, 2 Folders),
 // the Sort select and its choices (arg: the sort), the Search button, the + button and its popup's rows
 // (arg: 0 notebook, 1 folder, 2 Share), the apps buttons and the All apps page.
@@ -5385,6 +5393,12 @@ pub(crate) fn library_wifi_from_share(a: &App) -> bool {
         .is_some_and(|s| s.share_wifi_return && s.modal == Modal::Wifi)
 }
 
+/// Whether a secret is being typed: a password keyboard (the Wi-Fi sheet's) is up (Live view pauses meanwhile,
+/// issue #422).
+pub(crate) fn library_secret_typed(a: &App) -> bool {
+    a.scr == ScreenId::Library && a.lib.as_deref().is_some_and(|s| s.modal == Modal::Kb && s.kb.open && s.kb.secret)
+}
+
 /// Back from the password keyboard: the Wi-Fi page stays open, its nearby list fresh.
 fn wifi_sheet_resume(a: &mut App) {
     let now = now_ms();
@@ -6994,6 +7008,7 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         KindleImport => H_SET_KINDLE,
         Mirror => H_SET_MIRROR,
         Wifi => H_WIFI_MENU,
+        ShareSettings => H_SHARE_MENU,
         KOReader => H_KOREADER,
         Updates => H_UPDATES,
         AboutDevice => H_SET_DEVICE,
@@ -7001,6 +7016,43 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         InkEdges => H_SET_INK,
         GrayInk => H_SET_GRAY,
     }
+}
+
+/// Settings > General > Share over Wi-Fi (issue #422): the Trusted network switch (on, Share answers every browser
+/// on the network without a code, as before 2.4), the browsers paired with Share (each by the address it paired
+/// from and the day it was last used), and Forget paired browsers.
+fn draw_share_menu(a: &mut App) {
+    let trusted = a.settings.share_trusted;
+    let browsers = httpd_share_browsers();
+    let mut rows = vec![
+        // TRANSLATORS: (Settings > Share over Wi-Fi) a switch: on, Share answers any browser on the Wi-Fi network
+        // without the pairing code (as before); off (the default), each new browser types a code the Kindle shows
+        // once. About 1100 px at 44 px.
+        menu_row(if trusted { IconKind::Check } else { IconKind::None }, tr("Trusted network: no pairing code"), H_SHARE_TRUST, 0, ButtonStyle::Plain),
+    ];
+    let status = if trusted {
+        // TRANSLATORS: (Settings > Share over Wi-Fi) the line under the switch while it is on (about 1100 px).
+        tr("Any browser on this Wi-Fi can open Share.").to_string()
+    } else {
+        // TRANSLATORS: (Settings > Share over Wi-Fi) how many browsers have paired with Share (%d: 0 to 8).
+        cformat!(tr("Paired browsers: %d"), browsers.len() as i32)
+    };
+    rows.push(menu_row(IconKind::None, &status, H_NONE, 0, ButtonStyle::Disabled));
+    let mut newest = browsers.clone();
+    newest.sort_by_key(|b| std::cmp::Reverse(b.seen));
+    for b in &newest {
+        let mut day = String::new();
+        format_date_short(b.seen, &mut day, 32);
+        let ip = std::net::Ipv4Addr::from(b.peer).to_string();
+        // TRANSLATORS: (Settings > Share over Wi-Fi) a paired browser: the address it paired from ("192.168.1.23")
+        // and the day it last opened Share ("Dec 7"). About 1100 px at 44 px.
+        rows.push(menu_row(IconKind::Share, &cformat!(tr("%s, last used %s"), ip.as_str(), day.as_str()), H_NONE, 0, ButtonStyle::Disabled));
+    }
+    // TRANSLATORS: (Settings > Share over Wi-Fi) forgets every paired browser: each types the code again.
+    let forget = if browsers.is_empty() { ButtonStyle::Disabled } else { ButtonStyle::Plain };
+    rows.push(menu_row(IconKind::Trash, tr("Forget paired browsers"), H_SHARE_FORGET, 0, forget));
+    rows.push(menu_row(IconKind::Close, tr("Done"), H_CANCEL, 0, ButtonStyle::Plain));
+    draw_settings_menu(a, tr("Share over Wi-Fi"), &rows);
 }
 
 /// Settings' page: a full screen, its categories down the left, the active one's settings to
@@ -7880,6 +7932,7 @@ fn draw_modal(a: &mut App) {
         Modal::Settings => draw_settings(a),
         Modal::Font => draw_font_sheet(a),
         Modal::Wifi => draw_wifi_sheet(a),
+        Modal::ShareMenu => draw_share_menu(a),
         Modal::About => {
             let (aw, ah) = (a.w, a.h);
             let App { screen: c, lib, .. } = a;
@@ -9062,6 +9115,7 @@ fn settings_sheet(m: Modal) -> bool {
             | Modal::Gestures
             | Modal::Font
             | Modal::Wifi
+            | Modal::ShareMenu
     )
 }
 
@@ -9724,6 +9778,21 @@ fn act(a: &mut App, h: &Hit) {
         H_SHORTCUTS => open_modal(a, Modal::Shortcuts),
         H_PAIR_MENU => open_modal(a, Modal::PairMenu),
         H_WIFI_MENU => wifi_sheet_open(a),
+        H_SHARE_MENU => open_modal(a, Modal::ShareMenu),
+        H_SHARE_TRUST => {
+            a.settings.share_trusted = !a.settings.share_trusted;
+            settings_save(&a.settings);
+            httpd_share_pairing(!a.settings.share_trusted);
+            qlog!("settings: share over wi-fi trusts the network %d", a.settings.share_trusted as i32);
+            redraw(a, RefreshMode::Ui);
+        }
+        H_SHARE_FORGET => {
+            httpd_share_forget();
+            // TRANSLATORS: (Settings > Share over Wi-Fi) the toast after Forget paired browsers: each browser types
+            // the Kindle's code again the next time it opens Share.
+            app_toast(a, tr("Paired browsers forgotten."), 3000);
+            redraw(a, RefreshMode::Ui);
+        }
         H_WIFI_RADIO | H_WIFI_NET | H_WIFI_TAB | H_WIFI_SCAN | H_WIFI_NEAR | H_WIFI_DELETE
         | H_WIFI_OTHER | H_WIFI_OTHER_OPEN | H_WIFI_OTHER_WPA | H_WIFI_OTHER_WPA3 | H_WIFI_OTHER_EAP
         | H_WIFI_OTHER_CANCEL => {
@@ -11301,7 +11370,7 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::FolderPicture => tap(a, H_LOOK_BACK),
         Modal::FolderLook => tap(a, H_LOOK_DONE),
         Modal::Language | Modal::Koreader | Modal::Shortcuts | Modal::PairMenu | Modal::Updates | Modal::Wifi
-        | Modal::SideButton | Modal::EraserMode | Modal::DarkerLines | Modal::InkEdges | Modal::GrayInk | Modal::DeviceInfo => {
+        | Modal::ShareMenu | Modal::SideButton | Modal::EraserMode | Modal::DarkerLines | Modal::InkEdges | Modal::GrayInk | Modal::DeviceInfo => {
             if modal == Modal::Updates {
                 crate::packagestore::updates_close(a);
             }
@@ -12479,6 +12548,8 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         csnprintf!(out, cap, "pair-menu");
     } else if key == "sheet" && s.modal == Modal::Wifi {
         csnprintf!(out, cap, "wifi");
+    } else if key == "sheet" && s.modal == Modal::ShareMenu {
+        csnprintf!(out, cap, "share-menu");
     } else if key == "sheet" && s.modal == Modal::Merge {
         csnprintf!(out, cap, "merge");
     } else if key == "sheet" && s.modal == Modal::Font {
@@ -12679,6 +12750,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_SET_PENS => "pen-feel", H_SET_CALIB => "calibrate", H_SET_DISPLAY => "display",
                 H_SET_SLEEP => "sleep-clock", H_SET_CLOCK => "status-bar",
                 H_KOREADER => "ko", H_SHORTCUTS => "shortcuts", H_PAIR_MENU => "pair-menu", H_GESTURES => "gestures",
+                H_SHARE_MENU => "share-menu", H_SHARE_TRUST => "share.trusted", H_SHARE_FORGET => "share.forget",
                 H_SHORTCUT_DEVICE => "shortcuts.device", H_SHORTCUT_OWN => "shortcuts.own", H_SHORTCUT_RELOAD => "shortcuts.reload",
                 H_UPDATES => "updates", H_CANCEL => "done", H_GESTURES_MASTER => "gestures.master",
                 H_UPD_CHANNEL => "updates.channel", H_UPD_NOW => "updates.now",

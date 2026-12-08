@@ -27,6 +27,8 @@ static PORT: OnceLock<i32> = OnceLock::new();
 /// at the end).
 static TOKENS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static CODES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The paired browser's cookie line (`Cookie: ...\r\n`) every request here sends, when one has paired (issue #422).
+static COOKIE: Mutex<String> = Mutex::new(String::new());
 
 fn port() -> i32 {
     *PORT.get().unwrap()
@@ -184,8 +186,21 @@ fn poll_until(done: impl Fn() -> bool) -> bool {
 
 fn get(path: &str) -> Reply {
     let mut s = connect();
-    check!(send(&mut s, format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\n\r\n", port()).as_bytes()));
+    let cookie = COOKIE.lock().unwrap().clone();
+    check!(send(&mut s, format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\n{cookie}\r\n", port()).as_bytes()));
     reply(s)
+}
+
+/// A page without its scripts' nonce (each answer makes its own).
+fn without_nonces(t: &str) -> String {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(i) = rest.find("<script nonce=") {
+        out.push_str(&rest[..i + 14]);
+        rest = rest[i + 14..].trim_start_matches(|c: char| c.is_ascii_hexdigit());
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The token the Share page carries, read from the page as its script reads it.
@@ -207,6 +222,7 @@ fn head(token: Option<&str>, name: Option<&str>, len: usize, extra: &str) -> Str
     if let Some(n) = name {
         h.push_str(&format!("X-Grimoire-Name: {n}\r\n"));
     }
+    h.push_str(&COOKIE.lock().unwrap());
     h.push_str(extra);
     h.push_str("\r\n");
     h
@@ -252,8 +268,9 @@ fn nothing_kept(names: &[&str]) -> bool {
 fn the_page_offers_to_send_with_a_token_of_its_own() {
     let r = get("/");
     check!(r.status() == "HTTP/1.0 200 OK");
-    let t = r.text();
-    check!(t.contains("</a></p><div id=upload></div><script>window.GRIMOIRE_UPLOAD={\"token\":\""));
+    // (its scripts' nonce, each answer's own, left out: issue #422)
+    let t = without_nonces(&r.text());
+    check!(t.contains("</a></p><div id=upload></div><script nonce=>window.GRIMOIRE_UPLOAD={\"token\":\""));
     let tok = page_token();
     check!(tok.len() == 32 && tok.bytes().all(|c| c.is_ascii_hexdigit()));
     check!(t.contains(&format!("\",\"max\":{UPLOAD_MAX},\"words\":{{\"send\":\"Send a PDF to the Kindle\",\"sending\":\"Sending PDF: {{percent}}\"")));
@@ -264,10 +281,10 @@ fn the_page_offers_to_send_with_a_token_of_its_own() {
     check!(get("/").text().contains(&format!("\"sent\":\"Copied to upload-{}/grimoire/import.\"", std::process::id())));
     std::env::remove_var("GRIMOIRE_STORAGE");
     check!(t.contains("\"reload\":\"Open Share on the Kindle, then reload this page.\",\"wait\":\"Wait 5 seconds, then send again.\""));
-    check!(t.contains("\"big\":\"PDF too big: over 64 MB.\",\"full\":\"Couldn't import PDF. Is the storage full?\"}};</script><script>"));
+    check!(t.contains("\"big\":\"PDF too big: over 64 MB.\",\"full\":\"Couldn't import PDF. Is the storage full?\"}};</script><script nonce=>"));
     check!(t.contains("x.open('POST', '/upload');") && t.contains("x.setRequestHeader('X-Grimoire-Token', cfg.token);"));
     // the page's script without its comment lines, blank lines and indents: those stay in the file for its readers
-    let script = t.split("}};</script><script>").nth(1).and_then(|x| x.split("</script>").next()).unwrap_or("");
+    let script = t.split("}};</script><script nonce=>").nth(1).and_then(|x| x.split("</script>").next()).unwrap_or("");
     let file = include_str!("../../web/upload.js");
     check!(script.lines().count() > 40 && !script.lines().any(|l| l.is_empty() || l.starts_with("//") || l.starts_with(' ')));
     check!(script.len() + 1000 < file.len());
@@ -279,6 +296,10 @@ fn the_page_offers_to_send_with_a_token_of_its_own() {
     check!(get("/upload").status() == "HTTP/1.0 404 Not Found");
     let mut s = connect();
     check!(send(&mut s, format!("OPTIONS /upload HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: http://evil.example\r\nAccess-Control-Request-Method: POST\r\n\r\n", port()).as_bytes()));
+    let pre = reply(s);
+    check!(pre.status() == "HTTP/1.0 403 Forbidden" && !pre.head.contains("Access-Control"));
+    let mut s = connect();
+    check!(send(&mut s, format!("OPTIONS /upload HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAccess-Control-Request-Method: POST\r\n\r\n", port()).as_bytes()));
     let pre = reply(s);
     check!(pre.status() == "HTTP/1.0 405 Method Not Allowed" && !pre.head.contains("Access-Control"));
     let mut s = connect();
@@ -337,6 +358,45 @@ fn a_pdf_waits_for_the_kindle_and_import_keeps_it() {
     check!(httpd_upload_answer(q.map_or(0, |q| q.0), false).is_none());
     let r = reply(s);
     check!(r.status() == "HTTP/1.0 200 OK" && r.text() == format!("code {code}\ndeclined on the Kindle\n"));
+}
+
+// ---- pairing (issue #422) ----
+
+/// Share asks each browser for its code once: one that has not paired gets neither the page nor a send, and keeps
+/// nothing; paired, both. (The other cases run as on a trusted network, Settings > Share over Wi-Fi.)
+fn a_browser_sends_once_it_has_paired() {
+    let before: Vec<String> = import_names();
+    let names: Vec<&str> = before.iter().map(|s| s.as_str()).collect();
+    let body = pdf(8000);
+    let tok = page_token();
+    httpd_share_pairing(true);
+    check!(get("/").status() == "HTTP/1.0 401 Unauthorized");
+    let r = refused_reply(upload(&head(Some(&tok), Some("unpaired.pdf"), body.len(), ""), &body));
+    check!(r.status() == "HTTP/1.0 401 Unauthorized" && r.text() == "pair first\n");
+    check!(nothing_kept(&names));
+    // paired (the code typed in the pairing form): the page, then the send
+    check!(pair_begin(PAIR_SEND, (now_ms() / 1000) as i64) == 0);
+    let form = format!("code={}", pair_code());
+    let mut c = connect();
+    check!(send(&mut c, format!("POST /pair HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nContent-Length: {}\r\n\r\n{form}", port(), form.len()).as_bytes()));
+    let paired = reply(c);
+    let cookie = paired.head.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")).and_then(|v| v.split(';').next()).unwrap_or("").to_string();
+    check!(paired.status() == "HTTP/1.0 303 See Other" && cookie.starts_with("grimoire_share="));
+    *COOKIE.lock().unwrap() = format!("Cookie: {cookie}\r\n");
+    let tok = page_token();
+    check!(tok.len() == 32);
+    let s = upload(&head(Some(&tok), Some("paired.pdf"), body.len(), ""), &body);
+    let q = question();
+    check!(q.as_ref().is_some_and(|q| q.1 == "paired.pdf"));
+    check!(httpd_upload_answer(q.map_or(0, |q| q.0), false).is_none());
+    check!(outcome(s) == "200 declined on the Kindle");
+    check!(nothing_kept(&names));
+    // forgotten (Settings > Share over Wi-Fi): refused again
+    httpd_share_forget();
+    let tok = page_token();
+    check!(tok.is_empty());
+    COOKIE.lock().unwrap().clear();
+    httpd_share_pairing(false);
 }
 
 fn cancel_keeps_nothing() {
@@ -842,9 +902,11 @@ fn test_share_upload() {
     let log = format!("{}/upload-{}/captured.log", tl_tmp(), std::process::id());
     log_capture(&log);
     check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, true) == 0);
+    httpd_share_pairing(false); // (a trusted network but where a case pairs: a_browser_sends_once_it_has_paired)
     run!(the_page_offers_to_send_with_a_token_of_its_own);
     // (the cases below send again at once after a send ends: no quiet time for them)
     std::env::set_var("GRIMOIRE_UPLOAD_QUIET_MS", "0");
+    run!(a_browser_sends_once_it_has_paired);
     run!(a_pdf_waits_for_the_kindle_and_import_keeps_it);
     run!(cancel_keeps_nothing);
     run!(every_refusal_keeps_nothing);
@@ -869,10 +931,11 @@ fn test_share_upload() {
         "httpd: an upload was not kept (Share closed)", "httpd: an upload was refused (Share is closed)",
         "httpd: an upload was refused (too soon after the last one ended)", "httpd: an upload was refused (more bytes than its length)",
         "httpd: an upload was not kept (more bytes than its length came)", "httpd: an upload was refused (a Content-Length twice or too long)",
-        "httpd: an upload was refused (an Origin or Sec-Fetch-Site header twice or too long)"] {
+        "httpd: an upload was refused (an Origin or Sec-Fetch-Site header twice or too long)",
+        "httpd: an upload was refused (a browser that has not paired)"] {
         check!(t.contains(line));
     }
-    for name in ["Planner", "Cancelled", "settings.ini", "first.pdf", "Caf", "Untitled", "over-a-link", "hidden"] {
+    for name in ["Planner", "Cancelled", "settings.ini", "first.pdf", "Caf", "Untitled", "over-a-link", "hidden", "unpaired", "paired.pdf"] {
         check!(!t.contains(name));
     }
     for tok in TOKENS.lock().unwrap().iter().filter(|t| !t.is_empty()) {

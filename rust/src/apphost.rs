@@ -324,8 +324,9 @@ const HTTP_USER_AGENT: &str = "Grimoire-App/2.3";
 const HTTP_CHILD_MARGIN: u64 = 256 << 20;
 
 /// The variables curl takes a proxy from for an http or https address. A request's curl starts
-/// without them (`http_no_proxy`): a request goes to the address it names, whatever Grimoire's
-/// own environment holds.
+/// without them, and without the rest of Grimoire's environment (`http_clean_env`): a request goes
+/// to the address it names, whatever Grimoire's own environment holds.
+#[cfg(test)]
 const HTTP_PROXY_VARIABLES: [&str; 5] = ["http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
 
 /// The kinds of a request's files: the endings of their names.
@@ -1807,7 +1808,8 @@ fn http_header_lines(headers: &str) -> Option<Vec<&str>> {
 }
 
 /// The arguments curl is started with for one request. `-q` is first, so no configuration file
-/// is read. The address and every redirect are http or https, at most HTTP_REDIRECTS_MAX
+/// is read. The address and every redirect are http or https (an https one over TLS 1.2 or later,
+/// `--tlsv1.2`, issue #422), at most HTTP_REDIRECTS_MAX
 /// redirects are followed, the address is taken as written (`-g`), and the answer is at most
 /// HTTP_ANSWER_MAX bytes. The default User-Agent is `-A`'s, so a `User-Agent` line of the request
 /// takes its place and is not sent beside it. Each header line is one `-H`; the address is last.
@@ -1820,7 +1822,7 @@ fn http_args(method: &str, url: &str, header_lines: &[&str], body_path: &str, re
     let redirects = HTTP_REDIRECTS_MAX.to_string();
     let answer = HTTP_ANSWER_MAX.to_string();
     let mut args: Vec<String> = [
-        "-q", "-sS", "-g",
+        "-q", "-sS", "-g", "--tlsv1.2",
         "--proto", "=http,https", "--proto-redir", "=http,https",
         "-L", "--max-redirs", &redirects,
         "--max-time", "30",
@@ -1841,11 +1843,14 @@ fn http_args(method: &str, url: &str, header_lines: &[&str], body_path: &str, re
     args
 }
 
-/// Takes the proxy variables out of the environment the child of `cmd` starts with. The rest of
-/// Grimoire's environment is passed on as it is.
-fn http_no_proxy(cmd: &mut Command) {
-    for name in HTTP_PROXY_VARIABLES {
-        cmd.env_remove(name);
+/// The environment the child of `cmd` starts with: curl's own (widgetpkg's curl_env, the system's PATH and the C
+/// locale), none of Grimoire's: no proxy variable, no CA bundle, no library path (issue #422).
+fn http_clean_env(cmd: &mut Command) {
+    cmd.env_clear();
+    for line in crate::widgetpkg::curl_env() {
+        if let Some((name, value)) = line.split_once('=') {
+            cmd.env(name, value);
+        }
     }
 }
 
@@ -1972,14 +1977,15 @@ impl HostState {
         let Ok(status_file) = std::fs::File::create(files.path("status")) else { return -1 };
         let Ok(err_file) = std::fs::File::create(files.path("err")) else { return -1 };
         let args = http_args(&method, url, &header_lines, &files.path("body"), (!body.is_empty()).then_some(request_path.as_str()));
-        let mut cmd = Command::new("curl");
+        // (the system's curl by its absolute path, widgetpkg's curl_program)
+        let mut cmd = Command::new(crate::widgetpkg::curl_program());
         #[cfg(test)]
         if let Some((program, first)) = self.http_stand_in.split_first() {
             cmd = Command::new(program);
             cmd.args(first);
         }
         cmd.args(&args).stdin(std::process::Stdio::null()).stdout(status_file).stderr(err_file);
-        http_no_proxy(&mut cmd);
+        http_clean_env(&mut cmd);
         let caps = child_caps_plan(child_vm_base(child_vm_bytes()), HTTP_CHILD_MARGIN);
         let oom = caps.oom_adj.to_string();
         // SAFETY: getpid has no preconditions.
@@ -2453,7 +2459,7 @@ mod tests {
         let url = "https://example.org/a?b=[1]&c={x,y}";
         let args = http_args("POST", url, &["Accept: text/plain", "X-A: 1"], "/s/http/1.body", Some("/s/http/1.request"));
         assert_eq!(args, [
-            "-q", "-sS", "-g",
+            "-q", "-sS", "-g", "--tlsv1.2",
             "--proto", "=http,https", "--proto-redir", "=http,https",
             "-L", "--max-redirs", "5",
             "--max-time", "30", "--max-filesize", "8388608",
@@ -2466,7 +2472,7 @@ mod tests {
         ]);
         let plain = http_args("GET", "http://example.org/", &[], "/s/http/2.body", None);
         assert_eq!(plain, [
-            "-q", "-sS", "-g",
+            "-q", "-sS", "-g", "--tlsv1.2",
             "--proto", "=http,https", "--proto-redir", "=http,https",
             "-L", "--max-redirs", "5",
             "--max-time", "30", "--max-filesize", "8388608",
@@ -2477,7 +2483,7 @@ mod tests {
         // A HEAD request: --head where another request has --max-filesize and its method.
         let head = http_args("HEAD", "http://example.org/", &["X-A: 1"], "/s/http/3.body", None);
         assert_eq!(head, [
-            "-q", "-sS", "-g",
+            "-q", "-sS", "-g", "--tlsv1.2",
             "--proto", "=http,https", "--proto-redir", "=http,https",
             "-L", "--max-redirs", "5",
             "--max-time", "30",
@@ -2996,9 +3002,9 @@ mod tests {
         unsafe { libc::close(kept) };
     }
 
-    // The child of a request starts without the variables curl takes a proxy from, and with the
-    // rest of the environment: of a command that was given all five and one more variable, and of
-    // a request's own child, whatever this test's environment holds.
+    // The child of a request starts without the variables curl takes a proxy from, nor any other of
+    // Grimoire's (issue #422): only curl's own PATH and locale, of a command that was given all five
+    // and one more variable, and of a request's own child, whatever this test's environment holds.
     #[test]
     fn the_child_of_a_request_has_no_proxy_variable() {
         let names = |text: &str| -> Vec<String> { text.lines().filter_map(|l| l.split_once('=')).map(|(name, _)| name.to_string()).collect() };
@@ -3011,10 +3017,11 @@ mod tests {
             cmd.env(name, "http://127.0.0.1:9/");
         }
         cmd.env("GRIMOIRE_TEST_KEPT", "1");
-        http_no_proxy(&mut cmd);
-        let given = names(&String::from_utf8(cmd.output().unwrap().stdout).unwrap());
+        http_clean_env(&mut cmd);
+        let out = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
+        let given = names(&out);
         assert!(proxies.iter().all(|p| !given.iter().any(|n| n == p)), "{given:?}");
-        assert!(given.iter().any(|n| n == "GRIMOIRE_TEST_KEPT") && given.iter().any(|n| n == "PATH"), "{given:?}");
+        assert!(!given.iter().any(|n| n == "GRIMOIRE_TEST_KEPT") && out.lines().any(|l| l == "PATH=/usr/bin:/bin") && out.lines().any(|l| l == "LANG=C"), "{given:?}");
 
         let dir = scratch("no-proxy");
         let mut st = host_standing_in(&dir, &format!("{FIND_ANSWER}env > \"$out\"; printf 200"));

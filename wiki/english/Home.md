@@ -43,7 +43,7 @@ updating; most people keep OTA updates blocked.
 | [KOReader](KOReader) | Opening Grimoire from KOReader, annotating books, and the optional plugin |
 | [Shortcuts](Shortcuts) | Keyboards and controllers, and `shortcuts.ini` |
 | [Troubleshooting](Troubleshooting) | Known issues, common fixes, and moving between versions |
-| [Privacy](Privacy) | What stays on the Kindle, and what Share exposes |
+| [Privacy](Privacy) | What stays on the Kindle, Share's pairing code, and what Share exposes |
 | [Contributing](Contributing) | Bugs, feature requests, pull requests, LLM use and the wiki |
 | [Building from Source](Building-from-Source) | Toolchains, make targets and tests |
 | [Translating](Translating) | Improving the Spanish, Japanese and Polish translations, and adding a language |

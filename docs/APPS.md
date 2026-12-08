@@ -39,7 +39,9 @@ glyph. A catalog icon is an `.ico`, a PNG or a JPEG of at most 256 KiB, shown at
 side; a screenshot is a PNG or a JPEG of at most 8 MiB, kept at most 2,560 px a side. Grimoire's
 catalog is [grimoire-notes/package-store-contents](https://github.com/grimoire-notes/package-store-contents); the
 repository's README documents the format, and `tools/check.py` validates a catalog before it is
-published. A mirror can be used with `GRIMOIRE_PACKAGE_STORE_URL`.
+published. In the simulator and the tests a mirror can be used with `GRIMOIRE_PACKAGE_STORE_URL`;
+the Kindle's build reads no such override (2.4) and always asks Grimoire's catalog. The Store keeps the
+pictures and license texts it fetched in a cache of at most 1024 files and 64 MiB; the oldest go first.
 
 Nothing is read from a cache on the way: each open and each Refresh asks the catalog's address
 with a query that is new every time (`?v=<time>`), and a manifest, an artifact and a license file
@@ -365,6 +367,8 @@ http_error(ptr, cap) -> i32
 http_cancel()
 ```
 
+The request is made by the system's curl, started by its absolute path with none of Grimoire's
+environment (no proxy, CA bundle or library path of its own); an https address needs TLS 1.2 or later.
 `http_start` returns 0 when curl started, -1 for a bad argument or a failed start, -2 when the
 manifest lacks `network:http`, and -3 while another request is in flight. The method is 1 to 16
 ASCII letters, such as `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `HEAD`: lower case is read as

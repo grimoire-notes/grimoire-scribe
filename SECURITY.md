@@ -8,8 +8,8 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 
 - **Device-local only**: All notebooks, notes, and data remain on the Kindle. No data is transmitted to external servers unless the user explicitly initiates Share or Live view.
 - **Jailbreak context**: The app runs on a jailbroken Kindle Scribe. Security relies on the Kindle's own passcode and the sandboxed execution model.
-- **No authentication**: Grimoire has no user accounts, passwords, or authentication mechanisms. The only access control is the Kindle's device passcode.
-- **Network exposure**: Share and Live view expose the Kindle's screen on the local network via plain HTTP.
+- **No accounts**: Grimoire has no user accounts or passwords. The Kindle's device passcode guards the device; Share and Live view pair each browser with a code the Kindle shows (since 2.4).
+- **Network exposure**: Share and Live view serve the Kindle's notebooks and screen on the local network via plain HTTP, to paired browsers.
  
 ## Core Security Properties
  
@@ -20,14 +20,27 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - The passcode reset code `111222777` erases data — never use it to exit Grimoire.
  
 ### Share (Wi-Fi)
-- Share has **no password**. Anyone on the same network can open it while the Share screen is open, and nobody once you leave it.
-- **Do not open Share on a network you do not trust.**
+- Share asks for a pairing code the first time a browser connects (since 2.4). The Share screen shows a six-digit code, and its QR code pairs a phone at once. Each code works once and for five minutes.
+- A paired browser keeps a cookie that counts only from the network address it paired from. The Kindle keeps a digest of it, never the cookie itself, in `grimoire/share-browsers.ini`. A browser unused for 30 days is forgotten.
+- Settings > General > Share over Wi-Fi lists the paired browsers and forgets them all. Its **Trusted network** switch turns pairing off: then anyone on the same network can open Share while the Share screen is open, as before 2.4.
+- A wrong code costs time: the next code from the same address waits 2 seconds, then 4, 8 and so on, up to a minute. After five wrong codes the code shown changes and waits 30 seconds; the QR code keeps working.
+- Before pairing, a browser gets only the pairing page and what it needs (its fonts and icons).
+- Share answers only requests that name the Kindle's own address (or localhost), and refuses requests that another site's page makes. Opening a link to Share from another site opens the page again from Share itself. Pairing never happens through a link: the code is posted from Share's own page.
+- Every answer tells the browser to run only Share's own scripts, never to show Share inside another site's page, never to guess a file's type, and to send no referrer.
+- Share drops a connection that sends its request too slowly, or reads its answer too slowly. A download is spooled only when the storage has room above Grimoire's floor.
+- Share uses plain HTTP, only while the screen is open, and only on your local network. Pairing does not encrypt the connection: what a paired browser downloads crosses the network as plain HTTP. **Do not open Share on a network you do not trust**, and do not turn on Trusted network there.
 - Wi-Fi passwords never reach Grimoire — only network names are kept.
-- Share uses plain HTTP, only while the screen is open, and only on your local network.
  
 ### Live View
 - Live view and Share are plain HTTP, only while their screen is open, and only on your local network.
+- Live view pairs each browser with its own code or QR code; a session lasts until Live view stops, and counts only from the address it paired from.
+- While a password is typed on the Kindle (the Wi-Fi password keyboard), Live view sends nothing of the screen. The browser shows "Paused" until the keyboard closes.
 - Use them on a network you trust.
+
+### Fetching packages and updates
+- The Package Store, widget installs, update checks and apps' web requests use the Kindle's own `curl`, started by its absolute path with none of Grimoire's environment, over HTTPS with TLS 1.2 or later (apps' plain `http://` requests stay plain).
+- The Kindle's build reads no environment override for the Store's address or the device model.
+- The Store's cache of fetched pictures and licenses is held to 1024 files and 64 MB; the oldest go first.
  
 ### Fonts and External Files
 - Your fonts stay on the Kindle. Grimoire never copies a font into a page, PDF, or anywhere else, and never sends them anywhere.
@@ -43,6 +56,7 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 ### Logs (`grimoire.log`)
 - Holds no serial number, account, Wi-Fi name or network address.
 - Share notes downloads contain no notebook or folder names.
+- Never holds a pairing code, a QR code's token or a cookie.
 - Never names a font by file or family — only sizes, counts and timings.
  
 ## Security Practices

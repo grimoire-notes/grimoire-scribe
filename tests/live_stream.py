@@ -25,6 +25,18 @@ def get(path, cookie=None, keep=False):
     c.close()
     return r.status, dict(r.getheaders()), body
 
+def post(path, form, cookie=None):
+    # a pairing form's POST, as the browser sends it (issue #422: no GET pairs)
+    c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=10)
+    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+    if cookie:
+        headers['Cookie'] = cookie
+    c.request('POST', path, body=form.encode(), headers=headers)
+    r = c.getresponse()
+    body = r.read()
+    c.close()
+    return r.status, dict(r.getheaders()), body
+
 def log_code():
     for _ in range(100):
         m = re.findall(r'live: \(simulator\) the code is (\d{6})', open(LOG, errors='replace').read())
@@ -118,15 +130,33 @@ st, hd, body = get('/apple-touch-icon.png')
 check('the phone icon is a 180 px PNG (/apple-touch-icon.png, no session)', st == 200 and body[:8] == b'\x89PNG\r\n\x1a\n'
       and struct.unpack('>II', body[16:24]) == (180, 180))
 wrong = '000000' if code != '000000' else '111111'
-st, hd, body = get('/live/pair?code=' + wrong)
-check('a wrong code goes back to the form', st == 302 and hd.get('Location') == '/live?e=wrong' and 'Set-Cookie' not in hd)
-st, hd, body = get('/live/pair?code=%s%%20%s' % (code[:3], code[3:]))
+# A GET never pairs (issue #422): the code in an address only shows the form, and still works after.
+st, hd, body = get('/live/pair?code=' + code)
+check('a GET with the code does not pair', st == 303 and hd.get('Location') == '/live' and 'Set-Cookie' not in hd)
+st, hd, body = get('/live/pair?t=' + '0' * 32)
+check("the QR code's link is a page that posts its token", st == 200 and b"action='/live/pair' method=post" in body
+      and b'name=t' in body and 'Set-Cookie' not in hd)
+# The form's page and every answer carry the security headers; the page's scripts are its own (a nonce).
+st, hd, body = get('/live')
+csp = hd.get('Content-Security-Policy', '')
+check('the form posts the code', b"action='/live/pair' method=post" in body)
+check('answers carry the security headers', "frame-ancestors 'self'" in csp and "object-src 'none'" in csp and
+      hd.get('X-Content-Type-Options') == 'nosniff' and hd.get('Referrer-Policy') == 'no-referrer' and
+      hd.get('X-Frame-Options') == 'SAMEORIGIN')
+st, hd, body = post('/live/pair', 'code=' + wrong)
+check('a wrong code goes back to the form', st == 303 and hd.get('Location') == '/live?e=wrong' and 'Set-Cookie' not in hd)
+st, hd, body = post('/live/pair', 'code=' + code)
+check('right after a wrong code, the next is not looked at', st == 303 and hd.get('Location') == '/live?e=wait' and 'Set-Cookie' not in hd)
+st, hd, body = get('/live?e=wait')
+check('the form says how long to wait', b'Wait 2 seconds,' in body or b'Wait 1 second,' in body)
+time.sleep(2.2)
+st, hd, body = post('/live/pair', 'code=%s+%s' % (code[:3], code[3:]))
 cookie = hd.get('Set-Cookie', '')
-check('the code (typed with a space) pairs', st == 302 and hd.get('Location') == '/live' and
+check('the code (typed with a space) pairs', st == 303 and hd.get('Location') == '/live' and
       cookie.startswith('grimoire_session=') and 'HttpOnly' in cookie and 'SameSite=Strict' in cookie)
 session = cookie.split(';')[0]
-st, hd, body = get('/live/pair?code=' + code)
-check('the code works once', st == 302 and 'Set-Cookie' not in hd)
+st, hd, body = post('/live/pair', 'code=' + code)
+check('the code works once', st == 303 and 'Set-Cookie' not in hd)
 st, hd, body = get('/live', session)
 check('/live with the session is the viewer', st == 200 and b'GRIMOIRE_LIVE_WORDS' in body)
 # Its words are one JSON object (the rail's, the size control's, picture in picture's help and the

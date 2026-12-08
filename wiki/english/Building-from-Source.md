@@ -59,6 +59,15 @@ time on different ports (`GRIMOIRE_TEST_PORT`). The whole of `make check` runs o
 the unit tests and the scenarios run (with two known failures, in `docs/BACKLOG.md`); the rest has
 not been tried there, and the share check needs macOS's `sips`.
 
+The simulator and the test builds read a few environment overrides the Kindle's build never reads:
+another Package Store catalog (`GRIMOIRE_PACKAGE_STORE_URL`, `GRIMOIRE_PACKAGE_STORE_OFFLINE`), a
+stand-in device model (`GRIMOIRE_WIDGET_PLATFORM`), shorter Share time limits
+(`GRIMOIRE_HTTPD_HEAD_MS`, `GRIMOIRE_HTTPD_SLOW_AFTER_MS`), and a `curl` found on `PATH` (the Kindle's
+build starts `/usr/bin/curl` or `/bin/curl` with a clean environment). Share asks every browser for a
+pairing code; the simulator logs the code as "(simulator) the code is ..." so the checks can type it,
+and the Kindle's build never logs it. `tools/grimoire-pull --http` keeps its pairing cookie in
+`~/.config/grimoire/share-cookies` (`GRIMOIRE_COOKIES`).
+
 Use `make dist` for builds to keep or install. It collects the installer ZIP, optional KOReader
 patch ZIP, KPM package and manifests, checksums, and source revision in `dist/`. Version/commit
 folders keep different builds separate, and the collector refuses to overwrite different files.
