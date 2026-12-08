@@ -287,6 +287,35 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   and softer edge, less valley filling at full pressure, and loose specks up to 0.4 r past the
   edge, hashed on page position and the stroke seed. brush_max_radius accounts for all of it.
 - Blend: "deposit" darkens only: dst = dst - (dst - ink) * a, applied per dab.
+- A still pen (2.4, the owner's ruling of 2026-12-08: "only the pooling tools and the Spray build up while the pen
+  stands still"; brush.rs `DWELL_*`): a pen held still is never quite still, its samples wandering a few tenths of a
+  pixel, and the walk lays a dab every spacing of the way they wander, each on the spot before it. Through
+  2.4.0-beta.1 a held pen darkened and spread for as long as it stood: charcoal at 2 mm, its samples wandering half a
+  pixel 200 times a second, laid 60 dabs a second, four times the touch's ink in 3 s (ten times leaning), and a
+  pencil, a highlighter, a calligraphy pen alike. So `brush_add` keeps where the pen came to stand and how far its
+  samples have wandered within `dwell_r` of it (`DWELL_R` x the dab's radius across the nib, never under
+  `DWELL_R_MIN_MM`): the first `DWELL_WALK` x `dwell_r` of that is drawn as ever, and past it no dab is laid until the
+  pen leaves the circle; the way then starts again from the last dab laid, so the line has no gap. A spot comes out
+  about as dark as one pass of the line, and a later pass over it builds up as any pass does. A pen that moves leaves
+  the circle within a `dwell_r` of way (about three where it turns straight back), so no moving stroke draws
+  otherwise: the owner's own strokes draw byte for byte as before except where the pen stood. The rule follows the
+  points alone, so live, replayed, in tiles and in pieces agree. Every pen but the wet Ink pen and the marker's
+  stippled tip (whose pools are as they were), the Spray (whose blots come with time) and erase strokes; the marker's
+  felt tip takes it too, its pool its time's alone. Strokes saved before draw a still spot as one pass now, not as the
+  blot they drew.
+- Felt tip (2.4, the marker's `TIP_MARKER_FELT`, its tip for new strokes; the owner's ruling of 2026-12-08: "a larger
+  size range and different median", "some of that same haze that the highlighter and shader achieve", "dark enough
+  with slight pooling"): a dab is a dark core in a soft haze (`felt_profile`): the outer `MARKER_HAZE_RIM` (0.45) of
+  the radius is a haze `MARKER_HAZE` (0.4) of the core's coverage, the core's own edge falling to it over the rim's
+  first quarter and the haze fading to the edge on a smoothstep, as the Shader's does. Its ink is black
+  (`MARKER_INK` 0) and its dabs compose to the pen's opacity over the core alone (the spacing compensation counts the
+  core's width), so a pass is 0.90 to 0.98 of the way to black on the spine at the defaults and a crossing darkens
+  again; with Gray ink at Dots the core is nearly all black dots and the haze sparse ones, with Smooth and in exports
+  soft gray. Its pool is slight: a full one is `MARKER_POOL_GROW` (0.3) wider, a still pen's grows for
+  `MARKER_POOL_MS` (360 ms) to `MARKER_POOL_MOST` (0.6) of one and stops, and a slow hand darkens it by at most
+  `FELT_SLOW_MOST` (0.4) of one. Defaults 0.9 to 1.2 mm with the pressure, opacity 0.90 to 0.98, no grain; its quick
+  sizes 0.5, 0.8, 1.2, 2.0 and 3.5 mm. Strokes drawn with the stippled tip (`TIP_MARKER_INK`, 2.4.0-beta.1 and the
+  test builds before it) keep their look, as every variant's is fixed.
 - Ink edges (2.3, #320; Settings > Pen, settings.ini `ink_edges`): Smooth draws as above, as every version before
   2.3 did. Solid, the default (#329), draws the solid pens' strokes in pure black with hard edges. The rule is
   one function, brush.rs `brush_ink_solid`: ink with no graphite (not the pencils or charcoal), untextured (no
@@ -329,15 +358,21 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   use. Each
   pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a` (the
   deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half of
-  its radius (the soft edge) and the paper's tooth when the stroke has grain. The pixel keeps the darker of what it
-  holds and that, so a stroke that goes back over itself never darkens itself (the "before" is the stroke's own
-  `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read), while a
-  second stroke over the first multiplies again: two passes give about `255 * (1 - a)^2`, and black under the wash
-  stays black. The result lands on the panel's 16 grays (multiples of 17): the 8x8 ordered dither (`halftone_at`)
-  picks one of the two nearest levels at each pixel, so a wash has no bands on e-ink and its pattern is fixed to the
-  page. Taking the darker of the two does not depend on the order the dabs come in, so the wash is the same live,
-  replayed, whole, in tiles, in compaction's pieces and from either half of a stroke. Defaults: 4.0 to 5.6 mm with
-  the pressure, opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the
+  its radius (the soft edge) and the paper's tooth when the stroke has grain. Within one pass of the stroke over a
+  pixel (the run of its dabs that reach it one after another, `WASH_PASS_GAP`) the pixel takes the most any of them
+  covers it, never their sum, so a slow stroke whose samples crowd keeps a quick one's tone (the "before" is the
+  stroke's own `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read). A
+  later pass, where the stroke crosses or goes back over itself, multiplies again from what the passes before it
+  left, as a second stroke over the first does (the owner's ruling of 2026-12-08, "the shader mode doesn't make
+  looped strokes darker at the intersection - the highlighter mode DOES"; through 2.4.0-beta.1 a stroke never
+  darkened itself): two passes give about `255 * (1 - a)^2`, and black under the wash stays black. Each pixel's pass
+  is a word beside the shadow's tile (`SolidShadow.pass`: the pixel before the pass, the most the pass covers it, the
+  number of the last dab that reached it), so it follows the dabs' numbers alone. The result lands on the panel's 16
+  grays (multiples of 17): the 8x8 ordered dither (`halftone_at`) picks one of the two nearest levels at each pixel,
+  so a wash has no bands on e-ink and its pattern is fixed to the page. Taking the darker of the two does not depend
+  on the order the dabs of a pass come in, so the wash is the same live, replayed, whole, in tiles and in
+  compaction's pieces (which share the shadow and its passes). Defaults: 4.0 to 5.6 mm with the pressure,
+  opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the
   way to black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`, as the stippled marker's
   dots); with Gray ink at Dots its wash is dots (Gray ink, below). The lasso judges a Shader stroke whole
   (`stroke_cuttable`): its pieces would be strokes of their own, which
@@ -361,8 +396,9 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
     own dots already. Those draw as Smooth does; Ink edges keeps its own rule for them (the wet Ink pen Solid at the
     defaults, the Spray never). Dots's rule, `brush_ink_dots`, is every stroke the gate takes for Dots that
     `brush_ink_solid` does not: at the defaults the pencils, charcoal, the highlighter (every tip), the Shader and the
-    marker's real-ink tip (`TIP_MARKER_INK`, the marker's variant 1 in page files: stippled, so never Solid), and any
-    pen turned down to a light gray or given grain or Tilt lightens. The marker's real ink still pools
+    marker's real-ink tips (its felt tip, `TIP_MARKER_FELT`, variant 7 in page files, whose haze is its look, and
+    `TIP_MARKER_INK`, variant 1: stippled; so never Solid), and any pen turned down to a light gray or given grain or
+    Tilt lightens. The marker's real ink still pools
     (`brush_pools`, which says what pools and is not the gate): a slow hand's darker body is denser dots, and a pool,
     near black, lands almost all black. A solid pen's stroke follows Ink edges alone (the marker's first tip among
     them, Solid at the defaults).

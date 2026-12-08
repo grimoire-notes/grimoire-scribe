@@ -341,6 +341,22 @@ fn odd(out: &mut String) {
     out.push_str(&format!("odd {:016x}\n", h));
 }
 
+/// The C build's lines this build draws otherwise on purpose, each with what it draws now. A still pen (2.4, brush.rs
+/// DWELL_*, the owner's ruling of 2026-12-08: only the pooling pens and the Spray build up while the pen stands still):
+/// in these six of the probe's random strokes, the third variant's (three times as broad, its samples smoothed), with
+/// the pencil, charcoal and the C build's twelfth tool (unknown, drawn as the pencil), the samples hover at a spot
+/// within the pen's dwell_r (1.8 to 4.3 px here, three eighths of its radius) while their way zigzags 13 to 21 px, four
+/// times that and more, and the rule lays no more dabs there until the stroke moves on (one or two samples' dabs a
+/// stroke). Every other line, every erase stroke's among them, is the C build's.
+const STILL_PEN: [(&str, &str); 6] = [
+    ("stroke t0 v2 dpi300 m0 08f0bcb426478b20", "stroke t0 v2 dpi300 m0 fed11f0694dc8fd7"),
+    ("stroke t0 v2 dpi300 m6 8ae925439d767ad7", "stroke t0 v2 dpi300 m6 bf2fa3165ad79b75"),
+    ("stroke t8 v2 dpi300 m0 a37a77bf01279910", "stroke t8 v2 dpi300 m0 9904eaeb5106ba11"),
+    ("stroke t8 v2 dpi300 m1 adbf5596f8fd72a1", "stroke t8 v2 dpi300 m1 dc83049a50b0e124"),
+    ("stroke t8 v2 dpi226 m0 c2add8aa8ee089d9", "stroke t8 v2 dpi226 m0 925000b775147ef0"),
+    ("stroke t12 v2 dpi226 m6 8cea26a9d8d6dbe2", "stroke t12 v2 dpi226 m6 f9a79b4ef7454a3d"),
+];
+
 // The deterministic renderer, hashed scenario by scenario against what the C build drew.
 fn brush_matches_the_c_build() {
     let mut out = String::new();
@@ -362,6 +378,14 @@ fn brush_matches_the_c_build() {
         return;
     }
     let want: &str = include_str!("fixtures/brush_probe_c.txt");
+    // (the C build's lines as this build draws them where it draws otherwise on purpose: STILL_PEN)
+    let want: String = want
+        .lines()
+        .map(|w| match STILL_PEN.iter().find(|(c, _)| *c == w) {
+            Some((_, now)) => format!("{now}\n"),
+            None => format!("{w}\n"),
+        })
+        .collect();
     let (got_lines, want_lines): (Vec<&str>, Vec<&str>) = (out.lines().collect(), want.lines().collect());
     check!(got_lines.len() == want_lines.len());
     let mut bad = 0;

@@ -50,8 +50,9 @@ const PRESETS: [(ToolKind, [f32; QS_CHIPS]); TOOL_COUNT] = [
     (TOOL_CHARCOAL, [0.5, 0.7, 1.0, 1.4, 2.0]),
     (TOOL_BALLPOINT, [0.25, 0.35, 0.5, 0.7, 1.0]),
     (TOOL_FINELINER, [0.25, 0.35, 0.5, 0.7, 1.0]),
-    // (real ink's 0.9 mm in the middle, 2.4: #388)
-    (TOOL_MARKER, [0.45, 0.65, 0.9, 1.3, 1.8]),
+    // A felt tip's widths, a fine one to a broad stroke, about 1.6x a step, its default 1.2 in the middle (the owner's
+    // ruling of 2026-12-08: "a larger size range and different median"; 0.45 to 1.8 about 0.9 through 2.4.0-beta.1).
+    (TOOL_MARKER, [0.5, 0.8, 1.2, 2.0, 3.5]),
     (TOOL_FOUNTAIN, [0.5, 0.7, 1.0, 1.4, 2.0]),
     (TOOL_CALLIGRAPHY, [1.0, 1.4, 2.0, 2.8, 4.0]),
     (TOOL_HIGHLIGHTER, [2.0, 2.8, 4.0, 5.6, 8.0]),

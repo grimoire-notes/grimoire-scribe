@@ -24,9 +24,18 @@ fn line(x0: f32, x1: f32, y: f32, speed: f32) -> Vec<PenSample> {
     let n = ((x1 - x0) / (speed * 4.0)).ceil() as u32;
     (0..=n).map(|i| PenSample { x: x0 + (x1 - x0) * i as f32 / n as f32, y, pressure: 0.5, tilt_x: 0.0, tilt_y: 0.0, t_ms: i * 4 }).collect()
 }
-fn draw_on(c: &mut Canvas, t: ToolKind, tip: u8, pts: &[PenSample], seed: u32) -> Rect {
+/// Tool t's pen feel at the defaults of its tip's own build: the marker's stippled tip (TIP_MARKER_INK) at
+/// 2.4.0-beta.1's (0.4..0.9 mm at 0.45..0.85, grain 0.15: its strokes keep that look), every other at this version's.
+fn params_of(t: ToolKind, tip: u8) -> ToolParams {
     let mut p = ToolParams::default();
     tool_params_default(t, &mut p);
+    if t == TOOL_MARKER && tip == TIP_MARKER_INK {
+        p = ToolParams { size_min_mm: 0.4, size_max_mm: 0.9, opacity_min: 0.45, opacity_max: 0.85, grain: 0.15, ..p };
+    }
+    p
+}
+fn draw_on(c: &mut Canvas, t: ToolKind, tip: u8, pts: &[PenSample], seed: u32) -> Rect {
+    let p = params_of(t, tip);
     let mut b = BrushState::default();
     brush_begin(&mut b, t, &p, seed, 300.0);
     b.tip = tip;
@@ -48,19 +57,20 @@ fn darkest(c: &Canvas) -> u8 {
     *c.px.iter().min().unwrap()
 }
 
-// The new strokes of the marker and the Ink pen get real ink; this version knows the tips; the Spray is the marker's
-// variant in page files only.
+// The new strokes of the marker and the Ink pen get real ink (the marker's its felt tip since the owner's ruling of
+// 2026-12-08, its stippled one 2.4.0-beta.1's); this version knows the tips; the Spray is the marker's variant in page
+// files only.
 fn new_strokes_get_real_ink() {
-    check!(brush_tip_current(TOOL_MARKER) == TIP_MARKER_INK && brush_tip_current(TOOL_INK_PEN) == TIP_INK_PEN_WET);
-    check!(brush_tip_known(TOOL_MARKER, TIP_MARKER_INK) && brush_tip_known(TOOL_INK_PEN, TIP_INK_PEN_WET));
-    check!(brush_pools(TOOL_MARKER, TIP_MARKER_INK) && brush_pools(TOOL_INK_PEN, TIP_INK_PEN_WET));
+    check!(brush_tip_current(TOOL_MARKER) == TIP_MARKER_FELT && brush_tip_current(TOOL_INK_PEN) == TIP_INK_PEN_WET);
+    check!(brush_tip_known(TOOL_MARKER, TIP_MARKER_INK) && brush_tip_known(TOOL_MARKER, TIP_MARKER_FELT) && brush_tip_known(TOOL_INK_PEN, TIP_INK_PEN_WET));
+    check!(brush_pools(TOOL_MARKER, TIP_MARKER_INK) && brush_pools(TOOL_MARKER, TIP_MARKER_FELT) && brush_pools(TOOL_INK_PEN, TIP_INK_PEN_WET));
     check!(!brush_pools(TOOL_MARKER, TIP_FIRST) && !brush_pools(TOOL_INK_PEN, TIP_FIRST) && !brush_pools(TOOL_FOUNTAIN, TIP_FIRST));
     check!(!TOOL_ORDER.contains(&TOOL_FOUNTAIN) && TOOL_ORDER.contains(&TOOL_SPRAY));
 }
 
 // A still pen pools: the longer it stands, the wider and darker the spot, to near black; the first tip does not.
 fn a_still_pen_pools() {
-    for (t, tip) in [(TOOL_MARKER, TIP_MARKER_INK), (TOOL_INK_PEN, TIP_INK_PEN_WET)] {
+    for (t, tip) in [(TOOL_MARKER, TIP_MARKER_INK), (TOOL_MARKER, TIP_MARKER_FELT), (TOOL_INK_PEN, TIP_INK_PEN_WET)] {
         let short = draw(t, tip, &hold(200.0, 150.0, 40), 7);
         let long = draw(t, tip, &hold(200.0, 150.0, 600), 7);
         check!(inked(&long) > inked(&short));
@@ -69,9 +79,7 @@ fn a_still_pen_pools() {
         let first_short = draw(t, TIP_FIRST, &hold(200.0, 150.0, 40), 7);
         check!(first.px == first_short.px);
         // the pool stays within what the stroke's reach says
-        let mut p = ToolParams::default();
-        tool_params_default(t, &mut p);
-        let reach = brush_max_radius(t, tip, &p, 300.0);
+        let reach = brush_max_radius(t, tip, &params_of(t, tip), 300.0);
         for y in 0..H {
             for x in 0..W {
                 if long.px[(y * W + x) as usize] < 255 {
@@ -134,9 +142,40 @@ fn the_marker_is_dots() {
     let paper = row.iter().filter(|&&v| v == 255).count();
     let inked = row.iter().filter(|&&v| v < 200).count();
     check!(paper > 10 && inked > 60 && *row.iter().min().unwrap() > 40);
-    let mut p = ToolParams::default();
-    tool_params_default(TOOL_MARKER, &mut p);
+    let p = params_of(TOOL_MARKER, TIP_MARKER_INK);
     check!(!brush_ink_solid(TOOL_MARKER, TIP_MARKER_INK, &p, 0) && brush_ink_solid(TOOL_MARKER, TIP_FIRST, &p, 0));
+}
+
+// The marker's felt tip (TIP_MARKER_FELT, the owner's ruling of 2026-12-08: "some of that same haze that the
+// highlighter and shader achieve", "dark enough with slight pooling", as a permanent felt marker is): at the defaults
+// its line is a dark core, nearly black along its spine (a pass at 0.5 is 0.94 of the way to black), in a haze of
+// light gray beside it on either side, a few pixels of it; never Solid, so the haze stays. Held still it blooms a
+// little: darker and a little wider than the line, at most MARKER_POOL_GROW x MARKER_POOL_MOST (0.18) wider, and held
+// five times as long it is the same spot, not a bigger one.
+fn the_felt_tip_is_a_dark_core_in_a_haze() {
+    let c = draw(TOOL_MARKER, TIP_MARKER_FELT, &line(40.0, 360.0, 150.0, 0.8), 3);
+    let col: Vec<u8> = (130..171).map(|y| c.px[(y * W + 200) as usize]).collect();
+    let spine = col[20];
+    let core = col.iter().filter(|&&v| v < 60).count();
+    let haze = col.iter().filter(|&&v| (140..250).contains(&v)).count();
+    let width = col.iter().filter(|&&v| v < 255).count();
+    check!(spine <= 25 && core >= 6 && haze >= 3 && width >= core + haze);
+    if !(spine <= 25 && core >= 6 && haze >= 3) {
+        eprintln!("  the felt tip's column: {col:?}");
+    }
+    let p = params_of(TOOL_MARKER, TIP_MARKER_FELT);
+    check!(!brush_ink_solid(TOOL_MARKER, TIP_MARKER_FELT, &p, 0));
+    check!(brush_ink_dots(TOOL_MARKER, TIP_MARKER_FELT, &p, 0));
+    // held: a little wider and darker than the line, and no more for holding on
+    let held = draw(TOOL_MARKER, TIP_MARKER_FELT, &hold(200.0, 150.0, 600), 3);
+    let longer = draw(TOOL_MARKER, TIP_MARKER_FELT, &hold(200.0, 150.0, 3000), 3);
+    check!(held.px == longer.px);
+    let spot: Vec<u8> = (130..171).map(|y| held.px[(y * W + 200) as usize]).collect();
+    let spot_width = spot.iter().filter(|&&v| v < 255).count();
+    check!(spot[20] <= spine && spot_width >= width && (spot_width as f32) <= width as f32 * 1.18 + 3.0);
+    if !(spot_width >= width && (spot_width as f32) <= width as f32 * 1.18 + 3.0) {
+        eprintln!("  the felt tip held: {spot_width} px across, the line {width}");
+    }
 }
 
 // The Spray: blots come with time (a longer hold has more ink, darker), along the path as it is drawn (the first half
@@ -159,7 +198,7 @@ fn spray_comes_with_time() {
 // rects), for a stroke that moves and then stands.
 fn the_dirty_rects_hold_the_ink() {
     let sprays = (0..SPRAY_PATTERNS).map(|v| (TOOL_SPRAY, v));
-    for (t, tip) in [(TOOL_MARKER, TIP_MARKER_INK), (TOOL_INK_PEN, TIP_INK_PEN_WET)].into_iter().chain(sprays) {
+    for (t, tip) in [(TOOL_MARKER, TIP_MARKER_INK), (TOOL_MARKER, TIP_MARKER_FELT), (TOOL_INK_PEN, TIP_INK_PEN_WET)].into_iter().chain(sprays) {
         let mut pts = line(40.0, 200.0, 150.0, 0.3);
         let t0 = pts.last().unwrap().t_ms;
         pts.extend(hold(200.0, 150.0, 300).into_iter().map(|mut s| {
@@ -167,8 +206,7 @@ fn the_dirty_rects_hold_the_ink() {
             s
         }));
         let whole = draw(t, tip, &pts, 9);
-        let mut p = ToolParams::default();
-        tool_params_default(t, &mut p);
+        let p = params_of(t, tip);
         let mut b = BrushState::default();
         brush_begin(&mut b, t, &p, 9, 300.0);
         b.tip = tip;
@@ -189,23 +227,25 @@ fn the_dirty_rects_hold_the_ink() {
     }
 }
 
-// White ink in the marker's real-ink texture erases whole: no dots of the ink under it are left.
+// White ink in the marker's real-ink textures erases whole: no dots of the ink under it are left (the felt tip's white
+// as the stippled tip's: a hard edge a pixel past the ink's).
 fn white_ink_leaves_no_dots() {
-    let mut c = blank();
-    c.px.iter_mut().for_each(|v| *v = 0);
-    let mut p = ToolParams::default();
-    tool_params_default(TOOL_MARKER, &mut p);
-    p.opacity_min = 1.0;
-    p.opacity_max = 1.0;
-    let mut b = BrushState::default();
-    brush_begin(&mut b, TOOL_MARKER, &p, 4, 300.0);
-    b.tip = TIP_MARKER_INK;
-    brush_set_erase(&mut b, None, 0, 0, 0);
-    for s in &line(40.0, 360.0, 150.0, 0.3) {
-        brush_add(&mut b, &mut c, s);
+    for tip in [TIP_MARKER_INK, TIP_MARKER_FELT] {
+        let mut c = blank();
+        c.px.iter_mut().for_each(|v| *v = 0);
+        let mut p = params_of(TOOL_MARKER, tip);
+        p.opacity_min = 1.0;
+        p.opacity_max = 1.0;
+        let mut b = BrushState::default();
+        brush_begin(&mut b, TOOL_MARKER, &p, 4, 300.0);
+        b.tip = tip;
+        brush_set_erase(&mut b, None, 0, 0, 0);
+        for s in &line(40.0, 360.0, 150.0, 0.3) {
+            brush_add(&mut b, &mut c, s);
+        }
+        // (Smooth's faint trace at most, as the marker's first tip leaves: test_ink_edges)
+        check!((60..340).all(|x| c.px[(150 * W + x) as usize] >= 180));
     }
-    // (Smooth's faint trace at most, as the marker's first tip leaves: test_ink_edges)
-    check!((60..340).all(|x| c.px[(150 * W + x) as usize] >= 180));
 }
 
 // The Spray's patterns (issue #389): the pattern set is the one new Spray strokes take (one this version lacks: Mist, the default);
@@ -287,6 +327,7 @@ fn test_real_ink() {
     run!(a_pen_held_still_for_days_ends);
     run!(a_slow_pen_is_darker);
     run!(the_marker_is_dots);
+    run!(the_felt_tip_is_a_dark_core_in_a_haze);
     run!(spray_comes_with_time);
     run!(the_dirty_rects_hold_the_ink);
     run!(white_ink_leaves_no_dots);
