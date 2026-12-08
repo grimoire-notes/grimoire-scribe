@@ -1277,6 +1277,66 @@ pub fn press_is_tap(p: &Press, r: Rect) -> bool {
     rect_contains(r, p.x0 as i32, p.y0 as i32) && rect_contains(r, p.x as i32, p.y as i32)
 }
 
+/// One finger swiped across a paged list, as a notebook's page reads it (2.4, issue #440: the Library's cards and
+/// Files' rows). The stroke is fingershape.rs's (fs_begin at the landing, fs_add per move, fs_finish at the lift), so
+/// a swipe here passes the notebook's own gates: FS_GATES' swipe_mm10 (30 mm from landing to lift), swipe_ms (within
+/// 600 ms) and swipe_tan_x10000 (within 30 degrees of the axis), after its frame count, size and straightness
+/// checks. A tap, a hold or a slow drag never becomes one. Only a finger arms it: a pen contact, a palm-sized contact
+/// (TOUCH_F_BROAD) and the off-screen cancel (a second finger came, or the pen) end it with nothing. Screens keep one
+/// beside their Press and ask it at every contact event.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PageSwipe {
+    fs: FsStroke,
+    on: bool,
+}
+
+impl PageSwipe {
+    /// A contact came down: the swipe starts when `armed` (the screen's list is under it, and swipes act there) and
+    /// the contact is a finger; anything else leaves it off until the next landing.
+    pub fn down(&mut self, ev: &InEvent, dpi: f32, armed: bool) {
+        self.on = armed && ev.type_ == InType::TouchDown;
+        if !self.on {
+            fs_abort(&mut self.fs);
+            return;
+        }
+        let px100 = (dpi / 25.4 * 100.0).round() as i32;
+        fs_begin(&mut self.fs, ev.x.round_ties_even() as i32, ev.y.round_ties_even() as i32, in_sample_ms(ev), px100);
+        if ev.value & TOUCH_F_BROAD != 0 {
+            fs_kill(&mut self.fs, FsReason::Broad);
+        }
+    }
+
+    /// A contact moved or lifted: the direction a finger swiped, at its lift, when the stroke was a swipe. A pen
+    /// event or the off-screen cancel ends the stroke with nothing.
+    pub fn track(&mut self, ev: &InEvent) -> Option<FsSwipe> {
+        if !self.on {
+            return None;
+        }
+        if touch_cancelled(ev) || !matches!(ev.type_, InType::TouchMove | InType::TouchUp) {
+            self.cancel();
+            return None;
+        }
+        let t = in_sample_ms(ev);
+        if ev.type_ == InType::TouchMove {
+            fs_add(&mut self.fs, ev.x.round_ties_even() as i32, ev.y.round_ties_even() as i32, t, ev.value & TOUCH_F_BROAD != 0);
+            return None;
+        }
+        // (the lift repeats the last move's place, touchgest.rs: like the notebook's, the stroke ends there unadded)
+        self.on = false;
+        let mut sample = FsSample::default();
+        match fs_finish(&mut self.fs, t, FsMode::Runtime, &mut sample) {
+            FsLift::Swipe(dir) => Some(dir),
+            _ => None,
+        }
+    }
+
+    /// The screen under the finger changed (or took the contact for itself): the stroke ends with nothing.
+    pub fn cancel(&mut self) {
+        self.on = false;
+        fs_abort(&mut self.fs);
+    }
+}
+
 /// Hit regions registered while drawing; screens dispatch taps through them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hit {

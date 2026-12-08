@@ -169,6 +169,11 @@
 - Back from About and What's new opened on the Apps page returns to the Apps page (Back, Esc or the device's Back),
   where About's Back went to Settings and What's new's Esc to the Library. Settings > System > About's Back is still
   Settings, and the X still closes either.
+- **Swipe the Library and Files** (#440): one finger swiped left across the Library's covers turns to the next page,
+  swiped right to the previous one, as the arrows under them do; Files turns across its list the same way, upright
+  and sideways. Past the last page or before the first, nothing happens. These are the swipes that turn a notebook's
+  pages, so Settings > Gestures sets them: set to nothing, they turn nothing here either. A tap on a cover or a row,
+  and a finger held on one, work as before; the pen, a palm and two fingers turn nothing.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).

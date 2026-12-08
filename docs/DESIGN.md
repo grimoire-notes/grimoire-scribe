@@ -1697,6 +1697,43 @@ moves everything under the header with it, and upright the cards stay two rows a
   corners or Classic's round ones: `card_frame` paints the paper back outside the shape (`ui_frame_outside`) before
   the outline, so nothing of a picture shows past the frame.
 
+## Swiping the Library's and Files' pages (2.4, issue #440)
+
+The owner: "why not use normal swipe navigation for the main menu? And the files menu for that matter?" One finger
+swiped left across the Library's cards is the next page, swiped right the previous one; Files' rows (and Covers
+tiles) turn the same way. Both are paged, never scrolled, for the e-ink panel, so a swipe turns exactly as the arrows
+do: `turn` (the cards' thumbnails freed, the whole home drawn again, one Ui refresh) and `Browser::turn_key` (its
+pager's turn and redraw). At either end nothing is drawn: no page, no flash.
+
+- **One swipe, the notebook's.** `ui.rs` `PageSwipe` runs the finger through fingershape.rs as a notebook's page does
+  (`fs_begin` at the landing, `fs_add` per move, `fs_finish` at the lift, no point added at the lift, which repeats the
+  last move's place). A swipe is `FsLift::Swipe` under `FS_GATES`: at least 8 frames, a box of 20 mm and a path of
+  30 mm, straight within 15%, then 30 mm from landing to lift (`swipe_mm10`) within 600 ms (`swipe_ms`) within 30
+  degrees of the axis (`swipe_tan_x10000`). A finger that rests before it moves (past `lead_ms`) or pauses is no
+  swipe. The Pages view keeps its own lighter flick (pagesview.rs `flick`, 12 mm), which this does not change.
+- **One binding, the notebook's.** The swipe acts through gestures.ini's `touch.1.left` and `touch.1.right` (built in:
+  Next page and Previous page) under the Gestures setting (`library.rs` `swipe_action`). Next page and Previous page
+  turn the list; another bound action is done where the place has it, as that place's two-finger gestures are
+  (the Library: index-map, files, home, `library_gesture_action`; Files: files and home), and anything else does
+  nothing. A swipe bound to nothing, a swipe up or down, and any swipe with gestures off are not taken: the lift goes
+  on to the tap handling as before. A bound gesture therefore wins over the page turn, as in a notebook.
+- **Where.** The cards' area (`cards_area`: screen edge to edge between the light rule and the foot rule), on the
+  Library with nothing over it; Files' list (`Browser::swipe_area`, recorded by its draw: between the path band and
+  the pager's rule) with no card, question, Go to sheet or rename keyboard over it. The header, the app row, the
+  chips, the pager and the + button never start one. Files in pick mode (over New notebook, the Templates or the
+  Font sheet in the Library) is the same browser and turns the same way; the editor's picture pick does not.
+- **Taps and holds.** `library_swipe` and `files_swipe` see every contact before the tap handling and take only a
+  lift that was a swipe with an action. Such a lift lets go of the card or row it began on (its pressed look off,
+  nothing tapped), so a swipe that begins and ends on one card no longer opens it. A tap never leaves the 6 mm slop,
+  so it is never a swipe. A card's hold (its menu, `HOLD_MS`) and a row's hold (its card) need a still finger, and a
+  swipe moves within the 400 ms lead; a hold that opened a menu or card first takes the lift (the swipe is dropped).
+  The Library has no drag of cards.
+- **Pen, palm, fingers.** Only a TouchDown arms it. A pen contact, a palm-sized contact (`TOUCH_F_BROAD`) and the
+  off-screen cancel (a second finger, the pen coming) end it with nothing. Two-finger gestures keep their own path
+  (`library_gesture`): two fingers left or right turn nothing in the Library. Pinch zoom is the Graph's only, where
+  the cards' swipe is not armed.
+- **Ports.** It is decided from the core's touch events (`InType::Touch*`), so any platform that feeds touchgest gets it.
+
 ## A notebook's status bar, the toolbar above it, and one size of text (2.3, issue #337)
 
 `globalui.rs` `gui_status_bar_transparent`, `gui_status_groups_layout`, `status.rs`, `editor.rs` `compose`,
