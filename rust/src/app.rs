@@ -2497,7 +2497,7 @@ fn link_tick(a: &mut App, now: u32) {
     // screen, and stop again a few seconds after nobody watches (no browser tab left open).
     if active && crate::link::live_asked() {
         if live_stream_start(a) {
-            crate::link::live_began();
+            crate::link::live_began(now);
             qlog!("link: live view on for a paired computer");
         } else {
             crate::link::live_forgotten();
