@@ -67,7 +67,7 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
   broad and soft with the side of the stick.
 - **The marker** is a felt tip: a dark line with a soft haze along its edges, darker where lines
   cross, with a small bloom where you slow down or hold it still. Hold its button for widths from
-  0.5 to 3.5 mm. Marker strokes drawn with 2.4.0-beta.1 take the new look too.
+  0.5 to 3.5 mm.
 - Holding a pen still adds nothing after its first touch, except the pens whose ink pools (the
   marker and the Ink pen) and the Spray.
 - **The calligraphy pen** is a broad-edge nib that sits at 90 degrees to the way the pen leans,
