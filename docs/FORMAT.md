@@ -64,6 +64,7 @@ root/templates/                         pictures the owner copies in to use as p
 root/photos/                            photos the owner copies in, each to be a page's paper (2.0; Photos)
 root/fonts/                             font files the owner copies in, for Classic's text (2.1.0-beta.2; Your own fonts)
 root/stickers/<Name>.qpg                selections Save sticker saved, placed again from the Stickers sheet (2.4, issue #403; Stickers)
+root/pixel-draft.txt                    the pixel editor's piece, kept between its openings and across restarts (2.4; Pixel art draft)
 root/notes/                             text notes, plain .md files Files' New text note makes (2.4; Text notes)
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
 root/import/<Name>/                     page pictures to become a notebook at the next start (Imports)
@@ -85,7 +86,7 @@ root/.cache/release-feed                the last answer of the platform's releas
 From 2.2.0 on Grimoire reads these files only when the entry at the name is a plain file: `settings.ini`,
 `folders.ini`, `sleep.pgm`, a notebook's `notebook.ini`, page files, `erased.txt`, `thumb.pgm`, previews and
 `bg/`, the pictures and folders of `templates/`, `photos/` and `import/`, the import marks and
-`import/.attempts`, an import's work files `links.part`, `names.part` and (2.2) `webs.part`, `clipboard.qpg`, the shortcut files
+`import/.attempts`, an import's work files `links.part`, `names.part` and (2.2) `webs.part`, `clipboard.qpg`, (2.4) `pixel-draft.txt`, the shortcut files
 (`shortcuts.ini`, `controller.ini`, `shortcuts/`, `gestures.ini`, `live-keys.ini`) and the PDF cache's
 records. A link there (to a file, to a folder or to nothing), a folder or anything else reads as a file that
 is not there; for the shortcut files it is a file that is there and does not read, as their section says. A
@@ -95,7 +96,7 @@ the check's verdicts, marks and previews (Your own fonts).
 
 The small text files are read up to a size, and a longer one is not read: `settings.ini`, `notebook.ini`,
 `folders.ini`, `bg/index.ini` and `bg/pages.ini` up to 1 MiB (1,048,576 bytes), an import folder's mark up to
-4 KiB, `import/.attempts` and a notebook's `erased.txt` up to 64 KiB, an import's `links.part` up to 4,194,314
+4 KiB, `import/.attempts` and a notebook's `erased.txt` up to 64 KiB, `pixel-draft.txt` (2.4) up to 32 KiB, an import's `links.part` up to 4,194,314
 bytes, its `names.part` up to 406,000 and its `webs.part` (2.2) up to 4,194,304 (the most one worker's walk can
 have the first slice write: "Imports: PDFs" below), and a PGM (`thumb.pgm`, `sleep.pgm`, a preview) up to 64,000,064 bytes (its largest picture,
 8000 x 8000, and a header). Page files and pictures have no limit of this kind. A `folders.ini` over its limit
@@ -1892,6 +1893,31 @@ reads what it can and refuses the rest whole, never placing less than was saved)
   `CLIP` of another format, or a page version above 2: the sticker does not read ("Couldn't read sticker.", its tile
   crossed out).
 - The page's paper is never placed (a sticker's is Blank); a paper kind 2.4 does not know changes nothing.
+
+### Pixel art draft: `root/pixel-draft.txt` (2.4)
+
+The pixel editor's piece (rust/src/pixelart.rs), so that nothing it holds is lost: the editor opens on it every
+time, Place and Save sticker leave it as it is, and only the editor's New (an undo step while the editor is up)
+empties it. One file for the store, not one a notebook. Written atomically (`.tmp`, fsync, rename) whenever the
+piece changed and the editor closes for any reason (Close, Back, Place, or put away as the notebook closes),
+when Grimoire saves everything (quitting, the power button, sleep, leaving the editor's screen; a gesture under way
+counts as painted), and 2 s after a change while the editor is up with no contact down. Read at the editor's first
+opening after a start. The undo steps are not kept: after a restart the piece opens with none.
+
+UTF-8 text, lines ended by `\n`:
+
+```
+grimoire pixel draft 1
+W H
+<H lines of W characters, the top row first>
+```
+
+- `W` and `H`: the grid's width and height in cells, 8 to 128 each, in decimal, one space apart.
+- A cell is one character: `.` empty, `1` to `9` and `a` to `f` the grays 1 to 15 (15 black), `w` white.
+- A reader takes the file only as all of this: another first line (a later version's `draft 2`), a size out of range,
+  a row of another length, another character, rows missing or more than `H`, or a file over 32 KiB (the largest is
+  16,543 bytes) or not a plain file, and the editor opens on an empty 32 x 32 grid, as with no file; its next write
+  replaces it.
 
 ## `widgets.ini` (2.2, issue #200)
 

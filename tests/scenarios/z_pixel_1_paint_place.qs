@@ -6,7 +6,7 @@
 # it back; the picker takes a cell's gray. The fast refreshes are cleaned once the pen has gone. Save sticker opens
 # its naming keyboard (2.4) on "Pixel art 1", whose Done saves it so; Place puts the piece on the page, selected with
 # its white base (under its painted cells), one undo step that Undo takes away.
-# The `pixel` action opens it again, on an empty grid (the piece was placed), and Back closes it.
+# The `pixel` action opens it again on the piece as it was (2.4: its draft, which Place keeps), and Back closes it.
 # (the clock corner held still: its minute's refresh would land among the counted ones)
 clock 1700000000
 wait 300
@@ -88,7 +88,9 @@ expect editor.strokes is 0
 action pixel
 wait 300
 expect pixel.open is 1
-expect pixel.count is 0
+expect pixel.count is 3
+expect pixel.cell.3.3 is 15
+expect pixel.draft is 32x32 3
 action back
 wait 300
 expect pixel.open is 0

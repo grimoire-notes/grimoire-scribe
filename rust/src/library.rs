@@ -573,6 +573,12 @@ pub struct LibraryState {
     wifi: WifiSheet,
     /// The Wi-Fi submenu was opened from Share's bottom button: Back or X returns to Share.
     share_wifi_return: bool,
+    /// What's new or About was opened from the All apps page's foot (2.4, the owner on 2.4.0-beta.1: "Apps --> About
+    /// ... Press back from this menu and -- it instantly takes you "back" to the SETTINGS menu when the previous menu
+    /// was actually the apps menu"): its Back (the button, Esc, the device's Back) returns to that page; the X still
+    /// closes everything, as Settings' does. Opened any other way (Settings > System, the first start after an
+    /// update), Back goes where it went before.
+    apps_return: bool,
     // The Updates sheet: its check (UPD_*), the newest version it found, why it failed, and the
     // page of package updates it shows.
     upd: i32,
@@ -7730,12 +7736,15 @@ fn home_app(a: &mut App, app: i32) {
         6 => {
             lib(a).modal = Modal::None;
             about_open(lib(a));
+            lib(a).apps_return = true;
             open_modal(a, Modal::About);
         }
         7 => {
-            // The About page of Settings' System category, directly; its Back returns there.
+            // The About page of Settings' System category, directly: its Back returns to the All apps page (apps_return),
+            // its X closes it as Settings' does.
             let s = lib(a);
             s.modal = Modal::None;
+            s.apps_return = true;
             s.settings_cat = settings_cat_of(settingsmenu::SettingId::AboutDevice);
             s.settings_cat_shown = -1;
             s.settings_rows_page = 0;
@@ -8939,6 +8948,16 @@ fn about_open(s: &mut LibraryState) {
     s.about_area = RECT_EMPTY;
 }
 
+/// What's new's Back (Esc, the device's Back): the All apps page when it was opened from there (apps_return), else closed
+/// as its X closes it (home after the first start's, close_modal).
+fn about_back(a: &mut App) {
+    if std::mem::take(&mut lib(a).apps_return) {
+        open_modal(a, Modal::Apps);
+    } else {
+        close_modal(a);
+    }
+}
+
 /// What's new after a step on it (another version, a page, Esc): the screen drawn again. The sidebar
 /// and reader together fill it, so there is no smaller place to refresh.
 fn about_step(a: &mut App) {
@@ -8979,6 +8998,7 @@ fn close_modal(a: &mut App) {
 /// The X on any Settings page, or on a screen Settings opened: the whole of Settings closes, back
 /// to the Library—or to the editor it was opened over. Back still goes one step back.
 fn close_settings(a: &mut App, mode: RefreshMode) {
+    lib(a).apps_return = false;
     if lib(a).modal == Modal::Updates {
         crate::packagestore::updates_close(a);
     }
@@ -9559,7 +9579,10 @@ fn act(a: &mut App, h: &Hit) {
             a.running = false;
         }
         H_EXIT_NO => close_modal(a),
-        H_ABOUT_CLOSE => close_modal(a),
+        H_ABOUT_CLOSE => {
+            lib(a).apps_return = false;
+            close_modal(a);
+        }
         H_ABOUT_PREV | H_ABOUT_NEXT => {
             // (the reader's neighbour, when there is one: a greyed arrow does nothing)
             let s = lib(a);
@@ -10110,10 +10133,13 @@ fn act(a: &mut App, h: &Hit) {
         // About: what this Kindle is, the storage used, and its links (their QR pages back to About).
         H_SET_DEVICE => {
             lib(a).device_links_page = 0;
+            lib(a).apps_return = false;
             open_modal(a, Modal::DeviceInfo);
         },
+        // (back to Settings > System, or to the All apps page it was opened from: apps_return)
         H_DEVICE_BACK => {
-            lib(a).modal = Modal::Settings;
+            let s = lib(a);
+            s.modal = if std::mem::take(&mut s.apps_return) { Modal::Apps } else { Modal::Settings };
             redraw(a, RefreshMode::Ui);
         }
         H_LINK => {
@@ -11323,8 +11349,10 @@ pub fn library_back(a: &mut App) -> bool {
         // The folder look's two sheets (2.3, issue #230): one step back, then the Library.
         Modal::FolderPicture => tap(a, H_LOOK_BACK),
         Modal::FolderLook => tap(a, H_LOOK_DONE),
+        Modal::DeviceInfo => tap(a, H_DEVICE_BACK),
+        Modal::About => about_back(a),
         Modal::Language | Modal::Koreader | Modal::Shortcuts | Modal::PairMenu | Modal::Updates | Modal::Wifi
-        | Modal::SideButton | Modal::EraserMode | Modal::DarkerLines | Modal::InkEdges | Modal::GrayInk | Modal::DeviceInfo => {
+        | Modal::SideButton | Modal::EraserMode | Modal::DarkerLines | Modal::InkEdges | Modal::GrayInk => {
             if modal == Modal::Updates {
                 crate::packagestore::updates_close(a);
             }
@@ -11336,7 +11364,7 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::Gestures if reset_asked => tap(a, H_GESTURES_RESET_CANCEL),
         Modal::Gestures => tap(a, H_GESTURES_DONE),
         Modal::New | Modal::Settings | Modal::More | Modal::FolderMore | Modal::Move | Modal::Delete
-        | Modal::About | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort | Modal::Store => close_modal(a),
+        | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort | Modal::Store => close_modal(a),
     }
     true
 }
@@ -11382,7 +11410,13 @@ pub fn library_modal_key(a: &mut App, code: i32) -> bool {
             }
             true
         }
-        Modal::Apps | Modal::Add | Modal::Sort | Modal::About => {
+        Modal::About => {
+            if code == 1 {
+                about_back(a);
+            }
+            true
+        }
+        Modal::Apps | Modal::Add | Modal::Sort => {
             if code == 1 {
                 close_modal(a);
             }
@@ -11514,6 +11548,7 @@ pub fn library_enter(a: &mut App) {
         settings_save(&a.settings);
         let s = lib(a);
         about_open(s);
+        s.apps_return = false;
         s.modal = Modal::About;
     }
     // Home (2.2, issue #160): while the main menu has not been used in this run, it opens at home as it comes in
@@ -16436,6 +16471,89 @@ mod tests {
         i18n_set("en");
         ui_init(300.0);
         ui_set_theme(UiTheme::Gothic);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Back from a page opened in two places returns to the one it came from (the owner on 2.4.0-beta.1: "Apps -->
+    // About ... Press back from this menu and -- it instantly takes you "back" to the SETTINGS menu when the previous
+    // menu was actually the apps menu"): Apps > About's Back (its button, Esc or the device's Back, through a link's QR
+    // page and back too) is the All apps page; Settings > System > About's is Settings, as before, also after an About
+    // from Apps closed by its X. Apps > What's new's Back and Esc are the All apps page too, its X closes it; the What's
+    // new of the first start after an update closes to the Library.
+    #[test]
+    fn about_and_whats_new_go_back_where_they_were_opened() {
+        let root = std::env::temp_dir().join(format!("grimoire-about-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        a.scr = ScreenId::Library;
+        library_init(&mut a);
+        let tap = |a: &mut App, id: i32, arg: i32| act(a, &Hit { r: RECT_EMPTY, id, arg });
+        let modal = |a: &mut App| lib(a).modal;
+        // Apps > About: each Back is the All apps page
+        for way in ["button", "back", "link"] {
+            lib(&mut a).modal = Modal::None;
+            tap(&mut a, H_APPS, 0);
+            tap(&mut a, H_APP, 7);
+            assert_eq!(modal(&mut a), Modal::DeviceInfo, "{way}");
+            match way {
+                "button" => tap(&mut a, H_DEVICE_BACK, 0),
+                "back" => assert!(library_back(&mut a)),
+                _ => {
+                    tap(&mut a, H_LINK, 1);
+                    assert!(library_back(&mut a));
+                    assert_eq!(modal(&mut a), Modal::DeviceInfo, "the QR page's Back is About");
+                    tap(&mut a, H_DEVICE_BACK, 0);
+                }
+            }
+            assert_eq!(modal(&mut a), Modal::Apps, "Apps > About > Back ({way})");
+            close_modal(&mut a);
+        }
+        // its X closes it all; then Settings > System > About's Back is Settings
+        tap(&mut a, H_APPS, 0);
+        tap(&mut a, H_APP, 7);
+        tap(&mut a, H_SETTINGS_CLOSE, 0);
+        assert_eq!(modal(&mut a), Modal::None);
+        lib(&mut a).modal = Modal::Settings;
+        lib(&mut a).settings_cat = settings_cat_of(settingsmenu::SettingId::AboutDevice);
+        tap(&mut a, H_SET_DEVICE, 0);
+        assert!(library_back(&mut a));
+        assert_eq!(modal(&mut a), Modal::Settings, "Settings > System > About > Back");
+        // and after an About from Apps left by its Back, Settings' About still returns to Settings
+        tap(&mut a, H_SET_DEVICE, 0);
+        tap(&mut a, H_DEVICE_BACK, 0);
+        assert_eq!(modal(&mut a), Modal::Settings);
+        close_settings(&mut a, RefreshMode::Ui);
+        // Apps > What's new: Back and Esc are the All apps page, the X closes it
+        for way in ["back", "esc", "x"] {
+            tap(&mut a, H_APPS, 0);
+            tap(&mut a, H_APP, 6);
+            assert_eq!(modal(&mut a), Modal::About, "{way}");
+            match way {
+                "back" => assert!(library_back(&mut a)),
+                "esc" => assert!(library_modal_key(&mut a, 1)),
+                _ => tap(&mut a, H_ABOUT_CLOSE, 0),
+            }
+            let want = if way == "x" { Modal::None } else { Modal::Apps };
+            assert_eq!(modal(&mut a), want, "Apps > What's new > {way}");
+            lib(&mut a).modal = Modal::None;
+        }
+        // the first start's What's new (no Apps page before it): Esc closes it to the Library
+        {
+            let s = lib(&mut a);
+            about_open(s);
+            s.apps_return = false;
+            s.modal = Modal::About;
+        }
+        assert!(library_modal_key(&mut a, 1));
+        assert_eq!(modal(&mut a), Modal::None);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
     }
 

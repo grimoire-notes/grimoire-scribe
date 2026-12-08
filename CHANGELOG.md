@@ -44,8 +44,12 @@
 - Pixel art: New pixel art in the Stickers sheet's header (and the bindable action `pixel`) opens a pixel editor
   over the page: a grid of 16, 32 or 64 cells, or Custom (width and height apart, 8 to 128), the panel's 16 grays
   and white, a pencil, an eraser that empties cells (what lies under the piece shows through), fill and a picker,
-  Undo and Redo, Clear. Only the pen paints: a finger or a palm on the grid changes no cell (fingers still tap the
-  editor's buttons). Save sticker keeps the piece in the sticker library under the name typed on its keyboard,
+  Undo and Redo, New. Only the pen paints: a finger or a palm on the grid changes no cell (fingers still tap the
+  editor's buttons, but none while the pen is in range or for 0.7 s after it, so the palm lifting off the last stroke
+  presses nothing; a finger's Place, Close and New also need a tap that does not slide; the pen taps any button at
+  any time). Nothing the editor holds is lost: the piece is kept in grimoire/pixel-draft.txt, written whenever the
+  editor closes and while it is up, and the editor opens on it every time, after Place, Save sticker, Close or a
+  restart; only New (an undo step) starts an empty grid. Save sticker keeps the piece in the sticker library under the name typed on its keyboard,
   which opens at once on "Pixel art N" (Done keeps that name, Cancel saves nothing); Place puts it in the
   middle of the view, fitted to it, selected, in one undo step. A piece is ordinary ink that draws cell for cell
   wherever it is moved: its painted cells cover what lies under them, each gray exact and white solid white even on
@@ -165,6 +169,9 @@
   zoomed out) no longer keeps a lighter strip above and below the toolbar, nor where a menu, card or toast stood. The
   desk is a fine even pattern of black and white dots now, a light gray much like before, which the screen draws the
   same way however it is refreshed, so nothing can leave a strip on it and nothing flashes for it (#430).
+- Back from About and What's new opened on the Apps page returns to the Apps page (Back, Esc or the device's Back),
+  where About's Back went to Settings and What's new's Esc to the Library. Settings > System > About's Back is still
+  Settings, and the X still closes either.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).
