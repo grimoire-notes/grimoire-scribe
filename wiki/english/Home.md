@@ -30,6 +30,9 @@ no scriptlets, KOReader can open Grimoire instead (see the table).
 Firmware 5.20.1 is the newest as of October 2026. Check that your jailbreak survives it before
 updating; most people keep OTA updates blocked.
 
+<sub>Also on Supernote: [Grimoire for Supernote](https://github.com/grimoire-notes/grimoire-supernote)
+runs on the Supernote Manta (stable) and the Supernote Nomad (included, not yet considered stable).</sub>
+
 ## Documentation
 
 | Page | What it covers |
