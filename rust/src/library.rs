@@ -280,6 +280,8 @@ const H_INK_PICK: i32 = 321;
 const H_INK_BACK: i32 = 322;
 /// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
 const H_NEW_LANDSCAPE: i32 = 323;
+/// Settings' Link to Napture row (2.4): keeps the server up for a paired computer (link.rs).
+const H_SET_LINK: i32 = 324;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
@@ -6989,6 +6991,7 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         AboutDevice => H_SET_DEVICE,
         DarkerLines => H_SET_DARKER,
         InkEdges => H_SET_INK,
+        Link => H_SET_LINK,
     }
 }
 
@@ -9955,6 +9958,17 @@ fn act(a: &mut App, h: &Hit) {
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
         }
+        // Link to Napture: the server stays up for the paired computer and discovery announces
+        // this Kindle while the toggle is on (app.rs's link_tick does the work).
+        H_SET_LINK => {
+            a.settings.link_on = !a.settings.link_on;
+            settings_save(&a.settings);
+            if !a.settings.link_on {
+                crate::link::pair_cancel();
+                crate::link::set_enabled(false, a.settings.http_port);
+            }
+            redraw(a, RefreshMode::Full);
+        }
         H_SET_DISPLAY => {
             let mut dm = std::mem::take(&mut lib(a).dm);
             dispmenu_open(&mut dm, a);
@@ -12594,6 +12608,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_UPD_PKG_PAGE => if hit.arg < 0 { "updates.pkg.prev" } else { "updates.pkg.next" },
                 H_UPD_PKG_REFRESH => "updates.pkg.refresh",
                 H_SET_DARK => "dark",
+                H_SET_LINK => "link",
                 H_SET_ROTATE => "rotate", H_SHORTCUT_ENABLE => "shortcuts.enable", H_BT_TOGGLE => "bluetooth",
                 H_PAIR => "pair", H_BUTTONS => "buttons",
                 H_GESTURES_RESET => "gestures.reset", H_GESTURES_DONE => "done",

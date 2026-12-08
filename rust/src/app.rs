@@ -1808,42 +1808,57 @@ fn live_push_screen(a: &mut App, r: Rect) {
 /// while it is on); live_view_stop turns it off (say: with a toast). app_watch_server keeps
 /// input_poll watching the share server while it runs and the Kindle is awake.
 pub fn live_view_open(a: &mut App) {
-    if !live_on() {
-        let mut ok = live_start(a.w, a.h) == 0;
-        if ok && httpd_acquire(HTTPD_LIVE, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic,
-            ) != 0 {
-            live_stop();
-            ok = false;
-        }
-        if !ok {
-            // TRANSLATORS: a toast: Live view could not start (no memory for its copy of the screen,
-            // or the server's port is taken).
-            app_toast(a, tr("Couldn't start Live view"), 3000);
-            return;
-        }
-        with(|s| {
-            s.live_viewers = 0;
-            s.live_panel = RECT_EMPTY; // (the new frame has no layer yet)
-        });
-        httpd_live_keys_load(&format!("{}/live-keys.ini", store_root()));
-        live_set_invert(a.settings.invert);
-        let (mut intensity, mut warmth) = (0, 0);
-        light_get(&mut intensity, &mut warmth); // (once: then light_warmth has it, as the Display sheet sets it)
-        live_set_warmth(warmth);
-        G_LIVE_APP.store(true, Ordering::Relaxed);
-        live_hover_sync(a);
-        a.live_processed = 0;
-        a.live_processed_ms = 0;
-        LIVE_UI_PENDING.with(|p| p.set(0));
-        live_cap_sync(a);
-        live_raw_sync();
-        status_live(a); // (the clock and battery corner's layer, if it is up)
-        input_sample_hook(Some(live_capture), Some(live_wake_samples));
-        input_hover_hook(Some(live_hover));
-        live_chip_sync(a);
-        qlog!("live: on");
+    if !live_on() && !live_stream_start(a) {
+        // TRANSLATORS: a toast: Live view could not start (no memory for its copy of the screen,
+        // or the server's port is taken).
+        app_toast(a, tr("Couldn't start Live view"), 3000);
+        return;
     }
     share_open_live(a);
+}
+
+/// Turns the live streams on without the Share screen: the link to a paired computer asks for them
+/// (`/link/live`), so its Live view needs no code and no card here. True when they run now (they may
+/// have been on already).
+fn live_stream_start(a: &mut App) -> bool {
+    if live_on() {
+        return true;
+    }
+    let mut ok = live_start(a.w, a.h) == 0;
+    if ok
+        && httpd_acquire(HTTPD_LIVE, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) != 0
+    {
+        live_stop();
+        ok = false;
+    }
+    if !ok {
+        return false;
+    }
+    with(|s| {
+        s.live_viewers = 0;
+        s.live_panel = RECT_EMPTY; // (the new frame has no layer yet)
+    });
+    httpd_live_keys_load(&format!("{}/live-keys.ini", store_root()));
+    live_set_invert(a.settings.invert);
+    let (mut intensity, mut warmth) = (0, 0);
+    light_get(&mut intensity, &mut warmth); // (once: then light_warmth has it, as the Display sheet sets it)
+    live_set_warmth(warmth);
+    G_LIVE_APP.store(true, Ordering::Relaxed);
+    live_hover_sync(a);
+    a.live_processed = 0;
+    a.live_processed_ms = 0;
+    LIVE_UI_PENDING.with(|p| p.set(0));
+    live_cap_sync(a);
+    live_raw_sync();
+    status_live(a); // (the clock and battery corner's layer, if it is up)
+    input_sample_hook(Some(live_capture), Some(live_wake_samples));
+    input_hover_hook(Some(live_hover));
+    live_chip_sync(a);
+    // The frame starts empty: draw the screen once so the first viewer sees it, not black (the
+    // Share screen redraws under its card, but a computer watching the link gets whatever is up).
+    app_invalidate_all(a, RefreshMode::Ui);
+    qlog!("live: on");
+    true
 }
 
 pub fn live_view_stop(a: &mut App, say: bool) {
@@ -2456,8 +2471,63 @@ fn sleep_minute_ms() -> i32 {
 pub fn app_tick(a: &mut App, now: u32) {
     a.frames = a.frames.wrapping_add(1);
     app_tick_screens(a, now);
+    link_tick(a, now);
     live_keys_tick(a);
     live_cap_sync(a);
+}
+
+// The link to a paired computer (link.rs). Its server owner is taken only while the toggle is on
+// and the Kindle is awake: a sleeping Kindle answers nothing, which is what the computer sees as
+// offline. Discovery's thread is started and stopped with the same condition.
+fn link_tick(a: &mut App, now: u32) {
+    let active = a.settings.link_on && !a.asleep;
+    crate::link::set_enabled(active, a.settings.http_port);
+
+    // Live view asked for by the computer (`GET /link/live`): the streams start here, with no Share
+    // screen, and stop again a few seconds after nobody watches (no browser tab left open).
+    if active && crate::link::live_asked() {
+        if live_stream_start(a) {
+            crate::link::live_began();
+            qlog!("link: live view on for a paired computer");
+        } else {
+            crate::link::live_forgotten();
+        }
+    }
+    if crate::link::live_running() {
+        if live_viewers() > 0 {
+            crate::link::live_seen(now);
+        } else if !active || crate::link::live_idle(now) {
+            live_view_stop(a, false);
+            crate::link::live_forgotten();
+            qlog!("link: live view off (nobody watching)");
+        }
+    }
+
+    if active {
+        // A paired computer watching the mirror gets a fresh copy (at most every 400 ms).
+        crate::link::publish_screen(&a.screen, now);
+        if httpd_owners() & HTTPD_LINK == 0 && crate::link::server_due(now) {
+            if httpd_acquire(HTTPD_LINK, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) == 0 {
+                app_watch_server(a);
+                qlog!("link: server up on port %d", a.settings.http_port);
+            }
+        }
+        // Share's tick and Live view's poll it on those screens; everywhere else it is ours.
+        if a.scr != ScreenId::Share && !live_on() {
+            httpd_poll();
+        }
+    } else if httpd_owners() & HTTPD_LINK != 0 {
+        httpd_release(HTTPD_LINK);
+        app_watch_server(a);
+        qlog!("link: server released");
+    }
+
+    // The pairing code is shown here, on the Kindle, and never sent to the computer.
+    if !a.asleep {
+        if let Some(msg) = crate::link::take_notice() {
+            app_toast(a, &msg, 30000);
+        }
+    }
 }
 
 fn app_tick_screens(a: &mut App, now: u32) {

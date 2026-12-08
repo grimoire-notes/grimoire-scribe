@@ -117,6 +117,9 @@ pub struct Settings {
     pub touch_panel_h: i32,
     /// share server, default 8765
     pub http_port: i32,
+    /// settings.ini link_on=1: the link to a paired computer (Napture) keeps the share server up
+    /// without the Share screen, and discovery announces this Kindle on the LAN (link.rs)
+    pub link_on: bool,
     /// the "passcode paused while Grimoire is open" notice was shown once
     pub passcode_told: bool,
     /// settings.ini language=: "auto" (the Kindle's), or a code of i18n.h's list
@@ -5037,6 +5040,7 @@ pub fn settings_default(s: &mut Settings) {
     s.sleep_mode = 0;
     s.sleep_minutes = SLEEP_MINUTES_DEFAULT;
     s.http_port = 8765;
+    s.link_on = false;
     s.language.set("auto");
     s.eraser_mode = 0; // whole strokes, as before 1.1
     s.white = false;
@@ -5415,6 +5419,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"settings_version" => s.version = c_atoi(v),
         // The port is saved as used, never kept: the launcher reads it from the file to open the firewall.
         b"http_port" => s.http_port = clampi(c_atoi(v), 1024, 65535),
+        b"link_on" => s.link_on = keep_bool("link_on", v),
         b"passcode_told" => s.passcode_told = keep_bool("passcode_told", v),
         b"language" => {
             // A language this version does not speak (a newer one's) acts as auto, and stays in the file.
@@ -5786,6 +5791,7 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_int(&mut b, "sleep_mode", s.sleep_mode);
     put_int(&mut b, "sleep_minutes", s.sleep_minutes);
     put_int(&mut b, "http_port", s.http_port);
+    put_int(&mut b, "link_on", s.link_on as i32);
     put_int(&mut b, "passcode_told", s.passcode_told as i32);
     put_int(&mut b, "eraser_mode", s.eraser_mode);
     put_int(&mut b, "white", s.white as i32);

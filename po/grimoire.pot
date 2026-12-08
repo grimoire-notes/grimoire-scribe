@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.3.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-01 23:15+0100\n"
+"POT-Creation-Date: 2026-12-02 16:18-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3057,10 +3057,25 @@ msgstr ""
 msgid "no such notebook"
 msgstr ""
 
+#. TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
+#. Link to Napture is off.
+#: rust/src/httpd.rs
+msgid "Link to Napture is off."
+msgstr ""
+
 #. TRANSLATORS: the answer to a browser that asked for the Kindle by another name than its
 #. address (as a page on another site would).
 #: rust/src/httpd.rs
 msgid "use the address shown on the Kindle"
+msgstr ""
+
+#: rust/src/httpd.rs
+msgid "bad pairing request"
+msgstr ""
+
+#. TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
+#: rust/src/httpd.rs
+msgid "wrong code"
 msgstr ""
 
 #. TRANSLATORS: the keyboard's named keys, in bold at 44 px: shift (250 px wide), delete
@@ -3697,6 +3712,24 @@ msgstr ""
 msgid "Update"
 msgstr ""
 
+#. TRANSLATORS: Settings > System > About > a link, above the link's QR code.
+#. TRANSLATORS: also a web link's card, above the address's QR code (about 680 px at 34 px).
+#: rust/src/library.rs rust/src/linkcard.rs rust/src/packagestore.rs
+#: rust/src/widgetpkgui.rs
+msgid "Scan with a phone's camera"
+msgstr ""
+
+#: rust/src/library.rs
+msgid "Grimoire"
+msgstr ""
+
+#. TRANSLATORS: Settings > Updates, where the system has no updater: a newer version is out (%s, as
+#. "2.4.0"), with its notes below and Open (its page in the browser) or its address and QR code.
+#: rust/src/library.rs
+#, c-format
+msgid "Grimoire %s is available."
+msgstr ""
+
 #: rust/src/library.rs rust/src/settingsmenu.rs
 msgid "Updates"
 msgstr ""
@@ -3735,6 +3768,10 @@ msgid "Grimoire %s is up to date."
 msgstr ""
 
 #: rust/src/library.rs
+msgid "Check"
+msgstr ""
+
+#: rust/src/library.rs
 msgid "Couldn't check for system updates. Is Wi-Fi on?"
 msgstr ""
 
@@ -3749,21 +3786,6 @@ msgstr ""
 
 #: rust/src/library.rs
 msgid "System update not checked yet."
-msgstr ""
-
-#: rust/src/library.rs
-msgid "Check"
-msgstr ""
-
-#: rust/src/library.rs
-msgid "Grimoire"
-msgstr ""
-
-#. TRANSLATORS: Settings > Updates, where the system has no updater: a newer version is out (%s, as
-#. "2.4.0"), with its notes below and Open (its page in the browser) or its address and QR code.
-#: rust/src/library.rs
-#, c-format
-msgid "Grimoire %s is available."
 msgstr ""
 
 #. TRANSLATORS: Settings > Updates, the row whose switch picks the branch updates come from.
@@ -4537,13 +4559,6 @@ msgstr ""
 msgid "Links"
 msgstr ""
 
-#. TRANSLATORS: Settings > System > About > a link, above the link's QR code.
-#. TRANSLATORS: also a web link's card, above the address's QR code (about 680 px at 34 px).
-#: rust/src/library.rs rust/src/linkcard.rs rust/src/packagestore.rs
-#: rust/src/widgetpkgui.rs
-msgid "Scan with a phone's camera"
-msgstr ""
-
 #: rust/src/library.rs
 msgid "Couldn't create notebook (storage full?)"
 msgstr ""
@@ -4666,6 +4681,16 @@ msgstr ""
 #. 1000 px at 44 px in bold.
 #: rust/src/library.rs
 msgid "Home folder not found."
+msgstr ""
+
+#: rust/src/link.rs
+msgid "Napture link code:"
+msgstr ""
+
+#. TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
+#. ("Linked to lucbook").
+#: rust/src/link.rs
+msgid "Linked to"
 msgstr ""
 
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
@@ -4842,15 +4867,6 @@ msgstr ""
 msgid "Notebook unavailable"
 msgstr ""
 
-#. TRANSLATORS: under a page's label in the Pages view, the page of the book it holds (a page
-#. annotated from KOReader): "p. 12". 355 px at 34 px.
-#. TRANSLATORS: (also) after the name of a PDF in grimoire/templates, under a tile of the Templates sheet: which
-#. of the PDF's pages the tile is ("Planner p. 3"). %d is the page's number.
-#: rust/src/mapview.rs rust/src/pagesview.rs rust/src/tplsheet.rs
-#, c-format
-msgid "p. %d"
-msgstr ""
-
 #: rust/src/mapview.rs
 #, c-format
 msgid "View: %s"
@@ -4913,6 +4929,15 @@ msgstr ""
 #: rust/src/mapview.rs
 #, c-format
 msgid "Page %d. Links to %d, linked from %d."
+msgstr ""
+
+#. TRANSLATORS: under a page's label in the Pages view, the page of the book it holds (a page
+#. annotated from KOReader): "p. 12". 355 px at 34 px.
+#. TRANSLATORS: (also) after the name of a PDF in grimoire/templates, under a tile of the Templates sheet: which
+#. of the PDF's pages the tile is ("Planner p. 3"). %d is the page's number.
+#: rust/src/mapview.rs rust/src/pagesview.rs rust/src/tplsheet.rs
+#, c-format
+msgid "p. %d"
 msgstr ""
 
 #: rust/src/mapview.rs
@@ -5931,6 +5956,12 @@ msgstr ""
 
 #: rust/src/settingsmenu.rs
 msgid "General"
+msgstr ""
+
+#. TRANSLATORS: Settings' General category row: keeps the share server up for a computer
+#. paired through Napture, without the Share screen.
+#: rust/src/settingsmenu.rs
+msgid "Link to Napture"
 msgstr ""
 
 #. TRANSLATORS: Settings' General category row: imports the notebooks of the Kindle's own notebook app.
