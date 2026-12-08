@@ -3673,6 +3673,18 @@ They check the headless runner's panel; on the Kindle, check what the screen sho
     notebook it came from, its lines as thick and its gaps as wide (before 2.2 they kept their width in mm and came
     out a little thicker and wider). Undo.
 
+## 2.4.0-beta.1
+
+The first beta of 2.4, from `release/2.4.0`: cut from `main` at `1cbe183e` on 2026-12-07, after the owner approved a
+2.4.0-beta.1 from main that day. It holds CHANGELOG's 2.4.0-beta.1 section: landscape notebooks (#357), the lasso's
+turns (#375), release-feed updates (#376) and the Graph's notebook names (#381), then the 2.4 wave (#421: the lane PRs
+#387 to #420), and Spanish for every text (1,361 of 1,361). Polish and Japanese show 138 and 137 of the texts in
+English. What's new is docs/whatsnew/2.4.0-beta.1.md, the integration's note (2.4.0.md until now).
+Automated: the wave's integration gate (11e93884, 986 scenarios) and the full gate on the release commit with the
+pinned toolchain. Crate ages: rust/Cargo.lock is as 2.3.1 shipped it; wasmi, wasmi_collections, wasmi_core and
+wasmi_ir 2.0.3 (2026-11-24) are two weeks old on 2026-12-08 (the versions 2.2.0 to 2.3.1 shipped under the owner's
+waiver of 2026-11-25), and every other crate is old enough. Not yet on a Kindle.
+
 ## 2.3.1
 
 From `release/2.3.1`, cut from main at 02a4ad44: 2.3.0 with the 1404x1872 layout fixes (#360: #361 to #365, merged as

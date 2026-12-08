@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.4.0 (unreleased)
+## 2.4.0-beta.1 (2026-12-07)
 
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
@@ -104,7 +104,7 @@
 - Settings > Updates on a platform without an updater: Grimoire checks the platform's release feed when the page
   opens and says when a newer version is out, with the first lines of its notes, and Open (the release's page in the
   browser) or its address and QR code (#376).
-- **Landscape notebooks** (#357). New notebook has a Landscape button: the notebook's pages are wider than tall
+- **Landscape notebooks** (#357, badruk). New notebook has a Landscape button: the notebook's pages are wider than tall
   (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
   its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
   made with.
@@ -126,8 +126,16 @@
   as before, and a Fountain pen you had picked or pinned is the Calligraphy pen after the update (as is a key, button
   or gesture set to tool:fountain). The Ink pen's icon is a quill. New text "Spray": Spanish "Aerosol"; Polish and
   Japanese show it in English until their translator's text comes.
-
-<!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
+- **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
+  text notes and the rest) too, 1,361 of 1,361.
+- Polish and Japanese show 138 and 137 of the 1,361 texts in English: most of the Package Store's newest steps and of
+  2.4's new texts, until their translator's text comes.
+- Share over Wi-Fi reads a request's address once: that one decoded path decides whether a render child answers it,
+  what the log shows and what is answered, and a request that spells a route's own words with %-escapes is refused
+  (#415).
+- Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
+  for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
+  `~/.cargo/bin` off the Mac (#383, badruk).
 
 ## 2.3.1 (2026-12-01)
 

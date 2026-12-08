@@ -41,12 +41,12 @@ expect library.about.view is browser
 expect library.about.full is 1
 expect library.about.entries is 11
 expect library.about.rows is 11
-expect library.about.note is 2.3.1
-expect library.about.marked is 2
+expect library.about.note is 2.4.0-beta.1
+expect library.about.marked is 1
 expect library.about.pages is 1
 expect library.about.page is 1
-expect library.about.body_px is 44
-expect library.about.lead is 1.3
+expect library.about.body_px is 41
+expect library.about.lead is 1.15
 expect library.about.signature is 1
 expect library.ui_has.about.close is 1
 expect library.ui_has.about.back is 0
@@ -55,7 +55,7 @@ rotate 1
 wait 200
 expect library.sheet is about
 expect library.about.rows is 11
-expect library.about.note is 2.3.1
+expect library.about.note is 2.4.0-beta.1
 expect library.about.pages is 1
 expect library.about.signature is 1
 shot 02-browser-sideways
