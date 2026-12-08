@@ -6,8 +6,10 @@
 #   slow              the first frame after 3 s, then a beat every 2 s; exits after about 7 s
 #   hang              never beats (no first frame)
 #   stale             beats once, then never again
-#   update            draws and beats as normal, then asks for an update (Settings > Updates' Update
-#                     now: the request file the launcher named) and exits
+#   update            draws and beats as normal, then does what Settings > Updates' Update now does
+#                     once the download is verified: writes the package and its one-package feed to
+#                     grimoire/.cache/update/ (unless FAKE_NO_PACKAGE=1), asks for the update (the
+#                     request file the launcher named), and exits
 # A hang or stale one is stuck the way a real Grimoire can be: its TERM handler only sets its
 # quit flag, so it notes the TERM and runs on until it is KILLed (or for a minute at most, should
 # the test go wrong).
@@ -51,6 +53,11 @@ beat
 [ -n "${FAKE_EXIT_STATE:-}" ] && echo "$FAKE_EXIT_STATE" >"${SHIM_STATE:?}/lipc/com.lab126.powerd.state"
 if [ "${FAKE_MODE:-}" = update ]; then
     echo "grimoire update script=${GRIMOIRE_UPDATE_SCRIPT:-}" >>"$SHIM_LOG"
+    if [ "${FAKE_NO_PACKAGE:-}" != 1 ]; then
+        mkdir -p "$GRIMOIRE_ROOT/.cache/update"
+        echo package >"$GRIMOIRE_ROOT/.cache/update/grimoire_9.0.0_kindlehf.kpkg"
+        echo '{"packages":{}}' >"$GRIMOIRE_ROOT/.cache/update/manifest.json"
+    fi
     echo preview >"${GRIMOIRE_UPDATE_REQUEST:?}"
 fi
 sleep 0.3
