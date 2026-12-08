@@ -4260,6 +4260,44 @@ pub fn editor_bar_groups(a: &App) -> Option<crate::globalui::StatusGroups> {
     (a.scr == ScreenId::Editor && s.open && !covered && shown).then(|| editor_status_groups(a))
 }
 
+/// The gray of the desk, what a view that does not fill the screen shows around the page (blit_canvas).
+pub const DESK_GRAY: u8 = 205;
+
+/// Where the desk around the page shows on the screen now, as rects (up to four: above, below, left and right of the
+/// page), for app.rs app_flush: a page that does not fill the screen (a landscape page upright, an upright page
+/// sideways or zoomed out, a page a little smaller than the screen). On the panel a mid gray comes out a shade
+/// lighter or darker by the waveform that drew it last: the desk drawn by a page's flashing refresh shows one shade,
+/// and the desk a grays refresh (GL16) gives back after something stood on it (the toolbar dragged, folded or moved,
+/// a menu or a toast closed) another, lighter, until the next flashing refresh: the toolbar's strip. So app_flush
+/// sends the desk's pixels a grays refresh gives back with a flash of their own (display_desk_area). Left out: the
+/// bar's groups, whose minute's refresh would otherwise flash, and the toolbar's own rect, whose round corners show
+/// the desk (a flash there would take the toolbar's edge with it). Empty where there is no desk, or something covers
+/// the page (Settings, the Pages view, the Graph, the picture pick, the destination picker, the Display sheet), and
+/// during a peek of another page, whose desk is elsewhere.
+pub fn editor_desk_rects(a: &App) -> Vec<Rect> {
+    if a.scr != ScreenId::Editor {
+        return Vec::new();
+    }
+    let Some(s) = a.ed.as_deref() else { return Vec::new() };
+    let covered = crate::library::library_settings_active(a) || s.files.open || s.pix.open || s.destination.open
+        || s.map.open || s.dm.open || s.pv.open;
+    if !s.open || covered || s.peek.active || s.page_canvas.px.is_empty() {
+        return Vec::new();
+    }
+    let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
+    let mut holes = vec![page_on_screen(a), s.panel];
+    if let Some(g) = editor_bar_groups(a) {
+        holes.extend(g.boxes());
+    }
+    rect_subtract(screen, &holes)
+}
+
+/// The toolbar is being dragged (pressed on its grip and moved, not yet let go): app.rs desk_given_back holds the
+/// desk's flash to the release, whose grays refresh always follows.
+pub fn editor_panel_dragging(a: &App) -> bool {
+    a.ed.as_deref().is_some_and(|s| s.dragging)
+}
+
 /// What stands above a notebook's bar (#337, the owner: the toolbar "must be above" the bar): the toolbar, grip and
 /// all, while compose draws it, and the popups it opens beside it (the tool picker, the Widgets popup, a pen's quick
 /// sizes card). The bar is drawn round them, and its groups never under the toolbar (editor_status_groups).
@@ -19634,6 +19672,52 @@ mod tests {
         assert!(!page_near_view(1986, 2648, 1860, 2480)); // 6.3%: a notebook from the other Scribe size
         assert!(!page_near_view(1920, 2560, 1404, 1872));
         assert!(!page_near_view(2560, 1920, 1860, 2480));
+    }
+
+    #[test]
+    fn the_desk_is_where_the_page_leaves_the_screen_less_the_toolbar() {
+        // The desk app_flush flashes where a grays refresh gives it back (editor_desk_rects): what the page leaves of
+        // the screen, the toolbar's own rect left out.
+        let opened = |w, h, pw, ph, fit: bool| {
+            let mut a = app(w, h, pw, ph);
+            a.scr = ScreenId::Editor;
+            a.settings.landscape_fit = fit;
+            let s = ed(&mut a);
+            s.open = true;
+            assert_eq!(canvas_init(&mut s.page_canvas, pw, ph), 0);
+            view_reset(&mut a);
+            a
+        };
+        // A landscape page upright: 0.75, the page's rows 542..1938, the desk above and below it; the toolbar
+        // dragged down onto the desk below takes its rect out of that piece.
+        let mut a = opened(1860, 2480, 2480, 1860, true);
+        assert_eq!(page_on_screen(&a), Rect::new(0, 542, 1860, 1396));
+        ed(&mut a).panel = Rect::new(1704, 660, 128, 1734);
+        assert_eq!(editor_desk_rects(&a), vec![
+            Rect::new(0, 0, 1860, 542),
+            Rect::new(0, 2394, 1860, 86),
+            Rect::new(0, 1938, 1704, 456),
+            Rect::new(1832, 1938, 28, 456),
+        ]);
+        // An upright page sideways, the page whole: the desk left and right, the toolbar in the right one.
+        let mut a = opened(2480, 1860, 1860, 2480, true);
+        assert_eq!(page_on_screen(&a), Rect::new(542, 0, 1396, 1860));
+        ed(&mut a).panel = Rect::new(1962, 126, 128, 1734);
+        assert_eq!(editor_desk_rects(&a), vec![
+            Rect::new(0, 0, 542, 1860),
+            Rect::new(1938, 0, 542, 126),
+            Rect::new(1938, 126, 24, 1734),
+            Rect::new(2090, 126, 390, 1734),
+        ]);
+        // None for a page that fills the screen, nor while the Pages view covers it, nor on another screen.
+        let a = opened(1860, 2480, 1860, 2480, true);
+        assert!(editor_desk_rects(&a).is_empty());
+        let mut a = opened(1860, 2480, 2480, 1860, true);
+        ed(&mut a).pv.open = true;
+        assert!(editor_desk_rects(&a).is_empty());
+        let mut a = opened(1860, 2480, 2480, 1860, true);
+        a.scr = ScreenId::Library;
+        assert!(editor_desk_rects(&a).is_empty());
     }
 
     #[test]

@@ -148,6 +148,10 @@ pub struct App {
     /// where the chip was last put on the panel (empty for none): it moves with the editor's panel, and goes
     /// with a menu in front of the page
     pub chip_at: Rect,
+    /// The desk around a notebook's page given back by grays refreshes while the toolbar is dragged, its flash held
+    /// to the release (desk_given_back): with Live view on, each step of a drag is a grays refresh (the chip moves with
+    /// the toolbar), and a flash at each would follow the finger.
+    pub desk_owed: Rect,
     /// toasts stay above this y (the keyboard, a sheet's buttons); 0 none.
     /// The screen sets it as it draws; app_switch clears it.
     pub toast_floor: i32,
@@ -1657,7 +1661,9 @@ fn notice_flush(a: &mut App) {
     if let Some((k, r)) = drawn {
         notice_draw(a, k, r);
     }
+    let desk = desk_given_back(a, area, RefreshMode::Ui);
     display_present(&a.screen, area, RefreshMode::Ui);
+    desk_clean(a, &desk);
     if let Some((_, r)) = drawn {
         notice_put_back(a, r);
     }
@@ -2778,8 +2784,11 @@ fn app_flush_in(a: &mut App) {
     // (said only with its present: a flush that sends nothing, as after a settle with nothing to send, says nothing;
     // a Solid settle held back a pass for its stroke's frames, settle_waits_for_flush, says nothing until it is taken)
     display_unasked(unasked && m == RefreshMode::Ui);
+    let shown = a.dirty;
+    let desk = desk_given_back(a, shown, m);
     display_present(&a.screen, a.dirty, m);
     du_wear_presented(&mut a.du_wear, a.dirty, m);
+    desk_clean(a, &desk);
     if a.asked == Asked::Drawn {
         a.asked = Asked::Shown(now_ms()); // (a question's frame is on its way to the panel: app_asked_seen)
     }
@@ -2808,6 +2817,56 @@ fn app_flush_in(a: &mut App) {
     status_flush(a); // (a refresh of the corner this one did not hold)
     notice_flush(a); // (and of the staying notice)
     crate::userfonts::userfonts_screen_drawn(); // (a custom font's first screen is on the panel: its guard mark goes)
+}
+
+/// The desk around a notebook's page that a grays refresh of `r` in mode `m`, about to go out, gives back where
+/// something else stood (editor.rs editor_desk_rects, display.rs display_desk_area): the toolbar dragged, folded or
+/// moved, a menu, a card or a toast gone, the dots a fast frame left. Each part, one per piece of the desk, goes out
+/// again after that refresh with a flash of its own (desk_clean): drawn back by the grays refresh alone, a mid gray
+/// over the white or black that stood there comes out a shade lighter than the desk the page's flashing refresh drew,
+/// and the toolbar left a lighter strip of its own width above and below it (or wherever it had been) until the next
+/// flashing refresh (issue #430). Only for a grays refresh: a flashing one draws the desk as the page's does (a Full
+/// the whole panel's, so nothing is owed after it). Asked before the refresh goes out, while the panel still shows
+/// what stood there. While the toolbar is dragged the parts are kept (App.desk_owed) and go with the release's.
+fn desk_given_back(a: &mut App, r: Rect, m: RefreshMode) -> Vec<Rect> {
+    if m == RefreshMode::Full {
+        a.desk_owed = RECT_EMPTY;
+    }
+    if m != RefreshMode::Ui {
+        return Vec::new();
+    }
+    let pieces = crate::editor::editor_desk_rects(a);
+    if pieces.is_empty() {
+        a.desk_owed = RECT_EMPTY; // (no desk: another screen, a page that fills it, something over it)
+        return Vec::new();
+    }
+    let found: Vec<Rect> = pieces
+        .iter()
+        .map(|d| display_desk_area(&a.screen, rect_intersect(r, *d), crate::editor::DESK_GRAY))
+        .collect();
+    if crate::editor::editor_panel_dragging(a) {
+        for f in found {
+            a.desk_owed = rect_union(a.desk_owed, f);
+        }
+        return Vec::new();
+    }
+    let owed = a.desk_owed;
+    a.desk_owed = RECT_EMPTY;
+    pieces
+        .iter()
+        .zip(found)
+        .map(|(d, f)| rect_union(f, rect_intersect(owed, *d)))
+        .filter(|c| !rect_is_empty(*c))
+        .collect()
+}
+
+/// desk_given_back's parts, each a Clean of its own (GC16, a flash of that rect alone), after the grays refresh that
+/// gave them back: the desk there shows the shade the rest of it does.
+fn desk_clean(a: &mut App, parts: &[Rect]) {
+    for &c in parts {
+        display_present(&a.screen, c, RefreshMode::Clean);
+        du_wear_presented(&mut a.du_wear, c, RefreshMode::Clean);
+    }
 }
 
 // Live view's toast layer (live.rs, LIVE_LAYER_TOAST) as the present app_flush is about to send leaves

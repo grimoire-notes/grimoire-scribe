@@ -286,6 +286,42 @@ pub fn display_settle_area(screen: &Canvas, r: Rect) -> Rect {
     active().display_settle_area(screen, r)
 }
 
+/// The desk around a notebook's page (editor.rs editor_desk_rects): the box of the pixels of r (screen px) that
+/// `screen` holds at `gray`, the desk's gray, and the panel shows at another level (value >> 4) now: the desk a
+/// refresh about to go out gives back where something else stood (the toolbar, a menu, a toast, a fast frame's
+/// dots). A mid gray comes out a shade lighter or darker by the waveform that drew it, so app_flush sends that box
+/// with a flash of its own (a Clean, GC16 as the page's flashing refresh drew the desk) after the grays refresh
+/// (GL16), whose desk would stay a lighter strip. Asked before that refresh goes out, while the panel still shows
+/// what stood there. Not padded: a pixel past the box is not the desk being given back. RECT_EMPTY where the
+/// platform keeps no record of what it gave the panel (the default) or cannot trust it now: nothing is flashed, as
+/// before.
+#[inline]
+pub fn display_desk_area(screen: &Canvas, r: Rect, gray: u8) -> Rect {
+    active().display_desk_area(screen, r, gray)
+}
+
+/// display_desk_area for a platform with a record of its panel: the box of the pixels of r (clipped to `screen`) that
+/// `screen` holds at `gray` and `level_of(x, y)` (the level the panel shows there, 0..15) says are shown at another
+/// level than gray's; RECT_EMPTY for none.
+pub fn desk_area_by(screen: &Canvas, r: Rect, gray: u8, mut level_of: impl FnMut(i32, i32) -> u8) -> Rect {
+    let r = rect_intersect(r, Rect { x: 0, y: 0, w: screen.w, h: screen.h });
+    let mut found = RECT_EMPTY;
+    for y in r.y..r.y + r.h {
+        let row = &screen.px[(y * screen.stride) as usize..];
+        let (mut x0, mut x1) = (i32::MAX, -1);
+        for x in r.x..r.x + r.w {
+            if row[x as usize] == gray && level_of(x, y) != gray >> 4 {
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+            }
+        }
+        if x1 >= 0 {
+            found = rect_union(found, Rect { x: x0, y, w: x1 - x0 + 1, h: 1 });
+        }
+    }
+    found
+}
+
 /// The box of the pixels of r (in `screen`'s pixels) whose level (v >> 4) differs from what `level_of(x, y)` says the
 /// panel shows there, padded by SETTLE_MARGIN and clipped to r; RECT_EMPTY when none differs. A platform's
 /// display_settle_area with a record of its panel can answer with it.
@@ -831,5 +867,40 @@ mod tests {
         assert_eq!(settle_strip_by_bytes(&screen, c, 0, 29, &shown, false, |y| ((y * 40 + 40) as isize, -1)), Some(RECT_EMPTY));
         // and the scan in strips answers none then
         assert_eq!(settle_area_strips(c, |y0, y1| settle_strip_by_bytes(&screen, c, y0, y1, &shown[..40 * 29], false, plain), || {}), None);
+    }
+
+    #[test]
+    fn the_desk_given_back_is_its_gray_shown_at_another_level() {
+        // A 40 x 30 screen of the desk's gray (205), the panel showing it everywhere but where a toolbar stood
+        // (white, rows 5..20 of columns 10..20) and a fast frame's dots (black, row 25): the box of those pixels the
+        // screen holds at the gray again.
+        let (gray, w) = (205u8, 40);
+        let mut screen = Canvas::default();
+        assert_eq!(canvas_init(&mut screen, w, 30), 0);
+        canvas_fill(&mut screen, r(0, 0, w, 30), gray);
+        let mut shown = vec![gray; (w * 30) as usize];
+        for y in 5..20 {
+            for x in 10..20 {
+                shown[(y * w + x) as usize] = 255;
+            }
+        }
+        fn level(shown: &[u8]) -> impl FnMut(i32, i32) -> u8 + '_ {
+            move |x, y| shown[(y * 40 + x) as usize] >> 4
+        }
+        assert_eq!(desk_area_by(&screen, r(0, 0, w, 30), gray, level(&shown)), r(10, 5, 10, 15));
+        // only inside the rect asked about, and nothing where the panel shows the gray already
+        assert_eq!(desk_area_by(&screen, r(0, 0, w, 10), gray, level(&shown)), r(10, 5, 10, 5));
+        assert_eq!(desk_area_by(&screen, r(25, 0, 15, 30), gray, level(&shown)), RECT_EMPTY);
+        // a pixel the screen holds at another value is not the desk given back (the toolbar drawn where it stands now,
+        // its own grays included), and one at another gray of the same level shown is not either
+        canvas_fill(&mut screen, r(10, 5, 10, 10), 255);
+        canvas_fill(&mut screen, r(10, 15, 10, 1), 200);
+        assert_eq!(desk_area_by(&screen, r(0, 0, w, 30), gray, level(&shown)), r(10, 16, 10, 4));
+        shown[(16 * w + 12) as usize] = 200; // (level 12, as 205's)
+        // a fast frame's dot further down widens the box
+        shown[(25 * w + 30) as usize] = 0;
+        assert_eq!(desk_area_by(&screen, r(0, 0, w, 30), gray, level(&shown)), r(10, 16, 21, 10));
+        // the rect is clipped to the screen
+        assert_eq!(desk_area_by(&screen, r(-5, 20, 100, 100), gray, level(&shown)), r(30, 25, 1, 1));
     }
 }
