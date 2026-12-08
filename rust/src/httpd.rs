@@ -34,6 +34,9 @@
 //!   GET /link/live                Live view's tile stream, without Share or a Live code (signed;
 //!                                 the first ask starts the streams, and they stop when nobody
 //!                                 has watched for a few seconds)
+//!   GET /link/live/page           a session for Share's own Live view page, no code to type
+//!                                 (signed): the computer loads /live with it and the page asks
+//!                                 for its streams itself; the first ask starts them
 //!   GET /link/screen.png          one half-size picture of the screen (signed)
 //!   POST /link/send               a PDF from the computer (signed; its SHA-256 is in the signature)
 //!   POST /link/unlink             forgets the computer that asks (signed)
@@ -2412,6 +2415,34 @@ fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method:
 
     if path == b"/link/manifest" {
         link_manifest();
+        return;
+    }
+    if path == b"/link/live/page" {
+        // Share's own Live view page, for the computer's browser: the page is the one a browser
+        // reaches at /live, and this gives it a session so it needs no code from the Kindle. The
+        // page then asks /live/stream and /live/pen for itself, so it draws and scrolls as it does
+        // on a desktop, and its controls are all there. The first ask starts the streams, as
+        // /link/live's does; /live's own page shows "Connecting..." until they are on.
+        if with(|s| s.head) {
+            return respond_text(400, "GET only");
+        }
+        if !live_on() {
+            // (The page would find /live/stream closed until the streams are on, so it is not
+            // loaded before then: the computer asks again in a moment, as Share's page does.)
+            crate::link::live_ask();
+            return respond_text(503, "live view is starting");
+        }
+        let mut tok = String::new();
+        if pair_open(PAIR_LIVE, now_s(), &mut tok) != PAIR_OK {
+            return respond_text(503, "no session");
+        }
+        qlog!("link: a live page session started");
+        let mut b = Buf::default();
+        buf_printf!(&mut b, "{\"path\":\"/live\",\"name\":");
+        json_str(&mut b, PAIR_COOKIE_NAME.as_bytes());
+        buf_printf!(&mut b, ",\"value\":\"%s\"}", tok.as_str());
+        respond_json(&b);
+        buf_free(&mut b);
         return;
     }
     if path == b"/link/live" {

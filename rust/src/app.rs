@@ -2572,8 +2572,10 @@ fn link_tick(a: &mut App, now: u32) {
                 qlog!("link: server up on port %d", a.settings.http_port);
             }
         }
-        // Share's tick and Live view's poll it on those screens; everywhere else it is ours.
-        if a.scr != ScreenId::Share && !live_on() {
+        // Share's tick polls it there, Live view's on its screen; everywhere else it is ours, Live
+        // view or not: the answer to the ask that turned it on goes out before that tick's first
+        // full-screen paint, which is not a short one.
+        if a.scr != ScreenId::Share {
             httpd_poll();
         }
     } else if httpd_owners() & HTTPD_LINK != 0 {
