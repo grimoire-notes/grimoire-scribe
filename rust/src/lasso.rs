@@ -1524,6 +1524,34 @@ pub fn stroke_mirrored(s: &Stroke, t: Turn, pw: i32, ph: i32, dpi: f32) -> Box<S
     translated(&stroke_turned(s, t, dpi), symmetry_spot(t, pw, ph), dpi)
 }
 
+/// A copy of stroke s by mirror t (one of symmetry_turns) with no point yet, for a copy drawn live as the pen moves
+/// (2.4, issue #429): s's tool, feel, seed and ext, its tip turned as stroke_turned turns it. Its points come one at a
+/// time (symmetry_sample, then stroke_append), so once every point of s is in, it is stroke_mirrored(s, t), point
+/// for point, tip and box alike (s not a floor marker, as no stroke being drawn is).
+pub fn symmetry_copy_new(s: &Stroke, t: Turn) -> Box<Stroke> {
+    let mut c = Box::new(Stroke { tool: s.tool, params: s.params, seed: s.seed, ext: s.ext, pts: Vec::new(), bbox: RECT_EMPTY });
+    c.ext[2] = (s.ext[2] & 0xF0) | brush_tip_turned(stroke_render_tool(s), stroke_tip(s), t.m);
+    c
+}
+
+/// Sample q of a stroke as its copy by mirror t on a pw x ph page has it: turned about the page's origin with its
+/// tilt (stroke_turned), then moved by symmetry_spot as translated moves it (a coordinate the mirror does not move
+/// keeps its very bits). Pressure and time are q's.
+pub fn symmetry_sample(q: &PenSample, t: Turn, pw: i32, ph: i32) -> PenSample {
+    let mut q = *q;
+    (q.x, q.y) = t.apply(q.x, q.y);
+    (q.tilt_x, q.tilt_y) = t.apply(q.tilt_x, q.tilt_y);
+    let spot = symmetry_spot(t, pw, ph);
+    // (translated's steps: scale is 1 for a mirror, and a coordinate not moved is left as it is)
+    if spot.dx != 0.0 {
+        q.x += spot.dx;
+    }
+    if spot.dy != 0.0 {
+        q.y += spot.dy;
+    }
+    q
+}
+
 /// The seed symmetry's copy k (1 to 3, in symmetry_turns' order) of a stroke with seed `seed` asks for: the
 /// stroke's own mixed with k, so each copy has one of its own, as every stroke has (a pencil's or charcoal's grain
 /// and specks are hashed on it). An erase stroke's keeps its top byte, the texture it draws with (erase_seed). The
