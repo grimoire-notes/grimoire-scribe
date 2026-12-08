@@ -62,12 +62,6 @@ pub trait Platform: Sync {
         let _ = screen;
         r
     }
-    /// display_desk_area: nothing where the platform keeps no record of what it gave the panel (no desk is flashed,
-    /// as before).
-    fn display_desk_area(&self, screen: &Canvas, r: Rect, gray: u8) -> Rect {
-        let _ = (screen, r, gray);
-        RECT_EMPTY
-    }
 
     // ---- input.rs ----
     fn input_open(&self, screen_w: i32, screen_h: i32, dpi: f32, pen: Option<&InputCalib>, touch: Option<&InputCalib>) -> i32;
@@ -382,10 +376,6 @@ in_tree_platform!(
             crate::display_fbink::display_settle_area(screen, r)
         }
         #[inline]
-        fn display_desk_area(&self, screen: &Canvas, r: Rect, gray: u8) -> Rect {
-            crate::display_fbink::display_desk_area(screen, r, gray)
-        }
-        #[inline]
         fn input_touch_trace_event(&self, line: &str) {
             crate::input_evdev::input_touch_trace_event(line)
         }
@@ -407,10 +397,6 @@ in_tree_platform!(
         #[inline]
         fn display_settle_area(&self, screen: &Canvas, r: Rect) -> Rect {
             crate::sim_sdl::display_settle_area(screen, r)
-        }
-        #[inline]
-        fn display_desk_area(&self, screen: &Canvas, r: Rect, gray: u8) -> Rect {
-            crate::sim_sdl::display_desk_area(screen, r, gray)
         }
         #[inline]
         fn sys_status(&self) -> crate::status::SystemStatus {

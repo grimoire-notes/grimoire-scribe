@@ -140,7 +140,7 @@ struct State {
     sent: Vec<u8>,
     /// For each pixel, what the Kindle's framebuffer would hold (display_fbink.rs's `g_shown`, the colors as drawn): a
     /// fast refresh dithers only the pixels whose sent gray changed (fbpack_row_cached), where `eink` dithers its
-    /// whole rect. display_desk_area answers from it, as the Kindle's does from g_shown.
+    /// whole rect. A grays refresh drives the pixels whose byte changes from it (`waves`).
     kshown: Vec<u8>,
     stats: [i32; 4],
     ink_frames: i32,
@@ -1096,19 +1096,6 @@ pub(crate) fn display_probe_read(key: &str) -> Option<String> {
 
 pub fn display_wait() {}
 
-/// display.rs display_desk_area: from the Kindle's framebuffer as the simulator keeps it (State.kshown), where a fast
-/// refresh left the pixels it did not change alone; nothing before the first present, or turned since.
-pub fn display_desk_area(screen: &Canvas, r: Rect, gray: u8) -> Rect {
-    with(|st| {
-        let w = st.w;
-        if st.kshown.is_empty() || st.kshown.len() != st.eink.len() || screen.w != w || screen.h != st.h {
-            return RECT_EMPTY;
-        }
-        let kshown = &st.kshown;
-        desk_area_by(screen, r, gray, |x, y| kshown[(y * w + x) as usize] >> 4)
-    })
-}
-
 /// display.rs display_settle_area: the simulated panel is the record (it holds what each refresh left there, a fast
 /// one's grays dithered to black and white), compared level by level with the screen; r whole while there is no
 /// panel of the screen's size.
@@ -1645,6 +1632,34 @@ fn display_stale(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) 
     })
 }
 
+/// "display.desk.X.Y.W.H": how many pixels of that screen rect the simulated panel shows other than the desk around a
+/// notebook's page (editor.rs desk_px: its dither of pure black and white, fixed to the screen), the colors as drawn
+/// (Invert colors undone). 0 where all of the rect shows the desk, whatever refreshes drew it. -1 (unknown key) for a
+/// key that is not four numbers or before a panel.
+fn display_desk(key: &[u8], out: &mut String, cap: usize) -> bool {
+    let Some(rest) = key.strip_prefix(b"display.desk.") else { return false };
+    let Some(want) = probe_rect(rest) else { return false };
+    with(|st| {
+        let ew = st.w;
+        if st.eink.is_empty() {
+            return false;
+        }
+        let r = rect_intersect(want, Rect { x: 0, y: 0, w: ew, h: st.h });
+        let mut n = 0i64;
+        for y in r.y..r.y + r.h {
+            for x in r.x..r.x + r.w {
+                let v = st.eink[y as usize * ew as usize + x as usize];
+                let v = if st.sim_invert { 255 - v } else { v };
+                if v != crate::editor::desk_px(x, y) {
+                    n += 1;
+                }
+            }
+        }
+        csnprintf!(out, cap, "%lld", n);
+        true
+    })
+}
+
 /// "display.waves.X.Y.W.H": which waveform last drove the pixels of that screen rect, as the Kindle's driver would
 /// (State.waves): each one that did with its count of pixels, `gc16`, `gl16`, `du` and `none` (never driven since the
 /// panel was made or turned), in that order, joined by `, ` (`gc16 25600`, `gc16 20000, gl16 5600`). On the panel a
@@ -1910,6 +1925,7 @@ fn expect_check_as(gone: bool, mut a: Option<&mut App>) {
         && !display_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !display_dark(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !display_waves(&key, &mut got, GOT_CAP)
+        && !display_desk(&key, &mut got, GOT_CAP)
         && !live_toast_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !live_frame_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !live_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)

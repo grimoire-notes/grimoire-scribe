@@ -2366,7 +2366,7 @@ fn zoomed(a: &App) -> bool {
 
 // Draws the visible page into a screen rect: bilinear sampling for grayscale frames (below 100% on a
 // paper of rulings, the paper drawn at the screen's scale and the ink sampled over it: view_rules),
-// nearest-neighbor during live fast (DU) pinch/pan previews, and a gray desk outside the page. Input is
+// nearest-neighbor during live fast (DU) pinch/pan previews, and the desk outside the page (desk_px). Input is
 // pumped every 64 rows (work_pump, common.h).
 //
 // With Ink edges at Solid (#320) a grayscale frame of a view that is not 1:1 follows one rule (solid_px), in the
@@ -2893,10 +2893,10 @@ fn blit_over_paper(screen: &mut Canvas, pc: &Canvas, paper: &[u8], pstride: i32,
         let fy = (y as f32 + 0.5) / zoom + oy - 0.5;
         let py = fy.floor() as i32;
         if py < -1 || py >= pc.h || desk_l >= desk_r {
-            row.fill(205);
+            desk_row(row, r.x, y);
         } else {
-            row[..desk_l].fill(205);
-            row[desk_r..].fill(205);
+            desk_row(&mut row[..desk_l], r.x, y);
+            desk_row(&mut row[desk_r..], r.x + desk_r as i32, y);
             let wy = ((fy - py as f32) * 255.0) as u32;
             let iwy = 255 - wy;
             let py0 = clampi(py, 0, pc.h - 1) as usize;
@@ -3068,6 +3068,43 @@ fn blit_hrow(
     }
 }
 
+/// The desk: what a view that does not fill the screen shows around the page (a landscape page held upright, an
+/// upright page sideways, a page zoomed out or a little smaller than the screen, a pinch's frames). An ordered dither
+/// of pure black and pure white, fixed to the screen's pixels: the black ones at an even column of an even row, one
+/// in each 2x2 cell, a light gray (a quarter black) as the flat gray 205 it was (issue #430). That flat gray came out
+/// a shade lighter on the panel where a grays refresh (GL16) drew it back after the toolbar, a menu or a toast stood
+/// on it than where the page's flashing refresh (GC16) drew it: a strip of the toolbar's width above and below it.
+/// Black and white come out the same under every waveform, so no refresh leaves a strip of another shade, and none
+/// flashes for it. The finest regular pattern at that level: one period of 2 pixels, no texture of its own to see at
+/// 300 dpi. Fixed to the screen, not the page, so it holds still while the page pans or a pinch scales it, and a
+/// rect drawn again fits the desk around it.
+pub fn desk_px(x: i32, y: i32) -> u8 {
+    if (x | y) & 1 == 0 {
+        0
+    } else {
+        255
+    }
+}
+
+/// The desk (desk_px) along `row`, the screen's row y from column x0.
+fn desk_row(row: &mut [u8], x0: i32, y: i32) {
+    row.fill(255);
+    if y & 1 == 0 {
+        for p in row.iter_mut().skip((x0 & 1) as usize).step_by(2) {
+            *p = 0;
+        }
+    }
+}
+
+/// The desk (desk_px) over r of the screen (within its clip, as canvas_fill).
+fn desk_fill(screen: &mut Canvas, r: Rect) {
+    let r = rect_intersect(rect_intersect(r, screen.clip), Rect { x: 0, y: 0, w: screen.w, h: screen.h });
+    for y in r.y..r.y + r.h {
+        let at = y as usize * screen.stride as usize + r.x as usize;
+        desk_row(&mut screen.px[at..at + r.w as usize], r.x, y);
+    }
+}
+
 // Fast nearest-neighbor blit for live interactive pinch / pen-drag DU previews: avoids bilinear's
 // per-pixel multiply/divide and avoids creating bilinear gray halos that dither in 1-bit DU mode.
 fn blit_canvas_fast(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r: Rect) {
@@ -3075,7 +3112,7 @@ fn blit_canvas_fast(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f3
         return;
     }
     if pc.w <= 0 || pc.h <= 0 || zoom <= 0.0 {
-        canvas_fill(screen, r, 205);
+        desk_fill(screen, r);
         return;
     }
     let w = r.w as usize;
@@ -3106,15 +3143,23 @@ fn blit_canvas_fast(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f3
         let dst_off = y as usize * screen.stride as usize + r.x as usize;
         let py = ((y as f64 + 0.5) * inv_z + oy64).floor() as i32;
         if py < 0 || py >= pc.h {
-            screen.px[dst_off..dst_off + w].fill(205);
+            desk_row(&mut screen.px[dst_off..dst_off + w], r.x, y);
             prev_py = i32::MIN;
         } else if py == prev_py {
-            // Zoomed in (> 1x): consecutive screen rows hit the same source row -> memcpy.
+            // Zoomed in (> 1x): consecutive screen rows hit the same source row -> memcpy. (The desk beside the page
+            // is the screen's own row's: its dither is not the row above's.)
             screen.px.copy_within(prev_dst..prev_dst + w, dst_off);
+            let dst_row = &mut screen.px[dst_off..dst_off + w];
+            if mid_l > 0 {
+                desk_row(&mut dst_row[..mid_l], r.x, y);
+            }
+            if mid_r < w {
+                desk_row(&mut dst_row[mid_r..w], r.x + mid_r as i32, y);
+            }
         } else {
             let dst_row = &mut screen.px[dst_off..dst_off + w];
             if mid_l > 0 {
-                dst_row[..mid_l].fill(205);
+                desk_row(&mut dst_row[..mid_l], r.x, y);
             }
             if mid_l < mid_r {
                 let src_row = &pc.px[py as usize * pc.stride as usize..][..pc.w as usize];
@@ -3132,7 +3177,7 @@ fn blit_canvas_fast(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f3
                 }
             }
             if mid_r < w {
-                dst_row[mid_r..w].fill(205);
+                desk_row(&mut dst_row[mid_r..w], r.x + mid_r as i32, y);
             }
             prev_py = py;
             prev_dst = dst_off;
@@ -3156,7 +3201,7 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
         return;
     }
     if pc.w <= 0 || pc.h <= 0 || zoom <= 0.0 {
-        canvas_fill(screen, r, 205);
+        desk_fill(screen, r);
         return;
     }
     let w = r.w as usize;
@@ -3186,13 +3231,13 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
                 let dst_off = y as usize * screen.stride as usize + r.x as usize;
                 let dst = &mut screen.px[dst_off..dst_off + w];
                 if rect_is_empty(on) || y < on.y || y >= on.y + on.h {
-                    dst.fill(205);
+                    desk_row(dst, r.x, y);
                 } else {
                     let (l, n) = ((on.x - r.x) as usize, on.w as usize);
                     let src_off = (y + oy as i32) as usize * pc.stride as usize + (on.x + ox as i32) as usize;
-                    dst[..l].fill(205);
+                    desk_row(&mut dst[..l], r.x, y);
                     dst[l..l + n].copy_from_slice(&pc.px[src_off..src_off + n]);
-                    dst[l + n..].fill(205);
+                    desk_row(&mut dst[l + n..], r.x + (l + n) as i32, y);
                 }
                 if (row & 63) == 63 {
                     work_pump();
@@ -3248,7 +3293,7 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
             let fy = (y as f32 + 0.5) / zoom + oy - 0.5;
             let py = fy.floor() as i32;
             if py < -1 || py >= pc.h {
-                screen.px[dst_off..dst_off + w].fill(205);
+                desk_row(&mut screen.px[dst_off..dst_off + w], r.x, y);
             } else {
                 let wy = ((fy - py as f32) * 255.0) as u32;
                 let iwy = 255 - wy;
@@ -3271,7 +3316,7 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
                 }
                 let dst_row = &mut screen.px[dst_off..dst_off + w];
                 if desk_l > 0 {
-                    dst_row[..desk_l].fill(205);
+                    desk_row(&mut dst_row[..desk_l], r.x, y);
                 }
                 if py1 == py0 || wy == 0 {
                     for (d, &t) in dst_row[desk_l..desk_r].iter_mut().zip(&r0[desk_l..desk_r]) {
@@ -3287,7 +3332,7 @@ fn blit_canvas(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r:
                     }
                 }
                 if desk_r < w {
-                    dst_row[desk_r..w].fill(205);
+                    desk_row(&mut dst_row[desk_r..w], r.x + desk_r as i32, y);
                 }
             }
             if ((y - r.y) & 63) == 63 {
@@ -4258,44 +4303,6 @@ pub fn editor_bar_groups(a: &App) -> Option<crate::globalui::StatusGroups> {
     let covered = crate::library::library_settings_active(a) || s.files.open || s.pix.open || s.destination.open || s.map.open || s.dm.open || (s.pv.open && !s.pv.overlay);
     let shown = a.settings.status_on && a.settings.status_in_notebooks && crate::globalui::gui_status_visible();
     (a.scr == ScreenId::Editor && s.open && !covered && shown).then(|| editor_status_groups(a))
-}
-
-/// The gray of the desk, what a view that does not fill the screen shows around the page (blit_canvas).
-pub const DESK_GRAY: u8 = 205;
-
-/// Where the desk around the page shows on the screen now, as rects (up to four: above, below, left and right of the
-/// page), for app.rs app_flush: a page that does not fill the screen (a landscape page upright, an upright page
-/// sideways or zoomed out, a page a little smaller than the screen). On the panel a mid gray comes out a shade
-/// lighter or darker by the waveform that drew it last: the desk drawn by a page's flashing refresh shows one shade,
-/// and the desk a grays refresh (GL16) gives back after something stood on it (the toolbar dragged, folded or moved,
-/// a menu or a toast closed) another, lighter, until the next flashing refresh: the toolbar's strip. So app_flush
-/// sends the desk's pixels a grays refresh gives back with a flash of their own (display_desk_area). Left out: the
-/// bar's groups, whose minute's refresh would otherwise flash, and the toolbar's own rect, whose round corners show
-/// the desk (a flash there would take the toolbar's edge with it). Empty where there is no desk, or something covers
-/// the page (Settings, the Pages view, the Graph, the picture pick, the destination picker, the Display sheet), and
-/// during a peek of another page, whose desk is elsewhere.
-pub fn editor_desk_rects(a: &App) -> Vec<Rect> {
-    if a.scr != ScreenId::Editor {
-        return Vec::new();
-    }
-    let Some(s) = a.ed.as_deref() else { return Vec::new() };
-    let covered = crate::library::library_settings_active(a) || s.files.open || s.pix.open || s.destination.open
-        || s.map.open || s.dm.open || s.pv.open;
-    if !s.open || covered || s.peek.active || s.page_canvas.px.is_empty() {
-        return Vec::new();
-    }
-    let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
-    let mut holes = vec![page_on_screen(a), s.panel];
-    if let Some(g) = editor_bar_groups(a) {
-        holes.extend(g.boxes());
-    }
-    rect_subtract(screen, &holes)
-}
-
-/// The toolbar is being dragged (pressed on its grip and moved, not yet let go): app.rs desk_given_back holds the
-/// desk's flash to the release, whose grays refresh always follows.
-pub fn editor_panel_dragging(a: &App) -> bool {
-    a.ed.as_deref().is_some_and(|s| s.dragging)
 }
 
 /// What stands above a notebook's bar (#337, the owner: the toolbar "must be above" the bar): the toolbar, grip and
@@ -18394,7 +18401,7 @@ mod tests {
                         let (px, py) = (x + ox as i32, y + oy as i32);
                         let on = (0..pc.w).contains(&px) && (0..pc.h).contains(&py);
                         screen.px[y as usize * screen.stride as usize + x as usize] =
-                            if on { pc.px[py as usize * pc.stride as usize + px as usize] } else { 205 };
+                            if on { pc.px[py as usize * pc.stride as usize + px as usize] } else { desk_px(x, y) };
                     }
                 }
                 return;
@@ -18420,7 +18427,7 @@ mod tests {
                 for i in 0..r.w {
                     let x = ix[i as usize];
                     if row_out || x < -1 || x >= pc.w {
-                        screen.px[dst + (r.x + i) as usize] = 205;
+                        screen.px[dst + (r.x + i) as usize] = desk_px(r.x + i, y);
                         continue;
                     }
                     let x0 = clampi(x, 0, pc.w - 1) as usize;
@@ -18461,7 +18468,8 @@ mod tests {
             blit_canvas_fast(&mut fast, &pc, zoom, ox, oy, r);
             // Desk corners at half-zoom must match, and interior samples must match exact source pixels.
             if zoom < 1.0 && ox < -5.0 {
-                assert_eq!(fast.px[0], 205);
+                let st = fast.stride as usize;
+                assert_eq!((fast.px[0], fast.px[1], fast.px[st], fast.px[st + 1]), (0, 255, 255, 255));
             }
             if zoom == 1.0 && ox == 0.0 && oy == 0.0 {
                 assert_eq!(fast.px, pc.px);
@@ -18469,6 +18477,59 @@ mod tests {
             // At 100% on whole pixels the fast preview and the grays' blit draw the same pixels, the desk too.
             if zoom == 1.0 {
                 assert_eq!(fast.px, got.px, "fast and bilinear differ at zoom={zoom} ox={ox} oy={oy}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_desk_is_black_and_white_fixed_to_the_screen() {
+        // The desk (issue #430): one black pixel at the even column of an even row in each 2x2 cell, the rest white,
+        // a quarter black; no other value, so every waveform draws it the same.
+        let n: usize = (0..4).flat_map(|y| (0..4).map(move |x| (x, y))).filter(|&(x, y)| desk_px(x, y) == 0).count();
+        assert_eq!(n, 4);
+        assert!((0..8).all(|y| (0..8).all(|x| matches!(desk_px(x, y), 0 | 255))));
+        // A row drawn from any column, odd or even, is the screen's own: a rect drawn again fits the desk around it.
+        let mut row = [7u8; 9];
+        desk_row(&mut row, 3, 4);
+        assert_eq!(row, [255, 0, 255, 0, 255, 0, 255, 0, 255]);
+        desk_row(&mut row, 3, 5);
+        assert_eq!(row, [255; 9]);
+        // Every blit draws it so wherever the page leaves the screen: the grays' blit, the fast preview (zoomed in,
+        // whose rows that read one page row are copied: the desk beside them is each row's own) and 100% on whole
+        // pixels; and a pan or a scale of the page leaves the desk's pixels as they were.
+        let mut pc = Canvas::default();
+        assert_eq!(canvas_init(&mut pc, 40, 30), 0);
+        canvas_fill(&mut pc, Rect::new(0, 0, 40, 30), 128);
+        for (zoom, ox, oy) in [(0.5f32, -30.0f32, -20.0f32), (0.75, -9.5, -7.25), (1.0, -7.0, -5.0), (2.0, -8.0, -6.0), (2.5, -7.3, 2.0)] {
+            for fast in [false, true] {
+                let mut screen = Canvas::default();
+                assert_eq!(canvas_init(&mut screen, 64, 48), 0);
+                let r = Rect::new(0, 0, 64, 48);
+                if fast {
+                    blit_canvas_fast(&mut screen, &pc, zoom, ox, oy, r);
+                } else {
+                    blit_canvas(&mut screen, &pc, zoom, ox, oy, r);
+                }
+                // (a drawn part of the rect again, from an odd column and row, draws the same pixels)
+                let mut part = screen.clone();
+                let q = Rect::new(3, 5, 31, 27);
+                if fast {
+                    blit_canvas_fast(&mut part, &pc, zoom, ox, oy, q);
+                } else {
+                    blit_canvas(&mut part, &pc, zoom, ox, oy, q);
+                }
+                assert_eq!(part.px, screen.px, "zoom={zoom} ox={ox} oy={oy} fast={fast}");
+                let mut desk = 0;
+                for y in 0..48 {
+                    for x in 0..64 {
+                        let v = screen.px[(y * screen.stride + x) as usize];
+                        if v != 128 {
+                            assert_eq!(v, desk_px(x, y), "{x},{y} zoom={zoom} ox={ox} oy={oy} fast={fast}");
+                            desk += 1;
+                        }
+                    }
+                }
+                assert!(desk > 0, "zoom={zoom} ox={ox} oy={oy}");
             }
         }
     }
@@ -19643,7 +19704,7 @@ mod tests {
         s.ox = -32.0;
         s.oy = -24.0;
         blit_view(&mut a, Rect::new(0, 0, 64, 48));
-        assert_eq!(a.screen.px[0], 205);
+        assert_eq!((a.screen.px[0], a.screen.px[1]), (desk_px(0, 0), desk_px(1, 0)));
         let pc = &ed_ref(&a).page_canvas;
         // Screen (32, 24) samples page (32.5, 24.5): its four pixels, half each way.
         let w = (0.5f32 * 255.0) as u32;
@@ -19672,52 +19733,6 @@ mod tests {
         assert!(!page_near_view(1986, 2648, 1860, 2480)); // 6.3%: a notebook from the other Scribe size
         assert!(!page_near_view(1920, 2560, 1404, 1872));
         assert!(!page_near_view(2560, 1920, 1860, 2480));
-    }
-
-    #[test]
-    fn the_desk_is_where_the_page_leaves_the_screen_less_the_toolbar() {
-        // The desk app_flush flashes where a grays refresh gives it back (editor_desk_rects): what the page leaves of
-        // the screen, the toolbar's own rect left out.
-        let opened = |w, h, pw, ph, fit: bool| {
-            let mut a = app(w, h, pw, ph);
-            a.scr = ScreenId::Editor;
-            a.settings.landscape_fit = fit;
-            let s = ed(&mut a);
-            s.open = true;
-            assert_eq!(canvas_init(&mut s.page_canvas, pw, ph), 0);
-            view_reset(&mut a);
-            a
-        };
-        // A landscape page upright: 0.75, the page's rows 542..1938, the desk above and below it; the toolbar
-        // dragged down onto the desk below takes its rect out of that piece.
-        let mut a = opened(1860, 2480, 2480, 1860, true);
-        assert_eq!(page_on_screen(&a), Rect::new(0, 542, 1860, 1396));
-        ed(&mut a).panel = Rect::new(1704, 660, 128, 1734);
-        assert_eq!(editor_desk_rects(&a), vec![
-            Rect::new(0, 0, 1860, 542),
-            Rect::new(0, 2394, 1860, 86),
-            Rect::new(0, 1938, 1704, 456),
-            Rect::new(1832, 1938, 28, 456),
-        ]);
-        // An upright page sideways, the page whole: the desk left and right, the toolbar in the right one.
-        let mut a = opened(2480, 1860, 1860, 2480, true);
-        assert_eq!(page_on_screen(&a), Rect::new(542, 0, 1396, 1860));
-        ed(&mut a).panel = Rect::new(1962, 126, 128, 1734);
-        assert_eq!(editor_desk_rects(&a), vec![
-            Rect::new(0, 0, 542, 1860),
-            Rect::new(1938, 0, 542, 126),
-            Rect::new(1938, 126, 24, 1734),
-            Rect::new(2090, 126, 390, 1734),
-        ]);
-        // None for a page that fills the screen, nor while the Pages view covers it, nor on another screen.
-        let a = opened(1860, 2480, 1860, 2480, true);
-        assert!(editor_desk_rects(&a).is_empty());
-        let mut a = opened(1860, 2480, 2480, 1860, true);
-        ed(&mut a).pv.open = true;
-        assert!(editor_desk_rects(&a).is_empty());
-        let mut a = opened(1860, 2480, 2480, 1860, true);
-        a.scr = ScreenId::Library;
-        assert!(editor_desk_rects(&a).is_empty());
     }
 
     #[test]
@@ -19899,7 +19914,7 @@ mod tests {
         let pc = ed_ref(&a).page_canvas.clone();
         let want = |x: i32, y: i32| -> u8 {
             let (px, py) = (x - 2, y - 1);
-            if (0..96).contains(&px) && (0..77).contains(&py) { pc.px[py as usize * pc.stride as usize + px as usize] } else { 205 }
+            if (0..96).contains(&px) && (0..77).contains(&py) { pc.px[py as usize * pc.stride as usize + px as usize] } else { desk_px(x, y) }
         };
         for r in [Rect::new(0, 0, 100, 80), Rect::new(0, 0, 10, 10), Rect::new(90, 70, 10, 10), Rect::new(40, 30, 10, 10), Rect::new(98, 0, 2, 80), Rect::new(0, 78, 100, 2)] {
             for fast in [false, true] {
@@ -19948,7 +19963,7 @@ mod tests {
         let pc = ed_ref(&a).page_canvas.clone();
         let want = |x: i32, y: i32| -> u8 {
             let (px, py) = (x - 2, y - 1);
-            if (0..96).contains(&px) && (0..77).contains(&py) { pc.px[py as usize * pc.stride as usize + px as usize] } else { 205 }
+            if (0..96).contains(&px) && (0..77).contains(&py) { pc.px[py as usize * pc.stride as usize + px as usize] } else { desk_px(x, y) }
         };
         let _solid = InkEdgesScope::new(InkEdges::Solid);
         for r in [Rect::new(0, 0, 100, 80), Rect::new(0, 0, 10, 10), Rect::new(90, 70, 10, 10), Rect::new(1, 0, 3, 80), Rect::new(0, 0, 100, 3)] {
@@ -20070,20 +20085,23 @@ mod tests {
                 assert!(ink_spread(&faint) > least && ink_spread(&verticals) > least, "{aw}x{ah} cut {cut}: {} {}", ink_spread(&faint), ink_spread(&verticals));
             }
             // The desk is where blit_canvas has it: around the footprint view_span gives, which the drawn paper
-            // fills (its grays alone, none of them the desk's 205).
+            // fills (a page of one gray, 128, fills it with that gray alone; the desk is its dither, desk_px).
             let (x0, x1) = view_span(s.zoom, s.ox, pw);
             let (y0, y1) = view_span(s.zoom, s.oy, ph);
-            let mut white = Canvas::default();
-            assert_eq!(canvas_init(&mut white, pw, ph), 0);
+            let mut gray = Canvas::default();
+            assert_eq!(canvas_init(&mut gray, pw, ph), 0);
+            canvas_fill(&mut gray, Rect::new(0, 0, pw, ph), 128);
             let mut desk = Canvas::default();
             assert_eq!(canvas_init(&mut desk, aw, ah), 0);
-            blit_canvas(&mut desk, &white, s.zoom, s.ox, s.oy, whole);
+            blit_canvas(&mut desk, &gray, s.zoom, s.ox, s.oy, whole);
             for y in 0..ah {
                 for x in 0..aw {
                     let i = (y * aw + x) as usize;
                     let inside = x >= x0 && x < x1 && y >= y0 && y < y1;
-                    assert_eq!(desk.px[i] == 205, !inside, "{x},{y}");
-                    assert_eq!(ruled.px[i] == 205, !inside, "{x},{y}");
+                    assert_eq!(desk.px[i], if inside { 128 } else { desk_px(x, y) }, "{x},{y}");
+                    if !inside {
+                        assert_eq!(ruled.px[i], desk_px(x, y), "{x},{y}");
+                    }
                 }
             }
         }
@@ -20341,7 +20359,7 @@ mod tests {
             let (y0, y1) = view_span(s.zoom, s.oy, ph);
             let mut want = Canvas::default();
             assert_eq!(canvas_init(&mut want, aw, ah), 0);
-            canvas_fill(&mut want, whole, 205);
+            desk_fill(&mut want, whole);
             let view = PaperView { zoom: s.zoom, ox: s.ox, oy: s.oy, foot: Rect::new(x0, y0, x1 - x0, y1 - y0) };
             assert!(paper_render_view(&mut want, k, pw, ph, 300.0, view, whole));
             let mut worked = 0;

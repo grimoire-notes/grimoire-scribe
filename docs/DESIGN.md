@@ -133,24 +133,25 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   paper, and past a quarter of the screen the editor's tick sends one Clean of where it was at the next
   pause (as the settle waits: never under a stroke). Writing adds nothing (DU turning paper black leaves
   no trace that matters), and neither do pinch zoom frames, which settle without a flash by design.
-- The desk (issue #430, app.rs `desk_given_back`, editor.rs `editor_desk_rects`, display.rs `display_desk_area`): a
-  view that does not fill the screen shows the desk around the page, gray 205 (a landscape page upright, an upright
-  page sideways or zoomed out, a page a little smaller than the screen). On the panel a mid gray comes out a shade
-  lighter or darker by the waveform that drew it last: the page's flashing refresh (GC16) draws the desk one shade,
-  and a grays refresh (GL16) that draws it back after something stood on it (the toolbar dragged, folded or moved, a
-  menu, a card or a toast gone, a pinch's fast frames) a lighter one. A vertical drag of the toolbar redrew its trail,
-  its own column, in grays at the release, and left a strip of its width above and below it (the owner, 2.4.0-beta.1).
-  On white paper nothing shows: white comes out the same under every waveform. So before a grays refresh goes out in
-  a notebook, `app_flush` asks the display for the desk pixels it gives back (the screen holds 205 there, the panel
-  shows another level: `display_desk_area`, from the Kindle's record of what it wrote, `g_shown`, as the settle reads
-  it), one box per piece of the desk (the screen less the page, less the toolbar's own rect, whose round corners show
-  the desk, and less the status bar's groups, whose minute's refresh would flash), and sends each box again right after
-  that refresh as a Clean of its own: the whole desk is last drawn by GC16, one shade. The page never flashes for it;
-  a pinch that comes back out to the desk ends with a flash of the desk it gave back. While the toolbar is dragged
-  the flash waits for the release (App.desk_owed): with Live view on, each step of a drag is a grays refresh (the
-  chip moves with the toolbar), and a flash at each would follow the finger. A platform with no record
-  answers nothing and flashes nothing. The simulator keeps the waveform that last drove each pixel
-  (`display.waves`, docs/SIM.md).
+- The desk (issue #430, editor.rs `desk_px`): a view that does not fill the screen shows the desk around the page
+  (a landscape page upright, an upright page sideways, zoomed out or a little smaller than the screen, a pinch's
+  frames). It was a flat gray, 205. On the panel a mid gray comes out a shade lighter or darker by the waveform that
+  drew it last: the page's flashing refresh (GC16) drew the desk one shade, and a grays refresh (GL16) that drew it
+  back after something stood on it (the toolbar dragged, folded or moved, a menu, a card or a toast gone, a pinch's
+  fast frames) a lighter one. A vertical drag of the toolbar redrew its trail, its own column, in grays at the
+  release, and left a strip of its width above and below it (the owner, 2.4.0-beta.1). On white paper nothing shows:
+  white comes out the same under every waveform. So the desk is pure black and white now: an ordered dither, one
+  black pixel at the even column of an even row in each 2x2 cell, a quarter black, a light gray near the old one.
+  Black and white come out the same under every waveform (DU draws them as GC16 does), so no refresh can leave a
+  strip of another shade, and nothing flashes for it: the pinch still settles without a flash, and the toolbar's drag
+  release is still a grays refresh. A flash of the desk given back after each grays refresh (a Clean per piece of
+  the desk) was built first and dropped for this (the owner: "no flashes first"). The dither is fixed to the screen's
+  pixels, not the page's, so it holds still while the page pans or a pinch scales it, and a rect drawn again fits
+  the desk around it. The finest regular pattern at that level (a period of 2 pixels) shows no texture of its own at
+  300 dpi. Live view streams the screen's pixels, the dither with them: a browser that shows the frame smaller
+  averages it (live.js areaAverage) to a gray, with a faint beat at some sizes. Exports never draw the desk (they
+  draw pages). The simulator keeps the waveform that last drove each pixel (`display.waves`) and counts a rect's
+  pixels off the dither (`display.desk`, docs/SIM.md).
 - Live stroke: each pen sample batch renders new dabs into page_canvas, recomposes the dirty
   rect, FAST refresh. On pen-up: UI refresh of the stroke bbox so pencil grays come back. A
   press on the panel before that settle settles first, so Undo and Clear answer at once.

@@ -1603,61 +1603,6 @@ pub fn display_settle_area(screen: &Canvas, r: Rect) -> Rect {
     })
 }
 
-/// display.rs display_desk_area, from g_shown as display_settle_area reads it (each row as copy_row writes it, the
-/// rotation's step and the colors as written undone), in strips of SETTLE_STRIP_ROWS rows with the pens read between
-/// them (work_pump), as a full-screen copy reads them. Nothing (no flash) while the record may not be what the panel
-/// shows: no panel, a mapping that does not cover it, or no frame known (a refresh failed, the screen turned or
-/// inverted: until a whole grayscale frame goes out); and nothing when the display's state changed between two
-/// strips. A colour panel answers too: what it may read half done is a live frame's ink, never the desk.
-pub fn display_desk_area(screen: &Canvas, r: Rect, gray: u8) -> Rect {
-    let Some((c, stamp)) = with(|s| {
-        if s.g_fd < 0 || s.g_shown.px.is_empty() || !s.g_readback || !s.g_frame_known {
-            return None;
-        }
-        let c = rect_intersect(rect_intersect(r, Rect { x: 0, y: 0, w: s.LW, h: s.LH }), Rect { x: 0, y: 0, w: screen.w, h: screen.h });
-        (!rect_is_empty(c)).then(|| (c, settle_stamp(s)))
-    }) else {
-        return RECT_EMPTY;
-    };
-    let mut found = RECT_EMPTY;
-    let mut y = c.y;
-    while y < c.y + c.h {
-        let strip_end = (y + SETTLE_STRIP_ROWS).min(c.y + c.h);
-        let part = with(|s| {
-            if settle_stamp(s) != stamp {
-                return None;
-            }
-            let stride = s.g_shown.stride as isize;
-            let shown = &s.g_shown.px;
-            let mut part = RECT_EMPTY;
-            for row in y..strip_end {
-                let (fx0, fy0) = to_fb(s, c.x, row);
-                let (fx1, fy1) = to_fb(s, c.x + 1, row);
-                let at = fy0 as isize * stride + fx0 as isize;
-                let step = (fy1 - fy0) as isize * stride + (fx1 - fx0) as isize;
-                let last = at + step * (c.w - 1) as isize;
-                if at < 0 || last < 0 || at.max(last) as usize >= shown.len() {
-                    return None;
-                }
-                let line = Rect { x: c.x, y: row, w: c.w, h: 1 };
-                let d = desk_area_by(screen, line, gray, |x, _| {
-                    let b = shown[(at + step * (x - c.x) as isize) as usize];
-                    (if stamp.flip_px { 255 - b } else { b }) >> 4
-                });
-                part = rect_union(part, d);
-            }
-            Some(part)
-        });
-        let Some(part) = part else { return RECT_EMPTY };
-        found = rect_union(found, part);
-        if strip_end - y == SETTLE_STRIP_ROWS {
-            work_pump();
-        }
-        y = strip_end;
-    }
-    found
-}
-
 // display_settle_area answered its rect whole: counted, and said in the log the first time its reason occurs (six
 // lines a session at most, each before the whole refresh that follows; the counts' own line is send_refresh's).
 fn settle_whole(s: &mut State, why: SettleWhole) {
