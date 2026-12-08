@@ -332,7 +332,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   with Smooth and in exports soft gray. Its pool is slight: a full one is `MARKER_POOL_GROW` (0.3) wider, a still
   pen's grows for `MARKER_POOL_MS` (360 ms) to `MARKER_POOL_MOST` (0.6) of one and stops, and a slow hand darkens it
   by at most `FELT_SLOW_MOST` (0.4) of one. Defaults 0.9 to 1.2 mm with the pressure, opacity 0.90 to 0.98, no
-  grain; its quick sizes 0.5, 0.8, 1.2, 2.0 and 3.5 mm. 2.4.0-beta.1 drew the same variant (1 in page files) as a
+  grain; its quick sizes 0.5, 0.8, 1.2, 2.0 and 3.5 mm. 2.4's test builds drew the same variant (1 in page files) as a
   stippled gray body pooling to near black; its strokes draw as the felt tip since (the owner's ruling of
   2026-12-08, "Reuse the 2.4 type"), and a version before 2.4 draws them with its marker's first tip, as it always
   did.

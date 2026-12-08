@@ -274,7 +274,7 @@ pub fn tool_params_default(t: ToolKind, out: &mut ToolParams) {
         TOOL_FINELINER => tp([0.2500, 0.2500, 1.0000, 1.0000, 0.0000, 1.0000, 1.0000, 0.0000, 90.0000, 0.0000, 0.0000, 0.0000, 1.0000]),
         // The felt tip (TIP_MARKER_INK, the owner's ruling of 2026-12-08): 0.9..1.2 mm with the pressure (a pressed
         // felt tip spreads a little), its core 0.90..0.98 of the way to black in a soft haze, pooling a little where
-        // the pen slows or stands (MARKER_*); broader on its side, no grain. Through 2.4.0-beta.1 (the same tip's
+        // the pen slows or stands (MARKER_*); broader on its side, no grain. In 2.4's test builds (the same tip's
         // stippled look, issue #388): 0.4..0.9 mm, a gray of gray dots at 0.45..0.85, grain 0.15. Through 2.3: a
         // constant 1.0 mm at 0.91..1.0.
         TOOL_MARKER => tp([0.9000, 1.2000, 0.9000, 0.9800, 0.0100, 1.0000, 1.0000, 0.0000, 75.0000, 1.5000, 0.0000, 0.0000, 0.5000]),
@@ -980,7 +980,7 @@ pub const TIP_CALLIGRAPHY_LEANS_LEFT: u8 = 1;
 /// dark core in a soft haze (MARKER_*, felt_profile), a little darker where the pen slows and pooling a little where it
 /// stands still, the slight pool bounded (MARKER_POOL_*), and no more dabs from a still pen's wandering samples
 /// (DWELL_*); the Ink pen's line pooling where it starts, stops and pauses; and both with smoother tails. The tip this
-/// version gives new marker and Ink pen strokes (brush_tip_current). 2.4.0-beta.1 drew the marker's as a stippled gray
+/// version gives new marker and Ink pen strokes (brush_tip_current). Test builds drew the marker's as a stippled gray
 /// body pooling to near black; its strokes draw as the felt tip since (the owner's ruling of 2026-12-08, "Reuse the
 /// 2.4 type"), and a version before 2.4 draws them with its current marker tip, variant 0. An Ink pen stroke in memory
 /// has it as its own variant 1; a page file holds that as the fineliner's TIP_FINELINER_INK_WET (store.rs), so the
@@ -1145,7 +1145,7 @@ fn pool_grow(t: ToolKind, v: u8) -> f32 {
 /// The felt tip's pool is a slight one (TIP_MARKER_INK; the owner's ruling of 2026-12-08, "dark enough with slight
 /// pooling"): a still pen's pool grows for MARKER_POOL_MS and no further, to MARKER_POOL_MOST of a full pool (its dabs
 /// that much of the way from the pen's opacity to the ink's black, and MARKER_POOL_GROW x MARKER_POOL_MOST wider than
-/// the line); a small bloom on a still tap, where 2.4.0-beta.1's stippled look grew to a full pool, half again as
+/// the line); a small bloom on a still tap, where the test builds' stippled look grew to a full pool, half again as
 /// wide, its dabs landing for as long as the pen stood. (The wet Ink pen's pool is as it was.)
 const MARKER_POOL_GROW: f32 = 0.3;
 const MARKER_POOL_MOST: f32 = 0.6;
