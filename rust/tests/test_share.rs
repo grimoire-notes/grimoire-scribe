@@ -290,6 +290,7 @@ fn the_question_asks_and_only_a_tap_after_it_was_shown_answers() {
     let mut a = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
     check!(canvas_init(&mut a.screen, 1860, 2480) == 0);
     a.settings.http_port = PORT;
+    a.settings.share_trusted = true; // (the sends here are about the question, not pairing: test_httpd and test_share_upload pair)
     share_init(&mut a);
     a.scr = ScreenId::Share;
     share_enter(&mut a);
@@ -407,6 +408,7 @@ fn share_app() -> App {
     let mut a = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
     check!(canvas_init(&mut a.screen, 1860, 2480) == 0);
     a.settings.http_port = PORT;
+    a.settings.share_trusted = true; // (the sends here are about the question, not pairing: test_httpd and test_share_upload pair)
     share_init(&mut a);
     a.scr = ScreenId::Share;
     share_enter(&mut a);
