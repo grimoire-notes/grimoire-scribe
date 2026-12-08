@@ -669,10 +669,12 @@ pub fn live_asked() -> bool {
     LIVE_LINK.load(SeqCst) == 1
 }
 
-/// The streams are on for the computer; forget the ask.
-pub fn live_began() {
+/// The streams are on for the computer; forget the ask. `now` is the tick's own reading (the one
+/// `live_idle` is asked with): starting the streams takes a while, and now_ms() here would be later
+/// than this tick's now, which the wait below reads as wrapped round to a very long time.
+pub fn live_began(now: u32) {
     LIVE_LINK.store(2, SeqCst);
-    LIVE_SEEN_MS.store(now_ms(), SeqCst);
+    LIVE_SEEN_MS.store(now, SeqCst);
 }
 
 pub fn live_running() -> bool {
@@ -686,9 +688,12 @@ pub fn live_seen(now: u32) {
     }
 }
 
-/// Nobody has watched for a while: the streams can go.
+/// Nobody has watched for a while: the streams can go. Signed, as live_poll's wait is: a reading
+/// taken before the last viewer's (a tick's now is older than what its httpd poll just stored) is
+/// no wait at all, not 49 days of it.
 pub fn live_idle(now: u32) -> bool {
-    LIVE_LINK.load(SeqCst) == 2 && now.wrapping_sub(LIVE_SEEN_MS.load(SeqCst)) > LIVE_NONE_MS
+    LIVE_LINK.load(SeqCst) == 2
+        && now.wrapping_sub(LIVE_SEEN_MS.load(SeqCst)) as i32 > LIVE_NONE_MS as i32
 }
 
 /// The computer let go of Live view (`POST /link/live/stop`): the streams go at the next tick,
@@ -865,12 +870,28 @@ mod tests {
     fn live_view_stops_when_the_computer_says_so() {
         live_ask();
         assert!(live_asked());
-        live_began();
+        live_began(1_000);
         assert!(live_running());
         live_hang_up();
         assert!(live_hung_up());
         live_forgotten();
         assert!(!live_hung_up() && !live_running() && !live_asked());
+    }
+
+    /// Just started and nobody has connected yet is not idle, however the two readings line up:
+    /// a tick reads its now before it starts the streams (which takes a moment), so a viewer's
+    /// later reading, or a start stored as the tick's own, must never wrap round into a stop at once.
+    #[test]
+    fn live_view_is_not_idle_the_tick_it_starts() {
+        live_forgotten();
+        live_ask();
+        live_began(1_000);
+        assert!(!live_idle(999));
+        assert!(!live_idle(1_000));
+        assert!(!live_idle(1_000 + LIVE_NONE_MS));
+        assert!(live_idle(1_001 + LIVE_NONE_MS));
+        live_forgotten();
+        assert!(!live_idle(1_002 + LIVE_NONE_MS));
     }
 
     #[test]
