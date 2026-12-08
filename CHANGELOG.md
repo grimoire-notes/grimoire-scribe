@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.4.0 (unreleased)
+
+- **Ink feel after 2.4.0-beta.1** (#432). A pen held still no longer darkens and spreads: charcoal, the pencils and
+  every pen but the Marker, the Ink pen and the Spray add nothing after their first touch however long the pen
+  stands, and a later pass over the spot still builds up. The Shader builds up where one stroke crosses or doubles
+  back over itself, as the Highlighter does and as two strokes do. The Marker is a felt tip: a dark core with a soft
+  haze along its edges (dots with Gray ink at Dots, soft gray with Smooth and in exports), a little darker where it
+  slows and a small bloom where it stands, which stops growing after about a third of a second. Its sizes run from
+  0.5 to 3.5 mm (five on its card: 0.5, 0.8, 1.2, 2 and 3.5), 0.9 to 1.2 mm with the pressure by default; a Marker
+  left at 2.4.0-beta.1's defaults moves to the new ones, and one with only its width changed keeps the width. Marker
+  strokes drawn with 2.4.0-beta.1 draw as the felt tip too; versions before 2.4 draw them as they always did. The
+  Spray lays its ink about 30% slower, so it takes longer to pool, every pattern alike; Spray strokes drawn with
+  2.4.0-beta.1 redraw at the new rate. Previews, cards and kept drawings are drawn again once after the update.
+
 ## 2.4.0-beta.1 (2026-12-07)
 
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a

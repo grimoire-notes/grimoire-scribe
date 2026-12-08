@@ -238,18 +238,14 @@ fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
         // (measured 2026-11-03: largest 54, worst mean 0.39 of a level over the stroke's box)
         check!(worst <= 64);
         check!(worst_mean <= 0.5);
-    } else if t == TOOL_MARKER && tip == TIP_MARKER_INK {
-        // real ink's stipple dot is all or nothing, so a coverage a hair across its threshold at a cut flips a whole
-        // dot: rare, counted (measured 2026-12-05: 3 of 857,754 px)
-        check!(px_off * 20000 <= px_all);
-        check!(worst_mean <= 0.01);
     } else if t == TOOL_CALLIGRAPHY {
         // the nib seeded at the cut (brush_tilt_for_nib): its 0.01 degree tilt (measured: largest 6)
         check!(worst <= 8);
         check!(worst_mean <= 0.05);
         check!(px_off * 500 <= px_all);
     } else {
-        // the rare one-level f32 pixel, counted
+        // the rare one-level f32 pixel, counted (real ink's marker among them since its felt tip, #432: measured
+        // 2026-12-08, 109 of 814,773 px, largest 1; its stippled look of 2.4.0-beta.1 flipped a whole dot at a cut)
         check!(worst <= 2);
         check!(px_off * 2000 <= px_all);
     }

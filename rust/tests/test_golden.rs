@@ -246,12 +246,12 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // left out), 0x8b30_ce52_91ef_6bb2 for #406; this is the merged renderer's, as test_golden measures it, with #418's Gray ink, which
 // leaves it as it is: 0x51d6_9aa9_e6d1_3856 while the hidden layer was left out, 0x9a43_4840_f2f6_80c5 before #406's
 // cells merged.) Recorded again for 2.4.0 (issue #432, the owner's rulings of 2026-12-08; 0xf4ad_2f70_c60e_168e
-// before): the marker's felt tip (variant 7), which the ink page draws in a row of its own since, and its new defaults,
-// which its other rows (variants 0 and 1) are drawn with. (The Shader's passes and the still pen, brush.rs WASH_* and
-// DWELL_*, of the same issue, are not why: no row goes back over itself, and none stands still but the pooling rows and
-// the Spray's.) And again for the Spray's rate (#432, SPRAY_PER_MS 0.45 to 0.32; 0x2584_d102_948e_747e before), whose
-// rows on the ink page lay fewer blots since.
-const K_RENDER_FINGERPRINT: u64 = 0xe654_736d_e795_24a1;
+// before, 2.4.0-beta.1's): the marker's real-ink row (variant 1) drawn as the felt tip, its rows drawn with its new
+// defaults, and the Spray's rows at its new rate (SPRAY_PER_MS 0.32), fewer blots. (The Shader's passes and the still
+// pen, brush.rs WASH_* and DWELL_*, of the same issue, are not why: no row goes back over itself, and none stands
+// still but the pooling rows and the Spray's. The issue's branch had 0x2584_d102_948e_747e and 0xe654_736d_e795_24a1
+// while the felt tip was a variant of its own, never released.)
+const K_RENDER_FINGERPRINT: u64 = 0xffe5_23a2_dae4_7abc;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();

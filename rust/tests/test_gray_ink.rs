@@ -180,7 +180,7 @@ fn the_gate_and_the_rule() {
     for tip in [TIP_HIGHLIGHTER_VERTICAL, TIP_HIGHLIGHTER_HORIZONTAL] {
         check!(brush_ink_dots(TOOL_HIGHLIGHTER, tip, &params(TOOL_HIGHLIGHTER), 0));
     }
-    // the marker's first tip is a solid pen (Ink edges' alone); its real-ink tip is Dots's (stippled: never Solid), at
+    // the marker's first tip is a solid pen (Ink edges' alone); its real-ink tip is Dots's (a felt tip: never Solid), at
     // any darkness, and still pools (brush_pools)
     check!(brush_ink_solid(TOOL_MARKER, TIP_FIRST, &params(TOOL_MARKER), 0) && !brush_ink_dots(TOOL_MARKER, TIP_FIRST, &params(TOOL_MARKER), 0));
     let mut dark_marker = params(TOOL_MARKER);
@@ -940,35 +940,29 @@ fn dots_survive_a_paste() {
     }
 }
 
-// The marker's real ink in dots (the owner's ruling of 2026-12-07): a marker stroke, quick, then still for 600 ms,
-// then quick again. With its stippled tip (TIP_MARKER_INK, 2.4.0-beta.1's, at that build's defaults: its strokes keep
-// their look) its body is dots (0 or white, nothing else: no gray for the pause after writing to send again), its pool
-// is denser black than its quick body by far, and the middle of a full pool lands black. With the felt tip, new
-// strokes' since (TIP_MARKER_FELT, at the defaults: the owner's ruling of 2026-12-08), dots too: its core nearly all
-// black already, its slight pool all but black, and the haze beside the core sparse dots, neither white nor its core.
+// The marker's real ink in dots (the owner's rulings of 2026-12-07 and 2026-12-08): a marker stroke at the defaults,
+// its felt tip (TIP_MARKER_INK), quick, then still for 600 ms, then quick again. It is dots (0 or white, nothing else:
+// no gray for the pause after writing to send again): its core nearly all black already, its slight pool all but
+// black, and the haze beside the core sparse dots, neither white nor its core. (2.4.0-beta.1 drew the same variant as
+// a stippled gray body whose pool was denser black by far.)
 fn the_marker_pools_in_dots() {
     let (w, h) = (360, 200);
-    let beta1 = ToolParams { size_min_mm: 0.4, size_max_mm: 0.9, opacity_min: 0.45, opacity_max: 0.85, grain: 0.15, ..params(TOOL_MARKER) };
-    let mut stippled = stroke_new(TOOL_MARKER, &beta1, 41);
-    stippled.ext[2] = (stippled.ext[2] & 0xF0) | TIP_MARKER_INK;
     let mut felt = stroke_new(TOOL_MARKER, &params(TOOL_MARKER), 41);
     stroke_mark_tip(&mut felt);
-    check!(stroke_tip(&felt) == TIP_MARKER_FELT && stroke_may_be_dots(&felt) && stroke_may_be_dots(&stippled));
-    for s in [&mut stippled, &mut felt] {
-        let mut t = 0u32;
-        let mut put = |s: &mut Stroke, x: f32, dt: u32| {
-            t += dt;
-            stroke_append(s, &PenSample { x, y: 100.0, pressure: 0.6, t_ms: t, ..Default::default() }, DPI);
-        };
-        for k in 0..20 {
-            put(s, 30.0 + 6.0 * k as f32, 4);
-        }
-        for _ in 0..12 {
-            put(s, 150.0, 50);
-        }
-        for k in 1..20 {
-            put(s, 150.0 + 8.0 * k as f32, 4);
-        }
+    check!(stroke_tip(&felt) == TIP_MARKER_INK && stroke_may_be_dots(&felt));
+    let mut t = 0u32;
+    let mut put = |s: &mut Stroke, x: f32, dt: u32| {
+        t += dt;
+        stroke_append(s, &PenSample { x, y: 100.0, pressure: 0.6, t_ms: t, ..Default::default() }, DPI);
+    };
+    for k in 0..20 {
+        put(&mut felt, 30.0 + 6.0 * k as f32, 4);
+    }
+    for _ in 0..12 {
+        put(&mut felt, 150.0, 50);
+    }
+    for k in 1..20 {
+        put(&mut felt, 150.0 + 8.0 * k as f32, 4);
     }
     let share = |c: &Canvas, x0: i32, x1: i32, y0: i32, y1: i32| {
         let mut n = 0;
@@ -982,17 +976,8 @@ fn the_marker_pools_in_dots() {
         black as f64 / n as f64
     };
     for l in DOTS {
-        let mut c = canvas(w, h);
-        draw(&mut c, &stippled, l, None);
-        check!(c.px.iter().all(|&v| v == 0 || v == 255) && c.px.contains(&0));
-        let body = share(&c, 50, 120, 97, 104);
-        let pool = share(&c, 147, 154, 97, 104);
-        check!(pool >= body + 0.3 && pool >= 0.9);
-        if pool < body + 0.3 || pool < 0.9 {
-            eprintln!("  the stippled marker at {l:?}: its pool {pool:.3} black, its body {body:.3}");
-        }
-        // (the felt tip at 0.6: 1.08 mm, a radius of 6.4 px about y 100; its core the six rows within 2.5 px of it, its
-        // haze the two rows 4.5 and 5.5 px out on either side)
+        // (at 0.6: 1.08 mm, a radius of 6.4 px about y 100; its core the six rows within 2.5 px of it, its haze the two
+        // rows 4.5 and 5.5 px out on either side)
         let mut c = canvas(w, h);
         draw(&mut c, &felt, l, None);
         check!(c.px.iter().all(|&v| v == 0 || v == 255) && c.px.contains(&0));

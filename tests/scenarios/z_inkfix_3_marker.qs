@@ -5,14 +5,15 @@
 # settings: panel_tools=marker
 # settings: current_tool=7
 # settings: draw_tool=7
-# The marker's felt tip (2.4, the owner's ruling of 2026-12-08; brush.rs TIP_MARKER_FELT, MARKER_*), with Gray ink
+# The marker's felt tip (2.4, the owner's ruling of 2026-12-08; brush.rs TIP_MARKER_INK, MARKER_*), with Gray ink
 # at Smooth: its quick sizes run 0.5 to 3.5 mm, 1.2 mm in the middle and in use (its default). A line is a dark
 # core in a soft haze: along its middle every pixel dark, and beside the core a band of light gray that
 # display.inked counts and display.dark does not. Held still a second it blooms a little, darker and a little
-# wider than the line; held three seconds the bloom is no bigger. New strokes take the felt tip, variant 7.
-# Through 2.4.0-beta.1 its sizes ran 0.45 to 1.8 mm (0.9 the default), its line was a gray of random dots, and a
-# held pen pooled half again as wide for as long as it stood. (With Gray ink at Dots its haze is sparse dots on
-# the stroke's own screen, which follows its seed and so the pen's time: test_gray_ink and test_real_ink.)
+# wider than the line; held three seconds the bloom is no bigger. New strokes take real ink's variant 1, the one
+# 2.4.0-beta.1 drew with, which draws as the felt tip since. Through 2.4.0-beta.1 its sizes ran 0.45 to 1.8 mm
+# (0.9 the default), its line was a gray of random dots, and a held pen pooled half again as wide for as long as
+# it stood. (With Gray ink at Dots its haze is sparse dots on the stroke's own screen, which follows its seed and
+# so the pen's time: test_gray_ink and test_real_ink.)
 # rust-only
 wait 3600
 clock 1700000000
@@ -45,7 +46,7 @@ expect editor.quicksize is 0
 pen line 300 700 1300 700 100 0.55 0.55
 pen leave
 wait 2000
-expect editor.stroke_tip is 7
+expect editor.stroke_tip is 1
 expect display.dark.500.698.600.5 is 3000
 expect display.dark.500.680.600.40 is 4200
 expect display.inked.500.680.600.40 is 6600
