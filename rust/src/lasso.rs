@@ -517,6 +517,28 @@ const SHOWN_STEP: f32 = 2.0;
 /// Half the width of the strip across a stroke a place is judged by, px (ink_shows): with places SHOWN_STEP apart,
 /// the strips of a stretch meet.
 const ACROSS_HALF: f32 = 1.0;
+/// How a place is looked at (ink_shows): the strip's half width along the stroke, and the least radius of the disc
+/// around a sample of its spine, px.
+#[derive(Clone, Copy)]
+struct Look {
+    along: f32,
+    near: f32,
+}
+/// A stroke drawn in grays: the strip ACROSS_HALF wide each way, the disc the ink's own.
+const LOOK_PLAIN: Look = Look { along: ACROSS_HALF, near: 0.0 };
+/// A stroke drawn in dots (Gray ink at Dots, #418: brush.rs dots_black): its ink is the black pixels of an 8x8 ordered
+/// dither, and a light gray's are a few of each 64, columns and rows apart. A strip two pixels wide, or the disc of a
+/// thin stroke, could hold none of them where the ink is whole (issue #427: the highlighter on one screen of seven, a
+/// stroke's screen chosen by its seed), and a place where erasing reaches was judged erased there: a run of a few
+/// pixels was left beside the cut, its band over the cut. Eight pixels along the stroke, and a disc nine across, take
+/// every column and row of the dither, so whole ink shows wherever it is looked at.
+const LOOK_DOTS: Look = Look { along: 4.0, near: 4.5 };
+
+/// Whether ink stroke s is drawn in dots now (Gray ink at Dots, #418), as the page's renderer draws it (page.rs
+/// stroke_dots, with the tip it is drawn with): the page canvas the halo is judged by is drawn under the same setting.
+fn stroke_drawn_in_dots(s: &Stroke) -> bool {
+    gray_ink() == GrayInk::Dots && stroke_may_be_dots(s)
+}
 
 /// A place a stroke's halo is judged at (stroke_shown_runs): one of its spine's samples, or one between two of
 /// them; with the spine's direction there (a unit vector), or none where the spine does not move (a dot).
@@ -590,10 +612,12 @@ fn places_between(a: &Sample, b: &Sample, reached: &dyn Fn(&Sample) -> bool) -> 
 /// each way and a pixel along) and, at a sample of the spine, near it (the pixels within its ink's radius, as dark
 /// as one black pixel in all: a faint pixel or two an eraser's soft rim leaves is not ink), leaving out the pixels
 /// one of those erase strokes covers with its hard core, where none of its ink is left (ink drawn there after the
-/// erasing, or under a scoped floor, is another stroke's) (ink_shows). So ink erased by several passes of a small
-/// eraser, by a pass wider than one but not the other, by passes a resize moved apart, or cut across by a pass
-/// narrower than the ink is wide (nothing shows across the stroke in the cut, though its ink either side is within
-/// the ink's radius of the cut's middle) is judged by what the page shows, as the page renderer erased it.
+/// erasing, or under a scoped floor, is another stroke's) (ink_shows). Ink drawn in dots (Gray ink at Dots) is looked
+/// at over its dither's whole period: four pixels along each way, and a disc nine across at least (LOOK_DOTS). So ink
+/// erased by several passes of a small eraser, by a pass wider than one but not the other, by passes a resize moved
+/// apart, or cut across by a pass narrower than the ink is wide (nothing shows across the stroke in the cut, though its
+/// ink either side is within the ink's radius of the cut's middle) is judged by what the page shows, as the page
+/// renderer erased it.
 pub fn stroke_shown_runs(p: &Page, f: Option<&FloorTable>, s: &Stroke, i: usize, dpi: f32, erasers: &Erasers, d: &Drawn) -> Option<VisibleRuns> {
     let c = d.canvas;
     // (a Spray stroke's ink is a cloud with gaps by design, so "ink across the stroke here" says nothing of it: the
@@ -615,7 +639,9 @@ pub fn stroke_shown_runs(p: &Page, f: Option<&FloorTable>, s: &Stroke, i: usize,
     let reached = |q: &Sample| q.x.is_finite() && q.y.is_finite() && near.iter().any(|&k| erasers.reaches(p, k, q, dpi));
     // (a sample: near it, within its ink's radius, as dark as one black pixel in all, and across it, any pixel of
     // its strip; a place between samples: across it)
-    let judge = |w: &Place| reached(&w.q) && (near.iter().any(|&k| erasers.hides(p, k, &w.q, dpi)) || !ink_shows(d, &w.q, w.dir, &covered, if w.spine { d.mass } else { 0 }));
+    // (ink drawn in dots looked at over the dither's whole period)
+    let look = if stroke_drawn_in_dots(s) { LOOK_DOTS } else { LOOK_PLAIN };
+    let judge = |w: &Place| reached(&w.q) && (near.iter().any(|&k| erasers.hides(p, k, &w.q, dpi)) || !ink_shows(d, &w.q, w.dir, look, &covered, if w.spine { d.mass } else { 0 }));
     let samples = spine_places(&spine(s, dpi));
     let shown: Vec<bool> = samples.iter().map(|w| !judge(w)).collect();
     // between two samples that both show, places close enough that a cut passing between them has one inside it
@@ -638,7 +664,8 @@ pub fn stroke_shown_runs(p: &Page, f: Option<&FloorTable>, s: &Stroke, i: usize,
     // a run beside what is hidden ends where its ink stops, less the ink's radius, as a stroke's own end does: the
     // halo's band reaches that far past it, and from a place whose ink only meets the edge of an erased gap it
     // stood that much further in (a narrow gap, a small eraser's, looked bridged)
-    let centre = |x: f32, y: f32| ink_shows(d, &Sample { x, y, len: 0.0, r: 1.0 }, None, &covered, d.mass);
+    // (at its centre, whatever the ink: in dots the walk goes on to the first dot there, further from the gap)
+    let centre = |x: f32, y: f32| ink_shows(d, &Sample { x, y, len: 0.0, r: 1.0 }, None, LOOK_PLAIN, &covered, d.mass);
     let at = |w: &Place| (w.q.x, w.q.y);
     let mut out: VisibleRuns = Vec::new();
     let mut k = 0;
@@ -703,19 +730,22 @@ fn end_at_ink(run: Vec<(f32, f32, f32)>, past: (f32, f32), centre: &dyn Fn(f32, 
 
 /// Whether the page drawn (d) shows ink at sample q, counting pixels darker than the paper by more than `d.shows`
 /// levels, those `covered` leaves out aside: near it, with `mass` above 0 (the pixels whose centres are within q's
-/// ink radius and half a pixel of it, by the levels past that, `mass` darker in all), and across it, with the
-/// spine's direction there (`dir`: any such pixel within the ink's radius and half a pixel of q and within
-/// ACROSS_HALF of the line through it square to that direction: the ink across the stroke at q, not its ink either
-/// side of a cut narrower than the ink is wide); both when both are asked. One pass over the pixels for the two.
-fn ink_shows(d: &Drawn, q: &Sample, dir: Option<(f32, f32)>, covered: &dyn Fn(f32, f32) -> bool, mass: i32) -> bool {
+/// ink radius and half a pixel of it, or look.near if that is more, by the levels past that, `mass` darker in all),
+/// and across it, with the spine's direction there (`dir`: any such pixel within the ink's radius and half a pixel of
+/// q and within look.along of the line through it square to that direction: the ink across the stroke at q, not its
+/// ink either side of a cut narrower than the ink is wide); both when both are asked. One pass over the pixels for
+/// the two.
+fn ink_shows(d: &Drawn, q: &Sample, dir: Option<(f32, f32)>, look: Look, covered: &dyn Fn(f32, f32) -> bool, mass: i32) -> bool {
     let c = d.canvas;
     let rr = q.r + 0.5;
+    let rd = rr.max(look.near);
+    let along = look.along;
     let near = mass > 0;
     // (how far it looks each way: the disc's box, the strip's, or both)
-    let (mut hx, mut hy) = if near { (rr, rr) } else { (0.0f32, 0.0f32) };
+    let (mut hx, mut hy) = if near { (rd, rd) } else { (0.0f32, 0.0f32) };
     if let Some((ux, uy)) = dir {
-        hx = hx.max(uy.abs() * rr + ux.abs() * ACROSS_HALF);
-        hy = hy.max(ux.abs() * rr + uy.abs() * ACROSS_HALF);
+        hx = hx.max(uy.abs() * rr + ux.abs() * along);
+        hy = hy.max(ux.abs() * rr + uy.abs() * along);
     }
     let (x0, x1) = (((q.x - hx).floor() as i32).max(0), ((q.x + hx).ceil() as i32).min(c.w - 1));
     let (y0, y1) = (((q.y - hy).floor() as i32).max(0), ((q.y + hy).ceil() as i32).min(c.h - 1));
@@ -737,8 +767,8 @@ fn ink_shows(d: &Drawn, q: &Sample, dir: Option<(f32, f32)>, covered: &dyn Fn(f3
             let cx = x as f32 + 0.5;
             let (vx, vy) = (cx - q.x, cy - q.y);
             // (what this pixel could still count for)
-            let in_disc = near && seen < mass && vx * vx + vy * vy <= rr * rr;
-            let in_strip = !across && dir.is_some_and(|(ux, uy)| (vx * ux + vy * uy).abs() <= ACROSS_HALF && (vy * ux - vx * uy).abs() <= rr);
+            let in_disc = near && seen < mass && vx * vx + vy * vy <= rd * rd;
+            let in_strip = !across && dir.is_some_and(|(ux, uy)| (vx * ux + vy * uy).abs() <= along && (vy * ux - vx * uy).abs() <= rr);
             if !in_disc && !in_strip {
                 continue;
             }
