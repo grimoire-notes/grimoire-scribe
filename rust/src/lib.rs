@@ -93,6 +93,7 @@ pub mod history;
 pub mod lasso; // lasso select, copy, cut, paste, move (the pure part)
 pub mod lasso_live; // the lasso's live selection preview (the pure part)
 pub mod clipboard; // root/clipboard.qpg
+pub mod stickers; // root/stickers/: saved lasso selections, placed again (2.4, issue #403)
 pub mod shape;
 pub mod graph;
 pub mod musicbuild;
@@ -117,6 +118,9 @@ pub mod dispmenu;
 pub mod editor;
 pub mod erasersample; // header only (the bytes are in assets.rs)
 pub mod findsheet; // the Find sheet: go to a page by its number or name (Rust only, the Index's phase 1)
+pub mod textedit; // the multi-line text engine of text notes: buffer, caret, selection, layout (Rust only, #405)
+pub mod notemd; // basic markdown of text notes: headings, lists, tasks, bold (Rust only, #405)
+pub mod textnote; // the text note screen: a .md or .txt typed and read (Rust only, #405)
 pub mod fsview; // one storage layer: the walk, zones, listing and stats of the Kindle's storage (2.1), and its writes in Grimoire's folders (2.2)
 pub mod home; // the home folder: settings.ini's home= read strictly, and what it names (2.2)
 pub mod httpd;
@@ -127,6 +131,9 @@ pub mod linkbar; // the Links bar: the page's links as numbered rows (Rust only,
 pub mod linkcard; // the long-press card: what a held link (or bar row) can do (Rust only, the Index's phase 2)
 pub mod popout; // one popout: a card anchored beside what was held, its place (2.1, DESIGN.md "One popout")
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
+pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
+pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
+pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
 pub mod live;
 pub mod live_keys;
 pub mod pagesview;
@@ -218,12 +225,16 @@ pub mod prelude {
     pub use crate::lasso::*;
     pub use crate::lasso_live::*;
     pub use crate::clipboard::*;
+    pub use crate::stickers::*;
     pub use crate::linkoutline::*;
     pub use crate::light::*;
     pub use crate::linkbar::*;
     pub use crate::linkcard::*;
     pub use crate::popout::*;
     pub use crate::quicksize::*;
+    pub use crate::savedpens::*;
+    pub use crate::stickersheet::*;
+    pub use crate::pixelart::*;
     pub use crate::live::*;
     pub use crate::musicbuild::*;
     pub use crate::nav::*;

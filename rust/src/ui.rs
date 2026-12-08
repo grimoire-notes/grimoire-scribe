@@ -116,10 +116,14 @@ pub enum IconKind {
     Wifi = 76,
     Bluetooth = 77,
     Keyboard = 78,
+    /// The Spray tool (2.4, Rust only, issue #388)
+    Spray = 79,
+    /// The Shader tool (2.4, Rust only, issue #400)
+    Shader = 80,
 }
 impl IconKind {
     /// ICON_COUNT
-    pub const COUNT: usize = 79;
+    pub const COUNT: usize = 81;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -324,7 +328,7 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
     k[IconKind::Brightness as usize] = 0xF00DF; // md-brightness_6
     k[IconKind::Invert as usize] = 0xF0301; // md-invert_colors
     k[IconKind::Fountain as usize] = 0xF0D12; // md-fountain_pen (the whole pen)
-    k[IconKind::InkPen as usize] = 0xF0F49; // md-draw
+    k[IconKind::InkPen as usize] = 0xF06D3; // md-feather (a quill: the owner, 2026-12-05, issue #388)
     k[IconKind::Marker as usize] = 0xF0648; // md-grease_pencil
     k[IconKind::Up as usize] = 0xF0143; // md-chevron_up
     k[IconKind::Down as usize] = 0xF0140; // md-chevron_down
@@ -367,12 +371,14 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
     k[IconKind::Wifi as usize] = 0xF05A9; // md-wifi
     k[IconKind::Bluetooth as usize] = 0xF0339; // md-link_variant (the closest glyph in the subset)
     k[IconKind::Keyboard as usize] = 0xF0570; // md-view_grid (the subset has no keyboard glyph)
+    k[IconKind::Spray as usize] = 0xF0665; // md-spray (a spray can and its mist)
+    k[IconKind::Shader as usize] = 0xF1813; // md-brush_variant (a broad flat brush, for the wash)
     k
 };
 
 /// The icon for a drawing tool (ToolKind value).
 pub fn ui_tool_icon(tool: i32) -> IconKind {
-    const K: [IconKind; 11] = [
+    const K: [IconKind; 13] = [
         IconKind::Pencil,
         IconKind::MechPencil,
         IconKind::Ballpoint,
@@ -384,6 +390,8 @@ pub fn ui_tool_icon(tool: i32) -> IconKind {
         IconKind::Charcoal,
         IconKind::Calligraphy,
         IconKind::InkPen,
+        IconKind::Spray,
+        IconKind::Shader,
     ];
     const _: () = assert!(K.len() == TOOL_COUNT, "an icon for every tool");
     if tool >= 0 && (tool as usize) < K.len() {
@@ -591,6 +599,19 @@ pub fn ui_button_need_w(h: i32, icon: IconKind, label: &str, st: ButtonStyle) ->
     let in_h = h - 2 * ui_px(8.0);
     let ts = if icon != IconKind::None { icon_label_px(in_h) } else { text_label_px(in_h) };
     font_measure(FontFace::Caps, ts, label) + 2 * label_inset(carved(ui_px(90.0), h), st)
+}
+/// The width a button h px tall (and at least 90 px wide) needs to show its label alone whole at the small size, on
+/// the two lines a label too long for its button takes (ui_text): the label on one line, or broken at the space that
+/// leaves the longer line shortest, with the label's insets. For a row that shares its width by what its labels need
+/// (the selection's bar's second row, select.rs), so that a translation that goes on two lines cuts no word.
+pub fn ui_button_two_line_w(h: i32, label: &str, st: ButtonStyle) -> i32 {
+    if label.is_empty() {
+        return 0;
+    }
+    let px = text_label_px(h - 2 * ui_px(8.0)).min(ui_small_size());
+    let m = |t: &str| font_measure(FontFace::Caps, px, t.trim());
+    let best = label.match_indices(' ').map(|(i, _)| m(&label[..i]).max(m(&label[i + 1..]))).fold(m(label), i32::min);
+    best + 2 * label_inset(carved(ui_px(90.0), h), st)
 }
 
 // ---- rows and lists: the one Settings row design ----
@@ -1219,7 +1240,7 @@ pub const TAP_SLOP_MM: f32 = 5.0;
 /// How long a finger (or the nib) is held still on a control before the hold offers that control's choices
 /// (DESIGN.md, One hold): a link's card, the finger lasso and a paste, the toolbar's and the Pages view's +
 /// (the count pad), a tile's card, a Links bar row's card, a Buttons or Gestures row, a package's PRESS (kithost.rs
-/// KitPointer). Every touch hold reads this one constant, so none can drift from the others (rust/tests/test_ui.rs
+/// KitPointer), a saved pen in the tool picker (its Rename and Delete, 2.4). Every touch hold reads this one constant, so none can drift from the others (rust/tests/test_ui.rs
 /// checks the sites). Not a touch hold, so not this: the pen dwell for shapes (a setting), the pen button's 1200
 /// ms, the power key's 4 s and the keyboard's repeat.
 pub const HOLD_MS: u32 = 600;
@@ -1330,7 +1351,9 @@ mod tests {
         assert_eq!(ui_tool_icon(3), IconKind::Eraser);
         assert_eq!(ui_tool_icon(9), IconKind::Calligraphy);
         assert_eq!(ui_tool_icon(10), IconKind::InkPen);
-        assert_eq!(ui_tool_icon(11), IconKind::Pencil);
+        assert_eq!(ui_tool_icon(11), IconKind::Spray);
+        assert_eq!(ui_tool_icon(12), IconKind::Shader);
+        assert_eq!(ui_tool_icon(13), IconKind::Pencil);
         assert_eq!(ui_tool_icon(-1), IconKind::Pencil);
         assert_eq!(K_ICON_CP[IconKind::None as usize], 0);
         assert!(K_ICON_CP[1..].iter().all(|&cp| cp != 0));

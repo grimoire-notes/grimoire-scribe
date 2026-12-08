@@ -14,8 +14,9 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 2. Library: see notebooks, create notebooks, come back to them later (reopens at the last page).
 3. Native pen: Scribe pen over the Wacom EMR digitizer (evdev), pressure + tilt, eraser end.
 4. Drawing tools (three at first, nine now: pencil, mechanical pencil, charcoal, ballpoint,
-   Ink pen, marker, fountain pen, calligraphy pen, highlighter; the Ink pen took the fineliner's
-   place in 2.3.0-beta.2, and is the default tool). Each tool has its OWN
+   Ink pen, marker, Spray, calligraphy pen, highlighter; the Ink pen took the fineliner's
+   place in 2.3.0-beta.2, and is the default tool, and the Spray the fountain pen's in 2.4; the
+   highlighter has a second tip since 2.4, the Shader, #400, a tool of its own in memory). Each tool has its OWN
    tweakable pressure and tilt sensitivity (plus width/darkness ranges).
 5. A floating side panel: draggable, collapses into a small box on a click, expands on a
    click. Holds tools, undo/redo, pages, paper, pen settings, back to library.
@@ -292,8 +293,10 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   more grain than the marker's own 0.15,
   `SOLID_GRAIN_MOST`, and no Tilt lightens), no colour of a palette (a stroke's ext[0] 0), and a darkest ink of
   black or a dark gray (`255 - (255 - ink) * max(opacity_min, opacity_max) <= 64`): at the defaults the
-  ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen, never the highlighter, the eraser or an erase
-  stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
+  ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen, never the highlighter, the Shader, the eraser
+  or an erase stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). Since 2.4 (#418) the
+  rule first asks the per-stroke gate it shares with Gray ink (`brush_ink_ruled`, below), which also leaves out pixel
+  art's cells. A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
   64 px copied from the canvas as the stroke first reaches them), by the deposit's very arithmetic, and a pixel
   of the canvas becomes 0 once that is 16 (`SOLID_STEP`) or more below what the pixel was before the stroke;
   every other pixel keeps its value, so nothing is lightened and a pencil line or a highlight beside the stroke
@@ -320,10 +323,111 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   changes, at a start or as the Library opens, so until then the Library shows a notebook's card as it was drawn
   under the other setting. A change made over an open notebook drops its undo patches and the pages kept in
   memory and draws its page again at once (editor.rs `editor_ink_edges_changed`).
+- Wash (the Shader, 2.4, #400; brush.rs `stamp_wash`): a broad, soft, see-through gray for shading and tone. The
+  screens offer the Shader as the highlighter's second tip (`HIGHLIGHTER_TIPS`, the highlighter's sizes card, Quick
+  sizes); in memory it is a tool of its own (`TOOL_SHADER`): its strokes, its own Pen feel (`shader.*`), the pen in
+  use. Each
+  pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a` (the
+  deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half of
+  its radius (the soft edge) and the paper's tooth when the stroke has grain. The pixel keeps the darker of what it
+  holds and that, so a stroke that goes back over itself never darkens itself (the "before" is the stroke's own
+  `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read), while a
+  second stroke over the first multiplies again: two passes give about `255 * (1 - a)^2`, and black under the wash
+  stays black. The result lands on the panel's 16 grays (multiples of 17): the 8x8 ordered dither (`halftone_at`)
+  picks one of the two nearest levels at each pixel, so a wash has no bands on e-ink and its pattern is fixed to the
+  page. Taking the darker of the two does not depend on the order the dabs come in, so the wash is the same live,
+  replayed, whole, in tiles, in compaction's pieces and from either half of a stroke. Defaults: 4.0 to 5.6 mm with
+  the pressure, opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the
+  way to black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`, as the stippled marker's
+  dots); with Gray ink at Dots its wash is dots (Gray ink, below). The lasso judges a Shader stroke whole
+  (`stroke_cuttable`): its pieces would be strokes of their own, which
+  darken each other where they meet. Its round tip keeps its variant when turned. White ink with the Shader is the
+  highlighter's white (its texture and tip: an erase stroke records a texture by page tool id, FORMAT.md); a soft
+  round white wash waits for the owner (docs/BACKLOG.md).
+- Gray ink (2.4, #418; Settings > Pen, the row after Ink edges, settings.ini `gray_ink`): Dots, the default (a fresh
+  install and an update alike: a settings.ini without the line reads as Dots), or Smooth, every stroke as 2.3 drew it.
+  With Dots every stroke Ink edges does not draw Solid lands on the page as black dots, with no second pass: its live
+  frames already put on the panel what the page holds, and the pause after writing sends nothing (the settle is judged
+  against the panel's record, editor.rs `settle_solid`, as with Ink edges at Solid; the probe `editor.settles_quiet`
+  counts it). The owner's rulings (2026-12-07): every stroke in dots but ink feel's ("dot feel on everything that's not
+  ink feel"), overlaps that build up darker ("let overlaps build up darker"), and the option kept.
+  - Which strokes: one per-stroke gate for both settings, brush.rs `brush_ink_ruled(t, tip, colour, rule)`, its
+    exclusions written there alone. Under both settings it leaves to Smooth the eraser and erase strokes (they restore,
+    below), a tool this build does not know, a colour of a palette (a stroke's ext[0] not 0), and pixel art's cells
+    (`brush_cells`: the ballpoint's tip variant 1, #406, exact grays by design, and their white runs, which are erase
+    strokes; the one place either setting leaves them out, page.rs `stroke_ruled`). Under Dots alone it leaves out ink
+    feel (`brush_ink_feel`): the Ink pen's wet tip (`TIP_INK_PEN_WET`, the fineliner's variant 2 in files,
+    `TIP_FINELINER_INK_WET`, #388) and the Spray, every pattern (the marker's variants 2 to 6 in files), its blots its
+    own dots already. Those draw as Smooth does; Ink edges keeps its own rule for them (the wet Ink pen Solid at the
+    defaults, the Spray never). Dots's rule, `brush_ink_dots`, is every stroke the gate takes for Dots that
+    `brush_ink_solid` does not: at the defaults the pencils, charcoal, the highlighter (every tip), the Shader and the
+    marker's real-ink tip (`TIP_MARKER_INK`, the marker's variant 1 in page files: stippled, so never Solid), and any
+    pen turned down to a light gray or given grain or Tilt lightens. The marker's real ink still pools
+    (`brush_pools`, which says what pools and is not the gate): a slow hand's darker body is denser dots, and a pool,
+    near black, lands almost all black. A solid pen's stroke follows Ink edges alone (the marker's first tip among
+    them, Solid at the defaults).
+  - The dither: an 8x8 ordered dither indexed by page pixel (x mod 8, y mod 8), each stroke its own of seven screens
+    (brush.rs `DOTS_SCREENS`; the first is `HALFTONE`, the table of the Spray's halftone, the Shader's levels and page.rs
+    `OPACITY_DITHER`). A dotted stroke is the solid deposit with a threshold per pixel: it keeps its Smooth values in
+    its `SolidShadow`, and a pixel that was `was` before the stroke becomes 0 once its Smooth value `sm` is at or below
+    `(b + 0.5) / 64` of `was`, b its screen's entry there (`sm * 128 <= (2b + 1) * was`, `dots_black`); every other
+    pixel keeps its value.
+    Over white the share of black pixels is the share of the way Smooth went toward black; over a ruled line or a
+    picture, the share of the way from that gray, so a stroke darkens a line no more than Smooth would. A pixel the
+    stroke leaves as it was is never black. The Shader judges its wash's gray before its 16 panel grays (`stamp_wash`):
+    those levels are a dither of their own on the page's screen, and the dots would keep only their steps. So a wash's
+    share of black is its coverage, a light one sparse dots, a firmer one denser.
+  - Overlaps (the owner's ruling of 2026-12-07, "let overlaps build up darker"): with one screen for every stroke, a
+    second stroke of a gray over the first met the same threshold at each pixel and added no dot, where Smooth darkens.
+    Each screen is made as `HALFTONE` is, each of an entry's six bits the parity of some of the bits of (x mod 8,
+    y mod 8) (`DOTS_SCREEN_FORMS`), so every entry comes once a tile and a stroke alone has the share of black it had;
+    and any two screens are independent in their upper three bits (in a tile the 64 pixels give each pair of eighths
+    once). So two strokes of a gray s on two screens leave 1 - (1 - s)^2 of the pixels black where they cross, Smooth's
+    composite, exactly at every eighth and within 0.06 at every level (test_gray_ink: 0.468 for Smooth's 0.447 at 30%,
+    0.698 for 0.673 at 50%), and a second Shader pass darkens as Smooth's does. Seven is as many as such a set goes
+    before its screens turn into stripes (the six besides `HALFTONE` are dispersed: below half black, a quarter of
+    their dots at most touch another on average). Two strokes on the same screen, one pair in seven, cross as one
+    stroke, as every pair did before. A stroke over itself is as before: its own Smooth values in its own screen.
+  - Which screen (`dots_screen`): a hash of the stroke's seed alone, set where its brush begins (`brush_begin`, in
+    `BrushState::screen`). The page file keeps the seed byte for byte, and nothing changes it when other strokes are
+    added, deleted, undone or compacted (never the stroke's index). So the screen is the same live and replayed, whole,
+    in tiles, in compaction's pieces (whose brushes carry it), read back from the file and after an undo, and deleting
+    a stroke leaves every other stroke's dots as they were. The exact-area lasso's pieces keep their stroke's seed, so
+    a piece left where it was keeps the stroke's dots (a screen taken from the stroke's first sample as well would give
+    a piece after the first a screen of its own, and its dots would move when its page was next drawn from the file:
+    test_gray_ink `dots_survive_the_lasso_cut`). Moved ink keeps its seed unless another stroke on the page has
+    it, and pasted ink may get a fresh one: then it may take another screen, as it is drawn again there anyway. Strokes
+    that share a seed share a screen: the pieces of one stroke, and the ink of a link drawn before 2.0.0-beta.6.
+  - Zoom: the dots are fixed to page pixels at page resolution, and a view scales them as it scales any ink (at a
+    zoom out, blit_view's `solid_edges` pass keeps a black page pixel black, as for Solid; at a zoom in each dot is a
+    block). Regenerating the pattern per zoom would need each stroke's Smooth values at every view, which the page
+    canvas does not keep, and every zoom or pan would draw the page's gray ink again; at page resolution the page
+    canvas, kept drawings, previews, cards, undo patches, the lasso and replay hold the same pixels whatever the view,
+    and a pan by any offset leaves each dot where it is on the page.
+  - Strokes over strokes: a later stroke's "before" is the page as drawn, dots and all, so where an earlier stroke
+    left a pixel as it was the later one meets the same threshold there: the same gray over itself adds no dots (two
+    Shader passes, two pencil lines of one pressure crossing), where Smooth darkens. A darker stroke adds the dots of
+    its own darker share.
+  - Erasing: erase strokes restore a black pixel whole or not at all when either setting is on (`brush_set_erase`
+    sets `solid`; Erase strokes, below): a dot takes its paper back once the restore in the stroke's shadow reaches
+    `SOLID_STEP`, else stays 0. Erasing over dots leaves dots or paper, never a gray.
+  - The same pixels every way: live sample by sample, replayed, whole, in tiles, from a paste's first stroke, moved
+    strokes (drawn again at their new place, with the page's dots there), in compaction's pieces (which share the
+    stroke's shadow). The setting is a thread-local beside Ink edges' (`gray_ink()`, `InkLook` for both), Smooth until
+    app_init sets it from settings.ini; a change applies as Ink edges' does (`editor_ink_edges_changed`).
+  - Exports draw Smooth under either value (`ink_look_as(InkLook::SMOOTH, ..)` in export.rs and for a template's
+    picture). Each of the four looks has its renderer's fingerprint (page.rs `page_render_fingerprint_look`): Smooth
+    with Smooth is `page_render_fingerprint` (test_golden's `K_RENDER_FINGERPRINT`, unchanged), Solid with Smooth is
+    Ink edges' Solid one (unchanged), and each look with Dots its own, Ink edges' fingerprint folded with the ink page,
+    Solid's second page and a third (`page_dots_fingerprint_page`: a pencil line, white ink along it, charcoal, a
+    highlight, a Shader wash, a real-ink marker line and the precise eraser) drawn under it. The stamps of the screen's
+    pictures name the look in force (`page_render_fingerprint_screen`), so kept drawings, previews and cards drawn
+    under 2.3 are drawn again once, each when next used.
 - The eraser removes whole strokes it touches, or with `eraser_mode` 1 (Precise) draws erase
-  strokes (below); one pen-down..up is ONE undo step. The eraser end of the pen
-  (BTN_TOOL_RUBBER) and holding the side button (BTN_STYLUS) erase regardless of the selected
-  tool.
+  strokes (below), or with `eraser_mode` 2 (Area, 2.4) draws a loop and erases what it encloses at the
+  lift, as the exact-area lasso's Delete does ("The eraser's Area mode", under Lasso select); one
+  pen-down..up is ONE undo step. The eraser end of the pen (BTN_TOOL_RUBBER) and holding the side
+  button (BTN_STYLUS) erase regardless of the selected tool.
 
 ## Erase strokes (the engine for white ink)
 
@@ -345,7 +449,8 @@ draws them. White ink and the precise eraser make them.
   is not) is restored whole or not at all, the mirror of the solid deposit: the restore Smooth would make goes
   into the stroke's shadow, and the pixel takes its paper exactly once that is 16 (`SOLID_STEP`) or more above
   0, else stays 0. So white ink or the precise eraser over solid ink leaves black or the paper, never a half
-  restored gray rim; every other pixel is restored as with Smooth.
+  restored gray rim; every other pixel is restored as with Smooth. With Gray ink at Dots (2.4, #418) erase strokes
+  restore the same way, so erasing over dots leaves dots or the paper.
 - The paper comes with the brush: `brush_set_erase` takes the paper under the canvas (NULL is
   white, right only for a canvas of ink alone). `stroke_brush_begin` starts a stroke's brush for
   drawing live and for a replay alike, so live drawing still equals re-rendering, as long as the
@@ -401,11 +506,14 @@ draws them. White ink and the precise eraser make them.
   faint Smooth gray to the highlighter's own gray, as they bring the paper, and leave a solid black under
   them as it is), so the page reads the same after under either setting, whichever setting is in force
   when it runs (a page compacted under Smooth can keep a stroke only Solid shows). Such a page takes up to
-  twice the time and twice the canvases (the page and its ink layer, per setting).
+  twice the time and twice the canvases (the page and its ink layer, per setting). Gray ink (2.4, #418) the same:
+  a page with a stroke Dots draws otherwise (`stroke_may_be_dots`) is checked under each look it may be drawn with
+  (`compact_looks`: Smooth, Solid, Dots, both), up to four times the time and the canvases.
 - Memory: a render whose region erase strokes reach allocates a copy of the paper there, up to the
   region's size (4.6 MB for a whole 1860x2480 page, in an export's child too); `page_droppable`
   needs two page-size canvases (one on white paper), four on a page with a stroke Ink edges at Solid draws
-  otherwise (one pair per setting), and the pieces of the strokes it draws.
+  otherwise (one pair per setting), up to eight with Gray ink's looks too (#418), and the pieces of the strokes it
+  draws.
 - tests/test_erase.c holds `k_look`, CRCs of erase-stroke renders recorded from the 1.1 engine
   (`GRIMOIRE_GOLDEN_PRINT=1 build/test/test_erase` prints a fresh table). FORMAT.md freezes how an
   erase stroke draws from 1.1 on: re-record it only for a change meant to alter that look before
@@ -949,8 +1057,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   LICENSE or musl's COPYRIGHT, or one of those notices. A vendored directory with no license file,
   a font without its OFL text, or a missing notice fails package-check, and so does a change to
   FBINK_SRC until its notice is added. package-check also holds the size guard (the owner's
-  decision D23, raised for 2.1.0-beta.2, for 2.2, and on main after 2.2 for the Kindle binary): the Kindle binary
-  under 14 MB (14,000,000 bytes) and the zip under 7 MB.
+  decision D23, raised for 2.1.0-beta.2, for 2.2, on main after 2.2 for the Kindle binary, and for 2.4): the Kindle
+  binary under 16 MB (16,000,000 bytes) and the zip under 8 MB (8,000,000 bytes).
 
 ## Tests
 
@@ -2463,8 +2571,8 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   `drag_copy`, and the runner's `live.frame.stale` (Live view's frame against the screen).
 - Turns (2.4, issue #375; select.rs `sel_turn`, lasso.rs `Turn`, `turn_spot`, `lasso_turned`, `link_turned`, brush.rs
   `brush_tip_turned`): under a selection the bar has a second row, Rotate left, Rotate right, Flip horizontal and
-  Flip vertical (`SelBtn::TurnLeft` ...; `layout_bar` shares the bar's width among them, their labels at the size
-  the longest needs). A turn is a move whose group is turned first: the eight turns and flips of a square as an
+  Flip vertical (`SelBtn::TurnLeft` ...; `layout_bar` shares the bar's width among them and Apply pen, below, each
+  in proportion to the width its label needs, their labels at the size the tightest needs). A turn is a move whose group is turned first: the eight turns and flips of a square as an
   integer matrix about the page's origin (a point's coordinates swapped and negated, nothing rounded), then put
   back about the middle of the selection's box by whole pixels (`turn_spot`; an odd difference of width and height
   rounds half a pixel up and left, the same for every turn of that box), moved onto the page where the turned box
@@ -2489,6 +2597,87 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   turns the row can do now, by their `tap panel select.` names: `rotate-left`, `rotate-right`, `flip-h`, `flip-v`),
   `editor.sel_turn` (every turn since the selection was made, together: `none`, `right`, `half`, `left`, `flip-h`,
   `flip-v`, `flip-d`, `flip-a`). Log: `lasso: turn <turn> total <turns> dx= dy=`.
+- Apply pen (2.4, issue #398; select.rs `sel_restyle`, `restyle_pen`, `sel_ink`, lasso.rs `lasso_restyled`,
+  `restyle_changes`): the second row's first button (`SelBtn::Restyle`, `tap panel select.apply-pen`) gives every
+  selected ink stroke the pen in use: its tool, the tip that pen's new strokes get (`brush_tip_current`: the
+  highlighter's vertical edge, every other pen's first tip) and every field of its Pen feel (all thirteen
+  ToolParams), each stroke keeping its points, its seed and its other ext bits (the colour byte, ext[2]'s flags). The
+  pen in use is the one the next stroke would be drawn with (`pen_drawing_tool`: the tool button's pen while the
+  eraser is in use, as a stroke drawn then takes) with its feel from settings; white mode is not a pen and is not
+  applied (ink stays ink). Apply pen offers no list of tools, so every pen the picker can give is one it applies: the
+  Highlighter's Shader tip (#400) is the Shader in use, its own kind and feel, and Apply pen gives the selection
+  Shader strokes (the highlighter's variant 3 in the page file); the edge picked again, the Highlighter's own. Each
+  stroke is made again as the pen draws one (`stroke_new`, `stroke_mark_tip`, each
+  point appended), so its box is the new pen's reach and it draws pixel for pixel as the same points drawn with that
+  pen (test_lasso_restyle, eight pairs of pens). The Ink pen keeps its own tool in memory and is written as the
+  fineliner with tip variant 1, as every Ink pen stroke is (docs/FORMAT.md): the page format is unchanged. Widths a
+  resize scaled (`lasso_scale_widths`) become the pen's own, as drawn at 100%: Apply pen means "this, drawn with my
+  pen", and a resize after it scales them again. Erase strokes (white ink, the precise eraser's marks) and floor
+  markers are left as they are. It is a move by zero whose group is restyled first (`sel_place_from` with a pen, as
+  a turn is a move whose group is turned): one undo step, and an undo gives back the very page. As with a move, the
+  restyled ink goes to the end of the stroke order with its carried erasing copied unchanged, and the erasing left
+  behind still erases what was under it; a wider pen can show past erasing made for the narrower stroke (that ink
+  was never there to erase), and a page with no free floor layer refuses it as it refuses a move. Carried link areas
+  stay where they are and no link record is written. With Exact area the plan's inside pieces are restyled (each
+  with the fresh seed a cut gives it), the parts outside left as they were. The button is greyed, and its tap does
+  nothing, while no selected stroke would change (`restyle_changes`: another tool, another tip, any field's bits),
+  so it never makes an empty undo step. Its label, "Apply pen", is the row's shortest that says what it does; the
+  row shares the bar's width in proportion to each label's need, so on the smallest screen (1404x1872) Classic drew
+  all five at the usual 44 px and Gothic at 34.8 px, the size the turns alone already had there; with Save sticker
+  the sixth (below) Classic draws the row at 37.5 px (35.5 on 1404x1872) and Gothic still at 34.8 (select.rs
+  `apply_pen_fits_the_second_row`, six sizes, both styles); the bar's size is the turns' bar's. A share narrower
+  than its label needs on two lines at the small size (`ui_button_two_line_w`: a translation's longest line at its
+  best break) is raised to that width, the other shares paying in proportion, so no word is cut
+  (`the_second_row_cuts_no_word_in_translations`: Spanish on 1404x1872 had cut Aplicar herramienta). Probes:
+  `editor.sel_restyle` (1 while Apply pen acts), `editor.sel_tools` (the selected ink's tools, each once, in page
+  order). Log: `lasso: restyle tool=<tool> changed=<strokes>`.
+- Stickers (2.4, issue #403; stickers.rs, stickersheet.rs, select.rs `sel_save_sticker`, `sel_place_sticker`,
+  `sel_paste_group`): a selection saved to place again. Save sticker, the second row's second button
+  (`SelBtn::SaveSticker`, `tap panel select.save-sticker`), lifts the selection as Copy lifts it (`sel_lift_visible`,
+  the part of `sel_copy` both share: the visible selected ink and its carried erasing, the page left as it was) and
+  writes it at once as `root/stickers/Sticker N.qpg` (docs/FORMAT.md, Stickers): its ink box moved to the origin
+  (lasso.rs `translated`, floor markers left in place), no links (the owner: a placed sticker is ordinary ink; the
+  toast says "without its links" when it had some), no source. It is no edit: no undo step, the selection stays,
+  and a read-only page saves too. The tool picker's Stickers, left of Select in its title row (not in Pin mode),
+  opens the Stickers sheet in the Paper sheet's place and grid (`paper_sheet_rect`, as the Templates sheet): the
+  library newest first, a page of tiles at a time, its count in the header ("Stickers (12)"), an empty state that
+  invites a first sticker from a selection. Previews are drawn
+  in the editor's own process, one tile a tick from the editor's tick while no contact is down: the sticker read and
+  drawn by plain `page_render` (which reads the pens as it goes, so a dense sticker never stalls the pen), fitted into
+  its tile and never enlarged, kept while its page of tiles is on screen; the tiles drawn go to the panel together,
+  every 300 ms at most or with the page's last (`stickersheet_tick`). No preview is kept on disk. A sticker that does
+  not read keeps a crossed-out tile and a tap on it says why, so a later version's sticker never vanishes from the
+  list. One whose drawing would take more than `stickers::STICKER_WORK_MAX` (`page::strokes_work_bound`, a bound on
+  its dabs' work read from its points: the path's dabs, real ink's still dabs and a Spray's blots, each proved by
+  test_brush to cover a dry run's for every tool, tip and erase texture) does not read either ("Too large for a sticker."), so no tile holds the sheet
+  up while it draws, and no such sticker is placed. A sticker reads with no links and no source whatever its file
+  names (`clip_group_parse` passes a sticker's link text over), so a placement never adds a link; a box other than
+  the page's at the origin over its ink, more than `STICKER_FLOORS_MAX` (16) floor markers (a user layer's marker
+  is one, #408), or a landing marker (which only a page's writer puts last), and it does not read.
+  A name is shown without the characters that draw as nothing or turn text (`sticker_name_shown`, upload.rs
+  `unseen`), and cleaned of them when saved. A tap on a tile closes the sheet and places the sticker (`sel_place_sticker`): Select mode entered when it is
+  off (left again if the page refuses), then the paste's own path with the view's centre as its spot
+  (`sel_paste_group`, the part of `sel_paste` after the clipboard's read: `lasso_place` and `add_placed`, so a
+  sticker lands on the layer a paste lands on and the layers editor's contract holds), selected, one undo step. A
+  read-only page refuses the sheet, as it refuses Paper. The sheet is where the library is kept (the owner,
+  2026-12-07: Files leaves sticker files out of its default list, a collection is not a folder of files). Edit, at
+  its header's right (Done while on), turns a tap on a tile into choosing it, and the bottom row into Rename (one
+  chosen) and Delete (one or more). Rename opens the on-screen keyboard over the sheet on the name
+  (`stickers::sticker_rename`): Files' rules for a name (`fsview_name_check`, its words for a refusal) and no name
+  another sticker has without regard to case, a refused name kept on the keyboard to change; the file is renamed
+  through the storage layer (`FsStorage::rename`, never over an entry). Delete moves the stickers chosen to Grimoire's
+  trash as Files' Delete does (`stickers::sticker_trash`, `FsStorage::trash`, a record beside each), one at once and
+  more than one after a question in the sheet ("Delete 3 stickers?", Keep them or Delete) that must have been shown
+  before it is answered (`app_ask`, `app_asked_seen`); one toast says where they went, and Files' Trash restores
+  them to `grimoire/stickers`. Back (and Close menu) goes one layer at a time: the keyboard, the question, Edit, the
+  sheet. The keyboard is the editor's like any other (`editor_keyboard_area`, its tick, the touch context), so a
+  hardware keyboard types on it. `stickers` stays one of Grimoire's folders for the user's files (fsview.rs
+  `OWN_WRITABLE`, `write_zone`), so trash and restore work, and Files with All files renames and deletes there too.
+  Probes: `stickers.count` (the folder's, any screen), `stickers.sheet`, `stickers.names`, `stickers.ready`,
+  `stickers.failed`, `stickers.page`, `stickers.pages`, `stickers.title`, `stickers.edit`, `stickers.chosen`,
+  `stickers.asking`, `stickers.keyboard`, `stickers.text`. Log: `lasso: sticker
+  saved n= carried= ms=`, `stickers: saved one (<strokes> strokes, <bytes> bytes)`, `stickers: the sheet opened on
+  <n> stickers`, `stickers: a sticker placed n= ms=`; names never.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
   stroke is judged by (`judged_samples`, shared with the lift; lengths in fixed point, 1/64 px) keeps its
   winding as the integer sum of the lasso's edges' contributions, computed with the one crossing expression
@@ -2549,6 +2738,169 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   shows a crossing stroke's inside runs of judged samples and a solid tick halfway between an inside and an
   outside sample. Probes: `editor.sel_exact`, `sel_cut`, `page_sig_keep`, `page_sig_same`;
   `tap panel select.mode`.
+- The eraser's Area mode (2.4, issue #399; settings.ini `eraser_mode` 2, inkmode.rs `PenAct::Area`, select.rs
+  `sel_area_begin`, `area_erase`). Every contact the eraser mode applies to (the eraser picked, the pen's eraser
+  end, the pen's button set to erase, Erase while held) starts in `draw_begin` as a lasso in exact area on a
+  Select mode borrowed for that contact (`SelMode.area`, quiet): the same loop, live preview and halo, and the same
+  close (`Lasso::new` closes the loop from the lift back to where it began). The lift judges it as the lasso's lift
+  does (`lasso_done`), then, instead of selecting, hands what it took to `sel_delete`: one `history_push_lasso_at`
+  step, crossing strokes cut along the loop and their outside pieces kept, the erase strokes that go with the ink
+  and the links it carries taken as Delete takes them. A loop around nothing does nothing and pushes no step; a
+  contact cancelled (its lift lost, a sleep) erases nothing. Nothing of Select mode shows: no bar (the
+  overlay's rect is empty, so the Armed bar never joins the one-rect flush), the panel keeps the pen
+  (`sel_mode_shown`), a still pen does not paste (`sel_tick`), and the mode ends with the contact whatever happened
+  (`sel_settle_hold`, `sel_drop`). The early Live ink hook draws nothing for the loop (`editor_live_style`). The
+  refreshes are the lasso's: the preview's merged fast ones while it is drawn, and one Ui refresh at the lift for
+  the loop and the ink that went. Pen feel's practice pad takes whole strokes in this mode, as its note says (a loop
+  on the pad is not offered yet: docs/BACKLOG.md). Log: `eraser: area n= cut= erased=` (n=0 for a loop around nothing).
+
+## Symmetry (2.4, issue #401)
+
+Each ink stroke written again mirrored about the page's centre lines: Left-right (about the vertical one), Top-bottom
+(about the horizontal one) or Four ways (both, and the two together, three copies). settings.ini `symmetry` keeps the
+mode for every notebook (docs/FORMAT.md); the `symmetry` action (110, Editing, a Cycle: off, left-right, top-bottom,
+four ways and off again) says the new mode in a toast ("Symmetry: Four ways"), and the tool picker's row under the
+inks ("Symmetry: Off", selected while on, out of use in Pin mode as the inks are) steps it with the picker staying
+open and no toast. The row is in the picker because the inks are: both say how the pen in use draws, and the
+picker is where the pen is chosen; the toolbar is fitted and has no room to spare.
+
+- What is mirrored: a stroke drawn with the pen (`Owner::Draw`) whose look is a drawing tool's, ink and white ink
+  (`stroke_render_tool` not the eraser). The precise eraser's strokes are not, nor the stroke eraser, the lasso and
+  Select mode, link making and the links' own strokes, none of which draws through `draw_end_stroke`. A smart shape
+  is mirrored as it snapped: the copies are made at the lift from the stroke as it is kept, the held snap swapped in
+  first; while the pen holds still only the stroke's snap shows.
+- A copy (lasso.rs `stroke_mirrored`): the stroke turned by the mirror about the page's origin (`stroke_turned`, the
+  per-stroke body of `lasso_turned`: points, tilts negated across the mirror, the tip's mirrored variant from
+  `brush_tip_turned`) and moved back across the page by its whole width where the mirror flips x, its whole height
+  where it flips y (`symmetry_spot`, whole pixels as `turn_spot`'s; `translated` leaves a coordinate the mirror does
+  not move with its very bits). So it is the lasso's flip of the stroke put down at that spot, bit for bit, and draws
+  exactly as that twin does (test_symmetry); a point at x lands at width - x, pixel column i on column width - 1 - i
+  whether the width is odd or even, a point on the page on the page, a point on the centre line on itself. The page's
+  own size counts (`pgw` x `pgh`), so a landscape notebook's 2480 x 1860 page mirrors about its own middle upright
+  and sideways. Grain that belongs to the paper (the pencils' tooth) shows the tooth of the copy's place, as a moved
+  or turned stroke's does.
+- Seeds: copy k (1 to 3) asks for the stroke's seed mixed with k (`symmetry_seed`), then an ink copy's goes through
+  `nav_new_seed_with`, as a new stroke's: no copy shares a seed with a stroke or a link of the page (a link's box is
+  its seed's strokes, and a link made around the stroke must not take its mirror), and the stroke's look hashed on the
+  seed stays a stroke's own. An erase stroke's copies keep its top byte, the texture white ink draws with.
+- White ink: each of the stroke and its copies is kept only where it whitened something (`BrushState.restored`), as a
+  lone erase stroke is; a white stroke over blank paper whose mirror crosses ink keeps that copy alone.
+- One step: the stroke and its copies are the page's last strokes, one Add step (history.rs `history_push_add_last`;
+  undo's `take_off` and redo's `put_back` walk all of them, grimoire.log's undo line says "an add of 4 strokes"), and
+  one patch of the tiles their boxes meet (`patch_capture_many` from `step_end_many`: the tiles between a stroke and
+  its mirror are never compared). Shape the last stroke over such a step snaps the stroke and makes each copy that
+  snap mirrored as it was, its seed kept, one Replace step of them all (`history_push_replace_many`; Replace undoes
+  and redoes every stroke it holds); the copies are told by their points (`symmetry_mirrors_of`), and a step of
+  strokes that are not a stroke and its mirrors snaps its last as before.
+- At the lift, not live: the copies are drawn onto the page canvas when the pen lifts (`draw_end_stroke`) and go out
+  then, never during the stroke. Live copies would draw one to three more brushes on the pen's own path before each
+  of its frames, and the screen keeps one dirty rect between flushes (`app_invalidate`), so every frame would span
+  the page between the stroke and its mirror, out of the pen mode's small-update path; the pen's own frames would be
+  slower and larger. At the lift `symmetry_show` flushes what waits (the stroke's last frames), then shows each
+  copy's box alone in one fast refresh, flushed on its own: a frame the size of the stroke, which the driver, still
+  in the pen mode just after the stroke, takes as it takes the stroke's (a gray refresh there would wait for the pen's
+  last update, display_fbink.rs `pen_leave`). The boxes join the settle after the pen leaves, which puts their grays
+  right with the stroke's. Measured in the headless runner: the stroke's frames stay its own size (`fast 595 774 112
+  34`), and the lift adds exactly one fast refresh per copy (`fast 1152 592 418 218`; tests/scenarios/
+  z_symmetry_1_draw.qs); three copies of a 300-point charcoal stroke take 23 ms to draw there. grimoire.log says a
+  lift whose copies took 40 ms or more (`symmetry: N copies drawn at the lift in M ms`).
+- The guide (`draw_symmetry_guide`): a light dashed band 4 px wide on each centre line of the mode, drawn in
+  `compose` over the page and under everything on it, as long as the page shows; dashes of the link outlines' 2 px
+  checker (`canvas_darken_dither`), which only darkens (ink over it stays ink) and is 1-bit (a stroke's fast frames
+  over it show it as it is), anchored to the page's corner so pieces composed apart line up. It is never in the page
+  canvas, so never in the page file, its previews, kept drawings or exports (Live view shows the screen, guide and
+  all). No guide over a peek at another page, a page that takes no ink, or the views that cover the page. A mode
+  change composes each band where it was and where it is now and refreshes each in grays on its own
+  (`symmetry_guide_refresh`; one rect over both lines would be the whole page): a grayscale refresh takes the 1-bit
+  pixels off with no ghost.
+- Probes: `editor.symmetry` (`off`, `left-right`, `top-bottom`, `four-ways`), `editor.guide` (the bands on the screen,
+  `x y w h` joined by `;`, or `none`), `editor.symmetry_copies`, `symmetry_last`, `symmetry_ms`, `symmetry_shows`,
+  `editor.stroke.N` (where stroke N starts and ends, its look and tip), `editor.seeds_distinct`, `settings.symmetry`;
+  the picker's row is `tap panel picker.symmetry`. Scenarios: z_symmetry_1_draw to z_symmetry_5_shapes.
+
+## Pixel art (2.4, issue #406)
+
+A piece of pixel art is made in the pixel editor and leaves it as ordinary ink: cell strokes (docs/FORMAT.md, Cell
+strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the page and no new row in the tool picker
+(the owner, 2026-12-07); the page format and its version stay.
+
+- The grid (brush.rs `brush_cell_pitch`, `cell_of`, `cell_edge`): one definition for every cell stroke on a page,
+  cells of n x 0.625 mm (n 1 to 19, the stroke's width) from the page's origin, a pixel in the cell its centre is
+  in, worked in f64 so that a cell's edges come out the same wherever they are asked for. `cells_add` walks the cells
+  from the first point's to the last's (Bresenham over cells) and `cell_fill` takes each pixel to the darker of itself
+  and 255 - 17 x level (white ink with the variant: 255, whatever the paper, where other white ink gives the paper
+  back), so cells are exact at any place, under layers' masks, in dry runs (their rects and the dab log) and in the
+  tile cache. A cell stroke is never Solid
+  (`brush_ink_solid`: a dark gray would turn black at Ink edges' Solid), its reach is a cell and a half
+  (`brush_max_radius`), a turn keeps its variant (`brush_tip_turned`), and its record's box is its cells' union
+  (page.rs `stroke_append`). Its drawing work is counted cell for cell (`brush_cells_work`, which page.rs
+  `strokes_work_bound` uses for a sticker's budget): each cell the walk fills, as the dab log has it, exactly.
+- The converter (pixelart.rs `pixel_group`): the one way a grid becomes strokes. Every painted cell covers what lies
+  under it (the owner's rulings of 2026-12-07: a gray cell is its own gray over any ink, a white cell white even on
+  lined paper), so it lays a white base first, one white cell stroke for each run of painted cells in a row whatever
+  their values (white ink of the ballpoint's texture on the page, ext[1] = 0, so it covers the layers below too), then
+  a stroke for each run of same-gray cells, exact over the white; points on the first and last cells' centres. A white
+  cell is the base alone. Nothing for empty cells, so the eraser's cells let what is under the piece show (erasing
+  makes see-through, the white swatch paints white). A row of w cells gives at most w + 1 strokes: 16,512 for 128 x
+  128 (a checkerboard of two grays), 16,384 for cell and empty by turns, 256 for one gray all over; at the largest
+  cells the worst takes about a third of a sticker's work budget. Its seeds come from a hash of the cells, so the same
+  piece makes the same strokes.
+- Placing keeps it on the grid: a group's spot (paste, a sticker, Place) is snapped so that its first cell stroke's
+  first point lands on a cell's middle (lasso.rs `cells_spot`; select.rs `cells_spot_on` also keeps the box on the
+  page), and a move by whole pixels draws the same cells wherever it lands, since a cell is filled whole from the
+  cell the point is in.
+- Content, not an eraser (the owner, 2026-12-07): a white run (lasso.rs `stroke_white_cells`: white ink with the cell
+  variant, not a floor marker) is an erase stroke on the page but content everywhere a stroke's part is asked
+  (`stroke_is_content`: ink and white runs). The lasso selects one by its spine as it selects ink, the live preview
+  too, so a fresh lasso around a placed piece takes all of it, white base and white cells with the grays; it is never
+  carried as erasing with other selected ink (`lasso_carried`), and hides no ink from the lasso's judgement
+  (`Erasers` leaves it out), so ink under a piece is covered, not erased, and a move shows it again where the piece
+  was. Selected, it is a member of the selection (`sel_member`) and goes on no floor (`lasso_lift`), so it paints
+  white wherever the piece lands; Copy, Cut, Paste, Save sticker, the turns and a resize take it with the piece.
+  Compaction (page.rs `page_droppable`) never leaves one out, nor ink a white run covers (`cells_over`), and an
+  eraser over a white run is judged where it paints over the lines too. The stroke eraser takes a white run it
+  touches as it takes ink (editor.rs `erase_segment`), so erasing a piece takes all of it: a white run shows where
+  its cells would in black (`own_ink_shows` judges a black stand-in, as white over white paper shows no difference),
+  so a part plain erasing took away is not there to touch, and the white runs a sweep takes off still hide, for the
+  rest of that sweep, the ink they covered when it began (`cover_taken`), so the ink under a piece stays when the
+  piece goes. Plain white ink and the erasers keep their rules (never selected alone, carried after selected ink,
+  never taken by the stroke eraser).
+- The lasso: the exact-area lasso takes a cell stroke whole (`stroke_cuttable`), white runs too (judged as the
+  whole-strokes lasso judges them); Apply pen changes its gray alone
+  (`cells_restyled`: the pen's darkest gray, `brush_pen_level`, 1 to 15; white runs skipped), its cells keeping their
+  size; a resize steps in whole cells (`cells_scale`: the box's scale taken to the nearest k with n x k a whole number
+  of steps, at least one step and at most 19; a paste scaled down to fit takes the largest that fits), and a
+  selection of cell strokes of different sizes refuses the handles with a toast (no one scale keeps both on the grid).
+- The editor (pixelart.rs `PixelEd`, the editor's `pix`): a sheet over the whole screen, hosted as the From a file...
+  picker is (`with_modal` in compose, the event, the tick, the probes), so there is no new screen and no leaving the
+  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and Clear,
+  the grid as large as fits, the tools (Pencil, Eraser, Fill, Picker), the 16 swatches (white first, black last, the
+  eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
+  It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
+  two (8-connected), so a fast drag leaves no gap; the pen's eraser end empties cells whatever the tool; fill floods
+  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. A finger paints
+  too, except while the pen is near (palm rejection). One gesture is one undo step (a copy of the grid), 100 kept.
+  Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
+  centre, asking first ("Cells outside the new size will be lost.") when painted cells would go; it is one undo step.
+- On the panel: painted cells are shown at once with fast (DU) refreshes of their rects, which show grays as black or
+  white, and the rect they cover is refreshed clean (RefreshMode::Clean, never GL16) once the pen pauses, by the
+  editor's own rule (`du_wear_tick`: SETTLE_NEAR_MS with the pen near, SETTLE_LEFT_MS once it has gone), never while
+  a contact is down. No dithered preview.
+- Out of the editor: Save sticker writes the piece to the sticker library as "Pixel art N" (the first free number,
+  without regard to case; stickers.rs `sticker_save`) and Place puts it on the open page at the view's centre
+  (`sel_place_sticker`: Select mode, the paste's path, selected, one undo step), the editor closed. Either way the
+  piece's box is all of its cells, white ones included (a sticker's box takes pixel art's white runs: stickers.rs
+  `sticker_shows`), so a piece whose edge is white is centred on all of it, and white cells alone save. Both make the piece
+  at the largest cell size whose piece fits 80% of the view each way (`pixel_fit_steps`); the piece lands fitted, no
+  size is asked for first. A read-only page refuses Place (its toast) and keeps the editor; an empty grid places
+  nothing. The piece stays while Grimoire runs, so Close and opening again find it; after Save sticker or Place it
+  opens on an empty grid of the same size.
+- Entry points: New pixel art in the Stickers sheet's header (left of the title in Gothic, which centres the title;
+  right of the title beside Edit in Classic), hidden in Edit, so neither Rename's keyboard nor the delete question can
+  meet it; and the bindable action `pixel` (Menus, its own row in the Buttons sheet). Back closes Custom's card, then
+  the editor; other actions do nothing while it is open.
+- Probes: `pixel.open`, `pixel.grid`, `pixel.cell.X.Y`, `pixel.count`, `pixel.tool`, `pixel.swatch`, `pixel.undo`,
+  `pixel.redo`, `pixel.card`, `pixel.custom`, `pixel.worn` (docs/SIM.md).
 
 ## The safe loader and the PDF import (2.1.0-beta.2, lane L5)
 
@@ -2924,8 +3276,8 @@ into them. Files' cards rename and delete, and its Trash place restores ("Files:
 issue #144)", below); the copy is called by a picture's Use as template and Use as photo, and by the Templates and
 Photos sheets' From a file... tile (issue #146, "From a file... and Use as template" below).
 
-- **Where it may write: an allow-list.** Only what is inside `grimoire/import`, `templates`, `photos` and
-  `fonts` (`FsStorage::write_zone`), never the folder itself and never `import/done` itself (what is inside it
+- **Where it may write: an allow-list.** Only what is inside `grimoire/import`, `templates`, `photos`,
+  `fonts` and `notes` (the text notes, #405; `FsStorage::write_zone`), never the folder itself and never `import/done` itself (what is inside it
   may be); never a dot-name, nor any other place the zones refuse, nor the rest of the storage (read-only, D26).
   A restore writes in one more place: a notebook's folder back into `grimoire/notebooks`, by its id, the folder
   known by its identity. Every path goes through the walk (no link at any component, one device), and the trash
@@ -3241,8 +3593,8 @@ trash, and the Trash place puts an entry back. Pick mode (New notebook's From a 
 Templates and Photos sheets) offers none of it.
 
 - **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files:
-  what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is inside `import`, `templates`, `photos` and
-  `fonts`, never the folder itself nor `import/done` itself). Every other place stays read only, and so do PDF copies
+  what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is inside `import`, `templates`, `photos`,
+  `fonts` and `notes`, never the folder itself nor `import/done` itself). Every other place stays read only, and so do PDF copies
   and the trash itself. The two rows follow the rows a card has for its kind (a folder's Open and its import, a PDF's
   import, a picture's Use as template and Use as photo, issue #146) and stand above Cancel: a template's card is Use
   as photo, Rename, Delete, Cancel.
@@ -3683,6 +4035,87 @@ Files (`browser.rs`) has the rows that set it and the home folder as the top.
   KOReader start, the Files card hidden, What's new, the Exit question through a turn and a sleep, and a start in
   Covers). docs/TESTING.md has the Scribe's checks.
 
+## Text notes (2.4, issue #405, Phase 0; Rust only)
+
+A text note is a plain `.md` or `.txt` file on the Kindle's storage, typed and read on its own screen,
+`ScreenId::Text` (`textnote.rs`). The file stays plain text, the markdown in it visible as typed: the screen styles
+each line, it never rewrites one. Three modules: `textedit.rs` is the engine (the text, the caret, the selection and
+the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is the screen.
+
+- **Opening.** Files lists `.md` and `.txt` files as text rows (`RowKind::Text`, Show or not, never in a picker)
+  outside Grimoire's own folder and in its `notes`: Grimoire's other folders hold their own kinds, and the
+  `README.txt` each was made with is no note (there a text file is another file, as before). A tap on the row
+  opens the note; its card says "Text", its size and date, and offers Open (and Rename and Delete where Files
+  writes). The bytes are read through the walk (`Browser::read_text`: no link on the way, a plain file, at most
+  256 KiB and one byte, a longer file refused with "File too large to open."). The note may write the file only
+  where Files' Rename may (`FsStorage::can_write`: inside Grimoire's folders for the user's files, `notes` among
+  them); anywhere else, and a file that is not UTF-8, it opens read only, its title saying so. A file with CR LF line
+  breaks is edited with LF and written back with CR LF.
+- **New text note** is Files' one header button (a plus, Files only, never a picker). It makes `grimoire/notes` when
+  it is not there (a real folder: a link there is not followed) and an empty `Note YYYY-MM-DD.md` in it (then
+  `Note YYYY-MM-DD 2.md` up to ` 99`), taken with `O_EXCL` so nothing is ever replaced, and opens it. A new note
+  left with nothing typed is removed as it is left. `notes` is in fsview's write allow-list (`OWN_WRITABLE`,
+  `write_zone`), so Files renames, deletes and restores notes as it does the other folders' files, and the root
+  lists it as the Notes place once it is there. Back from a note opens Files again at the folder it was opened
+  from (`library_files_return`; the Library reopens Files as it enters), a place's folder entered as its row is.
+- **The engine.** `TextBuf` holds the text (at most 256 KiB, `TEXT_MAX`; control characters but line breaks and
+  tabs are dropped as text comes in, typed or pasted), the caret and the selection's anchor, always on character
+  boundaries. The wrapper is its own, greedy, returning byte spans: a line breaks after a run of white space and
+  between wide characters (kana, CJK), its trailing spaces hang past the edge, and a word wider than the line is
+  split between characters. It is linear in a paragraph's length (`wrap`): each break opportunity is found once, a
+  word is measured at most at the end of one line and the start of the next, one of more bytes than its line has
+  pixels (and 256, `LONG_WORD_BYTES`) is split without being measured whole, and a width costs the markdown spans it
+  meets, found by a search (`NoteShaper::width`), so a paragraph as long as a note may be lays out at open and after
+  each key in time linear in its length. The layout is kept per paragraph (`TextLayout`): an edit says which bytes before it
+  and after it stayed (`take_damage`), and only the paragraphs it touched are laid out again (a theme, a font or a
+  width changed lays out all). A caret at a soft wrap belongs to the line it ends (`at_end`) after End, else to the
+  next; Up and Down keep the x the caret had (`goal_x`) through shorter lines, Up on the first line goes to the
+  start and Down on the last to the end.
+- **Keys.** A paired keyboard types into the note ahead of every keyboard and shortcut (`textnote_key`, called in
+  `app_event_screens` before `app_text_key`): the characters as every keyboard types them (`keyboard_key_input`),
+  Enter a line break, Tab four spaces, Backspace and Delete, the arrows, Home and End, Page Up and Page Down,
+  Shift selecting, Ctrl (or Cmd) with Left and Right by word, with Backspace and Delete a word, with Home and End
+  to the note's ends, with A, C, X and V, and with S a save. docs/SHORTCUTS.md lists them. Esc closes the
+  on-screen keyboard when it is up, else leaves the note. Any other key goes on to the shortcuts, where only Back
+  acts on this screen. A held key repeats as the on-screen keyboard's delete does (`KB_HOLD_MS`, then every
+  `KB_REPEAT_MS`, at most `KB_REPEAT_BATCH` a refresh, waiting while the last fast refresh is on the panel): its
+  press starts the hold, its release (`textnote_key_up`) ends it, and so do another key, sleep and the power key.
+  hidkeys drops the kernel's own repeat, so this is the only one.
+- **Shortcuts off (provisional).** On the Kindle a paired keyboard is read only while Settings > Shortcuts is on.
+  While a note is open it is read whatever that says (`input_shortcuts_enable(true)`), no shortcut acting (they
+  stay off), and the setting is given back as the note is left. docs/BACKLOG.md asks the owner to confirm this.
+- **The on-screen keyboard** is the single-line one every name is typed on, used as a line to compose (no keys
+  sent one by one): the header's keyboard button opens it empty. Its Done puts the line in at the caret followed by
+  Enter's line break (a list's marker carried on) and stays up, empty, for the next line: Done in every other
+  keyboard means "this text is finished", and here a finished line is the closest thing to it. Its Cancel, Esc and
+  the button again close it, putting in first what is still on its line, without a break, so nothing typed is lost.
+  A paired keyboard still types into the note while it is up.
+- **Pen and finger.** A tap puts the caret at the nearest character boundary of the line under it; a tap on a
+  task's box checks or unchecks it; the pen dragged selects (with Shift held, a pen tap extends the selection); a
+  finger swiped up or down more than 150 px turns a screen of the note, the caret left where it is (Page Up and Page
+  Down take it along, to the same x).
+- **Markdown, as typed.** `#` to `######` and a space are headings, in the bold face, levels 1 to 3 at 1.6, 1.3 and
+  1.15 times the text's size and the rest at its size; `- `, `* `, `+ `, and a number with `.` or `)` and a space
+  are list items, their later lines indented to the item's text; an item whose text starts with `[ ]` or `[x]` is a
+  task, its box drawn as a box (each of its three characters a third of what `[ ]` measures, so checking it moves
+  nothing), and a tap on it changes the one byte between its brackets, the caret staying where it was. `**bold**`
+  pairs (their text not starting or ending with white space) are in the bold face. Every marker stays on screen, in
+  a lighter gray (0x80), so what the caret moves over is what is seen. Italic is not styled: no built-in family has
+  an italic face. Enter after an item's marker starts the next line with the same marker (a number one more, a box
+  unchecked); on an item that holds nothing but its marker it removes the marker, ending the list.
+- **Refresh.** The screen keeps each visual line as drawn (its text, styles, caret and selection); a key draws again
+  only the lines that differ, clearing each row before its glyphs (the font's blit is a lerp, not darken-only) and
+  clipping to it, and refreshes each run of changed lines with one fast (DU) refresh of its own (`app_invalidate`
+  and `app_flush` per run). Once typing pauses for 900 ms (`KB_SETTLE_MS`'s) one grayscale refresh covers what the
+  fast ones drew. Measured in tests/scenarios/text_3_keys.qs: a character typed is one fast refresh of its line
+  and then one grayscale refresh of it; a line break is one fast refresh of the lines from the caret's down, then
+  one grayscale. The whole screen refreshes only as the note opens, and as the keyboard opens or closes.
+- **Saving** is atomic (`write_file_atomic`: a temporary file, fsync, rename), 2 s after the last edit, and on
+  leaving, at sleep, at a wake Grimoire did not see the sleep of, at the power key, at the 4 s hold that leaves
+  Grimoire and at every shutdown (`app_shutdown`). A save that fails is tried again every 10 s, said once; Back on
+  a note that cannot be written says so once and leaves at a second Back within a minute. The path is the one the
+  walk read; the rename replaces whatever stands at the name rather than writing through it.
+
 ## Darker lines in imported PDFs (2.2, issue #173)
 
 Faint planners read poorly on e-ink. An option darkens the lines of a PDF as it is imported: a gamma on the gray
@@ -3969,7 +4402,7 @@ What reaches the share server from the network, and who:
 
 | Surface | Open while | Who can use it | Its limits |
 |---|---|---|---|
-| Share's pages and downloads (every GET but `/live`) | the Share screen is open | anyone on the network: no password | Host must name the Kindle by address; 16 connections, a 4096-byte request, 30 s idle; renders forked, 2 at a time, others queued 2 minutes at most |
+| Share's pages and downloads (every GET but `/live`) | the Share screen is open | anyone on the network: no password | Host must name the Kindle by address; 16 connections, a 4096-byte request, 30 s idle; renders forked, 2 at a time, others queued 2 minutes at most; a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too; a route's own words spelled with %-escapes are refused (400), only the names it carries may be; an export is made outside a child only when the fork fails |
 | Live view (`/live` and its streams, `POST /live/key`) | Live view is on | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie; the key POST is bodyless, its event in a custom header, its preflight refused |
 | Send a PDF (`POST /upload`) | the Share screen is open | anyone who loaded the Share page (its token) | one send at a time, 64 MB at most, one Content-Length and each header the rules read once; the body only into one temporary file; the Kindle asks with the send's code, which only the sending page has; nothing kept without Import on the Kindle; 5 s before the next send after one ends |
 
@@ -4148,7 +4581,8 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
 
 - **One hold, `ui::HOLD_MS` (600 ms).** Every touch hold that offers a control's choices reads it: the link
   hold and Select's paste hold in the editor, the Library's row hold, the Pages view's card hold (its drag
-  hold is `HOLD_MS / 2`), the Links bar's, and a package's PRESS (`kithost.rs` `KitPointer`). Not the pen dwell for shapes (a setting), the pen button's
+  hold is `HOLD_MS / 2`), the Links bar's, a package's PRESS (`kithost.rs` `KitPointer`), and a saved pen in the
+  tool picker (2.4, its Rename and Delete). Not the pen dwell for shapes (a setting), the pen button's
   1200 ms, the power key's 4 s or the keyboard's repeat. rust/tests/test_ui.rs `every_hold_reads_hold_ms`
   fails on a hold of its own number.
 - **One popout's place, `popout.rs` `popout_place(w, h, anchor, screen, avoid)`.** A card beside what was
@@ -4184,7 +4618,7 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
   on the root's device, and Grimoire's notebooks (for a pick also its PDFs and trash) are refused by `st_dev`
   and `st_ino` whatever the case of the name. Zones by name in any case: the system's folders, dot-entries,
   `*.sdr`, a name ending in a dot or a space (no name on the Kindle's storage ends so) and Grimoire's own refused;
-  its import, templates, photos and fonts writable; the rest read-only. The refused folders are recognised by
+  its import, templates, photos, fonts and notes writable; the rest read-only. The refused folders are recognised by
   identity as well as by name: `FsStorage::open` notes the `st_dev` and `st_ino` of the system's folders at the
   root and of Grimoire's own refused folders (`FsStorage.refused`), and the walk refuses a folder that has one of
   them, whatever name reached it. Every caller of the walk has this: Files, the picker, a home, a font the
@@ -4203,7 +4637,7 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
 A pen button on the toolbar held `HOLD_MS` (600 ms), with a finger or the nib, opens a card beside it
 (`quicksize.rs`, hosted by the editor like the long-press card): the tool's name and its width now, five chips
 of widths in millimetres, each with a short stroke of that tool's own brush at the view's zoom (no Pen feel chip:
-Pen feel stays in the tool picker and Settings); the eraser's card has rings in screen millimetres and a second row, Whole strokes / Precise. The buttons:
+Pen feel stays in the tool picker and Settings); the eraser's card has rings in screen millimetres and a second row, Whole strokes / Precise / Area (the third since 2.4, issue #399). The Spray's card has a second row of its patterns, the highlighter's (2.4, #400) a second row of its two tips, its own edge and the Shader, each a stroke of that tool over its name. The buttons:
 a pinned pen, the eraser and the tool button while it shows a pen (not the grid, the lasso or the folded box).
 The hold makes that pen the pen in use as its tap would (Select mode ends; the eraser in use stays), and the
 lift after a hold never acts. The contact that opened the card (`Owner::QuickSize`, 22) may slide onto a chip
@@ -4220,11 +4654,19 @@ fields are untouched. The rounding and the 0.10 floor mean a run of different pi
 The lit chip is the one whose width is `size_max_mm` within 0.005, whatever the min. The chips, full-pressure
 widths in mm, smallest first (pens: the ISO sqrt(2) pen-width series, each step about 1.4x; the Ink pen: its
 own steps of about as much, with its default 0.55 in the middle; the mechanical pencil: lead sizes; the eraser: doubling, screen mm, 12 the format's largest); a tool's default max is always
-one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair still at its old default, FORMAT.md):
+one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair still at its old default, FORMAT.md).
+
+**The Pencil's grades (2.4, issue #393).** The Pencil's chips are pencil grades, 2H, HB, 2B, 4B and 6B (`PENCIL_GRADES`,
+quicksize.rs), and say the grade where the others say millimetres: the chips, the card's header and the size keys'
+toast ("Size: 2B"). A grade writes five pen-feel values together: both widths, both darknesses and the grain (harder
+is finer, lighter and grainier; softer broader, darker and filled), and leaves the other eight. Nothing new is
+stored: the grade lit is the one all five values match within 0.005, and a pencil tuned in Pen feel to no grade
+shows its width in the header and the toast, with no chip lit. HB is the Pencil's default exactly. The names are
+not translated. The mechanical pencil keeps lead widths.
 
 | Tool | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
-| Pencil | 0.25 | 0.35 | 0.5 | 0.7 | 1.0 |
+| Pencil (grades, below) | 2H 0.28 | HB 0.35 | 2B 0.45 | 4B 0.55 | 6B 0.7 |
 | Mechanical pencil | 0.3 | 0.5 | 0.7 | 0.9 | 1.3 |
 | Charcoal | 0.5 | 0.7 | 1.0 | 1.4 | 2.0 |
 | Ballpoint | 0.25 | 0.35 | 0.5 | 0.7 | 1.0 |
@@ -4233,9 +4675,19 @@ one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair 
 | Fountain pen | 0.5 | 0.7 | 1.0 | 1.4 | 2.0 |
 | Calligraphy pen | 1.0 | 1.4 | 2.0 | 2.8 | 4.0 |
 | Highlighter | 2.0 | 2.8 | 4.0 | 5.6 | 8.0 |
+| Shader | 2.8 | 4.0 | 5.6 | 8.0 | 11 |
 | Eraser | 1 | 2 | 4 | 8 | 12 |
 
 (The fineliner, offered nowhere since 2.3.0-beta.2, keeps its row in `PRESETS`: 0.25, 0.35, 0.5, 0.7, 1.0.)
+
+A tip picked on the highlighter's card (2.4, #400) becomes the highlighter's tip (`highlighter_tip`, FORMAT.md) and
+the pen in use, and the card stays up as that tip's: the Shader's chips are its own and write the Shader's
+`size_max_mm`, never the highlighter's. The tool picker keeps nine pens in three rows; while the Shader is the tip,
+the picker's Highlighter (drawn selected while the Shader is in use), key 9, next and previous tool, a pinned
+highlighter and `side_button` 2 draw with it (store.rs `settings_tool_pen`), and Pen feel shows its values on the
+Highlighter's tab ("Pen feel: Shader"). Every place that holds a pen (`current_tool`, `draw_tool`, the pins,
+`before_eraser`) holds the tip in use (`settings_highlighter_tip_set`), so a file that names the Shader there opens
+with the Shader as the tip.
 
  `settings_save`
 runs a pass of the loop after the card's close was presented (`qs_save`). White ink shares its pen's sizes (the
@@ -4252,3 +4704,83 @@ Refreshes (no display call is added; MXCFB_WAIT_FOR_UPDATE_SUBMISSION is never i
 | a chip left while sliding | Ui (GL16 turns its black back to white exactly; a DU would leave issue #11's trace) | the chip |
 | picked, or closed | Ui | the card |
 | settings.ini written | none | |
+
+## Saved pens (2.4, issue #397)
+
+The pen in use, saved under a name and picked again later: its tool, its tip variant, the 13 pen-feel fields
+(`ToolParams`) and white ink (`store.rs` `SavedPen`, `settings_saved_*`; drawn by `savedpens.rs`, hosted by the
+editor's tool picker). Settings only: no page, no history step, no page format change.
+
+**The simple write.** Picking a saved pen writes its fields into its tool's own pen feel (`settings.tools[tool]`),
+`white` into the ink, and the tool into `current_tool` (`settings_saved_pick`), as a quick size writes a width.
+There is no second, active preset beside the tool's own settings: Pen feel, the quick sizes card, every stroke
+and an older version all see one pen feel per tool, and nothing has to say which preset a stroke was drawn with.
+So a saved pen is "in use" exactly while its tool is the pen in use, the ink matches and the tool's 13 fields
+equal its own within 0.00005 (`settings_saved_in_use`, the `%.4f` that settings.ini writes): tuned on in Pen feel
+or by a quick size, it is no longer lit, and a tap brings it back. The saved pen itself changes only by Rename
+(its name) or Delete; there is no Save over in this version. The pick sets `draw_tool` to its tool (the tool
+button shows it) unless the saved pen or its tool is pinned, as a tool's pick does.
+
+**The tip.** Recorded (`tip`, `brush_tip_current` when saved) and, for the Spray, applied: its tip is its pattern
+(#389, `spray_pattern` when it was saved), which a pick makes the pattern new Spray strokes take again
+(`brush_spray_pattern_set`), and a saved Spray is in use only in its pattern. For the other tools this build has no
+per-tool tip choice, so every stroke of a tool takes its one tip; the field is there so a later version with a tip
+choice can read the pens saved now. The Highlighter's tips are tools of their own in memory (#400), so a saved pen holds the
+Shader as its tool (12, `shader`, the Shader's own pen feel): picked, it makes the Shader the Highlighter's tip
+again (`settings_highlighter_tip_set`: the pen in use, the tool button and a pinned Highlighter), as a saved
+Highlighter makes it the edge; its cell shows the Shader's icon and, unnamed, its name.
+
+**The picker's row.** Under the Symmetry row (which is under the ink row, 2.4, #401: the one section whose height
+changes goes last, so the rows above it keep their places), 16 px below it and as wide as the grid: a header 78 px
+tall, "Saved pens" at the left and Save pen (a plus) at the right, then the saved pens four to a row, 110 px tall and
+16 px apart, each its tool's icon (hollow for white ink) and its name on up to two lines. The picker grows by a row
+for every four, its top moved up as far as it must, as before: with the nine pens in three rows (#400) and the
+Symmetry row it is 998 px tall with no saved pen and 1,376 px with the 12, which fits the 1404x1872 screen upright and
+sideways (1,384 px inside its margins). On a screen too short for every row (the owner's yes of 2026-12-07) the
+section shows as many whole rows as fit, never fewer than one (`savedpens_rows`), each its usual height, and scrolls:
+a drag that comes down on the rows and goes past the slop (`press_move`'s 30 px) moves them a row for every 126 px
+(a row and its gap) it goes up or down, held to the rows there are, and picks nothing (`saved_rows_drag`; the hold
+does not come either); a contact that stays within the slop is a tap and picks the pen under it, as before. A thin
+bar in the picker's right margin, as tall as the rows shown, shows which rows those are (a black thumb over a light
+track; none while every row shows). The picker opens at the first row; a pen saved puts its row, the last, in view.
+Save pen is
+disabled in Pin mode and while the eraser is in use. A cell is Selected while it is the pen in use (in Pin
+mode, while it is pinned).
+
+- **Save pen**: a keyboard docked along the bottom (`Owner::SavedName`, 25) titled "Name the saved pen", with
+  the tool's next free name offered ("Pencil 1", "Pencil 2") and selected, so typing replaces it. Done saves it
+  (an emptied name takes the offered one); Cancel, Back, Close menu or a contact outside the keyboard (a finger
+  at its lift, the pen at its down, swallowed) keep nothing. The first pen saved shows a toast once, "Hold a
+  saved pen to rename or delete it." (hints bit 10). At the cap, a toast says the pens are full instead.
+- **A tap** on a cell picks it and closes the picker (Select mode ends, as for a tool).
+- **A hold** (`HOLD_MS`, editor_tick; the lift does nothing) turns the header into Rename, Delete and Done for
+  that pen, its cell drawn with the thick edge. Any other tap on the picker only lets it go. Rename opens the
+  keyboard titled "Rename the saved pen" with the name there to edit (an emptied name keeps the old one);
+  Delete removes the pen at once (unpinned with it; no question, as the pen feel it holds is a few numbers, and
+  the tool keeps whatever its own settings are); Done lets it go.
+- **Pin mode**: a tap pins or unpins it, under the pinned tools. The two lists share the toolbar's three places
+  (`settings_pins_total`): with three taken, the "Toolbar full" toast, as for a tool. Unpinned while it is the pen
+  in use, its tool goes to the tool button (unless that tool is pinned), as a pinned tool's does.
+
+**On the toolbar.** A pinned saved pen is a button under the pinned tools, its tool's icon over its name (one
+line, shrunk to 0.6 of its size, then cut short). Selected while it is the pen in use; while one is, the tool
+button and a pinned tool of the same tool draw plain, so one button is lit. Its tap picks it (from the eraser
+too). The tool button's first tap then picks the tool button's pen, as with a pinned tool in use. The pen the
+eraser goes back to counts as on the panel when a pinned saved pen has its tool (`panel_eraser_back`), and a
+notebook that opens keeps such a pen in use. Next and previous tool, and the quick sizes card, still go by the
+tools alone (BACKLOG.md).
+
+**The cap.** 12 (`SAVED_PENS_MAX`): three rows of the picker, which then still fits the shortest screen turned
+sideways; a name is at most 47 bytes (`SAVED_PEN_NAME_LEN`), and a pen number at most 999.
+
+**settings.ini** (FORMAT.md, `saved_pen.<n>.<field>` and `panel_saved_pens`): each pen's lines by its number,
+which never changes and is never reused while a line has it, so a later version's pens and fields can be carried
+beside this one's. A file without saved pens gains no line; older versions keep the lines as ones they do not
+know. Probes: `editor.saved_pens`, `editor.saved_pins`, `editor.saved_in_use`, `editor.saved_focus`, `editor.saved_rows`,
+`settings.saved_pen.<n>.<field>`, `settings.panel_saved_pens` (SIM.md). Tests: rust/tests/test_store.rs
+`saved_pens`, rust/tests/test_format.rs `saved_pens_carried`, `savedpens.rs`'s unit tests, and the scenarios
+z_saved_pens_1_save (save, pick, pin, hold, rename, delete) and z_saved_pens_2_reload (read back, the shared cap).
+
+Refreshes: the picker's own (Ui) for a save, a rename, a delete, a hold and its release, each over the picker's
+old and new rect; the keyboard's typing as every keyboard's (fast, then one GL16 when typing pauses); a pin as
+a tool's pin (the panel and the picker, Ui).

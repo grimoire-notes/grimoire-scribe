@@ -51,6 +51,8 @@ const HINT_FIRST_LINK: i32 = 1 << 1;
 const HINT_FSHAPE: i32 = 1 << 7;
 /// the quick sizes tip was shown (Pen feel opened from the toolbar the first time), or the card was used (2.1)
 const HINT_QUICK_SIZE: i32 = 1 << 9;
+/// the first pen saved in the tool picker said how to rename or delete a saved pen (2.4, #397)
+const HINT_SAVED_PEN: i32 = 1 << 10;
 /// settings.hints' bits 3 and 4: how many times the Links bar showed its second header line (0 to 3)
 const HINT_BAR_SHIFT: i32 = 3;
 const HINT_BAR_MASK: i32 = 3;
@@ -101,6 +103,18 @@ const P_WIDGET_SPAWN: i32 = 33;
 const P_WIDGET_MANAGE: i32 = 34;
 /// the tool picker's Select (Select mode, select.rs)
 const P_PICK_SELECT: i32 = 66;
+// Saved pens (2.4, #397, savedpens.rs): a pinned one on the panel (arg: its number), one in the picker (its number),
+// the picker's Save pen, and the held one's Rename, Delete and Done.
+const P_SAVED: i32 = 67;
+const P_PICK_SAVED: i32 = 68;
+const P_PICK_SAVE: i32 = 69;
+const P_SAVED_RENAME: i32 = 70;
+const P_SAVED_DELETE: i32 = 71;
+const P_SAVED_DONE: i32 = 72;
+/// the tool picker's Symmetry row (2.4, #401): the next mode
+const P_PICK_SYMMETRY: i32 = 80;
+/// the tool picker's Stickers (the Stickers sheet, issue #403; a number apart from the other lanes' new ones)
+const P_PICK_STICKERS: i32 = 90;
 
 /// Which input started the current gesture, and what it does.
 #[repr(i32)]
@@ -146,14 +160,18 @@ pub(crate) enum Owner {
     Widgets = 23,
     /// a contact that began on a widget frame (its title, close, minimize, grip or body)
     Widget = 24,
+    /// a contact that began on the keyboard naming a saved pen over the tool picker (2.4, #397)
+    SavedName = 25,
+    /// a contact that began on the Stickers sheet (issue #403), or outside it (which closes it)
+    Stickers = 26,
 }
 
 /// The owner's name in grimoire.log and the `editor.owner` probe.
 fn owner_name(o: Owner) -> &'static str {
-    const K: [&str; 25] = [
+    const K: [&str; 27] = [
         "none", "draw", "erase", "panel", "modal", "display", "pages", "tools", "build", "templates", "link", "bar",
         "outside", "find", "lasso", "card", "linkto", "strip", "map", "pen-drag", "select", "add-pad", "quick-size",
-        "widgets", "widget",
+        "widgets", "widget", "saved-name", "stickers",
     ];
     K[o as usize]
 }
@@ -414,6 +432,13 @@ pub struct EditorState {
     panel_down_k: u32,
     map_rename_pid: u32,
     sh: ShapeHold,
+    /// Symmetry (2.4, #401): the copies kept since the editor began, the last lift's copies (how many, and how long
+    /// drawing them onto the page took, ms), and the refreshes their boxes went out in (probes
+    /// editor.symmetry_copies, editor.symmetry_last, editor.symmetry_ms, editor.symmetry_shows)
+    sym_copies: u32,
+    sym_last: u32,
+    sym_ms: u32,
+    sym_shows: u32,
     open: bool,
     /// compose leaves the panel out (editor_live_under_panel: Live view's page under it)
     live_no_panel: bool,
@@ -626,6 +651,23 @@ pub struct EditorState {
     tools_pressed: Option<Rect>,
     /// a press on a Smart shapes slider has come over its track: the knob follows it to the lift
     tools_slider: bool,
+    /// Saved pens (2.4, #397): the saved pen held in the picker, whose Rename, Delete and Done its header shows (its
+    /// number, 0 for none), and that the hold was just reached (the lift after it does nothing)
+    sp_focus: i32,
+    sp_held: bool,
+    /// The Saved pens section's scrolling on a short screen (2.4, the owner's yes of 2026-12-07): the first row of pens
+    /// shown, the rows shown and the rows there are (draw_tools sets both), and where the rows shown are; a press that
+    /// came down on them while some are hidden (sp_drag: the first row then), and that it went past the slop and
+    /// scrolled, so its lift picks nothing (sp_dragged).
+    sp_top: i32,
+    sp_rows: (i32, i32),
+    sp_view: Rect,
+    sp_drag: Option<i32>,
+    sp_dragged: bool,
+    /// the keyboard naming a saved pen over the picker, and what it names: 0 the pen in use, saved as a new one, else
+    /// the number of the saved pen it renames
+    sp_kb: Keyboard,
+    sp_naming: i32,
 
     // Widgets (widgets.rs): the open frames, the popup beside the panel, and the contact on one of them.
     pub(crate) widgets: WidgetHost,
@@ -723,6 +765,11 @@ pub struct EditorState {
     mb: MusicBuild,
     /// the Templates sheet (More papers...), in the Paper sheet's place
     ts: TplSheet,
+    /// the Stickers sheet (issue #403), from the tool picker's Stickers, in the Paper sheet's place too
+    stk: StickerSheet,
+    /// the pixel editor (issue #406), over the whole screen, from the Stickers sheet's New pixel art or the `pixel`
+    /// action; its piece stays while Grimoire runs
+    pix: PixelEd,
     // The open page's picture (an image paper's) was not there when the page canvas was drawn (a
     // template's, made in the background): it drew white, and is drawn again once a job has ended
     // since (picture_gen: bgimage_generation then).
@@ -1185,7 +1232,7 @@ fn label_h() -> i32 {
     panel_label_h(g_fit())
 }
 fn npins(st: &Settings) -> i32 {
-    clampi(st.npins, 0, PANEL_PINS_MAX as i32)
+    settings_pins_total(st) // (the pinned tools and the pinned saved pens, 2.4)
 }
 
 fn fit_panel_to(st: &Settings, screen_h: i32) {
@@ -1343,10 +1390,16 @@ fn draws_white(st: &Settings, t: ToolKind) -> bool {
     st.white && t == st.current_tool && (t.0 as u32) < TOOL_COUNT as u32 && t != TOOL_ERASER
 }
 
+// A pinned saved pen is the pen in use (2.4, #397): its own button says so, not its tool's, so one button
+// on the panel shows which pen draws.
+fn saved_pin_in_use(st: &Settings) -> bool {
+    st.saved_pins[..(st.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX)].iter().any(|&id| settings_saved_in_use(st, id))
+}
+
 // A pen's button on the panel (the tool button's, or a pinned one's), selected while it is the pen
-// in use, hollow while that draws white.
+// in use, hollow while that draws white (but while a pinned saved pen shows the pen in use).
 fn draw_pen_button(c: &mut Canvas, st: &Settings, s: &mut EditorState, r: Rect, t: ToolKind) {
-    if s.sel.state != SelState::Off {
+    if sel_mode_shown(s) || saved_pin_in_use(st) {
         ui_button(c, r, ui_tool_icon(t.0), "", ButtonStyle::Plain);
     } else if draws_white(st, t) {
         ui_button_hollow(c, r, ui_tool_icon(t.0), ButtonStyle::Selected);
@@ -1370,7 +1423,7 @@ fn draw_panel(a: &mut App) {
         ui_frame(c, p, ui_px(22.0), 0, false, ui_px(2.0));
         let mut ir = rect_inflate(p, -ui_px(20.0));
         ir.h -= ui_px(12.0);
-        if s.sel.state != SelState::Off {
+        if sel_mode_shown(s) {
             ui_icon(c, IconKind::Lasso, ir, 0);
         } else if draws_white(st, st.current_tool) {
             ui_icon_hollow(c, ui_tool_icon(st.current_tool.0), ir, 0, 255);
@@ -1416,12 +1469,12 @@ fn draw_panel(a: &mut App) {
     // drawing tool is one of the pins, its pin shows it: the tool button shows a grid instead.
     let dt = button_tool(st);
     let dt_pinned = settings_pinned(st, dt);
-    let dt_sel = !dt_pinned && st.current_tool == dt;
+    let dt_sel = !dt_pinned && st.current_tool == dt && !saved_pin_in_use(st);
     let rt = Rect { x, y, w, h: btn_h() ,
     };
     // (Select mode on: the tool button shows the lasso, selected, so the panel says the pen draws a lasso;
     // a tap still opens the picker, where a pen leaves Select mode)
-    let selecting = s.sel.state != SelState::Off;
+    let selecting = sel_mode_shown(s);
     let dt_sel = dt_sel && !selecting;
     if selecting {
         ui_button(c, rt, IconKind::Lasso, "", ButtonStyle::Selected);
@@ -1447,12 +1500,26 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, rt, P_TOOLPICK, 0);
     s.panel_cells.push(rt);
     y += btn_h() + gap();
-    for i in 0..npins(st) {
+    for i in 0..clampi(st.npins, 0, PANEL_PINS_MAX as i32) {
         let rp = Rect { x, y, w, h: btn_h() ,
         };
         let t = st.pins[i as usize];
         draw_pen_button(c, st, s, rp, t);
         hits_add(&mut s.hits, rp, P_TOOL, t.0);
+        s.panel_cells.push(rp);
+        y += btn_h() + gap();
+    }
+    // The pinned saved pens under the pinned tools (2.4, #397), each its tool's icon over its name.
+    for i in 0..(st.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX - clampi(st.npins, 0, PANEL_PINS_MAX as i32) as usize) {
+        let id = st.saved_pins[i];
+        let Some(k) = settings_saved_find(st, id) else { continue };
+        let rp = Rect { x, y, w, h: btn_h() };
+        let in_use = !selecting && settings_saved_in_use(st, id);
+        savedpens_draw_pin(c, rp, &st.saved[k], if in_use { ButtonStyle::Selected } else { ButtonStyle::Plain });
+        if in_use && st.saved[k].white {
+            s.white_mark = true;
+        }
+        hits_add(&mut s.hits, rp, P_SAVED, id);
         s.panel_cells.push(rp);
         y += btn_h() + gap();
     }
@@ -1586,7 +1653,8 @@ fn panel_hit_at(s: &EditorState, x: f32, y: f32) -> Option<Hit> {
 }
 
 /// The runner's name for a panel button (`tap panel NAME`, `editor.panel_at.X.Y`): grip, collapse,
-/// expand, tool-picker, eraser, tool:NAME (a pinned pen, NAME as `editor.tool` names tools), undo,
+/// expand, tool-picker, eraser, tool:NAME (a pinned pen, NAME as `editor.tool` names tools), saved:N (a pinned
+/// saved pen, N its number in settings.ini, 2.4), undo,
 /// redo, clear, previous, pages (the page chip), next, links, widgets, paper, display, pen-feel, library. "" for a
 /// hit that is not one of the panel's.
 fn panel_name(h: &Hit) -> String {
@@ -1600,6 +1668,7 @@ fn panel_name(h: &Hit) -> String {
             Some(n) => cformat!("tool:%s", n),
             None => cformat!("tool:%d", h.arg),
         },
+        P_SAVED => cformat!("saved:%d", h.arg),
         P_UNDO => "undo".into(),
         P_REDO => "redo".into(),
         P_CLEAR => "clear".into(),
@@ -1642,6 +1711,12 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     // The picture pick over the page (#146): files.* as the Library's; the sheet's From a file... tile and Back
     if let Some(n)=name.strip_prefix("files.") {return s.files.open.then(||s.files.point(n)).flatten();}
     if let Some(n)=name.strip_prefix("templates.") {return (s.ts.open && !s.files.open).then(||tplsheet_point(&s.ts,n)).flatten();}
+    // The Stickers sheet (issue #403): stickers.tile.N, stickers.prev, stickers.next, stickers.cancel, stickers.edit,
+    // stickers.rename, stickers.delete, stickers.ask.delete, stickers.ask.keep; Rename's keys, stickers.kb.KEY.
+    if let Some(k)=name.strip_prefix("stickers.kb.") {return kb_key_point(&s.stk.kb, k);}
+    if let Some(n)=name.strip_prefix("stickers.") {return stickersheet_point(&s.stk,n);}
+    // The pixel editor (issue #406): pixel.cell.X.Y, pixel.tool.pencil, pixel.place ... (pixelart.rs pixel_point)
+    if let Some(n)=name.strip_prefix("pixel.") {return pixel_point(&s.pix,n);}
     // The card's keyboard while it types a name: card.key.shift, card.key.t, card.key.done.
     if let Some(k)=name.strip_prefix("card.key.") {
         return s.card.kb.open.then(|| kb_key_point(&s.card.kb, k)).flatten();
@@ -1663,6 +1738,10 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     // The toolbar's count pad's keys while it is up: addpad.key.0 to addpad.key.9, .done, .del, .cancel, .dec, .inc.
     if let Some(k)=name.strip_prefix("addpad.key.") {
         return kb_key_point(&s.add_kb, k);
+    }
+    // A saved pen's keyboard over the tool picker (2.4): savedpen.key.done, savedpen.key.cancel, savedpen.key.a.
+    if let Some(k)=name.strip_prefix("savedpen.key.") {
+        return kb_key_point(&s.sp_kb, k);
     }
     // New page...'s naming keyboard (naming.key.done), and Find's picking keyboard (find.key.done).
     if let Some(k)=name.strip_prefix("naming.key.") {
@@ -1724,6 +1803,15 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     if s.tools_open {
         let target=if name=="picker.pin-mode" {Some((P_PIN_MODE,0))}
             else if name=="picker.select" {Some((P_PICK_SELECT,0))}
+            // The saved pens (2.4): picker.saved:N (N its number), picker.save, and a held one's picker.saved.rename,
+            // picker.saved.delete and picker.saved.done
+            else if name=="picker.save" {Some((P_PICK_SAVE,0))}
+            else if name=="picker.saved.rename" {Some((P_SAVED_RENAME,0))}
+            else if name=="picker.saved.delete" {Some((P_SAVED_DELETE,0))}
+            else if name=="picker.saved.done" {Some((P_SAVED_DONE,0))}
+            else if let Some(n)=name.strip_prefix("picker.saved:") {n.parse::<i32>().ok().map(|n|(P_PICK_SAVED,n))}
+            else if name=="picker.stickers" {Some((P_PICK_STICKERS,0))}
+            else if name=="picker.symmetry" {Some((P_PICK_SYMMETRY,0))}
             else if let Some(control)=name.strip_prefix("shapes.") {
                 match control {"on"=>Some((P_SHAPES,0)),"hold"=>Some((P_SHAPE_HOLD,0)),"quads"=>Some((P_SHAPE_QUADS,0)),
                     "round"=>Some((P_SHAPE_ROUND,0)),"links"=>Some((P_SHAPE_LINKS,0)),"min"=>Some((P_SHAPE_MIN,0)),"corner"=>Some((P_SHAPE_CORNER,0)),"done"=>Some((P_SHAPE_DONE,0)),_=>None}
@@ -1901,6 +1989,170 @@ fn draw_paper_sheet(a: &mut App) {
     hits_add(&mut s.modal_hits, cancel, P_PICK_CANCEL, 0);
 }
 
+/// The tool picker's Stickers (issue #403): the Stickers sheet over the page, on the library as it is now. A read-only
+/// page refuses it, as it refuses Paper: nothing could be placed on it.
+fn stickers_open(a: &mut App) {
+    if refuse_readonly(a) {
+        return;
+    }
+    stickersheet_open(&mut ed(a).stk);
+    let r = with_modal(a, |s| &mut s.stk, stickersheet_draw);
+    app_invalidate(a, r, RefreshMode::Ui);
+}
+
+/// A tile tapped on the Stickers sheet (its rect composed again already): the sheet closes and the sticker is placed
+/// in the middle of the view, selected, one undo step (select.rs sel_place_sticker). One that does not read says why
+/// in a toast and places nothing: gone since the sheet opened, damaged, or a later version's (docs/FORMAT.md,
+/// Stickers).
+fn stickers_picked(a: &mut App) {
+    let s = ed(a);
+    let file = stickersheet_picked(&s.stk).map(|e| e.file.clone());
+    let known = stickersheet_picked_err(&s.stk);
+    stickersheet_close(&mut s.stk);
+    let Some(file) = file else { return };
+    let t0 = now_ms();
+    let g = match known.map_or_else(|| sticker_read(&file), Err) {
+        Ok(g) => g,
+        Err(e) => {
+            qlog!("stickers: a sticker not placed (%s)", sticker_err_name(e));
+            app_toast(a, &sticker_err_text(e), 3000);
+            return;
+        }
+    };
+    let n = g.strokes.len() as i32;
+    if sel_place_sticker(a, g) {
+        qlog!("stickers: a sticker placed n=%d ms=%u", n, now_ms().wrapping_sub(t0));
+    }
+}
+
+/// What the Stickers sheet asked after a contact or Back (stickersheet_pointer, stickersheet_back), d its rect: a
+/// sticker placed, the sheet closed, Rename's keyboard gone (the page under it composed again), or a change drawn.
+fn stickers_result(a: &mut App, r: SkResult, d: Rect) {
+    match r {
+        SkResult::Picked => {
+            compose(a, d);
+            app_invalidate(a, d, RefreshMode::Ui);
+            stickers_picked(a);
+        }
+        SkResult::Cancel => {
+            stickersheet_close(&mut ed(a).stk);
+            compose(a, d);
+            app_invalidate(a, d, RefreshMode::Ui);
+        }
+        SkResult::Redraw => {
+            compose(a, d);
+            app_invalidate(a, d, RefreshMode::Ui);
+        }
+        SkResult::NewPixel => {
+            stickersheet_close(&mut ed(a).stk);
+            pixel_show(a);
+        }
+        SkResult::Changed | SkResult::None if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        _ => {}
+    }
+}
+
+/// Back, Go back or Close menu with the Stickers sheet up: one layer of it goes (Rename's keyboard, the Delete
+/// question, Edit), or the sheet from its tiles.
+fn stickers_back(a: &mut App) {
+    let mut d = RECT_EMPTY;
+    let r = with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_back(stk, a, &mut d));
+    stickers_result(a, r, d);
+}
+
+// ---- the pixel editor (2.4, issue #406) ----
+
+/// The pixel editor over the whole screen (the Stickers sheet's New pixel art, the `pixel` action): the sheets in front
+/// of the page closed first. It opens on a read-only page too (Save sticker works there; Place says why it does not).
+pub(crate) fn pixel_show(a: &mut App) {
+    if !ed_ref(a).open {
+        return;
+    }
+    close_sheets(a);
+    pixel_open(&mut ed(a).pix);
+    compose_all(a, RefreshMode::Full);
+}
+
+// The pixel editor closed (Close, Back, or after Place): the page and its panel drawn again.
+fn pixel_hide(a: &mut App) {
+    pixel_close(&mut ed(a).pix);
+    compose_all(a, RefreshMode::Full);
+}
+
+// What a contact on the pixel editor asked.
+fn pixel_result(a: &mut App, r: PxResult) {
+    match r {
+        PxResult::Fast(d) => app_invalidate(a, d, RefreshMode::Fast),
+        PxResult::Ui(d) if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        PxResult::Close => pixel_hide(a),
+        PxResult::Save => pixel_save(a),
+        PxResult::Place => {
+            pixel_place(a);
+        }
+        _ => {}
+    }
+}
+
+// The piece as ink at the cell size that fits the view (pixelart.rs pixel_fit_steps), its cells' size in steps.
+fn pixel_piece(a: &App) -> (Group, i32) {
+    let s = ed_ref(a);
+    let page = Rect { x: 0, y: 0, w: s.pgw, h: s.pgh };
+    let v = rect_intersect(view_page(a), page);
+    let v = if rect_is_empty(v) { page } else { v };
+    let n = pixel_fit_steps(&s.pix.grid, v.w, v.h, a.dpi);
+    (pixel_group(&s.pix.grid, n, a.dpi), n)
+}
+
+// Save sticker: the piece into the sticker library as the next free "Pixel art N", at the size Place would give it
+// now, a toast that says so; the editor stays. Not an undo step: the page does not change (so on a read-only page
+// too).
+fn pixel_save(a: &mut App) {
+    let t0 = now_ms();
+    let dpi = a.dpi;
+    let (g, n) = pixel_piece(a);
+    let name = pixel_sticker_name();
+    match sticker_save(&g, name.as_deref(), dpi) {
+        Ok(name) => {
+            let mut msg = String::new();
+            // TRANSLATORS: a toast after Save sticker in Select mode (about 1700 px at 44 px in bold, or two
+            // lines): %s is the sticker's name ("Sticker 3"), which Files can rename in grimoire/stickers.
+            csnprintf!(&mut msg, 300, tr("Saved to Stickers as \"%s\"."), &name);
+            app_toast(a, &msg, 3000);
+            pixel_output(&mut ed(a).pix);
+            qlog!("pixel: saved as a sticker (%dx%d, n=%d, %d strokes, ms=%u)", ed_ref(a).pix.grid.w, ed_ref(a).pix.grid.h, n, g.strokes.len() as i32, now_ms().wrapping_sub(t0));
+        }
+        Err(e) => {
+            app_toast(a, &sticker_err_text(e), 3000);
+            qlog!("pixel: not saved as a sticker (%s)", sticker_err_name(e));
+        }
+    }
+}
+
+/// Place: the editor closes and the piece lands on the open page as a sticker does (select.rs sel_place_sticker): in
+/// the middle of the view, fitted to it, selected, one undo step. A read-only page refuses it, and an empty grid has
+/// nothing to place: the editor stays, and a toast says why. Whether it was placed.
+fn pixel_place(a: &mut App) -> bool {
+    if refuse_readonly(a) {
+        return false;
+    }
+    if ed_ref(a).pix.grid.count() == 0 {
+        // TRANSLATORS: a toast: the pixel editor's Place, or Save sticker, with no cell painted.
+        app_toast(a, c_("pixel", "Nothing to place: paint some cells first."), 3000);
+        return false;
+    }
+    let t0 = now_ms();
+    let (g, n) = pixel_piece(a);
+    let strokes = g.strokes.len() as i32;
+    pixel_close(&mut ed(a).pix);
+    let placed = sel_place_sticker(a, g);
+    if placed {
+        pixel_output(&mut ed(a).pix);
+        qlog!("pixel: placed (n=%d, %d strokes, ms=%u)", n, strokes, now_ms().wrapping_sub(t0));
+    }
+    compose_all(a, RefreshMode::Full);
+    placed
+}
+
 /// Display data only: no mutable editor state escapes to the status renderer.
 pub fn editor_status_text(a: &App) -> Option<(String, String, String)> {
     let s = a.ed.as_deref()?;
@@ -2001,18 +2253,18 @@ fn touch_context(a: &App) {
     }
     let Some(s) = a.ed.as_deref() else { return };
     let pans = s.open && !sheet_open(s);
-    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open;
+    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open;
     // The pen's hand rests on the page alone: nothing over it, and never on its panel or the strip.
     let ink = pans && a.scr == ScreenId::Editor && !keyboard_open && matches!(s.lm.state, LmState::Off | LmState::Armed | LmState::Lasso);
     let strip = if matches!(s.lm.state, LmState::Armed | LmState::Lasso) { s.lm.strip } else { RECT_EMPTY };
-    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
+    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
     input_touch_context(TgView {
         scrolls_v: pans && (a.h - status_reserved(a)) as f32 / s.zoom < s.pgh as f32 - 0.5,
         scrolls_h: pans && a.w as f32 / s.zoom < s.pgw as f32 - 0.5,
         zoom_ok: a.settings.pinch_zoom
             && !s.map_kb.open
             && !s.add_kb.open
-            && !(s.paper_open || s.mb.open || s.ts.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open),
+            && !(s.paper_open || s.mb.open || s.ts.open || s.stk.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open),
         gestures_on: a.settings.gestures,
         record: false,
         keyboard_open,
@@ -2123,6 +2375,10 @@ fn zoomed(a: &App) -> bool {
 // that stroke absent, and beside other ink the darker of that and the view's own pixel. So over its paper a solid
 // stroke changes screen pixels only to black, the rulings beside and under it are the view's own, and the frames
 // drawn while writing are the frame the settle composes; beside other ink nothing is lighter than without it.
+// With Gray ink at Dots (2.4, #418) the same rule takes a gray stroke's dots, black pixels of the page as a solid
+// stroke's are: the dots are the page's own pixels, so a view that is not 1:1 scales them with the page (a dot is a
+// screen pixel or more where it has half of the pixel's weight) rather than making them again at the screen's pixels,
+// and they stay where they are on the page as the view pans.
 fn blit_view(a: &mut App, r: Rect) {
     let top = status_reserved(a);
     let r = rect_intersect(r, Rect { x: 0, y: top, w: a.w, h: a.h - top ,
@@ -2135,7 +2391,7 @@ fn blit_view(a: &mut App, r: Rect) {
     // Not at 100% on whole pixels, where the page is copied and nothing is blended (view_copies).
     let solid = {
         let s = ed_ref(a);
-        ink_edges() == InkEdges::Solid && !s.fast_blit && !rect_is_empty(r) && !view_copies(s.zoom, s.ox, s.oy)
+        ink_black_or_none() && !s.fast_blit && !rect_is_empty(r) && !view_copies(s.zoom, s.ox, s.oy)
     };
     if solid {
         let s = ed(a);
@@ -2390,8 +2646,9 @@ const RECIP_24: [u32; 256] = {
 // One screen pixel of blit_over_paper: v the paper drawn there, p and q the page and its paper at the bilinear's
 // four taps (top left, top right, bottom left, bottom right; the bottom ones the top ones again where the page's
 // rows are one), wf and wy blit_canvas's weights. The taps that weigh (the right ones unless wf is 0, the bottom
-// ones if `bottom`) decide: the paper alone keeps v; a tap lighter than its paper (nothing a pen draws makes one)
-// gives blit_canvas's value; ink gives each tap over v (rules_tap), mixed as blit_canvas mixes.
+// ones if `bottom`) decide: the paper alone keeps v; a tap lighter than its paper (no pen makes one; pixel art's white
+// and light cells over a ruling do) gives blit_canvas's value; ink gives each tap over v (rules_tap), mixed as
+// blit_canvas mixes.
 //
 // Where every tap that weighs has the paper drawn here (q == v: ink on white paper, most of a written page), each
 // tap is p over v (rules_tap(p, v, k, v) is p), so the pixel is blit_canvas's, worked out straight away.
@@ -3212,8 +3469,9 @@ fn peek_view(aw: i32, ah: i32, pgw: i32, pgh: i32, fit: bool) -> (f32, f32, f32)
 
 // ---- tool picker ----
 
-// Its pens: tool_order's first TOOL_PENS (brush.h), three to a row, which the picker's next and
-// previous go through in the same order, 1 to 9 (panel.h, picker_step).
+// Its pens: tool_order's first TOOL_PENS (brush.h), three to a row, which the picker's next and previous go through
+// in the same order, 1 to 9 (panel.h, picker_step). The Highlighter stands for its tips too (2.4, #400: the Shader is
+// one, which its card picks): it is selected while either is in use, and picks the one its tip is set to.
 const N_DRAW_TOOLS: usize = TOOL_PENS;
 
 // The ink row under the pens: one choice each, the pens drawing black ink or white (erase strokes:
@@ -3250,7 +3508,13 @@ fn draw_tools(a: &mut App) {
     let gridw = 2 * ui_px(520.0) + g;
     let inkh = ui_px(120.0);
     let w = gridw + 2 * ui_px(30.0);
-    let h = ui_px(110.0) + rows * bh + (rows - 1) * g + g + inkh + ui_px(40.0);
+    // (and under the inks the Symmetry row, 2.4: g + inkh, then the saved pens' section, 2.4: savedpens.rs, its rows of
+    // pens as many as the screen's height inside the margins has room for, the others scrolled to: savedpens_rows)
+    let base = ui_px(110.0) + rows * bh + (rows - 1) * g + g + inkh + (g + inkh) + savedpens_height(0) + ui_px(40.0);
+    let (shown, total) = savedpens_rows(settings_saved_count(st), ah - 2 * ui_px(10.0) - base);
+    s.sp_rows = (shown, total);
+    s.sp_top = clampi(s.sp_top, 0, total - shown);
+    let h = base + savedpens_height_rows(shown) - savedpens_height(0);
     let mut x = s.panel.x - w - ui_px(20.0);
     if x < ui_px(10.0) {
         x = s.panel.x + s.panel.w + ui_px(20.0);
@@ -3315,7 +3579,18 @@ fn draw_tools(a: &mut App) {
         ui_icon(c, IconKind::Lasso, Rect { x: sb.x + ui_px(14.0), y: sb.y + (hh - hi) / 2, w: hi, h: hi }, 0);
         ui_text(c, FontFace::Caps, hs, hs, Rect { x: sb.x + lx, y: sb.y, w: sb.w - lx - pad, h: hh }, sel, 1, true, 0);
         hits_add(&mut s.tools_hits, sb, P_PICK_SELECT, 0);
-        title_end = sb.x;
+        // Stickers (issue #403), left of Select: the Stickers sheet, the saved selections to place on the page.
+        // TRANSLATORS: the tool picker's button left of Select that opens the Stickers sheet (selections saved with
+        // Select mode's Save sticker, to place on a page again); 116 px at 34 px, the button widens for a longer word
+        // (a quarter of the picker at most: 279 px).
+        let stk = c_("panel", "Stickers");
+        let kw = clampi(lx + font_measure(FontFace::Caps, hs, stk) + pad, ui_px(210.0), w / 4);
+        let kb = Rect { x: sb.x - ui_px(16.0) - kw, y: hb.y, w: kw, h: hh };
+        ui_button(c, kb, IconKind::None, "", ButtonStyle::Plain);
+        ui_icon(c, IconKind::Image, Rect { x: kb.x + ui_px(14.0), y: kb.y + (hh - hi) / 2, w: hi, h: hi }, 0);
+        ui_text(c, FontFace::Caps, hs, hs, Rect { x: kb.x + lx, y: kb.y, w: kb.w - lx - pad, h: hh }, stk, 1, true, 0);
+        hits_add(&mut s.tools_hits, kb, P_PICK_STICKERS, 0);
+        title_end = kb.x;
     }
     let mut title = String::new();
     if s.pin_mode {
@@ -3352,8 +3627,8 @@ fn draw_tools(a: &mut App) {
         let name = if t == TOOL_MECH_PENCIL { c_("tool", "Mechanical") }
                    else if t == TOOL_CALLIGRAPHY { c_("tool", "Calligraphy") }
                    else { tool_label(t) };
-        // Selected: the pen in use, or in Pin mode a pen pinned.
-        let sel = if s.pin_mode { settings_pinned(st, t) } else { st.current_tool == t };
+        // Selected: the pen in use, or in Pin mode a pen pinned (the Highlighter: either of its tips).
+        let sel = if s.pin_mode { settings_pinned(st, settings_tool_pen(st, t)) } else { picker_tool(st.current_tool) == t };
         ui_button(c, r, ui_tool_icon(t.0), name, if sel { ButtonStyle::Selected } else { ButtonStyle::Plain },
         );
         hits_add(&mut s.tools_hits, r, P_PICK_TOOL, t.0);
@@ -3378,6 +3653,71 @@ fn draw_tools(a: &mut App) {
         if !s.pin_mode {
             hits_add(&mut s.tools_hits, r, P_PICK_INK, i);
         }
+    }
+    // Symmetry (2.4, #401): a row the grid's width under the inks, naming the mode in force (a tap steps to the next);
+    // selected while it is on, out of use in Pin mode as the inks are. Beside the ink: both say how the pen draws.
+    let r = Rect { x: x + ui_px(30.0), y: iy + inkh + g, w: gridw, h: inkh };
+    let on = st.symmetry != SYMMETRY_OFF;
+    let stl = if s.pin_mode { ButtonStyle::Disabled } else if on { ButtonStyle::Selected } else { ButtonStyle::Plain };
+    ui_button(c, r, IconKind::None, tr(symmetry_label(st.symmetry)), stl);
+    if !s.pin_mode {
+        hits_add(&mut s.tools_hits, r, P_PICK_SYMMETRY, 0);
+    }
+    // The saved pens (2.4, #397) under the Symmetry row: the one section whose height changes (a row for every four
+    // pens) comes last, so the rows above keep their places as pens are saved or deleted.
+    draw_saved_pens(c, st, s, x + ui_px(30.0), iy + 2 * (inkh + g), gridw);
+}
+
+/// The tool picker's saved pens (2.4, #397; savedpens.rs), from (x, y), w wide: the header, "Saved pens" with Save
+/// pen at its right (out of use in Pin mode and while the eraser is the pen in use), or the held pen's Rename,
+/// Delete and Done; then the saved pens four to a row. A tap on one picks it, in Pin mode pins or unpins it; a hold
+/// on one shows its Rename and Delete (editor_tick).
+fn draw_saved_pens(c: &mut Canvas, st: &Settings, s: &mut EditorState, x: i32, y: i32, w: i32) {
+    let n = settings_saved_count(st);
+    let (shown, total) = s.sp_rows;
+    let l = savedpens_layout_rows(x, y, w, n, s.sp_top, shown);
+    s.sp_view = l.rows;
+    // (the rows shown, on a screen too short for all of them: a bar in the picker's right margin beside them)
+    savedpens_draw_scroll(c, l.rows, x + w + ui_px(8.0), ui_px(8.0), s.sp_top, shown, total);
+    let focus = if s.pin_mode { None } else { settings_saved_find(st, s.sp_focus) };
+    if focus.is_some() {
+        // TRANSLATORS: the button that renames a saved pen, in the tool picker's Saved pens row while one is held
+        // (one of three side by side, about 340 px at 34 px in capitals beside an icon; shrinks to fit).
+        let rename = tr("Rename");
+        // TRANSLATORS: the button that deletes the saved pen held in the tool picker (the pen's settings only, never
+        // ink), beside Rename (about 340 px at 34 px in capitals beside an icon).
+        let delete = tr("Delete");
+        // TRANSLATORS: the button that ends a saved pen's Rename and Delete in the tool picker, beside them (about
+        // 340 px at 34 px in capitals beside an icon).
+        let done = tr("Done");
+        let parts = [(IconKind::Rename, rename, P_SAVED_RENAME), (IconKind::Trash, delete, P_SAVED_DELETE), (IconKind::Check, done, P_SAVED_DONE)];
+        for (i, (icon, label, id)) in parts.into_iter().enumerate() {
+            savedpens_draw_button(c, l.actions[i], icon, label, if id == P_SAVED_DONE { ButtonStyle::Primary } else { ButtonStyle::Plain });
+            hits_add(&mut s.tools_hits, l.actions[i], id, 0);
+        }
+    } else {
+        let save = savedpens_save_label();
+        let sw = savedpens_button_w(save, ui_px(210.0), w / 2);
+        let sb = Rect { x: x + w - sw, y, w: sw, h: savedpens_header_h() };
+        let can = !s.pin_mode && saved_pen_tool_ok(st.current_tool);
+        savedpens_draw_button(c, sb, IconKind::Plus, save, if can { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+        if can {
+            hits_add(&mut s.tools_hits, sb, P_PICK_SAVE, 0);
+        }
+        let hs = ui_small_size();
+        ui_text(c, FontFace::Caps, hs, hs * 0.8, Rect { x, y, w: sb.x - x - ui_px(16.0), h: sb.h }, savedpens_title(), 1, false, 0);
+    }
+    for (i, r) in l.cells.iter().enumerate().filter(|(_, r)| !rect_is_empty(**r)) {
+        let p = &st.saved[i];
+        let stl = if Some(i) == focus {
+            ButtonStyle::Primary
+        } else if if s.pin_mode { settings_saved_pinned(st, p.id) } else { settings_saved_in_use(st, p.id) } {
+            ButtonStyle::Selected
+        } else {
+            ButtonStyle::Plain
+        };
+        savedpens_draw_cell(c, *r, p, stl);
+        hits_add(&mut s.tools_hits, *r, P_PICK_SAVED, p.id);
     }
 }
 
@@ -3774,6 +4114,7 @@ fn areas_toggle(a: &mut App, _button: Rect) {
 fn compose(a: &mut App, r: Rect) {
     if crate::library::library_settings_active(a) {crate::library::library_settings_redraw(a);return;}
     if ed_ref(a).files.open {with_modal(a,|s|&mut s.files,|b,a|b.draw(a));return;}
+    if ed_ref(a).pix.open {with_modal(a,|s|&mut s.pix,|p,a|{pixel_draw(p,a);});return;}
     if ed_ref(a).destination.open {with_modal(a,|s|&mut s.destination,|p,a|p.draw(a));return;}
     if ed_ref(a).map.open {
         map_draw(a, r);
@@ -3823,7 +4164,7 @@ fn compose(a: &mut App, r: Rect) {
         // open page's paper alone is its paper too (peek_paper), which tells a solid stroke's black from the
         // paper's own. A page on another paper is sampled with no pass (no paper of its own is kept for it), and a
         // view that copies the page has none (view_copies). Nothing is written here, so no settle counts on it.
-        let solid = ink_edges() == InkEdges::Solid && !rect_is_empty(r) && !view_copies(zoom, ox, oy);
+        let solid = ink_black_or_none() && !rect_is_empty(r) && !view_copies(zoom, ox, oy);
         let passed = solid && rules.is_none() && {
             let s = ed(a);
             peek_paper(s, slot).is_some_and(|k| rules_paper(s, k, dpi).is_some())
@@ -3847,6 +4188,7 @@ fn compose(a: &mut App, r: Rect) {
     } else {
         blit_view(a, r);
     }
+    draw_symmetry_guide(a, r);
     draw_areas(a, r);
     draw_lasso(a, r);
     sel_draw_halo(a, r);
@@ -3913,7 +4255,7 @@ pub fn editor_status_groups(a: &App) -> crate::globalui::StatusGroups {
 /// Graph, the Display sheet, the Pages view but its overlay), which draws its own bar or none.
 pub fn editor_bar_groups(a: &App) -> Option<crate::globalui::StatusGroups> {
     let s = a.ed.as_deref()?;
-    let covered = crate::library::library_settings_active(a) || s.files.open || s.destination.open || s.map.open || s.dm.open || (s.pv.open && !s.pv.overlay);
+    let covered = crate::library::library_settings_active(a) || s.files.open || s.pix.open || s.destination.open || s.map.open || s.dm.open || (s.pv.open && !s.pv.overlay);
     let shown = a.settings.status_on && a.settings.status_in_notebooks && crate::globalui::gui_status_visible();
     (a.scr == ScreenId::Editor && s.open && !covered && shown).then(|| editor_status_groups(a))
 }
@@ -3994,6 +4336,12 @@ fn draw_menus(a: &mut App, r: Rect) {
         with_modal(a, |s| &mut s.ts, tplsheet_draw);
     }
     let s = ed_ref(a);
+    if s.stk.open && (rect_overlaps(r, s.stk.rect) || (s.stk.kb.open && rect_overlaps(r, s.stk.kb.area))) {
+        with_modal(a, |s| &mut s.stk, stickersheet_draw); // (Rename's keyboard over it too, and the toasts above it)
+    } else if s.stk.open && s.stk.kb.open {
+        a.toast_floor = s.stk.kb.area.y;
+    }
+    let s = ed_ref(a);
     if s.dm.open && rect_overlaps(r, s.dm.rect) {
         with_modal(a, |s| &mut s.dm, dispmenu_draw);
     }
@@ -4004,6 +4352,17 @@ fn draw_menus(a: &mut App, r: Rect) {
     let s = ed_ref(a);
     if s.tools_open && rect_overlaps(r, s.tools_rect) {
         draw_tools(a);
+    }
+    // A saved pen's keyboard, over the picker (2.4), along the bottom.
+    let s = ed_ref(a);
+    if s.tools_open && s.sp_kb.open {
+        let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
+        let area = keyboard_modal_rect_docked(screen, s.sp_kb.dock_y);
+        if rect_overlaps(r, area) {
+            let App { screen: c, ed, .. } = a;
+            keyboard_draw(&mut ed.as_deref_mut().unwrap().sp_kb, c, screen);
+        }
+        a.toast_floor = area.y;
     }
     let s = ed_ref(a);
     if s.widgets_open && rect_overlaps(r, s.widgets_rect) {
@@ -4136,7 +4495,7 @@ fn draw_panel_over(a: &mut App) {
 pub fn editor_live_panel(a: &App) -> Rect {
     if crate::library::library_settings_active(a) {return RECT_EMPTY;}
     match a.ed.as_deref() {
-        Some(s) if s.open && !s.pv.open && !s.map.open && !s.destination.open && !s.files.open => s.panel,
+        Some(s) if s.open && !s.pv.open && !s.map.open && !s.destination.open && !s.files.open && !s.pix.open => s.panel,
         _ => RECT_EMPTY,
     }
 }
@@ -4147,7 +4506,7 @@ pub fn editor_live_panel(a: &App) -> Rect {
 pub fn editor_live_hole(a: &App) -> Rect {
     if crate::library::library_settings_active(a) {return RECT_EMPTY;}
     match a.ed.as_deref() {
-        Some(s) if s.open && !s.pv.open && !s.files.open => s.panel,
+        Some(s) if s.open && !s.pv.open && !s.files.open && !s.pix.open => s.panel,
         _ => RECT_EMPTY,
     }
 }
@@ -4522,13 +4881,18 @@ fn step_begin(s: &mut EditorState, hold: bool) {
 /// It ended, having changed the page canvas inside page rect r: the step it pushed, if any, keeps the
 /// tiles of r that changed (its patch); base mirrors the page canvas again.
 fn step_end(s: &mut EditorState, r: Rect) {
+    step_end_many(s, &[r]);
+}
+/// step_end for a step that changed the page canvas inside several rects (a stroke and its symmetry copies, #401):
+/// one patch of the tiles they meet, and base follows in each.
+fn step_end_many(s: &mut EditorState, rs: &[Rect]) {
     s.base_hold = false;
     if !base_valid(s) {
         return;
     }
     if let Some(h) = s.cur_hist() {
         if s.hist[h].h.pushes != s.step_pushes && !s.picture_missing {
-            if let Some(p) = patch_capture(&s.base, &s.page_canvas, r) {
+            if let Some(p) = patch_capture_many(&s.base, &s.page_canvas, rs) {
                 history_attach_patch(&mut s.hist[h].h, p);
                 let total: usize = s.hist.iter().map(|e| history_patch_bytes(&e.h)).sum();
                 if total > PATCH_CAP {
@@ -4542,7 +4906,9 @@ fn step_end(s: &mut EditorState, r: Rect) {
             }
         }
     }
-    base_follow(s, r);
+    for &r in rs {
+        base_follow(s, r);
+    }
 }
 
 fn draw_page(a: &mut App, r: Rect) {
@@ -5041,6 +5407,7 @@ fn close_notebook(a: &mut App) {
     s.paper = SharedPaper::default();
     canvas_free(&mut s.image_prev); // (it may have drawn a picture white: made again from the file)
     tplsheet_close(&mut s.ts);
+    stickersheet_close(&mut s.stk);
     s.picture_missing = false;
     s.white_caches = false;
     s.noted.clear();
@@ -5297,6 +5664,12 @@ fn draw_begin(a: &mut App, ev: &InEvent) {
     if ps.act == PenAct::White && st.current_tool == TOOL_ERASER {
         ps.tool = eraser_back(st);
     }
+    if ps.act == PenAct::Area {
+        // The eraser's Area mode (issue #399): the contact draws a loop as Select mode's lasso does, and what it
+        // encloses goes at the lift, one undo step (select.rs sel_area_begin). Never ink, nor live ink.
+        sel_area_begin(a, ev);
+        return;
+    }
     if ps.act == PenAct::Whole {
         s.owner = Owner::Erase;
         step_begin(s, true); // (the sweep draws the page again as it goes: base keeps it as it was)
@@ -5460,20 +5833,183 @@ fn shape_hold_tick(a: &mut App, now: u32) {
     show(a, region, RefreshMode::Fast);
 }
 
-// A stroke ends: draw_end_stroke keeps it (an undo step), and that step keeps the tiles it changed.
+// A stroke ends: draw_end_stroke keeps it (an undo step), and that step keeps the tiles it changed. Its symmetry
+// copies (#401), drawn onto the page there, are in the same step and its patch, and go to the panel after the pen's
+// last frames, each box in a fast refresh of its own (symmetry_show).
 fn draw_end(a: &mut App) {
     let s = ed(a);
     let mut r = s.cur.as_ref().map_or(RECT_EMPTY, |c| c.bbox);
     if let Some(p) = s.sh.preview.as_ref() {
         r = rect_union(r, rect_union(p.region, p.stroke.bbox));
     }
-    draw_end_stroke(a);
-    step_end(ed(a), r);
+    let copies = draw_end_stroke(a);
+    if copies.is_empty() {
+        step_end(ed(a), r);
+        return;
+    }
+    let mut rs = Vec::with_capacity(1 + copies.len());
+    rs.push(r);
+    rs.extend_from_slice(&copies);
+    step_end_many(ed(a), &rs);
+    symmetry_show(a, &copies);
 }
 
-fn draw_end_stroke(a: &mut App) {
+/// The boxes of a stroke's symmetry copies (#401), drawn onto the page canvas as the pen lifted (draw_end_stroke),
+/// put on the panel: first whatever waits to be flushed (the stroke's own last frames), then each box alone in a fast
+/// refresh, as a selection drag's strips go (select.rs drag_present). One rect over a stroke and its mirror would
+/// span the page between them; each box alone is the size of the stroke, a frame the pen mode takes as it takes the
+/// stroke's own (display.rs). The settle after the pen leaves puts their grays right with the stroke's
+/// (draw_end_stroke adds them to it).
+fn symmetry_show(a: &mut App, boxes: &[Rect]) {
+    if !ed_ref(a).open {
+        return;
+    }
+    if !rect_is_empty(a.dirty) {
+        app_flush(a);
+    }
+    for &b in boxes {
+        show(a, b, RefreshMode::Fast);
+        app_flush(a);
+        ed(a).sym_shows += 1;
+    }
+}
+
+// ---- Symmetry's guide and mode (#401) ----
+
+/// Symmetry's guide band, screen px at 300 dpi: two of the dither's cells across (canvas_darken_dither), a light line
+/// with its grain at any zoom.
+fn symmetry_guide_thick() -> i32 {
+    ui_px(4.0).max(2)
+}
+
+/// Whether the screen shows the open page where Symmetry's guide goes over it: the page itself and writable (a peek
+/// at another page, a page that takes no ink and the views that cover the page have no guide).
+fn symmetry_guide_shown(a: &App) -> bool {
+    let s = ed_ref(a);
+    s.open && !s.peek.active && !s.pv.open && !s.map.open && !s.files.open && !s.destination.open
+        && !s.page_canvas.px.is_empty() && s.open_page().is_some_and(|p| !p.readonly)
+}
+
+/// Where Symmetry's guide is on the screen in mode m: the page's vertical centre line (left-right, four ways) and its
+/// horizontal one (top-bottom, four ways), each a band symmetry_guide_thick() wide on the line and as long as the page
+/// shows. Empty for a line the mode has not, and both while the guide is not shown.
+fn symmetry_guide_rects(a: &App, m: i32) -> [Rect; 2] {
+    let mut out = [RECT_EMPTY; 2];
+    if m == SYMMETRY_OFF || !symmetry_guide_shown(a) {
+        return out;
+    }
+    let s = ed_ref(a);
+    let t = symmetry_guide_thick();
+    let page = rect_intersect(page_on_screen(a), Rect { x: 0, y: status_reserved(a), w: a.w, h: a.h });
+    let cx = ((s.pgw as f32 / 2.0 - s.ox) * s.zoom).round() as i32;
+    let cy = ((s.pgh as f32 / 2.0 - s.oy) * s.zoom).round() as i32;
+    if m == SYMMETRY_LEFT_RIGHT || m == SYMMETRY_FOUR_WAYS {
+        out[0] = rect_intersect(Rect { x: cx - t / 2, y: page.y, w: t, h: page.h }, page);
+    }
+    if m == SYMMETRY_TOP_BOTTOM || m == SYMMETRY_FOUR_WAYS {
+        out[1] = rect_intersect(Rect { x: page.x, y: cy - t / 2, w: page.w, h: t }, page);
+    }
+    out
+}
+
+/// Symmetry's guide over the page on the screen inside r (compose: after the page, under everything over it): dashes
+/// of a light dither along each line, anchored to the page's corner so the pieces of a line composed apart line up.
+/// On the screen only: the page canvas, its file and every export are drawn without it. It only darkens, so ink over
+/// it shows as ink; it is 1-bit, so a stroke's fast frames over it show it as it is, and the grayscale refresh that
+/// takes it off (symmetry_guide_refresh) leaves no ghost.
+fn draw_symmetry_guide(a: &mut App, r: Rect) {
+    let rs = symmetry_guide_rects(a, a.settings.symmetry);
+    if rs.iter().all(|b| rect_is_empty(*b)) {
+        return;
+    }
+    let s = ed_ref(a);
+    let (x0, y0) = (((0.0 - s.ox) * s.zoom).floor() as i32, ((0.0 - s.oy) * s.zoom).floor() as i32);
+    let (on, off) = (ui_px(36.0).max(4), ui_px(24.0).max(2));
+    let clip = a.screen.clip;
+    canvas_set_clip(&mut a.screen, rect_intersect(clip, r));
+    for (i, b) in rs.into_iter().enumerate() {
+        let b = rect_intersect(b, r);
+        if rect_is_empty(b) {
+            continue;
+        }
+        // (the vertical line's dashes run down from the page's top, the horizontal one's across from its left)
+        let (lo, hi, origin) = if i == 0 { (b.y, b.y + b.h, y0) } else { (b.x, b.x + b.w, x0) };
+        let mut at = origin + (lo - origin).div_euclid(on + off) * (on + off);
+        while at < hi {
+            let dash = if i == 0 { Rect { x: b.x, y: at, w: b.w, h: on } } else { Rect { x: at, y: b.y, w: on, h: b.h } };
+            canvas_darken_dither(&mut a.screen, rect_intersect(dash, b));
+            at += on + off;
+        }
+    }
+    a.screen.clip = clip;
+}
+
+/// Symmetry's guide put right after its mode changed from `before`: each band where it was and where it is now
+/// composed and refreshed in grays on its own, after whatever waited to be flushed (one rect over a vertical and a
+/// horizontal band would be the whole page; a band in both places is done once).
+fn symmetry_guide_refresh(a: &mut App, before: i32) {
+    let old = symmetry_guide_rects(a, before);
+    let new = symmetry_guide_rects(a, a.settings.symmetry);
+    let mut bands: Vec<Rect> = Vec::new();
+    for b in old.into_iter().chain(new) {
+        if !rect_is_empty(b) && !bands.contains(&b) {
+            bands.push(b);
+        }
+    }
+    if bands.is_empty() {
+        return;
+    }
+    if !rect_is_empty(a.dirty) {
+        app_flush(a);
+    }
+    for b in bands {
+        compose(a, b);
+        app_invalidate(a, b, RefreshMode::Ui);
+        app_flush(a);
+    }
+}
+
+/// Symmetry's mode as the tool picker's row and the action's toast name it (n_: tr() it to show it).
+fn symmetry_label(m: i32) -> &'static str {
+    match m {
+        // TRANSLATORS: Symmetry (each stroke drawn again mirrored about the page's centre lines), the tool picker's row
+        // under the inks (about 1000 px at 34 px in capitals) and its action's toast (about 1700 px at 44 px in bold).
+        SYMMETRY_OFF => n_("Symmetry: Off"),
+        // TRANSLATORS: (as Symmetry: Off) each stroke mirrored left to right too, about the page's vertical centre line.
+        SYMMETRY_LEFT_RIGHT => n_("Symmetry: Left-right"),
+        // TRANSLATORS: (as Symmetry: Off) each stroke mirrored top to bottom too, about the page's horizontal centre line.
+        SYMMETRY_TOP_BOTTOM => n_("Symmetry: Top-bottom"),
+        // TRANSLATORS: (as Symmetry: Off) each stroke drawn four times: as drawn, mirrored left-right, top-bottom and both.
+        _ => n_("Symmetry: Four ways"),
+    }
+}
+
+/// The next Symmetry mode (the `symmetry` action, the tool picker's row): off, left-right, top-bottom, four ways and
+/// off again, kept in settings.ini. The guide follows on the screen, and an open picker's row; the action says the
+/// mode in a toast ("Symmetry: Four ways"), the picker's row shows it instead.
+pub fn editor_symmetry_cycle(a: &mut App, toast: bool) {
+    let before = a.settings.symmetry;
+    a.settings.symmetry = (clampi(before, SYMMETRY_OFF, SYMMETRY_MODES - 1) + 1) % SYMMETRY_MODES;
+    settings_save(&a.settings);
+    symmetry_guide_refresh(a, before);
+    let s = ed_ref(a);
+    if s.tools_open && !s.shapes_menu && !s.pv.open {
+        draw_tools(a);
+        let r = ed_ref(a).tools_rect;
+        app_invalidate(a, r, RefreshMode::Ui);
+    }
+    if toast {
+        app_toast(a, tr(symmetry_label(a.settings.symmetry)), 1500);
+    } else {
+        app_toast_dismiss(a); // (a toast left up from before goes)
+    }
+}
+
+/// The stroke under way kept (an undo step); the boxes of the symmetry copies (#401) kept with it, in its step.
+fn draw_end_stroke(a: &mut App) -> Vec<Rect> {
     let shape_log = a.shape_log;
     let dpi = a.dpi;
+    let sym = a.settings.symmetry;
     let s = ed(a);
     let snapped = s.sh.preview.take();
     if let Some(preview) = snapped {
@@ -5490,40 +6026,108 @@ fn draw_end_stroke(a: &mut App) {
     s.owner = Owner::None;
     s.boxes.stale = true; // (a beta.5 link's ink may have been added to)
     display_pen_mode(false);
-    let Some(st) = st else { return };
+    let Some(st) = st else { return Vec::new() };
     if st.pts.is_empty() {
         stroke_free(st);
-        return;
+        return Vec::new();
     }
     // Settle later, once the writer stops (see settle_now).
     s.settle = rect_union(s.settle, st.bbox);
     s.settle_from = now_ms();
-    if stroke_is_erase(&st) && !s.bs.restored {
-        // An erase stroke that changed no pixel of the page (over blank paper, or ink the eraser
-        // had taken already): not kept, and no undo step that would do nothing. Its fast frames
-        // still settle with the rest.
+    let erase = stroke_is_erase(&st);
+    // Symmetry (#401): the stroke mirrored about the page's centre lines, one copy a mirror, made now from the
+    // stroke as it is kept (a snapped shape's snap). Ink and white ink are; the precise eraser is not (nor the stroke
+    // eraser, the lasso or a link, none of which comes here).
+    let mut copies: Vec<Box<Stroke>> = Vec::new();
+    if stroke_render_tool(&st) != TOOL_ERASER {
+        for (k, &t) in symmetry_turns(sym).iter().enumerate() {
+            let mut c = stroke_mirrored(&st, t, s.pgw, s.pgh, dpi);
+            c.seed = symmetry_seed(st.seed, k as u32 + 1, erase);
+            copies.push(c);
+        }
+    }
+    // An erase stroke that changed no pixel of the page (over blank paper, or ink the eraser had taken already):
+    // not kept, and no undo step that would do nothing (a white copy that did is kept, in a step of its own copies).
+    // Its fast frames still settle with the rest.
+    let first = !erase || s.bs.restored;
+    if !first && copies.is_empty() {
         stroke_free(st);
-        return;
+        return Vec::new();
     }
     // An erase stroke (the precise eraser, white ink) turned ink back to paper under DU: what it swept
     // counts toward a clean (display.rs, DuWear), added once the stroke is kept below. Pen-up work only.
-    let wear = stroke_is_erase(&st).then(|| (st.bbox, stroke_wear_area(&st, dpi)));
+    let mut wear: Vec<(Rect, f64)> = Vec::new();
+    if erase && first {
+        wear.push((st.bbox, stroke_wear_area(&st, dpi)));
+    }
     let h = s.cur_hist();
     let had_undo = h.is_some_and(|i| history_can_undo(&s.hist[i].h));
     let had_redo = h.is_some_and(|i| history_can_redo(&s.hist[i].h));
     let ip = s.page_ix().unwrap();
     let was_empty = s.hist[ip].page.as_deref().unwrap().strokes.is_empty();
-    let erase = stroke_is_erase(&st);
-    // (the stroke's identity survives the move into the page: PORTING.md, wave 2's conventions)
-    let sid = stroke_id(&st);
-    let page = s.hist[ip].page.as_deref_mut().unwrap();
-    page_add(page, st);
-    let kept = page.strokes.last().is_some_and(|x| stroke_id(x) == sid);
-    if let (Some(ih), true) = (h, kept) {
-        let (hh, page) = hist_page(&mut s.hist, ih, ip);
-        let n = page.strokes.len();
-        history_push_add(hh, n as i32 - 1, &page.strokes[n - 1]);
+    // How many strokes this lift appended to the page, the last ones: the stroke and the copies kept, one step.
+    let mut kept_n = 0;
+    if first {
+        // (the stroke's identity survives the move into the page: PORTING.md, wave 2's conventions)
+        let sid = stroke_id(&st);
+        let page = s.hist[ip].page.as_deref_mut().unwrap();
+        page_add(page, st);
+        kept_n += page.strokes.last().is_some_and(|x| stroke_id(x) == sid) as usize;
+    } else {
+        stroke_free(st);
     }
+    let mut boxes = Vec::new();
+    if !copies.is_empty() {
+        let pid = s.nb.page_ids[s.index as usize];
+        let started = now_ms();
+        for mut c in copies {
+            // Ink never shares a seed with a stroke or a link of the page, as a new stroke's (draw_begin): asked
+            // with the stroke and the copies before it on the page.
+            if !erase {
+                c.seed = nav_new_seed_with(&s.nav, Some(&s.dl), s.hist[ip].page.as_deref().unwrap(), pid, c.seed);
+            }
+            let mut d = RECT_EMPTY;
+            let restored = {
+                let mut bs = BrushState::default();
+                let (ppx, pstride) = if erase { (s.paper.px.clone(), s.paper.stride) } else { (None, 0) };
+                stroke_brush_begin(&mut bs, &c, dpi, ppx, 0, 0, pstride);
+                for (i, q) in c.pts.iter().enumerate() {
+                    d = rect_union(d, brush_add(&mut bs, &mut s.page_canvas, q));
+                    if i & 127 == 127 {
+                        work_pump();
+                    }
+                }
+                bs.restored
+            };
+            if erase && !restored {
+                stroke_free(c);
+                continue;
+            }
+            let bbox = rect_intersect(rect_union(c.bbox, d), Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
+            if erase {
+                wear.push((c.bbox, stroke_wear_area(&c, dpi)));
+            }
+            let cid = stroke_id(&c);
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            page_add(page, c);
+            if page.strokes.last().is_some_and(|x| stroke_id(x) == cid) {
+                kept_n += 1;
+                s.settle = rect_union(s.settle, bbox);
+                boxes.push(bbox);
+            }
+        }
+        let ms = now_ms().wrapping_sub(started);
+        s.sym_copies = s.sym_copies.saturating_add(boxes.len() as u32);
+        (s.sym_last, s.sym_ms) = (boxes.len() as u32, ms);
+        if ms >= SYMMETRY_SLOW_MS {
+            qlog!("symmetry: %d copies drawn at the lift in %u ms", boxes.len() as i32, ms);
+        }
+    }
+    if let (Some(ih), true) = (h, kept_n > 0) {
+        let (hh, page) = hist_page(&mut s.hist, ih, ip);
+        history_push_add_last(hh, page, kept_n);
+    }
+    let kept = kept_n > 0;
     let e = if erase && kept {
         let pid = s.nb.page_ids[s.index as usize];
         s.entry_for(pid)
@@ -5538,18 +6142,25 @@ fn draw_end_stroke(a: &mut App) {
     if !had_undo || had_redo || was_empty {
         s.panel_stale = true;
     }
-    if let Some((bbox, area)) = wear {
-        let (sr, z) = (page_to_screen(a, bbox), ed_ref(a).zoom as f64);
-        du_wear_add(&mut a.du_wear, sr, (area * z * z) as i64, now_ms());
+    if kept {
+        for (bbox, area) in wear {
+            let (sr, z) = (page_to_screen(a, bbox), ed_ref(a).zoom as f64);
+            du_wear_add(&mut a.du_wear, sr, (area * z * z) as i64, now_ms());
+        }
     }
+    boxes
 }
+
+/// A lift whose symmetry copies took this long to draw, ms, says so in grimoire.log (the copies are drawn after the
+/// stroke, with the pen up: a long one shows as the copies arriving late, never as the pen lagging).
+const SYMMETRY_SLOW_MS: u32 = 40;
 
 /// The page px a stroke counts as toward DU wear (display.rs, DuWear) when the eraser takes it away, or
 /// an erase stroke sweeps: the band its line lies in, its tip's width but at least WEAR_BAND_MM (the ink
 /// and the paper right around it, what the eye takes for the erased place), never more than its box. So a
 /// long thin line counts for its length, not for the page its box spans; a word for about its own box.
 fn stroke_wear_area(st: &Stroke, dpi: f32) -> f64 {
-    let tip = 2.0 * brush_max_radius(stroke_render_tool(st), &st.params, dpi);
+    let tip = 2.0 * brush_max_radius(stroke_render_tool(st), stroke_tip(st), &st.params, dpi);
     let band = tip.max(mm_to_px(WEAR_BAND_MM, dpi)) as f64;
     let len: f64 = st.pts.windows(2).map(|w| ((w[1].x - w[0].x) as f64).hypot((w[1].y - w[0].y) as f64)).sum();
     (len * band + band * band).min(st.bbox.w.max(0) as f64 * st.bbox.h.max(0) as f64)
@@ -5578,7 +6189,7 @@ fn dark_near(s_ed: &EditorState, dpi: f32, s: &Stroke, paper: &SharedPaper, rr: 
 ) -> bool {
     let pc = &s_ed.page_canvas;
     let ppx = paper.px.as_deref().unwrap();
-    let reach = brush_max_radius(s.tool, &s.params, dpi) + 2.0;
+    let reach = brush_max_radius(s.tool, stroke_tip(s), &s.params, dpi) + 2.0;
     let n = s.pts.len();
     for j in 0..n {
         let pa = &s.pts[j];
@@ -5609,7 +6220,10 @@ fn dark_near(s_ed: &EditorState, dpi: f32, s: &Stroke, paper: &SharedPaper, rr: 
 // INK_SHOWS somewhere in that reach, as page_droppable tells ink that matters. Both are drawn afresh
 // from the page as it is now (without the strokes this sweep took off, which the page canvas may
 // still show), over the page canvas, which gets its own pixels back. 1 or 0; -1 out of memory.
-fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> i32 {
+// Pixel art (issue #406): `over` (cover_taken) is drawn over both, as it hid stroke i when the sweep began, and a
+// white run (`white`) is judged as black ink in its place would be, since white over white paper shows no
+// difference: its cells show where no later eraser took them away and nothing later covers them.
+fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, white: bool, over: Vec<Box<Stroke>>) -> i32 {
     let dpi = a.dpi;
     let s = ed(a);
     let mut keep = Canvas::default();
@@ -5623,6 +6237,20 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     let ip = s.page_ix().unwrap();
     let pc = &mut s.page_canvas;
     let page = s.hist[ip].page.as_deref_mut().unwrap();
+    let n0 = page.strokes.len();
+    if page.strokes.try_reserve(over.len()).is_err() {
+        return -1;
+    }
+    page.strokes.extend(over); // (taken off again below)
+    // (a white run's black stand-in: the same cells as ink of the darkest gray, swapped back below)
+    let own = white.then(|| {
+        let w = page_remove(page, i);
+        let mut b = w.clone();
+        b.tool = TOOL_BALLPOINT;
+        (b.params.opacity_min, b.params.opacity_max) = (1.0, 1.0);
+        page_insert(page, i, b);
+        w
+    });
     canvas_blit(&mut keep, pc, rr, 0, 0); // (put back below)
     page_render(pc, page, rr, dpi);
     canvas_blit(&mut with, pc, rr, 0, 0);
@@ -5630,7 +6258,8 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     // page_insert cannot fail).
     let st = page_remove(page, i);
     page_render(pc, page, rr, dpi);
-    page_insert(page, i, st);
+    page_insert(page, i, own.unwrap_or(st));
+    page.strokes.truncate(n0);
     let mut shows = false;
     let mut y = 0;
     while y < rr.h && !shows {
@@ -5651,6 +6280,22 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
     shows as i32
 }
 
+// The copies of the white runs (pixel art, issue #406) this sweep has taken off the page that lay over stroke i when
+// it began (after it in s.snap, the page's order then) and meet r: what hid stroke i there. Judged with them, ink a
+// piece covered stays hidden while the piece is erased, rather than going with it in the same sweep.
+fn cover_taken(s: &EditorState, i: usize, r: Rect) -> Vec<Box<Stroke>> {
+    let near: Vec<&Box<Stroke>> = s.removed.iter().filter(|w| stroke_white_cells(w) && rect_overlaps(w.bbox, r)).collect();
+    if near.is_empty() {
+        return Vec::new();
+    }
+    let id = stroke_id(&s.open_page().unwrap().strokes[i]);
+    let Some(at) = s.snap.iter().position(|&x| x == id) else { return Vec::new() };
+    // (one pass over the snapshot, however many runs a large piece has near: a set of theirs, then of those later)
+    let ids: std::collections::HashSet<StrokeId> = near.iter().map(|w| stroke_id(w)).collect();
+    let later: std::collections::HashSet<StrokeId> = s.snap[at + 1..].iter().copied().filter(|x| ids.contains(x)).collect();
+    near.into_iter().filter(|w| later.contains(&stroke_id(w))).cloned().collect()
+}
+
 // Whether the stroke eraser's segment (x0, y0)-(x1, y1), r wide each side, touches ink of stroke i
 // (page px) that shows. A stroke no erase stroke drawn after it reaches shows wherever it is, as
 // before 1.1. One that white ink or the precise eraser drawn after it reaches shows only where its
@@ -5658,18 +6303,22 @@ fn own_ink_shows(a: &mut App, i: i32, rr: Rect, x0: f32, y0: f32, x1: f32, y1: f
 // nor where all there is to see is ink drawn later over that place, or a paper darker than it. That
 // takes drawing the page there twice, so first the page canvas is held to the paper (S->paper):
 // where nothing in reach is darker than the paper, nothing of it shows (scrubbing over white ink).
+// Pixel art's white runs (issue #406) are content here too: one shows as its cells would in black (own_ink_shows),
+// and white runs this sweep took off still hide what they covered (cover_taken).
 fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> bool {
     let dpi = a.dpi;
     let s = ed(a);
     let page = s.open_page().unwrap();
     let st = &page.strokes[i as usize];
+    let white = stroke_white_cells(st);
     let mut covered = false;
     let mut k = i as usize + 1;
     while k < page.strokes.len() && !covered {
         covered = stroke_is_erase(&page.strokes[k]) && rect_overlaps(page.strokes[k].bbox, st.bbox);
         k += 1;
     }
-    if !covered {
+    let over = cover_taken(s, i as usize, st.bbox);
+    if !covered && over.is_empty() {
         return true;
     }
     let pc = &s.page_canvas;
@@ -5690,7 +6339,9 @@ fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, 
     let paper = page_paper(s, dpi);
     let s = ed(a);
     let pc = &s.page_canvas;
+    // (a white run is not darker than its paper: it is told by own_ink_shows alone)
     if paper
+        && !white
         && s.paper.w == pc.w
         && s.paper.h == pc.h
         && !dark_near(s, dpi, &s.open_page().unwrap().strokes[i as usize], &s.paper, rr, x0, y0, x1, y1, rp,
@@ -5698,7 +6349,7 @@ fn touches_visible_ink(a: &mut App, i: i32, x0: f32, y0: f32, x1: f32, y1: f32, 
     {
         return false;
     }
-    own_ink_shows(a, i, rr, x0, y0, x1, y1, rp) != 0 // (out of memory: as before)
+    own_ink_shows(a, i, rr, x0, y0, x1, y1, rp, white, over) != 0 // (out of memory: as before)
 }
 
 fn erase_segment(a: &mut App, sx: f32, sy: f32, pressure: f32) {
@@ -5721,8 +6372,9 @@ fn erase_segment(a: &mut App, sx: f32, sy: f32, pressure: f32) {
         let (ex, ey) = (s.ex, s.ey);
         let st = &s.hist[ip].page.as_deref().unwrap().strokes[i as usize];
         // Erase strokes stay: taking one away would bring back the ink it covers. Ink they took
-        // away is not there to touch (touches_visible_ink).
-        let passed = stroke_is_erase(st) || !stroke_hit_segment(st, ex, ey, x, y, r, dpi);
+        // away is not there to touch (touches_visible_ink). Pixel art's white runs are content, not erasers (lasso.rs
+        // stroke_white_cells): one the eraser touches goes as ink does, so erasing a piece takes all of it.
+        let passed = (stroke_is_erase(st) && !stroke_white_cells(st)) || !stroke_hit_segment(st, ex, ey, x, y, r, dpi);
         if passed || !touches_visible_ink(a, i, ex, ey, x, y, r) {
             continue;
         }
@@ -5855,6 +6507,7 @@ const PAGE_CLEARED: &str = n_("Page cleared. Undo brings it back.");
 fn sheet_open(s: &EditorState) -> bool {
     s.destination.open
         || s.files.open
+        || s.pix.open
         || s.map.open
         || s.pv.open
         || s.tools_open
@@ -5863,6 +6516,7 @@ fn sheet_open(s: &EditorState) -> bool {
         || s.dm.open
         || s.paper_open
         || s.ts.open
+        || s.stk.open
         || s.lb.open
         || s.find.open
         || s.lt.open
@@ -5876,6 +6530,7 @@ fn sheet_open(s: &EditorState) -> bool {
 pub fn editor_pen_not_ink(a: &App) -> bool {
     a.ed.as_deref().is_some_and(|s| {
         s.map.open
+            || s.pix.open
             || s.owner == Owner::PenDrag
             || s.pb_drag.is_some()
             || s.sh.preview.is_some()
@@ -5903,6 +6558,9 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
     let momentary = (ev.side_button && pb_momentary(a, PenBtn::Button))
         || (ev.side_button2 && pb_momentary(a, PenBtn::Button2));
     let mut ps = pen_stroke(st, ev.eraser || s.hold_eraser || momentary, ev.side_button);
+    if ps.act == PenAct::Area {
+        return; // (the eraser's Area loop draws no ink: the app draws the loop, as the lasso's)
+    }
     if ps.act == PenAct::White && st.current_tool == TOOL_ERASER {
         ps.tool = eraser_back(st);
     }
@@ -5915,8 +6573,14 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
         }
     }
     out.enabled = 1;
-    // (the look's tool: the Ink pen draws the fineliner's, and the browser knows the page files' tools)
-    out.tool = if ps.tool == TOOL_INK_PEN { TOOL_FINELINER.0 as u8 } else { ps.tool.0 as u8 };
+    // (the look's tool: the browser knows the page files' tools, so the Ink pen goes as the fineliner, whose look it
+    // draws, the Spray as the marker and the Shader as the highlighter, the tools a page file holds them as)
+    out.tool = match ps.tool {
+        TOOL_INK_PEN => TOOL_FINELINER.0 as u8,
+        TOOL_SPRAY => TOOL_MARKER.0 as u8,
+        TOOL_SHADER => TOOL_HIGHLIGHTER.0 as u8,
+        t => t.0 as u8,
+    };
     out.white = (ps.act != PenAct::Ink) as u8;
     out.whole = (ps.act == PenAct::Whole) as u8;
     out.width_min = prm.size_min_mm * a.dpi / 25.4 * s.zoom;
@@ -6799,6 +7463,29 @@ fn qs_result(a: &mut App, r: QsResult, d: Rect) {
             ed(a).qs_save = 1;
             qs_close(a);
         }
+        // (the Spray's pattern, #389: new Spray strokes take it; the card stays up, as for the eraser's row)
+        QsResult::Pattern(v) => {
+            a.settings.spray_pattern = v;
+            brush_spray_pattern_set(v);
+            let s = ed(a);
+            s.qs_save = 1;
+            let r = s.qs.rect;
+            compose(a, r);
+            app_invalidate(a, r, RefreshMode::Ui);
+        }
+        // (one of the Highlighter's tips, #400: the Highlighter draws with it from now on, the pen in use (the card's,
+        // since the hold) and wherever else the Highlighter is on the toolbar; the card stays up, now the tip's own,
+        // its sizes and header that tool's; the toolbar shows the tip's icon)
+        QsResult::Tip(t) => {
+            settings_highlighter_tip_set(&mut a.settings, t);
+            let s = ed(a);
+            s.qs_save = 1;
+            s.qs.tool = t;
+            s.qs.lay = quicksize_layout(t, s.qs.rect);
+            let r = rect_union(s.qs.rect, s.panel);
+            compose(a, r);
+            app_invalidate(a, r, RefreshMode::Ui);
+        }
         QsResult::Mode(m) => {
             a.settings.eraser_mode = m;
             let s = ed(a);
@@ -6854,9 +7541,10 @@ fn size_step(a: &mut App, larger: bool) {
         quicksize_apply(t, p, i);
         ed(a).qs_save = 1;
     }
-    let size = quicksize_mm_label(a.settings.tools[t.0 as usize].size_max_mm);
+    let size = quicksize_value_label(t, &a.settings.tools[t.0 as usize]);
     // TRANSLATORS: a short toast (about 1700 px at 44 px in bold; up 1.2 s) after a key or a button stepped the pen
-    // in use to the next of its quick sizes; %s is the width as the sizes card writes it ("0.5 mm").
+    // in use to the next of its quick sizes; %s is the width as the sizes card writes it ("0.5 mm"), or the
+    // Pencil's grade ("2B").
     app_toast(a, &cformat!(tr("Size: %s"), &size), 1200);
 }
 
@@ -8196,6 +8884,7 @@ fn lm_check_menus(a: &mut App) {
                 || s.dm.open
                 || s.paper_open
                 || s.ts.open
+                || s.stk.open
                 || s.lb.open
                 || (s.find.open && s.find.mode != FindMode::Pick)
                 || (s.pv.open && !s.pv.picking)
@@ -9081,7 +9770,10 @@ fn close_tools(a: &mut App) {
     s.tools_open = false;
     s.shapes_menu = false;
     s.pin_mode = false;
-    let r = s.tools_rect;
+    s.sp_focus = 0;
+    s.sp_held = false;
+    let r = if s.sp_kb.open { rect_union(s.tools_rect, s.sp_kb.area) } else { s.tools_rect };
+    keyboard_close(&mut s.sp_kb);
     compose(a, r);
     app_invalidate(a, r, RefreshMode::Ui);
     repaint_panel(a, RefreshMode::Ui);
@@ -9096,11 +9788,25 @@ fn panel_changed(a: &mut App) {
     fit_panel_to(&a.settings, a.h);
     let p = ed(a).panel;
     ed(a).panel = panel_rect_at(a, p.x, p.y);
-    compose(a, old); // (draws the panel and the picker whole, where they are now)
     let s = ed_ref(a);
     let now = rect_union(s.panel, if s.tools_open { s.tools_rect } else { RECT_EMPTY },
     );
+    // Where they were and where they are now: a pin added lengthens the panel past where it was, and compose draws
+    // only inside what it is given (2.4: the button under the new pin was left undrawn on an upright screen).
+    compose(a, rect_union(old, now)); // (draws the panel and the picker whole, where they are now)
     app_invalidate(a, rect_union(old, now), RefreshMode::Ui);
+}
+
+// The toast for a pin the toolbar has no place for (a tool's or a saved pen's).
+fn toolbar_full(a: &mut App) {
+    let mut msg = String::new();
+    // TRANSLATORS: a toast when the tool picker's Pin mode is asked for one more pen than the
+    // toolbar holds: %d is how many it holds, 3 in this version. About 1700 px at 44 px in bold,
+    // or two lines.
+    csnprintf!(&mut msg, 200, ng_("Toolbar full (%d pen). Unpin one first.",
+                                  "Toolbar full (%d pens). Unpin one first.", PANEL_PINS_MAX as i64),
+               PANEL_PINS_MAX as i32);
+    app_toast(a, &msg, 2500);
 }
 
 // Pin mode: a pen pinned to the panel (after the others), or unpinned. Unpinned while in use, it
@@ -9109,14 +9815,7 @@ fn toggle_pin(a: &mut App, t: ToolKind) {
     let st = &mut a.settings;
     let was = settings_pinned(st, t);
     if !settings_toggle_pin(st, t) {
-        let mut msg = String::new();
-        // TRANSLATORS: a toast when the tool picker's Pin mode is asked for one more pen than the
-        // toolbar holds: %d is how many it holds, 3 in this version. About 1700 px at 44 px in bold,
-        // or two lines.
-        csnprintf!(&mut msg, 200, ng_("Toolbar full (%d pen). Unpin one first.",
-                                      "Toolbar full (%d pens). Unpin one first.", PANEL_PINS_MAX as i64),
-                   PANEL_PINS_MAX as i32);
-        app_toast(a, &msg, 2500);
+        toolbar_full(a);
         return;
     }
     if was && st.current_tool == t {
@@ -9128,9 +9827,14 @@ fn toggle_pin(a: &mut App, t: ToolKind) {
 
 // A tap on the tool picker (the press is S->tools_press): a pen picked, which closes it, or in
 // Pin mode pinned or unpinned; Pin or Done, which turn Pin mode on or off; an ink chosen. A tap
-// outside it closes it; one inside, between its buttons, does nothing.
+// outside it closes it; one inside, between its buttons, does nothing. A saved pen (2.4) as a pen;
+// while one is held, a tap on its Rename, Delete or Done, and any other tap on the picker only lets
+// it go. The lift after a hold does nothing.
 fn tools_tap(a: &mut App) {
     let s = ed(a);
+    if std::mem::take(&mut s.sp_held) || std::mem::take(&mut s.sp_dragged) {
+        return;
+    }
     let p = s.tools_press;
     let Some(h) = hits_find(&s.tools_hits, p.x0, p.y0).copied() else {
         if !rect_contains(s.tools_rect, p.x0 as i32, p.y0 as i32) {
@@ -9141,12 +9845,74 @@ fn tools_tap(a: &mut App) {
     if !press_is_tap(&p, h.r) {
         return;
     }
+    if ed_ref(a).sp_focus != 0 && !matches!(h.id, P_SAVED_RENAME | P_SAVED_DELETE | P_SAVED_DONE) {
+        saved_focus(a, 0);
+        return;
+    }
     match h.id {
+        P_PICK_SAVED => {
+            let id = h.arg;
+            if ed(a).pin_mode {
+                // (the panel and the picker drawn again, or a toast when the toolbar is full). Unpinned while in
+                // use, its tool goes to the tool button unless a pin of its own shows it, as a pinned tool's does.
+                if !settings_toggle_saved_pin(&mut a.settings, id) {
+                    toolbar_full(a);
+                    return;
+                }
+                let st = &mut a.settings;
+                if !settings_saved_pinned(st, id) && settings_saved_in_use(st, id) && !settings_pinned(st, st.current_tool) {
+                    st.draw_tool = st.current_tool;
+                }
+                settings_save(&a.settings);
+                panel_changed(a);
+                return;
+            }
+            sel_off(a); // (choosing a pen leaves Select mode)
+            if settings_saved_pick(&mut a.settings, id) {
+                settings_save(&a.settings);
+            }
+            close_tools(a);
+        }
+        P_PICK_SAVE => {
+            if settings_saved_count(&a.settings) >= SAVED_PENS_MAX {
+                let mut msg = String::new();
+                // TRANSLATORS: a toast when the tool picker's Save pen is tapped with every saved pen's place taken:
+                // %d is how many it keeps, 12 in this version. About 1700 px at 44 px in bold, or two lines.
+                csnprintf!(&mut msg, 200, ng_("Saved pens full (%d pen). Delete one first.",
+                                              "Saved pens full (%d pens). Delete one first.", SAVED_PENS_MAX as i64),
+                           SAVED_PENS_MAX as i32);
+                app_toast(a, &msg, 2500);
+                return;
+            }
+            saved_naming_open(a, 0);
+        }
+        P_SAVED_RENAME => {
+            let id = ed_ref(a).sp_focus;
+            saved_naming_open(a, id);
+        }
+        P_SAVED_DELETE => {
+            let id = ed_ref(a).sp_focus;
+            let pinned = settings_saved_pinned(&a.settings, id);
+            ed(a).sp_focus = 0;
+            if settings_saved_delete(&mut a.settings, id) {
+                settings_save(&a.settings);
+            }
+            // (a row fewer, and a pin fewer on the panel: both laid out again)
+            if pinned {
+                panel_changed(a);
+            }
+            tools_relayout(a);
+        }
+        P_SAVED_DONE => saved_focus(a, 0),
         P_PICK_SELECT => {
             close_tools(a);
             if ed_ref(a).sel.state == SelState::Off {
                 sel_toggle(a);
             }
+        }
+        P_PICK_STICKERS => {
+            close_tools(a);
+            stickers_open(a);
         }
         P_PIN_MODE => {
             let s = ed(a);
@@ -9171,6 +9937,8 @@ fn tools_tap(a: &mut App) {
             let r=ed(a).tools_rect;app_invalidate(a,r,RefreshMode::Ui);
         }
         P_SHAPE_DONE => close_tools(a),
+        // (the picker stays open, its row naming the new mode: editor_symmetry_cycle draws it again)
+        P_PICK_SYMMETRY => editor_symmetry_cycle(a, false),
         P_PICK_INK => {
             let st = &mut a.settings;
             st.white = K_INKS[clampi(h.arg, 0, N_INKS - 1) as usize].white;
@@ -9185,7 +9953,8 @@ fn tools_tap(a: &mut App) {
             app_invalidate(a, r, RefreshMode::Ui);
         }
         P_PICK_TOOL => {
-            let t = ToolKind(h.arg);
+            // (the Highlighter is the one its tip is set to, its edge or the Shader: 2.4, #400)
+            let t = settings_tool_pen(&a.settings, ToolKind(h.arg));
             if ed(a).pin_mode {
                 toggle_pin(a, t); // (the panel and the picker drawn again, or a toast at the cap)
                 return;
@@ -9204,12 +9973,151 @@ fn tools_tap(a: &mut App) {
     }
 }
 
+// The picker drawn again where its size may have changed (a saved pen added or deleted, 2.4): where it was and
+// where it is now composed, in one Ui.
+fn tools_relayout(a: &mut App) {
+    let old = ed_ref(a).tools_rect;
+    draw_tools(a);
+    let u = rect_union(old, ed_ref(a).tools_rect);
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+}
+
+// The saved pen `id` held in the picker (its Rename, Delete and Done show in its header), or 0: none.
+fn saved_focus(a: &mut App, id: i32) {
+    let s = ed(a);
+    s.sp_focus = id;
+    s.tools_pressed = None;
+    draw_tools(a);
+    let r = ed(a).tools_rect;
+    app_invalidate(a, r, RefreshMode::Ui);
+}
+
+// Save pen's or Rename's keyboard over the picker (2.4, #397), docked along the bottom: `rename` 0 names the pen in
+// use, offering its tool's next free name, selected so that typing replaces it; else it renames that saved pen,
+// its name there to edit.
+fn saved_naming_open(a: &mut App, rename: i32) {
+    let st = &a.settings;
+    let (title, text, select) = match settings_saved_find(st, rename).filter(|_| rename != 0) {
+        // TRANSLATORS: the title of the keyboard that renames a saved pen (the tool picker's Rename while one is
+        // held); about 1500 px at 44 px.
+        Some(i) => (tr("Rename the saved pen"), st.saved[i].name.as_str().to_string(), false),
+        // TRANSLATORS: the title of the keyboard that names the pen in use as it is saved (the tool picker's Save
+        // pen); about 1500 px at 44 px.
+        None => (tr("Name the saved pen"), savedpens_default_name(st, st.current_tool), true),
+    };
+    let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
+    let s = ed(a);
+    s.sp_naming = rename;
+    keyboard_open(&mut s.sp_kb, title, text.as_bytes());
+    if select {
+        keyboard_select_all(&mut s.sp_kb);
+    }
+    keyboard_set_dock(&mut s.sp_kb, 0);
+    s.sp_kb.area = keyboard_modal_rect_docked(screen, 0);
+    let u = rect_union(s.tools_rect, s.sp_kb.area);
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+}
+
+// The saved pen's keyboard closed, nothing named: the picker as it was (a held pen still held). Its Cancel key has
+// closed it already; the other ways (Back, a contact outside it) close it here.
+fn saved_naming_back(a: &mut App) {
+    let s = ed(a);
+    let u = rect_union(s.sp_kb.area, s.tools_rect);
+    keyboard_close(&mut s.sp_kb);
+    s.sp_naming = 0;
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+}
+
+// The saved pen's keyboard's Done: the pen in use saved under `name` (its offered name when that is empty), or the
+// held pen renamed (an empty name keeps the old one); the hold let go, settings.ini written, and the picker laid
+// out again (a new pen can start a row). The first saved pen's toast says how to rename or delete one (hints bit 10).
+fn saved_naming_done(a: &mut App, name: &str) {
+    let s = ed(a);
+    let (rename, kb_area) = (s.sp_naming, s.sp_kb.area);
+    keyboard_close(&mut s.sp_kb);
+    s.sp_naming = 0;
+    s.sp_focus = 0;
+    let st = &mut a.settings;
+    let mut tip = false;
+    if rename != 0 {
+        if !name.is_empty() {
+            settings_saved_rename(st, rename, name);
+        }
+    } else {
+        let offered = savedpens_default_name(st, st.current_tool);
+        let added = settings_saved_add(st, if name.is_empty() { &offered } else { name }).is_some();
+        if added && st.hints & HINT_SAVED_PEN == 0 {
+            st.hints |= HINT_SAVED_PEN;
+            tip = true;
+        }
+        if added {
+            ed(a).sp_top = i32::MAX; // (the last row, where the new pen is: draw_tools holds it to the rows there are)
+        }
+    }
+    settings_save(&a.settings);
+    let old = rect_union(kb_area, ed_ref(a).tools_rect);
+    draw_tools(a);
+    let u = rect_union(old, ed_ref(a).tools_rect);
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+    if tip {
+        // TRANSLATORS: a toast, once, after the first pen is saved in the tool picker (about 1300 px at 44 px in
+        // bold, or two lines): holding a saved pen there shows its Rename and Delete.
+        app_toast(a, tr("Hold a saved pen to rename or delete it."), 4000);
+    }
+}
+
+// A finger or the pen on the saved pen's keyboard (typing through the keyboard host).
+fn saved_kb_pointer(a: &mut App, ph: i32, ev: &InEvent) {
+    let mut kb = std::mem::take(&mut ed(a).sp_kb);
+    let r = app_keyboard_pointer(a, &mut kb, ph, ev);
+    let text = kb.text;
+    ed(a).sp_kb = kb;
+    match r {
+        KbResult::Done => saved_naming_done(a, text.as_str().trim()),
+        KbResult::Cancel => saved_naming_back(a),
+        _ => {}
+    }
+}
+
+// A press on the saved pens' rows gone past the slop (2.4, the owner's yes of 2026-12-07): the rows scroll a row for
+// every row pitch it has gone up or down from where it came down, held to the rows there are, and the picker is drawn
+// again when the first row shown changes. The press is a drag from then on: its pressed look goes, and its lift picks
+// nothing (tools_tap), nor does the hold (editor_tick, the press moved).
+fn saved_rows_drag(a: &mut App, y: f32) {
+    let s = ed(a);
+    let Some(top0) = s.sp_drag else { return };
+    if !std::mem::replace(&mut s.sp_dragged, true) {
+        let mut pressed = s.tools_pressed.take();
+        let back = app_press_release(a, &mut pressed);
+        if !rect_is_empty(back) {
+            app_invalidate(a, back, RefreshMode::Ui);
+        }
+    }
+    let s = ed(a);
+    let rows = ((s.tools_press.y0 - y) / savedpens_row_pitch() as f32).round() as i32;
+    let top = clampi(top0 + rows, 0, s.sp_rows.1 - s.sp_rows.0);
+    if top == s.sp_top {
+        return;
+    }
+    s.sp_top = top;
+    draw_tools(a);
+    let r = ed_ref(a).tools_rect;
+    app_invalidate(a, r, RefreshMode::Ui);
+}
+
 // The tool picker opens beside the panel, out of Pin mode.
 fn open_tools(a: &mut App) {
     let s = ed(a);
     s.tools_open = true;
     s.shapes_menu = false;
     s.pin_mode = false;
+    s.sp_focus = 0;
+    s.sp_held = false;
+    s.sp_top = 0;
     s.tools_y = s.panel.y;
     draw_tools(a);
     let r = ed(a).tools_rect;
@@ -9899,7 +10807,17 @@ pub fn editor_shape_last(a: &mut App) {
         app_toast(a, tr("No shape in the last stroke."), 3000);
         return;
     }
-    let raw = p.strokes.last().unwrap();
+    // A stroke kept with its symmetry copies (#401) is one step, the page's last strokes: the stroke drawn is snapped
+    // and each copy becomes the snap mirrored as it was, its seed kept, all in one step again. A step of strokes that
+    // are not such a stroke and its mirrors snaps its last, as ever.
+    let ids = &s.hist[hi].h.undo.last().unwrap().ids;
+    let n = p.strokes.len();
+    let mirrors = (ids.len() > 1 && ids.len() <= n)
+        .then(|| &p.strokes[n - ids.len()..])
+        .filter(|step| step.iter().zip(ids.iter()).all(|(x, &id)| stroke_id(x) == id) && !stroke_is_erase(&step[0]))
+        .and_then(|step| symmetry_mirrors_of(&step[0], &step[1..], s.pgw, s.pgh, dpi));
+    let first = n - mirrors.as_ref().map_or(1, |m| m.len() + 1);
+    let raw = &p.strokes[first];
     let mut prm = shape_params(dpi,s.zoom,p.paper,s.pgw);
     prm.quad_mode=policy.0;prm.circle_mode=policy.1;prm.corner=corner as f32/100.0;prm.min_mm=min_mm as f32;
     let started = now_ms();
@@ -9907,12 +10825,26 @@ pub fn editor_shape_last(a: &mut App) {
     shape_report(logging,"last",&result,false,prm.zoom,now_ms().wrapping_sub(started),0);
     let Some(mut shape) = shape_stroke(raw,&result,dpi) else {app_toast(a,tr("No shape in the last stroke."),3000); return;};
     shape.pts.iter_mut().for_each(sample_as_stored);
-    let index = p.strokes.len() as i32 - 1;
+    let mut with: Vec<(i32, Box<Stroke>)> = Vec::new();
+    for (k, t) in mirrors.unwrap_or_default().into_iter().enumerate() {
+        let mut c = stroke_mirrored(&shape, t, s.pgw, s.pgh, dpi);
+        c.seed = p.strokes[first + 1 + k].seed;
+        with.push(((first + 1 + k) as i32, c));
+    }
+    with.insert(0, (first as i32, shape));
+    // (each stroke's place drawn and shown alone: one rect over a stroke and its mirror would span the page)
+    let boxes: Vec<Rect> = with.iter().map(|(i, x)| rect_union(p.strokes[*i as usize].bbox, x.bbox)).collect();
     let (history,page) = hist_page(&mut s.hist,hi,ip);
-    let dirty = history_push_replace(history,page,index,shape);
+    let dirty = history_push_replace_many(history,page,with);
     if rect_is_empty(dirty) {return;}
     s.sh.last_kind = result.kind; s.sh.kept=s.sh.kept.saturating_add(1); mark_changed(s);
-    draw_page(a,dirty); show(a,dirty,RefreshMode::Ui); repaint_panel(a,RefreshMode::Ui); live_reset();
+    for (k, b) in boxes.into_iter().enumerate() {
+        if k > 0 {
+            app_flush(a);
+        }
+        draw_page(a,b); show(a,b,RefreshMode::Ui);
+    }
+    repaint_panel(a,RefreshMode::Ui); live_reset();
 }
 
 // ---- the Links bar ----
@@ -10446,7 +11378,7 @@ fn bar_relayout(a: &mut App) {
 
 fn panel_act(a: &mut App, h: Hit) {
     // Choosing a pen leaves Select mode.
-    if h.id == P_TOOL || (h.id == P_PICK_TOOL && !ed_ref(a).pin_mode) {
+    if h.id == P_TOOL || h.id == P_SAVED || (h.id == P_PICK_TOOL && !ed_ref(a).pin_mode) {
         sel_off(a);
     }
     match h.id {
@@ -10479,6 +11411,15 @@ fn panel_act(a: &mut App, h: Hit) {
                     a.settings.before_eraser = cur.0;
                 }
                 a.settings.current_tool = t;
+            }
+            settings_save(&a.settings);
+            repaint_panel(a, RefreshMode::Ui);
+        }
+        // A pinned saved pen (2.4, #397): picked, it is the pen in use (from the eraser too, which keeps the pen it
+        // goes back to); the one in use already, nothing.
+        P_SAVED => {
+            if settings_saved_in_use(&a.settings, h.arg) || !settings_saved_pick(&mut a.settings, h.arg) {
+                return;
             }
             settings_save(&a.settings);
             repaint_panel(a, RefreshMode::Ui);
@@ -10591,7 +11532,7 @@ fn front_menu(s: &EditorState) -> i32 {
     if s.pv.open {
         return if (s.pv.unified&&!s.pv.picking)||s.pv.index_tab{SHORTCUT_INDEX_MAP}else{SHORTCUT_PAGES};
     }
-    if s.widgets_open {
+    if s.widgets_open || s.stk.open {
         return SHORTCUT_CLOSE_MENU;
     }
     if s.tools_open {
@@ -10655,6 +11596,9 @@ fn close_front(a: &mut App, draw: bool) {
         return;
     }
     let mut r = if s.tools_open { rect_union(s.tools_rect, s.panel) } else { RECT_EMPTY };
+    if s.sp_kb.open {
+        r = rect_union(r, s.sp_kb.area);
+    }
     if s.widgets_open {
         r = rect_union(r, s.widgets_rect);
     }
@@ -10666,6 +11610,12 @@ fn close_front(a: &mut App, draw: bool) {
     }
     if s.ts.open {
         r = rect_union(r, s.ts.rect);
+    }
+    if s.stk.open {
+        r = rect_union(r, s.stk.rect);
+        if s.stk.kb.open {
+            r = rect_union(r, s.stk.kb.area);
+        }
     }
     if s.dm.open {
         r = rect_union(r, s.dm.rect);
@@ -10729,7 +11679,7 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
     if !s.open {
         return None;
     }
-    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
+    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
 }
 
 /// Where a key pressed on the notebook acts (actions.rs app_place): its Graph, its Pages view, else the page.
@@ -10809,6 +11759,18 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             }
             _ => return false,
         }
+    }
+    // The pixel editor (issue #406): Esc and Back take its card down, else close it; the page's actions wait under it.
+    if s.pix.open {
+        if matches!(action, SHORTCUT_GO_BACK | SHORTCUT_CLOSE_MENU | SHORTCUT_BACK) {
+            if pixel_back(&mut ed(a).pix) {
+                let r = with_modal(a, |s| &mut s.pix, pixel_draw);
+                app_invalidate(a, r, RefreshMode::Ui);
+            } else {
+                pixel_hide(a);
+            }
+        }
+        return true;
     }
     if action == SHORTCUT_HOLD_ERASER {
         s.hold_eraser_key = true;
@@ -10909,8 +11871,30 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         }
         qs_close(a);
     }
+    // The Stickers sheet in Edit (issue #403): Close menu and Back go back one layer of it (Rename's keyboard, the
+    // Delete question, Edit itself); with the keyboard or the question up nothing else acts.
+    let k = &ed_ref(a).stk;
+    if k.open && (k.edit || k.asking || k.kb.open) {
+        if action == SHORTCUT_CLOSE_MENU || action == SHORTCUT_GO_BACK || action == SHORTCUT_BACK {
+            stickers_back(a);
+            return true;
+        }
+        let k = &ed_ref(a).stk;
+        if k.asking || k.kb.open {
+            return false;
+        }
+    }
     let Some(s) = a.ed.as_deref_mut() else { return false ;
     };
+    // A saved pen's keyboard over the tool picker (2.4): Close menu and Back close it, nothing named; nothing else
+    // throws the typing away.
+    if s.sp_kb.open {
+        if action == SHORTCUT_CLOSE_MENU || action == SHORTCUT_GO_BACK || action == SHORTCUT_BACK {
+            saved_naming_back(a);
+            return true;
+        }
+        return false;
+    }
     // New page...'s keyboard: Close menu and Back go back to Link to...; nothing else throws the typing away.
     if s.lm.state == LmState::Naming && s.lm.kb.open {
         if action == SHORTCUT_CLOSE_MENU || action == SHORTCUT_GO_BACK || action == SHORTCUT_BACK {
@@ -11056,7 +12040,12 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     match action {
         SHORTCUT_SHAPES=>{editor_shapes_toggle(a);return true;},
         SHORTCUT_SHAPE_HOLD=>{editor_shape_hold_cycle(a);return true;},
-        SHORTCUT_SHAPE_LAST=>{editor_shape_last(a);return true;},_=>{}
+        SHORTCUT_SHAPE_LAST=>{editor_shape_last(a);return true;},
+        SHORTCUT_SYMMETRY => {
+            editor_symmetry_cycle(a, true);
+            return true;
+        }
+        _=>{}
     }
     if (SHORTCUT_INVERT..=SHORTCUT_UPDATE_CHANNEL).contains(&action) {
         return app_global_action(a, action, src);
@@ -11075,12 +12064,25 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     }
     if action >= SHORTCUT_TOOL_BASE && action < SHORTCUT_TOOL_BASE + TOOL_COUNT as i32 {
         sel_off(a);
-        let t = ToolKind(action - SHORTCUT_TOOL_BASE);
+        // The Highlighter's action picks it with its tip in use; tool:shader picks it with the Shader, which is its
+        // tip from then on, wherever it shows (2.4, #400).
+        let mut t = ToolKind(action - SHORTCUT_TOOL_BASE);
+        let tip_moved = t == TOOL_SHADER && settings_tool_pen(&a.settings, t) != t;
+        let was = a.settings.current_tool;
+        if tip_moved {
+            settings_highlighter_tip_set(&mut a.settings, t);
+        }
+        t = settings_tool_pen(&a.settings, t);
         if t != TOOL_ERASER && !settings_pinned(&a.settings, t) {
             a.settings.draw_tool = t;
         }
         panel_act(a, Hit { id: P_TOOL, arg: t.0, ..Default::default() },
         );
+        // (the Highlighter in use took the Shader tip: panel_act found its pen in use already)
+        if tip_moved && HIGHLIGHTER_TIPS.contains(&was) {
+            settings_save(&a.settings);
+            repaint_panel(a, RefreshMode::Ui);
+        }
     } else if action == SHORTCUT_UNDO || action == SHORTCUT_REDO {
         panel_act(a, Hit { id: if action == SHORTCUT_UNDO { P_UNDO } else { P_REDO }, ..Default::default() },
         );
@@ -11112,6 +12114,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         qs_key(a);
     } else if action == SHORTCUT_SELECT {
         sel_toggle(a);
+    } else if action == SHORTCUT_PIXEL {
+        pixel_show(a);
     } else if action == SHORTCUT_SELECT_EXACT {
         sel_exact_action(a);
     } else if action == SHORTCUT_ADD_LINK {
@@ -11230,13 +12234,21 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         let c = ed(a).collapsed;
         set_collapsed(a, !c);
     } else if action == SHORTCUT_ERASER_MODE {
-        a.settings.eraser_mode = if a.settings.eraser_mode == 1 { 0 } else { 1 };
+        // Whole strokes, Precise and Area in turn (Area since 2.4, issue #399); a value past them (none is kept in
+        // memory: settings.ini's is read into 0 to 2) starts the round again.
+        a.settings.eraser_mode = if (0..2).contains(&a.settings.eraser_mode) { a.settings.eraser_mode + 1 } else { 0 };
         settings_save(&a.settings);
         let mut msg = String::new();
+        let name = match a.settings.eraser_mode {
+            1 => c_("eraser", "Precise"),
+            // TRANSLATORS: the eraser's third mode in the toast "Eraser: %s" a controller's button shows (2.4): the
+            // eraser draws a loop, and what the loop goes around is erased when the pen lifts. As Pen feel names it.
+            2 => c_("eraser", "Area"),
+            _ => c_("eraser", "Whole strokes"),
+        };
         // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a controller's button
-        // changed the eraser to the one named, as Pen feel names it: Whole strokes or Precise.
-        csnprintf!(&mut msg, 160, tr("Eraser: %s"),
-                   if a.settings.eraser_mode == 1 { c_("eraser", "Precise") } else { c_("eraser", "Whole strokes") });
+        // changed the eraser to the one named, as Pen feel names it: Whole strokes, Precise or Area.
+        csnprintf!(&mut msg, 160, tr("Eraser: %s"), name);
         app_toast(a, &msg, 1500);
     } else if action == SHORTCUT_WHITE {
         a.settings.white = !a.settings.white;
@@ -11741,6 +12753,7 @@ pub fn editor_free(a: &mut App) {
     s.noted = Vec::new();
     musicbuild_free(&mut s.mb);
     tplsheet_close(&mut s.ts);
+    stickersheet_close(&mut s.stk);
     a.ed = None;
 }
 
@@ -11764,8 +12777,13 @@ fn close_sheets(a: &mut App) {
     s.mb.open = false;
     s.tools_open = false;
     s.pin_mode = false;
+    s.sp_focus = 0;
+    s.sp_held = false;
+    keyboard_close(&mut s.sp_kb);
     s.widgets_open = false;
     tplsheet_close(&mut s.ts);
+    stickersheet_close(&mut s.stk);
+    pixel_close(&mut s.pix);
 }
 
 /// Opens Settings over the notebook, saving the page first (the quick settings panel's Settings
@@ -11849,6 +12867,7 @@ pub fn editor_enter(a: &mut App) {
         && st.current_tool != TOOL_ERASER
         && st.current_tool != button_tool(st)
         && !settings_pinned(st, st.current_tool)
+        && !saved_pin_in_use(st)
     {
         st.draw_tool = st.current_tool;
         settings_save(st);
@@ -11983,7 +13002,7 @@ fn pinch(a: &mut App, ev: &InEvent) {
         // legacy one's, with the zoom setting). Regrab sends value 1 (zoom) or 2 (pan).
         let classified = ev.value != 0;
         // (The bar does not pan or zoom the page behind it.)
-        if s.owner != Owner::None || s.paper_open || s.mb.open || s.ts.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open || (!classified && !pinch_zoom) {
+        if s.owner != Owner::None || s.paper_open || s.mb.open || s.ts.open || s.stk.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open || (!classified && !pinch_zoom) {
             return;
         }
         let regrab = s.pinching;
@@ -12149,6 +13168,7 @@ pub fn editor_page_in_front(a: &App) -> bool {
 fn corner_sheet_open(s: &EditorState) -> bool {
     s.destination.open
         || s.files.open
+        || s.pix.open
         || s.map.open
         || s.pv.open
         || s.tools_open
@@ -12156,6 +13176,7 @@ fn corner_sheet_open(s: &EditorState) -> bool {
         || s.dm.open
         || s.paper_open
         || s.ts.open
+        || s.stk.open
         || s.lb.open
         || (s.find.open && s.find.mode != FindMode::Pick)
 }
@@ -12234,7 +13255,7 @@ fn fs_can_arm(a: &App, in_links_bar: bool) -> bool {
     if gesturemap_shapes(&a.gestures).is_empty() && !gesturemap_has_onefinger(&a.gestures) {
         return false;
     }
-    if s.pv.open || s.tools_open || s.widgets_open || s.mb.open || s.dm.open || s.paper_open || s.ts.open || s.find.open || s.lt.open || s.card.open || s.qs.open
+    if s.pv.open || s.tools_open || s.widgets_open || s.mb.open || s.dm.open || s.paper_open || s.ts.open || s.stk.open || s.find.open || s.lt.open || s.card.open || s.qs.open
         || s.lm.state != LmState::Off || s.pv.kb.open || s.find.kb.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open
     {
         return false;
@@ -12730,7 +13751,7 @@ pub fn editor_event(a: &mut App, ev: &InEvent) {
 /// Whether a gesture on the page (or Space, which does what two fingers up do) is refused now: no page open, or
 /// a keyboard of the Pages view, Find, New page..., the long-press card or the count pad being typed on.
 fn gestures_refused(s: &EditorState) -> bool {
-    !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open
+    !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open
 }
 
 fn editor_gesture(a: &mut App, ev: &InEvent) {
@@ -12775,6 +13796,19 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
         if ph >= 0 {
             let r = with_modal(a, |s| &mut s.files, |b, a| b.pointer(a, ph, ev));
             files_result(a, r);
+        }
+        return;
+    }
+    // The pixel editor (issue #406): every contact is its; the pen's coming and going times its clean.
+    if ed_ref(a).pix.open {
+        let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp | InType::PenHover);
+        if pen || ev.type_ == InType::PenLeave {
+            pixel_hover(&mut ed(a).pix, pen, now_ms());
+        }
+        let ph = app_pointer_phase(ev);
+        if ph >= 0 {
+            let r = with_modal(a, |s| &mut s.pix, |p, a| pixel_pointer(p, a, ph, ev));
+            pixel_result(a, r);
         }
         return;
     }
@@ -13057,10 +14091,31 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             }
             return;
         }
+        // A saved pen's keyboard over the picker (2.4): a contact on it is its own; one outside it closes it with
+        // nothing named and is swallowed, a finger at the lift, a pen at its down.
+        if s.sp_kb.open {
+            if rect_contains(s.sp_kb.area, ev.x as i32, ev.y as i32) {
+                s.owner = Owner::SavedName;
+                saved_kb_pointer(a, 0, ev);
+            } else {
+                s.owner = Owner::Outside;
+                if pen {
+                    saved_naming_back(a);
+                } else {
+                    press_begin(&mut s.link_press, ev.x, ev.y, ev.t_ms);
+                }
+            }
+            return;
+        }
         if s.tools_open {
             s.owner = Owner::Tools;
             s.tools_slider = false;
+            s.sp_held = false; // (a hold whose lift was cancelled leaves no lift to swallow)
             press_begin(&mut s.tools_press, ev.x, ev.y, ev.t_ms);
+            // (on the saved pens' rows while some are scrolled away: a drag past the slop scrolls them)
+            let scrolls = s.sp_rows.0 < s.sp_rows.1 && !s.shapes_menu && rect_contains(s.sp_view, ev.x as i32, ev.y as i32);
+            s.sp_drag = if scrolls { Some(s.sp_top) } else { None };
+            s.sp_dragged = false;
             if let Some(h) = hits_find(&s.tools_hits, ev.x, ev.y).copied() {
                 if shape_slider_id(h.id) {
                     // A slider answers the first contact (no pressed look: its knob goes there).
@@ -13091,6 +14146,12 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             let mut d = RECT_EMPTY;
             with_modal(a, |s| &mut s.ts, |ts, a| tplsheet_pointer(ts, a, 0, ev.x, ev.y, ev.t_ms, &mut d),
             );
+            return;
+        }
+        if s.stk.open {
+            s.owner = Owner::Stickers;
+            let mut d = RECT_EMPTY;
+            with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_pointer(stk, a, 0, ev, &mut d));
             return;
         }
         if s.paper_open {
@@ -13355,6 +14416,11 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
             if touch_cancelled(ev) || fs_finish_event(a, ev) || moved {
                 return;
             }
+            // A saved pen's keyboard closes, nothing named (the picker under it stays).
+            if ed_ref(a).sp_kb.open {
+                saved_naming_back(a);
+                return;
+            }
             // The card closes (Rename's keyboard: the rename is cancelled, the card stays); the clock's corner
             // keeps its tap, and the card stays for it (rule 12).
             if ed_ref(a).card.open {
@@ -13414,6 +14480,12 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
         }
         Owner::Widgets => widgets_pointer(a, ph, ev, pen),
         Owner::Widget => widget_pointer(a, ph, ev, pen),
+        Owner::SavedName => {
+            saved_kb_pointer(a, ph, ev);
+            if ph == 2 {
+                ed(a).owner = Owner::None;
+            }
+        }
         Owner::Tools => {
             press_move(&mut s.tools_press, ev.x, ev.y);
             let slider = hits_find(&s.tools_hits, s.tools_press.x0, s.tools_press.y0).filter(|h| shape_slider_id(h.id)).copied();
@@ -13436,10 +14508,15 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
                 }
                 return;
             }
+            if s.sp_drag.is_some() && s.tools_press.moved && !touch_cancelled(ev) {
+                saved_rows_drag(a, ev.y);
+            }
+            let s = ed(a);
             if ph != 2 {
                 return;
             }
             s.owner = Owner::None;
+            s.sp_drag = None;
             let mut pressed = s.tools_pressed.take();
             let back = app_press_release(a, &mut pressed);
             if !rect_is_empty(back) {
@@ -13511,6 +14588,14 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
             if ph == 2 {
                 ed(a).owner = Owner::None;
             }
+        }
+        Owner::Stickers => {
+            let mut d = RECT_EMPTY;
+            let r = with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_pointer(stk, a, ph, ev, &mut d));
+            if ph == 2 {
+                ed(a).owner = Owner::None;
+            }
+            stickers_result(a, r, d);
         }
         Owner::Display => {
             let mut d = RECT_EMPTY;
@@ -13605,7 +14690,7 @@ fn settle_now_in(a: &mut App) {
     }
     if !rect_is_empty(s.settle) {
         let r = s.settle;
-        if ink_edges() == InkEdges::Solid {
+        if ink_black_or_none() {
             settle_solid(a, r);
         } else {
             show(a, r, RefreshMode::Ui);
@@ -13618,9 +14703,10 @@ fn settle_now_in(a: &mut App) {
     ed(a).panel_stale = false;
 }
 
-// Ink edges at Solid (2.3, #320): whether the pause's settle (editor_tick) waits for this pass's flush. The settle
-// judges what the panel shows (settle_solid), so it is taken only after the flush that put the stroke's last live
-// frames there, and a tick comes before its pass's flush (mainloop.rs: the input batch, the tick, the flush). While
+// Ink edges at Solid (2.3, #320), or Gray ink at Dots (2.4, #418): whether the pause's settle (editor_tick) waits
+// for this pass's flush. The settle judges what the panel shows (settle_solid), so it is taken only after the flush
+// that put the stroke's last live frames there, and a tick comes before its pass's flush (mainloop.rs: the input
+// batch, the tick, the flush). While
 // something still waits for the flush where the settle's rect is on screen (App.dirty: the frames of a stroke this
 // very pass handled, when the loop comes to the pen's leaving SETTLE_LEFT_MS late), the settle stays due; the flush
 // sends the frames and empties App.dirty, and the next tick takes the settle. Taken at once it would find the panel
@@ -13631,7 +14717,7 @@ fn settle_now_in(a: &mut App) {
 // settle an action forces (settle_now from Undo, a tap on the toolbar, Settings) is taken at once; and under the
 // Pages view nothing is settled at all (settle_now_in).
 fn settle_waits_for_flush(a: &App) -> bool {
-    if ink_edges() != InkEdges::Solid || rect_is_empty(a.dirty) {
+    if !ink_black_or_none() || rect_is_empty(a.dirty) {
         return false;
     }
     let s = ed_ref(a);
@@ -13642,7 +14728,9 @@ fn settle_waits_for_flush(a: &App) -> bool {
 // where the panel shows another level than the screen now holds (display_settle_area: the platform's record of what
 // it last gave the panel, lighter pixels as well as darker ones, with a margin), and not at all where it shows them
 // all: a solid stroke's live frames put its pixels on the panel as the page has them, so it needs no second pass.
-// Only r is judged: anything else due (the panel's own repaint, a toolbar change) goes out as it would.
+// Only r is judged: anything else due (the panel's own repaint, a toolbar change) goes out as it would. With Gray ink
+// at Dots (2.4, #418) every settle is this one: a gray stroke's dots are the page's pixels too, and what is still drawn
+// in grays (a wash, a pen at Ink edges' Smooth) is found and sent.
 fn settle_solid(a: &mut App, r: Rect) {
     let sr = page_to_screen(a, r);
     if rect_is_empty(sr) {
@@ -13664,7 +14752,8 @@ fn settle_solid(a: &mut App, r: Rect) {
 /// drawn ahead), and its open page is drawn again with the new one at once, before anything can keep a picture of
 /// the canvas (a kept drawing's or a preview's stamp names the setting it is written under, store.rs): as a page
 /// opens, with "Loading page..." first when it is slow and has no drawing kept under the new setting. Its card
-/// follows. With no notebook open there is nothing to do: a notebook opens with the setting in force.
+/// follows. With no notebook open there is nothing to do: a notebook opens with the setting in force. Gray ink
+/// (Settings > Pen, 2.4, #418) changes the picture of a page the same way and calls this too.
 pub fn editor_ink_edges_changed(a: &mut App) {
     let Some(s) = a.ed.as_deref_mut() else { return };
     if !s.open {
@@ -13762,6 +14851,14 @@ pub fn editor_tick(a: &mut App, now: u32) {
         idle_save(a, now);
         return;
     }
+    // (the pixel editor, issue #406: the clean of its fast refreshes once the pen pauses, and the page's idle save)
+    if ed_ref(a).pix.open {
+        if let Some(r) = pixel_tick(&mut ed(a).pix, now) {
+            app_invalidate(a, r, RefreshMode::Clean);
+        }
+        idle_save(a, now);
+        return;
+    }
     if !a.asleep && !ed_ref(a).pv.open && !ed_ref(a).destination.open && !editor_busy(a)
         && now.wrapping_sub(a.last_input)>1000 && now.wrapping_sub(ed_ref(a).previews_checked)>1000 {
         ed(a).previews_checked=now;
@@ -13838,6 +14935,18 @@ pub fn editor_tick(a: &mut App, now: u32) {
     if s.open && s.owner == Owner::None && with_modal(a, |s| &mut s.ts, |ts, a| tplsheet_tick(ts, a, now, &mut d)) {
         app_invalidate(a, d, RefreshMode::Ui);
     }
+    // (the Stickers sheet's previews, one a tick: issue #403)
+    let s = ed(a);
+    if s.open && s.owner == Owner::None && s.stk.open && with_modal(a, |s| &mut s.stk, |stk, a| stickersheet_tick(stk, a, now, &mut d)) {
+        app_invalidate(a, d, RefreshMode::Ui);
+    }
+    // (and its Rename's keyboard: a held delete's repeats, its grayscale refresh once typing pauses)
+    let s = ed(a);
+    if s.open && s.stk.open && s.stk.kb.open {
+        let mut kb = s.stk.kb;
+        app_keyboard_tick(a, &mut kb, now);
+        ed(a).stk.kb = kb;
+    }
     if ed(a).open {
         with_pv(a, |pv, a, nb, nav| pagesview_tick(pv, a, nb, nav, now));
     }
@@ -13908,6 +15017,24 @@ pub fn editor_tick(a: &mut App, now: u32) {
         let mut kb = std::mem::take(&mut s.add_kb);
         app_keyboard_tick(a, &mut kb, now);
         ed(a).add_kb = kb;
+    }
+    // A saved pen in the tool picker held still (HOLD_MS, 2.4): its Rename, Delete and Done show in the picker's
+    // header; the lift does nothing more (tools_tap).
+    let s = ed(a);
+    if s.open && s.owner == Owner::Tools && s.tools_open && !s.shapes_menu && !s.pin_mode && !s.sp_held
+        && !s.tools_press.moved && now.wrapping_sub(s.tools_press.t0) >= HOLD_MS {
+        let held = hits_find(&s.tools_hits, s.tools_press.x0, s.tools_press.y0).copied().filter(|h| h.id == P_PICK_SAVED);
+        if let Some(h) = held {
+            ed(a).sp_held = true;
+            saved_focus(a, h.arg);
+        }
+    }
+    // Typing on a saved pen's keyboard pauses: its grayscale refresh.
+    let s = ed(a);
+    if s.open && s.sp_kb.open {
+        let mut kb = std::mem::take(&mut s.sp_kb);
+        app_keyboard_tick(a, &mut kb, now);
+        ed(a).sp_kb = kb;
     }
     // Typing on New page...'s keyboard pauses: its grayscale refresh.
     let s = ed(a);
@@ -14536,6 +15663,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             Some(&s.card.kb)
         } else if s.lm.kb.open {
             Some(&s.lm.kb)
+        } else if s.sp_kb.open {
+            Some(&s.sp_kb)
         } else {
             None
         };
@@ -14656,7 +15785,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             return -1;
         }
     } else if (key == "keyboard" || key == "text" || key == "caret")
-        && (s.map_kb.open || s.find.open || s.card.kb.open || s.add_kb.open || s.lm.kb.open)
+        && (s.map_kb.open || s.find.open || s.card.kb.open || s.add_kb.open || s.lm.kb.open || s.sp_kb.open)
     {
         // The keyboard up over the page: the Graph's Rename, Find's (the Pages view's, otherwise), the card's Rename,
         // the toolbar's count pad, New page...'s. Its title, what the field holds, or that with its caret (and a
@@ -14669,6 +15798,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             &s.card.kb
         } else if s.add_kb.open {
             &s.add_kb
+        } else if s.sp_kb.open {
+            &s.sp_kb
         } else {
             &s.lm.kb
         };
@@ -14707,6 +15838,43 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
                 csnprintf!(out, cap, "%.0f %.0f", x.pts[0].x, x.pts[0].y)}
             _ => csnprintf!(out, cap, "%s", ""),
         };
+    } else if key == "symmetry" {
+        // Symmetry's mode (#401): off, left-right, top-bottom or four-ways.
+        let m = clampi(a.settings.symmetry, SYMMETRY_OFF, SYMMETRY_MODES - 1);
+        csnprintf!(out, cap, "%s", SYMMETRY_NAMES[m as usize]);
+    } else if key == "symmetry_copies" || key == "symmetry_last" || key == "symmetry_ms" || key == "symmetry_shows" {
+        // The symmetry copies kept since the notebook opened, those of the last lift, how long that lift's took to
+        // draw (ms), and the fast refreshes their boxes went out in.
+        let v = match key { "symmetry_copies" => s.sym_copies, "symmetry_last" => s.sym_last, "symmetry_ms" => s.sym_ms, _ => s.sym_shows };
+        csnprintf!(out, cap, "%u", v);
+    } else if key == "guide" {
+        // Symmetry's guide on the screen: each band "x y w h", the vertical line's first, joined by ";"; "none" while
+        // no guide shows.
+        let bands: Vec<String> = symmetry_guide_rects(a, a.settings.symmetry).iter().filter(|b| !rect_is_empty(**b))
+            .map(|b| format!("{} {} {} {}", b.x, b.y, b.w, b.h)).collect();
+        csnprintf!(out, cap, "%s", if bands.is_empty() { "none".to_string() } else { bands.join(";") }.as_str());
+    } else if let Some(n) = key.strip_prefix("stroke.") {
+        // The page's stroke n (0 its first): where it starts and ends, page px rounded, then its look as stroke_look
+        // names it and its tip variant, "x0 y0 x1 y1 LOOK tip T"; empty past the last.
+        let x = n.parse::<usize>().ok().and_then(|n| if has_page { s.open_page().and_then(|p| p.strokes.get(n)) } else { None });
+        match x.filter(|x| !x.pts.is_empty()) {
+            Some(x) => {
+                let t = stroke_render_tool(x);
+                let look = if !stroke_is_erase(x) { app_probe_tool(t).unwrap_or("?").to_string() }
+                    else if t == TOOL_ERASER { "round-tip".to_string() } else { format!("white-{}", app_probe_tool(t).unwrap_or("?")) };
+                let (p, q) = (x.pts[0], x.pts[x.pts.len() - 1]);
+                csnprintf!(out, cap, "%.0f %.0f %.0f %.0f %s tip %d", p.x, p.y, q.x, q.y, look.as_str(), stroke_tip(x) as i32)
+            }
+            None => csnprintf!(out, cap, "%s", ""),
+        };
+    } else if key == "seeds_distinct" {
+        // 1 when no two strokes of the open page share a seed (a link's box is its seed's strokes), else 0.
+        let p = if has_page { s.open_page() } else { None };
+        let mut seeds: Vec<u32> = p.map_or(Vec::new(), |p| p.strokes.iter().map(|x| x.seed).collect());
+        let n = seeds.len();
+        seeds.sort_unstable();
+        seeds.dedup();
+        csnprintf!(out, cap, "%d", (seeds.len() == n) as i32);
     } else if key == "music_max" {
         // The most systems the Custom music sheet's layout fits on the page it is for.
         if s.mb.open {
@@ -14729,7 +15897,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         }
     } else if key == "modal" {
         // What is in front (input goes to the first one open, in this order).
-        let m = if crate::library::library_settings_active(a) {"settings"} else if s.files.open {"files"} else if s.map.open {
+        let m = if crate::library::library_settings_active(a) {"settings"} else if s.files.open {"files"} else if s.pix.open {"pixel"} else if s.map.open {
             "map"
         } else if s.add_kb.open {
             "add-pad"
@@ -14745,6 +15913,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             "links"
         } else if s.pv.open {
             "pages"
+        } else if s.tools_open && s.sp_kb.open {
+            "saved-name"
         } else if s.tools_open {
             "tools"
         } else if s.mb.open {
@@ -14753,6 +15923,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             "display"
         } else if s.ts.open {
             "templates"
+        } else if s.stk.open {
+            "stickers"
         } else if s.paper_open {
             "paper"
         } else {
@@ -14963,6 +16135,14 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         return pagesview_probe(&s.pv, &s.nb, &s.nav, key, out, cap); // the Pages view's
     } else if let Some(k) = key.strip_prefix("templates.") {
         return tplsheet_probe(&s.ts, k, out, cap); // the Templates sheet over the page
+    } else if let Some(k) = key.strip_prefix("pixel.") {
+        // the pixel editor (issue #406)
+        let Some(v) = pixel_probe(&s.pix, k) else { return -1 };
+        csnprintf!(out, cap, "%s", &v);
+    } else if let Some(k) = key.strip_prefix("stickers.") {
+        // the Stickers sheet over the page (issue #403; app_probe answers stickers.count, of the folder)
+        let Some(v) = stickersheet_probe(&s.stk, k) else { return -1 };
+        csnprintf!(out, cap, "%s", &v);
     } else if key == "panel" {
         csnprintf!(out, cap, "%s", if s.collapsed { "collapsed" } else { "expanded" });
     } else if key == "panel_rect" {
@@ -14988,6 +16168,29 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         csnprintf!(out, cap, "%s", if t == TB_GRID { "grid" } else if t == TB_SELECT { "select" } else if t == TB_NONE { "" } else { name.unwrap_or("?") });
     } else if key == "pin_mode" {
         csnprintf!(out, cap, "%d", if s.tools_open && s.pin_mode { 1 } else { 0 });
+    } else if key == "saved_rows" {
+        // Saved pens' rows in the open picker (2.4): "top shown total", the first shown from 0 (all shown but on a
+        // screen too short for them); empty while the picker is closed.
+        if s.tools_open && !s.shapes_menu {
+            csnprintf!(out, cap, "%d %d %d", s.sp_top, s.sp_rows.0, s.sp_rows.1);
+        } else {
+            csnprintf!(out, cap, "%s", "");
+        }
+    } else if key == "saved_pens" || key == "saved_pins" || key == "saved_in_use" || key == "saved_focus" {
+        // Saved pens (2.4): every saved pen as "N:name" in their order, the pinned ones in pin order, the ones that
+        // are the pen in use, and the one held in the picker; joined by |, empty for none.
+        let n = settings_saved_count(st);
+        let named = |p: &SavedPen| format!("{}:{}", p.id, p.name.as_str());
+        let v: Vec<String> = match key {
+            "saved_pens" => st.saved[..n].iter().map(named).collect(),
+            "saved_pins" => st.saved_pins[..(st.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX)]
+                .iter()
+                .filter_map(|&id| settings_saved_find(st, id).map(|i| named(&st.saved[i])))
+                .collect(),
+            "saved_in_use" => st.saved[..n].iter().filter(|p| settings_saved_in_use(st, p.id)).map(named).collect(),
+            _ => settings_saved_find(st, if s.tools_open { s.sp_focus } else { 0 }).map(|i| named(&st.saved[i])).into_iter().collect(),
+        };
+        csnprintf!(out, cap, "%s", &v.join("|"));
     } else if key == "shapes_menu" {
         csnprintf!(out,cap,"%d",(s.tools_open && s.shapes_menu) as i32);
     } else if key == "link_shape" {
@@ -15430,7 +16633,7 @@ mod tests {
     }
 
     /// The size keys (2.2). A step sets the pen in use's next chip as a tap on it would (a setting, written a pass
-    /// later) and says the size in a short toast, the card's millimetres; at an end the size stays and the toast
+    /// later) and says the size in a short toast, the card's millimetres (the Pencil's grade, #393); at an end the size stays and the toast
     /// still says it. The eraser steps through its own chips. With Select mode on (the lasso has no size) nothing
     /// changes and no toast shows. quick-size's card goes beside the pen in use's button (the tool button while it
     /// shows that pen, a pinned pen, the eraser) or beside the folded box, and with Select mode on nowhere.
@@ -15443,28 +16646,28 @@ mod tests {
         a.settings.current_tool = TOOL_PENCIL;
         quicksize_apply(TOOL_PENCIL, &mut a.settings.tools[TOOL_PENCIL.0 as usize], 1);
         size_step(&mut a, true);
-        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.5, "Size: 0.5 mm"));
+        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.45, "Size: 2B"));
         assert_eq!(ed_ref(&a).qs_save, 1);
         assert!(a.toast_visible && a.toast_until.wrapping_sub(now_ms()) <= 1200);
-        for (want, toast) in [(0.7, "Size: 0.7 mm"), (1.0, "Size: 1 mm"), (1.0, "Size: 1 mm"), (1.0, "Size: 1 mm")] {
+        for (want, toast) in [(0.55, "Size: 4B"), (0.7, "Size: 6B"), (0.7, "Size: 6B"), (0.7, "Size: 6B")] {
             size_step(&mut a, true);
             assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (want, toast));
         }
         for _ in 0..6 {
             size_step(&mut a, false);
         }
-        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.25, "Size: 0.25 mm"));
+        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.28, "Size: 2H"));
         a.settings.current_tool = TOOL_ERASER;
         quicksize_apply(TOOL_ERASER, &mut a.settings.tools[TOOL_ERASER.0 as usize], 3);
         size_step(&mut a, true);
         assert_eq!((max(&a, TOOL_ERASER), a.toast.as_str()), (12.0, "Size: 12 mm"));
-        assert_eq!(max(&a, TOOL_PENCIL), 0.25);
+        assert_eq!(max(&a, TOOL_PENCIL), 0.28);
         // Select mode: nothing at all
         a.settings.current_tool = TOOL_PENCIL;
         app_toast(&mut a, "before", 3000);
         ed(&mut a).sel.state = SelState::Armed;
         size_step(&mut a, true);
-        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.25, "before"));
+        assert_eq!((max(&a, TOOL_PENCIL), a.toast.as_str()), (0.28, "before"));
         // quick-size's place
         let hit = |id: i32, arg: i32, x: i32| Hit { r: Rect { x, y: 400, w: 112, h: 112 }, id, arg };
         let s = ed(&mut a);
@@ -15702,6 +16905,134 @@ mod tests {
             assert!(!a.dirty_unasked && a.dirty_mode == RefreshMode::Ui, "widget {widget}: asked for");
             app_flush(&mut a);
             assert_eq!(unasked().as_deref(), Some("0"), "widget {widget}: the settle's present goes without the hint");
+        }
+    }
+
+    // Gray ink at Dots (2.4, #418): the pause after a pencil line, a highlight and a Shader wash settles with nothing sent
+    // (editor.settles_quiet), with Ink edges at either value: their pixels on the page are 0 or the page's paper as it
+    // was, which the live frames put on the panel as they are, and the page canvas is the page drawn afresh. At Smooth
+    // the same strokes' settles send their grays, as before.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn with_gray_ink_at_dots_a_pencil_line_settles_with_nothing_sent() {
+        for edges in [InkEdges::Solid, InkEdges::Smooth] {
+            for gray in [GrayInk::Dots, GrayInk::Smooth] {
+                let _look = InkLookScope::new(InkLook { edges, gray });
+                let mut a = fshape_app_of(1860, 2480);
+                let counts = |a: &App| (ed_ref(a).settles_quiet, ed_ref(a).settles_sent);
+                let what = format!("{edges:?}, {gray:?}");
+                for (k, tool) in [TOOL_PENCIL, TOOL_HIGHLIGHTER, TOOL_SHADER].into_iter().enumerate() {
+                    let t = now_ms();
+                    line_in_one_batch(&mut a, tool, 400.0, 1000.0, 900.0 + 300.0 * k as f32, t);
+                    app_flush(&mut a);
+                    a.last_input = t.wrapping_add(SETTLE_LEFT_MS + 250);
+                    editor_tick(&mut a, t.wrapping_add(SETTLE_LEFT_MS + 250));
+                    let n = k as u32 + 1;
+                    if gray == GrayInk::Dots {
+                        assert_eq!(counts(&a), (n, 0), "{what}: {} settles with nothing sent", tool_name(tool));
+                    } else if edges == InkEdges::Solid {
+                        assert_eq!(counts(&a), (0, n), "{what}: the grays of {} are sent", tool_name(tool));
+                    }
+                    app_flush(&mut a);
+                }
+                let s = ed_ref(&a);
+                let pc = &s.page_canvas;
+                let inked = pc.px[..(pc.stride * pc.h) as usize].iter().filter(|&&v| v != 255).count();
+                let gray_px = pc.px[..(pc.stride * pc.h) as usize].iter().filter(|&&v| v != 255 && v != 0).count();
+                assert!(inked > 1000, "{what}: the line is drawn ({inked} px)");
+                assert_eq!(gray_px == 0, gray == GrayInk::Dots, "{what}: {gray_px} px of gray");
+                assert!(canvas_fresh(&a), "{what}: the page canvas is the page drawn afresh");
+                app_flush(&mut a);
+            }
+        }
+    }
+
+    // Gray ink at Dots (#418): the dots are fixed to the page, not to the screen. A pencil line written with the view
+    // panned by an odd offset (37 px across, 11 down), or zoomed to 200% and panned by 301, 501, leaves on the page
+    // exactly what the page drawn afresh holds (page_render, which knows no view): black dots on white, no gray. The
+    // screen shows page pixel (x, y) at (x - 37, y - 11), each dot where it is on the page, and at 200% as a 2 x 2
+    // block. Panning after the line moves the dots with the page and leaves the page as it was.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn with_gray_ink_at_dots_a_pan_by_an_odd_offset_leaves_the_dots_on_the_page() {
+        let _look = InkLookScope::new(InkLook { edges: InkEdges::Solid, gray: GrayInk::Dots });
+        let (pw, ph) = (1860, 2480);
+        let (sw, sh) = (1000, 1300);
+        // a pencil line through page points (400..800, 700) written at view (zoom, ox, oy): the app after it
+        let draw_at = |zoom: f32, ox: f32, oy: f32| -> App {
+            {
+                let (mut w, mut h) = (0, 0);
+                crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+            }
+            let mut a = app(sw, sh, pw, ph);
+            a.scr = ScreenId::Editor;
+            a.settings.status_on = false;
+            a.settings.status_mode = 2;
+            a.settings.gestures = true;
+            a.settings.hints |= HINT_FSHAPE;
+            a.settings.hints |= HINT_BAR_MASK << HINT_BAR_SHIFT;
+            let s = ed(&mut a);
+            nav_init(&mut s.nav);
+            s.open = true;
+            s.nb.page_ids = vec![1];
+            let i = s.entry_for(1).unwrap();
+            s.hist[i].page = Some(page_new(pw, ph, PAPER_BLANK));
+            s.page = Some(1);
+            assert_eq!(canvas_init(&mut s.page_canvas, pw, ph), 0);
+            render_page_full(&mut a);
+            let s = ed(&mut a);
+            (s.zoom, s.ox, s.oy) = (zoom, ox, oy);
+            compose_all(&mut a, RefreshMode::Ui);
+            app_flush(&mut a);
+            let to_screen = |x: f32, y: f32| ((x - ox) * zoom, (y - oy) * zoom);
+            let (x0, y) = to_screen(400.0, 700.0);
+            let (x1, _) = to_screen(800.0, 700.0);
+            line_in_one_batch(&mut a, TOOL_PENCIL, x0, x1, y, now_ms());
+            app_flush(&mut a);
+            let s = ed_ref(&a);
+            assert_eq!((s.zoom, s.ox, s.oy), (zoom, ox, oy), "the view as set");
+            assert_eq!(s.open_page().unwrap().strokes.len(), 1);
+            a
+        };
+        let page_of = |a: &App| -> Vec<u8> {
+            let pc = &ed_ref(a).page_canvas;
+            pc.px[..(pc.stride * pc.h) as usize].to_vec()
+        };
+        for (zoom, ox, oy) in [(1.0f32, 0.0f32, 0.0f32), (1.0, 37.0, 11.0), (2.0, 301.0, 501.0)] {
+            let a = draw_at(zoom, ox, oy);
+            let what = format!("at {zoom}, panned by {ox}, {oy}");
+            let page = page_of(&a);
+            assert!(canvas_fresh(&a), "{what}: the page canvas is the page drawn afresh");
+            assert!(page.iter().filter(|&&v| v == 0).count() > 200 && page.iter().all(|&v| v == 0 || v == 255), "{what}: black dots on white");
+            // the screen: page pixel (x, y) under screen pixel ((x - ox) * zoom, (y - oy) * zoom)
+            let stride = a.screen.stride as usize;
+            let (z, ox, oy) = (zoom as usize, ox as usize, oy as usize);
+            let mut dots = 0;
+            for y in 650..760usize {
+                for x in 380..820usize.min(ox + sw as usize / z) {
+                    let v = page[y * pw as usize + x];
+                    for (dx, dy) in [(0, 0), (z - 1, z - 1)] {
+                        let (sx, sy) = ((x - ox) * z + dx, (y - oy) * z + dy);
+                        assert_eq!(a.screen.px[sy * stride + sx], v, "{what}: screen {sx},{sy} for page {x},{y}");
+                    }
+                    dots += (v == 0) as i32;
+                }
+            }
+            assert!(dots > 200, "{what}: {dots} dots compared");
+        }
+        // panning after the line: the page is as it was, the screen moved by the pan
+        let mut a = draw_at(1.0, 0.0, 0.0);
+        let before = page_of(&a);
+        let s = ed(&mut a);
+        (s.ox, s.oy) = (37.0, 11.0);
+        compose_all(&mut a, RefreshMode::Ui);
+        app_flush(&mut a);
+        assert!(page_of(&a) == before, "the page unchanged by the pan");
+        let stride = a.screen.stride as usize;
+        for y in 650..760usize {
+            for x in 380..820usize {
+                assert_eq!(a.screen.px[(y - 11) * stride + (x - 37)], before[y * pw as usize + x], "after the pan at {},{}", x - 37, y - 11);
+            }
         }
     }
 
@@ -16666,6 +17997,143 @@ mod tests {
         assert!(!ed_ref(&a).sel.holding);
     }
 
+    // A pen event of the pen's eraser end (screen px).
+    fn eraser_event(a: &mut App, type_: InType, x: f32, y: f32, t_ms: u32) {
+        if matches!(type_, InType::PenUp | InType::PenLeave) { app_pen_feedback_end(a); }
+        editor_event(a, &InEvent { type_, eraser: true, x, y, t_ms, ..Default::default() });
+    }
+
+    // The eraser's Area mode (issue #399): a contact of the eraser (its button picked, the pen's eraser end) draws a
+    // loop with no ink and no early live ink, Select mode borrowed quietly (no bar, the panel's pen kept), its preview
+    // haloing what will go; at the lift what the loop encloses is gone, one undo step that undo and redo take back and
+    // forth, the ink outside kept; a loop around nothing is no step; a cancelled loop erases nothing.
+    #[test]
+    fn eraser_area_erases_what_its_loop_encloses() {
+        let mut a = fshape_app();
+        a.settings.eraser_mode = 2;
+        a.settings.current_tool = TOOL_ERASER;
+        let strokes = |a: &App| ed_ref(a).open_page().unwrap().strokes.len();
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        to_page(ed(&mut a), 400.0, 1100.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        assert_eq!(strokes(&a), 4);
+        let depth = undo_depth(&mut a);
+        // no early live ink for the loop
+        let ev = InEvent { type_: InType::PenDown, x: 300.0, y: 500.0, ..Default::default() };
+        let mut style = LiveStyle::default();
+        editor_live_style(&a, &ev, &mut style);
+        assert_eq!(style.enabled, 0);
+        let canvas = ed_ref(&a).page_canvas.px.clone();
+        pen_event(&mut a, InType::PenDown, false, 300.0, 500.0, 1000);
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Lasso);
+        assert!(s.sel.area && s.sel.exact, "the loop judges in exact area");
+        assert_eq!(s.owner, Owner::Select);
+        assert!(editor_pen_not_ink(&a));
+        assert!(!sel_mode_shown(ed_ref(&a)));
+        let ring = [(400.0, 495.0), (500.0, 500.0), (505.0, 600.0), (500.0, 700.0), (400.0, 705.0), (300.0, 700.0), (295.0, 600.0), (300.0, 510.0)];
+        for (k, &(x, y)) in ring.iter().enumerate() {
+            pen_event(&mut a, InType::PenMove, false, x, y, 1010 + 10 * k as u32);
+        }
+        // the preview halos the word the loop goes around (a pause folds it in), and no hold pastes
+        editor_tick(&mut a, 1090 + HOLD_MS + 100);
+        assert_eq!(sel_probe(&a, "halo").as_deref(), Some("2"));
+        assert_eq!(ed_ref(&a).sel.state, SelState::Lasso);
+        // the panel drawn now keeps the pen, not Select mode's lasso
+        repaint_panel(&mut a, RefreshMode::Ui);
+        assert_ne!(ed_ref(&a).tool_button_shows, TB_SELECT);
+        assert_eq!(ed_ref(&a).page_canvas.px, canvas, "the loop draws no ink on the page");
+        assert_eq!(strokes(&a), 4);
+        pen_event(&mut a, InType::PenUp, false, 300.0, 510.0, 1300);
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Off);
+        assert!(!s.sel.area);
+        assert_eq!(s.owner, Owner::None);
+        assert_eq!(strokes(&a), 2, "the word inside went, the one below stayed");
+        assert!(ed_ref(&a).open_page().unwrap().strokes.iter().all(|st| st.bbox.y > 900));
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        assert!(!bar_drawn(&a), "no bar");
+        undo_redo(&mut a, true);
+        assert_eq!(strokes(&a), 4);
+        undo_redo(&mut a, false);
+        assert_eq!(strokes(&a), 2);
+        // a loop around nothing: nothing erased, no step
+        let depth = undo_depth(&mut a);
+        sel_lasso(&mut a, 800.0, 1100.0, 60.0, false, 2000);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        assert_eq!((strokes(&a), undo_depth(&mut a)), (2, depth));
+        // a loop cancelled (its lift lost): nothing erased, no step
+        eraser_event(&mut a, InType::PenDown, 300.0, 1000.0, 3000);
+        for (k, &(x, y)) in ring.iter().enumerate() {
+            eraser_event(&mut a, InType::PenMove, x, y + 500.0, 3010 + 10 * k as u32);
+        }
+        owner_cancel(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        assert_eq!((strokes(&a), undo_depth(&mut a)), (2, depth));
+        // the pen's eraser end with a pen picked is the Area eraser too
+        a.settings.current_tool = TOOL_BALLPOINT;
+        eraser_event(&mut a, InType::PenDown, 300.0, 1000.0, 4000);
+        assert!(ed_ref(&a).sel.area);
+        for (k, &(x, y)) in ring.iter().enumerate() {
+            eraser_event(&mut a, InType::PenMove, x, y + 500.0, 4010 + 10 * k as u32);
+        }
+        eraser_event(&mut a, InType::PenUp, 300.0, 1010.0, 4200);
+        assert_eq!((strokes(&a), undo_depth(&mut a)), (0, depth + 1));
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+    }
+
+    // The loop cuts a stroke it crosses as the exact-area lasso does: the part inside goes, the part outside stays
+    // where it was, in the one step.
+    #[test]
+    fn eraser_area_cuts_what_its_loop_crosses() {
+        let mut a = fshape_app();
+        a.settings.eraser_mode = 2;
+        a.settings.current_tool = TOOL_ERASER;
+        let s = ed(&mut a);
+        let ip = s.page_ix().unwrap();
+        let page = s.hist[ip].page.as_deref_mut().unwrap();
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_BALLPOINT, &mut prm);
+        let mut st = stroke_new(TOOL_BALLPOINT, &prm, 0x400);
+        for i in 0..40 {
+            stroke_append(&mut st, &PenSample { x: 200.0 + 15.0 * i as f32, y: 600.0, pressure: 0.6, ..Default::default() }, 300.0);
+        }
+        page_add(page, st);
+        render_page_full(&mut a);
+        let depth = undo_depth(&mut a);
+        // a loop around the stroke's left half (page x 200 to about 480)
+        let (x0, y0) = on_screen(&a, 150.0, 500.0);
+        let (x1, y1) = on_screen(&a, 480.0, 700.0);
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 1000);
+        for (k, &(x, y)) in [(x1, y0), (x1, y1), (x0, y1), (x0, y0 + 5.0)].iter().enumerate() {
+            pen_event(&mut a, InType::PenMove, false, x, y, 1010 + 10 * k as u32);
+        }
+        pen_event(&mut a, InType::PenUp, false, x0, y0 + 5.0, 1100);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.len(), 1, "the outside piece stays");
+        assert!(p.strokes[0].bbox.x > 470 && p.strokes[0].bbox.x + p.strokes[0].bbox.w > 780, "{:?}", p.strokes[0].bbox);
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        undo_redo(&mut a, true);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.len(), 1);
+        assert!(p.strokes[0].bbox.x < 210, "the whole stroke back");
+    }
+
+    // The eraser-mode action goes round the three modes, a toast naming each.
+    #[test]
+    fn eraser_mode_action_cycles_the_three_modes() {
+        let mut a = fshape_app();
+        a.settings.eraser_mode = 0;
+        for (want, name) in [(1, "Eraser: Precise"), (2, "Eraser: Area"), (0, "Eraser: Whole strokes")] {
+            assert!(editor_shortcut_at(&mut a, SHORTCUT_ERASER_MODE, 500.0, 700.0, ActionSrc::Key));
+            assert_eq!(a.settings.eraser_mode, want);
+            assert!(a.toast_visible);
+            assert_eq!(a.toast.as_str(), name);
+        }
+    }
+
     #[test]
     fn pen_drag_blocks_early_live_ink_and_dispatches_once() {
         let mut a = fshape_app();
@@ -17207,7 +18675,7 @@ mod tests {
         others.push(path(TOOL_BALLPOINT, &prm(TOOL_BALLPOINT, Some(0.5)), 81, (40.0, 356.0), (600.0, 358.0), 0.0, 0.9));
         let mut solids: Vec<Box<Stroke>> = Vec::new();
         for (i, (t, pressure)) in [(TOOL_BALLPOINT, 0.1f32), (TOOL_BALLPOINT, 0.3), (TOOL_BALLPOINT, 0.6), (TOOL_BALLPOINT, 1.0),
-            (TOOL_FINELINER, 0.6), (TOOL_FOUNTAIN, 0.6), (TOOL_MARKER, 0.6)].into_iter().enumerate()
+            (TOOL_FINELINER, 0.6), (TOOL_FOUNTAIN, 0.6)].into_iter().enumerate()
         {
             let x = 80.0 + 60.0 * i as f32;
             solids.push(path(t, &prm(t, None), 100 + i as u32, (x, 50.0), (x + 9.0, 392.0), 7.0, pressure));
@@ -18613,7 +20081,16 @@ mod tests {
         let view = PaperView { zoom: s.zoom, ox: s.ox, oy: s.oy, foot: Rect::new(x0, y0, x1 - x0, y1 - y0) };
         assert!(paper_render_view(&mut drawn, PAPER_SEYES, 1860, 2480, 300.0, view, whole));
         let (sx, sy) = (|v: i32| ((v as f32 - s.ox) * s.zoom) as i32, |v: i32| ((v as f32 - s.oy) * s.zoom) as i32);
-        let (mut black, mut light) = (0, 0);
+        // Where a line of the page's own paper is as dark as the highlighter or darker, the page there equals its
+        // paper, so blit_over_paper takes those taps as paper and the paper drawn at the screen's scale shows: at a
+        // crossing of rulings that can be the drawn crossing's lighter gray (a few pixels, wherever the rulings fall
+        // on the screen's columns; Seyes's margin, #394, put one vertical line on such a column).
+        let paper = s.paper.px.as_deref().unwrap();
+        let line_under = |x: i32, y: i32| {
+            let (px, py) = ((x as f32 / s.zoom + s.ox) as i32, (y as f32 / s.zoom + s.oy) as i32);
+            (py - 1..=py + 1).any(|v| (px - 1..=px + 1).any(|u| paper[(v * s.paper.stride + u) as usize] <= 110))
+        };
+        let (mut black, mut light, mut shown) = (0, 0, 0);
         for y in 0..1920 {
             for x in 0..2560 {
                 let i = (y * 2560 + x) as usize;
@@ -18622,12 +20099,16 @@ mod tests {
                     black += 1;
                 }
                 if x > sx(251) && x < sx(898) && y > sy(901) && y < sy(1298) {
-                    assert_eq!(composed[i], drawn.px[i].min(110), "{x},{y}");
+                    if composed[i] == drawn.px[i] && drawn.px[i] > 110 && line_under(x, y) {
+                        shown += 1;
+                    } else {
+                        assert_eq!(composed[i], drawn.px[i].min(110), "{x},{y}");
+                    }
                     light += (drawn.px[i] < 110) as i32;
                 }
             }
         }
-        assert!(black > 80_000 && light > 4_000, "{black} {light}");
+        assert!(black > 80_000 && light > 4_000 && shown <= 16, "{black} {light} {shown}");
     }
 
     #[test]
@@ -19126,6 +20607,58 @@ mod tests {
         }
     }
 
+    // The tool picker's pens are nine, three rows of three under its title and above its ink row, 768 px tall at 300
+    // dpi to the inks as before 2.4 (the Shader is the Highlighter's tip, #400, no pen of the picker's own), then the
+    // Symmetry row (#401) and the Saved pens section (#397), 998 px with no saved pen: the picker's order,
+    // left to right and down, each a P_PICK_TOOL hit, none of them the Shader's. With the Shader the pen in use (the
+    // Highlighter's tip), the Highlighter's button is the one drawn selected, and in Pin mode a pinned Shader is the
+    // Highlighter pinned.
+    #[test]
+    fn the_picker_is_three_rows_of_three() {
+        let mut a = app(1860, 2480, 1860, 2480);
+        settings_default(&mut a.settings);
+        a.settings.current_tool = TOOL_PENCIL;
+        a.settings.draw_tool = TOOL_PENCIL;
+        let s = ed(&mut a);
+        s.panel = Rect { x: 1860 - 156, y: 220, w: 128, h: 1520 };
+        s.tools_y = 220;
+        s.tools_open = true;
+        draw_tools(&mut a);
+        let s = ed_ref(&a);
+        assert_eq!(s.tools_rect.h, 768 + ui_px(16.0) + ui_px(120.0) + savedpens_height(0));
+        assert_eq!(s.tools_rect.h, 998);
+        let pens: Vec<Hit> = s.tools_hits.h.iter().filter(|h| h.id == P_PICK_TOOL).copied().collect();
+        assert_eq!(pens.len(), 9);
+        assert!(pens.iter().zip(TOOL_ORDER[..TOOL_PENS].iter()).all(|(h, t)| h.arg == t.0));
+        let mut rows: Vec<i32> = pens.iter().map(|h| h.r.y).collect();
+        rows.dedup();
+        let mut cols: Vec<i32> = pens.iter().map(|h| h.r.x).collect();
+        cols.sort();
+        cols.dedup();
+        assert_eq!((rows.len(), cols.len()), (3, 3));
+        assert!(pens.chunks(3).all(|row| row.iter().all(|h| h.r.y == row[0].r.y)));
+        let inks: Vec<Hit> = s.tools_hits.h.iter().filter(|h| h.id == P_PICK_INK).copied().collect();
+        assert!(inks.len() == 2 && inks.iter().all(|i| i.r.y > pens[8].r.y + pens[8].r.h));
+        assert!(rect_contains_rect(s.tools_rect, rect_union(pens[0].r, inks[1].r)));
+        // The Shader in use: the Highlighter's button drawn selected, the others plain (its dark fill)
+        let hl = pens[TOOL_PENS - 1].r;
+        let pencil = pens[0].r;
+        let dark = |a: &App, r: Rect| (r.y + 8..r.y + r.h - 8).flat_map(|y| (r.x + 8..r.x + r.w - 8).map(move |x| (x, y))).filter(|&(x, y)| a.screen.px[(y * a.screen.stride + x) as usize] < 128).count();
+        let (hl_off, pencil_on) = (dark(&a, hl), dark(&a, pencil));
+        settings_highlighter_tip_set(&mut a.settings, TOOL_SHADER);
+        a.settings.current_tool = TOOL_SHADER;
+        draw_tools(&mut a);
+        assert!(dark(&a, hl) > hl_off && dark(&a, pencil) < pencil_on, "the Highlighter selected, the pencil not");
+        assert!(ed_ref(&a).tools_hits.h.iter().all(|h| !(h.id == P_PICK_TOOL && h.arg == TOOL_SHADER.0)));
+        // Pin mode: the Shader pinned is the Highlighter pinned
+        a.settings.pins[0] = TOOL_SHADER;
+        a.settings.npins = 1;
+        a.settings.current_tool = TOOL_PENCIL;
+        ed(&mut a).pin_mode = true;
+        draw_tools(&mut a);
+        assert!(dark(&a, hl) > hl_off, "the pinned Shader shows as the Highlighter pinned");
+    }
+
     #[test]
     fn the_panel_is_as_tall_as_panel_h_says() {
         for (w, h, pins) in [(1860, 2480, 0), (2480, 1860, 0), (2480, 1860, 3), (1860, 2480, 3),
@@ -19256,6 +20789,7 @@ mod tests {
         assert_eq!(panel_name(&h(P_TOOL, TOOL_ERASER.0)), "eraser");
         assert_eq!(panel_name(&h(P_TOOL, TOOL_HIGHLIGHTER.0)), "tool:highlighter");
         assert_eq!(panel_name(&h(P_TOOL, TOOL_FINELINER.0)), "tool:fineliner");
+        assert_eq!(panel_name(&h(P_TOOL, TOOL_SPRAY.0)), "tool:spray");
         for (id, name) in [
             (P_GRIP, "grip"),
             (P_COLLAPSE, "collapse"),
@@ -20201,6 +21735,1059 @@ mod tests {
         finger(&mut a, InType::TouchUp, 900.0, 1300.0);
         assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), n + 2);
         assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ---- Apply pen (issue #398) ----
+
+    // The page canvas is the open page drawn afresh, pixel for pixel (the probe editor.live_matches_render).
+    fn canvas_fresh(a: &App) -> bool {
+        let s = ed_ref(a);
+        let mut c = Canvas::default();
+        if canvas_init(&mut c, s.pgw, s.pgh) != 0 {
+            return false;
+        }
+        page_render(&mut c, s.open_page().unwrap(), Rect { x: 0, y: 0, w: s.pgw, h: s.pgh }, a.dpi);
+        let n = (c.stride * c.h) as usize;
+        s.page_canvas.stride == c.stride && s.page_canvas.px[..n] == c.px[..n]
+    }
+
+    // Two strokes the same, bit for bit: tool, seed, ext, every field of the feel, every point.
+    fn same_stroke(x: &Stroke, y: &Stroke) -> bool {
+        let pts = |s: &Stroke| s.pts.iter().map(|q| [q.x.to_bits(), q.y.to_bits(), q.pressure.to_bits(), q.tilt_x.to_bits(), q.tilt_y.to_bits(), q.t_ms]).collect::<Vec<_>>();
+        x.tool == y.tool && x.seed == y.seed && x.ext == y.ext && params_same(&x.params, &y.params) && pts(x) == pts(y)
+    }
+
+    // A pen tap on the bar's button b.
+    fn tap_bar(a: &mut App, b: SelBtn, t: u32) {
+        let r = ed_ref(a).sel.btns.iter().find(|(_, k)| *k == b).map(|(r, _)| *r).unwrap();
+        let (cx, cy) = ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+        pen_event(a, InType::PenDown, false, cx, cy, t);
+        pen_event(a, InType::PenUp, false, cx, cy, t + 10);
+        app_flush(a);
+    }
+
+    // With a selection up, Apply pen gives the selected ink the pen in use: its tool, its tip and every field of its
+    // pen feel, each stroke keeping its points and its seed, one undo step, the selection following its ink. White
+    // ink in the selection is left as it is. The button greys once no selected stroke would change, and a tap on it
+    // then does nothing; undo gives back the very strokes, redo the restyled ones, and the page canvas is the page
+    // drawn afresh after each.
+    #[test]
+    fn apply_pen_restyles_the_selection_with_the_pen_in_use() {
+        let root = fhold_root("restyle");
+        let mut a = fshape_app();
+        for t in 0..TOOL_COUNT {
+            tool_params_default(ToolKind(t as i32), &mut a.settings.tools[t]);
+        }
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        // white ink across the word's first stroke: it goes with the ink it takes away
+        {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            let mut e = stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_BALLPOINT, 0x51));
+            for i in 0..6 {
+                stroke_append(&mut e, &PenSample { x: px - 10.0, y: py - 30.0 + 6.0 * i as f32, pressure: 0.8, ..Default::default() }, 300.0);
+            }
+            page_add(page, e);
+        }
+        render_page_full(&mut a);
+        let before: Vec<Stroke> = ed_ref(&a).open_page().unwrap().strokes.iter().map(|x| (**x).clone()).collect();
+        // the pen in use: the marker, its feel made its own
+        let st = &mut a.settings;
+        st.current_tool = TOOL_MARKER;
+        st.draw_tool = TOOL_MARKER;
+        st.tools[TOOL_MARKER.0 as usize].size_max_mm = 2.7;
+        st.tools[TOOL_MARKER.0 as usize].opacity_max = 0.83;
+        let pen = a.settings.tools[TOOL_MARKER.0 as usize];
+        sel_toggle(&mut a);
+        sel_lasso(&mut a, 400.0, 615.0, 120.0, false, 1000);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        let probe = |a: &App, k: &str| sel_probe(a, k).unwrap();
+        assert_eq!((probe(&a, "sel_tools"), probe(&a, "sel_restyle")), ("ballpoint".into(), "1".into()));
+        let depth = undo_depth(&mut a);
+        tap_bar(&mut a, SelBtn::Restyle, 2000);
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Selected);
+        let p = s.open_page().unwrap();
+        let ink: Vec<&Stroke> = p.strokes.iter().filter(|x| stroke_is_ink(x)).map(|x| &**x).collect();
+        assert_eq!(ink.len(), 2);
+        for (x, was) in ink.iter().zip(&before[..2]) {
+            assert!(x.tool == TOOL_MARKER && stroke_tip(x) == brush_tip_current(TOOL_MARKER) && params_same(&x.params, &pen));
+            // (the tip aside: the marker's new strokes take its real-ink tip since 2.4, #388, and so does Apply pen)
+            let mut back = (*x).clone();
+            (back.tool, back.params) = (was.tool, was.params);
+            back.ext[2] = (back.ext[2] & 0xF0) | (was.ext[2] & 0x0F);
+            assert!(same_stroke(&back, was), "its points, seed and ext kept");
+        }
+        assert_eq!(s.sel.ids, ink.iter().map(|x| stroke_id(x)).collect::<Vec<_>>(), "the selection follows its ink");
+        // the white ink, as it was: where it was, and its copy that goes with the ink
+        let white: Vec<&Stroke> = p.strokes.iter().filter(|x| stroke_is_erase(x)).map(|x| &**x).collect();
+        assert_eq!(white.len(), 2);
+        assert!(white.iter().all(|x| same_stroke(x, &before[2])));
+        assert_eq!((probe(&a, "sel_tools"), probe(&a, "sel_restyle")), ("marker".into(), "0".into()));
+        assert!(canvas_fresh(&a));
+        assert!(layers_ok(&mut a));
+        // greyed: a tap changes nothing
+        let now: Vec<Stroke> = ed_ref(&a).open_page().unwrap().strokes.iter().map(|x| (**x).clone()).collect();
+        tap_bar(&mut a, SelBtn::Restyle, 3000);
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        assert!(ed_ref(&a).open_page().unwrap().strokes.iter().zip(&now).all(|(x, y)| same_stroke(x, y)));
+        // undo: the very strokes back, in their order
+        undo_redo(&mut a, true);
+        app_flush(&mut a);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.len(), before.len());
+        assert!(p.strokes.iter().zip(&before).all(|(x, y)| same_stroke(x, y)), "undo gives back the very strokes");
+        assert!(canvas_fresh(&a));
+        // redo: restyled again
+        undo_redo(&mut a, false);
+        app_flush(&mut a);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert!(p.strokes.iter().zip(&now).all(|(x, y)| same_stroke(x, y)) && p.strokes.len() == now.len());
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Apply pen's pen is the one ink is drawn with: with the eraser in use, the pen the tool button shows; the Ink pen
+    // as every stroke in memory has it (tool TOOL_INK_PEN, its current tip: the real-ink tip since 2.4, #388), which the
+    // page file holds as the fineliner's with tip variant TIP_FINELINER_INK_WET; and white ink drawn or not, the
+    // selection stays ink.
+    #[test]
+    fn apply_pen_takes_the_pen_ink_is_drawn_with() {
+        let root = fhold_root("restyle-ink");
+        let mut a = fshape_app();
+        for t in 0..TOOL_COUNT {
+            tool_params_default(ToolKind(t as i32), &mut a.settings.tools[t]);
+        }
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        let st = &mut a.settings;
+        st.current_tool = TOOL_ERASER;
+        st.draw_tool = TOOL_INK_PEN;
+        st.white = true;
+        sel_toggle(&mut a);
+        sel_lasso(&mut a, 400.0, 615.0, 120.0, false, 1000);
+        app_flush(&mut a);
+        tap_bar(&mut a, SelBtn::Restyle, 2000);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.len(), 2);
+        for x in &p.strokes {
+            assert!(x.tool == TOOL_INK_PEN && stroke_tip(x) == brush_tip_current(TOOL_INK_PEN) && stroke_is_ink(x));
+            assert!(params_same(&x.params, &a.settings.tools[TOOL_INK_PEN.0 as usize]));
+        }
+        let mut file = Vec::new();
+        assert_eq!(page_serialize(p, &mut file), 0);
+        let mut back = None;
+        assert_eq!(page_deserialize(&file, &mut back), 0);
+        let back = back.unwrap();
+        // (the first record, after the 16 bytes every page starts with and the stroke count: tool 6, ext[2] the Ink
+        // pen's real-ink variant; read back as the Ink pen)
+        assert_eq!((file[20], file[23]), (TOOL_FINELINER.0 as u8, TIP_FINELINER_INK_WET));
+        assert!(back.strokes.iter().zip(&p.strokes).all(|(x, y)| same_stroke(x, y)));
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Apply pen with the Highlighter's Shader tip in use (#402 with #400): Apply pen offers no list of tools, it takes
+    // the pen in use (restyle_pen, pen_drawing_tool), and the Shader picked as the Highlighter's tip is that pen, its own
+    // kind (TOOL_SHADER) and feel; so the selection takes the Shader, from the eraser too (the tool button's Shader). Its
+    // strokes go to the page file as the highlighter's variant 3 and read back as the Shader. With the edge picked
+    // again, the Highlighter's own.
+    #[test]
+    fn apply_pen_offers_the_shader_tip() {
+        let root = fhold_root("restyle-shader");
+        let mut a = fshape_app();
+        for t in 0..TOOL_COUNT {
+            tool_params_default(ToolKind(t as i32), &mut a.settings.tools[t]);
+        }
+        a.settings.tools[TOOL_SHADER.0 as usize].size_max_mm = 7.0;
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        settings_highlighter_tip_set(&mut a.settings, TOOL_SHADER);
+        let pen = settings_tool_pen(&a.settings, TOOL_HIGHLIGHTER);
+        assert_eq!(pen, TOOL_SHADER);
+        a.settings.current_tool = pen;
+        a.settings.draw_tool = pen;
+        sel_toggle(&mut a);
+        sel_lasso(&mut a, 400.0, 615.0, 120.0, false, 1000);
+        app_flush(&mut a);
+        let shader = |a: &App| {
+            let p = ed_ref(a).open_page().unwrap();
+            assert_eq!(p.strokes.len(), 2);
+            for x in &p.strokes {
+                assert!(x.tool == TOOL_SHADER && stroke_tip(x) == brush_tip_current(TOOL_SHADER) && stroke_is_ink(x));
+                assert!(params_same(&x.params, &a.settings.tools[TOOL_SHADER.0 as usize]) && x.params.size_max_mm == 7.0);
+            }
+            let mut file = Vec::new();
+            assert_eq!(page_serialize(p, &mut file), 0);
+            assert_eq!((file[20], file[23]), (TOOL_HIGHLIGHTER.0 as u8, TIP_HIGHLIGHTER_SHADER));
+            let mut back = None;
+            assert_eq!(page_deserialize(&file, &mut back), 0);
+            assert!(back.unwrap().strokes.iter().zip(&p.strokes).all(|(x, y)| same_stroke(x, y)));
+        };
+        tap_bar(&mut a, SelBtn::Restyle, 2000);
+        shader(&a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        // The edge picked again: the Highlighter's own
+        settings_highlighter_tip_set(&mut a.settings, TOOL_HIGHLIGHTER);
+        assert_eq!(a.settings.current_tool, TOOL_HIGHLIGHTER);
+        tap_bar(&mut a, SelBtn::Restyle, 3000);
+        assert!(ed_ref(&a).open_page().unwrap().strokes.iter().all(|x| x.tool == TOOL_HIGHLIGHTER && stroke_tip(x) == TIP_HIGHLIGHTER_VERTICAL));
+        // The Shader again, the eraser in use: the tool button's Shader
+        settings_highlighter_tip_set(&mut a.settings, TOOL_SHADER);
+        a.settings.current_tool = TOOL_ERASER;
+        assert_eq!(a.settings.draw_tool, TOOL_SHADER);
+        tap_bar(&mut a, SelBtn::Restyle, 4000);
+        shader(&a);
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ---- stickers (issue #403) ----
+
+    // The word at (400, 600) on the page with white ink across its first stroke, lassoed in Select mode: selected.
+    fn sticker_word(a: &mut App) {
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(a, px, py);
+        let s = ed(a);
+        let ip = s.page_ix().unwrap();
+        let page = s.hist[ip].page.as_deref_mut().unwrap();
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_BALLPOINT, &mut prm);
+        let mut e = stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_BALLPOINT, 0x51));
+        for i in 0..6 {
+            stroke_append(&mut e, &PenSample { x: px - 10.0, y: fmla(6.0, i as f32, py - 30.0), pressure: 0.8, ..Default::default() }, 300.0);
+        }
+        page_add(page, e);
+        render_page_full(a);
+        sel_toggle(a);
+        sel_lasso(a, 400.0, 615.0, 120.0, false, 1000);
+        app_flush(a);
+        assert_eq!(ed_ref(a).sel.state, SelState::Selected);
+    }
+
+    // Save sticker in the selection's bar: the selection saved at once into the library as "Sticker N", the page, the
+    // selection and the undo history left as they were (it is no edit), the toast naming it; on a read-only page too.
+    #[test]
+    fn save_sticker_keeps_the_page_and_its_history() {
+        let root = fhold_root("sticker-save");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        let before: Vec<Stroke> = ed_ref(&a).open_page().unwrap().strokes.iter().map(|x| (**x).clone()).collect();
+        let depth = undo_depth(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Selected, "the selection stays");
+        assert_eq!(s.sel.ids.len(), 2);
+        let p = s.open_page().unwrap();
+        assert!(p.strokes.len() == before.len() && p.strokes.iter().zip(&before).all(|(x, y)| same_stroke(x, y)));
+        assert_eq!(undo_depth(&mut a), depth, "no undo step");
+        let list = stickers_list();
+        assert_eq!(list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Sticker 1"]);
+        assert!(a.toast_visible && a.toast.as_str().contains("Sticker 1"), "{}", a.toast.as_str());
+        // what was saved: the word's two strokes and the white ink, its ink's box at the origin
+        let g = sticker_read(&list[0].file).unwrap();
+        assert_eq!((g.ink, g.strokes.iter().filter(|x| stroke_is_erase(x) && !is_floor_marker(x)).count()), (2, 1));
+        assert!(g.links.is_empty() && g.src_nb.is_empty() && g.src_pid == 0);
+        assert_eq!((g.box_.x, g.box_.y), (0, 0));
+        // read-only: saved all the same, without a word about the page
+        ed(&mut a).open_page_mut().unwrap().readonly = true;
+        app_toast_dismiss(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 3000);
+        assert_eq!(stickers_list().len(), 2);
+        assert!(a.toast.as_str().contains("Sticker 2"), "{}", a.toast.as_str());
+        assert_eq!(undo_depth(&mut a), depth);
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // A tile tapped on the Stickers sheet (from the tool picker's Stickers): the sheet closes and the sticker lands
+    // in the middle of the view, selected (Select mode entered for it), through the paste's path: its white ink with
+    // it, the page drawn as a fresh drawing draws it, one undo step that takes it all away. A read-only page refuses
+    // the sheet, and a placement, with nothing changed.
+    #[test]
+    fn a_sticker_placed_lands_selected_in_one_undo_step() {
+        let root = fhold_root("sticker-place");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        sel_off(&mut a);
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        // the sheet: one tile, its preview drawn by the tick
+        open_tools(&mut a);
+        let r = ed_ref(&a).tools_hits.h.iter().find(|h| h.id == P_PICK_STICKERS).map(|h| h.r).expect("Stickers in the picker");
+        assert!(rect_contains_rect(ed_ref(&a).tools_rect, r));
+        let (cx, cy) = ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+        finger(&mut a, InType::TouchDown, cx, cy);
+        finger(&mut a, InType::TouchUp, cx, cy);
+        app_flush(&mut a);
+        let s = ed_ref(&a);
+        assert!(s.stk.open && !s.tools_open);
+        assert_eq!(stickersheet_probe(&s.stk, "names").as_deref(), Some("Sticker 1"));
+        assert_eq!(stickersheet_probe(&s.stk, "ready").as_deref(), Some("0"));
+        editor_tick(&mut a, now_ms());
+        assert_eq!(stickersheet_probe(&ed_ref(&a).stk, "ready").as_deref(), Some("1"));
+        let (tx, ty) = stickersheet_point(&ed_ref(&a).stk, "tile.0").unwrap();
+        finger(&mut a, InType::TouchDown, tx, ty);
+        finger(&mut a, InType::TouchUp, tx, ty);
+        app_flush(&mut a);
+        let s = ed_ref(&a);
+        assert!(!s.stk.open && s.stk.list.is_empty(), "the sheet closed and let go of its list");
+        assert_eq!(s.sel.state, SelState::Selected);
+        let p = s.open_page().unwrap();
+        assert_eq!(p.strokes.iter().filter(|x| stroke_is_ink(x)).count(), 4);
+        assert!(p.strokes.len() >= before + 3, "the word and its white ink");
+        let b = s.sel.box_;
+        let (vx, vy) = (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0);
+        assert!((b.x as f32 + b.w as f32 / 2.0 - vx).abs() <= 2.0 && (b.y as f32 + b.h as f32 / 2.0 - vy).abs() <= 2.0, "centred: {:?}", b);
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        assert!(canvas_fresh(&a));
+        assert!(layers_ok(&mut a));
+        undo_redo(&mut a, true);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert!(canvas_fresh(&a));
+        // read-only: the sheet is refused, and so is a placement, Select mode left off
+        sel_off(&mut a);
+        ed(&mut a).open_page_mut().unwrap().readonly = true;
+        stickers_open(&mut a);
+        assert!(!ed_ref(&a).stk.open);
+        assert_eq!(a.toast.as_str(), tr(K_READONLY_MSG));
+        let g = sticker_read(&stickers_list()[0].file).unwrap();
+        assert!(!sel_place_sticker(&mut a, g));
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert_eq!(undo_depth(&mut a), depth);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // A sticker's file may name links and a source (the open notebook and page, say): it is placed with none, the
+    // notebook's links as they were. One whose drawing would take more than STICKER_WORK_MAX is crossed out on the
+    // sheet, and tapped it is not placed ("Too large for a sticker."), the page and its history as they were.
+    #[test]
+    fn a_sticker_places_no_links_and_one_too_heavy_is_not_placed() {
+        let root = fhold_root("sticker-links");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        tap_bar(&mut a, SelBtn::SaveSticker, 2000);
+        sel_off(&mut a);
+        let dir = stickers_dir();
+        let file = format!("{dir}/Sticker 1.qpg");
+        let mut g = clipboard_parse(&std::fs::read(&file).unwrap()).unwrap();
+        let s = ed_ref(&a);
+        let seed = g.strokes.iter().find(|x| stroke_is_ink(x)).unwrap().seed;
+        let mut l = NavLink { pid: 1, seed, has_area: true, area: Rect { x: 0, y: 0, w: 40, h: 40 }, ..Default::default() };
+        l.target.set(&format!("n:{}:p{}", s.nb.id.as_str(), s.open_pid()));
+        g.links = vec![l];
+        g.src_nb = s.nb.id.as_str().to_string();
+        g.src_pid = s.open_pid();
+        std::fs::write(&file, clipboard_bytes(&g).unwrap()).unwrap();
+        assert_eq!(clipboard_parse(&std::fs::read(&file).unwrap()).unwrap().links.len(), 1, "the file names a link");
+        // broad charcoal back and forth across a large box: a few KB, far past STICKER_WORK_MAX
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_CHARCOAL, &mut prm);
+        (prm.size_min_mm, prm.size_max_mm) = (12.0, 12.0);
+        let mut h = stroke_new(TOOL_CHARCOAL, &prm, 3);
+        for k in 0..400 {
+            stroke_append(&mut h, &PenSample { x: if k % 2 == 0 { 50.0 } else { 3950.0 }, y: 50.0 + (k % 300) as f32 * 10.0, pressure: 1.0, ..Default::default() }, 300.0);
+        }
+        let heavy = Group { w: 4000, h: 4000, strokes: vec![h], box_: Rect { x: 0, y: 0, w: 4000, h: 4000 }, ink: 1, ..Default::default() };
+        std::fs::write(format!("{dir}/Heavy.qpg"), clipboard_bytes(&heavy).unwrap()).unwrap();
+        let links = ed_ref(&a).nav.links.len();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        let tile = |a: &mut App, name: &str| {
+            stickers_open(a);
+            for k in 0..4 {
+                editor_tick(a, now_ms().wrapping_add(1000 * k));
+            }
+            let s = &ed_ref(a).stk;
+            assert_eq!(stickersheet_probe(s, "ready").as_deref(), Some("2"));
+            assert_eq!(stickersheet_probe(s, "failed").as_deref(), Some("1"), "the heavy one crossed out");
+            let names = stickersheet_probe(s, "names").unwrap();
+            let k = names.split('|').position(|n| n == name).unwrap();
+            let (tx, ty) = stickersheet_point(s, &format!("tile.{k}")).unwrap();
+            finger(a, InType::TouchDown, tx, ty);
+            finger(a, InType::TouchUp, tx, ty);
+            app_flush(a);
+        };
+        tile(&mut a, "Heavy");
+        assert!(!ed_ref(&a).stk.open);
+        assert_eq!(a.toast.as_str(), "Too large for a sticker.");
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert_eq!(undo_depth(&mut a), depth);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        tile(&mut a, "Sticker 1");
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Selected, "placed");
+        assert!(s.open_page().unwrap().strokes.len() > before);
+        assert_eq!(s.nav.links.len(), links, "no link added");
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The Stickers sheet keeps the library (the owner, 2026-12-07): its header counts them; Edit chooses tiles; Rename
+    // names the one chosen on the keyboard (a name another sticker has, in any case, refused with the keyboard kept up;
+    // a hardware key types too); Delete moves one to Grimoire's trash at once, several after a question that must be
+    // seen first; Back leaves one layer at a time; and Files' Trash restores what went.
+    #[test]
+    fn the_sticker_sheet_renames_and_deletes() {
+        let root = fhold_root("sticker-edit");
+        let mut a = fshape_app();
+        sticker_word(&mut a);
+        for t in [2000, 2100, 2200] {
+            tap_bar(&mut a, SelBtn::SaveSticker, t);
+        }
+        sel_off(&mut a);
+        app_toast_dismiss(&mut a);
+        let probe = |a: &App, k: &str| stickersheet_probe(&ed_ref(a).stk, k).unwrap();
+        let tap = |a: &mut App, name: &str| {
+            let (x, y) = editor_panel_point(a, &format!("stickers.{name}")).unwrap_or_else(|| panic!("stickers.{name}"));
+            finger(a, InType::TouchDown, x, y);
+            finger(a, InType::TouchUp, x, y);
+            app_flush(a);
+        };
+        stickers_open(&mut a);
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "title"), "Stickers (3)");
+        assert_eq!(probe(&a, "names"), "Sticker 3|Sticker 2|Sticker 1");
+        assert!(stickersheet_point(&ed_ref(&a).stk, "rename").is_none(), "no Rename before Edit");
+        tap(&mut a, "edit");
+        assert_eq!((probe(&a, "edit"), probe(&a, "chosen")), ("1".into(), String::new()));
+        assert!(stickersheet_point(&ed_ref(&a).stk, "cancel").is_none(), "Edit's row has Rename and Delete");
+        tap(&mut a, "tile.0");
+        assert!(ed_ref(&a).stk.open && ed_ref(&a).sel.state == SelState::Off, "a tile in Edit is chosen, not placed");
+        assert_eq!(probe(&a, "chosen"), "Sticker 3");
+        tap(&mut a, "tile.1");
+        assert_eq!(probe(&a, "chosen"), "Sticker 3|Sticker 2");
+        assert!(stickersheet_point(&ed_ref(&a).stk, "rename").is_none(), "Rename for one sticker only");
+        tap(&mut a, "tile.1");
+        // Rename: the name taken (in another case) is refused, the keyboard staying with it
+        tap(&mut a, "rename");
+        assert_eq!((probe(&a, "keyboard"), probe(&a, "text")), ("1".into(), "Sticker 3".into()));
+        assert!(editor_keyboard_area(&a).is_some());
+        tap(&mut a, "kb.del");
+        assert!(app_type_text(&mut a, KbInput::Char('1' as u32)), "a hardware key types on it");
+        app_flush(&mut a);
+        assert_eq!(probe(&a, "text"), "Sticker 1");
+        tap(&mut a, "kb.done");
+        assert_eq!(a.toast.as_str(), "That name is taken.");
+        assert_eq!((probe(&a, "keyboard"), probe(&a, "text")), ("1".into(), "Sticker 1".into()));
+        assert!(a.toast_floor > 0 && a.toast_floor == ed_ref(&a).stk.kb.area.y, "the toast above the keyboard");
+        tap(&mut a, "kb.del");
+        tap(&mut a, "kb.9");
+        tap(&mut a, "kb.done");
+        assert_eq!(probe(&a, "keyboard"), "0");
+        assert_eq!(probe(&a, "names"), "Sticker 9|Sticker 2|Sticker 1");
+        assert_eq!(probe(&a, "chosen"), "Sticker 9");
+        assert!(sticker_read("Sticker 9.qpg").is_ok());
+        assert!(canvas_fresh(&a));
+        // Back: the keyboard, then Edit, one at a time; the sheet stays
+        tap(&mut a, "rename");
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert_eq!((probe(&a, "keyboard"), probe(&a, "edit")), ("0".into(), "1".into()));
+        assert_eq!(probe(&a, "names"), "Sticker 9|Sticker 2|Sticker 1", "a rename cancelled renames nothing");
+        assert!(editor_shortcut(&mut a, SHORTCUT_CLOSE_MENU));
+        assert_eq!((probe(&a, "sheet"), probe(&a, "edit")), ("1".into(), "0".into()));
+        // Delete two: asked first; a tap before the question was shown answers nothing
+        tap(&mut a, "edit");
+        tap(&mut a, "tile.0");
+        tap(&mut a, "tile.1");
+        tap(&mut a, "delete");
+        assert_eq!(probe(&a, "asking"), "1");
+        let (dx, dy) = editor_panel_point(&mut a, "stickers.ask.delete").unwrap();
+        a.asked = Asked::Shown(now_ms());
+        finger(&mut a, InType::TouchDown, dx, dy);
+        finger(&mut a, InType::TouchUp, dx, dy);
+        assert_eq!((probe(&a, "asking"), stickers_list().len()), ("1".into(), 3), "not seen yet: nothing deleted");
+        a.asked = Asked::Shown(now_ms().wrapping_sub(2000));
+        tap(&mut a, "ask.keep");
+        assert_eq!((probe(&a, "asking"), probe(&a, "chosen")), ("0".into(), "Sticker 9|Sticker 2".into()));
+        tap(&mut a, "delete");
+        a.asked = Asked::Shown(now_ms().wrapping_sub(2000));
+        tap(&mut a, "ask.delete");
+        assert_eq!(probe(&a, "asking"), "0");
+        assert_eq!((probe(&a, "names"), probe(&a, "title")), ("Sticker 1".into(), "Stickers (1)".into()));
+        let place = crate::pdfimport::own_folder_shown("trash");
+        assert_eq!(a.toast.as_str(), format!("Moved 2 stickers to {place}"));
+        // Delete one: at once, no question; the library empty, Edit left
+        tap(&mut a, "tile.0");
+        tap(&mut a, "delete");
+        assert_eq!(probe(&a, "asking"), "0");
+        assert_eq!(a.toast.as_str(), format!("Moved to {place}"));
+        assert_eq!((probe(&a, "names"), probe(&a, "edit"), probe(&a, "title")), (String::new(), "0".into(), "Stickers".into()));
+        assert!(stickersheet_point(&ed_ref(&a).stk, "edit").is_none(), "no Edit with nothing to edit");
+        assert!(canvas_fresh(&a));
+        // Files' Trash restores them to grimoire/stickers
+        let parent = root.parent().unwrap().to_str().unwrap().to_string();
+        let st = crate::fsview::FsStorage::open(&parent, root.to_str().unwrap()).unwrap();
+        let entries: Vec<_> = std::fs::read_dir(root.join("trash")).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().into_string().unwrap()).collect();
+        assert_eq!(entries.len(), 3);
+        for e in &entries {
+            assert!(st.restore(e.as_bytes()).is_ok(), "{e}");
+        }
+        let mut names: Vec<String> = stickers_list().into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["Sticker 1", "Sticker 2", "Sticker 9"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ---- pixel art (issue #406) ----
+
+    // A pen tap (down and up) at screen point (x, y).
+    fn pen_tap_at(a: &mut App, (x, y): (f32, f32), t: u32) {
+        pen_event(a, InType::PenDown, false, x, y, t);
+        pen_event(a, InType::PenUp, false, x, y, t + 30);
+    }
+
+    // A finger tap at the pixel editor's control `name` (pixelart.rs pixel_point).
+    fn pixel_tap(a: &mut App, name: &str) {
+        let (x, y) = pixel_point(&ed_ref(a).pix, name).unwrap_or_else(|| panic!("no pixel.{name}"));
+        finger(a, InType::TouchDown, x, y);
+        finger(a, InType::TouchUp, x, y);
+        app_flush(a);
+    }
+
+    fn pixel_cell(a: &App, x: i32, y: i32) -> String {
+        pixel_probe(&ed_ref(a).pix, &format!("cell.{x}.{y}")).unwrap()
+    }
+
+    // The pixel editor, from the Stickers sheet's New pixel art: the pen paints cells (a drag walks every cell between
+    // its samples), each gesture an undo step of its own, white with the white swatch; a fill undone; the fast
+    // refreshes cleaned once the pen has gone. Place closes it and the piece lands in the middle of the view (its box
+    // over the white cell at its edge too), selected with its white base, drawn as a fresh drawing draws it, one undo
+    // step that takes it all away; dragged, its white base goes with it. Opened again, it starts on an empty grid.
+    #[test]
+    fn pixel_place_lands_selected_in_one_undo_step() {
+        let root = fhold_root("pixel-place");
+        let mut a = fshape_app();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        stickers_open(&mut a);
+        assert!(ed_ref(&a).stk.open);
+        let (x, y) = stickersheet_point(&ed_ref(&a).stk, "pixel").expect("New pixel art in the header");
+        finger(&mut a, InType::TouchDown, x, y);
+        finger(&mut a, InType::TouchUp, x, y);
+        app_flush(&mut a);
+        let s = ed_ref(&a);
+        assert!(s.pix.open && !s.stk.open);
+        assert_eq!(pixel_probe(&s.pix, "grid").as_deref(), Some("32x32"));
+        assert!(editor_bar_groups(&a).is_none() && rect_is_empty(editor_live_panel(&a)), "it covers the page and its bar");
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let q = pt(&a, "cell.1.1");
+        pen_tap_at(&mut a, q, 1000);
+        let ((x0, y0), (x1, y1)) = (pt(&a, "cell.2.5"), pt(&a, "cell.9.5"));
+        pen_event(&mut a, InType::PenDown, false, x0, y0, 1100);
+        pen_event(&mut a, InType::PenMove, false, x1, y1, 1110);
+        pen_event(&mut a, InType::PenUp, false, x1, y1, 1120);
+        assert_eq!(pixel_cell(&a, 1, 1), "15");
+        assert!((2..=9).all(|x| pixel_cell(&a, x, 5) == "15") && pixel_cell(&a, 10, 5) == "0");
+        assert_eq!(pixel_depths(&ed_ref(&a).pix), (2, 0));
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "worn").as_deref(), Some("1"));
+        // white: the swatch, a pen tap
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1200);
+        pixel_tap(&mut a, "swatch.0");
+        let q = pt(&a, "cell.4.8");
+        pen_tap_at(&mut a, q, 1300);
+        assert_eq!(pixel_cell(&a, 4, 8), "16");
+        // a fill of the empty cells, undone
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1400);
+        pixel_tap(&mut a, "tool.fill");
+        pixel_tap(&mut a, "swatch.5");
+        let q = pt(&a, "cell.20.20");
+        pen_tap_at(&mut a, q, 1500);
+        assert_eq!((pixel_cell(&a, 20, 20), pixel_cell(&a, 0, 0), pixel_cell(&a, 4, 8)), ("5".into(), "5".into(), "16".into()));
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1600);
+        pixel_tap(&mut a, "undo");
+        assert_eq!((pixel_cell(&a, 20, 20), pixel_probe(&ed_ref(&a).pix, "count").unwrap()), ("0".into(), "10".into()));
+        assert_eq!(pixel_depths(&ed_ref(&a).pix), (3, 1));
+        // the clean, after the pause
+        editor_tick(&mut a, now_ms().wrapping_add(2000));
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "worn").as_deref(), Some("0"));
+        // Place
+        pixel_tap(&mut a, "place");
+        let s = ed_ref(&a);
+        assert!(!s.pix.open);
+        assert_eq!(s.sel.state, SelState::Selected);
+        let p = s.open_page().unwrap();
+        let cells: Vec<&Stroke> = p.strokes[before..].iter().map(|b| &**b).collect();
+        // a white base under each painted run of rows 1, 5 and 8 (the white cell's), on no floor and first; then the
+        // two black runs
+        assert_eq!(cells.len(), 5, "three white bases and two black runs");
+        assert!(cells.iter().all(|st| stroke_cells(st)));
+        assert!(cells[..3].iter().all(|st| stroke_is_erase(st) && st.ext[1] == 0), "the white bases first, on no floor");
+        assert!(cells[3..].iter().all(|st| stroke_is_ink(st)));
+        assert_eq!(s.sel.ids.len(), 5, "selected with its white base");
+        let b = s.sel.box_;
+        let (vx, vy) = (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0);
+        let pitch = brush_cell_steps(&cells[3].params) as f32 * mm_to_px(CELL_MM, a.dpi);
+        // (rows 1 to 8 and columns 1 to 9: the white cell of row 8 is in the box it is centred by, to a cell)
+        assert!((b.h as f32 - 8.0 * pitch).abs() <= 2.0 && (b.w as f32 - 9.0 * pitch).abs() <= 2.0, "{:?} at {pitch}", b);
+        assert!((b.x as f32 + b.w as f32 / 2.0 - vx).abs() <= pitch && (b.y as f32 + b.h as f32 / 2.0 - vy).abs() <= pitch, "centred: {:?}", b);
+        assert_eq!(undo_depth(&mut a), depth + 1, "one undo step");
+        assert!(canvas_fresh(&a));
+        assert!(layers_ok(&mut a));
+        // a drag takes the white base along
+        let whites_of = |a: &App| {
+            let mut v: Vec<Rect> = ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_is_erase(st)).map(|st| st.bbox).collect();
+            v.sort_by_key(|r| (r.y, r.x));
+            v
+        };
+        let white0 = whites_of(&a);
+        let (sx, sy) = on_screen(&a, (b.x + b.w / 2) as f32, (b.y + b.h / 2) as f32);
+        pen_event(&mut a, InType::PenDown, false, sx, sy, 3000);
+        for k in 1..=10 {
+            pen_event(&mut a, InType::PenMove, false, sx + 12.0 * k as f32, sy, 3000 + 10 * k as u32);
+        }
+        pen_event(&mut a, InType::PenUp, false, sx + 120.0, sy, 3200);
+        app_flush(&mut a);
+        let whites = whites_of(&a);
+        assert_eq!(whites.len(), 3, "no white base left behind");
+        assert!(whites.iter().zip(&white0).all(|(w, w0)| w.x > w0.x && w.y == w0.y), "{:?} from {:?}", whites, white0);
+        assert_eq!(ed_ref(&a).sel.ids.len(), 5);
+        assert!(canvas_fresh(&a));
+        // two steps back: the page as it was
+        undo_redo(&mut a, true);
+        undo_redo(&mut a, true);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert!(canvas_fresh(&a));
+        // opened again (the `pixel` action): an empty grid, the piece having been placed
+        sel_off(&mut a);
+        assert!(editor_shortcut(&mut a, SHORTCUT_PIXEL));
+        assert!(ed_ref(&a).pix.open);
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"));
+        // Back closes it
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert!(!ed_ref(&a).pix.open);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Whether every cell of the pieces on the open page shows exactly on the page canvas: each pixel of a white run
+    // (a white cell, or the base under gray ones) the gray of the gray run over it, or 255, whatever the paper and
+    // the ink under it.
+    fn pixel_cells_exact(a: &App) -> bool {
+        let s = ed_ref(a);
+        let p = s.open_page().unwrap();
+        let pc = &s.page_canvas;
+        let page = Rect { x: 0, y: 0, w: p.w, h: p.h };
+        let grays: Vec<(Rect, u8)> =
+            p.strokes.iter().filter(|st| stroke_cells(st) && stroke_is_ink(st)).map(|st| (st.bbox, brush_cell_gray(brush_cell_level(&st.params)))).collect();
+        p.strokes.iter().filter(|st| stroke_white_cells(st)).all(|st| {
+            let b = rect_intersect(st.bbox, page);
+            (b.y..b.y + b.h).all(|y| {
+                (b.x..b.x + b.w).all(|x| {
+                    let want = grays.iter().find(|g| rect_contains(g.0, x, y)).map_or(255, |g| g.1);
+                    pc.px[(y * pc.stride + x) as usize] == want
+                })
+            })
+        })
+    }
+
+    // A placed piece is content (issue #406; lasso.rs stroke_white_cells). Over black ink on grid paper: Place, end
+    // Select mode, then a fresh lasso around the piece selects all of it, its white base too, and none of the ink
+    // under it; a drag moves it whole: where it was the page is its ink and paper again (no white patch), and where it
+    // lands every gray cell is its gray and every white cell 255, over the lines and the ink. From that selection Save
+    // sticker keeps the white base, a quarter turn and a resize keep the piece whole and exact, Cut takes all of it
+    // (the page as it was before the piece), and Paste brings it back whole.
+    #[test]
+    fn pixel_piece_moves_whole_with_a_fresh_lasso() {
+        let root = fhold_root("pixel-lasso");
+        let mut a = fshape_app();
+        apply_paper(&mut a, PAPER_GRID);
+        let cy = {
+            let s = ed_ref(&a);
+            s.oy + a.h as f32 / s.zoom / 2.0
+        };
+        // three black bars across the page, under where the piece lands
+        {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            let pw = s.pgw as f32;
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            (prm.size_min_mm, prm.size_max_mm, prm.opacity_min, prm.opacity_max) = (2.0, 2.0, 1.0, 1.0);
+            for k in 0..3 {
+                let mut st = stroke_new(TOOL_BALLPOINT, &prm, 0x500 + k);
+                for i in 0..=40 {
+                    stroke_append(&mut st, &PenSample { x: 10.0 + (pw - 20.0) * i as f32 / 40.0, y: cy - 30.0 + 30.0 * k as f32, pressure: 1.0, ..Default::default() }, 300.0);
+                }
+                page_add(page, st);
+            }
+        }
+        render_page_full(&mut a);
+        let bars = ed_ref(&a).open_page().unwrap().strokes.len();
+        // a piece of 14 x 8 painted cells (light and dark grays, white) on a grid of 40 x 24
+        pixel_show(&mut a);
+        let mut g = PixGrid::new(40, 24);
+        for y in 8..16 {
+            for x in 12..26 {
+                g.set(x, y, [PIX_WHITE, 3, 15, 8, PIX_WHITE, 11][((x + 2 * y) % 6) as usize]);
+            }
+        }
+        ed(&mut a).pix.grid = g;
+        assert!(pixel_place(&mut a));
+        let cells_of = |a: &App| ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|st| st.bbox).collect::<Vec<Rect>>();
+        let piece = ed_ref(&a).open_page().unwrap().strokes.len() - bars;
+        let whites = ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).count();
+        assert!(piece > 8 && whites == 8, "{piece} strokes, {whites} white runs");
+        assert!(pixel_cells_exact(&a), "placed: exact over the bars and the lines");
+        // the page without the piece, to compare with where it was
+        let bare = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let mut rp = page_new(p.w, p.h, p.paper);
+            for st in p.strokes.iter().filter(|st| !stroke_cells(st)) {
+                page_add(&mut rp, st.clone());
+            }
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, p.w, p.h), 0);
+            page_render(&mut c, &rp, Rect { x: 0, y: 0, w: p.w, h: p.h }, a.dpi);
+            c
+        };
+        let old = cells_of(&a).iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r));
+        let at = |c: &Canvas, x: i32, y: i32| c.px[(y * c.stride + x) as usize];
+        // (the bars and the lines are under it: what a white patch would hide)
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| at(&bare, x, y) < 100)));
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| (120..250).contains(&at(&bare, x, y)))));
+        // out of Select mode, then a fresh lasso around the piece
+        sel_off(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        sel_toggle(&mut a);
+        let (scx, scy) = on_screen(&a, (old.x + old.w / 2) as f32, (old.y + old.h / 2) as f32);
+        let r = 0.5 * ((old.w * old.w + old.h * old.h) as f32).sqrt() * ed_ref(&a).zoom + 20.0;
+        sel_lasso(&mut a, scx, scy, r, false, 4000);
+        app_flush(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        assert_eq!(ed_ref(&a).sel.ids.len(), piece, "the whole piece, white base and all, and none of the bars");
+        // a drag to the right, clear of where it was
+        let dx = old.w as f32 * ed_ref(&a).zoom + 40.0;
+        pen_event(&mut a, InType::PenDown, false, scx, scy, 5000);
+        for k in 1..=20 {
+            pen_event(&mut a, InType::PenMove, false, scx + dx * k as f32 / 20.0, scy, 5000 + 10 * k as u32);
+        }
+        pen_event(&mut a, InType::PenUp, false, scx + dx, scy, 5300);
+        app_flush(&mut a);
+        let moved = cells_of(&a);
+        assert_eq!(moved.len(), piece);
+        let now = moved.iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r));
+        assert!(now.x >= old.x + old.w && (now.y - old.y).abs() <= 1, "{:?} from {:?}", now, old);
+        assert_eq!(ed_ref(&a).sel.ids.len(), piece);
+        assert!(canvas_fresh(&a));
+        let pc = ed_ref(&a).page_canvas.clone();
+        assert!((old.y..old.y + old.h).all(|y| (old.x..old.x + old.w).all(|x| at(&pc, x, y) == at(&bare, x, y))), "no patch where it was");
+        assert!(pixel_cells_exact(&a), "moved: exact where it landed");
+        assert!((now.y..now.y + now.h).any(|y| (now.x..now.x + now.w).any(|x| at(&bare, x, y) < 100)), "over the bars there too");
+        // Apply pen with a lighter pen: the grays take its gray, the white base stays as it was
+        let whites_of = |a: &App| {
+            let mut v: Vec<(Rect, [u8; 3], u32)> = ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).map(|st| (st.bbox, st.ext, st.params.opacity_max.to_bits())).collect();
+            v.sort_by_key(|w| (w.0.y, w.0.x));
+            v
+        };
+        let grays_of = |a: &App| ed_ref(a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st) && stroke_is_ink(st)).map(|st| st.params.opacity_max.to_bits()).collect::<Vec<u32>>();
+        let (w0, g0) = (whites_of(&a), grays_of(&a));
+        {
+            let st = &mut a.settings;
+            (st.current_tool, st.draw_tool) = (TOOL_MARKER, TOOL_MARKER);
+            st.tools[TOOL_MARKER.0 as usize].opacity_max = 0.4;
+        }
+        tap_bar(&mut a, SelBtn::Restyle, 5800);
+        assert_eq!(whites_of(&a), w0, "the white base as it was");
+        assert!(grays_of(&a) != g0 && grays_of(&a).len() == g0.len(), "the grays restyled");
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "restyled");
+        // Save sticker: the white base with it
+        tap_bar(&mut a, SelBtn::SaveSticker, 6000);
+        let list = stickers_list();
+        assert_eq!(list.len(), 1);
+        let sg = sticker_read(&list[0].file).unwrap();
+        assert_eq!((sg.strokes.len(), sg.strokes.iter().filter(|st| stroke_white_cells(st)).count()), (piece, whites));
+        // a quarter turn: whole and exact
+        tap_bar(&mut a, SelBtn::TurnRight, 6100);
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "turned");
+        // a resize by the bottom-right handle: whole cells, every run of one size, exact
+        let n0 = cells_steps(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b));
+        let bs = box_screen(ed_ref(&a), ed_ref(&a).sel.box_);
+        let (hx, hy) = ((bs.x + bs.w) as f32, (bs.y + bs.h) as f32);
+        pen_event(&mut a, InType::PenDown, false, hx, hy, 7000);
+        assert_eq!(ed_ref(&a).sel.resize_handle, 4);
+        pen_event(&mut a, InType::PenMove, false, hx + bs.w as f32, hy + bs.h as f32, 7010);
+        editor_tick(&mut a, now_ms());
+        pen_event(&mut a, InType::PenUp, false, hx + bs.w as f32, hy + bs.h as f32, 7020);
+        app_flush(&mut a);
+        let n1 = cells_steps(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b));
+        assert!(n1.is_some_and(|n| n > 0 && Some(n) > n0), "{n1:?} from {n0:?}");
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "resized");
+        // Cut: all of it, the page as before the piece; Paste: all of it back
+        tap_bar(&mut a, SelBtn::Cut, 8000);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), bars);
+        assert!(canvas_fresh(&a) && ed_ref(&a).page_canvas.px[..bare.px.len()] == bare.px[..]);
+        sel_paste(&mut a, None);
+        app_flush(&mut a);
+        assert_eq!((ed_ref(&a).sel.ids.len(), cells_of(&a).len()), (piece, piece));
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.iter().filter(|st| stroke_white_cells(st)).count(), whites);
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "pasted");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // The stroke eraser (Whole strokes), `mm` wide, dragged along page points `pts` (screen samples every 3 px), then
+    // the pen lifted.
+    fn stroke_erase(a: &mut App, mm: f32, pts: &[(f32, f32)], t0: u32) {
+        let st = &mut a.settings;
+        (st.current_tool, st.eraser_mode) = (TOOL_ERASER, 0);
+        let e = &mut st.tools[TOOL_ERASER.0 as usize];
+        (e.size_min_mm, e.size_max_mm) = (mm, mm);
+        let mut t = t0;
+        let (x, y) = on_screen(a, pts[0].0, pts[0].1);
+        pen_event(a, InType::PenDown, false, x, y, t);
+        for w in pts.windows(2) {
+            let (p, q) = (on_screen(a, w[0].0, w[0].1), on_screen(a, w[1].0, w[1].1));
+            let k = (((q.0 - p.0).hypot(q.1 - p.1) / 3.0).ceil() as i32).max(1);
+            for j in 1..=k {
+                let f = j as f32 / k as f32;
+                t += 8;
+                pen_event(a, InType::PenMove, false, p.0 + (q.0 - p.0) * f, p.1 + (q.1 - p.1) * f, t);
+            }
+        }
+        let (x, y) = on_screen(a, pts[pts.len() - 1].0, pts[pts.len() - 1].1);
+        pen_event(a, InType::PenUp, false, x, y, t + 8);
+        app_flush(a);
+    }
+
+    // The stroke eraser takes pixel art's white runs as it takes ink (issue #406: content, not erasers). A white run
+    // alone, which shows nothing on blank paper, goes when the eraser touches it, one undo step bringing it back; plain
+    // white ink stays where it is, as before. Where plain erasing took part of a white run away, the eraser over that
+    // part alone leaves it (nothing of it is there to touch), and over the rest takes it.
+    #[test]
+    fn stroke_eraser_takes_a_white_run() {
+        let root = fhold_root("pixel-erase-run");
+        let mut a = fshape_app();
+        let (cx, cy) = {
+            let s = ed_ref(&a);
+            (s.ox + a.w as f32 / s.zoom / 2.0, s.oy + a.h as f32 / s.zoom / 2.0)
+        };
+        let pitch = 4.0 * mm_to_px(CELL_MM, a.dpi);
+        let mid = |c: f32| ((c / pitch).floor() + 0.5) * pitch;
+        let run = |a: &App| {
+            let mut p = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut p);
+            (p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max) = (4.0 * CELL_MM, 4.0 * CELL_MM, 1.0, 1.0);
+            let mut st = stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, 0x4061));
+            st.ext[2] = TIP_BALLPOINT_CELLS;
+            for x in [mid(cx - 6.0 * pitch), mid(cx + 6.0 * pitch)] {
+                stroke_append(&mut st, &PenSample { x, y: mid(cy), pressure: 1.0, ..Default::default() }, a.dpi);
+            }
+            st
+        };
+        let plain = |a: &App, x0: f32, x1: f32| {
+            let mut p = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut p);
+            (p.size_min_mm, p.size_max_mm, p.opacity_min, p.opacity_max) = (3.0, 3.0, 1.0, 1.0);
+            let mut st = stroke_new(TOOL_ERASER, &p, erase_seed(TOOL_BALLPOINT, 0x4062));
+            for x in [x0, x1] {
+                stroke_append(&mut st, &PenSample { x, y: mid(cy), pressure: 1.0, ..Default::default() }, a.dpi);
+            }
+            st
+        };
+        let add = |a: &mut App, st: Box<Stroke>| {
+            let s = ed(a);
+            let ip = s.page_ix().unwrap();
+            page_add(s.hist[ip].page.as_deref_mut().unwrap(), st);
+            render_page_full(a);
+        };
+        let count = |a: &App| ed_ref(a).open_page().unwrap().strokes.len();
+        let across = [(cx, cy - 3.0 * pitch), (cx, cy + 3.0 * pitch)];
+        // a white run alone: taken, one step; undo brings it back
+        let w = run(&a);
+        assert!(stroke_white_cells(&w));
+        add(&mut a, w);
+        let depth = undo_depth(&mut a);
+        stroke_erase(&mut a, 1.0, &across, 1000);
+        assert_eq!(count(&a), 0, "the white run went");
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        assert!(canvas_fresh(&a));
+        undo_redo(&mut a, true);
+        assert!(count(&a) == 1 && stroke_white_cells(&ed_ref(&a).open_page().unwrap().strokes[0]));
+        assert!(canvas_fresh(&a));
+        // plain white ink alone stays
+        undo_redo(&mut a, true);
+        while count(&a) > 0 {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            stroke_free(page_remove(s.hist[ip].page.as_deref_mut().unwrap(), 0));
+        }
+        let pw = plain(&a, cx - 80.0, cx + 80.0);
+        add(&mut a, pw);
+        stroke_erase(&mut a, 1.0, &across, 2000);
+        assert_eq!(count(&a), 1, "plain white ink stays");
+        // a white run with its left half erased by plain white ink: the eraser over that half leaves it, over the
+        // right half takes it
+        let s = ed(&mut a);
+        let ip = s.page_ix().unwrap();
+        stroke_free(page_remove(s.hist[ip].page.as_deref_mut().unwrap(), 0));
+        let w = run(&a);
+        let b = w.bbox;
+        add(&mut a, w);
+        let pw = plain(&a, b.x as f32 - 30.0, cx - 2.0 * pitch);
+        add(&mut a, pw);
+        let left = [(cx - 4.0 * pitch, cy - 3.0 * pitch), (cx - 4.0 * pitch, cy + 3.0 * pitch)];
+        stroke_erase(&mut a, 1.0, &left, 3000);
+        assert_eq!(count(&a), 2, "nothing of it there to touch");
+        let right = [(cx + 4.0 * pitch, cy - 3.0 * pitch), (cx + 4.0 * pitch, cy + 3.0 * pitch)];
+        stroke_erase(&mut a, 1.0, &right, 4000);
+        assert!(count(&a) == 1 && !stroke_white_cells(&ed_ref(&a).open_page().unwrap().strokes[0]), "the run went, the eraser stayed");
+        assert!(canvas_fresh(&a));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Stroke-erasing a placed piece takes all of it (issue #406): over black bars on grid paper, the eraser dragged
+    // along every row of the piece, inside it, leaves the page pixel for pixel as it was before the piece (the bars
+    // it covered stay, though the piece went from over them in the same sweep), in one undo step, and one Undo
+    // brings the piece back whole and exact.
+    #[test]
+    fn stroke_eraser_takes_a_whole_piece() {
+        let root = fhold_root("pixel-erase-piece");
+        let mut a = fshape_app();
+        apply_paper(&mut a, PAPER_GRID);
+        let cy = {
+            let s = ed_ref(&a);
+            s.oy + a.h as f32 / s.zoom / 2.0
+        };
+        {
+            let s = ed(&mut a);
+            let ip = s.page_ix().unwrap();
+            let pw = s.pgw as f32;
+            let page = s.hist[ip].page.as_deref_mut().unwrap();
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            (prm.size_min_mm, prm.size_max_mm, prm.opacity_min, prm.opacity_max) = (2.0, 2.0, 1.0, 1.0);
+            for k in 0..3 {
+                let mut st = stroke_new(TOOL_BALLPOINT, &prm, 0x600 + k);
+                for i in 0..=40 {
+                    stroke_append(&mut st, &PenSample { x: 10.0 + (pw - 20.0) * i as f32 / 40.0, y: cy - 30.0 + 30.0 * k as f32, pressure: 1.0, ..Default::default() }, 300.0);
+                }
+                page_add(page, st);
+            }
+        }
+        render_page_full(&mut a);
+        let bars = ed_ref(&a).open_page().unwrap().strokes.len();
+        pixel_show(&mut a);
+        let mut g = PixGrid::new(40, 24);
+        for y in 8..16 {
+            for x in 12..26 {
+                g.set(x, y, [PIX_WHITE, 3, 15, 8, PIX_WHITE, 11][((x + 2 * y) % 6) as usize]);
+            }
+        }
+        ed(&mut a).pix.grid = g;
+        assert!(pixel_place(&mut a));
+        sel_off(&mut a);
+        let piece = ed_ref(&a).open_page().unwrap().strokes.len() - bars;
+        let bare = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let mut rp = page_new(p.w, p.h, p.paper);
+            for st in p.strokes.iter().filter(|st| !stroke_cells(st)) {
+                page_add(&mut rp, st.clone());
+            }
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, p.w, p.h), 0);
+            page_render(&mut c, &rp, Rect { x: 0, y: 0, w: p.w, h: p.h }, a.dpi);
+            c
+        };
+        let (old, pitch) = {
+            let p = ed_ref(&a).open_page().unwrap();
+            let cells: Vec<&Stroke> = p.strokes.iter().filter(|st| stroke_cells(st)).map(|b| &**b).collect();
+            (cells.iter().fold(RECT_EMPTY, |u, st| rect_union(u, st.bbox)), brush_cell_pitch(&cells[0].params, a.dpi) as f32)
+        };
+        // (the bars run under it: what the eraser must leave)
+        let at = |c: &Canvas, x: i32, y: i32| c.px[(y * c.stride + x) as usize];
+        assert!((old.y..old.y + old.h).any(|y| (old.x..old.x + old.w).any(|x| at(&bare, x, y) < 100)));
+        // along each row, there and back, inside the piece by more than the eraser's reach
+        let zoom = ed_ref(&a).zoom;
+        let mm = (pitch * zoom * 0.5 / mm_to_px(1.0, a.dpi)).max(0.1);
+        let reach = mm_to_px(mm, a.dpi) * 0.5 / zoom;
+        let (x0, x1) = (old.x as f32 + reach + 3.0, (old.x + old.w) as f32 - reach - 3.0);
+        let rows = (old.h as f32 / pitch).round() as i32;
+        let mut path = Vec::new();
+        for k in 0..rows {
+            let y = old.y as f32 + (k as f32 + 0.5) * pitch;
+            let (p, q) = if k % 2 == 0 { (x0, x1) } else { (x1, x0) };
+            path.push((p, y));
+            path.push((q, y));
+        }
+        let depth = undo_depth(&mut a);
+        stroke_erase(&mut a, mm, &path, 5000);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!((p.strokes.len(), p.strokes.iter().filter(|st| stroke_cells(st)).count()), (bars, 0), "the piece went, the bars stayed");
+        assert_eq!(undo_depth(&mut a), depth + 1, "one step");
+        assert!(canvas_fresh(&a));
+        assert!(ed_ref(&a).page_canvas.px[..bare.px.len()] == bare.px[..], "the page as it was before the piece");
+        // one Undo: the piece back whole and exact
+        undo_redo(&mut a, true);
+        let p = ed_ref(&a).open_page().unwrap();
+        assert_eq!(p.strokes.iter().filter(|st| stroke_cells(st)).count(), piece);
+        assert!(canvas_fresh(&a) && pixel_cells_exact(&a), "undone");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // On a read-only page the pixel editor opens (from its action), Place says why it does nothing and the editor
+    // stays, the page and its history as they were; Save sticker works there, as "Pixel art 1". An empty grid places
+    // nothing either. A Custom size that would crop cells asks first.
+    #[test]
+    fn pixel_place_is_refused_on_a_read_only_page() {
+        let root = fhold_root("pixel-readonly");
+        let mut a = fshape_app();
+        let before = ed_ref(&a).open_page().unwrap().strokes.len();
+        let depth = undo_depth(&mut a);
+        pixel_show(&mut a);
+        pixel_tap(&mut a, "place");
+        assert!(ed_ref(&a).pix.open && a.toast.as_str().contains("paint"), "{}", a.toast.as_str());
+        let pt = |a: &App, n: &str| pixel_point(&ed_ref(a).pix, n).unwrap();
+        let q = pt(&a, "cell.30.30");
+        pen_tap_at(&mut a, q, 1000);
+        pen_event(&mut a, InType::PenLeave, false, 0.0, 0.0, 1100);
+        ed(&mut a).open_page_mut().unwrap().readonly = true;
+        app_toast_dismiss(&mut a);
+        pixel_tap(&mut a, "place");
+        assert!(ed_ref(&a).pix.open);
+        assert_eq!(a.toast.as_str(), tr(K_READONLY_MSG));
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
+        assert_eq!(undo_depth(&mut a), depth);
+        // Save sticker
+        app_toast_dismiss(&mut a);
+        pixel_tap(&mut a, "save");
+        assert!(a.toast.as_str().contains("Pixel art 1"), "{}", a.toast.as_str());
+        let list = stickers_list();
+        assert_eq!(list.len(), 1);
+        let g = sticker_read(&list[0].file).unwrap();
+        assert!(g.strokes.len() == 2 && g.strokes.iter().all(|st| stroke_cells(st)) && stroke_is_erase(&g.strokes[0]));
+        // Custom 16 x 16: cell (30, 30) would go, so it asks; Resize crops
+        pixel_tap(&mut a, "size.custom");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "custom").as_deref(), Some("32x32"));
+        pixel_tap(&mut a, "w-8");
+        pixel_tap(&mut a, "w-8");
+        pixel_tap(&mut a, "h-8");
+        pixel_tap(&mut a, "h-8");
+        pixel_tap(&mut a, "ok");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "card").as_deref(), Some("lose"));
+        pixel_tap(&mut a, "ok");
+        let s = &ed_ref(&a).pix;
+        assert_eq!((pixel_probe(s, "grid").unwrap(), pixel_probe(s, "count").unwrap(), pixel_probe(s, "card").unwrap()), ("16x16".into(), "0".into(), "none".into()));
+        pixel_tap(&mut a, "undo");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "grid").as_deref(), Some("32x32"));
+        assert_eq!(pixel_cell(&a, 30, 30), "15");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

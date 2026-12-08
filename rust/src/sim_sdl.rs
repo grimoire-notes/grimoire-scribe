@@ -1595,11 +1595,19 @@ fn probe_rect(rest: &[u8]) -> Option<Rect> {
 
 /// "display.dark.X.Y.W.H": how many pixels of that screen rect the simulated panel shows darker than
 /// mid-gray, the colors as drawn (Invert colors undone): what a person sees there, ink and the overlays
-/// drawn over it (issue #187: a selection's halo over erased ink). -1 (unknown key) before there is an App
-/// or a panel, while the panel and the app's screen differ in size (turned sideways), or for a key that is not
-/// exactly four numbers.
+/// drawn over it (issue #187: a selection's halo over erased ink). "display.inked.X.Y.W.H": how many show
+/// any ink at all, the light grays too (darker than INKED_BELOW): real ink's marker is a gray of gray dots, most
+/// of them lighter than mid-gray (issue #388). -1 (unknown key) before there is an App or a panel, while the
+/// panel and the app's screen differ in size (turned sideways), or for a key that is not exactly four numbers.
+const INKED_BELOW: u8 = 240;
 fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> bool {
-    let Some(rest) = key.strip_prefix(b"display.dark.") else { return false };
+    let (rest, below) = if let Some(rest) = key.strip_prefix(b"display.dark.") {
+        (rest, 128u8)
+    } else if let Some(rest) = key.strip_prefix(b"display.inked.") {
+        (rest, INKED_BELOW)
+    } else {
+        return false;
+    };
     let Some(a) = a else { return false };
     let Some(want) = probe_rect(rest) else { return false };
     with(|st| {
@@ -1613,7 +1621,7 @@ fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -
             for x in r.x..r.x + r.w {
                 let shown = st.eink[y as usize * ew as usize + x as usize];
                 let shown = if st.sim_invert { 255 - shown } else { shown };
-                n += (shown < 128) as i64;
+                n += (shown < below) as i64;
             }
         }
         csnprintf!(out, cap, "%lld", n);
@@ -1938,9 +1946,15 @@ enum Step {
     /// `action NAME`: the action the Buttons and Gestures sheets call NAME, fired as a key press would (the
     /// screen's centre for a zoom's anchor) in script_step, and the batch ends
     Action(FixedStr<32>),
+    /// `tool NAME`: the tool whose settings.ini name is NAME picked as its action would pick it, any tool this
+    /// build knows, the retired fineliner and fountain pen too (no action, key or picker offers them), in
+    /// script_step, and the batch ends
+    Tool(FixedStr<32>),
     MapNode(FixedStr<48>, bool),
     Library(FixedStr<96>,bool),
     Share(FixedStr<96>,bool),
+    /// `tap text NAME` / `pentap text NAME`: a text note's control (textnote_control_point, #405)
+    Text(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
     Strokes(FixedStr<512>,usize,u32,usize),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
@@ -2425,6 +2439,16 @@ fn script_step_in(st: &mut State) -> Step {
             if b==b"share" {
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Share(name,a==b"pentap");
             }
+            if b == b"text" {
+                if st.qh != st.qt {
+                    st.unread = Some(line.clone());
+                    st.line_no -= 1;
+                    return Step::Batch;
+                }
+                let mut name = FixedStr::new();
+                name.set_bytes(sc.word(95).unwrap_or(b""));
+                return Step::Text(name, a == b"pentap");
+            }
             if b==b"library" {
                 if st.qh!=st.qt {st.unread=Some(line.clone());st.line_no-=1;return Step::Batch;}
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Library(name,a==b"pentap");
@@ -2467,6 +2491,16 @@ fn script_step_in(st: &mut State) -> Step {
             let mut name = FixedStr::<32>::new();
             name.set_bytes(b);
             return Step::Action(name);
+        } else if a == b"tool" {
+            // `tool NAME`: as `action tool:NAME`, for every tool this build knows (the strokes older notebooks hold)
+            if st.qh != st.qt {
+                st.unread = Some(line.clone());
+                st.line_no -= 1;
+                return Step::Batch;
+            }
+            let mut name = FixedStr::<32>::new();
+            name.set_bytes(b);
+            return Step::Tool(name);
         } else if a == b"drag" {
             // drag pen|touch x0 y0 x1 y1 steps
             scan_floats(s, 2, &mut v[..5]);
@@ -2780,6 +2814,19 @@ fn script_step(mut a: Option<&mut App>) {
                 });
                 break;
             }
+            Step::Tool(name) => {
+                // The tool's own action id (SHORTCUT_TOOL_BASE + its id), which the editor picks for any tool it knows.
+                let ok = a.as_deref_mut().and_then(|a| {
+                    let t = (0..TOOL_COUNT as i32).find(|&t| crate::app::app_probe_tool(ToolKind(t)) == Some(name.as_str()))?;
+                    crate::editor::editor_shortcut(a, SHORTCUT_TOOL_BASE + t).then_some(())
+                });
+                with(|st| if ok.is_none() {
+                    err(&bformat("expect failed (line %d): no tool %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
+                    st.expect_total += 1;
+                    st.expect_failed += 1;
+                });
+                break;
+            }
             Step::Strokes(path,n,hold,from)=>{
                 let mut page=None;
                 let data=read_system_file(path.as_str());
@@ -2820,6 +2867,18 @@ fn script_step(mut a: Option<&mut App>) {
                 with(|st|match at {Some((x,y))=>st.tap_events(x,y,pen),None=>{
                     err(format!("expect failed (line {}): no share control {}\n",st.line_no,name.as_str()).as_bytes());st.expect_total+=1;st.expect_failed+=1;
                 }});break;
+            }
+            Step::Text(name, pen) => {
+                let at = a.as_deref().and_then(|a| crate::textnote::textnote_control_point(a, name.as_str()));
+                with(|st| match at {
+                    Some((x, y)) => st.tap_events(x, y, pen),
+                    None => {
+                        err(format!("expect failed (line {}): no text note control {}\n", st.line_no, name.as_str()).as_bytes());
+                        st.expect_total += 1;
+                        st.expect_failed += 1;
+                    }
+                });
+                break;
             }
             Step::Library(name,pen)=>{
                 let at=a.as_deref_mut().and_then(|a|crate::library::library_control_point(a,name.as_str()));

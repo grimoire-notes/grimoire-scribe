@@ -125,9 +125,24 @@ fn floor_index(p: &Page, f: Option<&FloorTable>, i: usize) -> i64 {
     }
 }
 
-/// Whether s is ink (tools 0 to 9 but the eraser): the strokes a lasso selects.
+/// Whether s is ink (tools 0 to 9 but the eraser).
 pub fn stroke_is_ink(s: &Stroke) -> bool {
     !stroke_is_erase(s) && (s.tool.0 as u32) < TOOL_COUNT as u32
+}
+
+/// Whether s is one of pixel art's white runs (issue #406): white ink with the cells' tip, a white cell or the base
+/// laid under gray ones. Though an erase stroke on the page, it is content, not an eraser (the owner, 2026-12-07):
+/// the lasso selects it as it selects ink (lasso_enclosed, lasso_cut_plan, and the live preview), never carries it
+/// as erasing with other ink (lasso_carried), and judges no ink hidden under it (Erasers), so a piece moves whole
+/// and the ink it covered is there again where it was. Compaction keeps it and the ink it covers (page.rs
+/// page_droppable). Plain white ink and the erasers stay erasers.
+pub fn stroke_white_cells(s: &Stroke) -> bool {
+    stroke_is_erase(s) && !is_floor_marker(s) && stroke_cells(s)
+}
+
+/// Whether s is what a lasso selects: ink, and pixel art's white runs (stroke_white_cells).
+pub fn stroke_is_content(s: &Stroke) -> bool {
+    stroke_is_ink(s) || stroke_white_cells(s)
 }
 
 // ---- enclosure: the visible spine ----
@@ -144,6 +159,10 @@ struct Sample {
 pub fn dab_radius(s: &Stroke, q: &PenSample, dpi: f32) -> f32 {
     let (mut r, mut o) = (0.0, 0.0);
     brush_dab(stroke_render_tool(s), &s.params, q, dpi, &mut r, &mut o);
+    // (a Spray stroke's ink is its blots, which land past the cloud's radius: issue #388)
+    if stroke_render_tool(s) == TOOL_SPRAY {
+        r *= spray_reach(stroke_tip(s));
+    }
     r
 }
 
@@ -219,7 +238,7 @@ struct EraserCuts {
 
 impl EraserCuts {
     fn measure(e: &Stroke, dpi: f32) -> EraserCuts {
-        let reach = brush_max_radius(stroke_render_tool(e), &e.params, dpi) + 2.0;
+        let reach = brush_max_radius(stroke_render_tool(e), stroke_tip(e), &e.params, dpi) + 2.0;
         let rim = brush_rim(stroke_render_tool(e));
         let core: Vec<f32> = e.pts.iter().map(|a| dab_radius(e, a, dpi) * (1.0 - rim) - 0.5).collect();
         let n = e.pts.len();
@@ -257,9 +276,11 @@ pub struct Erasers {
 }
 
 impl Erasers {
-    /// The erase strokes of p that may hide ink.
+    /// The erase strokes of p that may hide ink (pixel art's white runs are content: stroke_white_cells).
     pub fn new(p: &Page) -> Erasers {
-        let at: Vec<usize> = (0..p.strokes.len()).filter(|&j| stroke_is_erase(&p.strokes[j]) && !is_floor_marker(&p.strokes[j])).collect();
+        let at: Vec<usize> = (0..p.strokes.len())
+            .filter(|&j| stroke_is_erase(&p.strokes[j]) && !is_floor_marker(&p.strokes[j]) && !stroke_white_cells(&p.strokes[j]))
+            .collect();
         Erasers { cuts: (0..at.len()).map(|_| OnceCell::new()).collect(), at, plain: false, tests: Cell::new(0) }
     }
     /// The same, judged by the rule written out (hides_plain): every segment of each, its core measured
@@ -575,6 +596,11 @@ fn places_between(a: &Sample, b: &Sample, reached: &dyn Fn(&Sample) -> bool) -> 
 /// the ink's radius of the cut's middle) is judged by what the page shows, as the page renderer erased it.
 pub fn stroke_shown_runs(p: &Page, f: Option<&FloorTable>, s: &Stroke, i: usize, dpi: f32, erasers: &Erasers, d: &Drawn) -> Option<VisibleRuns> {
     let c = d.canvas;
+    // (a Spray stroke's ink is a cloud with gaps by design, so "ink across the stroke here" says nothing of it: the
+    // erasers' reach decides, the estimate's way; it is judged whole anyway, stroke_cuttable)
+    if stroke_render_tool(s) == TOOL_SPRAY {
+        return stroke_visible_runs(p, f, s, i, dpi, erasers);
+    }
     if c.w <= 0 || c.h <= 0 || d.paper_stride < c.w || c.px.len() < (c.h * c.stride) as usize || d.paper.len() < (c.h * d.paper_stride) as usize {
         return stroke_visible_runs(p, f, s, i, dpi, erasers); // (no page to go by: the estimate)
     }
@@ -760,7 +786,8 @@ pub fn lasso_select(p: &Page, links: &[NavLink], l: &Lasso, dpi: f32) -> Selecti
     lasso_select_from(p, links, l, lasso_enclosed(p, l, dpi))
 }
 
-/// Which ink strokes of p lasso l encloses, before the links' rules (one flag per stroke).
+/// Which ink strokes of p lasso l encloses, before the links' rules (one flag per stroke), pixel art's white runs
+/// judged as ink (stroke_is_content).
 pub fn lasso_enclosed(p: &Page, l: &Lasso, dpi: f32) -> Vec<bool> {
     let floors = page_floors(p);
     let f = floors.as_deref();
@@ -768,7 +795,7 @@ pub fn lasso_enclosed(p: &Page, l: &Lasso, dpi: f32) -> Vec<bool> {
     let mut on = vec![false; p.strokes.len()];
     for i in 0..p.strokes.len() {
         let s = &p.strokes[i];
-        if stroke_is_ink(s) && !s.pts.is_empty() && rect_overlaps(s.bbox, l.bounds) && encloses(p, f, i, l, dpi, &erasers) {
+        if stroke_is_content(s) && !s.pts.is_empty() && rect_overlaps(s.bbox, l.bounds) && encloses(p, f, i, l, dpi, &erasers) {
             on[i] = true;
         }
     }
@@ -839,30 +866,44 @@ pub fn stroke_visible(p: &Page, i: usize, dpi: f32) -> bool {
 
 /// The tiles (MASK_TILE px, numbered row by row on a w x h page) a dry run of s's brush draws into.
 pub fn stroke_tiles(s: &Stroke, dpi: f32, w: i32, h: i32) -> Vec<u32> {
+    let mut on = tiles_new(w, h);
+    stroke_tiles_mark(&mut on, s, dpi, w, h);
+    tiles_listed(&on)
+}
+
+/// One mark per MASK_TILE tile of a w x h page, numbered row by row, none set: what stroke_tiles_mark sets, so the
+/// tiles of any number of points and strokes take as many bytes as the page has tiles.
+fn tiles_new(w: i32, h: i32) -> Vec<bool> {
+    let (cols, rows) = ((w.max(0) + MASK_TILE - 1) / MASK_TILE, (h.max(0) + MASK_TILE - 1) / MASK_TILE);
+    vec![false; cols as usize * rows as usize]
+}
+
+/// The tiles set in `on` (tiles_new's), ascending.
+fn tiles_listed(on: &[bool]) -> Vec<u32> {
+    on.iter().enumerate().filter(|&(_, &o)| o).map(|(k, _)| k as u32).collect()
+}
+
+/// Sets in `on` (tiles_new(w, h)'s) the tiles a dry run of s's brush draws into (stroke_tiles).
+fn stroke_tiles_mark(on: &mut [bool], s: &Stroke, dpi: f32, w: i32, h: i32) {
     let page = Rect { x: 0, y: 0, w, h };
     if (s.tool.0 as u32) >= TOOL_COUNT as u32 || w <= 0 || h <= 0 || !rect_overlaps(s.bbox, page) {
-        return Vec::new();
+        return;
     }
     let mut none = Canvas { px: Vec::new(), w, h, stride: w, clip: page };
     let mut b = BrushState::default();
     stroke_brush_begin(&mut b, s, dpi, None, 0, 0, 0);
     b.dry = true;
     let cols = (w + MASK_TILE - 1) / MASK_TILE;
-    let mut v: Vec<u32> = Vec::new();
     for q in &s.pts {
         let r = rect_intersect(brush_add(&mut b, &mut none, q), page);
         if rect_is_empty(r) {
             continue;
         }
         for ty in r.y / MASK_TILE..=(r.y + r.h - 1) / MASK_TILE {
-            for tx in r.x / MASK_TILE..=(r.x + r.w - 1) / MASK_TILE {
-                v.push((ty * cols + tx) as u32);
-            }
+            let row = (ty * cols) as usize;
+            on[row + (r.x / MASK_TILE) as usize..=row + ((r.x + r.w - 1) / MASK_TILE) as usize].fill(true);
         }
     }
-    v.sort_unstable();
-    v.dedup();
-    v
 }
 
 fn meet(a: &[u32], b: &[u32]) -> bool {
@@ -880,7 +921,8 @@ fn meet(a: &[u32], b: &[u32]) -> bool {
 /// The erase strokes that go with selected ink `sel` (ascending): every one (markers aside) that came
 /// after some selected stroke whose index is after its floor, whose box meets that stroke's, and whose
 /// dabs' tiles meet its tiles. Carrying one too many is harmless: over no group ink it restores pixels
-/// already at its floor.
+/// already at its floor. Pixel art's white runs are never carried: they are content, selected or not as ink is
+/// (stroke_white_cells).
 pub fn lasso_carried(p: &Page, sel: &[usize], dpi: f32) -> Vec<usize> {
     let Some(&first) = sel.first() else { return Vec::new() };
     let floors = page_floors(p);
@@ -889,7 +931,7 @@ pub fn lasso_carried(p: &Page, sel: &[usize], dpi: f32) -> Vec<usize> {
     let mut out = Vec::new();
     for e in first + 1..p.strokes.len() {
         let es = &p.strokes[e];
-        if !stroke_is_erase(es) || is_floor_marker(es) {
+        if !stroke_is_erase(es) || is_floor_marker(es) || stroke_white_cells(es) {
             continue;
         }
         let fe = floor_index(p, f, e);
@@ -970,7 +1012,11 @@ pub fn lasso_lift(p: &Page, sel: &[usize], links: Vec<NavLink>, dpi: f32) -> Gro
             next_floor += 1;
         }
         let mut c = copy_stroke(&p.strokes[i]);
-        if stroke_is_erase(&c) {
+        if stroke_is_erase(&c) && sel.binary_search(&i).is_ok() {
+            // (pixel art's white runs, selected as content, issue #406: on no floor, they paint white over what lies
+            // under them wherever the piece goes)
+            c.ext[1] = 0;
+        } else if stroke_is_erase(&c) {
             c.ext[1] = layer_of(floor_index(p, f, i));
         } else {
             c.ext[1] = 0;
@@ -1156,28 +1202,27 @@ pub fn lasso_turned(g: &Group, t: Turn, dpi: f32) -> Group {
     if t.is_ident() {
         return g.clone();
     }
-    let strokes = g
-        .strokes
-        .iter()
-        .map(|s| {
-            if is_floor_marker(s) {
-                return s.clone();
-            }
-            let mut c = Box::new(Stroke { tool: s.tool, params: s.params, seed: s.seed, ext: s.ext, pts: Vec::new(), bbox: RECT_EMPTY });
-            let tip = brush_tip_turned(stroke_render_tool(s), stroke_tip(s), t.m);
-            c.ext[2] = (s.ext[2] & 0xF0) | tip;
-            let _ = c.pts.try_reserve_exact(s.pts.len());
-            for q in &s.pts {
-                let mut q = *q;
-                (q.x, q.y) = t.apply(q.x, q.y);
-                (q.tilt_x, q.tilt_y) = t.apply(q.tilt_x, q.tilt_y);
-                stroke_append(&mut c, &q, dpi);
-            }
-            c
-        })
-        .collect();
+    let strokes = g.strokes.iter().map(|s| if is_floor_marker(s) { s.clone() } else { stroke_turned(s, t, dpi) }).collect();
     let links = g.links.iter().map(|l| link_turned(l, t)).collect();
     Group { strokes, links, box_: t.rect(g.box_), ..g.clone_meta() }
+}
+
+/// One stroke turned by t about the page's origin, as lasso_turned turns each of its group's: its points and
+/// their tilts swapped and negated, nothing rounded, and its tip given the variant that draws it turned
+/// (brush_tip_turned). Symmetry's copies (issue #401) are made by it too, so a mirrored stroke is the lasso's flip
+/// of it, bit for bit, put where the mirror puts it (stroke_mirrored).
+pub fn stroke_turned(s: &Stroke, t: Turn, dpi: f32) -> Box<Stroke> {
+    let mut c = Box::new(Stroke { tool: s.tool, params: s.params, seed: s.seed, ext: s.ext, pts: Vec::new(), bbox: RECT_EMPTY });
+    let tip = brush_tip_turned(stroke_render_tool(s), stroke_tip(s), t.m);
+    c.ext[2] = (s.ext[2] & 0xF0) | tip;
+    let _ = c.pts.try_reserve_exact(s.pts.len());
+    for q in &s.pts {
+        let mut q = *q;
+        (q.x, q.y) = t.apply(q.x, q.y);
+        (q.tilt_x, q.tilt_y) = t.apply(q.tilt_x, q.tilt_y);
+        stroke_append(&mut c, &q, dpi);
+    }
+    c
 }
 
 /// A carried link turned by t about the page's origin, as lasso_turned turns its group: its area and outline,
@@ -1192,6 +1237,84 @@ pub fn link_turned(l: &NavLink, t: Turn) -> NavLink {
         }
     }
     o
+}
+
+// ---- restyling with the pen in use (issue #398) ----
+
+/// Whether stroke s restyled with pen t and its feel p (lasso_restyled) would be another stroke: it is ink, and
+/// its tool, its tip or any field of its feel (bit for bit) is not the pen's as a stroke drawn with it now has
+/// them. Select mode's Apply pen is greyed while no selected stroke would change, so a tap never makes an undo
+/// step that changes nothing.
+pub fn restyle_changes(s: &Stroke, t: ToolKind, p: &ToolParams) -> bool {
+    if stroke_is_ink(s) && stroke_cells(s) {
+        return cells_restyled(s, t, p).is_some_and(|c| c.params.opacity_max.to_bits() != s.params.opacity_max.to_bits() || c.params.opacity_min.to_bits() != s.params.opacity_min.to_bits());
+    }
+    stroke_is_ink(s)
+        && (s.tool != t
+            || stroke_tip(s) != brush_tip_current(t)
+            || (0..ToolParams::COUNT).any(|i| s.params.get(i).to_bits() != p.get(i).to_bits()))
+}
+
+/// Whether s is one of pixel art's cell strokes (issue #406: the ballpoint's tip variant TIP_BALLPOINT_CELLS), ink
+/// or white ink.
+pub fn stroke_cells(s: &Stroke) -> bool {
+    brush_cells(stroke_render_tool(s), stroke_tip(s))
+}
+
+// Apply pen on a cell stroke (issue #406): the same cells, their size and tip kept, in the gray of the darkest ink
+// pen t draws with feel p (brush_pen_level), so a piece of pixel art takes the pen's darkness and stays pixel art.
+// None for a pen that draws no ink (the eraser).
+fn cells_restyled(s: &Stroke, t: ToolKind, p: &ToolParams) -> Option<Box<Stroke>> {
+    if t == TOOL_ERASER || (t.0 as u32) >= TOOL_COUNT as u32 {
+        return None;
+    }
+    let mut c = Box::new(s.clone());
+    let o = brush_pen_level(t, p) as f32 / 15.0;
+    (c.params.opacity_min, c.params.opacity_max) = (o, o);
+    Some(c)
+}
+
+/// Group g with its ink restyled with a pen (issue #398): each ink stroke made again as a stroke drawn with tool t
+/// and its feel p now is made (editor.rs draw_begin: stroke_new with the pen's tool and every field of its feel,
+/// then stroke_mark_tip, the tip this version gives the tool's new strokes), with the stroke's own points and
+/// seed; its other ext bits are kept (the colour, the layer byte, ext[2]'s flags) and its box made again for the
+/// new tool's reach. The Ink pen is TOOL_INK_PEN here, as every stroke in memory has it: the page file's writer
+/// gives it the fineliner's id and tip variant TIP_FINELINER_INK. Widths a resize scaled (lasso_scale_widths)
+/// become the pen's own, as drawn at 100%. Pixel art's cell strokes (issue #406) keep their tool, tip, cells and
+/// size, and take the pen's darkness alone (cells_restyled). Erase strokes (white ink, the precise eraser's marks) and floor markers
+/// are left as they are: the erasing that goes with the ink takes away what it took, and ink made wider than the
+/// erasing that cut it shows past its edges. The links stay as they are; the box is the restyled ink's and the
+/// links' areas, on the source page, as lasso_lift makes it.
+pub fn lasso_restyled(g: &Group, t: ToolKind, p: &ToolParams, dpi: f32) -> Group {
+    let strokes: Vec<Box<Stroke>> = g
+        .strokes
+        .iter()
+        .map(|s| {
+            if !stroke_is_ink(s) {
+                return s.clone();
+            }
+            if stroke_cells(s) {
+                return cells_restyled(s, t, p).unwrap_or_else(|| s.clone());
+            }
+            let mut c = stroke_new(t, p, s.seed);
+            c.ext = s.ext;
+            stroke_mark_tip(&mut c);
+            let _ = c.pts.try_reserve_exact(s.pts.len());
+            for q in &s.pts {
+                stroke_append(&mut c, q, dpi);
+            }
+            c
+        })
+        .collect();
+    let mut box_ = RECT_EMPTY;
+    for s in strokes.iter().filter(|s| stroke_is_ink(s)) {
+        box_ = rect_union(box_, s.bbox);
+    }
+    for l in g.links.iter().filter(|l| l.has_area) {
+        box_ = rect_union(box_, l.area);
+    }
+    let page = Rect { x: 0, y: 0, w: g.w, h: g.h };
+    Group { strokes, links: g.links.clone(), box_: rect_intersect(box_, page), ..g.clone_meta() }
 }
 
 impl Group {
@@ -1239,6 +1362,52 @@ pub fn paste_spot(b: Rect, view: Rect, pw: i32, ph: i32, offset: bool, at: Optio
     } else {
         Spot { dx: x as f32 - b.x as f32 * scale, dy: y as f32 - b.y as f32 * scale, scale }
     }
+}
+
+// ---- pixel art's cells where a group goes (issue #406) ----
+
+/// The cell size n (cells of n x CELL_MM) the cell strokes among `strokes` share (pixel art, issue #406): None when
+/// none is a cell stroke, Some(0) when their sizes differ.
+pub fn cells_steps<'a>(strokes: impl IntoIterator<Item = &'a Stroke>) -> Option<i32> {
+    let mut n = None;
+    for s in strokes.into_iter().filter(|s| !is_floor_marker(s) && stroke_cells(s)) {
+        let m = brush_cell_steps(&s.params);
+        match n {
+            None => n = Some(m),
+            Some(k) if k != m => return Some(0),
+            _ => {}
+        }
+    }
+    n
+}
+
+/// A resize's scale k for cells of n steps (issue #406): the nearest whole cell size n' / n, n' from 1 to
+/// CELL_STEPS_MAX, so the cells stay whole cells of the page's grid. `down`: the largest no more than k (a paste
+/// that must fit the page), at least 1 / n.
+pub fn cells_scale(n: i32, k: f32, down: bool) -> f32 {
+    if n <= 0 || !k.is_finite() || k <= 0.0 {
+        return 1.0;
+    }
+    let m = n as f32 * k;
+    let m = if down { (m + 1e-4).floor() } else { m.round() } as i32;
+    m.clamp(1, CELL_STEPS_MAX) as f32 / n as f32
+}
+
+/// `spot` moved by less than half a cell so that the first point of cell stroke c, turned by `turn` (lasso_turned)
+/// and put down by it, lies at the middle of a cell of the size it will have (its n x spot.scale), and so every point
+/// of every cell stroke the pixel editor laid with it (pixelart.rs pixel_group: cell middles, whole cells apart):
+/// they are then half a cell from any cell's edge, where no rounding of a float can take one into the next cell, and
+/// the piece keeps its shape exactly wherever it is moved, turned or resized to.
+pub fn cells_spot(c: &Stroke, turn: Turn, spot: Spot, dpi: f32) -> Spot {
+    let Some(q) = c.pts.first() else { return spot };
+    let n = ((brush_cell_steps(&c.params) as f32 * spot.scale).round() as i32).clamp(1, CELL_STEPS_MAX);
+    let pitch = n as f64 * mm_to_px(CELL_MM, dpi) as f64;
+    let (x, y) = turn.apply(q.x, q.y);
+    let snap = |v: f32, d: f32| {
+        let at = v as f64 * spot.scale as f64 + d as f64;
+        (d as f64 + ((at / pitch).floor() + 0.5) * pitch - at) as f32
+    };
+    Spot { dx: snap(x, spot.dx), dy: snap(y, spot.dy), scale: spot.scale }
 }
 
 /// A carried link put down at `spot` on a pw x ph page, with its new seed and target: its area (and
@@ -1308,7 +1477,86 @@ pub fn layers_in_use(p: &Page, busy: &mut [bool; FLOOR_LAYERS]) {
     busy[0] = true;
 }
 
-fn translated(s: &Stroke, spot: Spot, dpi: f32) -> Box<Stroke> {
+// ---- symmetry: a stroke written again mirrored (issue #401) ----
+
+/// Symmetry's modes, as settings.ini `symmetry` numbers them: off, mirrored about the page's vertical centre line
+/// (left-right), about its horizontal one (top-bottom), or about both (four ways: the stroke and three copies).
+pub const SYMMETRY_OFF: i32 = 0;
+pub const SYMMETRY_LEFT_RIGHT: i32 = 1;
+pub const SYMMETRY_TOP_BOTTOM: i32 = 2;
+pub const SYMMETRY_FOUR_WAYS: i32 = 3;
+/// How many modes there are: the `symmetry` action and the tool picker's row step through them in this order.
+pub const SYMMETRY_MODES: i32 = 4;
+/// Their names in the scripts' probes (editor.symmetry).
+pub const SYMMETRY_NAMES: [&str; SYMMETRY_MODES as usize] = ["off", "left-right", "top-bottom", "four-ways"];
+
+/// The mirrors a stroke is written again through in symmetry mode m, one copy each: a flip left to right, top to
+/// bottom, or (four ways) those two and both together, which is the half turn. None for off, or a mode out of
+/// range.
+pub fn symmetry_turns(m: i32) -> &'static [Turn] {
+    const LR: [Turn; 1] = [Turn::FLIP_H];
+    const TB: [Turn; 1] = [Turn::FLIP_V];
+    const FOUR: [Turn; 3] = [Turn::FLIP_H, Turn::FLIP_V, Turn { m: [[-1, 0], [0, -1]] }];
+    match m {
+        SYMMETRY_LEFT_RIGHT => &LR,
+        SYMMETRY_TOP_BOTTOM => &TB,
+        SYMMETRY_FOUR_WAYS => &FOUR,
+        _ => &[],
+    }
+}
+
+/// Where a stroke turned by t about the page's origin (stroke_turned) goes to be its mirror on a pw x ph page: back
+/// across the page by its whole width where t mirrors x, by its whole height where it mirrors y. So a point at x
+/// lands at pw - x (the page's vertical centre line, pw / 2, is the mirror) and pixel column i on column
+/// pw - 1 - i, whether pw is odd or even, sideways notebooks' pages too; a point on the page lands on the page.
+/// Whole pixels, as turn_spot's are: the copy is the lasso's flip of the stroke put down at this spot, and draws
+/// as that flip does. For the flips and the half turn only (symmetry_turns), which keep the axes.
+pub fn symmetry_spot(t: Turn, pw: i32, ph: i32) -> Spot {
+    let (ux, uy) = t.apply(1.0, 1.0);
+    Spot { dx: if ux < 0.0 { pw as f32 } else { 0.0 }, dy: if uy < 0.0 { ph as f32 } else { 0.0 }, scale: 1.0 }
+}
+
+/// Stroke s mirrored by t (one of symmetry_turns) on a pw x ph page: its points, their tilts and its tip turned
+/// (stroke_turned), then moved by symmetry_spot as a placed group's strokes are (translated: a coordinate the
+/// mirror does not move keeps its very bits). Its tool, feel, ext bits and seed are s's: the editor gives each copy
+/// a seed of its own (symmetry_seed).
+pub fn stroke_mirrored(s: &Stroke, t: Turn, pw: i32, ph: i32, dpi: f32) -> Box<Stroke> {
+    translated(&stroke_turned(s, t, dpi), symmetry_spot(t, pw, ph), dpi)
+}
+
+/// The seed symmetry's copy k (1 to 3, in symmetry_turns' order) of a stroke with seed `seed` asks for: the
+/// stroke's own mixed with k, so each copy has one of its own, as every stroke has (a pencil's or charcoal's grain
+/// and specks are hashed on it). An erase stroke's keeps its top byte, the texture it draws with (erase_seed). The
+/// editor then moves an ink copy's off any seed the page's strokes and links hold (nav_new_seed_with), as it does
+/// a new stroke's: a link's box is its seed's strokes.
+pub fn symmetry_seed(seed: u32, k: u32, erase: bool) -> u32 {
+    let mixed = seed ^ k.wrapping_mul(0x9E37_79B9);
+    if erase {
+        (seed & 0xFF00_0000) | (mixed & 0x00FF_FFFF)
+    } else {
+        mixed
+    }
+}
+
+/// The mirrors that made `copies` from `first` on a pw x ph page, one each in order: each copy's points exactly those
+/// of stroke_mirrored(first, t) for one of symmetry_turns(SYMMETRY_FOUR_WAYS), whatever its seed. A stroke and its
+/// symmetry copies, one undo step, are told by it (Shape the last stroke snaps them together). None when a copy is
+/// no such mirror, or there is none.
+pub fn symmetry_mirrors_of(first: &Stroke, copies: &[Box<Stroke>], pw: i32, ph: i32, dpi: f32) -> Option<Vec<Turn>> {
+    if copies.is_empty() {
+        return None;
+    }
+    let same = |m: &Stroke, c: &Stroke| {
+        m.tool == c.tool && m.pts.len() == c.pts.len()
+            && m.pts.iter().zip(&c.pts).all(|(p, q)| p.x.to_bits() == q.x.to_bits() && p.y.to_bits() == q.y.to_bits())
+    };
+    copies.iter().map(|c| symmetry_turns(SYMMETRY_FOUR_WAYS).iter().copied().find(|&t| same(&stroke_mirrored(first, t, pw, ph, dpi), c))).collect()
+}
+
+/// Stroke s put down by spot (a point (x, y) to (x * scale + dx, y * scale + dy)), its box made again; a floor
+/// marker's points are left where they are (off the page, where a marker is recognised). Also a sticker's move to
+/// the origin (stickers.rs, issue #403).
+pub(crate) fn translated(s: &Stroke, spot: Spot, dpi: f32) -> Box<Stroke> {
     let mut c = Box::new(Stroke { tool: s.tool, params: s.params, seed: s.seed, ext: s.ext, pts: Vec::new(), bbox: RECT_EMPTY });
     let _ = c.pts.try_reserve_exact(s.pts.len());
     let marker = is_floor_marker(s);
@@ -1455,10 +1703,12 @@ pub fn lasso_place(c: &mut Canvas, g: &Group, spot: Spot, seeds: &HashMap<u32, u
                 None => false,
                 Some((pb, st)) => {
                     let cols = (w + MASK_TILE - 1) / MASK_TILE;
-                    let mut tiles: Vec<u32> = mine.iter().flat_map(|&j| stroke_tiles(&t[j], dpi, w, h)).collect();
-                    tiles.sort_unstable();
-                    tiles.dedup();
-                    tiles.iter().all(|&tn| {
+                    // (the strokes' tiles marked together: one mark per tile of the page, however many strokes)
+                    let mut on = tiles_new(w, h);
+                    for &j in &mine {
+                        stroke_tiles_mark(&mut on, &t[j], dpi, w, h);
+                    }
+                    tiles_listed(&on).iter().all(|&tn| {
                         let tr = rect_intersect(Rect { x: (tn as i32 % cols) * MASK_TILE, y: (tn as i32 / cols) * MASK_TILE, w: MASK_TILE, h: MASK_TILE }, r);
                         (tr.y..tr.y + tr.h).all(|y| {
                             let a = (y * c.stride + tr.x) as usize;
@@ -1553,9 +1803,19 @@ pub fn stroke_dabs(s: &Stroke, dpi: f32) -> Vec<Dab> {
 
 /// Whether the exact-area lasso may cut s: ink, but not a calligraphy stroke whose tilt widens or lightens
 /// it (its nib's smoothing restarts at a cut, and only where the tilt changes nothing but the nib can a
-/// piece start it where it was: stroke_cut). Such a stroke is judged whole, as in whole-strokes mode.
+/// piece start it where it was: stroke_cut). Nor a Spray stroke: its blots are numbered and timed from its start, so
+/// a piece would spray its own (issue #388). Nor a Shader stroke: its wash is one tone however often the stroke goes
+/// over itself, and pieces are strokes of their own, which would darken each other where they meet (issue #400).
+/// Such a stroke is judged whole, as in whole-strokes mode.
+/// Pixel art's cell strokes (issue #406) are judged whole too: a run of cells cut at a dab would be cut through a
+/// cell, which is not a thing a cell can be.
 pub fn stroke_cuttable(s: &Stroke) -> bool {
-    stroke_is_ink(s) && !s.pts.is_empty() && (stroke_render_tool(s) != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
+    stroke_is_ink(s)
+        && !s.pts.is_empty()
+        && stroke_render_tool(s) != TOOL_SPRAY
+        && stroke_render_tool(s) != TOOL_SHADER
+        && (stroke_render_tool(s) != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
+        && !stroke_cells(s)
 }
 
 /// What cutting a stroke along a lasso gives.
@@ -1755,7 +2015,8 @@ pub fn lasso_cut_plan(p: &Page, links: &[NavLink], l: &Lasso, dpi: f32, on_whole
     };
     for i in 0..p.strokes.len() {
         let s = &p.strokes[i];
-        if !stroke_is_ink(s) || s.pts.is_empty() {
+        // (pixel art's white runs as ink is: never cut, so taken whole as the whole-strokes rule decides)
+        if !stroke_is_content(s) || s.pts.is_empty() {
             continue;
         }
         if linked.contains(&s.seed) || !stroke_cuttable(s) {
