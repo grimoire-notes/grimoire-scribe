@@ -49,12 +49,18 @@ pub fn stroke_render_tool(s: &Stroke) -> ToolKind {
 /// #389). A cell stroke (pixel art, issue #406) is counted by its cells instead (brush_cells_work): its reach is a
 /// cell and a half, but it fills each cell once, not a dab at every step of its path. Floors' copies are not counted.
 pub fn strokes_work_bound(strokes: &[Box<Stroke>], dpi: f32) -> f64 {
+    strokes_work_parts(strokes, dpi).0
+}
+/// strokes_work_bound, and how many dabs it counts (blots and cells among them): what page_cost weighs besides their
+/// pixels, each dab's own reckoning.
+pub fn strokes_work_parts(strokes: &[Box<Stroke>], dpi: f32) -> (f64, f64) {
     let dpi = if dpi > 50.0 && dpi < 2000.0 { dpi } else { 300.0 }; // (as brush_begin takes it)
-    let mut w = 0.0;
+    let (mut w, mut d) = (0.0, 0.0);
     for s in strokes {
         let (t, erase) = (stroke_render_tool(s), stroke_is_erase(s));
         if brush_cells(t, stroke_tip(s)) {
             w += brush_cells_work(&s.params, &s.pts, dpi);
+            d += brush_cells_count(&s.params, &s.pts, dpi);
             continue;
         }
         // (the tip stroke_brush_begin draws it with: its own, or the current one for a tip this version does not know)
@@ -71,16 +77,134 @@ pub fn strokes_work_bound(strokes: &[Box<Stroke>], dpi: f32) -> f64 {
         if t == TOOL_SPRAY && !erase {
             // (a pattern this version does not know is drawn as the one picked now, which may change: the most of any)
             let tips = if known { tip..tip + 1 } else { 0..SPRAY_PATTERNS };
-            w += tips.map(|v| brush_spray_work(v, &s.params, dpi, ms, len, s.pts.len())).fold(0.0, f64::max);
+            w += tips.clone().map(|v| brush_spray_work(v, &s.params, dpi, ms, len, s.pts.len())).fold(0.0, f64::max);
+            d += tips.map(|v| brush_spray_blots(v, &s.params, dpi, ms, len, s.pts.len())).fold(0.0, f64::max);
             continue;
         }
         let r = brush_max_radius(t, tip, &s.params, dpi);
         w += brush_walk_work(r, len);
+        d += brush_walk_dabs(r, len);
         if !erase && brush_pools(t, tip) {
             w += brush_pool_work(r, ms);
+            d += brush_pool_dabs(ms);
         }
     }
-    w
+    (w, d)
+}
+
+/// The most a page may cost to draw (page_cost): one past it is not drawn at all. The editor shows such a page as a
+/// "too heavy to show" placeholder, read-only; previews, the mirror, exports and shares draw its paper alone; a paste
+/// or a sticker that would take a page past it is refused before anything is drawn. Sized from real notebooks: the
+/// heaviest page measured costs 3.2e9, and this is two and a half times it. The weights below follow the slowest
+/// tools' measured time per unit, so a page at the limit takes a bounded time to draw whatever its strokes are; one
+/// that still outlasts the watchdog is held back at the next start (opening.rs).
+pub const PAGE_COST_MAX: f64 = 8.0e9;
+/// page_cost's reckoning of each dab (blot, cell) and each point beyond its pixels: the walk, the dab's setup, the
+/// point's own step, in pixels' worth of time.
+pub const COST_PER_DAB: f64 = 128.0;
+pub const COST_PER_POINT: f64 = 2048.0;
+
+/// How much slower than a pen a tool's pixels are to draw: the graphite tools' grain, and the marker's ink.
+fn cost_weight(t: ToolKind) -> f64 {
+    match t {
+        TOOL_PENCIL | TOOL_MECH_PENCIL | TOOL_CHARCOAL => 4.0,
+        TOOL_MARKER => 3.0,
+        _ => 1.0,
+    }
+}
+
+/// strokes' cost (page_cost's terms): their pixels, weighed by tool; and their dabs and points, which a page drawn in
+/// pieces pays once per piece.
+fn strokes_cost_parts(strokes: &[Box<Stroke>], dpi: f32) -> (f64, f64) {
+    let (mut px, mut per) = (0.0f64, 0.0f64);
+    for s in strokes {
+        let (w, d) = strokes_work_parts(std::slice::from_ref(s), dpi);
+        let k = if stroke_is_erase(s) { 1.0 } else { cost_weight(stroke_render_tool(s)) };
+        px += w * k;
+        per += COST_PER_DAB * d + COST_PER_POINT * s.pts.len() as f64;
+    }
+    (px, per)
+}
+
+/// What drawing these strokes costs, as page_cost counts it for strokes added to a page drawn in one piece (a paste,
+/// a sticker placed).
+pub fn strokes_cost(strokes: &[Box<Stroke>], dpi: f32) -> f64 {
+    let (px, per) = strokes_cost_parts(strokes, dpi);
+    px + per
+}
+
+/// What drawing a page costs, an upper bound read before anything is drawn (and before anything is allocated for the
+/// drawing): strokes_work_bound's pixels, each stroke's weighed by how slow its tool's are (cost_weight), with
+/// COST_PER_DAB for each of its dabs and COST_PER_POINT for each point. A page whose floors' copies do not fit
+/// render_from's budget at once is drawn in pieces (page_render_passes): its dabs and points are walked once per
+/// piece, and the copies made once per piece. Held to PAGE_COST_MAX.
+pub fn page_cost(p: &Page, dpi: f32) -> f64 {
+    let (px, per) = strokes_cost_parts(&p.strokes, dpi);
+    let passes = page_render_passes(p) as f64;
+    let copies = if passes > 1.0 { passes * 2.0 * p.w.max(0) as f64 * p.h.max(0) as f64 } else { 0.0 };
+    px + per * passes + copies
+}
+
+/// page_cost for page p with `more` strokes put down at its end (a paste, a sticker placed), read before they are: their
+/// pieces bounded from above when they bring erasing (their floors could take the page's copies past the budget).
+pub fn page_cost_with(p: &Page, more: &[Box<Stroke>], dpi: f32) -> f64 {
+    let (px, per) = strokes_cost_parts(&p.strokes, dpi);
+    let (px2, per2) = strokes_cost_parts(more, dpi);
+    let base = page_render_passes(p);
+    let passes = if !more.iter().any(|s| stroke_is_erase(s) || is_floor_marker(s)) {
+        base
+    } else {
+        let markers = more.iter().filter(|s| s.ext[1] != 0 && is_floor_marker(s)).count();
+        let floors = page_floors(p).map_or(0, |f| f.at[1..].iter().filter(|&&a| a >= 0).count());
+        if markers == 0 && floors == 0 { base } else { base.max(((floors + markers + 1) as u32).next_power_of_two().min(FLOOR_LAYERS as u32)) }
+    } as f64;
+    let copies = if passes > 1.0 { passes * 2.0 * p.w.max(0) as f64 * p.h.max(0) as f64 } else { 0.0 };
+    px + px2 + (per + per2) * passes + copies
+}
+
+/// How many pieces render_from may draw a whole page in: 1 unless the copies its floors need, packed into rooms as
+/// render_from packs them, take more than its budget at once. Then the region is halved until each piece's fit, which
+/// takes at most one piece per room, rounded up to a power of two (a piece's rooms are never more than the page's: its
+/// copies' spans only shrink).
+pub fn page_render_passes(p: &Page) -> u32 {
+    let floors = page_floors(p);
+    let Some(f) = floors.as_deref() else { return 1 };
+    let r = Rect { x: 0, y: 0, w: p.w, h: p.h };
+    let fl = Some(f);
+    let mut u = RECT_EMPTY;
+    let mut last_u = 0usize;
+    let mut ug = vec![RECT_EMPTY; FLOOR_LAYERS];
+    let mut last = vec![0usize; FLOOR_LAYERS];
+    for (i, s) in p.strokes.iter().enumerate() {
+        let q = rect_intersect(s.bbox, r);
+        if rect_is_empty(q) {
+            continue;
+        }
+        let g = floor_of(p, fl, i) as usize;
+        if g != 0 {
+            ug[g] = rect_union(ug[g], q);
+            last[g] = i;
+        } else if stroke_is_erase(s) {
+            u = rect_union(u, q);
+            last_u = i;
+        }
+    }
+    let mut needs: Vec<(usize, usize, usize, usize)> = Vec::new();
+    if !rect_is_empty(u) {
+        needs.push((0, last_u, rect_bytes(u), 0));
+    }
+    for g in 1..FLOOR_LAYERS {
+        let m = f.at[g];
+        if !rect_is_empty(ug[g]) && m >= 0 && (m as usize) < p.strokes.len() {
+            needs.push((m as usize, last[g], rect_bytes(ug[g]), g));
+        }
+    }
+    let mut room_of = [usize::MAX; FLOOR_LAYERS];
+    let rooms = pack_rooms(&mut needs, &mut room_of);
+    if rooms.iter().fold(0usize, |a, &n| a.saturating_add(n)) <= 2 * rect_bytes(r) {
+        return 1;
+    }
+    (rooms.len() as u32).next_power_of_two().min(FLOOR_LAYERS as u32)
 }
 
 /// The seed for a new erase stroke: the texture (a drawing tool, or TOOL_ERASER for the round tip;
@@ -190,6 +314,10 @@ pub struct Page {
     pub layers: Option<Box<LayerTable>>,
     /// from a newer Grimoire (or not all readable): shown, never changed or written
     pub readonly: bool,
+    /// Too heavy to show (store.rs page_parse): a file past PAGE_FILE_MAX, strokes or points past their caps, or a
+    /// drawing past PAGE_COST_MAX. Its strokes are not held (none), it is read-only too, and it draws as its paper,
+    /// the editor's placeholder over it. Never written: its file stays as it is.
+    pub heavy: bool,
 }
 
 /// A page's `layr` chunk (docs/FORMAT.md, User layers): which of its user layers are hidden and what they are called,
@@ -1069,6 +1197,34 @@ fn rect_bytes(q: Rect) -> usize {
     q.w.max(0) as usize * q.h.max(0) as usize
 }
 
+/// render_from's rooms for the copies a drawing needs, (start, last, bytes, floor) each (sorted here by start): each,
+/// in the order they are taken, into a room whose copy is done with by then, the smallest that holds it or else the
+/// largest (which grows to it), or into a room of its own while every room is busy. Returns the rooms' sizes and sets
+/// each floor's room in room_of. (page_render_passes packs the whole page's the same way.)
+fn pack_rooms(needs: &mut [(usize, usize, usize, usize)], room_of: &mut [usize; FLOOR_LAYERS]) -> Vec<usize> {
+    needs.sort_unstable_by_key(|&(start, _, _, g)| (start, g));
+    let mut room_size: Vec<usize> = Vec::new();
+    let mut busy_to: Vec<usize> = Vec::new();
+    for &(start, done, size, g) in needs.iter() {
+        let mut pick: Option<usize> = None;
+        for k in (0..room_size.len()).filter(|&k| busy_to[k] < start) {
+            pick = Some(match pick {
+                Some(b) if !((room_size[k] >= size && (room_size[b] < size || room_size[k] < room_size[b])) || (room_size[k] < size && room_size[b] < room_size[k])) => b,
+                _ => k,
+            });
+        }
+        let k = pick.unwrap_or_else(|| {
+            room_size.push(0);
+            busy_to.push(0);
+            room_size.len() - 1
+        });
+        room_size[k] = room_size[k].max(size);
+        busy_to[k] = done;
+        room_of[g] = k;
+    }
+    room_size
+}
+
 // Copies r of c (with a mask, its marked tiles only: the rest of c's pixels there are not this drawing's) to `to`.
 fn capture_copy(to: &mut CaptureTo, c: &Canvas, r: Rect, mask: Option<&Rc<TileMask>>) {
     let mut put = |q: Rect| match to {
@@ -1173,27 +1329,8 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
             }
         }
     }
-    needs.sort_unstable_by_key(|&(start, _, _, g)| (start, g));
-    let mut room_size: Vec<usize> = Vec::new();
-    let mut busy_to: Vec<usize> = Vec::new();
     let mut room_of = [usize::MAX; FLOOR_LAYERS];
-    for &(start, done, size, g) in &needs {
-        let mut pick: Option<usize> = None;
-        for k in (0..room_size.len()).filter(|&k| busy_to[k] < start) {
-            pick = Some(match pick {
-                Some(b) if !((room_size[k] >= size && (room_size[b] < size || room_size[k] < room_size[b])) || (room_size[k] < size && room_size[b] < room_size[k])) => b,
-                _ => k,
-            });
-        }
-        let k = pick.unwrap_or_else(|| {
-            room_size.push(0);
-            busy_to.push(0);
-            room_size.len() - 1
-        });
-        room_size[k] = room_size[k].max(size);
-        busy_to[k] = done;
-        room_of[g] = k;
-    }
+    let room_size = pack_rooms(&mut needs, &mut room_of);
     // (the rooms, taken now and filled after the paper is drawn, and at the markers)
     // (one for each room, None for one there was no memory for; no copy at all without room for that)
     let mut rooms: Vec<Option<Vec<u8>>> = Vec::new();

@@ -119,9 +119,38 @@ struct YLine {
     text: String,
 }
 
+/// The manifest reader's limits (2.4), each checked before the work it bounds: a line's bytes, how deep blocks
+/// (by indentation) and inline lists nest, and how many keys and items a document holds. A real manifest is a few
+/// dozen short lines two or three levels deep.
+pub const YAML_LINE_MAX: usize = 4096;
+pub const YAML_DEPTH_MAX: usize = 16;
+pub const YAML_INLINE_DEPTH_MAX: usize = 8;
+pub const YAML_NODES_MAX: usize = 16384;
+
+fn yaml_count(nodes: &mut usize) -> Result<(), String> {
+    *nodes += 1;
+    if *nodes > YAML_NODES_MAX {
+        return Err(format!("more than {YAML_NODES_MAX} keys and items"));
+    }
+    Ok(())
+}
+
+// A key into a mapping being read: refused when the mapping has it already (a reader elsewhere could take the other
+// value), and counted.
+fn yaml_key(seen: &mut std::collections::HashSet<String>, key: &str, nodes: &mut usize) -> Result<(), String> {
+    yaml_count(nodes)?;
+    if !seen.insert(key.to_string()) {
+        return Err(format!("the key `{key}` is given twice"));
+    }
+    Ok(())
+}
+
 fn yaml_lines(text: &str) -> Result<Vec<YLine>, String> {
     let mut out = Vec::new();
     for (n, raw) in text.lines().enumerate() {
+        if raw.len() > YAML_LINE_MAX {
+            return Err(format!("a line longer than {YAML_LINE_MAX} bytes"));
+        }
         let raw = raw.trim_end_matches('\r');
         let mut s = raw;
         if n == 0 {
@@ -168,7 +197,7 @@ fn strip_yaml_comment(s: &str) -> &str {
     s
 }
 
-fn yaml_scalar(s: &str) -> Result<Yaml, String> {
+fn yaml_scalar(s: &str, depth: usize, nodes: &mut usize) -> Result<Yaml, String> {
     let t = s.trim();
     if t.is_empty() {
         return Ok(Yaml::Scalar(String::new()));
@@ -177,11 +206,15 @@ fn yaml_scalar(s: &str) -> Result<Yaml, String> {
         if !t.ends_with(']') {
             return Err("an unclosed list".into());
         }
+        if depth >= YAML_INLINE_DEPTH_MAX {
+            return Err(format!("lists inside lists more than {YAML_INLINE_DEPTH_MAX} deep"));
+        }
         let inner = &t[1..t.len() - 1];
         let mut v = Vec::new();
         for part in split_inline(inner)? {
             if !part.trim().is_empty() {
-                v.push(yaml_scalar(part)?);
+                yaml_count(nodes)?;
+                v.push(yaml_scalar(part, depth + 1, nodes)?);
             }
         }
         return Ok(Yaml::List(v));
@@ -262,9 +295,12 @@ fn split_inline(s: &str) -> Result<Vec<&str>, String> {
     Ok(v)
 }
 
-fn yaml_parse_block(lines: &[YLine], at: &mut usize, indent: usize) -> Result<Yaml, String> {
+fn yaml_parse_block(lines: &[YLine], at: &mut usize, indent: usize, depth: usize, nodes: &mut usize) -> Result<Yaml, String> {
     if *at >= lines.len() || lines[*at].indent < indent {
         return Ok(Yaml::Map(Vec::new()));
+    }
+    if depth >= YAML_DEPTH_MAX {
+        return Err(format!("blocks inside blocks more than {YAML_DEPTH_MAX} deep"));
     }
     let seq = lines[*at].text == "-" || lines[*at].text.starts_with("- ");
     if seq {
@@ -272,9 +308,10 @@ fn yaml_parse_block(lines: &[YLine], at: &mut usize, indent: usize) -> Result<Ya
         while *at < lines.len() && lines[*at].indent == indent && (lines[*at].text == "-" || lines[*at].text.starts_with("- ")) {
             let rest = lines[*at].text[1..].trim_start().to_string();
             *at += 1;
+            yaml_count(nodes)?;
             if rest.is_empty() {
                 let child = if *at < lines.len() && lines[*at].indent > indent {
-                    yaml_parse_block(lines, at, lines[*at].indent)?
+                    yaml_parse_block(lines, at, lines[*at].indent, depth + 1, nodes)?
                 } else {
                     Yaml::Scalar(String::new())
                 };
@@ -283,47 +320,56 @@ fn yaml_parse_block(lines: &[YLine], at: &mut usize, indent: usize) -> Result<Ya
             }
             if let Some((key, value)) = yaml_split_key(&rest) {
                 let mut kv = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                yaml_key(&mut seen, key, nodes)?;
                 if value.is_empty() {
                     let child = if *at < lines.len() && lines[*at].indent > indent {
-                        yaml_parse_block(lines, at, lines[*at].indent)?
+                        yaml_parse_block(lines, at, lines[*at].indent, depth + 1, nodes)?
                     } else {
                         Yaml::Scalar(String::new())
                     };
                     kv.push((key.to_string(), child));
                 } else {
-                    kv.push((key.to_string(), yaml_scalar(value)?));
+                    kv.push((key.to_string(), yaml_scalar(value, 0, nodes)?));
                 }
                 // Further keys of the same sequence item are indented under it.
                 while *at < lines.len() && lines[*at].indent > indent {
                     let child_indent = lines[*at].indent;
-                    let Yaml::Map(more) = yaml_parse_block(lines, at, child_indent)? else {
+                    let Yaml::Map(more) = yaml_parse_block(lines, at, child_indent, depth + 1, nodes)? else {
                         return Err("a sequence item mixes a value with a mapping".into());
                     };
+                    for (k, _) in &more {
+                        if !seen.insert(k.clone()) {
+                            return Err(format!("the key `{k}` is given twice"));
+                        }
+                    }
                     kv.extend(more);
                 }
                 v.push(Yaml::Map(kv));
             } else {
-                v.push(yaml_scalar(&rest)?);
+                v.push(yaml_scalar(&rest, 0, nodes)?);
             }
         }
         return Ok(Yaml::List(v));
     }
     let mut kv = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     while *at < lines.len() && lines[*at].indent == indent && !(lines[*at].text == "-" || lines[*at].text.starts_with("- ")) {
         let line = lines[*at].text.clone();
         let Some((key, value)) = yaml_split_key(&line) else {
             return Err(format!("`{line}` is not a key and a value"));
         };
+        yaml_key(&mut seen, key, nodes)?;
         *at += 1;
         if value.is_empty() {
             let child = if *at < lines.len() && lines[*at].indent > indent {
-                yaml_parse_block(lines, at, lines[*at].indent)?
+                yaml_parse_block(lines, at, lines[*at].indent, depth + 1, nodes)?
             } else {
                 Yaml::Scalar(String::new())
             };
             kv.push((key.to_string(), child));
         } else {
-            kv.push((key.to_string(), yaml_scalar(value)?));
+            kv.push((key.to_string(), yaml_scalar(value, 0, nodes)?));
         }
     }
     Ok(Yaml::Map(kv))
@@ -365,7 +411,8 @@ pub fn yaml_parse(text: &str) -> Result<Yaml, String> {
         return Ok(Yaml::Map(Vec::new()));
     }
     let indent = lines[0].indent;
-    let v = yaml_parse_block(&lines, &mut at, indent)?;
+    let mut nodes = 0usize;
+    let v = yaml_parse_block(&lines, &mut at, indent, 0, &mut nodes)?;
     if at != lines.len() {
         return Err(format!("`{}` is indented under nothing", lines[at].text));
     }
@@ -778,6 +825,12 @@ pub fn widget_package_validate(p: &WidgetPackage, canvas_w: i32, canvas_h: i32) 
             return Err(format!("`{field}` is longer than {WIDGET_PKG_TEXT_MAX} bytes"));
         }
     }
+    // (who a package says it is, shown in its frame's title, on its tile and on the trust page: every character seen)
+    for (field, text) in [("name", &p.name), ("author", &p.author)] {
+        if !identity_text_ok(text) {
+            return Err(format!("`{field}` holds a control character or one that is not seen"));
+        }
+    }
     if !semver_ok(&p.version) {
         return Err(format!("`version` (`{}`) is not a valid version", p.version));
     }
@@ -966,6 +1019,12 @@ pub fn widget_package_index_save(items: &[WidgetInstall]) -> i32 {
 /// install writes into the index is what is read back.
 pub const WIDGET_PKG_TEXT_MAX: usize = 1023;
 
+/// Whether a package's name or author shows every character it holds as itself: no control character, and none that
+/// draws nothing or turns the text's direction (crate::upload::unseen).
+pub fn identity_text_ok(s: &str) -> bool {
+    !s.chars().any(|c| c.is_control() || crate::upload::unseen(c))
+}
+
 fn json_get_str(text: &[u8], toks: &[JsonTok], obj: i32, key: &str) -> String {
     let v = json_get(text, toks, obj, key);
     if v < 0 {
@@ -985,7 +1044,7 @@ pub fn widget_package_index_load() -> Vec<WidgetInstall> {
     };
     let mut toks = vec![JsonTok::default(); 4096];
     let n = json_parse(&data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(&data, &toks[..n as usize]) {
         qlog!("packages: index.json did not parse");
         return Vec::new();
     }
@@ -1307,7 +1366,7 @@ pub fn widget_settings_load(id: &str, schema: &[WidgetSetting]) -> Vec<(String, 
     let Some(data) = read_file_max(&widget_settings_path(id), WIDGET_SETTINGS_FILE_MAX) else { return out };
     let mut toks = vec![JsonTok::default(); 2048];
     let n = json_parse(&data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(&data, &toks[..n as usize]) {
         return out;
     }
     let values = json_get(&data, &toks[..n as usize], 0, "values");
@@ -2093,8 +2152,9 @@ spec:
             assert_eq!(widget_package_validate(&at, 1860, 2480), Ok(()), "{field} of 1,023 bytes");
             let past = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(1024)))).unwrap();
             assert_eq!(widget_package_validate(&past, 1860, 2480), Err(format!("`{field}` is longer than 1023 bytes")), "{field} of 1,024 bytes");
-            let far = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(200_000)))).unwrap();
-            assert_eq!(widget_package_validate(&far, 1860, 2480), Err(format!("`{field}` is longer than 1023 bytes")), "{field} of 200,000 bytes");
+            // (one far longer is past the manifest reader's line limit, refused before any field is looked at)
+            let far = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(200_000))));
+            assert_eq!(far.err(), Some(format!("a line longer than {YAML_LINE_MAX} bytes")), "{field} of 200,000 bytes");
         }
         // What an install writes into the index is what is read back: the four at their longest, whole.
         let root = std::env::temp_dir().join(format!("grimoire-widgetpkg-texts-{}", std::process::id()));
@@ -2112,7 +2172,7 @@ spec:
         assert_eq!((read[0].name.as_str(), read[0].author.as_str(), read[0].description.as_str()), (long(1023).as_str(), long(1023).as_str(), long(1023).as_str()));
         assert_eq!(read[0].version, version(1023));
         // (and a manifest with a longer one leaves the index as it was)
-        let e = widget_package_install(&m.replace("id: com.example.test", "id: com.example.other").replace(&format!("description: {}", long(1023)), &format!("description: {}", long(255_000))), b"test", "", 1860, 2480).unwrap_err();
+        let e = widget_package_install(&m.replace("id: com.example.test", "id: com.example.other").replace(&format!("description: {}", long(1023)), &format!("description: {}", long(4000))), b"test", "", 1860, 2480).unwrap_err();
         assert_eq!(e, "`description` is longer than 1023 bytes");
         assert_eq!(widget_package_index_load(), read);
         widget_catalog_invalidate();

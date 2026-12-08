@@ -2863,6 +2863,7 @@ fn serve_in_child(c: usize, t: &Target) -> ! {
         // best effort
     }
     child_caps_apply(SHARE_CHILD_MARGIN); // (oom_score_adj 500 and RLIMIT_AS, childcaps.rs)
+    child_cpu_apply(SHARE_CHILD_CPU); // (and its processor time)
     #[cfg(feature = "sim")]
     {
         use std::os::unix::ffi::OsStrExt;

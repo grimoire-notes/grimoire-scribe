@@ -866,25 +866,44 @@ pub fn stroke_visible(p: &Page, i: usize, dpi: f32) -> bool {
 
 /// The tiles (MASK_TILE px, numbered row by row on a w x h page) a dry run of s's brush draws into.
 pub fn stroke_tiles(s: &Stroke, dpi: f32, w: i32, h: i32) -> Vec<u32> {
-    let mut on = tiles_new(w, h);
-    stroke_tiles_mark(&mut on, s, dpi, w, h);
-    tiles_listed(&on)
+    tiles_listed(&stroke_tile_bits(s, dpi, w, h))
 }
 
-/// One mark per MASK_TILE tile of a w x h page, numbered row by row, none set: what stroke_tiles_mark sets, so the
-/// tiles of any number of points and strokes take as many bytes as the page has tiles.
-fn tiles_new(w: i32, h: i32) -> Vec<bool> {
+/// stroke_tiles as tiles_new's bits: what lasso_carried keeps of each stroke it looks at (a bit a tile of the page,
+/// however many points the stroke has).
+fn stroke_tile_bits(s: &Stroke, dpi: f32, w: i32, h: i32) -> Vec<u64> {
+    let mut on = tiles_new(w, h);
+    stroke_tiles_mark(&mut on, s, dpi, w, h);
+    on
+}
+
+/// One bit per MASK_TILE tile of a w x h page, numbered row by row, none set: what stroke_tiles_mark sets, so the
+/// tiles of any number of points and strokes take an eighth of a byte for each tile the page has.
+fn tiles_new(w: i32, h: i32) -> Vec<u64> {
     let (cols, rows) = ((w.max(0) + MASK_TILE - 1) / MASK_TILE, (h.max(0) + MASK_TILE - 1) / MASK_TILE);
-    vec![false; cols as usize * rows as usize]
+    vec![0u64; (cols as usize * rows as usize).div_ceil(64)]
 }
 
 /// The tiles set in `on` (tiles_new's), ascending.
-fn tiles_listed(on: &[bool]) -> Vec<u32> {
-    on.iter().enumerate().filter(|&(_, &o)| o).map(|(k, _)| k as u32).collect()
+fn tiles_listed(on: &[u64]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for (k, &word) in on.iter().enumerate() {
+        let mut m = word;
+        while m != 0 {
+            out.push((k * 64) as u32 + m.trailing_zeros());
+            m &= m - 1;
+        }
+    }
+    out
+}
+
+/// Whether two of tiles_new's sets (of one page) share a tile.
+fn tiles_meet(a: &[u64], b: &[u64]) -> bool {
+    a.iter().zip(b).any(|(x, y)| x & y != 0)
 }
 
 /// Sets in `on` (tiles_new(w, h)'s) the tiles a dry run of s's brush draws into (stroke_tiles).
-fn stroke_tiles_mark(on: &mut [bool], s: &Stroke, dpi: f32, w: i32, h: i32) {
+fn stroke_tiles_mark(on: &mut [u64], s: &Stroke, dpi: f32, w: i32, h: i32) {
     let page = Rect { x: 0, y: 0, w, h };
     if (s.tool.0 as u32) >= TOOL_COUNT as u32 || w <= 0 || h <= 0 || !rect_overlaps(s.bbox, page) {
         return;
@@ -901,21 +920,11 @@ fn stroke_tiles_mark(on: &mut [bool], s: &Stroke, dpi: f32, w: i32, h: i32) {
         }
         for ty in r.y / MASK_TILE..=(r.y + r.h - 1) / MASK_TILE {
             let row = (ty * cols) as usize;
-            on[row + (r.x / MASK_TILE) as usize..=row + ((r.x + r.w - 1) / MASK_TILE) as usize].fill(true);
+            for k in row + (r.x / MASK_TILE) as usize..=row + ((r.x + r.w - 1) / MASK_TILE) as usize {
+                on[k >> 6] |= 1u64 << (k & 63);
+            }
         }
     }
-}
-
-fn meet(a: &[u32], b: &[u32]) -> bool {
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        match a[i].cmp(&b[j]) {
-            std::cmp::Ordering::Less => i += 1,
-            std::cmp::Ordering::Greater => j += 1,
-            std::cmp::Ordering::Equal => return true,
-        }
-    }
-    false
 }
 
 /// The erase strokes that go with selected ink `sel` (ascending): every one (markers aside) that came
@@ -927,7 +936,7 @@ pub fn lasso_carried(p: &Page, sel: &[usize], dpi: f32) -> Vec<usize> {
     let Some(&first) = sel.first() else { return Vec::new() };
     let floors = page_floors(p);
     let f = floors.as_deref();
-    let mut tiles: HashMap<usize, Vec<u32>> = HashMap::new();
+    let mut tiles: HashMap<usize, Vec<u64>> = HashMap::new();
     let mut out = Vec::new();
     for e in first + 1..p.strokes.len() {
         let es = &p.strokes[e];
@@ -935,7 +944,7 @@ pub fn lasso_carried(p: &Page, sel: &[usize], dpi: f32) -> Vec<usize> {
             continue;
         }
         let fe = floor_index(p, f, e);
-        let mut et: Option<Vec<u32>> = None;
+        let mut et: Option<Vec<u64>> = None;
         let mut go = false;
         for &s in sel {
             if s >= e {
@@ -944,9 +953,9 @@ pub fn lasso_carried(p: &Page, sel: &[usize], dpi: f32) -> Vec<usize> {
             if (s as i64) <= fe || !rect_overlaps(es.bbox, p.strokes[s].bbox) {
                 continue;
             }
-            let st = tiles.entry(s).or_insert_with(|| stroke_tiles(&p.strokes[s], dpi, p.w, p.h));
-            let et = et.get_or_insert_with(|| stroke_tiles(es, dpi, p.w, p.h));
-            if meet(st, et) {
+            let st = tiles.entry(s).or_insert_with(|| stroke_tile_bits(&p.strokes[s], dpi, p.w, p.h));
+            let et = et.get_or_insert_with(|| stroke_tile_bits(es, dpi, p.w, p.h));
+            if tiles_meet(st, et) {
                 go = true;
                 break;
             }
@@ -1461,12 +1470,25 @@ pub struct Placed {
     pub plain: usize,
 }
 
-/// lasso_place could not: the page has no free layer for a floor that needs one. `drawn` is the page rect
-/// the group's strokes before that floor were already drawn onto the canvas in: the caller draws it again
-/// from the page, or that ink would stay on screen without being on the page.
+/// lasso_place could not: the page has no free layer for a floor that needs one, or (`heavy`) the copies its floors
+/// need at once are past LASSO_ROOMS_MAX canvases or not to be had. `drawn` is the page rect the group's strokes
+/// before that floor were already drawn onto the canvas in: the caller draws it again from the page, or that ink
+/// would stay on screen without being on the page (empty when it was refused before anything was drawn).
 #[derive(Debug, PartialEq, Eq)]
 pub struct NoLayer {
     pub drawn: Rect,
+    pub heavy: bool,
+}
+
+/// The most canvases' worth of floor copies lasso_place holds at once. A copy goes once its floor's last stroke is
+/// drawn, so a group of layers erased one after another needs one at a time; the sum is reckoned before anything
+/// is drawn, and a group past it is refused whole.
+pub const LASSO_ROOMS_MAX: usize = 4;
+
+/// The strokes lasso_place puts down for group g at spot, before anything is drawn: what a paste weighs against the
+/// page (page_cost) before it places them.
+pub fn lasso_placed_strokes(g: &Group, spot: Spot, dpi: f32) -> Vec<Box<Stroke>> {
+    g.strokes.iter().map(|s| translated(s, spot, dpi)).collect()
 }
 
 /// The layers of 1 to 255 a page uses (on any stroke), joined to `busy` (those its history owns).
@@ -1674,6 +1696,43 @@ pub fn lasso_place(c: &mut Canvas, g: &Group, spot: Spot, seeds: &HashMap<u32, u
             0
         }
     };
+    // The copies the scoped floors need, reckoned before anything is drawn: each from its marker to its last stroke
+    // (where it goes), the most held at once summed, and past LASSO_ROOMS_MAX canvases the group is refused. (A floor
+    // that turns out plain below needs none: counted all the same.)
+    let mut last_of = [0usize; FLOOR_LAYERS];
+    let mut rect_of = [RECT_EMPTY; FLOOR_LAYERS];
+    for k in 0..t.len() {
+        let lg = scoped_to(&t, k) as usize;
+        if lg != 0 {
+            last_of[lg] = k;
+            rect_of[lg] = rect_union(rect_of[lg], rect_intersect(t[k].bbox, page));
+        }
+    }
+    {
+        let mut live = 0usize;
+        let mut most = 0usize;
+        let mut ends: Vec<(usize, usize)> = Vec::new();
+        for k in 0..t.len() {
+            if is_floor_marker(&t[k]) {
+                let lg = t[k].ext[1] as usize;
+                if lg != 0 && first_marker[lg] == k && last_of[lg] > k && !rect_is_empty(rect_of[lg]) {
+                    let n = rect_of[lg].w as usize * rect_of[lg].h as usize;
+                    live = live.saturating_add(n);
+                    most = most.max(live);
+                    ends.push((last_of[lg], n));
+                }
+            }
+            ends.retain(|&(e, n)| {
+                if e == k {
+                    live -= n;
+                }
+                e != k
+            });
+        }
+        if most > LASSO_ROOMS_MAX.saturating_mul(w.max(0) as usize * h.max(0) as usize) {
+            return Err(NoLayer { drawn: RECT_EMPTY, heavy: true });
+        }
+    }
     let mut used = *busy;
     used[0] = true;
     let mut out = Placed::default();
@@ -1722,11 +1781,14 @@ pub fn lasso_place(c: &mut Canvas, g: &Group, spot: Spot, seeds: &HashMap<u32, u
                 out.plain += 1;
                 continue;
             }
-            let Some(gl) = (1..FLOOR_LAYERS).find(|&x| !used[x]) else { return Err(NoLayer { drawn: out.drawn }) };
+            let Some(gl) = (1..FLOOR_LAYERS).find(|&x| !used[x]) else { return Err(NoLayer { drawn: out.drawn, heavy: false }) };
             used[gl] = true;
             new_layer[lg] = gl as u8;
             keep[k] = true;
-            let mut room = Vec::with_capacity((r.w * r.h) as usize);
+            let mut room = Vec::new();
+            if room.try_reserve_exact((r.w * r.h) as usize).is_err() {
+                return Err(NoLayer { drawn: out.drawn, heavy: true });
+            }
             for y in r.y..r.y + r.h {
                 let a = (y * c.stride + r.x) as usize;
                 room.extend_from_slice(&c.px[a..a + r.w as usize]);
@@ -1738,6 +1800,9 @@ pub fn lasso_place(c: &mut Canvas, g: &Group, spot: Spot, seeds: &HashMap<u32, u
         let lg = scoped_to(&t, k) as usize;
         if lg != 0 && new_layer[lg] != 0 {
             draw_stroke(c, &t[k], dpi, snap[lg].clone());
+            if last_of[lg] == k {
+                snap[lg] = None; // (its floor's last stroke: the copy goes)
+            }
         } else {
             draw_stroke(c, &t[k], dpi, paper_rest.clone());
         }

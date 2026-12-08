@@ -571,7 +571,7 @@ pub fn store_index_parse(data: &[u8], base: &str) -> Result<StoreIndex, String> 
     }
     let mut toks = vec![JsonTok::default(); INDEX_TOKENS];
     let n = json_parse(data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(data, &toks[..n as usize]) {
         return Err("The Store catalog is not valid JSON.".into());
     }
     let toks = &toks[..n as usize];

@@ -1766,8 +1766,12 @@ fn spacing_for(r: f32) -> f32 {
 /// along the path at spacing_for their radius, the spacing carried from segment to segment; a smaller dab is spaced
 /// closer but covers fewer pixels by more than that, so the bound holds at any pressure. strokes_work_bound uses it.
 pub fn brush_walk_work(r: f32, len: f64) -> f64 {
+    brush_walk_dabs(r, len) * dab_work(r)
+}
+/// How many dabs brush_walk_work counts: the first at the start, then one at each spacing_for(r) along the path.
+pub fn brush_walk_dabs(r: f32, len: f64) -> f64 {
     let r = if r.is_finite() { r.max(0.5) } else { 0.5 };
-    (len.max(0.0) / spacing_for(r) as f64 + 2.0) * dab_work(r)
+    len.max(0.0) / spacing_for(r) as f64 + 2.0
 }
 /// One dab's work as brush_walk_work counts it: the pixels of the square around a dab of radius r, and 32 more.
 fn dab_work(r: f32) -> f64 {
@@ -1787,7 +1791,11 @@ pub fn brush_gap_ms(prev_t: u32, t: u32) -> i64 {
 /// radius r (brush_max_radius, which counts the pool's growth), counted as brush_walk_work counts a dab. The dabs
 /// of the pen's way are brush_walk_work's: spaced by their own radius, the pool's growth with it.
 pub fn brush_pool_work(r: f32, ms: f64) -> f64 {
-    (ms.max(0.0) / POOL_STEP_MS as f64).floor() * dab_work(r)
+    brush_pool_dabs(ms) * dab_work(r)
+}
+/// How many still dabs brush_pool_work counts: one for every POOL_STEP_MS of the gaps.
+pub fn brush_pool_dabs(ms: f64) -> f64 {
+    (ms.max(0.0) / POOL_STEP_MS as f64).floor()
 }
 /// An upper bound on the work of the Spray's blots (spray_add) over a stroke of `samples` samples, drawn with pattern
 /// `tip` and params `p`, whose gaps (brush_gap_ms) sum to `ms` and whose way sums to `len`: the touch's blot, then all
@@ -1796,6 +1804,15 @@ pub fn brush_pool_work(r: f32, ms: f64) -> f64 {
 /// is owed past them is dropped, never laid); each blot counted as a dab of its farthest reach (spray_blot_reach_most)
 /// in the cloud's largest radius, as brush_walk_work counts a dab.
 pub fn brush_spray_work(tip: u8, p: &ToolParams, dpi: f32, ms: f64, len: f64, samples: usize) -> f64 {
+    let (blots, per) = spray_work_parts(tip, p, dpi, ms, len, samples);
+    blots * per
+}
+/// How many blots brush_spray_work counts (each as a dab).
+pub fn brush_spray_blots(tip: u8, p: &ToolParams, dpi: f32, ms: f64, len: f64, samples: usize) -> f64 {
+    spray_work_parts(tip, p, dpi, ms, len, samples).0
+}
+// brush_spray_work's blots and each one's work, as it multiplies them.
+fn spray_work_parts(tip: u8, p: &ToolParams, dpi: f32, ms: f64, len: f64, samples: usize) -> (f64, f64) {
     let dpi = if dpi > 50.0 && dpi < 2000.0 { dpi } else { 300.0 }; // (as brush_begin takes it)
     let (lo, hi) = (sane(p.size_min_mm, 0.1, 12.0, 0.3), sane(p.size_max_mm, 0.1, 12.0, 0.5));
     // brush_dab's radius: the width at a pressure between the two, grown by the tilt up to tilt_size, never below 0.5;
@@ -1804,7 +1821,7 @@ pub fn brush_spray_work(tip: u8, p: &ToolParams, dpi: f32, ms: f64, len: f64, sa
     let r_hi = (mm_to_px(lo.max(hi) * (1.0 + sane(p.tilt_size, 0.0, 4.0, 0.0)), dpi) * 0.5).max(0.5);
     let per_ms = (SPRAY_PER_MS * (1.0 + SPRAY_POOL_BOOST)) as f64;
     let owed = 1.0 + spray_rate(tip) as f64 * (ms.max(0.0) * per_ms + len.max(0.0) / r_lo as f64);
-    owed.min(SPRAY_BLOTS_MOST as f64 * samples as f64) * dab_work(spray_blot_reach_most(tip, r_hi, dpi))
+    (owed.min(SPRAY_BLOTS_MOST as f64 * samples as f64), dab_work(spray_blot_reach_most(tip, r_hi, dpi)))
 }
 
 /// The work a cell stroke with feel p and these points does (cells_add, point by point), counted exactly as
@@ -1815,6 +1832,13 @@ pub fn brush_spray_work(tip: u8, p: &ToolParams, dpi: f32, ms: f64, len: f64, sa
 /// strokes_work_bound uses it for cell strokes, whose reach (brush_max_radius) is not their dabs'.
 pub fn brush_cells_work(p: &ToolParams, pts: &[PenSample], dpi: f32) -> f64 {
     let pitch = brush_cell_pitch(p, dpi) as f64;
+    // (the side as the dab log has it: half the pitch in f32, doubled)
+    let side = fmla(2.0, (0.5 * pitch) as f32 as f64, 3.0);
+    brush_cells_count(p, pts, dpi) * fmla(side, side, 32.0)
+}
+/// How many cells brush_cells_work counts (each as a dab), a cell walked twice twice.
+pub fn brush_cells_count(p: &ToolParams, pts: &[PenSample], dpi: f32) -> f64 {
+    let pitch = brush_cell_pitch(p, dpi) as f64;
     let mut cells = if pts.is_empty() { 0.0f64 } else { 1.0 };
     for q in pts.windows(2) {
         if cells_bridged(&q[0], &q[1]) {
@@ -1822,9 +1846,7 @@ pub fn brush_cells_work(p: &ToolParams, pts: &[PenSample], dpi: f32) -> f64 {
             cells += di.abs().max(dj.abs()) as f64;
         }
     }
-    // (the side as the dab log has it: half the pitch in f32, doubled)
-    let side = fmla(2.0, (0.5 * pitch) as f32 as f64, 3.0);
-    cells * fmla(side, side, 32.0)
+    cells
 }
 
 // ---- cells (pixel art, issue #406: TIP_BALLPOINT_CELLS) ----

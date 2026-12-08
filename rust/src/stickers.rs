@@ -41,8 +41,9 @@ pub const STICKER_EXT: &str = ".qpg";
 /// it is placed, and a copy of what is under it while it is drawn.
 pub const STICKER_FLOORS_MAX: usize = 16;
 /// The most drawing work a sticker may take (page.rs strokes_work_bound, at the storage's dpi), read before anything is
-/// drawn: about twice the heaviest of 159 pages of handwriting measured (8.8e8). A sticker past it is "Too large for a
-/// sticker.": its tile crossed out and not placed, rather than the sheet held up while it draws.
+/// drawn: about twice the heaviest of 159 pages of handwriting measured (8.8e8, the same measured again for 2.4). A
+/// sticker past it is "Too large for a sticker.": its tile crossed out and not placed, rather than the sheet held up
+/// while it draws.
 pub const STICKER_WORK_MAX: f64 = 2e9;
 
 /// Why a sticker was not saved or placed.
@@ -293,7 +294,8 @@ fn header_strokes(buf: &[u8]) -> Option<u32> {
 /// A sticker file's bytes read back as a group (clip_group_parse, later safe-to-copy chunks passed over), with no
 /// links and no source whatever its `CLIP` chunk says, so placing it never adds a link. NewerPen when the page read
 /// holds fewer strokes than its header says: page_parse leaves out a stroke of a tool this version does not have, and
-/// a sticker placed so would have ink missing. TooLarge when drawing it would take more than STICKER_WORK_MAX. NotRead
+/// a sticker placed so would have ink missing. TooLarge when drawing it would take more than STICKER_WORK_MAX, or cost
+/// more than a page may (page.rs PAGE_COST_MAX). NotRead
 /// for anything else that does not read: larger than STICKER_MAX_BYTES, not a page of version 1 or 2, no `CLIP` chunk
 /// or one this version does not know (another format), a critical chunk after it, a box that is not the page's at the
 /// origin over some of what it shows (its ink, or pixel art's white runs), more than STICKER_FLOORS_MAX floor markers
@@ -303,7 +305,13 @@ pub fn sticker_parse(buf: &[u8]) -> Result<Group, StickerErr> {
         return Err(StickerErr::NotRead);
     }
     let ns = header_strokes(buf).ok_or(StickerErr::NotRead)?;
-    let mut g = clip_group_parse(buf, true).ok_or(StickerErr::NotRead)?;
+    let Some(mut g) = clip_group_parse(buf, true) else {
+        // (a page past the page caps or the drawing budget, which the page reader leaves without strokes: too large,
+        // not unreadable)
+        let mut p = None;
+        let heavy = page_deserialize_quiet(buf, &mut p) == 0 && p.is_some_and(|p| p.heavy);
+        return Err(if heavy { StickerErr::TooLarge } else { StickerErr::NotRead });
+    };
     if (g.strokes.len() as u64) < ns as u64 {
         return Err(StickerErr::NewerPen);
     }
@@ -319,7 +327,11 @@ pub fn sticker_parse(buf: &[u8]) -> Result<Group, StickerErr> {
     {
         return Err(StickerErr::NotRead);
     }
-    if strokes_work_bound(&g.strokes, store_dpi()) > STICKER_WORK_MAX {
+    // (and one that would cost more to draw than a whole page may, page.rs PAGE_COST_MAX, which no page could take:
+    // its tile is never drawn)
+    if strokes_work_bound(&g.strokes, store_dpi()) > STICKER_WORK_MAX
+        || page_cost_with(&page_new(g.w, g.h, PAPER_BLANK), &g.strokes, store_dpi()) > PAGE_COST_MAX
+    {
         return Err(StickerErr::TooLarge);
     }
     g.links.clear();
@@ -718,33 +730,82 @@ mod tests {
     }
 
     // A sticker whose drawing would take more than STICKER_WORK_MAX (page.rs strokes_work_bound) is TooLarge, found
-    // from its points before anything is drawn: a few broad charcoal strokes back and forth across a large box, a few
-    // KB of file. The heaviest real page measured is well under the cap.
+    // from its points before anything is drawn: broad strokes back and forth across a large box, a few KB of file. The
+    // heaviest real page measured is well under the cap. With the ballpoint (whose pixels weigh what they cover) it is
+    // the cap alone that refuses it; with the charcoal, past it, the page reader finds it too heavy to show first, and
+    // it is TooLarge all the same.
     #[test]
     fn a_sticker_too_heavy_to_draw_is_refused_before_it_draws() {
-        let mut prm = ToolParams::default();
-        tool_params_default(TOOL_CHARCOAL, &mut prm);
-        (prm.size_min_mm, prm.size_max_mm) = (12.0, 12.0);
-        let heavy = |n: usize| {
-            let mut s = stroke_new(TOOL_CHARCOAL, &prm, 3);
+        let heavy = |tool: ToolKind, n: usize| {
+            let mut prm = ToolParams::default();
+            tool_params_default(tool, &mut prm);
+            (prm.size_min_mm, prm.size_max_mm) = (12.0, 12.0);
+            let mut s = stroke_new(tool, &prm, 3);
             for k in 0..n {
                 let x = if k % 2 == 0 { 50.0 } else { 3950.0 };
                 stroke_append(&mut s, &PenSample { x, y: 50.0 + (k % 300) as f32 * 10.0, pressure: 1.0, ..Default::default() }, DPI);
             }
-            let g = Group { w: 4000, h: 4000, strokes: vec![s], box_: Rect { x: 0, y: 0, w: 4000, h: 4000 }, ink: 1, ..Default::default() };
-            clipboard_bytes(&g).unwrap()
+            Group { w: 4000, h: 4000, strokes: vec![s], box_: Rect { x: 0, y: 0, w: 4000, h: 4000 }, ink: 1, ..Default::default() }
         };
-        let light = heavy(2);
-        assert!(sticker_parse(&light).is_ok());
-        let bytes = heavy(400);
+        assert!(sticker_parse(&clipboard_bytes(&heavy(TOOL_BALLPOINT, 2)).unwrap()).is_ok());
+        let mut n = 2;
+        while strokes_work_bound(&heavy(TOOL_BALLPOINT, n).strokes, DPI) <= STICKER_WORK_MAX {
+            n += 40;
+        }
+        let pen = heavy(TOOL_BALLPOINT, n);
+        let blank = page_new(4000, 4000, PAPER_BLANK);
+        assert!(page_cost_with(&blank, &pen.strokes, DPI) <= PAGE_COST_MAX, "within a page's budget: the cap alone refuses it");
+        let bytes = clipboard_bytes(&pen).unwrap();
         assert!(bytes.len() < 64 << 10);
-        let mut out = None;
-        assert_eq!(page_deserialize_quiet(&bytes, &mut out), 0);
-        assert!(strokes_work_bound(&out.unwrap().strokes, store_dpi()) > STICKER_WORK_MAX);
+        assert_eq!(sticker_parse(&bytes).err(), Some(StickerErr::TooLarge));
+        let charcoal = heavy(TOOL_CHARCOAL, 400);
+        assert!(strokes_work_bound(&charcoal.strokes, DPI) > STICKER_WORK_MAX);
+        let bytes = clipboard_bytes(&charcoal).unwrap();
         let t = std::time::Instant::now();
         assert_eq!(sticker_parse(&bytes).err(), Some(StickerErr::TooLarge));
         assert!(t.elapsed().as_secs() < 5, "refused from its points, not drawn");
         assert_eq!(sticker_err_text(StickerErr::TooLarge), "Too large for a sticker.");
+    }
+
+    // A sticker within STICKER_WORK_MAX that would still cost more to draw than a whole page may (page.rs
+    // PAGE_COST_MAX: the pencil's grain weighs more than its pixels, and each point and dab has its share) is TooLarge
+    // too: no page could take it, and its tile is never drawn.
+    #[test]
+    fn a_sticker_past_a_pages_drawing_budget_is_refused_before_it_draws() {
+        let mut g = Group { w: 4000, h: 4000, box_: Rect { x: 0, y: 0, w: 4000, h: 4000 }, ..Default::default() };
+        let blank = page_new(4000, 4000, PAPER_BLANK);
+        // broad pencil strokes up to just under the work cap
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_PENCIL, &mut prm);
+        (prm.size_min_mm, prm.size_max_mm) = (6.0, 6.0);
+        let mut k = 0u32;
+        while strokes_work_bound(&g.strokes, DPI) < STICKER_WORK_MAX * 0.95 {
+            let mut s = stroke_new(TOOL_PENCIL, &prm, 3 + k);
+            let y = 50.0 + (k % 390) as f32 * 10.0;
+            stroke_append(&mut s, &PenSample { x: 50.0, y, pressure: 1.0, ..Default::default() }, DPI);
+            stroke_append(&mut s, &PenSample { x: 600.0, y, pressure: 1.0, t_ms: 8, ..Default::default() }, DPI);
+            g.strokes.push(s);
+            k += 1;
+        }
+        // then fine dots of many points each, which weigh little in pixels and much in points
+        tool_params_default(TOOL_FINELINER, &mut prm);
+        while page_cost_with(&blank, &g.strokes, DPI) <= PAGE_COST_MAX {
+            let mut s = stroke_new(TOOL_FINELINER, &prm, 3 + k);
+            for j in 0..20_000u32 {
+                stroke_append(&mut s, &PenSample { x: 2000.0 + (j % 2) as f32 * 0.5, y: 2000.0, pressure: 0.5, t_ms: j, ..Default::default() }, DPI);
+            }
+            g.strokes.push(s);
+            k += 1;
+        }
+        g.ink = g.strokes.len();
+        assert!(strokes_work_bound(&g.strokes, DPI) <= STICKER_WORK_MAX, "within the work cap: the budget alone refuses it");
+        assert!(g.strokes.iter().map(|s| s.pts.len()).sum::<usize>() <= PAGE_POINTS_MAX, "and within the point cap");
+        let bytes = clipboard_bytes(&g).unwrap();
+        assert!(bytes.len() <= STICKER_MAX_BYTES);
+        assert_eq!(sticker_parse(&bytes).err(), Some(StickerErr::TooLarge));
+        g.strokes.truncate(g.strokes.len() / 2);
+        g.ink = g.strokes.len();
+        assert!(sticker_parse(&clipboard_bytes(&g).unwrap()).is_ok());
     }
 
     // Rename (the Stickers sheet's Edit): through the storage layer, Files' rules for a name, a name another sticker

@@ -399,24 +399,35 @@ pub fn nav_links_lines(links: &[NavLink]) -> String {
     text
 }
 /// nav_links_lines read back, strictly: None if any line does not parse, an area or outline has no
-/// link before it, or an outline is not within its area.
+/// link before it, an outline is not within its area, or there are more than NAV_LINKS_MAX links. Each area and
+/// outline finds its link at once (the last before it with its page and seed, as a search back from it would).
 pub fn nav_links_from_lines(text: &str) -> Option<Vec<NavLink>> {
+    use std::collections::HashMap;
     let mut out: Vec<NavLink> = Vec::new();
+    // (per page and seed: the last link read, and the last given an area)
+    let mut last: HashMap<(u32, u32), usize> = HashMap::new();
+    let mut last_area: HashMap<(u32, u32), usize> = HashMap::new();
     for line in text.lines() {
         let b = line.as_bytes();
         if line.is_empty() {
             continue;
         }
         if let Some((pid, seed, target)) = link_parse(b) {
+            if out.len() >= NAV_LINKS_MAX as usize {
+                return None;
+            }
             let mut l = NavLink { pid, seed, ..Default::default() };
             l.target.set(target);
+            last.insert((pid, seed), out.len());
             out.push(l);
         } else if let Some((pid, seed, r)) = area_parse(b) {
-            let l = out.iter_mut().rev().find(|l| l.pid == pid && l.seed == seed)?;
+            let i = *last.get(&(pid, seed))?;
+            let l = &mut out[i];
             l.area = r;
             l.has_area = true;
+            last_area.insert((pid, seed), i);
         } else if let Some((pid, seed, o)) = outline_parse(b) {
-            let l = out.iter_mut().rev().find(|l| l.pid == pid && l.seed == seed && l.has_area)?;
+            let l = &mut out[*last_area.get(&(pid, seed))?];
             if !o.within(l.area) {
                 return None;
             }

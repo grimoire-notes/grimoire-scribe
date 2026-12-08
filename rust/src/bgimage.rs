@@ -132,7 +132,7 @@ pub fn bgimage_drawable(data: &[u8], w: &mut i32, h: &mut i32, why: &mut &'stati
     if len < 8 || data[..8] != PNG_SIG {
         return -1;
     }
-    if check_within(data, len, BG_UI_DECODE_BUDGET, w, h, &mut cost, why) != 0 {
+    if png_check_within(data, BG_UI_DECODE_BUDGET, w, h, &mut cost, why) != 0 {
         return -1;
     }
     *why = "bigger than any page";
@@ -686,6 +686,149 @@ pub fn bgimage_check(data: &[u8], file_len: usize, w: &mut i32, h: &mut i32, why
     check_within(data, file_len, BG_DECODE_BUDGET, w, h, &mut cost, why)
 }
 
+/// bgimage_check for a whole PNG file, read in pure Rust (crate::pngread: what the UI process and the jobs it forks
+/// read a picture with, never stb_image): a PNG of at most BG_MAX_PIXELS and 8192 px a side, decoding within
+/// BG_DECODE_BUDGET. 0 with its size, or -1 and why.
+pub fn bgimage_check_png(data: &[u8], w: &mut i32, h: &mut i32, why: &mut &'static str) -> i32 {
+    let mut cost = 0usize;
+    png_check_within(data, BG_DECODE_BUDGET, w, h, &mut cost, why)
+}
+
+// check_within for a whole PNG file, without C: its header read, nothing decoded. A picture is taken or refused as
+// check_within took or refused it, for the same reasons in the same words: the header as crate::pngread reads it (or,
+// for an iPhone PNG, whose CgBI chunk the C took and then could not decode, its IHDR alone: drawn white, as before), and
+// the memory reckoned as bgimage_decode_cost reckons a PNG's (png_cost, from the header; pngread's own reckoning is
+// lower, so whatever this takes it decodes).
+fn png_check_within(data: &[u8], budget: usize, w: &mut i32, h: &mut i32, cost: &mut usize, why: &mut &'static str) -> i32 {
+    *why = "not a PNG, JPEG or PNM picture of at most 8192 pixels a side";
+    let len = data.len();
+    let Some((x, y, n)) = png_head(data) else {
+        return -1;
+    };
+    if (x as i64) * (y as i64) > BG_MAX_PIXELS {
+        *why = "more than 40 megapixels";
+        return -1;
+    }
+    *cost = if len <= budget { png_cost(data, len, x as usize, y as usize, n) } else { 0 };
+    if *cost == 0 {
+        return -1;
+    }
+    *cost += 64 << 10; // (as bgimage_decode_cost counts the decoder's own state)
+    if *cost > budget - len {
+        *why = "too big to decode in the memory Grimoire gives a picture (a 16-bit or progressive one this size)";
+        return -1;
+    }
+    *w = x;
+    *h = y;
+    0
+}
+
+// A PNG's size and the channels the earlier reader's header gave (the file's own; a palette's 3, or 4 with a
+// transparency chunk before its data): crate::pngread's header, past 40 megapixels too (check_within says so in its
+// own words), or an iPhone PNG's IHDR. None for anything else, or past 8192 pixels a side.
+fn png_head(data: &[u8]) -> Option<(i32, i32, i32)> {
+    let be = |d: &[u8], at: usize| u32::from_be_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]);
+    if data.len() < 33 || data[..8] != PNG_SIG {
+        return None;
+    }
+    let file_n = |color: u8| (if color & 2 != 0 { 3 } else { 1 }) + i32::from(color & 4 != 0);
+    if &data[12..16] == b"IHDR" {
+        let (x, y, color) = (be(data, 16), be(data, 20), data[25]);
+        if x < 1 || y < 1 || x > STBI_MAX_DIMENSIONS as u32 || y > STBI_MAX_DIMENSIONS as u32 {
+            return None;
+        }
+        if (x as i64) * (y as i64) > BG_MAX_PIXELS {
+            // (pngread takes no header this large; the size is all that is said of it)
+            return matches!(color, 0 | 2 | 3 | 4 | 6).then_some((x as i32, y as i32, if color == 3 { 3 } else { file_n(color) }));
+        }
+        let head = crate::pngread::pngread_head(data)?;
+        return Some((head.w, head.h, if color == 3 { head.n } else { file_n(color) }));
+    }
+    // An iPhone PNG: its CgBI chunk, then an IHDR the earlier reader took (and never decoded).
+    if &data[12..16] != b"CgBI" {
+        return None;
+    }
+    let at = 8usize.checked_add(12)?.checked_add(be(data, 8) as usize)?;
+    if data.len() < at + 25 || &data[at + 4..at + 8] != b"IHDR" || be(data, at) != 13 {
+        return None;
+    }
+    let ih = &data[at + 8..];
+    let (x, y, depth, color) = (be(ih, 0), be(ih, 4), ih[8], ih[9]);
+    let depth_ok = match color {
+        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
+        3 => matches!(depth, 1 | 2 | 4 | 8),
+        2 | 4 | 6 => matches!(depth, 8 | 16),
+        _ => false,
+    };
+    if !depth_ok || ih[10] != 0 || ih[11] != 0 || ih[12] > 1 || x < 1 || y < 1 || x > STBI_MAX_DIMENSIONS as u32 || y > STBI_MAX_DIMENSIONS as u32 {
+        return None;
+    }
+    Some((x as i32, y as i32, if color == 3 { 3 } else { file_n(color) }))
+}
+
+// A picture's samples (n a pixel, as load_within's) made what bgimage_decode hands back, in place: transparency over
+// white, and one channel when no pixel has colour. Returns the channels kept (1 or 3); the first w * h * that bytes
+// are the picture.
+fn compose_samples(px: &mut [u8], w: i32, h: i32, n: i32) -> i32 {
+    let np = (w as usize) * (h as usize);
+    let mut ch = if n >= 3 { 3 } else { 1 };
+    // Transparency over white, in place (each pixel moves to a lower or the same offset).
+    if n == 2 {
+        for i in 0..np {
+            px[i] = over_white(px[2 * i] as i32, px[2 * i + 1] as i32);
+        }
+    } else if n == 4 {
+        for i in 0..np {
+            let a = px[4 * i + 3] as i32;
+            for k in 0..3 {
+                px[3 * i + k] = over_white(px[4 * i + k] as i32, a);
+            }
+        }
+    }
+    if ch == 3 {
+        let mut gray = true;
+        let mut i = 0;
+        while i < np && gray {
+            gray = px[3 * i] == px[3 * i + 1] && px[3 * i + 1] == px[3 * i + 2];
+            i += 1;
+        }
+        if gray {
+            for i in 0..np {
+                px[i] = px[3 * i];
+            }
+            ch = 1;
+        }
+    }
+    ch
+}
+
+/// bgimage_decode for a PNG, read in pure Rust (crate::pngread) within `budget` bytes, the data's own included: the
+/// same picture bgimage_decode makes of it (the same samples, composed the same way). 0; -1 and why when the picture
+/// is at fault; -2 when the memory was not there.
+pub fn bgimage_decode_png(data: &[u8], budget: usize, out: &mut BgPicture, why: &mut &'static str) -> i32 {
+    *out = BgPicture::default();
+    let (mut w, mut h, mut cost) = (0, 0, 0usize);
+    if png_check_within(data, budget, &mut w, &mut h, &mut cost, why) != 0 {
+        return -1;
+    }
+    let (mut px, w, h, n) = match crate::pngread::pngread_samples(data, budget - data.len()) {
+        Ok(d) => d,
+        Err(crate::pngread::PngErr::Bad(r)) => {
+            *why = r;
+            return -1;
+        }
+        Err(crate::pngread::PngErr::Memory) => {
+            *why = "out of memory";
+            return -2;
+        }
+    };
+    let ch = compose_samples(&mut px, w, h, n);
+    px.truncate((w as usize) * (h as usize) * ch as usize);
+    px.shrink_to_fit();
+    *out = BgPicture { px, w, h, ch };
+    0
+}
+
 // A channel over white by its alpha.
 #[inline]
 fn over_white(v: i32, a: i32) -> u8 {
@@ -748,37 +891,7 @@ fn decode_within(data: &[u8], budget: usize, out: &mut BgPicture, why: &mut &'st
         Err(rc) => return rc,
     };
     let np = (w as usize) * (h as usize);
-    let mut ch = if n >= 3 { 3 } else { 1 };
-    {
-        let px = px.bytes();
-        // Transparency over white, in place (each pixel moves to a lower or the same offset).
-        if n == 2 {
-            for i in 0..np {
-                px[i] = over_white(px[2 * i] as i32, px[2 * i + 1] as i32);
-            }
-        } else if n == 4 {
-            for i in 0..np {
-                let a = px[4 * i + 3] as i32;
-                for k in 0..3 {
-                    px[3 * i + k] = over_white(px[4 * i + k] as i32, a);
-                }
-            }
-        }
-        if ch == 3 {
-            let mut gray = true;
-            let mut i = 0;
-            while i < np && gray {
-                gray = px[3 * i] == px[3 * i + 1] && px[3 * i + 1] == px[3 * i + 2];
-                i += 1;
-            }
-            if gray {
-                for i in 0..np {
-                    px[i] = px[3 * i];
-                }
-                ch = 1;
-            }
-        }
-    }
+    let ch = compose_samples(px.bytes(), w, h, n);
     // (The C shrinks the block with realloc; the Rust keeps the picture in a Vec, copied from it.)
     let keep = np * ch as usize;
     let mut v: Vec<u8> = Vec::new();
@@ -1489,13 +1602,14 @@ fn decode_kept(nb: &str, id: u32, why: &mut &'static str) -> Option<BgPicture> {
     let (mut w, mut h) = (0, 0);
     let mut cost = 0usize;
     let mut p = BgPicture::default();
+    // (read in pure Rust, crate::pngread: no C parses a notebook's picture in the UI process or the jobs it forks)
     if data.len() < 8 || data[..8] != PNG_SIG {
         *why = "not a PNG";
-    } else if check_within(&data, data.len(), BG_UI_DECODE_BUDGET, &mut w, &mut h, &mut cost, why) != 0 {
+    } else if png_check_within(&data, BG_UI_DECODE_BUDGET, &mut w, &mut h, &mut cost, why) != 0 {
         // (*why says what)
     } else if w > 6000 || h > 6000 {
         *why = "bigger than any page";
-    } else if decode_within(&data, BG_UI_DECODE_BUDGET, &mut p, why) == 0 {
+    } else if bgimage_decode_png(&data, BG_UI_DECODE_BUDGET, &mut p, why) == 0 {
         return Some(p);
     }
     None

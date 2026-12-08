@@ -645,7 +645,7 @@ pub fn annotate_png_check(data: &[u8], w: &mut i32, h: &mut i32, why: &mut &'sta
         *why = "damaged (something after its end)";
         return -1;
     }
-    bgimage_check(data, len, w, h, why) // a picture Grimoire takes: its size, what it takes to decode
+    bgimage_check_png(data, w, h, why) // a picture Grimoire takes: its size, what it takes to decode (read in pure Rust)
 }
 
 // ---- at startup ----

@@ -394,6 +394,8 @@ pub fn bg_detach_rest() {
         child_setup(jobs.iter().any(|j| is_import(j.kind)));
         // (the detached child runs the jobs left, the biggest margin of them)
         child_caps_apply(jobs.iter().map(|j| child_margin(j.kind)).max().unwrap_or(0));
+        // (the processor time of every job it runs, one after another)
+        child_cpu_apply(jobs.iter().map(|j| child_cpu_budget(j.kind)).sum::<u64>().max(1));
         // Wait for the running export first (it writes the same folder).
         // SAFETY: kill with signal 0 only checks that the process exists.
         while running > 0 && unsafe { libc::kill(running, 0) } == 0 {
@@ -850,6 +852,7 @@ fn start_job(j: Job, extra: bool) -> bool {
         child_stops_by_default(&was);
         child_setup(is_import(j.kind));
         child_caps_apply(child_margin(j.kind)); // (oom_score_adj 500 and RLIMIT_AS, childcaps.rs)
+        child_cpu_apply(child_cpu_budget(j.kind)); // (and its processor time)
         pdf_cache_sweep_due(); // (once a day: the PDF cache's records of deleted notebooks, the mirror on or off)
         #[cfg(feature = "sim")]
         {
