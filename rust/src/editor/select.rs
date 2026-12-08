@@ -2644,6 +2644,24 @@ fn spliced_history(sp: Spliced, idx: &[usize], removed: Vec<Box<Stroke>>) -> (Ve
 // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a move or a paste in Select mode was
 // refused, as the page holds the most moved groups it can.
 const TOO_MANY_LAYERS: &str = n_("Too many moved groups on this page: paste elsewhere.");
+// TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a paste, a sticker or a move in Select mode
+// was refused before anything was drawn, as the page with it would hold more than Grimoire can draw.
+const TOO_HEAVY_TO_PLACE: &str = n_("Too much to draw on this page: paste elsewhere.");
+
+/// Whether group g, put down at spot, keeps the open page within its caps (store.rs PAGE_STROKES_MAX, PAGE_POINTS_MAX,
+/// PAGE_STROKE_POINTS_MAX) and its drawing within PAGE_COST_MAX, reckoned from the strokes it would put down, before
+/// any is drawn.
+fn place_fits(page: &Page, g: &Group, spot: Spot) -> bool {
+    let points = |v: &[Box<Stroke>]| v.iter().map(|s| s.pts.len()).sum::<usize>();
+    if page.strokes.len() + g.strokes.len() > PAGE_STROKES_MAX
+        || points(&page.strokes) + points(&g.strokes) > PAGE_POINTS_MAX
+        || g.strokes.iter().any(|s| s.pts.len() > PAGE_STROKE_POINTS_MAX)
+    {
+        return false;
+    }
+    let dpi = store_dpi();
+    page_cost_with(page, &lasso_placed_strokes(g, spot, dpi), dpi) <= PAGE_COST_MAX
+}
 
 /// The drag released: the selection moves by (dx, dy), one undo step (Move: the ink off its place, the
 /// group at the end of the page with its erasing, carried link areas moved).
@@ -2816,7 +2834,7 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
             s.sel.drag = (0, 0);
             draw_page(a, rect_union(dirty, e.drawn));
             step_end(ed(a), RECT_EMPTY);
-            app_toast(a, tr(TOO_MANY_LAYERS), 3000);
+            app_toast(a, tr(if e.heavy { TOO_HEAVY_TO_PLACE } else { TOO_MANY_LAYERS }), 3000);
             return Err(Some(src));
         }
     };
@@ -3373,6 +3391,11 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
     // scaled down to fit this page (a group larger than it): its widths with its points, as a resize scales
     // them (spot.scale is 1 for a paste that fits: no change)
     lasso_scale_widths(&mut gl, spot.scale);
+    // (the page with it, weighed before anything is drawn, linked or saved: past a page's caps it is refused whole)
+    if !place_fits(page, &gl, spot) {
+        app_toast(a, tr(TOO_HEAVY_TO_PLACE), 3000);
+        return false;
+    }
     let mut index_left = false;
     if g.src_nb != here {
         gl.links.retain(|l| {
@@ -3424,7 +3447,7 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
             // (the group's ink drawn before the refusal is not on the page: drawn again from it)
             draw_page(a, e.drawn);
             step_end(ed(a), RECT_EMPTY);
-            app_toast(a, tr(TOO_MANY_LAYERS), 3000);
+            app_toast(a, tr(if e.heavy { TOO_HEAVY_TO_PLACE } else { TOO_MANY_LAYERS }), 3000);
             return false;
         }
     };
@@ -3648,6 +3671,59 @@ pub(super) fn sel_control_point(s: &EditorState, name: &str) -> Option<(f32, f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Wide pencil strokes across a 1860 x 2480 page (each a few hundredths of the budget) until its drawing cost
+    // (page_cost) is past `to`.
+    fn costly(p: &mut Page, to: f64, seed: u32) {
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_PENCIL, &mut prm);
+        (prm.size_min_mm, prm.size_max_mm) = (6.0, 6.0);
+        let mut k = 0u32;
+        while page_cost(p, 300.0) < to {
+            let mut s = stroke_new(TOOL_PENCIL, &prm, seed + k);
+            for j in 0..8u32 {
+                let x = if j % 2 == 0 { 40.0 } else { 1820.0 };
+                stroke_append(&mut s, &PenSample { x, y: 40.0 + ((j + k * 7) % 60) as f32 * 40.0, pressure: 1.0, t_ms: j * 8, ..Default::default() }, 300.0);
+            }
+            page_add(p, s);
+            k += 1;
+        }
+    }
+
+    fn group_of(p: &Page) -> Group {
+        let strokes: Vec<Box<Stroke>> = p.strokes.clone();
+        let box_ = strokes.iter().fold(RECT_EMPTY, |b, s| rect_union(b, s.bbox));
+        Group { w: p.w, h: p.h, ink: strokes.len(), strokes, box_, ..Default::default() }
+    }
+
+    // A paste or a sticker is weighed before anything is drawn (place_fits): one that would take the page past its
+    // drawing budget (PAGE_COST_MAX) or its stroke and point caps is refused; the same group on a page with room for
+    // it is placed.
+    #[test]
+    fn a_placement_past_the_pages_budget_is_refused_before_it_is_drawn() {
+        store_set_device(300.0, 1860, 2480);
+        let at = Spot { dx: 0.0, dy: 0.0, scale: 1.0 };
+        let mut page = page_new(1860, 2480, PAPER_BLANK);
+        costly(&mut page, PAGE_COST_MAX * 0.7, 3);
+        let mut src = page_new(1860, 2480, PAPER_BLANK);
+        costly(&mut src, PAGE_COST_MAX * 0.4, 900);
+        let g = group_of(&src);
+        assert!(!place_fits(&page, &g, at), "70% and 40% of the budget: refused");
+        assert!(place_fits(&page_new(1860, 2480, PAPER_BLANK), &g, at), "on a blank page: placed");
+        let mut small = page_new(1860, 2480, PAPER_BLANK);
+        costly(&mut small, PAGE_COST_MAX * 0.05, 1900);
+        assert!(place_fits(&page, &group_of(&small), at));
+        // strokes past the cap, however light
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_FINELINER, &mut prm);
+        let mut dots = page_new(1860, 2480, PAPER_BLANK);
+        for k in 0..=PAGE_STROKES_MAX as u32 {
+            let mut s = stroke_new(TOOL_FINELINER, &prm, k);
+            stroke_append(&mut s, &PenSample { x: 100.0, y: 100.0, pressure: 0.5, ..Default::default() }, 300.0);
+            dots.strokes.push(s);
+        }
+        assert!(!place_fits(&page_new(1860, 2480, PAPER_BLANK), &group_of(&dots), at));
+    }
 
     // The bar under a selection on a w x h screen at 300 dpi (every Scribe's), laid out as sel_draw lays it out.
     fn bar_on(w: i32, h: i32) -> App {

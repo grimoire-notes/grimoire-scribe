@@ -1632,10 +1632,11 @@ mod tests {
         let ordinary = fetched(&mut a, "name: Test\nhello\n");
         assert_eq!(ordinary, "`hello` is not a key and a value");
         assert!(drawn(&mut a, &ordinary) != drawn(&mut a, &ordinary[..ordinary.len() - 1]), "an ordinary error");
-        // A line of 99,000 bytes, of characters of one, two, three and four bytes: the error quotes it whole, and the
-        // view shows the error's first `n` bytes, the most that are at most 256 and end between two characters.
+        // A line of 3,960 bytes (within the manifest reader's YAML_LINE_MAX), of characters of one, two, three and four
+        // bytes: the error quotes it whole, and the view shows the error's first `n` bytes, the most that are at most
+        // 256 and end between two characters.
         for (ch, n) in [("a", 256), ("\u{e9}", 255), ("\u{20ac}", 256), ("\u{1d11e}", 253)] {
-            let line = ch.repeat(99_000 / ch.len());
+            let line = ch.repeat(3_960 / ch.len());
             let error = fetched(&mut a, &format!("name: Test\n{line}\n"));
             assert!(error == format!("`{line}` is not a key and a value"), "{ch}: {} bytes", error.len());
             let shown = drawn(&mut a, &error);

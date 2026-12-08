@@ -127,6 +127,20 @@
   or gesture set to tool:fountain). The Ink pen's icon is a quill. New text "Spray": Spanish "Aerosol"; Polish and
   Japanese show it in English until their translator's text comes.
 
+- **Hardening: bounded cost for received content** (#423). A page's drawing cost is bounded before it is drawn: a
+  page past what Grimoire can draw (a file over 16 MB, more than 20,000 strokes or about a million points, or more
+  drawing than its budget) opens as its paper with a note, Too heavy to show, read-only, and its file stays as it is.
+  The limits are several times the heaviest real pages, so every page you drew opens and draws as before. A paste or
+  a sticker that would take a page past them is refused before anything is drawn. If Grimoire stops while opening a
+  page, the next start holds that page back: it shows Not opened with Open anyway, instead of opening by itself again
+  (a Library card shows its paper until its notebook is opened). A notebook's pictures, the pages KOReader sends and
+  its sleep picture are read by a PNG reader written in Rust, with the same pixels as before. Package manifests,
+  package lists and the Store's catalog are refused when they nest too deep, run too long or give a key twice, and a
+  package's name and author must show every character they hold. Background work and Share's rendering have a
+  processor-time limit; the Library keeps at most 32 MB of cards in memory. SECURITY.md says how to report a
+  vulnerability privately. New texts: Too heavy to show, Not opened, Open anyway and three messages; they show in
+  English until their translations come.
+
 <!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
 ## 2.3.1 (2026-12-01)

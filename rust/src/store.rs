@@ -3035,7 +3035,7 @@ pub fn store_redo_add_pages(nb: &mut NotebookInfo, u: &PageAddUndo) -> i32 {
     for &pid in &u.added {
         work_pump(); // (each page is an fsync'd write, as the batch's were)
         let path = page_path(nb, pid);
-        match read_file(&path) {
+        match read_file_max(&path, PAGE_FILE_MAX) {
             Some(d) if d == u.blank => continue,
             Some(_) => bail!(),
             None if !nothing_at(&path) => bail!(),
@@ -3106,7 +3106,7 @@ pub fn store_page_paper(nb: &NotebookInfo, index: i32) -> PaperKind {
 pub fn store_added_pages_untouched(nb: &NotebookInfo, u: &PageAddUndo) -> bool {
     u.added.iter().all(|&pid| {
         let path = page_path(nb, pid);
-        match read_file(&path) {
+        match read_file_max(&path, PAGE_FILE_MAX) {
             Some(d) => d == u.blank,
             None => nothing_at(&path),
         }
@@ -3174,7 +3174,7 @@ pub fn store_duplicate_page(nb: &mut NotebookInfo, index: i32, at: i32) -> i32 {
             return -1;
         }
     }
-    let mut data: Option<Vec<u8>> = if missing { None } else { read_file(&path) };
+    let mut data: Option<Vec<u8>> = if missing { None } else { read_file_max(&path, PAGE_FILE_MAX) };
     let mut p: Option<Box<Page>> = None;
     // Only an absent page means blank. A read error or damaged file must not look like a
     // successful blank copy; a newer page that reads as read-only is copied byte for byte.
@@ -3453,7 +3453,7 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
         if st.as_ref().is_err() && !missing || st.as_ref().is_ok_and(|m| !m.is_file()) {
             bail!();
         }
-        let mut data: Option<Vec<u8>> = if missing { None } else { read_file(&path) };
+        let mut data: Option<Vec<u8>> = if missing { None } else { read_file_max(&path, PAGE_FILE_MAX) };
         let mut p: Option<Box<Page>> = None;
         if !missing {
             let whole = matches!((&data, &st), (Some(d), Ok(m)) if m.size() == d.len() as u64);
@@ -3643,7 +3643,11 @@ fn load_page_with(
     let pid = nb.page_ids[index as usize];
     let path = page_path(nb, pid);
     let mut p: Option<Box<Page>> = None;
-    if let Some(data) = read_file(&path) {
+    let read = read_file_max(&path, PAGE_FILE_MAX);
+    if read.is_none() && page_file_oversize(&path) {
+        // (a plain file past PAGE_FILE_MAX, never read: too heavy to show, and left as it is)
+        p = Some(heavy_page_of_file(&path, w, h, nb.paper));
+    } else if let Some(data) = read {
         if page_deserialize_with(&data, &mut p, pump) != 0 {
             // Keep the damaged file instead of letting the next autosave replace it with the
             // blank page shown in its place. (A page from a newer version is not damage: it
@@ -3713,8 +3717,10 @@ fn load_page_with(
     p.nb.set_bytes(nb.id.as_bytes());
     if p.w != w || p.h != h {
         qlog_once!("store: %s is %dx%d: scaled to %dx%d", &path, p.w, p.h, w, h);
+        scale_page(&mut p, w, h);
+        // (drawn at the notebook's size, a page costs what it costs there)
+        page_heavy_check(&mut p, g_dpi(), false);
     }
-    scale_page(&mut p, w, h);
     *out = Some(p);
     0
 }
@@ -3731,7 +3737,10 @@ pub fn store_read_page(nb: &NotebookInfo, index: i32, out: &mut Option<Box<Page>
     let pid = nb.page_ids[index as usize];
     let path = page_path(nb, pid);
     let mut p: Option<Box<Page>> = None;
-    if let Some(data) = read_file(&path) {
+    let read = read_file_max(&path, PAGE_FILE_MAX);
+    if read.is_none() && page_file_oversize(&path) {
+        p = Some(heavy_page_of_file(&path, w, h, nb.paper));
+    } else if let Some(data) = read {
         // Damage leaves p NULL: a blank page below, the file as it is.
         if page_deserialize(&data, &mut p) == 0 {
             if let Some(pg) = p.as_deref_mut() {
@@ -3746,7 +3755,10 @@ pub fn store_read_page(nb: &NotebookInfo, index: i32, out: &mut Option<Box<Page>
         None => page_new(w, h, nb.paper),
     };
     p.nb.set_bytes(nb.id.as_bytes());
-    scale_page(&mut p, w, h);
+    if p.w != w || p.h != h {
+        scale_page(&mut p, w, h);
+        page_heavy_check(&mut p, g_dpi(), true);
+    }
     *out = Some(p);
     0
 }
@@ -3783,7 +3795,7 @@ fn cmp_aside(x: &Aside, y: &Aside) -> Ordering {
 
 /// Whether a file reads as a page now, normally or read-only (quietly: the page is not opened).
 fn page_file_opens(path: &str) -> bool {
-    let Some(data) = read_file(path) else {
+    let Some(data) = read_file_max(path, PAGE_FILE_MAX) else {
         return false;
     };
     let mut p: Option<Box<Page>> = None;
@@ -3829,7 +3841,7 @@ pub fn store_restore_listed_pages(nb: &NotebookInfo) -> i32 {
             continue;
         }
         let mut p: Option<Box<Page>> = None;
-        if let Some(data) = read_file(&pp) {
+        if let Some(data) = read_file_max(&pp, PAGE_FILE_MAX) {
             if page_parse(&data, &mut p, true, false) == 0 {
                 if let Some(pg) = p.as_deref_mut() {
                     if !pg.readonly && pg.paper == PAPER_BLANK {
@@ -4401,10 +4413,18 @@ fn page_parse_in(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: boo
     if ns as usize > (len - r.pos) / STROKE_HEADER_BYTES {
         return -1;
     }
+    // (the caps, each checked before anything is taken for what it counts: past one, the page is too heavy to show)
+    if ns as usize > PAGE_STROKES_MAX {
+        return heavy_page(w, h, paper, out, quiet, "strokes");
+    }
     // A paper this build does not know stays as it is: drawn blank, written back.
     let mut p = page_new(w as i32, h as i32, PaperKind(paper));
+    if p.strokes.try_reserve_exact(ns as usize).is_err() {
+        return heavy_page(w, h, paper, out, quiet, "memory");
+    }
     let dpi = g_dpi();
     let mut unknown_tools: u32 = 0;
+    let mut points = 0usize;
     for si in 0..ns {
         if pump && si % PUMP_STROKES == PUMP_STROKES - 1 {
             work_pump();
@@ -4437,7 +4457,15 @@ fn page_parse_in(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: boo
             let v = tool_param_ptr(&mut prm, pi);
             *v = clampf(*v, pi.min, pi.max);
         }
+        points += np;
+        if np > PAGE_STROKE_POINTS_MAX || points > PAGE_POINTS_MAX {
+            return heavy_page(w, h, paper, out, quiet, "points");
+        }
         let mut s = stroke_new(ToolKind(tool as i32), &prm, seed);
+        // (exactly the points the file has: no stroke doubles its way to them)
+        if s.pts.try_reserve_exact(np).is_err() {
+            return heavy_page(w, h, paper, out, quiet, "memory");
+        }
         if let Some(e) = ext {
             s.ext.copy_from_slice(e);
         }
@@ -4497,8 +4525,53 @@ fn page_parse_in(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: boo
             qlog!("store: read-only page: %s", &ro);
         }
     }
+    page_heavy_check(&mut p, dpi, quiet);
     *out = Some(p);
     0
+}
+
+/// Page caps (docs/FORMAT.md, Pages too heavy to show), sized from real notebooks: the largest page file measured is
+/// 4.4 MB, the most strokes on a page 1,795, the most points 240,789 and the most in one stroke 12,934. A page past one is too heavy to
+/// show (Page.heavy), found out before anything is taken for it: the file's size before it is read, the strokes' and
+/// points' counts before they are. About 3.8, 11, 4.4 and 20 times those (and the strokes the clipboard's own cap, so
+/// whatever it holds fits one page).
+pub const PAGE_FILE_MAX: usize = 16 << 20;
+pub const PAGE_STROKES_MAX: usize = 20_000;
+pub const PAGE_POINTS_MAX: usize = 1 << 20;
+pub const PAGE_STROKE_POINTS_MAX: usize = 1 << 18;
+
+/// A page too heavy to show (Page.heavy), from what its header says: its size (the store's when that does not
+/// read) and its paper, no stroke, read-only, never written.
+fn heavy_page(w: u32, h: u32, paper: u32, out: &mut Option<Box<Page>>, quiet: bool, why: &str) -> i32 {
+    let (gw, gh) = g_wh();
+    let sane = sane_size(w, h);
+    let mut p = page_new(if sane { w as i32 } else { gw }, if sane { h as i32 } else { gh }, PaperKind(paper));
+    p.readonly = true;
+    p.heavy = true;
+    if !quiet {
+        qlog!("store: page too heavy to show (%s); shown as a placeholder, read-only", why);
+    }
+    *out = Some(p);
+    0
+}
+
+/// Holds a page read (or scaled to the notebook's size) to PAGE_COST_MAX: past it, its strokes go (they are never
+/// drawn) and it is too heavy to show, read-only. True when it is heavy.
+pub fn page_heavy_check(p: &mut Page, dpi: f32, quiet: bool) -> bool {
+    if p.heavy {
+        return true;
+    }
+    let cost = page_cost(p, dpi);
+    if cost <= PAGE_COST_MAX {
+        return false;
+    }
+    p.strokes = Vec::new();
+    p.readonly = true;
+    p.heavy = true;
+    if !quiet {
+        qlog!("store: page too heavy to show (drawing cost %.3g past %.3g); shown as a placeholder, read-only", cost, PAGE_COST_MAX);
+    }
+    true
 }
 
 pub fn page_deserialize(buf: &[u8], out: &mut Option<Box<Page>>) -> i32 {
@@ -4539,6 +4612,26 @@ fn page_file_size(path: &str) -> Option<(i32, i32)> {
         return None;
     }
     Some((pw as i32, ph as i32))
+}
+
+/// Whether path is a plain file past PAGE_FILE_MAX (which no page reader reads).
+fn page_file_oversize(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > PAGE_FILE_MAX as u64)
+}
+
+/// The page shown for a page file past PAGE_FILE_MAX: too heavy to show, at the size and paper its header says (the
+/// notebook's when it does not say), the rest of the file unread.
+fn heavy_page_of_file(path: &str, w: i32, h: i32, paper: PaperKind) -> Box<Page> {
+    let mut b = [0u8; 20];
+    let head = open_read_nofollow(path).ok().and_then(|(mut f, _)| f.read_exact(&mut b).ok()).is_some() && &b[..4] == b"QPG1";
+    let ver = u16::from_le_bytes([b[4], b[5]]) as u32;
+    let (pw, ph) = (u32::from_le_bytes([b[8], b[9], b[10], b[11]]), u32::from_le_bytes([b[12], b[13], b[14], b[15]]));
+    let known = head && (ver == 1 || ver == 2) && sane_size(pw, ph);
+    let pp = if !known { paper.0 } else if ver == 2 { u32::from_le_bytes([b[16], b[17], b[18], b[19]]) } else { u16::from_le_bytes([b[6], b[7]]) as u32 };
+    let (pw, ph) = if known { (pw, ph) } else { (w as u32, h as u32) };
+    let mut out = None;
+    heavy_page(pw, ph, pp, &mut out, false, "file size");
+    out.unwrap_or_else(|| page_new(w, h, paper))
 }
 
 /// access(path, F_OK) == 0
@@ -4596,8 +4689,13 @@ fn write_cache_file(path: &str, data: &[u8]) -> i32 {
 const PGM_FILE_MAX: usize = 8000 * 8000 + 64;
 
 fn load_pgm(path: &str, out: &mut Canvas) -> i32 {
+    load_pgm_max(path, out, PGM_FILE_MAX)
+}
+
+/// load_pgm of a file of at most `cap` bytes (pixels and header): a larger one is not read at all.
+fn load_pgm_max(path: &str, out: &mut Canvas, cap: usize) -> i32 {
     *out = Canvas::default();
-    let Some(d) = read_file_max(path, PGM_FILE_MAX) else { return -1 };
+    let Some(d) = read_file_max(path, cap) else { return -1 };
     let len = d.len();
     let Some((w, h, mx, off)) = scan_p5_header(&d) else {
         return -1;
@@ -4669,8 +4767,12 @@ pub fn store_load_thumb(id: &str, out: &mut Canvas) -> i32 {
         return -1;
     };
     let path = cformat!("%s/thumb.pgm", &dir);
-    load_pgm(&path, out)
+    load_pgm_max(&path, out, THUMB_PIXELS_MAX + 64)
 }
+
+/// The most pixels a notebook's card (thumb.pgm) is read with: a card is a third of the page a side (620 x 826 on the
+/// Scribe, 0.5 MP), and this is four times that. A larger file is not read, and the card shows its paper.
+pub const THUMB_PIXELS_MAX: usize = 1 << 21;
 
 fn page_preview_files(nb: &NotebookInfo, pid: u32) -> Option<(String, String, String)> {
     let dir = notebook_dir(nb.id.as_bytes())?;
@@ -5155,7 +5257,7 @@ pub fn store_thumb_stamp(id: &str) -> u64 {
 pub fn store_read_thumb_file(id: &str) -> Option<Vec<u8>> {
     let dir = notebook_dir(id.as_bytes())?;
     let path = cformat!("%s/thumb.pgm", &dir);
-    read_file(&path)
+    read_file_max(&path, PGM_FILE_MAX)
 }
 
 /// Tests: called by store_replace_thumb_if_same just before it looks at thumb.pgm again (the editor
@@ -5207,45 +5309,6 @@ pub fn store_load_sleep_image(out: &mut Canvas) -> i32 {
     load_pgm(&path, out)
 }
 
-/// stbi_info_from_memory: (w, h, channels) of a picture stb_image reads.
-fn stbi_info(data: &[u8]) -> Option<(i32, i32, i32)> {
-    let (mut w, mut h, mut ch) = (0, 0, 0);
-    // SAFETY: reads at most data.len() bytes of data and writes the three ints, all ours.
-    let ok = unsafe {
-        crate::ffi_stb::stbi_info_from_memory(
-            data.as_ptr(),
-            data.len() as libc::c_int,
-            &mut w,
-            &mut h,
-            &mut ch,
-        )
-    };
-    (ok != 0).then_some((w, h, ch))
-}
-
-/// stbi_load_from_memory asking for one channel: the pixels (w x h bytes) and the size.
-fn stbi_load_gray(data: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
-    let (mut w, mut h, mut ch) = (0, 0, 0);
-    // SAFETY: reads at most data.len() bytes of data and writes the three ints, all ours; on success
-    // it returns w * h bytes (one channel was asked for) that we copy out and free below.
-    unsafe {
-        let p = crate::ffi_stb::stbi_load_from_memory(
-            data.as_ptr(),
-            data.len() as libc::c_int,
-            &mut w,
-            &mut h,
-            &mut ch,
-            1,
-        );
-        if p.is_null() {
-            return None;
-        }
-        let v = std::slice::from_raw_parts(p, (w.max(0) as usize) * (h.max(0) as usize)).to_vec();
-        crate::ffi_stb::stbi_image_free(p as *mut libc::c_void);
-        Some((v, w, h))
-    }
-}
-
 pub fn store_load_koreader_sleep(out: &mut Canvas) -> i32 {
     let path = cformat!("%s/koreader-sleep.png", &g_root());
     let Ok(st) = std::fs::metadata(&path) else {
@@ -5254,16 +5317,18 @@ pub fn store_load_koreader_sleep(out: &mut Canvas) -> i32 {
     if st.size() == 0 || st.size() > 32 * 1024 * 1024 {
         return -1;
     }
-    let Some(encoded) = read_file(&path) else {
+    let Some(encoded) = read_file_max(&path, 32 * 1024 * 1024) else {
         return -1;
     };
-    let Some((w, h, _)) = stbi_info(&encoded) else {
+    // (a PNG, which the plugin writes, read in pure Rust: crate::pngread)
+    let Some(head) = crate::pngread::pngread_head(&encoded) else {
         return -1;
     };
+    let (w, h) = (head.w, head.h);
     if w < 1 || h < 1 || w > 6000 || h > 6000 || (w as usize) * (h as usize) > 16000000 {
         return -1;
     }
-    let Some((data, w, h)) = stbi_load_gray(&encoded) else {
+    let Ok((data, w, h)) = crate::pngread::pngread_gray(&encoded, 160 << 20) else {
         return -1;
     };
     drop(encoded);

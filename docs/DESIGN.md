@@ -1958,7 +1958,13 @@ compaction and the default 256; a picture job 512, above its own tighter cap), a
 capped at 1 GiB plus its margin, never left without one. Both caps are a Linux kernel's: a build with the
 `linux-kernel` feature (PORTING.md) applies them too, except that a child there that cannot read its size gets no
 address-space cap (an allocator there may hold more than 1 GiB from the start); the host build on macOS applies
-nothing.
+nothing. From 2.4 a third cap, `RLIMIT_CPU` (`child_cpu_budget`, `child_cpu_apply`): a bgjob child's processor time
+by its kind (the PDF mirror 60 minutes; previews, compaction and a PDF's import slice 30; the map layouts, templates,
+imports of folders, font checks, file previews, copies, Empty trash and package pictures 10; the detached child the
+sum of its jobs'), a share render child's 5 minutes, soft, with 5 s more hard, never raised. Each is far past what
+the job takes on the Kindle, so it ends a child that spins and never one that is getting somewhere; a worker a child
+starts sets its own, lower limit under it (each budget is at least every worker's). Live view's viewers take none:
+they serve a session as long as it is open.
 The CI job `sandbox` mirrors a Scribe-sized colour page under the real cap. The mirror logs its pages, how many it
 drew, its time and `VmHWM` ("bg: export of ...: N pages, D drawn, T ms, VmHWM K kB").
 
@@ -2649,7 +2655,7 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   not read keeps a crossed-out tile and a tap on it says why, so a later version's sticker never vanishes from the
   list. One whose drawing would take more than `stickers::STICKER_WORK_MAX` (`page::strokes_work_bound`, a bound on
   its dabs' work read from its points: the path's dabs, real ink's still dabs and a Spray's blots, each proved by
-  test_brush to cover a dry run's for every tool, tip and erase texture) does not read either ("Too large for a sticker."), so no tile holds the sheet
+  test_brush to cover a dry run's for every tool, tip and erase texture), or (2.4) past a page's caps or drawing budget (`page_cost`, Bounded cost for received content), does not read either ("Too large for a sticker."), so no tile holds the sheet
   up while it draws, and no such sticker is placed. A sticker reads with no links and no source whatever its file
   names (`clip_group_parse` passes a sticker's link text over), so a placement never adds a link; a box other than
   the page's at the origin over its ink, more than `STICKER_FLOORS_MAX` (16) floor markers (a user layer's marker
@@ -4784,3 +4790,69 @@ z_saved_pens_1_save (save, pick, pin, hold, rename, delete) and z_saved_pens_2_r
 Refreshes: the picker's own (Ui) for a save, a rename, a delete, a hold and its release, each over the picker's
 old and new rect; the keyboard's typing as every keyboard's (fast, then one GL16 when typing pauses); a pin as
 a tool's pin (the panel and the picker, Ui).
+
+## Bounded cost for received content (2.4, issue #423)
+
+A notebook, a sticker, a clipboard or a package may come from someone else, and Grimoire runs as root on a device
+whose watchdog ends a UI thread that stops for 120 s. What such content can cost is bounded before the work it
+bounds, and what a bound refuses stays as it is on disk. Every page drawn by hand opens and draws as before: each
+limit is a stated multiple of the heaviest real pages, measured for it (FORMAT.md, Pages too heavy to show), and
+the renderer's output and fingerprint are unchanged.
+
+**A page's drawing cost is bounded before it is drawn.** The page reader (`store.rs` `page_parse_in`) refuses a
+count past its cap before it takes memory for it (`PAGE_STROKES_MAX` 20,000 strokes, `PAGE_POINTS_MAX` 1,048,576
+points, `PAGE_STROKE_POINTS_MAX` 262,144 in one stroke), takes exactly the memory the file's counts need
+(`try_reserve_exact`: when it is not there, the page is too heavy to show too) and reads a page file within `PAGE_FILE_MAX` (16 MiB) only. A page within
+those is weighed by `page.rs` `page_cost`, a bound reckoned from the strokes alone: each stroke's work as the brush
+lays it (`strokes_work_parts`: the pixels its dabs or cells cover and how many dabs), the pencils and charcoal
+counted four times and the marker three (their grain costs that much more a pixel), a share for each dab and each
+point, times the passes the page's floors need (`page_render_passes`, the room packing `render_from` uses, shared as
+`pack_rooms`), and the copies those passes make. Past `PAGE_COST_MAX` (8e9) the page is too heavy to show: its
+strokes go, it is read-only (`Page.heavy`), drawn as its paper with a note on the screen only (`draw_heavy_note`,
+never on the page's canvas), and never written: a save, compaction and the kept drawings skip it. The cost was fitted
+against the render time of every tool and tip on hostile shapes and of 159 real pages: the most costly real page is
+about 40% of the budget, and the budget is about 2.5 times it.
+
+**A placement is weighed before it is drawn.** Paste and a sticker's placement (`select.rs` `place_fits`) refuse a
+group that would take the page past a cap or the budget (`page_cost_with`, which bounds the passes the group's own
+floors add) before links are added or anything is drawn. `lasso_place` reckons the copies its floors hold at once
+before it draws (`LASSO_ROOMS_MAX`, four page-sized copies; each copy goes after its floor's last stroke), and a
+group past it is refused whole, the canvas untouched. A sticker past a page's caps or budget does not read ("Too
+large for a sticker.", `sticker_parse`), so the Stickers sheet never draws its tile.
+
+**The UI's memory has budgets.** A floor's copy while placing is taken with `try_reserve_exact`; the tiles a lasso
+group's strokes touch are bitsets (`stroke_tile_bits`), not lists; the clipboard's links' text is read within
+`CLIP_LINKS_TEXT_MAX` (1 MiB) and its links attached in one pass (`nav_links_from_lines`, at most `NAV_LINKS_MAX`);
+a Library card is read within `THUMB_PIXELS_MAX` (2,097,152 pixels), and the cards held at once within
+`LIBRARY_THUMB_BUDGET` (32 MiB), the least recently drawn going first (`thumbs_fit`).
+
+**Nothing that stopped Grimoire once opens again by itself** (`opening.rs`). A page read and drawn and a Library
+card read are marked in `root/.opening` while they are; a start that finds the mark holds that item back in
+`root/.held` (at most 16). A held page opens as a placeholder with Open anyway (`held_page_event`), a held card as its
+paper until its notebook is opened. This is the backstop for what no bound above foresees (a page under the budget
+that still takes too long on some device, a crash): a notebook that reopens on such a page no longer loops.
+
+**Pictures in the UI process are read without C** (`pngread.rs`). A notebook's pictures (`bg/*.png`), the page
+pictures KOReader sends (`annotate.rs`) and KOReader's sleep picture are PNGs, and the UI and the jobs it forks read
+them with the png crate (already a dependency): the header first (at most 8192 px a side and 40 megapixels), the
+memory the decode takes held to the caller's budget before it starts (reckoned from the header as the earlier reader
+reckoned it, `png_check_within`, so a picture is taken or refused as it was, in the same words) and by the decoder's
+own limit while it runs,
+and the samples made exactly what stb_image made (palette and colour key expanded, low bit depths scaled, 16 bits cut
+to their high byte, checksums not held against a file; the gray of the sleep picture by stb's own weights). Every
+other picture format is still read only by the sandboxed picture worker, as before. Tests: test_sec_limits.rs holds
+the two readers to the same samples for every colour type and depth, interlaced files and every PNG of the tree.
+
+**Manifests and catalogs are read within limits** (`widgetpkg.rs` `yaml_parse`, `json_min.rs` `json_keys_unique`).
+A line within `YAML_LINE_MAX` (4,096 bytes), blocks within `YAML_DEPTH_MAX` (16), inline lists within
+`YAML_INLINE_DEPTH_MAX` (8), keys and items within `YAML_NODES_MAX` (16,384), and no key twice in a mapping; the
+installed packages' indexes, their settings files and the Store's catalog refuse an object that names a key twice.
+A package's name and author show every character they hold (`identity_text_ok`).
+
+Tests: rust/tests/test_sec_limits.rs (the caps and the budget refused before memory is taken, a page file past its
+size never read or written, the clipboard's and the Library's limits, the held list across a simulated crash, the
+manifest and JSON limits, the PNG reader), test_lasso.rs `floor_copies_are_budgeted`, `select.rs`'s
+`a_placement_past_the_pages_budget_is_refused_before_it_is_drawn`, `editor.rs`'s
+`a_page_held_back_after_a_crash_opens_as_a_placeholder_until_open_anyway` and
+`a_page_too_heavy_to_show_is_a_placeholder_and_its_file_stays`, `library.rs`'s
+`library_cards_in_memory_keep_to_their_budget` and `childcaps.rs`'s `every_childs_cpu_budget_holds_each_workers_own`.

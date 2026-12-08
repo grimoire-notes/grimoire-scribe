@@ -66,6 +66,8 @@ root/fonts/                             font files the owner copies in, for Clas
 root/stickers/<Name>.qpg                selections Save sticker saved, placed again from the Stickers sheet (2.4, issue #403; Stickers)
 root/notes/                             text notes, plain .md files Files' New text note makes (2.4; Text notes)
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
+root/.opening                           the page or Library card being opened, while it is (2.4; Held pages)
+root/.held                              pages and cards a run stopped while opening, held back (2.4; Held pages)
 root/import/<Name>/                     page pictures to become a notebook at the next start (Imports)
 root/import/.annotate/                  a page KOReader sends to annotate, and its request (Annotated pages)
 root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/ (2.4: and stickers/ and notes/), each with its record (The trash)
@@ -98,7 +100,8 @@ The small text files are read up to a size, and a longer one is not read: `setti
 4 KiB, `import/.attempts` and a notebook's `erased.txt` up to 64 KiB, an import's `links.part` up to 4,194,314
 bytes, its `names.part` up to 406,000 and its `webs.part` (2.2) up to 4,194,304 (the most one worker's walk can
 have the first slice write: "Imports: PDFs" below), and a PGM (`thumb.pgm`, `sleep.pgm`, a preview) up to 64,000,064 bytes (its largest picture,
-8000 x 8000, and a header). Page files and pictures have no limit of this kind. A `folders.ini` over its limit
+8000 x 8000, and a header; 2.4: a Library card's `thumb.pgm` up to 2,097,152 pixels and its header). Page files
+have their own limit (2.4: Pages too heavy to show), pictures theirs (Image papers). A `folders.ini` over its limit
 reads as an empty list; what the other readers do with a file that is not read is in their sections.
 
 ## Pages: `p<id>.qpg`
@@ -716,6 +719,7 @@ the value and writes it back (version 2).
 | a critical chunk it does not know | read-only, everything it can draw shown |
 | bytes after the strokes that are not chunks | read-only, everything it can draw shown |
 | ext bytes, seeds, safe chunks, a paper it does not know | an ordinary page; all of it is written back |
+| (2.4) a file over 16 MiB, more than 20,000 strokes, more than 1,048,576 points (262,144 in one stroke), or more drawing than the budget | too heavy to show: read-only, its paper alone with a note; nothing of its strokes held, the file left as it is |
 
 A read-only page is never written, whatever happens on it: writing, erasing (the eraser, the pen's
 eraser end, the side button), clearing it and changing its paper are refused with the message
@@ -741,6 +745,48 @@ in it (deleted since, or missing from a page list rebuilt after damage) stays as
 never takes the number of a page file that is already there. Every recovery is logged in
 `grimoire.log`.
 
+### Pages too heavy to show (2.4)
+
+A page's cost is bounded before it is held or drawn. A page file over 16 MiB (16,777,216 bytes) is not read past
+its header; one with more than 20,000 strokes, more than 1,048,576 points in all or more than 262,144 in one stroke
+is not read past that count, and no memory is taken for what it says comes after. A page within those limits whose
+drawing would cost more than Grimoire's budget is not drawn. The budget is reckoned from the strokes alone, before
+anything is drawn (`page.rs` `page_cost`, `PAGE_COST_MAX`): the area each stroke's tip covers (the pencils and
+charcoal counted four times, the marker three), a share for each dab and each point, and the passes the page's
+scoped erasing needs.
+
+Such a page opens as its paper alone, read-only, with a note in the middle of the screen, "Too heavy to show"; a
+stroke on it is refused with "This page holds more than Grimoire can draw, and stays as it is." Nothing of its
+strokes is held, its file is never written, compacted or set aside, and its previews and Library card show its
+paper. Duplicate and copy to another notebook read a page file within the same 16 MiB (one over it is not copied;
+one within it that is too heavy to show is copied byte for byte, as a read-only page is). A version before 2.4
+opens such a file as it always did.
+
+The limits are several times the heaviest real pages measured for them (2026-12: a 4.4 MB page file, 1,795
+strokes, 240,789 points, 12,934 points in one stroke): about 3.8, 11, 4.4 and 20 times; the drawing budget is
+about 2.5 times the most costly real page's. A paste or a sticker that would take a page past any of them is
+refused before anything is drawn ("Too much to draw on this page: paste elsewhere."), and so is one whose scoped
+erasing would hold more than four page-sized copies at once. A clipboard or a sticker file is read within the same
+stroke and point limits, and its links' text within 1 MiB.
+
+### Held pages (2.4)
+
+Before a page is read and drawn, and before a Library card is read, Grimoire writes what it is opening to
+`root/.opening` and removes the file once that is done:
+
+```
+grimoire-opening 1
+page <notebook id> <page id>
+```
+
+(or `card <notebook id>`). A start that finds the file there knows the last run ended while it was opening that
+item (a crash, the watchdog, the memory running out), and adds the item to `root/.held`: `grimoire-held 1`, then one
+such line an item, at most 16, the oldest dropped first. A held page opens as a placeholder that says Grimoire closed
+while opening it, with Open anyway, which reads it as any page and takes it off the list; a held card shows its
+notebook's paper until the notebook is opened. So nothing that stopped Grimoire once is opened again by itself at the
+next start. Both files are read strictly: a line that does not read makes the file read as empty. `.opening` is
+written without a sync (it has to outlive the process, not the power).
+
 ## Image papers (1.1 on)
 
 An image paper is a picture as a page's paper: a template the owner copied in, or a page of a
@@ -762,7 +808,10 @@ using a template on a page copies it into the notebook, and changing or deleting
 file later changes no page. A missing or unreadable picture draws white paper (and the page keeps
 its paper value), and so does a file there that is no PNG, is bigger than 32 MB, or takes more than
 96 MB to decode: Grimoire decodes a notebook's pictures as it draws them, and decodes nothing else
-there.
+there. From 2.4 it reads them with a PNG reader written in Rust (`pngread.rs`), which gives the very samples the
+earlier reader gave for every PNG (every colour type and bit depth, palettes, transparency, interlacing), within
+the same limits, checked from the header before anything is decoded: no C code parses a notebook's picture outside
+the sandboxed picture worker.
 
 A picture is a PNG of the notebook's page size (`page_w` x `page_h`), 8-bit gray, or RGB when its
 source has colour; or, for an annotated page (below), the PNG KOReader's plugin wrote, kept as it is
@@ -1813,8 +1862,10 @@ critical on purpose.
   `outline.` lines in links.ini's syntax, keyed by their number from 1 instead of a page id, at the
   source's coordinates with their own seeds and targets.
 - A clipboard that is missing, does not read as a page, has no `CLIP` chunk or one cut off, malformed or
-  followed by other bytes, links that do not parse, more than 20,000 strokes or more than 16 MiB: Paste
-  says "Couldn't read clipboard." and changes nothing.
+  followed by other bytes, links that do not parse, more than 20,000 strokes or more than 16 MiB (2.4: also
+  more than 1,048,576 points, 262,144 in one stroke, or links' text over 1 MiB, which is not read): Paste says
+  "Couldn't read clipboard." and changes nothing. A group that would take the page past what a page may hold
+  (Pages too heavy to show) is refused before anything is drawn.
 - Paste puts the group 1:1 in page pixels where it was if that spot is on screen and on the page (3 mm
   right and down on the page it was copied from), else in the middle of the view, clamped onto the page;
   only a group larger than the page is scaled down (points, areas and outlines; since 2.2 the widths too, as a
@@ -1873,7 +1924,8 @@ ordinary ink once placed: nothing on a page says it came from one.
   largest radius and 32 more; real ink's still dabs, one for every 12 ms its points' times stand, each gap counted
   as at most 250 ms; a Spray stroke's blots instead, what its time and way owe at the most, at most 400 a point, each
   at its pattern's largest reach; a cell stroke each cell its walk fills, counted as a dab of half the cell's side;
-  about twice the heaviest page of handwriting measured): its tile is crossed out, a tap
+  about twice the heaviest page of handwriting measured), nor (2.4) one past a page's own caps or drawing budget
+  (Pages too heavy to show), which no page could take: its tile is crossed out, a tap
   on it says "Too large for a sticker.", and it is not placed.
 - Placed from the Stickers sheet, a sticker goes on the open page by the paste's path (scaled down only to fit a
   smaller page, on the layer a paste lands on), centred in the view, selected, one undo step. A read-only page
@@ -1973,6 +2025,14 @@ platform is `GRIMOIRE_WIDGET_PLATFORM` when set, otherwise the Kindle model in
 `kindle-scribe-2024`. The artifact is at most 32 MiB; at most 64 packages are installed. A manifest
 is at most 256 KiB, and its `name`, `version`, `author` and `description` at most 1,023 bytes each:
 what the reader of `packages/index.json` keeps of a string.
+
+From 2.4 the manifest reader's limits are checked before the work they bound, and a manifest past one is refused
+whole: a line of at most 4,096 bytes, blocks nested by indentation at most 16 deep, lists inside lists at most 8
+deep, and at most 16,384 keys and items in all. A key given twice in the same mapping (at the top, in a block or
+in one item of a list) is refused, as is a JSON object that names a key twice in `packages/index.json`,
+`packages/apps-index.json`, a package's `state/settings.json` or the Store's catalog: a document another reader could
+read differently is read by none. A package's `name` and `author` hold no control character and none that draws
+nothing or turns the text's direction (zero-width characters, direction marks and overrides).
 
 `packages/index.json` lists what is installed, and is written atomically after the package's files
 are complete:

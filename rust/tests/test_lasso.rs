@@ -624,7 +624,7 @@ fn layers_skip_the_page_and_its_history() {
     let mut c = render(&dst);
     let pr = paper_of(&dst);
     let full = [true; FLOOR_LAYERS];
-    check!(lasso_place(&mut c, &g, Spot { dx: 0.0, dy: 0.0, scale: 1.0 }, &HashMap::new(), Some((&pr, dst.w)), &full, DPI).err() == Some(NoLayer { drawn: RECT_EMPTY }));
+    check!(lasso_place(&mut c, &g, Spot { dx: 0.0, dy: 0.0, scale: 1.0 }, &HashMap::new(), Some((&pr, dst.w)), &full, DPI).err() == Some(NoLayer { drawn: RECT_EMPTY, heavy: false }));
     check!(c.px == render(&dst).px);
     // a group whose ink comes before its floor (a re-lifted group with a nested floor): the refusal names
     // the rect that ink was already drawn in, so the caller can draw it again from the page
@@ -1237,6 +1237,42 @@ fn dense_page_timing() {
     check!(!sel.strokes.is_empty());
 }
 
+// A placed group's floor copies are reckoned before anything is drawn (LASSO_ROOMS_MAX canvases held at once): a group
+// whose floors all span the page at once is refused whole with the canvas untouched; the same floors one after
+// another (each copy gone after its floor's last stroke) are placed.
+fn floor_copies_are_budgeted() {
+    let mut dst = page_new(300, 300, PAPER_BLANK);
+    page_add(&mut dst, ink(&[(50.0, 150.0), (250.0, 150.0)], 1));
+    let pr = paper_of(&dst);
+    let free = [false; FLOOR_LAYERS];
+    let across = |k: u8| {
+        let mut e = eraser(&[(0.0, 0.0), (300.0, 300.0), (0.0, 300.0), (300.0, 0.0)], 12.0);
+        e.ext[1] = k;
+        e
+    };
+    let n = LASSO_ROOMS_MAX as u8 + 1;
+    let first = ink(&[(40.0, 60.0), (120.0, 80.0)], 9);
+    let b = first.bbox;
+    // every marker first, then every floor's erasing: all their copies held at once
+    let mut at_once = vec![first.clone()];
+    at_once.extend((1..=n).map(floor_marker_new));
+    at_once.extend((1..=n).map(across));
+    let g = Group { w: 300, h: 300, strokes: at_once, box_: b, ink: 1, carried: n as usize, ..Default::default() };
+    let mut c = render(&dst);
+    let e = lasso_place(&mut c, &g, Spot { dx: 0.0, dy: 0.0, scale: 1.0 }, &HashMap::new(), Some((&pr, dst.w)), &free, DPI).err();
+    check!(e == Some(NoLayer { drawn: RECT_EMPTY, heavy: true }));
+    check!(c.px == render(&dst).px); // (refused before anything was drawn)
+    // each floor's erasing right after its marker: one copy at a time
+    let mut one_by_one = vec![first];
+    for k in 1..=n {
+        one_by_one.push(floor_marker_new(k));
+        one_by_one.push(across(k));
+    }
+    let g = Group { w: 300, h: 300, strokes: one_by_one, box_: b, ink: 1, carried: n as usize, ..Default::default() };
+    let mut c = render(&dst);
+    check!(lasso_place(&mut c, &g, Spot { dx: 0.0, dy: 0.0, scale: 1.0 }, &HashMap::new(), Some((&pr, dst.w)), &free, DPI).is_ok());
+}
+
 #[test]
 fn test_lasso() {
     run!(polygon_matches_exact_test);
@@ -1250,6 +1286,7 @@ fn test_lasso() {
     run!(seeds_kept_when_free);
     run!(targets_across_notebooks);
     run!(layers_skip_the_page_and_its_history);
+    run!(floor_copies_are_budgeted);
     run!(placing_equals_drawing_whole);
     run!(a_resize_scales_widths_with_the_group);
     run!(a_resize_and_its_opposite_give_the_page_back);

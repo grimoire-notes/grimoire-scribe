@@ -20,6 +20,9 @@ pub const CLIP_FORMAT: u8 = 1;
 /// A clipboard larger than this, or with more strokes, is refused (it could not come from a page).
 pub const CLIP_MAX_BYTES: usize = 16 << 20;
 pub const CLIP_MAX_STROKES: usize = 20_000;
+/// The most bytes of link text a clipboard file carries: a group's links are one page's (NAV_LINKS_PER_PAGE), a few
+/// hundred bytes each with an outline; this is many times that.
+pub const CLIP_LINKS_TEXT_MAX: usize = 1 << 20;
 
 pub fn clipboard_path() -> String {
     format!("{}/clipboard.qpg", store_root())
@@ -122,7 +125,7 @@ pub fn clip_group_parse(buf: &[u8], sticker: bool) -> Option<Group> {
         return None;
     }
     let p = out?;
-    if p.strokes.len() > CLIP_MAX_STROKES || p.strokes.iter().any(|s| (s.tool.0 as u32) >= TOOL_COUNT as u32) {
+    if p.heavy || p.strokes.len() > CLIP_MAX_STROKES || p.strokes.iter().any(|s| (s.tool.0 as u32) >= TOOL_COUNT as u32) {
         return None;
     }
     // the chunks after the strokes: exactly one, CLIP
@@ -157,6 +160,10 @@ pub fn clip_group_parse(buf: &[u8], sticker: bool) -> Option<Group> {
         *x = u32_of(&mut d)? as i32;
     }
     let tl = u32_of(&mut d)? as usize;
+    // (links' text past CLIP_LINKS_TEXT_MAX is refused before a line of it is read)
+    if tl > CLIP_LINKS_TEXT_MAX && !sticker {
+        return None;
+    }
     let text = take(&mut d, tl)?;
     if !d.is_empty() {
         return None;
