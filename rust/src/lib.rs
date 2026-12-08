@@ -75,6 +75,8 @@ pub mod annotate;
 pub mod backlinks; // which pages of other notebooks link here: root/backlinks.ini, a cache (Rust only, 2.0.0-beta.2)
 pub mod libindex; // every notebook's pages, names and links for the Graph of all notebooks: root/graph-index.ini (Rust only, 2.0.0-beta.2)
 pub mod bgimage;
+pub mod pngread; // the PNG reader of the pictures Grimoire's own processes draw, in pure Rust (2.4)
+pub mod opening; // the crash-loop breaker: what a run stopped while opening is held back at the next start (2.4)
 pub mod bgjob;
 pub mod bgwork_compact; // compact.h + bg_compact_pages
 pub mod bgwork_template; // templates.h + bg_template, bg_import_folder

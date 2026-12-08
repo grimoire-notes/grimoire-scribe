@@ -152,6 +152,12 @@ pub fn app_package_validate(p: &WidgetPackage, _canvas_w: i32, _canvas_h: i32) -
             return Err(format!("`{field}` is longer than {WIDGET_PKG_TEXT_MAX} bytes"));
         }
     }
+    // (who a package says it is, shown in its frame's title, on its tile and on the trust page: every character seen)
+    for (field, text) in [("name", &p.name), ("author", &p.author)] {
+        if !identity_text_ok(text) {
+            return Err(format!("`{field}` holds a control character or one that is not seen"));
+        }
+    }
     if !semver_ok(&p.version) {
         return Err(format!("`version` (`{}`) is not a valid version", p.version));
     }
@@ -293,7 +299,7 @@ pub fn app_package_index_load() -> Vec<WidgetInstall> {
     };
     let mut toks = vec![JsonTok::default(); 4096];
     let n = json_parse(&data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(&data, &toks[..n as usize]) {
         qlog!("apps: apps-index.json did not parse");
         return Vec::new();
     }
@@ -539,7 +545,7 @@ pub fn app_settings_load(id: &str, schema: &[WidgetSetting]) -> Vec<(String, Str
     let Some(data) = read_file_max(&app_settings_path(id), APP_SETTINGS_FILE_MAX) else { return out };
     let mut toks = vec![JsonTok::default(); 2048];
     let n = json_parse(&data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(&data, &toks[..n as usize]) {
         return out;
     }
     let toks = &toks[..n as usize];
@@ -803,8 +809,9 @@ settings:
             assert_eq!(app_package_validate(&at, 1860, 2480), Ok(()), "{field} of 1,023 bytes");
             let past = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(1024)))).unwrap();
             assert_eq!(app_package_validate(&past, 1860, 2480), Err(format!("`{field}` is longer than 1023 bytes")), "{field} of 1,024 bytes");
-            let far = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(200_000)))).unwrap();
-            assert_eq!(app_package_validate(&far, 1860, 2480), Err(format!("`{field}` is longer than 1023 bytes")), "{field} of 200,000 bytes");
+            // (one far longer is past the manifest reader's line limit, refused before any field is looked at)
+            let far = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(200_000))));
+            assert_eq!(far.err(), Some(format!("a line longer than {YAML_LINE_MAX} bytes")), "{field} of 200,000 bytes");
         }
         // What an install writes into the index is what is read back: the four at their longest, whole.
         let root = fresh_root("texts");
@@ -819,7 +826,7 @@ settings:
         assert_eq!((read[0].name.as_str(), read[0].author.as_str(), read[0].description.as_str()), (long(1023).as_str(), long(1023).as_str(), long(1023).as_str()));
         assert_eq!(read[0].version, version(1023));
         // (and a manifest with a longer one is not installed, and leaves the index as it was)
-        let e = app_package_install(&m.replace("id: test.app", "id: test.other").replace(&format!("description: {}", long(1023)), &format!("description: {}", long(255_000))), artifact, None, "", 1860, 2480).unwrap_err();
+        let e = app_package_install(&m.replace("id: test.app", "id: test.other").replace(&format!("description: {}", long(1023)), &format!("description: {}", long(4000))), artifact, None, "", 1860, 2480).unwrap_err();
         assert_eq!(e, "`description` is longer than 1023 bytes");
         assert_eq!(app_package_index_load(), read);
         assert!(!root.join("packages/apps/test.other").exists());

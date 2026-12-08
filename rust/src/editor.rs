@@ -827,7 +827,8 @@ fn page_view_stash(s: &mut EditorState, keep: u32) {
     if max == 0 {
         return;
     }
-    if s.page_canvas.px.is_empty() || s.canvas_page != s.open_page_ref() || s.picture_missing || s.page_dirty {
+    // (a placeholder, a page too heavy to show or held back, is never kept: it is no drawing of its file)
+    if s.page_canvas.px.is_empty() || s.canvas_page != s.open_page_ref() || s.picture_missing || s.page_dirty || s.open_page().is_some_and(|p| p.heavy) {
         return;
     }
     let pid = s.open_pid();
@@ -1286,8 +1287,21 @@ impl EditorState {
         let e = self.entry_for(pid)?;
         if self.hist[e].page.is_none() {
             let mut p = None;
-            if self.load_page(index, &mut p) != 0 {
-                return None;
+            // A page the last run stopped while opening is not read: held back, shown as a placeholder with Open
+            // anyway (crate::opening). Any other is marked as it is read and drawn.
+            let o = crate::opening::Opening::Page { nb: self.nb.id.as_str().to_string(), pid };
+            if crate::opening::opening_held(&o) {
+                let mut q = page_new(self.pgw, self.pgh, self.nb.paper);
+                q.nb.set_bytes(self.nb.id.as_bytes());
+                (q.readonly, q.heavy) = (true, true);
+                p = Some(q);
+            } else {
+                crate::opening::opening_mark(&o);
+                let rc = self.load_page(index, &mut p);
+                crate::opening::opening_done();
+                if rc != 0 {
+                    return None;
+                }
             }
             self.hist[e].page = p;
             if self.open {
@@ -4189,6 +4203,7 @@ fn compose(a: &mut App, r: Rect) {
         blit_view(a, r);
     }
     draw_symmetry_guide(a, r);
+    draw_heavy_note(a, r);
     draw_areas(a, r);
     draw_lasso(a, r);
     sel_draw_halo(a, r);
@@ -4974,7 +4989,7 @@ fn page_is_its_file(s: &EditorState) -> bool {
 // render_page_full and the Links bar's commit of a page it drew.
 fn retire_kept_before(s: &mut EditorState) {
     let pid = s.open_pid();
-    if page_is_its_file(s) && !s.picture_missing && s.page_ix().is_some() && store_retire_page_render(&s.nb, pid) {
+    if page_is_its_file(s) && !s.picture_missing && s.page_ix().is_some() && !s.open_page().is_some_and(|p| p.heavy) && store_retire_page_render(&s.nb, pid) {
         store_save_page_preview(&s.nb, pid, &s.page_canvas);
         s.thumb_dirty = true; // the Library's card follows this page when it is the one last left
     }
@@ -4990,7 +5005,9 @@ fn render_page_full(a: &mut App) {
     // drawing every stroke again.
     let pid = s.open_pid();
     let layered = s.open_page().is_some_and(page_layered);
-    let kept = page_is_its_file(s) && s.page_ix().is_some() && !s.page_canvas.px.is_empty()
+    // (a page too heavy to show draws its paper alone: never a drawing kept of its file)
+    let heavy = s.open_page().is_some_and(|p| p.heavy);
+    let kept = !heavy && page_is_its_file(s) && s.page_ix().is_some() && !s.page_canvas.px.is_empty()
         && store_load_page_render(&s.nb, pid, s.pgw, s.pgh, &mut s.page_canvas, layered);
     s.page_kept = kept;
     if kept {
@@ -4998,13 +5015,17 @@ fn render_page_full(a: &mut App) {
         s.full_ms = (pid, u32::MAX); // (a page that keeps its drawing goes on keeping it)
     } else {
         let started = now_ms();
+        // (marked while it is drawn: a page that stops Grimoire here is held back at the next start, crate::opening)
+        let o = crate::opening::Opening::Page { nb: s.nb.id.as_str().to_string(), pid };
+        crate::opening::opening_mark(&o);
         draw_page(a, r);
+        crate::opening::opening_done();
         let s = ed(a);
         s.full_ms = (pid, now_ms().wrapping_sub(started));
         retire_kept_before(s);
         // A page that took this long, as it is on disk (nothing unsaved), keeps its drawing at once:
         // the next open is quick even if it is only read, never written.
-        if s.full_ms.1 >= store_keep_render_ms() && !s.page_dirty && !s.picture_missing && s.page_ix().is_some() {
+        if s.full_ms.1 >= store_keep_render_ms() && !s.page_dirty && !s.picture_missing && s.page_ix().is_some() && !heavy {
             let layered = s.open_page().is_some_and(page_layered);
             store_save_page_render(&s.nb, pid, &s.page_canvas, layered);
         }
@@ -5097,19 +5118,25 @@ fn say_undo(a: &mut App, ih: usize) {
 // be and never changed: writing, erasing, clearing and paper changes are refused with this.
 // TRANSLATORS: in a toast (about 1700 px at 44 px in bold, or two lines).
 const K_READONLY_MSG: &str = n_("This page was made by a newer version, and will be viewed as read-only.");
+// TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines) on arriving at a page too heavy to show, and when
+// it is drawn on: it holds more than Grimoire can draw, and is shown as a placeholder that cannot be changed.
+const K_HEAVY_MSG: &str = n_("This page holds more than Grimoire can draw, and stays as it is.");
+// TRANSLATORS: the heading of the placeholder shown in place of a page too heavy to show (about 1200 px at 44 px in
+// bold, one line).
+const K_HEAVY_TITLE: &str = n_("Too heavy to show");
 
 fn refuse_readonly(a: &mut App) -> bool {
-    if !ed(a).open_page().is_some_and(|p| p.readonly) {
+    let Some(heavy) = ed(a).open_page().filter(|p| p.readonly).map(|p| p.heavy) else {
         return false;
-    }
-    app_toast(a, tr(K_READONLY_MSG), 3000);
+    };
+    app_toast(a, tr(if heavy { K_HEAVY_MSG } else { K_READONLY_MSG }), 3000);
     true
 }
 
 // On arriving at a page: a read-only page says so, and any other page takes that message down if
 // it is still up from the page before, so it never seems to be about this one.
 fn arrive_readonly(a: &mut App) {
-    if refuse_readonly(a) || !a.toast_visible || a.toast.as_bytes() != tr(K_READONLY_MSG).as_bytes() {
+    if refuse_readonly(a) || !a.toast_visible || (a.toast.as_bytes() != tr(K_READONLY_MSG).as_bytes() && a.toast.as_bytes() != tr(K_HEAVY_MSG).as_bytes()) {
         return;
     }
     a.toast_visible = false;
@@ -5454,6 +5481,9 @@ pub fn editor_open_notebook(a: &mut App, id: &str) {
         app_toast(a, tr("Couldn't open notebook"), 3000);
         return;
     }
+    // (its Library card, if the last run stopped while reading it, is read again from now on: opened, the notebook
+    // writes a new one as it is left)
+    crate::opening::opening_release(&crate::opening::Opening::Card { nb: id.to_string() });
     let s = ed(a);
     s.thumb_dirty = false;
     store_recover_pages(&s.nb); // pages an older version set aside that open now
@@ -8247,6 +8277,86 @@ fn draw_lasso(a: &mut App, r: Rect) {
     let _ = (on, off);
     canvas_dither_poly(&mut a.screen, &pts, thick, 0);
     a.screen.clip = clip;
+}
+
+// TRANSLATORS: the heading of the placeholder shown in place of a page Grimoire stopped while opening the last time
+// it ran (a crash, say), so it is not opened by itself again (about 1200 px at 44 px in bold, one line).
+const K_HELD_TITLE: &str = n_("Not opened");
+// TRANSLATORS: under that heading (two lines of about 1200 px at 34 px): why the page is not shown, and that the
+// button below it shows it.
+const K_HELD_MSG: &str = n_("Grimoire closed while opening this page last time. Tap Open anyway to try again.");
+// TRANSLATORS: the placeholder's button that opens the page anyway (a button: about 520 px at 44 px).
+const K_HELD_OPEN: &str = n_("Open anyway");
+
+/// Whether the open page is held back (crate::opening: the last run stopped while opening it).
+fn open_page_held(s: &EditorState) -> bool {
+    s.open && s.open_page().is_some_and(|p| p.heavy) && crate::opening::opening_held(&crate::opening::Opening::Page { nb: s.nb.id.as_str().to_string(), pid: s.open_pid() })
+}
+
+/// draw_heavy_note's card, and its Open anyway button (empty for a page that is only too heavy), on the screen.
+fn heavy_note_rects(a: &App, held: bool) -> (Rect, Rect) {
+    let top = status_reserved(a);
+    let w = (a.w * 7 / 10).max(1);
+    let h = ui_px(if held { 330.0 } else { 220.0 }).min(a.h - top).max(1);
+    let card = Rect { x: (a.w - w) / 2, y: top + (a.h - top - h) / 2, w, h };
+    if !held {
+        return (card, RECT_EMPTY);
+    }
+    let (bw, bh) = (ui_px(560.0).min(card.w - 2 * ui_px(24.0)), ui_px(88.0));
+    (card, Rect { x: card.x + (card.w - bw) / 2, y: card.y + card.h - ui_px(24.0) - bh, w: bw, h: bh })
+}
+
+/// Over a page too heavy to show (Page.heavy), drawn as its paper alone: a card in the middle of the screen that says
+/// so; over a page held back (open_page_held) the card says why, with Open anyway. On the screen only, never on the
+/// page's canvas, so no preview or card made from that canvas shows it.
+fn draw_heavy_note(a: &mut App, r: Rect) {
+    let s = ed_ref(a);
+    if s.peek.active || !s.open_page().is_some_and(|p| p.heavy) {
+        return;
+    }
+    let held = open_page_held(s);
+    let (card, button) = heavy_note_rects(a, held);
+    if !rect_overlaps(r, card) {
+        return;
+    }
+    let clip = a.screen.clip;
+    canvas_set_clip(&mut a.screen, r);
+    canvas_fill(&mut a.screen, card, 255);
+    canvas_rect_outline(&mut a.screen, card, ui_px(3.0), 0);
+    let pad = ui_px(24.0);
+    let title = Rect { x: card.x + pad, y: card.y + pad, w: card.w - 2 * pad, h: ui_px(56.0) };
+    font_draw_wrapped(&mut a.screen, FontFace::Bold, ui_px(44.0) as f32, title, tr(if held { K_HELD_TITLE } else { K_HEAVY_TITLE }), 1, 0, true, 0);
+    let body = Rect { x: card.x + pad, y: title.y + title.h + ui_px(12.0), w: card.w - 2 * pad, h: ui_px(100.0) };
+    font_draw_wrapped(&mut a.screen, FontFace::Regular, ui_px(34.0) as f32, body, tr(if held { K_HELD_MSG } else { K_HEAVY_MSG }), 2, 0, true, 0);
+    if held {
+        ui_button(&mut a.screen, button, IconKind::None, tr(K_HELD_OPEN), ButtonStyle::Plain);
+    }
+    a.screen.clip = clip;
+}
+
+/// A contact on a held page's Open anyway (draw_heavy_note): lifted there, the page is no longer held back and is
+/// read and drawn as any page is. Whether the contact was the button's (taken: nothing else sees it).
+fn held_page_event(a: &mut App, ev: &InEvent) -> bool {
+    let ph = app_pointer_phase(ev);
+    if ph < 0 || !open_page_held(ed_ref(a)) || ed_ref(a).peek.active {
+        return false;
+    }
+    let (_, button) = heavy_note_rects(a, true);
+    if !rect_contains(button, ev.x as i32, ev.y as i32) {
+        return false;
+    }
+    if ph == 2 {
+        let s = ed(a);
+        let pid = s.open_pid();
+        crate::opening::opening_release(&crate::opening::Opening::Page { nb: s.nb.id.as_str().to_string(), pid });
+        if let Some(e) = s.entry_for(pid) {
+            s.hist[e].page = None;
+        }
+        s.page = None;
+        let index = s.index;
+        go_to_page(a, index);
+    }
+    true
 }
 
 /// The dotted rectangle around the area waiting for its target (6.5), where r meets it.
@@ -13790,6 +13900,10 @@ fn editor_gesture(a: &mut App, ev: &InEvent) {
 }
 
 fn editor_event_in(a: &mut App, ev: &InEvent) {
+    // (Open anyway on a page held back: before anything else can take the contact)
+    if held_page_event(a, ev) {
+        return;
+    }
     // The picture pick over the page (#146): every contact is its (no gesture does anything there, as in pick mode)
     if ed_ref(a).files.open {
         let ph = app_pointer_phase(ev);
@@ -22788,6 +22902,119 @@ mod tests {
         pixel_tap(&mut a, "undo");
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "grid").as_deref(), Some("32x32"));
         assert_eq!(pixel_cell(&a, 30, 30), "15");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // An editor on a notebook (1860 x 2480 at 300 dpi, no status bar), as the device opens one.
+    #[cfg(feature = "sim")]
+    fn opened(nb: &NotebookInfo) -> App {
+        let (mut w, mut h) = (0, 0);
+        crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        let mut a = app(1860, 2480, 1860, 2480);
+        settings_default(&mut a.settings);
+        a.settings.status_on = false;
+        crate::globalui::gui_status_shown(false);
+        a.scr = ScreenId::Editor;
+        nav_init(&mut ed(&mut a).nav);
+        editor_open_notebook(&mut a, nb.id.as_str());
+        assert!(ed_ref(&a).open);
+        compose_all(&mut a, RefreshMode::Full);
+        app_flush(&mut a);
+        a
+    }
+
+    // A notebook of one page, with one stroke on it, in a fresh store.
+    #[cfg(feature = "sim")]
+    fn inked_notebook(tag: &str) -> (std::path::PathBuf, NotebookInfo) {
+        let root = std::env::temp_dir().join(format!("grimoire-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        store_set_device(300.0, 1860, 2480);
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Held", "", PAPER_BLANK, &mut nb), 0);
+        let mut p = None;
+        assert_eq!(store_load_page(&nb, 0, 1860, 2480, &mut p), 0);
+        let mut p = p.unwrap();
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_FINELINER, &mut prm);
+        let mut s = stroke_new(TOOL_FINELINER, &prm, 5);
+        for j in 0..40 {
+            stroke_append(&mut s, &PenSample { x: 300.0 + j as f32 * 20.0, y: 400.0, pressure: 0.8, t_ms: j * 8, ..Default::default() }, 300.0);
+        }
+        page_add(&mut p, s);
+        assert_eq!(store_save_page(&nb, 0, &p), 0);
+        (root, nb)
+    }
+
+    // The crash-loop breaker (crate::opening): a page the last run stopped while opening is held back at the next
+    // start. Its notebook opens on a placeholder that says why, nothing of the page read and nothing of the card drawn
+    // into the page's canvas; Open anyway reads and draws the page, and it is held no longer, across a start too.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn a_page_held_back_after_a_crash_opens_as_a_placeholder_until_open_anyway() {
+        use crate::opening::*;
+        let (root, nb) = inked_notebook("held");
+        let o = Opening::Page { nb: nb.id.as_str().to_string(), pid: nb.page_ids[0] };
+        // the run stops while the page opens; the next one starts
+        opening_start();
+        opening_mark(&o);
+        opening_forget();
+        opening_start();
+        assert!(opening_held(&o));
+        let mut a = opened(&nb);
+        let s = ed_ref(&a);
+        assert!(s.open_page().is_some_and(|p| p.heavy && p.readonly && p.strokes.is_empty()));
+        assert!(open_page_held(s));
+        let (card, button) = heavy_note_rects(&a, true);
+        assert!(screen_dark(&a, card) > 100, "the card is drawn");
+        assert!(ed_ref(&a).page_canvas.px.iter().all(|&v| v == 255), "and only on the screen");
+        // a pen stroke is refused, with the page's own message
+        let t = now_ms();
+        editor_event(&mut a, &InEvent { type_: InType::PenDown, x: 300.0, y: 1800.0, pressure: 0.6, t_ms: t, ..Default::default() });
+        editor_event(&mut a, &InEvent { type_: InType::PenUp, x: 360.0, y: 1800.0, t_ms: t + 40, ..Default::default() });
+        assert!(ed_ref(&a).open_page().is_some_and(|p| p.strokes.is_empty()));
+        // Open anyway
+        let (x, y) = ((button.x + button.w / 2) as f32, (button.y + button.h / 2) as f32);
+        editor_event(&mut a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t + 500, k_ms: t + 500, ..Default::default() });
+        editor_event(&mut a, &InEvent { type_: InType::TouchUp, x, y, t_ms: t + 560, k_ms: t + 560, ..Default::default() });
+        app_flush(&mut a);
+        let s = ed_ref(&a);
+        assert!(s.open_page().is_some_and(|p| !p.heavy && !p.readonly && p.strokes.len() == 1));
+        assert!(!opening_held(&o) && !open_page_held(s));
+        assert!(s.page_canvas.px.iter().any(|&v| v < 128), "the page drawn");
+        assert_eq!(screen_dark(&a, card), 0, "the card gone (the stroke is above it)");
+        opening_forget();
+        opening_start();
+        assert!(!opening_held(&o));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // A page file past PAGE_FILE_MAX opens as a placeholder that says the page is too heavy to show: no Open anyway,
+    // a stroke refused with that message, and its file left as it is when the notebook closes.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn a_page_too_heavy_to_show_is_a_placeholder_and_its_file_stays() {
+        let (root, nb) = inked_notebook("heavy");
+        let mut dir = String::new();
+        assert_eq!(store_notebook_dir(nb.id.as_str(), &mut dir, 700), 0);
+        let path = format!("{dir}/p{}.qpg", nb.page_ids[0]);
+        let mut d = std::fs::read(&path).unwrap();
+        d.resize(PAGE_FILE_MAX + 1, 0);
+        std::fs::write(&path, &d).unwrap();
+        crate::opening::opening_start();
+        let mut a = opened(&nb);
+        let s = ed_ref(&a);
+        assert!(s.open_page().is_some_and(|p| p.heavy && p.strokes.is_empty()) && !open_page_held(s));
+        let (card, button) = heavy_note_rects(&a, false);
+        assert!(button.w == 0 && screen_dark(&a, card) > 100);
+        let t = now_ms();
+        editor_event(&mut a, &InEvent { type_: InType::PenDown, x: 300.0, y: 1800.0, pressure: 0.6, t_ms: t, ..Default::default() });
+        editor_event(&mut a, &InEvent { type_: InType::PenUp, x: 360.0, y: 1800.0, t_ms: t + 40, ..Default::default() });
+        assert!(a.toast_visible && a.toast.as_bytes() == tr(K_HEAVY_MSG).as_bytes());
+        assert!(ed_ref(&a).open_page().is_some_and(|p| p.strokes.is_empty()));
+        editor_save_now(&mut a);
+        editor_leave(&mut a);
+        assert!(std::fs::read(&path).unwrap() == d, "the file stays as it is");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

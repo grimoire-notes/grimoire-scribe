@@ -341,7 +341,7 @@ fn replace_if_same(dir: &str, path: &str, was: &[u8], data: &[u8]) -> i32 {
     if let Some(f) = hook {
         f(path);
     }
-    let now = read_file(path);
+    let now = read_file_max(path, PAGE_FILE_MAX);
     let same = now.as_deref() == Some(was);
     if !same {
         // SAFETY: as the unlink above.
@@ -405,8 +405,8 @@ fn compact_page(nb: &NotebookInfo, dir: &str, pid: u32, parent: libc::pid_t, lef
     let preview_identity=store_page_preview_identity(nb,pid);
     let mut path = String::new();
     csnprintf!(&mut path, 700, "%s/p%u.qpg", dir, pid);
-    let Some(was) = read_file(&path) else {
-        return PageDone::Done; // no file (never written, or gone): no ink in it
+    let Some(was) = read_file_max(&path, PAGE_FILE_MAX) else {
+        return PageDone::Done; // no file (never written, or gone): no ink in it (or one too heavy to show: never compacted)
     };
     let preview_identity=preview_identity.filter(|stamp|store_page_preview_identity(nb,pid).as_ref()==Some(stamp));
     let mut p: Option<Box<Page>> = None;

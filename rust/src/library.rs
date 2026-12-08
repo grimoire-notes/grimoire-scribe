@@ -459,6 +459,10 @@ pub struct LibraryState {
     thumb_tried: Vec<bool>,
     /// thumbs[i] is the notebook's picture paper (picture_card), not its thumb.pgm
     thumb_picture: Vec<bool>,
+    /// per notebook: when thumbs[i] was last drawn (thumb_clock's count), so the least recently drawn card goes first
+    /// when the cards in memory pass LIBRARY_THUMB_BUDGET
+    thumb_used: Vec<u64>,
+    thumb_clock: u64,
     paper_prev: [Canvas; PAPER_COUNT as usize],
     /// one custom music layout's preview at a time
     custom_prev: Canvas,
@@ -902,6 +906,7 @@ fn free_lists(s: &mut LibraryState) {
     s.thumbs = Vec::new();
     s.thumb_tried = Vec::new();
     s.thumb_picture = Vec::new();
+    s.thumb_used = Vec::new();
     s.card_stamp = Vec::new();
     s.books = Vec::new();
     s.folders = Vec::new();
@@ -1029,6 +1034,7 @@ fn reload(a: &mut App) {
     s.thumbs = vec![Canvas::default(); nbooks];
     s.thumb_tried = vec![false; nbooks];
     s.thumb_picture = vec![false; nbooks];
+    s.thumb_used = vec![0; nbooks];
     s.card_stamp = vec![0; nbooks];
     s.all_items = Vec::with_capacity(nbooks + s.folders.len() + 1);
     // Every folder, not just this one: the search is global, and apply_view picks what shows.
@@ -1152,6 +1158,23 @@ fn picture_card(s: &mut LibraryState, nb: usize) {
     s.thumb_picture[nb] = !s.thumbs[nb].px.is_empty();
 }
 
+/// The most bytes the Library's cards keep in memory at once (each is about 0.5 MB, at most store.rs
+/// THUMB_PIXELS_MAX): past it, the cards drawn longest ago go, to be read again when next drawn.
+pub const LIBRARY_THUMB_BUDGET: usize = 32 << 20;
+
+/// Lets cards go, the least recently drawn first and never `keep`, until those in memory fit LIBRARY_THUMB_BUDGET.
+fn thumbs_fit(s: &mut LibraryState, keep: usize) {
+    let mut total: usize = s.thumbs.iter().map(|t| t.px.len()).sum();
+    while total > LIBRARY_THUMB_BUDGET {
+        let Some(i) = (0..s.thumbs.len()).filter(|&i| i != keep && !s.thumbs[i].px.is_empty()).min_by_key(|&i| s.thumb_used.get(i).copied().unwrap_or(0)) else {
+            break;
+        };
+        total -= s.thumbs[i].px.len();
+        canvas_free(&mut s.thumbs[i]);
+        s.thumb_tried[i] = false;
+    }
+}
+
 fn thumb_for(s: &mut LibraryState, dpi: f32, nb: usize) -> Option<&Canvas> {
     if !s.thumb_tried[nb] {
         s.thumb_tried[nb] = true;
@@ -1159,11 +1182,23 @@ fn thumb_for(s: &mut LibraryState, dpi: f32, nb: usize) -> Option<&Canvas> {
         if nb < s.card_stamp.len() {
             s.card_stamp[nb] = store_thumb_stamp(s.books[nb].id.as_str()); // (before it is read)
         }
-        if store_load_thumb(s.books[nb].id.as_str(), &mut s.thumbs[nb]) != 0
-            && paper_is_image(s.books[nb].paper)
-        {
-            picture_card(s, nb);
+        // (a card the last run stopped while reading is not read again: its paper alone until its notebook is opened;
+        // any other is marked as it is read, crate::opening)
+        let o = crate::opening::Opening::Card { nb: s.books[nb].id.as_str().to_string() };
+        if !crate::opening::opening_held(&o) {
+            crate::opening::opening_mark(&o);
+            if store_load_thumb(s.books[nb].id.as_str(), &mut s.thumbs[nb]) != 0
+                && paper_is_image(s.books[nb].paper)
+            {
+                picture_card(s, nb);
+            }
+            crate::opening::opening_done();
         }
+        thumbs_fit(s, nb);
+    }
+    s.thumb_clock += 1;
+    if let Some(u) = s.thumb_used.get_mut(nb) {
+        *u = s.thumb_clock;
     }
     if !s.thumbs[nb].px.is_empty() {
         return Some(&s.thumbs[nb]);
@@ -12993,6 +13028,22 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Library's cards in memory keep to LIBRARY_THUMB_BUDGET: past it the cards drawn longest ago go (each read
+    // again when next drawn), never the one being drawn.
+    #[test]
+    fn library_cards_in_memory_keep_to_their_budget() {
+        let mut s = LibraryState::default();
+        let (n, each) = (10usize, LIBRARY_THUMB_BUDGET / 4);
+        s.thumbs = (0..n).map(|_| Canvas { px: vec![255; each], w: 1, h: each as i32, stride: 1, clip: RECT_EMPTY }).collect();
+        s.thumb_tried = vec![true; n];
+        s.thumb_used = (0..n as u64).map(|i| 100 - i).collect(); // (card 9 drawn longest ago, card 0 last)
+        thumbs_fit(&mut s, 9);
+        assert!(s.thumbs.iter().map(|t| t.px.len()).sum::<usize>() <= LIBRARY_THUMB_BUDGET);
+        let kept: Vec<usize> = (0..n).filter(|&i| !s.thumbs[i].px.is_empty()).collect();
+        assert_eq!(kept, vec![0, 1, 2, 9]);
+        assert!((0..n).all(|i| s.thumb_tried[i] == kept.contains(&i)), "a card let go is read again when drawn");
+    }
 
     // Every control id (H_*) is its own: two changes once both took 78, and the Updates sheet's switch
     // answered as a notebook menu's Graph row.

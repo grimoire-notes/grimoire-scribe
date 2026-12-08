@@ -715,6 +715,8 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     store_set_device(dpi, w, h);
     // The lasso's clipboard lasts one session: an earlier one's goes before anything can paste it.
     clipboard_clear_at_start();
+    // (what the last run stopped while opening, if it did, is held back from now on: before anything is opened)
+    crate::opening::opening_start();
     settings_load(&mut a.settings);
     // (darker lines in imported PDFs: the imports this process queues are drawn at the setting, 2.2)
     crate::pdfimport::set_darker(crate::pdfwork::Gamma::from_index(a.settings.pdf_gamma));
