@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-07 13:54-0600\n"
+"POT-Creation-Date: 2026-12-08 06:24-0600\n"
 "PO-Revision-Date: 2026-11-16 00:00+0000\n"
 "Last-Translator: draft\n"
 "Language-Team: Polish\n"
@@ -29,6 +29,22 @@ msgstr "nieopublikowana"
 #: rust/src/about.rs rust/src/library.rs
 msgid "What's new"
 msgstr "Co nowego"
+
+#. TRANSLATORS: (Buttons and Gestures sheets, a row as Previous / next tool, about 1100 px at 44 px in bold
+#. with the buttons' names) the buttons or gestures that turn the selection a quarter turn counterclockwise
+#. and clockwise, in that order, as the selection bar's Rotate left and Rotate right do.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Rotate left / right"
+msgstr "Więcej światła"
+
+#. TRANSLATORS: (Buttons and Gestures sheets, a row as Previous / next tool, about 1100 px at 44 px in bold
+#. with the buttons' names) the buttons or gestures that pick the previous and the next of the saved pens
+#. (the tool picker's Saved pens), in that order.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Previous / next saved pen"
+msgstr "Poprzednia / następna strona"
 
 #: rust/src/actions.rs
 msgid "Previous / next tool"
@@ -125,6 +141,33 @@ msgstr "System..."
 #: rust/src/actions.rs rust/src/settingsmenu.rs
 msgid "System"
 msgstr "System"
+
+#. TRANSLATORS: (Buttons and Gestures sheets, about 1100 px at 44 px in bold, as Editing...) its group of the
+#. selection's actions (Select mode's bar): rotate, flip, Apply pen, Save sticker.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Selection..."
+msgstr "Odznacz wszystko"
+
+#. TRANSLATORS: (Buttons and Gestures sheets, about 1500 px at 44 px in bold) the title of the sheet the group
+#. Selection... opens: the selection's actions (Select mode's bar).
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Selection"
+msgstr "Odznacz wszystko"
+
+#. TRANSLATORS: (Buttons and Gestures sheets, about 1100 px at 44 px in bold, as Tools...) its group of the pens'
+#. own settings: the Shader, the Spray's pattern, saved pens, Gray ink.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Pens..."
+msgstr "Strony..."
+
+#. TRANSLATORS: (Buttons and Gestures sheets, about 1500 px at 44 px in bold) the title of the sheet the group
+#. Pens... opens: the pens' own settings.
+#: rust/src/actions.rs
+msgid "Pens"
+msgstr ""
 
 #. TRANSLATORS: the drawing tools: in the editor's tool picker (268 px at 34 px in Gothic, 284 in
 #. Classic, where the Mechanical pencil and the Calligraphy pen go by shorter names) and after
@@ -580,6 +623,117 @@ msgstr "Ponów"
 #: rust/src/actions.rs
 msgid "Pixel art"
 msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the tool picker's word)
+#. on a page: opens the Stickers sheet, the saved stickers to place on the page; pressed again it closes it.
+#. TRANSLATORS: the tool picker's button left of Select that opens the Stickers sheet (selections saved with
+#. Select mode's Save sticker, to place on a page again); 116 px at 34 px, the button widens for a longer word
+#. (a quarter of the picker at most: 279 px).
+#: rust/src/actions.rs rust/src/editor.rs
+msgctxt "panel"
+msgid "Stickers"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: the keyboard that names a sticker made of it, as the bar's Save sticker opens it.
+#. TRANSLATORS: Select mode's bar, the second button of its second row (about 260 px at 44 px, shared with
+#. Apply pen and the turns as they are): saves a copy of the selected ink into the sticker library (the
+#. Stickers sheet of the tool picker), to place again on any page.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Save sticker"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: turns it a quarter turn counterclockwise.
+#. TRANSLATORS: Select mode's bar, its second row of five buttons (Apply pen and the four turns, about 1360 px
+#. shared by the width each label needs; the labels at the size the tightest fits in, 44 px at most): turns
+#. the selection a quarter turn counterclockwise.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Rotate left"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: turns it a quarter turn clockwise.
+#. TRANSLATORS: Select mode's bar, second row: turns the selection a quarter turn clockwise.
+#: rust/src/actions.rs rust/src/editor/select.rs
+#, fuzzy
+msgctxt "select"
+msgid "Rotate right"
+msgstr "Więcej światła"
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: mirrors it left to right.
+#. TRANSLATORS: Select mode's bar, second row: mirrors the selection left to right.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Flip horizontal"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: mirrors it top to bottom.
+#. TRANSLATORS: Select mode's bar, second row: mirrors the selection top to bottom.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Flip vertical"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: it takes the pen in use (its tool, tip, width, darkness and grain).
+#. TRANSLATORS: Select mode's bar, the first button of its second row (about 220 px at 44 px): the selected
+#. ink takes the pen in use (its tool, tip, width, darkness and grain), each stroke staying where it is.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Apply pen"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the tool picker's word)
+#. on a page: the tool picker with the keyboard that names the pen in use, to save it.
+#. TRANSLATORS: the tool picker's button that saves the pen in use (its tool, pen feel and ink) under a name, to
+#. pick again later; beside a plus. 116 px at 34 px, the button widens for a longer word (to half the picker).
+#: rust/src/actions.rs rust/src/savedpens.rs
+#, fuzzy
+msgctxt "panel"
+msgid "Save pen"
+msgstr "Zapisz teraz"
+
+#. TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: picks the saved pen before the one
+#. in use (the tool picker's Saved pens, in their order), as a tap on it does.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Previous saved pen"
+msgstr "Poprzednia strona"
+
+#. TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: picks the saved pen after the one
+#. in use, as a tap on it does.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Next saved pen"
+msgstr "Nazwij nową stronę"
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) on a page: the Spray's
+#. next pattern (Blots, Mist, Splatter, Rings, Flecks) for its new strokes, as its sizes card picks one.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Spray pattern"
+msgstr "Szablon"
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, Settings > Pen's word)
+#. on a page: Gray ink's Dots and Smooth in turn.
+#. TRANSLATORS: the title of the list of how the pencils and the other gray strokes are drawn (Settings >
+#. Pen): Smooth or Dots.
+#: rust/src/actions.rs rust/src/library.rs
+#, fuzzy
+msgid "Gray ink"
+msgstr "Szary"
+
+#. TRANSLATORS: (shortcuts and gestures lists, about 1100 px at 44 px in bold) in the Library and in Files: makes
+#. a new text note in Grimoire's Notes folder and opens it, as Files' plus button does.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "New text note"
+msgstr "Nowy notatnik"
 
 #. TRANSLATORS: the name of a notebook that has none (it is saved with it, as a name given).
 #: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/store.rs rust/src/ui.rs
@@ -1993,9 +2147,25 @@ msgstr "Więcej układów..."
 msgid "Photos..."
 msgstr "Zdjęcia..."
 
+#. TRANSLATORS: the title of the keyboard that names a sticker as it is saved (Save sticker in Select mode's bar,
+#. or in the pixel editor), about 1500 px at 44 px; the name it would take with none typed ("Sticker 3") is in the
+#. field, selected.
+#: rust/src/editor.rs
+#, fuzzy
+msgid "Name the sticker"
+msgstr "Następne na liście"
+
+#. TRANSLATORS: a toast after Save sticker in Select mode, when the selection had links (about 1700 px
+#. at 44 px in bold, or two lines): %s is the sticker's name ("Sticker 3"); a sticker keeps the ink
+#. alone, and its links stay where they are on the page.
+#: rust/src/editor.rs
+#, fuzzy, c-format
+msgid "Saved to Stickers as \"%s\", without its links."
+msgstr "Skopiowano %d stronę do %s, bez jej odnośników dokumentu."
+
 #. TRANSLATORS: a toast after Save sticker in Select mode (about 1700 px at 44 px in bold, or two
 #. lines): %s is the sticker's name ("Sticker 3"), which Files can rename in grimoire/stickers.
-#: rust/src/editor.rs rust/src/editor/select.rs
+#: rust/src/editor.rs
 #, c-format
 msgid "Saved to Stickers as \"%s\"."
 msgstr ""
@@ -2053,14 +2223,6 @@ msgstr "Gotowe"
 msgctxt "panel"
 msgid "Select"
 msgstr "Zaznacz"
-
-#. TRANSLATORS: the tool picker's button left of Select that opens the Stickers sheet (selections saved with
-#. Select mode's Save sticker, to place on a page again); 116 px at 34 px, the button widens for a longer word
-#. (a quarter of the picker at most: 279 px).
-#: rust/src/editor.rs
-msgctxt "panel"
-msgid "Stickers"
-msgstr ""
 
 #. TRANSLATORS: the tool picker's title while it chooses the pens pinned to the toolbar under the
 #. tool button: a tap pins a pen or unpins it; %d is how many can be (3). About 700 px at 44 px
@@ -2447,6 +2609,27 @@ msgstr[0] "Pasek pełny (%d rysik). Najpierw odepnij jeden."
 msgstr[1] "Pasek pełny (%d rysiki). Najpierw odepnij jeden."
 msgstr[2] "Pasek pełny (%d rysików). Najpierw odepnij jeden."
 
+#. TRANSLATORS: a toast when a key, a controller's button or a gesture asks for the previous or the next saved
+#. pen and none is saved (the tool picker's Save pen saves one). About 1700 px at 44 px in bold, or two lines.
+#: rust/src/editor.rs
+msgid "No saved pens yet. Save one in the tool picker."
+msgstr ""
+
+#. TRANSLATORS: a short toast (about 1700 px at 44 px in bold) after a key, a controller's button or a gesture
+#. picked the Spray's next pattern; %s is its name as the Spray's card writes it under its swatch (Mist, Rings).
+#: rust/src/editor.rs
+#, fuzzy, c-format
+msgid "Spray: %s"
+msgstr "Gumka: %s"
+
+#. TRANSLATORS: Settings' Pen category row that opens the Gray ink choices, with the one in use
+#. ("Gray ink: Dots"): how the pencils and the other gray strokes are drawn on the screen. About
+#. 1000 px at 44 px with the longest choice.
+#: rust/src/editor.rs rust/src/library.rs
+#, c-format
+msgid "Gray ink: %s"
+msgstr ""
+
 #. TRANSLATORS: the title of the keyboard that renames a saved pen (the tool picker's Rename while one is
 #. held); about 1500 px at 44 px.
 #: rust/src/editor.rs
@@ -2634,48 +2817,6 @@ msgctxt "select"
 msgid "Done"
 msgstr "Gotowe"
 
-#. TRANSLATORS: Select mode's bar, its second row of five buttons (Apply pen and the four turns, about 1360 px
-#. shared by the width each label needs; the labels at the size the tightest fits in, 44 px at most): turns
-#. the selection a quarter turn counterclockwise.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Rotate left"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, second row: turns the selection a quarter turn clockwise.
-#: rust/src/editor/select.rs
-#, fuzzy
-msgctxt "select"
-msgid "Rotate right"
-msgstr "Więcej światła"
-
-#. TRANSLATORS: Select mode's bar, second row: mirrors the selection left to right.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Flip horizontal"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, second row: mirrors the selection top to bottom.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Flip vertical"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, the first button of its second row (about 220 px at 44 px): the selected
-#. ink takes the pen in use (its tool, tip, width, darkness and grain), each stroke staying where it is.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Apply pen"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, the second button of its second row (about 260 px at 44 px, shared with
-#. Apply pen and the turns as they are): saves a copy of the selected ink into the sticker library (the
-#. Stickers sheet of the tool picker), to place again on any page.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Save sticker"
-msgstr ""
-
 #. TRANSLATORS: Select mode's bar (a button, about 360 px at 44 px): the lasso cuts the strokes it
 #. crosses along its line and takes only the ink inside it. Tapped, it goes back to whole strokes.
 #: rust/src/editor/select.rs
@@ -2742,14 +2883,6 @@ msgstr "Nie można zapisać odnośników: nic nie wycięto."
 #: rust/src/editor/select.rs
 msgid "Couldn't write clipboard."
 msgstr "Nie można zapisać schowka."
-
-#. TRANSLATORS: a toast after Save sticker in Select mode, when the selection had links (about 1700 px
-#. at 44 px in bold, or two lines): %s is the sticker's name ("Sticker 3"); a sticker keeps the ink
-#. alone, and its links stay where they are on the page.
-#: rust/src/editor/select.rs
-#, fuzzy, c-format
-msgid "Saved to Stickers as \"%s\", without its links."
-msgstr "Skopiowano %d stronę do %s, bez jej odnośników dokumentu."
 
 #. TRANSLATORS: a toast: Paste found no clipboard it could read.
 #: rust/src/editor/select.rs
@@ -4418,14 +4551,6 @@ msgstr "Ciemniejsze linie w importowanych PDF-ach: %s"
 msgid "Ink edges: %s"
 msgstr "Czułość rysika: %s"
 
-#. TRANSLATORS: Settings' Pen category row that opens the Gray ink choices, with the one in use
-#. ("Gray ink: Dots"): how the pencils and the other gray strokes are drawn on the screen. About
-#. 1000 px at 44 px with the longest choice.
-#: rust/src/library.rs
-#, c-format
-msgid "Gray ink: %s"
-msgstr ""
-
 #: rust/src/library.rs
 #, c-format
 msgid "Mirror PDFs to %s (USB)"
@@ -4787,13 +4912,6 @@ msgstr "Ciemniejsze linie w importowanych PDF-ach"
 #: rust/src/library.rs
 msgid "Ink edges"
 msgstr ""
-
-#. TRANSLATORS: the title of the list of how the pencils and the other gray strokes are drawn (Settings >
-#. Pen): Smooth or Dots.
-#: rust/src/library.rs
-#, fuzzy
-msgid "Gray ink"
-msgstr "Szary"
 
 #: rust/src/library.rs
 msgid "Kindle"
@@ -6309,14 +6427,6 @@ msgstr "Automatyczna jasność"
 msgctxt "panel"
 msgid "Saved pens"
 msgstr "Zapisane sieci"
-
-#. TRANSLATORS: the tool picker's button that saves the pen in use (its tool, pen feel and ink) under a name, to
-#. pick again later; beside a plus. 116 px at 34 px, the button widens for a longer word (to half the picker).
-#: rust/src/savedpens.rs
-#, fuzzy
-msgctxt "panel"
-msgid "Save pen"
-msgstr "Zapisz teraz"
 
 #. TRANSLATORS: Settings' Pen category, the row that opens the pen button's choices, with the
 #. choice in use: "Pen button: Nothing".
