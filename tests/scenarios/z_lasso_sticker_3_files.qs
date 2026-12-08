@@ -35,6 +35,8 @@ wait 100
 expect editor.selected is 2
 tap panel select.save-sticker
 wait 100
+tap panel stickername.key.done
+wait 100
 expect stickers.count is 1
 expect storage.names.grimoire/stickers is Sticker 1.qpg
 tap panel select.done

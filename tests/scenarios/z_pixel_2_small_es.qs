@@ -58,6 +58,10 @@ wait 500
 shot 04-sideways
 pentap panel pixel.save
 wait 300
+expect editor.modal is sticker-name
+shot 04-naming-sideways
+pentap panel stickername.key.done
+wait 300
 expect stickers.count is 1
 pentap panel pixel.place
 wait 400

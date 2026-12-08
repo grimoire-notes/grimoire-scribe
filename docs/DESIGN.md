@@ -2414,12 +2414,13 @@ The Settings bottom row has six cells: KOReader, Pair (Controller until 2.0.0-be
 Gestures, Updates, Done. Pair, Wi-Fi, Gestures and Updates share about 810 px upright: evenly while the
 longest word fits a quarter (English, Japanese), else each as wide as its word needs (none under 160 px)
 with the rest shared out (Spanish: "Actualizaciones"). The tap points are in docs/SIM.md.
-Buttons and Gestures share the seven registry groups and row descriptors from `actions.rs`.
+Buttons and Gestures share the nine registry groups and row descriptors from `actions.rs` (seven until 2.4,
+whose Selection and Pens come last, so that the groups before keep their places).
 Source masks expose every action to PEN. Hold eraser is pen-only in Gestures (hold/drag slots),
 and pan/zoom are PEN-only Pages actions 82/83 (drag slots). Keys/pads cannot learn their own
 Enable shortcuts or Bluetooth-controller switches; calibration stays outside the registry.
 
-The Gestures sheet has a master on/off row, an ideas line, seven group rows, Reset and Done.
+The Gestures sheet has a master on/off row, an ideas line, nine group rows, Reset and Done.
 Groups filter for TOUCH, SHAPE or PEN, show the first available binding in that order and a
 96 px medoid thumbnail for a recorded shape. `+N` counts other action/source bindings once
 per source, including both members of a pair. Unsupported three-finger bindings on a two-slot
@@ -2653,8 +2654,20 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
 - Stickers (2.4, issue #403; stickers.rs, stickersheet.rs, select.rs `sel_save_sticker`, `sel_place_sticker`,
   `sel_paste_group`): a selection saved to place again. Save sticker, the second row's second button
   (`SelBtn::SaveSticker`, `tap panel select.save-sticker`), lifts the selection as Copy lifts it (`sel_lift_visible`,
-  the part of `sel_copy` both share: the visible selected ink and its carried erasing, the page left as it was) and
-  writes it at once as `root/stickers/Sticker N.qpg` (docs/FORMAT.md, Stickers): its ink box moved to the origin
+  the part of `sel_copy` both share: the visible selected ink and its carried erasing, the page left as it was),
+  makes it ready (stickers.rs `sticker_prepare`) and opens a keyboard to name it (editor.rs `sticker_naming_open`,
+  2.4: the owner on 2.4.0-beta.1, "putting the name in right when you make the actual sticker itself just
+  makes more sense"): docked along the bottom, titled "Name the sticker", on the name it takes with none typed
+  ("Sticker 3") selected, so that typing replaces it, as Save pen's keyboard opens. Done (or Enter) writes it as
+  `root/stickers/<name>.qpg` (`sticker_write`; docs/FORMAT.md, Stickers), the name typed cleaned
+  (`sticker_name_clean`) and numbered where taken, or with nothing typed or the offered name left, the first free
+  "Sticker N" at that moment; Cancel (its key, Esc, Back, Close menu, or a contact that came down off the keyboard)
+  writes nothing, the selection as it was. While it is up every contact is the keyboard's, a paired keyboard types in
+  it (`app_type_text`), every action but its Cancel is refused, and the selection's box and bar go, as under a sheet;
+  what would refuse the save (no ink, too large, the library full) says so before it opens. Probes:
+  `editor.modal` `sticker-name`, `editor.keyboard`, `editor.text`, `editor.caret`; `tap panel stickername.key.K`.
+  Logs as before (`lasso: sticker saved ...`, `lasso: sticker not saved (...)`), and `lasso: sticker not saved (its
+  naming cancelled)`; the name is never logged. The sticker: its ink box moved to the origin
   (lasso.rs `translated`, floor markers left in place), no links (the owner: a placed sticker is ordinary ink; the
   toast says "without its links" when it had some), no source. It is no edit: no undo step, the selection stays,
   and a read-only page saves too. The tool picker's Stickers, left of Select in its title row (not in Pin mode),
@@ -2926,16 +2939,22 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
   It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
   two (8-connected), so a fast drag leaves no gap; the pen's eraser end empties cells whatever the tool; fill floods
-  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. A finger paints
-  too, except while the pen is near (palm rejection). One gesture is one undo step (a copy of the grid), 100 kept.
+  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. Only the pen
+  paints (2.4, the owner on 2.4.0-beta.1: "palm rejection or just off for hand inputs"; pixelart.rs `pointer_in`): a
+  finger or a palm on the grid paints, erases, fills and picks nothing, as a finger never inks a notebook page. A
+  finger taps the controls, unless the panel calls it palm-sized (TOUCH_F_BROAD, at its down or on a move), it came
+  down while the pen is near (the hand that holds it) or the touch layer cancels it; while the pen's contact is down a
+  hand's contacts change nothing of it (`press_pen`). One gesture is one undo step (a copy of the grid), 100 kept.
   Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
   centre, asking first ("Cells outside the new size will be lost.") when painted cells would go; it is one undo step.
 - On the panel: painted cells are shown at once with fast (DU) refreshes of their rects, which show grays as black or
   white, and the rect they cover is refreshed clean (RefreshMode::Clean, never GL16) once the pen pauses, by the
   editor's own rule (`du_wear_tick`: SETTLE_NEAR_MS with the pen near, SETTLE_LEFT_MS once it has gone), never while
   a contact is down. No dithered preview.
-- Out of the editor: Save sticker writes the piece to the sticker library as "Pixel art N" (the first free number,
-  without regard to case; stickers.rs `sticker_save`) and Place puts it on the open page at the view's centre
+- Out of the editor: Save sticker opens the same naming keyboard as a selection's (Stickers, above) on "Pixel art N"
+  (the first free number, without regard to case), over the editor, which stays after Done or Cancel; Done writes the
+  piece to the sticker library under the name typed, or "Pixel art N" (stickers.rs `sticker_write`). Place puts it on
+  the open page at the view's centre
   (`sel_place_sticker`: Select mode, the paste's path, selected, one undo step), the editor closed. Either way the
   piece's box is all of its cells, white ones included (a sticker's box takes pixel art's white runs: stickers.rs
   `sticker_shows`), so a piece whose edge is white is centred on all of it, and white cells alone save. Both make the piece

@@ -8,8 +8,8 @@
 # Save sticker after Apply pen (six buttons sharing the bar's width, none cut short), the tool picker's title row
 # with Stickers left of Select, and the Stickers sheet, empty (the invitation to save one) and with two tiles, upright
 # and sideways, its header's count and Edit, Edit's row (Rename, Delete), the question before two are deleted and
-# Rename's keyboard over it. A word saved twice, then placed from the sheet sideways: selected in the middle of the
-# view, one undo step.
+# Rename's keyboard over it, and Save sticker's naming keyboard (2.4). A word saved twice, then placed from the sheet
+# sideways: selected in the middle of the view, one undo step.
 # (the clock corner held still: its minute's refresh would land among the counted ones)
 clock 1700000000
 wait 300
@@ -52,8 +52,14 @@ expect editor.selected is 2
 shot 01-bar
 tap panel select.save-sticker
 wait 100
+expect editor.modal is sticker-name
+shot 01-naming
+tap panel stickername.key.done
+wait 100
 expect stickers.count is 1
 tap panel select.save-sticker
+wait 100
+tap panel stickername.key.done
 wait 100
 expect stickers.count is 2
 tap panel select.done

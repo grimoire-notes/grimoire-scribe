@@ -559,7 +559,7 @@ Run all [phase 3 owner checks](KINDLE.md#phase-3-owner-checks-pending-on-a-kindl
 swipes/taps, pinch after writing and re-grab; zero accidental fires while writing/holding;
 near/far pen hover; five Settings labels upright/sideways in both languages/themes; pattern
 record/reassign/refuse; two/three-sample shape recording, V/check refusals, unknown-shape fade;
-clock-corner tap and shape; hold-clear, Reset, failed-save/Cancel preservation; seven groups and
+clock-corner tap and shape; hold-clear, Reset, failed-save/Cancel preservation; nine groups and
 source restrictions; toggles/cycles including all four sleep-screen choices; trail over Links,
 pen interruption, sleep/layout aborts, no ink/undo/export marks. Capture the build, Kindle,
 firmware, language/theme and failures before marking any item passed.

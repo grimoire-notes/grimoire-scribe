@@ -39,9 +39,15 @@ wait 100
 expect editor.selected is 2
 tap panel select.save-sticker
 wait 100
-tap panel select.save-sticker
+tap panel stickername.key.done
 wait 100
 tap panel select.save-sticker
+wait 100
+tap panel stickername.key.done
+wait 100
+tap panel select.save-sticker
+wait 100
+tap panel stickername.key.done
 wait 100
 expect stickers.count is 3
 tap panel select.done

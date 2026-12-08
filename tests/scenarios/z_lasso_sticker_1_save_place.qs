@@ -3,8 +3,9 @@
 # settings: eraser_mode=1
 # rust-only
 # Stickers (issue #403), upright, Gothic, 1860x2480. A word written with the ballpoint and the pencil, a precise
-# eraser's mark across its first stroke, lassoed: Save sticker in the bar's second row saves it at once into
-# grimoire/stickers as "Sticker 1" and says so; the page, the selection and the undo history stay as they were. The
+# eraser's mark across its first stroke, lassoed: Save sticker in the bar's second row opens its naming keyboard (2.4)
+# on "Sticker 1", selected, nothing saved yet; Done saves it into grimoire/stickers as "Sticker 1" and says so; the
+# page, the selection and the undo history stay as they were. The
 # tool picker's Stickers opens the Stickers sheet on its one tile, whose preview is drawn while it is open; a tap on
 # the tile closes the sheet and places the sticker in the middle of the view, selected, the eraser's mark with it:
 # one undo step, the page drawn live equal to a fresh drawing. Undo takes it all away. Saved again, the new sticker
@@ -47,6 +48,14 @@ expect editor.selected is 2
 shot 01-selected
 tap panel select.save-sticker
 wait 100
+expect editor.modal is sticker-name
+expect editor.keyboard is Name the sticker
+expect editor.text is Sticker 1
+expect stickers.count is 0
+shot 02-naming
+tap panel stickername.key.done
+wait 100
+expect editor.modal is none
 expect stickers.count is 1
 expect toast is Saved to Stickers as "Sticker 1".
 expect editor.select is selected
@@ -102,6 +111,9 @@ pen move 270 750
 pen up 275 600
 wait 100
 tap panel select.save-sticker
+wait 100
+expect editor.text is Sticker 2
+tap panel stickername.key.done
 wait 100
 expect stickers.count is 2
 expect toast is Saved to Stickers as "Sticker 2".
