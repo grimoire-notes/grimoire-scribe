@@ -77,7 +77,7 @@ expect library.about.marked is 7
 expect library.about.pages is 1
 expect library.about.signature is 1
 shot 04-this-version-sideways
-# 2.4.0-beta.1's notes, one item for each of its features: whole on one page here too, signed, upright and sideways.
+# 2.4.0-beta.1's notes: whole on one page here too, signed, upright and sideways.
 tap library about.row.2.4.0-beta.1
 wait 100
 expect library.about.note is 2.4.0-beta.1

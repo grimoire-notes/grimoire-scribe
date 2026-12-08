@@ -3679,7 +3679,8 @@ The first beta of 2.4, from `release/2.4.0`: cut from `main` at `1cbe183e` on 20
 2.4.0-beta.1 from main that day. It holds CHANGELOG's 2.4.0-beta.1 section: landscape notebooks (#357), the lasso's
 turns (#375), release-feed updates (#376) and the Graph's notebook names (#381), then the 2.4 wave (#421: the lane PRs
 #387 to #420), and Spanish for every text (1,361 of 1,361). Polish and Japanese show 138 and 137 of the texts in
-English. What's new is docs/whatsnew/2.4.0-beta.1.md, the integration's note (2.4.0.md until now).
+English. What's new is docs/whatsnew/2.4.0-beta.1.md: first the integration's note (2.4.0.md until then), then on
+the owner's ask a shorter one, 11 items that fit on one page at 43 px with leading 1.3.
 Automated: the wave's integration gate (11e93884, 986 scenarios) and the full gate on the release commit with the
 pinned toolchain. Crate ages: rust/Cargo.lock is as 2.3.1 shipped it; wasmi, wasmi_collections, wasmi_core and
 wasmi_ir 2.0.3 (2026-11-24) are two weeks old on 2026-12-08 (the versions 2.2.0 to 2.3.1 shipped under the owner's
