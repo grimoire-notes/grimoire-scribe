@@ -100,7 +100,7 @@ fn gesture_keys_follow_the_older_ones() {
         .replace("calligraphy.size_min_mm=1.7500", "calligraphy.size_min_mm=2.0000")
         .replace("calligraphy.size_max_mm=1.7500", "calligraphy.size_max_mm=2.0000")
         .replace("highlighter.opacity_min=0.5000", "highlighter.opacity_min=0.2500")
-        // (real ink's marker, issue #388: its felt tip since the owner's ruling of 2026-12-08, no grain)
+        // (real ink's marker, issue #388: its solid line since the owner's rulings of 2026-12-08, no grain)
         .replace("marker.size_min_mm=1.0000", "marker.size_min_mm=0.9000")
         .replace("marker.size_max_mm=1.0000", "marker.size_max_mm=1.2000")
         .replace("marker.opacity_min=0.9100", "marker.opacity_min=0.9000")

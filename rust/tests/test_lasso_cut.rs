@@ -194,7 +194,7 @@ fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
     }
     let (w, h) = (500, 500);
     let (mut cuts, mut px_off, mut px_all, mut worst, mut worst_mean) = (0, 0usize, 0usize, 0, 0.0f64);
-    let mut prefix_off = 0usize;
+    let (mut prefix_off, mut lighter) = (0usize, 0usize);
     for _ in 0..30 {
         let s = stroke(t, tip, w as f32, h as f32);
         if !stroke_cuttable(&s) {
@@ -218,6 +218,7 @@ fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
         }
         let (ca, cb) = (render(&a), render(&b));
         let (n, m, mean) = compare(&ca, &cb, s.bbox);
+        lighter += (0..ca.px.len()).filter(|&i| cb.px[i] > ca.px[i].saturating_add(1)).count();
         px_off += n;
         px_all += (s.bbox.w * s.bbox.h) as usize;
         worst = worst.max(m);
@@ -238,14 +239,24 @@ fn cut_draws_with(t: ToolKind, tip: u8, jitter: bool) {
         // (measured 2026-11-03: largest 54, worst mean 0.39 of a level over the stroke's box)
         check!(worst <= 64);
         check!(worst_mean <= 0.5);
+    } else if brush_one_pass(t, tip) {
+        // one stroke, one tone (the highlighter's, brush_one_pass): where a cut parts two of the stroke's passes over
+        // a pixel (a crossing, a loop, a turn back), the pieces are two strokes there and build up as two strokes do,
+        // darker by what a second pass adds, 145 a (1 - a) at the most (36 at a = 1/2); nowhere lighter than the
+        // stroke but the rare one-level f32 pixel (measured 2026-12-08: 1,000 to 2,000 px of 0.6 to 0.9 million
+        // darker, largest 36, lighter by 1 at the most)
+        check!(worst <= 37);
+        check!(lighter == 0);
+        check!(px_off * 200 <= px_all);
     } else if t == TOOL_CALLIGRAPHY {
         // the nib seeded at the cut (brush_tilt_for_nib): its 0.01 degree tilt (measured: largest 6)
         check!(worst <= 8);
         check!(worst_mean <= 0.05);
         check!(px_off * 500 <= px_all);
     } else {
-        // the rare one-level f32 pixel, counted (real ink's marker among them since its felt tip, #432: measured
-        // 2026-12-08, 109 of 814,773 px, largest 1; its stippled look of 2.4.0-beta.1 flipped a whole dot at a cut)
+        // the rare one-level f32 pixel, counted (real ink's marker among them, its solid line since #432: measured
+        // 2026-12-08, 132 of 814,773 px, largest 1; the stippled look of 2.4's test builds flipped a whole dot at a
+        // cut)
         check!(worst <= 2);
         check!(px_off * 2000 <= px_all);
     }

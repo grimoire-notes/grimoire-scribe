@@ -257,7 +257,7 @@ pub struct Settings {
     /// Solid; a value this build does not have is Smooth and is written back as it was). brush.rs reads it from
     /// ink_edges(), which app_init and the Settings row set.
     pub ink_edges: i32,
-    /// Gray ink (2.4, #418): how the gray strokes draw (the pencils, charcoal, real ink's marker, the Spray, a pen given
+    /// Gray ink (2.4, #418): how the gray strokes draw (the pencils, charcoal, the highlighter, the Shader, a pen given
     /// grain, Tilt lightens or a light gray), by `GrayInk`'s index (settings.ini `gray_ink`, `GrayInk::NAMES`: absent at
     /// dots, the default, so a fresh install and a file from before 2.4 alike read as Dots; a value this build does not
     /// have is Smooth and is written back as it was). brush.rs reads it from gray_ink(), which app_init and the Settings
@@ -5826,8 +5826,8 @@ fn settings_no_fountain(s: &mut Settings) {
 /// The marker's defaults before this version's (2.4, #388), its pen feel's thirteen values in tool_param_table's order,
 /// each with whether it was a gray of dots's feel: 2.3's constant 1.0 mm at 0.91..1.0; the first real-ink test builds'
 /// 0.7..1.4 mm at 0.5..0.9 (never released; the testers' Scribes saved them); and 2.4.0-beta.1's 0.4..0.9 mm at
-/// 0.45..0.85 with grain 0.15. The last two were made for the stippled tip's gray of dots, which the felt tip (the
-/// owner's ruling of 2026-12-08) would draw as a mid gray.
+/// 0.45..0.85 with grain 0.15. The last two were made for the stippled tip's gray of dots, which the marker's solid
+/// line (2.3's look, the owner's pick of 2026-12-08) would draw as a mid gray.
 const MARKER_DEFAULTS_PRE_24: [([f32; 13], bool); 3] = [
     ([1.0, 1.0, 0.91, 1.0, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5], false),
     ([0.7, 1.4, 0.5, 0.9, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5], true),
@@ -5836,7 +5836,7 @@ const MARKER_DEFAULTS_PRE_24: [([f32; 13], bool); 3] = [
 /// A marker whose pen feel is still old defaults, every value as written, takes this version's (2.4, #388). A marker
 /// changed in any value is the user's own and stays, but for a gray of dots's feel with only its widths changed (a
 /// width picked on the quick sizes card or in Pen feel): its widths stay and the rest moves to this version's, as the
-/// felt tip would draw that feel as a mid gray. (At every load, as the moves above: once moved it no longer matches.)
+/// solid line would draw that feel as a mid gray. (At every load, as the moves above: once moved it no longer matches.)
 fn settings_marker_real_ink(s: &mut Settings) {
     let m = s.tools[TOOL_MARKER.0 as usize];
     let near = |i: usize, old: &[f32; 13]| (m.get(i) - old[i]).abs() < 5e-5;
@@ -5852,7 +5852,7 @@ fn settings_marker_real_ink(s: &mut Settings) {
             tool_params_default(TOOL_MARKER, t);
             t.size_min_mm = m.size_min_mm;
             t.size_max_mm = m.size_max_mm;
-            qlog!("settings: the marker's old feel moved to the felt tip's, its widths kept");
+            qlog!("settings: the marker's old feel moved to real ink's, its widths kept");
             return;
         }
     }

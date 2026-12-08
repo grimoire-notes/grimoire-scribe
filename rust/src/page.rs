@@ -1562,8 +1562,9 @@ pub fn page_render_fingerprint_dots_with(e: InkEdges, second: &Canvas, third: &C
 /// Dots's third page, what the ink page and Solid's second page do not hold: a pencil line, white ink of the pencil
 /// along it a pixel off (a dot restored whole or not at all), a charcoal line, a highlight across both, a Shader wash
 /// below them and a second one across it (each stroke in dots of its own screen at Dots, so the two washes darken
-/// where they cross), a real-ink marker line (in dots too), a wet Ink pen line (ink feel: as Smooth or Solid draws it
-/// under every setting) and the precise eraser down through them all. So a later change of the dither or its screens,
+/// where they cross), a real-ink marker line (a solid pen since the owner's pick of 2026-12-08: as Smooth or Solid
+/// draws it, as Ink edges says), a wet Ink pen line (ink feel: as Smooth or Solid draws it under every setting) and
+/// the precise eraser down through them all. So a later change of the dither or its screens,
 /// of how erasing restores a dot, or of what the gate leaves out (brush_ink_ruled), moves Dots's fingerprint.
 #[doc(hidden)]
 pub fn page_dots_fingerprint_page() -> Box<Page> {

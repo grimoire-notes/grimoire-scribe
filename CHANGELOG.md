@@ -4,12 +4,12 @@
 
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
-  the pencils, charcoal, the Highlighter, the Shader, the Marker and pens turned light or given grain or tilt shading.
-  They go on the screen as they will stay, and the pause after writing redraws nothing. The dots are as dense as the
-  stroke's gray: a light stroke is sparse dots, a firm one dense, the Marker's line nearly all black with sparse dots
-  along its soft edge; over a ruled line they darken it no more than the soft gray would. Strokes build up darker
-  where they cross, as the soft grays do: each stroke has its dots in a pattern of its own, one of seven. The wet Ink
-  pen and the Spray keep their look, as do pixel art's cells.
+  the pencils, charcoal, the Highlighter, the Shader and pens turned light or given grain or tilt shading. They go on
+  the screen as they will stay, and the pause after writing redraws nothing. The dots are as dense as the stroke's
+  gray: a light stroke is sparse dots, a firm one dense; over a ruled line they darken it no more than the soft gray
+  would. Strokes build up darker where they cross, as the soft grays do: each stroke has its dots in a pattern of its
+  own, one of seven. The Marker stays a solid line, as Ink edges draws the other pens; the wet Ink pen and the Spray
+  keep their look, as do pixel art's cells.
   Erasing over dots leaves dots or the paper. Smooth draws every stroke in soft grays as before. Exports (PDF, PNG,
   Share) draw the soft grays under either value. Previews, cards and kept drawings are drawn again once after the
   update. New texts: Gray ink, Gray ink: %s, Smooth, Dots and the list's two lines, in Spanish Tinta gris, Suave and
@@ -23,11 +23,12 @@
   Highlighter draw with the Shader until the edge is chosen again. The Shader keeps its own sizes and Pen feel, apart
   from the Highlighter's. It lays a broad, soft, see-through gray wash, 4 to 5.6 mm with the pressure (five sizes from
   2.8 to 11 mm on its card), a little wider on its side. One pass is a light gray, about a quarter to a third of the
-  way to black; passes build up where they overlap, and writing under it stays black. It lands on the screen's grays
-  without bands, and Ink edges' Solid leaves it gray. With white ink it erases as the Highlighter's white does.
-  tool:shader, bound by name, picks the Highlighter with the Shader tip. Older versions show its strokes as
-  Highlighter strokes. Previews, cards and kept drawings are drawn again once after the update. New text: Shader, in
-  Spanish Sombreador; Polish and Japanese show it in English until their translator's text comes.
+  way to black; passes of separate strokes build up where they overlap, but a stroke never darkens itself where it
+  doubles back, and writing under it stays black. It lands on the screen's grays without bands, and Ink edges' Solid
+  leaves it gray. With white ink it erases as the Highlighter's white does. tool:shader, bound by name, picks the
+  Highlighter with the Shader tip. Older versions show its strokes as Highlighter strokes. Previews, cards and kept
+  drawings are drawn again once after the update. New text: Shader, in Spanish Sombreador; Polish and Japanese show it
+  in English until their translator's text comes.
 - **Pencil grades** (#393). The Pencil's sizes are pencil grades: 2H, HB, 2B, 4B and 6B. Each writes the lead's
   width, darkness and grain together (2H fine, light and grainy; 6B broad, dark and filled), and the sizes card and
   the size keys' toast say the grade. HB is the Pencil as it was, so an untouched pencil draws as before; a pencil
@@ -128,10 +129,10 @@
   (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
   its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
   made with.
-- **Real ink** (#388, #432). The marker is a felt tip: a dark core with a soft edge, 0.9 to 1.2 mm with the pressure,
-  its sizes 0.5 to 3.5 mm (0.5, 0.8, 1.2, 2 and 3.5 on its card). It is a little darker where the hand slows, and
-  where the pen stands still it pools slightly, a small bloom that stops growing after about a third of a second.
-  With Gray ink at Smooth and in exports its edge is a soft gray; Ink edges' Solid leaves it as it is. The Ink pen
+- **Real ink** (#388, #432). The marker draws a solid black line, 0.9 to 1.2 mm with the pressure, its sizes 0.5 to
+  3.5 mm (0.5, 0.8, 1.2, 2 and 3.5 on its card). Where the pen rests or the hand slows it pools slightly, a small
+  spot that stops growing after about a third of a second. Ink edges draws it solid as it does the other pens, and
+  Gray ink never turns it into dots; with Ink edges at Smooth and in exports its edge is a soft gray. The Ink pen
   pools where the pen slows or stands still: the ink builds up with time, darker and a little wider, to near black at
   a still tap. A marker still at the old defaults moves to these (one you changed keeps yours). The Spray lays its
   spray along the path as you draw, building up where the pen holds still. Strokes already in your notebooks keep
@@ -151,8 +152,10 @@
 - A pen held still no longer darkens and spreads: charcoal, the pencils and every pen but the Marker, the Ink pen and
   the Spray add nothing after their first touch however long the pen stands, and a later pass over the spot still
   builds up. In notebooks you already have, a spot where the pen stood draws as one pass (#432).
-- The Shader builds up where one stroke crosses or doubles back over itself, as two strokes do, while a slow stroke
-  stays one pass (#432).
+- A Highlighter stroke no longer darkens itself where it crosses, loops or goes back over itself, in Smooth, in Dots
+  and in exports, as the Shader never does: one stroke is one even tone, and separate strokes still build up where
+  they overlap. In notebooks you already have, a Highlighter stroke is lighter where it crossed or went back over
+  itself, the inside of a sharp turn among them; everywhere else it draws as before (#432).
 - The Spray builds up by degrees where the pen holds still, every pattern alike, so a held spray pools gradually
   rather than at once (#432).
 - **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
