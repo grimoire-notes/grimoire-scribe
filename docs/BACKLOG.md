@@ -4,6 +4,36 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner
+
+Built on branch 422-h2-network (Rust only; docs/DESIGN.md, Who Share answers): Share asks each browser for a
+pairing code once, Settings > General > Share over Wi-Fi lists and forgets the paired browsers and has the Trusted
+network switch, every request's Host, Origin and Sec-Fetch-Site are checked, every answer carries the security
+headers, slow requests and readers are dropped, a download spools only above the storage floor, Live view pauses
+during a password keyboard, and fetches start the system's curl by its absolute path with a clean environment and
+TLS 1.2 or later. Waiting:
+
+- **Grimoire's own CA bundle** (deferred, the H2 lane, 2026-12-07): fetches trust the Kindle's system CA store, as
+  before. A bundle of its own (about 220 KB of PEM, passed with `--cacert`) fits the 8 MB zip and the 16 MB
+  binary, but it then needs a refresh with every release and a way to reach roots added after it was cut. Needs the
+  owner's call on who keeps it current, and a device run of the Store, widgets, apps' requests and the update check
+  with it.
+- **Not run on a Scribe**: the Store, widget installs, apps' web requests and the update check with curl started by
+  its absolute path and a clean environment (`/usr/bin/curl`, then `/bin/curl`; no proxy, CA bundle or library path
+  from Grimoire's environment). If the Kindle's curl needs a variable to find its CA store, it goes into
+  `CURL_ENV` (widgetpkg.rs).
+- **Pairing UX for the owner**: the code shows on the Share screen whenever pairing is on (not only when an
+  unpaired browser knocks); the paired list shows each browser's address and last day, not a name; there is one
+  Forget for all, not one per browser; a paired browser lasts a year by its cookie and 30 days unused on the Kindle.
+- **Styles** keep `style-src 'unsafe-inline'` (the pages' inline style attributes); scripts take only the answer's
+  nonce.
+- **IPv6**: the Host check accepts the Kindle's IPv4 addresses, loopback and `localhost`; an IPv6 literal is
+  refused, as Share only listens on IPv4.
+- **The C tree**: `make c-check` runs tests/share_check.sh and tests/live_check.sh against the C binaries, which have
+  no Share pairing; those two checks now expect it. CI does not run c-check.
+- **Spanish, Japanese and Polish** for the new texts (the pairing form, the Live view pause, the Share over Wi-Fi
+  page); po/ is not regenerated on this branch.
+
 ## Gray ink (2.4, issue #418): what waits, and what is for the owner
 
 Built on branch 418-dots: Settings > Pen > Gray ink, Dots (the default) or Smooth; with Dots every stroke Ink edges

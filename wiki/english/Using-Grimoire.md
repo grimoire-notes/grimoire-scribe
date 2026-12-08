@@ -158,6 +158,8 @@ them as one row, "From the PDF (N)", which opens them grouped by the page they g
 
 **Library > Share > Live view** shows what Grimoire shows, live, in a computer's browser on the
 same Wi-Fi: open the address it gives and type its code (or scan its QR code with a phone).
+While a password keyboard is on the Kindle's screen (Settings > Wi-Fi), the browser shows "Paused
+while a password is typed on the Kindle" and gets nothing of the screen until it closes.
 
 A slim rail beside the page holds the controls: **Size** (Fit, Fit width, 25% to 200%; Ctrl or Cmd
 with the scroll wheel, a trackpad pinch, or the - + 0 keys), **Picture in picture**, Monitor mode,
@@ -168,6 +170,10 @@ the view back. Grimoire's toasts show in the browser too.
 
 A small icon in the top right corner says it is on; **Stop** on its card turns it off, and it
 turns itself off after 10 minutes with nobody watching. Plain HTTP: use it on a network you trust.
+
+Share itself asks each browser for its code once, too (see [Getting Pages Off the
+Kindle](Exporting)); **Settings > General > Share over Wi-Fi** lists the paired browsers, forgets
+them, and has the **Trusted network** switch that turns the code off.
 
 ## Wi-Fi networks
 

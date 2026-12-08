@@ -2741,8 +2741,17 @@ fn app_flush_in(a: &mut App) {
     if m == RefreshMode::Full {
         a.ui_refreshes_since_full = 0;
     }
+    // (a password keyboard: Live view pauses before the present that shows it, and goes on after the one that takes
+    // it away, issue #422)
+    let secret = live_on() && crate::library::library_secret_typed(a);
+    if secret {
+        live_set_private(true);
+    }
     live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)
     live_presented(a.live_processed, a.live_processed_ms);
+    if !secret {
+        live_set_private(false);
+    }
     // The chip over what it covers, put back after the present, as the toast is.
     let chip = a.chip_at;
     let mut chipped = !rect_is_empty(chip) && rect_overlaps(a.dirty, chip);
@@ -3346,6 +3355,10 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         });
     } else if key == "live.on" {
         csnprintf!(out, cap, "%d", if live_on() { 1 } else { 0 });
+    } else if key == "live.state" {
+        // what the viewers are told: 0 awake, 1 asleep, 2 the pairing card, 4 paused while a password is typed
+        // (issue #422); -1 off
+        csnprintf!(out, cap, "%d", live_state());
     } else if key == "live.viewers" {
         csnprintf!(out, cap, "%d", live_viewers());
     } else if key == "live.pairing" {

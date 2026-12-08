@@ -1205,6 +1205,37 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    the code holds http://...", which share_check compares with the code it reads back. For every
    made-up address list, in both styles, share_check also checks that no other line holds an
    address, and its download run checks that a folder zip's request leaves the folder's name out.
+   **Who Share answers** (2.4, issue #422; Rust only, pair.rs and httpd.rs). Share asks a browser for a pairing code
+   the first time it connects. The Share screen shows a six-digit code under the address, and its QR code holds
+   `http://<address>:<port>/pair?t=<token>` (128 random bits) so a phone that scans it pairs at once. One invitation
+   at a time: single use, 300 s, a new one as soon as it is used, goes stale, or the screen closes. A browser that
+   pairs gets `grimoire_share`, 128 random bits in an HttpOnly SameSite=Strict cookie that lasts a year. The cookie
+   counts only from the IPv4 address it paired from. The Kindle keeps a SHA-256 digest of it, never the cookie
+   itself, with that address and two times, in `share-browsers.ini` (at most 8 browsers; one unused for 30 days is
+   dropped). Settings > General > Share over Wi-Fi lists them and forgets them all. Its Trusted network switch
+   (`share_trusted`, off by default) turns pairing off: Share answers any browser on the network, as before 2.4, and
+   the QR code holds the address alone. A wrong code costs its address time: nothing it sends is looked at for 2 s,
+   then 4, 8 ... up to 60 s. Five wrong codes from anywhere lock the six-digit code for 30 s and make a new one,
+   but not the QR code's token, so a phone can still pair by the QR code meanwhile. Before pairing, only the
+   pairing page (`/pair`), the fonts and the icons answer, and Live view, which pairs on its own; a page route gets
+   the pairing page (401), which comes back to it, and anything else `401 pair first`. A GET never pairs: the forms
+   POST (FORM_MAX 1024 bytes), and a QR code's link opens a page that posts its token.
+   Every request is checked before it is routed. Its Host must be one of the Kindle's own IPv4 addresses
+   (getifaddrs, read again every few seconds), loopback or `localhost`: never another name (DNS rebinding) or an
+   IPv6 literal. An Origin must be `http://` and that Host. A request another site's page makes
+   (`Sec-Fetch-Site: cross-site` or `same-site`) is refused (403), except a link to a page. That link gets a page
+   that opens it again from the server's own origin, so the browser sends its SameSite=Strict cookie. A header
+   there twice is refused. Only GET and HEAD are answered, and POST for the two pairing forms and `/upload`.
+   Every answer carries a Content-Security-Policy (scripts only with the nonce made for that answer, everything
+   else from the server itself, `frame-ancestors 'self'`, `form-action 'self'`, `base-uri 'none'`),
+   `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` (the PDF download's hidden frame is the page's
+   own), `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. No header line it writes
+   can hold a control byte (`header_text`; a download's name is cut to printable ASCII and percent-encoded whole).
+   Slow clients get time limits. A request's head (and a pairing form's body) must arrive within 10 s of its first
+   byte. Past its first 60 s, a reader must keep up 4 KB/s on average, in the server and in a render child. With
+   every slot taken, the oldest connection still sending its request (3 s or more) makes room for a new one. A
+   download's spool is made only with room for it above the storage's floor (FS_FREE_FLOOR) and is checked again
+   every 4 MB. Without that room the download is counted, then made into the connection.
    **Live view** (2.0.0-beta.5) is the same server's other owner (`httpd_acquire`/`httpd_release`:
    the server runs while the Share screen or Live view keeps it; every route but `/live` and the
    fonts needs Share, and answers 403 "Open Share on the Kindle to download." while only Live view
@@ -1212,7 +1243,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    live mode): the address of `/live`, a QR code of `/live/pair?t=<token>` that pairs the phone that
    scans it, and a six-digit code a computer types (pair.c: single use, a new one after five wrong
    tries and a 30 s lock, sessions of 128 random bits in an HttpOnly SameSite=Strict cookie, all
-   forgotten when Live view stops). The card closes by itself once a browser pairs.
+   forgotten when Live view stops; in the Rust build the code and the token are posted, never sent in a GET, a
+   session counts only from the address it paired from, and a wrong code costs its address time, as Share's do).
+   The card closes by itself once a browser pairs. While a password keyboard is up (the Wi-Fi sheet's), Live view
+   pauses (2.4, issue #422): `app_flush` tells it before the present that shows the keyboard and takes it back
+   after the present that removes it (`live_set_private`), the viewers are told state 4 and send nothing of the
+   screen, the pen or its samples meanwhile, and the browser dims its picture and says "Paused while a password
+   is typed on the Kindle".
    While Live view is on, `app_flush` and `app_press_feedback` copy each rect they present into a
    shared frame (`live_push`: a memcpy of the rect, before the toast is drawn, so neither the toast
    nor the chip is ever in the tiles; the toast comes as a layer of its own, below, and the chip not
@@ -1576,7 +1613,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    (USBNetwork or any sshd on the device, host from `$GRIMOIRE_HOST`, default `kindle`), then runs
    the host build of the same renderer, `grimoire-export`, to produce
    `~/Grimoire/<folder>/<notebook>.pdf` + `pages/NNN.png`. Incremental; renders only what changed.
-   `grimoire-pull --http <ip>` uses the share server instead (curl), no ssh needed.
+   `grimoire-pull --http <ip>` uses the share server instead (curl), no ssh needed. Share pairs it the first
+   time (it asks for the code the Share screen shows) and keeps the cookie in `~/.config/grimoire/share-cookies`
+   (`GRIMOIRE_COOKIES`).
 3. **USB cable** - with `mirror_pdf` on (default), closing a notebook writes
    `/mnt/us/grimoire/PDFs/<folder>/<name>.pdf` from a niced background process (bgjob.c), so
    the UI never waits on a render. Plug in; they're in grimoire/PDFs. (Not in documents/: the Kindle indexes every PDF there, and each one made its home screen redraw on top of Grimoire.)
@@ -4408,9 +4447,10 @@ What reaches the share server from the network, and who:
 
 | Surface | Open while | Who can use it | Its limits |
 |---|---|---|---|
-| Share's pages and downloads (every GET but `/live`) | the Share screen is open | anyone on the network: no password | Host must name the Kindle by address; 16 connections, a 4096-byte request, 30 s idle; renders forked, 2 at a time, others queued 2 minutes at most; a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too; a route's own words spelled with %-escapes are refused (400), only the names it carries may be; an export is made outside a child only when the fork fails |
-| Live view (`/live` and its streams, `POST /live/key`) | Live view is on | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie; the key POST is bodyless, its event in a custom header, its preflight refused |
-| Send a PDF (`POST /upload`) | the Share screen is open | anyone who loaded the Share page (its token) | one send at a time, 64 MB at most, one Content-Length and each header the rules read once; the body only into one temporary file; the Kindle asks with the send's code, which only the sending page has; nothing kept without Import on the Kindle; 5 s before the next send after one ends |
+| Pairing (`/pair`, `POST /pair`, `POST /live/pair`) | Share or Live view runs | anyone on the network | the code or the QR token only in a POST of at most 1024 bytes, from the server's own page; a wrong one costs its address 2 s, doubling to 60 s, before the next is looked at; five wrong codes lock the code 30 s, not the QR token; one invitation at a time, single use, 300 s |
+| Share's pages and downloads (every GET but `/live`) | the Share screen is open | a browser paired with the Kindle's code or QR token (pair.rs), from the address it paired from; anyone on the network with Trusted network on | Host must name the Kindle by address; an Origin must be the server's own, and a request another site's page makes is refused; 16 connections, a 4096-byte request whose head is in within 10 s, 30 s idle, a reader at 4 KB/s once 60 s have gone; renders forked, 2 at a time, others queued 2 minutes at most; a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too; a route's own words spelled with %-escapes are refused (400), only the names it carries may be; an export is made outside a child only when the fork fails |
+| Live view (`/live` and its streams, `POST /live/key`) | Live view is on | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie, counted only from the address that paired; the key POST is bodyless, its event in a custom header, its preflight refused |
+| Send a PDF (`POST /upload`) | the Share screen is open | a paired browser (or any, with Trusted network on) that loaded the Share page (its token) | one send at a time, 64 MB at most, one Content-Length and each header the rules read once; the body only into one temporary file; the Kindle asks with the send's code, which only the sending page has; nothing kept without Import on the Kindle; 5 s before the next send after one ends |
 
 **The rules, in short.** While Share is open, a browser that loaded its page may send one PDF at a time; with Share
 closed nothing is taken. The server takes only what the rules above allow, looks at nothing of a body but its first

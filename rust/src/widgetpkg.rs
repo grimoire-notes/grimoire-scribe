@@ -42,8 +42,10 @@ pub fn widget_platform_label(id: &str) -> &'static str {
 }
 
 /// The current device's platform id, or `unknown` where Grimoire cannot tell (only `all` matches then).
-/// `GRIMOIRE_WIDGET_PLATFORM` is the simulator's and a test's way to stand in for a model.
+/// `GRIMOIRE_WIDGET_PLATFORM` is the simulator's and a test's way to stand in for a model (never read by the
+/// Kindle's build, issue #422).
 pub fn widget_current_platform() -> &'static str {
+    #[cfg(any(test, feature = "sim"))]
     if let Ok(v) = std::env::var("GRIMOIRE_WIDGET_PLATFORM") {
         let v = v.trim();
         if widget_platform_known(v) && v != "all" {
@@ -1474,13 +1476,52 @@ fn fetch_address_ok(url: &str) -> bool {
 /// The arguments curl is started with for one fetch, after its own name. `-q` is first, so no
 /// configuration file is read (one might name an option this build does not have), and `-fsSL` is older
 /// than every curl on a Kindle or a computer. The address and every redirect are https (`--proto`,
-/// `--proto-redir`), at most FETCH_REDIRECTS_MAX redirects are followed, and the address is taken as
-/// written (`-g`: braces and brackets are part of the one address). The address is last.
+/// `--proto-redir`), over TLS 1.2 or later (`--tlsv1.2`, issue #422), at most FETCH_REDIRECTS_MAX redirects
+/// are followed, and the address is taken as written (`-g`: braces and brackets are part of the one
+/// address). The address is last.
 /// No timeout option: the parent kills the child after FETCH_TIMEOUT instead, because some Kindles'
 /// curl rejects the options real curl uses for one.
 fn fetch_args(url: &str) -> Vec<String> {
     let redirects = FETCH_REDIRECTS_MAX.to_string();
-    ["-q", "-fsSL", "-g", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", &redirects, url].map(String::from).to_vec()
+    ["-q", "-fsSL", "-g", "--tlsv1.2", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", &redirects, url].map(String::from).to_vec()
+}
+
+/// Where the system keeps curl: a fetcher starts it by its absolute path, never one a PATH names.
+const CURL_PATHS: [&str; 2] = ["/usr/bin/curl", "/bin/curl"];
+
+/// The whole environment curl starts with (a fetcher's, an app's request): the system's own folders and the C
+/// locale, and none of Grimoire's (a proxy, a CA bundle, a library path or a home with a configuration in it,
+/// issue #422).
+pub(crate) const CURL_ENV: [(&str, &str); 2] = [("PATH", "/usr/bin:/bin"), ("LANG", "C")];
+
+/// CURL_ENV as `NAME=value` lines; the simulator's runs add their data root (GRIMOIRE_ROOT), which the scenarios'
+/// stand-ins for curl answer from.
+pub(crate) fn curl_env() -> Vec<String> {
+    #[allow(unused_mut)]
+    let mut env: Vec<String> = CURL_ENV.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    #[cfg(feature = "sim")]
+    if let Ok(root) = std::env::var("GRIMOIRE_ROOT") {
+        env.push(format!("GRIMOIRE_ROOT={root}"));
+    }
+    env
+}
+
+fn executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// The curl a fetcher (and an app's request) starts: the system's, by its absolute path (CURL_PATHS); the
+/// simulator's runs and the tests take the first on PATH instead, so that a stand-in can answer for it.
+pub(crate) fn curl_program() -> String {
+    #[cfg(any(test, feature = "sim"))]
+    {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if let Some(found) = std::env::split_paths(&path).map(|d| d.join("curl")).find(|c| executable(c)) {
+            return found.to_string_lossy().into_owned();
+        }
+    }
+    CURL_PATHS.iter().find(|p| executable(std::path::Path::new(p))).unwrap_or(&CURL_PATHS[0]).to_string()
 }
 
 impl WidgetFetch {
@@ -1488,7 +1529,12 @@ impl WidgetFetch {
         if !fetch_address_ok(url) {
             return Err("Only https addresses can be fetched.".into());
         }
-        let Ok(curl) = std::ffi::CString::new("curl") else { return Err("Could not start the fetcher.".into()) };
+        let Ok(curl) = std::ffi::CString::new(curl_program()) else { return Err("Could not start the fetcher.".into()) };
+        let Ok(c_env) = curl_env().into_iter().map(std::ffi::CString::new).collect::<Result<Vec<_>, _>>() else {
+            return Err("Could not start the fetcher.".into());
+        };
+        let mut envp: Vec<*const libc::c_char> = c_env.iter().map(|e| e.as_ptr()).collect();
+        envp.push(std::ptr::null());
         // (the list is made here, before the fork: the child only sets up its descriptors and execs)
         let Ok(c_args) = fetch_args(url).into_iter().map(std::ffi::CString::new).collect::<Result<Vec<_>, _>>() else {
             return Err("That address has a NUL byte.".into());
@@ -1524,8 +1570,8 @@ impl WidgetFetch {
             return Err("Could not start the fetcher.".into());
         }
         if pid == 0 {
-            // SAFETY: in the child, dup2/close/fcntl on descriptors it owns, execvp with
-            // NUL-terminated strings and a NULL-terminated list, _exit if it fails.
+            // SAFETY: in the child, dup2/close/fcntl on descriptors it owns, execve with
+            // NUL-terminated strings and NULL-terminated lists, _exit if it fails.
             unsafe {
                 libc::dup2(p[1], 1);
                 libc::dup2(e[1], 2);
@@ -1540,9 +1586,9 @@ impl WidgetFetch {
                 for fd in 3..1024 {
                     libc::close(fd);
                 }
-                // curl with fetch_args' list. HTTPS is checked by start and held by the list for every
-                // redirect (and the artifact's SHA-256 is checked by the install).
-                libc::execvp(curl.as_ptr(), argv.as_ptr());
+                // curl with fetch_args' list, by its path and with CURL_ENV alone. HTTPS is checked by start
+                // and held by the list for every redirect (and the artifact's SHA-256 is checked by the install).
+                libc::execve(curl.as_ptr(), argv.as_ptr(), envp.as_ptr());
                 libc::_exit(127);
             }
         }
@@ -2063,7 +2109,7 @@ spec:
     #[test]
     fn curl_is_started_with_the_rules_of_a_fetch_and_the_address_last() {
         let url = "https://example.org/w/package.yaml?a=[1-3]&b={x,y}";
-        assert_eq!(fetch_args(url), ["-q", "-fsSL", "-g", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", url]);
+        assert_eq!(fetch_args(url), ["-q", "-fsSL", "-g", "--tlsv1.2", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", url]);
         assert_eq!(FETCH_REDIRECTS_MAX, 5);
     }
 
@@ -2076,7 +2122,7 @@ spec:
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let stand_in = dir.join("curl");
-        std::fs::write(&stand_in, "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\n").unwrap();
+        std::fs::write(&stand_in, "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\nprintf 'env %s %s %s\\n' \"$PATH\" \"${LANG-}\" \"${https_proxy-none}${GRIMOIRE_FETCH_LEAK-}\"\n").unwrap();
         std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut first = std::ffi::OsString::from(&dir);
@@ -2084,7 +2130,10 @@ spec:
         first.push(&path);
         let url = "https://example.org/w/package.yaml?a=[1-3]&b={x,y}";
         std::env::set_var("PATH", &first);
+        // (Grimoire's own environment never reaches curl: only CURL_ENV does)
+        std::env::set_var("GRIMOIRE_FETCH_LEAK", "leaked");
         let started = WidgetFetch::start(url, 4096);
+        std::env::remove_var("GRIMOIRE_FETCH_LEAK");
         std::env::set_var("PATH", &path);
         let mut fetch = started.unwrap_or_else(|e| panic!("{e}"));
         let answer = loop {
@@ -2094,7 +2143,9 @@ spec:
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         let answer = String::from_utf8(answer.unwrap()).unwrap();
-        assert_eq!(answer.lines().collect::<Vec<_>>(), fetch_args(url));
+        let mut lines: Vec<&str> = answer.lines().collect();
+        assert_eq!(lines.pop(), Some("env /usr/bin:/bin C none"));
+        assert_eq!(lines, fetch_args(url));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

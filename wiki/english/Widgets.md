@@ -94,7 +94,8 @@ closed and its files are deleted; your widget layout is kept. The package's own 
   its settings and read and write its own saved state.
 - The size and SHA-256 checks catch a truncated or corrupted download. They are not a signature:
   they come from the same repository as the widget.
-- Packages are fetched over HTTPS with `curl`. Grimoire has no account, cloud or telemetry, and
+- Packages are fetched over HTTPS (TLS 1.2 or later) with the Kindle's own `curl`, which starts with none of
+  Grimoire's settings or environment. Grimoire has no account, cloud or telemetry, and
   the installer sends nothing except those requests.
 - A widget's saved state stays on the Kindle under `packages/widgets/<id>/state/`, with the rest of
   your Grimoire data.

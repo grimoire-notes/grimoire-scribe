@@ -8,7 +8,8 @@
 // the payload), u8 type, payload. 1 hello (u16 version 3, w, h, tile; u32 the screen's epoch, or
 // on /live/pen the ink epoch), 2 tile (u16 x, y, w, h; the PNG), 3 batch end (u32 seq, u32 the
 // Kindle's ms, u32 the newest pen sample's identity its ink holds, u32 that sample's ms, u32 the
-// ink epoch it was presented in), 4 ping, 5 state (u8 0 awake, 1 asleep, 2 pairing, 3 bye; u8 1
+// ink epoch it was presented in), 4 ping, 5 state (u8 0 awake, 1 asleep, 2 pairing, 3 bye, 4 paused while a
+// password is typed on the Kindle; u8 1
 // when Grimoire shows its colors inverted; u8 the front light's warmth, 0..24, 255 for none: the
 // picture follows both unless the Invert switch or the Warmth slider here says otherwise), 6 pen
 // (u16 x, y; u8 0 away, 1 hovering, 2 touching: drawn over the picture, never in it, while there
@@ -2575,9 +2576,12 @@
                         look();
                     }
                     if (s !== 0) { ink.reset(); paintSamples = []; movePen(null); dropToast(); }  // (any state but awake takes the pen and the toast away)
+                    // (4: a password is being typed on the Kindle: the picture stays as it was, dimmed, until it is done)
+                    bodies(b => b.classList.toggle('paused', s === 4));
                     if (s === 0) status(words.live, true);
                     else if (s === 1) status(words.asleep);
                     else if (s === 2) status(words.pairing);
+                    else if (s === 4) status(words.paused);
                     else if (s === 3) {
                         status(words.ended);
                         return 'bye';

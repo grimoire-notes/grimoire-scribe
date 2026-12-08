@@ -2,6 +2,26 @@
 
 ## 2.4.0 (unreleased)
 
+- **Share asks for a pairing code** (#422). The first time a browser connects, Share asks for the six-digit code the
+  Share screen shows under the address; a phone that scans the QR code pairs at once. Each code works once and for
+  five minutes, and a wrong one makes the next wait longer. A paired browser stays paired from the same network
+  address; one unused for 30 days is forgotten. Settings > General > Share over Wi-Fi lists the paired browsers,
+  forgets them, and has **Trusted network: no pairing code**, which turns pairing off. `tools/grimoire-pull --http`
+  asks for the code once and keeps its cookie. Share also answers only requests addressed to the Kindle itself,
+  refuses what another site's page asks of it, changes nothing on a link, sends the browser security headers with
+  every answer, drops requests and downloads that come or go too slowly, and spools a download only when the
+  storage has room for it.
+- Live view pauses while a password is typed on the Kindle (the Wi-Fi password keyboard): the browser shows "Paused
+  while a password is typed on the Kindle" and gets nothing of the screen until the keyboard closes (#422).
+- The Package Store, widget installs, apps' web requests and the update check start the Kindle's own curl by its
+  absolute path, with none of Grimoire's environment, and need TLS 1.2 or later. The Kindle's build reads no
+  environment override for the Store's address or the device model, and the Store's picture and license cache keeps
+  to 1024 files and 64 MB (#422).
+- New texts: the pairing form (Connect, Each browser needs the code once., the wait), the Live view pause, and the
+  Share over Wi-Fi page (Trusted network: no pairing code, Any browser on this Wi-Fi can open Share., Paired
+  browsers: %d, %s, last used %s, Forget paired browsers, Paired browsers forgotten.); Spanish, Polish and Japanese
+  show them in English until their translator's text comes.
+
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
   the pencils, charcoal, the Highlighter, the Shader, the Marker and pens turned light or given grain or tilt shading.

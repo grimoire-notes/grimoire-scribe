@@ -35,8 +35,9 @@ The README never reaches the device. The files a widget writes at runtime belong
 `packages/widgets/<id>/state/`, which survives an update and a removal (see
 [State](#state)).
 
-The repository must be reachable without credentials. Grimoire fetches with `curl`; there is no
-token, no private-repository support and no zip or tarball distribution.
+The repository must be reachable without credentials. Grimoire fetches with the system's `curl`
+(started by its absolute path, with none of Grimoire's environment, over HTTPS with TLS 1.2 or
+later); there is no token, no private-repository support and no zip or tarball distribution.
 
 ## The address
 
@@ -567,7 +568,7 @@ Useful environment for widget checks:
 | variable | |
 |---|---|
 | `GRIMOIRE_ROOT=DIR` | the data root (default `./grimoire-data` off the Kindle) |
-| `GRIMOIRE_WIDGET_PLATFORM=kindle-scribe-2022` | stands in for a device's model, for `platforms` checks; off the Kindle it is otherwise `unknown` |
+| `GRIMOIRE_WIDGET_PLATFORM=kindle-scribe-2022` | stands in for a device's model, for `platforms` checks (simulator and test builds only); off the Kindle it is otherwise `unknown` |
 | `GRIMOIRE_SCRIPT=FILE` | the scenario to run in a direct `grimoire-headless` invocation |
 | `GRIMOIRE_SHOTS=DIR` | where screenshots go in a direct invocation |
 

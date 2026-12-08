@@ -9,8 +9,11 @@
 - **Erased ink.** Fully erased strokes are removed by background compaction after a notebook
   closes. A partially erased stroke remains whole in the raw page file; old exporters can show its
   erased parts. Deleted pages and notebooks stay in `grimoire/trash` until you remove them.
-- **Share has no password.** Anyone on the same network can open it while the Share screen is
-  open, and nobody once you leave it. Do not open Share on a network you do not trust.
+- **Share asks each browser for a code.** The first time a browser connects, it must type the
+  code the Kindle shows (or scan its QR code). The Kindle remembers paired browsers by a digest,
+  never the cookie itself, and forgets one unused for 30 days; **Settings > General > Share over
+  Wi-Fi** forgets them all. **Trusted network** there turns the code off: then anyone on the same
+  network can open Share while the Share screen is open. Nobody can once you leave it.
 - **`grimoire.log`**, which a bug report asks for, holds no serial number, account, Wi-Fi name or
   network address, and Share notes downloads without notebook or folder names. It never names a
   font of yours either, by file or by family: only sizes, counts and timings.
@@ -20,8 +23,12 @@
   reports is checked before anything is written. A font is drawn by Grimoire itself only after it
   passed that check for exactly its bytes.
 - **Live view and Share are plain HTTP**, only while their screen is open, and only on your local
-  network. Use them on a network you trust.
-- **Wi-Fi passwords never reach Grimoire.** Add or change networks in the Kindle's settings or
-  KOReader; Grimoire's helper keeps only the networks' names.
+  network. Pairing decides who is answered, but does not encrypt. Use them on a network you trust.
+- **Live view pauses while you type a password.** While the Wi-Fi password keyboard is on the
+  screen, Live view sends nothing and the browser shows "Paused".
+- **Wi-Fi passwords are never kept.** A password typed on the Kindle goes straight to Grimoire's
+  Wi-Fi helper and is wiped from the keyboard; the helper keeps only the networks' names.
+- **Packages and updates are fetched over HTTPS** (TLS 1.2 or later) by the Kindle's own `curl`,
+  which starts with none of Grimoire's settings or environment.
 - **Your fonts stay on the Kindle.** Grimoire never copies a font of yours into a page, a PDF or
   anywhere else, and never sends it anywhere.
