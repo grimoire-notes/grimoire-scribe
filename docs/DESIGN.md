@@ -2766,9 +2766,9 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
 
 - What is mirrored: a stroke drawn with the pen (`Owner::Draw`) whose look is a drawing tool's, ink and white ink
   (`stroke_render_tool` not the eraser). The precise eraser's strokes are not, nor the stroke eraser, the lasso and
-  Select mode, link making and the links' own strokes, none of which draws through `draw_end_stroke`. A smart shape
-  is mirrored as it snapped: the copies are made at the lift from the stroke as it is kept, the held snap swapped in
-  first; while the pen holds still only the stroke's snap shows.
+  Select mode, link making and the links' own strokes, none of which draws through `draw_end_stroke`. The mode is
+  the one the stroke began in (`SymLive.mode`). A smart shape is mirrored as it snapped: while the pen holds still
+  each copy shows the snap mirrored with the stroke's (below), and the lift keeps those.
 - A copy (lasso.rs `stroke_mirrored`): the stroke turned by the mirror about the page's origin (`stroke_turned`, the
   per-stroke body of `lasso_turned`: points, tilts negated across the mirror, the tip's mirrored variant from
   `brush_tip_turned`) and moved back across the page by its whole width where the mirror flips x, its whole height
@@ -2782,7 +2782,11 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
 - Seeds: copy k (1 to 3) asks for the stroke's seed mixed with k (`symmetry_seed`), then an ink copy's goes through
   `nav_new_seed_with`, as a new stroke's: no copy shares a seed with a stroke or a link of the page (a link's box is
   its seed's strokes, and a link made around the stroke must not take its mirror), and the stroke's look hashed on the
-  seed stays a stroke's own. An erase stroke's copies keep its top byte, the texture white ink draws with.
+  seed stays a stroke's own. An erase stroke's copies keep its top byte, the texture white ink draws with. The copies
+  are drawn before the stroke is on the page, so the seed is found when they are made (`sym_free_seed`: the page as
+  it is, and the chain moved on past the stroke's seed and the copies' before it, which the page will hold first), the
+  very seed asking with them on the page gives; the lift asks again, and a copy whose seed the page took meanwhile is
+  given the new one and drawn again.
 - White ink: each of the stroke and its copies is kept only where it whitened something (`BrushState.restored`), as a
   lone erase stroke is; a white stroke over blank paper whose mirror crosses ink keeps that copy alone.
 - One step: the stroke and its copies are the page's last strokes, one Add step (history.rs `history_push_add_last`;
@@ -2792,18 +2796,43 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
   snap mirrored as it was, its seed kept, one Replace step of them all (`history_push_replace_many`; Replace undoes
   and redoes every stroke it holds); the copies are told by their points (`symmetry_mirrors_of`), and a step of
   strokes that are not a stroke and its mirrors snaps its last as before.
-- At the lift, not live: the copies are drawn onto the page canvas when the pen lifts (`draw_end_stroke`) and go out
-  then, never during the stroke. Live copies would draw one to three more brushes on the pen's own path before each
-  of its frames, and the screen keeps one dirty rect between flushes (`app_invalidate`), so every frame would span
-  the page between the stroke and its mirror, out of the pen mode's small-update path; the pen's own frames would be
-  slower and larger. At the lift `symmetry_show` flushes what waits (the stroke's last frames), then shows each
-  copy's box alone in one fast refresh, flushed on its own: a frame the size of the stroke, which the driver, still
-  in the pen mode just after the stroke, takes as it takes the stroke's (a gray refresh there would wait for the pen's
-  last update, display_fbink.rs `pen_leave`). The boxes join the settle after the pen leaves, which puts their grays
-  right with the stroke's. Measured in the headless runner: the stroke's frames stay its own size (`fast 595 774 112
-  34`), and the lift adds exactly one fast refresh per copy (`fast 1152 592 418 218`; tests/scenarios/
-  z_symmetry_1_draw.qs); three copies of a 300-point charcoal stroke take 23 ms to draw there. grimoire.log says a
-  lift whose copies took 40 ms or more (`symmetry: N copies drawn at the lift in M ms`).
+- Drawn live (2.4, issue #429): the copies are drawn onto the page canvas as the pen moves, so a person sees each
+  mirror while writing and can change course by it. The pen comes first. `draw_sample` draws only the stroke, as with
+  Symmetry off, and `draw_begin` only notes the mode: a stroke's first ink waits for nothing more. In the tick
+  (`sym_follow_tick`, after the held shape's), once the loop has caught up with the pen (`input_drained`), the
+  stroke's frame is flushed and only then do the copies follow (`sym_follow`): made at the first follow
+  (`sym_ready`: each `symmetry_copy_new`, its seed, a brush of its own), then slice after slice, one copy at a time,
+  each drawing up to 8 of the stroke's points it has not (each mirrored alone, `symmetry_sample`, the point the lift's
+  `stroke_mirrored` has there, bit for bit) and sending its new box alone in a fast refresh (`sym_show_owed`). Paced
+  as the panel is: at most every `SYM_FOLLOW_MS` (12 ms, one frame at 85 Hz) once the copies are all on the panel,
+  so a copy keeps within a frame of the stroke and the driver gets one update a copy a frame, not one a pen sample;
+  and within `SYM_FOLLOW_BUDGET_US` (1 ms) a follow, so the next sample (3 ms on) finds the loop free; a follow cut
+  short goes on at the next tick. The headless runner's script batches take neither (`sym_unpaced`), so a scenario
+  sees the same refreshes on any machine. One rect over the stroke and its copies would span the page between them,
+  out of the pen mode's small-update path, so each copy's box goes alone, the size of the stroke's own frames, by
+  the path they take (`display_present`, fast, while the stroke is live ink: no wait at the driver, on a marker or
+  otherwise; display_fbink.rs). At the lift the copies catch up with the stroke's last points (`sym_catch_up`, after
+  the pen's last frame is flushed), are kept with the seeds they were drawn with, and what they drew since their last
+  refresh goes out the same way (`symmetry_show`); the boxes join the settle after the pen leaves, which puts their
+  grays right with the stroke's. Drawn in turns, a stroke and a copy that cross (only near the centre lines) took
+  their dabs in another order than a fresh render gives them, a level apart here and there in Smooth grays (the
+  Shader's wash more; Solid and Dots draw the same pixels in any order): the lift draws the tiles two of them drew
+  into again from the page (`sym_redraw_overlaps`, `stroke_mark_tiles` and `page_render_tiles`, base held for the
+  step's patch), so the page canvas is always the page drawn afresh. While a shape is held the copies wait: each
+  shows the snap mirrored, its region saved and drawn again with the stroke's before any snap is drawn, then the
+  snaps in the page's order (`sym_snap_begin`, `sym_snap_draw`), each region a fast refresh of its own; moved on,
+  each copy is put back as it was drawn and goes on (`sym_snap_drop`). Symmetry off costs one test a tick. Measured
+  (rust editor.rs `symmetry_live_latency`, GRIMOIRE_SYMLIVE_BENCH=1, release, samples 3 ms apart, the modes taking
+  turns stroke by stroke): the pen's own frame as soon with Symmetry off, left-right and four ways for every pen
+  tried, p50/p95 on the host 4.7 to 4.8 / 8.8 to 9.2 us (ballpoint), 11.0 to 11.3 / 19.8 to 20.4 us (marker), 20.4 to
+  20.7 / 39.8 to 39.9 us (Shader), and on the bench's Kindle model (the host's work 20 times as long, 130 us a
+  refresh, each sample waiting for the pass before it) 0.23 / 0.31 ms, 0.35 / 0.53 ms and 0.54 / 0.93 ms in every
+  mode; the four-way lift from 2.7 to 0.1 ms (ballpoint) and 6.2 to 0.12 ms (marker) on the host, the copies drawn by
+  then. In the headless runner each of the stroke's frames stays its own size and is followed by the copy's (`fast
+  595 774 112 34, fast 1155 774 112 34`; tests/scenarios/z_symmetry_1_draw.qs), and the lift has nothing left to send.
+  grimoire.log says a lift whose copies took 40 ms or more (`symmetry: N copies kept at the lift in M ms`).
+- Live view shows the copies as the panel does: their refreshes are the screen's (app.rs `live_push_screen`), so
+  the tiles carry them a frame behind the stroke; the browser's own quick ink (web/live.js) draws only the pen.
 - The guide (`draw_symmetry_guide`): a light dashed band 4 px wide on each centre line of the mode, drawn in
   `compose` over the page and under everything on it, as long as the page shows; dashes of the link outlines' 2 px
   checker (`canvas_darken_dither`), which only darkens (ink over it stays ink) and is 1-bit (a stroke's fast frames
@@ -2816,7 +2845,7 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
 - Probes: `editor.symmetry` (`off`, `left-right`, `top-bottom`, `four-ways`), `editor.guide` (the bands on the screen,
   `x y w h` joined by `;`, or `none`), `editor.symmetry_copies`, `symmetry_last`, `symmetry_ms`, `symmetry_shows`,
   `editor.stroke.N` (where stroke N starts and ends, its look and tip), `editor.seeds_distinct`, `settings.symmetry`;
-  the picker's row is `tap panel picker.symmetry`. Scenarios: z_symmetry_1_draw to z_symmetry_5_shapes.
+  the picker's row is `tap panel picker.symmetry`. Scenarios: z_symmetry_1_draw to z_symmetry_6_live.
 
 ## Pixel art (2.4, issue #406)
 

@@ -1027,6 +1027,31 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
             }
         }
     });
+    #[cfg(test)]
+    PRESENT_LOG.with(|l| {
+        if let Some(v) = l.borrow_mut().as_mut() {
+            v.push((std::time::Instant::now(), mode, r));
+        }
+    });
+}
+
+// Tests, in the simulator's build: each present as it went out (when it was done, its mode and rect), the
+// main thread's, for the unit tests that time the pen's frames against what follows them (editor.rs,
+// symmetry_live_latency).
+#[cfg(test)]
+thread_local! {
+    static PRESENT_LOG: RefCell<Option<Vec<(std::time::Instant, RefreshMode, Rect)>>> = const { RefCell::new(None) };
+}
+
+/// Tests: the presents logged since the last call (none while off), and the log on or off from now.
+#[cfg(test)]
+pub(crate) fn sim_present_log(on: bool) -> Vec<(std::time::Instant, RefreshMode, Rect)> {
+    PRESENT_LOG.with(|l| {
+        let mut l = l.borrow_mut();
+        let was = l.take().unwrap_or_default();
+        *l = on.then(Vec::new);
+        was
+    })
 }
 
 /// The next present is a refresh nobody asked for (display.rs): counted in "display.unasked" when it goes out.
