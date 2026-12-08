@@ -1692,7 +1692,8 @@ impl WidgetFetch {
     }
 
     /// curl's exit status after `tick` gave a failure it ended with (6, 7 and 28: no host, no connection,
-    /// no answer in time); 0 before, and for a fetch this side stopped (too large, too slow).
+    /// no answer in time); 28 too for a fetch this side stopped as too slow, so its callers read both as the
+    /// network's; 0 before, and for a fetch this side stopped as too large.
     pub fn exit_code(&self) -> i32 {
         self.code
     }
@@ -1714,6 +1715,8 @@ impl WidgetFetch {
             }
             if self.started.elapsed() >= self.timeout {
                 self.stop();
+                // (curl's own status for no answer in time)
+                self.code = 28;
                 return Some(Err("The repository did not answer in time.".into()));
             }
             return None;
@@ -2158,6 +2161,38 @@ spec:
         let url = "https://example.org/w/package.yaml?a=[1-3]&b={x,y}";
         assert_eq!(fetch_args(url), ["-q", "-fsSL", "-g", "--tlsv1.2", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", url]);
         assert_eq!(FETCH_REDIRECTS_MAX, 5);
+    }
+
+    // A fetch that runs past its time is stopped, and reads as curl's own "no answer in time" (28), which the
+    // callers count as the network's: a stand-in curl that never answers, a one-second limit.
+    #[test]
+    fn a_fetch_past_its_time_reads_as_no_answer_in_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("grimoire-widget-fetch-slow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stand_in = dir.join("curl");
+        std::fs::write(&stand_in, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut first = std::ffi::OsString::from(&dir);
+        first.push(":");
+        first.push(&path);
+        std::env::set_var("PATH", &first);
+        let started = WidgetFetch::start("https://example.org/slow", 4096);
+        std::env::set_var("PATH", &path);
+        let mut fetch = started.unwrap_or_else(|e| panic!("{e}")).with_timeout(1);
+        let t0 = std::time::Instant::now();
+        let answer = loop {
+            if let Some(answer) = fetch.tick() {
+                break answer;
+            }
+            assert!(t0.elapsed() < std::time::Duration::from_secs(10), "the fetch was not stopped");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(answer.unwrap_err(), "The repository did not answer in time.");
+        assert_eq!(fetch.exit_code(), 28);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // The fetcher starts curl with that list: a stand-in named curl, first on PATH for the start,

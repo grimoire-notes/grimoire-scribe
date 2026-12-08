@@ -576,6 +576,18 @@ pub fn update_local_feed(r: &SignedRelease, preview: bool) -> String {
 }
 
 /// update_tick's part for the signed release: None when it has nothing under way.
+/// Why a fetch of the signed release (or, `sig`, of its signature) failed, from curl's exit status
+/// (WidgetFetch::exit_code): "network" for no host, no connection or no answer in time (6, 7, 28, the last also
+/// for a fetch past its time); "unsigned" when the server says the signature is not there (22, an HTTP error) or
+/// what it sent is larger than a signature (0: stopped as too large); "feed" for anything else.
+fn signed_fetch_why(code: i32, sig: bool) -> &'static str {
+    match code {
+        6 | 7 | 28 => "network",
+        0 | 22 if sig => "unsigned",
+        _ => "feed",
+    }
+}
+
 fn signed_tick(latest: &mut String, why: &mut String, why_cap: usize) -> Option<UpdateEvent> {
     let stage = with(|s| s.signed.fetch.as_ref().map(|_| s.signed.stage))?;
     if stage == SignedStage::Package {
@@ -587,8 +599,7 @@ fn signed_tick(latest: &mut String, why: &mut String, why_cap: usize) -> Option<
     let data = match got {
         Ok(data) => data,
         Err(e) => {
-            // (curl's 6, 7 and 28: no host, no connection, no answer in time; release.json.sig missing: unsigned)
-            let w = if matches!(code, 6 | 7 | 28) { "network" } else if stage == SignedStage::Sig { "unsigned" } else { "feed" };
+            let w = signed_fetch_why(code, stage == SignedStage::Sig);
             csnprintf!(why, why_cap, "%s", w);
             qlog!("update: the signed release could not be fetched (%s): %s", w, &e);
             return Some(UpdateEvent::Failed);
@@ -1570,6 +1581,26 @@ mod tests {
             "{{\n  \"manifest_version\": 2,\n  \"id\": \"grimoirepreview\",\n  \"packages\": {{\n    \"grimoire\": {{\n      \"name\": \"Grimoire\",\n      \"author\": \"Ganten\",\n      \"description\": \"Handwriting notebooks. {version}\",\n      \"artifacts\": [{{\"url\": \"https://github.com/grimoire-notes/grimoire-scribe/releases/download/v{version}/grimoire_{}.{}.{}_kindlehf.kpkg\", \"version\": [{}, {}, {}], \"grimoire_version\": \"{version}\", \"sha256\": \"{sha}\"}}]\n    }}\n  }}\n}}\n",
             kpm[0], kpm[1], kpm[2], kpm[0], kpm[1], kpm[2]
         )
+    }
+
+    // A fetch of the signed release that fails says why: the network's for no host, no connection or no answer in
+    // time (the release's fetch and the signature's alike); "unsigned" only when the server says the signature is
+    // not there, or what came is larger than one; anything else is the feed's.
+    #[test]
+    fn a_failed_release_fetch_says_why() {
+        for sig in [false, true] {
+            for code in [6, 7, 28] {
+                assert_eq!(signed_fetch_why(code, sig), "network", "{code} {sig}");
+            }
+        }
+        assert_eq!(signed_fetch_why(22, true), "unsigned");
+        assert_eq!(signed_fetch_why(0, true), "unsigned");
+        assert_eq!(signed_fetch_why(22, false), "feed");
+        assert_eq!(signed_fetch_why(0, false), "feed");
+        for code in [35, 52, 56, 60, -1] {
+            assert_eq!(signed_fetch_why(code, true), "feed", "{code}");
+            assert_eq!(signed_fetch_why(code, false), "feed", "{code}");
+        }
     }
 
     // Only a release a maintainer's key signed is offered: signed by the test key (the simulator's and the tests'),

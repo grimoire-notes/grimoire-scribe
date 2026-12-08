@@ -9,8 +9,7 @@
 # source the import folder, and installs it only when Install is tapped.
 wait 300
 tap library app.store
-wait 400
-expect library.store.view is list
+waitfor library.store.view is list
 expect library.store.developer is 0
 expect library.store.dev.queue is 0
 expect library.store.dev.note has Turn on Developer mode
@@ -29,15 +28,14 @@ tap library done
 wait 300
 expect library.sheet is none
 tap library app.store
-wait 400
+waitfor library.store.view is trust
 expect library.store.developer is 1
-expect library.store.view is trust
 expect library.store.consent has Source: the packages/import folder on this Kindle (developer)
 expect library.store.package.com.example.fixture is none
+wait 100
 shot 02-import-offered
 tap library store.trust
-wait 500
-expect library.store.package.com.example.fixture is 1.0.0
+waitfor library.store.package.com.example.fixture is 1.0.0
 tap library store.close
 wait 300
 expect library.sheet is none

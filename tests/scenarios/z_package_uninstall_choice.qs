@@ -9,26 +9,24 @@
 # leaves its data, which only a later install from the same source takes back; nothing is left behind unchosen.
 wait 300
 tap library app.store
-wait 400
-expect library.store.view is list
+waitfor library.store.view is list
 tap library store.package.com.example.fixture
 waitfor library.store.view is detail
 expect library.store.package.com.example.fixture is 1.0.0
 expect library.store.package.com.example.fixture.state is kept
 tap library store.uninstall
-wait 300
-expect library.store.view is remove
+waitfor library.store.view is remove
+wait 100
 shot 01-uninstall-choice
 tap library store.back
-wait 300
-expect library.store.view is detail
+waitfor library.store.view is detail
 expect library.store.package.com.example.fixture is 1.0.0
 tap library store.uninstall
-wait 300
+waitfor library.store.view is remove
 tap library store.uninstall-keep
-wait 500
-expect library.store.package.com.example.fixture is none
+waitfor library.store.package.com.example.fixture is none
 expect library.store.package.com.example.fixture.state is kept
+wait 100
 shot 02-kept
 tap library store.close
 wait 300
