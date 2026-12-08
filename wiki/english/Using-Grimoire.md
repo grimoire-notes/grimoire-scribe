@@ -12,6 +12,14 @@ move or delete it. Deleted notebooks go to `grimoire/trash`, so nothing is erase
 [Importing](Importing)). **Share** opens the export page (see [Getting Pages Off the
 Kindle](Exporting)). Two fingers swiped down over the Library open the Graph of all notebooks.
 
+Swipe one finger left across the covers for the Library's next page, and right for the previous one, as
+the arrows under them do. Files turns its pages the same way when you swipe across its list. These
+are the swipes that turn a notebook's pages, so **Settings > Gestures** sets them for all three. Set
+them to nothing and a swipe turns nothing there either; give them another action and the Library
+and Files do it where they have it (the Graph in the Library, Files and home in both), else nothing.
+A tap on a cover or a row, and a finger held on one, work as before; the pen, a palm and two fingers
+never turn the page there.
+
 **Landscape** in the New notebook sheet makes a notebook whose pages are wider than tall (2480x1860 on
 the Scribe 2022 and 2024), for writing with the Kindle held sideways: there the page fills the screen,
 and its paper, the Pages view, its PDF and PNG exports and Live view are all landscape, which suits a

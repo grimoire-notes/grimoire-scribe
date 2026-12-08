@@ -162,6 +162,11 @@
   zoomed out) no longer keeps a lighter strip above and below the toolbar, nor where a menu, card or toast stood. The
   desk is a fine even pattern of black and white dots now, a light gray much like before, which the screen draws the
   same way however it is refreshed, so nothing can leave a strip on it and nothing flashes for it (#430).
+- **Swipe the Library and Files** (#440): one finger swiped left across the Library's covers turns to the next page,
+  swiped right to the previous one, as the arrows under them do; Files turns across its list the same way, upright
+  and sideways. Past the last page or before the first, nothing happens. These are the swipes that turn a notebook's
+  pages, so Settings > Gestures sets them: set to nothing, they turn nothing here either. A tap on a cover or a row,
+  and a finger held on one, work as before; the pen, a palm and two fingers turn nothing.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).
