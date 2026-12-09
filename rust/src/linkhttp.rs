@@ -105,6 +105,8 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
     if !crate::link::verify_signature(&peer, method, signed_path, &ts, &nonce, b"", &sig) {
         return respond_text(401, "unauthorized");
     }
+    // (the Library's change events go to the address a paired computer's signed request came from)
+    link_peer_verified();
 
     if path == b"/link/ping" {
         // A computer that found this address by discovery asks it to prove the pairing key before
@@ -378,6 +380,7 @@ pub(super) fn send_head(req: &[u8]) -> Option<SendHead> {
         respond_text(401, "unauthorized");
         return None;
     }
+    link_peer_verified();
     if !header_all(head, "Transfer-Encoding").is_empty() {
         respond_text(411, "length required");
         return None;
