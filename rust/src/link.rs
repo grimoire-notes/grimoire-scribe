@@ -807,7 +807,39 @@ pub fn forget_all() -> bool {
 }
 
 /// What a forgotten computer (None: every one) had under way here ends with it.
-fn forgotten(_id: Option<&PeerId>) {}
+fn forgotten(id: Option<&PeerId>) {
+    crate::httpd::link_forgotten(id.map(String::as_str));
+}
+
+/// A paired computer's name, by its id.
+pub(crate) fn peer_name(id: &str) -> Option<String> {
+    with_state(|s| s.peers.iter().find(|p| p.id == id).map(|p| p.name.clone()))
+}
+
+// --- A PDF a paired computer sent: the Kindle's yes --------------------------
+
+/// A PDF a paired computer sent that is in and waits for the Kindle's yes (`push_answer`). It is held outside
+/// import/ until then, removed after 3 minutes with no answer (or when the link goes off or its computer is
+/// forgotten), and keeps the Kindle awake while it waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushOffer {
+    /// the file's name as it will be kept (upload::upload_name: never a path)
+    pub name: String,
+    /// its size, bytes
+    pub size: u64,
+    /// the computer that sent it
+    pub peer_name: String,
+}
+
+/// The PDF that waits for the Kindle's yes, if one does.
+pub fn push_pending() -> Option<PushOffer> {
+    crate::httpd::link_held_offer().map(|(name, size, peer_name)| PushOffer { name, size, peer_name })
+}
+
+/// The Kindle's answer to the PDF that waits: yes imports it, no removes it.
+pub fn push_answer(accept: bool) {
+    crate::httpd::link_held_answer(accept);
+}
 
 /// A computer unlinks itself (`POST /link/unlink`, signed).
 pub fn unlink(peer_id: &str) {

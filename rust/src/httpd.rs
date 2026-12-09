@@ -282,6 +282,23 @@ pub enum UploadState {
 struct LinkUpload {
     hasher: crate::sha256::Sha256,
     claimed: [u8; 32],
+    /// the paired computer sending it
+    peer: String,
+}
+
+/// How long a paired computer's PDF that is in waits for the Kindle's yes (link::push_pending, push_answer) before
+/// it is removed: it keeps the Kindle awake that long at most.
+const LINK_HELD_MS: u32 = 180_000;
+
+/// A paired computer's PDF that is in, waiting for the Kindle's yes: in `.cache` (its Part), never in import/ before
+/// the yes. One at a time.
+struct Held {
+    part: crate::upload::Part,
+    name: String,
+    size: u64,
+    peer_id: String,
+    peer_name: String,
+    since: u32,
 }
 
 /// The upload under way: its connection, its temporary file, what it said and what came.
@@ -373,6 +390,8 @@ struct State {
     /// the Live view sessions the link opened (link_live_open), each with the address it was opened for: such a
     /// token is good from that address only (session_scopes); the newest PAIR_SESSIONS, as pair.rs keeps
     link_sessions: Vec<([u8; PAIR_TOKEN_LEN], Ipv4Addr)>,
+    /// a paired computer's PDF that is in and waits for the Kindle's yes
+    link_held: Option<Held>,
     /// when the last upload ended, however it ended (Import too): no new one is taken for UPLOAD_QUIET_MS after it
     quiet_from: Option<u32>,
 }
@@ -404,6 +423,7 @@ impl Default for State {
             token: None,
             post: false,
             link_sessions: Vec::new(),
+            link_held: None,
             quiet_from: None,
         }
     }
@@ -550,10 +570,11 @@ pub fn httpd_restyle(gothic: bool) {
 pub fn httpd_release(owner: u32) {
     if owner & HTTPD_LINK != 0 {
         crate::link::pair_cancel();
-        // (a PDF a paired computer is sending is the link's: it goes with it)
+        // (a PDF a paired computer is sending is the link's: it goes with it, and so does one that waits for a yes)
         if upload_is_link() {
             upload_end(UploadEnd::LinkOff);
         }
+        link_held_drop(None, "the link went off");
     }
     if owner & HTTPD_SHARE != 0 {
         // (an upload from the Share page is Share's: it goes with it, and so does the page's token; a paired
@@ -2645,9 +2666,13 @@ fn route_link_send(c: usize) {
     // (the connection's whole buffer, as route_upload reads it: the body's first bytes may have come with the
     // head, and a NUL among them is a byte of the PDF)
     let req = with(|s| s.cl[c].req[..s.cl[c].reqlen].to_vec());
-    let Some(linkhttp::SendHead { hl, len, claimed, name }) = linkhttp::send_head(&req) else { return };
+    let Some(linkhttp::SendHead { hl, len, claimed, name, peer }) = linkhttp::send_head(&req) else { return };
     if upload_state() != UploadState::None {
         return respond_text(409, "another PDF is being sent");
+    }
+    if with(|s| s.link_held.is_some()) {
+        // (one PDF waits for the Kindle's yes at a time: Napture tries once more, then says the Kindle is busy)
+        return respond_text(409, "another PDF is waiting on the Kindle");
     }
     if !free_bytes().is_some_and(|free| fsview_room_for(free, len)) {
         return respond_text(507, "no room");
@@ -2668,7 +2693,7 @@ fn route_link_send(c: usize) {
             t0: now,
             last: now,
             serial,
-            link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed }),
+            link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed, peer }),
             ..Upload::default()
         };
         s.cl[c].st = ClientState::Body;
@@ -2679,19 +2704,21 @@ fn route_link_send(c: usize) {
     }
 }
 
-/// The bytes of a link upload are in: kept when they hash to what the signature covered, and the
-/// computer is told; the import itself is pdfimport's, as for Share's uploads.
+/// The bytes of a link upload are in: when they hash to what the signature covered they wait in their temporary file
+/// for the Kindle's yes (link::push_pending), and the computer is told they arrived. Nothing goes into import/ before
+/// the yes (link_held_answer); the import itself is then pdfimport's, as for Share's uploads.
 fn link_upload_finish(c: usize) {
-    let (part, name, computed, claimed) = with(|s| {
+    let (part, name, size, computed, claimed, peer) = with(|s| {
         let part = s.upload.part.take();
         let name = std::mem::take(&mut s.upload.name);
+        let size = s.upload.want;
         let auth = s.upload.link.take();
         let serial = s.upload.serial;
         s.upload = Upload { serial, ..Upload::default() };
-        let (computed, claimed) = auth
-            .map(|a| (a.hasher.finish(), a.claimed))
-            .unwrap_or(([0u8; 32], [1u8; 32]));
-        (part, name, computed, claimed)
+        let (computed, claimed, peer) = auth
+            .map(|a| (a.hasher.finish(), a.claimed, a.peer))
+            .unwrap_or(([0u8; 32], [1u8; 32], String::new()));
+        (part, name, size, computed, claimed, peer)
     });
     with(|s| s.cur = c);
     if computed != claimed {
@@ -2699,21 +2726,61 @@ fn link_upload_finish(c: usize) {
         qlog!("link: a PDF did not hash to what was signed; nothing kept");
         return respond_text(401, "unauthorized");
     }
-    match part.map_or(Err(libc::EBADF), |p| p.commit(&name)) {
+    let Some(part) = part else { return respond_text(500, "could not keep it") };
+    let peer_name = crate::link::peer_name(&peer).unwrap_or_else(|| "Napture".to_string());
+    with(|s| s.link_held = Some(Held { part, name, size, peer_id: peer, peer_name, since: now_ms() }));
+    qlog!("link: a PDF of %u KB is in; it waits for the Kindle's yes", (size >> 10) as u32);
+    let mut b = Buf::default();
+    buf_puts(&mut b, "{\"ok\":true}");
+    respond_json(&b);
+    buf_free(&mut b);
+}
+
+/// The PDF that waits for the Kindle's yes, if one does: (its name, its size in bytes, the computer's name).
+pub(crate) fn link_held_offer() -> Option<(String, u64, String)> {
+    with(|s| s.link_held.as_ref().map(|h| (h.name.clone(), h.size, h.peer_name.clone())))
+}
+
+/// The Kindle's answer to the PDF that waits: yes puts it in import/ (pdfimport takes it from there, wherever the
+/// Kindle is), no removes it.
+pub(crate) fn link_held_answer(accept: bool) {
+    let Some(held) = with(|s| s.link_held.take()) else { return };
+    if !accept {
+        drop(held.part);
+        qlog!("link: a PDF was not imported (the Kindle said no); removed");
+        return;
+    }
+    match held.part.commit(&held.name) {
         Ok(_) => {
             qlog!("link: a PDF was kept in import/; the import takes it from there");
-            // (wherever the Kindle is: the computer's owner may be nowhere near it)
             crate::pdfimport::rescan_now_from_link();
-            let mut b = Buf::default();
-            buf_puts(&mut b, "{\"ok\":true}");
-            respond_json(&b);
-            buf_free(&mut b);
         }
-        Err(e) => {
-            qlog!("link: a PDF could not go into import/ (%s); nothing kept", &strerror(e));
-            respond_text(if e == libc::ENOSPC { 507 } else { 500 }, "could not keep it");
-        }
+        Err(e) => qlog!("link: a PDF could not go into import/ (%s); nothing kept", &strerror(e)),
     }
+}
+
+/// The PDF that waits goes without a yes: `peer` forgotten (None: any computer's), the link off, or no answer in
+/// LINK_HELD_MS (`why` says which, for the log).
+fn link_held_drop(peer: Option<&str>, why: &str) {
+    let dropped = with(|s| match &s.link_held {
+        Some(h) if peer.is_none_or(|p| p == h.peer_id) => s.link_held.take(),
+        _ => None,
+    });
+    if dropped.is_some() {
+        qlog!("link: a PDF was not imported (%s); removed", why);
+    }
+}
+
+/// The PDF that waits goes when it has waited LINK_HELD_MS with no answer.
+fn link_held_tick(now: u32) {
+    if with(|s| s.link_held.as_ref().is_some_and(|h| ms_since(now, h.since) > LINK_HELD_MS as i32)) {
+        link_held_drop(None, "no answer on the Kindle");
+    }
+}
+
+/// A paired computer was forgotten (None: every one): what it had under way here ends.
+pub(crate) fn link_forgotten(peer: Option<&str>) {
+    link_held_drop(peer, "its computer was forgotten");
 }
 
 /// Bytes of the upload's body from its connection c, never past the length it said: its first five held until they
@@ -2956,7 +3023,7 @@ pub fn httpd_upload_state() -> UploadState {
 /// A PDF from a paired computer is coming in now: the Kindle is doing that work, so it must not doze
 /// off in the middle of it (the computer's owner is nowhere near the Kindle to touch it awake).
 pub fn httpd_link_upload_busy() -> bool {
-    with(|s| s.upload.st == UploadState::Receiving && s.upload.link.is_some())
+    with(|s| (s.upload.st == UploadState::Receiving && s.upload.link.is_some()) || s.link_held.is_some())
 }
 
 /// The Share page's upload under way ends without a yes (sleep; Share's own leaving goes through httpd_release).
@@ -3498,6 +3565,7 @@ pub fn httpd_poll() {
     // The link's discovery socket is read here, on the main loop, as the server's are: no thread of its own
     // (rust/PORTING.md section 6). It does nothing while the link is off.
     crate::linkfind::poll(now);
+    link_held_tick(now);
     accept_new(now);
     for i in 0..MAX_CLIENTS {
         if with(|s| s.cl[i].st) == ClientState::Reading {
@@ -4056,7 +4124,7 @@ mod tests {
                     st: UploadState::Receiving,
                     client: 1,
                     want: 1000,
-                    link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed: [0u8; 32] }),
+                    link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed: [0u8; 32], peer: String::new() }),
                     ..Upload::default()
                 };
             })
@@ -4138,6 +4206,58 @@ mod tests {
         let out = handled_as(HTTPD_LINK, &format!("{line}\r\n"));
         assert!(out.starts_with(b"HTTP/1.0 403 ") && contains(&out, b"pairing card"), "{}", String::from_utf8_lossy(&out));
         state_reset();
+    }
+
+    /// A paired computer's PDF that is in waits outside import/ for the Kindle's yes: no removes it, yes imports it,
+    /// no answer in LINK_HELD_MS removes it, and so does the link going off. While one waits a second is refused.
+    #[test]
+    fn a_pushed_pdf_waits_for_the_kindles_yes() {
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("import")).expect("root");
+        crate::store::store_init(dir.to_str().expect("root"));
+        let cache = |dir: &std::path::Path| std::fs::read_dir(dir.join(".cache")).map(|d| d.count()).unwrap_or(0);
+        let arrive = |name: &str| {
+            let part = crate::upload::Part::create().expect("part");
+            with(|s| {
+                s.owners = HTTPD_LINK;
+                s.cl[1] = Client { st: ClientState::Body, fd: -1, ..Client::new() };
+                s.upload = Upload {
+                    st: UploadState::Receiving,
+                    client: 1,
+                    part: Some(part),
+                    want: 0,
+                    name: name.to_string(),
+                    link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed: crate::sha256::sha256(b""), peer: "ab".repeat(8) }),
+                    ..Upload::default()
+                };
+            });
+            link_upload_finish(1);
+            with(|s| s.cl[1].out.data.clone())
+        };
+        let out = arrive("Paper.pdf");
+        assert!(out.starts_with(b"HTTP/1.0 200 "), "{}", String::from_utf8_lossy(&out));
+        assert_eq!(link_held_offer().map(|o| (o.0, o.1)), Some(("Paper.pdf".to_string(), 0)));
+        assert!(httpd_link_upload_busy(), "the Kindle stays awake while it waits");
+        assert_eq!(std::fs::read_dir(dir.join("import")).expect("import").count(), 0, "nothing in import/ before the yes");
+        assert_eq!(cache(&dir), 1);
+        link_held_answer(false);
+        assert_eq!((link_held_offer(), cache(&dir)), (None, 0), "no: removed");
+        arrive("Paper.pdf");
+        link_held_answer(true);
+        assert!(dir.join("import/Paper.pdf").exists(), "yes: imported");
+        arrive("Late.pdf");
+        let since = with(|s| s.link_held.as_ref().map(|h| h.since)).expect("waits");
+        link_held_tick(since.wrapping_add(LINK_HELD_MS));
+        assert!(link_held_offer().is_some());
+        link_held_tick(since.wrapping_add(LINK_HELD_MS + 1));
+        assert_eq!((link_held_offer(), cache(&dir)), (None, 0), "no answer: removed");
+        arrive("Off.pdf");
+        httpd_release(HTTPD_LINK);
+        assert_eq!((link_held_offer(), cache(&dir)), (None, 0), "the link off: removed");
+        assert!(!httpd_link_upload_busy());
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The log never shows a folder's name, Live view's codes or a link's query, however the target is spelled: a link

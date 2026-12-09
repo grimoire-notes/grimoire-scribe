@@ -334,6 +334,8 @@ pub(super) struct SendHead {
     pub(super) len: u64,
     pub(super) claimed: [u8; 32],
     pub(super) name: String,
+    /// the paired computer that sends it
+    pub(super) peer: String,
 }
 
 /// `POST /link/send`'s head, checked (the link on, the address, the signature over the body's hash, a
@@ -390,5 +392,5 @@ pub(super) fn send_head(req: &[u8]) -> Option<SendHead> {
         return None;
     }
     let name = upload_name(header_get(head, "X-Grimoire-Name", 1024).as_deref());
-    Some(SendHead { hl, len, claimed, name })
+    Some(SendHead { hl, len, claimed, name, peer })
 }
