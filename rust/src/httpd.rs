@@ -371,6 +371,9 @@ struct State {
     token: Option<String>,
     /// the request being answered came in as a POST (the /link routes sign their method)
     post: bool,
+    /// the Live view sessions the link opened (link_live_open), each with the address it was opened for: such a
+    /// token is good from that address only (session_scopes); the newest PAIR_SESSIONS, as pair.rs keeps
+    link_sessions: Vec<([u8; PAIR_TOKEN_LEN], Ipv4Addr)>,
     /// when the last upload ended, however it ended (Import too): no new one is taken for UPLOAD_QUIET_MS after it
     quiet_from: Option<u32>,
 }
@@ -401,6 +404,7 @@ impl Default for State {
             upload: Upload::default(),
             token: None,
             post: false,
+            link_sessions: Vec::new(),
             quiet_from: None,
         }
     }
@@ -1742,9 +1746,68 @@ fn session_scopes() -> u32 {
     match header_get(&cur_req(), "Cookie", 1024) {
         // (a NUL ends the C string; pair_cookie_scopes reads text, and what is not UTF-8 cannot be a
         // token anyway)
-        Some(cookie) => pair_cookie_scopes(&String::from_utf8_lossy(cbytes(&cookie))),
+        Some(cookie) => {
+            let cookie = String::from_utf8_lossy(cbytes(&cookie)).into_owned();
+            let scopes = pair_cookie_scopes(&cookie);
+            // (a session the link opened is good from the address it was opened for, and from no other)
+            if scopes != 0 && link_session_elsewhere(cookie.as_bytes()) { 0 } else { scopes }
+        }
         None => 0,
     }
+}
+
+/// A Live view session for a paired computer's own /live page (linkhttp's /link/live/page): pair_open's, bound
+/// to the address that asked for it, so that its token is good from that address only (session_scopes). A token
+/// read off the network is no use from another machine. None (PAIR_WRONG) when the connection has no address.
+#[allow(dead_code)] // (until linkhttp opens its sessions with it: the link lane's change)
+fn link_live_open(now: i64, tok: &mut String) -> i32 {
+    let Some(ip) = peer_ipv4(cur_fd()) else {
+        tok.clear();
+        return PAIR_WRONG;
+    };
+    let r = pair_open(PAIR_LIVE, now, tok);
+    if r == PAIR_OK {
+        link_session_bind(tok.as_bytes(), ip);
+    }
+    r
+}
+
+fn link_session_bind(tok: &[u8], ip: Ipv4Addr) {
+    let Ok(t) = <[u8; PAIR_TOKEN_LEN]>::try_from(tok) else { return };
+    with(|s| {
+        s.link_sessions.push((t, ip));
+        if s.link_sessions.len() > PAIR_SESSIONS {
+            s.link_sessions.remove(0);
+        }
+    });
+}
+
+/// The session token of a Cookie value pair_cookie_scopes took (so exactly one, of PAIR_TOKEN_LEN bytes), read as
+/// it reads it.
+fn cookie_token(cookie: &[u8]) -> Option<&[u8]> {
+    let blank = |b: &u8| *b == b' ' || *b == b'\t';
+    cookie.split(|&b| b == b';').find_map(|part| {
+        let start = part.iter().position(|b| !blank(b)).unwrap_or(part.len());
+        let v = part[start..].strip_prefix(PAIR_COOKIE_NAME.as_bytes())?.strip_prefix(b"=")?;
+        let end = v.iter().rposition(|b| !blank(b)).map_or(0, |i| i + 1);
+        (end == PAIR_TOKEN_LEN).then_some(&v[..end])
+    })
+}
+
+/// Whether the cookie's session is one the link opened for another address than this request's.
+fn link_session_elsewhere(cookie: &[u8]) -> bool {
+    let Some(tok) = cookie_token(cookie) else { return false };
+    let bound = with(|s| {
+        let mut at = None;
+        for (t, ip) in &s.link_sessions {
+            // (every byte of every entry compared, as pair.rs compares tokens)
+            if t.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0 {
+                at = Some(*ip);
+            }
+        }
+        at
+    });
+    bound.is_some_and(|ip| peer_ipv4(cur_fd()) != Some(ip))
 }
 
 fn now_s() -> i64 {
@@ -4057,6 +4120,42 @@ mod tests {
         assert_eq!(shown("/link/notebook/abc/page/2.png?x=1"), "/link/notebook/abc/page/2.png");
         assert_eq!(shown("/live/pair?code=123456"), "/live/pair");
         assert_eq!(shown("/nb/abc/2.png"), "/nb/abc/2.png");
+    }
+
+    /// A Live view session the link opens is good from the address that asked for it, and from no other; one a
+    /// browser paired through Share is not bound.
+    #[test]
+    fn a_link_live_session_is_bound_to_its_address() {
+        use std::os::fd::AsRawFd;
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let _client = std::net::TcpStream::connect(l.local_addr().expect("address")).expect("connect");
+        let (conn, _) = l.accept().expect("accept");
+        pair_reset();
+        let cookie_req = |tok: &str| {
+            let req = format!("GET /live/stream HTTP/1.1\r\nCookie: a=b; {PAIR_COOKIE_NAME}={tok} \r\n\r\n");
+            with(|s| {
+                s.cur = 0;
+                s.cl[0] = Client { st: ClientState::Reading, fd: conn.as_raw_fd(), ..Client::new() };
+                s.cl[0].req[..req.len()].copy_from_slice(req.as_bytes());
+                s.cl[0].reqlen = req.len();
+            });
+            session_scopes()
+        };
+        let mut tok = String::new();
+        cookie_req("");
+        assert_eq!(link_live_open(0, &mut tok), PAIR_OK);
+        assert_eq!(cookie_req(&tok), PAIR_LIVE, "from the address it was opened for");
+        with(|s| s.link_sessions[0].1 = Ipv4Addr::new(10, 9, 9, 9));
+        assert_eq!(cookie_req(&tok), 0, "from another address");
+        let mut shared = String::new();
+        assert_eq!(pair_open(PAIR_LIVE, 0, &mut shared), PAIR_OK);
+        assert_eq!(cookie_req(&shared), PAIR_LIVE, "not the link's: not bound");
+        // (no address: no session)
+        with(|s| s.cl[0].fd = -1);
+        assert_eq!(link_live_open(0, &mut tok), PAIR_WRONG);
+        assert!(tok.is_empty());
+        pair_reset();
+        state_reset();
     }
 
     #[test]
