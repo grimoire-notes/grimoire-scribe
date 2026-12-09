@@ -4830,8 +4830,9 @@ taken from then on. Each signed header, and `POST /link/send`'s Content-Length, 
 refused, never read as the first.
 
 The Kindle asks its user each time a computer starts watching Live view through the link (`link::live_pending`,
-`link::live_answer`): `GET /link/live/page` is answered 503 while the ask waits (the computer asks again), 403
-once for a no, and an ask the computer stopped trying goes after 25 s (`LIVE_ASK_MS`). The session it then gets is
+`link::live_answer`): `GET /link/live/page` is answered 503 while the ask waits (the computer asks again; its
+tries are one ask), 403 once for a no, and an ask with no answer goes 20 s after the computer first asked, as
+Napture stops asking then (`LIVE_ASK_MS`). The session it then gets is
 the link's own (`link_live_open`): one at a time, good from the address that asked for it and from no other
 (`session_scopes`), for watching only (`/live/keys` lists no keys for it and `POST /live/key` answers 403), and it
 takes none of Share's sessions. The link stops only streams it turned on: a computer closing its Live view never

@@ -1049,9 +1049,10 @@ fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) ->
 
 // --- Live view, for a paired computer ---------------------------------------
 
-/// How long a computer's ask to watch stays on the Kindle after its last try: Napture asks again every 0.4 s
-/// for 20 s, so an ask it gave up on goes 25 s after.
-const LIVE_ASK_MS: u32 = 25_000;
+/// How long a computer's ask to watch stays on the Kindle with no answer: Napture asks again every 0.4 s for 20 s
+/// from its first try, then gives up, so the question goes then too (its tries do not keep it up). An answer is
+/// kept as long again for the computer's next try to take.
+const LIVE_ASK_MS: u32 = 20_000;
 
 /// A paired computer asked to watch the Kindle's screen: the Kindle asks its user each time a computer starts
 /// watching (`live_answer`).
@@ -1065,8 +1066,8 @@ pub struct LiveAsk {
 struct WatchAsk {
     peer_id: String,
     peer_name: String,
-    /// the computer's last try (ms)
-    last: u32,
+    /// when the computer first asked, or when the Kindle answered (ms): the ask goes LIVE_ASK_MS after
+    since: u32,
     answer: Option<bool>,
 }
 
@@ -1085,12 +1086,11 @@ pub(crate) enum LiveGate {
 /// is taken once; a yes is spent when the computer's session is opened (`live_admitted`).
 pub(crate) fn live_request(peer_id: &str, now: u32) -> LiveGate {
     with_state(|s| {
-        if s.watch.as_ref().is_some_and(|q| now.wrapping_sub(q.last) as i32 > LIVE_ASK_MS as i32) {
+        if s.watch.as_ref().is_some_and(|q| now.wrapping_sub(q.since) as i32 > LIVE_ASK_MS as i32) {
             s.watch = None;
         }
         let gate = match &mut s.watch {
             Some(q) if q.peer_id == peer_id => {
-                q.last = now;
                 match q.answer {
                     Some(true) => LiveGate::Allowed,
                     Some(false) => LiveGate::Denied,
@@ -1100,7 +1100,7 @@ pub(crate) fn live_request(peer_id: &str, now: u32) -> LiveGate {
             Some(_) => LiveGate::Asking,
             None => {
                 let peer_name = s.peers.iter().find(|p| p.id == peer_id).map(|p| p.name.clone()).unwrap_or_default();
-                s.watch = Some(WatchAsk { peer_id: peer_id.to_string(), peer_name, last: now, answer: None });
+                s.watch = Some(WatchAsk { peer_id: peer_id.to_string(), peer_name, since: now, answer: None });
                 LiveGate::Asking
             }
         };
@@ -1134,7 +1134,7 @@ pub(crate) fn live_pending_at(now: u32) -> Option<LiveAsk> {
     with_state(|s| {
         s.watch
             .as_ref()
-            .filter(|q| q.answer.is_none() && now.wrapping_sub(q.last) as i32 <= LIVE_ASK_MS as i32)
+            .filter(|q| q.answer.is_none() && now.wrapping_sub(q.since) as i32 <= LIVE_ASK_MS as i32)
             .map(|q| LiveAsk { peer_name: q.peer_name.clone() })
     })
 }
@@ -1148,9 +1148,9 @@ pub fn live_answer(allow: bool) {
         sim_answered(if allow { "live yes" } else { "live no" });
     }
     let yes = with_state(|s| match &mut s.watch {
-        Some(q) if q.answer.is_none() && now.wrapping_sub(q.last) as i32 <= LIVE_ASK_MS as i32 => {
+        Some(q) if q.answer.is_none() && now.wrapping_sub(q.since) as i32 <= LIVE_ASK_MS as i32 => {
             q.answer = Some(allow);
-            q.last = now;
+            q.since = now;
             allow
         }
         _ => false,
@@ -1620,8 +1620,8 @@ mod tests {
         );
     }
 
-    /// The Kindle asks each time a computer starts watching: it waits while the ask is on the Kindle, a no refuses
-    /// it once, a yes lets it in once, and an ask the computer stopped trying goes.
+    /// The Kindle asks each time a computer starts watching: one ask however often it tries, which goes 20 s after
+    /// its first try with no answer; a no refuses it once, a yes lets it in once.
     #[test]
     fn the_kindle_asks_before_a_computer_watches() {
         let (a, b) = ("aa".repeat(8), "bb".repeat(8));
@@ -1635,8 +1635,13 @@ mod tests {
         assert_eq!(live_pending_at(1_000), Some(LiveAsk { peer_name: "Desk".to_string() }));
         assert_eq!(live_request(&b, 1_400), LiveGate::Asking, "another computer waits its turn");
         assert_eq!(live_pending_at(1_400).map(|q| q.peer_name), Some("Desk".to_string()));
+        // its tries keep no ask up past 20 s from the first
+        assert_eq!(live_request(&a, 1_000 + LIVE_ASK_MS), LiveGate::Asking);
+        assert!(live_pending_at(1_000 + LIVE_ASK_MS).is_some());
+        assert_eq!(live_pending_at(1_001 + LIVE_ASK_MS), None, "Napture gave up: no question left");
+        assert_eq!(live_request(&a, 1_001 + LIVE_ASK_MS), LiveGate::Asking, "a new start, a new ask");
         // no: refused once, and the next start asks again
-        with_state(|s| s.watch.as_mut().expect("ask").last = now_ms());
+        with_state(|s| s.watch.as_mut().expect("ask").since = now_ms());
         live_answer(false);
         assert_eq!(live_pending(), None);
         assert!(!live_asked(), "no streams for a no");
@@ -1649,9 +1654,9 @@ mod tests {
         assert_eq!(live_request(&a, now + 400), LiveGate::Allowed);
         live_admitted(&a);
         assert_eq!(live_request(&a, now + 800), LiveGate::Asking, "the next start asks again");
-        // an ask nobody tries any more goes
+        assert_eq!(live_request(&a, now + 10_000), LiveGate::Asking, "a try");
         assert!(live_pending_at(now + 800 + LIVE_ASK_MS).is_some());
-        assert_eq!(live_pending_at(now + 801 + LIVE_ASK_MS), None);
+        assert_eq!(live_pending_at(now + 801 + LIVE_ASK_MS), None, "however often it tried");
         // its computer forgotten: gone
         let later = now + 801 + LIVE_ASK_MS;
         assert_eq!(live_request(&a, later), LiveGate::Asking, "a fresh ask");

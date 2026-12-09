@@ -1481,7 +1481,9 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     // Live view: the ask, the link's own session, watching only, never Share's
     let ask = "The Kindle asks its user each time a computer starts watching Live view through the link";
     told_on(&mut fails, DESIGN, ask, LINKHTTP, "match crate::link::live_request(&peer, now_ms()) {");
-    told_on(&mut fails, DESIGN, "an ask the computer stopped trying goes after 25 s (`LIVE_ASK_MS`)", LINK, "const LIVE_ASK_MS: u32 = 25_000;");
+    let gone_after = "an ask with no answer goes 20 s after the computer first asked, as Napture stops asking then (`LIVE_ASK_MS`)";
+    told_on(&mut fails, DESIGN, gone_after, LINK, "const LIVE_ASK_MS: u32 = 20_000;");
+    told_on(&mut fails, DESIGN, gone_after, LINK, "Some(q) if q.peer_id == peer_id => { match q.answer {");
     told_on(&mut fails, DESIGN, "There is no other way to watch through the link", LINKHTTP, "if path == b\"/link/live/page\" {");
     gone(&mut fails, LINKHTTP, "live_take_viewer(");
     let own = "takes none of Share's sessions";
