@@ -351,13 +351,21 @@ impl TextBuf {
     }
 }
 
-/// What measures a paragraph for the layout: its format (from its text alone: a heading, a list item), the height of
-/// its visual lines, the indent of its first and later lines, and the width of a part of it. Widths add: the width
-/// of a..c is the width of a..b and b..c, so a line is measured once, part by part.
+/// What measures a paragraph for the layout: its format (from its text and the format of the paragraph before it: a
+/// heading, a list item, a line inside a code fence opened above), the height of its visual lines, the indent of its
+/// first and later lines, and the width of a part of it. Widths add: the width of a..c is the width of a..b and
+/// b..c, so a line is measured once, part by part.
 pub trait Shaper {
     type Fmt: Clone + PartialEq + std::fmt::Debug;
-    /// The format of a paragraph (no line break in it).
-    fn format(&self, para: &str) -> Self::Fmt;
+    /// The format of a paragraph (no line break in it), `prev` the format of the paragraph before it (None for the
+    /// first).
+    fn format(&self, para: &str, prev: Option<&Self::Fmt>) -> Self::Fmt;
+    /// Whether a paragraph of format `a` leaves the paragraph after it as one of format `b` does (what `format` reads
+    /// of `prev`): when an edit leaves it so, the paragraphs after the edit are as they were. Every format the same
+    /// unless a shaper reads `prev`.
+    fn same_after(&self, _a: &Self::Fmt, _b: &Self::Fmt) -> bool {
+        true
+    }
     /// The height of each visual line of a paragraph of this format.
     fn line_h(&self, fmt: &Self::Fmt) -> i32;
     /// The indent of the paragraph's first visual line (`first`), or of every later one (a list item's hanging indent).
@@ -531,16 +539,39 @@ pub fn wrap<S: Shaper>(sh: &S, p: &str, fmt: &S::Fmt, w: i32) -> Vec<u32> {
     breaks
 }
 
+/// The paragraphs of text[from..to] (from at a paragraph's start, to at one's end), laid out at width `width`, `prev`
+/// the format of the paragraph before them (None at the text's start).
+fn build<S: Shaper>(sh: &S, width: i32, text: &str, from: usize, to: usize, prev: Option<&S::Fmt>) -> Vec<Para<S::Fmt>> {
+    let mut out: Vec<Para<S::Fmt>> = Vec::new();
+    let mut s = from;
+    loop {
+        let e = text[s..to].find('\n').map_or(to, |i| s + i);
+        let p = &text[s..e];
+        let fmt = sh.format(p, out.last().map(|q| &q.fmt).or(prev));
+        let breaks = wrap(sh, p, &fmt, width);
+        let line_h = sh.line_h(&fmt).max(1);
+        out.push(Para { start: s, end: e, fmt, breaks, first_line: 0, y: 0, line_h });
+        if e >= to {
+            break;
+        }
+        s = e + 1;
+    }
+    out
+}
+
 impl<F: Clone + PartialEq + std::fmt::Debug> TextLayout<F> {
     /// Lays out what changed in buf since the last call (all of it at another width or shaper generation, or on the
-    /// first): the paragraphs the change touched are laid out again, those after it moved.
+    /// first): the paragraphs the change touched are laid out again, those after it moved, and those after it whose
+    /// format follows from the one before (Shaper::same_after: a code fence opened or closed) laid out again too, up
+    /// to the first that leaves the rest as they were.
     pub fn sync<S: Shaper<Fmt = F>>(&mut self, buf: &mut TextBuf, sh: &S, width: i32, generation: u64) {
         let damage = buf.take_damage();
         let text = buf.text();
         if self.paras.is_empty() || width != self.width || generation != self.generation {
             self.width = width;
             self.generation = generation;
-            self.paras = self.build(sh, text, 0, text.len());
+            self.paras = build(sh, width, text, 0, text.len(), None);
+            self.laid_out += self.paras.len();
             self.place(0);
             return;
         }
@@ -555,33 +586,32 @@ impl<F: Clone + PartialEq + std::fmt::Debug> TextLayout<F> {
         let to_old = self.paras[i1].end;
         let delta = new_len as i64 - old_len as i64;
         let to_new = (to_old as i64 + delta) as usize;
-        let fresh = self.build(sh, text, from, to_new);
+        let prev = i0.checked_sub(1).map(|j| &self.paras[j].fmt);
+        let fresh = build(sh, width, text, from, to_new, prev);
+        self.laid_out += fresh.len();
+        // (what the last of them leaves the paragraph after it, as the last it replaces left it, or not)
+        let mut follows = !sh.same_after(&fresh[fresh.len() - 1].fmt, &self.paras[i1].fmt);
         for p in self.paras[i1 + 1..].iter_mut() {
             p.start = (p.start as i64 + delta) as usize;
             p.end = (p.end as i64 + delta) as usize;
         }
+        let mut k = i0 + fresh.len();
         self.paras.splice(i0..=i1, fresh);
-        self.place(i0);
-    }
-
-    /// The paragraphs of text[from..to] (from at a paragraph's start, to at one's end), laid out.
-    fn build<S: Shaper<Fmt = F>>(&mut self, sh: &S, text: &str, from: usize, to: usize) -> Vec<Para<F>> {
-        let mut out = Vec::new();
-        let mut s = from;
-        loop {
-            let e = text[s..to].find('\n').map_or(to, |i| s + i);
-            let p = &text[s..e];
-            let fmt = sh.format(p);
-            let breaks = wrap(sh, p, &fmt, self.width);
-            let line_h = sh.line_h(&fmt).max(1);
-            out.push(Para { start: s, end: e, fmt, breaks, first_line: 0, y: 0, line_h });
-            self.laid_out += 1;
-            if e >= to {
-                break;
+        while follows && k < self.paras.len() {
+            let (done, rest) = self.paras.split_at_mut(k);
+            let p = &mut rest[0];
+            let pt = &text[p.start..p.end];
+            let fmt = sh.format(pt, Some(&done[k - 1].fmt));
+            follows = !sh.same_after(&fmt, &p.fmt);
+            if fmt != p.fmt {
+                p.breaks = wrap(sh, pt, &fmt, width);
+                p.line_h = sh.line_h(&fmt).max(1);
+                p.fmt = fmt;
+                self.laid_out += 1;
             }
-            s = e + 1;
+            k += 1;
         }
-        out
+        self.place(i0);
     }
 
     /// Each paragraph's first line and top again from paragraph i on.
@@ -968,7 +998,7 @@ mod tests {
     struct Mono;
     impl Shaper for Mono {
         type Fmt = bool;
-        fn format(&self, para: &str) -> bool {
+        fn format(&self, para: &str, _prev: Option<&bool>) -> bool {
             para.starts_with("- ")
         }
         fn line_h(&self, _: &bool) -> i32 {
@@ -1263,12 +1293,75 @@ mod tests {
         assert_eq!(l.paras, f.paras);
     }
 
+    /// A shaper whose format follows the paragraph before it: a line "```" opens a fence or closes one, and a line in
+    /// one (the fences too) is 30 pixels high, not 20. Its format: (in a fence, a fence open after it).
+    struct Fenced;
+    impl Shaper for Fenced {
+        type Fmt = (bool, bool);
+        fn format(&self, p: &str, prev: Option<&(bool, bool)>) -> (bool, bool) {
+            let open = prev.is_some_and(|f| f.1);
+            let fence = p == "```";
+            (open || fence, open != fence)
+        }
+        fn same_after(&self, a: &(bool, bool), b: &(bool, bool)) -> bool {
+            a.1 == b.1
+        }
+        fn line_h(&self, f: &(bool, bool)) -> i32 {
+            if f.0 {
+                30
+            } else {
+                20
+            }
+        }
+        fn indent(&self, _: &str, _: &(bool, bool), _: bool) -> i32 {
+            0
+        }
+        fn width(&self, p: &str, _: &(bool, bool), from: usize, to: usize) -> i32 {
+            Mono.width(p, &false, from, to)
+        }
+    }
+
+    // A fence opened lays out again every paragraph after it that it changes, and no more: an edit that leaves what
+    // the paragraph after it reads as it was costs its own paragraphs alone. Each time the layout is what laying the
+    // whole text out afresh gives.
+    #[test]
+    fn a_format_that_follows_the_one_before_is_laid_out_again_up_to_where_it_stops() {
+        let mut b = TextBuf::new("a\nb\nc\nd\ne\nf\ng\nh");
+        let mut l = TextLayout::default();
+        l.sync(&mut b, &Fenced, 100, 1);
+        let step = |b: &mut TextBuf, l: &mut TextLayout<(bool, bool)>, at: usize, del: usize, ins: &str| -> usize {
+            b.set_caret(at, false);
+            b.set_caret(at + del, true);
+            assert!(b.replace_selection(ins));
+            let was = l.laid_out;
+            l.sync(b, &Fenced, 100, 1);
+            let mut whole = TextLayout::default();
+            whole.sync(&mut TextBuf::new(b.text()), &Fenced, 100, 1);
+            assert_eq!((&l.paras, l.lines, l.height), (&whole.paras, whole.lines, whole.height), "{:?}", b.text());
+            l.laid_out - was
+        };
+        // "b" made a fence: it and the six lines after it
+        assert_eq!(step(&mut b, &mut l, 2, 1, "```"), 7);
+        assert_eq!(l.height, 20 + 7 * 30);
+        // a letter typed inside: its own line
+        assert_eq!(step(&mut b, &mut l, 6, 0, "x"), 1);
+        // "e" made a fence closes it: it and the three after it, out again
+        assert_eq!(step(&mut b, &mut l, 11, 1, "```"), 4);
+        assert_eq!(l.height, 20 + 4 * 30 + 3 * 20);
+        // a line put in after the closing fence, and one inside it: theirs alone
+        assert_eq!(step(&mut b, &mut l, 15, 0, "y\n"), 2);
+        assert_eq!(step(&mut b, &mut l, 6, 0, "z\n"), 2);
+        // the opening fence gone: every line after it to the closing one, which now opens a fence to the end
+        assert_eq!(step(&mut b, &mut l, 2, 4, ""), 8);
+        assert_eq!(b.text(), "a\nz\nxc\nd\n```\ny\nf\ng\nh");
+    }
+
     /// Mono, counting what it measures: a byte for each byte of a width asked, and one more for the asking.
     struct Counted(std::cell::Cell<usize>);
     impl Shaper for Counted {
         type Fmt = bool;
-        fn format(&self, p: &str) -> bool {
-            Mono.format(p)
+        fn format(&self, p: &str, _prev: Option<&bool>) -> bool {
+            Mono.format(p, None)
         }
         fn line_h(&self, f: &bool) -> i32 {
             Mono.line_h(f)

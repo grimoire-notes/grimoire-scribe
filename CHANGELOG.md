@@ -109,6 +109,12 @@
   is open (at most 1 MiB). Alt with Left and Right moves by word and Alt with Backspace and Delete deletes a word, as
   Ctrl does; Meta (Cmd, or a PC's Windows key) with Left and Right goes to the line's start and end, and with Up and
   Down to the note's, Shift selecting. Ctrl with Alt (AltGr) stays none of these.
+- Text notes: markdown basics. Inline `code` and fenced code blocks show in the fixed face, and nothing inside a
+  fence is read as markdown (a `#` line there is no heading, and Enter carries no list marker). `---` and `* * *`
+  draw as a rule instead of a list item. Tab and Shift+Tab indent and outdent a list item, or every selected line;
+  Ctrl+B and Ctrl+I put `**` or `*` around the selection or take them off. Ctrl+F finds in the note as you type,
+  case ignored; Enter, F3 or Ctrl+G go to the next match, with Shift to the one before, and Esc closes it. Each
+  edit is one undo step (#453).
 - **User layers in the page format** (#408). The page format and the renderer learn user layers, with no tool to
   make one yet: a layer is a run of a page's strokes opened by a marked floor marker, and the safe chunk `layr` holds
   which layers are hidden and their names. A hidden layer is left out of every drawing and export, and a layer's
