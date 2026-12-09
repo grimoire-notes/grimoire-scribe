@@ -3150,26 +3150,7 @@ fn handle_request(c: usize) {
     // The target is read once: its decoded path classifies the request (a render or not, Live view or
     // not, what the log shows) and is what route answers, here or in a render child.
     let t = target_read(&path, head);
-    // grimoire.log goes to public bug reports: a folder's name (the user's own words) stays out,
-    // however the path is spelled, and so does anything that is not a plain path (a request in
-    // proxy form carries this Kindle's address).
-    // Nor does Live view's code or token, nor its query at all (nor a '?' spelled as an escape: the
-    // log line comes before such a path is refused); nor the link's pairing data or a signed path's query.
-    let live = t.path.starts_with(b"/live") && (t.path.len() == 5 || t.path[5] == b'/' || t.path[5] == b'?');
-    let link = t.path.starts_with(b"/link/");
-    let bare = &path[..path.iter().position(|&b| b == b'?').unwrap_or(path.len())];
-    // (the log is text: a byte that is not UTF-8 shows as U+FFFD there; it shows the path as it came,
-    // which has no white space, never the decoded one)
-    let logged_path: &[u8] = if path.first() != Some(&b'/') {
-        b"(not a path)"
-    } else if t.path.starts_with(b"/folder/") {
-        if t.path.ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" }
-    } else if live || link {
-        bare
-    } else {
-        &path
-    };
-    let logged = String::from_utf8_lossy(logged_path).into_owned();
+    let logged = String::from_utf8_lossy(logged_target(&path, &t)).into_owned();
     qlog!("httpd: %s %s", &String::from_utf8_lossy(&method).into_owned(), &logged);
     if !t.plain {
         // (a route's own words spelled with %-escapes: one spelling of each route is answered)
@@ -3201,6 +3182,31 @@ fn handle_request(c: usize) {
         with(|s| keep_headers(&mut s.cl[c].out));
     }
     with(|s| s.served += 1);
+}
+
+/// What the log shows of request target `path` (the request line's second word), `t` being target_read's reading of it.
+fn logged_target<'a>(path: &'a [u8], t: &Target) -> &'a [u8] {
+    // grimoire.log goes to public bug reports: a folder's name (the user's own words) stays out,
+    // however the path is spelled, and so does anything that is not a plain path (a request in
+    // proxy form carries this Kindle's address).
+    // Nor does Live view's code or token, nor its query at all (nor a '?' spelled as an escape: the
+    // log line comes before such a path is refused); nor the link's pairing data or a signed path's query.
+    let live = t.path.starts_with(b"/live") && (t.path.len() == 5 || t.path[5] == b'/' || t.path[5] == b'?');
+    let link = t.path.starts_with(b"/link/");
+    let bare = &path[..path.iter().position(|&b| b == b'?').unwrap_or(path.len())];
+    // (the log is text: a byte that is not UTF-8 shows as U+FFFD there; it shows the path as it came,
+    // which has no white space, never the decoded one)
+    if path.first() != Some(&b'/') {
+        b"(not a path)"
+    } else if t.path.starts_with(b"/folder/") {
+        if t.path.ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" }
+    } else if t.path.starts_with(b"/link/folder/") {
+        b"/link/folder/<name>/face.png"
+    } else if live || link {
+        bare
+    } else {
+        path
+    }
 }
 
 // True once the browser has hung up (the studio drops pages you flipped past).
@@ -4026,6 +4032,20 @@ mod tests {
         assert_eq!(upload_state(), UploadState::None);
         assert_eq!(with(|s| s.owners), HTTPD_SHARE);
         state_reset();
+    }
+
+    /// The log never shows a folder's name, Live view's codes or a link's query, however the target is spelled: a link
+    /// folder face shows as `/link/folder/<name>/face.png`, the link's other routes without their query.
+    #[test]
+    fn the_log_leaves_names_and_codes_out() {
+        let shown = |raw: &str| String::from_utf8_lossy(logged_target(raw.as_bytes(), &target_read(raw.as_bytes(), false))).into_owned();
+        assert_eq!(shown("/folder/Work%20notes.zip"), "/folder/<name>.zip");
+        assert_eq!(shown("/link/folder/Work%2FDiary%20Secret/face.png"), "/link/folder/<name>/face.png");
+        assert_eq!(shown("/l%69nk/folder/Diary/face.png"), "/link/folder/<name>/face.png");
+        assert_eq!(shown("/link/pair/finish?session=ab&code=123456"), "/link/pair/finish");
+        assert_eq!(shown("/link/notebook/abc/page/2.png?x=1"), "/link/notebook/abc/page/2.png");
+        assert_eq!(shown("/live/pair?code=123456"), "/live/pair");
+        assert_eq!(shown("/nb/abc/2.png"), "/nb/abc/2.png");
     }
 
     #[test]
