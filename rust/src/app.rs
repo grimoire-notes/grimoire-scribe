@@ -1897,9 +1897,6 @@ fn live_stream_start(a: &mut App) -> bool {
     input_sample_hook(Some(live_capture), Some(live_wake_samples));
     input_hover_hook(Some(live_hover));
     live_chip_sync(a);
-    // The frame starts empty: draw the screen once so the first viewer sees it, not black (the
-    // Share screen redraws under its card, but a computer watching the link gets whatever is up).
-    app_invalidate_all(a, RefreshMode::Ui);
     qlog!("live: on");
     true
 }
@@ -2556,6 +2553,9 @@ fn link_tick(a: &mut App, now: u32) {
     // screen, and stop again a few seconds after nobody watches (no browser tab left open).
     if active && crate::link::live_asked() {
         if live_stream_start(a) {
+            // The frame starts empty: the screen is drawn once so the first viewer sees it, not black. (Share's
+            // own start needs none: the Share screen redraws under its card.)
+            app_invalidate_all(a, RefreshMode::Ui);
             crate::link::live_began(now);
             qlog!("link: live view on for a paired computer");
         } else {
