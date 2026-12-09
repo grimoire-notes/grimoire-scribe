@@ -739,14 +739,78 @@ pub fn take_notice() -> Option<String> {
     with_state(|s| s.notice.take())
 }
 
-/// Forgets a paired computer.
-pub fn unlink(peer_id: &str) {
+// --- The paired computers: the Kindle's list, and Forget ---------------------
+
+/// A paired computer's id: its X25519 key's fingerprint, hex, as it gave it.
+pub type PeerId = String;
+
+/// A paired computer, as the Kindle's list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerInfo {
+    pub id: PeerId,
+    /// its name as it gave it when it paired (control and bidi characters removed)
+    pub name: String,
+    /// when it paired, seconds since 1970
+    pub paired_at: i64,
+    /// when it last made a signed request, seconds since 1970 (kept to the hour across restarts); None for never
+    pub last_seen: Option<i64>,
+}
+
+/// The paired computers, in the order they paired.
+pub fn peers() -> Vec<PeerInfo> {
     ensure_loaded();
     with_state(|s| {
-        s.peers.retain(|p| p.id != peer_id);
-        save_locked(s);
+        s.peers
+            .iter()
+            .map(|p| PeerInfo { id: p.id.clone(), name: p.name.clone(), paired_at: p.paired_at, last_seen: (p.last_seen > 0).then_some(p.last_seen) })
+            .collect()
+    })
+}
+
+/// Forgets a paired computer (the Kindle's Forget, or its own `POST /link/unlink`): its key goes from the file
+/// and from memory, and so does what it had under way here. True when it was paired.
+pub fn forget(id: &PeerId) -> bool {
+    ensure_loaded();
+    let gone = with_state(|s| {
+        let before = s.peers.len();
+        s.peers.retain(|p| p.id != *id);
+        let gone = s.peers.len() != before;
+        if gone {
+            save_locked(s);
+        }
+        gone
     });
-    qlog!("link: a computer was unlinked");
+    if gone {
+        forgotten(Some(id));
+        qlog!("link: a computer was forgotten");
+    }
+    gone
+}
+
+/// Forgets every paired computer. True when there was one.
+pub fn forget_all() -> bool {
+    ensure_loaded();
+    let any = with_state(|s| {
+        let any = !s.peers.is_empty();
+        s.peers.clear();
+        if any {
+            save_locked(s);
+        }
+        any
+    });
+    if any {
+        forgotten(None);
+        qlog!("link: every computer was forgotten");
+    }
+    any
+}
+
+/// What a forgotten computer (None: every one) had under way here ends with it.
+fn forgotten(_id: Option<&PeerId>) {}
+
+/// A computer unlinks itself (`POST /link/unlink`, signed).
+pub fn unlink(peer_id: &str) {
+    forget(&peer_id.to_string());
 }
 
 /// The answer a computer checks before trusting a newly discovered address: only a host with the
@@ -772,6 +836,19 @@ pub fn paired_count() -> usize {
 }
 
 // --- Signed requests --------------------------------------------------------
+
+/// A computer's signed request checked out: it was seen now (`last_seen`), written to the key file at most once an
+/// hour while it keeps asking.
+fn seen_now(peer_id: &str, now: i64) {
+    with_state(|s| {
+        let Some(p) = s.peers.iter_mut().find(|p| p.id == peer_id) else { return };
+        let stale = now - p.last_seen >= 3600;
+        p.last_seen = now;
+        if stale {
+            save_locked(s);
+        }
+    });
+}
 
 /// Checks a request's signature. `path` is the request target exactly as it arrived (query
 /// included), which is what the computer signs. The nonce is remembered, so a replay is refused.
@@ -831,7 +908,7 @@ pub fn verify_signature_hash(
     if !same_bytes(expected.as_bytes(), signature) {
         return false;
     }
-    with_state(|s| {
+    let fresh = with_state(|s| {
         let now = now_s();
         s.seen.retain(|(_, at)| now - *at <= CLOCK_SKEW_S);
         if s.seen.iter().any(|(used, _)| *used == nonce) {
@@ -842,7 +919,11 @@ pub fn verify_signature_hash(
         }
         s.seen.push((nonce, now));
         true
-    })
+    });
+    if fresh {
+        seen_now(peer_id, now_s());
+    }
+    fresh
 }
 
 // --- The screen, for a paired computer's mirror -----------------------------
@@ -1216,6 +1297,32 @@ mod tests {
         assert_eq!(pair_card_open(30 + PAIR_LOCK_MS).phase, PairPhase::Waiting);
         assert!(with_state(|s| s.peers.is_empty()));
         pair_card_close();
+        state_fresh();
+        with_state(|s| s.loaded = true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Kindle's list: who paired and when, and Forget for one or for all, each kept in the key file.
+    #[test]
+    fn the_list_of_paired_computers_and_forget() {
+        let dir = device_ready("forget");
+        with_state(|s| {
+            for (n, name) in [(1u8, "lucbook"), (2, "desk")] {
+                s.peers.push(Peer { id: format!("{n:02x}").repeat(8), name: name.to_string(), pubkey: [n; 32], key: [n; 32], paired_at: 100 * n as i64, last_seen: 0 });
+            }
+        });
+        let list = peers();
+        assert_eq!(list.iter().map(|p| (p.name.as_str(), p.paired_at, p.last_seen)).collect::<Vec<_>>(), vec![("lucbook", 100, None), ("desk", 200, None)]);
+        seen_now(&list[1].id, 5000);
+        assert_eq!(peers()[1].last_seen, Some(5000));
+        assert!(forget(&list[0].id));
+        assert!(!forget(&list[0].id), "forgotten already");
+        assert_eq!(peers().len(), 1);
+        let kept = String::from_utf8(keys_read().expect("key file")).expect("text");
+        assert!(!kept.contains(&list[0].id) && kept.contains(&format!("{} 200 5000 desk", base64(&spki_wrap(&[2u8; 32])))), "{kept}");
+        assert!(forget_all());
+        assert!(!forget_all());
+        assert!(peers().is_empty());
         state_fresh();
         with_state(|s| s.loaded = true);
         let _ = std::fs::remove_dir_all(&dir);
