@@ -4866,9 +4866,10 @@ awake; a port another program holds is tried again every 5 s. Discovery broadcas
 open (`linkfind::pairing_window`): the announcement (the Kindle's id, name, server port and public key, link.rs)
 as the card opens and every 3 s while it stays open, and nothing at all otherwise. A probe is answered with the
 same announcement, to the address the probe came from only, 8 answers a second at most, so a paired computer
-finds a Kindle whose address changed. The Library's change events are never broadcast: they go to the addresses
-paired computers made signed requests from in the last day (`linkfind::peer_seen`, fed by `link_peer_verified`
-once a request's signature checks). The launcher opens UDP 47823 on wlan0 beside the server's TCP port, and
+finds a Kindle whose address changed. The Library's change events are never broadcast: each paired computer's own
+signed event goes to the address that computer made signed requests from in the last day, and to no other
+(`linkfind::peer_seen`, fed by `link_peer_verified` once a request's signature checks); a computer forgotten gets
+none from then on (`linkfind::peer_forgotten`, which Forget and Forget all run). The launcher opens UDP 47823 on wlan0 beside the server's TCP port, and
 closes both as Grimoire exits.
 
 ### Pairing, the keys, and what a paired computer may do

@@ -236,7 +236,7 @@ pub(super) fn link_signed(req: &[u8], signed_path: &[u8], method: &[u8]) -> Opti
         return None;
     }
     // (the Library's change events go to the address a paired computer's signed request came from)
-    link_peer_verified();
+    link_peer_verified(&peer);
     Some(peer)
 }
 
@@ -529,7 +529,7 @@ pub(super) fn send_head(req: &[u8]) -> Option<SendHead> {
         respond_text(401, "unauthorized");
         return None;
     }
-    link_peer_verified();
+    link_peer_verified(&peer);
     if !header_all(head, "Transfer-Encoding").is_empty() {
         respond_text(411, "length required");
         return None;

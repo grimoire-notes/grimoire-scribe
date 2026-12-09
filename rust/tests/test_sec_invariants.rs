@@ -1395,8 +1395,8 @@ fn the_links_server_side_is_told_as_it_is() {
     }
     told_on(&mut fails, DESIGN, "8 answers a second at most", LINKFIND, "const ANSWERS_PER_S: u32 = 8;");
     told_on(&mut fails, DESIGN, "to the address the probe came from only", LINKFIND, "with(|f| f.socket.as_ref().map(|s| s.send_to(text.as_bytes(), from)));");
-    let events = "The Library's change events are never broadcast: they go to the addresses paired computers made signed requests from in the last day";
-    told_on(&mut fails, DESIGN, events, LINKFIND, "f.peers.iter().map(|&(a, _)| SocketAddr::from((a, DISCOVERY_PORT))).collect::<Vec<SocketAddr>>()");
+    let events = "The Library's change events are never broadcast: each paired computer's own signed event goes to the address that computer made signed requests from in the last day";
+    told_on(&mut fails, DESIGN, events, LINKFIND, "Some(f.peers.iter().map(|(p, a, _)| (p.clone(), SocketAddr::from((*a, DISCOVERY_PORT)))).collect::<Vec<_>>())");
     told_on(&mut fails, DESIGN, events, LINKFIND, "const PEER_KEEP_MS: i32 = 24 * 3600 * 1000;");
     // the log: a link folder face's folder never shows (grimoire.log goes to public bug reports)
     let masked = "httpd logs a link folder face's request as `/link/folder/<name>/face.png`, and the link's other routes without their query";
@@ -1533,7 +1533,7 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     }
     // forgetting ends what the computer had under way
     let forgot = "also end what a forgotten computer had under way";
-    told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { let id = id.map(|i| i.0.as_str()); watch_drop(id); crate::httpd::link_forgotten(id); }");
+    told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { let id = id.map(|i| i.0.as_str()); crate::linkfind::peer_forgotten(id); watch_drop(id); crate::httpd::link_forgotten(id); }");
     told_on(&mut fails, DESIGN, forgot, HTTPD, r#"link_held_drop(peer, "its computer was forgotten"); link_live_end(peer);"#);
     // (a_forget_during_a_send_ends_it tests these two)
     let sending = "a PDF it is still sending (answered 401, as a computer no longer paired is)";
@@ -1565,6 +1565,11 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     told_on(&mut fails, DESIGN, numbered, LINKUI, "if link::live_pending().map(|p| p.serial) != Some(q.serial) {");
     told_on(&mut fails, DESIGN, numbered, HTTPD, "s.link_held.first().is_some_and(|h| h.serial == serial)");
     told_on(&mut fails, DESIGN, numbered, LINK, "Some(q) if q.serial == serial && q.answer.is_none()");
+    // change events to each computer's own address, none to a forgotten one
+    // (a_change_event_goes_to_its_own_computer_and_never_to_a_forgotten_one tests it)
+    let own = "each paired computer's own signed event goes to the address that computer made signed requests from";
+    told_on(&mut fails, DESIGN, own, LINKFIND, "addrs.into_iter().filter_map(|(p, to)| messages.iter().find(|(id, _)| *id == p)");
+    told_on(&mut fails, DESIGN, "a computer forgotten gets none from then on (`linkfind::peer_forgotten`", LINK, "crate::linkfind::peer_forgotten(id);");
     // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
     let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
     told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");

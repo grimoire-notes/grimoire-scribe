@@ -2531,9 +2531,9 @@ fn peer_ipv4(fd: i32) -> Option<Ipv4Addr> {
 
 /// The request being answered is a paired computer's, its signature checked (linkhttp calls it right after
 /// verify_signature passes): the Library's change events go to that address (linkfind::peer_seen).
-fn link_peer_verified() {
+fn link_peer_verified(peer: &str) {
     if let Some(ip) = peer_ipv4(cur_fd()) {
-        crate::linkfind::peer_seen(ip, now_ms());
+        crate::linkfind::peer_seen(peer, ip, now_ms());
     }
 }
 

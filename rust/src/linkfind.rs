@@ -11,8 +11,9 @@
 //!   is ever broadcast, and nothing at all while the card is closed.
 //! * A probe is answered with the same announcement, sent to the address the probe came from only, at most
 //!   ANSWERS_PER_S a second: a paired computer finds a Kindle whose address changed this way.
-//! * A change in the Library goes as link.rs's signed events, sent to the addresses paired computers made
-//!   signed requests from (peer_seen), never broadcast.
+//! * A change in the Library goes as link.rs's signed events, each paired computer's to the address it made
+//!   signed requests from (peer_seen) and to no other, never broadcast; a computer forgotten gets none from then
+//!   on (peer_forgotten).
 //!
 //! link.rs makes the datagrams (they carry its keys); this module owns the socket and when each goes.
 
@@ -36,8 +37,8 @@ const ANSWERS_PER_S: u32 = 8;
 const READS_PER_POLL: usize = 16;
 /// A port another program holds is tried again this often, while the link is on.
 const BIND_RETRY_MS: u32 = 5000;
-/// The addresses change events go to: the last few paired computers seen, each for a day after its last
-/// signed request.
+/// The addresses change events go to: the last few paired computers seen, each at the address of its last signed
+/// request, for a day after it.
 const PEERS_MAX: usize = 4;
 const PEER_KEEP_MS: i32 = 24 * 3600 * 1000;
 
@@ -61,8 +62,9 @@ struct Find {
     /// probes answered in the second `answers_at` began (now_ms / 1000)
     answers_at: u32,
     answers: u32,
-    /// (address, when) of paired computers, the newest last
-    peers: Vec<(Ipv4Addr, u32)>,
+    /// (paired computer's id, its address, when) of the paired computers seen, the newest last: one address for each
+    /// computer, one computer for each address
+    peers: Vec<(String, Ipv4Addr, u32)>,
 }
 
 impl Default for Find {
@@ -124,16 +126,22 @@ pub fn pairing_window(open: bool) {
     });
 }
 
-/// A paired computer made a signed request from `ip` (httpd's link_peer_verified, after the signature
-/// checks): the Library's change events go there for a day.
-pub(crate) fn peer_seen(ip: Ipv4Addr, now: u32) {
+/// Paired computer `peer` made a signed request from `ip` (httpd's link_peer_verified, after the signature
+/// checks): its change events go there for a day, and no other computer's do.
+pub(crate) fn peer_seen(peer: &str, ip: Ipv4Addr, now: u32) {
     with(|f| {
-        f.peers.retain(|&(a, _)| a != ip);
-        f.peers.push((ip, now));
+        f.peers.retain(|(p, a, _)| p != peer && *a != ip);
+        f.peers.push((peer.to_string(), ip, now));
         if f.peers.len() > PEERS_MAX {
             f.peers.remove(0);
         }
     });
+}
+
+/// A paired computer was forgotten (None: every one, link.rs's forgotten): no change event goes to its address from
+/// now on.
+pub(crate) fn peer_forgotten(peer: Option<&str>) {
+    with(|f| f.peers.retain(|(p, _, _)| peer.is_some_and(|q| q != p)));
 }
 
 /// One pass of the main loop while the server runs (httpd_poll): the socket opened if it is due, probes
@@ -236,36 +244,39 @@ fn announce(now: u32) {
 
 fn send_events(now: u32) {
     let generation = crate::store::library_generation();
-    let targets = with(|f| {
-        f.peers.retain(|&(_, t)| (now.wrapping_sub(t) as i32) < PEER_KEEP_MS);
-        if generation == f.sent_generation || f.peers.is_empty() || f.last_event.is_some_and(|t| now.wrapping_sub(t) < EVENT_MIN_MS) {
-            return Vec::new();
-        }
-        f.peers.iter().map(|&(a, _)| SocketAddr::from((a, DISCOVERY_PORT))).collect::<Vec<SocketAddr>>()
-    });
-    if targets.is_empty() {
-        return;
-    }
-    let messages = crate::link::library_event_messages();
+    let Some(datagrams) = event_datagrams(now, generation) else { return };
     with(|f| {
         if let Some(s) = f.socket.as_ref() {
-            send_each_twice(s, &messages, &targets);
+            send_each_twice(s, &datagrams);
         }
         f.sent_generation = generation;
         f.last_event = Some(now);
     });
 }
 
-/// Each message to each address, twice: UDP may drop one, and the computer ignores a duplicate. Whether any
+/// The change events due now, if any are (None: the Library did not change, no computer's address is known, or
+/// the last went less than EVENT_MIN_MS ago): each paired computer's own signed event, to that computer's address
+/// alone.
+fn event_datagrams(now: u32, generation: u32) -> Option<Vec<(SocketAddr, String)>> {
+    let addrs = with(|f| {
+        f.peers.retain(|&(_, _, t)| (now.wrapping_sub(t) as i32) < PEER_KEEP_MS);
+        if generation == f.sent_generation || f.peers.is_empty() || f.last_event.is_some_and(|t| now.wrapping_sub(t) < EVENT_MIN_MS) {
+            return None;
+        }
+        Some(f.peers.iter().map(|(p, a, _)| (p.clone(), SocketAddr::from((*a, DISCOVERY_PORT)))).collect::<Vec<_>>())
+    })?;
+    let messages = crate::link::library_event_messages();
+    Some(addrs.into_iter().filter_map(|(p, to)| messages.iter().find(|(id, _)| *id == p).map(|(_, text)| (to, text.clone()))).collect())
+}
+
+/// Each datagram to its address, twice: UDP may drop one, and the computer ignores a duplicate. Whether any
 /// datagram was handed to the network.
-fn send_each_twice(socket: &UdpSocket, messages: &[String], targets: &[SocketAddr]) -> bool {
+fn send_each_twice(socket: &UdpSocket, datagrams: &[(SocketAddr, String)]) -> bool {
     let mut sent = false;
     for _ in 0..2 {
-        for to in targets {
-            for message in messages {
-                if socket.send_to(message.as_bytes(), to).is_ok() {
-                    sent = true;
-                }
+        for (to, text) in datagrams {
+            if socket.send_to(text.as_bytes(), to).is_ok() {
+                sent = true;
             }
         }
     }
@@ -305,12 +316,13 @@ mod tests {
         let r = receiver();
         let to = [r.local_addr().expect("address")];
         crate::link::test_pair_for_events(&[[7u8; 32]]);
-        assert!(send_each_twice(&sender, &crate::link::library_event_messages(), &to));
+        let datagrams = |messages: Vec<(String, String)>| messages.into_iter().map(|(_, text)| (to[0], text)).collect::<Vec<_>>();
+        assert!(send_each_twice(&sender, &datagrams(crate::link::library_event_messages())));
         let got = all(&r);
         assert_eq!(got.len(), 2);
         assert_eq!(got[0], got[1]);
         crate::link::test_pair_for_events(&[]);
-        assert!(!send_each_twice(&sender, &crate::link::library_event_messages(), &to));
+        assert!(!send_each_twice(&sender, &datagrams(crate::link::library_event_messages())));
         assert!(all(&r).is_empty());
     }
 
@@ -391,7 +403,7 @@ mod tests {
         crate::store::library_changed();
         poll(20_010);
         assert_eq!(with(|f| f.last_event), None, "no address known: nothing sent");
-        peer_seen(Ipv4Addr::LOCALHOST, 20_020);
+        peer_seen(&format!("{:016x}", 0), Ipv4Addr::LOCALHOST, 20_020);
         poll(20_030);
         assert_eq!(with(|f| (f.last_event, f.sent_generation)), (Some(20_030), crate::store::library_generation()));
         crate::store::library_changed();
@@ -405,5 +417,48 @@ mod tests {
         assert!(with(|f| f.peers.is_empty()));
         crate::link::test_pair_for_events(&[]);
         set_enabled(false, 8765);
+    }
+
+    /// Each paired computer's change event goes to its own address alone, and a computer forgotten gets none from
+    /// then on: Forget stops them at once, Forget all stops every one; a computer seen at another computer's old
+    /// address takes it over.
+    #[test]
+    fn a_change_event_goes_to_its_own_computer_and_never_to_a_forgotten_one() {
+        fresh();
+        crate::link::test_pair_for_events(&[[7u8; 32], [9u8; 32]]);
+        let (a, b) = (format!("{:016x}", 0), format!("{:016x}", 1));
+        let (ip_a, ip_b) = (Ipv4Addr::new(10, 0, 0, 5), Ipv4Addr::new(10, 0, 0, 6));
+        let mut now = 30_000;
+        peer_seen(&a, ip_a, now);
+        peer_seen(&b, ip_b, now);
+        let mut due = || {
+            crate::store::library_changed();
+            now += EVENT_MIN_MS;
+            let generation = crate::store::library_generation();
+            let got = event_datagrams(now, generation).expect("due");
+            with(|f| {
+                f.sent_generation = generation;
+                f.last_event = Some(now);
+            });
+            got
+        };
+        let sig = |text: &str| text[text.find("\"sig\":\"").expect("sig") + 7..].to_string();
+        let got = due();
+        assert_eq!(got.len(), 2, "one datagram for each computer, not each message to each address");
+        let (to_a, to_b) = (&got[0], &got[1]);
+        assert_eq!((to_a.0.ip(), to_b.0.ip()), (std::net::IpAddr::V4(ip_a), std::net::IpAddr::V4(ip_b)));
+        assert_ne!(sig(&to_a.1), sig(&to_b.1), "each signed with its own computer's key");
+        // A forgotten: nothing more to its address, at once
+        assert!(crate::link::forget(&crate::link::PeerId(a.clone())));
+        let got = due();
+        assert!(got.len() == 1 && got[0].0.ip() == std::net::IpAddr::V4(ip_b), "{got:?}");
+        // B at A's old address takes it over; Forget all leaves no address at all
+        peer_seen(&b, ip_a, now);
+        assert_eq!(with(|f| f.peers.iter().map(|(p, ip, _)| (p.clone(), *ip)).collect::<Vec<_>>()), vec![(b.clone(), ip_a)]);
+        assert!(crate::link::forget_all());
+        assert!(with(|f| f.peers.is_empty()));
+        crate::store::library_changed();
+        assert_eq!(event_datagrams(now + EVENT_MIN_MS, crate::store::library_generation()), None);
+        crate::link::test_pair_for_events(&[]);
     }
 }

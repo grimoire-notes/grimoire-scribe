@@ -981,6 +981,7 @@ pub fn forget_all() -> bool {
 /// What a forgotten computer (None: every one) had under way here ends with it.
 fn forgotten(id: Option<&PeerId>) {
     let id = id.map(|i| i.0.as_str());
+    crate::linkfind::peer_forgotten(id);
     watch_drop(id);
     crate::httpd::link_forgotten(id);
 }
@@ -1397,10 +1398,10 @@ pub fn set_enabled(on: bool, port: i32) {
 
 static EVENT_SERIAL: AtomicU32 = AtomicU32::new(0);
 
-/// One change event for every paired computer, each signed with that computer's link key: the
-/// event's name is public, but only the Kindle that holds a pairing key can ask its shelf to look
-/// again. None (and no serial used up) when no computer is paired.
-pub(crate) fn library_event_messages() -> Vec<String> {
+/// One change event for every paired computer, each signed with that computer's link key, with that computer's id
+/// (linkfind sends each to its own computer's address only): the event's name is public, but only the Kindle that
+/// holds a pairing key can ask its shelf to look again. None (and no serial used up) when no computer is paired.
+pub(crate) fn library_event_messages() -> Vec<(String, String)> {
     with_state(|s| {
         if s.peers.is_empty() {
             return Vec::new();
@@ -1411,12 +1412,13 @@ pub(crate) fn library_event_messages() -> Vec<String> {
             .iter()
             .map(|peer| {
                 let sig = hmac_hex(&peer.key, &[signed.as_bytes()]);
-                format!(
+                let text = format!(
                     "{}{{\"v\":{},\"id\":\"{}\",\"boot\":\"{}\",\"serial\":{},\"sig\":\"{}\"}}",
                     EVENT_PREFIX, PROTOCOL_VERSION, s.id, s.event_boot, serial, sig
-                )
+                );
+                (peer.id.clone(), text)
             })
-            .collect::<Vec<String>>()
+            .collect::<Vec<(String, String)>>()
     })
 }
 
@@ -2122,7 +2124,7 @@ mod tests {
         EVENT_SERIAL.store(6, SeqCst); // the next event is serial 7, the fixed vector's
 
         // (linkfind.rs sends each of these as one datagram: linkfind's own test)
-        let messages = library_event_messages();
+        let messages: Vec<String> = library_event_messages().into_iter().map(|(_, text)| text).collect();
         assert_eq!(messages.len(), 1);
         let text = messages[0].as_str();
         assert!(text.starts_with(EVENT_PREFIX));
@@ -2172,7 +2174,7 @@ mod tests {
         });
 
         // Two peers, one message each.
-        let messages = library_event_messages();
+        let messages: Vec<String> = library_event_messages().into_iter().map(|(_, text)| text).collect();
         assert_eq!(messages.len(), 2);
 
         // Every datagram names this Kindle and one serial; its signature is the HMAC of that
