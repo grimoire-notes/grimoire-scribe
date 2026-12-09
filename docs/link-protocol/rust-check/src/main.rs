@@ -1,49 +1,55 @@
-//! Reproduces docs/link-protocol/vectors.json with the crates LINK-PROTOCOL.md names for the Kindle side.
+//! Checks docs/link-protocol/vectors.json with the crates LINK-PROTOCOL.md names for the Kindle side
+//! (grimoire-link/2).
 //!
 //!   cargo run --locked --release -- check ../vectors.json     every derived value, recomputed and compared
-//!   cargo run --locked --release -- generate > ../vectors.json the file, from the fixed inputs below
 //!
-//! The protocol's own code is in `proto`: each function is one formula of LINK-PROTOCOL.md, and the names
-//! follow its notation. Nothing here is a primitive of its own: SHA-256, HMAC, HKDF, X25519 and
-//! ChaCha20-Poly1305 are the crates'. (The JSON reader is a small one, so that the lock holds only the crates
-//! under test.)
+//! The file itself is written by `node check-vectors.mjs generate`; this program recomputes every value
+//! independently. The protocol's own code is in `proto`: each function is one formula of LINK-PROTOCOL.md, and
+//! the names follow its notation. Nothing here is a primitive of its own: SHA-256, HMAC, HKDF, X25519 and
+//! AES-256-GCM are the crates'. (The JSON reader is a small one, so that the lock holds only the crates under
+//! test.)
 
 use std::fmt::Write as _;
 use std::process::ExitCode;
 
 mod proto {
-    use chacha20poly1305::aead::AeadInOut;
-    use chacha20poly1305::{ChaCha20Poly1305, KeyInit};
+    use aes_gcm::aead::AeadInOut;
+    use aes_gcm::{Aes256Gcm, KeyInit};
     use hkdf::Hkdf;
     use hmac::{Hmac, Mac};
     use sha2::{Digest, Sha256};
     use subtle::ConstantTimeEq;
 
-    pub const VERSION: u8 = 1;
-    pub const L_COMMIT: &[u8] = b"grimoire-link/1 commit";
-    pub const L_PAIR: &[u8] = b"grimoire-link/1 pair";
-    pub const L_NUMBER: &[u8] = b"grimoire-link/1 number";
-    pub const L_PAIR_CONFIRM_KEY: &[u8] = b"grimoire-link/1 pair confirm key";
-    pub const L_LINK_KEY: &[u8] = b"grimoire-link/1 link key";
-    pub const L_PEER_ID: &[u8] = b"grimoire-link/1 peer id";
-    pub const L_COMPUTER_CONFIRMS: &[u8] = b"grimoire-link/1 computer confirms";
-    pub const L_KINDLE_CONFIRMS: &[u8] = b"grimoire-link/1 kindle confirms";
-    pub const L_SESSION: &[u8] = b"grimoire-link/1 session";
-    pub const L_SESSION_ID: &[u8] = b"grimoire-link/1 session id";
-    pub const L_C2K: &[u8] = b"grimoire-link/1 computer to kindle";
-    pub const L_K2C: &[u8] = b"grimoire-link/1 kindle to computer";
-    pub const L_SESSION_CONFIRM_KEY: &[u8] = b"grimoire-link/1 session confirm key";
-    pub const L_KINDLE_SESSION: &[u8] = b"grimoire-link/1 kindle session";
-    pub const L_COMPUTER_SESSION: &[u8] = b"grimoire-link/1 computer session";
-    pub const L_RECORD: &[u8] = b"grimoire-link/1 record";
-    pub const L_FIND_KEY: &[u8] = b"grimoire-link/1 find key";
-    pub const L_FIND: &[u8] = b"grimoire-link/1 find";
-    pub const L_HERE: &[u8] = b"grimoire-link/1 here";
+    pub const VERSION: u8 = 2;
+    pub const L_COMMIT: &[u8] = b"grimoire-link/2 commit";
+    pub const L_PAIR: &[u8] = b"grimoire-link/2 pair";
+    pub const L_NUMBER: &[u8] = b"grimoire-link/2 number";
+    pub const L_PAIR_CONFIRM_KEY: &[u8] = b"grimoire-link/2 pair confirm key";
+    pub const L_LINK_KEY: &[u8] = b"grimoire-link/2 link key";
+    pub const L_PEER_ID: &[u8] = b"grimoire-link/2 peer id";
+    pub const L_COMPUTER_CONFIRMS: &[u8] = b"grimoire-link/2 computer confirms";
+    pub const L_KINDLE_CONFIRMS: &[u8] = b"grimoire-link/2 kindle confirms";
+    pub const L_START_KEY: &[u8] = b"grimoire-link/2 start key";
+    pub const L_START: &[u8] = b"grimoire-link/2 start";
+    pub const L_SESSION: &[u8] = b"grimoire-link/2 session";
+    pub const L_SESSION_ID: &[u8] = b"grimoire-link/2 session id";
+    pub const L_C2K: &[u8] = b"grimoire-link/2 computer to kindle";
+    pub const L_K2C: &[u8] = b"grimoire-link/2 kindle to computer";
+    pub const L_SESSION_CONFIRM_KEY: &[u8] = b"grimoire-link/2 session confirm key";
+    pub const L_KINDLE_SESSION: &[u8] = b"grimoire-link/2 kindle session";
+    pub const L_COMPUTER_SESSION: &[u8] = b"grimoire-link/2 computer session";
+    pub const L_RECORD: &[u8] = b"grimoire-link/2 record";
+    pub const L_FIND_KEY: &[u8] = b"grimoire-link/2 find key";
+    pub const L_FIND: &[u8] = b"grimoire-link/2 find";
+    pub const L_HERE: &[u8] = b"grimoire-link/2 here";
 
     pub const DIR_C2K: u8 = 1;
     pub const DIR_K2C: u8 = 2;
     pub const RECORD_MAX: usize = 65536;
     pub const TAG: usize = 16;
+    pub const REQUEST_HEAD_MAX: usize = 1024;
+    pub const ANSWER_HEAD_MAX: usize = 8192;
+    pub const HEAD_PAD: usize = 256;
 
     pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
         let mut h = Sha256::new();
@@ -93,6 +99,27 @@ mod proto {
         out.extend_from_slice(x);
     }
 
+    /// AES-256-GCM: ciphertext || 16-byte tag.
+    pub fn aead_seal(key: &[u8], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u8> {
+        let cipher = Aes256Gcm::new_from_slice(key).expect("a 32-byte key");
+        let mut buf = plain.to_vec();
+        let tag = cipher.encrypt_inout_detached(&(*nonce).into(), aad, buf.as_mut_slice().into()).expect("within limits");
+        buf.extend_from_slice(&tag);
+        buf
+    }
+
+    /// Opens ciphertext || tag; None when the tag does not check (nothing of the plaintext is returned then).
+    pub fn aead_open(key: &[u8], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+        if sealed.len() < TAG {
+            return None;
+        }
+        let cipher = Aes256Gcm::new_from_slice(key).expect("a 32-byte key");
+        let (ct, tag) = sealed.split_at(sealed.len() - TAG);
+        let mut buf = ct.to_vec();
+        let tag = aes_gcm::Tag::try_from(tag).expect("16 bytes");
+        cipher.decrypt_inout_detached(&(*nonce).into(), aad, buf.as_mut_slice().into(), &tag).ok().map(|_| buf)
+    }
+
     pub struct PairInputs<'a> {
         pub id_k: &'a [u8],
         pub name_k: &'a [u8],
@@ -120,7 +147,7 @@ mod proto {
     }
 
     /// number = u64be(SHA-256(L_NUMBER || th)[0..8]) mod 1 000 000
-    pub fn number(th: &[u8; 32]) -> u32 {
+    pub fn number(th: &[u8]) -> u32 {
         let h = sha256(&[L_NUMBER, th]);
         let mut first = [0u8; 8];
         first.copy_from_slice(&h[..8]);
@@ -144,6 +171,16 @@ mod proto {
         PairKeys { confirm_key, link_key, peer_id, mac_c, mac_k }
     }
 
+    /// K_start = HKDF(LTK, peer_id, L_START_KEY, 32)
+    pub fn start_key(link_key: &[u8], peer_id: &[u8]) -> Vec<u8> {
+        hkdf(link_key, peer_id, L_START_KEY, 32)
+    }
+
+    /// tag = HMAC(K_start, L_START || nc || E_C)[0..16]
+    pub fn start_tag(k_start: &[u8], nc: &[u8], e_c: &[u8]) -> Vec<u8> {
+        hmac(k_start, &[L_START, nc, e_c])[..16].to_vec()
+    }
+
     /// Ts = lp(L_SESSION) || lp(u8 v) || lp(peer_id) || lp(nc) || lp(ns) || lp(E_C) || lp(E_K)
     pub fn session_transcript(peer_id: &[u8], nc: &[u8], ns: &[u8], e_c: &[u8], e_k: &[u8]) -> Vec<u8> {
         let mut t = Vec::new();
@@ -162,8 +199,7 @@ mod proto {
         pub mac_c: [u8; 32],
     }
 
-    /// IKM_s = LTK || X25519(e_K, E_C): the link key authenticates, the ephemeral exchange keeps a later-read link
-    /// key from opening this session.
+    /// IKM_s = LTK || X25519(e_K, E_C)
     pub fn session_ikm(link_key: &[u8], dh_e: &[u8; 32]) -> Vec<u8> {
         [link_key, &dh_e[..]].concat()
     }
@@ -196,38 +232,29 @@ mod proto {
         out
     }
 
-    /// One record: u32be(len(c)) || c, where c = ChaCha20-Poly1305(key, nonce, aad, plaintext) with its tag.
+    /// One record: u32be(len(c)) || c, where c = AES-256-GCM(key, nonce, aad, plaintext) with its tag.
     pub fn seal_record(key: &[u8], dir: u8, n: u32, i: u32, last: bool, route: &[u8], plain: &[u8]) -> Vec<u8> {
         assert!(plain.len() <= RECORD_MAX);
-        let cipher = ChaCha20Poly1305::new_from_slice(key).expect("a 32-byte key");
-        let mut buf = plain.to_vec();
-        let tag = cipher
-            .encrypt_inout_detached(&nonce(dir, last, n, i).into(), &aad(route), buf.as_mut_slice().into())
-            .expect("record within limits");
-        let mut out = Vec::with_capacity(4 + buf.len() + TAG);
-        out.extend_from_slice(&((buf.len() + TAG) as u32).to_be_bytes());
-        out.extend_from_slice(&buf);
-        out.extend_from_slice(&tag);
+        let c = aead_seal(key, &nonce(dir, last, n, i), &aad(route), plain);
+        let mut out = Vec::with_capacity(4 + c.len());
+        out.extend_from_slice(&(c.len() as u32).to_be_bytes());
+        out.extend_from_slice(&c);
         out
     }
 
-    pub fn seal_body(key: &[u8], dir: u8, n: u32, route: &[u8], plains: &[&[u8]]) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (i, p) in plains.iter().enumerate() {
-            out.extend(seal_record(key, dir, n, i as u32, i + 1 == plains.len(), route, p));
-        }
-        out
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Kind {
+        /// computer to Kindle: the Kindle opens it
+        Request,
+        /// Kindle to computer: the computer opens it
+        Answer,
     }
 
     #[derive(Debug, PartialEq, Eq)]
     pub enum OpenError {
-        /// the body ended before a record flagged last (cut at a record's edge or inside one)
         Truncated,
-        /// a record's length is under 16 or over RECORD_MAX + 16
         Length,
-        /// a record did not authenticate (altered, reordered, from another body or key)
         Tag,
-        /// bytes follow the record flagged last
         Trailing,
     }
 
@@ -242,12 +269,10 @@ mod proto {
         }
     }
 
-    /// Opens a whole body, record by record, as a receiver that keeps none of it whole would: each record is
-    /// authenticated before its plaintext is used. A record that fails as not-last is tried as last only when it
-    /// ends the body, which is where a last record must be.
-    pub fn open_body(key: &[u8], dir: u8, n: u32, route: &[u8], body: &[u8]) -> Result<Vec<Vec<u8>>, OpenError> {
-        let cipher = ChaCha20Poly1305::new_from_slice(key).expect("a 32-byte key");
+    /// Section 8.4, step by step: each record is authenticated before its plaintext is used.
+    pub fn open_body(key: &[u8], dir: u8, n: u32, route: &[u8], body: &[u8], kind: Kind) -> Result<Vec<Vec<u8>>, OpenError> {
         let aad = aad(route);
+        let head_max = if kind == Kind::Request { REQUEST_HEAD_MAX } else { ANSWER_HEAD_MAX };
         let mut out = Vec::new();
         let mut at = 0usize;
         let mut i = 0u32;
@@ -259,29 +284,33 @@ mod proto {
             if !(TAG..=RECORD_MAX + TAG).contains(&len) {
                 return Err(OpenError::Length);
             }
+            if i == 0 && len > head_max + TAG {
+                return Err(OpenError::Length);
+            }
+            if len == TAG && (kind == Kind::Request || i == 0) {
+                return Err(OpenError::Length);
+            }
             if body.len() - at - 4 < len {
                 return Err(OpenError::Truncated);
             }
-            let rec = &body[at + 4..at + 4 + len];
+            let sealed = &body[at + 4..at + 4 + len];
             let end = at + 4 + len;
-            let (ct, tag) = rec.split_at(len - TAG);
-            let try_open = |last: bool| -> Option<Vec<u8>> {
-                let mut buf = ct.to_vec();
-                let tag = chacha20poly1305::Tag::try_from(tag).expect("16 bytes");
-                cipher
-                    .decrypt_inout_detached(&nonce(dir, last, n, i).into(), &aad, buf.as_mut_slice().into(), &tag)
-                    .ok()
-                    .map(|_| buf)
-            };
-            // A receiver knows whether more follows only from the record itself: it tries "not last" first, and
-            // "last" second. Exactly one can succeed (the flag is in the nonce).
-            if let Some(p) = try_open(false) {
+            if let Some(p) = aead_open(key, &nonce(dir, false, n, i), &aad, sealed) {
+                if len == TAG {
+                    return Err(OpenError::Length);
+                }
+                if kind == Kind::Request && i >= 1 && len != RECORD_MAX + TAG {
+                    return Err(OpenError::Length);
+                }
+                if i + 1 == u32::MAX {
+                    return Err(OpenError::Length);
+                }
                 out.push(p);
                 at = end;
-                i = i.checked_add(1).ok_or(OpenError::Length)?;
+                i += 1;
                 continue;
             }
-            if let Some(p) = try_open(true) {
+            if let Some(p) = aead_open(key, &nonce(dir, true, n, i), &aad, sealed) {
                 out.push(p);
                 if end != body.len() {
                     return Err(OpenError::Trailing);
@@ -292,6 +321,36 @@ mod proto {
         }
     }
 
+    /// Section 8.2: the counter window. `check` is pure; `mark` runs only after record 0 authenticated.
+    #[derive(Default)]
+    pub struct Window {
+        hi: u32,
+        bits: u64,
+    }
+
+    impl Window {
+        pub fn check(&self, n: u32) -> bool {
+            if n == 0 {
+                return false;
+            }
+            if n > self.hi {
+                return true;
+            }
+            let d = self.hi - n;
+            d < 64 && (self.bits >> d) & 1 == 0
+        }
+        pub fn mark(&mut self, n: u32) {
+            if n > self.hi {
+                let shift = n - self.hi;
+                self.bits = if shift >= 64 { 0 } else { self.bits << shift };
+                self.bits |= 1;
+                self.hi = n;
+            } else {
+                self.bits |= 1u64 << (self.hi - n);
+            }
+        }
+    }
+
     /// K_find = HKDF(LTK, peer_id, L_FIND_KEY, 32)
     pub fn find_key(link_key: &[u8], peer_id: &[u8]) -> Vec<u8> {
         hkdf(link_key, peer_id, L_FIND_KEY, 32)
@@ -299,14 +358,127 @@ mod proto {
 
     pub fn find_probe(k_find: &[u8], r: &[u8]) -> (Vec<u8>, String) {
         let tag = hmac(k_find, &[L_FIND, r])[..16].to_vec();
-        let dgram = format!("GRIMOIRE-LINK-FIND/1 {} {}", super::hex(r), super::hex(&tag));
+        let dgram = format!("GRIMOIRE-LINK-FIND/2 {} {}", super::hex(r), super::hex(&tag));
         (tag, dgram)
     }
 
     pub fn find_answer(k_find: &[u8], r: &[u8], port: u16) -> (Vec<u8>, String) {
         let tag = hmac(k_find, &[L_HERE, r, &port.to_be_bytes()])[..16].to_vec();
-        let dgram = format!("GRIMOIRE-LINK-HERE/1 {} {}", port, super::hex(&tag));
+        let dgram = format!("GRIMOIRE-LINK-HERE/2 {} {}", port, super::hex(&tag));
         (tag, dgram)
+    }
+
+    pub fn card_probe() -> Vec<u8> {
+        let mut out = b"GRIMOIRE-LINK-PROBE/2".to_vec();
+        out.resize(256, b' ');
+        out
+    }
+}
+
+/// Section 3: names.
+mod names {
+    /// Scalars a name never holds (controls, format characters other than U+200C and U+200D, line and paragraph
+    /// separators, bidirectional controls).
+    const REFUSED: &[(u32, u32)] = &[
+        (0x0000, 0x001f), (0x007f, 0x009f), (0x00ad, 0x00ad), (0x0600, 0x0605), (0x061c, 0x061c), (0x06dd, 0x06dd),
+        (0x070f, 0x070f), (0x0890, 0x0891), (0x08e2, 0x08e2), (0x180e, 0x180e), (0x200b, 0x200b), (0x200e, 0x200f),
+        (0x2028, 0x202e), (0x2060, 0x2064), (0x2066, 0x206f), (0xfeff, 0xfeff), (0xfff9, 0xfffb), (0x110bd, 0x110bd),
+        (0x110cd, 0x110cd), (0x13430, 0x1343f), (0x1bca0, 0x1bca3), (0x1d173, 0x1d17a), (0xe0001, 0xe0001),
+        (0xe0020, 0xe007f),
+    ];
+    /// Scalars a name may hold, but not as its first or last.
+    const EDGE: &[(u32, u32)] = &[
+        (0x0020, 0x0020), (0x00a0, 0x00a0), (0x1680, 0x1680), (0x2000, 0x200a), (0x200c, 0x200d), (0x202f, 0x202f),
+        (0x205f, 0x205f), (0x3000, 0x3000),
+    ];
+
+    fn within(c: char, ranges: &[(u32, u32)]) -> bool {
+        let u = c as u32;
+        ranges.iter().any(|&(a, b)| (a..=b).contains(&u))
+    }
+
+    pub fn name_ok(bytes: &[u8]) -> bool {
+        if bytes.is_empty() || bytes.len() > 128 {
+            return false;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else { return false };
+        let chars: Vec<char> = text.chars().collect();
+        if chars.is_empty() || chars.len() > 64 {
+            return false;
+        }
+        if chars.iter().any(|&c| within(c, REFUSED)) {
+            return false;
+        }
+        !within(chars[0], EDGE) && !within(chars[chars.len() - 1], EDGE)
+    }
+
+    fn hex4(b: &[u8]) -> Option<u32> {
+        if b.len() < 4 || !b[..4].iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        u32::from_str_radix(std::str::from_utf8(&b[..4]).ok()?, 16).ok()
+    }
+
+    /// A JSON string literal decoded as the Kindle's reader does: an escape that decodes to a lone surrogate, a raw
+    /// control character or a bad escape refuses the whole string. The name is the UTF-8 of the decoded text.
+    pub fn json_string(lit: &str) -> Option<String> {
+        let b = lit.as_bytes();
+        if b.len() < 2 || b[0] != b'"' || b[b.len() - 1] != b'"' {
+            return None;
+        }
+        let b = &b[1..b.len() - 1];
+        let mut out = String::new();
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            if c == b'"' || c < 0x20 {
+                return None;
+            }
+            if c != b'\\' {
+                let start = i;
+                while i < b.len() && b[i] != b'\\' && b[i] != b'"' && b[i] >= 0x20 {
+                    i += 1;
+                }
+                out.push_str(std::str::from_utf8(&b[start..i]).ok()?);
+                continue;
+            }
+            let e = *b.get(i + 1)?;
+            i += 2;
+            let ch = match e {
+                b'"' => '"',
+                b'\\' => '\\',
+                b'/' => '/',
+                b'b' => '\u{8}',
+                b'f' => '\u{c}',
+                b'n' => '\n',
+                b'r' => '\r',
+                b't' => '\t',
+                b'u' => {
+                    let u = hex4(&b[i..])?;
+                    i += 4;
+                    if (0xd800..0xdc00).contains(&u) {
+                        if b.get(i..i + 2) != Some(b"\\u") {
+                            return None;
+                        }
+                        let lo = hex4(&b[i + 2..])?;
+                        if !(0xdc00..0xe000).contains(&lo) {
+                            return None;
+                        }
+                        i += 6;
+                        char::from_u32(0x10000 + ((u - 0xd800) << 10) + (lo - 0xdc00))?
+                    } else {
+                        char::from_u32(u)?
+                    }
+                }
+                _ => return None,
+            };
+            out.push(ch);
+        }
+        Some(out)
+    }
+
+    pub fn json_name_ok(lit: &str) -> bool {
+        json_string(lit).is_some_and(|s| name_ok(s.as_bytes()))
     }
 }
 
@@ -518,208 +690,6 @@ fn parse(text: &str) -> J {
     v
 }
 
-// ---- the fixed inputs and the generated file ----
-
-fn seed(what: &str) -> [u8; 32] {
-    proto::sha256(&[b"grimoire-link/1 test vector: ", what.as_bytes()])
-}
-
-struct Case {
-    name: &'static str,
-    key: &'static str,
-    dir: u8,
-    counter: u32,
-    route: &'static str,
-    plains: Vec<Vec<u8>>,
-}
-
-fn cases() -> Vec<Case> {
-    vec![
-        Case { name: "request, one record", key: "computer_to_kindle", dir: proto::DIR_C2K, counter: 1, route: "/link/v1/library", plains: vec![b"{}".to_vec()] },
-        Case {
-            name: "response, one record",
-            key: "kindle_to_computer",
-            dir: proto::DIR_K2C,
-            counter: 1,
-            route: "/link/v1/library",
-            plains: vec![br#"{"ok":false,"error":"not-found"}"#.to_vec()],
-        },
-        Case {
-            name: "response, three records",
-            key: "kindle_to_computer",
-            dir: proto::DIR_K2C,
-            counter: 7,
-            route: "/link/v1/page",
-            plains: vec![
-                br#"{"ok":true,"type":"image/png"}"#.to_vec(),
-                b"\x89PNG\r\n\x1a\n first data record: any bytes, of any length up to 65536".to_vec(),
-                b"second data record, the last".to_vec(),
-            ],
-        },
-        Case {
-            name: "request, three records",
-            key: "computer_to_kindle",
-            dir: proto::DIR_C2K,
-            counter: 9,
-            route: "/link/v1/push/body",
-            plains: vec![br#"{"transfer":"5d1f0c9a7e6b4f3a8c2d1e0f9a8b7c6d"}"#.to_vec(), b"%PDF-1.7\n".to_vec(), b"%%EOF\n".to_vec()],
-        },
-    ]
-}
-
-fn generate() -> String {
-    use proto::*;
-    let sk_k = seed("kindle ephemeral secret");
-    let sk_c = seed("computer ephemeral secret");
-    let n_k = seed("kindle pairing random");
-    let n_c = seed("computer pairing random");
-    let id_k = seed("kindle device id")[..16].to_vec();
-    let id_c = seed("computer device id")[..16].to_vec();
-    let name_k = "Kindle Scribe";
-    let name_c = "Lucía\u{2019}s MacBook";
-    let ps = seed("pairing session")[..16].to_vec();
-    let pk_k = x25519_public(&sk_k);
-    let pk_c = x25519_public(&sk_c);
-    let cm = commit(&pk_c, &n_c);
-    let t = pair_transcript(&PairInputs {
-        id_k: &id_k,
-        name_k: name_k.as_bytes(),
-        id_c: &id_c,
-        name_c: name_c.as_bytes(),
-        pk_k: &pk_k,
-        pk_c: &pk_c,
-        n_k: &n_k,
-        n_c: &n_c,
-    });
-    let th = sha256(&[&t]);
-    let num = number(&th);
-    let dh = x25519(&sk_k, &pk_c).unwrap();
-    assert_eq!(Some(dh), x25519(&sk_c, &pk_k));
-    let pk = pair_keys(&dh, &th);
-
-    let nc = seed("session computer random");
-    let ns = seed("session kindle random");
-    let ec_s = seed("session computer ephemeral secret");
-    let ek_s = seed("session kindle ephemeral secret");
-    let (e_c, e_k) = (x25519_public(&ec_s), x25519_public(&ek_s));
-    let ts = session_transcript(&pk.peer_id, &nc, &ns, &e_c, &e_k);
-    let ths = sha256(&[&ts]);
-    let dh_e = x25519(&ek_s, &e_c).unwrap();
-    assert_eq!(Some(dh_e), x25519(&ec_s, &e_k));
-    let ikm = session_ikm(&pk.link_key, &dh_e);
-    let sk = session_keys(&ikm, &ths);
-
-    let r = seed("find random")[..16].to_vec();
-    let port = 8765u16;
-    let kf = find_key(&pk.link_key, &pk.peer_id);
-    let (ptag, pdg) = find_probe(&kf, &r);
-    let (atag, adg) = find_answer(&kf, &r, port);
-
-    let mut o = String::new();
-    o.push_str("{\n");
-    o.push_str("  \"about\": \"Test vectors for docs/LINK-PROTOCOL.md (grimoire-link/1). Every value is lowercase hex unless named otherwise. check-vectors.mjs (Node built-ins only) and rust-check (the Kindle side's crates) recompute every value from the inputs and compare.\",\n");
-    o.push_str("  \"protocol\": \"grimoire-link/1\",\n");
-    // RFC anchors: the primitives as the standards define them, before any of ours.
-    o.push_str("  \"primitives\": {\n");
-    o.push_str("    \"x25519_rfc7748_6_1\": {\"alice_secret\": \"77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a\", \"alice_public\": \"8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a\", \"bob_secret\": \"5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb\", \"bob_public\": \"de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f\", \"shared\": \"4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742\"},\n");
-    o.push_str("    \"x25519_low_order\": {\"secret\": \"77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a\", \"publics_refused\": [\"0000000000000000000000000000000000000000000000000000000000000000\", \"0100000000000000000000000000000000000000000000000000000000000000\", \"e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800\"]},\n");
-    o.push_str("    \"hmac_sha256_rfc4231_2\": {\"key_text\": \"Jefe\", \"data_text\": \"what do ya want for nothing?\", \"mac\": \"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\"},\n");
-    o.push_str("    \"hkdf_sha256_rfc5869_a1\": {\"ikm\": \"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\", \"salt\": \"000102030405060708090a0b0c\", \"info\": \"f0f1f2f3f4f5f6f7f8f9\", \"length\": 42, \"okm\": \"3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865\"},\n");
-    o.push_str("    \"chacha20poly1305_rfc8439_2_8_2\": {\"key\": \"808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f\", \"nonce\": \"070000004041424344454647\", \"aad\": \"50515253c0c1c2c3c4c5c6c7\", \"plaintext_text\": \"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.\", \"ciphertext\": \"d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116\", \"tag\": \"1ae10b594f09e26a7e902ecbd0600691\"}\n");
-    o.push_str("  },\n");
-
-    let _ = write!(
-        o,
-        "  \"pairing\": {{\n    \"inputs\": {{\n      \"version\": {VERSION},\n      \"kindle_secret\": \"{}\",\n      \"computer_secret\": \"{}\",\n      \"kindle_random\": \"{}\",\n      \"computer_random\": \"{}\",\n      \"kindle_id\": \"{}\",\n      \"computer_id\": \"{}\",\n      \"kindle_name\": \"{}\",\n      \"computer_name\": \"{}\",\n      \"pairing_session\": \"{}\"\n    }},\n",
-        hex(&sk_k), hex(&sk_c), hex(&n_k), hex(&n_c), hex(&id_k), hex(&id_c), name_k, name_c, hex(&ps)
-    );
-    let _ = write!(
-        o,
-        "    \"derived\": {{\n      \"kindle_public\": \"{}\",\n      \"computer_public\": \"{}\",\n      \"commit\": \"{}\",\n      \"transcript\": \"{}\",\n      \"transcript_hash\": \"{}\",\n      \"number\": \"{:06}\",\n      \"shared\": \"{}\",\n      \"confirm_key\": \"{}\",\n      \"link_key\": \"{}\",\n      \"peer_id\": \"{}\",\n      \"computer_confirm_mac\": \"{}\",\n      \"kindle_confirm_mac\": \"{}\"\n    }},\n",
-        hex(&pk_k), hex(&pk_c), hex(&cm), hex(&t), hex(&th), num, hex(&dh), hex(&pk.confirm_key), hex(&pk.link_key), hex(&pk.peer_id), hex(&pk.mac_c), hex(&pk.mac_k)
-    );
-    let _ = write!(
-        o,
-        "    \"messages\": {{\n      \"begin_request\": {{\"v\": 1, \"id\": \"{}\", \"name\": \"{}\", \"pub\": \"{}\", \"commit\": \"{}\"}},\n      \"begin_response\": {{\"v\": 1, \"ps\": \"{}\", \"id\": \"{}\", \"name\": \"{}\", \"pub\": \"{}\", \"random\": \"{}\"}},\n      \"reveal_request\": {{\"ps\": \"{}\", \"random\": \"{}\"}},\n      \"reveal_response\": {{\"state\": \"compare\"}},\n      \"confirm_request\": {{\"ps\": \"{}\", \"mac\": \"{}\"}},\n      \"confirm_response_waiting\": {{\"state\": \"waiting\"}},\n      \"status_response_done\": {{\"state\": \"done\", \"mac\": \"{}\"}}\n    }}\n  }},\n",
-        hex(&id_c), name_c, hex(&pk_c), hex(&cm), hex(&ps), hex(&id_k), name_k, hex(&pk_k), hex(&n_k), hex(&ps), hex(&n_c), hex(&ps), hex(&pk.mac_c), hex(&pk.mac_k)
-    );
-
-    let _ = write!(
-        o,
-        "  \"session\": {{\n    \"inputs\": {{\n      \"link_key\": \"{}\",\n      \"peer_id\": \"{}\",\n      \"computer_random\": \"{}\",\n      \"kindle_random\": \"{}\",\n      \"computer_ephemeral_secret\": \"{}\",\n      \"kindle_ephemeral_secret\": \"{}\"\n    }},\n    \"derived\": {{\n      \"computer_ephemeral_public\": \"{}\",\n      \"kindle_ephemeral_public\": \"{}\",\n      \"transcript\": \"{}\",\n      \"transcript_hash\": \"{}\",\n      \"ephemeral_shared\": \"{}\",\n      \"session_ikm\": \"{}\",\n      \"session_id\": \"{}\",\n      \"computer_to_kindle\": \"{}\",\n      \"kindle_to_computer\": \"{}\",\n      \"confirm_key\": \"{}\",\n      \"kindle_mac\": \"{}\",\n      \"computer_mac\": \"{}\"\n    }},\n",
-        hex(&pk.link_key), hex(&pk.peer_id), hex(&nc), hex(&ns), hex(&ec_s), hex(&ek_s), hex(&e_c), hex(&e_k), hex(&ts), hex(&ths), hex(&dh_e), hex(&ikm), hex(&sk.sid), hex(&sk.c2k), hex(&sk.k2c), hex(&sk.confirm_key), hex(&sk.mac_k), hex(&sk.mac_c)
-    );
-    let _ = write!(
-        o,
-        "    \"messages\": {{\n      \"start_request\": {{\"v\": 1, \"peer\": \"{}\", \"random\": \"{}\", \"pub\": \"{}\"}},\n      \"start_response\": {{\"v\": 1, \"sid\": \"{}\", \"random\": \"{}\", \"pub\": \"{}\", \"mac\": \"{}\"}},\n      \"confirm_request\": {{\"sid\": \"{}\", \"mac\": \"{}\"}},\n      \"confirm_response\": {{\"ok\": true}}\n    }}\n  }},\n",
-        hex(&pk.peer_id), hex(&nc), hex(&e_c), hex(&sk.sid), hex(&ns), hex(&e_k), hex(&sk.mac_k), hex(&sk.sid), hex(&sk.mac_c)
-    );
-
-    o.push_str("  \"bodies\": [\n");
-    let cs = cases();
-    for (ci, c) in cs.iter().enumerate() {
-        let key = if c.dir == DIR_C2K { &sk.c2k } else { &sk.k2c };
-        let plains: Vec<&[u8]> = c.plains.iter().map(|p| p.as_slice()).collect();
-        let body = seal_body(key, c.dir, c.counter, c.route.as_bytes(), &plains);
-        let _ = write!(
-            o,
-            "    {{\n      \"name\": \"{}\",\n      \"key\": \"{}\",\n      \"direction\": {},\n      \"counter\": {},\n      \"route\": \"{}\",\n      \"aad\": \"{}\",\n      \"records\": [\n",
-            c.name, c.key, c.dir, c.counter, c.route, hex(&aad(c.route.as_bytes()))
-        );
-        for (i, p) in c.plains.iter().enumerate() {
-            let last = i + 1 == c.plains.len();
-            let rec = seal_record(key, c.dir, c.counter, i as u32, last, c.route.as_bytes(), p);
-            let _ = write!(
-                o,
-                "        {{\"index\": {i}, \"last\": {last}, \"plaintext\": \"{}\", \"nonce\": \"{}\", \"record\": \"{}\"}}{}\n",
-                hex(p), hex(&nonce(c.dir, last, c.counter, i as u32)), hex(&rec), if last { "" } else { "," }
-            );
-        }
-        let _ = write!(o, "      ],\n      \"body\": \"{}\",\n      \"expect\": \"ok\"\n    }},\n", hex(&body));
-        let _ = ci;
-    }
-    // The failures, all made from the three-record response.
-    let c = &cs[2];
-    let plains: Vec<&[u8]> = c.plains.iter().map(|p| p.as_slice()).collect();
-    let body = seal_body(&sk.k2c, c.dir, c.counter, c.route.as_bytes(), &plains);
-    let r0 = seal_record(&sk.k2c, c.dir, c.counter, 0, false, c.route.as_bytes(), plains[0]);
-    let r1 = seal_record(&sk.k2c, c.dir, c.counter, 1, false, c.route.as_bytes(), plains[1]);
-    let r2 = seal_record(&sk.k2c, c.dir, c.counter, 2, true, c.route.as_bytes(), plains[2]);
-    let cut_at_edge = [r0.clone(), r1.clone()].concat();
-    let cut_inside = body[..body.len() - 5].to_vec();
-    let mut flipped = body.clone();
-    flipped[r0.len() + 4 + 3] ^= 0x01;
-    let swapped = [r0.clone(), r2.clone(), r1.clone()].concat();
-    let mut trailing = body.clone();
-    trailing.push(0);
-    let other_route = c.route; // the same body opened under another route fails
-    let failures: Vec<(&str, Vec<u8>, &str, &str)> = vec![
-        ("truncated at a record's edge (the last record dropped)", cut_at_edge, "truncated", other_route),
-        ("truncated inside the last record", cut_inside, "truncated", other_route),
-        ("one bit flipped in the first data record", flipped, "tag", other_route),
-        ("the two data records swapped", swapped, "tag", other_route),
-        ("a byte after the last record", trailing, "trailing", other_route),
-        ("opened under another route", body.clone(), "tag", "/link/v1/cover"),
-    ];
-    for (fi, (name, b, expect, route)) in failures.iter().enumerate() {
-        let got = open_body(&sk.k2c, c.dir, c.counter, route.as_bytes(), b).err().map(|e| e.name()).unwrap_or("ok");
-        assert_eq!(got, *expect, "{name}");
-        let _ = write!(
-            o,
-            "    {{\n      \"name\": \"{}\",\n      \"key\": \"kindle_to_computer\",\n      \"direction\": {},\n      \"counter\": {},\n      \"route\": \"{}\",\n      \"body\": \"{}\",\n      \"expect\": \"{}\"\n    }}{}\n",
-            name, c.dir, c.counter, route, hex(b), expect, if fi + 1 == failures.len() { "" } else { "," }
-        );
-    }
-    o.push_str("  ],\n");
-
-    let _ = write!(
-        o,
-        "  \"find\": {{\n    \"inputs\": {{\"link_key\": \"{}\", \"peer_id\": \"{}\", \"random\": \"{}\", \"port\": {port}}},\n    \"derived\": {{\"find_key\": \"{}\", \"probe_tag\": \"{}\", \"probe\": \"{}\", \"answer_tag\": \"{}\", \"answer\": \"{}\"}}\n  }}\n",
-        hex(&pk.link_key), hex(&pk.peer_id), hex(&r), hex(&kf), hex(&ptag), pdg, hex(&atag), adg
-    );
-    o.push_str("}\n");
-    o
-}
 
 // ---- the check ----
 
@@ -755,10 +725,15 @@ impl Check {
     }
 }
 
+fn pattern(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8).collect()
+}
+
 fn check(text: &str) -> Check {
     use proto::*;
     let v = parse(text);
     let mut k = Check { failed: 0, passed: 0 };
+    k.eq_text("protocol", v.get("protocol").s(), "grimoire-link/2");
 
     let p = v.get("primitives");
     let x = p.get("x25519_rfc7748_6_1");
@@ -767,9 +742,15 @@ fn check(text: &str) -> Check {
     k.eq("rfc7748 bob public", &x25519_public(&b), x.get("bob_public").s());
     k.eq("rfc7748 shared", &x25519(&a, &unhex32(x.get("bob_public").s())).unwrap(), x.get("shared").s());
     let lo = p.get("x25519_low_order");
+    k.ok("fourteen low-order encodings", lo.get("publics_refused").a().len() == 14);
     for pk in lo.get("publics_refused").a() {
         k.ok(&format!("low-order public {} refused", pk.s()), x25519(&unhex32(lo.get("secret").s()), &unhex32(pk.s())).is_none());
     }
+    let nc = p.get("x25519_non_canonical");
+    let nc_secret = unhex32(nc.get("secret").s());
+    k.eq("non-canonical public accepted", &x25519(&nc_secret, &unhex32(nc.get("public").s())).unwrap_or([0; 32]), nc.get("shared").s());
+    k.eq("non-canonical 9 + p acts as the base point", &x25519_public(&nc_secret), nc.get("shared").s());
+    k.eq("non-canonical secret public", &x25519_public(&nc_secret), nc.get("secret_public").s());
     let h = p.get("hmac_sha256_rfc4231_2");
     k.eq("rfc4231 hmac", &hmac(h.get("key_text").s().as_bytes(), &[h.get("data_text").s().as_bytes()]), h.get("mac").s());
     let hk = p.get("hkdf_sha256_rfc5869_a1");
@@ -778,16 +759,32 @@ fn check(text: &str) -> Check {
         &hkdf(&unhex(hk.get("ikm").s()), &unhex(hk.get("salt").s()), &unhex(hk.get("info").s()), hk.get("length").n() as usize),
         hk.get("okm").s(),
     );
-    let c = p.get("chacha20poly1305_rfc8439_2_8_2");
+    let g = p.get("aes256gcm_gcm_spec_test_case_16");
     {
-        use chacha20poly1305::aead::AeadInOut;
-        use chacha20poly1305::{ChaCha20Poly1305, KeyInit};
-        let cipher = ChaCha20Poly1305::new_from_slice(&unhex(c.get("key").s())).unwrap();
-        let mut buf = c.get("plaintext_text").s().as_bytes().to_vec();
-        let nonce: [u8; 12] = unhex(c.get("nonce").s()).try_into().unwrap();
-        let tag = cipher.encrypt_inout_detached(&nonce.into(), &unhex(c.get("aad").s()), buf.as_mut_slice().into()).unwrap();
-        k.eq("rfc8439 ciphertext", &buf, c.get("ciphertext").s());
-        k.eq("rfc8439 tag", &tag, c.get("tag").s());
+        let key = unhex(g.get("key").s());
+        let iv: [u8; 12] = unhex(g.get("iv").s()).try_into().unwrap();
+        let aad = unhex(g.get("aad").s());
+        let sealed = aead_seal(&key, &iv, &aad, &unhex(g.get("plaintext").s()));
+        k.eq("gcm ciphertext", &sealed[..sealed.len() - TAG], g.get("ciphertext").s());
+        k.eq("gcm tag", &sealed[sealed.len() - TAG..], g.get("tag").s());
+        k.eq("gcm opens", &aead_open(&key, &iv, &aad, &sealed).unwrap_or_default(), g.get("plaintext").s());
+        let mut bad = sealed.clone();
+        bad[0] ^= 1;
+        k.ok("gcm refuses a flipped bit", aead_open(&key, &iv, &aad, &bad).is_none());
+    }
+
+    for n in v.get("names").a() {
+        let want = n.get("expect").s() == "ok";
+        k.ok(&format!("name {}: {}", n.get("why").s(), n.get("expect").s()), names::name_ok(&unhex(n.get("utf8").s())) == want);
+    }
+    for n in v.get("json_names").a() {
+        let want = n.get("expect").s() == "ok";
+        k.ok(&format!("json name {}: {}", n.get("why").s(), n.get("expect").s()), names::json_name_ok(n.get("literal").s()) == want);
+    }
+    let nums = v.get("numbers").a();
+    k.ok("a number under 100000 is among the vectors", nums.iter().any(|x| x.get("number").s() < "100000"));
+    for x in nums {
+        k.eq_text("number", &format!("{:06}", number(&unhex(x.get("transcript_hash").s()))), x.get("number").s());
     }
 
     let pr = v.get("pairing");
@@ -802,6 +799,8 @@ fn check(text: &str) -> Check {
     let id_c = unhex(i.get("computer_id").s());
     let name_k = i.get("kindle_name").s().as_bytes().to_vec();
     let name_c = i.get("computer_name").s().as_bytes().to_vec();
+    k.ok("kindle name passes section 3", names::name_ok(&name_k));
+    k.ok("computer name passes section 3", names::name_ok(&name_c));
     let pk_k = x25519_public(&sk_k);
     let pk_c = x25519_public(&sk_c);
     k.eq("kindle public", &pk_k, d.get("kindle_public").s());
@@ -823,13 +822,22 @@ fn check(text: &str) -> Check {
     k.eq("peer id", &keys.peer_id, d.get("peer_id").s());
     k.eq("computer confirm mac", &keys.mac_c, d.get("computer_confirm_mac").s());
     k.eq("kindle confirm mac", &keys.mac_k, d.get("kindle_confirm_mac").s());
+    let nfd = pr.get("nfd_variant");
+    let name_nfd = unhex(nfd.get("computer_name_utf8").s());
+    let t_nfd = pair_transcript(&PairInputs { id_k: &id_k, name_k: &name_k, id_c: &id_c, name_c: &name_nfd, pk_k: &pk_k, pk_c: &pk_c, n_k: &n_k, n_c: &n_c });
+    let th_nfd = sha256(&[&t_nfd]);
+    k.eq("nfd transcript hash", &th_nfd, nfd.get("transcript_hash").s());
+    k.eq_text("nfd number", &format!("{:06}", number(&th_nfd)), nfd.get("number").s());
+    k.ok("nfd and nfc numbers differ", nfd.get("number").s() != d.get("number").s());
     let m = pr.get("messages");
     let ps = i.get("pairing_session").s();
+    k.ok("message versions", m.get("begin_request").get("v").n() == 2 && m.get("begin_response").get("v").n() == 2);
     k.eq_text("begin_request id", m.get("begin_request").get("id").s(), &hex(&id_c));
     k.eq_text("begin_request name", m.get("begin_request").get("name").s(), i.get("computer_name").s());
     k.eq_text("begin_request pub", m.get("begin_request").get("pub").s(), &hex(&pk_c));
     k.eq_text("begin_request commit", m.get("begin_request").get("commit").s(), &hex(&cm));
     k.eq_text("begin_response ps", m.get("begin_response").get("ps").s(), ps);
+    k.eq_text("begin_response id", m.get("begin_response").get("id").s(), &hex(&id_k));
     k.eq_text("begin_response pub", m.get("begin_response").get("pub").s(), &hex(&pk_k));
     k.eq_text("begin_response random", m.get("begin_response").get("random").s(), &hex(&n_k));
     k.eq_text("reveal_request random", m.get("reveal_request").get("random").s(), &hex(&n_c));
@@ -844,12 +852,28 @@ fn check(text: &str) -> Check {
     let peer = unhex(si.get("peer_id").s());
     k.eq("session link key is the pairing's", &ltk, &hex(&keys.link_key));
     k.eq("session peer id is the pairing's", &peer, &hex(&keys.peer_id));
+    let nc_r = unhex(si.get("computer_random").s());
+    let ns_r = unhex(si.get("kindle_random").s());
     let ec_s = unhex32(si.get("computer_ephemeral_secret").s());
     let ek_s = unhex32(si.get("kindle_ephemeral_secret").s());
     let (e_c, e_k) = (x25519_public(&ec_s), x25519_public(&ek_s));
     k.eq("computer ephemeral public", &e_c, sd.get("computer_ephemeral_public").s());
     k.eq("kindle ephemeral public", &e_k, sd.get("kindle_ephemeral_public").s());
-    let ts = session_transcript(&peer, &unhex(si.get("computer_random").s()), &unhex(si.get("kindle_random").s()), &e_c, &e_k);
+    let k_start = start_key(&ltk, &peer);
+    k.eq("start key", &k_start, sd.get("start_key").s());
+    let tag = start_tag(&k_start, &nc_r, &e_c);
+    k.eq("start tag", &tag, sd.get("start_tag").s());
+    let other = si.get("other_peer");
+    let (o_ltk, o_peer) = (unhex(other.get("link_key").s()), unhex(other.get("peer_id").s()));
+    k.eq("other peer start tag", &start_tag(&start_key(&o_ltk, &o_peer), &nc_r, &e_c), sd.get("other_peer_start_tag").s());
+    let sm = se.get("messages");
+    let sr = sm.get("start_request");
+    let (sr_nc, sr_pub, sr_tag) = (unhex(sr.get("random").s()), unhex(sr.get("pub").s()), unhex(sr.get("tag").s()));
+    // The Kindle's search over its peers: every tag computed and compared in constant time; exactly one matches.
+    let hits: Vec<bool> = [(&ltk, &peer), (&o_ltk, &o_peer)].iter().map(|(l, p)| same(&start_tag(&start_key(l, p), &sr_nc, &sr_pub), &sr_tag)).collect();
+    k.ok("the start tag finds exactly its own peer", hits[0] && !hits[1]);
+    k.ok("start messages carry no peer id", !sr.has("peer"));
+    let ts = session_transcript(&peer, &nc_r, &ns_r, &e_c, &e_k);
     k.eq("session transcript", &ts, sd.get("transcript").s());
     let ths = sha256(&[&ts]);
     k.eq("session transcript hash", &ths, sd.get("transcript_hash").s());
@@ -865,39 +889,67 @@ fn check(text: &str) -> Check {
     k.eq("session confirm key", &s.confirm_key, sd.get("confirm_key").s());
     k.eq("kindle session mac", &s.mac_k, sd.get("kindle_mac").s());
     k.eq("computer session mac", &s.mac_c, sd.get("computer_mac").s());
-    let sm = se.get("messages");
-    k.eq_text("start_request pub", sm.get("start_request").get("pub").s(), &hex(&e_c));
+    k.eq_text("start_request tag", sr.get("tag").s(), &hex(&tag));
+    k.eq_text("start_request pub", sr.get("pub").s(), &hex(&e_c));
     k.eq_text("start_response pub", sm.get("start_response").get("pub").s(), &hex(&e_k));
     k.eq_text("start_response sid", sm.get("start_response").get("sid").s(), &hex(&s.sid));
     k.eq_text("start_response mac", sm.get("start_response").get("mac").s(), &hex(&s.mac_k));
     k.eq_text("confirm_request mac", sm.get("confirm_request").get("mac").s(), &hex(&s.mac_c));
 
+    let mut w = Window::default();
+    for (step, c) in v.get("counter_window").a().iter().enumerate() {
+        let n = c.get("n").n();
+        let accept = u32::try_from(n).is_ok_and(|n| w.check(n));
+        if accept {
+            w.mark(n as u32);
+        }
+        k.eq_text(&format!("counter window step {step} (n = {n})"), if accept { "accept" } else { "refuse" }, c.get("expect").s());
+    }
+
     for b in v.get("bodies").a() {
         let name = b.get("name").s();
         let key = if b.get("key").s() == "computer_to_kindle" { &s.c2k } else { &s.k2c };
+        let kind = if b.get("kind").s() == "request" { Kind::Request } else { Kind::Answer };
         let dir = b.get("direction").n() as u8;
         let n = b.get("counter").n() as u32;
         let route = b.get("route").s().as_bytes();
-        let body = unhex(b.get("body").s());
+        let plain_of = |r: &J| if r.has("plaintext") { unhex(r.get("plaintext").s()) } else { pattern(r.get("plaintext_pattern").get("length").n() as usize) };
+        let body = if b.has("body") {
+            unhex(b.get("body").s())
+        } else {
+            let mut out = Vec::new();
+            for r in b.get("records").a() {
+                out.extend(seal_record(key, dir, n, r.get("index").n() as u32, r.get("last").b(), route, &plain_of(r)));
+            }
+            out
+        };
+        if b.has("body_sha256") {
+            k.ok(&format!("{name}: body length"), body.len() as i64 == b.get("body_length").n());
+            k.eq(&format!("{name}: body sha256"), &sha256(&[&body]), b.get("body_sha256").s());
+        }
         let expect = b.get("expect").s();
-        let got = open_body(key, dir, n, route, &body);
-        match (&got, expect) {
+        match (open_body(key, dir, n, route, &body, kind), expect) {
             (Ok(plains), "ok") => {
                 k.ok(&format!("{name}: opens"), true);
+                k.ok(&format!("{name}: direction byte"), dir == if kind == Kind::Request { DIR_C2K } else { DIR_K2C });
                 k.eq(&format!("{name}: aad"), &aad(route), b.get("aad").s());
                 let recs = b.get("records").a();
                 k.ok(&format!("{name}: record count"), recs.len() == plains.len());
-                let mut resealed = Vec::new();
                 for (ri, r) in recs.iter().enumerate() {
                     let last = r.get("last").b();
                     k.ok(&format!("{name}: record {ri} last flag"), last == (ri + 1 == recs.len()));
-                    k.eq(&format!("{name}: record {ri} plaintext"), &plains[ri], r.get("plaintext").s());
+                    k.eq(&format!("{name}: record {ri} plaintext"), &plains[ri], &hex(&plain_of(r)));
                     k.eq(&format!("{name}: record {ri} nonce"), &nonce(dir, last, n, ri as u32), r.get("nonce").s());
-                    let rec = seal_record(key, dir, n, ri as u32, last, route, &unhex(r.get("plaintext").s()));
-                    k.eq(&format!("{name}: record {ri} sealed"), &rec, r.get("record").s());
-                    resealed.extend(rec);
+                    let rec = seal_record(key, dir, n, ri as u32, last, route, &plain_of(r));
+                    if r.has("record") {
+                        k.eq(&format!("{name}: record {ri} sealed"), &rec, r.get("record").s());
+                    } else {
+                        k.eq(&format!("{name}: record {ri} sealed sha256"), &sha256(&[&rec]), r.get("record_sha256").s());
+                    }
                 }
-                k.eq(&format!("{name}: body"), &resealed, b.get("body").s());
+                if kind == Kind::Request {
+                    k.ok(&format!("{name}: head padded to a multiple of 256"), plains[0].len() % HEAD_PAD == 0);
+                }
             }
             (Err(e), want) => k.eq_text(&format!("{name}: refused as"), e.name(), want),
             (Ok(_), want) => k.eq_text(&format!("{name}: refused as"), "ok", want),
@@ -916,23 +968,29 @@ fn check(text: &str) -> Check {
     let (atag, adg) = find_answer(&kf, &r, fi.get("port").n() as u16);
     k.eq("answer tag", &atag, fd.get("answer_tag").s());
     k.eq_text("answer", &adg, fd.get("answer").s());
-    k.ok("vectors have every section", v.has("primitives") && v.has("pairing") && v.has("session") && v.has("bodies") && v.has("find"));
+    k.ok("the answer is shorter than the probe", adg.len() < pdg.len());
+
+    let dg = v.get("datagrams");
+    k.eq("card probe", &card_probe(), dg.get("card_probe").s());
+    let ai = dg.get("announcement_inputs");
+    // The announcement's JSON as the Kindle writes it: only `"` and `\` need escaping in a valid name.
+    let mut esc = String::new();
+    for c in ai.get("name").s().chars() {
+        if c == '"' || c == '\\' {
+            esc.push('\\');
+        }
+        esc.push(c);
+    }
+    let ann = format!("GRIMOIRE-LINK-CARD/2 {{\"v\":2,\"name\":\"{esc}\",\"port\":{}}}", ai.get("port").n());
+    k.eq_text("announcement", &ann, dg.get("announcement").s());
+    k.ok("announcement is at most 256 bytes", ann.len() <= 256);
+    k.ok("v2 probe never matches the 2.4 probe prefix", !card_probe().starts_with(dg.get("legacy_probe_2_4").s().as_bytes()));
     k
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("generate") => {
-            let text = generate();
-            let k = check(&text);
-            if k.failed != 0 {
-                eprintln!("the generated file does not check: {} failures", k.failed);
-                return ExitCode::FAILURE;
-            }
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
         Some("check") => {
             let path = args.get(2).map(String::as_str).unwrap_or("../vectors.json");
             let text = std::fs::read_to_string(path).expect("the vectors file");
@@ -941,7 +999,7 @@ fn main() -> ExitCode {
             if k.failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
         _ => {
-            eprintln!("usage: link-vectors-check generate | check [vectors.json]");
+            eprintln!("usage: link-vectors-check check [vectors.json]  (the file is written by: node ../check-vectors.mjs generate)");
             ExitCode::from(2)
         }
     }
