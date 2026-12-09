@@ -56,6 +56,9 @@ const HTTPD: File = ("rust/src/httpd.rs", include_str!("../src/httpd.rs"));
 const UPLOAD: File = ("rust/src/upload.rs", include_str!("../src/upload.rs"));
 const SHARE: File = ("rust/src/share.rs", include_str!("../src/share.rs"));
 const PAIR: File = ("rust/src/pair.rs", include_str!("../src/pair.rs"));
+const LINK: File = ("rust/src/link.rs", include_str!("../src/link.rs"));
+const LINKHTTP: File = ("rust/src/linkhttp.rs", include_str!("../src/linkhttp.rs"));
+const LINKFIND: File = ("rust/src/linkfind.rs", include_str!("../src/linkfind.rs"));
 const UPLOAD_TESTS: File = ("rust/tests/test_share_upload.rs", include_str!("test_share_upload.rs"));
 const APPS: File = ("docs/APPS.md", include_str!("../../docs/APPS.md"));
 const LIB: File = ("rust/src/lib.rs", include_str!("../src/lib.rs"));
@@ -1361,4 +1364,49 @@ fn packages_pictures_are_told_as_they_are() {
     gone(&mut fails, PACKAGESTORE, "fn store_image(");
     gone(&mut fails, PACKAGESTORE, "fn apply_screenshot(");
     none_failed(&fails, "packages' pictures");
+}
+
+// Link to Napture's server side (2.4): discovery runs on the main loop with no thread of its own, broadcasts only
+// while the pairing card is open, and sends change events to paired computers' addresses only; the log never shows
+// a link folder face's folder; a Live view session the link opens is good from its own address only. DESIGN.md,
+// "Link to Napture (2.4)", "The server, its lifetime and discovery".
+#[test]
+fn the_links_server_side_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    const LOGGED_TARGET: &str = r#"fn logged_target<'a>(path: &'a [u8], t: &Target) -> &'a [u8] { let live = t.path.starts_with(b"/live") && (t.path.len() == 5 || t.path[5] == b'/' || t.path[5] == b'?'); let link = t.path.starts_with(b"/link/"); let bare = &path[..path.iter().position(|&b| b == b'?').unwrap_or(path.len())]; if path.first() != Some(&b'/') { b"(not a path)" } else if t.path.starts_with(b"/folder/") { if t.path.ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" } } else if t.path.starts_with(b"/link/folder/") { b"/link/folder/<name>/face.png" } else if live || link { bare } else { path } }"#;
+    const ELSEWHERE: &str = r#"fn link_session_elsewhere(cookie: &[u8]) -> bool { let Some(tok) = cookie_token(cookie) else { return false }; let bound = with(|s| { let mut at = None; for (t, ip) in &s.link_sessions { if t.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0 { at = Some(*ip); } } at }); bound.is_some_and(|ip| peer_ipv4(cur_fd()) != Some(ip)) }"#;
+    const COOKIE_TOKEN: &str = r#"fn cookie_token(cookie: &[u8]) -> Option<&[u8]> { let blank = |b: &u8| *b == b' ' || *b == b'\t'; cookie.split(|&b| b == b';').find_map(|part| { let start = part.iter().position(|b| !blank(b)).unwrap_or(part.len()); let v = part[start..].strip_prefix(PAIR_COOKIE_NAME.as_bytes())?.strip_prefix(b"=")?; let end = v.iter().rposition(|b| !blank(b)).map_or(0, |i| i + 1); (end == PAIR_TOKEN_LEN).then_some(&v[..end]) }) }"#;
+    // no thread: the discovery socket is read by httpd_poll, on the main loop (rust/PORTING.md section 6)
+    let polled = "Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop";
+    told_on(&mut fails, DESIGN, polled, HTTPD, "crate::linkfind::poll(now);");
+    told_on(&mut fails, DESIGN, polled, LINKFIND, "pub const DISCOVERY_PORT: u16 = 47823;");
+    told_on(&mut fails, DESIGN, "at most 16 datagrams a pass", LINKFIND, "const READS_PER_POLL: usize = 16;");
+    for f in [LINKFIND, LINK, LINKHTTP, HTTPD, PAIR] {
+        gone(&mut fails, f, "thread::spawn");
+        gone(&mut fails, f, "thread::Builder");
+    }
+    // what goes out: the one broadcast is the announcement, while the card is open; events go to paired addresses
+    let card = "Discovery broadcasts only while the pairing card is open (`linkfind::pairing_window`)";
+    told_on(&mut fails, DESIGN, card, LINKFIND, "let (due, port) = with(|f| (f.window && f.announced.is_none_or(|t| now.wrapping_sub(t) >= ANNOUNCE_MS), f.port));");
+    let broadcasts = code(LINKFIND).matches("Ipv4Addr::BROADCAST").count();
+    if broadcasts != 1 {
+        fails.push(format!("rust/src/linkfind.rs names the broadcast address {broadcasts} time(s), and DESIGN.md says it broadcasts the announcement alone"));
+    }
+    told_on(&mut fails, DESIGN, "8 answers a second at most", LINKFIND, "const ANSWERS_PER_S: u32 = 8;");
+    told_on(&mut fails, DESIGN, "to the address the probe came from only", LINKFIND, "with(|f| f.socket.as_ref().map(|s| s.send_to(text.as_bytes(), from)));");
+    let events = "The Library's change events are never broadcast: they go to the addresses paired computers made signed requests from in the last day";
+    told_on(&mut fails, DESIGN, events, LINKFIND, "f.peers.iter().map(|&(a, _)| SocketAddr::from((a, DISCOVERY_PORT))).collect::<Vec<SocketAddr>>()");
+    told_on(&mut fails, DESIGN, events, LINKFIND, "const PEER_KEEP_MS: i32 = 24 * 3600 * 1000;");
+    // the log: a link folder face's folder never shows (grimoire.log goes to public bug reports)
+    let masked = "httpd logs a link folder face's request as `/link/folder/<name>/face.png`, and the link's other routes without their query";
+    told_on_code(&mut fails, DESIGN, masked, HTTPD, "fn logged_target<", LOGGED_TARGET);
+    told_on(&mut fails, DESIGN, masked, HTTPD, "let logged = String::from_utf8_lossy(logged_target(&path, &t)).into_owned();");
+    told_on(&mut fails, DESIGN, "A POST to a /link route is logged and checked as a GET is", HTTPD, "if method != b\"GET\" && method != b\"HEAD\" && !post {");
+    // a Live view session the link opens: its own address only
+    let bound = "is good from the address that asked for it, and from no other (`session_scopes`)";
+    told_on(&mut fails, DESIGN, bound, HTTPD, "if scopes != 0 && link_session_elsewhere(cookie.as_bytes()) { 0 } else { scopes }");
+    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn link_session_elsewhere(", ELSEWHERE);
+    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn cookie_token(", COOKIE_TOKEN);
+    told_on(&mut fails, DESIGN, bound, HTTPD, "link_session_bind(tok.as_bytes(), ip);");
+    none_failed(&fails, "the link's server side");
 }

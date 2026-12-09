@@ -4759,6 +4759,39 @@ refreshes covered while it was down cleaned once after the lift. While an app is
 open the keys are its own, before the shortcuts; only `back` and `home` act, and leave it (`app.rs`,
 `APP_LEAVE_ACTIONS`). On the Kindle keys are read only while Settings > Shortcuts is on.
 
+## Link to Napture (2.4)
+
+A computer running Napture pairs with the Kindle once and then reads its notebooks with no screen open on the
+Kindle (link.rs, linkhttp.rs, linkfind.rs).
+
+### The server, its lifetime and discovery
+
+The link is the share server's third owner (`HTTPD_LINK`, beside Share and Live view): while Settings > Link
+to Napture is on and the Kindle is awake, or a paired computer's PDF is still coming in, `link_tick` keeps the
+server up on any screen, and releases it as the link goes off or the Kindle sleeps. The link's routes are
+`/link/*` (linkhttp.rs, a child module of httpd.rs that answers with the server's own helpers); no other route
+changes with it. A POST to a /link route is logged and checked as a GET is: the Host check, the log line, and a
+400 for a route's own words spelled with an escape (a link folder face may spell its folder path with escapes:
+`/link/folder/<path>/face.png`, the path escaped as one name). httpd logs a link folder face's request as
+`/link/folder/<name>/face.png`, and the link's other routes without their query.
+
+A paired computer's PDF is the link's upload, not Share's: Share closing, or the Kindle sleeping on the Share
+screen, ends only the Share page's upload; a send from the Share page while a computer's PDF comes in is answered
+409 and the computer's goes on; the link going off ends the computer's PDF (410). A Live view session the link
+opens for a paired computer's /live page (`link_live_open`) is good from the address that asked for it, and from
+no other (`session_scopes`).
+
+Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop, non-blocking,
+at most 16 datagrams a pass (rust/PORTING.md section 6). The socket is open while the link is on and the Kindle
+awake; a port another program holds is tried again every 5 s. Discovery broadcasts only while the pairing card is
+open (`linkfind::pairing_window`): the announcement (the Kindle's id, name, server port and public key, link.rs)
+as the card opens and every 3 s while it stays open, and nothing at all otherwise. A probe is answered with the
+same announcement, to the address the probe came from only, 8 answers a second at most, so a paired computer
+finds a Kindle whose address changed. The Library's change events are never broadcast: they go to the addresses
+paired computers made signed requests from in the last day (`linkfind::peer_seen`, fed by `link_peer_verified`
+once a request's signature checks). The launcher opens UDP 47823 on wlan0 beside the server's TCP port, and
+closes both as Grimoire exits.
+
 ## Shared building blocks (2.1, lane L0)
 
 The 2.1 plan builds a few pieces once, for every later lane to reuse (no second one grows beside them).
