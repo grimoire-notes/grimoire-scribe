@@ -4777,9 +4777,22 @@ changes with it. A POST to a /link route is logged and checked as a GET is: the 
 
 A paired computer's PDF is the link's upload, not Share's: Share closing, or the Kindle sleeping on the Share
 screen, ends only the Share page's upload; a send from the Share page while a computer's PDF comes in is answered
-409 and the computer's goes on; the link going off ends the computer's PDF (410). A Live view session the link
-opens for a paired computer's /live page (`link_live_open`) is good from the address that asked for it, and from
-no other (`session_scopes`).
+409 and the computer's goes on; the link going off ends the computer's PDF (410). A PDF that is in waits for the
+Kindle's yes outside import/, in its temporary file in `.cache` (`link::push_pending`, `link::push_answer`): yes
+puts it in import/ for the import, no removes it, and it is removed with no answer after 3 minutes
+(`LINK_HELD_MS`), when the link goes off, or when its computer is forgotten. One waits at a time: a send while one
+waits is answered 409. It keeps the Kindle awake while it waits (`httpd_link_upload_busy`).
+
+A paired computer's pages, and a cover the notebook has no stored thumbnail for, are renders as Share's are: the
+UI process checks the link and the signature (`linkhttp::link_render`, `link_signed`) and queues them for the
+render children with their caps, two at a time, the checked computer going with the request (`link_peer`); none
+renders in the UI process. While the link alone keeps the server (no Share screen, no Live view), only /link/
+routes are answered; every other route answers 404 until its owner opens.
+
+A connection's head must be whole 10 s after its first byte and 30 s after its accept (`HEAD_DEADLINE_MS`,
+`HEAD_TOTAL_MS`), however steadily it comes. One address keeps at most 4 connections that have been reading a head
+for more than a second (`PER_ADDR_SLOW`): a new one closes its oldest. A full table makes room by closing a
+connection that said nothing for 3 s, else the oldest slow head.
 
 Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop, non-blocking,
 at most 16 datagrams a pass (rust/PORTING.md section 6). The socket is open while the link is on and the Kindle
@@ -4791,6 +4804,43 @@ finds a Kindle whose address changed. The Library's change events are never broa
 paired computers made signed requests from in the last day (`linkfind::peer_seen`, fed by `link_peer_verified`
 once a request's signature checks). The launcher opens UDP 47823 on wlan0 beside the server's TCP port, and
 closes both as Grimoire exits.
+
+### Pairing, the keys, and what a paired computer may do
+
+Pairing starts on the Kindle: `POST /link/pair/begin` is taken only while the pairing card is open
+(`link::pair_card_open`), and a pairing request carrying `Origin` or a `Sec-Fetch-*` header is refused as a web
+page's (Napture's client sends neither). The card's six-digit code is made as the card opens and stays the card's
+until it ends; it is shown on the Kindle's card only, never in a toast or the log, which say "Linked to <name>"
+once a computer pairs. Five wrong codes end the card and lock pairing for 30 s, as Share's codes do
+(`CARD_MISSES`, `PAIR_LOCK_MS`). Codes and signatures are compared over every byte (`same_bytes`). The
+announcement names the device by the platform's own name for it (`sys_device_name`).
+
+The keys (the Kindle's X25519 secret and each paired computer's link key) live in Grimoire's own folder,
+`<state>/<root tag>/link/state` (`userfonts::own_state_folder`): 0600 in 0700 folders, written whole to a `.tmp`
+and renamed, never in the data root the computer sees over USB. A key file a build before 2.4 left at
+`<data root>/.link/state` is overwritten with zeros and removed at the first start; its pairings are not taken,
+and each computer pairs again. A computer's build with no folder of its own (`GRIMOIRE_STATE` unset) keeps the
+file under its data root, 0600 in 0700. No forked child keeps the keys: `child_caps_apply` zeroes them in every
+child that runs on without an exec (`link::wipe_in_child`), and the process that holds them makes no core file
+(`RLIMIT_CORE` 0, as the sandbox's workers have it).
+
+A signed request's nonce is refused for as long as its time is taken (300 s either way): the list holds up to
+4096 of them (`SEEN_MAX`), and should more come, the oldest goes and no request signed at or before its time is
+taken from then on. Each signed header, and `POST /link/send`'s Content-Length, is read once: one there twice is
+refused, never read as the first.
+
+The Kindle asks its user each time a computer starts watching Live view through the link (`link::live_pending`,
+`link::live_answer`): `GET /link/live/page` is answered 503 while the ask waits (the computer asks again), 403
+once for a no, and an ask the computer stopped trying goes after 25 s (`LIVE_ASK_MS`). The session it then gets is
+the link's own (`link_live_open`): one at a time, good from the address that asked for it and from no other
+(`session_scopes`), for watching only (`/live/keys` lists no keys for it and `POST /live/key` answers 403), and it
+takes none of Share's sessions. The link stops only streams it turned on: a computer closing its Live view never
+ends one Share opened (`link::live_hang_up`), and Share's screen opening Live view makes it Share's
+(`link::live_shared`). There is no other way to watch through the link.
+
+The paired computers are listed with when each paired and was last seen (`link::peers`); Forget and Forget all
+(`link::forget`, `link::forget_all`) also end what a forgotten computer had under way: a PDF waiting for the yes,
+its ask to watch, and its Live view session.
 
 ## Shared building blocks (2.1, lane L0)
 
