@@ -1098,6 +1098,25 @@ pub(crate) fn test_computer(n: u8) -> (String, String) {
     (format!("{n:02x}").repeat(8), base64(&spki_wrap(&public)))
 }
 
+/// For httpd.rs's tests: computer `id` paired with link key `key`, and the signature its request would carry.
+#[cfg(test)]
+pub(crate) fn test_pair(id: &str, key: [u8; 32]) {
+    with_state(|s| {
+        s.peers.retain(|p| p.id != id);
+        s.peers.push(Peer { id: id.to_string(), name: "Test".to_string(), pubkey: [1u8; 32], key, paired_at: 0, last_seen: 0 });
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_sign(key: &[u8; 32], method: &str, path: &str, ts: i64, nonce: &str, body_hash_hex: &str) -> String {
+    hmac_hex(key, &[method.as_bytes(), b"\n", path.as_bytes(), b"\n", ts.to_string().as_bytes(), b"\n", nonce.as_bytes(), b"\n", body_hash_hex.as_bytes()])
+}
+
+#[cfg(test)]
+pub(crate) fn test_now_s() -> i64 {
+    now_s()
+}
+
 /// For linkfind.rs's test: the computers paired, one per link key (none clears them).
 #[cfg(test)]
 pub(crate) fn test_pair_for_events(keys: &[[u8; 32]]) {

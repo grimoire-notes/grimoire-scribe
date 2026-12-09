@@ -4260,6 +4260,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A signed request's head for `method path`, from computer 0x5a.. with link key [5; 32] (paired here), with
+    /// `extra` header lines after the signed ones.
+    fn signed_head(method: &str, path: &str, body_hash: &str, nonce: &str, extra: &str) -> String {
+        let (id, key) = ("5a".repeat(8), [5u8; 32]);
+        crate::link::test_device();
+        crate::link::test_pair(&id, key);
+        let ts = crate::link::test_now_s();
+        let sig = crate::link::test_sign(&key, method, path, ts, nonce, body_hash);
+        format!("{method} {path} HTTP/1.1\r\nHost: 10.0.0.2:8765\r\nX-Grimoire-Id: {id}\r\nX-Grimoire-Ts: {ts}\r\nX-Grimoire-Nonce: {nonce}\r\nX-Grimoire-Sig: {sig}\r\n{extra}\r\n")
+    }
+
+    /// POST /link/send reads each header it needs once: a Content-Length or a signed header there twice is refused,
+    /// never read as the first.
+    #[test]
+    fn a_link_send_reads_each_header_once() {
+        let hash = crate::sha256::hex32(&crate::sha256::sha256(b"%PDF-1.4"));
+        let body = format!("X-Grimoire-Body-Sha256: {hash}\r\n");
+        with(|s| s.owners = HTTPD_LINK);
+        let answer = |req: &str| {
+            with(|s| s.cl[0] = Client { st: ClientState::Reading, fd: -1, ..Client::new() });
+            with(|s| s.cur = 0);
+            let got = linkhttp::send_head(req.as_bytes()).map(|h| h.len);
+            (got, with(|s| s.cl[0].out.data.clone()))
+        };
+        let (got, out) = answer(&signed_head("POST", "/link/send", &hash, "n0nce-one", &format!("{body}Content-Length: 8\r\n")));
+        assert_eq!(got, Some(8), "{}", String::from_utf8_lossy(&out));
+        let (got, out) = answer(&signed_head("POST", "/link/send", &hash, "n0nce-two", &format!("{body}Content-Length: 8\r\nContent-Length: 900\r\n")));
+        assert!(got.is_none() && out.starts_with(b"HTTP/1.0 411 "), "{}", String::from_utf8_lossy(&out));
+        let (got, out) = answer(&signed_head("POST", "/link/send", &hash, "n0nce-three", &format!("{body}X-Grimoire-Id: {}\r\nContent-Length: 8\r\n", "6b".repeat(8))));
+        assert!(got.is_none() && out.starts_with(b"HTTP/1.0 401 "), "{}", String::from_utf8_lossy(&out));
+        let (got, out) = answer(&signed_head("POST", "/link/send", &hash, "n0nce-four", &format!("{body}Content-Length: 8\r\nX-Grimoire-Name: a.pdf\r\nX-Grimoire-Name: b.pdf\r\n")));
+        assert!(got.is_none() && out.starts_with(b"HTTP/1.0 400 "), "{}", String::from_utf8_lossy(&out));
+        state_reset();
+    }
+
     /// The log never shows a folder's name, Live view's codes or a link's query, however the target is spelled: a link
     /// folder face shows as `/link/folder/<name>/face.png`, the link's other routes without their query.
     #[test]

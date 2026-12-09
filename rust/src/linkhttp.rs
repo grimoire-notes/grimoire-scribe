@@ -92,11 +92,12 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
         return;
     }
 
-    let (Some(id), Some(ts), Some(nonce), Some(sig)) = (
-        header_get(req, "X-Grimoire-Id", 80),
-        header_get(req, "X-Grimoire-Ts", 32),
-        header_get(req, "X-Grimoire-Nonce", 128),
-        header_get(req, "X-Grimoire-Sig", 128),
+    // (each signed header there once and short enough to read: one there twice is refused, never read as the first)
+    let (Ok(Some(id)), Ok(Some(ts)), Ok(Some(nonce)), Ok(Some(sig))) = (
+        header_one(req, "X-Grimoire-Id", 80),
+        header_one(req, "X-Grimoire-Ts", 32),
+        header_one(req, "X-Grimoire-Nonce", 129),
+        header_one(req, "X-Grimoire-Sig", 129),
     ) else {
         return respond_text(401, "unauthorized");
     };
@@ -356,12 +357,14 @@ pub(super) fn send_head(req: &[u8]) -> Option<SendHead> {
         respond_text(400, tr("use the address shown on the Kindle"));
         return None;
     }
-    let (Some(id), Some(ts), Some(nonce), Some(sig), Some(body_hash)) = (
-        header_get(head, "X-Grimoire-Id", 80),
-        header_get(head, "X-Grimoire-Ts", 32),
-        header_get(head, "X-Grimoire-Nonce", 128),
-        header_get(head, "X-Grimoire-Sig", 128),
-        header_get(head, "X-Grimoire-Body-Sha256", 80),
+    // (every header this route reads there once and short enough to read: one there twice is refused, never read
+    // as the first, as Share's upload has it)
+    let (Ok(Some(id)), Ok(Some(ts)), Ok(Some(nonce)), Ok(Some(sig)), Ok(Some(body_hash))) = (
+        header_one(head, "X-Grimoire-Id", 80),
+        header_one(head, "X-Grimoire-Ts", 32),
+        header_one(head, "X-Grimoire-Nonce", 129),
+        header_one(head, "X-Grimoire-Sig", 129),
+        header_one(head, "X-Grimoire-Body-Sha256", 80),
     ) else {
         respond_text(401, "unauthorized");
         return None;
@@ -379,7 +382,7 @@ pub(super) fn send_head(req: &[u8]) -> Option<SendHead> {
         respond_text(411, "length required");
         return None;
     }
-    let Some(len) = header_get(head, "Content-Length", 32).and_then(|v| body_length(Some(&v))) else {
+    let Some(len) = header_one(head, "Content-Length", 32).ok().flatten().and_then(|v| body_length(Some(&v))) else {
         respond_text(411, "length required");
         return None;
     };
@@ -391,6 +394,10 @@ pub(super) fn send_head(req: &[u8]) -> Option<SendHead> {
         respond_text(413, "too big");
         return None;
     }
-    let name = upload_name(header_get(head, "X-Grimoire-Name", 1024).as_deref());
+    let Ok(name) = header_one(head, "X-Grimoire-Name", 1024) else {
+        respond_text(400, "bad request");
+        return None;
+    };
+    let name = upload_name(name.as_deref());
     Some(SendHead { hl, len, claimed, name, peer })
 }
