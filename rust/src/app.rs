@@ -2573,8 +2573,6 @@ fn link_tick(a: &mut App, now: u32) {
     }
 
     if active {
-        // A paired computer watching the mirror gets a fresh copy (at most every 400 ms).
-        crate::link::publish_screen(&a.screen, now);
         if httpd_owners() & HTTPD_LINK == 0 && crate::link::server_due(now) {
             if httpd_acquire(HTTPD_LINK, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) == 0 {
                 app_watch_server(a);

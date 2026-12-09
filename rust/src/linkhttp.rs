@@ -186,24 +186,6 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
         buf_free(&mut b);
         return;
     }
-    if path == b"/link/screen.png" {
-        // A mirror asks for frames: keep the screen copy fresh while it does.
-        crate::link::note_mirror_request(now_ms());
-        let Some((px, w, h)) = crate::link::screen_frame() else {
-            return respond_text(503, "the screen is not ready");
-        };
-        let canvas = Canvas { px, w, h, stride: w, clip: Rect::new(0, 0, w, h) };
-        match png_to_mem(&canvas) {
-            Some(png) => {
-                let mut b = Buf::default();
-                buf_append(&mut b, &png);
-                respond(200, "image/png", &b, None);
-                buf_free(&mut b);
-            }
-            None => respond_text(500, "encode failed"),
-        }
-        return;
-    }
     if path == b"/link/unlink" {
         crate::link::unlink(&peer);
         let mut b = Buf::default();

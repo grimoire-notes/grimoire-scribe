@@ -25,9 +25,9 @@
 //!   GET /live/time                the Kindle's now_ms(), for a paired browser's latency meter
 //!   POST /upload                  a PDF sent from the Share page (issue #175): kept only once the Kindle has
 //!                                 asked and the user said Import (upload.rs has the request's rules)
-//!   POST /link/pair/begin         starts a pairing with a computer running Napture: shows a code here
-//!                                 and answers a session (link.rs; Settings > Link to Napture)
-//!   POST /link/pair/finish        the code, checked, becomes a stored key for that computer
+//!   POST /link/pair/begin         a computer running Napture asks to pair: taken only while the pairing
+//!                                 card is open on the Kindle, which then shows its code; answers a session
+//!   POST /link/pair/finish        the card's code, checked, becomes a stored key for that computer
 //!   GET /link/ping?c=             an address's proof that it holds a pairing key (signed): a
 //!                                 computer checks a newly discovered address with it
 //!   GET /link/manifest            the notebooks a paired computer may read (signed)
@@ -39,7 +39,6 @@
 //!   GET /link/live/page           a session for Share's own Live view page, no code to type
 //!                                 (signed): the computer loads /live with it and the page asks
 //!                                 for its streams itself; the first ask starts them
-//!   GET /link/screen.png          one half-size picture of the screen (signed)
 //!   POST /link/send               a PDF from the computer (signed; its SHA-256 is in the signature)
 //!   POST /link/unlink             forgets the computer that asks (signed)
 //! The server runs while an owner keeps it (httpd_acquire): the Share screen, whose routes are every

@@ -927,61 +927,6 @@ pub fn verify_signature_hash(
     fresh
 }
 
-// --- The screen, for a paired computer's mirror -----------------------------
-
-/// When a computer last asked for a frame (ms), and when the screen was last copied.
-static MIRROR_LAST_MS: AtomicU32 = AtomicU32::new(0);
-static SCREEN_COPY_MS: AtomicU32 = AtomicU32::new(0);
-/// The screen at half size, as last copied while a mirror watched it.
-static SCREEN: Mutex<Option<Canvas>> = Mutex::new(None);
-
-/// Whether a computer asked for a frame in the last few seconds.
-pub fn mirror_wanted(now: u32) -> bool {
-    let last = MIRROR_LAST_MS.load(SeqCst);
-    last != 0 && now.wrapping_sub(last) < 4000
-}
-
-/// A mirror asked just now: keep the screen fresh for a moment longer.
-pub fn note_mirror_request(now: u32) {
-    MIRROR_LAST_MS.store(now, SeqCst);
-}
-
-/// Copies the screen at half size, at most every 400 ms, while a mirror watches: a quarter of the
-/// pixels keeps the PNG small and the copy cheap on the Kindle.
-pub fn publish_screen(screen: &Canvas, now: u32) {
-    if !mirror_wanted(now) || screen.w < 2 || screen.h < 2 {
-        return;
-    }
-    let last = SCREEN_COPY_MS.load(SeqCst);
-    if last != 0 && now.wrapping_sub(last) < 400 {
-        return;
-    }
-    SCREEN_COPY_MS.store(now, SeqCst);
-
-    let (w, h) = (screen.w / 2, screen.h / 2);
-    let stride = screen.stride as usize;
-    let mut px = vec![0u8; w as usize * h as usize];
-    for y in 0..h as usize {
-        let row = (y * 2) * stride;
-        for x in 0..w as usize {
-            let i = row + x * 2;
-            let a = screen.px.get(i).copied().unwrap_or(255) as u16;
-            let b = screen.px.get(i + 1).copied().unwrap_or(a as u8) as u16;
-            let c = screen.px.get(i + stride).copied().unwrap_or(a as u8) as u16;
-            let d = screen.px.get(i + stride + 1).copied().unwrap_or(a as u8) as u16;
-            px[y * w as usize + x] = ((a + b + c + d) / 4) as u8;
-        }
-    }
-    let mut guard = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(Canvas { px, w, h, stride: w, clip: Rect::new(0, 0, w, h) });
-}
-
-/// The last copy, for the PNG route: its pixels (row-major, w wide) and size.
-pub fn screen_frame() -> Option<(Vec<u8>, i32, i32)> {
-    let guard = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().map(|c| (c.px.clone(), c.w, c.h))
-}
-
 // --- Live view, for a paired computer ---------------------------------------
 
 /// Live view asked for by the computer: 0 none, 1 asked (the app starts it next tick), 2 running,
@@ -1376,20 +1321,6 @@ mod tests {
             hmac_hex(&kindle_key, &[b"grimoire-pair-v1:", b"session"]),
             hmac_hex(&client_key, &[b"grimoire-pair-v1:", b"session"])
         );
-    }
-
-    #[test]
-    fn the_mirror_keeps_a_half_size_screen_while_watched() {
-        let mut screen = Canvas::default();
-        crate::canvas::canvas_init(&mut screen, 4, 4);
-        for b in screen.px.iter_mut() {
-            *b = 90;
-        }
-        note_mirror_request(1_000);
-        publish_screen(&screen, 1_000);
-        let (px, w, h) = screen_frame().expect("a frame");
-        assert_eq!((w, h), (2, 2));
-        assert_eq!(px, vec![90; 4]);
     }
 
     #[test]
