@@ -1540,6 +1540,11 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     told_on(&mut fails, DESIGN, sending, HTTPD, "if with(|s| s.upload.link.as_ref().is_some_and(|l| peer.is_none_or(|p| p == l.peer))) { upload_end(UploadEnd::Forgotten); }");
     told_on(&mut fails, DESIGN, "A PDF that comes in whole from a computer no longer paired is refused (401)", HTTPD, "let Some(peer_name) = crate::link::peer_name(&peer) else {");
     gone(&mut fails, HTTPD, r#"unwrap_or_else(|| "Napture".to_string())"#);
+    // (a_forget_drops_the_computers_renders tests it)
+    let renders_go = "its renders (those queued closed unanswered, the children making the others killed: `link_renders_drop`";
+    told_on(&mut fails, DESIGN, renders_go, HTTPD, "link_renders_drop(peer); link_held_drop(peer, \"its computer was forgotten\");");
+    told_on(&mut fails, DESIGN, renders_go, HTTPD, "link_renders_drop(None); link_held_drop(None, \"the link went off\");");
+    told_on(&mut fails, DESIGN, renders_go, HTTPD, "s.child_peer[slot as usize] = s.cl[next].link_peer.clone();");
     // no copy of a key left in freed memory (no_link_key_is_left_in_freed_memory tests it)
     let freed = "a paired computer's key is zeroed when its entry goes (`Peer`'s Drop) and is never cloned";
     told_on(&mut fails, DESIGN, freed, LINK, "impl Drop for Peer { fn drop(&mut self) { zero(&mut self.key); } }");

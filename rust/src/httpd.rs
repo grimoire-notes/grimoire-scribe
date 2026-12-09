@@ -422,6 +422,8 @@ struct State {
     seq: u32,
     children: [libc::pid_t; MAX_CHILDREN],
     child_download: [Option<usize>; MAX_CHILDREN],
+    /// the paired computer each render child answers (link_peer), None for Share's
+    child_peer: [Option<String>; MAX_CHILDREN],
     /// the upload under way (issue #175)
     upload: Upload,
     /// the Share page's token, while Share keeps the server (a new one each time it opens; never logged or stored)
@@ -459,6 +461,7 @@ impl Default for State {
             seq: 0,
             children: [0; MAX_CHILDREN],
             child_download: [None; MAX_CHILDREN],
+            child_peer: [const { None }; MAX_CHILDREN],
             upload: Upload::default(),
             token: None,
             post: false,
@@ -513,6 +516,7 @@ fn reap_children() {
             with(|s| {
                 s.children[i] = 0;
                 s.child_download[i] = None;
+                s.child_peer[i] = None;
             });
         }
     }
@@ -614,6 +618,7 @@ pub fn httpd_release(owner: u32) {
         if upload_is_link() {
             upload_end(UploadEnd::LinkOff);
         }
+        link_renders_drop(None);
         link_held_drop(None, "the link went off");
         link_live_end(None);
         crate::link::watch_drop(None);
@@ -2932,11 +2937,39 @@ fn link_held_tick(now: u32) {
 }
 
 /// A paired computer was forgotten (None: every one): what it had under way here ends.
+/// A paired computer's renders (None: every computer's) go: the queued ones are closed unanswered, and the children
+/// making its others are killed (SIGKILL: a render child keeps the stop handler it was forked with, which only sets
+/// a flag; reap_children waits for them). Share's renders go on.
+fn link_renders_drop(peer: Option<&str>) {
+    let its = |p: &Option<String>| p.as_deref().is_some_and(|p| peer.is_none_or(|q| q == p));
+    let mut queued = 0;
+    for i in 0..MAX_CLIENTS {
+        if with(|s| s.cl[i].st == ClientState::Queued && its(&s.cl[i].link_peer)) {
+            client_close(i);
+            queued += 1;
+        }
+    }
+    let mut running = 0;
+    for i in 0..MAX_CHILDREN {
+        let pid = with(|s| if its(&s.child_peer[i]) { s.children[i] } else { 0 });
+        if pid > 0 {
+            // SAFETY: SIGKILL to a render child this process forked and has not reaped (children[i] > 0).
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            with(|s| s.child_peer[i] = None);
+            running += 1;
+        }
+    }
+    if queued + running > 0 {
+        qlog!("link: %d queued and %d running render(s) of a paired computer dropped", queued, running);
+    }
+}
+
 pub(crate) fn link_forgotten(peer: Option<&str>) {
     // (a PDF it is still sending ends now, answered as a computer no longer paired is; one that waits for the yes goes)
     if with(|s| s.upload.link.as_ref().is_some_and(|l| peer.is_none_or(|p| p == l.peer))) {
         upload_end(UploadEnd::Forgotten);
     }
+    link_renders_drop(peer);
     link_held_drop(peer, "its computer was forgotten");
     link_live_end(peer);
 }
@@ -3595,6 +3628,7 @@ fn start_renders() {
             with(|s| {
                 s.children[slot as usize] = pid;
                 s.child_download[slot as usize] = d;
+                s.child_peer[slot as usize] = s.cl[next].link_peer.clone();
             });
             client_close(next); // the child owns the connection now
             continue;
@@ -4462,6 +4496,80 @@ mod tests {
         let out = finished(&b);
         assert!(out.starts_with("HTTP/1.0 500 "), "{out}");
         state_reset();
+    }
+
+    /// A forgotten computer's renders go: those queued are closed unanswered and the children making its others are
+    /// killed, while another computer's queued render and Share's go on; the link going off drops every computer's.
+    #[test]
+    fn a_forget_drops_the_computers_renders() {
+        use std::io::Read;
+        use std::os::unix::io::IntoRawFd;
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-linkdrop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("root");
+        crate::store::store_init(dir.to_str().expect("root"));
+        let mut nb = NotebookInfo::default();
+        assert_eq!(crate::store::store_create("Pages", "", crate::paper::PAPER_BLANK, &mut nb), 0);
+        let page = format!("/link/notebook/{}/page/1.png", nb.id.as_str());
+        let (a, b) = ("5a".repeat(8), "6b".repeat(8));
+        crate::link::test_device();
+        crate::link::test_pair(&a, [5u8; 32]);
+        crate::link::test_pair(&b, [6u8; 32]);
+        let empty = crate::sha256::hex32(&crate::sha256::sha256(b""));
+        let mut n = 0;
+        // a render of computer (id, key) asked on connection c: handled (checked and queued), its connection's far end
+        let mut ask = |c: usize, id: &str, key: [u8; 32]| {
+            n += 1;
+            let nonce = format!("drop-nonce-{n:03}");
+            let ts = crate::link::test_now_s();
+            let sig = crate::link::test_sign(&key, "GET", &page, ts, &nonce, &empty);
+            let req = format!("GET {page} HTTP/1.1\r\nHost: 10.0.0.2:8765\r\nX-Grimoire-Id: {id}\r\nX-Grimoire-Ts: {ts}\r\nX-Grimoire-Nonce: {nonce}\r\nX-Grimoire-Sig: {sig}\r\n\r\n");
+            let (mine, theirs) = std::os::unix::net::UnixStream::pair().expect("pair");
+            theirs.set_read_timeout(Some(std::time::Duration::from_secs(10))).expect("timeout");
+            with(|s| {
+                s.owners = HTTPD_LINK | HTTPD_SHARE;
+                s.cl[c] = Client { st: ClientState::Reading, fd: mine.into_raw_fd(), seq: n, t0: now_ms(), ..Client::new() };
+                s.cl[c].req[..req.len()].copy_from_slice(req.as_bytes());
+                s.cl[c].reqlen = req.len();
+            });
+            handle_request(c);
+            assert_eq!(with(|s| s.cl[c].st), ClientState::Queued);
+            theirs
+        };
+        let read = |theirs: &mut std::os::unix::net::UnixStream| {
+            let mut got = Vec::new();
+            let _ = theirs.read_to_end(&mut got);
+            got
+        };
+        // (renders as slow as the Kindle's, so that both children are still making A's when it is forgotten)
+        std::env::set_var("GRIMOIRE_HTTPD_DELAY_MS", "5000");
+        let mut running = [ask(0, &a, [5u8; 32]), ask(1, &a, [5u8; 32])];
+        start_renders();
+        let pids = with(|s| s.children);
+        assert!(pids.iter().all(|&p| p > 0));
+        std::env::remove_var("GRIMOIRE_HTTPD_DELAY_MS");
+        let mut queued_a = ask(2, &a, [5u8; 32]);
+        let _queued_b = ask(3, &b, [6u8; 32]);
+        // and one of Share's, queued
+        with(|s| s.cl[4] = Client { st: ClientState::Queued, fd: -1, seq: 99, ..Client::new() });
+        let t0 = std::time::Instant::now();
+        assert!(crate::link::forget(&crate::link::PeerId(a.clone())));
+        assert_eq!(with(|s| (s.cl[2].st, s.cl[3].st, s.cl[4].st)), (ClientState::Free, ClientState::Queued, ClientState::Queued));
+        assert!(read(&mut queued_a).is_empty(), "closed unanswered");
+        for (i, pid) in pids.iter().enumerate() {
+            let mut status = 0;
+            // SAFETY: waitpid on a render child forked above.
+            assert_eq!(unsafe { libc::waitpid(*pid, &mut status, 0) }, *pid);
+            assert!(libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGKILL, "child {i}: {status:#x}");
+            assert!(read(&mut running[i]).is_empty());
+            with(|s| s.children[i] = 0);
+        }
+        assert!(t0.elapsed() < std::time::Duration::from_secs(3), "killed, not waited for");
+        // the link off: every computer's queued render goes; Share's stays
+        httpd_release(HTTPD_LINK);
+        assert_eq!(with(|s| (s.cl[3].st, s.cl[4].st)), (ClientState::Free, ClientState::Queued));
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A POST to a /link route is checked as a GET is: a route's own words spelled with an escape are refused (400,
