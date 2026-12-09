@@ -989,6 +989,7 @@ fn ask_event(a: &mut App, ev: &InEvent) {
     if on_x && down.is_none() {
         // Share's X stays live: Cancel, then Share closes. A refusal, so it waits for nothing (a tap that came down as
         // the question appeared counts): a question that comes again after every answer cannot keep Share open.
+        crate::library::library_take_apps_return(a); // (an X: closed completely, not back to the All apps page)
         ask_answer(a, false);
         let back = back_screen(a);
         return app_switch(a, back);
@@ -1034,6 +1035,7 @@ fn invite(a: &mut App) {
 /// switch to SCR_SHARE (returns to prev_scr). While Live view is on, Share opens its pairing card
 /// directly, the same card the Live view button shows.
 pub fn share_open(a: &mut App) {
+    crate::library::library_take_apps_return(a); // (the All apps page's tile sets it again: library.rs home_app)
     crate::library::library_app_used(a, 1);
     if live_on() {
         s(a).wifi_open = false;
@@ -1050,6 +1052,7 @@ pub fn share_open(a: &mut App) {
 
 /// the same, as Live view's pairing card
 pub fn share_open_live(a: &mut App) {
+    crate::library::library_take_apps_return(a);
     s(a).pairings = httpd_live_pairings();
     s(a).viewers = live_viewers();
     invite(a);
@@ -1247,10 +1250,13 @@ pub fn share_event(a: &mut App, ev: &InEvent) {
         draw(a);
         app_invalidate_all(a, RefreshMode::Ui);
     } else if h.id == H_DONE {
+        // (the X closes it completely, to where it was opened from even after the All apps page: apps_return)
+        crate::library::library_take_apps_return(a);
         app_switch(a, back);
     } else if h.id == H_LIVE {
         live_view_open(a);
     } else if h.id == H_STOP {
+        crate::library::library_take_apps_return(a);
         app_switch(a, back);
         live_view_stop(a, true);
     } else if h.id == H_RETRY {
@@ -1279,7 +1285,9 @@ pub fn share_back(a: &mut App) -> bool {
         app_invalidate_all(a, RefreshMode::Ui);
         return true;
     }
+    // (back to the All apps page when Share was opened from it: library.rs apps_return)
     let ret = s(a).ret;
+    let to_apps = crate::library::library_take_apps_return(a) && matches!(ret, ScreenId::Share | ScreenId::Library);
     app_switch(
         a,
         if ret == ScreenId::Share {
@@ -1288,6 +1296,7 @@ pub fn share_back(a: &mut App) -> bool {
             ret
         },
     );
+    crate::library::library_back_to_apps(a, to_apps);
     true
 }
 
@@ -1332,6 +1341,7 @@ pub fn share_tick(a: &mut App, now: u32) {
         if httpd_live_pairings() != s(a).pairings {
             // A browser paired: the card's work is done (app.c says who is watching once its stream
             // starts).
+            crate::library::library_take_apps_return(a);
             let ret = s(a).ret;
             app_switch(
                 a,

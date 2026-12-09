@@ -1041,7 +1041,11 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
         if !APP_LEAVE_ACTIONS.contains(&action) {
             return false;
         }
+        // Back returns to the All apps page when the app was launched from there (2.4, the owner: "yes apps tiles
+        // should return to apps"; library.rs apps_return); Home goes home.
+        let to_apps = action == SHORTCUT_BACK && crate::library::library_take_apps_return(a);
         crate::apphost::apphost_close(a);
+        crate::library::library_back_to_apps(a, to_apps);
         return true;
     }
     if action == SHORTCUT_STATUS {

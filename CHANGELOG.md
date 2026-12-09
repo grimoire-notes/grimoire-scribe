@@ -169,9 +169,11 @@
   zoomed out) no longer keeps a lighter strip above and below the toolbar, nor where a menu, card or toast stood. The
   desk is a fine even pattern of black and white dots now, a light gray much like before, which the screen draws the
   same way however it is refreshed, so nothing can leave a strip on it and nothing flashes for it (#430).
-- Back from About and What's new opened on the Apps page returns to the Apps page (Back, Esc or the device's Back),
-  where About's Back went to Settings and What's new's Esc to the Library. Settings > System > About's Back is still
-  Settings, and the X still closes either.
+- Back from what the Apps page opens returns to the Apps page (Back, Esc or the device's Back): About and What's new,
+  where About's Back went to Settings and What's new's Esc to the Library, and the tiles, Files (its Back at its top
+  folder), Share, the Package Store and installed apps, which went back to the Library. Opened from the home row, a
+  shortcut or Settings, each goes back where it did; Settings > System > About's Back is still Settings. An X still
+  closes completely, and an app's Home or the two-finger swipe still goes home.
 - **Swipe the Library and Files** (#440): one finger swiped left across the Library's covers turns to the next page,
   swiped right to the previous one, as the arrows under them do; Files turns across its list the same way, upright
   and sideways. Past the last page or before the first, nothing happens. These are the swipes that turn a notebook's
