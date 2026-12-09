@@ -234,6 +234,9 @@ struct Client {
     /// a Queued render's request as handle_request read it: the child (or, with no fork, start_renders) answers
     /// this, the value it was classified by, and never reads the request again
     target: Target,
+    /// a paired computer's render (linkhttp::link_render) whose signature handle_request checked before queueing it:
+    /// that computer's id (its nonce is spent, so where it is answered it is not checked again)
+    link_peer: Option<String>,
 }
 impl Client {
     fn new() -> Client {
@@ -249,6 +252,7 @@ impl Client {
             download: None,
             drain: false,
             target: Target::default(),
+            link_peer: None,
         }
     }
 }
@@ -3282,6 +3286,22 @@ fn handle_request(c: usize) {
         // (a route's own words spelled with %-escapes: one spelling of each route is answered)
         return respond_text(400, "bad path");
     }
+    if linkhttp::link_render(&t.path) {
+        // A paired computer's page or cover render: checked here, in the UI process (the link on, the signature),
+        // then queued for a render child with its caps, as Share's renders are; never rendered here.
+        if owners() & HTTPD_LINK == 0 {
+            route(&t); // (refused: the link is off)
+            return;
+        }
+        let method: &[u8] = if post { b"POST" } else { b"GET" };
+        let Some(peer) = linkhttp::link_signed(&req, &path, method) else { return };
+        with(|s| {
+            s.cl[c].link_peer = Some(peer);
+            s.cl[c].target = t;
+            s.cl[c].st = ClientState::Queued;
+        });
+        return;
+    }
     if heavy(&t.path) && owners() & HTTPD_SHARE == 0 {
         route(&t); // (refused: no render for it)
         return;
@@ -4292,6 +4312,31 @@ mod tests {
         let (got, out) = answer(&signed_head("POST", "/link/send", &hash, "n0nce-four", &format!("{body}Content-Length: 8\r\nX-Grimoire-Name: a.pdf\r\nX-Grimoire-Name: b.pdf\r\n")));
         assert!(got.is_none() && out.starts_with(b"HTTP/1.0 400 "), "{}", String::from_utf8_lossy(&out));
         state_reset();
+    }
+
+    /// A paired computer's page, and a cover with no stored thumbnail, are renders: the UI process checks the
+    /// signature and queues them for a render child (their nonce spent there), and never renders them itself. An
+    /// unsigned one, or one while the link is off, is answered at once and not queued.
+    #[test]
+    fn a_link_render_is_checked_here_and_rendered_in_a_child() {
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-linkrender-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("root");
+        crate::store::store_init(dir.to_str().expect("root"));
+        for (n, path) in ["/link/notebook/abc/page/1.png", "/link/notebook/abc/thumb.png"].iter().enumerate() {
+            let req = signed_head("GET", path, &crate::sha256::hex32(&crate::sha256::sha256(b"")), &format!("render-nonce-{n}"), "");
+            let out = handled_as(HTTPD_LINK, &req);
+            let (st, peer, target) = with(|s| (s.cl[0].st, s.cl[0].link_peer.clone(), s.cl[0].target.path.clone()));
+            assert_eq!((st, peer.as_deref(), target.as_slice()), (ClientState::Queued, Some("5a5a5a5a5a5a5a5a"), path.as_bytes()), "{}", String::from_utf8_lossy(&out));
+            // the same request again: its nonce is spent
+            let out = handled_as(HTTPD_LINK, &req);
+            assert!(out.starts_with(b"HTTP/1.0 401 "), "{}", String::from_utf8_lossy(&out));
+            let out = handled_as(HTTPD_SHARE, &signed_head("GET", path, "", &format!("off-nonce-{n}"), ""));
+            assert!(out.starts_with(b"HTTP/1.0 403 ") && with(|s| s.cl[0].st) != ClientState::Queued, "{}", String::from_utf8_lossy(&out));
+        }
+        assert!(!linkhttp::link_render(b"/link/manifest") && !linkhttp::link_render(b"/link/folder/a/face.png"));
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The log never shows a folder's name, Live view's codes or a link's query, however the target is spelled: a link

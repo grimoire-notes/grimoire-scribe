@@ -92,21 +92,7 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
         return;
     }
 
-    // (each signed header there once and short enough to read: one there twice is refused, never read as the first)
-    let (Ok(Some(id)), Ok(Some(ts)), Ok(Some(nonce)), Ok(Some(sig))) = (
-        header_one(req, "X-Grimoire-Id", 80),
-        header_one(req, "X-Grimoire-Ts", 32),
-        header_one(req, "X-Grimoire-Nonce", 129),
-        header_one(req, "X-Grimoire-Sig", 129),
-    ) else {
-        return respond_text(401, "unauthorized");
-    };
-    let peer = String::from_utf8_lossy(&id).into_owned();
-    if !crate::link::verify_signature(&peer, method, signed_path, &ts, &nonce, b"", &sig) {
-        return respond_text(401, "unauthorized");
-    }
-    // (the Library's change events go to the address a paired computer's signed request came from)
-    link_peer_verified();
+    let Some(peer) = link_signed(req, signed_path, method) else { return };
 
     if path == b"/link/ping" {
         // A computer that found this address by discovery asks it to prove the pairing key before
@@ -227,6 +213,47 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
     respond_text(404, tr("not found"));
 }
 
+/// A signed /link request's check (every route but the pairing's): its signed headers, each there once, and its
+/// signature over the method, the request target as it came and the timestamp and nonce; the computer's id, or None
+/// once it is answered 401 here. A render the UI process checked before it queued it (`link_peer`, httpd's
+/// handle_request) is not checked again where it is answered: its nonce is spent.
+pub(super) fn link_signed(req: &[u8], signed_path: &[u8], method: &[u8]) -> Option<String> {
+    if let Some(peer) = with(|s| s.cl[s.cur].link_peer.clone()) {
+        return Some(peer);
+    }
+    // (each signed header there once and short enough to read: one there twice is refused, never read as the first)
+    let (Ok(Some(id)), Ok(Some(ts)), Ok(Some(nonce)), Ok(Some(sig))) = (
+        header_one(req, "X-Grimoire-Id", 80),
+        header_one(req, "X-Grimoire-Ts", 32),
+        header_one(req, "X-Grimoire-Nonce", 129),
+        header_one(req, "X-Grimoire-Sig", 129),
+    ) else {
+        respond_text(401, "unauthorized");
+        return None;
+    };
+    let peer = String::from_utf8_lossy(&id).into_owned();
+    if !crate::link::verify_signature(&peer, method, signed_path, &ts, &nonce, b"", &sig) {
+        respond_text(401, "unauthorized");
+        return None;
+    }
+    // (the Library's change events go to the address a paired computer's signed request came from)
+    link_peer_verified();
+    Some(peer)
+}
+
+/// Whether a /link request is a render, answered by a forked child with its caps as Share's renders are (httpd's
+/// queue, two at a time): a page, and a cover the notebook has no stored thumbnail for (that one renders its first
+/// page). `path` is the decoded path.
+pub(super) fn link_render(path: &[u8]) -> bool {
+    let Some(rest) = path.strip_prefix(b"/link/notebook/") else { return false };
+    let Some(slash) = rest.iter().position(|&b| b == b'/') else { return false };
+    let (id, tail) = (&rest[..slash], &rest[slash..]);
+    if tail.starts_with(b"/page/") && tail.ends_with(b".png") {
+        return true;
+    }
+    tail == b"/thumb.png" && crate::store::store_thumb_stamp(&String::from_utf8_lossy(id)) == 0
+}
+
 /// The notebooks a paired computer may read: the same listing /api/list.json serves, with the
 /// field names the computer reads.
 fn link_manifest() {
@@ -305,6 +332,9 @@ fn link_notebook(rest: &[u8]) {
                 }
                 None => respond_text(500, "encode failed"),
             }
+        } else if !with(|s| s.child_response || s.export_here) {
+            // (no stored thumbnail any more: a render is a child's, never the UI process's; the computer asks again)
+            respond_text(503, "no thumbnail yet");
         } else if export_page_png(&nb, 0, dpi(), &mut b) == 0 {
             respond(200, "image/png", &b, None);
         } else {
@@ -317,6 +347,10 @@ fn link_notebook(rest: &[u8]) {
         let page = String::from_utf8_lossy(number).parse::<i32>().unwrap_or(0);
         if page < 1 || page > nb.npages() {
             return respond_text(404, tr("not found"));
+        }
+        if !with(|s| s.child_response || s.export_here) {
+            // (handle_request queues every page for a render child: this is never the UI process's work)
+            return respond_text(503, "busy");
         }
         let mut b = Buf::default();
         if export_page_png(&nb, page - 1, dpi(), &mut b) == 0 {
