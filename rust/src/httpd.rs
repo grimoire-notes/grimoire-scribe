@@ -237,6 +237,12 @@ struct Client {
     /// a paired computer's render (linkhttp::link_render) whose signature handle_request checked before queueing it:
     /// that computer's id (its nonce is spent, so where it is answered it is not checked again)
     link_peer: Option<String>,
+    /// when it was accepted (its head must be in by HEAD_TOTAL_MS from then)
+    born: u32,
+    /// when its head's first byte came (the rest must follow within HEAD_DEADLINE_MS)
+    head_from: Option<u32>,
+    /// the address it came from (at most PER_ADDR_SLOW of one address's connections read a head slowly)
+    addr: Option<Ipv4Addr>,
 }
 impl Client {
     fn new() -> Client {
@@ -253,9 +259,23 @@ impl Client {
             drain: false,
             target: Target::default(),
             link_peer: None,
+            born: 0,
+            head_from: None,
+            addr: None,
         }
     }
 }
+
+/// How long a request's head may take from its first byte to its blank line. A browser sends it at once; a
+/// connection that drips it a byte at a time is closed, however steady the drip.
+const HEAD_DEADLINE_MS: i32 = 10_000;
+/// How long a connection may go from its accept without a whole head, bytes or none (a browser's spare connection
+/// waits this long at most).
+const HEAD_TOTAL_MS: i32 = 30_000;
+/// A connection reading its head this long is slow: one address keeps at most PER_ADDR_SLOW of those (a new one
+/// closes its oldest), and a full table makes room by closing the oldest of them.
+const HEAD_SLOW_MS: i32 = 1_000;
+const PER_ADDR_SLOW: usize = 4;
 
 /// A request's target read once (target_read): `path` is the path with its %-escapes decoded, the one value that
 /// decides whether a render child answers the request (heavy), what the log shows and what route answers, in the UI
@@ -3279,6 +3299,11 @@ fn handle_request(c: usize) {
     });
     let req = cur_req();
     let Some((method, path)) = scan_request_line(&req) else { return respond_text(400, "bad request") };
+    // The link alone keeps the server (Settings > Link to Napture on, no Share screen, no Live view): only its own
+    // routes are answered, so nothing else is there to reach on the network meanwhile.
+    if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 && !path.starts_with(b"/link/") {
+        return respond_text(404, tr("not found"));
+    }
     let head = method == b"HEAD";
     with(|s| s.head = head);
     if method == b"POST" && path == b"/live/key" {
@@ -3470,6 +3495,7 @@ fn accept_new(now: u32) {
     loop {
         let mut c: Option<usize> = None;
         let mut idle: Option<usize> = None;
+        let mut slow: Option<usize> = None;
         with(|s| {
             for i in 0..MAX_CLIENTS {
                 let k = &s.cl[i];
@@ -3481,9 +3507,16 @@ fn accept_new(now: u32) {
                     && idle.is_none_or(|j| k.t0 < s.cl[j].t0)
                 {
                     idle = Some(i);
+                } else if k.st == ClientState::Reading
+                    && ms_since(now, k.born) > HEAD_SLOW_MS
+                    && slow.is_none_or(|j| ms_since(now, k.born) > ms_since(now, s.cl[j].born))
+                {
+                    slow = Some(i);
                 }
             }
         });
+        // (a full table makes room: a spare connection that said nothing first, else the oldest slow head)
+        let idle = idle.or(slow);
         let listen = with(|s| s.listen);
         let c = match c {
             Some(c) => c,
@@ -3518,17 +3551,37 @@ fn accept_new(now: u32) {
                 );
             }
         }
+        let addr = peer_ipv4(fd);
         with(|s| {
             s.seq = s.seq.wrapping_add(1);
             let seq = s.seq;
-            s.cl[c] = Client { st: ClientState::Reading, fd, t0: now, seq, ..Client::new() };
+            s.cl[c] = Client { st: ClientState::Reading, fd, t0: now, seq, born: now, addr, ..Client::new() };
         });
+        // One address keeps at most PER_ADDR_SLOW connections reading a head slowly: past that its oldest goes, so
+        // one machine cannot hold the table with heads it never finishes.
+        let crowd: Vec<usize> = with(|s| {
+            let mut v: Vec<usize> = (0..MAX_CLIENTS)
+                .filter(|&i| {
+                    let k = &s.cl[i];
+                    i != c && k.st == ClientState::Reading && addr.is_some() && k.addr == addr && ms_since(now, k.born) > HEAD_SLOW_MS
+                })
+                .collect();
+            v.sort_by_key(|&i| std::cmp::Reverse(ms_since(now, s.cl[i].born)));
+            v
+        });
+        for &old in crowd.iter().take(crowd.len().saturating_sub(PER_ADDR_SLOW - 1)) {
+            client_close(old);
+        }
     }
 }
 
 fn client_read(c: usize, now: u32) {
-    if ms_since(now, with(|s| s.cl[c].t0)) > 30000 {
+    let (t0, born, head_from) = with(|s| (s.cl[c].t0, s.cl[c].born, s.cl[c].head_from));
+    if ms_since(now, t0) > 30000 {
         return client_close(c); // said nothing (more) for 30 s
+    }
+    if ms_since(now, born) > HEAD_TOTAL_MS || head_from.is_some_and(|f| ms_since(now, f) > HEAD_DEADLINE_MS) {
+        return client_close(c); // its head took too long, however steadily it came
     }
     let (r, e) = with(|s| {
         let k = &mut s.cl[c];
@@ -3549,6 +3602,7 @@ fn client_read(c: usize, now: u32) {
         k.reqlen += r as usize;
         k.req[k.reqlen] = 0;
         k.t0 = now;
+        k.head_from.get_or_insert(now);
         let req = cbytes(&k.req[..k.reqlen]);
         (contains(req, b"\r\n\r\n") || contains(req, b"\n\n"), k.reqlen >= k.req.len() - 1)
     });
@@ -4364,6 +4418,91 @@ mod tests {
         assert!(!linkhttp::link_render(b"/link/manifest") && !linkhttp::link_render(b"/link/folder/a/face.png"));
         state_reset();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A head must come whole: a connection is closed 10 s after its first byte, or 30 s after it was accepted,
+    /// without its blank line, however steadily it drips. One address keeps at most four slow heads (a fifth closes
+    /// its oldest), and a full table makes room by closing the oldest slow head.
+    #[test]
+    fn heads_have_a_deadline_and_one_address_cannot_hold_the_table() {
+        use std::os::fd::AsRawFd;
+        state_reset();
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        l.set_nonblocking(true).expect("nonblocking");
+        let at = l.local_addr().expect("address");
+        with(|s| {
+            s.listen = l.as_raw_fd();
+            s.owners = HTTPD_SHARE;
+        });
+        let reading = || with(|s| (0..MAX_CLIENTS).filter(|&i| s.cl[i].st == ClientState::Reading).collect::<Vec<_>>());
+        let close_all = || {
+            for i in 0..MAX_CLIENTS {
+                client_close(i);
+            }
+        };
+        // its first byte came at 1 s: 10 s later it is still read, a moment after that it is closed
+        let _a = std::net::TcpStream::connect(at).expect("connect");
+        accept_new(1_000);
+        let c = reading()[0];
+        assert!(with(|s| s.cl[c].addr) == Some(Ipv4Addr::LOCALHOST));
+        with(|s| s.cl[c].head_from = Some(1_000));
+        with(|s| s.cl[c].t0 = 11_000);
+        client_read(c, 11_000);
+        assert_eq!(with(|s| s.cl[c].st), ClientState::Reading);
+        with(|s| s.cl[c].t0 = 11_001);
+        client_read(c, 11_001);
+        assert_eq!(with(|s| s.cl[c].st), ClientState::Free, "a head dripped past its deadline");
+        // no blank line 30 s after the accept, whatever came meanwhile
+        let _b = std::net::TcpStream::connect(at).expect("connect");
+        accept_new(1_000);
+        let c = reading()[0];
+        with(|s| s.cl[c].t0 = 31_000);
+        client_read(c, 31_000);
+        assert_eq!(with(|s| s.cl[c].st), ClientState::Reading);
+        with(|s| s.cl[c].t0 = 31_001);
+        client_read(c, 31_001);
+        assert_eq!(with(|s| s.cl[c].st), ClientState::Free, "no head 30 s after the accept");
+        // one address: four slow heads, and a fifth connection closes the oldest
+        let streams: Vec<_> = (0..4).map(|_| std::net::TcpStream::connect(at).expect("connect")).collect();
+        accept_new(0);
+        assert_eq!(reading().len(), 4);
+        let oldest = reading()[0];
+        with(|s| s.cl[oldest].born = u32::MAX - 500);
+        let _e = std::net::TcpStream::connect(at).expect("connect");
+        accept_new(2_000);
+        let now_reading = reading();
+        assert_eq!(now_reading.len(), 4, "at most four of one address's heads");
+        assert!(with(|s| s.cl[oldest].st != ClientState::Reading || s.cl[oldest].born == 2_000), "its oldest went");
+        drop(streams);
+        close_all();
+        // a full table of slow heads from many addresses: the oldest goes for a new connection
+        with(|s| {
+            for i in 0..MAX_CLIENTS {
+                s.cl[i] = Client { st: ClientState::Reading, fd: -1, reqlen: 3, t0: 4_000, born: 1_000, addr: Some(Ipv4Addr::new(10, 0, 0, i as u8)), ..Client::new() };
+            }
+            s.cl[7].born = 500;
+        });
+        let _f = std::net::TcpStream::connect(at).expect("connect");
+        accept_new(5_000);
+        assert_eq!(with(|s| (s.cl[7].born, s.cl[7].fd >= 0)), (5_000, true), "the oldest slow head made room");
+        close_all();
+        with(|s| s.listen = -1);
+        state_reset();
+    }
+
+    /// While the link alone keeps the server only /link/ is answered: Share's pages, the fonts and Live view's
+    /// page are not there to reach.
+    #[test]
+    fn the_link_alone_answers_only_link_routes() {
+        let get = |owners: u32, path: &str| handled_as(owners, &format!("GET {path} HTTP/1.1\r\nHost: 10.0.0.2:8765\r\n\r\n"));
+        for path in ["/", "/api/list.json", "/font/a.woff2", "/live", "/icon.svg", "/nb/abc/1.png"] {
+            let out = get(HTTPD_LINK, path);
+            assert!(out.starts_with(b"HTTP/1.0 404 "), "{path}: {}", String::from_utf8_lossy(&out));
+        }
+        assert!(get(HTTPD_LINK, "/link/manifest").starts_with(b"HTTP/1.0 401 "), "the link's own: signed");
+        assert!(get(HTTPD_LINK | HTTPD_LIVE, "/live").starts_with(b"HTTP/1.0 200 "), "Live view's own while it runs");
+        assert!(get(HTTPD_LINK | HTTPD_SHARE, "/icon.svg").starts_with(b"HTTP/1.0 200 "), "Share's while it is open");
+        state_reset();
     }
 
     /// The log never shows a folder's name, Live view's codes or a link's query, however the target is spelled: a link

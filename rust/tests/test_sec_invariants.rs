@@ -1190,7 +1190,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on(&mut fails, DESIGN, pages, HTTPD, "if !host_ok(&req) {");
     told_on(&mut fails, DESIGN, pages, HTTPD, "const MAX_CLIENTS: usize = 16;");
     told_on(&mut fails, DESIGN, pages, HTTPD, "req: [u8; 4096],");
-    told_on(&mut fails, DESIGN, pages, HTTPD, "if ms_since(now, with(|s| s.cl[c].t0)) > 30000 { return client_close(c); // said nothing (more) for 30 s");
+    told_on(&mut fails, DESIGN, pages, HTTPD, "if ms_since(now, t0) > 30000 { return client_close(c); // said nothing (more) for 30 s");
     told_on(&mut fails, DESIGN, pages, HTTPD, "const MAX_CHILDREN: usize = 2;");
     told_on(&mut fails, DESIGN, pages, HTTPD, "if st == ClientState::Queued && ms_since(now, t0) > 120000 {");
     let one = "a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too";
