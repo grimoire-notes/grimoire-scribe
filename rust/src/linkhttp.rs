@@ -184,6 +184,15 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
             if name.is_empty() || name.len() > 256 || name.bytes().any(|b| b < 0x20 || b == 0x7f) {
                 return respond_text(400, "bad folder");
             }
+            // (a face only for a folder the Library has: the manifest's list, kept up to date by its generation)
+            if !folder_known(&name) {
+                return respond_text(404, "no such folder");
+            }
+            if !with(|s| s.child_response || s.export_here) {
+                // (handle_request queues every face for a render child: drawing and encoding it is never the UI
+                // process's work)
+                return respond_text(503, "busy");
+            }
             let icon = crate::store::store_folder_look(&name).icon;
             if let Some(canvas) = crate::library::folder_icon_canvas(&icon, 360, 480) {
                 if let Some(png) = png_to_mem(&canvas) {
@@ -232,30 +241,143 @@ pub(super) fn link_signed(req: &[u8], signed_path: &[u8], method: &[u8]) -> Opti
 }
 
 /// Whether a /link request is a render, answered by a forked child with its caps as Share's renders are (httpd's
-/// queue, two at a time): a page, and a cover the notebook has no stored thumbnail for (that one renders its first
-/// page). `path` is the decoded path.
+/// queue, two at a time): a page, a cover (its stored thumbnail encoded, or its first page rendered when it has
+/// none) and a folder's face (drawn and encoded), each of a notebook or folder the Library has; one it has not is
+/// answered 404 in the UI process, which costs no render. `path` is the decoded path.
 pub(super) fn link_render(path: &[u8]) -> bool {
+    if let Some(name) = path.strip_prefix(b"/link/folder/").and_then(|rest| rest.strip_suffix(b"/face.png")) {
+        return folder_known(&String::from_utf8_lossy(name));
+    }
     let Some(rest) = path.strip_prefix(b"/link/notebook/") else { return false };
     let Some(slash) = rest.iter().position(|&b| b == b'/') else { return false };
     let (id, tail) = (&rest[..slash], &rest[slash..]);
-    if tail.starts_with(b"/page/") && tail.ends_with(b".png") {
-        return true;
-    }
-    tail == b"/thumb.png" && crate::store::store_thumb_stamp(&String::from_utf8_lossy(id)) == 0
+    ((tail.starts_with(b"/page/") && tail.ends_with(b".png")) || tail == b"/thumb.png") && notebook_known(id)
 }
 
-/// The notebooks a paired computer may read: the same listing /api/list.json serves, with the
-/// field names the computer reads.
-fn link_manifest() {
-    let mut nbs: Vec<NotebookInfo> = Vec::new();
-    store_list(&mut nbs);
-    // Every folder, not only the ones a notebook names: the Kindle's home shows empty ones too, and
-    // each carries the icon folder-looks.ini gives it.
+/// What a file's stat says of it: its inode, size and times (all 0 for no file there). Two equal stamps are the
+/// same file as it was.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct Stamp {
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+fn stamp(path: &str) -> Stamp {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(path) {
+        Ok(m) => Stamp { ino: m.ino(), size: m.size(), mtime: (m.mtime(), m.mtime_nsec()), ctime: (m.ctime(), m.ctime_nsec()) },
+        Err(_) => Stamp::default(),
+    }
+}
+
+/// The manifest as last made, and what it was made from. It is made again only when the Library's generation has
+/// moved on (store.rs bumps it at every change of what the Library lists) or one of the files around the notebooks
+/// changed (the notebooks folder, which a notebook made by another process changes; folders.ini; folder-looks.ini),
+/// and then each notebook whose notebook.ini is as it was is taken as it was read: a change reads one notebook, not
+/// every one. A face and a render read its folder and notebook lists.
+#[derive(Default)]
+struct Manifest {
+    made: bool,
+    root: String,
+    generation: u32,
+    around: [Stamp; 3],
+    /// the notebooks as read, in the Library's order (the newest first), and each one's notebook.ini as it was
+    nbs: Vec<NotebookInfo>,
+    stamps: Vec<Stamp>,
+    folders: Vec<String>,
+    json: Vec<u8>,
+}
+
+thread_local! {
+    static MANIFEST: std::cell::RefCell<Manifest> = std::cell::RefCell::new(Manifest::default());
+}
+
+/// How many notebooks the manifest has read (store_load_info) since the process started: what a test counts.
+#[cfg(test)]
+static MANIFEST_READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(test)]
+pub(super) fn manifest_reads() -> u32 {
+    MANIFEST_READS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The manifest, up to date, for `f` to read.
+fn manifest_with<R>(f: impl FnOnce(&Manifest) -> R) -> R {
+    MANIFEST.with(|m| {
+        let mut m = m.borrow_mut();
+        manifest_fresh(&mut m);
+        f(&m)
+    })
+}
+
+fn manifest_fresh(m: &mut Manifest) {
+    let root = crate::store::store_root();
+    let generation = crate::store::library_generation();
+    // (taken before anything is read: a change made meanwhile is seen next time)
+    let around = [stamp(&format!("{root}/notebooks")), stamp(&format!("{root}/folders.ini")), stamp(&format!("{root}/folder-looks.ini"))];
+    if m.made && m.root == root && m.generation == generation && m.around == around {
+        return;
+    }
+    let mut was: Vec<(Stamp, NotebookInfo)> = if m.root == root { std::mem::take(&mut m.stamps).into_iter().zip(std::mem::take(&mut m.nbs)).collect() } else { Vec::new() };
+    let mut list: Vec<(Stamp, NotebookInfo)> = Vec::new();
+    if let Ok(dir) = std::fs::read_dir(format!("{root}/notebooks")) {
+        for e in dir.flatten() {
+            let name = e.file_name();
+            let Some(id) = name.to_str() else { continue };
+            if id.starts_with('.') {
+                continue;
+            }
+            let st = stamp(&format!("{root}/notebooks/{id}/notebook.ini"));
+            match was.iter().position(|(s, nb)| *s == st && st != Stamp::default() && nb.id.as_str() == id) {
+                Some(i) => list.push(was.swap_remove(i)),
+                None => {
+                    // (store_load_info refuses a name that is no notebook's id)
+                    let mut nb = NotebookInfo::default();
+                    #[cfg(test)]
+                    MANIFEST_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if crate::store::store_load_info(id, &mut nb) == 0 {
+                        list.push((st, nb));
+                    }
+                }
+            }
+        }
+    }
+    // (store_list's order: the newest first, then by id)
+    list.sort_by(|a, b| b.1.modified.cmp(&a.1.modified).then_with(|| a.1.id.as_bytes().cmp(b.1.id.as_bytes())));
+    let (stamps, nbs): (Vec<Stamp>, Vec<NotebookInfo>) = list.into_iter().unzip();
+    // Every folder, not only the ones a notebook names: the Kindle's home shows empty ones too, and each carries the
+    // icon folder-looks.ini gives it.
     let mut folders: Vec<String> = Vec::new();
     crate::store::store_list_folders_from(&nbs, &mut folders);
     let looks = crate::store::store_folder_looks();
+    let json = manifest_json(&nbs, &folders, &looks);
+    *m = Manifest { made: true, root, generation, around, nbs, stamps, folders, json };
+}
+
+/// Whether the Library has a folder of exactly this path.
+fn folder_known(path: &str) -> bool {
+    manifest_with(|m| m.folders.iter().any(|f| f == path))
+}
+
+/// Whether the Library has a notebook of this id.
+fn notebook_known(id: &[u8]) -> bool {
+    manifest_with(|m| m.nbs.iter().any(|nb| nb.id.as_bytes() == id))
+}
+
+/// The notebooks a paired computer may read: the same listing /api/list.json serves, with the
+/// field names the computer reads, as last made (`manifest_with`).
+fn link_manifest() {
+    let mut b = Buf::default();
+    manifest_with(|m| buf_append(&mut b, &m.json));
+    respond(200, "application/json", &b, None);
+    buf_free(&mut b);
+}
+
+fn manifest_json(nbs: &[NotebookInfo], folders: &[String], looks: &[(String, crate::store::FolderLook)]) -> Vec<u8> {
     let mut revision: i64 = 0;
-    for nb in &nbs {
+    for nb in nbs {
         revision = revision.max(nb.modified);
     }
     let mut b = Buf::default();
@@ -293,8 +415,9 @@ fn link_manifest() {
         buf_printf!(&mut b, "}");
     }
     buf_printf!(&mut b, "]}");
-    respond(200, "application/json", &b, None);
+    let json = b.data.clone();
     buf_free(&mut b);
+    json
 }
 
 /// `/link/notebook/<id>/thumb.png` and `/link/notebook/<id>/page/<n>.png`, rendered exactly as the
@@ -310,6 +433,11 @@ fn link_notebook(rest: &[u8]) {
         return respond_text(404, "no such notebook");
     }
     if tail == b"/thumb.png" {
+        if !with(|s| s.child_response || s.export_here) {
+            // (handle_request queues every cover for a render child: encoding a stored one, or rendering the first
+            // page for one with none, is never the UI process's work)
+            return respond_text(503, "busy");
+        }
         let mut b = Buf::default();
         let mut t = Canvas::default();
         if store_load_thumb(nb.id.as_str(), &mut t) == 0 {
@@ -322,9 +450,6 @@ fn link_notebook(rest: &[u8]) {
                 }
                 None => respond_text(500, "encode failed"),
             }
-        } else if !with(|s| s.child_response || s.export_here) {
-            // (no stored thumbnail any more: a render is a child's, never the UI process's; the computer asks again)
-            respond_text(503, "no thumbnail yet");
         } else if export_page_png(&nb, 0, dpi(), &mut b) == 0 {
             respond(200, "image/png", &b, None);
         } else {

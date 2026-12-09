@@ -4843,10 +4843,15 @@ computer's, takes nothing of it, and a start removes what a run left there. It k
 waits, even through a sleep (`httpd_link_upload_busy`), but feeds no idle timer as a body coming in does
 (`httpd_link_receiving`): its question comes up only at a quiet moment, which fed input would put off.
 
-A paired computer's pages, and a cover the notebook has no stored thumbnail for, are renders as Share's are: the
-UI process checks the link and the signature (`linkhttp::link_render`, `link_signed`) and queues them for the
-render children with their caps, two at a time, the checked computer going with the request (`link_peer`); none
-renders in the UI process. While the link alone keeps the server (no Share screen, no Live view), only /link/
+A paired computer's pages, covers (a stored thumbnail encoded, or the first page rendered) and folder faces (drawn
+and encoded) are renders as Share's are: the UI process checks the link and the signature (`linkhttp::link_render`,
+`link_signed`) and queues them for the render children with their caps, two at a time, the checked computer going
+with the request (`link_peer`); none renders in the UI process. A face is answered only for a folder the Library
+has, and a page or cover only of a notebook it has; any other is answered 404 at once, with no render. The manifest
+and those lists are made again only when the Library's generation has moved on or the notebooks folder,
+folders.ini or folder-looks.ini changed (a notebook another process made moves no generation on), and then read
+only the notebooks whose notebook.ini changed (`linkhttp::manifest_with`): a change costs the UI process one
+notebook, not the whole Library. While the link alone keeps the server (no Share screen, no Live view), only /link/
 routes are answered; every other route answers 404 until its owner opens.
 
 A connection's head must be whole 10 s after its first byte and 30 s after its accept (`HEAD_DEADLINE_MS`,

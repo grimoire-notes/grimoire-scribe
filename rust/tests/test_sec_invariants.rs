@@ -1485,6 +1485,13 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     let renders = "none renders in the UI process";
     told_on(&mut fails, DESIGN, renders, HTTPD, "if linkhttp::link_render(&t.path) {");
     told_on(&mut fails, DESIGN, renders, LINKHTTP, "if !with(|s| s.child_response || s.export_here) {");
+    // the link's reads on the UI thread (link_reads_cost_the_ui_process_one_notebook_and_no_render tests them)
+    let faces = "A face is answered only for a folder the Library has, and a page or cover only of a notebook it has";
+    told_on(&mut fails, DESIGN, faces, LINKHTTP, "if !folder_known(&name) { return respond_text(404, \"no such folder\"); }");
+    told_on(&mut fails, DESIGN, faces, LINKHTTP, "((tail.starts_with(b\"/page/\") && tail.ends_with(b\".png\")) || tail == b\"/thumb.png\") && notebook_known(id)");
+    let manifest = "only the notebooks whose notebook.ini changed (`linkhttp::manifest_with`)";
+    told_on(&mut fails, DESIGN, manifest, LINKHTTP, "Some(i) => list.push(was.swap_remove(i)),");
+    told_on(&mut fails, DESIGN, manifest, LINKHTTP, "if m.made && m.root == root && m.generation == generation && m.around == around { return; }");
     // replay: the whole window
     const FRESH: &str = r#"fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) -> bool { if ts <= s.seen_floor { return false; } s.seen.retain(|&(_, t)| (now - t).abs() <= CLOCK_SKEW_S); let full = crate::sha256::sha256(&[peer_id.as_bytes(), b"\0", nonce].concat()); let mut digest = [0u8; 16]; digest.copy_from_slice(&full[..16]); if s.seen.iter().any(|(d, _)| *d == digest) { return false; } if s.seen.len() >= SEEN_MAX { if let Some((i, &(_, oldest))) = s.seen.iter().enumerate().min_by_key(|(_, e)| e.1) { s.seen.swap_remove(i); s.seen_floor = s.seen_floor.max(oldest); } } s.seen.push((digest, ts)); true }"#;
     let window = "no request signed at or before its time is taken from then on";

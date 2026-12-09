@@ -4518,7 +4518,7 @@ mod tests {
         state_reset();
     }
 
-    /// A paired computer's page, and a cover with no stored thumbnail, are renders: the UI process checks the
+    /// A paired computer's page and cover are renders: the UI process checks the
     /// signature and queues them for a render child (their nonce spent there), and never renders them itself. An
     /// unsigned one, or one while the link is off, is answered at once and not queued.
     #[test]
@@ -4527,7 +4527,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("root");
         crate::store::store_init(dir.to_str().expect("root"));
-        for (n, path) in ["/link/notebook/abc/page/1.png", "/link/notebook/abc/thumb.png"].iter().enumerate() {
+        let mut nb = NotebookInfo::default();
+        assert_eq!(crate::store::store_create("Abc", "", crate::paper::PAPER_BLANK, &mut nb), 0);
+        let paths = [format!("/link/notebook/{}/page/1.png", nb.id.as_str()), format!("/link/notebook/{}/thumb.png", nb.id.as_str())];
+        for (n, path) in paths.iter().enumerate() {
             let req = signed_head("GET", path, &crate::sha256::hex32(&crate::sha256::sha256(b"")), &format!("render-nonce-{n}"), "");
             let out = handled_as(HTTPD_LINK, &req);
             let (st, peer, target) = with(|s| (s.cl[0].st, s.cl[0].link_peer.clone(), s.cl[0].target.path.clone()));
@@ -4539,6 +4542,7 @@ mod tests {
             assert!(out.starts_with(b"HTTP/1.0 403 ") && with(|s| s.cl[0].st) != ClientState::Queued, "{}", String::from_utf8_lossy(&out));
         }
         assert!(!linkhttp::link_render(b"/link/manifest") && !linkhttp::link_render(b"/link/folder/a/face.png"));
+        assert!(!linkhttp::link_render(b"/link/notebook/nothere/thumb.png"));
         state_reset();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4834,5 +4838,195 @@ mod tests {
         assert_eq!(sim_addrs(b"", &mut out, 4), 0);
         assert_eq!(sim_addrs(b"=1.1.1.1,x,y=,z=1.1.1,w=1.1.1.1", &mut out, 4), 1);
         assert_eq!(out[0].ifname.as_str(), "w");
+    }
+
+    /// A request answered as the main loop answers it, on a real connection: handle_request, then start_renders (a
+    /// render's child is forked, writes the answer and is waited for). The UI process's time (the request read to
+    /// its answer written or its child forked), whether a child answered, and the answer as the computer reads it.
+    fn served(owners: u32, req: &str) -> (std::time::Duration, bool, Vec<u8>) {
+        use std::io::Read;
+        use std::os::unix::io::IntoRawFd;
+        let (mine, mut theirs) = std::os::unix::net::UnixStream::pair().expect("pair");
+        theirs.set_read_timeout(Some(std::time::Duration::from_secs(20))).expect("timeout");
+        with(|s| {
+            s.owners = owners;
+            s.cl[0] = Client { st: ClientState::Reading, fd: mine.into_raw_fd(), ..Client::new() };
+            s.cl[0].req[..req.len()].copy_from_slice(req.as_bytes());
+            s.cl[0].reqlen = req.len();
+        });
+        let t0 = std::time::Instant::now();
+        handle_request(0);
+        start_renders();
+        let ui = t0.elapsed();
+        let out = with(|s| s.cl[0].out.data.clone());
+        let child = out.is_empty();
+        let answer = if !child {
+            let fd = with(|s| std::mem::replace(&mut s.cl[0].fd, -1));
+            // SAFETY: the connection's descriptor, ours here (answered in this process), closed once.
+            unsafe { libc::close(fd) };
+            out
+        } else {
+            let mut got = Vec::new();
+            let _ = theirs.read_to_end(&mut got);
+            got
+        };
+        for i in 0..MAX_CHILDREN {
+            let pid = with(|s| std::mem::replace(&mut s.children[i], 0));
+            if pid > 0 {
+                // SAFETY: waitpid on the render child forked above.
+                unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+            }
+        }
+        with(|s| s.cl[0] = Client::new());
+        (ui, child, answer)
+    }
+
+    /// A signed request from computer 0x5a.. (link key [5; 32]), which the caller paired once.
+    fn signed_once(path: &str, nonce: &str) -> String {
+        let (id, key) = ("5a".repeat(8), [5u8; 32]);
+        let empty = crate::sha256::hex32(&crate::sha256::sha256(b""));
+        let ts = crate::link::test_now_s();
+        let sig = crate::link::test_sign(&key, "GET", path, ts, nonce, &empty);
+        format!("GET {path} HTTP/1.1\r\nHost: 10.0.0.2:8765\r\nX-Grimoire-Id: {id}\r\nX-Grimoire-Ts: {ts}\r\nX-Grimoire-Nonce: {nonce}\r\nX-Grimoire-Sig: {sig}\r\n\r\n")
+    }
+
+    /// The manifest is made again only when the Library changed, and then reads only the notebooks that did: a
+    /// notebook renamed, one made by another process (no generation moved on: the notebooks folder changed), a
+    /// folder added and a notebook deleted are each in the next manifest, at one notebook read or none. A folder's
+    /// face is drawn, and a cover encoded, only in a render child, and only for a folder or notebook the Library
+    /// has: any other is answered 404 at once.
+    #[test]
+    fn link_reads_cost_the_ui_process_one_notebook_and_no_render() {
+        use crate::store::*;
+        use crate::paper::PAPER_BLANK;
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-linkreads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("root");
+        store_init(dir.to_str().expect("root"));
+        let mut ids = Vec::new();
+        for i in 0..30 {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_create(&format!("Book {i:02}"), &format!("Shelf{}", i % 3), PAPER_BLANK, &mut nb), 0);
+            ids.push(nb.id.as_str().to_string());
+        }
+        let mut t = Canvas::default();
+        assert_eq!(crate::canvas::canvas_init(&mut t, 62, 82), 0);
+        assert_eq!(store_save_thumb(&ids[0], &t), 0);
+        canvas_free(&mut t);
+        crate::link::test_device();
+        crate::link::test_pair(&"5a".repeat(8), [5u8; 32]);
+        let mut n = 0;
+        let mut get = |path: &str| {
+            n += 1;
+            let reads = linkhttp::manifest_reads();
+            let (_, child, answer) = served(HTTPD_LINK, &signed_once(path, &format!("reads-nonce-{n:04}")));
+            (linkhttp::manifest_reads() - reads, child, String::from_utf8_lossy(&answer).into_owned())
+        };
+        let (reads, child, json) = get("/link/manifest");
+        assert!(!child && json.starts_with("HTTP/1.0 200 ") && json.matches("\"pageCount\"").count() == 30 && reads == 30, "{reads} {json}");
+        assert_eq!(get("/link/manifest").0, 0, "the Library did not change: nothing is read");
+        // a notebook renamed: that one is read again
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_load_info(&ids[7], &mut nb), 0);
+        nb.name.set("Renamed");
+        assert_eq!(store_save_info(&mut nb), 0);
+        let (reads, _, json) = get("/link/manifest");
+        assert!(reads == 1 && json.contains("\"Renamed\""), "{reads} {json}");
+        // one made by another process (an import's), which moves no generation on here
+        let made = "made-by-an-import".to_string();
+        std::fs::create_dir(dir.join("notebooks").join(&made)).expect("dir");
+        std::fs::copy(dir.join("notebooks").join(&ids[3]).join("notebook.ini"), dir.join("notebooks").join(&made).join("notebook.ini")).expect("ini");
+        let (reads, _, json) = get("/link/manifest");
+        assert!(reads == 1 && json.contains(&format!("\"{made}\"")) && json.matches("\"pageCount\"").count() == 31, "{reads} {json}");
+        // a folder added, a notebook deleted: no notebook read
+        assert_eq!(store_add_folder("Empty"), 0);
+        assert_eq!(store_delete(&ids[9]), 0);
+        let (reads, _, json) = get("/link/manifest");
+        assert!(reads == 0 && json.contains("\"Empty\"") && !json.contains(&format!("\"{}\"", ids[9])), "{reads} {json}");
+        // faces and covers: in a child, and only for what the Library has
+        for path in ["/link/folder/Shelf1/face.png".to_string(), "/link/folder/Empty/face.png".to_string(), format!("/link/notebook/{}/thumb.png", ids[0])] {
+            let (_, child, answer) = get(&path);
+            assert!(child && answer.starts_with("HTTP/1.0 200 ") && answer.contains("image/png"), "{path}: {}", &answer[..answer.len().min(200)]);
+        }
+        for path in ["/link/folder/Nowhere/face.png".to_string(), format!("/link/notebook/{}/thumb.png", ids[9]), format!("/link/notebook/{}/page/1.png", ids[9])] {
+            let (_, child, answer) = get(&path);
+            assert!(!child && answer.starts_with("HTTP/1.0 404 "), "{path}: {}", &answer[..answer.len().min(200)]);
+        }
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The UI process's time on a paired computer's manifest, cover and folder face, in a library of 200 notebooks
+    /// (each with a stored cover the size the editor makes, page / 3) in 20 folders with icons: what the main loop
+    /// spends from the request read to its answer written or its render child forked. Printed, not asserted (a
+    /// timing): `cargo test --features sim --lib -- --ignored --nocapture link_reads_on_the_ui_thread_timed`.
+    #[test]
+    #[ignore]
+    fn link_reads_on_the_ui_thread_timed() {
+        use crate::store::*;
+        use crate::paper::PAPER_BLANK;
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-linktimed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("root");
+        store_init(dir.to_str().expect("root"));
+        let mut ids = Vec::new();
+        for i in 0..200 {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_create(&format!("Notebook {i:03}"), &format!("Folder{:02}", i % 20), PAPER_BLANK, &mut nb), 0);
+            let mut t = Canvas::default();
+            assert_eq!(crate::canvas::canvas_init(&mut t, 620, 826), 0);
+            for (k, px) in t.px.iter_mut().enumerate() {
+                let (x, y) = (k % 620, k / 620);
+                *px = if (x + 3 * y + i) % 41 < 3 || (y % 37 < 2 && x % 90 < 70) { 0 } else { 255 };
+            }
+            assert_eq!(store_save_thumb(nb.id.as_str(), &t), 0);
+            canvas_free(&mut t);
+            ids.push(nb.id.as_str().to_string());
+        }
+        for f in 0..20 {
+            let look = FolderLook { icon: if f % 2 == 0 { "castle".into() } else { String::new() }, ..Default::default() };
+            assert_eq!(store_set_folder_look(&format!("Folder{f:02}"), &look), 0);
+        }
+        // (paired once, as a computer is: the first request writes when it was last seen, the rest do not)
+        crate::link::test_device();
+        crate::link::test_pair(&"5a".repeat(8), [5u8; 32]);
+        let mut serial = 0;
+        let mut once = |path: &str| -> (std::time::Duration, Vec<u8>) {
+            serial += 1;
+            let (ui, _, answer) = served(HTTPD_LINK, &signed_once(path, &format!("timed-nonce-{serial:05}")));
+            (ui, answer)
+        };
+        let report = |what: &str, paths: &[String], once: &mut dyn FnMut(&str) -> (std::time::Duration, Vec<u8>)| {
+            let mut ms: Vec<f64> = Vec::new();
+            for path in paths {
+                let (ui, answer) = once(path);
+                assert!(answer.starts_with(b"HTTP/1.0 200 "), "{what}: {}", String::from_utf8_lossy(&answer[..answer.len().min(200)]));
+                ms.push(ui.as_secs_f64() * 1000.0);
+            }
+            let first = ms[0];
+            ms.sort_by(|a, b| a.partial_cmp(b).expect("ms"));
+            eprintln!("TIMED {what}: first {first:.2} ms, median {:.2} ms, max {:.2} ms ({} runs)", ms[ms.len() / 2], ms[ms.len() - 1], ms.len());
+        };
+        let manifests: Vec<String> = (0..20).map(|_| "/link/manifest".to_string()).collect();
+        report("manifest", &manifests, &mut once);
+        // one notebook changed (a change event's cost): the manifest asked again after each
+        let mut changed = Vec::new();
+        for k in 0..10 {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_load_info(&ids[k * 7], &mut nb), 0);
+            nb.name.set(&format!("Renamed {k}"));
+            assert_eq!(store_save_info(&mut nb), 0);
+            let (ui, answer) = once("/link/manifest");
+            assert!(answer.windows(9).any(|w| w == format!("Renamed {k}").as_bytes()));
+            changed.push(ui.as_secs_f64() * 1000.0);
+        }
+        changed.sort_by(|a, b| a.partial_cmp(b).expect("ms"));
+        eprintln!("TIMED manifest after one change: median {:.2} ms, max {:.2} ms (10 runs)", changed[5], changed[9]);
+        let thumbs: Vec<String> = ids.iter().take(20).map(|id| format!("/link/notebook/{id}/thumb.png")).collect();
+        report("thumb", &thumbs, &mut once);
+        let faces: Vec<String> = (0..20).map(|f| format!("/link/folder/Folder{f:02}/face.png")).collect();
+        report("face", &faces, &mut once);
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
