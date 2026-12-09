@@ -119,12 +119,21 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
     }
     if path == b"/link/live/page" {
         // Share's own Live view page, for the computer's browser: the page is the one a browser
-        // reaches at /live, and this gives it a session so it needs no code from the Kindle. The
-        // page then asks /live/stream and /live/pen for itself, so it draws and scrolls as it does
-        // on a desktop, and its controls are all there. The first ask starts the streams, as
-        // /link/live's does; /live's own page shows "Connecting..." until they are on.
+        // reaches at /live, and this gives it the link's own session (watching only) so it needs no
+        // code from the Kindle. The Kindle asks its user first, each time a computer starts watching
+        // (link::live_pending): the computer is answered 503 while the ask waits, and asks again in a
+        // moment (Napture does every 0.4 s for 20 s). After the yes the streams start; /live's own
+        // page shows "Connecting..." until they are on.
         if with(|s| s.head) {
             return respond_text(400, "GET only");
+        }
+        match crate::link::live_request(&peer, now_ms()) {
+            crate::link::LiveGate::Asking => return respond_text(503, "waiting for the Kindle"),
+            crate::link::LiveGate::Denied => {
+                qlog!("link: watching was refused on the Kindle");
+                return respond_text(403, "refused on the Kindle");
+            }
+            crate::link::LiveGate::Allowed => {}
         }
         if !live_on() {
             // (The page would find /live/stream closed until the streams are on, so it is not
@@ -137,6 +146,7 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
         if !link_live_open(&peer, &mut tok) {
             return respond_text(503, "no session");
         }
+        crate::link::live_admitted(&peer);
         qlog!("link: a live page session started");
         let mut b = Buf::default();
         buf_printf!(&mut b, "{\"path\":\"/live\",\"name\":");
@@ -144,25 +154,6 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
         buf_printf!(&mut b, ",\"value\":\"%s\"}", tok.as_str());
         respond_json(&b);
         buf_free(&mut b);
-        return;
-    }
-    if path == b"/link/live" {
-        // The Share screen's Live view, watched through the link: the same tile stream, no code and
-        // no card on the Kindle. The first ask starts the streams (the app does it next tick).
-        if with(|s| s.head) {
-            return respond_text(400, "GET only");
-        }
-        if !live_on() {
-            crate::link::live_ask();
-            return respond_text(503, "live view is starting");
-        }
-        if !live_take_viewer(cur_fd()) {
-            // TRANSLATORS: Live view's answer to a third computer (two can watch at once).
-            return respond_text(503, tr("Two computers are watching already."));
-        }
-        crate::link::live_seen(now_ms());
-        qlog!("link: a live viewer started (%d watching)", live_viewers());
-        client_close(with(|s| s.cur)); // the viewer child owns the connection now
         return;
     }
     if path == b"/link/live/stop" {

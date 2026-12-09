@@ -33,12 +33,12 @@
 //!   GET /link/manifest            the notebooks a paired computer may read (signed)
 //!   GET /link/notebook/<id>/thumb.png        its cover (signed)
 //!   GET /link/notebook/<id>/page/<n>.png     one page (signed)
-//!   GET /link/live                Live view's tile stream, without Share or a Live code (signed;
-//!                                 the first ask starts the streams, and they stop when nobody
-//!                                 has watched for a few seconds)
 //!   GET /link/live/page           a session for Share's own Live view page, no code to type
-//!                                 (signed): the computer loads /live with it and the page asks
-//!                                 for its streams itself; the first ask starts them
+//!                                 (signed), once the Kindle's user said yes (asked each time):
+//!                                 the computer loads /live with it, for watching only, and the
+//!                                 page asks for its streams itself; the yes starts them
+//!   POST /link/live/stop          the computer closed its Live view: its session ends, and the
+//!                                 streams stop if the link turned them on
 //!   POST /link/send               a PDF from the computer (signed; its SHA-256 is in the signature)
 //!   POST /link/unlink             forgets the computer that asks (signed)
 //! The server runs while an owner keeps it (httpd_acquire): the Share screen, whose routes are every
@@ -589,6 +589,7 @@ pub fn httpd_release(owner: u32) {
         }
         link_held_drop(None, "the link went off");
         link_live_end(None);
+        crate::link::watch_drop(None);
     }
     if owner & HTTPD_SHARE != 0 {
         // (an upload from the Share page is Share's: it goes with it, and so does the page's token; a paired

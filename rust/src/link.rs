@@ -103,6 +103,8 @@ struct State {
     /// the newest signed time a nonce left the list with while still in the window: no request signed at or
     /// before it is taken
     seen_floor: i64,
+    /// a paired computer's ask to watch Live view, on the Kindle until it is answered (live_pending)
+    watch: Option<WatchAsk>,
     /// what the app should toast next ("Linked to <name>"; never a code)
     notice: Option<String>,
     loaded: bool,
@@ -137,6 +139,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
             event_boot: hex(&random_bytes(8).unwrap_or_else(|| vec![0x5a; 8])),
             seen: Vec::new(),
             seen_floor: i64::MIN,
+            watch: None,
             notice: None,
             loaded: false,
         });
@@ -815,6 +818,7 @@ pub fn forget_all() -> bool {
 
 /// What a forgotten computer (None: every one) had under way here ends with it.
 fn forgotten(id: Option<&PeerId>) {
+    watch_drop(id.map(String::as_str));
     crate::httpd::link_forgotten(id.map(String::as_str));
 }
 
@@ -980,6 +984,113 @@ fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) ->
 }
 
 // --- Live view, for a paired computer ---------------------------------------
+
+/// How long a computer's ask to watch stays on the Kindle after its last try: Napture asks again every 0.4 s
+/// for 20 s, so an ask it gave up on goes 25 s after.
+const LIVE_ASK_MS: u32 = 25_000;
+
+/// A paired computer asked to watch the Kindle's screen: the Kindle asks its user each time a computer starts
+/// watching (`live_answer`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveAsk {
+    /// the computer that asked
+    pub peer_name: String,
+}
+
+/// An ask to watch, with its answer once there is one (taken by the computer's next try).
+struct WatchAsk {
+    peer_id: String,
+    peer_name: String,
+    /// the computer's last try (ms)
+    last: u32,
+    answer: Option<bool>,
+}
+
+/// Where a computer's ask to watch stands (linkhttp's /link/live/page).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiveGate {
+    /// on the Kindle, or another computer's ask is: the computer tries again in a moment
+    Asking,
+    /// the Kindle said yes: the computer gets its session once the streams are on
+    Allowed,
+    /// the Kindle said no
+    Denied,
+}
+
+/// A paired computer asks to watch (each try): its ask is put on the Kindle, or the answer it had is taken. A no
+/// is taken once; a yes is spent when the computer's session is opened (`live_admitted`).
+pub(crate) fn live_request(peer_id: &str, now: u32) -> LiveGate {
+    with_state(|s| {
+        if s.watch.as_ref().is_some_and(|q| now.wrapping_sub(q.last) as i32 > LIVE_ASK_MS as i32) {
+            s.watch = None;
+        }
+        let gate = match &mut s.watch {
+            Some(q) if q.peer_id == peer_id => {
+                q.last = now;
+                match q.answer {
+                    Some(true) => LiveGate::Allowed,
+                    Some(false) => LiveGate::Denied,
+                    None => LiveGate::Asking,
+                }
+            }
+            Some(_) => LiveGate::Asking,
+            None => {
+                let peer_name = s.peers.iter().find(|p| p.id == peer_id).map(|p| p.name.clone()).unwrap_or_default();
+                s.watch = Some(WatchAsk { peer_id: peer_id.to_string(), peer_name, last: now, answer: None });
+                LiveGate::Asking
+            }
+        };
+        if gate == LiveGate::Denied {
+            s.watch = None;
+        }
+        gate
+    })
+}
+
+/// The computer's session is open: its yes is spent, and the next time it starts watching the Kindle asks again.
+pub(crate) fn live_admitted(peer_id: &str) {
+    watch_drop(Some(peer_id));
+}
+
+/// The ask goes unanswered: `peer`'s (None: whoever's), as when the link goes off or its computer is forgotten.
+pub(crate) fn watch_drop(peer: Option<&str>) {
+    with_state(|s| {
+        if s.watch.as_ref().is_some_and(|q| peer.is_none_or(|p| p == q.peer_id)) {
+            s.watch = None;
+        }
+    });
+}
+
+/// A paired computer that asks to watch the Kindle's screen and waits for the Kindle's answer, if one does.
+pub fn live_pending() -> Option<LiveAsk> {
+    live_pending_at(now_ms())
+}
+
+pub(crate) fn live_pending_at(now: u32) -> Option<LiveAsk> {
+    with_state(|s| {
+        s.watch
+            .as_ref()
+            .filter(|q| q.answer.is_none() && now.wrapping_sub(q.last) as i32 <= LIVE_ASK_MS as i32)
+            .map(|q| LiveAsk { peer_name: q.peer_name.clone() })
+    })
+}
+
+/// The Kindle's answer to the computer that asks to watch: yes turns the streams on (unless Share's Live view
+/// has them on already) and the computer's next try gets its session; no refuses it.
+pub fn live_answer(allow: bool) {
+    let now = now_ms();
+    let yes = with_state(|s| match &mut s.watch {
+        Some(q) if q.answer.is_none() && now.wrapping_sub(q.last) as i32 <= LIVE_ASK_MS as i32 => {
+            q.answer = Some(allow);
+            q.last = now;
+            allow
+        }
+        _ => false,
+    });
+    if yes {
+        live_ask();
+    }
+}
 
 /// Live view asked for by the computer: 0 none, 1 asked (the app starts it next tick), 2 running,
 /// 3 the computer closed it (the app turns it off next tick). The streams are the Share screen's
@@ -1440,6 +1551,48 @@ mod tests {
             hmac_hex(&kindle_key, &[b"grimoire-pair-v1:", b"session"]),
             hmac_hex(&client_key, &[b"grimoire-pair-v1:", b"session"])
         );
+    }
+
+    /// The Kindle asks each time a computer starts watching: it waits while the ask is on the Kindle, a no refuses
+    /// it once, a yes lets it in once, and an ask the computer stopped trying goes.
+    #[test]
+    fn the_kindle_asks_before_a_computer_watches() {
+        let (a, b) = ("aa".repeat(8), "bb".repeat(8));
+        let dir = device_ready("watch");
+        with_state(|s| {
+            s.watch = None;
+            s.peers.push(Peer { id: a.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
+        });
+        live_forgotten();
+        assert_eq!(live_request(&a, 1_000), LiveGate::Asking);
+        assert_eq!(live_pending_at(1_000), Some(LiveAsk { peer_name: "Desk".to_string() }));
+        assert_eq!(live_request(&b, 1_400), LiveGate::Asking, "another computer waits its turn");
+        assert_eq!(live_pending_at(1_400).map(|q| q.peer_name), Some("Desk".to_string()));
+        // no: refused once, and the next start asks again
+        with_state(|s| s.watch.as_mut().expect("ask").last = now_ms());
+        live_answer(false);
+        assert_eq!(live_pending(), None);
+        assert!(!live_asked(), "no streams for a no");
+        let now = now_ms();
+        assert_eq!(live_request(&a, now), LiveGate::Denied);
+        assert_eq!(live_request(&a, now), LiveGate::Asking, "asked again");
+        // yes: the streams are asked for, the computer is let in once
+        live_answer(true);
+        assert!(live_asked());
+        assert_eq!(live_request(&a, now + 400), LiveGate::Allowed);
+        live_admitted(&a);
+        assert_eq!(live_request(&a, now + 800), LiveGate::Asking, "the next start asks again");
+        // an ask nobody tries any more goes
+        assert!(live_pending_at(now + 800 + LIVE_ASK_MS).is_some());
+        assert_eq!(live_pending_at(now + 801 + LIVE_ASK_MS), None);
+        // its computer forgotten: gone
+        let later = now + 801 + LIVE_ASK_MS;
+        assert_eq!(live_request(&a, later), LiveGate::Asking, "a fresh ask");
+        forget(&a);
+        assert_eq!(live_pending_at(later), None);
+        live_forgotten();
+        state_fresh();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The link stops only streams it turned on: closing its Live view, or Share's screen opening Live view on top
