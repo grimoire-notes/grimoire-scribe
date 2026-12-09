@@ -4910,8 +4910,9 @@ and freeing it, for the key, its two pads, the secret and their hex (`no_link_ke
 
 A signed request's time is taken 300 s either way of the Kindle's, by its distance from now, which cannot overflow
 whatever the computer wrote (`abs_diff`). Its nonce is refused for as long as its time is taken: the list holds up
-to 4096 of them (`SEEN_MAX`), and should more come, the oldest goes and no request signed at or before its time is
-taken from then on. Each signed header, and `POST /link/send`'s Content-Length, is read once: one there twice is
+to 4096 of them (`SEEN_MAX`), and should more come, the computer that holds the most of them gives up its oldest,
+and no request of that computer signed at or before its time is taken from then on (`seen_floors`): one
+computer's flood raises its own floor, never another's. Each signed header, and `POST /link/send`'s Content-Length, is read once: one there twice is
 refused, never read as the first.
 
 The Kindle asks its user each time a computer starts watching Live view through the link (`link::live_pending`,

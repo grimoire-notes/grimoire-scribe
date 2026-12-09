@@ -38,9 +38,10 @@ const CARD_MS: u32 = 300_000;
 /// A signed request's timestamp may be this far off before it is refused.
 const CLOCK_SKEW_S: i64 = 300;
 /// Nonces remembered for replay refusal: enough for every request of a CLOCK_SKEW_S window at Napture's busiest
-/// (a shelf of covers, a notebook's pages, Live view), 24 bytes each. Should more come, the oldest goes and no
-/// request signed at or before its time is taken from then on (`seen_floor`), so a nonce that left the list cannot
-/// come back while its time is still in the window.
+/// (a shelf of covers, a notebook's pages, Live view), 32 bytes each. Should more come, the computer that holds the
+/// most of them gives up its oldest, and no request of that computer signed at or before its time is taken from then
+/// on (`seen_floors`), so a nonce that left the list cannot come back while its time is still in the window; one
+/// computer's flood raises its own floor, never another's.
 const SEEN_MAX: usize = 4096;
 /// Wrong codes a card takes (Share's rule, pair.rs): the fifth ends the card and locks pairing for
 /// PAIR_LOCK_MS, so six digits cannot be guessed one by one.
@@ -155,11 +156,12 @@ struct State {
     /// this run's name for a stream of change events: a restart starts a new one, so the computer
     /// does not take the counter going back to 1 for a replay
     event_boot: String,
-    /// the nonces of the window: (a digest of the computer's id and the nonce, the time the request was signed)
-    seen: Vec<([u8; 16], i64)>,
-    /// the newest signed time a nonce left the list with while still in the window: no request signed at or
-    /// before it is taken
-    seen_floor: i64,
+    /// the nonces of the window: (a digest of the computer's id and the nonce, the time the request was signed, the
+    /// computer's tag: peer_tag)
+    seen: Vec<([u8; 16], i64, [u8; 8])>,
+    /// for each computer whose nonce left the list while still in the window, the newest such time: no request of
+    /// that computer signed at or before it is taken
+    seen_floors: Vec<([u8; 8], i64)>,
     /// a paired computer's ask to watch Live view, on the Kindle until it is answered (live_pending)
     watch: Option<WatchAsk>,
     loaded: bool,
@@ -194,7 +196,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
             locked_until: None,
             event_boot: hex(&random_bytes(8).unwrap_or_else(|| vec![0x5a; 8])),
             seen: Vec::new(),
-            seen_floor: i64::MIN,
+            seen_floors: Vec::new(),
             watch: None,
             loaded: false,
         });
@@ -1144,27 +1146,50 @@ pub fn verify_signature_hash(
     fresh
 }
 
+/// A computer's tag in the replay list: the first 8 bytes of its id's SHA-256.
+fn peer_tag(peer_id: &str) -> [u8; 8] {
+    let full = crate::sha256::sha256(peer_id.as_bytes());
+    let mut tag = [0u8; 8];
+    tag.copy_from_slice(&full[..8]);
+    tag
+}
+
 /// Whether a signed request's nonce is new (and now remembered): not one of the window's, and the request not signed
-/// at or before `seen_floor`. `ts` is the time it was signed, `now` the device's.
+/// at or before its computer's floor (`seen_floors`). `ts` is the time it was signed, `now` the device's.
 fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) -> bool {
-    if ts <= s.seen_floor {
+    let tag = peer_tag(peer_id);
+    // (a time out of the window is refused by the clock check before this: its nonce need not be kept, nor a floor
+    // that only such a time could be at or before)
+    s.seen.retain(|&(_, t, _)| now.abs_diff(t) <= CLOCK_SKEW_S as u64);
+    s.seen_floors.retain(|&(_, f)| now.abs_diff(f) <= CLOCK_SKEW_S as u64);
+    if s.seen_floors.iter().any(|&(t, f)| t == tag && ts <= f) {
         return false;
     }
-    // (a time out of the window is refused by the clock check before this: its nonce need not be kept)
-    s.seen.retain(|&(_, t)| now.abs_diff(t) <= CLOCK_SKEW_S as u64);
     let full = crate::sha256::sha256(&[peer_id.as_bytes(), b"\0", nonce].concat());
     let mut digest = [0u8; 16];
     digest.copy_from_slice(&full[..16]);
-    if s.seen.iter().any(|(d, _)| *d == digest) {
+    if s.seen.iter().any(|(d, _, _)| *d == digest) {
         return false;
     }
     if s.seen.len() >= SEEN_MAX {
-        if let Some((i, &(_, oldest))) = s.seen.iter().enumerate().min_by_key(|(_, e)| e.1) {
+        // (the computer that holds the most nonces gives up its oldest: a flood raises its own floor only)
+        let mut counts: Vec<([u8; 8], usize)> = Vec::new();
+        for &(_, _, t) in &s.seen {
+            match counts.iter_mut().find(|(c, _)| *c == t) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((t, 1)),
+            }
+        }
+        let heaviest = counts.iter().max_by_key(|(_, n)| *n).map(|(t, _)| *t);
+        if let Some((i, &(_, oldest, t))) = s.seen.iter().enumerate().filter(|(_, e)| Some(e.2) == heaviest).min_by_key(|(_, e)| e.1) {
             s.seen.swap_remove(i);
-            s.seen_floor = s.seen_floor.max(oldest);
+            match s.seen_floors.iter_mut().find(|(f, _)| *f == t) {
+                Some((_, floor)) => *floor = (*floor).max(oldest),
+                None => s.seen_floors.push((t, oldest)),
+            }
         }
     }
-    s.seen.push((digest, ts));
+    s.seen.push((digest, ts, tag));
     true
 }
 
@@ -1757,7 +1782,7 @@ mod tests {
     fn a_replay_is_refused_for_the_whole_window() {
         with_state(|s| {
             s.seen.clear();
-            s.seen_floor = i64::MIN;
+            s.seen_floors.clear();
         });
         let now = 1_765_000_000;
         assert!(with_state(|s| nonce_fresh(s, "ab", b"first-nonce", now - 200, now)));
@@ -1775,7 +1800,40 @@ mod tests {
         assert!(with_state(|s| s.seen.len()) < SEEN_MAX);
         with_state(|s| {
             s.seen.clear();
-            s.seen_floor = i64::MIN;
+            s.seen_floors.clear();
+        });
+    }
+
+    /// One computer's flood turns the list over without touching another's: the flooder gives up its own oldest
+    /// nonces and its own floor rises, while the other's nonces stay refused as replays and its requests signed at
+    /// any time in the window are still taken.
+    #[test]
+    fn one_computers_flood_raises_its_own_floor_only() {
+        with_state(|s| {
+            s.seen.clear();
+            s.seen_floors.clear();
+        });
+        let now = 1_765_000_000;
+        // B made a few requests a while ago
+        for i in 0..8 {
+            assert!(with_state(|s| nonce_fresh(s, "bb", format!("b-{i}").as_bytes(), now - 250, now)));
+        }
+        // A floods: twice the list, all signed later than B's
+        for i in 0..2 * SEEN_MAX {
+            assert!(with_state(|s| nonce_fresh(s, "aa", format!("flood-{i}").as_bytes(), now - 200 + (i / 64) as i64, now)));
+        }
+        assert!(with_state(|s| s.seen.len()) <= SEEN_MAX);
+        // B's nonces are still in the list (refused as replays), and B's floor never rose
+        for i in 0..8 {
+            assert!(!with_state(|s| nonce_fresh(s, "bb", format!("b-{i}").as_bytes(), now - 250, now)), "B's replay {i}");
+        }
+        assert!(with_state(|s| nonce_fresh(s, "bb", b"b-new-old-time", now - 299, now)), "B signed early in the window");
+        // A's own floor rose: A's request signed at its old times is refused, a new one taken
+        assert!(!with_state(|s| nonce_fresh(s, "aa", b"a-new-old-time", now - 200, now)));
+        assert!(with_state(|s| nonce_fresh(s, "aa", b"a-new", now, now)));
+        with_state(|s| {
+            s.seen.clear();
+            s.seen_floors.clear();
         });
     }
 
@@ -1971,9 +2029,10 @@ mod tests {
         }
         // and the nonces kept are read with the same distance (an entry far off is let go, never an overflow)
         with_state(|s| {
-            s.seen.push(([9u8; 16], i64::MIN));
+            s.seen.push(([9u8; 16], i64::MIN, [9u8; 8]));
+            s.seen_floors.push((peer_tag(&id), i64::MIN));
             assert!(nonce_fresh(s, &id, b"after-the-ends", now, now));
-            assert!(!s.seen.iter().any(|&(_, t)| t == i64::MIN));
+            assert!(!s.seen.iter().any(|&(_, t, _)| t == i64::MIN) && s.seen_floors.is_empty());
         });
         state_fresh();
         let _ = std::fs::remove_dir_all(&dir);
