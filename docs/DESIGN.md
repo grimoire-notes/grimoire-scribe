@@ -4950,7 +4950,9 @@ A sheet is overlaid after Live view takes its copy of the present: nothing of a 
 its contacts are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`), and no stroke
 starts under it. Its keys are its own too, before any keyboard, app or shortcut (`linkui_key`): Esc and the
 device's Back answer Cancel or Not now (Done on Paired computers), once the frame has reached the panel; any other
-key or controller button does nothing, Enter too. A key never says yes: Allow and Import are taps only.
+key or controller button does nothing, Enter too. A key never says yes: Allow and Import are taps only. A key from
+Live view's browser (a phone watching through Share) does nothing while a sheet is up either: it is dropped, and the
+screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
 
 - **Pair a computer** opens the pairing card, with the link on only (with it off, a toast says to turn it on first).
   While the card is open a computer may begin pairing (`link::pair_card_open`; with the card closed a begin is

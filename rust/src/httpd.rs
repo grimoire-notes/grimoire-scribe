@@ -655,6 +655,21 @@ pub fn httpd_live_keys_load(path: &str) {
     let map = crate::live_keys::live_keys_load(path);
     with(|s| s.live_keys.reset(map));
 }
+/// For app.rs's tests: a key pressed in Live view's browser, as /live/key queues it (a Live view session made here,
+/// the default bindings). /live/key's answer.
+#[cfg(test)]
+pub(crate) fn test_live_key_press(code: i32) -> i32 {
+    use crate::pair::*;
+    let mut map = crate::shortcuts::Shortcuts::default();
+    crate::shortcuts::shortcuts_load(&mut map, "/nonexistent/live-key-test.ini");
+    with(|s| s.live_keys.reset(map));
+    pair_reset();
+    assert_eq!(pair_begin(PAIR_LIVE, 0), PAIR_OK);
+    let mut token = String::new();
+    assert_eq!(pair_redeem(&pair_code(), 0, &mut token), PAIR_OK);
+    with(|s| s.live_keys.submit(format!("grimoire_session={token}"), code, 0, 1, now_ms()))
+}
+
 pub fn httpd_live_key_pop() -> Option<LiveKey> {
     with(|s| s.live_keys.pop(now_ms()))
 }

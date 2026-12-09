@@ -123,6 +123,12 @@ pub fn is_open(a: &App) -> bool {
     a.linkui.sheet != Sheet::None
 }
 
+/// For app.rs's tests: a computer's ask to watch is on the screen (`up`), or no sheet is.
+#[cfg(test)]
+pub(crate) fn test_sheet_up(a: &mut App, up: bool) {
+    a.linkui.sheet = if up { Sheet::Live(LiveAsk { peer_name: "Desk".to_string(), serial: link::question_serial() }) } else { Sheet::None };
+}
+
 // --- Layout -------------------------------------------------------------------------------------------------------
 
 const ROW_H: f32 = 140.0;

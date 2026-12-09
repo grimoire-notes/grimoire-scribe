@@ -1577,6 +1577,8 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     // a time's distance that cannot overflow (a_time_at_the_ends_of_i64_is_refused_not_overflowed tests it)
     told_on(&mut fails, DESIGN, "by its distance from now, which cannot overflow", LINK, "if now_s().abs_diff(timestamp) > CLOCK_SKEW_S as u64 {");
     gone(&mut fails, LINK, ").abs() > CLOCK_SKEW_S");
+    // Share's Live view keys under a link sheet (a_browsers_live_view_key_does_nothing_under_a_link_sheet tests it)
+    told_on(&mut fails, DESIGN, "A key from Live view's browser (a phone watching through Share) does nothing while a sheet is up either", APP, "&& crate::pdfimport::fill_busy().is_none() && !crate::linkui::is_open(a) {");
     // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
     let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
     told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");

@@ -1098,8 +1098,10 @@ fn live_keys_tick(a: &mut App) {
         };
         if !key.down {
             a.live_holds.retain(|h| h.code != key.code || h.cookie != key.cookie);
-        } else if !a.asleep && live_on() && crate::pdfimport::fill_busy().is_none() {
-            // (while a PDF fill's pages go into their notebook a key does nothing, as on the Kindle: app_event_screens)
+        } else if !a.asleep && live_on() && crate::pdfimport::fill_busy().is_none() && !crate::linkui::is_open(a) {
+            // (while a PDF fill's pages go into their notebook a key does nothing, as on the Kindle: app_event_screens;
+            // nor while a sheet of the link is up: its question is answered by a tap on the Kindle, and the screen
+            // under it does not turn its page meanwhile)
             let action = httpd_live_key_action(&key, app_place(a));
             note_input(a);
             if app_shortcut_action(a, action, ActionSrc::Key) && action == SHORTCUT_HOLD_ERASER {
@@ -4215,6 +4217,27 @@ mod tests {
         let import = a.notice.presents - book - 1;
         assert!(import > 250 && import <= 600_000 / NOTICE_EVERY_MS + 1, "{import}");
         NOTICE_CLOCK.with(|c| c.set(None));
+    }
+
+    /// A key from Live view's browser (a phone on Share's Live view) does nothing while a sheet of the link is up: it
+    /// is taken off the queue and dropped, as the Kindle's own keys are (linkui_key), and acts once the sheet is gone.
+    #[test]
+    fn a_browsers_live_view_key_does_nothing_under_a_link_sheet() {
+        let mut a = App::default();
+        crate::live::live_stop();
+        assert_eq!(crate::live::live_start(64, 64), 0);
+        crate::linkui::test_sheet_up(&mut a, true);
+        a.last_input = 1;
+        assert_eq!(crate::httpd::test_live_key_press(2), 200);
+        live_keys_tick(&mut a);
+        assert_eq!(a.last_input, 1, "the key did not reach the screen under the sheet");
+        assert!(crate::httpd::httpd_live_key_pop().is_none(), "dropped, not kept for after the sheet");
+        crate::linkui::test_sheet_up(&mut a, false);
+        assert_eq!(crate::httpd::test_live_key_press(3), 200);
+        live_keys_tick(&mut a);
+        assert_ne!(a.last_input, 1, "with no sheet up the key acts");
+        crate::live::live_stop();
+        crate::pair::pair_reset();
     }
 
     // ---- the actions a device does not offer (actions.rs, action_offered) ----
