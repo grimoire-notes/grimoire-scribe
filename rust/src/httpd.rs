@@ -4540,6 +4540,17 @@ mod tests {
             s.owners = HTTPD_SHARE;
         });
         let reading = || with(|s| (0..MAX_CLIENTS).filter(|&i| s.cl[i].st == ClientState::Reading).collect::<Vec<_>>());
+        // (a connection made is in the listen queue a moment later, not at once, on a busy machine: accept until it is)
+        let accept_until = |now: u32, done: &dyn Fn() -> bool| {
+            for _ in 0..400 {
+                accept_new(now);
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("a connection never reached the listen queue");
+        };
         let close_all = || {
             for i in 0..MAX_CLIENTS {
                 client_close(i);
@@ -4547,7 +4558,7 @@ mod tests {
         };
         // its first byte came at 1 s: 10 s later it is still read, a moment after that it is closed
         let _a = std::net::TcpStream::connect(at).expect("connect");
-        accept_new(1_000);
+        accept_until(1_000, &|| reading().len() == 1);
         let c = reading()[0];
         assert!(with(|s| s.cl[c].addr) == Some(Ipv4Addr::LOCALHOST));
         with(|s| s.cl[c].head_from = Some(1_000));
@@ -4559,7 +4570,7 @@ mod tests {
         assert_eq!(with(|s| s.cl[c].st), ClientState::Free, "a head dripped past its deadline");
         // no blank line 30 s after the accept, whatever came meanwhile
         let _b = std::net::TcpStream::connect(at).expect("connect");
-        accept_new(1_000);
+        accept_until(1_000, &|| reading().len() == 1);
         let c = reading()[0];
         with(|s| s.cl[c].t0 = 31_000);
         client_read(c, 31_000);
@@ -4569,12 +4580,11 @@ mod tests {
         assert_eq!(with(|s| s.cl[c].st), ClientState::Free, "no head 30 s after the accept");
         // one address: four slow heads, and a fifth connection closes the oldest
         let streams: Vec<_> = (0..4).map(|_| std::net::TcpStream::connect(at).expect("connect")).collect();
-        accept_new(0);
-        assert_eq!(reading().len(), 4);
+        accept_until(0, &|| reading().len() == 4);
         let oldest = reading()[0];
         with(|s| s.cl[oldest].born = u32::MAX - 500);
         let _e = std::net::TcpStream::connect(at).expect("connect");
-        accept_new(2_000);
+        accept_until(2_000, &|| with(|s| s.cl.iter().any(|c| c.st == ClientState::Reading && c.born == 2_000)));
         let now_reading = reading();
         assert_eq!(now_reading.len(), 4, "at most four of one address's heads");
         assert!(with(|s| s.cl[oldest].st != ClientState::Reading || s.cl[oldest].born == 2_000), "its oldest went");
@@ -4588,7 +4598,7 @@ mod tests {
             s.cl[7].born = 500;
         });
         let _f = std::net::TcpStream::connect(at).expect("connect");
-        accept_new(5_000);
+        accept_until(5_000, &|| with(|s| s.cl.iter().any(|c| c.born == 5_000)));
         assert_eq!(with(|s| (s.cl[7].born, s.cl[7].fd >= 0)), (5_000, true), "the oldest slow head made room");
         close_all();
         with(|s| s.listen = -1);
