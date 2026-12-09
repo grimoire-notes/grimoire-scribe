@@ -3,7 +3,7 @@
 # root: z_pixel_4_palm_draft
 # rust-only
 # The pixel editor's draft across a restart (2.4): Grimoire started again on z_pixel_4_palm_draft's store opens the
-# editor on the piece left there, its size and cells, with no undo steps (they are not kept). New empties it, and the
+# editor on the piece left there, its size and cells, with no undo steps (they are not kept). Clear empties it, and the
 # editor closing writes the empty grid as the draft.
 wait 300
 expect screen is library
@@ -21,7 +21,7 @@ expect pixel.cell.15.15 is 15
 expect pixel.cell.15.18 is 15
 expect pixel.undo is 0
 shot 01-after-restart
-tap panel pixel.new
+tap panel pixel.clear
 wait 200
 expect pixel.count is 0
 action back

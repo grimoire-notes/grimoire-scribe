@@ -261,10 +261,10 @@ passcode.
   hand on the grid changes nothing, so your hand can rest on the screen while you draw. Fingers still tap the
   editor's buttons (tools, swatches, sizes, Undo, Close, Save sticker, Place), but not while the pen is near the
   screen or for a moment after it lifts (under a second), so the palm coming off the last stroke presses nothing.
-  The pen taps the buttons at any time. A finger's **Place**, **Close** and **New** also need a plain tap on the
+  The pen taps the buttons at any time. A finger's **Place**, **Close** and **Clear** also need a plain tap on the
   button: a hand sliding over one does not press it. **Save sticker** asks for a name, as above (on "Pixel art 1");
   **Place** puts the piece on the page, selected.
 - **Your piece is kept.** The editor always opens on the piece you left, even after **Place**, **Save sticker**,
   **Close** or a restart of Grimoire, so a Place by mistake costs nothing: undo it on the page and open the editor
-  again. To start a new piece, tap **New** beside Undo and Redo; Undo brings the old one back while the editor is open.
+  again. To start a new piece, tap **Clear** (the broom beside Undo and Redo); Undo brings the old one back while the editor is open.
   The piece is kept in `grimoire/pixel-draft.txt` (Undo's history is not, after a restart).

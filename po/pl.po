@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 22:06-0600\n"
+"POT-Creation-Date: 2026-12-08 23:19-0600\n"
 "PO-Revision-Date: 2026-11-16 00:00+0000\n"
 "Last-Translator: draft\n"
 "Language-Team: Polish\n"
@@ -6340,15 +6340,6 @@ msgctxt "pixel"
 msgid "Custom"
 msgstr "Własna muzyka"
 
-#. TRANSLATORS: the pixel editor's button beside Undo and Redo (about 240 px at 44 px; wider takes room from the
-#. grid sizes): empties the grid to start a new piece. The editor otherwise always opens on the last piece, kept as
-#. a draft (Place and Save sticker keep it too); Undo brings the emptied piece back.
-#: rust/src/pixelart.rs
-#, fuzzy
-msgctxt "pixel"
-msgid "New"
-msgstr "Nowy"
-
 #. TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
 #. the editor (the piece is kept, as a draft, for its next opening).
 #: rust/src/pixelart.rs
@@ -7633,6 +7624,11 @@ msgstr "Zaznaczono: naciśnij Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Skopiowano"
+
+#, fuzzy
+#~ msgctxt "pixel"
+#~ msgid "New"
+#~ msgstr "Nowy"
 
 #~ msgid "Packages"
 #~ msgstr "Pakiety"

@@ -3050,7 +3050,7 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   pen leaves range within a few hundred ms of the lift and the heel of the hand comes off the glass in the same
   motion, right over the bottom row; the notebook's finger hold waits FHOLD_PEN_MS (500 ms) after the pen for the
   same hand, and the bottom row under the heel takes 200 ms more; a finger aimed at a control comes later than that.
-  A finger's Place, Close and New must also come down and lift on the button without sliding (Press `moved`), so a
+  A finger's Place, Close and Clear must also come down and lift on the button without sliding (Press `moved`), so a
   palm sliding over one taps nothing; the pen's tap on any control always works. One gesture is one undo step (a copy
   of the grid), 100 kept.
   Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
@@ -3077,8 +3077,8 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   screen; a stroke under way counts) and DRAFT_SAVE_MS (2 s) after a change with no contact down (`pixel_tick`), only
   when it changed. Read at the editor's first opening after a start. The editor opens on it every time: Place and
   Save sticker leave it as it is (a placed piece is both on the page and still in the editor), so a slip is undone
-  on the page and the work goes on. The only way to empty it is New (the history row's third button, where Clear's
-  broom was: the grid emptied as one undo step), so a New by mistake is undone too while the editor is up. The undo
+  on the page and the work goes on. The only way to empty it is Clear (the history row's third button, its broom: the
+  grid emptied as one undo step), so a Clear by mistake is undone too while the editor is up. The undo
   steps are not written (up to 100 grids of 16 KB): after a restart the piece opens with none.
 - Entry points: New pixel art in the Stickers sheet's header (left of the title in Gothic, which centres the title;
   right of the title beside Edit in Classic), hidden in Edit, so neither Rename's keyboard nor the delete question can

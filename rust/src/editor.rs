@@ -23673,12 +23673,12 @@ mod tests {
         assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
         assert!(ed_ref(&a).pix.open && !ed_ref(&a).stn.kb.open, "Esc cancels the naming, not the editor");
         assert_eq!(stickers_list().len(), 2);
-        // closed and opened again, the piece saved is still there; emptied (New), no keyboard, the editor's word for it
+        // closed and opened again, the piece saved is still there; emptied (Clear), no keyboard, the editor's word for it
         assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
         assert!(!ed_ref(&a).pix.open);
         pixel_show(&mut a);
         assert_eq!(pixel_cell(&a, 10, 10), "15");
-        pixel_tap(&mut a, "new");
+        pixel_tap(&mut a, "clear");
         app_toast_dismiss(&mut a);
         pixel_tap(&mut a, "save");
         assert!(!ed_ref(&a).stn.kb.open && a.toast_visible, "refused at once: {}", a.toast.as_str());
@@ -23768,7 +23768,7 @@ mod tests {
         app_flush(&mut a);
         assert_eq!((probe(&a, "count"), probe(&a, "undo")), ("10".into(), "1".into()));
         // the pen still in range: no finger tap does anything
-        for name in ["place", "close", "new", "tool.eraser", "swatch.3", "undo"] {
+        for name in ["place", "close", "clear", "tool.eraser", "swatch.3", "undo"] {
             pixel_tap(&mut a, name);
             let p = &ed_ref(&a).pix;
             assert!(p.open, "{name}");
@@ -23847,7 +23847,7 @@ mod tests {
     // The pixel editor's draft (root/pixel-draft.txt; the owner on 2.4.0-beta.1: "their progress will die"): written at
     // Close, at Place (the piece both on the page and still in the editor), when Grimoire saves everything, and
     // DRAFT_SAVE_MS after a change without a close; read at the first opening after a restart (a new App) on the same
-    // cells and size; New empties it (an undo step, the empty grid the draft then). Its text round-trips every value;
+    // cells and size; Clear empties it (an undo step, the empty grid the draft then). Its text round-trips every value;
     // what is not a draft (another first line, a size out of range, a short row, a stray character) opens an empty grid.
     #[test]
     fn the_pixel_draft_survives_place_close_and_a_restart() {
@@ -23904,8 +23904,8 @@ mod tests {
         pixel_show(&mut a);
         assert_eq!((pixel_cell(&a, 1, 1), pixel_cell(&a, 20, 20), pixel_cell(&a, 25, 3)), ("16".into(), "16".into(), "16".into()));
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("8"));
-        // New: emptied as an undo step, and the empty grid is the draft at Close
-        pixel_tap(&mut a, "new");
+        // Clear: emptied as an undo step, and the empty grid is the draft at Close
+        pixel_tap(&mut a, "clear");
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"));
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "undo").as_deref(), Some("1"));
         assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
@@ -23914,7 +23914,7 @@ mod tests {
         drop(a);
         let mut a = fshape_app();
         pixel_show(&mut a);
-        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"), "New's empty grid after a restart");
+        assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"), "Clear's empty grid after a restart");
         // a custom size and every value round-trip
         let mut g = PixGrid::new(40, 9);
         for (i, v) in (0..=PIX_WHITE).enumerate() {
@@ -24190,16 +24190,16 @@ mod tests {
         app_flush(&mut a);
         assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), before);
         assert!(canvas_fresh(&a));
-        // opened again (the `pixel` action): the piece placed is still there, and New empties it, undoably (the pen
+        // opened again (the `pixel` action): the piece placed is still there, and Clear empties it, undoably (the pen
         // that dragged the selection gone first: in range, it holds the fingers back)
         sel_off(&mut a);
         assert!(editor_shortcut(&mut a, SHORTCUT_PIXEL));
         assert!(ed_ref(&a).pix.open);
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("10"));
-        pixel_tap(&mut a, "new");
+        pixel_tap(&mut a, "clear");
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("10"), "the pen still in range");
         pen_away(&mut a);
-        pixel_tap(&mut a, "new");
+        pixel_tap(&mut a, "clear");
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("0"));
         pixel_tap(&mut a, "undo");
         assert_eq!(pixel_probe(&ed_ref(&a).pix, "count").as_deref(), Some("10"));
