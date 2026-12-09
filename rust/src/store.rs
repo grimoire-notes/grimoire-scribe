@@ -1288,10 +1288,27 @@ fn write_info_at(dir: &str, nb: &NotebookInfo) -> i32 {
     write_file_atomic(&path, &b)
 }
 
+/// Bumped whenever the Library's listing or a notebook's content changes. The link watches it and
+/// tells paired computers at once, so their shelf does not wait for its next poll.
+static LIBRARY_GENERATION: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(1);
+
+pub fn library_changed() {
+    LIBRARY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn library_generation() -> u32 {
+    LIBRARY_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// also bumps modified
 pub fn store_save_info(nb: &mut NotebookInfo) -> i32 {
     nb.modified = wall_time();
-    write_info(nb)
+    let rc = write_info(nb);
+    if rc == 0 {
+        library_changed();
+    }
+    rc
 }
 
 /// store_source_ok over bytes (a source= value, or a NotebookInfo's own).
@@ -1712,7 +1729,12 @@ pub fn store_create_oriented(name: &str, folder: &str, paper: PaperKind, landsca
     if rc != 0 {
         return -1;
     }
-    write_info(nb)
+    let rc = write_info(nb);
+    if rc == 0 {
+        // A new notebook is a new row in the Library: the shelf is told at once.
+        library_changed();
+    }
+    rc
 }
 
 pub fn store_rename(id: &str, name: &str) -> i32 {
@@ -1788,6 +1810,7 @@ pub fn store_delete(id: &str) -> i32 {
     if rc == 0 {
         libindex_note_gone(id);
         graph_omit_prune(); // (its folder may be gone with it)
+        library_changed();
     }
     rc
 }
@@ -1827,6 +1850,7 @@ pub fn store_restored(id: &str, out: &mut NotebookInfo, all: &mut Vec<NotebookIn
             libindex_revalidate();
         }
     }
+    library_changed();
     0
 }
 
@@ -1923,7 +1947,12 @@ fn save_folders_ini(f: &[FolderName]) -> i32 {
         buf.extend_from_slice(name.as_bytes());
         buf.push(b'\n');
     }
-    write_file_atomic(&path, &buf)
+    let rc = write_file_atomic(&path, &buf);
+    if rc == 0 {
+        // Every folder list change (an add, a remove, a rename or a merge) is a Library change too.
+        library_changed();
+    }
+    rc
 }
 
 // ---- folders left out of the Graph (root/graph-omit.ini, 2.0.0-beta.2) ----
@@ -2725,7 +2754,11 @@ pub fn store_set_folder_look(path: &str, look: &FolderLook) -> i32 {
         looks.push((path.to_string(), look));
     }
     looks.sort_by(|a, b| a.0.cmp(&b.0));
-    save_folder_looks(&looks)
+    let rc = save_folder_looks(&looks);
+    if rc == 0 {
+        library_changed();
+    }
+    rc
 }
 
 // A folder renamed or moved (old to new, a subtree): its look and those of the folders inside it follow.
@@ -4361,7 +4394,11 @@ pub fn store_save_thumb(id: &str, thumb: &Canvas) -> i32 {
         return -1;
     };
     let path = cformat!("%s/thumb.pgm", &dir);
-    save_pgm(&path, thumb)
+    let rc = save_pgm(&path, thumb);
+    if rc == 0 {
+        library_changed();
+    }
+    rc
 }
 
 /// Which page 1 the card was drawn from (store_page_source_identity of the page, with its id), beside the card
@@ -6672,6 +6709,67 @@ mod tests {
         assert_eq!(store_read_pgm(p, &mut c), 0, "exactly the limit reads");
         f.set_len(PGM_FILE_MAX as u64 + 1).unwrap();
         assert_eq!(store_read_pgm(p, &mut c), -1, "one byte more does not");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    // Every path that changes what the Library lists moves its generation on, so the link can tell
+    // paired computers at once. The discovery thread compares this number with what it last sent.
+    #[test]
+    fn library_changes_advance_the_generation() {
+        let r = plain_root("generation");
+        let mut generation = library_generation();
+        let mut bump = |what: &str| {
+            let now = library_generation();
+            assert!(now > generation, "{what} did not move the Library generation");
+            generation = now;
+        };
+
+        // A new notebook: a new row on the shelf.
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Notes", "", PAPER_BLANK, &mut nb), 0);
+        bump("store_create");
+
+        // Its name or folder, saved.
+        assert_eq!(store_save_info(&mut nb), 0);
+        bump("store_save_info");
+
+        // An empty folder added.
+        assert_eq!(store_add_folder("School"), 0);
+        bump("store_add_folder");
+
+        // A folder's icon or picture.
+        let look = FolderLook { icon: "castle".into(), ..Default::default() };
+        assert_eq!(store_set_folder_look("School", &look), 0);
+        bump("store_set_folder_look");
+
+        // The card drawn for it.
+        let mut thumb = Canvas::default();
+        crate::canvas::canvas_init(&mut thumb, 2, 2);
+        assert_eq!(store_save_thumb(nb.id.as_str(), &thumb), 0);
+        bump("store_save_thumb");
+
+        // To the trash and back (Files puts its folder back before the store restores it).
+        assert_eq!(store_delete(nb.id.as_str()), 0);
+        bump("store_delete");
+        let trashed = std::fs::read_dir(r.join("trash"))
+            .unwrap()
+            .flatten()
+            .next()
+            .expect("the notebook in the trash")
+            .path();
+        assert!(std::fs::rename(trashed, r.join("notebooks").join(nb.id.as_str())).is_ok());
+        let mut back = NotebookInfo::default();
+        let mut all = Vec::new();
+        assert_eq!(store_restored(nb.id.as_str(), &mut back, &mut all), 0);
+        bump("store_restored");
+
+        // A call the Library refuses changes nothing, so nothing is sent.
+        let stable = library_generation();
+        assert_eq!(store_set_folder_look("../outside", &look), -1);
+        assert_eq!(store_save_thumb("not/one", &thumb), -1);
+        assert_eq!(store_delete("bad/id"), -1);
+        assert_eq!(library_generation(), stable);
+
         let _ = std::fs::remove_dir_all(&r);
     }
 }

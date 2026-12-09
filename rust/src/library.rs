@@ -1268,6 +1268,22 @@ fn draw_folder_art(c: &mut Canvas, name: &str, r: Rect) {
     (folder_icon_def(name).art)(c, r);
 }
 
+/// A folder's icon for a paired computer (link.rs/httpd.rs): the card's white paper with the icon the
+/// Kindle's folder-looks.ini names, centered in its square of three fifths of the width, as the card
+/// draws a folder with no picture. None when the canvas cannot be made.
+pub fn folder_icon_canvas(icon: &str, w: i32, h: i32) -> Option<Canvas> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let mut c = Canvas::default();
+    if canvas_init(&mut c, w, h) != 0 {
+        return None;
+    }
+    let side = (w * 3 / 5).min(h);
+    draw_folder_art(&mut c, icon, Rect { x: (w - side) / 2, y: (h - side) / 2, w: side, h: side });
+    Some(c)
+}
+
 // The folder icons' rules (#331, #339), in units of the 24-unit box. A silhouette is centered in the box and spans 18
 // to 20 units of its live area, 2 to 22, on its longer side, a round one 20 across. Each icon is an outline: a line
 // LINE (2 units) wide inside its edge, drawn by cutting the shape's inset (sh_inset) out of it, so the line keeps its
