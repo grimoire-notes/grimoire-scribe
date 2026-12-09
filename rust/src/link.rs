@@ -37,8 +37,11 @@ pub const PROTOCOL_VERSION: i32 = 1;
 const CARD_MS: u32 = 300_000;
 /// A signed request's timestamp may be this far off before it is refused.
 const CLOCK_SKEW_S: i64 = 300;
-/// Nonces remembered for replay refusal; an entry older than CLOCK_SKEW_S is dropped.
-const SEEN_MAX: usize = 256;
+/// Nonces remembered for replay refusal: enough for every request of a CLOCK_SKEW_S window at Napture's busiest
+/// (a shelf of covers, a notebook's pages, Live view), 24 bytes each. Should more come, the oldest goes and no
+/// request signed at or before its time is taken from then on (`seen_floor`), so a nonce that left the list cannot
+/// come back while its time is still in the window.
+const SEEN_MAX: usize = 4096;
 /// Wrong codes a card takes (Share's rule, pair.rs): the fifth ends the card and locks pairing for
 /// PAIR_LOCK_MS, so six digits cannot be guessed one by one.
 const CARD_MISSES: u32 = 5;
@@ -95,8 +98,11 @@ struct State {
     /// this run's name for a stream of change events: a restart starts a new one, so the computer
     /// does not take the counter going back to 1 for a replay
     event_boot: String,
-    /// (nonce, when it was used), oldest first
-    seen: Vec<(String, i64)>,
+    /// the nonces of the window: (a digest of the computer's id and the nonce, the time the request was signed)
+    seen: Vec<([u8; 16], i64)>,
+    /// the newest signed time a nonce left the list with while still in the window: no request signed at or
+    /// before it is taken
+    seen_floor: i64,
     /// what the app should toast next ("Linked to <name>"; never a code)
     notice: Option<String>,
     loaded: bool,
@@ -130,6 +136,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
             locked_until: None,
             event_boot: hex(&random_bytes(8).unwrap_or_else(|| vec![0x5a; 8])),
             seen: Vec::new(),
+            seen_floor: i64::MIN,
             notice: None,
             loaded: false,
         });
@@ -941,22 +948,35 @@ pub fn verify_signature_hash(
     if !same_bytes(expected.as_bytes(), signature) {
         return false;
     }
-    let fresh = with_state(|s| {
-        let now = now_s();
-        s.seen.retain(|(_, at)| now - *at <= CLOCK_SKEW_S);
-        if s.seen.iter().any(|(used, _)| *used == nonce) {
-            return false;
-        }
-        if s.seen.len() >= SEEN_MAX {
-            s.seen.remove(0);
-        }
-        s.seen.push((nonce, now));
-        true
-    });
+    let fresh = with_state(|s| nonce_fresh(s, peer_id, nonce.as_bytes(), timestamp, now_s()));
     if fresh {
         seen_now(peer_id, now_s());
     }
     fresh
+}
+
+/// Whether a signed request's nonce is new (and now remembered): not one of the window's, and the request not signed
+/// at or before `seen_floor`. `ts` is the time it was signed, `now` the device's.
+fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) -> bool {
+    if ts <= s.seen_floor {
+        return false;
+    }
+    // (a time out of the window is refused by the clock check before this: its nonce need not be kept)
+    s.seen.retain(|&(_, t)| (now - t).abs() <= CLOCK_SKEW_S);
+    let full = crate::sha256::sha256(&[peer_id.as_bytes(), b"\0", nonce].concat());
+    let mut digest = [0u8; 16];
+    digest.copy_from_slice(&full[..16]);
+    if s.seen.iter().any(|(d, _)| *d == digest) {
+        return false;
+    }
+    if s.seen.len() >= SEEN_MAX {
+        if let Some((i, &(_, oldest))) = s.seen.iter().enumerate().min_by_key(|(_, e)| e.1) {
+            s.seen.swap_remove(i);
+            s.seen_floor = s.seen_floor.max(oldest);
+        }
+    }
+    s.seen.push((digest, ts));
+    true
 }
 
 // --- Live view, for a paired computer ---------------------------------------
@@ -1323,6 +1343,34 @@ mod tests {
         state_fresh();
         with_state(|s| s.loaded = true);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A nonce is refused while its time is in the window, however many requests come between: when the list is
+    /// full the oldest goes, and nothing signed at or before its time is taken from then on.
+    #[test]
+    fn a_replay_is_refused_for_the_whole_window() {
+        with_state(|s| {
+            s.seen.clear();
+            s.seen_floor = i64::MIN;
+        });
+        let now = 1_765_000_000;
+        assert!(with_state(|s| nonce_fresh(s, "ab", b"first-nonce", now - 200, now)));
+        assert!(!with_state(|s| nonce_fresh(s, "ab", b"first-nonce", now - 200, now)), "a replay");
+        assert!(with_state(|s| nonce_fresh(s, "cd", b"first-nonce", now - 200, now)), "another computer's own nonce");
+        // a busy shelf: the list turns over
+        for i in 0..SEEN_MAX {
+            assert!(with_state(|s| nonce_fresh(s, "ab", format!("busy-{i}").as_bytes(), now - 100 + (i / 64) as i64, now)));
+        }
+        assert!(with_state(|s| s.seen.len()) <= SEEN_MAX);
+        assert!(!with_state(|s| nonce_fresh(s, "ab", b"first-nonce", now - 200, now)), "a nonce that left the list, its time still in the window");
+        assert!(with_state(|s| nonce_fresh(s, "ab", b"next-nonce", now, now)), "a new request");
+        // the window passes: what is out of it goes
+        assert!(with_state(|s| nonce_fresh(s, "ab", b"later", now + 400, now + 400)));
+        assert!(with_state(|s| s.seen.len()) < SEEN_MAX);
+        with_state(|s| {
+            s.seen.clear();
+            s.seen_floor = i64::MIN;
+        });
     }
 
     #[test]
