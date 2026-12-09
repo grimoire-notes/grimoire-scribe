@@ -31,10 +31,11 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
  
 ### Link to Napture (beta)
 - **Off by default.** Settings > Link to Napture turns it on: while it is on and the Kindle is awake, the share server stays up so that a computer paired through Napture can read your notebooks.
-- **Pairing starts on the Kindle.** A computer can pair only while Settings > Pair a computer is open on the Kindle. The pairing code shows on that card only, never in a toast, the log or Live view. After too many wrong codes, pairing is locked for a while.
-- **You decide on the Kindle.** A PDF from a paired computer is imported only after you choose Import; Not now deletes it. Each time a paired computer asks to watch the screen, the Kindle asks first; it can only watch, and the Live view icon shows while it does.
-- **Forget a computer** in Settings > Paired computers (with the link on or off).
-- **Beta limits.** Link traffic is not encrypted in this beta: pair at home, on a network you trust, and use the link only there. A later version adds a new pairing and encryption.
+- **Pairing starts on the Kindle.** A computer can pair only while Settings > Pair a computer is open on the Kindle. The Kindle and the computer each show a six-digit number: confirm on the Kindle only if the computer shows the same number. The number shows on that card only, never in a toast, the log or Live view.
+- **An encrypted link.** After pairing, the computer's requests and the Kindle's answers are encrypted and checked, in sessions that end after 10 minutes unused, when the link is turned off, when the Kindle sleeps, and when the computer is forgotten. Live view's frames travel as they do for a phone watching through Share: unencrypted, on your local network.
+- **You decide on the Kindle.** A paired computer's PDF is sent only after you choose Import. Each time a paired computer asks to watch the screen, the Kindle asks first; it can only watch, and a mark at the top of the screen names it, with Stop.
+- **Forget a computer** in Settings > Paired computers (with the link on or off). Forgetting ends everything that computer had under way.
+- **After updating from 2.4**, computers pair again: the old pairings are removed at the first start.
 
 ### Fonts and External Files
 - Your fonts stay on the Kindle. Grimoire never copies a font into a page, PDF, or anywhere else, and never sends them anywhere.

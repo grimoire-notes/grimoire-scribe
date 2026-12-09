@@ -56,8 +56,8 @@ else
 fi
 
 # The firewall hole for Link to Napture's discovery is the port the app listens on.
-check "the launcher's LINK_PORT is linkfind.rs's DISCOVERY_PORT" sh -c \
-    'grep -qx "LINK_PORT=47823" kindle/app/grimoire.sh && grep -qx "pub const DISCOVERY_PORT: u16 = 47823;" rust/src/linkfind.rs'
+check "the launcher's LINK_PORT is linkwire.rs's DISCOVERY_PORT" sh -c \
+    'grep -qx "LINK_PORT=47823" kindle/app/grimoire.sh && grep -qx "pub const DISCOVERY_PORT: u16 = 47823;" rust/src/linkwire.rs'
 
 if ! unzip -p "$ZIP" documents/Grimoire.sh >"$W/Grimoire.sh" 2>/dev/null ||
     ! unzip -p "$ZIP" "documents/Grimoire - reset pen calibration.sh" >"$W/reset.sh" 2>/dev/null; then

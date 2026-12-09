@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.4.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 23:57-0600\n"
+"POT-Creation-Date: 2026-12-09 09:35-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4452,6 +4452,21 @@ msgstr ""
 msgid "Ink edges: %s"
 msgstr ""
 
+#. TRANSLATORS: Settings' General category row with a switch (Link to Napture; Napture is a desktop
+#. app, its name is not translated), once after the update that changed how computers pair: each
+#. computer paired before has to pair again. Goes once the row or Pair a computer is used. About
+#. 1100 px at 44 px.
+#: rust/src/library.rs
+msgid "Link to Napture: pair computers again"
+msgstr ""
+
+#. TRANSLATORS: Settings' General category row with a switch: keeps the share server up for the
+#. computers paired through Napture (a desktop app; the name is not translated), without the Share
+#. screen.
+#: rust/src/library.rs
+msgid "Link to Napture"
+msgstr ""
+
 #: rust/src/library.rs
 #, c-format
 msgid "Mirror PDFs to %s (USB)"
@@ -5161,24 +5176,63 @@ msgstr ""
 msgid "Last seen %s"
 msgstr ""
 
-#. TRANSLATORS: the pairing card (Settings > Pair a computer) while it waits: what to do on the computer.
-#. Napture is the desktop app's name. Up to three lines of about 1500 px at 44 px.
+#. TRANSLATORS: the pairing card after Cancel on the Kindle.
+#: rust/src/linkui.rs
+msgid "Pairing cancelled."
+msgstr ""
+
+#. TRANSLATORS: the pairing card after the computer cancelled the pairing (Napture's Cancel).
+#: rust/src/linkui.rs
+msgid "The computer cancelled the pairing."
+msgstr ""
+
+#. TRANSLATORS: the pairing card when the two sides' checks of the pairing did not agree: nothing was paired.
+#. Up to three lines of about 1500 px at 44 px.
 #: rust/src/linkui.rs
 msgid ""
-"On your computer, open Napture and choose this Kindle to pair. Its code "
-"shows here."
+"The pairing did not check out, so nothing was paired. Open Pair a computer "
+"to try again."
 msgstr ""
 
-#. TRANSLATORS: the pairing card, over the six-digit code shown big under it.
+#. TRANSLATORS: the pairing card once its two minutes passed without a pairing.
 #: rust/src/linkui.rs
-msgid "Type this code in Napture on your computer:"
+msgid "The time to pair ran out. Open Pair a computer to try again."
 msgstr ""
 
-#. TRANSLATORS: the pairing card after too many wrong codes were typed on the computer; %d is the seconds
-#. left, counted down by tens.
+#. TRANSLATORS: the pairing card when a second computer asked to pair during the attempt: nothing was paired.
+#: rust/src/linkui.rs
+msgid ""
+"Another computer asked to pair at the same time, so nothing was paired. Try "
+"again."
+msgstr ""
+
+#. TRANSLATORS: the pairing card when this Kindle could not save the pairing (its storage).
+#: rust/src/linkui.rs
+msgid "This Kindle could not save the pairing. Try again."
+msgstr ""
+
+#: rust/src/linkui.rs
+msgid "This pairing has ended. Open Pair a computer again to pair."
+msgstr ""
+
+#. TRANSLATORS: the pairing card (Settings > Pair a computer) while it waits for a computer. Napture is the
+#. desktop app's name. Up to four lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid ""
+"On your computer, open Napture and pair with this Kindle. A number shows "
+"here and on the computer."
+msgstr ""
+
+#. TRANSLATORS: the pairing card over the six-digit number shown big under it; %s is the computer's name as it
+#. calls itself. Confirm pairs the two. Up to three lines of about 1500 px at 44 px.
 #: rust/src/linkui.rs
 #, c-format
-msgid "Too many wrong codes. Try again in %d seconds."
+msgid "Pair with %s? Confirm only if the computer shows the same number."
+msgstr ""
+
+#. TRANSLATORS: the pairing card after Confirm on the Kindle, while it waits for Confirm on the computer.
+#: rust/src/linkui.rs
+msgid "Confirmed on this Kindle. Now confirm on the computer."
 msgstr ""
 
 #. TRANSLATORS: the pairing card once a computer paired; %s is the computer's name as it calls itself.
@@ -5187,15 +5241,16 @@ msgstr ""
 msgid "Paired with %s."
 msgstr ""
 
-#. TRANSLATORS: the pairing card once its time is over (or after a pairing that did not finish).
-#: rust/src/linkui.rs
-msgid "This pairing has ended. Open Pair a computer again to pair."
-msgstr ""
-
-#. TRANSLATORS: Settings' General category row under Link to Napture: opens the card that shows the code a
-#. computer types in Napture to pair with this Kindle. About 1100 px at 44 px.
+#. TRANSLATORS: Settings' General category row under Link to Napture: opens the card on which this Kindle pairs
+#. with a computer running Napture (both show a number to compare). About 1100 px at 44 px.
 #: rust/src/linkui.rs rust/src/settingsmenu.rs
 msgid "Pair a computer"
+msgstr ""
+
+#. TRANSLATORS: the pairing card's button that pairs this Kindle with the computer whose number is
+#. shown. About 600 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "Confirm"
 msgstr ""
 
 #. TRANSLATORS: Settings' General category row under Pair a computer: opens the list of the computers paired
@@ -5232,32 +5287,17 @@ msgstr ""
 msgid "Each computer has to pair again to reach this Kindle."
 msgstr ""
 
-#. TRANSLATORS: the question when a computer paired through Napture sent a PDF: its file's name (cut short
-#. with "..." when long) and the computer's name. Import puts it in the Library; Not now deletes it. Up to
-#. three lines of about 1500 px at 44 px in bold.
+#. TRANSLATORS: the second answer to a PDF a paired computer offers: it is not sent. About 600 px at 44 px in
+#. bold.
 #: rust/src/linkui.rs
-#, c-format
-msgid "Import \"%s\" from %s?"
-msgstr ""
-
-#. TRANSLATORS: the second answer to a paired computer's PDF (it is deleted) or to its wish to watch the
-#. screen (it is told no). About 600 px at 44 px in bold.
-#: rust/src/linkui.rs
-msgid "Not now"
-msgstr ""
-
-#. TRANSLATORS: the question when a computer paired through Napture asks to show this screen live (Live
-#. view); %s is the computer's name. Up to two lines of about 1500 px at 44 px in bold.
-#: rust/src/linkui.rs
-#, c-format
-msgid "Let %s watch this screen?"
+msgid "Decline"
 msgstr ""
 
 #. TRANSLATORS: under the question to watch the screen: the computer can only look. Up to two lines of about
 #. 1500 px at 44 px.
 #: rust/src/linkui.rs
 msgid ""
-"It can only watch: it cannot write or tap. The Live view icon shows while it "
+"It can only watch: it cannot write or tap. A mark at the top shows while it "
 "does."
 msgstr ""
 
@@ -5266,9 +5306,61 @@ msgstr ""
 msgid "Allow"
 msgstr ""
 
-#. TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in bold.
+#. TRANSLATORS: the second answer to a paired computer's wish to watch the screen. About 600 px at 44 px in
+#. bold.
+#: rust/src/linkui.rs
+msgid "Don't allow"
+msgstr ""
+
+#. TRANSLATORS: the question when a computer paired through Napture offers a PDF: the computer's name, then the
+#. file's name (cut short with "..." when long). Import puts it in the Library; Decline refuses it. Up to three
+#. lines of about 1500 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, c-format
+msgid "%s wants to send \"%s\". Import it?"
+msgstr ""
+
+#. TRANSLATORS: the question when a computer paired through Napture asks to show this screen live (Live view); %s
+#. is the computer's name. Up to two lines of about 1500 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, c-format
+msgid "%s wants to watch this screen"
+msgstr ""
+
+#. TRANSLATORS: the mark at the top of the screen while a computer paired through Napture watches it (Live view);
+#. %s is the computer's name. About 900 px at 44 px in bold, the name included.
+#: rust/src/linkui.rs
+#, c-format
+msgid "%s is watching"
+msgstr ""
+
+#. TRANSLATORS: the button on the watching mark that ends the computer's Live view at once. One word, about 200 px
+#. at 44 px in bold.
+#. TRANSLATORS: Live view's pairing card: turns Live view off.
+#: rust/src/linkui.rs rust/src/share.rs
+msgid "Stop"
+msgstr ""
+
+#. TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in
+#. bold.
 #: rust/src/linkui.rs
 msgid "Turn on Link to Napture first."
+msgstr ""
+
+#. TRANSLATORS: a toast: Settings > Pair a computer while 8 computers are paired, the most there can be.
+#. About 1700 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "8 computers are paired. Forget one first."
+msgstr ""
+
+#. TRANSLATORS: a toast: the pairing card could not open (this Kindle cannot keep a pairing now).
+#: rust/src/linkui.rs
+msgid "Couldn't open the pairing card."
+msgstr ""
+
+#. TRANSLATORS: a toast: a PDF a paired computer was sending did not arrive whole; nothing was imported.
+#: rust/src/linkui.rs
+msgid "The PDF did not arrive whole. Nothing was imported."
 msgstr ""
 
 #. TRANSLATORS: a toast after Forget on Settings > Paired computers; %s is the computer's name.
@@ -6569,12 +6661,6 @@ msgstr ""
 msgid "General"
 msgstr ""
 
-#. TRANSLATORS: Settings' General category row with a switch: keeps the share server up for a computer
-#. paired through Napture (a desktop app; the name is not translated), without the Share screen.
-#: rust/src/settingsmenu.rs
-msgid "Link to Napture"
-msgstr ""
-
 #. TRANSLATORS: Settings' General category row: imports the notebooks of the Kindle's own notebook app.
 #. (last, so the rows above it keep their places)
 #: rust/src/settingsmenu.rs
@@ -6706,11 +6792,6 @@ msgstr ""
 
 #: rust/src/share.rs
 msgid "Is another app using the port? Try again."
-msgstr ""
-
-#. TRANSLATORS: Live view's pairing card: turns Live view off.
-#: rust/src/share.rs
-msgid "Stop"
 msgstr ""
 
 #. TRANSLATORS: the question on the Kindle's Share screen when a PDF was sent from its page in a browser: its

@@ -342,14 +342,18 @@ pub struct LinkState {
     /// peers forgotten (or replaced) and sessions ended since link.rs last took them: what they started ends too
     forgotten: Vec<PeerId>,
     ended: Vec<SessionTag>,
-    rng: Box<dyn FnMut(&mut [u8]) -> bool>,
-    saver: Box<dyn FnMut(&[u8]) -> bool>,
+    rng: Rng,
+    saver: Saver,
 }
+
+/// Where a state draws its randomness from, and how it writes the peers file (each false on failure).
+pub type Rng = Box<dyn FnMut(&mut [u8]) -> bool + Send>;
+pub type Saver = Box<dyn FnMut(&[u8]) -> bool + Send>;
 
 impl LinkState {
     /// A state with no peers, drawing randomness from `rng` and writing the peers file through `saver` (each
     /// false on failure).
-    pub fn new(rng: Box<dyn FnMut(&mut [u8]) -> bool>, saver: Box<dyn FnMut(&[u8]) -> bool>) -> LinkState {
+    pub fn new(rng: Rng, saver: Saver) -> LinkState {
         LinkState {
             device: None,
             name: "Kindle".to_string(),
@@ -390,6 +394,16 @@ impl LinkState {
     /// The Kindle's link name, as it goes on the wire (cleaned by the caller to section 3's rules).
     pub fn set_name(&mut self, name: &str) {
         self.name = clean_name(name, "Kindle");
+    }
+
+    /// The Kindle's link name as it goes on the wire.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether a live session has this id.
+    pub fn sessions_of_sid(&self, sid: &[u8; 16]) -> bool {
+        self.sessions.iter().any(|s| s.sid == *sid)
     }
 
     /// This device's id, made once (kept with the first pairing). None without randomness.
@@ -1158,19 +1172,18 @@ fn parse_peers(text: &[u8]) -> Option<([u8; 16], Vec<PeerLine>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     /// A state whose randomness counts up from a seed and whose file is kept in memory (`fail` makes writes fail).
     struct Rig {
         st: LinkState,
-        file: Rc<RefCell<Option<Vec<u8>>>>,
-        fail: Rc<RefCell<bool>>,
+        file: Arc<Mutex<Option<Vec<u8>>>>,
+        fail: Arc<Mutex<bool>>,
     }
 
     fn rig(seed: u8) -> Rig {
-        let file = Rc::new(RefCell::new(None));
-        let fail = Rc::new(RefCell::new(false));
+        let file = Arc::new(Mutex::new(None));
+        let fail = Arc::new(Mutex::new(false));
         let mut n = seed as u32 * 1000;
         let (f2, fail2) = (file.clone(), fail.clone());
         let st = LinkState::new(
@@ -1182,10 +1195,10 @@ mod tests {
                 true
             }),
             Box::new(move |t: &[u8]| {
-                if *fail2.borrow() {
+                if *fail2.lock().unwrap() {
                     return false;
                 }
-                *f2.borrow_mut() = Some(t.to_vec());
+                *f2.lock().unwrap() = Some(t.to_vec());
                 true
             }),
         );
@@ -1270,7 +1283,7 @@ mod tests {
             assert_eq!(peers.len(), 1);
             assert_eq!((peers[0].id, peers[0].name.as_str(), peers[0].paired_s, peers[0].last_seen_s), (id, "Lucía’s MacBook", 1000, 0));
             // the file reads back to the same peer
-            let text = r.file.borrow().clone().expect("written");
+            let text = r.file.lock().unwrap().clone().expect("written");
             let mut again = rig(2);
             again.st.load(Some(&text));
             assert!(again.st.storage_ok());
@@ -1384,11 +1397,11 @@ mod tests {
         let (ps, keys, _) = c.derive(&a);
         r.st.pair_reveal(&c.p3(&ps), 0).unwrap();
         assert!(r.st.card_confirm(2000, 0));
-        *r.fail.borrow_mut() = true;
+        *r.fail.lock().unwrap() = true;
         assert_eq!(r.st.pair_confirm(&mac_msg(&ps, &keys.mac_c), 2100, 0), Err(plain(410, "storage")));
         assert_eq!(r.st.card(2100).phase, PairPhase::Failed(PairFailure::Storage));
         assert_eq!(r.st.peer_count(), 0);
-        assert!(r.file.borrow().is_none());
+        assert!(r.file.lock().unwrap().is_none());
     }
 
     #[test]

@@ -618,28 +618,27 @@ fn same_message(answer: &str, want: &J) -> bool {
 #[test]
 fn the_pairing_and_session_messages_come_from_the_kindles_state() {
     use grimoire::linkstate::*;
-    use std::cell::RefCell;
     use std::collections::VecDeque;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
     let v = parse(VECTORS);
     let (pi, pm) = (v.get("pairing").get("inputs"), v.get("pairing").get("messages"));
     let (si, sm) = (v.get("session").get("inputs"), v.get("session").get("messages"));
     // the randoms the Kindle draws, in its order: the card's secret and random, the pairing session id, then the
     // session's random and ephemeral secret
-    let draws: Rc<RefCell<VecDeque<Vec<u8>>>> = Rc::new(RefCell::new(
+    let draws: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(
         [pi.get("kindle_secret"), pi.get("kindle_random"), pi.get("pairing_session"), si.get("kindle_random"), si.get("kindle_ephemeral_secret")].iter().map(|j| bytes(j.s())).collect(),
     ));
-    let file: Rc<RefCell<Vec<u8>>> = Rc::new(RefCell::new(Vec::new()));
+    let file: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
     let (d2, f2) = (draws.clone(), file.clone());
     let mut st = LinkState::new(
         Box::new(move |b: &mut [u8]| {
-            let next = d2.borrow_mut().pop_front().expect("a random the vectors hold");
+            let next = d2.lock().unwrap().pop_front().expect("a random the vectors hold");
             assert_eq!(next.len(), b.len(), "the Kindle draws its randoms in the vectors' order");
             b.copy_from_slice(&next);
             true
         }),
         Box::new(move |t: &[u8]| {
-            *f2.borrow_mut() = t.to_vec();
+            *f2.lock().unwrap() = t.to_vec();
             true
         }),
     );
@@ -662,7 +661,7 @@ fn the_pairing_and_session_messages_come_from_the_kindles_state() {
     let peers = st.peers();
     assert_eq!(peers.len(), 1);
     assert_eq!(hex(&peers[0].id.0), si.get("peer_id").s());
-    let text = String::from_utf8(file.borrow().clone()).unwrap();
+    let text = String::from_utf8(file.lock().unwrap().clone()).unwrap();
     let line = text.lines().find(|l| l.starts_with("peer ")).expect("a peer line");
     assert!(line.contains(si.get("link_key").s()) && line.contains(pi.get("computer_id").s()));
     // the session: its start answer, then the confirm
@@ -670,5 +669,5 @@ fn the_pairing_and_session_messages_come_from_the_kindles_state() {
     assert!(same_message(&a, sm.get("start_response")), "the start's answer: {a}");
     let a = st.session_confirm(to_json(sm.get("confirm_request")).as_bytes(), 5100, 1_765_238_500).expect("a confirm");
     assert!(same_message(&a, sm.get("confirm_response")), "the confirm's answer: {a}");
-    assert!(st.any_session() && draws.borrow().is_empty());
+    assert!(st.any_session() && draws.lock().unwrap().is_empty());
 }

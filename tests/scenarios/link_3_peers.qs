@@ -1,6 +1,7 @@
 # rust-only
 # settings: status_mode=1
-# Settings > Paired computers (2.4): reachable with Link to Napture off. Each computer has its row and its Forget;
+# env: GRIMOIRE_STATE={state}
+# Settings > Paired computers (grimoire-link/2): reachable with Link to Napture off. Each computer has its row and its Forget;
 # Forget forgets that one (a toast names it); Forget all asks first, Cancel keeps them, Forget all forgets every one,
 # and the list then says none is paired. Done closes it.
 wait 300

@@ -201,8 +201,8 @@ fi
 # The share server's port (Settings may change it; the firewall hole must match).
 PORT=$(sed -n 's/^http_port=\([0-9][0-9]*\)$/\1/p' "$ROOT/settings.ini" 2>/dev/null | tail -n 1)
 [ -n "$PORT" ] || PORT=8765
-# Link to Napture's discovery port (UDP; rust/src/linkfind.rs, DISCOVERY_PORT): a paired computer's probe comes
-# in on it. Nothing listens there while the link is off.
+# Link to Napture's discovery port (UDP; rust/src/linkwire.rs, DISCOVERY_PORT): a computer's probe comes in on
+# it. Nothing listens there while the link is off.
 LINK_PORT=47823
 
 # Only one Grimoire at a time. The lock is this launcher's pid, not `pidof grimoire`: a background PDF

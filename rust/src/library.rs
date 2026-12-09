@@ -7009,6 +7009,12 @@ fn settings_cat_of(id: settingsmenu::SettingId) -> i32 {
     settingsmenu::CATEGORIES.iter().position(|c| c.items.iter().any(|it| it.id == id)).unwrap_or(0) as i32
 }
 
+/// Whether Settings shows a row: its platform keeps what it does, and the link's rows only where the link can keep
+/// its keys (link::link_available).
+fn settings_item_shown(it: &settingsmenu::Item, classic: bool, services: Services) -> bool {
+    it.show.visible(classic, services) && (!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))
+}
+
 /// Maps a settings row to the hit id its action already handles: adding a row in settingsmenu.rs
 /// is one line here (and its handler in act if it is new) and the page layout picks it up.
 fn setting_hit(id: settingsmenu::SettingId) -> i32 {
@@ -7123,7 +7129,7 @@ fn draw_settings(a: &mut App) {
     let shown: Vec<&settingsmenu::Item> = cat
         .items
         .iter()
-        .filter(|it| it.show.visible(classic, services))
+        .filter(|it| settings_item_shown(it, classic, services))
         .collect();
     let list_area = Rect::new(content_x, list_top, content_w, content_bottom - list_top - ui_px(20.0));
     let list = ui_row_page(list_area, shown.len(), s.settings_rows_page, gui_row_h(), gui_row_min_h());
@@ -7235,6 +7241,22 @@ fn draw_settings(a: &mut App) {
                     c_(settingsmenu::GRAY_INK_CTX, settingsmenu::GRAY_INK_NAMES[clampi(settings.gray_ink, 0, 1) as usize])
                 );
                 &label_buf
+            }
+            settingsmenu::Label::Link => {
+                if crate::link::old_pairings_dropped() {
+                    label_buf.clear();
+                    // TRANSLATORS: Settings' General category row with a switch (Link to Napture; Napture is a desktop
+                    // app, its name is not translated), once after the update that changed how computers pair: each
+                    // computer paired before has to pair again. Goes once the row or Pair a computer is used. About
+                    // 1100 px at 44 px.
+                    csnprintf!(&mut label_buf, 200, "%s", tr("Link to Napture: pair computers again"));
+                    &label_buf
+                } else {
+                    // TRANSLATORS: Settings' General category row with a switch: keeps the share server up for the
+                    // computers paired through Napture (a desktop app; the name is not translated), without the Share
+                    // screen.
+                    tr("Link to Napture")
+                }
             }
             settingsmenu::Label::Mirror => {
                 label_buf.clear();
@@ -10056,16 +10078,16 @@ fn act(a: &mut App, h: &Hit) {
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
         }
-        // Link to Napture: the server stays up for the paired computer and discovery announces
-        // this Kindle while the toggle is on (app.rs's link_tick does the work).
+        // Link to Napture: the server stays up for paired computers while the row is on (app.rs's link_tick does the
+        // work). Off ends every session, the pairing card and any question at once; the pairings stay.
         H_SET_LINK => {
             a.settings.link_on = !a.settings.link_on;
             settings_save(&a.settings);
+            crate::linkui::repair_note_seen(a);
             if !a.settings.link_on {
-                // (the pairing card closes, and a question asked goes with the server)
+                crate::link::link_set_enabled(false);
                 crate::linkui::link_off(a);
-                crate::link::pair_card_close();
-                crate::link::set_enabled(false, a.settings.http_port);
+                crate::linkfind::set_enabled(false, a.settings.http_port);
             }
             redraw(a, RefreshMode::Full);
         }
@@ -16152,7 +16174,7 @@ mod tests {
                     let want: Vec<i32> = cat
                         .items
                         .iter()
-                        .filter(|it| it.show.visible(theme == UiTheme::Classic, sys_services()))
+                        .filter(|it| settings_item_shown(it, theme == UiTheme::Classic, sys_services()))
                         .map(|it| setting_hit(it.id))
                         .collect();
                     let mut got: Vec<i32> = Vec::new();

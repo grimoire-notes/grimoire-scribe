@@ -2812,7 +2812,8 @@ fn script_step_in(st: &mut State) -> Step {
             }
         } else if a == b"link" {
             // link VERB ARGS: what a paired computer (Napture) does, for the Link to Napture scenarios (link.rs
-            // sim_link: begin NAME, code right|wrong, peer NAME, pdf SIZE NAME, live)
+            // sim_link: begin NAME, confirm [wrong], cancel, status, peer NAME, session NAME, pdf SIZE NAME, pdf cancel,
+            // live, unpair)
             sc.space();
             let rest = String::from_utf8_lossy(sc.s[sc.i..].trim_ascii()).into_owned();
             if !crate::link::sim_link(&String::from_utf8_lossy(b), &rest) {
