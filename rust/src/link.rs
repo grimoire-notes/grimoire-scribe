@@ -166,6 +166,25 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
+/// `bytes` as hex, at the end of `out` (with no String of its own left behind: a key's hex goes only where it is
+/// wanted, and is zeroed there).
+fn push_hex(out: &mut String, bytes: &[u8]) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    for &b in bytes {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 15) as usize] as char);
+    }
+}
+
+/// Overwrites `bytes` with zeros, in a way the compiler keeps (a buffer that held a key, before it is freed).
+fn zero(bytes: &mut [u8]) {
+    for b in bytes.iter_mut() {
+        // SAFETY: b is a valid, aligned &mut u8 of the slice we hold mutably.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(SeqCst);
+}
+
 fn unhex(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
     if bytes.len() % 2 != 0 {
@@ -421,8 +440,10 @@ fn ensure_loaded() {
     if with_state(|s| std::mem::replace(&mut s.loaded, true)) {
         return;
     }
+    cores_off();
     root_keys_wipe();
-    let text = keys_read().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+    let mut read = keys_read().unwrap_or_default();
+    let text = std::str::from_utf8(&read).unwrap_or("");
     with_state(|s| {
         let mut lines = text.lines();
         if lines.next() == Some(KEYS_HEAD) {
@@ -445,6 +466,43 @@ fn ensure_loaded() {
             save_locked(s);
         }
     });
+    zero(&mut read);
+}
+
+/// Core dumps off for this process once it holds the link's secret (the soft limit; a debugger may raise it): a
+/// crash must not write the keys into a file. Grimoire reads no core file; a crash is in grimoire.log.
+fn cores_off() {
+    #[cfg(unix)]
+    {
+        let mut was = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: getrlimit writes one rlimit into was, which we own; setrlimit reads one from r.
+        unsafe {
+            if libc::getrlimit(libc::RLIMIT_CORE, &mut was) == 0 && was.rlim_cur != 0 {
+                let r = libc::rlimit { rlim_cur: 0, rlim_max: was.rlim_max };
+                libc::setrlimit(libc::RLIMIT_CORE, &r);
+            }
+        }
+    }
+}
+
+/// In a forked child, right after the fork (childcaps.rs's child_caps_apply, which every child that runs on
+/// without an exec calls: Share's renders, Live view's viewers, the background jobs): this copy of the link's
+/// secrets is zeroed, so nothing a child parses (a notebook, a PDF, a viewer's socket) can read them out of its
+/// memory. No child signs or checks a request (a link render is checked in the UI process before it is queued),
+/// and none reads the key file again.
+pub(crate) fn wipe_in_child() {
+    with_state(|s| {
+        zero(&mut s.secret);
+        for peer in &mut s.peers {
+            zero(&mut peer.key);
+        }
+        s.peers.clear();
+        zero(&mut s.card.code);
+        s.card = Card::default();
+        s.seen.clear();
+        s.watch = None;
+        s.loaded = true;
+    });
 }
 
 /// Takes one line of the key file into the state (a line that does not read is left out).
@@ -454,20 +512,28 @@ fn keys_line(s: &mut State, line: &str) {
     match parts.next() {
         Some("device") => {
             let (Some(id), Some(secret)) = (parts.next(), parts.next()) else { return };
-            if let Some(bytes) = unhex(secret).filter(|b| b.len() == 32 && hex_id(id)) {
-                s.secret.copy_from_slice(&bytes);
-                s.id = id.to_string();
+            if let Some(mut bytes) = unhex(secret) {
+                if bytes.len() == 32 && hex_id(id) {
+                    s.secret.copy_from_slice(&bytes);
+                    s.id = id.to_string();
+                }
+                zero(&mut bytes);
             }
         }
         Some("peer") => {
             let (Some(id), Some(key), Some(public), Some(paired_at), Some(last_seen)) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { return };
             let name = parts.next().unwrap_or("").trim();
-            let (Some(key), Some(pubkey)) = (unhex(key).filter(|b| b.len() == 32), unbase64(public).and_then(|der| spki_unwrap(&der))) else { return };
-            if !hex_id(id) || s.peers.iter().any(|p| p.id == id) {
+            let Some(mut key) = unhex(key) else { return };
+            let mut link_key = [0u8; 32];
+            let len = key.len();
+            if len == 32 {
+                link_key.copy_from_slice(&key);
+            }
+            zero(&mut key);
+            let Some(pubkey) = unbase64(public).and_then(|der| spki_unwrap(&der)) else { return };
+            if len != 32 || !hex_id(id) || s.peers.iter().any(|p| p.id == id) {
                 return;
             }
-            let mut link_key = [0u8; 32];
-            link_key.copy_from_slice(&key);
             s.peers.push(Peer {
                 id: id.to_string(),
                 name: if name.is_empty() { "Napture".to_string() } else { name.to_string() },
@@ -483,20 +549,29 @@ fn keys_line(s: &mut State, line: &str) {
 
 /// Writes the key file from the state. False when it was not kept.
 fn save_locked(s: &State) -> bool {
-    let mut text = format!("{KEYS_HEAD}\ndevice {} {}\n", s.id, hex(&s.secret));
+    // (all of it in one buffer, made big enough at once, and zeroed once written: no copy of a key's hex is left
+    // in freed memory for a forked child to find)
+    let room = 256 + s.peers.iter().map(|p| 256 + p.name.len()).sum::<usize>();
+    let mut text = String::with_capacity(room);
+    text.push_str(KEYS_HEAD);
+    text.push_str("\ndevice ");
+    text.push_str(&s.id);
+    text.push(' ');
+    push_hex(&mut text, &s.secret);
+    text.push('\n');
     for peer in &s.peers {
         let name = peer.name.split(['\n', '\r']).next().unwrap_or("Napture");
-        text.push_str(&format!(
-            "peer {} {} {} {} {} {}\n",
-            peer.id,
-            hex(&peer.key),
-            base64(&spki_wrap(&peer.pubkey)),
-            peer.paired_at,
-            peer.last_seen,
-            name
-        ));
+        text.push_str("peer ");
+        text.push_str(&peer.id);
+        text.push(' ');
+        push_hex(&mut text, &peer.key);
+        text.push(' ');
+        text.push_str(&base64(&spki_wrap(&peer.pubkey)));
+        text.push_str(&format!(" {} {} {name}\n", peer.paired_at, peer.last_seen));
     }
-    keys_write(&text)
+    let kept = keys_write(&text);
+    zero(&mut text.into_bytes());
+    kept
 }
 
 // --- Pairing: the card on the Kindle ------------------------------------------
@@ -1591,6 +1666,38 @@ mod tests {
         forget(&a);
         assert_eq!(live_pending_at(later), None);
         live_forgotten();
+        state_fresh();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A forked child's copy of the link's secrets is zeroed, and it never reads the key file again; the process
+    /// that holds them makes no core file.
+    #[test]
+    fn a_child_holds_no_link_secret_and_no_core_is_written() {
+        let dir = device_ready("wipe");
+        with_state(|s| {
+            s.peers.push(Peer { id: "cd".repeat(8), name: "Desk".to_string(), pubkey: [3; 32], key: [4; 32], paired_at: 0, last_seen: 0 });
+            s.card.code = *b"123456";
+        });
+        assert!(with_state(|s| save_locked(s)));
+        wipe_in_child();
+        with_state(|s| {
+            assert!(s.secret.iter().all(|&b| b == 0) && s.peers.is_empty() && s.card.code == [0; 6] && s.loaded);
+        });
+        ensure_loaded();
+        assert!(with_state(|s| s.secret.iter().all(|&b| b == 0) && s.peers.is_empty()), "the key file is not read again");
+        assert!(!verify_signature(&"cd".repeat(8), b"GET", b"/link/manifest", now_s().to_string().as_bytes(), b"nonce-wiped", b"", b"00"));
+        // (the key file itself is untouched: the UI process reads it back)
+        state_fresh();
+        ensure_loaded();
+        assert_eq!(with_state(|s| (s.secret, s.peers.len())), ([0x42u8; 32], 1));
+        #[cfg(unix)]
+        {
+            let mut core = libc::rlimit { rlim_cur: 1, rlim_max: 1 };
+            // SAFETY: getrlimit writes one rlimit into core, which we own.
+            assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut core) }, 0);
+            assert_eq!(core.rlim_cur, 0, "no core file");
+        }
         state_fresh();
         let _ = std::fs::remove_dir_all(&dir);
     }
