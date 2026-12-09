@@ -56,6 +56,12 @@ const HTTPD: File = ("rust/src/httpd.rs", include_str!("../src/httpd.rs"));
 const UPLOAD: File = ("rust/src/upload.rs", include_str!("../src/upload.rs"));
 const SHARE: File = ("rust/src/share.rs", include_str!("../src/share.rs"));
 const PAIR: File = ("rust/src/pair.rs", include_str!("../src/pair.rs"));
+const CHILDCAPS: File = ("rust/src/childcaps.rs", include_str!("../src/childcaps.rs"));
+const LINK: File = ("rust/src/link.rs", include_str!("../src/link.rs"));
+const LINKHTTP: File = ("rust/src/linkhttp.rs", include_str!("../src/linkhttp.rs"));
+const LINKFIND: File = ("rust/src/linkfind.rs", include_str!("../src/linkfind.rs"));
+const LINKUI: File = ("rust/src/linkui.rs", include_str!("../src/linkui.rs"));
+const SECURITY: File = ("SECURITY.md", include_str!("../../SECURITY.md"));
 const UPLOAD_TESTS: File = ("rust/tests/test_share_upload.rs", include_str!("test_share_upload.rs"));
 const APPS: File = ("docs/APPS.md", include_str!("../../docs/APPS.md"));
 const LIB: File = ("rust/src/lib.rs", include_str!("../src/lib.rs"));
@@ -1083,7 +1089,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     const NEW_TOKEN: &str = r#"pub fn new_token() -> Option<String> { let mut b = [0u8; 16]; crate::util::random_fill(&mut b).then(|| b.iter().map(|x| format!("{x:02x}")).collect()) }"#;
     const NEW_CODE: &str = r#"pub fn new_code() -> Option<String> { loop { let mut b = [0u8; 2]; if !crate::util::random_fill(&mut b) { return None; } let v = u16::from_le_bytes(b); if v < 60_000 { return Some(format!("{:04}", v % 10_000)); } } }"#;
     const BODY_LENGTH: &str = r#"pub fn body_length(v: Option<&[u8]>) -> Option<u64> { let v = v?.trim_ascii(); if v.is_empty() || v.len() > 12 || !v.iter().all(u8::is_ascii_digit) { return None; } std::str::from_utf8(v).ok()?.parse().ok() }"#;
-    const PART_CREATE: &str = r#"pub fn create() -> Result<Part, i32> { let root = root_dir()?; let dir = sub_dir(root.as_raw_fd(), ".cache", true)?; let name = part_cname(); unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) }; let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600 as libc::c_uint) }; if fd < 0 { return Err(errno()); } let file = unsafe { std::fs::File::from_raw_fd(fd) }; Ok(Part { dir, file: Some(file), kept: false }) }"#;
+    const PART_CREATE: &str = r#"pub fn create() -> Result<Part, i32> { let root = root_dir()?; let dir = sub_dir(root.as_raw_fd(), ".cache", true)?; let name = part_cname(); unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) }; let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600 as libc::c_uint) }; if fd < 0 { return Err(errno()); } let file = unsafe { std::fs::File::from_raw_fd(fd) }; Ok(Part { dir, file: Some(file), kept: false, name }) }"#;
     const SUB_DIR: &str = r#"fn sub_dir(dirfd: i32, name: &str, make: bool) -> Result<OwnedFd, i32> { let c = CString::new(name).map_err(|_| libc::EINVAL)?; for _ in 0..2 { let fd = unsafe { libc::openat(dirfd, c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) }; if fd >= 0 { return Ok(unsafe { OwnedFd::from_raw_fd(fd) }); } let e = errno(); if e != libc::ENOENT || !make { return Err(e); } unsafe { libc::mkdirat(dirfd, c.as_ptr(), 0o755) }; } Err(libc::ENOENT) }"#;
     const UPLOAD_NAME: &str = r#"pub fn upload_name(raw: Option<&[u8]>) -> String { raw.and_then(percent_decoded).and_then(|n| cleaned(&n)).unwrap_or_else(|| UPLOAD_FALLBACK.to_string()) }"#;
     const CLEANED: &str = r#"fn cleaned(n: &str) -> Option<String> { let mapped: String = n .chars() .filter(|&c| !unseen(c)) .map(|c| match c { '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{2800}' | '\u{3000}' => ' ', '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\u{fdd0}'..='\u{fdef}' | '\u{fffd}'..='\u{ffff}' => '_', c if c.is_control() || matches!(c as u32, 0xe000..=0xf8ff | 0xf0000..=0x10ffff) || (c as u32 & 0xfffe) == 0xfffe => '_', c => c, }) .collect(); let name = mapped.trim_end_matches(|c| c == ' ' || c == '.'); let pdf = name.len() >= 4 && name.as_bytes()[name.len() - 4..].eq_ignore_ascii_case(b".pdf"); let (stem, ext) = if pdf { name.split_at(name.len() - 4) } else { (name, ".pdf") }; let mut stem = stem.trim_start_matches(|c| c == ' ' || c == '.').to_string(); while stem.len() + ext.len() > FS_NAME_MAX - 3 { stem.pop(); } let name = format!("{stem}{ext}"); (!stem.is_empty() && fsview_name_check(name.as_bytes(), name.as_bytes(), false).is_ok()).then_some(name) }"#;
@@ -1134,7 +1140,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on(&mut fails, DESIGN, "Room for it above the storage's floor, 100 MB left after it (`fsview_room_for`, 507)", HTTPD, "if !free_bytes().is_some_and(|free| fsview_room_for(free, len)) {");
     // the token: 128 random bits, gone when Share closes
     told_on_code(&mut fails, DESIGN, "The token is 128 random bits", UPLOAD, "pub fn new_token(", NEW_TOKEN);
-    told_on(&mut fails, DESIGN, "gone when it closes", HTTPD, "upload_end(UploadEnd::ShareClosed); with(|s| s.token = None);");
+    told_on(&mut fails, DESIGN, "gone when it closes", HTTPD, "if !upload_is_link() { upload_end(UploadEnd::ShareClosed); } with(|s| s.token = None);");
     // the quiet time after a send ends, however it ends (Import too), with its figure
     let quiet = "**After an upload ends, however it ends, no new one is taken for `UPLOAD_QUIET_MS`**";
     told_on(&mut fails, DESIGN, quiet, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < limit_ms("QUIET", UPLOAD_QUIET_MS) as i32) {"#);
@@ -1187,7 +1193,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on(&mut fails, DESIGN, pages, HTTPD, "if !host_ok(&req) {");
     told_on(&mut fails, DESIGN, pages, HTTPD, "const MAX_CLIENTS: usize = 16;");
     told_on(&mut fails, DESIGN, pages, HTTPD, "req: [u8; 4096],");
-    told_on(&mut fails, DESIGN, pages, HTTPD, "if ms_since(now, with(|s| s.cl[c].t0)) > 30000 { return client_close(c); // said nothing (more) for 30 s");
+    told_on(&mut fails, DESIGN, pages, HTTPD, "if ms_since(now, t0) > 30000 { return client_close(c); // said nothing (more) for 30 s");
     told_on(&mut fails, DESIGN, pages, HTTPD, "const MAX_CHILDREN: usize = 2;");
     told_on(&mut fails, DESIGN, pages, HTTPD, "if st == ClientState::Queued && ms_since(now, t0) > 120000 {");
     let one = "a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too";
@@ -1361,4 +1367,373 @@ fn packages_pictures_are_told_as_they_are() {
     gone(&mut fails, PACKAGESTORE, "fn store_image(");
     gone(&mut fails, PACKAGESTORE, "fn apply_screenshot(");
     none_failed(&fails, "packages' pictures");
+}
+
+// Link to Napture's server side (2.4): discovery runs on the main loop with no thread of its own, broadcasts only
+// while the pairing card is open, and sends change events to paired computers' addresses only; the log never shows
+// a link folder face's folder. DESIGN.md, "Link to Napture (2.4)", "The server, its lifetime and discovery".
+#[test]
+fn the_links_server_side_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    const LOGGED_TARGET: &str = r#"fn logged_target<'a>(path: &'a [u8], t: &Target) -> &'a [u8] { let live = t.path.starts_with(b"/live") && (t.path.len() == 5 || t.path[5] == b'/' || t.path[5] == b'?'); let link = t.path.starts_with(b"/link/"); let bare = &path[..path.iter().position(|&b| b == b'?').unwrap_or(path.len())]; if path.first() != Some(&b'/') { b"(not a path)" } else if t.path.starts_with(b"/folder/") { if t.path.ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" } } else if t.path.starts_with(b"/link/folder/") { b"/link/folder/<name>/face.png" } else if live || link { bare } else { path } }"#;
+    const COOKIE_TOKEN: &str = r#"fn cookie_token(cookie: &[u8]) -> Option<&[u8]> { let blank = |b: &u8| *b == b' ' || *b == b'\t'; cookie.split(|&b| b == b';').find_map(|part| { let start = part.iter().position(|b| !blank(b)).unwrap_or(part.len()); let v = part[start..].strip_prefix(PAIR_COOKIE_NAME.as_bytes())?.strip_prefix(b"=")?; let end = v.iter().rposition(|b| !blank(b)).map_or(0, |i| i + 1); (end == PAIR_TOKEN_LEN).then_some(&v[..end]) }) }"#;
+    // no thread: the discovery socket is read by httpd_poll, on the main loop (rust/PORTING.md section 6)
+    let polled = "Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop";
+    told_on(&mut fails, DESIGN, polled, HTTPD, "crate::linkfind::poll(now);");
+    told_on(&mut fails, DESIGN, polled, LINKFIND, "pub const DISCOVERY_PORT: u16 = 47823;");
+    told_on(&mut fails, DESIGN, "at most 16 datagrams a pass", LINKFIND, "const READS_PER_POLL: usize = 16;");
+    for f in [LINKFIND, LINK, LINKHTTP, HTTPD, PAIR] {
+        gone(&mut fails, f, "thread::spawn");
+        gone(&mut fails, f, "thread::Builder");
+    }
+    // what goes out: the one broadcast is the announcement, while the card is open; events go to paired addresses
+    let card = "Discovery broadcasts only while the pairing card is open (`linkfind::pairing_window`)";
+    told_on(&mut fails, DESIGN, card, LINKFIND, "let (due, port) = with(|f| (f.window && f.announced.is_none_or(|t| now.wrapping_sub(t) >= ANNOUNCE_MS), f.port));");
+    let broadcasts = code(LINKFIND).matches("Ipv4Addr::BROADCAST").count();
+    if broadcasts != 1 {
+        fails.push(format!("rust/src/linkfind.rs names the broadcast address {broadcasts} time(s), and DESIGN.md says it broadcasts the announcement alone"));
+    }
+    told_on(&mut fails, DESIGN, "8 answers a second at most", LINKFIND, "const ANSWERS_PER_S: u32 = 8;");
+    told_on(&mut fails, DESIGN, "to the address the probe came from only", LINKFIND, "with(|f| f.socket.as_ref().map(|s| s.send_to(text.as_bytes(), from)));");
+    let events = "The Library's change events are never broadcast: each paired computer's own signed event goes to the address that computer made signed requests from in the last day";
+    told_on(&mut fails, DESIGN, events, LINKFIND, "Some(f.peers.iter().map(|(p, a, _)| (p.clone(), SocketAddr::from((*a, DISCOVERY_PORT)))).collect::<Vec<_>>())");
+    told_on(&mut fails, DESIGN, events, LINKFIND, "const PEER_KEEP_MS: i32 = 24 * 3600 * 1000;");
+    // the log: a link folder face's folder never shows (grimoire.log goes to public bug reports)
+    let masked = "httpd logs a link folder face's request as `/link/folder/<name>/face.png`, and the link's other routes without their query";
+    told_on_code(&mut fails, DESIGN, masked, HTTPD, "fn logged_target<", LOGGED_TARGET);
+    told_on(&mut fails, DESIGN, masked, HTTPD, "let logged = String::from_utf8_lossy(logged_target(&path, &t)).into_owned();");
+    told_on(&mut fails, DESIGN, "A POST to a /link route is logged and checked as a GET is", HTTPD, "if method != b\"GET\" && method != b\"HEAD\" && !post {");
+    // a Live view session the link opens: its own address only
+    let bound = "good from the address that asked for it and from no other (`session_scopes`)";
+    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn cookie_token(", COOKIE_TOKEN);
+    none_failed(&fails, "the link's server side");
+}
+
+// Link to Napture's Tier 1 fixes (2.4.0-beta.1, under Napture #150's wire protocol): pairing only from the card on
+// the Kindle, never from a web page, with Share's lockout and no code in a toast; the keys in Grimoire's own folder,
+// in no forked child and no core file; no screenshot route; a PDF waits for the yes; renders in the render
+// children; a nonce refused for its whole window; each signed header read once; the Kindle asks before a computer
+// watches, whose session is its own, watches only and never ends Share's Live view; heads have a deadline, one
+// address cannot hold the table, and the link alone answers only /link/. DESIGN.md, "Link to Napture (2.4)".
+#[test]
+fn the_links_tier_one_fixes_are_told_as_they_are() {
+    let mut fails = Vec::new();
+    // pairing: the card, never a web page, Share's lockout, no code in a toast or the log, every byte compared
+    let card = "is taken only while the pairing card is open";
+    told_on(&mut fails, DESIGN, card, LINK, "PairPhase::Paired { .. } | PairPhase::Ended => return Err(PairRefused::NoCard),");
+    let web = "a pairing request carrying `Origin` or a `Sec-Fetch-*` header is refused as a web page's";
+    told_on(&mut fails, DESIGN, web, LINKHTTP, r#"const BROWSER_HEADERS: [&str; 5] = ["Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-User"];"#);
+    told_on(&mut fails, DESIGN, web, LINKHTTP, r#"if (path == b"/link/pair/begin" || path == b"/link/pair/finish") && BROWSER_HEADERS.iter().any(|h| !header_all(req, h).is_empty()) {"#);
+    let lock = "Five wrong codes end the card and lock pairing for 30 s, as Share's codes do";
+    told_on(&mut fails, DESIGN, lock, LINK, "const CARD_MISSES: u32 = 5;");
+    told_on(&mut fails, DESIGN, lock, LINK, "const PAIR_LOCK_MS: u32 = 30_000;");
+    present(&mut fails, DESIGN, "the link keeps nothing for a toast at all (the card says which computer paired)");
+    // the replies are protocol: no tr() on the link's routes, nor on the link-alone 404
+    present(&mut fails, DESIGN, "The link's reply bodies are protocol, in English whatever the Kindle's language, never put through `tr()`");
+    let linkhttp = code(LINKHTTP);
+    if linkhttp.match_indices("tr(").any(|(i, _)| !linkhttp[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_')) {
+        fails.push("rust/src/linkhttp.rs puts a reply through tr(), and DESIGN.md says the link's reply bodies are protocol".to_string());
+    }
+    told_on(&mut fails, DESIGN, "never put through `tr()`", HTTPD, r#"if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 && !path.starts_with(b"/link/") { return respond_text(404, "not found");"#);
+    for f in [LINK, APP, LINKUI] {
+        gone(&mut fails, f, "take_notice");
+        gone(&mut fails, f, "Linked to");
+    }
+    for f in [LINK, LINKHTTP, APP] {
+        gone(&mut fails, f, "format_code(");
+    }
+    const SAME_BYTES: &str = r#"fn same_bytes(a: &[u8], b: &[u8]) -> bool { if a.len() != b.len() { return false; } let mut diff = 0u8; for i in 0..a.len() { diff |= a[i] ^ b[i]; } std::hint::black_box(diff) == 0 }"#;
+    told_on_code(&mut fails, DESIGN, "Codes and signatures are compared over every byte (`same_bytes`)", LINK, "fn same_bytes(", SAME_BYTES);
+    told_on(&mut fails, DESIGN, "names the device by the platform's own name for it (`sys_device_name`)", LINK, "name: sys_device_name().to_string(),");
+    // the keys: Grimoire's own folder, the old storage copy wiped, no child, no core file
+    let home = "never in the data root the computer sees over USB";
+    told_on(&mut fails, DESIGN, home, LINK, r#"match crate::userfonts::own_state_folder("link", true) {"#);
+    told_on(&mut fails, DESIGN, "is overwritten with zeros and removed at the first start", LINK, "root_keys_wipe();");
+    const WIPE: &str = r#"pub(crate) fn wipe_in_child() { with_state(|s| { zero(&mut s.secret); for peer in &mut s.peers { zero(&mut peer.key); } s.peers.clear(); zero_spare(&mut s.peers); zero(&mut s.card.code); s.card = Card::default(); s.seen.clear(); s.watch = None; s.loaded = true; }); }"#;
+    let child = "`child_caps_apply` zeroes them in every child that runs on without an exec (`link::wipe_in_child`)";
+    told_on_code(&mut fails, DESIGN, child, LINK, "pub(crate) fn wipe_in_child(", WIPE);
+    let first = |f: File, sig: &str, opening: &str| code_of(f, sig).is_some_and(|c| c.starts_with(opening));
+    if !first(CHILDCAPS, "pub fn child_caps_apply(", "pub fn child_caps_apply(margin: u64) -> ChildCaps { crate::link::wipe_in_child();") {
+        fails.push(format!("DESIGN.md says \"{child}\", and rust/src/childcaps.rs's child_caps_apply no longer starts with it: the first is to follow"));
+    }
+    present(&mut fails, DESIGN, "test_sec_invariants lists every fork in rust/src with what its child does, and fails on a fork it does not list");
+    told_on(&mut fails, DESIGN, "the process that holds them makes no core file", LINK, "if libc::getrlimit(libc::RLIMIT_CORE, &mut was) == 0 && was.rlim_cur != 0 {");
+    told_on(&mut fails, DESIGN, "the process that holds them makes no core file", LINK, "fn ensure_loaded() { if with_state(|s| std::mem::replace(&mut s.loaded, true)) { return; } cores_off();");
+    // no screenshot route
+    for f in [LINK, LINKHTTP, APP, HTTPD] {
+        gone(&mut fails, f, "/link/screen.png");
+        gone(&mut fails, f, "publish_screen");
+    }
+    // a PDF waits for the yes, outside import/
+    let held = "A PDF that is in waits for the Kindle's yes outside import/";
+    told_on(&mut fails, DESIGN, held, HTTPD, "s.link_held.push(Held { part, name, size, peer_id: peer, peer_name, since: now_ms(), slot,");
+    let each = "One PDF of each computer waits at a time, 4 at most (`LINK_HELD_MAX`), the oldest asked first";
+    told_on(&mut fails, DESIGN, each, HTTPD, "const LINK_HELD_MAX: usize = 4;");
+    told_on(&mut fails, DESIGN, each, HTTPD, "with(|s| s.link_held.len() >= LINK_HELD_MAX || s.link_held.iter().any(|h| h.peer_id == peer))");
+    let idle = "but feeds no idle timer as a body coming in does (`httpd_link_receiving`): its question comes up only at a quiet moment";
+    told_on(&mut fails, DESIGN, idle, APP, "if crate::httpd::httpd_link_receiving() { a.last_input = now; }");
+    told_on(&mut fails, DESIGN, idle, HTTPD, "pub fn httpd_link_receiving() -> bool { with(|s| s.upload.st == UploadState::Receiving && s.upload.link.is_some()) }");
+    let own = "Each waits closed, under a name of its own in `.cache` (`upload::held_name`), so the next upload, Share's or a computer's, takes nothing of it";
+    told_on(&mut fails, DESIGN, own, HTTPD, "if let Err(e) = part.hold_as(slot) {");
+    told_on(&mut fails, DESIGN, own, UPLOAD, "unsafe { libc::unlinkat(self.dir.as_raw_fd(), self.name.as_ptr(), 0) };");
+    told_on(&mut fails, DESIGN, held, HTTPD, "match held.part.commit(&held.name) {");
+    told_on(&mut fails, DESIGN, "removed with no answer after 3 minutes (`LINK_HELD_MS`)", HTTPD, "const LINK_HELD_MS: u32 = 180_000;");
+    if code_of(HTTPD, "fn link_upload_finish(").is_none_or(|f| f.contains(".commit(") || f.contains("rescan_now_from_link")) {
+        fails.push("rust/src/httpd.rs's link_upload_finish puts the PDF in import/, and DESIGN.md says it waits for the yes".to_string());
+    }
+    // renders in the render children
+    let renders = "none renders in the UI process";
+    told_on(&mut fails, DESIGN, renders, HTTPD, "if linkhttp::link_render(&t.path) {");
+    told_on(&mut fails, DESIGN, renders, LINKHTTP, "if !with(|s| s.child_response) {");
+    gone(&mut fails, LINKHTTP, "export_here");
+    // (a_link_render_whose_fork_fails_is_answered_503 tests it)
+    told_on(&mut fails, DESIGN, "not even when the fork fails (it is answered 503", HTTPD, "if with(|s| s.cl[next].link_peer.is_some()) {");
+    // the link's reads on the UI thread (link_reads_cost_the_ui_process_one_notebook_and_no_render tests them)
+    let faces = "A face is answered only for a folder the Library has, and a page or cover only of a notebook it has";
+    told_on(&mut fails, DESIGN, faces, LINKHTTP, "if !folder_known(&name) { return respond_text(404, \"no such folder\"); }");
+    told_on(&mut fails, DESIGN, faces, LINKHTTP, "page.is_some_and(|p| p >= 1 && notebook_pages(id).is_some_and(|n| p <= n))");
+    told_on(&mut fails, DESIGN, faces, LINKHTTP, "if tail == b\"/thumb.png\" { return notebook_pages(id).is_some(); }");
+    // (one_computers_renders_wait_eight_at_most tests these)
+    let cap = "so one computer holds neither every connection nor every child";
+    told_on(&mut fails, DESIGN, cap, HTTPD, "== Some(peer.as_str())).count()) >= LINK_RENDERS_QUEUED {");
+    told_on(&mut fails, DESIGN, cap, HTTPD, "} else if link_renders_running_full(i) {");
+    beside(&mut fails, DESIGN, "`LINK_RENDERS_RUNNING`", "2 at once");
+    beside(&mut fails, DESIGN, "`LINK_RENDERS_QUEUED`", "8 at most");
+    told_on(&mut fails, DESIGN, cap, HTTPD, "const LINK_RENDERS_RUNNING: usize = 2;");
+    told_on(&mut fails, DESIGN, cap, HTTPD, "const LINK_RENDERS_QUEUED: usize = 8;");
+    let manifest = "only the notebooks whose notebook.ini changed (`linkhttp::manifest_with`)";
+    told_on(&mut fails, DESIGN, manifest, LINKHTTP, "Some(i) => list.push(was.swap_remove(i)),");
+    told_on(&mut fails, DESIGN, manifest, LINKHTTP, "if m.made && m.root == root && m.generation == generation && m.around == around { return; }");
+    // replay: the whole window
+    const FRESH: &str = r#"fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) -> bool { let tag = peer_tag(peer_id); s.seen.retain(|&(_, t, _)| now.abs_diff(t) <= CLOCK_SKEW_S as u64); s.seen_floors.retain(|&(_, f)| now.abs_diff(f) <= CLOCK_SKEW_S as u64); if s.seen_floors.iter().any(|&(t, f)| t == tag && ts <= f) { return false; } let full = crate::sha256::sha256(&[peer_id.as_bytes(), b"\0", nonce].concat()); let mut digest = [0u8; 16]; digest.copy_from_slice(&full[..16]); if s.seen.iter().any(|(d, _, _)| *d == digest) { return false; } if s.seen.len() >= SEEN_MAX { let mut counts: Vec<([u8; 8], usize)> = Vec::new(); for &(_, _, t) in &s.seen { match counts.iter_mut().find(|(c, _)| *c == t) { Some((_, n)) => *n += 1, None => counts.push((t, 1)), } } let heaviest = counts.iter().max_by_key(|(_, n)| *n).map(|(t, _)| *t); if let Some((i, &(_, oldest, t))) = s.seen.iter().enumerate().filter(|(_, e)| Some(e.2) == heaviest).min_by_key(|(_, e)| e.1) { s.seen.swap_remove(i); match s.seen_floors.iter_mut().find(|(f, _)| *f == t) { Some((_, floor)) => *floor = (*floor).max(oldest), None => s.seen_floors.push((t, oldest)), } } } s.seen.push((digest, ts, tag)); true }"#;
+    // (a_replay_is_refused_for_the_whole_window, one_computers_flood_raises_its_own_floor_only test it)
+    let window = "and no request of that computer signed at or before its time is taken from then on (`seen_floors`): one computer's flood raises its own floor, never another's";
+    told_on_code(&mut fails, DESIGN, window, LINK, "fn nonce_fresh(", FRESH);
+    told_on(&mut fails, DESIGN, "the list holds up to 4096 of them (`SEEN_MAX`)", LINK, "const SEEN_MAX: usize = 4096;");
+    told_on(&mut fails, DESIGN, "the list holds up to 4096 of them (`SEEN_MAX`)", LINK, "const CLOCK_SKEW_S: i64 = 300;");
+    // each header once
+    let once = "is read once: one there twice is refused, never read as the first";
+    told_on(&mut fails, DESIGN, once, LINKHTTP, r#"let Some(len) = header_one(head, "Content-Length", 32).ok().flatten().and_then(|v| body_length(Some(&v))) else {"#);
+    gone(&mut fails, LINKHTTP, "header_get(");
+    // Live view: the ask, the link's own session, watching only, never Share's
+    let ask = "The Kindle asks its user each time a computer starts watching Live view through the link";
+    told_on(&mut fails, DESIGN, ask, LINKHTTP, "match crate::link::live_request(&peer, now_ms()) {");
+    let gone_after = "an ask with no answer goes 20 s after the computer first asked, as Napture stops asking then (`LIVE_ASK_MS`)";
+    told_on(&mut fails, DESIGN, gone_after, LINK, "const LIVE_ASK_MS: u32 = 20_000;");
+    told_on(&mut fails, DESIGN, gone_after, LINK, "Some(q) if q.peer_id == peer_id => { match q.answer {");
+    told_on(&mut fails, DESIGN, "There is no other way to watch through the link", LINKHTTP, "if path == b\"/link/live/page\" {");
+    gone(&mut fails, LINKHTTP, "live_take_viewer(");
+    let own = "takes none of Share's sessions";
+    told_on(&mut fails, DESIGN, own, LINKHTTP, "if !link_live_open(&peer, &mut tok) {");
+    gone(&mut fails, LINKHTTP, "pair_open(");
+    const HERE: &str = r#"fn link_live_here() -> bool { let Some(cookie) = cookie_header() else { return false }; let Some(tok) = cookie_token(cookie.as_bytes()) else { return false }; let ip = peer_ipv4(cur_fd()); with(|s| { s.link_live.as_ref().is_some_and(|l| { let same = l.token.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0; same & (ip == Some(l.ip)) }) }) }"#;
+    const SCOPES: &str = r#"fn session_scopes() -> u32 { let share = share_scopes(); if share != 0 { return share; } if link_live_here() { PAIR_LIVE } else { 0 } }"#;
+    let bound = "good from the address that asked for it and from no other (`session_scopes`)";
+    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn link_live_here(", HERE);
+    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn session_scopes(", SCOPES);
+    let watch = "for watching only (`/live/keys` lists no keys for it and `POST /live/key` answers 403)";
+    told_on(&mut fails, DESIGN, watch, HTTPD, r#"if share_scopes() & PAIR_LIVE == 0 { return respond_text(403, "watch only"); }"#);
+    told_on(&mut fails, DESIGN, watch, HTTPD, "let map = if share_scopes() & PAIR_LIVE != 0 { with(|s| s.live_keys.map.clone()) } else { Default::default() };");
+    const HANG_UP: &str = r#"pub fn live_hang_up() { if LIVE_LINK.compare_exchange(2, 3, SeqCst, SeqCst).is_err() { let _ = LIVE_LINK.compare_exchange(1, 0, SeqCst, SeqCst); } }"#;
+    told_on_code(&mut fails, DESIGN, "never ends one Share opened (`link::live_hang_up`)", LINK, "pub fn live_hang_up(", HANG_UP);
+    let shared = "Share's screen opening Live view makes it Share's (`link::live_shared`)";
+    present(&mut fails, DESIGN, shared);
+    if !first(APP, "pub fn live_view_open(", "pub fn live_view_open(a: &mut App) { crate::link::live_shared();") {
+        fails.push(format!("DESIGN.md says \"{shared}\", and rust/src/app.rs's live_view_open no longer starts with it: the first is to follow"));
+    }
+    // forgetting ends what the computer had under way
+    let forgot = "also end what a forgotten computer had under way";
+    told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { let id = id.map(|i| i.0.as_str()); crate::linkfind::peer_forgotten(id); watch_drop(id); crate::httpd::link_forgotten(id); }");
+    told_on(&mut fails, DESIGN, forgot, HTTPD, r#"link_held_drop(peer, "its computer was forgotten"); link_live_end(peer);"#);
+    // (a_forget_during_a_send_ends_it tests these two)
+    let sending = "a PDF it is still sending (answered 401, as a computer no longer paired is)";
+    told_on(&mut fails, DESIGN, sending, HTTPD, "if with(|s| s.upload.link.as_ref().is_some_and(|l| peer.is_none_or(|p| p == l.peer))) { upload_end(UploadEnd::Forgotten); }");
+    told_on(&mut fails, DESIGN, "A PDF that comes in whole from a computer no longer paired is refused (401)", HTTPD, "let Some(peer_name) = crate::link::peer_name(&peer) else {");
+    gone(&mut fails, HTTPD, r#"unwrap_or_else(|| "Napture".to_string())"#);
+    // (a_forget_drops_the_computers_renders tests it)
+    let renders_go = "its renders (those queued closed unanswered, the children making the others killed: `link_renders_drop`";
+    told_on(&mut fails, DESIGN, renders_go, HTTPD, "link_renders_drop(peer); link_held_drop(peer, \"its computer was forgotten\");");
+    told_on(&mut fails, DESIGN, renders_go, HTTPD, "link_renders_drop(None); link_held_drop(None, \"the link went off\");");
+    told_on(&mut fails, DESIGN, renders_go, HTTPD, "s.child_peer[slot as usize] = s.cl[next].link_peer.clone();");
+    // no copy of a key left in freed memory (no_link_key_is_left_in_freed_memory tests it)
+    let freed = "a paired computer's key is zeroed when its entry goes (`Peer`'s Drop) and is never cloned";
+    told_on(&mut fails, DESIGN, freed, LINK, "impl Drop for Peer { fn drop(&mut self) { zero(&mut self.key); } }");
+    gone(&mut fails, LINK, "#[derive(Clone)] struct Peer");
+    for unwatched in ["s.peers.push(", "s.peers.retain(", "s.peers.clone()", "peers = kept"] {
+        gone(&mut fails, LINK, unwatched);
+    }
+    told_on(&mut fails, DESIGN, "HMAC keeps its pads on the stack and zeroes them", LINK, "let out = h.finish_wiped(); zero(&mut block); zero(&mut pad); zero(&mut inner); scrub_stack(); out");
+    told_on(&mut fails, DESIGN, "the pairing's salt (which holds the code), its shared secret", LINK, "zero(&mut salt); zero(&mut shared);");
+    present(&mut fails, LINK, "fn no_link_key_is_left_in_freed_memory()");
+    // the wish to watch comes up 3 s after the ask at a lift (scenario link_8_live_writing plays it)
+    let lift = "then it comes up at the next lift of the pen or finger, even while the user goes on writing";
+    told_on(&mut fails, DESIGN, lift, LINKUI, "if quiet(a, now) || (waited && lifted(a)) {");
+    beside(&mut fails, DESIGN, "`LIVE_ASK_SHOW_MS`", &format!("{} s", grimoire::linkui::LIVE_ASK_SHOW_MS / 1000));
+    // questions by number (the_kindle_asks_before_a_computer_watches, a_pushed_pdf_waits_for_the_kindles_yes test it)
+    let numbered = "its answer goes to that question alone";
+    told_on(&mut fails, DESIGN, numbered, LINKUI, "if link::push_pending().map(|p| p.serial) != Some(o.serial) {");
+    told_on(&mut fails, DESIGN, numbered, LINKUI, "if link::live_pending().map(|p| p.serial) != Some(q.serial) {");
+    told_on(&mut fails, DESIGN, numbered, HTTPD, "s.link_held.first().is_some_and(|h| h.serial == serial)");
+    told_on(&mut fails, DESIGN, numbered, LINK, "Some(q) if q.serial == serial && q.answer.is_none()");
+    // change events to each computer's own address, none to a forgotten one
+    // (a_change_event_goes_to_its_own_computer_and_never_to_a_forgotten_one tests it)
+    let own = "each paired computer's own signed event goes to the address that computer made signed requests from";
+    told_on(&mut fails, DESIGN, own, LINKFIND, "addrs.into_iter().filter_map(|(p, to)| messages.iter().find(|(id, _)| *id == p)");
+    told_on(&mut fails, DESIGN, "a computer forgotten gets none from then on (`linkfind::peer_forgotten`", LINK, "crate::linkfind::peer_forgotten(id);");
+    // no announcement while pairing is locked (scenario link_2_locked plays it)
+    told_on(&mut fails, DESIGN, "a card opened while pairing is locked (five wrong codes) says so and announces nothing", LINK, "if !locked { let Some(code) = new_code() else {");
+    gone(&mut fails, LINKUI, "pairing_window(true)");
+    // a time's distance that cannot overflow (a_time_at_the_ends_of_i64_is_refused_not_overflowed tests it)
+    told_on(&mut fails, DESIGN, "by its distance from now, which cannot overflow", LINK, "if now_s().abs_diff(timestamp) > CLOCK_SKEW_S as u64 {");
+    gone(&mut fails, LINK, ").abs() > CLOCK_SKEW_S");
+    // Share's Live view keys under a link sheet (a_browsers_live_view_key_does_nothing_under_a_link_sheet tests it)
+    told_on(&mut fails, DESIGN, "A key from Live view's browser (a phone watching through Share) does nothing while a sheet is up either", APP, "&& crate::pdfimport::fill_busy().is_none() && !crate::linkui::is_open(a) {");
+    // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
+    let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
+    told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");
+    told_on(&mut fails, DESIGN, viewers, HTTPD, "let link = if share_scopes() & PAIR_LIVE != 0 { None } else { with(|s| s.link_live.as_ref().map(|l| l.peer.clone())) };");
+    told_on(&mut fails, DESIGN, viewers, APP, "crate::httpd::httpd_link_live_end(); // (a paired computer watches no sleeping Kindle; Share's Live view is its own)");
+    told_on(&mut fails, DESIGN, "stop when the link is off, before any count of viewers is read", APP, "if crate::link::live_running() { if !active { live_view_stop(a, false);");
+    // heads, one address, the link alone
+    let heads = "A connection's head must be whole 10 s after its first byte and 30 s after its accept";
+    told_on(&mut fails, DESIGN, heads, HTTPD, "const HEAD_DEADLINE_MS: i32 = 10_000;");
+    told_on(&mut fails, DESIGN, heads, HTTPD, "const HEAD_TOTAL_MS: i32 = 30_000;");
+    told_on(&mut fails, DESIGN, heads, HTTPD, "if ms_since(now, born) > HEAD_TOTAL_MS || head_from.is_some_and(|f| ms_since(now, f) > HEAD_DEADLINE_MS) {");
+    let crowd = "One address keeps at most 4 connections that have been reading a head for more than a second (`PER_ADDR_SLOW`)";
+    told_on(&mut fails, DESIGN, crowd, HTTPD, "const PER_ADDR_SLOW: usize = 4;");
+    told_on(&mut fails, DESIGN, crowd, HTTPD, "const HEAD_SLOW_MS: i32 = 1_000;");
+    told_on(&mut fails, DESIGN, "A full table makes room by closing a connection that said nothing for 3 s, else the oldest slow head", HTTPD, "let idle = idle.or(slow);");
+    told_on(&mut fails, DESIGN, "only /link/ routes are answered", HTTPD, r#"if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 && !path.starts_with(b"/link/") {"#);
+    none_failed(&fails, "the link's Tier 1 fixes");
+}
+
+// Link to Napture's Kindle side (2.4): the pairing code is drawn on the pairing card and nowhere else, never in a
+// toast, the log or Live view. The card is overlaid after Live view takes its copy of the present, the toast that
+// once showed the code is gone, and in linkui.rs the code is spelled for the card's drawing and the scenarios' probe
+// alone, never for a toast or a log line. DESIGN.md, "Link to Napture (2.4)", "The Kindle's side"; SECURITY.md.
+#[test]
+fn the_links_kindle_side_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    let nowhere = "The pairing code is drawn on the card and nowhere else: never in a toast, the log or Live view.";
+    told_on(&mut fails, DESIGN, nowhere, APP, "live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)");
+    told_on(&mut fails, DESIGN, nowhere, APP, "let covered = crate::linkui::linkui_cover(a, &mut d);");
+    told_on(&mut fails, DESIGN, nowhere, LINKUI, "font_draw_centered(c, FontFace::Bold, ui_title_size() * 2.5, big, &code_text(code), 0);");
+    told_on(&mut fails, SECURITY, "The pairing code shows on that card only, never in a toast, the log or Live view.", LINKUI, "live_set_state(LIVE_PAIRING);");
+    let flushed = code(APP);
+    match (flushed.find("live_push_screen(a, a.dirty);"), flushed.find("crate::linkui::linkui_cover(a, &mut d)")) {
+        (Some(pushed), Some(covered)) if pushed < covered => {}
+        _ => fails.push("rust/src/app.rs no longer overlays the link's sheets after Live view's copy (live_push_screen, then linkui_cover)".into()),
+    }
+    // the old way: link.rs kept a notice of the code, and app.rs showed it as a toast
+    gone(&mut fails, APP, "take_notice");
+    gone(&mut fails, APP, "Napture link code:");
+    gone(&mut fails, LINKUI, "Napture link code:");
+    // in linkui.rs (its tests aside), the code is spelled where it is drawn and where the scenarios read it, and no
+    // toast or log line names it
+    let ui = LINKUI.1.split("#[cfg(test)]").next().unwrap_or("");
+    for line in ui.lines().map(str::trim_start).filter(|l| !l.starts_with("//")) {
+        let spelled = line.contains("code_text(");
+        if spelled && !(line.starts_with("fn code_text(") || line.starts_with("font_draw_centered(") || line.contains("=> code_text(code),")) {
+            fails.push(format!("rust/src/linkui.rs spells the pairing code somewhere new: {line}"));
+        }
+        if (line.contains("app_toast(") || line.contains("qlog!(")) && (spelled || line.contains("code")) {
+            fails.push(format!("rust/src/linkui.rs has a toast or a log line that may name the pairing code: {line}"));
+        }
+    }
+    // a key never says yes: the sheet's keys answer Cancel or Not now only (Allow and Import are taps)
+    let keyed = "A key never says yes: Allow and Import are taps only.";
+    told_on(&mut fails, DESIGN, keyed, APP, "if crate::linkui::linkui_key(a, ev) {");
+    match code_of(LINKUI, "pub fn linkui_key(") {
+        None => fails.push("rust/src/linkui.rs has no linkui_key".into()),
+        Some(keys) if keys.contains("H_ALLOW") || keys.contains("H_IMPORT") || keys.contains("push_answer(true)") || keys.contains("live_answer(true)") => {
+            fails.push("rust/src/linkui.rs's linkui_key can say yes: DESIGN.md says a key never does".into())
+        }
+        Some(_) => {}
+    }
+    none_failed(&fails, "the link's Kindle side");
+}
+
+/// The rust/src files, read now (a fork added anywhere is seen): (the path under rust/src, its text).
+fn src_files() -> Vec<(String, &'static str)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).expect("rust/src").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut paths = Vec::new();
+    walk(&src, &mut paths);
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|p| {
+            let name = p.strip_prefix(&src).expect("under src").to_string_lossy().replace('\\', "/");
+            let text: &'static str = Box::leak(std::fs::read_to_string(&p).expect("read").into_boxed_str());
+            (name, text)
+        })
+        .collect()
+}
+
+/// Every fork in rust/src, with what its child does: one that runs on in Grimoire's code zeroes the link's secrets
+/// (link::wipe_in_child, which child_caps_apply calls first), one that execs does so at once, keeping nothing past
+/// the exec. A fork in a function not listed here fails, so a new child is read for this before it lands; so does a
+/// listed one whose child no longer does what it is listed for.
+#[test]
+fn every_forked_child_wipes_the_links_secrets_or_execs() {
+    // (the file under rust/src, the function holding the fork, how many forks it holds, what its child does: each
+    // a function and what its code holds)
+    let sites: &[(&str, &str, usize, &[(&str, &str)])] = &[
+        ("bgjob.rs", "pub fn bg_detach_rest(", 1, &[("pub fn bg_detach_rest(", "child_caps_apply(")]),
+        ("bgjob.rs", "fn start_job(", 1, &[("fn start_job(", "child_caps_apply(")]),
+        ("live.rs", "fn take_viewer(", 1, &[("fn take_viewer(", "child_caps_apply(")]),
+        ("httpd.rs", "fn start_renders(", 1, &[("fn start_renders(", "serve_in_child(next, &t);"), ("fn serve_in_child(", "child_caps_apply(")]),
+        ("bluetooth.rs", "fn spawn(j: usize)", 1, &[("fn request_child(", "-> ! { crate::link::wipe_in_child();"), ("fn run_script(", "libc::execl(")]),
+        ("input_evdev.rs", "fn powerd_start(", 1, &[("fn powerd_start(", "libc::execlp(")]),
+        ("light_kindle.rs", "fn run_bg(", 2, &[("fn run_bg(", "libc::execl(")]),
+        ("light_kindle.rs", "fn run_line(", 1, &[("fn run_line(", "libc::execl(")]),
+        ("sandbox.rs", "pub fn spawn(kind: WorkKind", 1, &[("pub fn spawn(kind: WorkKind", "libc::execve(")]),
+        ("update.rs", "pub fn update_check(", 1, &[("pub fn update_check(", "libc::execl(")]),
+        ("widgetpkg.rs", "pub fn start(url: &str", 1, &[("pub fn start(url: &str", "libc::execvp(")]),
+    ];
+    // (a call of fork itself, libc's or any other path's, never a name that ends in it)
+    let forks = |text: &str| text.match_indices("fork()").filter(|(i, _)| !text[..*i].ends_with(|c: char| c.is_alphanumeric() || c == '_')).count();
+    let mut fails = Vec::new();
+    let files = src_files();
+    for (name, text) in &files {
+        let f: File = (Box::leak(format!("rust/src/{name}").into_boxed_str()), text);
+        let total = forks(&code(f));
+        let mut listed = 0;
+        for &(_, sig, n, does) in sites.iter().filter(|s| s.0 == name.as_str()) {
+            match code_of(f, sig) {
+                Some(c) if forks(&c) == n => listed += n,
+                Some(c) => fails.push(format!("{}'s {sig} holds {} fork(s), listed with {n}", f.0, forks(&c))),
+                None => fails.push(format!("{} has no {sig} any more: its fork is to be listed as it is now", f.0)),
+            }
+            for &(at, holds) in does {
+                if !code_of(f, at).is_some_and(|c| c.contains(holds)) {
+                    fails.push(format!("{}'s {at} no longer holds {holds}: its child is to be read again (wipe the link's secrets, or exec at once)", f.0));
+                }
+            }
+        }
+        if total != listed {
+            fails.push(format!(
+                "{} forks {total} time(s), {listed} of them listed here: a child that runs on calls link::wipe_in_child (child_caps_apply does, first), one that does not execs at once; list it with what it does",
+                f.0
+            ));
+        }
+    }
+    for &(file, ..) in sites {
+        if !files.iter().any(|(name, _)| name == file) {
+            fails.push(format!("rust/src/{file} is gone: its fork is to be listed where it is now"));
+        }
+    }
+    if !code_of(CHILDCAPS, "pub fn child_caps_apply(").is_some_and(|c| c.starts_with("pub fn child_caps_apply(margin: u64) -> ChildCaps { crate::link::wipe_in_child();")) {
+        fails.push("rust/src/childcaps.rs's child_caps_apply no longer wipes the link's secrets first".to_string());
+    }
+    none_failed(&fails, "every forked child wipes the link's secrets or execs");
 }

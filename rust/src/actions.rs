@@ -1782,8 +1782,8 @@ mod tests {
             assert!(offered_on(id, Services::ALL, light));
         }
         // The services: each action goes with its own alone.
-        let none = Services::without("wifi,pairing,updates,koreader,calibration,sleep");
-        assert_eq!(none, Services { wifi: false, pairing: false, updates: false, koreader: false, calibration: false, sleep: false });
+        let none = Services::without("wifi,pairing,updates,koreader,calibration,sleep,link");
+        assert_eq!(none, Services { wifi: false, pairing: false, updates: false, koreader: false, calibration: false, sleep: false, link: false });
         assert!(!Services::without("sleep").sleep && Services::without("sleep").pairing);
         for (id, off) in [
             (SHORTCUT_BLUETOOTH_CONTROLLER, "pairing"),

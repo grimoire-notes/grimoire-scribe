@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 23:19-0600\n"
+"POT-Creation-Date: 2026-12-08 23:57-0600\n"
 "PO-Revision-Date: 2026-11-10 00:00+0000\n"
 "Last-Translator: nebuff\n"
 "Language-Team: Japanese\n"
@@ -1484,7 +1484,7 @@ msgstr "フォルダーを開けませんでした。"
 
 #. TRANSLATORS: the file picker's first row, the folder Grimoire watches (grimoire/import): PDFs and pictures
 #. dropped in it become notebooks. Also the first word of its path line (a row of 150 px at 44 px).
-#: rust/src/browser.rs rust/src/share.rs
+#: rust/src/browser.rs rust/src/linkui.rs rust/src/share.rs
 msgid "Import"
 msgstr "インポート"
 
@@ -1565,10 +1565,11 @@ msgstr "ホーム: %s"
 
 #. TRANSLATORS: the sheets' buttons: 348 px at 44 px inside Gothic's carved line (342 for Create,
 #. the main one), or at 34 px, or two lines of that.
+#. TRANSLATORS: the pairing card's button that closes it and ends the pairing.
 #: rust/src/browser.rs rust/src/calibrate.rs rust/src/editor.rs
 #: rust/src/keyboard.rs rust/src/library.rs rust/src/linkbar.rs
-#: rust/src/musicbuild.rs rust/src/pagesview.rs rust/src/pixelart.rs
-#: rust/src/share.rs rust/src/stickersheet.rs
+#: rust/src/linkui.rs rust/src/musicbuild.rs rust/src/pagesview.rs
+#: rust/src/pixelart.rs rust/src/share.rs rust/src/stickersheet.rs
 msgid "Cancel"
 msgstr "キャンセル"
 
@@ -1747,9 +1748,11 @@ msgstr "最初の%d件を表示"
 
 #. TRANSLATORS: between the Library's page buttons (1320 px at 44 px).
 #. TRANSLATORS: between the home's page buttons, as before (1320 px at 44 px).
+#. TRANSLATORS: Settings > Paired computers, when they fill more than one page: the button that shows
+#. the next page; %d is the page shown, %d the pages there are ("Page 1 of 2").
 #. TRANSLATORS: (also) between the Templates sheet's page buttons, in bold: 440 px at 44 px.
-#: rust/src/browser.rs rust/src/library.rs rust/src/stickersheet.rs
-#: rust/src/tplsheet.rs
+#: rust/src/browser.rs rust/src/library.rs rust/src/linkui.rs
+#: rust/src/stickersheet.rs rust/src/tplsheet.rs
 #, c-format
 msgid "Page %d of %d"
 msgstr "%d/%dのページ"
@@ -2201,7 +2204,7 @@ msgstr "固定"
 #. 600 px at 44 px).
 #. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
 #: rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs rust/src/library.rs
-#: rust/src/linkcard.rs rust/src/stickersheet.rs
+#: rust/src/linkcard.rs rust/src/linkui.rs rust/src/stickersheet.rs
 msgid "Done"
 msgstr "完了"
 
@@ -3020,7 +3023,7 @@ msgstr "コード %s"
 
 #. TRANSLATORS: the share index, after Cancel on the Kindle, no answer there for two minutes, or a PDF the Kindle
 #. did not take; also a toast on the Kindle when its question went without an answer.
-#: rust/src/httpd.rs rust/src/share.rs
+#: rust/src/httpd.rs rust/src/linkui.rs rust/src/share.rs
 msgid "Not imported."
 msgstr "インポートされませんでした。"
 
@@ -5228,6 +5231,154 @@ msgstr "リンクを削除"
 msgid "To change one, hold it on the page."
 msgstr "変更するには、ページ上でそれを押し続けます。"
 
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
+#. Kindle and the day it last reached it (dates as 2026-12-08). About 1000 px at 36 px.
+#: rust/src/linkui.rs
+#, c-format
+msgid "Paired %s, last seen %s"
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
+#. Kindle (as 2026-12-08); it has not reached the Kindle since.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Paired %s"
+msgstr "ペアリングしました。コントローラーはすぐに接続されます。"
+
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it last reached
+#. this Kindle (as 2026-12-08).
+#: rust/src/linkui.rs
+#, c-format
+msgid "Last seen %s"
+msgstr ""
+
+#. TRANSLATORS: the pairing card (Settings > Pair a computer) while it waits: what to do on the computer.
+#. Napture is the desktop app's name. Up to three lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+#, fuzzy
+msgid ""
+"On your computer, open Napture and choose this Kindle to pair. Its code "
+"shows here."
+msgstr "コンピュータのブラウザでこれを開きます。"
+
+#. TRANSLATORS: the pairing card, over the six-digit code shown big under it.
+#: rust/src/linkui.rs
+msgid "Type this code in Napture on your computer:"
+msgstr ""
+
+#. TRANSLATORS: the pairing card after too many wrong codes were typed on the computer; %d is the seconds
+#. left, counted down by tens.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Too many wrong codes. Try again in %d seconds."
+msgstr "まだ準備ができていません。しばらくしてからもう一度試してください。"
+
+#. TRANSLATORS: the pairing card once a computer paired; %s is the computer's name as it calls itself.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Paired with %s."
+msgstr "%sにコピーしました。"
+
+#. TRANSLATORS: the pairing card once its time is over (or after a pairing that did not finish).
+#: rust/src/linkui.rs
+msgid "This pairing has ended. Open Pair a computer again to pair."
+msgstr ""
+
+#. TRANSLATORS: Settings' General category row under Link to Napture: opens the card that shows the code a
+#. computer types in Napture to pair with this Kindle. About 1100 px at 44 px.
+#: rust/src/linkui.rs rust/src/settingsmenu.rs
+#, fuzzy
+msgid "Pair a computer"
+msgstr "コントローラーをペアリングする"
+
+#. TRANSLATORS: Settings' General category row under Pair a computer: opens the list of the computers paired
+#. through Napture, where each can be forgotten. About 1100 px at 44 px.
+#: rust/src/linkui.rs rust/src/settingsmenu.rs
+#, fuzzy
+msgid "Paired computers"
+msgstr "このコンピューター"
+
+#. TRANSLATORS: Settings > Paired computers with no computer paired. Up to two lines of about 1500 px at
+#. 44 px.
+#: rust/src/linkui.rs
+msgid "No computer is paired. Pair one with Pair a computer."
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the button on a computer's row that forgets it: it has to
+#. pair again to reach this Kindle. One word, about 200 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, fuzzy
+msgid "Forget"
+msgstr "%sのことは忘れてください"
+
+#. TRANSLATORS: Settings > Paired computers, the button that forgets every paired computer at once
+#. (it asks first).
+#: rust/src/linkui.rs
+#, fuzzy
+msgid "Forget all"
+msgstr "%sのことは忘れてください"
+
+#. TRANSLATORS: the question before Forget all forgets every computer paired through Napture.
+#: rust/src/linkui.rs
+msgid "Forget all paired computers?"
+msgstr ""
+
+#. TRANSLATORS: under Forget all's question: what it means. Up to two lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid "Each computer has to pair again to reach this Kindle."
+msgstr ""
+
+#. TRANSLATORS: the question when a computer paired through Napture sent a PDF: its file's name (cut short
+#. with "..." when long) and the computer's name. Import puts it in the Library; Not now deletes it. Up to
+#. three lines of about 1500 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Import \"%s\" from %s?"
+msgstr "「%s」（%s）をインポートしますか?"
+
+#. TRANSLATORS: the second answer to a paired computer's PDF (it is deleted) or to its wish to watch the
+#. screen (it is told no). About 600 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "Not now"
+msgstr ""
+
+#. TRANSLATORS: the question when a computer paired through Napture asks to show this screen live (Live
+#. view); %s is the computer's name. Up to two lines of about 1500 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Let %s watch this screen?"
+msgstr "コンピューターがこの画面を見ています。"
+
+#. TRANSLATORS: under the question to watch the screen: the computer can only look. Up to two lines of about
+#. 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid ""
+"It can only watch: it cannot write or tap. The Live view icon shows while it "
+"does."
+msgstr ""
+
+#. TRANSLATORS: the first answer to a paired computer's wish to watch the screen. About 600 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "Allow"
+msgstr ""
+
+#. TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, fuzzy
+msgid "Turn on Link to Napture first."
+msgstr "まず Kindle の Wi-Fi をオンにします"
+
+#. TRANSLATORS: a toast after Forget on Settings > Paired computers; %s is the computer's name.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Forgot %s."
+msgstr "%sのことは忘れてください"
+
+#. TRANSLATORS: a toast after Forget all on Settings > Paired computers.
+#: rust/src/linkui.rs
+msgid "Every paired computer is forgotten."
+msgstr ""
+
 #. TRANSLATORS: the Graph's view button says which view it shows, "View: All" or "View: Adjacent" (with
 #. "View: %s"): every page, or the pages adjacent to one (linked to it, and theirs). Also the selected page's
 #. card button that shows its adjacent pages, a third of the card (up to 360 px at 34 px).
@@ -6552,6 +6703,13 @@ msgstr "画面: 明るさ、色温度"
 msgid "General"
 msgstr "一般"
 
+#. TRANSLATORS: Settings' General category row with a switch: keeps the share server up for a computer
+#. paired through Napture (a desktop app; the name is not translated), without the Share screen.
+#: rust/src/settingsmenu.rs
+#, fuzzy
+msgid "Link to Napture"
+msgstr "%dページへのリンク"
+
 #. TRANSLATORS: Settings' General category row: imports the notebooks of the Kindle's own notebook app.
 #. (last, so the rows above it keep their places)
 #: rust/src/settingsmenu.rs
@@ -7586,6 +7744,10 @@ msgstr "選択済み: Cmd/Ctrl+C を押します"
 msgctxt "studio"
 msgid "Copied"
 msgstr "コピーされました"
+
+#, fuzzy
+#~ msgid "Linked to"
+#~ msgstr "%sとリンクしています。"
 
 #, fuzzy
 #~ msgctxt "pixel"

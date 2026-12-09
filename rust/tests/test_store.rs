@@ -1336,6 +1336,27 @@ fn the_spray_pattern_is_kept_by_name() {
     unlink(&path);
 }
 
+// Link to Napture (2.4): settings.ini link_on=1 only while it is on, after every older key (a version that reads the
+// file's head as it was written finds it unchanged); off, no line, even where the file had link_on=0.
+fn link_on_key() {
+    let path = format!("{}/settings.ini", store_root());
+    let saved = |s: &Settings| {
+        check!(settings_save(s) == 0);
+        String::from_utf8_lossy(&read_file(&path).unwrap_or_default()).into_owned()
+    };
+    let mut s = Settings::default();
+    check!(write_file_atomic(&path, b"settings_version=6\n") == 0 && settings_load(&mut s) == 0 && !s.link_on);
+    check!(!saved(&s).contains("link_on"));
+    s.link_on = true;
+    let t = saved(&s);
+    let (at, older) = (t.find("\nlink_on=1\n"), t.find("\nrecent_apps="));
+    check!(at.is_some() && older.is_some_and(|o| Some(o) < at));
+    let mut s = Settings::default();
+    check!(write_file_atomic(&path, b"settings_version=6\nlink_on=0\n") == 0 && settings_load(&mut s) == 0 && !s.link_on);
+    check!(!saved(&s).contains("link_on"));
+    unlink(&path);
+}
+
 // The Highlighter's tip (2.4, #400): settings.ini highlighter_tip= by name, no line at its edge; a name this build does
 // not have is the edge, written back as it was. The Shader in use, on the tool button, pinned or before the eraser,
 // as a test build of 2.4 saved it when the Shader was a pen of its own (current_tool=12, panel_tools=shader, no
@@ -2089,6 +2110,7 @@ fn test_store() {
     run!(an_untouched_marker_gets_real_ink);
     run!(the_spray_pattern_is_kept_by_name);
     run!(the_highlighters_tip_is_kept);
+    run!(link_on_key);
     run!(version_5_moves_run_once);
     run!(the_fineliner_moves_at_every_load);
     run!(whatsnew_due_after_every_update);

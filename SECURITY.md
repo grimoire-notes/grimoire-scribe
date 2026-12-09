@@ -6,10 +6,10 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
  
 ## Threat Model
 
-- **Device-local only**: All notebooks, notes, and data remain on the Kindle. No data is transmitted to external servers unless the user explicitly initiates Share or Live view.
+- **Device-local only**: All notebooks, notes, and data remain on the Kindle. No data is transmitted to external servers unless the user explicitly initiates Share or Live view, or turns on Link to Napture and pairs a computer.
 - **Jailbreak context**: The app runs on a jailbroken Kindle Scribe. Security relies on the Kindle's own passcode and the sandboxed execution model.
 - **No authentication**: Grimoire has no user accounts, passwords, or authentication mechanisms. The only access control is the Kindle's device passcode.
-- **Network exposure**: Share and Live view expose the Kindle's screen on the local network via plain HTTP.
+- **Network exposure**: Share and Live view expose the Kindle's screen on the local network via plain HTTP. Link to Napture, while it is on, keeps the share server up for paired computers.
  
 ## Core Security Properties
  
@@ -29,6 +29,13 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - Live view and Share are plain HTTP, only while their screen is open, and only on your local network.
 - Use them on a network you trust.
  
+### Link to Napture (beta)
+- **Off by default.** Settings > Link to Napture turns it on: while it is on and the Kindle is awake, the share server stays up so that a computer paired through Napture can read your notebooks.
+- **Pairing starts on the Kindle.** A computer can pair only while Settings > Pair a computer is open on the Kindle. The pairing code shows on that card only, never in a toast, the log or Live view. After too many wrong codes, pairing is locked for a while.
+- **You decide on the Kindle.** A PDF from a paired computer is imported only after you choose Import; Not now deletes it. Each time a paired computer asks to watch the screen, the Kindle asks first; it can only watch, and the Live view icon shows while it does.
+- **Forget a computer** in Settings > Paired computers (with the link on or off).
+- **Beta limits.** Link traffic is not encrypted in this beta: pair at home, on a network you trust, and use the link only there. A later version adds a new pairing and encryption.
+
 ### Fonts and External Files
 - Your fonts stay on the Kindle. Grimoire never copies a font into a page, PDF, or anywhere else, and never sends them anywhere.
 - Files from outside (PDFs, pictures, fonts) are read in a sandbox: a separate, locked-down copy of Grimoire that has no network access, sees no files, runs as its own user, and may make only a short list of system calls. What it reports is checked before anything is written.

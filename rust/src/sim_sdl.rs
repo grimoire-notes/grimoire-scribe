@@ -187,7 +187,7 @@ struct State {
     // App time at the end of a wait; waitbg holds it still until the job has finished.
     wait_script_until: Option<u32>,
     /// hold's PATH: the script resumes once that file exists ("" for none)
-    hold_file: FixedStr<256>,
+    hold_file: FixedStr<LINE_CAP>,
     /// external test driver owns lifetime after the hold command
     script_hold: bool,
     /// waitbg: the wait ends early once no background job is queued or running
@@ -2229,7 +2229,9 @@ fn script_step_in(st: &mut State) -> Step {
         let mut v = [0f32; 10];
         let mut sc = Scan::new(s);
         let a = sc.word(15);
-        let b = sc.word(63);
+        // (as long as a line's path may be, as `pen strokes` reads its own: hold's file is a path, and one cut short
+        // is never there, so the script would hold for ever)
+        let b = sc.word(LINE_CAP - 1);
         let n = a.is_some() as i32 + b.is_some() as i32;
         if n < 1 {
             continue;
@@ -2807,6 +2809,15 @@ fn script_step_in(st: &mut State) -> Step {
                     qlog!("script: pdfimport: %s", &format!("{r:?}"));
                 }
                 None => st.expect_unknown_line(),
+            }
+        } else if a == b"link" {
+            // link VERB ARGS: what a paired computer (Napture) does, for the Link to Napture scenarios (link.rs
+            // sim_link: begin NAME, code right|wrong, peer NAME, pdf SIZE NAME, live)
+            sc.space();
+            let rest = String::from_utf8_lossy(sc.s[sc.i..].trim_ascii()).into_owned();
+            if !crate::link::sim_link(&String::from_utf8_lossy(b), &rest) {
+                err(&bformat("script: bad link line: %s", &[B::S(s)]));
+                st.expect_unknown_line();
             }
         } else if a == b"powerd" {
             // powerd STATE: what the power service reports from now on (active, screenSaver, ...)

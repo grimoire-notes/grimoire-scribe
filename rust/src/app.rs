@@ -47,6 +47,9 @@ pub struct App {
     pub settings: Settings,
     /// The quick settings panel (quick.rs): the app's, so its pull works on every screen, app included.
     pub quick: crate::quick::Quick,
+    /// Link to Napture's sheets (linkui.rs): the pairing card, the paired computers, and the link's questions, the
+    /// app's as the quick panel is, over every screen.
+    pub linkui: crate::linkui::LinkUi,
     /// the default shortcuts: shortcuts.ini and controller.ini, which every keyboard and controller uses
     /// but one with shortcuts of its own
     pub shortcuts: Shortcuts,
@@ -891,6 +894,7 @@ pub fn app_shutdown(a: &mut App) {
     bg_detach_rest();
     canvas_free(&mut a.koreader_wallpaper);
     crate::quick::quick_free(a);
+    crate::linkui::linkui_free(a);
     canvas_free(&mut a.toast_under);
     canvas_free(&mut a.chip_under);
     canvas_free(&mut a.screen);
@@ -1094,8 +1098,10 @@ fn live_keys_tick(a: &mut App) {
         };
         if !key.down {
             a.live_holds.retain(|h| h.code != key.code || h.cookie != key.cookie);
-        } else if !a.asleep && live_on() && crate::pdfimport::fill_busy().is_none() {
-            // (while a PDF fill's pages go into their notebook a key does nothing, as on the Kindle: app_event_screens)
+        } else if !a.asleep && live_on() && crate::pdfimport::fill_busy().is_none() && !crate::linkui::is_open(a) {
+            // (while a PDF fill's pages go into their notebook a key does nothing, as on the Kindle: app_event_screens;
+            // nor while a sheet of the link is up: its question is answered by a tap on the Kindle, and the screen
+            // under it does not turn its page meanwhile)
             let action = httpd_live_key_action(&key, app_place(a));
             note_input(a);
             if app_shortcut_action(a, action, ActionSrc::Key) && action == SHORTCUT_HOLD_ERASER {
@@ -1132,6 +1138,12 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         return;
     }
     if ev.type_ == InType::Key {
+        // A sheet of Link to Napture's (linkui.rs) takes every key and button first: Esc and Back its Cancel or Not
+        // now, the rest nothing (never Allow or Import), so no key reaches the screen under it.
+        if crate::linkui::linkui_key(a, ev) {
+            note_input(a);
+            return;
+        }
         // While a PDF fill's pages go into their notebook (2.2, a few ticks), a key or a controller button does
         // nothing, as pen and touch do nothing then (below): no shortcut, sheet or dialog comes between the commit's
         // steps. (A key's release still ends Erase while held.)
@@ -1360,6 +1372,12 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
     // The system quick settings panel is over every screen: its pull and its contacts come before
     // the screen's own, and it is drawn again by app_flush.
     if crate::quick::quick_event(a, ev) {
+        live_block(false);
+        return;
+    }
+    // So are Link to Napture's sheets (the pairing card, a paired computer's question): while one is up its contacts
+    // are its own; and every contact is noted, so a question never comes up under one.
+    if crate::linkui::linkui_event(a, ev) {
         live_block(false);
         return;
     }
@@ -1692,7 +1710,7 @@ fn notice_live(a: &App) {
 pub fn app_overlay_rect(a: &App) -> Rect {
     let toast = if a.toast_visible { a.toast_rect } else { RECT_EMPTY };
     let quick = if a.quick.open { a.quick.rect } else { RECT_EMPTY };
-    rect_union(rect_union(toast, a.notice.rect), quick)
+    rect_union(rect_union(rect_union(toast, a.notice.rect), quick), crate::linkui::linkui_rect(a))
 }
 
 /// Same, with the refresh to use (waking uses a no-flash refresh: faster to get back to work).
@@ -1851,42 +1869,56 @@ fn live_push_screen(a: &mut App, r: Rect) {
 /// while it is on); live_view_stop turns it off (say: with a toast). app_watch_server keeps
 /// input_poll watching the share server while it runs and the Kindle is awake.
 pub fn live_view_open(a: &mut App) {
-    if !live_on() {
-        let mut ok = live_start(a.w, a.h) == 0;
-        if ok && httpd_acquire(HTTPD_LIVE, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic,
-            ) != 0 {
-            live_stop();
-            ok = false;
-        }
-        if !ok {
-            // TRANSLATORS: a toast: Live view could not start (no memory for its copy of the screen,
-            // or the server's port is taken).
-            app_toast(a, tr("Couldn't start Live view"), 3000);
-            return;
-        }
-        with(|s| {
-            s.live_viewers = 0;
-            s.live_panel = RECT_EMPTY; // (the new frame has no layer yet)
-        });
-        httpd_live_keys_load(&format!("{}/live-keys.ini", store_root()));
-        live_set_invert(a.settings.invert);
-        let (mut intensity, mut warmth) = (0, 0);
-        light_get(&mut intensity, &mut warmth); // (once: then light_warmth has it, as the Display sheet sets it)
-        live_set_warmth(warmth);
-        G_LIVE_APP.store(true, Ordering::Relaxed);
-        live_hover_sync(a);
-        a.live_processed = 0;
-        a.live_processed_ms = 0;
-        LIVE_UI_PENDING.with(|p| p.set(0));
-        live_cap_sync(a);
-        live_raw_sync();
-        status_live(a); // (the clock and battery corner's layer, if it is up)
-        input_sample_hook(Some(live_capture), Some(live_wake_samples));
-        input_hover_hook(Some(live_hover));
-        live_chip_sync(a);
-        qlog!("live: on");
+    // (Share's Live view from here on, even when a paired computer turned the streams on: the link no longer stops it)
+    crate::link::live_shared();
+    if !live_on() && !live_stream_start(a) {
+        // TRANSLATORS: a toast: Live view could not start (no memory for its copy of the screen,
+        // or the server's port is taken).
+        app_toast(a, tr("Couldn't start Live view"), 3000);
+        return;
     }
     share_open_live(a);
+}
+
+/// Turns the live streams on without the Share screen: the link to a paired computer asks for them
+/// (`/link/live`), so its Live view needs no code and no card here. True when they run now (they may
+/// have been on already).
+fn live_stream_start(a: &mut App) -> bool {
+    if live_on() {
+        return true;
+    }
+    let mut ok = live_start(a.w, a.h) == 0;
+    if ok
+        && httpd_acquire(HTTPD_LIVE, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) != 0
+    {
+        live_stop();
+        ok = false;
+    }
+    if !ok {
+        return false;
+    }
+    with(|s| {
+        s.live_viewers = 0;
+        s.live_panel = RECT_EMPTY; // (the new frame has no layer yet)
+    });
+    httpd_live_keys_load(&format!("{}/live-keys.ini", store_root()));
+    live_set_invert(a.settings.invert);
+    let (mut intensity, mut warmth) = (0, 0);
+    light_get(&mut intensity, &mut warmth); // (once: then light_warmth has it, as the Display sheet sets it)
+    live_set_warmth(warmth);
+    G_LIVE_APP.store(true, Ordering::Relaxed);
+    live_hover_sync(a);
+    a.live_processed = 0;
+    a.live_processed_ms = 0;
+    LIVE_UI_PENDING.with(|p| p.set(0));
+    live_cap_sync(a);
+    live_raw_sync();
+    status_live(a); // (the clock and battery corner's layer, if it is up)
+    input_sample_hook(Some(live_capture), Some(live_wake_samples));
+    input_hover_hook(Some(live_hover));
+    live_chip_sync(a);
+    qlog!("live: on");
+    true
 }
 
 pub fn live_view_stop(a: &mut App, say: bool) {
@@ -1954,6 +1986,8 @@ fn app_sleep(a: &mut App) {
     a.wake_redraw_at = 0;
     a.wake_fallback_at = 0;
     live_set_state(LIVE_ASLEEP); // (the sleep screen is never streamed: it is never pushed)
+    crate::linkui::linkui_sleep(a); // (the pairing card closes; a question comes up again after the wake)
+    crate::httpd::httpd_link_live_end(); // (a paired computer watches no sleeping Kindle; Share's Live view is its own)
     app_watch_server(a);
     if a.scr == ScreenId::Editor && !editor_suspend(a) {
         qlog!("sleep: could not save the open page; keeping it in memory");
@@ -2289,10 +2323,12 @@ fn pdf_import_said(a: &mut App, id: &str, fin: crate::pdfimport::Finished, alway
 }
 
 // The Library's rescan of import/ (a PDF copied in while Grimoire runs): when the Library comes in front, at most
-// every 10 s, and again after 5 s while a file waits to hold still. No timer runs while the editor is in front.
+// every 10 s, and again after 5 s while a file waits to hold still. No timer runs while the editor is in front,
+// but a PDF a paired computer sent is taken wherever the Kindle is: nobody is at it to bring the Library in front.
 pub fn app_import_rescan(a: &mut App, entering: bool) {
     let now = now_ms();
-    if a.asleep || a.scr != ScreenId::Library || crate::pdfimport::fill_busy().is_some() || !crate::pdfimport::scan_due(now, entering) {
+    let anywhere = crate::pdfimport::scan_anywhere();
+    if a.asleep || (!anywhere && a.scr != ScreenId::Library) || crate::pdfimport::fill_busy().is_some() || !crate::pdfimport::scan_due(now, entering) {
         return;
     }
     crate::pdfimport::scan_noted(now);
@@ -2348,9 +2384,8 @@ fn pdf_import_tick(a: &mut App, now: u32) {
     } else {
         pdf_import_told(a, "", fin);
     }
-    if a.scr == ScreenId::Library {
-        app_import_rescan(a, false);
-    }
+    // (the Library's rescan; a PDF the link took is taken even when the Library is not in front)
+    app_import_rescan(a, false);
 }
 
 // A background job that finished: an import says how it went (the Library shows its new notebook),
@@ -2506,8 +2541,89 @@ fn sleep_minute_ms() -> i32 {
 pub fn app_tick(a: &mut App, now: u32) {
     a.frames = a.frames.wrapping_add(1);
     app_tick_screens(a, now);
+    link_tick(a, now);
     live_keys_tick(a);
     live_cap_sync(a);
+}
+
+// The link to a paired computer (link.rs). Its server owner is taken only while the toggle is on
+// and the Kindle is awake: a sleeping Kindle answers nothing, which is what the computer sees as
+// offline. Discovery is started and stopped with the same condition.
+fn link_tick(a: &mut App, now: u32) {
+    // A PDF coming in from the computer is the Kindle being used, by someone who is not at it: the
+    // idle timer is fed so the Kindle does not go to sleep half way through the body (a doze there
+    // used to leave the send to be answered, on the next wake, as "too slow"), and the server is
+    // kept up until the file is in, and while it waits for the Kindle's yes, even if the Kindle
+    // was already asleep when it started. A PDF that waits feeds no idle timer: its question
+    // comes up only at a quiet moment (linkui.rs).
+    let sending = crate::httpd::httpd_link_upload_busy();
+    if crate::httpd::httpd_link_receiving() {
+        a.last_input = now;
+    }
+    let active = a.settings.link_on && (!a.asleep || sending);
+    crate::link::set_enabled(active, a.settings.http_port);
+
+    // The computer closed its Live view (`POST /link/live/stop`): the streams go now, not when the
+    // wait for a viewer runs out.
+    if crate::link::live_hung_up() {
+        if live_on() {
+            live_view_stop(a, false);
+            qlog!("link: live view off (the computer closed it)");
+        }
+        crate::link::live_forgotten();
+    }
+
+    // Live view asked for by the computer (`GET /link/live`): the streams start here, with no Share
+    // screen, and stop again a few seconds after nobody watches (no browser tab left open).
+    if active && crate::link::live_asked() {
+        if live_stream_start(a) {
+            // The frame starts empty: the screen is drawn once so the first viewer sees it, not black. (Share's
+            // own start needs none: the Share screen redraws under its card.)
+            app_invalidate_all(a, RefreshMode::Ui);
+            crate::link::live_began(now);
+            qlog!("link: live view on for a paired computer");
+        } else {
+            crate::link::live_forgotten();
+        }
+    }
+    // The streams the link started go with the link (off, or the Kindle asleep), whoever is watching, and after a
+    // while with no computer watching. (Its viewers went already with its sessions: httpd's link_live_end.)
+    if crate::link::live_running() {
+        if !active {
+            live_view_stop(a, false);
+            crate::link::live_forgotten();
+            qlog!("link: live view off (the link is off)");
+        } else if crate::live::live_link_viewers() > 0 {
+            crate::link::live_seen(now);
+        } else if crate::link::live_idle(now) {
+            live_view_stop(a, false);
+            crate::link::live_forgotten();
+            qlog!("link: live view off (nobody watching)");
+        }
+    }
+
+    if active {
+        if httpd_owners() & HTTPD_LINK == 0 && crate::link::server_due(now) {
+            if httpd_acquire(HTTPD_LINK, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) == 0 {
+                app_watch_server(a);
+                qlog!("link: server up on port %d", a.settings.http_port);
+            }
+        }
+        // Share's tick polls it there, Live view's on its screen; everywhere else it is ours, Live
+        // view or not: the answer to the ask that turned it on goes out before that tick's first
+        // full-screen paint, which is not a short one.
+        if a.scr != ScreenId::Share {
+            httpd_poll();
+        }
+    } else if httpd_owners() & HTTPD_LINK != 0 {
+        httpd_release(HTTPD_LINK);
+        app_watch_server(a);
+        qlog!("link: server released");
+    }
+
+    // The pairing card, the paired computers and the link's questions (linkui.rs). The pairing code is drawn on the
+    // card only: never in a toast.
+    crate::linkui::linkui_tick(a, now);
 }
 
 fn app_tick_screens(a: &mut App, now: u32) {
@@ -2745,6 +2861,17 @@ fn app_flush_in(a: &mut App) {
     }
     live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)
     live_presented(a.live_processed, a.live_processed_ms);
+    // Link to Napture's sheet, overlaid like the quick panel but after Live view's copy: nothing of it is streamed (the
+    // pairing card's code above all). Its pixels are put back after the present.
+    let link_covered = {
+        let mut d = a.dirty;
+        let covered = crate::linkui::linkui_cover(a, &mut d);
+        a.dirty = d;
+        covered
+    };
+    if link_covered && m.strength() < RefreshMode::Ui.strength() {
+        m = RefreshMode::Ui;
+    }
     // The chip over what it covers, put back after the present, as the toast is.
     let chip = a.chip_at;
     let mut chipped = !rect_is_empty(chip) && rect_overlaps(a.dirty, chip);
@@ -2802,6 +2929,9 @@ fn app_flush_in(a: &mut App) {
         canvas_blit(&mut a.screen, &a.chip_under, Rect { x: 0, y: 0, w: chip.w, h: chip.h ,
             }, chip.x, chip.y,
         );
+    }
+    if link_covered {
+        crate::linkui::linkui_uncover(a);
     }
     if quick_covered {
         crate::quick::quick_uncover(a);
@@ -3096,6 +3226,9 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     if key == "quick" || key.starts_with("quick.") {
         return crate::quick::quick_probe(a, key, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("linkui.") {
+        return crate::linkui::linkui_probe(a, k, out, cap);
     }
     if let Some(k) = key.strip_prefix("annotate.") {
         return annotate_app_probe(a, k, out, cap);
@@ -4084,6 +4217,27 @@ mod tests {
         let import = a.notice.presents - book - 1;
         assert!(import > 250 && import <= 600_000 / NOTICE_EVERY_MS + 1, "{import}");
         NOTICE_CLOCK.with(|c| c.set(None));
+    }
+
+    /// A key from Live view's browser (a phone on Share's Live view) does nothing while a sheet of the link is up: it
+    /// is taken off the queue and dropped, as the Kindle's own keys are (linkui_key), and acts once the sheet is gone.
+    #[test]
+    fn a_browsers_live_view_key_does_nothing_under_a_link_sheet() {
+        let mut a = App::default();
+        crate::live::live_stop();
+        assert_eq!(crate::live::live_start(64, 64), 0);
+        crate::linkui::test_sheet_up(&mut a, true);
+        a.last_input = 1;
+        assert_eq!(crate::httpd::test_live_key_press(2), 200);
+        live_keys_tick(&mut a);
+        assert_eq!(a.last_input, 1, "the key did not reach the screen under the sheet");
+        assert!(crate::httpd::httpd_live_key_pop().is_none(), "dropped, not kept for after the sheet");
+        crate::linkui::test_sheet_up(&mut a, false);
+        assert_eq!(crate::httpd::test_live_key_press(3), 200);
+        live_keys_tick(&mut a);
+        assert_ne!(a.last_input, 1, "with no sheet up the key acts");
+        crate::live::live_stop();
+        crate::pair::pair_reset();
     }
 
     // ---- the actions a device does not offer (actions.rs, action_offered) ----

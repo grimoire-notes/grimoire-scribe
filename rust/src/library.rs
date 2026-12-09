@@ -288,6 +288,11 @@ const H_GRAY_PICK: i32 = 419;
 const H_GRAY_BACK: i32 = 420;
 /// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
 const H_NEW_LANDSCAPE: i32 = 323;
+/// Settings' Link to Napture row (2.4): keeps the server up for a paired computer (link.rs).
+const H_SET_LINK: i32 = 324;
+/// Its two rows (2.4): Pair a computer (the card) and Paired computers (the list), both linkui.rs's sheets.
+const H_SET_LINK_PAIR: i32 = 325;
+const H_SET_LINK_PEERS: i32 = 326;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
@@ -1292,6 +1297,22 @@ fn folder_icon_def(name: &str) -> &'static FolderIcon {
 /// as the folder glyph of Files and the menus is.
 fn draw_folder_art(c: &mut Canvas, name: &str, r: Rect) {
     (folder_icon_def(name).art)(c, r);
+}
+
+/// A folder's icon for a paired computer (link.rs/httpd.rs): the card's white paper with the icon the
+/// Kindle's folder-looks.ini names, centered in its square of three fifths of the width, as the card
+/// draws a folder with no picture. None when the canvas cannot be made.
+pub fn folder_icon_canvas(icon: &str, w: i32, h: i32) -> Option<Canvas> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let mut c = Canvas::default();
+    if canvas_init(&mut c, w, h) != 0 {
+        return None;
+    }
+    let side = (w * 3 / 5).min(h);
+    draw_folder_art(&mut c, icon, Rect { x: (w - side) / 2, y: (h - side) / 2, w: side, h: side });
+    Some(c)
 }
 
 // The folder icons' rules (#331, #339), in units of the 24-unit box. A silhouette is centered in the box and spans 18
@@ -7018,6 +7039,9 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         DarkerLines => H_SET_DARKER,
         InkEdges => H_SET_INK,
         GrayInk => H_SET_GRAY,
+        Link => H_SET_LINK,
+        LinkPair => H_SET_LINK_PAIR,
+        LinkPeers => H_SET_LINK_PEERS,
     }
 }
 
@@ -8759,7 +8783,7 @@ fn draw_front(a: &mut App) {
 /// The device's name for About: the Kindle's own model (its device tree, else /proc/usid's model
 /// code, its first 6 characters: never the serial number), or the platform's device name, or this
 /// computer's.
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     // (the reads are here for the Kindle build and are type-checked by every build; a computer has
     // neither file)
     if cfg!(feature = "kindle") {
@@ -10032,6 +10056,23 @@ fn act(a: &mut App, h: &Hit) {
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
         }
+        // Link to Napture: the server stays up for the paired computer and discovery announces
+        // this Kindle while the toggle is on (app.rs's link_tick does the work).
+        H_SET_LINK => {
+            a.settings.link_on = !a.settings.link_on;
+            settings_save(&a.settings);
+            if !a.settings.link_on {
+                // (the pairing card closes, and a question asked goes with the server)
+                crate::linkui::link_off(a);
+                crate::link::pair_card_close();
+                crate::link::set_enabled(false, a.settings.http_port);
+            }
+            redraw(a, RefreshMode::Full);
+        }
+        // Pair a computer and Paired computers: sheets of the app's over Settings (linkui.rs). Paired computers opens
+        // with the link off too, so a computer can be forgotten without turning the link on.
+        H_SET_LINK_PAIR => crate::linkui::card_open(a),
+        H_SET_LINK_PEERS => crate::linkui::peers_open(a),
         H_SET_DISPLAY => {
             let mut dm = std::mem::take(&mut lib(a).dm);
             dispmenu_open(&mut dm, a);
@@ -12866,6 +12907,9 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_UPD_PKG_PAGE => if hit.arg < 0 { "updates.pkg.prev" } else { "updates.pkg.next" },
                 H_UPD_PKG_REFRESH => "updates.pkg.refresh",
                 H_SET_DARK => "dark",
+                H_SET_LINK => "link",
+                H_SET_LINK_PAIR => "link.pair",
+                H_SET_LINK_PEERS => "link.peers",
                 H_SET_ROTATE => "rotate", H_SHORTCUT_ENABLE => "shortcuts.enable", H_BT_TOGGLE => "bluetooth",
                 H_PAIR => "pair", H_BUTTONS => "buttons",
                 H_GESTURES_RESET => "gestures.reset", H_GESTURES_DONE => "done",
@@ -17396,6 +17440,10 @@ esac
 
 /// Resolve a runner tap through the same hit names used by ui_at probes.
 pub fn library_control_point(a:&mut App,name:&str)->Option<(f32,f32)> {
+    // Link to Napture's sheets are the app's, over any screen: linkui.cancel, linkui.import, linkui.forget.N, ...
+    if let Some(n) = name.strip_prefix("linkui.") {
+        return crate::linkui::control_point(a, n);
+    }
     if a.app_view.open {
         if let Some(p) = crate::apphost::apphost_control_point(a, name) { return Some(p); }
     }

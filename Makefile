@@ -488,9 +488,13 @@ $(CBUILD)/test/%: tests/%.c $(wildcard tests/*.h) $(CORE_SRC) $(UI_SRC) $(GEN_SR
 # ---- kindle ----
 # The static armhf binary: cargo zigbuild, with rust/.cargo/config.toml's flags (cortex-a7, static,
 # kindle/no-comment.ld, which leaves out the toolchain's name, so any build of the same zig and
-# rustc makes the same binary: a local one and the release workflow's) and RKFLAGS.
+# rustc makes the same binary: a local one and the release workflow's) and RKFLAGS. The whole lock is
+# fetched first, here where the build may download anyway: the package's license tool reads every locked
+# crate's manifest with --frozen (no network at package time), including crates no target compiles
+# (fiat-crypto, behind curve25519-dalek).
 kindle: $(BUILD)/kindle/grimoire
 $(BUILD)/kindle/grimoire: FORCE
+	$(call RCARGO) fetch --locked
 	$(call RCARGO,$(RKENV)) zigbuild --release --locked --target $(RKINDLE) --features kindle --bin grimoire $(RKFLAGS)
 	@$(call RCOPY,$(RTARGET)/$(RKINDLE)/release/grimoire,$@)
 
