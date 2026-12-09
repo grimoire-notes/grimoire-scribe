@@ -3133,12 +3133,10 @@ fn handle_request(c: usize) {
         return route_link_send(c);
     }
     // The link's pairing and unlink are POSTs; their data is in the query, so the small-request
-    // path is enough and no body has to be read here.
-    if method == b"POST" && path.starts_with(b"/link/") {
-        with(|s| s.post = true);
-        return route(&target_read(&path, false));
-    }
-    if method != b"GET" && method != b"HEAD" {
+    // path is enough and no body has to be read here. They are logged and checked below as a GET is.
+    let post = method == b"POST" && path.starts_with(b"/link/");
+    with(|s| s.post = post);
+    if method != b"GET" && method != b"HEAD" && !post {
         return respond_text(405, "GET only");
     }
     if !host_ok(&req) {
@@ -4031,6 +4029,19 @@ mod tests {
         httpd_release(HTTPD_LINK);
         assert_eq!(upload_state(), UploadState::None);
         assert_eq!(with(|s| s.owners), HTTPD_SHARE);
+        state_reset();
+    }
+
+    /// A POST to a /link route is checked as a GET is: a route's own words spelled with an escape are refused (400,
+    /// nothing routed); another POST is no route's (405).
+    #[test]
+    fn a_link_post_is_spelled_one_way() {
+        let (_, _, out) = handled("POST /link/p%61ir/begin?id=x HTTP/1.0");
+        assert!(out.starts_with(b"HTTP/1.0 400 ") && out.ends_with(b"bad path\n"), "{}", String::from_utf8_lossy(&out));
+        let (_, _, out) = handled("POST /l%69nk/pair/begin HTTP/1.0");
+        assert!(out.starts_with(b"HTTP/1.0 405 "), "{}", String::from_utf8_lossy(&out));
+        let (_, _, out) = handled("POST /nb/x HTTP/1.0");
+        assert!(out.starts_with(b"HTTP/1.0 405 "), "{}", String::from_utf8_lossy(&out));
         state_reset();
     }
 
