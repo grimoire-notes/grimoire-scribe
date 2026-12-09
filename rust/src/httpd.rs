@@ -338,6 +338,8 @@ struct Held {
     /// a scenario's (sim builds, link::sim_link's `pdf`): the yes is told and the file removed, not imported
     #[cfg(feature = "sim")]
     sim: bool,
+    /// its question's number (link::question_serial): the answer goes to it alone
+    serial: u32,
 }
 
 /// The upload under way: its connection, its temporary file, what it said and what came.
@@ -2833,6 +2835,7 @@ fn link_upload_finish(c: usize) {
             slot,
             #[cfg(feature = "sim")]
             sim: false,
+            serial: crate::link::question_serial(),
         })
     });
     qlog!("link: a PDF of %u KB is in; it waits for the Kindle's yes", (size >> 10) as u32);
@@ -2858,15 +2861,19 @@ fn link_held_refuses(peer: &str) -> bool {
 }
 
 /// The PDF that waits for the Kindle's yes, if one does (the oldest, when several computers' do): (its name, its
-/// size in bytes, the computer's name).
-pub(crate) fn link_held_offer() -> Option<(String, u64, String)> {
-    with(|s| s.link_held.first().map(|h| (h.name.clone(), h.size, h.peer_name.clone())))
+/// size in bytes, the computer's name, its question's number).
+pub(crate) fn link_held_offer() -> Option<(String, u64, String, u32)> {
+    with(|s| s.link_held.first().map(|h| (h.name.clone(), h.size, h.peer_name.clone(), h.serial)))
 }
 
-/// The Kindle's answer to the PDF that waits (link_held_offer's): yes puts it in import/ (pdfimport takes it from
-/// there, wherever the Kindle is), no removes it.
-pub(crate) fn link_held_answer(accept: bool) {
-    let Some(held) = with(|s| (!s.link_held.is_empty()).then(|| s.link_held.remove(0))) else { return };
+/// The Kindle's answer to the PDF that waits (link_held_offer's), numbered `serial`: yes puts it in import/
+/// (pdfimport takes it from there, wherever the Kindle is), no removes it. When the one that waits is not that one
+/// (it went, and another came), nothing is answered.
+pub(crate) fn link_held_answer(serial: u32, accept: bool) {
+    let Some(held) = with(|s| (s.link_held.first().is_some_and(|h| h.serial == serial)).then(|| s.link_held.remove(0))) else {
+        qlog!("link: an answer to a PDF that no longer waits; nothing done");
+        return;
+    };
     #[cfg(feature = "sim")]
     if held.sim {
         qlog!("link: a scenario's PDF was answered; removed");
@@ -2907,7 +2914,7 @@ pub(crate) fn link_held_for_sim(name: &str, size: u64, peer_id: &str, peer_name:
     if part.hold_as(slot).is_err() {
         return false;
     }
-    let held = Held { part, name: name.to_string(), size, peer_id: peer_id.to_string(), peer_name: peer_name.to_string(), since: now_ms(), slot, sim: true };
+    let held = Held { part, name: name.to_string(), size, peer_id: peer_id.to_string(), peer_name: peer_name.to_string(), since: now_ms(), slot, sim: true, serial: crate::link::question_serial() };
     with(|s| s.link_held.push(held));
     true
 }
@@ -4667,7 +4674,7 @@ mod tests {
         assert!(!link_held_refuses(&"cd".repeat(8)));
         arrive_from("Other.pdf", &"cd".repeat(8));
         assert_eq!(link_held_offer().map(|o| o.0), Some("Paper.pdf".to_string()), "the oldest first");
-        link_held_answer(false);
+        link_held_answer(link_held_offer().expect("waits").3, false);
         assert_eq!((link_held_offer().map(|o| o.0), cache(&dir)), (Some("Other.pdf".to_string()), 1), "no: removed; the next");
         for n in 0..LINK_HELD_MAX - 1 {
             assert!(!link_held_refuses(&format!("{n:02x}").repeat(8)));
@@ -4677,8 +4684,20 @@ mod tests {
         link_held_drop(None, "a test");
         assert_eq!((link_held_offer(), cache(&dir)), (None, 0));
         arrive("Paper.pdf");
-        link_held_answer(true);
+        link_held_answer(link_held_offer().expect("waits").3, true);
         assert!(dir.join("import/Paper.pdf").exists(), "yes: imported");
+        // an answer to a PDF that went goes to no other, however alike it looks: the same computer sends the same
+        // file again after the first went with no answer; the yes the first's sheet gave imports nothing
+        arrive("Again.pdf");
+        let first = link_held_offer().expect("waits");
+        link_held_drop(None, "a test");
+        arrive("Again.pdf");
+        let second = link_held_offer().expect("waits");
+        assert!((first.0.as_str(), first.1, first.2.as_str()) == (second.0.as_str(), second.1, second.2.as_str()) && first.3 != second.3);
+        link_held_answer(first.3, true);
+        assert!(!dir.join("import/Again.pdf").exists() && link_held_offer().map(|o| o.3) == Some(second.3), "the first's yes imports nothing");
+        link_held_answer(second.3, false);
+        assert_eq!(link_held_offer(), None);
         arrive("Late.pdf");
         let since = with(|s| s.link_held.first().map(|h| h.since)).expect("waits");
         link_held_tick(since.wrapping_add(LINK_HELD_MS));

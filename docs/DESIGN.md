@@ -4966,8 +4966,10 @@ key or controller button does nothing, Enter too. A key never says yes: Allow an
   to watch first. The wish to watch waits for that quiet moment 3 s at most (`LIVE_ASK_SHOW_MS`; Napture stops
   asking 20 s after its first try): then it comes up at the next lift of the pen or finger, even while the user goes
   on writing, and still never under a contact (scenario link_8_live_writing). A PDF's question waits for the quiet
-  moment however long the writing goes on. A question the link no longer asks goes by itself (a PDF's says "Not imported."); one up as the
-  Kindle sleeps comes up again after the wake if it is still asked.
+  moment however long the writing goes on. Each question has a number of its own (`link::question_serial`): a sheet
+  goes as soon as the question it shows is no longer the one asked, however alike the next one looks, and its answer
+  goes to that question alone. A question the link no longer asks goes by itself (a PDF's says "Not imported.");
+  one up as the Kindle sleeps comes up again after the wake if it is still asked.
 - The name the link announces and answers with is the device's own (`library::device_name`, the name Settings >
   About shows), given to the link once the link is on (`link::set_device_name`).
 

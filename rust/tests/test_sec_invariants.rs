@@ -1559,6 +1559,12 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     let lift = "then it comes up at the next lift of the pen or finger, even while the user goes on writing";
     told_on(&mut fails, DESIGN, lift, LINKUI, "if quiet(a, now) || (waited && lifted(a)) {");
     beside(&mut fails, DESIGN, "`LIVE_ASK_SHOW_MS`", &format!("{} s", grimoire::linkui::LIVE_ASK_SHOW_MS / 1000));
+    // questions by number (the_kindle_asks_before_a_computer_watches, a_pushed_pdf_waits_for_the_kindles_yes test it)
+    let numbered = "its answer goes to that question alone";
+    told_on(&mut fails, DESIGN, numbered, LINKUI, "if link::push_pending().map(|p| p.serial) != Some(o.serial) {");
+    told_on(&mut fails, DESIGN, numbered, LINKUI, "if link::live_pending().map(|p| p.serial) != Some(q.serial) {");
+    told_on(&mut fails, DESIGN, numbered, HTTPD, "s.link_held.first().is_some_and(|h| h.serial == serial)");
+    told_on(&mut fails, DESIGN, numbered, LINK, "Some(q) if q.serial == serial && q.answer.is_none()");
     // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
     let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
     told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");

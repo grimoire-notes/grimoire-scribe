@@ -466,15 +466,16 @@ pub fn linkui_tick(a: &mut App, now: u32) {
                 app_invalidate(a, r, RefreshMode::Ui);
             }
         }
+        // (a sheet is its question's by number: one that went, and another as alike as can be in its place, is not it)
         Sheet::Pdf(o) => {
-            if link::push_pending().as_ref() != Some(&o) {
+            if link::push_pending().map(|p| p.serial) != Some(o.serial) {
                 // (no answer in time, or the computer took it back: nothing was imported)
                 hide(a);
                 app_toast(a, tr("Not imported."), 3000);
             }
         }
         Sheet::Live(q) => {
-            if link::live_pending().as_ref() != Some(&q) {
+            if link::live_pending().map(|p| p.serial) != Some(q.serial) {
                 hide(a);
             }
         }
@@ -500,28 +501,37 @@ pub fn linkui_tick(a: &mut App, now: u32) {
 
 // --- Contacts -----------------------------------------------------------------------------------------------------
 
+/// The number of the question the sheet up shows (0, which no question has, for none): its answer goes to it alone.
+fn shown_serial(a: &App) -> u32 {
+    match &a.linkui.sheet {
+        Sheet::Pdf(o) => o.serial,
+        Sheet::Live(q) => q.serial,
+        _ => 0,
+    }
+}
+
 fn act(a: &mut App, id: i32, arg: i32) {
     match id {
         H_CANCEL => card_close(a, true),
         H_DONE if a.linkui.sheet == Sheet::Card => card_close(a, true),
         H_DONE => hide(a),
         H_IMPORT => {
-            link::push_answer(true);
+            link::push_answer(shown_serial(a), true);
             hide(a);
             qlog!("link: the user imports a PDF from a paired computer");
         }
         H_PDF_NO => {
-            link::push_answer(false);
+            link::push_answer(shown_serial(a), false);
             hide(a);
             app_toast(a, tr("Not imported."), 3000);
         }
         H_ALLOW => {
-            link::live_answer(true);
+            link::live_answer(shown_serial(a), true);
             hide(a);
             qlog!("link: the user lets a paired computer watch");
         }
         H_LIVE_NO => {
-            link::live_answer(false);
+            link::live_answer(shown_serial(a), false);
             hide(a);
         }
         H_FORGET => {

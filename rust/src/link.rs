@@ -1003,20 +1003,36 @@ pub struct PushOffer {
     pub size: u64,
     /// the computer that sent it
     pub peer_name: String,
+    /// this question's own number (question_serial): a sheet shows it, and its answer goes to it and no other, however
+    /// alike the next one looks
+    pub serial: u32,
+}
+
+static QUESTION_SERIAL: AtomicU32 = AtomicU32::new(0);
+
+/// A new question's number (a PDF that waits, an ask to watch): never 0, never one given before in this run.
+pub(crate) fn question_serial() -> u32 {
+    loop {
+        let n = QUESTION_SERIAL.fetch_add(1, SeqCst).wrapping_add(1);
+        if n != 0 {
+            return n;
+        }
+    }
 }
 
 /// The PDF that waits for the Kindle's yes, if one does.
 pub fn push_pending() -> Option<PushOffer> {
-    crate::httpd::link_held_offer().map(|(name, size, peer_name)| PushOffer { name, size, peer_name })
+    crate::httpd::link_held_offer().map(|(name, size, peer_name, serial)| PushOffer { name, size, peer_name, serial })
 }
 
-/// The Kindle's answer to the PDF that waits: yes imports it, no removes it.
-pub fn push_answer(accept: bool) {
+/// The Kindle's answer to the PDF that waits, as the sheet numbered `serial` showed it: yes imports it, no removes
+/// it. One that is no longer that PDF (it went, and another came) is not answered.
+pub fn push_answer(serial: u32, accept: bool) {
     #[cfg(feature = "sim")]
-    if push_pending().is_some() {
+    if push_pending().is_some_and(|o| o.serial == serial) {
         sim_answered(if accept { "pdf yes" } else { "pdf no" });
     }
-    crate::httpd::link_held_answer(accept);
+    crate::httpd::link_held_answer(serial, accept);
 }
 
 /// A computer unlinks itself (`POST /link/unlink`, signed).
@@ -1163,6 +1179,8 @@ const LIVE_ASK_MS: u32 = 20_000;
 pub struct LiveAsk {
     /// the computer that asked
     pub peer_name: String,
+    /// this ask's own number (question_serial), as PushOffer's
+    pub serial: u32,
 }
 
 /// An ask to watch, with its answer once there is one (taken by the computer's next try).
@@ -1172,6 +1190,7 @@ struct WatchAsk {
     /// when the computer first asked, or when the Kindle answered (ms): the ask goes LIVE_ASK_MS after
     since: u32,
     answer: Option<bool>,
+    serial: u32,
 }
 
 /// Where a computer's ask to watch stands (linkhttp's /link/live/page).
@@ -1203,7 +1222,7 @@ pub(crate) fn live_request(peer_id: &str, now: u32) -> LiveGate {
             Some(_) => LiveGate::Asking,
             None => {
                 let peer_name = s.peers.iter().find(|p| p.id == peer_id).map(|p| p.name.clone()).unwrap_or_default();
-                s.watch = Some(WatchAsk { peer_id: peer_id.to_string(), peer_name, since: now, answer: None });
+                s.watch = Some(WatchAsk { peer_id: peer_id.to_string(), peer_name, since: now, answer: None, serial: question_serial() });
                 LiveGate::Asking
             }
         };
@@ -1238,20 +1257,20 @@ pub(crate) fn live_pending_at(now: u32) -> Option<LiveAsk> {
         s.watch
             .as_ref()
             .filter(|q| q.answer.is_none() && now.wrapping_sub(q.since) as i32 <= LIVE_ASK_MS as i32)
-            .map(|q| LiveAsk { peer_name: q.peer_name.clone() })
+            .map(|q| LiveAsk { peer_name: q.peer_name.clone(), serial: q.serial })
     })
 }
 
 /// The Kindle's answer to the computer that asks to watch: yes turns the streams on (unless Share's Live view
 /// has them on already) and the computer's next try gets its session; no refuses it.
-pub fn live_answer(allow: bool) {
+pub fn live_answer(serial: u32, allow: bool) {
     let now = now_ms();
     #[cfg(feature = "sim")]
-    if live_pending_at(now).is_some() {
+    if live_pending_at(now).is_some_and(|q| q.serial == serial) {
         sim_answered(if allow { "live yes" } else { "live no" });
     }
     let yes = with_state(|s| match &mut s.watch {
-        Some(q) if q.answer.is_none() && now.wrapping_sub(q.since) as i32 <= LIVE_ASK_MS as i32 => {
+        Some(q) if q.serial == serial && q.answer.is_none() && now.wrapping_sub(q.since) as i32 <= LIVE_ASK_MS as i32 => {
             q.answer = Some(allow);
             q.since = now;
             allow
@@ -1818,7 +1837,7 @@ mod tests {
         });
         live_forgotten();
         assert_eq!(live_request(&a, 1_000), LiveGate::Asking);
-        assert_eq!(live_pending_at(1_000), Some(LiveAsk { peer_name: "Desk".to_string() }));
+        assert_eq!(live_pending_at(1_000).map(|q| q.peer_name), Some("Desk".to_string()));
         assert_eq!(live_request(&b, 1_400), LiveGate::Asking, "another computer waits its turn");
         assert_eq!(live_pending_at(1_400).map(|q| q.peer_name), Some("Desk".to_string()));
         // its tries keep no ask up past 20 s from the first
@@ -1828,19 +1847,29 @@ mod tests {
         assert_eq!(live_request(&a, 1_001 + LIVE_ASK_MS), LiveGate::Asking, "a new start, a new ask");
         // no: refused once, and the next start asks again
         with_state(|s| s.watch.as_mut().expect("ask").since = now_ms());
-        live_answer(false);
+        live_answer(live_pending().expect("ask").serial, false);
         assert_eq!(live_pending(), None);
         assert!(!live_asked(), "no streams for a no");
         let now = now_ms();
         assert_eq!(live_request(&a, now), LiveGate::Denied);
         assert_eq!(live_request(&a, now), LiveGate::Asking, "asked again");
         // yes: the streams are asked for, the computer is let in once
-        live_answer(true);
+        live_answer(live_pending().expect("ask").serial, true);
         assert!(live_asked());
         assert_eq!(live_request(&a, now + 400), LiveGate::Allowed);
         live_admitted(&a);
         assert_eq!(live_request(&a, now + 800), LiveGate::Asking, "the next start asks again");
         assert_eq!(live_request(&a, now + 10_000), LiveGate::Asking, "a try");
+        // an answer to an ask that went goes to no other, however alike it looks: the same computer asks again
+        let old = live_pending_at(now + 10_000).expect("ask");
+        with_state(|s| s.watch = None);
+        assert_eq!(live_request(&a, now_ms()), LiveGate::Asking);
+        let new = live_pending().expect("asked again");
+        assert!(old.peer_name == new.peer_name && old.serial != new.serial);
+        live_answer(old.serial, true);
+        assert!(live_pending() == Some(new.clone()) && live_request(&a, now_ms()) == LiveGate::Asking, "the old sheet's yes lets nobody in");
+        with_state(|s| s.watch = None);
+        assert_eq!(live_request(&a, now + 800), LiveGate::Asking);
         assert!(live_pending_at(now + 800 + LIVE_ASK_MS).is_some());
         assert_eq!(live_pending_at(now + 801 + LIVE_ASK_MS), None, "however often it tried");
         // its computer forgotten: gone
