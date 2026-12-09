@@ -123,7 +123,8 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
         *guard = Some(State {
             secret: [0u8; 32],
             id: String::new(),
-            name: "Kindle Scribe".to_string(),
+            // (the platform's own name for the device: "Kindle" on the Kindle, the Supernote's on the Supernote)
+            name: sys_device_name().to_string(),
             peers: Vec::new(),
             card: Card::default(),
             locked_until: None,
