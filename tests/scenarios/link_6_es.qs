@@ -15,20 +15,6 @@ shot 02-waiting
 link begin Portátil de Lucía
 wait 300
 shot 03-code
-link code wrong
-link code wrong
-link code wrong
-link code wrong
-link code wrong
-wait 300
-expect linkui.phase is locked
-shot 04-locked
-tap library linkui.cancel
-wait 300
-tap library link.pair
-wait 500
-link begin Portátil de Lucía
-wait 300
 link code right
 wait 300
 expect linkui.phase is paired
@@ -44,6 +30,21 @@ shot 07-forget-all
 tap library linkui.forget-all.no
 wait 500
 tap library linkui.done
+wait 300
+# (locked last: the lock holds 30 s, as Share's does, and a card opened meanwhile says so)
+tap library link.pair
+wait 500
+link begin Portátil de Lucía
+wait 300
+link code wrong
+link code wrong
+link code wrong
+link code wrong
+link code wrong
+wait 300
+expect linkui.phase is locked
+shot 04-locked
+tap library linkui.cancel
 wait 300
 link pdf 4096 Planificador 2027.pdf
 waitfor linkui.sheet is pdf
