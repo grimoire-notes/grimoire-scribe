@@ -1525,6 +1525,12 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     let forgot = "also end what a forgotten computer had under way";
     told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { let id = id.map(|i| i.0.as_str()); watch_drop(id); crate::httpd::link_forgotten(id); }");
     told_on(&mut fails, DESIGN, forgot, HTTPD, r#"pub(crate) fn link_forgotten(peer: Option<&str>) { link_held_drop(peer, "its computer was forgotten"); link_live_end(peer); }"#);
+    // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
+    let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
+    told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");
+    told_on(&mut fails, DESIGN, viewers, HTTPD, "let link = if share_scopes() & PAIR_LIVE != 0 { None } else { with(|s| s.link_live.as_ref().map(|l| l.peer.clone())) };");
+    told_on(&mut fails, DESIGN, viewers, APP, "crate::httpd::httpd_link_live_end(); // (a paired computer watches no sleeping Kindle; Share's Live view is its own)");
+    told_on(&mut fails, DESIGN, "stop when the link is off, before any count of viewers is read", APP, "if crate::link::live_running() { if !active { live_view_stop(a, false);");
     // heads, one address, the link alone
     let heads = "A connection's head must be whole 10 s after its first byte and 30 s after its accept";
     told_on(&mut fails, DESIGN, heads, HTTPD, "const HEAD_DEADLINE_MS: i32 = 10_000;");

@@ -4901,7 +4901,13 @@ the link's own (`link_live_open`): one at a time, good from the address that ask
 (`session_scopes`), for watching only (`/live/keys` lists no keys for it and `POST /live/key` answers 403), and it
 takes none of Share's sessions. The link stops only streams it turned on: a computer closing its Live view never
 ends one Share opened (`link::live_hang_up`), and Share's screen opening Live view makes it Share's
-(`link::live_shared`). There is no other way to watch through the link.
+(`link::live_shared`). There is no other way to watch through the link. Each Live view viewer is tagged with who
+let it in, Share or the link session of computer X (`live::live_take_viewer`): a viewer owns its connection and
+never asks about its session again, so when a link session ends (the computer closes it, another computer's
+takes its place, its computer is forgotten, the link goes off, or the Kindle goes to sleep) its viewers are
+stopped with it (`live::live_end_link_viewers`), whoever started the streams; Share's viewers go on. The streams
+the link started stop when the link is off, before any count of viewers is read, and after a while with no
+computer watching (`live::live_link_viewers`).
 
 The paired computers are listed with when each paired and was last seen (`link::peers`); Forget and Forget all
 (`link::forget`, `link::forget_all`) also end what a forgotten computer had under way: a PDF waiting for the yes,

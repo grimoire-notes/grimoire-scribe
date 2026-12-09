@@ -1857,6 +1857,11 @@ pub(super) fn link_live_open(peer: &str, tok: &mut String) -> bool {
         token[i * 2 + 1] = hex[(b & 15) as usize];
     }
     tok.push_str(std::str::from_utf8(&token).unwrap_or(""));
+    // (one link session at a time: another computer's ends, and its viewers with it)
+    let other = with(|s| s.link_live.as_ref().filter(|l| l.peer != peer).map(|l| l.peer.clone()));
+    if let Some(other) = other {
+        link_live_end(Some(&other));
+    }
     with(|s| s.link_live = Some(LinkLive { token, ip, peer: peer.to_string() }));
     true
 }
@@ -1868,6 +1873,17 @@ pub(super) fn link_live_end(peer: Option<&str>) {
             s.link_live = None;
         }
     });
+    // (its viewers too: each owns its connection and never asks about the session again)
+    let ended = crate::live::live_end_link_viewers(peer);
+    if ended > 0 {
+        qlog!("link: %d viewer(s) of a paired computer stopped", ended);
+    }
+}
+
+/// The link's Live view sessions end, and their viewers with them: the Kindle goes to sleep (app.rs). Share's Live
+/// view and its viewers go on.
+pub fn httpd_link_live_end() {
+    link_live_end(None);
 }
 
 /// The session token of a Cookie value pair_cookie_scopes took (so exactly one, of PAIR_TOKEN_LEN bytes), read as
@@ -2197,7 +2213,9 @@ fn route_live(path: &[u8], query: &[u8]) {
         if !live_on() {
             return respond_text(503, "live view is off");
         }
-        let taken = if path == b"/live/pen" { live_take_pen_viewer(cur_fd()) } else { live_take_viewer(cur_fd()) };
+        // (who let it in: Share's session, else the link's, whose computer's viewers go when its session does)
+        let link = if share_scopes() & PAIR_LIVE != 0 { None } else { with(|s| s.link_live.as_ref().map(|l| l.peer.clone())) };
+        let taken = if path == b"/live/pen" { live_take_pen_viewer(cur_fd(), link.as_deref()) } else { live_take_viewer(cur_fd(), link.as_deref()) };
         if !taken {
             // TRANSLATORS: Live view's answer to a third computer (two can watch at once).
             return respond_text(503, tr("Two computers are watching already."));

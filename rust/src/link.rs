@@ -1668,6 +1668,81 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A viewer a paired computer's link session let in stops watching when the computer is forgotten, when every
+    /// computer is, when the link goes off and when the Kindle goes to sleep: its child is stopped and its connection
+    /// closes. A viewer of Share's Live view goes on through all of them.
+    #[test]
+    fn a_forgotten_or_ended_link_viewer_stops_watching() {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use crate::live::{live_end_link_viewers, live_link_viewers, live_start, live_stop, live_take_pen_viewer, live_take_viewer, live_viewers};
+        let (a, b) = ("aa".repeat(8), "bb".repeat(8));
+        let dir = device_ready("viewers");
+        with_state(|s| {
+            for id in [&a, &b] {
+                s.peers.push(Peer { id: id.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
+            }
+        });
+        live_stop();
+        assert_eq!(live_start(64, 64), 0);
+        // a viewer for a connection: our end comes back, the child holds the other
+        let take = |pen: bool, link: Option<&str>| {
+            let (ours, theirs) = UnixStream::pair().expect("pair");
+            let taken = if pen { live_take_pen_viewer(theirs.as_raw_fd(), link) } else { live_take_viewer(theirs.as_raw_fd(), link) };
+            assert!(taken, "a viewer");
+            ours.set_read_timeout(Some(std::time::Duration::from_millis(300))).expect("timeout");
+            ours
+        };
+        // whether its viewer is gone: what it sent read, then the end of the connection (a live one sends on, or
+        // waits: the read times out)
+        let ended = |c: &mut UnixStream| {
+            let mut buf = [0u8; 65536];
+            for _ in 0..200 {
+                match c.read(&mut buf) {
+                    Ok(0) => return true,
+                    Ok(_) => continue,
+                    Err(_) => return false,
+                }
+            }
+            false
+        };
+        let mut share = take(false, None);
+        let ends: [(&str, &dyn Fn()); 4] = [
+            ("Forget", &|| assert!(forget(&PeerId(a.clone())))),
+            ("Forget all", &|| assert!(forget_all())),
+            ("the link off", &|| crate::httpd::httpd_release(crate::httpd::HTTPD_LINK)),
+            ("sleep", &|| crate::httpd::httpd_link_live_end()),
+        ];
+        for (what, end) in ends {
+            with_state(|s| {
+                for id in [&a, &b] {
+                    if !s.peers.iter().any(|p| &p.id == id) {
+                        s.peers.push(Peer { id: id.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
+                    }
+                }
+            });
+            let mut tiles = take(false, Some(&a));
+            let mut pen = take(true, Some(&a));
+            assert_eq!((live_link_viewers(), live_viewers()), (1, 2), "{what}: watching");
+            end();
+            assert_eq!(live_link_viewers(), 0, "{what}: no paired computer watches");
+            assert!(ended(&mut tiles) && ended(&mut pen), "{what}: its connections closed");
+            assert_eq!(live_viewers(), 1, "{what}: Share's viewer goes on");
+            assert!(!ended(&mut share), "{what}: and still watches");
+        }
+        // one computer's end leaves another's viewer
+        let mut theirs = take(true, Some(&b));
+        assert_eq!(live_end_link_viewers(Some(&a)), 0);
+        assert!(!ended(&mut theirs));
+        assert_eq!(live_end_link_viewers(Some(&b)), 1);
+        assert!(ended(&mut theirs));
+        live_stop();
+        assert!(ended(&mut share), "live view off: every viewer ends");
+        state_fresh();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A forked child's copy of the link's secrets is zeroed, and it never reads the key file again; the process
     /// that holds them makes no core file.
     #[test]

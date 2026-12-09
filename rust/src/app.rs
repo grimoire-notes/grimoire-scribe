@@ -1985,6 +1985,7 @@ fn app_sleep(a: &mut App) {
     a.wake_fallback_at = 0;
     live_set_state(LIVE_ASLEEP); // (the sleep screen is never streamed: it is never pushed)
     crate::linkui::linkui_sleep(a); // (the pairing card closes; a question comes up again after the wake)
+    crate::httpd::httpd_link_live_end(); // (a paired computer watches no sleeping Kindle; Share's Live view is its own)
     app_watch_server(a);
     if a.scr == ScreenId::Editor && !editor_suspend(a) {
         qlog!("sleep: could not save the open page; keeping it in memory");
@@ -2583,10 +2584,16 @@ fn link_tick(a: &mut App, now: u32) {
             crate::link::live_forgotten();
         }
     }
+    // The streams the link started go with the link (off, or the Kindle asleep), whoever is watching, and after a
+    // while with no computer watching. (Its viewers went already with its sessions: httpd's link_live_end.)
     if crate::link::live_running() {
-        if live_viewers() > 0 {
+        if !active {
+            live_view_stop(a, false);
+            crate::link::live_forgotten();
+            qlog!("link: live view off (the link is off)");
+        } else if crate::live::live_link_viewers() > 0 {
             crate::link::live_seen(now);
-        } else if !active || crate::link::live_idle(now) {
+        } else if crate::link::live_idle(now) {
             live_view_stop(a, false);
             crate::link::live_forgotten();
             qlog!("link: live view off (nobody watching)");
