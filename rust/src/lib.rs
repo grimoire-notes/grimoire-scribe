@@ -145,6 +145,7 @@ pub mod status; // not a port: the clock and battery corner, Rust only (2.0.0-be
 pub mod globalui; // the global themed UI elements (2.3, issue #209)
 pub mod link; // a paired computer (Napture) reads notebooks without Share: pairing, keys, discovery's datagrams
 pub mod linkwire; // the link protocol's primitives, names, records and datagrams (grimoire-link/2, docs/LINK-PROTOCOL.md)
+pub mod linkstate; // the link's peers, pairing card and sessions, with no clock, file or log of its own (grimoire-link/2)
 pub mod linkui; // Link to Napture on the Kindle: the pairing card, the paired computers, the link's questions (2.4)
 pub mod linkfind; // the link's discovery: announcements, probes and change events over UDP (link.rs makes them)
 pub mod quick; // the global quick settings panel (2.3)

@@ -582,3 +582,93 @@ fn sealing_and_opening_speed_is_printed() {
         mib / open.as_secs_f64()
     );
 }
+
+/// A vectors message as JSON text (the request bodies the Kindle's routes take).
+fn to_json(j: &J) -> String {
+    match j {
+        J::Null => "null".into(),
+        J::Bool(b) => b.to_string(),
+        J::Num(n) => n.to_string(),
+        J::Str(s) => {
+            let mut out = String::new();
+            json_str(&mut out, s);
+            out
+        }
+        J::Arr(v) => format!("[{}]", v.iter().map(to_json).collect::<Vec<_>>().join(",")),
+        J::Obj(v) => format!("{{{}}}", v.iter().map(|(k, x)| format!("{}:{}", to_json(&J::Str(k.clone())), to_json(x))).collect::<Vec<_>>().join(",")),
+    }
+}
+
+/// Whether the Kindle's answer holds exactly the members of the vectors' message, with the same values.
+fn same_message(answer: &str, want: &J) -> bool {
+    let Some(got) = json_object(answer.as_bytes()) else { return false };
+    let J::Obj(members) = want else { return false };
+    got.0.len() == members.len()
+        && members.iter().all(|(k, v)| match v {
+            J::Str(s) => got.str(k) == Some(s.as_str()),
+            J::Num(n) => got.int(k, u64::MAX) == Some(*n as u64),
+            J::Bool(b) => got.bool(k) == Some(*b),
+            _ => false,
+        })
+}
+
+/// The pairing's and the session's messages, through the Kindle's own state (grimoire::linkstate) with the vectors'
+/// randoms drawn in their order: P1's answer, the reveal, the confirm and the status come out as the vectors have
+/// them, and so does the session's start answer; the stored pairing's key is the vectors' link key.
+#[test]
+fn the_pairing_and_session_messages_come_from_the_kindles_state() {
+    use grimoire::linkstate::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+    let v = parse(VECTORS);
+    let (pi, pm) = (v.get("pairing").get("inputs"), v.get("pairing").get("messages"));
+    let (si, sm) = (v.get("session").get("inputs"), v.get("session").get("messages"));
+    // the randoms the Kindle draws, in its order: the card's secret and random, the pairing session id, then the
+    // session's random and ephemeral secret
+    let draws: Rc<RefCell<VecDeque<Vec<u8>>>> = Rc::new(RefCell::new(
+        [pi.get("kindle_secret"), pi.get("kindle_random"), pi.get("pairing_session"), si.get("kindle_random"), si.get("kindle_ephemeral_secret")].iter().map(|j| bytes(j.s())).collect(),
+    ));
+    let file: Rc<RefCell<Vec<u8>>> = Rc::new(RefCell::new(Vec::new()));
+    let (d2, f2) = (draws.clone(), file.clone());
+    let mut st = LinkState::new(
+        Box::new(move |b: &mut [u8]| {
+            let next = d2.borrow_mut().pop_front().expect("a random the vectors hold");
+            assert_eq!(next.len(), b.len(), "the Kindle draws its randoms in the vectors' order");
+            b.copy_from_slice(&next);
+            true
+        }),
+        Box::new(move |t: &[u8]| {
+            *f2.borrow_mut() = t.to_vec();
+            true
+        }),
+    );
+    st.load(Some(format!("grimoire-link-peers 2\ndevice {}\n", pi.get("kindle_id").s()).as_bytes()));
+    st.set_name(pi.get("kindle_name").s());
+    st.card_open(1000).expect("the card opens");
+    let a = st.pair_begin(to_json(pm.get("begin_request")).as_bytes(), 1000).expect("P1");
+    assert!(same_message(&a, pm.get("begin_response")), "P1's answer: {a}");
+    let a = st.pair_reveal(to_json(pm.get("reveal_request")).as_bytes(), 1100).expect("P3");
+    assert!(same_message(&a, pm.get("reveal_response")), "P3's answer: {a}");
+    let card = st.card(1100);
+    assert_eq!(card.number.map(|n| n.text().replace(' ', "")), Some(v.get("pairing").get("derived").get("number").s().to_string()));
+    assert_eq!(card.computer.as_deref(), Some(pi.get("computer_name").s()));
+    let a = st.pair_confirm(to_json(pm.get("confirm_request")).as_bytes(), 1200, 1_765_238_400).expect("P4");
+    assert!(same_message(&a, pm.get("confirm_response_waiting")), "P4's answer: {a}");
+    assert!(st.card_confirm(2200, 1_765_238_400), "Confirm on the Kindle");
+    let a = st.pair_status(to_json(pm.get("status_request")).as_bytes(), 2300).expect("P5");
+    assert!(same_message(&a, pm.get("status_response_done")), "P5's answer: {a}");
+    // the stored pairing: the vectors' peer id and link key, in the peers file
+    let peers = st.peers();
+    assert_eq!(peers.len(), 1);
+    assert_eq!(hex(&peers[0].id.0), si.get("peer_id").s());
+    let text = String::from_utf8(file.borrow().clone()).unwrap();
+    let line = text.lines().find(|l| l.starts_with("peer ")).expect("a peer line");
+    assert!(line.contains(si.get("link_key").s()) && line.contains(pi.get("computer_id").s()));
+    // the session: its start answer, then the confirm
+    let a = st.session_start(to_json(sm.get("start_request")).as_bytes(), 5000).expect("a start");
+    assert!(same_message(&a, sm.get("start_response")), "the start's answer: {a}");
+    let a = st.session_confirm(to_json(sm.get("confirm_request")).as_bytes(), 5100, 1_765_238_500).expect("a confirm");
+    assert!(same_message(&a, sm.get("confirm_response")), "the confirm's answer: {a}");
+    assert!(st.any_session() && draws.borrow().is_empty());
+}

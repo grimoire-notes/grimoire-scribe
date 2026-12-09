@@ -65,25 +65,36 @@ pub fn wipe(bytes: &mut [u8]) {
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
-/// A 32-byte key: never cloned, zeroed when it goes. Its Debug shows nothing of it.
-pub struct Secret32([u8; 32]);
+/// A 32-byte key: never cloned, zeroed when it goes, and kept on the heap so that moving its holder (a peer
+/// entry, a session, a sealer) never leaves a copy of it behind. Its Debug shows nothing of it.
+pub struct Secret32(Box<[u8; 32]>);
 
 impl Secret32 {
+    /// The key from bytes (the caller wipes its own copy when it has one to wipe).
     pub fn new(bytes: [u8; 32]) -> Secret32 {
-        Secret32(bytes)
+        Secret32(Box::new(bytes))
+    }
+    /// A key of 32 random bytes from the system, written in place; None when it gave none.
+    pub fn random() -> Option<Secret32> {
+        let mut k = Secret32(Box::new([0u8; 32]));
+        crate::util::random_fill(&mut k.0[..]).then_some(k)
     }
     pub fn bytes(&self) -> &[u8; 32] {
         &self.0
     }
+    /// The key's bytes to write in place (a random drawn into it, say).
+    pub fn bytes_mut(&mut self) -> &mut [u8; 32] {
+        &mut self.0
+    }
     /// The key, zeroed now (it stays a value, all zeros).
     pub fn wipe(&mut self) {
-        wipe(&mut self.0);
+        wipe(&mut self.0[..]);
     }
 }
 
 impl Drop for Secret32 {
     fn drop(&mut self) {
-        wipe(&mut self.0);
+        wipe(&mut self.0[..]);
     }
 }
 
@@ -156,8 +167,8 @@ pub fn hkdf(ikm: &[u8], salt: &[u8], info: &[u8], out: &mut [u8]) {
 }
 
 fn hkdf32(ikm: &[u8], salt: &[u8], info: &[u8]) -> Secret32 {
-    let mut k = Secret32([0u8; 32]);
-    hkdf(ikm, salt, info, &mut k.0);
+    let mut k = Secret32(Box::new([0u8; 32]));
+    hkdf(ikm, salt, info, &mut k.0[..]);
     k
 }
 
@@ -175,7 +186,7 @@ pub fn x25519_public(secret: &[u8; 32]) -> [u8; 32] {
 /// X25519(k, u), refusing the all-zero result (a low-order public key). A public key that is not reduced is taken
 /// as its bytes are.
 pub fn x25519(secret: &[u8; 32], public: &[u8; 32]) -> Option<Secret32> {
-    let shared = Secret32(x25519_dalek::x25519(*secret, *public));
+    let shared = Secret32::new(x25519_dalek::x25519(*secret, *public));
     if bool::from(shared.0.ct_eq(&[0u8; 32])) {
         return None;
     }
@@ -680,7 +691,7 @@ pub fn pad_head(json: &str) -> Option<Vec<u8>> {
 /// of its session's 2^36 it took): in debug builds that is a panic, in release it writes nothing more and is
 /// `broken`, and its connection is to be closed.
 pub struct LinkSealer {
-    cipher: Aes256Gcm,
+    cipher: Box<Aes256Gcm>,
     dir: u8,
     n: u32,
     aad: Vec<u8>,
@@ -702,7 +713,7 @@ impl LinkSealer {
     }
     fn new(key: &Secret32, dir: u8, n: u32, route: &str, budget: u64) -> LinkSealer {
         LinkSealer {
-            cipher: Aes256Gcm::new_from_slice(key.bytes()).expect("a 32-byte key"),
+            cipher: Box::new(Aes256Gcm::new_from_slice(key.bytes()).expect("a 32-byte key")),
             dir,
             n,
             aad: aad(route.as_bytes()),
@@ -808,7 +819,7 @@ pub enum Opened {
 /// Opens a sealed body as its bytes come, record by record, with the rules of section 8.4 for its kind; a record's
 /// plaintext is handed on only once it authenticated. It keeps at most the bytes of the record it waits for.
 pub struct LinkOpener {
-    cipher: Aes256Gcm,
+    cipher: Box<Aes256Gcm>,
     dir: u8,
     n: u32,
     aad: Vec<u8>,
@@ -836,7 +847,7 @@ impl LinkOpener {
     }
     fn new(key: &Secret32, dir: u8, n: u32, route: &str, request: bool) -> LinkOpener {
         LinkOpener {
-            cipher: Aes256Gcm::new_from_slice(key.bytes()).expect("a 32-byte key"),
+            cipher: Box::new(Aes256Gcm::new_from_slice(key.bytes()).expect("a 32-byte key")),
             dir,
             n,
             aad: aad(route.as_bytes()),
