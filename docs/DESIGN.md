@@ -4780,8 +4780,11 @@ screen, ends only the Share page's upload; a send from the Share page while a co
 409 and the computer's goes on; the link going off ends the computer's PDF (410). A PDF that is in waits for the
 Kindle's yes outside import/, in its temporary file in `.cache` (`link::push_pending`, `link::push_answer`): yes
 puts it in import/ for the import, no removes it, and it is removed with no answer after 3 minutes
-(`LINK_HELD_MS`), when the link goes off, or when its computer is forgotten. One waits at a time: a send while one
-waits is answered 409. It keeps the Kindle awake while it waits (`httpd_link_upload_busy`).
+(`LINK_HELD_MS`), when the link goes off, or when its computer is forgotten. One PDF of each computer waits at a
+time, 4 at most (`LINK_HELD_MAX`), the oldest asked first: a computer's send while its own waits is answered 409.
+Each waits closed, under a name of its own in `.cache` (`upload::held_name`), so the next upload, Share's or a
+computer's, takes nothing of it, and a start removes what a run left there. It keeps the Kindle awake while it
+waits (`httpd_link_upload_busy`).
 
 A paired computer's pages, and a cover the notebook has no stored thumbnail for, are renders as Share's are: the
 UI process checks the link and the signature (`linkhttp::link_render`, `link_signed`) and queues them for the

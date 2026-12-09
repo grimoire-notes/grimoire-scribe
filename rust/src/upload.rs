@@ -226,6 +226,8 @@ pub struct Part {
     dir: OwnedFd,
     file: Option<std::fs::File>,
     kept: bool,
+    /// its name in `.cache`: PART_NAME, or a link's held name once it waits beside the next upload (`hold_as`)
+    name: CString,
 }
 
 impl Part {
@@ -246,7 +248,7 @@ impl Part {
         }
         // SAFETY: fd was just opened and is owned by no one else.
         let file = unsafe { std::fs::File::from_raw_fd(fd) };
-        Ok(Part { dir, file: Some(file), kept: false })
+        Ok(Part { dir, file: Some(file), kept: false, name })
     }
 
     /// Writes `b` at the file's end: Err(errno) when the storage refuses (ENOSPC when it is full).
@@ -261,6 +263,28 @@ impl Part {
         self.file = None;
     }
 
+    /// The bytes wait on under the name of a paired computer's held PDF, slot `n` (`held_name`), so that the next
+    /// upload's PART_NAME is free: renamed in `.cache`, never over a file but a dead run's left at that slot.
+    pub fn hold_as(&mut self, n: usize) -> Result<(), i32> {
+        let to = CString::new(held_name(n)).map_err(|_| libc::EINVAL)?;
+        match rename_noreplace(self.dir.as_raw_fd(), &self.name, self.dir.as_raw_fd(), &to) {
+            Err(libc::EEXIST) => {
+                // SAFETY: unlinkat on our descriptor and a NUL-terminated name: the entry a dead run left there.
+                unsafe { libc::unlinkat(self.dir.as_raw_fd(), to.as_ptr(), 0) };
+                rename_noreplace(self.dir.as_raw_fd(), &self.name, self.dir.as_raw_fd(), &to)?;
+            }
+            r => r?,
+        }
+        self.name = to;
+        Ok(())
+    }
+
+    /// For tests: whether the file is closed.
+    #[cfg(test)]
+    pub fn closed(&self) -> bool {
+        self.file.is_none()
+    }
+
     /// The user's yes: the file renamed into `grimoire/import/` (made where missing, reached without following a
     /// link) as `name`, or " 2", " 3"... before its extension where taken, never over a file. The name it took, or
     /// Err(errno); on Err the file goes as on any other way out.
@@ -268,7 +292,7 @@ impl Part {
         self.file = None;
         let root = root_dir()?;
         let import = sub_dir(root.as_raw_fd(), "import", true)?;
-        let part = part_cname();
+        let part = self.name.clone();
         for k in 1..=99u32 {
             let want = if k == 1 { name.as_bytes().to_vec() } else { numbered(name.as_bytes(), k, false) };
             if want.len() > FS_NAME_MAX {
@@ -293,9 +317,8 @@ impl Drop for Part {
     fn drop(&mut self) {
         self.file = None;
         if !self.kept {
-            let name = part_cname();
             // SAFETY: unlinkat on our descriptor and a NUL-terminated name: the temporary file, whatever it holds.
-            unsafe { libc::unlinkat(self.dir.as_raw_fd(), name.as_ptr(), 0) };
+            unsafe { libc::unlinkat(self.dir.as_raw_fd(), self.name.as_ptr(), 0) };
         }
     }
 }
@@ -305,8 +328,24 @@ pub fn upload_sweep() -> bool {
     let Ok(root) = root_dir() else { return false };
     let Ok(dir) = sub_dir(root.as_raw_fd(), ".cache", false) else { return false };
     let name = part_cname();
+    // (a paired computer's PDFs that waited for a yes go too: the yes was never given)
+    for n in 0..HELD_SLOTS {
+        if let Ok(held) = CString::new(held_name(n)) {
+            // SAFETY: unlinkat on our descriptor and a NUL-terminated name.
+            unsafe { libc::unlinkat(dir.as_raw_fd(), held.as_ptr(), 0) };
+        }
+    }
     // SAFETY: unlinkat on our descriptor and a NUL-terminated name.
     unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) == 0 }
+}
+
+/// Slots for a paired computer's PDFs that wait for a yes beside the next upload (httpd's LINK_HELD_MAX is at most
+/// this).
+pub const HELD_SLOTS: usize = 8;
+
+/// The name in `.cache` of a paired computer's held PDF in slot `n`.
+pub fn held_name(n: usize) -> String {
+    format!("link-held-{n}.part")
 }
 
 /// Where the temporary file is (for the tests and the runner's checks).
