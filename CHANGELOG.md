@@ -44,12 +44,12 @@
 - Pixel art: New pixel art in the Stickers sheet's header (and the bindable action `pixel`) opens a pixel editor
   over the page: a grid of 16, 32 or 64 cells, or Custom (width and height apart, 8 to 128), the panel's 16 grays
   and white, a pencil, an eraser that empties cells (what lies under the piece shows through), fill and a picker,
-  Undo and Redo, New. Only the pen paints: a finger or a palm on the grid changes no cell (fingers still tap the
+  Undo and Redo, Clear. Only the pen paints: a finger or a palm on the grid changes no cell (fingers still tap the
   editor's buttons, but none while the pen is in range or for 0.7 s after it, so the palm lifting off the last stroke
-  presses nothing; a finger's Place, Close and New also need a tap that does not slide; the pen taps any button at
+  presses nothing; a finger's Place, Close and Clear also need a tap that does not slide; the pen taps any button at
   any time). Nothing the editor holds is lost: the piece is kept in grimoire/pixel-draft.txt, written whenever the
   editor closes and while it is up, and the editor opens on it every time, after Place, Save sticker, Close or a
-  restart; only New (an undo step) starts an empty grid. Save sticker keeps the piece in the sticker library under the name typed on its keyboard,
+  restart; only Clear (an undo step) starts an empty grid. Save sticker keeps the piece in the sticker library under the name typed on its keyboard,
   which opens at once on "Pixel art N" (Done keeps that name, Cancel saves nothing); Place puts it in the
   middle of the view, fitted to it, selected, in one undo step. A piece is ordinary ink that draws cell for cell
   wherever it is moved: its painted cells cover what lies under them, each gray exact and white solid white even on

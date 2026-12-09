@@ -1897,7 +1897,7 @@ reads what it can and refuses the rest whole, never placing less than was saved)
 ### Pixel art draft: `root/pixel-draft.txt` (2.4)
 
 The pixel editor's piece (rust/src/pixelart.rs), so that nothing it holds is lost: the editor opens on it every
-time, Place and Save sticker leave it as it is, and only the editor's New (an undo step while the editor is up)
+time, Place and Save sticker leave it as it is, and only the editor's Clear (an undo step while the editor is up)
 empties it. One file for the store, not one a notebook. Written atomically (`.tmp`, fsync, rename) whenever the
 piece changed and the editor closes for any reason (Close, Back, Place, or put away as the notebook closes),
 when Grimoire saves everything (quitting, the power button, sleep, leaving the editor's screen; a gesture under way
