@@ -60,6 +60,8 @@ const CHILDCAPS: File = ("rust/src/childcaps.rs", include_str!("../src/childcaps
 const LINK: File = ("rust/src/link.rs", include_str!("../src/link.rs"));
 const LINKHTTP: File = ("rust/src/linkhttp.rs", include_str!("../src/linkhttp.rs"));
 const LINKFIND: File = ("rust/src/linkfind.rs", include_str!("../src/linkfind.rs"));
+const LINKUI: File = ("rust/src/linkui.rs", include_str!("../src/linkui.rs"));
+const SECURITY: File = ("SECURITY.md", include_str!("../../SECURITY.md"));
 const UPLOAD_TESTS: File = ("rust/tests/test_share_upload.rs", include_str!("test_share_upload.rs"));
 const APPS: File = ("docs/APPS.md", include_str!("../../docs/APPS.md"));
 const LIB: File = ("rust/src/lib.rs", include_str!("../src/lib.rs"));
@@ -1456,7 +1458,7 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     }
     // a PDF waits for the yes, outside import/
     let held = "A PDF that is in waits for the Kindle's yes outside import/";
-    told_on(&mut fails, DESIGN, held, HTTPD, "with(|s| s.link_held = Some(Held { part, name, size, peer_id: peer, peer_name, since: now_ms() }));");
+    told_on(&mut fails, DESIGN, held, HTTPD, "s.link_held = Some(Held { part, name, size, peer_id: peer, peer_name, since: now_ms(),");
     told_on(&mut fails, DESIGN, held, HTTPD, "match held.part.commit(&held.name) {");
     told_on(&mut fails, DESIGN, "removed with no answer after 3 minutes (`LINK_HELD_MS`)", HTTPD, "const LINK_HELD_MS: u32 = 180_000;");
     if code_of(HTTPD, "fn link_upload_finish(").is_none_or(|f| f.contains(".commit(") || f.contains("rescan_now_from_link")) {
@@ -1502,7 +1504,7 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     }
     // forgetting ends what the computer had under way
     let forgot = "also end what a forgotten computer had under way";
-    told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { watch_drop(id.map(String::as_str)); crate::httpd::link_forgotten(id.map(String::as_str)); }");
+    told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { let id = id.map(|i| i.0.as_str()); watch_drop(id); crate::httpd::link_forgotten(id); }");
     told_on(&mut fails, DESIGN, forgot, HTTPD, r#"pub(crate) fn link_forgotten(peer: Option<&str>) { link_held_drop(peer, "its computer was forgotten"); link_live_end(peer); }"#);
     // heads, one address, the link alone
     let heads = "A connection's head must be whole 10 s after its first byte and 30 s after its accept";
@@ -1515,4 +1517,40 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     told_on(&mut fails, DESIGN, "A full table makes room by closing a connection that said nothing for 3 s, else the oldest slow head", HTTPD, "let idle = idle.or(slow);");
     told_on(&mut fails, DESIGN, "only /link/ routes are answered", HTTPD, r#"if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 && !path.starts_with(b"/link/") {"#);
     none_failed(&fails, "the link's Tier 1 fixes");
+}
+
+// Link to Napture's Kindle side (2.4): the pairing code is drawn on the pairing card and nowhere else, never in a
+// toast, the log or Live view. The card is overlaid after Live view takes its copy of the present, the toast that
+// once showed the code is gone, and in linkui.rs the code is spelled for the card's drawing and the scenarios' probe
+// alone, never for a toast or a log line. DESIGN.md, "Link to Napture (2.4)", "The Kindle's side"; SECURITY.md.
+#[test]
+fn the_links_kindle_side_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    let nowhere = "The pairing code is drawn on the card and nowhere else: never in a toast, the log or Live view.";
+    told_on(&mut fails, DESIGN, nowhere, APP, "live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)");
+    told_on(&mut fails, DESIGN, nowhere, APP, "let covered = crate::linkui::linkui_cover(a, &mut d);");
+    told_on(&mut fails, DESIGN, nowhere, LINKUI, "font_draw_centered(c, FontFace::Bold, ui_title_size() * 2.5, big, &code_text(code), 0);");
+    told_on(&mut fails, SECURITY, "The pairing code shows on that card only, never in a toast, the log or Live view.", LINKUI, "live_set_state(LIVE_PAIRING);");
+    let flushed = code(APP);
+    match (flushed.find("live_push_screen(a, a.dirty);"), flushed.find("crate::linkui::linkui_cover(a, &mut d)")) {
+        (Some(pushed), Some(covered)) if pushed < covered => {}
+        _ => fails.push("rust/src/app.rs no longer overlays the link's sheets after Live view's copy (live_push_screen, then linkui_cover)".into()),
+    }
+    // the old way: link.rs kept a notice of the code, and app.rs showed it as a toast
+    gone(&mut fails, APP, "take_notice");
+    gone(&mut fails, APP, "Napture link code:");
+    gone(&mut fails, LINKUI, "Napture link code:");
+    // in linkui.rs (its tests aside), the code is spelled where it is drawn and where the scenarios read it, and no
+    // toast or log line names it
+    let ui = LINKUI.1.split("#[cfg(test)]").next().unwrap_or("");
+    for line in ui.lines().map(str::trim_start).filter(|l| !l.starts_with("//")) {
+        let spelled = line.contains("code_text(");
+        if spelled && !(line.starts_with("fn code_text(") || line.starts_with("font_draw_centered(") || line.contains("=> code_text(code),")) {
+            fails.push(format!("rust/src/linkui.rs spells the pairing code somewhere new: {line}"));
+        }
+        if (line.contains("app_toast(") || line.contains("qlog!(")) && (spelled || line.contains("code")) {
+            fails.push(format!("rust/src/linkui.rs has a toast or a log line that may name the pairing code: {line}"));
+        }
+    }
+    none_failed(&fails, "the link's Kindle side");
 }

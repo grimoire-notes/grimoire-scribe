@@ -333,6 +333,9 @@ struct Held {
     peer_id: String,
     peer_name: String,
     since: u32,
+    /// a scenario's (sim builds, link::sim_link's `pdf`): the yes is told and the file removed, not imported
+    #[cfg(feature = "sim")]
+    sim: bool,
 }
 
 /// The upload under way: its connection, its temporary file, what it said and what came.
@@ -2777,7 +2780,18 @@ fn link_upload_finish(c: usize) {
     }
     let Some(part) = part else { return respond_text(500, "could not keep it") };
     let peer_name = crate::link::peer_name(&peer).unwrap_or_else(|| "Napture".to_string());
-    with(|s| s.link_held = Some(Held { part, name, size, peer_id: peer, peer_name, since: now_ms() }));
+    with(|s| {
+        s.link_held = Some(Held {
+            part,
+            name,
+            size,
+            peer_id: peer,
+            peer_name,
+            since: now_ms(),
+            #[cfg(feature = "sim")]
+            sim: false,
+        })
+    });
     qlog!("link: a PDF of %u KB is in; it waits for the Kindle's yes", (size >> 10) as u32);
     let mut b = Buf::default();
     buf_puts(&mut b, "{\"ok\":true}");
@@ -2794,6 +2808,11 @@ pub(crate) fn link_held_offer() -> Option<(String, u64, String)> {
 /// Kindle is), no removes it.
 pub(crate) fn link_held_answer(accept: bool) {
     let Some(held) = with(|s| s.link_held.take()) else { return };
+    #[cfg(feature = "sim")]
+    if held.sim {
+        qlog!("link: a scenario's PDF was answered; removed");
+        return;
+    }
     if !accept {
         drop(held.part);
         qlog!("link: a PDF was not imported (the Kindle said no); removed");
@@ -2806,6 +2825,28 @@ pub(crate) fn link_held_answer(accept: bool) {
         }
         Err(e) => qlog!("link: a PDF could not go into import/ (%s); nothing kept", &strerror(e)),
     }
+}
+
+/// A scenario's paired computer sent a PDF (link::sim_link's `pdf`): `size` bytes wait as a real one does.
+#[cfg(feature = "sim")]
+pub(crate) fn link_held_for_sim(name: &str, size: u64, peer_id: &str, peer_name: &str) -> bool {
+    if with(|s| s.link_held.is_some()) {
+        return false;
+    }
+    let Ok(mut part) = crate::upload::Part::create() else { return false };
+    let block = [0u8; 4096];
+    let mut left = size;
+    while left > 0 {
+        let n = left.min(block.len() as u64) as usize;
+        if part.write(&block[..n]).is_err() {
+            return false;
+        }
+        left -= n as u64;
+    }
+    part.close();
+    let held = Held { part, name: name.to_string(), size, peer_id: peer_id.to_string(), peer_name: peer_name.to_string(), since: now_ms(), sim: true };
+    with(|s| s.link_held = Some(held));
+    true
 }
 
 /// The PDF that waits goes without a yes: `peer` forgotten (None: any computer's), the link off, or no answer in

@@ -828,7 +828,8 @@ pub fn take_notice() -> Option<String> {
 // --- The paired computers: the Kindle's list, and Forget ---------------------
 
 /// A paired computer's id: its X25519 key's fingerprint, hex, as it gave it.
-pub type PeerId = String;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerId(pub String);
 
 /// A paired computer, as the Kindle's list shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -838,8 +839,8 @@ pub struct PeerInfo {
     pub name: String,
     /// when it paired, seconds since 1970
     pub paired_at: i64,
-    /// when it last made a signed request, seconds since 1970 (kept to the hour across restarts); None for never
-    pub last_seen: Option<i64>,
+    /// when it last made a signed request, seconds since 1970 (kept to the hour across restarts); 0 for never
+    pub last_seen: i64,
 }
 
 /// The paired computers, in the order they paired.
@@ -848,7 +849,7 @@ pub fn peers() -> Vec<PeerInfo> {
     with_state(|s| {
         s.peers
             .iter()
-            .map(|p| PeerInfo { id: p.id.clone(), name: p.name.clone(), paired_at: p.paired_at, last_seen: (p.last_seen > 0).then_some(p.last_seen) })
+            .map(|p| PeerInfo { id: PeerId(p.id.clone()), name: p.name.clone(), paired_at: p.paired_at, last_seen: p.last_seen })
             .collect()
     })
 }
@@ -859,7 +860,7 @@ pub fn forget(id: &PeerId) -> bool {
     ensure_loaded();
     let gone = with_state(|s| {
         let before = s.peers.len();
-        s.peers.retain(|p| p.id != *id);
+        s.peers.retain(|p| p.id != id.0);
         let gone = s.peers.len() != before;
         if gone {
             save_locked(s);
@@ -893,8 +894,9 @@ pub fn forget_all() -> bool {
 
 /// What a forgotten computer (None: every one) had under way here ends with it.
 fn forgotten(id: Option<&PeerId>) {
-    watch_drop(id.map(String::as_str));
-    crate::httpd::link_forgotten(id.map(String::as_str));
+    let id = id.map(|i| i.0.as_str());
+    watch_drop(id);
+    crate::httpd::link_forgotten(id);
 }
 
 /// A paired computer's name, by its id.
@@ -924,12 +926,16 @@ pub fn push_pending() -> Option<PushOffer> {
 
 /// The Kindle's answer to the PDF that waits: yes imports it, no removes it.
 pub fn push_answer(accept: bool) {
+    #[cfg(feature = "sim")]
+    if push_pending().is_some() {
+        sim_answered(if accept { "pdf yes" } else { "pdf no" });
+    }
     crate::httpd::link_held_answer(accept);
 }
 
 /// A computer unlinks itself (`POST /link/unlink`, signed).
 pub fn unlink(peer_id: &str) {
-    forget(&peer_id.to_string());
+    forget(&PeerId(peer_id.to_string()));
 }
 
 /// The answer a computer checks before trusting a newly discovered address: only a host with the
@@ -1154,6 +1160,10 @@ pub(crate) fn live_pending_at(now: u32) -> Option<LiveAsk> {
 /// has them on already) and the computer's next try gets its session; no refuses it.
 pub fn live_answer(allow: bool) {
     let now = now_ms();
+    #[cfg(feature = "sim")]
+    if live_pending_at(now).is_some() {
+        sim_answered(if allow { "live yes" } else { "live no" });
+    }
     let yes = with_state(|s| match &mut s.watch {
         Some(q) if q.answer.is_none() && now.wrapping_sub(q.last) as i32 <= LIVE_ASK_MS as i32 => {
             q.answer = Some(allow);
@@ -1535,14 +1545,14 @@ mod tests {
             }
         });
         let list = peers();
-        assert_eq!(list.iter().map(|p| (p.name.as_str(), p.paired_at, p.last_seen)).collect::<Vec<_>>(), vec![("lucbook", 100, None), ("desk", 200, None)]);
-        seen_now(&list[1].id, 5000);
-        assert_eq!(peers()[1].last_seen, Some(5000));
+        assert_eq!(list.iter().map(|p| (p.name.as_str(), p.paired_at, p.last_seen)).collect::<Vec<_>>(), vec![("lucbook", 100, 0), ("desk", 200, 0)]);
+        seen_now(&list[1].id.0, 5000);
+        assert_eq!(peers()[1].last_seen, 5000);
         assert!(forget(&list[0].id));
         assert!(!forget(&list[0].id), "forgotten already");
         assert_eq!(peers().len(), 1);
         let kept = String::from_utf8(keys_read().expect("key file")).expect("text");
-        assert!(!kept.contains(&list[0].id) && kept.contains(&format!("{} 200 5000 desk", base64(&spki_wrap(&[2u8; 32])))), "{kept}");
+        assert!(!kept.contains(&list[0].id.0) && kept.contains(&format!("{} 200 5000 desk", base64(&spki_wrap(&[2u8; 32])))), "{kept}");
         assert!(forget_all());
         assert!(!forget_all());
         assert!(peers().is_empty());
@@ -1663,7 +1673,7 @@ mod tests {
         // its computer forgotten: gone
         let later = now + 801 + LIVE_ASK_MS;
         assert_eq!(live_request(&a, later), LiveGate::Asking, "a fresh ask");
-        forget(&a);
+        forget(&PeerId(a.clone()));
         assert_eq!(live_pending_at(later), None);
         live_forgotten();
         state_fresh();
@@ -1883,5 +1893,138 @@ mod tests {
             &[b"GET", b"\n", b"/link/manifest", b"\n", b"1700000000", b"\n", b"abcd1234", b"\n", hex(&crate::sha256::sha256(body)).as_bytes()],
         );
         assert_ne!(hex(&sig), hex(&[0u8; 32]));
+    }
+}
+
+// --- The device's name, and the scenarios' Napture (sim builds) ------------
+
+/// The name the link announces and answers with: the device's own (library.rs `device_name`, given once the link is
+/// on), at most 64 characters, with no control character and no quote. Until it is given, the platform's.
+pub fn set_device_name(name: &str) {
+    let clean: String = name.chars().filter(|c| !c.is_control() && *c != '"' && *c != '\\').take(64).collect::<String>().trim().to_string();
+    if clean.is_empty() {
+        return;
+    }
+    with_state(|s| s.name = clean);
+}
+
+/// The name the link announces now.
+pub fn device_name_now() -> String {
+    with_state(|s| s.name.clone())
+}
+
+/// The scenarios' Napture: what a computer did, for the script's probes.
+#[cfg(feature = "sim")]
+#[derive(Default)]
+struct SimNapture {
+    /// the session and name of the newest begin that was taken
+    session: String,
+    name: String,
+    /// what each begin got: "ok" or "refused"
+    begins: Vec<&'static str>,
+    /// the user's answers, in order ("pdf yes", "live no", ...)
+    answers: Vec<&'static str>,
+}
+
+#[cfg(feature = "sim")]
+static SIM: Mutex<Option<SimNapture>> = Mutex::new(None);
+
+#[cfg(feature = "sim")]
+fn sim<R>(f: impl FnOnce(&mut SimNapture) -> R) -> R {
+    let mut guard = SIM.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(SimNapture::default))
+}
+
+/// A user's answer to a question the link asked, for the scenarios' `link.answers`.
+#[cfg(feature = "sim")]
+fn sim_answered(what: &'static str) {
+    sim(|n| n.answers.push(what));
+}
+
+/// A computer's id, made from its name: two names are two computers.
+#[cfg(feature = "sim")]
+fn sim_id(name: &str) -> String {
+    hex(&crate::sha256::sha256(name.as_bytes())[..8])
+}
+
+#[cfg(feature = "sim")]
+fn sim_pub() -> String {
+    x25519_public(&[7u8; 32]).map(|p| base64(&spki_wrap(&p))).unwrap_or_default()
+}
+
+/// A script's `link VERB ARGS` line (docs/SIM.md), the computer's side of the real pairing, PDF and Live view code:
+/// `begin NAME` (a computer asks to pair: taken only while the card is open), `code right` / `code wrong` (it types
+/// the card's code, or another), `peer NAME` (a computer paired already), `pdf SIZE NAME` (the first paired computer
+/// sent a PDF, which then waits for the Kindle's yes), `live` (it starts watching). False for a line it does not know.
+#[cfg(feature = "sim")]
+pub fn sim_link(verb: &str, rest: &str) -> bool {
+    let rest = rest.trim();
+    let name = if rest.is_empty() { "Napture" } else { rest };
+    match verb {
+        "begin" => {
+            match pair_begin(&sim_id(name), name, &sim_pub()) {
+                Ok(session) => sim(|n| {
+                    n.begins.push("ok");
+                    n.session = session;
+                    n.name = name.to_string();
+                }),
+                Err(_) => sim(|n| n.begins.push("refused")),
+            }
+            true
+        }
+        "peer" => {
+            ensure_loaded();
+            let Some(pubkey) = x25519_public(&[7u8; 32]) else { return false };
+            let id = sim_id(name);
+            with_state(|s| {
+                s.peers.retain(|p| p.id != id);
+                s.peers.push(Peer { id, name: shown_name(name), pubkey, key: crate::sha256::sha256(name.as_bytes()), paired_at: now_s(), last_seen: 0 });
+                save_locked(s);
+            });
+            true
+        }
+        "code" => {
+            let (session, name) = sim(|n| (n.session.clone(), n.name.clone()));
+            let code = with_state(|s| s.card.code);
+            let typed = match rest {
+                "right" => code,
+                "wrong" => {
+                    let mut c = code;
+                    c[5] = b'0' + (c[5].wrapping_sub(b'0') + 1) % 10;
+                    c
+                }
+                _ => return false,
+            };
+            let _ = pair_finish(&session, std::str::from_utf8(&typed).unwrap_or(""), &sim_id(&name), &sim_pub());
+            true
+        }
+        "pdf" => {
+            let (size, file) = rest.split_once(' ').unwrap_or((rest, ""));
+            let Ok(size) = size.parse::<u64>() else { return false };
+            let Some(peer) = peers().into_iter().next() else { return false };
+            crate::httpd::link_held_for_sim(file, size, &peer.id.0, &peer.name)
+        }
+        "live" => {
+            let Some(peer) = peers().into_iter().next() else { return false };
+            // (each `live` is a computer starting to watch afresh, as a new Live view is in Napture)
+            watch_drop(Some(&peer.id.0));
+            live_request(&peer.id.0, now_ms());
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The scenarios' keys for the link's side (docs/SIM.md): `link.begins` (each begin's answer, ok or refused, joined
+/// by |), `link.answers` (the user's answers), `link.peers` (the paired computers' names), `link.name` (the name the
+/// link announces). None for another key.
+#[cfg(feature = "sim")]
+pub fn sim_probe(key: &str) -> Option<String> {
+    match key {
+        "begins" => Some(sim(|n| n.begins.join("|"))),
+        "answers" => Some(sim(|n| n.answers.join("|"))),
+        "peers" => Some(peers().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("|")),
+        "name" => Some(device_name_now()),
+        _ => None,
     }
 }

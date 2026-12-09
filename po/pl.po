@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 17:14-0600\n"
+"POT-Creation-Date: 2026-12-08 22:03-0600\n"
 "PO-Revision-Date: 2026-11-16 00:00+0000\n"
 "Last-Translator: draft\n"
 "Language-Team: Polish\n"
@@ -1490,7 +1490,7 @@ msgstr "Nie można otworzyć folderu."
 
 #. TRANSLATORS: the file picker's first row, the folder Grimoire watches (grimoire/import): PDFs and pictures
 #. dropped in it become notebooks. Also the first word of its path line (a row of 150 px at 44 px).
-#: rust/src/browser.rs rust/src/share.rs
+#: rust/src/browser.rs rust/src/linkui.rs rust/src/share.rs
 msgid "Import"
 msgstr "Import"
 
@@ -1573,10 +1573,11 @@ msgstr "Początek: %s"
 
 #. TRANSLATORS: the sheets' buttons: 348 px at 44 px inside Gothic's carved line (342 for Create,
 #. the main one), or at 34 px, or two lines of that.
+#. TRANSLATORS: the pairing card's button that closes it and ends the pairing.
 #: rust/src/browser.rs rust/src/calibrate.rs rust/src/editor.rs
 #: rust/src/keyboard.rs rust/src/library.rs rust/src/linkbar.rs
-#: rust/src/musicbuild.rs rust/src/pagesview.rs rust/src/pixelart.rs
-#: rust/src/share.rs rust/src/stickersheet.rs
+#: rust/src/linkui.rs rust/src/musicbuild.rs rust/src/pagesview.rs
+#: rust/src/pixelart.rs rust/src/share.rs rust/src/stickersheet.rs
 msgid "Cancel"
 msgstr "Anuluj"
 
@@ -1759,9 +1760,11 @@ msgstr "Pokazano pierwsze %d."
 
 #. TRANSLATORS: between the Library's page buttons (1320 px at 44 px).
 #. TRANSLATORS: between the home's page buttons, as before (1320 px at 44 px).
+#. TRANSLATORS: Settings > Paired computers, when they fill more than one page: the button that shows
+#. the next page; %d is the page shown, %d the pages there are ("Page 1 of 2").
 #. TRANSLATORS: (also) between the Templates sheet's page buttons, in bold: 440 px at 44 px.
-#: rust/src/browser.rs rust/src/library.rs rust/src/stickersheet.rs
-#: rust/src/tplsheet.rs
+#: rust/src/browser.rs rust/src/library.rs rust/src/linkui.rs
+#: rust/src/stickersheet.rs rust/src/tplsheet.rs
 #, c-format
 msgid "Page %d of %d"
 msgstr "Strona %d z %d"
@@ -2213,7 +2216,7 @@ msgstr "Przypnij"
 #. 600 px at 44 px).
 #. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
 #: rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs rust/src/library.rs
-#: rust/src/linkcard.rs rust/src/stickersheet.rs
+#: rust/src/linkcard.rs rust/src/linkui.rs rust/src/stickersheet.rs
 msgid "Done"
 msgstr "Gotowe"
 
@@ -2945,12 +2948,12 @@ msgctxt "bar"
 msgid "p. %d"
 msgstr "s. %d"
 
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "export failed"
 msgstr "eksport nieudany"
 
 #. TRANSLATORS: a plain-text answer in the browser: an address the share server has nothing at.
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "not found"
 msgstr "nie znaleziono"
 
@@ -3034,7 +3037,7 @@ msgstr "Kod %s"
 
 #. TRANSLATORS: the share index, after Cancel on the Kindle, no answer there for two minutes, or a PDF the Kindle
 #. did not take; also a toast on the Kindle when its question went without an answer.
-#: rust/src/httpd.rs rust/src/share.rs
+#: rust/src/httpd.rs rust/src/linkui.rs rust/src/share.rs
 msgid "Not imported."
 msgstr "Nie zaimportowano."
 
@@ -3470,7 +3473,7 @@ msgid "Too many tries. Wait 30 seconds, then type the new code."
 msgstr "Za dużo prób. Poczekaj 30 sekund i wpisz nowy kod."
 
 #. TRANSLATORS: Live view's answer to a third computer (two can watch at once).
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "Two computers are watching already."
 msgstr "Dwa komputery już obserwują."
 
@@ -3480,13 +3483,13 @@ msgstr "Dwa komputery już obserwują."
 msgid "Open Share on the Kindle to download."
 msgstr "Otwórz Udostępnij na Kindle, aby pobrać."
 
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "no such notebook"
 msgstr "brak takiego notatnika"
 
 #. TRANSLATORS: the answer to a browser that asked for the Kindle by another name than its
 #. address (as a page on another site would).
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "use the address shown on the Kindle"
 msgstr "użyj adresu pokazanego na Kindle"
 
@@ -5099,6 +5102,17 @@ msgstr "Nie można otworzyć folderu."
 msgid "Home folder not found."
 msgstr "Nie znaleziono folderu początkowego."
 
+#: rust/src/link.rs
+msgid "Napture link code:"
+msgstr ""
+
+#. TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
+#. ("Linked to lucbook").
+#: rust/src/link.rs
+#, fuzzy
+msgid "Linked to"
+msgstr "Połączono z %s."
+
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
 #. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
 #: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs
@@ -5245,6 +5259,169 @@ msgstr "Usuń odnośnik"
 #: rust/src/linkcard.rs
 msgid "To change one, hold it on the page."
 msgstr "Aby zmienić jeden, przytrzymaj go na stronie."
+
+#. TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
+#. Link to Napture is off.
+#: rust/src/linkhttp.rs
+msgid "Link to Napture is off."
+msgstr ""
+
+#: rust/src/linkhttp.rs
+msgid "bad pairing request"
+msgstr ""
+
+#. TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
+#: rust/src/linkhttp.rs
+msgid "wrong code"
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
+#. Kindle and the day it last reached it (dates as 2026-12-08). About 1000 px at 36 px.
+#: rust/src/linkui.rs
+#, c-format
+msgid "Paired %s, last seen %s"
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
+#. Kindle (as 2026-12-08); it has not reached the Kindle since.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Paired %s"
+msgstr "Sparowano."
+
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it last reached
+#. this Kindle (as 2026-12-08).
+#: rust/src/linkui.rs
+#, c-format
+msgid "Last seen %s"
+msgstr ""
+
+#. TRANSLATORS: the pairing card (Settings > Pair a computer) while it waits: what to do on the computer.
+#. Napture is the desktop app's name. Up to three lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+#, fuzzy
+msgid ""
+"On your computer, open Napture and choose this Kindle to pair. Its code "
+"shows here."
+msgstr "Na komputerze otwórz to w przeglądarce:"
+
+#. TRANSLATORS: the pairing card, over the six-digit code shown big under it.
+#: rust/src/linkui.rs
+msgid "Type this code in Napture on your computer:"
+msgstr ""
+
+#. TRANSLATORS: the pairing card after too many wrong codes were typed on the computer; %d is the seconds
+#. left, counted down by tens.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Too many wrong codes. Try again in %d seconds."
+msgstr "Jeszcze niegotowe. Spróbuj za chwilę."
+
+#. TRANSLATORS: the pairing card once a computer paired; %s is the computer's name as it calls itself.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Paired with %s."
+msgstr "Skopiowano do %s."
+
+#. TRANSLATORS: the pairing card once its time is over (or after a pairing that did not finish).
+#: rust/src/linkui.rs
+msgid "This pairing has ended. Open Pair a computer again to pair."
+msgstr ""
+
+#. TRANSLATORS: Settings' General category row under Link to Napture: opens the card that shows the code a
+#. computer types in Napture to pair with this Kindle. About 1100 px at 44 px.
+#: rust/src/linkui.rs rust/src/settingsmenu.rs
+#, fuzzy
+msgid "Pair a computer"
+msgstr "Sparuj kontroler"
+
+#. TRANSLATORS: Settings' General category row under Pair a computer: opens the list of the computers paired
+#. through Napture, where each can be forgotten. About 1100 px at 44 px.
+#: rust/src/linkui.rs rust/src/settingsmenu.rs
+#, fuzzy
+msgid "Paired computers"
+msgstr "Ten komputer"
+
+#. TRANSLATORS: Settings > Paired computers with no computer paired. Up to two lines of about 1500 px at
+#. 44 px.
+#: rust/src/linkui.rs
+msgid "No computer is paired. Pair one with Pair a computer."
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the button on a computer's row that forgets it: it has to
+#. pair again to reach this Kindle. One word, about 200 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, fuzzy
+msgid "Forget"
+msgstr "Zapomnij %s"
+
+#. TRANSLATORS: Settings > Paired computers, the button that forgets every paired computer at once
+#. (it asks first).
+#: rust/src/linkui.rs
+#, fuzzy
+msgid "Forget all"
+msgstr "Zapomnij %s"
+
+#. TRANSLATORS: the question before Forget all forgets every computer paired through Napture.
+#: rust/src/linkui.rs
+msgid "Forget all paired computers?"
+msgstr ""
+
+#. TRANSLATORS: under Forget all's question: what it means. Up to two lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid "Each computer has to pair again to reach this Kindle."
+msgstr ""
+
+#. TRANSLATORS: the question when a computer paired through Napture sent a PDF: its file's name (cut short
+#. with "..." when long) and the computer's name. Import puts it in the Library; Not now deletes it. Up to
+#. three lines of about 1500 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Import \"%s\" from %s?"
+msgstr "Zaimportować „%s” (%s)?"
+
+#. TRANSLATORS: the second answer to a paired computer's PDF (it is deleted) or to its wish to watch the
+#. screen (it is told no). About 600 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "Not now"
+msgstr ""
+
+#. TRANSLATORS: the question when a computer paired through Napture asks to show this screen live (Live
+#. view); %s is the computer's name. Up to two lines of about 1500 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Let %s watch this screen?"
+msgstr "Komputer obserwuje ten ekran."
+
+#. TRANSLATORS: under the question to watch the screen: the computer can only look. Up to two lines of about
+#. 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid ""
+"It can only watch: it cannot write or tap. The Live view icon shows while it "
+"does."
+msgstr ""
+
+#. TRANSLATORS: the first answer to a paired computer's wish to watch the screen. About 600 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "Allow"
+msgstr ""
+
+#. TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, fuzzy
+msgid "Turn on Link to Napture first."
+msgstr "Najpierw włącz Wi-Fi na Kindle"
+
+#. TRANSLATORS: a toast after Forget on Settings > Paired computers; %s is the computer's name.
+#: rust/src/linkui.rs
+#, fuzzy, c-format
+msgid "Forgot %s."
+msgstr "Zapomnij %s"
+
+#. TRANSLATORS: a toast after Forget all on Settings > Paired computers.
+#: rust/src/linkui.rs
+msgid "Every paired computer is forgotten."
+msgstr ""
 
 #. TRANSLATORS: the Graph's view button says which view it shows, "View: All" or "View: Adjacent" (with
 #. "View: %s"): every page, or the pages adjacent to one (linked to it, and theirs). Also the selected page's
@@ -6588,6 +6765,13 @@ msgstr "Ekran: jasność, ciepło"
 #: rust/src/settingsmenu.rs
 msgid "General"
 msgstr "Ogólne"
+
+#. TRANSLATORS: Settings' General category row with a switch: keeps the share server up for a computer
+#. paired through Napture (a desktop app; the name is not translated), without the Share screen.
+#: rust/src/settingsmenu.rs
+#, fuzzy
+msgid "Link to Napture"
+msgstr "Połącz ze stroną %d"
 
 #. TRANSLATORS: Settings' General category row: imports the notebooks of the Kindle's own notebook app.
 #. (last, so the rows above it keep their places)

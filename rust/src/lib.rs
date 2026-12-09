@@ -144,6 +144,7 @@ pub mod share;
 pub mod status; // not a port: the clock and battery corner, Rust only (2.0.0-beta.5)
 pub mod globalui; // the global themed UI elements (2.3, issue #209)
 pub mod link; // a paired computer (Napture) reads notebooks without Share: pairing, keys, discovery's datagrams
+pub mod linkui; // Link to Napture on the Kindle: the pairing card, the paired computers, the link's questions (2.4)
 pub mod linkfind; // the link's discovery: announcements, probes and change events over UDP (link.rs makes them)
 pub mod quick; // the global quick settings panel (2.3)
 pub mod ui;
