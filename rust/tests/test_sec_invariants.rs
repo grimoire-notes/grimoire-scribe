@@ -1570,6 +1570,9 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     let own = "each paired computer's own signed event goes to the address that computer made signed requests from";
     told_on(&mut fails, DESIGN, own, LINKFIND, "addrs.into_iter().filter_map(|(p, to)| messages.iter().find(|(id, _)| *id == p)");
     told_on(&mut fails, DESIGN, "a computer forgotten gets none from then on (`linkfind::peer_forgotten`", LINK, "crate::linkfind::peer_forgotten(id);");
+    // no announcement while pairing is locked (scenario link_2_locked plays it)
+    told_on(&mut fails, DESIGN, "a card opened while pairing is locked (five wrong codes) says so and announces nothing", LINK, "if !locked { let Some(code) = new_code() else {");
+    gone(&mut fails, LINKUI, "pairing_window(true)");
     // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
     let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
     told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");

@@ -2367,6 +2367,7 @@ pub fn sim_probe(key: &str) -> Option<String> {
         "answers" => Some(sim(|n| n.answers.join("|"))),
         "peers" => Some(peers().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("|")),
         "name" => Some(device_name_now()),
+        "announcing" => Some(if crate::linkfind::announcing() { "1" } else { "0" }.to_string()),
         _ => None,
     }
 }

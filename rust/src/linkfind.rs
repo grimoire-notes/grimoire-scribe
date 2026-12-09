@@ -126,6 +126,12 @@ pub fn pairing_window(open: bool) {
     });
 }
 
+/// Whether announcements go out now (the pairing card's window is open): the scenarios' `linkui.link.announcing`.
+#[cfg(feature = "sim")]
+pub(crate) fn announcing() -> bool {
+    with(|f| f.window)
+}
+
 /// Paired computer `peer` made a signed request from `ip` (httpd's link_peer_verified, after the signature
 /// checks): its change events go there for a day, and no other computer's do.
 pub(crate) fn peer_seen(peer: &str, ip: Ipv4Addr, now: u32) {

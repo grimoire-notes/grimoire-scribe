@@ -360,8 +360,8 @@ pub fn card_open(a: &mut App) {
         return;
     }
     live_set_state(LIVE_PAIRING); // (before the code can be drawn: it is never streamed)
+    // (link.rs opens discovery's window with the card, and not while pairing is locked: nothing is announced then)
     let card = link::pair_card_open(now_ms());
-    crate::linkfind::pairing_window(true);
     a.linkui.card = Some(card.phase);
     a.linkui.locked_s = 0;
     show(a, Sheet::Card);

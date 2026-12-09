@@ -4864,7 +4864,9 @@ Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 4782
 at most 16 datagrams a pass (rust/PORTING.md section 6). The socket is open while the link is on and the Kindle
 awake; a port another program holds is tried again every 5 s. Discovery broadcasts only while the pairing card is
 open (`linkfind::pairing_window`): the announcement (the Kindle's id, name, server port and public key, link.rs)
-as the card opens and every 3 s while it stays open, and nothing at all otherwise. A probe is answered with the
+as the card opens and every 3 s while it stays open, and nothing at all otherwise: a card opened while pairing is
+locked (five wrong codes) says so and announces nothing (`link::pair_card_open` alone opens the window; scenario
+link_2_locked). A probe is answered with the
 same announcement, to the address the probe came from only, 8 answers a second at most, so a paired computer
 finds a Kindle whose address changed. The Library's change events are never broadcast: each paired computer's own
 signed event goes to the address that computer made signed requests from in the last day, and to no other
