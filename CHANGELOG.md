@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.4.0-beta.1 (2026-12-07)
+## 2.4.0-beta.1 (2026-12-09)
 
 - **Link to Napture** (#448 by nebuff, #449): a computer running Napture, nebuff's desktop app, pairs with the Kindle
   once, then shows your notebooks and pages without the Share screen, sends PDFs and watches Live view. Settings >

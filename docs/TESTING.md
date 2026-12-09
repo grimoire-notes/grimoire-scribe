@@ -3676,15 +3676,24 @@ They check the headless runner's panel; on the Kindle, check what the screen sho
 ## 2.4.0-beta.1
 
 The first beta of 2.4, from `release/2.4.0`: cut from `main` at `1cbe183e` on 2026-12-07, after the owner approved a
-2.4.0-beta.1 from main that day. It holds CHANGELOG's 2.4.0-beta.1 section: landscape notebooks (#357), the lasso's
-turns (#375), release-feed updates (#376) and the Graph's notebook names (#381), then the 2.4 wave (#421: the lane PRs
-#387 to #420), and Spanish for every text (1,361 of 1,361). Polish and Japanese show 138 and 137 of the texts in
-English. What's new is docs/whatsnew/2.4.0-beta.1.md: first the integration's note (2.4.0.md until then), then on
-the owner's ask a shorter one, 11 items that fit on one page at 43 px with leading 1.3.
-Automated: the wave's integration gate (11e93884, 986 scenarios) and the full gate on the release commit with the
-pinned toolchain. Crate ages: rust/Cargo.lock is as 2.3.1 shipped it; wasmi, wasmi_collections, wasmi_core and
-wasmi_ir 2.0.3 (2026-11-24) are two weeks old on 2026-12-08 (the versions 2.2.0 to 2.3.1 shipped under the owner's
-waiver of 2026-11-25), and every other crate is old enough. Not yet on a Kindle.
+2.4.0-beta.1 from main that day, and bumped at `7e6d00db`. It holds CHANGELOG's 2.4.0-beta.1 section: landscape
+notebooks (#357), the lasso's turns (#375), release-feed updates (#376) and the Graph's notebook names (#381), the 2.4
+wave (#421: the lane PRs #387 to #420), then what the owner's device tests of the first candidates asked for (#433 to
+#447: Symmetry's copies drawn live, the lasso's halo over dotted ink, the desk in dots, the sticker naming keyboard,
+the 2.4 features bindable, the pixel editor painting with the pen only and keeping its piece, ink feel, swiping the
+Library and Files, the marker as a solid line, and Back to the Apps page), the text note keys (#451) and markdown
+basics (#456), Clear back in the pixel editor (#455), Link to Napture with the Kindle side's hardening (#449, from
+nebuff's #448; an independent review's findings fixed before the merge), and What's new for them (#457). Spanish for
+every text (1,399 of 1,399); Polish and Japanese show 176 and 175 of the texts in English. What's new is
+docs/whatsnew/2.4.0-beta.1.md, 13 items on one page.
+Automated: each PR's own gate and CI, and the full gate on the release commit with the pinned toolchain. Crate ages:
+rust/Cargo.lock is as 2.3.1 shipped it plus the link's key exchange (x25519-dalek 2.0.1 and its new dependencies
+curve25519-dalek 4.1.3, curve25519-dalek-derive 0.1.1, fiat-crypto 0.2.9, rand_core 0.6.4, subtle 2.6.1, cpufeatures
+0.2.17, rustc_version 0.4.1 and semver 1.0.28, published 2022-09-15 to 2026-04-04); wasmi, wasmi_collections,
+wasmi_core and wasmi_ir 2.0.3 (2026-11-24) are two weeks old on 2026-12-08, and every other crate is old enough.
+RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend, which no build here selects) is let through with its reason in
+rust/deny.toml until x25519-dalek 3 is two weeks old (2026-12-13). Earlier candidates of this release (`7e6d00db`,
+`f008c8b7`) were on the owner's Scribe; this build is not yet on a Kindle.
 
 ## 2.3.1
 
