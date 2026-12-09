@@ -183,6 +183,29 @@ the view back. Grimoire's toasts show in the browser too.
 A small icon in the top right corner says it is on; **Stop** on its card turns it off, and it
 turns itself off after 10 minutes with nobody watching. Plain HTTP: use it on a network you trust.
 
+## Link to Napture
+
+[Napture](https://github.com/nebuff/Napture) is a desktop app that shows your Grimoire notebooks on a
+computer. **Settings > Link to Napture** (off by default) keeps the Kindle reachable for computers you
+paired, without the Share screen, while the Kindle is awake.
+
+To pair a computer, turn Link to Napture on, then open **Settings > Pair a computer**: the card waits
+while you choose the Kindle in Napture, then shows a six-digit code. Type it in Napture. The card says
+when the computer paired; **Cancel** ends the pairing. A computer can pair only while this card is open,
+and after too many wrong codes pairing is locked for a while.
+
+**Settings > Paired computers** lists the computers you paired, with when each paired and was last
+seen. **Forget** removes one; **Forget all** removes every one, after asking. It works with the link
+off too.
+
+A PDF sent from Napture waits for you: the Kindle asks "Import ... from ...?" at a quiet moment (never
+in the middle of a stroke). **Import** adds it to the Library; **Not now** deletes it. When Napture asks
+to watch the screen, the Kindle asks every time; **Allow** starts Live view for that computer, which
+can only watch, and the Live view icon shows while it does.
+
+**This is a beta: the link's traffic is not encrypted.** Pair at home, on a network you trust, and use
+the link only there. A later version adds a new pairing and encryption.
+
 ## Wi-Fi networks
 
 **Settings > Wi-Fi** turns Wi-Fi on or off, says which network the Kindle is connected to, and

@@ -59,6 +59,8 @@ const PAIR: File = ("rust/src/pair.rs", include_str!("../src/pair.rs"));
 const LINK: File = ("rust/src/link.rs", include_str!("../src/link.rs"));
 const LINKHTTP: File = ("rust/src/linkhttp.rs", include_str!("../src/linkhttp.rs"));
 const LINKFIND: File = ("rust/src/linkfind.rs", include_str!("../src/linkfind.rs"));
+const LINKUI: File = ("rust/src/linkui.rs", include_str!("../src/linkui.rs"));
+const SECURITY: File = ("SECURITY.md", include_str!("../../SECURITY.md"));
 const UPLOAD_TESTS: File = ("rust/tests/test_share_upload.rs", include_str!("test_share_upload.rs"));
 const APPS: File = ("docs/APPS.md", include_str!("../../docs/APPS.md"));
 const LIB: File = ("rust/src/lib.rs", include_str!("../src/lib.rs"));
@@ -1409,4 +1411,40 @@ fn the_links_server_side_is_told_as_it_is() {
     told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn cookie_token(", COOKIE_TOKEN);
     told_on(&mut fails, DESIGN, bound, HTTPD, "link_session_bind(tok.as_bytes(), ip);");
     none_failed(&fails, "the link's server side");
+}
+
+// Link to Napture's Kindle side (2.4): the pairing code is drawn on the pairing card and nowhere else, never in a
+// toast, the log or Live view. The card is overlaid after Live view takes its copy of the present, the toast that
+// once showed the code is gone, and in linkui.rs the code is spelled for the card's drawing and the scenarios' probe
+// alone, never for a toast or a log line. DESIGN.md, "Link to Napture (2.4)", "The Kindle's side"; SECURITY.md.
+#[test]
+fn the_links_kindle_side_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    let nowhere = "The pairing code is drawn on the card and nowhere else: never in a toast, the log or Live view.";
+    told_on(&mut fails, DESIGN, nowhere, APP, "live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)");
+    told_on(&mut fails, DESIGN, nowhere, APP, "let covered = crate::linkui::linkui_cover(a, &mut d);");
+    told_on(&mut fails, DESIGN, nowhere, LINKUI, "font_draw_centered(c, FontFace::Bold, ui_title_size() * 2.5, big, &code_text(code), 0);");
+    told_on(&mut fails, SECURITY, "The pairing code shows on that card only, never in a toast, the log or Live view.", LINKUI, "live_set_state(LIVE_PAIRING);");
+    let flushed = code(APP);
+    match (flushed.find("live_push_screen(a, a.dirty);"), flushed.find("crate::linkui::linkui_cover(a, &mut d)")) {
+        (Some(pushed), Some(covered)) if pushed < covered => {}
+        _ => fails.push("rust/src/app.rs no longer overlays the link's sheets after Live view's copy (live_push_screen, then linkui_cover)".into()),
+    }
+    // the old way: link.rs kept a notice of the code, and app.rs showed it as a toast
+    gone(&mut fails, APP, "take_notice");
+    gone(&mut fails, APP, "Napture link code:");
+    gone(&mut fails, LINKUI, "Napture link code:");
+    // in linkui.rs (its tests aside), the code is spelled where it is drawn and where the scenarios read it, and no
+    // toast or log line names it
+    let ui = LINKUI.1.split("#[cfg(test)]").next().unwrap_or("");
+    for line in ui.lines().map(str::trim_start).filter(|l| !l.starts_with("//")) {
+        let spelled = line.contains("code_text(");
+        if spelled && !(line.starts_with("fn code_text(") || line.starts_with("font_draw_centered(") || line.contains("=> code_text(code),")) {
+            fails.push(format!("rust/src/linkui.rs spells the pairing code somewhere new: {line}"));
+        }
+        if (line.contains("app_toast(") || line.contains("qlog!(")) && (spelled || line.contains("code")) {
+            fails.push(format!("rust/src/linkui.rs has a toast or a log line that may name the pairing code: {line}"));
+        }
+    }
+    none_failed(&fails, "the link's Kindle side");
 }

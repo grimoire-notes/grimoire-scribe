@@ -4792,6 +4792,40 @@ paired computers made signed requests from in the last day (`linkfind::peer_seen
 once a request's signature checks). The launcher opens UDP 47823 on wlan0 beside the server's TCP port, and
 closes both as Grimoire exits.
 
+### The Kindle's side: Settings, the pairing card and the questions
+
+Settings > General has Link to Napture (on or off; off by default) and two rows under it, Pair a computer and Paired
+computers (settingsmenu.rs). The three rows show only where the platform keeps Grimoire's network up for a paired
+computer (`Services.link`, light.rs): the Kindle says yes; a platform that says no has no link in Settings.
+
+The card, the list and the link's two questions are sheets of the app's, not a screen's (linkui.rs), as the quick
+settings panel is: their contacts come before the screen's, and `app_flush` overlays them for a present and puts the
+screen's own pixels back afterwards, so a question comes up over the home screen, Settings, an app or a notebook alike.
+A sheet is overlaid after Live view takes its copy of the present: nothing of a sheet is streamed. While one is up,
+its contacts are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`), and no stroke
+starts under it.
+
+- **Pair a computer** opens the pairing card, with the link on only (with it off, a toast says to turn it on first).
+  While the card is open a computer may begin pairing (`link::pair_card_open`; with the card closed a begin is
+  refused), discovery announces the Kindle (`linkfind::pairing_window`), and Live view's state is `LIVE_PAIRING`, as
+  for Share's card. The card says what to do on the computer, then shows the code big once a computer asked, then
+  that the computer paired, or that pairing is locked after wrong codes (the seconds left, by tens), or that it
+  ended (`link::pair_card_state`). The pairing code is drawn on the card and nowhere else: never in a toast, the log
+  or Live view. Cancel, Done, the link going off and sleep close the card and end the pairing under way
+  (`link::pair_card_close`).
+- **Paired computers** lists each paired computer with its name, the day it paired and the day it was last seen (as
+  far as the link knows them) and a Forget button, then Forget all, which asks first (`link::peers`, `link::forget`,
+  `link::forget_all`). It opens with the link off too, so a computer can be forgotten without turning the link on.
+- **A paired computer's PDF** waits for the user: "Import "NAME" from COMPUTER?" with its size, Import and Not now
+  (`link::push_pending`, `link::push_answer`); Not now deletes it. **A paired computer's wish to watch** is asked
+  every time: "Let COMPUTER watch this screen?", watch only, with Allow and Not now (`link::live_pending`,
+  `link::live_answer`); Live view's chip shows as usual while it watches. A question never comes up under a contact
+  (a stroke being drawn, a finger held down) and only after 1.5 s without input (`QUIET_MS`); one at a time, the wish
+  to watch first. A question the link no longer asks goes by itself (a PDF's says "Not imported."); one up as the
+  Kindle sleeps comes up again after the wake if it is still asked.
+- The name the link announces and answers with is the device's own (`library::device_name`, the name Settings >
+  About shows), given to the link once the link is on (`link::set_device_name`).
+
 ## Shared building blocks (2.1, lane L0)
 
 The 2.1 plan builds a few pieces once, for every later lane to reuse (no second one grows beside them).
