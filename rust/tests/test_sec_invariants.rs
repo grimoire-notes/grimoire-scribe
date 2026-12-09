@@ -1491,7 +1491,16 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     // the link's reads on the UI thread (link_reads_cost_the_ui_process_one_notebook_and_no_render tests them)
     let faces = "A face is answered only for a folder the Library has, and a page or cover only of a notebook it has";
     told_on(&mut fails, DESIGN, faces, LINKHTTP, "if !folder_known(&name) { return respond_text(404, \"no such folder\"); }");
-    told_on(&mut fails, DESIGN, faces, LINKHTTP, "((tail.starts_with(b\"/page/\") && tail.ends_with(b\".png\")) || tail == b\"/thumb.png\") && notebook_known(id)");
+    told_on(&mut fails, DESIGN, faces, LINKHTTP, "page.is_some_and(|p| p >= 1 && notebook_pages(id).is_some_and(|n| p <= n))");
+    told_on(&mut fails, DESIGN, faces, LINKHTTP, "if tail == b\"/thumb.png\" { return notebook_pages(id).is_some(); }");
+    // (one_computers_renders_wait_eight_at_most tests these)
+    let cap = "so one computer holds neither every connection nor every child";
+    told_on(&mut fails, DESIGN, cap, HTTPD, "== Some(peer.as_str())).count()) >= LINK_RENDERS_QUEUED {");
+    told_on(&mut fails, DESIGN, cap, HTTPD, "} else if link_renders_running_full(i) {");
+    beside(&mut fails, DESIGN, "`LINK_RENDERS_RUNNING`", "2 at once");
+    beside(&mut fails, DESIGN, "`LINK_RENDERS_QUEUED`", "8 at most");
+    told_on(&mut fails, DESIGN, cap, HTTPD, "const LINK_RENDERS_RUNNING: usize = 2;");
+    told_on(&mut fails, DESIGN, cap, HTTPD, "const LINK_RENDERS_QUEUED: usize = 8;");
     let manifest = "only the notebooks whose notebook.ini changed (`linkhttp::manifest_with`)";
     told_on(&mut fails, DESIGN, manifest, LINKHTTP, "Some(i) => list.push(was.swap_remove(i)),");
     told_on(&mut fails, DESIGN, manifest, LINKHTTP, "if m.made && m.root == root && m.generation == generation && m.around == around { return; }");

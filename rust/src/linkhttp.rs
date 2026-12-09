@@ -242,8 +242,8 @@ pub(super) fn link_signed(req: &[u8], signed_path: &[u8], method: &[u8]) -> Opti
 
 /// Whether a /link request is a render, answered by a forked child with its caps as Share's renders are (httpd's
 /// queue, two at a time): a page, a cover (its stored thumbnail encoded, or its first page rendered when it has
-/// none) and a folder's face (drawn and encoded), each of a notebook or folder the Library has; one it has not is
-/// answered 404 in the UI process, which costs no render. `path` is the decoded path.
+/// none) and a folder's face (drawn and encoded), each of a notebook, page or folder the Library has; one it has not
+/// is answered 404 in the UI process, which costs no render. `path` is the decoded path.
 pub(super) fn link_render(path: &[u8]) -> bool {
     if let Some(name) = path.strip_prefix(b"/link/folder/").and_then(|rest| rest.strip_suffix(b"/face.png")) {
         return folder_known(&String::from_utf8_lossy(name));
@@ -251,7 +251,13 @@ pub(super) fn link_render(path: &[u8]) -> bool {
     let Some(rest) = path.strip_prefix(b"/link/notebook/") else { return false };
     let Some(slash) = rest.iter().position(|&b| b == b'/') else { return false };
     let (id, tail) = (&rest[..slash], &rest[slash..]);
-    ((tail.starts_with(b"/page/") && tail.ends_with(b".png")) || tail == b"/thumb.png") && notebook_known(id)
+    if tail == b"/thumb.png" {
+        return notebook_pages(id).is_some();
+    }
+    // (a page number the notebook has: 1 to its count, in plain digits)
+    let Some(number) = tail.strip_prefix(b"/page/").and_then(|n| n.strip_suffix(b".png")) else { return false };
+    let page = (!number.is_empty() && number.len() <= 6 && number.iter().all(u8::is_ascii_digit)).then(|| String::from_utf8_lossy(number).parse::<i32>().unwrap_or(0));
+    page.is_some_and(|p| p >= 1 && notebook_pages(id).is_some_and(|n| p <= n))
 }
 
 /// What a file's stat says of it: its inode, size and times (all 0 for no file there). Two equal stamps are the
@@ -361,9 +367,9 @@ fn folder_known(path: &str) -> bool {
     manifest_with(|m| m.folders.iter().any(|f| f == path))
 }
 
-/// Whether the Library has a notebook of this id.
-fn notebook_known(id: &[u8]) -> bool {
-    manifest_with(|m| m.nbs.iter().any(|nb| nb.id.as_bytes() == id))
+/// How many pages the Library's notebook of this id has, None for no such notebook.
+fn notebook_pages(id: &[u8]) -> Option<i32> {
+    manifest_with(|m| m.nbs.iter().find(|nb| nb.id.as_bytes() == id).map(|nb| nb.npages()))
 }
 
 /// The notebooks a paired computer may read: the same listing /api/list.json serves, with the

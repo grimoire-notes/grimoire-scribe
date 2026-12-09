@@ -392,6 +392,11 @@ pub enum UploadEnd {
 }
 
 const MAX_CLIENTS: usize = 16;
+/// One paired computer's renders: LINK_RENDERS_RUNNING made at once at most (render children), and
+/// LINK_RENDERS_QUEUED waiting at most; a render past those is answered 503 and the computer asks again, so one
+/// computer holds neither every connection nor every child.
+const LINK_RENDERS_RUNNING: usize = 2;
+const LINK_RENDERS_QUEUED: usize = 8;
 // Renders run in forked children, two at a time; more wait their turn (Queued). A page of
 // previews asks for many at once.
 const MAX_CHILDREN: usize = 2;
@@ -3518,6 +3523,11 @@ fn handle_request(c: usize) {
         }
         let method: &[u8] = if post { b"POST" } else { b"GET" };
         let Some(peer) = linkhttp::link_signed(&req, &path, method) else { return };
+        // (one computer's renders wait LINK_RENDERS_QUEUED at most: more are answered 503, and it asks again)
+        if with(|s| s.cl.iter().filter(|k| k.st == ClientState::Queued && k.link_peer.as_deref() == Some(peer.as_str())).count()) >= LINK_RENDERS_QUEUED {
+            qlog!("link: a paired computer's render answered 503 (%d of its renders wait already)", LINK_RENDERS_QUEUED as i32);
+            return respond_text(503, "busy");
+        }
         with(|s| {
             s.cl[c].link_peer = Some(peer);
             s.cl[c].target = t;
@@ -3592,6 +3602,14 @@ fn queued_target(c: usize) -> Target {
     with(|s| s.cl[c].target.clone())
 }
 
+/// Whether queued render `i` is a paired computer's that has LINK_RENDERS_RUNNING renders being made already.
+fn link_renders_running_full(i: usize) -> bool {
+    with(|s| {
+        let Some(peer) = s.cl[i].link_peer.as_deref() else { return false };
+        (0..MAX_CHILDREN).filter(|&c| s.children[c] > 0 && s.child_peer[c].as_deref() == Some(peer)).count() >= LINK_RENDERS_RUNNING
+    })
+}
+
 /// For the tests: the next render's fork fails, as fork does when memory is short.
 #[cfg(test)]
 static RENDER_FORK_FAILS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3616,6 +3634,8 @@ fn start_renders() {
             if peer_gone(fd) {
                 qlog!("httpd: dropped a render the browser no longer wants");
                 client_close(i);
+            } else if link_renders_running_full(i) {
+                // (its computer has LINK_RENDERS_RUNNING renders being made: it waits, and the others go first)
             } else if next.is_none() || seq < with(|s| s.cl[next.unwrap()].seq) {
                 next = Some(i);
             }
@@ -4590,6 +4610,64 @@ mod tests {
         // the link off: every computer's queued render goes; Share's stays
         httpd_release(HTTPD_LINK);
         assert_eq!(with(|s| (s.cl[3].st, s.cl[4].st)), (ClientState::Free, ClientState::Queued));
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One computer's renders wait LINK_RENDERS_QUEUED at most: the next is answered 503 at once and not queued, while
+    /// another computer's still queues, and once one of its own goes it may queue again; it has LINK_RENDERS_RUNNING
+    /// made at once at most. A page the notebook does not have (0, past its last, not plain digits) is answered 404
+    /// in the UI process and costs no render.
+    #[test]
+    fn one_computers_renders_wait_eight_at_most() {
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-linkcap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("root");
+        crate::store::store_init(dir.to_str().expect("root"));
+        let mut nb = NotebookInfo::default();
+        assert_eq!(crate::store::store_create("One page", "", crate::paper::PAPER_BLANK, &mut nb), 0);
+        let page = |n: &str| format!("/link/notebook/{}/page/{n}.png", nb.id.as_str());
+        let (a, b) = ("5a".repeat(8), "6b".repeat(8));
+        crate::link::test_device();
+        crate::link::test_pair(&a, [5u8; 32]);
+        crate::link::test_pair(&b, [6u8; 32]);
+        let empty = crate::sha256::hex32(&crate::sha256::sha256(b""));
+        let mut n = 0;
+        let mut ask = |c: usize, id: &str, key: [u8; 32], path: &str| {
+            n += 1;
+            let nonce = format!("cap-nonce-{n:03}");
+            let ts = crate::link::test_now_s();
+            let sig = crate::link::test_sign(&key, "GET", path, ts, &nonce, &empty);
+            let req = format!("GET {path} HTTP/1.1\r\nHost: 10.0.0.2:8765\r\nX-Grimoire-Id: {id}\r\nX-Grimoire-Ts: {ts}\r\nX-Grimoire-Nonce: {nonce}\r\nX-Grimoire-Sig: {sig}\r\n\r\n");
+            with(|s| {
+                s.owners = HTTPD_LINK;
+                s.cl[c] = Client { st: ClientState::Reading, fd: -1, seq: n, ..Client::new() };
+                s.cl[c].req[..req.len()].copy_from_slice(req.as_bytes());
+                s.cl[c].reqlen = req.len();
+            });
+            handle_request(c);
+            with(|s| (s.cl[c].st, String::from_utf8_lossy(&s.cl[c].out.data).into_owned()))
+        };
+        for c in 0..LINK_RENDERS_QUEUED {
+            assert_eq!(ask(c, &a, [5u8; 32], &page("1")).0, ClientState::Queued, "A's render {c}");
+        }
+        let (st, out) = ask(8, &a, [5u8; 32], &page("1"));
+        assert!(st != ClientState::Queued && out.starts_with("HTTP/1.0 503 "), "{out}");
+        assert_eq!(ask(9, &b, [6u8; 32], &page("1")).0, ClientState::Queued, "another computer's queues");
+        with(|s| s.cl[0].st = ClientState::Free);
+        assert_eq!(ask(8, &a, [5u8; 32], &page("1")).0, ClientState::Queued, "one of A's went: A queues again");
+        for bad in ["0", "2", "01x", "", "99999999999"] {
+            let (st, out) = ask(10, &b, [6u8; 32], &page(bad));
+            assert!(st != ClientState::Queued && out.starts_with("HTTP/1.0 404 "), "page {bad:?}: {out}");
+        }
+        // being made: A has LINK_RENDERS_RUNNING children, so its queued renders wait and B's goes first
+        // (pids no child has: nothing is signalled or waited for here)
+        with(|s| {
+            s.children = [i32::MAX; MAX_CHILDREN];
+            s.child_peer = std::array::from_fn(|_| Some(a.clone()));
+        });
+        assert!(link_renders_running_full(1) && !link_renders_running_full(9));
+        with(|s| s.children = [0; MAX_CHILDREN]);
         state_reset();
         let _ = std::fs::remove_dir_all(&dir);
     }

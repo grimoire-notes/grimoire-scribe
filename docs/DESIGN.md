@@ -4848,7 +4848,10 @@ and encoded) are renders as Share's are: the UI process checks the link and the 
 `link_signed`) and queues them for the render children with their caps, two at a time, the checked computer going
 with the request (`link_peer`); none renders in the UI process, not even when the fork fails (it is answered 503,
 and the computer asks again). A face is answered only for a folder the Library
-has, and a page or cover only of a notebook it has; any other is answered 404 at once, with no render. The manifest
+has, and a page or cover only of a notebook it has (a page only of a number it has, 1 to its last, in plain digits);
+any other is answered 404 at once, with no render. One computer's renders are made 2 at once at most
+(`LINK_RENDERS_RUNNING`) and wait 8 at most (`LINK_RENDERS_QUEUED`): the next is answered 503 at once, and the
+computer asks again, so one computer holds neither every connection nor every child. The manifest
 and those lists are made again only when the Library's generation has moved on or the notebooks folder,
 folders.ini or folder-looks.ini changed (a notebook another process made moves no generation on), and then read
 only the notebooks whose notebook.ini changed (`linkhttp::manifest_with`): a change costs the UI process one
