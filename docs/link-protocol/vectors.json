@@ -1,0 +1,194 @@
+{
+  "about": "Test vectors for docs/LINK-PROTOCOL.md (grimoire-link/1). Every value is lowercase hex unless named otherwise. check-vectors.mjs (Node built-ins only) and rust-check (the Kindle side's crates) recompute every value from the inputs and compare.",
+  "protocol": "grimoire-link/1",
+  "primitives": {
+    "x25519_rfc7748_6_1": {"alice_secret": "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", "alice_public": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a", "bob_secret": "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb", "bob_public": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f", "shared": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"},
+    "x25519_low_order": {"secret": "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", "publics_refused": ["0000000000000000000000000000000000000000000000000000000000000000", "0100000000000000000000000000000000000000000000000000000000000000", "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"]},
+    "hmac_sha256_rfc4231_2": {"key_text": "Jefe", "data_text": "what do ya want for nothing?", "mac": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"},
+    "hkdf_sha256_rfc5869_a1": {"ikm": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "salt": "000102030405060708090a0b0c", "info": "f0f1f2f3f4f5f6f7f8f9", "length": 42, "okm": "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"},
+    "chacha20poly1305_rfc8439_2_8_2": {"key": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f", "nonce": "070000004041424344454647", "aad": "50515253c0c1c2c3c4c5c6c7", "plaintext_text": "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.", "ciphertext": "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116", "tag": "1ae10b594f09e26a7e902ecbd0600691"}
+  },
+  "pairing": {
+    "inputs": {
+      "version": 1,
+      "kindle_secret": "8144fda636ad9452e39af431858e123c29b2396445896c32ee23d2a81d27ad03",
+      "computer_secret": "989e0b8380172632a92d1372c0b258fe24d58d42e07a7f1799caabaf3decdd40",
+      "kindle_random": "179c39c6883540ff62f3514134910476289a6913d598e2a32c1b1e58504bc47a",
+      "computer_random": "38bfc39c96da9437ca5320561fa7fd7b6ffddd114b30086726875e86200c5bda",
+      "kindle_id": "74177fe7d78180b07b5a232258b1ad3d",
+      "computer_id": "e899bff23297f4151e399f01ab003c30",
+      "kindle_name": "Kindle Scribe",
+      "computer_name": "Lucía’s MacBook",
+      "pairing_session": "3ed8dbce366bdaafc25643be5e16fb2c"
+    },
+    "derived": {
+      "kindle_public": "591c7c4f5f3ae7f938cf95a5b3de7ca9f63b528efcf89d8b795d1cc3163fe761",
+      "computer_public": "044cdbc0ca3a1f47058ccc1ba65bb9346723db5060309bbf998d8f77d64c9001",
+      "commit": "0b45d1d0c4d1d5f5e126b8c85229f902b1d7283695a196d6f32c32cd7640d0a6",
+      "transcript": "00146772696d6f6972652d6c696e6b2f312070616972000101001074177fe7d78180b07b5a232258b1ad3d000d4b696e646c65205363726962650010e899bff23297f4151e399f01ab003c3000124c7563c3ad61e2809973204d6163426f6f6b0020591c7c4f5f3ae7f938cf95a5b3de7ca9f63b528efcf89d8b795d1cc3163fe7610020044cdbc0ca3a1f47058ccc1ba65bb9346723db5060309bbf998d8f77d64c90010020179c39c6883540ff62f3514134910476289a6913d598e2a32c1b1e58504bc47a002038bfc39c96da9437ca5320561fa7fd7b6ffddd114b30086726875e86200c5bda",
+      "transcript_hash": "9122ce79e468b1fde5db23a94062803cf413a194687be956639ab49a97ca2f5a",
+      "number": "282034",
+      "shared": "81759f748b6e35c0aecc77bfe8883cdc0d46489931032a204fa5a55067b7e834",
+      "confirm_key": "411a815f9ad96f1f92214e27537146d8ee944c58a58d4a7bf2f1728cf310e0cb",
+      "link_key": "6c580ce60a1a3b043358cf6a9c98912ab01f8fd8c8e24c7ff1cb5ed148adfc74",
+      "peer_id": "6848b20a1e3ef262080bf76e58fa95ac",
+      "computer_confirm_mac": "447f1f80a3ec30019b95f79127046412c038eb710c66b7b2dff91aae10cb7411",
+      "kindle_confirm_mac": "b4318a64fdd5b5df81a55d4967ea6a4d9526ca86afc3c9fa22ff02089945ec17"
+    },
+    "messages": {
+      "begin_request": {"v": 1, "id": "e899bff23297f4151e399f01ab003c30", "name": "Lucía’s MacBook", "pub": "044cdbc0ca3a1f47058ccc1ba65bb9346723db5060309bbf998d8f77d64c9001", "commit": "0b45d1d0c4d1d5f5e126b8c85229f902b1d7283695a196d6f32c32cd7640d0a6"},
+      "begin_response": {"v": 1, "ps": "3ed8dbce366bdaafc25643be5e16fb2c", "id": "74177fe7d78180b07b5a232258b1ad3d", "name": "Kindle Scribe", "pub": "591c7c4f5f3ae7f938cf95a5b3de7ca9f63b528efcf89d8b795d1cc3163fe761", "random": "179c39c6883540ff62f3514134910476289a6913d598e2a32c1b1e58504bc47a"},
+      "reveal_request": {"ps": "3ed8dbce366bdaafc25643be5e16fb2c", "random": "38bfc39c96da9437ca5320561fa7fd7b6ffddd114b30086726875e86200c5bda"},
+      "reveal_response": {"state": "compare"},
+      "confirm_request": {"ps": "3ed8dbce366bdaafc25643be5e16fb2c", "mac": "447f1f80a3ec30019b95f79127046412c038eb710c66b7b2dff91aae10cb7411"},
+      "confirm_response_waiting": {"state": "waiting"},
+      "status_response_done": {"state": "done", "mac": "b4318a64fdd5b5df81a55d4967ea6a4d9526ca86afc3c9fa22ff02089945ec17"}
+    }
+  },
+  "session": {
+    "inputs": {
+      "link_key": "6c580ce60a1a3b043358cf6a9c98912ab01f8fd8c8e24c7ff1cb5ed148adfc74",
+      "peer_id": "6848b20a1e3ef262080bf76e58fa95ac",
+      "computer_random": "48b9c118acce21f33970d6f461168e95a4297e733708128608edce21ddf56907",
+      "kindle_random": "ba9383675c38fea5ec0ff6934261c64130b675f342a797a5704aa172c6a3c6fd",
+      "computer_ephemeral_secret": "77aa0f33e881015471928e6976b3cfec06a9ca66104ef4a91e2fa3d38113d9a7",
+      "kindle_ephemeral_secret": "18e25c3db0b9e5cf5e89c41011542dafd19682bf2900415968b9118dd7bf72df"
+    },
+    "derived": {
+      "computer_ephemeral_public": "42eb3561a4f03a101b48cf12d346d918f4ef85bb3d2e22c13e26b22a5cbf3220",
+      "kindle_ephemeral_public": "165f0a6b2cfdfc9cd1f0909889be01c04847ea880d46bb9fe2968ae3d24aea7b",
+      "transcript": "00176772696d6f6972652d6c696e6b2f312073657373696f6e00010100106848b20a1e3ef262080bf76e58fa95ac002048b9c118acce21f33970d6f461168e95a4297e733708128608edce21ddf569070020ba9383675c38fea5ec0ff6934261c64130b675f342a797a5704aa172c6a3c6fd002042eb3561a4f03a101b48cf12d346d918f4ef85bb3d2e22c13e26b22a5cbf32200020165f0a6b2cfdfc9cd1f0909889be01c04847ea880d46bb9fe2968ae3d24aea7b",
+      "transcript_hash": "0a512733dfb4705b3c5c6cb576810e34f934f7b02ca4c38436abbaa25c42c5c6",
+      "ephemeral_shared": "4915054b9aee6bbaca1975b175df628ebc3c87da45224c4b352a2b6a48022221",
+      "session_ikm": "6c580ce60a1a3b043358cf6a9c98912ab01f8fd8c8e24c7ff1cb5ed148adfc744915054b9aee6bbaca1975b175df628ebc3c87da45224c4b352a2b6a48022221",
+      "session_id": "ecaa61db008fefff9cfc2a61ba72ed58",
+      "computer_to_kindle": "09d16aadba437484e3bb28c6deb2985a61ed481042a6bf70edea3dd9eb2efb53",
+      "kindle_to_computer": "b89cd0c06c9f408cf8a8fdb9a2f334f24a84ffca1744b0b6eb040e715023476e",
+      "confirm_key": "e933ac6ac7ddb2171fdc8d360a86d543acb2fd3d17aeff9faeabb2b8887f21c1",
+      "kindle_mac": "e438b9e2759263e876d4a6b25d6feaf1ac92fadaf7f9d6e08ad35d839b892ab7",
+      "computer_mac": "0f7ebbb4384c114e2f5ea243c4ca8942d0816d49a1a58d9d915d12d0b0dc7bc4"
+    },
+    "messages": {
+      "start_request": {"v": 1, "peer": "6848b20a1e3ef262080bf76e58fa95ac", "random": "48b9c118acce21f33970d6f461168e95a4297e733708128608edce21ddf56907", "pub": "42eb3561a4f03a101b48cf12d346d918f4ef85bb3d2e22c13e26b22a5cbf3220"},
+      "start_response": {"v": 1, "sid": "ecaa61db008fefff9cfc2a61ba72ed58", "random": "ba9383675c38fea5ec0ff6934261c64130b675f342a797a5704aa172c6a3c6fd", "pub": "165f0a6b2cfdfc9cd1f0909889be01c04847ea880d46bb9fe2968ae3d24aea7b", "mac": "e438b9e2759263e876d4a6b25d6feaf1ac92fadaf7f9d6e08ad35d839b892ab7"},
+      "confirm_request": {"sid": "ecaa61db008fefff9cfc2a61ba72ed58", "mac": "0f7ebbb4384c114e2f5ea243c4ca8942d0816d49a1a58d9d915d12d0b0dc7bc4"},
+      "confirm_response": {"ok": true}
+    }
+  },
+  "bodies": [
+    {
+      "name": "request, one record",
+      "key": "computer_to_kindle",
+      "direction": 1,
+      "counter": 1,
+      "route": "/link/v1/library",
+      "aad": "00166772696d6f6972652d6c696e6b2f31207265636f726400102f6c696e6b2f76312f6c696272617279",
+      "records": [
+        {"index": 0, "last": true, "plaintext": "7b7d", "nonce": "010100000000000100000000", "record": "000000121cfb52a7094e0b743351bc8e1c8e5976cf2e"}
+      ],
+      "body": "000000121cfb52a7094e0b743351bc8e1c8e5976cf2e",
+      "expect": "ok"
+    },
+    {
+      "name": "response, one record",
+      "key": "kindle_to_computer",
+      "direction": 2,
+      "counter": 1,
+      "route": "/link/v1/library",
+      "aad": "00166772696d6f6972652d6c696e6b2f31207265636f726400102f6c696e6b2f76312f6c696272617279",
+      "records": [
+        {"index": 0, "last": true, "plaintext": "7b226f6b223a66616c73652c226572726f72223a226e6f742d666f756e64227d", "nonce": "020100000000000100000000", "record": "000000308ebb8be570d38588d878d568d2cd75edcec77e0688fd14b5066511a84a6e52932f06064406ed86f3bc0dd04ae3372bf9"}
+      ],
+      "body": "000000308ebb8be570d38588d878d568d2cd75edcec77e0688fd14b5066511a84a6e52932f06064406ed86f3bc0dd04ae3372bf9",
+      "expect": "ok"
+    },
+    {
+      "name": "response, three records",
+      "key": "kindle_to_computer",
+      "direction": 2,
+      "counter": 7,
+      "route": "/link/v1/page",
+      "aad": "00166772696d6f6972652d6c696e6b2f31207265636f7264000d2f6c696e6b2f76312f70616765",
+      "records": [
+        {"index": 0, "last": false, "plaintext": "7b226f6b223a747275652c2274797065223a22696d6167652f706e67227d", "nonce": "020000000000000700000000", "record": "0000002edf4fb14ed899d1e5a4173daf1583ce47aa60253a1abdd7ab256b45d9e0706746a424953620ad340ae637752baa7e"},
+        {"index": 1, "last": false, "plaintext": "89504e470d0a1a0a2066697273742064617461207265636f72643a20616e792062797465732c206f6620616e79206c656e67746820757020746f203635353336", "nonce": "020000000000000700000001", "record": "00000050f86499c60798a7b09b83195925e4bd76d6d8dc6a49b8de5d9c62a8dc2ae62d086689571666e90ac6932b7066fab930b9b1d6eb076126c4072e989c0222871722f1cbe743921307756aaecb4b1278bb05"},
+        {"index": 2, "last": true, "plaintext": "7365636f6e642064617461207265636f72642c20746865206c617374", "nonce": "020100000000000700000002", "record": "0000002ccfbed9c0f63e014fc4b42bba6b91801fa897cc910111e7c7391d5e04d7ae209fd6221fce0704f717dae24c8e"}
+      ],
+      "body": "0000002edf4fb14ed899d1e5a4173daf1583ce47aa60253a1abdd7ab256b45d9e0706746a424953620ad340ae637752baa7e00000050f86499c60798a7b09b83195925e4bd76d6d8dc6a49b8de5d9c62a8dc2ae62d086689571666e90ac6932b7066fab930b9b1d6eb076126c4072e989c0222871722f1cbe743921307756aaecb4b1278bb050000002ccfbed9c0f63e014fc4b42bba6b91801fa897cc910111e7c7391d5e04d7ae209fd6221fce0704f717dae24c8e",
+      "expect": "ok"
+    },
+    {
+      "name": "request, three records",
+      "key": "computer_to_kindle",
+      "direction": 1,
+      "counter": 9,
+      "route": "/link/v1/push/body",
+      "aad": "00166772696d6f6972652d6c696e6b2f31207265636f726400122f6c696e6b2f76312f707573682f626f6479",
+      "records": [
+        {"index": 0, "last": false, "plaintext": "7b227472616e73666572223a223564316630633961376536623466336138633264316530663961386237633664227d", "nonce": "010000000000000900000000", "record": "0000003f5075d47c8c89f08d4336bc594849e81dd9e20c4693efb140fd48d8a49602ff1701664224f1ebb6dd9b203f4858eae1bef2cef6e6188d158bb15bbfd1fafe92"},
+        {"index": 1, "last": false, "plaintext": "255044462d312e370a", "nonce": "010000000000000900000001", "record": "00000019222b401fd00b07f94d507f58d121503a491816f91efd2e4e46"},
+        {"index": 2, "last": true, "plaintext": "2525454f460a", "nonce": "010100000000000900000002", "record": "000000163b027b691dc91918e845e337c9c8aca41fd3e611c7d4"}
+      ],
+      "body": "0000003f5075d47c8c89f08d4336bc594849e81dd9e20c4693efb140fd48d8a49602ff1701664224f1ebb6dd9b203f4858eae1bef2cef6e6188d158bb15bbfd1fafe9200000019222b401fd00b07f94d507f58d121503a491816f91efd2e4e46000000163b027b691dc91918e845e337c9c8aca41fd3e611c7d4",
+      "expect": "ok"
+    },
+    {
+      "name": "truncated at a record's edge (the last record dropped)",
+      "key": "kindle_to_computer",
+      "direction": 2,
+      "counter": 7,
+      "route": "/link/v1/page",
+      "body": "0000002edf4fb14ed899d1e5a4173daf1583ce47aa60253a1abdd7ab256b45d9e0706746a424953620ad340ae637752baa7e00000050f86499c60798a7b09b83195925e4bd76d6d8dc6a49b8de5d9c62a8dc2ae62d086689571666e90ac6932b7066fab930b9b1d6eb076126c4072e989c0222871722f1cbe743921307756aaecb4b1278bb05",
+      "expect": "truncated"
+    },
+    {
+      "name": "truncated inside the last record",
+      "key": "kindle_to_computer",
+      "direction": 2,
+      "counter": 7,
+      "route": "/link/v1/page",
+      "body": "0000002edf4fb14ed899d1e5a4173daf1583ce47aa60253a1abdd7ab256b45d9e0706746a424953620ad340ae637752baa7e00000050f86499c60798a7b09b83195925e4bd76d6d8dc6a49b8de5d9c62a8dc2ae62d086689571666e90ac6932b7066fab930b9b1d6eb076126c4072e989c0222871722f1cbe743921307756aaecb4b1278bb050000002ccfbed9c0f63e014fc4b42bba6b91801fa897cc910111e7c7391d5e04d7ae209fd6221fce0704f7",
+      "expect": "truncated"
+    },
+    {
+      "name": "one bit flipped in the first data record",
+      "key": "kindle_to_computer",
+      "direction": 2,
+      "counter": 7,
+      "route": "/link/v1/page",
+      "body": "0000002edf4fb14ed899d1e5a4173daf1583ce47aa60253a1abdd7ab256b45d9e0706746a424953620ad340ae637752baa7e00000050f86499c70798a7b09b83195925e4bd76d6d8dc6a49b8de5d9c62a8dc2ae62d086689571666e90ac6932b7066fab930b9b1d6eb076126c4072e989c0222871722f1cbe743921307756aaecb4b1278bb050000002ccfbed9c0f63e014fc4b42bba6b91801fa897cc910111e7c7391d5e04d7ae209fd6221fce0704f717dae24c8e",
+      "expect": "tag"
+    },
+    {
+      "name": "the two data records swapped",
+      "key": "kindle_to_computer",
+      "direction": 2,
+      "counter": 7,
+      "route": "/link/v1/page",
+      "body": "0000002edf4fb14ed899d1e5a4173daf1583ce47aa60253a1abdd7ab256b45d9e0706746a424953620ad340ae637752baa7e0000002ccfbed9c0f63e014fc4b42bba6b91801fa897cc910111e7c7391d5e04d7ae209fd6221fce0704f717dae24c8e00000050f86499c60798a7b09b83195925e4bd76d6d8dc6a49b8de5d9c62a8dc2ae62d086689571666e90ac6932b7066fab930b9b1d6eb076126c4072e989c0222871722f1cbe743921307756aaecb4b1278bb05",
+      "expect": "tag"
+    },
+    {
+      "name": "a byte after the last record",
+      "key": "kindle_to_computer",
+      "direction": 2,
+      "counter": 7,
+      "route": "/link/v1/page",
+      "body": "0000002edf4fb14ed899d1e5a4173daf1583ce47aa60253a1abdd7ab256b45d9e0706746a424953620ad340ae637752baa7e00000050f86499c60798a7b09b83195925e4bd76d6d8dc6a49b8de5d9c62a8dc2ae62d086689571666e90ac6932b7066fab930b9b1d6eb076126c4072e989c0222871722f1cbe743921307756aaecb4b1278bb050000002ccfbed9c0f63e014fc4b42bba6b91801fa897cc910111e7c7391d5e04d7ae209fd6221fce0704f717dae24c8e00",
+      "expect": "trailing"
+    },
+    {
+      "name": "opened under another route",
+      "key": "kindle_to_computer",
+      "direction": 2,
+      "counter": 7,
+      "route": "/link/v1/cover",
+      "body": "0000002edf4fb14ed899d1e5a4173daf1583ce47aa60253a1abdd7ab256b45d9e0706746a424953620ad340ae637752baa7e00000050f86499c60798a7b09b83195925e4bd76d6d8dc6a49b8de5d9c62a8dc2ae62d086689571666e90ac6932b7066fab930b9b1d6eb076126c4072e989c0222871722f1cbe743921307756aaecb4b1278bb050000002ccfbed9c0f63e014fc4b42bba6b91801fa897cc910111e7c7391d5e04d7ae209fd6221fce0704f717dae24c8e",
+      "expect": "tag"
+    }
+  ],
+  "find": {
+    "inputs": {"link_key": "6c580ce60a1a3b043358cf6a9c98912ab01f8fd8c8e24c7ff1cb5ed148adfc74", "peer_id": "6848b20a1e3ef262080bf76e58fa95ac", "random": "56daa1481ecfda9607b2e0cd5070c8f2", "port": 8765},
+    "derived": {"find_key": "81b608798728c8e3d6b088e7659ae7f567f545fb5103d020ff8882748face10f", "probe_tag": "481163f1234aba92b0e70124c64b5818", "probe": "GRIMOIRE-LINK-FIND/1 56daa1481ecfda9607b2e0cd5070c8f2 481163f1234aba92b0e70124c64b5818", "answer_tag": "0e2929b274b9f7b78ff9d81ad9cb0c9a", "answer": "GRIMOIRE-LINK-HERE/1 8765 0e2929b274b9f7b78ff9d81ad9cb0c9a"}
+  }
+}
