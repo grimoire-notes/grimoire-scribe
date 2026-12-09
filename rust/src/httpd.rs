@@ -3383,6 +3383,9 @@ pub fn httpd_poll() {
     }
     reap_children();
     let now = now_ms();
+    // The link's discovery socket is read here, on the main loop, as the server's are: no thread of its own
+    // (rust/PORTING.md section 6). It does nothing while the link is off.
+    crate::linkfind::poll(now);
     accept_new(now);
     for i in 0..MAX_CLIENTS {
         if with(|s| s.cl[i].st) == ClientState::Reading {
