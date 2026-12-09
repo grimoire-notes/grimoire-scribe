@@ -56,9 +56,9 @@ Templates and photos can become a page's paper; see [Importing](Importing).
 
 ## Pens
 
-Pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, fountain pen, calligraphy pen
-and highlighter. The Ink pen, the default, is pressure-led: a hairline at a light touch, a full line
-pressed hard. Hold a pen on the toolbar for its sizes: a card of four widths in millimetres
+Pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, Spray, calligraphy pen and
+highlighter, whose second tip is the Shader. The Ink pen, the default, is pressure-led: a
+hairline at a light touch, a full line pressed hard. Hold a pen on the toolbar for its sizes: a card of four widths in millimetres
 (the eraser's also has Whole strokes / Precise). Every pen's pressure and tilt response can be
 tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or set to
 **Precise** only what it touches; the eraser end of the Premium Pen works too.
@@ -69,6 +69,19 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
   like a real one: lean toward the bottom right (a right hand) and you get the classic 45 degree
   italic, thick going down to the right and hairline going up; lean toward the bottom left (a left
   hand) and the nib mirrors. Hold the pen upright and it keeps the 45 degree nib.
+- **The Spray** sprays soft dots that build up the longer you hold the pen in one place. It took
+  the fountain pen's place in 2.4: fountain pen strokes already in your notebooks look as they
+  always did, and a fountain pen you had picked or pinned is now the calligraphy pen. Hold its
+  button for its sizes and its five patterns: Blots (soft round dots), Mist (a fine haze),
+  Splatter (ink splats, some with a drip), Rings (hollow circles) and Flecks (short dashes along
+  your stroke). Mist is the default; a stroke keeps the pattern it was drawn with.
+- **The Shader** (2.4) lays a broad, soft, see-through gray for shading and tone. One pass is a
+  light gray; go over it with another stroke and the tone builds up, while one stroke that doubles
+  back on itself stays one even tone. Writing under it stays black. It is a tip of the highlighter:
+  hold the highlighter's button, and its card's second row has the highlighter's own edge and the
+  Shader. Once chosen, the highlighter draws with the Shader until you choose the edge again; the
+  Shader keeps its own sizes and pen settings. With white ink it erases as the highlighter's white
+  does.
 
 ## The floating toolbar
 
@@ -145,6 +158,8 @@ them as one row, "From the PDF (N)", which opens them grouped by the page they g
 
 **Library > Share > Live view** shows what Grimoire shows, live, in a computer's browser on the
 same Wi-Fi: open the address it gives and type its code (or scan its QR code with a phone).
+While a password keyboard is on the Kindle's screen (Settings > Wi-Fi), the browser shows "Paused
+while a password is typed on the Kindle" and gets nothing of the screen until it closes.
 
 A slim rail beside the page holds the controls: **Size** (Fit, Fit width, 25% to 200%; Ctrl or Cmd
 with the scroll wheel, a trackpad pinch, or the - + 0 keys), **Picture in picture**, Monitor mode,
@@ -155,6 +170,10 @@ the view back. Grimoire's toasts show in the browser too.
 
 A small icon in the top right corner says it is on; **Stop** on its card turns it off, and it
 turns itself off after 10 minutes with nobody watching. Plain HTTP: use it on a network you trust.
+
+Share itself asks each browser for its code once, too (see [Getting Pages Off the
+Kindle](Exporting)); **Settings > General > Share over Wi-Fi** lists the paired browsers, forgets
+them, and has the **Trusted network** switch that turns the code off.
 
 ## Wi-Fi networks
 

@@ -50,6 +50,7 @@ pub mod koreader;
 pub mod md5; // MD5 and KOReader's partial MD5, a book's key (2.1)
 pub mod nbk; // Kindle Scribe notebooks: .notebooks/<id>/nbk read into pages (2.3, issue #196)
 pub mod sha256; // SHA-256, the digest of a file's whole contents (2.2.0)
+pub mod sigs; // the maintainers' Ed25519 signatures on the Store's catalog and the update feed (issue #426)
 pub mod latency;
 pub mod linkoutline;
 pub mod pair;
@@ -75,6 +76,8 @@ pub mod annotate;
 pub mod backlinks; // which pages of other notebooks link here: root/backlinks.ini, a cache (Rust only, 2.0.0-beta.2)
 pub mod libindex; // every notebook's pages, names and links for the Graph of all notebooks: root/graph-index.ini (Rust only, 2.0.0-beta.2)
 pub mod bgimage;
+pub mod pngread; // the PNG reader of the pictures Grimoire's own processes draw, in pure Rust (2.4)
+pub mod opening; // the crash-loop breaker: what a run stopped while opening is held back at the next start (2.4)
 pub mod bgjob;
 pub mod bgwork_compact; // compact.h + bg_compact_pages
 pub mod bgwork_template; // templates.h + bg_template, bg_import_folder
@@ -93,6 +96,7 @@ pub mod history;
 pub mod lasso; // lasso select, copy, cut, paste, move (the pure part)
 pub mod lasso_live; // the lasso's live selection preview (the pure part)
 pub mod clipboard; // root/clipboard.qpg
+pub mod stickers; // root/stickers/: saved lasso selections, placed again (2.4, issue #403)
 pub mod shape;
 pub mod graph;
 pub mod musicbuild;
@@ -117,6 +121,9 @@ pub mod dispmenu;
 pub mod editor;
 pub mod erasersample; // header only (the bytes are in assets.rs)
 pub mod findsheet; // the Find sheet: go to a page by its number or name (Rust only, the Index's phase 1)
+pub mod textedit; // the multi-line text engine of text notes: buffer, caret, selection, layout (Rust only, #405)
+pub mod notemd; // basic markdown of text notes: headings, lists, tasks, bold (Rust only, #405)
+pub mod textnote; // the text note screen: a .md or .txt typed and read (Rust only, #405)
 pub mod fsview; // one storage layer: the walk, zones, listing and stats of the Kindle's storage (2.1), and its writes in Grimoire's folders (2.2)
 pub mod home; // the home folder: settings.ini's home= read strictly, and what it names (2.2)
 pub mod httpd;
@@ -127,6 +134,9 @@ pub mod linkbar; // the Links bar: the page's links as numbered rows (Rust only,
 pub mod linkcard; // the long-press card: what a held link (or bar row) can do (Rust only, the Index's phase 2)
 pub mod popout; // one popout: a card anchored beside what was held, its place (2.1, DESIGN.md "One popout")
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
+pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
+pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
+pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
 pub mod live;
 pub mod live_keys;
 pub mod pagesview;
@@ -150,6 +160,7 @@ pub mod apppkg; // app packages: manifests, installs, the apps index and app set
 pub mod appicon; // built-in and bundled .ico icons for app launchers (2.3)
 pub mod apphost; // the full-screen web app host and its safe close (2.3)
 pub mod packagestore; // the Package Store: a GitHub catalog of apps and widgets, with screenshots (Rust only)
+pub mod pkgtrust; // package consent: sources, capability changes, kept data and revocations (issue #426)
 
 // ---- wave 4: the platform and the main loop ----
 pub mod display; // display.h: the types; the functions are the build's platform's
@@ -219,12 +230,16 @@ pub mod prelude {
     pub use crate::lasso::*;
     pub use crate::lasso_live::*;
     pub use crate::clipboard::*;
+    pub use crate::stickers::*;
     pub use crate::linkoutline::*;
     pub use crate::light::*;
     pub use crate::linkbar::*;
     pub use crate::linkcard::*;
     pub use crate::popout::*;
     pub use crate::quicksize::*;
+    pub use crate::savedpens::*;
+    pub use crate::stickersheet::*;
+    pub use crate::pixelart::*;
     pub use crate::live::*;
     pub use crate::musicbuild::*;
     pub use crate::nav::*;
@@ -260,6 +275,7 @@ pub mod prelude {
     pub use crate::appicon::*;
     pub use crate::apphost::*;
     pub use crate::packagestore::*;
+    pub use crate::pkgtrust::*;
     pub use crate::util::*;
     pub use crate::{buf_printf, cformat, csnprintf, qlog};
 }

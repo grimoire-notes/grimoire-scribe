@@ -97,7 +97,7 @@ fn cleaned(n: &str) -> Option<String> {
 /// Characters that draw as nothing or change which way text runs (format characters, direction marks, invisible
 /// fillers, joiners and selectors: Unicode's Cf and Default_Ignorable_Code_Point): a name that read one way on the
 /// Kindle and named another file would mislead the question.
-fn unseen(c: char) -> bool {
+pub(crate) fn unseen(c: char) -> bool {
     matches!(c as u32,
         0xad | 0x34f | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0x115f..=0x1160 | 0x17b4..=0x17b5
         | 0x180b..=0x180f | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0x3164 | 0xfe00..=0xfe0f | 0xfeff

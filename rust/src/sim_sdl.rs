@@ -1595,11 +1595,19 @@ fn probe_rect(rest: &[u8]) -> Option<Rect> {
 
 /// "display.dark.X.Y.W.H": how many pixels of that screen rect the simulated panel shows darker than
 /// mid-gray, the colors as drawn (Invert colors undone): what a person sees there, ink and the overlays
-/// drawn over it (issue #187: a selection's halo over erased ink). -1 (unknown key) before there is an App
-/// or a panel, while the panel and the app's screen differ in size (turned sideways), or for a key that is not
-/// exactly four numbers.
+/// drawn over it (issue #187: a selection's halo over erased ink). "display.inked.X.Y.W.H": how many show
+/// any ink at all, the light grays too (darker than INKED_BELOW): real ink's marker is a gray of gray dots, most
+/// of them lighter than mid-gray (issue #388). -1 (unknown key) before there is an App or a panel, while the
+/// panel and the app's screen differ in size (turned sideways), or for a key that is not exactly four numbers.
+const INKED_BELOW: u8 = 240;
 fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> bool {
-    let Some(rest) = key.strip_prefix(b"display.dark.") else { return false };
+    let (rest, below) = if let Some(rest) = key.strip_prefix(b"display.dark.") {
+        (rest, 128u8)
+    } else if let Some(rest) = key.strip_prefix(b"display.inked.") {
+        (rest, INKED_BELOW)
+    } else {
+        return false;
+    };
     let Some(a) = a else { return false };
     let Some(want) = probe_rect(rest) else { return false };
     with(|st| {
@@ -1613,7 +1621,7 @@ fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -
             for x in r.x..r.x + r.w {
                 let shown = st.eink[y as usize * ew as usize + x as usize];
                 let shown = if st.sim_invert { 255 - shown } else { shown };
-                n += (shown < 128) as i64;
+                n += (shown < below) as i64;
             }
         }
         csnprintf!(out, cap, "%lld", n);
@@ -1938,9 +1946,15 @@ enum Step {
     /// `action NAME`: the action the Buttons and Gestures sheets call NAME, fired as a key press would (the
     /// screen's centre for a zoom's anchor) in script_step, and the batch ends
     Action(FixedStr<32>),
+    /// `tool NAME`: the tool whose settings.ini name is NAME picked as its action would pick it, any tool this
+    /// build knows, the retired fineliner and fountain pen too (no action, key or picker offers them), in
+    /// script_step, and the batch ends
+    Tool(FixedStr<32>),
     MapNode(FixedStr<48>, bool),
     Library(FixedStr<96>,bool),
     Share(FixedStr<96>,bool),
+    /// `tap text NAME` / `pentap text NAME`: a text note's control (textnote_control_point, #405)
+    Text(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
     Strokes(FixedStr<512>,usize,u32,usize),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
@@ -1955,19 +1969,23 @@ struct Sent {
     code: Option<String>,
 }
 static UPLOADS: std::sync::Mutex<Vec<Sent>> = std::sync::Mutex::new(Vec::new());
+/// The cookie of the browser the `upload` lines stand for, once it has paired with Share (issue #422): one browser,
+/// paired once, by the QR code's token as a phone's camera would.
+static SIM_COOKIE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// A browser on the Wi-Fi sending `file` (its whole path) to the share server on `port`, in a thread of its own (the main loop serves
-/// it meanwhile): it loads the Share page for its token, then sends the file's bytes as web/upload.js does, its name
-/// percent-encoded, and waits for the answer (the Kindle's question's). The thread ends with its answer; the scripts
-/// wait for it (upload.reply.N) before anything forks.
-fn sim_upload(port: i32, mode: String, file: String) {
+/// it meanwhile): it pairs first, with the QR code's token `pair` (the Share screen's, read on the main thread; empty
+/// on a trusted network), unless it has or the mode is `unpaired`; it loads the Share page for its token, then sends
+/// the file's bytes as web/upload.js does, its name percent-encoded, and waits for the answer (the Kindle's
+/// question's). The thread ends with its answer; the scripts wait for it (upload.reply.N) before anything forks.
+fn sim_upload(port: i32, mode: String, file: String, pair: String) {
     let slot = {
         let mut u = UPLOADS.lock().unwrap_or_else(|e| e.into_inner());
         u.push(Sent::default());
         u.len() - 1
     };
     std::thread::spawn(move || {
-        let r = sim_upload_run(port as u16, &mode, &file, slot).unwrap_or_else(|e| format!("error {e}"));
+        let r = sim_upload_run(port as u16, &mode, &file, &pair, slot).unwrap_or_else(|e| format!("error {e}"));
         UPLOADS.lock().unwrap_or_else(|e| e.into_inner())[slot].reply = Some(r);
     });
 }
@@ -1998,9 +2016,30 @@ fn sim_code(out: &[u8]) -> Option<String> {
     (line.len() >= 5 && line[..4].iter().all(u8::is_ascii_digit) && line[4] == b'\n').then(|| String::from_utf8_lossy(&line[..4]).into_owned())
 }
 
-fn sim_upload_run(port: u16, mode: &str, file: &str, slot: usize) -> Result<String, String> {
+/// The `Cookie:` line of the browser the `upload` lines stand for, paired first with `token` (the QR code's) when it
+/// has not yet; "" when it cannot (a trusted network has no invitation, and needs none). Held while it pairs, so that
+/// two sends at once pair once.
+fn sim_pair(port: u16, token: &str) -> Result<String, String> {
+    let mut c = SIM_COOKIE.lock().unwrap_or_else(|e| e.into_inner());
+    if c.is_empty() && !token.is_empty() {
+        let form = format!("t={token}");
+        let head = format!(
+            "POST /pair HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n",
+            form.len()
+        );
+        let r = sim_http(port, &head, form.as_bytes(), |_| {})?;
+        let r = String::from_utf8_lossy(&r);
+        if let Some(v) = r.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")) {
+            *c = v.split(';').next().unwrap_or("").to_string();
+        }
+    }
+    Ok(if c.is_empty() { String::new() } else { format!("Cookie: {}\r\n", *c) })
+}
+
+fn sim_upload_run(port: u16, mode: &str, file: &str, pair: &str, slot: usize) -> Result<String, String> {
     let body = std::fs::read(file).map_err(|e| e.to_string())?;
-    let page = sim_http(port, &format!("GET / HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n"), b"", |_| {})?;
+    let cookie = if mode == "unpaired" { String::new() } else { sim_pair(port, pair)? };
+    let page = sim_http(port, &format!("GET / HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n{cookie}\r\n"), b"", |_| {})?;
     let page = String::from_utf8_lossy(&page);
     const AT: &str = "window.GRIMOIRE_UPLOAD={\"token\":\"";
     let token: String = page.find(AT).map(|i| page[i + AT.len()..].chars().take_while(|c| c.is_ascii_hexdigit()).collect()).unwrap_or_default();
@@ -2015,7 +2054,7 @@ fn sim_upload_run(port: u16, mode: &str, file: &str, slot: usize) -> Result<Stri
         _ => format!("X-Grimoire-Token: {token}\r\n"),
     };
     let head = format!(
-        "POST /upload HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\n{token}X-Grimoire-Name: {name}\r\n\r\n",
+        "POST /upload HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\n{token}X-Grimoire-Name: {name}\r\n{cookie}\r\n",
         body.len()
     );
     let r = sim_http(port, &head, &body, |out| {
@@ -2425,6 +2464,16 @@ fn script_step_in(st: &mut State) -> Step {
             if b==b"share" {
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Share(name,a==b"pentap");
             }
+            if b == b"text" {
+                if st.qh != st.qt {
+                    st.unread = Some(line.clone());
+                    st.line_no -= 1;
+                    return Step::Batch;
+                }
+                let mut name = FixedStr::new();
+                name.set_bytes(sc.word(95).unwrap_or(b""));
+                return Step::Text(name, a == b"pentap");
+            }
             if b==b"library" {
                 if st.qh!=st.qt {st.unread=Some(line.clone());st.line_no-=1;return Step::Batch;}
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Library(name,a==b"pentap");
@@ -2467,6 +2516,16 @@ fn script_step_in(st: &mut State) -> Step {
             let mut name = FixedStr::<32>::new();
             name.set_bytes(b);
             return Step::Action(name);
+        } else if a == b"tool" {
+            // `tool NAME`: as `action tool:NAME`, for every tool this build knows (the strokes older notebooks hold)
+            if st.qh != st.qt {
+                st.unread = Some(line.clone());
+                st.line_no -= 1;
+                return Step::Batch;
+            }
+            let mut name = FixedStr::<32>::new();
+            name.set_bytes(b);
+            return Step::Tool(name);
         } else if a == b"drag" {
             // drag pen|touch x0 y0 x1 y1 steps
             scan_floats(s, 2, &mut v[..5]);
@@ -2719,11 +2778,12 @@ fn script_step_in(st: &mut State) -> Step {
             return Step::Batch;
         } else if a == b"upload" {
             // `upload MODE FILE`: a browser on the Wi-Fi sends FILE (a path in the data root, the rest of the line)
-            // as the Share page's script does (MODE send), with no token (notoken), a wrong one (badtoken), or
-            // from another site's page (othersite). Its answer is upload.reply.N (N from 1, in order).
+            // as the Share page's script does (MODE send), with no token (notoken), a wrong one (badtoken), from
+            // another site's page (othersite), or from a browser that never paired (unpaired; the others pair once,
+            // with the QR code's token). Its answer is upload.reply.N (N from 1, in order).
             sc.space();
             let file = String::from_utf8_lossy(sc.s[sc.i..].trim_ascii()).into_owned();
-            if !matches!(b, b"send" | b"notoken" | b"badtoken" | b"othersite") || file.is_empty() {
+            if !matches!(b, b"send" | b"notoken" | b"badtoken" | b"othersite" | b"unpaired") || file.is_empty() {
                 err(&bformat("script: bad upload line: %s", &[B::S(s)]));
                 st.expect_unknown_line();
                 continue;
@@ -2780,6 +2840,19 @@ fn script_step(mut a: Option<&mut App>) {
                 });
                 break;
             }
+            Step::Tool(name) => {
+                // The tool's own action id (SHORTCUT_TOOL_BASE + its id), which the editor picks for any tool it knows.
+                let ok = a.as_deref_mut().and_then(|a| {
+                    let t = (0..TOOL_COUNT as i32).find(|&t| crate::app::app_probe_tool(ToolKind(t)) == Some(name.as_str()))?;
+                    crate::editor::editor_shortcut(a, SHORTCUT_TOOL_BASE + t).then_some(())
+                });
+                with(|st| if ok.is_none() {
+                    err(&bformat("expect failed (line %d): no tool %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
+                    st.expect_total += 1;
+                    st.expect_failed += 1;
+                });
+                break;
+            }
             Step::Strokes(path,n,hold,from)=>{
                 let mut page=None;
                 let data=read_system_file(path.as_str());
@@ -2812,14 +2885,28 @@ fn script_step(mut a: Option<&mut App>) {
             }
             Step::Upload(mode, file) => {
                 let port = a.as_deref().map_or(8765, |a| a.settings.http_port);
-                // (the data root is this thread's to read: the browser's thread is given the whole path)
-                sim_upload(port, mode, format!("{}/{file}", store_root()));
+                // (the data root is this thread's to read: the browser's thread is given the whole path, and the QR
+                // code's token, pairing's state being this thread's too)
+                let pair = if crate::pair::pair_scopes() & crate::pair::PAIR_SEND != 0 { crate::pair::pair_qr_token() } else { String::new() };
+                sim_upload(port, mode, format!("{}/{file}", store_root()), pair);
             }
             Step::Share(name,pen)=>{
                 let at=a.as_deref().and_then(|a|crate::share::share_control_point(a,name.as_str()));
                 with(|st|match at {Some((x,y))=>st.tap_events(x,y,pen),None=>{
                     err(format!("expect failed (line {}): no share control {}\n",st.line_no,name.as_str()).as_bytes());st.expect_total+=1;st.expect_failed+=1;
                 }});break;
+            }
+            Step::Text(name, pen) => {
+                let at = a.as_deref().and_then(|a| crate::textnote::textnote_control_point(a, name.as_str()));
+                with(|st| match at {
+                    Some((x, y)) => st.tap_events(x, y, pen),
+                    None => {
+                        err(format!("expect failed (line {}): no text note control {}\n", st.line_no, name.as_str()).as_bytes());
+                        st.expect_total += 1;
+                        st.expect_failed += 1;
+                    }
+                });
+                break;
             }
             Step::Library(name,pen)=>{
                 let at=a.as_deref_mut().and_then(|a|crate::library::library_control_point(a,name.as_str()));

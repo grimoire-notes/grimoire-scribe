@@ -1,5 +1,7 @@
 # settings: status_mode=1
 # rust-only
+# settings: developer=1
+# (Developer mode on: Install from repository... is offered only with it, issue #426)
 # env: GRIMOIRE_PACKAGE_STORE_OFFLINE=1
 # copy: tests/fixtures/widgetpkg .
 # copy: tests/fixtures/package-store .

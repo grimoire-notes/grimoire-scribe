@@ -22,9 +22,9 @@ artifact, icon, screenshots and description. Opening a package shows its screens
 then Install downloads the manifest and artifact and runs the package manager's trust prompt,
 license prompt, digest checks and installer. The Store is also where installed packages are
 managed: its **Installed** tab lists every installed app and widget, an installed package's page has
-**Uninstall** (and **Update to** the newer version when the catalog has one), and the header's
-repository button installs a package that is not in the catalog from a GitHub repository
-(`user/repo`) or an HTTPS `.yaml` address. A package's own page, with its settings, is in the
+**Uninstall** (and **Update to** the newer version when the catalog has one), and, with **Developer
+mode** on (Settings > System, off by default), the header's repository button installs a package that
+is not in the catalog from a GitHub repository (`user/repo`) or an HTTPS `.yaml` address. A package's own page, with its settings, is in the
 package manager: **Manage apps...** at the foot of the **All apps** page opens it for apps, and
 **Manage widgets...** at the foot of a notebook's Widgets popup for widgets.
 
@@ -39,7 +39,25 @@ glyph. A catalog icon is an `.ico`, a PNG or a JPEG of at most 256 KiB, shown at
 side; a screenshot is a PNG or a JPEG of at most 8 MiB, kept at most 2,560 px a side. Grimoire's
 catalog is [grimoire-notes/package-store-contents](https://github.com/grimoire-notes/package-store-contents); the
 repository's README documents the format, and `tools/check.py` validates a catalog before it is
-published. A mirror can be used with `GRIMOIRE_PACKAGE_STORE_URL`.
+published. In the simulator and the tests a mirror can be used with `GRIMOIRE_PACKAGE_STORE_URL`;
+the Kindle's build reads no such override (2.4) and always asks Grimoire's catalog. The Store keeps the
+pictures and license texts it fetched in a cache of at most 1024 files and 64 MiB; the oldest go first.
+
+**The catalog is signed** (issue #426; [DESIGN.md](DESIGN.md), "Package and update provenance"). The Store
+fetches `index.json.sig` beside `index.json` and uses the catalog only when it carries the signature of
+one of the maintainers' keys built into Grimoire; otherwise it says "The Store's catalog is not signed by
+Grimoire's maintainers, so it was not used." Each catalog entry pins `sha256` (its artifact's) and
+`capabilities` (its manifest's), and an install whose manifest or artifact differs is refused; an entry
+without them is not listed. The catalog's `revoked` list withdraws a package or one build of it: a
+withdrawn package stops running and keeps its saved data until it is removed. A package installed from
+the Store is updated to the build the signed catalog lists, from the Store.
+
+**Consent.** The trust page shows the package's source and what it may do; for a package of the same id
+already installed, it also shows what changes (another source or author, an OLDER version, capabilities
+added or dropped) and what becomes of the saved data, which goes on only to an install from the same
+source. An update that changes the capabilities, the source or the author is never installed silently:
+Update all and the Updates page leave it for its own page. **Uninstall** asks whether to delete the
+saved data (the first choice) or keep it for a later install from the same source.
 
 Nothing is read from a cache on the way: each open and each Refresh asks the catalog's address
 with a query that is new every time (`?v=<time>`), and a manifest, an artifact and a license file
@@ -51,15 +69,20 @@ their files stay in `package-store/assets/` as they were first downloaded.
 ### Trying a package before it is published
 
 A package that is still being worked on need not be in the catalog, or installed by hand from its
-repository: clone the repository into `grimoire/packages/import/` (either into that folder itself,
-as `git clone URL .` does, or into a folder of its own) and opening the Store installs it. The folder
+repository: turn on **Developer mode** (Settings > System), clone the repository into
+`grimoire/packages/import/` (either into that folder itself, as `git clone URL .` does, or into a
+folder of its own), and open the Store: it offers the package on its trust page, its source "the
+packages/import folder on this Kindle (developer)", and installs it when you tap Install (Not now
+leaves it in the folder). With Developer mode off nothing in the folder is installed, and the Store
+says where to turn it on. The folder
 holds the `package.yaml` and the artifact it names, beside it, and an app's `.ico` when its
 `spec.icon` names one; the manifest's sizes and SHA-256 are checked as for any install, and the
 package then shows in the Launcher or the Widgets popup and in the Store's Installed tab.
 
 This happens each time the Store opens, and on Refresh, but only when the folder holds a newer
 version than the installed one, or the same version rebuilt (its `artifact.sha256` changed). Its
-state folder is kept, as an update's is. A folder older than the installed package is left alone.
+state folder is kept when the installed package came from the import folder too; a package of
+the same id installed from elsewhere does not pass its data to the import. A folder older than the installed package is left alone.
 What was imported, and what could not be, is said on a line under the Store's list, with the
 folder's name leading a failure's message. Nothing is published by this: the catalog entry is still
 what other people install.
@@ -146,7 +169,7 @@ The index is `packages/apps-index.json`:
 }
 ```
 
-An app's `state/` folder survives an update and a Remove that keeps state. `state/settings.json`
+An app's `state/` folder survives an update from the same source and a Remove that keeps it. `state/settings.json`
 belongs to the host (the values of the manifest's `settings` rows); put the app's own data in
 another file under `state/`.
 
@@ -365,6 +388,8 @@ http_error(ptr, cap) -> i32
 http_cancel()
 ```
 
+The request is made by the system's curl, started by its absolute path with none of Grimoire's
+environment (no proxy, CA bundle or library path of its own); an https address needs TLS 1.2 or later.
 `http_start` returns 0 when curl started, -1 for a bad argument or a failed start, -2 when the
 manifest lacks `network:http`, and -3 while another request is in flight. The method is 1 to 16
 ASCII letters, such as `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `HEAD`: lower case is read as

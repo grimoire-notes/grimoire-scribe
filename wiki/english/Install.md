@@ -30,10 +30,11 @@ notebooks and settings live there, under `/mnt/us/grimoire` on the Kindle.
 Copy the new `Grimoire.sh` over the old one; your notebooks and settings stay. Going back to an
 older version works the same way (see [Troubleshooting](Troubleshooting#moving-between-versions)).
 
-You can also update from the app: **Library > Settings > Updates** checks Grimoire's feed through
-KPM and installs a newer Grimoire. Grimoire closes, KPM installs it (its progress on the screen),
-and Grimoire starts again. Betas get betas and releases; a tap there switches to releases only. It
-needs KPM and Wi-Fi.
+You can also update from the app: **Library > Settings > Updates** checks for a newer Grimoire and
+installs it. From 2.4.0 on, it offers only a release signed by Grimoire's maintainers, and installs
+only the package that release names, checked byte for byte. Grimoire downloads it, closes, KPM
+installs it (its progress on the screen), and Grimoire starts again. Betas get betas and releases; a
+tap there switches to releases only. It needs KPM and Wi-Fi.
 
 ## Coming from Quire
 

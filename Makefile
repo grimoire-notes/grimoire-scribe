@@ -185,7 +185,7 @@ SIM_HOOKS := GRIMOIRE_WIFI_SCRIPT GRIMOIRE_HOST GRIMOIRE_PASSCODE GRIMOIRE_SIM_A
              GRIMOIRE_FONT_TEST_TRAP GRIMOIRE_FONT_TEST_DRAW_CRASH GRIMOIRE_FONT_MEM_AVAILABLE \
              GRIMOIRE_STATE GRIMOIRE_STATE_FREE_BYTES GRIMOIRE_FONT_GLYPH_US GRIMOIRE_FONT_TEST_SLOW \
              GRIMOIRE_PREVIEW_MS GRIMOIRE_PREVIEWS_MAX GRIMOIRE_EMPTY_TEST_BUSY \
-             GRIMOIRE_CAPS_PROBE GRIMOIRE_CAPS_NO_STATM
+             GRIMOIRE_CAPS_PROBE GRIMOIRE_CAPS_NO_STATM GRIMOIRE_HTTPD_HEAD_MS GRIMOIRE_HTTPD_SLOW_AFTER_MS
 # The scenarios tap by coordinates and check English text: they run in English whatever the
 # caller's LANG says (GRIMOIRE_LANG ranks first), unless a scenario's "# env:" line sets another.
 SCEN_LANG := GRIMOIRE_LANG=en
@@ -653,7 +653,7 @@ $(BUILD)/dist/source-date: FORCE
 FORCE:
 
 # KPM v2 accepts only numeric version triples; the builder preserves prerelease ordering.
-KPM_BASE_URL ?= https://github.com/ganten1998/grimoire-scribe/releases/download/v$(VERSION)
+KPM_BASE_URL ?= https://github.com/grimoire-notes/grimoire-scribe/releases/download/v$(VERSION)
 .PHONY: kpm-package kpm-check kopatch-check
 .PHONY: dist
 dist: kpm-package
@@ -668,6 +668,7 @@ kopatch-check:
 kpm-check: kpm-package
 	python3 -m unittest discover -s tests -p 'test_kpm.py' -v
 	python3 -I tests/test_update_sh.py
+	python3 -I tests/test_release_sig.py -v
 
 # Everything that can be verified without the Kindle: make rust-check (unit tests, every scripted
 # scenario, the languages, the share server against a real HTTP client, Live view, Bluetooth, the

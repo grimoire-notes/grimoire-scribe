@@ -7,6 +7,8 @@
 #
 # Environment:
 #   GRIMOIRE_HOST   ssh host of the Kindle (default: kindle, e.g. a ~/.ssh/config entry)
+#   GRIMOIRE_COOKIES  Wi-Fi mode: where this computer keeps Share's pairing (a curl cookie file; default:
+#                   ~/.config/grimoire/share-cookies). The first time, it asks for the code the Share screen shows.
 #   GRIMOIRE_OUT    where PDFs go (default: ~/Grimoire)
 #   GRIMOIRE_CACHE  rsync mirror of the raw notebooks (default: ~/Library/Caches/grimoire)
 set -eu
@@ -40,6 +42,8 @@ e.g. from KPM or KindleForge). Over USB networking the Kindle is typically reach
 
 Wi-Fi mode needs nothing on the Kindle beyond Grimoire: open Library > Share and pass the
 address it shows, e.g.  grimoire-pull --http 192.168.1.23
+The first time, type the code the Share screen shows (unless Settings > Share over Wi-Fi trusts
+the network); this computer stays paired after that.
 EOF
 }
 
@@ -60,8 +64,19 @@ if [ "$MODE" = http ]; then
     case "$HTTP" in *:*) ;; *) HTTP="$HTTP:8765" ;; esac
     command -v curl >/dev/null || { echo "grimoire-pull: needs curl" >&2; exit 1; }
     command -v python3 >/dev/null || { echo "grimoire-pull: needs python3 to read the listing" >&2; exit 1; }
-    LIST=$(curl -fsS --max-time 20 "http://$HTTP/api/list.json") || {
-        echo "grimoire-pull: cannot reach http://$HTTP (is Library > Share open on the Kindle?)" >&2
+    # Share pairs each browser once (Settings > Share over Wi-Fi): this computer's pairing is a cookie kept here.
+    JAR=${GRIMOIRE_COOKIES:-$HOME/.config/grimoire/share-cookies}
+    mkdir -p "$(dirname "$JAR")"
+    [ -f "$JAR" ] || { : > "$JAR"; chmod 600 "$JAR"; }
+    status=$(curl -sS -b "$JAR" --max-time 20 -o /dev/null -w '%{http_code}' "http://$HTTP/api/list.json") || status=000
+    if [ "$status" = 401 ]; then
+        [ -t 0 ] || { echo "grimoire-pull: Share asks for its code; run this in a terminal to type it" >&2; exit 1; }
+        printf 'Type the code shown on the Kindle: ' >&2
+        read -r code
+        curl -sS -b "$JAR" -c "$JAR" --max-time 20 -o /dev/null --data-urlencode "code=$code" "http://$HTTP/pair" || true
+    fi
+    LIST=$(curl -fsS -b "$JAR" --max-time 20 "http://$HTTP/api/list.json") || {
+        echo "grimoire-pull: cannot reach http://$HTTP (is Library > Share open on the Kindle, and the code right?)" >&2
         exit 1
     }
     # One record per notebook: folder, name, pdf url, png urls (space separated), joined by
@@ -80,12 +95,12 @@ for nb in d.get("notebooks", []):
         [ -n "$folder" ] && dir="$OUT/$folder"
         mkdir -p "$dir"
         echo "  ${folder:+$folder/}$name"
-        curl -fsS --max-time 300 -o "$dir/$name.pdf.part" "http://$HTTP$pdf" && mv "$dir/$name.pdf.part" "$dir/$name.pdf"
+        curl -fsS -b "$JAR" --max-time 300 -o "$dir/$name.pdf.part" "http://$HTTP$pdf" && mv "$dir/$name.pdf.part" "$dir/$name.pdf"
         if [ -n "$PNG" ]; then
             mkdir -p "$dir/$name"
             i=1
             for p in $pngs; do
-                curl -fsS --max-time 120 -o "$dir/$name/$(printf 'page-%03d.png' "$i")" "http://$HTTP$p"
+                curl -fsS -b "$JAR" --max-time 120 -o "$dir/$name/$(printf 'page-%03d.png' "$i")" "http://$HTTP$p"
                 i=$((i + 1))
             done
         fi

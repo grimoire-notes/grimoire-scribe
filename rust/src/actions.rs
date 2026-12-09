@@ -71,6 +71,12 @@ pub const SHORTCUT_QUICK_SIZE: i32 = 107;
 /// shortcuts.ini or gestures.ini as the Library's other actions are (105 to 107 are the size keys').
 pub const SHORTCUT_FILES: i32 = 108;
 pub const SHORTCUT_HOME: i32 = 109;
+/// Symmetry (2.4, issue #401): the next of its modes, off, left-right, top-bottom and four ways (lasso.rs
+/// SYMMETRY_), which a toast says; the tool picker's Symmetry row steps it too.
+pub const SHORTCUT_SYMMETRY: i32 = 110;
+/// Pixel art (2.4, issue #406): the pixel editor over the page, as the Stickers sheet's New pixel art opens it. No
+/// default key; bound by name (`pixel`). 110 is Symmetry's (issue #401).
+pub const SHORTCUT_PIXEL: i32 = 111;
 
 pub const SRC_KEY: u8 = 1;
 pub const SRC_PAD: u8 = 2;
@@ -195,7 +201,7 @@ const fn lr(label: Option<&'static str>, act: [i32; 2], icon: IconKind) -> Learn
     LearnRow { label, act, icon }
 }
 
-static K_EDITING: [LearnRow; 11] = [
+static K_EDITING: [LearnRow; 12] = [
     lr(None, [SHORTCUT_UNDO, 0], IconKind::Undo),
     lr(None, [SHORTCUT_REDO, 0], IconKind::Redo),
     lr(
@@ -211,12 +217,16 @@ static K_EDITING: [LearnRow; 11] = [
     lr(None,[SHORTCUT_SHAPE_HOLD,0],IconKind::Clock),
     lr(None,[SHORTCUT_SHAPE_LAST,0],IconKind::Grid),
     lr(None, [SHORTCUT_SELECT, 0], IconKind::Lasso),
+    // (2.4, #401: the group's twelfth row, GROUP_ROWS_MAX)
+    lr(None, [SHORTCUT_SYMMETRY, 0], IconKind::Copy),
 ];
 
 // TRANSLATORS: (Buttons sheet) the previous and next tool's buttons, in that order (as the other
 // rows, about 1100 px at 44 px in bold, with the buttons' names). They go through the pens on the panel.
 // TRANSLATORS: (Buttons sheet) the buttons that move the open tool picker's choice to its previous and
 // next pen (with it closed, they switch tools through all nine), in that order.
+// (The Shader, the Highlighter's tip since 2.4, #400, has no row: the Highlighter's picks it with its tip in use, and
+// tool:shader, which picks the Highlighter with that tip, is bound by name, as quick-size is.)
 static K_TOOLS: [LearnRow; 12] = [
     lr(
         None,
@@ -250,8 +260,8 @@ static K_TOOLS: [LearnRow; 12] = [
     ),
     lr(
         None,
-        [SHORTCUT_TOOL_BASE + TOOL_FOUNTAIN.0, 0],
-        IconKind::Fountain,
+        [SHORTCUT_TOOL_BASE + TOOL_SPRAY.0, 0],
+        IconKind::Spray,
     ),
     lr(
         None,
@@ -324,7 +334,7 @@ static K_INDEX: [LearnRow; 7] = [
     lr(None, [SHORTCUT_LINK_AREAS, 0], IconKind::Eye),
 ];
 
-static K_MENUS: [LearnRow; 9] = [
+static K_MENUS: [LearnRow; 10] = [
     lr(None, [SHORTCUT_TOOL_PICKER, 0], IconKind::Grid),
     lr(None, [SHORTCUT_PAPER, 0], IconKind::Paper),
     lr(None, [SHORTCUT_DISPLAY, 0], IconKind::Brightness),
@@ -334,6 +344,7 @@ static K_MENUS: [LearnRow; 9] = [
     lr(None, [SHORTCUT_CLOSE_MENU, 0], IconKind::Close),
     lr(None, [SHORTCUT_STATUS, 0], IconKind::Clock),
     lr(None, [SHORTCUT_STATUS_CORNER, 0], IconKind::Clock),
+    lr(None, [SHORTCUT_PIXEL, 0], IconKind::Grid),
 ];
 
 static K_SCREEN: [LearnRow; 10] = [
@@ -432,7 +443,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 83] = [
+pub static K_ACTIONS: [(&str, i32); 85] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -513,24 +524,28 @@ pub static K_ACTIONS: [(&str, i32); 83] = [
     ("quick-size", SHORTCUT_QUICK_SIZE),
     ("files", SHORTCUT_FILES),
     ("home", SHORTCUT_HOME),
+    ("symmetry", SHORTCUT_SYMMETRY),
+    ("pixel", SHORTCUT_PIXEL),
 ];
 
-/// The tools offered, by their action names (TOOL_PICKER: the retired fineliner's "tool:fineliner" is read as the
-/// Ink pen's, action_by_name).
-const TOOL_NAMES: [(&str, i32); TOOL_PICKER] = [
+/// The tools offered, by their action names: TOOL_PICKER's and the Shader's, the Highlighter's tip (2.4, #400:
+/// tool:shader picks the Highlighter with it). The retired fineliner's "tool:fineliner" is read as the Ink pen's, and
+/// the retired fountain pen's "tool:fountain" as the Calligraphy pen's (action_by_name).
+const TOOL_NAMES: [(&str, i32); TOOL_PICKER + 1] = [
     ("tool:pencil", SHORTCUT_TOOL_BASE),
     ("tool:mech", SHORTCUT_TOOL_BASE + 1),
     ("tool:ballpoint", SHORTCUT_TOOL_BASE + 2),
     ("tool:eraser", SHORTCUT_TOOL_BASE + 3),
     ("tool:highlighter", SHORTCUT_TOOL_BASE + 4),
-    ("tool:fountain", SHORTCUT_TOOL_BASE + 5),
     ("tool:marker", SHORTCUT_TOOL_BASE + 7),
     ("tool:charcoal", SHORTCUT_TOOL_BASE + 8),
     ("tool:calligraphy", SHORTCUT_TOOL_BASE + 9),
     ("tool:inkpen", SHORTCUT_TOOL_BASE + 10),
+    ("tool:spray", SHORTCUT_TOOL_BASE + 11),
+    ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 93] = [
+static ACTIONS: [ActionInfo; 96] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -587,12 +602,25 @@ static ACTIONS: [ActionInfo; 93] = [
         ActionKind::Cycle,
         SRC_ALL,
     ),
+    // (2.4, #400: the Highlighter with its Shader tip)
     ai(
-        SHORTCUT_TOOL_BASE + 5,
-        "tool:fountain",
-        nc_("tool", "Fountain pen"),
+        SHORTCUT_TOOL_BASE + 12,
+        "tool:shader",
+        nc_("tool", "Shader"),
         Some("tool"),
-        IconKind::Fountain,
+        IconKind::Shader,
+        GROUP_TOOLS,
+        0,
+        ActionKind::Cycle,
+        SRC_ALL,
+    ),
+    // (in the fountain pen's place: the retired fountain pen has no action of its own, action_by_name)
+    ai(
+        SHORTCUT_TOOL_BASE + 11,
+        "tool:spray",
+        nc_("tool", "Spray"),
+        Some("tool"),
+        IconKind::Spray,
         GROUP_TOOLS,
         0,
         ActionKind::Cycle,
@@ -715,13 +743,14 @@ static ACTIONS: [ActionInfo; 93] = [
         ActionKind::Momentary,
         SRC_BUTTONS_PEN,
     ),
+    // (Whole strokes, Precise and Area in turn since 2.4, issue #399: a cycle, no longer a toggle)
     nm(
         SHORTCUT_ERASER_MODE,
         "eraser-mode",
         n_("Eraser mode"),
         GROUP_EDITING,
         IconKind::None,
-        ActionKind::Toggle,
+        ActionKind::Cycle,
     ),
     nm(
         SHORTCUT_CLEAR_PAGE,
@@ -1267,6 +1296,18 @@ static ACTIONS: [ActionInfo; 93] = [
         SHORTCUT_HOME, "home", n_("Home"), None, IconKind::Home,
         GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
     ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) the next Symmetry mode:
+        // each stroke drawn again mirrored left to right, top to bottom, four ways, or not at all.
+        SHORTCUT_SYMMETRY, "symmetry", n_("Symmetry"), None, IconKind::Copy,
+        GROUP_EDITING, 0, ActionKind::Cycle, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (shortcuts and gestures lists, about 1100 px at 44 px in bold) on a page: opens the pixel
+        // editor, which draws a piece of pixel art cell by cell to save as a sticker or place on the page.
+        SHORTCUT_PIXEL, "pixel", n_("Pixel art"), None, IconKind::Grid,
+        GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
+    ),
 ];
 
 pub fn action_info(id: i32) -> Option<&'static ActionInfo> {
@@ -1277,6 +1318,8 @@ pub fn action_by_name(name: &str) -> i32 {
     if name == "status-mode" { return SHORTCUT_STATUS; } // retired display-mode binding
     if name == "index" { return SHORTCUT_INDEX_MAP; } // retired Index list binding: the Graph now
     if name == "tool:fineliner" { return SHORTCUT_TOOL_BASE + TOOL_INK_PEN.0; } // retired pen: the Ink pen took its place
+    // retired pen (2.4, #388): the Spray took its place in the picker, and the Calligraphy pen is the nib nearest it
+    if name == "tool:fountain" { return SHORTCUT_TOOL_BASE + TOOL_CALLIGRAPHY.0; }
     for &(n, id) in TOOL_NAMES.iter() {
         if n == name {
             return id;
@@ -1330,11 +1373,11 @@ static K_PLACES: &[(i32, u8)] = &[
     (SHORTCUT_TOOL_BASE + 2, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 3, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 4, PL_PAGE | PL_PENFEEL),
-    (SHORTCUT_TOOL_BASE + 5, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 7, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 8, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 9, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_TOOL_BASE + 10, PL_PAGE | PL_PENFEEL),
+    (SHORTCUT_TOOL_BASE + 11, PL_PAGE | PL_PENFEEL),
     (SHORTCUT_UNDO, PL_PAGE | PL_PAGES),
     (SHORTCUT_REDO, PL_PAGE | PL_PAGES),
     (SHORTCUT_PREV_PAGE, PL_PAGE | PL_PAGES | PL_LIBRARY),
@@ -1409,6 +1452,8 @@ pub fn app_place(a: &App) -> u8 {
     match a.scr {
         ScreenId::Library if crate::library::library_graph_shown(a) => PL_GRAPH,
         ScreenId::Library | ScreenId::Share | ScreenId::Calib => PL_LIBRARY,
+        // (a text note: its keys are its own, textnote_key; a shortcut that is not its key looks in the Library's)
+        ScreenId::Text => PL_LIBRARY,
         ScreenId::Penset => PL_PENFEEL,
         ScreenId::Editor if crate::library::library_settings_active(a) => PL_PAGE,
         ScreenId::Editor => crate::editor::editor_place(a),

@@ -73,12 +73,38 @@ fn request(method: &str, path: &str, extra: &str) -> Reply {
 fn get(path: &str) -> Reply {
     request("GET", path, "")
 }
+/// A form posted (urlencoded), with more header lines (`extra`, each ending in \r\n).
+fn post(path: &str, form: &str, extra: &str) -> Reply {
+    let raw = format!(
+        "POST {path} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n{extra}\r\n{form}",
+        port(),
+        form.len()
+    );
+    split(talk(raw.as_bytes()))
+}
+/// A request with a cookie (`name=value`).
+fn get_with(path: &str, cookie: &str) -> Reply {
+    request("GET", path, &format!("Cookie: {cookie}\r\n"))
+}
 fn split(all: Vec<u8>) -> Reply {
     let at = all.windows(4).position(|w| w == b"\r\n\r\n").map_or(all.len(), |i| i + 4);
     Reply { head: String::from_utf8_lossy(&all[..at]).into_owned(), body: all[at..].to_vec() }
 }
 fn has(hay: &str, needle: &str) -> bool {
     hay.contains(needle)
+}
+/// A page's body without its scripts' nonce (each answer makes its own, issue #422): two answers of one page are
+/// the same but for it.
+fn page_body(r: &Reply) -> String {
+    let t = r.text();
+    let mut out = String::new();
+    let mut rest = t.as_str();
+    while let Some(i) = rest.find("<script nonce=") {
+        out.push_str(&rest[..i + 14]);
+        rest = rest[i + 14..].trim_start_matches(|c: char| c.is_ascii_hexdigit());
+    }
+    out.push_str(rest);
+    out
 }
 /// (width, height) of a PNG's IHDR
 fn png_size(b: &[u8]) -> (u32, u32) {
@@ -168,24 +194,44 @@ fn the_index_lists_every_notebook_in_its_folder() {
     check!(has(&t, "rel=icon type=image/svg+xml") && has(&t, "rel=apple-touch-icon"));
     check!(has(&t, "</h1><p class=meta>3 notebooks on your Kindle</p>"));
     check!(has(&t, "<a class=big href='/all.zip'>Download everything (zip)</a>"));
+    // the folders are cards that open their own pages (issue #386), the newest notebook's
+    // thumbnail on each; their notebooks are on those pages, not here
+    check!(has(&t, "<h2>Folders</h2><div class=grid><div class=card><a href='/folder/Empty%20folder/'><div class=name>Empty folder</div></a><div class=meta>empty</div><div class=links><a href='/folder/Empty%20folder.zip'>ZIP</a></div></div>"));
+    // (the newest by its modified time, which counts seconds: two saved in the same second are both the newest, and
+    // the card may show either)
+    let last = b.three.modified.max(b.bare.modified);
+    let newest = [&b.three, &b.bare].into_iter().filter(|nb| nb.modified == last);
+    check!(newest.into_iter().any(|nb| has(&t, &format!("<div class=card><a href='/folder/Work%20%26%20%3CPlay%3E/'><img loading=lazy src='/nb/{}/thumb.png' alt=''><div class=name>Work &amp; &lt;Play&gt;</div></a><div class=meta>2 notebooks</div><div class=links><a href='/folder/Work%20%26%20%3CPlay%3E.zip'>ZIP</a></div></div>", nb.id))));
+    check!(has(&t, "<h2>Library</h2><div class=grid>"));
     check!(has(&t, &format!("<a href='/nb/{}'><img loading=lazy src='/nb/{}/thumb.png' alt=''></a>", b.plain.id, b.plain.id)));
     check!(has(&t, "<div class=name>Plain notebook</div>"));
-    // names are text, never markup
-    check!(has(&t, "&lt;b&gt;&quot;quoted&quot; &amp; &#39;single&#39;&lt;/b&gt; &lt;/script&gt;"));
-    check!(!has(&t, "<b>\"quoted\""));
-    check!(has(&t, "<h2>Work &amp; &lt;Play&gt; <a class=meta href='/folder/Work%20%26%20%3CPlay%3E.zip'>(zip)</a></h2>"));
-    check!(has(&t, "<h2>Empty folder <a class=meta href='/folder/Empty%20folder.zip'>(zip)</a></h2>"));
-    check!(has(&t, "<p class=meta>empty</p>"));
-    check!(has(&t, "3 pages"));
     check!(has(&t, "1 page &middot;"));
-    check!(has(&t, &format!("<a href='/nb/{}.pdf'>PDF</a><a href='/nb/{}.zip'>ZIP</a>", b.three.id, b.three.id)));
+    check!(!has(&t, &format!("/nb/{}.pdf", b.three.id)));
     check!(has(&t, &format!("<p class=meta style='margin-top:40px'>Grimoire {}</p>", GRIMOIRE_VERSION)));
     check!(has(&t, "window.GRIMOIRE_DOWNLOAD_WORDS=[\"Preparing PDF...\",\"Preparing PDF: {done} / {total} pages\""));
     check!(t.ends_with("</script></body></html>"));
     // the Gothic style's fonts (the next test asks for the Classic ones), and where their licenses are
     check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "/font/jersey10.ttf?v=") && has(&t, "<body class=gothic>"));
     check!(has(&t, "<style>/* The fonts' licenses: /font/licenses.txt */@font-face{"));
-    check!(get("/index.html").body == r.body);
+    check!(page_body(&get("/index.html")) == page_body(&r) && get("/index.html").body != r.body);
+
+    // a folder's page: back to the index, its name and zip, its notebooks
+    let f = get("/folder/Work%20%26%20%3CPlay%3E/");
+    check!(f.status() == "HTTP/1.0 200 OK");
+    check!(f.header("Content-Type") == Some("text/html; charset=utf-8"));
+    let t = f.text();
+    check!(has(&t, "<p><a href='/'>&larr; Back</a></p><h2>Work &amp; &lt;Play&gt; <a class=meta href='/folder/Work%20%26%20%3CPlay%3E.zip'>(zip)</a></h2><div class=grid>"));
+    // names are text, never markup
+    check!(has(&t, "&lt;b&gt;&quot;quoted&quot; &amp; &#39;single&#39;&lt;/b&gt; &lt;/script&gt;"));
+    check!(!has(&t, "<b>\"quoted\""));
+    check!(has(&t, "3 pages"));
+    check!(has(&t, &format!("<a href='/nb/{}.pdf'>PDF</a><a href='/nb/{}.zip'>ZIP</a>", b.three.id, b.three.id)));
+    check!(!has(&t, "<div class=name>Plain notebook</div>"));
+    check!(t.ends_with("</script></body></html>"));
+    check!(page_body(&get("/folder/Work%20%26%20%3CPlay%3E")) == page_body(&f));
+    check!(has(&get("/folder/Empty%20folder/").text(), "<div class=grid><p class=meta>empty</p></div>"));
+    check!(get("/folder/No%20such%20folder/").status().starts_with("HTTP/1.0 404"));
+    check!(get("/folder/").status().starts_with("HTTP/1.0 404"));
 }
 
 fn the_listing_is_json_for_scripts() {
@@ -226,7 +272,7 @@ fn the_studio_page_carries_its_notebook_as_json() {
     let r = get(&format!("/nb/{id}/studio"));
     check!(r.status() == "HTTP/1.0 200 OK");
     let t = r.text();
-    check!(has(&t, &format!("<script>window.GRIMOIRE_NB={{\"id\":\"{id}\",\"name\":\"\\u003cb\\u003e\\\"quoted\\\"")));
+    check!(has(&page_body(&r), &format!("<script nonce=>window.GRIMOIRE_NB={{\"id\":\"{id}\",\"name\":\"\\u003cb\\u003e\\\"quoted\\\"")));
     check!(has(&t, ",\"pages\":3,\"dpi\":300,\"version\":\""));
     check!(has(&t, "};window.GRIMOIRE_L10N={};</script><style>"));
     check!(has(&t, "<div id=studio><p class=meta>Loading the studio...</p></div>"));
@@ -409,12 +455,21 @@ fn refusals_and_the_words_they_use() {
     check!(raw("\r\n\r\n").text() == "bad request\n");
     let post = request("POST", "/", "");
     check!(post.status() == "HTTP/1.0 405 Method Not Allowed" && post.text() == "GET only\n");
+    for method in ["PUT", "DELETE", "OPTIONS", "PATCH"] {
+        check!(request(method, "/api/list.json", "").status() == "HTTP/1.0 405 Method Not Allowed");
+    }
     let evil = split(talk(b"GET / HTTP/1.0\r\nHost: evil.example.com\r\n\r\n"));
     check!(evil.status() == "HTTP/1.0 400 Bad Request" && evil.text() == "use the address shown on the Kindle\n");
     check!(split(talk(b"GET /api/list.json HTTP/1.0\r\nHost: localhost:8765\r\n\r\n")).status() == "HTTP/1.0 200 OK");
-    check!(split(talk(b"GET /api/list.json HTTP/1.0\r\nHost: [::1]:8080\r\n\r\n")).status() == "HTTP/1.0 200 OK");
+    // only the Kindle's own addresses (and localhost) by name: never an IPv6 literal, an address of no interface
+    // here, a port that is not one, or two Hosts (issue #422)
+    for host in ["[::1]:8080", "10.255.255.1", "127.0.0.1:x", "127.0.0.1:80:1", "", "evil.example:8765"] {
+        let r = split(talk(format!("GET /api/list.json HTTP/1.0\r\nHost: {host}\r\n\r\n").as_bytes()));
+        check!(r.status() == "HTTP/1.0 400 Bad Request" && r.text() == "use the address shown on the Kindle\n");
+    }
+    check!(split(talk(b"GET /api/list.json HTTP/1.0\r\nHost: 127.0.0.1\r\nHost: 127.0.0.1\r\n\r\n")).status() == "HTTP/1.0 403 Forbidden");
     check!(split(talk(b"GET /api/list.json HTTP/1.1\r\n\r\n")).status() == "HTTP/1.0 200 OK");
-    check!(split(talk(b"GET /api/list.json HTTP/1.0\nHost: 10.0.0.1\n\n")).status() == "HTTP/1.0 200 OK");
+    check!(split(talk(b"GET /api/list.json HTTP/1.0\nHost: 127.0.0.1\n\n")).status() == "HTTP/1.0 200 OK");
     check!(get("/nb/../x").text() == "bad path\n");
     check!(get("/nb/%2e%2e/x").text() == "bad path\n");
     check!(get("/nope").text() == "not found\n");
@@ -430,6 +485,23 @@ fn refusals_and_the_words_they_use() {
     check!(r.status() == "HTTP/1.0 400 Bad Request" && r.text() == "request too large\n");
     // a %xx that is not hex ends the path as a C string does
     check!(get("/nb/%zz").text() == "not found\n");
+    // a route's own words are spelled plainly (only a name it carries may be escaped): each route has one spelling
+    let (three, plain) = (b.three.id.as_str(), b.plain.id.as_str());
+    for p in [
+        "/%61ll.zip".to_string(),
+        "/all%2Ezip".to_string(),
+        "/%66older/Work.zip".to_string(),
+        "/folder/Work%2Ezip".to_string(),
+        format!("/nb/{three}%2Epdf"),
+        format!("/nb/{plain}.%7Aip"),
+        format!("/nb/{plain}/1%2Epng"),
+        format!("/nb/{plain}%2F1.png"),
+        format!("/n%62/{three}.pdf"),
+    ] {
+        let r = get(&p);
+        check!(r.status() == "HTTP/1.0 400 Bad Request" && r.text() == "bad path\n");
+    }
+    check!(get(&format!("/nb/{plain}/%31.png")).status() == "HTTP/1.0 200 OK");
 }
 
 fn the_server_counts_what_it_answers() {
@@ -456,8 +528,8 @@ fn a_second_owner_shares_the_server_and_the_last_one_stops_it() {
     check!(live.status() == "HTTP/1.0 200 OK");
     let t = live.text();
     check!(has(&t, "<h1 class=brand><svg class=bat") && has(&t, "Type the code shown on the Kindle:"));
-    check!(has(&t, "<form class=code action='/live/pair' method=get>") && !has(&t, "class=err"));
-    check!(get("/live/").body == live.body);
+    check!(has(&t, "<form class=code action='/live/pair' method=post>") && !has(&t, "class=err"));
+    check!(page_body(&get("/live/")) == page_body(&live));
     check!(has(&get("/live?e=wrong").text(), "<p class=err role=alert>That code is not the one on the Kindle.</p>"));
     check!(has(&get("/live?e=locked").text(), "Too many tries. Wait 30 seconds, then type the new code."));
     check!(!has(&get("/live?e=other").text(), "class=err"));
@@ -467,56 +539,192 @@ fn a_second_owner_shares_the_server_and_the_last_one_stops_it() {
     // Share alone: /live is a page that says Live view is off
     serving(HTTPD_SHARE);
     check!(has(&get("/live").text(), "Live view is off. On the Kindle, open Share and tap Live view."));
-    check!(get("/live/pair?code=123456").status() == "HTTP/1.0 404 Not Found");
+    check!(post("/live/pair", "code=123456", "").status() == "HTTP/1.0 404 Not Found");
     check!(get("/live/stream").status() == "HTTP/1.0 404 Not Found");
 }
 
 fn a_browser_pairs_with_the_code_and_gets_a_session() {
+    pair_reset();
     serving(HTTPD_LIVE);
     check!(pair_begin(PAIR_LIVE, (now_ms() / 1000) as i64) == 0);
     let code = pair_code();
     let wrong = if code == "000000" { "000001" } else { "000000" };
-    let r = get(&format!("/live/pair?code={wrong}"));
-    check!(r.status() == "HTTP/1.0 302 Found" && r.header("Location") == Some("/live?e=wrong") && r.header("Set-Cookie").is_none());
+    // a GET never pairs: the code in an address is the form again (issue #422)
+    let g = get(&format!("/live/pair?code={code}"));
+    check!(g.status() == "HTTP/1.0 303 See Other" && g.header("Location") == Some("/live") && g.header("Set-Cookie").is_none());
     check!(httpd_live_pairings() == 0);
+    let r = post("/live/pair", &format!("code={wrong}"), "");
+    check!(r.status() == "HTTP/1.0 303 See Other" && r.header("Location") == Some("/live?e=wrong") && r.header("Set-Cookie").is_none());
+    check!(httpd_live_pairings() == 0);
+    // a wrong code costs its address time: the next, right or not, is not looked at for 2 s
+    let w = post("/live/pair", &format!("code={code}"), "");
+    check!(w.header("Location") == Some("/live?e=wait") && w.header("Set-Cookie").is_none());
+    let said = get("/live?e=wait").text();
+    check!(has(&said, "<p class=err role=alert>Wait 2 seconds, then type the code again.</p>") || has(&said, "<p class=err role=alert>Wait 1 second, then type the code again.</p>"));
     // not paired: no stream
     check!(get("/live/stream").status() == "HTTP/1.0 401 Unauthorized");
     check!(get("/live/stream").text() == "pair first\n");
+    // another site's form is refused before its code is looked at
+    let other = post("/live/pair", &format!("code={code}"), "Origin: http://evil.example\r\n");
+    check!(other.status() == "HTTP/1.0 403 Forbidden" && other.header("Set-Cookie").is_none());
+    std::thread::sleep(Duration::from_millis(2100));
     // the code as it is shown, with its space
-    let shown = format!("{}%20{}", &code[..3], &code[3..]);
-    let ok = get(&format!("/live/pair?code={shown}"));
-    check!(ok.status() == "HTTP/1.0 302 Found" && ok.header("Location") == Some("/live"));
+    let shown = format!("{}+{}", &code[..3], &code[3..]);
+    let ok = post("/live/pair", &format!("code={shown}"), "");
+    check!(ok.status() == "HTTP/1.0 303 See Other" && ok.header("Location") == Some("/live"));
     let cookie = ok.header("Set-Cookie").unwrap_or("").to_string();
     check!(cookie.starts_with("grimoire_session=") && cookie.ends_with("; HttpOnly; SameSite=Strict; Path=/"));
     check!(httpd_live_pairings() == 1);
-    // the invitation is used up
-    check!(get(&format!("/live/pair?code={code}")).header("Location") == Some("/live?e=wrong"));
     let session = cookie.split(';').next().unwrap_or("").to_string();
     let viewer = split(talk(format!("GET /live HTTP/1.0\r\nHost: 127.0.0.1\r\nCookie: {session}\r\n\r\n").as_bytes()));
     check!(viewer.status() == "HTTP/1.0 200 OK");
     let t = viewer.text();
     check!(has(&t, "<div id=live><p class=meta>Connecting...</p></div>") && has(&t, "window.GRIMOIRE_LIVE_WORDS={\"connecting\":\"Connecting...\",\"reconnecting\":\"Reconnecting...\""));
+    check!(has(&t, "\"paused\":\"Paused while a password is typed on the Kindle\""));
     check!(has(&t, "\"old\":\"This browser cannot show Live view.\"};</script><template id=live-bat><svg class=bat"));
+    // its scripts carry the nonce the answer's policy names
+    let nonce = viewer.header("Content-Security-Policy").and_then(|c| c.split("'nonce-").nth(1)).and_then(|r| r.split('\'').next()).unwrap_or("").to_string();
+    check!(nonce.len() == 32 && t.matches("<script").count() == t.matches(&format!("<script nonce={nonce}>")).count());
     // paired, but Live view is not running (no live_start here)
     let stream = split(talk(format!("GET /live/stream HTTP/1.0\r\nHost: 127.0.0.1\r\nCookie: {session}\r\n\r\n").as_bytes()));
     check!(stream.status() == "HTTP/1.0 503 Service Unavailable" && stream.text() == "live view is off\n");
     let head = split(talk(format!("HEAD /live/stream HTTP/1.0\r\nHost: 127.0.0.1\r\nCookie: {session}\r\n\r\n").as_bytes()));
     check!(head.status() == "HTTP/1.0 400 Bad Request");
-    // the QR code's token pairs too, once
+    // the QR code's link opens a page that posts its token; the token pairs, once
     check!(pair_begin(PAIR_LIVE, (now_ms() / 1000) as i64) == 0);
     let token = pair_qr_token();
     check!(token.len() == 32);
-    check!(get(&format!("/live/pair?t={token}")).header("Location") == Some("/live"));
+    let page = get(&format!("/live/pair?t={token}"));
+    check!(page.status() == "HTTP/1.0 200 OK" && page.header("Set-Cookie").is_none());
+    check!(has(&page.text(), "<form id=pair action='/live/pair' method=post>") && has(&page.text(), &format!("name=t value='{token}'")));
+    check!(httpd_live_pairings() == 1);
+    let q = post("/live/pair", &format!("t={token}"), "");
+    check!(q.header("Location") == Some("/live") && q.header("Set-Cookie").is_some_and(|c| c.starts_with("grimoire_session=")));
     check!(httpd_live_pairings() == 2);
-    // five wrong codes lock the pairing for a while
-    check!(pair_begin(PAIR_LIVE, (now_ms() / 1000) as i64) == 0);
-    for _ in 0..4 {
-        check!(get("/live/pair?code=abc").header("Location") == Some("/live?e=wrong"));
-    }
-    check!(get("/live/pair?code=abc").header("Location") == Some("/live?e=locked"));
-    check!(get("/live/pair").header("Location") == Some("/live?e=locked"));
+    // the invitation is used up (and the wrong credential costs this address time again)
+    check!(post("/live/pair", &format!("t={token}"), "").header("Location") == Some("/live?e=wrong"));
+    check!(post("/live/pair", &format!("code={code}"), "").header("Location") == Some("/live?e=wait"));
+    // a form too long is refused whole
+    let long = post("/live/pair", &format!("code=1&x={}", "a".repeat(1100)), "");
+    check!(long.status() == "HTTP/1.0 413 Content Too Large");
     pair_reset();
     httpd_release(HTTPD_LIVE);
+}
+
+fn share_asks_each_browser_for_the_code_once() {
+    pair_reset();
+    serving(HTTPD_SHARE);
+    httpd_share_forget();
+    httpd_share_pairing(true);
+    let b = books();
+    // before pairing: the pages are the pairing page (401), which comes back to them; everything else 401
+    let page = get(&format!("/nb/{}?p=2", b.plain.id));
+    check!(page.status() == "HTTP/1.0 401 Unauthorized" && has(&page.text(), "<form class=code action='/pair' method=post>"));
+    check!(has(&page.text(), &format!("<input type=hidden name=next value='/nb/{}?p=2'>", b.plain.id)));
+    check!(has(&page.text(), "Each browser needs the code once."));
+    for path in ["/api/list.json".to_string(), format!("/nb/{}.pdf", b.plain.id), format!("/nb/{}/1.png", b.plain.id), "/all.zip".to_string()] {
+        let r = get(&path);
+        check!(r.status() == "HTTP/1.0 401 Unauthorized" && r.text() == "pair first\n");
+    }
+    check!(get("/font/jersey10.ttf").status() == "HTTP/1.0 200 OK" && get("/icon.svg").status() == "HTTP/1.0 200 OK");
+    // a GET never pairs
+    check!(pair_begin(PAIR_SEND, (now_ms() / 1000) as i64) == 0);
+    let code = pair_code();
+    let g = get(&format!("/pair?code={code}"));
+    check!(g.status() == "HTTP/1.0 200 OK" && g.header("Set-Cookie").is_none());
+    // the code pairs this browser, and goes back to the page it came from; a page to go back to elsewhere, or with
+    // a line break in it, is "/"
+    let ok = post("/pair", &format!("code={code}&next=%2Fnb%2F{}%3Fp%3D2", b.plain.id), "");
+    check!(ok.status() == "HTTP/1.0 303 See Other" && ok.header("Location") == Some(&format!("/nb/{}?p=2", b.plain.id)[..]));
+    let cookie = ok.header("Set-Cookie").unwrap_or("").to_string();
+    check!(cookie.starts_with("grimoire_share=") && cookie.ends_with("; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000"));
+    check!(httpd_share_pairings() >= 1);
+    let session = cookie.split(';').next().unwrap_or("").to_string();
+    check!(get_with("/api/list.json", &session).status() == "HTTP/1.0 200 OK");
+    check!(get_with(&format!("/nb/{}/1.png?f=8", b.plain.id), &session).status() == "HTTP/1.0 200 OK");
+    // a cookie of Live view's is not Share's, nor one made up
+    check!(get_with("/api/list.json", &session.replace("grimoire_share", "grimoire_session")).status() == "HTTP/1.0 401 Unauthorized");
+    check!(get_with("/api/list.json", "grimoire_share=0123456789abcdef0123456789abcdef").status() == "HTTP/1.0 401 Unauthorized");
+    // kept by a digest, never the cookie itself
+    let kept = std::fs::read_to_string(format!("{}/share-browsers.ini", ROOT.get().unwrap())).unwrap_or_default();
+    let tok = session.split('=').nth(1).unwrap_or("x");
+    check!(kept.lines().any(|l| l.starts_with("browser ") && l.contains(" 127.0.0.1 ")) && !kept.contains(tok));
+    check!(httpd_share_browsers().len() == 1);
+    // Forget: the browser pairs again
+    httpd_share_forget();
+    check!(httpd_share_browsers().is_empty());
+    check!(get_with("/api/list.json", &session).status() == "HTTP/1.0 401 Unauthorized");
+    // a page to go back to is a path on this server, printable: never another site, never a line break
+    check!(pair_begin(PAIR_SEND, (now_ms() / 1000) as i64) == 0);
+    let qr = pair_qr_token();
+    let r = post("/pair", &format!("t={qr}&next=%2Fa%0D%0ASet-Cookie%3A%20x%3D1"), "");
+    check!(r.status() == "HTTP/1.0 303 See Other" && r.header("Location") == Some("/"));
+    check!(r.head.matches("Set-Cookie").count() == 1 && !r.head.contains("x=1"));
+    check!(pair_begin(PAIR_SEND, (now_ms() / 1000) as i64) == 0);
+    let r = post("/pair", &format!("t={}&next=%2F%2Fevil.example%2F", pair_qr_token()), "");
+    check!(r.header("Location") == Some("/"));
+    // a wrong code goes back to the form with the page to go back to
+    check!(pair_begin(PAIR_SEND, (now_ms() / 1000) as i64) == 0);
+    let wrong = if pair_code() == "000000" { "000001" } else { "000000" };
+    let r = post("/pair", &format!("code={wrong}&next=%2Fall.zip"), "");
+    check!(r.header("Location") == Some("/pair?e=wrong&next=%2Fall.zip") && r.header("Set-Cookie").is_none());
+    check!(has(&get("/pair?e=wrong").text(), "That code is not the one on the Kindle."));
+    // a trusted network: no code, the pairing page goes on
+    httpd_share_pairing(false);
+    check!(get("/api/list.json").status() == "HTTP/1.0 200 OK");
+    let t = get("/pair?next=%2Fall.zip");
+    check!(t.status() == "HTTP/1.0 303 See Other" && t.header("Location") == Some("/all.zip"));
+    pair_reset();
+}
+
+#[cfg(feature = "sim")]
+fn a_request_too_slow_to_come_in_is_dropped() {
+    // (10 s on the Kindle; the simulator's runs may shorten it)
+    std::env::set_var("GRIMOIRE_HTTPD_HEAD_MS", "300");
+    let limit = Duration::from_millis(300);
+    let mut s = TcpStream::connect(("127.0.0.1", port() as u16)).unwrap();
+    s.set_nonblocking(true).unwrap();
+    s.write_all(b"GET /api/list.json HTTP/1.0\r\nX-Slow: a").unwrap();
+    let t0 = Instant::now();
+    let mut buf = [0u8; 256];
+    let mut closed = false;
+    let mut got = 0;
+    while t0.elapsed() < limit + Duration::from_secs(3) {
+        httpd_poll();
+        // a byte now and then, never the end of the head
+        if t0.elapsed().as_millis() % 50 == 0 {
+            let _ = s.write_all(b"a");
+        }
+        match s.read(&mut buf) {
+            Ok(0) => {
+                closed = true;
+                break;
+            }
+            Ok(n) => got += n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(1)),
+            Err(_) => {
+                closed = true;
+                break;
+            }
+        }
+    }
+    check!(closed && got == 0 && t0.elapsed() >= limit);
+    std::env::remove_var("GRIMOIRE_HTTPD_HEAD_MS");
+}
+
+#[cfg(feature = "sim")]
+fn a_download_without_room_for_its_spool_still_arrives() {
+    // Below the storage's floor (and a spool's growth), no spool: the download is counted, then made into the
+    // connection, the same bytes and length.
+    let b = books();
+    let path = format!("/nb/{}.pdf", b.three.id);
+    let spooled = get(&path);
+    std::env::set_var("GRIMOIRE_UPLOAD_FREE_BYTES", (grimoire::fsview::FS_FREE_FLOOR + (4 << 20) - 1).to_string());
+    let tight = get(&path);
+    std::env::remove_var("GRIMOIRE_UPLOAD_FREE_BYTES");
+    check!(tight.status() == "HTTP/1.0 200 OK" && tight.body.starts_with(b"%PDF-"));
+    check!(tight.header("Content-Length").and_then(|v| v.parse::<usize>().ok()) == Some(tight.body.len()));
+    check!(tight.body.len() == spooled.body.len());
 }
 
 fn the_listening_socket_is_the_servers() {
@@ -645,6 +853,8 @@ fn test_httpd() {
     make_books();
     ui_set_theme(UiTheme::Gothic);
     serving(HTTPD_SHARE);
+    // (a trusted network for the routes' checks: share_asks_each_browser_for_the_code_once pairs)
+    httpd_share_pairing(false);
     run!(the_index_lists_every_notebook_in_its_folder);
     run!(the_listing_is_json_for_scripts);
     run!(a_notebook_page_shows_one_page_and_clamps_the_entry);
@@ -682,6 +892,11 @@ fn test_httpd() {
     serving(HTTPD_SHARE);
     run!(a_second_owner_shares_the_server_and_the_last_one_stops_it);
     run!(a_browser_pairs_with_the_code_and_gets_a_session);
+    run!(share_asks_each_browser_for_the_code_once);
+    #[cfg(feature = "sim")]
+    run!(a_request_too_slow_to_come_in_is_dropped);
+    #[cfg(feature = "sim")]
+    run!(a_download_without_room_for_its_spool_still_arrives);
     run!(the_listening_socket_is_the_servers);
     run!(addresses_come_wi_fi_first);
     #[cfg(feature = "sim")]

@@ -92,6 +92,11 @@ png = "=0.18.1"
 # fails if a build would ever take it, and tests/test_sec_invariants.rs holds the lock, this pin and that
 # ban together.
 skrifa = "=0.46.2"
+# Signed catalogs, updates and revocations (issue #426, DESIGN.md "Package and update provenance"): Ed25519
+# verification against the maintainers' keys built in (src/maintainer_keys.txt). ed25519-compact is pure Rust
+# with its own SHA-512 and, without its default features (random keys, PEM, X25519), no dependency at all.
+# Pinned exactly; 2.6.1 was published 2026-11-07.
+ed25519-compact = { version = "=2.6.1", default-features = false }
 
 [build-dependencies]
 cc = "1"

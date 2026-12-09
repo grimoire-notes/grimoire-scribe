@@ -33,7 +33,8 @@ const ICONS: [IconKind; IconKind::COUNT - 1] = [
     IconKind::Hourglass, IconKind::Font, IconKind::Ban, IconKind::Files, IconKind::Image, IconKind::Pdf,
     IconKind::FileOther, IconKind::LinkOff, IconKind::Sort, IconKind::FolderOpen, IconKind::Home,
     IconKind::Calculator, IconKind::Package, IconKind::Calendar, IconKind::Agenda,
-    IconKind::Browser, IconKind::Wifi, IconKind::Bluetooth, IconKind::Keyboard,
+    IconKind::Browser, IconKind::Wifi, IconKind::Bluetooth, IconKind::Keyboard, IconKind::Spray,
+    IconKind::Shader,
 ];
 
 fn slider_snap() {
@@ -311,7 +312,7 @@ fn toasts_fit_the_live_view_layer() {
 fn every_hold_reads_hold_ms() {
     check!(HOLD_MS == 600);
     let sites: [(&str, &str, usize); 6] = [
-        ("editor.rs", include_str!("../src/editor.rs"), 3), // a link's card, a Links bar row's card, the toolbar's +
+        ("editor.rs", include_str!("../src/editor.rs"), 4), // a link's card, a Links bar row's card, the toolbar's +, a saved pen
         ("editor/select.rs", include_str!("../src/editor/select.rs"), 1), // the paste (the finger lasso is editor.rs's link hold)
         ("library.rs", include_str!("../src/library.rs"), 2), // a Buttons or Gestures row
         ("pagesview.rs", include_str!("../src/pagesview.rs"), 4), // New page and a tile, at the tick and the lift

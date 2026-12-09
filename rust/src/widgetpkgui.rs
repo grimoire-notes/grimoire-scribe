@@ -17,6 +17,7 @@ const H_INSTALL: i32 = 100;
 const H_BACK: i32 = 101;
 const H_REMOVE: i32 = 102;
 const H_REMOVE_YES: i32 = 103;
+const H_REMOVE_KEEP: i32 = 104;
 const H_TRUST: i32 = 105;
 const H_LICENSE_YES: i32 = 106;
 const H_UPDATE: i32 = 108;
@@ -156,6 +157,13 @@ pub struct WidgetPkgUi {
     update_ok: i32,
     update_failed: i32,
     update_note: String,
+    /// Update all: the updates passed over because they change the package's permissions, source or author (each
+    /// asks on its own trust page, from the package's Check for updates)
+    update_asks: i32,
+    /// Settings > System > Developer mode, as the page opened: Install from repository... is offered only with it
+    pub developer: bool,
+    /// what the trust page says of the install on offer (pkgtrust.rs `consent_lines`)
+    pub consent: Vec<String>,
     /// the page's rect, for feedback and redraw
     pub rect: Rect,
 }
@@ -226,8 +234,11 @@ fn pkg_settings_clear(kind: PkgKind, id: &str) -> i32 {
 /// Settings opened over the notebook (editor.rs), the All apps page's Manage apps... over that page
 /// (library.rs). Its Back from the list comes back to what is under it.
 pub fn packages_ui_open(a: &mut App, kind: PkgKind) {
+    a.pkg.developer = a.settings.developer;
     let ui = &mut a.pkg;
     ui.open = true;
+    ui.consent.clear();
+    ui.update_asks = 0;
     ui.kind = kind;
     ui.view = PkgView::List;
     ui.status.clear();
@@ -555,6 +566,7 @@ fn begin_update_all(ui: &mut WidgetPkgUi) {
     ui.update_pos = 0;
     ui.update_ok = 0;
     ui.update_failed = 0;
+    ui.update_asks = 0;
     ui.update_note.clear();
     ui.selected = None;
     ui.view = PkgView::Busy;
@@ -581,7 +593,7 @@ fn update_all_next(ui: &mut WidgetPkgUi) {
 }
 
 fn update_all_done(ui: &mut WidgetPkgUi) {
-    let (ok, failed) = (ui.update_ok, ui.update_failed);
+    let (ok, failed, asks) = (ui.update_ok, ui.update_failed, std::mem::take(&mut ui.update_asks));
     let note = std::mem::take(&mut ui.update_note);
     ui.update_all = false;
     ui.update_queue.clear();
@@ -601,6 +613,13 @@ fn update_all_done(ui: &mut WidgetPkgUi) {
     } else {
         format!("Updated {ok} {} package{}; {failed} failed.", ui.kind.plural_plural(), if ok == 1 { "" } else { "s" })
     };
+    if asks > 0 {
+        let mut more = String::new();
+        // TRANSLATORS: the Packages page's note after Update all (one or two lines, about 1500 px at 30 px), after
+        // what was updated: %d updates change a package's permissions, source or author and were not installed.
+        csnprintf!(&mut more, 300, tr("%d need your approval: open each and tap Check for updates."), asks);
+        ui.status = if ok == 0 && failed == 0 { more } else { format!("{} {more}", ui.status) };
+    }
 }
 
 fn after_manifest(ui: &mut WidgetPkgUi, data: &[u8], a: &App, manifest_url: &str) {
@@ -647,6 +666,21 @@ fn after_manifest(ui: &mut WidgetPkgUi, data: &[u8], a: &App, manifest_url: &str
             update_all_next(ui);
             return;
         }
+        let source = if ui.input.is_empty() { manifest_url.to_string() } else { ui.input.clone() };
+        if crate::packagestore::store_source(&source) {
+            if let Err(e) = crate::packagestore::store_pins_hold(&p) {
+                ui.update_failed += 1;
+                ui.update_note = e;
+                update_all_next(ui);
+                return;
+            }
+        }
+        // (an update that changes the permissions, the source or the author is not installed unattended)
+        if crate::pkgtrust::changes(ui.kind.kind_sentence(), &p.id, &p.capabilities, &p.author, &p.version, &source).needs_consent() {
+            ui.update_asks += 1;
+            update_all_next(ui);
+            return;
+        }
         ui.license_url = p.license_url.clone();
         ui.artifact_url = artifact.clone();
         ui.manifest_url = manifest_url.to_string();
@@ -670,6 +704,16 @@ fn after_manifest(ui: &mut WidgetPkgUi, data: &[u8], a: &App, manifest_url: &str
             }
         }
     }
+    let source = if ui.input.is_empty() { manifest_url.to_string() } else { ui.input.clone() };
+    if crate::packagestore::store_source(&source) {
+        if let Err(e) = crate::packagestore::store_pins_hold(&p) {
+            ui.error = e;
+            ui.view = PkgView::Error;
+            return;
+        }
+    }
+    let changes = crate::pkgtrust::changes(ui.kind.kind_sentence(), &p.id, &p.capabilities, &p.author, &p.version, &source);
+    ui.consent = consent_lines(&changes, &p.capabilities, &source);
     ui.license_candidates = manifest_license_candidates(manifest_url, &p);
     ui.license_try = 0;
     ui.license_required = !p.license_url.is_empty();
@@ -999,7 +1043,7 @@ fn do_tap(a: &mut App, h: Hit) {
         H_NEXT => ui.page += 1,
         H_SETTINGS_PREV => ui.setting_page = (ui.setting_page - 1).max(0),
         H_SETTINGS_NEXT => ui.setting_page += 1,
-        H_INSTALL => {
+        H_INSTALL if ui.developer => {
             ui.view = PkgView::Install;
             ui.error.clear();
             keyboard_open(&mut ui.kb, tr(ui.kind.repository_title()), b"");
@@ -1099,9 +1143,9 @@ fn do_tap(a: &mut App, h: Hit) {
             }
         }
         H_REMOVE => ui.view = PkgView::Remove,
-        H_REMOVE_YES => {
+        H_REMOVE_YES | H_REMOVE_KEEP => {
             if let Some(id) = ui.selected.clone() {
-                match pkg_remove(ui.kind, &id, true) {
+                match pkg_remove(ui.kind, &id, h.id == H_REMOVE_KEEP) {
                     Ok(()) => {
                         // An open frame or app goes with its package.
                         if ui.kind == PkgKind::Widget {
@@ -1314,7 +1358,9 @@ pub fn packages_ui_draw(a: &mut App) {
     match ui.view {
         PkgView::List => {
             let n = ui.items.len();
-            let actions = 2 + n;
+            // (Install from repository... is a Developer mode row)
+            let fixed = if ui.developer { 2 } else { 1 };
+            let actions = fixed + n;
             let rows_area = Rect { x: content.x, y: content.y, w: content.w, h: bottom - content.y };
             let list = ui_row_page(rows_area, actions, ui.page, crate::globalui::gui_row_h(), ui_px(74.0));
             ui.page = list.page;
@@ -1325,16 +1371,16 @@ pub fn packages_ui_draw(a: &mut App) {
                     let row = Row::new(IconKind::Update, tr("Update all"));
                     ui_row(c, *rr, &row);
                     hits_add(&mut ui.hits, *rr, H_UPDATE_ALL, 0);
-                } else if k == 1 {
+                } else if k == 1 && ui.developer {
                     let row = Row::new(IconKind::Download, tr("Install from repository..."));
                     ui_row(c, *rr, &row);
                     hits_add(&mut ui.hits, *rr, H_INSTALL, 0);
-                } else if let Some(it) = ui.items.get(k - 2) {
+                } else if let Some(it) = ui.items.get(k - fixed) {
                     let label = labeled(&it.name, &it.version);
                     let icon = package_icon(ui.kind, it);
                     let row = Row::new(IconKind::None, &label);
                     ui_row_app_icon(c, *rr, &row, &icon);
-                    hits_add(&mut ui.hits, *rr, H_ROW, (k - 2) as i32);
+                    hits_add(&mut ui.hits, *rr, H_ROW, (k - fixed) as i32);
                 }
             }
             ui_row_pager(c, &list);
@@ -1388,6 +1434,12 @@ pub fn packages_ui_draw(a: &mut App) {
                 body_text(c, Rect { x: content.x, y, w: content.w, h: ui_px(46.0) }, &line);
                 y += ui_px(48.0);
             }
+            if crate::pkgtrust::package_withdrawn(&it) {
+                // TRANSLATORS: a package's page on the Packages page, when the Store's signed catalog withdrew the
+                // installed build (wraps, about 1500 px at 40 px).
+                body_text(c, Rect { x: content.x, y, w: content.w, h: ui_px(100.0) }, tr("Withdrawn by the Package Store: it no longer runs. Its saved data is kept until you remove it."));
+                y += ui_px(100.0);
+            }
             if !ui.status.is_empty() {
                 // Its own row above the actions: the buttons used to start inside this text.
                 body_text(c, Rect { x: content.x, y, w: content.w, h: ui_px(70.0) }, &ui.status);
@@ -1418,10 +1470,15 @@ pub fn packages_ui_draw(a: &mut App) {
         }
         PkgView::Trust => {
             let m = ui.manifest.clone().unwrap_or_default();
+            let mut head = String::new();
+            csnprintf!(&mut head, 600, "%s by %s, version %s.", &m.name, &m.author, &m.version);
+            body_text(c, Rect { x: content.x, y: content.y, w: content.w, h: ui_px(100.0) }, &head);
+            // Where it comes from, what it may do and what it changes of what is installed (pkgtrust.rs).
+            let y = crate::pkgtrust::consent_draw(c, Rect { x: content.x, y: content.y + ui_px(110.0), w: content.w, h: ui_px(560.0) }, &ui.consent) + ui_px(20.0);
             let mut text = String::new();
-            csnprintf!(&mut text, 1000, "%s by %s, version %s.\n\nYou MUST trust the author of this package. Grimoire does not review, vet, or verify %s code and is not responsible for any damage, data loss, or malfunction caused by installing or running it.", &m.name, &m.author, &m.version, if ui.kind == PkgKind::App { "app" } else { "widget" });
-            body_text(c, Rect { x: content.x, y: content.y, w: content.w, h: ui_px(520.0) }, &text);
-            draw_actions(c, ui, Rect { x: content.x, y: content.y, w: content.w, h: bottom - content.y }, content.y + ui_px(560.0), &[
+            csnprintf!(&mut text, 1000, "You MUST trust the author of this package. Grimoire does not review, vet, or verify %s code and is not responsible for any damage, data loss, or malfunction caused by installing or running it.", if ui.kind == PkgKind::App { "app" } else { "widget" });
+            body_text(c, Rect { x: content.x, y, w: content.w, h: ui_px(330.0) }, &text);
+            draw_actions(c, ui, Rect { x: content.x, y: content.y, w: content.w, h: bottom - content.y }, y + ui_px(350.0), &[
                 (tr("I trust this author, continue"), IconKind::Download, H_TRUST),
             ]);
         }
@@ -1532,10 +1589,15 @@ pub fn packages_ui_draw(a: &mut App) {
         PkgView::Remove => {
             let name = ui.items.iter().find(|x| Some(&x.id) == ui.selected.as_ref()).map(|x| x.name.clone()).unwrap_or_default();
             let what = if ui.kind == PkgKind::App { "app" } else { "widget" };
-            let text = format!("Remove {name}? Its {what} is closed and its files are deleted. Your layout is kept.");
-            body_text(c, Rect { x: content.x, y: content.y, w: content.w, h: ui_px(200.0) }, &text);
-            draw_actions(c, ui, Rect { x: content.x, y: content.y, w: content.w, h: bottom - content.y }, content.y + ui_px(230.0), &[
-                (tr("Remove"), IconKind::Close, H_REMOVE_YES),
+            let text = format!("Remove {name}? Its {what} is closed and its files are deleted. Its saved data (its settings and what it stored) is deleted too, unless you keep it. Your layout is kept.");
+            body_text(c, Rect { x: content.x, y: content.y, w: content.w, h: ui_px(260.0) }, &text);
+            // Delete first, the default; keeping the data is chosen by name; Back cancels.
+            draw_actions(c, ui, Rect { x: content.x, y: content.y, w: content.w, h: bottom - content.y }, content.y + ui_px(290.0), &[
+                // TRANSLATORS: the Packages page's Remove choices (rows of about 1400 px at 44 px): remove the package
+                // and its saved data (the default), or remove it and keep its saved data for a later install from
+                // the same source.
+                (tr("Remove and delete its data"), IconKind::Close, H_REMOVE_YES),
+                (tr("Remove, keep its data"), IconKind::Close, H_REMOVE_KEEP),
             ]);
         }
         PkgView::Error => {
@@ -1565,6 +1627,7 @@ pub fn packages_ui_control_point(ui: &WidgetPkgUi, name: &str) -> Option<(f32, f
         "qr" => H_QR,
         "remove" => H_REMOVE,
         "remove-yes" => H_REMOVE_YES,
+        "remove-keep" => H_REMOVE_KEEP,
         "update" => H_UPDATE,
         "settings" => H_SETTINGS,
         "settings-reset" => H_SETTINGS_RESET,
@@ -1632,10 +1695,11 @@ mod tests {
         let ordinary = fetched(&mut a, "name: Test\nhello\n");
         assert_eq!(ordinary, "`hello` is not a key and a value");
         assert!(drawn(&mut a, &ordinary) != drawn(&mut a, &ordinary[..ordinary.len() - 1]), "an ordinary error");
-        // A line of 99,000 bytes, of characters of one, two, three and four bytes: the error quotes it whole, and the
-        // view shows the error's first `n` bytes, the most that are at most 256 and end between two characters.
+        // A line of 3,960 bytes (within the manifest reader's YAML_LINE_MAX), of characters of one, two, three and four
+        // bytes: the error quotes it whole, and the view shows the error's first `n` bytes, the most that are at most
+        // 256 and end between two characters.
         for (ch, n) in [("a", 256), ("\u{e9}", 255), ("\u{20ac}", 256), ("\u{1d11e}", 253)] {
-            let line = ch.repeat(99_000 / ch.len());
+            let line = ch.repeat(3_960 / ch.len());
             let error = fetched(&mut a, &format!("name: Test\n{line}\n"));
             assert!(error == format!("`{line}` is not a key and a value"), "{ch}: {} bytes", error.len());
             let shown = drawn(&mut a, &error);

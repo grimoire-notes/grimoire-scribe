@@ -109,8 +109,18 @@ const TOOLS: [ToolKind; 11] = [
     TOOL_MARKER,
     TOOL_CHARCOAL,
     TOOL_CALLIGRAPHY,
-    ToolKind(12),
+    C_UNKNOWN,
 ];
+
+/// A tool id no tool has, which the C build probed as its 12, as unknown to it as all past its ten. Since 2.4 12 is
+/// the Shader (issue #400), so the probe passes 13, unknown to every build, and the hash lines name it 12, as the
+/// fixture does: c_id.
+const C_UNKNOWN: ToolKind = ToolKind(13);
+
+/// The id the C build's hash lines give tool t.
+fn c_id(t: ToolKind) -> i32 {
+    if t == C_UNKNOWN { 12 } else { t.0 }
+}
 
 /// The C build's picker order, which the fixture hashed: the build's own but for the Ink pen (2.3), which took the
 /// fineliner's place and which the C never had.
@@ -164,6 +174,11 @@ fn scenario(out: &mut String, ti: usize, var: i32, dpi: f32, mode: i32, rep: u32
     let paper: Rc<Vec<u8>> = Rc::new(make_paper());
     let mut b = BrushState::default();
     brush_begin(&mut b, t, &p, 0xC0FFEE + ti as u32 + rep, dpi);
+    // (the tip the C build drew each tool with: the marker's first, its new strokes having real ink since 2.4)
+    if t == TOOL_MARKER {
+        b.tip = TIP_FIRST;
+        b.solid = ink_edges() == InkEdges::Solid && brush_ink_solid(t, TIP_FIRST, &p, 0);
+    }
     if mode == 2 {
         brush_set_erase(&mut b, None, 0, 0, 0);
     }
@@ -199,9 +214,9 @@ fn scenario(out: &mut String, ti: usize, var: i32, dpi: f32, mode: i32, rep: u32
     h = fnv_f(h, b.nib_c);
     h = fnv_f(h, b.nib_s);
     if rep != 0 {
-        out.push_str(&format!("stroke t{} v{} dpi{} m{} r{} {:016x}\n", t.0, var, dpi as i32, mode, rep, h));
+        out.push_str(&format!("stroke t{} v{} dpi{} m{} r{} {:016x}\n", c_id(t), var, dpi as i32, mode, rep, h));
     } else {
-        out.push_str(&format!("stroke t{} v{} dpi{} m{} {:016x}\n", t.0, var, dpi as i32, mode, h));
+        out.push_str(&format!("stroke t{} v{} dpi{} m{} {:016x}\n", c_id(t), var, dpi as i32, mode, h));
     }
 }
 
@@ -238,10 +253,10 @@ fn pure(out: &mut String) {
             }
             let mut d = 100;
             while d <= 600 {
-                h = fnv_f(h, brush_max_radius(t, &p, d as f32));
+                h = fnv_f(h, brush_max_radius(t, TIP_FIRST, &p, d as f32));
                 d += 125;
             }
-            out.push_str(&format!("pure t{} v{} {:016x}\n", t.0, var, h));
+            out.push_str(&format!("pure t{} v{} {:016x}\n", c_id(t), var, h));
         }
     }
     // the param table, the defaults, the names and the tips
@@ -265,13 +280,17 @@ fn pure(out: &mut String) {
             h = fnv_f(h, p.get(i));
         }
         h = fnv(h, tool_name(t).as_bytes());
-        h = fnv_u32(h, brush_tip_current(t) as u32);
+        // (the C build gave new marker strokes its first tip: real ink is 2.4's, issue #388)
+        h = fnv_u32(h, if t == TOOL_MARKER { TIP_FIRST } else { brush_tip_current(t) } as u32);
         for v in 0..3u8 {
             // (the C build's tips: those a turned lasso selection gives since 2.4, issue #375, it never had, as it
-            // had no Ink pen; test_lasso_turn.rs checks them)
+            // had no Ink pen; test_lasso_turn.rs checks them; nor pixel art's cells, issue #406, which test_pixel.rs
+            // checks)
             let turned = (t == TOOL_HIGHLIGHTER && v == TIP_HIGHLIGHTER_HORIZONTAL)
                 || (t == TOOL_FOUNTAIN && v >= TIP_FOUNTAIN_TURNED)
-                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT);
+                || (t == TOOL_CALLIGRAPHY && v == TIP_CALLIGRAPHY_LEANS_LEFT)
+                || (t == TOOL_MARKER && v == TIP_MARKER_INK)
+                || brush_cells(t, v);
             h = fnv_u32(h, (brush_tip_known(t, v) && !turned) as u32);
         }
     }
@@ -361,8 +380,18 @@ fn brush_matches_the_c_build() {
 // light touch, about a third of a millimetre at the owner's median pressure (0.55), its full 0.55 mm pressed; black
 // all the way, and drawn Solid.
 fn the_ink_pen_takes_the_fineliners_place() {
-    let want: Vec<ToolKind> = ORDER_C.iter().map(|&t| if t == TOOL_FINELINER { TOOL_INK_PEN } else { t }).collect();
-    check!(TOOL_ORDER[..] == want[..] && TOOL_ORDER[TOOL_PENS / 2] == TOOL_INK_PEN);
+    // (and since 2.4 the Spray has the fountain pen's place, issue #388; the Shader, issue #400, is the Highlighter's
+    // tip, no pen of the picker's own, so the picker is the C build's three rows of three)
+    let want: Vec<ToolKind> = ORDER_C
+        .iter()
+        .map(|&t| match t {
+            TOOL_FINELINER => TOOL_INK_PEN,
+            TOOL_FOUNTAIN => TOOL_SPRAY,
+            t => t,
+        })
+        .collect();
+    check!(TOOL_ORDER[..] == want[..] && TOOL_PENS == 9 && TOOL_ORDER[(TOOL_PENS - 1) / 2] == TOOL_INK_PEN);
+    check!(TOOL_ORDER[TOOL_PENS - 1] == TOOL_HIGHLIGHTER && !TOOL_ORDER.contains(&TOOL_SHADER));
     let mut p = ToolParams::default();
     tool_params_default(TOOL_INK_PEN, &mut p);
     let mm = |q: f32| {
@@ -406,10 +435,139 @@ fn the_param_table_names_its_fields() {
     }
 }
 
+// strokes_work_bound (page.rs: brush_walk_work, brush_pool_work, brush_spray_work) is at least what a stroke's dabs
+// take as it draws: each dab's square at its own radius and 32 more, summed over a dry run's dabs (a Spray's blots
+// too), for every tool with every tip it is drawn with (a tip this version does not know draws with the current one:
+// for the Spray, each pattern picked; pixel art's cells, issue #406, among them, counted by their cells: brush_cells_work)
+// and every erase texture (the cells' white runs too), at sizes, tilts and pressures across their ranges, along
+// five ways: moving with steps from a fraction of a pixel to a long jump; moving and standing still in turns, with gaps
+// up to past the most a gap counts for (real ink's still dabs, a Spray pooling); jumps a quarter second apart, then
+// points that neither move nor take time (the Spray's carried blots); a clock that runs back now and then; and a pen
+// held still throughout, a quarter second a sample (no way at all: every dab is a still one or a blot).
+fn the_work_bound_covers_every_dab() {
+    // (tool, seed, tip, the Spray's pattern picked)
+    let mut kinds: Vec<(ToolKind, u32, u8, u8)> = Vec::new();
+    for t in (0..TOOL_COUNT as i32).map(ToolKind).filter(|&t| t != TOOL_ERASER) {
+        for v in (0..16u8).filter(|&v| brush_tip_known(t, v)) {
+            kinds.push((t, 7, v, TIP_SPRAY_BLOTS));
+        }
+        let picked = if t == TOOL_SPRAY { SPRAY_PATTERNS } else { 1 };
+        for p in 0..picked {
+            kinds.push((t, 7, 15, p)); // (a tip no version names yet)
+        }
+    }
+    for tex in (0..TOOL_COUNT as i32).map(ToolKind) {
+        kinds.push((TOOL_ERASER, erase_seed(tex, 7), 0, TIP_SPRAY_BLOTS));
+    }
+    // (pixel art's white runs: white ink of the ballpoint's texture with the cells' tip; its cells are among the tips
+    // above, as brush_tip_known has them)
+    kinds.push((TOOL_ERASER, erase_seed(TOOL_BALLPOINT, 7), TIP_BALLPOINT_CELLS, TIP_SPRAY_BLOTS));
+    check!(kinds.contains(&(TOOL_BALLPOINT, 7, TIP_BALLPOINT_CELLS, TIP_SPRAY_BLOTS)));
+    let was = brush_spray_pattern();
+    let steps = [0.2f32, 0.7, 2.5, 9.0, 40.0, 700.0];
+    let gaps = [12i64, 0, 250, 7, 4000, 13, 1];
+    let mut worst = [0.0f64; 5];
+    for (t, seed, tip, picked) in kinds {
+        brush_spray_pattern_set(picked);
+        for (lo, hi, tilt) in [(0.1f32, 0.1f32, 0.0f32), (0.2, 3.0, 0.0), (1.0, 12.0, 2.0)] {
+            for way in 0..5usize {
+                let mut prm = ToolParams::default();
+                tool_params_default(stroke_render_tool(&Stroke { tool: t, seed, ..Default::default() }), &mut prm);
+                (prm.size_min_mm, prm.size_max_mm, prm.tilt_size) = (lo, hi, tilt);
+                let mut s = stroke_new(t, &prm, seed);
+                if t != TOOL_ERASER || tip != 0 {
+                    s.ext[2] = (s.ext[2] & 0xF0) | tip;
+                }
+                let (mut x, mut y, mut ms) = (300.0f32, 300.0f32, 0i64);
+                let n = if way == 0 { 400u32 } else { 200 };
+                for k in 0..n {
+                    let a = k as f32 * 0.37;
+                    let ku = k as usize;
+                    let (d, gap) = match way {
+                        0 => (steps[(ku * 5 + ku / 7) % steps.len()], 8),
+                        1 if (ku / 20) % 2 == 1 => (0.0, gaps[ku % gaps.len()]),
+                        1 => (steps[ku % 4], 8),
+                        2 if k < n / 2 => (700.0, 250),
+                        2 => (0.0, 0),
+                        3 => (steps[ku % 4], [30i64, -500, 250, 0, 1000][ku % 5]),
+                        _ => (0.0, 250),
+                    };
+                    ms = (ms + gap).max(0);
+                    (x, y) = (300.0 + (x - 300.0 + d * a.cos()).rem_euclid(1400.0), 300.0 + (y - 300.0 + d * a.sin()).rem_euclid(1400.0));
+                    let pressure = if way == 2 { 1.0 } else { (k % 11) as f32 / 10.0 };
+                    let at = PenSample { x, y, pressure, tilt_x: (k % 7) as f32 * 12.0 - 36.0, tilt_y: (k % 5) as f32 * 15.0 - 30.0, t_ms: ms as u32 };
+                    stroke_append(&mut s, &at, 300.0);
+                }
+                let page = Rect { x: 0, y: 0, w: 2000, h: 2000 };
+                let mut none = Canvas { px: Vec::new(), w: 2000, h: 2000, stride: 2000, clip: page };
+                let mut b = BrushState::default();
+                stroke_brush_begin(&mut b, &s, 300.0, None, 0, 0, 0);
+                b.dry = true;
+                b.dab_log = Some(Vec::new());
+                for q in &s.pts {
+                    brush_add(&mut b, &mut none, q);
+                }
+                let took: f64 = b.dab_log.unwrap().iter().map(|d| (2.0 * d.1 as f64 + 3.0).powi(2) + 32.0).sum();
+                // (a cell stroke's bound is its work exactly, a sum of equal cells against their product: equal to
+                // rounding, as the cells' own check below has it)
+                let cells = brush_cells(stroke_render_tool(&s), stroke_tip(&s));
+                let bound = strokes_work_bound(&[s], 300.0);
+                let bound = if cells { bound * (1.0 + 1e-9) } else { bound };
+                check!(took > 0.0 && took <= bound);
+                if took > bound {
+                    eprintln!("  tool {} texture {:#x} tip {tip} (pattern {picked}) {lo}..{hi} mm, way {way}: dabs took {took:.0}, bound {bound:.0}", t.0, seed >> 24);
+                }
+                worst[way] = worst[way].max(took / bound);
+            }
+        }
+    }
+    brush_spray_pattern_set(was);
+    eprintln!("  the work bound: a stroke's dabs take at most {:.0?}% of it (by way)", worst.map(|w| w * 100.0));
+    // Cell strokes (pixel art, issue #406) are counted by their cells (brush_cells_work), exactly: what a dry run's
+    // dabs take (one a cell filled, half its side) is the bound, to rounding, for ink and white ink, at the smallest,
+    // a middle and the largest cells, along steps from inside a cell to long jumps, with a jump past 20000 px (not
+    // bridged, there or back) among them.
+    for n in [1, 4, CELL_STEPS_MAX] {
+        for white in [false, true] {
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_BALLPOINT, &mut prm);
+            let w = n as f32 * CELL_MM;
+            (prm.size_min_mm, prm.size_max_mm, prm.opacity_min, prm.opacity_max) = (w, w, 0.6, 0.6);
+            let mut s = if white { stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_BALLPOINT, 7)) } else { stroke_new(TOOL_BALLPOINT, &prm, 7) };
+            s.ext[2] = TIP_BALLPOINT_CELLS;
+            let (mut x, mut y) = (300.0f32, 300.0f32);
+            for k in 0..400u32 {
+                let a = k as f32 * 0.37;
+                let d = steps[(k as usize * 5 + k as usize / 7) % steps.len()];
+                (x, y) = (300.0 + (x - 300.0 + d * a.cos()).rem_euclid(1400.0), 300.0 + (y - 300.0 + d * a.sin()).rem_euclid(1400.0));
+                let far = if k == 200 { 25_000.0 } else { 0.0 };
+                stroke_append(&mut s, &PenSample { x: x + far, y, pressure: 1.0, t_ms: k * 8, ..Default::default() }, 300.0);
+            }
+            check!(brush_cells(stroke_render_tool(&s), stroke_tip(&s)));
+            let page = Rect { x: 0, y: 0, w: 2000, h: 2000 };
+            let mut none = Canvas { px: Vec::new(), w: 2000, h: 2000, stride: 2000, clip: page };
+            let mut b = BrushState::default();
+            stroke_brush_begin(&mut b, &s, 300.0, None, 0, 0, 0);
+            b.dry = true;
+            b.dab_log = Some(Vec::new());
+            for q in &s.pts {
+                brush_add(&mut b, &mut none, q);
+            }
+            let took: f64 = b.dab_log.unwrap().iter().map(|d| (2.0 * d.1 as f64 + 3.0).powi(2) + 32.0).sum();
+            let bound = strokes_work_bound(&[s], 300.0);
+            check!(took > 0.0 && (took - bound).abs() <= 1e-9 * bound);
+            if (took - bound).abs() > 1e-9 * bound {
+                eprintln!("  cells of {n} steps, white {white}: dabs took {took:.0}, bound {bound:.0}");
+            }
+        }
+    }
+}
+
 #[test]
 fn test_brush() {
     run!(brush_matches_the_c_build);
     run!(the_param_table_names_its_fields);
     run!(the_ink_pen_takes_the_fineliners_place);
+    run!(the_work_bound_covers_every_dab);
     done();
 }

@@ -2,6 +2,134 @@
 
 ## 2.4.0 (unreleased)
 
+- **Share asks for a pairing code** (#422). The first time a browser connects, Share asks for the six-digit code the
+  Share screen shows under the address; a phone that scans the QR code pairs at once. Each code works once and for
+  five minutes, and a wrong one makes the next wait longer. A paired browser stays paired from the same network
+  address; one unused for 30 days is forgotten. Settings > General > Share over Wi-Fi lists the paired browsers,
+  forgets them, and has **Trusted network: no pairing code**, which turns pairing off. `tools/grimoire-pull --http`
+  asks for the code once and keeps its cookie. Share also answers only requests addressed to the Kindle itself,
+  refuses what another site's page asks of it, changes nothing on a link, sends the browser security headers with
+  every answer, drops requests and downloads that come or go too slowly, and spools a download only when the
+  storage has room for it.
+- Live view pauses while a password is typed on the Kindle (the Wi-Fi password keyboard): the browser shows "Paused
+  while a password is typed on the Kindle" and gets nothing of the screen until the keyboard closes (#422).
+- The Package Store, widget installs, apps' web requests and the update check start the Kindle's own curl by its
+  absolute path, with none of Grimoire's environment, and need TLS 1.2 or later. The Kindle's build reads no
+  environment override for the Store's address or the device model, and the Store's picture and license cache keeps
+  to 1024 files and 64 MB (#422).
+- New texts: the pairing form (Connect, Each browser needs the code once., the wait), the Live view pause, and the
+  Share over Wi-Fi page (Trusted network: no pairing code, Any browser on this Wi-Fi can open Share., Paired
+  browsers: %d, %s, last used %s, Forget paired browsers, Paired browsers forgotten.); Spanish, Polish and Japanese
+  show them in English until their translator's text comes.
+- **Signed updates and a signed Package Store** (#426). Settings > Updates offers a Grimoire release only when one
+  of Grimoire's maintainers signed it, downloads its package, checks it byte for byte against the signed release,
+  and only then leaves for KPM to install it; Grimoire's feeds are taken out of KPM, so KPM installs no Grimoire
+  that Grimoire has not verified. The Package Store uses its catalog only when it is signed, and the catalog pins
+  each package's code and permissions: a package whose files or permissions differ is not installed, and a package
+  installed from the Store updates only to the build the catalog lists. The signed catalog can withdraw a package:
+  it stops running and keeps its saved data until you remove it. The maintainers' public keys are built in, and
+  adding one is a line (docs/RELEASING.md, Signing). The feeds moved to the grimoire-notes organization.
+- **Package consent** (#426). The trust page shows where a package comes from and what it may do. An update or a
+  package of the same id that changes its permissions, its source or its author asks again and shows what changed,
+  and an older version is called out; Update all leaves such updates for their own page. Saved data stays with the
+  source it came from: a package of the same id from another source starts without it. Uninstall asks whether to
+  delete the saved data (the first choice) or keep it. Installing from a repository address and from the
+  packages/import folder needs **Developer mode** (Settings > System), off by default, and a package in
+  packages/import is offered on its trust page instead of being installed by itself.
+- New texts: Developer mode: install from repositories; the trust page's lines (Source: %s, It may: %s., It asks for
+  no permissions., the version, source, author and permission changes, what becomes of the saved data, the import
+  folder, unknown, and the three permissions' words); Uninstall and delete its data, Uninstall, keep its data, Remove
+  and delete its data, Remove, keep its data and the uninstall question; Not now; the withdrawn note; the catalog's
+  and the update's signature refusals; Downloading..., Downloading and verifying the update..., Couldn't download
+  the update. and the mismatch; %d need your approval; Spanish, Polish and Japanese show them in English until their
+  translator's text comes.
+
+- **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
+  new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
+  the pencils, charcoal, the Highlighter, the Shader, the Marker and pens turned light or given grain or tilt shading.
+  They go on the screen as they will stay, and the pause after writing redraws nothing. The dots are as dense as the
+  stroke's gray: a light stroke is sparse dots, a firm one dense, the Marker denser where it pooled and black in the
+  pool; over a ruled line they darken it no more than the soft gray would. Strokes build up darker where they cross,
+  as the soft grays do: each stroke has its dots in a pattern of its own, one of seven. The wet Ink pen and the Spray
+  keep their look, as do pixel art's cells.
+  Erasing over dots leaves dots or the paper. Smooth draws every stroke in soft grays as before. Exports (PDF, PNG,
+  Share) draw the soft grays under either value. Previews, cards and kept drawings are drawn again once after the
+  update. New texts: Gray ink, Gray ink: %s, Smooth, Dots and the list's two lines, in Spanish Tinta gris, Suave and
+  Puntos; Polish and Japanese show them in English until their translator's text comes.
+- Share over Wi-Fi: the page in the browser shows the folders as cards (the newest notebook's thumbnail, the
+  folder's name, how many notebooks, its zip), and a tap opens the folder's own page with its notebooks and a way
+  back, instead of every notebook on one long page. Notebooks in no folder stay on the first page (#386).
+- **The Shader** (#400): a new tip of the Highlighter for shading and tone. Hold the Highlighter's button: its sizes
+  card has a second row with its two tips, its own edge and the Shader. The tool picker stays nine pens in three rows;
+  with the Shader chosen, the picker's Highlighter, key 9, next and previous tool and a pen button set to the
+  Highlighter draw with the Shader until the edge is chosen again. The Shader keeps its own sizes and Pen feel, apart
+  from the Highlighter's. It lays a broad, soft, see-through gray wash, 4 to 5.6 mm with the pressure (five sizes from
+  2.8 to 11 mm on its card), a little wider on its side. One pass is a light gray, about a quarter to a third of the
+  way to black; passes of separate strokes build up where they overlap, but a stroke never darkens itself where it
+  doubles back, and writing under it stays black. It lands on the screen's grays without bands, and Ink edges' Solid
+  leaves it gray. With white ink it erases as the Highlighter's white does. tool:shader, bound by name, picks the
+  Highlighter with the Shader tip. Older versions show its strokes as Highlighter strokes. Previews, cards and kept
+  drawings are drawn again once after the update. New text: Shader, in Spanish Sombreador; Polish and Japanese show it
+  in English until their translator's text comes.
+- **Pencil grades** (#393). The Pencil's sizes are pencil grades: 2H, HB, 2B, 4B and 6B. Each writes the lead's
+  width, darkness and grain together (2H fine, light and grainy; 6B broad, dark and filled), and the sizes card and
+  the size keys' toast say the grade. HB is the Pencil as it was, so an untouched pencil draws as before; a pencil
+  tuned in Pen feel to no grade shows its width. The mechanical pencil keeps lead widths.
+- Papers (#394): New notebook and the paper sheet list the ruled papers with a margin first, then those without.
+  Seyes rule's margin shrinks to fit whole squares, so the last column on the right is no longer cut off (on a
+  Kindle page, 16 whole squares and a 29.5 mm margin, where it was 30 mm).
+- **Saved pens** (#397). The tool picker's Save pen keeps the pen in use (its tool, pen feel and ink) under a name,
+  up to 12; a tap on one picks it again, a hold renames or deletes it, and Pin mode pins it to the toolbar beside
+  the pinned tools (three places in all). A saved Spray brings back its pattern and a saved Shader its tip. On a
+  screen too short for every row of saved pens, the rows that fit show and a drag over them scrolls the others into
+  view. Kept in settings.ini only; older versions keep the lines as they are.
+- Pixel art: New pixel art in the Stickers sheet's header (and the bindable action `pixel`) opens a pixel editor
+  over the page: a grid of 16, 32 or 64 cells, or Custom (width and height apart, 8 to 128), the panel's 16 grays
+  and white, a pencil, an eraser that empties cells (what lies under the piece shows through), fill and a picker,
+  Undo and Redo, Clear. Save sticker keeps the piece in the sticker library as "Pixel art N"; Place puts it in the
+  middle of the view, fitted to it, selected, in one undo step. A piece is ordinary ink that draws cell for cell
+  wherever it is moved: its painted cells cover what lies under them, each gray exact and white solid white even on
+  lined paper, while erased cells let it show. A lasso around a placed piece takes all of it, its white cells too,
+  so a move leaves no white behind, and the stroke eraser takes white cells as it takes gray ones, leaving what
+  the piece covered. A resize steps in whole cells, and Apply pen changes its gray alone.
+  Older versions draw it as lines with round ends. The renderer's fingerprint changes again, so Pages previews, cards and kept
+  drawings are drawn again once after the update (#406).
+- Stickers: Save sticker under a selection (its bar's second row) keeps the selected ink in a sticker library, at
+  once and without changing the page. The tool picker's Stickers shows the library as tiles with previews; a tap
+  places that sticker in the middle of the view, selected to move, resize or turn, in one undo step. A placed
+  sticker is ordinary ink (links are not saved with it). The sheet's header counts the stickers, and its Edit
+  renames them or moves them to Grimoire's trash, where Files' Trash can restore them. Up to 500 stickers of up to
+  4 MB each (#403).
+- Lasso: Apply pen under a selection (the first button of its bar's second row) redraws the selected ink with the
+  pen in use: its tool, tip, width, darkness and grain, every stroke keeping its shape and place, in one undo step.
+  Erasing is left as it is, a resized selection takes the pen's own width, and the button is greyed while the pen
+  would change nothing (#398).
+- **The eraser's Area mode** (#399). A third way the eraser works, beside Whole strokes and Precise: drawn with the
+  eraser, a loop takes away what it goes around when the pen lifts, as a lasso and Delete do, in one undo step. A
+  word the loop crosses is cut along it, the part outside kept. It works wherever the eraser does: the eraser's
+  button, the pen's eraser end, the pen's button set to erase and Erase while held. Pick it on the eraser's sizes
+  card (hold the eraser), in Pen feel's Eraser row or in Settings; the eraser-mode button now goes round all three.
+  Older versions read Area as Precise.
+- **Symmetry** (#401). Strokes drawn mirrored left-right, top-bottom or four ways: the tool picker's new row under
+  the inks ("Symmetry: Off") steps through the modes, and so does the `symmetry` action from a key, a button or a
+  gesture, with a toast ("Symmetry: Four ways"). Each stroke of ink or white ink is kept with its mirrored copies,
+  ordinary strokes of the same pen (the fountain pen's nib and the calligraphy pen's lean mirrored too), drawn as
+  the pen lifts so the stroke itself is never slowed; one undo takes the stroke and its copies. A smart shape is
+  mirrored as it snapped, and Shape the last stroke snaps the copies with it. The erasers, the lasso and links are
+  not mirrored. A light dashed guide shows each centre line on the screen only, never in the page or an export.
+  The mode is kept for every notebook (settings.ini `symmetry`); older versions keep the line and draw no copies.
+- **Text notes**. Files opens `.md` and `.txt` files as notes to read and type, and its new plus button makes a
+  note in Grimoire's own Notes folder. A paired keyboard types straight in (arrows, Page Up and Down, word moves,
+  Shift to select, copy and paste, held keys repeat), and the on-screen keyboard adds a line at a time. A tap puts
+  the caret there, the pen selects, a swipe turns a screen. Headings, lists, bold and task boxes show as you type,
+  the markdown kept as it is, and a tap on a box checks it. A note is saved a moment after you stop typing and
+  whenever you leave it; only the changed lines refresh. Files outside Grimoire's folders open read only (#405).
+- **User layers in the page format** (#408). The page format and the renderer learn user layers, with no tool to
+  make one yet: a layer is a run of a page's strokes opened by a marked floor marker, and the safe chunk `layr` holds
+  which layers are hidden and their names. A hidden layer is left out of every drawing and export, and a layer's
+  eraser takes away only that layer's ink while white ink paints over the layers below. Older versions keep every
+  byte (2.0.0-beta.2 to 2.3 draw every layer, hidden ones too), a page drawn with 16 layers takes the memory and time
+  of the same strokes in one, and every page without layers stays byte for byte as it was.
 - **Notebook names in the Graph** (#381). Every notebook's name shows at first sight, in a framed tag over its
   pages (the theme's button frame), upright and sideways at every screen size; a notebook whose linked pages all
   sit in another notebook's group is named by those pages. The Graph of all notebooks arranges itself for the
@@ -22,6 +150,38 @@
   (2480x1860 on the 2022 and 2024 Scribes), so held sideways the page fills the screen, and its paper, the Pages view,
   its exports and Live view are landscape, for a projector or a classroom board. A notebook keeps the shape it was
   made with.
+- **Real ink** (#388). The marker and the Ink pen pool where the pen slows or stands still: the ink builds up with
+  time, darker and a little wider, to near black at a still tap. The marker's body is a gray made of gray dots, fewer
+  at a light touch than pressed, 0.4 to 0.9 mm with the pressure, darker where the hand slows and black only where it
+  pools; Ink edges' Solid leaves it as it is. A marker still at the old defaults moves to these (one you changed keeps
+  yours). The Spray lays its spray along the path as you draw, building up quickly where the pen holds still. Strokes already in your notebooks keep their look: real ink is a
+  new tip, which older versions draw as a plain marker or ink line. Previews, cards and kept drawings are drawn again
+  once after the update.
+- **Spray patterns** (#389). Hold the Spray's button: under its sizes is a row of five patterns, each shown as a
+  short spray. Blots (the soft round dots), Mist (a fine haze of tiny dots), Splatter (ink splats, now and then with
+  a drip), Rings (hollow circles) and Flecks (short dashes along the way you draw). Every pattern pops in as you
+  draw and builds up where the pen holds still. Mist is the default; a pick is kept for new Spray strokes, and each stroke keeps the
+  pattern it was drawn with. New text: the five names, in Spanish Manchas, Bruma, Salpicado, Anillos and Rayitas;
+  Polish and Japanese show them in English until their translator's text comes.
+- **The Spray** (#388): a new pen in the tool picker, in the Fountain pen's place (and on key 7 of the starter
+  keyboard map, as tool:spray). The Fountain pen is offered nowhere since: its strokes in your notebooks draw exactly
+  as before, and a Fountain pen you had picked or pinned is the Calligraphy pen after the update (as is a key, button
+  or gesture set to tool:fountain). The Ink pen's icon is a quill. New text "Spray": Spanish "Aerosol"; Polish and
+  Japanese show it in English until their translator's text comes.
+
+- **Hardening: bounded cost for received content** (#423). A page's drawing cost is bounded before it is drawn: a
+  page past what Grimoire can draw (a file over 16 MB, more than 20,000 strokes or about a million points, or more
+  drawing than its budget) opens as its paper with a note, Too heavy to show, read-only, and its file stays as it is.
+  The limits are several times the heaviest real pages, so every page you drew opens and draws as before. A paste or
+  a sticker that would take a page past them is refused before anything is drawn. If Grimoire stops while opening a
+  page, the next start holds that page back: it shows Not opened with Open anyway, instead of opening by itself again
+  (a Library card shows its paper until its notebook is opened). A notebook's pictures, the pages KOReader sends and
+  its sleep picture are read by a PNG reader written in Rust, with the same pixels as before. Package manifests,
+  package lists and the Store's catalog are refused when they nest too deep, run too long or give a key twice, and a
+  package's name and author must show every character they hold. Background work and Share's rendering have a
+  processor-time limit; the Library keeps at most 32 MB of cards in memory. SECURITY.md says how to report a
+  vulnerability privately. New texts: Too heavy to show, Not opened, Open anyway and three messages; they show in
+  English until their translations come.
 
 <!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

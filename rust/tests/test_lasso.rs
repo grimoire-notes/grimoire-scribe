@@ -471,6 +471,52 @@ fn links_come_along() {
 
 // ---- 4. carrying ----
 
+// The tiles a stroke's dabs reach (stroke_tiles, which lasso_carried and lasso_place read): one mark a tile of the
+// page, set as the dabs reach it, so a stroke of many points back and forth across the page takes as many marks as the
+// page has tiles, however many points it has. The tiles are those a list of every point's tiles, sorted and with
+// repeats taken out, gives.
+fn stroke_tiles_take_a_mark_a_tile() {
+    let (w, h) = (1404, 1872);
+    let page = Rect { x: 0, y: 0, w, h };
+    let (cols, rows) = ((w + MASK_TILE - 1) / MASK_TILE, (h + MASK_TILE - 1) / MASK_TILE);
+    let listed = |s: &Stroke| {
+        let mut none = Canvas { px: Vec::new(), w, h, stride: w, clip: page };
+        let mut b = BrushState::default();
+        stroke_brush_begin(&mut b, s, DPI, None, 0, 0, 0);
+        b.dry = true;
+        let mut v: Vec<u32> = Vec::new();
+        for q in &s.pts {
+            let r = rect_intersect(brush_add(&mut b, &mut none, q), page);
+            if rect_is_empty(r) {
+                continue;
+            }
+            for ty in r.y / MASK_TILE..=(r.y + r.h - 1) / MASK_TILE {
+                for tx in r.x / MASK_TILE..=(r.x + r.w - 1) / MASK_TILE {
+                    v.push((ty * cols + tx) as u32);
+                }
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    for s in [ink(&[(100.0, 100.0), (400.0, 300.0), (90.0, 700.0)], 1), eraser(&[(1300.0, 50.0), (20.0, 1800.0)], 4.0), ink(&[(-50.0, 10.0), (1500.0, 10.0)], 2), ink(&[(-500.0, -500.0), (-100.0, -100.0)], 3)] {
+        check!(stroke_tiles(&s, DPI, w, h) == listed(&s));
+    }
+    // back and forth across the page and down it, corner to corner: every tile, each once
+    let mut prm = ToolParams::default();
+    tool_params_default(TOOL_MARKER, &mut prm);
+    let mut z = stroke_new(TOOL_MARKER, &prm, 5);
+    for k in 0..1000u32 {
+        let (x, y) = (if k % 2 == 0 { 10.0 } else { 1390.0 }, if k % 4 < 2 { 10.0 } else { 1860.0 });
+        stroke_append(&mut z, &PenSample { x, y, pressure: 0.8, t_ms: k * 8, ..Default::default() }, DPI);
+    }
+    let t = Instant::now();
+    let tiles = stroke_tiles(&z, DPI, w, h);
+    check!(tiles.len() == (cols * rows) as usize && tiles.windows(2).all(|p| p[0] < p[1]));
+    eprintln!("  stroke_tiles: {} points corner to corner, {} tiles in {:.0} ms", z.pts.len(), tiles.len(), t.elapsed().as_secs_f64() * 1000.0);
+}
+
 fn erase_strokes_go_with_their_ink() {
     let mut p = page_new(600, 400, PAPER_NARROW);
     page_add(&mut p, eraser(&[(100.0, 100.0), (200.0, 100.0)], 2.0)); // 0: before the ink: not carried
@@ -578,7 +624,7 @@ fn layers_skip_the_page_and_its_history() {
     let mut c = render(&dst);
     let pr = paper_of(&dst);
     let full = [true; FLOOR_LAYERS];
-    check!(lasso_place(&mut c, &g, Spot { dx: 0.0, dy: 0.0, scale: 1.0 }, &HashMap::new(), Some((&pr, dst.w)), &full, DPI).err() == Some(NoLayer { drawn: RECT_EMPTY }));
+    check!(lasso_place(&mut c, &g, Spot { dx: 0.0, dy: 0.0, scale: 1.0 }, &HashMap::new(), Some((&pr, dst.w)), &full, DPI).err() == Some(NoLayer { drawn: RECT_EMPTY, heavy: false }));
     check!(c.px == render(&dst).px);
     // a group whose ink comes before its floor (a re-lifted group with a nested floor): the refusal names
     // the rect that ink was already drawn in, so the caller can draw it again from the page
@@ -1191,6 +1237,42 @@ fn dense_page_timing() {
     check!(!sel.strokes.is_empty());
 }
 
+// A placed group's floor copies are reckoned before anything is drawn (LASSO_ROOMS_MAX canvases held at once): a group
+// whose floors all span the page at once is refused whole with the canvas untouched; the same floors one after
+// another (each copy gone after its floor's last stroke) are placed.
+fn floor_copies_are_budgeted() {
+    let mut dst = page_new(300, 300, PAPER_BLANK);
+    page_add(&mut dst, ink(&[(50.0, 150.0), (250.0, 150.0)], 1));
+    let pr = paper_of(&dst);
+    let free = [false; FLOOR_LAYERS];
+    let across = |k: u8| {
+        let mut e = eraser(&[(0.0, 0.0), (300.0, 300.0), (0.0, 300.0), (300.0, 0.0)], 12.0);
+        e.ext[1] = k;
+        e
+    };
+    let n = LASSO_ROOMS_MAX as u8 + 1;
+    let first = ink(&[(40.0, 60.0), (120.0, 80.0)], 9);
+    let b = first.bbox;
+    // every marker first, then every floor's erasing: all their copies held at once
+    let mut at_once = vec![first.clone()];
+    at_once.extend((1..=n).map(floor_marker_new));
+    at_once.extend((1..=n).map(across));
+    let g = Group { w: 300, h: 300, strokes: at_once, box_: b, ink: 1, carried: n as usize, ..Default::default() };
+    let mut c = render(&dst);
+    let e = lasso_place(&mut c, &g, Spot { dx: 0.0, dy: 0.0, scale: 1.0 }, &HashMap::new(), Some((&pr, dst.w)), &free, DPI).err();
+    check!(e == Some(NoLayer { drawn: RECT_EMPTY, heavy: true }));
+    check!(c.px == render(&dst).px); // (refused before anything was drawn)
+    // each floor's erasing right after its marker: one copy at a time
+    let mut one_by_one = vec![first];
+    for k in 1..=n {
+        one_by_one.push(floor_marker_new(k));
+        one_by_one.push(across(k));
+    }
+    let g = Group { w: 300, h: 300, strokes: one_by_one, box_: b, ink: 1, carried: n as usize, ..Default::default() };
+    let mut c = render(&dst);
+    check!(lasso_place(&mut c, &g, Spot { dx: 0.0, dy: 0.0, scale: 1.0 }, &HashMap::new(), Some((&pr, dst.w)), &free, DPI).is_ok());
+}
+
 #[test]
 fn test_lasso() {
     run!(polygon_matches_exact_test);
@@ -1199,10 +1281,12 @@ fn test_lasso() {
     run!(halo_follows_the_page);
     run!(halo_across_a_narrow_cut);
     run!(links_come_along);
+    run!(stroke_tiles_take_a_mark_a_tile);
     run!(erase_strokes_go_with_their_ink);
     run!(seeds_kept_when_free);
     run!(targets_across_notebooks);
     run!(layers_skip_the_page_and_its_history);
+    run!(floor_copies_are_budgeted);
     run!(placing_equals_drawing_whole);
     run!(a_resize_scales_widths_with_the_group);
     run!(a_resize_and_its_opposite_give_the_page_back);

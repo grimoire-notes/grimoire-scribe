@@ -8,8 +8,8 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 
 - **Device-local only**: All notebooks, notes, and data remain on the Kindle. No data is transmitted to external servers unless the user explicitly initiates Share or Live view.
 - **Jailbreak context**: The app runs on a jailbroken Kindle Scribe. Security relies on the Kindle's own passcode and the sandboxed execution model.
-- **No authentication**: Grimoire has no user accounts, passwords, or authentication mechanisms. The only access control is the Kindle's device passcode.
-- **Network exposure**: Share and Live view expose the Kindle's screen on the local network via plain HTTP.
+- **No accounts**: Grimoire has no user accounts or passwords. The Kindle's device passcode guards the device; Share and Live view pair each browser with a code the Kindle shows (since 2.4).
+- **Network exposure**: Share and Live view serve the Kindle's notebooks and screen on the local network via plain HTTP, to paired browsers.
  
 ## Core Security Properties
  
@@ -20,18 +20,44 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - The passcode reset code `111222777` erases data — never use it to exit Grimoire.
  
 ### Share (Wi-Fi)
-- Share has **no password**. Anyone on the same network can open it while the Share screen is open, and nobody once you leave it.
-- **Do not open Share on a network you do not trust.**
+- Share asks for a pairing code the first time a browser connects (since 2.4). The Share screen shows a six-digit code, and its QR code pairs a phone at once. Each code works once and for five minutes.
+- A paired browser keeps a cookie that counts only from the network address it paired from. The Kindle keeps a digest of it, never the cookie itself, in `grimoire/share-browsers.ini`. A browser unused for 30 days is forgotten.
+- Settings > General > Share over Wi-Fi lists the paired browsers and forgets them all. Its **Trusted network** switch turns pairing off: then anyone on the same network can open Share while the Share screen is open, as before 2.4.
+- A wrong code costs time: the next code from the same address waits 2 seconds, then 4, 8 and so on, up to a minute. After five wrong codes the code shown changes and waits 30 seconds; the QR code keeps working.
+- Before pairing, a browser gets only the pairing page and what it needs (its fonts and icons).
+- Share answers only requests that name the Kindle's own address (or localhost), and refuses requests that another site's page makes. Opening a link to Share from another site opens the page again from Share itself. Pairing never happens through a link: the code is posted from Share's own page.
+- Every answer tells the browser to run only Share's own scripts, never to show Share inside another site's page, never to guess a file's type, and to send no referrer.
+- Share drops a connection that sends its request too slowly, or reads its answer too slowly. A download is spooled only when the storage has room above Grimoire's floor.
+- Share uses plain HTTP, only while the screen is open, and only on your local network. Pairing does not encrypt the connection: what a paired browser downloads crosses the network as plain HTTP. **Do not open Share on a network you do not trust**, and do not turn on Trusted network there.
 - Wi-Fi passwords never reach Grimoire — only network names are kept.
-- Share uses plain HTTP, only while the screen is open, and only on your local network.
  
 ### Live View
 - Live view and Share are plain HTTP, only while their screen is open, and only on your local network.
+- Live view pairs each browser with its own code or QR code; a session lasts until Live view stops, and counts only from the address it paired from.
+- While a password is typed on the Kindle (the Wi-Fi password keyboard), Live view sends nothing of the screen. The browser shows "Paused" until the keyboard closes.
 - Use them on a network you trust.
+
+### Fetching packages and updates
+- The Package Store, widget installs, update checks and apps' web requests use the Kindle's own `curl`, started by its absolute path with none of Grimoire's environment, over HTTPS with TLS 1.2 or later (apps' plain `http://` requests stay plain).
+- The Kindle's build reads no environment override for the Store's address or the device model.
+- The Store's cache of fetched pictures and licenses is held to 1024 files and 64 MB; the oldest go first.
+
+### Signed catalog, signed updates (since 2.4, issue #426)
+- Grimoire's maintainers sign the Package Store's catalog and every Grimoire release with Ed25519 keys kept offline on their own computers. The public keys are built into Grimoire (`rust/src/maintainer_keys.txt`); a signature by any listed key is accepted. CI builds and checks a release but never holds a private key.
+- A catalog whose signature is missing or does not match is not used. The catalog pins each package to the SHA-256 of its code and to the permissions it declares: a package whose files or permissions differ from those pins is not installed. An update of a package installed from the Store is installed only when it is the build the signed catalog lists.
+- The signed catalog can withdraw a package or one build of it. A withdrawn package stops running at once; its saved data is kept until you remove it, and a withdrawn build cannot be installed again.
+- Settings > Updates offers a Grimoire release only when its signature is valid, and installs only a package whose SHA-256 is the one the signed release gives. KPM installs Grimoire from that verified copy alone: Grimoire takes its own remote feeds out of KPM.
+- The owner's release key has the fingerprint (SHA-256 of the raw 32-byte public key) `be4f72a5db42fc298da5cb16bf9566ee66fb5a969b89c9f1678e21468282fb75`. docs/RELEASING.md, Signing, has how releases are signed and how a key is added.
+
+### Package consent (since 2.4, issue #426)
+- Before a package is installed, its trust page shows where it comes from and what it may do. An update or a package of the same id that changes its permissions, its source or its author asks again and shows what changed; an older version is called out. Updates that change none of those install without asking.
+- Saved data stays with the source it came from: a package of the same id from another source never receives it. Uninstall asks whether to delete the saved data (the default) or keep it; kept data returns only to a later install from the same source.
+- Installing from a repository address and from the `packages/import` folder needs **Developer mode** (Settings > System), off by default. A package found in `packages/import` is shown on its trust page and installed only when you tap Install.
  
 ### Fonts and External Files
 - Your fonts stay on the Kindle. Grimoire never copies a font into a page, PDF, or anywhere else, and never sends them anywhere.
 - Files from outside (PDFs, pictures, fonts) are read in a sandbox: a separate, locked-down copy of Grimoire that has no network access, sees no files, runs as its own user, and may make only a short list of system calls. What it reports is checked before anything is written.
+- The pictures Grimoire draws itself are PNGs it made or KOReader sent: a notebook's paper pictures, the page pictures KOReader sends to annotate, and KOReader's sleep picture. Since 2.4 they are read by a PNG reader written in Rust, with no C code, within limits checked from the file's header before anything is decoded (at most 8192 pixels a side, 40 megapixels, and a memory budget). Every other picture format is read only in the sandbox.
 - A font is drawn by Grimoire itself only after it passed that check for exactly its bytes.
 - The font check limits: glyph processing timed at 160px, free floor at 4MB storage, 512 files floor.
  
@@ -43,6 +69,7 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 ### Logs (`grimoire.log`)
 - Holds no serial number, account, Wi-Fi name or network address.
 - Share notes downloads contain no notebook or folder names.
+- Never holds a pairing code, a QR code's token or a cookie.
 - Never names a font by file or family — only sizes, counts and timings.
  
 ## Security Practices
@@ -59,6 +86,15 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - Write zones are allow-listed: only folders below Grimoire's own folder are writable.
 - A font file must pass the check (including size limits) before any bytes are copied or it becomes usable.
  
+### Input limits (2.4)
+- A page's drawing cost is bounded before it is drawn. A page file over 16 MB, or with more than 20,000 strokes, more than 1,048,576 points or more than 262,144 in one stroke, or whose drawing would cost more than Grimoire's budget, opens as its paper alone with "Too heavy to show": read-only, nothing of its strokes held, its file left as it is. The limits are several times the heaviest real pages, so every page drawn by hand opens as before.
+- Memory for a page is taken only for what its file holds, and only within those limits; when that memory is not there, the page opens the same way, as its paper, and its file is left as it is.
+- A paste or a sticker that would take a page past those limits is refused before anything is drawn. A clipboard or sticker file is read within the same limits, and its links within 1 MB.
+- If Grimoire stops while opening a page or a Library card, the next start holds that item back: the page opens with "Open anyway" instead of opening by itself, so a notebook cannot keep Grimoire from starting.
+- Library cards are read within 2 megapixels each, and at most 32 MB of them are kept in memory.
+- Package manifests are read within limits on line length (4 KB), nesting (16 levels of blocks, 8 of lists) and size (16,384 keys and items). A manifest, a package list, a package's settings or the Package Store's catalog that gives the same key twice is refused whole. A package's name and author may not hold control characters or characters that draw nothing or turn the text's direction.
+- Background work and the Share page's rendering run with a processor-time limit, far above what their work takes.
+
 ### Sandboxing
 - The sandbox runs on the Kindle with restricted system calls (`sandbox.rs`). The exact system-call rules differ between the host build and the Kindle build (`s1` rules).
 - Sandboxed steps are hardened round 2026-11 and documented in `docs/TESTING.md` under "Hardening round (2026-11), sandbox".
@@ -70,7 +106,7 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
  
 ## Reporting Security Issues
  
-Report security vulnerabilities privately by emailing the project maintainers. Do not publicly disclose issues until they have been addressed.
+Report a vulnerability privately through GitHub's private vulnerability reporting: the repository's **Security** tab, then **Report a vulnerability** (https://github.com/grimoire-notes/grimoire-scribe/security/advisories/new). Please do not open a public issue or pull request for it. The maintainers answer there and work on the fix in private. Specifics of a vulnerability (how it is reached, what it affects) are published after a release with the fix ships; until then public issues, pull requests and release notes describe a fix only by the guarantee it adds.
  
 ## Compliance
  
@@ -78,4 +114,4 @@ Report security vulnerabilities privately by emailing the project maintainers. D
 - **On-device only**: No user data leaves the Kindle unless the user explicitly chooses Share or Live view.
 - **No tracking**: Grimoire contains no analytics, telemetry, or remote identifier.
  
-Last updated: November 2026
+Last updated: December 2026

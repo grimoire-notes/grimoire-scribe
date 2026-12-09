@@ -35,7 +35,7 @@ expect files.card.rows is Add to fonts|Cancel
 shot 02-font
 tap library files.card.cancel
 wait 200
-expect files.row.6 is e.txt
+expect files.row.6 is e.bin
 tap library files.more.6
 wait 300
 expect files.card is other

@@ -11,10 +11,11 @@ pub enum ScreenId {
     Penset = 2,  // SCR_PENSET
     Calib = 3,  // SCR_CALIB
     Share = 4,  // SCR_SHARE
+    Text = 5,  // a text note (textnote.rs, Rust only, #405)
 }
 impl ScreenId {
     /// SCR_COUNT
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 }
 
 /// Screen modules keep their own state; each allocates it in its *_init (library.rs, editor.rs,
@@ -24,6 +25,7 @@ pub use crate::editor::EditorState;
 pub use crate::library::LibraryState;
 pub use crate::pensettings::PenSetState;
 pub use crate::share::ShareState;
+pub use crate::textnote::TextNoteState;
 
 /// The one App of a process (mainloop.rs owns it, boxed). There is no global pointer to it: what the
 /// C reaches through one (app_probe's g_probe_app, live_hover's g_live_app) is passed or mirrored
@@ -156,6 +158,8 @@ pub struct App {
     pub ps: Option<Box<PenSetState>>,
     pub cal: Option<Box<CalibState>>,
     pub share: Option<Box<ShareState>>,
+    /// a text note (textnote.rs)
+    pub tn: Option<Box<TextNoteState>>,
     /// The power button press being followed (its release decides which fallback it needs).
     /// 0 none
     pub power_down_at: u32,
@@ -217,6 +221,7 @@ pub use crate::pensettings::{
     pensettings_enter, pensettings_event, pensettings_free, pensettings_init, pensettings_leave, pensettings_tick,
 };
 pub use crate::share::{share_enter, share_event, share_free, share_init, share_leave, share_tick};
+pub use crate::textnote::{textnote_enter, textnote_event, textnote_free, textnote_init, textnote_leave, textnote_tick};
 
 // Cross-screen entry points: the screens' (documented at their definitions), and app.c's own.
 pub use crate::calibrate::calibrate_open;
@@ -379,6 +384,8 @@ static K_SCREENS: [ScreenOps; ScreenId::COUNT] = [
     // SCR_SHARE
     ScreenOps { init: share_init, free_: share_free, enter: share_enter, leave: share_leave, event: share_event, tick: share_tick ,
     },
+    // a text note (Rust only)
+    ScreenOps { init: textnote_init, free_: textnote_free, enter: textnote_enter, leave: textnote_leave, event: textnote_event, tick: textnote_tick },
 ];
 
 fn ops(s: ScreenId) -> &'static ScreenOps {
@@ -708,11 +715,16 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     store_set_device(dpi, w, h);
     // The lasso's clipboard lasts one session: an earlier one's goes before anything can paste it.
     clipboard_clear_at_start();
+    // (what the last run stopped while opening, if it did, is held back from now on: before anything is opened)
+    crate::opening::opening_start();
     settings_load(&mut a.settings);
     // (darker lines in imported PDFs: the imports this process queues are drawn at the setting, 2.2)
     crate::pdfimport::set_darker(crate::pdfwork::Gamma::from_index(a.settings.pdf_gamma));
     // (Ink edges: how every brush this thread begins draws the solid pens, 2.3)
     ink_edges_set(InkEdges::from_index(a.settings.ink_edges));
+    // (Gray ink: how it draws the gray strokes, 2.4, #418)
+    gray_ink_set(GrayInk::from_index(a.settings.gray_ink));
+    brush_spray_pattern_set(a.settings.spray_pattern);
     let mut shortcuts_path = String::new();
     csnprintf!(&mut shortcuts_path, 600, "%s/shortcuts.ini", &store_root());
     // A starter map nobody edited becomes this build's (grimoire.log says so; no toast); edited files stay.
@@ -796,8 +808,8 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     // renderer drew are drawn again, #314), and after the fonts just loaded and the panel's density, which its papers
     // draw Cornell's headings, the clefs and Seyes with. It writes nothing and reads no notebook.
     let _ = page_render_fingerprint();
-    // (and the one of the Ink edges setting in force, which the screen's pictures are stamped with: page.rs
-    // page_render_fingerprint_screen)
+    // (and the one of the Ink edges and Gray ink settings in force, which the screen's pictures are stamped with:
+    // page.rs page_render_fingerprint_screen)
     let _ = page_render_fingerprint_screen();
     for op in K_SCREENS.iter() {
         (op.init)(a);
@@ -864,6 +876,9 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
 pub fn app_shutdown(a: &mut App) {
     if a.scr == ScreenId::Editor {
         editor_save_now(a);
+    }
+    if a.scr == ScreenId::Text {
+        crate::textnote::textnote_save_now(a);
     }
     (ops(a.scr).leave)(a);
     settings_save(&a.settings);
@@ -974,6 +989,7 @@ pub fn app_keyboard_area(a: &App) -> Option<Rect> {
     match a.scr {
         ScreenId::Library => crate::library::library_keyboard_area(a),
         ScreenId::Editor => crate::editor::editor_keyboard_area(a),
+        ScreenId::Text => crate::textnote::textnote_keyboard_area(a),
         _ => None,
     }
 }
@@ -1050,6 +1066,14 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
         // (only Esc acts there: back to where Share was opened from)
         return action == SHORTCUT_BACK && crate::share::share_back(a);
     }
+    if a.scr == ScreenId::Text {
+        // (a text note: Back leaves it, as its Esc does; no other shortcut acts over the note)
+        if action == SHORTCUT_BACK {
+            crate::textnote::textnote_back(a);
+            return true;
+        }
+        return false;
+    }
     if a.scr == ScreenId::Library {
         // (the Graph as a place of its own: index-map opens it from the Library, go-back closes it)
         if crate::library::library_shortcut(a, action) { return true; }
@@ -1117,6 +1141,13 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             note_input(a);
             return;
         }
+        // A text note in front types a paired keyboard's keys into the note (textnote.rs), its on-screen keyboard up
+        // or not, before any keyboard or shortcut: the characters, Enter a line break, Tab, the arrows by character
+        // and line, Page Up and Page Down, Delete, and its Ctrl keys. Any other key goes on to the shortcuts.
+        if !a.asleep && !ev.gamepad && !a.quick.open && crate::textnote::textnote_key(a, ev) {
+            note_input(a);
+            return;
+        }
         // A keyboard that types a name, a page, Find, a password or a search takes the keys that type and edit text
         // (the characters, Space, Backspace, Enter its Done, Esc its Cancel, the arrows, Home and End, and Ctrl or
         // Cmd with A, C, X and V) before any shortcut or the sheet it is over: none of them reaches what is under it.
@@ -1181,6 +1212,10 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             a.hold_code = 0;
             editor_hold_eraser(a, !a.live_holds.is_empty());
         }
+        // (a text note's held key repeats until its release)
+        if a.scr == ScreenId::Text {
+            crate::textnote::textnote_key_up(a, ev);
+        }
         // (an open app is told a key was let go, as it is told one was pressed)
         if !a.asleep && crate::apphost::apphost_open(a) {
             crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, false);
@@ -1209,6 +1244,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         qlog!("power button: saving");
         if a.scr == ScreenId::Editor {
             editor_save_now(a);
+        }
+        if a.scr == ScreenId::Text {
+            crate::textnote::textnote_suspend(a);
         }
         // It replaces the press before it: a fallback that one left waiting must not go off while
         // this key is down (a sleep request in the middle of a hold: press, see nothing, then hold).
@@ -1270,6 +1308,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             live_set_state(LIVE_ASLEEP);
             if a.scr == ScreenId::Editor && !editor_suspend(a) {
                 qlog!("wake: could not save the interrupted page; keeping it in memory");
+            }
+            if a.scr == ScreenId::Text && !crate::textnote::textnote_suspend(a) {
+                qlog!("wake: could not save the open text note; keeping it in memory");
             }
         }
         app_wake(a);
@@ -1930,6 +1971,9 @@ fn app_sleep(a: &mut App) {
     if a.scr == ScreenId::Editor && !editor_suspend(a) {
         qlog!("sleep: could not save the open page; keeping it in memory");
     }
+    if a.scr == ScreenId::Text && !crate::textnote::textnote_suspend(a) {
+        qlog!("sleep: could not save the open text note; keeping it in memory");
+    }
     if a.scr == ScreenId::Share {
         share_sleep(a);
     }
@@ -2047,7 +2091,11 @@ fn app_wake(a: &mut App) {
 // the Kindle needs its pen and touch back) it leaves at once, and the log says what was lost.
 fn app_leave(a: &mut App) {
     a.power_down_at = 0; // the press is spent: its release, if it is read at all, asks for nothing
-    let saved = a.scr != ScreenId::Editor || editor_save_now(a);
+    let saved = match a.scr {
+        ScreenId::Editor => editor_save_now(a),
+        ScreenId::Text => crate::textnote::textnote_save_now(a),
+        _ => true,
+    };
     let now = now_ms();
     if !saved {
         qlog!("leaving: the open page could not be saved");
@@ -2784,8 +2832,17 @@ fn app_flush_in(a: &mut App) {
     if m == RefreshMode::Full {
         a.ui_refreshes_since_full = 0;
     }
+    // (a password keyboard: Live view pauses before the present that shows it, and goes on after the one that takes
+    // it away, issue #422)
+    let secret = live_on() && crate::library::library_secret_typed(a);
+    if secret {
+        live_set_private(true);
+    }
     live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)
     live_presented(a.live_processed, a.live_processed_ms);
+    if !secret {
+        live_set_private(false);
+    }
     // The chip over what it covers, put back after the present, as the toast is.
     let chip = a.chip_at;
     let mut chipped = !rect_is_empty(chip) && rect_overlaps(a.dirty, chip);
@@ -3121,16 +3178,17 @@ fn append_cut(out: &mut String, cap: usize, piece: &str) {
 }
 
 /// The headless runner's `expect` checks read the app's state through this (tests only; cheap).
-/// Keys: "screen" (library|editor|penset|calib|share), "toast" and "toast.rect" (the visible toast
+/// Keys: "screen" (library|editor|penset|calib|share|text), "toast" and "toast.rect" (the visible toast
 /// and its rect, "" if none), "notice" and "notice.key" (the staying notice's text and key on the panel), "asleep" (0|1), "asleep.mode", "host", "rotation" (0..3), "size"
 /// (WxH), "language", "bg.busy", "bg.children", "settings.<settings.ini key>" for a few and for
 /// every tool's pen feel ("settings.ballpoint.size_max_mm"), "light.intensity", "light.warmth",
-/// and "editor.*", "library.*", "penset.*" (below), "annotate.*" (app.c) and "templates.*" (the
-/// open Templates sheet: New notebook's on the Library, else the editor's); docs/SIM.md has them
+/// and "editor.*", "library.*", "penset.*" (below), "annotate.*" (app.c), "templates.*" (the
+/// open Templates sheet: New notebook's on the Library, else the editor's) and "stickers.*" (the sticker
+/// library and the editor's Stickers sheet, issue #403); docs/SIM.md has them
 /// all. 0 and the value in out, -1 for an unknown key. (The C finds the App through g_probe_app; the
 /// runner passes it here: sim_sdl.rs's probe point is handed the App by mainloop.rs.)
 pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
-    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share"];
+    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text"];
     if cap == 0 {
         return -1;
     }
@@ -3139,6 +3197,9 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     if let Some(k) = key.strip_prefix("annotate.") {
         return annotate_app_probe(a, k, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("textnote.") {
+        return crate::textnote::textnote_probe(a, k, out, cap);
     }
     if let Some(k) = key.strip_prefix("status.") {
         return status_probe(a, k, out, cap);
@@ -3187,13 +3248,32 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     if let Some(k) = key.strip_prefix("penset.") {
         return pensettings_probe(a, k, out, cap);
     }
+    // The sticker library (issue #403): stickers.count from the folder on any screen, the Stickers sheet's keys from
+    // the editor's.
+    if let Some(k) = key.strip_prefix("stickers.") {
+        if k == "count" || a.ed.is_none() {
+            let Some(v) = (if k == "count" { Some(stickers_list().len().to_string()) } else { stickersheet_probe(&StickerSheet::default(), k) }) else { return -1 };
+            csnprintf!(out, cap, "%s", &v);
+            return 0;
+        }
+        return editor_probe(a, key, out, cap);
+    }
+    // The pixel editor (issue #406): pixel.*, the editor's, or its keys as a closed editor answers them.
+    if let Some(k) = key.strip_prefix("pixel.") {
+        if a.ed.is_none() {
+            let Some(v) = pixel_probe(&PixelEd::default(), k) else { return -1 };
+            csnprintf!(out, cap, "%s", &v);
+            return 0;
+        }
+        return editor_probe(a, key, out, cap);
+    }
     // The Templates sheet (tplsheet.h): New notebook's on the Library, else the editor's.
     if key.starts_with("templates.") {
         return if a.scr == ScreenId::Library { library_probe(a, key, out, cap) } else { editor_probe(a, key, out, cap) };
     }
     // Settings, under their settings.ini names.
     let st = &a.settings;
-    let nums: [(&str, i32); 40] = [
+    let nums: [(&str, i32); 41] = [
         ("settings.invert", st.invert as i32),
         ("settings.mirror_pdf", st.mirror_pdf as i32),
         ("settings.follow_rotation", st.follow_rotation as i32),
@@ -3228,6 +3308,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         ("settings.gesture_new_page", st.gesture_new_page as i32),
         ("settings.hints", st.hints),
         ("settings.link_areas", st.link_areas as i32),
+        ("settings.symmetry", st.symmetry),
         ("shortcuts.code", a.last_shortcut_code),
         ("native_pin", a.native_pin as i32),
         ("input.yielded", a.input_yielded as i32),
@@ -3242,6 +3323,16 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
             return 0;
         }
     }
+    // The Spray's pattern (#389), by its settings.ini name.
+    if key == "settings.spray_pattern" {
+        csnprintf!(out, cap, "%s", SPRAY_PATTERN_NAMES.get(st.spray_pattern as usize).copied().unwrap_or(""));
+        return 0;
+    }
+    // The Highlighter's tip (#400), by its settings.ini name.
+    if key == "settings.highlighter_tip" {
+        csnprintf!(out, cap, "%s", HIGHLIGHTER_TIP_NAMES.get(st.highlighter_tip as usize).copied().unwrap_or(""));
+        return 0;
+    }
     if key == "light.intensity" || key == "light.warmth" || key == "light.auto" {
         if key == "light.auto" {
             csnprintf!(out, cap, "%d", light_auto());
@@ -3250,6 +3341,19 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         let (mut li, mut lw) = (0, 0);
         light_get(&mut li, &mut lw);
         csnprintf!(out, cap, "%d", if key == "light.intensity" { li } else { lw });
+        return 0;
+    }
+    // A saved pen's field as settings.ini writes it (2.4, #397): "settings.saved_pen.1.name", "settings.saved_pen.1.tool",
+    // "settings.saved_pen.1.size_max_mm" (empty for no such pen or field); and the pinned ones' line,
+    // "settings.panel_saved_pens".
+    if let Some(rest) = key.strip_prefix("settings.saved_pen.") {
+        let (n, f) = rest.split_once('.').unwrap_or((rest, ""));
+        let v = n.parse::<i32>().ok().and_then(|n| settings_saved_value(&a.settings, n, f));
+        csnprintf!(out, cap, "%s", v.as_deref().unwrap_or(""));
+        return 0;
+    }
+    if key == "settings.panel_saved_pens" {
+        csnprintf!(out, cap, "%s", &settings_saved_pins_text(&a.settings));
         return 0;
     }
     // A tool's pen feel, as settings.ini writes it: "settings.ballpoint.size_max_mm".
@@ -3342,6 +3446,10 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         });
     } else if key == "live.on" {
         csnprintf!(out, cap, "%d", if live_on() { 1 } else { 0 });
+    } else if key == "live.state" {
+        // what the viewers are told: 0 awake, 1 asleep, 2 the pairing card, 4 paused while a password is typed
+        // (issue #422); -1 off
+        csnprintf!(out, cap, "%d", live_state());
     } else if key == "live.viewers" {
         csnprintf!(out, cap, "%d", live_viewers());
     } else if key == "live.pairing" {
@@ -3373,6 +3481,15 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         while out.ends_with('\n') {
             out.pop();
         }
+    } else if key == "update.local" {
+        // What Update left for the launcher in the data folder (update.rs UPDATE_LOCAL_DIR): its files' names,
+        // sorted, space-separated; empty for none.
+        let dir = format!("{}/{}", store_root(), crate::update::UPDATE_LOCAL_DIR);
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        names.sort();
+        csnprintf!(out, cap, "%s", &names.join(" "));
     } else if let Some(action) = key.strip_prefix("pads.") {
         // The controller buttons for an action, as the files name them: "pads.undo" -> "East" ("" none).
         let mut codes = [0i32; 4];
@@ -3451,6 +3568,12 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     } else if key == "ink_edges" {
         // the setting the brushes follow now (brush.rs ink_edges): smooth or solid
         csnprintf!(out, cap, "%s", ink_edges().name());
+    } else if key == "settings.gray_ink" {
+        // Gray ink as settings.ini says it (2.4, #418): smooth or dots
+        csnprintf!(out, cap, "%s", GrayInk::from_index(st.gray_ink).name());
+    } else if key == "gray_ink" {
+        // the setting the brushes follow now (brush.rs gray_ink): smooth or dots
+        csnprintf!(out, cap, "%s", gray_ink().name());
     } else if key == "settings.home" {
         // the home folder as settings.ini keeps it (2.2): empty for Notebooks, notebooks/<folder>, files/<path>
         csnprintf!(out, cap, "%s", st.home.as_str());
@@ -3531,7 +3654,7 @@ pub fn app_probe_music(m: Option<&MusicLayout>, out: &mut String, cap: usize) {
 pub fn app_probe_tool(t: ToolKind) -> Option<&'static str> {
     const K: [&str; TOOL_COUNT] =
         ["pencil", "mech", "ballpoint", "eraser", "highlighter", "fountain", "fineliner", "marker", "charcoal", "calligraphy",
-         "inkpen",
+         "inkpen", "spray", "shader",
     ];
     if t.0 >= 0 && (t.0 as usize) < TOOL_COUNT {
         Some(K[t.0 as usize])

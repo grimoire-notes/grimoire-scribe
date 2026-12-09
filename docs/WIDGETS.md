@@ -35,8 +35,9 @@ The README never reaches the device. The files a widget writes at runtime belong
 `packages/widgets/<id>/state/`, which survives an update and a removal (see
 [State](#state)).
 
-The repository must be reachable without credentials. Grimoire fetches with `curl`; there is no
-token, no private-repository support and no zip or tarball distribution.
+The repository must be reachable without credentials. Grimoire fetches with the system's `curl`
+(started by its absolute path, with none of Grimoire's environment, over HTTPS with TLS 1.2 or
+later); there is no token, no private-repository support and no zip or tarball distribution.
 
 ## The address
 
@@ -426,8 +427,10 @@ produces a plain WebAssembly module works.
 
 The installer downloads the artifact (at most 32 MiB, with a 45-second timeout), checks its length
 and SHA-256 against the manifest, and only then writes anything. A mismatch refuses the install
-with nothing changed. There is no signature and no inspection beyond that check; the module is
-first instantiated when its frame opens.
+with nothing changed. A repository install has no signature and no inspection beyond that check;
+an install from the Package Store also holds the artifact's SHA-256 and the manifest's capabilities
+to the pins of the Store's signed catalog (Trust and safety, below). The module is first
+instantiated when its frame opens.
 
 Each time a frame opens, before the module is loaded, its file is checked again:
 
@@ -567,7 +570,7 @@ Useful environment for widget checks:
 | variable | |
 |---|---|
 | `GRIMOIRE_ROOT=DIR` | the data root (default `./grimoire-data` off the Kindle) |
-| `GRIMOIRE_WIDGET_PLATFORM=kindle-scribe-2022` | stands in for a device's model, for `platforms` checks; off the Kindle it is otherwise `unknown` |
+| `GRIMOIRE_WIDGET_PLATFORM=kindle-scribe-2022` | stands in for a device's model, for `platforms` checks (simulator and test builds only); off the Kindle it is otherwise `unknown` |
 | `GRIMOIRE_SCRIPT=FILE` | the scenario to run in a direct `grimoire-headless` invocation |
 | `GRIMOIRE_SHOTS=DIR` | where screenshots go in a direct invocation |
 
@@ -585,25 +588,36 @@ does.
 1. Put `package.yaml` and the artifact at the repository root and push them to a public
    repository. GitHub's default branch is used for `user/repo`; a direct raw URL works on any
    branch.
-2. Check the install from a clean data root: in a notebook, the Widgets popup's **Manage
+2. Check the install from a clean data root: turn on **Settings > System > Developer mode**
+   (installs from a repository need it, issue #426), then in a notebook, the Widgets popup's **Manage
    widgets...** → **Install from repository...**, enter `user/repo`, read the trust page and the
-   license, and install.
+   license, and install. A package left in `packages/import/<folder>/` (its manifest and artifact)
+   is offered on its trust page when the Store opens, with Developer mode on.
 3. Open the widget from the catalog, move and resize it, close it and reopen it. If it has a
    license, check **View license**. On a GitHub package, check **View QR code**.
 4. Publish a new version by changing the artifact and `version`, re-running the packaging script,
-   and pushing. Existing readers use **Check for updates** or **Update all**.
-5. Do not move or rewrite a published version. If the artifact was wrong, publish a new version.
+   and pushing. Existing readers use **Check for updates** or **Update all**. An update that adds or
+   drops a capability, comes from another repository or names another author is not installed
+   silently: the reader sees the trust page with the changes. Keep those the same when you can.
+5. To be listed in the Package Store, open a pull request to grimoire-notes/package-store-contents.
+   The maintainers pin the listed version (its artifact's SHA-256 and its capabilities) and sign the
+   catalog; a new version is listed by a new pin.
+6. Do not move or rewrite a published version. If the artifact was wrong, publish a new version.
 
-Removal deletes the installed manifest, artifact and frame, and keeps `state/`. An update keeps
-the old directory as `<id>.previous` until the new one is in place; a failed write rolls back. No
-package's id ends in `.previous`, so that directory is never another package's.
+Removal deletes the installed manifest, artifact and frame, and asks the reader whether to delete
+`state/` too (the default) or keep it. An update keeps the old directory as `<id>.previous` until the
+new one is in place; a failed write rolls back. No package's id ends in `.previous`, so that
+directory is never another package's.
 
 ## State
 
 A package that needs to remember something across launches declares `storage:widget-local` and
 writes it through `state_set`; the host keeps the bytes in `packages/widgets/<id>/state/runtime.bin`. That folder is not part of the
-artifact and is never overwritten by an update. Removing the package keeps it, so reinstalling
-restores the widget's data. Nothing else of the package remains after a removal.
+artifact and is never overwritten by an update. It goes on only to an install from the same source
+(the same repository, or the same address's folder): a package of the same id from another source
+starts with none, and that source's data is deleted. Removing the package asks whether to keep it;
+kept, a later install from the same source restores the widget's data. Nothing else of the package
+remains after a removal.
 
 Keep state small and treat it as the reader's data: it is not backed up, not uploaded, and not
 shared between packages. There is no state migration helper; a widget that changes its format must
@@ -611,19 +625,27 @@ read the old one and write the new one itself.
 
 ## Trust and safety
 
-Installing is an explicit trust decision: the trust page names the package and its author, and the
-install only starts after it is accepted. Grimoire checks that the manifest is well formed, that
+Installing is an explicit trust decision: the trust page names the package, its author, its source
+and what it may do, and the install only starts after it is accepted. When a package of the same id
+is installed, the page also says what changes (another source or author, an older version,
+capabilities added or dropped, the saved data's fate), and an update that changes the
+capabilities, the source or the author always asks again. Grimoire checks that the manifest is well formed, that
 the platform matches, and that the artifact's length and SHA-256 match the manifest, but it does
 not review the code and cannot tell a good widget from a malicious one. Install from sources you
 trust, and read the manifest before installing.
 
 The manifest and artifact are fetched over HTTPS, and so is every redirect on the way to them (at
 most five). The SHA-256 protects against a truncated or
-corrupted download; it is not a signature, and it comes from the same repository as the artifact.
-The check before each load compares the installed module with the digest kept in
-`packages/index.json`, a file of the same data folder: it finds a module that is no longer the file
-that was installed, and it is not a signature either. There is no package signing and no revocation
-list.
+corrupted download; for a repository install it is not a signature, and it comes from the same
+repository as the artifact. The check before each load compares the installed module with the
+digest kept in `packages/index.json`, a file of the same data folder: it finds a module that is no
+longer the file that was installed, and it is not a signature either.
+
+The Package Store's catalog is signed by Grimoire's maintainers (docs/RELEASING.md, Signing). It pins
+each listed package's artifact SHA-256 and capabilities, and Grimoire refuses an install whose
+manifest or artifact differs. The signed catalog can also withdraw a package or one build of it: a
+withdrawn package stops running, keeps its saved data until the reader removes it, and cannot be
+installed again.
 
 A widget is confined to its frame, its settings and its own state file. The module has no network,
 filesystem or process access; the only files the host touches for it are the artifact it was

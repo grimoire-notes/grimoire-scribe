@@ -152,6 +152,12 @@ pub fn app_package_validate(p: &WidgetPackage, _canvas_w: i32, _canvas_h: i32) -
             return Err(format!("`{field}` is longer than {WIDGET_PKG_TEXT_MAX} bytes"));
         }
     }
+    // (who a package says it is, shown in its frame's title, on its tile and on the trust page: every character seen)
+    for (field, text) in [("name", &p.name), ("author", &p.author)] {
+        if !identity_text_ok(text) {
+            return Err(format!("`{field}` holds a control character or one that is not seen"));
+        }
+    }
     if !semver_ok(&p.version) {
         return Err(format!("`version` (`{}`) is not a valid version", p.version));
     }
@@ -267,6 +273,9 @@ pub fn app_package_index_save(items: &[WidgetInstall]) -> i32 {
         json_escape(&it.sha, &mut s);
         s.push_str(&format!(",\"installed_at\":{},\"source_url\":", it.installed_at));
         json_escape(&it.source_url, &mut s);
+        if it.revoked {
+            s.push_str(",\"revoked\":true");
+        }
         s.push('}');
     }
     s.push_str("\n  ]\n}\n");
@@ -293,7 +302,7 @@ pub fn app_package_index_load() -> Vec<WidgetInstall> {
     };
     let mut toks = vec![JsonTok::default(); 4096];
     let n = json_parse(&data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(&data, &toks[..n as usize]) {
         qlog!("apps: apps-index.json did not parse");
         return Vec::new();
     }
@@ -327,6 +336,7 @@ pub fn app_package_index_load() -> Vec<WidgetInstall> {
                 if v >= 0 && json_int(&data, &toks[v as usize], &mut n2) { n2 as i64 } else { 0 }
             },
             source_url: json_get_str(&data, toks, it, "source_url"),
+            revoked: crate::widgetpkg::index_flag(&data, toks, it, "revoked"),
         });
     }
     out
@@ -358,6 +368,10 @@ pub fn app_package_artifact(id: &str) -> Result<(WidgetInstall, WidgetPackage, V
     let installed = || "That app is no longer installed.".to_string();
     let it = app_package_installed(id).ok_or_else(installed)?;
     let m = parse_installed(&it).ok_or_else(installed)?;
+    if package_withdrawn(&it) {
+        qlog!("app %s: its module is not loaded: the build was withdrawn", id);
+        return Err(PACKAGE_WITHDRAWN.to_string());
+    }
     match crate::widgetpkg::package_artifact(&app_package_dir(id), APP_PKG_DIR, &it, &m) {
         Ok(bytes) => Ok((it, m, bytes)),
         Err(why) => {
@@ -399,11 +413,17 @@ pub fn app_package_install(manifest: &str, artifact: &[u8], icon: Option<&[u8]>,
     } else {
         None
     };
+    if revoked(&p.id, &got) {
+        return Err(PACKAGE_REVOKED.into());
+    }
     let index = app_package_index_load();
     if index.len() >= APP_PKG_COUNT_MAX && !index.iter().any(|x| x.id == p.id) {
         return Err("No more app packages can be installed.".into());
     }
     let dir = app_package_dir(&p.id);
+    // Whose saved data the id's folder holds: it goes with the install only from that same source.
+    let was_installed = index.iter().any(|x| x.id == p.id);
+    let carries = state_carries(prior_state_source(index.iter().find(|x| x.id == p.id), &dir).as_deref(), source_url);
     let stage = format!("{}/{}/.install-{}", root(), APP_PKG_DIR, std::process::id());
     let _ = std::fs::remove_dir_all(&stage);
     if std::fs::create_dir_all(&stage).is_err() {
@@ -453,7 +473,7 @@ pub fn app_package_install(manifest: &str, artifact: &[u8], icon: Option<&[u8]>,
         let _ = std::fs::remove_dir_all(&stage);
         return Err(format!("Could not put the app in place: {e}"));
     }
-    if std::fs::metadata(format!("{old}/state")).is_ok() {
+    if carries && std::fs::metadata(format!("{old}/state")).is_ok() {
         let _ = std::fs::rename(format!("{old}/state"), format!("{dir}/state"));
     }
     let it = WidgetInstall {
@@ -467,6 +487,7 @@ pub fn app_package_install(manifest: &str, artifact: &[u8], icon: Option<&[u8]>,
         sha: got,
         installed_at: now_secs(),
         source_url: source_url.to_string(),
+        revoked: false,
     };
     let mut next: Vec<WidgetInstall> = index.into_iter().filter(|x| x.id != it.id).collect();
     next.push(it.clone());
@@ -480,17 +501,24 @@ pub fn app_package_install(manifest: &str, artifact: &[u8], icon: Option<&[u8]>,
         }
         return Err("Could not save the app index.".into());
     }
+    // (another source's data goes; so does what a removed app left, its data taken or not)
+    if !carries || !was_installed {
+        let _ = std::fs::remove_dir_all(&old);
+    }
     Ok(it)
 }
 
-/// Removes an installed app and its files. Its `state` folder is kept when `keep_state` is set.
+/// Removes an installed app and its files. Its `state` folder is kept when `keep_state` is set, with the source it
+/// was installed from beside it (pkgtrust.rs `remove_finish`); else nothing of it is left, `.previous` included.
 pub fn app_package_remove(id: &str, keep_state: bool) -> Result<(), String> {
     if !id_ok(id) {
         return Err("That id is not an app package's.".into());
     }
     let dir = app_package_dir(id);
+    let mut source = String::new();
     if let Some(was) = app_package_installed(id) {
         forget_icon_picture(&was);
+        source = was.source_url;
     }
     if keep_state {
         let state = format!("{dir}/state");
@@ -508,6 +536,7 @@ pub fn app_package_remove(id: &str, keep_state: bool) -> Result<(), String> {
     } else {
         let _ = std::fs::remove_dir_all(&dir);
     }
+    remove_finish(&dir, keep_state, &source);
     let mut index = app_package_index_load();
     index.retain(|p| p.id != id);
     if app_package_index_save(&index) != 0 {
@@ -539,7 +568,7 @@ pub fn app_settings_load(id: &str, schema: &[WidgetSetting]) -> Vec<(String, Str
     let Some(data) = read_file_max(&app_settings_path(id), APP_SETTINGS_FILE_MAX) else { return out };
     let mut toks = vec![JsonTok::default(); 2048];
     let n = json_parse(&data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(&data, &toks[..n as usize]) {
         return out;
     }
     let toks = &toks[..n as usize];
@@ -755,8 +784,10 @@ settings:
         let artifact = b"fixture app bytes";
         let m = manifest_for(artifact);
         // An app, and one whose id is that id with `.previous` after it: the second is not installed.
-        let it = app_package_install(&m, artifact, None, "", 1860, 2480).unwrap();
-        let e = app_package_install(&m.replace("id: test.app", "id: test.app.previous"), artifact, None, "", 1860, 2480).unwrap_err();
+        // (both from one source: the saved data goes on with an update from the source it came from, issue #426)
+        const SRC: &str = "https://github.com/example/app";
+        let it = app_package_install(&m, artifact, None, SRC, 1860, 2480).unwrap();
+        let e = app_package_install(&m.replace("id: test.app", "id: test.app.previous"), artifact, None, SRC, 1860, 2480).unwrap_err();
         assert!(e.contains("`id` cannot end in `.previous`"), "{e}");
         assert!(!root.join("packages/apps/test.app.previous").exists());
         // An update of the first keeps the replaced version in that folder, which is nobody else's, and the
@@ -764,7 +795,7 @@ settings:
         let state = format!("{}/state", app_package_dir(&it.id));
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(format!("{state}/session"), b"keep").unwrap();
-        app_package_install(&m.replace("version: 1.0.0", "version: 1.1.0"), artifact, None, "", 1860, 2480).unwrap();
+        app_package_install(&m.replace("version: 1.0.0", "version: 1.1.0"), artifact, None, SRC, 1860, 2480).unwrap();
         let kept = std::fs::read_to_string(root.join("packages/apps/test.app.previous/package.yaml")).unwrap();
         assert!(kept.contains("version: 1.0.0") && kept.contains("id: test.app\n"));
         assert_eq!(std::fs::read(format!("{state}/session")).unwrap(), b"keep");
@@ -803,8 +834,9 @@ settings:
             assert_eq!(app_package_validate(&at, 1860, 2480), Ok(()), "{field} of 1,023 bytes");
             let past = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(1024)))).unwrap();
             assert_eq!(app_package_validate(&past, 1860, 2480), Err(format!("`{field}` is longer than 1023 bytes")), "{field} of 1,024 bytes");
-            let far = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(200_000)))).unwrap();
-            assert_eq!(app_package_validate(&far, 1860, 2480), Err(format!("`{field}` is longer than 1023 bytes")), "{field} of 200,000 bytes");
+            // (one far longer is past the manifest reader's line limit, refused before any field is looked at)
+            let far = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(200_000))));
+            assert_eq!(far.err(), Some(format!("a line longer than {YAML_LINE_MAX} bytes")), "{field} of 200,000 bytes");
         }
         // What an install writes into the index is what is read back: the four at their longest, whole.
         let root = fresh_root("texts");
@@ -819,7 +851,7 @@ settings:
         assert_eq!((read[0].name.as_str(), read[0].author.as_str(), read[0].description.as_str()), (long(1023).as_str(), long(1023).as_str(), long(1023).as_str()));
         assert_eq!(read[0].version, version(1023));
         // (and a manifest with a longer one is not installed, and leaves the index as it was)
-        let e = app_package_install(&m.replace("id: test.app", "id: test.other").replace(&format!("description: {}", long(1023)), &format!("description: {}", long(255_000))), artifact, None, "", 1860, 2480).unwrap_err();
+        let e = app_package_install(&m.replace("id: test.app", "id: test.other").replace(&format!("description: {}", long(1023)), &format!("description: {}", long(4000))), artifact, None, "", 1860, 2480).unwrap_err();
         assert_eq!(e, "`description` is longer than 1023 bytes");
         assert_eq!(app_package_index_load(), read);
         assert!(!root.join("packages/apps/test.other").exists());

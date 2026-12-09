@@ -4,6 +4,9 @@
 # of markup (every translation must reach the pages as text). Then the screen itself: its QR code
 # read back (Apple's Vision, on macOS), the server across turns and a wake, Invert, made-up
 # addresses. Last, the studio: its picture against ImageMagick's, and its Copy command button.
+# Share pairs browsers (issue #422): the first run pairs with the code its screen shows (and its QR code's
+# link), then checks who is answered (Host, Origin, another site, another address) and the security headers;
+# every later run is the same browser, still paired (share-browsers.ini), but one with Trusted network on.
 # usage: [BUILD=build] tests/share_check.sh <grimoire-root>
 # GRIMOIRE_TEST_PORT (default 8765) moves the server, so checks in several worktrees can run at once.
 # BUILD (default build) is the Makefile's build directory: the app, the decoder and the shots.
@@ -16,7 +19,7 @@ BUILD=${BUILD:-build}
 # names another language (GRIMOIRE_LANG ranks first).
 unset GRIMOIRE_HOST GRIMOIRE_PASSCODE GRIMOIRE_SIM_ADDRS GRIMOIRE_HTTPD_DELAY_MS GRIMOIRE_SIM_PRESSURE \
     GRIMOIRE_SIM_STATS GRIMOIRE_SIM_SIZE GRIMOIRE_BG_DELAY_MS GRIMOIRE_CHECK_FIT GRIMOIRE_L10N_DIR \
-    GRIMOIRE_SLEEP_MINUTE_MS
+    GRIMOIRE_SLEEP_MINUTE_MS GRIMOIRE_HTTPD_HEAD_MS GRIMOIRE_HTTPD_SLOW_AFTER_MS GRIMOIRE_COOKIE GRIMOIRE_COOKIES
 GRIMOIRE_LANG=en
 export GRIMOIRE_LANG
 B=$BUILD/share-check
@@ -41,14 +44,16 @@ fi
 echo "http_port=$PORT" >> "$ROOT/settings.ini"
 # Renders slowed down (as on the Kindle) so concurrent requests really queue, and long enough that
 # every state in tests/download_check.py is still seen when its round of status polls is slow.
-GRIMOIRE_HTTPD_DELAY_MS=1000 GRIMOIRE_ROOT="$ROOT" GRIMOIRE_SCRIPT="$B/c_share_long.qs" \
+# (A request's head must be in within 3 s here, not 10, for the slow sender below.)
+GRIMOIRE_HTTPD_DELAY_MS=1000 GRIMOIRE_HTTPD_HEAD_MS=3000 GRIMOIRE_ROOT="$ROOT" GRIMOIRE_SCRIPT="$B/c_share_long.qs" \
     GRIMOIRE_SHOTS=$BUILD/shots/c_share "$HEADLESS" 2>"$B/app.log" &
 APP=$!
 URL=http://127.0.0.1:$PORT
-# up LOG: waits for the server to answer, or fails the whole check (its app's log is LOG).
+# up LOG: waits for the server to answer, or fails the whole check (its app's log is LOG). (The icon answers
+# before pairing, as everything the pairing page needs does.)
 up() {
     for i in 1 2 3 4 5 6 7 8 9 10; do
-        curl -fsS -o /dev/null "$URL/" 2>/dev/null && return 0
+        curl -fsS -o /dev/null "$URL/icon.svg" 2>/dev/null && return 0
         sleep 0.5
     done
     echo "FAIL the server on port $PORT never answered (app log: $1)"
@@ -91,8 +96,120 @@ while p < len(d):
     p += n + 12
 print(zlib.decompressobj().decompress(z, 2)[1])" "$1" 2>/dev/null || echo none
 }
-curl -fsS "$URL/" -o "$B/index.html"
+# ---- Pairing (issue #422) ----
+# Before pairing, the pages answer with the pairing page, everything else with 401, but for what the pairing
+# page needs (the fonts, the icons).
+code=$(curl -s -o "$B/unpaired.html" -w '%{http_code}' "$URL/")
+check "before pairing, the index is the pairing page ($code)" "[ $code = 401 ] && grep -q \"action='/pair' method=post\" $B/unpaired.html && grep -q \"name=next value='/'\" $B/unpaired.html"
+for p in /api/list.json /nb/x.pdf /nb/x/1.png /all.zip /folder/x.zip /api/download/abc; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' "$URL$p")
+    check "before pairing, $p is refused ($code)" "[ $code = 401 ]"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/font/jersey10.ttf")
+check "the pairing page's font answers before pairing ($code)" "[ $code = 200 ]"
+# the code the Share screen shows (the simulator logs it; the Kindle never does), and its QR code's link
+share_code() { sed -n 's/.*share: (simulator) the code is \([0-9]\{6\}\).*/\1/p' "$B/app.log" | tail -n 1; }
+qr_link() { sed -n 's/.*share: (simulator) the code holds \(http:[^ ]*\) (.*/\1/p' "$B/app.log" | tail -n 1; }
+loc() { tr -d '\r' < "$1" | sed -n 's/^[Ll]ocation: //p'; }
+await "$B/app.log" 'share: (simulator) the code is '
+CODE=$(share_code)
+OLDQR=$(qr_link)
+WRONG=000000; [ "$CODE" = 000000 ] && WRONG=111111
+# A GET never pairs: the code in an address shows the form, and still works after.
+curl -s -D "$B/pair0.h" -o "$B/pair0.html" "$URL/pair?code=$CODE"
+check "a GET with the code does not pair" "grep -q '^HTTP/1.0 200' $B/pair0.h && ! grep -qi '^set-cookie' $B/pair0.h"
+curl -s -D "$B/pair1.h" -o /dev/null --data "code=$WRONG&next=%2F" "$URL/pair"
+check "a wrong code goes back to the form" "grep -q '^HTTP/1.0 303' $B/pair1.h && loc $B/pair1.h | grep -q '^/pair?e=wrong&next=' && ! grep -qi '^set-cookie' $B/pair1.h"
+curl -s -D "$B/pair2.h" -o /dev/null --data "code=$CODE" "$URL/pair"
+check "right after a wrong code, the next is not looked at" "loc $B/pair2.h | grep -q '^/pair?e=wait' && ! grep -qi '^set-cookie' $B/pair2.h"
+curl -s -o "$B/pair-wait.html" "$URL/pair?e=wait"
+check "the form says how long to wait" "grep -Eq 'Wait (2 seconds|1 second),' $B/pair-wait.html"
+sleep 2.2
+JAR=$B/cookies
+: > "$JAR"
+curl -s -D "$B/pair3.h" -o /dev/null -c "$JAR" --data "code=$(echo "$CODE" | cut -c1-3)+$(echo "$CODE" | cut -c4-6)&next=%2Findex.html" "$URL/pair"
+check "the code (typed with a space) pairs this browser, back to the page it came from" \
+    "grep -q '^HTTP/1.0 303' $B/pair3.h && [ \"\$(loc $B/pair3.h)\" = /index.html ] && grep -qi '^set-cookie: grimoire_share=[0-9a-f]\{32\}; HttpOnly; SameSite=Strict; Path=/; Max-Age=' $B/pair3.h"
+curl -s -D "$B/pair4.h" -o /dev/null --data "code=$CODE" "$URL/pair"
+check "the code works once" "loc $B/pair4.h | grep -q '^/pair?e=wrong' && ! grep -qi '^set-cookie' $B/pair4.h"
+GRIMOIRE_COOKIE=$(tr -d '\r' < "$B/pair3.h" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p')
+export GRIMOIRE_COOKIE
+check "the log never holds a cookie or a pairing's query" "! grep -qF '${GRIMOIRE_COOKIE#*=}' $B/app.log && ! grep -v '(simulator)' $B/app.log | grep -q 'pair?'"
+# Every later request is this browser's (the cookie file).
+curl() { command curl -b "$JAR" "$@"; }
+code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/list.json")
+check "paired, the list answers ($code)" "[ $code = 200 ]"
+# The QR code's link pairs a phone at once: a new one once the code was used (the screen made a new invitation).
+LAN=
+i=0
+while [ $i -lt 40 ]; do QR=$(qr_link); [ "$QR" != "$OLDQR" ] && break; sleep 0.1; i=$((i + 1)); done
+if [ -n "$QR" ] && [ "$QR" != "$OLDQR" ]; then
+    check "the QR code's link pairs ($QR)" "echo '$QR' | grep -Eq '^http://[0-9.]+:$PORT/pair\\?t=[0-9a-f]{32}\$'"
+    LAN=${QR#http://}; LAN=${LAN%%:*}
+    command curl -s "$QR" -o "$B/qr.html"
+    check "the QR code's link opens a page that posts its token" "grep -q \"action='/pair' method=post\" $B/qr.html && grep -q \"name=t value='\${QR##*t=}'\" $B/qr.html"
+    # (the phone is another address here: the Wi-Fi one, as a phone on the network is)
+    command curl -s -D "$B/pairqr.h" -o /dev/null --data "t=${QR##*t=}&next=%2F" "http://$LAN:$PORT/pair"
+    check "its token pairs the phone" "grep -q '^HTTP/1.0 303' $B/pairqr.h && grep -qi '^set-cookie: grimoire_share=' $B/pairqr.h"
+    PHONE=$(tr -d '\r' < "$B/pairqr.h" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p')
+    code=$(command curl -s -H "Cookie: $PHONE" -o /dev/null -w '%{http_code}' "http://$LAN:$PORT/api/list.json")
+    check "the phone is paired ($code)" "[ -n '$PHONE' ] && [ $code = 200 ]"
+    # A cookie counts only from the address it paired from (sent by hand: a cookie file keeps each to its host).
+    code=$(command curl -s -H "Cookie: $PHONE" -o /dev/null -w '%{http_code}' "$URL/api/list.json")
+    check "the phone's cookie from another address is refused ($code)" "[ $code = 401 ]"
+    code=$(command curl -s -H "Cookie: $GRIMOIRE_COOKIE" -o /dev/null -w '%{http_code}' "http://$LAN:$PORT/api/list.json")
+    check "this browser's cookie from another address is refused ($code)" "[ $code = 401 ]"
+else
+    echo "skip the QR code's pairing and another address (no Wi-Fi or Ethernet address here, so no QR code)"
+fi
+# Who is answered: the Kindle's own addresses (and localhost) by name, the server's own pages.
+for h in evil.example 10.255.255.1 '[::1]:8765' "127.0.0.1:$PORT:1"; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $h" "$URL/api/list.json")
+    check "Host $h refused ($code)" "[ $code = 400 ]"
+done
+# (the cookie by hand: curl's cookie file goes by the Host header given)
+code=$(command curl -s -o /dev/null -w '%{http_code}' -H "Host: localhost:$PORT" -H "Cookie: $GRIMOIRE_COOKIE" "$URL/api/list.json")
+check "Host localhost answered ($code)" "[ $code = 200 ]"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: http://evil.example' "$URL/api/list.json")
+check "another site's Origin refused ($code)" "[ $code = 403 ]"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://127.0.0.1:$PORT" "$URL/api/list.json")
+check "the server's own Origin answered ($code)" "[ $code = 200 ]"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: cross-site' -H 'Sec-Fetch-Mode: cors' "$URL/api/list.json")
+check "another site's fetch refused ($code)" "[ $code = 403 ]"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: cross-site' -H 'Sec-Fetch-Mode: navigate' "$URL/nb/x.pdf")
+check "another site's link to a download refused ($code)" "[ $code = 403 ]"
+curl -s -D "$B/bounce.h" -o "$B/bounce.html" -H 'Sec-Fetch-Site: cross-site' -H 'Sec-Fetch-Mode: navigate' "$URL/?x=1"
+check "another site's link to a page opens it again from this server" \
+    "grep -q '^HTTP/1.0 200' $B/bounce.h && grep -q \"http-equiv=refresh content='0;url=/?x=1'\" $B/bounce.html && ! grep -q GRIMOIRE $B/bounce.html"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST --data 'code=1' -H 'Origin: http://evil.example' "$URL/pair")
+check "another site's pairing form refused ($code)" "[ $code = 403 ]"
+# A request that dribbles in is dropped (its head must be in within GRIMOIRE_HTTPD_HEAD_MS, 3 s here).
+check "a request too slow to come in is dropped" "python3 -I -c \"
+import socket, sys, time
+s = socket.create_connection(('127.0.0.1', $PORT), timeout=10)
+t0, gone = time.time(), False
+for c in b'GET /api/list.json HTTP/1.0\\r\\nX-Slow: ' + b'a' * 40:
+    try:
+        s.sendall(bytes([c]))
+    except OSError:
+        gone = True
+        break
+    s.settimeout(0.3)
+    try:
+        if s.recv(1) == b'':
+            gone = True
+            break
+    except socket.timeout:
+        pass
+    except OSError:
+        gone = True
+        break
+sys.exit(0 if gone and time.time() - t0 < 8 else 1)\""
+curl -fsS -D "$B/index.h" "$URL/" -o "$B/index.html"
 check "index html" "grep -q 'Grimoire</h1>' $B/index.html"
+NONCE=$(tr -d '\r' < "$B/index.h" | sed -n "s/^Content-Security-Policy: .*script-src 'nonce-\([0-9a-f]*\)'.*/\1/p")
+check "the security headers" "[ -n '$NONCE' ] && grep -q \"^Content-Security-Policy: .*frame-ancestors 'self'\" $B/index.h && grep -q '^X-Content-Type-Options: nosniff' $B/index.h && grep -q '^X-Frame-Options: SAMEORIGIN' $B/index.h && grep -q '^Referrer-Policy: no-referrer' $B/index.h"
+check "every script of the page carries the answer's nonce" "[ \"\$(grep -o '<script[^>]*>' $B/index.html | sort -u)\" = '<script nonce=$NONCE>' ]"
 check "index title has the bat and the icons" "grep -q '<h1 class=brand><svg class=bat' $B/index.html && grep -q 'rel=icon type=image/svg+xml' $B/index.html && grep -q 'rel=apple-touch-icon' $B/index.html"
 check "index html in English" "grep -q '<html lang=en>' $B/index.html && grep -q ' on your Kindle</p>' $B/index.html"
 VERSION_SHOWN=$("$HEADLESS" --version)
@@ -160,10 +277,11 @@ if [ -n "$FOLDER" ]; then
     # grimoire.log goes to public bug reports: the request is logged without the folder's name.
     check "the log leaves the folder's name out" \
         "grep -qF 'httpd: GET /folder/<name>.zip' $B/app.log && ! grep -qF '/folder/$FOLDER' $B/app.log"
-    # However the path is spelled: the same folder with 'folder' percent-encoded.
-    curl -fsS "$URL/%66older/$(python3 -I -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$FOLDER").zip" -o "$B/folder2.zip"
-    check "an encoded folder path is served and logged without its name" \
-        "[ \"\$(unzip -Z1 $B/folder.zip)\" = \"\$(unzip -Z1 $B/folder2.zip)\" ] && [ \$(grep -cF 'httpd: GET /folder/<name>.zip' $B/app.log) -ge 2 ] && ! grep -qF '%66older' $B/app.log"
+    # However the path is spelled: the same folder with 'folder' percent-encoded is logged without its name too,
+    # then refused, as a route's own words spelled with %-escapes are (#415: one spelling of each route is answered).
+    code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/%66older/$(python3 -I -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$FOLDER").zip")
+    check "an encoded folder path is refused ($code) and logged without its name" \
+        "[ $code = 400 ] && [ \$(grep -cF 'httpd: GET /folder/<name>.zip' $B/app.log) -ge 2 ] && ! grep -qF '%66older' $B/app.log && ! grep -qF '/folder/$FOLDER' $B/app.log"
 fi
 # A request in proxy form names an address in its request line: the log never repeats it.
 curl -s -o /dev/null --request-target "http://203.0.113.9:$PORT/api/list.json" "$URL/" || true
@@ -189,7 +307,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/")
 check "POST rejected ($code)" "[ $code = 405 ]"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "$URL/api/list.json")
 check "foreign Host refused ($code)" "[ $code = 400 ]"
-GRIMOIRE_OUT="$B/pulled" tools/grimoire-pull --http "127.0.0.1:$PORT" --png >"$B/pull.log" 2>&1
+GRIMOIRE_COOKIES="$JAR" GRIMOIRE_OUT="$B/pulled" tools/grimoire-pull --http "127.0.0.1:$PORT" --png >"$B/pull.log" 2>&1 </dev/null
 check "grimoire-pull --http" "ls $B/pulled/*.pdf >/dev/null 2>&1 || ls $B/pulled/*/*.pdf >/dev/null 2>&1"
 # The QR code, read back from the screenshot: it holds exactly the address in big type (the one
 # the simulator logs; on the Kindle the log names no address), and that address answers like the
@@ -202,10 +320,10 @@ elif ! grep -q 'share: QR code for ' "$B/app.log"; then
 else
     await "$B/app.log" 01-share
     QR=$($QRDEC $BUILD/shots/c_share/01-share.png 2>/dev/null | head -n 1)
-    check "QR code reads back as the address shown ($QR)" \
-        "echo '$QR' | grep -Eq '^http://[0-9.]+:[0-9]+\$' && grep -qF 'share: (simulator) the code holds $QR (' $B/app.log"
-    curl -fsS "$QR/" -o "$B/index-qr.html" 2>/dev/null || true
-    check "the QR code's address answers" "grep -q 'Grimoire</h1>' $B/index-qr.html"
+    check "QR code reads back as the address shown, with its pairing token ($QR)" \
+        "echo '$QR' | grep -Eq '^http://[0-9.]+:[0-9]+/pair\\?t=[0-9a-f]{32}\$' && grep -qF 'share: (simulator) the code holds $QR (' $B/app.log"
+    curl -fsS "$QR" -o "$B/index-qr.html" 2>/dev/null || true
+    check "the QR code's link answers with its pairing page" "grep -q \"action='/pair' method=post\" $B/index-qr.html"
 fi
 stop_app
 # The Classic style: the pages switch to Terminess.
@@ -216,6 +334,10 @@ GRIMOIRE_ROOT="$C" GRIMOIRE_SCRIPT="$B/c_share_long.qs" GRIMOIRE_SHOTS=$BUILD/sh
     "$HEADLESS" 2>"$B/app-classic.log" &
 APP=$!
 up "$B/app-classic.log"
+check "Grimoire keeps the paired browsers by a digest, never the cookie" \
+    "grep -q '^browser [0-9a-f]\{64\} 127.0.0.1 ' $C/share-browsers.ini && ! grep -qF '${GRIMOIRE_COOKIE#*=}' $C/share-browsers.ini"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/list.json")
+check "a browser paired before is still paired after a restart ($code)" "[ $code = 200 ]"
 curl -fsS "$URL/" -o "$B/index-classic.html"
 check "classic page fonts" "grep -q '/font/terminess.ttf' $B/index-classic.html && ! grep -q jacquard24 $B/index-classic.html"
 curl -fsS "$URL/font/terminess-bold.ttf" -o "$B/terminess-bold.ttf"
@@ -337,6 +459,23 @@ else
             "[ '${got% *} dark-on-light' = '$got' ] && grep -qF 'share: (simulator) the code holds ${got% *} (' $B/app-invert.log"
     done
 fi
+# Settings > Share over Wi-Fi > Trusted network: Share answers any browser on the network without a code, as
+# before pairing came (issue #422), and its QR code is the address alone.
+R=$B/trusted-root
+rm -rf "$R" && cp -R "$ROOT" "$R" && rm -f "$R/share-browsers.ini"
+echo share_trusted=1 >> "$R/settings.ini"
+GRIMOIRE_ROOT="$R" GRIMOIRE_SCRIPT="$B/c_share_long.qs" GRIMOIRE_SHOTS=$BUILD/shots/c_share_trusted \
+    "$HEADLESS" 2>"$B/app-trusted.log" &
+APP=$!
+up "$B/app-trusted.log"
+code=$(command curl -s -o /dev/null -w '%{http_code}' "$URL/api/list.json")
+check "Trusted network: an unpaired browser is answered ($code)" "[ $code = 200 ]"
+command curl -s -D "$B/trusted-pair.h" -o /dev/null "$URL/pair?next=%2Findex.html"
+check "Trusted network: the pairing page goes on to the page" "grep -q '^HTTP/1.0 303' $B/trusted-pair.h && [ \"\$(loc $B/trusted-pair.h)\" = /index.html ]"
+await "$B/app-trusted.log" 01-share
+check "Trusted network: no code on the screen, and the QR code is the address" \
+    "! grep -q 'share: (simulator) the code is' $B/app-trusted.log && ! grep -q 'the code holds http://[^ ]*/pair' $B/app-trusted.log"
+stop_app
 # Made-up address lists (the simulator's GRIMOIRE_SIM_ADDRS): one, two and three addresses,
 # USBNetwork alone and none, in both styles and both orientations. The code holds the Wi-Fi address
 # whatever order the system lists the interfaces in, the others get a line each, over USBNetwork
@@ -361,8 +500,8 @@ for theme in gothic classic; do
             "$HEADLESS" 2>"$D.log" || true
         wifi=$(echo "$addrs" | tr ',' '\n' | sed -n 's/^wlan[0-9]*=//p' | head -n 1)
         if [ -n "$wifi" ]; then
-            check "$theme $name: the code is the Wi-Fi address" \
-                "grep -qF 'share: QR code for the wlan0 address, port $PORT' $D.log && grep -qF 'share: (simulator) the code holds http://$wifi:$PORT (wlan' $D.log"
+            check "$theme $name: the code is the Wi-Fi address, with its pairing token" \
+                "grep -qF 'share: QR code for the wlan0 address, port $PORT' $D.log && grep -q 'share: (simulator) the code holds http://$wifi:$PORT/pair?t=[0-9a-f]\{32\} (wlan' $D.log"
         elif [ -n "$addrs" ]; then
             check "$theme $name: no code" "grep -qF 'share: no Wi-Fi address, so no QR code; showing the usb0 address, port $PORT' $D.log && ! grep -q 'share: QR code' $D.log"
         else
@@ -373,7 +512,11 @@ for theme in gothic classic; do
         [ -n "$QRDEC" ] || continue
         for o in portrait landscape; do
             got=$($QRDEC "$L/$theme-$name/$o.png" 2>/dev/null | head -n 1)
-            check "$theme $name $o: reads back '$got'" "[ '$got' = '${wifi:+http://$wifi:$PORT}' ]"
+            if [ -n "$wifi" ]; then
+                check "$theme $name $o: reads back '$got'" "echo '$got' | grep -Eq '^http://$wifi:$PORT/pair\\?t=[0-9a-f]{32}\$'"
+            else
+                check "$theme $name $o: reads back '$got'" "[ -z '$got' ]"
+            fi
         done
     done
 done
@@ -384,7 +527,7 @@ done
 # be none in any run above, in either style or orientation. (Each log must exist: grep exits 2.)
 no_layout_lines() { grep -H 'share: layout:' "$@"; [ $? = 1 ]; }
 check "the Share screen lays out clear in every run above" \
-    "no_layout_lines $B/app.log $B/app-classic.log $B/app-es.log $B/app-rotate.log $B/app-invert.log $B/layout-*.log"
+    "no_layout_lines $B/app.log $B/app-classic.log $B/app-es.log $B/app-rotate.log $B/app-invert.log $B/app-trusted.log $B/layout-*.log"
 # Offline: the studio's picture from the layers fetched above against ImageMagick's, and its Copy
 # command button on a page with no clipboard (plain http), where the browser copies and where it
 # will not.

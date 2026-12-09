@@ -6,6 +6,11 @@
 //! The same screen is Live view's pairing card (share_open_live, live.h): the address of /live, a
 //! QR code that pairs a phone at once, and a one-use code a computer types. While it is up nothing
 //! is streamed (the code must not show on a stream), and it closes by itself once a browser pairs.
+//!
+//! Share pairs browsers too (issue #422), unless Settings > Share over Wi-Fi trusts the network: its QR code
+//! pairs the phone that scans it, and a computer types the code under the address the first time it connects
+//! (httpd.rs keeps the browsers that paired). Share's code is never on a stream: Live view's card takes Share's
+//! place while Live view is on.
 
 use crate::prelude::*;
 
@@ -246,9 +251,25 @@ const K_LIVE_HELP: [&str; 2] = [
 ];
 const N_LIVE_HELP: usize = K_LIVE_HELP.len();
 
-// How many addresses the text lists: in Live view, with its code, room for one "Also:" line.
+/// Whether the screen shows a pairing code (and its QR code pairs): Live view's card, and Share while it asks
+/// browsers to pair (Settings > Share over Wi-Fi, issue #422).
+fn pairing(a: &mut App) -> bool {
+    let trusted = a.settings.share_trusted;
+    s(a).live || !trusted
+}
+
+/// The help lines under the code: Live view's two, Share's first.
+fn help_lines(a: &mut App) -> usize {
+    if s(a).live {
+        N_LIVE_HELP
+    } else {
+        1
+    }
+}
+
+// How many addresses the text lists: with a code, room for one "Also:" line.
 fn listed(a: &mut App, n: i32) -> i32 {
-    if s(a).live && n > 2 {
+    if pairing(a) && n > 2 {
         2
     } else {
         n
@@ -259,14 +280,15 @@ fn listed(a: &mut App, n: i32) -> i32 {
 // Live view: the code and its help in place of the help).
 fn text_height(a: &mut App, n: i32) -> i32 {
     let listed = listed(a, n);
-    if s(a).live {
+    if pairing(a) {
+        let help = help_lines(a) as i32;
         return ui_px(110.0)
             + ui_px(150.0)
             + (listed - 1) * ui_px(70.0)
             + ui_px(30.0)
             + ui_px(80.0)
             + ui_px(170.0)
-            + N_LIVE_HELP as i32 * ui_px(70.0);
+            + help * ui_px(70.0);
     }
     ui_px(110.0) + ui_px(150.0) + (n - 1) * ui_px(70.0) + ui_px(30.0)
 }
@@ -347,7 +369,7 @@ fn draw_text(
     }
     y += ui_px(30.0);
     let mut end = y;
-    if s(a).live {
+    if pairing(a) {
         let mut shown = String::new();
         draw_line(
             &mut a.screen,
@@ -380,7 +402,7 @@ fn draw_text(
             0,
         );
         y += ui_px(170.0);
-        for i in 0..N_LIVE_HELP {
+        for i in 0..help_lines(a) {
             end = draw_line(
                 &mut a.screen,
                 FontFace::Regular,
@@ -422,8 +444,9 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
     let mut url = String::new();
     let mut qr = String::new();
     url_of(a, &ad[0], &mut url, 64);
-    // Live view's code pairs the phone that scans it: the address with the invitation's token.
-    if s(a).live {
+    // Live view's code, and Share's while it pairs browsers, pairs the phone that scans it: the address with the
+    // invitation's token.
+    if pairing(a) {
         csnprintf!(&mut qr, 128, "%s/pair?t=%s", &url, &pair_qr_token());
     } else {
         csnprintf!(&mut qr, 128, "%s", &url);
@@ -471,6 +494,8 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
         );
         if s(a).live {
             qlog!("live: (simulator) the code is %s", &pair_code());
+        } else if pairing(a) {
+            qlog!("share: (simulator) the code is %s", &pair_code());
         }
     }
     // The quiet zone is part of the code's box: with Invert on it shows as a light square, so the
@@ -1012,6 +1037,7 @@ fn back_screen(a: &mut App) -> ScreenId {
 fn start(a: &mut App) {
     let gothic = ui_theme() == UiTheme::Gothic;
     let (port, dpi) = (a.settings.http_port, a.dpi);
+    httpd_share_pairing(!a.settings.share_trusted); // (issue #422: asked of every browser unless the network is trusted)
     let started = if s(a).live {
         httpd_acquire(HTTPD_LIVE, port, dpi, gothic) == 0
     } else {
@@ -1023,9 +1049,10 @@ fn start(a: &mut App) {
 }
 
 // A fresh invitation for the card (pair.h): at the open, when the one shown is used up or about
-// to run out, and after five wrong codes (pair_redeem made a new one).
-fn invite(a: &mut App) {
-    pair_begin(PAIR_LIVE, (now_ms() / 1000) as i64);
+// to run out, and after five wrong codes (pair_redeem made a new one). Live view's card pairs for Live view,
+// Share's screen for Share.
+fn invite(a: &mut App, scope: u32) {
+    pair_begin(scope, (now_ms() / 1000) as i64);
     let st = s(a);
     st.code.set(&pair_code());
     st.code_at = now_ms();
@@ -1052,7 +1079,7 @@ pub fn share_open(a: &mut App) {
 pub fn share_open_live(a: &mut App) {
     s(a).pairings = httpd_live_pairings();
     s(a).viewers = live_viewers();
-    invite(a);
+    invite(a, PAIR_LIVE);
     if a.scr != ScreenId::Share {
         let scr = a.scr;
         let st = s(a);
@@ -1096,6 +1123,10 @@ pub fn share_enter(a: &mut App) {
     }
     if s(a).live {
         live_set_state(LIVE_PAIRING); // (before the code is drawn: it is never streamed)
+    } else if pairing(a) && pair_scopes() != PAIR_SEND {
+        // Share's code (issue #422): a new one each time Share opens; a relayout keeps the one shown
+        s(a).pairings = httpd_share_pairings();
+        invite(a, PAIR_SEND);
     }
     start(a); // a server kept across a relayout goes on as it is
     draw(a);
@@ -1198,6 +1229,7 @@ pub fn share_leave(a: &mut App) {
         app_watch_server(a);
         return;
     }
+    pair_forget_invitation(); // (Share's code goes with the screen; the browsers that paired stay paired)
     httpd_release(HTTPD_SHARE);
     app_watch_server(a);
 }
@@ -1346,7 +1378,7 @@ pub fn share_tick(a: &mut App, now: u32) {
         // A new code once five wrong ones used this one up, or a while before it runs out.
         let stale = now.wrapping_sub(s(a).code_at) >= ((PAIR_LIFETIME_S - 20) * 1000) as u32;
         if stale {
-            invite(a);
+            invite(a, PAIR_LIVE);
         }
         if stale || s(a).code.as_str() != pair_code() {
             s(a).code.set(&pair_code());
@@ -1362,6 +1394,22 @@ pub fn share_tick(a: &mut App, now: u32) {
             app_invalidate(a, counter, RefreshMode::Ui);
         }
         return;
+    }
+    if pairing(a) {
+        // Share's code: a new one once a browser has used it, a while before it runs out, and after five wrong
+        // ones (pair_redeem made a new one).
+        let used = httpd_share_pairings() != s(a).pairings || pair_scopes() != PAIR_SEND;
+        let stale = now.wrapping_sub(s(a).code_at) >= ((PAIR_LIFETIME_S - 20) * 1000) as u32;
+        if used || stale {
+            s(a).pairings = httpd_share_pairings();
+            invite(a, PAIR_SEND);
+        }
+        if used || stale || s(a).code.as_str() != pair_code() {
+            s(a).code.set(&pair_code());
+            draw(a);
+            app_invalidate_all(a, RefreshMode::Ui);
+            return;
+        }
     }
     let n = httpd_requests_served();
     if n != s(a).last_count && now.wrapping_sub(s(a).last_paint) > 2000 {
@@ -1421,6 +1469,15 @@ pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
         "code" => {
             let t = a.share.as_ref().and_then(|st| st.ask.as_ref()).map_or(String::new(), |k| code_line(&k.code));
             csnprintf!(out, cap, "%s", &t);
+        }
+        // whether the screen shows a pairing code (Share's, or Live view's card), and how many browsers are paired
+        // with Share (issue #422)
+        "pairing" => {
+            let on = a.scr == ScreenId::Share && a.share.as_ref().is_some_and(|st| st.live || !a.settings.share_trusted);
+            csnprintf!(out, cap, "%d", on as i32);
+        }
+        "paired" => {
+            csnprintf!(out, cap, "%d", httpd_share_browsers().len() as i32);
         }
         "upload" => {
             let st = match httpd_upload_state() {
