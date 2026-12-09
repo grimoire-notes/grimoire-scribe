@@ -1052,3 +1052,328 @@ mod tests {
         assert_ne!(hex(&sig), hex(&[0u8; 32]));
     }
 }
+
+// ===========================================================================================================
+// MERGE-ME (UI lane, branch 449-ui): stand-ins for the SERVER lane's contract, so the Kindle's side (linkui.rs,
+// Settings, app.rs) builds and its scenarios run before the SERVER lane's link.rs is merged. The SERVER lane's
+// functions replace this whole block: the same names, types and meanings. Two extras the UI lane asks the SERVER
+// lane to keep: `set_device_name` (the name the link announces and answers with comes from the device's own
+// name, not a fixed "Kindle Scribe") and, in sim builds, `sim_link` / `sim_probe` (the scenarios' Napture).
+// ===========================================================================================================
+
+/// A paired computer's id (the id it sent when it paired).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerId(pub String);
+
+/// Where the pairing card is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PairPhase {
+    /// open; no computer has asked to pair yet
+    Waiting,
+    /// a computer asked: the code to type in Napture (six digits, as ASCII digits or as their values 0 to 9)
+    Code { code: [u8; 6] },
+    /// too many wrong codes: no pairing until `until` (now_ms's clock)
+    Locked { until: u32 },
+    /// the computer with this name paired
+    Paired { name: String },
+    /// the card's pairing is over (it timed out, or the card was closed)
+    Ended,
+}
+
+/// The pairing card's state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairCard {
+    pub phase: PairPhase,
+}
+
+/// A paired computer, for Settings > Paired computers. Dates are unix seconds, 0 for unknown or never.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerInfo {
+    pub id: PeerId,
+    pub name: String,
+    pub paired_at: i64,
+    pub last_seen: i64,
+}
+
+/// A PDF a paired computer sent, kept until the user says yes (import) or no (delete).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushOffer {
+    pub name: String,
+    pub size: u64,
+    pub peer_name: String,
+}
+
+/// A paired computer asks to watch the screen (Live view over the link, watch only).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveAsk {
+    pub peer_name: String,
+}
+
+#[derive(Default)]
+struct UiStub {
+    card: bool,
+    opened_ms: u32,
+    peers_at_open: usize,
+    saw_code: bool,
+    locked_until: Option<u32>,
+    push: Option<PushOffer>,
+    live: Option<LiveAsk>,
+    #[cfg(feature = "sim")]
+    sim: SimNapture,
+}
+
+static UI_STUB: Mutex<Option<UiStub>> = Mutex::new(None);
+
+fn ui_stub<R>(f: impl FnOnce(&mut UiStub) -> R) -> R {
+    let mut guard = UI_STUB.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(UiStub::default))
+}
+
+/// Opens the pairing card: from now until it closes, a computer's begin is taken (and refused otherwise).
+pub fn pair_card_open(now: u32) -> PairCard {
+    ensure_loaded();
+    let peers = with_state(|s| {
+        s.pending = None;
+        s.peers.len()
+    });
+    ui_stub(|u| {
+        u.card = true;
+        u.opened_ms = now;
+        u.peers_at_open = peers;
+        u.saw_code = false;
+        u.locked_until = None;
+    });
+    pair_card_state(now)
+}
+
+/// The pairing card's state now.
+pub fn pair_card_state(now: u32) -> PairCard {
+    let (pending, peers, newest) = with_state(|s| {
+        let pending = s.pending.as_ref().map(|p| (p.code.clone(), p.expires));
+        (pending, s.peers.len(), s.peers.last().map(|p| p.name.clone()))
+    });
+    let phase = ui_stub(|u| {
+        if !u.card {
+            return PairPhase::Ended;
+        }
+        if let Some(until) = u.locked_until {
+            if until.wrapping_sub(now) as i32 > 0 {
+                return PairPhase::Locked { until };
+            }
+            u.locked_until = None;
+            u.saw_code = false;
+        }
+        if peers > u.peers_at_open {
+            return PairPhase::Paired { name: newest.unwrap_or_default() };
+        }
+        match pending {
+            Some((_, expires)) if now_s() > expires => PairPhase::Ended,
+            Some((code, _)) => {
+                u.saw_code = true;
+                let mut digits = [0u8; 6];
+                for (d, c) in digits.iter_mut().zip(code.bytes()) {
+                    *d = c;
+                }
+                PairPhase::Code { code: digits }
+            }
+            // (the code went with no pairing: nebuff's pair_finish drops it after too many wrong codes)
+            None if u.saw_code => {
+                let until = now.wrapping_add(60_000);
+                u.locked_until = Some(until);
+                PairPhase::Locked { until }
+            }
+            None if now.wrapping_sub(u.opened_ms) > 300_000 => PairPhase::Ended,
+            None => PairPhase::Waiting,
+        }
+    });
+    PairCard { phase }
+}
+
+/// Closes the pairing card: a pairing under way ends, and begins are refused again.
+pub fn pair_card_close() {
+    with_state(|s| s.pending = None);
+    ui_stub(|u| {
+        u.card = false;
+        u.saw_code = false;
+        u.locked_until = None;
+    });
+}
+
+/// The paired computers.
+pub fn peers() -> Vec<PeerInfo> {
+    ensure_loaded();
+    with_state(|s| {
+        s.peers
+            .iter()
+            .map(|p| PeerInfo { id: PeerId(p.id.clone()), name: p.name.clone(), paired_at: 0, last_seen: 0 })
+            .collect()
+    })
+}
+
+/// Forgets one paired computer; false when there is no such computer.
+pub fn forget(id: &PeerId) -> bool {
+    ensure_loaded();
+    if !with_state(|s| s.peers.iter().any(|p| p.id == id.0)) {
+        return false;
+    }
+    unlink(&id.0);
+    true
+}
+
+/// Forgets every paired computer.
+pub fn forget_all() -> bool {
+    for p in peers() {
+        unlink(&p.id.0);
+    }
+    true
+}
+
+/// The PDF waiting for the user's yes, if any.
+pub fn push_pending() -> Option<PushOffer> {
+    ui_stub(|u| u.push.clone())
+}
+
+/// The user's answer to the PDF waiting: yes imports it, no deletes it.
+pub fn push_answer(accept: bool) {
+    ui_stub(|u| {
+        if u.push.take().is_some() {
+            #[cfg(feature = "sim")]
+            u.sim.answers.push(if accept { "pdf yes" } else { "pdf no" });
+        }
+    });
+    let _ = accept;
+}
+
+/// A computer's ask to watch the screen, waiting for the user's answer, if any.
+pub fn live_pending() -> Option<LiveAsk> {
+    ui_stub(|u| u.live.clone())
+}
+
+/// The user's answer to the ask to watch: allow starts Live view for that computer (watch only).
+pub fn live_answer(allow: bool) {
+    ui_stub(|u| {
+        if u.live.take().is_some() {
+            #[cfg(feature = "sim")]
+            u.sim.answers.push(if allow { "live yes" } else { "live no" });
+        }
+    });
+    let _ = allow;
+}
+
+/// The name the link announces and answers with: the device's own (library.rs `device_name`), at most 64
+/// characters, with no control character and no quote.
+pub fn set_device_name(name: &str) {
+    let clean: String =
+        name.chars().filter(|c| !c.is_control() && *c != '"' && *c != '\\').take(64).collect::<String>().trim().to_string();
+    if clean.is_empty() {
+        return;
+    }
+    ensure_loaded();
+    with_state(|s| {
+        if s.name != clean {
+            s.name = clean;
+            save_locked(s);
+        }
+    });
+}
+
+/// The name the link announces now.
+pub fn device_name_now() -> String {
+    ensure_loaded();
+    with_state(|s| s.name.clone())
+}
+
+/// The scenarios' Napture (sim builds): what a computer does, said by the script's `link` lines.
+#[cfg(feature = "sim")]
+#[derive(Default)]
+struct SimNapture {
+    session: String,
+    name: String,
+    /// what each begin got: "ok" or "refused"
+    begins: Vec<&'static str>,
+    /// the user's answers, in order ("pdf yes", "live no", ...)
+    answers: Vec<&'static str>,
+}
+
+/// A computer's id, made from its name: two names are two computers.
+#[cfg(feature = "sim")]
+fn sim_id(name: &str) -> String {
+    hex(&crate::sha256::sha256(name.as_bytes())[..8])
+}
+
+#[cfg(feature = "sim")]
+fn sim_pub() -> String {
+    let secret = [7u8; 32];
+    x25519_public(&secret).map(|p| base64(&spki_wrap(&p))).unwrap_or_default()
+}
+
+/// A script's `link VERB ARGS` line (docs/SIM.md): `begin NAME` (a computer asks to pair: taken only while the card
+/// is open), `code right` / `code wrong` (it types the code shown, or another), `peer NAME` (a computer paired
+/// already), `pdf SIZE NAME` (it sent a PDF), `live` (it asks to watch). False for a line it does not know.
+#[cfg(feature = "sim")]
+pub fn sim_link(verb: &str, rest: &str) -> bool {
+    let rest = rest.trim();
+    match verb {
+        "begin" | "peer" => {
+            let name = if rest.is_empty() { "Napture" } else { rest };
+            let now = now_ms();
+            let open = ui_stub(|u| u.card && u.locked_until.is_none_or(|t| t.wrapping_sub(now) as i32 <= 0));
+            if verb == "begin" && !open {
+                ui_stub(|u| u.sim.begins.push("refused"));
+                return true;
+            }
+            let Some(session) = pair_begin(&sim_id(name), name, &sim_pub()) else { return false };
+            ui_stub(|u| {
+                u.sim.begins.push("ok");
+                u.sim.session = session.clone();
+                u.sim.name = name.to_string();
+            });
+            if verb == "peer" {
+                let code = with_state(|s| s.pending.as_ref().map(|p| p.code.clone())).unwrap_or_default();
+                let ok = pair_finish(&session, &code, &sim_id(name), name, &sim_pub()).is_some();
+                ui_stub(|u| u.peers_at_open += 1);
+                return ok;
+            }
+            true
+        }
+        "code" => {
+            let (session, name) = ui_stub(|u| (u.sim.session.clone(), u.sim.name.clone()));
+            let Some(code) = with_state(|s| s.pending.as_ref().map(|p| p.code.clone())) else { return true };
+            let typed = match rest {
+                "right" => code,
+                "wrong" => format!("{:06}", (code.parse::<u32>().unwrap_or(0) + 1) % 1_000_000),
+                _ => return false,
+            };
+            let _ = pair_finish(&session, &typed, &sim_id(&name), &name, &sim_pub());
+            true
+        }
+        "pdf" => {
+            let (size, name) = rest.split_once(' ').unwrap_or((rest, ""));
+            let Ok(size) = size.parse::<u64>() else { return false };
+            let peer_name = peers().first().map_or_else(|| "Napture".to_string(), |p| p.name.clone());
+            ui_stub(|u| u.push = Some(PushOffer { name: name.to_string(), size, peer_name }));
+            true
+        }
+        "live" => {
+            let peer_name = peers().first().map_or_else(|| "Napture".to_string(), |p| p.name.clone());
+            ui_stub(|u| u.live = Some(LiveAsk { peer_name }));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The scenarios' keys for the link's side (docs/SIM.md): `link.begins` (each begin's answer, ok or refused, joined
+/// by |), `link.answers` (the user's answers), `link.peers` (the paired computers' names), `link.name` (the name the
+/// link announces). None for another key.
+#[cfg(feature = "sim")]
+pub fn sim_probe(key: &str) -> Option<String> {
+    match key {
+        "begins" => Some(ui_stub(|u| u.sim.begins.join("|"))),
+        "answers" => Some(ui_stub(|u| u.sim.answers.join("|"))),
+        "peers" => Some(peers().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("|")),
+        "name" => Some(device_name_now()),
+        _ => None,
+    }
+}
+// ===================================== end of MERGE-ME (UI lane) ==========================================

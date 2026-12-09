@@ -2808,6 +2808,15 @@ fn script_step_in(st: &mut State) -> Step {
                 }
                 None => st.expect_unknown_line(),
             }
+        } else if a == b"link" {
+            // link VERB ARGS: what a paired computer (Napture) does, for the Link to Napture scenarios (link.rs
+            // sim_link: begin NAME, code right|wrong, peer NAME, pdf SIZE NAME, live)
+            sc.space();
+            let rest = String::from_utf8_lossy(sc.s[sc.i..].trim_ascii()).into_owned();
+            if !crate::link::sim_link(&String::from_utf8_lossy(b), &rest) {
+                err(&bformat("script: bad link line: %s", &[B::S(s)]));
+                st.expect_unknown_line();
+            }
         } else if a == b"powerd" {
             // powerd STATE: what the power service reports from now on (active, screenSaver, ...)
             st.powerd_state.set_bytes(b);

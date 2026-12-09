@@ -124,6 +124,10 @@ pub enum SettingId {
     InkEdges,
     GrayInk,
     Link,
+    /// Link to Napture's Pair a computer: the pairing card (linkui.rs)
+    LinkPair,
+    /// Link to Napture's Paired computers: the list, with Forget and Forget all (linkui.rs)
+    LinkPeers,
 }
 
 /// The state a check row shows, or None for a row drawn as text.
@@ -161,6 +165,8 @@ pub enum Show {
     Updates,
     KOReader,
     Calibration,
+    /// Link to Napture and its rows (2.4): where the platform keeps Grimoire's network up for a paired computer
+    Link,
 }
 
 impl Show {
@@ -174,6 +180,7 @@ impl Show {
             Show::Updates => crate::update::update_offered(services),
             Show::KOReader => services.koreader,
             Show::Calibration => services.calibration,
+            Show::Link => services.link,
         }
     }
 }
@@ -290,9 +297,15 @@ pub static CATEGORIES: &[Category] = &[
         // TRANSLATORS: (Settings) the row that opens the Wi-Fi submenu: the radio and the Kindle's
         // saved networks.
         Item::open(IconKind::Share, n_("Wi-Fi"), SettingId::Wifi).when(Show::Wifi),
-        // TRANSLATORS: Settings' General category row: keeps the share server up for a computer
-        // paired through Napture, without the Share screen.
-        Item::toggle(IconKind::Link, n_("Link to Napture"), SettingId::Link, Check::Link),
+        // TRANSLATORS: Settings' General category row with a switch: keeps the share server up for a computer
+        // paired through Napture (a desktop app; the name is not translated), without the Share screen.
+        Item::toggle(IconKind::Link, n_("Link to Napture"), SettingId::Link, Check::Link).when(Show::Link),
+        // TRANSLATORS: Settings' General category row under Link to Napture: opens the card that shows the code a
+        // computer types in Napture to pair with this Kindle. About 1100 px at 44 px.
+        Item::open(IconKind::Link, n_("Pair a computer"), SettingId::LinkPair).when(Show::Link),
+        // TRANSLATORS: Settings' General category row under Pair a computer: opens the list of the computers paired
+        // through Napture, where each can be forgotten. About 1100 px at 44 px.
+        Item::open(IconKind::Link, n_("Paired computers"), SettingId::LinkPeers).when(Show::Link),
         // TRANSLATORS: Settings' General category row: imports the notebooks of the Kindle's own notebook app.
         // (last, so the rows above it keep their places)
         Item::open(IconKind::Notebook, n_("Import Kindle notebooks"), SettingId::KindleImport),
@@ -391,19 +404,37 @@ mod tests {
             CATEGORIES.iter().map(|c| c.title).collect::<Vec<_>>(),
             vec!["General", "Display", "Sleep & Clock", "Pen", "Controls", "System"]
         );
-        assert_eq!(ids(0), vec![SettingId::Language, SettingId::Updates, SettingId::Wifi, SettingId::Link, SettingId::KindleImport]);
+        assert_eq!(
+            ids(0),
+            vec![
+                SettingId::Language,
+                SettingId::Updates,
+                SettingId::Wifi,
+                SettingId::Link,
+                SettingId::LinkPair,
+                SettingId::LinkPeers,
+                SettingId::KindleImport
+            ]
+        );
         assert_eq!(ids(1), vec![SettingId::Display, SettingId::Theme, SettingId::DarkMode, SettingId::Font, SettingId::Rotate, SettingId::Pinch]);
         assert_eq!(ids(2), vec![SettingId::SleepSettings, SettingId::ClockSettings]);
         assert_eq!(ids(3), vec![SettingId::PenFeel, SettingId::SideButton, SettingId::EraserMode, SettingId::Calibration, SettingId::InkEdges, SettingId::GrayInk]);
         assert_eq!(ids(4), vec![SettingId::Shortcuts, SettingId::Pair, SettingId::Gestures]);
         assert_eq!(ids(5), vec![SettingId::KOReader, SettingId::Mirror, SettingId::AboutDevice, SettingId::DarkerLines]);
-        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 26);
+        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 28);
 
         assert_eq!(text(2, 0), "Sleep settings");
         assert_eq!(text(2, 1), "Status bar");
         assert_eq!(text(0, 2), "Wi-Fi");
         assert_eq!(text(0, 3), "Link to Napture");
-        assert_eq!(text(0, 4), "Import Kindle notebooks");
+        assert_eq!(text(0, 4), "Pair a computer");
+        assert_eq!(text(0, 5), "Paired computers");
+        assert_eq!(text(0, 6), "Import Kindle notebooks");
+        // (the link's three rows go with the platform's link: a port that does not keep the network up hides them)
+        for j in 3..6 {
+            assert!(matches!(CATEGORIES[0].items[j].show, Show::Link));
+        }
+        assert!(!Show::Link.visible(true, Services::without("link")) && Show::Link.visible(true, Services::ALL));
         assert_eq!(text(5, 0), "KOReader");
         assert_eq!(text(5, 2), "About: device and storage");
         assert!(matches!(CATEGORIES[1].items[0].label, Label::Display));

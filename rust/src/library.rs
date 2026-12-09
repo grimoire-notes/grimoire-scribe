@@ -290,6 +290,9 @@ const H_GRAY_BACK: i32 = 420;
 const H_NEW_LANDSCAPE: i32 = 323;
 /// Settings' Link to Napture row (2.4): keeps the server up for a paired computer (link.rs).
 const H_SET_LINK: i32 = 324;
+/// Its two rows (2.4): Pair a computer (the card) and Paired computers (the list), both linkui.rs's sheets.
+const H_SET_LINK_PAIR: i32 = 325;
+const H_SET_LINK_PEERS: i32 = 326;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
@@ -7037,6 +7040,8 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         InkEdges => H_SET_INK,
         GrayInk => H_SET_GRAY,
         Link => H_SET_LINK,
+        LinkPair => H_SET_LINK_PAIR,
+        LinkPeers => H_SET_LINK_PEERS,
     }
 }
 
@@ -8778,7 +8783,7 @@ fn draw_front(a: &mut App) {
 /// The device's name for About: the Kindle's own model (its device tree, else /proc/usid's model
 /// code, its first 6 characters: never the serial number), or the platform's device name, or this
 /// computer's.
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     // (the reads are here for the Kindle build and are type-checked by every build; a computer has
     // neither file)
     if cfg!(feature = "kindle") {
@@ -10057,11 +10062,17 @@ fn act(a: &mut App, h: &Hit) {
             a.settings.link_on = !a.settings.link_on;
             settings_save(&a.settings);
             if !a.settings.link_on {
-                crate::link::pair_cancel();
+                // (the pairing card closes, and a question asked goes with the server)
+                crate::linkui::link_off(a);
+                crate::link::pair_card_close();
                 crate::link::set_enabled(false, a.settings.http_port);
             }
             redraw(a, RefreshMode::Full);
         }
+        // Pair a computer and Paired computers: sheets of the app's over Settings (linkui.rs). Paired computers opens
+        // with the link off too, so a computer can be forgotten without turning the link on.
+        H_SET_LINK_PAIR => crate::linkui::card_open(a),
+        H_SET_LINK_PEERS => crate::linkui::peers_open(a),
         H_SET_DISPLAY => {
             let mut dm = std::mem::take(&mut lib(a).dm);
             dispmenu_open(&mut dm, a);
@@ -12897,6 +12908,8 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_UPD_PKG_REFRESH => "updates.pkg.refresh",
                 H_SET_DARK => "dark",
                 H_SET_LINK => "link",
+                H_SET_LINK_PAIR => "link.pair",
+                H_SET_LINK_PEERS => "link.peers",
                 H_SET_ROTATE => "rotate", H_SHORTCUT_ENABLE => "shortcuts.enable", H_BT_TOGGLE => "bluetooth",
                 H_PAIR => "pair", H_BUTTONS => "buttons",
                 H_GESTURES_RESET => "gestures.reset", H_GESTURES_DONE => "done",
@@ -17427,6 +17440,10 @@ esac
 
 /// Resolve a runner tap through the same hit names used by ui_at probes.
 pub fn library_control_point(a:&mut App,name:&str)->Option<(f32,f32)> {
+    // Link to Napture's sheets are the app's, over any screen: linkui.cancel, linkui.import, linkui.forget.N, ...
+    if let Some(n) = name.strip_prefix("linkui.") {
+        return crate::linkui::control_point(a, n);
+    }
     if a.app_view.open {
         if let Some(p) = crate::apphost::apphost_control_point(a, name) { return Some(p); }
     }

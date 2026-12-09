@@ -47,6 +47,9 @@ pub struct App {
     pub settings: Settings,
     /// The quick settings panel (quick.rs): the app's, so its pull works on every screen, app included.
     pub quick: crate::quick::Quick,
+    /// Link to Napture's sheets (linkui.rs): the pairing card, the paired computers, and the link's questions, the
+    /// app's as the quick panel is, over every screen.
+    pub linkui: crate::linkui::LinkUi,
     /// the default shortcuts: shortcuts.ini and controller.ini, which every keyboard and controller uses
     /// but one with shortcuts of its own
     pub shortcuts: Shortcuts,
@@ -891,6 +894,7 @@ pub fn app_shutdown(a: &mut App) {
     bg_detach_rest();
     canvas_free(&mut a.koreader_wallpaper);
     crate::quick::quick_free(a);
+    crate::linkui::linkui_free(a);
     canvas_free(&mut a.toast_under);
     canvas_free(&mut a.chip_under);
     canvas_free(&mut a.screen);
@@ -1363,6 +1367,12 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         live_block(false);
         return;
     }
+    // So are Link to Napture's sheets (the pairing card, a paired computer's question): while one is up its contacts
+    // are its own; and every contact is noted, so a question never comes up under one.
+    if crate::linkui::linkui_event(a, ev) {
+        live_block(false);
+        return;
+    }
     // A pump inside UI work must not preview the old page or tool before that work finishes.
     let mut before = LiveStyle::default();
     if live_on() && a.scr == ScreenId::Editor {
@@ -1692,7 +1702,7 @@ fn notice_live(a: &App) {
 pub fn app_overlay_rect(a: &App) -> Rect {
     let toast = if a.toast_visible { a.toast_rect } else { RECT_EMPTY };
     let quick = if a.quick.open { a.quick.rect } else { RECT_EMPTY };
-    rect_union(rect_union(toast, a.notice.rect), quick)
+    rect_union(rect_union(rect_union(toast, a.notice.rect), quick), crate::linkui::linkui_rect(a))
 }
 
 /// Same, with the refresh to use (waking uses a no-flash refresh: faster to get back to work).
@@ -1966,6 +1976,7 @@ fn app_sleep(a: &mut App) {
     a.wake_redraw_at = 0;
     a.wake_fallback_at = 0;
     live_set_state(LIVE_ASLEEP); // (the sleep screen is never streamed: it is never pushed)
+    crate::linkui::linkui_sleep(a); // (the pairing card closes; a question comes up again after the wake)
     app_watch_server(a);
     if a.scr == ScreenId::Editor && !editor_suspend(a) {
         qlog!("sleep: could not save the open page; keeping it in memory");
@@ -2526,7 +2537,7 @@ pub fn app_tick(a: &mut App, now: u32) {
 
 // The link to a paired computer (link.rs). Its server owner is taken only while the toggle is on
 // and the Kindle is awake: a sleeping Kindle answers nothing, which is what the computer sees as
-// offline. Discovery's thread is started and stopped with the same condition.
+// offline. Discovery is started and stopped with the same condition.
 fn link_tick(a: &mut App, now: u32) {
     // A PDF coming in from the computer is the Kindle being used, by someone who is not at it: the
     // idle timer is fed so the Kindle does not go to sleep half way through the body (a doze there
@@ -2593,12 +2604,9 @@ fn link_tick(a: &mut App, now: u32) {
         qlog!("link: server released");
     }
 
-    // The pairing code is shown here, on the Kindle, and never sent to the computer.
-    if !a.asleep {
-        if let Some(msg) = crate::link::take_notice() {
-            app_toast(a, &msg, 30000);
-        }
-    }
+    // The pairing card, the paired computers and the link's questions (linkui.rs). The pairing code is drawn on the
+    // card only: never in a toast.
+    crate::linkui::linkui_tick(a, now);
 }
 
 fn app_tick_screens(a: &mut App, now: u32) {
@@ -2836,6 +2844,17 @@ fn app_flush_in(a: &mut App) {
     }
     live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)
     live_presented(a.live_processed, a.live_processed_ms);
+    // Link to Napture's sheet, overlaid like the quick panel but after Live view's copy: nothing of it is streamed (the
+    // pairing card's code above all). Its pixels are put back after the present.
+    let link_covered = {
+        let mut d = a.dirty;
+        let covered = crate::linkui::linkui_cover(a, &mut d);
+        a.dirty = d;
+        covered
+    };
+    if link_covered && m.strength() < RefreshMode::Ui.strength() {
+        m = RefreshMode::Ui;
+    }
     // The chip over what it covers, put back after the present, as the toast is.
     let chip = a.chip_at;
     let mut chipped = !rect_is_empty(chip) && rect_overlaps(a.dirty, chip);
@@ -2893,6 +2912,9 @@ fn app_flush_in(a: &mut App) {
         canvas_blit(&mut a.screen, &a.chip_under, Rect { x: 0, y: 0, w: chip.w, h: chip.h ,
             }, chip.x, chip.y,
         );
+    }
+    if link_covered {
+        crate::linkui::linkui_uncover(a);
     }
     if quick_covered {
         crate::quick::quick_uncover(a);
@@ -3187,6 +3209,9 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     if key == "quick" || key.starts_with("quick.") {
         return crate::quick::quick_probe(a, key, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("linkui.") {
+        return crate::linkui::linkui_probe(a, k, out, cap);
     }
     if let Some(k) = key.strip_prefix("annotate.") {
         return annotate_app_probe(a, k, out, cap);

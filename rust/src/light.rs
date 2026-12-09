@@ -44,11 +44,15 @@ pub struct Services {
     /// settings page has only "Keep the screen on while Grimoire is open", the sleep screen is the
     /// page whatever settings.ini says, and the timer asks nothing.
     pub sleep: bool,
+    /// Settings > Link to Napture (2.4) and its rows: the share server and discovery kept up for a
+    /// paired computer. A platform whose shell does not keep Grimoire's network alive in the
+    /// background (no multicast lock, say) says no, and the rows are left out.
+    pub link: bool,
 }
 
 impl Services {
     pub const ALL: Services =
-        Services { wifi: true, pairing: true, updates: true, koreader: true, calibration: true, sleep: true };
+        Services { wifi: true, pairing: true, updates: true, koreader: true, calibration: true, sleep: true, link: true };
 
     /// ALL but the ones named in `off`: a list of the fields' names with commas between them
     /// ("wifi,updates"); a name that is none of them is passed over.
@@ -62,6 +66,7 @@ impl Services {
                 "koreader" => s.koreader = false,
                 "calibration" => s.calibration = false,
                 "sleep" => s.sleep = false,
+                "link" => s.link = false,
                 _ => {}
             }
         }
