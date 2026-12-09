@@ -1496,7 +1496,7 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     told_on(&mut fails, DESIGN, manifest, LINKHTTP, "Some(i) => list.push(was.swap_remove(i)),");
     told_on(&mut fails, DESIGN, manifest, LINKHTTP, "if m.made && m.root == root && m.generation == generation && m.around == around { return; }");
     // replay: the whole window
-    const FRESH: &str = r#"fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) -> bool { if ts <= s.seen_floor { return false; } s.seen.retain(|&(_, t)| (now - t).abs() <= CLOCK_SKEW_S); let full = crate::sha256::sha256(&[peer_id.as_bytes(), b"\0", nonce].concat()); let mut digest = [0u8; 16]; digest.copy_from_slice(&full[..16]); if s.seen.iter().any(|(d, _)| *d == digest) { return false; } if s.seen.len() >= SEEN_MAX { if let Some((i, &(_, oldest))) = s.seen.iter().enumerate().min_by_key(|(_, e)| e.1) { s.seen.swap_remove(i); s.seen_floor = s.seen_floor.max(oldest); } } s.seen.push((digest, ts)); true }"#;
+    const FRESH: &str = r#"fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) -> bool { if ts <= s.seen_floor { return false; } s.seen.retain(|&(_, t)| now.abs_diff(t) <= CLOCK_SKEW_S as u64); let full = crate::sha256::sha256(&[peer_id.as_bytes(), b"\0", nonce].concat()); let mut digest = [0u8; 16]; digest.copy_from_slice(&full[..16]); if s.seen.iter().any(|(d, _)| *d == digest) { return false; } if s.seen.len() >= SEEN_MAX { if let Some((i, &(_, oldest))) = s.seen.iter().enumerate().min_by_key(|(_, e)| e.1) { s.seen.swap_remove(i); s.seen_floor = s.seen_floor.max(oldest); } } s.seen.push((digest, ts)); true }"#;
     let window = "no request signed at or before its time is taken from then on";
     told_on_code(&mut fails, DESIGN, window, LINK, "fn nonce_fresh(", FRESH);
     told_on(&mut fails, DESIGN, "the list holds up to 4096 of them (`SEEN_MAX`)", LINK, "const SEEN_MAX: usize = 4096;");
@@ -1573,6 +1573,9 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     // no announcement while pairing is locked (scenario link_2_locked plays it)
     told_on(&mut fails, DESIGN, "a card opened while pairing is locked (five wrong codes) says so and announces nothing", LINK, "if !locked { let Some(code) = new_code() else {");
     gone(&mut fails, LINKUI, "pairing_window(true)");
+    // a time's distance that cannot overflow (a_time_at_the_ends_of_i64_is_refused_not_overflowed tests it)
+    told_on(&mut fails, DESIGN, "by its distance from now, which cannot overflow", LINK, "if now_s().abs_diff(timestamp) > CLOCK_SKEW_S as u64 {");
+    gone(&mut fails, LINK, ").abs() > CLOCK_SKEW_S");
     // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
     let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
     told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");

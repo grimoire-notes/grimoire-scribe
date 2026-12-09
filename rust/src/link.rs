@@ -1108,7 +1108,8 @@ pub fn verify_signature_hash(
     let Ok(timestamp) = std::str::from_utf8(timestamp).unwrap_or("").parse::<i64>() else {
         return false;
     };
-    if (now_s() - timestamp).abs() > CLOCK_SKEW_S {
+    // (the time is the computer's, read before any check: a distance that cannot overflow, whatever it says)
+    if now_s().abs_diff(timestamp) > CLOCK_SKEW_S as u64 {
         return false;
     }
     if nonce.len() < 8 || nonce.len() > 128 {
@@ -1150,7 +1151,7 @@ fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) ->
         return false;
     }
     // (a time out of the window is refused by the clock check before this: its nonce need not be kept)
-    s.seen.retain(|&(_, t)| (now - t).abs() <= CLOCK_SKEW_S);
+    s.seen.retain(|&(_, t)| now.abs_diff(t) <= CLOCK_SKEW_S as u64);
     let full = crate::sha256::sha256(&[peer_id.as_bytes(), b"\0", nonce].concat());
     let mut digest = [0u8; 16];
     digest.copy_from_slice(&full[..16]);
@@ -1943,6 +1944,37 @@ mod tests {
         drop(list);
         let hits = freed_watch::disarm();
         assert_eq!(hits, 0, "{hits} block(s) given back with a copy of the link key or the device secret in them");
+        state_fresh();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A signed request's time is the computer's, read before any check: one at either end of i64, or that far from
+    /// now, is out of the window (refused, never an overflow: a test build checks overflows and would panic), and a
+    /// right signature does not bring it in.
+    #[test]
+    fn a_time_at_the_ends_of_i64_is_refused_not_overflowed() {
+        let dir = device_ready("skew");
+        let (id, key) = ("ab".repeat(8), [3u8; 32]);
+        test_pair(&id, key);
+        let now = now_s();
+        let body = hex(&crate::sha256::sha256(b""));
+        for (n, ts) in [i64::MIN, i64::MIN + 1, i64::MAX, now.wrapping_add(i64::MIN), now.wrapping_sub(i64::MAX), now - CLOCK_SKEW_S - 1, now + CLOCK_SKEW_S + 1].into_iter().enumerate() {
+            let nonce = format!("skew-nonce-{n}");
+            let sig = test_sign(&key, "GET", "/link/manifest", ts, &nonce, &body);
+            assert!(!verify_signature(&id, b"GET", b"/link/manifest", ts.to_string().as_bytes(), nonce.as_bytes(), b"", sig.as_bytes()), "{ts}");
+        }
+        // the window's own ends are in
+        for (n, ts) in [now - CLOCK_SKEW_S + 2, now + CLOCK_SKEW_S - 2].into_iter().enumerate() {
+            let nonce = format!("edge-nonce-{n}");
+            let sig = test_sign(&key, "GET", "/link/manifest", ts, &nonce, &body);
+            assert!(verify_signature(&id, b"GET", b"/link/manifest", ts.to_string().as_bytes(), nonce.as_bytes(), b"", sig.as_bytes()), "{ts}");
+        }
+        // and the nonces kept are read with the same distance (an entry far off is let go, never an overflow)
+        with_state(|s| {
+            s.seen.push(([9u8; 16], i64::MIN));
+            assert!(nonce_fresh(s, &id, b"after-the-ends", now, now));
+            assert!(!s.seen.iter().any(|&(_, t)| t == i64::MIN));
+        });
         state_fresh();
         let _ = std::fs::remove_dir_all(&dir);
     }

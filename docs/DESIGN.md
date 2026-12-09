@@ -4908,8 +4908,9 @@ once, when the keys are read, and the key file is read into one buffer made big 
 every block freed or moved while pairing, signing, proving, sending change events, growing the list, forgetting
 and freeing it, for the key, its two pads, the secret and their hex (`no_link_key_is_left_in_freed_memory`).
 
-A signed request's nonce is refused for as long as its time is taken (300 s either way): the list holds up to
-4096 of them (`SEEN_MAX`), and should more come, the oldest goes and no request signed at or before its time is
+A signed request's time is taken 300 s either way of the Kindle's, by its distance from now, which cannot overflow
+whatever the computer wrote (`abs_diff`). Its nonce is refused for as long as its time is taken: the list holds up
+to 4096 of them (`SEEN_MAX`), and should more come, the oldest goes and no request signed at or before its time is
 taken from then on. Each signed header, and `POST /link/send`'s Content-Length, is read once: one there twice is
 refused, never read as the first.
 
