@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 17:14-0600\n"
+"POT-Creation-Date: 2026-12-08 19:44-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3458,11 +3458,26 @@ msgstr "Abre Compartir en el Kindle para descargar."
 msgid "no such notebook"
 msgstr "no existe ese cuaderno"
 
+#. TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
+#. Link to Napture is off.
+#: rust/src/httpd.rs
+msgid "Link to Napture is off."
+msgstr ""
+
 #. TRANSLATORS: the answer to a browser that asked for the Kindle by another name than its
 #. address (as a page on another site would).
 #: rust/src/httpd.rs
 msgid "use the address shown on the Kindle"
 msgstr "usa la dirección que muestra el Kindle"
+
+#: rust/src/httpd.rs
+msgid "bad pairing request"
+msgstr ""
+
+#. TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
+#: rust/src/httpd.rs
+msgid "wrong code"
+msgstr ""
 
 #. TRANSLATORS: the keyboard's named keys, in bold at 44 px: shift (250 px wide), delete
 #. (261), the space bar (355), and Cancel and Done (250).
@@ -5074,6 +5089,17 @@ msgstr "No se pudo abrir el archivo."
 msgid "Home folder not found."
 msgstr "No se encontró la carpeta de inicio."
 
+#: rust/src/link.rs
+msgid "Napture link code:"
+msgstr ""
+
+#. TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
+#. ("Linked to lucbook").
+#: rust/src/link.rs
+#, fuzzy
+msgid "Linked to"
+msgstr "Enlazado con %s."
+
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
 #. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
 #: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs
@@ -6534,6 +6560,13 @@ msgstr "Pantalla: brillo, calidez"
 #: rust/src/settingsmenu.rs
 msgid "General"
 msgstr "General"
+
+#. TRANSLATORS: Settings' General category row: keeps the share server up for a computer
+#. paired through Napture, without the Share screen.
+#: rust/src/settingsmenu.rs
+#, fuzzy
+msgid "Link to Napture"
+msgstr "Enlazar con la página %d"
 
 #. TRANSLATORS: Settings' General category row: imports the notebooks of the Kindle's own notebook app.
 #. (last, so the rows above it keep their places)
