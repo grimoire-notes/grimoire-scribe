@@ -4963,7 +4963,10 @@ key or controller button does nothing, Enter too. A key never says yes: Allow an
   every time: "Let COMPUTER watch this screen?", watch only, with Allow and Not now (`link::live_pending`,
   `link::live_answer`); Live view's chip shows as usual while it watches. A question never comes up under a contact
   (a stroke being drawn, a finger held down) and only after 1.5 s without input (`QUIET_MS`); one at a time, the wish
-  to watch first. A question the link no longer asks goes by itself (a PDF's says "Not imported."); one up as the
+  to watch first. The wish to watch waits for that quiet moment 3 s at most (`LIVE_ASK_SHOW_MS`; Napture stops
+  asking 20 s after its first try): then it comes up at the next lift of the pen or finger, even while the user goes
+  on writing, and still never under a contact (scenario link_8_live_writing). A PDF's question waits for the quiet
+  moment however long the writing goes on. A question the link no longer asks goes by itself (a PDF's says "Not imported."); one up as the
   Kindle sleeps comes up again after the wake if it is still asked.
 - The name the link announces and answers with is the device's own (`library::device_name`, the name Settings >
   About shows), given to the link once the link is on (`link::set_device_name`).

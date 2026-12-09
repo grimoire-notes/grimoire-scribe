@@ -8,7 +8,8 @@
 //! view's state is LIVE_PAIRING while the card is up, as for Share's card.
 //!
 //! The card is opened by Settings > Pair a computer only; the questions come up by themselves, one at a time, never
-//! under a contact (a stroke being drawn, a finger) and only after QUIET_MS without input. The code is drawn on the
+//! under a contact (a stroke being drawn, a finger) and only after QUIET_MS without input; a computer's ask to watch
+//! comes up LIVE_ASK_SHOW_MS after it was asked even while input goes on, at the next lift. The code is drawn on the
 //! card and nowhere else: never in a toast or the log, and Live view never streams it (the simulator's scenarios read
 //! it through linkui_probe, as they read Share's).
 //!
@@ -20,6 +21,10 @@ use crate::prelude::*;
 
 /// Input-free time before a question comes up over what the user is doing.
 pub const QUIET_MS: u32 = 1500;
+/// How long a computer's ask to watch waits for a quiet moment at most: after it, the question comes up at the next
+/// lift of the pen or finger, even while the user goes on writing (Napture stops asking 20 s after its first try,
+/// link.rs's LIVE_ASK_MS). Never under a contact: a stroke is never cut. A PDF's question has no such limit.
+pub const LIVE_ASK_SHOW_MS: u32 = 3000;
 
 const H_CANCEL: i32 = 1;
 const H_DONE: i32 = 2;
@@ -69,6 +74,8 @@ pub struct LinkUi {
     swallow: bool,
     /// a pen or finger is down (seen before any screen): no question comes up under it
     contact: bool,
+    /// when the computer's ask to watch now waiting was first seen (LIVE_ASK_SHOW_MS counts from it)
+    live_seen: Option<u32>,
     /// the device's name was given to the link
     named: bool,
 }
@@ -421,7 +428,12 @@ pub fn linkui_free(a: &mut App) {
 
 /// Whether a question may come up now: no contact down, no input for QUIET_MS, no other sheet of the app's up.
 fn quiet(a: &App, now: u32) -> bool {
-    !a.linkui.contact && !a.pen_action_down && now.wrapping_sub(a.last_input) as i32 >= QUIET_MS as i32 && !a.quick.open
+    lifted(a) && now.wrapping_sub(a.last_input) as i32 >= QUIET_MS as i32
+}
+
+/// No contact down (no stroke being drawn, no finger) and no other sheet of the app's up.
+fn lifted(a: &App) -> bool {
+    !a.linkui.contact && !a.pen_action_down && !a.quick.open
 }
 
 /// Every tick: the device's name given to the link once; the card follows the link's state; a question asked comes up
@@ -434,6 +446,12 @@ pub fn linkui_tick(a: &mut App, now: u32) {
     if a.asleep {
         return;
     }
+    let live = link::live_pending();
+    a.linkui.live_seen = match (&live, a.linkui.live_seen) {
+        (Some(_), None) => Some(now),
+        (Some(_), seen) => seen,
+        (None, _) => None,
+    };
     match a.linkui.sheet.clone() {
         Sheet::Card => {
             let phase = link::pair_card_state(now).phase;
@@ -462,12 +480,18 @@ pub fn linkui_tick(a: &mut App, now: u32) {
         }
         Sheet::Peers | Sheet::ForgetAll => {}
         Sheet::None => {
+            // (an ask to watch waits for a quiet moment, LIVE_ASK_SHOW_MS at most, then for a lift only)
+            let waited = a.linkui.live_seen.is_some_and(|t| now.wrapping_sub(t) as i32 >= LIVE_ASK_SHOW_MS as i32);
+            if let Some(q) = live {
+                if quiet(a, now) || (waited && lifted(a)) {
+                    show(a, Sheet::Live(q));
+                }
+                return;
+            }
             if !quiet(a, now) {
                 return;
             }
-            if let Some(q) = link::live_pending() {
-                show(a, Sheet::Live(q));
-            } else if let Some(o) = link::push_pending() {
+            if let Some(o) = link::push_pending() {
                 show(a, Sheet::Pdf(o));
             }
         }

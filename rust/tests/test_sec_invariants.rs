@@ -1555,6 +1555,10 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     told_on(&mut fails, DESIGN, "HMAC keeps its pads on the stack and zeroes them", LINK, "let out = h.finish_wiped(); zero(&mut block); zero(&mut pad); zero(&mut inner); scrub_stack(); out");
     told_on(&mut fails, DESIGN, "the pairing's salt (which holds the code), its shared secret", LINK, "zero(&mut salt); zero(&mut shared);");
     present(&mut fails, LINK, "fn no_link_key_is_left_in_freed_memory()");
+    // the wish to watch comes up 3 s after the ask at a lift (scenario link_8_live_writing plays it)
+    let lift = "then it comes up at the next lift of the pen or finger, even while the user goes on writing";
+    told_on(&mut fails, DESIGN, lift, LINKUI, "if quiet(a, now) || (waited && lifted(a)) {");
+    beside(&mut fails, DESIGN, "`LIVE_ASK_SHOW_MS`", &format!("{} s", grimoire::linkui::LIVE_ASK_SHOW_MS / 1000));
     // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
     let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
     told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");
