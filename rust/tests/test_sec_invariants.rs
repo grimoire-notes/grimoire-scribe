@@ -1134,7 +1134,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on(&mut fails, DESIGN, "Room for it above the storage's floor, 100 MB left after it (`fsview_room_for`, 507)", HTTPD, "if !free_bytes().is_some_and(|free| fsview_room_for(free, len)) {");
     // the token: 128 random bits, gone when Share closes
     told_on_code(&mut fails, DESIGN, "The token is 128 random bits", UPLOAD, "pub fn new_token(", NEW_TOKEN);
-    told_on(&mut fails, DESIGN, "gone when it closes", HTTPD, "upload_end(UploadEnd::ShareClosed); with(|s| s.token = None);");
+    told_on(&mut fails, DESIGN, "gone when it closes", HTTPD, "if !upload_is_link() { upload_end(UploadEnd::ShareClosed); } with(|s| s.token = None);");
     // the quiet time after a send ends, however it ends (Import too), with its figure
     let quiet = "**After an upload ends, however it ends, no new one is taken for `UPLOAD_QUIET_MS`**";
     told_on(&mut fails, DESIGN, quiet, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < limit_ms("QUIET", UPLOAD_QUIET_MS) as i32) {"#);

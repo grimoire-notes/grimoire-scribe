@@ -328,6 +328,8 @@ pub enum UploadEnd {
     TooLong,
     /// the server stops
     Stopped,
+    /// a paired computer's PDF, and the link went off (Settings, or the Kindle went to sleep with nothing coming in)
+    LinkOff,
 }
 
 const MAX_CLIENTS: usize = 16;
@@ -545,10 +547,17 @@ pub fn httpd_restyle(gothic: bool) {
 pub fn httpd_release(owner: u32) {
     if owner & HTTPD_LINK != 0 {
         crate::link::pair_cancel();
+        // (a PDF a paired computer is sending is the link's: it goes with it)
+        if upload_is_link() {
+            upload_end(UploadEnd::LinkOff);
+        }
     }
     if owner & HTTPD_SHARE != 0 {
-        // (the upload is Share's: it goes with it, and so does the page's token)
-        upload_end(UploadEnd::ShareClosed);
+        // (an upload from the Share page is Share's: it goes with it, and so does the page's token; a paired
+        // computer's PDF is the link's, and comes in whether Share is open or not)
+        if !upload_is_link() {
+            upload_end(UploadEnd::ShareClosed);
+        }
         with(|s| s.token = None);
     }
     let none = with(|s| {
@@ -2453,6 +2462,11 @@ fn upload_state() -> UploadState {
     with(|s| s.upload.st)
 }
 
+/// The upload under way is a paired computer's PDF (POST /link/send), not one from the Share page.
+fn upload_is_link() -> bool {
+    with(|s| s.upload.st != UploadState::None && s.upload.link.is_some())
+}
+
 /// The upload forgotten without a yes, its temporary file removed (its Part drops), its connection left as it is;
 /// no new one is taken for UPLOAD_QUIET_MS (Import's yes forgets it in httpd_upload_answer, with the same quiet time).
 fn upload_drop() {
@@ -2524,6 +2538,10 @@ fn route_upload(c: usize) {
     if (raw.len() - hl) as u64 > len {
         // (a connection sends exactly the length it said: more is refused, as it is once the body is in)
         return upload_refuse(c, 400, "more than its length", "more bytes than its length");
+    }
+    if upload_is_link() {
+        // (a paired computer's PDF is coming in: this one waits its turn, and that one goes on)
+        return upload_refuse(c, 409, "another PDF is being sent", "a paired computer's PDF was coming in");
     }
     if upload_state() != UploadState::None {
         // (two sends at once: both end, and neither is kept)
@@ -2842,6 +2860,7 @@ fn upload_end(end: UploadEnd) {
         UploadEnd::Another => (409, "another PDF was sent", "a second upload came"),
         UploadEnd::TooLong => (400, "more than its length", "more bytes than its length came"),
         UploadEnd::Stopped => (410, "share is closed", "the server stopped"),
+        UploadEnd::LinkOff => (410, "the link is off", "the link went off"),
     };
     qlog!("httpd: an upload was not kept (%s)", why);
     upload_drop();
@@ -2856,7 +2875,7 @@ fn upload_end(end: UploadEnd) {
     // (a short answer, written at once: out even when the server stops before its next poll, as when Share's X answers
     // Cancel and closes Share)
     client_write(c, now_ms());
-    if matches!(end, UploadEnd::ShareClosed | UploadEnd::Asleep | UploadEnd::Stopped) && with(|s| s.cl[c].st) != ClientState::Free {
+    if matches!(end, UploadEnd::ShareClosed | UploadEnd::Asleep | UploadEnd::Stopped | UploadEnd::LinkOff) && with(|s| s.cl[c].st) != ClientState::Free {
         client_close(c);
     }
 }
@@ -2878,9 +2897,12 @@ pub fn httpd_link_upload_busy() -> bool {
     with(|s| s.upload.st == UploadState::Receiving && s.upload.link.is_some())
 }
 
-/// The upload under way ends without a yes (sleep; Share's own leaving goes through httpd_release).
+/// The Share page's upload under way ends without a yes (sleep; Share's own leaving goes through httpd_release).
+/// A paired computer's PDF is the link's, and the link keeps the server up until it is in.
 pub fn httpd_upload_discard(end: UploadEnd) {
-    upload_end(end);
+    if !upload_is_link() {
+        upload_end(end);
+    }
 }
 
 /// The user's answer to question `serial` (one that has gone is no answer: None, nothing done). Import renames the
@@ -3952,6 +3974,57 @@ mod tests {
         assert_eq!(seen, b"GET /live HTTP/1.1\r\nHost: 10.0.0.2:8765\r\n");
         assert!(host_ok(&seen));
         assert_eq!(header_get(&seen, "Cookie", 1024), None);
+        state_reset();
+    }
+
+    /// A paired computer's PDF coming in (connection 1), with Share open too: Share closing, Share's sleep and a send
+    /// from the Share page (connection 0) leave it coming in, the page's send answered 409; the link going off ends it.
+    #[test]
+    fn a_link_upload_is_the_links_alone() {
+        let link_upload = || {
+            with(|s| {
+                s.owners = HTTPD_SHARE | HTTPD_LINK;
+                s.token = Some("t".repeat(32));
+                s.cl[1] = Client { st: ClientState::Body, fd: -1, ..Client::new() };
+                s.upload = Upload {
+                    st: UploadState::Receiving,
+                    client: 1,
+                    want: 1000,
+                    link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed: [0u8; 32] }),
+                    ..Upload::default()
+                };
+            })
+        };
+        link_upload();
+        httpd_upload_discard(UploadEnd::Asleep);
+        assert!(upload_is_link());
+        let send = format!(
+            "POST /upload HTTP/1.1\r\nHost: 10.0.0.2:8765\r\nX-Grimoire-Token: {}\r\nContent-Length: 100\r\n\r\n",
+            "t".repeat(32)
+        );
+        with(|s| {
+            s.cl[0] = Client { st: ClientState::Reading, fd: -1, ..Client::new() };
+            s.cl[0].req[..send.len()].copy_from_slice(send.as_bytes());
+            s.cl[0].reqlen = send.len();
+        });
+        route_upload(0);
+        assert!(upload_is_link(), "the page's send waits; the computer's goes on");
+        assert!(with(|s| s.cl[0].out.data.starts_with(b"HTTP/1.0 409 ")), "{}", String::from_utf8_lossy(&with(|s| s.cl[0].out.data.clone())));
+        // (Share closing: the link still keeps the server, and its PDF still comes)
+        with(|s| s.owners = HTTPD_SHARE | HTTPD_LINK);
+        httpd_release(HTTPD_SHARE);
+        assert!(upload_is_link());
+        assert_eq!(with(|s| s.owners), HTTPD_LINK);
+        // (a Share page's own upload still goes with Share)
+        link_upload();
+        with(|s| s.upload.link = None);
+        httpd_release(HTTPD_SHARE);
+        assert_eq!(upload_state(), UploadState::None);
+        // the link going off ends its PDF (with Share still open, the server stays)
+        link_upload();
+        httpd_release(HTTPD_LINK);
+        assert_eq!(upload_state(), UploadState::None);
+        assert_eq!(with(|s| s.owners), HTTPD_SHARE);
         state_reset();
     }
 
