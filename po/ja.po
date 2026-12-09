@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 22:31-0600\n"
+"POT-Creation-Date: 2026-12-08 23:19-0600\n"
 "PO-Revision-Date: 2026-11-10 00:00+0000\n"
 "Last-Translator: nebuff\n"
 "Language-Team: Japanese\n"
@@ -3613,7 +3613,8 @@ msgid "Sort"
 msgstr "並べ替え"
 
 #. TRANSLATORS: the home's search found nothing, above the hint under it.
-#: rust/src/library.rs
+#. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
+#: rust/src/library.rs rust/src/textnote.rs
 msgid "No matches"
 msgstr "一致なし"
 
@@ -6855,6 +6856,14 @@ msgstr "保存されました"
 #: rust/src/textnote.rs
 msgctxt "keyboard"
 msgid "Line"
+msgstr ""
+
+#. TRANSLATORS: the label at the left of the on-screen keyboard's text line while it finds text in a text note
+#. (Ctrl+F): what is typed there is found in the note, Done (or Enter) goes to the next match (keep it short:
+#. about 200 px at 44 px in bold).
+#: rust/src/textnote.rs
+msgctxt "keyboard"
+msgid "Find"
 msgstr ""
 
 #. TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of

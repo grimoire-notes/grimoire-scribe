@@ -228,8 +228,10 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
 - **Files' Show chip** still says "PDFs, pictures, fonts" while text files are listed with them: a new text would
   need translating, so the words wait for the translators' next round.
 - **Not built (Phase 0's scope)**: italic (no built-in family has an italic face);
-  relay typing from the on-screen keyboard; text boxes on a page; the lasso on text; Find in a note; exporting a
-  note; links from a note; renaming a note from its screen (Files' card renames it).
+  relay typing from the on-screen keyboard; text boxes on a page; the lasso on text; replace in a note (Find is
+  built, #453); exporting a note; links from a note; renaming a note from its screen (Files' card renames it);
+  a numbered list renumbered as items move; quotes; strikethrough and links styled; setext headings; Find from the
+  screen without a paired keyboard (Ctrl+F opens it).
 - **A note opened from a folder outside Grimoire's** is read only (the storage outside Grimoire's folders stays read
   only, D26). Editing the Kindle's own documents would need that rule changed.
 - **Large notes**: a 256 KiB note in one paragraph is laid out whole after each edit in it (the layout is kept per

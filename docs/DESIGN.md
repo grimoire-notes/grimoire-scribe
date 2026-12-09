@@ -4253,18 +4253,21 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   meets, found by a search (`NoteShaper::width`), so a paragraph as long as a note may be lays out at open and after
   each key in time linear in its length. The layout is kept per paragraph (`TextLayout`): an edit says which bytes before it
   and after it stayed (`take_damage`), and only the paragraphs it touched are laid out again (a theme, a font or a
-  width changed lays out all). A caret at a soft wrap belongs to the line it ends (`at_end`) after End, else to the
+  width changed lays out all). A paragraph's format is read with the one before it (`Shaper::format`'s `prev`: a
+  code fence open above it); when the last paragraph an edit laid out leaves the one after it differently
+  (`Shaper::same_after`: a fence opened or closed), the paragraphs after it are formatted again in turn, each laid
+  out again only when its format changed, up to the first that leaves the rest as they were. A caret at a soft wrap belongs to the line it ends (`at_end`) after End, else to the
   next; Up and Down keep the x the caret had (`goal_x`) through shorter lines, Up on the first line goes to the
   start and Down on the last to the end.
 - **Keys.** A paired keyboard types into the note ahead of every keyboard and shortcut (`textnote_key`, called in
   `app_event_screens` before `app_text_key`): the characters as every keyboard types them (`keyboard_key_input`),
-  Enter a line break, Tab four spaces, Backspace and Delete, the arrows, Home and End, Page Up and Page Down,
-  Shift selecting, Ctrl or Alt (Option) with Left and Right by word, with Backspace and Delete a word (Cmd too),
-  Meta alone (Cmd, a PC's Windows key) with Left and Right to the visual line's ends as Home and End, with Up and
-  Down to the note's ends, Ctrl (or Cmd) with Home and End to the note's ends, with A, C, X and V, with S a save,
-  with Z undo and with Shift and Z or Y redo (Ctrl with Alt, AltGr, is none of these). docs/SHORTCUTS.md lists
-  them. Esc closes the
-  on-screen keyboard when it is up, else leaves the note. Any other key goes on to the shortcuts, where only Back
+  Enter a line break, Tab and Shift+Tab (below), Backspace and Delete, the arrows, Home and End, Page Up and Page
+  Down, Shift selecting, Ctrl or Alt (Option) with Left and Right by word, with Backspace and Delete a word (Cmd
+  too), Meta alone (Cmd, a PC's Windows key) with Left and Right to the visual line's ends as Home and End, with Up
+  and Down to the note's ends, Ctrl (or Cmd) with Home and End to the note's ends, with A, C, X and V, with S a save,
+  with Z undo and with Shift and Z or Y redo, with B and I bold and italic, with F the find line (Ctrl with Alt,
+  AltGr, is none of these). docs/SHORTCUTS.md lists them. Esc closes the on-screen keyboard (or the find line) when
+  it is up, else leaves the note. Any other key goes on to the shortcuts, where only Back
   acts on this screen. A held key repeats as the on-screen keyboard's delete does (`KB_HOLD_MS`, then every
   `KB_REPEAT_MS`, at most `KB_REPEAT_BATCH` a refresh, waiting while the last fast refresh is on the panel): its
   press starts the hold, its release (`textnote_key_up`) ends it, and so do another key, sleep and the power key.
@@ -4276,7 +4279,8 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   on in one step until a pause of `UNDO_PAUSE_MS` (1 s, the key's own time), a caret move (`seal`: every move key,
   a tap, the pen), or a word begun after white space; a run of Backspace, or of Delete, is one step the same way. A
   selection typed over starts a step the word typed after it joins; a paste, a cut, Enter (a list's marker or its
-  end too), Tab, a word deleted, a selection deleted and a box checked are steps of their own. Undo takes a step's
+  end too), Tab, Shift+Tab, Ctrl+B and Ctrl+I (each one step however many lines it changes: their replacements are
+  the step's changes), a word deleted, a selection deleted and a box checked are steps of their own. Undo takes a step's
   changes back newest first and puts the caret and selection back as they were before it; redo makes them again
   and puts them as they were after it; a new edit drops the redo steps. Each change is checked against the text
   before it is applied, and a history that no longer matches is dropped (never in use; no panic). The history is
@@ -4307,6 +4311,39 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   a lighter gray (0x80), so what the caret moves over is what is seen. Italic is not styled: no built-in family has
   an italic face. Enter after an item's marker starts the next line with the same marker (a number one more, a box
   unchecked); on an item that holds nothing but its marker it removes the marker, ending the list.
+- **Code and rules** (issue #453). A run of backticks opens inline code and the next run of exactly as many closes
+  it (a run with none to close it is text); code comes before bold, so `**` inside it is text. A code fence is a
+  line of three or more backticks or tildes, no more than three spaces in (a backtick fence's info string holds no
+  backtick); it is open until a line of at least as many of the same character with nothing after it, or to the
+  note's end. Inside a fence nothing is markdown: a `#` line is no heading, a `- ` line no item (Enter carries no
+  marker there), a box no box. Code is drawn in the fixed face (Terminess, whatever the font; bold where what holds
+  it is), its backticks and fences as markers. Three or more of one of `-`, `*` and `_`, spaces between them or not,
+  and nothing else, is a rule (before a list item: `* * *` and `- - -` are rules), its marks kept in gray and a line
+  drawn from after them to the line's end. Setext headings (a `---` under a line) are not read: that line is a rule.
+- **Indent and emphasis** (issue #453, `md_indent` and `md_emphasis`, pure functions that return the replacements
+  and the selection after them). Tab on a list item or a task (with nothing selected; inside a fence a line is
+  neither), or with text selected, puts four spaces at the start of each line touched but an empty one; anywhere
+  else Tab types four spaces. Shift+Tab takes a tab, or up to four spaces, from the start of each line touched. A
+  selection that ends at a line's start leaves that line out; each end of the selection goes along with its text
+  (one inside spaces taken away goes to the line's start). Four spaces nest a child under `- ` and under a number of
+  up to two digits. Ctrl+B (`**`) and Ctrl+I (`*`) act on each line's part of the selection, past a list's, a task's
+  or a heading's marker and without the white space at its ends (emphasis holds none there): when every part is
+  wrapped already (the marks just outside it, or its own first and last characters: bold two stars or more on each
+  side, italic one or three) the marks go, else each part not wrapped is wrapped; the selection stays on the text.
+  With nothing selected the marks go in as a pair, the caret between, and an empty pair around the caret goes.
+  Nothing is done when the replacements would take the note past `TEXT_MAX`.
+- **Find** (Ctrl+F, issue #453). The on-screen keyboard opens as the find line (titled "Find"), holding the
+  selection when that is text on one line, else what was found last, all of it selected. While it is up a paired
+  keyboard's keys go to it (`find_key`: the keys that type and edit text through `app_type_text`, as every keyboard
+  takes them), so nothing meant for the line edits the note. The note is compared folded (`fold`: each character's
+  lower case when that is one character of as many bytes, so a match's place is its place in the note), kept with
+  the edit count it was made at. Typing finds from the selection's start (a match there stays); Enter, F3, Ctrl+G and
+  the keyboard's Done find from its end, with Shift back from its start, round past either end; one pass counts the
+  matches (the runner's `textnote.find.count`). The match is selected, kept on screen, and ends the undo step typing
+  was making. With none the selection stays and the existing "No matches" toast shows, once for what the line holds
+  (again at each next or previous). Esc or Cancel closes it, the match left selected. A read-only note is found in
+  too. The note's lines and the keyboard's key refresh separately (`app_keyboard_pointer_split`), as the notebook's
+  Find sheet does.
 - **Refresh.** The screen keeps each visual line as drawn (its text, styles, caret and selection); a key draws again
   only the lines that differ, clearing each row before its glyphs (the font's blit is a lerp, not darken-only) and
   clipping to it, and refreshes each run of changed lines with one fast (DU) refresh of its own (`app_invalidate`
