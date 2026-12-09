@@ -53,12 +53,12 @@
 - Pixel art: New pixel art in the Stickers sheet's header (and the bindable action `pixel`) opens a pixel editor
   over the page: a grid of 16, 32 or 64 cells, or Custom (width and height apart, 8 to 128), the panel's 16 grays
   and white, a pencil, an eraser that empties cells (what lies under the piece shows through), fill and a picker,
-  Undo and Redo, New. Only the pen paints: a finger or a palm on the grid changes no cell (fingers still tap the
+  Undo and Redo, Clear. Only the pen paints: a finger or a palm on the grid changes no cell (fingers still tap the
   editor's buttons, but none while the pen is in range or for 0.7 s after it, so the palm lifting off the last stroke
-  presses nothing; a finger's Place, Close and New also need a tap that does not slide; the pen taps any button at
+  presses nothing; a finger's Place, Close and Clear also need a tap that does not slide; the pen taps any button at
   any time). Nothing the editor holds is lost: the piece is kept in grimoire/pixel-draft.txt, written whenever the
   editor closes and while it is up, and the editor opens on it every time, after Place, Save sticker, Close or a
-  restart; only New (an undo step) starts an empty grid. Save sticker keeps the piece in the sticker library under the name typed on its keyboard,
+  restart; only Clear (an undo step) starts an empty grid. Save sticker keeps the piece in the sticker library under the name typed on its keyboard,
   which opens at once on "Pixel art N" (Done keeps that name, Cancel saves nothing); Place puts it in the
   middle of the view, fitted to it, selected, in one undo step. A piece is ordinary ink that draws cell for cell
   wherever it is moved: its painted cells cover what lies under them, each gray exact and white solid white even on
@@ -112,6 +112,18 @@
   the caret there, the pen selects, a swipe turns a screen. Headings, lists, bold and task boxes show as you type,
   the markdown kept as it is, and a tap on a box checks it. A note is saved a moment after you stop typing and
   whenever you leave it; only the changed lines refresh. Files outside Grimoire's folders open read only (#405).
+- Text notes: undo and redo. Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redo (Cmd as Ctrl), giving back the text,
+  the caret and the selection. Typing is undone a word at a time; a paste, a cut, Enter, a word deleted and a box
+  checked by a tap are a step each, and undo back to the saved text writes nothing. The history lasts while the note
+  is open (at most 1 MiB). Alt with Left and Right moves by word and Alt with Backspace and Delete deletes a word, as
+  Ctrl does; Meta (Cmd, or a PC's Windows key) with Left and Right goes to the line's start and end, and with Up and
+  Down to the note's, Shift selecting. Ctrl with Alt (AltGr) stays none of these.
+- Text notes: markdown basics. Inline `code` and fenced code blocks show in the fixed face, and nothing inside a
+  fence is read as markdown (a `#` line there is no heading, and Enter carries no list marker). `---` and `* * *`
+  draw as a rule instead of a list item. Tab and Shift+Tab indent and outdent a list item, or every selected line;
+  Ctrl+B and Ctrl+I put `**` or `*` around the selection or take them off. Ctrl+F finds in the note as you type,
+  case ignored; Enter, F3 or Ctrl+G go to the next match, with Shift to the one before, and Esc closes it. Each
+  edit is one undo step (#453).
 - **User layers in the page format** (#408). The page format and the renderer learn user layers, with no tool to
   make one yet: a layer is a run of a page's strokes opened by a marked floor marker, and the safe chunk `layr` holds
   which layers are hidden and their names. A hidden layer is left out of every drawing and export, and a layer's

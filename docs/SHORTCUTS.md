@@ -631,7 +631,7 @@ offers all of them. A line written by hand for one that is not offered does noth
 light's: they toast that there is no front light. `warmth-down` and `warmth-up` on a light without
 warmth stay listed and toast that the Kindle has no warmth control.
 
-### A text note's keys (2.4, issue #405)
+### A text note's keys (2.4, issues #405, #450, #453)
 
 On a text note (Files opens a `.md` or `.txt` file as one) a paired keyboard types into the note before any
 shortcut, with or without its on-screen keyboard up. These keys are fixed, not shortcuts.ini lines:
@@ -639,21 +639,53 @@ shortcut, with or without its on-screen keyboard up. These keys are fixed, not s
 | key | does |
 |---|---|
 | a character key, Space | types it (the US layout, as every keyboard of Grimoire's types) |
-| Enter | a line break; after a list item's marker the next line starts with it (a number one more, a task's box unchecked), and on an item that holds nothing but its marker the marker goes (the list ends) |
-| Tab | four spaces |
+| Enter | a line break; after a list item's marker the next line starts with it (a number one more, a task's box unchecked), and on an item that holds nothing but its marker the marker goes (the list ends); inside a code fence a plain line break |
+| Tab | on a list item, or with text selected, indents each line it touches by four spaces (a selection that ends at a line's start leaves that line out; empty lines stay empty); anywhere else four spaces |
+| Shift+Tab | outdents each line it touches (the caret's line with nothing selected): takes a tab, or up to four spaces, from its start |
 | Backspace, Delete | the character before the caret, after it (or the selection) |
-| Ctrl+Backspace, Ctrl+Delete | the word before the caret, after it |
-| Left, Right | a character; Ctrl+Left and Ctrl+Right a word |
+| Ctrl+Backspace, Ctrl+Delete (or Alt) | the word before the caret, after it |
+| Left, Right | a character; Ctrl+Left and Ctrl+Right (or Alt) a word |
 | Up, Down | a line as shown (a wrapped line's parts each one), keeping the column through shorter lines |
 | Home, End | the start and end of the line as shown; Ctrl+Home and Ctrl+End the note's start and end |
+| Meta+Left, Meta+Right | the start and end of the line as shown, as Home and End |
+| Meta+Up, Meta+Down | the note's start and end, as Ctrl+Home and Ctrl+End |
 | Page Up, Page Down | a screen of the note, the caret going along |
 | Shift with any move | selects |
 | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V | select all, copy, cut, paste (the clipboard every keyboard of Grimoire's shares) |
+| Ctrl+Z | undo: the text, the caret and the selection as they were before the last step |
+| Ctrl+Shift+Z, Ctrl+Y | redo |
+| Ctrl+B, Ctrl+I | puts `**` (bold) or `*` (italic) around each line's part of the selection, or takes them away when every part has them already, the selection kept on the text; with nothing selected, a pair with the caret between (again at once: the empty pair goes) |
+| Ctrl+F | the find line: the on-screen keyboard up, holding the selection (one line of it) or what was found last |
 | Ctrl+S | writes the note now (it is written anyway a moment after typing stops, and on leaving) |
-| Esc | closes the on-screen keyboard when it is up, else leaves the note |
+| Esc | closes the on-screen keyboard (or the find line) when it is up, else leaves the note |
 
-Cmd works as Ctrl. A key held down repeats, as the on-screen keyboard's delete does: after 400 ms, then about 15
-a second, until it is let go. Every other key goes on to the shortcuts, where only `back` acts on this screen.
+While the find line is up, the keys go to it, not to the note:
+
+| key | does |
+|---|---|
+| a character key, Backspace, Left, Right, Home, End, Ctrl+A, C, X, V | edit what is found, as on any of Grimoire's keyboards; the match is found as it is typed (case ignored), from the selection on, and selected |
+| Enter, F3, Ctrl+G | the next match (past the last, the first); the on-screen keyboard's Done too |
+| Shift+Enter, Shift+F3, Ctrl+Shift+G | the match before (past the first, the last) |
+| Ctrl+F | selects what the find line holds, so typing replaces it |
+| Page Up, Page Down | a screen of the note |
+| Ctrl+S | writes the note now |
+| Esc | closes the find line (the on-screen keyboard's Cancel too), the match left selected |
+
+"No matches" shows when nothing matches. No other key does anything while the find line is up.
+
+Cmd works as Ctrl. Alt is a Mac's Option; Meta is its Cmd key held alone, or a PC keyboard's Windows key; Ctrl with
+Alt together (AltGr on many layouts) is none of these. A key held down repeats, as the on-screen keyboard's delete
+does: after 400 ms, then about 15 a second, until it is let go (undo and redo too). Every other key goes on to the
+shortcuts, where only `back` acts on this screen.
+
+Undo takes back one step at a time, whatever made it: a key, the pen or a finger (a task's box checked), or the
+on-screen keyboard's line. A run of typing is one step a word: a pause of a second, a caret moved, or a word begun
+after a space starts the next. A run of Backspace, or of Delete, is one step; a paste, a cut, a selection typed over
+(with the word typed after it), Enter, Tab, Shift+Tab (over all the lines they touch), Ctrl+B, Ctrl+I and a word
+deleted are a step each. A new edit after an undo drops what
+redo could make again. Undo back to the text last written reads as saved, and nothing is written; undo away from it
+and the note is written again a moment later. The history is kept while the note is open, at most 1 MiB (the oldest
+steps go first), and dropped as it closes. A note opened read only has none.
 While a note is open the keyboard is read even with Enable shortcuts off, the setting given back as the note is
 left (provisional: docs/BACKLOG.md).
 

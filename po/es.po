@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 23:01-0600\n"
+"POT-Creation-Date: 2026-12-08 23:57-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3608,7 +3608,8 @@ msgid "Sort"
 msgstr "Ordenar"
 
 #. TRANSLATORS: the home's search found nothing, above the hint under it.
-#: rust/src/library.rs
+#. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
+#: rust/src/library.rs rust/src/textnote.rs
 msgid "No matches"
 msgstr "Sin resultados"
 
@@ -6446,14 +6447,6 @@ msgctxt "pixel"
 msgid "Custom"
 msgstr "A medida"
 
-#. TRANSLATORS: the pixel editor's button beside Undo and Redo (about 240 px at 44 px; wider takes room from the
-#. grid sizes): empties the grid to start a new piece. The editor otherwise always opens on the last piece, kept as
-#. a draft (Place and Save sticker keep it too); Undo brings the emptied piece back.
-#: rust/src/pixelart.rs
-msgctxt "pixel"
-msgid "New"
-msgstr "Nuevo"
-
 #. TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
 #. the editor (the piece is kept, as a draft, for its next opening).
 #: rust/src/pixelart.rs
@@ -6993,6 +6986,14 @@ msgstr "Nota guardada."
 msgctxt "keyboard"
 msgid "Line"
 msgstr "Línea"
+
+#. TRANSLATORS: the label at the left of the on-screen keyboard's text line while it finds text in a text note
+#. (Ctrl+F): what is typed there is found in the note, Done (or Enter) goes to the next match (keep it short:
+#. about 200 px at 44 px in bold).
+#: rust/src/textnote.rs
+msgctxt "keyboard"
+msgid "Find"
+msgstr "Buscar"
 
 #. TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
 #. about 1000 px at 44 px.
@@ -7715,6 +7716,10 @@ msgstr "Seleccionado: usa Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Copiado"
+
+#~ msgctxt "pixel"
+#~ msgid "New"
+#~ msgstr "Nuevo"
 
 #~ msgid "Napture link code:"
 #~ msgstr "Código de enlace de Napture:"

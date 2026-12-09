@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 22:03-0600\n"
+"POT-Creation-Date: 2026-12-08 23:57-0600\n"
 "PO-Revision-Date: 2026-11-16 00:00+0000\n"
 "Last-Translator: draft\n"
 "Language-Team: Polish\n"
@@ -2948,12 +2948,12 @@ msgctxt "bar"
 msgid "p. %d"
 msgstr "s. %d"
 
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "export failed"
 msgstr "eksport nieudany"
 
 #. TRANSLATORS: a plain-text answer in the browser: an address the share server has nothing at.
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "not found"
 msgstr "nie znaleziono"
 
@@ -3473,7 +3473,7 @@ msgid "Too many tries. Wait 30 seconds, then type the new code."
 msgstr "Za dużo prób. Poczekaj 30 sekund i wpisz nowy kod."
 
 #. TRANSLATORS: Live view's answer to a third computer (two can watch at once).
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "Two computers are watching already."
 msgstr "Dwa komputery już obserwują."
 
@@ -3483,13 +3483,13 @@ msgstr "Dwa komputery już obserwują."
 msgid "Open Share on the Kindle to download."
 msgstr "Otwórz Udostępnij na Kindle, aby pobrać."
 
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "no such notebook"
 msgstr "brak takiego notatnika"
 
 #. TRANSLATORS: the answer to a browser that asked for the Kindle by another name than its
 #. address (as a page on another site would).
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "use the address shown on the Kindle"
 msgstr "użyj adresu pokazanego na Kindle"
 
@@ -3635,7 +3635,8 @@ msgid "Sort"
 msgstr "Sortuj"
 
 #. TRANSLATORS: the home's search found nothing, above the hint under it.
-#: rust/src/library.rs
+#. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
+#: rust/src/library.rs rust/src/textnote.rs
 msgid "No matches"
 msgstr "Brak wyników"
 
@@ -5102,17 +5103,6 @@ msgstr "Nie można otworzyć folderu."
 msgid "Home folder not found."
 msgstr "Nie znaleziono folderu początkowego."
 
-#: rust/src/link.rs
-msgid "Napture link code:"
-msgstr ""
-
-#. TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
-#. ("Linked to lucbook").
-#: rust/src/link.rs
-#, fuzzy
-msgid "Linked to"
-msgstr "Połączono z %s."
-
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
 #. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
 #: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs
@@ -5259,21 +5249,6 @@ msgstr "Usuń odnośnik"
 #: rust/src/linkcard.rs
 msgid "To change one, hold it on the page."
 msgstr "Aby zmienić jeden, przytrzymaj go na stronie."
-
-#. TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
-#. Link to Napture is off.
-#: rust/src/linkhttp.rs
-msgid "Link to Napture is off."
-msgstr ""
-
-#: rust/src/linkhttp.rs
-msgid "bad pairing request"
-msgstr ""
-
-#. TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
-#: rust/src/linkhttp.rs
-msgid "wrong code"
-msgstr ""
 
 #. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
 #. Kindle and the day it last reached it (dates as 2026-12-08). About 1000 px at 36 px.
@@ -6516,15 +6491,6 @@ msgctxt "pixel"
 msgid "Custom"
 msgstr "Własna muzyka"
 
-#. TRANSLATORS: the pixel editor's button beside Undo and Redo (about 240 px at 44 px; wider takes room from the
-#. grid sizes): empties the grid to start a new piece. The editor otherwise always opens on the last piece, kept as
-#. a draft (Place and Save sticker keep it too); Undo brings the emptied piece back.
-#: rust/src/pixelart.rs
-#, fuzzy
-msgctxt "pixel"
-msgid "New"
-msgstr "Nowy"
-
 #. TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
 #. the editor (the piece is kept, as a draft, for its next opening).
 #: rust/src/pixelart.rs
@@ -7080,6 +7046,14 @@ msgstr "Zapisano"
 #: rust/src/textnote.rs
 msgctxt "keyboard"
 msgid "Line"
+msgstr ""
+
+#. TRANSLATORS: the label at the left of the on-screen keyboard's text line while it finds text in a text note
+#. (Ctrl+F): what is typed there is found in the note, Done (or Enter) goes to the next match (keep it short:
+#. about 200 px at 44 px in bold).
+#: rust/src/textnote.rs
+msgctxt "keyboard"
+msgid "Find"
 msgstr ""
 
 #. TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
@@ -7808,6 +7782,15 @@ msgstr "Zaznaczono: naciśnij Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Skopiowano"
+
+#, fuzzy
+#~ msgid "Linked to"
+#~ msgstr "Połączono z %s."
+
+#, fuzzy
+#~ msgctxt "pixel"
+#~ msgid "New"
+#~ msgstr "Nowy"
 
 #~ msgid "Packages"
 #~ msgstr "Pakiety"

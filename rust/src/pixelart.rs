@@ -21,7 +21,7 @@
 //! (docs/FORMAT.md, Pixel art draft): written atomically whenever the editor closes for any reason (Close, Back,
 //! Place, a notebook or Grimoire closing: editor_save_now) and DRAFT_SAVE_MS after its last change, and read at the
 //! editor's first opening after a start. The editor opens on it every time: Place and Save sticker leave it as it is,
-//! so the user can go straight back and keep working; only New (an undo step) empties it. The undo steps stay in
+//! so the user can go straight back and keep working; only Clear (an undo step) empties it. The undo steps stay in
 //! memory only. And a finger's tap on the controls waits PEN_HAND_MS after the pen (pointer_in): the palm of the hand
 //! lifting off the last stroke taps nothing.
 
@@ -464,7 +464,7 @@ fn value_gray(v: u8) -> u8 {
     }
 }
 
-/// Opens it, on the piece as it was left: at the first opening after a start, the draft's (pixel_draft_read). New
+/// Opens it, on the piece as it was left: at the first opening after a start, the draft's (pixel_draft_read). Clear
 /// starts another piece.
 pub fn pixel_open(p: &mut PixelEd) {
     if !p.started {
@@ -693,15 +693,7 @@ fn draw_history(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
     let (u, r, n) = (!p.undo.is_empty(), !p.redo.is_empty(), p.grid.count() > 0);
     button(p, c, rs[0], IconKind::Undo, "", st(u), H_UNDO, 0);
     button(p, c, rs[1], IconKind::Redo, "", st(r), H_REDO, 0);
-    button(p, c, rs[2], IconKind::None, new_label(), st(n), H_CLEAR, 0);
-}
-
-// New's word (its button's width follows it upright).
-fn new_label() -> &'static str {
-    // TRANSLATORS: the pixel editor's button beside Undo and Redo (about 240 px at 44 px; wider takes room from the
-    // grid sizes): empties the grid to start a new piece. The editor otherwise always opens on the last piece, kept as
-    // a draft (Place and Save sticker keep it too); Undo brings the emptied piece back.
-    c_("pixel", "New")
+    button(p, c, rs[2], IconKind::Broom, "", st(n), H_CLEAR, 0);
 }
 
 fn draw_tools(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
@@ -826,9 +818,7 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
     if portrait {
         let top = Rect { h: bh, ..in_ };
         let iw = bh;
-        // (Undo and Redo icons, then New as wide as its word needs, at least two icons)
-        let nw = ui_button_need_w(bh, IconKind::None, new_label(), ButtonStyle::Plain).min(top.w / 4).max(2 * iw);
-        let hist = Rect { x: top.x + top.w - 2 * iw - nw - 2 * gap, w: 2 * iw + nw + 2 * gap, ..top };
+        let hist = Rect { x: top.x + top.w - 3 * iw - 2 * gap, w: 3 * iw + 2 * gap, ..top };
         let sizes = Rect { w: hist.x - top.x - 2 * gap, ..top };
         let bottom = Rect { y: in_.y + in_.h - bh, h: bh, ..in_ };
         let sw = ((in_.w - 15 * sgap) / 16).min(ui_px(110.0));
@@ -838,9 +828,7 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
         (p.gridr, p.cs) = grid_geom(p.area, p.grid.w, p.grid.h);
         draw_grid(p, c);
         draw_sizes(p, c, &row(sizes, 4, gap));
-        let undo = Rect { w: iw, ..hist };
-        let redo = Rect { x: undo.x + iw + gap, ..undo };
-        draw_history(p, c, &[undo, redo, Rect { x: redo.x + iw + gap, w: nw, ..hist }]);
+        draw_history(p, c, &row(hist, 3, gap));
         draw_tools(p, c, &row(tools, 4, gap));
         draw_swatches(p, c, &row(swr, 16, sgap));
         let bs = row(bottom, 3, gap);
@@ -1292,7 +1280,7 @@ pub fn pixel_point(p: &PixelEd, name: &str) -> Option<(f32, f32)> {
         "size.custom" => (H_SIZE, PIX_SIZES.len() as i32),
         "undo" => (H_UNDO, 0),
         "redo" => (H_REDO, 0),
-        "clear" | "new" => (H_CLEAR, 0),
+        "clear" => (H_CLEAR, 0),
         "close" => (H_CLOSE, 0),
         "save" => (H_SAVE, 0),
         "place" => (H_PLACE, 0),
