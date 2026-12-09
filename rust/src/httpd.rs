@@ -29,6 +29,22 @@
 //!   GET /live/time                the Kindle's now_ms(), for a paired browser's latency meter
 //!   POST /upload                  a PDF sent from the Share page (issue #175): kept only once the Kindle has
 //!                                 asked and the user said Import (upload.rs has the request's rules)
+//!   POST /link/pair/begin         starts a pairing with a computer running Napture: shows a code here
+//!                                 and answers a session (link.rs; Settings > Link to Napture)
+//!   POST /link/pair/finish        the code, checked, becomes a stored key for that computer
+//!   GET /link/ping?c=             an address's proof that it holds a pairing key (signed): a
+//!                                 computer checks a newly discovered address with it
+//!   GET /link/manifest            the notebooks a paired computer may read (signed)
+//!   GET /link/notebook/<id>/thumb.png        its cover (signed)
+//!   GET /link/notebook/<id>/page/<n>.png     one page (signed)
+//!   GET /link/live                Live view's tile stream, without Share or a Live code (signed;
+//!                                 the first ask starts the streams, and they stop when nobody
+//!                                 has watched for a few seconds)
+//!   GET /link/live/page           a session for Share's own Live view page, no code to type
+//!                                 (signed): the computer loads /live with it and the page asks
+//!                                 for its streams itself; the first ask starts them
+//!   GET /link/screen.png          one half-size picture of the screen (signed)
+//!   POST /link/send               a PDF from the computer (signed; its SHA-256 is in the signature)
 //! The server runs while an owner keeps it (httpd_acquire): the Share screen, whose routes are every
 //! one above but /live, and Live view, whose are /live and the fonts. A route no owner has answers
 //! 403 (a download while only Live view runs) or 404.
@@ -67,6 +83,7 @@ use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering::SeqCst};
 
 pub const HTTPD_SHARE: u32 = 1;
 pub const HTTPD_LIVE: u32 = 2;
+pub const HTTPD_LINK: u32 = 4;
 
 // (The C defines MSG_NOSIGNAL as 0 where the system has none, and sets SO_NOSIGPIPE where it has
 // that: the Apple libc has the one and not the other. SIGPIPE is ignored from httpd_start on.)
@@ -297,6 +314,12 @@ pub enum UploadState {
     Asking,
 }
 
+/// A PDF a paired computer is sending: the hash its signature covered, and the bytes as they come.
+struct LinkUpload {
+    hasher: crate::sha256::Sha256,
+    claimed: [u8; 32],
+}
+
 /// The upload under way: its connection, its temporary file, what it said and what came.
 #[derive(Default)]
 struct Upload {
@@ -319,6 +342,8 @@ struct Upload {
     /// its code (upload::new_code): in its own reply and under its question on the Kindle, nowhere else; never logged
     /// or stored, gone with it
     code: String,
+    /// Some for a PDF a paired computer sends: no question then, checked against its signature and kept
+    link: Option<LinkUpload>,
 }
 
 /// How an upload ended without the user's yes: what its connection is told, and what the log says.
@@ -574,6 +599,9 @@ pub fn httpd_restyle(gothic: bool) {
 /// owner is done with it: the server stops once no owner is left (its downloads and connections
 /// with it), and the routes only owner had stop answering at once.
 pub fn httpd_release(owner: u32) {
+    if owner & HTTPD_LINK != 0 {
+        crate::link::pair_cancel();
+    }
     if owner & HTTPD_SHARE != 0 {
         // (the upload is Share's: it goes with it, and so does the page's token)
         upload_end(UploadEnd::ShareClosed);
@@ -2373,6 +2401,455 @@ fn atoi(s: &[u8]) -> i32 {
     strtol10(s).clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
 
+/// The request target's query, uncut (empty when it has none).
+fn full_query(path: &[u8]) -> &[u8] {
+    match path.iter().position(|&b| b == b'?') {
+        Some(q) => &path[q + 1..],
+        None => b"",
+    }
+}
+
+// ---- Link to a paired computer (link.rs) ----
+//
+// The pairing's two routes carry their small payload in the query (a public key, a session, a
+// code), which is how /live/pair already does it: no body has to be read here, and the code never
+// travels to the computer. Everything after them is signed by link.rs and refuses a replay.
+
+fn respond_json(b: &Buf) {
+    respond(200, "application/json", b, None);
+}
+
+fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method: &[u8]) {
+    if owners() & HTTPD_LINK == 0 {
+        // TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
+        // Link to Napture is off.
+        return respond_text(403, tr("Link to Napture is off."));
+    }
+    if !host_ok(req) {
+        return respond_text(400, tr("use the address shown on the Kindle"));
+    }
+
+    if path == b"/link/pair/begin" {
+        let (Some(id), Some(name), Some(pubkey)) = (
+            query_get(query, "id", 80),
+            query_get(query, "name", 120),
+            query_get(query, "pub", 200),
+        ) else {
+            return respond_text(400, "id, name and pub are required");
+        };
+        let id = String::from_utf8_lossy(&id).into_owned();
+        let name = String::from_utf8_lossy(&name).into_owned();
+        let pubkey = String::from_utf8_lossy(&pubkey).into_owned();
+        match crate::link::pair_begin(&id, &name, &pubkey) {
+            Some(session) => {
+                let mut b = Buf::default();
+                buf_printf!(&mut b, "{\"v\":%d,\"session\":\"%s\"}", crate::link::PROTOCOL_VERSION, session.as_str());
+                respond_json(&b);
+                buf_free(&mut b);
+            }
+            None => respond_text(400, tr("bad pairing request")),
+        }
+        return;
+    }
+
+    if path == b"/link/pair/finish" {
+        let (Some(session), Some(code), Some(id), Some(name), Some(pubkey)) = (
+            query_get(query, "session", 80),
+            query_get(query, "code", 12),
+            query_get(query, "id", 80),
+            query_get(query, "name", 120),
+            query_get(query, "pub", 200),
+        ) else {
+            return respond_text(400, "session, code, id, name and pub are required");
+        };
+        let session = String::from_utf8_lossy(&session).into_owned();
+        let code = String::from_utf8_lossy(&code).into_owned();
+        let id = String::from_utf8_lossy(&id).into_owned();
+        let name = String::from_utf8_lossy(&name).into_owned();
+        let pubkey = String::from_utf8_lossy(&pubkey).into_owned();
+        match crate::link::pair_finish(&session, &code, &id, &name, &pubkey) {
+            Some((id, name, public, proof)) => {
+                let mut b = Buf::default();
+                buf_printf!(&mut b, "{\"v\":%d,\"id\":\"%s\",\"name\":", crate::link::PROTOCOL_VERSION, id.as_str());
+                json_str(&mut b, name.as_bytes());
+                buf_printf!(&mut b, ",\"pub\":\"%s\",\"proof\":\"%s\"}", public.as_str(), proof.as_str());
+                respond_json(&b);
+                buf_free(&mut b);
+            }
+            // TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
+            None => respond_text(403, tr("wrong code")),
+        }
+        return;
+    }
+
+    let (Some(id), Some(ts), Some(nonce), Some(sig)) = (
+        header_get(req, "X-Grimoire-Id", 80),
+        header_get(req, "X-Grimoire-Ts", 32),
+        header_get(req, "X-Grimoire-Nonce", 128),
+        header_get(req, "X-Grimoire-Sig", 128),
+    ) else {
+        return respond_text(401, "unauthorized");
+    };
+    let peer = String::from_utf8_lossy(&id).into_owned();
+    if !crate::link::verify_signature(&peer, method, signed_path, &ts, &nonce, b"", &sig) {
+        return respond_text(401, "unauthorized");
+    }
+
+    if path == b"/link/ping" {
+        // A computer that found this address by discovery asks it to prove the pairing key before
+        // sending its signed requests here: the announcement's public key alone proves nothing.
+        if method != b"GET" {
+            return respond_text(400, "GET only");
+        }
+        let Some(challenge) = query_get(query, "c", 80) else {
+            return respond_text(400, "challenge required");
+        };
+        let challenge = String::from_utf8_lossy(&challenge).into_owned();
+        let Some(proof) = crate::link::host_proof(&peer, &challenge) else {
+            return respond_text(400, "bad challenge");
+        };
+        let mut b = Buf::default();
+        buf_printf!(&mut b, "{\"proof\":\"%s\"}", proof.as_str());
+        respond_json(&b);
+        buf_free(&mut b);
+        return;
+    }
+    if path == b"/link/manifest" {
+        link_manifest();
+        return;
+    }
+    if path == b"/link/live/page" {
+        // Share's own Live view page, for the computer's browser: the page is the one a browser
+        // reaches at /live, and this gives it a session so it needs no code from the Kindle. The
+        // page then asks /live/stream and /live/pen for itself, so it draws and scrolls as it does
+        // on a desktop, and its controls are all there. The first ask starts the streams, as
+        // /link/live's does; /live's own page shows "Connecting..." until they are on.
+        if with(|s| s.head) {
+            return respond_text(400, "GET only");
+        }
+        if !live_on() {
+            // (The page would find /live/stream closed until the streams are on, so it is not
+            // loaded before then: the computer asks again in a moment, as Share's page does.)
+            crate::link::live_ask();
+            return respond_text(503, "live view is starting");
+        }
+        let mut tok = String::new();
+        if pair_open(PAIR_LIVE, with(|s| s.cl[s.cur].peer), now_s(), &mut tok) != PAIR_OK {
+            return respond_text(503, "no session");
+        }
+        qlog!("link: a live page session started");
+        let mut b = Buf::default();
+        buf_printf!(&mut b, "{\"path\":\"/live\",\"name\":");
+        json_str(&mut b, PAIR_COOKIE_NAME.as_bytes());
+        buf_printf!(&mut b, ",\"value\":\"%s\"}", tok.as_str());
+        respond_json(&b);
+        buf_free(&mut b);
+        return;
+    }
+    if path == b"/link/live" {
+        // The Share screen's Live view, watched through the link: the same tile stream, no code and
+        // no card on the Kindle. The first ask starts the streams (the app does it next tick).
+        if with(|s| s.head) {
+            return respond_text(400, "GET only");
+        }
+        if !live_on() {
+            crate::link::live_ask();
+            return respond_text(503, "live view is starting");
+        }
+        if !live_take_viewer(cur_fd()) {
+            // TRANSLATORS: Live view's answer to a third computer (two can watch at once).
+            return respond_text(503, tr("Two computers are watching already."));
+        }
+        crate::link::live_seen(now_ms());
+        qlog!("link: a live viewer started (%d watching)", live_viewers());
+        client_close(with(|s| s.cur)); // the viewer child owns the connection now
+        return;
+    }
+    if path == b"/link/live/stop" {
+        // The computer closed its Live view: the streams go at the next tick, not when the wait for
+        // a viewer runs out (a closed tab is a connection the Kindle only sees go by timeout).
+        crate::link::live_hang_up();
+        qlog!("link: the computer closed Live view");
+        let mut b = Buf::default();
+        buf_puts(&mut b, "{\"ok\":true}");
+        respond_json(&b);
+        buf_free(&mut b);
+        return;
+    }
+    if path == b"/link/screen.png" {
+        // A mirror asks for frames: keep the screen copy fresh while it does.
+        crate::link::note_mirror_request(now_ms());
+        let Some((px, w, h)) = crate::link::screen_frame() else {
+            return respond_text(503, "the screen is not ready");
+        };
+        let canvas = Canvas { px, w, h, stride: w, clip: Rect::new(0, 0, w, h) };
+        match png_to_mem(&canvas) {
+            Some(png) => {
+                let mut b = Buf::default();
+                buf_append(&mut b, &png);
+                respond(200, "image/png", &b, None);
+                buf_free(&mut b);
+            }
+            None => respond_text(500, "encode failed"),
+        }
+        return;
+    }
+    if path == b"/link/unlink" {
+        crate::link::unlink(&peer);
+        let mut b = Buf::default();
+        buf_printf!(&mut b, "{\"ok\":true}");
+        respond_json(&b);
+        buf_free(&mut b);
+        return;
+    }
+    if let Some(rest) = path.strip_prefix(b"/link/folder/") {
+        // `/link/folder/<the folder's path, percent-encoded>/face.png`: its card's icon, drawn exactly as
+        // the Library draws it (the plain folder for one with no icon; a picture's preview is the
+        // Library's to make, so a folder with a picture shows the plain folder here).
+        if let Some(enc) = rest.strip_suffix(b"/face.png") {
+            // (the target was decoded once already: a folder with a literal '%' keeps it)
+            let name = String::from_utf8_lossy(enc).into_owned();
+            // A folder path is text from the library: bounded, and with no control bytes in it.
+            if name.is_empty() || name.len() > 256 || name.bytes().any(|b| b < 0x20 || b == 0x7f) {
+                return respond_text(400, "bad folder");
+            }
+            let icon = crate::store::store_folder_look(&name).icon;
+            if let Some(canvas) = crate::library::folder_icon_canvas(&icon, 360, 480) {
+                if let Some(png) = png_to_mem(&canvas) {
+                    let mut b = Buf::default();
+                    buf_append(&mut b, &png);
+                    respond(200, "image/png", &b, None);
+                    buf_free(&mut b);
+                    return;
+                }
+            }
+            return respond_text(500, "encode failed");
+        }
+    }
+    if let Some(rest) = path.strip_prefix(b"/link/notebook/") {
+        return link_notebook(rest);
+    }
+    respond_text(404, tr("not found"));
+}
+
+/// The notebooks a paired computer may read: the same listing /api/list.json serves, with the
+/// field names the computer reads.
+fn link_manifest() {
+    let mut nbs: Vec<NotebookInfo> = Vec::new();
+    store_list(&mut nbs);
+    // Every folder, not only the ones a notebook names: the Kindle's home shows empty ones too, and
+    // each carries the icon folder-looks.ini gives it.
+    let mut folders: Vec<String> = Vec::new();
+    crate::store::store_list_folders_from(&nbs, &mut folders);
+    let looks = crate::store::store_folder_looks();
+    let mut revision: i64 = 0;
+    for nb in &nbs {
+        revision = revision.max(nb.modified);
+    }
+    let mut b = Buf::default();
+    buf_printf!(
+        &mut b,
+        "{\"v\":%d,\"revision\":\"%d-%lld\",\"notebooks\":[",
+        crate::link::PROTOCOL_VERSION,
+        nbs.len(),
+        revision
+    );
+    for (i, nb) in nbs.iter().enumerate() {
+        if i > 0 {
+            buf_printf!(&mut b, ",");
+        }
+        buf_printf!(&mut b, "{\"id\":");
+        json_str(&mut b, nb.id.as_bytes());
+        buf_printf!(&mut b, ",\"name\":");
+        json_str(&mut b, nb.name.as_bytes());
+        buf_printf!(&mut b, ",\"folder\":");
+        json_str(&mut b, nb.folder.as_bytes());
+        buf_printf!(&mut b, ",\"pageCount\":%d,\"updatedAt\":%lld}", nb.npages(), nb.modified);
+    }
+    buf_printf!(&mut b, "],\"folders\":[");
+    for (i, f) in folders.iter().enumerate() {
+        if i > 0 {
+            buf_printf!(&mut b, ",");
+        }
+        let look = looks.iter().find(|(path, _)| path == f).map(|(_, look)| look.clone()).unwrap_or_default();
+        buf_printf!(&mut b, "{\"path\":");
+        json_str(&mut b, f.as_bytes());
+        buf_printf!(&mut b, ",\"icon\":");
+        json_str(&mut b, look.icon.as_bytes());
+        buf_printf!(&mut b, ",\"picture\":");
+        json_str(&mut b, look.picture.as_bytes());
+        buf_printf!(&mut b, "}");
+    }
+    buf_printf!(&mut b, "]}");
+    respond(200, "application/json", &b, None);
+    buf_free(&mut b);
+}
+
+/// `/link/notebook/<id>/thumb.png` and `/link/notebook/<id>/page/<n>.png`, rendered exactly as the
+/// Share pages render them (same cache, same renderer).
+fn link_notebook(rest: &[u8]) {
+    let Some(slash) = rest.iter().position(|&b| b == b'/') else {
+        return respond_text(404, tr("not found"));
+    };
+    let id = String::from_utf8_lossy(&rest[..slash]).into_owned();
+    let tail = &rest[slash..];
+    let mut nb = Box::<NotebookInfo>::default();
+    if store_load_info(&id, &mut nb) != 0 {
+        return respond_text(404, tr("no such notebook"));
+    }
+    if tail == b"/thumb.png" {
+        let mut b = Buf::default();
+        let mut t = Canvas::default();
+        if store_load_thumb(nb.id.as_str(), &mut t) == 0 {
+            let png = png_to_mem(&t);
+            canvas_free(&mut t);
+            match png {
+                Some(png) => {
+                    buf_append(&mut b, &png);
+                    respond(200, "image/png", &b, None);
+                }
+                None => respond_text(500, "encode failed"),
+            }
+        } else if export_page_png(&nb, 0, dpi(), &mut b) == 0 {
+            respond(200, "image/png", &b, None);
+        } else {
+            respond_text(404, "no thumbnail");
+        }
+        buf_free(&mut b);
+        return;
+    }
+    if let Some(number) = tail.strip_prefix(b"/page/").and_then(|n| n.strip_suffix(b".png")) {
+        let page = String::from_utf8_lossy(number).parse::<i32>().unwrap_or(0);
+        if page < 1 || page > nb.npages() {
+            return respond_text(404, tr("not found"));
+        }
+        let mut b = Buf::default();
+        if export_page_png(&nb, page - 1, dpi(), &mut b) == 0 {
+            respond(200, "image/png", &b, None);
+        } else {
+            respond_text(500, tr("export failed"));
+        }
+        buf_free(&mut b);
+        return;
+    }
+    respond_text(404, tr("not found"));
+}
+
+/// `POST /link/send`: a PDF from a paired computer, streamed into `import/` like Share's uploads,
+/// but with no question on the Kindle: the signature already says who sent it. The signature covers
+/// the body's SHA-256, claimed in `X-Grimoire-Body-Sha256`; the streamed bytes are hashed as they are
+/// written and compared with it before the file is kept.
+fn route_link_send(c: usize, req: &[u8]) {
+    use crate::fsview::fsview_room_for;
+    use crate::sha256::unhex32;
+    use crate::upload::{body_length, free_bytes, upload_name, Part, PDF_MAGIC, UPLOAD_MAX};
+    if owners() & HTTPD_LINK == 0 {
+        return respond_text(403, tr("Link to Napture is off."));
+    }
+    let Some(hl) = head_len(req) else { return respond_text(400, "bad request") };
+    let head = &req[..hl];
+    if !host_ok(head) {
+        return respond_text(400, tr("use the address shown on the Kindle"));
+    }
+    let (Some(id), Some(ts), Some(nonce), Some(sig), Some(body_hash)) = (
+        header_get(head, "X-Grimoire-Id", 80),
+        header_get(head, "X-Grimoire-Ts", 32),
+        header_get(head, "X-Grimoire-Nonce", 128),
+        header_get(head, "X-Grimoire-Sig", 128),
+        header_get(head, "X-Grimoire-Body-Sha256", 80),
+    ) else {
+        return respond_text(401, "unauthorized");
+    };
+    let peer = String::from_utf8_lossy(&id).into_owned();
+    let Some(claimed) = unhex32(&String::from_utf8_lossy(&body_hash)) else {
+        return respond_text(400, "bad body hash");
+    };
+    if !crate::link::verify_signature_hash(&peer, b"POST", b"/link/send", &ts, &nonce, &body_hash, &sig) {
+        return respond_text(401, "unauthorized");
+    }
+    if !header_all(head, "Transfer-Encoding").is_empty() {
+        return respond_text(411, "length required");
+    }
+    let Some(len) = header_get(head, "Content-Length", 32).and_then(|v| body_length(Some(&v))) else {
+        return respond_text(411, "length required");
+    };
+    if len < PDF_MAGIC.len() as u64 {
+        return respond_text(415, "not a PDF");
+    }
+    if len > UPLOAD_MAX {
+        return respond_text(413, "too big");
+    }
+    if upload_state() != UploadState::None {
+        return respond_text(409, "another PDF is being sent");
+    }
+    if !free_bytes().is_some_and(|free| fsview_room_for(free, len)) {
+        return respond_text(507, "no room");
+    }
+    let part = match Part::create() {
+        Ok(p) => p,
+        Err(e) => return respond_text(500, &strerror(e)),
+    };
+    let name = upload_name(header_get(head, "X-Grimoire-Name", 1024).as_deref());
+    let now = now_ms();
+    with(|s| {
+        let serial = s.upload.serial;
+        s.upload = Upload {
+            st: UploadState::Receiving,
+            client: c,
+            part: Some(part),
+            want: len,
+            name,
+            t0: now,
+            last: now,
+            serial,
+            link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed }),
+            ..Upload::default()
+        };
+        s.cl[c].st = ClientState::Body;
+    });
+    qlog!("link: a PDF of %u KB is coming in", (len >> 10) as u32);
+    if req.len() > hl {
+        body_take(c, &req[hl..]);
+    }
+}
+
+/// The bytes of a link upload are in: kept when they hash to what the signature covered, and the
+/// computer is told; the import itself is pdfimport's, as for Share's uploads.
+fn link_upload_finish(c: usize) {
+    let (part, name, computed, claimed) = with(|s| {
+        let part = s.upload.part.take();
+        let name = std::mem::take(&mut s.upload.name);
+        let auth = s.upload.link.take();
+        let serial = s.upload.serial;
+        s.upload = Upload { serial, ..Upload::default() };
+        let (computed, claimed) = auth
+            .map(|a| (a.hasher.finish(), a.claimed))
+            .unwrap_or(([0u8; 32], [1u8; 32]));
+        (part, name, computed, claimed)
+    });
+    with(|s| s.cur = c);
+    if computed != claimed {
+        drop(part);
+        qlog!("link: a PDF did not hash to what was signed; nothing kept");
+        return respond_text(401, "unauthorized");
+    }
+    match part.map_or(Err(libc::EBADF), |p| p.commit(&name)) {
+        Ok(_) => {
+            qlog!("link: a PDF was kept in import/; the import takes it from there");
+            // (wherever the Kindle is: the computer's owner may be nowhere near it)
+            crate::pdfimport::rescan_now_from_link();
+            let mut b = Buf::default();
+            buf_puts(&mut b, "{\"ok\":true}");
+            respond_json(&b);
+            buf_free(&mut b);
+        }
+        Err(e) => {
+            qlog!("link: a PDF could not go into import/ (%s); nothing kept", &strerror(e));
+            respond_text(if e == libc::ENOSPC { 507 } else { 500 }, "could not keep it");
+        }
+    }
+}
+
 // ---- Who is answered (issue #422) ----
 //
 // Share asks a browser to pair the first time it connects (unless Settings > Share over Wi-Fi trusts the network):
@@ -3068,7 +3545,12 @@ fn body_take(c: usize, b: &[u8]) {
         write = &joined;
     }
     with(|s| s.upload.magic = held);
-    if let Err(e) = with(|s| s.upload.part.as_mut().map_or(Err(libc::EBADF), |p| p.write(write))) {
+    if let Err(e) = with(|s| {
+        if let Some(a) = s.upload.link.as_mut() {
+            a.hasher.update(write);
+        }
+        s.upload.part.as_mut().map_or(Err(libc::EBADF), |p| p.write(write))
+    }) {
         upload_drop();
         return if e == libc::ENOSPC {
             upload_refuse(c, 507, "no room", "the storage is full")
@@ -3079,6 +3561,9 @@ fn body_take(c: usize, b: &[u8]) {
     let (got, want) = with(|s| (s.upload.got, s.upload.want));
     if got < want {
         return;
+    }
+    if with(|s| s.upload.link.is_some()) {
+        return link_upload_finish(c);
     }
     let code = with(|s| {
         if let Some(p) = s.upload.part.as_mut() {
@@ -3263,6 +3748,12 @@ pub fn httpd_upload_question() -> Option<(u32, String, u64, String)> {
 /// Where the upload is (the runner's checks).
 pub fn httpd_upload_state() -> UploadState {
     upload_state()
+}
+
+/// A PDF from a paired computer is coming in now: the Kindle is doing that work, so it must not doze
+/// off in the middle of it (the computer's owner is nowhere near the Kindle to touch it awake).
+pub fn httpd_link_upload_busy() -> bool {
+    with(|s| s.upload.st == UploadState::Receiving && s.upload.link.is_some())
 }
 
 /// The upload under way ends without a yes (sleep; Share's own leaving goes through httpd_release).
@@ -3499,6 +3990,25 @@ fn handle_request(c: usize) {
         // address (as a page on another site would).
         return respond_text(400, tr("use the address shown on the Kindle"));
     }
+    // A PDF from a paired computer: its signature is checked first, then its body is streamed
+    // into import/ as Share's uploads are, hashed as it comes.
+    if post && path == b"/link/send" {
+        if site_check(&req, &method, &path) != Site::Same {
+            return respond_text(403, "another site");
+        }
+        return route_link_send(c, &req);
+    }
+    // The link's pairing and unlink are POSTs; their data is in the query, so the small-request
+    // path is enough and no body has to be read here.
+    if post && path.starts_with(b"/link/") {
+        if site_check(&req, &method, &path) != Site::Same {
+            return respond_text(403, "another site");
+        }
+        with(|s| s.post = true);
+        let query = full_query(&path);
+        let bare = &path[..path.iter().position(|&b| b == b'?').unwrap_or(path.len())];
+        return route_link(bare, query, &req, &path, &method);
+    }
     if post && path == b"/live/key" {
         // (a key from Live view's page: not logged, as a key press is many of them)
         if site_check(&req, &method, &path) != Site::Same {
@@ -3516,6 +4026,7 @@ fn handle_request(c: usize) {
     // log line comes before such a path is refused).
     let live = t.path.starts_with(b"/live") && (t.path.len() == 5 || t.path[5] == b'/' || t.path[5] == b'?');
     let pairing = t.path.starts_with(b"/pair");
+    let link = t.path.starts_with(b"/link/");
     let bare = &path[..path.iter().position(|&b| b == b'?').unwrap_or(path.len())];
     // (the log is text: a byte that is not UTF-8 shows as U+FFFD there; it shows the path as it came,
     // which has no white space, never the decoded one)
@@ -3523,7 +4034,7 @@ fn handle_request(c: usize) {
         b"(not a path)"
     } else if t.path.starts_with(b"/folder/") {
         if t.path.ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" }
-    } else if live || pairing {
+    } else if live || pairing || link {
         bare
     } else {
         &path
@@ -3537,6 +4048,12 @@ fn handle_request(c: usize) {
             qlog!("httpd: refused a request from another site");
             return respond_text(403, "another site");
         }
+    }
+    // The link's own paths: its folder names are percent-encoded, so they are answered before
+    // route_words_plain refuses what is not a route's own words. Its routes are Share's only while
+    // Settings > Link to Napture keeps the server up (route_link checks that).
+    if t.path.starts_with(b"/link/") {
+        return route_link(&t.path, &t.query, &req, &path, &method);
     }
     // (a pairing form's POST; nothing else changes what the Kindle keeps, and no GET does)
     let form = post && (t.path == b"/pair" || t.path == b"/live/pair") && t.plain;

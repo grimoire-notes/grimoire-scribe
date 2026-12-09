@@ -293,6 +293,8 @@ const H_GRAY_BACK: i32 = 420;
 const H_SET_DEVELOPER: i32 = 426;
 /// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
 const H_NEW_LANDSCAPE: i32 = 323;
+/// Settings' Link to Napture row (2.4): keeps the server up for a paired computer (link.rs).
+const H_SET_LINK: i32 = 324;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
@@ -1319,6 +1321,22 @@ fn folder_icon_def(name: &str) -> &'static FolderIcon {
 /// as the folder glyph of Files and the menus is.
 fn draw_folder_art(c: &mut Canvas, name: &str, r: Rect) {
     (folder_icon_def(name).art)(c, r);
+}
+
+/// A folder's icon for a paired computer (link.rs/httpd.rs): the card's white paper with the icon the
+/// Kindle's folder-looks.ini names, centered in its square of three fifths of the width, as the card
+/// draws a folder with no picture. None when the canvas cannot be made.
+pub fn folder_icon_canvas(icon: &str, w: i32, h: i32) -> Option<Canvas> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let mut c = Canvas::default();
+    if canvas_init(&mut c, w, h) != 0 {
+        return None;
+    }
+    let side = (w * 3 / 5).min(h);
+    draw_folder_art(&mut c, icon, Rect { x: (w - side) / 2, y: (h - side) / 2, w: side, h: side });
+    Some(c)
 }
 
 // The folder icons' rules (#331, #339), in units of the 24-unit box. A silhouette is centered in the box and spans 18
@@ -7114,6 +7132,7 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         InkEdges => H_SET_INK,
         GrayInk => H_SET_GRAY,
         Developer => H_SET_DEVELOPER,
+        Link => H_SET_LINK,
     }
 }
 
@@ -10164,6 +10183,17 @@ fn act(a: &mut App, h: &Hit) {
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
         }
+        // Link to Napture: the server stays up for the paired computer and discovery announces
+        // this Kindle while the toggle is on (app.rs's link_tick does the work).
+        H_SET_LINK => {
+            a.settings.link_on = !a.settings.link_on;
+            settings_save(&a.settings);
+            if !a.settings.link_on {
+                crate::link::pair_cancel();
+                crate::link::set_enabled(false, a.settings.http_port);
+            }
+            redraw(a, RefreshMode::Full);
+        }
         H_SET_DARK => {
             a.settings.invert = !a.settings.invert;
             display_set_invert(a.settings.invert);
@@ -12920,6 +12950,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_SET_DARKER => "darker-lines", H_DARKER_PICK => "darker-lines.", H_DARKER_BACK => "darker-lines.back",
                 H_SET_INK => "ink-edges", H_INK_PICK => "ink-edges.", H_INK_BACK => "ink-edges.back",
                 H_SET_GRAY => "gray-ink", H_GRAY_PICK => "gray-ink.", H_GRAY_BACK => "gray-ink.back",
+                H_SET_LINK => "link",
                 H_SET_KINDLE => "kindle-notebooks",
                 H_SET_PINCH => "pinch", H_SET_MIRROR => "mirror", H_SET_DEVELOPER => "developer",
                 H_SET_DEVICE => "about-device", H_DEVICE_BACK => "about-device.back",
