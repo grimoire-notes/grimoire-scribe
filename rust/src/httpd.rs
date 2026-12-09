@@ -2529,8 +2529,9 @@ fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method:
         // `/link/folder/<the folder's path, percent-encoded>/face.png`: its card's icon, drawn exactly as
         // the Library draws it (the plain folder for one with no icon; a picture's preview is the
         // Library's to make, so a folder with a picture shows the plain folder here).
-        if let Some(enc) = rest.strip_suffix(b"/face.png") {
-            let name = String::from_utf8_lossy(&url_decode(enc)).into_owned();
+        // (`path` is decoded once already, as target_read reads every target: a '%' in a name stays a '%')
+        if let Some(name) = rest.strip_suffix(b"/face.png") {
+            let name = String::from_utf8_lossy(name).into_owned();
             // A folder path is text from the library: bounded, and with no control bytes in it.
             if name.is_empty() || name.len() > 256 || name.bytes().any(|b| b < 0x20 || b == 0x7f) {
                 return respond_text(400, "bad folder");
@@ -3272,9 +3273,11 @@ fn target_read(raw: &[u8], head: bool) -> Target {
 
 /// Whether the words of the route `path` names (the path decoded) stand as they are in `spelled` (the same path as it
 /// came). A %-escape, or a '+' (which url_decode reads as a space), may spell only a name a route carries: a folder's
-/// name before its ".zip", a font's name, a download's token, a notebook's id, a page's number. It never spells a
-/// route's own words ("/nb/", "/folder/", ".pdf", ".zip", ".png", "/studio", "/all.zip", the fixed pages), nor a '.'
-/// or '/' that would move where a name ends. A path so spelled names one route, read decoded or as it came.
+/// name before its ".zip", a font's name, a download's token, a notebook's id, a page's number, the folder path in a
+/// link folder face ("/link/folder/<path>/face.png", the path escaped as one name). It never spells a route's own
+/// words ("/nb/", "/folder/", ".pdf", ".zip", ".png", "/studio", "/all.zip", "/link/folder/", "/face.png", the fixed
+/// pages), nor a '.' or '/' that would move where a name ends. A path so spelled names one route, read decoded or as
+/// it came.
 fn route_words_plain(spelled: &[u8], path: &[u8]) -> bool {
     // `spelled` is `pre`, then a name, then `suf`, where the name decodes to what `path` has between the same words
     fn named(spelled: &[u8], path: &[u8], pre: &[u8], suf: &[u8]) -> bool {
@@ -3290,6 +3293,9 @@ fn route_words_plain(spelled: &[u8], path: &[u8]) -> bool {
     if path.starts_with(b"/folder/") {
         let suf: &[u8] = if path.ends_with(b".zip") { b".zip" } else { b"" };
         return named(spelled, path, b"/folder/", suf);
+    }
+    if path.starts_with(b"/link/folder/") && path.ends_with(b"/face.png") {
+        return named(spelled, path, b"/link/folder/", b"/face.png");
     }
     for pre in [&b"/font/"[..], b"/api/download/"] {
         if path.starts_with(pre) {
@@ -4135,6 +4141,7 @@ mod tests {
             "/folder/Work%20%26%20%3CPlay%3E.zip", "/folder/a+b.zip", "/folder/a%2Ezip.zip", "/folder/x",
             "/font/jersey10%2Ettf", "/api/download/%61b", "/nb/id", "/nb/id/", "/nb/a%62c.pdf", "/nb/id/%201.png",
             "/nb/id/%2B1.png?f=2", "/nb/%zz", "/nb/id/studio?p=%32", "/nb/id/thumb.png", "http://10.0.0.1/",
+            "/link/folder/Work/face.png", "/link/folder/Work%2FSide%20notes/face.png", "/link/folder/a%2Eb/face.png",
         ] {
             assert!(plain(ok), "{ok}");
         }
@@ -4144,7 +4151,9 @@ mod tests {
             "/live%2Fstream", "/l%69ve", "/fo%6Cder/x.zip", "/folder%2Fx.zip", "/folder/x%2Ezip", "/folder/x.zi%70",
             "/f%6Fnt/x", "/api%2Fdownload/x", "/n%62/id.pdf", "/nb%2Fid.pdf", "/nb/id%2Epdf", "/nb/id.%70df", "/nb/id%2Ezip",
             "/nb/id/1%2Epng", "/nb/id/1.pn%67", "/nb/id%2F1.png", "/nb/id/studi%6F", "/nb/id/thumb%2Epng",
-            "/nb/id%2Fthumb.png", "/nb/%2e%2e/x",
+            "/nb/id%2Fthumb.png", "/nb/%2e%2e/x", "/l%69nk/folder/x/face.png", "/link%2Ffolder/x/face.png",
+            "/link/folder/x%2Fface.png", "/link/folder/x/face%2Epng", "/link/folder/x/fac%65.png", "/link/folder/x%2Fface%2Epng",
+            "/link/m%61nifest", "/link/notebook/id%2Fpage/1.png",
         ] {
             assert!(!plain(no), "{no}");
         }
