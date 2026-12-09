@@ -103,6 +103,12 @@
   the caret there, the pen selects, a swipe turns a screen. Headings, lists, bold and task boxes show as you type,
   the markdown kept as it is, and a tap on a box checks it. A note is saved a moment after you stop typing and
   whenever you leave it; only the changed lines refresh. Files outside Grimoire's folders open read only (#405).
+- Text notes: undo and redo. Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redo (Cmd as Ctrl), giving back the text,
+  the caret and the selection. Typing is undone a word at a time; a paste, a cut, Enter, a word deleted and a box
+  checked by a tap are a step each, and undo back to the saved text writes nothing. The history lasts while the note
+  is open (at most 1 MiB). Alt with Left and Right moves by word and Alt with Backspace and Delete deletes a word, as
+  Ctrl does; Meta (Cmd, or a PC's Windows key) with Left and Right goes to the line's start and end, and with Up and
+  Down to the note's, Shift selecting. Ctrl with Alt (AltGr) stays none of these.
 - **User layers in the page format** (#408). The page format and the renderer learn user layers, with no tool to
   make one yet: a layer is a run of a page's strokes opened by a marked floor marker, and the safe chunk `layr` holds
   which layers are hidden and their names. A hidden layer is left out of every drawing and export, and a layer's
