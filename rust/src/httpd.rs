@@ -2343,6 +2343,28 @@ fn respond_json(b: &Buf) {
     respond(200, "application/json", b, None);
 }
 
+/// The IPv4 address at the other end of connection `fd` (the server listens on IPv4 only), None when it has none.
+fn peer_ipv4(fd: i32) -> Option<Ipv4Addr> {
+    // SAFETY: sockaddr_in is plain data; all zeros is a valid value of it.
+    let mut sa: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    // SAFETY: getpeername writes at most `len` bytes into the local sa, and the length it wrote into len.
+    let r = unsafe { libc::getpeername(fd, &mut sa as *mut libc::sockaddr_in as *mut libc::sockaddr, &mut len) };
+    if r != 0 || i32::from(sa.sin_family) != libc::AF_INET {
+        return None;
+    }
+    Some(Ipv4Addr::from(u32::from_be(sa.sin_addr.s_addr)))
+}
+
+/// The request being answered is a paired computer's, its signature checked (linkhttp calls it right after
+/// verify_signature passes): the Library's change events go to that address (linkfind::peer_seen).
+#[allow(dead_code)] // (until linkhttp calls it: the link lane's change)
+fn link_peer_verified() {
+    if let Some(ip) = peer_ipv4(cur_fd()) {
+        crate::linkfind::peer_seen(ip, now_ms());
+    }
+}
+
 // The Host header must name the Kindle by address (or be absent). A page on another site that
 // rebinds its own hostname to the Kindle's address sends that hostname, and is refused.
 fn host_ok(req: &[u8]) -> bool {

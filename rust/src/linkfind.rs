@@ -6,10 +6,13 @@
 //! thread of its own (rust/PORTING.md section 6: a child forked while another thread holds a lock finds it
 //! held), and nothing wakes the Kindle for it: the main loop passes every 30 ms anyway.
 //!
-//! * link.rs's announcement (this Kindle's id, name, server port and public key) is broadcast as the socket
-//!   opens and every ANNOUNCE_MS after.
-//! * A probe is answered with the same announcement, sent to the address the probe came from.
-//! * A change in the Library goes as link.rs's signed events, broadcast.
+//! * While the pairing card is open (pairing_window), link.rs's announcement (this Kindle's id, name,
+//!   server port and public key) is broadcast as the card opens and every ANNOUNCE_MS after. Nothing else
+//!   is ever broadcast, and nothing at all while the card is closed.
+//! * A probe is answered with the same announcement, sent to the address the probe came from only, at most
+//!   ANSWERS_PER_S a second: a paired computer finds a Kindle whose address changed this way.
+//! * A change in the Library goes as link.rs's signed events, sent to the addresses paired computers made
+//!   signed requests from (peer_seen), never broadcast.
 //!
 //! link.rs makes the datagrams (they carry its keys); this module owns the socket and when each goes.
 
@@ -17,18 +20,26 @@ use crate::prelude::*;
 use std::cell::RefCell;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 
-/// The UDP port the discovery announcements and probes use (both repositories agree on it).
+/// The UDP port the discovery announcements and probes use (both repositories agree on it; the launcher
+/// opens it on wlan0 beside the server's TCP port).
 pub const DISCOVERY_PORT: u16 = 47823;
 const PROBE: &[u8] = b"GRIMOIRE-LINK-PROBE/1";
 /// Autosave can change the Library every couple of seconds; one signal per burst is enough, and
 /// the last change in the burst is still sent when it ends.
 const EVENT_MIN_MS: u32 = 800;
-/// An announcement this often (and one as the socket opens).
-const ANNOUNCE_MS: u32 = 15000;
+/// While the pairing card is open, an announcement this often (and one as it opens).
+const ANNOUNCE_MS: u32 = 3000;
+/// Probes answered in one second at most: a LAN host sending a flood of them gets this many answers, and the
+/// main loop does no more work for it.
+const ANSWERS_PER_S: u32 = 8;
 /// Datagrams read in one pass of the main loop at most (the rest wait in the socket for the next pass).
 const READS_PER_POLL: usize = 16;
 /// A port another program holds is tried again this often, while the link is on.
 const BIND_RETRY_MS: u32 = 5000;
+/// The addresses change events go to: the last few paired computers seen, each for a day after its last
+/// signed request.
+const PEERS_MAX: usize = 4;
+const PEER_KEEP_MS: i32 = 24 * 3600 * 1000;
 
 struct Find {
     /// the link is on and the Kindle awake (link::set_enabled)
@@ -40,11 +51,18 @@ struct Find {
     bind_to: SocketAddr,
     /// when the socket last could not be bound (tried again BIND_RETRY_MS after)
     bind_failed: Option<u32>,
+    /// the pairing card is open (pairing_window)
+    window: bool,
     /// when the last announcement went (None: one is due now)
     announced: Option<u32>,
     /// the Library's generation the last change events went for
     sent_generation: u32,
     last_event: Option<u32>,
+    /// probes answered in the second `answers_at` began (now_ms / 1000)
+    answers_at: u32,
+    answers: u32,
+    /// (address, when) of paired computers, the newest last
+    peers: Vec<(Ipv4Addr, u32)>,
 }
 
 impl Default for Find {
@@ -55,9 +73,13 @@ impl Default for Find {
             socket: None,
             bind_to: SocketAddr::from((Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT)),
             bind_failed: None,
+            window: false,
             announced: None,
             sent_generation: 1,
             last_event: None,
+            answers_at: 0,
+            answers: 0,
+            peers: Vec::new(),
         }
     }
 }
@@ -87,12 +109,35 @@ pub(crate) fn set_enabled(on: bool, port: i32) {
         }
         f.on = true;
         f.port = port;
-        f.announced = None; // (a new port is announced at once)
+        f.announced = None; // (a new port is announced at once while the card is open)
+    });
+}
+
+/// The pairing card is open (`open`) or closed: announcements are broadcast only while it is open, one as it
+/// opens.
+pub fn pairing_window(open: bool) {
+    with(|f| {
+        if open && !f.window {
+            f.announced = None;
+        }
+        f.window = open;
+    });
+}
+
+/// A paired computer made a signed request from `ip` (httpd's link_peer_verified, after the signature
+/// checks): the Library's change events go there for a day.
+pub(crate) fn peer_seen(ip: Ipv4Addr, now: u32) {
+    with(|f| {
+        f.peers.retain(|&(a, _)| a != ip);
+        f.peers.push((ip, now));
+        if f.peers.len() > PEERS_MAX {
+            f.peers.remove(0);
+        }
     });
 }
 
 /// One pass of the main loop while the server runs (httpd_poll): the socket opened if it is due, probes
-/// answered, the announcement, the Library's change events. Never blocks.
+/// answered, the card's announcement, the Library's change events. Never blocks.
 pub(crate) fn poll(now: u32) {
     if !with(|f| f.on) {
         return;
@@ -100,7 +145,7 @@ pub(crate) fn poll(now: u32) {
     if !with(|f| f.socket.is_some()) && !open(now) {
         return;
     }
-    read_probes();
+    read_probes(now);
     announce(now);
     send_events(now);
 }
@@ -144,7 +189,7 @@ fn open(now: u32) -> bool {
     }
 }
 
-fn read_probes() {
+fn read_probes(now: u32) {
     let mut buf = [0u8; 512];
     for _ in 0..READS_PER_POLL {
         let got = with(|f| f.socket.as_ref().map(|s| s.recv_from(&mut buf)));
@@ -154,7 +199,7 @@ fn read_probes() {
             // (WouldBlock: nothing more now; another error is the socket's, and the next pass tries again)
             _ => return,
         };
-        if !buf[..n].starts_with(PROBE) {
+        if !buf[..n].starts_with(PROBE) || !answer_due(now) {
             continue;
         }
         let port = with(|f| f.port);
@@ -164,8 +209,21 @@ fn read_probes() {
     }
 }
 
+/// Whether one more probe may be answered in this second.
+fn answer_due(now: u32) -> bool {
+    with(|f| {
+        let second = now / 1000;
+        if second != f.answers_at {
+            f.answers_at = second;
+            f.answers = 0;
+        }
+        f.answers += 1;
+        f.answers <= ANSWERS_PER_S
+    })
+}
+
 fn announce(now: u32) {
-    let (due, port) = with(|f| (f.announced.is_none_or(|t| now.wrapping_sub(t) >= ANNOUNCE_MS), f.port));
+    let (due, port) = with(|f| (f.window && f.announced.is_none_or(|t| now.wrapping_sub(t) >= ANNOUNCE_MS), f.port));
     if !due {
         return;
     }
@@ -178,16 +236,23 @@ fn announce(now: u32) {
 
 fn send_events(now: u32) {
     let generation = crate::store::library_generation();
-    if with(|f| generation == f.sent_generation || f.last_event.is_some_and(|t| now.wrapping_sub(t) < EVENT_MIN_MS)) {
+    let targets = with(|f| {
+        f.peers.retain(|&(_, t)| (now.wrapping_sub(t) as i32) < PEER_KEEP_MS);
+        if generation == f.sent_generation || f.peers.is_empty() || f.last_event.is_some_and(|t| now.wrapping_sub(t) < EVENT_MIN_MS) {
+            return Vec::new();
+        }
+        f.peers.iter().map(|&(a, _)| SocketAddr::from((a, DISCOVERY_PORT))).collect::<Vec<SocketAddr>>()
+    });
+    if targets.is_empty() {
         return;
     }
     let messages = crate::link::library_event_messages();
-    let to = [SocketAddr::from((Ipv4Addr::BROADCAST, DISCOVERY_PORT))];
     with(|f| {
-        if f.socket.as_ref().is_some_and(|s| send_each_twice(s, &messages, &to)) {
-            f.sent_generation = generation;
-            f.last_event = Some(now);
+        if let Some(s) = f.socket.as_ref() {
+            send_each_twice(s, &messages, &targets);
         }
+        f.sent_generation = generation;
+        f.last_event = Some(now);
     });
 }
 
@@ -227,17 +292,9 @@ mod tests {
         got
     }
 
-    /// Discovery on a test's own address (never the real port), the state as new, and nothing due to be
-    /// broadcast (a test never sends to the LAN).
-    fn fresh(now: u32) {
-        with(|f| {
-            *f = Find {
-                bind_to: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-                announced: Some(now),
-                sent_generation: crate::store::library_generation(),
-                ..Find::default()
-            }
-        });
+    /// Discovery on a test's own address (never the real port), the state as new.
+    fn fresh() {
+        with(|f| *f = Find { bind_to: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), ..Find::default() });
     }
 
     /// Each event link.rs makes goes out twice to each address (UDP may drop one; the computer ignores a
@@ -261,11 +318,10 @@ mod tests {
     /// opens it again (no thread is left to hold the port, or to find a flag set back on).
     #[test]
     fn off_and_on_again_listens_again() {
-        fresh(1000);
+        fresh();
         poll(1000);
         assert!(with(|f| f.socket.is_none()), "off: no socket");
         set_enabled(true, 8765);
-        with(|f| f.announced = Some(1000));
         poll(1000);
         assert!(with(|f| f.socket.is_some()));
         set_enabled(false, 8765);
@@ -276,12 +332,12 @@ mod tests {
         set_enabled(false, 8765);
     }
 
-    /// A probe gets the announcement back, at the address it came from; anything else gets nothing.
+    /// A probe gets the announcement back, at the address it came from; a flood gets ANSWERS_PER_S answers a
+    /// second; anything else gets nothing.
     #[test]
-    fn probes_are_answered_to_their_sender() {
-        fresh(5000);
+    fn probes_are_answered_to_their_sender_a_few_a_second() {
+        fresh();
         set_enabled(true, 8765);
-        with(|f| f.announced = Some(5000));
         poll(5000);
         let at = with(|f| f.socket.as_ref().map(|s| s.local_addr().expect("address"))).expect("open");
         let prober = receiver();
@@ -292,6 +348,62 @@ mod tests {
         let got = all(&prober);
         assert_eq!(got.len(), 1);
         assert!(got[0].starts_with(b"GRIMOIRE-LINK/1 {"));
+        for _ in 0..(ANSWERS_PER_S + 4) {
+            prober.send_to(PROBE, at).expect("send");
+        }
+        std::thread::sleep(Duration::from_millis(30));
+        poll(5020);
+        poll(5030);
+        assert_eq!(all(&prober).len(), ANSWERS_PER_S as usize - 1, "the first answer of this second was above");
+        set_enabled(false, 8765);
+    }
+
+    /// Nothing is announced while the pairing card is closed; it is announced as the card opens, then every
+    /// ANNOUNCE_MS, and no more once it closes.
+    #[test]
+    fn announcements_go_only_while_the_pairing_card_is_open() {
+        fresh();
+        set_enabled(true, 8765);
+        pairing_window(false);
+        poll(10_000);
+        assert_eq!(with(|f| f.announced), None);
+        pairing_window(true);
+        poll(10_010);
+        assert_eq!(with(|f| f.announced), Some(10_010));
+        poll(10_010 + ANNOUNCE_MS - 1);
+        assert_eq!(with(|f| f.announced), Some(10_010));
+        poll(10_010 + ANNOUNCE_MS);
+        assert_eq!(with(|f| f.announced), Some(10_010 + ANNOUNCE_MS));
+        pairing_window(false);
+        poll(10_010 + 3 * ANNOUNCE_MS);
+        assert_eq!(with(|f| f.announced), Some(10_010 + ANNOUNCE_MS));
+        set_enabled(false, 8765);
+    }
+
+    /// A change in the Library goes to the paired computers' addresses only, at most one burst per
+    /// EVENT_MIN_MS; with no address known, nothing goes and no serial is used.
+    #[test]
+    fn change_events_go_to_paired_computers_only() {
+        fresh();
+        set_enabled(true, 8765);
+        crate::link::test_pair_for_events(&[[7u8; 32]]);
+        poll(20_000);
+        crate::store::library_changed();
+        poll(20_010);
+        assert_eq!(with(|f| f.last_event), None, "no address known: nothing sent");
+        peer_seen(Ipv4Addr::LOCALHOST, 20_020);
+        poll(20_030);
+        assert_eq!(with(|f| (f.last_event, f.sent_generation)), (Some(20_030), crate::store::library_generation()));
+        crate::store::library_changed();
+        poll(20_030 + EVENT_MIN_MS - 1);
+        assert_eq!(with(|f| f.last_event), Some(20_030));
+        poll(20_030 + EVENT_MIN_MS);
+        assert_eq!(with(|f| f.last_event), Some(20_030 + EVENT_MIN_MS));
+        // a day after its last signed request, an address gets no more
+        crate::store::library_changed();
+        poll(20_020 + PEER_KEEP_MS as u32);
+        assert!(with(|f| f.peers.is_empty()));
+        crate::link::test_pair_for_events(&[]);
         set_enabled(false, 8765);
     }
 }
