@@ -4626,6 +4626,15 @@ fn bt_send(s: &mut LibraryState) {
     if !bt_request(&path) {
         return;
     }
+    if what == ASK_PAIR {
+        // (Which kind of address was asked for: the helper connects to a BLE device by it, and a public one
+        // asked for without its "/P" is never answered.)
+        qlog!(
+            "bluetooth: pairing (%s, %s address)",
+            if path.ends_with("classic") { "classic" } else { "ble" },
+            if s.pair_addr.as_str().ends_with("/P") { "public" } else { "random" }
+        );
+    }
     s.bt_asked = what;
     s.bt_next = ASK_NONE;
 }
@@ -4699,6 +4708,7 @@ pub fn library_bt(a: &mut App, event: BtEvent, reply: &BtReply) {
                 bt_ask(s, ASK_PAIR_STATUS, 1000);
             } else {
                 s.pairing = false;
+                qlog!("bluetooth: pairing not started (%s)", if r.error.is_empty() { "no answer" } else { r.error.as_str() });
                 app_toast(a, tr("Couldn't pair controller"), 3000);
             }
         }
@@ -4707,6 +4717,13 @@ pub fn library_bt(a: &mut App, event: BtEvent, reply: &BtReply) {
                 bt_ask(s, ASK_PAIR_STATUS, 1000);
             } else {
                 s.pairing = false;
+                if ok && !r.pairing {
+                    qlog!("bluetooth: paired");
+                } else if ok {
+                    qlog!("bluetooth: pairing gave up (no result in %d s)", (PAIR_MS / 1000) as i32);
+                } else {
+                    qlog!("bluetooth: pairing failed (%s)", if r.error.is_empty() { "no answer" } else { r.error.as_str() });
+                }
                 // TRANSLATORS: toasts as pairing a controller ends (Settings > Pair > Pair a controller).
                 app_toast(
                     a,
@@ -7991,7 +8008,7 @@ fn draw_modal(a: &mut App) {
                     if !d.name.is_empty() {
                         d.name.as_str()
                     } else {
-                        d.address.as_str()
+                        btapi_address_digits(d.address.as_str())
                     }
                 );
                 let chosen = s.pairing && d.address == s.pair_addr;
@@ -8017,7 +8034,7 @@ fn draw_modal(a: &mut App) {
                     if !p.name.is_empty() {
                         p.name.as_str()
                     } else {
-                        p.address.as_str()
+                        btapi_address_digits(p.address.as_str())
                     }
                 );
                 rows.push(menu_row(
