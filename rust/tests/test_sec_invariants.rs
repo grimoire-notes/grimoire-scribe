@@ -1484,7 +1484,10 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     // renders in the render children
     let renders = "none renders in the UI process";
     told_on(&mut fails, DESIGN, renders, HTTPD, "if linkhttp::link_render(&t.path) {");
-    told_on(&mut fails, DESIGN, renders, LINKHTTP, "if !with(|s| s.child_response || s.export_here) {");
+    told_on(&mut fails, DESIGN, renders, LINKHTTP, "if !with(|s| s.child_response) {");
+    gone(&mut fails, LINKHTTP, "export_here");
+    // (a_link_render_whose_fork_fails_is_answered_503 tests it)
+    told_on(&mut fails, DESIGN, "not even when the fork fails (it is answered 503", HTTPD, "if with(|s| s.cl[next].link_peer.is_some()) {");
     // the link's reads on the UI thread (link_reads_cost_the_ui_process_one_notebook_and_no_render tests them)
     let faces = "A face is answered only for a folder the Library has, and a page or cover only of a notebook it has";
     told_on(&mut fails, DESIGN, faces, LINKHTTP, "if !folder_known(&name) { return respond_text(404, \"no such folder\"); }");

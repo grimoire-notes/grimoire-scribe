@@ -188,7 +188,7 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
             if !folder_known(&name) {
                 return respond_text(404, "no such folder");
             }
-            if !with(|s| s.child_response || s.export_here) {
+            if !with(|s| s.child_response) {
                 // (handle_request queues every face for a render child: drawing and encoding it is never the UI
                 // process's work)
                 return respond_text(503, "busy");
@@ -433,7 +433,7 @@ fn link_notebook(rest: &[u8]) {
         return respond_text(404, "no such notebook");
     }
     if tail == b"/thumb.png" {
-        if !with(|s| s.child_response || s.export_here) {
+        if !with(|s| s.child_response) {
             // (handle_request queues every cover for a render child: encoding a stored one, or rendering the first
             // page for one with none, is never the UI process's work)
             return respond_text(503, "busy");
@@ -463,7 +463,7 @@ fn link_notebook(rest: &[u8]) {
         if page < 1 || page > nb.npages() {
             return respond_text(404, "not found");
         }
-        if !with(|s| s.child_response || s.export_here) {
+        if !with(|s| s.child_response) {
             // (handle_request queues every page for a render child: this is never the UI process's work)
             return respond_text(503, "busy");
         }

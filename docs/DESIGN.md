@@ -4846,7 +4846,8 @@ waits, even through a sleep (`httpd_link_upload_busy`), but feeds no idle timer 
 A paired computer's pages, covers (a stored thumbnail encoded, or the first page rendered) and folder faces (drawn
 and encoded) are renders as Share's are: the UI process checks the link and the signature (`linkhttp::link_render`,
 `link_signed`) and queues them for the render children with their caps, two at a time, the checked computer going
-with the request (`link_peer`); none renders in the UI process. A face is answered only for a folder the Library
+with the request (`link_peer`); none renders in the UI process, not even when the fork fails (it is answered 503,
+and the computer asks again). A face is answered only for a folder the Library
 has, and a page or cover only of a notebook it has; any other is answered 404 at once, with no render. The manifest
 and those lists are made again only when the Library's generation has moved on or the notebooks folder,
 folders.ini or folder-looks.ini changed (a notebook another process made moves no generation on), and then read

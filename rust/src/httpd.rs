@@ -3524,6 +3524,17 @@ fn queued_target(c: usize) -> Target {
     with(|s| s.cl[c].target.clone())
 }
 
+/// For the tests: the next render's fork fails, as fork does when memory is short.
+#[cfg(test)]
+static RENDER_FORK_FAILS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn render_fork_fails() -> bool {
+    #[cfg(test)]
+    return RENDER_FORK_FAILS.swap(false, SeqCst);
+    #[cfg(not(test))]
+    false
+}
+
 // Queued renders start oldest first while a child slot is free; one whose browser has gone is
 // dropped before it costs a render.
 fn start_renders() {
@@ -3562,7 +3573,7 @@ fn start_renders() {
         // SAFETY: fork; the child (pid 0) never returns from serve_in_child, which ends in _exit. The
         // quiet thread (display_fbink) holds no allocator or other lock across its waits, so the child
         // may allocate (PORTING.md, The process model).
-        let pid = unsafe { libc::fork() };
+        let pid = if render_fork_fails() { -1 } else { unsafe { libc::fork() } };
         if pid == 0 {
             crate::pdfimport::lock_close_in_child(); // (the import lock is the UI's: DESIGN.md 3.9)
             serve_in_child(next, &t);
@@ -3575,7 +3586,16 @@ fn start_renders() {
             client_close(next); // the child owns the connection now
             continue;
         }
-        qlog!("httpd: fork failed (%s), exporting in-process", &strerror(errno()));
+        let e = errno();
+        if with(|s| s.cl[next].link_peer.is_some()) {
+            // (a paired computer's render is never made in the UI process, which holds the link's keys and has none of
+            // a child's caps: it is answered 503, and the computer asks again)
+            qlog!("httpd: fork failed (%s), a paired computer's render is answered 503", &strerror(e));
+            with(|s| s.cur = next);
+            respond_text(503, "busy");
+            continue;
+        }
+        qlog!("httpd: fork failed (%s), exporting in-process", &strerror(e));
         with(|s| {
             s.cur = next;
             s.export_here = true;
@@ -4951,6 +4971,32 @@ mod tests {
         for path in ["/link/folder/Nowhere/face.png".to_string(), format!("/link/notebook/{}/thumb.png", ids[9]), format!("/link/notebook/{}/page/1.png", ids[9])] {
             let (_, child, answer) = get(&path);
             assert!(!child && answer.starts_with("HTTP/1.0 404 "), "{path}: {}", &answer[..answer.len().min(200)]);
+        }
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A paired computer's render whose fork fails is answered 503 (the computer asks again), never made in the UI
+    /// process: a page, a cover and a face alike.
+    #[test]
+    fn a_link_render_whose_fork_fails_is_answered_503() {
+        use crate::store::*;
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-linkforkfail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("root");
+        store_init(dir.to_str().expect("root"));
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Pages", "Shelf", crate::paper::PAPER_BLANK, &mut nb), 0);
+        crate::link::test_device();
+        crate::link::test_pair(&"5a".repeat(8), [5u8; 32]);
+        let paths = [format!("/link/notebook/{}/page/1.png", nb.id.as_str()), format!("/link/notebook/{}/thumb.png", nb.id.as_str()), "/link/folder/Shelf/face.png".to_string()];
+        for (n, path) in paths.iter().enumerate() {
+            RENDER_FORK_FAILS.store(true, SeqCst);
+            let (_, child, answer) = served(HTTPD_LINK, &signed_once(path, &format!("forkfail-nonce-{n}")));
+            assert!(!child && answer.starts_with(b"HTTP/1.0 503 "), "{path}: {}", String::from_utf8_lossy(&answer[..answer.len().min(200)]));
+            // and with a fork, the same is a child's 200
+            let (_, child, answer) = served(HTTPD_LINK, &signed_once(path, &format!("forkfail-again-{n}")));
+            assert!(child && answer.starts_with(b"HTTP/1.0 200 "), "{path}: {}", String::from_utf8_lossy(&answer[..answer.len().min(200)]));
         }
         state_reset();
         let _ = std::fs::remove_dir_all(&dir);
