@@ -9,7 +9,7 @@
 # the pen just gone: the editor stays open on the piece, nothing placed. Past the window (PEN_HAND_MS, 700 ms), a
 # palm sliding from Save sticker onto Place, and one sliding over Place, tap nothing. Then a deliberate tap on Place:
 # the piece on the page, selected, and in its draft (root/pixel-draft.txt); the `pixel` action opens the editor again
-# on the piece. New empties it as an undo step, and Undo brings it back. z_pixel_5_draft_restart starts again on this
+# on the piece. Clear empties it as an undo step, and Undo brings it back. z_pixel_5_draft_restart starts again on this
 # store.
 # (the clock corner held still: its minute's refresh would land among the counted ones)
 clock 1700000000
@@ -76,8 +76,8 @@ expect pixel.open is 1
 expect pixel.count is 54
 expect pixel.cell.15.15 is 15
 shot 03-reopened-on-the-piece
-# New empties it, one undo step; Undo brings it back
-tap panel pixel.new
+# Clear empties it, one undo step; Undo brings it back
+tap panel pixel.clear
 wait 200
 expect pixel.count is 0
 expect pixel.undo is 3
