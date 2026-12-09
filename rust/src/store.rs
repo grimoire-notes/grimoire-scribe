@@ -6615,7 +6615,6 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_int(&mut b, "sleep_mode", s.sleep_mode);
     put_int(&mut b, "sleep_minutes", s.sleep_minutes);
     put_int(&mut b, "http_port", s.http_port);
-    put_int(&mut b, "link_on", s.link_on as i32);
     put_int(&mut b, "passcode_told", s.passcode_told as i32);
     put_int(&mut b, "eraser_mode", s.eraser_mode);
     put_int(&mut b, "white", s.white as i32);
@@ -6765,6 +6764,8 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "symmetry", &cformat!("%d", clampi(s.symmetry, SYMMETRY_OFF, SYMMETRY_MODES - 1)), "0");
     // 2.4: Share over Wi-Fi's trusted network (#422), a line only while it is on.
     put_unless_default(&mut b, "share_trusted", if s.share_trusted { "1" } else { "0" }, "0");
+    // 2.4: Link to Napture (the share server kept up for a paired computer), a line only while it is on.
+    put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
     // 2.4: Developer mode (#426), a line only while it is on.
     put_unless_default(&mut b, "developer", if s.developer { "1" } else { "0" }, "0");
     // 2.4: the Highlighter's tip (#400), a line only away from its own edge.
