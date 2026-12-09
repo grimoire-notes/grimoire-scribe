@@ -13,9 +13,10 @@
 //! * Discovery (linkfind.rs, read on the main loop) announces the Kindle over UDP 47823
 //!   (`GRIMOIRE-LINK/1 {...}`) while the pairing card is open and answers probes, so the computer never
 //!   types an IP address.
-//! * `POST /link/pair/begin`, then a 6-digit code shown in a toast here, then
-//!   `POST /link/pair/finish`: the code authenticates an X25519 exchange, so a machine in the middle
-//!   cannot complete the pairing even though the network is plain HTTP.
+//! * Pairing starts on the Kindle: the pairing card (pair_card_open) makes a 6-digit code for its
+//!   whole life; a computer asks (`POST /link/pair/begin`, refused with no card open), the card shows
+//!   the code, and the computer sends it back (`POST /link/pair/finish`) with its X25519 key. The code
+//!   is never toasted or logged, and five wrong codes end the card and lock pairing for 30 s.
 //! * Signed requests carry `X-Grimoire-Id`, `X-Grimoire-Ts`, `X-Grimoire-Nonce` and
 //!   `X-Grimoire-Sig` over the method, the path, the timestamp, the nonce and the body's SHA-256.
 //! * When the Library changes, a signed UDP event goes to the paired computers, so their shelf
@@ -32,15 +33,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const ANNOUNCEMENT_PREFIX: &str = "GRIMOIRE-LINK/1 ";
 pub const PROTOCOL_VERSION: i32 = 1;
-/// How long a shown code is good for: long enough to type on a computer, short enough to expire.
-const PAIR_LIFETIME_S: i64 = 300;
+/// How long a pairing card stays open by itself: long enough to type its code on a computer.
+const CARD_MS: u32 = 300_000;
 /// A signed request's timestamp may be this far off before it is refused.
 const CLOCK_SKEW_S: i64 = 300;
 /// Nonces remembered for replay refusal; an entry older than CLOCK_SKEW_S is dropped.
 const SEEN_MAX: usize = 256;
-/// Wrong codes a pending pairing takes before it is thrown away: six digits guessed one by one
-/// would otherwise fall in a few minutes.
-const PAIR_ATTEMPTS: u32 = 5;
+/// Wrong codes a card takes (Share's rule, pair.rs): the fifth ends the card and locks pairing for
+/// PAIR_LOCK_MS, so six digits cannot be guessed one by one.
+const CARD_MISSES: u32 = 5;
+const PAIR_LOCK_MS: u32 = 30_000;
 /// A change in the Library is sent to the paired computers as this datagram.
 const EVENT_PREFIX: &str = "GRIMOIRE-LINK-EVENT/1 ";
 
@@ -58,16 +60,27 @@ struct Peer {
     last_seen: i64,
 }
 
-/// A pairing waiting for its code.
-struct Pending {
+/// The pairing card (pair_card_open): open on the Kindle, with the code made as it opened.
+#[derive(Default)]
+struct Card {
+    open: bool,
+    /// the card's code, ASCII digits, made as it opened and kept until it ends
+    code: [u8; 6],
+    opened_at: u32,
+    /// the computer that asked to pair (`POST /link/pair/begin`), the newest ask
+    asked: Option<Asked>,
+    /// wrong codes this card has taken
+    misses: u32,
+    /// the computer that paired, by its name: the card is done
+    paired: Option<String>,
+}
+
+/// A computer's ask to pair: the session it finishes with, who it says it is and its key.
+struct Asked {
     session: String,
-    code: String,
     client_id: String,
     client_name: String,
     client_pub: [u8; 32],
-    expires: i64,
-    /// wrong codes tried so far
-    attempts: u32,
 }
 
 struct State {
@@ -76,13 +89,15 @@ struct State {
     id: String,
     name: String,
     peers: Vec<Peer>,
-    pending: Option<Pending>,
+    card: Card,
+    /// five wrong codes: no card opens and no ask is taken until then (ms)
+    locked_until: Option<u32>,
     /// this run's name for a stream of change events: a restart starts a new one, so the computer
     /// does not take the counter going back to 1 for a replay
     event_boot: String,
     /// (nonce, when it was used), oldest first
     seen: Vec<(String, i64)>,
-    /// what the app should toast next (the pairing code)
+    /// what the app should toast next ("Linked to <name>"; never a code)
     notice: Option<String>,
     loaded: bool,
 }
@@ -110,7 +125,8 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
             id: String::new(),
             name: "Kindle Scribe".to_string(),
             peers: Vec::new(),
-            pending: None,
+            card: Card::default(),
+            locked_until: None,
             event_boot: hex(&random_bytes(8).unwrap_or_else(|| vec![0x5a; 8])),
             seen: Vec::new(),
             notice: None,
@@ -265,7 +281,7 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     for i in 0..a.len() {
         diff |= a[i] ^ b[i];
     }
-    diff == 0
+    std::hint::black_box(diff) == 0
 }
 
 /// HKDF-SHA256 (RFC 5869) for one 32-byte output, as Napture's crypto.hkdfSync does it.
@@ -294,13 +310,6 @@ fn device_id(public: &[u8; 32]) -> String {
     hex(&crate::sha256::sha256(public)[..8])
 }
 
-fn format_code(code: &str) -> String {
-    if code.len() == 6 {
-        format!("{} {}", &code[..3], &code[3..])
-    } else {
-        code.to_string()
-    }
-}
 
 // --- The key file -----------------------------------------------------------
 
@@ -479,119 +488,253 @@ fn save_locked(s: &State) -> bool {
     keys_write(&text)
 }
 
-// --- Pairing ----------------------------------------------------------------
+// --- Pairing: the card on the Kindle ------------------------------------------
 
-/// Starts a pairing, shows its code here, and returns the session the computer must finish with.
-pub fn pair_begin(client_id: &str, client_name: &str, client_pub_b64: &str) -> Option<String> {
-    ensure_loaded();
-    if client_id.len() < 16 || client_id.len() > 64 || !client_id.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let client_key = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der))?;
-
-    let session = hex(&random_bytes(16)?);
-    let value = random_bytes(4)?;
-    let number = u32::from_be_bytes([value[0], value[1], value[2], value[3]]) % 1_000_000;
-    let code = format!("{:06}", number);
-    let name: String = client_name
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(64)
-        .collect();
-    let name = if name.trim().is_empty() { "Napture".to_string() } else { name };
-
-    with_state(|s| {
-        s.pending = Some(Pending {
-            session: session.clone(),
-            code: code.clone(),
-            client_id: client_id.to_string(),
-            client_name: name,
-            client_pub: client_key,
-            expires: now_s() + PAIR_LIFETIME_S,
-            attempts: 0,
-        });
-        s.notice = Some(format!(
-            "{} {}",
-            tr("Napture link code:"),
-            format_code(&code)
-        ));
-    });
-    qlog!("link: pairing started (a code is on screen)");
-    Some(session)
+/// Where the pairing card is (pair_card_state).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PairPhase {
+    /// open, and no computer has asked yet: Napture's Link button asks
+    Waiting,
+    /// a computer asked: the code to type there, six ASCII digits, the same for the card's whole life
+    Code { code: [u8; 6] },
+    /// five wrong codes: no card opens and no computer may ask until `until` (ms, the clock `now` is read on);
+    /// the card has ended
+    Locked { until: u32 },
+    /// a computer paired: its name (as it gave it, control and bidi characters removed)
+    Paired { name: String },
+    /// the card is over (closed, timed out, or locked and the lock over)
+    Ended,
 }
 
-/// Finishes a pairing: the code proves the exchange, and the derived key is kept for good.
-/// Returns (this Kindle's id, its name, its public key base64, the proof the computer checks).
-pub fn pair_finish(
-    session: &str,
-    code: &str,
-    client_id: &str,
-    _client_name: &str,
-    client_pub_b64: &str,
-) -> Option<(String, String, String, String)> {
+/// The pairing card as it stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairCard {
+    pub phase: PairPhase,
+    /// the computer that asked to pair, by its name, once one has (the newest ask)
+    pub peer_name: Option<String>,
+    /// when the card (or the lock) ends by itself, ms on the clock `now` is read on; 0 when it has ended
+    pub ends_at: u32,
+}
+
+/// Why a computer's pairing request was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairRefused {
+    /// no pairing card is open on the Kindle (or its computer has paired already)
+    NoCard,
+    /// five wrong codes: pairing is locked for a while
+    Locked,
+    /// the request does not read (an id, a key), or the code, the session or the key is not the card's
+    Wrong,
+}
+
+/// A name a computer gave, as it is shown: control and bidi characters out (upload::unseen), 64 characters.
+fn shown_name(name: &str) -> String {
+    let name: String = name.chars().filter(|&c| !c.is_control() && !crate::upload::unseen(c)).take(64).collect();
+    if name.trim().is_empty() {
+        "Napture".to_string()
+    } else {
+        name.trim().to_string()
+    }
+}
+
+/// Six random digits, each value as likely as any other.
+fn new_code() -> Option<[u8; 6]> {
+    loop {
+        let b = random_bytes(4)?;
+        let v = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        if v < 4_294_000_000 {
+            let mut code = *b"000000";
+            let mut n = v % 1_000_000;
+            for d in code.iter_mut().rev() {
+                *d = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+            return Some(code);
+        }
+    }
+}
+
+/// The card ends: its code is forgotten, and so is any ask.
+fn card_end(s: &mut State) {
+    s.card = Card::default();
+}
+
+/// The card as it stands at `now`, ending it when its time is up (the bool: it ended just now, so
+/// discovery's pairing window closes).
+fn card_view(s: &mut State, now: u32) -> (PairCard, bool) {
+    let ended = PairCard { phase: PairPhase::Ended, peer_name: None, ends_at: 0 };
+    if let Some(until) = s.locked_until {
+        if until.wrapping_sub(now) as i32 > 0 {
+            return (PairCard { phase: PairPhase::Locked { until }, peer_name: None, ends_at: until }, false);
+        }
+        s.locked_until = None;
+    }
+    if !s.card.open {
+        return (ended, false);
+    }
+    if now.wrapping_sub(s.card.opened_at) >= CARD_MS {
+        card_end(s);
+        return (ended, true);
+    }
+    let peer_name = s.card.asked.as_ref().map(|a| a.client_name.clone());
+    let phase = match (&s.card.paired, &s.card.asked) {
+        (Some(name), _) => PairPhase::Paired { name: name.clone() },
+        (None, Some(_)) => PairPhase::Code { code: s.card.code },
+        (None, None) => PairPhase::Waiting,
+    };
+    (PairCard { phase, peer_name, ends_at: s.card.opened_at.wrapping_add(CARD_MS) }, false)
+}
+
+/// Opens the pairing card (the Kindle's own "pair a computer"): a fresh code for this card, kept until it
+/// ends, and discovery announces this device while it is open. Napture's `begin` is refused unless a card is
+/// open. While pairing is locked (five wrong codes) the card does not open: the answer says Locked.
+pub fn pair_card_open(now: u32) -> PairCard {
     ensure_loaded();
-    let client_key = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der))?;
+    let locked = with_state(|s| matches!(card_view(s, now).0.phase, PairPhase::Locked { .. }));
+    if !locked {
+        let Some(code) = new_code() else {
+            qlog!("link: no randomness for a pairing code");
+            return pair_card_state(now);
+        };
+        with_state(|s| s.card = Card { open: true, code, opened_at: now, ..Card::default() });
+        crate::linkfind::pairing_window(true);
+        qlog!("link: the pairing card is open");
+    }
+    pair_card_state(now)
+}
 
+/// The pairing card as it stands (for the card's drawing; it ends itself when its time is up).
+pub fn pair_card_state(now: u32) -> PairCard {
+    let (card, ended) = with_state(|s| card_view(s, now));
+    if ended {
+        crate::linkfind::pairing_window(false);
+        qlog!("link: the pairing card timed out");
+    }
+    card
+}
+
+/// Closes the pairing card: its code and any ask are forgotten. A lock stays until its time.
+pub fn pair_card_close() {
+    with_state(card_end);
+    crate::linkfind::pairing_window(false);
+}
+
+/// A computer asks to pair (`POST /link/pair/begin`): taken only while the card is open and its computer has not
+/// paired yet. The newest ask is the one the code finishes; the code stays the card's. Returns the session the
+/// computer finishes with.
+pub fn pair_begin(client_id: &str, client_name: &str, client_pub_b64: &str) -> Result<String, PairRefused> {
+    pair_begin_at(client_id, client_name, client_pub_b64, now_ms())
+}
+
+fn pair_begin_at(client_id: &str, client_name: &str, client_pub_b64: &str, now: u32) -> Result<String, PairRefused> {
+    ensure_loaded();
+    if client_id.len() < 16 || client_id.len() > 64 || !client_id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(PairRefused::Wrong);
+    }
+    let client_pub = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der)).ok_or(PairRefused::Wrong)?;
+    let session = hex(&random_bytes(16).ok_or(PairRefused::Wrong)?);
+    let client_name = shown_name(client_name);
+    with_state(|s| {
+        match card_view(s, now).0.phase {
+            PairPhase::Locked { .. } => return Err(PairRefused::Locked),
+            PairPhase::Waiting | PairPhase::Code { .. } => {}
+            PairPhase::Paired { .. } | PairPhase::Ended => return Err(PairRefused::NoCard),
+        }
+        s.card.asked = Some(Asked { session: session.clone(), client_id: client_id.to_string(), client_name, client_pub });
+        Ok(())
+    })?;
+    qlog!("link: a computer asked to pair (the code is on the card)");
+    Ok(session)
+}
+
+/// Finishes a pairing (`POST /link/pair/finish`): the card's code, compared in constant time, proves the
+/// exchange, and the derived key is kept for good. A wrong code, or the right session with another computer's id
+/// or key, is a miss; the fifth ends the card and locks pairing for PAIR_LOCK_MS. Returns (this device's id, its
+/// name, its public key base64, the proof the computer checks).
+pub fn pair_finish(session: &str, code: &str, client_id: &str, client_pub_b64: &str) -> Result<(String, String, String, String), PairRefused> {
+    pair_finish_at(session, code, client_id, client_pub_b64, now_ms())
+}
+
+fn pair_finish_at(session: &str, code: &str, client_id: &str, client_pub_b64: &str, now: u32) -> Result<(String, String, String, String), PairRefused> {
+    ensure_loaded();
+    let client_key = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der));
     let (secret, id, name) = with_state(|s| (s.secret, s.id.clone(), s.name.clone()));
-    let public = x25519_public(&secret)?;
+    let public = x25519_public(&secret).ok_or(PairRefused::Wrong)?;
     let public_b64 = base64(&spki_wrap(&public));
-
-    let mut proof = String::new();
-    let mut exhausted = false;
-    let ok = with_state(|s| {
-        let Some(pending) = s.pending.as_mut() else { return false };
-        if pending.session != session || now_s() > pending.expires {
-            return false;
+    let code = code.trim().as_bytes();
+    let mut locked = false;
+    let done = with_state(|s| {
+        match card_view(s, now).0.phase {
+            PairPhase::Locked { .. } => return Err(PairRefused::Locked),
+            PairPhase::Code { .. } => {}
+            _ => return Err(PairRefused::NoCard),
         }
-        if pending.code != code.trim() || pending.client_id != client_id || pending.client_pub != client_key {
-            pending.attempts = pending.attempts.saturating_add(1);
-            exhausted = pending.attempts >= PAIR_ATTEMPTS;
-            return false;
+        let asked = s.card.asked.as_ref().ok_or(PairRefused::NoCard)?;
+        // (another session is no guess at this card's code: it is no ask this card has)
+        if !same_bytes(asked.session.as_bytes(), session.as_bytes()) {
+            return Err(PairRefused::Wrong);
         }
-        let Some(shared) = x25519_shared(&secret, &client_key) else { return false };
-        let salt = format!("{}:{}", session, code.trim());
-        let key = hkdf_sha256(&shared, salt.as_bytes(), b"grimoire-link-v1");
-        proof = hmac_hex(&key, &[b"grimoire-pair-v1:", session.as_bytes()]);
-
+        let right = same_bytes(code, &s.card.code) && asked.client_id == client_id && client_key == Some(asked.client_pub);
+        if !right {
+            s.card.misses += 1;
+            if s.card.misses >= CARD_MISSES {
+                card_end(s);
+                s.locked_until = Some(now.wrapping_add(PAIR_LOCK_MS));
+                locked = true;
+            }
+            return Err(PairRefused::Wrong);
+        }
+        let shared = x25519_shared(&secret, &asked.client_pub).ok_or(PairRefused::Wrong)?;
+        let salt = [session.as_bytes(), b":", code].concat();
+        let key = hkdf_sha256(&shared, &salt, b"grimoire-link-v1");
         let peer = Peer {
             id: client_id.to_string(),
-            name: pending.client_name.clone(),
-            pubkey: client_key,
+            name: asked.client_name.clone(),
+            pubkey: asked.client_pub,
             key,
             paired_at: now_s(),
             last_seen: 0,
         };
+        let kept = s.peers.clone();
+        s.peers.retain(|p| p.id != peer.id);
+        s.peers.push(peer.clone());
+        if !save_locked(s) {
+            // (a pairing that would be gone after a restart is no pairing: the computer is told no)
+            s.peers = kept;
+            return Err(PairRefused::NoCard);
+        }
         // TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
         // ("Linked to lucbook").
-        let linked = format!("{} {}", tr("Linked to"), peer.name);
-        s.peers.retain(|p| p.id != peer.id);
-        s.peers.push(peer);
-        s.pending = None;
-        s.notice = Some(linked);
-        save_locked(s);
-        true
+        s.notice = Some(format!("{} {}", tr("Linked to"), peer.name));
+        s.card.paired = Some(peer.name);
+        s.card.asked = None;
+        s.card.code = [0u8; 6];
+        Ok(hmac_hex(&key, &[b"grimoire-pair-v1:", session.as_bytes()]))
     });
-    if !ok {
-        if exhausted {
-            // A new code has to be shown on the Kindle; guesses against this one stop here.
-            with_state(|s| s.pending = None);
-            qlog!("link: pairing cancelled after too many wrong codes");
+    match done {
+        Ok(proof) => {
+            crate::linkfind::pairing_window(false);
+            qlog!("link: a computer paired");
+            Ok((id, name, public_b64, proof))
         }
-        return None;
+        Err(why) => {
+            if locked {
+                crate::linkfind::pairing_window(false);
+                qlog!("link: five wrong codes: pairing is locked for %d s and the card ends", (PAIR_LOCK_MS / 1000) as i32);
+                return Err(PairRefused::Locked);
+            }
+            Err(why)
+        }
     }
-    qlog!("link: a computer paired");
-    Some((id, name, public_b64, proof))
 }
 
-/// Cancels a pending pairing (link turned off, say).
+/// The link went off (Settings, or the server's owner released): the card closes.
 pub fn pair_cancel() {
-    with_state(|s| {
-        s.pending = None;
-        s.notice = None;
-    });
+    pair_card_close();
+    with_state(|s| s.notice = None);
 }
 
-/// The code the app should show, once.
+/// What the app should toast, once ("Linked to <name>"; never a code: the code is on the card alone).
 pub fn take_notice() -> Option<String> {
     with_state(|s| s.notice.take())
 }
@@ -877,6 +1020,25 @@ pub(crate) fn library_event_messages() -> Vec<String> {
     })
 }
 
+/// For httpd.rs's tests: a device with its keys and nothing read from disk (the card closed, no lock), and a
+/// computer's id and public key (base64 SPKI) as Napture sends them.
+#[cfg(test)]
+pub(crate) fn test_device() {
+    with_state(|s| {
+        s.loaded = true;
+        s.secret = [0x42u8; 32];
+        s.id = "abababababababab".to_string();
+        s.card = Card::default();
+        s.locked_until = None;
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_computer(n: u8) -> (String, String) {
+    let public = x25519_public(&[n; 32]).expect("key");
+    (format!("{n:02x}").repeat(8), base64(&spki_wrap(&public)))
+}
+
 /// For linkfind.rs's test: the computers paired, one per link key (none clears them).
 #[cfg(test)]
 pub(crate) fn test_pair_for_events(keys: &[[u8; 32]]) {
@@ -962,6 +1124,100 @@ mod tests {
         }
         state_fresh();
         with_state(|s| s.loaded = true); // (no other test reads or writes a key file)
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A device that has its keys (no file read), the data root a scratch folder for the key file.
+    fn device_ready(name: &str) -> std::path::PathBuf {
+        let dir = scratch(name);
+        crate::store::store_init(dir.to_str().expect("root"));
+        state_fresh();
+        with_state(|s| {
+            s.loaded = true;
+            s.secret = [0x42u8; 32];
+            s.id = "abababababababab".to_string();
+            s.card = Card::default();
+            s.locked_until = None;
+        });
+        dir
+    }
+
+    /// A computer's id and public key (base64 SPKI), as Napture sends them.
+    fn computer(n: u8) -> (String, String) {
+        let public = x25519_public(&[n; 32]).expect("key");
+        (format!("{n:02x}").repeat(8), base64(&spki_wrap(&public)))
+    }
+
+    fn code_of(card: &PairCard) -> [u8; 6] {
+        match card.phase {
+            PairPhase::Code { code } => code,
+            ref other => panic!("no code: {other:?}"),
+        }
+    }
+
+    /// Pairing starts on the Kindle: no card, no ask. The card's code is made as it opens and stays the
+    /// card's through every ask; the code that finishes it pairs the computer, which the card then names.
+    #[test]
+    fn pairing_needs_the_card_and_its_code_is_the_cards() {
+        let dir = device_ready("card");
+        let (id, public) = computer(7);
+        assert_eq!(pair_begin_at(&id, "lucbook", &public, 1000), Err(PairRefused::NoCard));
+        let card = pair_card_open(1000);
+        assert_eq!((card.phase.clone(), card.ends_at), (PairPhase::Waiting, 1000 + CARD_MS));
+        let first = pair_begin_at(&id, "luc\u{202e}book", &public, 2000).expect("an ask");
+        let code = code_of(&pair_card_state(2000));
+        assert_eq!(pair_card_state(2000).peer_name.as_deref(), Some("lucbook"), "no bidi control in a name");
+        let session = pair_begin_at(&id, "lucbook", &public, 3000).expect("a second ask");
+        assert_ne!(first, session);
+        assert_eq!(code_of(&pair_card_state(3000)), code, "the code stays the card's");
+        // the first ask's session is no longer the card's; a wrong code is a miss
+        assert_eq!(pair_finish_at(&first, std::str::from_utf8(&code).unwrap(), &id, &public, 3500).map(|_| ()), Err(PairRefused::Wrong));
+        let wrong = if code == *b"000000" { "000001" } else { "000000" };
+        assert_eq!(pair_finish_at(&session, wrong, &id, &public, 4000).map(|_| ()), Err(PairRefused::Wrong));
+        let (kid, _, _, proof) = pair_finish_at(&session, std::str::from_utf8(&code).unwrap(), &id, &public, 5000).expect("paired");
+        assert_eq!(kid, "abababababababab");
+        assert_eq!(proof.len(), 64);
+        assert_eq!(pair_card_state(5000).phase, PairPhase::Paired { name: "lucbook".to_string() });
+        assert_eq!(with_state(|s| s.peers.iter().map(|p| p.id.clone()).collect::<Vec<_>>()), vec![id.clone()]);
+        assert_eq!(pair_begin_at(&id, "lucbook", &public, 6000), Err(PairRefused::NoCard), "the card is done");
+        assert!(take_notice().is_some_and(|n| !n.chars().any(|c| c.is_ascii_digit())), "the toast carries no code");
+        pair_card_close();
+        assert_eq!(pair_card_state(7000).phase, PairPhase::Ended);
+        // a card left open ends by itself
+        pair_card_open(10_000);
+        assert_eq!(pair_card_state(10_000 + CARD_MS).phase, PairPhase::Ended);
+        assert_eq!(pair_begin_at(&id, "lucbook", &public, 10_000 + CARD_MS), Err(PairRefused::NoCard));
+        state_fresh();
+        with_state(|s| s.loaded = true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Share's rule: the fifth wrong code ends the card and locks pairing for 30 s, during which no card opens and
+    /// no ask is taken; then a new card has a new code.
+    #[test]
+    fn five_wrong_codes_lock_pairing_and_end_the_card() {
+        let dir = device_ready("lock");
+        let (id, public) = computer(9);
+        pair_card_open(0);
+        let session = pair_begin_at(&id, "Napture", &public, 10).expect("an ask");
+        let code = code_of(&pair_card_state(10));
+        let wrong = if code == *b"000000" { "000001" } else { "000000" };
+        for i in 0..4 {
+            assert_eq!(pair_finish_at(&session, wrong, &id, &public, 20 + i).map(|_| ()), Err(PairRefused::Wrong));
+        }
+        // (the right code with another computer's key is a miss too)
+        let (_, other) = computer(10);
+        assert_eq!(pair_finish_at(&session, std::str::from_utf8(&code).unwrap(), &id, &other, 30).map(|_| ()), Err(PairRefused::Locked));
+        assert_eq!(pair_card_state(40).phase, PairPhase::Locked { until: 30 + PAIR_LOCK_MS });
+        assert_eq!(pair_finish_at(&session, std::str::from_utf8(&code).unwrap(), &id, &public, 50).map(|_| ()), Err(PairRefused::Locked));
+        assert_eq!(pair_begin_at(&id, "Napture", &public, 60), Err(PairRefused::Locked));
+        assert_eq!(pair_card_open(70).phase, PairPhase::Locked { until: 30 + PAIR_LOCK_MS }, "no card opens while locked");
+        assert_eq!(pair_card_state(30 + PAIR_LOCK_MS).phase, PairPhase::Ended);
+        assert_eq!(pair_card_open(30 + PAIR_LOCK_MS).phase, PairPhase::Waiting);
+        assert!(with_state(|s| s.peers.is_empty()));
+        pair_card_close();
+        state_fresh();
+        with_state(|s| s.loaded = true);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -6,8 +6,26 @@
 use super::*;
 
 // The pairing's two routes carry their small payload in the query (a public key, a session, a
-// code), which is how /live/pair already does it: no body has to be read here, and the code never
-// travels to the computer. Everything after them is signed by link.rs and refuses a replay.
+// code), which is how /live/pair already does it: no body has to be read here. They are taken only
+// while the pairing card is open on the Kindle (link.rs), and never from a web page: Napture's
+// client sends no Origin and no Sec-Fetch-* header, and a browser always sends one of them with a
+// POST. Everything after them is signed by link.rs and refuses a replay.
+
+/// The headers only a browser sends: a pairing request carrying one is a web page's, refused.
+const BROWSER_HEADERS: [&str; 5] = ["Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-User"];
+
+/// The answer to a refused pairing request (the computer logs it; Napture says "refused").
+fn pair_refused(why: crate::link::PairRefused) {
+    use crate::link::PairRefused;
+    match why {
+        // TRANSLATORS: the answer to a computer asking to pair while no pairing card is open on the Kindle.
+        PairRefused::NoCard => respond_text(403, tr("Open the pairing card on the Kindle first.")),
+        // TRANSLATORS: the answer to a computer asking to pair after five wrong codes.
+        PairRefused::Locked => respond_text(403, tr("Too many wrong codes. Try again in 30 seconds.")),
+        // TRANSLATORS: the answer to a code that did not match (or a pairing request that does not read).
+        PairRefused::Wrong => respond_text(403, tr("wrong code")),
+    }
+}
 
 pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method: &[u8]) {
     if owners() & HTTPD_LINK == 0 {
@@ -19,6 +37,10 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
         return respond_text(400, tr("use the address shown on the Kindle"));
     }
 
+    if (path == b"/link/pair/begin" || path == b"/link/pair/finish") && BROWSER_HEADERS.iter().any(|h| !header_all(req, h).is_empty()) {
+        // TRANSLATORS: the answer to a web page that tried to pair with the Kindle.
+        return respond_text(403, tr("Pair from Napture, not from a web page."));
+    }
     if path == b"/link/pair/begin" {
         let (Some(id), Some(name), Some(pubkey)) = (
             query_get(query, "id", 80),
@@ -31,34 +53,33 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
         let name = String::from_utf8_lossy(&name).into_owned();
         let pubkey = String::from_utf8_lossy(&pubkey).into_owned();
         match crate::link::pair_begin(&id, &name, &pubkey) {
-            Some(session) => {
+            Ok(session) => {
                 let mut b = Buf::default();
                 buf_printf!(&mut b, "{\"v\":%d,\"session\":\"%s\"}", crate::link::PROTOCOL_VERSION, session.as_str());
                 respond_json(&b);
                 buf_free(&mut b);
             }
-            None => respond_text(400, tr("bad pairing request")),
+            Err(why) => pair_refused(why),
         }
         return;
     }
 
     if path == b"/link/pair/finish" {
-        let (Some(session), Some(code), Some(id), Some(name), Some(pubkey)) = (
+        // (the name was taken with the ask: the one in this query is not read)
+        let (Some(session), Some(code), Some(id), Some(pubkey)) = (
             query_get(query, "session", 80),
             query_get(query, "code", 12),
             query_get(query, "id", 80),
-            query_get(query, "name", 120),
             query_get(query, "pub", 200),
         ) else {
-            return respond_text(400, "session, code, id, name and pub are required");
+            return respond_text(400, "session, code, id and pub are required");
         };
         let session = String::from_utf8_lossy(&session).into_owned();
         let code = String::from_utf8_lossy(&code).into_owned();
         let id = String::from_utf8_lossy(&id).into_owned();
-        let name = String::from_utf8_lossy(&name).into_owned();
         let pubkey = String::from_utf8_lossy(&pubkey).into_owned();
-        match crate::link::pair_finish(&session, &code, &id, &name, &pubkey) {
-            Some((id, name, public, proof)) => {
+        match crate::link::pair_finish(&session, &code, &id, &pubkey) {
+            Ok((id, name, public, proof)) => {
                 let mut b = Buf::default();
                 buf_printf!(&mut b, "{\"v\":%d,\"id\":\"%s\",\"name\":", crate::link::PROTOCOL_VERSION, id.as_str());
                 json_str(&mut b, name.as_bytes());
@@ -66,8 +87,7 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
                 respond_json(&b);
                 buf_free(&mut b);
             }
-            // TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
-            None => respond_text(403, tr("wrong code")),
+            Err(why) => pair_refused(why),
         }
         return;
     }

@@ -4108,6 +4108,39 @@ mod tests {
         state_reset();
     }
 
+    /// A request on connection 0 with the server held by `owners`, handled: its state and what it answered.
+    fn handled_as(owners: u32, req: &str) -> Vec<u8> {
+        with(|s| {
+            s.owners = owners;
+            s.cl[0] = Client { st: ClientState::Reading, fd: -1, ..Client::new() };
+            s.cl[0].req[..req.len()].copy_from_slice(req.as_bytes());
+            s.cl[0].reqlen = req.len();
+        });
+        handle_request(0);
+        with(|s| s.cl[0].out.data.clone())
+    }
+
+    /// The pairing routes are a computer's, never a web page's: a request carrying Origin or a Sec-Fetch-* header
+    /// is refused before the card is looked at; Napture's (neither) asks while the card is open.
+    #[test]
+    fn a_web_page_cannot_ask_to_pair() {
+        crate::link::test_device();
+        let (id, public) = crate::link::test_computer(7);
+        let public: String = public.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let line = format!("POST /link/pair/begin?v=1&id={id}&name=lucbook&pub={public} HTTP/1.1\r\nHost: 10.0.0.2:8765\r\n");
+        crate::link::pair_card_open(now_ms());
+        for h in ["Origin: http://10.0.0.2:8765", "Sec-Fetch-Site: same-origin", "sec-fetch-mode: no-cors"] {
+            let out = handled_as(HTTPD_LINK, &format!("{line}{h}\r\n\r\n"));
+            assert!(out.starts_with(b"HTTP/1.0 403 ") && contains(&out, b"web page"), "{h}: {}", String::from_utf8_lossy(&out));
+        }
+        let out = handled_as(HTTPD_LINK, &format!("{line}\r\n"));
+        assert!(out.starts_with(b"HTTP/1.0 200 ") && contains(&out, b"\"session\":\""), "{}", String::from_utf8_lossy(&out));
+        crate::link::pair_card_close();
+        let out = handled_as(HTTPD_LINK, &format!("{line}\r\n"));
+        assert!(out.starts_with(b"HTTP/1.0 403 ") && contains(&out, b"pairing card"), "{}", String::from_utf8_lossy(&out));
+        state_reset();
+    }
+
     /// The log never shows a folder's name, Live view's codes or a link's query, however the target is spelled: a link
     /// folder face shows as `/link/folder/<name>/face.png`, the link's other routes without their query.
     #[test]
