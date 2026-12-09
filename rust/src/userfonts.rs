@@ -524,6 +524,42 @@ fn unlink_at(dir: &OwnedFd, name: &str, folder: bool) -> bool {
     unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), if folder { libc::AT_REMOVEDIR } else { 0 }) == 0 }
 }
 
+/// This data root's folder `sub` in Grimoire's own folder (`state_base`, `root_tag`, then `sub`), held by descriptor,
+/// for another module's private files (the link's keys, link.rs): the walk is the verdicts' (`VerdictDir::open`),
+/// name by name from the base's parent, never through a link, each folder made 0700 when `make` and held to
+/// `own_dir`. The base is made when it is missing, never moved aside (the first font check of a run alone does
+/// that). None where the build has no such folder; Err(why) when the base is no absolute path or a folder on the
+/// way is not Grimoire's own. own_upkeep leaves a data root's folder alone while it holds such a folder.
+pub(crate) fn own_state_folder(sub: &str, make: bool) -> Option<Result<OwnedFd, &'static str>> {
+    let base = state_base()?;
+    let walk = || {
+        if !base.starts_with('/') {
+            return Err(NOT_MADE);
+        }
+        let base = base.trim_end_matches('/');
+        let Some((parent, name)) = base.rsplit_once('/').filter(|(_, n)| !n.is_empty() && *n != "." && *n != "..") else { return Err(NOT_MADE) };
+        let parent = open_dir(if parent.is_empty() { "/" } else { parent }, false).ok_or(NOT_THERE)?;
+        let base = own_dir_at(&parent, name, make)?;
+        let tag = own_dir_at(&base, &root_tag(&store_root()), make)?;
+        own_dir_at(&tag, sub, make)
+    };
+    Some(walk())
+}
+
+/// A small file of a folder `own_state_folder` gave, at most `max` bytes: this user's regular file, never read
+/// through a link.
+pub(crate) fn own_file_read(dir: &OwnedFd, name: &str, max: usize) -> Option<Vec<u8>> {
+    read_at(dir, name, max, true)
+}
+
+/// Writes the file `name` of a folder `own_state_folder` gave, whole and at once (`write_at`: `<name>.tmp`,
+/// synced, renamed onto `name`), mode 0600 from its creation: a `.tmp` a cut-off write left goes first, so the
+/// file is always made afresh with that mode.
+pub(crate) fn own_file_write(dir: &OwnedFd, name: &str, data: &[u8]) -> bool {
+    unlink_at(dir, &format!("{name}.tmp"), false);
+    write_at(dir, name, data, 0o600)
+}
+
 /// The folder the verdicts are in, held by descriptor: every verdict is read and written from it, never by a
 /// path. Two modes, one code path: Grimoire's own folder where the build has one (`state_base`), the cache
 /// where it has none.

@@ -7,11 +7,12 @@
 //!
 //! The shape is Syncthing's, scaled down to two devices:
 //!
-//! * `link.ini` (in `grimoire/.link`) holds this Kindle's X25519 secret and the paired computers'
-//!   public keys and derived link keys; nothing else is needed to answer after a restart.
-//! * A thread (linkfind.rs) announces the Kindle over UDP 47823 (`GRIMOIRE-LINK/1 {...}`) and answers
-//!   probes, so the computer never types an IP address. The thread lives only while the link is on and
-//!   the Kindle is awake.
+//! * The key file (`state` in Grimoire's own folder, userfonts::own_state_folder: /var/local/grimoire on
+//!   the Kindle, never the storage a computer reads over USB) holds this device's X25519 secret and the
+//!   paired computers' public keys and derived link keys; nothing else is needed to answer after a restart.
+//! * Discovery (linkfind.rs, read on the main loop) announces the Kindle over UDP 47823
+//!   (`GRIMOIRE-LINK/1 {...}`) while the pairing card is open and answers probes, so the computer never
+//!   types an IP address.
 //! * `POST /link/pair/begin`, then a 6-digit code shown in a toast here, then
 //!   `POST /link/pair/finish`: the code authenticates an X25519 exchange, so a machine in the middle
 //!   cannot complete the pairing even though the network is plain HTTP.
@@ -52,6 +53,9 @@ struct Peer {
     pubkey: [u8; 32],
     /// the link key both sides derived at pairing
     key: [u8; 32],
+    /// when it paired, and when it last made a signed request (seconds since 1970; 0 for never)
+    paired_at: i64,
+    last_seen: i64,
 }
 
 /// A pairing waiting for its code.
@@ -298,117 +302,181 @@ fn format_code(code: &str) -> String {
     }
 }
 
-// --- The peer file ----------------------------------------------------------
+// --- The key file -----------------------------------------------------------
 
-fn state_path() -> String {
-    format!("{}/.link/state", crate::store::store_root())
-}
+/// The key file: its name in Grimoire's own folder (`link`, userfonts::own_state_folder), and its first line. Then
+/// `device <id> <secret>`, and `peer <id> <link key> <public key> <paired at> <last seen> <name>` for each paired
+/// computer (keys in hex, the public key as base64 SPKI, times in seconds since 1970, 0 for none).
+const KEYS_FILE: &str = "state";
+const KEYS_HEAD: &str = "# grimoire-link 2: this device's key and the computers paired with it";
+/// The file is small: one line a computer.
+const KEYS_MAX: usize = 64 * 1024;
 
-fn state_dir() -> String {
+/// Where builds before 2.4 kept the keys: the data root's `.link`, which on the Kindle is the storage a computer
+/// reads and writes over USB. A build with no folder of its own (a computer's, GRIMOIRE_STATE unset) still keeps
+/// them there, owner-only.
+fn root_keys_dir() -> String {
     format!("{}/.link", crate::store::store_root())
 }
 
-fn ensure_loaded() {
-    with_state(|s| {
-        if s.loaded {
-            return;
+/// The key file's bytes, None when there is none (or it cannot be read as Grimoire's own).
+fn keys_read() -> Option<Vec<u8>> {
+    match crate::userfonts::own_state_folder("link", false) {
+        Some(Ok(dir)) => crate::userfonts::own_file_read(&dir, KEYS_FILE, KEYS_MAX),
+        Some(Err(_)) => None,
+        None => std::fs::read(format!("{}/{KEYS_FILE}", root_keys_dir())).ok().filter(|b| b.len() <= KEYS_MAX),
+    }
+}
+
+/// Writes the key file whole, at once, mode 0600 from its creation. False when it is not kept.
+fn keys_write(text: &str) -> bool {
+    match crate::userfonts::own_state_folder("link", true) {
+        Some(Ok(dir)) => crate::userfonts::own_file_write(&dir, KEYS_FILE, text.as_bytes()),
+        Some(Err(why)) => {
+            qlog!("link: the keys cannot be kept: Grimoire's own folder %s", why);
+            false
         }
-        s.loaded = true;
-        if let Ok(text) = std::fs::read_to_string(state_path()) {
-            for line in text.lines() {
-                let mut parts = line.splitn(5, ' ');
-                match parts.next() {
-                    Some("device") => {
-                        let id = parts.next().unwrap_or("");
-                        let secret = parts.next().unwrap_or("");
-                        let name = parts.next().unwrap_or("");
-                        if id.len() >= 16 && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
-                            s.id = id.to_string();
-                        }
-                        if let Some(bytes) = unhex(secret).filter(|b| b.len() == 32) {
-                            s.secret.copy_from_slice(&bytes);
-                        }
-                        if !name.is_empty() {
-                            s.name = name.to_string();
-                        }
-                    }
-                    Some("peer") => {
-                        let id = parts.next().unwrap_or("");
-                        let key = parts.next().unwrap_or("");
-                        let pubkey = parts.next().unwrap_or("");
-                        let name = parts.next().unwrap_or("Napture").trim();
-                        if id.len() < 16 || id.len() > 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-                            continue;
-                        }
-                        let Some(key) = unhex(key).filter(|b| b.len() == 32) else { continue };
-                        let Some(pubkey) = unbase64(pubkey).and_then(|bytes| spki_unwrap(&bytes)) else { continue };
-                        let mut link_key = [0u8; 32];
-                        link_key.copy_from_slice(&key);
-                        s.peers.push(Peer {
-                            id: id.to_string(),
-                            name: if name.is_empty() { "Napture".to_string() } else { name.to_string() },
-                            pubkey,
-                            key: link_key,
-                        });
-                    }
-                    _ => {}
-                }
+        None => root_keys_write(text),
+    }
+}
+
+/// A computer's build with no folder of its own: `<data root>/.link/state`, the folder 0700, the file written to a
+/// `.tmp` made afresh with mode 0600, synced and renamed.
+fn root_keys_write(text: &str) -> bool {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    let dir = root_keys_dir();
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    let (path, tmp) = (format!("{dir}/{KEYS_FILE}"), format!("{dir}/{KEYS_FILE}.tmp"));
+    let _ = std::fs::remove_file(&tmp);
+    let wrote = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()));
+    if wrote.is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        return true;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    qlog!("link: could not write the keys under the data root");
+    false
+}
+
+/// The key file a build before 2.4 kept in the storage (on the Kindle, where a computer reads and writes it over
+/// USB) is wiped, never moved: whoever had the storage for a minute may have copied it or added a computer of their
+/// own to it, so nothing in it is trusted, and the computers paired with it pair again. Its bytes are overwritten
+/// with zeros and synced before it is removed. Only where the keys have a folder of their own: elsewhere that file
+/// is where they still live.
+fn root_keys_wipe() {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if crate::userfonts::own_state_folder("link", false).is_none() {
+        return;
+    }
+    let dir = root_keys_dir();
+    let mut wiped = false;
+    for name in [KEYS_FILE, "state.tmp"] {
+        let path = format!("{dir}/{name}");
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if meta.is_file() {
+            let zeros = vec![0u8; (meta.len() as usize).min(KEYS_MAX)];
+            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&path) {
+                let _ = f.write_all(&zeros).and_then(|()| f.sync_all());
+            }
+        }
+        wiped |= std::fs::remove_file(&path).is_ok();
+    }
+    let _ = std::fs::remove_dir(&dir);
+    if wiped {
+        qlog!("link: the key file kept in the storage before 2.4 is wiped; computers paired with it pair again");
+    }
+}
+
+/// Reads the keys once (wiping a key file left in the storage first), and makes this device's key when there is
+/// none.
+fn ensure_loaded() {
+    if with_state(|s| std::mem::replace(&mut s.loaded, true)) {
+        return;
+    }
+    root_keys_wipe();
+    let text = keys_read().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+    with_state(|s| {
+        let mut lines = text.lines();
+        if lines.next() == Some(KEYS_HEAD) {
+            for line in lines {
+                keys_line(s, line);
             }
         }
         if s.secret.iter().all(|&b| b == 0) {
             if let Some(bytes) = random_bytes(32) {
                 s.secret.copy_from_slice(&bytes);
             }
+            s.id.clear();
         }
         if s.id.is_empty() {
             if let Some(public) = x25519_public(&s.secret) {
                 s.id = device_id(&public);
             }
         }
-        save_locked(s);
+        if !text.starts_with(KEYS_HEAD) {
+            save_locked(s);
+        }
     });
 }
 
-fn save_locked(s: &State) {
-    let Some(name) = s.name.split(|c| c == '\n' || c == '\r').next() else { return };
-    let mut text = String::new();
-    text.push_str("# Grimoire link (Napture). The secret never leaves this Kindle.\n");
-    text.push_str(&format!("device {} {} {}\n", s.id, hex(&s.secret), name));
+/// Takes one line of the key file into the state (a line that does not read is left out).
+fn keys_line(s: &mut State, line: &str) {
+    let hex_id = |id: &str| id.len() >= 16 && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_hexdigit());
+    let mut parts = line.splitn(7, ' ');
+    match parts.next() {
+        Some("device") => {
+            let (Some(id), Some(secret)) = (parts.next(), parts.next()) else { return };
+            if let Some(bytes) = unhex(secret).filter(|b| b.len() == 32 && hex_id(id)) {
+                s.secret.copy_from_slice(&bytes);
+                s.id = id.to_string();
+            }
+        }
+        Some("peer") => {
+            let (Some(id), Some(key), Some(public), Some(paired_at), Some(last_seen)) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { return };
+            let name = parts.next().unwrap_or("").trim();
+            let (Some(key), Some(pubkey)) = (unhex(key).filter(|b| b.len() == 32), unbase64(public).and_then(|der| spki_unwrap(&der))) else { return };
+            if !hex_id(id) || s.peers.iter().any(|p| p.id == id) {
+                return;
+            }
+            let mut link_key = [0u8; 32];
+            link_key.copy_from_slice(&key);
+            s.peers.push(Peer {
+                id: id.to_string(),
+                name: if name.is_empty() { "Napture".to_string() } else { name.to_string() },
+                pubkey,
+                key: link_key,
+                paired_at: paired_at.parse().unwrap_or(0),
+                last_seen: last_seen.parse().unwrap_or(0),
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Writes the key file from the state. False when it was not kept.
+fn save_locked(s: &State) -> bool {
+    let mut text = format!("{KEYS_HEAD}\ndevice {} {}\n", s.id, hex(&s.secret));
     for peer in &s.peers {
-        let peer_name = peer.name.split(|c| c == '\n' || c == '\r').next().unwrap_or("Napture");
+        let name = peer.name.split(['\n', '\r']).next().unwrap_or("Napture");
         text.push_str(&format!(
-            "peer {} {} {} {}\n",
+            "peer {} {} {} {} {} {}\n",
             peer.id,
             hex(&peer.key),
             base64(&spki_wrap(&peer.pubkey)),
-            peer_name
+            peer.paired_at,
+            peer.last_seen,
+            name
         ));
     }
-    let _ = std::fs::create_dir_all(state_dir());
-    // The link keys are as private as the notebooks: owner-only.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(state_dir()) {
-            let mut perms = meta.permissions();
-            perms.set_mode(0o700);
-            let _ = std::fs::set_permissions(state_dir(), perms);
-        }
-    }
-    let path = state_path();
-    if std::fs::write(&path, text).is_err() {
-        qlog!("link: could not write %s", &path);
-    }
-    // The link keys are as private as the notebooks: owner-only.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(&path) {
-            let mut perms = meta.permissions();
-            perms.set_mode(0o600);
-            let _ = std::fs::set_permissions(&path, perms);
-        }
-    }
+    keys_write(&text)
 }
 
 // --- Pairing ----------------------------------------------------------------
@@ -490,6 +558,8 @@ pub fn pair_finish(
             name: pending.client_name.clone(),
             pubkey: client_key,
             key,
+            paired_at: now_s(),
+            last_seen: 0,
         };
         // TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
         // ("Linked to lucbook").
@@ -815,7 +885,7 @@ pub(crate) fn test_pair_for_events(keys: &[[u8; 32]]) {
         s.peers = keys
             .iter()
             .enumerate()
-            .map(|(i, key)| Peer { id: format!("{i:016x}"), name: format!("Test {i}"), pubkey: [1u8; 32], key: *key })
+            .map(|(i, key)| Peer { id: format!("{i:016x}"), name: format!("Test {i}"), pubkey: [1u8; 32], key: *key, paired_at: 0, last_seen: 0 })
             .collect();
     });
 }
@@ -831,6 +901,68 @@ mod tests {
         assert_eq!(base64(b"a"), "YQ==");
         assert_eq!(base64(b"ab"), "YWI=");
         assert_eq!(base64(b"abc"), "YWJj");
+    }
+
+    /// A scratch folder of this test's own (under GRIMOIRE_TEST_TMP when the Makefile sets it).
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let dir = base.join(format!("link-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    /// The state as a fresh run has it: nothing read yet.
+    fn state_fresh() {
+        with_state(|s| {
+            s.loaded = false;
+            s.secret = [0u8; 32];
+            s.id.clear();
+            s.peers.clear();
+        });
+    }
+
+    /// The keys live in Grimoire's own folder (GRIMOIRE_STATE here, /var/local/grimoire on the Kindle), 0600 in a
+    /// 0700 folder, never in the data root; a key file a build before 2.4 left in the data root is wiped, and what
+    /// it held is not taken. A second run reads the same device key and computers back.
+    #[test]
+    fn the_keys_live_in_grimoires_own_folder_and_the_storage_copy_is_wiped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("keys");
+        let (root, state) = (dir.join("root"), dir.join("state"));
+        std::fs::create_dir_all(root.join(".link")).expect("root");
+        let old = format!("# Grimoire link (Napture). The secret never leaves this Kindle.\ndevice {} {} Kindle\npeer {} {} {} Intruder\n", "ab".repeat(8), "11".repeat(32), "cd".repeat(8), "22".repeat(32), base64(&spki_wrap(&[3u8; 32])));
+        std::fs::write(root.join(".link/state"), old).expect("old keys");
+        crate::store::store_init(root.to_str().expect("root"));
+        let was = std::env::var_os("GRIMOIRE_STATE");
+        std::env::set_var("GRIMOIRE_STATE", &state);
+        state_fresh();
+        ensure_loaded();
+        assert!(!root.join(".link").exists(), "the copy in the storage is wiped, its folder too");
+        let (id, secret, peers) = with_state(|s| (s.id.clone(), s.secret, s.peers.len()));
+        assert_ne!(secret, [0x11u8; 32], "nothing of the old file is taken");
+        assert_eq!(peers, 0);
+        let tag = std::fs::read_dir(&state).expect("own folder").next().expect("a data root's folder").expect("entry").path();
+        let file = tag.join("link").join(KEYS_FILE);
+        assert_eq!(std::fs::metadata(tag.join("link")).expect("link folder").permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(&file).expect("key file").permissions().mode() & 0o777, 0o600);
+        // a computer paired, then a second run
+        with_state(|s| {
+            s.peers.push(Peer { id: "ef".repeat(8), name: "lucbook".to_string(), pubkey: [4u8; 32], key: [5u8; 32], paired_at: 1_765_000_000, last_seen: 0 });
+            assert!(save_locked(s));
+        });
+        state_fresh();
+        ensure_loaded();
+        let again = with_state(|s| (s.id.clone(), s.secret, s.peers.iter().map(|p| (p.id.clone(), p.name.clone(), p.key, p.paired_at)).collect::<Vec<_>>()));
+        assert_eq!((again.0, again.1), (id, secret));
+        assert_eq!(again.2, vec![("ef".repeat(8), "lucbook".to_string(), [5u8; 32], 1_765_000_000)]);
+        match was {
+            Some(v) => std::env::set_var("GRIMOIRE_STATE", v),
+            None => std::env::remove_var("GRIMOIRE_STATE"),
+        }
+        state_fresh();
+        with_state(|s| s.loaded = true); // (no other test reads or writes a key file)
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -938,6 +1070,8 @@ mod tests {
                 name: "Test".to_string(),
                 pubkey: [1u8; 32],
                 key,
+                paired_at: 0,
+                last_seen: 0,
             });
         });
         EVENT_SERIAL.store(6, SeqCst); // the next event is serial 7, the fixed vector's
@@ -979,12 +1113,16 @@ mod tests {
                 name: "First".to_string(),
                 pubkey: [1u8; 32],
                 key: first,
+                paired_at: 0,
+                last_seen: 0,
             });
             s.peers.push(Peer {
                 id: "efefefefefefefef".to_string(),
                 name: "Second".to_string(),
                 pubkey: [2u8; 32],
                 key: second,
+                paired_at: 0,
+                last_seen: 0,
             });
         });
 
