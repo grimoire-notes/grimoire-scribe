@@ -4810,8 +4810,8 @@ closes both as Grimoire exits.
 Pairing starts on the Kindle: `POST /link/pair/begin` is taken only while the pairing card is open
 (`link::pair_card_open`), and a pairing request carrying `Origin` or a `Sec-Fetch-*` header is refused as a web
 page's (Napture's client sends neither). The card's six-digit code is made as the card opens and stays the card's
-until it ends; it is shown on the Kindle's card only, never in a toast or the log, which say "Linked to <name>"
-once a computer pairs. Five wrong codes end the card and lock pairing for 30 s, as Share's codes do
+until it ends; it is shown on the Kindle's card only, never in a toast or the log, and the link keeps nothing for a
+toast at all (the card says which computer paired). Five wrong codes end the card and lock pairing for 30 s, as Share's codes do
 (`CARD_MISSES`, `PAIR_LOCK_MS`). Codes and signatures are compared over every byte (`same_bytes`). The
 announcement names the device by the platform's own name for it (`sys_device_name`).
 

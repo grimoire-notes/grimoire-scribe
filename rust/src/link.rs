@@ -105,8 +105,6 @@ struct State {
     seen_floor: i64,
     /// a paired computer's ask to watch Live view, on the Kindle until it is answered (live_pending)
     watch: Option<WatchAsk>,
-    /// what the app should toast next ("Linked to <name>"; never a code)
-    notice: Option<String>,
     loaded: bool,
 }
 
@@ -140,7 +138,6 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
             seen: Vec::new(),
             seen_floor: i64::MIN,
             watch: None,
-            notice: None,
             loaded: false,
         });
     }
@@ -789,9 +786,6 @@ fn pair_finish_at(session: &str, code: &str, client_id: &str, client_pub_b64: &s
             s.peers = kept;
             return Err(PairRefused::NoCard);
         }
-        // TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
-        // ("Linked to lucbook").
-        s.notice = Some(format!("{} {}", tr("Linked to"), peer.name));
         s.card.paired = Some(peer.name);
         s.card.asked = None;
         s.card.code = [0u8; 6];
@@ -812,17 +806,6 @@ fn pair_finish_at(session: &str, code: &str, client_id: &str, client_pub_b64: &s
             Err(why)
         }
     }
-}
-
-/// The link went off (Settings, or the server's owner released): the card closes.
-pub fn pair_cancel() {
-    pair_card_close();
-    with_state(|s| s.notice = None);
-}
-
-/// What the app should toast, once ("Linked to <name>"; never a code: the code is on the card alone).
-pub fn take_notice() -> Option<String> {
-    with_state(|s| s.notice.take())
 }
 
 // --- The paired computers: the Kindle's list, and Forget ---------------------
@@ -1494,7 +1477,6 @@ mod tests {
         assert_eq!(pair_card_state(5000).phase, PairPhase::Paired { name: "lucbook".to_string() });
         assert_eq!(with_state(|s| s.peers.iter().map(|p| p.id.clone()).collect::<Vec<_>>()), vec![id.clone()]);
         assert_eq!(pair_begin_at(&id, "lucbook", &public, 6000), Err(PairRefused::NoCard), "the card is done");
-        assert!(take_notice().is_some_and(|n| !n.chars().any(|c| c.is_ascii_digit())), "the toast carries no code");
         pair_card_close();
         assert_eq!(pair_card_state(7000).phase, PairPhase::Ended);
         // a card left open ends by itself

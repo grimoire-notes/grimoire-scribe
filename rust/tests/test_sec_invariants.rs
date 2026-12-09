@@ -1427,10 +1427,10 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     let lock = "Five wrong codes end the card and lock pairing for 30 s, as Share's codes do";
     told_on(&mut fails, DESIGN, lock, LINK, "const CARD_MISSES: u32 = 5;");
     told_on(&mut fails, DESIGN, lock, LINK, "const PAIR_LOCK_MS: u32 = 30_000;");
-    let shown = "never in a toast or the log, which say \"Linked to <name>\" once a computer pairs";
-    told_on(&mut fails, DESIGN, shown, LINK, r#"s.notice = Some(format!("{} {}", tr("Linked to"), peer.name));"#);
-    if code(LINK).matches("s.notice = Some(").count() != 1 {
-        fails.push("rust/src/link.rs sets its toast in more than one place, and DESIGN.md says it is \"Linked to <name>\" only".to_string());
+    present(&mut fails, DESIGN, "the link keeps nothing for a toast at all (the card says which computer paired)");
+    for f in [LINK, APP, LINKUI] {
+        gone(&mut fails, f, "take_notice");
+        gone(&mut fails, f, "Linked to");
     }
     for f in [LINK, LINKHTTP, APP] {
         gone(&mut fails, f, "format_code(");

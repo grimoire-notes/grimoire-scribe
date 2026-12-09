@@ -605,7 +605,7 @@ pub fn httpd_restyle(gothic: bool) {
 /// with it), and the routes only owner had stop answering at once.
 pub fn httpd_release(owner: u32) {
     if owner & HTTPD_LINK != 0 {
-        crate::link::pair_cancel();
+        crate::link::pair_card_close();
         // (a PDF a paired computer is sending is the link's: it goes with it, and so does one that waits for a yes)
         if upload_is_link() {
             upload_end(UploadEnd::LinkOff);
