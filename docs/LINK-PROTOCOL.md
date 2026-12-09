@@ -33,8 +33,8 @@ Contents:
 17. Known limits
 
 "The Kindle" means the device that runs Grimoire. "The computer" means the paired desktop app. "Must" marks a
-rule a conforming side follows without exception. "OWNER:" marks a product choice this document makes
-conservatively and leaves to the project owner.
+rule a conforming side follows without exception. "Chosen:" marks a product choice made for this version, which
+a later version may change without changing the protocol.
 
 ## 1. Overview, goals and threat model
 
@@ -296,7 +296,10 @@ tell its user to update Grimoire on it (section 16.2). It never pairs with such 
   that the comparison stays the user's own act.
 - With the card closed, every pairing route answers `403 no-card` and changes nothing, except the after-pairing
   answers of section 5.2.
-- OWNER: the card's wording, including which Napture version it names as needed.
+- Chosen: the card's wording. While it waits: "On your computer, open Napture and pair with this Kindle. A number
+  shows here and on the computer." Beside the number: "Pair with <the computer's name>? Confirm only if the
+  computer shows the same number.", with Confirm and Cancel. It names no Napture version: a computer too old for
+  this Kindle is told so by section 16.1.
 
 ### 5.2 Messages
 
@@ -540,8 +543,8 @@ temporary file), which holds that link's X25519 secret and every 2.4 link key, a
 not carried over: computers pair again (section 16.3). A device backup of USB storage taken while a pre-2.4 build
 was paired holds that build's keys; Forget on the computer side and pairing again makes them worthless.
 
-OWNER: whether the Link to Napture row shows a one-time note that computers paired before this version must pair
-again.
+Chosen: the Link to Napture row shows a one-time note, "Link to Napture: pair computers again", from the start that
+deleted the 2.4 files until the row or Pair a computer is next used.
 
 ## 7. Sessions
 
@@ -880,7 +883,7 @@ Nothing is written on the Kindle before its user says yes, and nothing is import
 Only the session that made an offer may ask about it, send its body or cancel it. Decline on the Kindle, 120 s
 without an answer, the session ending, Forget, sleep and the row going off all end the transfer; the computer then
 shows that the PDF was not sent, and never offers it again by itself. After 3 declines from one computer within 10
-minutes, that computer's offers answer `busy` for 10 minutes. OWNER: those two numbers.
+minutes, that computer's offers answer `busy` for 10 minutes. Chosen: those two numbers.
 
 ### 9.7 Live view: `/link/v2/live/start`, `/link/v2/live/stop`
 
@@ -930,8 +933,8 @@ last viewer left.
 
 **On the Kindle, while a computer watches:** a mark that names the computer and has a Stop that ends the link's
 Live view, drawn over menus too, distinct from Share's chip. A link viewer does not keep the Kindle awake for more
-than 10 minutes without local input; after that the Kindle sleeps as usual, which ends Live view. OWNER: the mark's
-design, and the 10 minutes.
+than 10 minutes without local input; after that the Kindle sleeps as usual, which ends Live view. Chosen: the mark
+is a bar at the top of the screen, "<the computer's name> is watching", with Stop; and the 10 minutes.
 
 **Rules that hold unchanged.** Live view's privacy rules: while the Kindle shows a pairing card (Share's or the
 link's), its passcode, or any other screen Live view keeps private, the streams carry only the state frame and
@@ -1061,7 +1064,10 @@ generic multiplication, once per pairing or session start, and only after a star
 On the armv7 Kindle build, `aes` uses its constant-time fixsliced software backend and `polyval` its 32-bit
 software backend: several times slower per byte than the earlier draft's ChaCha20-Poly1305. Renders seal in
 children; the one stream the main process opens is a PDF body, and section 9.6 caps it at two records per
-main-loop pass. Measure both on the device before release.
+main-loop pass. Measure both on the device before release. On an aarch64 development machine, with its AES and
+carry-less multiply instructions, the Kindle's sealer and opener move 16 MiB in records of 65536 bytes at about
+250 MiB/s each way (seal 254 to 265, open 222 to 263 over three runs; the test profile, opt-level 1 with debug
+assertions; `test_link_vectors`, `sealing_and_opening_speed_is_printed`, prints the figure).
 
 The link moves from x25519-dalek 2.0.1 (pinned now, with an advisory ignored in `deny.toml`) to 3.0.0 with
 curve25519-dalek 5.1.0, which carries that advisory's fix. That move can land from 2026-12-13. With it,
