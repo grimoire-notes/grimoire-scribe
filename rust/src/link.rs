@@ -483,7 +483,8 @@ fn cores_off() {
 }
 
 /// In a forked child, right after the fork (childcaps.rs's child_caps_apply, which every child that runs on
-/// without an exec calls: Share's renders, Live view's viewers, the background jobs): this copy of the link's
+/// without an exec calls: Share's renders, Live view's viewers, the background jobs; bluetooth.rs's request
+/// child calls it itself; every other child execs at once, and test_sec_invariants lists them): this copy of the link's
 /// secrets is zeroed, so nothing a child parses (a notebook, a PDF, a viewer's socket) can read them out of its
 /// memory. No child signs or checks a request (a link render is checked in the UI process before it is queued),
 /// and none reads the key file again.

@@ -4828,7 +4828,9 @@ and renamed, never in the data root the computer sees over USB. A key file a bui
 and each computer pairs again. A computer's build with no folder of its own (`GRIMOIRE_STATE` unset) keeps the
 file under its data root, 0600 in 0700. No forked child keeps the keys: `child_caps_apply` zeroes them in every
 child that runs on without an exec (`link::wipe_in_child`), and the process that holds them makes no core file
-(`RLIMIT_CORE` 0, as the sandbox's workers have it).
+(`RLIMIT_CORE` 0, as the sandbox's workers have it). Bluetooth's request child, which makes one HTTP request and
+never execs, calls `link::wipe_in_child` itself; every other fork's child execs at once. test_sec_invariants lists
+every fork in rust/src with what its child does, and fails on a fork it does not list.
 
 A signed request's nonce is refused for as long as its time is taken (300 s either way): the list holds up to
 4096 of them (`SEEN_MAX`), and should more come, the oldest goes and no request signed at or before its time is

@@ -1456,6 +1456,7 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     if !first(CHILDCAPS, "pub fn child_caps_apply(", "pub fn child_caps_apply(margin: u64) -> ChildCaps { crate::link::wipe_in_child();") {
         fails.push(format!("DESIGN.md says \"{child}\", and rust/src/childcaps.rs's child_caps_apply no longer starts with it: the first is to follow"));
     }
+    present(&mut fails, DESIGN, "test_sec_invariants lists every fork in rust/src with what its child does, and fails on a fork it does not list");
     told_on(&mut fails, DESIGN, "the process that holds them makes no core file", LINK, "if libc::getrlimit(libc::RLIMIT_CORE, &mut was) == 0 && was.rlim_cur != 0 {");
     told_on(&mut fails, DESIGN, "the process that holds them makes no core file", LINK, "fn ensure_loaded() { if with_state(|s| std::mem::replace(&mut s.loaded, true)) { return; } cores_off();");
     // no screenshot route
@@ -1581,4 +1582,89 @@ fn the_links_kindle_side_is_told_as_it_is() {
         Some(_) => {}
     }
     none_failed(&fails, "the link's Kindle side");
+}
+
+/// The rust/src files, read now (a fork added anywhere is seen): (the path under rust/src, its text).
+fn src_files() -> Vec<(String, &'static str)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).expect("rust/src").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut paths = Vec::new();
+    walk(&src, &mut paths);
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|p| {
+            let name = p.strip_prefix(&src).expect("under src").to_string_lossy().replace('\\', "/");
+            let text: &'static str = Box::leak(std::fs::read_to_string(&p).expect("read").into_boxed_str());
+            (name, text)
+        })
+        .collect()
+}
+
+/// Every fork in rust/src, with what its child does: one that runs on in Grimoire's code zeroes the link's secrets
+/// (link::wipe_in_child, which child_caps_apply calls first), one that execs does so at once, keeping nothing past
+/// the exec. A fork in a function not listed here fails, so a new child is read for this before it lands; so does a
+/// listed one whose child no longer does what it is listed for.
+#[test]
+fn every_forked_child_wipes_the_links_secrets_or_execs() {
+    // (the file under rust/src, the function holding the fork, how many forks it holds, what its child does: each
+    // a function and what its code holds)
+    let sites: &[(&str, &str, usize, &[(&str, &str)])] = &[
+        ("bgjob.rs", "pub fn bg_detach_rest(", 1, &[("pub fn bg_detach_rest(", "child_caps_apply(")]),
+        ("bgjob.rs", "fn start_job(", 1, &[("fn start_job(", "child_caps_apply(")]),
+        ("live.rs", "fn take_viewer(", 1, &[("fn take_viewer(", "child_caps_apply(")]),
+        ("httpd.rs", "fn start_renders(", 1, &[("fn start_renders(", "serve_in_child(next, &t);"), ("fn serve_in_child(", "child_caps_apply(")]),
+        ("bluetooth.rs", "fn spawn(j: usize)", 1, &[("fn request_child(", "-> ! { crate::link::wipe_in_child();"), ("fn run_script(", "libc::execl(")]),
+        ("input_evdev.rs", "fn powerd_start(", 1, &[("fn powerd_start(", "libc::execlp(")]),
+        ("light_kindle.rs", "fn run_bg(", 2, &[("fn run_bg(", "libc::execl(")]),
+        ("light_kindle.rs", "fn run_line(", 1, &[("fn run_line(", "libc::execl(")]),
+        ("sandbox.rs", "pub fn spawn(kind: WorkKind", 1, &[("pub fn spawn(kind: WorkKind", "libc::execve(")]),
+        ("update.rs", "pub fn update_check(", 1, &[("pub fn update_check(", "libc::execl(")]),
+        ("widgetpkg.rs", "pub fn start(url: &str", 1, &[("pub fn start(url: &str", "libc::execvp(")]),
+    ];
+    // (a call of fork itself, libc's or any other path's, never a name that ends in it)
+    let forks = |text: &str| text.match_indices("fork()").filter(|(i, _)| !text[..*i].ends_with(|c: char| c.is_alphanumeric() || c == '_')).count();
+    let mut fails = Vec::new();
+    let files = src_files();
+    for (name, text) in &files {
+        let f: File = (Box::leak(format!("rust/src/{name}").into_boxed_str()), text);
+        let total = forks(&code(f));
+        let mut listed = 0;
+        for &(_, sig, n, does) in sites.iter().filter(|s| s.0 == name.as_str()) {
+            match code_of(f, sig) {
+                Some(c) if forks(&c) == n => listed += n,
+                Some(c) => fails.push(format!("{}'s {sig} holds {} fork(s), listed with {n}", f.0, forks(&c))),
+                None => fails.push(format!("{} has no {sig} any more: its fork is to be listed as it is now", f.0)),
+            }
+            for &(at, holds) in does {
+                if !code_of(f, at).is_some_and(|c| c.contains(holds)) {
+                    fails.push(format!("{}'s {at} no longer holds {holds}: its child is to be read again (wipe the link's secrets, or exec at once)", f.0));
+                }
+            }
+        }
+        if total != listed {
+            fails.push(format!(
+                "{} forks {total} time(s), {listed} of them listed here: a child that runs on calls link::wipe_in_child (child_caps_apply does, first), one that does not execs at once; list it with what it does",
+                f.0
+            ));
+        }
+    }
+    for &(file, ..) in sites {
+        if !files.iter().any(|(name, _)| name == file) {
+            fails.push(format!("rust/src/{file} is gone: its fork is to be listed where it is now"));
+        }
+    }
+    if !code_of(CHILDCAPS, "pub fn child_caps_apply(").is_some_and(|c| c.starts_with("pub fn child_caps_apply(margin: u64) -> ChildCaps { crate::link::wipe_in_child();")) {
+        fails.push("rust/src/childcaps.rs's child_caps_apply no longer wipes the link's secrets first".to_string());
+    }
+    none_failed(&fails, "every forked child wipes the link's secrets or execs");
 }
