@@ -426,12 +426,11 @@ fn owners() -> u32 {
 fn cur_fd() -> i32 {
     with(|s| s.cl[s.cur].fd)
 }
-/// g_cur->req: the request as it came, its body's bytes too
+/// g_cur->req, as the C string it is: every route reads its request line and headers from this, and none
+/// reads a byte after a NUL. The two uploads, whose bodies may hold any byte, read their connection's whole
+/// buffer themselves (route_upload, route_link_send).
 fn cur_req() -> Vec<u8> {
-    // The request as it came, body included: a PDF's bytes are binary, and cutting the copy at the
-    // first NUL would drop the body bytes that came in with the head (`route_link_send` takes them
-    // from here, and they are gone from the socket already).
-    with(|s| s.cl[s.cur].req[..s.cl[s.cur].reqlen].to_vec())
+    with(|s| cbytes(&s.cl[s.cur].req[..s.cl[s.cur].reqlen]).to_vec())
 }
 
 fn reap_children() {
@@ -2560,10 +2559,13 @@ fn route_upload(c: usize) {
 /// but with no question on the Kindle: the signature already says who sent it (linkhttp::send_head
 /// checks the head). The signature covers the body's SHA-256, claimed in `X-Grimoire-Body-Sha256`;
 /// the streamed bytes are hashed as they are written and compared with it before the file is kept.
-fn route_link_send(c: usize, req: &[u8]) {
+fn route_link_send(c: usize) {
     use crate::fsview::fsview_room_for;
     use crate::upload::{free_bytes, Part};
-    let Some(linkhttp::SendHead { hl, len, claimed, name }) = linkhttp::send_head(req) else { return };
+    // (the connection's whole buffer, as route_upload reads it: the body's first bytes may have come with the
+    // head, and a NUL among them is a byte of the PDF)
+    let req = with(|s| s.cl[c].req[..s.cl[c].reqlen].to_vec());
+    let Some(linkhttp::SendHead { hl, len, claimed, name }) = linkhttp::send_head(&req) else { return };
     if upload_state() != UploadState::None {
         return respond_text(409, "another PDF is being sent");
     }
@@ -3106,7 +3108,7 @@ fn handle_request(c: usize) {
     }
     // A PDF for the library: its body is streamed into import/ as Share's uploads are.
     if method == b"POST" && path == b"/link/send" {
-        return route_link_send(c, &req);
+        return route_link_send(c);
     }
     // The link's pairing and unlink are POSTs; their data is in the query, so the small-request
     // path is enough and no body has to be read here.
@@ -3932,6 +3934,24 @@ mod tests {
             let out = with(|s| s.cl[0].out.data.clone());
             assert!(out.starts_with(b"HTTP/1.0 500 "), "{raw}: {}", String::from_utf8_lossy(&out));
         }
+        state_reset();
+    }
+
+    /// Every route reads the request as the C string it is: a header after a NUL is no header (here a second Host
+    /// that would be refused, or a Cookie), whatever bytes follow it in the buffer.
+    #[test]
+    fn a_route_reads_the_request_up_to_its_first_nul() {
+        let req = b"GET /live HTTP/1.1\r\nHost: 10.0.0.2:8765\r\n\0Host: evil.example\r\nCookie: grimoire_session=x\r\n\r\n";
+        with(|s| {
+            s.cur = 0;
+            s.cl[0] = Client { st: ClientState::Reading, fd: -1, ..Client::new() };
+            s.cl[0].req[..req.len()].copy_from_slice(req);
+            s.cl[0].reqlen = req.len();
+        });
+        let seen = cur_req();
+        assert_eq!(seen, b"GET /live HTTP/1.1\r\nHost: 10.0.0.2:8765\r\n");
+        assert!(host_ok(&seen));
+        assert_eq!(header_get(&seen, "Cookie", 1024), None);
         state_reset();
     }
 
