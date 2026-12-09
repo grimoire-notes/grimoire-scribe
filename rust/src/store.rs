@@ -6556,7 +6556,6 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_int(&mut b, "sleep_mode", s.sleep_mode);
     put_int(&mut b, "sleep_minutes", s.sleep_minutes);
     put_int(&mut b, "http_port", s.http_port);
-    put_int(&mut b, "link_on", s.link_on as i32);
     put_int(&mut b, "passcode_told", s.passcode_told as i32);
     put_int(&mut b, "eraser_mode", s.eraser_mode);
     put_int(&mut b, "white", s.white as i32);
@@ -6707,6 +6706,8 @@ pub fn settings_save(s: &Settings) -> i32 {
     // 2.4: the Highlighter's tip (#400), a line only away from its own edge.
     let tip = HIGHLIGHTER_TIP_NAMES[(s.highlighter_tip as usize).min(HIGHLIGHTER_TIP_NAMES.len() - 1)];
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
+    // 2.4: Link to Napture (link.rs), a line only when it is on: a new key goes after the older ones.
+    put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());
