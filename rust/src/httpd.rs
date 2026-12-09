@@ -28,6 +28,8 @@
 //!   POST /link/pair/begin         starts a pairing with a computer running Napture: shows a code here
 //!                                 and answers a session (link.rs; Settings > Link to Napture)
 //!   POST /link/pair/finish        the code, checked, becomes a stored key for that computer
+//!   GET /link/ping?c=             an address's proof that it holds a pairing key (signed): a
+//!                                 computer checks a newly discovered address with it
 //!   GET /link/manifest            the notebooks a paired computer may read (signed)
 //!   GET /link/notebook/<id>/thumb.png        its cover (signed)
 //!   GET /link/notebook/<id>/page/<n>.png     one page (signed)
@@ -2416,6 +2418,25 @@ fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method:
         return respond_text(401, "unauthorized");
     }
 
+    if path == b"/link/ping" {
+        // A computer that found this address by discovery asks it to prove the pairing key before
+        // sending its signed requests here: the announcement's public key alone proves nothing.
+        if method != b"GET" {
+            return respond_text(400, "GET only");
+        }
+        let Some(challenge) = query_get(query, "c", 80) else {
+            return respond_text(400, "challenge required");
+        };
+        let challenge = String::from_utf8_lossy(&challenge).into_owned();
+        let Some(proof) = crate::link::host_proof(&peer, &challenge) else {
+            return respond_text(400, "bad challenge");
+        };
+        let mut b = Buf::default();
+        buf_printf!(&mut b, "{\"proof\":\"%s\"}", proof.as_str());
+        respond_json(&b);
+        buf_free(&mut b);
+        return;
+    }
     if path == b"/link/manifest" {
         link_manifest();
         return;
@@ -2504,6 +2525,29 @@ fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method:
         buf_free(&mut b);
         return;
     }
+    if let Some(rest) = path.strip_prefix(b"/link/folder/") {
+        // `/link/folder/<the folder's path, percent-encoded>/face.png`: its card's icon, drawn exactly as
+        // the Library draws it (the plain folder for one with no icon; a picture's preview is the
+        // Library's to make, so a folder with a picture shows the plain folder here).
+        if let Some(enc) = rest.strip_suffix(b"/face.png") {
+            let name = String::from_utf8_lossy(&url_decode(enc)).into_owned();
+            // A folder path is text from the library: bounded, and with no control bytes in it.
+            if name.is_empty() || name.len() > 256 || name.bytes().any(|b| b < 0x20 || b == 0x7f) {
+                return respond_text(400, "bad folder");
+            }
+            let icon = crate::store::store_folder_look(&name).icon;
+            if let Some(canvas) = crate::library::folder_icon_canvas(&icon, 360, 480) {
+                if let Some(png) = png_to_mem(&canvas) {
+                    let mut b = Buf::default();
+                    buf_append(&mut b, &png);
+                    respond(200, "image/png", &b, None);
+                    buf_free(&mut b);
+                    return;
+                }
+            }
+            return respond_text(500, "encode failed");
+        }
+    }
     if let Some(rest) = path.strip_prefix(b"/link/notebook/") {
         return link_notebook(rest);
     }
@@ -2515,6 +2559,11 @@ fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method:
 fn link_manifest() {
     let mut nbs: Vec<NotebookInfo> = Vec::new();
     store_list(&mut nbs);
+    // Every folder, not only the ones a notebook names: the Kindle's home shows empty ones too, and
+    // each carries the icon folder-looks.ini gives it.
+    let mut folders: Vec<String> = Vec::new();
+    crate::store::store_list_folders_from(&nbs, &mut folders);
+    let looks = crate::store::store_folder_looks();
     let mut revision: i64 = 0;
     for nb in &nbs {
         revision = revision.max(nb.modified);
@@ -2538,6 +2587,20 @@ fn link_manifest() {
         buf_printf!(&mut b, ",\"folder\":");
         json_str(&mut b, nb.folder.as_bytes());
         buf_printf!(&mut b, ",\"pageCount\":%d,\"updatedAt\":%lld}", nb.npages(), nb.modified);
+    }
+    buf_printf!(&mut b, "],\"folders\":[");
+    for (i, f) in folders.iter().enumerate() {
+        if i > 0 {
+            buf_printf!(&mut b, ",");
+        }
+        let look = looks.iter().find(|(path, _)| path == f).map(|(_, look)| look.clone()).unwrap_or_default();
+        buf_printf!(&mut b, "{\"path\":");
+        json_str(&mut b, f.as_bytes());
+        buf_printf!(&mut b, ",\"icon\":");
+        json_str(&mut b, look.icon.as_bytes());
+        buf_printf!(&mut b, ",\"picture\":");
+        json_str(&mut b, look.picture.as_bytes());
+        buf_printf!(&mut b, "}");
     }
     buf_printf!(&mut b, "]}");
     respond(200, "application/json", &b, None);

@@ -17,6 +17,8 @@
 //!   cannot complete the pairing even though the network is plain HTTP.
 //! * Signed requests carry `X-Grimoire-Id`, `X-Grimoire-Ts`, `X-Grimoire-Nonce` and
 //!   `X-Grimoire-Sig` over the method, the path, the timestamp, the nonce and the body's SHA-256.
+//! * When the Library changes, a signed UDP event goes to the paired computers, so their shelf
+//!   reads the new listing at once instead of waiting for its poll.
 //!
 //! The server side lives in httpd.rs (`HTTPD_LINK`, `/link/*`); this module owns the keys, pairs,
 //! pairing state, signatures and the discovery thread. There is no relay here: across networks the
@@ -39,6 +41,14 @@ const PAIR_LIFETIME_S: i64 = 300;
 const CLOCK_SKEW_S: i64 = 300;
 /// Nonces remembered for replay refusal; an entry older than CLOCK_SKEW_S is dropped.
 const SEEN_MAX: usize = 256;
+/// Wrong codes a pending pairing takes before it is thrown away: six digits guessed one by one
+/// would otherwise fall in a few minutes.
+const PAIR_ATTEMPTS: u32 = 5;
+/// A change in the Library is sent to the paired computers as this datagram.
+const EVENT_PREFIX: &str = "GRIMOIRE-LINK-EVENT/1 ";
+/// Autosave can change the Library every couple of seconds; one signal per burst is enough, and
+/// the last change in the burst is still sent when it ends.
+const EVENT_MIN_MS: u32 = 800;
 
 /// One paired computer.
 #[derive(Clone)]
@@ -59,6 +69,8 @@ struct Pending {
     client_name: String,
     client_pub: [u8; 32],
     expires: i64,
+    /// wrong codes tried so far
+    attempts: u32,
 }
 
 struct State {
@@ -68,6 +80,9 @@ struct State {
     name: String,
     peers: Vec<Peer>,
     pending: Option<Pending>,
+    /// this run's name for a stream of change events: a restart starts a new one, so the computer
+    /// does not take the counter going back to 1 for a replay
+    event_boot: String,
     /// (nonce, when it was used), oldest first
     seen: Vec<(String, i64)>,
     /// what the app should toast next (the pairing code)
@@ -101,6 +116,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
             name: "Kindle Scribe".to_string(),
             peers: Vec::new(),
             pending: None,
+            event_boot: hex(&random_bytes(8).unwrap_or_else(|| vec![0x5a; 8])),
             seen: Vec::new(),
             notice: None,
             loaded: false,
@@ -243,6 +259,18 @@ fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 
 fn hmac_hex(key: &[u8], parts: &[&[u8]]) -> String {
     hex(&hmac(key, parts))
+}
+
+/// Equality that inspects every byte: a signature check does not say where it first differed.
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for i in 0..a.len() {
+        diff |= a[i] ^ b[i];
+    }
+    diff == 0
 }
 
 /// HKDF-SHA256 (RFC 5869) for one 32-byte output, as Napture's crypto.hkdfSync does it.
@@ -421,6 +449,7 @@ pub fn pair_begin(client_id: &str, client_name: &str, client_pub_b64: &str) -> O
             client_name: name,
             client_pub: client_key,
             expires: now_s() + PAIR_LIFETIME_S,
+            attempts: 0,
         });
         s.notice = Some(format!(
             "{} {}",
@@ -449,14 +478,15 @@ pub fn pair_finish(
     let public_b64 = base64(&spki_wrap(&public));
 
     let mut proof = String::new();
+    let mut exhausted = false;
     let ok = with_state(|s| {
-        let Some(pending) = s.pending.as_ref() else { return false };
-        if pending.session != session
-            || pending.code != code.trim()
-            || pending.client_id != client_id
-            || pending.client_pub != client_key
-            || now_s() > pending.expires
-        {
+        let Some(pending) = s.pending.as_mut() else { return false };
+        if pending.session != session || now_s() > pending.expires {
+            return false;
+        }
+        if pending.code != code.trim() || pending.client_id != client_id || pending.client_pub != client_key {
+            pending.attempts = pending.attempts.saturating_add(1);
+            exhausted = pending.attempts >= PAIR_ATTEMPTS;
             return false;
         }
         let Some(shared) = x25519_shared(&secret, &client_key) else { return false };
@@ -481,6 +511,11 @@ pub fn pair_finish(
         true
     });
     if !ok {
+        if exhausted {
+            // A new code has to be shown on the Kindle; guesses against this one stop here.
+            with_state(|s| s.pending = None);
+            qlog!("link: pairing cancelled after too many wrong codes");
+        }
         return None;
     }
     qlog!("link: a computer paired");
@@ -508,6 +543,22 @@ pub fn unlink(peer_id: &str) {
         save_locked(s);
     });
     qlog!("link: a computer was unlinked");
+}
+
+/// The answer a computer checks before trusting a newly discovered address: only a host with the
+/// pairing key can produce it, so a spoofed announcement cannot draw signed requests elsewhere.
+pub fn host_proof(peer_id: &str, challenge: &str) -> Option<String> {
+    ensure_loaded();
+    if challenge.is_empty()
+        || challenge.len() > 64
+        || !challenge.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    with_state(|s| {
+        let peer = s.peers.iter().find(|p| p.id == peer_id)?;
+        Some(hmac_hex(&peer.key, &[b"grimoire-host-v1:", challenge.as_bytes()]))
+    })
 }
 
 /// Whether any computer is paired (for the settings row's summary, if it wants one).
@@ -573,7 +624,7 @@ pub fn verify_signature_hash(
         ))
     });
     let Some(expected) = expected else { return false };
-    if expected.as_bytes() != signature {
+    if !same_bytes(expected.as_bytes(), signature) {
         return false;
     }
     with_state(|s| {
@@ -753,6 +804,60 @@ fn stop_discovery() {
     DISCOVERY.store(false, SeqCst);
 }
 
+/// When the Library last changed, as the link saw it; the discovery thread compares it with what
+/// it has sent.
+static SENT_GENERATION: AtomicU32 = AtomicU32::new(1);
+static LAST_EVENT_MS: AtomicU32 = AtomicU32::new(0);
+static EVENT_SERIAL: AtomicU32 = AtomicU32::new(0);
+
+fn event_now_ms() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u32)
+        .unwrap_or(0)
+}
+
+/// Sends one change event to every paired computer, each signed with that computer's link key: the
+/// event's name is public, but only the Kindle that holds a pairing key can ask its shelf to look
+/// again. Returns whether a datagram was handed to the network.
+fn send_library_event(socket: &UdpSocket) -> bool {
+    send_library_event_to(socket, SocketAddr::from((Ipv4Addr::BROADCAST, DISCOVERY_PORT)))
+}
+
+/// The same event to one address (the LAN's broadcast in use; a test's own socket here).
+fn send_library_event_to(socket: &UdpSocket, target: SocketAddr) -> bool {
+    let messages = with_state(|s| {
+        if s.peers.is_empty() {
+            return Vec::new();
+        }
+        let serial = EVENT_SERIAL.fetch_add(1, SeqCst).wrapping_add(1);
+        let signed = format!("grimoire-event-v1:{}:{}:{}", s.id, s.event_boot, serial);
+        s.peers
+            .iter()
+            .map(|peer| {
+                let sig = hmac_hex(&peer.key, &[signed.as_bytes()]);
+                format!(
+                    "{}{{\"v\":{},\"id\":\"{}\",\"boot\":\"{}\",\"serial\":{},\"sig\":\"{}\"}}",
+                    EVENT_PREFIX, PROTOCOL_VERSION, s.id, s.event_boot, serial, sig
+                )
+            })
+            .collect::<Vec<String>>()
+    });
+    if messages.is_empty() {
+        return false;
+    }
+    // Sent twice: UDP may drop one, and the computer ignores a duplicate.
+    let mut sent = false;
+    for _ in 0..2 {
+        for message in &messages {
+            if socket.send_to(message.as_bytes(), target).is_ok() {
+                sent = true;
+            }
+        }
+    }
+    sent
+}
+
 fn discovery_loop() {
     let socket = match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
         Ok(socket) => socket,
@@ -786,6 +891,19 @@ fn discovery_loop() {
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {}
                 _ => break,
             },
+        }
+        // A change in the Library goes to the paired computers now, not at their shelf's next
+        // poll. A burst is coalesced, but the end of it is still sent.
+        let generation = crate::store::library_generation();
+        if generation != SENT_GENERATION.load(SeqCst) {
+            let now = event_now_ms();
+            let last = LAST_EVENT_MS.load(SeqCst);
+            if last == 0 || now.wrapping_sub(last) >= EVENT_MIN_MS {
+                if send_library_event(&socket) {
+                    SENT_GENERATION.store(generation, SeqCst);
+                    LAST_EVENT_MS.store(now, SeqCst);
+                }
+            }
         }
     }
 }
@@ -892,6 +1010,158 @@ mod tests {
         assert!(live_idle(1_001 + LIVE_NONE_MS));
         live_forgotten();
         assert!(!live_idle(1_002 + LIVE_NONE_MS));
+    }
+
+    /// The wire format the computer reads: the Kindle's id, the run's boot and the counter are
+    /// signed with that computer's link key, so an event cannot be forged or replayed as newer.
+    #[test]
+    fn change_events_carry_the_link_keys_signature() {
+        let key = [7u8; 32];
+        with_state(|s| {
+            s.id = "abababababababab".to_string();
+            s.event_boot = "0123456789abcdef".to_string();
+            s.peers.clear();
+            s.peers.push(Peer {
+                id: "cdcdcdcdcdcdcdcd".to_string(),
+                name: "Test".to_string(),
+                pubkey: [1u8; 32],
+                key,
+            });
+        });
+        EVENT_SERIAL.store(6, SeqCst); // the next event is serial 7, the fixed vector's
+
+        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
+        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("timeout");
+        assert!(send_library_event_to(
+            &sender,
+            receiver.local_addr().expect("address")
+        ));
+
+        let mut buf = [0u8; 2048];
+        let (n, _) = receiver.recv_from(&mut buf).expect("an event");
+        let text = std::str::from_utf8(&buf[..n]).expect("utf-8");
+        assert!(text.starts_with(EVENT_PREFIX));
+        let body = &text[EVENT_PREFIX.len()..];
+        assert!(body.contains("\"id\":\"abababababababab\""));
+        assert!(body.contains("\"boot\":\"0123456789abcdef\""));
+        assert!(body.contains("\"serial\":7"));
+
+        // The HMAC is Napture's: hmac-sha256(key, "grimoire-event-v1:<id>:<boot>:<serial>").
+        // The literal is Node's own result for this key and text, so the two sides agree on it.
+        let at = body.find("\"sig\":\"").expect("signature") + 7;
+        let sig = &body[at..at + 64];
+        assert_eq!(
+            sig,
+            "5f26d0d7de2eaf43b7e5ae28e2e4383cdaf2cf1b47b69ac17507b75a0e8cf618"
+        );
+
+        with_state(|s| s.peers.clear());
+    }
+
+    /// Each paired computer has its own link key: one datagram carries a signature only that
+    /// computer can check, so a Kindle event cannot be replayed to another pairing.
+    #[test]
+    fn change_events_are_signed_for_each_paired_computer() {
+        let first = [7u8; 32];
+        let second = [9u8; 32];
+        with_state(|s| {
+            s.id = "abababababababab".to_string();
+            s.event_boot = "0123456789abcdef".to_string();
+            s.peers.clear();
+            s.peers.push(Peer {
+                id: "cdcdcdcdcdcdcdcd".to_string(),
+                name: "First".to_string(),
+                pubkey: [1u8; 32],
+                key: first,
+            });
+            s.peers.push(Peer {
+                id: "efefefefefefefef".to_string(),
+                name: "Second".to_string(),
+                pubkey: [2u8; 32],
+                key: second,
+            });
+        });
+
+        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
+        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("timeout");
+        assert!(send_library_event_to(
+            &sender,
+            receiver.local_addr().expect("address")
+        ));
+
+        // Two peers, each message sent twice.
+        let mut messages = Vec::new();
+        for _ in 0..4 {
+            let mut buf = [0u8; 2048];
+            let (n, _) = receiver.recv_from(&mut buf).expect("an event");
+            messages.push(std::str::from_utf8(&buf[..n]).expect("utf-8").to_string());
+        }
+        assert_eq!(messages.len(), 4);
+
+        // Every datagram names this Kindle and one serial; its signature is the HMAC of that
+        // serial's text under that computer's key. The two keys sign the same text differently.
+        let body = &messages[0][EVENT_PREFIX.len()..];
+        let serial: u32 = body
+            .split("\"serial\":")
+            .nth(1)
+            .expect("serial")
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .expect("number");
+        let text = format!("grimoire-event-v1:abababababababab:0123456789abcdef:{serial}");
+        let sig_of = |m: &str| {
+            let at = m.find("\"sig\":\"").expect("signature") + 7;
+            m[at..at + 64].to_string()
+        };
+        let expected = |key: [u8; 32]| hmac_hex(&key, &[text.as_bytes()]);
+        let first_sig = sig_of(&messages[0]);
+        let second_sig = sig_of(
+            messages
+                .iter()
+                .find(|m| !m.contains(&first_sig))
+                .expect("the second peer's event"),
+        );
+        assert_eq!(first_sig, expected(first));
+        assert_eq!(second_sig, expected(second));
+        assert_ne!(first_sig, second_sig);
+        assert_ne!(first_sig, expected(second));
+
+        with_state(|s| s.peers.clear());
+    }
+
+    /// Nothing is sent, and no serial is used up, when no computer is paired.
+    #[test]
+    fn change_events_need_a_paired_computer() {
+        with_state(|s| s.peers.clear());
+        let serial = EVENT_SERIAL.load(SeqCst);
+        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
+        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
+        receiver
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .expect("timeout");
+
+        assert!(!send_library_event_to(
+            &sender,
+            receiver.local_addr().expect("address")
+        ));
+        assert_eq!(EVENT_SERIAL.load(SeqCst), serial);
+        let mut buf = [0u8; 64];
+        assert!(receiver.recv_from(&mut buf).is_err());
+    }
+
+    #[test]
+    fn signatures_compare_every_byte() {
+        assert!(same_bytes(b"abc", b"abc"));
+        assert!(!same_bytes(b"abc", b"abd"));
+        assert!(!same_bytes(b"abc", b"ab"));
     }
 
     #[test]
