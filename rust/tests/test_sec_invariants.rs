@@ -1469,6 +1469,9 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     let each = "One PDF of each computer waits at a time, 4 at most (`LINK_HELD_MAX`), the oldest asked first";
     told_on(&mut fails, DESIGN, each, HTTPD, "const LINK_HELD_MAX: usize = 4;");
     told_on(&mut fails, DESIGN, each, HTTPD, "with(|s| s.link_held.len() >= LINK_HELD_MAX || s.link_held.iter().any(|h| h.peer_id == peer))");
+    let idle = "but feeds no idle timer as a body coming in does (`httpd_link_receiving`): its question comes up only at a quiet moment";
+    told_on(&mut fails, DESIGN, idle, APP, "if crate::httpd::httpd_link_receiving() { a.last_input = now; }");
+    told_on(&mut fails, DESIGN, idle, HTTPD, "pub fn httpd_link_receiving() -> bool { with(|s| s.upload.st == UploadState::Receiving && s.upload.link.is_some()) }");
     let own = "Each waits closed, under a name of its own in `.cache` (`upload::held_name`), so the next upload, Share's or a computer's, takes nothing of it";
     told_on(&mut fails, DESIGN, own, HTTPD, "if let Err(e) = part.hold_as(slot) {");
     told_on(&mut fails, DESIGN, own, UPLOAD, "unsafe { libc::unlinkat(self.dir.as_raw_fd(), self.name.as_ptr(), 0) };");

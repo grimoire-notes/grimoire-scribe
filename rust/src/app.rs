@@ -2550,9 +2550,11 @@ fn link_tick(a: &mut App, now: u32) {
     // A PDF coming in from the computer is the Kindle being used, by someone who is not at it: the
     // idle timer is fed so the Kindle does not go to sleep half way through the body (a doze there
     // used to leave the send to be answered, on the next wake, as "too slow"), and the server is
-    // kept up until the file is in even if the Kindle was already asleep when it started.
+    // kept up until the file is in, and while it waits for the Kindle's yes, even if the Kindle
+    // was already asleep when it started. A PDF that waits feeds no idle timer: its question
+    // comes up only at a quiet moment (linkui.rs).
     let sending = crate::httpd::httpd_link_upload_busy();
-    if sending {
+    if crate::httpd::httpd_link_receiving() {
         a.last_input = now;
     }
     let active = a.settings.link_on && (!a.asleep || sending);

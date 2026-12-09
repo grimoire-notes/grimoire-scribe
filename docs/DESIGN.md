@@ -4783,8 +4783,9 @@ puts it in import/ for the import, no removes it, and it is removed with no answ
 (`LINK_HELD_MS`), when the link goes off, or when its computer is forgotten. One PDF of each computer waits at a
 time, 4 at most (`LINK_HELD_MAX`), the oldest asked first: a computer's send while its own waits is answered 409.
 Each waits closed, under a name of its own in `.cache` (`upload::held_name`), so the next upload, Share's or a
-computer's, takes nothing of it, and a start removes what a run left there. It keeps the Kindle awake while it
-waits (`httpd_link_upload_busy`).
+computer's, takes nothing of it, and a start removes what a run left there. It keeps the link's server up while it
+waits, even through a sleep (`httpd_link_upload_busy`), but feeds no idle timer as a body coming in does
+(`httpd_link_receiving`): its question comes up only at a quiet moment, which fed input would put off.
 
 A paired computer's pages, and a cover the notebook has no stored thumbnail for, are renders as Share's are: the
 UI process checks the link and the signature (`linkhttp::link_render`, `link_signed`) and queues them for the

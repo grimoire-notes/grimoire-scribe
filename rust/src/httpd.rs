@@ -3148,10 +3148,17 @@ pub fn httpd_upload_state() -> UploadState {
     upload_state()
 }
 
-/// A PDF from a paired computer is coming in now: the Kindle is doing that work, so it must not doze
-/// off in the middle of it (the computer's owner is nowhere near the Kindle to touch it awake).
+/// A PDF from a paired computer is coming in now, or is in and waits for the Kindle's yes: the link's server stays
+/// up for it, even through a sleep (the computer's owner is nowhere near the Kindle to touch it awake).
 pub fn httpd_link_upload_busy() -> bool {
-    with(|s| (s.upload.st == UploadState::Receiving && s.upload.link.is_some()) || !s.link_held.is_empty())
+    httpd_link_receiving() || with(|s| !s.link_held.is_empty())
+}
+
+/// A PDF from a paired computer is coming in now: the Kindle is doing that work, so it must not doze off in the
+/// middle of it. One that is in and waits feeds no idle timer: its question comes up at a quiet moment
+/// (linkui.rs), which fed input would put off for as long as it waits.
+pub fn httpd_link_receiving() -> bool {
+    with(|s| s.upload.st == UploadState::Receiving && s.upload.link.is_some())
 }
 
 /// The Share page's upload under way ends without a yes (sleep; Share's own leaving goes through httpd_release).
@@ -4418,7 +4425,8 @@ mod tests {
         let out = arrive("Paper.pdf");
         assert!(out.starts_with(b"HTTP/1.0 200 "), "{}", String::from_utf8_lossy(&out));
         assert_eq!(link_held_offer().map(|o| (o.0, o.1)), Some(("Paper.pdf".to_string(), 0)));
-        assert!(httpd_link_upload_busy(), "the Kindle stays awake while it waits");
+        assert!(httpd_link_upload_busy(), "the link's server stays up while it waits");
+        assert!(!httpd_link_receiving(), "and the idle timer is not fed, so its question can come up");
         assert_eq!(std::fs::read_dir(dir.join("import")).expect("import").count(), 0, "nothing in import/ before the yes");
         assert_eq!(cache(&dir), 1);
         assert!(with(|s| s.link_held[0].part.closed()), "it waits with nothing open");
