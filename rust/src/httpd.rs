@@ -385,6 +385,8 @@ pub enum UploadEnd {
     Stopped,
     /// a paired computer's PDF, and the link went off (Settings, or the Kindle went to sleep with nothing coming in)
     LinkOff,
+    /// a paired computer's PDF, and its computer was forgotten (answered as a computer no longer paired is)
+    Forgotten,
 }
 
 const MAX_CLIENTS: usize = 16;
@@ -2799,6 +2801,13 @@ fn link_upload_finish(c: usize) {
         qlog!("link: a PDF did not hash to what was signed; nothing kept");
         return respond_text(401, "unauthorized");
     }
+    // (a computer forgotten while its PDF came in, by a path that did not end the upload: nothing of it is kept, and
+    // nothing is asked "from Napture")
+    let Some(peer_name) = crate::link::peer_name(&peer) else {
+        drop(part);
+        qlog!("link: a PDF came in from a computer that is no longer paired; nothing kept");
+        return respond_text(401, "unauthorized");
+    };
     let Some(mut part) = part else { return respond_text(500, "could not keep it") };
     // (all of it is in the file: it waits with nothing open, as Share's does, under a slot's name of its own so the
     // next upload, Share's or a computer's, takes nothing of it; the computer is told after)
@@ -2808,7 +2817,6 @@ fn link_upload_finish(c: usize) {
         qlog!("link: a PDF could not wait for the yes (%s); nothing kept", &strerror(e));
         return respond_text(500, "could not keep it");
     }
-    let peer_name = crate::link::peer_name(&peer).unwrap_or_else(|| "Napture".to_string());
     with(|s| {
         s.link_held.push(Held {
             part,
@@ -2925,6 +2933,10 @@ fn link_held_tick(now: u32) {
 
 /// A paired computer was forgotten (None: every one): what it had under way here ends.
 pub(crate) fn link_forgotten(peer: Option<&str>) {
+    // (a PDF it is still sending ends now, answered as a computer no longer paired is; one that waits for the yes goes)
+    if with(|s| s.upload.link.as_ref().is_some_and(|l| peer.is_none_or(|p| p == l.peer))) {
+        upload_end(UploadEnd::Forgotten);
+    }
     link_held_drop(peer, "its computer was forgotten");
     link_live_end(peer);
 }
@@ -3136,6 +3148,7 @@ fn upload_end(end: UploadEnd) {
         UploadEnd::TooLong => (400, "more than its length", "more bytes than its length came"),
         UploadEnd::Stopped => (410, "share is closed", "the server stopped"),
         UploadEnd::LinkOff => (410, "the link is off", "the link went off"),
+        UploadEnd::Forgotten => (401, "unauthorized", "its computer was forgotten"),
     };
     qlog!("httpd: an upload was not kept (%s)", why);
     upload_drop();
@@ -3150,7 +3163,7 @@ fn upload_end(end: UploadEnd) {
     // (a short answer, written at once: out even when the server stops before its next poll, as when Share's X answers
     // Cancel and closes Share)
     client_write(c, now_ms());
-    if matches!(end, UploadEnd::ShareClosed | UploadEnd::Asleep | UploadEnd::Stopped | UploadEnd::LinkOff) && with(|s| s.cl[c].st) != ClientState::Free {
+    if matches!(end, UploadEnd::ShareClosed | UploadEnd::Asleep | UploadEnd::Stopped | UploadEnd::LinkOff | UploadEnd::Forgotten) && with(|s| s.cl[c].st) != ClientState::Free {
         client_close(c);
     }
 }
@@ -4385,6 +4398,72 @@ mod tests {
         state_reset();
     }
 
+    /// A computer forgotten while its PDF comes in: its send ends at once, answered 401 on its connection, and nothing
+    /// of it is kept or asked about; another computer's send goes on until its own computer is forgotten (Forget
+    /// all). A body that comes in whole from a computer no longer paired is refused, never asked "from Napture".
+    #[test]
+    fn a_forget_during_a_send_ends_it() {
+        use std::io::Read;
+        use std::os::unix::io::IntoRawFd;
+        let (a, b) = ("5a".repeat(8), "6b".repeat(8));
+        crate::link::test_device();
+        crate::link::test_pair(&a, [5u8; 32]);
+        crate::link::test_pair(&b, [6u8; 32]);
+        let sending = |peer: &str| {
+            let (mine, mut theirs) = std::os::unix::net::UnixStream::pair().expect("pair");
+            theirs.set_read_timeout(Some(std::time::Duration::from_secs(5))).expect("timeout");
+            with(|s| {
+                s.owners = HTTPD_LINK;
+                s.cl[1] = Client { st: ClientState::Body, fd: mine.into_raw_fd(), t0: now_ms(), ..Client::new() };
+                s.upload = Upload {
+                    st: UploadState::Receiving,
+                    client: 1,
+                    want: 1000,
+                    link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed: [0u8; 32], peer: peer.to_string() }),
+                    ..Upload::default()
+                };
+            });
+            theirs
+        };
+        let told = |theirs: &mut std::os::unix::net::UnixStream| {
+            let mut got = Vec::new();
+            let _ = theirs.read_to_end(&mut got);
+            String::from_utf8_lossy(&got).into_owned()
+        };
+        // Forget B while A sends: A's goes on
+        let mut theirs = sending(&a);
+        assert!(crate::link::forget(&crate::link::PeerId(b.clone())));
+        assert!(upload_is_link() && upload_state() == UploadState::Receiving);
+        // Forget A: it ends now, its computer told 401, the connection closed
+        assert!(crate::link::forget(&crate::link::PeerId(a.clone())));
+        assert_eq!(upload_state(), UploadState::None);
+        let answer = told(&mut theirs);
+        assert!(answer.starts_with("HTTP/1.0 401 "), "{answer}");
+        assert!(with(|s| s.link_held.is_empty() && s.cl[1].st == ClientState::Free));
+        // Forget all ends any computer's
+        crate::link::test_pair(&b, [6u8; 32]);
+        let mut theirs = sending(&b);
+        assert!(crate::link::forget_all());
+        assert_eq!(upload_state(), UploadState::None);
+        assert!(told(&mut theirs).starts_with("HTTP/1.0 401 "));
+        // a body in whole from a computer no longer paired: refused before anything is kept (B is paired again: its
+        // own goes on to be kept, here with no file, so 500)
+        let finished = |peer: &str| {
+            with(|s| {
+                s.cl[1] = Client { st: ClientState::Body, fd: -1, ..Client::new() };
+                s.upload = Upload { st: UploadState::Receiving, client: 1, want: 0, link: Some(LinkUpload { hasher: crate::sha256::Sha256::new(), claimed: crate::sha256::sha256(b""), peer: peer.to_string() }), ..Upload::default() };
+            });
+            link_upload_finish(1);
+            with(|s| String::from_utf8_lossy(&s.cl[1].out.data).into_owned())
+        };
+        let out = finished(&a);
+        assert!(out.starts_with("HTTP/1.0 401 ") && with(|s| s.link_held.is_empty()), "{out}");
+        crate::link::test_pair(&b, [6u8; 32]);
+        let out = finished(&b);
+        assert!(out.starts_with("HTTP/1.0 500 "), "{out}");
+        state_reset();
+    }
+
     /// A POST to a /link route is checked as a GET is: a route's own words spelled with an escape are refused (400,
     /// nothing routed); another POST is no route's (405).
     #[test]
@@ -4441,7 +4520,10 @@ mod tests {
         std::fs::create_dir_all(dir.join("import")).expect("root");
         crate::store::store_init(dir.to_str().expect("root"));
         let cache = |dir: &std::path::Path| std::fs::read_dir(dir.join(".cache")).map(|d| d.count()).unwrap_or(0);
+        // (each computer that sends is paired: a PDF of one that is not is refused)
+        crate::link::test_device();
         let arrive_from = |name: &str, peer: &str| {
+            crate::link::test_pair(peer, [9u8; 32]);
             let part = crate::upload::Part::create().expect("part");
             with(|s| {
                 s.owners = HTTPD_LINK;

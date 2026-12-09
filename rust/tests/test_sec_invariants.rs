@@ -1534,7 +1534,12 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     // forgetting ends what the computer had under way
     let forgot = "also end what a forgotten computer had under way";
     told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { let id = id.map(|i| i.0.as_str()); watch_drop(id); crate::httpd::link_forgotten(id); }");
-    told_on(&mut fails, DESIGN, forgot, HTTPD, r#"pub(crate) fn link_forgotten(peer: Option<&str>) { link_held_drop(peer, "its computer was forgotten"); link_live_end(peer); }"#);
+    told_on(&mut fails, DESIGN, forgot, HTTPD, r#"link_held_drop(peer, "its computer was forgotten"); link_live_end(peer);"#);
+    // (a_forget_during_a_send_ends_it tests these two)
+    let sending = "a PDF it is still sending (answered 401, as a computer no longer paired is)";
+    told_on(&mut fails, DESIGN, sending, HTTPD, "if with(|s| s.upload.link.as_ref().is_some_and(|l| peer.is_none_or(|p| p == l.peer))) { upload_end(UploadEnd::Forgotten); }");
+    told_on(&mut fails, DESIGN, "A PDF that comes in whole from a computer no longer paired is refused (401)", HTTPD, "let Some(peer_name) = crate::link::peer_name(&peer) else {");
+    gone(&mut fails, HTTPD, r#"unwrap_or_else(|| "Napture".to_string())"#);
     // no copy of a key left in freed memory (no_link_key_is_left_in_freed_memory tests it)
     let freed = "a paired computer's key is zeroed when its entry goes (`Peer`'s Drop) and is never cloned";
     told_on(&mut fails, DESIGN, freed, LINK, "impl Drop for Peer { fn drop(&mut self) { zero(&mut self.key); } }");

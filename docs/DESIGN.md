@@ -4927,8 +4927,9 @@ the link started stop when the link is off, before any count of viewers is read,
 computer watching (`live::live_link_viewers`).
 
 The paired computers are listed with when each paired and was last seen (`link::peers`); Forget and Forget all
-(`link::forget`, `link::forget_all`) also end what a forgotten computer had under way: a PDF waiting for the yes,
-its ask to watch, and its Live view session.
+(`link::forget`, `link::forget_all`) also end what a forgotten computer had under way: a PDF it is still sending
+(answered 401, as a computer no longer paired is), a PDF waiting for the yes, its ask to watch, and its Live view
+session. A PDF that comes in whole from a computer no longer paired is refused (401), never asked about.
 
 ### The Kindle's side: Settings, the pairing card and the questions
 
