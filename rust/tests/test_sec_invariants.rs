@@ -1560,5 +1560,15 @@ fn the_links_kindle_side_is_told_as_it_is() {
             fails.push(format!("rust/src/linkui.rs has a toast or a log line that may name the pairing code: {line}"));
         }
     }
+    // a key never says yes: the sheet's keys answer Cancel or Not now only (Allow and Import are taps)
+    let keyed = "A key never says yes: Allow and Import are taps only.";
+    told_on(&mut fails, DESIGN, keyed, APP, "if crate::linkui::linkui_key(a, ev) {");
+    match code_of(LINKUI, "pub fn linkui_key(") {
+        None => fails.push("rust/src/linkui.rs has no linkui_key".into()),
+        Some(keys) if keys.contains("H_ALLOW") || keys.contains("H_IMPORT") || keys.contains("push_answer(true)") || keys.contains("live_answer(true)") => {
+            fails.push("rust/src/linkui.rs's linkui_key can say yes: DESIGN.md says a key never does".into())
+        }
+        Some(_) => {}
+    }
     none_failed(&fails, "the link's Kindle side");
 }

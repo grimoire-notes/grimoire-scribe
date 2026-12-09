@@ -4857,7 +4857,9 @@ settings panel is: their contacts come before the screen's, and `app_flush` over
 screen's own pixels back afterwards, so a question comes up over the home screen, Settings, an app or a notebook alike.
 A sheet is overlaid after Live view takes its copy of the present: nothing of a sheet is streamed. While one is up,
 its contacts are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`), and no stroke
-starts under it.
+starts under it. Its keys are its own too, before any keyboard, app or shortcut (`linkui_key`): Esc and the
+device's Back answer Cancel or Not now (Done on Paired computers), once the frame has reached the panel; any other
+key or controller button does nothing, Enter too. A key never says yes: Allow and Import are taps only.
 
 - **Pair a computer** opens the pairing card, with the link on only (with it off, a toast says to turn it on first).
   While the card is open a computer may begin pairing (`link::pair_card_open`; with the card closed a begin is

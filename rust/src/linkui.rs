@@ -574,6 +574,31 @@ pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
     true
 }
 
+/// A key or a controller's button while a sheet is up, before any keyboard, app, dialog or shortcut: none reaches the
+/// screen under it (a page turner turns no page under a question). Esc, and the device's Back, answer the sheet's
+/// Cancel or Not now (Done on Paired computers), once its frame has reached the panel (app_asked_seen); every other
+/// key and button, Enter too, does nothing: a key never says yes, as Allow and Import are taps only. A key's release
+/// is not taken (what it ends, Erase while held, ends). True when the sheet took the key.
+pub fn linkui_key(a: &mut App, ev: &InEvent) -> bool {
+    const ESC: i32 = 1;
+    const BACK: i32 = 158;
+    if a.asleep || !is_open(a) || ev.type_ != InType::Key {
+        return false;
+    }
+    if !ev.gamepad && (ev.value == ESC || ev.value == BACK) && app_asked_seen(a, ev) {
+        let no = match a.linkui.sheet {
+            Sheet::Card => H_CANCEL,
+            Sheet::Peers => H_DONE,
+            Sheet::ForgetAll => H_FORGET_ALL_NO,
+            Sheet::Pdf(_) => H_PDF_NO,
+            Sheet::Live(_) => H_LIVE_NO,
+            Sheet::None => return false,
+        };
+        act(a, no, 0);
+    }
+    true
+}
+
 // --- The present --------------------------------------------------------------------------------------------------
 
 /// The overlay for the present (after Live view took its copy): copies what the sheet covers, draws it, and leaves the

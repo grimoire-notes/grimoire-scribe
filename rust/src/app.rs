@@ -1136,6 +1136,12 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         return;
     }
     if ev.type_ == InType::Key {
+        // A sheet of Link to Napture's (linkui.rs) takes every key and button first: Esc and Back its Cancel or Not
+        // now, the rest nothing (never Allow or Import), so no key reaches the screen under it.
+        if crate::linkui::linkui_key(a, ev) {
+            note_input(a);
+            return;
+        }
         // While a PDF fill's pages go into their notebook (2.2, a few ticks), a key or a controller button does
         // nothing, as pen and touch do nothing then (below): no shortcut, sheet or dialog comes between the commit's
         // steps. (A key's release still ends Erase while held.)
