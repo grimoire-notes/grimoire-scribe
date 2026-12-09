@@ -7,11 +7,19 @@
 //!
 //! - Typing: a paired keyboard types straight into the note (its key hook in app.rs comes before every keyboard and
 //!   shortcut): the characters, Enter a line break (carrying a list's marker on), Tab four spaces, Backspace and
-//!   Delete, the arrows by character and visual line, Home and End, Page Up and Page Down, with Shift selecting and
-//!   Ctrl (or Cmd) moving and deleting by word, Ctrl with Home and End to the note's ends, and Ctrl with A, C, X, V
-//!   and S. A held key repeats as the on-screen keyboard's delete does (hidkeys drops the kernel's own repeat): the
-//!   key's press starts it, its release ends it. On the Kindle a paired keyboard is read only while Settings >
-//!   Shortcuts is on; the note reads it while it is open whatever that says, and gives the setting back on leaving.
+//!   Delete, the arrows by character and visual line, Home and End (the visual line's ends), Page Up and Page Down,
+//!   with Shift selecting. Ctrl or Alt (Option) with Left and Right moves by word, with Backspace and Delete deletes
+//!   a word; Meta (Cmd, or a PC's Windows key) with Left and Right goes to the visual line's ends as Home and End do,
+//!   with Up and Down to the note's ends as Ctrl with Home and End do. Ctrl (or Cmd) with A, C, X, V and S; with Z
+//!   undoes, with Shift and Z or with Y redoes. A held key repeats as the on-screen keyboard's delete does (hidkeys
+//!   drops the kernel's own repeat): the key's press starts it, its release ends it. On the Kindle a paired keyboard
+//!   is read only while Settings > Shortcuts is on; the note reads it while it is open whatever that says, and gives
+//!   the setting back on leaving.
+//! - Undo (textedit.rs's History): every edit, by key, pen, finger or the on-screen keyboard, is an undo step, a run
+//!   of typing one step a word (a pause of UNDO_PAUSE_MS, a caret move or a word begun after a space starts the
+//!   next), a run of Backspace or of Delete one step. Undo puts back the text, the caret and the selection; a new edit
+//!   drops what redo could make again; undo back to the text last written reads as saved. The history is dropped as
+//!   the note closes, and keeps at most UNDO_MAX_BYTES (1 MiB) while it is open. A read-only note has none.
 //! - The on-screen keyboard is the one every name is typed on, as a line to compose: its Done puts the line in at the
 //!   caret and starts a new line (the keyboard stays up for the next), its Cancel closes it, putting in first what
 //!   is still on its line, so nothing typed is lost. The header's keyboard button opens and closes it.
@@ -26,7 +34,7 @@
 use crate::fsview::StoragePath;
 use crate::notemd::{md_enter, md_line, md_toggle, Block, Enter, Span};
 use crate::prelude::*;
-use crate::textedit::{move_home_end, move_line, LineRef, Shaper, TextBuf, TextLayout, TEXT_MAX};
+use crate::textedit::{move_home_end, move_line, EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
 
 // Hit ids.
 const H_BACK: i32 = 1;
@@ -142,10 +150,13 @@ enum Key {
     DeleteWordBack,
     DeleteWordForward,
     Save,
+    Undo,
+    Redo,
 }
 
 impl Key {
-    /// A held key acts again (hidkeys drops the kernel's repeat): what types, deletes or moves the caret.
+    /// A held key acts again (hidkeys drops the kernel's repeat): what types, deletes or moves the caret, and undo
+    /// and redo (as a desktop's do).
     fn repeats(self) -> bool {
         match self {
             Key::Kb(k) => matches!(k, KbInput::Char(_) | KbInput::Backspace | KbInput::Left(_) | KbInput::Right(_) | KbInput::Done),
@@ -156,29 +167,57 @@ impl Key {
 }
 
 /// What a paired keyboard's key (Linux evdev code, KEYMOD_* bits) does on a note: keyboard_key_input's keys, and the
-/// note's own: Up and Down (103, 108), Page Up and Page Down (104, 109), Tab (15), Delete (111), Ctrl (or Cmd) with
-/// Left and Right a word, with Home and End the note's start and end, with Backspace and Delete a word, and with S a
-/// save. None for any other key, which goes on to the shortcuts.
+/// note's own: Up and Down (103, 108), Page Up and Page Down (104, 109), Tab (15), Delete (111); Ctrl or Alt with Left
+/// and Right (105, 106) a word, and with Backspace and Delete (14, 111) a word (Meta too, as Cmd); Meta alone with
+/// Left and Right the visual line's start and end (Home's and End's), and with Up and Down the note's start and end;
+/// Ctrl (or Cmd) with Home and End (102, 107) the note's start and end, with S (31) a save, with Z (44) undo, and with
+/// Shift and Z, or with Y (21), redo. Ctrl and Alt together (AltGr on many layouts) is none of these. None for any
+/// other key, which goes on to the shortcuts.
 fn note_key(code: i32, mods: u32) -> Option<Key> {
-    let shift = mods & KEYMOD_SHIFT as u32 != 0;
-    let cmd = mods & (KEYMOD_CTRL | KEYMOD_META) as u32 != 0 && mods & KEYMOD_ALT as u32 == 0;
-    let plain = mods & (KEYMOD_CTRL | KEYMOD_ALT | KEYMOD_META) as u32 == 0;
+    let has = |m: i32| mods & m as u32 != 0;
+    let (shift, ctrl, alt, meta) = (has(KEYMOD_SHIFT), has(KEYMOD_CTRL), has(KEYMOD_ALT), has(KEYMOD_META));
+    let plain = !ctrl && !alt && !meta;
+    // Ctrl or Cmd: the edit keys, as every keyboard of Grimoire's has them
+    let cmd = (ctrl || meta) && !alt;
+    // by word: Ctrl, or Alt as a Mac's Option (not both: AltGr), and Ctrl with Cmd as before
+    let word = (ctrl != alt && !meta) || (ctrl && meta && !alt);
+    // by line: Meta alone, as a Mac's Cmd
+    let line = meta && !ctrl && !alt;
     Some(match code {
         103 if plain => Key::Up(shift),
         108 if plain => Key::Down(shift),
+        103 if line => Key::DocStart(shift),
+        108 if line => Key::DocEnd(shift),
         104 if plain => Key::PageUp,
         109 if plain => Key::PageDown,
         15 if plain && !shift => Key::Tab,
-        111 if cmd => Key::DeleteWordForward,
+        111 if word || line => Key::DeleteWordForward,
         111 if plain => Key::Delete,
-        14 if cmd => Key::DeleteWordBack,
-        105 if cmd => Key::WordLeft(shift),
-        106 if cmd => Key::WordRight(shift),
+        14 if word || line => Key::DeleteWordBack,
+        105 if line => Key::Kb(KbInput::Home(shift)),
+        106 if line => Key::Kb(KbInput::End(shift)),
+        105 if word => Key::WordLeft(shift),
+        106 if word => Key::WordRight(shift),
         102 if cmd => Key::DocStart(shift),
         107 if cmd => Key::DocEnd(shift),
         31 if cmd => Key::Save,
+        44 if cmd && !shift => Key::Undo,
+        44 if cmd => Key::Redo,
+        21 if cmd && !shift => Key::Redo,
         _ => return keyboard_key_input(code, mods).map(Key::Kb),
     })
+}
+
+/// What an edit made by `key` from the caret and selection `before` is to undo: typing, a run of Backspace or of
+/// Delete (each with nothing selected), or a step of its own.
+fn edit_kind(key: Key, before: Sel) -> EditKind {
+    let none = before.caret == before.anchor;
+    match key {
+        Key::Kb(KbInput::Char(_)) => EditKind::Type,
+        Key::Kb(KbInput::Backspace) if none => EditKind::Back,
+        Key::Delete if none => EditKind::Forward,
+        _ => EditKind::Other,
+    }
 }
 
 /// A held key: its code (its release ends it), what it does, and when it acts next.
@@ -233,6 +272,8 @@ pub struct TextNoteState {
     /// made by New text note in this visit: still empty on leaving, it is removed
     fresh: bool,
     buf: TextBuf,
+    /// undo and redo of buf's edits (dropped as the note closes; a read-only note has none)
+    hist: History,
     lay: TextLayout<NoteFmt>,
     /// the visual line at the top of the body
     first: usize,
@@ -293,8 +334,11 @@ pub fn textnote_open(a: &mut App, path: &str, folder: Option<StoragePath>, bytes
     let crlf = text.contains("\r\n");
     let text = if crlf { text.replace("\r\n", "\n") } else { text };
     let name = path.rsplit('/').next().unwrap_or(path).to_string();
+    let readonly = !writable || !utf8;
+    let mut buf = TextBuf::new(&text);
+    buf.set_journal(!readonly);
     let s = st(a);
-    *s = TextNoteState { open: true, path: path.to_string(), folder, name, readonly: !writable || !utf8, crlf, fresh, buf: TextBuf::new(&text), ..Default::default() };
+    *s = TextNoteState { open: true, path: path.to_string(), folder, name, readonly, crlf, fresh, buf, ..Default::default() };
     qlog!("text note: opened (%d bytes%s%s)", bytes.len() as i32, if s.readonly { ", read only" } else { "" }, if crlf { ", CR LF" } else { "" });
     app_switch(a, ScreenId::Text);
     true
@@ -347,6 +391,7 @@ pub fn textnote_save_now(a: &mut App) -> bool {
     s.dirty = false;
     s.save_told = false;
     s.saves += 1;
+    s.hist.mark_saved();
     true
 }
 
@@ -418,6 +463,8 @@ pub fn textnote_leave(a: &mut App) {
     keyboard_close(&mut s.kb);
     s.open = false;
     s.rows.clear();
+    // (the history goes with the visit: a note opened again starts with none)
+    s.hist = History::default();
 }
 
 /// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.
@@ -696,21 +743,37 @@ fn newline(buf: &mut TextBuf) -> bool {
     }
 }
 
-/// What a key did: nothing, an edit, a move of the caret (or the selection), or the note's Esc.
+/// What a key did: nothing, an edit, an undo or a redo, a move of the caret (or the selection), or the note's Esc.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Did {
     Nothing,
     Edited,
+    Undone,
     Moved,
     Esc,
 }
 
-/// A key applied to the note.
-fn apply(a: &mut App, key: Key) -> Did {
+/// A key applied to the note at `t` (ms, the key's own time): an edit it makes is an undo step (or goes on with the
+/// last, History::record), and a move of the caret ends the step typing was making.
+fn apply(a: &mut App, key: Key, t: u32) -> Did {
+    let before = st(a).buf.sel();
+    let did = act(a, key);
+    let s = st(a);
+    match did {
+        Did::Edited => s.hist.record(&mut s.buf, before, edit_kind(key, before), t),
+        Did::Moved => s.hist.seal(),
+        _ => {}
+    }
+    did
+}
+
+/// What a key does to the note.
+fn act(a: &mut App, key: Key) -> Did {
     let sh = NoteShaper;
     let s = st(a);
     let ro = s.readonly;
     let edited = |changed: bool| if changed { Did::Edited } else { Did::Nothing };
+    let undone = |changed: bool| if changed { Did::Undone } else { Did::Nothing };
     let moved = |changed: bool| if changed { Did::Moved } else { Did::Nothing };
     // (the layout as the text is now, for the moves by visual line)
     let gen = generation();
@@ -725,6 +788,8 @@ fn apply(a: &mut App, key: Key) -> Did {
         Key::Delete if !ro => edited(buf.delete_forward()),
         Key::DeleteWordBack if !ro => edited(buf.delete_word(false)),
         Key::DeleteWordForward if !ro => edited(buf.delete_word(true)),
+        Key::Undo if !ro => undone(s.hist.undo(buf)),
+        Key::Redo if !ro => undone(s.hist.redo(buf)),
         Key::Kb(KbInput::Left(x)) => moved(buf.move_char(true, false, x)),
         Key::Kb(KbInput::Right(x)) => moved(buf.move_char(false, false, x)),
         Key::WordLeft(x) => moved(buf.move_char(true, true, x)),
@@ -804,13 +869,19 @@ fn page(a: &mut App, down: bool, caret: bool) -> bool {
     true
 }
 
-/// After a key: the edit noted for the save, and the lines drawn again (the caret kept on screen).
+/// After a key: the edit noted for the save (an undo or a redo back to the text last written needs none), and the
+/// lines drawn again (the caret kept on screen).
 fn after(a: &mut App, did: Did) {
     match did {
         Did::Nothing | Did::Esc => return,
         Did::Edited => {
             let s = st(a);
             s.dirty = true;
+            s.edited_at = now_ms();
+        }
+        Did::Undone => {
+            let s = st(a);
+            s.dirty = !s.hist.is_saved();
             s.edited_at = now_ms();
         }
         Did::Moved => {}
@@ -827,7 +898,7 @@ pub fn textnote_key(a: &mut App, ev: &InEvent) -> bool {
     let Some(key) = note_key(ev.value, ev.key_mods) else { return false };
     // (a new key ends a hold, and a key that repeats starts its own)
     st(a).hold = key.repeats().then(|| Hold { code: ev.value, key, at: now_ms().wrapping_add(KB_HOLD_MS).max(1) });
-    let did = apply(a, key);
+    let did = apply(a, key, if ev.t_ms != 0 { ev.t_ms } else { now_ms() });
     if did == Did::Esc {
         st(a).hold = None;
         if st(a).kb.open {
@@ -874,8 +945,11 @@ fn composer_done(a: &mut App) {
     let s = st(a);
     let line = s.kb.text.as_str().to_string();
     if !s.readonly {
+        // (the line and its break one undo step)
+        let before = s.buf.sel();
         s.buf.replace_selection(&line);
         newline(&mut s.buf);
+        s.hist.record(&mut s.buf, before, EditKind::Other, now_ms());
         s.dirty = true;
         s.edited_at = now_ms();
     }
@@ -903,7 +977,9 @@ fn composer_close(a: &mut App) {
     let line = s.kb.text.as_str().to_string();
     s.kb.text.clear();
     if !line.is_empty() && !s.readonly {
+        let before = s.buf.sel();
         s.buf.replace_selection(&line);
+        s.hist.record(&mut s.buf, before, EditKind::Other, now_ms());
         s.dirty = true;
         s.edited_at = now_ms();
     }
@@ -923,9 +999,14 @@ fn place_at(s: &mut TextNoteState, x: f32, y: f32, extend: bool) -> bool {
     let last_shown = s.first + s.rows.len().saturating_sub(1);
     let g = s.lay.line_at_y(top + (y as i32 - s.body.y).max(0)).clamp(s.first, last_shown.max(s.first));
     let (off, at_end) = s.lay.offset_at(&sh, text, g, x as i32 - s.body.x);
-    let before = (s.buf.caret(), s.buf.anchor(), s.buf.at_end);
+    let before = s.buf.sel();
     s.buf.set_caret_at(off, at_end, extend);
-    before != (s.buf.caret(), s.buf.anchor(), s.buf.at_end)
+    let moved = before != s.buf.sel();
+    if moved {
+        // (a caret put somewhere ends the undo step typing was making)
+        s.hist.seal();
+    }
+    moved
 }
 
 /// A tap on a task's box (the paragraph that starts at `ps`): `[ ]` becomes `[x]` and back, an edit of one byte
@@ -937,12 +1018,13 @@ fn toggle_box(a: &mut App, ps: usize) {
     }
     let (_, pe) = para_around(s.buf.text(), ps);
     let Some((off, to)) = md_toggle(&s.buf.text()[ps..pe]) else { return };
-    let (caret, anchor) = (s.buf.caret(), s.buf.anchor());
+    let before = s.buf.sel();
     s.buf.set_caret(ps + off, false);
     s.buf.set_caret(ps + off + 1, true);
     s.buf.replace_selection(to);
-    s.buf.set_caret(anchor, false);
-    s.buf.set_caret(caret, true);
+    s.buf.set_sel(before);
+    // (one undo step, the caret and selection where they were on either side of it)
+    s.hist.record(&mut s.buf, before, EditKind::Other, now_ms());
     s.dirty = true;
     s.edited_at = now_ms();
     paint(a, false, false);
@@ -1057,8 +1139,8 @@ pub fn textnote_tick(a: &mut App, now: u32) {
             let due = 1 + late / KB_REPEAT_MS;
             let mut did = Did::Nothing;
             for _ in 0..due.min(KB_REPEAT_BATCH) {
-                match apply(a, h.key) {
-                    Did::Edited => did = Did::Edited,
+                match apply(a, h.key, now) {
+                    d @ (Did::Edited | Did::Undone) => did = d,
                     Did::Moved if did == Did::Nothing => did = Did::Moved,
                     _ => {}
                 }
@@ -1100,8 +1182,9 @@ pub fn textnote_tick(a: &mut App, now: u32) {
 /// keyboard read because the note asked), keyboard and keyboard.text (the on-screen keyboard's line), text and file
 /// (the note as typed, and the file as it is on the storage; a line break as `\n`, a tab as `\t`), caret, anchor,
 /// selection, line (the caret's visual line), lines, first (the first line shown), rows (lines shown), body (where
-/// the lines are drawn, `x y w h`), hold (the code of the key held down that repeats, 0 for none), line.N.text
-/// and line.N.style (`plain`, `h1` to `h6`, `item`, `task`, `done`), line.N.bold (its bold parts, joined by `|`).
+/// the lines are drawn, `x y w h`), hold (the code of the key held down that repeats, 0 for none), undo and redo
+/// (the steps each can take now), line.N.text and line.N.style (`plain`, `h1` to `h6`, `item`, `task`, `done`),
+/// line.N.bold (its bold parts, joined by `|`).
 pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     let sh = NoteShaper;
     let Some(s) = a.tn.as_deref_mut() else { return -1 };
@@ -1130,6 +1213,8 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
         "first" => s.first.to_string(),
         "rows" => s.rows.len().to_string(),
         "hold" => s.hold.map_or(0, |h| h.code).to_string(),
+        "undo" => s.hist.steps().0.to_string(),
+        "redo" => s.hist.steps().1.to_string(),
         "body" => format!("{} {} {} {}", s.body.x, s.body.y, s.body.w, s.body.h),
         _ => {
             let Some(rest) = key.strip_prefix("line.") else { return -1 };
@@ -1195,6 +1280,70 @@ pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The keys by word, by line and of undo: Ctrl or Alt by word (Shift selecting) and deleting a word; Meta (Cmd, a
+    // PC's Windows key) to the visual line's ends as Home and End, and with Up and Down to the note's ends, as Ctrl
+    // with Home and End; Ctrl or Cmd with Z undo, with Shift and Z or with Y redo. Ctrl with Alt (AltGr) is none of
+    // them, and Alt with Up, Down or a letter goes on to the shortcuts.
+    #[test]
+    fn keys_by_word_by_line_and_of_undo() {
+        let (ctrl, shift, alt, meta) = (KEYMOD_CTRL as u32, KEYMOD_SHIFT as u32, KEYMOD_ALT as u32, KEYMOD_META as u32);
+        let k = note_key;
+        for m in [ctrl, alt, ctrl | meta] {
+            assert_eq!(k(105, m), Some(Key::WordLeft(false)), "mods {m}");
+            assert_eq!(k(106, m), Some(Key::WordRight(false)), "mods {m}");
+            assert_eq!(k(105, m | shift), Some(Key::WordLeft(true)), "mods {m}");
+            assert_eq!(k(106, m | shift), Some(Key::WordRight(true)), "mods {m}");
+        }
+        for m in [ctrl, alt, meta, ctrl | shift, alt | shift] {
+            assert_eq!(k(14, m), Some(Key::DeleteWordBack), "mods {m}");
+            assert_eq!(k(111, m), Some(Key::DeleteWordForward), "mods {m}");
+        }
+        assert_eq!(k(105, meta), Some(Key::Kb(KbInput::Home(false))));
+        assert_eq!(k(106, meta), Some(Key::Kb(KbInput::End(false))));
+        assert_eq!(k(105, meta | shift), Some(Key::Kb(KbInput::Home(true))));
+        assert_eq!(k(106, meta | shift), Some(Key::Kb(KbInput::End(true))));
+        assert_eq!(k(102, shift), Some(Key::Kb(KbInput::Home(true))));
+        assert_eq!(k(107, shift), Some(Key::Kb(KbInput::End(true))));
+        assert_eq!(k(103, meta), Some(Key::DocStart(false)));
+        assert_eq!(k(108, meta | shift), Some(Key::DocEnd(true)));
+        for m in [ctrl, meta] {
+            assert_eq!(k(102, m), Some(Key::DocStart(false)));
+            assert_eq!(k(107, m | shift), Some(Key::DocEnd(true)));
+            assert_eq!(k(44, m), Some(Key::Undo));
+            assert_eq!(k(44, m | shift), Some(Key::Redo));
+            assert_eq!(k(21, m), Some(Key::Redo));
+            assert_eq!(k(31, m), Some(Key::Save));
+        }
+        // the plain keys as they were
+        assert_eq!(k(105, 0), Some(Key::Kb(KbInput::Left(false))));
+        assert_eq!(k(106, shift), Some(Key::Kb(KbInput::Right(true))));
+        assert_eq!(k(103, shift), Some(Key::Up(true)));
+        assert_eq!(k(14, 0), Some(Key::Kb(KbInput::Backspace)));
+        assert_eq!(k(111, 0), Some(Key::Delete));
+        assert_eq!(k(44, 0), Some(Key::Kb(KbInput::Char('z' as u32))));
+        assert_eq!(k(21, shift), Some(Key::Kb(KbInput::Char('Y' as u32))));
+        // AltGr (Ctrl with Alt) moves by a character and deletes nothing as a word; Alt with what is no edit key, and
+        // Ctrl with Up, Down or Shift and Y, go on to the shortcuts
+        assert_eq!(k(105, ctrl | alt), Some(Key::Kb(KbInput::Left(false))));
+        assert_eq!(k(14, ctrl | alt), None);
+        assert_eq!(k(44, ctrl | alt), None);
+        for (code, m) in [(103, alt), (108, alt), (103, ctrl), (108, ctrl), (44, alt), (21, ctrl | shift), (30, alt)] {
+            assert_eq!(k(code, m), None, "key {code} mods {m}");
+        }
+        // undo and redo repeat while held, as typing does; a save does not
+        assert!(Key::Undo.repeats() && Key::Redo.repeats() && !Key::Save.repeats());
+        // what each edit is to undo
+        let none = Sel { caret: 3, anchor: 3, at_end: false };
+        let some = Sel { caret: 3, anchor: 1, at_end: false };
+        assert_eq!(edit_kind(Key::Kb(KbInput::Char('a' as u32)), some), EditKind::Type);
+        assert_eq!(edit_kind(Key::Kb(KbInput::Backspace), none), EditKind::Back);
+        assert_eq!(edit_kind(Key::Kb(KbInput::Backspace), some), EditKind::Other);
+        assert_eq!(edit_kind(Key::Delete, none), EditKind::Forward);
+        for key in [Key::Kb(KbInput::Done), Key::Kb(KbInput::Paste), Key::Kb(KbInput::Cut), Key::Tab, Key::DeleteWordBack] {
+            assert_eq!(edit_kind(key, none), EditKind::Other, "{key:?}");
+        }
+    }
 
     // A width costs the spans it meets, not the paragraph's (they are in order: a search finds the first): a paragraph
     // of bold words as long as a text may be (four spans a word) and one unbroken word as long each lay out, and lay out

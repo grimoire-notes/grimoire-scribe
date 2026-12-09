@@ -4259,13 +4259,32 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
 - **Keys.** A paired keyboard types into the note ahead of every keyboard and shortcut (`textnote_key`, called in
   `app_event_screens` before `app_text_key`): the characters as every keyboard types them (`keyboard_key_input`),
   Enter a line break, Tab four spaces, Backspace and Delete, the arrows, Home and End, Page Up and Page Down,
-  Shift selecting, Ctrl (or Cmd) with Left and Right by word, with Backspace and Delete a word, with Home and End
-  to the note's ends, with A, C, X and V, and with S a save. docs/SHORTCUTS.md lists them. Esc closes the
+  Shift selecting, Ctrl or Alt (Option) with Left and Right by word, with Backspace and Delete a word (Cmd too),
+  Meta alone (Cmd, a PC's Windows key) with Left and Right to the visual line's ends as Home and End, with Up and
+  Down to the note's ends, Ctrl (or Cmd) with Home and End to the note's ends, with A, C, X and V, with S a save,
+  with Z undo and with Shift and Z or Y redo (Ctrl with Alt, AltGr, is none of these). docs/SHORTCUTS.md lists
+  them. Esc closes the
   on-screen keyboard when it is up, else leaves the note. Any other key goes on to the shortcuts, where only Back
   acts on this screen. A held key repeats as the on-screen keyboard's delete does (`KB_HOLD_MS`, then every
   `KB_REPEAT_MS`, at most `KB_REPEAT_BATCH` a refresh, waiting while the last fast refresh is on the panel): its
   press starts the hold, its release (`textnote_key_up`) ends it, and so do another key, sleep and the power key.
   hidkeys drops the kernel's own repeat, so this is the only one.
+- **Undo** (`History`, textedit.rs). With its journal on (a writable note), `TextBuf::replace_selection` notes each
+  change (where, what it took out, what it put in); after every edit the screen hands the notes to
+  `History::record` with the caret and selection from before it, so a key, a tap on a task's box and the on-screen
+  keyboard's line all go through the one history. A step is one edit, except that a run of typing at the caret goes
+  on in one step until a pause of `UNDO_PAUSE_MS` (1 s, the key's own time), a caret move (`seal`: every move key,
+  a tap, the pen), or a word begun after white space; a run of Backspace, or of Delete, is one step the same way. A
+  selection typed over starts a step the word typed after it joins; a paste, a cut, Enter (a list's marker or its
+  end too), Tab, a word deleted, a selection deleted and a box checked are steps of their own. Undo takes a step's
+  changes back newest first and puts the caret and selection back as they were before it; redo makes them again
+  and puts them as they were after it; a new edit drops the redo steps. Each change is checked against the text
+  before it is applied, and a history that no longer matches is dropped (never in use; no panic). The history is
+  bounded by bytes, `UNDO_MAX_BYTES` = 1 MiB (four notes), counting each step's text and a fixed cost per step and
+  change: the largest step, a full note pasted over a full note, is half of it, and the oldest steps go first. Saved
+  follows the steps: each has an id, a save marks the current one (`mark_saved`, which also ends the open step), and
+  after an undo or a redo the note is dirty only when the current id is not the marked one, so undo back to the
+  written text writes nothing. The history is dropped as the note closes; a read-only note keeps none.
 - **Shortcuts off (provisional).** On the Kindle a paired keyboard is read only while Settings > Shortcuts is on.
   While a note is open it is read whatever that says (`input_shortcuts_enable(true)`), no shortcut acting (they
   stay off), and the setting is given back as the note is left. docs/BACKLOG.md asks the owner to confirm this.

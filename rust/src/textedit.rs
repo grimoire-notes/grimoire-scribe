@@ -13,6 +13,14 @@
 //!   256 KiB note costs one paragraph's measuring.
 //! - Moves that need the layout (Up and Down by visual line, Home and End of a visual line, a tap's place) are free
 //!   functions over both.
+//! - `History` is undo and redo: with its journal on, a `TextBuf` notes what each `replace_selection` took out and put
+//!   in, and the owner hands those notes to `History::record` after each edit, with the caret and selection before it.
+//!   A step is one edit, or a run of typing (or of Backspace, or of Delete) up to a pause, a caret move or the start of
+//!   a word after a space. Undo puts the text, the caret and the selection back as they were before the step; redo as
+//!   they were after it. A new edit drops what was undone. The history keeps at most UNDO_MAX_BYTES, the oldest steps
+//!   going first.
+
+use std::collections::VecDeque;
 
 /// The most a text holds, in bytes: what a text note may grow to (a file larger than this is not opened).
 pub const TEXT_MAX: usize = 256 << 10;
@@ -34,6 +42,24 @@ pub struct TextBuf {
     damage: Option<(usize, usize)>,
     /// Edits so far: a caller that keeps what it drew compares it.
     pub edits: u64,
+    /// With undo on (set_journal), each change replace_selection made since History::record last took them.
+    journal: Option<Vec<Change>>,
+}
+
+/// A caret and its selection as undo gives them back: the caret, the selection's other end, and at_end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sel {
+    pub caret: usize,
+    pub anchor: usize,
+    pub at_end: bool,
+}
+
+/// One change to a text: at byte `at`, `del` taken out and `ins` put in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    pub at: usize,
+    pub del: String,
+    pub ins: String,
 }
 
 /// Whether c may be in a text: every character but the controls, with the line break and the tab kept.
@@ -186,9 +212,48 @@ impl TextBuf {
         self.goal_x = None;
     }
 
+    /// The caret and the selection now, as undo keeps them.
+    pub fn sel(&self) -> Sel {
+        Sel { caret: self.caret, anchor: self.anchor, at_end: self.at_end }
+    }
+
+    /// The caret and the selection put back as `sel` had them (inside the text, on character boundaries).
+    pub fn set_sel(&mut self, sel: Sel) {
+        self.anchor = floor_char(&self.text, sel.anchor);
+        self.caret = floor_char(&self.text, sel.caret);
+        self.at_end = sel.at_end;
+        self.goal_x = None;
+    }
+
+    /// Undo on (`on`): from now on each change replace_selection makes is noted for History::record. Off, and
+    /// what was noted, dropped.
+    pub fn set_journal(&mut self, on: bool) {
+        self.journal = on.then(Vec::new);
+    }
+
+    /// The changes noted since this was last asked (none with the journal off).
+    pub fn take_journal(&mut self) -> Vec<Change> {
+        self.journal.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// text[s..e] replaced by `ins` as it is (nothing left out, nothing cut, nothing noted), the damage merged. The
+    /// caller keeps the caret, the cap and the character boundaries.
+    fn splice(&mut self, s: usize, e: usize, ins: &str) {
+        let old_len = self.text.len();
+        self.text.replace_range(s..e, ins);
+        // (what stayed: the bytes before s, and after e; merged with what changed before the layout read it)
+        let tail = old_len - e;
+        self.damage = Some(match self.damage {
+            Some((p, t)) => (p.min(s), t.min(tail)),
+            None => (s, tail),
+        });
+        self.edits += 1;
+    }
+
     /// The selection (or nothing, at the caret) replaced by `ins`, whose control characters other than the line
     /// break and the tab are left out. What would take the text past TEXT_MAX is cut between characters. The caret
-    /// follows what was put in, with nothing selected. False when nothing changed.
+    /// follows what was put in, with nothing selected. With the journal on, the change is noted. False when nothing
+    /// changed.
     pub fn replace_selection(&mut self, ins: &str) -> bool {
         let (s, e) = self.selection();
         let mut add: String = ins.chars().filter(|&c| keeps(c)).collect();
@@ -200,19 +265,14 @@ impl TextBuf {
         if s == e && add.is_empty() {
             return false;
         }
-        let old_len = self.text.len();
-        self.text.replace_range(s..e, &add);
-        // (what stayed: the bytes before s, and after e; merged with what changed before the layout read it)
-        let tail = old_len - e;
-        self.damage = Some(match self.damage {
-            Some((p, t)) => (p.min(s), t.min(tail)),
-            None => (s, tail),
-        });
+        if let Some(j) = &mut self.journal {
+            j.push(Change { at: s, del: self.text[s..e].to_string(), ins: add.clone() });
+        }
+        self.splice(s, e, &add);
         self.caret = s + add.len();
         self.anchor = self.caret;
         self.at_end = false;
         self.goal_x = None;
-        self.edits += 1;
         true
     }
 
@@ -238,7 +298,7 @@ impl TextBuf {
         self.replace_selection("")
     }
 
-    /// Ctrl with Backspace (with Delete: `forward`): the selection, else the word before (after) the caret.
+    /// Ctrl or Alt with Backspace (with Delete: `forward`): the selection, else the word before (after) the caret.
     pub fn delete_word(&mut self, forward: bool) -> bool {
         if !self.has_selection() {
             self.anchor = if forward { word_right(&self.text, self.caret) } else { word_left(&self.text, self.caret) };
@@ -659,6 +719,247 @@ pub fn move_home_end<S: Shaper>(buf: &mut TextBuf, lay: &TextLayout<S::Fmt>, sh:
     before != (buf.caret, buf.anchor, buf.at_end)
 }
 
+// ---- undo and redo ----
+
+/// What made an edit, for how undo groups edits into steps (History::record).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKind {
+    /// a character typed at the caret (or over a selection, which starts a step)
+    Type,
+    /// Backspace taking the character before the caret
+    Back,
+    /// Delete taking the character after it
+    Forward,
+    /// anything else, a step of its own: a paste, a cut, Enter, Tab, a word or a selection deleted, a box checked,
+    /// the on-screen keyboard's line
+    Other,
+}
+
+/// Typing paused this long (ms) ends an undo step: the next key starts another.
+pub const UNDO_PAUSE_MS: u32 = 1000;
+
+/// The most undo keeps, in bytes: the text of every step (what it took out and put in) and STEP_COST and CHANGE_COST
+/// for each; past it the oldest steps go. Four notes' worth (1 MiB): the largest step there can be, a whole full note
+/// pasted over, is two (what was taken out and what was put in), so even that leaves room for more; word-sized steps
+/// of typing hold about eleven thousand. On a 32-bit Kindle 1 MiB is under a quarter of one screen's canvas (the
+/// Scribe's 1860 x 2480 grays are 4.6 MB), and it is a ceiling whatever the visit's length: the history is dropped
+/// as the note closes.
+pub const UNDO_MAX_BYTES: usize = 4 * TEXT_MAX;
+/// What a step and each of its changes are counted besides their text (about what each takes on a 32-bit Kindle,
+/// its allocations' own headers included), so many small steps are bounded as a few large ones are.
+const STEP_COST: usize = 48;
+const CHANGE_COST: usize = 40;
+
+/// One step of undo: its changes in the order made, the caret and selection before it and after it, what made it,
+/// when its last edit was made, and what it is counted.
+#[derive(Clone, Debug)]
+struct Step {
+    id: u64,
+    changes: Vec<Change>,
+    before: Sel,
+    after: Sel,
+    kind: EditKind,
+    t: u32,
+    cost: usize,
+}
+
+fn change_cost(c: &Change) -> usize {
+    CHANGE_COST + c.del.len() + c.ins.len()
+}
+
+/// Undo and redo of a TextBuf whose journal is on: the steps that undo takes back (the newest last), those undone
+/// that redo makes again, and which state was last written.
+#[derive(Clone, Debug, Default)]
+pub struct History {
+    undo: VecDeque<Step>,
+    redo: Vec<Step>,
+    bytes: usize,
+    /// the newest step may take the next edit (a run of typing, of Backspace or of Delete, not yet ended)
+    open: bool,
+    /// the last step's id; the state below the oldest step kept (0: the text as it came); the state last written
+    last_id: u64,
+    base: u64,
+    saved: u64,
+}
+
+impl History {
+    /// What `buf` noted since this was last called (its journal), made from the caret and selection `before` by an
+    /// edit of `kind` at `t` (ms), as one step, or added to the newest step when it goes on with it: typing at the
+    /// caret where the last key typed, within UNDO_PAUSE_MS of it, unless the last character was white space and this
+    /// one is not (a word begins); Backspace or Delete going on from the last. Anything else, a caret moved since
+    /// (`seal`), or a selection, starts a step. What was undone is dropped. Nothing noted: nothing done.
+    pub fn record(&mut self, buf: &mut TextBuf, before: Sel, kind: EditKind, t: u32) {
+        let changes = buf.take_journal();
+        if changes.is_empty() {
+            return;
+        }
+        let after = buf.sel();
+        for s in self.redo.drain(..) {
+            self.bytes -= s.cost;
+        }
+        if changes.len() == 1 && self.open && self.merge(&changes[0], before, after, kind, t) {
+            return;
+        }
+        let cost = STEP_COST + changes.iter().map(change_cost).sum::<usize>();
+        self.last_id += 1;
+        self.undo.push_back(Step { id: self.last_id, changes, before, after, kind, t, cost });
+        self.bytes += cost;
+        self.open = kind != EditKind::Other;
+        self.trim();
+    }
+
+    /// The change c added to the newest step when it goes on with it (record says when). False when it does not.
+    fn merge(&mut self, c: &Change, before: Sel, after: Sel, kind: EditKind, t: u32) -> bool {
+        let Some(top) = self.undo.back_mut() else { return false };
+        if top.kind != kind || top.after != before || before.caret != before.anchor || t.wrapping_sub(top.t) >= UNDO_PAUSE_MS || top.changes.len() != 1 {
+            return false;
+        }
+        let l = &mut top.changes[0];
+        let goes_on = match kind {
+            EditKind::Type => {
+                let word_starts = l.ins.ends_with(char::is_whitespace) && !c.ins.starts_with(char::is_whitespace);
+                c.del.is_empty() && c.at == l.at + l.ins.len() && !word_starts
+            }
+            EditKind::Back => c.ins.is_empty() && l.ins.is_empty() && c.at + c.del.len() == l.at,
+            EditKind::Forward => c.ins.is_empty() && l.ins.is_empty() && c.at == l.at,
+            EditKind::Other => false,
+        };
+        if !goes_on {
+            return false;
+        }
+        match kind {
+            EditKind::Type => l.ins.push_str(&c.ins),
+            EditKind::Back => {
+                l.del.insert_str(0, &c.del);
+                l.at = c.at;
+            }
+            _ => l.del.push_str(&c.del),
+        }
+        let add = c.del.len() + c.ins.len();
+        top.cost += add;
+        top.after = after;
+        top.t = t;
+        self.bytes += add;
+        self.trim();
+        true
+    }
+
+    /// The oldest steps dropped while the history is over UNDO_MAX_BYTES (the newest always kept).
+    fn trim(&mut self) {
+        while self.bytes > UNDO_MAX_BYTES && self.undo.len() > 1 {
+            let Some(s) = self.undo.pop_front() else { break };
+            self.bytes -= s.cost;
+            self.base = s.id;
+        }
+    }
+
+    /// The next edit starts a step of its own (the caret moved, or the text was written).
+    pub fn seal(&mut self) {
+        self.open = false;
+    }
+
+    /// The newest step undone: its changes taken back, the newest first, and the caret and selection as they were
+    /// before it. False when there is none.
+    pub fn undo(&mut self, buf: &mut TextBuf) -> bool {
+        match self.undo.back().map(|s| replay(buf, &s.changes, true)) {
+            None => false,
+            Some(false) => {
+                self.forget();
+                false
+            }
+            Some(true) => {
+                self.open = false;
+                let Some(step) = self.undo.pop_back() else { return false };
+                buf.set_sel(step.before);
+                self.redo.push(step);
+                true
+            }
+        }
+    }
+
+    /// The last step undone made again, and the caret and selection as they were after it. False when there is none.
+    pub fn redo(&mut self, buf: &mut TextBuf) -> bool {
+        match self.redo.last().map(|s| replay(buf, &s.changes, false)) {
+            None => false,
+            Some(false) => {
+                self.forget();
+                false
+            }
+            Some(true) => {
+                self.open = false;
+                let Some(step) = self.redo.pop() else { return false };
+                buf.set_sel(step.after);
+                self.undo.push_back(step);
+                true
+            }
+        }
+    }
+
+    /// Every step dropped, as a history that no longer matches its text must be (replay found it so: never in
+    /// use), keeping whether the text now is the one written.
+    fn forget(&mut self) {
+        let saved = self.is_saved();
+        let last = self.last_id;
+        *self = History { last_id: last, base: last, saved: if saved { last } else { u64::MAX }, ..Default::default() };
+    }
+
+    /// The state the steps leave the text in: the newest step's, else the base's.
+    fn now_id(&self) -> u64 {
+        self.undo.back().map_or(self.base, |s| s.id)
+    }
+
+    /// The text as it is now marked as the one written (its file holds it); the newest step ends.
+    pub fn mark_saved(&mut self) {
+        self.saved = self.now_id();
+        self.open = false;
+    }
+
+    /// Whether the text is the one last marked written: undo back to it, or redo up to it, and it is again.
+    pub fn is_saved(&self) -> bool {
+        self.now_id() == self.saved
+    }
+
+    /// The steps undo and redo can take now.
+    pub fn steps(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
+
+    /// What the history is counted against UNDO_MAX_BYTES.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// A step's changes taken back (`back`: the newest first, what was put in replaced by what was taken out) or made
+/// again (the oldest first). Each is checked against the text before it is applied; at the first that does not match,
+/// those applied are put back as they were, and false (the text unchanged).
+fn replay(buf: &mut TextBuf, changes: &[Change], back: bool) -> bool {
+    /// What a change's place holds now, and what it is to hold.
+    fn ends(c: &Change, back: bool) -> (&str, &str) {
+        if back {
+            (&c.ins, &c.del)
+        } else {
+            (&c.del, &c.ins)
+        }
+    }
+    let n = changes.len();
+    let pick = |k: usize| if back { &changes[n - 1 - k] } else { &changes[k] };
+    for k in 0..n {
+        let c = pick(k);
+        let (from, to) = ends(c, back);
+        if buf.text.get(c.at..c.at + from.len()) != Some(from) {
+            for j in (0..k).rev() {
+                let c = pick(j);
+                let (from, to) = ends(c, back);
+                buf.splice(c.at, c.at + to.len(), from);
+            }
+            return false;
+        }
+        buf.splice(c.at, c.at + from.len(), to);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1031,5 +1332,286 @@ mod tests {
         // nothing changed: nothing laid out
         l.sync(&mut b, &Mono, 300, 2);
         assert_eq!(l.laid_out, n + 1);
+    }
+
+    #[test]
+    fn word_and_line_moves_select_with_shift_and_delete_a_word_either_way() {
+        // by word (Ctrl or Alt), Shift selecting, a plain word move from the selection's caret
+        let mut b = TextBuf::new("one, two  three");
+        assert!(b.move_char(false, true, false));
+        assert_eq!(b.caret(), 3);
+        assert!(b.move_char(false, true, true));
+        assert_eq!(b.selected(), ", two");
+        assert!(b.move_char(true, true, true));
+        assert_eq!((b.selected(), b.caret()), (", ", 5));
+        assert!(b.move_char(true, true, false));
+        assert_eq!((b.caret(), b.has_selection()), (0, false));
+        // the word after (Ctrl or Alt with Delete), and before
+        b.set_caret(5, false);
+        assert!(b.delete_word(true));
+        assert_eq!(b.text(), "one,   three");
+        assert!(b.delete_word(false));
+        assert_eq!((b.text(), b.caret()), ("  three", 0));
+        assert!(!b.delete_word(false));
+        // Home and End of the line as shown (Meta with Left and Right too), Shift selecting
+        let (mut b, l) = laid("the quick brown", 100);
+        b.set_caret(6, false);
+        assert!(move_home_end(&mut b, &l, &Mono, true, true));
+        assert_eq!((b.selected(), b.at_end), ("ick ", true));
+        assert!(move_home_end(&mut b, &l, &Mono, false, true));
+        assert_eq!((b.selected(), b.caret(), b.anchor()), ("the qu", 0, 6));
+        // the note's ends (Ctrl with Home and End, Meta with Up and Down), Shift selecting
+        assert!(b.move_doc(true, true));
+        assert_eq!((b.selected(), b.caret()), ("ick brown", 15));
+        assert!(b.move_doc(false, false));
+        assert_eq!((b.caret(), b.has_selection()), (0, false));
+    }
+
+    /// A buffer with undo on, and its history.
+    fn undoable(text: &str) -> (TextBuf, History) {
+        let mut b = TextBuf::new(text);
+        b.set_journal(true);
+        (b, History::default())
+    }
+
+    /// Characters typed at the caret one by one, `gap` ms apart from `t`, each recorded as typing; the time after.
+    fn type_in(b: &mut TextBuf, h: &mut History, s: &str, t: u32, gap: u32) -> u32 {
+        let mut t = t;
+        for ch in s.chars() {
+            let before = b.sel();
+            assert!(b.replace_selection(ch.encode_utf8(&mut [0u8; 4])));
+            h.record(b, before, EditKind::Type, t);
+            t += gap;
+        }
+        t
+    }
+
+    #[test]
+    fn typing_is_undone_a_word_at_a_time_and_redone() {
+        let (mut b, mut h) = undoable("");
+        type_in(&mut b, &mut h, "hello world", 0, 50);
+        assert_eq!(h.steps(), (2, 0));
+        assert!(h.undo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("hello ", 6));
+        assert!(h.undo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("", 0));
+        assert!(!h.undo(&mut b));
+        assert_eq!(h.steps(), (0, 2));
+        assert!(h.redo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("hello ", 6));
+        assert!(h.redo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("hello world", 11));
+        assert!(!h.redo(&mut b));
+        // white space typed after white space stays in the step; a word after it starts one
+        let (mut b, mut h) = undoable("");
+        type_in(&mut b, &mut h, "a  b", 0, 50);
+        assert_eq!(h.steps(), (2, 0));
+        h.undo(&mut b);
+        assert_eq!(b.text(), "a  ");
+    }
+
+    #[test]
+    fn a_pause_a_caret_move_or_another_kind_of_edit_ends_a_step() {
+        let (mut b, mut h) = undoable("");
+        let t = type_in(&mut b, &mut h, "ab", 0, 50);
+        // a pause of UNDO_PAUSE_MS
+        let t = type_in(&mut b, &mut h, "c", t + UNDO_PAUSE_MS, 0);
+        assert_eq!(h.steps(), (2, 0));
+        // a caret moved away and back (the owner seals the step at the move)
+        b.set_caret(0, false);
+        h.seal();
+        b.set_caret(3, false);
+        let t = type_in(&mut b, &mut h, "d", t, 0);
+        assert_eq!(h.steps(), (3, 0));
+        // typing somewhere else
+        b.set_caret(1, false);
+        type_in(&mut b, &mut h, "x", t + 10, 0);
+        assert_eq!((b.text(), h.steps()), ("axbcd", (4, 0)));
+        // Enter, a paste: steps of their own, which the next key never joins
+        let before = b.sel();
+        b.replace_selection("\n");
+        h.record(&mut b, before, EditKind::Other, t + 20);
+        type_in(&mut b, &mut h, "y", t + 30, 0);
+        assert_eq!(h.steps(), (6, 0));
+        // Backspace after typing: a step of its own, and its run one step
+        for k in 0..3 {
+            let before = b.sel();
+            assert!(b.backspace());
+            h.record(&mut b, before, EditKind::Back, t + 40 + k);
+        }
+        assert_eq!((b.text(), h.steps()), ("abcd", (7, 0)));
+        assert!(h.undo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("ax\nybcd", 4));
+        // a run of Delete is one step, put back with the caret where it was
+        let (mut b, mut h) = undoable("abcdef");
+        b.set_caret(1, false);
+        for k in 0..3 {
+            let before = b.sel();
+            assert!(b.delete_forward());
+            h.record(&mut b, before, EditKind::Forward, k);
+        }
+        assert_eq!((b.text(), h.steps()), ("aef", (1, 0)));
+        assert!(h.undo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("abcdef", 1));
+    }
+
+    #[test]
+    fn undo_gives_back_the_selection_and_a_step_of_several_changes_whole() {
+        // a selection typed over: one step with the word typed after it, undone to the selection as it was
+        let (mut b, mut h) = undoable("abcd");
+        b.set_caret(3, false);
+        b.set_caret(1, true);
+        type_in(&mut b, &mut h, "XY", 0, 50);
+        assert_eq!((b.text(), h.steps()), ("aXYd", (1, 0)));
+        assert!(h.undo(&mut b));
+        assert_eq!((b.text(), b.selected(), b.caret(), b.anchor()), ("abcd", "bc", 1, 3));
+        assert!(h.redo(&mut b));
+        assert_eq!((b.text(), b.caret(), b.has_selection()), ("aXYd", 3, false));
+        // two changes recorded as one (the on-screen keyboard's line and its line break): one undo takes both
+        let (mut b, mut h) = undoable("- a");
+        b.set_caret(3, false);
+        let before = b.sel();
+        b.replace_selection(" line");
+        b.replace_selection("\n- ");
+        h.record(&mut b, before, EditKind::Other, 0);
+        assert_eq!((b.text(), h.steps()), ("- a line\n- ", (1, 0)));
+        assert!(h.undo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("- a", 3));
+        assert!(h.redo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("- a line\n- ", 11));
+        // a box checked keeps the caret where it was, and so does its undo
+        let (mut b, mut h) = undoable("- [ ] milk");
+        b.set_caret(8, false);
+        let before = b.sel();
+        b.set_caret(3, false);
+        b.set_caret(4, true);
+        b.replace_selection("x");
+        b.set_caret(8, false);
+        h.record(&mut b, before, EditKind::Other, 0);
+        assert!(h.undo(&mut b));
+        assert_eq!((b.text(), b.caret()), ("- [ ] milk", 8));
+    }
+
+    #[test]
+    fn a_new_edit_drops_what_was_undone() {
+        let (mut b, mut h) = undoable("");
+        type_in(&mut b, &mut h, "one two", 0, 50);
+        let one = STEP_COST + CHANGE_COST + "one ".len();
+        assert_eq!(h.bytes(), one + STEP_COST + CHANGE_COST + "two".len());
+        assert!(h.undo(&mut b));
+        assert_eq!(h.steps(), (1, 1));
+        type_in(&mut b, &mut h, "three", 2000, 50);
+        assert_eq!((b.text(), h.steps()), ("one three", (2, 0)));
+        assert!(!h.redo(&mut b));
+        // what the redo held is no longer counted
+        assert_eq!(h.bytes(), one + STEP_COST + CHANGE_COST + "three".len());
+    }
+
+    #[test]
+    fn saved_follows_undo_and_redo() {
+        let (mut b, mut h) = undoable("x");
+        assert!(h.is_saved());
+        let t = type_in(&mut b, &mut h, "a", 0, 0);
+        assert!(!h.is_saved());
+        // written mid-word: the next key starts a step, so the written text is a step's end
+        h.mark_saved();
+        assert!(h.is_saved());
+        type_in(&mut b, &mut h, "b", t + 10, 0);
+        assert_eq!(h.steps(), (2, 0));
+        assert!(!h.is_saved());
+        assert!(h.undo(&mut b));
+        assert!(h.is_saved());
+        assert!(h.undo(&mut b));
+        assert!(!h.is_saved());
+        assert!(h.redo(&mut b));
+        assert!(h.is_saved());
+        // undone below the written text and edited: that text is no longer reachable
+        assert!(h.undo(&mut b));
+        type_in(&mut b, &mut h, "c", t + 5000, 0);
+        assert!(!h.is_saved());
+        assert!(h.undo(&mut b));
+        assert_eq!(b.text(), "x");
+        assert!(!h.is_saved());
+    }
+
+    // The history never holds more than UNDO_MAX_BYTES: the oldest steps go first, the newest is always kept, and what
+    // is left undoes to the text it came from. The largest step there can be (a full note pasted over a full note)
+    // fits with room to spare, and a text the oldest steps once left reads as unsaved, never as the file.
+    #[test]
+    fn the_history_is_bounded_by_bytes() {
+        let (mut b, mut h) = undoable("");
+        let chunk = "word ".repeat((64 << 10) / 5);
+        let mut texts = vec![String::new()];
+        for k in 0..40 {
+            let before = b.sel();
+            if k % 4 == 3 {
+                b.select_all();
+            }
+            assert!(b.replace_selection(&chunk[..chunk.len() - k]));
+            h.record(&mut b, before, EditKind::Other, k as u32);
+            texts.push(b.text().to_string());
+            assert!(h.bytes() <= UNDO_MAX_BYTES, "step {k}: {}", h.bytes());
+        }
+        let (kept, _) = h.steps();
+        assert!((4..40).contains(&kept), "{kept}");
+        for k in (0..kept).rev() {
+            assert!(h.undo(&mut b));
+            assert_eq!(b.text(), texts[40 - kept + k]);
+        }
+        assert!(!h.undo(&mut b));
+        assert!(!h.is_saved());
+        // the worst step: a full note selected and a full note pasted over it
+        let (mut b, mut h) = undoable(&"a".repeat(TEXT_MAX));
+        b.select_all();
+        let before = b.sel();
+        assert!(b.replace_selection(&"b".repeat(TEXT_MAX)));
+        h.record(&mut b, before, EditKind::Other, 0);
+        assert!(h.bytes() <= UNDO_MAX_BYTES && h.bytes() > 2 * TEXT_MAX);
+        assert!(h.undo(&mut b));
+        assert_eq!(b.text(), "a".repeat(TEXT_MAX));
+        // many small steps are bounded too (each counted besides its text)
+        let (mut b, mut h) = undoable("");
+        for k in 0..20000u32 {
+            type_in(&mut b, &mut h, if k % 2 == 0 { "a" } else { " " }, k * 2000, 0);
+            if b.len() > 1000 {
+                b.select_all();
+                let before = b.sel();
+                b.replace_selection("");
+                h.record(&mut b, before, EditKind::Other, k * 2000 + 1);
+            }
+        }
+        assert!(h.bytes() <= UNDO_MAX_BYTES);
+        assert!(h.steps().0 < 20000);
+    }
+
+    #[test]
+    fn a_history_that_does_not_match_its_text_is_dropped_without_a_panic() {
+        let (mut b, mut h) = undoable("abc");
+        b.set_caret(3, false);
+        type_in(&mut b, &mut h, "def", 0, 50);
+        // the text changed behind the history's back
+        b.set_journal(false);
+        b.set_caret(0, false);
+        b.set_caret(6, true);
+        b.replace_selection("z");
+        b.set_journal(true);
+        assert!(!h.undo(&mut b));
+        assert_eq!((b.text(), h.steps()), ("z", (0, 0)));
+        assert!(!h.is_saved());
+        // a step of two changes whose older one no longer matches: the newer put back, the text as it was
+        let (mut b, mut h) = undoable("ab");
+        b.set_caret(2, false);
+        let before = b.sel();
+        b.replace_selection("c");
+        b.set_caret(0, false);
+        b.replace_selection("d");
+        h.record(&mut b, before, EditKind::Other, 0);
+        b.set_journal(false);
+        b.set_caret(3, false);
+        b.set_caret(4, true);
+        b.replace_selection("Q");
+        assert_eq!(b.text(), "dabQ");
+        assert!(!h.undo(&mut b));
+        assert_eq!((b.text(), h.steps()), ("dabQ", (0, 0)));
     }
 }
