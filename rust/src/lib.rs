@@ -143,7 +143,8 @@ pub mod settingsmenu; // Settings' categories and rows as data (Rust only)
 pub mod share;
 pub mod status; // not a port: the clock and battery corner, Rust only (2.0.0-beta.5)
 pub mod globalui; // the global themed UI elements (2.3, issue #209)
-pub mod link; // a paired computer (Napture) reads notebooks without Share: pairing, keys, discovery
+pub mod link; // a paired computer (Napture) reads notebooks without Share: pairing, keys, discovery's datagrams
+pub mod linkfind; // the link's discovery: announcements, probes and change events over UDP (link.rs makes them)
 pub mod quick; // the global quick settings panel (2.3)
 pub mod ui;
 pub mod upload; // Send a PDF from the Share page: the request's rules, the name shown, the temporary file (2.2, #175)

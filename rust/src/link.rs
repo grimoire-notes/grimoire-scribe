@@ -9,9 +9,9 @@
 //!
 //! * `link.ini` (in `grimoire/.link`) holds this Kindle's X25519 secret and the paired computers'
 //!   public keys and derived link keys; nothing else is needed to answer after a restart.
-//! * A thread announces the Kindle over UDP 47823 (`GRIMOIRE-LINK/1 {...}`) and answers probes, so
-//!   the computer never types an IP address. The thread lives only while the link is on and the
-//!   Kindle is awake.
+//! * A thread (linkfind.rs) announces the Kindle over UDP 47823 (`GRIMOIRE-LINK/1 {...}`) and answers
+//!   probes, so the computer never types an IP address. The thread lives only while the link is on and
+//!   the Kindle is awake.
 //! * `POST /link/pair/begin`, then a 6-digit code shown in a toast here, then
 //!   `POST /link/pair/finish`: the code authenticates an X25519 exchange, so a machine in the middle
 //!   cannot complete the pairing even though the network is plain HTTP.
@@ -20,20 +20,16 @@
 //! * When the Library changes, a signed UDP event goes to the paired computers, so their shelf
 //!   reads the new listing at once instead of waiting for its poll.
 //!
-//! The server side lives in httpd.rs (`HTTPD_LINK`, `/link/*`); this module owns the keys, pairs,
-//! pairing state, signatures and the discovery thread. There is no relay here: across networks the
+//! The server side lives in httpd.rs (`HTTPD_LINK`) and linkhttp.rs (`/link/*`), discovery's sockets in
+//! linkfind.rs; this module owns the keys, pairs, pairing state, signatures and discovery's datagrams. There is no relay here: across networks the
 //! computer needs a VPN (Tailscale, say) or a relay, which is a server, not this app.
 
 use crate::prelude::*;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The UDP port the discovery announcements and probes use (both repositories agree on it).
-pub const DISCOVERY_PORT: u16 = 47823;
 const ANNOUNCEMENT_PREFIX: &str = "GRIMOIRE-LINK/1 ";
-const PROBE: &[u8] = b"GRIMOIRE-LINK-PROBE/1";
 pub const PROTOCOL_VERSION: i32 = 1;
 /// How long a shown code is good for: long enough to type on a computer, short enough to expire.
 const PAIR_LIFETIME_S: i64 = 300;
@@ -46,9 +42,6 @@ const SEEN_MAX: usize = 256;
 const PAIR_ATTEMPTS: u32 = 5;
 /// A change in the Library is sent to the paired computers as this datagram.
 const EVENT_PREFIX: &str = "GRIMOIRE-LINK-EVENT/1 ";
-/// Autosave can change the Library every couple of seconds; one signal per burst is enough, and
-/// the last change in the burst is still sent when it ends.
-const EVENT_MIN_MS: u32 = 800;
 
 /// One paired computer.
 #[derive(Clone)]
@@ -91,8 +84,6 @@ struct State {
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
-static DISCOVERY: AtomicBool = AtomicBool::new(false);
-static ANNOUNCE_PORT: AtomicI32 = AtomicI32::new(8765);
 /// When the app last tried to take the server for the link (ms), so a busy port is retried every
 /// few seconds instead of every loop.
 static SERVER_TRY_MS: AtomicU32 = AtomicU32::new(0);
@@ -763,9 +754,11 @@ pub fn live_forgotten() {
     LIVE_LINK.store(0, SeqCst);
 }
 
-// --- Discovery --------------------------------------------------------------
+// --- Discovery's datagrams (linkfind.rs sends them) -------------------------
 
-fn announcement(port: i32) -> Option<String> {
+/// The announcement linkfind.rs broadcasts and answers a probe with: this Kindle's id, name, server
+/// port and public key.
+pub(crate) fn announcement(port: i32) -> Option<String> {
     ensure_loaded();
     let (id, name) = with_state(|s| (s.id.clone(), s.name.clone()));
     let public = with_state(|s| x25519_public(&s.secret))?;
@@ -781,52 +774,21 @@ fn announcement(port: i32) -> Option<String> {
     ))
 }
 
-/// Turns the link on (the server owner is httpd's job) and keeps discovery running while awake.
+/// Turns the link on (the server owner is httpd's job) and keeps discovery (linkfind.rs) running while awake.
 pub fn set_enabled(on: bool, port: i32) {
-    if !on {
-        stop_discovery();
-        return;
+    if on {
+        ensure_loaded();
     }
-    ensure_loaded();
-    let port = if (1024..=65535).contains(&port) { port } else { 8765 };
-    if DISCOVERY.load(SeqCst) {
-        if ANNOUNCE_PORT.load(SeqCst) == port {
-            return;
-        }
-        stop_discovery();
-    }
-    ANNOUNCE_PORT.store(port, SeqCst);
-    DISCOVERY.store(true, SeqCst);
-    std::thread::spawn(move || discovery_loop());
+    crate::linkfind::set_enabled(on, port);
 }
 
-fn stop_discovery() {
-    DISCOVERY.store(false, SeqCst);
-}
-
-/// When the Library last changed, as the link saw it; the discovery thread compares it with what
-/// it has sent.
-static SENT_GENERATION: AtomicU32 = AtomicU32::new(1);
-static LAST_EVENT_MS: AtomicU32 = AtomicU32::new(0);
 static EVENT_SERIAL: AtomicU32 = AtomicU32::new(0);
 
-fn event_now_ms() -> u32 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u32)
-        .unwrap_or(0)
-}
-
-/// Sends one change event to every paired computer, each signed with that computer's link key: the
+/// One change event for every paired computer, each signed with that computer's link key: the
 /// event's name is public, but only the Kindle that holds a pairing key can ask its shelf to look
-/// again. Returns whether a datagram was handed to the network.
-fn send_library_event(socket: &UdpSocket) -> bool {
-    send_library_event_to(socket, SocketAddr::from((Ipv4Addr::BROADCAST, DISCOVERY_PORT)))
-}
-
-/// The same event to one address (the LAN's broadcast in use; a test's own socket here).
-fn send_library_event_to(socket: &UdpSocket, target: SocketAddr) -> bool {
-    let messages = with_state(|s| {
+/// again. None (and no serial used up) when no computer is paired.
+pub(crate) fn library_event_messages() -> Vec<String> {
+    with_state(|s| {
         if s.peers.is_empty() {
             return Vec::new();
         }
@@ -842,70 +804,20 @@ fn send_library_event_to(socket: &UdpSocket, target: SocketAddr) -> bool {
                 )
             })
             .collect::<Vec<String>>()
-    });
-    if messages.is_empty() {
-        return false;
-    }
-    // Sent twice: UDP may drop one, and the computer ignores a duplicate.
-    let mut sent = false;
-    for _ in 0..2 {
-        for message in &messages {
-            if socket.send_to(message.as_bytes(), target).is_ok() {
-                sent = true;
-            }
-        }
-    }
-    sent
+    })
 }
 
-fn discovery_loop() {
-    let socket = match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
-        Ok(socket) => socket,
-        Err(e) => {
-            qlog!("link: discovery could not listen on %d: %s", DISCOVERY_PORT as i32, &e.to_string());
-            return;
-        }
-    };
-    let _ = socket.set_broadcast(true);
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(400)));
-    let mut last_announce = Instant::now() - Duration::from_secs(60);
-    let mut buf = [0u8; 2048];
-
-    while DISCOVERY.load(SeqCst) {
-        if last_announce.elapsed() >= Duration::from_secs(15) {
-            if let Some(text) = announcement(ANNOUNCE_PORT.load(SeqCst)) {
-                let _ = socket.send_to(text.as_bytes(), (Ipv4Addr::BROADCAST, DISCOVERY_PORT));
-            }
-            last_announce = Instant::now();
-        }
-        match socket.recv_from(&mut buf) {
-            Ok((n, from)) => {
-                if buf[..n].starts_with(PROBE) {
-                    if let Some(text) = announcement(ANNOUNCE_PORT.load(SeqCst)) {
-                        let target: SocketAddr = from;
-                        let _ = socket.send_to(text.as_bytes(), target);
-                    }
-                }
-            }
-            Err(e) => match e.kind() {
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {}
-                _ => break,
-            },
-        }
-        // A change in the Library goes to the paired computers now, not at their shelf's next
-        // poll. A burst is coalesced, but the end of it is still sent.
-        let generation = crate::store::library_generation();
-        if generation != SENT_GENERATION.load(SeqCst) {
-            let now = event_now_ms();
-            let last = LAST_EVENT_MS.load(SeqCst);
-            if last == 0 || now.wrapping_sub(last) >= EVENT_MIN_MS {
-                if send_library_event(&socket) {
-                    SENT_GENERATION.store(generation, SeqCst);
-                    LAST_EVENT_MS.store(now, SeqCst);
-                }
-            }
-        }
-    }
+/// For linkfind.rs's test: the computers paired, one per link key (none clears them).
+#[cfg(test)]
+pub(crate) fn test_pair_for_events(keys: &[[u8; 32]]) {
+    with_state(|s| {
+        s.id = "abababababababab".to_string();
+        s.peers = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| Peer { id: format!("{i:016x}"), name: format!("Test {i}"), pubkey: [1u8; 32], key: *key })
+            .collect();
+    });
 }
 
 #[cfg(test)]
@@ -1030,19 +942,10 @@ mod tests {
         });
         EVENT_SERIAL.store(6, SeqCst); // the next event is serial 7, the fixed vector's
 
-        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
-        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
-        receiver
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .expect("timeout");
-        assert!(send_library_event_to(
-            &sender,
-            receiver.local_addr().expect("address")
-        ));
-
-        let mut buf = [0u8; 2048];
-        let (n, _) = receiver.recv_from(&mut buf).expect("an event");
-        let text = std::str::from_utf8(&buf[..n]).expect("utf-8");
+        // (linkfind.rs sends each of these as one datagram: linkfind's own test)
+        let messages = library_event_messages();
+        assert_eq!(messages.len(), 1);
+        let text = messages[0].as_str();
         assert!(text.starts_with(EVENT_PREFIX));
         let body = &text[EVENT_PREFIX.len()..];
         assert!(body.contains("\"id\":\"abababababababab\""));
@@ -1085,24 +988,9 @@ mod tests {
             });
         });
 
-        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
-        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
-        receiver
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .expect("timeout");
-        assert!(send_library_event_to(
-            &sender,
-            receiver.local_addr().expect("address")
-        ));
-
-        // Two peers, each message sent twice.
-        let mut messages = Vec::new();
-        for _ in 0..4 {
-            let mut buf = [0u8; 2048];
-            let (n, _) = receiver.recv_from(&mut buf).expect("an event");
-            messages.push(std::str::from_utf8(&buf[..n]).expect("utf-8").to_string());
-        }
-        assert_eq!(messages.len(), 4);
+        // Two peers, one message each.
+        let messages = library_event_messages();
+        assert_eq!(messages.len(), 2);
 
         // Every datagram names this Kindle and one serial; its signature is the HMAC of that
         // serial's text under that computer's key. The two keys sign the same text differently.
@@ -1142,19 +1030,8 @@ mod tests {
     fn change_events_need_a_paired_computer() {
         with_state(|s| s.peers.clear());
         let serial = EVENT_SERIAL.load(SeqCst);
-        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
-        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
-        receiver
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-
-        assert!(!send_library_event_to(
-            &sender,
-            receiver.local_addr().expect("address")
-        ));
+        assert!(library_event_messages().is_empty());
         assert_eq!(EVENT_SERIAL.load(SeqCst), serial);
-        let mut buf = [0u8; 64];
-        assert!(receiver.recv_from(&mut buf).is_err());
     }
 
     #[test]

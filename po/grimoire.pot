@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.4.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 19:44-0600\n"
+"POT-Creation-Date: 2026-12-08 19:52-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2870,12 +2870,12 @@ msgctxt "bar"
 msgid "p. %d"
 msgstr ""
 
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "export failed"
 msgstr ""
 
 #. TRANSLATORS: a plain-text answer in the browser: an address the share server has nothing at.
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "not found"
 msgstr ""
 
@@ -3376,7 +3376,7 @@ msgid "Too many tries. Wait 30 seconds, then type the new code."
 msgstr ""
 
 #. TRANSLATORS: Live view's answer to a third computer (two can watch at once).
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "Two computers are watching already."
 msgstr ""
 
@@ -3386,29 +3386,14 @@ msgstr ""
 msgid "Open Share on the Kindle to download."
 msgstr ""
 
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "no such notebook"
-msgstr ""
-
-#. TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
-#. Link to Napture is off.
-#: rust/src/httpd.rs
-msgid "Link to Napture is off."
 msgstr ""
 
 #. TRANSLATORS: the answer to a browser that asked for the Kindle by another name than its
 #. address (as a page on another site would).
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/linkhttp.rs
 msgid "use the address shown on the Kindle"
-msgstr ""
-
-#: rust/src/httpd.rs
-msgid "bad pairing request"
-msgstr ""
-
-#. TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
-#: rust/src/httpd.rs
-msgid "wrong code"
 msgstr ""
 
 #. TRANSLATORS: the keyboard's named keys, in bold at 44 px: shift (250 px wide), delete
@@ -5159,6 +5144,21 @@ msgstr ""
 #. 700 px): its rows act on all of them; one is changed alone by holding it on the page.
 #: rust/src/linkcard.rs
 msgid "To change one, hold it on the page."
+msgstr ""
+
+#. TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
+#. Link to Napture is off.
+#: rust/src/linkhttp.rs
+msgid "Link to Napture is off."
+msgstr ""
+
+#: rust/src/linkhttp.rs
+msgid "bad pairing request"
+msgstr ""
+
+#. TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
+#: rust/src/linkhttp.rs
+msgid "wrong code"
 msgstr ""
 
 #. TRANSLATORS: the Graph's view button says which view it shows, "View: All" or "View: Adjacent" (with
