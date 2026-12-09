@@ -1428,6 +1428,13 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     told_on(&mut fails, DESIGN, lock, LINK, "const CARD_MISSES: u32 = 5;");
     told_on(&mut fails, DESIGN, lock, LINK, "const PAIR_LOCK_MS: u32 = 30_000;");
     present(&mut fails, DESIGN, "the link keeps nothing for a toast at all (the card says which computer paired)");
+    // the replies are protocol: no tr() on the link's routes, nor on the link-alone 404
+    present(&mut fails, DESIGN, "The link's reply bodies are protocol, in English whatever the Kindle's language, never put through `tr()`");
+    let linkhttp = code(LINKHTTP);
+    if linkhttp.match_indices("tr(").any(|(i, _)| !linkhttp[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_')) {
+        fails.push("rust/src/linkhttp.rs puts a reply through tr(), and DESIGN.md says the link's reply bodies are protocol".to_string());
+    }
+    told_on(&mut fails, DESIGN, "never put through `tr()`", HTTPD, r#"if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 && !path.starts_with(b"/link/") { return respond_text(404, "not found");"#);
     for f in [LINK, APP, LINKUI] {
         gone(&mut fails, f, "take_notice");
         gone(&mut fails, f, "Linked to");

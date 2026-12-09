@@ -4816,7 +4816,9 @@ page's (Napture's client sends neither). The card's six-digit code is made as th
 until it ends; it is shown on the Kindle's card only, never in a toast or the log, and the link keeps nothing for a
 toast at all (the card says which computer paired). Five wrong codes end the card and lock pairing for 30 s, as Share's codes do
 (`CARD_MISSES`, `PAIR_LOCK_MS`). Codes and signatures are compared over every byte (`same_bytes`). The
-announcement names the device by the platform's own name for it (`sys_device_name`).
+announcement names the device by the platform's own name for it (`sys_device_name`). The link's reply bodies are
+protocol, in English whatever the Kindle's language, never put through `tr()`: Napture reads them (a 403 whose body
+says "off" is the link turned off), and a translated body would read otherwise.
 
 The keys (the Kindle's X25519 secret and each paired computer's link key) live in Grimoire's own folder,
 `<state>/<root tag>/link/state` (`userfonts::own_state_folder`): 0600 in 0700 folders, written whole to a `.tmp`

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 22:03-0600\n"
+"POT-Creation-Date: 2026-12-08 23:01-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -2921,12 +2921,12 @@ msgctxt "bar"
 msgid "p. %d"
 msgstr "pág. %d"
 
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "export failed"
 msgstr "la exportación falló"
 
 #. TRANSLATORS: a plain-text answer in the browser: an address the share server has nothing at.
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "not found"
 msgstr "no encontrado"
 
@@ -3447,7 +3447,7 @@ msgid "Too many tries. Wait 30 seconds, then type the new code."
 msgstr "Demasiados intentos. Espera 30 segundos y escribe el código nuevo."
 
 #. TRANSLATORS: Live view's answer to a third computer (two can watch at once).
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "Two computers are watching already."
 msgstr "Ya hay dos ordenadores mirando."
 
@@ -3457,13 +3457,13 @@ msgstr "Ya hay dos ordenadores mirando."
 msgid "Open Share on the Kindle to download."
 msgstr "Abre Compartir en el Kindle para descargar."
 
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "no such notebook"
 msgstr "no existe ese cuaderno"
 
 #. TRANSLATORS: the answer to a browser that asked for the Kindle by another name than its
 #. address (as a page on another site would).
-#: rust/src/httpd.rs rust/src/linkhttp.rs
+#: rust/src/httpd.rs
 msgid "use the address shown on the Kindle"
 msgstr "usa la dirección que muestra el Kindle"
 
@@ -5077,16 +5077,6 @@ msgstr "No se pudo abrir el archivo."
 msgid "Home folder not found."
 msgstr "No se encontró la carpeta de inicio."
 
-#: rust/src/link.rs
-msgid "Napture link code:"
-msgstr "Código de enlace de Napture:"
-
-#. TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
-#. ("Linked to lucbook").
-#: rust/src/link.rs
-msgid "Linked to"
-msgstr "Enlazado con"
-
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
 #. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
 #: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs
@@ -5233,23 +5223,6 @@ msgstr "Borrar enlace"
 msgid "To change one, hold it on the page."
 msgstr "Para cambiar uno, mantenlo pulsado en la página."
 
-# Kept in English on purpose: this is the Kindle's reply to Napture, which tells a link that is off
-# from other refusals by the word "off" in it (grimoire-link.js, sendError).
-#. TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
-#. Link to Napture is off.
-#: rust/src/linkhttp.rs
-msgid "Link to Napture is off."
-msgstr "Link to Napture is off."
-
-#: rust/src/linkhttp.rs
-msgid "bad pairing request"
-msgstr "solicitud de emparejamiento no válida"
-
-#. TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
-#: rust/src/linkhttp.rs
-msgid "wrong code"
-msgstr "código incorrecto"
-
 #. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
 #. Kindle and the day it last reached it (dates as 2026-12-08). About 1000 px at 36 px.
 #: rust/src/linkui.rs
@@ -5277,7 +5250,9 @@ msgstr "Vista por última vez el %s"
 msgid ""
 "On your computer, open Napture and choose this Kindle to pair. Its code "
 "shows here."
-msgstr "En tu computadora, abre Napture y elige este Kindle para emparejarlo. Su código aparece aquí."
+msgstr ""
+"En tu computadora, abre Napture y elige este Kindle para emparejarlo. Su "
+"código aparece aquí."
 
 #. TRANSLATORS: the pairing card, over the six-digit code shown big under it.
 #: rust/src/linkui.rs
@@ -5318,7 +5293,9 @@ msgstr "Computadoras emparejadas"
 #. 44 px.
 #: rust/src/linkui.rs
 msgid "No computer is paired. Pair one with Pair a computer."
-msgstr "No hay ninguna computadora emparejada. Empareja una con Emparejar una computadora."
+msgstr ""
+"No hay ninguna computadora emparejada. Empareja una con Emparejar una "
+"computadora."
 
 #. TRANSLATORS: Settings > Paired computers, the button on a computer's row that forgets it: it has to
 #. pair again to reach this Kindle. One word, about 200 px at 44 px in bold.
@@ -5340,7 +5317,8 @@ msgstr "¿Olvidar todas las computadoras emparejadas?"
 #. TRANSLATORS: under Forget all's question: what it means. Up to two lines of about 1500 px at 44 px.
 #: rust/src/linkui.rs
 msgid "Each computer has to pair again to reach this Kindle."
-msgstr "Cada computadora tendrá que volver a emparejarse para llegar a este Kindle."
+msgstr ""
+"Cada computadora tendrá que volver a emparejarse para llegar a este Kindle."
 
 #. TRANSLATORS: the question when a computer paired through Napture sent a PDF: its file's name (cut short
 #. with "..." when long) and the computer's name. Import puts it in the Library; Not now deletes it. Up to
@@ -5369,7 +5347,9 @@ msgstr "¿Dejar que %s mire esta pantalla?"
 msgid ""
 "It can only watch: it cannot write or tap. The Live view icon shows while it "
 "does."
-msgstr "Solo puede mirar: no puede escribir ni tocar. El icono de la vista en directo se ve mientras mira."
+msgstr ""
+"Solo puede mirar: no puede escribir ni tocar. El icono de la vista en "
+"directo se ve mientras mira."
 
 #. TRANSLATORS: the first answer to a paired computer's wish to watch the screen. About 600 px at 44 px in bold.
 #: rust/src/linkui.rs
@@ -7735,6 +7715,23 @@ msgstr "Seleccionado: usa Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Copiado"
+
+#~ msgid "Napture link code:"
+#~ msgstr "Código de enlace de Napture:"
+
+#~ msgid "Linked to"
+#~ msgstr "Enlazado con"
+
+# Kept in English on purpose: this is the Kindle's reply to Napture, which tells a link that is off
+# from other refusals by the word "off" in it (grimoire-link.js, sendError).
+#~ msgid "Link to Napture is off."
+#~ msgstr "Link to Napture is off."
+
+#~ msgid "bad pairing request"
+#~ msgstr "solicitud de emparejamiento no válida"
+
+#~ msgid "wrong code"
+#~ msgstr "código incorrecto"
 
 #~ msgctxt "what's new"
 #~ msgid "Dismiss"

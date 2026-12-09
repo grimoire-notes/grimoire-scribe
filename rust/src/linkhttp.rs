@@ -14,32 +14,28 @@ use super::*;
 /// The headers only a browser sends: a pairing request carrying one is a web page's, refused.
 const BROWSER_HEADERS: [&str; 5] = ["Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-User"];
 
-/// The answer to a refused pairing request (the computer logs it; Napture says "refused").
+/// The answer to a refused pairing request (the computer logs it; Napture says "refused"). Every reply body on the
+/// link's routes is protocol, never put through tr(): Napture reads them (a 403 whose body says "off" is the link
+/// off), and a translated one would read otherwise.
 fn pair_refused(why: crate::link::PairRefused) {
     use crate::link::PairRefused;
     match why {
-        // TRANSLATORS: the answer to a computer asking to pair while no pairing card is open on the Kindle.
-        PairRefused::NoCard => respond_text(403, tr("Open the pairing card on the Kindle first.")),
-        // TRANSLATORS: the answer to a computer asking to pair after five wrong codes.
-        PairRefused::Locked => respond_text(403, tr("Too many wrong codes. Try again in 30 seconds.")),
-        // TRANSLATORS: the answer to a code that did not match (or a pairing request that does not read).
-        PairRefused::Wrong => respond_text(403, tr("wrong code")),
+        PairRefused::NoCard => respond_text(403, "Open the pairing card on the Kindle first."),
+        PairRefused::Locked => respond_text(403, "Too many wrong codes. Try again in 30 seconds."),
+        PairRefused::Wrong => respond_text(403, "wrong code"),
     }
 }
 
 pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u8], method: &[u8]) {
     if owners() & HTTPD_LINK == 0 {
-        // TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
-        // Link to Napture is off.
-        return respond_text(403, tr("Link to Napture is off."));
+        return respond_text(403, "Link to Napture is off.");
     }
     if !host_ok(req) {
-        return respond_text(400, tr("use the address shown on the Kindle"));
+        return respond_text(400, "use the address shown on the Kindle");
     }
 
     if (path == b"/link/pair/begin" || path == b"/link/pair/finish") && BROWSER_HEADERS.iter().any(|h| !header_all(req, h).is_empty()) {
-        // TRANSLATORS: the answer to a web page that tried to pair with the Kindle.
-        return respond_text(403, tr("Pair from Napture, not from a web page."));
+        return respond_text(403, "Pair from Napture, not from a web page.");
     }
     if path == b"/link/pair/begin" {
         let (Some(id), Some(name), Some(pubkey)) = (
@@ -204,7 +200,7 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
     if let Some(rest) = path.strip_prefix(b"/link/notebook/") {
         return link_notebook(rest);
     }
-    respond_text(404, tr("not found"));
+    respond_text(404, "not found");
 }
 
 /// A signed /link request's check (every route but the pairing's): its signed headers, each there once, and its
@@ -305,13 +301,13 @@ fn link_manifest() {
 /// Share pages render them (same cache, same renderer).
 fn link_notebook(rest: &[u8]) {
     let Some(slash) = rest.iter().position(|&b| b == b'/') else {
-        return respond_text(404, tr("not found"));
+        return respond_text(404, "not found");
     };
     let id = String::from_utf8_lossy(&rest[..slash]).into_owned();
     let tail = &rest[slash..];
     let mut nb = Box::<NotebookInfo>::default();
     if store_load_info(&id, &mut nb) != 0 {
-        return respond_text(404, tr("no such notebook"));
+        return respond_text(404, "no such notebook");
     }
     if tail == b"/thumb.png" {
         let mut b = Buf::default();
@@ -340,7 +336,7 @@ fn link_notebook(rest: &[u8]) {
     if let Some(number) = tail.strip_prefix(b"/page/").and_then(|n| n.strip_suffix(b".png")) {
         let page = String::from_utf8_lossy(number).parse::<i32>().unwrap_or(0);
         if page < 1 || page > nb.npages() {
-            return respond_text(404, tr("not found"));
+            return respond_text(404, "not found");
         }
         if !with(|s| s.child_response || s.export_here) {
             // (handle_request queues every page for a render child: this is never the UI process's work)
@@ -350,12 +346,12 @@ fn link_notebook(rest: &[u8]) {
         if export_page_png(&nb, page - 1, dpi(), &mut b) == 0 {
             respond(200, "image/png", &b, None);
         } else {
-            respond_text(500, tr("export failed"));
+            respond_text(500, "export failed");
         }
         buf_free(&mut b);
         return;
     }
-    respond_text(404, tr("not found"));
+    respond_text(404, "not found");
 }
 
 /// What a `POST /link/send` whose head passed the link's checks starts: where its head ends in the
@@ -375,7 +371,7 @@ pub(super) fn send_head(req: &[u8]) -> Option<SendHead> {
     use crate::sha256::unhex32;
     use crate::upload::{body_length, upload_name, PDF_MAGIC, UPLOAD_MAX};
     if owners() & HTTPD_LINK == 0 {
-        respond_text(403, tr("Link to Napture is off."));
+        respond_text(403, "Link to Napture is off.");
         return None;
     }
     let Some(hl) = head_len(req) else {
@@ -384,7 +380,7 @@ pub(super) fn send_head(req: &[u8]) -> Option<SendHead> {
     };
     let head = &req[..hl];
     if !host_ok(head) {
-        respond_text(400, tr("use the address shown on the Kindle"));
+        respond_text(400, "use the address shown on the Kindle");
         return None;
     }
     // (every header this route reads there once and short enough to read: one there twice is refused, never read

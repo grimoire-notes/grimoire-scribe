@@ -3380,7 +3380,7 @@ fn handle_request(c: usize) {
     // The link alone keeps the server (Settings > Link to Napture on, no Share screen, no Live view): only its own
     // routes are answered, so nothing else is there to reach on the network meanwhile.
     if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 && !path.starts_with(b"/link/") {
-        return respond_text(404, tr("not found"));
+        return respond_text(404, "not found");
     }
     let head = method == b"HEAD";
     with(|s| s.head = head);
