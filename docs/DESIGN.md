@@ -4888,6 +4888,17 @@ child that runs on without an exec (`link::wipe_in_child`), and the process that
 never execs, calls `link::wipe_in_child` itself; every other fork's child execs at once. test_sec_invariants lists
 every fork in rust/src with what its child does, and fails on a fork it does not list.
 
+Nor is a copy of the keys left in memory the program has given back, which a child inherits with the rest of the
+heap (the Kindle's kernel, 4.9, has no MADV_WIPEONFORK to keep pages from a child): a paired computer's key is
+zeroed when its entry goes (`Peer`'s Drop) and is never cloned; the list of computers grows and shrinks only
+through `peers_push` and `peers_retain`, which zero the old list when it moves and the room an entry leaves; HMAC
+keeps its pads on the stack and zeroes them, wipes its hashers (`Sha256::finish_wiped`: a hasher that has taken a
+pad is as good as the key), and scrubs the stack under it (`scrub_stack`), as pairing does; the pairing's salt
+(which holds the code), its shared secret and the key's working copies are zeroed; the public key is worked out
+once, when the keys are read, and the key file is read into one buffer made big enough at once. A test reads
+every block freed or moved while pairing, signing, proving, sending change events, growing the list, forgetting
+and freeing it, for the key, its two pads, the secret and their hex (`no_link_key_is_left_in_freed_memory`).
+
 A signed request's nonce is refused for as long as its time is taken (300 s either way): the list holds up to
 4096 of them (`SEEN_MAX`), and should more come, the oldest goes and no request signed at or before its time is
 taken from then on. Each signed header, and `POST /link/send`'s Content-Length, is read once: one there twice is

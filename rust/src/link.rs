@@ -49,8 +49,8 @@ const PAIR_LOCK_MS: u32 = 30_000;
 /// A change in the Library is sent to the paired computers as this datagram.
 const EVENT_PREFIX: &str = "GRIMOIRE-LINK-EVENT/1 ";
 
-/// One paired computer.
-#[derive(Clone)]
+/// One paired computer. Its link key is zeroed when it goes (Drop), and it is never cloned: no copy of the key is
+/// left in memory that is freed or that a forked child inherits (peers_push, peers_retain keep the list's own).
 struct Peer {
     id: String,
     name: String,
@@ -61,6 +61,61 @@ struct Peer {
     /// when it paired, and when it last made a signed request (seconds since 1970; 0 for never)
     paired_at: i64,
     last_seen: i64,
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        zero(&mut self.key);
+    }
+}
+
+/// The paired computers' list grows only here: when it is full, its Peers move to a list twice as large and the old
+/// one is zeroed before it is freed (a Vec's own growth would free it with every key in it).
+fn peers_push(peers: &mut Vec<Peer>, peer: Peer) {
+    if peers.len() == peers.capacity() {
+        let mut grown = Vec::with_capacity((peers.capacity() * 2).max(8));
+        grown.extend(peers.drain(..));
+        zero_spare(peers);
+        *peers = grown;
+    }
+    peers.push(peer);
+}
+
+/// Peers leave the list only here: retain drops each that goes (its key zeroed) and moves the rest down, and the
+/// copies the move left past the list's end are zeroed.
+fn peers_retain(peers: &mut Vec<Peer>, keep: impl FnMut(&Peer) -> bool) {
+    peers.retain(keep);
+    zero_spare(peers);
+}
+
+/// Zeros over a list's spare capacity: the bytes past its length, which hold what moved or went from there.
+fn zero_spare(peers: &mut Vec<Peer>) {
+    let spare = peers.spare_capacity_mut();
+    let n = std::mem::size_of_val(spare);
+    // SAFETY: the spare capacity is the Vec's own allocation past its length, n bytes, which it holds as
+    // uninitialised: zeros written there are never read as a Peer, and nothing else points into it.
+    unsafe { zero_raw(spare.as_mut_ptr() as *mut u8, n) };
+}
+
+/// zero, for memory held by pointer.
+///
+/// # Safety
+/// `p` points to `n` writable bytes nothing else uses meanwhile.
+unsafe fn zero_raw(p: *mut u8, n: usize) {
+    for i in 0..n {
+        // SAFETY: i < n, within the caller's n writable bytes.
+        unsafe { std::ptr::write_volatile(p.add(i), 0) };
+    }
+    std::sync::atomic::compiler_fence(SeqCst);
+}
+
+/// The stack under the caller, zeroed: the frames a hash or a key exchange used below it (its words, a key's pads,
+/// a shared secret's copies) are left with nothing in them for a child forked later to inherit.
+#[inline(never)]
+fn scrub_stack() {
+    let mut below = [0u8; 4096];
+    zero(&mut below);
+    std::hint::black_box(&below);
 }
 
 /// The pairing card (pair_card_open): open on the Kindle, with the code made as it opened.
@@ -89,6 +144,8 @@ struct Asked {
 struct State {
     /// this Kindle's X25519 secret (32 bytes)
     secret: [u8; 32],
+    /// its public key, worked out once from it (ensure_loaded)
+    public: Option<[u8; 32]>,
     id: String,
     name: String,
     peers: Vec<Peer>,
@@ -128,6 +185,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     if guard.is_none() {
         *guard = Some(State {
             secret: [0u8; 32],
+            public: None,
             id: String::new(),
             // (the platform's own name for the device: "Kindle" on the Kindle, the Supernote's on the Supernote)
             name: sys_device_name().to_string(),
@@ -275,24 +333,40 @@ fn spki_unwrap(der: &[u8]) -> Option<[u8; 32]> {
 
 // --- HMAC-SHA256, HKDF and X25519 -------------------------------------------
 
+/// HMAC-SHA256 with nothing of the key left anywhere after it: its pads are on the stack and zeroed, the two hashers
+/// are wiped (their state after a pad is as good as the key), and the stack their words used is scrubbed. No heap.
 fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    use crate::sha256::Sha256;
     let mut block = [0u8; 64];
     if key.len() > 64 {
-        block[..32].copy_from_slice(&crate::sha256::sha256(key));
+        let mut long = Sha256::new();
+        long.update(key);
+        block[..32].copy_from_slice(&long.finish_wiped());
     } else {
         block[..key.len()].copy_from_slice(key);
     }
-    let mut inner = Vec::new();
-    let mut outer = Vec::new();
+    let mut pad = [0u8; 64];
     for i in 0..64 {
-        inner.push(block[i] ^ 0x36);
-        outer.push(block[i] ^ 0x5c);
+        pad[i] = block[i] ^ 0x36;
     }
+    let mut h = Sha256::new();
+    h.update(&pad);
     for part in parts {
-        inner.extend_from_slice(part);
+        h.update(part);
     }
-    outer.extend_from_slice(&crate::sha256::sha256(&inner));
-    crate::sha256::sha256(&outer)
+    let mut inner = h.finish_wiped();
+    for i in 0..64 {
+        pad[i] = block[i] ^ 0x5c;
+    }
+    let mut h = Sha256::new();
+    h.update(&pad);
+    h.update(&inner);
+    let out = h.finish_wiped();
+    zero(&mut block);
+    zero(&mut pad);
+    zero(&mut inner);
+    scrub_stack();
+    out
 }
 
 fn hmac_hex(key: &[u8], parts: &[&[u8]]) -> String {
@@ -313,8 +387,10 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 
 /// HKDF-SHA256 (RFC 5869) for one 32-byte output, as Napture's crypto.hkdfSync does it.
 fn hkdf_sha256(shared: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
-    let prk = hmac(salt, &[shared]);
-    hmac(&prk, &[info, &[0x01]])
+    let mut prk = hmac(salt, &[shared]);
+    let key = hmac(&prk, &[info, &[0x01]]);
+    zero(&mut prk);
+    key
 }
 
 fn x25519_public(secret: &[u8; 32]) -> Option<[u8; 32]> {
@@ -449,13 +525,16 @@ fn ensure_loaded() {
             }
         }
         if s.secret.iter().all(|&b| b == 0) {
-            if let Some(bytes) = random_bytes(32) {
+            if let Some(mut bytes) = random_bytes(32) {
                 s.secret.copy_from_slice(&bytes);
+                zero(&mut bytes);
             }
             s.id.clear();
         }
+        // (the public key, worked out once: an announcement or a pairing reads it, never the secret again)
+        s.public = x25519_public(&s.secret);
         if s.id.is_empty() {
-            if let Some(public) = x25519_public(&s.secret) {
+            if let Some(public) = s.public {
                 s.id = device_id(&public);
             }
         }
@@ -495,6 +574,7 @@ pub(crate) fn wipe_in_child() {
             zero(&mut peer.key);
         }
         s.peers.clear();
+        zero_spare(&mut s.peers);
         zero(&mut s.card.code);
         s.card = Card::default();
         s.seen.clear();
@@ -530,16 +610,19 @@ fn keys_line(s: &mut State, line: &str) {
             zero(&mut key);
             let Some(pubkey) = unbase64(public).and_then(|der| spki_unwrap(&der)) else { return };
             if len != 32 || !hex_id(id) || s.peers.iter().any(|p| p.id == id) {
+                zero(&mut link_key);
                 return;
             }
-            s.peers.push(Peer {
+            let peer = Peer {
                 id: id.to_string(),
                 name: if name.is_empty() { "Napture".to_string() } else { name.to_string() },
                 pubkey,
                 key: link_key,
                 paired_at: paired_at.parse().unwrap_or(0),
                 last_seen: last_seen.parse().unwrap_or(0),
-            });
+            };
+            zero(&mut link_key);
+            peers_push(&mut s.peers, peer);
         }
         _ => {}
     }
@@ -742,8 +825,8 @@ pub fn pair_finish(session: &str, code: &str, client_id: &str, client_pub_b64: &
 fn pair_finish_at(session: &str, code: &str, client_id: &str, client_pub_b64: &str, now: u32) -> Result<(String, String, String, String), PairRefused> {
     ensure_loaded();
     let client_key = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der));
-    let (secret, id, name) = with_state(|s| (s.secret, s.id.clone(), s.name.clone()));
-    let public = x25519_public(&secret).ok_or(PairRefused::Wrong)?;
+    let (id, name, public) = with_state(|s| (s.id.clone(), s.name.clone(), s.public));
+    let public = public.ok_or(PairRefused::Wrong)?;
     let public_b64 = base64(&spki_wrap(&public));
     let code = code.trim().as_bytes();
     let mut locked = false;
@@ -768,29 +851,47 @@ fn pair_finish_at(session: &str, code: &str, client_id: &str, client_pub_b64: &s
             }
             return Err(PairRefused::Wrong);
         }
-        let shared = x25519_shared(&secret, &asked.client_pub).ok_or(PairRefused::Wrong)?;
-        let salt = [session.as_bytes(), b":", code].concat();
-        let key = hkdf_sha256(&shared, &salt, b"grimoire-link-v1");
+        let mut shared = x25519_shared(&s.secret, &asked.client_pub).ok_or(PairRefused::Wrong)?;
+        // (the salt holds the code, and the shared secret and the key are as good as the link: each zeroed after)
+        let mut salt = [session.as_bytes(), b":", code].concat();
+        let mut key = hkdf_sha256(&shared, &salt, b"grimoire-link-v1");
+        zero(&mut salt);
+        zero(&mut shared);
+        let proof = hmac_hex(&key, &[b"grimoire-pair-v1:", session.as_bytes()]);
+        let peer_name = asked.client_name.clone();
         let peer = Peer {
             id: client_id.to_string(),
-            name: asked.client_name.clone(),
+            name: peer_name.clone(),
             pubkey: asked.client_pub,
             key,
             paired_at: now_s(),
             last_seen: 0,
         };
-        let kept = s.peers.clone();
-        s.peers.retain(|p| p.id != peer.id);
-        s.peers.push(peer.clone());
+        zero(&mut key);
+        // (a computer pairing again takes its own place: the one it replaces is kept aside, never copied, for a
+        // save that fails)
+        let replaced = match s.peers.iter().position(|p| p.id == peer.id) {
+            Some(i) => Some((i, std::mem::replace(&mut s.peers[i], peer))),
+            None => {
+                peers_push(&mut s.peers, peer);
+                None
+            }
+        };
         if !save_locked(s) {
             // (a pairing that would be gone after a restart is no pairing: the computer is told no)
-            s.peers = kept;
+            match replaced {
+                Some((i, old)) => s.peers[i] = old,
+                None => peers_retain(&mut s.peers, |p| p.id != client_id),
+            }
+            scrub_stack();
             return Err(PairRefused::NoCard);
         }
-        s.card.paired = Some(peer.name);
+        drop(replaced);
+        s.card.paired = Some(peer_name);
         s.card.asked = None;
-        s.card.code = [0u8; 6];
-        Ok(hmac_hex(&key, &[b"grimoire-pair-v1:", session.as_bytes()]))
+        zero(&mut s.card.code);
+        scrub_stack();
+        Ok(proof)
     });
     match done {
         Ok(proof) => {
@@ -844,7 +945,7 @@ pub fn forget(id: &PeerId) -> bool {
     ensure_loaded();
     let gone = with_state(|s| {
         let before = s.peers.len();
-        s.peers.retain(|p| p.id != id.0);
+        peers_retain(&mut s.peers, |p| p.id != id.0);
         let gone = s.peers.len() != before;
         if gone {
             save_locked(s);
@@ -864,6 +965,7 @@ pub fn forget_all() -> bool {
     let any = with_state(|s| {
         let any = !s.peers.is_empty();
         s.peers.clear();
+        zero_spare(&mut s.peers);
         if any {
             save_locked(s);
         }
@@ -1252,8 +1354,8 @@ pub fn live_forgotten() {
 /// port and public key.
 pub(crate) fn announcement(port: i32) -> Option<String> {
     ensure_loaded();
-    let (id, name) = with_state(|s| (s.id.clone(), s.name.clone()));
-    let public = with_state(|s| x25519_public(&s.secret))?;
+    let (id, name, public) = with_state(|s| (s.id.clone(), s.name.clone(), s.public));
+    let public = public?;
     let name = name.replace('"', "'");
     Some(format!(
         "{}{{\"v\":{},\"id\":\"{}\",\"name\":\"{}\",\"port\":{},\"pub\":\"{}\"}}",
@@ -1306,6 +1408,7 @@ pub(crate) fn test_device() {
     with_state(|s| {
         s.loaded = true;
         s.secret = [0x42u8; 32];
+        s.public = x25519_public(&s.secret);
         s.id = "abababababababab".to_string();
         s.card = Card::default();
         s.locked_until = None;
@@ -1322,9 +1425,89 @@ pub(crate) fn test_computer(n: u8) -> (String, String) {
 #[cfg(test)]
 pub(crate) fn test_pair(id: &str, key: [u8; 32]) {
     with_state(|s| {
-        s.peers.retain(|p| p.id != id);
-        s.peers.push(Peer { id: id.to_string(), name: "Test".to_string(), pubkey: [1u8; 32], key, paired_at: 0, last_seen: 0 });
+        peers_retain(&mut s.peers, |p| p.id != id);
+        peers_push(&mut s.peers, Peer { id: id.to_string(), name: "Test".to_string(), pubkey: [1u8; 32], key, paired_at: 0, last_seen: 0 });
     });
+}
+
+/// For the tests: an allocator that, while armed, reads every block the program frees or moves (a realloc frees the
+/// old place) for a few byte patterns (a link key, its HMAC pads, the device secret, their hex) and counts the
+/// blocks that held one: a heap scan at the moment memory is given back, which is the memory a child forked later
+/// inherits. Disarmed it only passes each call on.
+#[cfg(test)]
+pub(crate) mod freed_watch {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::UnsafeCell;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
+    pub const PATTERN: usize = 16;
+    const PATTERNS: usize = 16;
+    struct Patterns(UnsafeCell<[[u8; PATTERN]; PATTERNS]>);
+    // SAFETY: written only while disarmed, by the one test that arms it; read only while armed.
+    unsafe impl Sync for Patterns {}
+    static SET: Patterns = Patterns(UnsafeCell::new([[0; PATTERN]; PATTERNS]));
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static HITS: AtomicUsize = AtomicUsize::new(0);
+
+    pub struct Watch;
+    #[global_allocator]
+    static ALLOCATOR: Watch = Watch;
+
+    /// Whether the n bytes at p hold a pattern (read byte by byte, as raw memory: no allocation here).
+    fn scan(p: *const u8, n: usize) {
+        if !ARMED.load(SeqCst) || n < PATTERN {
+            return;
+        }
+        // SAFETY: SET is not written while armed.
+        let set = unsafe { &*SET.0.get() };
+        let count = COUNT.load(SeqCst);
+        for at in 0..=n - PATTERN {
+            for pat in &set[..count] {
+                // SAFETY: at + i < n: within the block of n bytes being freed, still allocated here.
+                if (0..PATTERN).all(|i| unsafe { std::ptr::read_volatile(p.add(at + i)) } == pat[i]) {
+                    HITS.fetch_add(1, SeqCst);
+                    return;
+                }
+            }
+        }
+    }
+
+    // SAFETY: every call is System's with the same arguments; scan only reads the block before it goes.
+    unsafe impl GlobalAlloc for Watch {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            unsafe { System.alloc(l) }
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            unsafe { System.alloc_zeroed(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            scan(p, l.size());
+            unsafe { System.dealloc(p, l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+            scan(p, l.size());
+            unsafe { System.realloc(p, l, new) }
+        }
+    }
+
+    /// Watches for these patterns from now on.
+    pub fn arm(patterns: &[[u8; PATTERN]]) {
+        ARMED.store(false, SeqCst);
+        assert!(patterns.len() <= PATTERNS);
+        // SAFETY: disarmed: nothing reads SET meanwhile.
+        let set = unsafe { &mut *SET.0.get() };
+        set[..patterns.len()].copy_from_slice(patterns);
+        COUNT.store(patterns.len(), SeqCst);
+        HITS.store(0, SeqCst);
+        ARMED.store(true, SeqCst);
+    }
+
+    /// Stops watching: the number of blocks freed or moved meanwhile that held a pattern.
+    pub fn disarm() -> usize {
+        ARMED.store(false, SeqCst);
+        HITS.load(SeqCst)
+    }
 }
 
 #[cfg(test)]
@@ -1377,6 +1560,7 @@ mod tests {
         with_state(|s| {
             s.loaded = false;
             s.secret = [0u8; 32];
+            s.public = None;
             s.id.clear();
             s.peers.clear();
         });
@@ -1408,7 +1592,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&file).expect("key file").permissions().mode() & 0o777, 0o600);
         // a computer paired, then a second run
         with_state(|s| {
-            s.peers.push(Peer { id: "ef".repeat(8), name: "lucbook".to_string(), pubkey: [4u8; 32], key: [5u8; 32], paired_at: 1_765_000_000, last_seen: 0 });
+            peers_push(&mut s.peers, Peer { id: "ef".repeat(8), name: "lucbook".to_string(), pubkey: [4u8; 32], key: [5u8; 32], paired_at: 1_765_000_000, last_seen: 0 });
             assert!(save_locked(s));
         });
         state_fresh();
@@ -1433,6 +1617,7 @@ mod tests {
         with_state(|s| {
             s.loaded = true;
             s.secret = [0x42u8; 32];
+            s.public = x25519_public(&s.secret);
             s.id = "abababababababab".to_string();
             s.card = Card::default();
             s.locked_until = None;
@@ -1524,7 +1709,7 @@ mod tests {
         let dir = device_ready("forget");
         with_state(|s| {
             for (n, name) in [(1u8, "lucbook"), (2, "desk")] {
-                s.peers.push(Peer { id: format!("{n:02x}").repeat(8), name: name.to_string(), pubkey: [n; 32], key: [n; 32], paired_at: 100 * n as i64, last_seen: 0 });
+                peers_push(&mut s.peers, Peer { id: format!("{n:02x}").repeat(8), name: name.to_string(), pubkey: [n; 32], key: [n; 32], paired_at: 100 * n as i64, last_seen: 0 });
             }
         });
         let list = peers();
@@ -1629,7 +1814,7 @@ mod tests {
         let dir = device_ready("watch");
         with_state(|s| {
             s.watch = None;
-            s.peers.push(Peer { id: a.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
+            peers_push(&mut s.peers, Peer { id: a.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
         });
         live_forgotten();
         assert_eq!(live_request(&a, 1_000), LiveGate::Asking);
@@ -1668,6 +1853,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// No copy of a link key or of the device secret is left in memory the program gives back (which a child forked
+    /// later inherits): pairing, signed requests, a host proof, change events, a list that grows past its room, a
+    /// Forget and the list freed whole are each watched by an allocator that reads every block freed or moved for
+    /// the key, its HMAC pads, the secret and their hex (freed_watch).
+    #[test]
+    fn no_link_key_is_left_in_freed_memory() {
+        let dir = device_ready("residue");
+        // (a secret no other test value repeats: the patterns must match only a real copy)
+        let secret: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
+        with_state(|s| {
+            s.secret = secret;
+            s.public = x25519_public(&secret);
+        });
+        let more = |n: u8| Peer { id: format!("{n:02x}").repeat(8), name: "More".to_string(), pubkey: [n; 32], key: [n; 32], paired_at: 0, last_seen: 0 };
+        // a computer paired before it: the one that pairs now comes second in the list
+        with_state(|s| peers_push(&mut s.peers, more(0xee)));
+        let (id, public_b64) = computer(9);
+        let card = pair_card_open(1_000);
+        let _ = card;
+        let session = pair_begin_at(&id, "lucbook", &public_b64, 1_100).expect("begin");
+        let code = code_of(&pair_card_state(1_200));
+        // the link key the pairing will make, worked out here first, as Napture works it out
+        let shared = x25519_shared(&secret, &x25519_public(&[9; 32]).expect("key")).expect("shared");
+        let key = hkdf_sha256(&shared, &[session.as_bytes(), b":", &code].concat(), b"grimoire-link-v1");
+        let window = |b: &[u8]| -> [u8; freed_watch::PATTERN] { b[..freed_watch::PATTERN].try_into().expect("16") };
+        let pad = |x: u8| -> [u8; freed_watch::PATTERN] { std::array::from_fn(|i| key[i] ^ x) };
+        let (key_hex, secret_hex) = (hex(&key), hex(&secret));
+        let patterns = [window(&key), pad(0x36), pad(0x5c), window(key_hex.as_bytes()), window(&secret), window(secret_hex.as_bytes())];
+        drop((key_hex, secret_hex));
+        let code_text = String::from_utf8(code.to_vec()).expect("digits");
+        let body = hex(&crate::sha256::sha256(b""));
+        let nonces: Vec<String> = (0..20).map(|n| format!("residue-{n:04}")).collect();
+        freed_watch::arm(&patterns);
+        pair_finish_at(&session, &code_text, &id, &public_b64, 1_300).expect("paired");
+        for nonce in &nonces {
+            let ts = now_s();
+            let sig = test_sign(&key, "GET", "/link/manifest", ts, nonce, &body);
+            assert!(verify_signature(&id, b"GET", b"/link/manifest", ts.to_string().as_bytes(), nonce.as_bytes(), b"", sig.as_bytes()));
+        }
+        assert!(host_proof(&id, "c0ffee00").is_some());
+        assert_eq!(library_event_messages().len(), 2);
+        // the list grows past its room with the key in it
+        with_state(|s| {
+            for n in 0x60..0x6cu8 {
+                peers_push(&mut s.peers, more(n));
+            }
+            assert!(save_locked(s));
+        });
+        // computers forgotten: the last, then the first, so the paired one moves down and leaves its old place
+        for n in 0x60..0x6cu8 {
+            assert!(forget(&PeerId(format!("{n:02x}").repeat(8))));
+        }
+        assert!(forget(&PeerId("ee".repeat(8))));
+        assert_eq!(with_state(|s| s.peers.iter().map(|p| p.id.clone()).collect::<Vec<_>>()), vec![id.clone()]);
+        // and the list freed whole, its spare room with it
+        let list = with_state(|s| std::mem::take(&mut s.peers));
+        drop(list);
+        let hits = freed_watch::disarm();
+        assert_eq!(hits, 0, "{hits} block(s) given back with a copy of the link key or the device secret in them");
+        state_fresh();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A viewer a paired computer's link session let in stops watching when the computer is forgotten, when every
     /// computer is, when the link goes off and when the Kindle goes to sleep: its child is stopped and its connection
     /// closes. A viewer of Share's Live view goes on through all of them.
@@ -1681,7 +1929,7 @@ mod tests {
         let dir = device_ready("viewers");
         with_state(|s| {
             for id in [&a, &b] {
-                s.peers.push(Peer { id: id.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
+                peers_push(&mut s.peers, Peer { id: id.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
             }
         });
         live_stop();
@@ -1718,7 +1966,7 @@ mod tests {
             with_state(|s| {
                 for id in [&a, &b] {
                     if !s.peers.iter().any(|p| &p.id == id) {
-                        s.peers.push(Peer { id: id.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
+                        peers_push(&mut s.peers, Peer { id: id.clone(), name: "Desk".to_string(), pubkey: [1; 32], key: [2; 32], paired_at: 0, last_seen: 0 });
                     }
                 }
             });
@@ -1749,7 +1997,7 @@ mod tests {
     fn a_child_holds_no_link_secret_and_no_core_is_written() {
         let dir = device_ready("wipe");
         with_state(|s| {
-            s.peers.push(Peer { id: "cd".repeat(8), name: "Desk".to_string(), pubkey: [3; 32], key: [4; 32], paired_at: 0, last_seen: 0 });
+            peers_push(&mut s.peers, Peer { id: "cd".repeat(8), name: "Desk".to_string(), pubkey: [3; 32], key: [4; 32], paired_at: 0, last_seen: 0 });
             s.card.code = *b"123456";
         });
         assert!(with_state(|s| save_locked(s)));
@@ -1833,7 +2081,7 @@ mod tests {
             s.id = "abababababababab".to_string();
             s.event_boot = "0123456789abcdef".to_string();
             s.peers.clear();
-            s.peers.push(Peer {
+            peers_push(&mut s.peers, Peer {
                 id: "cdcdcdcdcdcdcdcd".to_string(),
                 name: "Test".to_string(),
                 pubkey: [1u8; 32],
@@ -1876,7 +2124,7 @@ mod tests {
             s.id = "abababababababab".to_string();
             s.event_boot = "0123456789abcdef".to_string();
             s.peers.clear();
-            s.peers.push(Peer {
+            peers_push(&mut s.peers, Peer {
                 id: "cdcdcdcdcdcdcdcd".to_string(),
                 name: "First".to_string(),
                 pubkey: [1u8; 32],
@@ -1884,7 +2132,7 @@ mod tests {
                 paired_at: 0,
                 last_seen: 0,
             });
-            s.peers.push(Peer {
+            peers_push(&mut s.peers, Peer {
                 id: "efefefefefefefef".to_string(),
                 name: "Second".to_string(),
                 pubkey: [2u8; 32],
@@ -2040,8 +2288,8 @@ pub fn sim_link(verb: &str, rest: &str) -> bool {
             let Some(pubkey) = x25519_public(&[7u8; 32]) else { return false };
             let id = sim_id(name);
             with_state(|s| {
-                s.peers.retain(|p| p.id != id);
-                s.peers.push(Peer { id, name: shown_name(name), pubkey, key: crate::sha256::sha256(name.as_bytes()), paired_at: now_s(), last_seen: 0 });
+                peers_retain(&mut s.peers, |p| p.id != id);
+                peers_push(&mut s.peers, Peer { id, name: shown_name(name), pubkey, key: crate::sha256::sha256(name.as_bytes()), paired_at: now_s(), last_seen: 0 });
                 save_locked(s);
             });
             true

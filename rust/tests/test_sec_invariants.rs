@@ -1449,7 +1449,7 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     let home = "never in the data root the computer sees over USB";
     told_on(&mut fails, DESIGN, home, LINK, r#"match crate::userfonts::own_state_folder("link", true) {"#);
     told_on(&mut fails, DESIGN, "is overwritten with zeros and removed at the first start", LINK, "root_keys_wipe();");
-    const WIPE: &str = r#"pub(crate) fn wipe_in_child() { with_state(|s| { zero(&mut s.secret); for peer in &mut s.peers { zero(&mut peer.key); } s.peers.clear(); zero(&mut s.card.code); s.card = Card::default(); s.seen.clear(); s.watch = None; s.loaded = true; }); }"#;
+    const WIPE: &str = r#"pub(crate) fn wipe_in_child() { with_state(|s| { zero(&mut s.secret); for peer in &mut s.peers { zero(&mut peer.key); } s.peers.clear(); zero_spare(&mut s.peers); zero(&mut s.card.code); s.card = Card::default(); s.seen.clear(); s.watch = None; s.loaded = true; }); }"#;
     let child = "`child_caps_apply` zeroes them in every child that runs on without an exec (`link::wipe_in_child`)";
     told_on_code(&mut fails, DESIGN, child, LINK, "pub(crate) fn wipe_in_child(", WIPE);
     let first = |f: File, sig: &str, opening: &str| code_of(f, sig).is_some_and(|c| c.starts_with(opening));
@@ -1525,6 +1525,16 @@ fn the_links_tier_one_fixes_are_told_as_they_are() {
     let forgot = "also end what a forgotten computer had under way";
     told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { let id = id.map(|i| i.0.as_str()); watch_drop(id); crate::httpd::link_forgotten(id); }");
     told_on(&mut fails, DESIGN, forgot, HTTPD, r#"pub(crate) fn link_forgotten(peer: Option<&str>) { link_held_drop(peer, "its computer was forgotten"); link_live_end(peer); }"#);
+    // no copy of a key left in freed memory (no_link_key_is_left_in_freed_memory tests it)
+    let freed = "a paired computer's key is zeroed when its entry goes (`Peer`'s Drop) and is never cloned";
+    told_on(&mut fails, DESIGN, freed, LINK, "impl Drop for Peer { fn drop(&mut self) { zero(&mut self.key); } }");
+    gone(&mut fails, LINK, "#[derive(Clone)] struct Peer");
+    for unwatched in ["s.peers.push(", "s.peers.retain(", "s.peers.clone()", "peers = kept"] {
+        gone(&mut fails, LINK, unwatched);
+    }
+    told_on(&mut fails, DESIGN, "HMAC keeps its pads on the stack and zeroes them", LINK, "let out = h.finish_wiped(); zero(&mut block); zero(&mut pad); zero(&mut inner); scrub_stack(); out");
+    told_on(&mut fails, DESIGN, "the pairing's salt (which holds the code), its shared secret", LINK, "zero(&mut salt); zero(&mut shared);");
+    present(&mut fails, LINK, "fn no_link_key_is_left_in_freed_memory()");
     // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
     let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
     told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");

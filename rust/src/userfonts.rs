@@ -486,7 +486,9 @@ fn read_at(dir: &OwnedFd, name: &str, max: usize, own: bool) -> Option<Vec<u8>> 
     if !md.is_file() || md.len() > max as u64 || (own && md.uid() != unsafe { libc::geteuid() }) {
         return None;
     }
-    let mut buf = Vec::new();
+    // (room for all of it at once: a buffer grown as it reads leaves its smaller copies freed, and the link's key
+    // file is read here)
+    let mut buf = Vec::with_capacity(md.len() as usize + 1);
     f.take(max as u64 + 1).read_to_end(&mut buf).ok()?;
     (buf.len() <= max).then_some(buf)
 }
