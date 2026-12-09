@@ -132,8 +132,9 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
             crate::link::live_ask();
             return respond_text(503, "live view is starting");
         }
+        // (the link's own session, from this address only, for watching only: none of Share's phones' sessions)
         let mut tok = String::new();
-        if pair_open(PAIR_LIVE, now_s(), &mut tok) != PAIR_OK {
+        if !link_live_open(&peer, &mut tok) {
             return respond_text(503, "no session");
         }
         qlog!("link: a live page session started");
@@ -167,6 +168,8 @@ pub(super) fn route_link(path: &[u8], query: &[u8], req: &[u8], signed_path: &[u
     if path == b"/link/live/stop" {
         // The computer closed its Live view: the streams go at the next tick, not when the wait for
         // a viewer runs out (a closed tab is a connection the Kindle only sees go by timeout).
+        // (its session ends; the streams go only when the link turned them on, never when Share's Live view did)
+        link_live_end(Some(&peer));
         crate::link::live_hang_up();
         qlog!("link: the computer closed Live view");
         let mut b = Buf::default();

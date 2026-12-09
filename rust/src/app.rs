@@ -1851,6 +1851,8 @@ fn live_push_screen(a: &mut App, r: Rect) {
 /// while it is on); live_view_stop turns it off (say: with a toast). app_watch_server keeps
 /// input_poll watching the share server while it runs and the Kindle is awake.
 pub fn live_view_open(a: &mut App) {
+    // (Share's Live view from here on, even when a paired computer turned the streams on: the link no longer stops it)
+    crate::link::live_shared();
     if !live_on() && !live_stream_start(a) {
         // TRANSLATORS: a toast: Live view could not start (no memory for its copy of the screen,
         // or the server's port is taken).

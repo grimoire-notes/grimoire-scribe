@@ -992,15 +992,32 @@ static LIVE_SEEN_MS: AtomicU32 = AtomicU32::new(0);
 const LIVE_NONE_MS: u32 = 8_000;
 
 /// The computer asked for Live view (the route's 503 says to try again in a moment). The ask is
-/// taken even from 2: the streams may have stopped under them (Live view ends itself, the Kindle
-/// slept), and the next tick starts them again.
+/// taken even from 2 when the streams stopped under them (Live view ends itself, the Kindle
+/// slept), and the next tick starts them again; while they run it changes nothing.
 pub fn live_ask() {
+    if LIVE_LINK.load(SeqCst) == 2 && crate::live::live_on() {
+        return;
+    }
     LIVE_LINK.store(1, SeqCst);
 }
 
-/// Whether the app should turn the streams on now.
+/// Whether the app should turn the streams on now. Not when they are on already: then they are
+/// Share's Live view's, which the link watches but never stops.
 pub fn live_asked() -> bool {
-    LIVE_LINK.load(SeqCst) == 1
+    if LIVE_LINK.load(SeqCst) != 1 {
+        return false;
+    }
+    if crate::live::live_on() {
+        LIVE_LINK.store(0, SeqCst);
+        return false;
+    }
+    true
+}
+
+/// Share's screen opened Live view itself (its card, for a phone): from now on the streams are
+/// Share's, and the link no longer stops them, even if it turned them on.
+pub fn live_shared() {
+    LIVE_LINK.store(0, SeqCst);
 }
 
 /// The streams are on for the computer; forget the ask. `now` is the tick's own reading (the one
@@ -1033,7 +1050,10 @@ pub fn live_idle(now: u32) -> bool {
 /// The computer let go of Live view (`POST /link/live/stop`): the streams go at the next tick,
 /// rather than when the wait for a viewer runs out (a closed tab the Kindle cannot see go).
 pub fn live_hang_up() {
-    LIVE_LINK.store(3, SeqCst);
+    // (only streams the link turned on: Share's Live view is never stopped from here)
+    if LIVE_LINK.compare_exchange(2, 3, SeqCst, SeqCst).is_err() {
+        let _ = LIVE_LINK.compare_exchange(1, 0, SeqCst, SeqCst);
+    }
 }
 
 /// Whether a paired computer has closed its Live view.
@@ -1420,6 +1440,27 @@ mod tests {
             hmac_hex(&kindle_key, &[b"grimoire-pair-v1:", b"session"]),
             hmac_hex(&client_key, &[b"grimoire-pair-v1:", b"session"])
         );
+    }
+
+    /// The link stops only streams it turned on: closing its Live view, or Share's screen opening Live view on top
+    /// of the link's, leaves Share's streams alone.
+    #[test]
+    fn the_link_never_stops_shares_live_view() {
+        live_forgotten();
+        live_hang_up();
+        assert!(!live_hung_up(), "nothing the link turned on");
+        live_ask();
+        live_hang_up();
+        assert!(!live_asked() && !live_hung_up(), "an ask taken back");
+        live_ask();
+        assert!(live_asked());
+        live_began(1_000);
+        live_shared();
+        assert!(!live_running(), "Share's screen took Live view over");
+        live_hang_up();
+        assert!(!live_hung_up());
+        assert!(!live_idle(1_000_000));
+        live_forgotten();
     }
 
     #[test]

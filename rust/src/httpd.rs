@@ -294,6 +294,16 @@ struct LinkUpload {
 /// it is removed: it keeps the Kindle awake that long at most.
 const LINK_HELD_MS: u32 = 180_000;
 
+/// The Live view session the link opened for a paired computer's own /live page (link_live_open). It is the link's
+/// own, not one of Share's (pair.rs): it takes none of the phones' sessions. One at a time, good from the address it
+/// was opened for only, for watching only (no Live view keys), and gone when Live view stops, the link goes off, the
+/// computer closes its Live view or is forgotten.
+struct LinkLive {
+    token: [u8; PAIR_TOKEN_LEN],
+    ip: Ipv4Addr,
+    peer: String,
+}
+
 /// A paired computer's PDF that is in, waiting for the Kindle's yes: in `.cache` (its Part), never in import/ before
 /// the yes. One at a time.
 struct Held {
@@ -391,9 +401,8 @@ struct State {
     token: Option<String>,
     /// the request being answered came in as a POST (the /link routes sign their method)
     post: bool,
-    /// the Live view sessions the link opened (link_live_open), each with the address it was opened for: such a
-    /// token is good from that address only (session_scopes); the newest PAIR_SESSIONS, as pair.rs keeps
-    link_sessions: Vec<([u8; PAIR_TOKEN_LEN], Ipv4Addr)>,
+    /// the Live view session the link opened for a paired computer (link_live_open), if one is open
+    link_live: Option<LinkLive>,
     /// a paired computer's PDF that is in and waits for the Kindle's yes
     link_held: Option<Held>,
     /// when the last upload ended, however it ended (Import too): no new one is taken for UPLOAD_QUIET_MS after it
@@ -426,7 +435,7 @@ impl Default for State {
             upload: Upload::default(),
             token: None,
             post: false,
-            link_sessions: Vec::new(),
+            link_live: None,
             link_held: None,
             quiet_from: None,
         }
@@ -579,6 +588,7 @@ pub fn httpd_release(owner: u32) {
             upload_end(UploadEnd::LinkOff);
         }
         link_held_drop(None, "the link went off");
+        link_live_end(None);
     }
     if owner & HTTPD_SHARE != 0 {
         // (an upload from the Share page is Share's: it goes with it, and so does the page's token; a paired
@@ -590,7 +600,10 @@ pub fn httpd_release(owner: u32) {
     }
     let none = with(|s| {
         s.owners &= !owner;
-        if owner & HTTPD_LIVE != 0 { s.live_keys = LiveKeys::default(); }
+        if owner & HTTPD_LIVE != 0 {
+            s.live_keys = LiveKeys::default();
+            s.link_live = None;
+        }
         s.owners == 0
     });
     if none {
@@ -1766,42 +1779,67 @@ fn header_get(req: &[u8], name: &str, cap: usize) -> Option<Vec<u8>> {
     None
 }
 
+/// The request's Cookie header, as text (a NUL ends the C string; what is not UTF-8 cannot be a token anyway).
+fn cookie_header() -> Option<String> {
+    header_get(&cur_req(), "Cookie", 1024).map(|c| String::from_utf8_lossy(cbytes(&c)).into_owned())
+}
+
+/// The scopes of the request's Share session: a browser that paired with a code from Share's card (pair.rs).
+fn share_scopes() -> u32 {
+    cookie_header().map_or(0, |c| pair_cookie_scopes(&c))
+}
+
+/// The scopes of the request's session: Share's, or PAIR_LIVE for the link's Live view session from the address it
+/// was opened for.
 fn session_scopes() -> u32 {
-    match header_get(&cur_req(), "Cookie", 1024) {
-        // (a NUL ends the C string; pair_cookie_scopes reads text, and what is not UTF-8 cannot be a
-        // token anyway)
-        Some(cookie) => {
-            let cookie = String::from_utf8_lossy(cbytes(&cookie)).into_owned();
-            let scopes = pair_cookie_scopes(&cookie);
-            // (a session the link opened is good from the address it was opened for, and from no other)
-            if scopes != 0 && link_session_elsewhere(cookie.as_bytes()) { 0 } else { scopes }
-        }
-        None => 0,
+    let share = share_scopes();
+    if share != 0 {
+        return share;
     }
+    if link_live_here() { PAIR_LIVE } else { 0 }
 }
 
-/// A Live view session for a paired computer's own /live page (linkhttp's /link/live/page): pair_open's, bound
-/// to the address that asked for it, so that its token is good from that address only (session_scopes). A token
-/// read off the network is no use from another machine. None (PAIR_WRONG) when the connection has no address.
-#[allow(dead_code)] // (until linkhttp opens its sessions with it: the link lane's change)
-fn link_live_open(now: i64, tok: &mut String) -> i32 {
-    let Some(ip) = peer_ipv4(cur_fd()) else {
-        tok.clear();
-        return PAIR_WRONG;
-    };
-    let r = pair_open(PAIR_LIVE, now, tok);
-    if r == PAIR_OK {
-        link_session_bind(tok.as_bytes(), ip);
-    }
-    r
-}
-
-fn link_session_bind(tok: &[u8], ip: Ipv4Addr) {
-    let Ok(t) = <[u8; PAIR_TOKEN_LEN]>::try_from(tok) else { return };
+/// Whether the request carries the link's Live view session, from the address it was opened for. A token read off
+/// the network is no use from another machine.
+fn link_live_here() -> bool {
+    let Some(cookie) = cookie_header() else { return false };
+    let Some(tok) = cookie_token(cookie.as_bytes()) else { return false };
+    let ip = peer_ipv4(cur_fd());
     with(|s| {
-        s.link_sessions.push((t, ip));
-        if s.link_sessions.len() > PAIR_SESSIONS {
-            s.link_sessions.remove(0);
+        s.link_live.as_ref().is_some_and(|l| {
+            // (every byte compared, as pair.rs compares tokens)
+            let same = l.token.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0;
+            same & (ip == Some(l.ip))
+        })
+    })
+}
+
+/// A Live view session for paired computer `peer`'s own /live page (linkhttp's /link/live/page), bound to the
+/// address that asked for it; it replaces one the link opened before. False (no token) when the connection has no
+/// address or no random bytes could be had.
+pub(super) fn link_live_open(peer: &str, tok: &mut String) -> bool {
+    tok.clear();
+    let Some(ip) = peer_ipv4(cur_fd()) else { return false };
+    let mut bytes = [0u8; PAIR_TOKEN_LEN / 2];
+    if !crate::util::random_fill(&mut bytes) {
+        return false;
+    }
+    let hex = b"0123456789abcdef";
+    let mut token = [0u8; PAIR_TOKEN_LEN];
+    for (i, b) in bytes.iter().enumerate() {
+        token[i * 2] = hex[(b >> 4) as usize];
+        token[i * 2 + 1] = hex[(b & 15) as usize];
+    }
+    tok.push_str(std::str::from_utf8(&token).unwrap_or(""));
+    with(|s| s.link_live = Some(LinkLive { token, ip, peer: peer.to_string() }));
+    true
+}
+
+/// The link's Live view session ends: computer `peer`'s (None: whoever's).
+pub(super) fn link_live_end(peer: Option<&str>) {
+    with(|s| {
+        if s.link_live.as_ref().is_some_and(|l| peer.is_none_or(|p| p == l.peer)) {
+            s.link_live = None;
         }
     });
 }
@@ -1816,22 +1854,6 @@ fn cookie_token(cookie: &[u8]) -> Option<&[u8]> {
         let end = v.iter().rposition(|b| !blank(b)).map_or(0, |i| i + 1);
         (end == PAIR_TOKEN_LEN).then_some(&v[..end])
     })
-}
-
-/// Whether the cookie's session is one the link opened for another address than this request's.
-fn link_session_elsewhere(cookie: &[u8]) -> bool {
-    let Some(tok) = cookie_token(cookie) else { return false };
-    let bound = with(|s| {
-        let mut at = None;
-        for (t, ip) in &s.link_sessions {
-            // (every byte of every entry compared, as pair.rs compares tokens)
-            if t.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0 {
-                at = Some(*ip);
-            }
-        }
-        at
-    });
-    bound.is_some_and(|ip| peer_ipv4(cur_fd()) != Some(ip))
 }
 
 fn now_s() -> i64 {
@@ -2049,6 +2071,8 @@ fn route_live_key(req: &[u8]) {
     if !host_ok(req) { return respond_text(400, "bad host"); }
     if owners() & HTTPD_LIVE == 0 || !live_on() { return respond_text(404, "live view is off"); }
     if session_scopes() & PAIR_LIVE == 0 { return respond_text(401, "pair first"); }
+    // (the link's session is for watching: Live view's keys are for a browser that paired with Share's code)
+    if share_scopes() & PAIR_LIVE == 0 { return respond_text(403, "watch only"); }
     if header_get(req, "Transfer-Encoding", 64).is_some()
         || header_get(req, "Content-Length", 32).is_some_and(|v| v != b"0") {
         return respond_text(400, "no body allowed");
@@ -2109,7 +2133,8 @@ fn route_live(path: &[u8], query: &[u8]) {
     }
     if path == b"/live/keys" {
         if session_scopes() & PAIR_LIVE == 0 { return respond_text(401, "pair first"); }
-        let map = with(|s| s.live_keys.map.clone());
+        // (the link's session watches only: no keys to show it)
+        let map = if share_scopes() & PAIR_LIVE != 0 { with(|s| s.live_keys.map.clone()) } else { Default::default() };
         let mut b = Buf::default();
         buf_puts(&mut b, "[");
         for (i, key) in map.bindings.iter().take(map.count as usize).enumerate() {
@@ -2784,6 +2809,7 @@ fn link_held_tick(now: u32) {
 /// A paired computer was forgotten (None: every one): what it had under way here ends.
 pub(crate) fn link_forgotten(peer: Option<&str>) {
     link_held_drop(peer, "its computer was forgotten");
+    link_live_end(peer);
 }
 
 /// Bytes of the upload's body from its connection c, never past the length it said: its first five held until they
@@ -4353,16 +4379,17 @@ mod tests {
         assert_eq!(shown("/nb/abc/2.png"), "/nb/abc/2.png");
     }
 
-    /// A Live view session the link opens is good from the address that asked for it, and from no other; one a
-    /// browser paired through Share is not bound.
+    /// The Live view session the link opens is its own: none of Share's sessions (pair.rs) is taken or ended by it,
+    /// it is good from the address that asked for it and from no other, it watches only (no keys), and it goes when
+    /// Live view stops, the link goes off or its computer is forgotten.
     #[test]
-    fn a_link_live_session_is_bound_to_its_address() {
+    fn a_link_live_session_is_its_own_and_watches_only() {
         use std::os::fd::AsRawFd;
         let l = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
         let _client = std::net::TcpStream::connect(l.local_addr().expect("address")).expect("connect");
         let (conn, _) = l.accept().expect("accept");
         pair_reset();
-        let cookie_req = |tok: &str| {
+        let at = |tok: &str| {
             let req = format!("GET /live/stream HTTP/1.1\r\nCookie: a=b; {PAIR_COOKIE_NAME}={tok} \r\n\r\n");
             with(|s| {
                 s.cur = 0;
@@ -4370,20 +4397,64 @@ mod tests {
                 s.cl[0].req[..req.len()].copy_from_slice(req.as_bytes());
                 s.cl[0].reqlen = req.len();
             });
+        };
+        let scopes = |tok: &str| {
+            at(tok);
             session_scopes()
         };
+        // Share's four phones keep their sessions, and the link's takes none of theirs
+        let mut shared = Vec::new();
+        for _ in 0..PAIR_SESSIONS {
+            let mut t = String::new();
+            assert_eq!(pair_open(PAIR_LIVE, 0, &mut t), PAIR_OK);
+            shared.push(t);
+        }
+        at("");
         let mut tok = String::new();
-        cookie_req("");
-        assert_eq!(link_live_open(0, &mut tok), PAIR_OK);
-        assert_eq!(cookie_req(&tok), PAIR_LIVE, "from the address it was opened for");
-        with(|s| s.link_sessions[0].1 = Ipv4Addr::new(10, 9, 9, 9));
-        assert_eq!(cookie_req(&tok), 0, "from another address");
-        let mut shared = String::new();
-        assert_eq!(pair_open(PAIR_LIVE, 0, &mut shared), PAIR_OK);
-        assert_eq!(cookie_req(&shared), PAIR_LIVE, "not the link's: not bound");
+        assert!(link_live_open(&"5a".repeat(8), &mut tok));
+        assert_eq!(tok.len(), PAIR_TOKEN_LEN);
+        assert!(shared.iter().all(|t| scopes(t) == PAIR_LIVE), "Share's sessions stay");
+        assert_eq!(scopes(&tok), PAIR_LIVE, "from the address it was opened for");
+        at(&tok);
+        assert_eq!(share_scopes(), 0, "not one of Share's");
+        // watch only: no keys listed for it; Share's session lists them
+        let keys = |tok: &str| {
+            at(tok);
+            with(|s| {
+                s.owners = HTTPD_LIVE;
+                s.live_keys.map.count = 1;
+                s.cl[0].out = Buf::default();
+            });
+            route_live(b"/live/keys", b"");
+            let out = with(|s| s.cl[0].out.data.clone());
+            String::from_utf8_lossy(&out[out.windows(4).position(|w| w == b"\r\n\r\n").expect("head") + 4..]).into_owned()
+        };
+        assert_eq!(keys(&tok), "[]", "the link's: none");
+        assert!(keys(&shared[0]).starts_with("[{\"code\""), "Share's: its keys");
+        at(&tok);
+        // (the 403 for its keys: route_live_key refuses a session that is not Share's, once Live view is on)
+        assert_eq!(share_scopes() & PAIR_LIVE, 0);
+        // another address
+        with(|s| s.link_live.as_mut().expect("open").ip = Ipv4Addr::new(10, 9, 9, 9));
+        assert_eq!(scopes(&tok), 0, "from another address");
+        with(|s| s.link_live.as_mut().expect("open").ip = Ipv4Addr::LOCALHOST);
+        assert_eq!(scopes(&tok), PAIR_LIVE);
+        // its computer forgotten, Live view off, the link off: gone
+        link_forgotten(Some(&"6b".repeat(8)));
+        assert_eq!(scopes(&tok), PAIR_LIVE, "another computer forgotten");
+        link_forgotten(Some(&"5a".repeat(8)));
+        assert_eq!(scopes(&tok), 0, "its computer forgotten");
+        for owner in [HTTPD_LIVE, HTTPD_LINK] {
+            at("");
+            assert!(link_live_open(&"5a".repeat(8), &mut tok));
+            with(|s| s.owners = HTTPD_LIVE | HTTPD_LINK | HTTPD_SHARE);
+            httpd_release(owner);
+            assert_eq!(scopes(&tok), 0, "released {owner}");
+        }
+        assert!(shared.iter().all(|t| scopes(t) == PAIR_LIVE), "Share's sessions stay");
         // (no address: no session)
         with(|s| s.cl[0].fd = -1);
-        assert_eq!(link_live_open(0, &mut tok), PAIR_WRONG);
+        assert!(!link_live_open(&"5a".repeat(8), &mut tok));
         assert!(tok.is_empty());
         pair_reset();
         state_reset();
