@@ -77,6 +77,8 @@ pub struct LinkUi {
     /// the row a contact on the sheet came down on, and whether it came before the sheet was seen (app_asked_seen)
     down: Option<(i32, i32)>,
     swallow: bool,
+    /// the time the question's frame reached the panel was given to the link (link::question_seen)
+    seen_told: bool,
     /// a pen or finger is down (seen before any screen): no question comes up under it
     contact: bool,
     /// the device's name was given to the link
@@ -431,6 +433,7 @@ fn show(a: &mut App, sheet: Sheet) {
     a.linkui.sheet = sheet;
     a.linkui.down = None;
     a.linkui.swallow = false;
+    a.linkui.seen_told = false;
     let r = sheet_rect(a);
     a.linkui.rect = r;
     app_ask(a);
@@ -587,7 +590,7 @@ pub fn linkui_tick(a: &mut App, now: u32) {
             }
         }
         // (a sheet is its question's by number: one that went, and another as alike as can be in its place, is not it)
-        Sheet::Pdf(o) => match link::push_question(now) {
+        Sheet::Pdf(o) => match { question_told(a, o.serial); link::push_question(now) } {
             Some(q) if q.serial == o.serial => {
                 if q.ready != o.ready {
                     a.linkui.sheet = Sheet::Pdf(q);
@@ -601,7 +604,7 @@ pub fn linkui_tick(a: &mut App, now: u32) {
                 app_toast(a, tr("Not imported."), 3000);
             }
         },
-        Sheet::Live(q) => match link::live_question(now) {
+        Sheet::Live(q) => match { question_told(a, q.serial); link::live_question(now) } {
             Some(n) if n.serial == q.serial => {
                 if n.ready != q.ready {
                     a.linkui.sheet = Sheet::Live(n);
@@ -625,6 +628,27 @@ pub fn linkui_tick(a: &mut App, now: u32) {
                     show(a, Sheet::Pdf(o));
                 }
             }
+        }
+    }
+}
+
+/// Once the question's frame reached the panel, the link counts its 1 s (and a watch question's 30 s) from then.
+fn question_told(a: &mut App, serial: u32) {
+    if let (false, Asked::Shown(at)) = (a.linkui.seen_told, a.asked) {
+        link::question_seen(serial, at);
+        a.linkui.seen_told = true;
+    }
+}
+
+/// Whether a contact that came down as `ev` came READY_MS or more after the question's frame reached the panel: a
+/// PDF's or a watch's buttons take nothing that came down sooner (section 9.6), down to its lift.
+fn question_ready_at(a: &App, ev: &InEvent) -> bool {
+    match a.asked {
+        Asked::No => true,
+        Asked::Drawn => false,
+        Asked::Shown(at) => {
+            let down = if ev.k_ms != 0 { ev.k_ms } else { ev.t_ms };
+            down.wrapping_sub(at) as i32 >= link::READY_MS as i32
         }
     }
 }
@@ -765,7 +789,9 @@ pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
     }
     let at = hits_find(&a.linkui.hits, ev.x, ev.y).map(|h| (h.id, h.arg));
     if ph == 0 {
-        a.linkui.swallow = !app_asked_seen(a, ev);
+        // (a question's buttons take only a contact that came down once they were ready, not one held from before)
+        let early = matches!(a.linkui.sheet, Sheet::Pdf(_) | Sheet::Live(_)) && !question_ready_at(a, ev);
+        a.linkui.swallow = !app_asked_seen(a, ev) || early;
         a.linkui.down = at;
         return true;
     }

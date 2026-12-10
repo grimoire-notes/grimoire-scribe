@@ -874,7 +874,8 @@ Nothing is written on the Kindle before its user says yes, and nothing is import
    "asking"}`, and keeps the question up for at most 120 s. The question names the computer by its name from the
    peer list (not from the request), and shows the PDF's name (cleaned as Share's uploads are,
    `upload::upload_name`) and size, with Import and Decline. Its buttons take input only about 1 s after it
-   appears, and Import is not placed where the question appears under the pen.
+   appears (counted from when its frame reached the screen; a contact that came down sooner answers nothing, down
+   to its lift), and Import is not placed where the question appears under the pen.
 2. **Status: `/link/v2/push/status`.** Head `{"transfer": "<id>"}`. Answer `{"ok": true, "state": "asking" |
    "accepted" | "declined" | "expired" | "cancelled" | "done" | "failed"}`. The computer asks every 1 s while the
    state is `asking`, and shows that it is waiting for the Kindle, with a Cancel.
@@ -914,8 +915,8 @@ Live view over the link is Share's Live view, watched by one computer, after the
 | `{"ok": false, "error": "busy"}` | the Kindle is asking about another computer |
 
 **The question.** "<the computer's name from the peer list> wants to watch this screen", with Allow and Don't
-allow. It appears at the next pen lift, its buttons take input only about 1 s after it appears, and it goes after
-30 s unanswered (the 30 s count from when it appears). Every start of Live view asks: a yes is spent when the token
+allow. It appears at the next pen lift, its buttons take input only about 1 s after it appears (as a PDF's
+question's do, section 9.6), and it goes after 30 s unanswered (the 30 s count from when it appears). Every start of Live view asks: a yes is spent when the token
 is issued, and there is no setting that skips the question.
 
 **One computer at a time.** When the Kindle's user allows a computer while another computer watches through the

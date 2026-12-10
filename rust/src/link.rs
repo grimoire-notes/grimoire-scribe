@@ -601,6 +601,19 @@ pub fn push_question(now_ms: u32) -> Option<PushQuestion> {
     })
 }
 
+/// The question `serial` (a PDF's or a watch's) reached the panel at `at_ms` (the time app_asked_seen counts from):
+/// its 1 s, and a watch question's 30 s, count from then rather than from the first call that returned it.
+pub fn question_seen(serial: u32, at_ms: u32) {
+    with(|l| {
+        if let Some(p) = l.push.as_mut().filter(|p| p.serial == serial && p.state == PushState::Asking) {
+            p.shown = Some(at_ms);
+        }
+        if let Some(q) = l.live_q.as_mut().filter(|q| q.serial == serial && q.answer.is_none()) {
+            q.shown = Some(at_ms);
+        }
+    });
+}
+
 /// Import (true) or Decline (false) for that question. False when the question is no longer the current one or
 /// not yet ready.
 pub fn push_answer(serial: u32, accept: bool, now_ms: u32) -> bool {
@@ -1621,9 +1634,13 @@ mod tests {
         let q = push_question(3100).expect("a question");
         assert_eq!((q.name.as_str(), q.peer_name.as_str(), q.ready), ("a.pdf", "Laptop", false));
         assert!(!push_answer(q.serial, true, 3500), "not before 1 s");
-        assert!(push_answer(q.serial, true, 4200));
-        assert_eq!(push_status(tag, &id, 4300), Ok("accepted"));
-        assert_eq!(push_body_start(tag, &id, 4400), Ok((1000, "a.pdf".to_string())));
+        // (its frame reached the panel at 3400: the 1 s counts from there)
+        question_seen(q.serial, 3400);
+        assert!(!push_question(4200).unwrap().ready && !push_answer(q.serial, true, 4200), "1 s from the panel, not the first call");
+        assert!(push_question(4400).unwrap().ready);
+        assert!(push_answer(q.serial, true, 4400));
+        assert_eq!(push_status(tag, &id, 4500), Ok("accepted"));
+        assert_eq!(push_body_start(tag, &id, 4600), Ok((1000, "a.pdf".to_string())));
         push_finished(tag, Ok("a.pdf".into()), 5000);
         assert_eq!(push_status(tag, &id, 5000), Ok("done"));
         assert_eq!(take_notice(), Some(LinkNotice::PushKept { name: "a.pdf".into() }));
