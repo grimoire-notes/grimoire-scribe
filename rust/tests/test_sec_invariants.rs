@@ -1145,7 +1145,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on(&mut fails, DESIGN, "gone when it closes", HTTPD, "if !upload_is_link() { upload_end(UploadEnd::ShareClosed); } with(|s| s.token = None);");
     // the quiet time after a send ends, however it ends (Import too), with its figure
     let quiet = "**After an upload ends, however it ends, no new one is taken for `UPLOAD_QUIET_MS`**";
-    told_on(&mut fails, DESIGN, quiet, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < limit_ms("QUIET", UPLOAD_QUIET_MS) as i32) {"#);
+    told_on(&mut fails, DESIGN, quiet, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < quiet as i32) || crate::link::push_ended_within(now_ms(), quiet) {"#);
     told_on_code(&mut fails, DESIGN, quiet, HTTPD, "fn upload_drop(", UPLOAD_DROP);
     told_on(&mut fails, DESIGN, quiet, HTTPD, "if s.upload.st != UploadState::None && s.upload.client == i { s.upload = Upload { serial: s.upload.serial, ..Upload::default() }; s.quiet_from = Some(now_ms());");
     told_on(&mut fails, DESIGN, quiet, HTTPD, "let taken = (s.upload.part.take(), std::mem::take(&mut s.upload.name)); s.upload = Upload { serial: s.upload.serial, ..Upload::default() }; s.quiet_from = Some(now_ms()); taken });");
@@ -1222,7 +1222,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on_code(&mut fails, DESIGN, send, UPLOAD, "pub fn create(", PART_CREATE);
     told_on(&mut fails, DESIGN, send, HTTPD, "upload_reply_open(c, &code);");
     told_on(&mut fails, DESIGN, send, HTTPD, "let r = part.map_or(Err(libc::EBADF), |p| p.commit(&name));");
-    told_on(&mut fails, DESIGN, send, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < limit_ms("QUIET", UPLOAD_QUIET_MS) as i32) {"#);
+    told_on(&mut fails, DESIGN, send, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < quiet as i32) || crate::link::push_ended_within(now_ms(), quiet) {"#);
     beside(&mut fails, DESIGN, "before the next send after one ends", &format!("{} s", grimoire::upload::UPLOAD_QUIET_MS / 1000));
     none_failed(&fails, "a PDF sent from the Share page");
 }
@@ -1424,7 +1424,8 @@ fn the_links_server_side_is_told_as_it_is() {
     let crowd = "One address keeps at most 4 connections that have been reading a head for more than a second (`PER_ADDR_SLOW`)";
     told_on(&mut fails, DESIGN, crowd, HTTPD, "const PER_ADDR_SLOW: usize = 4;");
     told_on(&mut fails, DESIGN, crowd, HTTPD, "const HEAD_SLOW_MS: i32 = 1_000;");
-    told_on(&mut fails, DESIGN, "A full table makes room by closing a connection that said nothing for 3 s, else the oldest slow head", HTTPD, "let idle = idle.or(slow);");
+    told_on(&mut fails, DESIGN, "A full table makes room by closing a connection that said nothing for 3 s, else the oldest draining one, else the oldest slow head", HTTPD, "let idle = idle.or(draining).or(slow);");
+    told_on(&mut fails, DESIGN, "A connection drops what follows its answer (Draining) only while its body is not all in", HTTPD, "upload_reply(c, code, msg, body_unread(c));");
     // discovery: no thread, the card's window, the budgets
     let polled = "Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop";
     told_on(&mut fails, DESIGN, polled, HTTPD, "crate::linkfind::poll(now);");

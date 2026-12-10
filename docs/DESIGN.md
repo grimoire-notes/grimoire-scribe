@@ -4861,8 +4861,9 @@ change costs the UI process one notebook, not the whole Library.
 
 A connection's head must be whole 10 s after its first byte and 30 s after its accept (`HEAD_DEADLINE_MS`,
 `HEAD_TOTAL_MS`), however steadily it comes. One address keeps at most 4 connections that have been reading a head
-for more than a second (`PER_ADDR_SLOW`): a new one closes its oldest. A full table makes room by closing a
-connection that said nothing for 3 s, else the oldest slow head.
+for more than a second (`PER_ADDR_SLOW`), or that read and drop what follows an early answer: a new one closes its
+oldest. A connection drops what follows its answer (Draining) only while its body is not all in. A full table makes
+room by closing a connection that said nothing for 3 s, else the oldest draining one, else the oldest slow head.
 
 Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop, non-blocking,
 at most 16 datagrams a pass (rust/PORTING.md section 6). The socket is open while the link is on and the Kindle
