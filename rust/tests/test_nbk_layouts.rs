@@ -6,8 +6,8 @@
 // notebook the scenario z_import_5_kindle_layouts imports (tests/fixtures/scen-kindle) what scenario_notebook
 // makes: GRIMOIRE_WRITE_NBK_FIXTURE=1 writes it.
 mod nbkfix;
-use grimoire::nbk::{nbk_open, NbkCap, NbkDoc, NbkLayoutRef, NbkSeg, NBK_LAYOUT_BOUND, NBK_LAYOUT_OTHER};
-use grimoire::nbkpaper::{layout_picture, NBK_PAPER_BOUND};
+use grimoire::nbk::{nbk_open, NbkCap, NbkDoc, NbkJoin, NbkLayout, NbkLayoutRef, NbkPaint, NbkPen, NbkSeg, NbkShape, NBK_LAYOUT_BOUND, NBK_LAYOUT_OTHER, NBK_OVER_BUDGET};
+use grimoire::nbkpaper::{layout_cost, layout_picture, NbkPaintBudget, NbkPaintCost, NBK_PAPER_BOUND, NBK_PAPER_BUDGET, NBK_PAPER_MAX_SHAPE_LINES};
 use nbkfix::kvg::{self, GRAY};
 use nbkfix::*;
 use std::sync::Mutex;
@@ -30,9 +30,22 @@ fn on(fr: &[(String, u32, Vec<u8>)]) -> Vec<(&str, u32, Vec<u8>)> {
 
 /// A page `id` with three strokes of its own story, on the layout `layout` names: its fragments.
 fn page(id: &str, layout: Option<Vec<u8>>, rng: &mut Rng) -> Vec<(String, u32, Vec<u8>)> {
-    let (strokes, _) = strokes_of(rng, 3);
+    page_sized(id, layout, ion::int(15624), ion::int(20832), rng)
+}
+
+/// The same on a canvas of the width and height given (Ion values).
+fn page_sized(id: &str, layout: Option<Vec<u8>>, cw: Vec<u8>, ch: Vec<u8>, rng: &mut Rng) -> Vec<(String, u32, Vec<u8>)> {
+    page_inked(id, layout, cw, ch, strokes_of(rng, 3).0)
+}
+
+/// A page with no ink.
+fn inkless(id: &str, layout: Option<Vec<u8>>) -> Vec<(String, u32, Vec<u8>)> {
+    page_inked(id, layout, ion::int(15624), ion::int(20832), Vec::new())
+}
+
+fn page_inked(id: &str, layout: Option<Vec<u8>>, cw: Vec<u8>, ch: Vec<u8>, strokes: Vec<Vec<u8>>) -> Vec<(String, u32, Vec<u8>)> {
     let sid = format!("{id}-s");
-    let mut fields = vec![(local("nmdl.canvas_width"), ion::int(15624)), (local("nmdl.canvas_height"), ion::int(20832))];
+    let mut fields = vec![(local("nmdl.canvas_width"), cw), (local("nmdl.canvas_height"), ch)];
     if let Some(l) = layout {
         fields.push((local("nmdl.template_id"), l));
     }
@@ -146,7 +159,99 @@ fn a_layout_holding_what_the_reader_does_not_draw_does_not_read() {
     }
 }
 
+// A layout's paths hold at most NBK_LAYOUT_MAX_NUMBERS numbers in all (their instructions counted with them).
+#[test]
+fn a_layout_holds_at_most_its_bound_of_numbers() {
+    let max = grimoire::nbk::NBK_LAYOUT_MAX_NUMBERS;
+    // (a move and lines: three numbers each)
+    let zigzag = |n: usize| {
+        let mut items = vec![0.0, 0.0, 100.0];
+        while items.len() < n {
+            items.extend([1.0, (items.len() % 1860) as f64, 100.0]);
+        }
+        kvg::graphic(1860.0, 2480.0, &[kvg::stroked(kvg::path(&items), GRAY, 4.0)])
+    };
+    for (n, want) in [(max, None), (max + 3, Some(NBK_LAYOUT_BOUND))] {
+        let mut frags = layout_rows("lay-n", "n_1860x2480", zigzag(n));
+        frags.extend(page("p", named("lay-n"), &mut Rng(11)));
+        let mut doc = opened(database(&frags, &["p"], &["lay-n"], None));
+        let t = template(doc.page(0).expect("the page reads").layout);
+        assert_eq!(doc.layout(t).err(), want, "{n} numbers");
+    }
+}
+
+// Reading a layout is charged to the notebook's budget for what decoding it costs, not its bytes alone: a
+// layout of many small numbers, read again and again, uses the budget up.
+#[test]
+fn reading_a_layout_is_charged_to_the_notebooks_budget() {
+    let mut items = vec![0.0, 0.0, 100.0];
+    while items.len() < 180_000 {
+        items.extend([1.0, 7.0, 100.0]);
+    }
+    let graphic = kvg::graphic(1860.0, 2480.0, &[kvg::stroked(kvg::path(&items), GRAY, 4.0)]);
+    let mut frags = layout_rows("lay-big", "big_1860x2480", graphic);
+    frags.extend(page("p", named("lay-big"), &mut Rng(12)));
+    let db = database(&frags, &["p"], &["lay-big"], None);
+    assert!(db.len() < 1 << 20, "a file of {} bytes, its numbers a byte or two each", db.len());
+    let mut doc = opened(db);
+    let t = template(doc.page(0).expect("the page reads").layout);
+    let read: Vec<_> = (0..4).map(|_| doc.layout(t).err()).collect();
+    // (each read costs some 23 MB of decoding against a budget of 64 MB: the third does not fit)
+    assert_eq!(read, [None, None, Some(NBK_OVER_BUDGET), Some(NBK_OVER_BUDGET)]);
+}
+
+// A page's canvas that is not a finite size of at least a pixel is the Scribe's own, and the painter draws on no
+// canvas but such a size.
+#[test]
+fn a_canvas_that_is_no_size_is_the_scribes() {
+    let mut rng = Rng(0x4C41_5907);
+    let mut frags = layout_rows(RULED, "ruled_1860x2480", kvg::ruled());
+    frags.extend(page_sized("p-inf", named(RULED), ion::float(f64::INFINITY), ion::float(5e-324), &mut rng));
+    frags.extend(page_sized("p-nan", named(RULED), ion::float(f64::NAN), ion::float(0.5), &mut rng));
+    let mut doc = opened(database(&frags, &["p-inf", "p-nan"], &[RULED], None));
+    for i in 0..2 {
+        let pg = doc.page(i).expect("the page reads");
+        assert_eq!((pg.canvas_w, pg.canvas_h), (CW, CH), "page {}", i + 1);
+    }
+    let t = template(doc.page(0).unwrap().layout);
+    let l = doc.layout(t).expect("RULED reads");
+    let none = |cw: f64, ch: f64| layout_picture(&l, cw, ch, PW, PH, &mut NbkPaintBudget::default()).err();
+    for (cw, ch) in [(f64::INFINITY, CH), (CW, 5e-324), (f64::NAN, CH), (0.5, CH), (CW, -CH)] {
+        assert_eq!(none(cw, ch), Some(NBK_PAPER_BOUND), "a canvas of {cw} x {ch}");
+    }
+    assert!(none(CW, CH).is_none());
+}
+
 // ---- drawing ----
+
+/// A black pen.
+fn pen(width: f64, cap: NbkCap, join: NbkJoin, miter_limit: f64, dashes: &[f64]) -> NbkPen {
+    NbkPen { paint: NbkPaint { argb: 0xFF00_0000, opacity: 1.0 }, width, cap, join, miter_limit, dashes: dashes.to_vec(), dash_offset: 0.0 }
+}
+
+fn stroked(path: Vec<NbkSeg>, p: NbkPen) -> NbkShape {
+    NbkShape { path, fill: None, stroke: Some(p) }
+}
+
+/// A layout of the page's size (its box pixels the page's) or of a 1000 x 1000 box (fitted to the width: 1.86 page
+/// pixels a box pixel).
+fn page_box(shapes: Vec<NbkShape>) -> NbkLayout {
+    NbkLayout { w: PW as f64, h: PH as f64, shapes }
+}
+
+fn square_box(shapes: Vec<NbkShape>) -> NbkLayout {
+    NbkLayout { w: 1000.0, h: 1000.0, shapes }
+}
+
+/// The picture of l, in a time that is seconds at the most, or why it is not drawn.
+fn timed(l: &NbkLayout) -> Result<grimoire::bgimage::BgPicture, &'static str> {
+    let at = std::time::Instant::now();
+    let r = layout_picture(l, CW, CH, PW, PH, &mut NbkPaintBudget::default());
+    let took = at.elapsed();
+    eprintln!("{} in {took:?}", if r.is_ok() { "drawn" } else { "not drawn" });
+    assert!(took.as_secs_f64() < 5.0, "{took:?}");
+    r
+}
 
 // A layout's picture has its lines where the template drew them on the Scribe's page: on a page the canvas's size
 // at 300 dpi, pixel for pixel; on a page of another size, scaled as the ink is; a box of another shape than the
@@ -167,7 +272,7 @@ fn a_layouts_picture_has_its_lines_where_the_ink_is() {
     };
     let (ruled, dots, square) = (layout(0), layout(1), layout(2));
 
-    let p = layout_picture(&ruled, CW, CH, PW, PH).expect("RULED draws");
+    let p = layout_picture(&ruled, CW, CH, PW, PH, &mut NbkPaintBudget::default()).expect("RULED draws");
     assert_eq!((p.w, p.h, p.ch, p.px.len()), (PW, PH, 1, (PW * PH) as usize), "8-bit gray of the page's size");
     // (the first rule: 4 px about y 133.5, rows 132 to 134 wholly in it, 131 and 135 half)
     for y in 132..=134 {
@@ -187,18 +292,18 @@ fn a_layouts_picture_has_its_lines_where_the_ink_is() {
     // (the last rule, at 133.5 + 20 x 111)
     assert_eq!((px(&p, 10, 2353), px(&p, 1850, 2353), px(&p, 10, 2348)), (LINE, LINE, 255));
 
-    let p = layout_picture(&dots, CW, CH, PW, PH).expect("DOTS draws");
+    let p = layout_picture(&dots, CW, CH, PW, PH, &mut NbkPaintBudget::default()).expect("DOTS draws");
     assert_eq!(px(&p, 52, 52), LINE, "a dot's middle");
     assert_eq!(px(&p, 52 + 105 * 17, 52 + 105 * 23), LINE, "the last dot's");
     assert_eq!((px(&p, 105, 52), px(&p, 52, 105), px(&p, 0, 0)), (255, 255, 255), "between the dots");
 
     // A page of half the size: the rule at y 66.75, 2 px.
-    let p = layout_picture(&ruled, CW, CH, PW / 2, PH / 2).expect("RULED draws at half the size");
+    let p = layout_picture(&ruled, CW, CH, PW / 2, PH / 2, &mut NbkPaintBudget::default()).expect("RULED draws at half the size");
     assert_eq!((p.w, p.h), (PW / 2, PH / 2));
     assert_eq!((px(&p, 500, 66), px(&p, 500, 63), px(&p, 500, 70)), (LINE, 255, 255));
 
     // A square box on a 3:4 page: fitted to the width and centred, its middle line at the page's middle.
-    let p = layout_picture(&square, CW, CH, PW, PH).expect("the square box draws");
+    let p = layout_picture(&square, CW, CH, PW, PH, &mut NbkPaintBudget::default()).expect("the square box draws");
     assert_eq!((px(&p, 10, PH / 2), px(&p, 1850, PH / 2)), (LINE, LINE));
     assert_eq!((px(&p, 10, PH / 2 - 8), px(&p, 10, PH / 2 + 8)), (255, 255));
 }
@@ -217,9 +322,109 @@ fn a_drawing_past_the_painters_bounds_is_not_drawn() {
         let t = template(doc.page(0).expect("the page reads").layout);
         let l = doc.layout(t).expect("it reads: the reader's bounds are not the painter's");
         let at = std::time::Instant::now();
-        assert_eq!(layout_picture(&l, CW, CH, PW, PH).err(), Some(NBK_PAPER_BOUND), "layout {name}");
+        assert_eq!(layout_picture(&l, CW, CH, PW, PH, &mut NbkPaintBudget::default()).err(), Some(NBK_PAPER_BOUND), "layout {name}");
         eprintln!("layout {name} refused in {:?}", at.elapsed());
     }
+}
+
+// A stroke is charged for each dash and each end (its caps), and each corner (its join, as far as the miter
+// limit lets it reach): dashes much finer than the pen is wide, or many wide joins, are past a bound before any of
+// it is drawn; within the bounds, the drawing takes a moment.
+#[test]
+fn a_strokes_dashes_ends_and_joins_are_charged() {
+    let across = vec![NbkSeg::Move(-4000.0, 500.0), NbkSeg::Line(4000.0, 500.0)];
+    for (width, dashes) in [(4000.0, [0.02005, 0.02005]), (1300.0, [0.02005, 0.02005]), (4000.0, [1.0, 1.0]), (40.0, [0.5, 0.5])] {
+        let l = square_box(vec![stroked(across.clone(), pen(width, NbkCap::Round, NbkJoin::Miter, 4.0, &dashes))]);
+        assert_eq!(timed(&l).err(), Some(NBK_PAPER_BOUND), "dashes {dashes:?} on a pen {width} wide");
+    }
+    // (wide round dashes within the bounds: drawn)
+    let l = square_box(vec![stroked(across.clone(), pen(2000.0, NbkCap::Round, NbkJoin::Miter, 4.0, &[40.0, 40.0]))]);
+    timed(&l).expect("a hundred wide dashes drawn");
+
+    // A path back and forth: each turn a join. Miters reach out the miter limit's widths.
+    let back_and_forth_over = |turns: usize, span: f64| {
+        let mut p = vec![NbkSeg::Move(100.0, 500.0)];
+        for k in 0..turns {
+            p.push(NbkSeg::Line(if k % 2 == 0 { 100.0 + span } else { 100.0 }, 500.0 + (k % 3) as f64));
+        }
+        p
+    };
+    let back_and_forth = |turns: usize| back_and_forth_over(turns, 800.0);
+    let spikes = square_box(vec![stroked(back_and_forth(40), pen(20.0, NbkCap::Butt, NbkJoin::Miter, 100.0, &[]))]);
+    let c = layout_cost(&spikes, CW, CH, PW, PH).expect("within the bounds");
+    assert!(c.length >= 40.0 * 100.0 * 20.0 * 1.86, "each join charged its miter's reach: {c:?}");
+    let blunt = square_box(vec![stroked(back_and_forth(40), pen(20.0, NbkCap::Butt, NbkJoin::Miter, 4.0, &[]))]);
+    let b = layout_cost(&blunt, CW, CH, PW, PH).expect("within the bounds");
+    assert!(c.length - b.length >= 40.0 * (100.0 - 4.0) * 20.0 * 1.86, "{c:?} {b:?}");
+    timed(&spikes).expect("drawn");
+    for turns in [2000, 20_000] {
+        let round = square_box(vec![stroked(back_and_forth(turns), pen(300.0, NbkCap::Round, NbkJoin::Round, 4.0, &[]))]);
+        assert_eq!(timed(&round).err(), Some(NBK_PAPER_BOUND), "{turns} round joins");
+    }
+    // (round joins within the reckoned bounds whose outline, counted as it is made, is past its bound of lines)
+    let round = square_box(vec![stroked(back_and_forth_over(2000, 50.0), pen(250.0, NbkCap::Round, NbkJoin::Round, 4.0, &[]))]);
+    assert!(layout_cost(&round, CW, CH, PW, PH).is_ok());
+    assert_eq!(timed(&round).err(), Some(NBK_PAPER_BOUND));
+    let round = square_box(vec![stroked(back_and_forth(60), pen(300.0, NbkCap::Round, NbkJoin::Round, 4.0, &[]))]);
+    let p = timed(&round).expect("60 round joins drawn");
+    assert_eq!((px(&p, PW / 2, PH / 2), px(&p, 5, 5)), (0, 255));
+}
+
+// vello counts a row's winding in 16 bits. No fill here has more lines than NBK_PAPER_MAX_SHAPE_LINES, and a fill
+// winds no more than its lines, so its winding stays within that count: at the bound, outlines overlapping as far
+// as a fill's lines allow are drawn (this build checks every sum), and past it the drawing is not drawn.
+#[test]
+fn a_fill_winds_within_vellos_count() {
+    // (triangles over the page's left side, every one over the others: three lines each)
+    let overlapping = |n: usize| {
+        let mut path = Vec::new();
+        for _ in 0..n {
+            path.extend([NbkSeg::Move(-2.0, 1000.0), NbkSeg::Line(2.0, 1005.0), NbkSeg::Line(-2.0, 1010.0), NbkSeg::Close]);
+        }
+        page_box(vec![NbkShape { path, fill: Some(NbkPaint { argb: 0xFF00_0000, opacity: 1.0 }), stroke: None }])
+    };
+    let most = NBK_PAPER_MAX_SHAPE_LINES / 3;
+    let p = timed(&overlapping(most)).expect("drawn at the bound");
+    assert_eq!((px(&p, 0, 1005), px(&p, 6, 1005), px(&p, 0, 990)), (0, 255, 255));
+    assert_eq!(timed(&overlapping(most + 1)).err(), Some(NBK_PAPER_BOUND));
+}
+
+// A dash or a subpath of no length draws its caps, as SVG draws them: a round cap's dot, a square cap's square; a
+// butt cap's nothing, and nothing of a move alone.
+#[test]
+fn a_dash_or_subpath_of_no_length_draws_its_caps() {
+    let round = |d: &[f64]| pen(10.0, NbkCap::Round, NbkJoin::Miter, 4.0, d);
+    let l = page_box(vec![
+        stroked(vec![NbkSeg::Move(100.0, 300.0), NbkSeg::Line(400.0, 300.0)], round(&[0.0, 50.0])),
+        stroked(vec![NbkSeg::Move(600.0, 300.0), NbkSeg::Line(600.0, 300.0)], round(&[])),
+        stroked(vec![NbkSeg::Move(800.0, 300.0), NbkSeg::Close], pen(10.0, NbkCap::Square, NbkJoin::Miter, 4.0, &[])),
+        stroked(vec![NbkSeg::Move(1000.0, 300.0), NbkSeg::Line(1000.0, 300.0)], pen(10.0, NbkCap::Butt, NbkJoin::Miter, 4.0, &[])),
+        stroked(vec![NbkSeg::Move(1200.0, 300.0)], round(&[])),
+    ]);
+    let p = timed(&l).expect("drawn");
+    let dark = |x, y| px(&p, x, y) < 64;
+    assert!(dark(100, 300) && dark(150, 300) && dark(350, 300), "a dot at each dash");
+    assert!(!dark(125, 300) && !dark(100, 307), "and nothing between them");
+    assert!(dark(600, 300) && !dark(600, 307) && !dark(607, 300), "a dot");
+    assert!(dark(800, 300) && dark(803, 303) && dark(796, 296) && !dark(807, 300), "a square");
+    assert!(!dark(1000, 300) && !dark(1200, 300), "nothing");
+}
+
+// All of a notebook's drawings take their cost from one budget: a drawing it has no more room for is not drawn,
+// and takes nothing from it.
+#[test]
+fn a_notebooks_drawings_share_one_budget() {
+    let l = page_box(vec![stroked(vec![NbkSeg::Move(0.0, 100.0), NbkSeg::Line(1860.0, 100.0)], pen(4.0, NbkCap::Butt, NbkJoin::Miter, 4.0, &[]))]);
+    let c = layout_cost(&l, CW, CH, PW, PH).expect("within the bounds");
+    assert!(c.length >= 2.0 * 1860.0, "both sides of the line: {c:?}");
+    let mut budget = NbkPaintBudget { left: NbkPaintCost { length: 2.5 * c.length, ..NbkPaintBudget::default().left } };
+    for _ in 0..2 {
+        layout_picture(&l, CW, CH, PW, PH, &mut budget).expect("drawn");
+    }
+    let left = budget;
+    assert_eq!(layout_picture(&l, CW, CH, PW, PH, &mut budget).err(), Some(NBK_PAPER_BUDGET));
+    assert_eq!(budget, left, "a drawing not drawn takes nothing");
+    assert!((budget.left.length - 0.5 * c.length).abs() < 1e-6);
 }
 
 // ---- the import ----
@@ -324,6 +529,26 @@ fn a_notebooks_layouts_import_as_its_pages_papers() {
     assert_eq!((px(&ruled, 1000, 133), px(&ruled, 1000, 129), px(&ruled, 270, 1000)), (LINE, 255, LINE), "RULED's rule, and its margin");
     let dots = drawn(&nb, papers[expect.layouts.iter().position(|l| *l == Some(DOTS)).unwrap()]);
     assert_eq!((px(&dots, 52, 52), px(&dots, 105, 52), px(&dots, 1000, 133)), (LINE, 255, 255), "DOTS's dot, and no rule");
+
+    // The Library's thumbnail is page 1 (on RULED) at a third of its size: its first rule on row 44, and the rows
+    // between the rules white (but for the page's ink).
+    assert_eq!(expect.layouts[0], Some(RULED));
+    let pgm = std::fs::read(std::path::Path::new(&nbdir).join("thumb.pgm")).expect("thumb.pgm");
+    let head = format!("P5\n{} {}\n255\n", PW / 3, PH / 3);
+    assert!(pgm.starts_with(head.as_bytes()), "an 8-bit gray PGM of a third of the page");
+    let row = |y: i32| &pgm[head.len() + (y * (PW / 3)) as usize..][..(PW / 3) as usize];
+    let share = |y: i32, f: fn(u8) -> bool| row(y).iter().filter(|&&v| f(v)).count() as f64 / (PW / 3) as f64;
+    assert!(share(44, |v| v <= LINE + 4) > 0.8, "row 44 is on the first rule");
+    assert!(share(62, |v| v == 255) > 0.8, "row 62 is between the rules");
+
+    // A page added after page 1 is on its layout too.
+    let mut nb = nb;
+    let k = store_new_page_paper(&nb, papers[0]);
+    assert_eq!(k, papers[0], "a page added after a template's page is on the template");
+    assert_eq!(store_add_page(&mut nb, 1, k), 0);
+    assert_eq!(nb.npages() as usize, expect.pages + 1);
+    assert_eq!((page_of(&nb, 1).paper, page_of(&nb, 1).strokes.len()), (papers[0], 0), "the added page");
+    assert_eq!(px(&drawn(&nb, page_of(&nb, 1).paper), 1000, 133), LINE);
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -386,8 +611,9 @@ fn a_layout_past_a_bound_leaves_its_pages_blank() {
     let (rc, log, nb, tmp) = import("grimoire-nbk-layouts-bound", &db);
     eprintln!("imported in {:?}", at.elapsed());
     assert_eq!(rc, 0, "the notebook imports");
-    for name in ["many", "long", "fine"] {
-        assert!(log.contains(&format!(": 1 page(s) left blank: layout {name} does not read (its drawing is past a bound)\n")), "{log}");
+    assert!(log.contains(": 1 page(s) left blank: layout many does not read (its drawing is past a bound)\n"), "{log}");
+    for name in ["long", "fine"] {
+        assert!(log.contains(&format!(": 1 page(s) left blank: layout {name} is not drawn (its drawing is past a bound)\n")), "{log}");
     }
     let nb = nb.expect("a notebook");
     for i in 0..3 {
@@ -399,17 +625,51 @@ fn a_layout_past_a_bound_leaves_its_pages_blank() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+// A notebook's pages may each set their own canvas, and a layout is drawn for each canvas it is on: the drawings
+// share one budget (a drawing past what is left of it is not drawn), and past NBK_MAX_DRAWINGS (16) no more are
+// made. Their pages are blank, the notebook imports, and the import says how many.
+#[test]
+fn a_notebooks_drawings_are_bounded_together() {
+    use grimoire::prelude::*;
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut rng = Rng(0x4C41_5908);
+    // (six fills over the whole page: six pages' area, of the budget's 64)
+    let over = kvg::path(&[0.0, -100.0, -100.0, 1.0, 1960.0, -100.0, 1.0, 1960.0, 2580.0, 1.0, -100.0, 2580.0, 4.0]);
+    let mut frags = layout_rows("lay-area", "area_1860x2480", kvg::graphic(1860.0, 2480.0, &vec![kvg::filled(over, 0xFFEE_EEEE); 6]));
+    let ids: Vec<String> = (0..18).map(|k| format!("p{k}")).collect();
+    for (k, id) in ids.iter().enumerate() {
+        frags.extend(page_sized(id, named("lay-area"), ion::int(15624 + 8 * k as u64), ion::int(20832), &mut rng));
+    }
+    let order: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let at = std::time::Instant::now();
+    let (rc, log, nb, tmp) = import("grimoire-nbk-layouts-many", &database(&frags, &order, &["lay-area"], None));
+    eprintln!("imported in {:?}", at.elapsed());
+    assert_eq!(rc, 0, "the notebook imports");
+    assert!(log.contains(": 10 page(s) keep their layout, 1 layout(s) drawn\n"), "{log}");
+    let refused = ": 1 page(s) left blank: layout area is not drawn (the notebook's layouts cost more to draw than an import allows)\n";
+    assert_eq!(log.matches(refused).count(), 6, "{log}");
+    assert!(log.contains(": 2 page(s) left blank: past the 16 layout drawings an import makes\n"), "{log}");
+    let nb = nb.expect("a notebook");
+    for i in 0..18 {
+        let pg = page_of(&nb, i);
+        assert_eq!(paper_is_image(pg.paper), i < 10, "page {}", i + 1);
+        assert_eq!(pg.strokes.len(), 3, "page {} keeps its ink", i + 1);
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 // ---- the scenario's notebook ----
 
 /// The notebook z_import_5_kindle_layouts imports: three pages, the first on the notebook's own layout (RULED,
-/// naming none), the second on the Scribe's none, the third on GRID (naming it).
+/// naming none), the second on the Scribe's none, the third on GRID (naming it). Only the second has ink, so the
+/// scenario sees the first and third as their layouts alone.
 fn scenario_notebook() -> Vec<u8> {
     let mut rng = Rng(0x4C41_5906);
     let mut frags = layout_rows(RULED, "ruled_1860x2480", kvg::ruled());
     frags.extend(layout_rows("lay-grid", "grid_1860x2480", kvg::grid()));
-    frags.extend(page("p1", None, &mut rng));
+    frags.extend(inkless("p1", None));
     frags.extend(page("p2", none(), &mut rng));
-    frags.extend(page("p3", named("lay-grid"), &mut rng));
+    frags.extend(inkless("p3", named("lay-grid")));
     database(&frags, &["p1", "p2", "p3"], &[RULED, "lay-grid"], Some(RULED))
 }
 

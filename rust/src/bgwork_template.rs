@@ -2445,15 +2445,23 @@ fn build_nbk_notebook(id: &str, src: &str, final_: &str, nbk_path: &str) -> i32 
     rc
 }
 
+/// The most drawings one import makes of a notebook's layouts (a layout for each page canvas it is on): a
+/// notebook of the Scribe's own uses one or two.
+const NBK_MAX_DRAWINGS: usize = 16;
+
 /// A Kindle notebook's layouts as its import draws them: each (template, canvas) drawn once, its paper or
-/// why it was not, and how many pages each left blank.
+/// why it was not (and whether it read), and how many pages each left blank; what all the drawings may
+/// still cost together (nbkpaper.rs).
 #[derive(Default)]
 struct NbkLayouts {
-    drawn: Vec<(nbk::NbkTemplate, u64, u64, Result<PaperKind, &'static str>)>,
+    drawn: Vec<(nbk::NbkTemplate, u64, u64, Result<PaperKind, &'static str>, bool)>,
     /// pages on a layout the notebook names but does not hold
     missing: usize,
     /// pages on each layout drawn, and on each that was not (by drawn's index)
     pages: Vec<usize>,
+    /// pages on a layout past the NBK_MAX_DRAWINGS drawn
+    past: usize,
+    budget: crate::nbkpaper::NbkPaintBudget,
 }
 
 impl NbkLayouts {
@@ -2476,7 +2484,14 @@ impl NbkLayouts {
             self.pages[k] += 1;
             return Ok(self.drawn[k].3.unwrap_or(PAPER_BLANK));
         }
-        let made = book.layout(t).and_then(|l| crate::nbkpaper::layout_picture(&l, pg.canvas_w, pg.canvas_h, pw, ph));
+        if self.drawn.len() >= NBK_MAX_DRAWINGS {
+            self.past += 1;
+            return Ok(PAPER_BLANK);
+        }
+        let (made, read) = match book.layout(t) {
+            Ok(l) => (crate::nbkpaper::layout_picture(&l, pg.canvas_w, pg.canvas_h, pw, ph, &mut self.budget), true),
+            Err(why) => (Err(why), false),
+        };
         let got = match made {
             Ok(pic) => {
                 let mut pid = 0u32;
@@ -2502,7 +2517,7 @@ impl NbkLayouts {
             Err(why) if why == crate::nbkpaper::NBK_PAPER_MEMORY => return Err(why),
             Err(why) => Err(why),
         };
-        self.drawn.push((t, cw, ch, got));
+        self.drawn.push((t, cw, ch, got, read));
         self.pages.push(1);
         Ok(got.unwrap_or(PAPER_BLANK))
     }
@@ -2510,24 +2525,31 @@ impl NbkLayouts {
     /// The paper layout r was drawn as for some page, if it was.
     fn drawn_paper(&self, r: nbk::NbkLayoutRef) -> Option<PaperKind> {
         let nbk::NbkLayoutRef::At(t) = r else { return None };
-        self.drawn.iter().find(|d| d.0 == t).and_then(|d| d.3.ok())
+        self.drawn.iter().find_map(|d| if d.0 == t { d.3.ok() } else { None })
     }
 
-    /// Logs the pages on layouts drawn, and the pages each layout that was not drawn left blank (counts and
-    /// the layout's own name only).
+    /// Logs the pages on layouts drawn and how many layouts those are, and the pages each layout that was
+    /// not drawn left blank (counts and the layout's own name only).
     fn log(&self, id: &str, book: &nbk::NbkDoc) {
         let ok: Vec<usize> = (0..self.drawn.len()).filter(|&k| self.drawn[k].3.is_ok()).collect();
         if !ok.is_empty() {
             let pages: usize = ok.iter().map(|&k| self.pages[k]).sum();
-            qlog!("import: %s: %d page(s) keep their layout, %d layout(s) drawn", id, pages, ok.len());
+            // (a layout drawn for pages of two canvases is one layout)
+            let n = ok.iter().enumerate().filter(|&(i, &k)| !ok[..i].iter().any(|&j| self.drawn[j].0 == self.drawn[k].0)).count();
+            qlog!("import: %s: %d page(s) keep their layout, %d layout(s) drawn", id, pages, n);
         }
         for (k, d) in self.drawn.iter().enumerate() {
-            if let Err(why) = d.3 {
-                qlog!("import: %s: %d page(s) left blank: layout %s does not read (%s)", id, self.pages[k], &book.layout_name(d.0), why);
+            match d.3 {
+                Err(why) if d.4 => qlog!("import: %s: %d page(s) left blank: layout %s is not drawn (%s)", id, self.pages[k], &book.layout_name(d.0), why),
+                Err(why) => qlog!("import: %s: %d page(s) left blank: layout %s does not read (%s)", id, self.pages[k], &book.layout_name(d.0), why),
+                Ok(_) => {}
             }
         }
         if self.missing > 0 {
             qlog!("import: %s: %d page(s) left blank: their layout is not in the notebook", id, self.missing);
+        }
+        if self.past > 0 {
+            qlog!("import: %s: %d page(s) left blank: past the %d layout drawings an import makes", id, self.past, NBK_MAX_DRAWINGS as i32);
         }
     }
 }
