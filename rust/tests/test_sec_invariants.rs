@@ -1466,8 +1466,8 @@ fn the_links_server_side_is_told_as_it_is() {
 // Link to Napture's pairing, keys and sessions (grimoire-link/2): pairing only from the card, by a number compared on
 // both screens and confirmed on each; the keys in Grimoire's own folder, the 2.4 key files zeroed and removed, no key
 // in a forked child or a core file; the questions throttled and asked each time; Live view's token its own, watch
-// only, bound to its address; the watching mark; a link viewer never keeps the Kindle awake long. DESIGN.md, "Link to
-// Napture (grimoire-link/2)".
+// only, bound to its address; Live view's chip shows a watching computer and Share's Stop ends its watch at once; a
+// link viewer never keeps the Kindle awake long. DESIGN.md, "Link to Napture (grimoire-link/2)"; SECURITY.md.
 #[test]
 fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     let mut fails = Vec::new();
@@ -1526,13 +1526,20 @@ fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     if !code_of(APP, "pub fn live_view_open(").is_some_and(|c| c.starts_with("pub fn live_view_open(a: &mut App) { crate::link::live_shared();")) {
         fails.push(format!("DESIGN.md says \"{shared}\", and rust/src/app.rs's live_view_open no longer starts with it"));
     }
-    // the mark and the 10 minutes
+    // the chip, Share's Stop and the 10 minutes
     let awake = "A link viewer keeps the Kindle awake at most 10 minutes without local input (`link::LIVE_AWAKE_MS`)";
     told_on(&mut fails, DESIGN, awake, LINK, "pub const LIVE_AWAKE_MS: u32 = 600_000;");
     told_on(&mut fails, DESIGN, awake, APP, "all == 0 || (all == crate::live::live_link_viewers() && now.wrapping_sub(a.last_input) >= crate::link::LIVE_AWAKE_MS)");
     told_on(&mut fails, DESIGN, awake, APP, "&& link_viewers_let_sleep(a, now)");
-    let mark = "the watching mark names it at the top of the screen, with a Stop that ends its Live view at once";
-    told_on(&mut fails, DESIGN, mark, LINKUI, "link::link_watch_stop(); crate::httpd::httpd_link_live_end();");
+    let chip = "Live view's chip shows it as for a browser watching through Share (`live_chip`";
+    told_on(&mut fails, DESIGN, chip, APP, "let now = if live_on() { live_chip(a) } else { RECT_EMPTY };");
+    gone(&mut fails, LINK, "pub fn link_watcher(");
+    let stop = "Stop on Share's Live view card ends the link's watch at once (`link::live_stop_on_kindle`, `httpd_link_live_end`)";
+    let stopped = "crate::link::live_stop_on_kindle(); crate::httpd::httpd_link_live_end(); live_view_stop(a, true);";
+    told_on(&mut fails, DESIGN, stop, SHARE, stopped);
+    told_on(&mut fails, SECURITY, "and Stop on Live view's card (Library > Share) ends it at once", SHARE, stopped);
+    const KINDLE_STOP: &str = "pub fn live_stop_on_kindle() { with(|l| { l.watcher = None; l.live_mode = LiveMode::Off; if l.live_q.as_ref().is_some_and(|q| q.answer == Some(true)) { l.live_q = None; } }); }";
+    told_on_code(&mut fails, DESIGN, stop, LINK, "pub fn live_stop_on_kindle(", KINDLE_STOP);
     // no screenshot route, no 2.4 routes
     for f in [LINK, LINKHTTP, APP, HTTPD] {
         gone(&mut fails, f, "/link/screen.png");

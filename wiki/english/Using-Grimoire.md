@@ -200,7 +200,8 @@ off too.
 A PDF sent from Napture waits for you: the Kindle asks whether to import it at a quiet moment (never
 in the middle of a stroke). **Import** adds it to the Library; **Decline** deletes it. When Napture
 asks to watch the screen, the Kindle asks every time; **Allow** starts Live view for that computer,
-which can only watch. While it watches, a bar at the top of the screen names it, with **Stop**.
+which can only watch. While it watches, Live view's small icon shows, as it does for a browser:
+**Library > Share** opens Live view's card, and its **Stop** ends the watching at once.
 
 After pairing, everything the computer and the Kindle send each other is encrypted. What a computer
 started ends when you forget it, when you turn the link off, and when the Kindle sleeps.
