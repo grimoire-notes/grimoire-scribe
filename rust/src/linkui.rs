@@ -579,12 +579,25 @@ pub fn linkui_tick(a: &mut App, now: u32) {
     mark_tick(a);
     match a.linkui.sheet.clone() {
         Sheet::Card => {
+            // (once the number's frame reached the panel, Confirm's 1 s counts from then)
+            if let (false, Asked::Shown(at)) = (a.linkui.seen_told, a.asked) {
+                if a.linkui.card.as_ref().is_some_and(|c| c.phase == PairPhase::Comparing) {
+                    link::pair_number_seen(at);
+                    a.linkui.seen_told = true;
+                }
+            }
             let card = link::pair_card(now);
             if card_changed(a.linkui.card.as_ref(), &card) {
                 if card.phase == PairPhase::Paired {
                     qlog!("link: a computer paired from the card");
                 }
+                // (a number new on the card is a question asked: its frame's time is noted, app_ask)
+                let number_new = card.number.is_some() && a.linkui.card.as_ref().is_none_or(|o| o.number != card.number);
                 a.linkui.card = Some(card);
+                if number_new {
+                    app_ask(a);
+                    a.linkui.seen_told = false;
+                }
                 let r = a.linkui.rect;
                 app_invalidate(a, r, RefreshMode::Ui);
             }
@@ -640,8 +653,9 @@ fn question_told(a: &mut App, serial: u32) {
     }
 }
 
-/// Whether a contact that came down as `ev` came READY_MS or more after the question's frame reached the panel: a
-/// PDF's or a watch's buttons take nothing that came down sooner (section 9.6), down to its lift.
+/// Whether a contact that came down as `ev` came READY_MS or more after the question's frame reached the panel (the
+/// card's number's, for Confirm): a PDF's or a watch's buttons, and Confirm, take nothing that came down sooner
+/// (sections 5 and 9.6), down to its lift.
 fn question_ready_at(a: &App, ev: &InEvent) -> bool {
     match a.asked {
         Asked::No => true,
@@ -789,8 +803,13 @@ pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
     }
     let at = hits_find(&a.linkui.hits, ev.x, ev.y).map(|h| (h.id, h.arg));
     if ph == 0 {
-        // (a question's buttons take only a contact that came down once they were ready, not one held from before)
-        let early = matches!(a.linkui.sheet, Sheet::Pdf(_) | Sheet::Live(_)) && !question_ready_at(a, ev);
+        // (a question's buttons, and the card's Confirm, take only a contact that came down once they were ready, not
+        // one held from before)
+        let early = match a.linkui.sheet {
+            Sheet::Pdf(_) | Sheet::Live(_) => !question_ready_at(a, ev),
+            Sheet::Card => at.is_some_and(|(id, _)| id == H_CONFIRM) && !question_ready_at(a, ev),
+            _ => false,
+        };
         a.linkui.swallow = !app_asked_seen(a, ev) || early;
         a.linkui.down = at;
         return true;

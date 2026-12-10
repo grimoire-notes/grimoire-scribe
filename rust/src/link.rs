@@ -601,6 +601,11 @@ pub fn push_question(now_ms: u32) -> Option<PushQuestion> {
     })
 }
 
+/// The pairing card's number reached the panel at `at_ms`: Confirm takes input 1 s from then (section 5).
+pub fn pair_number_seen(at_ms: u32) {
+    with(|l| l.st.card_number_seen(at_ms));
+}
+
 /// The question `serial` (a PDF's or a watch's) reached the panel at `at_ms` (the time app_asked_seen counts from):
 /// its 1 s, and a watch question's 30 s, count from then rather than from the first call that returned it.
 pub fn question_seen(serial: u32, at_ms: u32) {

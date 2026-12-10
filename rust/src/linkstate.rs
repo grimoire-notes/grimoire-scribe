@@ -702,6 +702,16 @@ impl LinkState {
         true
     }
 
+    /// The card's number reached the panel at `at` (the time app_asked_seen counts from): Confirm's 1 s counts from
+    /// then rather than from the reveal.
+    pub fn card_number_seen(&mut self, at: u32) {
+        if let Some(Card { attempt: Attempt::Comparing(x), .. }) = self.card.as_mut() {
+            if !x.here {
+                x.shown_ms = at;
+            }
+        }
+    }
+
     /// Cancel on the card: the attempt ends as Cancelled.
     pub fn card_cancel(&mut self) {
         self.attempt_end(PairFailure::Cancelled);

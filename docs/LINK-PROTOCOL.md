@@ -292,7 +292,8 @@ tell its user to update Grimoire on it (section 16.2). It never pairs with such 
   Live view. While the card is up, Live view's state is `LIVE_PAIRING` (nothing of the screen is streamed), as
   for Share's pairing card. The card shows the number and the computer's name together, only after a valid
   reveal, and says to confirm only if the computer shows the same number. Its Confirm takes input only about 1 s
-  after the number appears.
+  after the number appears (counted from when its frame reached the screen; a contact that came down sooner does
+  not confirm).
 - The number is not a secret (anyone who saw the messages can compute it). It is shown only on the two screens so
   that the comparison stays the user's own act.
 - With the card closed, every pairing route answers `403 no-card` and changes nothing, except the after-pairing
