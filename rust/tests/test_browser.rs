@@ -747,7 +747,7 @@ fn covers_a_card_closed_by_its_copy_refreshes_the_tiles_under_it() {
         let (x, y) = at(&b, "item.p00.png");
         tap(&mut b, &mut a, x, y);
         assert_eq!(files_probe(&b, "card"), "picture");
-        assert_eq!(files_probe(&b, "card.rows"), "Use as template|Use as photo|Cancel");
+        assert_eq!(files_probe(&b, "card.rows"), "Use as template|Use as photo|Rename|Delete|Select|Cancel");
         app_flush(&mut a);
         let real0 = grimoire::util::real_now_ms();
         let mut t = 10_000u32;

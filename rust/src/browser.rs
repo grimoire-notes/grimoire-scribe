@@ -240,7 +240,8 @@ pub enum BrowserResult {
     SetHome(StoragePath),
     ResetHome,
     /// A text file's tap, or its card's Open (#405): the host opens it as a text note, which may write it when
-    /// `writable` (inside Grimoire's folders for the user's files, as Rename is)
+    /// `writable` (inside Grimoire's folders for the user's files; not in documents, where Files renames and deletes
+    /// only)
     OpenText(StoragePath, bool),
     /// Files' header button New text note: the host makes a note in grimoire/notes (this folder, as Files names it,
     /// None when Grimoire's folder is outside the storage) and opens it
@@ -329,8 +330,8 @@ fn refusal(e: FsWriteErr, act: Act, old: &[u8], new: &[u8]) -> (String, Then) {
         (FsWriteErr::Busy, _) => (s(tr("Importing now.")), Then::Nothing),
         (FsWriteErr::Name(rule), _) => (name_refusal(rule, old, new), Then::Keyboard),
         // TRANSLATORS: a toast over the rename keyboard in Files: another file or folder in this folder has the name
-        // typed (nothing is ever replaced), or Grimoire keeps that name for itself there. One line of about 1500 px
-        // at 44 px.
+        // typed (nothing is ever replaced), or Grimoire or the Kindle keeps that name for itself there. One line of
+        // about 1500 px at 44 px.
         (FsWriteErr::Exists, Act::Rename) => (s(tr("That name is taken.")), Then::Keyboard),
         (FsWriteErr::TooLong, Act::Rename) => (s(tr("Path too long.")), Then::Keyboard),
         // (a place or a name the allow-list refuses: the typed name stays, to be changed)
@@ -2428,24 +2429,40 @@ impl Browser {
     }
 
     /// Whether a row's card offers Rename and Delete: Files only, a file or folder inside Grimoire's folders for the
-    /// user's files (fsview's allow-list: what is inside import, templates, photos and fonts; never elsewhere).
+    /// user's files or the Kindle's documents folder (fsview's allow-list: what is inside import, templates, photos,
+    /// fonts, stickers, notes and, since 2.4, documents; never elsewhere).
     fn writable(&self, r: &Row) -> bool {
         self.mode == BrowseMode::Place
             && matches!(r.kind, RowKind::Pdf | RowKind::Dir | RowKind::Picture | RowKind::Font | RowKind::Other | RowKind::Text)
             && self.storage.as_ref().is_some_and(|st| st.can_write(&r.path))
     }
 
+    /// Whether a text note opened from a row may write what is in it (#405): Files only, inside Grimoire's folders for
+    /// the user's files (fsview's `can_edit`). A text file in documents opens read only: there Files renames and
+    /// deletes (2.4, issue #484), and never changes what a file holds.
+    fn editable(&self, r: &Row) -> bool {
+        self.writable(r) && self.storage.as_ref().is_some_and(|st| st.can_edit(&r.path))
+    }
+
     /// Why a Files card offers no Rename and Delete (issue #476: the rows were left out with nothing said), one line
-    /// drawn above its Cancel: a folder Grimoire uses (its own folder, a folder of it, such as `import`, `templates`,
-    /// `PDFs` or `trash`, and `import/done`, where imports file their originals), or anything else outside Grimoire's
-    /// folders for the user's files (the allow-list). None where the card offers them, in a pick (which offers none
-    /// of it), and for a row whose kind never has them (a trash entry restores, a link has no card).
+    /// drawn above its Cancel: a folder the Kindle uses (documents itself, and its `dictionaries` and `Downloads`:
+    /// 2.4, issue #484), a folder Grimoire uses (its own folder, a folder of it, such as `import`, `templates`, `PDFs`
+    /// or `trash`, and `import/done`, where imports file their originals), or anything else outside documents and
+    /// Grimoire's folders for the user's files (the allow-list). None where the card offers them, in a pick (which
+    /// offers none of it), and for a row whose kind never has them (a trash entry restores, a link has no card).
     fn card_why(&self, r: &Row) -> Option<&'static str> {
         let kinds = matches!(r.kind, RowKind::Pdf | RowKind::Dir | RowKind::Picture | RowKind::Font | RowKind::Other | RowKind::Text);
         if self.pick() || !kinds || self.writable(r) {
             return None;
         }
         let st = self.storage.as_ref()?;
+        if st.kindle_folder(&r.path) {
+            // TRANSLATORS: a line on a folder's card in Files, above Cancel, where the card has no Rename and Delete:
+            // the folder is one the Kindle itself uses (its documents folder, and the dictionaries and Downloads folders
+            // in it), so Files never deletes or renames it; what is inside it can be. (A file at one of those names in
+            // documents has this line too.) One or two lines of about 930 px at 34 px.
+            return Some(tr("Files does not delete a folder the Kindle uses."));
+        }
         let own = r.kind == RowKind::Dir
             && (st.zone(&r.path, false) == FsZone::Writable
                 || st.grimoire_rel().is_some_and(|g| path_under(&r.path, g) && r.path.components().count() <= g.components().count() + 1));
@@ -2457,10 +2474,10 @@ impl Browser {
             tr("Files does not delete a folder Grimoire uses.")
         } else {
             // TRANSLATORS: a line on a card in Files, above Cancel, where the card has no Rename and Delete: Files
-            // renames and deletes only what is inside Grimoire's folders for your files (grimoire/import, templates,
-            // photos, fonts, stickers and notes), never elsewhere on the Kindle. One or two lines of about 930 px at
-            // 34 px.
-            tr("Files deletes only inside Grimoire's folders for your files.")
+            // renames and deletes only what is inside the Kindle's Documents folder (the place Files calls Documents) and
+            // inside Grimoire's folders for your files (grimoire/import, templates, photos, fonts, stickers and notes),
+            // never elsewhere on the Kindle. One or two lines of about 930 px at 34 px.
+            tr("Files deletes only in Documents and in Grimoire's folders for your files.")
         })
     }
 
@@ -2948,7 +2965,7 @@ impl Browser {
         let mut back_to = None;
         let mut notebook = None;
         match &done {
-            Ok(Restored::File(p)) => back_to = Some(p.split_last().map_or_else(String::new, |(f, _)| f.to_string_lossy())),
+            Ok(Restored::File(p) | Restored::Parted(p)) => back_to = Some(p.split_last().map_or_else(String::new, |(f, _)| f.to_string_lossy())),
             Ok(Restored::Notebook(id)) => {
                 let mut nb = NotebookInfo::default();
                 let rc = store_restored_listed(id, &mut nb, &mut self.books, listed);
@@ -2974,6 +2991,13 @@ impl Browser {
             Ok(Restored::Nothing) => {
                 b.tally.nothing += 1;
                 b.gone.push(entry);
+            }
+            // (a book back without its sidecar, which stays in the entry: the trash is read again, and lists the entry as
+            // the sidecar's)
+            Ok(Restored::Parted(_)) => {
+                b.tally.done += 1;
+                b.relist = true;
+                b.back_to = back_to;
             }
             Ok(_) => {
                 b.tally.done += 1;
@@ -3461,14 +3485,15 @@ impl Browser {
         let st = self.storage.as_ref().ok_or((tr("Couldn't restore.").to_string(), Then::Nothing))?;
         let done = st.restore(&entry).map_err(|e| refusal(e, Act::Restore, b"", b""))?;
         self.sizes_again();
-        if !self.entry_changed(&entry, None) {
+        // (a book back without its sidecar: the entry stays, listed as the sidecar's once the trash is read again)
+        if matches!(done, Restored::Parted(_)) || !self.entry_changed(&entry, None) {
             self.reread();
         }
         // TRANSLATORS: a toast in Files' Trash: the item is back; %s is where (a folder on the Kindle's storage, such
         // as grimoire/photos, or the Library folder of a notebook). One line.
         let back_to = |w: &str| cformat!(tr("Restored to %s."), w);
         Ok(match done {
-            Restored::File(p) => (Some(back_to(&p.split_last().map_or_else(String::new, |(f, _)| f.to_string_lossy()))), None),
+            Restored::File(p) | Restored::Parted(p) => (Some(back_to(&p.split_last().map_or_else(String::new, |(f, _)| f.to_string_lossy()))), None),
             Restored::Notebook(id) => {
                 // (the store reads the Library once for the names taken, and that is the list here from now on)
                 let mut nb = NotebookInfo::default();
@@ -4567,9 +4592,10 @@ impl Browser {
                         self.redraw(a, RefreshMode::Ui);
                         return BrowserResult::ShowInLibrary;
                     }
-                    // a text file's tap (#405): opened as a text note, which writes it only where Rename may
+                    // a text file's tap (#405): opened as a text note, which writes it only inside Grimoire's folders
+                    // for the user's files (`editable`)
                     RowKind::Text if h.id == B_ROW => {
-                        let w = self.writable(&row);
+                        let w = self.editable(&row);
                         return BrowserResult::OpenText(row.path.clone(), w);
                     }
                     // a picture's, a font's or another file's card (Files): what it is, and what can be done today
@@ -4668,7 +4694,7 @@ impl Browser {
             B_CARD_OPEN => {
                 let c = self.card.take();
                 if let Some(r) = c.as_ref().and_then(|c| self.card_row(c)).filter(|r| r.kind == RowKind::Text).cloned() {
-                    let w = self.writable(&r);
+                    let w = self.editable(&r);
                     return BrowserResult::OpenText(path, w);
                 }
                 if self.enter(path, false, now_ms()) {
@@ -5532,15 +5558,18 @@ mod tests {
         assert!(!b.import_place_up());
     }
 
-    // Where a Files card has no Rename and Delete it says why, in one line above Cancel (issue #476): a folder
-    // Grimoire uses (its own folder, a folder of it, `import/done`), or anything else outside Grimoire's folders for
-    // the user's files, a file as a folder. Nothing where the card has them, in a pick, or on a trash entry. Every
-    // folder inside the allow-list has them, at any depth and whatever its name.
+    // Where a Files card has no Rename and Delete it says why, in one line above Cancel (issue #476): a folder the
+    // Kindle uses (documents itself, and its dictionaries and Downloads in any case: 2.4, issue #484), a folder
+    // Grimoire uses (its own folder, a folder of it, `import/done`), or anything else outside documents and Grimoire's
+    // folders for the user's files, a file as a folder. Nothing where the card has them, in a pick, or on a trash
+    // entry. Every folder inside the allow-list has them, at any depth and whatever its name: in documents too, and
+    // inside the Kindle's two folders there.
     #[test]
     fn a_card_without_delete_says_why() {
         let (base, _g) = storage("why");
         for d in [
-            "documents/Books/Series", "Downloads/Got", "fonts/Mine", "grimoire/import/done/Old", "grimoire/import/Trip/One/Two",
+            "documents/Books/Series", "documents/dictionaries/Extra", "documents/DOWNLOADS/Saved", "Downloads/Got", "fonts/Mine",
+            "grimoire/import/done/Old", "grimoire/import/Trip/One/Two",
             "grimoire/templates/Planners/2026/Q1", "grimoire/templates/a&b; c'd %e #f", "grimoire/templates/Ünïcode é",
             "grimoire/templates/Hidden", "grimoire/photos/Trip", "grimoire/fonts/Inter", "grimoire/stickers/Sub",
             "grimoire/notes/Work", "grimoire/PDFs/School", "grimoire/packages/widgets",
@@ -5562,12 +5591,13 @@ mod tests {
             (rows, why)
         };
         let uses = Some("Files does not delete a folder Grimoire uses.");
-        let only = Some("Files deletes only inside Grimoire's folders for your files.");
+        let kindle = Some("Files does not delete a folder the Kindle uses.");
+        let only = Some("Files deletes only in Documents and in Grimoire's folders for your files.");
         let no_delete = |rows: &[String]| !rows.iter().any(|r| r == "Delete" || r == "Rename");
         for (folder, name, why) in [
-            ("documents", "Books", only),
-            ("documents", "a.pdf", only),
-            ("documents/Books", "Series", only),
+            ("", "documents", kindle),
+            ("documents", "dictionaries", kindle),
+            ("documents", "DOWNLOADS", kindle),
             ("Downloads", "Got", only),
             ("", "fonts", only),
             ("fonts", "Mine", only),
@@ -5587,6 +5617,10 @@ mod tests {
             assert!(no_delete(&rows), "{folder}/{name}: {rows:?}");
         }
         for (folder, name) in [
+            ("documents", "Books"),
+            ("documents/Books", "Series"),
+            ("documents/dictionaries", "Extra"),
+            ("documents/DOWNLOADS", "Saved"),
             ("grimoire/import", "Trip"),
             ("grimoire/import/Trip/One", "Two"),
             ("grimoire/import/done", "Old"),
@@ -5647,7 +5681,7 @@ mod tests {
     #[test]
     fn a_folder_card_and_its_why_fit_the_screen() {
         let (base, _g) = storage("whyfit");
-        for d in ["documents/Pics", "grimoire/import/Pics"] {
+        for d in ["Downloads/Pics", "grimoire/import/Pics"] {
             std::fs::create_dir_all(format!("{base}/{d}")).unwrap();
             std::fs::write(format!("{base}/{d}/p.png"), b"x").unwrap();
         }
@@ -5657,7 +5691,7 @@ mod tests {
         for (w, h) in [(1860, 2480), (2480, 1860)] {
             let mut a = App { w, h, dpi: 300.0, ..Default::default() };
             assert_eq!(canvas_init(&mut a.screen, w, h), 0);
-            for (folder, n, last) in [("documents", 4, B_CARD_CANCEL), ("grimoire/import", 7, B_CARD_TRASH)] {
+            for (folder, n, last) in [("Downloads", 4, B_CARD_CANCEL), ("grimoire/import", 7, B_CARD_TRASH)] {
                 let mut b = Browser::default();
                 assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
                 assert!(b.go(sp(folder)));
@@ -5750,7 +5784,7 @@ mod tests {
         };
         let (d, rows) = lines(&mut b, 0);
         assert!(d.starts_with("Text, "), "{d}");
-        assert_eq!(rows, ["Open", "Cancel"]);
+        assert_eq!(rows, ["Open", "Rename", "Delete", "Select", "Cancel"]);
         let mut a = screen_app();
         let tap = |b: &mut Browser, a: &mut App, id: i32, arg: i32| b.act(a, Hit { id, arg, ..Default::default() });
         assert_eq!(tap(&mut b, &mut a, B_ROW, 1), BrowserResult::OpenText(sp("documents/T/b.TXT"), false));
@@ -5931,16 +5965,16 @@ mod tests {
         };
         let (d0, r0) = card(&mut b, 0);
         assert!(d0.starts_with("PDF, 1 KB, "), "{d0}");
-        assert_eq!(r0, ["Import as notebook", "Use as template", "Cancel"]);
+        assert_eq!(r0, ["Import as notebook", "Use as template", "Rename", "Delete", "Select", "Cancel"]);
         let (d1, r1) = card(&mut b, 1);
         assert!(d1.starts_with("Picture, 2 KB, "), "{d1}");
-        assert_eq!(r1, ["Use as template", "Use as photo", "Cancel"]);
+        assert_eq!(r1, ["Use as template", "Use as photo", "Rename", "Delete", "Select", "Cancel"]);
         let (d2, r2) = card(&mut b, 2);
         assert!(d2.starts_with("Font, 1 KB, "), "{d2}");
-        assert_eq!(r2, ["Add to fonts", "Cancel"]);
+        assert_eq!(r2, ["Add to fonts", "Rename", "Delete", "Select", "Cancel"]);
         let (d3, r3) = card(&mut b, 3);
         assert!(d3.starts_with("File, 4 KB, "), "{d3}");
-        assert_eq!(r3, ["Cancel"]);
+        assert_eq!(r3, ["Rename", "Delete", "Select", "Cancel"]);
         b.card = None;
         assert!(!b.has_card(4));
         b.open_card(4);
@@ -6463,16 +6497,16 @@ mod tests {
         let (base, _g) = storage("rename");
         let t = format!("{base}/grimoire/templates");
         std::fs::create_dir_all(format!("{t}/Sub")).unwrap();
-        std::fs::create_dir_all(format!("{base}/documents")).unwrap();
+        std::fs::create_dir_all(format!("{base}/Downloads")).unwrap();
         std::fs::create_dir_all(format!("{base}/grimoire/import/done")).unwrap();
         std::fs::write(format!("{t}/Grid.png"), b"grid").unwrap();
         std::fs::write(format!("{t}/Lines.png"), b"lines").unwrap();
-        std::fs::write(format!("{base}/documents/a.pdf"), b"%PDF-1.4\n").unwrap();
+        std::fs::write(format!("{base}/Downloads/a.pdf"), b"%PDF-1.4\n").unwrap();
         i18n_set("en");
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
         // read-only places and Grimoire's own folders themselves: no Rename, no Delete
-        assert!(b.go(sp("documents")));
+        assert!(b.go(sp("Downloads")));
         assert_eq!(card_of(&mut b, 0).1, ["Import as notebook", "Use as template", "Cancel"]);
         assert!(b.go(sp("grimoire/import")));
         assert_eq!(card_named(&mut b, "done").1, ["Open", "Set as home", "Cancel"]);
@@ -7287,7 +7321,7 @@ mod tests {
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
         assert!(b.go(sp("documents/Pics")));
-        assert_eq!(rows(&mut b, 0), ["Use as template", "Use as photo", "Cancel"]);
+        assert_eq!(rows(&mut b, 0), ["Use as template", "Use as photo", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/templates")));
         assert_eq!(rows(&mut b, 0), ["Use as photo", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/photos")));
@@ -7335,8 +7369,8 @@ mod tests {
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
         assert!(b.go(sp("documents/Pics")));
-        assert_eq!(rows(&mut b, "b.pdf"), ["Import as notebook", "Use as template", "Cancel"]);
-        assert_eq!(rows(&mut b, "a.png"), ["Use as template", "Use as photo", "Cancel"]);
+        assert_eq!(rows(&mut b, "b.pdf"), ["Import as notebook", "Use as template", "Rename", "Delete", "Select", "Cancel"]);
+        assert_eq!(rows(&mut b, "a.png"), ["Use as template", "Use as photo", "Rename", "Delete", "Select", "Cancel"]);
         // the copy asked for a PDF past the folder's limit: refused at the request, with the pictures' sentence
         b.open_card(row_of(&b, "c.pdf"));
         let c = b.card.clone().expect("a card");
@@ -7421,14 +7455,14 @@ mod tests {
         assert_eq!(row_names(&b), ["a.ttf", "B.OTF"]);
         let (d, rows) = card(&mut b, "a.ttf");
         assert!(d.starts_with("Font, 1 KB, "), "{d}");
-        assert_eq!(rows, ["Add to fonts", "Cancel"]);
-        assert_eq!(card(&mut b, "B.OTF").1, ["Add to fonts", "Cancel"]);
+        assert_eq!(rows, ["Add to fonts", "Rename", "Delete", "Select", "Cancel"]);
+        assert_eq!(card(&mut b, "B.OTF").1, ["Add to fonts", "Rename", "Delete", "Select", "Cancel"]);
         // Show all: a collection and a web font are listed as other files, with nothing to do
         b.prefs.show = 1;
         b.rebuild();
         assert_eq!(row_names(&b), ["a.ttf", "B.OTF", "c.ttc", "d.otc", "e.woff2"]);
         for other in ["c.ttc", "d.otc", "e.woff2"] {
-            assert_eq!(card(&mut b, other).1, ["Cancel"], "{other}");
+            assert_eq!(card(&mut b, other).1, ["Rename", "Delete", "Select", "Cancel"], "{other}");
         }
         b.prefs.show = 0;
         // the Kindle's own fonts folder: read only
@@ -7583,13 +7617,13 @@ mod tests {
         assert!(b.go(sp("documents/Planners")));
         assert!(!b.at_home());
         assert_eq!(goto_rows(&mut b), ["Home: Notebooks", "Import", "Documents", "Photos", "Trash", "All storage", "Notes", "Set as home", "Cancel"]);
-        assert_eq!(card_named(&mut b, "2026").1, ["Open", "Set as home", "Cancel"]);
+        assert_eq!(card_named(&mut b, "2026").1, ["Open", "Set as home", "Rename", "Delete", "Select", "Cancel"]);
         // home is a Library folder: named by its own name, and the sheet can put home back
         b.set_home(Home::Library("School/Maths".into()));
         let rows = goto_rows(&mut b);
         assert_eq!(rows[0], "Home: Maths");
         assert_eq!(rows[rows.len() - 3..], ["Set as home", "Reset home to Notebooks", "Cancel"]);
-        assert_eq!(card_named(&mut b, "2026").1, ["Open", "Set as home", "Cancel"]);
+        assert_eq!(card_named(&mut b, "2026").1, ["Open", "Set as home", "Rename", "Delete", "Select", "Cancel"]);
         // home is the folder shown: no Set as home there, and its card (in the folder above) resets
         b.set_home(files_home("documents/Planners"));
         b.card = None;
@@ -7599,10 +7633,10 @@ mod tests {
         assert_eq!(rows[rows.len() - 2..], ["Reset home to Notebooks", "Cancel"]);
         assert!(!rows.contains(&"Set as home".to_string()));
         assert!(b.at_home() && !b.at_home_root(), "the sheet is over its rows");
-        assert_eq!(card_named(&mut b, "2026").1, ["Open", "Set as home", "Cancel"]);
+        assert_eq!(card_named(&mut b, "2026").1, ["Open", "Set as home", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("documents")));
         assert!(!b.at_home());
-        assert_eq!(card_named(&mut b, "Planners").1, ["Open", "Reset home to Notebooks", "Cancel"]);
+        assert_eq!(card_named(&mut b, "Planners").1, ["Open", "Reset home to Notebooks", "Rename", "Delete", "Select", "Cancel"]);
         // a place of the root that is home is named as the place
         b.set_home(files_home("documents"));
         assert_eq!(goto_rows(&mut b)[0], "Home: Documents");
@@ -7638,9 +7672,9 @@ mod tests {
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, show: 1, ..Default::default() }));
         assert!(b.go(sp("documents")));
-        assert_eq!(card_named(&mut b, "Plain").1, ["Open", "Set as home", "Cancel"]);
+        assert_eq!(card_named(&mut b, "Plain").1, ["Open", "Set as home", "Rename", "Delete", "Select", "Cancel"]);
         if odd {
-            assert_eq!(card_named(&mut b, "Ta\tb").1, ["Open", "Cancel"]);
+            assert_eq!(card_named(&mut b, "Ta\tb").1, ["Open", "Rename", "Delete", "Select", "Cancel"]);
         }
         let link = row_of(&b, "Linked");
         assert!(b.rows[link].kind == RowKind::Link && !b.has_card(link));
@@ -7820,6 +7854,44 @@ mod tests {
 
     // The place hooks (GRIMOIRE_PLACE_*, off the Kindle) set for one test, under its storage's lock, and unset again
     // as it ends, passed or failed.
+    // The Kindle's folders by name (2.4, issue #484, review): a file at one of their names in documents is refused as the
+    // folder would be, and says so. On a storage that names its own Documents place (GRIMOIRE_PLACE_DOCUMENTS set: a
+    // port), documents and that place stay read only, and no card says the Kindle uses them.
+    #[test]
+    fn the_kindles_folders_are_the_kindles_layout_only() {
+        let (base, _g) = storage("kindlelayout");
+        for d in ["documents/Books", "Document/Mine"] {
+            std::fs::create_dir_all(format!("{base}/{d}")).unwrap();
+        }
+        std::fs::write(format!("{base}/documents/dictionaries"), b"a file").unwrap();
+        i18n_set("en");
+        let kindle = Some("Files does not delete a folder the Kindle uses.");
+        let only = Some("Files deletes only in Documents and in Grimoire's folders for your files.");
+        let why = |b: &mut Browser, name: &str| -> (bool, Option<&'static str>) {
+            let i = b.rows.iter().position(|r| r.name == name).unwrap_or_else(|| panic!("{name}"));
+            (b.writable(&b.rows[i]), b.card_why(&b.rows[i]))
+        };
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, show: 1, ..Default::default() }));
+        assert!(b.go(sp("documents")));
+        assert_eq!(why(&mut b, "dictionaries"), (false, kindle));
+        assert_eq!(why(&mut b, "Books"), (true, None));
+        b.close();
+        let vars = PlaceVars::set(&[("GRIMOIRE_PLACE_DOCUMENTS", "Document")]);
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, show: 1, ..Default::default() }));
+        assert!(b.go(StoragePath::root()));
+        assert_eq!(why(&mut b, "documents"), (false, only));
+        assert_eq!(why(&mut b, "Document"), (false, only));
+        assert!(b.go(sp("documents")));
+        assert_eq!(why(&mut b, "Books"), (false, only));
+        assert_eq!(why(&mut b, "dictionaries"), (false, only));
+        assert!(b.go(sp("Document")));
+        assert_eq!(why(&mut b, "Mine"), (false, only));
+        b.close();
+        drop(vars);
+    }
+
     struct PlaceVars;
 
     impl PlaceVars {
@@ -7983,6 +8055,8 @@ mod tests {
         std::os::unix::fs::symlink("p00.jpg", format!("{ph}/link.jpg")).unwrap();
         std::fs::create_dir_all(format!("{base}/documents")).unwrap();
         std::fs::write(format!("{base}/documents/a.pdf"), b"%PDF-1.4\n").unwrap();
+        std::fs::create_dir_all(format!("{base}/Downloads")).unwrap();
+        std::fs::write(format!("{base}/Downloads/b.pdf"), b"%PDF-1.4\n").unwrap();
         i18n_set("en");
         let mut a = screen_app();
         #[cfg(feature = "sim")]
@@ -7992,12 +8066,16 @@ mod tests {
         }
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, show: 1, ..Default::default() }));
-        // documents: nothing to select, so no Select in the header
-        assert!(b.go(sp("documents")));
+        // the storage's Downloads: nothing to select, so no Select in the header
+        assert!(b.go(sp("Downloads")));
         b.draw(&mut a);
         assert!(b.point("select").is_none() && !b.any_selectable());
-        assert_eq!(card_named(&mut b, "a.pdf").1, ["Import as notebook", "Use as template", "Cancel"]);
+        assert_eq!(card_named(&mut b, "b.pdf").1, ["Import as notebook", "Use as template", "Cancel"]);
         b.card = None;
+        // documents (2.4, issue #484): Select in the header
+        assert!(b.go(sp("documents")));
+        b.draw(&mut a);
+        assert!(b.point("select").is_some() && b.any_selectable());
         // grimoire/photos: Select in the header, and on each card; a card's Select begins with its row
         assert!(b.go(sp("grimoire/photos")));
         b.draw(&mut a);
@@ -8061,10 +8139,14 @@ mod tests {
         assert!(b.back(&mut a) && !b.selecting() && b.at == Some(sp("grimoire/photos")), "Back leaves the selection first");
         b.select_begin(Some(row_of(&b, "p01.jpg")));
         assert!(b.go(sp("grimoire/photos/Trip")) && !b.selecting());
-        // documents: a row that cannot be selected says what its card says
+        // documents (2.4, issue #484): its rows are selected as Grimoire's folders' are
         assert!(b.go(sp("documents")));
         b.select_begin(None);
-        assert_eq!(b.select_toggle(0), Err(Some("Files deletes only inside Grimoire's folders for your files.")));
+        assert_eq!(b.select_toggle(0), Ok(true));
+        // the storage's Downloads: a row that cannot be selected says what its card says
+        assert!(b.go(sp("Downloads")));
+        b.select_begin(None);
+        assert_eq!(b.select_toggle(0), Err(Some("Files deletes only in Documents and in Grimoire's folders for your files.")));
         // a pick never selects
         let mut p = Browser::default();
         assert!(p.open_pick(PickSpec::import()));
