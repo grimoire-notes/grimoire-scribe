@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.4.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 00:33-0600\n"
+"POT-Creation-Date: 2026-12-10 01:45-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5300,8 +5300,8 @@ msgid "Decline"
 msgstr ""
 
 #. TRANSLATORS: under the question to watch the screen: the computer can only look, and while it does Live
-#. view's small icon shows at the top of the screen, as for a browser watching. Up to two lines of about
-#. 1500 px at 44 px.
+#. view's small icon shows, as for a browser watching (beside a notebook's panel or in the top right
+#. corner). Up to two lines of about 1500 px at 44 px.
 #: rust/src/linkui.rs
 msgid ""
 "It can only watch: it cannot write or tap. The Live view icon shows while it "

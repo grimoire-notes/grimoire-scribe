@@ -1509,6 +1509,9 @@ fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     let asked = "it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`)";
     told_on(&mut fails, DESIGN, asked, LINK, "pub const LIVE_QUESTION_MS: u32 = 30_000;");
     told_on(&mut fails, DESIGN, "its buttons take input about 1 s after it appears", LINK, "pub const READY_MS: u32 = 1_000;");
+    let noes = "After 3 Don't allows to one computer within 10 minutes, its starts answer busy for 10 minutes without asking";
+    told_on(&mut fails, DESIGN, noes, LINK, "declined(&mut l.live_declines, &mut l.live_refusing, peer, now_ms);");
+    told_on(&mut fails, DESIGN, noes, LINK, "if l.live_refusing.iter().any(|(p, t)| *p == peer && since(now, *t) < DECLINE_BUSY_MS) { return LiveStep::Busy; }");
     // Live view's token
     const HERE: &str = r#"fn link_live_here() -> bool { let Some(cookie) = cookie_header() else { return false }; let Some(tok) = cookie_token(cookie.as_bytes()) else { return false }; let ip = peer_ipv4(cur_fd()); with(|s| { s.link_live.as_mut().is_some_and(|l| { let same = l.token.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0; let here = same & (ip == Some(l.ip)); l.used |= here; here }) }) }"#;
     const SCOPES: &str = r#"fn session_scopes() -> u32 { let share = share_scopes(); if share != 0 { return share; } if link_live_here() { PAIR_LIVE } else { 0 } }"#;
@@ -1526,6 +1529,10 @@ fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     if !code_of(APP, "pub fn live_view_open(").is_some_and(|c| c.starts_with("pub fn live_view_open(a: &mut App) { crate::link::live_shared();")) {
         fails.push(format!("DESIGN.md says \"{shared}\", and rust/src/app.rs's live_view_open no longer starts with it"));
     }
+    present(&mut fails, DESIGN, "or by Share opening while Live view runs (`share_open_live`)");
+    if !code_of(SHARE, "pub fn share_open_live(").is_some_and(|c| c.starts_with("pub fn share_open_live(a: &mut App) { crate::link::live_shared();")) {
+        fails.push(format!("DESIGN.md says \"{shared}\", and rust/src/share.rs's share_open_live no longer starts with it"));
+    }
     // the chip, Share's Stop and the 10 minutes
     let awake = "A link viewer keeps the Kindle awake at most 10 minutes without local input (`link::LIVE_AWAKE_MS`)";
     told_on(&mut fails, DESIGN, awake, LINK, "pub const LIVE_AWAKE_MS: u32 = 600_000;");
@@ -1538,7 +1545,7 @@ fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     let stopped = "crate::link::live_stop_on_kindle(); crate::httpd::httpd_link_live_end(); live_view_stop(a, true);";
     told_on(&mut fails, DESIGN, stop, SHARE, stopped);
     told_on(&mut fails, SECURITY, "and Stop on Live view's card (Library > Share) ends it at once", SHARE, stopped);
-    const KINDLE_STOP: &str = "pub fn live_stop_on_kindle() { with(|l| { l.watcher = None; l.live_mode = LiveMode::Off; if l.live_q.as_ref().is_some_and(|q| q.answer == Some(true)) { l.live_q = None; } }); }";
+    const KINDLE_STOP: &str = "pub fn live_stop_on_kindle() { with(|l| { let unspent = l.live_q.take_if(|q| q.answer == Some(true)).map(|q| q.tag); if let Some(tag) = unspent.or(l.watcher.map(|(_, t)| t)) { l.live_end = Some((tag, LiveStep::Declined)); } l.watcher = None; l.live_mode = LiveMode::Off; }); }";
     told_on_code(&mut fails, DESIGN, stop, LINK, "pub fn live_stop_on_kindle(", KINDLE_STOP);
     // no screenshot route, no 2.4 routes
     for f in [LINK, LINKHTTP, APP, HTTPD] {

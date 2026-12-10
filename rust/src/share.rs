@@ -1052,6 +1052,9 @@ pub fn share_open(a: &mut App) {
 
 /// the same, as Live view's pairing card
 pub fn share_open_live(a: &mut App) {
+    // (Share shows Live view now, however it was opened: from here on the streams are Share's, and the link no longer
+    // stops them when its own viewers are gone, even if a paired computer's Live view started them, issue #475)
+    crate::link::live_shared();
     crate::library::library_take_apps_return(a);
     s(a).pairings = httpd_live_pairings();
     s(a).viewers = live_viewers();

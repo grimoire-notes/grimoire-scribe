@@ -348,8 +348,8 @@ fn draw(a: &mut App) {
             let ask = live_ask(q);
             font_draw_wrapped(c, FontFace::Bold, ui_title_size(), Rect::new(inner.x, inner.y, inner.w, ui_px(200.0)), &ask, 2, 0, true, 0);
             // TRANSLATORS: under the question to watch the screen: the computer can only look, and while it does Live
-            // view's small icon shows at the top of the screen, as for a browser watching. Up to two lines of about
-            // 1500 px at 44 px.
+            // view's small icon shows, as for a browser watching (beside a notebook's panel or in the top right
+            // corner). Up to two lines of about 1500 px at 44 px.
             let only = tr("It can only watch: it cannot write or tap. The Live view icon shows while it does.");
             font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(inner.x, inner.y + ui_px(200.0), inner.w, ui_px(130.0) - gap), only, 2, 0, true, 0);
             let y = inner.y + ui_px(330.0);

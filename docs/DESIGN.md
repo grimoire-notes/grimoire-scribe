@@ -4916,21 +4916,25 @@ computer's PDFs within 10 minutes, that computer's offers answer busy for 10 min
 
 The Kindle asks its user each time a computer starts watching Live view through the link (`link::live_question`,
 `link::live_answer`): the question comes up at the next lift of the pen or finger, its buttons take input about 1 s
-after it appears, and it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`). The log says when its frame
-reached the panel (`link: the watch question is shown`), never who asks, so that a slow start can be read from it. A
-yes is spent when the token is issued. The token is the link's own (`link_live_open`): one at a time, good from the
-address that asked for it and from no other (`session_scopes`), first used within 30 s (`LINK_LIVE_FIRST_MS`), for
-watching only (`/live/keys` lists no keys for it and `POST /live/key` answers 403), and it takes none of Share's
-sessions. Allowing another computer ends the first one's Live view. Its viewers stop with its session
-(`live::live_end_link_viewers`), and Live view stops 8 s after the link's last viewer left, unless Share's own viewers
-watch; Share's screen opening Live view makes it Share's (`link::live_shared`). Live view's frames travel as for
+after it appears, and it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`). After 3 Don't allows to one
+computer within 10 minutes, its starts answer busy for 10 minutes without asking (`DECLINES_MAX`, as for PDFs, counted
+apart), so that a computer asking again after every no cannot keep the question over the screen, Paired computers
+included. The log says when its frame reached the panel (`link: the watch question is shown`), never who asks, so that
+a slow start can be read from it. A yes is spent when the token is issued. The token is the link's own
+(`link_live_open`): one at a time, good from the address that asked for it and from no other (`session_scopes`), first
+used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys` lists no keys for it and `POST /live/key`
+answers 403), and it takes none of Share's sessions. Allowing another computer ends the first one's Live view. Its
+viewers stop with its session (`live::live_end_link_viewers`), and Live view stops 8 s after the link's last viewer
+left, unless Share's own viewers watch; Share's screen opening Live view makes it Share's (`link::live_shared`), from
+its Live view button or by Share opening while Live view runs (`share_open_live`). Live view's frames travel as for
 Share, unencrypted on the local network.
 
 While a computer watches through the link, Live view's chip shows it as for a browser watching through Share
-(`live_chip`: in the top right corner, or beside a notebook's panel); the link draws nothing of its own. Stop on
-Share's Live view card ends the link's watch at once (`link::live_stop_on_kindle`, `httpd_link_live_end`): the token
-and the link's viewers go, the link does not start Live view again, and a yes not yet spent goes too, so the
-computer's next start asks again. A link viewer keeps the Kindle awake at most 10 minutes without local input
+(`live_chip`: beside a notebook's panel or in the top right corner, and none while a menu, a sheet, Settings or the
+Pages view covers a notebook); the link draws nothing of its own. Stop on Share's Live view card ends the link's watch
+at once (`link::live_stop_on_kindle`, `httpd_link_live_end`): the token and the link's viewers go, the link does not
+start Live view again, and a yes not yet spent goes too; that computer's next start answers declined, once, and the
+one after asks again. A link viewer keeps the Kindle awake at most 10 minutes without local input
 (`link::LIVE_AWAKE_MS`); then the Kindle sleeps as usual, which ends the watching.
 
 ### The Kindle's side: Settings, the pairing card and the questions

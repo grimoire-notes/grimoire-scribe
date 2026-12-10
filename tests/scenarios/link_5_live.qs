@@ -6,8 +6,8 @@
 # this screen", watch only, with Allow and Don't allow, which take input about 1 s after it appears. Don't allow is
 # taken once; Allow starts Live view, the computer takes its token, and Live view's chip shows in the top right
 # corner as for a browser, with nothing else drawn. Stop on Share's Live view card ends the link's watch at once:
-# Live view goes off, the computer no longer watches, nothing starts it again, and the computer's next start asks
-# again. A question with no answer goes after 30 s.
+# Live view goes off, the computer no longer watches, nothing starts it again, the computer's next start is told
+# declined once, and the one after asks again. A question with no answer goes after 30 s.
 wait 300
 link peer Lucía’s MacBook
 link live
@@ -59,7 +59,12 @@ expect toast is Live view ended.
 wait 1500
 expect live.on is 0
 expect linkui.sheet is none
-# the next start asks again; no answer: the question goes 30 s after it appeared
+# the next start is told declined, once (no question at once after Stop); the one after asks again; no answer: the
+# question goes 30 s after it appeared
+link live
+expect linkui.link.state is {"ok":false,"error":"declined"}
+wait 300
+expect linkui.sheet is none
 link live
 expect linkui.link.state is {"ok":true,"state":"asking"}
 waitfor linkui.sheet is live

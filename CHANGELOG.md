@@ -10,9 +10,10 @@
   the Kindle send each other is encrypted, and what a computer started ends when it is forgotten, when the link is
   turned off and when the Kindle sleeps. A PDF from a paired computer is imported only after you choose Import on the
   Kindle (Decline deletes it), and each time a computer asks to watch the screen the Kindle asks first. It can only
-  watch; Live view's icon shows while it does, and Stop on Live view's card (Library > Share) ends it at once. The
-  Kindle announces itself on the network only while the pairing card is open. A computer with an older Napture is told
-  to update it. New texts in Spanish; Polish and Japanese show them in English until their translator's text comes.
+  watch; Live view's icon shows it as for a browser, and Stop on Live view's card (Library > Share) ends it at once.
+  The Kindle announces itself on the network only while the pairing card is open. A computer with an older Napture is
+  told to update it. New texts in Spanish; Polish and Japanese show them in English until their translator's text
+  comes.
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
   the pencils, charcoal, the Highlighter, the Shader and pens turned light or given grain or tilt shading. They go on
