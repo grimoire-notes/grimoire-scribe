@@ -8,7 +8,8 @@
 //!
 //! - layout_cost reckons, from the paths alone, the outline a drawing makes on the page (each dash and
 //!   each subpath's ends charged for their caps, each corner for its join), its dashes, the pieces its
-//!   strokes expand to and the area its shapes cover. A drawing past NBK_PAPER_MAX_* is not drawn, and
+//!   strokes expand to and the area its shapes cover: what takes no flattening first, then its lines,
+//!   counted only so far as the bounds leave room. A drawing past NBK_PAPER_MAX_* is not drawn, and
 //!   all the drawings of one notebook share an NbkPaintBudget of a few drawings' worth.
 //! - Each stroke is then expanded once (kurbo, the stroker vello uses, on the path flattened first, so
 //!   what it makes is what was reckoned), and every outline is flattened to lines in page pixels and
@@ -52,6 +53,9 @@ pub const NBK_PAPER_MAX_LINES: usize = 262_144;
 pub const NBK_PAPER_MAX_SHAPE_LINES: usize = 30_000;
 /// All of a notebook's drawings together cost at most this many drawings at their bounds.
 pub const NBK_PAPER_BUDGET_DRAWINGS: f64 = 4.0;
+/// The least a box pixel may be on the page, each way (the Scribe's own are about 1): a drawing squeezed
+/// to less is not drawn.
+pub const NBK_PAPER_MIN_SCALE: f64 = 1e-3;
 
 /// Why a layout is not drawn, as the import logs it.
 pub const NBK_PAPER_BOUND: &str = "its drawing is past a bound";
@@ -104,18 +108,21 @@ impl NbkPaintBudget {
 
 /// Where a layout's box lands on a page of pw x ph whose ink is on a canvas of canvas_w x canvas_h: the
 /// box fitted to the canvas with its aspect kept and centred, then the canvas scaled to the page as the
-/// page's ink is (each axis on its own). None unless every coefficient is finite and the scales are
-/// positive (a canvas or box that is not a finite size of at least a unit gives none).
+/// page's ink is (each axis on its own). None unless every coefficient is finite and both scales are
+/// at least NBK_PAPER_MIN_SCALE (a canvas side outside 1 to NBK_CANVAS_MAX, or a box that is not a
+/// finite size of at least a unit, gives none).
 pub fn layout_transform(l: &NbkLayout, canvas_w: f64, canvas_h: f64, pw: i32, ph: i32) -> Option<Affine> {
+    let side = |v: f64| (1.0..=crate::nbk::NBK_CANVAS_MAX).contains(&v);
     let unit = |v: f64| v.is_finite() && v >= 1.0;
-    if !(unit(canvas_w) && unit(canvas_h) && unit(l.w) && unit(l.h)) || !(1..=8192).contains(&pw) || !(1..=8192).contains(&ph) {
+    if !(side(canvas_w) && side(canvas_h) && unit(l.w) && unit(l.h)) || !(1..=8192).contains(&pw) || !(1..=8192).contains(&ph) {
         return None;
     }
     let s = (canvas_w / l.w).min(canvas_h / l.h);
     let (ox, oy) = ((canvas_w - l.w * s) / 2.0, (canvas_h - l.h * s) / 2.0);
     let tr = Affine::scale_non_uniform(pw as f64 / canvas_w, ph as f64 / canvas_h) * Affine::translate((ox, oy)) * Affine::scale(s);
     let c = tr.as_coeffs();
-    (c.iter().all(|v| v.is_finite()) && c[0] > 0.0 && c[3] > 0.0 && c[1] == 0.0 && c[2] == 0.0).then_some(tr)
+    let scaled = c[0] >= NBK_PAPER_MIN_SCALE && c[3] >= NBK_PAPER_MIN_SCALE;
+    (c.iter().all(|v| v.is_finite()) && scaled && c[1] == 0.0 && c[2] == 0.0).then_some(tr)
 }
 
 fn bez(path: &[NbkSeg]) -> BezPath {
@@ -197,47 +204,94 @@ fn dashes_of(p: &NbkPen) -> Vec<f64> {
     d
 }
 
+/// Flattens path p to lines `tolerance` from it, one element at a time, handing f each subpath's start,
+/// each line's end and each close, and stops after the element at which f says no: the work is the
+/// lines handed over and at most one element's more.
+fn flatten_while(p: &BezPath, tolerance: f64, mut f: impl FnMut(PathEl) -> bool) {
+    let (mut at, mut start) = (Point::ZERO, Point::ZERO);
+    for el in p.iter() {
+        let go = match el {
+            PathEl::MoveTo(q) => {
+                (at, start) = (q, q);
+                f(el)
+            }
+            PathEl::LineTo(q) => {
+                at = q;
+                f(el)
+            }
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) => {
+                let mut go = true;
+                kurbo::flatten([PathEl::MoveTo(at), el], tolerance, |e| {
+                    if go && matches!(e, PathEl::LineTo(_)) {
+                        go = f(e);
+                    }
+                });
+                at = el.end_point().unwrap_or(at);
+                go
+            }
+            PathEl::ClosePath => {
+                at = start;
+                f(el)
+            }
+        };
+        if !go {
+            return;
+        }
+    }
+}
+
 /// The lines path p makes once flattened under transform tr, counted without keeping them: each line,
 /// and a line for each subpath (the one that closes it, which vello draws whether or not it is written).
-fn lines_of(p: &BezPath, tr: Affine, tolerance: f64) -> usize {
+/// None, and the counting stopped, once there are more than `most`.
+fn lines_of(p: &BezPath, tr: Affine, tolerance: f64, most: usize) -> Option<usize> {
     let mut n = 0usize;
-    kurbo::flatten((tr * p.clone()).iter(), tolerance, |el| {
+    flatten_while(&(tr * p.clone()), tolerance, |el| {
         if matches!(el, PathEl::MoveTo(_) | PathEl::LineTo(_)) {
             n += 1;
         }
+        n <= most
     });
-    n
+    (n <= most).then_some(n)
 }
 
-/// What drawing shape s costs under transform tr, on a page of page_area pixels (NbkPaintCost).
-fn shape_cost(s: &NbkShape, tr: Affine, page: (f64, f64)) -> NbkPaintCost {
+fn sum(a: &NbkPaintCost, b: &NbkPaintCost) -> NbkPaintCost {
+    NbkPaintCost { length: a.length + b.length, dashes: a.dashes + b.dashes, pieces: a.pieces + b.pieces, area: a.area + b.area }
+}
+
+/// Whether cost c is within a drawing's bounds (NBK_PAPER_MAX_*; a cost that is not a number is not).
+fn within(c: &NbkPaintCost) -> bool {
+    c.length <= NBK_PAPER_MAX_LENGTH && c.dashes <= NBK_PAPER_MAX_DASHES && c.pieces <= NBK_PAPER_MAX_PIECES && c.area <= NBK_PAPER_MAX_AREA
+}
+
+/// What drawing shape s costs under transform tr on a page of page.0 x page.1 pixels, the shapes before
+/// it having cost so_far: None when the drawing is past a bound with it. What takes no flattening (its
+/// outline but for the joins, its dashes, its area) is reckoned and checked first; then its lines, counted
+/// no further than a shape may have (NBK_PAPER_MAX_SHAPE_LINES).
+fn shape_cost(s: &NbkShape, tr: Affine, page: (f64, f64), so_far: &NbkPaintCost) -> Option<NbkPaintCost> {
     let scale = scale_of(tr);
     let sub = subpaths(&s.path);
     let len: f64 = sub.lens.iter().map(|l| l.0).sum();
+    let subs = sub.lens.len() as f64;
+    let stroke = s.stroke.as_ref().filter(|p| p.width > 0.0);
     let mut c = NbkPaintCost::default();
-    let mut pad = 0.0;
     if s.fill.is_some() {
         c.length += len * scale;
-        c.pieces += lines_of(&bez(&s.path), tr, TOLERANCE) as f64;
     }
-    if let Some(p) = s.stroke.as_ref().filter(|p| p.width > 0.0) {
+    let (mut ends, mut join, mut pad) = (0.0, 0.0, 0.0);
+    if let Some(p) = stroke {
         let w = p.width * scale;
-        // (the flattened path is what is stroked: one piece a line, each side, and a join at each corner)
-        let lines = lines_of(&bez(&s.path), Affine::IDENTITY, TOLERANCE / scale) as f64;
         let dashes = dashes_of(p);
         let period: f64 = dashes.iter().sum();
         // (the ends a cap is drawn at: each dash's, else each open subpath's and each one of no length)
-        let ends = if period > 0.0 {
+        ends = if period > 0.0 {
             let n: f64 = sub.lens.iter().map(|l| (l.0 / period + 1.0) * (dashes.len() / 2) as f64).sum();
             c.dashes += n;
             n
         } else {
             sub.lens.iter().filter(|l| !l.1 || l.0 == 0.0).count() as f64
         };
-        let join = p.miter_limit.max(4.0) * w;
-        c.length += 2.0 * len * scale + 2.0 * ends * 4.0 * w + (lines + sub.lens.len() as f64) * join;
-        // (each side a line a piece, a join's at most four, a cap's at most three, a subpath's close)
-        c.pieces += 2.0 * (lines + c.dashes) + 4.0 * (lines + sub.lens.len() as f64) + 2.0 * ends * 3.0 + 2.0 * (sub.lens.len() as f64 + c.dashes);
+        join = p.miter_limit.max(4.0) * w;
+        c.length += 2.0 * len * scale + 2.0 * ends * 4.0 * w + subs * join;
         pad = 0.5 * w * p.miter_limit.max(1.5);
     }
     // (the shape's box on the page, its pen's reach around it, as much of it as is on the page)
@@ -248,7 +302,20 @@ fn shape_cost(s: &NbkShape, tr: Affine, page: (f64, f64)) -> NbkPaintCost {
         let h = (b.y.min(page.1) + pad).min(page.1) - (a.y - pad).max(0.0);
         c.area += (w.max(0.0) * h.max(0.0)) / (page.0 * page.1);
     }
-    c
+    if !within(&sum(so_far, &c)) {
+        return None;
+    }
+    if s.fill.is_some() {
+        c.pieces += lines_of(&bez(&s.path), tr, TOLERANCE, NBK_PAPER_MAX_SHAPE_LINES)? as f64;
+    }
+    if stroke.is_some() {
+        // (the flattened path is what is stroked: one piece a line, each side, and a join at each corner)
+        let lines = lines_of(&bez(&s.path), Affine::IDENTITY, TOLERANCE / scale, NBK_PAPER_MAX_SHAPE_LINES)? as f64;
+        c.length += lines * join;
+        // (each side a line a piece, a join's at most four, a cap's at most three, a subpath's close)
+        c.pieces += 2.0 * (lines + c.dashes) + 4.0 * (lines + subs) + 2.0 * ends * 3.0 + 2.0 * (subs + c.dashes);
+    }
+    Some(c)
 }
 
 /// What drawing layout l costs for a page of pw x ph whose ink is on a canvas of canvas_w x canvas_h,
@@ -259,14 +326,10 @@ pub fn layout_cost(l: &NbkLayout, canvas_w: f64, canvas_h: f64, pw: i32, ph: i32
     let page = (pw as f64, ph as f64);
     let mut c = NbkPaintCost::default();
     for s in &l.shapes {
-        let one = shape_cost(s, tr, page);
-        c.length += one.length;
-        c.dashes += one.dashes;
-        c.pieces += one.pieces;
-        c.area += one.area;
+        let one = shape_cost(s, tr, page, &c).ok_or(NBK_PAPER_BOUND)?;
+        c = sum(&c, &one);
         // (a shape's pieces are its lines at the least: past a fill's lines, it is not drawn)
-        let past = !(one.pieces <= NBK_PAPER_MAX_SHAPE_LINES as f64);
-        if past || !(c.length <= NBK_PAPER_MAX_LENGTH && c.dashes <= NBK_PAPER_MAX_DASHES && c.pieces <= NBK_PAPER_MAX_PIECES && c.area <= NBK_PAPER_MAX_AREA) {
+        if !(one.pieces <= NBK_PAPER_MAX_SHAPE_LINES as f64) || !within(&c) {
             return Err(NBK_PAPER_BOUND);
         }
     }
@@ -373,23 +436,21 @@ impl Outline {
 fn outline_of(p: &BezPath, paint: AlphaColor<Srgb>, lines: &mut usize) -> Result<Option<Outline>, &'static str> {
     let mut o = Outline::new(paint);
     let mut err = None;
-    let within = |o: &Outline| o.lines <= NBK_PAPER_MAX_SHAPE_LINES && *lines + o.lines <= NBK_PAPER_MAX_LINES;
-    kurbo::flatten(p.iter(), TOLERANCE, |el| {
-        if err.is_some() {
-            return;
-        }
+    let fits = |o: &Outline| o.lines <= NBK_PAPER_MAX_SHAPE_LINES && *lines + o.lines <= NBK_PAPER_MAX_LINES;
+    flatten_while(p, TOLERANCE, |el| {
         let done = match el {
             PathEl::MoveTo(q) => o.push(q, true),
             PathEl::LineTo(q) => o.push(q, false),
-            _ => return,
+            _ => return true,
         };
-        err = done.err().or((!within(&o)).then_some(NBK_PAPER_BOUND));
+        err = done.err().or((!fits(&o)).then_some(NBK_PAPER_BOUND));
+        err.is_none()
     });
     if let Some(e) = err {
         return Err(e);
     }
     o.close()?;
-    if !within(&o) {
+    if !fits(&o) {
         return Err(NBK_PAPER_BOUND);
     }
     if o.pts.is_empty() {
@@ -473,6 +534,7 @@ pub fn layout_picture(l: &NbkLayout, canvas_w: f64, canvas_h: f64, pw: i32, ph: 
     if !budget.take(&cost) {
         return Err(NBK_PAPER_BUDGET);
     }
+    // (a drawing refused from here on keeps the cost it took: the budget errs toward drawing less)
     let shapes = outlines(l, tr)?;
     let (w, h) = (pw as usize, ph as usize);
     let mut px: Vec<u8> = Vec::new();

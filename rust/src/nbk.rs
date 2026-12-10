@@ -68,6 +68,9 @@ pub const NBK_LAYOUT_MAX_DASHES: usize = 16;
 /// device's dpi: 1860 x 2480 at 300).
 const NBK_CANVAS_W: f64 = 15624.0;
 const NBK_CANVAS_H: f64 = 20832.0;
+/// A page's canvas sides are 1 to this (the Scribe's are some 20,000): one outside it, or not a finite
+/// number, is the Scribe's own.
+pub const NBK_CANVAS_MAX: f64 = 1e6;
 const NBK_PPI: f64 = 2520.0;
 
 #[derive(Clone, Debug, Default)]
@@ -775,11 +778,11 @@ const ION_VALUE_COST: usize = 128;
 const ION_READ_FLOOR: usize = 32 << 20;
 
 /// Why a value was not read: it does not read as Ion (or nests too deep), or reading it would cost
-/// more than its limit.
+/// more than its limit (what it had cost when it stopped).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IonMiss {
     Bad,
-    Over,
+    Over(usize),
 }
 
 /// symbols 1..=9 are Ion's, 10..=imported_max are `$<id>` (KFX's shared YJ_symbols table), and the
@@ -875,7 +878,7 @@ impl<'a> IonReader<'a> {
     fn first(&mut self) -> Result<(Vec<String>, Ion), IonMiss> {
         match self.read_first() {
             Some(v) => Ok(v),
-            None if self.over => Err(IonMiss::Over),
+            None if self.over => Err(IonMiss::Over(self.cost)),
             None => Err(IonMiss::Bad),
         }
     }
@@ -1209,6 +1212,8 @@ pub struct NbkDoc {
     default_layout: Option<String>,
     /// what the pages read so far have cost (NBK_WORK_TIMES)
     worked: usize,
+    /// the template pages whose drawing did not read, and why: read once, never again
+    unread: Vec<(usize, &'static str)>,
 }
 
 /// Why a notebook whose pages ran out of their budgets (NBK_MAX_VISITS, NBK_WORK_TIMES) is not read, as the
@@ -1273,11 +1278,14 @@ impl NbkDoc {
         // (the page's own fragment is read against its budget too, and charged what that cost)
         let (value, cost) = match self.value_within(at, budget) {
             Ok(v) => v,
-            Err(IonMiss::Over) => return Err(NBK_OVER_BUDGET),
+            Err(IonMiss::Over(cost)) => {
+                self.worked = self.worked.saturating_add(cost);
+                return Err(NBK_OVER_BUDGET);
+            }
             Err(IonMiss::Bad) => (Ion::Null, 0),
         };
-        // (a canvas that is not a finite size of at least a unit is the Scribe's)
-        let side = |key: &str, default: f64| value.get(key).and_then(Ion::as_f64).filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(default);
+        // (a canvas side outside 1 to NBK_CANVAS_MAX, or not a finite number, is the Scribe's)
+        let side = |key: &str, default: f64| value.get(key).and_then(Ion::as_f64).filter(|v| (1.0..=NBK_CANVAS_MAX).contains(v)).unwrap_or(default);
         let (cw, ch) = (side("nmdl.canvas_width", NBK_CANVAS_W), side("nmdl.canvas_height", NBK_CANVAS_H));
         let mut walk = PageWalk {
             doc: self,
@@ -1338,13 +1346,29 @@ impl NbkDoc {
 
     /// Template page t's drawing: the vector graphic its stories hold. An error when it holds anything
     /// else (text, a picture, a shape or property this reader does not draw exactly), when a number does
-    /// not read or lies outside its reach, or when it is past a bound (NBK_LAYOUT_MAX_*). What it reads
-    /// counts against the notebook's budget (NBK_WORK_TIMES), as a page's reading does.
+    /// not read or lies outside its reach, or when it is past a bound (NBK_LAYOUT_MAX_*, or what its
+    /// reading may cost). What it reads counts against the notebook's budget (NBK_WORK_TIMES), as a
+    /// page's reading does, a reading that stops at its limit included; a drawing that did not read is
+    /// not read again.
     pub fn layout(&mut self, t: NbkTemplate) -> Result<NbkLayout, &'static str> {
+        if let Some(&(_, why)) = self.unread.iter().find(|u| u.0 == t.0) {
+            return Err(why);
+        }
+        let r = self.read_layout(t);
+        if let Err(why) = r {
+            self.unread.push((t.0, why));
+        }
+        r
+    }
+
+    fn read_layout(&mut self, t: NbkTemplate) -> Result<NbkLayout, &'static str> {
         let budget = self.work_budget().saturating_sub(self.worked);
         let (value, cost) = match self.value_within(t.0, budget) {
             Ok(v) => v,
-            Err(IonMiss::Over) => return Err(NBK_OVER_BUDGET),
+            Err(IonMiss::Over(cost)) => {
+                self.worked = self.worked.saturating_add(cost);
+                return Err(NBK_LAYOUT_BOUND);
+            }
             Err(IonMiss::Bad) => return Err(NBK_LAYOUT_OTHER),
         };
         let mut work = cost.max(self.frags[t.0].cell.len);
@@ -1357,12 +1381,15 @@ impl NbkDoc {
                 let story = c.get("$176").and_then(Ion::as_ref_name).and_then(|n| self.find_by_name(n)).ok_or(NBK_LAYOUT_OTHER)?;
                 let (sv, cost) = match self.value_within(story, budget.saturating_sub(work)) {
                     Ok(v) => v,
-                    Err(IonMiss::Over) => return Err(NBK_OVER_BUDGET),
+                    Err(IonMiss::Over(cost)) => {
+                        work = work.saturating_add(cost);
+                        return Err(NBK_LAYOUT_BOUND);
+                    }
                     Err(IonMiss::Bad) => return Err(NBK_LAYOUT_OTHER),
                 };
                 work = work.saturating_add(cost.max(self.frags[story].cell.len));
                 if work > budget {
-                    return Err(NBK_OVER_BUDGET);
+                    return Err(NBK_LAYOUT_BOUND);
                 }
                 let Some(Ion::List(items)) = sv.get("$146") else { return Err(NBK_LAYOUT_OTHER) };
                 for item in items {
@@ -1611,7 +1638,8 @@ impl PageWalk<'_> {
                                 }
                                 Rc::new(v)
                             }
-                            Err(IonMiss::Over) => {
+                            Err(IonMiss::Over(cost)) => {
+                                self.work = self.work.saturating_add(cost);
                                 self.over = true;
                                 return;
                             }
@@ -1798,7 +1826,7 @@ pub fn nbk_open(mut data: Vec<u8>) -> Result<NbkDoc, &'static str> {
             by_name.entry(name.clone()).or_insert(i);
         }
     }
-    let mut doc = NbkDoc { db: data, page, usable, sym, frags, by_id, by_name, pages: Vec::new(), title: String::new(), default_layout: None, worked: 0 };
+    let mut doc = NbkDoc { db: data, page, usable, sym, frags, by_id, by_name, pages: Vec::new(), title: String::new(), default_layout: None, worked: 0, unread: Vec::new() };
     // `$169` gives the notebook's reading order; `note_template_collection` holds blank templates,
     // not pages the owner wrote. Without it, the database's own order is all there is.
     let meta = doc.first_of("$538").or_else(|| doc.first_of("$258"));

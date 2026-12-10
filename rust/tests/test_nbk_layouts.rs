@@ -7,7 +7,7 @@
 // makes: GRIMOIRE_WRITE_NBK_FIXTURE=1 writes it.
 mod nbkfix;
 use grimoire::nbk::{nbk_open, NbkCap, NbkDoc, NbkJoin, NbkLayout, NbkLayoutRef, NbkPaint, NbkPen, NbkSeg, NbkShape, NBK_LAYOUT_BOUND, NBK_LAYOUT_OTHER, NBK_OVER_BUDGET};
-use grimoire::nbkpaper::{layout_cost, layout_picture, NbkPaintBudget, NbkPaintCost, NBK_PAPER_BOUND, NBK_PAPER_BUDGET, NBK_PAPER_MAX_SHAPE_LINES};
+use grimoire::nbkpaper::{layout_cost, layout_picture, layout_transform, NbkPaintBudget, NbkPaintCost, NBK_PAPER_BOUND, NBK_PAPER_BUDGET, NBK_PAPER_MAX_SHAPE_LINES};
 use nbkfix::kvg::{self, GRAY};
 use nbkfix::*;
 use std::sync::Mutex;
@@ -196,8 +196,35 @@ fn reading_a_layout_is_charged_to_the_notebooks_budget() {
     let mut doc = opened(db);
     let t = template(doc.page(0).expect("the page reads").layout);
     let read: Vec<_> = (0..4).map(|_| doc.layout(t).err()).collect();
-    // (each read costs some 23 MB of decoding against a budget of 64 MB: the third does not fit)
-    assert_eq!(read, [None, None, Some(NBK_OVER_BUDGET), Some(NBK_OVER_BUDGET)]);
+    // (each read costs some 23 MB of decoding against a budget of 64 MB: the third does not fit, and what it
+    // decoded before it stopped is charged too, so the notebook has nothing left for a page)
+    assert_eq!(read, [None, None, Some(NBK_LAYOUT_BOUND), Some(NBK_LAYOUT_BOUND)]);
+    assert_eq!(doc.page(0).err(), Some(NBK_OVER_BUDGET));
+}
+
+// A layout that does not read is not read again: here one decoded whole (some 25 MB of the notebook's 64 MB
+// budget) and then past the bound on its numbers, asked for three times, is charged once, and leaves the
+// notebook room for its page.
+#[test]
+fn a_layout_that_does_not_read_is_not_read_again() {
+    let mut items = vec![0.0, 0.0, 100.0];
+    while items.len() < 199_998 {
+        items.extend([1.0, 7.0, 100.0]);
+    }
+    let graphic = kvg::graphic(1860.0, 2480.0, &[kvg::stroked(kvg::path(&items), GRAY, 4.0)]);
+    let mut frags = layout_rows("lay-over", "over_1860x2480", graphic);
+    frags.extend(page("p", named("lay-over"), &mut Rng(13)));
+    let mut doc = opened(database(&frags, &["p"], &["lay-over"], None));
+    let t = template(doc.page(0).expect("the page reads").layout);
+    let at = std::time::Instant::now();
+    assert_eq!(doc.layout(t).err(), Some(NBK_LAYOUT_BOUND));
+    let first = at.elapsed();
+    let at = std::time::Instant::now();
+    for _ in 0..2 {
+        assert_eq!(doc.layout(t).err(), Some(NBK_LAYOUT_BOUND));
+    }
+    assert!(at.elapsed() < first / 10, "not read again: {:?} after {first:?}", at.elapsed());
+    assert_eq!(doc.page(0).map(|p| p.strokes.len()), Ok(3));
 }
 
 // A page's canvas that is not a finite size of at least a pixel is the Scribe's own, and the painter draws on no
@@ -208,15 +235,20 @@ fn a_canvas_that_is_no_size_is_the_scribes() {
     let mut frags = layout_rows(RULED, "ruled_1860x2480", kvg::ruled());
     frags.extend(page_sized("p-inf", named(RULED), ion::float(f64::INFINITY), ion::float(5e-324), &mut rng));
     frags.extend(page_sized("p-nan", named(RULED), ion::float(f64::NAN), ion::float(0.5), &mut rng));
-    let mut doc = opened(database(&frags, &["p-inf", "p-nan"], &[RULED], None));
-    for i in 0..2 {
+    frags.extend(page_sized("p-far", named(RULED), ion::float(2e6), ion::float(1e300), &mut rng));
+    frags.extend(page_sized("p-big", named(RULED), ion::float(1e6), ion::float(1.0), &mut rng));
+    let mut doc = opened(database(&frags, &["p-inf", "p-nan", "p-far", "p-big"], &[RULED], None));
+    for i in 0..3 {
         let pg = doc.page(i).expect("the page reads");
         assert_eq!((pg.canvas_w, pg.canvas_h), (CW, CH), "page {}", i + 1);
     }
+    let pg = doc.page(3).expect("the page reads");
+    assert_eq!((pg.canvas_w, pg.canvas_h), (1e6, 1.0), "the canvas sides allowed: 1 to NBK_CANVAS_MAX");
     let t = template(doc.page(0).unwrap().layout);
     let l = doc.layout(t).expect("RULED reads");
     let none = |cw: f64, ch: f64| layout_picture(&l, cw, ch, PW, PH, &mut NbkPaintBudget::default()).err();
-    for (cw, ch) in [(f64::INFINITY, CH), (CW, 5e-324), (f64::NAN, CH), (0.5, CH), (CW, -CH)] {
+    // (the last two: within the sides allowed, but the layout squeezed past NBK_PAPER_MIN_SCALE)
+    for (cw, ch) in [(f64::INFINITY, CH), (CW, 5e-324), (f64::NAN, CH), (0.5, CH), (CW, -CH), (CW, 1e300), (2e6, CH), (1.0, 1e6), (1e6, 1.0)] {
         assert_eq!(none(cw, ch), Some(NBK_PAPER_BOUND), "a canvas of {cw} x {ch}");
     }
     assert!(none(CW, CH).is_none());
@@ -387,6 +419,48 @@ fn a_fill_winds_within_vellos_count() {
     let p = timed(&overlapping(most)).expect("drawn at the bound");
     assert_eq!((px(&p, 0, 1005), px(&p, 6, 1005), px(&p, 0, 990)), (0, 255, 255));
     assert_eq!(timed(&overlapping(most + 1)).err(), Some(NBK_PAPER_BOUND));
+}
+
+// What a drawing costs that takes no flattening (its outline's length, its dashes, its area) is reckoned before
+// any of its curves is flattened, and the flattening that counts its lines stops once a shape has more than it
+// may: a drawing past either is refused in moments, however many curves it holds.
+#[test]
+fn a_drawing_is_reckoned_before_it_is_flattened() {
+    let black = Some(NbkPaint { argb: 0xFF00_0000, opacity: 1.0 });
+    let curves = |r: f64, at: f64, n: usize| {
+        let mut path = vec![NbkSeg::Move(at, at)];
+        path.extend(std::iter::repeat_n(NbkSeg::Cubic(at + r, at + r, at - r, at + r, at, at), n));
+        path
+    };
+    let shape = |path: Vec<NbkSeg>, fill: bool| {
+        let stroke = (!fill).then(|| pen(1.0, NbkCap::Butt, NbkJoin::Miter, 4.0, &[]));
+        NbkShape { path, fill: if fill { black } else { None }, stroke }
+    };
+    for fill in [true, false] {
+        // (a box one pixel wide, its width scaled to the page's: curves far wider than it, on a canvas as tall as
+        // the box and on the Scribe's own)
+        let thin = |h: f64| NbkLayout { w: 1.0, h, shapes: vec![shape(curves(65535.0, 0.0, 27_000), fill)] };
+        let cases = [
+            ("wide, on a tall canvas", thin(16384.0), CW, 16384.0 * CW),
+            ("wide", thin(1000.0), CW, CH),
+            // (and on the page's own box: small curves, each flattened to a few lines, too many of them)
+            ("small", page_box(vec![shape(curves(2.0, 100.0, 27_000), fill)]), CW, CH),
+        ];
+        for (name, l, cw, ch) in cases {
+            let at = std::time::Instant::now();
+            let r = layout_picture(&l, cw, ch, PW, PH, &mut NbkPaintBudget::default());
+            let took = at.elapsed();
+            eprintln!("{name} curves, {}: refused in {took:?}", if fill { "filled" } else { "stroked" });
+            assert_eq!(r.err(), Some(NBK_PAPER_BOUND), "{name}");
+            assert!(took.as_secs_f64() < 0.01, "{name}: {took:?}");
+        }
+    }
+    // (the tall canvas is past the sides a canvas may have; the other two land on the page, and are refused by
+    // their cost)
+    assert!(layout_transform(&NbkLayout { w: 1.0, h: 16384.0, shapes: vec![] }, CW, 16384.0 * CW, PW, PH).is_none());
+    assert!(layout_transform(&NbkLayout { w: 1.0, h: 1000.0, shapes: vec![] }, CW, CH, PW, PH).is_some());
+    let wide = NbkLayout { w: 1.0, h: 1000.0, shapes: vec![shape(curves(65535.0, 0.0, 1), true)] };
+    assert!(layout_cost(&wide, CW, CH, PW, PH).is_ok_and(|c| c.length > 100_000.0), "one such curve is within the bounds");
 }
 
 // A dash or a subpath of no length draws its caps, as SVG draws them: a round cap's dot, a square cap's square; a
