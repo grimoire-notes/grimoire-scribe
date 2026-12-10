@@ -1040,8 +1040,12 @@ A request under `/link/` in the 2.4 form gets the plain-text refusal of section 
 The HTTP server, whenever the link keeps it up:
 
 - A connection must deliver its whole request head within 5 s of accept, however slowly it trickles.
-- At most 4 connections from one source address may be reading their head at once; more are closed at accept.
-- When every connection slot is taken, the oldest connection still reading its head is closed for the new one.
+- At most 4 connections from one source address may be reading their head slowly or dropping what follows an
+  early answer at once; past that the oldest is closed at accept.
+- After an early answer, what the computer still sends is read and dropped (for at most 5 s) only while its body is
+  not all in; a request whose body came whole closes once its answer is out.
+- When every connection slot is taken, a connection that sent nothing yet is closed for the new one, else the
+  oldest one dropping what follows an answer, else the oldest one still reading its head.
 - When only the link holds the server (Share's screen is closed), a path outside `/link/` answers `404` straight
   after the request line, so that no other parser is reachable from the network. The one exception is Share's
   Live view routes while a link Live view token is live, and then only for requests that carry that token from its
@@ -1556,14 +1560,15 @@ fn link_push_start(c: usize, p: LinkPushStart);
 pub fn httpd_upload_busy() -> bool;
 /// Whether a send ended less than UPLOAD_QUIET_MS ago (Share's or the link's).
 pub fn httpd_upload_quiet(now_ms: u32) -> bool;
-/// A link transfer ended (however it ended): starts the quiet time.
-pub fn httpd_upload_ended(now_ms: u32);
-// And route_upload refuses a Share upload (409) while link::push_pending() is true:
+// And route_upload refuses a Share upload (409) while link::push_pending() is true, and (503) within the quiet time
+// after a link transfer ended however it ended, with a body or without (declined, expired, cancelled):
 pub fn push_pending() -> bool; // in link.rs: a question is up, or an accepted transfer waits for or receives its body
+pub fn push_ended_within(now_ms: u32, ms: u32) -> bool; // in link.rs: a transfer ended less than ms ago
 ```
 
-**The HTTP server's limits** (httpd.rs, section 11): the 5 s head deadline from accept, 4 head-reading connections
-per source address, eviction of the oldest head-reading connection when full, and the 404 for every path outside
+**The HTTP server's limits** (httpd.rs, section 11): the 5 s head deadline from accept, 4 slow head-reading or
+draining connections per source address, draining only for a body not all in, eviction when full (a silent
+connection, else the oldest draining, else the oldest head-reading), and the 404 for every path outside
 `/link/` while only the link holds the server (with the Live view exception of section 11).
 
 **What httpd.rs drops:** the 2.4 link's routes (`route_link_send`, `LinkUpload`'s hash, `/link/manifest`,

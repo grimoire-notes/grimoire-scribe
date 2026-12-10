@@ -2635,7 +2635,26 @@ fn upload_reply(c: usize, code: i32, msg: &str, drain: bool) {
 /// The upload request on connection c refused, before or while its body comes: the log says why (never a name).
 fn upload_refuse(c: usize, code: i32, msg: &str, why: &str) {
     qlog!("httpd: an upload was refused (%s)", why);
-    upload_reply(c, code, msg, true);
+    upload_reply(c, code, msg, body_unread(c));
+}
+
+/// Whether connection c's request said a body longer than what came with its head (or a body of no stated length):
+/// only then is what follows an early answer read and dropped (Draining); a request whose body is all in closes once
+/// its answer is out, and holds no slot meanwhile.
+fn body_unread(c: usize) -> bool {
+    with(|s| {
+        let raw = &s.cl[c].req[..s.cl[c].reqlen];
+        let Some(hl) = head_len(raw) else { return true };
+        let head = &raw[..hl];
+        if !header_all(head, "Transfer-Encoding").is_empty() {
+            return true;
+        }
+        match header_one(head, "Content-Length", 32) {
+            Ok(None) => false,
+            Ok(Some(v)) => crate::upload::body_length(Some(&v)).is_none_or(|n| n > (raw.len() - hl) as u64),
+            Err(()) => true,
+        }
+    })
 }
 
 /// `POST /upload` on connection c: its head checked, then its temporary file made and the body's first bytes (those
@@ -2684,16 +2703,19 @@ fn route_upload(c: usize) {
         // (a connection sends exactly the length it said: more is refused, as it is once the body is in)
         return upload_refuse(c, 400, "more than its length", "more bytes than its length");
     }
-    if upload_is_link() {
-        // (a paired computer's PDF is coming in: this one waits its turn, and that one goes on)
-        return upload_refuse(c, 409, "another PDF is being sent", "a paired computer's PDF was coming in");
+    if upload_is_link() || crate::link::push_pending() {
+        // (a paired computer's PDF is asked about, accepted or coming in: this one waits its turn, and that one goes
+        // on)
+        return upload_refuse(c, 409, "another PDF is being sent", "a paired computer's PDF was under way");
     }
     if upload_state() != UploadState::None {
         // (two sends at once: both end, and neither is kept)
         upload_end(UploadEnd::Another);
         return upload_refuse(c, 409, "another PDF is being sent", "a second upload came while one was under way");
     }
-    if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < limit_ms("QUIET", UPLOAD_QUIET_MS) as i32) {
+    let quiet = limit_ms("QUIET", UPLOAD_QUIET_MS);
+    // (a paired computer's PDF that ended without a body, declined, expired or cancelled, counts as a send that ended)
+    if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < quiet as i32) || crate::link::push_ended_within(now_ms(), quiet) {
         // (a send ended moments ago, Import or not: its question is seen to go before another can come)
         return upload_refuse(c, 503, "wait a few seconds", "too soon after the last one ended");
     }
@@ -3518,7 +3540,8 @@ fn link_dispatch(c: usize, method: &[u8], path: &[u8]) {
     match linkhttp::link_request(c, now) {
         linkhttp::LinkStep::Answered => {
             // (what the computer still sends after an early answer is read and dropped, so that it reads the answer)
-            with(|s| s.cl[c].drain = true);
+            let drain = body_unread(c);
+            with(|s| s.cl[c].drain = drain);
         }
         linkhttp::LinkStep::Held => with(|s| {
             s.cl[c].st = ClientState::Held;
@@ -3679,11 +3702,17 @@ fn accept_new(now: u32) {
         let mut c: Option<usize> = None;
         let mut idle: Option<usize> = None;
         let mut slow: Option<usize> = None;
+        let mut draining: Option<usize> = None;
         with(|s| {
             for i in 0..MAX_CLIENTS {
                 let k = &s.cl[i];
                 if k.st == ClientState::Free {
                     c = c.or(Some(i));
+                } else if k.st == ClientState::Draining {
+                    // (its answer is out: what it still reads is only dropped)
+                    if draining.is_none_or(|j| ms_since(now, k.t0) > ms_since(now, s.cl[j].t0)) {
+                        draining = Some(i);
+                    }
                 } else if k.st == ClientState::Reading
                     && k.reqlen == 0
                     && ms_since(now, k.t0) > 3000
@@ -3698,8 +3727,9 @@ fn accept_new(now: u32) {
                 }
             }
         });
-        // (a full table makes room: a spare connection that said nothing first, else the oldest slow head)
-        let idle = idle.or(slow);
+        // (a full table makes room: a spare connection that said nothing first, else the oldest of those draining
+        // after their answer, else the oldest slow head)
+        let idle = idle.or(draining).or(slow);
         let listen = with(|s| s.listen);
         let c = match c {
             Some(c) => c,
@@ -3740,13 +3770,15 @@ fn accept_new(now: u32) {
             let seq = s.seq;
             s.cl[c] = Client { st: ClientState::Reading, fd, t0: now, seq, born: now, addr, ..Client::new() };
         });
-        // One address keeps at most PER_ADDR_SLOW connections reading a head slowly: past that its oldest goes, so
-        // one machine cannot hold the table with heads it never finishes.
+        // One address keeps at most PER_ADDR_SLOW connections reading a head slowly or draining after an answer:
+        // past that its oldest goes, so one machine cannot hold the table with heads it never finishes, nor with
+        // bodies it keeps sending after their refusal.
         let crowd: Vec<usize> = with(|s| {
             let mut v: Vec<usize> = (0..MAX_CLIENTS)
                 .filter(|&i| {
                     let k = &s.cl[i];
-                    i != c && k.st == ClientState::Reading && addr.is_some() && k.addr == addr && ms_since(now, k.born) > HEAD_SLOW_MS
+                    let slow = k.st == ClientState::Reading && ms_since(now, k.born) > HEAD_SLOW_MS;
+                    i != c && (slow || k.st == ClientState::Draining) && addr.is_some() && k.addr == addr
                 })
                 .collect();
             v.sort_by_key(|&i| std::cmp::Reverse(ms_since(now, s.cl[i].born)));
@@ -4497,6 +4529,68 @@ mod tests {
         state_reset();
     }
 
+    /// An early answer drains what follows only when the request's body is not all in; connections draining count
+    /// against their address as slow heads do, and a full table makes room with the oldest of them.
+    #[test]
+    fn only_an_unread_body_drains_and_draining_cannot_hold_the_table() {
+        use std::os::fd::AsRawFd;
+        state_reset();
+        link_ready(31);
+        // a refusal whose body came whole closes once it is out; one whose body is still to come drains
+        let (st, _) = link_handled(&sealed_head("/link/v2/library", &[0; 16], 1, 300), &[0u8; 300]);
+        assert_eq!(st, ClientState::Writing);
+        assert!(!with(|s| s.cl[0].drain), "nothing left to read");
+        let (st, out) = link_handled(&sealed_head("/link/v2/library", &[0; 16], 1, 70_000), &[0u8; 300]);
+        assert_eq!(st, ClientState::Writing, "{}", String::from_utf8_lossy(&out));
+        assert!(with(|s| s.cl[0].drain), "the rest of the body is read and dropped");
+        client_close(0);
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        l.set_nonblocking(true).expect("nonblocking");
+        let at = l.local_addr().expect("address");
+        with(|s| {
+            s.listen = l.as_raw_fd();
+            s.owners = HTTPD_SHARE;
+        });
+        let accept_until = |now: u32, done: &dyn Fn() -> bool| {
+            for _ in 0..400 {
+                accept_new(now);
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("a connection never reached the listen queue");
+        };
+        // one address: four draining, and a new connection from it closes the oldest
+        with(|s| {
+            for i in 0..4 {
+                s.cl[i] = Client { st: ClientState::Draining, fd: -1, t0: 1_000 + i as u32, born: 900 + i as u32, addr: Some(Ipv4Addr::LOCALHOST), ..Client::new() };
+            }
+        });
+        let _a = std::net::TcpStream::connect(at).expect("connect");
+        accept_until(2_000, &|| with(|s| s.cl.iter().any(|c| c.st == ClientState::Reading && c.born == 2_000)));
+        assert_eq!(with(|s| s.cl.iter().filter(|c| c.st == ClientState::Draining).count()), 3, "at most four of one address's");
+        assert_ne!(with(|s| s.cl[0].st), ClientState::Draining, "its oldest went");
+        for i in 0..MAX_CLIENTS {
+            client_close(i);
+        }
+        // a full table, draining from many addresses: the oldest of them makes room
+        with(|s| {
+            for i in 0..MAX_CLIENTS {
+                s.cl[i] = Client { st: ClientState::Draining, fd: -1, t0: 3_000, born: 3_000, addr: Some(Ipv4Addr::new(10, 0, 1, i as u8)), ..Client::new() };
+            }
+            s.cl[5].t0 = 2_500;
+        });
+        let _b = std::net::TcpStream::connect(at).expect("connect");
+        accept_until(4_000, &|| with(|s| s.cl.iter().any(|c| c.born == 4_000)));
+        assert_eq!(with(|s| (s.cl[5].st, s.cl[5].born)), (ClientState::Reading, 4_000), "the oldest draining made room");
+        for i in 0..MAX_CLIENTS {
+            client_close(i);
+        }
+        with(|s| s.listen = -1);
+        state_reset();
+    }
+
     /// While the link alone keeps the server only /link/ is answered: Share's pages, the fonts and Live view's
     /// page are not there to reach.
     #[test]
@@ -4956,6 +5050,39 @@ mod tests {
 
     /// A paired computer's PDF: offered, asked about on the Kindle, and only after Import its sealed body is taken,
     /// checked and kept in import/; the answer says the name kept. A body before the yes is refused.
+    /// Share's upload is refused (409) while a paired computer's PDF is asked about, and waits (503) for the quiet
+    /// time after it ended without a body, as after its own.
+    #[test]
+    fn a_share_upload_waits_for_a_paired_computers_pdf() {
+        state_reset();
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-sharewait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("root");
+        crate::store::store_init(dir.to_str().expect("root"));
+        link_ready(9);
+        let mut c = link_paired("Laptop");
+        let ask = |c: &mut crate::link::computer::Computer, route: &str, head: &str| {
+            let (n, body) = c.request(route, head, &[]);
+            let (_, out) = link_handled(&sealed_head(route, &c.sid, n, body.len()), &body);
+            c.answer(n, route, body_of(&out)).map(|a| a.0).unwrap_or_default()
+        };
+        let offered = ask(&mut c, "/link/v2/push/offer", "{\"name\":\"Planner.pdf\",\"size\":4096}");
+        assert!(offered.starts_with("{\"ok\":true,\"transfer\":\""), "{offered}");
+        let id = offered["{\"ok\":true,\"transfer\":\"".len()..][..32].to_string();
+        with(|s| s.token = Some("tok".into()));
+        let upload = "POST /upload HTTP/1.1\r\nHost: 10.0.0.2:8765\r\nOrigin: http://10.0.0.2:8765\r\nX-Grimoire-Token: tok\r\nContent-Length: 4096\r\n\r\n%PDF-";
+        let out = handled_as(HTTPD_SHARE | HTTPD_LINK, upload);
+        assert!(out.starts_with(b"HTTP/1.0 409"), "{}", String::from_utf8_lossy(&out));
+        assert!(with(|s| s.cl[0].drain), "its body is still to come");
+        assert_eq!(ask(&mut c, "/link/v2/push/cancel", &format!("{{\"transfer\":\"{id}\"}}")), "{\"ok\":true,\"state\":\"cancelled\"}");
+        let out = handled_as(HTTPD_SHARE | HTTPD_LINK, upload);
+        assert!(out.starts_with(b"HTTP/1.0 503"), "{}", String::from_utf8_lossy(&out));
+        with(|s| s.cl[0] = Client::new());
+        crate::link::test_reset();
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_pushed_pdf_comes_only_after_the_yes_and_lands_in_import() {
         let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-linkpush-{}", std::process::id()));

@@ -1022,6 +1022,11 @@ pub fn push_pending() -> bool {
     with(|l| l.push.as_ref().is_some_and(|p| p.state.under_way()))
 }
 
+/// A paired computer's PDF ended (any way) less than `ms` ago: Share's next upload waits as after its own.
+pub fn push_ended_within(now: u32, ms: u32) -> bool {
+    with(|l| l.push_ended.is_some_and(|t| since(now, t) < ms))
+}
+
 /// live/start (section 9.7) from session `tag`.
 pub(crate) fn live_start(tag: SessionTag, peer: PeerId, now: u32) -> LiveStep {
     with(|l| {
