@@ -645,11 +645,24 @@ annotation folders out. The notebooks in `.notebooks/` are never changed. A note
 Amazon's cloud is listed in the catalog but has no `nbk` on the Kindle yet: open it once, close it, and tap
 the row again; the row says how many are cloud-only. The
 notebook appears with the name the Scribe gives it (its
-folder's name when its metadata holds none), one page per page, its ink scaled to the Scribe's page; the
-Scribe's paper is blank in Grimoire, its pressure is kept, and Amazon's brushes become Grimoire's (pen and
+folder's name when its metadata holds none), one page per page, its ink scaled to the Scribe's page and each page
+on the layout the Scribe wrote it on (below); its pressure is kept, and Amazon's brushes become Grimoire's (pen and
 original pen: ballpoint; pencil; fountain pen; marker; highlighter). Ink colour is not kept: Grimoire's ink is
-monochrome. The page order is the notebook's own; its blank `note_template_collection` pages are not imported,
-nor is text or any other non-ink content.
+monochrome. The page order is the notebook's own; its `note_template_collection` pages (its layouts) are not
+imported as pages, nor is text or any other non-ink content.
+
+**Layouts** (2.4.0-beta.1, #480). A notebook holds each layout its pages use (lines, dots, a grid, boxes, a
+planner's printed words) as a drawing of paths, in the template page each page names. The import draws each layout
+once, in its own grays, into a picture of the page's size placed on the page as the ink is (the
+drawing's box fitted to the Scribe's page with its aspect kept and centred, then scaled to Grimoire's page with the
+ink), so the ink sits on its lines. Each page is on its layout's picture as on a template (FORMAT.md, Image papers):
+a page added after it gets it too, and the notebook's own paper is the layout a page that names none is on. A page
+the Scribe left plain is blank. Each picture is drawn from the notebook's own copy of its layout: Grimoire ships
+nothing of the Scribe's templates. A layout that holds anything but filled and stroked paths, is past the import's
+bounds on its size or on what drawing it costs, or is named but not in the notebook leaves its pages blank, and the
+notebook still imports. A layout is drawn once for each page canvas it is on (a notebook of the Scribe's own has one
+or two); an import makes at most 16 such drawings, all of them within one budget, and the pages past either are
+blank.
 
 Only `nbk` is read: the folder's other files (the Scribe's `.kfx`, say) are ignored, and the notebook folder
 moves to `import/done/` when it is done, as a picture folder does. The original folder under `.notebooks/` is
@@ -662,8 +675,13 @@ read as a Kindle notebook is refused: `import: <id>: <why>; nothing imported` (i
 until its files change, as a refused picture folder does). So is one that would cost more to read than a bounded
 multiple of its size: the reader's table walk visits each page once, an Ion value nests at most 64 deep, and a
 page's story walk has a budget (`its pages refer to their ink too many times`). The import's other lines are `import: <id>: N
-page(s) of a Kindle notebook, for WxH pages` and `import: notebook <id> made of N page(s), N stroke(s) of a
-Kindle notebook`. When an import child ends without a line of its own, bgjob's line says how it ended: `bg:
+page(s) of a Kindle notebook, for WxH pages`, `import: <id>: N page(s) keep their layout, N layout(s) drawn` (the
+layouts, however many canvases each was drawn for), and for the pages left blank `import: <id>: N page(s) left
+blank: layout <name> does not read (<why>)` or `... layout <name> is not drawn (<why>)` (`<name>` the notebook's
+own name for the layout, letters, digits and underscores only, its size cut off; not drawn: `its drawing is past a
+bound`, or `the notebook's layouts cost more to draw than an import allows`), `import: <id>: N page(s) left blank:
+their layout is not in the notebook` or `import: <id>: N page(s) left blank: past the 16 layout drawings an import
+makes`; last, `import: notebook <id> made of N page(s), N stroke(s) of a Kindle notebook`. When an import child ends without a line of its own, bgjob's line says how it ended: `bg:
 import pid N FAILED (signal 9)` (the kernel's out-of-memory killer, which `dmesg` names), `(signal 6)` (an
 allocation over the margin aborts it) or `(exit E)`. That counts as one of
 the folder's three tries, after which it waits until its `nbk` changes (`import/.attempts`). No file name,

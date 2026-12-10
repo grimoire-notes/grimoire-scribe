@@ -53,11 +53,24 @@ const NBK_MAX_VISITS: usize = 10 * NBK_MAX_STROKES;
 const NBK_WORK_TIMES: usize = 8;
 const NBK_WORK_FLOOR: usize = 64 << 20;
 const NBK_VISIT_COST: usize = 64;
+/// A layout's drawing holds at most this many shapes, and its paths this many numbers in all (the
+/// Scribe's busiest template holds about a fifth of the shapes and a quarter of the numbers); its box
+/// is 1 to NBK_LAYOUT_MAX_SIDE pixels a side, and its numbers lie within NBK_LAYOUT_REACH boxes of it.
+/// One past any of them does not read.
+pub const NBK_LAYOUT_MAX_SHAPES: usize = 4096;
+pub const NBK_LAYOUT_MAX_NUMBERS: usize = 192_000;
+pub const NBK_LAYOUT_MAX_SIDE: f64 = 16384.0;
+pub const NBK_LAYOUT_REACH: f64 = 4.0;
+/// a stroke's dash pattern has at most this many lengths
+pub const NBK_LAYOUT_MAX_DASHES: usize = 16;
 
 /// The Scribe's canvas: 15624 x 20832 at 2520 units per inch (a page of ours is that at the
 /// device's dpi: 1860 x 2480 at 300).
 const NBK_CANVAS_W: f64 = 15624.0;
 const NBK_CANVAS_H: f64 = 20832.0;
+/// A page's canvas sides are 1 to this (the Scribe's are some 20,000): one outside it, or not a finite
+/// number, is the Scribe's own.
+pub const NBK_CANVAS_MAX: f64 = 1e6;
 const NBK_PPI: f64 = 2520.0;
 
 #[derive(Clone, Debug, Default)]
@@ -77,6 +90,83 @@ pub struct NbkPage {
     pub canvas_w: f64,
     pub canvas_h: f64,
     pub strokes: Vec<NbkStroke>,
+    /// the layout the Scribe drew the page on (its template)
+    pub layout: NbkLayoutRef,
+}
+
+/// Which layout a page is on: none (plain paper), one the notebook names but does not hold, or one of
+/// its template pages (NbkDoc::layout reads it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NbkLayoutRef {
+    #[default]
+    Plain,
+    Missing,
+    At(NbkTemplate),
+}
+
+/// One of a notebook's template pages (an index into its fragments: only its NbkDoc reads it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NbkTemplate(usize);
+
+/// A layout's drawing as the notebook holds it (a Scribe template's vector graphic): its box, in the
+/// template's own pixels, and its shapes in the order they are drawn. A page's layout covers the page:
+/// the box is fitted to the page's canvas, keeping its aspect, and centred (as an SVG viewer draws it).
+#[derive(Clone, Debug, Default)]
+pub struct NbkLayout {
+    pub w: f64,
+    pub h: f64,
+    pub shapes: Vec<NbkShape>,
+}
+
+/// One shape of a layout: its outline (the box's pixels), filled and/or stroked as SVG draws a path.
+#[derive(Clone, Debug, Default)]
+pub struct NbkShape {
+    pub path: Vec<NbkSeg>,
+    pub fill: Option<NbkPaint>,
+    pub stroke: Option<NbkPen>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NbkSeg {
+    Move(f64, f64),
+    Line(f64, f64),
+    Quad(f64, f64, f64, f64),
+    Cubic(f64, f64, f64, f64, f64, f64),
+    Close,
+}
+
+/// A colour (ARGB, as the notebook stores it) and an opacity (0 to 1) over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NbkPaint {
+    pub argb: u32,
+    pub opacity: f64,
+}
+
+/// How a shape's outline is stroked (SVG's stroke properties; widths and dashes in the box's pixels).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NbkPen {
+    pub paint: NbkPaint,
+    pub width: f64,
+    pub cap: NbkCap,
+    pub join: NbkJoin,
+    pub miter_limit: f64,
+    /// dash and gap lengths, in turn (empty: solid)
+    pub dashes: Vec<f64>,
+    pub dash_offset: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NbkCap {
+    Butt,
+    Round,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NbkJoin {
+    Miter,
+    Round,
+    Bevel,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -678,6 +768,23 @@ impl Ion {
 /// a value's values, and so does letting go of one, so a deeper one is not read.
 const ION_MAX_DEPTH: usize = 64;
 
+/// What reading a value costs, counted as it is read (IonReader::limit): each value ION_VALUE_COST,
+/// more than the memory it is held in (its place in a list or struct, room for the list to grow, and
+/// a field name's allocation), and the bytes of every string, symbol name and blob it copies. A
+/// value of one byte in the file can take a hundred in memory, so a fragment is read against a limit
+/// and not read whole first: at most ION_READ_FLOOR over its own size (read_cap), and
+/// never more than what its page or the notebook has left of its budget.
+const ION_VALUE_COST: usize = 128;
+const ION_READ_FLOOR: usize = 32 << 20;
+
+/// Why a value was not read: it does not read as Ion (or nests too deep), or reading it would cost
+/// more than its limit (what it had cost when it stopped).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IonMiss {
+    Bad,
+    Over(usize),
+}
+
 /// symbols 1..=9 are Ion's, 10..=imported_max are `$<id>` (KFX's shared YJ_symbols table), and the
 /// rest are the local table's names in order.
 struct SymTab {
@@ -746,11 +853,34 @@ struct IonReader<'a> {
     b: &'a [u8],
     i: usize,
     sym: &'a SymTab,
+    /// what the values read so far cost (ION_VALUE_COST), and the most they may
+    cost: usize,
+    limit: usize,
+    /// the limit was reached: the value being read is not had
+    over: bool,
 }
 
 impl<'a> IonReader<'a> {
-    fn new(b: &'a [u8], sym: &'a SymTab) -> IonReader<'a> {
-        IonReader { b, i: 0, sym }
+    fn new(b: &'a [u8], sym: &'a SymTab, limit: usize) -> IonReader<'a> {
+        IonReader { b, i: 0, sym, cost: 0, limit, over: false }
+    }
+
+    /// Adds n to what the reading costs; false (and the reading over) past its limit.
+    fn spend(&mut self, n: usize) -> bool {
+        self.cost = self.cost.saturating_add(n);
+        if self.cost > self.limit {
+            self.over = true;
+        }
+        !self.over
+    }
+
+    /// The stream's first value, or why not.
+    fn first(&mut self) -> Result<(Vec<String>, Ion), IonMiss> {
+        match self.read_first() {
+            Some(v) => Ok(v),
+            None if self.over => Err(IonMiss::Over(self.cost)),
+            None => Err(IonMiss::Bad),
+        }
     }
 
     fn byte(&mut self) -> Option<u8> {
@@ -806,7 +936,7 @@ impl<'a> IonReader<'a> {
     /// One value at nesting `depth` (0 for a stream's own values). One nested deeper than ION_MAX_DEPTH
     /// does not read, nor does the value holding it.
     fn read(&mut self, depth: usize) -> Option<(Vec<String>, Ion)> {
-        if depth > ION_MAX_DEPTH {
+        if depth > ION_MAX_DEPTH || !self.spend(ION_VALUE_COST) {
             return None;
         }
         loop {
@@ -862,11 +992,18 @@ impl<'a> IonReader<'a> {
                         }
                         v
                     };
-                    Some((Vec::new(), Ion::Symbol(self.sym.name(id))))
+                    let name = self.sym.name(id);
+                    if !self.spend(name.len()) {
+                        return None;
+                    }
+                    Some((Vec::new(), Ion::Symbol(name)))
                 }
                 8 | 9 | 10 => {
                     let n = if l == 14 { self.len()? } else { l as usize };
                     let data = self.take(n)?;
+                    if !self.spend(n) {
+                        return None;
+                    }
                     match t {
                         8 => Some((Vec::new(), Ion::Str(String::from_utf8_lossy(data).into_owned()))),
                         _ => Some((Vec::new(), Ion::Blob(data.to_vec()))),
@@ -905,6 +1042,9 @@ impl<'a> IonReader<'a> {
                         }
                         let id = self.var_uint()? as u32;
                         let name = self.sym.name(id);
+                        if !self.spend(name.len()) {
+                            return None;
+                        }
                         let (_, v) = self.read(depth + 1)?;
                         fields.push((name, v));
                     }
@@ -918,10 +1058,14 @@ impl<'a> IonReader<'a> {
                     }
                     let alen = self.len()?;
                     let adata = self.take(alen)?;
-                    let mut a = IonReader { b: adata, i: 0, sym: self.sym };
+                    let mut a = IonReader::new(adata, self.sym, usize::MAX);
                     let mut anns = Vec::new();
                     while a.i < a.b.len() {
-                        anns.push(a.sym.name(a.var_uint()? as u32));
+                        let name = a.sym.name(a.var_uint()? as u32);
+                        if !self.spend(ION_VALUE_COST + name.len()) {
+                            return None;
+                        }
+                        anns.push(name);
                     }
                     let (_, v) = self.read(depth + 1)?;
                     if self.i != end {
@@ -965,11 +1109,21 @@ struct Row {
     cell: Cell,
 }
 
-/// A fragment row's value: its payload gathered, its blob column read as Ion (the first value).
-fn row_value(sql: &Sqlite, cell: Cell, sym: &SymTab) -> Option<(Vec<String>, Ion)> {
-    let rec = sql.payload(cell)?;
-    let blob = Record::new(&rec).blob(2)?;
-    IonReader::new(blob, sym).read_first()
+/// A fragment row's value: its payload gathered, its blob column read as Ion (the first value), at most
+/// `limit` (ION_VALUE_COST) of it, or at most ION_READ_FLOOR over the blob's size for no limit; and
+/// what reading it cost.
+fn row_value(sql: &Sqlite, cell: Cell, sym: &SymTab, limit: Option<usize>) -> Result<(Vec<String>, Ion, usize), IonMiss> {
+    let rec = sql.payload(cell).ok_or(IonMiss::Bad)?;
+    let blob = Record::new(&rec).blob(2).ok_or(IonMiss::Bad)?;
+    let cap = read_cap(blob.len());
+    let mut rd = IonReader::new(blob, sym, limit.map_or(cap, |l| l.min(cap)));
+    let (anns, v) = rd.first()?;
+    Ok((anns, v, rd.cost))
+}
+
+/// The most reading a fragment of n bytes may cost (ION_READ_FLOOR over its size).
+fn read_cap(n: usize) -> usize {
+    ION_READ_FLOOR.saturating_add(n)
 }
 
 fn index_fragments(sql: &Sqlite) -> Option<(SymTab, Vec<FragAt>)> {
@@ -1009,7 +1163,7 @@ fn index_fragments(sql: &Sqlite) -> Option<(SymTab, Vec<FragAt>)> {
     let sym_at = rows.iter().position(|r| r.id == "$ion_symbol_table");
     if let Some(i) = sym_at {
         if rows[i].blob_type {
-            if let Some((_, v)) = row_value(sql, rows[i].cell, &sym) {
+            if let Ok((_, v, _)) = row_value(sql, rows[i].cell, &sym, None) {
                 sym.apply(&v);
             }
         }
@@ -1018,8 +1172,8 @@ fn index_fragments(sql: &Sqlite) -> Option<(SymTab, Vec<FragAt>)> {
         return None;
     }
 
-    // Every fragment is read whole once (one that does not read, or has no annotation, is not one),
-    // and only what the index needs of it is kept.
+    // Every fragment is read whole once (one that does not read, costs more than its size allows, or
+    // has no annotation, is not one), and only what the index needs of it is kept.
     let mut frags = Vec::new();
     for row in rows {
         if row.deleted || row.id == "$ion_symbol_table" || !row.blob_type {
@@ -1030,7 +1184,7 @@ fn index_fragments(sql: &Sqlite) -> Option<(SymTab, Vec<FragAt>)> {
         if !blob.starts_with(&[0xE0, 0x01, 0x00, 0xEA]) {
             continue;
         }
-        let mut rd = IonReader::new(blob, &sym);
+        let mut rd = IonReader::new(blob, &sym, read_cap(blob.len()));
         let Some((anns, value)) = rd.read_first() else { continue };
         let Some(ftype) = anns.into_iter().next() else { continue };
         let named = value.get("$176").and_then(Ion::as_ref_name).map(str::to_string);
@@ -1054,8 +1208,12 @@ pub struct NbkDoc {
     /// the page fragments, in the notebook's order (indexes into frags)
     pages: Vec<usize>,
     title: String,
+    /// the layout a page that names none is on (the metadata's `nmdl.template_id`)
+    default_layout: Option<String>,
     /// what the pages read so far have cost (NBK_WORK_TIMES)
     worked: usize,
+    /// the template pages whose drawing did not read, and why: read once, never again
+    unread: Vec<(usize, &'static str)>,
 }
 
 /// Why a notebook whose pages ran out of their budgets (NBK_MAX_VISITS, NBK_WORK_TIMES) is not read, as the
@@ -1070,7 +1228,13 @@ impl NbkDoc {
     /// Fragment i's value, read again from the database. (It read when the index was made, and the same
     /// bytes read the same way: Null is for a value that no longer reads, which cannot happen.)
     fn value_at(&self, i: usize) -> Ion {
-        row_value(&self.sql(), self.frags[i].cell, &self.sym).map_or(Ion::Null, |(_, v)| v)
+        row_value(&self.sql(), self.frags[i].cell, &self.sym, None).map_or(Ion::Null, |(_, v, _)| v)
+    }
+
+    /// Fragment i's value read against what a page or the notebook has left of its budget (`left`), and
+    /// what reading it cost: Over when it would cost more, Bad when it does not read.
+    fn value_within(&self, i: usize, left: usize) -> Result<(Ion, usize), IonMiss> {
+        row_value(&self.sql(), self.frags[i].cell, &self.sym, Some(left)).map(|(_, v, cost)| (v, cost))
     }
 
     /// The first fragment of type `ftype`, read whole.
@@ -1110,20 +1274,30 @@ impl NbkDoc {
     /// Page i and how many points its ink kept.
     fn page_and_points(&mut self, i: usize) -> Result<(NbkPage, usize), &'static str> {
         let Some(&at) = self.pages.get(i) else { return Ok((NbkPage::default(), 0)) };
-        let value = self.value_at(at);
-        let cw = value.get("nmdl.canvas_width").and_then(Ion::as_f64).unwrap_or(NBK_CANVAS_W);
-        let ch = value.get("nmdl.canvas_height").and_then(Ion::as_f64).unwrap_or(NBK_CANVAS_H);
+        let budget = self.work_budget().saturating_sub(self.worked);
+        // (the page's own fragment is read against its budget too, and charged what that cost)
+        let (value, cost) = match self.value_within(at, budget) {
+            Ok(v) => v,
+            Err(IonMiss::Over(cost)) => {
+                self.worked = self.worked.saturating_add(cost);
+                return Err(NBK_OVER_BUDGET);
+            }
+            Err(IonMiss::Bad) => (Ion::Null, 0),
+        };
+        // (a canvas side outside 1 to NBK_CANVAS_MAX, or not a finite number, is the Scribe's)
+        let side = |key: &str, default: f64| value.get(key).and_then(Ion::as_f64).filter(|v| (1.0..=NBK_CANVAS_MAX).contains(v)).unwrap_or(default);
+        let (cw, ch) = (side("nmdl.canvas_width", NBK_CANVAS_W), side("nmdl.canvas_height", NBK_CANVAS_H));
         let mut walk = PageWalk {
             doc: self,
             stories: HashMap::new(),
             visits: 0,
             work: 0,
-            budget: self.work_budget().saturating_sub(self.worked),
+            budget,
             over: false,
             out: Vec::new(),
             points: 0,
         };
-        if walk.charge(self.frags[at].cell.len) {
+        if walk.charge(cost.max(self.frags[at].cell.len)) {
             if let Some(Ion::List(content)) = value.get("$141") {
                 for c in content {
                     walk.collect(c, 0);
@@ -1135,9 +1309,266 @@ impl NbkDoc {
         if over {
             return Err(NBK_OVER_BUDGET);
         }
-        let page = NbkPage { canvas_w: if cw > 0.0 { cw } else { NBK_CANVAS_W }, canvas_h: if ch > 0.0 { ch } else { NBK_CANVAS_H }, strokes };
+        let named = value.get("nmdl.template_id").and_then(Ion::as_ref_name).or(self.default_layout.as_deref());
+        let layout = self.layout_named(named);
+        let page = NbkPage { canvas_w: cw, canvas_h: ch, strokes, layout };
         Ok((page, points))
     }
+}
+
+impl NbkDoc {
+    /// The layout a template id names: plain paper for none (or `$349`, the Scribe's none), one of the
+    /// notebook's template pages, or one it does not hold.
+    fn layout_named(&self, id: Option<&str>) -> NbkLayoutRef {
+        let Some(id) = id.filter(|id| !id.is_empty() && *id != "$349") else { return NbkLayoutRef::Plain };
+        match self.by_id.get(id) {
+            Some(&i) if self.frags[i].ftype == "$260" => NbkLayoutRef::At(NbkTemplate(i)),
+            _ => NbkLayoutRef::Missing,
+        }
+    }
+
+    /// The layout a page that names none is on: the notebook's own (what its metadata names).
+    pub fn default_layout(&self) -> NbkLayoutRef {
+        self.layout_named(self.default_layout.as_deref())
+    }
+
+    /// A template page's own name for its layout (`nmdl.template_type`, its size cut off), when it is a
+    /// plain one of letters, digits and underscores: what the import logs of a layout that does not read.
+    pub fn layout_name(&self, t: NbkTemplate) -> String {
+        let v = self.value_at(t.0);
+        let name = v.get("nmdl.template_type").and_then(Ion::as_ref_name).unwrap_or("");
+        let name = name.rfind('_').filter(|&k| name[k + 1..].contains('x') && name[k + 1..].bytes().all(|b| b == b'x' || b.is_ascii_digit())).map_or(name, |k| &name[..k]);
+        if name.is_empty() || name.len() > 48 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return "unnamed".to_string();
+        }
+        name.to_string()
+    }
+
+    /// Template page t's drawing: the vector graphic its stories hold. An error when it holds anything
+    /// else (text, a picture, a shape or property this reader does not draw exactly), when a number does
+    /// not read or lies outside its reach, or when it is past a bound (NBK_LAYOUT_MAX_*, or what its
+    /// reading may cost). What it reads counts against the notebook's budget (NBK_WORK_TIMES), as a
+    /// page's reading does, a reading that stops at its limit included; a drawing that did not read is
+    /// not read again.
+    pub fn layout(&mut self, t: NbkTemplate) -> Result<NbkLayout, &'static str> {
+        if let Some(&(_, why)) = self.unread.iter().find(|u| u.0 == t.0) {
+            return Err(why);
+        }
+        let r = self.read_layout(t);
+        if let Err(why) = r {
+            self.unread.push((t.0, why));
+        }
+        r
+    }
+
+    fn read_layout(&mut self, t: NbkTemplate) -> Result<NbkLayout, &'static str> {
+        let budget = self.work_budget().saturating_sub(self.worked);
+        let (value, cost) = match self.value_within(t.0, budget) {
+            Ok(v) => v,
+            Err(IonMiss::Over(cost)) => {
+                self.worked = self.worked.saturating_add(cost);
+                return Err(NBK_LAYOUT_BOUND);
+            }
+            Err(IonMiss::Bad) => return Err(NBK_LAYOUT_OTHER),
+        };
+        let mut work = cost.max(self.frags[t.0].cell.len);
+        let mut out = NbkLayout::default();
+        let mut numbers = 0usize;
+        let mut drew = false;
+        let r = (|| {
+            let Some(Ion::List(content)) = value.get("$141") else { return Err(NBK_LAYOUT_EMPTY) };
+            for c in content {
+                let story = c.get("$176").and_then(Ion::as_ref_name).and_then(|n| self.find_by_name(n)).ok_or(NBK_LAYOUT_OTHER)?;
+                let (sv, cost) = match self.value_within(story, budget.saturating_sub(work)) {
+                    Ok(v) => v,
+                    Err(IonMiss::Over(cost)) => {
+                        work = work.saturating_add(cost);
+                        return Err(NBK_LAYOUT_BOUND);
+                    }
+                    Err(IonMiss::Bad) => return Err(NBK_LAYOUT_OTHER),
+                };
+                work = work.saturating_add(cost.max(self.frags[story].cell.len));
+                if work > budget {
+                    return Err(NBK_LAYOUT_BOUND);
+                }
+                let Some(Ion::List(items)) = sv.get("$146") else { return Err(NBK_LAYOUT_OTHER) };
+                for item in items {
+                    read_kvg(item, &mut out, &mut numbers)?;
+                    drew = true;
+                }
+            }
+            if drew {
+                Ok(())
+            } else {
+                Err(NBK_LAYOUT_EMPTY)
+            }
+        })();
+        self.worked = self.worked.saturating_add(work);
+        r.map(|()| out)
+    }
+}
+
+/// Why a layout does not read, as the import logs it.
+pub const NBK_LAYOUT_EMPTY: &str = "it holds no drawing";
+pub const NBK_LAYOUT_OTHER: &str = "it holds what this reader does not draw";
+pub const NBK_LAYOUT_BOUND: &str = "its drawing is past a bound";
+
+/// A number of a layout: an int or a float, finite.
+fn kvg_number(v: &Ion) -> Option<f64> {
+    v.as_f64().filter(|x| x.is_finite())
+}
+
+/// A colour: an ARGB int that fits 32 bits.
+fn kvg_colour(v: &Ion) -> Option<u32> {
+    v.as_int().and_then(|c| u32::try_from(c).ok())
+}
+
+/// An ARGB colour whose alpha is 0 is written without one: it is opaque.
+fn opaque_if_no_alpha(c: u32) -> u32 {
+    if c >> 24 == 0 {
+        c | 0xFF00_0000
+    } else {
+        c
+    }
+}
+
+/// One item of a template's story: a vector graphic (`$272`) of shapes, read into `out` (its box the
+/// first graphic's; a later one of another box does not read).
+fn read_kvg(item: &Ion, out: &mut NbkLayout, numbers: &mut usize) -> Result<(), &'static str> {
+    let Ion::Struct(fields) = item else { return Err(NBK_LAYOUT_OTHER) };
+    if item.get("$159").and_then(Ion::as_symbol) != Some("$272") {
+        return Err(NBK_LAYOUT_OTHER);
+    }
+    // (an id, its box twice over and its shapes: a field that could move or clip it is not read)
+    if fields.iter().any(|(k, _)| !matches!(k.as_str(), "$598" | "$159" | "$56" | "$57" | "$66" | "$67" | "$250")) {
+        return Err(NBK_LAYOUT_OTHER);
+    }
+    let side = |fixed: &str, sized: &str| -> Option<f64> {
+        let v = item.get(fixed).and_then(kvg_number);
+        // ($56/$57: a value in pixels, `$308`)
+        let s = item.get(sized).and_then(|d| (d.get("$306").and_then(Ion::as_symbol) == Some("$308")).then(|| d.get("$307").and_then(kvg_number)).flatten());
+        v.or(s).filter(|&x| (1.0..=NBK_LAYOUT_MAX_SIDE).contains(&x))
+    };
+    let (w, h) = (side("$66", "$56").ok_or(NBK_LAYOUT_OTHER)?, side("$67", "$57").ok_or(NBK_LAYOUT_OTHER)?);
+    if out.shapes.is_empty() && out.w == 0.0 {
+        (out.w, out.h) = (w, h);
+    } else if (out.w, out.h) != (w, h) {
+        return Err(NBK_LAYOUT_OTHER);
+    }
+    let Some(Ion::List(shapes)) = item.get("$250") else { return Err(NBK_LAYOUT_EMPTY) };
+    let reach = NBK_LAYOUT_REACH * w.max(h);
+    for shape in shapes {
+        if out.shapes.len() >= NBK_LAYOUT_MAX_SHAPES {
+            return Err(NBK_LAYOUT_BOUND);
+        }
+        let s = read_shape(shape, reach, numbers)?;
+        out.shapes.push(s);
+    }
+    Ok(())
+}
+
+/// One shape (`$273`, a path): its outline and its paint, as SVG reads a path's properties (a stroke
+/// without a fill is not filled; a shape with neither is filled black).
+fn read_shape(shape: &Ion, reach: f64, numbers: &mut usize) -> Result<NbkShape, &'static str> {
+    let Ion::Struct(fields) = shape else { return Err(NBK_LAYOUT_OTHER) };
+    if shape.get("$159").and_then(Ion::as_symbol) != Some("$273") {
+        return Err(NBK_LAYOUT_OTHER);
+    }
+    let mut s = NbkShape::default();
+    let (mut fill, mut fill_opacity, mut stroke, mut width) = (None, 1.0, None, 1.0);
+    let (mut cap, mut join, mut miter, mut dashes, mut dash_offset) = (NbkCap::Butt, NbkJoin::Miter, 4.0, Vec::new(), 0.0);
+    for (k, v) in fields {
+        match k.as_str() {
+            "$598" | "$159" => {}
+            "$249" => s.path = read_path(v, reach, numbers)?,
+            // (a colour with no alpha is opaque, as kfxlib reads a fill's, and a stroke's alike)
+            "$70" => fill = Some(kvg_colour(v).map(opaque_if_no_alpha).ok_or(NBK_LAYOUT_OTHER)?),
+            "$72" => fill_opacity = kvg_number(v).filter(|o| (0.0..=1.0).contains(o)).ok_or(NBK_LAYOUT_OTHER)?,
+            "$75" => stroke = Some(kvg_colour(v).map(opaque_if_no_alpha).ok_or(NBK_LAYOUT_OTHER)?),
+            "$76" => width = kvg_number(v).filter(|&x| (0.0..=reach).contains(&x)).ok_or(NBK_LAYOUT_OTHER)?,
+            "$77" => {
+                cap = match v.as_symbol() {
+                    Some("$534") => NbkCap::Butt,
+                    Some("$533") => NbkCap::Round,
+                    Some("$341") => NbkCap::Square,
+                    _ => return Err(NBK_LAYOUT_OTHER),
+                }
+            }
+            "$529" => {
+                join = match v.as_symbol() {
+                    Some("$535") => NbkJoin::Miter,
+                    Some("$533") => NbkJoin::Round,
+                    Some("$536") => NbkJoin::Bevel,
+                    _ => return Err(NBK_LAYOUT_OTHER),
+                }
+            }
+            "$530" => miter = kvg_number(v).filter(|&m| (1.0..=100.0).contains(&m)).ok_or(NBK_LAYOUT_OTHER)?,
+            "$531" => {
+                let Ion::List(l) = v else { return Err(NBK_LAYOUT_OTHER) };
+                if l.len() > NBK_LAYOUT_MAX_DASHES {
+                    return Err(NBK_LAYOUT_BOUND);
+                }
+                for d in l {
+                    dashes.push(kvg_number(d).filter(|&x| (0.0..=reach).contains(&x)).ok_or(NBK_LAYOUT_OTHER)?);
+                }
+            }
+            "$532" => dash_offset = kvg_number(v).filter(|x| x.abs() <= reach).ok_or(NBK_LAYOUT_OTHER)?,
+            _ => return Err(NBK_LAYOUT_OTHER),
+        }
+    }
+    if s.path.is_empty() {
+        return Err(NBK_LAYOUT_OTHER);
+    }
+    // (SVG: dashes that add up to nothing, or an odd count, are as SVG reads them: none, or the list twice)
+    if dashes.iter().sum::<f64>() <= 0.0 {
+        dashes.clear();
+    } else if dashes.len() % 2 == 1 {
+        dashes.extend_from_within(..);
+    }
+    if let Some(argb) = stroke {
+        s.stroke = Some(NbkPen { paint: NbkPaint { argb, opacity: 1.0 }, width, cap, join, miter_limit: miter, dashes, dash_offset });
+    }
+    s.fill = match (fill, &s.stroke) {
+        (Some(argb), _) => Some(NbkPaint { argb, opacity: fill_opacity }),
+        (None, Some(_)) => None,
+        (None, None) => Some(NbkPaint { argb: 0xFF00_0000, opacity: fill_opacity }),
+    };
+    Ok(s)
+}
+
+/// A path's instructions (KVG, as the open kfxlib reads them): 0 move to x y, 1 line to x y, 2 quadratic
+/// to x1 y1 x y, 3 cubic to x1 y1 x2 y2 x y, 4 close; each number an int or a float.
+fn read_path(v: &Ion, reach: f64, numbers: &mut usize) -> Result<Vec<NbkSeg>, &'static str> {
+    let Ion::List(l) = v else { return Err(NBK_LAYOUT_OTHER) };
+    *numbers = numbers.saturating_add(l.len());
+    if *numbers > NBK_LAYOUT_MAX_NUMBERS {
+        return Err(NBK_LAYOUT_BOUND);
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    let arg = |i: &mut usize| -> Result<f64, &'static str> {
+        let x = l.get(*i).and_then(kvg_number).filter(|x| x.abs() <= reach).ok_or(NBK_LAYOUT_OTHER)?;
+        *i += 1;
+        Ok(x)
+    };
+    while i < l.len() {
+        let op = l[i].as_f64().filter(|x| x.fract() == 0.0).ok_or(NBK_LAYOUT_OTHER)?;
+        i += 1;
+        let seg = match op as i64 {
+            0 => NbkSeg::Move(arg(&mut i)?, arg(&mut i)?),
+            1 => NbkSeg::Line(arg(&mut i)?, arg(&mut i)?),
+            2 => NbkSeg::Quad(arg(&mut i)?, arg(&mut i)?, arg(&mut i)?, arg(&mut i)?),
+            3 => NbkSeg::Cubic(arg(&mut i)?, arg(&mut i)?, arg(&mut i)?, arg(&mut i)?, arg(&mut i)?, arg(&mut i)?),
+            4 => NbkSeg::Close,
+            _ => return Err(NBK_LAYOUT_OTHER),
+        };
+        // (SVG: a path starts with a move)
+        if out.is_empty() && !matches!(seg, NbkSeg::Move(..)) {
+            return Err(NBK_LAYOUT_OTHER);
+        }
+        out.push(seg);
+    }
+    Ok(out)
 }
 
 /// A page's walk through its content and the stories it names: its ink so far, and what the walk has
@@ -1198,10 +1629,22 @@ impl PageWalk<'_> {
                 let story = match self.stories.get(&i) {
                     Some(s) => s.clone(),
                     None => {
-                        if !self.charge(self.doc.frags[i].cell.len) {
-                            return;
-                        }
-                        let s = Rc::new(self.doc.value_at(i));
+                        // (read against what the page has left, and charged what reading it cost: a
+                        // story of many small values costs far more than its bytes)
+                        let s = match self.doc.value_within(i, self.budget.saturating_sub(self.work)) {
+                            Ok((v, cost)) => {
+                                if !self.charge(cost.max(self.doc.frags[i].cell.len)) {
+                                    return;
+                                }
+                                Rc::new(v)
+                            }
+                            Err(IonMiss::Over(cost)) => {
+                                self.work = self.work.saturating_add(cost);
+                                self.over = true;
+                                return;
+                            }
+                            Err(IonMiss::Bad) => Rc::new(Ion::Null),
+                        };
                         self.stories.insert(i, s.clone());
                         s
                     }
@@ -1383,10 +1826,12 @@ pub fn nbk_open(mut data: Vec<u8>) -> Result<NbkDoc, &'static str> {
             by_name.entry(name.clone()).or_insert(i);
         }
     }
-    let mut doc = NbkDoc { db: data, page, usable, sym, frags, by_id, by_name, pages: Vec::new(), title: String::new(), worked: 0 };
+    let mut doc = NbkDoc { db: data, page, usable, sym, frags, by_id, by_name, pages: Vec::new(), title: String::new(), default_layout: None, worked: 0, unread: Vec::new() };
     // `$169` gives the notebook's reading order; `note_template_collection` holds blank templates,
     // not pages the owner wrote. Without it, the database's own order is all there is.
-    let order = doc.first_of("$538").or_else(|| doc.first_of("$258")).map_or_else(Vec::new, |f| reading_order(std::slice::from_ref(&f)));
+    let meta = doc.first_of("$538").or_else(|| doc.first_of("$258"));
+    doc.default_layout = meta.as_ref().and_then(|f| f.value.get("nmdl.template_id")).and_then(Ion::as_ref_name).map(str::to_string);
+    let order = meta.map_or_else(Vec::new, |f| reading_order(std::slice::from_ref(&f)));
     for id in order {
         if let Some(&i) = doc.by_id.get(&id).filter(|&&i| doc.frags[i].ftype == "$260") {
             doc.pages.push(i);

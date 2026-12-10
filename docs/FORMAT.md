@@ -746,9 +746,9 @@ never takes the number of a page file that is already there. Every recovery is l
 
 ## Image papers (1.1 on)
 
-An image paper is a picture as a page's paper: a template the owner copied in, or a page of a
-document they imported as pictures. Its paper value (Registry) names the picture by an id of 24
-bits, and a role:
+An image paper is a picture as a page's paper: a template the owner copied in, a page of a
+document they imported as pictures, or the layout of a Kindle notebook's page (2.4.0-beta.1, a
+template). Its paper value (Registry) names the picture by an id of 24 bits, and a role:
 
 - **0, a template.** A page added after a page on it (the editor's next-page button, or a next-page
   key or controller button, at the end of the notebook, the page left when every page is deleted)
@@ -804,6 +804,10 @@ that one is taken by another key (0 is never given):
 - for a photo (2.0), a key of the same inputs as a template's but of another kind (its own seed):
   a photo is turned upright before it is fitted, so the same file used as a template and as a
   photo makes two pictures.
+- for a Kindle notebook's layout (2.4.0-beta.1), the key of the picture as stored, as for a page
+  picture of an import: the import draws it from the notebook's own drawing of the layout (KINDLE.md,
+  Kindle notebooks), 8-bit gray of the page's size, and two layouts that draw the same picture are
+  one file. Its pages are on it with role 0, a template.
 
 `index.ini` is `# ...`, then one `<pic>=<key, 16 hex digits>` line per picture. The keys are
 Grimoire's own; other writers can leave their pictures out of it. It is read up to 1 MiB (2.2.0 on): a
