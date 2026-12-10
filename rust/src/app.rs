@@ -2615,8 +2615,8 @@ fn link_tick(a: &mut App, now: u32) {
         qlog!("link: server released");
     }
 
-    // The pairing card, the paired computers, the link's questions and the watching mark (linkui.rs). The pairing
-    // number is drawn on the card only: never in a toast.
+    // The pairing card, the paired computers and the link's questions (linkui.rs). The pairing number is drawn on the
+    // card only: never in a toast. A computer watching through the link shows as Live view's chip does for a browser.
     crate::linkui::linkui_tick(a, now);
 }
 

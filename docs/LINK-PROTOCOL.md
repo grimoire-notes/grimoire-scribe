@@ -915,12 +915,16 @@ Live view over the link is Share's Live view, watched by one computer, after the
 | `{"ok": true, "state": "on", "path": "/live", "name": "<cookie name>", "value": "<32 hex>"}` | the token: the computer may load the Live page |
 | `{"ok": false, "error": "declined"}` | the user said no (taken once; the next start asks again) |
 | `{"ok": false, "error": "expired"}` | no answer within 30 s |
-| `{"ok": false, "error": "busy"}` | the Kindle is asking about another computer |
+| `{"ok": false, "error": "busy"}` | the Kindle is asking about another computer, or its user said no to this computer 3 times within 10 minutes (then for 10 minutes) |
 
-**The question.** "<the computer's name from the peer list> wants to watch this screen", with Allow and Don't
-allow. It appears at the next pen lift, its buttons take input only about 1 s after it appears (as a PDF's
-question's do, section 9.6), and it goes after 30 s unanswered (the 30 s count from when it appears). Every start of Live view asks: a yes is spent when the token
-is issued, and there is no setting that skips the question.
+**The question.** "<the computer's name from the peer list> wants to watch this screen", with Allow and Don't allow.
+It appears at the next lift of the pen or finger, once no other question of the link is up (Settings > Paired
+computers closes for it; the pairing card, Forget all's question and a PDF's question are answered first). Its
+buttons take input only about 1 s after it appears (as a PDF's question's do, section 9.6), and it goes after 30 s
+unanswered (the 30 s count from when it appears). Every start of Live view asks: a yes is spent when the token is
+issued, and there is no setting that skips the question. After 3 noes to one computer within 10 minutes, that
+computer's starts answer `busy` for 10 minutes without asking, so that a computer asking again after every no cannot
+keep the question over the screen. Chosen: those numbers, as for PDFs (section 9.6).
 
 **One computer at a time.** When the Kindle's user allows a computer while another computer watches through the
 link, the other computer's Live view ends: its token goes and its viewers stop. Share's own browsers are not
@@ -946,12 +950,17 @@ exposes.
 
 **Stop.** Head `{}`. Answer `{"ok": true}`. Takes down a question this session made, ends this computer's token and
 viewers, and stops Live view on the next tick unless Share's own viewers watch. Live view also stops 8 s after its
-last viewer left.
+last viewer left. Once Share's screen shows Live view's card, Live view is Share's, and the link no longer turns it
+off.
 
-**On the Kindle, while a computer watches:** a mark that names the computer and has a Stop that ends the link's
-Live view, drawn over menus too, distinct from Share's chip. A link viewer does not keep the Kindle awake for more
-than 10 minutes without local input; after that the Kindle sleeps as usual, which ends Live view. Chosen: the mark
-is a bar at the top of the screen, "<the computer's name> is watching", with Stop; and the 10 minutes.
+**On the Kindle, while a computer watches:** Live view's own icon shows, exactly as while a browser watches through
+Share: beside a notebook's panel or in the top right corner, and not while a menu, a sheet, Settings or the Pages
+view covers it. Nothing else is drawn for it. Stop on Share's Live view card (Share opens that card while Live view
+is on) ends the link's Live view at once: the token goes, the computer's viewers stop, the link does not start Live
+view again, and a yes not yet spent goes too. That computer's next start answers `declined`, once; the one after
+asks again. The computer does not start Live view again by itself after it ended. A link viewer does not keep the
+Kindle awake for more than 10 minutes without local input; after that the Kindle sleeps as usual, which ends Live
+view. Chosen: the 10 minutes.
 
 **Rules that hold unchanged.** Live view's privacy rules: while the Kindle shows a pairing card (Share's or the
 link's), its passcode, or any other screen Live view keeps private, the streams carry only the state frame and
@@ -1006,7 +1015,7 @@ A request under `/link/` in the 2.4 form gets the plain-text refusal of section 
 | --- | --- |
 | `bad-request` | a head or data the operation does not take |
 | `not-found` | no such notebook, page, folder or transfer |
-| `busy` | renders queued to the limit, another PDF under way, or Live view asking about another computer |
+| `busy` | renders queued to the limit, another PDF under way, Live view asking about another computer, or 3 noes to this computer's PDFs or to its asks to watch within 10 minutes (sections 9.6 and 9.7) |
 | `wait` | a PDF ended less than 5 s ago |
 | `too-large` | over the PDF limit |
 | `no-room` | the storage would keep less than its floor |
@@ -1039,7 +1048,7 @@ A request under `/link/` in the 2.4 form gets the plain-text refusal of section 
 | PDF | 5 to 67108864 bytes; question 120 s; body to start 30 s after accepted; no stall over 30 s; whole body 600 s; 5 s quiet after any end; 2 records opened per main-loop pass; 3 declines in 10 minutes: 10 minutes of `busy` |
 | Names | 64 scalars, 128 bytes (section 3); a PDF's name 1024 bytes in the offer |
 | UDP | datagrams of at most 512 bytes; 32 a second checked in all, 4 a second per source; 4 find answers a second; 64 recent find randoms; card probes exactly 256 bytes, 4 answers a second in all, 1 per source |
-| Live view | 1 computer through the link at a time; start polled every 500 ms for at most 60 s; question 30 s; token first used within 30 s |
+| Live view | 1 computer through the link at a time; start polled every 500 ms for at most 60 s; question 30 s; token first used within 30 s; 3 noes in 10 minutes: 10 minutes of `busy` |
 
 The HTTP server, whenever the link keeps it up:
 
@@ -1313,7 +1322,7 @@ pub fn push_question(now_ms: u32) -> Option<PushQuestion>;
 /// not yet ready.
 pub fn push_answer(serial: u32, accept: bool, now_ms: u32) -> bool;
 
-/// A computer asks to watch this screen (section 9.7). Shown at the next pen lift.
+/// A computer asks to watch this screen (section 9.7). Shown at the next lift of the pen or finger.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveQuestion {
     pub serial: u32,
@@ -1330,10 +1339,10 @@ pub fn live_question(now_ms: u32) -> Option<LiveQuestion>;
 /// Allow (true) or Don't allow (false). False when not the current question or not yet ready.
 pub fn live_answer(serial: u32, allow: bool, now_ms: u32) -> bool;
 
-/// The computer watching through the link, for the watching mark (with its Stop), drawn over menus too.
-pub fn link_watcher() -> Option<(PeerId, String)>;
-/// The mark's Stop: ends the link's Live view (token and viewers) now.
-pub fn link_watch_stop();
+/// Stop on Share's Live view card, which turns Live view off: the computer watching through the link no longer
+/// does, and a yes not yet spent goes; that computer's next start answers declined, once. httpd_link_live_end takes
+/// the token and viewers.
+pub fn live_stop_on_kindle();
 
 /// What the UI should say once (a toast). Never the number.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1510,7 +1519,7 @@ pub enum LiveAsk {
     Nothing,
     /// start Live view's streams (no Share screen)
     Start,
-    /// stop them (the computer let go, the mark's Stop, or no link viewer for 8 s); Share's own viewers keep it on
+    /// stop them (the computer let go, its token went, or no link viewer for 8 s); Share's own viewers keep it on
     Stop,
 }
 /// Called on every tick while the row is on: what the app does with Live view for the link. It tests the row and
@@ -1733,9 +1742,11 @@ or drop.
   network can watch the screen while the link's Live view runs (pen strokes as they are drawn included), and can
   alter what the page shows the watcher. The session token is in the clear too: a host that sees it and can send
   from the computer's address (by taking that address over, say) can watch until the token goes, at the latest when
-  its session ends, Live view stops, or 8 s after its viewers leave. The Kindle's question, the watch-only rule, the
-  private screens and the watching mark hold regardless. Encrypted Live view, with the frames sealed in the session
-  and drawn by Napture itself, is a later step.
+  its session ends, Live view stops, or 8 s after its viewers leave. The Kindle's question, the watch-only rule and
+  the private screens hold regardless. Encrypted Live view, with the frames sealed in the session and drawn by
+  Napture itself, is a later step.
+- **The Kindle shows a watch as it shows a browser's.** Live view's icon is the only sign on the Kindle that a
+  computer watches, and it is not seen while a menu, a sheet, Settings or the Pages view covers a notebook.
 - **A stolen long-term key is a silent man in the middle** for later sessions, until the pairing is forgotten on
   both sides (section 7.5). On systems whose key store answers any program of the same user, a program running as
   the user can take Napture's key.

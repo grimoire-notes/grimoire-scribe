@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.4.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-09 21:10-0600\n"
+"POT-Creation-Date: 2026-12-10 01:45-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5299,11 +5299,12 @@ msgstr ""
 msgid "Decline"
 msgstr ""
 
-#. TRANSLATORS: under the question to watch the screen: the computer can only look. Up to two lines of about
-#. 1500 px at 44 px.
+#. TRANSLATORS: under the question to watch the screen: the computer can only look, and while it does Live
+#. view's small icon shows, as for a browser watching (beside a notebook's panel or in the top right
+#. corner). Up to two lines of about 1500 px at 44 px.
 #: rust/src/linkui.rs
 msgid ""
-"It can only watch: it cannot write or tap. A mark at the top shows while it "
+"It can only watch: it cannot write or tap. The Live view icon shows while it "
 "does."
 msgstr ""
 
@@ -5331,20 +5332,6 @@ msgstr ""
 #: rust/src/linkui.rs
 #, c-format
 msgid "%s wants to watch this screen"
-msgstr ""
-
-#. TRANSLATORS: the mark at the top of the screen while a computer paired through Napture watches it (Live view);
-#. %s is the computer's name. About 900 px at 44 px in bold, the name included.
-#: rust/src/linkui.rs
-#, c-format
-msgid "%s is watching"
-msgstr ""
-
-#. TRANSLATORS: the button on the watching mark that ends the computer's Live view at once. One word, about 200 px
-#. at 44 px in bold.
-#. TRANSLATORS: Live view's pairing card: turns Live view off.
-#: rust/src/linkui.rs rust/src/share.rs
-msgid "Stop"
 msgstr ""
 
 #. TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in
@@ -6798,6 +6785,11 @@ msgstr ""
 
 #: rust/src/share.rs
 msgid "Is another app using the port? Try again."
+msgstr ""
+
+#. TRANSLATORS: Live view's pairing card: turns Live view off.
+#: rust/src/share.rs
+msgid "Stop"
 msgstr ""
 
 #. TRANSLATORS: the question on the Kindle's Share screen when a PDF was sent from its page in a browser: its

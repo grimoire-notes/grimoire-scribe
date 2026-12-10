@@ -1052,6 +1052,9 @@ pub fn share_open(a: &mut App) {
 
 /// the same, as Live view's pairing card
 pub fn share_open_live(a: &mut App) {
+    // (Share shows Live view now, however it was opened: from here on the streams are Share's, and the link no longer
+    // stops them when its own viewers are gone, even if a paired computer's Live view started them, issue #475)
+    crate::link::live_shared();
     crate::library::library_take_apps_return(a);
     s(a).pairings = httpd_live_pairings();
     s(a).viewers = live_viewers();
@@ -1258,6 +1261,10 @@ pub fn share_event(a: &mut App, ev: &InEvent) {
     } else if h.id == H_STOP {
         crate::library::library_take_apps_return(a);
         app_switch(a, back);
+        // (a computer watching through the link stops with it, at once: its token and viewers go, and so does a yes
+        // it has not used yet, so that nothing starts Live view again until the Kindle's user allows it again)
+        crate::link::live_stop_on_kindle();
+        crate::httpd::httpd_link_live_end();
         live_view_stop(a, true);
     } else if h.id == H_RETRY {
         start(a);

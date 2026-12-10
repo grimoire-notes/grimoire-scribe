@@ -4916,18 +4916,26 @@ computer's PDFs within 10 minutes, that computer's offers answer busy for 10 min
 
 The Kindle asks its user each time a computer starts watching Live view through the link (`link::live_question`,
 `link::live_answer`): the question comes up at the next lift of the pen or finger, its buttons take input about 1 s
-after it appears, and it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`). A yes is spent when the token
-is issued. The token is the link's own (`link_live_open`): one at a time, good from the address that asked for it and
-from no other (`session_scopes`), first used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys`
-lists no keys for it and `POST /live/key` answers 403), and it takes none of Share's sessions. Allowing another
-computer ends the first one's Live view. Its viewers stop with its session (`live::live_end_link_viewers`), and Live
-view stops 8 s after the link's last viewer left, unless Share's own viewers watch; Share's screen opening Live view
-makes it Share's (`link::live_shared`). Live view's frames travel as for Share, unencrypted on the local network.
+after it appears, and it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`). After 3 Don't allows to one
+computer within 10 minutes, its starts answer busy for 10 minutes without asking (`DECLINES_MAX`, as for PDFs, counted
+apart), so that a computer asking again after every no cannot keep the question over the screen, Paired computers
+included. The log says when its frame reached the panel (`link: the watch question is shown`), never who asks, so that
+a slow start can be read from it. A yes is spent when the token is issued. The token is the link's own
+(`link_live_open`): one at a time, good from the address that asked for it and from no other (`session_scopes`), first
+used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys` lists no keys for it and `POST /live/key`
+answers 403), and it takes none of Share's sessions. Allowing another computer ends the first one's Live view. Its
+viewers stop with its session (`live::live_end_link_viewers`), and Live view stops 8 s after the link's last viewer
+left, unless Share's own viewers watch; Share's screen opening Live view makes it Share's (`link::live_shared`), from
+its Live view button or by Share opening while Live view runs (`share_open_live`). Live view's frames travel as for
+Share, unencrypted on the local network.
 
-While a computer watches through the link, the watching mark names it at the top of the screen, with a Stop that
-ends its Live view at once (`linkui.rs`); it is drawn over menus too and never streamed. A link viewer keeps the
-Kindle awake at most 10 minutes without local input (`link::LIVE_AWAKE_MS`); then the Kindle sleeps as usual, which
-ends the watching.
+While a computer watches through the link, Live view's chip shows it as for a browser watching through Share
+(`live_chip`: beside a notebook's panel or in the top right corner, and none while a menu, a sheet, Settings or the
+Pages view covers a notebook); the link draws nothing of its own. Stop on Share's Live view card ends the link's watch
+at once (`link::live_stop_on_kindle`, `httpd_link_live_end`): the token and the link's viewers go, the link does not
+start Live view again, and a yes not yet spent goes too; that computer's next start answers declined, once, and the
+one after asks again. A link viewer keeps the Kindle awake at most 10 minutes without local input
+(`link::LIVE_AWAKE_MS`); then the Kindle sleeps as usual, which ends the watching.
 
 ### The Kindle's side: Settings, the pairing card and the questions
 
@@ -4935,16 +4943,16 @@ Settings > General has Link to Napture (on or off; off by default) and two rows 
 computers (settingsmenu.rs). The three rows show only where the platform keeps Grimoire's network up for a paired
 computer (`Services.link`, light.rs) and the link can keep its keys.
 
-The card, the list, the link's two questions and the watching mark are the app's, not a screen's (linkui.rs), as the
-quick settings panel is: their contacts come before the screen's, and `app_flush` overlays them for a present and
-puts the screen's own pixels back afterwards, so a question comes up over the home screen, Settings, an app or a
-notebook alike. They are overlaid after Live view takes its copy of the present: nothing of them is streamed. While a
-sheet is up, its contacts are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`),
-and no stroke starts under it. Its keys are its own too, before any keyboard, app or shortcut (`linkui_key`): Esc
-and the device's Back answer Cancel, Decline or Don't allow (Done on Paired computers), once the frame has reached
-the panel; any other key or controller button does nothing, Enter too. A key never says yes: Confirm, Allow and
-Import are taps only. A key from Live view's browser (a phone watching through Share) does nothing while a sheet is
-up either: it is dropped, and the screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
+The card, the list and the link's two questions are the app's, not a screen's (linkui.rs), as the quick settings panel
+is: their contacts come before the screen's, and `app_flush` overlays them for a present and puts the screen's own
+pixels back afterwards, so a question comes up over the home screen, Settings, an app or a notebook alike. They are
+overlaid after Live view takes its copy of the present: nothing of them is streamed. While a sheet is up, its contacts
+are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`), and no stroke starts under
+it. Its keys are its own too, before any keyboard, app or shortcut (`linkui_key`): Esc and the device's Back answer
+Cancel, Decline or Don't allow (Done on Paired computers), once the frame has reached the panel; any other key or
+controller button does nothing, Enter too. A key never says yes: Confirm, Allow and Import are taps only. A key from
+Live view's browser (a phone watching through Share) does nothing while a sheet is up either: it is dropped, and the
+screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
 
 - **Pair a computer** opens the pairing card, with the link on only (with it off, a toast says to turn it on first;
   with 8 computers paired, to forget one first). While it is open Live view's state is `LIVE_PAIRING`, as for Share's
@@ -4952,7 +4960,9 @@ up either: it is dropped, and the screen under the sheet does not turn its page 
   (`link::pair_card_close`).
 - **Paired computers** lists each paired computer with its name, the day it paired and the day it was last seen and
   a Forget button, then Forget all, which asks first (`link::peers`, `link::forget`, `link::forget_all`). It opens
-  with the link off too, so a computer can be forgotten without turning the link on.
+  with the link off too, so a computer can be forgotten without turning the link on. A computer's ask to watch does
+  not wait behind it: the list closes and the question comes up in its place, at the next lift (Forget all's
+  question is answered first, as the pairing card is).
 - **A paired computer's PDF** comes up only after 1.5 s without input (`QUIET_MS`), never under a contact. Each
   question has a number of its own: a sheet goes as soon as the question it shows is no longer the one asked, however
   alike the next one looks, and its answer goes to that question alone.

@@ -9,10 +9,11 @@
   computers (each with Forget, then Forget all, with the link on or off). After pairing, everything the computer and
   the Kindle send each other is encrypted, and what a computer started ends when it is forgotten, when the link is
   turned off and when the Kindle sleeps. A PDF from a paired computer is imported only after you choose Import on the
-  Kindle (Decline deletes it), and each time a computer asks to watch the screen the Kindle asks first; it can only
-  watch, and a bar at the top of the screen names it, with Stop. The Kindle announces itself on the network only
-  while the pairing card is open. A computer with an older Napture is told to update it. New texts in Spanish;
-  Polish and Japanese show them in English until their translator's text comes.
+  Kindle (Decline deletes it), and each time a computer asks to watch the screen the Kindle asks first. It can only
+  watch; Live view's icon shows it as for a browser, and Stop on Live view's card (Library > Share) ends it at once.
+  The Kindle announces itself on the network only while the pairing card is open. A computer with an older Napture is
+  told to update it. New texts in Spanish; Polish and Japanese show them in English until their translator's text
+  comes.
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
   the pencils, charcoal, the Highlighter, the Shader and pens turned light or given grain or tilt shading. They go on
@@ -182,8 +183,8 @@
 - The Spray builds up by degrees where the pen holds still, every pattern alike, so a held spray pools gradually
   rather than at once (#432).
 - **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
-  text notes and the rest) too, 1,413 of 1,413.
-- Polish and Japanese show 190 and 189 of the 1,413 texts in English: most of the Package Store's newest steps and of
+  text notes and the rest) too, 1,412 of 1,412.
+- Polish and Japanese show 189 and 188 of the 1,412 texts in English: most of the Package Store's newest steps and of
   2.4's new texts, until their translator's text comes.
 - Share over Wi-Fi reads a request's address once: that one decoded path decides whether a render child answers it,
   what the log shows and what is answered, and a request that spells a route's own words with %-escapes is refused

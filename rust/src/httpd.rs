@@ -1920,8 +1920,8 @@ pub(super) fn link_live_end(peer: Option<crate::link::PeerId>) {
     }
 }
 
-/// The link's Live view token goes, and its viewers with it: the Kindle goes to sleep (app.rs). Share's Live view and
-/// its viewers go on.
+/// The link's Live view token goes, and its viewers with it: the Kindle goes to sleep, the link stops the Live view it
+/// started (app.rs), or Stop on Share's Live view card (share.rs). Share's Live view and its viewers go on.
 pub fn httpd_link_live_end() {
     link_live_end(None);
 }
@@ -2982,7 +2982,7 @@ fn link_sessions_check(all: bool) {
         let watching = crate::link::watcher_tag() == Some((peer, tag));
         if gone(tag) || !watching || (!used && ms_since(now_ms(), issued) > LINK_LIVE_FIRST_MS as i32) {
             if watching {
-                crate::link::link_watch_stop();
+                crate::link::watch_ended();
             }
             link_live_end(None);
         }
