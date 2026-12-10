@@ -252,12 +252,43 @@ pub fn sticker_bytes(g: &Group) -> Result<Vec<u8>, StickerErr> {
     Ok(b)
 }
 
-/// Saves the lifted selection g as a new sticker, under `name` (cleaned, numbered where taken) or the next free
-/// "Sticker N": the folder made if it is not there, the file written atomically (tmp, fsync, rename). The name it
-/// was saved under.
-pub fn sticker_save(g: &Group, name: Option<&str>, dpi: f32) -> Result<String, StickerErr> {
+/// A sticker made ready to be written (sticker_prepare): its file's bytes, and how many strokes it holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StickerReady {
+    bytes: Vec<u8>,
+    pub strokes: usize,
+}
+
+/// The lifted selection g made ready to be saved as a sticker (sticker_group, sticker_bytes), and the library's room
+/// for one more looked at, before a name is asked for (2.4, the owner on 2.4.0-beta.1: a sticker is named as it is
+/// made): what would refuse the save says so now, never after the name is typed.
+pub fn sticker_prepare(g: &Group, dpi: f32) -> Result<StickerReady, StickerErr> {
     let sg = sticker_group(g, dpi).ok_or(StickerErr::Empty)?;
     let bytes = sticker_bytes(&sg)?;
+    if stickers_list().len() >= STICKERS_MAX {
+        return Err(StickerErr::Full);
+    }
+    Ok(StickerReady { bytes, strokes: sg.strokes.len() })
+}
+
+/// The name a sticker saved now with none of its own would take: the first "Sticker N" free (sticker_free_name).
+/// None when every one is taken.
+pub fn sticker_next_name() -> Option<String> {
+    sticker_free_name(&names_taken(), None)
+}
+
+/// Saves the lifted selection g as a new sticker, under `name` (cleaned, numbered where taken) or the next free
+/// "Sticker N" (sticker_prepare, then sticker_write). The name it was saved under.
+pub fn sticker_save(g: &Group, name: Option<&str>, dpi: f32) -> Result<String, StickerErr> {
+    let ready = sticker_prepare(g, dpi)?;
+    sticker_write(&ready, name)
+}
+
+/// Writes the sticker made ready as a new one, under `name` (cleaned, numbered where taken) or the next free
+/// "Sticker N": the folder made if it is not there, the file written atomically (tmp, fsync, rename). The name it
+/// was saved under.
+pub fn sticker_write(ready: &StickerReady, name: Option<&str>) -> Result<String, StickerErr> {
+    let bytes = &ready.bytes;
     let dir = stickers_dir();
     match std::fs::create_dir(&dir) {
         Ok(()) => qlog!("stickers: made the sticker folder"),
@@ -271,10 +302,10 @@ pub fn sticker_save(g: &Group, name: Option<&str>, dpi: f32) -> Result<String, S
         return Err(StickerErr::Full);
     }
     let stem = sticker_free_name(&names_taken(), name).ok_or(StickerErr::NameTaken)?;
-    if write_file_atomic(&format!("{dir}/{stem}{STICKER_EXT}"), &bytes) != 0 {
+    if write_file_atomic(&format!("{dir}/{stem}{STICKER_EXT}"), bytes) != 0 {
         return Err(StickerErr::Write);
     }
-    qlog!("stickers: saved one (%d strokes, %d bytes)", sg.strokes.len() as i32, bytes.len() as i32);
+    qlog!("stickers: saved one (%d strokes, %d bytes)", ready.strokes as i32, bytes.len() as i32);
     Ok(stem)
 }
 
@@ -633,6 +664,43 @@ mod tests {
         let mut huge = bytes.clone();
         huge.resize(STICKER_MAX_BYTES + 1, 0);
         assert_eq!(sticker_parse(&huge).err(), Some(StickerErr::NotRead));
+    }
+
+    // Save sticker in two steps (2.4: its naming keyboard comes between): sticker_prepare makes the bytes, and refuses
+    // at once what would not be saved (nothing to save, too large, the library full); sticker_next_name is the name it
+    // offers, the one sticker_write gives it with none; sticker_write writes it then under the name chosen, numbered
+    // where taken, and again under another (a sticker made ready is kept until written), or refuses when the library
+    // filled up in between. Nothing is written by sticker_prepare.
+    #[test]
+    fn a_sticker_made_ready_is_written_under_the_name_chosen() {
+        let _root = with_root("stickers_ready");
+        let g = lifted();
+        let ready = sticker_prepare(&g, DPI).unwrap();
+        assert_eq!(ready.strokes, sticker_group(&g, DPI).unwrap().strokes.len());
+        assert!(stickers_list().is_empty(), "nothing written yet");
+        assert_eq!(sticker_next_name().as_deref(), Some("Sticker 1"));
+        assert_eq!(sticker_write(&ready, None).as_deref(), Ok("Sticker 1"));
+        assert_eq!(sticker_next_name().as_deref(), Some("Sticker 2"));
+        assert_eq!(sticker_write(&ready, Some("Moon")).as_deref(), Ok("Moon"));
+        assert_eq!(sticker_write(&ready, Some("moon")).as_deref(), Ok("moon 2"));
+        assert_eq!(sticker_write(&ready, Some("a/b")).as_deref(), Ok("a-b"));
+        let back = sticker_read("Moon.qpg").unwrap();
+        assert_eq!(back.strokes.len(), ready.strokes);
+        assert_eq!(std::fs::read(format!("{}/Moon.qpg", stickers_dir())).unwrap(), std::fs::read(format!("{}/Sticker 1.qpg", stickers_dir())).unwrap());
+        // refused at once
+        assert_eq!(sticker_prepare(&Group::default(), DPI), Err(StickerErr::Empty));
+        let dir = stickers_dir();
+        let bytes = std::fs::read(format!("{dir}/Moon.qpg")).unwrap();
+        for n in stickers_list().len()..STICKERS_MAX {
+            std::fs::write(format!("{dir}/s{n}.qpg"), &bytes).unwrap();
+        }
+        assert_eq!(sticker_prepare(&g, DPI), Err(StickerErr::Full));
+        // full in between: the write refuses, nothing written
+        std::fs::remove_file(format!("{dir}/s{}.qpg", STICKERS_MAX - 1)).unwrap();
+        let late = sticker_prepare(&g, DPI).unwrap();
+        std::fs::write(format!("{dir}/late.qpg"), &bytes).unwrap();
+        assert_eq!(sticker_write(&late, Some("Sun")), Err(StickerErr::Full));
+        assert!(sticker_read("Sun.qpg").is_err());
     }
 
     // Sticker group sg's bytes in the clipboard's layout, sg changed by f first: what a sticker file made some other

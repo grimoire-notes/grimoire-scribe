@@ -1336,6 +1336,27 @@ fn the_spray_pattern_is_kept_by_name() {
     unlink(&path);
 }
 
+// Link to Napture (2.4): settings.ini link_on=1 only while it is on, after every older key (a version that reads the
+// file's head as it was written finds it unchanged); off, no line, even where the file had link_on=0.
+fn link_on_key() {
+    let path = format!("{}/settings.ini", store_root());
+    let saved = |s: &Settings| {
+        check!(settings_save(s) == 0);
+        String::from_utf8_lossy(&read_file(&path).unwrap_or_default()).into_owned()
+    };
+    let mut s = Settings::default();
+    check!(write_file_atomic(&path, b"settings_version=6\n") == 0 && settings_load(&mut s) == 0 && !s.link_on);
+    check!(!saved(&s).contains("link_on"));
+    s.link_on = true;
+    let t = saved(&s);
+    let (at, older) = (t.find("\nlink_on=1\n"), t.find("\nrecent_apps="));
+    check!(at.is_some() && older.is_some_and(|o| Some(o) < at));
+    let mut s = Settings::default();
+    check!(write_file_atomic(&path, b"settings_version=6\nlink_on=0\n") == 0 && settings_load(&mut s) == 0 && !s.link_on);
+    check!(!saved(&s).contains("link_on"));
+    unlink(&path);
+}
+
 // The Highlighter's tip (2.4, #400): settings.ini highlighter_tip= by name, no line at its edge; a name this build does
 // not have is the edge, written back as it was. The Shader in use, on the tool button, pinned or before the eraser,
 // as a test build of 2.4 saved it when the Shader was a pen of its own (current_tool=12, panel_tools=shader, no
@@ -1404,8 +1425,9 @@ fn the_highlighters_tip_is_kept() {
 }
 
 // The marker's pen feel at 2.3's defaults, as 2.3 saved it, loads as real ink's defaults (2.4, #388), and stays so
-// saved and loaded again; so do the first real-ink test builds' defaults; a marker changed in one value (a size) loads
-// as it was saved.
+// saved and loaded again; so do the first real-ink test builds' defaults and 2.4.0-beta.1's; a 2.3 marker changed in
+// one value (a size) loads as it was saved, and a beta.1 one changed in its widths alone keeps them and takes real
+// ink's feel.
 fn an_untouched_marker_gets_real_ink() {
     let path = format!("{}/settings.ini", store_root());
     let old = "marker.size_min_mm=1.0000\nmarker.size_max_mm=1.0000\nmarker.opacity_min=0.9100\nmarker.opacity_max=1.0000\n\
@@ -1434,6 +1456,31 @@ fn an_untouched_marker_gets_real_ink() {
     check!(settings_load(&mut s) == 0);
     let m = &s.tools[TOOL_MARKER.0 as usize];
     check!((m.size_max_mm - 1.4).abs() < 1e-6 && (m.opacity_min - 0.91).abs() < 1e-6 && (m.size_min_mm - 1.0).abs() < 1e-6);
+    // 2.4.0-beta.1's defaults move whole to the solid line's (the owner's rulings of 2026-12-08); its feel with a width
+    // picked (a quick size chip of its: 1.3 mm, the min at its ratio) moves too, the widths kept; its feel changed in
+    // one value more (a darkness) stays whole
+    let beta = old
+        .replace("marker.size_min_mm=1.0000", "marker.size_min_mm=0.4000")
+        .replace("marker.size_max_mm=1.0000", "marker.size_max_mm=0.9000")
+        .replace("marker.opacity_min=0.9100", "marker.opacity_min=0.4500")
+        .replace("marker.opacity_max=1.0000", "marker.opacity_max=0.8500");
+    check!(write_file_atomic(&path, format!("settings_version=6\n{beta}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0 && s.tools[TOOL_MARKER.0 as usize] == want);
+    check!((want.size_min_mm - 0.9).abs() < 1e-6 && (want.size_max_mm - 1.2).abs() < 1e-6 && (want.opacity_min - 0.9).abs() < 1e-6);
+    let picked = beta.replace("marker.size_min_mm=0.4000", "marker.size_min_mm=0.5800").replace("marker.size_max_mm=0.9000", "marker.size_max_mm=1.3000");
+    check!(write_file_atomic(&path, format!("settings_version=6\n{picked}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0);
+    let m = s.tools[TOOL_MARKER.0 as usize];
+    check!((m.size_min_mm - 0.58).abs() < 1e-6 && (m.size_max_mm - 1.3).abs() < 1e-6);
+    check!(ToolParams { size_min_mm: want.size_min_mm, size_max_mm: want.size_max_mm, ..m } == want);
+    let tuned = picked.replace("marker.opacity_max=0.8500", "marker.opacity_max=0.7000");
+    check!(write_file_atomic(&path, format!("settings_version=6\n{tuned}").as_bytes()) == 0);
+    let mut s = Settings::default();
+    check!(settings_load(&mut s) == 0);
+    let m = &s.tools[TOOL_MARKER.0 as usize];
+    check!((m.size_max_mm - 1.3).abs() < 1e-6 && (m.opacity_min - 0.45).abs() < 1e-6 && (m.opacity_max - 0.7).abs() < 1e-6 && (m.grain - 0.15).abs() < 1e-6);
     unlink(&path);
 }
 
@@ -2063,6 +2110,7 @@ fn test_store() {
     run!(an_untouched_marker_gets_real_ink);
     run!(the_spray_pattern_is_kept_by_name);
     run!(the_highlighters_tip_is_kept);
+    run!(link_on_key);
     run!(version_5_moves_run_once);
     run!(the_fineliner_moves_at_every_load);
     run!(whatsnew_due_after_every_update);

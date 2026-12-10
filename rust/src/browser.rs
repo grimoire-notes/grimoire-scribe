@@ -583,6 +583,9 @@ pub struct Browser {
     swallow: bool,
     /// where each row on screen was last drawn (a status or count that arrives redraws only that row)
     row_rects: Vec<(usize, Rect)>,
+    /// where the rows (or Covers tiles) go, between the path band and the pager's rule, as last drawn: a finger
+    /// swiped across it turns the page (`swipe_area`, 2.4, issue #440)
+    list_area: Rect,
     /// something to say to the user once drawn (a toast)
     pub toast: Option<&'static str>,
     /// Files (2.2, issue #144): the rename keyboard, and the item it is up for
@@ -969,6 +972,12 @@ impl Browser {
     /// Downloads and the Kindle's fonts have the folder that GRIMOIRE_PLACE_DOCUMENTS, GRIMOIRE_PLACE_DOWNLOADS and
     /// GRIMOIRE_PLACE_FONTS name off the Kindle, when set (None, no such place, when set empty:
     /// `fsview_place_folder`). The labels and the runner's names stay the same.
+    /// Grimoire's Notes folder as Files names it, where New text note makes its notes (#405; the new-note action's,
+    /// 2.4): None when Grimoire's folder is outside the storage, or Files has not opened on one.
+    pub fn notes_path(&self) -> Option<StoragePath> {
+        self.place_path(PlaceKind::Notes)
+    }
+
     fn place_path(&self, k: PlaceKind) -> Option<StoragePath> {
         let &(_, own, name) = PLACES.iter().find(|p| p.0 == k)?;
         if !own {
@@ -2721,6 +2730,8 @@ impl Browser {
         // rows
         let first = self.screen * per;
         let y0 = band.y + band.h + u(10.0);
+        // (down to the pager's rule, below)
+        self.list_area = Rect::new(0, y0, aw, (ah - u(170.0) - u(10.0) - y0).max(0));
         let c = &mut a.screen;
         if let Some(none) = self.none_text() {
             font_draw_centered(c, FontFace::Bold, ui_text_size(), Rect::new(m, y0 + u(120.0), aw - 2 * m, u(100.0)), none, 0);
@@ -3747,6 +3758,22 @@ impl Browser {
         } else if !next && self.screen > 0 {
             self.screen -= 1;
         }
+    }
+
+    /// Where a finger swiped turns the page (the host's files_swipe, 2.4, issue #440): the rows (or Covers tiles) as
+    /// last drawn, while no card, question, Go to sheet or rename keyboard is over them. None while one is.
+    pub fn swipe_area(&self) -> Option<Rect> {
+        (self.open && self.card.is_none() && !self.kb.open && !rect_is_empty(self.list_area)).then_some(self.list_area)
+    }
+
+    /// A finger's swipe took the contact (the host turns the page): the row it began on is let go, its pressed look
+    /// taken off, and nothing is tapped.
+    pub fn let_go(&mut self, a: &mut App) {
+        let rect = app_press_release(a, &mut self.pressed_rect);
+        if !rect_is_empty(rect) {
+            app_invalidate(a, rect, RefreshMode::Ui);
+        }
+        self.pressed = None;
     }
 
     /// Left and Right (the pager's keys).

@@ -12,6 +12,14 @@ move or delete it. Deleted notebooks go to `grimoire/trash`, so nothing is erase
 [Importing](Importing)). **Share** opens the export page (see [Getting Pages Off the
 Kindle](Exporting)). Two fingers swiped down over the Library open the Graph of all notebooks.
 
+Swipe one finger left across the covers for the Library's next page, and right for the previous one, as
+the arrows under them do. Files turns its pages the same way when you swipe across its list. These
+are the swipes that turn a notebook's pages, so **Settings > Gestures** sets them for all three. Set
+them to nothing and a swipe turns nothing there either; give them another action and the Library
+and Files do it where they have it (the Graph in the Library, Files and home in both), else nothing.
+A tap on a cover or a row, and a finger held on one, work as before; the pen, a palm and two fingers
+never turn the page there.
+
 **Landscape** in the New notebook sheet makes a notebook whose pages are wider than tall (2480x1860 on
 the Scribe 2022 and 2024), for writing with the Kindle held sideways: there the page fills the screen,
 and its paper, the Pages view, its PDF and PNG exports and Live view are all landscape, which suits a
@@ -65,6 +73,12 @@ tuned in **Settings > Pen sensitivity**. The eraser takes away whole strokes, or
 
 - **Charcoal** is grainy and crumbly, darker the harder you press; lay the pen low and it shades
   broad and soft with the side of the stick.
+- **The marker** draws a solid black line, with a slight pool where you rest the pen or slow
+  down. Hold its button for widths from 0.5 to 3.5 mm.
+- Holding a pen still adds nothing after its first touch, except the pens whose ink pools (the
+  marker and the Ink pen) and the Spray.
+- **The highlighter** keeps one even tone through a stroke, even where the stroke crosses or goes
+  back over itself (2.4); go over it with another stroke and the tone builds up.
 - **The calligraphy pen** is a broad-edge nib that sits at 90 degrees to the way the pen leans,
   like a real one: lean toward the bottom right (a right hand) and you get the classic 45 degree
   italic, thick going down to the right and hairline going up; lean toward the bottom left (a left
@@ -175,6 +189,29 @@ Share itself asks each browser for its code once, too (see [Getting Pages Off th
 Kindle](Exporting)); **Settings > General > Share over Wi-Fi** lists the paired browsers, forgets
 them, and has the **Trusted network** switch that turns the code off.
 
+## Link to Napture
+
+[Napture](https://github.com/nebuff/Napture) is a desktop app that shows your Grimoire notebooks on a
+computer. **Settings > Link to Napture** (off by default) keeps the Kindle reachable for computers you
+paired, without the Share screen, while the Kindle is awake.
+
+To pair a computer, turn Link to Napture on, then open **Settings > Pair a computer**: the card waits
+while you choose the Kindle in Napture, then shows a six-digit code. Type it in Napture. The card says
+when the computer paired; **Cancel** ends the pairing. A computer can pair only while this card is open,
+and after too many wrong codes pairing is locked for a while.
+
+**Settings > Paired computers** lists the computers you paired, with when each paired and was last
+seen. **Forget** removes one; **Forget all** removes every one, after asking. It works with the link
+off too.
+
+A PDF sent from Napture waits for you: the Kindle asks "Import ... from ...?" at a quiet moment (never
+in the middle of a stroke). **Import** adds it to the Library; **Not now** deletes it. When Napture asks
+to watch the screen, the Kindle asks every time; **Allow** starts Live view for that computer, which
+can only watch, and the Live view icon shows while it does.
+
+**This is a beta: the link's traffic is not encrypted.** Pair at home, on a network you trust, and use
+the link only there. A later version adds a new pairing and encryption.
+
 ## Wi-Fi networks
 
 **Settings > Wi-Fi** turns Wi-Fi on or off, says which network the Kindle is connected to, and
@@ -241,3 +278,22 @@ passcode.
   three), then Done. Each gets its own button under the pen button. From another tool, including
   the eraser, tap the top pen button once to select its pen and again to open the picker. If the
   button shows a grid, it opens the picker directly.
+
+## Stickers and pixel art
+
+- **Stickers** (2.4): select ink with the lasso and tap **Save sticker** in the selection's second row. A keyboard
+  opens at once to name the sticker, on the name it would take ("Sticker 3") already selected: type a name to replace
+  it, or tap **Done** to keep it. **Cancel** saves nothing. The tool picker's **Stickers** shows them as tiles; tap
+  one to place it in the middle of the page, selected to move, resize or turn.
+- **Pixel art** (2.4): **New pixel art** in the Stickers sheet's header opens a grid to draw cell by cell, with the
+  16 grays and white, a pencil, an eraser, fill and a picker. Only the pen paints there: a finger or the side of your
+  hand on the grid changes nothing, so your hand can rest on the screen while you draw. Fingers still tap the
+  editor's buttons (tools, swatches, sizes, Undo, Close, Save sticker, Place), but not while the pen is near the
+  screen or for a moment after it lifts (under a second), so the palm coming off the last stroke presses nothing.
+  The pen taps the buttons at any time. A finger's **Place**, **Close** and **Clear** also need a plain tap on the
+  button: a hand sliding over one does not press it. **Save sticker** asks for a name, as above (on "Pixel art 1");
+  **Place** puts the piece on the page, selected.
+- **Your piece is kept.** The editor always opens on the piece you left, even after **Place**, **Save sticker**,
+  **Close** or a restart of Grimoire, so a Place by mistake costs nothing: undo it on the page and open the editor
+  again. To start a new piece, tap **Clear** (the broom beside Undo and Redo); Undo brings the old one back while the editor is open.
+  The piece is kept in `grimoire/pixel-draft.txt` (Undo's history is not, after a restart).

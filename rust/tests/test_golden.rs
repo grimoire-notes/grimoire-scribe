@@ -8,6 +8,8 @@
 // again, and the vertical tip's own renders are listed separately below. 2.3.0 draws the ruled
 // papers, Cornell, Graph paper and Dot grid darker, on the owner's ask, issue #314: their renders
 // are listed separately below too, and every render of the ink alone still matches this table.
+// 2.4 keeps a highlighter stroke one tone where it comes back over itself, on the owner's ruling,
+// issue #432: the renders with the highlighter's round tip are listed separately below too.
 // The papers that came after 1.0.0-beta, Cross grid, Isometric, Hexagon and Seyes rule, are
 // recorded from 2.3.0 in a table of their own below: Seyes's render is 2.2.0's, unchanged.)
 //
@@ -216,6 +218,26 @@ const K_DARKER_PAPERS: [(&str, u32); 34] = [
     ("medium rule, every tool, read back", 0xca81475f),
 ];
 
+// The highlighter's stroke since 2.4 (issue #432, the owner's ruling of 2026-12-08: "shader tool and highlighter
+// should be exempt for now from the self stroke - crossing behavior"; brush.rs brush_one_pass): one stroke keeps one
+// tone, a pixel it reaches again after leaving it being the darkest of its passes, not the passes composed. The
+// zigzag's round tip leaves the inside of each of its five turns and reaches it again on the way out, so 69 pixels
+// there are lighter than 1.0.0-beta drew them, by 18 levels at the most; every other pixel is the table's. The
+// vertical tip's renders do not change (its narrow edge never leaves a pixel it comes back to), nor does any paper.
+// These replace the table's values for these names only, and the darker papers' for Medium rule.
+const K_ONE_PASS: [(&str, u32); 10] = [
+    ("medium rule, highlighter", 0xd129cb86),
+    ("medium rule, highlighter, ink", 0xa804ccc1),
+    ("grand staff, highlighter", 0xbeb8f739),
+    ("grand staff, highlighter, ink", 0xa804ccc1),
+    ("medium rule, every tool", 0x08a27543),
+    ("medium rule, every tool, ink", 0x56a72590),
+    ("medium rule, every tool, read back", 0x7a7524f5),
+    ("grand staff, every tool", 0x936d1e40),
+    ("grand staff, every tool, ink", 0x56a72590),
+    ("grand staff, every tool, read back", 0xb9485b41),
+];
+
 // The papers that came after 1.0.0-beta (PAPER_RETICLE..PAPER_SEYES), recorded from 2.3.0 on 2026-11-26 (issue
 // #314) at Seyes's panel scale 1 (paper_set_panel_ppi: the simulator's, the tests' and the host exporter's), so
 // that they hold from then on as the papers above do: Seyes rule as the owner tuned it in 2.0.0-beta.2 and 2.1.0
@@ -245,8 +267,18 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // 0xe050_86c0_cb3a_fcec for #394, 0x10fd_e49b_953d_b1cd for #408 (0x81ce_36ca_8b86_5ca9 while the hidden layer was
 // left out), 0x8b30_ce52_91ef_6bb2 for #406; this is the merged renderer's, as test_golden measures it, with #418's Gray ink, which
 // leaves it as it is: 0x51d6_9aa9_e6d1_3856 while the hidden layer was left out, 0x9a43_4840_f2f6_80c5 before #406's
-// cells merged.)
-const K_RENDER_FINGERPRINT: u64 = 0xf4ad_2f70_c60e_168e;
+// cells merged.) Recorded again for 2.4.0 (issue #432, the owner's rulings of 2026-12-08; 0xf4ad_2f70_c60e_168e
+// before, 2.4.0-beta.1's): the marker's real-ink row (variant 1) drawn as the felt tip, its rows drawn with its new
+// defaults, and the Spray's rows at its new rate (SPRAY_PER_MS 0.32), fewer blots. (The Shader's passes and the still
+// pen, brush.rs WASH_* and DWELL_*, of the same issue, are not why: no row goes back over itself, and none stands
+// still but the pooling rows and the Spray's. The issue's branch had 0x2584_d102_948e_747e and 0xe654_736d_e795_24a1
+// while the felt tip was a variant of its own, never released.) And again, once, for one stroke, one tone and the
+// marker as a solid line (issue #432, the owner's rulings of 2026-12-08; 0xffe5_23a2_dae4_7abc before): the
+// highlighter's rows (brush.rs brush_one_pass), whose zigzags reach the inside of their turns again on the way out,
+// keep one tone there; and the marker's real-ink row (variant 1) draws 2.3's solid line, the first tip's, with its
+// slight pool, not the felt tip's dark core in a soft edge. (0xa446_1567_d6fa_f659 with the highlighter's change
+// alone. The Shader's wash, back to 2.4.0-beta.1's, draws its rows as before: no row goes back over itself.)
+const K_RENDER_FINGERPRINT: u64 = 0x717f_a5b4_e22a_02f7;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();
@@ -289,7 +321,7 @@ fn golden(name: &str, crc: u32) {
     if !GOLDEN_HOST {
         return;
     }
-    for &(n, expected) in K_DARKER_PAPERS.iter().chain(K_GOLDEN.iter()).chain(K_VERTICAL_TIP.iter()).chain(K_LATER_PAPERS.iter()) {
+    for &(n, expected) in K_ONE_PASS.iter().chain(K_DARKER_PAPERS.iter()).chain(K_GOLDEN.iter()).chain(K_VERTICAL_TIP.iter()).chain(K_LATER_PAPERS.iter()) {
         if n != name {
             continue;
         }

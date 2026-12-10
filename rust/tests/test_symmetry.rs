@@ -5,8 +5,11 @@
 // for bit (points, tilts, pressures, tip, ext, tool), on upright, sideways and odd-sized pages; every mirrored point
 // on the page, pixel column i on column pw - 1 - i and a point on the centre line on itself; tilts negated and tips
 // mirrored as a flip turns them; a copy drawing exactly as its flipped twin, and as its stroke drawn and mirrored
-// for the pens whose look has a direction; the copies' own seeds (white ink's texture kept); and a stroke and its
-// copies told apart from strokes that are not its mirrors (Shape the last stroke over a symmetric lift).
+// for the pens whose look has a direction; the copies' own seeds (white ink's texture kept); a stroke and its
+// copies told apart from strokes that are not its mirrors (Shape the last stroke over a symmetric lift); and the
+// copies drawn live as the pen moves (2.4, issue #429: symmetry_copy_new, symmetry_sample), the lift's copies point
+// for point, and drawn in turns with the stroke the page's own pixels, but where two of them cross (the tiles the
+// editor draws again at the lift).
 mod testlib;
 use grimoire::prelude::*;
 use std::collections::HashMap;
@@ -331,6 +334,196 @@ fn copies_are_told_by_their_points() {
     check!(symmetry_mirrors_of(&s, &[other], w, h, DPI).is_none());
 }
 
+// ---- 8. drawn live (#429) ----
+
+/// Stroke s's copy by t built as the editor builds it while the pen moves: symmetry_copy_new, then each of s's points
+/// mirrored (symmetry_sample) and appended in turn.
+fn live_copy(s: &Stroke, t: Turn, w: i32, h: i32) -> Box<Stroke> {
+    let mut c = symmetry_copy_new(s, t);
+    for q in &s.pts {
+        stroke_append(&mut c, &symmetry_sample(q, t, w, h), DPI);
+    }
+    c
+}
+
+fn live_copies_are_the_lifts_copies() {
+    SEED.store(0x429, Ordering::Relaxed);
+    for (w, h) in SIZES {
+        let (cx, cy) = (w as f32 * 0.3, h as f32 * 0.35);
+        let mut hl = stroke_of(TOOL_HIGHLIGHTER, TIP_HIGHLIGHTER_VERTICAL, &wander(cx - 40.3, cy + 20.7, 40), (0.0, 0.0), 14);
+        hl.ext[2] |= 0x30; // (flag bits a later version may set: kept as they are)
+        let mut prm = ToolParams::default();
+        tool_params_default(TOOL_FOUNTAIN, &mut prm);
+        let mut white = stroke_new(TOOL_ERASER, &prm, erase_seed(TOOL_FOUNTAIN, 5));
+        for (x, y) in wander(cx + 50.9, cy - 30.3, 30) {
+            stroke_append(&mut white, &PenSample { x, y, pressure: frand(0.2, 0.9), tilt_x: 7.5, tilt_y: -3.25, t_ms: 4 }, DPI);
+        }
+        // on the centre lines, and past the page's edges (a copy there falls off the page as the stroke does)
+        let (mx, my) = (w as f32 * 0.5, h as f32 * 0.5);
+        let across: Vec<(f32, f32)> = (0..60).map(|k| (mx - 30.0 + k as f32 * 1.03, my + 20.0 - k as f32 * 0.71)).collect();
+        let off: Vec<(f32, f32)> = (0..30).map(|k| (-20.5 + k as f32 * 2.1, h as f32 - 15.25 + k as f32 * 1.3)).collect();
+        let strokes = [
+            stroke_of(TOOL_BALLPOINT, 0, &wander(cx, cy, 120), (0.0, 0.0), 11),
+            stroke_of(TOOL_FOUNTAIN, 0, &wander(cx + 20.1, cy + 60.9, 80), (12.5, -31.25), 12),
+            stroke_of(TOOL_CALLIGRAPHY, 0, &wander(cx - 30.6, cy + 120.2, 60), (-40.0, 22.75), 13),
+            hl,
+            stroke_of(TOOL_PENCIL, 0, &[(cx + 0.37, cy + 0.61)], (0.0, 0.0), 15),
+            stroke_of(TOOL_MARKER, TIP_MARKER_INK, &wander(cx + 70.3, cy - 50.1, 70), (3.0, 9.5), 16),
+            stroke_of(TOOL_INK_PEN, TIP_INK_PEN_WET, &wander(cx - 70.7, cy - 20.9, 50), (0.0, 0.0), 17),
+            stroke_of(TOOL_SPRAY, TIP_SPRAY_SPLATTER, &wander(cx + 11.1, cy + 200.3, 40), (0.0, 0.0), 18),
+            stroke_of(TOOL_CHARCOAL, 0, &wander(cx - 90.1, cy + 90.7, 40), (15.0, 15.0), 19),
+            stroke_of(TOOL_SHADER, 0, &wander(cx + 90.1, cy + 150.7, 40), (0.0, 0.0), 20),
+            stroke_of(TOOL_BALLPOINT, TIP_BALLPOINT_CELLS, &wander(cx + 130.3, cy + 10.1, 40), (0.0, 0.0), 21),
+            white,
+            stroke_of(TOOL_INK_PEN, 0, &across, (0.0, 0.0), 22),
+            stroke_of(TOOL_PENCIL, 0, &off, (0.0, 0.0), 23),
+        ];
+        for s in &strokes {
+            for &t in symmetry_turns(SYMMETRY_FOUR_WAYS) {
+                let c = live_copy(s, t, w, h);
+                let m = stroke_mirrored(s, t, w, h, DPI);
+                // every point to the bit (place, pressure, tilt) and its time; the box, the tip and every ext bit,
+                // the tool, its feel and the seed (the editor gives either the same seed of its own)
+                check!(bits(&c) == bits(&m));
+                check!(c.pts.iter().map(|q| q.t_ms).eq(m.pts.iter().map(|q| q.t_ms)));
+                check!(c.bbox == m.bbox);
+                check!(c.ext == m.ext && c.tool == m.tool && c.params == m.params && c.seed == m.seed);
+                // and as the copy grows, each point mirrored alone is the point the lift's copy has there
+                let mut grown = symmetry_copy_new(s, t);
+                for (k, q) in s.pts.iter().enumerate() {
+                    stroke_append(&mut grown, &symmetry_sample(q, t, w, h), DPI);
+                    let a = grown.pts[k];
+                    check!(a.x.to_bits() == m.pts[k].x.to_bits() && a.y.to_bits() == m.pts[k].y.to_bits());
+                }
+            }
+        }
+    }
+}
+
+/// A stroke and its copies drawn as the editor draws them while the pen moves (#429): the stroke a point at a time,
+/// and every `every` points the copies catching up with it, one after another, each copy with a brush of its own begun
+/// before its first point, all on one canvas of the blank page.
+fn draw_live(w: i32, h: i32, strokes: &[Box<Stroke>], every: usize) -> Canvas {
+    let mut c = render(w, h, Vec::new());
+    let mut bs: Vec<BrushState> = strokes
+        .iter()
+        .map(|s| {
+            let mut b = BrushState::default();
+            stroke_brush_begin(&mut b, s, DPI, None, 0, 0, 0);
+            b
+        })
+        .collect();
+    let n = strokes[0].pts.len();
+    let mut drawn = vec![0usize; strokes.len()];
+    for k in 0..n {
+        brush_add(&mut bs[0], &mut c, &strokes[0].pts[k]);
+        if (k + 1) % every == 0 || k + 1 == n {
+            for j in 1..strokes.len() {
+                while drawn[j] <= k {
+                    brush_add(&mut bs[j], &mut c, &strokes[j].pts[drawn[j]]);
+                    drawn[j] += 1;
+                }
+            }
+        }
+    }
+    c
+}
+
+/// The tiles two or more of strokes draw into (stroke_mark_tiles), sealed: what the editor draws again at the lift.
+fn tiles_met_twice(w: i32, h: i32, strokes: &[Box<Stroke>]) -> TileMask {
+    let (mut seen, mut twice) = (tile_mask_new(w, h).unwrap(), tile_mask_new(w, h).unwrap());
+    for s in strokes {
+        let mut one = tile_mask_new(w, h).unwrap();
+        stroke_mark_tiles(&mut one, s, DPI);
+        tile_mask_seal(&mut one);
+        let mut both = one.clone();
+        tile_mask_and(&mut both, &seen);
+        tile_mask_or(&mut twice, &both);
+        tile_mask_or(&mut seen, &one);
+    }
+    tile_mask_seal(&mut twice);
+    twice
+}
+
+fn copies_drawn_live_are_the_pages_pixels() {
+    let (w, h) = (701, 523);
+    let looks = [
+        ("smooth", InkLook::SMOOTH),
+        ("solid and dots", InkLook { edges: InkEdges::Solid, gray: GrayInk::Dots }),
+    ];
+    let cases: [(&str, ToolKind, u8); 9] = [
+        ("ballpoint", TOOL_BALLPOINT, 0),
+        ("pencil", TOOL_PENCIL, 0),
+        ("fountain", TOOL_FOUNTAIN, 0),
+        ("marker real ink", TOOL_MARKER, TIP_MARKER_INK),
+        ("ink pen wet", TOOL_INK_PEN, TIP_INK_PEN_WET),
+        ("charcoal", TOOL_CHARCOAL, 0),
+        ("spray", TOOL_SPRAY, TIP_SPRAY_BLOTS),
+        ("shader", TOOL_SHADER, 0),
+        ("cells", TOOL_BALLPOINT, TIP_BALLPOINT_CELLS),
+    ];
+    for (look_name, look) in looks {
+        ink_look_as(look, || {
+            for (name, tool, tip) in cases {
+                for mode in [SYMMETRY_LEFT_RIGHT, SYMMETRY_TOP_BOTTOM, SYMMETRY_FOUR_WAYS] {
+                    for crossing in [false, true] {
+                        // a loop in the top left quarter, or one over both centre lines (its copies cross it)
+                        let (ox, oy) = if crossing { (w as f32 * 0.5 - 60.0, h as f32 * 0.5 - 50.0) } else { (90.0, 80.0) };
+                        let pts: Vec<(f32, f32)> = (0..90)
+                            .map(|k| {
+                                let a = k as f32 * 0.11;
+                                (ox + 60.37 + 50.0 * a.cos() * (0.6 + 0.004 * k as f32), oy + 50.61 + 40.0 * (1.7 * a).sin())
+                            })
+                            .collect();
+                        let s = stroke_of(tool, tip, &pts, (11.0, -7.0), 31);
+                        let mut all: Vec<Box<Stroke>> = vec![s.clone()];
+                        for (k, &t) in symmetry_turns(mode).iter().enumerate() {
+                            let mut c = live_copy(&s, t, w, h);
+                            c.seed = symmetry_seed(s.seed, k as u32 + 1, false);
+                            all.push(c);
+                        }
+                        let page = render(w, h, all.clone());
+                        for every in [1, 4, 7] {
+                            let mut live = draw_live(w, h, &all, every);
+                            let twice = tiles_met_twice(w, h, &all);
+                            // apart, the very pixels of the page; crossing, the same but in tiles two of them drew into
+                            let mut off_twice = 0;
+                            for y in 0..h {
+                                for x in 0..w {
+                                    let at = (y * live.stride + x) as usize;
+                                    if live.px[at] != page.px[at] {
+                                        check!(tile_mask_hits(&twice, Rect { x, y, w: 1, h: 1 }));
+                                        off_twice += 1;
+                                    }
+                                }
+                            }
+                            if !crossing {
+                                check!(!tile_mask_any(&twice) && live.px == page.px);
+                            }
+                            // those tiles drawn again from the page: the page's pixels, every one
+                            if tile_mask_any(&twice) {
+                                let mut p = page_new(w, h, PAPER_BLANK);
+                                for st in &all {
+                                    page_add(&mut p, st.clone());
+                                }
+                                let r = tile_mask_bounds(&twice);
+                                page_render_tiles(&mut live, &p, r, &std::rc::Rc::new(twice), DPI);
+                            }
+                            if live.px != page.px {
+                                eprintln!("  {look_name} {name} mode {mode} crossing {crossing} every {every}: not the page's pixels");
+                            }
+                            check!(live.px == page.px);
+                            if crossing && every == 4 && mode == SYMMETRY_FOUR_WAYS {
+                                eprintln!("  {look_name} {name} crossing, four ways: {off_twice} px drawn otherwise live, in the tiles drawn again");
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
 #[test]
 fn test_symmetry() {
     run!(modes_and_their_mirrors);
@@ -340,5 +533,7 @@ fn test_symmetry() {
     run!(copies_draw_as_their_flipped_twins);
     run!(each_copy_has_a_seed_of_its_own);
     run!(copies_are_told_by_their_points);
+    run!(live_copies_are_the_lifts_copies);
+    run!(copies_drawn_live_are_the_pages_pixels);
     done();
 }

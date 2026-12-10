@@ -24,6 +24,14 @@
   passed that check for exactly its bytes.
 - **Live view and Share are plain HTTP**, only while their screen is open, and only on your local
   network. Pairing decides who is answered, but does not encrypt. Use them on a network you trust.
+- **Link to Napture is off by default.** Turned on (Settings > Link to Napture), it keeps the
+  Kindle's share server up so that a computer you paired through Napture can read your notebooks.
+  A computer can pair only while Settings > Pair a computer is open on the Kindle, and the code
+  shows on that card only. A PDF it sends is imported only after you choose Import, and each time
+  it asks to watch the screen the Kindle asks you first (it can only watch). Forget a computer in
+  Settings > Paired computers. **In this beta the link's traffic is not encrypted:** pair at home,
+  on a network you trust, and use the link only there. A later version adds a new pairing and
+  encryption.
 - **Live view pauses while you type a password.** While the Wi-Fi password keyboard is on the
   screen, Live view sends nothing and the browser shows "Paused".
 - **Wi-Fi passwords are never kept.** A password typed on the Kindle goes straight to Grimoire's

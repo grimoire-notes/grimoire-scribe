@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: Grimoire 2.3.1\n"
+"Project-Id-Version: Grimoire 2.4.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-08 19:42-0500\n"
+"POT-Creation-Date: 2026-12-09 20:30-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -29,6 +29,20 @@ msgstr ""
 #. version's notes, with the versions down the left.
 #: rust/src/about.rs rust/src/library.rs
 msgid "What's new"
+msgstr ""
+
+#. TRANSLATORS: (Buttons and Gestures sheets, a row as Previous / next tool, about 1100 px at 44 px in bold
+#. with the buttons' names) the buttons or gestures that turn the selection a quarter turn counterclockwise
+#. and clockwise, in that order, as the selection bar's Rotate left and Rotate right do.
+#: rust/src/actions.rs
+msgid "Rotate left / right"
+msgstr ""
+
+#. TRANSLATORS: (Buttons and Gestures sheets, a row as Previous / next tool, about 1100 px at 44 px in bold
+#. with the buttons' names) the buttons or gestures that pick the previous and the next of the saved pens
+#. (the tool picker's Saved pens), in that order.
+#: rust/src/actions.rs
+msgid "Previous / next saved pen"
 msgstr ""
 
 #: rust/src/actions.rs
@@ -125,6 +139,30 @@ msgstr ""
 
 #: rust/src/actions.rs rust/src/settingsmenu.rs
 msgid "System"
+msgstr ""
+
+#. TRANSLATORS: (Buttons and Gestures sheets, about 1100 px at 44 px in bold, as Editing...) its group of the
+#. selection's actions (Select mode's bar): rotate, flip, Apply pen, Save sticker.
+#: rust/src/actions.rs
+msgid "Selection..."
+msgstr ""
+
+#. TRANSLATORS: (Buttons and Gestures sheets, about 1500 px at 44 px in bold) the title of the sheet the group
+#. Selection... opens: the selection's actions (Select mode's bar).
+#: rust/src/actions.rs
+msgid "Selection"
+msgstr ""
+
+#. TRANSLATORS: (Buttons and Gestures sheets, about 1100 px at 44 px in bold, as Tools...) its group of the pens'
+#. own settings: the Shader, the Spray's pattern, saved pens, Gray ink.
+#: rust/src/actions.rs
+msgid "Pens..."
+msgstr ""
+
+#. TRANSLATORS: (Buttons and Gestures sheets, about 1500 px at 44 px in bold) the title of the sheet the group
+#. Pens... opens: the pens' own settings.
+#: rust/src/actions.rs
+msgid "Pens"
 msgstr ""
 
 #. TRANSLATORS: the drawing tools: in the editor's tool picker (268 px at 34 px in Gothic, 284 in
@@ -578,6 +616,110 @@ msgstr ""
 #. editor, which draws a piece of pixel art cell by cell to save as a sticker or place on the page.
 #: rust/src/actions.rs
 msgid "Pixel art"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the tool picker's word)
+#. on a page: opens the Stickers sheet, the saved stickers to place on the page; pressed again it closes it.
+#. TRANSLATORS: the tool picker's button left of Select that opens the Stickers sheet (selections saved with
+#. Select mode's Save sticker, to place on a page again); 116 px at 34 px, the button widens for a longer word
+#. (a quarter of the picker at most: 279 px).
+#: rust/src/actions.rs rust/src/editor.rs
+msgctxt "panel"
+msgid "Stickers"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: the keyboard that names a sticker made of it, as the bar's Save sticker opens it.
+#. TRANSLATORS: Select mode's bar, the second button of its second row (about 260 px at 44 px, shared with
+#. Apply pen and the turns as they are): saves a copy of the selected ink into the sticker library (the
+#. Stickers sheet of the tool picker), to place again on any page.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Save sticker"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: turns it a quarter turn counterclockwise.
+#. TRANSLATORS: Select mode's bar, its second row of five buttons (Apply pen and the four turns, about 1360 px
+#. shared by the width each label needs; the labels at the size the tightest fits in, 44 px at most): turns
+#. the selection a quarter turn counterclockwise.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Rotate left"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: turns it a quarter turn clockwise.
+#. TRANSLATORS: Select mode's bar, second row: turns the selection a quarter turn clockwise.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Rotate right"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: mirrors it left to right.
+#. TRANSLATORS: Select mode's bar, second row: mirrors the selection left to right.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Flip horizontal"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: mirrors it top to bottom.
+#. TRANSLATORS: Select mode's bar, second row: mirrors the selection top to bottom.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Flip vertical"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+#. word) with ink selected: it takes the pen in use (its tool, tip, width, darkness and grain).
+#. TRANSLATORS: Select mode's bar, the first button of its second row (about 220 px at 44 px): the selected
+#. ink takes the pen in use (its tool, tip, width, darkness and grain), each stroke staying where it is.
+#: rust/src/actions.rs rust/src/editor/select.rs
+msgctxt "select"
+msgid "Apply pen"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the tool picker's word)
+#. on a page: the tool picker with the keyboard that names the pen in use, to save it.
+#. TRANSLATORS: the tool picker's button that saves the pen in use (its tool, pen feel and ink) under a name, to
+#. pick again later; beside a plus. 116 px at 34 px, the button widens for a longer word (to half the picker).
+#: rust/src/actions.rs rust/src/savedpens.rs
+msgctxt "panel"
+msgid "Save pen"
+msgstr ""
+
+#. TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: picks the saved pen before the one
+#. in use (the tool picker's Saved pens, in their order), as a tap on it does.
+#: rust/src/actions.rs
+msgid "Previous saved pen"
+msgstr ""
+
+#. TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: picks the saved pen after the one
+#. in use, as a tap on it does.
+#: rust/src/actions.rs
+msgid "Next saved pen"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) on a page: the Spray's
+#. next pattern (Blots, Mist, Splatter, Rings, Flecks) for its new strokes, as its sizes card picks one.
+#: rust/src/actions.rs
+msgid "Spray pattern"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, Settings > Pen's word)
+#. on a page: Gray ink's Dots and Smooth in turn.
+#. TRANSLATORS: the title of the list of how the pencils and the other gray strokes are drawn (Settings >
+#. Pen): Smooth or Dots.
+#: rust/src/actions.rs rust/src/library.rs
+msgid "Gray ink"
+msgstr ""
+
+#. TRANSLATORS: (shortcuts and gestures lists, about 1100 px at 44 px in bold) in the Library and in Files: makes
+#. a new text note in Grimoire's Notes folder and opens it, as Files' plus button does.
+#: rust/src/actions.rs
+msgid "New text note"
 msgstr ""
 
 #. TRANSLATORS: the name of a notebook that has none (it is saved with it, as a name given).
@@ -1294,7 +1436,7 @@ msgstr ""
 
 #. TRANSLATORS: the file picker's first row, the folder Grimoire watches (grimoire/import): PDFs and pictures
 #. dropped in it become notebooks. Also the first word of its path line (a row of 150 px at 44 px).
-#: rust/src/browser.rs rust/src/share.rs
+#: rust/src/browser.rs rust/src/linkui.rs rust/src/share.rs
 msgid "Import"
 msgstr ""
 
@@ -1375,10 +1517,12 @@ msgstr ""
 
 #. TRANSLATORS: the sheets' buttons: 348 px at 44 px inside Gothic's carved line (342 for Create,
 #. the main one), or at 34 px, or two lines of that.
+#. TRANSLATORS: the pairing card's button that closes it and ends the pairing.
 #: rust/src/browser.rs rust/src/calibrate.rs rust/src/editor.rs
 #: rust/src/keyboard.rs rust/src/library.rs rust/src/linkbar.rs
-#: rust/src/musicbuild.rs rust/src/packagestore.rs rust/src/pagesview.rs
-#: rust/src/pixelart.rs rust/src/share.rs rust/src/stickersheet.rs
+#: rust/src/linkui.rs rust/src/musicbuild.rs rust/src/packagestore.rs
+#: rust/src/pagesview.rs rust/src/pixelart.rs rust/src/share.rs
+#: rust/src/stickersheet.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1559,9 +1703,11 @@ msgstr ""
 
 #. TRANSLATORS: between the Library's page buttons (1320 px at 44 px).
 #. TRANSLATORS: between the home's page buttons, as before (1320 px at 44 px).
+#. TRANSLATORS: Settings > Paired computers, when they fill more than one page: the button that shows
+#. the next page; %d is the page shown, %d the pages there are ("Page 1 of 2").
 #. TRANSLATORS: (also) between the Templates sheet's page buttons, in bold: 440 px at 44 px.
-#: rust/src/browser.rs rust/src/library.rs rust/src/stickersheet.rs
-#: rust/src/tplsheet.rs
+#: rust/src/browser.rs rust/src/library.rs rust/src/linkui.rs
+#: rust/src/stickersheet.rs rust/src/tplsheet.rs
 #, c-format
 msgid "Page %d of %d"
 msgstr ""
@@ -1943,9 +2089,24 @@ msgstr ""
 msgid "Photos..."
 msgstr ""
 
+#. TRANSLATORS: the title of the keyboard that names a sticker as it is saved (Save sticker in Select mode's bar,
+#. or in the pixel editor), about 1500 px at 44 px; the name it would take with none typed ("Sticker 3") is in the
+#. field, selected.
+#: rust/src/editor.rs
+msgid "Name the sticker"
+msgstr ""
+
+#. TRANSLATORS: a toast after Save sticker in Select mode, when the selection had links (about 1700 px
+#. at 44 px in bold, or two lines): %s is the sticker's name ("Sticker 3"); a sticker keeps the ink
+#. alone, and its links stay where they are on the page.
+#: rust/src/editor.rs
+#, c-format
+msgid "Saved to Stickers as \"%s\", without its links."
+msgstr ""
+
 #. TRANSLATORS: a toast after Save sticker in Select mode (about 1700 px at 44 px in bold, or two
 #. lines): %s is the sticker's name ("Sticker 3"), which Files can rename in grimoire/stickers.
-#: rust/src/editor.rs rust/src/editor/select.rs
+#: rust/src/editor.rs
 #, c-format
 msgid "Saved to Stickers as \"%s\"."
 msgstr ""
@@ -1993,7 +2154,7 @@ msgstr ""
 #. 600 px at 44 px).
 #. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
 #: rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs rust/src/library.rs
-#: rust/src/linkcard.rs rust/src/stickersheet.rs
+#: rust/src/linkcard.rs rust/src/linkui.rs rust/src/stickersheet.rs
 msgid "Done"
 msgstr ""
 
@@ -2002,14 +2163,6 @@ msgstr ""
 #: rust/src/editor.rs
 msgctxt "panel"
 msgid "Select"
-msgstr ""
-
-#. TRANSLATORS: the tool picker's button left of Select that opens the Stickers sheet (selections saved with
-#. Select mode's Save sticker, to place on a page again); 116 px at 34 px, the button widens for a longer word
-#. (a quarter of the picker at most: 279 px).
-#: rust/src/editor.rs
-msgctxt "panel"
-msgid "Stickers"
 msgstr ""
 
 #. TRANSLATORS: the tool picker's title while it chooses the pens pinned to the toolbar under the
@@ -2423,6 +2576,27 @@ msgid_plural "Saved pens full (%d pens). Delete one first."
 msgstr[0] ""
 msgstr[1] ""
 
+#. TRANSLATORS: a toast when a key, a controller's button or a gesture asks for the previous or the next saved
+#. pen and none is saved (the tool picker's Save pen saves one). About 1700 px at 44 px in bold, or two lines.
+#: rust/src/editor.rs
+msgid "No saved pens yet. Save one in the tool picker."
+msgstr ""
+
+#. TRANSLATORS: a short toast (about 1700 px at 44 px in bold) after a key, a controller's button or a gesture
+#. picked the Spray's next pattern; %s is its name as the Spray's card writes it under its swatch (Mist, Rings).
+#: rust/src/editor.rs
+#, c-format
+msgid "Spray: %s"
+msgstr ""
+
+#. TRANSLATORS: Settings' Pen category row that opens the Gray ink choices, with the one in use
+#. ("Gray ink: Dots"): how the pencils and the other gray strokes are drawn on the screen. About
+#. 1000 px at 44 px with the longest choice.
+#: rust/src/editor.rs rust/src/library.rs
+#, c-format
+msgid "Gray ink: %s"
+msgstr ""
+
 #. TRANSLATORS: the title of the keyboard that renames a saved pen (the tool picker's Rename while one is
 #. held); about 1500 px at 44 px.
 #: rust/src/editor.rs
@@ -2607,47 +2781,6 @@ msgctxt "select"
 msgid "Done"
 msgstr ""
 
-#. TRANSLATORS: Select mode's bar, its second row of five buttons (Apply pen and the four turns, about 1360 px
-#. shared by the width each label needs; the labels at the size the tightest fits in, 44 px at most): turns
-#. the selection a quarter turn counterclockwise.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Rotate left"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, second row: turns the selection a quarter turn clockwise.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Rotate right"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, second row: mirrors the selection left to right.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Flip horizontal"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, second row: mirrors the selection top to bottom.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Flip vertical"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, the first button of its second row (about 220 px at 44 px): the selected
-#. ink takes the pen in use (its tool, tip, width, darkness and grain), each stroke staying where it is.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Apply pen"
-msgstr ""
-
-#. TRANSLATORS: Select mode's bar, the second button of its second row (about 260 px at 44 px, shared with
-#. Apply pen and the turns as they are): saves a copy of the selected ink into the sticker library (the
-#. Stickers sheet of the tool picker), to place again on any page.
-#: rust/src/editor/select.rs
-msgctxt "select"
-msgid "Save sticker"
-msgstr ""
-
 #. TRANSLATORS: Select mode's bar (a button, about 360 px at 44 px): the lasso cuts the strokes it
 #. crosses along its line and takes only the ink inside it. Tapped, it goes back to whole strokes.
 #: rust/src/editor/select.rs
@@ -2716,14 +2849,6 @@ msgstr ""
 #. TRANSLATORS: a toast: Copy or Cut in Select mode could not write the clipboard file.
 #: rust/src/editor/select.rs
 msgid "Couldn't write clipboard."
-msgstr ""
-
-#. TRANSLATORS: a toast after Save sticker in Select mode, when the selection had links (about 1700 px
-#. at 44 px in bold, or two lines): %s is the sticker's name ("Sticker 3"); a sticker keeps the ink
-#. alone, and its links stay where they are on the page.
-#: rust/src/editor/select.rs
-#, c-format
-msgid "Saved to Stickers as \"%s\", without its links."
 msgstr ""
 
 #. TRANSLATORS: a toast: Paste found no clipboard it could read.
@@ -2873,7 +2998,7 @@ msgstr ""
 
 #. TRANSLATORS: the share index, after Cancel on the Kindle, no answer there for two minutes, or a PDF the Kindle
 #. did not take; also a toast on the Kindle when its question went without an answer.
-#: rust/src/httpd.rs rust/src/share.rs
+#: rust/src/httpd.rs rust/src/linkui.rs rust/src/share.rs
 msgid "Not imported."
 msgstr ""
 
@@ -3315,31 +3440,6 @@ msgstr ""
 msgid "Two computers are watching already."
 msgstr ""
 
-#. TRANSLATORS: the answer to a computer asking for the link while the Kindle's Settings >
-#. Link to Napture is off.
-#: rust/src/httpd.rs
-msgid "Link to Napture is off."
-msgstr ""
-
-#. TRANSLATORS: the answer to a browser that asked for the Kindle by another name than its
-#. address (as a page on another site would).
-#: rust/src/httpd.rs
-msgid "use the address shown on the Kindle"
-msgstr ""
-
-#: rust/src/httpd.rs
-msgid "bad pairing request"
-msgstr ""
-
-#. TRANSLATORS: the answer to a code that did not match (or a pairing that expired).
-#: rust/src/httpd.rs
-msgid "wrong code"
-msgstr ""
-
-#: rust/src/httpd.rs
-msgid "no such notebook"
-msgstr ""
-
 #. TRANSLATORS: Settings' General category row: opens Share over Wi-Fi's sheet (its trusted network switch
 #. and the browsers paired with Share). The Share screen's title too.
 #: rust/src/httpd.rs rust/src/library.rs rust/src/settingsmenu.rs
@@ -3357,6 +3457,16 @@ msgstr ""
 #. keeps the server up: the Share screen must be open for those.
 #: rust/src/httpd.rs
 msgid "Open Share on the Kindle to download."
+msgstr ""
+
+#: rust/src/httpd.rs
+msgid "no such notebook"
+msgstr ""
+
+#. TRANSLATORS: the answer to a browser that asked for the Kindle by another name than its
+#. address (as a page on another site would).
+#: rust/src/httpd.rs
+msgid "use the address shown on the Kindle"
 msgstr ""
 
 #. TRANSLATORS: the keyboard's named keys, in bold at 44 px: shift (250 px wide), delete
@@ -3500,7 +3610,8 @@ msgid "Sort"
 msgstr ""
 
 #. TRANSLATORS: the home's search found nothing, above the hint under it.
-#: rust/src/library.rs
+#. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
+#: rust/src/library.rs rust/src/textnote.rs
 msgid "No matches"
 msgstr ""
 
@@ -4473,12 +4584,19 @@ msgstr ""
 msgid "Ink edges: %s"
 msgstr ""
 
-#. TRANSLATORS: Settings' Pen category row that opens the Gray ink choices, with the one in use
-#. ("Gray ink: Dots"): how the pencils and the other gray strokes are drawn on the screen. About
-#. 1000 px at 44 px with the longest choice.
+#. TRANSLATORS: Settings' General category row with a switch (Link to Napture; Napture is a desktop
+#. app, its name is not translated), once after the update that changed how computers pair: each
+#. computer paired before has to pair again. Goes once the row or Pair a computer is used. About
+#. 1100 px at 44 px.
 #: rust/src/library.rs
-#, c-format
-msgid "Gray ink: %s"
+msgid "Link to Napture: pair computers again"
+msgstr ""
+
+#. TRANSLATORS: Settings' General category row with a switch: keeps the share server up for the
+#. computers paired through Napture (a desktop app; the name is not translated), without the Share
+#. screen.
+#: rust/src/library.rs
+msgid "Link to Napture"
 msgstr ""
 
 #: rust/src/library.rs
@@ -4841,12 +4959,6 @@ msgstr ""
 msgid "Ink edges"
 msgstr ""
 
-#. TRANSLATORS: the title of the list of how the pencils and the other gray strokes are drawn (Settings >
-#. Pen): Smooth or Dots.
-#: rust/src/library.rs
-msgid "Gray ink"
-msgstr ""
-
 #: rust/src/library.rs
 msgid "Kindle"
 msgstr ""
@@ -5030,16 +5142,6 @@ msgstr ""
 msgid "Home folder not found."
 msgstr ""
 
-#: rust/src/link.rs
-msgid "Napture link code:"
-msgstr ""
-
-#. TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
-#. ("Linked to lucbook").
-#: rust/src/link.rs
-msgid "Linked to"
-msgstr ""
-
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
 #. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
 #: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs
@@ -5184,6 +5286,225 @@ msgstr ""
 #. 700 px): its rows act on all of them; one is changed alone by holding it on the page.
 #: rust/src/linkcard.rs
 msgid "To change one, hold it on the page."
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
+#. Kindle and the day it last reached it (dates as 2026-12-08). About 1000 px at 36 px.
+#: rust/src/linkui.rs
+#, c-format
+msgid "Paired %s, last seen %s"
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
+#. Kindle (as 2026-12-08); it has not reached the Kindle since.
+#: rust/src/linkui.rs
+#, c-format
+msgid "Paired %s"
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it last reached
+#. this Kindle (as 2026-12-08).
+#: rust/src/linkui.rs
+#, c-format
+msgid "Last seen %s"
+msgstr ""
+
+#. TRANSLATORS: the pairing card after Cancel on the Kindle.
+#: rust/src/linkui.rs
+msgid "Pairing cancelled."
+msgstr ""
+
+#. TRANSLATORS: the pairing card after the computer cancelled the pairing (Napture's Cancel).
+#: rust/src/linkui.rs
+msgid "The computer cancelled the pairing."
+msgstr ""
+
+#. TRANSLATORS: the pairing card when the two sides' checks of the pairing did not agree: nothing was paired.
+#. Up to three lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid ""
+"The pairing did not check out, so nothing was paired. Open Pair a computer "
+"to try again."
+msgstr ""
+
+#. TRANSLATORS: the pairing card once its two minutes passed without a pairing.
+#: rust/src/linkui.rs
+msgid "The time to pair ran out. Open Pair a computer to try again."
+msgstr ""
+
+#. TRANSLATORS: the pairing card when a second computer asked to pair during the attempt: nothing was paired.
+#: rust/src/linkui.rs
+msgid ""
+"Another computer asked to pair at the same time, so nothing was paired. Try "
+"again."
+msgstr ""
+
+#. TRANSLATORS: the pairing card when this Kindle could not save the pairing (its storage).
+#: rust/src/linkui.rs
+msgid "This Kindle could not save the pairing. Try again."
+msgstr ""
+
+#: rust/src/linkui.rs
+msgid "This pairing has ended. Open Pair a computer again to pair."
+msgstr ""
+
+#. TRANSLATORS: the pairing card (Settings > Pair a computer) while it waits for a computer. Napture is the
+#. desktop app's name. Up to four lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid ""
+"On your computer, open Napture and pair with this Kindle. A number shows "
+"here and on the computer."
+msgstr ""
+
+#. TRANSLATORS: the pairing card over the six-digit number shown big under it; %s is the computer's name as it
+#. calls itself. Confirm pairs the two. Up to three lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+#, c-format
+msgid "Pair with %s? Confirm only if the computer shows the same number."
+msgstr ""
+
+#. TRANSLATORS: the pairing card after Confirm on the Kindle, while it waits for Confirm on the computer.
+#: rust/src/linkui.rs
+msgid "Confirmed on this Kindle. Now confirm on the computer."
+msgstr ""
+
+#. TRANSLATORS: the pairing card once a computer paired; %s is the computer's name as it calls itself.
+#: rust/src/linkui.rs
+#, c-format
+msgid "Paired with %s."
+msgstr ""
+
+#. TRANSLATORS: Settings' General category row under Link to Napture: opens the card on which this Kindle pairs
+#. with a computer running Napture (both show a number to compare). About 1100 px at 44 px.
+#: rust/src/linkui.rs rust/src/settingsmenu.rs
+msgid "Pair a computer"
+msgstr ""
+
+#. TRANSLATORS: the pairing card's button that pairs this Kindle with the computer whose number is
+#. shown. About 600 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "Confirm"
+msgstr ""
+
+#. TRANSLATORS: Settings' General category row under Pair a computer: opens the list of the computers paired
+#. through Napture, where each can be forgotten. About 1100 px at 44 px.
+#: rust/src/linkui.rs rust/src/settingsmenu.rs
+msgid "Paired computers"
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers with no computer paired. Up to two lines of about 1500 px at
+#. 44 px.
+#: rust/src/linkui.rs
+msgid "No computer is paired. Pair one with Pair a computer."
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the button on a computer's row that forgets it: it has to
+#. pair again to reach this Kindle. One word, about 200 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "Forget"
+msgstr ""
+
+#. TRANSLATORS: Settings > Paired computers, the button that forgets every paired computer at once
+#. (it asks first).
+#: rust/src/linkui.rs
+msgid "Forget all"
+msgstr ""
+
+#. TRANSLATORS: the question before Forget all forgets every computer paired through Napture.
+#: rust/src/linkui.rs
+msgid "Forget all paired computers?"
+msgstr ""
+
+#. TRANSLATORS: under Forget all's question: what it means. Up to two lines of about 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid "Each computer has to pair again to reach this Kindle."
+msgstr ""
+
+#. TRANSLATORS: the second answer to a PDF a paired computer offers: it is not sent. About 600 px at 44 px in
+#. bold.
+#: rust/src/linkui.rs
+msgid "Decline"
+msgstr ""
+
+#. TRANSLATORS: under the question to watch the screen: the computer can only look. Up to two lines of about
+#. 1500 px at 44 px.
+#: rust/src/linkui.rs
+msgid ""
+"It can only watch: it cannot write or tap. A mark at the top shows while it "
+"does."
+msgstr ""
+
+#. TRANSLATORS: the first answer to a paired computer's wish to watch the screen. About 600 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "Allow"
+msgstr ""
+
+#. TRANSLATORS: the second answer to a paired computer's wish to watch the screen. About 600 px at 44 px in
+#. bold.
+#: rust/src/linkui.rs
+msgid "Don't allow"
+msgstr ""
+
+#. TRANSLATORS: the question when a computer paired through Napture offers a PDF: the computer's name, then the
+#. file's name (cut short with "..." when long). Import puts it in the Library; Decline refuses it. Up to three
+#. lines of about 1500 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, c-format
+msgid "%s wants to send \"%s\". Import it?"
+msgstr ""
+
+#. TRANSLATORS: the question when a computer paired through Napture asks to show this screen live (Live view); %s
+#. is the computer's name. Up to two lines of about 1500 px at 44 px in bold.
+#: rust/src/linkui.rs
+#, c-format
+msgid "%s wants to watch this screen"
+msgstr ""
+
+#. TRANSLATORS: the mark at the top of the screen while a computer paired through Napture watches it (Live view);
+#. %s is the computer's name. About 900 px at 44 px in bold, the name included.
+#: rust/src/linkui.rs
+#, c-format
+msgid "%s is watching"
+msgstr ""
+
+#. TRANSLATORS: the button on the watching mark that ends the computer's Live view at once. One word, about 200 px
+#. at 44 px in bold.
+#. TRANSLATORS: Live view's pairing card: turns Live view off.
+#: rust/src/linkui.rs rust/src/share.rs
+msgid "Stop"
+msgstr ""
+
+#. TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in
+#. bold.
+#: rust/src/linkui.rs
+msgid "Turn on Link to Napture first."
+msgstr ""
+
+#. TRANSLATORS: a toast: Settings > Pair a computer while 8 computers are paired, the most there can be.
+#. About 1700 px at 44 px in bold.
+#: rust/src/linkui.rs
+msgid "8 computers are paired. Forget one first."
+msgstr ""
+
+#. TRANSLATORS: a toast: the pairing card could not open (this Kindle cannot keep a pairing now).
+#: rust/src/linkui.rs
+msgid "Couldn't open the pairing card."
+msgstr ""
+
+#. TRANSLATORS: a toast: a PDF a paired computer was sending did not arrive whole; nothing was imported.
+#: rust/src/linkui.rs
+msgid "The PDF did not arrive whole. Nothing was imported."
+msgstr ""
+
+#. TRANSLATORS: a toast after Forget on Settings > Paired computers; %s is the computer's name.
+#: rust/src/linkui.rs
+#, c-format
+msgid "Forgot %s."
+msgstr ""
+
+#. TRANSLATORS: a toast after Forget all on Settings > Paired computers.
+#: rust/src/linkui.rs
+msgid "Every paired computer is forgotten."
 msgstr ""
 
 #. TRANSLATORS: the Graph's view button says which view it shows, "View: All" or "View: Adjacent" (with
@@ -6305,7 +6626,7 @@ msgid "Custom"
 msgstr ""
 
 #. TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
-#. the editor (the piece is kept for its next opening while Grimoire runs).
+#. the editor (the piece is kept, as a draft, for its next opening).
 #: rust/src/pixelart.rs
 msgctxt "pixel"
 msgid "Close"
@@ -6485,13 +6806,6 @@ msgctxt "panel"
 msgid "Saved pens"
 msgstr ""
 
-#. TRANSLATORS: the tool picker's button that saves the pen in use (its tool, pen feel and ink) under a name, to
-#. pick again later; beside a plus. 116 px at 34 px, the button widens for a longer word (to half the picker).
-#: rust/src/savedpens.rs
-msgctxt "panel"
-msgid "Save pen"
-msgstr ""
-
 #. TRANSLATORS: Settings' Pen category, the row that opens the pen button's choices, with the
 #. choice in use: "Pen button: Nothing".
 #: rust/src/settingsmenu.rs
@@ -6640,12 +6954,6 @@ msgstr ""
 msgid "General"
 msgstr ""
 
-#. TRANSLATORS: Settings' General category row: keeps the share server up for a computer
-#. paired through Napture, without the Share screen.
-#: rust/src/settingsmenu.rs
-msgid "Link to Napture"
-msgstr ""
-
 #. TRANSLATORS: Settings' General category row: imports the notebooks of the Kindle's own notebook app.
 #. (last, so the rows above it keep their places)
 #: rust/src/settingsmenu.rs
@@ -6780,11 +7088,6 @@ msgstr ""
 
 #: rust/src/share.rs
 msgid "Is another app using the port? Try again."
-msgstr ""
-
-#. TRANSLATORS: Live view's pairing card: turns Live view off.
-#: rust/src/share.rs
-msgid "Stop"
 msgstr ""
 
 #. TRANSLATORS: the question on the Kindle's Share screen when a PDF was sent from its page in a browser: its
@@ -6942,6 +7245,14 @@ msgstr ""
 #: rust/src/textnote.rs
 msgctxt "keyboard"
 msgid "Line"
+msgstr ""
+
+#. TRANSLATORS: the label at the left of the on-screen keyboard's text line while it finds text in a text note
+#. (Ctrl+F): what is typed there is found in the note, Done (or Enter) goes to the next match (keep it short:
+#. about 200 px at 44 px in bold).
+#: rust/src/textnote.rs
+msgctxt "keyboard"
+msgid "Find"
 msgstr ""
 
 #. TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
