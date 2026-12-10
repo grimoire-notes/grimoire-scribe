@@ -530,11 +530,14 @@ a small link mark where the user sees it outside Settings, so that a session nob
 ### 6.5 Secrets in memory and in child processes
 
 - All link secrets (every peer's LTK, every session's keys, half-open sessions' keys, an open card's `k_K` and
-  `N_K`) live in one structure, never cloned, with keys zeroed when they go.
+  `N_K`) live in one structure, never cloned, with keys zeroed when they go. The hash and HMAC states that derive
+  them are zeroed when they go as well.
 - **Every child process that forks without exec wipes them as its first act** (`link::wipe_in_child(keep)`): a
   render child keeps only the one sealer of its answer; a Live view viewer child keeps nothing (Live view is not
   sealed in this version); a background job child keeps nothing. A child that execs does so at once, before any
-  other work.
+  other work. The wipe also zeroes the unused stack below the child's frame (copies the parent's calls left
+  there), and a child that finds the link's or the server's state held as it forked, so that no wipe can be sure,
+  exits at once.
 - `LinkSealer` is neither `Clone` nor `Copy`. The parent drops its `LinkRender` (and so its sealer) right after a
   fork succeeds. If the fork fails, the parent renders nothing in the main process: it seals the error `busy`
   itself and answers. A render that times out in the parent closes its connection and never seals.

@@ -748,6 +748,7 @@ pub fn server_due(now: u32) -> bool {
 pub fn wipe_in_child(keep: Keep) {
     // (a render child's sealer is its own, out of every table: Keep says so, and nothing here touches it)
     let _ = keep;
+    scrub_stack();
     {
         let mut guard = match link_cell().try_lock() {
             Ok(g) => g,
@@ -765,6 +766,15 @@ pub fn wipe_in_child(keep: Keep) {
         }
     }
     crate::httpd::link_wipe_in_child();
+}
+
+/// The dead stack below the child's first frames, zeroed: copies of secrets the parent's deeper calls left there (a
+/// key X25519 took by value, a hash's state) are not inherited by a child that forks without exec (section 6.5).
+#[inline(never)]
+fn scrub_stack() {
+    let mut pad = [0u8; 64 * 1024];
+    crate::linkwire::wipe(&mut pad);
+    std::hint::black_box(&pad);
 }
 
 /// Whether the session behind a tag is still live. httpd checks it on every poll for every connection, held answer,

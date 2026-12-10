@@ -2952,7 +2952,9 @@ fn link_sessions_check(all: bool) {
 /// so does the Live view token. A render child holds its own job apart (serve_in_child took it out of its slot).
 pub(crate) fn link_wipe_in_child() {
     S.with(|cell| {
-        let Ok(mut s) = cell.try_borrow_mut() else { return };
+        // (the server's state held as this process forked: no wipe can be sure, so the child goes now, as link.rs's)
+        // SAFETY: _exit in the forked child, which owns nothing that needs flushing.
+        let Ok(mut s) = cell.try_borrow_mut() else { unsafe { libc::_exit(127) } };
         for k in s.cl.iter_mut() {
             k.link_render = None;
         }
@@ -3375,6 +3377,8 @@ fn scan_request_line(req: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 fn serve_in_child(c: usize, t: &Target) -> ! {
     // (a paired computer's render: its job and sealer leave the slot before the wipe, which zeroes every other one)
     let job = with(|s| s.cl[c].link_render.take());
+    // (the wipe is the child's first act, section 6.5: child_caps_apply's again below changes nothing)
+    crate::link::wipe_in_child(crate::link::Keep::Nothing);
     work_pump_set(None); // the pens are Grimoire's to read (common.h), never a child's
     input_forget_signal_pipe(); // (its numbers are closed below, and the render's files take them)
     let keep = with(|s| s.cl[c].fd);
