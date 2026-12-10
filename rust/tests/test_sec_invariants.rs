@@ -811,6 +811,47 @@ fn the_docs_no_longer_say_what_the_code_does_not() {
     none_failed(&fails, "the documents and comments");
 }
 
+// Files in the Kindle's documents folder (2.4, issue #484). A text note writes its file by an absolute path, outside the
+// walk (textnote_save_now), so the sentence that Files never changes what a file in documents holds stands on a note
+// opened from there being read only: can_edit (Grimoire's own folders only), Files' editable, and the two places it
+// opens a note with it, which are all the places it opens one. A write in documents reaches none of Grimoire's own
+// folders by another path: write_dir walks with them refused by identity (the walk's own check), each write's folder
+// is opened by it (rename, trash, and the two restores), and own_item refuses the item that is one of them or holds
+// Grimoire's folder. And the zone is the Kindle's layout's alone (kindle_documents). Each held whole, with the
+// sentence that stands on it: the day one changes, it fails here until the sentence is read again and follows.
+#[test]
+fn files_in_documents_are_told_as_they_are() {
+    let mut fails = Vec::new();
+    const CAN_EDIT: &str = r#"pub fn can_edit(&self, p: &StoragePath) -> bool { self.own_zone(p).is_some() }"#;
+    const EDITABLE: &str = r#"fn editable(&self, r: &Row) -> bool { self.writable(r) && self.storage.as_ref().is_some_and(|st| st.can_edit(&r.path)) }"#;
+    const WRITE_DIR: &str = r#"fn write_dir(&self, folder: &StoragePath, zone: &str) -> Result<OwnedFd, FsErr> { self.walk(folder, false, zone == "documents") }"#;
+    const OWN_ITEM: &str = r#"fn own_item(&self, zone: &str, st: &FsStat) -> bool { zone == "documents" && (self.own.contains(&(st.dev, st.ino)) || self.above.contains(&(st.dev, st.ino))) }"#;
+    const KINDLE_DOCUMENTS: &str = r#"fn kindle_documents() -> bool { #[cfg(feature = "kindle")] { true } #[cfg(not(feature = "kindle"))] { std::env::var_os("GRIMOIRE_PLACE_DOCUMENTS").is_none() } }"#;
+    let holds = "never changes what a file there holds (a text note opened from documents is read only)";
+    told_on_code(&mut fails, DESIGN, holds, FSVIEW, "pub fn can_edit(", CAN_EDIT);
+    told_on_code(&mut fails, DESIGN, holds, BROWSER, "fn editable(", EDITABLE);
+    told_on(&mut fails, DESIGN, holds, BROWSER, "let w = self.editable(&row); return BrowserResult::OpenText(row.path.clone(), w);");
+    told_on(&mut fails, DESIGN, holds, BROWSER, "let w = self.editable(&r); return BrowserResult::OpenText(path, w);");
+    let opens = code(BROWSER).matches("return BrowserResult::OpenText(").count();
+    if opens != 2 {
+        fails.push(format!("{} opens a text note in {opens} places, not the two held here: the sentence is to follow", BROWSER.0));
+    }
+    let identity = "A path in `documents` is walked with Grimoire's own folders refused by identity";
+    told_on_code(&mut fails, DESIGN, identity, FSVIEW, "fn write_dir(", WRITE_DIR);
+    told_on_code(&mut fails, DESIGN, identity, FSVIEW, "fn own_item(", OWN_ITEM);
+    told_on(&mut fails, DESIGN, identity, FSVIEW, "if own && self.own.iter().any(|&o| Some(o) == id) { return Err(FsErr::Refused); }");
+    let walked = code(FSVIEW).matches("self.write_dir(&folder, zone)").count();
+    if walked != 4 || code(FSVIEW).contains("self.open_dir(&folder, false)") {
+        fails.push(format!("{}'s writes open their folder by write_dir {walked} times, not the four held here: the sentence is to follow", FSVIEW.0));
+    }
+    told_on(&mut fails, DESIGN, identity, FSVIEW, "if self.own_item(zone, &now) { return Err(FsWriteErr::Refused); }");
+    told_on(&mut fails, DESIGN, identity, FSVIEW, "now.dev != self.dev || self.own_item(zone, &now) { return Err(FsWriteErr::Refused); }");
+    let layout = "Documents is written on the Kindle's layout only";
+    told_on_code(&mut fails, DESIGN, layout, FSVIEW, "fn kindle_documents(", KINDLE_DOCUMENTS);
+    told_on(&mut fails, DESIGN, layout, FSVIEW, "kindle_docs: kindle_documents(),");
+    none_failed(&fails, "Files in documents");
+}
+
 // Add a font... and Add to fonts (2.2, issue #161): a font file copied into grimoire/fonts by the copy job is no
 // font until its check has passed. The sentences that say what keeps a copy from being taken for a font stand on
 // the code that does it: the temporary name's form (bgwork_copy.rs) and the scan's refusal of a dot-name
@@ -858,7 +899,7 @@ fn a_font_added_from_a_file_is_told_as_it_is() {
     const ZONE_OF: &str = r#"fn zone_of(grimoire: Option<&StoragePath>, p: &StoragePath, pick: bool) -> FsZone { let comps: Vec<&[u8]> = p.components().collect(); if comps.iter().any(|n| part_refused(n)) { return FsZone::Refused; } if comps.first().is_some_and(|n| is_system(n)) { return FsZone::Refused; } if let Some(g) = grimoire { let gc: Vec<&[u8]> = g.components().collect(); if !gc.is_empty() && comps.len() > gc.len() && gc.iter().zip(&comps).all(|(a, b)| eq_nocase(a, b)) { let n = comps[gc.len()]; if OWN_REFUSED.iter().any(|s| eq_nocase(n, s)) || (pick && OWN_NOT_PICKED.iter().any(|s| eq_nocase(n, s))) { return FsZone::Refused; } if OWN_WRITABLE.iter().any(|s| eq_nocase(n, s)) { return FsZone::Writable; } if comps.len() == gc.len() + 1 && n.len() >= 4 && eq_nocase(&n[n.len() - 4..], b".ini") { return FsZone::Refused; } } } FsZone::ReadOnly }"#;
     const WRITE_ZONE: &str = r#"fn write_zone(&self, p: &StoragePath) -> Option<&'static str> { self.own_zone(p).or_else(|| self.documents_zone(p)) }"#;
     const OWN_ZONE: &str = r#"fn own_zone(&self, p: &StoragePath) -> Option<&'static str> { let g = self.grimoire.as_ref()?; if zone_of(Some(g), p, false) != FsZone::Writable { return None; } let gl = g.components().count(); let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < gl + 2 || (comps.len() == gl + 2 && eq_nocase(comps[gl], b"import") && eq_nocase(comps[gl + 1], b"done")) { return None; } ["import", "templates", "photos", "fonts", "stickers", "notes"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes())) }"#;
-    const DOCUMENTS_ZONE: &str = r#"fn documents_zone(&self, p: &StoragePath) -> Option<&'static str> { if zone_of(self.grimoire.as_ref(), p, false) == FsZone::Refused { return None; } let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < 2 || !eq_nocase(comps[0], DOCUMENTS) || (comps.len() == 2 && KINDLE_KEPT.iter().any(|k| eq_nocase(comps[1], k))) { return None; } if let Some(g) = self.grimoire.as_ref() { let gc: Vec<&[u8]> = g.components().collect(); if !gc.is_empty() && comps.len() >= gc.len() && gc.iter().zip(&comps).all(|(a, b)| eq_nocase(a, b)) { return None; } } Some("documents") }"#;
+    const DOCUMENTS_ZONE: &str = r#"fn documents_zone(&self, p: &StoragePath) -> Option<&'static str> { if !self.kindle_docs || zone_of(self.grimoire.as_ref(), p, false) == FsZone::Refused { return None; } let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < 2 || !eq_nocase(comps[0], DOCUMENTS) || (comps.len() == 2 && KINDLE_KEPT.iter().any(|k| eq_nocase(comps[1], k))) { return None; } if self.grimoire.as_ref().is_some_and(|g| !g.as_bytes().is_empty() && related(p.as_bytes(), g.as_bytes())) { return None; } Some("documents") }"#;
     const PART_REFUSED: &str = r#"pub(crate) fn part_refused(n: &[u8]) -> bool { n.first() == Some(&b'.') || matches!(n.last(), Some(b'.' | b' ')) || (n.len() >= 4 && eq_nocase(&n[n.len() - 4..], b".sdr")) }"#;
     let read_only = "**The Kindle's fonts folder is read only**, as every folder outside Grimoire's own and the Kindle's documents is";
     told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn zone_of(", ZONE_OF);

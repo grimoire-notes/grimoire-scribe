@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.4.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 15:13-0600\n"
+"POT-Creation-Date: 2026-12-10 16:17-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1660,8 +1660,8 @@ msgstr ""
 
 #. TRANSLATORS: a line on a folder's card in Files, above Cancel, where the card has no Rename and Delete:
 #. the folder is one the Kindle itself uses (its documents folder, and the dictionaries and Downloads folders
-#. in it), so Files never deletes or renames it; what is inside it can be. One or two lines of about 930 px
-#. at 34 px.
+#. in it), so Files never deletes or renames it; what is inside it can be. (A file at one of those names in
+#. documents has this line too.) One or two lines of about 930 px at 34 px.
 #: rust/src/browser.rs
 msgid "Files does not delete a folder the Kindle uses."
 msgstr ""

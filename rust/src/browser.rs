@@ -2456,11 +2456,11 @@ impl Browser {
             return None;
         }
         let st = self.storage.as_ref()?;
-        if r.kind == RowKind::Dir && crate::fsview::fsview_kindle_folder(&r.path) {
+        if st.kindle_folder(&r.path) {
             // TRANSLATORS: a line on a folder's card in Files, above Cancel, where the card has no Rename and Delete:
             // the folder is one the Kindle itself uses (its documents folder, and the dictionaries and Downloads folders
-            // in it), so Files never deletes or renames it; what is inside it can be. One or two lines of about 930 px
-            // at 34 px.
+            // in it), so Files never deletes or renames it; what is inside it can be. (A file at one of those names in
+            // documents has this line too.) One or two lines of about 930 px at 34 px.
             return Some(tr("Files does not delete a folder the Kindle uses."));
         }
         let own = r.kind == RowKind::Dir
@@ -7854,6 +7854,44 @@ mod tests {
 
     // The place hooks (GRIMOIRE_PLACE_*, off the Kindle) set for one test, under its storage's lock, and unset again
     // as it ends, passed or failed.
+    // The Kindle's folders by name (2.4, issue #484, review): a file at one of their names in documents is refused as the
+    // folder would be, and says so. On a storage that names its own Documents place (GRIMOIRE_PLACE_DOCUMENTS set: a
+    // port), documents and that place stay read only, and no card says the Kindle uses them.
+    #[test]
+    fn the_kindles_folders_are_the_kindles_layout_only() {
+        let (base, _g) = storage("kindlelayout");
+        for d in ["documents/Books", "Document/Mine"] {
+            std::fs::create_dir_all(format!("{base}/{d}")).unwrap();
+        }
+        std::fs::write(format!("{base}/documents/dictionaries"), b"a file").unwrap();
+        i18n_set("en");
+        let kindle = Some("Files does not delete a folder the Kindle uses.");
+        let only = Some("Files deletes only in Documents and in Grimoire's folders for your files.");
+        let why = |b: &mut Browser, name: &str| -> (bool, Option<&'static str>) {
+            let i = b.rows.iter().position(|r| r.name == name).unwrap_or_else(|| panic!("{name}"));
+            (b.writable(&b.rows[i]), b.card_why(&b.rows[i]))
+        };
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, show: 1, ..Default::default() }));
+        assert!(b.go(sp("documents")));
+        assert_eq!(why(&mut b, "dictionaries"), (false, kindle));
+        assert_eq!(why(&mut b, "Books"), (true, None));
+        b.close();
+        let vars = PlaceVars::set(&[("GRIMOIRE_PLACE_DOCUMENTS", "Document")]);
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, show: 1, ..Default::default() }));
+        assert!(b.go(StoragePath::root()));
+        assert_eq!(why(&mut b, "documents"), (false, only));
+        assert_eq!(why(&mut b, "Document"), (false, only));
+        assert!(b.go(sp("documents")));
+        assert_eq!(why(&mut b, "Books"), (false, only));
+        assert_eq!(why(&mut b, "dictionaries"), (false, only));
+        assert!(b.go(sp("Document")));
+        assert_eq!(why(&mut b, "Mine"), (false, only));
+        b.close();
+        drop(vars);
+    }
+
     struct PlaceVars;
 
     impl PlaceVars {

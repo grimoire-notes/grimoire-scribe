@@ -5,10 +5,10 @@
 # A book in the Kindle's documents folder and its sidecar (2.4, issue #484). A book's card there offers Rename and
 # Delete. Delete moves the book to the trash and its sidecar (Dune.sdr beside Dune.pdf, which Files does not list)
 # with it; the Trash place lists the book alone, and Restore puts both back ("Restored to documents/Books."). Where
-# the sidecar's name is taken when the book goes back (a folder moved there meanwhile), the book goes back alone with
-# the same toast, and the trash keeps the sidecar, listed by its own name, until its name is free: its Restore then
-# puts it back. Rename renames both (Dune2.pdf, Dune2.sdr). A sidecar that another book of the stem shares
-# (Shared.sdr, of Shared.pdf and Shared.txt) stays with the book left.
+# the sidecar's name is taken when the book goes back (a folder moved there meanwhile, which Files does not list),
+# the pair goes back together, with the same toast, at the first name free for both (Emma 2.pdf, Emma 2.sdr), and
+# the folder there stays as it was. Rename renames both (Dune2.pdf, Dune2.sdr). A sidecar that another book of the
+# stem shares (Shared.sdr, of Shared.pdf and Shared.txt) stays with the book left.
 # Keys (portrait, the Library's keyboard): the digit 2 at 310 1725, Done 1685 2365.
 # rust-only
 wait 300
@@ -53,7 +53,7 @@ expect storage.names.documents/Books is Dune.pdf|Dune.sdr|Emma.pdf|Emma.sdr|Note
 expect storage.names.documents/Books/Dune.sdr is metadata.pdf.lua
 expect storage.names.grimoire/trash is
 shot 02-restored
-# the sidecar's name taken when the book goes back: the book alone, the sidecar kept in the trash
+# the sidecar's name taken when the book goes back: the pair back together, numbered
 tap library files.crumb.1
 wait 300
 tap library files.item.documents
@@ -78,22 +78,13 @@ wait 300
 tap library files.card.restore
 wait 300
 expect toast is Restored to documents/Books.
-waitfor files.row.1 is Emma.sdr
-expect files.rows is 1
-expect storage.exists.documents/Books/Emma.pdf is 1
-expect storage.names.documents/Books/Emma.sdr is
-shot 03-book-back-alone
-storage move documents/Books/Emma.sdr documents/Spare
-waitfor toast is
-tap library files.row.1
-wait 300
-expect files.card is trashed
-tap library files.card.restore
-wait 300
-expect toast is Restored to documents/Books.
 expect files.rows is 0
-expect storage.names.documents/Books/Emma.sdr is metadata.pdf.lua
+expect storage.names.documents/Books is Dune.pdf|Dune.sdr|Emma 2.pdf|Emma 2.sdr|Emma.sdr|Notes.txt|Shared.pdf|Shared.sdr|Shared.txt
+expect storage.exists.documents/Books/Emma.pdf is 0
+expect storage.names.documents/Books/Emma.sdr is
 expect storage.names.grimoire/trash is
+shot 03-pair-back-numbered
+storage move documents/Books/Emma.sdr documents/Spare
 # Rename renames both
 tap library files.crumb.1
 wait 300
@@ -112,7 +103,7 @@ expect files.text is Dune2.pdf
 tap 1685 2365
 wait 300
 expect files.keyboard is 0
-expect storage.names.documents/Books is Dune2.pdf|Dune2.sdr|Emma.pdf|Emma.sdr|Notes.txt|Shared.pdf|Shared.sdr|Shared.txt
+expect storage.names.documents/Books is Dune2.pdf|Dune2.sdr|Emma 2.pdf|Emma 2.sdr|Notes.txt|Shared.pdf|Shared.sdr|Shared.txt
 expect storage.names.documents/Books/Dune2.sdr is metadata.pdf.lua
 shot 04-renamed
 # a sidecar two books share stays with the one left
@@ -123,5 +114,5 @@ wait 500
 tap library files.card.delete
 wait 300
 expect toast is Moved to grimoire/trash
-expect storage.names.documents/Books is Dune2.pdf|Dune2.sdr|Emma.pdf|Emma.sdr|Notes.txt|Shared.sdr|Shared.txt
+expect storage.names.documents/Books is Dune2.pdf|Dune2.sdr|Emma 2.pdf|Emma 2.sdr|Notes.txt|Shared.sdr|Shared.txt
 quit

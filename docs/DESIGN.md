@@ -3502,10 +3502,13 @@ are routed in `library.rs` as the Graph's are, and two fingers down does nothing
   Grimoire's folders for the user's files, and (2.4, issue #484) what is inside the Kindle's `documents` folder, at
   any depth, which it renames, moves to Grimoire's trash and puts back ("Files' storage writes", below). It never
   writes `documents` itself nor the Kindle's `dictionaries` and `Downloads` in it (by name, in any case: their
-  contents may be), never changes what a file there holds (a text note opened from documents is read only), and
-  never reaches Grimoire's notebooks, PDF copies or trash through documents. The rest of the storage stays read
-  only: the Kindle and its reader keep their own folders where they look for them, and what Grimoire does not need
-  to move it does not move. The Kindle's own library may still list a book deleted in Files until the Kindle next
+  contents may be), never changes what a file there holds (a text note opened from documents is read only), never
+  reaches Grimoire's notebooks, PDF copies or trash through documents, and never renames or trashes a folder that
+  Grimoire's folder is inside. Documents is written on the Kindle's layout only: the Kindle's build, and off the
+  Kindle while `GRIMOIRE_PLACE_DOCUMENTS` is unset (read once, as the storage opens). A port whose storage names its
+  own Documents place keeps it, and `documents`, read only until the port decides. The rest of the storage stays
+  read only: the Kindle and its reader keep their own folders where they look for them, and what Grimoire does not
+  need to move it does not move. The Kindle's own library may still list a book deleted in Files until the Kindle next
   refreshes its library: Grimoire does not change the Kindle's catalog. Every listing, stat and open is fsview's
   walk: no link at any
   component, one device, `grimoire/notebooks`, `PDFs` and `trash` refused by identity (so a path cased otherwise
@@ -3547,13 +3550,22 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   the zones refuse, nor the rest of the storage (read-only, D26).
   Since 2.4 (issue #484) one more zone, `documents` (`FsStorage::documents_zone`): what is inside the Kindle's
   `documents` folder at any depth, never `documents` itself nor `documents/dictionaries` and `documents/Downloads`
-  (`KINDLE_KEPT`, in any case: what is inside them may be), so no folder takes one of their names either. The
-  listing zones (`zone_of`) are as before; only the allow-list grew. A path in `documents` is walked with
-  Grimoire's own folders refused by identity (`FsStorage::own`: Grimoire's folder, `notebooks`, `PDFs` and
-  `trash`, by `st_dev` and `st_ino`), and the item itself is checked against them too (`own_item`), so a folder of
-  Grimoire's reached by another path (Grimoire's folder inside documents, a bind mount) is never renamed or
-  trashed as a book; where Grimoire's folder is inside documents its own folders keep their own rules. A text note
-  writes only in Grimoire's folders (`can_edit`): in documents Files moves files, never what they hold.
+  (`KINDLE_KEPT`, in any case: what is inside them may be), so no folder takes one of their names either; a file at
+  one of those names is refused too, and its card says the Kindle uses it. The zone exists on the Kindle's layout
+  only (`FsStorage::kindle_docs`, `kindle_documents`: off the Kindle, `GRIMOIRE_PLACE_DOCUMENTS` unset when the
+  storage opens), as does the Kindle folders' card line (`FsStorage::kindle_folder`). The listing zones (`zone_of`)
+  are as before; only the allow-list grew. Grimoire's folder, what is inside it and every folder it is inside are
+  out of the zone by name (`related`). A path in `documents` is walked with Grimoire's own folders refused by
+  identity (`FsStorage::own`: Grimoire's folder, `notebooks`, `PDFs` and `trash`, by `st_dev` and `st_ino`), and
+  the item itself is checked against them and against every folder Grimoire's folder is inside (`own_item`,
+  `FsStorage::above`), so a folder of Grimoire's reached by another path (a bind mount, or another spelling of its
+  name on a storage that takes two forms of an accented letter for one) is never renamed or trashed as a book;
+  where Grimoire's folder is inside documents its own folders keep their own rules. A text note writes only in
+  Grimoire's folders (`can_edit`, and Files opens a note with `editable`): in documents Files moves files, never
+  what they hold. A folder that is a mount point or holds one is never moved to the trash (the mount points under
+  it, from `/proc/self/mountinfo`, read at most 1 MiB, `mounts_under`), and Empty trash never reaches into a mount
+  point inside the trash, whatever its device (`trash_mounts`); where the mount points cannot be read (the Mac), the
+  device checks remain.
   A restore writes in one more place: a notebook's folder back into `grimoire/notebooks`, by its id, the folder
   known by its identity. Every path goes through the walk (no link at any component, one device), and the trash
   and the notebooks folder are checked by `st_dev` and `st_ino` against what `FsStorage::open` noted.
@@ -3567,12 +3579,25 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   device, not Grimoire's own, and no other entry of the folder has the stem (`Name.pdf` beside `Name.txt` share
   one, as KOReader keeps `metadata.<ext>.lua` per book in it): a shared one stays with the book left. The book is
   the act: when its sidecar cannot follow, the book still goes and the log says so. Rename where the new stem's
-  sidecar is there already renames the book and leaves the sidecar its name (nothing is replaced). A restore
-  where the sidecar's name is taken puts the book back and keeps the entry, with the sidecar and its record
-  (`Restored::Parted`): it is listed then by the sidecar's name (`trash_record` gives the record of what is left)
-  and goes back at that name only, once it is free. Files says nothing more than the book's toast; the entry left
-  in the Trash place is the sign. Cut off between the book and its sidecar (a crash), the book is in the trash and
-  the sidecar where it was, and Restore pairs them again (it renames the sidecar only when it is in the entry).
+  sidecar is there already renames the book and leaves the sidecar its name (nothing is replaced). Rename is the
+  book, then its sidecar, not one step: the log says the book went first ("a book took its new name: its sidecar
+  follows"), so a sidecar a crash left at the old stem is known by the line that does not follow. A change of case
+  only, on a storage that folds case, moves the sidecar through a dot-name of its own (`.New.sdr`), which no
+  listing shows. Each move of a sidecar checks it again (`move_sidecar`): it is renamed, then looked at where it
+  went, and anything swapped in at its name meanwhile (a link, another folder) goes back where it was; the book's
+  act goes on. A restore puts the pair back together, at the first name free for both: a name whose sidecar name is
+  taken in the folder (a lone sidecar of no book, which Files cannot list or free) is passed over as a taken name
+  is ("Name 2.pdf" with "Name 2.sdr"). Only another writer between that look and the move, or a failure, parts them
+  (`Restored::Parted`): the book is back, and the sidecar stays in the entry for that book as it came back, renamed
+  there to the stem of the book's name and the record written anew under the book's new path (`park_sidecar`,
+  `rewrite_record`: at a dot-name of the entry's, then renamed over the record). The entry is listed then by the
+  sidecar's name (`trash_record` gives the record of what is left) and goes back beside that book only, at that
+  name, once it is free; never at the old stem, beside a book that is not its own. When it cannot take that name in
+  the entry, the record is written without `with=` and the entry restores nothing (Empty trash and Delete for good
+  remove it). Files says nothing more than the book's toast; the entry left in the Trash place is the sign. An entry
+  that still holds anything once its item is back keeps its record (told as Parted), so no entry is ever left
+  without one. Cut off between the book and its sidecar (a crash), the book is in the trash and the sidecar where
+  it was, and Restore puts the book back beside it (it moves the sidecar only when it is in the entry).
 - **Never an overwrite.** Every rename is `renameat2(RENAME_NOREPLACE)` (by `syscall`, so no C library wrapper is
   needed). Where the storage refuses the flag or the kernel lacks the call (EINVAL, ENOSYS), and on the Mac, a
   look for the new name and then `renameat` would not do: Grimoire is not the only writer while it runs (files
@@ -3640,10 +3665,13 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
 - **Logs** (no names, docs/KINDLE.md): the zone a rename, trash or restore acted in, a notebook's id, a copy's
   size and time, the reason a copy was refused, an errno when a call failed, and once a session the fallback.
 - **Tests**: `fsview.rs`'s unit tests (the name rules, the trash's names, the record read strictly, what an import
-  holds), `bgjob.rs`'s (the jobs' paths), `bgwork_copy.rs`'s (the job's path), and
+  holds, a sidecar's name, the mount points of a mountinfo text), `bgjob.rs`'s (the jobs' paths), `bgwork_copy.rs`'s (the job's path), and
   `rust/tests/test_fsview_writes.rs` (every refusal of the allow-list, documents and its refusals with every check
-  of the walk and Grimoire's folder inside documents, a book's sidecar through trash, restore, rename, a rename
-  onto a sidecar there already, a shared one and a restore that parts them, a path with a line break, no replace with
+  of the walk and Grimoire's folder inside documents, two levels deep and by another spelling of its name, documents
+  read only with `GRIMOIRE_PLACE_DOCUMENTS` set, a book's sidecar through trash, restore, rename, a rename onto a
+  sidecar there already, a shared one, a pair back at the first stem free for both, a restore parted by another
+  writer (numbered and not) and a link swapped in at the sidecar on each move through `fsview_sidecar_seam`, a record
+  whose `with=` names a file, a path with a line break, no replace with
   renameat2's flag and with the fallback forced through `fsview_rename_fallback_force`, another writer at the
   name between the fallback's check and its rename through `fsview_rename_seam`, a case-only rename, a rename and
   a trash stopped half way through `fsview_stop_at`, the busy check through real queued jobs, trash and restore of
@@ -4002,8 +4030,9 @@ Templates and Photos sheets) offers none of it.
   in its notebook was never kept).
 - **Restore** (`FsStorage::restore`, after the check): a file or folder goes back where its record says, " 2" when its
   name is taken there: "Restored to %s." with its folder (a book with its sidecar, "Files' storage writes" above; one
-  whose sidecar's name was taken there says the same, and the folder is read again, so the entry left is listed by
-  the sidecar's name). A notebook (the name `store_delete` gives it, so the
+  whose sidecar's name is taken there goes back with it at the first name free for both; one whose sidecar another
+  writer took the name of meanwhile says the same, and the folder is read again, so the entry left is listed by the
+  sidecar's name). A notebook (the name `store_delete` gives it, so the
   Library's deletes come back too, or the record form) goes back to `notebooks/<id>`; then `store_restored` gives it "
   2", " 3"... when another notebook of its Library folder has its name (in any ASCII case: their PDF copies would be
   one file), keeping its modified time (it goes back to its place in the Library's order), and has the Graph's index
@@ -4039,7 +4068,7 @@ Templates and Photos sheets) offers none of it.
   and `files_18_delete_twice` (two taps at one place on the card's Delete, on a folder's card and a file's on a first
   row, upright and sideways: the question up and the item where it was; its Delete once it has been shown), and
   (2.4, issue #484) `files_64_documents_pair` (a book in documents deleted with its sidecar and restored, a restore
-  whose sidecar's name is taken and the sidecar's own restore after, Rename with the sidecar, a shared sidecar).
+  whose sidecar's name is taken, the pair back numbered, Rename with the sidecar, a shared sidecar).
   `test_sec_font_verdict.rs` has the renamed font's verdict: no new check, in Grimoire's own folder and in the cache,
   and at the app's next start.
 

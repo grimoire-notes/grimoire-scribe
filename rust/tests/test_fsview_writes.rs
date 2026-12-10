@@ -1047,7 +1047,8 @@ fn a_books_sidecar_goes_with_it() {
     check!(st.restore(&e1) == Ok(Restored::File(sp("documents/Books/new.epub"))));
     check!(st.restore(&e2) == Ok(Restored::File(sp("documents/Books/new.pdf"))));
     check!(names(&bk) == ["new.epub", "new.pdf", "new.sdr"]);
-    // its name taken where it goes back: the book alone, the entry told as the sidecar's until the name is free
+    // its sidecar's name taken where it goes back (a lone sidecar of no book there): the pair comes back together, at
+    // the first stem free for both, and the lone one is left as it was
     std::fs::write(format!("{bk}/Solo.txt"), b"solo").unwrap();
     std::fs::create_dir(format!("{bk}/Solo.sdr")).unwrap();
     std::fs::write(format!("{bk}/Solo.sdr/data"), b"d").unwrap();
@@ -1055,15 +1056,13 @@ fn a_books_sidecar_goes_with_it() {
     let e3 = st.trash(&sp("documents/Books/Solo.txt"), &s).unwrap();
     let e3s = format!("{g}/trash/{}", String::from_utf8_lossy(&e3));
     std::fs::create_dir(format!("{bk}/Solo.sdr")).unwrap();
-    check!(st.restore(&e3) == Ok(Restored::Parted(sp("documents/Books/Solo.txt"))));
-    check!(names(&e3s) == [".grimoire-trash", "Solo.sdr"]);
-    let r3 = st.trash_record(&e3).unwrap();
-    check!(r3.from == sp("documents/Books/Solo.sdr") && r3.with.is_none());
-    check!(trash_list(&st).len() == 1);
-    check!(st.restore(&e3) == Err(FsWriteErr::Exists));
+    check!(st.restore(&e3) == Ok(Restored::File(sp("documents/Books/Solo 2.txt"))));
+    check!(names(&format!("{bk}/Solo.sdr")).is_empty() && read(&root, "documents/Books/Solo 2.sdr/data").as_deref() == Some(&b"d"[..]));
+    check!(!std::path::Path::new(&e3s).exists());
     std::fs::remove_dir(format!("{bk}/Solo.sdr")).unwrap();
-    check!(st.restore(&e3) == Ok(Restored::File(sp("documents/Books/Solo.sdr"))));
-    check!(!std::path::Path::new(&e3s).exists() && read(&root, "documents/Books/Solo.sdr/data").as_deref() == Some(&b"d"[..]));
+    let s = stat_of(&st, "documents/Books/Solo 2.txt");
+    check!(st.rename(&sp("documents/Books/Solo 2.txt"), &s, b"Solo.txt") == Ok(sp("documents/Books/Solo.txt")));
+    check!(read(&root, "documents/Books/Solo.sdr/data").as_deref() == Some(&b"d"[..]));
     // the book's name taken: it comes back numbered, its sidecar at the numbered stem
     let s = stat_of(&st, "documents/Books/Solo.txt");
     let e4 = st.trash(&sp("documents/Books/Solo.txt"), &s).unwrap();
@@ -1071,6 +1070,182 @@ fn a_books_sidecar_goes_with_it() {
     check!(st.restore(&e4) == Ok(Restored::File(sp("documents/Books/Solo 2.txt"))));
     check!(names(&bk) == ["Solo 2.sdr", "Solo 2.txt", "Solo.txt", "new.epub", "new.pdf", "new.sdr"]);
     check!(names(&format!("{g}/trash")).is_empty());
+}
+
+// A book's sidecar whose name another writer takes after the name was chosen and before its move (2.4, issue #484,
+// review): the book comes back alone (`Parted`), and the sidecar stays in the entry for that book as it came back.
+// Unnumbered, under its own name and its record as it was; numbered, renamed there to the book's new stem, and the
+// record names the book's new path. Its Restore puts it beside that book once the name is free, and never at the old
+// stem, beside a book that is not its own.
+fn a_parted_restore_keeps_the_sidecar_for_its_book() {
+    let (root, g) = tree();
+    let bk = format!("{root}/documents/Books");
+    std::fs::create_dir_all(format!("{bk}/Name.sdr")).unwrap();
+    std::fs::write(format!("{bk}/Name.sdr/data"), b"its own").unwrap();
+    std::fs::write(format!("{bk}/Name.epub"), b"epub").unwrap();
+    let st = open(&root, &g);
+    let entry = |e: &[u8]| format!("{g}/trash/{}", String::from_utf8_lossy(e));
+    // unnumbered
+    let n = stat_of(&st, "documents/Books/Name.epub");
+    let e = st.trash(&sp("documents/Books/Name.epub"), &n).unwrap();
+    let take = format!("{bk}/Name.sdr");
+    fsview_sidecar_seam(Some(Box::new(move || std::fs::create_dir(&take).unwrap())));
+    check!(st.restore(&e) == Ok(Restored::Parted(sp("documents/Books/Name.epub"))));
+    check!(names(&entry(&e)) == [".grimoire-trash", "Name.sdr"]);
+    check!(st.trash_record(&e).map(|r| r.from) == Ok(sp("documents/Books/Name.sdr")));
+    check!(st.restore(&e) == Err(FsWriteErr::Exists));
+    std::fs::remove_dir(format!("{bk}/Name.sdr")).unwrap();
+    // (with something more in the entry, put there by hand: the entry keeps its record and that)
+    std::fs::write(format!("{}/stray", entry(&e)), b"x").unwrap();
+    check!(st.restore(&e) == Ok(Restored::Parted(sp("documents/Books/Name.sdr"))));
+    check!(read(&root, "documents/Books/Name.sdr/data").as_deref() == Some(&b"its own"[..]));
+    check!(names(&entry(&e)) == [".grimoire-trash", "stray"]);
+    std::fs::remove_file(format!("{}/stray", entry(&e))).unwrap();
+    check!(st.restore(&e) == Ok(Restored::Nothing));
+    check!(names(&format!("{g}/trash")).is_empty());
+    // numbered: another Name.epub came meanwhile, and another writer takes "Name 2.sdr" just before the sidecar moves
+    let n = stat_of(&st, "documents/Books/Name.epub");
+    let e = st.trash(&sp("documents/Books/Name.epub"), &n).unwrap();
+    std::fs::write(format!("{bk}/Name.epub"), b"another book").unwrap();
+    let take = format!("{bk}/Name 2.sdr");
+    fsview_sidecar_seam(Some(Box::new(move || std::fs::create_dir(&take).unwrap())));
+    check!(st.restore(&e) == Ok(Restored::Parted(sp("documents/Books/Name 2.epub"))));
+    check!(names(&entry(&e)) == [".grimoire-trash", "Name 2.sdr"]);
+    let rec = std::fs::read(format!("{}/.grimoire-trash", entry(&e))).unwrap();
+    let from = b"\nfrom=documents/Books/Name 2.epub\n";
+    check!(rec.windows(from.len()).any(|w| w == from) && rec.ends_with(b"\nwith=Name 2.sdr\n"));
+    check!(st.trash_record(&e).map(|r| r.from) == Ok(sp("documents/Books/Name 2.sdr")));
+    check!(st.restore(&e) == Err(FsWriteErr::Exists));
+    check!(names(&bk) == ["Name 2.epub", "Name 2.sdr", "Name.epub"]);
+    std::fs::remove_dir(format!("{bk}/Name 2.sdr")).unwrap();
+    check!(st.restore(&e) == Ok(Restored::File(sp("documents/Books/Name 2.sdr"))));
+    check!(read(&root, "documents/Books/Name 2.sdr/data").as_deref() == Some(&b"its own"[..]));
+    check!(names(&bk) == ["Name 2.epub", "Name 2.sdr", "Name.epub"] && names(&format!("{g}/trash")).is_empty());
+    fsview_sidecar_seam(None);
+}
+
+// Something swapped in at a book's sidecar on the way (2.4, issue #484, review): each move looks at what went and
+// puts back what is not the folder it checked. Into the trash (a link to a folder outside the storage in the
+// sidecar's place): the book goes, the link stays beside its place, nothing outside is touched. Back from the trash
+// (a link in the entry): the book comes back, the link goes back into the entry, never into documents, and the entry
+// keeps its record. On a rename: the sidecar keeps its name. And an entry whose record names at `with=` what is no
+// folder (a file) puts the book back and keeps its record with that file (Parted): no entry is left without one.
+fn a_sidecar_swapped_on_the_way_never_moves() {
+    let (root, g) = tree();
+    let out = outside();
+    let bk = format!("{root}/documents/Books");
+    std::fs::create_dir_all(format!("{bk}/Name.sdr")).unwrap();
+    std::fs::write(format!("{bk}/Name.epub"), b"epub").unwrap();
+    let st = open(&root, &g);
+    let entry = |e: &[u8]| format!("{g}/trash/{}", String::from_utf8_lossy(e));
+    let is_link = |p: &str| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    let swap = |at: String, aside: String, to: String| -> Box<dyn FnOnce() + Send> {
+        Box::new(move || {
+            std::fs::rename(&at, &aside).unwrap();
+            symlink(&to, &at).unwrap();
+        })
+    };
+    fsview_sidecar_seam(Some(swap(format!("{bk}/Name.sdr"), format!("{bk}/Aside"), out.clone())));
+    let n = stat_of(&st, "documents/Books/Name.epub");
+    let e = st.trash(&sp("documents/Books/Name.epub"), &n).unwrap();
+    check!(names(&entry(&e)) == [".grimoire-trash", "Name.epub"]);
+    check!(is_link(&format!("{bk}/Name.sdr")) && names(&out) == ["hosts"]);
+    check!(st.restore(&e) == Ok(Restored::File(sp("documents/Books/Name.epub"))));
+    check!(names(&format!("{g}/trash")).is_empty());
+    std::fs::remove_file(format!("{bk}/Name.sdr")).unwrap();
+    std::fs::rename(format!("{bk}/Aside"), format!("{bk}/Name.sdr")).unwrap();
+    // back from the trash
+    let n = stat_of(&st, "documents/Books/Name.epub");
+    let e = st.trash(&sp("documents/Books/Name.epub"), &n).unwrap();
+    let es = entry(&e);
+    check!(names(&es) == [".grimoire-trash", "Name.epub", "Name.sdr"]);
+    fsview_sidecar_seam(Some(swap(format!("{es}/Name.sdr"), format!("{es}/Aside"), out.clone())));
+    check!(st.restore(&e) == Ok(Restored::Parted(sp("documents/Books/Name.epub"))));
+    check!(names(&bk) == ["Name.epub"] && names(&es) == [".grimoire-trash", "Aside", "Name.sdr"] && is_link(&format!("{es}/Name.sdr")));
+    check!(names(&out) == ["hosts"]);
+    std::fs::remove_file(format!("{es}/Name.sdr")).unwrap();
+    std::fs::rename(format!("{es}/Aside"), format!("{bk}/Name.sdr")).unwrap();
+    // on a rename
+    fsview_sidecar_seam(Some(swap(format!("{bk}/Name.sdr"), format!("{bk}/Aside"), out.clone())));
+    let n = stat_of(&st, "documents/Books/Name.epub");
+    check!(st.rename(&sp("documents/Books/Name.epub"), &n, b"New.epub") == Ok(sp("documents/Books/New.epub")));
+    check!(names(&bk) == ["Aside", "Name.sdr", "New.epub"] && is_link(&format!("{bk}/Name.sdr")) && names(&out) == ["hosts"]);
+    // a record that names a file at with=
+    std::fs::write(format!("{bk}/Plain.txt"), b"plain").unwrap();
+    let p = stat_of(&st, "documents/Books/Plain.txt");
+    let e2 = st.trash(&sp("documents/Books/Plain.txt"), &p).unwrap();
+    let e2s = entry(&e2);
+    let rec = format!("{e2s}/.grimoire-trash");
+    let text = std::fs::read(&rec).unwrap();
+    std::fs::remove_file(&rec).unwrap();
+    std::fs::write(&rec, [&text[..], b"with=Plain.sdr\n"].concat()).unwrap();
+    std::fs::write(format!("{e2s}/Plain.sdr"), b"no folder").unwrap();
+    check!(st.restore(&e2) == Ok(Restored::Parted(sp("documents/Books/Plain.txt"))));
+    check!(names(&e2s) == [".grimoire-trash", "Plain.sdr"] && read(&root, "documents/Books/Plain.txt").is_some());
+    fsview_sidecar_seam(None);
+}
+
+// Documents is the Kindle's layout (2.4, issue #484, review): with GRIMOIRE_PLACE_DOCUMENTS set when the storage
+// opens, as a port whose storage names its own Documents place sets it, there is no documents zone and no Kindle
+// folders, under either name, and the variable is read once (unset again, the storage open stays as it was); a
+// storage opened with it unset writes in documents as before.
+fn documents_stay_read_only_on_another_layout() {
+    let (root, g) = tree();
+    std::fs::create_dir_all(format!("{root}/Document")).unwrap();
+    std::fs::write(format!("{root}/Document/b.pdf"), b"%PDF-1.4 b\n").unwrap();
+    std::env::set_var("GRIMOIRE_PLACE_DOCUMENTS", "Document");
+    let st = open(&root, &g);
+    std::env::remove_var("GRIMOIRE_PLACE_DOCUMENTS");
+    for p in ["documents/a.pdf", "Document/b.pdf"] {
+        let s = stat_of(&st, p);
+        check!(!st.can_write(&sp(p)));
+        check!(st.trash(&sp(p), &s) == Err(FsWriteErr::Refused) && st.rename(&sp(p), &s, b"c.pdf") == Err(FsWriteErr::Refused));
+    }
+    check!(!st.kindle_folder(&sp("documents")) && !st.kindle_folder(&sp("Document")) && st.can_write(&sp("grimoire/templates/a.png")));
+    let st = open(&root, &g);
+    check!(st.can_write(&sp("documents/a.pdf")) && st.kindle_folder(&sp("documents")) && !st.can_write(&sp("Document/b.pdf")));
+}
+
+// Grimoire's folder two levels inside documents (2.4, issue #484, review): no folder it is inside is renamed or
+// trashed (that would take Grimoire's folder along), nor is it, nor what is in it but by its own folders' rules; what
+// is beside them is written. Grimoire's folder reached by another spelling of its name, one the names do not match (a
+// storage that takes the two forms of an accented letter for one, as the Mac's does), is still refused by identity:
+// on the way, and as the item. Where the storage keeps the two forms apart (Linux's), the second spelling is another
+// folder and that part is passed over: the sim has no bind mount, and a link is refused before any identity is read.
+fn grimoires_folder_deep_in_documents() {
+    let root = format!("{}/fsw-deep", tl_tmp());
+    let _ = std::fs::remove_dir_all(&root);
+    let g = format!("{root}/documents/Shelf/Grimoir\u{e9}");
+    for d in ["PDFs", "templates", "trash", "notebooks"] {
+        std::fs::create_dir_all(format!("{g}/{d}")).unwrap();
+    }
+    std::fs::write(format!("{g}/PDFs/x.pdf"), b"%PDF-1.4 mirror\n").unwrap();
+    std::fs::write(format!("{g}/templates/t.png"), b"t").unwrap();
+    std::fs::write(format!("{root}/documents/Shelf/beside.pdf"), b"%PDF-1.4 beside\n").unwrap();
+    let st = FsStorage::open(&root, &g).unwrap();
+    for p in ["documents/Shelf", "documents/Shelf/Grimoir\u{e9}", "documents/Shelf/Grimoir\u{e9}/PDFs", "documents/Shelf/Grimoir\u{e9}/PDFs/x.pdf"] {
+        let s = stat_of(&st, p);
+        check!(!st.can_write(&sp(p)));
+        check!(st.rename(&sp(p), &s, b"Moved") == Err(FsWriteErr::Refused) && st.trash(&sp(p), &s) == Err(FsWriteErr::Refused));
+    }
+    check!(st.can_write(&sp("documents/Shelf/beside.pdf")) && st.can_write(&sp("documents/Shelf/Grimoir\u{e9}/templates/t.png")));
+    let s = stat_of(&st, "documents/Shelf/beside.pdf");
+    check!(st.rename(&sp("documents/Shelf/beside.pdf"), &s, b"by.pdf") == Ok(sp("documents/Shelf/by.pdf")));
+    let nfd = "documents/Shelf/Grimoire\u{301}";
+    let same = std::fs::metadata(format!("{root}/{nfd}")).is_ok_and(|m| m.ino() == std::fs::metadata(&g).unwrap().ino());
+    if same {
+        // (the names do not match: the allow-list takes the path, and the identities refuse it)
+        check!(st.can_write(&sp(&format!("{nfd}/PDFs/x.pdf"))));
+        let x = std::fs::metadata(format!("{g}/PDFs/x.pdf")).unwrap();
+        let listed = FsStat { dev: x.dev(), ino: x.ino(), size: x.size(), mtime: x.mtime(), mtime_nsec: x.mtime_nsec(), mode: x.mode() };
+        check!(st.trash(&sp(&format!("{nfd}/PDFs/x.pdf")), &listed) == Err(FsWriteErr::Walk(FsErr::Refused)));
+        let gs = stat_of(&st, nfd);
+        check!(st.trash(&sp(nfd), &gs) == Err(FsWriteErr::Refused) && st.rename(&sp(nfd), &gs, b"Other") == Err(FsWriteErr::Refused));
+        check!(read(&g, "PDFs/x.pdf").is_some());
+    } else {
+        eprintln!("  (this storage keeps the two forms of the name apart: the second spelling is passed over)");
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -1089,6 +1264,10 @@ fn test_fsview_writes() {
     run!(a_restore_refused);
     run!(documents_are_written_with_every_check);
     run!(a_books_sidecar_goes_with_it);
+    run!(a_parted_restore_keeps_the_sidecar_for_its_book);
+    run!(a_sidecar_swapped_on_the_way_never_moves);
+    run!(documents_stay_read_only_on_another_layout);
+    run!(grimoires_folder_deep_in_documents);
     run!(notebooks_and_pages_in_the_trash);
     run!(the_copy_request);
     run!(the_copy_job);
