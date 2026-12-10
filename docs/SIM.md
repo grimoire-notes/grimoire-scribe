@@ -21,7 +21,9 @@ build's, and never open a window.
 Colorsoft's); `GRIMOIRE_SIM_STATS=1` prints refresh counts.
 Two more slow the simulator down like a Kindle (simulator only): `GRIMOIRE_HTTPD_DELAY_MS` makes
 each share server render wait that long first, and `GRIMOIRE_BG_DELAY_MS` each background job (a PDF
-export, a batch of page previews), so the next one queues behind it. `GRIMOIRE_SIM_DENSE_DRAW_MS`
+export, a batch of page previews), so the next one queues behind it. `GRIMOIRE_FILES_ITEM_MS` makes each item of
+a Files batch on the items selected (Delete, Restore) take that long first, so its staying notice shows
+(files_63_select_es_fit). `GRIMOIRE_SIM_DENSE_DRAW_MS`
 makes the page previews job's drawing of a dense page (a page file of 512 KB or more) take that many
 milliseconds longer, as a Kindle
 takes seconds, and `GRIMOIRE_SIM_CORES` stands for the number of cores the background jobs see (under 3:
@@ -514,7 +516,14 @@ runs on the script's clock. In Files: `files.crumb.N` (the Nth part of the
 path bar, from 1: Files, the place, then each folder; the last opens the Go to sheet), `files.sort`,
 `files.show` and `files.view` (its chips), `files.empty` (the Trash place's Empty trash chip, 2.3, issue #330) and
 `files.card.empty` (its question's Empty trash; Cancel is `files.card.cancel`, and the question takes its answer once
-shown, as the Delete question does), `files.newtext` (the header's New text note, 2.4, issue #405), and
+shown, as the Delete question does), `files.newtext` (the header's New text note, 2.4, issue #405), the selection's (2.4, issue #481): `files.select`
+(the header's Select, the check mark), `files.card.select` (a card's Select, which begins with its row),
+`files.sel.all` (the bar's Select all, or Select none), `files.sel.delete`, `files.sel.restore`, `files.sel.purge`
+(the Trash place's Delete for good) and `files.sel.done` (`files.sel.stop` in its place while a batch is at work:
+Stop), and while selecting `files.row.N` and `files.item.NAME` tap
+the row to select it or let it go; the bar's Delete question answers with `files.card.delete` (Keep them is
+`files.card.cancel`), Delete for good's with `files.card.purge` (Cancel is `files.card.cancel`), each once shown, as
+the Delete question does; and
 `files.goto.N` (the Go to sheet's Nth folder or place). Home (2.2,
 issue #160): `files.goto.home` (the Go to sheet's first row, "Home: ..."), `files.card.sethome` and
 `files.card.resethome` (Set as home and Reset home to Notebooks, on the Go to sheet and on a folder's card), and in
@@ -529,7 +538,9 @@ the Covers view `files.row.N` and `files.item.NAME` tap a tile (it has no `...`)
 | `files.ready` | `1` once the folder is read; `files.rows` the rows in all, `files.page`, `files.pages`, `files.per_page` |
 | `files.hidden` | entries left out of the folder (links, refused folders, paths too long); `files.capped` `1` at 5,000 entries |
 | `files.row.N`, `files.item.NAME` | a row's name as drawn; `files.sub.N` its second line (`files.sub.NAME` the row of that name's: `files.sub.Trash` the root's Trash row, its path and, once the trash's walk is through, its size); `files.kind.N` (`place`, `folder`, `pdf`, `look`, `show` for "Show Files in Library", and in Files `picture`, `font`, `other`, `link`, `trashed`, `text` for a `.md` or `.txt` file a tap opens as a text note, 2.4); `files.status.N` (`waiting`, `importing`, `failed`, `imported` or empty); `files.notes.N` (`1` with "has notes"); `files.keyed.N` (`1` once the PDF's book key was read, which an idle tick does for the rows on screen: `files.notes.N` is settled then); `files.pictures.N` (a folder's count, empty before it is counted) |
-| `files.card` | the open card: `pdf`, `folder`, in Files `picture`, `font`, `other`, `trashed` (a trash entry's), `delete` (the Delete question a card's Delete opens), `empty` (Empty trash's question, 2.3) or `goto` (the Go to sheet), or empty; `files.card.details` its first line (the Go to sheet's title, the question's `Delete "name"?` or `Empty the trash?`), `files.card.rows` its rows joined by `|`, `files.card.why` the line above a Files card's Cancel that says why it has no Rename and Delete (issue #476; empty where it has them), `files.card.text` what Empty trash's question says under its title (`3 entries (4 KB) will be deleted for good.`) |
+| `files.card` | the open card: `pdf`, `folder`, in Files `picture`, `font`, `other`, `trashed` (a trash entry's), `delete` (the Delete question a card's Delete opens, or the selection bar's Delete), `purge` (the selection bar's Delete for good question, 2.4), `empty` (Empty trash's question, 2.3) or `goto` (the Go to sheet), or empty; `files.card.details` its first line (the Go to sheet's title, the question's `Delete "name"?` or `Empty the trash?`), `files.card.rows` its rows joined by `|`, `files.card.why` the line above a Files card's Cancel that says why it has no Rename and Delete (issue #476; empty where it has them), `files.card.text` what Empty trash's question, or Delete for good's, says under its title (`3 entries (4 KB) will be deleted for good.`) |
+| `files.selecting`, `files.selected`, `files.selected.names` | the selection (2.4, issue #481): `1` while Files is selecting, else `0`; how many items are selected; their names in the rows' order, joined by `|` |
+| `files.marks`, `files.bar`, `files.batch` | while selecting, a letter for each row on the screen in order: `x` selected, `o` it can be, `-` it cannot be (empty when not selecting); the selection bar as last drawn, its count then its chips, joined by `|`, a chip that takes no tap in brackets (`2 selected|Select all|[Restore]|Delete for good|Done`); `1` while a Delete or Restore of the items selected is at work, else `0` |
 | `files.empty`, `files.none` | `1` while the Trash place's path bar has Empty trash as last drawn (an entry listed, the trash's size known, no Empty trash queued or running), else `0`; what the screen says in place of rows in a folder read with none (`The trash is empty.` in the Trash place, `Nothing here to use.` elsewhere), empty while there are rows (2.3, issue #330) |
 | `files.keyboard`, `files.text` | `1` while Files' rename keyboard is up, else `0`; the name it holds (empty when it is not up) |
 | `textnote.open`, `textnote.name`, `textnote.readonly`, `textnote.dirty`, `textnote.saves` | a text note (2.4, issue #405, Rust only; tests/scenarios/text_*.qs): `1` while one is open (the screen is `text`), its file's name, `1` when it opened read only, `1` while it holds edits not written yet, how many times it was written in this visit. They keep the last note's values once it is left |
@@ -598,7 +609,7 @@ shows what the app holds.
 | `toast` | the toast showing, empty if none |
 | `toast.rect` | where the visible toast is, `x y w h` in screen pixels, empty if none |
 | `notice` | the staying notice on the panel (`app_notice`, 2.1: a job's progress drawn in the toast's place until its user clears it), empty if none; a toast goes over it for its time and it comes back after |
-| `notice.key` | which key that notice is: `book` (KOReader's book being added, every screen), `import` (the Library), `fontcheck`, `loading`, `previews` or `trash` (Files' Empty trash at work, 2.3) (the screen that asked), empty if none. Its redraws are `ui` presents of its rect in `display.presents`, at most one every 2 s for a new text, never counted toward the Full |
+| `notice.key` | which key that notice is: `book` (KOReader's book being added, every screen), `import` (the Library), `fontcheck`, `loading`, `previews`, `trash` (Files' Empty trash at work, 2.3) or `batch` (Files moving the items selected to the trash, or putting them back, 2.4) (the screen that asked), empty if none. Its redraws are `ui` presents of its rect in `display.presents`, at most one every 2 s for a new text, never counted toward the Full |
 | `asleep` | `1` while the sleep screen is up, else `0` |
 | `asleep.mode` | while asleep, which sleep screen is up, numbered as `settings.sleep_mode` after fallback/override (native PIN forces `2`; unavailable wallpaper uses `0`) (hosted by KOReader, mode 2 reads `0`; without the `sleep` service of `GRIMOIRE_SIM_NO_SERVICES`, every mode reads `0`); empty while awake |
 | `host` | `koreader` when started as KOReader's Grimoire plugin starts it (`GRIMOIRE_HOST=koreader`), else empty |

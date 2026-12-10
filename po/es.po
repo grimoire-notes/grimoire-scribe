@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 08:55-0600\n"
+"POT-Creation-Date: 2026-12-10 13:27-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -1669,6 +1669,13 @@ msgstr "Renombrar"
 msgid "Delete"
 msgstr "Borrar"
 
+#. TRANSLATORS: a card's row in Files (a file's or folder's in Grimoire's folders for your files, an entry's
+#. in its Trash): it begins selecting files and folders, this one first, to delete several together (or, in
+#. the Trash, restore them or delete them for good). A row of about 800 px at 44 px.
+#: rust/src/browser.rs
+msgid "Select"
+msgstr "Seleccionar"
+
 #: rust/src/browser.rs rust/src/httpd.rs
 msgid "Picture"
 msgstr "Imagen"
@@ -1704,14 +1711,50 @@ msgstr "Archivos no borra una carpeta que usa Grimoire."
 #. 34 px.
 #: rust/src/browser.rs
 msgid "Files deletes only inside Grimoire's folders for your files."
-msgstr "Archivos solo borra dentro de las carpetas de Grimoire para tus archivos."
+msgstr ""
+"Archivos solo borra dentro de las carpetas de Grimoire para tus archivos."
 
-#. TRANSLATORS: a toast in Files: this font file (or a folder that holds it) is not deleted, because Settings
-#. has it as the font Grimoire is read in, or as that font's Bold file (pick another font in Settings > Font
-#. first). One line of about 1000 px at 44 px.
+#. TRANSLATORS: a toast in Files while files are being selected, after a tap on a link (listed with Show
+#. all, greyed): Files never deletes, renames or follows a link, so it cannot be selected. One line of
+#. about 1500 px at 44 px.
 #: rust/src/browser.rs
-msgid "Font in use."
-msgstr "Fuente en uso."
+msgid "Files does not delete a link."
+msgstr "Archivos no borra un enlace."
+
+#. TRANSLATORS: Files' Trash while entries are being selected: the chip on the selection bar (one or two words
+#. of at most about 400 px at 34 px in bold), and the first answer of the question it opens (1470 px at 44 px
+#. in bold): the entries selected are deleted for good, they cannot be restored.
+#: rust/src/browser.rs
+msgid "Delete for good"
+msgstr "Borrar para siempre"
+
+#. TRANSLATORS: the title of the question Files' Trash asks before the entries selected are deleted for good
+#. (the sheet's title, at most about 1400 px at 56 px in bold; how many and their size are said under it).
+#: rust/src/browser.rs
+msgid "Delete for good?"
+msgstr "¿Borrar para siempre?"
+
+#. TRANSLATORS: in Files, the answer to "Delete 3 items?" (the files and folders selected, more than one) that
+#. moves them into the trash folder on the Kindle's storage (%s), from where Files' Trash can put them back
+#. (1470 px at 44 px in bold).
+#: rust/src/browser.rs
+#, c-format
+msgid "Delete (moves them to %s)"
+msgstr "Borrar (los mueve a %s)"
+
+#. TRANSLATORS: the answer to "Delete 3 stickers?" that deletes nothing (about 480 px at 44 px).
+#: rust/src/browser.rs rust/src/stickersheet.rs
+msgid "Keep them"
+msgstr "Conservarlos"
+
+#. TRANSLATORS: in Files, the title of the question before the files and folders selected go to the trash, %d
+#. how many (from 2; the sheet's title, at most about 1400 px at 56 px in bold).
+#: rust/src/browser.rs
+#, c-format
+msgid "Delete %d item?"
+msgid_plural "Delete %d items?"
+msgstr[0] "¿Borrar %d elemento?"
+msgstr[1] "¿Borrar %d elementos?"
 
 #. TRANSLATORS: a toast in Files: the file or folder went to the trash folder on the Kindle's storage (%s).
 #. TRANSLATORS: a deleted notebook went to the trash folder on the Kindle's storage (%s).
@@ -1726,6 +1769,113 @@ msgstr "Movido a %s"
 #, c-format
 msgid "Restored to %s."
 msgstr "Restaurado en %s."
+
+#. TRANSLATORS: a toast in Files: every file and folder selected (%d of them, from 2) went to the trash
+#. folder on the Kindle's storage (%s, "grimoire/trash"). One line of about 1700 px at 44 px in bold.
+#: rust/src/browser.rs
+#, c-format
+msgid "Moved %d item to %s"
+msgid_plural "Moved %d items to %s"
+msgstr[0] "Se movió %d elemento a %s"
+msgstr[1] "Se movieron %d elementos a %s"
+
+#. TRANSLATORS: a toast in Files, before why the others were not moved (the sentences that follow it): how
+#. many of the files and folders selected went to the trash folder (%s), of how many (the second %d,
+#. from 2). Two lines at most with what follows, of about 1700 px at 44 px in bold.
+#: rust/src/browser.rs
+#, c-format
+msgid "Moved %d of %d item to %s."
+msgid_plural "Moved %d of %d items to %s."
+msgstr[0] "Movidos a %3$s: %1$d de %2$d elemento."
+msgstr[1] "Movidos a %3$s: %1$d de %2$d elementos."
+
+#. TRANSLATORS: a toast in Files' Trash: every entry selected (%d, from 2) is back where it was (files and
+#. folders in their folders, notebooks in the Library). One line of about 1700 px at 44 px in bold.
+#: rust/src/browser.rs
+#, c-format
+msgid "Restored %d item."
+msgid_plural "Restored %d items."
+msgstr[0] "Se restauró %d elemento."
+msgstr[1] "Se restauraron %d elementos."
+
+#. TRANSLATORS: a toast in Files' Trash, before how many could not be put back (the sentence that follows
+#. it): how many of the entries selected are back, of how many (the second %d, from 2). Two lines at most
+#. with what follows, of about 1700 px at 44 px in bold.
+#: rust/src/browser.rs
+#, c-format
+msgid "Restored %d of %d item."
+msgid_plural "Restored %d of %d items."
+msgstr[0] "Restaurados: %1$d de %2$d elemento."
+msgstr[1] "Restaurados: %1$d de %2$d elementos."
+
+#. TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many were not moved
+#. because an import is working on them (or on the folder they are in), as "Importing now." says of one.
+#: rust/src/browser.rs
+#, c-format
+msgid "%d is in use by an import."
+msgid_plural "%d are in use by an import."
+msgstr[0] "%d está en uso por una importación."
+msgstr[1] "%d están en uso por una importación."
+
+#. TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many were not moved
+#. because they changed (or were replaced, or are gone) since they were listed, as "File changed. Try
+#. again." says of one; the folder is read again.
+#: rust/src/browser.rs
+#, c-format
+msgid "%d changed since it was listed."
+msgid_plural "%d changed since they were listed."
+msgstr[0] "%d cambió desde que se listó."
+msgstr[1] "%d cambiaron desde que se listaron."
+
+#. TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many were not moved
+#. because Settings has them as the font Grimoire is read in, or its Bold file (or they are a folder that
+#. holds one), as "Font in use." says of one.
+#: rust/src/browser.rs
+#, c-format
+msgid "%d is a font in use."
+msgid_plural "%d are fonts in use."
+msgstr[0] "%d es una fuente en uso."
+msgstr[1] "%d son fuentes en uso."
+
+#. TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many could not be
+#. moved for another reason (grimoire.log says why), as "Couldn't move to trash." says of one.
+#: rust/src/browser.rs
+#, c-format
+msgid "%d could not be moved."
+msgid_plural "%d could not be moved."
+msgstr[0] "%d no se pudo mover."
+msgstr[1] "%d no se pudieron mover."
+
+#. TRANSLATORS: in a toast in Files' Trash, after "Restored 3 of 5 items.": how many could not be put back
+#. (the folder they came from is gone, their names are taken, or their record does not read), as
+#. "Couldn't restore." says of one.
+#: rust/src/browser.rs
+#, c-format
+msgid "%d could not be restored."
+msgid_plural "%d could not be restored."
+msgstr[0] "%d no se pudo restaurar."
+msgstr[1] "%d no se pudieron restaurar."
+
+#. TRANSLATORS: the staying notice while Files moves the files and folders selected to the trash: how many it
+#. has done (the first %d) of how many (the second). One line of about 900 px at 44 px.
+#: rust/src/browser.rs
+#, c-format
+msgid "Moving to the trash: %d of %d..."
+msgstr "Moviendo a la papelera: %d de %d..."
+
+#. TRANSLATORS: the staying notice while Files' Trash puts the entries selected back: how many it has done
+#. (the first %d) of how many (the second). One line of about 900 px at 44 px.
+#: rust/src/browser.rs
+#, c-format
+msgid "Restoring: %d of %d..."
+msgstr "Restaurando: %d de %d..."
+
+#. TRANSLATORS: a toast in Files: this font file (or a folder that holds it) is not deleted, because Settings
+#. has it as the font Grimoire is read in, or as that font's Bold file (pick another font in Settings > Font
+#. first). One line of about 1000 px at 44 px.
+#: rust/src/browser.rs
+msgid "Font in use."
+msgstr "Fuente en uso."
 
 #. TRANSLATORS: Files' Trash: the chip on its path bar (one or two words of at most about 400 px at 34 px in
 #. bold), and the first answer of the question it opens (1470 px at 44 px in bold): every entry the Trash
@@ -1777,6 +1927,52 @@ msgstr "La papelera está vacía."
 #: rust/src/browser.rs
 msgid "Nothing here to use."
 msgstr "Nada que usar aquí."
+
+#. TRANSLATORS: Files' selection bar, at its left while files and folders are being selected: how many are
+#. selected (%d from 0). At 44 px in bold, about 500 px (it gets smaller where the chips beside it are wide).
+#: rust/src/browser.rs
+#, c-format
+msgid "%d selected"
+msgid_plural "%d selected"
+msgstr[0] "%d seleccionado"
+msgstr[1] "%d seleccionados"
+
+#. TRANSLATORS: Files' selection bar: the chip that takes every file and folder out of the selection, once
+#. every one that can be selected is (one or two words of at most about 400 px at 34 px in bold). The
+#. context: Files ticks items (files, folders, trash entries), where the Pages view's Select none ticks pages.
+#: rust/src/browser.rs
+msgctxt "files"
+msgid "Select none"
+msgstr "Desmarcar todos"
+
+#. TRANSLATORS: Files' selection bar: the chip that selects every file and folder of the folder shown that
+#. can be selected, on every screen (one or two words of at most about 400 px at 34 px in bold). The context:
+#. Files ticks items (files, folders, trash entries), where the Pages view's Select all ticks pages.
+#: rust/src/browser.rs
+msgctxt "files"
+msgid "Select all"
+msgstr "Marcar todos"
+
+#. TRANSLATORS: also Files' selection bar while it moves or restores the items selected: ends that at once,
+#. the items not reached staying where they are (a chip of one or two words, at most about 400 px at 34 px
+#. in bold).
+#. TRANSLATORS: Live view's pairing card: turns Live view off.
+#: rust/src/browser.rs rust/src/share.rs
+msgid "Stop"
+msgstr "Detener"
+
+#. TRANSLATORS: the same button while the pens are being chosen, beside a check mark: it ends
+#. that (116 px at 34 px, as Pin).
+#. TRANSLATORS: the button that ends a saved pen's Rename and Delete in the tool picker, beside them (about
+#. 340 px at 34 px in capitals beside an icon).
+#. TRANSLATORS: also the only row of a web link's card (the address and its QR code): closes the card (about
+#. 600 px at 44 px).
+#. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
+#: rust/src/browser.rs rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs
+#: rust/src/library.rs rust/src/linkcard.rs rust/src/linkui.rs
+#: rust/src/stickersheet.rs
+msgid "Done"
+msgstr "Listo"
 
 #. TRANSLATORS: Files' Sort chip on its path bar while the newest files come first (one word of about
 #. 220 px at 34 px in bold; a tap sorts by size, the largest first).
@@ -2199,18 +2395,6 @@ msgstr "Blanco"
 msgctxt "panel"
 msgid "Pin"
 msgstr "Fijar"
-
-#. TRANSLATORS: the same button while the pens are being chosen, beside a check mark: it ends
-#. that (116 px at 34 px, as Pin).
-#. TRANSLATORS: the button that ends a saved pen's Rename and Delete in the tool picker, beside them (about
-#. 340 px at 34 px in capitals beside an icon).
-#. TRANSLATORS: also the only row of a web link's card (the address and its QR code): closes the card (about
-#. 600 px at 44 px).
-#. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
-#: rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs rust/src/library.rs
-#: rust/src/linkcard.rs rust/src/linkui.rs rust/src/stickersheet.rs
-msgid "Done"
-msgstr "Listo"
 
 #. TRANSLATORS: the tool picker's button beside Pin that starts Select mode (the lasso that selects
 #. ink to copy, cut, paste or move); 116 px at 34 px, the button widens for a longer word.
@@ -6921,11 +7105,6 @@ msgstr "Luego toca Reintentar."
 msgid "Is another app using the port? Try again."
 msgstr "¿Otra app usa el puerto? Inténtalo de nuevo."
 
-#. TRANSLATORS: Live view's pairing card: turns Live view off.
-#: rust/src/share.rs
-msgid "Stop"
-msgstr "Detener"
-
 #. TRANSLATORS: the question on the Kindle's Share screen when a PDF was sent from its page in a browser: its
 #. file's name (shortened with "..." when long) and its size ("12.3 MB"); Import keeps it, Cancel does not.
 #: rust/src/share.rs
@@ -7036,11 +7215,6 @@ msgid "Delete %d sticker?"
 msgid_plural "Delete %d stickers?"
 msgstr[0] "¿Borrar %d sticker?"
 msgstr[1] "¿Borrar %d stickers?"
-
-#. TRANSLATORS: the answer to "Delete 3 stickers?" that deletes nothing (about 480 px at 44 px).
-#: rust/src/stickersheet.rs
-msgid "Keep them"
-msgstr "Conservarlos"
 
 #. TRANSLATORS: a toast: the stickers chosen on the Stickers sheet went to Grimoire's trash (%d from 2; %s the
 #. trash, "grimoire/trash"), one line of about 1700 px at 44 px in bold.
@@ -8159,9 +8333,6 @@ msgstr "Copiado"
 
 #~ msgid "Shape hold: Normal (0.55 s)"
 #~ msgstr "Pausa para formas: Normal (0,55 s)"
-
-#~ msgid "Links could not be read."
-#~ msgstr "No se pudieron leer los enlaces."
 
 #~ msgid "Saving..."
 #~ msgstr "Guardando..."

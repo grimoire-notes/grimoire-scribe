@@ -10804,6 +10804,19 @@ fn with_files<R>(a: &mut App, f: impl FnOnce(&mut Browser, &mut App) -> R) -> R 
     r
 }
 
+/// Files is about to be left (each of the host's ways out of it): a batch on the items selected still at work goes
+/// on for a second at most and stops, and ends with the App's part (2.4, issue #481: `Browser::batch_leave`: its
+/// staying notice gone, home where it is now, its toast). True when it put a notebook back (the Library is read
+/// again where it is shown next).
+fn files_batch_leave(a: &mut App) -> bool {
+    if !a.lib.as_deref().is_some_and(|s| s.files.batch_running()) {
+        return false;
+    }
+    let r = with_files(a, |b, a| b.batch_leave(a));
+    lib(a).files.done = None;
+    matches!(r, BrowserResult::NotebookBack(_))
+}
+
 /// What the browser is handed of the settings for Files.
 fn files_prefs(a: &App) -> FilesPrefs {
     FilesPrefs { card: a.settings.files_card, sort: a.settings.files_sort, show: a.settings.files_show }
@@ -10877,6 +10890,8 @@ fn files_close(a: &mut App, to_library: bool) {
     let s = lib(a);
     let to_apps = s.files.mode == BrowseMode::Place && std::mem::take(&mut s.apps_return) && !to_library;
     let to_library = to_library || s.files.mode == BrowseMode::Place;
+    files_batch_leave(a);
+    let s = lib(a);
     s.files.close();
     if to_library {
         s.modal = if to_apps { Modal::Apps } else { Modal::None };
@@ -10884,6 +10899,7 @@ fn files_close(a: &mut App, to_library: bool) {
     app_notice_clear(a, NoticeKey::Loading);
     app_notice_clear(a, NoticeKey::Previews);
     app_notice_clear(a, NoticeKey::Trash);
+    app_notice_clear(a, NoticeKey::Batch);
     if to_library {
         reload(a);
     }
@@ -11067,6 +11083,11 @@ fn files_back(a: &mut App) -> bool {
 
 fn files_tick(a: &mut App, now: u32) {
     with_files(a, |b, a| b.tick(a, now));
+    // (a batch on the items selected that ended in this tick, 2.4, issue #481: a notebook it put back has the Library
+    // read again, as one Restore does)
+    if let Some(r) = lib(a).files.done.take() {
+        files_result(a, r);
+    }
 }
 
 /// Files' Empty trash ended (2.3, issue #330: app.rs's poll_jobs, at its last run, done or failed): its toast wherever
@@ -11218,6 +11239,11 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         return true;
     }
     if files_in_front(a) {
+        // (a batch on the items selected at work, 2.4, issue #481: no key leaves Files or turns its screens, home,
+        // new-note and files among them; Back waits too, and only the light's steps act, as anywhere)
+        if lib(a).files.batch_running() && !matches!(action, SHORTCUT_LIGHT_DOWN | SHORTCUT_LIGHT_UP | SHORTCUT_WARMTH_DOWN | SHORTCUT_WARMTH_UP) {
+            return true;
+        }
         match action {
             SHORTCUT_BACK | SHORTCUT_GO_BACK | SHORTCUT_CLOSE_MENU => return files_back(a),
             SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE => {
@@ -11423,6 +11449,10 @@ fn home_files(a: &mut App, p: &StoragePath) -> Result<(), FsErr> {
     if !(up || files_place(a)) {
         return Err(FsErr::Io(libc::ENODEV));
     }
+    // (Files leaves the folder it shows: a batch at work there ends first; no key brings this about while one is)
+    if files_batch_leave(a) {
+        reload(a);
+    }
     if !with_files(a, |b, _| b.enter_home(p)) {
         return Err(FsErr::Io(libc::EIO));
     }
@@ -11441,13 +11471,16 @@ fn home_files(a: &mut App, p: &StoragePath) -> Result<(), FsErr> {
 /// (`FsErr::Io`), not because the folder is gone or refused, keeps the setting: the Library's top for this run (the
 /// main menu no longer opens at home in it), the same toast, and the error in the log.
 fn home_lost(a: &mut App, why: FsErr) {
+    let mut back = false;
     if lib(a).files.open && lib(a).files.mode == BrowseMode::Place {
+        back = files_batch_leave(a);
         lib(a).files.close();
         app_notice_clear(a, NoticeKey::Loading);
         app_notice_clear(a, NoticeKey::Previews);
+        app_notice_clear(a, NoticeKey::Batch);
     }
     let s = lib(a);
-    let moved = !s.cur_folder.is_empty();
+    let moved = !s.cur_folder.is_empty() || back;
     s.cur_folder.clear();
     s.page = 0;
     if let FsErr::Io(e) = why {
@@ -11814,8 +11847,12 @@ pub fn library_leave(a: &mut App) {
         crate::packagestore::updates_close(a);
     }
     if !a.relayout && a.lib.as_deref().is_some_and(|s| s.files.open) {
+        // (a batch at work ends first, a second at most: the Library reads its notebooks again as it next comes in
+        // front, a notebook it put back among them)
+        files_batch_leave(a);
         lib(a).files.close();
         app_notice_clear(a, NoticeKey::Loading);
+        app_notice_clear(a, NoticeKey::Batch);
     }
     if !a.relayout && a.lib.as_deref().is_some_and(|s| s.map.open || s.map_picker.open) {
         // (the Graph saves its layout as it closes; a notebook it opened has kept what Back needs)
@@ -14887,6 +14924,59 @@ mod tests {
         assert!(!library_shortcut(&mut a, SHORTCUT_NEW_NOTE));
         assert_eq!((a.scr, notes()), (ScreenId::Library, 0));
         crate::textnote::textnote_free(&mut a);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // A batch on the items selected at work in Files (2.4, issue #481, the review's): no key leaves Files or turns its
+    // screens (home, new-note, files, Back, the page keys), each taken and nothing done. The Library left meanwhile
+    // (as Grimoire quits) ends it within a second or so: the folder it reached first, home, is Notebooks in
+    // settings.ini, the items not reached stay, its staying notice is gone, and Files is closed.
+    #[test]
+    fn a_files_batch_holds_the_keys_and_ends_as_the_library_is_left() {
+        let root = std::env::temp_dir().join(format!("grimoire-files-batch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("documents")).unwrap();
+        std::fs::create_dir_all(root.join("grimoire/photos/Trip")).unwrap();
+        for k in 1..=12 {
+            std::fs::write(root.join(format!("grimoire/photos/q{k:02}.jpg")), b"jpg").unwrap();
+        }
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        assert!(files_place(&mut a));
+        let home = Home::Files(StoragePath::new(b"grimoire/photos/Trip").unwrap());
+        a.settings.home.set(&home.value());
+        assert!(with_files(&mut a, |b, _| {
+            b.set_home(home.clone());
+            b.go(StoragePath::new(b"grimoire/photos").unwrap()) && {
+                b.select_begin(None);
+                b.select_all_or_none();
+                b.selected_count() == 13 && b.test_trash_selected(200)
+            }
+        }));
+        for k in [SHORTCUT_HOME, SHORTCUT_NEW_NOTE, SHORTCUT_FILES, SHORTCUT_BACK, SHORTCUT_NEXT_PAGE] {
+            assert!(library_shortcut(&mut a, k), "{k}");
+            assert!(files_shown(&a) && lib(&mut a).files.batch_running(), "{k}");
+        }
+        assert_eq!(a.scr, ScreenId::Library);
+        app_notice(&mut a, NoticeKey::Batch, "Moving to the trash: 1 of 13...");
+        // the Library left, as Grimoire quits
+        let t0 = real_now_ms();
+        library_leave(&mut a);
+        assert!(real_now_ms().wrapping_sub(t0) < 1800, "a second or so");
+        assert!(!lib(&mut a).files.open && !lib(&mut a).files.batch_running());
+        assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "");
+        assert_eq!(a.settings.home.as_str(), "", "home followed Trip to the trash");
+        assert!(!root.join("grimoire/photos/Trip").exists());
+        let left = std::fs::read_dir(root.join("grimoire/photos")).unwrap().count();
+        assert!((1..13).contains(&left), "the items not reached stay: {left}");
         library_free(&mut a);
         canvas_free(&mut a.screen);
         std::env::remove_var("GRIMOIRE_STORAGE");
