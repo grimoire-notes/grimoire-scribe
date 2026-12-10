@@ -2099,15 +2099,29 @@ FAILED (signal S)`, `(exit E)`, or `(its end was not seen: <error>)`. An allocat
 (signal 6) and the out-of-memory killer's kill is signal 9: neither leaves a line of the child's own. The reader's
 time is bounded the same way, whatever the file holds: a table's walk visits each page once and its rows claim no
 more bytes than the file has, an Ion value nests at most 64 deep, a page's story walk has a budget of values looked
-at, and all the pages together have one of eight times the file (64 MiB at least). A file past any of them is
-refused, with the reason in grimoire.log.
-A page's layout (#480) is drawn once for the notebook (`nbkpaper.rs`, with the vello_cpu rasterizer hayro already
-brings) into an 8-bit picture of the page's size, 256 rows at a time, written to `bg/` and let go of before the
-next page; page 1's is kept for its thumbnail, whose ink is drawn on it in place. The 98 MB notebook still peaks at
-1.28 times the file. A layout's reading counts against the same budget as the pages, and its drawing is bounded
-before anything is drawn: its shapes, its paths' numbers, its box and how far its points reach, then the length of
-its outline and how many dashes it makes on the page. A layout past a bound is not drawn and leaves its pages
-blank: the notebook still imports.
+at, and all the pages together have one of eight times the file (64 MiB at least). Each fragment is decoded
+against what decoding it costs (128 bytes a value, more than one takes in memory, and the bytes of what it copies),
+at most 32 MiB over its own size and never more than its page or the notebook has left, and stops there: a value of
+one byte in the file is never decoded whole before it is counted. A file past any of them is refused, with the
+reason in grimoire.log.
+A page's layout (#480) is drawn once for each page canvas it is on (`nbkpaper.rs`, with the vello_cpu rasterizer
+hayro already brings) into an 8-bit picture of the page's size, 256 rows at a time, written to `bg/` and let go of
+before the next page; page 1's is kept for its thumbnail, whose ink is drawn on it in place. The 98 MB notebook
+still peaks at 1.28 times the file. A layout's reading is charged to the same budget as the pages, for what decoding
+it costs, and its drawing is bounded before anything is drawn: its shapes, its paths' numbers (192,000), its box and
+how far its points reach, then what drawing it costs on the page, reckoned from its paths: the length of its
+outline (both sides of each stroke, four pen widths for each cap of each dash and each open end, the miter limit's
+widths, four at least, for each join), its dashes (8,192), the pieces its strokes expand to, and the area its shapes
+cover (16 pages). The busiest of the Scribe's own layouts uses an eighth of each. Each stroke is then expanded once
+(its path flattened first, so that what the stroker makes is what was reckoned) and every outline is flattened to
+lines and counted as it is made: at most 262,144 lines in a drawing and 30,000 in one fill, which keeps the
+winding of any fill within the rasterizer's 16-bit count. A band of rows fills only the shapes that reach it. All of
+a notebook's drawings take their cost from one budget of four drawings at the bounds, and an import makes at most 16
+drawings. The worst drawings within the bounds hold under 30 MB over their picture and take a fraction of a second
+each. What the painter holds is allocated fallibly; what the rasterizer and stroker allocate inside a call is held
+by these bounds alone. A layout past a bound is not drawn and leaves its pages blank: the notebook still imports.
+Lines that lean less than 1/64 pixel from upright are drawn upright: the rasterizer can lose such a line's winding
+for a row of tiles when it runs within rounding of a tile's side.
 The CI job `sandbox` mirrors a Scribe-sized colour page under the real cap. The mirror logs its pages, how many it
 drew, its time and `VmHWM` ("bg: export of ...: N pages, D drawn, T ms, VmHWM K kB").
 

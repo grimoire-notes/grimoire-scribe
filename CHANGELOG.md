@@ -218,13 +218,15 @@
   background job that fails says how it ended: `bg: import pid N FAILED (signal 9)`, or `(exit 1)`. A notebook that
   failed this way waits in `grimoire/import/` until its `nbk` changes: delete its folder there and tap Import Kindle
   notebooks again. Reading a notebook now costs a bounded multiple of its size whatever the file holds: the table
-  walk visits each page once, an Ion value nests at most 64 deep, and a page's story walk has a budget. A file past
-  any of them is refused (`import: <id>: <why>; nothing imported`).
+  walk visits each page once, an Ion value nests at most 64 deep, each fragment is decoded within a budget of its
+  size, and a page's story walk has a budget. A file past any of them is refused (`import: <id>: <why>; nothing
+  imported`).
 - **Kindle notebooks keep their layouts** (#480). A notebook imported from the Kindle's own notebook app was on blank
   paper in Grimoire. Each page is now on the layout the Scribe wrote it on, lines, dots, grids, checklists and
   planners alike, drawn from the notebook's own copy of it and placed exactly where the ink was written. A page added
   after one of them gets the same layout. A page the Scribe left plain is blank, and a layout Grimoire cannot draw
-  exactly leaves its pages blank, with a line in grimoire.log saying how many; the notebook still imports.
+  exactly, or one past the import's bounds on drawing time and memory, leaves its pages blank, with a line in
+  grimoire.log saying how many; the notebook still imports.
 - **Delete in Files** (#476). A folder's Delete and Rename no longer say "File changed. Try again." when something
   was put in the folder or taken out after Files listed it: Files checks that it is the same folder, as it already did
   before asking. Where a card offers no Rename and Delete, a line above Cancel says why: "Files deletes only inside
