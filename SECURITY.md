@@ -9,7 +9,7 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - **Device-local only**: All notebooks, notes, and data remain on the Kindle. No data is transmitted to external servers unless the user explicitly initiates Share or Live view, or turns on Link to Napture and pairs a computer.
 - **Jailbreak context**: The app runs on a jailbroken Kindle Scribe. Security relies on the Kindle's own passcode and the sandboxed execution model.
 - **No authentication**: Grimoire has no user accounts, passwords, or authentication mechanisms. The only access control is the Kindle's device passcode.
-- **Network exposure**: Share and Live view expose the Kindle's screen on the local network via plain HTTP. Link to Napture, while it is on, keeps the share server up for paired computers.
+- **Network exposure**: Share and Live view expose the Kindle's screen on the local network via plain HTTP. Link to Napture, while it is on, keeps the share server up for paired computers, and encrypts everything after pairing.
  
 ## Core Security Properties
  

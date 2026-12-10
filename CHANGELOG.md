@@ -9,7 +9,7 @@
   computers (each with Forget, then Forget all, with the link on or off). After pairing, everything the computer and
   the Kindle send each other is encrypted, and what a computer started ends when it is forgotten, when the link is
   turned off and when the Kindle sleeps. A PDF from a paired computer is imported only after you choose Import on the
-  Kindle (Not now deletes it), and each time a computer asks to watch the screen the Kindle asks first; it can only
+  Kindle (Decline deletes it), and each time a computer asks to watch the screen the Kindle asks first; it can only
   watch, and a bar at the top of the screen names it, with Stop. The Kindle announces itself on the network only
   while the pairing card is open. A computer with an older Napture is told to update it. New texts in Spanish;
   Polish and Japanese show them in English until their translator's text comes.
@@ -182,8 +182,8 @@
 - The Spray builds up by degrees where the pen holds still, every pattern alike, so a held spray pools gradually
   rather than at once (#432).
 - **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
-  text notes and the rest) too, 1,361 of 1,361.
-- Polish and Japanese show 138 and 137 of the 1,361 texts in English: most of the Package Store's newest steps and of
+  text notes and the rest) too, 1,413 of 1,413.
+- Polish and Japanese show 190 and 189 of the 1,413 texts in English: most of the Package Store's newest steps and of
   2.4's new texts, until their translator's text comes.
 - Share over Wi-Fi reads a request's address once: that one decoded path decides whether a render child answers it,
   what the log shows and what is answered, and a request that spells a route's own words with %-escapes is refused

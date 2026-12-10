@@ -23,12 +23,11 @@
   network. Use them on a network you trust.
 - **Link to Napture is off by default.** Turned on (Settings > Link to Napture), it keeps the
   Kindle's share server up so that a computer you paired through Napture can read your notebooks.
-  A computer can pair only while Settings > Pair a computer is open on the Kindle, and the code
-  shows on that card only. A PDF it sends is imported only after you choose Import, and each time
-  it asks to watch the screen the Kindle asks you first (it can only watch). Forget a computer in
-  Settings > Paired computers. **In this beta the link's traffic is not encrypted:** pair at home,
-  on a network you trust, and use the link only there. A later version adds a new pairing and
-  encryption.
+  A computer can pair only while Settings > Pair a computer is open on the Kindle, and only once you
+  confirm that both show the same number; the Kindle announces itself on the network only while
+  that card is open. After pairing, everything they send each other is encrypted. A PDF it sends is
+  imported only after you choose Import, and each time it asks to watch the screen the Kindle asks
+  you first (it can only watch). Forget a computer in Settings > Paired computers.
 - **Wi-Fi passwords never reach Grimoire.** Add or change networks in the Kindle's settings or
   KOReader; Grimoire's helper keeps only the networks' names.
 - **Your fonts stay on the Kindle.** Grimoire never copies a font of yours into a page, a PDF or
