@@ -1987,6 +1987,7 @@ fn app_sleep(a: &mut App) {
     a.wake_fallback_at = 0;
     live_set_state(LIVE_ASLEEP); // (the sleep screen is never streamed: it is never pushed)
     crate::linkui::linkui_sleep(a); // (the pairing card closes; a question comes up again after the wake)
+    crate::link::link_on_sleep(); // (every session, question and transfer of the link ends; the keys stay)
     crate::httpd::httpd_link_live_end(); // (a paired computer watches no sleeping Kindle; Share's Live view is its own)
     app_watch_server(a);
     if a.scr == ScreenId::Editor && !editor_suspend(a) {
@@ -2082,6 +2083,7 @@ fn app_wake(a: &mut App) {
     }
     display_wake();
     a.asleep = false;
+    crate::link::link_on_wake();
     live_hover_sync(a);
     status_reset();
     a.wake_fallback_at = 0;
@@ -2537,6 +2539,13 @@ fn sleep_minute_ms() -> i32 {
     }
 }
 
+/// Whether Live view's viewers let the Kindle sleep: none watch, or only computers watching through the link do and
+/// no local input came for link::LIVE_AWAKE_MS (a link viewer never keeps the Kindle awake longer than that).
+fn link_viewers_let_sleep(a: &App, now: u32) -> bool {
+    let all = live_viewers();
+    all == 0 || (all == crate::live::live_link_viewers() && now.wrapping_sub(a.last_input) >= crate::link::LIVE_AWAKE_MS)
+}
+
 /// timers: autosave, toast, long press, httpd
 pub fn app_tick(a: &mut App, now: u32) {
     a.frames = a.frames.wrapping_add(1);
@@ -2546,60 +2555,39 @@ pub fn app_tick(a: &mut App, now: u32) {
     live_cap_sync(a);
 }
 
-// The link to a paired computer (link.rs). Its server owner is taken only while the toggle is on
-// and the Kindle is awake: a sleeping Kindle answers nothing, which is what the computer sees as
-// offline. Discovery is started and stopped with the same condition.
+// The link to a paired computer (link.rs, grimoire-link/2). Its server owner is taken only while the row is on and
+// the Kindle is awake: sleep ends every session (link::link_on_sleep), and a sleeping Kindle answers nothing, which
+// the computer sees as offline. Discovery is open under the same condition (link::udp_wanted).
 fn link_tick(a: &mut App, now: u32) {
-    // A PDF coming in from the computer is the Kindle being used, by someone who is not at it: the
-    // idle timer is fed so the Kindle does not go to sleep half way through the body (a doze there
-    // used to leave the send to be answered, on the next wake, as "too slow"), and the server is
-    // kept up until the file is in, and while it waits for the Kindle's yes, even if the Kindle
-    // was already asleep when it started. A PDF that waits feeds no idle timer: its question
-    // comes up only at a quiet moment (linkui.rs).
-    let sending = crate::httpd::httpd_link_upload_busy();
+    // A PDF coming in from the computer is the Kindle being used, by someone who is not at it: the idle timer is fed
+    // so the Kindle does not doze half way through the body (section 9.6 bounds it in time). A PDF that waits for an
+    // answer feeds no idle timer: its question comes up only at a quiet moment (linkui.rs).
     if crate::httpd::httpd_link_receiving() {
         a.last_input = now;
     }
-    let active = a.settings.link_on && (!a.asleep || sending);
-    crate::link::set_enabled(active, a.settings.http_port);
+    crate::link::link_set_enabled(a.settings.link_on);
+    let active = crate::link::link_enabled() && !a.asleep;
+    crate::linkfind::set_enabled(crate::link::udp_wanted(), a.settings.http_port);
 
-    // The computer closed its Live view (`POST /link/live/stop`): the streams go now, not when the
-    // wait for a viewer runs out.
-    if crate::link::live_hung_up() {
-        if live_on() {
-            live_view_stop(a, false);
-            qlog!("link: live view off (the computer closed it)");
+    // Live view for the link: started once the user allowed it, stopped with the link, after its last viewer left,
+    // or by the computer's stop (link::live_tick decides; Share's own Live view is never stopped by it).
+    match crate::link::live_tick(live_on(), crate::live::live_link_viewers(), now) {
+        crate::link::LiveAsk::Start => {
+            if live_on() || live_stream_start(a) {
+                // The frame starts empty: the screen is drawn once so the first viewer sees it, not black. (Share's
+                // own start needs none: the Share screen redraws under its card.)
+                app_invalidate_all(a, RefreshMode::Ui);
+                qlog!("link: live view on for a paired computer");
+            }
         }
-        crate::link::live_forgotten();
-    }
-
-    // Live view asked for by the computer (`GET /link/live`): the streams start here, with no Share
-    // screen, and stop again a few seconds after nobody watches (no browser tab left open).
-    if active && crate::link::live_asked() {
-        if live_stream_start(a) {
-            // The frame starts empty: the screen is drawn once so the first viewer sees it, not black. (Share's
-            // own start needs none: the Share screen redraws under its card.)
-            app_invalidate_all(a, RefreshMode::Ui);
-            crate::link::live_began(now);
-            qlog!("link: live view on for a paired computer");
-        } else {
-            crate::link::live_forgotten();
+        crate::link::LiveAsk::Stop => {
+            crate::httpd::httpd_link_live_end();
+            if live_on() {
+                live_view_stop(a, false);
+                qlog!("link: live view off");
+            }
         }
-    }
-    // The streams the link started go with the link (off, or the Kindle asleep), whoever is watching, and after a
-    // while with no computer watching. (Its viewers went already with its sessions: httpd's link_live_end.)
-    if crate::link::live_running() {
-        if !active {
-            live_view_stop(a, false);
-            crate::link::live_forgotten();
-            qlog!("link: live view off (the link is off)");
-        } else if crate::live::live_link_viewers() > 0 {
-            crate::link::live_seen(now);
-        } else if crate::link::live_idle(now) {
-            live_view_stop(a, false);
-            crate::link::live_forgotten();
-            qlog!("link: live view off (nobody watching)");
-        }
+        crate::link::LiveAsk::Nothing => {}
     }
 
     if active {
@@ -2621,8 +2609,8 @@ fn link_tick(a: &mut App, now: u32) {
         qlog!("link: server released");
     }
 
-    // The pairing card, the paired computers and the link's questions (linkui.rs). The pairing code is drawn on the
-    // card only: never in a toast.
+    // The pairing card, the paired computers, the link's questions and the watching mark (linkui.rs). The pairing
+    // number is drawn on the card only: never in a toast.
     crate::linkui::linkui_tick(a, now);
 }
 
@@ -2717,7 +2705,7 @@ fn app_tick_screens(a: &mut App, now: u32) {
         && now.wrapping_sub(a.last_input) as i32 >= a.settings.sleep_minutes.wrapping_mul(sleep_minute_ms())
         && !(a.scr == ScreenId::Editor && editor_busy(a))
         && a.scr != ScreenId::Share
-        && live_viewers() == 0
+        && link_viewers_let_sleep(a, now)
     {
         a.sleep_requested = true;
         request_sleep(a);

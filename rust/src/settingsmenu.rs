@@ -93,6 +93,8 @@ pub enum Label {
     InkEdges,
     /// Gray ink, with the setting in use (2.4, #418).
     GrayInk,
+    /// Link to Napture, with its one-time note after the update that changed pairing (link v2).
+    Link,
 }
 
 /// What a row does. `library::setting_hit` maps it to the hit id that `act` already handles.
@@ -297,11 +299,10 @@ pub static CATEGORIES: &[Category] = &[
         // TRANSLATORS: (Settings) the row that opens the Wi-Fi submenu: the radio and the Kindle's
         // saved networks.
         Item::open(IconKind::Share, n_("Wi-Fi"), SettingId::Wifi).when(Show::Wifi),
-        // TRANSLATORS: Settings' General category row with a switch: keeps the share server up for a computer
-        // paired through Napture (a desktop app; the name is not translated), without the Share screen.
-        Item::toggle(IconKind::Link, n_("Link to Napture"), SettingId::Link, Check::Link).when(Show::Link),
-        // TRANSLATORS: Settings' General category row under Link to Napture: opens the card that shows the code a
-        // computer types in Napture to pair with this Kindle. About 1100 px at 44 px.
+        // (its label, with its one-time note after the update that changed pairing: library.rs's Label::Link)
+        Item::value_toggle(IconKind::Link, Label::Link, SettingId::Link, Check::Link).when(Show::Link),
+        // TRANSLATORS: Settings' General category row under Link to Napture: opens the card on which this Kindle pairs
+        // with a computer running Napture (both show a number to compare). About 1100 px at 44 px.
         Item::open(IconKind::Link, n_("Pair a computer"), SettingId::LinkPair).when(Show::Link),
         // TRANSLATORS: Settings' General category row under Pair a computer: opens the list of the computers paired
         // through Napture, where each can be forgotten. About 1100 px at 44 px.
@@ -426,7 +427,7 @@ mod tests {
         assert_eq!(text(2, 0), "Sleep settings");
         assert_eq!(text(2, 1), "Status bar");
         assert_eq!(text(0, 2), "Wi-Fi");
-        assert_eq!(text(0, 3), "Link to Napture");
+        assert!(matches!(CATEGORIES[0].items[3].label, Label::Link));
         assert_eq!(text(0, 4), "Pair a computer");
         assert_eq!(text(0, 5), "Paired computers");
         assert_eq!(text(0, 6), "Import Kindle notebooks");

@@ -111,7 +111,7 @@ pub fn child_vm_bytes() -> Option<u64> {
 /// the soft limit only, never above the hard one nor over a lower one already set. Returns what took.
 pub fn child_caps_apply(margin: u64) -> ChildCaps {
     // (no child keeps a copy of the link's keys: link.rs)
-    crate::link::wipe_in_child();
+    crate::link::wipe_in_child(crate::link::Keep::Nothing);
     #[cfg(feature = "sim")]
     let read = if std::env::var_os("GRIMOIRE_CAPS_NO_STATM").is_some() { None } else { child_vm_bytes() };
     #[cfg(not(feature = "sim"))]

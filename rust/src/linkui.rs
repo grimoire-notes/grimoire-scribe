@@ -1,30 +1,34 @@
-//! Link to Napture on the Kindle's side (2.4): the pairing card, the paired computers, and the two questions a paired
-//! computer can bring (a PDF it sent, to import or not; a wish to watch the screen, to allow or not).
+//! Link to Napture on the Kindle's side (grimoire-link/2, docs/LINK-PROTOCOL.md): the pairing card, the paired
+//! computers, the two questions a paired computer can bring (a PDF it offers, to import or not; a wish to watch the
+//! screen, to allow or not), and the mark that shows while a computer watches.
 //!
-//! Each is a sheet that is the app's, not a screen's, as the quick settings panel is (quick.rs): its contacts come
-//! before the screen's, and app_flush overlays it for the present and puts the screen's own pixels back afterwards,
-//! so a question comes up over the home screen, Settings, an app or a notebook alike, and going leaves the screen as
-//! it was. It is overlaid after Live view's copy of the present is taken: nothing of a sheet is streamed, and Live
-//! view's state is LIVE_PAIRING while the card is up, as for Share's card.
+//! Each sheet is the app's, not a screen's, as the quick settings panel is (quick.rs): its contacts come before the
+//! screen's, and app_flush overlays it for the present and puts the screen's own pixels back afterwards, so a question
+//! comes up over the home screen, Settings, an app or a notebook alike, and going leaves the screen as it was. It is
+//! overlaid after Live view's copy of the present is taken: nothing of a sheet or of the mark is streamed, and Live
+//! view's state is LIVE_PAIRING while the card is up (link::pair_card_open sets it).
 //!
-//! The card is opened by Settings > Pair a computer only; the questions come up by themselves, one at a time, never
-//! under a contact (a stroke being drawn, a finger) and only after QUIET_MS without input; a computer's ask to watch
-//! comes up LIVE_ASK_SHOW_MS after it was asked even while input goes on, at the next lift. The code is drawn on the
-//! card and nowhere else: never in a toast or the log, and Live view never streams it (the simulator's scenarios read
-//! it through linkui_probe, as they read Share's).
+//! The card is opened by Settings > Pair a computer only. It shows the number and the computer's name together, only
+//! after the computer revealed its part, and says to confirm only if the computer shows the same number; its Confirm
+//! takes input about 1 s after the number appears (link::PairCard::confirm_ready). The number is drawn on the card and
+//! nowhere else: never in a toast or the log, and Live view never streams it (the simulator's scenarios read it
+//! through linkui_probe).
 //!
-//! The link's state is link.rs's (the SERVER lane's contract: `pair_card_*`, `peers`, `forget*`, `push_*`,
-//! `live_*`); this module only shows it and passes the user's answers back.
+//! The questions come up by themselves, one at a time, never under a contact: a computer's ask to watch at the next
+//! lift of the pen or finger, a PDF only after QUIET_MS without input. Their buttons take input about 1 s after they
+//! appear (link.rs counts it from the first call that returns the question, so a question is fetched only when it is
+//! about to be shown). A key never says yes: Esc and Back answer no, Enter does nothing.
+//!
+//! The watching mark names the computer watching through the link, with a Stop, drawn over menus too and apart from
+//! Share's Live view chip.
+//!
+//! The link's state is link.rs's (section 14.1's calls); this module only shows it and passes the user's answers back.
 
-use crate::link::{self, LiveAsk, PairPhase, PeerInfo, PushOffer};
+use crate::link::{self, LiveQuestion, PairCard, PairFailure, PairPhase, PairRefusal, PeerInfo, PushQuestion};
 use crate::prelude::*;
 
-/// Input-free time before a question comes up over what the user is doing.
+/// Input-free time before a PDF's question comes up over what the user is doing.
 pub const QUIET_MS: u32 = 1500;
-/// How long a computer's ask to watch waits for a quiet moment at most: after it, the question comes up at the next
-/// lift of the pen or finger, even while the user goes on writing (Napture stops asking 20 s after its first try,
-/// link.rs's LIVE_ASK_MS). Never under a contact: a stroke is never cut. A PDF's question has no such limit.
-pub const LIVE_ASK_SHOW_MS: u32 = 3000;
 
 const H_CANCEL: i32 = 1;
 const H_DONE: i32 = 2;
@@ -37,6 +41,8 @@ const H_FORGET_ALL: i32 = 8;
 const H_FORGET_ALL_YES: i32 = 9;
 const H_FORGET_ALL_NO: i32 = 10;
 const H_MORE: i32 = 11;
+const H_CONFIRM: i32 = 12;
+const H_STOP: i32 = 13;
 
 /// The sheet up, if any.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,10 +55,10 @@ pub enum Sheet {
     Peers,
     /// Forget all's question, over Paired computers
     ForgetAll,
-    /// a paired computer's PDF, waiting for Import or Not now
-    Pdf(PushOffer),
-    /// a paired computer's wish to watch, waiting for Allow or Not now
-    Live(LiveAsk),
+    /// a paired computer's PDF, waiting for Import or Decline
+    Pdf(PushQuestion),
+    /// a paired computer's wish to watch, waiting for Allow or Don't allow
+    Live(LiveQuestion),
 }
 
 /// The link's sheets and what they show.
@@ -63,9 +69,8 @@ pub struct LinkUi {
     hits: HitList,
     /// the pixels the sheet covers for the present under way
     under: Canvas,
-    /// what the card shows, and the locked card's seconds as drawn
-    card: Option<PairPhase>,
-    locked_s: i32,
+    /// what the card shows, as drawn
+    card: Option<PairCard>,
     /// Paired computers' list as drawn, and its page
     peers: Vec<PeerInfo>,
     page: usize,
@@ -74,16 +79,14 @@ pub struct LinkUi {
     swallow: bool,
     /// a pen or finger is down (seen before any screen): no question comes up under it
     contact: bool,
-    /// when the computer's ask to watch now waiting was first seen (LIVE_ASK_SHOW_MS counts from it)
-    live_seen: Option<u32>,
     /// the device's name was given to the link
     named: bool,
-}
-
-/// The card's code as it is drawn: "123 456". The code's digits come as ASCII digits or as their values.
-fn code_text(code: &[u8; 6]) -> String {
-    let d: String = code.iter().map(|&b| if b <= 9 { (b'0' + b) as char } else { b as char }).collect();
-    format!("{} {}", &d[..3], &d[3..])
+    /// the watching mark: the computer's name as drawn, its place, its Stop, the pixels it covers, a contact on it
+    mark: Option<String>,
+    mark_rect: Rect,
+    mark_hits: HitList,
+    mark_under: Canvas,
+    mark_down: bool,
 }
 
 /// A name from the network as a sheet shows it: control characters gone, at most `max` characters ("..." after).
@@ -104,18 +107,23 @@ fn date_text(t: i64) -> String {
 
 /// A paired computer's second line: when it paired and when it was last seen, as far as they are known.
 fn peer_line(p: &PeerInfo) -> String {
-    match (p.paired_at > 0, p.last_seen > 0) {
+    match (p.paired_s > 0, p.last_seen_s > 0) {
         // TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
         // Kindle and the day it last reached it (dates as 2026-12-08). About 1000 px at 36 px.
-        (true, true) => cformat!(tr("Paired %s, last seen %s"), date_text(p.paired_at).as_str(), date_text(p.last_seen).as_str()),
+        (true, true) => cformat!(tr("Paired %s, last seen %s"), date_text(p.paired_s).as_str(), date_text(p.last_seen_s).as_str()),
         // TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it paired with this
         // Kindle (as 2026-12-08); it has not reached the Kindle since.
-        (true, false) => cformat!(tr("Paired %s"), date_text(p.paired_at).as_str()),
+        (true, false) => cformat!(tr("Paired %s"), date_text(p.paired_s).as_str()),
         // TRANSLATORS: Settings > Paired computers, the small line under a computer's name: the day it last reached
         // this Kindle (as 2026-12-08).
-        (false, true) => cformat!(tr("Last seen %s"), date_text(p.last_seen).as_str()),
+        (false, true) => cformat!(tr("Last seen %s"), date_text(p.last_seen_s).as_str()),
         (false, false) => String::new(),
     }
+}
+
+/// Whether (x, y) is on the watching mark: its contacts are its own, the top strip's pull included (quick.rs).
+pub fn mark_at(a: &App, x: f32, y: f32) -> bool {
+    a.linkui.mark.is_some() && rect_contains(a.linkui.mark_rect, x as i32, y as i32)
 }
 
 /// Whether a sheet of the link is up.
@@ -126,7 +134,11 @@ pub fn is_open(a: &App) -> bool {
 /// For app.rs's tests: a computer's ask to watch is on the screen (`up`), or no sheet is.
 #[cfg(test)]
 pub(crate) fn test_sheet_up(a: &mut App, up: bool) {
-    a.linkui.sheet = if up { Sheet::Live(LiveAsk { peer_name: "Desk".to_string(), serial: link::question_serial() }) } else { Sheet::None };
+    a.linkui.sheet = if up {
+        Sheet::Live(LiveQuestion { serial: 1, peer: link::PeerId([0; 16]), peer_name: "Desk".to_string(), left_ms: 30_000, ready: true })
+    } else {
+        Sheet::None
+    };
 }
 
 // --- Layout -------------------------------------------------------------------------------------------------------
@@ -134,6 +146,8 @@ pub(crate) fn test_sheet_up(a: &mut App, up: bool) {
 const ROW_H: f32 = 140.0;
 const GAP: f32 = 20.0;
 const PEER_H: f32 = 150.0;
+/// The card's body above its two button rows.
+const CARD_BODY: f32 = 520.0;
 
 /// The rows of Paired computers one page holds (at least one).
 fn peers_per_page(ah: i32) -> usize {
@@ -148,7 +162,7 @@ fn sheet_rect(a: &App) -> Rect {
     let row = ui_px(ROW_H) + ui_px(GAP);
     let h = match &a.linkui.sheet {
         Sheet::None => return RECT_EMPTY,
-        Sheet::Card => base + ui_px(420.0) + row,
+        Sheet::Card => base + ui_px(CARD_BODY) + 2 * row,
         Sheet::ForgetAll => base + ui_px(200.0) + 2 * row,
         Sheet::Pdf(_) | Sheet::Live(_) => ui_px(72.0) + ui_px(330.0) + 2 * row,
         Sheet::Peers => {
@@ -162,42 +176,72 @@ fn sheet_rect(a: &App) -> Rect {
     crate::library::sheet_rect(aw, ah, h)
 }
 
+/// The watching mark's place: a bar at the top of the screen, in its middle (clear of the corner where Share's Live
+/// view chip sits).
+fn mark_rect(a: &App) -> Rect {
+    // (clear of the status corners: the clock and date on the left, the Live view icon on the right)
+    let w = (a.w - 2 * ui_px(280.0)).min(ui_px(1300.0));
+    Rect::new((a.w - w) / 2, ui_px(6.0), w, ui_px(104.0))
+}
+
 /// A button row as the Library's questions draw them: a frame, an icon and its label; the first of a question's
-/// rows (`primary`) has the thick frame.
+/// rows (`primary`) has the thick frame. A button not `ready` yet is drawn gray, and its tap does nothing.
 fn button(c: &mut Canvas, hits: &mut HitList, r: Rect, id: i32, arg: i32, icon: IconKind, label: &str, primary: bool) {
+    button_ex(c, hits, r, id, arg, icon, label, primary, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn button_ex(c: &mut Canvas, hits: &mut HitList, r: Rect, id: i32, arg: i32, icon: IconKind, label: &str, primary: bool, ready: bool) {
+    let ink = if ready { 0 } else { 150 };
     ui_frame(c, r, ui_px(16.0), 255, true, 0);
-    ui_frame(c, r, ui_px(16.0), 0, false, if primary { ui_px(6.0) } else { ui_px(3.0) });
+    ui_frame(c, r, ui_px(16.0), ink, false, if primary { ui_px(6.0) } else { ui_px(3.0) });
     let side = r.h - ui_px(30.0);
-    ui_icon(c, icon, Rect::new(r.x + ui_px(20.0), r.y + ui_px(15.0), side, side), 0);
-    font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + r.h + ui_px(10.0), r.y, r.w - r.h - ui_px(30.0), r.h), label, 0);
+    ui_icon(c, icon, Rect::new(r.x + ui_px(20.0), r.y + ui_px(15.0), side, side), ink);
+    font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + r.h + ui_px(10.0), r.y, r.w - r.h - ui_px(30.0), r.h), label, ink);
     hits_add(hits, r, id, arg);
 }
 
-/// The text of the card's body for a phase (the code itself is drawn apart, big).
-fn card_text(phase: &PairPhase, locked_s: i32) -> String {
-    match phase {
-        // TRANSLATORS: the pairing card (Settings > Pair a computer) while it waits: what to do on the computer.
-        // Napture is the desktop app's name. Up to three lines of about 1500 px at 44 px.
-        PairPhase::Waiting => tr("On your computer, open Napture and choose this Kindle to pair. Its code shows here.").to_string(),
-        // TRANSLATORS: the pairing card, over the six-digit code shown big under it.
-        PairPhase::Code { .. } => tr("Type this code in Napture on your computer:").to_string(),
-        // TRANSLATORS: the pairing card after too many wrong codes were typed on the computer; %d is the seconds
-        // left, counted down by tens.
-        PairPhase::Locked { .. } => cformat!(tr("Too many wrong codes. Try again in %d seconds."), locked_s),
-        // TRANSLATORS: the pairing card once a computer paired; %s is the computer's name as it calls itself.
-        PairPhase::Paired { name } => cformat!(tr("Paired with %s."), shown_name(name, 48).as_str()),
-        // TRANSLATORS: the pairing card once its time is over (or after a pairing that did not finish).
-        PairPhase::Ended => tr("This pairing has ended. Open Pair a computer again to pair.").to_string(),
+/// Why an attempt ended, as the card says it.
+fn failure_text(f: PairFailure) -> &'static str {
+    match f {
+        // TRANSLATORS: the pairing card after Cancel on the Kindle.
+        PairFailure::Cancelled => tr("Pairing cancelled."),
+        // TRANSLATORS: the pairing card after the computer cancelled the pairing (Napture's Cancel).
+        PairFailure::CancelledOnComputer => tr("The computer cancelled the pairing."),
+        // TRANSLATORS: the pairing card when the two sides' checks of the pairing did not agree: nothing was paired.
+        // Up to three lines of about 1500 px at 44 px.
+        PairFailure::Mismatch => tr("The pairing did not check out, so nothing was paired. Open Pair a computer to try again."),
+        // TRANSLATORS: the pairing card once its two minutes passed without a pairing.
+        PairFailure::Timeout => tr("The time to pair ran out. Open Pair a computer to try again."),
+        // TRANSLATORS: the pairing card when a second computer asked to pair during the attempt: nothing was paired.
+        PairFailure::AnotherComputer => tr("Another computer asked to pair at the same time, so nothing was paired. Try again."),
+        // TRANSLATORS: the pairing card when this Kindle could not save the pairing (its storage).
+        PairFailure::Storage => tr("This Kindle could not save the pairing. Try again."),
+        PairFailure::Asleep | PairFailure::Off => tr("This pairing has ended. Open Pair a computer again to pair."),
     }
 }
 
-/// The locked card's seconds left, rounded up to tens (so the card is drawn again every ten seconds, not every one).
-fn locked_seconds(until: u32, now: u32) -> i32 {
-    let left = until.wrapping_sub(now) as i32;
-    if left <= 0 {
-        return 0;
+/// The card's words for what it shows (the number itself is drawn apart, big; it is never in this text).
+fn card_text(card: &PairCard) -> String {
+    let name = card.computer.as_deref().map(|n| shown_name(n, 48)).unwrap_or_default();
+    match card.phase {
+        // TRANSLATORS: the pairing card (Settings > Pair a computer) while it waits for a computer. Napture is the
+        // desktop app's name. Up to four lines of about 1500 px at 44 px.
+        PairPhase::Waiting | PairPhase::Closed => tr("On your computer, open Napture and pair with this Kindle. A number shows here and on the computer.").to_string(),
+        // TRANSLATORS: the pairing card over the six-digit number shown big under it; %s is the computer's name as it
+        // calls itself. Confirm pairs the two. Up to three lines of about 1500 px at 44 px.
+        PairPhase::Comparing => cformat!(tr("Pair with %s? Confirm only if the computer shows the same number."), name.as_str()),
+        // TRANSLATORS: the pairing card after Confirm on the Kindle, while it waits for Confirm on the computer.
+        PairPhase::ConfirmedHere => tr("Confirmed on this Kindle. Now confirm on the computer.").to_string(),
+        // TRANSLATORS: the pairing card once a computer paired; %s is the computer's name as it calls itself.
+        PairPhase::Paired => cformat!(tr("Paired with %s."), name.as_str()),
+        PairPhase::Failed(f) => failure_text(f).to_string(),
     }
-    (left + 9_999) / 10_000 * 10
+}
+
+/// What the card shows changed in a way that needs it drawn again (the time left alone does not).
+fn card_changed(old: Option<&PairCard>, new: &PairCard) -> bool {
+    old.is_none_or(|o| o.phase != new.phase || o.number != new.number || o.computer != new.computer || o.confirm_ready != new.confirm_ready)
 }
 
 fn draw(a: &mut App) {
@@ -210,24 +254,30 @@ fn draw(a: &mut App) {
     match &sheet {
         Sheet::None => return,
         Sheet::Card => {
-            let phase = a.linkui.card.clone().unwrap_or(PairPhase::Waiting);
+            let card = a.linkui.card.clone().unwrap_or(PairCard { phase: PairPhase::Waiting, number: None, computer: None, left_ms: 0, confirm_ready: false });
             let inner = ui_sheet(c, rect, tr("Pair a computer"));
-            let text = card_text(&phase, a.linkui.locked_s);
-            if let PairPhase::Code { code } = &phase {
-                font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(inner.x, inner.y, inner.w, ui_px(130.0)), &text, 2, 0, true, 0);
-                // (big, to read from arm's length while typing it on the computer)
-                let big = Rect::new(inner.x, inner.y + ui_px(130.0), inner.w, ui_px(290.0) - gap);
-                font_draw_centered(c, FontFace::Bold, ui_title_size() * 2.5, big, &code_text(code), 0);
+            let text = card_text(&card);
+            let body = ui_px(CARD_BODY) - gap;
+            if let Some(n) = card.number.as_ref() {
+                font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(inner.x, inner.y, inner.w, ui_px(200.0)), &text, 3, 0, true, 0);
+                // (big, to compare from arm's length with the computer's screen)
+                let big = Rect::new(inner.x, inner.y + ui_px(200.0), inner.w, body - ui_px(200.0));
+                font_draw_centered(c, FontFace::Bold, ui_title_size() * 2.5, big, &n.text(), 0);
             } else {
-                font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(inner.x, inner.y, inner.w, ui_px(420.0) - gap), &text, 4, 0, true, 0);
+                font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(inner.x, inner.y, inner.w, body), &text, 5, 0, true, 0);
             }
-            let r = Rect::new(inner.x, inner.y + ui_px(420.0), inner.w, rh);
-            match phase {
-                PairPhase::Waiting | PairPhase::Code { .. } | PairPhase::Locked { .. } => {
+            let r1 = Rect::new(inner.x, inner.y + ui_px(CARD_BODY), inner.w, rh);
+            let r2 = Rect::new(inner.x, r1.y + rh + gap, inner.w, rh);
+            match card.phase {
+                PairPhase::Comparing => {
+                    // TRANSLATORS: the pairing card's button that pairs this Kindle with the computer whose number is
+                    // shown. About 600 px at 44 px in bold.
+                    button_ex(c, &mut hits, r1, H_CONFIRM, 0, IconKind::Check, tr("Confirm"), true, card.confirm_ready);
                     // TRANSLATORS: the pairing card's button that closes it and ends the pairing.
-                    button(c, &mut hits, r, H_CANCEL, 0, IconKind::Close, tr("Cancel"), false)
+                    button(c, &mut hits, r2, H_CANCEL, 0, IconKind::Close, tr("Cancel"), false);
                 }
-                PairPhase::Paired { .. } | PairPhase::Ended => button(c, &mut hits, r, H_DONE, 0, IconKind::Check, tr("Done"), true),
+                PairPhase::Waiting | PairPhase::ConfirmedHere | PairPhase::Closed => button(c, &mut hits, r2, H_CANCEL, 0, IconKind::Close, tr("Cancel"), false),
+                PairPhase::Paired | PairPhase::Failed(_) => button(c, &mut hits, r2, H_DONE, 0, IconKind::Check, tr("Done"), true),
             }
         }
         Sheet::Peers => {
@@ -291,38 +341,75 @@ fn draw(a: &mut App) {
         }
         Sheet::Pdf(o) => {
             let inner = ui_sheet(c, rect, "");
-            // TRANSLATORS: the question when a computer paired through Napture sent a PDF: its file's name (cut short
-            // with "..." when long) and the computer's name. Import puts it in the Library; Not now deletes it. Up to
-            // three lines of about 1500 px at 44 px in bold.
-            let q = cformat!(tr("Import \"%s\" from %s?"), shown_name(&o.name, 60).as_str(), shown_name(&o.peer_name, 40).as_str());
+            let q = pdf_ask(o);
             font_draw_wrapped(c, FontFace::Bold, ui_title_size(), Rect::new(inner.x, inner.y, inner.w, ui_px(230.0)), &q, 3, 0, true, 0);
             let size = crate::browser::size_label(o.size);
             font_draw_centered(c, FontFace::Regular, ui_text_size(), Rect::new(inner.x, inner.y + ui_px(230.0), inner.w, ui_px(100.0) - gap), &size, 0);
             let y = inner.y + ui_px(330.0);
-            button(c, &mut hits, Rect::new(inner.x, y, inner.w, rh), H_IMPORT, 0, IconKind::Pdf, tr("Import"), true);
-            // TRANSLATORS: the second answer to a paired computer's PDF (it is deleted) or to its wish to watch the
-            // screen (it is told no). About 600 px at 44 px in bold.
-            button(c, &mut hits, Rect::new(inner.x, y + rh + gap, inner.w, rh), H_PDF_NO, 0, IconKind::Close, tr("Not now"), false);
+            button_ex(c, &mut hits, Rect::new(inner.x, y, inner.w, rh), H_IMPORT, 0, IconKind::Pdf, tr("Import"), true, o.ready);
+            // TRANSLATORS: the second answer to a PDF a paired computer offers: it is not sent. About 600 px at 44 px in
+            // bold.
+            button_ex(c, &mut hits, Rect::new(inner.x, y + rh + gap, inner.w, rh), H_PDF_NO, 0, IconKind::Close, tr("Decline"), false, o.ready);
         }
         Sheet::Live(q) => {
             let inner = ui_sheet(c, rect, "");
-            // TRANSLATORS: the question when a computer paired through Napture asks to show this screen live (Live
-            // view); %s is the computer's name. Up to two lines of about 1500 px at 44 px in bold.
-            let ask = cformat!(tr("Let %s watch this screen?"), shown_name(&q.peer_name, 40).as_str());
+            let ask = live_ask(q);
             font_draw_wrapped(c, FontFace::Bold, ui_title_size(), Rect::new(inner.x, inner.y, inner.w, ui_px(200.0)), &ask, 2, 0, true, 0);
             // TRANSLATORS: under the question to watch the screen: the computer can only look. Up to two lines of about
             // 1500 px at 44 px.
-            let only = tr("It can only watch: it cannot write or tap. The Live view icon shows while it does.");
+            let only = tr("It can only watch: it cannot write or tap. A mark at the top shows while it does.");
             font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(inner.x, inner.y + ui_px(200.0), inner.w, ui_px(130.0) - gap), only, 2, 0, true, 0);
             let y = inner.y + ui_px(330.0);
             // TRANSLATORS: the first answer to a paired computer's wish to watch the screen. About 600 px at 44 px in bold.
-            button(c, &mut hits, Rect::new(inner.x, y, inner.w, rh), H_ALLOW, 0, IconKind::Eye, tr("Allow"), true);
-            button(c, &mut hits, Rect::new(inner.x, y + rh + gap, inner.w, rh), H_LIVE_NO, 0, IconKind::Close, tr("Not now"), false);
+            button_ex(c, &mut hits, Rect::new(inner.x, y, inner.w, rh), H_ALLOW, 0, IconKind::Eye, tr("Allow"), true, q.ready);
+            // TRANSLATORS: the second answer to a paired computer's wish to watch the screen. About 600 px at 44 px in
+            // bold.
+            button_ex(c, &mut hits, Rect::new(inner.x, y + rh + gap, inner.w, rh), H_LIVE_NO, 0, IconKind::Close, tr("Don't allow"), false, q.ready);
         }
     }
     let u = &mut a.linkui;
     u.rect = rect;
     u.hits = hits;
+}
+
+/// The PDF question's words.
+fn pdf_ask(o: &PushQuestion) -> String {
+    // TRANSLATORS: the question when a computer paired through Napture offers a PDF: the computer's name, then the
+    // file's name (cut short with "..." when long). Import puts it in the Library; Decline refuses it. Up to three
+    // lines of about 1500 px at 44 px in bold.
+    cformat!(tr("%s wants to send \"%s\". Import it?"), shown_name(&o.peer_name, 40).as_str(), shown_name(&o.name, 60).as_str())
+}
+
+/// The watch question's words.
+fn live_ask(q: &LiveQuestion) -> String {
+    // TRANSLATORS: the question when a computer paired through Napture asks to show this screen live (Live view); %s
+    // is the computer's name. Up to two lines of about 1500 px at 44 px in bold.
+    cformat!(tr("%s wants to watch this screen"), shown_name(&q.peer_name, 40).as_str())
+}
+
+/// The watching mark, at its place: the eye, who watches, and Stop.
+fn draw_mark(a: &mut App, name: &str) {
+    let r = mark_rect(a);
+    let mut hits = HitList::default();
+    let c = &mut a.screen;
+    ui_frame(c, r, ui_px(20.0), 255, true, 0);
+    ui_frame(c, r, ui_px(20.0), 0, false, ui_px(5.0));
+    let side = r.h - ui_px(36.0);
+    ui_icon(c, IconKind::Eye, Rect::new(r.x + ui_px(22.0), r.y + ui_px(18.0), side, side), 0);
+    let stop_w = ui_px(240.0);
+    let stop = Rect::new(r.x + r.w - stop_w - ui_px(12.0), r.y + ui_px(12.0), stop_w, r.h - ui_px(24.0));
+    // TRANSLATORS: the mark at the top of the screen while a computer paired through Napture watches it (Live view);
+    // %s is the computer's name. About 900 px at 44 px in bold, the name included.
+    let text = cformat!(tr("%s is watching"), shown_name(name, 32).as_str());
+    let tx = r.x + side + ui_px(40.0);
+    font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, r.y, stop.x - tx - ui_px(10.0), r.h), &text, 0);
+    ui_frame(c, stop, ui_px(14.0), 0, false, ui_px(3.0));
+    // TRANSLATORS: the button on the watching mark that ends the computer's Live view at once. One word, about 200 px
+    // at 44 px in bold.
+    font_draw_centered(c, FontFace::Bold, ui_text_size(), stop, tr("Stop"), 0);
+    hits_add(&mut hits, stop, H_STOP, 0);
+    a.linkui.mark_rect = r;
+    a.linkui.mark_hits = hits;
 }
 
 // --- Showing and hiding -------------------------------------------------------------------------------------------
@@ -357,38 +444,50 @@ fn hide(a: &mut App) {
     app_invalidate(a, r, RefreshMode::Ui);
 }
 
-/// Settings > Pair a computer: the card opens (link::pair_card_open), discovery announces the Kindle while it is up,
-/// and Live view streams nothing of the screen. Only with the link on: the computer reaches the Kindle through it.
-pub fn card_open(a: &mut App) {
-    if !a.settings.link_on {
-        // TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in bold.
-        app_toast(a, tr("Turn on Link to Napture first."), 3000);
-        return;
-    }
-    live_set_state(LIVE_PAIRING); // (before the code can be drawn: it is never streamed)
-    // (link.rs opens discovery's window with the card, and not while pairing is locked: nothing is announced then)
-    let card = link::pair_card_open(now_ms());
-    a.linkui.card = Some(card.phase);
-    a.linkui.locked_s = 0;
-    show(a, Sheet::Card);
-    qlog!("link: the pairing card is open");
+/// The one-time note on the Link to Napture row was seen (the row or Pair a computer was used).
+pub fn repair_note_seen(_a: &mut App) {
+    link::old_pairings_noted();
 }
 
-/// The card closes (Cancel, Done, the link going off, sleep): the pairing under way ends, the announcements stop, and
-/// Live view streams the screen again (unless the Kindle is going to sleep, whose own state it then has).
+/// Settings > Pair a computer: the card opens (link::pair_card_open: Live view streams nothing of the screen and the
+/// card is announced on the network while it is up). Only with the link on.
+pub fn card_open(a: &mut App) {
+    repair_note_seen(a);
+    let now = now_ms();
+    match link::pair_card_open(now) {
+        Ok(()) => {}
+        Err(PairRefusal::Off) => {
+            // TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in
+            // bold.
+            app_toast(a, tr("Turn on Link to Napture first."), 3000);
+            return;
+        }
+        Err(PairRefusal::Full) => {
+            // TRANSLATORS: a toast: Settings > Pair a computer while 8 computers are paired, the most there can be.
+            // About 1700 px at 44 px in bold.
+            app_toast(a, tr("8 computers are paired. Forget one first."), 3000);
+            return;
+        }
+        Err(PairRefusal::Unavailable | PairRefusal::Storage) => {
+            // TRANSLATORS: a toast: the pairing card could not open (this Kindle cannot keep a pairing now).
+            app_toast(a, tr("Couldn't open the pairing card."), 3000);
+            return;
+        }
+    }
+    a.linkui.card = Some(link::pair_card(now));
+    show(a, Sheet::Card);
+}
+
+/// The card closes (Cancel, Done, the link going off, sleep): the attempt under way ends, the announcements stop, and
+/// Live view streams the screen again (link::pair_card_close).
 fn card_close(a: &mut App, redraw: bool) {
     link::pair_card_close();
-    crate::linkfind::pairing_window(false);
     a.linkui.card = None;
-    if !a.asleep {
-        live_set_state(LIVE_AWAKE);
-    }
     if redraw {
         hide(a);
     } else {
         silent(a);
     }
-    qlog!("link: the pairing card is closed");
 }
 
 /// Settings > Paired computers.
@@ -408,7 +507,7 @@ fn silent(a: &mut App) {
     hits_clear(&mut u.hits);
 }
 
-/// Link to Napture was turned off: the card closes; a question up goes (the server is gone, and its asks with it).
+/// Link to Napture was turned off: the card closes; a question up goes (link.rs ended it with the sessions).
 pub fn link_off(a: &mut App) {
     match a.linkui.sheet {
         Sheet::Card => card_close(a, true),
@@ -417,22 +516,27 @@ pub fn link_off(a: &mut App) {
     }
 }
 
-/// The Kindle goes to sleep: the card closes (its pairing ends), and any other sheet goes with no refresh. A question
-/// still asked comes up again after the wake, at a quiet moment.
+/// The Kindle goes to sleep: the card closes (its attempt ends), and any other sheet goes with no refresh. Sleep ends
+/// every question and the watching with it (link::link_on_sleep).
 pub fn linkui_sleep(a: &mut App) {
     if a.linkui.sheet == Sheet::Card {
         card_close(a, false);
     } else {
         silent(a);
     }
+    canvas_free(&mut a.linkui.mark_under);
+    a.linkui.mark = None;
+    a.linkui.mark_rect = RECT_EMPTY;
+    hits_clear(&mut a.linkui.mark_hits);
     a.linkui.contact = false;
 }
 
 pub fn linkui_free(a: &mut App) {
     canvas_free(&mut a.linkui.under);
+    canvas_free(&mut a.linkui.mark_under);
 }
 
-/// Whether a question may come up now: no contact down, no input for QUIET_MS, no other sheet of the app's up.
+/// Whether a PDF's question may come up now: no contact down, no input for QUIET_MS, no other sheet of the app's up.
 fn quiet(a: &App, now: u32) -> bool {
     lifted(a) && now.wrapping_sub(a.last_input) as i32 >= QUIET_MS as i32
 }
@@ -443,7 +547,7 @@ fn lifted(a: &App) -> bool {
 }
 
 /// Every tick: the device's name given to the link once; the card follows the link's state; a question asked comes up
-/// at a quiet moment, and one no longer asked goes.
+/// when it may, and one no longer asked goes; the watching mark follows who watches; the link's notices are toasts.
 pub fn linkui_tick(a: &mut App, now: u32) {
     if !a.linkui.named && a.settings.link_on {
         a.linkui.named = true;
@@ -452,100 +556,125 @@ pub fn linkui_tick(a: &mut App, now: u32) {
     if a.asleep {
         return;
     }
-    let live = link::live_pending();
-    a.linkui.live_seen = match (&live, a.linkui.live_seen) {
-        (Some(_), None) => Some(now),
-        (Some(_), seen) => seen,
-        (None, _) => None,
-    };
+    if let Some(n) = link::take_notice() {
+        match n {
+            // (the import that reads it says what it imported)
+            link::LinkNotice::PushKept { .. } => qlog!("link: a PDF from a paired computer is in import/"),
+            // TRANSLATORS: a toast: a PDF a paired computer was sending did not arrive whole; nothing was imported.
+            link::LinkNotice::PushFailed => app_toast(a, tr("The PDF did not arrive whole. Nothing was imported."), 3000),
+        }
+    }
+    mark_tick(a);
     match a.linkui.sheet.clone() {
         Sheet::Card => {
-            let phase = link::pair_card_state(now).phase;
-            let secs = if let PairPhase::Locked { until } = phase { locked_seconds(until, now) } else { 0 };
-            if a.linkui.card.as_ref() != Some(&phase) || secs != a.linkui.locked_s {
-                if matches!(phase, PairPhase::Paired { .. }) {
+            let card = link::pair_card(now);
+            if card_changed(a.linkui.card.as_ref(), &card) {
+                if card.phase == PairPhase::Paired {
                     qlog!("link: a computer paired from the card");
                 }
-                a.linkui.card = Some(phase);
-                a.linkui.locked_s = secs;
+                a.linkui.card = Some(card);
                 let r = a.linkui.rect;
                 app_invalidate(a, r, RefreshMode::Ui);
             }
         }
         // (a sheet is its question's by number: one that went, and another as alike as can be in its place, is not it)
-        Sheet::Pdf(o) => {
-            if link::push_pending().map(|p| p.serial) != Some(o.serial) {
+        Sheet::Pdf(o) => match link::push_question(now) {
+            Some(q) if q.serial == o.serial => {
+                if q.ready != o.ready {
+                    a.linkui.sheet = Sheet::Pdf(q);
+                    let r = a.linkui.rect;
+                    app_invalidate(a, r, RefreshMode::Ui);
+                }
+            }
+            _ => {
                 // (no answer in time, or the computer took it back: nothing was imported)
                 hide(a);
                 app_toast(a, tr("Not imported."), 3000);
             }
-        }
-        Sheet::Live(q) => {
-            if link::live_pending().map(|p| p.serial) != Some(q.serial) {
-                hide(a);
+        },
+        Sheet::Live(q) => match link::live_question(now) {
+            Some(n) if n.serial == q.serial => {
+                if n.ready != q.ready {
+                    a.linkui.sheet = Sheet::Live(n);
+                    let r = a.linkui.rect;
+                    app_invalidate(a, r, RefreshMode::Ui);
+                }
             }
-        }
+            _ => hide(a),
+        },
         Sheet::Peers | Sheet::ForgetAll => {}
         Sheet::None => {
-            // (an ask to watch waits for a quiet moment, LIVE_ASK_SHOW_MS at most, then for a lift only)
-            let waited = a.linkui.live_seen.is_some_and(|t| now.wrapping_sub(t) as i32 >= LIVE_ASK_SHOW_MS as i32);
-            if let Some(q) = live {
-                if quiet(a, now) || (waited && lifted(a)) {
+            // (an ask to watch comes up at the next lift; its 30 s count from here, link.rs's first call)
+            if lifted(a) {
+                if let Some(q) = link::live_question(now) {
                     show(a, Sheet::Live(q));
+                    return;
                 }
-                return;
             }
-            if !quiet(a, now) {
-                return;
-            }
-            if let Some(o) = link::push_pending() {
-                show(a, Sheet::Pdf(o));
+            if quiet(a, now) && link::push_pending() {
+                if let Some(o) = link::push_question(now) {
+                    show(a, Sheet::Pdf(o));
+                }
             }
         }
     }
+}
+
+/// The watching mark follows link::link_watcher: it comes, goes, or names another computer.
+fn mark_tick(a: &mut App) {
+    let now = link::link_watcher().map(|(_, name)| name);
+    if now == a.linkui.mark {
+        return;
+    }
+    let old = a.linkui.mark_rect;
+    a.linkui.mark = now;
+    a.linkui.mark_down = false;
+    let r = if a.linkui.mark.is_some() { mark_rect(a) } else { RECT_EMPTY };
+    if r == RECT_EMPTY {
+        hits_clear(&mut a.linkui.mark_hits);
+    }
+    a.linkui.mark_rect = r;
+    app_invalidate(a, rect_union(old, r), RefreshMode::Ui);
 }
 
 // --- Contacts -----------------------------------------------------------------------------------------------------
 
-/// The number of the question the sheet up shows (0, which no question has, for none): its answer goes to it alone.
-fn shown_serial(a: &App) -> u32 {
-    match &a.linkui.sheet {
-        Sheet::Pdf(o) => o.serial,
-        Sheet::Live(q) => q.serial,
-        _ => 0,
-    }
-}
-
 fn act(a: &mut App, id: i32, arg: i32) {
+    let now = now_ms();
     match id {
-        H_CANCEL => card_close(a, true),
+        H_CANCEL => {
+            link::pair_cancel();
+            card_close(a, true);
+        }
         H_DONE if a.linkui.sheet == Sheet::Card => card_close(a, true),
         H_DONE => hide(a),
-        H_IMPORT => {
-            link::push_answer(shown_serial(a), true);
-            hide(a);
-            qlog!("link: the user imports a PDF from a paired computer");
+        H_CONFIRM => {
+            if link::pair_confirm(now) {
+                a.linkui.card = Some(link::pair_card(now));
+                let r = a.linkui.rect;
+                app_invalidate(a, r, RefreshMode::Ui);
+            }
         }
-        H_PDF_NO => {
-            link::push_answer(shown_serial(a), false);
-            hide(a);
-            app_toast(a, tr("Not imported."), 3000);
+        H_IMPORT | H_PDF_NO => {
+            let Sheet::Pdf(o) = a.linkui.sheet.clone() else { return };
+            if link::push_answer(o.serial, id == H_IMPORT, now) {
+                hide(a);
+                if id == H_PDF_NO {
+                    app_toast(a, tr("Not imported."), 3000);
+                }
+            }
         }
-        H_ALLOW => {
-            link::live_answer(shown_serial(a), true);
-            hide(a);
-            qlog!("link: the user lets a paired computer watch");
-        }
-        H_LIVE_NO => {
-            link::live_answer(shown_serial(a), false);
-            hide(a);
+        H_ALLOW | H_LIVE_NO => {
+            let Sheet::Live(q) = a.linkui.sheet.clone() else { return };
+            if link::live_answer(q.serial, id == H_ALLOW, now) {
+                hide(a);
+            }
         }
         H_FORGET => {
             let Some(p) = a.linkui.peers.get(arg as usize).cloned() else { return };
-            if link::forget(&p.id) {
+            if link::forget(p.id) {
                 // TRANSLATORS: a toast after Forget on Settings > Paired computers; %s is the computer's name.
                 app_toast(a, &cformat!(tr("Forgot %s."), shown_name(&p.name, 40).as_str()), 3000);
-                qlog!("link: the user forgot a paired computer");
             }
             a.linkui.peers = link::peers();
             let per = peers_per_page(a.h);
@@ -557,7 +686,6 @@ fn act(a: &mut App, id: i32, arg: i32) {
             link::forget_all();
             // TRANSLATORS: a toast after Forget all on Settings > Paired computers.
             app_toast(a, tr("Every paired computer is forgotten."), 3000);
-            qlog!("link: the user forgot every paired computer");
             a.linkui.peers = link::peers();
             a.linkui.page = 0;
             show(a, Sheet::Peers);
@@ -569,14 +697,21 @@ fn act(a: &mut App, id: i32, arg: i32) {
             a.linkui.page = (a.linkui.page + 1) % pages;
             show(a, Sheet::Peers);
         }
+        H_STOP => {
+            // (the token and the viewers go now; Live view stops on the next tick unless Share's own viewers watch)
+            link::link_watch_stop();
+            crate::httpd::httpd_link_live_end();
+            mark_tick(a);
+        }
         _ => {}
     }
 }
 
-/// Every event, before the screen's: contacts are noted (a question waits for their lift), and while a sheet is up
-/// its contacts are its own: only a tap that came down after the sheet was seen and lifts on the row it came down on
-/// answers; any other contact, on the sheet or off it, does nothing, and no stroke starts under it. Returns whether
-/// the event was the sheet's (the screen must not see it).
+/// Every event, before the screen's: contacts are noted (a question waits for their lift); a contact on the watching
+/// mark is its own (a tap on Stop that lifts there stops the watching); while a sheet is up its contacts are its own:
+/// only a tap that came down after the sheet was seen and lifts on the row it came down on answers; any other contact,
+/// on the sheet or off it, does nothing, and no stroke starts under it. Returns whether the event was the link's (the
+/// screen must not see it).
 pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
     let ph = app_pointer_phase(ev);
     match ph {
@@ -584,7 +719,27 @@ pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
         2 => a.linkui.contact = false,
         _ => {}
     }
-    if a.asleep || !is_open(a) {
+    if a.asleep {
+        return false;
+    }
+    if a.linkui.mark.is_some() && ph >= 0 && (a.linkui.mark_down || (ph == 0 && rect_contains(a.linkui.mark_rect, ev.x as i32, ev.y as i32))) {
+        if touch_cancelled(ev) {
+            a.linkui.mark_down = false;
+            return true;
+        }
+        match ph {
+            0 => a.linkui.mark_down = true,
+            2 => {
+                a.linkui.mark_down = false;
+                if hits_find(&a.linkui.mark_hits, ev.x, ev.y).is_some_and(|h| h.id == H_STOP) {
+                    act(a, H_STOP, 0);
+                }
+            }
+            _ => {}
+        }
+        return true;
+    }
+    if !is_open(a) {
         return false;
     }
     if ph < 0 {
@@ -616,9 +771,9 @@ pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
 
 /// A key or a controller's button while a sheet is up, before any keyboard, app, dialog or shortcut: none reaches the
 /// screen under it (a page turner turns no page under a question). Esc, and the device's Back, answer the sheet's
-/// Cancel or Not now (Done on Paired computers), once its frame has reached the panel (app_asked_seen); every other
-/// key and button, Enter too, does nothing: a key never says yes, as Allow and Import are taps only. A key's release
-/// is not taken (what it ends, Erase while held, ends). True when the sheet took the key.
+/// Cancel, Decline or Don't allow (Done on Paired computers), once its frame has reached the panel (app_asked_seen);
+/// every other key and button, Enter too, does nothing: a key never says yes, as Confirm, Allow and Import are taps
+/// only. A key's release is not taken (what it ends, Erase while held, ends). True when the sheet took the key.
 pub fn linkui_key(a: &mut App, ev: &InEvent) -> bool {
     const ESC: i32 = 1;
     const BACK: i32 = 158;
@@ -641,62 +796,87 @@ pub fn linkui_key(a: &mut App, ev: &InEvent) -> bool {
 
 // --- The present --------------------------------------------------------------------------------------------------
 
-/// The overlay for the present (after Live view took its copy): copies what the sheet covers, draws it, and leaves the
-/// screen's own pixels for linkui_uncover after the present. A sheet whose place moved (a turn) is drawn at its new
-/// place and has not been seen there yet.
+/// The overlay for the present (after Live view took its copy): copies what the sheet and the watching mark cover,
+/// draws them, and leaves the screen's own pixels for linkui_uncover after the present. A sheet whose place moved (a
+/// turn) is drawn at its new place and has not been seen there yet.
 pub fn linkui_cover(a: &mut App, dirty: &mut Rect) -> bool {
-    if !is_open(a) {
-        return false;
+    let mut any = false;
+    if is_open(a) {
+        let old = a.linkui.rect;
+        let now = sheet_rect(a);
+        if now != old {
+            *dirty = rect_union(*dirty, old);
+            a.linkui.rect = now;
+            app_ask(a);
+        }
+        if rect_overlaps(*dirty, now) {
+            *dirty = rect_union(*dirty, now);
+            canvas_free(&mut a.linkui.under);
+            if canvas_init(&mut a.linkui.under, now.w, now.h) == 0 {
+                canvas_blit(&mut a.linkui.under, &a.screen, now, 0, 0);
+                draw(a);
+                any = true;
+            }
+        }
     }
-    let old = a.linkui.rect;
-    let now = sheet_rect(a);
-    if now != old {
-        *dirty = rect_union(*dirty, old);
-        a.linkui.rect = now;
-        app_ask(a);
+    if let Some(name) = a.linkui.mark.clone() {
+        let old = a.linkui.mark_rect;
+        let now = mark_rect(a);
+        if now != old {
+            *dirty = rect_union(*dirty, old);
+        }
+        if rect_overlaps(*dirty, now) {
+            *dirty = rect_union(*dirty, now);
+            canvas_free(&mut a.linkui.mark_under);
+            if canvas_init(&mut a.linkui.mark_under, now.w, now.h) == 0 {
+                canvas_blit(&mut a.linkui.mark_under, &a.screen, now, 0, 0);
+                draw_mark(a, &name);
+                any = true;
+            }
+        }
     }
-    if !rect_overlaps(*dirty, now) {
-        return false;
-    }
-    *dirty = rect_union(*dirty, now);
-    canvas_free(&mut a.linkui.under);
-    if canvas_init(&mut a.linkui.under, now.w, now.h) != 0 {
-        return false;
-    }
-    canvas_blit(&mut a.linkui.under, &a.screen, now, 0, 0);
-    draw(a);
-    true
+    any
 }
 
 pub fn linkui_uncover(a: &mut App) {
-    if a.linkui.under.px.is_empty() {
-        return;
+    // (the mark was drawn last: its pixels go back first)
+    if !a.linkui.mark_under.px.is_empty() {
+        let (w, h) = (a.linkui.mark_under.w, a.linkui.mark_under.h);
+        let r = a.linkui.mark_rect;
+        canvas_blit(&mut a.screen, &a.linkui.mark_under, Rect::new(0, 0, w, h), r.x, r.y);
+        canvas_free(&mut a.linkui.mark_under);
     }
-    let (w, h) = (a.linkui.under.w, a.linkui.under.h);
-    let r = a.linkui.rect;
-    canvas_blit(&mut a.screen, &a.linkui.under, Rect::new(0, 0, w, h), r.x, r.y);
-    canvas_free(&mut a.linkui.under);
+    if !a.linkui.under.px.is_empty() {
+        let (w, h) = (a.linkui.under.w, a.linkui.under.h);
+        let r = a.linkui.rect;
+        canvas_blit(&mut a.screen, &a.linkui.under, Rect::new(0, 0, w, h), r.x, r.y);
+        canvas_free(&mut a.linkui.under);
+    }
 }
 
-/// What the sheet covers on the panel (the screen guard leaves it out of its comparison).
+/// What the sheet and the watching mark cover on the panel (the screen guard leaves it out of its comparison).
 pub fn linkui_rect(a: &App) -> Rect {
-    if is_open(a) {
-        a.linkui.rect
-    } else {
-        RECT_EMPTY
-    }
+    let sheet = if is_open(a) { a.linkui.rect } else { RECT_EMPTY };
+    let mark = if a.linkui.mark.is_some() { a.linkui.mark_rect } else { RECT_EMPTY };
+    rect_union(sheet, mark)
 }
 
 // --- The runner ---------------------------------------------------------------------------------------------------
 
-/// The runner's tap targets (`tap library linkui.NAME`, on any screen): cancel, done, import, pdf.no, allow, live.no,
-/// forget.N (N the row on the page, from 0), forget-all, forget-all.yes, forget-all.no, more.
+/// The runner's tap targets (`tap library linkui.NAME`, on any screen): cancel, confirm, done, import, pdf.no, allow,
+/// live.no, forget.N (N the row on the page, from 0), forget-all, forget-all.yes, forget-all.no, more, stop (the
+/// watching mark's).
 pub fn control_point(a: &App, name: &str) -> Option<(f32, f32)> {
+    let center = |r: Rect| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+    if name == "stop" {
+        return a.linkui.mark.as_ref().and_then(|_| a.linkui.mark_hits.h.iter().find(|h| h.id == H_STOP).map(|h| center(h.r)));
+    }
     if !is_open(a) {
         return None;
     }
     let (id, arg) = match name {
         "cancel" => (H_CANCEL, 0),
+        "confirm" => (H_CONFIRM, 0),
         "done" => (H_DONE, 0),
         "import" => (H_IMPORT, 0),
         "pdf.no" => (H_PDF_NO, 0),
@@ -712,15 +892,39 @@ pub fn control_point(a: &App, name: &str) -> Option<(f32, f32)> {
             (H_FORGET, a.linkui.page as i32 * per + i)
         }
     };
-    a.linkui.hits.h.iter().find(|h| h.id == id && h.arg == arg).map(|h| ((h.r.x + h.r.w / 2) as f32, (h.r.y + h.r.h / 2) as f32))
+    a.linkui.hits.h.iter().find(|h| h.id == id && h.arg == arg).map(|h| center(h.r))
+}
+
+/// The card's phase as the runner reads it.
+fn phase_word(p: PairPhase) -> &'static str {
+    match p {
+        PairPhase::Closed => "closed",
+        PairPhase::Waiting => "waiting",
+        PairPhase::Comparing => "comparing",
+        PairPhase::ConfirmedHere => "confirmed",
+        PairPhase::Paired => "paired",
+        PairPhase::Failed(PairFailure::Cancelled) => "failed.cancelled",
+        PairPhase::Failed(PairFailure::CancelledOnComputer) => "failed.computer",
+        PairPhase::Failed(PairFailure::Mismatch) => "failed.mismatch",
+        PairPhase::Failed(PairFailure::Timeout) => "failed.timeout",
+        PairPhase::Failed(PairFailure::AnotherComputer) => "failed.another",
+        PairPhase::Failed(PairFailure::Asleep) => "failed.asleep",
+        PairPhase::Failed(PairFailure::Off) => "failed.off",
+        PairPhase::Failed(PairFailure::Storage) => "failed.storage",
+    }
 }
 
 /// The runner's keys (`linkui.*`): sheet (none, card, peers, forget-all, pdf, live), phase (the card's: waiting,
-/// code, locked, paired, ended), code (the card's code as drawn, while it shows one), text (the card's text), ask
-/// (a question's words), peers (Paired computers' names as listed, joined by |), page, rect; and, in sim builds,
-/// link.* (link.rs `sim_probe`: begins, answers, peers, name).
+/// comparing, confirmed, paired, failed.<why>), number (the card's number as drawn, while it shows one), ready
+/// (1 when the sheet's yes takes input), text (the card's text), ask (a question's words), peers (Paired computers'
+/// names as listed, joined by |), page, rect, mark (the computer the watching mark names, or empty), note (1 while the
+/// Link to Napture row shows its one-time note); and, in sim builds, link.* (link.rs `sim_probe`).
 pub fn linkui_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
     let u = &a.linkui;
+    let card = match &u.sheet {
+        Sheet::Card => u.card.as_ref(),
+        _ => None,
+    };
     let text: String = match key {
         "sheet" => match &u.sheet {
             Sheet::None => "none",
@@ -731,26 +935,21 @@ pub fn linkui_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
             Sheet::Live(_) => "live",
         }
         .to_string(),
-        "phase" => match (&u.sheet, &u.card) {
-            (Sheet::Card, Some(PairPhase::Waiting)) => "waiting",
-            (Sheet::Card, Some(PairPhase::Code { .. })) => "code",
-            (Sheet::Card, Some(PairPhase::Locked { .. })) => "locked",
-            (Sheet::Card, Some(PairPhase::Paired { .. })) => "paired",
-            (Sheet::Card, Some(PairPhase::Ended)) => "ended",
-            _ => "",
+        "phase" => card.map(|c| phase_word(c.phase)).unwrap_or("").to_string(),
+        "number" => card.and_then(|c| c.number.as_ref()).map(|n| n.text()).unwrap_or_default(),
+        "ready" => match &u.sheet {
+            Sheet::Card => card.is_some_and(|c| c.confirm_ready),
+            Sheet::Pdf(o) => o.ready,
+            Sheet::Live(q) => q.ready,
+            _ => false,
         }
+        .then_some("1")
+        .unwrap_or("0")
         .to_string(),
-        "code" => match (&u.sheet, &u.card) {
-            (Sheet::Card, Some(PairPhase::Code { code })) => code_text(code),
-            _ => String::new(),
-        },
-        "text" => match (&u.sheet, &u.card) {
-            (Sheet::Card, Some(p)) => card_text(p, u.locked_s),
-            _ => String::new(),
-        },
+        "text" => card.map(card_text).unwrap_or_default(),
         "ask" => match &u.sheet {
-            Sheet::Pdf(o) => cformat!(tr("Import \"%s\" from %s?"), shown_name(&o.name, 60).as_str(), shown_name(&o.peer_name, 40).as_str()),
-            Sheet::Live(q) => cformat!(tr("Let %s watch this screen?"), shown_name(&q.peer_name, 40).as_str()),
+            Sheet::Pdf(o) => pdf_ask(o),
+            Sheet::Live(q) => live_ask(q),
             _ => String::new(),
         },
         "peers" => u.peers.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("|"),
@@ -762,6 +961,8 @@ pub fn linkui_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
                 String::new()
             }
         }
+        "mark" => u.mark.clone().unwrap_or_default(),
+        "note" => (link::old_pairings_dropped() as i32).to_string(),
         _ => {
             #[cfg(feature = "sim")]
             if let Some(k) = key.strip_prefix("link.") {
@@ -782,13 +983,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_code_is_drawn_as_two_groups_of_three_from_either_spelling() {
-        assert_eq!(code_text(b"482193"), "482 193");
-        assert_eq!(code_text(&[4, 8, 2, 1, 9, 3]), "482 193");
-        assert_eq!(code_text(b"000017"), "000 017");
-    }
-
-    #[test]
     fn a_name_from_the_network_is_shown_clean_and_short() {
         assert_eq!(shown_name("  Lucía's\u{7}Mac \n", 40), "Lucía'sMac");
         assert_eq!(shown_name("abcdefghij", 5), "abcd...");
@@ -796,30 +990,42 @@ mod tests {
     }
 
     #[test]
-    fn the_locked_card_counts_down_by_tens() {
-        assert_eq!(locked_seconds(60_000, 0), 60);
-        assert_eq!(locked_seconds(60_000, 1), 60);
-        assert_eq!(locked_seconds(60_000, 10_001), 50);
-        assert_eq!(locked_seconds(60_000, 59_999), 10);
-        assert_eq!(locked_seconds(60_000, 60_000), 0);
-        // (the clock wraps)
-        assert_eq!(locked_seconds(5_000, u32::MAX - 4_999), 10);
-    }
-
-    #[test]
     fn a_peer_line_says_what_is_known() {
-        let p = |paired_at, last_seen| PeerInfo { id: link::PeerId("a".into()), name: "Mac".into(), paired_at, last_seen };
+        let p = |paired_s, last_seen_s| PeerInfo { id: link::PeerId([0xa; 16]), name: "Mac".into(), paired_s, last_seen_s, in_session: false };
         assert_eq!(peer_line(&p(0, 0)), "");
         assert!(peer_line(&p(1_765_238_400, 0)).starts_with("Paired 20"));
         assert!(peer_line(&p(0, 1_765_238_400)).starts_with("Last seen 20"));
         assert!(peer_line(&p(1_765_238_400, 1_765_238_400)).contains(", last seen 20"));
     }
 
-    // The card's text never carries the code (the code is drawn on its own, big, on the card only).
+    /// The card's words never carry the number (it is drawn on its own, big, on the card only), and name the computer
+    /// beside it.
     #[test]
-    fn the_cards_text_never_holds_the_code() {
-        let code = PairPhase::Code { code: *b"482193" };
-        assert!(!card_text(&code, 0).contains("482"));
-        assert!(!card_text(&code, 0).contains("193"));
+    fn the_cards_text_names_the_computer_and_never_holds_the_number() {
+        crate::link::test_reset();
+        let card = crate::link::test_card_comparing("Laptop");
+        let digits: String = card.number.as_ref().expect("a number").text().replace(' ', "");
+        let text = card_text(&card);
+        assert!(text.contains("Laptop") && text.contains("same number"), "{text}");
+        assert!(!text.contains(&digits[..3]) && !text.contains(&digits[3..]), "{text}");
+        assert!(!format!("{card:?}").contains(&digits));
+        crate::link::test_reset();
+    }
+
+    #[test]
+    fn every_way_an_attempt_ends_has_its_words() {
+        for f in [
+            PairFailure::Cancelled,
+            PairFailure::CancelledOnComputer,
+            PairFailure::Mismatch,
+            PairFailure::Timeout,
+            PairFailure::AnotherComputer,
+            PairFailure::Asleep,
+            PairFailure::Off,
+            PairFailure::Storage,
+        ] {
+            assert!(!failure_text(f).is_empty());
+            assert!(phase_word(PairPhase::Failed(f)).starts_with("failed."));
+        }
     }
 }

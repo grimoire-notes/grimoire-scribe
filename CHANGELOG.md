@@ -2,15 +2,17 @@
 
 ## 2.4.0-beta.1 (2026-12-09)
 
-- **Link to Napture** (#448 by nebuff, #449): a computer running Napture, nebuff's desktop app, pairs with the Kindle
-  once, then shows your notebooks and pages without the Share screen, sends PDFs and watches Live view. Settings >
-  General has Link to Napture (off by default), Pair a computer (a card that shows the code to type in Napture; a
-  computer can pair only while it is open, and too many wrong codes lock pairing for a while) and Paired computers
-  (each with Forget, then Forget all, with the link on or off). A PDF from a paired computer is imported only after
-  you choose Import on the Kindle (Not now deletes it), and each time a computer asks to watch the screen the Kindle
-  asks first; it can only watch. The link announces the device's own name. This beta's link traffic is not
-  encrypted: pair at home, on a network you trust; a later version adds a new pairing and encryption. New texts in
-  Spanish; Polish and Japanese show them in English until their translator's text comes.
+- **Link to Napture** (#448 by nebuff, #449, #458): a computer running Napture, nebuff's desktop app, pairs with the
+  Kindle once, then shows your notebooks and pages without the Share screen, sends PDFs and watches Live view.
+  Settings > General has Link to Napture (off by default), Pair a computer (a card that shows a number: when Napture
+  shows the same one, Confirm on both pairs them; a computer can pair only while the card is open) and Paired
+  computers (each with Forget, then Forget all, with the link on or off). After pairing, everything the computer and
+  the Kindle send each other is encrypted, and what a computer started ends when it is forgotten, when the link is
+  turned off and when the Kindle sleeps. A PDF from a paired computer is imported only after you choose Import on the
+  Kindle (Not now deletes it), and each time a computer asks to watch the screen the Kindle asks first; it can only
+  watch, and a bar at the top of the screen names it, with Stop. The Kindle announces itself on the network only
+  while the pairing card is open. A computer with an older Napture is told to update it. New texts in Spanish;
+  Polish and Japanese show them in English until their translator's text comes.
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
   the pencils, charcoal, the Highlighter, the Shader and pens turned light or given grain or tilt shading. They go on

@@ -61,6 +61,8 @@ const LINK: File = ("rust/src/link.rs", include_str!("../src/link.rs"));
 const LINKHTTP: File = ("rust/src/linkhttp.rs", include_str!("../src/linkhttp.rs"));
 const LINKFIND: File = ("rust/src/linkfind.rs", include_str!("../src/linkfind.rs"));
 const LINKUI: File = ("rust/src/linkui.rs", include_str!("../src/linkui.rs"));
+const LINKWIRE: File = ("rust/src/linkwire.rs", include_str!("../src/linkwire.rs"));
+const LINKSTATE: File = ("rust/src/linkstate.rs", include_str!("../src/linkstate.rs"));
 const SECURITY: File = ("SECURITY.md", include_str!("../../SECURITY.md"));
 const UPLOAD_TESTS: File = ("rust/tests/test_share_upload.rs", include_str!("test_share_upload.rs"));
 const APPS: File = ("docs/APPS.md", include_str!("../../docs/APPS.md"));
@@ -1369,287 +1371,217 @@ fn packages_pictures_are_told_as_they_are() {
     none_failed(&fails, "packages' pictures");
 }
 
-// Link to Napture's server side (2.4): discovery runs on the main loop with no thread of its own, broadcasts only
-// while the pairing card is open, and sends change events to paired computers' addresses only; the log never shows
-// a link folder face's folder. DESIGN.md, "Link to Napture (2.4)", "The server, its lifetime and discovery".
+// Link to Napture's server side (grimoire-link/2): every /link request passes the gate first and the 2.4 form gets a
+// fixed refusal; what httpd holds for a session goes with it; renders run in the render children with their job held
+// apart; discovery runs on the main loop with no thread of its own, broadcasts only while the pairing card is open, and
+// bounds what reaches a check and what is answered. DESIGN.md, "Link to Napture (grimoire-link/2)", "The server, its
+// lifetime and discovery".
 #[test]
 fn the_links_server_side_is_told_as_it_is() {
     let mut fails = Vec::new();
-    const LOGGED_TARGET: &str = r#"fn logged_target<'a>(path: &'a [u8], t: &Target) -> &'a [u8] { let live = t.path.starts_with(b"/live") && (t.path.len() == 5 || t.path[5] == b'/' || t.path[5] == b'?'); let link = t.path.starts_with(b"/link/"); let bare = &path[..path.iter().position(|&b| b == b'?').unwrap_or(path.len())]; if path.first() != Some(&b'/') { b"(not a path)" } else if t.path.starts_with(b"/folder/") { if t.path.ends_with(b".zip") { b"/folder/<name>.zip" } else { b"/folder/<name>/" } } else if t.path.starts_with(b"/link/folder/") { b"/link/folder/<name>/face.png" } else if live || link { bare } else { path } }"#;
-    const COOKIE_TOKEN: &str = r#"fn cookie_token(cookie: &[u8]) -> Option<&[u8]> { let blank = |b: &u8| *b == b' ' || *b == b'\t'; cookie.split(|&b| b == b';').find_map(|part| { let start = part.iter().position(|b| !blank(b)).unwrap_or(part.len()); let v = part[start..].strip_prefix(PAIR_COOKIE_NAME.as_bytes())?.strip_prefix(b"=")?; let end = v.iter().rposition(|b| !blank(b)).map_or(0, |i| i + 1); (end == PAIR_TOKEN_LEN).then_some(&v[..end]) }) }"#;
-    // no thread: the discovery socket is read by httpd_poll, on the main loop (rust/PORTING.md section 6)
-    let polled = "Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop";
-    told_on(&mut fails, DESIGN, polled, HTTPD, "crate::linkfind::poll(now);");
-    told_on(&mut fails, DESIGN, polled, LINKFIND, "pub const DISCOVERY_PORT: u16 = 47823;");
-    told_on(&mut fails, DESIGN, "at most 16 datagrams a pass", LINKFIND, "const READS_PER_POLL: usize = 16;");
-    for f in [LINKFIND, LINK, LINKHTTP, HTTPD, PAIR] {
-        gone(&mut fails, f, "thread::spawn");
-        gone(&mut fails, f, "thread::Builder");
-    }
-    // what goes out: the one broadcast is the announcement, while the card is open; events go to paired addresses
-    let card = "Discovery broadcasts only while the pairing card is open (`linkfind::pairing_window`)";
-    told_on(&mut fails, DESIGN, card, LINKFIND, "let (due, port) = with(|f| (f.window && f.announced.is_none_or(|t| now.wrapping_sub(t) >= ANNOUNCE_MS), f.port));");
-    let broadcasts = code(LINKFIND).matches("Ipv4Addr::BROADCAST").count();
-    if broadcasts != 1 {
-        fails.push(format!("rust/src/linkfind.rs names the broadcast address {broadcasts} time(s), and DESIGN.md says it broadcasts the announcement alone"));
-    }
-    told_on(&mut fails, DESIGN, "8 answers a second at most", LINKFIND, "const ANSWERS_PER_S: u32 = 8;");
-    told_on(&mut fails, DESIGN, "to the address the probe came from only", LINKFIND, "with(|f| f.socket.as_ref().map(|s| s.send_to(text.as_bytes(), from)));");
-    let events = "The Library's change events are never broadcast: each paired computer's own signed event goes to the address that computer made signed requests from in the last day";
-    told_on(&mut fails, DESIGN, events, LINKFIND, "Some(f.peers.iter().map(|(p, a, _)| (p.clone(), SocketAddr::from((*a, DISCOVERY_PORT)))).collect::<Vec<_>>())");
-    told_on(&mut fails, DESIGN, events, LINKFIND, "const PEER_KEEP_MS: i32 = 24 * 3600 * 1000;");
-    // the log: a link folder face's folder never shows (grimoire.log goes to public bug reports)
-    let masked = "httpd logs a link folder face's request as `/link/folder/<name>/face.png`, and the link's other routes without their query";
-    told_on_code(&mut fails, DESIGN, masked, HTTPD, "fn logged_target<", LOGGED_TARGET);
-    told_on(&mut fails, DESIGN, masked, HTTPD, "let logged = String::from_utf8_lossy(logged_target(&path, &t)).into_owned();");
-    told_on(&mut fails, DESIGN, "A POST to a /link route is logged and checked as a GET is", HTTPD, "if method != b\"GET\" && method != b\"HEAD\" && !post {");
-    // a Live view session the link opens: its own address only
-    let bound = "good from the address that asked for it and from no other (`session_scopes`)";
-    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn cookie_token(", COOKIE_TOKEN);
-    none_failed(&fails, "the link's server side");
-}
-
-// Link to Napture's Tier 1 fixes (2.4.0-beta.1, under Napture #150's wire protocol): pairing only from the card on
-// the Kindle, never from a web page, with Share's lockout and no code in a toast; the keys in Grimoire's own folder,
-// in no forked child and no core file; no screenshot route; a PDF waits for the yes; renders in the render
-// children; a nonce refused for its whole window; each signed header read once; the Kindle asks before a computer
-// watches, whose session is its own, watches only and never ends Share's Live view; heads have a deadline, one
-// address cannot hold the table, and the link alone answers only /link/. DESIGN.md, "Link to Napture (2.4)".
-#[test]
-fn the_links_tier_one_fixes_are_told_as_they_are() {
-    let mut fails = Vec::new();
-    // pairing: the card, never a web page, Share's lockout, no code in a toast or the log, every byte compared
-    let card = "is taken only while the pairing card is open";
-    told_on(&mut fails, DESIGN, card, LINK, "PairPhase::Paired { .. } | PairPhase::Ended => return Err(PairRefused::NoCard),");
-    let web = "a pairing request carrying `Origin` or a `Sec-Fetch-*` header is refused as a web page's";
-    told_on(&mut fails, DESIGN, web, LINKHTTP, r#"const BROWSER_HEADERS: [&str; 5] = ["Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-User"];"#);
-    told_on(&mut fails, DESIGN, web, LINKHTTP, r#"if (path == b"/link/pair/begin" || path == b"/link/pair/finish") && BROWSER_HEADERS.iter().any(|h| !header_all(req, h).is_empty()) {"#);
-    let lock = "Five wrong codes end the card and lock pairing for 30 s, as Share's codes do";
-    told_on(&mut fails, DESIGN, lock, LINK, "const CARD_MISSES: u32 = 5;");
-    told_on(&mut fails, DESIGN, lock, LINK, "const PAIR_LOCK_MS: u32 = 30_000;");
-    present(&mut fails, DESIGN, "the link keeps nothing for a toast at all (the card says which computer paired)");
-    // the replies are protocol: no tr() on the link's routes, nor on the link-alone 404
+    // the gate first, and the 2.4 form refused with a fixed text
+    let gate = "goes through the gate of the protocol's section 8.1, in its order, before anything else reads it (`linkhttp::link_request`)";
+    told_on(&mut fails, DESIGN, gate, HTTPD, r#"if path.starts_with(b"/link/") { return link_dispatch(c, &method, &path); }"#);
+    told_on(&mut fails, DESIGN, gate, HTTPD, "match linkhttp::link_request(c, now) {");
+    let old = "is answered 403 with a fixed English text and its body unread (`OLD_COMPUTER_TEXT`)";
+    told_on(&mut fails, DESIGN, old, LINKHTTP, r#"respond_bytes(403, "text/plain; charset=utf-8", OLD_COMPUTER_TEXT.as_bytes(), None, None, None);"#);
     present(&mut fails, DESIGN, "The link's reply bodies are protocol, in English whatever the Kindle's language, never put through `tr()`");
     let linkhttp = code(LINKHTTP);
     if linkhttp.match_indices("tr(").any(|(i, _)| !linkhttp[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_')) {
         fails.push("rust/src/linkhttp.rs puts a reply through tr(), and DESIGN.md says the link's reply bodies are protocol".to_string());
     }
-    told_on(&mut fails, DESIGN, "never put through `tr()`", HTTPD, r#"if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 && !path.starts_with(b"/link/") { return respond_text(404, "not found");"#);
-    for f in [LINK, APP, LINKUI] {
-        gone(&mut fails, f, "take_notice");
-        gone(&mut fails, f, "Linked to");
-    }
-    for f in [LINK, LINKHTTP, APP] {
-        gone(&mut fails, f, "format_code(");
-    }
-    const SAME_BYTES: &str = r#"fn same_bytes(a: &[u8], b: &[u8]) -> bool { if a.len() != b.len() { return false; } let mut diff = 0u8; for i in 0..a.len() { diff |= a[i] ^ b[i]; } std::hint::black_box(diff) == 0 }"#;
-    told_on_code(&mut fails, DESIGN, "Codes and signatures are compared over every byte (`same_bytes`)", LINK, "fn same_bytes(", SAME_BYTES);
-    told_on(&mut fails, DESIGN, "names the device by the platform's own name for it (`sys_device_name`)", LINK, "name: sys_device_name().to_string(),");
-    // the keys: Grimoire's own folder, the old storage copy wiped, no child, no core file
-    let home = "never in the data root the computer sees over USB";
-    told_on(&mut fails, DESIGN, home, LINK, r#"match crate::userfonts::own_state_folder("link", true) {"#);
-    told_on(&mut fails, DESIGN, "is overwritten with zeros and removed at the first start", LINK, "root_keys_wipe();");
-    const WIPE: &str = r#"pub(crate) fn wipe_in_child() { with_state(|s| { zero(&mut s.secret); for peer in &mut s.peers { zero(&mut peer.key); } s.peers.clear(); zero_spare(&mut s.peers); zero(&mut s.card.code); s.card = Card::default(); s.seen.clear(); s.watch = None; s.loaded = true; }); }"#;
-    let child = "`child_caps_apply` zeroes them in every child that runs on without an exec (`link::wipe_in_child`)";
-    told_on_code(&mut fails, DESIGN, child, LINK, "pub(crate) fn wipe_in_child(", WIPE);
-    let first = |f: File, sig: &str, opening: &str| code_of(f, sig).is_some_and(|c| c.starts_with(opening));
-    if !first(CHILDCAPS, "pub fn child_caps_apply(", "pub fn child_caps_apply(margin: u64) -> ChildCaps { crate::link::wipe_in_child();") {
-        fails.push(format!("DESIGN.md says \"{child}\", and rust/src/childcaps.rs's child_caps_apply no longer starts with it: the first is to follow"));
-    }
-    present(&mut fails, DESIGN, "test_sec_invariants lists every fork in rust/src with what its child does, and fails on a fork it does not list");
-    told_on(&mut fails, DESIGN, "the process that holds them makes no core file", LINK, "if libc::getrlimit(libc::RLIMIT_CORE, &mut was) == 0 && was.rlim_cur != 0 {");
-    told_on(&mut fails, DESIGN, "the process that holds them makes no core file", LINK, "fn ensure_loaded() { if with_state(|s| std::mem::replace(&mut s.loaded, true)) { return; } cores_off();");
-    // no screenshot route
-    for f in [LINK, LINKHTTP, APP, HTTPD] {
-        gone(&mut fails, f, "/link/screen.png");
-        gone(&mut fails, f, "publish_screen");
-    }
-    // a PDF waits for the yes, outside import/
-    let held = "A PDF that is in waits for the Kindle's yes outside import/";
-    told_on(&mut fails, DESIGN, held, HTTPD, "s.link_held.push(Held { part, name, size, peer_id: peer, peer_name, since: now_ms(), slot,");
-    let each = "One PDF of each computer waits at a time, 4 at most (`LINK_HELD_MAX`), the oldest asked first";
-    told_on(&mut fails, DESIGN, each, HTTPD, "const LINK_HELD_MAX: usize = 4;");
-    told_on(&mut fails, DESIGN, each, HTTPD, "with(|s| s.link_held.len() >= LINK_HELD_MAX || s.link_held.iter().any(|h| h.peer_id == peer))");
-    let idle = "but feeds no idle timer as a body coming in does (`httpd_link_receiving`): its question comes up only at a quiet moment";
-    told_on(&mut fails, DESIGN, idle, APP, "if crate::httpd::httpd_link_receiving() { a.last_input = now; }");
-    told_on(&mut fails, DESIGN, idle, HTTPD, "pub fn httpd_link_receiving() -> bool { with(|s| s.upload.st == UploadState::Receiving && s.upload.link.is_some()) }");
-    let own = "Each waits closed, under a name of its own in `.cache` (`upload::held_name`), so the next upload, Share's or a computer's, takes nothing of it";
-    told_on(&mut fails, DESIGN, own, HTTPD, "if let Err(e) = part.hold_as(slot) {");
-    told_on(&mut fails, DESIGN, own, UPLOAD, "unsafe { libc::unlinkat(self.dir.as_raw_fd(), self.name.as_ptr(), 0) };");
-    told_on(&mut fails, DESIGN, held, HTTPD, "match held.part.commit(&held.name) {");
-    told_on(&mut fails, DESIGN, "removed with no answer after 3 minutes (`LINK_HELD_MS`)", HTTPD, "const LINK_HELD_MS: u32 = 180_000;");
-    if code_of(HTTPD, "fn link_upload_finish(").is_none_or(|f| f.contains(".commit(") || f.contains("rescan_now_from_link")) {
-        fails.push("rust/src/httpd.rs's link_upload_finish puts the PDF in import/, and DESIGN.md says it waits for the yes".to_string());
-    }
-    // renders in the render children
-    let renders = "none renders in the UI process";
-    told_on(&mut fails, DESIGN, renders, HTTPD, "if linkhttp::link_render(&t.path) {");
-    told_on(&mut fails, DESIGN, renders, LINKHTTP, "if !with(|s| s.child_response) {");
-    gone(&mut fails, LINKHTTP, "export_here");
-    // (a_link_render_whose_fork_fails_is_answered_503 tests it)
-    told_on(&mut fails, DESIGN, "not even when the fork fails (it is answered 503", HTTPD, "if with(|s| s.cl[next].link_peer.is_some()) {");
-    // the link's reads on the UI thread (link_reads_cost_the_ui_process_one_notebook_and_no_render tests them)
-    let faces = "A face is answered only for a folder the Library has, and a page or cover only of a notebook it has";
-    told_on(&mut fails, DESIGN, faces, LINKHTTP, "if !folder_known(&name) { return respond_text(404, \"no such folder\"); }");
-    told_on(&mut fails, DESIGN, faces, LINKHTTP, "page.is_some_and(|p| p >= 1 && notebook_pages(id).is_some_and(|n| p <= n))");
-    told_on(&mut fails, DESIGN, faces, LINKHTTP, "if tail == b\"/thumb.png\" { return notebook_pages(id).is_some(); }");
-    // (one_computers_renders_wait_eight_at_most tests these)
+    let heads = "A request's head, and a short request's body, are whole 5 s after its accept while the link keeps the server (`LINK_HEAD_MS`)";
+    told_on(&mut fails, DESIGN, heads, HTTPD, "const LINK_HEAD_MS: i32 = 5_000;");
+    told_on(&mut fails, DESIGN, heads, HTTPD, "let total = if owners() & HTTPD_LINK != 0 { LINK_HEAD_MS } else { HEAD_TOTAL_MS };");
+    told_on(&mut fails, DESIGN, "httpd logs a /link request by its route alone", HTTPD, r#"qlog!("httpd: %s %s", if method == b"POST" { "POST" } else { "(other)" }, linkhttp::logged_route(path));"#);
+    told_on(&mut fails, DESIGN, "only /link/ routes are answered", HTTPD, "if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 { return respond_text(404, \"not found\"); }");
+    // what a session held goes with it
+    let held = "httpd asks `link::session_alive` for each on every poll: what an ended session held is closed or stopped (`link_sessions_check`)";
+    told_on(&mut fails, DESIGN, held, HTTPD, "link_sessions_check(false); accept_new(now);");
+    told_on(&mut fails, DESIGN, "An events request is held 25 s at most, one for each session (`EVENTS_MS`)", LINKHTTP, "const EVENTS_MS: u32 = 25_000;");
+    // renders: children only, the job apart, a failed fork answered busy
     let cap = "so one computer holds neither every connection nor every child";
-    told_on(&mut fails, DESIGN, cap, HTTPD, "== Some(peer.as_str())).count()) >= LINK_RENDERS_QUEUED {");
-    told_on(&mut fails, DESIGN, cap, HTTPD, "} else if link_renders_running_full(i) {");
-    beside(&mut fails, DESIGN, "`LINK_RENDERS_RUNNING`", "2 at once");
-    beside(&mut fails, DESIGN, "`LINK_RENDERS_QUEUED`", "8 at most");
     told_on(&mut fails, DESIGN, cap, HTTPD, "const LINK_RENDERS_RUNNING: usize = 2;");
-    told_on(&mut fails, DESIGN, cap, HTTPD, "const LINK_RENDERS_QUEUED: usize = 8;");
+    told_on(&mut fails, DESIGN, cap, LINKHTTP, "const RENDERS_QUEUED: usize = 8;");
+    told_on(&mut fails, DESIGN, cap, HTTPD, "} else if link_renders_running_full(i) {");
+    beside(&mut fails, DESIGN, "`LINK_RENDERS_RUNNING`", "two at once");
+    beside(&mut fails, DESIGN, "`RENDERS_QUEUED`", "8 waiting");
+    let apart = "The render job and its sealer leave the connection's slot in the child before its caps (`serve_in_child`)";
+    present(&mut fails, DESIGN, apart);
+    match code_of(HTTPD, "fn serve_in_child(") {
+        Some(c) if c.find("let job = with(|s| s.cl[c].link_render.take());").is_some_and(|t| c.find("child_caps_apply(").is_some_and(|a| t < a)) => {}
+        _ => fails.push(format!("DESIGN.md says \"{apart}\", and rust/src/httpd.rs's serve_in_child no longer takes the job before child_caps_apply")),
+    }
+    told_on(&mut fails, DESIGN, "the parent drops its copy as the child takes the connection", HTTPD, "s.child_link[slot as usize] = s.cl[next].link_render.as_ref().map(|r| r.tag());");
+    told_on(&mut fails, DESIGN, "not even when the fork fails (it is answered `busy`, sealed: `linkhttp::link_render_refused`)", HTTPD, "linkhttp::link_render_refused(next, job);");
     let manifest = "only the notebooks whose notebook.ini changed (`linkhttp::manifest_with`)";
     told_on(&mut fails, DESIGN, manifest, LINKHTTP, "Some(i) => list.push(was.swap_remove(i)),");
-    told_on(&mut fails, DESIGN, manifest, LINKHTTP, "if m.made && m.root == root && m.generation == generation && m.around == around { return; }");
-    // replay: the whole window
-    const FRESH: &str = r#"fn nonce_fresh(s: &mut State, peer_id: &str, nonce: &[u8], ts: i64, now: i64) -> bool { let tag = peer_tag(peer_id); s.seen.retain(|&(_, t, _)| now.abs_diff(t) <= CLOCK_SKEW_S as u64); s.seen_floors.retain(|&(_, f)| now.abs_diff(f) <= CLOCK_SKEW_S as u64); if s.seen_floors.iter().any(|&(t, f)| t == tag && ts <= f) { return false; } let full = crate::sha256::sha256(&[peer_id.as_bytes(), b"\0", nonce].concat()); let mut digest = [0u8; 16]; digest.copy_from_slice(&full[..16]); if s.seen.iter().any(|(d, _, _)| *d == digest) { return false; } if s.seen.len() >= SEEN_MAX { let mut counts: Vec<([u8; 8], usize)> = Vec::new(); for &(_, _, t) in &s.seen { match counts.iter_mut().find(|(c, _)| *c == t) { Some((_, n)) => *n += 1, None => counts.push((t, 1)), } } let heaviest = counts.iter().max_by_key(|(_, n)| *n).map(|(t, _)| *t); if let Some((i, &(_, oldest, t))) = s.seen.iter().enumerate().filter(|(_, e)| Some(e.2) == heaviest).min_by_key(|(_, e)| e.1) { s.seen.swap_remove(i); match s.seen_floors.iter_mut().find(|(f, _)| *f == t) { Some((_, floor)) => *floor = (*floor).max(oldest), None => s.seen_floors.push((t, oldest)), } } } s.seen.push((digest, ts, tag)); true }"#;
-    // (a_replay_is_refused_for_the_whole_window, one_computers_flood_raises_its_own_floor_only test it)
-    let window = "and no request of that computer signed at or before its time is taken from then on (`seen_floors`): one computer's flood raises its own floor, never another's";
-    told_on_code(&mut fails, DESIGN, window, LINK, "fn nonce_fresh(", FRESH);
-    told_on(&mut fails, DESIGN, "the list holds up to 4096 of them (`SEEN_MAX`)", LINK, "const SEEN_MAX: usize = 4096;");
-    told_on(&mut fails, DESIGN, "the list holds up to 4096 of them (`SEEN_MAX`)", LINK, "const CLOCK_SKEW_S: i64 = 300;");
-    // each header once
-    let once = "is read once: one there twice is refused, never read as the first";
-    told_on(&mut fails, DESIGN, once, LINKHTTP, r#"let Some(len) = header_one(head, "Content-Length", 32).ok().flatten().and_then(|v| body_length(Some(&v))) else {"#);
-    gone(&mut fails, LINKHTTP, "header_get(");
-    // Live view: the ask, the link's own session, watching only, never Share's
-    let ask = "The Kindle asks its user each time a computer starts watching Live view through the link";
-    told_on(&mut fails, DESIGN, ask, LINKHTTP, "match crate::link::live_request(&peer, now_ms()) {");
-    let gone_after = "an ask with no answer goes 20 s after the computer first asked, as Napture stops asking then (`LIVE_ASK_MS`)";
-    told_on(&mut fails, DESIGN, gone_after, LINK, "const LIVE_ASK_MS: u32 = 20_000;");
-    told_on(&mut fails, DESIGN, gone_after, LINK, "Some(q) if q.peer_id == peer_id => { match q.answer {");
-    told_on(&mut fails, DESIGN, "There is no other way to watch through the link", LINKHTTP, "if path == b\"/link/live/page\" {");
-    gone(&mut fails, LINKHTTP, "live_take_viewer(");
-    let own = "takes none of Share's sessions";
-    told_on(&mut fails, DESIGN, own, LINKHTTP, "if !link_live_open(&peer, &mut tok) {");
-    gone(&mut fails, LINKHTTP, "pair_open(");
-    const HERE: &str = r#"fn link_live_here() -> bool { let Some(cookie) = cookie_header() else { return false }; let Some(tok) = cookie_token(cookie.as_bytes()) else { return false }; let ip = peer_ipv4(cur_fd()); with(|s| { s.link_live.as_ref().is_some_and(|l| { let same = l.token.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0; same & (ip == Some(l.ip)) }) }) }"#;
-    const SCOPES: &str = r#"fn session_scopes() -> u32 { let share = share_scopes(); if share != 0 { return share; } if link_live_here() { PAIR_LIVE } else { 0 } }"#;
-    let bound = "good from the address that asked for it and from no other (`session_scopes`)";
-    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn link_live_here(", HERE);
-    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn session_scopes(", SCOPES);
-    let watch = "for watching only (`/live/keys` lists no keys for it and `POST /live/key` answers 403)";
-    told_on(&mut fails, DESIGN, watch, HTTPD, r#"if share_scopes() & PAIR_LIVE == 0 { return respond_text(403, "watch only"); }"#);
-    told_on(&mut fails, DESIGN, watch, HTTPD, "let map = if share_scopes() & PAIR_LIVE != 0 { with(|s| s.live_keys.map.clone()) } else { Default::default() };");
-    const HANG_UP: &str = r#"pub fn live_hang_up() { if LIVE_LINK.compare_exchange(2, 3, SeqCst, SeqCst).is_err() { let _ = LIVE_LINK.compare_exchange(1, 0, SeqCst, SeqCst); } }"#;
-    told_on_code(&mut fails, DESIGN, "never ends one Share opened (`link::live_hang_up`)", LINK, "pub fn live_hang_up(", HANG_UP);
-    let shared = "Share's screen opening Live view makes it Share's (`link::live_shared`)";
-    present(&mut fails, DESIGN, shared);
-    if !first(APP, "pub fn live_view_open(", "pub fn live_view_open(a: &mut App) { crate::link::live_shared();") {
-        fails.push(format!("DESIGN.md says \"{shared}\", and rust/src/app.rs's live_view_open no longer starts with it: the first is to follow"));
-    }
-    // forgetting ends what the computer had under way
-    let forgot = "also end what a forgotten computer had under way";
-    told_on(&mut fails, DESIGN, forgot, LINK, "fn forgotten(id: Option<&PeerId>) { let id = id.map(|i| i.0.as_str()); crate::linkfind::peer_forgotten(id); watch_drop(id); crate::httpd::link_forgotten(id); }");
-    told_on(&mut fails, DESIGN, forgot, HTTPD, r#"link_held_drop(peer, "its computer was forgotten"); link_live_end(peer);"#);
-    // (a_forget_during_a_send_ends_it tests these two)
-    let sending = "a PDF it is still sending (answered 401, as a computer no longer paired is)";
-    told_on(&mut fails, DESIGN, sending, HTTPD, "if with(|s| s.upload.link.as_ref().is_some_and(|l| peer.is_none_or(|p| p == l.peer))) { upload_end(UploadEnd::Forgotten); }");
-    told_on(&mut fails, DESIGN, "A PDF that comes in whole from a computer no longer paired is refused (401)", HTTPD, "let Some(peer_name) = crate::link::peer_name(&peer) else {");
-    gone(&mut fails, HTTPD, r#"unwrap_or_else(|| "Napture".to_string())"#);
-    // (a_forget_drops_the_computers_renders tests it)
-    let renders_go = "its renders (those queued closed unanswered, the children making the others killed: `link_renders_drop`";
-    told_on(&mut fails, DESIGN, renders_go, HTTPD, "link_renders_drop(peer); link_held_drop(peer, \"its computer was forgotten\");");
-    told_on(&mut fails, DESIGN, renders_go, HTTPD, "link_renders_drop(None); link_held_drop(None, \"the link went off\");");
-    told_on(&mut fails, DESIGN, renders_go, HTTPD, "s.child_peer[slot as usize] = s.cl[next].link_peer.clone();");
-    // no copy of a key left in freed memory (no_link_key_is_left_in_freed_memory tests it)
-    let freed = "a paired computer's key is zeroed when its entry goes (`Peer`'s Drop) and is never cloned";
-    told_on(&mut fails, DESIGN, freed, LINK, "impl Drop for Peer { fn drop(&mut self) { zero(&mut self.key); } }");
-    gone(&mut fails, LINK, "#[derive(Clone)] struct Peer");
-    for unwatched in ["s.peers.push(", "s.peers.retain(", "s.peers.clone()", "peers = kept"] {
-        gone(&mut fails, LINK, unwatched);
-    }
-    told_on(&mut fails, DESIGN, "HMAC keeps its pads on the stack and zeroes them", LINK, "let out = h.finish_wiped(); zero(&mut block); zero(&mut pad); zero(&mut inner); scrub_stack(); out");
-    told_on(&mut fails, DESIGN, "the pairing's salt (which holds the code), its shared secret", LINK, "zero(&mut salt); zero(&mut shared);");
-    present(&mut fails, LINK, "fn no_link_key_is_left_in_freed_memory()");
-    // the wish to watch comes up 3 s after the ask at a lift (scenario link_8_live_writing plays it)
-    let lift = "then it comes up at the next lift of the pen or finger, even while the user goes on writing";
-    told_on(&mut fails, DESIGN, lift, LINKUI, "if quiet(a, now) || (waited && lifted(a)) {");
-    beside(&mut fails, DESIGN, "`LIVE_ASK_SHOW_MS`", &format!("{} s", grimoire::linkui::LIVE_ASK_SHOW_MS / 1000));
-    // questions by number (the_kindle_asks_before_a_computer_watches, a_pushed_pdf_waits_for_the_kindles_yes test it)
-    let numbered = "its answer goes to that question alone";
-    told_on(&mut fails, DESIGN, numbered, LINKUI, "if link::push_pending().map(|p| p.serial) != Some(o.serial) {");
-    told_on(&mut fails, DESIGN, numbered, LINKUI, "if link::live_pending().map(|p| p.serial) != Some(q.serial) {");
-    told_on(&mut fails, DESIGN, numbered, HTTPD, "s.link_held.first().is_some_and(|h| h.serial == serial)");
-    told_on(&mut fails, DESIGN, numbered, LINK, "Some(q) if q.serial == serial && q.answer.is_none()");
-    // change events to each computer's own address, none to a forgotten one
-    // (a_change_event_goes_to_its_own_computer_and_never_to_a_forgotten_one tests it)
-    let own = "each paired computer's own signed event goes to the address that computer made signed requests from";
-    told_on(&mut fails, DESIGN, own, LINKFIND, "addrs.into_iter().filter_map(|(p, to)| messages.iter().find(|(id, _)| *id == p)");
-    told_on(&mut fails, DESIGN, "a computer forgotten gets none from then on (`linkfind::peer_forgotten`", LINK, "crate::linkfind::peer_forgotten(id);");
-    // no announcement while pairing is locked (scenario link_2_locked plays it)
-    told_on(&mut fails, DESIGN, "a card opened while pairing is locked (five wrong codes) says so and announces nothing", LINK, "if !locked { let Some(code) = new_code() else {");
-    gone(&mut fails, LINKUI, "pairing_window(true)");
-    // a time's distance that cannot overflow (a_time_at_the_ends_of_i64_is_refused_not_overflowed tests it)
-    told_on(&mut fails, DESIGN, "by its distance from now, which cannot overflow", LINK, "if now_s().abs_diff(timestamp) > CLOCK_SKEW_S as u64 {");
-    gone(&mut fails, LINK, ").abs() > CLOCK_SKEW_S");
-    // Share's Live view keys under a link sheet (a_browsers_live_view_key_does_nothing_under_a_link_sheet tests it)
-    told_on(&mut fails, DESIGN, "A key from Live view's browser (a phone watching through Share) does nothing while a sheet is up either", APP, "&& crate::pdfimport::fill_busy().is_none() && !crate::linkui::is_open(a) {");
-    // a link session's viewers end with it (a_forgotten_or_ended_link_viewer_stops_watching tests it)
-    let viewers = "its viewers are stopped with it (`live::live_end_link_viewers`), whoever started the streams";
-    told_on(&mut fails, DESIGN, viewers, HTTPD, "let ended = crate::live::live_end_link_viewers(peer);");
-    told_on(&mut fails, DESIGN, viewers, HTTPD, "let link = if share_scopes() & PAIR_LIVE != 0 { None } else { with(|s| s.link_live.as_ref().map(|l| l.peer.clone())) };");
-    told_on(&mut fails, DESIGN, viewers, APP, "crate::httpd::httpd_link_live_end(); // (a paired computer watches no sleeping Kindle; Share's Live view is its own)");
-    told_on(&mut fails, DESIGN, "stop when the link is off, before any count of viewers is read", APP, "if crate::link::live_running() { if !active { live_view_stop(a, false);");
-    // heads, one address, the link alone
+    // heads and one address
     let heads = "A connection's head must be whole 10 s after its first byte and 30 s after its accept";
     told_on(&mut fails, DESIGN, heads, HTTPD, "const HEAD_DEADLINE_MS: i32 = 10_000;");
     told_on(&mut fails, DESIGN, heads, HTTPD, "const HEAD_TOTAL_MS: i32 = 30_000;");
-    told_on(&mut fails, DESIGN, heads, HTTPD, "if ms_since(now, born) > HEAD_TOTAL_MS || head_from.is_some_and(|f| ms_since(now, f) > HEAD_DEADLINE_MS) {");
+    told_on(&mut fails, DESIGN, heads, HTTPD, "if ms_since(now, born) > total || head_from.is_some_and(|f| ms_since(now, f) > HEAD_DEADLINE_MS) {");
     let crowd = "One address keeps at most 4 connections that have been reading a head for more than a second (`PER_ADDR_SLOW`)";
     told_on(&mut fails, DESIGN, crowd, HTTPD, "const PER_ADDR_SLOW: usize = 4;");
     told_on(&mut fails, DESIGN, crowd, HTTPD, "const HEAD_SLOW_MS: i32 = 1_000;");
     told_on(&mut fails, DESIGN, "A full table makes room by closing a connection that said nothing for 3 s, else the oldest slow head", HTTPD, "let idle = idle.or(slow);");
-    told_on(&mut fails, DESIGN, "only /link/ routes are answered", HTTPD, r#"if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 && !path.starts_with(b"/link/") {"#);
-    none_failed(&fails, "the link's Tier 1 fixes");
+    // discovery: no thread, the card's window, the budgets
+    let polled = "Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop";
+    told_on(&mut fails, DESIGN, polled, HTTPD, "crate::linkfind::poll(now);");
+    told_on(&mut fails, DESIGN, polled, LINKWIRE, "pub const DISCOVERY_PORT: u16 = 47823;");
+    told_on(&mut fails, DESIGN, "at most 16 datagrams a pass", LINKFIND, "const READS_PER_POLL: usize = 16;");
+    for f in [LINKFIND, LINK, LINKSTATE, LINKHTTP, HTTPD, PAIR] {
+        gone(&mut fails, f, "thread::spawn");
+        gone(&mut fails, f, "thread::Builder");
+    }
+    let card = "Discovery broadcasts only while the pairing card is open (`linkfind::pairing_window`, which link.rs alone calls)";
+    told_on(&mut fails, DESIGN, card, LINKFIND, "let (due, port) = with(|f| (f.window && f.announced.is_none_or(|t| now.wrapping_sub(t) >= ANNOUNCE_MS), f.port));");
+    told_on(&mut fails, DESIGN, "as the card opens and every 2 s while it stays open", LINKFIND, "const ANNOUNCE_MS: u32 = 2000;");
+    for f in [LINKUI, APP, HTTPD, LINKHTTP] {
+        gone(&mut fails, f, "pairing_window(true)");
+    }
+    let broadcasts = code(LINKFIND).matches("Ipv4Addr::BROADCAST").count();
+    if broadcasts != 1 {
+        fails.push(format!("rust/src/linkfind.rs names the broadcast address {broadcasts} time(s), and DESIGN.md says it broadcasts the announcement alone"));
+    }
+    let checks = "At most 32 datagrams a second reach any check, 4 a second from one address (`CHECKS_PER_S`, `CHECKS_PER_ADDR_S`)";
+    const CHECK_DUE: &str = r#"fn check_due(now: u32, from: IpAddr) -> bool { with(|f| { if !f.checks.take(now, CHECKS_PER_S) { return false; } let i = match f.by_addr.iter().position(|(a, _, _)| *a == from) { Some(i) => i, None => { if f.by_addr.len() >= 64 { f.by_addr.remove(0); } f.by_addr.push((from, PerSecond::default(), PerSecond::default())); f.by_addr.len() - 1 } }; f.by_addr[i].1.take(now, CHECKS_PER_ADDR_S) }) }"#;
+    told_on_code(&mut fails, DESIGN, checks, LINKFIND, "fn check_due(", CHECK_DUE);
+    told_on(&mut fails, DESIGN, checks, LINKFIND, "if n > crate::linkwire::DATAGRAM_MAX || !check_due(now, from.ip()) { continue; }");
+    told_on(&mut fails, DESIGN, checks, LINKFIND, "const CHECKS_PER_S: u32 = 32;");
+    told_on(&mut fails, DESIGN, checks, LINKFIND, "const CHECKS_PER_ADDR_S: u32 = 4;");
+    let answers = "A card probe (exactly 256 bytes, so no answer is larger than its probe) is answered with the announcement while the card is open, 4 answers a second in all and 1 a second for each address";
+    told_on(&mut fails, DESIGN, answers, LINKWIRE, "d.len() == CARD_PROBE_LEN && d.starts_with(CARD_PROBE_PREFIX)");
+    told_on(&mut fails, DESIGN, answers, LINKFIND, "const CARD_ANSWERS_PER_S: u32 = 4;");
+    told_on(&mut fails, DESIGN, answers, LINKFIND, "const CARD_ANSWERS_PER_ADDR_S: u32 = 1;");
+    let found = "is answered only once its tag checks, 4 answers a second, each to the address the probe came from only";
+    told_on(&mut fails, DESIGN, found, LINKFIND, "const FIND_ANSWERS_PER_S: u32 = 4;");
+    told_on(&mut fails, DESIGN, found, LINKFIND, "with(|f| f.socket.as_ref().map(|s| s.send_to(&answer, from)));");
+    told_on(&mut fails, DESIGN, "The 2.4 probe is ignored and no 2.4 datagram is sent", LINKFIND, "Every other datagram is ignored, the 2.4 probe included; no 2.4 datagram is ever sent.");
+    gone(&mut fails, LINKFIND, "GRIMOIRE-LINK/1");
+    none_failed(&fails, "the link's server side");
 }
 
-// Link to Napture's Kindle side (2.4): the pairing code is drawn on the pairing card and nowhere else, never in a
-// toast, the log or Live view. The card is overlaid after Live view takes its copy of the present, the toast that
-// once showed the code is gone, and in linkui.rs the code is spelled for the card's drawing and the scenarios' probe
-// alone, never for a toast or a log line. DESIGN.md, "Link to Napture (2.4)", "The Kindle's side"; SECURITY.md.
+// Link to Napture's pairing, keys and sessions (grimoire-link/2): pairing only from the card, by a number compared on
+// both screens and confirmed on each; the keys in Grimoire's own folder, the 2.4 key files zeroed and removed, no key
+// in a forked child or a core file; the questions throttled and asked each time; Live view's token its own, watch
+// only, bound to its address; the watching mark; a link viewer never keeps the Kindle awake long. DESIGN.md, "Link to
+// Napture (grimoire-link/2)".
+#[test]
+fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
+    let mut fails = Vec::new();
+    // the number: on the card only
+    let ready = "its Confirm takes input about 1 s after the number appears (`PairCard::confirm_ready`)";
+    told_on(&mut fails, DESIGN, ready, LINKSTATE, "pub confirm_ready: bool,");
+    told_on(&mut fails, DESIGN, "(`PairNumber`'s Debug shows no digit)", LINKSTATE, r#"f.write_str("PairNumber(..)")"#);
+    // the keys: Grimoire's own folder, the 2.4 files dropped, no link without the folder
+    let home = "never in the data root the computer sees over USB";
+    told_on(&mut fails, DESIGN, home, LINK, r#"crate::userfonts::own_state_folder("link", true)"#);
+    told_on(&mut fails, DESIGN, home, LINK, r#"const PEERS_FILE: &str = "peers";"#);
+    let dropped = "The first start of this version overwrites the 2.4 link's key files with zeros and removes them (`link.rs`'s `drop_old`)";
+    told_on(&mut fails, DESIGN, dropped, LINK, r#"const OLD_FILES: [&str; 2] = ["state", "state.tmp"];"#);
+    told_on(&mut fails, DESIGN, dropped, LINK, "dropped |= unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) } == 0;");
+    told_on(&mut fails, DESIGN, "the Link to Napture row says once that computers pair again (`link::old_pairings_dropped`)", LIBRARY, "settingsmenu::Label::Link => { if crate::link::old_pairings_dropped() {");
+    told_on(&mut fails, DESIGN, "A build with no folder of its own has no link: the Settings rows are hidden (`link::link_available`)", LIBRARY, "(!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))");
+    // no key in a child, no core file
+    let child = "`child_caps_apply` first zeroes every key, half-open session, card secret and sealer in every child that runs on without an exec (`link::wipe_in_child`, which also clears httpd's and linkhttp's copies)";
+    const WIPE: &str = r#"pub fn wipe_in_child(keep: Keep) { let _ = keep; { let mut guard = match link_cell().try_lock() { Ok(g) => g, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(std::sync::TryLockError::WouldBlock) => unsafe { libc::_exit(127) }, }; if let Some(l) = guard.as_mut() { l.st.wipe(); l.push = None; l.live_q = None; l.watcher = None; l.loaded = true; } } crate::httpd::link_wipe_in_child(); }"#;
+    told_on_code(&mut fails, DESIGN, child, LINK, "pub fn wipe_in_child(", WIPE);
+    const HTTPD_WIPE: &str = r#"pub(crate) fn link_wipe_in_child() { S.with(|cell| { let Ok(mut s) = cell.try_borrow_mut() else { return }; for k in s.cl.iter_mut() { k.link_render = None; } s.upload.link = None; if let Some(mut l) = s.link_live.take() { crate::linkwire::wipe(&mut l.token); } }); linkhttp::wipe_in_child(); }"#;
+    told_on_code(&mut fails, DESIGN, child, HTTPD, "pub(crate) fn link_wipe_in_child(", HTTPD_WIPE);
+    told_on(&mut fails, DESIGN, child, LINKHTTP, "pub(super) fn wipe_in_child() { HELD.with(|v| v.borrow_mut().clear()); }");
+    told_on(&mut fails, DESIGN, child, LINKSTATE, "pub fn wipe(&mut self) { self.card = None; self.after = None; self.half.clear(); self.sessions.clear(); self.peers.clear(); self.finds.clear(); }");
+    told_on(&mut fails, DESIGN, "A child that finds the link's lock held by another thread as it forked leaves at once", LINK, "Err(std::sync::TryLockError::WouldBlock) => unsafe { libc::_exit(127) },");
+    present(&mut fails, DESIGN, "test_sec_invariants lists every fork in rust/src with what its child does, and fails on a fork it does not list");
+    told_on(&mut fails, DESIGN, "the process that holds them makes no core file", LINK, "if libc::getrlimit(libc::RLIMIT_CORE, &mut was) == 0 && was.rlim_cur != 0 {");
+    // sessions end with the row, sleep and Forget
+    let ends = "and when the row goes off, the Kindle sleeps, or its computer is forgotten";
+    told_on(&mut fails, DESIGN, ends, APP, "crate::link::link_on_sleep(); // (every session, question and transfer of the link ends; the keys stay)");
+    told_on(&mut fails, DESIGN, ends, LINK, "l.st.card_interrupted(PairFailure::Off); end_everything(l);");
+    told_on(&mut fails, DESIGN, ends, LINK, "l.st.card_interrupted(PairFailure::Asleep); end_everything(l);");
+    // the questions
+    let throttle = "After 3 declines of one computer's PDFs within 10 minutes, that computer's offers answer busy for 10 minutes";
+    told_on(&mut fails, DESIGN, throttle, LINK, "const DECLINES_MAX: usize = 3;");
+    told_on(&mut fails, DESIGN, throttle, LINK, "const DECLINE_WINDOW_MS: u32 = 600_000;");
+    told_on(&mut fails, DESIGN, throttle, LINK, "const DECLINE_BUSY_MS: u32 = 600_000;");
+    told_on(&mut fails, DESIGN, "While an accepted body comes in the Kindle counts it as use (`httpd_link_receiving`)", APP, "if crate::httpd::httpd_link_receiving() { a.last_input = now; }");
+    let asked = "it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`)";
+    told_on(&mut fails, DESIGN, asked, LINK, "pub const LIVE_QUESTION_MS: u32 = 30_000;");
+    told_on(&mut fails, DESIGN, "its buttons take input about 1 s after it appears", LINK, "pub const READY_MS: u32 = 1_000;");
+    // Live view's token
+    const HERE: &str = r#"fn link_live_here() -> bool { let Some(cookie) = cookie_header() else { return false }; let Some(tok) = cookie_token(cookie.as_bytes()) else { return false }; let ip = peer_ipv4(cur_fd()); with(|s| { s.link_live.as_mut().is_some_and(|l| { let same = l.token.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0; let here = same & (ip == Some(l.ip)); l.used |= here; here }) }) }"#;
+    const SCOPES: &str = r#"fn session_scopes() -> u32 { let share = share_scopes(); if share != 0 { return share; } if link_live_here() { PAIR_LIVE } else { 0 } }"#;
+    let bound = "good from the address that asked for it and from no other (`session_scopes`)";
+    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn link_live_here(", HERE);
+    told_on_code(&mut fails, DESIGN, bound, HTTPD, "fn session_scopes(", SCOPES);
+    told_on(&mut fails, DESIGN, "first used within 30 s (`LINK_LIVE_FIRST_MS`)", HTTPD, "const LINK_LIVE_FIRST_MS: u32 = 30_000;");
+    let watch = "for watching only (`/live/keys` lists no keys for it and `POST /live/key` answers 403)";
+    told_on(&mut fails, DESIGN, watch, HTTPD, r#"if share_scopes() & PAIR_LIVE == 0 { return respond_text(403, "watch only"); }"#);
+    gone(&mut fails, LINKHTTP, "pair_open(");
+    told_on(&mut fails, DESIGN, "Its viewers stop with its session (`live::live_end_link_viewers`)", HTTPD, "let ended = crate::live::live_end_link_viewers(id.as_deref());");
+    told_on(&mut fails, DESIGN, "Live view stops 8 s after the link's last viewer left", LINK, "pub const LIVE_NONE_MS: u32 = 8_000;");
+    let shared = "Share's screen opening Live view makes it Share's (`link::live_shared`)";
+    present(&mut fails, DESIGN, shared);
+    if !code_of(APP, "pub fn live_view_open(").is_some_and(|c| c.starts_with("pub fn live_view_open(a: &mut App) { crate::link::live_shared();")) {
+        fails.push(format!("DESIGN.md says \"{shared}\", and rust/src/app.rs's live_view_open no longer starts with it"));
+    }
+    // the mark and the 10 minutes
+    let awake = "A link viewer keeps the Kindle awake at most 10 minutes without local input (`link::LIVE_AWAKE_MS`)";
+    told_on(&mut fails, DESIGN, awake, LINK, "pub const LIVE_AWAKE_MS: u32 = 600_000;");
+    told_on(&mut fails, DESIGN, awake, APP, "all == 0 || (all == crate::live::live_link_viewers() && now.wrapping_sub(a.last_input) >= crate::link::LIVE_AWAKE_MS)");
+    told_on(&mut fails, DESIGN, awake, APP, "&& link_viewers_let_sleep(a, now)");
+    let mark = "the watching mark names it at the top of the screen, with a Stop that ends its Live view at once";
+    told_on(&mut fails, DESIGN, mark, LINKUI, "link::link_watch_stop(); crate::httpd::httpd_link_live_end();");
+    // no screenshot route, no 2.4 routes
+    for f in [LINK, LINKHTTP, APP, HTTPD] {
+        gone(&mut fails, f, "/link/screen.png");
+        gone(&mut fails, f, "publish_screen");
+        gone(&mut fails, f, "/link/send");
+        gone(&mut fails, f, "/link/pair/finish");
+    }
+    none_failed(&fails, "the link's pairing, keys and questions");
+}
+
+// Link to Napture's Kindle side (grimoire-link/2): the pairing number is drawn on the pairing card and nowhere else,
+// never in a toast, the log or Live view. The card is overlaid after Live view takes its copy of the present, and in
+// linkui.rs the number is spelled for the card's drawing and the scenarios' probe alone. DESIGN.md, "Link to Napture
+// (grimoire-link/2)", "The Kindle's side"; SECURITY.md.
 #[test]
 fn the_links_kindle_side_is_told_as_it_is() {
     let mut fails = Vec::new();
-    let nowhere = "The pairing code is drawn on the card and nowhere else: never in a toast, the log or Live view.";
+    let nowhere = "The number is drawn on the card and nowhere else: never in a toast, the log or Live view";
     told_on(&mut fails, DESIGN, nowhere, APP, "live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)");
     told_on(&mut fails, DESIGN, nowhere, APP, "let covered = crate::linkui::linkui_cover(a, &mut d);");
-    told_on(&mut fails, DESIGN, nowhere, LINKUI, "font_draw_centered(c, FontFace::Bold, ui_title_size() * 2.5, big, &code_text(code), 0);");
-    told_on(&mut fails, SECURITY, "The pairing code shows on that card only, never in a toast, the log or Live view.", LINKUI, "live_set_state(LIVE_PAIRING);");
+    told_on(&mut fails, DESIGN, nowhere, LINKUI, "font_draw_centered(c, FontFace::Bold, ui_title_size() * 2.5, big, &n.text(), 0);");
+    told_on(&mut fails, SECURITY, "The number shows on that card only, never in a toast, the log or Live view.", LINK, "live_set_state(LIVE_PAIRING); // (before the number can be drawn: it is never streamed)");
     let flushed = code(APP);
     match (flushed.find("live_push_screen(a, a.dirty);"), flushed.find("crate::linkui::linkui_cover(a, &mut d)")) {
         (Some(pushed), Some(covered)) if pushed < covered => {}
         _ => fails.push("rust/src/app.rs no longer overlays the link's sheets after Live view's copy (live_push_screen, then linkui_cover)".into()),
     }
-    // the old way: link.rs kept a notice of the code, and app.rs showed it as a toast
-    gone(&mut fails, APP, "take_notice");
-    gone(&mut fails, APP, "Napture link code:");
-    gone(&mut fails, LINKUI, "Napture link code:");
-    // in linkui.rs (its tests aside), the code is spelled where it is drawn and where the scenarios read it, and no
+    // in linkui.rs (its tests aside), the number is spelled where it is drawn and where the scenarios read it, and no
     // toast or log line names it
-    let ui = LINKUI.1.split("#[cfg(test)]").next().unwrap_or("");
+    let ui = LINKUI.1.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
     for line in ui.lines().map(str::trim_start).filter(|l| !l.starts_with("//")) {
-        let spelled = line.contains("code_text(");
-        if spelled && !(line.starts_with("fn code_text(") || line.starts_with("font_draw_centered(") || line.contains("=> code_text(code),")) {
-            fails.push(format!("rust/src/linkui.rs spells the pairing code somewhere new: {line}"));
+        let spelled = line.contains(".text()") || line.contains("number.as_ref()");
+        if spelled && !(line.starts_with("font_draw_centered(") || line.starts_with("\"number\" =>") || line.starts_with("if let Some(n) = card.number.as_ref()")) {
+            fails.push(format!("rust/src/linkui.rs spells the pairing number somewhere new: {line}"));
         }
-        if (line.contains("app_toast(") || line.contains("qlog!(")) && (spelled || line.contains("code")) {
-            fails.push(format!("rust/src/linkui.rs has a toast or a log line that may name the pairing code: {line}"));
+        if (line.contains("app_toast(") || line.contains("qlog!(")) && (spelled || line.contains("number")) {
+            fails.push(format!("rust/src/linkui.rs has a toast or a log line that may name the pairing number: {line}"));
         }
     }
-    // a key never says yes: the sheet's keys answer Cancel or Not now only (Allow and Import are taps)
-    let keyed = "A key never says yes: Allow and Import are taps only.";
+    // a key never says yes
+    let keyed = "A key never says yes: Confirm, Allow and Import are taps only.";
     told_on(&mut fails, DESIGN, keyed, APP, "if crate::linkui::linkui_key(a, ev) {");
     match code_of(LINKUI, "pub fn linkui_key(") {
         None => fails.push("rust/src/linkui.rs has no linkui_key".into()),
-        Some(keys) if keys.contains("H_ALLOW") || keys.contains("H_IMPORT") || keys.contains("push_answer(true)") || keys.contains("live_answer(true)") => {
+        Some(keys) if keys.contains("H_ALLOW") || keys.contains("H_IMPORT") || keys.contains("H_CONFIRM") => {
             fails.push("rust/src/linkui.rs's linkui_key can say yes: DESIGN.md says a key never does".into())
         }
         Some(_) => {}
     }
+    told_on(&mut fails, DESIGN, "A key from Live view's browser (a phone watching through Share) does nothing while a sheet is up either", APP, "&& crate::pdfimport::fill_busy().is_none() && !crate::linkui::is_open(a) {");
     none_failed(&fails, "the link's Kindle side");
 }
 
@@ -1692,7 +1624,7 @@ fn every_forked_child_wipes_the_links_secrets_or_execs() {
         ("bgjob.rs", "fn start_job(", 1, &[("fn start_job(", "child_caps_apply(")]),
         ("live.rs", "fn take_viewer(", 1, &[("fn take_viewer(", "child_caps_apply(")]),
         ("httpd.rs", "fn start_renders(", 1, &[("fn start_renders(", "serve_in_child(next, &t);"), ("fn serve_in_child(", "child_caps_apply(")]),
-        ("bluetooth.rs", "fn spawn(j: usize)", 1, &[("fn request_child(", "-> ! { crate::link::wipe_in_child();"), ("fn run_script(", "libc::execl(")]),
+        ("bluetooth.rs", "fn spawn(j: usize)", 1, &[("fn request_child(", "-> ! { crate::link::wipe_in_child(crate::link::Keep::Nothing);"), ("fn run_script(", "libc::execl(")]),
         ("input_evdev.rs", "fn powerd_start(", 1, &[("fn powerd_start(", "libc::execlp(")]),
         ("light_kindle.rs", "fn run_bg(", 2, &[("fn run_bg(", "libc::execl(")]),
         ("light_kindle.rs", "fn run_line(", 1, &[("fn run_line(", "libc::execl(")]),
@@ -1732,7 +1664,7 @@ fn every_forked_child_wipes_the_links_secrets_or_execs() {
             fails.push(format!("rust/src/{file} is gone: its fork is to be listed where it is now"));
         }
     }
-    if !code_of(CHILDCAPS, "pub fn child_caps_apply(").is_some_and(|c| c.starts_with("pub fn child_caps_apply(margin: u64) -> ChildCaps { crate::link::wipe_in_child();")) {
+    if !code_of(CHILDCAPS, "pub fn child_caps_apply(").is_some_and(|c| c.starts_with("pub fn child_caps_apply(margin: u64) -> ChildCaps { crate::link::wipe_in_child(crate::link::Keep::Nothing);")) {
         fails.push("rust/src/childcaps.rs's child_caps_apply no longer wipes the link's secrets first".to_string());
     }
     none_failed(&fails, "every forked child wipes the link's secrets or execs");
