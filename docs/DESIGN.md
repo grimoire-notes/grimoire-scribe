@@ -4128,22 +4128,26 @@ path its card uses, one after another, so every check a card's act makes is made
   is (each is moved whole or not at all) and the log says `files: batch stopped: k of n done`; then its end as any
   batch's (below), its staying notice cleared, home where it is now (`home_follows`: settings.ini never names a home
   folder that went to the trash) and a notebook put back passed to the host. `Browser::close` and `open` stop one too,
-  for safety. Stop's items not reached are left and counted the same way, with the same log line.
+  for safety. Stop's items not reached are left the same way, with the same log line, but its toast does not count
+  them (below).
 - **The end** (`batch_end`). The items that went leave the rows at once (`entries_gone`); the folder is read again in
-  its slices instead when an item was not the one listed. One toast: with one item, what its card would have said; with
-  several, how many went ("Moved 5 items to grimoire/trash", "Restored 3 items."), or how many of how many and then one
-  sentence for each reason the rest did not, counts only ("Moved 3 of 5 items to grimoire/trash. 1 is in use by an
-  import. 1 changed since it was listed."; "%d is a font in use.", "%d could not be moved.", "%d could not be
+  its slices instead when an item was not the one listed. One toast: with one item, what its card would have said;
+  with several, how many went ("Moved 5 items to grimoire/trash", "Restored 3 items."), or how many of how many and
+  then one sentence for each reason the rest did not, counts only ("Moved 3 of 5 items to grimoire/trash. 1 is in use
+  by an import. 1 changed since it was listed."; "%d is a font in use.", "%d could not be moved.", "%d could not be
   restored."). The counts add up: an entry that held nothing to put back (its item never left its folder) counts with
-  the ones restored, and the items a stopped batch did not reach with the ones that could not be moved or restored. The
-  selection ends.
+  the ones restored, and the items a batch stopped as Files was left did not reach with the ones that could not be
+  moved or restored. A batch ended by its Stop says how many of how many went and nothing of the rest, kept by choice
+  ("Moved 6 of 32 items to grimoire/trash.", "Restored 6 of 32 items."; a sentence still for each item tried that did
+  not go). The selection ends.
 - **Words** (Spanish in po/es.po; Polish and Japanese in English until translated): Select, %d selected, Select all
   and Select none (context `files`), Delete for good, Delete for good?, Delete %d item?, Delete (moves them to %s),
   Moved %d item to %s, Moved %d of %d item to %s., %d is in use by an import., %d changed since it was listed., %d is
   a font in use., %d could not be moved., Restored %d item., Restored %d of %d item., %d could not be restored.,
   Moving to the trash: %d of %d..., Restoring: %d of %d..., Files does not delete a link. Reused: Delete, Restore,
-  Done, Keep them, Cancel, Delete "%s"?, Delete (moves it to %s), Moved to %s, Restored to %s., Importing now., File
-  changed. Try again., Font in use., Couldn't move to trash., Couldn't restore., %d entry (%s) will be deleted for good.
+  Done, Stop (Live view's), Keep them, Cancel, Delete "%s"?, Delete (moves it to %s), Moved to %s, Restored to %s.,
+  Importing now., File changed. Try again., Font in use., Couldn't move to trash., Couldn't restore., %d entry (%s)
+  will be deleted for good.
 - **Logs** (counts, no names): `files: N items selected go to the trash` (or `are put back`), `files: a batch of N
   items ended: N done, N held by an import, N changed, N fonts in use, N failed, N held nothing, N not reached`,
   `files: batch stopped: N of N done`, `files: N entries selected to be deleted for good`.

@@ -572,6 +572,9 @@ struct Batch {
     listed: bool,
     /// a test hook: each item takes at least this long (ms), as on a slow storage (GRIMOIRE_FILES_ITEM_MS, sim)
     item_ms: u32,
+    /// ended by its Stop: the items not reached are the owner's choice, not counted with the ones that could not be
+    /// moved or restored (the log still counts them)
+    stopped: bool,
 }
 
 /// The item card: what a PDF or a folder offers (popout.rs places it beside its row).
@@ -2795,6 +2798,7 @@ impl Browser {
             retrying: false,
             listed: false,
             item_ms: Self::item_ms_hook(),
+            stopped: false,
         });
         true
     }
@@ -3016,6 +3020,11 @@ impl Browser {
             self.sizes_again();
         }
         self.select_end();
+        // (stopped by its Stop: the items not reached were kept by choice, so the toast does not count them as failed;
+        // left by the host's way out of Files, they are counted, as nobody chose to keep them)
+        if b.stopped {
+            t.left = 0;
+        }
         let said = Self::batch_said(b.act, b.total, &t, b.said.as_deref(), b.back_to.as_deref(), &self.trash_label());
         if b.relist || !self.entries_gone(&b.gone) {
             self.reread();
@@ -3894,7 +3903,10 @@ impl Browser {
             chips.push((B_SEL_DELETE, IconKind::Trash, tr("Delete"), n > 0));
         }
         if self.batch.is_some() {
-            // (a batch at work: Stop in Done's place, the one chip that takes a tap; Live view's word, reused)
+            // (a batch at work: Stop in Done's place, the one chip that takes a tap)
+            // TRANSLATORS: also Files' selection bar while it moves or restores the items selected: ends that at once,
+            // the items not reached staying where they are (a chip of one or two words, at most about 400 px at 34 px
+            // in bold).
             chips.push((B_SEL_STOP, IconKind::None, tr("Stop"), true));
         } else {
             chips.push((B_SEL_DONE, IconKind::None, tr("Done"), true));
@@ -4418,10 +4430,11 @@ impl Browser {
                 self.select_end();
                 self.redraw(a, RefreshMode::Ui);
             }
-            // Stop: the batch ends now, each item not reached left where it is and counted in its toast, as when Files
-            // is left (`batch_hurry`'s log); its end as any batch's
+            // Stop: the batch ends now, each item not reached left where it is (`batch_hurry`'s log); its end as any
+            // batch's, its toast saying how many of how many went and nothing of the rest, which the owner chose to keep
             B_SEL_STOP => {
-                if self.batch.is_some() {
+                if let Some(b) = self.batch.as_mut() {
+                    b.stopped = true;
                     self.batch_hurry(0);
                     return self.batch_finish(a);
                 }
@@ -8505,8 +8518,8 @@ mod tests {
 
     // The bar's Stop (the re-review's): while a batch is at work it is in Done's place, the one chip that takes a tap
     // (a tap that begins elsewhere and ends on it does nothing). Tapped, the batch ends at once, no item more: the items
-    // not reached stay where they are, counted in its toast as the ones that could not be moved, its notice gone and
-    // the selection ended, as a batch's end.
+    // not reached stay where they are, and its toast says how many of how many went and nothing of the rest (kept by
+    // choice, not failed), its notice gone and the selection ended, as a batch's end. A Restore stopped says the same.
     #[test]
     fn stop_ends_a_batch_at_once() {
         let (base, _g) = storage("selstop");
@@ -8548,8 +8561,36 @@ mod tests {
         assert_eq!(tap_at(&mut b, &mut a, stop, now_ms(), 0), BrowserResult::None);
         assert!(!b.batch_running() && !b.selecting());
         assert_eq!(names_in(&ph).len(), 11, "no item more");
-        assert_eq!(a.toast.as_str(), "Moved 1 of 12 items to grimoire/trash. 11 could not be moved.");
+        assert_eq!(a.toast.as_str(), "Moved 1 of 12 items to grimoire/trash.");
         assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "", "its notice gone");
+        // a Restore of the one that went and of three more, stopped after its first slice: "Restored 1 of 4 items."
+        for k in 1..=3 {
+            let p = format!("{ph}/s{:02}.jpg", k + 1);
+            assert!(std::path::Path::new(&p).exists());
+            b.select_begin(Some(row_of(&b, &format!("s{:02}.jpg", k + 1))));
+            assert!(b.batch_begin(BatchAct::Trash));
+            while !b.batch_step(BATCH_SLICE_MS) {}
+            b.batch_end();
+        }
+        assert!(b.go(sp("grimoire/trash")));
+        for _ in 0..16 {
+            b.work(2480, now_ms());
+        }
+        b.draw(&mut a);
+        b.select_begin(None);
+        b.select_all_or_none();
+        assert_eq!(b.selected_count(), 4);
+        assert!(b.batch_begin(BatchAct::Restore));
+        b.batch.as_mut().unwrap().item_ms = 200;
+        b.batch_tick(&mut a, now_ms());
+        b.draw(&mut a);
+        assert_eq!(probe_of(&b, "bar"), "4 selected|[Select none]|[Restore]|[Delete for good]|Stop");
+        let stop = b.point("sel.stop").expect("Stop on the bar");
+        b.pointer(&mut a, 0, &ev(InType::TouchDown, stop), true);
+        b.pointer(&mut a, 2, &ev(InType::TouchUp, stop), true);
+        assert!(!b.batch_running());
+        assert_eq!(names_in(&ph).len(), 9);
+        assert_eq!(a.toast.as_str(), "Restored 1 of 4 items.");
         canvas_free(&mut a.screen);
     }
 

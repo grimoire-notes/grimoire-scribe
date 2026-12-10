@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.4.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 10:32-0600\n"
+"POT-Creation-Date: 2026-12-10 13:27-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1911,6 +1911,14 @@ msgstr ""
 #: rust/src/browser.rs
 msgctxt "files"
 msgid "Select all"
+msgstr ""
+
+#. TRANSLATORS: also Files' selection bar while it moves or restores the items selected: ends that at once,
+#. the items not reached staying where they are (a chip of one or two words, at most about 400 px at 34 px
+#. in bold).
+#. TRANSLATORS: Live view's pairing card: turns Live view off.
+#: rust/src/browser.rs rust/src/share.rs
+msgid "Stop"
 msgstr ""
 
 #. TRANSLATORS: the same button while the pens are being chosen, beside a check mark: it ends
@@ -6976,11 +6984,6 @@ msgstr ""
 
 #: rust/src/share.rs
 msgid "Is another app using the port? Try again."
-msgstr ""
-
-#. TRANSLATORS: Live view's pairing card: turns Live view off.
-#: rust/src/share.rs
-msgid "Stop"
 msgstr ""
 
 #. TRANSLATORS: the question on the Kindle's Share screen when a PDF was sent from its page in a browser: its

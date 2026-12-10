@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 10:32-0600\n"
+"POT-Creation-Date: 2026-12-10 13:27-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -1952,6 +1952,14 @@ msgstr "Desmarcar todos"
 msgctxt "files"
 msgid "Select all"
 msgstr "Marcar todos"
+
+#. TRANSLATORS: also Files' selection bar while it moves or restores the items selected: ends that at once,
+#. the items not reached staying where they are (a chip of one or two words, at most about 400 px at 34 px
+#. in bold).
+#. TRANSLATORS: Live view's pairing card: turns Live view off.
+#: rust/src/browser.rs rust/src/share.rs
+msgid "Stop"
+msgstr "Detener"
 
 #. TRANSLATORS: the same button while the pens are being chosen, beside a check mark: it ends
 #. that (116 px at 34 px, as Pin).
@@ -7096,11 +7104,6 @@ msgstr "Luego toca Reintentar."
 #: rust/src/share.rs
 msgid "Is another app using the port? Try again."
 msgstr "¿Otra app usa el puerto? Inténtalo de nuevo."
-
-#. TRANSLATORS: Live view's pairing card: turns Live view off.
-#: rust/src/share.rs
-msgid "Stop"
-msgstr "Detener"
 
 #. TRANSLATORS: the question on the Kindle's Share screen when a PDF was sent from its page in a browser: its
 #. file's name (shortened with "..." when long) and its size ("12.3 MB"); Import keeps it, Cancel does not.
