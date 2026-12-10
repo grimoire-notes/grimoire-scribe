@@ -14584,11 +14584,12 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
         }
         return;
     }
-    // The picture pick over the page (#146): every contact is its (no gesture does anything there, as in pick mode)
+    // The picture pick over the page (#146): every contact is its (no gesture does anything there, as in pick mode;
+    // no swipe turns its rows, so they keep their pressed look)
     if ed_ref(a).files.open {
         let ph = app_pointer_phase(ev);
         if ph >= 0 {
-            let r = with_modal(a, |s| &mut s.files, |b, a| b.pointer(a, ph, ev));
+            let r = with_modal(a, |s| &mut s.files, |b, a| b.pointer(a, ph, ev, false));
             files_result(a, r);
         }
         return;

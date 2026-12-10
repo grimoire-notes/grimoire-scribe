@@ -3241,8 +3241,9 @@ impl Browser {
 
     // ---- contacts ----
 
-    /// A pen or finger on the screen (phase 0 down, 1 move, 2 up).
-    pub fn pointer(&mut self, a: &mut App, ph: i32, ev: &InEvent) -> BrowserResult {
+    /// A pen or finger on the screen (phase 0 down, 1 move, 2 up). `swipes`: the host turns the page with a finger
+    /// swiped across the rows (the Library's Files, 2.4, issue #440: its files_swipe), so a row shows no pressed look.
+    pub fn pointer(&mut self, a: &mut App, ph: i32, ev: &InEvent, swipes: bool) -> BrowserResult {
         if self.kb.open {
             // (a key costs what it does on the Library's keyboard: what it changed, refreshed alone)
             match app_keyboard_pointer(a, &mut self.kb, ph, ev) {
@@ -3261,7 +3262,11 @@ impl Browser {
             self.pressed_at = now_ms();
             self.pressed = hits_find(&self.hits, ev.x, ev.y).copied();
             self.pressed_rect = None;
-            if let Some(h) = self.pressed {
+            // (where a swipe can start, a row or a Covers tile is quiet at its touch, for the pen as for a finger, as
+            // the Pages view's tiles are: the finger may yet swipe, and the look would flash the row it began on,
+            // issue #469; its tap or hold draws what follows. The pager, the chips and a row's "..." keep their look,
+            // as the whole picture pick over a notebook's page does, where no swipe turns its rows.)
+            if let Some(h) = self.pressed.filter(|h| !(swipes && h.id == B_ROW)) {
                 app_press_feedback(a, h.r);
                 self.pressed_rect = Some(h.r);
             }
@@ -5575,8 +5580,57 @@ mod tests {
     // read at `t`, and its lift, through the browser's contacts.
     fn tap_at(b: &mut Browser, a: &mut App, (x, y): (f32, f32), t: u32, k: u32) -> BrowserResult {
         let ev = |type_| InEvent { type_, x, y, t_ms: t, k_ms: k, ..Default::default() };
-        b.pointer(a, 0, &ev(InType::TouchDown));
-        b.pointer(a, 2, &ev(InType::TouchUp))
+        b.pointer(a, 0, &ev(InType::TouchDown), true);
+        b.pointer(a, 2, &ev(InType::TouchUp), true)
+    }
+
+    // A row shows no pressed look at its touch where the host turns the rows with a finger's swipe (the Library's
+    // Files, 2.4, issue #469), for the pen as for a finger: nothing is drawn at the down or at a lift away from it, and
+    // a folder's row tapped opens it all the same. A row's "..." keeps its look, and so does every row of the picture
+    // pick over a notebook's page, where no swipe turns them.
+    #[test]
+    fn a_row_is_quiet_at_its_touch_where_a_swipe_can_start() {
+        let (base, _g) = storage("quietrow");
+        put_files(&format!("{base}/documents/Q"), &[("a.pdf", 1000), ("b.pdf", 2000)]);
+        put_files(&format!("{base}/documents/Q/Sub"), &[("x.pdf", 10)]);
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        assert!(b.go(sp("documents/Q")));
+        b.draw(&mut a);
+        let rest = a.screen.px.clone();
+        let ev = |type_, (x, y): (f32, f32)| InEvent { type_, x, y, t_ms: now_ms(), ..Default::default() };
+        let away = (930.0, 60.0);
+        // a contact on `at` lifted away from it, the host swiping or not: whether its down showed a look, and that the
+        // lift left the screen as it was
+        let pressed_away = |b: &mut Browser, a: &mut App, at, (down, mv, up), swipes| -> bool {
+            assert_eq!(b.pointer(a, 0, &ev(down, at), swipes), BrowserResult::None);
+            let looked = a.screen.px != rest;
+            b.pointer(a, 1, &ev(mv, away), swipes);
+            assert_eq!(b.pointer(a, 2, &ev(up, away), swipes), BrowserResult::None);
+            assert!(a.screen.px == rest, "the lift leaves the screen as it was");
+            looked
+        };
+        let finger = (InType::TouchDown, InType::TouchMove, InType::TouchUp);
+        let pen = (InType::PenDown, InType::PenMove, InType::PenUp);
+        let row = b.point("item.a.pdf").expect("a.pdf's row");
+        let more = b.point("more.2").expect("a row's \"...\"");
+        assert!(!pressed_away(&mut b, &mut a, row, finger, true), "a finger's touch on a row: no look");
+        assert!(!pressed_away(&mut b, &mut a, row, pen, true), "the pen's: none either");
+        assert!(pressed_away(&mut b, &mut a, more, finger, true), "a row's \"...\" keeps its look");
+        assert!(pressed_away(&mut b, &mut a, row, finger, false), "no swipe there: the row's look");
+        // a folder's row tapped, quiet at its touch, opens it
+        let sub = b.point("item.Sub").expect("Sub's row");
+        b.pointer(&mut a, 0, &ev(InType::TouchDown, sub), true);
+        assert!(a.screen.px == rest);
+        b.pointer(&mut a, 2, &ev(InType::TouchUp, sub), true);
+        assert_eq!(b.at, Some(sp("documents/Q/Sub")), "tapped open");
     }
 
     // Delete's question must be seen before it is answered (issue #144: the second of two taps at one place on the

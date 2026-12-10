@@ -1749,11 +1749,21 @@ pager's turn and redraw). At either end nothing is drawn: no page, no flash.
   chips, the pager and the + button never start one. Files in pick mode (over New notebook, the Templates or the
   Font sheet in the Library) is the same browser and turns the same way; the editor's picture pick does not.
 - **Taps and holds.** `library_swipe` and `files_swipe` see every contact before the tap handling and take only a
-  lift that was a swipe with an action. Such a lift lets go of the card or row it began on (its pressed look off,
-  nothing tapped), so a swipe that begins and ends on one card no longer opens it. A tap never leaves the 6 mm slop,
-  so it is never a swipe. A card's hold (its menu, `HOLD_MS`) and a row's hold (its card) need a still finger, and a
-  swipe moves within the 400 ms lead; a hold that opened a menu or card first takes the lift (the swipe is dropped).
-  The Library has no drag of cards.
+  lift that was a swipe with an action. Such a lift lets go of the card or row it began on (nothing tapped), so a
+  swipe that begins and ends on one card no longer opens it. A tap never leaves the 6 mm slop, so it is never a
+  swipe. A card's hold (its menu, `HOLD_MS`) and a row's hold (its card) need a still finger, and a swipe moves
+  within the 400 ms lead; a hold that opened a menu or card first takes the lift (the swipe is dropped). The Library
+  has no drag of cards.
+- **No pressed look where a swipe can start (issue #469).** A card's cover and a row (or Covers tile) of the Library's
+  Files show nothing at the touch: no invert, no DU. The look comes before anyone knows whether the finger taps or
+  swipes, so every swipe flashed the cover it began on (the owner: "it's visually disruptive and frustrating to
+  activate if you intend to swipe after your tap - it can just be silent there like it is when one finger pressing
+  in pages view"). They are quiet for the pen too, as the Pages view's tiles are (pagesview.rs: `PG_OPEN` and
+  `PG_TOGGLE` take no `app_press_feedback`): the tap opens what it is on and the hold opens its menu or card, each
+  drawing what follows. `library.rs` `press_shows` leaves out `H_CARD`; `Browser::pointer`'s `swipes` (true from the
+  Library's `files_event`, false from the editor's picture pick, whose rows no swipe turns and keep the look) leaves
+  out `B_ROW`. A card's "...", a row's "...", the arrows, the chips, the + button and every other button keep their
+  look.
 - **Pen, palm, fingers.** Only a TouchDown arms it. A pen contact, a palm-sized contact (`TOUCH_F_BROAD`) and the
   off-screen cancel (a second finger, the pen coming) end it with nothing. Two-finger gestures keep their own path
   (`library_gesture`): two fingers left or right turn nothing in the Library. Pinch zoom is the Graph's only, where
