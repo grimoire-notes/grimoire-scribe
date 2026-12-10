@@ -260,6 +260,24 @@ fn pages_that_read_one_story_again_and_again_use_up_the_notebook_budget() {
     assert_eq!(read_timed(&db).0.err(), Some(grimoire::nbk::NBK_OVER_BUDGET));
 }
 
+// An Ion value takes far more memory than its bytes (a one-byte int is a value of tens of bytes, in a list that
+// grows), so a fragment is read against what reading it may cost and stops there: a story of four million
+// one-byte values reads in a bound of its size, not some thirty times it.
+#[test]
+fn a_story_of_many_small_values_reads_within_a_bound() {
+    let n = 4_000_000;
+    let many = ion::structure(&[(176, ion::string("s")), (146, ion::list(&[])), (local("nmdl.pressure"), ion::list(&vec![ion::int(0); n]))]);
+    let (db, _) = small_notebook(&one_page(many), &["p"]);
+    assert!(db.len() >= n && db.len() < n + (1 << 20));
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let ((r, took), peak) = peak_of(|| read_timed(&db));
+    let times = peak as f64 / db.len() as f64;
+    eprintln!("a story of {n} values in a file of {} bytes: read holding at most {peak} bytes, {times:.1} times the file", db.len());
+    assert_eq!(r.map(|nb| nb.pages.iter().map(|p| p.strokes.len()).sum::<usize>()), Ok(0), "the story is not had: no ink");
+    assert!(times < 12.0, "{times:.1} times the file");
+    assert!(took.as_secs_f64() < 5.0);
+}
+
 // An Ion value nested past the reader's limit (64) does not read, however deep it goes (the reader recurses, and
 // would run out of stack): here a page nested a hundred thousand lists deep is no page.
 #[test]
