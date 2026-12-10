@@ -1585,6 +1585,11 @@ pub fn app_notice_clear(a: &mut App, key: NoticeKey) {
     a.notice.asked[key as usize].0.clear();
 }
 
+/// What the notice for `key` is asked to say now (empty: nothing), whether or not it is on the panel.
+pub fn app_notice_asked(a: &App, key: NoticeKey) -> &str {
+    a.notice.asked[key as usize].0.as_str()
+}
+
 /// The key whose notice shows now: none while a toast is up.
 fn notice_pick(a: &App) -> Option<NoticeKey> {
     if a.toast_visible {

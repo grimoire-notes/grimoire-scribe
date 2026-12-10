@@ -4,10 +4,13 @@
 # generate: tests/files_select_tree.py
 # env: GRIMOIRE_LANG=es
 # env: GRIMOIRE_CHECK_FIT=1
+# env: GRIMOIRE_FILES_ITEM_MS=300
 # The selection's texts (2.4, issue #481) in Spanish, checked for fit, upright and sideways: a card's Select, the bar
 # (its count, Marcar todos and Desmarcar todos, Borrar, Listo; in the Trash place Restaurar and Borrar para siempre,
 # its widest), the Delete question for several, the toast of a batch where an item had changed, the refusal of a
-# link, the Restore toast, and Delete for good's question.
+# link, the Restore toast, Delete for good's question, and the staying notice of a long batch (each item made to take
+# 300 ms, as on a slow storage), its chips gray. Grimoire quits while that batch is at work: it stops within a second
+# or so (the log's "files: batch stopped").
 # rust-only
 wait 300
 tap library files-card
@@ -136,4 +139,15 @@ expect files.card.details is ¿Borrar 32 elementos?
 shot 14-asked-sideways
 tap library files.card.cancel
 wait 300
+# upright, the 32 go: a long batch's staying notice, then Grimoire quits while it is at work
+rotate 0
+wait 400
+expect files.bar is 32 seleccionados|Desmarcar todos|Borrar|Listo
+tap library files.sel.delete
+wait 500
+tap library files.card.delete
+waitfor notice has Moviendo a la papelera:
+expect notice has de 32...
+expect files.bar is 32 seleccionados|[Desmarcar todos]|[Borrar]|[Listo]
+shot 15-notice
 quit

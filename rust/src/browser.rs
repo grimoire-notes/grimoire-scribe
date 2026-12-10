@@ -100,6 +100,12 @@ const B_PURGE_YES: i32 = B_SELECT + 8;
 /// item to the trash takes about 100 ms (its record and three folders synced), so a batch of many goes on a tick at a
 /// time, the screen and the pens served between, rather than holding the UI for all of it.
 const BATCH_SLICE_MS: u32 = 60;
+/// How long a batch may go on once Files is left in a way that cannot wait (Grimoire quits or updates, the home folder
+/// is lost): its items go on for at most this long more, then it stops, the items not reached left where they are.
+const BATCH_LEAVE_MS: u32 = 1000;
+/// Select all reads the stats of the rows it selects that the listing has not read (rows on screens never shown) for
+/// at most this long at once, then on in the ticks: Delete and Restore wait until every item has its stat.
+const SEL_SCAN_FIRST_MS: u32 = 30;
 
 /// What a task can pick, or Files lists as usable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -530,6 +536,8 @@ pub struct Tally {
     pub in_use: usize,
     pub failed: usize,
     pub nothing: usize,
+    /// items not reached: the batch stopped as Files was left in a way that cannot wait (`batch_leave`)
+    pub left: usize,
 }
 
 /// A batch at work on the items selected (2.4, issue #481), a slice a tick (`BATCH_SLICE_MS`), each item through the
@@ -553,6 +561,16 @@ struct Batch {
     /// when it began, and when its staying notice was last asked (0: not yet)
     began: u32,
     notice_at: u32,
+    /// how many items were selected (the toast's count; `items` grows by the Restores tried again)
+    total: usize,
+    /// Restore: the entries whose folder was gone, tried once more after the rest (a folder put back first), and
+    /// whether that second round is under way
+    retry: Vec<(StoragePath, Option<FsStat>, bool)>,
+    retrying: bool,
+    /// Restore: the Library was read once for the names taken (the first notebook's), and is kept up to date since
+    listed: bool,
+    /// a test hook: each item takes at least this long (ms), as on a slow storage (GRIMOIRE_FILES_ITEM_MS, sim)
+    item_ms: u32,
 }
 
 /// The item card: what a PDF or a folder offers (popout.rs places it beside its row).
@@ -717,6 +735,8 @@ pub struct Browser {
     pub done: Option<BrowserResult>,
     /// the batch's staying notice was asked (cleared at its end, or at the next tick once no batch is at work)
     batch_notice: bool,
+    /// Select all is still reading the stats of the rows it selected: the row it reads next (Delete and Restore wait)
+    sel_scan: Option<usize>,
 }
 
 /// Covers: while a screen's previews are still coming, the tiles that changed are drawn together at most once this
@@ -865,7 +885,7 @@ impl Browser {
     /// Files at folder `p` again, from its root, as `open` enters a spec's start (a place's folder entered as its
     /// row would be, so Back goes up to the root from it): Back from a text note (#405). False when it does not open.
     pub fn reopen_at(&mut self, p: StoragePath) -> bool {
-        self.batch_now(None);
+        self.batch_stop();
         let from_root = self.rows.iter().any(|r| r.kind == RowKind::Place && r.path == p);
         let ok = self.enter(p, from_root, now_ms());
         self.list_now();
@@ -892,6 +912,7 @@ impl Browser {
     /// Opens the browser at its root, or at the spec's start when that opens, with the Library's settings for
     /// Files. False when there is no storage to browse.
     pub fn open(&mut self, spec: PickSpec, prefs: FilesPrefs) -> bool {
+        self.batch_stop(); // (for safety: the host ends a batch as it leaves Files)
         self.covers.forget();
         *self = Browser::default();
         self.prefs = prefs;
@@ -978,7 +999,7 @@ impl Browser {
     /// trash), then entered as a tap on it would be. False, with nothing changed and nothing said, when it is
     /// refused or gone: the host then goes to Notebooks, and says so.
     pub fn enter_home(&mut self, p: &StoragePath) -> bool {
-        self.batch_now(None);
+        self.batch_stop();
         if !self.storage.as_ref().is_some_and(|st| home_folder_ok(st, p)) {
             return false;
         }
@@ -1041,7 +1062,7 @@ impl Browser {
     }
 
     pub fn close(&mut self) {
-        self.batch_now(None);
+        self.batch_stop();
         self.sel = None;
         self.covers.forget();
         self.listing = None;
@@ -2500,6 +2521,7 @@ impl Browser {
         }
         self.card = None;
         self.sel = Some(std::collections::HashMap::new());
+        self.sel_scan = None;
         if let Some(i) = row {
             let _ = self.select_toggle(i);
         }
@@ -2508,6 +2530,7 @@ impl Browser {
     /// Selection ends (Done, Back): nothing selected, the path bar back.
     pub fn select_end(&mut self) {
         self.sel = None;
+        self.sel_scan = None;
     }
 
     /// A tap on row `i` while selecting: selected, or no longer (Ok: whether it is now). Err: why it cannot be, for the
@@ -2557,8 +2580,11 @@ impl Browser {
         self.card_why(r)
     }
 
-    /// The bar's Select all: every row that can be selected, on every screen (their stats as known now), or, when
-    /// every one is, none.
+    /// The bar's Select all: every row that can be selected, on every screen, or, when every one is, none. Each item
+    /// is held with its stat as it is when Select all is tapped, as a tap's is: the rows whose stat the listing has
+    /// not read (on screens never shown) are read now, for SEL_SCAN_FIRST_MS at most, then on in the ticks
+    /// (`sel_scan_step`); Delete and Restore wait until every item has its stat, so a batch never takes an item for
+    /// the one selected because it was never looked at.
     pub fn select_all_or_none(&mut self) {
         if self.sel.is_none() {
             return;
@@ -2567,6 +2593,7 @@ impl Browser {
             if let Some(s) = self.sel.as_mut() {
                 s.clear();
             }
+            self.sel_scan = None;
             return;
         }
         let add: Vec<(Vec<u8>, Option<FsStat>)> = self.rows.iter().filter(|r| self.selectable(r)).map(|r| (r.path.as_bytes().to_vec(), r.stat)).collect();
@@ -2575,6 +2602,33 @@ impl Browser {
                 s.entry(k).or_insert(st);
             }
         }
+        self.sel_scan = Some(0);
+        self.sel_scan_step(SEL_SCAN_FIRST_MS);
+    }
+
+    /// Select all's stats, read on from `sel_scan` for about `budget` ms: each item selected whose stat is not known
+    /// gets the listing's (read now; one that cannot be read stays unknown, and a batch counts that item as changed).
+    /// True once every row has been looked at (`sel_scan` is None then).
+    fn sel_scan_step(&mut self, budget: u32) -> bool {
+        let Some(mut i) = self.sel_scan else { return true };
+        let t0 = real_now_ms();
+        while i < self.rows.len() {
+            let key = self.rows[i].path.as_bytes();
+            let wants = self.sel.as_ref().is_some_and(|s| s.get(key).is_some_and(|st| st.is_none()));
+            if wants {
+                let st = self.row_stat(i);
+                let key = self.rows[i].path.as_bytes().to_vec();
+                if let Some(s) = self.sel.as_mut() {
+                    s.insert(key, st);
+                }
+            }
+            i += 1;
+            if real_now_ms().wrapping_sub(t0) >= budget {
+                break;
+            }
+        }
+        self.sel_scan = (i < self.rows.len()).then_some(i);
+        self.sel_scan.is_none()
     }
 
     /// The items no longer listed leave the selection (the rows were made again).
@@ -2585,6 +2639,10 @@ impl Browser {
         }
         let listed: std::collections::HashSet<&[u8]> = self.rows.iter().map(|r| r.path.as_bytes()).collect();
         s.retain(|k, _| listed.contains(k.as_slice()));
+        // (Select all's stats still being read: from the first row again, the rows being new)
+        if self.sel_scan.is_some() {
+            self.sel_scan = Some(0);
+        }
     }
 
     /// Whether Restore applies to the items selected: in the Trash place, every one an entry its card restores (a
@@ -2614,7 +2672,7 @@ impl Browser {
     /// with nothing selected.
     fn sel_delete_ask(&mut self, opener: Rect) -> Result<bool, (String, Then)> {
         let picked = self.selected_rows();
-        if picked.is_empty() || self.in_trash_place() {
+        if picked.is_empty() || self.in_trash_place() || self.sel_scan.is_some() || self.batch.is_some() {
             return Ok(false);
         }
         if let [i] = picked[..] {
@@ -2624,8 +2682,9 @@ impl Browser {
             if st.busy(&path) {
                 return Err((tr("Importing now.").to_string(), Then::Nothing));
             }
+            // (an item whose stat was never read is not taken for the one selected)
             let now = st.stat(&path, false).ok();
-            if was.is_some_and(|w| !now.is_some_and(|n| n.same_item(&w))) {
+            if !was.is_some_and(|w| now.is_some_and(|n| n.same_item(&w))) {
                 return Err((tr("File changed. Try again.").to_string(), Then::Relist));
             }
             if now.is_some_and(|n| self.font_in_use(&path, &n)) {
@@ -2703,10 +2762,12 @@ impl Browser {
     /// act does not apply to them.
     fn batch_begin(&mut self, act: BatchAct) -> bool {
         self.card = None;
-        let ok = match act {
-            BatchAct::Trash => !self.in_trash_place(),
-            BatchAct::Restore => self.sel_restorable(),
-        };
+        let ok = self.batch.is_none()
+            && self.sel_scan.is_none()
+            && match act {
+                BatchAct::Trash => !self.in_trash_place(),
+                BatchAct::Restore => self.sel_restorable(),
+            };
         let sel = self.sel.as_ref();
         let items: Vec<(StoragePath, Option<FsStat>, bool)> =
             self.rows.iter().filter_map(|r| sel.and_then(|s| s.get(r.path.as_bytes())).map(|st| (r.path.clone(), *st, r.dir))).collect();
@@ -2715,6 +2776,7 @@ impl Browser {
         }
         qlog!("files: %d items selected %s", items.len() as i32, if act == BatchAct::Trash { "go to the trash" } else { "are put back" });
         self.drop_press();
+        let total = items.len();
         self.batch = Some(Batch {
             act,
             items,
@@ -2727,8 +2789,38 @@ impl Browser {
             notebooks: Vec::new(),
             began: now_ms(),
             notice_at: 0,
+            total,
+            retry: Vec::new(),
+            retrying: false,
+            listed: false,
+            item_ms: Self::item_ms_hook(),
         });
         true
+    }
+
+    /// The test hook's per-item time (GRIMOIRE_FILES_ITEM_MS, simulator only): 0 elsewhere.
+    fn item_ms_hook() -> u32 {
+        #[cfg(feature = "sim")]
+        if let Some(ms) = std::env::var("GRIMOIRE_FILES_ITEM_MS").ok().and_then(|v| v.parse::<u32>().ok()) {
+            return ms;
+        }
+        0
+    }
+
+    /// Whether a batch on the items selected is at work (the host leaves Files only through `batch_leave` then, and
+    /// takes no key that would leave it).
+    pub fn batch_running(&self) -> bool {
+        self.batch.is_some()
+    }
+
+    /// Tests (the host's): a Delete of the items selected begins, each item taking at least `item_ms`.
+    #[cfg(test)]
+    pub(crate) fn test_trash_selected(&mut self, item_ms: u32) -> bool {
+        let ok = self.batch_begin(BatchAct::Trash);
+        if let Some(b) = self.batch.as_mut() {
+            b.item_ms = item_ms;
+        }
+        ok
     }
 
     /// One slice of the batch: its items one after another through the one-item path, at least one, until `budget` ms
@@ -2736,11 +2828,21 @@ impl Browser {
     fn batch_step(&mut self, budget: u32) -> bool {
         let t0 = real_now_ms();
         loop {
-            let Some(b) = self.batch.as_ref() else { return true };
+            let Some(b) = self.batch.as_mut() else { return true };
+            // (Restore: the entries whose folder was gone are tried once more, after the rest)
+            if b.next >= b.items.len() && !b.retrying && !b.retry.is_empty() {
+                b.retrying = true;
+                let again = std::mem::take(&mut b.retry);
+                b.items.extend(again);
+            }
             let Some((path, stat, dir)) = b.items.get(b.next).cloned() else { return true };
-            match b.act {
+            let (act, slow) = (b.act, b.item_ms);
+            if slow > 0 {
+                sleep_ms(slow as i32);
+            }
+            match act {
                 BatchAct::Trash => self.batch_trash(&path, stat, dir),
-                BatchAct::Restore => self.batch_restore(&path),
+                BatchAct::Restore => self.batch_restore(&path, stat, dir),
             }
             if let Some(b) = self.batch.as_mut() {
                 b.next += 1;
@@ -2749,12 +2851,12 @@ impl Browser {
                 break;
             }
         }
-        self.batch.as_ref().is_none_or(|b| b.next >= b.items.len())
+        self.batch.as_ref().is_none_or(|b| b.next >= b.items.len() && (b.retrying || b.retry.is_empty()))
     }
 
-    /// One item of a Delete batch, as the card's Delete moves it: its stat as selected (or, for one selected before
-    /// the listing read it, as the listing reads it now: still of the kind it was listed as), not held by an import,
-    /// not a font Settings names, then fsview's trash, which checks the item and the imports again.
+    /// One item of a Delete batch, as the card's Delete moves it: its stat as selected (a file or folder as listed; an
+    /// item whose stat was never read is counted as changed, never read now and taken as it is), not held by an
+    /// import, not a font Settings names, then fsview's trash, which checks the item and the imports again.
     fn batch_trash(&mut self, path: &StoragePath, stat: Option<FsStat>, dir: bool) {
         enum Out {
             Done,
@@ -2763,7 +2865,10 @@ impl Browser {
             InUse,
             Failed(String, Then),
         }
-        let stat = stat.or_else(|| self.rows.iter().position(|r| r.path == *path).and_then(|i| self.row_stat(i))).filter(|s| (s.mode & libc::S_IFMT as u32 == libc::S_IFDIR as u32) == dir);
+        // (the stat as selected, of a file or a folder as listed: an item whose stat was never read, or that was a link
+        // or another kind when it was, is not taken for the one selected)
+        let fmt = |s: &FsStat| s.mode & libc::S_IFMT as u32;
+        let stat = stat.filter(|s| if dir { fmt(s) == libc::S_IFDIR as u32 } else { fmt(s) == libc::S_IFREG as u32 });
         let out = match (self.storage.as_ref(), stat) {
             (None, _) => Out::Failed(tr("Couldn't move to trash.").to_string(), Then::Nothing),
             (_, None) => Out::Changed,
@@ -2811,25 +2916,45 @@ impl Browser {
         }
     }
 
-    /// One item of a Restore batch, as the card's Restore puts it back (fsview's restore; a notebook told to the store,
-    /// which reads the Library once for the names taken).
-    fn batch_restore(&mut self, path: &StoragePath) {
+    /// One item of a Restore batch, as the card's Restore puts it back: the entry checked against its stat as selected
+    /// (as `unchanged` checks a card's: an entry whose stat was never read counts as changed), then fsview's restore.
+    /// An entry whose folder is gone is tried once more after the rest (`retry`: a folder selected with it, put back
+    /// in the meantime, takes it). A notebook is told to the store; the Library is read once a batch for the names
+    /// taken (the first notebook's), and kept up to date since (`store_restored_listed`).
+    fn batch_restore(&mut self, path: &StoragePath, stat: Option<FsStat>, dir: bool) {
         let entry = path.split_last().map(|(_, n)| n.to_vec()).unwrap_or_default();
+        let (retrying, listed) = self.batch.as_ref().map_or((false, false), |b| (b.retrying, b.listed));
+        let same = match (self.storage.as_ref(), stat) {
+            (Some(st), Some(was)) => st.stat(path, false).is_ok_and(|now| now.same_item(&was)),
+            _ => false,
+        };
         let done = match self.storage.as_ref() {
             _ if crate::bgwork_empty::empty_pending() => Err(FsWriteErr::Io(libc::EWOULDBLOCK)),
             None => Err(FsWriteErr::Refused),
+            Some(_) if !same => Err(FsWriteErr::Changed),
             Some(st) => st.restore(&entry),
         };
+        if matches!(done, Err(FsWriteErr::FolderGone)) && !retrying {
+            if let Some(b) = self.batch.as_mut() {
+                b.retry.push((path.clone(), stat, dir));
+            }
+            return;
+        }
         let mut back_to = None;
         let mut notebook = None;
         match &done {
             Ok(Restored::File(p)) => back_to = Some(p.split_last().map_or_else(String::new, |(f, _)| f.to_string_lossy())),
             Ok(Restored::Notebook(id)) => {
                 let mut nb = NotebookInfo::default();
-                let rc = store_restored(id, &mut nb, &mut self.books);
+                let rc = store_restored_listed(id, &mut nb, &mut self.books, listed);
+                if let Some(b) = self.batch.as_mut() {
+                    b.listed = true;
+                }
                 self.book_keys = None;
-                if rc == -1 {
-                    qlog!("files: notebook %s is back, its notebook.ini did not read", id);
+                match rc {
+                    -1 => qlog!("files: notebook %s is back, its notebook.ini did not read", id),
+                    -2 => qlog!("files: notebook %s is back under a name another notebook of its folder has: the new name could not be written", id),
+                    _ => {}
                 }
                 for r in self.rows.iter_mut().filter(|r| r.trash.as_ref().is_some_and(|t| t.kind == TrashKind::Page)) {
                     r.title = None;
@@ -2851,6 +2976,11 @@ impl Browser {
                 b.back_to = back_to;
                 b.notebooks.extend(notebook);
             }
+            Err(FsWriteErr::Changed) => {
+                b.tally.changed += 1;
+                b.relist = true;
+                b.said = Some(tr("File changed. Try again.").to_string());
+            }
             Err(e) => {
                 let (said, then) = refusal(e, Act::Restore, b"", b"");
                 b.tally.failed += 1;
@@ -2866,22 +2996,27 @@ impl Browser {
     /// name), and a notebook put back is the host's (`done`). Its toast (`batch_said`).
     fn batch_end(&mut self) -> String {
         let Some(b) = self.batch.take() else { return String::new() };
-        let t = b.tally;
+        let mut t = b.tally;
+        // (the items not reached, the batch stopped: what neither went nor was refused)
+        let reached = t.done + t.busy + t.changed + t.in_use + t.failed + t.nothing;
+        t.left = b.total.saturating_sub(reached);
         qlog!(
-            "files: a batch of %d items ended: %d done, %d held by an import, %d changed, %d fonts in use, %d failed, %d held nothing",
-            b.items.len() as i32,
+            "files: a batch of %d items ended: %d done, %d held by an import, %d changed, %d fonts in use, %d failed, %d held nothing, %d not reached",
+            b.total as i32,
             t.done as i32,
             t.busy as i32,
             t.changed as i32,
             t.in_use as i32,
             t.failed as i32,
-            t.nothing as i32
+            t.nothing as i32,
+            t.left as i32
         );
         if t.done + t.nothing > 0 {
             self.sizes_again();
         }
         self.sel = None;
-        let said = Self::batch_said(b.act, b.items.len(), &t, b.said.as_deref(), b.back_to.as_deref(), &self.trash_label());
+        self.sel_scan = None;
+        let said = Self::batch_said(b.act, b.total, &t, b.said.as_deref(), b.back_to.as_deref(), &self.trash_label());
         if b.relist || !self.entries_gone(&b.gone) {
             self.reread();
         }
@@ -2915,16 +3050,18 @@ impl Browser {
                 // from 2). Two lines at most with what follows, of about 1700 px at 44 px in bold.
                 parts.push(cformat!(ng_("Moved %d of %d item to %s.", "Moved %d of %d items to %s.", n as i64), t.done as i32, n as i32, trash));
             }
-            BatchAct::Restore if t.failed == 0 => {
+            // (an entry that held nothing to put back is gone from the trash, its item never having left its folder:
+            // counted with the ones put back, so the counts add up)
+            BatchAct::Restore if t.done + t.nothing == n => {
                 // TRANSLATORS: a toast in Files' Trash: every entry selected (%d, from 2) is back where it was (files and
                 // folders in their folders, notebooks in the Library). One line of about 1700 px at 44 px in bold.
-                return if t.done == 0 { String::new() } else { cformat!(ng_("Restored %d item.", "Restored %d items.", t.done as i64), t.done as i32) };
+                return cformat!(ng_("Restored %d item.", "Restored %d items.", n as i64), n as i32);
             }
             BatchAct::Restore => {
                 // TRANSLATORS: a toast in Files' Trash, before how many could not be put back (the sentence that follows
                 // it): how many of the entries selected are back, of how many (the second %d, from 2). Two lines at most
                 // with what follows, of about 1700 px at 44 px in bold.
-                parts.push(cformat!(ng_("Restored %d of %d item.", "Restored %d of %d items.", n as i64), t.done as i32, n as i32));
+                parts.push(cformat!(ng_("Restored %d of %d item.", "Restored %d of %d items.", n as i64), (t.done + t.nothing) as i32, n as i32));
             }
         }
         if t.busy > 0 {
@@ -2944,16 +3081,18 @@ impl Browser {
             // holds one), as "Font in use." says of one.
             parts.push(cformat!(ng_("%d is a font in use.", "%d are fonts in use.", t.in_use as i64), t.in_use as i32));
         }
-        if t.failed > 0 {
+        // (the items a stopped batch did not reach are counted with the ones that failed: they stay where they were)
+        let failed = t.failed + t.left;
+        if failed > 0 {
             parts.push(if act == BatchAct::Trash {
                 // TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many could not be
                 // moved for another reason (grimoire.log says why), as "Couldn't move to trash." says of one.
-                cformat!(ng_("%d could not be moved.", "%d could not be moved.", t.failed as i64), t.failed as i32)
+                cformat!(ng_("%d could not be moved.", "%d could not be moved.", failed as i64), failed as i32)
             } else {
                 // TRANSLATORS: in a toast in Files' Trash, after "Restored 3 of 5 items.": how many could not be put back
                 // (the folder they came from is gone, their names are taken, or their record does not read), as
                 // "Couldn't restore." says of one.
-                cformat!(ng_("%d could not be restored.", "%d could not be restored.", t.failed as i64), t.failed as i32)
+                cformat!(ng_("%d could not be restored.", "%d could not be restored.", failed as i64), failed as i32)
             });
         }
         parts.join(" ")
@@ -3039,7 +3178,9 @@ impl Browser {
             return;
         }
         b.notice_at = now.max(1);
-        let (k, n) = (b.next as i32, b.items.len() as i32);
+        let t = &b.tally;
+        let k = (t.done + t.busy + t.changed + t.in_use + t.failed + t.nothing).min(b.total);
+        let (k, n) = (k as i32, b.total as i32);
         let text = if b.act == BatchAct::Trash {
             // TRANSLATORS: the staying notice while Files moves the files and folders selected to the trash: how many it
             // has done (the first %d) of how many (the second). One line of about 900 px at 44 px.
@@ -3053,24 +3194,57 @@ impl Browser {
         self.batch_notice = true;
     }
 
-    /// A batch still at work is done to its end now, at once (Files leaves the folder, or closes): its items are never
-    /// left half done. Its toast when there is a screen to say it on.
-    fn batch_now(&mut self, a: Option<&mut App>) {
+    /// A batch is hurried to its end (Files is left while it is at work): its items go on for at most `limit` ms more,
+    /// then it stops, each item not reached left where it is (each one is moved whole or not at all), and the log says
+    /// so with its counts. `batch_end` follows.
+    fn batch_hurry(&mut self, limit: u32) {
+        let t0 = real_now_ms();
+        while !self.batch_step(BATCH_SLICE_MS) {
+            if real_now_ms().wrapping_sub(t0) < limit {
+                continue;
+            }
+            if let Some(b) = self.batch.as_mut() {
+                let t = &b.tally;
+                let k = (t.done + t.busy + t.changed + t.in_use + t.failed + t.nothing).min(b.total);
+                qlog!("files: batch stopped: %d of %d done", k as i32, b.total as i32);
+                b.items.truncate(b.next);
+                b.retry.clear();
+                b.retrying = true;
+            }
+            break;
+        }
+    }
+
+    /// Files is left while a batch is at work (the host's every way out of it: Files closed, the Library left as
+    /// Grimoire quits, updates or opens something else, the home folder lost; it takes no key that would leave Files
+    /// while one is at work): the batch goes on for at most BATCH_LEAVE_MS more and stops (`batch_hurry`), then ends as
+    /// one that ran to its end does, the App's part too: its staying notice gone, home where it is now
+    /// (`home_follows`: settings.ini never names a home folder that went to the trash), the toast. What the host does
+    /// after it (a notebook put back: the Library read again), else None.
+    pub fn batch_leave(&mut self, a: &mut App) -> BrowserResult {
+        if self.batch.is_none() {
+            return BrowserResult::None;
+        }
+        self.batch_hurry(BATCH_LEAVE_MS);
+        let said = self.batch_end();
+        app_notice_clear(a, NoticeKey::Batch);
+        self.batch_notice = false;
+        self.home_follows(a);
+        if !said.is_empty() {
+            app_toast(a, &said, if said.contains(". ") { 4000 } else { 2500 });
+        }
+        self.done.take().unwrap_or(BrowserResult::None)
+    }
+
+    /// A batch still at work where there is no App at hand (Files closed or opened again elsewhere: the host has
+    /// called `batch_leave` first on each of its ways out, so this is for safety only): hurried and ended as there;
+    /// home's move stays noted for the next `home_follows`.
+    fn batch_stop(&mut self) {
         if self.batch.is_none() {
             return;
         }
-        while !self.batch_step(u32::MAX) {}
-        match a {
-            Some(a) => {
-                let r = self.batch_finish(a);
-                if r != BrowserResult::None {
-                    self.done = Some(r);
-                }
-            }
-            None => {
-                let _ = self.batch_end();
-            }
-        }
+        self.batch_hurry(BATCH_LEAVE_MS);
+        let _ = self.batch_end();
     }
 
     /// The trash, as the Delete row and its toast name it (Grimoire's own folder's, relative to the storage): the
@@ -3685,14 +3859,11 @@ impl Browser {
         }
     }
 
-    /// The selection bar (2.4, issue #481), in the path bar's place while Files is selecting: how many are selected at
-    /// the left, and at the right, chips as the path bar's: Select all (Select none once every row that can be
-    /// selected is), what applies to every item selected (Delete; in the Trash place Restore and Delete for good), and
-    /// Done. A chip that does not apply now is grey and takes no tap. Chips too wide together for the bar share what it
-    /// leaves the count, their words on two lines.
-    fn draw_select_bar(&mut self, c: &mut Canvas, band: Rect) {
+    /// The selection bar's count and chips (id, icon, word, whether it takes a tap), as drawn, and as the ticks compare
+    /// with what was drawn (`sel_tick`). Delete and Restore wait for Select all's stats (`sel_scan`), and no chip takes
+    /// a tap while a batch is at work.
+    fn sel_chips(&self) -> (String, Vec<(i32, IconKind, &'static str, bool)>) {
         let n = self.selected_count();
-        let small = ui_small_size();
         // TRANSLATORS: Files' selection bar, at its left while files and folders are being selected: how many are
         // selected (%d from 0). At 44 px in bold, about 500 px (it gets smaller where the chips beside it are wide).
         let count = cformat!(ng_("%d selected", "%d selected", n as i64), n as i32);
@@ -3707,7 +3878,7 @@ impl Browser {
             // Files ticks items (files, folders, trash entries), where the Pages view's Select all ticks pages.
             c_("files", "Select all")
         };
-        let mut chips: Vec<(i32, IconKind, &str, bool)> = vec![(B_SEL_ALL, IconKind::Check, word, true)];
+        let mut chips: Vec<(i32, IconKind, &'static str, bool)> = vec![(B_SEL_ALL, IconKind::Check, word, true)];
         if self.in_trash_place() {
             chips.push((B_SEL_RESTORE, IconKind::Undo, tr("Restore"), self.sel_restorable()));
             chips.push((B_SEL_PURGE, IconKind::Trash, Self::purge_word(), self.sel_purgeable()));
@@ -3715,6 +3886,21 @@ impl Browser {
             chips.push((B_SEL_DELETE, IconKind::Trash, tr("Delete"), n > 0));
         }
         chips.push((B_SEL_DONE, IconKind::None, tr("Done"), true));
+        let ready = self.sel_scan.is_none();
+        for ch in chips.iter_mut() {
+            ch.3 &= self.batch.is_none() && (ready || !matches!(ch.0, B_SEL_DELETE | B_SEL_RESTORE));
+        }
+        (count, chips)
+    }
+
+    /// The selection bar (2.4, issue #481), in the path bar's place while Files is selecting: how many are selected at
+    /// the left, and at the right, chips as the path bar's: Select all (Select none once every row that can be
+    /// selected is), what applies to every item selected (Delete; in the Trash place Restore and Delete for good), and
+    /// Done. A chip that does not apply now is grey and takes no tap. Chips too wide together for the bar share what it
+    /// leaves the count, their words on two lines.
+    fn draw_select_bar(&mut self, c: &mut Canvas, band: Rect) {
+        let small = ui_small_size();
+        let (count, chips) = self.sel_chips();
         let (iw, gap) = (u(70.0), u(20.0));
         let mut ws: Vec<i32> = chips
             .iter()
@@ -4238,6 +4424,10 @@ impl Browser {
                 match self.select_toggle(i) {
                     Ok(_) => {
                         self.draw(a);
+                        // (the row and the bar: one refresh of the rect around both. The App keeps one dirty rect a
+                        // flush (`invalidate_in` unions what is asked), and a Ui (GL16) refresh leaves alone the pixels
+                        // that do not change, so the rows between them do not flash and the panel spends one waveform on
+                        // it; two separate refreshes would cost two)
                         let row = self.row_rects.iter().find(|(k, _)| *k == i).map_or(RECT_EMPTY, |(_, r)| rect_inflate(*r, u(6.0)));
                         app_invalidate(a, rect_union(row, rect_inflate(self.path_bar, u(4.0))), RefreshMode::Ui);
                     }
@@ -4776,7 +4966,11 @@ impl Browser {
 
     /// The `files` action while the browser is up (2.2): its root, the card closed.
     pub fn to_root(&mut self, a: &mut App) {
-        self.batch_now(Some(&mut *a));
+        // (the host takes no files key while a batch is at work: for safety, its end as a way out's)
+        let r = self.batch_leave(a);
+        if r != BrowserResult::None {
+            self.done = Some(r);
+        }
         self.card = None;
         keyboard_close(&mut self.kb);
         self.renaming = None;
@@ -4837,6 +5031,7 @@ impl Browser {
         }
         self.previews_notice(a, now);
         self.empty_tick(a);
+        self.sel_tick(a);
         // (busy: a folder being read, or Files' rows being sorted by newest or size)
         let busy = !self.ready || self.next.is_some();
         // (the Loading notice goes once a folder is read, whichever: Back during a slow listing shows another)
@@ -4901,7 +5096,30 @@ impl Browser {
             self.empty_notice = false;
             app_notice_clear(a, NoticeKey::Trash);
         }
-        if self.at.is_some() && self.mode == BrowseMode::Place && self.card.is_none() && !self.kb.open && self.empty_offered() != self.empty_drawn {
+        // (not while selecting: the selection bar is in the path bar's place, and `sel_tick` keeps it)
+        if self.at.is_some() && self.mode == BrowseMode::Place && self.card.is_none() && !self.kb.open && self.sel.is_none() && self.empty_offered() != self.empty_drawn {
+            self.draw(a);
+            app_invalidate(a, rect_inflate(self.path_bar, u(4.0)), RefreshMode::Ui);
+        }
+    }
+
+    /// The selection at each tick (2.4, issue #481): Select all's stats read on (`sel_scan_step`), and the bar drawn
+    /// again, alone, only when what it would show is not what it shows (a chip that applies now, or no longer: the
+    /// stats all read, the trash's size known, Empty trash at work or done). The bar is never drawn again for nothing:
+    /// each Ui refresh counts toward the cleaning Full.
+    fn sel_tick(&mut self, a: &mut App) {
+        if self.sel.is_none() || self.at.is_none() || self.batch.is_some() {
+            return;
+        }
+        if self.sel_scan.is_some() {
+            self.sel_scan_step(FS_SLICE_MS);
+        }
+        if self.card.is_some() || self.kb.open || self.sel_drawn.is_empty() {
+            return;
+        }
+        let (count, chips) = self.sel_chips();
+        let now: Vec<(String, bool)> = std::iter::once((count, true)).chain(chips.iter().map(|c| (c.2.to_string(), c.3))).collect();
+        if now != self.sel_drawn {
             self.draw(a);
             app_invalidate(a, rect_inflate(self.path_bar, u(4.0)), RefreshMode::Ui);
         }
@@ -7857,10 +8075,12 @@ mod tests {
         // Keep them: nothing moved, still selected
         b.card = None;
         assert_eq!(b.selected_count(), 5);
-        // meanwhile: an import holds Album, c.jpg is replaced, and Trip holds the font Settings names (by its folder)
+        // meanwhile: an import holds Album, another file takes c.jpg's name (a new inode, as a writer over USB puts
+        // one), and Trip holds the font Settings names (by its folder)
         crate::bgjob::bg_test_hold(true);
         bg_queue(BgKind::ImportFolder, None, Some("grimoire/photos/Album"), 0.0, false);
-        std::fs::write(format!("{ph}/c.jpg"), b"another picture").unwrap();
+        std::fs::write(format!("{ph}/c.new"), b"another picture").unwrap();
+        std::fs::rename(format!("{ph}/c.new"), format!("{ph}/c.jpg")).unwrap();
         b.fonts_named = ["Trip/Mine.ttf".to_string(), String::new()];
         std::fs::create_dir_all(format!("{base}/grimoire/fonts/Trip")).unwrap();
         std::fs::write(format!("{base}/grimoire/fonts/Trip/Mine.ttf"), b"ttf").unwrap();
@@ -7913,7 +8133,7 @@ mod tests {
     #[test]
     fn a_batchs_toast_counts_and_never_names() {
         i18n_set("en");
-        let t = |done, busy, changed, in_use, failed| Tally { done, busy, changed, in_use, failed, nothing: 0 };
+        let t = |done, busy, changed, in_use, failed| Tally { done, busy, changed, in_use, failed, nothing: 0, left: 0 };
         let tr_ = "grimoire/trash";
         assert_eq!(Browser::batch_said(BatchAct::Trash, 1, &t(0, 1, 0, 0, 0), Some("Importing now."), None, tr_), "Importing now.");
         assert_eq!(Browser::batch_said(BatchAct::Trash, 1, &t(1, 0, 0, 0, 0), None, None, tr_), "Moved to grimoire/trash");
@@ -7927,6 +8147,20 @@ mod tests {
         assert_eq!(Browser::batch_said(BatchAct::Restore, 3, &t(2, 0, 0, 0, 1), None, None, tr_), "Restored 2 of 3 items. 1 could not be restored.");
         let nothing = Tally { nothing: 1, ..Default::default() };
         assert_eq!(Browser::batch_said(BatchAct::Restore, 1, &nothing, None, None, tr_), "");
+        // (the counts add up: an entry that held nothing to put back is gone from the trash with the ones put back,
+        // its item never having left its folder; the items a stopped batch did not reach stay, with the failed)
+        let t2 = Tally { done: 2, nothing: 1, ..Default::default() };
+        assert_eq!(Browser::batch_said(BatchAct::Restore, 3, &t2, None, None, tr_), "Restored 3 items.");
+        let t3 = Tally { done: 2, nothing: 1, failed: 1, changed: 1, ..Default::default() };
+        assert_eq!(
+            Browser::batch_said(BatchAct::Restore, 5, &t3, None, None, tr_),
+            "Restored 3 of 5 items. 1 changed since it was listed. 1 could not be restored."
+        );
+        let stopped = Tally { done: 2, busy: 1, left: 3, ..Default::default() };
+        assert_eq!(
+            Browser::batch_said(BatchAct::Trash, 6, &stopped, None, None, tr_),
+            "Moved 2 of 6 items to grimoire/trash. 1 is in use by an import. 3 could not be moved."
+        );
     }
 
     // In the Trash place (issue #481): every entry can be selected (Empty trash deletes any it lists), Restore is
@@ -8045,5 +8279,269 @@ mod tests {
             }
             canvas_free(&mut a.screen);
         }
+    }
+
+    // Selecting refreshes nothing at rest (2.4, issue #481, the review's). Ticks while selecting, in the Trash place
+    // (whose path bar Empty trash's tick drew again at every tick once the selection bar was in its place: a Ui a
+    // tick, and every 30th of them the cleaning Full) and in another folder, dirty nothing once the rows are in. The
+    // bar is drawn again when what it shows changes, and then only: the trash's size read again greys Delete for good
+    // until it is known, and the tick that knows it draws the bar.
+    #[test]
+    fn selecting_refreshes_nothing_at_rest() {
+        let (base, _g) = storage("selquiet");
+        let ph = format!("{base}/grimoire/photos");
+        std::fs::create_dir_all(&ph).unwrap();
+        std::fs::create_dir_all(format!("{base}/grimoire/trash/files-20261201-000000-0001")).unwrap();
+        std::fs::write(format!("{base}/grimoire/trash/20261101-000000-0001-p3-1790000500"), vec![b'p'; 2048]).unwrap();
+        for k in 0..5 {
+            std::fs::write(format!("{ph}/p{k}.jpg"), b"jpg").unwrap();
+        }
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        for folder in ["grimoire/trash", "grimoire/photos"] {
+            let mut b = Browser::default();
+            assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+            assert!(b.go(sp(folder)));
+            b.draw(&mut a);
+            for _ in 0..40 {
+                b.tick(&mut a, now_ms());
+            }
+            a.dirty = RECT_EMPTY;
+            b.tick(&mut a, now_ms());
+            assert!(rect_is_empty(a.dirty), "{folder}: at rest before: {:?}", a.dirty);
+            b.select_begin(Some(0));
+            b.draw(&mut a);
+            for k in 0..5 {
+                a.dirty = RECT_EMPTY;
+                b.tick(&mut a, now_ms());
+                assert!(rect_is_empty(a.dirty), "{folder}: tick {k} while selecting: {:?}", a.dirty);
+            }
+            if folder == "grimoire/trash" {
+                assert_eq!(probe_of(&b, "bar"), "1 selected|Select all|Restore|Delete for good|Done");
+                b.sizes_again();
+                b.draw(&mut a);
+                assert_eq!(probe_of(&b, "bar"), "1 selected|Select all|Restore|[Delete for good]|Done");
+                let mut drawn = 0;
+                for _ in 0..40 {
+                    a.dirty = RECT_EMPTY;
+                    b.tick(&mut a, now_ms());
+                    drawn += usize::from(rect_overlaps(a.dirty, b.path_bar));
+                }
+                assert_eq!(drawn, 1, "the bar drawn again once, as the size came");
+                assert_eq!(probe_of(&b, "bar"), "1 selected|Select all|Restore|Delete for good|Done");
+            }
+        }
+        canvas_free(&mut a.screen);
+    }
+
+    // Select all holds each item with its stat as it is when tapped (the review's): the rows on screens never shown
+    // are read then (past SEL_SCAN_FIRST_MS in the ticks, Delete grey until done and the bar drawn again once it is), so
+    // a file put in an item's place before Delete is not taken for it, nor a link put there: each counts as changed,
+    // and stays where it is.
+    #[test]
+    fn select_all_holds_each_item_as_it_was() {
+        let (base, _g) = storage("selall");
+        let ph = format!("{base}/grimoire/photos");
+        std::fs::create_dir_all(&ph).unwrap();
+        for k in 1..=30 {
+            std::fs::write(format!("{ph}/p{k:02}.jpg"), b"jpg").unwrap();
+        }
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        assert!(b.go(sp("grimoire/photos")));
+        b.draw(&mut a);
+        assert!(b.rows.iter().filter(|r| r.stat.is_some()).count() < 30, "the later screens' stats not read yet");
+        b.select_begin(None);
+        b.select_all_or_none();
+        assert!(b.sel_scan.is_none() && b.sel.as_ref().unwrap().values().all(|s| s.is_some()), "read as Select all is tapped");
+        // read in slices: Delete waits, and the bar is drawn again once every item has its stat
+        for v in b.sel.as_mut().unwrap().values_mut() {
+            *v = None;
+        }
+        for r in b.rows.iter_mut() {
+            r.stat = None;
+            r.stat_tried = false;
+        }
+        b.sel_scan = Some(0);
+        assert!(!b.sel_scan_step(0) && b.sel_scan == Some(1), "a row a slice at the least");
+        b.draw(&mut a);
+        assert_eq!(probe_of(&b, "bar"), "30 selected|Select none|[Delete]|Done");
+        assert_eq!(b.sel_delete_ask(RECT_EMPTY), Ok(false));
+        assert!(!b.batch_begin(BatchAct::Trash));
+        a.dirty = RECT_EMPTY;
+        b.tick(&mut a, now_ms());
+        assert!(b.sel_scan.is_none() && b.sel.as_ref().unwrap().values().all(|s| s.is_some()));
+        assert!(rect_overlaps(a.dirty, b.path_bar), "the bar drawn again: {:?}", a.dirty);
+        assert_eq!(probe_of(&b, "bar"), "30 selected|Select none|Delete|Done");
+        // a new file in p28's place (a screen never shown), a link in p05's
+        std::fs::write(format!("{ph}/p28.new"), b"another").unwrap();
+        std::fs::rename(format!("{ph}/p28.new"), format!("{ph}/p28.jpg")).unwrap();
+        std::fs::remove_file(format!("{ph}/p05.jpg")).unwrap();
+        std::os::unix::fs::symlink("p06.jpg", format!("{ph}/p05.jpg")).unwrap();
+        assert!(b.batch_begin(BatchAct::Trash));
+        while !b.batch_step(BATCH_SLICE_MS) {}
+        assert_eq!(b.batch_end(), "Moved 28 of 30 items to grimoire/trash. 2 changed since they were listed.");
+        let mut stayed = names_in(&ph);
+        stayed.sort();
+        assert_eq!(stayed, ["p05.jpg", "p28.jpg"]);
+        assert!(std::fs::symlink_metadata(format!("{ph}/p05.jpg")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(format!("{ph}/p28.jpg")).unwrap(), b"another");
+        canvas_free(&mut a.screen);
+    }
+
+    // Files left while a batch is at work (the review's): `batch_leave`, the host's every way out, ends it with the
+    // App's part. Meanwhile nothing a finger or a key does acts, and the chips are grey; its staying notice comes once
+    // it has gone on for a second. Left, a batch that would take long goes on for at most BATCH_LEAVE_MS more and
+    // stops, the items not reached left where they were and counted in its toast; its notice is gone, and home, the
+    // folder it trashed first, is Notebooks in settings.ini at once. A Restore left puts its notebook to the host.
+    #[test]
+    fn leaving_files_mid_batch_ends_it_with_the_app() {
+        let (base, _g) = storage("selleave");
+        let ph = format!("{base}/grimoire/photos");
+        std::fs::create_dir_all(format!("{ph}/Trip")).unwrap();
+        for k in 1..=12 {
+            std::fs::write(format!("{ph}/q{k:02}.jpg"), b"jpg").unwrap();
+        }
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        b.home = files_home("grimoire/photos/Trip");
+        a.settings.home.set(&b.home.value());
+        assert!(b.go(sp("grimoire/photos")));
+        b.draw(&mut a);
+        b.select_begin(None);
+        b.select_all_or_none();
+        assert!(b.batch_begin(BatchAct::Trash));
+        b.batch.as_mut().unwrap().item_ms = 200;
+        // a tick's slice (one item: Trip, the rows' first), a second after it began: the staying notice
+        let began = b.batch.as_ref().unwrap().began;
+        b.batch_tick(&mut a, began.wrapping_add(1500));
+        assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "Moving to the trash: 1 of 13...");
+        // nothing a finger or a key does acts meanwhile
+        b.draw(&mut a);
+        assert_eq!(probe_of(&b, "bar"), "13 selected|[Select none]|[Delete]|[Done]");
+        let row = b.point("item.q03.jpg").expect("q03 on screen");
+        assert_eq!(tap_at(&mut b, &mut a, row, now_ms(), 0), BrowserResult::None);
+        assert_eq!(b.selected_count(), 13);
+        assert!(b.back(&mut a) && b.batch_running() && b.selecting());
+        let screen = b.screen;
+        b.turn_key(&mut a, true);
+        assert_eq!(b.screen, screen);
+        assert!(b.swipe_area().is_none());
+        // left: a second more at most, then it stops
+        let t0 = real_now_ms();
+        let r = b.batch_leave(&mut a);
+        let spent = real_now_ms().wrapping_sub(t0);
+        assert!((BATCH_LEAVE_MS..BATCH_LEAVE_MS + 600).contains(&spent), "{spent} ms");
+        assert_eq!(r, BrowserResult::None);
+        assert!(!b.batch_running() && !b.selecting());
+        assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "", "its notice gone");
+        assert_eq!(a.settings.home.as_str(), Home::Notebooks.value(), "home followed its folder to the trash");
+        let left = names_in(&ph).len();
+        let moved = 13 - left;
+        assert!((5..13).contains(&moved), "{moved} moved");
+        assert_eq!(a.toast.as_str(), format!("Moved {moved} of 13 items to grimoire/trash. {left} could not be moved."));
+        // a Restore left: what it put back is the host's
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Gamma", "", PAPER_BLANK, &mut nb), 0);
+        let id = nb.id.as_str().to_string();
+        assert_eq!(store_delete(&id), 0);
+        assert!(b.go(sp("grimoire/trash")));
+        let gone = b.rows.iter().position(|r| r.trash.as_ref().is_some_and(|t| t.kind == TrashKind::Notebook)).unwrap();
+        b.select_begin(Some(gone));
+        assert!(b.batch_begin(BatchAct::Restore));
+        assert_eq!(b.batch_leave(&mut a), BrowserResult::NotebookBack(id.clone()));
+        assert!(std::path::Path::new(&format!("{base}/grimoire/notebooks/{id}")).is_dir());
+        canvas_free(&mut a.screen);
+    }
+
+    // Restore on several (the review's): each entry checked against its stat as selected, as a card's is; an entry
+    // whose folder is gone is tried again after the rest, so a folder put back with it takes it, whatever their order;
+    // two notebooks of one name come back as two names, the Library read once; and one that fails is counted.
+    #[test]
+    fn restore_several_puts_folders_back_first_and_counts_what_failed() {
+        let (base, _g) = storage("selrestore");
+        let ph = format!("{base}/grimoire/photos");
+        let tr_dir = format!("{base}/grimoire/trash");
+        std::fs::create_dir_all(format!("{ph}/Trip")).unwrap();
+        std::fs::create_dir_all(&tr_dir).unwrap();
+        std::fs::write(format!("{ph}/Trip/p1.png"), b"png").unwrap();
+        std::fs::write(format!("{ph}/Trip/p2.png"), b"png").unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_create("Gamma", "", PAPER_BLANK, &mut nb), 0);
+            ids.push(nb.id.as_str().to_string());
+            assert_eq!(store_delete(nb.id.as_str()), 0);
+        }
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        // p1 goes to the trash on its own, then Trip (with p2)
+        assert!(b.go(sp("grimoire/photos/Trip")));
+        b.select_begin(Some(row_of(&b, "p1.png")));
+        assert!(b.batch_begin(BatchAct::Trash));
+        while !b.batch_step(BATCH_SLICE_MS) {}
+        b.batch_end();
+        let p1_entry = names_in(&tr_dir).into_iter().find(|n| n.starts_with("files-")).unwrap();
+        assert!(b.go(sp("grimoire/photos")));
+        b.select_begin(Some(row_of(&b, "Trip")));
+        assert!(b.batch_begin(BatchAct::Trash));
+        while !b.batch_step(BATCH_SLICE_MS) {}
+        b.batch_end();
+        // and an entry whose record is gone (its item still in it: an entry with nothing but its record, or nothing
+        // at all, is let go of as one that held nothing to put back)
+        std::fs::create_dir_all(format!("{tr_dir}/files-20261201-000000-00ff")).unwrap();
+        std::fs::write(format!("{tr_dir}/files-20261201-000000-00ff/x.png"), b"png").unwrap();
+        assert!(b.go(sp("grimoire/trash")));
+        for _ in 0..16 {
+            b.work(2480, now_ms());
+        }
+        assert_eq!(b.rows.len(), 5);
+        b.select_begin(None);
+        b.select_all_or_none();
+        assert!(b.batch_begin(BatchAct::Restore));
+        // p1's entry first: its folder is not there yet
+        let items = &mut b.batch.as_mut().unwrap().items;
+        let k = items.iter().position(|(p, _, _)| p.as_bytes().ends_with(p1_entry.as_bytes())).unwrap();
+        let first = items.remove(k);
+        items.insert(0, first);
+        while !b.batch_step(0) {}
+        assert_eq!(b.batch_end(), "Restored 4 of 5 items. 1 could not be restored.");
+        let mut back = names_in(&format!("{ph}/Trip"));
+        back.sort();
+        assert_eq!(back, ["p1.png", "p2.png"], "p1 tried again once Trip was back");
+        let mut all = Vec::new();
+        store_list(&mut all);
+        let mut names: Vec<String> = all.iter().filter(|n| ids.contains(&n.id.as_str().to_string())).map(|n| n.name.as_str().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["Gamma", "Gamma 2"]);
+        assert!(matches!(b.done.take(), Some(BrowserResult::NotebookBack(ref x)) if ids.contains(x)));
+        assert_eq!(names_in(&tr_dir), ["files-20261201-000000-00ff"]);
+        canvas_free(&mut a.screen);
     }
 }

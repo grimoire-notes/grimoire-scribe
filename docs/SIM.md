@@ -21,7 +21,9 @@ build's, and never open a window.
 Colorsoft's); `GRIMOIRE_SIM_STATS=1` prints refresh counts.
 Two more slow the simulator down like a Kindle (simulator only): `GRIMOIRE_HTTPD_DELAY_MS` makes
 each share server render wait that long first, and `GRIMOIRE_BG_DELAY_MS` each background job (a PDF
-export, a batch of page previews), so the next one queues behind it. `GRIMOIRE_SIM_DENSE_DRAW_MS`
+export, a batch of page previews), so the next one queues behind it. `GRIMOIRE_FILES_ITEM_MS` makes each item of
+a Files batch on the items selected (Delete, Restore) take that long first, so its staying notice shows
+(files_63_select_es_fit). `GRIMOIRE_SIM_DENSE_DRAW_MS`
 makes the page previews job's drawing of a dense page (a page file of 512 KB or more) take that many
 milliseconds longer, as a Kindle
 takes seconds, and `GRIMOIRE_SIM_CORES` stands for the number of cores the background jobs see (under 3:
