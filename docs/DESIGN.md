@@ -2108,11 +2108,15 @@ A page's layout (#480) is drawn once for each page canvas it is on (`nbkpaper.rs
 hayro already brings) into an 8-bit picture of the page's size, 256 rows at a time, written to `bg/` and let go of
 before the next page; page 1's is kept for its thumbnail, whose ink is drawn on it in place. The 98 MB notebook
 still peaks at 1.28 times the file. A layout's reading is charged to the same budget as the pages, for what decoding
-it costs, and its drawing is bounded before anything is drawn: its shapes, its paths' numbers (192,000), its box and
-how far its points reach, then what drawing it costs on the page, reckoned from its paths: the length of its
-outline (both sides of each stroke, four pen widths for each cap of each dash and each open end, the miter limit's
-widths, four at least, for each join), its dashes (8,192), the pieces its strokes expand to, and the area its shapes
-cover (16 pages). The busiest of the Scribe's own layouts uses an eighth of each. Each stroke is then expanded once
+it costs (a reading that stops at its limit included), and a layout that does not read is not read again. A page's
+canvas sides are 1 to 1,000,000 (the Scribe's own otherwise), and a layout squeezed onto the page to less than a
+thousandth of a pixel a pixel is not drawn. Its drawing is bounded before anything is drawn: its shapes, its paths'
+numbers (192,000), its box and how far its points reach, then what drawing it costs on the page, reckoned from its
+paths: the length of its outline (both sides of each stroke, four pen widths for each cap of each dash and each open
+end, the miter limit's widths, four at least, for each join), its dashes (8,192), the pieces its strokes expand to,
+and the area its shapes cover (16 pages). What takes no flattening is reckoned and checked first, and the
+flattening that counts a shape's lines stops once it has more than a shape may. The busiest of the Scribe's own
+layouts uses an eighth of each. Each stroke is then expanded once
 (its path flattened first, so that what the stroker makes is what was reckoned) and every outline is flattened to
 lines and counted as it is made: at most 262,144 lines in a drawing and 30,000 in one fill, which keeps the
 winding of any fill within the rasterizer's 16-bit count. A band of rows fills only the shapes that reach it. All of
