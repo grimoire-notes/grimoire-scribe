@@ -184,8 +184,8 @@
 - The Spray builds up by degrees where the pen holds still, every pattern alike, so a held spray pools gradually
   rather than at once (#432).
 - **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
-  text notes and the rest) too, 1,414 of 1,414.
-- Polish and Japanese show 191 and 190 of the 1,414 texts in English: most of the Package Store's newest steps and of
+  text notes and the rest) too, 1,434 of 1,434.
+- Polish and Japanese show 211 and 210 of the 1,434 texts in English: most of the Package Store's newest steps and of
   2.4's new texts, until their translator's text comes.
 - Share over Wi-Fi reads a request's address once: that one decoded path decides whether a render child answers it,
   what the log shows and what is answered, and a request that spells a route's own words with %-escapes is refused
@@ -227,6 +227,16 @@
   "Files does not delete a folder Grimoire uses." (Grimoire's own folder and its folders, such as import, templates
   and trash, and import/done). Both texts in Spanish; Polish and Japanese show them in English until their
   translator's text comes.
+- **Select several in Files** (#481). The check mark in Files' header, or Select on a row's card, begins a selection:
+  a tap on a row selects it or lets it go, and a bar in the path bar's place says how many are selected, with Select
+  all (then Select none), Delete and Done. Delete asks once ("Delete 3 items?") and moves them all to the trash; in
+  the Trash, Restore puts the entries selected back and Delete for good asks first, then deletes them. Only what a
+  card would let you rename and delete can be selected (in the Trash, any entry); a tap on another row says why, and
+  pickers never select. The selection is kept as you turn the screens. Items go one after another through the checks
+  one item's Delete or Restore makes, a few at each tick, so the screen never freezes; a long batch shows how far it
+  is. One toast says how many went and, by count, why any did not: "Moved 3 of 5 items to grimoire/trash. 1 is in
+  use by an import. 1 changed since it was listed." Every new text in Spanish; Polish and Japanese show them in
+  English until their translator's text comes.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).

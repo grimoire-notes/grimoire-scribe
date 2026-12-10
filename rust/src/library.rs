@@ -10884,6 +10884,7 @@ fn files_close(a: &mut App, to_library: bool) {
     app_notice_clear(a, NoticeKey::Loading);
     app_notice_clear(a, NoticeKey::Previews);
     app_notice_clear(a, NoticeKey::Trash);
+    app_notice_clear(a, NoticeKey::Batch);
     if to_library {
         reload(a);
     }
@@ -11067,6 +11068,11 @@ fn files_back(a: &mut App) -> bool {
 
 fn files_tick(a: &mut App, now: u32) {
     with_files(a, |b, a| b.tick(a, now));
+    // (a batch on the items selected that ended in this tick, 2.4, issue #481: a notebook it put back has the Library
+    // read again, as one Restore does)
+    if let Some(r) = lib(a).files.done.take() {
+        files_result(a, r);
+    }
 }
 
 /// Files' Empty trash ended (2.3, issue #330: app.rs's poll_jobs, at its last run, done or failed): its toast wherever

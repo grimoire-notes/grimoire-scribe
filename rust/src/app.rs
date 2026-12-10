@@ -1529,10 +1529,12 @@ pub enum NoticeKey {
     Import,
     /// Files' Empty trash at work (2.3, issue #330), while Files is up
     Trash,
+    /// Files moving the items selected to the trash, or putting them back (2.4, issue #481), while Files is up
+    Batch,
 }
 
 impl NoticeKey {
-    const ALL: [NoticeKey; 6] = [NoticeKey::FontCheck, NoticeKey::Loading, NoticeKey::Previews, NoticeKey::Book, NoticeKey::Import, NoticeKey::Trash];
+    const ALL: [NoticeKey; 7] = [NoticeKey::FontCheck, NoticeKey::Loading, NoticeKey::Previews, NoticeKey::Book, NoticeKey::Import, NoticeKey::Trash, NoticeKey::Batch];
 
     /// its name for the runner's notice.key
     pub fn name(self) -> &'static str {
@@ -1543,6 +1545,7 @@ impl NoticeKey {
             NoticeKey::Book => "book",
             NoticeKey::Import => "import",
             NoticeKey::Trash => "trash",
+            NoticeKey::Batch => "batch",
         }
     }
 }
@@ -1554,7 +1557,7 @@ pub const NOTICE_EVERY_MS: u32 = 2000;
 /// panel shows of it. Drawn like a toast: overlaid for its presents, never stored in App.screen.
 #[derive(Default)]
 pub struct Notice {
-    asked: [(FixedStr<256>, ScreenId); 6],
+    asked: [(FixedStr<256>, ScreenId); 7],
     /// the key and text on the panel, and where (empty: nothing of it is on the panel)
     shown: Option<NoticeKey>,
     shown_text: FixedStr<256>,
@@ -1591,7 +1594,7 @@ fn notice_pick(a: &App) -> Option<NoticeKey> {
         let (text, asker) = &a.notice.asked[k as usize];
         !text.is_empty()
             && match k {
-                NoticeKey::FontCheck | NoticeKey::Loading | NoticeKey::Previews | NoticeKey::Trash => a.scr == *asker,
+                NoticeKey::FontCheck | NoticeKey::Loading | NoticeKey::Previews | NoticeKey::Trash | NoticeKey::Batch => a.scr == *asker,
                 NoticeKey::Book => true,
                 NoticeKey::Import => a.scr == ScreenId::Library && !crate::library::library_import_place_up(a),
             }

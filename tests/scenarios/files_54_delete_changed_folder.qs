@@ -18,7 +18,7 @@ expect files.order is Other|Trip|beach.jpg
 tap library files.more.2
 wait 300
 expect files.card is folder
-expect files.card.rows is Open|Import 1 picture as notebook|Set as home|Rename|Delete|Cancel
+expect files.card.rows is Open|Import 1 picture as notebook|Set as home|Rename|Delete|Select|Cancel
 expect files.card.why is
 storage move grimoire/photos/beach.jpg grimoire/photos/Trip/beach.jpg
 tap library files.card.trash

@@ -4063,6 +4063,75 @@ Grimoire's removes anything there (docs/FORMAT.md, The trash). Before 2.3 the ow
   entries still listed and restorable), `files_50` to `files_52` (that toast's fit in es, ja and pl) and
   `files_53_empty_trash_size` (a photo of 3 KB: its row, the question and the toast each say 3 KB).
 
+## Files: select several (2.4, issue #481)
+
+Files acts on several files and folders at once: Delete moves them all to the trash, and in the Trash place Restore
+puts entries back and Delete for good deletes them (`browser.rs`, "selection"). Each item goes through the one-item
+path its card uses, one after another, so every check a card's act makes is made for each.
+
+- **What can be selected** (`Browser::selectable`). In Files only, a file or folder whose card offers Rename and Delete
+  (`writable`: inside Grimoire's folders for the user's files, "Files: rename, delete and restore", above), and in the
+  Trash place any entry it lists (what Empty trash deletes), while no Empty trash is queued or running. A pick never
+  selects. A tap on a row that cannot be selected selects nothing and its toast says why, the words its card would
+  have (`card_why`, issue #476), or "Files does not delete a link." for a link (no card).
+- **The way in.** The header's Select (the check mark, `B_SELECT`, before New text note; drawn only where a row on the
+  folder can be selected) begins with nothing selected; a card's Select (`B_CARD_SELECT`, above Cancel, on a row that
+  can be selected) begins with its row. Hold still opens a row's card; while selecting a hold is a tap.
+- **Selecting.** The path bar's band holds the selection bar (`draw_select_bar`): "N selected" at the left, then the
+  chips Select all (Select none once every row that can be is selected), Delete (in the Trash place: Restore and Delete
+  for good) and Done. A chip that does not apply (nothing selected; Restore with a page entry selected, which no card
+  restores; Delete for good before the trash's size is known) is drawn gray and takes no tap. The chips are narrowed
+  together to fit the band upright and sideways, a word too wide for its chip then taking two lines (in Spanish,
+  upright, the Trash place's Borrar para siempre); the count takes at most a quarter of the band. A tap on a row selects
+  it or lets it go: its check box (in the "..." place; a round mark at a tile's corner in Covers) is filled and the row
+  framed, and only the row and the bar are refreshed. The header has Back (even at home) and no Select, New text note or
+  "..."; Back, Done and Esc end the selection, and so does another folder (`show_root`, `enter`). Swipes and the page
+  keys turn the screens as before, and the selection is kept across them: it is held by path, with each item's stat as
+  it was read when it was selected (the rows on screen are statted in the ticks), and a relist keeps only the items
+  still listed (`sel_prune`). Select all takes every row of the folder that can be selected, on every screen.
+- **Delete** asks one question first, the Delete question's sheet: "Delete 3 items?", "Delete (moves them to
+  grimoire/trash)", "Keep them". With one item selected it is that item's own question (`Delete "name"?`), after the
+  card's own checks (held by an import, changed since it was selected, a font in use: said instead, as the card says
+  it). Nothing moves before the question's Delete.
+- **Restore** (the Trash place) asks nothing, as a card's Restore does not. **Delete for good** asks first, as Empty
+  trash does: "Delete for good?" with how many entries and their size ("2 entries (3 KB) will be deleted for good.",
+  Empty trash's words), "Delete for good", Cancel. Its Delete for good asks Empty trash's job for those entries by
+  name (`bgwork_empty::empty_request`, which deletes the entries named and nothing else) and the selection ends; the
+  job's end says what went, as Empty trash's does ("Deleted %d entries, freed %s.", or "Couldn't empty the trash.").
+- **The batch** (`Batch`, `batch_step`). Delete and Restore go through the items in the rows' order, as many as fit in
+  a slice of 60 ms (at least one) at each tick of the main loop (30 ms), so the screen never freezes for the whole
+  batch: a trash is about 100 ms an item on the Kindle (its writes are synced). The first slice runs at once, so a few
+  items end in it. While a batch runs, taps, swipes and the page keys do nothing; after a second the staying notice
+  says how far it is ("Moving to the trash: 3 of 40...", "Restoring: 3 of 40...", `NoticeKey::Batch`), asked again at
+  most as often as the panel redraws it. Each Delete item: the stat as selected (the folder's kind as listed), not
+  held by an import (`FsStorage::busy`), not a font Settings names, then `FsStorage::trash`, which checks the item and
+  the imports again. Each Restore item: `FsStorage::restore`, a notebook told to the host as one card's Restore tells
+  it (the Library reads its notebooks again). If Files leaves the folder or closes while a batch runs, the rest is
+  done at once (`batch_now`): no batch is left half done.
+- **The end** (`batch_end`). The items that went leave the rows at once (`entries_gone`); the folder is read again in
+  its slices instead when an item was not the one listed. One toast: with one item, what its card would have said;
+  with several, how many went ("Moved 5 items to grimoire/trash", "Restored 3 items."), or how many of how many and
+  then one sentence for each reason the rest did not, counts only ("Moved 3 of 5 items to grimoire/trash. 1 is in use
+  by an import. 1 changed since it was listed."; "%d is a font in use.", "%d could not be moved.", "%d could not be
+  restored."). The selection ends.
+- **Words** (Spanish in po/es.po; Polish and Japanese in English until translated): Select, %d selected, Select all
+  and Select none (context `files`), Delete for good, Delete for good?, Delete %d item?, Delete (moves them to %s),
+  Moved %d item to %s, Moved %d of %d item to %s., %d is in use by an import., %d changed since it was listed., %d is
+  a font in use., %d could not be moved., Restored %d item., Restored %d of %d item., %d could not be restored.,
+  Moving to the trash: %d of %d..., Restoring: %d of %d..., Files does not delete a link. Reused: Delete, Restore,
+  Done, Keep them, Cancel, Delete "%s"?, Delete (moves it to %s), Moved to %s, Restored to %s., Importing now., File
+  changed. Try again., Font in use., Couldn't move to trash., Couldn't restore., %d entry (%s) will be deleted for good.
+- **Logs** (counts, no names): `files: N items selected go to the trash` (or `are put back`), `files: a batch of N
+  items ended: N done, N held by an import, N changed, N fonts in use, N failed, N held nothing`, `files: N entries
+  selected to be deleted for good`.
+- **Runner**: the taps `files.select`, `files.card.select`, `files.sel.all`, `files.sel.delete`, `files.sel.restore`,
+  `files.sel.purge`, `files.sel.done` and `files.card.purge`; the probes `files.selecting`, `files.selected`,
+  `files.selected.names`, `files.marks`, `files.bar` and `files.batch` (docs/SIM.md).
+- **Tests**: `browser.rs`'s unit tests (`only_the_rows_files_may_act_on_are_selected`,
+  `delete_several_counts_what_stayed_and_why`, `a_batchs_toast_counts_and_never_names`,
+  `the_trash_restores_several_and_deletes_some_for_good`, `the_selection_bar_and_its_marks_fit`) and the scenarios
+  `files_57_select_pages` to `files_63_select_es_fit`.
+
 ## Files: previews and the Covers view (2.2, issue #145)
 
 Files' View chip shows a folder as its list or as Covers, a grid of previews (`browser.rs`, `bgwork_previews.rs`).

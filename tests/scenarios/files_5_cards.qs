@@ -64,7 +64,7 @@ expect files.kind.1 is trashed
 tap library files.row.1
 wait 200
 expect files.card is trashed
-expect files.card.rows is Restore|Cancel
+expect files.card.rows is Restore|Select|Cancel
 expect files.place is grimoire/trash
 shot 04-trash
 tap library files.card.cancel

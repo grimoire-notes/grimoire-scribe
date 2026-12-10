@@ -94,14 +94,14 @@ expect files.order is Cut.ttf|GrimoireTest-Regular 2.ttf|GrimoireTest-Regular.tt
 tap library files.item.GrimoireTestCFF.otf
 wait 300
 expect files.card.details has Font, Grimoire Test CFF, 18 KB,
-expect files.card.rows is Rename|Delete|Cancel
+expect files.card.rows is Rename|Delete|Select|Cancel
 shot 03-in-grimoire-fonts
 tap library files.card.cancel
 wait 200
 tap library files.item.Cut.ttf
 wait 300
 expect files.card.details has Font, 1 KB,
-expect files.card.rows is Rename|Delete|Cancel
+expect files.card.rows is Rename|Delete|Select|Cancel
 # into the trash, where a font has Restore alone
 tap library files.card.trash
 wait 500
@@ -117,7 +117,7 @@ expect files.rows is 1
 tap library files.row.1
 wait 300
 expect files.card is trashed
-expect files.card.rows is Restore|Cancel
+expect files.card.rows is Restore|Select|Cancel
 shot 04-in-the-trash
 tap library files.card.restore
 wait 300

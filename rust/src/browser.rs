@@ -83,6 +83,23 @@ const B_EMPTY: i32 = 100;
 const B_EMPTY_YES: i32 = B_EMPTY + 1;
 // Text notes (#405): Files' header button New text note. A block of its own, from 110 (the runner taps `newtext`).
 const B_NEW_TEXT: i32 = 110;
+// Selection (2.4, issue #481): the header's Select, a card's Select, the selection bar's chips (Select all or Select
+// none, Delete, Restore, Delete for good, Done), and the questions' acts (Delete, Delete for good). A block of their
+// own, from 120 (the runner taps `select`, `card.select`, `sel.all`, `sel.delete`, `sel.restore`, `sel.purge`,
+// `sel.done`, `card.delete` and `card.purge`).
+const B_SELECT: i32 = 120;
+const B_CARD_SELECT: i32 = B_SELECT + 1;
+const B_SEL_ALL: i32 = B_SELECT + 2;
+const B_SEL_DELETE: i32 = B_SELECT + 3;
+const B_SEL_RESTORE: i32 = B_SELECT + 4;
+const B_SEL_PURGE: i32 = B_SELECT + 5;
+const B_SEL_DONE: i32 = B_SELECT + 6;
+const B_SEL_YES: i32 = B_SELECT + 7;
+const B_PURGE_YES: i32 = B_SELECT + 8;
+/// A batch's slice a tick (ms of the machine's clock): at least one item each, then as many as fit. On the Kindle one
+/// item to the trash takes about 100 ms (its record and three folders synced), so a batch of many goes on a tick at a
+/// time, the screen and the pens served between, rather than holding the UI for all of it.
+const BATCH_SLICE_MS: u32 = 60;
 
 /// What a task can pick, or Files lists as usable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -485,6 +502,59 @@ impl Row {
     }
 }
 
+/// Which question the items selected have (2.4, issue #481): none, Delete (into the trash), Delete for good (in the
+/// Trash place, the Empty trash job on them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SelAsk {
+    #[default]
+    None,
+    Trash,
+    Purge,
+}
+
+/// What a batch does to each item selected (2.4, issue #481): moves it to the trash, or puts a trash entry back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BatchAct {
+    Trash,
+    Restore,
+}
+
+/// What a batch did, item by item: moved (or put back), an import holds it, not the item listed (changed since it was
+/// selected, or gone), a font Settings names (or the folder that holds one), refused or failed otherwise; and a trash
+/// entry that held nothing to put back (removed, as Restore removes one).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub done: usize,
+    pub busy: usize,
+    pub changed: usize,
+    pub in_use: usize,
+    pub failed: usize,
+    pub nothing: usize,
+}
+
+/// A batch at work on the items selected (2.4, issue #481), a slice a tick (`BATCH_SLICE_MS`), each item through the
+/// one-item path (fsview's trash or restore, which check it and the imports again as they act).
+struct Batch {
+    act: BatchAct,
+    /// the items, in the rows' order: path, stat when it was selected (None: the listing had not read it), and whether
+    /// it was listed as a folder
+    items: Vec<(StoragePath, Option<FsStat>, bool)>,
+    next: usize,
+    tally: Tally,
+    /// the names of the folder shown's entries that went (into the trash, or back out of it), for the rows
+    gone: Vec<Vec<u8>>,
+    /// an item was not the item listed: the folder is read again at the end
+    relist: bool,
+    /// one item alone says what its own card would have said: its refusal's words, and where a Restore put it
+    said: Option<String>,
+    back_to: Option<String>,
+    /// the notebooks Restore put back (the host reads the Library again)
+    notebooks: Vec<String>,
+    /// when it began, and when its staying notice was last asked (0: not yet)
+    began: u32,
+    notice_at: u32,
+}
+
 /// The item card: what a PDF or a folder offers (popout.rs places it beside its row).
 #[derive(Clone, Debug, Default)]
 struct Card {
@@ -507,6 +577,9 @@ struct Card {
     empty: bool,
     empty_n: usize,
     empty_bytes: u64,
+    /// a question about the items selected (2.4, issue #481), in place of a row's card: their Delete (into the trash),
+    /// or in the Trash place their Delete for good (`empty_n` and `empty_bytes` count them then)
+    ask: SelAsk,
     /// the question: the card row whose tap opened it (the card's Delete, where the finger was; empty when no tap
     /// did), which the question's Delete is never drawn under; and where the question was when the app was last
     /// told it had been drawn (app_ask: it takes no answer before it has been shown), empty before
@@ -632,6 +705,18 @@ pub struct Browser {
     /// the job is at work
     empty_drawn: bool,
     empty_notice: bool,
+    /// Selection (2.4, issue #481): None while Files is not selecting; else the items selected, each by its path's
+    /// bytes with its stat when it was selected (None when the listing had not read it yet: read as the batch reaches
+    /// it). An item no longer listed leaves it; a folder entered, or the root, ends it
+    sel: Option<std::collections::HashMap<Vec<u8>, Option<FsStat>>>,
+    /// the selection bar as last drawn: its count, then each chip's word and whether it could be tapped
+    sel_drawn: Vec<(String, bool)>,
+    /// a batch at work on the items selected (Delete, Restore), a slice a tick
+    batch: Option<Batch>,
+    /// what the host does once a batch has ended in a tick (a notebook put back: the Library read again), taken by it
+    pub done: Option<BrowserResult>,
+    /// the batch's staying notice was asked (cleared at its end, or at the next tick once no batch is at work)
+    batch_notice: bool,
 }
 
 /// Covers: while a screen's previews are still coming, the tiles that changed are drawn together at most once this
@@ -780,6 +865,7 @@ impl Browser {
     /// Files at folder `p` again, from its root, as `open` enters a spec's start (a place's folder entered as its
     /// row would be, so Back goes up to the root from it): Back from a text note (#405). False when it does not open.
     pub fn reopen_at(&mut self, p: StoragePath) -> bool {
+        self.batch_now(None);
         let from_root = self.rows.iter().any(|r| r.kind == RowKind::Place && r.path == p);
         let ok = self.enter(p, from_root, now_ms());
         self.list_now();
@@ -879,11 +965,12 @@ impl Browser {
         self.at.is_some() && self.at.as_ref() == self.home_path()
     }
 
-    /// At the home folder with nothing over its rows (no card, no keyboard), and the folder still opens as a home
-    /// (`home_folder_ok`, walked again now): Back and Esc have nothing to close and nowhere to go up to. A home folder
-    /// gone or swapped while it was shown (over USB) is not: Esc goes up from it as from any folder that is gone.
+    /// At the home folder with nothing over its rows (no card, no keyboard, no selection or batch: Back ends those
+    /// first), and the folder still opens as a home (`home_folder_ok`, walked again now): Back and Esc have nothing to
+    /// close and nowhere to go up to. A home folder gone or swapped while it was shown (over USB) is not: Esc goes up
+    /// from it as from any folder that is gone.
     pub fn at_home_root(&self) -> bool {
-        self.at_home() && self.card.is_none() && !self.kb.open && self.storage.as_ref().zip(self.at.as_ref()).is_some_and(|(st, p)| home_folder_ok(st, p))
+        self.at_home() && self.card.is_none() && !self.kb.open && self.sel.is_none() && self.batch.is_none() && self.storage.as_ref().zip(self.at.as_ref()).is_some_and(|(st, p)| home_folder_ok(st, p))
     }
 
     /// Enters the folder `p` that is home (the host's: as Grimoire starts, the `home` action, the Go to sheet's Home
@@ -891,6 +978,7 @@ impl Browser {
     /// trash), then entered as a tap on it would be. False, with nothing changed and nothing said, when it is
     /// refused or gone: the host then goes to Notebooks, and says so.
     pub fn enter_home(&mut self, p: &StoragePath) -> bool {
+        self.batch_now(None);
         if !self.storage.as_ref().is_some_and(|st| home_folder_ok(st, p)) {
             return false;
         }
@@ -953,6 +1041,8 @@ impl Browser {
     }
 
     pub fn close(&mut self) {
+        self.batch_now(None);
+        self.sel = None;
         self.covers.forget();
         self.listing = None;
         self.sizes = None;
@@ -1043,6 +1133,7 @@ impl Browser {
 
     fn show_root(&mut self) {
         self.covers.forget();
+        self.sel = None;
         self.at = None;
         self.place_root = None;
         self.listing = None;
@@ -1092,6 +1183,7 @@ impl Browser {
                 }
                 // (a visit begins: what the last asked for is forgotten, its queued previews with it)
                 self.covers.forget();
+                self.sel = None;
                 self.listing = Some(l);
                 self.at = Some(p);
                 self.rows = Vec::new();
@@ -1336,7 +1428,7 @@ impl Browser {
             let old = self.card_row(&c).cloned();
             let same = |r: &Row| r.path == c.path && c.stat.zip(r.stat).is_none_or(|(a, b)| (a.dev, a.ino) == (b.dev, b.ino));
             match rows.iter().position(same) {
-                _ if c.goto || c.empty => self.card = Some(c),
+                _ if c.goto || c.empty || c.ask != SelAsk::None => self.card = Some(c),
                 Some(j) => {
                     if let Some(o) = old {
                         let stat = rows[j].stat.or(o.stat);
@@ -1352,6 +1444,7 @@ impl Browser {
         self.rows = rows;
         self.ready = true;
         self.status_due = true;
+        self.sel_prune();
     }
 
     /// A press under way is let go of without acting (the rows under it changed).
@@ -1363,7 +1456,7 @@ impl Browser {
     /// The row the open card is for, while that row is still its file's (the Go to sheet and the Empty trash question
     /// have none).
     fn card_row(&self, c: &Card) -> Option<&Row> {
-        self.rows.get(c.row).filter(|r| !c.goto && !c.empty && r.path == c.path)
+        self.rows.get(c.row).filter(|r| !c.goto && !c.empty && c.ask == SelAsk::None && r.path == c.path)
     }
 
     /// One slice of stats for the rows being made ready (Sort by newest or size, at most `budget_ms`); once each has
@@ -2043,6 +2136,9 @@ impl Browser {
             // places and the Kindle's top folders, one a row (34 px, at the sheet's top).
             return (tr("Go to").to_string(), rows);
         }
+        if card.ask != SelAsk::None {
+            return self.sel_question(card);
+        }
         if card.empty {
             // the Empty trash question (2.3, issue #330): its title, then (drawn under it) what goes and how much
             // (`empty_text`), the act named for what it does, and Cancel
@@ -2162,6 +2258,13 @@ impl Browser {
             // TRANSLATORS: in Files too, a card's row for a file or folder of Grimoire's own folders: it asks, then
             // moves it to the trash (a row of about 800 px at 44 px).
             rows.push((B_CARD_TRASH, 0, IconKind::Trash, tr("Delete").to_string()));
+        }
+        // (2.4, issue #481: on a row that can be selected, Select begins a selection with this row selected)
+        if self.selectable(r) {
+            // TRANSLATORS: a card's row in Files (a file's or folder's in Grimoire's folders for your files, an entry's
+            // in its Trash): it begins selecting files and folders, this one first, to delete several together (or, in
+            // the Trash, restore them or delete them for good). A row of about 800 px at 44 px.
+            rows.push((B_CARD_SELECT, 0, IconKind::Check, tr("Select").to_string()));
         }
         rows.push((B_CARD_CANCEL, 0, IconKind::Close, tr("Cancel").to_string()));
         (details, rows)
@@ -2340,6 +2443,634 @@ impl Browser {
     /// page, and a name of no known form, are listed only.
     fn restorable(r: &Row) -> bool {
         r.kind == RowKind::Trashed && r.trash.as_ref().is_some_and(|t| matches!(t.kind, TrashKind::File | TrashKind::Notebook))
+    }
+
+    // ---- selection (2.4, issue #481) ----
+
+    /// Whether row `r` can be selected: in Files only, a file or folder whose card offers Rename and Delete (the
+    /// allow-list, `writable`), or in the Trash place any entry it lists (what Empty trash deletes; Restore is offered
+    /// when every entry selected is one a card restores), while no Empty trash is queued or running. A pick never
+    /// selects.
+    fn selectable(&self, r: &Row) -> bool {
+        self.mode == BrowseMode::Place
+            && (self.writable(r) || (r.kind == RowKind::Trashed && self.in_trash_place() && !crate::bgwork_empty::empty_pending()))
+    }
+
+    /// Whether Files is selecting (the selection bar in the path bar's place).
+    pub fn selecting(&self) -> bool {
+        self.sel.is_some()
+    }
+
+    fn is_selected(&self, r: &Row) -> bool {
+        self.sel.as_ref().is_some_and(|s| s.contains_key(r.path.as_bytes()))
+    }
+
+    /// How many items are selected.
+    pub fn selected_count(&self) -> usize {
+        self.sel.as_ref().map_or(0, |s| s.len())
+    }
+
+    /// The rows selected (indices), in the rows' order.
+    fn selected_rows(&self) -> Vec<usize> {
+        (0..self.rows.len()).filter(|&i| self.is_selected(&self.rows[i])).collect()
+    }
+
+    /// Whether a row of the folder shown can be selected: the header offers Select then.
+    fn any_selectable(&self) -> bool {
+        self.ready && self.at.is_some() && self.rows.iter().any(|r| self.selectable(r))
+    }
+
+    /// Whether every row that can be selected is, and there is one: the bar's chip reads Select none then.
+    fn all_selected(&self) -> bool {
+        let mut any = false;
+        for r in self.rows.iter().filter(|r| self.selectable(r)) {
+            if !self.is_selected(r) {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+
+    /// Selection begins (the header's Select, or a card's Select with its row `row`, which is selected at once): the
+    /// card closes. Inside a folder of Files only.
+    pub fn select_begin(&mut self, row: Option<usize>) {
+        if self.mode != BrowseMode::Place || self.at.is_none() {
+            return;
+        }
+        self.card = None;
+        self.sel = Some(std::collections::HashMap::new());
+        if let Some(i) = row {
+            let _ = self.select_toggle(i);
+        }
+    }
+
+    /// Selection ends (Done, Back): nothing selected, the path bar back.
+    pub fn select_end(&mut self) {
+        self.sel = None;
+    }
+
+    /// A tap on row `i` while selecting: selected, or no longer (Ok: whether it is now). Err: why it cannot be, for the
+    /// toast (None: nothing to say). Its stat is read now when the listing has not yet, as a card's is when it opens:
+    /// the batch acts on the item only while it is still that one.
+    pub fn select_toggle(&mut self, i: usize) -> Result<bool, Option<&'static str>> {
+        let Some(r) = self.rows.get(i) else { return Err(None) };
+        if self.sel.is_none() || !self.selectable(r) {
+            return Err(self.select_why(r));
+        }
+        let key = r.path.as_bytes().to_vec();
+        if let Some(s) = self.sel.as_mut().filter(|s| s.contains_key(&key)) {
+            s.remove(&key);
+            return Ok(false);
+        }
+        let stat = self.row_stat(i);
+        if let Some(s) = self.sel.as_mut() {
+            s.insert(key, stat);
+        }
+        Ok(true)
+    }
+
+    /// Row `i`'s stat, read from the listing now when it has not been (and was not tried).
+    fn row_stat(&mut self, i: usize) -> Option<FsStat> {
+        let r = &self.rows[i];
+        if r.stat.is_none() && !r.stat_tried && r.ix != usize::MAX {
+            if let Some(l) = self.listing.as_mut() {
+                let ix = r.ix;
+                l.stat(ix..ix + 1, FS_SLICE_MS);
+                let st = l.entries.get(ix).and_then(|e| e.stat);
+                self.rows[i].stat = st;
+                self.rows[i].stat_tried = true;
+            }
+        }
+        self.rows[i].stat
+    }
+
+    /// Why row `r` cannot be selected, the toast of a tap on it while selecting: the line its card says (issue #476),
+    /// a link's own, or nothing (a trash entry while Empty trash is at work; a row that is no file).
+    fn select_why(&self, r: &Row) -> Option<&'static str> {
+        if r.kind == RowKind::Link && self.mode == BrowseMode::Place {
+            // TRANSLATORS: a toast in Files while files are being selected, after a tap on a link (listed with Show
+            // all, greyed): Files never deletes, renames or follows a link, so it cannot be selected. One line of
+            // about 1500 px at 44 px.
+            return Some(tr("Files does not delete a link."));
+        }
+        self.card_why(r)
+    }
+
+    /// The bar's Select all: every row that can be selected, on every screen (their stats as known now), or, when
+    /// every one is, none.
+    pub fn select_all_or_none(&mut self) {
+        if self.sel.is_none() {
+            return;
+        }
+        if self.all_selected() {
+            if let Some(s) = self.sel.as_mut() {
+                s.clear();
+            }
+            return;
+        }
+        let add: Vec<(Vec<u8>, Option<FsStat>)> = self.rows.iter().filter(|r| self.selectable(r)).map(|r| (r.path.as_bytes().to_vec(), r.stat)).collect();
+        if let Some(s) = self.sel.as_mut() {
+            for (k, st) in add {
+                s.entry(k).or_insert(st);
+            }
+        }
+    }
+
+    /// The items no longer listed leave the selection (the rows were made again).
+    fn sel_prune(&mut self) {
+        let Some(s) = self.sel.as_mut() else { return };
+        if s.is_empty() {
+            return;
+        }
+        let listed: std::collections::HashSet<&[u8]> = self.rows.iter().map(|r| r.path.as_bytes()).collect();
+        s.retain(|k, _| listed.contains(k.as_slice()));
+    }
+
+    /// Whether Restore applies to the items selected: in the Trash place, every one an entry its card restores (a
+    /// file's, a folder's, a notebook's), while no Empty trash is at work.
+    fn sel_restorable(&self) -> bool {
+        let picked = self.selected_rows();
+        self.in_trash_place() && !picked.is_empty() && !crate::bgwork_empty::empty_pending() && picked.iter().all(|&i| Self::restorable(&self.rows[i]))
+    }
+
+    /// Whether Delete for good applies to the items selected: in the Trash place, once the trash's size is known (its
+    /// question says how much goes, as Empty trash's does), while no Empty trash is at work.
+    fn sel_purgeable(&self) -> bool {
+        self.in_trash_place() && self.selected_count() > 0 && self.sizes.as_ref().is_some_and(|s| s.done) && !crate::bgwork_empty::empty_pending()
+    }
+
+    /// The Trash place's word for Delete for good: its chip, and its question's act.
+    fn purge_word() -> &'static str {
+        // TRANSLATORS: Files' Trash while entries are being selected: the chip on the selection bar (one or two words
+        // of at most about 400 px at 34 px in bold), and the first answer of the question it opens (1470 px at 44 px
+        // in bold): the entries selected are deleted for good, they cannot be restored.
+        tr("Delete for good")
+    }
+
+    /// The bar's Delete (outside the Trash place): the question, as a card's Delete asks it. One item: its own words
+    /// (`Delete "name"?`), after the card's own checks (an import holds it, a font in use, changed since it was
+    /// selected: said instead, as the card says it); several: how many. Nothing is moved before its Delete. Ok(false)
+    /// with nothing selected.
+    fn sel_delete_ask(&mut self, opener: Rect) -> Result<bool, (String, Then)> {
+        let picked = self.selected_rows();
+        if picked.is_empty() || self.in_trash_place() {
+            return Ok(false);
+        }
+        if let [i] = picked[..] {
+            let path = self.rows[i].path.clone();
+            let was = self.sel.as_ref().and_then(|s| s.get(path.as_bytes()).copied().flatten());
+            let st = self.storage.as_ref().ok_or((tr("Couldn't move to trash.").to_string(), Then::Nothing))?;
+            if st.busy(&path) {
+                return Err((tr("Importing now.").to_string(), Then::Nothing));
+            }
+            let now = st.stat(&path, false).ok();
+            if was.is_some_and(|w| !now.is_some_and(|n| n.same_item(&w))) {
+                return Err((tr("File changed. Try again.").to_string(), Then::Relist));
+            }
+            if now.is_some_and(|n| self.font_in_use(&path, &n)) {
+                return Err((Self::in_use_words(), Then::Nothing));
+            }
+        }
+        self.card = Some(Card { ask: SelAsk::Trash, opener, ..Default::default() });
+        Ok(true)
+    }
+
+    /// The bar's Delete for good (the Trash place): its question, with how many entries are selected and their bytes
+    /// (the size walk's). False when it does not apply.
+    fn sel_purge_ask(&mut self, opener: Rect) -> bool {
+        if !self.sel_purgeable() {
+            return false;
+        }
+        let picked = self.selected_rows();
+        let bytes = self.sizes.as_ref().and_then(|s| s.sum_of(picked.iter().map(|&i| self.rows[i].name.as_bytes()))).unwrap_or(0);
+        self.card = Some(Card { ask: SelAsk::Purge, empty_n: picked.len(), empty_bytes: bytes, opener, ..Default::default() });
+        true
+    }
+
+    /// Delete for good's question answered: the entries selected, by name, asked of Empty trash's job (bgwork_empty.rs:
+    /// those entries and nothing else), and the selection ends. The rows stay, with no card, until the job has ended
+    /// (`trash_emptied`), whose toast says what went. False when nothing was asked.
+    fn sel_purge_confirm(&mut self) -> bool {
+        self.card = None;
+        if !self.sel_purgeable() {
+            return false;
+        }
+        let names: Vec<Vec<u8>> = self.selected_rows().into_iter().map(|i| self.rows[i].name.as_bytes().to_vec()).collect();
+        let n = names.len();
+        let asked = crate::bgwork_empty::empty_request(names);
+        if asked {
+            self.sel = None;
+            qlog!("files: %d entries selected to be deleted for good", n as i32);
+        }
+        asked
+    }
+
+    /// The questions about the items selected: Delete's (one item: a card's own words for it; several: how many, and
+    /// where they go) and, in the Trash place, Delete for good's (Empty trash's, for them: what goes and how much is
+    /// drawn under its title).
+    fn sel_question(&self, card: &Card) -> (String, Vec<(i32, i32, IconKind, String)>) {
+        if card.ask == SelAsk::Purge {
+            let rows = vec![(B_PURGE_YES, 0, IconKind::Trash, Self::purge_word().to_string()), (B_CARD_CANCEL, 0, IconKind::Close, tr("Cancel").to_string())];
+            // TRANSLATORS: the title of the question Files' Trash asks before the entries selected are deleted for good
+            // (the sheet's title, at most about 1400 px at 56 px in bold; how many and their size are said under it).
+            return (tr("Delete for good?").to_string(), rows);
+        }
+        let picked = self.selected_rows();
+        let place = self.trash_label();
+        if let [i] = picked[..] {
+            let rows = vec![
+                (B_SEL_YES, 0, IconKind::Trash, cformat!(tr("Delete (moves it to %s)"), place.as_str())),
+                (B_CARD_CANCEL, 0, IconKind::Close, tr("Keep it").to_string()),
+            ];
+            return (cformat!(tr("Delete \"%s\"?"), self.rows[i].name.as_str()), rows);
+        }
+        let n = picked.len() as i64;
+        let rows = vec![
+            // TRANSLATORS: in Files, the answer to "Delete 3 items?" (the files and folders selected, more than one) that
+            // moves them into the trash folder on the Kindle's storage (%s), from where Files' Trash can put them back
+            // (1470 px at 44 px in bold).
+            (B_SEL_YES, 0, IconKind::Trash, cformat!(tr("Delete (moves them to %s)"), place.as_str())),
+            (B_CARD_CANCEL, 0, IconKind::Close, tr("Keep them").to_string()),
+        ];
+        // TRANSLATORS: in Files, the title of the question before the files and folders selected go to the trash, %d
+        // how many (from 2; the sheet's title, at most about 1400 px at 56 px in bold).
+        (cformat!(ng_("Delete %d item?", "Delete %d items?", n), n as i32), rows)
+    }
+
+    /// A batch on the items selected begins (the Delete question's Delete, or the bar's Restore), in the rows' order:
+    /// the question closed, the selection drawn as it is until the batch ends. False when nothing is selected, or the
+    /// act does not apply to them.
+    fn batch_begin(&mut self, act: BatchAct) -> bool {
+        self.card = None;
+        let ok = match act {
+            BatchAct::Trash => !self.in_trash_place(),
+            BatchAct::Restore => self.sel_restorable(),
+        };
+        let sel = self.sel.as_ref();
+        let items: Vec<(StoragePath, Option<FsStat>, bool)> =
+            self.rows.iter().filter_map(|r| sel.and_then(|s| s.get(r.path.as_bytes())).map(|st| (r.path.clone(), *st, r.dir))).collect();
+        if !ok || items.is_empty() {
+            return false;
+        }
+        qlog!("files: %d items selected %s", items.len() as i32, if act == BatchAct::Trash { "go to the trash" } else { "are put back" });
+        self.drop_press();
+        self.batch = Some(Batch {
+            act,
+            items,
+            next: 0,
+            tally: Tally::default(),
+            gone: Vec::new(),
+            relist: false,
+            said: None,
+            back_to: None,
+            notebooks: Vec::new(),
+            began: now_ms(),
+            notice_at: 0,
+        });
+        true
+    }
+
+    /// One slice of the batch: its items one after another through the one-item path, at least one, until `budget` ms
+    /// are spent. True once the last is done (`batch_end` then).
+    fn batch_step(&mut self, budget: u32) -> bool {
+        let t0 = real_now_ms();
+        loop {
+            let Some(b) = self.batch.as_ref() else { return true };
+            let Some((path, stat, dir)) = b.items.get(b.next).cloned() else { return true };
+            match b.act {
+                BatchAct::Trash => self.batch_trash(&path, stat, dir),
+                BatchAct::Restore => self.batch_restore(&path),
+            }
+            if let Some(b) = self.batch.as_mut() {
+                b.next += 1;
+            }
+            if real_now_ms().wrapping_sub(t0) >= budget {
+                break;
+            }
+        }
+        self.batch.as_ref().is_none_or(|b| b.next >= b.items.len())
+    }
+
+    /// One item of a Delete batch, as the card's Delete moves it: its stat as selected (or, for one selected before
+    /// the listing read it, as the listing reads it now: still of the kind it was listed as), not held by an import,
+    /// not a font Settings names, then fsview's trash, which checks the item and the imports again.
+    fn batch_trash(&mut self, path: &StoragePath, stat: Option<FsStat>, dir: bool) {
+        enum Out {
+            Done,
+            Busy,
+            Changed,
+            InUse,
+            Failed(String, Then),
+        }
+        let stat = stat.or_else(|| self.rows.iter().position(|r| r.path == *path).and_then(|i| self.row_stat(i))).filter(|s| (s.mode & libc::S_IFMT as u32 == libc::S_IFDIR as u32) == dir);
+        let out = match (self.storage.as_ref(), stat) {
+            (None, _) => Out::Failed(tr("Couldn't move to trash.").to_string(), Then::Nothing),
+            (_, None) => Out::Changed,
+            (Some(st), Some(_)) if st.busy(path) => Out::Busy,
+            (Some(_), Some(s)) if self.font_in_use(path, &s) => Out::InUse,
+            (Some(st), Some(s)) => match st.trash(path, &s) {
+                Ok(_) => Out::Done,
+                Err(FsWriteErr::Busy) => Out::Busy,
+                Err(FsWriteErr::Changed) => Out::Changed,
+                Err(e) => {
+                    let (said, then) = refusal(e, Act::Trash, b"", b"");
+                    Out::Failed(said, then)
+                }
+            },
+        };
+        // (home, when it is the folder deleted or inside it, is Notebooks from now on: `home_follows`)
+        if matches!(out, Out::Done) && self.home_path().is_some_and(|h| path_under(h, path)) {
+            self.home = Home::Notebooks;
+            self.home_moved = Some(Home::Notebooks);
+        }
+        let Some(b) = self.batch.as_mut() else { return };
+        match out {
+            Out::Done => {
+                b.tally.done += 1;
+                b.gone.extend(path.split_last().map(|(_, n)| n.to_vec()));
+            }
+            Out::Busy => {
+                b.tally.busy += 1;
+                b.said = Some(tr("Importing now.").to_string());
+            }
+            Out::Changed => {
+                b.tally.changed += 1;
+                b.relist = true;
+                b.said = Some(tr("File changed. Try again.").to_string());
+            }
+            Out::InUse => {
+                b.tally.in_use += 1;
+                b.said = Some(Self::in_use_words());
+            }
+            Out::Failed(said, then) => {
+                b.tally.failed += 1;
+                b.relist |= then == Then::Relist;
+                b.said = Some(said);
+            }
+        }
+    }
+
+    /// One item of a Restore batch, as the card's Restore puts it back (fsview's restore; a notebook told to the store,
+    /// which reads the Library once for the names taken).
+    fn batch_restore(&mut self, path: &StoragePath) {
+        let entry = path.split_last().map(|(_, n)| n.to_vec()).unwrap_or_default();
+        let done = match self.storage.as_ref() {
+            _ if crate::bgwork_empty::empty_pending() => Err(FsWriteErr::Io(libc::EWOULDBLOCK)),
+            None => Err(FsWriteErr::Refused),
+            Some(st) => st.restore(&entry),
+        };
+        let mut back_to = None;
+        let mut notebook = None;
+        match &done {
+            Ok(Restored::File(p)) => back_to = Some(p.split_last().map_or_else(String::new, |(f, _)| f.to_string_lossy())),
+            Ok(Restored::Notebook(id)) => {
+                let mut nb = NotebookInfo::default();
+                let rc = store_restored(id, &mut nb, &mut self.books);
+                self.book_keys = None;
+                if rc == -1 {
+                    qlog!("files: notebook %s is back, its notebook.ini did not read", id);
+                }
+                for r in self.rows.iter_mut().filter(|r| r.trash.as_ref().is_some_and(|t| t.kind == TrashKind::Page)) {
+                    r.title = None;
+                }
+                back_to = (rc != -1).then(|| if nb.folder.is_empty() { tr("Notebooks").to_string() } else { nb.folder.as_str().to_string() });
+                notebook = Some(id.clone());
+            }
+            _ => {}
+        }
+        let Some(b) = self.batch.as_mut() else { return };
+        match done {
+            Ok(Restored::Nothing) => {
+                b.tally.nothing += 1;
+                b.gone.push(entry);
+            }
+            Ok(_) => {
+                b.tally.done += 1;
+                b.gone.push(entry);
+                b.back_to = back_to;
+                b.notebooks.extend(notebook);
+            }
+            Err(e) => {
+                let (said, then) = refusal(e, Act::Restore, b"", b"");
+                b.tally.failed += 1;
+                b.relist |= then == Then::Relist;
+                b.said = Some(said);
+            }
+        }
+    }
+
+    /// The batch's end: the rows follow (the entries that went leave the listing at once, as one card's write does:
+    /// `entries_gone`; the folder is read again in its slices when an item was not the item listed, or the listing
+    /// does not hold one), the trash's sizes are read again, the selection ends, the log has the counts (never a
+    /// name), and a notebook put back is the host's (`done`). Its toast (`batch_said`).
+    fn batch_end(&mut self) -> String {
+        let Some(b) = self.batch.take() else { return String::new() };
+        let t = b.tally;
+        qlog!(
+            "files: a batch of %d items ended: %d done, %d held by an import, %d changed, %d fonts in use, %d failed, %d held nothing",
+            b.items.len() as i32,
+            t.done as i32,
+            t.busy as i32,
+            t.changed as i32,
+            t.in_use as i32,
+            t.failed as i32,
+            t.nothing as i32
+        );
+        if t.done + t.nothing > 0 {
+            self.sizes_again();
+        }
+        self.sel = None;
+        let said = Self::batch_said(b.act, b.items.len(), &t, b.said.as_deref(), b.back_to.as_deref(), &self.trash_label());
+        if b.relist || !self.entries_gone(&b.gone) {
+            self.reread();
+        }
+        self.done = b.notebooks.last().cloned().map(BrowserResult::NotebookBack);
+        self.drop_press();
+        said
+    }
+
+    /// What a batch's toast says. One item: what its card would have said (where it went; or its refusal's words, as
+    /// "Importing now."). Several: how many went, then one sentence for each reason the others did not (counts, never
+    /// names). Empty when there is nothing to say (an entry that held nothing to put back).
+    fn batch_said(act: BatchAct, n: usize, t: &Tally, said: Option<&str>, back_to: Option<&str>, trash: &str) -> String {
+        if n == 1 {
+            return match act {
+                BatchAct::Trash if t.done == 1 => cformat!(tr("Moved to %s"), trash),
+                BatchAct::Restore if t.done == 1 => back_to.map_or_else(String::new, |w| cformat!(tr("Restored to %s."), w)),
+                _ if t.nothing == 1 => String::new(),
+                _ => said.unwrap_or("").to_string(),
+            };
+        }
+        let mut parts: Vec<String> = Vec::new();
+        match act {
+            BatchAct::Trash if t.done == n => {
+                // TRANSLATORS: a toast in Files: every file and folder selected (%d of them, from 2) went to the trash
+                // folder on the Kindle's storage (%s, "grimoire/trash"). One line of about 1700 px at 44 px in bold.
+                return cformat!(ng_("Moved %d item to %s", "Moved %d items to %s", n as i64), n as i32, trash);
+            }
+            BatchAct::Trash => {
+                // TRANSLATORS: a toast in Files, before why the others were not moved (the sentences that follow it): how
+                // many of the files and folders selected went to the trash folder (%s), of how many (the second %d,
+                // from 2). Two lines at most with what follows, of about 1700 px at 44 px in bold.
+                parts.push(cformat!(ng_("Moved %d of %d item to %s.", "Moved %d of %d items to %s.", n as i64), t.done as i32, n as i32, trash));
+            }
+            BatchAct::Restore if t.failed == 0 => {
+                // TRANSLATORS: a toast in Files' Trash: every entry selected (%d, from 2) is back where it was (files and
+                // folders in their folders, notebooks in the Library). One line of about 1700 px at 44 px in bold.
+                return if t.done == 0 { String::new() } else { cformat!(ng_("Restored %d item.", "Restored %d items.", t.done as i64), t.done as i32) };
+            }
+            BatchAct::Restore => {
+                // TRANSLATORS: a toast in Files' Trash, before how many could not be put back (the sentence that follows
+                // it): how many of the entries selected are back, of how many (the second %d, from 2). Two lines at most
+                // with what follows, of about 1700 px at 44 px in bold.
+                parts.push(cformat!(ng_("Restored %d of %d item.", "Restored %d of %d items.", n as i64), t.done as i32, n as i32));
+            }
+        }
+        if t.busy > 0 {
+            // TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many were not moved
+            // because an import is working on them (or on the folder they are in), as "Importing now." says of one.
+            parts.push(cformat!(ng_("%d is in use by an import.", "%d are in use by an import.", t.busy as i64), t.busy as i32));
+        }
+        if t.changed > 0 {
+            // TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many were not moved
+            // because they changed (or were replaced, or are gone) since they were listed, as "File changed. Try
+            // again." says of one; the folder is read again.
+            parts.push(cformat!(ng_("%d changed since it was listed.", "%d changed since they were listed.", t.changed as i64), t.changed as i32));
+        }
+        if t.in_use > 0 {
+            // TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many were not moved
+            // because Settings has them as the font Grimoire is read in, or its Bold file (or they are a folder that
+            // holds one), as "Font in use." says of one.
+            parts.push(cformat!(ng_("%d is a font in use.", "%d are fonts in use.", t.in_use as i64), t.in_use as i32));
+        }
+        if t.failed > 0 {
+            parts.push(if act == BatchAct::Trash {
+                // TRANSLATORS: in a toast in Files, after "Moved 3 of 5 items to grimoire/trash.": how many could not be
+                // moved for another reason (grimoire.log says why), as "Couldn't move to trash." says of one.
+                cformat!(ng_("%d could not be moved.", "%d could not be moved.", t.failed as i64), t.failed as i32)
+            } else {
+                // TRANSLATORS: in a toast in Files' Trash, after "Restored 3 of 5 items.": how many could not be put back
+                // (the folder they came from is gone, their names are taken, or their record does not read), as
+                // "Couldn't restore." says of one.
+                cformat!(ng_("%d could not be restored.", "%d could not be restored.", t.failed as i64), t.failed as i32)
+            });
+        }
+        parts.join(" ")
+    }
+
+    /// Entries of the folder shown went (a batch's: into the trash, or back out of it), as `entry_changed` does for one,
+    /// all in one: the listing is told, and the rows made again from it once, keeping what each had read. Nothing is
+    /// read again. False when the listing does not hold one of them (`reread` then).
+    fn entries_gone(&mut self, names: &[Vec<u8>]) -> bool {
+        if names.is_empty() {
+            return true;
+        }
+        if !self.built {
+            return false;
+        }
+        let Some(l) = self.listing.as_mut() else { return false };
+        let ix: Option<Vec<usize>> = {
+            let pos: std::collections::HashMap<&[u8], usize> = l.entries.iter().enumerate().map(|(i, e)| (e.name.as_slice(), i)).collect();
+            names.iter().map(|n| pos.get(n.as_slice()).copied()).collect()
+        };
+        let Some(ix) = ix else { return false };
+        for &i in &ix {
+            l.entries[i].kind = FsKind::Other;
+        }
+        let gone: std::collections::HashSet<usize> = ix.into_iter().collect();
+        let had: std::collections::HashMap<usize, Row> = self.rows.iter().filter(|r| r.ix != usize::MAX && !gone.contains(&r.ix)).map(|r| (r.ix, r.clone())).collect();
+        self.rows.retain(|r| !gone.contains(&r.ix));
+        let (keep, said) = (self.screen, self.toast.take());
+        self.card = None;
+        self.rebuild();
+        if self.next.is_some() {
+            self.sort_step(FS_SLICE_MS);
+        }
+        for r in self.rows.iter_mut().chain(self.next.iter_mut().flatten()) {
+            if let Some(o) = had.get(&r.ix) {
+                let stat = r.stat.or(o.stat);
+                *r = Row { stat, ..o.clone() };
+            }
+        }
+        self.screen = keep;
+        self.toast = said;
+        true
+    }
+
+    /// The batch's first slice, at once (a few items end in it): the end's toast then; otherwise the screen drawn as it
+    /// is (the question gone, the rows as they were until the end) and the ticks go on with it (`tick`).
+    fn batch_run(&mut self, a: &mut App) -> BrowserResult {
+        if self.batch_step(BATCH_SLICE_MS) {
+            return self.batch_finish(a);
+        }
+        self.redraw(a, RefreshMode::Ui);
+        BrowserResult::None
+    }
+
+    /// The batch has done its last item: its end (`batch_end`), its staying notice gone, home where it is now, the
+    /// screen drawn whole, the toast. What the host does after it (a notebook put back), else None.
+    fn batch_finish(&mut self, a: &mut App) -> BrowserResult {
+        let said = self.batch_end();
+        app_notice_clear(a, NoticeKey::Batch);
+        self.batch_notice = false;
+        self.home_follows(a);
+        self.redraw_full(a);
+        if !said.is_empty() {
+            let all = !said.contains(". ");
+            app_toast(a, &said, if all { 2500 } else { 4000 });
+        }
+        self.done.take().unwrap_or(BrowserResult::None)
+    }
+
+    /// A batch at each tick: a slice, then its end; meanwhile, once it has gone on for a second, the staying notice
+    /// with how far it is (its text asked again at most every NOTICE_EVERY_MS, which is as often as the panel redraws
+    /// it). What the host does after its end is left in `done`.
+    fn batch_tick(&mut self, a: &mut App, now: u32) {
+        if self.batch_step(BATCH_SLICE_MS) {
+            let r = self.batch_finish(a);
+            if r != BrowserResult::None {
+                self.done = Some(r);
+            }
+            return;
+        }
+        let Some(b) = self.batch.as_mut() else { return };
+        if now.wrapping_sub(b.began) < 1000 || (b.notice_at != 0 && now.wrapping_sub(b.notice_at) < NOTICE_EVERY_MS) {
+            return;
+        }
+        b.notice_at = now.max(1);
+        let (k, n) = (b.next as i32, b.items.len() as i32);
+        let text = if b.act == BatchAct::Trash {
+            // TRANSLATORS: the staying notice while Files moves the files and folders selected to the trash: how many it
+            // has done (the first %d) of how many (the second). One line of about 900 px at 44 px.
+            cformat!(tr("Moving to the trash: %d of %d..."), k, n)
+        } else {
+            // TRANSLATORS: the staying notice while Files' Trash puts the entries selected back: how many it has done
+            // (the first %d) of how many (the second). One line of about 900 px at 44 px.
+            cformat!(tr("Restoring: %d of %d..."), k, n)
+        };
+        app_notice(a, NoticeKey::Batch, &text);
+        self.batch_notice = true;
+    }
+
+    /// A batch still at work is done to its end now, at once (Files leaves the folder, or closes): its items are never
+    /// left half done. Its toast when there is a screen to say it on.
+    fn batch_now(&mut self, a: Option<&mut App>) {
+        if self.batch.is_none() {
+            return;
+        }
+        while !self.batch_step(u32::MAX) {}
+        match a {
+            Some(a) => {
+                let r = self.batch_finish(a);
+                if r != BrowserResult::None {
+                    self.done = Some(r);
+                }
+            }
+            None => {
+                let _ = self.batch_end();
+            }
+        }
     }
 
     /// The trash, as the Delete row and its toast name it (Grimoire's own folder's, relative to the storage): the
@@ -2711,10 +3442,19 @@ impl Browser {
         // (no Back at the folder that is home, 2.2, issue #160: nothing is further up for it, as at the Library's
         // top, and the title stands where the Library's does; the path bar's parts still open the folders above)
         let home = self.at_home();
-        // (Files' one header button, New text note, #405: the picker has none)
-        let actions: &[(IconKind, i32)] = if self.mode == BrowseMode::Place { &[(IconKind::Plus, B_NEW_TEXT)] } else { &[] };
-        let (head, acts) = gui_header(c, aw, self.title, !home, actions);
-        if !home {
+        // (Files' header buttons: Select where a row of the folder shown can be selected, 2.4, issue #481, and New text
+        // note, #405; none while selecting, when Back leaves the selection, at home too. The picker has none)
+        let selecting = self.sel.is_some();
+        let mut actions: Vec<(IconKind, i32)> = Vec::new();
+        if self.mode == BrowseMode::Place && !selecting {
+            if self.any_selectable() {
+                actions.push((IconKind::Check, B_SELECT));
+            }
+            actions.push((IconKind::Plus, B_NEW_TEXT));
+        }
+        let back = !home || selecting;
+        let (head, acts) = gui_header(c, aw, self.title, back, &actions);
+        if back {
             hits_add(&mut self.hits, head.back, B_BACK, 0);
         }
         for (r, id) in acts {
@@ -2724,7 +3464,10 @@ impl Browser {
         // the band: Files and the free space at the root, else the path (in Files the path bar)
         let band = Rect::new(m, th + u(24.0), aw - 2 * m, self.band_h());
         self.path_bar = band;
-        if self.at.is_some() && self.mode == BrowseMode::Place {
+        self.sel_drawn.clear();
+        if self.at.is_some() && self.mode == BrowseMode::Place && selecting {
+            self.draw_select_bar(c, band);
+        } else if self.at.is_some() && self.mode == BrowseMode::Place {
             self.draw_path_bar(c, band);
         } else if self.at.is_none() {
             let free = self.free;
@@ -2786,7 +3529,8 @@ impl Browser {
             self.row_rects.push((i, r));
             self.drawn.push(self.rows[i].name.clone());
             hits_add(&mut self.hits, r, B_ROW, i as i32);
-            if !covers && self.has_card(i) {
+            // (no "..." while selecting: a tap anywhere on the row selects it)
+            if !covers && !selecting && self.has_card(i) {
                 let mr = Rect::new(r.x + r.w - u(130.0), r.y + u(14.0), u(110.0), r.h - u(28.0));
                 hits_add(&mut self.hits, mr, B_MORE, i as i32);
             }
@@ -2941,6 +3685,86 @@ impl Browser {
         }
     }
 
+    /// The selection bar (2.4, issue #481), in the path bar's place while Files is selecting: how many are selected at
+    /// the left, and at the right, chips as the path bar's: Select all (Select none once every row that can be
+    /// selected is), what applies to every item selected (Delete; in the Trash place Restore and Delete for good), and
+    /// Done. A chip that does not apply now is grey and takes no tap. Chips too wide together for the bar share what it
+    /// leaves the count, their words on two lines.
+    fn draw_select_bar(&mut self, c: &mut Canvas, band: Rect) {
+        let n = self.selected_count();
+        let small = ui_small_size();
+        // TRANSLATORS: Files' selection bar, at its left while files and folders are being selected: how many are
+        // selected (%d from 0). At 44 px in bold, about 500 px (it gets smaller where the chips beside it are wide).
+        let count = cformat!(ng_("%d selected", "%d selected", n as i64), n as i32);
+        let word = if self.all_selected() {
+            // TRANSLATORS: Files' selection bar: the chip that takes every file and folder out of the selection, once
+            // every one that can be selected is (one or two words of at most about 400 px at 34 px in bold). The
+            // context: Files ticks items (files, folders, trash entries), where the Pages view's Select none ticks pages.
+            c_("files", "Select none")
+        } else {
+            // TRANSLATORS: Files' selection bar: the chip that selects every file and folder of the folder shown that
+            // can be selected, on every screen (one or two words of at most about 400 px at 34 px in bold). The context:
+            // Files ticks items (files, folders, trash entries), where the Pages view's Select all ticks pages.
+            c_("files", "Select all")
+        };
+        let mut chips: Vec<(i32, IconKind, &str, bool)> = vec![(B_SEL_ALL, IconKind::Check, word, true)];
+        if self.in_trash_place() {
+            chips.push((B_SEL_RESTORE, IconKind::Undo, tr("Restore"), self.sel_restorable()));
+            chips.push((B_SEL_PURGE, IconKind::Trash, Self::purge_word(), self.sel_purgeable()));
+        } else {
+            chips.push((B_SEL_DELETE, IconKind::Trash, tr("Delete"), n > 0));
+        }
+        chips.push((B_SEL_DONE, IconKind::None, tr("Done"), true));
+        let (iw, gap) = (u(70.0), u(20.0));
+        let mut ws: Vec<i32> = chips
+            .iter()
+            .map(|ch| (u(60.0) + if ch.1 == IconKind::None { 0 } else { iw + u(14.0) } + font_measure(FontFace::Bold, small, ch.2)).max(u(220.0)))
+            .collect();
+        let count_w = font_measure(FontFace::Bold, ui_text_size(), &count).min(band.w / 4) + u(30.0);
+        let room = band.w - count_w - gap * (chips.len() as i32 - 1);
+        let total: i32 = ws.iter().sum();
+        if total > room && total > 0 {
+            for w in ws.iter_mut() {
+                *w = (*w as i64 * room as i64 / total as i64) as i32;
+            }
+        }
+        let mut x = band.x + band.w;
+        let mut drawn: Vec<(String, bool)> = Vec::new();
+        for (k, &(id, icon, label, on)) in chips.iter().enumerate().rev() {
+            let r = Rect::new(x - ws[k], band.y + u(10.0), ws[k], band.h - u(20.0));
+            let ink = if on { 0 } else { 160 };
+            ui_frame(c, r, u(16.0), 255, true, 0);
+            ui_frame(c, r, u(16.0), ink, false, u(3.0));
+            if icon == IconKind::None {
+                ui_text(c, FontFace::Bold, small, small, Rect::new(r.x + u(20.0), r.y, r.w - u(40.0), r.h), label, 2, true, ink);
+            } else {
+                ui_icon(c, icon, Rect::new(r.x + u(24.0), r.y + (r.h - iw) / 2, iw, iw), ink);
+                let tx = r.x + u(24.0) + iw + u(14.0);
+                ui_text(c, FontFace::Bold, small, small, Rect::new(tx, r.y, r.x + r.w - tx - u(20.0), r.h), label, 2, false, ink);
+            }
+            if on {
+                hits_add(&mut self.hits, r, id, 0);
+            }
+            drawn.push((label.to_string(), on));
+            x = r.x - gap;
+        }
+        drawn.reverse();
+        ui_text(c, FontFace::Bold, ui_text_size(), small, Rect::new(band.x, band.y, (x + gap - u(10.0) - band.x).max(0), band.h), &count, 2, false, 0);
+        self.sel_drawn = std::iter::once((count, true)).chain(drawn).collect();
+    }
+
+    /// A row's check box while selecting (2.4, issue #481), in its "..."'s place: empty, or filled with a check when
+    /// the row is selected.
+    fn draw_check_box(c: &mut Canvas, place: Rect, on: bool) {
+        let s = u(76.0).min(place.w).min(place.h);
+        let b = Rect::new(place.x + (place.w - s) / 2, place.y + (place.h - s) / 2, s, s);
+        ui_frame(c, b, u(10.0), if on { 0 } else { 255 }, true, 0);
+        ui_frame(c, b, u(10.0), 0, false, u(4.0));
+        if on {
+            ui_icon(c, IconKind::Check, rect_inflate(b, -u(12.0)), 255);
+        }
+    }
+
     /// The Sort chip's word: the order in use (a tap takes the next: name, newest, size).
     fn sort_label(&self) -> &'static str {
         match self.prefs.sort {
@@ -3017,12 +3841,18 @@ impl Browser {
 
     fn draw_row(&self, c: &mut Canvas, r: Rect, i: usize) {
         let row = &self.rows[i];
+        // (while selecting, 2.4, issue #481: a row that can be selected has a check box in its "..."'s place, and a
+        // row selected a heavier frame too; a row that cannot be has neither, and no "...")
+        let selecting = self.sel.is_some();
+        let boxed = selecting && self.selectable(row);
+        let picked = boxed && self.is_selected(row);
+        let more = !selecting && self.has_card(i);
         canvas_fill(c, Rect::new(r.x - u(4.0), r.y - u(4.0), r.w + u(8.0), r.h + u(8.0)), 255);
-        ui_frame(c, r, u(12.0), 0, false, u(3.0));
+        ui_frame(c, r, u(12.0), 0, false, if picked { u(9.0) } else { u(3.0) });
         // (a file Grimoire cannot use, and a link, greyed: Show all lists them so the folder is seen whole)
         let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { 110 } else { 0 };
         ui_icon(c, Self::row_icon(row), Rect::new(r.x + u(20.0), r.y + u(20.0), u(90.0), r.h - u(40.0)), ink);
-        let right = if self.has_card(i) { u(150.0) } else { u(30.0) };
+        let right = if more || boxed { u(150.0) } else { u(30.0) };
         let tx = r.x + u(140.0);
         let tw = r.w - u(140.0) - right;
         let label = self.row_label(row);
@@ -3055,8 +3885,10 @@ impl Browser {
                 font_draw_left(c, FontFace::Regular, ui_small_size(), r2, &sub, ink);
             }
         }
-        if self.has_card(i) {
-            let mr = Rect::new(r.x + r.w - u(130.0), r.y + u(14.0), u(110.0), r.h - u(28.0));
+        let mr = Rect::new(r.x + r.w - u(130.0), r.y + u(14.0), u(110.0), r.h - u(28.0));
+        if boxed {
+            Self::draw_check_box(c, mr, picked);
+        } else if more {
             ui_button(c, mr, IconKind::More, "", ButtonStyle::Plain);
         }
     }
@@ -3115,6 +3947,21 @@ impl Browser {
             }
         }
         ui_frame(c, bx, u(8.0), 0, false, u(3.0));
+        // (while selecting, 2.4, issue #481: a tile that can be selected has a round box in its corner, filled with a
+        // check and its frame heavier when it is selected)
+        if self.sel.is_some() && self.selectable(row) {
+            let picked = self.is_selected(row);
+            if picked {
+                ui_frame(c, bx, u(8.0), 0, false, u(9.0));
+            }
+            let m = u(64.0).min(bx.w / 3).max(1);
+            let cr = Rect::new(bx.x + bx.w - m - u(10.0), bx.y + u(10.0), m, m);
+            ui_frame(c, cr, m / 2, if picked { 0 } else { 255 }, true, 0);
+            ui_frame(c, cr, m / 2, 0, false, u(4.0));
+            if picked {
+                ui_icon(c, IconKind::Check, rect_inflate(cr, -u(10.0)), 255);
+            }
+        }
         // the name right under its box: centred on it when it fits the tile, else cut as names are
         let label = self.row_label(row);
         let lw = font_measure(FontFace::Bold, ui_small_size(), &label);
@@ -3153,16 +4000,18 @@ impl Browser {
 
     fn draw_card(&mut self, a: &mut App) {
         let Some(card) = self.card.take() else { return };
-        if !card.goto && !card.empty && self.card_row(&card).is_none() {
+        if !card.goto && !card.empty && card.ask == SelAsk::None && self.card_row(&card).is_none() {
             return; // (its file is not listed now: no card)
         }
         let (details, mut lines) = self.card_lines(&card);
         let (aw, ah) = (a.w, a.h);
-        if card.confirm || card.empty {
+        if card.confirm || card.empty || card.ask != SelAsk::None {
             // the Delete question, drawn as the Library draws it for a notebook: its sheet, its title, its two rows;
-            // the Empty trash question (2.3, issue #330) the same, with what goes and how much under its title
+            // the Empty trash question (2.3, issue #330) the same, with what goes and how much under its title; and the
+            // questions about the items selected (2.4, issue #481), Delete's as Delete's, Delete for good's as Empty
+            // trash's
             let (rh, gap) = (u(140.0), u(20.0));
-            let says = if card.empty { Self::empty_text(&card) } else { String::new() };
+            let says = if card.empty || card.ask == SelAsk::Purge { Self::empty_text(&card) } else { String::new() };
             let says_h = if says.is_empty() { 0 } else { u(150.0) };
             let mut rect = crate::library::sheet_rect(aw, ah, u(120.0) + u(72.0) + says_h + lines.len() as i32 * (rh + gap));
             // (its Delete, the first row, clear of the card row that opened it: question_dy)
@@ -3173,7 +4022,15 @@ impl Browser {
             if rect != card.asked {
                 app_ask(a);
             }
-            let title = if card.empty { details.clone() } else { Self::delete_title(&self.card_row(&card).map_or(String::new(), |r| r.name.clone()), rect.w - u(160.0)) };
+            let one = match (card.ask, &self.selected_rows()[..]) {
+                (SelAsk::None, _) => self.card_row(&card).map(|r| r.name.clone()),
+                (SelAsk::Trash, [i]) => Some(self.rows[*i].name.clone()),
+                _ => None,
+            };
+            let title = match one {
+                Some(name) if !card.empty => Self::delete_title(&name, rect.w - u(160.0)),
+                _ => details.clone(),
+            };
             let c = &mut a.screen;
             let mut inner = ui_sheet(c, rect, &title);
             if says_h > 0 {
@@ -3184,7 +4041,7 @@ impl Browser {
             for (i, (id, arg, icon, label)) in lines.iter().enumerate() {
                 let r = Rect::new(inner.x, inner.y + i as i32 * (rh + gap), inner.w, rh);
                 ui_frame(c, r, u(16.0), 255, true, 0);
-                ui_frame(c, r, u(16.0), 0, false, if matches!(*id, B_DELETE_YES | B_EMPTY_YES) { u(6.0) } else { u(3.0) });
+                ui_frame(c, r, u(16.0), 0, false, if matches!(*id, B_DELETE_YES | B_EMPTY_YES | B_SEL_YES | B_PURGE_YES) { u(6.0) } else { u(3.0) });
                 ui_icon(c, *icon, Rect::new(r.x + u(20.0), r.y + u(15.0), rh - u(30.0), rh - u(30.0)), 0);
                 font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + rh + u(10.0), r.y, r.w - rh - u(30.0), r.h), label, 0);
                 hits_add(&mut hits, r, *id, *arg);
@@ -3277,6 +4134,10 @@ impl Browser {
     /// A pen or finger on the screen (phase 0 down, 1 move, 2 up). `swipes`: the host turns the page with a finger
     /// swiped across the rows (the Library's Files, 2.4, issue #440: its files_swipe), so a row shows no pressed look.
     pub fn pointer(&mut self, a: &mut App, ph: i32, ev: &InEvent, swipes: bool) -> BrowserResult {
+        // (a batch at work on the items selected: nothing is tapped until it ends, a few ticks)
+        if self.batch.is_some() {
+            return BrowserResult::None;
+        }
         if self.kb.open {
             // (a key costs what it does on the Library's keyboard: what it changed, refreshed alone)
             match app_keyboard_pointer(a, &mut self.kb, ph, ev) {
@@ -3325,6 +4186,11 @@ impl Browser {
         let now = now_ms();
         let ah = a.h;
         match h.id {
+            // (while selecting, Back leaves the selection, as Done does)
+            B_BACK if self.sel.is_some() => {
+                self.select_end();
+                self.redraw(a, RefreshMode::Ui);
+            }
             B_BACK => {
                 if !self.up(now) {
                     return BrowserResult::Cancel;
@@ -3332,6 +4198,53 @@ impl Browser {
                 self.redraw_full(a);
             }
             B_NEW_TEXT => return BrowserResult::NewText(self.place_path(PlaceKind::Notes)),
+            // Selection (2.4, issue #481): the header's Select begins it with nothing selected; the bar's chips
+            B_SELECT => {
+                self.select_begin(None);
+                self.redraw(a, RefreshMode::Ui);
+            }
+            B_SEL_ALL => {
+                self.select_all_or_none();
+                self.redraw(a, RefreshMode::Ui);
+            }
+            B_SEL_DONE => {
+                self.select_end();
+                self.redraw(a, RefreshMode::Ui);
+            }
+            // Delete asks first (one item as its card does, after the card's checks); only its Delete moves them
+            B_SEL_DELETE => {
+                self.note_fonts(a);
+                match self.sel_delete_ask(h.r) {
+                    Ok(true) => self.show_card(a),
+                    Ok(false) => {}
+                    Err((msg, then)) => self.refused(a, &msg, then),
+                }
+            }
+            // Restore puts them back at once, as a card's Restore does
+            B_SEL_RESTORE => {
+                if self.batch_begin(BatchAct::Restore) {
+                    return self.batch_run(a);
+                }
+            }
+            B_SEL_PURGE => {
+                if self.sel_purge_ask(h.r) {
+                    self.show_card(a);
+                }
+            }
+            // a tap on a row while selecting: selected or not (the row and the bar drawn again, alone), or why it
+            // cannot be; the Import place's Look again is still itself
+            B_ROW if self.sel.is_some() && self.rows.get(h.arg.max(0) as usize).is_some_and(|r| r.kind != RowKind::Look) => {
+                let i = h.arg as usize;
+                match self.select_toggle(i) {
+                    Ok(_) => {
+                        self.draw(a);
+                        let row = self.row_rects.iter().find(|(k, _)| *k == i).map_or(RECT_EMPTY, |(_, r)| rect_inflate(*r, u(6.0)));
+                        app_invalidate(a, rect_union(row, rect_inflate(self.path_bar, u(4.0))), RefreshMode::Ui);
+                    }
+                    Err(Some(why)) => app_toast(a, why, 3000),
+                    Err(None) => {}
+                }
+            }
             B_PREV | B_NEXT => {
                 self.turn(h.id == B_NEXT, ah);
                 self.redraw(a, RefreshMode::Ui);
@@ -3463,7 +4376,7 @@ impl Browser {
             return BrowserResult::None;
         }
         let Some(card) = self.card.as_mut() else { return BrowserResult::None };
-        if ph == 0 && (card.confirm || card.empty) && !app_asked_seen(a, ev) {
+        if ph == 0 && (card.confirm || card.empty || card.ask != SelAsk::None) && !app_asked_seen(a, ev) {
             // The Delete question (or Empty trash's) has not been shown, or only just: this contact came down on what
             // was there before it (the second of two taps on the card's Delete). It answers nothing, down to its lift,
             // wherever it landed: not Delete, not Keep it, and outside the sheet it does not close the question.
@@ -3590,6 +4503,25 @@ impl Browser {
                     }
                     Err((msg, then)) => self.refused(a, &msg, then),
                 }
+                BrowserResult::None
+            }
+            // Selection (2.4, issue #481): a card's Select begins it with its row selected; the Delete question's
+            // Delete moves the items selected, a batch; Delete for good's asks Empty trash's job for them
+            B_CARD_SELECT => {
+                let row = self.card.as_ref().and_then(|c| self.card_row(c).map(|_| c.row));
+                self.select_begin(row);
+                self.redraw(a, RefreshMode::Ui);
+                BrowserResult::None
+            }
+            B_SEL_YES => {
+                if self.batch_begin(BatchAct::Trash) {
+                    return self.batch_run(a);
+                }
+                self.close_card(a)
+            }
+            B_PURGE_YES => {
+                self.sel_purge_confirm();
+                self.redraw(a, RefreshMode::Ui);
                 BrowserResult::None
             }
             // Empty trash's question answered (2.3, issue #330): the job asked for; the rows stay, with no card and
@@ -3768,7 +4700,8 @@ impl Browser {
     /// A finger held on a row (HOLD_MS, not moved): a folder's card, as its `...`. Called by the tick.
     pub fn hold_check(&mut self, a: &mut App, now: u32) -> bool {
         let Some(h) = self.pressed else { return false };
-        if self.card.is_some() || h.id != B_ROW || self.press.moved || now.wrapping_sub(self.pressed_at) < HOLD_MS {
+        // (while selecting a row has no card: its hold is a tap, at the lift)
+        if self.card.is_some() || self.sel.is_some() || h.id != B_ROW || self.press.moved || now.wrapping_sub(self.pressed_at) < HOLD_MS {
             return false;
         }
         let i = h.arg as usize;
@@ -3801,7 +4734,7 @@ impl Browser {
     /// Where a finger swiped turns the page (the host's files_swipe, 2.4, issue #440): the rows (or Covers tiles) as
     /// last drawn, while no card, question, Go to sheet or rename keyboard is over them. None while one is.
     pub fn swipe_area(&self) -> Option<Rect> {
-        (self.open && self.card.is_none() && !self.kb.open && !rect_is_empty(self.list_area)).then_some(self.list_area)
+        (self.open && self.card.is_none() && !self.kb.open && self.batch.is_none() && !rect_is_empty(self.list_area)).then_some(self.list_area)
     }
 
     /// A finger's swipe took the contact (the host turns the page): the row it began on is let go, its pressed look
@@ -3816,8 +4749,8 @@ impl Browser {
 
     /// Left and Right (the pager's keys).
     pub fn turn_key(&mut self, a: &mut App, next: bool) {
-        if self.kb.open {
-            return; // (the rows under the keyboard stay as they are)
+        if self.kb.open || self.batch.is_some() {
+            return; // (the rows under the keyboard stay as they are, and under a batch at work)
         }
         let before = self.screen;
         self.turn(next, a.h);
@@ -3843,6 +4776,7 @@ impl Browser {
 
     /// The `files` action while the browser is up (2.2): its root, the card closed.
     pub fn to_root(&mut self, a: &mut App) {
+        self.batch_now(Some(&mut *a));
         self.card = None;
         keyboard_close(&mut self.kb);
         self.renaming = None;
@@ -3853,12 +4787,21 @@ impl Browser {
     /// Esc: the rename keyboard (its Cancel), else the card, else up one level. False at the root rows (the host
     /// cancels).
     pub fn back(&mut self, a: &mut App) -> bool {
+        if self.batch.is_some() {
+            return true; // (a batch at work goes on to its end, a few ticks)
+        }
         if self.kb.open {
             self.rename_close(a);
             return true;
         }
         if self.card.is_some() {
             self.close_card(a);
+            return true;
+        }
+        // (while selecting, Back leaves the selection first, as Done does)
+        if self.sel.is_some() {
+            self.select_end();
+            self.redraw(a, RefreshMode::Ui);
             return true;
         }
         if !self.up(now_ms()) {
@@ -3876,6 +4819,14 @@ impl Browser {
         if self.kb.open {
             // (delete held down, and the keys' grayscale refresh after a pause in typing, as the Library's keyboard)
             app_keyboard_tick(a, &mut self.kb, now);
+        }
+        // (a batch on the items selected, 2.4, issue #481: a slice a tick, nothing else until it ends)
+        if self.batch.is_some() {
+            self.batch_tick(a, now);
+            return;
+        }
+        if std::mem::take(&mut self.batch_notice) {
+            app_notice_clear(a, NoticeKey::Batch); // (one ended without a screen: Files left the folder meanwhile)
         }
         self.hold_check(a, now);
         let was_ready = self.ready;
@@ -4034,6 +4985,8 @@ impl Browser {
                 None => String::new(),
                 Some(c) if c.goto => "goto".to_string(),
                 Some(c) if c.empty => "empty".to_string(),
+                Some(c) if c.ask == SelAsk::Trash => "delete".to_string(),
+                Some(c) if c.ask == SelAsk::Purge => "purge".to_string(),
                 Some(c) if c.confirm && self.card_row(c).is_some() => "delete".to_string(),
                 Some(c) => match self.card_row(c).map(|r| r.kind) {
                     None => String::new(),
@@ -4068,10 +5021,27 @@ impl Browser {
             // Empty trash (2.3, issue #330): what its question says under its title, and whether its chip was on the
             // path bar as last drawn
             "card.text" => {
-                if let Some(c) = self.card.as_ref().filter(|c| c.empty) {
+                if let Some(c) = self.card.as_ref().filter(|c| c.empty || c.ask == SelAsk::Purge) {
                     out.push_str(&Self::empty_text(c));
                 }
             }
+            // Selection (2.4, issue #481): whether Files is selecting, how many are selected and their names in the
+            // rows' order, each row on screen as last drawn for it (x selected, o one that can be, - one that cannot),
+            // the selection bar as last drawn (its count, then each chip's word, a chip that takes no tap in
+            // brackets), and whether a batch is at work
+            "selecting" => out.push_str(if self.sel.is_some() { "1" } else { "0" }),
+            "selected" => out.push_str(&self.selected_count().to_string()),
+            "selected.names" => out.push_str(&self.selected_rows().iter().map(|&i| self.rows[i].name.as_str()).collect::<Vec<_>>().join("|")),
+            "marks" => {
+                if self.sel.is_some() {
+                    for (i, _) in &self.row_rects {
+                        let Some(r) = self.rows.get(*i) else { continue };
+                        out.push(if !self.selectable(r) { '-' } else if self.is_selected(r) { 'x' } else { 'o' });
+                    }
+                }
+            }
+            "bar" => out.push_str(&self.sel_drawn.iter().map(|(t, on)| if *on { t.clone() } else { format!("[{t}]") }).collect::<Vec<_>>().join("|")),
+            "batch" => out.push_str(if self.batch.is_some() { "1" } else { "0" }),
             "empty" => out.push_str(if self.empty_drawn { "1" } else { "0" }),
             // (what the screen says in place of rows: "The trash is empty." in the Trash place)
             "none" => out.push_str(self.none_text().unwrap_or("")),
@@ -4160,7 +5130,11 @@ impl Browser {
         let centre = |h: &Hit| ((h.r.x + h.r.w / 2) as f32, (h.r.y + h.r.h / 2) as f32);
         if let Some(c) = &self.card {
             if name == "card.opener" {
-                return (c.confirm && !rect_is_empty(c.opener)).then(|| centre(&Hit { r: c.opener, ..Default::default() }));
+                return ((c.confirm || c.ask != SelAsk::None) && !rect_is_empty(c.opener)).then(|| centre(&Hit { r: c.opener, ..Default::default() }));
+            }
+            // (the Delete question's Delete: a card's, or the items selected's)
+            if name == "card.delete" {
+                return c.hits.h.iter().find(|h| h.id == B_DELETE_YES || h.id == B_SEL_YES).map(centre);
             }
             let id = match name {
                 "card.import" => B_CARD_IMPORT,
@@ -4172,13 +5146,14 @@ impl Browser {
                 "card.cancel" => B_CARD_CANCEL,
                 "card.rename" => B_CARD_RENAME,
                 "card.trash" => B_CARD_TRASH,
-                "card.delete" => B_DELETE_YES,
                 "card.restore" => B_CARD_RESTORE,
                 "card.sethome" => B_HOME_SET,
                 "card.resethome" => B_HOME_RESET,
                 "goto.home" => B_HOME_GO,
                 "card.add" => B_CARD_FONT,
                 "card.empty" => B_EMPTY_YES,
+                "card.select" => B_CARD_SELECT,
+                "card.purge" => B_PURGE_YES,
                 _ => 0,
             };
             if id != 0 {
@@ -4199,6 +5174,12 @@ impl Browser {
             "view" => find(B_VIEW, 0),
             "empty" => find(B_EMPTY, 0),
             "newtext" => find(B_NEW_TEXT, 0),
+            "select" => find(B_SELECT, 0),
+            "sel.all" => find(B_SEL_ALL, 0),
+            "sel.delete" => find(B_SEL_DELETE, 0),
+            "sel.restore" => find(B_SEL_RESTORE, 0),
+            "sel.purge" => find(B_SEL_PURGE, 0),
+            "sel.done" => find(B_SEL_DONE, 0),
             _ => {
                 let (what, n) = name.split_once('.')?;
                 // the rows on screen, in order: their B_ROW hits
@@ -4360,7 +5341,7 @@ mod tests {
             assert!(b.go(sp(folder)), "{folder}");
             let (rows, w) = card(&mut b, name);
             assert_eq!(w, None, "{folder}/{name}");
-            assert!(rows.ends_with(&["Rename".to_string(), "Delete".to_string(), "Cancel".to_string()]), "{folder}/{name}: {rows:?}");
+            assert!(rows.ends_with(&["Rename".to_string(), "Delete".to_string(), "Select".to_string(), "Cancel".to_string()]), "{folder}/{name}: {rows:?}");
         }
         // (a pick offers none of it, and says nothing of it)
         let mut p = Browser::default();
@@ -4415,7 +5396,7 @@ mod tests {
         for (w, h) in [(1860, 2480), (2480, 1860)] {
             let mut a = App { w, h, dpi: 300.0, ..Default::default() };
             assert_eq!(canvas_init(&mut a.screen, w, h), 0);
-            for (folder, n, last) in [("documents", 4, B_CARD_CANCEL), ("grimoire/import", 6, B_CARD_TRASH)] {
+            for (folder, n, last) in [("documents", 4, B_CARD_CANCEL), ("grimoire/import", 7, B_CARD_TRASH)] {
                 let mut b = Browser::default();
                 assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
                 assert!(b.go(sp(folder)));
@@ -4515,7 +5496,7 @@ mod tests {
         assert!(b.go(sp("grimoire/notes")));
         assert_eq!(b.crumbs(), "Files > Notes");
         let (_, rows) = lines(&mut b, 0);
-        assert_eq!(rows, ["Open", "Rename", "Delete", "Cancel"]);
+        assert_eq!(rows, ["Open", "Rename", "Delete", "Select", "Cancel"]);
         assert_eq!(tap(&mut b, &mut a, B_ROW, 0), BrowserResult::OpenText(sp("grimoire/notes/n.md"), true));
         assert_eq!(tap(&mut b, &mut a, B_NEW_TEXT, 0), BrowserResult::NewText(Some(sp("grimoire/notes"))));
         let (path, bytes) = b.read_text(&sp("grimoire/notes/n.md"), 1 << 10).expect("it reads");
@@ -5238,8 +6219,8 @@ mod tests {
         assert_eq!(card_named(&mut b, "import").1, ["Open", "Set as home", "Cancel"]);
         // a template's card (a picture's: its copy into photos first, #146), and a folder's in templates
         assert!(b.go(sp("grimoire/templates")));
-        assert_eq!(card_named(&mut b, "Sub").1, ["Open", "Set as home", "Rename", "Delete", "Cancel"]);
-        assert_eq!(card_named(&mut b, "Grid.png").1, ["Use as photo", "Rename", "Delete", "Cancel"]);
+        assert_eq!(card_named(&mut b, "Sub").1, ["Open", "Set as home", "Rename", "Delete", "Select", "Cancel"]);
+        assert_eq!(card_named(&mut b, "Grid.png").1, ["Use as photo", "Rename", "Delete", "Select", "Cancel"]);
         assert_eq!(b.rename_begin(), Ok(b"Grid.png".to_vec()));
         assert_eq!(b.rename_to(b"Grid.png"), Ok(None), "Done with nothing typed renames nothing");
         for (bad, says) in [
@@ -5607,7 +6588,7 @@ mod tests {
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
         assert!(b.go(sp("grimoire/photos")));
         // (a photo's card: its copy into templates first, #146)
-        assert_eq!(card_named(&mut b, "beach.jpg").1, ["Use as template", "Rename", "Delete", "Cancel"]);
+        assert_eq!(card_named(&mut b, "beach.jpg").1, ["Use as template", "Rename", "Delete", "Select", "Cancel"]);
         b.draw(&mut a);
         assert!(b.point("card.trash").is_some() && b.point("card.delete").is_none());
         let card_rect = b.card_rect();
@@ -5672,7 +6653,7 @@ mod tests {
         assert!(b.has_card(0) && !b.has_card(1), "a page has no card");
         let (d, rows) = card_of(&mut b, 0);
         assert!(d.starts_with("beach.jpg, 3 KB, "), "its size is the photo's, not its record's: {d}");
-        assert_eq!(rows, ["Restore", "Cancel"]);
+        assert_eq!(rows, ["Restore", "Select", "Cancel"]);
         assert_eq!(b.restore_card(), Ok((Some("Restored to grimoire/photos.".to_string()), None)));
         assert_eq!(std::fs::read(format!("{ph}/beach.jpg")).unwrap().len(), 3000);
         // again, with a photo of that name come in meanwhile: " 2"
@@ -5714,7 +6695,7 @@ mod tests {
         }
         assert_eq!(b.row_label(&b.rows[0]), "Alpha");
         assert_eq!(b.row_label(&b.rows[1]), page, "its notebook is not in the Library: the entry's own name");
-        assert_eq!(card_of(&mut b, 0).1, ["Restore", "Cancel"]);
+        assert_eq!(card_of(&mut b, 0).1, ["Restore", "Select", "Cancel"]);
         assert_eq!(b.restore_card(), Ok((Some("Restored to School.".to_string()), Some(id.clone()))));
         for _ in 0..8 {
             b.work(2480, now_ms());
@@ -5850,10 +6831,10 @@ mod tests {
         let there = |p: &str| std::path::Path::new(p).exists();
         let up = |b: &Browser| b.card.as_ref().is_some_and(|c| c.confirm);
         for (folder, name, rows) in [
-            ("grimoire/photos", "Atlas", &["Open", "Import 1 picture as notebook", "Set as home", "Rename", "Delete", "Cancel"][..]),
-            ("grimoire/photos/Atlas", "p1.png", &["Use as template", "Use as photo", "Rename", "Delete", "Cancel"][..]),
-            ("grimoire/templates", "Grid.png", &["Use as photo", "Rename", "Delete", "Cancel"][..]),
-            ("grimoire/fonts", "Plain.ttf", &["Rename", "Delete", "Cancel"][..]),
+            ("grimoire/photos", "Atlas", &["Open", "Import 1 picture as notebook", "Set as home", "Rename", "Delete", "Select", "Cancel"][..]),
+            ("grimoire/photos/Atlas", "p1.png", &["Use as template", "Use as photo", "Rename", "Delete", "Select", "Cancel"][..]),
+            ("grimoire/templates", "Grid.png", &["Use as photo", "Rename", "Delete", "Select", "Cancel"][..]),
+            ("grimoire/fonts", "Plain.ttf", &["Rename", "Delete", "Select", "Cancel"][..]),
         ] {
             let item = format!("{base}/{folder}/{name}");
             let mut b = Browser::default();
@@ -5989,16 +6970,23 @@ mod tests {
             }
             canvas_free(&mut a.screen);
         }
-        assert_eq!(heights.into_iter().collect::<Vec<_>>(), [3, 4, 5, 6], "cards of three to six rows were asked");
+        assert_eq!(heights.into_iter().collect::<Vec<_>>(), [4, 5, 6, 7], "cards of four to seven rows were asked (Select, 2.4)");
         // (where it moves today: upright, for the cards of the first two rows of fonts and of a first row's picture,
         // which lie over the Library's place for it (a first row's folder no longer: Set as home, 2.2, puts its
-        // Delete a row lower); sideways, for a first row's font, whose card's Delete ends within the slop of it, and
-        // for a fifth row's picture with both copies, whose card is drawn above its row)
+        // Delete a row lower), and for an eighth row's picture with both copies, whose card is drawn above its row;
+        // sideways, for the cards drawn above their rows from the fifth and sixth rows, whose Delete lies over that
+        // place or within the slop of it since Select, 2.4, made each card a row taller)
         let today = [
             (1860, "grimoire/fonts", 0),
             (1860, "grimoire/fonts", 1),
             (1860, "grimoire/templates", 0),
-            (2480, "grimoire/photos/Birds", 4),
+            (1860, "grimoire/photos/Birds", 7),
+            (2480, "grimoire/fonts", 5),
+            (2480, "grimoire/templates", 4),
+            (2480, "grimoire/templates", 5),
+            (2480, "grimoire/photos", 4),
+            (2480, "grimoire/photos", 5),
+            (2480, "grimoire/photos/Birds", 5),
         ];
         assert_eq!(moved, today);
         // neither way fits (a screen too short for the sheet to move): where it was
@@ -6040,12 +7028,12 @@ mod tests {
         assert!(b.go(sp("documents/Pics")));
         assert_eq!(rows(&mut b, 0), ["Use as template", "Use as photo", "Cancel"]);
         assert!(b.go(sp("grimoire/templates")));
-        assert_eq!(rows(&mut b, 0), ["Use as photo", "Rename", "Delete", "Cancel"]);
+        assert_eq!(rows(&mut b, 0), ["Use as photo", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/photos")));
         assert_eq!(row_names(&b), ["Trip", "p.jpg"]);
-        assert_eq!(rows(&mut b, 1), ["Use as template", "Rename", "Delete", "Cancel"]);
+        assert_eq!(rows(&mut b, 1), ["Use as template", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/photos/Trip")));
-        assert_eq!(rows(&mut b, 0), ["Use as template", "Use as photo", "Rename", "Delete", "Cancel"]);
+        assert_eq!(rows(&mut b, 0), ["Use as template", "Use as photo", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/PDFs")));
         assert_eq!(rows(&mut b, 0), ["Cancel"]);
         for (to, want, own) in [(CopyTo::Templates, "Use as template", "grimoire/photos/Trip"), (CopyTo::Photos, "Use as photo", "grimoire/templates")] {
@@ -6095,7 +7083,7 @@ mod tests {
         assert_eq!(copy_request(st, &c.path, &c.stat.expect("listed"), CopyTo::Templates), Err(FsWriteErr::TooBig));
         assert_eq!(copy_refusal(CopyFail::of_request(FsWriteErr::TooBig), CopyTo::Templates), "Too big (over 16 MB).");
         assert!(b.go(sp("grimoire/templates")));
-        assert_eq!(rows(&mut b, "t.pdf"), ["Import as notebook", "Rename", "Delete", "Cancel"]);
+        assert_eq!(rows(&mut b, "t.pdf"), ["Import as notebook", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/PDFs")));
         assert_eq!(rows(&mut b, "m.pdf"), ["Cancel"]);
         let mut p = Browser::default();
@@ -6198,11 +7186,11 @@ mod tests {
         assert_eq!(std::fs::read(format!("{base}/fonts/Kindle.ttf")).unwrap(), b"no font at all");
         // inside grimoire/fonts: no copy of what is a font of it already, in the folder or one level down
         assert!(b.go(sp("grimoire/fonts")));
-        assert_eq!(card(&mut b, "own.ttf").1, ["Rename", "Delete", "Cancel"]);
+        assert_eq!(card(&mut b, "own.ttf").1, ["Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/fonts/Family")));
-        assert_eq!(card(&mut b, "in.otf").1, ["Rename", "Delete", "Cancel"]);
+        assert_eq!(card(&mut b, "in.otf").1, ["Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/fonts/Family/Deeper")));
-        assert_eq!(card(&mut b, "far.ttf").1, ["Add to fonts", "Rename", "Delete", "Cancel"]);
+        assert_eq!(card(&mut b, "far.ttf").1, ["Add to fonts", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.go(sp("grimoire/PDFs")));
         assert_eq!(card(&mut b, "odd.ttf").1, ["Cancel"]);
         // the card's file is checked again before the copy is asked: a font written again since its folder was
@@ -6366,7 +7354,7 @@ mod tests {
         }
         // inside Grimoire's folders the card keeps its Rename and Delete after it
         assert!(b.go(sp("grimoire/photos")));
-        assert_eq!(card_named(&mut b, "Trip").1, ["Open", "Set as home", "Rename", "Delete", "Cancel"]);
+        assert_eq!(card_named(&mut b, "Trip").1, ["Open", "Set as home", "Rename", "Delete", "Select", "Cancel"]);
         // a picker has no home, whatever it is told
         let mut p = Browser::default();
         assert!(p.open(PickSpec::import(), FilesPrefs { card: true, ..Default::default() }));
@@ -6512,7 +7500,7 @@ mod tests {
         assert!(b.home == files_home("grimoire/photos/Trip") && b.home_moved.is_none());
         // the home folder renamed
         b.open_card(row_of(&b, "Trip"));
-        assert_eq!(card_named(&mut b, "Trip").1, ["Open", "Reset home to Notebooks", "Rename", "Delete", "Cancel"]);
+        assert_eq!(card_named(&mut b, "Trip").1, ["Open", "Reset home to Notebooks", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.rename_begin().is_ok());
         assert_eq!(b.rename_to(b"Voyage"), Ok(Some(sp("grimoire/photos/Voyage"))));
         assert_eq!(b.home, files_home("grimoire/photos/Voyage"));
@@ -6525,7 +7513,7 @@ mod tests {
         // a folder home is in, renamed: the rest of home's path stays
         b.set_home(files_home("grimoire/photos/Voyage/Day 1"));
         b.open_card(row_of(&b, "Voyage"));
-        assert_eq!(card_named(&mut b, "Voyage").1, ["Open", "Set as home", "Rename", "Delete", "Cancel"]);
+        assert_eq!(card_named(&mut b, "Voyage").1, ["Open", "Set as home", "Rename", "Delete", "Select", "Cancel"]);
         assert!(b.rename_begin().is_ok());
         assert!(b.rename_to(b"Trip").is_ok());
         assert_eq!(b.home, files_home("grimoire/photos/Trip/Day 1"));
@@ -6708,5 +7696,354 @@ mod tests {
         assert!(b.open(PickSpec::place(), prefs));
         assert!(b.go(sp("Notes")));
         assert_eq!(goto_rows(&mut b), ["Home: Notebooks", "Import", "Trash", "All storage", "Document", "Notes", "Set as home", "Cancel"]);
+    }
+
+    // ---- selection (2.4, issue #481) ----
+
+    fn probe_of(b: &Browser, key: &str) -> String {
+        let mut out = String::new();
+        assert!(b.probe(2480, key, &mut out), "{key}");
+        out
+    }
+
+    // Only the rows Files may act on can be selected (issue #481): inside Grimoire's folders for the user's files, a
+    // file or folder whose card offers Rename and Delete (and Select); not a link, nothing in documents, nothing in a
+    // pick. A tap on another row says why, as its card does (#476). The header offers Select where a row can be
+    // selected; a card's Select begins with its row. Select all takes every row that can be, on every screen, and then
+    // reads Select none. The selection is kept across the screens, and ends with Done, Back, or another folder.
+    #[test]
+    fn only_the_rows_files_may_act_on_are_selected() {
+        let (base, _g) = storage("select");
+        let ph = format!("{base}/grimoire/photos");
+        std::fs::create_dir_all(format!("{ph}/Trip")).unwrap();
+        for k in 0..20 {
+            std::fs::write(format!("{ph}/p{k:02}.jpg"), b"jpg").unwrap();
+        }
+        std::os::unix::fs::symlink("p00.jpg", format!("{ph}/link.jpg")).unwrap();
+        std::fs::create_dir_all(format!("{base}/documents")).unwrap();
+        std::fs::write(format!("{base}/documents/a.pdf"), b"%PDF-1.4\n").unwrap();
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, show: 1, ..Default::default() }));
+        // documents: nothing to select, so no Select in the header
+        assert!(b.go(sp("documents")));
+        b.draw(&mut a);
+        assert!(b.point("select").is_none() && !b.any_selectable());
+        assert_eq!(card_named(&mut b, "a.pdf").1, ["Import as notebook", "Use as template", "Cancel"]);
+        b.card = None;
+        // grimoire/photos: Select in the header, and on each card; a card's Select begins with its row
+        assert!(b.go(sp("grimoire/photos")));
+        b.draw(&mut a);
+        assert!(b.point("select").is_some() && b.point("newtext").is_some());
+        let (_, rows) = card_named(&mut b, "p03.jpg");
+        assert_eq!(rows, ["Use as template", "Rename", "Delete", "Select", "Cancel"]);
+        b.draw(&mut a);
+        let sel = b.point("card.select").expect("the card's Select");
+        tap_at(&mut b, &mut a, sel, now_ms(), 0);
+        assert!(b.selecting() && b.card.is_none());
+        assert_eq!(probe_of(&b, "selected.names"), "p03.jpg");
+        // while selecting: no Select, no New text note, no "..."; Back is drawn even at home, and leaves the selection
+        assert!(b.point("select").is_none() && b.point("newtext").is_none() && b.point("more.1").is_none());
+        assert_eq!(probe_of(&b, "bar"), "1 selected|Select all|Delete|Done");
+        let per = b.per_page(a.h);
+        let marks = probe_of(&b, "marks");
+        assert_eq!(marks.len(), per);
+        assert!(marks.starts_with("o-ooox") && marks.chars().all(|m| "ox-".contains(m)), "{marks}");
+        // a tap on a row selects it, again lets it go: the row and the bar refreshed alone
+        let p05 = b.point("item.p05.jpg").expect("p05 on screen");
+        app_flush(&mut a);
+        tap_at(&mut b, &mut a, p05, now_ms(), 0);
+        assert_eq!(probe_of(&b, "selected.names"), "p03.jpg|p05.jpg");
+        assert!(a.dirty.y >= b.path_bar.y - u(10.0) && a.dirty.y + a.dirty.h < a.h - u(170.0), "the bar down to the row: {:?}", a.dirty);
+        app_flush(&mut a);
+        tap_at(&mut b, &mut a, p05, now_ms(), 0);
+        assert_eq!(probe_of(&b, "selected.names"), "p03.jpg");
+        // a hold is a tap: no card while selecting
+        let tr_ = b.point("item.Trip").expect("Trip");
+        let ev = |type_| InEvent { type_, x: tr_.0, y: tr_.1, ..Default::default() };
+        b.pointer(&mut a, 0, &ev(InType::TouchDown), true);
+        b.pressed_at = now_ms().wrapping_sub(HOLD_MS + 10);
+        assert!(!b.hold_check(&mut a, now_ms()) && b.card.is_none());
+        b.pointer(&mut a, 2, &ev(InType::TouchUp), true);
+        assert_eq!(probe_of(&b, "selected.names"), "Trip|p03.jpg", "the folder is selected, not entered");
+        assert_eq!(b.at, Some(sp("grimoire/photos")));
+        // the link is listed (Show all) and cannot be selected: its tap says why
+        let link = row_of(&b, "link.jpg");
+        assert_eq!(b.select_toggle(link), Err(Some("Files does not delete a link.")));
+        // the selection is kept across the screens; Select all takes every row that can be, on all of them
+        b.turn(true, a.h);
+        b.draw(&mut a);
+        let last = row_of(&b, "p19.jpg");
+        assert_eq!(b.select_toggle(last), Ok(true));
+        b.turn(false, a.h);
+        assert_eq!(b.selected_count(), 3);
+        b.select_all_or_none();
+        assert_eq!(b.selected_count(), 21, "Trip and the 20 photos, not the link");
+        b.draw(&mut a);
+        assert_eq!(probe_of(&b, "bar"), "21 selected|Select none|Delete|Done");
+        b.select_all_or_none();
+        assert_eq!(b.selected_count(), 0);
+        b.draw(&mut a);
+        assert_eq!(probe_of(&b, "bar"), "0 selected|Select all|[Delete]|Done");
+        assert!(b.point("sel.delete").is_none(), "nothing selected: no Delete");
+        // Done ends it; Back too; and another folder
+        let done = b.point("sel.done").unwrap();
+        tap_at(&mut b, &mut a, done, now_ms(), 0);
+        assert!(!b.selecting());
+        b.select_begin(Some(row_of(&b, "p01.jpg")));
+        assert!(b.back(&mut a) && !b.selecting() && b.at == Some(sp("grimoire/photos")), "Back leaves the selection first");
+        b.select_begin(Some(row_of(&b, "p01.jpg")));
+        assert!(b.go(sp("grimoire/photos/Trip")) && !b.selecting());
+        // documents: a row that cannot be selected says what its card says
+        assert!(b.go(sp("documents")));
+        b.select_begin(None);
+        assert_eq!(b.select_toggle(0), Err(Some("Files deletes only inside Grimoire's folders for your files.")));
+        // a pick never selects
+        let mut p = Browser::default();
+        assert!(p.open_pick(PickSpec::import()));
+        assert!(p.go(sp("grimoire/photos")));
+        p.select_begin(None);
+        assert!(!p.selecting() && !p.rows.iter().any(|r| p.selectable(r)));
+        canvas_free(&mut a.screen);
+    }
+
+    // Delete on several (issue #481): one question for all of them ("Delete 4 items?"), then each item through the
+    // card's own path, one after another, a slice a tick (one item each here): what an import holds stays, as does an
+    // item changed since it was selected and a font Settings names; the rest go to the trash. One toast with how many
+    // went and why the others did not, by count; the log has counts only. The folder is read again (an item changed),
+    // the selection ends.
+    #[test]
+    fn delete_several_counts_what_stayed_and_why() {
+        let (base, _g) = storage("seldelete");
+        let ph = format!("{base}/grimoire/photos");
+        std::fs::create_dir_all(format!("{ph}/Album")).unwrap();
+        std::fs::create_dir_all(format!("{ph}/Trip")).unwrap();
+        for n in ["a.jpg", "b.jpg", "c.jpg"] {
+            std::fs::write(format!("{ph}/{n}"), b"jpg").unwrap();
+        }
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        assert!(b.go(sp("grimoire/photos")));
+        // (the rows on screen have their stats, as the ticks read them: Select all keeps each one's)
+        for _ in 0..16 {
+            b.work(2480, now_ms());
+        }
+        b.select_begin(None);
+        b.select_all_or_none();
+        assert_eq!(probe_of(&b, "selected.names"), "Album|Trip|a.jpg|b.jpg|c.jpg");
+        // the question: how many, and where they go; nothing moved yet
+        b.draw(&mut a);
+        let del = b.point("sel.delete").expect("Delete");
+        tap_at(&mut b, &mut a, del, now_ms(), 0);
+        assert_eq!(probe_of(&b, "card"), "delete");
+        let c = b.card.clone().unwrap();
+        let (title, rows) = b.card_lines(&c);
+        assert_eq!(title, "Delete 5 items?");
+        assert_eq!(rows.iter().map(|r| r.3.as_str()).collect::<Vec<_>>(), ["Delete (moves them to grimoire/trash)", "Keep them"]);
+        assert_eq!(names_in(&ph).len(), 5);
+        // Keep them: nothing moved, still selected
+        b.card = None;
+        assert_eq!(b.selected_count(), 5);
+        // meanwhile: an import holds Album, c.jpg is replaced, and Trip holds the font Settings names (by its folder)
+        crate::bgjob::bg_test_hold(true);
+        bg_queue(BgKind::ImportFolder, None, Some("grimoire/photos/Album"), 0.0, false);
+        std::fs::write(format!("{ph}/c.jpg"), b"another picture").unwrap();
+        b.fonts_named = ["Trip/Mine.ttf".to_string(), String::new()];
+        std::fs::create_dir_all(format!("{base}/grimoire/fonts/Trip")).unwrap();
+        std::fs::write(format!("{base}/grimoire/fonts/Trip/Mine.ttf"), b"ttf").unwrap();
+        // (a font in use in this folder's terms: Trip here is not grimoire/fonts/Trip, so it goes)
+        assert!(b.batch_begin(BatchAct::Trash));
+        assert!(b.card.is_none() && probe_of(&b, "batch") == "1");
+        let mut steps = 0;
+        while !b.batch_step(0) {
+            steps += 1;
+            assert_eq!(b.batch.as_ref().unwrap().next, steps, "one item a slice");
+        }
+        assert_eq!(steps, 4);
+        let said = b.batch_end();
+        crate::bgjob::bg_test_hold(false);
+        assert_eq!(said, "Moved 3 of 5 items to grimoire/trash. 1 is in use by an import. 1 changed since it was listed.");
+        assert!(!b.selecting() && b.batch.is_none());
+        b.list_now();
+        assert_eq!(row_names(&b), ["Album", "c.jpg"]);
+        assert_eq!(names_in(&format!("{base}/grimoire/trash")).iter().filter(|n| n.starts_with("files-")).count(), 3);
+        // a font in use, in grimoire/fonts: it stays, and the others go; no item changed, so the rows follow at once
+        let fo = format!("{base}/grimoire/fonts");
+        std::fs::write(format!("{fo}/Other.ttf"), b"ttf").unwrap();
+        assert!(b.go(sp("grimoire/fonts")));
+        b.select_begin(None);
+        b.select_all_or_none();
+        assert_eq!(probe_of(&b, "selected.names"), "Trip|Other.ttf");
+        assert!(b.batch_begin(BatchAct::Trash));
+        while !b.batch_step(0) {}
+        assert_eq!(b.batch_end(), "Moved 1 of 2 items to grimoire/trash. 1 is a font in use.");
+        assert_eq!(row_names(&b), ["Trip"], "the rows follow without reading the folder again");
+        // all of them: one line; one item: what its card says
+        assert!(b.go(sp("grimoire/photos")));
+        b.select_begin(None);
+        b.select_all_or_none();
+        b.draw(&mut a);
+        assert!(b.batch_begin(BatchAct::Trash));
+        while !b.batch_step(0) {}
+        assert_eq!(b.batch_end(), "Moved 2 items to grimoire/trash");
+        std::fs::write(format!("{ph}/d.jpg"), b"jpg").unwrap();
+        b.relist(now_ms());
+        b.select_begin(Some(row_of(&b, "d.jpg")));
+        assert!(b.batch_begin(BatchAct::Trash));
+        assert!(b.batch_step(BATCH_SLICE_MS));
+        assert_eq!(b.batch_end(), "Moved to grimoire/trash");
+        canvas_free(&mut a.screen);
+    }
+
+    // The toasts of a batch (issue #481): one item says what its card would have; several, how many went, then one
+    // sentence for each reason others did not, counts only.
+    #[test]
+    fn a_batchs_toast_counts_and_never_names() {
+        i18n_set("en");
+        let t = |done, busy, changed, in_use, failed| Tally { done, busy, changed, in_use, failed, nothing: 0 };
+        let tr_ = "grimoire/trash";
+        assert_eq!(Browser::batch_said(BatchAct::Trash, 1, &t(0, 1, 0, 0, 0), Some("Importing now."), None, tr_), "Importing now.");
+        assert_eq!(Browser::batch_said(BatchAct::Trash, 1, &t(1, 0, 0, 0, 0), None, None, tr_), "Moved to grimoire/trash");
+        assert_eq!(Browser::batch_said(BatchAct::Trash, 7, &t(7, 0, 0, 0, 0), None, None, tr_), "Moved 7 items to grimoire/trash");
+        assert_eq!(
+            Browser::batch_said(BatchAct::Trash, 9, &t(0, 2, 3, 1, 3), None, None, tr_),
+            "Moved 0 of 9 items to grimoire/trash. 2 are in use by an import. 3 changed since they were listed. 1 is a font in use. 3 could not be moved."
+        );
+        assert_eq!(Browser::batch_said(BatchAct::Restore, 1, &t(1, 0, 0, 0, 0), None, Some("grimoire/photos"), tr_), "Restored to grimoire/photos.");
+        assert_eq!(Browser::batch_said(BatchAct::Restore, 3, &t(3, 0, 0, 0, 0), None, Some("School"), tr_), "Restored 3 items.");
+        assert_eq!(Browser::batch_said(BatchAct::Restore, 3, &t(2, 0, 0, 0, 1), None, None, tr_), "Restored 2 of 3 items. 1 could not be restored.");
+        let nothing = Tally { nothing: 1, ..Default::default() };
+        assert_eq!(Browser::batch_said(BatchAct::Restore, 1, &nothing, None, None, tr_), "");
+    }
+
+    // In the Trash place (issue #481): every entry can be selected (Empty trash deletes any it lists), Restore is
+    // offered when every entry selected is one a card restores (not a page), and puts them back at once, a notebook
+    // told to the host; Delete for good asks first, with how many and their size, then asks Empty trash's job for
+    // those entries alone, and the selection ends.
+    #[test]
+    fn the_trash_restores_several_and_deletes_some_for_good() {
+        let (base, _g) = storage("seltrash");
+        let ph = format!("{base}/grimoire/photos");
+        std::fs::create_dir_all(&ph).unwrap();
+        std::fs::create_dir_all(format!("{base}/grimoire/trash")).unwrap();
+        std::fs::write(format!("{ph}/beach.jpg"), vec![b'b'; 3000]).unwrap();
+        std::fs::write(format!("{ph}/hill.jpg"), vec![b'h'; 2000]).unwrap();
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Gamma", "", PAPER_BLANK, &mut nb), 0);
+        let id = nb.id.as_str().to_string();
+        assert_eq!(store_delete(&id), 0);
+        std::fs::write(format!("{base}/grimoire/trash/{id}-p3-1790000500"), vec![b'p'; 1024]).unwrap();
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        assert!(b.go(sp("grimoire/photos")));
+        b.select_begin(None);
+        b.select_all_or_none();
+        assert!(b.batch_begin(BatchAct::Trash));
+        while !b.batch_step(BATCH_SLICE_MS) {}
+        assert_eq!(b.batch_end(), "Moved 2 items to grimoire/trash");
+        assert!(b.go(sp("grimoire/trash")));
+        for _ in 0..16 {
+            b.work(2480, now_ms());
+        }
+        assert_eq!(b.rows.len(), 4);
+        b.select_begin(None);
+        b.select_all_or_none();
+        assert_eq!(b.selected_count(), 4, "every entry, the page too");
+        b.draw(&mut a);
+        assert_eq!(probe_of(&b, "bar"), "4 selected|Select none|[Restore]|Delete for good|Done", "a page cannot be restored");
+        let page = b.rows.iter().position(|r| r.trash.as_ref().is_some_and(|t| t.kind == TrashKind::Page)).unwrap();
+        assert_eq!(b.select_toggle(page), Ok(false));
+        b.draw(&mut a);
+        assert_eq!(probe_of(&b, "bar"), "3 selected|Select all|Restore|Delete for good|Done");
+        let restore = b.point("sel.restore").expect("Restore");
+        let r = tap_at(&mut b, &mut a, restore, now_ms(), 0);
+        assert_eq!(r, BrowserResult::NotebookBack(id.clone()), "the host reads the Library again");
+        assert!(!b.selecting());
+        assert_eq!(b.rows.len(), 1, "the page alone is left");
+        assert_eq!(std::fs::read(format!("{ph}/beach.jpg")).unwrap().len(), 3000);
+        assert_eq!(std::fs::read(format!("{ph}/hill.jpg")).unwrap().len(), 2000);
+        assert!(std::path::Path::new(&format!("{base}/grimoire/notebooks/{id}")).is_dir());
+        // Delete for good: its question says how many and how much, then the job is asked for that entry alone
+        for _ in 0..16 {
+            b.work(2480, now_ms());
+        }
+        b.select_begin(Some(0));
+        b.draw(&mut a);
+        let purge = b.point("sel.purge").expect("Delete for good");
+        tap_at(&mut b, &mut a, purge, now_ms(), 0);
+        assert_eq!(probe_of(&b, "card"), "purge");
+        assert_eq!(probe_of(&b, "card.details"), "Delete for good?");
+        assert_eq!(probe_of(&b, "card.text"), "1 entry (1 KB) will be deleted for good.");
+        assert_eq!(probe_of(&b, "card.rows"), "Delete for good|Cancel");
+        crate::bgjob::bg_test_hold(true);
+        assert!(b.sel_purge_confirm());
+        assert!(!b.selecting() && bg_kind_count(BgKind::EmptyTrash) == 1);
+        b.draw(&mut a);
+        assert!(b.point("select").is_none(), "nothing to select while the job is at work");
+        crate::bgjob::bg_test_hold(false);
+        canvas_free(&mut a.screen);
+    }
+
+    // The selection bar and the marks fit (issue #481): upright and sideways, in the Trash place (its four chips) and
+    // elsewhere, every chip inside the bar and clear of the next, the count with room of its own; a row's check box
+    // inside its row, a tile's inside its tile.
+    #[test]
+    fn the_selection_bar_and_its_marks_fit() {
+        let (base, _g) = storage("selfit");
+        let ph = format!("{base}/grimoire/photos");
+        std::fs::create_dir_all(&ph).unwrap();
+        std::fs::create_dir_all(format!("{base}/grimoire/trash/files-20261201-000000-0001")).unwrap();
+        std::fs::write(format!("{ph}/beach.jpg"), b"jpg").unwrap();
+        i18n_set("en");
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        for (w, h) in [(1860, 2480), (2480, 1860)] {
+            let mut a = App { w, h, dpi: 300.0, ..Default::default() };
+            assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+            for (folder, chips) in [("grimoire/photos", 3), ("grimoire/trash", 4)] {
+                for view in [0, 1] {
+                    let mut b = Browser::default();
+                    assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+                    b.set_view(view);
+                    assert!(b.go(sp(folder)));
+                    for _ in 0..16 {
+                        b.work(h, now_ms());
+                    }
+                    b.select_begin(Some(0));
+                    b.draw(&mut a);
+                    let at = format!("{w}x{h} {folder} view {view}");
+                    let bar: Vec<Rect> = b.hits.h.iter().filter(|x| (B_SEL_ALL..=B_SEL_DONE).contains(&x.id)).map(|x| x.r).collect();
+                    assert_eq!(b.sel_drawn.len(), chips + 1, "{at}: {:?}", b.sel_drawn);
+                    assert!(bar.iter().all(|r| rect_contains_rect(b.path_bar, *r)), "{at}");
+                    for (i, r) in bar.iter().enumerate() {
+                        assert!(bar.iter().skip(i + 1).all(|q| !rect_overlaps(*r, *q)), "{at}");
+                    }
+                    let first = bar.iter().map(|r| r.x).min().unwrap();
+                    assert!(first - b.path_bar.x >= font_measure(FontFace::Bold, ui_small_size(), "1 selected"), "{at}: the count's room");
+                    assert_eq!(probe_of(&b, "marks").chars().next(), Some('x'), "{at}");
+                }
+            }
+            canvas_free(&mut a.screen);
+        }
     }
 }
