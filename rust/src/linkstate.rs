@@ -623,6 +623,12 @@ impl LinkState {
         self.card.is_some()
     }
 
+    /// Whether the card is announced and answers card probes (section 4.1): while it is open and pairs, before P1 or
+    /// before the reveal. Once the numbers are compared, or the attempt ended, this card takes no other computer.
+    pub fn card_announcing(&self) -> bool {
+        self.card.as_ref().is_some_and(|c| matches!(c.attempt, Attempt::None | Attempt::Begun(_)))
+    }
+
     /// The attempt ends without a pairing: its secrets are erased, the card says why.
     fn attempt_end(&mut self, why: PairFailure) {
         let Some(card) = self.card.as_mut() else { return };

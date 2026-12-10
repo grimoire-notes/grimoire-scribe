@@ -831,7 +831,7 @@ pub(crate) fn udp_wanted() -> bool {
 
 /// The card announcement (section 4.1), Some only while the card is open.
 pub(crate) fn announcement(port: u16) -> Option<Vec<u8>> {
-    with(|l| l.st.card_is_open().then(|| crate::linkwire::announcement(l.st.name(), port)))
+    with(|l| l.st.card_announcing().then(|| crate::linkwire::announcement(l.st.name(), port)))
 }
 
 /// The answer to a find probe from a paired computer (section 4.2), past linkfind's budgets: None for a probe that
@@ -1619,6 +1619,28 @@ mod tests {
         let m = c.started(&a, &nc, &e_c).expect("keys");
         plain_route("/link/v2/session/confirm", m.as_bytes(), now).expect("confirm");
         with(|l| l.st.peer_session(&PeerId(c.peer_id))).expect("a session")
+    }
+
+    // The card is announced, and answers card probes, while it is open and takes a computer: before P1 and before the
+    // reveal, not while the numbers are compared nor after the attempt ended.
+    #[test]
+    fn the_card_is_announced_only_while_it_takes_a_computer() {
+        let _g = ready();
+        assert!(announcement(8765).is_none(), "no card");
+        pair_card_open(1000).expect("the card opens");
+        assert!(announcement(8765).is_some_and(|a| a.starts_with(b"GRIMOIRE-LINK-CARD/2 ")));
+        let mut c = Computer::new("Laptop");
+        let a = plain_route("/link/v2/pair/begin", c.begin().as_bytes(), 1100).expect("P1");
+        assert!(announcement(8765).is_some(), "begun");
+        let m = c.reveal(&a).expect("P3");
+        plain_route("/link/v2/pair/reveal", m.as_bytes(), 1200).expect("compare");
+        assert!(announcement(8765).is_none(), "comparing");
+        pair_cancel();
+        assert!(announcement(8765).is_none(), "ended");
+        pair_card_close();
+        pair_card_open(5000).expect("a new card");
+        assert!(announcement(8765).is_some(), "a new card takes a computer");
+        pair_card_close();
     }
 
     #[test]

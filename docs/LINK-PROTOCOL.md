@@ -223,7 +223,8 @@ GRIMOIRE-LINK-CARD/2 {"v":2,"name":"<the Kindle's name>","port":<the HTTP port>}
 answers a **card probe** from any address with the same text, unicast to the probe's source. A card probe is
 exactly 256 bytes: `GRIMOIRE-LINK-PROBE/2` followed by 235 spaces. A probe of any other length or content is
 ignored, so an answer is never larger than the probe that asked. The Kindle answers at most 4 card probes a
-second in all and 1 a second per source address. Outside the card it sends neither and ignores card probes.
+second in all and 1 a second per source address. Outside the card it sends neither and ignores card probes, and
+so it does once the card's attempt reached the comparison or ended (that card takes no other computer).
 
 The local network learns, while the card is open: that a Grimoire device with this name is at this address and
 port and is pairing now. A host that spoofs an announcement can at most offer itself as a pairing target; the
@@ -1488,7 +1489,8 @@ pub(crate) fn pairing_window(open: bool);
 /// Whether the UDP socket on 47823 should be open: the row on, the Kindle awake, the build able. The socket is
 /// non-blocking and polled by the main loop beside the server's (no thread).
 pub(crate) fn udp_wanted() -> bool;
-/// The card announcement (section 4.1), Some only while the card is open.
+/// The card announcement (section 4.1), Some only while the card is open and its attempt has not reached the
+/// comparison (none yet, or P1 answered).
 pub(crate) fn announcement(port: u16) -> Option<Vec<u8>>;
 /// The answer to a datagram that came to 47823 from `from`, to be sent to its source: a card probe while the card
 /// is open, or a find probe from a paired computer (section 4.2). None for anything else, the 2.4 probe included.

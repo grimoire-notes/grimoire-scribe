@@ -137,10 +137,12 @@ pub(crate) fn pairing_window(open: bool) {
     });
 }
 
-/// Whether announcements go out now (the pairing card's window is open): the scenarios' `linkui.link.announcing`.
+/// Whether announcements go out now (the pairing card's window is open and its attempt still takes a computer):
+/// the scenarios' `linkui.link.announcing`.
 #[cfg(feature = "sim")]
 pub(crate) fn announcing() -> bool {
-    with(|f| f.window)
+    let (window, port) = with(|f| (f.window, f.port));
+    window && announcement(port).is_some()
 }
 
 /// One pass of the main loop while the server runs (httpd_poll): the socket opened if it is due, datagrams answered,
