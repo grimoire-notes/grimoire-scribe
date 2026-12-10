@@ -397,6 +397,9 @@ struct State {
     served: i32,
     /// HTTPD_SHARE, HTTPD_LIVE: who keeps the server up
     owners: u32,
+    /// HTTPD_LIVE is held for a paired computer's Live view alone (httpd_live_for_link), not Share's: only requests
+    /// with the link's token, from its address, reach anything outside /link/ then
+    live_for_link: bool,
     live_pairings: i32,
     live_keys: LiveKeys,
     /// the request being answered is a HEAD
@@ -450,6 +453,7 @@ impl Default for State {
             post: false,
             link_live: None,
             quiet_from: None,
+            live_for_link: false,
         }
     }
 }
@@ -583,8 +587,22 @@ pub fn httpd_acquire(owner: u32, port: i32, dpi: f32, gothic: bool) -> i32 {
         let token = crate::upload::new_token();
         with(|s| s.token = token);
     }
-    with(|s| s.owners |= owner);
+    with(|s| {
+        s.owners |= owner;
+        // (Share's Live view, from its screen: Share's own rules, its card and codes)
+        if owner & HTTPD_LIVE != 0 {
+            s.live_for_link = false;
+        }
+    });
     0
+}
+
+/// HTTPD_LIVE was just taken for a paired computer's Live view (true), with no Share screen asking for it (app.rs's
+/// link Live view start): until Share's Live view takes it (false, or its httpd_acquire), or it is released, a request
+/// outside /link/ is answered only when it carries the link's token from its address (section 11 of
+/// docs/LINK-PROTOCOL.md).
+pub fn httpd_live_for_link(on: bool) {
+    with(|s| s.live_for_link = on);
 }
 
 /// The style changed while the server may be up (Live view keeps it up across screens): the pages
@@ -619,6 +637,7 @@ pub fn httpd_release(owner: u32) {
         if owner & HTTPD_LIVE != 0 {
             s.live_keys = LiveKeys::default();
             s.link_live = None;
+            s.live_for_link = false;
         }
         s.owners == 0
     });
@@ -3478,6 +3497,11 @@ fn handle_request(c: usize) {
     if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 {
         return respond_text(404, "not found");
     }
+    // Live view runs for a paired computer alone (no Share screen, no Share Live view): only that computer's requests,
+    // with its token from its address, reach Live view's page and streams; nothing else is there to reach.
+    if owners() & HTTPD_SHARE == 0 && with(|s| s.live_for_link) && !link_live_here() {
+        return respond_text(404, "not found");
+    }
     let head = method == b"HEAD";
     with(|s| s.head = head);
     if method == b"POST" && path == b"/live/key" {
@@ -4603,6 +4627,15 @@ mod tests {
         assert!(get(HTTPD_LINK, "/link/manifest").starts_with(b"HTTP/1.0 403 "), "the link's own: the 2.4 form refused");
         assert!(get(HTTPD_LINK | HTTPD_LIVE, "/live").starts_with(b"HTTP/1.0 200 "), "Live view's own while it runs");
         assert!(get(HTTPD_LINK | HTTPD_SHARE, "/icon.svg").starts_with(b"HTTP/1.0 200 "), "Share's while it is open");
+        // Live view for a paired computer alone: nothing outside /link/ without its token, from its address
+        httpd_live_for_link(true);
+        for path in ["/live", "/live/stream", "/icon.svg", "/font/a.woff2", "/"] {
+            let out = get(HTTPD_LINK | HTTPD_LIVE, path);
+            assert!(out.starts_with(b"HTTP/1.0 404 "), "{path}: {}", String::from_utf8_lossy(&out));
+        }
+        assert!(get(HTTPD_LINK | HTTPD_LIVE | HTTPD_SHARE, "/icon.svg").starts_with(b"HTTP/1.0 200 "), "Share open");
+        httpd_live_for_link(false);
+        assert!(get(HTTPD_LINK | HTTPD_LIVE, "/live").starts_with(b"HTTP/1.0 200 "), "Share's Live view");
         state_reset();
     }
 
@@ -4933,6 +4966,22 @@ mod tests {
         assert_eq!(tok.len(), PAIR_TOKEN_LEN);
         assert_eq!(scopes(&shared), PAIR_LIVE, "Share's session stays");
         assert_eq!(scopes(&tok), PAIR_LIVE, "from the address it was issued to");
+        // (Live view for this computer alone: its token from its address passes the gate, nothing else does)
+        with(|s| {
+            s.owners = HTTPD_LINK | HTTPD_LIVE;
+            s.live_for_link = true;
+        });
+        at(&tok);
+        handle_request(0);
+        assert!(!with(|s| s.cl[0].out.data.starts_with(b"HTTP/1.0 404 ")), "its token passes");
+        at(&shared);
+        handle_request(0);
+        assert!(with(|s| s.cl[0].out.data.starts_with(b"HTTP/1.0 404 ")), "Share's session does not, Share being shut");
+        with(|s| {
+            s.owners = 0;
+            s.live_for_link = false;
+            buf_free(&mut s.cl[0].out);
+        });
         at(&tok);
         assert_eq!(share_scopes(), 0, "not one of Share's");
         with(|s| s.link_live.as_mut().expect("issued").ip = Ipv4Addr::new(10, 9, 9, 9));

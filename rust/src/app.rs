@@ -1871,6 +1871,7 @@ fn live_push_screen(a: &mut App, r: Rect) {
 pub fn live_view_open(a: &mut App) {
     // (Share's Live view from here on, even when a paired computer turned the streams on: the link no longer stops it)
     crate::link::live_shared();
+    crate::httpd::httpd_live_for_link(false);
     if !live_on() && !live_stream_start(a) {
         // TRANSLATORS: a toast: Live view could not start (no memory for its copy of the screen,
         // or the server's port is taken).
@@ -2573,7 +2574,12 @@ fn link_tick(a: &mut App, now: u32) {
     // or by the computer's stop (link::live_tick decides; Share's own Live view is never stopped by it).
     match crate::link::live_tick(live_on(), crate::live::live_link_viewers(), now) {
         crate::link::LiveAsk::Start => {
-            if live_on() || live_stream_start(a) {
+            let fresh = !live_on();
+            if !fresh || live_stream_start(a) {
+                if fresh {
+                    // (for the paired computer alone: only its token, from its address, reaches the server's pages)
+                    crate::httpd::httpd_live_for_link(true);
+                }
                 // The frame starts empty: the screen is drawn once so the first viewer sees it, not black. (Share's
                 // own start needs none: the Share screen redraws under its card.)
                 app_invalidate_all(a, RefreshMode::Ui);

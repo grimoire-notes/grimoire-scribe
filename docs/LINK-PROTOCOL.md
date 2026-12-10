@@ -1048,10 +1048,10 @@ The HTTP server, whenever the link keeps it up:
   not all in; a request whose body came whole closes once its answer is out.
 - When every connection slot is taken, a connection that sent nothing yet is closed for the new one, else the
   oldest one dropping what follows an answer, else the oldest one still reading its head.
-- When only the link holds the server (Share's screen is closed), a path outside `/link/` answers `404` straight
-  after the request line, so that no other parser is reachable from the network. The one exception is Share's
-  Live view routes while a link Live view token is live, and then only for requests that carry that token from its
-  address.
+- When only the link holds the server (Share's screen is closed, and Live view, if it runs, was started for a
+  paired computer rather than from Share), a path outside `/link/` answers `404` straight after the request line,
+  so that no other parser is reachable from the network. The one exception is Share's Live view routes while a
+  link Live view token is live, and then only for requests that carry that token from its address.
 
 ## 12. Primitives and crates
 
