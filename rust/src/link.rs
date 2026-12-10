@@ -6,7 +6,7 @@
 //! speaks to (section 14 of the protocol): it keeps that state for the process behind one lock, reads and writes
 //! the peers file in Grimoire's own folder (userfonts::own_state_folder, never the storage a computer reads over
 //! USB), and adds what is the app's: the row, sleep, the PDF a computer offers and the question about it, the
-//! question before a computer may watch, the watching mark, and the notices. The server side is httpd.rs and
+//! question before a computer may watch, who watches, and the notices. The server side is httpd.rs and
 //! linkhttp.rs (`/link/v2/*`), the UDP socket linkfind.rs; neither keeps a key.
 //!
 //! All of it runs on the main thread. Nothing here logs a number, a key, a random, a MAC, a tag, a token, a session
@@ -131,7 +131,7 @@ pub enum LiveAsk {
     Nothing,
     /// start Live view's streams (no Share screen)
     Start,
-    /// stop them (the computer let go, the mark's Stop, or no link viewer for 8 s); Share's own viewers keep it on
+    /// stop them (the computer let go, its token went, or no link viewer for 8 s); Share's own viewers keep it on
     Stop,
 }
 
@@ -200,7 +200,8 @@ struct Link {
     live_end: Option<(SessionTag, LiveStep)>,
     live_mode: LiveMode,
     live_seen: u32,
-    /// the computer watching through the link (its token was issued), for the mark
+    /// the computer watching through the link (its token was issued): its session does not idle out meanwhile, and
+    /// httpd's token is good only while it is this one
     watcher: Option<(PeerId, SessionTag)>,
     notices: Vec<LinkNotice>,
     /// pairings of 2.4 were dropped at this start (the row's one-time note)
@@ -712,20 +713,29 @@ fn live_expire(l: &mut Link, now: u32) {
     }
 }
 
-/// The computer watching through the link, for the watching mark (with its Stop), drawn over menus too.
-pub fn link_watcher() -> Option<(PeerId, String)> {
-    with(|l| l.watcher.map(|(p, _)| (p, l.st.peer_name(&p).unwrap_or_default())))
-}
-
-/// The mark's Stop: ends the link's Live view (token and viewers) now.
-pub fn link_watch_stop() {
+/// The link's token went (httpd: not used in time, or its session ended): nobody watches through the link now, and
+/// Live view stops on the next tick unless Share's own viewers watch (live_tick).
+pub(crate) fn watch_ended() {
     with(|l| {
         l.watcher = None;
         if l.live_mode == LiveMode::Wanted {
             l.live_mode = LiveMode::Off;
         }
     });
-    qlog!("link: the watching mark's Stop");
+}
+
+/// Stop on Share's Live view card (share.rs), which turns Live view off at once, viewers and all: a computer watching
+/// through the link is no longer counted as watching, the link does not start the streams again, and a yes the
+/// computer has not spent yet goes too, so its next live/start asks the Kindle's user again. A question not answered
+/// yet stays. httpd_link_live_end takes the token and the link's viewers.
+pub fn live_stop_on_kindle() {
+    with(|l| {
+        l.watcher = None;
+        l.live_mode = LiveMode::Off;
+        if l.live_q.as_ref().is_some_and(|q| q.answer == Some(true)) {
+            l.live_q = None;
+        }
+    });
 }
 
 pub fn take_notice() -> Option<LinkNotice> {
@@ -1128,7 +1138,7 @@ pub fn live_tick(live_on: bool, link_viewers: i32, now_ms: u32) -> LiveAsk {
         let active = l.enabled && !l.asleep;
         match l.live_mode {
             LiveMode::Off => {
-                // (no Live view runs at all, Share's included: nobody watches, so the watching mark goes)
+                // (no Live view runs at all, Share's included: nobody watches)
                 if !live_on {
                     l.watcher = None;
                 }
@@ -1571,7 +1581,8 @@ pub fn sim_link(verb: &str, rest: &str) -> bool {
 
 /// The scenarios' keys for the link's side (docs/SIM.md): `link.begins`, `link.answers`, `link.peers` (the paired
 /// computers' names), `link.name` (the name the link announces), `link.announcing`, `link.number` (the number the
-/// newest computer computed, as "123 456"), `link.state` (the computer's last answer), `link.active`.
+/// newest computer computed, as "123 456"), `link.state` (the computer's last answer), `link.active`, `link.watching`
+/// (1 while a computer watches through the link: its token was issued and has not gone).
 #[cfg(feature = "sim")]
 pub fn sim_probe(key: &str) -> Option<String> {
     match key {
@@ -1586,6 +1597,7 @@ pub fn sim_probe(key: &str) -> Option<String> {
         })).unwrap_or_default()),
         "state" => Some(sim(|n| n.state.clone())),
         "active" => Some(if link_active() { "1" } else { "0" }.to_string()),
+        "watching" => Some(if watcher_tag().is_some() { "1" } else { "0" }.to_string()),
         _ => None,
     }
 }
@@ -1654,9 +1666,9 @@ mod tests {
         pair_card_close();
     }
 
-    // A computer that watched through Share's own Live view: once that Live view stops, its mark goes.
+    // A computer that watched through Share's own Live view: once that Live view stops, it no longer watches.
     #[test]
-    fn the_mark_goes_when_no_live_view_runs() {
+    fn the_watcher_goes_when_no_live_view_runs() {
         let _g = ready();
         let mut c = Computer::new("Laptop");
         pair(&mut c, 1000);
@@ -1666,9 +1678,49 @@ mod tests {
             l.live_mode = LiveMode::Off;
         });
         assert_eq!(live_tick(true, 1, 3000), LiveAsk::Nothing);
-        assert!(link_watcher().is_some(), "Share's Live view runs: it watches");
+        assert!(watcher_tag().is_some(), "Share's Live view runs: it watches");
         assert_eq!(live_tick(false, 0, 3100), LiveAsk::Nothing);
-        assert!(link_watcher().is_none(), "no Live view: no mark");
+        assert!(watcher_tag().is_none(), "no Live view: nobody watches");
+    }
+
+    // Stop on Share's Live view card while a computer watches through the link: it no longer watches, the link does
+    // not start the streams again, and its next start asks the Kindle's user again. A yes not spent yet (the streams
+    // started, the token not yet taken) goes with it: the next start asks rather than starting.
+    #[test]
+    fn stop_on_the_kindle_ends_the_links_watch_and_the_next_start_asks() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        let peer = PeerId(c.peer_id);
+        // watching: allowed, the streams started by the link, the token taken
+        assert_eq!(live_start(tag, peer, 3000), LiveStep::Asking);
+        let q = live_question(3000).expect("the question");
+        assert!(live_answer(q.serial, true, 4100));
+        assert_eq!(live_start(tag, peer, 4200), LiveStep::Starting);
+        assert_eq!(live_tick(false, 0, 4300), LiveAsk::Start);
+        live_token_issued(tag, peer, 4400);
+        assert_eq!(watcher_tag(), Some((peer, tag)));
+        assert_eq!(live_tick(true, 1, 5000), LiveAsk::Nothing);
+        live_stop_on_kindle();
+        assert!(watcher_tag().is_none(), "nobody watches");
+        assert!(with(|l| l.live_mode == LiveMode::Off && l.live_q.is_none()));
+        // (Live view is off now: nothing starts it again)
+        assert_eq!(live_tick(false, 0, 5100), LiveAsk::Nothing);
+        assert_eq!(live_tick(false, 0, 5100 + LIVE_NONE_MS + 1), LiveAsk::Nothing);
+        assert!(live_question(5200).is_none(), "no question comes up by itself");
+        assert_eq!(live_start(tag, peer, 6000), LiveStep::Asking, "the next start asks again");
+        let q = live_question(6000).expect("asked again");
+        // a yes not spent yet: Stop drops it, and the next start asks again instead of starting the streams
+        assert!(live_answer(q.serial, true, 7100));
+        assert_eq!(live_start(tag, peer, 7200), LiveStep::Starting);
+        assert_eq!(live_tick(false, 0, 7300), LiveAsk::Start);
+        live_stop_on_kindle();
+        assert_eq!(live_tick(false, 0, 7400), LiveAsk::Nothing);
+        assert_eq!(live_start(tag, peer, 7500), LiveStep::Asking, "a yes not spent is gone with Stop");
+        // a question not answered yet stays up
+        live_stop_on_kindle();
+        assert!(live_question(7600).is_some());
     }
 
     #[test]
@@ -1761,10 +1813,11 @@ mod tests {
         assert_eq!(live_start(tb, pb, 41_100), LiveStep::Starting);
         assert_eq!(live_tick(false, 0, 41_200), LiveAsk::Start);
         live_token_issued(tb, pb, 41_300);
-        assert_eq!(link_watcher().map(|(p, n)| (p, n)), Some((pb, "B".to_string())));
+        assert_eq!(watcher_tag(), Some((pb, tb)));
         assert_eq!(live_tick(true, 1, 42_000), LiveAsk::Nothing);
-        link_watch_stop();
-        assert!(link_watcher().is_none());
+        // (the token went, httpd)
+        watch_ended();
+        assert!(watcher_tag().is_none());
         assert_eq!(live_tick(true, 0, 42_100), LiveAsk::Stop);
         // a session's end ends its watching
         assert_eq!(live_start(ta, pa, 50_000), LiveStep::Asking);
@@ -1772,7 +1825,7 @@ mod tests {
         assert!(live_answer(q.serial, true, 51_000));
         live_token_issued(ta, pa, 51_100);
         assert_eq!(forget(pa), Some(true));
-        assert!(link_watcher().is_none() && !session_alive(ta));
+        assert!(watcher_tag().is_none() && !session_alive(ta));
     }
 
     #[test]

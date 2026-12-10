@@ -1258,6 +1258,10 @@ pub fn share_event(a: &mut App, ev: &InEvent) {
     } else if h.id == H_STOP {
         crate::library::library_take_apps_return(a);
         app_switch(a, back);
+        // (a computer watching through the link stops with it, at once: its token and viewers go, and so does a yes
+        // it has not used yet, so that nothing starts Live view again until the Kindle's user allows it again)
+        crate::link::live_stop_on_kindle();
+        crate::httpd::httpd_link_live_end();
         live_view_stop(a, true);
     } else if h.id == H_RETRY {
         start(a);

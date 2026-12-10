@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-09 21:10-0600\n"
+"POT-Creation-Date: 2026-12-10 00:33-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -5395,15 +5395,16 @@ msgstr ""
 msgid "Decline"
 msgstr "Rechazar"
 
-#. TRANSLATORS: under the question to watch the screen: the computer can only look. Up to two lines of about
+#. TRANSLATORS: under the question to watch the screen: the computer can only look, and while it does Live
+#. view's small icon shows at the top of the screen, as for a browser watching. Up to two lines of about
 #. 1500 px at 44 px.
 #: rust/src/linkui.rs
 msgid ""
-"It can only watch: it cannot write or tap. A mark at the top shows while it "
+"It can only watch: it cannot write or tap. The Live view icon shows while it "
 "does."
 msgstr ""
-"Solo puede mirar: no puede escribir ni tocar. Arriba se ve un aviso mientras "
-"mira."
+"Solo puede mirar: no puede escribir ni tocar. El icono de Vista en directo se "
+"ve mientras mira."
 
 #. TRANSLATORS: the first answer to a paired computer's wish to watch the screen. About 600 px at 44 px in bold.
 #: rust/src/linkui.rs
@@ -5430,20 +5431,6 @@ msgstr "%s quiere enviar «%s». ¿Importarlo?"
 #, c-format
 msgid "%s wants to watch this screen"
 msgstr "%s quiere mirar esta pantalla"
-
-#. TRANSLATORS: the mark at the top of the screen while a computer paired through Napture watches it (Live view);
-#. %s is the computer's name. About 900 px at 44 px in bold, the name included.
-#: rust/src/linkui.rs
-#, c-format
-msgid "%s is watching"
-msgstr "%s está mirando"
-
-#. TRANSLATORS: the button on the watching mark that ends the computer's Live view at once. One word, about 200 px
-#. at 44 px in bold.
-#. TRANSLATORS: Live view's pairing card: turns Live view off.
-#: rust/src/linkui.rs rust/src/share.rs
-msgid "Stop"
-msgstr "Detener"
 
 #. TRANSLATORS: a toast: Settings > Pair a computer while Link to Napture is off. About 1700 px at 44 px in
 #. bold.
@@ -6918,6 +6905,11 @@ msgstr "Luego toca Reintentar."
 msgid "Is another app using the port? Try again."
 msgstr "¿Otra app usa el puerto? Inténtalo de nuevo."
 
+#. TRANSLATORS: Live view's pairing card: turns Live view off.
+#: rust/src/share.rs
+msgid "Stop"
+msgstr "Detener"
+
 #. TRANSLATORS: the question on the Kindle's Share screen when a PDF was sent from its page in a browser: its
 #. file's name (shortened with "..." when long) and its size ("12.3 MB"); Import keeps it, Cancel does not.
 #: rust/src/share.rs
@@ -7810,6 +7802,10 @@ msgstr "Seleccionado: usa Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Copiado"
+
+#, c-format
+#~ msgid "%s is watching"
+#~ msgstr "%s está mirando"
 
 #~ msgid "Type this code in Napture on your computer:"
 #~ msgstr "Escribe este código en Napture, en tu computadora:"
