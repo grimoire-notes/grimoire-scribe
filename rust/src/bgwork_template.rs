@@ -2272,21 +2272,23 @@ pub fn import_kindle_notebooks(dpi: f32) -> KindleImport {
 }
 
 // A Kindle Scribe notebook: the folder's `nbk` (nbk.rs) read into one page of ink per page of the Scribe's,
-// scaled to the device's page. Built in notebooks/.import-<id>/ and renamed into place only once whole.
+// scaled to the device's page. Built in notebooks/.import-<id>/ and renamed into place only once whole. The
+// file is held once (its buffer becomes the database) and its pages are read one at a time, each written and let
+// go of before the next (issue #467: a notebook read whole, with copies of its rows and every page's ink at once,
+// took over five times the file's size, more than the child's address space may grow on the Kindle).
 fn build_nbk_notebook(id: &str, src: &str, final_: &str, nbk_path: &str) -> i32 {
     let Some(data) = read_source(nbk_path, nbk::NBK_MAX_BYTES) else {
         qlog!("import: %s: its Kindle notebook cannot be read; nothing imported", id);
         return IMPORT_REFUSED;
     };
-    let book = match nbk::nbk_notebook(&data) {
+    let book = match nbk::nbk_open(data) {
         Ok(b) => b,
         Err(why) => {
             qlog!("import: %s: %s; nothing imported", id, why);
             return IMPORT_REFUSED;
         }
     };
-    drop(data);
-    let n = book.pages.len();
+    let n = book.page_count();
     if n == 0 || n > STORE_MAX_PAGES {
         qlog!("import: %s: %s page(s) in its Kindle notebook; nothing imported", id, if n != 0 { "more than 2000" } else { "no" });
         return IMPORT_REFUSED;
@@ -2307,7 +2309,10 @@ fn build_nbk_notebook(id: &str, src: &str, final_: &str, nbk_path: &str) -> i32 
         }
         qlog!("import: %s: %d page(s) of a Kindle notebook, for %dx%d pages", id, n, pw, ph);
         let mut pids: Vec<u32> = Vec::with_capacity(n);
-        for (i, pg) in book.pages.iter().enumerate() {
+        let mut strokes = 0;
+        for i in 0..n {
+            let pg = book.page(i);
+            strokes += pg.strokes.len();
             let pid = i as u32 + 1;
             let mut page = page_new(pw, ph, PAPER_BLANK);
             page.nb.set_bytes(id.as_bytes());
@@ -2329,6 +2334,7 @@ fn build_nbk_notebook(id: &str, src: &str, final_: &str, nbk_path: &str) -> i32 
                     page_add(&mut page, s);
                 }
             }
+            drop(pg); // (its ink is the page's now)
             if i == 0 {
                 // the Library's thumbnail: page 1 as page_render_thumb makes it
                 let mut thumb = Canvas::default();
@@ -2357,7 +2363,7 @@ fn build_nbk_notebook(id: &str, src: &str, final_: &str, nbk_path: &str) -> i32 
             .and_then(|b| String::from_utf8(b).ok())
             .map(|t| clean_title(&t))
             .unwrap_or_default();
-        let own_title = clean_title(&book.title);
+        let own_title = clean_title(book.title());
         let given = if !catalog_title.is_empty() {
             catalog_title.as_str()
         } else if !own_title.is_empty() {
@@ -2389,7 +2395,7 @@ fn build_nbk_notebook(id: &str, src: &str, final_: &str, nbk_path: &str) -> i32 
         let mut notebooks = String::new();
         root_path("notebooks", &mut notebooks, 600);
         sync_dir(&notebooks);
-        qlog!("import: notebook %s made of %d page(s), %d stroke(s) of a Kindle notebook", id, n, book.strokes);
+        qlog!("import: notebook %s made of %d page(s), %d stroke(s) of a Kindle notebook", id, n, strokes);
         finish_source(src, id);
         IMPORT_DONE
     };

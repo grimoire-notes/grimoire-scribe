@@ -9,10 +9,18 @@
 //! delta-of-delta encoding (docs/KINDLE.md, Kindle notebooks).
 //!
 //! This module is pure: bytes in, pages out. `bgwork_template.rs` writes the notebook in the
-//! import child (the import-folder pipeline).
+//! import child (the import-folder pipeline), a page at a time (`nbk_open`, `NbkDoc::page`).
+//!
+//! Memory (issue #467): an `nbk` can be 100 MB and the import child's address space is capped
+//! (childcaps.rs), so the file is held once. Its fingerprint records are taken out in place; the
+//! tables are walked for where each row lies, not for copies of the rows; each fragment is read
+//! from the database, looked at and let go of; and a page's fragments are read again when that
+//! page is asked for. What is held besides the file is an index of the fragments and one page.
 
 use crate::prelude::*;
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// the fingerprint record at offset 1024 and after every 1 MiB + 1 KiB of file
 const FP_OFFSET: usize = 1024;
@@ -65,26 +73,47 @@ pub struct NbkNotebook {
 
 // ---- the container ----
 
-/// Strips Amazon's KDF fingerprint records. A file that is already a plain SQLite database (or is
-/// too short to carry a fingerprint) is returned as it is.
-pub fn unwrap_fingerprints(data: &[u8]) -> Vec<u8> {
+/// Whether `data` carries Amazon's fingerprint records, each where this build expects one. A file that
+/// is a plain SQLite database, is too short to carry one, or is wrapped some other way is not.
+fn fingerprinted(data: &[u8]) -> bool {
     if data.len() < FP_OFFSET + FP_RECORD_LEN || data[FP_OFFSET..FP_OFFSET + 4] != FP_SIG {
-        return data.to_vec();
+        return false;
     }
-    let mut out = Vec::with_capacity(data.len());
-    out.extend_from_slice(&data[..FP_OFFSET]);
     let mut off = FP_OFFSET;
     while data.len() >= off + FP_RECORD_LEN {
         if data[off..off + 4] != FP_SIG {
             // not the wrapping this build knows: leave the file alone rather than cut good bytes
-            return data.to_vec();
+            return false;
         }
+        off += FP_DATA_LEN + FP_RECORD_LEN;
+    }
+    true
+}
+
+/// Strips Amazon's KDF fingerprint records. A file that is already a plain SQLite database (or is
+/// too short to carry a fingerprint) is returned as it is.
+pub fn unwrap_fingerprints(data: &[u8]) -> Vec<u8> {
+    let mut out = data.to_vec();
+    unwrap_fingerprints_in_place(&mut out);
+    out
+}
+
+/// unwrap_fingerprints in the file's own buffer: each 1 MiB of data moves down over the record before
+/// it, and the end is cut. (A second buffer would be a second copy of a file that can be 100 MB.)
+fn unwrap_fingerprints_in_place(data: &mut Vec<u8>) {
+    if !fingerprinted(data) {
+        return;
+    }
+    let mut to = FP_OFFSET;
+    let mut off = FP_OFFSET;
+    while data.len() >= off + FP_RECORD_LEN {
         let next = off + FP_DATA_LEN + FP_RECORD_LEN;
         let end = next.min(data.len());
-        out.extend_from_slice(&data[off + FP_RECORD_LEN..end]);
+        data.copy_within(off + FP_RECORD_LEN..end, to);
+        to += end - (off + FP_RECORD_LEN);
         off = next;
     }
-    out
+    data.truncate(to);
 }
 
 // ---- a read-only SQLite reader (just what a table of blobs needs) ----
@@ -93,6 +122,15 @@ struct Sqlite<'a> {
     b: &'a [u8],
     page: usize,
     usable: usize,
+}
+
+/// Where a table row's payload lies: the cell's bytes on its leaf page from the payload on (to the
+/// page's end), and the payload's whole length (more than those bytes when it overflows).
+#[derive(Clone, Copy, Debug)]
+struct Cell {
+    start: usize,
+    end: usize,
+    len: usize,
 }
 
 fn be16(b: &[u8], at: usize) -> Option<usize> {
@@ -148,8 +186,11 @@ impl<'a> Sqlite<'a> {
         None
     }
 
-    /// A cell's payload, local bytes plus its overflow chain.
-    fn payload(&self, raw: &[u8], payload_len: usize) -> Option<Vec<u8>> {
+    /// A cell's payload, its local bytes and then its overflow chain's, piece by piece to `piece`. None
+    /// when it does not read (some pieces may have gone to `piece` by then).
+    fn payload_pieces(&self, c: Cell, mut piece: impl FnMut(&'a [u8])) -> Option<()> {
+        let raw = self.b.get(c.start..c.end)?;
+        let payload_len = c.len;
         if payload_len > self.b.len() {
             return None;
         }
@@ -160,31 +201,50 @@ impl<'a> Sqlite<'a> {
             let k = min_local + (payload_len - min_local) % (self.usable - 4);
             local = if k <= max_local { k } else { min_local };
         }
-        let mut out = Vec::with_capacity(payload_len);
-        out.extend_from_slice(raw.get(..local.min(raw.len()))?);
+        // (a cell cut short by its page's end gives what is there)
+        let head = raw.get(..local.min(raw.len()))?;
+        piece(head);
         if payload_len <= max_local {
-            return Some(out);
+            return Some(());
         }
         // an overflow page: its next page number, then usable-4 bytes of the payload
+        let mut got = head.len();
         let mut next = be32(raw, local)?;
         let mut guard = 0;
-        while out.len() < payload_len {
+        while got < payload_len {
             guard += 1;
             if guard > 1_000_000 {
                 return None;
             }
             let off = self.page_off(next)?;
-            let avail = (self.usable - 4).min(payload_len - out.len());
-            out.extend_from_slice(self.b.get(off + 4..off + 4 + avail)?);
-            if out.len() >= payload_len {
+            let avail = (self.usable - 4).min(payload_len - got);
+            piece(self.b.get(off + 4..off + 4 + avail)?);
+            got += avail;
+            if got >= payload_len {
                 break;
             }
             next = be32(self.b, off)?;
         }
-        Some(out)
+        Some(())
     }
 
-    fn walk_leaf(&self, base: usize, hdr: usize, out: &mut Vec<Vec<u8>>, max_rows: usize) -> Option<()> {
+    /// A cell's payload: where it lies in the file when it fits its page, else gathered with its
+    /// overflow chain into a buffer of its own.
+    fn payload(&self, c: Cell) -> Option<Cow<'a, [u8]>> {
+        if c.len <= self.usable.checked_sub(35)? {
+            let mut head = None;
+            self.payload_pieces(c, |p| head = Some(p))?;
+            return head.map(Cow::Borrowed);
+        }
+        if c.len > self.b.len() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(c.len);
+        self.payload_pieces(c, |p| out.extend_from_slice(p))?;
+        Some(Cow::Owned(out))
+    }
+
+    fn walk_leaf(&self, base: usize, hdr: usize, out: &mut Vec<Cell>, max_rows: usize) -> Option<()> {
         let ncell = be16(self.b, hdr + 3)?;
         let ptr = hdr + 8;
         let page_end = (base + self.usable).min(self.b.len());
@@ -197,13 +257,16 @@ impl<'a> Sqlite<'a> {
             let mut at = cell;
             let payload_len = self.varint(&mut at)? as usize;
             let _rowid = self.varint(&mut at)?;
-            let local = self.payload(&self.b[at.min(page_end)..page_end], payload_len)?;
-            out.push(local);
+            let c = Cell { start: at.min(page_end), end: page_end, len: payload_len };
+            // (its overflow chain is followed now, copying nothing: a row that does not read fails the
+            // whole table here, before any of its rows is used)
+            self.payload_pieces(c, |_| {})?;
+            out.push(c);
         }
         Some(())
     }
 
-    fn walk(&self, page: u32, out: &mut Vec<Vec<u8>>, max_rows: usize, depth: usize) -> Option<()> {
+    fn walk(&self, page: u32, out: &mut Vec<Cell>, max_rows: usize, depth: usize) -> Option<()> {
         if depth > 64 {
             return None;
         }
@@ -227,12 +290,20 @@ impl<'a> Sqlite<'a> {
         }
     }
 
-    fn rows_of(&self, root: u32, max_rows: usize) -> Vec<Vec<u8>> {
+    /// Where each of a table's rows lies (at most max_rows), in the table's order; none when any of
+    /// it does not read.
+    fn cells_of(&self, root: u32, max_rows: usize) -> Vec<Cell> {
         let mut out = Vec::new();
         if self.walk(root, &mut out, max_rows, 0).is_none() {
             out.clear();
         }
         out
+    }
+
+    /// A table's rows, one payload at a time: each is let go of before the next is gathered.
+    fn rows_of(&self, root: u32, max_rows: usize) -> impl Iterator<Item = Cow<'a, [u8]>> + '_ {
+        // (cells_of read every one through: this cannot fail now)
+        self.cells_of(root, max_rows).into_iter().map(|c| self.payload(c).unwrap_or_default())
     }
 
     /// The root page and CREATE statement of the table called `name`.
@@ -630,22 +701,20 @@ impl<'a> IonReader<'a> {
         Some(s)
     }
 
-    fn read_all(&mut self) -> Vec<(Vec<String>, Ion)> {
-        let mut out = Vec::new();
+    /// The stream's first value (past any version markers), or None. A fragment is its first value:
+    /// what follows it is not read.
+    fn read_first(&mut self) -> Option<(Vec<String>, Ion)> {
         while self.i < self.b.len() {
             if self.b.get(self.i) == Some(&0xE0) {
                 if self.b.get(self.i..self.i + 4) != Some(&[0xE0, 0x01, 0x00, 0xEA]) {
-                    break;
+                    return None;
                 }
                 self.i += 4;
                 continue;
             }
-            match self.read() {
-                Some(v) => out.push(v),
-                None => break,
-            }
+            return self.read();
         }
-        out
+        None
     }
 
     fn read(&mut self) -> Option<(Vec<String>, Ion)> {
@@ -777,46 +846,79 @@ impl<'a> IonReader<'a> {
 
 // ---- fragments and pages ----
 
+/// A fragment read whole, as reading_order and page_title look at it.
 struct Frag {
+    /// (they look at its type and value only)
+    #[allow(dead_code)]
     id: String,
     ftype: String,
     value: Ion,
 }
 
-fn fragments_from_db(db: &[u8]) -> Option<(SymTab, Vec<Frag>)> {
-    let sql = Sqlite::new(db)?;
+/// A fragment as the index keeps it: its id, its type (its first annotation), the story name it
+/// carries (`$176`, which find_by_name also looks for), and where its row lies. Its value is read
+/// again from the database when it is wanted (NbkDoc::value_at).
+struct FragAt {
+    id: String,
+    ftype: String,
+    named: Option<String>,
+    cell: Cell,
+}
+
+/// A row of a fragments table, by where it lies: its id, whether its payload_type is "blob", and
+/// whether a delta deleted it.
+struct Row {
+    id: String,
+    blob_type: bool,
+    deleted: bool,
+    cell: Cell,
+}
+
+/// A fragment row's value: its payload gathered, its blob column read as Ion (the first value).
+fn row_value(sql: &Sqlite, cell: Cell, sym: &SymTab) -> Option<(Vec<String>, Ion)> {
+    let rec = sql.payload(cell)?;
+    let blob = Record::new(&rec).blob(2)?;
+    IonReader::new(blob, sym).read_first()
+}
+
+fn index_fragments(sql: &Sqlite) -> Option<(SymTab, Vec<FragAt>)> {
     let mut sym = SymTab::new();
 
-    // (id -> (payload_type, blob, deleted)): the deltas over the fragments they replace
-    let mut rows: Vec<(String, String, Vec<u8>, bool)> = Vec::new();
+    // (id -> its row): the deltas over the fragments they replace. Each row is read for its columns
+    // and let go of; its blob is read again below, from where the row lies.
+    let mut rows: Vec<Row> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for (table, delta) in [("fragments", false), ("local_delta_fragments", true)] {
         let Some(root) = sql.root_of(table) else {
             continue;
         };
-        for rec in sql.rows_of(root, 1_000_000) {
+        for cell in sql.cells_of(root, 1_000_000) {
+            let Some(rec) = sql.payload(cell) else { continue };
             let r = Record::new(&rec);
             let Some(id) = r.text(0) else { continue };
             let Some(ptype) = r.text(1) else { continue };
-            let Some(blob) = r.blob(2) else { continue };
+            if r.blob(2).is_none() {
+                continue;
+            }
             let deleted = delta && r.int(3).unwrap_or(0) != 0;
+            let row = Row { id: id.to_string(), blob_type: ptype == "blob", deleted, cell };
             if let Some(&i) = seen.get(id) {
                 if delta {
-                    rows[i] = (id.to_string(), ptype.to_string(), blob.to_vec(), deleted);
+                    rows[i] = row;
                 }
             } else {
                 seen.insert(id.to_string(), rows.len());
-                rows.push((id.to_string(), ptype.to_string(), blob.to_vec(), deleted));
+                rows.push(row);
             }
         }
     }
+    drop(seen);
 
     // the symbol table first (by its id, wherever it sits), then every fragment in the file's order
-    let sym_at = rows.iter().position(|r| r.0 == "$ion_symbol_table");
+    let sym_at = rows.iter().position(|r| r.id == "$ion_symbol_table");
     if let Some(i) = sym_at {
-        if rows[i].1 == "blob" {
-            let mut rd = IonReader::new(&rows[i].2, &sym);
-            if let Some((_, v)) = rd.read_all().into_iter().next() {
+        if rows[i].blob_type {
+            if let Some((_, v)) = row_value(sql, rows[i].cell, &sym) {
                 sym.apply(&v);
             }
         }
@@ -825,24 +927,96 @@ fn fragments_from_db(db: &[u8]) -> Option<(SymTab, Vec<Frag>)> {
         return None;
     }
 
+    // Every fragment is read whole once (one that does not read, or has no annotation, is not one),
+    // and only what the index needs of it is kept.
     let mut frags = Vec::new();
-    for (id, ptype, blob, deleted) in &rows {
-        if *deleted || id == "$ion_symbol_table" || ptype != "blob" {
+    for row in rows {
+        if row.deleted || row.id == "$ion_symbol_table" || !row.blob_type {
             continue;
         }
+        let Some(rec) = sql.payload(row.cell) else { continue };
+        let Some(blob) = Record::new(&rec).blob(2) else { continue };
         if !blob.starts_with(&[0xE0, 0x01, 0x00, 0xEA]) {
             continue;
         }
         let mut rd = IonReader::new(blob, &sym);
-        let Some((anns, value)) = rd.read_all().into_iter().next() else { continue };
-        let Some(ftype) = anns.first() else { continue };
-        frags.push(Frag { id: id.clone(), ftype: ftype.clone(), value });
+        let Some((anns, value)) = rd.read_first() else { continue };
+        let Some(ftype) = anns.into_iter().next() else { continue };
+        let named = value.get("$176").and_then(Ion::as_ref_name).map(str::to_string);
+        frags.push(FragAt { id: row.id, ftype, named, cell: row.cell });
     }
     Some((sym, frags))
 }
 
-fn find_by_name<'a>(frags: &'a [Frag], name: &str) -> Option<&'a Frag> {
-    frags.iter().find(|f| f.id == name).or_else(|| frags.iter().find(|f| f.value.get("$176").and_then(Ion::as_ref_name) == Some(name)))
+/// A Kindle notebook opened for its pages, one at a time (nbk_open). It holds the file's database (once,
+/// unwrapped in place) and an index of its fragments; a page's fragments are read from the database when
+/// the page is asked for, and let go of with it.
+pub struct NbkDoc {
+    db: Vec<u8>,
+    page: usize,
+    usable: usize,
+    sym: SymTab,
+    frags: Vec<FragAt>,
+    /// the page fragments, in the notebook's order (indexes into frags)
+    pages: Vec<usize>,
+    title: String,
+}
+
+impl NbkDoc {
+    fn sql(&self) -> Sqlite<'_> {
+        Sqlite { b: &self.db, page: self.page, usable: self.usable }
+    }
+
+    /// Fragment i's value, read again from the database. (It read when the index was made, and the same
+    /// bytes read the same way: Null is for a value that no longer reads, which cannot happen.)
+    fn value_at(&self, i: usize) -> Ion {
+        row_value(&self.sql(), self.frags[i].cell, &self.sym).map_or(Ion::Null, |(_, v)| v)
+    }
+
+    /// The first fragment of type `ftype`, read whole.
+    fn first_of(&self, ftype: &str) -> Option<Frag> {
+        let i = self.frags.iter().position(|f| f.ftype == ftype)?;
+        Some(Frag { id: self.frags[i].id.clone(), ftype: self.frags[i].ftype.clone(), value: self.value_at(i) })
+    }
+
+    /// The fragment a content entry names: by its id, else by the story name it carries.
+    fn find_by_name(&self, name: &str) -> Option<usize> {
+        self.frags.iter().position(|f| f.id == name).or_else(|| self.frags.iter().position(|f| f.named.as_deref() == Some(name)))
+    }
+
+    /// How many pages the notebook has.
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// The notebook's own title, when its metadata holds one.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Page i (0 to page_count - 1): its canvas and its ink.
+    pub fn page(&self, i: usize) -> NbkPage {
+        self.page_and_points(i).0
+    }
+
+    /// Page i and how many points its ink kept.
+    fn page_and_points(&self, i: usize) -> (NbkPage, usize) {
+        let Some(&at) = self.pages.get(i) else { return (NbkPage::default(), 0) };
+        let value = self.value_at(at);
+        let cw = value.get("nmdl.canvas_width").and_then(Ion::as_f64).unwrap_or(NBK_CANVAS_W);
+        let ch = value.get("nmdl.canvas_height").and_then(Ion::as_f64).unwrap_or(NBK_CANVAS_H);
+        let mut strokes = Vec::new();
+        let mut points = 0;
+        // (the stories this page names, each read once for the page however often it is named)
+        let mut stories = HashMap::new();
+        if let Some(Ion::List(content)) = value.get("$141") {
+            for c in content {
+                collect_strokes(c, self, &mut stories, &mut strokes, &mut points, 0);
+            }
+        }
+        let page = NbkPage { canvas_w: if cw > 0.0 { cw } else { NBK_CANVAS_W }, canvas_h: if ch > 0.0 { ch } else { NBK_CANVAS_H }, strokes };
+        (page, points)
+    }
 }
 
 fn stroke_from_ion(s: &Ion) -> Option<NbkStroke> {
@@ -935,7 +1109,7 @@ fn decode_values(data: &[u8], n: usize) -> Option<Vec<f64>> {
     Some(vals)
 }
 
-fn collect_strokes(v: &Ion, frags: &[Frag], out: &mut Vec<NbkStroke>, points: &mut usize, depth: usize) {
+fn collect_strokes(v: &Ion, doc: &NbkDoc, stories: &mut HashMap<usize, Rc<Ion>>, out: &mut Vec<NbkStroke>, points: &mut usize, depth: usize) {
     if depth > NBK_MAX_DEPTH || out.len() >= NBK_MAX_STROKES {
         return;
     }
@@ -950,10 +1124,11 @@ fn collect_strokes(v: &Ion, frags: &[Frag], out: &mut Vec<NbkStroke>, points: &m
     }
     // a content entry names the story fragment its ink lives in (`$176`, a symbol or a string)
     if let Some(name) = v.get("$176").and_then(Ion::as_ref_name) {
-        if let Some(f) = find_by_name(frags, name) {
-            if let Some(Ion::List(children)) = f.value.get("$146") {
+        if let Some(i) = doc.find_by_name(name) {
+            let story = stories.entry(i).or_insert_with(|| Rc::new(doc.value_at(i))).clone();
+            if let Some(Ion::List(children)) = story.get("$146") {
                 for c in children {
-                    collect_strokes(c, frags, out, points, depth + 1);
+                    collect_strokes(c, doc, stories, out, points, depth + 1);
                 }
             }
         }
@@ -961,7 +1136,7 @@ fn collect_strokes(v: &Ion, frags: &[Frag], out: &mut Vec<NbkStroke>, points: &m
     for key in ["$146", "$141"] {
         if let Some(Ion::List(children)) = v.get(key) {
             for c in children {
-                collect_strokes(c, frags, out, points, depth + 1);
+                collect_strokes(c, doc, stories, out, points, depth + 1);
             }
         }
     }
@@ -1005,53 +1180,58 @@ fn page_title(frags: &[Frag]) -> String {
     String::new()
 }
 
-/// Reads an `nbk` file (as it lies on the Kindle, fingerprint wrapping included) into its pages.
+/// Opens an `nbk` file (as it lies on the Kindle, fingerprint wrapping included) for its pages: the
+/// file's own buffer becomes the database (nothing else as big is made), its fragments are indexed,
+/// and its reading order and title are found.
+pub fn nbk_open(mut data: Vec<u8>) -> Result<NbkDoc, &'static str> {
+    if data.len() > NBK_MAX_BYTES {
+        return Err("the notebook is too big");
+    }
+    unwrap_fingerprints_in_place(&mut data);
+    let (page, usable, sym, frags) = {
+        let sql = Sqlite::new(&data).ok_or("its fragments do not read")?;
+        let (sym, frags) = index_fragments(&sql).ok_or("its fragments do not read")?;
+        (sql.page, sql.usable, sym, frags)
+    };
+    if frags.is_empty() {
+        return Err("it holds no fragments");
+    }
+    let mut doc = NbkDoc { db: data, page, usable, sym, frags, pages: Vec::new(), title: String::new() };
+    // `$169` gives the notebook's reading order; `note_template_collection` holds blank templates,
+    // not pages the owner wrote. Without it, the database's own order is all there is.
+    let order = doc.first_of("$538").or_else(|| doc.first_of("$258")).map_or_else(Vec::new, |f| reading_order(std::slice::from_ref(&f)));
+    for id in order {
+        if let Some(i) = doc.frags.iter().position(|f| f.id == id && f.ftype == "$260") {
+            doc.pages.push(i);
+        }
+    }
+    if doc.pages.is_empty() {
+        doc.pages = doc.frags.iter().enumerate().filter(|(_, f)| f.ftype == "$260").map(|(i, _)| i).collect();
+    }
+    if doc.pages.is_empty() {
+        return Err("it holds no pages");
+    }
+    doc.title = doc.first_of("$490").map_or_else(String::new, |f| page_title(std::slice::from_ref(&f)));
+    Ok(doc)
+}
+
+/// Reads an `nbk` file (as it lies on the Kindle, fingerprint wrapping included) into its pages, all of
+/// them at once (the import takes them one at a time: nbk_open).
 pub fn nbk_notebook(data: &[u8]) -> Result<NbkNotebook, &'static str> {
     if data.len() > NBK_MAX_BYTES {
         return Err("the notebook is too big");
     }
-    let db = unwrap_fingerprints(data);
-    let (_sym, frags) = fragments_from_db(&db).ok_or("its fragments do not read")?;
-    if frags.is_empty() {
-        return Err("it holds no fragments");
-    }
-    // `$169` gives the notebook's reading order; `note_template_collection` holds blank templates,
-    // not pages the owner wrote. Without it, the database's own order is all there is.
-    let mut ordered: Vec<&Frag> = Vec::new();
-    for id in reading_order(&frags) {
-        if let Some(f) = frags.iter().find(|f| f.id == id && f.ftype == "$260") {
-            ordered.push(f);
-        }
-    }
-    if ordered.is_empty() {
-        ordered.extend(frags.iter().filter(|f| f.ftype == "$260"));
-    }
-
-    let mut pages = Vec::new();
+    let doc = nbk_open(data.to_vec())?;
+    let mut pages = Vec::with_capacity(doc.page_count());
     let mut total_strokes = 0;
     let mut total_points = 0;
-    for f in ordered {
-        let cw = f.value.get("nmdl.canvas_width").and_then(Ion::as_f64).unwrap_or(NBK_CANVAS_W);
-        let ch = f.value.get("nmdl.canvas_height").and_then(Ion::as_f64).unwrap_or(NBK_CANVAS_H);
-        let mut strokes = Vec::new();
-        let mut points = 0;
-        if let Some(Ion::List(content)) = f.value.get("$141") {
-            for c in content {
-                collect_strokes(c, &frags, &mut strokes, &mut points, 0);
-            }
-        }
-        total_strokes += strokes.len();
+    for i in 0..doc.page_count() {
+        let (page, points) = doc.page_and_points(i);
+        total_strokes += page.strokes.len();
         total_points += points;
-        pages.push(NbkPage {
-            canvas_w: if cw > 0.0 { cw } else { NBK_CANVAS_W },
-            canvas_h: if ch > 0.0 { ch } else { NBK_CANVAS_H },
-            strokes,
-        });
+        pages.push(page);
     }
-    if pages.is_empty() {
-        return Err("it holds no pages");
-    }
-    Ok(NbkNotebook { title: page_title(&frags), pages, strokes: total_strokes, points: total_points })
+    Ok(NbkNotebook { title: doc.title, pages, strokes: total_strokes, points: total_points })
 }
 
 /// The Grimoire tool and ink settings for Amazon's brush and thickness, at the device's dpi.
