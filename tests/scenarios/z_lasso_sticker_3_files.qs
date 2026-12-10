@@ -5,6 +5,8 @@
 # storage: 1
 # generate: tests/files_place_tree.py
 # rust-only
+# copy: tests/fixtures/stickers-given grimoire
+# (the stickers that come with Grimoire given already, issue #470: the sticker library starts empty)
 # The sticker library in Files (issue #403): grimoire/stickers is one of Grimoire's folders for the user's files, so a
 # sticker's card there offers Rename and Delete, as a template's does (a sticker is listed with All files, the Show
 # chip's other choice, as any file Grimoire does not open from Files). A word saved as "Sticker 1", then in Files

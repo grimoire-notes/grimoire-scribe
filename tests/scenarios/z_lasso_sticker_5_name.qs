@@ -1,6 +1,8 @@
 # settings: status_mode=1
 # settings: mirror_pdf=0
 # rust-only
+# copy: tests/fixtures/stickers-given .
+# (the stickers that come with Grimoire given already, issue #470: the sticker library starts empty)
 # Save sticker names the sticker as it is made (2.4, the owner on 2.4.0-beta.1: "putting the name in right when you
 # make the actual sticker itself just makes more sense. Make sure it's the case in the Pixel art editor as well").
 # Upright, Gothic, 1860x2480. From a selection's bar: the keyboard docked along the bottom, titled "Name the sticker",

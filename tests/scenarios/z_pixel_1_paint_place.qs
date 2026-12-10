@@ -1,6 +1,8 @@
 # settings: status_mode=1
 # settings: mirror_pdf=0
 # rust-only
+# copy: tests/fixtures/stickers-given .
+# (the stickers that come with Grimoire given already, issue #470: the sticker library starts empty)
 # Pixel art (issue #406): the pixel editor from the Stickers sheet's New pixel art, a sheet over the whole screen. The
 # pen paints cells, the white swatch paints white, a gray swatch its gray; fill floods the empty cells and Undo takes
 # it back; the picker takes a cell's gray. The fast refreshes are cleaned once the pen has gone. Save sticker opens

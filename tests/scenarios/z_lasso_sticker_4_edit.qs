@@ -3,6 +3,8 @@
 # settings: theme=classic
 # storage: 1
 # rust-only
+# copy: tests/fixtures/stickers-given grimoire
+# (the stickers that come with Grimoire given already, issue #470: the sticker library starts empty)
 # env: GRIMOIRE_CHECK_FIT=1
 # The Stickers sheet keeps the library (issue #403; the owner, 2026-12-07: Files lists no sticker files unless asked
 # to, a collection is not a folder of files). Classic, 1860x2480, every text checked for fit. Three stickers saved from one selection: the header
