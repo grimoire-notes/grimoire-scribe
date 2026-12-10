@@ -20,6 +20,9 @@
 //! through the storage layer Files writes with (`stickers` is one of Grimoire's folders for the user's files:
 //! fsview.rs), so a sticker deleted there goes to Grimoire's trash and Files' Trash restores it; Files with All files
 //! renames and deletes them too. The library lists whatever plain `*.qpg` files the folder holds, newest first.
+//!
+//! Five stickers come with Grimoire (issue #470: sticker_defaults_at_start): written into the library once, the first
+//! time a version that has them starts on a data root, and stickers like any other after that.
 
 use crate::fsview::{fsview_name_check, FsStat, FsStorage, FsWriteErr, NameRule, StoragePath};
 use crate::prelude::*;
@@ -306,6 +309,74 @@ pub fn sticker_write(ready: &StickerReady, name: Option<&str>) -> Result<String,
     }
     qlog!("stickers: saved one (%d strokes, %d bytes)", ready.strokes as i32, bytes.len() as i32);
     Ok(stem)
+}
+
+// ---- the stickers that come with Grimoire (2.4, issue #470) ----
+//
+// Five pixel art pieces the maintainer drew (assets/stickers/, built in: assets.rs STICKERS), so the Stickers sheet is
+// not empty at first. They are written into the library once, the first time a version that has them starts on a
+// data root, and from then on are stickers like any other: renamed, deleted and placed as the user's own are. The
+// data root's record (STICKER_DEFAULTS_MARK) says they were given, so a sticker deleted afterwards never comes back.
+// Their names are the files' as the maintainer gave them, the same in every language.
+
+/// The data root's record that the stickers that come with Grimoire were given: one line, the number of the set
+/// written (docs/FORMAT.md, Stickers).
+pub const STICKER_DEFAULTS_MARK: &str = ".default-stickers";
+/// The set this version gives: 1, 2.4's five. A later version that gives more raises it, so its own are written once
+/// too.
+pub const STICKER_DEFAULTS_SET: i64 = 1;
+
+/// The set the data root's record says was given: 0 with no record, or with one that is no plain file of at most 64
+/// bytes holding a number.
+fn sticker_defaults_given() -> i64 {
+    let Some(b) = read_file_max(&format!("{}/{STICKER_DEFAULTS_MARK}", store_root()), 64) else { return 0 };
+    std::str::from_utf8(&b).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0)
+}
+
+/// The stickers that come with Grimoire, written into the library once (from app_init, at every start: nothing when
+/// the data root's record says they were given). Each goes in by sticker_write under its own name; one whose name the
+/// folder already has, without regard to case, is left out (the file there is left as it is, and no " 2" is made),
+/// and once the library is full (STICKERS_MAX) the rest are. The record is written when no write failed, so a start
+/// that could not write one (the storage full) tries again at the next. Nothing here stops the start: what failed is
+/// logged, and these lines name no sticker (sticker names are the user's). How many were written.
+pub fn sticker_defaults_at_start() -> usize {
+    if sticker_defaults_given() >= STICKER_DEFAULTS_SET {
+        return 0;
+    }
+    let all = &crate::assets::STICKERS;
+    let (mut wrote, mut named, mut full, mut failed) = (0usize, 0usize, 0usize, false);
+    for (i, (name, bytes)) in all.iter().enumerate() {
+        if taken(&names_taken(), name) {
+            named += 1;
+            continue;
+        }
+        let ready = StickerReady { bytes: bytes.to_vec(), strokes: header_strokes(bytes).unwrap_or(0) as usize };
+        match sticker_write(&ready, Some(name)) {
+            Ok(_) => wrote += 1,
+            // (none of the rest fits either)
+            Err(StickerErr::Full) => {
+                full = all.len() - i;
+                break;
+            }
+            Err(e) => {
+                failed = true;
+                qlog!("stickers: one that comes with Grimoire was not written (%s)", sticker_err_name(e));
+            }
+        }
+    }
+    qlog!(
+        "stickers: %d of the %d that come with Grimoire written (%d names taken already, %d past the library's cap)",
+        wrote as i32,
+        all.len() as i32,
+        named as i32,
+        full as i32
+    );
+    if failed {
+        qlog!("stickers: the ones that come with Grimoire are tried again at the next start");
+    } else if write_file_atomic(&format!("{}/{STICKER_DEFAULTS_MARK}", store_root()), format!("{STICKER_DEFAULTS_SET}\n").as_bytes()) != 0 {
+        qlog!("stickers: the record that they were given was not written: they are tried again at the next start");
+    }
+    wrote
 }
 
 /// How many strokes a page file's header says it holds (version 1 and 2), None for anything else.
@@ -895,5 +966,96 @@ mod tests {
         assert_eq!(sticker_parse(&other).err(), Some(StickerErr::NotRead));
         // not a page at all
         assert_eq!(sticker_parse(b"QPG9....").err(), Some(StickerErr::NotRead));
+    }
+
+    // The stickers that come with Grimoire (issue #470), in the order they are written, under the names the maintainer
+    // gave them (names a sticker keeps as they are): each file reads with the sticker reader, every stroke its header
+    // counts read, within the library's limits (STICKER_MAX_BYTES, STICKER_WORK_MAX).
+    #[test]
+    fn the_stickers_that_come_with_grimoire_read() {
+        let _root = with_root("defaults_read");
+        let names: Vec<&str> = crate::assets::STICKERS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["Apple", "Eye", "Flower Pot", "Fountain Pen", "Guitar"]);
+        for (name, bytes) in crate::assets::STICKERS.iter() {
+            assert_eq!(sticker_name_clean(name), *name);
+            assert!(bytes.len() <= STICKER_MAX_BYTES, "{name}: {} bytes", bytes.len());
+            let g = sticker_parse(bytes).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(Some(g.strokes.len() as u32), header_strokes(bytes), "{name}: every stroke read");
+            assert!(g.strokes.iter().any(|s| sticker_shows(s)), "{name} shows something");
+            let work = strokes_work_bound(&g.strokes, store_dpi());
+            assert!(work <= STICKER_WORK_MAX, "{name}: work {work}");
+        }
+    }
+
+    // Written once (issue #470): a fresh data root gets all five, as built in, newest first (the order written, turned
+    // around), and the record; a second start writes none and touches none; one deleted afterwards is not written
+    // again, nor is one renamed.
+    #[test]
+    fn the_stickers_that_come_with_grimoire_are_written_once() {
+        let root = with_root("defaults_once");
+        let names = || stickers_list().into_iter().map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(sticker_defaults_at_start(), 5);
+        assert_eq!(names(), ["Guitar", "Fountain Pen", "Flower Pot", "Eye", "Apple"]);
+        for (name, bytes) in crate::assets::STICKERS.iter() {
+            assert_eq!(std::fs::read(root.join(format!("stickers/{name}.qpg"))).unwrap(), *bytes, "{name}: its bytes");
+        }
+        assert_eq!(std::fs::read_to_string(root.join(STICKER_DEFAULTS_MARK)).unwrap(), "1\n");
+        let before = stickers_list();
+        assert_eq!(sticker_defaults_at_start(), 0, "a second start writes none");
+        assert_eq!(stickers_list(), before, "and touches none");
+        std::fs::remove_file(root.join("stickers/Eye.qpg")).unwrap();
+        std::fs::rename(root.join("stickers/Apple.qpg"), root.join("stickers/Red.qpg")).unwrap();
+        assert_eq!(sticker_defaults_at_start(), 0);
+        assert_eq!(names(), ["Guitar", "Fountain Pen", "Flower Pot", "Red"], "deleted or renamed, it stays so");
+        // (a record of a set below this version's, or one that is no number, is no record)
+        std::fs::write(root.join(STICKER_DEFAULTS_MARK), "0\n").unwrap();
+        assert_eq!(sticker_defaults_given(), 0);
+        std::fs::write(root.join(STICKER_DEFAULTS_MARK), "x").unwrap();
+        assert_eq!(sticker_defaults_given(), 0);
+        std::fs::write(root.join(STICKER_DEFAULTS_MARK), "2\n").unwrap();
+        assert_eq!((sticker_defaults_given(), sticker_defaults_at_start()), (2, 0), "a later version's set");
+    }
+
+    // A name the folder has already, in any case, is left as it is (issue #470): that sticker is not written, nor
+    // numbered " 2", and the file there keeps its bytes; the others are written. A library with room for two takes two
+    // (STICKERS_MAX) and the record is written all the same: what did not fit is not tried again.
+    #[test]
+    fn a_taken_name_or_a_full_library_leaves_one_out() {
+        let mine = sticker_bytes(&sticker_group(&lifted(), DPI).unwrap()).unwrap();
+        let root = with_root("defaults_taken");
+        std::fs::create_dir_all(root.join("stickers")).unwrap();
+        std::fs::write(root.join("stickers/apple.QPG"), &mine).unwrap();
+        std::fs::create_dir_all(root.join("stickers/GUITAR.qpg")).unwrap();
+        assert_eq!(sticker_defaults_at_start(), 3);
+        assert_eq!(std::fs::read(root.join("stickers/apple.QPG")).unwrap(), mine, "left as it is");
+        let mut files: Vec<String> = std::fs::read_dir(root.join("stickers")).unwrap().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+        files.sort();
+        assert_eq!(files, ["Eye.qpg", "Flower Pot.qpg", "Fountain Pen.qpg", "GUITAR.qpg", "apple.QPG"]);
+        assert_eq!(sticker_defaults_given(), 1);
+        let root = with_root("defaults_full");
+        std::fs::create_dir_all(root.join("stickers")).unwrap();
+        for i in 0..STICKERS_MAX - 2 {
+            std::fs::write(root.join(format!("stickers/S{i}.qpg")), &mine).unwrap();
+        }
+        assert_eq!(sticker_defaults_at_start(), 2);
+        assert_eq!(stickers_list().len(), STICKERS_MAX);
+        assert!(root.join("stickers/Apple.qpg").is_file() && root.join("stickers/Eye.qpg").is_file());
+        assert!(!root.join("stickers/Flower Pot.qpg").exists() && !root.join("stickers/Guitar.qpg").exists());
+        assert_eq!(sticker_defaults_given(), 1, "the record: what did not fit is not tried again");
+    }
+
+    // A write that fails (the storage full) stops nothing and writes no record (issue #470): the next start writes what
+    // is missing, and then the record.
+    #[test]
+    fn a_failed_write_is_tried_again_at_the_next_start() {
+        let root = with_root("defaults_failed");
+        crate::util::FAIL_WRITE_AT.with(|n| n.set(2)); // (the second write fails: Eye's)
+        let wrote = sticker_defaults_at_start();
+        crate::util::FAIL_WRITE_AT.with(|n| n.set(0));
+        assert_eq!(wrote, 4);
+        assert!(!root.join("stickers/Eye.qpg").exists() && !root.join(STICKER_DEFAULTS_MARK).exists());
+        assert_eq!(sticker_defaults_at_start(), 1);
+        assert_eq!(stickers_list().len(), 5);
+        assert_eq!(sticker_defaults_given(), 1);
     }
 }

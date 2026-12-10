@@ -65,6 +65,7 @@ root/templates/                         pictures the owner copies in to use as p
 root/photos/                            photos the owner copies in, each to be a page's paper (2.0; Photos)
 root/fonts/                             font files the owner copies in, for Classic's text (2.1.0-beta.2; Your own fonts)
 root/stickers/<Name>.qpg                selections Save sticker saved, placed again from the Stickers sheet (2.4, issue #403; Stickers)
+root/.default-stickers                  the record that the stickers that come with Grimoire were written into stickers/ (2.4, issue #470; Stickers)
 root/pixel-draft.txt                    the pixel editor's piece, kept between its openings and across restarts (2.4; Pixel art draft)
 root/notes/                             text notes, plain .md files Files' New text note makes (2.4; Text notes)
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
@@ -87,7 +88,7 @@ root/.cache/release-feed                the last answer of the platform's releas
 From 2.2.0 on Grimoire reads these files only when the entry at the name is a plain file: `settings.ini`,
 `folders.ini`, `sleep.pgm`, a notebook's `notebook.ini`, page files, `erased.txt`, `thumb.pgm`, previews and
 `bg/`, the pictures and folders of `templates/`, `photos/` and `import/`, the import marks and
-`import/.attempts`, an import's work files `links.part`, `names.part` and (2.2) `webs.part`, `clipboard.qpg`, (2.4) `pixel-draft.txt`, the shortcut files
+`import/.attempts`, an import's work files `links.part`, `names.part` and (2.2) `webs.part`, `clipboard.qpg`, (2.4) `pixel-draft.txt` and `.default-stickers`, the shortcut files
 (`shortcuts.ini`, `controller.ini`, `shortcuts/`, `gestures.ini`, `live-keys.ini`) and the PDF cache's
 records. A link there (to a file, to a folder or to nothing), a folder or anything else reads as a file that
 is not there; for the shortcut files it is a file that is there and does not read, as their section says. A
@@ -97,7 +98,7 @@ the check's verdicts, marks and previews (Your own fonts).
 
 The small text files are read up to a size, and a longer one is not read: `settings.ini`, `notebook.ini`,
 `folders.ini`, `bg/index.ini` and `bg/pages.ini` up to 1 MiB (1,048,576 bytes), an import folder's mark up to
-4 KiB, `import/.attempts` and a notebook's `erased.txt` up to 64 KiB, `pixel-draft.txt` (2.4) up to 32 KiB, an import's `links.part` up to 4,194,314
+4 KiB, `import/.attempts` and a notebook's `erased.txt` up to 64 KiB, `pixel-draft.txt` (2.4) up to 32 KiB, `.default-stickers` (2.4) up to 64 bytes, an import's `links.part` up to 4,194,314
 bytes, its `names.part` up to 406,000 and its `webs.part` (2.2) up to 4,194,304 (the most one worker's walk can
 have the first slice write: "Imports: PDFs" below), and a PGM (`thumb.pgm`, `sleep.pgm`, a preview) up to 64,000,064 bytes (its largest picture,
 8000 x 8000, and a header). Page files and pictures have no limit of this kind. A `folders.ini` over its limit
@@ -1832,7 +1833,8 @@ critical on purpose.
 
 Selections saved with Select mode's Save sticker (the selection's bar, its second row), to be placed on a page again
 from the tool picker's Stickers. One file a sticker, `<Name>.qpg`, written once, atomically (`.tmp`, fsync, rename),
-and never written again by Grimoire; the folder is made at the first save. The Stickers sheet is where the library
+and never written again by Grimoire; the folder is made at the first save, or when the stickers that come with
+Grimoire are written (below). The Stickers sheet is where the library
 is kept (the owner, 2026-12-07): its Edit renames a sticker (the file renamed in place, its bytes untouched) and moves
 stickers to the trash, through the storage layer Files writes with, so Files' Trash restores them (The trash).
 `stickers/` is one of Grimoire's folders for the user's files (as `templates/`, `photos/` and `fonts/`), so Files with
@@ -1878,6 +1880,18 @@ ordinary ink once placed: nothing on a page says it came from one.
   at its pattern's largest reach; a cell stroke each cell its walk fills, counted as a dab of half the cell's side;
   about twice the heaviest page of handwriting measured): its tile is crossed out, a tap
   on it says "Too large for a sticker.", and it is not placed.
+- The stickers that come with Grimoire (2.4, issue #470): five pixel art pieces the maintainer drew, `Apple.qpg`,
+  `Eye.qpg`, `Flower Pot.qpg`, `Fountain Pen.qpg` and `Guitar.qpg` (those names in every language; kept in the source
+  as `assets/stickers/` and built into the app), are written into the folder the first time a version that has them
+  starts on a data root, in that order, each as Save sticker writes one, and are stickers like any other from then on.
+  One whose name the folder already has, without regard to case (any entry: a folder at the name takes it too), is
+  left out: the entry there is left as it is, and no " 2" is made. Once the library holds 500, the rest are left out.
+  Then `root/.default-stickers` records that they were given: one line, the number of the set given, `1` (2.4's five;
+  a later version that gives more writes a higher number, so that its own are written once too). While it says 1 or
+  more (a plain file of at most 64 bytes holding a number; anything else is no record), none is written again, so a
+  sticker deleted or renamed stays as the user left it. A start at which one could not be written (the storage full)
+  writes no record, and the next start writes what is missing; a failure never stops the start. Older versions leave
+  the record alone.
 - Placed from the Stickers sheet, a sticker goes on the open page by the paste's path (scaled down only to fit a
   smaller page, on the layer a paste lands on), centred in the view, selected, one undo step. A read-only page
   refuses the sheet and the placement. Save sticker is no edit: no undo step, and it works on a read-only page.

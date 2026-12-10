@@ -2,6 +2,8 @@
 # settings: mirror_pdf=0
 # settings: eraser_mode=1
 # rust-only
+# copy: tests/fixtures/stickers-given .
+# (the stickers that come with Grimoire given already, issue #470: the sticker library starts empty)
 # Stickers (issue #403), upright, Gothic, 1860x2480. A word written with the ballpoint and the pencil, a precise
 # eraser's mark across its first stroke, lassoed: Save sticker in the bar's second row opens its naming keyboard (2.4)
 # on "Sticker 1", selected, nothing saved yet; Done saves it into grimoire/stickers as "Sticker 1" and says so; the

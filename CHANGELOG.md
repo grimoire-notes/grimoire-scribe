@@ -72,12 +72,13 @@
 - Stickers: Save sticker under a selection (its bar's second row) keeps the selected ink in a sticker library without
   changing the page. A keyboard opens at once to name it, on the name it would take ("Sticker 3") selected, so typing
   replaces it and Done keeps it; a paired keyboard types there too, and Cancel (or Esc) saves nothing, the selection
-  staying. The tool picker's Stickers shows the library as tiles with previews; a tap
-  places that sticker in the middle of the view, selected to move, resize or turn, in one undo step. A placed
-  sticker is ordinary ink (links are not saved with it). The sheet's header counts the stickers, and its Edit
-  renames them or moves them to Grimoire's trash, where Files' Trash can restore them. Up to 500 stickers of up to
-  4 MB each (#403). New text: Name the sticker; Spanish, Polish and Japanese show it in English until their
-  translator's text comes.
+  staying. The tool picker's Stickers shows the library as tiles with previews; a tap places that sticker in the
+  middle of the view, selected to move, resize or turn, in one undo step. A placed sticker is ordinary ink (links are
+  not saved with it). The sheet's header counts the stickers, and its Edit renames them or moves them to Grimoire's
+  trash, where Files' Trash can restore them. Up to 500 stickers of up to 4 MB each (#403). Five pixel art stickers
+  come with Grimoire, Apple, Eye, Flower Pot, Fountain Pen and Guitar: they are put in the library once, at the first
+  start, so one deleted does not come back (#470). New text: Name the sticker; Spanish, Polish and Japanese show it in
+  English until their translator's text comes.
 - **The 2.4 features from keys and buttons**. Every new control can be bound to a key, a controller's button or a
   gesture, none by default: the selection bar's `rotate-left`, `rotate-right`, `flip-horizontal`, `flip-vertical`,
   `apply-pen` and `save-sticker` (each with ink selected), `stickers` (the Stickers sheet, closed again by the same

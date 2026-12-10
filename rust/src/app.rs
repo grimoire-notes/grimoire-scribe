@@ -718,6 +718,10 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     store_set_device(dpi, w, h);
     // The lasso's clipboard lasts one session: an earlier one's goes before anything can paste it.
     clipboard_clear_at_start();
+    // The stickers that come with Grimoire go into the sticker library the first time a version that has them starts
+    // on this data root, never again (2.4, issue #470): one the user deletes stays deleted. A failure is logged, and
+    // the start goes on.
+    crate::stickers::sticker_defaults_at_start();
     settings_load(&mut a.settings);
     // (darker lines in imported PDFs: the imports this process queues are drawn at the setting, 2.2)
     crate::pdfimport::set_darker(crate::pdfwork::Gamma::from_index(a.settings.pdf_gamma));

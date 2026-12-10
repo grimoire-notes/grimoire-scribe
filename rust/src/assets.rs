@@ -56,6 +56,17 @@ pub static FONT_LICENSES: &str = concat!(
 /// (assets/eraser-sample.qpg; the C's grimoire_eraser_sample).
 pub static ERASER_SAMPLE: &[u8] = include_bytes!("../../assets/eraser-sample.qpg");
 
+/// The stickers that come with Grimoire (2.4, issue #470; stickers.rs sticker_defaults_at_start): pixel art pieces the
+/// maintainer drew, each a sticker file as Save sticker writes one (docs/FORMAT.md, Stickers), with the name it is
+/// written under (its file's, as the maintainer gave it, in every language), in the order they are written. Rust only.
+pub static STICKERS: [(&str, &[u8]); 5] = [
+    ("Apple", include_bytes!("../../assets/stickers/Apple.qpg")),
+    ("Eye", include_bytes!("../../assets/stickers/Eye.qpg")),
+    ("Flower Pot", include_bytes!("../../assets/stickers/Flower Pot.qpg")),
+    ("Fountain Pen", include_bytes!("../../assets/stickers/Fountain Pen.qpg")),
+    ("Guitar", include_bytes!("../../assets/stickers/Guitar.qpg")),
+];
+
 // ../Makefile's WEB, in its order: the share studio's page and Live view's, served inline by httpd.c.
 pub static WEB_STUDIO_JS: &[u8] = include_bytes!("../../web/studio.js");
 pub static WEB_STUDIO_CSS: &[u8] = include_bytes!("../../web/studio.css");

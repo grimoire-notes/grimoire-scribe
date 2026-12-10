@@ -1,6 +1,8 @@
 # settings: status_mode=1
 # settings: mirror_pdf=0
 # rust-only
+# copy: tests/fixtures/stickers-given .
+# (the stickers that come with Grimoire given already, issue #470: the sticker library starts empty)
 # env: GRIMOIRE_SIM_SIZE=1404x1872
 # env: GRIMOIRE_LANG=es
 # env: GRIMOIRE_CHECK_FIT=1
