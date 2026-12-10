@@ -78,10 +78,10 @@ fn outside() -> String {
     o
 }
 
-// Writes go only to what is inside Grimoire's import, templates, photos, fonts and notes: never the storage's other
-// folders, the folder itself, import/done, Grimoire's settings, PDFs, notebooks or trash; never to a name of
-// Grimoire's own, a hidden name, or through a link (one to a folder of the test's own outside the storage, whose
-// file stays as it was).
+// Writes go only to what is inside Grimoire's import, templates, photos, fonts and notes (and, since 2.4, documents:
+// documents_are_written_with_every_check): never the storage's other folders, documents itself, the folder itself,
+// import/done, Grimoire's settings, PDFs, notebooks or trash; never to a name of Grimoire's own, a hidden name, or
+// through a link (one to a folder of the test's own outside the storage, whose file stays as it was).
 fn writes_stay_in_grimoires_folders() {
     let (root, g) = tree();
     let out = outside();
@@ -89,7 +89,7 @@ fn writes_stay_in_grimoires_folders() {
     symlink(format!("{root}/documents/a.pdf"), format!("{root}/grimoire/templates/link.png")).unwrap();
     let st = open(&root, &g);
     for p in [
-        "documents/a.pdf",
+        "documents",
         "grimoire/templates",
         "grimoire/import",
         "grimoire/import/done",
@@ -531,7 +531,10 @@ fn a_restore_refused() {
         std::fs::write(&rec, body).unwrap();
     };
     for bad in [
-        &b"from=documents/a.png\ntime=5\n"[..],
+        &b"from=Downloads/a.png\ntime=5\n"[..],
+        b"from=documents\ntime=5\n",
+        b"from=documents/dictionaries\ntime=5\n",
+        b"from=documents/.a.png\ntime=5\n",
         b"from=grimoire/settings.ini\ntime=5\n",
         b"from=grimoire/templates\ntime=5\n",
         b"from=grimoire/import/done\ntime=5\n",
@@ -909,6 +912,167 @@ fn the_trash_lists_its_newest_past_the_cap() {
     check!(!l.capped && l.entries.len() == 13);
 }
 
+// Documents (2.4, issue #484): what is inside the Kindle's documents folder, at any depth, is renamed, trashed and put
+// back as what is inside Grimoire's folders is, inside the Kindle's dictionaries and Downloads too; never documents
+// itself nor those two folders (by name, in any case: nor may a folder take one of their names), never a hidden name,
+// a sidecar by its own path, a link (as the item, or on the way: the file of a folder of the test's own outside the
+// storage stays as it was), nor Grimoire's own folder when it is inside documents (its folders keep their own rules).
+// A text note writes no file there.
+fn documents_are_written_with_every_check() {
+    let (root, g) = tree();
+    let out = outside();
+    for d in ["documents/Books/Series", "documents/DICTIONARIES", "documents/downloads", "documents/Book.sdr"] {
+        std::fs::create_dir_all(format!("{root}/{d}")).unwrap();
+    }
+    for (f, body) in [
+        ("documents/Books/b.epub", &b"epub b"[..]),
+        ("documents/DICTIONARIES/d.mobi", b"dict"),
+        ("documents/downloads/s.pdf", b"%PDF-1.4 s\n"),
+        ("documents/.hidden.pdf", b"%PDF-1.4 h\n"),
+    ] {
+        std::fs::write(format!("{root}/{f}"), body).unwrap();
+    }
+    symlink(format!("{root}/documents/a.pdf"), format!("{root}/documents/alias.pdf")).unwrap();
+    symlink(&out, format!("{root}/documents/Out")).unwrap();
+    let st = open(&root, &g);
+    for p in ["documents", "documents/DICTIONARIES", "documents/downloads", "documents/.hidden.pdf", "documents/Book.sdr", "documents/alias.pdf"] {
+        let s = st.stat(&sp(p), false).unwrap_or_default();
+        let (r, t) = (st.rename(&sp(p), &s, b"other"), st.trash(&sp(p), &s));
+        if r != Err(FsWriteErr::Refused) || t != Err(FsWriteErr::Refused) {
+            eprintln!("  {p}: rename {r:?}, trash {t:?}");
+        }
+        check!(r == Err(FsWriteErr::Refused) && t == Err(FsWriteErr::Refused));
+    }
+    check!(matches!(st.trash(&sp("documents/Out/hosts"), &FsStat::default()), Err(FsWriteErr::Walk(FsErr::Link))));
+    check!(names(&out) == ["hosts"] && read(&out, "hosts").as_deref() == Some(&b"canary"[..]));
+    check!(read(&root, "documents/a.pdf").is_some());
+    for p in ["documents/a.pdf", "documents/Books", "documents/Books/b.epub", "documents/Books/Series", "documents/DICTIONARIES/d.mobi", "documents/downloads/s.pdf"] {
+        check!(st.can_write(&sp(p)));
+    }
+    // renamed, trashed and put back, at any depth and inside the Kindle's folders
+    let b = stat_of(&st, "documents/Books/b.epub");
+    check!(st.rename(&sp("documents/Books/b.epub"), &b, b"c.epub") == Ok(sp("documents/Books/c.epub")));
+    for p in ["documents/Books/c.epub", "documents/Books/Series", "documents/DICTIONARIES/d.mobi", "documents/downloads/s.pdf"] {
+        let s = stat_of(&st, p);
+        let e = st.trash(&sp(p), &s).unwrap();
+        check!(read(&root, p).is_none() && !std::path::Path::new(&format!("{root}/{p}")).exists());
+        check!(st.trash_record(&e).map(|r| r.from) == Ok(sp(p)));
+        check!(st.restore(&e) == Ok(Restored::File(sp(p))));
+        check!(std::fs::symlink_metadata(format!("{root}/{p}")).unwrap().ino() == s.ino);
+    }
+    check!(names(&format!("{g}/trash")).is_empty());
+    // a folder never takes the name of one the Kindle keeps
+    let books = stat_of(&st, "documents/Books");
+    check!(st.rename(&sp("documents/Books"), &books, b"Dictionaries") == Err(FsWriteErr::Refused));
+    check!(st.rename(&sp("documents/Books"), &books, b"DOWNLOADS") == Err(FsWriteErr::Refused));
+    check!(st.rename(&sp("documents/Books"), &books, b"Books.sdr") == Err(FsWriteErr::Refused));
+    // a text note writes no file in documents
+    check!(!st.can_edit(&sp("documents/a.pdf")) && st.can_edit(&sp("grimoire/templates/a.png")));
+    // Grimoire's own folder inside documents keeps its own rules
+    let root2 = format!("{}/fsw-indocs", tl_tmp());
+    let _ = std::fs::remove_dir_all(&root2);
+    for d in ["documents/grimoire/PDFs", "documents/grimoire/templates", "documents/grimoire/trash", "documents/grimoire/notebooks"] {
+        std::fs::create_dir_all(format!("{root2}/{d}")).unwrap();
+    }
+    std::fs::write(format!("{root2}/documents/grimoire/PDFs/x.pdf"), b"%PDF mirror").unwrap();
+    std::fs::write(format!("{root2}/documents/grimoire/templates/t.png"), b"t").unwrap();
+    std::fs::write(format!("{root2}/documents/mine.pdf"), b"%PDF mine").unwrap();
+    let st2 = FsStorage::open(&root2, &format!("{root2}/documents/grimoire")).unwrap();
+    for p in ["documents/grimoire", "documents/grimoire/PDFs", "documents/grimoire/PDFs/x.pdf", "documents/grimoire/trash", "documents/grimoire/notebooks"] {
+        check!(!st2.can_write(&sp(p)));
+    }
+    check!(st2.can_write(&sp("documents/grimoire/templates/t.png")) && st2.can_write(&sp("documents/mine.pdf")));
+    let x = st2.stat(&sp("documents/grimoire/PDFs/x.pdf"), false).unwrap();
+    check!(st2.trash(&sp("documents/grimoire/PDFs/x.pdf"), &x) == Err(FsWriteErr::Refused));
+    let _ = std::fs::remove_dir_all(&root2);
+    std::env::set_var("GRIMOIRE_STORAGE", &root);
+}
+
+// A book's sidecar (2.4, issue #484): `Name.sdr` beside `Name.epub` goes to the trash with it, into its entry and named
+// in its record (`with=`), and comes back with it, at the stem the book comes back under ("Solo 2.sdr" beside "Solo
+// 2.txt"). A book renamed takes it along (`New.sdr`), also when only the case changes, but never over an entry: where
+// the new stem's sidecar is there already, the sidecar keeps its name. One that another entry of the stem shares
+// (`Name.pdf` beside `Name.epub`) stays with that one. A book put back where its sidecar's name is taken comes back
+// alone (`Parted`): the entry stays, holding the sidecar and told as the sidecar's, and puts it back once its name is
+// free, never under another.
+fn a_books_sidecar_goes_with_it() {
+    let (root, g) = tree();
+    let bk = format!("{root}/documents/Books");
+    std::fs::create_dir_all(format!("{bk}/Name.sdr")).unwrap();
+    std::fs::write(format!("{bk}/Name.sdr/metadata.epub.lua"), b"pos=1").unwrap();
+    std::fs::write(format!("{bk}/Name.epub"), b"epub").unwrap();
+    let st = open(&root, &g);
+    let n = stat_of(&st, "documents/Books/Name.epub");
+    let e = st.trash(&sp("documents/Books/Name.epub"), &n).unwrap();
+    let es = String::from_utf8(e.clone()).unwrap();
+    check!(names(&bk).is_empty());
+    check!(names(&format!("{g}/trash/{es}")) == [".grimoire-trash", "Name.epub", "Name.sdr"]);
+    let rec = st.trash_record(&e).unwrap();
+    check!(rec.from == sp("documents/Books/Name.epub") && rec.with.as_deref() == Some(&b"Name.sdr"[..]));
+    check!(read(&g, &format!("trash/{es}/.grimoire-trash")).unwrap().ends_with(b"\nwith=Name.sdr\n"));
+    check!(trash_list(&st).len() == 1);
+    check!(st.restore(&e) == Ok(Restored::File(sp("documents/Books/Name.epub"))));
+    check!(names(&bk) == ["Name.epub", "Name.sdr"]);
+    check!(read(&root, "documents/Books/Name.sdr/metadata.epub.lua").as_deref() == Some(&b"pos=1"[..]));
+    check!(names(&format!("{g}/trash")).is_empty());
+    // renamed: the sidecar takes the new stem
+    let n = stat_of(&st, "documents/Books/Name.epub");
+    check!(st.rename(&sp("documents/Books/Name.epub"), &n, b"New.epub") == Ok(sp("documents/Books/New.epub")));
+    check!(names(&bk) == ["New.epub", "New.sdr"]);
+    // the new stem's sidecar there already: the book is renamed, its sidecar keeps its name
+    std::fs::create_dir(format!("{bk}/Other.sdr")).unwrap();
+    let n = stat_of(&st, "documents/Books/New.epub");
+    check!(st.rename(&sp("documents/Books/New.epub"), &n, b"Other.epub") == Ok(sp("documents/Books/Other.epub")));
+    check!(names(&bk) == ["New.sdr", "Other.epub", "Other.sdr"] && names(&format!("{bk}/Other.sdr")).is_empty());
+    let n = stat_of(&st, "documents/Books/Other.epub");
+    check!(st.rename(&sp("documents/Books/Other.epub"), &n, b"New.epub") == Ok(sp("documents/Books/New.epub")));
+    check!(names(&bk) == ["New.epub", "New.sdr", "Other.sdr"]);
+    check!(read(&root, "documents/Books/New.sdr/metadata.epub.lua").as_deref() == Some(&b"pos=1"[..]));
+    std::fs::remove_dir(format!("{bk}/Other.sdr")).unwrap();
+    // only the case: the sidecar's follows (through a temporary name on a storage that folds case)
+    let n = stat_of(&st, "documents/Books/New.epub");
+    check!(st.rename(&sp("documents/Books/New.epub"), &n, b"new.epub") == Ok(sp("documents/Books/new.epub")));
+    check!(names(&bk) == ["new.epub", "new.sdr"]);
+    // shared with another book of the stem: it stays with the one left, then goes with that one
+    std::fs::write(format!("{bk}/new.pdf"), b"%PDF-1.4 new\n").unwrap();
+    let n = stat_of(&st, "documents/Books/new.epub");
+    let e1 = st.trash(&sp("documents/Books/new.epub"), &n).unwrap();
+    check!(names(&format!("{g}/trash/{}", String::from_utf8_lossy(&e1))) == [".grimoire-trash", "new.epub"]);
+    check!(st.trash_record(&e1).unwrap().with.is_none());
+    check!(names(&bk) == ["new.pdf", "new.sdr"]);
+    let p = stat_of(&st, "documents/Books/new.pdf");
+    let e2 = st.trash(&sp("documents/Books/new.pdf"), &p).unwrap();
+    check!(names(&format!("{g}/trash/{}", String::from_utf8_lossy(&e2))) == [".grimoire-trash", "new.pdf", "new.sdr"]);
+    check!(names(&bk).is_empty());
+    check!(st.restore(&e1) == Ok(Restored::File(sp("documents/Books/new.epub"))));
+    check!(st.restore(&e2) == Ok(Restored::File(sp("documents/Books/new.pdf"))));
+    check!(names(&bk) == ["new.epub", "new.pdf", "new.sdr"]);
+    // its name taken where it goes back: the book alone, the entry told as the sidecar's until the name is free
+    std::fs::write(format!("{bk}/Solo.txt"), b"solo").unwrap();
+    std::fs::create_dir(format!("{bk}/Solo.sdr")).unwrap();
+    std::fs::write(format!("{bk}/Solo.sdr/data"), b"d").unwrap();
+    let s = stat_of(&st, "documents/Books/Solo.txt");
+    let e3 = st.trash(&sp("documents/Books/Solo.txt"), &s).unwrap();
+    let e3s = format!("{g}/trash/{}", String::from_utf8_lossy(&e3));
+    std::fs::create_dir(format!("{bk}/Solo.sdr")).unwrap();
+    check!(st.restore(&e3) == Ok(Restored::Parted(sp("documents/Books/Solo.txt"))));
+    check!(names(&e3s) == [".grimoire-trash", "Solo.sdr"]);
+    let r3 = st.trash_record(&e3).unwrap();
+    check!(r3.from == sp("documents/Books/Solo.sdr") && r3.with.is_none());
+    check!(trash_list(&st).len() == 1);
+    check!(st.restore(&e3) == Err(FsWriteErr::Exists));
+    std::fs::remove_dir(format!("{bk}/Solo.sdr")).unwrap();
+    check!(st.restore(&e3) == Ok(Restored::File(sp("documents/Books/Solo.sdr"))));
+    check!(!std::path::Path::new(&e3s).exists() && read(&root, "documents/Books/Solo.sdr/data").as_deref() == Some(&b"d"[..]));
+    // the book's name taken: it comes back numbered, its sidecar at the numbered stem
+    let s = stat_of(&st, "documents/Books/Solo.txt");
+    let e4 = st.trash(&sp("documents/Books/Solo.txt"), &s).unwrap();
+    std::fs::write(format!("{bk}/Solo.txt"), b"another solo").unwrap();
+    check!(st.restore(&e4) == Ok(Restored::File(sp("documents/Books/Solo 2.txt"))));
+    check!(names(&bk) == ["Solo 2.sdr", "Solo 2.txt", "Solo.txt", "new.epub", "new.pdf", "new.sdr"]);
+    check!(names(&format!("{g}/trash")).is_empty());
+}
+
 #[test]
 fn test_fsview_writes() {
     run!(writes_stay_in_grimoires_folders);
@@ -923,6 +1087,8 @@ fn test_fsview_writes() {
     run!(a_folder_changed_inside_is_still_the_item_listed);
     run!(a_name_taken_on_restore);
     run!(a_restore_refused);
+    run!(documents_are_written_with_every_check);
+    run!(a_books_sidecar_goes_with_it);
     run!(notebooks_and_pages_in_the_trash);
     run!(the_copy_request);
     run!(the_copy_job);

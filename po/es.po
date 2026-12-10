@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 13:27-0600\n"
+"POT-Creation-Date: 2026-12-10 15:13-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -1386,8 +1386,8 @@ msgid "Couldn't rename."
 msgstr "No se pudo renombrar."
 
 #. TRANSLATORS: a toast over the rename keyboard in Files: another file or folder in this folder has the name
-#. typed (nothing is ever replaced), or Grimoire keeps that name for itself there. One line of about 1500 px
-#. at 44 px.
+#. typed (nothing is ever replaced), or Grimoire or the Kindle keeps that name for itself there. One line of
+#. about 1500 px at 44 px.
 #. TRANSLATORS: a toast over the rename keyboard on the Stickers sheet: another sticker has the name typed
 #. (compared without regard to capitals), and nothing is ever replaced. One line of about 1500 px at 44 px.
 #: rust/src/browser.rs rust/src/stickers.rs
@@ -1698,6 +1698,14 @@ msgid "File"
 msgstr "Archivo"
 
 #. TRANSLATORS: a line on a folder's card in Files, above Cancel, where the card has no Rename and Delete:
+#. the folder is one the Kindle itself uses (its documents folder, and the dictionaries and Downloads folders
+#. in it), so Files never deletes or renames it; what is inside it can be. One or two lines of about 930 px
+#. at 34 px.
+#: rust/src/browser.rs
+msgid "Files does not delete a folder the Kindle uses."
+msgstr "Archivos no borra una carpeta que usa el Kindle."
+
+#. TRANSLATORS: a line on a folder's card in Files, above Cancel, where the card has no Rename and Delete:
 #. the folder is one Grimoire itself uses (its own folder, or a folder of it such as grimoire/import,
 #. grimoire/templates, grimoire/PDFs or grimoire/trash), so Files never deletes or renames it. One or two
 #. lines of about 930 px at 34 px.
@@ -1706,13 +1714,15 @@ msgid "Files does not delete a folder Grimoire uses."
 msgstr "Archivos no borra una carpeta que usa Grimoire."
 
 #. TRANSLATORS: a line on a card in Files, above Cancel, where the card has no Rename and Delete: Files
-#. renames and deletes only what is inside Grimoire's folders for your files (grimoire/import, templates,
-#. photos, fonts, stickers and notes), never elsewhere on the Kindle. One or two lines of about 930 px at
-#. 34 px.
+#. renames and deletes only what is inside the Kindle's Documents folder (the place Files calls Documents) and
+#. inside Grimoire's folders for your files (grimoire/import, templates, photos, fonts, stickers and notes),
+#. never elsewhere on the Kindle. One or two lines of about 930 px at 34 px.
 #: rust/src/browser.rs
-msgid "Files deletes only inside Grimoire's folders for your files."
+msgid ""
+"Files deletes only in Documents and in Grimoire's folders for your files."
 msgstr ""
-"Archivos solo borra dentro de las carpetas de Grimoire para tus archivos."
+"Archivos solo borra en Documentos y en las carpetas de Grimoire para tus "
+"archivos."
 
 #. TRANSLATORS: a toast in Files while files are being selected, after a tap on a link (listed with Show
 #. all, greyed): Files never deletes, renames or follows a link, so it cannot be selected. One line of
