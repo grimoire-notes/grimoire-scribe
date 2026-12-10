@@ -1127,7 +1127,13 @@ pub fn live_tick(live_on: bool, link_viewers: i32, now_ms: u32) -> LiveAsk {
         l.now = now_ms;
         let active = l.enabled && !l.asleep;
         match l.live_mode {
-            LiveMode::Off => LiveAsk::Nothing,
+            LiveMode::Off => {
+                // (no Live view runs at all, Share's included: nobody watches, so the watching mark goes)
+                if !live_on {
+                    l.watcher = None;
+                }
+                LiveAsk::Nothing
+            }
             LiveMode::Wanted if !active => {
                 l.live_mode = LiveMode::Off;
                 LiveAsk::Nothing
@@ -1646,6 +1652,23 @@ mod tests {
         pair_card_open(5000).expect("a new card");
         assert!(announcement(8765).is_some(), "a new card takes a computer");
         pair_card_close();
+    }
+
+    // A computer that watched through Share's own Live view: once that Live view stops, its mark goes.
+    #[test]
+    fn the_mark_goes_when_no_live_view_runs() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        with(|l| {
+            l.watcher = Some((PeerId(c.peer_id), tag));
+            l.live_mode = LiveMode::Off;
+        });
+        assert_eq!(live_tick(true, 1, 3000), LiveAsk::Nothing);
+        assert!(link_watcher().is_some(), "Share's Live view runs: it watches");
+        assert_eq!(live_tick(false, 0, 3100), LiveAsk::Nothing);
+        assert!(link_watcher().is_none(), "no Live view: no mark");
     }
 
     #[test]
