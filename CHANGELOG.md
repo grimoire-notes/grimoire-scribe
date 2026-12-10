@@ -214,7 +214,9 @@
   one page at a time (about 1.3 times the file for that notebook), with the same pages and ink as before. A
   background job that fails says how it ended: `bg: import pid N FAILED (signal 9)`, or `(exit 1)`. A notebook that
   failed this way waits in `grimoire/import/` until its `nbk` changes: delete its folder there and tap Import Kindle
-  notebooks again.
+  notebooks again. Reading a notebook now costs a bounded multiple of its size whatever the file holds: the table
+  walk visits each page once, an Ion value nests at most 64 deep, and a page's story walk has a budget. A file past
+  any of them is refused (`import: <id>: <why>; nothing imported`).
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).

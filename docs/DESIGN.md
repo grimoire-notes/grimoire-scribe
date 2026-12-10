@@ -2086,7 +2086,11 @@ fragment's values and every page's ink at once, it took 5.6 times: about 370 MB 
 out-of-memory killer ended the import before it reached the margin (the child's oom_score_adj of 500 makes it the
 process taken, not the app). A child that ends otherwise than done says why in bgjob's line: `bg: <kind> pid N
 FAILED (signal S)`, `(exit E)`, or `(its end was not seen: <error>)`. An allocation the cap refuses aborts the child
-(signal 6) and the out-of-memory killer's kill is signal 9: neither leaves a line of the child's own.
+(signal 6) and the out-of-memory killer's kill is signal 9: neither leaves a line of the child's own. The reader's
+time is bounded the same way, whatever the file holds: a table's walk visits each page once and its rows claim no
+more bytes than the file has, an Ion value nests at most 64 deep, a page's story walk has a budget of values looked
+at, and all the pages together have one of eight times the file (64 MiB at least). A file past any of them is
+refused, with the reason in grimoire.log.
 The CI job `sandbox` mirrors a Scribe-sized colour page under the real cap. The mirror logs its pages, how many it
 drew, its time and `VmHWM` ("bg: export of ...: N pages, D drawn, T ms, VmHWM K kB").
 

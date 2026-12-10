@@ -659,7 +659,9 @@ pages takes about 1.3 times its size, well inside the import child's address-spa
 4; before 2.4.0-beta.1 such a notebook took over five times its size, about 370 MB on the Kindle, and the
 kernel's out-of-memory killer ended its import, #467). A file that does not
 read as a Kindle notebook is refused: `import: <id>: <why>; nothing imported` (its folder stays in `import/`
-until its files change, as a refused picture folder does). The import's other lines are `import: <id>: N
+until its files change, as a refused picture folder does). So is one that would cost more to read than a bounded
+multiple of its size: the reader's table walk visits each page once, an Ion value nests at most 64 deep, and a
+page's story walk has a budget (`its pages refer to their ink too many times`). The import's other lines are `import: <id>: N
 page(s) of a Kindle notebook, for WxH pages` and `import: notebook <id> made of N page(s), N stroke(s) of a
 Kindle notebook`. When an import child ends without a line of its own, bgjob's line says how it ended: `bg:
 import pid N FAILED (signal 9)` (the kernel's out-of-memory killer, which `dmesg` names), `(signal 6)` (an
