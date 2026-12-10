@@ -133,6 +133,25 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   paper, and past a quarter of the screen the editor's tick sends one Clean of where it was at the next
   pause (as the settle waits: never under a stroke). Writing adds nothing (DU turning paper black leaves
   no trace that matters), and neither do pinch zoom frames, which settle without a flash by design.
+- The desk (issue #430, editor.rs `desk_px`): a view that does not fill the screen shows the desk around the page
+  (a landscape page upright, an upright page sideways, zoomed out or a little smaller than the screen, a pinch's
+  frames). It was a flat gray, 205. On the panel a mid gray comes out a shade lighter or darker by the waveform that
+  drew it last: the page's flashing refresh (GC16) drew the desk one shade, and a grays refresh (GL16) that drew it
+  back after something stood on it (the toolbar dragged, folded or moved, a menu, a card or a toast gone, a pinch's
+  fast frames) a lighter one. A vertical drag of the toolbar redrew its trail, its own column, in grays at the
+  release, and left a strip of its width above and below it (the owner, 2.4.0-beta.1). On white paper nothing shows:
+  white comes out the same under every waveform. So the desk is pure black and white now: an ordered dither, one
+  black pixel at the even column of an even row in each 2x2 cell, a quarter black, a light gray near the old one.
+  Black and white come out the same under every waveform (DU draws them as GC16 does), so no refresh can leave a
+  strip of another shade, and nothing flashes for it: the pinch still settles without a flash, and the toolbar's drag
+  release is still a grays refresh. A flash of the desk given back after each grays refresh (a Clean per piece of
+  the desk) was built first and dropped for this (the owner: "no flashes first"). The dither is fixed to the screen's
+  pixels, not the page's, so it holds still while the page pans or a pinch scales it, and a rect drawn again fits
+  the desk around it. The finest regular pattern at that level (a period of 2 pixels) shows no texture of its own at
+  300 dpi. Live view streams the screen's pixels, the dither with them: a browser that shows the frame smaller
+  averages it (live.js areaAverage) to a gray, with a faint beat at some sizes. Exports never draw the desk (they
+  draw pages). The simulator keeps the waveform that last drove each pixel (`display.waves`) and counts a rect's
+  pixels off the dither (`display.desk`, docs/SIM.md).
 - Live stroke: each pen sample batch renders new dabs into page_canvas, recomposes the dirty
   rect, FAST refresh. On pen-up: UI refresh of the stroke bbox so pencil grays come back. A
   press on the panel before that settle settles first, so Undo and Clear answer at once.
@@ -287,6 +306,52 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   and softer edge, less valley filling at full pressure, and loose specks up to 0.4 r past the
   edge, hashed on page position and the stroke seed. brush_max_radius accounts for all of it.
 - Blend: "deposit" darkens only: dst = dst - (dst - ink) * a, applied per dab.
+- A still pen (2.4, the owner's ruling of 2026-12-08: "only the pooling tools and the Spray build up while the pen
+  stands still"; brush.rs `DWELL_*`): a pen held still is never quite still, its samples wandering a few tenths of a
+  pixel, and the walk lays a dab every spacing of the way they wander, each on the spot before it. Through
+  2.4.0-beta.1 a held pen darkened and spread for as long as it stood: charcoal at 2 mm, its samples wandering half a
+  pixel 200 times a second, laid 60 dabs a second, four times the touch's ink in 3 s (ten times leaning), and a
+  pencil, a highlighter, a calligraphy pen alike. So `brush_add` keeps where the pen came to stand and how far its
+  samples have wandered within `dwell_r` of it (`DWELL_R` x the dab's radius across the nib, never under
+  `DWELL_R_MIN_MM`): the first `DWELL_WALK` x `dwell_r` of that is drawn as ever, and past it no dab is laid until the
+  pen leaves the circle; the way then starts again from the last dab laid, so the line has no gap. A spot comes out
+  about as dark as one pass of the line, and a later pass over it builds up as any pass does. A pen that moves leaves
+  the circle within a `dwell_r` of way (about three where it turns straight back), so no moving stroke draws
+  otherwise: the owner's own strokes draw byte for byte as before except where the pen stood. The rule follows the
+  points alone, so live, replayed, in tiles and in pieces agree. Every pen but the wet Ink pen (whose pool is as it
+  was), the Spray (whose blots come with time) and erase strokes; the marker's real ink takes it too, its pool its
+  time's alone. Strokes saved before draw a still spot as one pass now, not as the blot they drew.
+- One stroke, one tone (2.4, the owner's ruling of 2026-12-08: "shader tool and highlighter should be exempt for now
+  from the self stroke - crossing behavior"; brush.rs `brush_one_pass`, `PASS_*`): a highlighter stroke, every tip,
+  never darkens itself where it crosses itself, loops or goes back and forth over a word, in Smooth, in dots and in
+  exports. Its dabs compose within a pass as every pen's do (each the spacing-compensated share), and a pixel is the
+  darkest of the stroke's passes over it, each composed from the pixel before the stroke, never one over another. A
+  pass is a run of dabs that reach the pixel one after another along one leg of the way: `PASS_GAP` (4) dabs that miss
+  it end it (a loop, a crossing, a zigzag's next leg), and so does the way turning back on itself, more than 120
+  degrees from where it was going over the last half radius (`pass_turn`; a wide tip never leaves the pixels at a
+  turn, so the gap alone would compose the turn twice). Each pixel's word beside the stroke's `SolidShadow` (16 KB for
+  each 64 px tile the stroke reaches, gone with the stroke's brush) holds the pixel before the stroke, the leg and the
+  last dab's number, so it follows the points alone: live, replayed, in tiles and in compaction's pieces (which carry
+  the brush as it stood) agree. Separate strokes still build up where they overlap, and so do the pieces of a lasso
+  cut where the cut parts two passes (`stroke_cuttable`). Against 2.3.1: a stroke whose dabs never come back to a
+  pixel draws byte for byte as before; a crossing, a loop and the inside of a sharp turn (which a round tip leaves and
+  reaches again) are the tone of one pass where 2.3.1 composed two; back and forth along a line, at least three
+  quarters of the darkening the way back gave is gone (all of it with the round tip; the edge's stripes, a dab's
+  spacing apart, fall elsewhere on the way back). The Shader's wash takes the most any dab of its stroke gives a
+  pixel, so it never darkens itself either (Wash, below).
+- The marker's real ink (2.4, `TIP_MARKER_INK`, its tip for new strokes; the owner's rulings of 2026-12-08: "a larger
+  size range and different median", "dark enough with slight pooling", and the solid line picked): 2.3's marker line,
+  a solid black line drawn as the marker's first tip draws it, with a slight pool where the pen rests. It is a solid
+  pen as the first tip is (`brush_ink_solid`): pure black with hard edges where Ink edges says Solid, the default, and
+  never screened into dots at its darkness, with Gray ink at Dots or at Smooth; with Ink edges at Smooth and in
+  exports its edge is 2.3's soft one. A quick stroke draws byte for byte as the first tip draws it. The pool is slight:
+  a full one is `MARKER_POOL_GROW` (0.3) wider, a still pen's grows for `MARKER_POOL_MS` (360 ms) to
+  `MARKER_POOL_MOST` (0.6) of one and stops, and a slow hand darkens it by at most `MARKER_SLOW_MOST` (0.4) of one.
+  Defaults 0.9 to 1.2 mm with the pressure, opacity 0.90 to 0.98, no grain; its quick sizes 0.5, 0.8, 1.2, 2.0 and
+  3.5 mm. 2.4's test builds drew the same variant (1 in page files) otherwise, a stippled gray body pooling to near
+  black and then a dark core with a soft edge; its strokes draw as the solid line since (the owner's ruling of
+  2026-12-08, "Reuse the 2.4 type"), and a version before 2.4 draws them with its marker's first tip, the same line
+  without the pool.
 - Ink edges (2.3, #320; Settings > Pen, settings.ini `ink_edges`): Smooth draws as above, as every version before
   2.3 did. Solid, the default (#329), draws the solid pens' strokes in pure black with hard edges. The rule is
   one function, brush.rs `brush_ink_solid`: ink with no graphite (not the pencils or charcoal), untextured (no
@@ -326,24 +391,23 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 - Wash (the Shader, 2.4, #400; brush.rs `stamp_wash`): a broad, soft, see-through gray for shading and tone. The
   screens offer the Shader as the highlighter's second tip (`HIGHLIGHTER_TIPS`, the highlighter's sizes card, Quick
   sizes); in memory it is a tool of its own (`TOOL_SHADER`): its strokes, its own Pen feel (`shader.*`), the pen in
-  use. Each
-  pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a` (the
-  deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half of
-  its radius (the soft edge) and the paper's tooth when the stroke has grain. The pixel keeps the darker of what it
-  holds and that, so a stroke that goes back over itself never darkens itself (the "before" is the stroke's own
-  `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read), while a
-  second stroke over the first multiplies again: two passes give about `255 * (1 - a)^2`, and black under the wash
-  stays black. The result lands on the panel's 16 grays (multiples of 17): the 8x8 ordered dither (`halftone_at`)
+  use. Each pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a`
+  (the deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half
+  of its radius (the soft edge) and the paper's tooth when the stroke has grain. The pixel keeps the darker of what it
+  holds and that, so a stroke that goes back over itself never darkens itself (the owner's ruling of 2026-12-08:
+  "shader tool and highlighter should be exempt for now from the self stroke - crossing behavior"; the "before" is the
+  stroke's own `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read),
+  while a second stroke over the first multiplies again: two passes give about `255 * (1 - a)^2`, and black under the
+  wash stays black. The result lands on the panel's 16 grays (multiples of 17): the 8x8 ordered dither (`halftone_at`)
   picks one of the two nearest levels at each pixel, so a wash has no bands on e-ink and its pattern is fixed to the
   page. Taking the darker of the two does not depend on the order the dabs come in, so the wash is the same live,
-  replayed, whole, in tiles, in compaction's pieces and from either half of a stroke. Defaults: 4.0 to 5.6 mm with
-  the pressure, opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the
-  way to black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`, as the stippled marker's
-  dots); with Gray ink at Dots its wash is dots (Gray ink, below). The lasso judges a Shader stroke whole
-  (`stroke_cuttable`): its pieces would be strokes of their own, which
-  darken each other where they meet. Its round tip keeps its variant when turned. White ink with the Shader is the
-  highlighter's white (its texture and tip: an erase stroke records a texture by page tool id, FORMAT.md); a soft
-  round white wash waits for the owner (docs/BACKLOG.md).
+  replayed, whole, in tiles, in compaction's pieces and from either half of a stroke. Defaults: 4.0 to 5.6 mm with the
+  pressure, opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the way to
+  black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`); with
+  Gray ink at Dots its wash is dots (Gray ink, below). The lasso judges a Shader stroke whole (`stroke_cuttable`): its
+  pieces would be strokes of their own, which darken each other where they meet. Its round tip keeps its variant when
+  turned. White ink with the Shader is the highlighter's white (its texture and tip: an erase stroke records a texture
+  by page tool id, FORMAT.md); a soft round white wash waits for the owner (docs/BACKLOG.md).
 - Gray ink (2.4, #418; Settings > Pen, the row after Ink edges, settings.ini `gray_ink`): Dots, the default (a fresh
   install and an update alike: a settings.ini without the line reads as Dots), or Smooth, every stroke as 2.3 drew it.
   With Dots every stroke Ink edges does not draw Solid lands on the page as black dots, with no second pass: its live
@@ -360,12 +424,11 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
     `TIP_FINELINER_INK_WET`, #388) and the Spray, every pattern (the marker's variants 2 to 6 in files), its blots its
     own dots already. Those draw as Smooth does; Ink edges keeps its own rule for them (the wet Ink pen Solid at the
     defaults, the Spray never). Dots's rule, `brush_ink_dots`, is every stroke the gate takes for Dots that
-    `brush_ink_solid` does not: at the defaults the pencils, charcoal, the highlighter (every tip), the Shader and the
-    marker's real-ink tip (`TIP_MARKER_INK`, the marker's variant 1 in page files: stippled, so never Solid), and any
-    pen turned down to a light gray or given grain or Tilt lightens. The marker's real ink still pools
-    (`brush_pools`, which says what pools and is not the gate): a slow hand's darker body is denser dots, and a pool,
-    near black, lands almost all black. A solid pen's stroke follows Ink edges alone (the marker's first tip among
-    them, Solid at the defaults).
+    `brush_ink_solid` does not: at the defaults the pencils, charcoal, the highlighter (every tip) and the Shader, and
+    any pen turned down to a light gray or given grain or Tilt lightens. A solid pen's stroke follows Ink edges alone,
+    Solid at the defaults: the marker among them, either tip (its real ink, `TIP_MARKER_INK`, variant 1 in page files,
+    is 2.3's solid line with a slight pool since the owner's rulings of 2026-12-08, never dots at its darkness; its
+    pool, `brush_pools`, says what pools and is not the gate).
   - The dither: an 8x8 ordered dither indexed by page pixel (x mod 8, y mod 8), each stroke its own of seven screens
     (brush.rs `DOTS_SCREENS`; the first is `HALFTONE`, the table of the Spray's halftone, the Shader's levels and page.rs
     `OPACITY_DITHER`). A dotted stroke is the solid deposit with a threshold per pixel: it keeps its Smooth values in
@@ -1680,6 +1743,61 @@ moves everything under the header with it, and upright the cards stay two rows a
 - **The cards**: a card's picture (a notebook's page, a folder's picture) is held to the frame's shape, Gothic's cut
   corners or Classic's round ones: `card_frame` paints the paper back outside the shape (`ui_frame_outside`) before
   the outline, so nothing of a picture shows past the frame.
+- **Back from the All apps page** (2.4, the owner on 2.4.0-beta.1: "Apps --> About ... Press back from this menu and
+  -- it instantly takes you "back" to the SETTINGS menu when the previous menu was actually the apps menu", then "yes
+  apps tiles should return to apps"). What the page opens returns to it on Back: What's new and About (its foot
+  links), Files, Share, the Package Store and an installed app (its tiles); the package manager (Manage apps...) did
+  already. One flag, `LibraryState.apps_return`, says so: `home_app` sets it after a tile or a link opened from the
+  page (`modal == Apps` as it was tapped) and clears it from the home row; every other way in clears it (the files
+  action and the Files card through `files_open_place`, Share from the + button or Live view through `share_open`,
+  Settings > System > About through `H_SET_DEVICE`, the first start's What's new, `home_go`); a Back takes it.
+  - The Backs that return: Files' Back at its root (its header's Back, Esc, the device's Back; at a home inside Files,
+    the page rather than Exit Grimoire?) in `files_close`; Share's Esc in `share_back`; the Store's Esc and the device's
+    Back (`packagestore.rs store_back`, `store_backed`; its list has no Back arrow, its X alone as Share's, and a
+    package's Back arrow is still its list); an installed app's Back (APP_LEAVE_ACTIONS' SHORTCUT_BACK,
+    app.rs `app_shortcut_action`), while Home and the system swipe go home; About's Back (`H_DEVICE_BACK`), What's
+    new's Back and Esc (`about_back`). Each lands on the page as it was, on the same page of launchers
+    (`library_back_to_apps` for the screens that are not the Library's sheets).
+  - What closes completely still does, and clears the flag: an X (Share's, the Store's, Settings', What's new's), Share
+    stopping or a browser pairing, an app closing itself or failing (`library_app_closed`), an import started from
+    Files.
+
+## Swiping the Library's and Files' pages (2.4, issue #440)
+
+The owner: "why not use normal swipe navigation for the main menu? And the files menu for that matter?" One finger
+swiped left across the Library's cards is the next page, swiped right the previous one; Files' rows (and Covers
+tiles) turn the same way. Both are paged, never scrolled, for the e-ink panel, so a swipe turns exactly as the arrows
+do: `turn` (the cards' thumbnails freed, the whole home drawn again, one Ui refresh) and `Browser::turn_key` (its
+pager's turn and redraw). At either end nothing is drawn: no page, no flash.
+
+- **One swipe, the notebook's.** `ui.rs` `PageSwipe` runs the finger through fingershape.rs as a notebook's page does
+  (`fs_begin` at the landing, `fs_add` per move, `fs_finish` at the lift, no point added at the lift, which repeats the
+  last move's place). A swipe is `FsLift::Swipe` under `FS_GATES`: at least 8 frames, a box of 20 mm and a path of
+  30 mm, straight within 15%, then 30 mm from landing to lift (`swipe_mm10`) within 600 ms (`swipe_ms`) within 30
+  degrees of the axis (`swipe_tan_x10000`). A finger that rests before it moves (past `lead_ms`) or pauses is no
+  swipe. The Pages view keeps its own lighter flick (pagesview.rs `flick`, 12 mm), which this does not change.
+- **One binding, the notebook's.** The swipe acts through gestures.ini's `touch.1.left` and `touch.1.right` (built in:
+  Next page and Previous page) under the Gestures setting (`library.rs` `swipe_action`). Next page and Previous page
+  turn the list; another bound action is done where the place has it, as that place's two-finger gestures are
+  (the Library: index-map, files, home, `library_gesture_action`; Files: files and home), and anything else does
+  nothing. A swipe bound to nothing, a swipe up or down, and any swipe with gestures off are not taken: the lift goes
+  on to the tap handling as before. A bound gesture therefore wins over the page turn, as in a notebook.
+- **Where.** The cards' area (`cards_area`: screen edge to edge between the light rule and the foot rule), on the
+  Library with nothing over it; Files' list (`Browser::swipe_area`, recorded by its draw: between the path band and
+  the pager's rule) with no card, question, Go to sheet or rename keyboard over it. The header, the app row, the
+  chips, the pager and the + button never start one. Files in pick mode (over New notebook, the Templates or the
+  Font sheet in the Library) is the same browser and turns the same way; the editor's picture pick does not.
+- **Taps and holds.** `library_swipe` and `files_swipe` see every contact before the tap handling and take only a
+  lift that was a swipe with an action. Such a lift lets go of the card or row it began on (its pressed look off,
+  nothing tapped), so a swipe that begins and ends on one card no longer opens it. A tap never leaves the 6 mm slop,
+  so it is never a swipe. A card's hold (its menu, `HOLD_MS`) and a row's hold (its card) need a still finger, and a
+  swipe moves within the 400 ms lead; a hold that opened a menu or card first takes the lift (the swipe is dropped).
+  The Library has no drag of cards.
+- **Pen, palm, fingers.** Only a TouchDown arms it. A pen contact, a palm-sized contact (`TOUCH_F_BROAD`) and the
+  off-screen cancel (a second finger, the pen coming) end it with nothing. Two-finger gestures keep their own path
+  (`library_gesture`): two fingers left or right turn nothing in the Library. Pinch zoom is the Graph's only, where
+  the cards' swipe is not armed.
+- **Ports.** It is decided from the core's touch events (`InType::Touch*`), so any platform that feeds touchgest gets it.
 
 ## A notebook's status bar, the toolbar above it, and one size of text (2.3, issue #337)
 
@@ -2440,12 +2558,13 @@ The Settings bottom row has six cells: KOReader, Pair (Controller until 2.0.0-be
 Gestures, Updates, Done. Pair, Wi-Fi, Gestures and Updates share about 810 px upright: evenly while the
 longest word fits a quarter (English, Japanese), else each as wide as its word needs (none under 160 px)
 with the rest shared out (Spanish: "Actualizaciones"). The tap points are in docs/SIM.md.
-Buttons and Gestures share the seven registry groups and row descriptors from `actions.rs`.
+Buttons and Gestures share the nine registry groups and row descriptors from `actions.rs` (seven until 2.4,
+whose Selection and Pens come last, so that the groups before keep their places).
 Source masks expose every action to PEN. Hold eraser is pen-only in Gestures (hold/drag slots),
 and pan/zoom are PEN-only Pages actions 82/83 (drag slots). Keys/pads cannot learn their own
 Enable shortcuts or Bluetooth-controller switches; calibration stays outside the registry.
 
-The Gestures sheet has a master on/off row, an ideas line, seven group rows, Reset and Done.
+The Gestures sheet has a master on/off row, an ideas line, nine group rows, Reset and Done.
 Groups filter for TOUCH, SHAPE or PEN, show the first available binding in that order and a
 96 px medoid thumbnail for a recorded shape. `+N` counts other action/source bindings once
 per source, including both members of a pair. Unsupported three-finger bindings on a two-slot
@@ -2679,8 +2798,20 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
 - Stickers (2.4, issue #403; stickers.rs, stickersheet.rs, select.rs `sel_save_sticker`, `sel_place_sticker`,
   `sel_paste_group`): a selection saved to place again. Save sticker, the second row's second button
   (`SelBtn::SaveSticker`, `tap panel select.save-sticker`), lifts the selection as Copy lifts it (`sel_lift_visible`,
-  the part of `sel_copy` both share: the visible selected ink and its carried erasing, the page left as it was) and
-  writes it at once as `root/stickers/Sticker N.qpg` (docs/FORMAT.md, Stickers): its ink box moved to the origin
+  the part of `sel_copy` both share: the visible selected ink and its carried erasing, the page left as it was),
+  makes it ready (stickers.rs `sticker_prepare`) and opens a keyboard to name it (editor.rs `sticker_naming_open`,
+  2.4: the owner on 2.4.0-beta.1, "putting the name in right when you make the actual sticker itself just
+  makes more sense"): docked along the bottom, titled "Name the sticker", on the name it takes with none typed
+  ("Sticker 3") selected, so that typing replaces it, as Save pen's keyboard opens. Done (or Enter) writes it as
+  `root/stickers/<name>.qpg` (`sticker_write`; docs/FORMAT.md, Stickers), the name typed cleaned
+  (`sticker_name_clean`) and numbered where taken, or with nothing typed or the offered name left, the first free
+  "Sticker N" at that moment; Cancel (its key, Esc, Back, Close menu, or a contact that came down off the keyboard)
+  writes nothing, the selection as it was. While it is up every contact is the keyboard's, a paired keyboard types in
+  it (`app_type_text`), every action but its Cancel is refused, and the selection's box and bar go, as under a sheet;
+  what would refuse the save (no ink, too large, the library full) says so before it opens. Probes:
+  `editor.modal` `sticker-name`, `editor.keyboard`, `editor.text`, `editor.caret`; `tap panel stickername.key.K`.
+  Logs as before (`lasso: sticker saved ...`, `lasso: sticker not saved (...)`), and `lasso: sticker not saved (its
+  naming cancelled)`; the name is never logged. The sticker: its ink box moved to the origin
   (lasso.rs `translated`, floor markers left in place), no links (the owner: a placed sticker is ordinary ink; the
   toast says "without its links" when it had some), no source. It is no edit: no undo step, the selection stays,
   and a read-only page saves too. The tool picker's Stickers, left of Select in its title row (not in Pin mode),
@@ -2811,9 +2942,9 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
 
 - What is mirrored: a stroke drawn with the pen (`Owner::Draw`) whose look is a drawing tool's, ink and white ink
   (`stroke_render_tool` not the eraser). The precise eraser's strokes are not, nor the stroke eraser, the lasso and
-  Select mode, link making and the links' own strokes, none of which draws through `draw_end_stroke`. A smart shape
-  is mirrored as it snapped: the copies are made at the lift from the stroke as it is kept, the held snap swapped in
-  first; while the pen holds still only the stroke's snap shows.
+  Select mode, link making and the links' own strokes, none of which draws through `draw_end_stroke`. The mode is
+  the one the stroke began in (`SymLive.mode`). A smart shape is mirrored as it snapped: while the pen holds still
+  each copy shows the snap mirrored with the stroke's (below), and the lift keeps those.
 - A copy (lasso.rs `stroke_mirrored`): the stroke turned by the mirror about the page's origin (`stroke_turned`, the
   per-stroke body of `lasso_turned`: points, tilts negated across the mirror, the tip's mirrored variant from
   `brush_tip_turned`) and moved back across the page by its whole width where the mirror flips x, its whole height
@@ -2827,7 +2958,11 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
 - Seeds: copy k (1 to 3) asks for the stroke's seed mixed with k (`symmetry_seed`), then an ink copy's goes through
   `nav_new_seed_with`, as a new stroke's: no copy shares a seed with a stroke or a link of the page (a link's box is
   its seed's strokes, and a link made around the stroke must not take its mirror), and the stroke's look hashed on the
-  seed stays a stroke's own. An erase stroke's copies keep its top byte, the texture white ink draws with.
+  seed stays a stroke's own. An erase stroke's copies keep its top byte, the texture white ink draws with. The copies
+  are drawn before the stroke is on the page, so the seed is found when they are made (`sym_free_seed`: the page as
+  it is, and the chain moved on past the stroke's seed and the copies' before it, which the page will hold first), the
+  very seed asking with them on the page gives; the lift asks again, and a copy whose seed the page took meanwhile is
+  given the new one and drawn again.
 - White ink: each of the stroke and its copies is kept only where it whitened something (`BrushState.restored`), as a
   lone erase stroke is; a white stroke over blank paper whose mirror crosses ink keeps that copy alone.
 - One step: the stroke and its copies are the page's last strokes, one Add step (history.rs `history_push_add_last`;
@@ -2837,18 +2972,43 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
   snap mirrored as it was, its seed kept, one Replace step of them all (`history_push_replace_many`; Replace undoes
   and redoes every stroke it holds); the copies are told by their points (`symmetry_mirrors_of`), and a step of
   strokes that are not a stroke and its mirrors snaps its last as before.
-- At the lift, not live: the copies are drawn onto the page canvas when the pen lifts (`draw_end_stroke`) and go out
-  then, never during the stroke. Live copies would draw one to three more brushes on the pen's own path before each
-  of its frames, and the screen keeps one dirty rect between flushes (`app_invalidate`), so every frame would span
-  the page between the stroke and its mirror, out of the pen mode's small-update path; the pen's own frames would be
-  slower and larger. At the lift `symmetry_show` flushes what waits (the stroke's last frames), then shows each
-  copy's box alone in one fast refresh, flushed on its own: a frame the size of the stroke, which the driver, still
-  in the pen mode just after the stroke, takes as it takes the stroke's (a gray refresh there would wait for the pen's
-  last update, display_fbink.rs `pen_leave`). The boxes join the settle after the pen leaves, which puts their grays
-  right with the stroke's. Measured in the headless runner: the stroke's frames stay its own size (`fast 595 774 112
-  34`), and the lift adds exactly one fast refresh per copy (`fast 1152 592 418 218`; tests/scenarios/
-  z_symmetry_1_draw.qs); three copies of a 300-point charcoal stroke take 23 ms to draw there. grimoire.log says a
-  lift whose copies took 40 ms or more (`symmetry: N copies drawn at the lift in M ms`).
+- Drawn live (2.4, issue #429): the copies are drawn onto the page canvas as the pen moves, so a person sees each
+  mirror while writing and can change course by it. The pen comes first. `draw_sample` draws only the stroke, as with
+  Symmetry off, and `draw_begin` only notes the mode: a stroke's first ink waits for nothing more. In the tick
+  (`sym_follow_tick`, after the held shape's), once the loop has caught up with the pen (`input_drained`), the
+  stroke's frame is flushed and only then do the copies follow (`sym_follow`): made at the first follow
+  (`sym_ready`: each `symmetry_copy_new`, its seed, a brush of its own), then slice after slice, one copy at a time,
+  each drawing up to 8 of the stroke's points it has not (each mirrored alone, `symmetry_sample`, the point the lift's
+  `stroke_mirrored` has there, bit for bit) and sending its new box alone in a fast refresh (`sym_show_owed`). Paced
+  as the panel is: at most every `SYM_FOLLOW_MS` (12 ms, one frame at 85 Hz) once the copies are all on the panel,
+  so a copy keeps within a frame of the stroke and the driver gets one update a copy a frame, not one a pen sample;
+  and within `SYM_FOLLOW_BUDGET_US` (1 ms) a follow, so the next sample (3 ms on) finds the loop free; a follow cut
+  short goes on at the next tick. The headless runner's script batches take neither (`sym_unpaced`), so a scenario
+  sees the same refreshes on any machine. One rect over the stroke and its copies would span the page between them,
+  out of the pen mode's small-update path, so each copy's box goes alone, the size of the stroke's own frames, by
+  the path they take (`display_present`, fast, while the stroke is live ink: no wait at the driver, on a marker or
+  otherwise; display_fbink.rs). At the lift the copies catch up with the stroke's last points (`sym_catch_up`, after
+  the pen's last frame is flushed), are kept with the seeds they were drawn with, and what they drew since their last
+  refresh goes out the same way (`symmetry_show`); the boxes join the settle after the pen leaves, which puts their
+  grays right with the stroke's. Drawn in turns, a stroke and a copy that cross (only near the centre lines) took
+  their dabs in another order than a fresh render gives them, a level apart here and there in Smooth grays (the
+  Shader's wash more; Solid and Dots draw the same pixels in any order): the lift draws the tiles two of them drew
+  into again from the page (`sym_redraw_overlaps`, `stroke_mark_tiles` and `page_render_tiles`, base held for the
+  step's patch), so the page canvas is always the page drawn afresh. While a shape is held the copies wait: each
+  shows the snap mirrored, its region saved and drawn again with the stroke's before any snap is drawn, then the
+  snaps in the page's order (`sym_snap_begin`, `sym_snap_draw`), each region a fast refresh of its own; moved on,
+  each copy is put back as it was drawn and goes on (`sym_snap_drop`). Symmetry off costs one test a tick. Measured
+  (rust editor.rs `symmetry_live_latency`, GRIMOIRE_SYMLIVE_BENCH=1, release, samples 3 ms apart, the modes taking
+  turns stroke by stroke): the pen's own frame as soon with Symmetry off, left-right and four ways for every pen
+  tried, p50/p95 on the host 4.7 to 4.8 / 8.8 to 9.2 us (ballpoint), 11.0 to 11.3 / 19.8 to 20.4 us (marker), 20.4 to
+  20.7 / 39.8 to 39.9 us (Shader), and on the bench's Kindle model (the host's work 20 times as long, 130 us a
+  refresh, each sample waiting for the pass before it) 0.23 / 0.31 ms, 0.35 / 0.53 ms and 0.54 / 0.93 ms in every
+  mode; the four-way lift from 2.7 to 0.1 ms (ballpoint) and 6.2 to 0.12 ms (marker) on the host, the copies drawn by
+  then. In the headless runner each of the stroke's frames stays its own size and is followed by the copy's (`fast
+  595 774 112 34, fast 1155 774 112 34`; tests/scenarios/z_symmetry_1_draw.qs), and the lift has nothing left to send.
+  grimoire.log says a lift whose copies took 40 ms or more (`symmetry: N copies kept at the lift in M ms`).
+- Live view shows the copies as the panel does: their refreshes are the screen's (app.rs `live_push_screen`), so
+  the tiles carry them a frame behind the stroke; the browser's own quick ink (web/live.js) draws only the pen.
 - The guide (`draw_symmetry_guide`): a light dashed band 4 px wide on each centre line of the mode, drawn in
   `compose` over the page and under everything on it, as long as the page shows; dashes of the link outlines' 2 px
   checker (`canvas_darken_dither`), which only darkens (ink over it stays ink) and is 1-bit (a stroke's fast frames
@@ -2861,7 +3021,7 @@ picker is where the pen is chosen; the toolbar is fitted and has no room to spar
 - Probes: `editor.symmetry` (`off`, `left-right`, `top-bottom`, `four-ways`), `editor.guide` (the bands on the screen,
   `x y w h` joined by `;`, or `none`), `editor.symmetry_copies`, `symmetry_last`, `symmetry_ms`, `symmetry_shows`,
   `editor.stroke.N` (where stroke N starts and ends, its look and tip), `editor.seeds_distinct`, `settings.symmetry`;
-  the picker's row is `tap panel picker.symmetry`. Scenarios: z_symmetry_1_draw to z_symmetry_5_shapes.
+  the picker's row is `tap panel picker.symmetry`. Scenarios: z_symmetry_1_draw to z_symmetry_6_live.
 
 ## Pixel art (2.4, issue #406)
 
@@ -2918,34 +3078,59 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   selection of cell strokes of different sizes refuses the handles with a toast (no one scale keeps both on the grid).
 - The editor (pixelart.rs `PixelEd`, the editor's `pix`): a sheet over the whole screen, hosted as the From a file...
   picker is (`with_modal` in compose, the event, the tick, the probes), so there is no new screen and no leaving the
-  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and Clear,
+  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and New,
   the grid as large as fits, the tools (Pencil, Eraser, Fill, Picker), the 16 swatches (white first, black last, the
   eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
   It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
   two (8-connected), so a fast drag leaves no gap; the pen's eraser end empties cells whatever the tool; fill floods
-  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. A finger paints
-  too, except while the pen is near (palm rejection). One gesture is one undo step (a copy of the grid), 100 kept.
+  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. Only the pen
+  paints (2.4, the owner on 2.4.0-beta.1: "palm rejection or just off for hand inputs"; pixelart.rs `pointer_in`): a
+  finger or a palm on the grid paints, erases, fills and picks nothing, as a finger never inks a notebook page. A
+  finger taps the controls, unless the panel calls it palm-sized (TOUCH_F_BROAD, at its down or on a move), it came
+  down while the pen is in range or under PEN_HAND_MS (700 ms) after its last sign, the later of its stroke's lift and
+  its leaving range (`pen_hand`: the writing hand; the owner on 2.4.0-beta.1, Place "accidentally pressed FREQUENTLY"
+  by the palm lifting off the last stroke), the pen came in range before it lifted, or the touch layer cancels it;
+  while the pen's contact is down a hand's contacts change nothing of it (`press_pen`). TOUCH_F_BROAD is never set on
+  the devices (nothing calls touchgest_set_palm_major), so the pen's range and the time are the guard. 700 ms: the
+  pen leaves range within a few hundred ms of the lift and the heel of the hand comes off the glass in the same
+  motion, right over the bottom row; the notebook's finger hold waits FHOLD_PEN_MS (500 ms) after the pen for the
+  same hand, and the bottom row under the heel takes 200 ms more; a finger aimed at a control comes later than that.
+  A finger's Place, Close and Clear must also come down and lift on the button without sliding (Press `moved`), so a
+  palm sliding over one taps nothing; the pen's tap on any control always works. One gesture is one undo step (a copy
+  of the grid), 100 kept.
   Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
   centre, asking first ("Cells outside the new size will be lost.") when painted cells would go; it is one undo step.
 - On the panel: painted cells are shown at once with fast (DU) refreshes of their rects, which show grays as black or
   white, and the rect they cover is refreshed clean (RefreshMode::Clean, never GL16) once the pen pauses, by the
   editor's own rule (`du_wear_tick`: SETTLE_NEAR_MS with the pen near, SETTLE_LEFT_MS once it has gone), never while
   a contact is down. No dithered preview.
-- Out of the editor: Save sticker writes the piece to the sticker library as "Pixel art N" (the first free number,
-  without regard to case; stickers.rs `sticker_save`) and Place puts it on the open page at the view's centre
+- Out of the editor: Save sticker opens the same naming keyboard as a selection's (Stickers, above) on "Pixel art N"
+  (the first free number, without regard to case), over the editor, which stays after Done or Cancel; Done writes the
+  piece to the sticker library under the name typed, or "Pixel art N" (stickers.rs `sticker_write`). Place puts it on
+  the open page at the view's centre
   (`sel_place_sticker`: Select mode, the paste's path, selected, one undo step), the editor closed. Either way the
   piece's box is all of its cells, white ones included (a sticker's box takes pixel art's white runs: stickers.rs
   `sticker_shows`), so a piece whose edge is white is centred on all of it, and white cells alone save. Both make the piece
   at the largest cell size whose piece fits 80% of the view each way (`pixel_fit_steps`); the piece lands fitted, no
   size is asked for first. A read-only page refuses Place (its toast) and keeps the editor; an empty grid places
-  nothing. The piece stays while Grimoire runs, so Close and opening again find it; after Save sticker or Place it
-  opens on an empty grid of the same size.
+  nothing.
+- Nothing it holds is lost (2.4, the owner on 2.4.0-beta.1: "should someone spend 30 minutes on a sticker only to
+  accidentally press "place" ... their progress will die"). The piece is a draft, root/pixel-draft.txt
+  (docs/FORMAT.md, Pixel art draft; `pixel_draft_save`, `pixel_draft_read`), written atomically whenever the editor
+  closes for any reason (Close, Back, Place: `pixel_close`), whenever Grimoire saves everything (editor.rs
+  `pixel_keep` in `editor_save_now`, `editor_suspend`, `editor_leave`: quitting, the power button, sleep, leaving the
+  screen; a stroke under way counts) and DRAFT_SAVE_MS (2 s) after a change with no contact down (`pixel_tick`), only
+  when it changed. Read at the editor's first opening after a start. The editor opens on it every time: Place and
+  Save sticker leave it as it is (a placed piece is both on the page and still in the editor), so a slip is undone
+  on the page and the work goes on. The only way to empty it is Clear (the history row's third button, its broom: the
+  grid emptied as one undo step), so a Clear by mistake is undone too while the editor is up. The undo
+  steps are not written (up to 100 grids of 16 KB): after a restart the piece opens with none.
 - Entry points: New pixel art in the Stickers sheet's header (left of the title in Gothic, which centres the title;
   right of the title beside Edit in Classic), hidden in Edit, so neither Rename's keyboard nor the delete question can
   meet it; and the bindable action `pixel` (Menus, its own row in the Buttons sheet). Back closes Custom's card, then
   the editor; other actions do nothing while it is open.
 - Probes: `pixel.open`, `pixel.grid`, `pixel.cell.X.Y`, `pixel.count`, `pixel.tool`, `pixel.swatch`, `pixel.undo`,
-  `pixel.redo`, `pixel.card`, `pixel.custom`, `pixel.worn` (docs/SIM.md).
+  `pixel.redo`, `pixel.card`, `pixel.custom`, `pixel.worn`, `pixel.draft` (docs/SIM.md).
 
 ## The safe loader and the PDF import (2.1.0-beta.2, lane L5)
 
@@ -4113,19 +4298,42 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   meets, found by a search (`NoteShaper::width`), so a paragraph as long as a note may be lays out at open and after
   each key in time linear in its length. The layout is kept per paragraph (`TextLayout`): an edit says which bytes before it
   and after it stayed (`take_damage`), and only the paragraphs it touched are laid out again (a theme, a font or a
-  width changed lays out all). A caret at a soft wrap belongs to the line it ends (`at_end`) after End, else to the
+  width changed lays out all). A paragraph's format is read with the one before it (`Shaper::format`'s `prev`: a
+  code fence open above it); when the last paragraph an edit laid out leaves the one after it differently
+  (`Shaper::same_after`: a fence opened or closed), the paragraphs after it are formatted again in turn, each laid
+  out again only when its format changed, up to the first that leaves the rest as they were. A caret at a soft wrap belongs to the line it ends (`at_end`) after End, else to the
   next; Up and Down keep the x the caret had (`goal_x`) through shorter lines, Up on the first line goes to the
   start and Down on the last to the end.
 - **Keys.** A paired keyboard types into the note ahead of every keyboard and shortcut (`textnote_key`, called in
   `app_event_screens` before `app_text_key`): the characters as every keyboard types them (`keyboard_key_input`),
-  Enter a line break, Tab four spaces, Backspace and Delete, the arrows, Home and End, Page Up and Page Down,
-  Shift selecting, Ctrl (or Cmd) with Left and Right by word, with Backspace and Delete a word, with Home and End
-  to the note's ends, with A, C, X and V, and with S a save. docs/SHORTCUTS.md lists them. Esc closes the
-  on-screen keyboard when it is up, else leaves the note. Any other key goes on to the shortcuts, where only Back
+  Enter a line break, Tab and Shift+Tab (below), Backspace and Delete, the arrows, Home and End, Page Up and Page
+  Down, Shift selecting, Ctrl or Alt (Option) with Left and Right by word, with Backspace and Delete a word (Cmd
+  too), Meta alone (Cmd, a PC's Windows key) with Left and Right to the visual line's ends as Home and End, with Up
+  and Down to the note's ends, Ctrl (or Cmd) with Home and End to the note's ends, with A, C, X and V, with S a save,
+  with Z undo and with Shift and Z or Y redo, with B and I bold and italic, with F the find line (Ctrl with Alt,
+  AltGr, is none of these). docs/SHORTCUTS.md lists them. Esc closes the on-screen keyboard (or the find line) when
+  it is up, else leaves the note. Any other key goes on to the shortcuts, where only Back
   acts on this screen. A held key repeats as the on-screen keyboard's delete does (`KB_HOLD_MS`, then every
   `KB_REPEAT_MS`, at most `KB_REPEAT_BATCH` a refresh, waiting while the last fast refresh is on the panel): its
   press starts the hold, its release (`textnote_key_up`) ends it, and so do another key, sleep and the power key.
   hidkeys drops the kernel's own repeat, so this is the only one.
+- **Undo** (`History`, textedit.rs). With its journal on (a writable note), `TextBuf::replace_selection` notes each
+  change (where, what it took out, what it put in); after every edit the screen hands the notes to
+  `History::record` with the caret and selection from before it, so a key, a tap on a task's box and the on-screen
+  keyboard's line all go through the one history. A step is one edit, except that a run of typing at the caret goes
+  on in one step until a pause of `UNDO_PAUSE_MS` (1 s, the key's own time), a caret move (`seal`: every move key,
+  a tap, the pen), or a word begun after white space; a run of Backspace, or of Delete, is one step the same way. A
+  selection typed over starts a step the word typed after it joins; a paste, a cut, Enter (a list's marker or its
+  end too), Tab, Shift+Tab, Ctrl+B and Ctrl+I (each one step however many lines it changes: their replacements are
+  the step's changes), a word deleted, a selection deleted and a box checked are steps of their own. Undo takes a step's
+  changes back newest first and puts the caret and selection back as they were before it; redo makes them again
+  and puts them as they were after it; a new edit drops the redo steps. Each change is checked against the text
+  before it is applied, and a history that no longer matches is dropped (never in use; no panic). The history is
+  bounded by bytes, `UNDO_MAX_BYTES` = 1 MiB (four notes), counting each step's text and a fixed cost per step and
+  change: the largest step, a full note pasted over a full note, is half of it, and the oldest steps go first. Saved
+  follows the steps: each has an id, a save marks the current one (`mark_saved`, which also ends the open step), and
+  after an undo or a redo the note is dirty only when the current id is not the marked one, so undo back to the
+  written text writes nothing. The history is dropped as the note closes; a read-only note keeps none.
 - **Shortcuts off (provisional).** On the Kindle a paired keyboard is read only while Settings > Shortcuts is on.
   While a note is open it is read whatever that says (`input_shortcuts_enable(true)`), no shortcut acting (they
   stay off), and the setting is given back as the note is left. docs/BACKLOG.md asks the owner to confirm this.
@@ -4148,6 +4356,39 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   a lighter gray (0x80), so what the caret moves over is what is seen. Italic is not styled: no built-in family has
   an italic face. Enter after an item's marker starts the next line with the same marker (a number one more, a box
   unchecked); on an item that holds nothing but its marker it removes the marker, ending the list.
+- **Code and rules** (issue #453). A run of backticks opens inline code and the next run of exactly as many closes
+  it (a run with none to close it is text); code comes before bold, so `**` inside it is text. A code fence is a
+  line of three or more backticks or tildes, no more than three spaces in (a backtick fence's info string holds no
+  backtick); it is open until a line of at least as many of the same character with nothing after it, or to the
+  note's end. Inside a fence nothing is markdown: a `#` line is no heading, a `- ` line no item (Enter carries no
+  marker there), a box no box. Code is drawn in the fixed face (Terminess, whatever the font; bold where what holds
+  it is), its backticks and fences as markers. Three or more of one of `-`, `*` and `_`, spaces between them or not,
+  and nothing else, is a rule (before a list item: `* * *` and `- - -` are rules), its marks kept in gray and a line
+  drawn from after them to the line's end. Setext headings (a `---` under a line) are not read: that line is a rule.
+- **Indent and emphasis** (issue #453, `md_indent` and `md_emphasis`, pure functions that return the replacements
+  and the selection after them). Tab on a list item or a task (with nothing selected; inside a fence a line is
+  neither), or with text selected, puts four spaces at the start of each line touched but an empty one; anywhere
+  else Tab types four spaces. Shift+Tab takes a tab, or up to four spaces, from the start of each line touched. A
+  selection that ends at a line's start leaves that line out; each end of the selection goes along with its text
+  (one inside spaces taken away goes to the line's start). Four spaces nest a child under `- ` and under a number of
+  up to two digits. Ctrl+B (`**`) and Ctrl+I (`*`) act on each line's part of the selection, past a list's, a task's
+  or a heading's marker and without the white space at its ends (emphasis holds none there): when every part is
+  wrapped already (the marks just outside it, or its own first and last characters: bold two stars or more on each
+  side, italic one or three) the marks go, else each part not wrapped is wrapped; the selection stays on the text.
+  With nothing selected the marks go in as a pair, the caret between, and an empty pair around the caret goes.
+  Nothing is done when the replacements would take the note past `TEXT_MAX`.
+- **Find** (Ctrl+F, issue #453). The on-screen keyboard opens as the find line (titled "Find"), holding the
+  selection when that is text on one line, else what was found last, all of it selected. While it is up a paired
+  keyboard's keys go to it (`find_key`: the keys that type and edit text through `app_type_text`, as every keyboard
+  takes them), so nothing meant for the line edits the note. The note is compared folded (`fold`: each character's
+  lower case when that is one character of as many bytes, so a match's place is its place in the note), kept with
+  the edit count it was made at. Typing finds from the selection's start (a match there stays); Enter, F3, Ctrl+G and
+  the keyboard's Done find from its end, with Shift back from its start, round past either end; one pass counts the
+  matches (the runner's `textnote.find.count`). The match is selected, kept on screen, and ends the undo step typing
+  was making. With none the selection stays and the existing "No matches" toast shows, once for what the line holds
+  (again at each next or previous). Esc or Cancel closes it, the match left selected. A read-only note is found in
+  too. The note's lines and the keyboard's key refresh separately (`app_keyboard_pointer_split`), as the notebook's
+  Find sheet does.
 - **Refresh.** The screen keeps each visual line as drawn (its text, styles, caret and selection); a key draws again
   only the lines that differ, clearing each row before its glyphs (the font's blit is a lerp, not darken-only) and
   clipping to it, and refreshes each run of changed lines with one fast (DU) refresh of its own (`app_invalidate`
@@ -4619,6 +4860,149 @@ down, and only the part of the screen the pass changed (`kit_keep`, `canvas_chan
 refreshes covered while it was down cleaned once after the lift. While an app is
 open the keys are its own, before the shortcuts; only `back` and `home` act, and leave it (`app.rs`,
 `APP_LEAVE_ACTIONS`). On the Kindle keys are read only while Settings > Shortcuts is on.
+
+## Link to Napture (grimoire-link/2)
+
+A computer running Napture pairs with the Kindle once and then reads its notebooks with no screen open on the
+Kindle. docs/LINK-PROTOCOL.md is the contract both sides follow, and docs/link-protocol/vectors.json holds its test
+values; the Kindle's code is split by what each part may touch:
+
+- `linkwire.rs`: the primitives and message forms (X25519, HKDF, AES-256-GCM records, names, the datagrams), with no
+  state. `test_link_vectors` runs every value of vectors.json through it.
+- `linkstate.rs`: the link's whole state (the pairing card, the paired computers and their file's text, the
+  sessions), pure: it reads no clock, file or log; each call is given the time.
+- `link.rs`: the facade the app and the server call (section 14 of the protocol), one state behind one lock
+  (`LINK`), with the questions, the decline throttle, Live view's part and the migration.
+- `linkhttp.rs`: the `/link/v2/` routes through the gate (a child module of httpd.rs, answering with the server's
+  helpers). `linkfind.rs`: discovery on UDP 47823.
+
+### The server, its lifetime and discovery
+
+The link is the share server's third owner (`HTTPD_LINK`, beside Share and Live view): while Settings > Link to
+Napture is on and the Kindle is awake, `link_tick` keeps the server up on any screen, and releases it as the link
+goes off or the Kindle sleeps. While the link alone keeps the server (no Share screen, no Live view), only /link/
+routes are answered; every other route answers 404 until its owner opens.
+
+Every request whose path starts with /link/ goes through the gate of the protocol's section 8.1, in its order, before
+anything else reads it (`linkhttp::link_request`), and the first rule that fails answers. A request in the 2.4 form
+(anything under /link/ that is not /link/v<N>/) is answered 403 with a fixed English text and its body unread
+(`OLD_COMPUTER_TEXT`), so a 2.4 computer leads its user to update and pair again. The link's reply bodies are
+protocol, in English whatever the Kindle's language, never put through `tr()`. A request's head, and a short
+request's body, are whole 5 s after its accept while the link keeps the server (`LINK_HEAD_MS`); the body is read
+before the request is answered (`linkhttp::link_wants`). httpd logs a /link request by its route alone
+(`linkhttp::logged_route`), never its body or a name.
+
+What httpd holds for a session (an events answer held, a render queued or running, a PDF body coming in, the Live
+view token) is tagged with that session, and httpd asks `link::session_alive` for each on every poll: what an ended
+session held is closed or stopped (`link_sessions_check`). An events request is held 25 s at most, one for each
+session (`EVENTS_MS`): a newer one answers the older at once. A paired computer's covers, pages and folder faces are
+renders as Share's are: queued for the render children with their caps, two at once for each session
+(`LINK_RENDERS_RUNNING`) and 8 waiting at most (`RENDERS_QUEUED`), the next answered `busy`, so one computer holds
+neither every connection nor every child. The render job and its sealer leave the connection's slot in the child
+before its caps (`serve_in_child`), and the parent drops its copy as the child takes the connection; none renders in
+the UI process, not even when the fork fails (it is answered `busy`, sealed: `linkhttp::link_render_refused`). The
+listing is made again only when the Library's generation has moved on or the notebooks folder, folders.ini or
+folder-looks.ini changed, and then reads only the notebooks whose notebook.ini changed (`linkhttp::manifest_with`): a
+change costs the UI process one notebook, not the whole Library.
+
+A connection's head must be whole 10 s after its first byte and 30 s after its accept (`HEAD_DEADLINE_MS`,
+`HEAD_TOTAL_MS`), however steadily it comes. One address keeps at most 4 connections that have been reading a head
+for more than a second (`PER_ADDR_SLOW`): a new one closes its oldest. A full table makes room by closing a
+connection that said nothing for 3 s, else the oldest slow head.
+
+Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop, non-blocking,
+at most 16 datagrams a pass (rust/PORTING.md section 6). The socket is open while the link is on and the Kindle
+awake (`link::udp_wanted`); a port another program holds is tried again every 5 s. Discovery broadcasts only while
+the pairing card is open (`linkfind::pairing_window`, which link.rs alone calls): the card's announcement (the
+Kindle's name and server port) as the card opens and every 2 s while it stays open, and nothing at all otherwise.
+At most 32 datagrams a second reach any check, 4 a second from one address (`CHECKS_PER_S`, `CHECKS_PER_ADDR_S`);
+the rest are dropped unread. A card probe (exactly 256 bytes, so no answer is larger than its probe) is answered
+with the announcement while the card is open, 4 answers a second in all and 1 a second for each address. A find
+probe from a paired computer whose Kindle's address changed is answered only once its tag checks, 4 answers a
+second, each to the address the probe came from only. The 2.4 probe is ignored and no 2.4 datagram is sent. The
+launcher opens UDP 47823 on wlan0 beside the server's TCP port, and closes both as Grimoire exits.
+
+### Pairing, the keys and the sessions
+
+Pairing starts on the Kindle: the pairing routes are taken only while the pairing card is open, and the card accepts
+one attempt (`linkstate::LinkState::card_open`). The two sides compare a six-digit number made from both sides'
+keys: the card shows it beside the computer's name once the computer revealed its part, says to confirm only if the
+computer shows the same number, and its Confirm takes input about 1 s after the number appears
+(`PairCard::confirm_ready`). The number is drawn on the card and nowhere else: never in a toast, the log or Live
+view (`PairNumber`'s Debug shows no digit). Each side stores the pairing only after the other side's Confirm checks.
+
+The paired computers and their keys live in Grimoire's own folder, `<state>/<root tag>/link/peers`
+(`userfonts::own_state_folder`): 0600 in 0700 folders, written whole to a `.tmp` and renamed, never in the data root
+the computer sees over USB. A build with no folder of its own has no link: the Settings rows are hidden
+(`link::link_available`). The first start of this version overwrites the 2.4 link's key files with zeros and removes
+them (`link.rs`'s `drop_old`), with the folder that builds before 2.4 kept on USB storage; pairings made with 2.4 are
+not carried over, and the Link to Napture row says once that computers pair again (`link::old_pairings_dropped`).
+
+No forked child keeps a key: `child_caps_apply` first zeroes every key, half-open session, card secret and sealer in
+every child that runs on without an exec (`link::wipe_in_child`, which also clears httpd's and linkhttp's copies), and
+the process that holds them makes no core file (`RLIMIT_CORE` 0, as the sandbox's workers have it). A child that
+finds the link's lock held by another thread as it forked leaves at once. Bluetooth's request child, which makes one
+HTTP request and never execs, calls `link::wipe_in_child` itself; every other fork's child execs at once.
+test_sec_invariants lists every fork in rust/src with what its child does, and fails on a fork it does not list.
+
+A paired computer's requests run in sessions (the protocol's section 7): every request and answer after the start is
+a sealed record under the session's keys, its counter taken once, in order within a window. A session ends after 10
+minutes without a request, 4 hours, its byte budget or its counter's end, and when the row goes off, the Kindle
+sleeps, or its computer is forgotten. Forget and Forget all end everything that computer started: its sessions, a
+question it brought, a PDF it is sending, its renders and its Live view.
+
+### The questions and Live view
+
+A paired computer's PDF is offered first: the Kindle asks its user (Import or Decline, 120 s at most), and the body
+comes only after Import, within 30 s, into Share's temporary file and then import/. After 3 declines of one
+computer's PDFs within 10 minutes, that computer's offers answer busy for 10 minutes (`DECLINES_MAX`,
+`DECLINE_WINDOW_MS`, `DECLINE_BUSY_MS`). While an accepted body comes in the Kindle counts it as use
+(`httpd_link_receiving`); a PDF that waits for its answer feeds no idle timer.
+
+The Kindle asks its user each time a computer starts watching Live view through the link (`link::live_question`,
+`link::live_answer`): the question comes up at the next lift of the pen or finger, its buttons take input about 1 s
+after it appears, and it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`). A yes is spent when the token
+is issued. The token is the link's own (`link_live_open`): one at a time, good from the address that asked for it and
+from no other (`session_scopes`), first used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys`
+lists no keys for it and `POST /live/key` answers 403), and it takes none of Share's sessions. Allowing another
+computer ends the first one's Live view. Its viewers stop with its session (`live::live_end_link_viewers`), and Live
+view stops 8 s after the link's last viewer left, unless Share's own viewers watch; Share's screen opening Live view
+makes it Share's (`link::live_shared`). Live view's frames travel as for Share, unencrypted on the local network.
+
+While a computer watches through the link, the watching mark names it at the top of the screen, with a Stop that
+ends its Live view at once (`linkui.rs`); it is drawn over menus too and never streamed. A link viewer keeps the
+Kindle awake at most 10 minutes without local input (`link::LIVE_AWAKE_MS`); then the Kindle sleeps as usual, which
+ends the watching.
+
+### The Kindle's side: Settings, the pairing card and the questions
+
+Settings > General has Link to Napture (on or off; off by default) and two rows under it, Pair a computer and Paired
+computers (settingsmenu.rs). The three rows show only where the platform keeps Grimoire's network up for a paired
+computer (`Services.link`, light.rs) and the link can keep its keys.
+
+The card, the list, the link's two questions and the watching mark are the app's, not a screen's (linkui.rs), as the
+quick settings panel is: their contacts come before the screen's, and `app_flush` overlays them for a present and
+puts the screen's own pixels back afterwards, so a question comes up over the home screen, Settings, an app or a
+notebook alike. They are overlaid after Live view takes its copy of the present: nothing of them is streamed. While a
+sheet is up, its contacts are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`),
+and no stroke starts under it. Its keys are its own too, before any keyboard, app or shortcut (`linkui_key`): Esc
+and the device's Back answer Cancel, Decline or Don't allow (Done on Paired computers), once the frame has reached
+the panel; any other key or controller button does nothing, Enter too. A key never says yes: Confirm, Allow and
+Import are taps only. A key from Live view's browser (a phone watching through Share) does nothing while a sheet is
+up either: it is dropped, and the screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
+
+- **Pair a computer** opens the pairing card, with the link on only (with it off, a toast says to turn it on first;
+  with 8 computers paired, to forget one first). While it is open Live view's state is `LIVE_PAIRING`, as for Share's
+  card. Cancel, Done, the link going off and sleep close the card and end the attempt under way
+  (`link::pair_card_close`).
+- **Paired computers** lists each paired computer with its name, the day it paired and the day it was last seen and
+  a Forget button, then Forget all, which asks first (`link::peers`, `link::forget`, `link::forget_all`). It opens
+  with the link off too, so a computer can be forgotten without turning the link on.
+- **A paired computer's PDF** comes up only after 1.5 s without input (`QUIET_MS`), never under a contact. Each
+  question has a number of its own: a sheet goes as soon as the question it shows is no longer the one asked, however
+  alike the next one looks, and its answer goes to that question alone.
+- The name the link announces is the device's own (`library::device_name`), given to the link once the link is on
+  (`link::set_device_name`).
 
 ## Shared building blocks (2.1, lane L0)
 

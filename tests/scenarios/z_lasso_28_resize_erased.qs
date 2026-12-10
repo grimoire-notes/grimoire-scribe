@@ -6,7 +6,10 @@
 # settings: draw_tool=0
 # settings: marker.size_min_mm=1.0000
 # settings: marker.size_max_mm=1.0000
-# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it)
+# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it. Its real
+# ink since #432, a solid line, reaches 4 px less past its line's end than 2.4.0-beta.1's stippled one, with no
+# grain and a slighter pool: brush_max_radius 19.2 px, not 23.1, so the selection's box is 4 px narrower, and a
+# resize by the same drag scales it a little more)
 # rust-only
 # Issue #204: a selection made larger or smaller by its corner keeps its erasing in scale. A resize scales each
 # stroke's widths with its points, black ink, white ink and the erasing that goes with it alike (lasso.rs
@@ -99,7 +102,7 @@ wait 300
 expect editor.select is selected
 expect editor.selected is 4
 expect editor.halo is 3
-expect editor.sel_box is 360 645 624 621
+expect editor.sel_box is 360 645 620 621
 expect editor.page_sig_keep is kept
 # made 1.1 times as large by the bottom-right corner: the erased word still shows nothing (no halo, no trace)
 pen down 976 1266
@@ -115,7 +118,7 @@ pen up 1038 1328
 wait 600
 expect editor.select is selected
 expect editor.undo_kind is lasso
-expect editor.sel_box is 360 645 682 679
+expect editor.sel_box is 360 645 680 681
 expect editor.live_matches_render is 1
 expect editor.halo is 3
 expect editor.layered is 0
@@ -150,7 +153,7 @@ pen move 280 1330
 pen up 280 620
 wait 300
 expect editor.selected is 4
-expect editor.sel_box is 360 645 624 621
+expect editor.sel_box is 360 645 620 621
 pen down 976 1266
 pen move 1053 1344
 wait 150
@@ -163,7 +166,7 @@ wait 150
 pen up 1284 1577
 wait 600
 expect editor.select is selected
-expect editor.sel_box is 360 645 930 926
+expect editor.sel_box is 360 645 927 928
 expect editor.live_matches_render is 1
 expect editor.halo is 3
 expect editor.layered is 1
@@ -186,7 +189,7 @@ wait 150
 pen up 1107 1394
 wait 600
 expect editor.select is selected
-expect editor.sel_box is 360 645 749 746
+expect editor.sel_box is 360 645 747 748
 expect editor.live_matches_render is 1
 expect editor.halo is 3
 # (from 4 px inside the selection's left edge, where its frame is drawn: the rules' pixels alone)
@@ -231,7 +234,7 @@ wait 150
 pen up 668 956
 wait 600
 expect editor.select is selected
-expect editor.sel_box is 360 645 310 309
+expect editor.sel_box is 360 645 309 309
 expect editor.live_matches_render is 1
 expect editor.halo is 3
 tap panel select.done

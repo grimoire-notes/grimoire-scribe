@@ -1,6 +1,8 @@
 # settings: marker.size_min_mm=1.0000
 # settings: marker.size_max_mm=1.0000
-# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it)
+# (the marker at 1.0 mm, as before real ink's 0.4 to 0.9, issue #388: the widths here were measured at it. Its real
+# ink since #432, a solid line, reaches 4 px less either side of its line than 2.4.0-beta.1's stippled one, with no
+# grain and a slighter pool, so the selection's box is 8 px less tall, 7 pasted at 0.9366)
 # rust-only
 # generate: tests/lasso_more_fixture.py
 # settings: eraser_mode=1
@@ -49,7 +51,7 @@ pen up 5 1110
 wait 300
 expect editor.select is selected
 expect editor.selected is 1
-expect editor.sel_box is 0 1256 1986 52
+expect editor.sel_box is 0 1260 1986 44
 tap panel select.copy
 wait 100
 tap panel select.done
@@ -68,7 +70,7 @@ wait 100
 tap panel select.paste
 wait 300
 expect editor.strokes is 1
-expect editor.sel_box is 0 1215 1860 49
+expect editor.sel_box is 0 1219 1860 42
 expect editor.stroke_screen_mm is 0.94
 expect editor.live_matches_render is 1
 pentap panel undo
@@ -189,7 +191,7 @@ wait 100
 tap panel select.paste
 wait 300
 expect editor.strokes is 3
-expect editor.sel_box is 0 1215 1860 49
+expect editor.sel_box is 0 1219 1860 42
 expect editor.stroke_screen_mm is 8.00
 expect editor.live_matches_render is 1
 # undone, the page is as it was; redone, the same widths
@@ -207,7 +209,7 @@ wait 300
 waitfor display.stale.1000.1150.400.150 is 0
 # the cut is 0.9366 times as wide as it was: the line shows up to 2 px from where the cut would end with the
 # eraser's width kept (columns 1154 and 1155, 1244 and 1245: erased with the width kept), and nothing in the cut
-# (display.inked at the cut's ends: real ink's marker body is gray dots, lighter than display.dark counts, #388)
+# (display.inked at the cut's ends: the marker's light gray edge pixels too, which display.dark misses, #388)
 expect display.dark.1160.1222.80.35 is 160
 expect display.inked.1154.1222.2.35 not 4
 expect display.inked.1244.1222.2.35 not 4

@@ -2507,6 +2507,18 @@ fn resize_done(a: &mut App, cancelled: bool) {
     redraw(a, r, RefreshMode::Ui);
 }
 
+/// A selection action from a key, a controller's button or a gesture (2.4: rotate-left to save-sticker): bar button
+/// b's tap, with ink selected (no drag under way, no button pressed) and b not greyed (btn_on); false, nothing done,
+/// otherwise.
+pub(super) fn sel_bar_action(a: &mut App, b: SelBtn) -> bool {
+    let s = ed_ref(a);
+    if s.sel.state != SelState::Selected || s.sel.pressed.is_some() || !s.sel.btns.iter().any(|&(_, x)| x == b) || !btn_on(s, &a.settings, b) {
+        return false;
+    }
+    sel_button(a, b);
+    true
+}
+
 fn sel_button(a: &mut App, b: SelBtn) {
     match b {
         SelBtn::Copy => {
@@ -3098,36 +3110,16 @@ fn sel_lift_visible(a: &mut App, links: Vec<NavLink>) -> Option<Group> {
 }
 
 /// Save sticker (issue #403): the selection, lifted as Copy lifts it (so white ink and the erasing scoped to it come
-/// along), saved into the sticker library at once under the next free "Sticker N" (stickers.rs), and a short toast
-/// that says so. Its links are not carried (the owner, 2026-12-07: each placed copy starts with none; a link can be
-/// made on it as on any ink). Not an undo step, and it works on a read-only page too, as Copy does: the page does not
-/// change. The selection stays.
+/// along), made ready for the sticker library (stickers.rs), and a keyboard over it to name it, on the next free
+/// "Sticker N" (2.4, the owner on 2.4.0-beta.1: editor.rs sticker_naming_open); its Done saves it and a short toast
+/// says so, its Cancel saves nothing. Its links are not carried (the owner, 2026-12-07: each placed copy starts with
+/// none; a link can be made on it as on any ink). Not an undo step, and it works on a read-only page too, as Copy
+/// does: the page does not change. The selection stays.
 fn sel_save_sticker(a: &mut App) {
-    let dpi = a.dpi;
-    let t0 = now_ms();
     let had_links = !sel_ref(a).links.is_empty();
     let Some(g) = sel_lift_visible(a, Vec::new()) else { return };
-    match sticker_save(&g, None, dpi) {
-        Ok(name) => {
-            let mut msg = String::new();
-            if had_links {
-                // TRANSLATORS: a toast after Save sticker in Select mode, when the selection had links (about 1700 px
-                // at 44 px in bold, or two lines): %s is the sticker's name ("Sticker 3"); a sticker keeps the ink
-                // alone, and its links stay where they are on the page.
-                csnprintf!(&mut msg, 300, tr("Saved to Stickers as \"%s\", without its links."), &name);
-            } else {
-                // TRANSLATORS: a toast after Save sticker in Select mode (about 1700 px at 44 px in bold, or two
-                // lines): %s is the sticker's name ("Sticker 3"), which Files can rename in grimoire/stickers.
-                csnprintf!(&mut msg, 300, tr("Saved to Stickers as \"%s\"."), &name);
-            }
-            app_toast(a, &msg, 3000);
-            qlog!("lasso: sticker saved n=%d carried=%d ms=%u", g.ink as i32, g.carried as i32, now_ms().wrapping_sub(t0));
-        }
-        Err(e) => {
-            app_toast(a, &sticker_err_text(e), 3000);
-            qlog!("lasso: sticker not saved (%s)", sticker_err_name(e));
-        }
-    }
+    let from = StnFrom::Lasso { ink: g.ink as i32, carried: g.carried as i32 };
+    sticker_naming_open(a, &g, from, had_links);
 }
 
 /// Delete (and Cut, after its copy): the selected ink off the page with its carried links, one step. The

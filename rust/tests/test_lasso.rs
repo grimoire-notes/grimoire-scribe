@@ -435,6 +435,77 @@ fn halo_across_a_narrow_cut() {
     check!(misses == 0);
 }
 
+/// Gray ink at Dots (#418, issue #427): a gray stroke is drawn in the black pixels of one of seven 8x8 ordered dithers,
+/// its screen chosen by its seed (live, a seed comes from the pen's clock). The highlighter (the tip it is drawn with
+/// now, a pen line's points and pressure, as tests/scenarios/z_lasso_27_erased_narrow_cut.qs draws it) cut across by a
+/// 1, a 2 and a 4 mm pass, on each of the seven screens: the halo goes along two runs, their band (the ink's radius and
+/// 3 px) short of the cut's middle, on every screen alike. A light gray's dots are a few of each 64, columns apart:
+/// judged by a strip two pixels wide, a place beside the cut where the eraser's reach still counts had none of them on
+/// one screen, and was judged erased, so a run of a few pixels was left between it and the cut, its band over the cut.
+/// Ink an eraser passes beside without touching it, of every tool Gray ink draws in dots, light or firm, on every
+/// screen, has nothing hidden.
+fn halo_across_a_cut_in_dots() {
+    let screens = dots_screens() as u8;
+    let seed_on = |k: u8| (1u32..).find(|&s| dots_screen(s) == k).unwrap();
+    let pen_line = |t: ToolKind, w: Option<f32>, seed: u32, (x0, x1, y): (f32, f32, f32), n: u32, pr: f32| {
+        let mut prm = ToolParams::default();
+        tool_params_default(t, &mut prm);
+        if let Some(w) = w {
+            prm.size_min_mm = w;
+            prm.size_max_mm = w;
+        }
+        let mut s = stroke_new(t, &prm, seed);
+        stroke_mark_tip(&mut s);
+        for j in 0..=n {
+            stroke_append(&mut s, &PenSample { x: x0 + (x1 - x0) * j as f32 / n as f32, y, pressure: pr, t_ms: j * 5, ..Default::default() }, DPI);
+        }
+        s
+    };
+    let shown = |p: &Page| {
+        let (c, paper) = (gray_ink_as(GrayInk::Dots, || render(p)), paper_of(p));
+        let d = Drawn { canvas: &c, paper: &paper, paper_stride: p.w, shows: 6, mass: 249 };
+        let er = page_erasers(p);
+        gray_ink_as(GrayInk::Dots, || stroke_shown_runs(p, None, &p.strokes[0], 0, DPI, &er, &d))
+    };
+    check!(gray_ink() == GrayInk::Smooth);
+    let mut bad = 0;
+    for e in [1.0, 2.0, 4.0] {
+        for k in 0..screens {
+            let mut p = page_new(1500, 320, PAPER_BLANK);
+            page_add(&mut p, pen_line(TOOL_HIGHLIGHTER, Some(5.6), seed_on(k), (400.0, 1400.0, 150.0), 60, 0.6));
+            check!(stroke_may_be_dots(&p.strokes[0]));
+            page_add(&mut p, eraser(&[(830.0, 50.0), (830.0, 250.0)], e));
+            let ok = shown(&p).is_some_and(|runs| runs.len() == 2 && runs.iter().flatten().all(|q| (q.0 - 830.0).abs() > q.2 + 3.0));
+            if !ok {
+                eprintln!("  the highlighter cut by {e} mm on screen {k}: {:?}", shown(&p).map(|r| r.iter().map(|x| (x[0].0, x.last().unwrap().0)).collect::<Vec<_>>()));
+                bad += 1;
+            }
+        }
+    }
+    check!(bad == 0);
+    let mut misses = 0;
+    for t in (0..TOOL_COUNT as i32).map(ToolKind).filter(|&t| t != TOOL_ERASER) {
+        for &pr in &[if t == TOOL_PENCIL { 0.5 } else { 0.15 }, 0.5, 1.0] {
+            for k in 0..screens {
+                let s = pen_line(t, None, seed_on(k), (100.0, 700.0, 150.0), 40, pr);
+                if !stroke_may_be_dots(&s) {
+                    continue;
+                }
+                let r = dab_radius(&s, &s.pts[0], DPI);
+                let mut p = page_new(800, 320, PAPER_BLANK);
+                page_add(&mut p, s);
+                let y = 150.0 + r + mm_to_px(1.0, DPI) / 2.0 + 1.5;
+                page_add(&mut p, eraser(&[(80.0, y), (720.0, y)], 1.0));
+                if let Some(runs) = shown(&p) {
+                    eprintln!("  tool {} at pressure {pr} on screen {k}: {} runs beside an eraser that does not touch it", t.0, runs.len());
+                    misses += 1;
+                }
+            }
+        }
+    }
+    check!(misses == 0);
+}
+
 // ---- 3. links ----
 
 fn link(pid: u32, seed: u32, target: &str, area: Option<Rect>) -> NavLink {
@@ -1280,6 +1351,7 @@ fn test_lasso() {
     run!(halo_follows_what_shows);
     run!(halo_follows_the_page);
     run!(halo_across_a_narrow_cut);
+    run!(halo_across_a_cut_in_dots);
     run!(links_come_along);
     run!(stroke_tiles_take_a_mark_a_tile);
     run!(erase_strokes_go_with_their_ink);

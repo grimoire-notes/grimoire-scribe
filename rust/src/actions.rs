@@ -77,6 +77,30 @@ pub const SHORTCUT_SYMMETRY: i32 = 110;
 /// Pixel art (2.4, issue #406): the pixel editor over the page, as the Stickers sheet's New pixel art opens it. No
 /// default key; bound by name (`pixel`). 110 is Symmetry's (issue #401).
 pub const SHORTCUT_PIXEL: i32 = 111;
+/// The 2.4 features from a key, a controller's button or a gesture (the owner on 2.4.0-beta.1: "make sure that the
+/// controls are wireable for any newer features"), ids 112 to 124, none with a default key. The Stickers sheet (issue
+/// #403), opened and closed as a menu's button does it.
+pub const SHORTCUT_STICKERS: i32 = 112;
+/// The selection bar's second row (select.rs sel_bar_action), each as its button does with a selection up: Save
+/// sticker (its naming keyboard, issue #403), Rotate left and right, Flip horizontal and vertical (issue #375), Apply
+/// pen (issue #398).
+pub const SHORTCUT_SAVE_STICKER: i32 = 113;
+pub const SHORTCUT_ROTATE_LEFT: i32 = 114;
+pub const SHORTCUT_ROTATE_RIGHT: i32 = 115;
+pub const SHORTCUT_FLIP_H: i32 = 116;
+pub const SHORTCUT_FLIP_V: i32 = 117;
+pub const SHORTCUT_APPLY_PEN: i32 = 118;
+/// Saved pens (issue #397): Save pen (the tool picker, its naming keyboard up), and the previous and the next saved
+/// pen picked as a tap on it picks it (editor.rs saved_pen_step).
+pub const SHORTCUT_SAVE_PEN: i32 = 119;
+pub const SHORTCUT_SAVED_PEN_PREV: i32 = 120;
+pub const SHORTCUT_SAVED_PEN_NEXT: i32 = 121;
+/// The Spray's next pattern for new Spray strokes (issue #389), and Gray ink's Dots and Smooth in turn (issue #418),
+/// each with a toast.
+pub const SHORTCUT_SPRAY_PATTERN: i32 = 122;
+pub const SHORTCUT_GRAY_INK: i32 = 123;
+/// A new text note in the Library, as Files' plus button makes one (issue #405).
+pub const SHORTCUT_NEW_NOTE: i32 = 124;
 
 pub const SRC_KEY: u8 = 1;
 pub const SRC_PAD: u8 = 2;
@@ -94,7 +118,11 @@ pub const GROUP_INDEX: usize = 3;
 pub const GROUP_MENUS: usize = 4;
 pub const GROUP_SCREEN: usize = 5;
 pub const GROUP_SYSTEM: usize = 6;
-pub const N_GROUPS: usize = 7;
+/// (2.4: the selection's bar and the pens' newer controls, after the groups there were, so that each of those keeps
+/// its place in the lists)
+pub const GROUP_SELECTION: usize = 7;
+pub const GROUP_PENS: usize = 8;
+pub const N_GROUPS: usize = 9;
 pub const GROUP_ROWS_MAX: usize = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -221,12 +249,45 @@ static K_EDITING: [LearnRow; 12] = [
     lr(None, [SHORTCUT_SYMMETRY, 0], IconKind::Copy),
 ];
 
+// The selection's bar from a key, a button or a gesture (2.4): its second row's buttons, each acting with a
+// selection up.
+static K_SELECTION: [LearnRow; 5] = [
+    lr(
+        // TRANSLATORS: (Buttons and Gestures sheets, a row as Previous / next tool, about 1100 px at 44 px in bold
+        // with the buttons' names) the buttons or gestures that turn the selection a quarter turn counterclockwise
+        // and clockwise, in that order, as the selection bar's Rotate left and Rotate right do.
+        Some(n_("Rotate left / right")),
+        [SHORTCUT_ROTATE_LEFT, SHORTCUT_ROTATE_RIGHT],
+        IconKind::Redo,
+    ),
+    lr(None, [SHORTCUT_FLIP_H, 0], IconKind::Copy),
+    lr(None, [SHORTCUT_FLIP_V, 0], IconKind::Copy),
+    lr(None, [SHORTCUT_APPLY_PEN, 0], IconKind::Pencil),
+    lr(None, [SHORTCUT_SAVE_STICKER, 0], IconKind::Image),
+];
+
+// The pens' newer controls (2.4): the Highlighter's Shader tip, the Spray's patterns, saved pens, Gray ink.
+static K_PENS: [LearnRow; 5] = [
+    lr(None, [SHORTCUT_TOOL_BASE + TOOL_SHADER.0, 0], IconKind::Shader),
+    lr(None, [SHORTCUT_SPRAY_PATTERN, 0], IconKind::Spray),
+    lr(
+        // TRANSLATORS: (Buttons and Gestures sheets, a row as Previous / next tool, about 1100 px at 44 px in bold
+        // with the buttons' names) the buttons or gestures that pick the previous and the next of the saved pens
+        // (the tool picker's Saved pens), in that order.
+        Some(n_("Previous / next saved pen")),
+        [SHORTCUT_SAVED_PEN_PREV, SHORTCUT_SAVED_PEN_NEXT],
+        IconKind::Next,
+    ),
+    lr(None, [SHORTCUT_SAVE_PEN, 0], IconKind::Plus),
+    lr(None, [SHORTCUT_GRAY_INK, 0], IconKind::Pencil),
+];
+
 // TRANSLATORS: (Buttons sheet) the previous and next tool's buttons, in that order (as the other
 // rows, about 1100 px at 44 px in bold, with the buttons' names). They go through the pens on the panel.
 // TRANSLATORS: (Buttons sheet) the buttons that move the open tool picker's choice to its previous and
 // next pen (with it closed, they switch tools through all nine), in that order.
-// (The Shader, the Highlighter's tip since 2.4, #400, has no row: the Highlighter's picks it with its tip in use, and
-// tool:shader, which picks the Highlighter with that tip, is bound by name, as quick-size is.)
+// (The Shader, the Highlighter's tip since 2.4, #400, has no row here: the Highlighter's picks it with its tip in use;
+// tool:shader, which picks the Highlighter with that tip, is the Pens group's first row, the group of 12 being full.)
 static K_TOOLS: [LearnRow; 12] = [
     lr(
         None,
@@ -334,7 +395,7 @@ static K_INDEX: [LearnRow; 7] = [
     lr(None, [SHORTCUT_LINK_AREAS, 0], IconKind::Eye),
 ];
 
-static K_MENUS: [LearnRow; 10] = [
+static K_MENUS: [LearnRow; 11] = [
     lr(None, [SHORTCUT_TOOL_PICKER, 0], IconKind::Grid),
     lr(None, [SHORTCUT_PAPER, 0], IconKind::Paper),
     lr(None, [SHORTCUT_DISPLAY, 0], IconKind::Brightness),
@@ -345,6 +406,7 @@ static K_MENUS: [LearnRow; 10] = [
     lr(None, [SHORTCUT_STATUS, 0], IconKind::Clock),
     lr(None, [SHORTCUT_STATUS_CORNER, 0], IconKind::Clock),
     lr(None, [SHORTCUT_PIXEL, 0], IconKind::Grid),
+    lr(None, [SHORTCUT_STICKERS, 0], IconKind::Image),
 ];
 
 static K_SCREEN: [LearnRow; 10] = [
@@ -436,6 +498,30 @@ static K_GROUPS: [ActionGroup; N_GROUPS] = [
         probe: "system",
         rows: &K_SYSTEM,
     },
+    // (2.4's two, last: the groups before keep their places in the lists. Each TRANSLATORS comment right above its
+    // n_ line, the one xgettext keeps.)
+    ActionGroup {
+        // TRANSLATORS: (Buttons and Gestures sheets, about 1100 px at 44 px in bold, as Editing...) its group of the
+        // selection's actions (Select mode's bar): rotate, flip, Apply pen, Save sticker.
+        label: n_("Selection..."),
+        // TRANSLATORS: (Buttons and Gestures sheets, about 1500 px at 44 px in bold) the title of the sheet the group
+        // Selection... opens: the selection's actions (Select mode's bar).
+        title: n_("Selection"),
+        icon: IconKind::Lasso,
+        probe: "selection",
+        rows: &K_SELECTION,
+    },
+    ActionGroup {
+        // TRANSLATORS: (Buttons and Gestures sheets, about 1100 px at 44 px in bold, as Tools...) its group of the pens'
+        // own settings: the Shader, the Spray's pattern, saved pens, Gray ink.
+        label: n_("Pens..."),
+        // TRANSLATORS: (Buttons and Gestures sheets, about 1500 px at 44 px in bold) the title of the sheet the group
+        // Pens... opens: the pens' own settings.
+        title: n_("Pens"),
+        icon: IconKind::Pencil,
+        probe: "pens",
+        rows: &K_PENS,
+    },
 ];
 
 pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
@@ -443,7 +529,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 85] = [
+pub static K_ACTIONS: [(&str, i32); 98] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -526,6 +612,19 @@ pub static K_ACTIONS: [(&str, i32); 85] = [
     ("home", SHORTCUT_HOME),
     ("symmetry", SHORTCUT_SYMMETRY),
     ("pixel", SHORTCUT_PIXEL),
+    ("stickers", SHORTCUT_STICKERS),
+    ("save-sticker", SHORTCUT_SAVE_STICKER),
+    ("rotate-left", SHORTCUT_ROTATE_LEFT),
+    ("rotate-right", SHORTCUT_ROTATE_RIGHT),
+    ("flip-horizontal", SHORTCUT_FLIP_H),
+    ("flip-vertical", SHORTCUT_FLIP_V),
+    ("apply-pen", SHORTCUT_APPLY_PEN),
+    ("save-pen", SHORTCUT_SAVE_PEN),
+    ("saved-pen-previous", SHORTCUT_SAVED_PEN_PREV),
+    ("saved-pen-next", SHORTCUT_SAVED_PEN_NEXT),
+    ("spray-pattern", SHORTCUT_SPRAY_PATTERN),
+    ("gray-ink", SHORTCUT_GRAY_INK),
+    ("new-note", SHORTCUT_NEW_NOTE),
 ];
 
 /// The tools offered, by their action names: TOOL_PICKER's and the Shader's, the Highlighter's tip (2.4, #400:
@@ -545,7 +644,7 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER + 1] = [
     ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 96] = [
+static ACTIONS: [ActionInfo; 109] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -609,7 +708,7 @@ static ACTIONS: [ActionInfo; 96] = [
         nc_("tool", "Shader"),
         Some("tool"),
         IconKind::Shader,
-        GROUP_TOOLS,
+        GROUP_PENS,
         0,
         ActionKind::Cycle,
         SRC_ALL,
@@ -1308,6 +1407,87 @@ static ACTIONS: [ActionInfo; 96] = [
         SHORTCUT_PIXEL, "pixel", n_("Pixel art"), None, IconKind::Grid,
         GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
     ),
+    // The 2.4 features (ids 112 to 124): the selection bar's buttons keep the bar's own words (context "select"),
+    // Stickers and Save pen the tool picker's (context "panel").
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the tool picker's word)
+        // on a page: opens the Stickers sheet, the saved stickers to place on the page; pressed again it closes it.
+        SHORTCUT_STICKERS, "stickers", nc_("panel", "Stickers"), Some("panel"), IconKind::Image,
+        GROUP_MENUS, 0, ActionKind::Menu, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+        // word) with ink selected: the keyboard that names a sticker made of it, as the bar's Save sticker opens it.
+        SHORTCUT_SAVE_STICKER, "save-sticker", nc_("select", "Save sticker"), Some("select"), IconKind::Image,
+        GROUP_SELECTION, 0, ActionKind::Menu, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+        // word) with ink selected: turns it a quarter turn counterclockwise.
+        SHORTCUT_ROTATE_LEFT, "rotate-left", nc_("select", "Rotate left"), Some("select"), IconKind::Undo,
+        GROUP_SELECTION, SHORTCUT_ROTATE_RIGHT, ActionKind::OneShot, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+        // word) with ink selected: turns it a quarter turn clockwise.
+        SHORTCUT_ROTATE_RIGHT, "rotate-right", nc_("select", "Rotate right"), Some("select"), IconKind::Redo,
+        GROUP_SELECTION, SHORTCUT_ROTATE_LEFT, ActionKind::OneShot, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+        // word) with ink selected: mirrors it left to right.
+        SHORTCUT_FLIP_H, "flip-horizontal", nc_("select", "Flip horizontal"), Some("select"), IconKind::Copy,
+        GROUP_SELECTION, 0, ActionKind::OneShot, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+        // word) with ink selected: mirrors it top to bottom.
+        SHORTCUT_FLIP_V, "flip-vertical", nc_("select", "Flip vertical"), Some("select"), IconKind::Copy,
+        GROUP_SELECTION, 0, ActionKind::OneShot, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the selection bar's
+        // word) with ink selected: it takes the pen in use (its tool, tip, width, darkness and grain).
+        SHORTCUT_APPLY_PEN, "apply-pen", nc_("select", "Apply pen"), Some("select"), IconKind::Pencil,
+        GROUP_SELECTION, 0, ActionKind::OneShot, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, the tool picker's word)
+        // on a page: the tool picker with the keyboard that names the pen in use, to save it.
+        SHORTCUT_SAVE_PEN, "save-pen", nc_("panel", "Save pen"), Some("panel"), IconKind::Plus,
+        GROUP_PENS, 0, ActionKind::Menu, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: picks the saved pen before the one
+        // in use (the tool picker's Saved pens, in their order), as a tap on it does.
+        SHORTCUT_SAVED_PEN_PREV, "saved-pen-previous", n_("Previous saved pen"), None, IconKind::Prev,
+        GROUP_PENS, SHORTCUT_SAVED_PEN_NEXT, ActionKind::Step, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: picks the saved pen after the one
+        // in use, as a tap on it does.
+        SHORTCUT_SAVED_PEN_NEXT, "saved-pen-next", n_("Next saved pen"), None, IconKind::Next,
+        GROUP_PENS, SHORTCUT_SAVED_PEN_PREV, ActionKind::Step, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) on a page: the Spray's
+        // next pattern (Blots, Mist, Splatter, Rings, Flecks) for its new strokes, as its sizes card picks one.
+        SHORTCUT_SPRAY_PATTERN, "spray-pattern", n_("Spray pattern"), None, IconKind::Spray,
+        GROUP_PENS, 0, ActionKind::Cycle, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold, Settings > Pen's word)
+        // on a page: Gray ink's Dots and Smooth in turn.
+        SHORTCUT_GRAY_INK, "gray-ink", n_("Gray ink"), None, IconKind::Pencil,
+        GROUP_PENS, 0, ActionKind::Toggle, SRC_ALL,
+    ),
+    // (the Library's, as files and home: no Buttons row, bound by name)
+    ai(
+        // TRANSLATORS: (shortcuts and gestures lists, about 1100 px at 44 px in bold) in the Library and in Files: makes
+        // a new text note in Grimoire's Notes folder and opens it, as Files' plus button does.
+        SHORTCUT_NEW_NOTE, "new-note", n_("New text note"), None, IconKind::Plus,
+        GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
+    ),
 ];
 
 pub fn action_info(id: i32) -> Option<&'static ActionInfo> {
@@ -1438,6 +1618,7 @@ static K_PLACES: &[(i32, u8)] = &[
     (SHORTCUT_PAN_DOWN, PL_GRAPH),
     (SHORTCUT_FILES, PL_LIBRARY),
     (SHORTCUT_HOME, PL_LIBRARY),
+    (SHORTCUT_NEW_NOTE, PL_LIBRARY),
 ];
 
 /// The places an action acts in (PL_* bits): K_PLACES's, else a notebook page alone.
@@ -1496,7 +1677,9 @@ fn offered_on(id: i32, services: Services, light: impl FnOnce() -> bool) -> bool
 
 const _: () = {
     assert!(K_EDITING.len() <= GROUP_ROWS_MAX);
+    assert!(K_SELECTION.len() <= GROUP_ROWS_MAX);
     assert!(K_TOOLS.len() <= GROUP_ROWS_MAX);
+    assert!(K_PENS.len() <= GROUP_ROWS_MAX);
     assert!(K_PAGES.len() <= GROUP_ROWS_MAX);
     assert!(K_INDEX.len() <= GROUP_ROWS_MAX);
     assert!(K_MENUS.len() <= GROUP_ROWS_MAX);
@@ -1575,6 +1758,11 @@ mod tests {
         assert_eq!(action_places(SHORTCUT_INDEX_MAP), PL_ALL & !PL_PENFEEL);
         assert_eq!(action_places(SHORTCUT_FILES), PL_LIBRARY);
         assert_eq!(action_places(SHORTCUT_HOME), PL_LIBRARY);
+        // (2.4's: new-note the Library's, as files; the rest a page's, not listed)
+        assert_eq!(action_places(SHORTCUT_NEW_NOTE), PL_LIBRARY);
+        for id in SHORTCUT_STICKERS..SHORTCUT_NEW_NOTE {
+            assert_eq!(action_places(id), PL_PAGE, "{}", action_label(id));
+        }
     }
 
     /// The actions offered: all of them on the Kindle (every service, a front light); the light's (Light and Warmth)
@@ -1594,8 +1782,8 @@ mod tests {
             assert!(offered_on(id, Services::ALL, light));
         }
         // The services: each action goes with its own alone.
-        let none = Services::without("wifi,pairing,updates,koreader,calibration,sleep");
-        assert_eq!(none, Services { wifi: false, pairing: false, updates: false, koreader: false, calibration: false, sleep: false });
+        let none = Services::without("wifi,pairing,updates,koreader,calibration,sleep,link");
+        assert_eq!(none, Services { wifi: false, pairing: false, updates: false, koreader: false, calibration: false, sleep: false, link: false });
         assert!(!Services::without("sleep").sleep && Services::without("sleep").pairing);
         for (id, off) in [
             (SHORTCUT_BLUETOOTH_CONTROLLER, "pairing"),

@@ -267,7 +267,7 @@ pub struct Settings {
     /// Solid; a value this build does not have is Smooth and is written back as it was). brush.rs reads it from
     /// ink_edges(), which app_init and the Settings row set.
     pub ink_edges: i32,
-    /// Gray ink (2.4, #418): how the gray strokes draw (the pencils, charcoal, real ink's marker, the Spray, a pen given
+    /// Gray ink (2.4, #418): how the gray strokes draw (the pencils, charcoal, the highlighter, the Shader, a pen given
     /// grain, Tilt lightens or a light gray), by `GrayInk`'s index (settings.ini `gray_ink`, `GrayInk::NAMES`: absent at
     /// dots, the default, so a fresh install and a file from before 2.4 alike read as Dots; a value this build does not
     /// have is Smooth and is written back as it was). brush.rs reads it from gray_ink(), which app_init and the Settings
@@ -5941,21 +5941,38 @@ fn settings_no_fountain(s: &mut Settings) {
     settings_retire_tool(s, TOOL_FOUNTAIN, TOOL_CALLIGRAPHY, "the fountain pen", "the Calligraphy pen");
 }
 
-/// The marker's defaults before real ink's (2.4, #388), its pen feel's thirteen values in tool_param_table's order:
-/// 2.3's constant 1.0 mm at 0.91..1.0, and the first real-ink test builds' 0.7..1.4 mm at 0.5..0.9 (never released;
-/// the testers' Scribes saved them).
-const MARKER_DEFAULTS_PRE_24: [[f32; 13]; 2] = [
-    [1.0, 1.0, 0.91, 1.0, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5],
-    [0.7, 1.4, 0.5, 0.9, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5],
+/// The marker's defaults before this version's (2.4, #388), its pen feel's thirteen values in tool_param_table's order,
+/// each with whether it was a gray of dots's feel: 2.3's constant 1.0 mm at 0.91..1.0; the first real-ink test builds'
+/// 0.7..1.4 mm at 0.5..0.9 (never released; the testers' Scribes saved them); and 2.4.0-beta.1's 0.4..0.9 mm at
+/// 0.45..0.85 with grain 0.15. The last two were made for the stippled tip's gray of dots, which the marker's solid
+/// line (2.3's look, the owner's pick of 2026-12-08) would draw as a mid gray.
+const MARKER_DEFAULTS_PRE_24: [([f32; 13], bool); 3] = [
+    ([1.0, 1.0, 0.91, 1.0, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5], false),
+    ([0.7, 1.4, 0.5, 0.9, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5], true),
+    ([0.4, 0.9, 0.45, 0.85, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5], true),
 ];
-/// A marker whose pen feel is still old defaults, every value as written, takes real ink's (2.4, #388): a gray of
-/// dots by the pressure, which the old defaults' near black would hide. A marker changed in any value is the user's
-/// own and stays. (At every load, as the moves above: once moved it no longer matches.)
+/// A marker whose pen feel is still old defaults, every value as written, takes this version's (2.4, #388). A marker
+/// changed in any value is the user's own and stays, but for a gray of dots's feel with only its widths changed (a
+/// width picked on the quick sizes card or in Pen feel): its widths stay and the rest moves to this version's, as the
+/// solid line would draw that feel as a mid gray. (At every load, as the moves above: once moved it no longer matches.)
 fn settings_marker_real_ink(s: &mut Settings) {
-    let m = &s.tools[TOOL_MARKER.0 as usize];
-    if MARKER_DEFAULTS_PRE_24.iter().any(|old| (0..ToolParams::COUNT).all(|i| (m.get(i) - old[i]).abs() < 5e-5)) {
-        tool_params_default(TOOL_MARKER, &mut s.tools[TOOL_MARKER.0 as usize]);
-        qlog!("settings: the marker's old defaults moved to real ink's");
+    let m = s.tools[TOOL_MARKER.0 as usize];
+    let near = |i: usize, old: &[f32; 13]| (m.get(i) - old[i]).abs() < 5e-5;
+    for (old, dots) in MARKER_DEFAULTS_PRE_24.iter() {
+        let feel = (2..ToolParams::COUNT).all(|i| near(i, old));
+        if feel && near(0, old) && near(1, old) {
+            tool_params_default(TOOL_MARKER, &mut s.tools[TOOL_MARKER.0 as usize]);
+            qlog!("settings: the marker's old defaults moved to real ink's");
+            return;
+        }
+        if feel && *dots {
+            let t = &mut s.tools[TOOL_MARKER.0 as usize];
+            tool_params_default(TOOL_MARKER, t);
+            t.size_min_mm = m.size_min_mm;
+            t.size_max_mm = m.size_max_mm;
+            qlog!("settings: the marker's old feel moved to real ink's, its widths kept");
+            return;
+        }
     }
 }
 
@@ -6764,13 +6781,13 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "symmetry", &cformat!("%d", clampi(s.symmetry, SYMMETRY_OFF, SYMMETRY_MODES - 1)), "0");
     // 2.4: Share over Wi-Fi's trusted network (#422), a line only while it is on.
     put_unless_default(&mut b, "share_trusted", if s.share_trusted { "1" } else { "0" }, "0");
-    // 2.4: Link to Napture (the share server kept up for a paired computer), a line only while it is on.
-    put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
     // 2.4: Developer mode (#426), a line only while it is on.
     put_unless_default(&mut b, "developer", if s.developer { "1" } else { "0" }, "0");
     // 2.4: the Highlighter's tip (#400), a line only away from its own edge.
     let tip = HIGHLIGHTER_TIP_NAMES[(s.highlighter_tip as usize).min(HIGHLIGHTER_TIP_NAMES.len() - 1)];
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
+    // 2.4: Link to Napture (link.rs), a line only when it is on: a new key goes after the older ones.
+    put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());

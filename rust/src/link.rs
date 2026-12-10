@@ -1,101 +1,707 @@
-//! Link to Napture: a paired computer reads this Kindle's notebooks without the Share screen.
+//! Link to Napture on the Kindle (grimoire-link/2, docs/LINK-PROTOCOL.md): a paired computer reads this Kindle's
+//! notebooks, offers it a PDF, and watches its screen, each with the Kindle's own rules, without the Share screen.
 //!
-//! Share and Live view keep the server up only while their screen is open, and their pairing is a
-//! one-session code. A link is the opposite: a device (Napture, in another repository) pairs once,
-//! with a code shown here, and stays paired across restarts. The pair is a key, not a token, so the
-//! computer's requests are signed (HMAC-SHA256) rather than carrying a session cookie.
+//! The protocol's primitives, records and datagrams are linkwire.rs's; the peers, the pairing card and the sessions
+//! are linkstate.rs's, which reads no clock and opens no file. This module is the one place the rest of the app
+//! speaks to (section 14 of the protocol): it keeps that state for the process behind one lock, reads and writes
+//! the peers file in Grimoire's own folder (userfonts::own_state_folder, never the storage a computer reads over
+//! USB), and adds what is the app's: the row, sleep, the PDF a computer offers and the question about it, the
+//! question before a computer may watch, the watching mark, and the notices. The server side is httpd.rs and
+//! linkhttp.rs (`/link/v2/*`), the UDP socket linkfind.rs; neither keeps a key.
 //!
-//! The shape is Syncthing's, scaled down to two devices:
-//!
-//! * `link.ini` (in `grimoire/.link`) holds this Kindle's X25519 secret and the paired computers'
-//!   public keys and derived link keys; nothing else is needed to answer after a restart.
-//! * A thread announces the Kindle over UDP 47823 (`GRIMOIRE-LINK/1 {...}`) and answers probes, so
-//!   the computer never types an IP address. The thread lives only while the link is on and the
-//!   Kindle is awake.
-//! * `POST /link/pair/begin`, then a 6-digit code shown in a toast here, then
-//!   `POST /link/pair/finish`: the code authenticates an X25519 exchange, so a machine in the middle
-//!   cannot complete the pairing even though the network is plain HTTP.
-//! * Signed requests carry `X-Grimoire-Id`, `X-Grimoire-Ts`, `X-Grimoire-Nonce` and
-//!   `X-Grimoire-Sig` over the method, the path, the timestamp, the nonce and the body's SHA-256.
-//! * When the Library changes, a signed UDP event goes to the paired computers, so their shelf
-//!   reads the new listing at once instead of waiting for its poll.
-//!
-//! The server side lives in httpd.rs (`HTTPD_LINK`, `/link/*`); this module owns the keys, pairs,
-//! pairing state, signatures and the discovery thread. There is no relay here: across networks the
-//! computer needs a VPN (Tailscale, say) or a relay, which is a server, not this app.
+//! All of it runs on the main thread. Nothing here logs a number, a key, a random, a MAC, a tag, a token, a session
+//! or peer id, a device id, a computer's name or a PDF's name.
 
+use crate::linkstate::LinkState;
 use crate::prelude::*;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The UDP port the discovery announcements and probes use (both repositories agree on it).
-pub const DISCOVERY_PORT: u16 = 47823;
-const ANNOUNCEMENT_PREFIX: &str = "GRIMOIRE-LINK/1 ";
-const PROBE: &[u8] = b"GRIMOIRE-LINK-PROBE/1";
-pub const PROTOCOL_VERSION: i32 = 1;
-/// How long a shown code is good for: long enough to type on a computer, short enough to expire.
-const PAIR_LIFETIME_S: i64 = 300;
-/// A signed request's timestamp may be this far off before it is refused.
-const CLOCK_SKEW_S: i64 = 300;
-/// Nonces remembered for replay refusal; an entry older than CLOCK_SKEW_S is dropped.
-const SEEN_MAX: usize = 256;
-/// Wrong codes a pending pairing takes before it is thrown away: six digits guessed one by one
-/// would otherwise fall in a few minutes.
-const PAIR_ATTEMPTS: u32 = 5;
-/// A change in the Library is sent to the paired computers as this datagram.
-const EVENT_PREFIX: &str = "GRIMOIRE-LINK-EVENT/1 ";
-/// Autosave can change the Library every couple of seconds; one signal per burst is enough, and
-/// the last change in the burst is still sent when it ends.
-const EVENT_MIN_MS: u32 = 800;
+pub use crate::linkstate::{PairCard, PairFailure, PairNumber, PairPhase, PairRefusal, PeerId, PeerInfo, PlainError, SessionTag};
+pub use crate::linkwire::{LinkOpener, LinkSealer, OpenError, Opened};
 
-/// One paired computer.
-#[derive(Clone)]
-struct Peer {
-    id: String,
-    name: String,
-    /// the computer's X25519 public key, 32 bytes
-    pubkey: [u8; 32],
-    /// the link key both sides derived at pairing
-    key: [u8; 32],
+/// The peers file, in the link's folder of Grimoire's own (section 6.1).
+const PEERS_FILE: &str = "peers";
+/// The 2.4 link's key file and its temporary file, deleted at the first start (section 6.6).
+const OLD_FILES: [&str; 2] = ["state", "state.tmp"];
+/// A PDF a computer offers: at least this many bytes (the import's limit is upload::UPLOAD_MAX).
+pub const PUSH_MIN: u64 = 5;
+/// The question about a PDF stays up this long at most.
+pub const PUSH_ASK_MS: u32 = 120_000;
+/// An accepted PDF's body must start this soon after the yes.
+pub const PUSH_BODY_START_MS: u32 = 30_000;
+/// No offer is taken this soon after the last PDF ended, however it ended.
+pub const PUSH_QUIET_MS: u32 = 5_000;
+/// After this many declines of one computer's PDFs within DECLINE_WINDOW_MS, its offers answer busy for
+/// DECLINE_BUSY_MS (chosen: 3 in 10 minutes, then 10 minutes).
+const DECLINES_MAX: usize = 3;
+const DECLINE_WINDOW_MS: u32 = 600_000;
+const DECLINE_BUSY_MS: u32 = 600_000;
+/// A question's buttons take input only this long after it appears.
+pub const READY_MS: u32 = 1_000;
+/// The question before a computer watches goes this long after it appeared, unanswered.
+pub const LIVE_QUESTION_MS: u32 = 30_000;
+/// Live view stops this long after the link's last viewer left (Live view's own rule).
+pub const LIVE_NONE_MS: u32 = 8_000;
+/// A link viewer keeps the Kindle awake at most this long without local input (chosen: 10 minutes).
+pub const LIVE_AWAKE_MS: u32 = 600_000;
+
+/// Where the PDF a computer offered is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PushState {
+    Asking,
+    Accepted,
+    /// its body is coming in
+    Receiving,
+    Declined,
+    Expired,
+    Cancelled,
+    Done,
+    Failed,
 }
 
-/// A pairing waiting for its code.
-struct Pending {
-    session: String,
-    code: String,
-    client_id: String,
-    client_name: String,
-    client_pub: [u8; 32],
-    expires: i64,
-    /// wrong codes tried so far
-    attempts: u32,
+impl PushState {
+    /// The word the status route answers (`receiving` reads as `accepted` to the computer).
+    pub fn word(self) -> &'static str {
+        match self {
+            PushState::Asking => "asking",
+            PushState::Accepted | PushState::Receiving => "accepted",
+            PushState::Declined => "declined",
+            PushState::Expired => "expired",
+            PushState::Cancelled => "cancelled",
+            PushState::Done => "done",
+            PushState::Failed => "failed",
+        }
+    }
+    fn under_way(self) -> bool {
+        matches!(self, PushState::Asking | PushState::Accepted | PushState::Receiving)
+    }
 }
 
-struct State {
-    /// this Kindle's X25519 secret (32 bytes)
-    secret: [u8; 32],
-    id: String,
+/// The PDF a paired computer offers, while the Kindle asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushQuestion {
+    /// one number per question, so the screen knows a new question from the one it shows
+    pub serial: u32,
+    /// the PDF's name, cleaned (upload::upload_name)
+    pub name: String,
+    pub size: u64,
+    pub peer: PeerId,
+    /// the computer's name from the peer list
+    pub peer_name: String,
+    /// until the question expires (120 s)
+    pub left_ms: u32,
+    /// false for about 1 s after the question appears
+    pub ready: bool,
+}
+
+/// A computer asks to watch this screen (section 9.7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveQuestion {
+    pub serial: u32,
+    pub peer: PeerId,
+    /// the computer's name from the peer list
+    pub peer_name: String,
+    /// until it goes (30 s from when it was first shown)
+    pub left_ms: u32,
+    /// false for about 1 s after it appears
+    pub ready: bool,
+}
+
+/// What the UI should say once (a toast). Never the number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkNotice {
+    /// a pushed PDF went into import/
+    PushKept { name: String },
+    /// an accepted PDF did not arrive whole; nothing kept
+    PushFailed,
+}
+
+/// What a child that forked without exec keeps of the link's secrets.
+pub enum Keep<'a> {
+    /// nothing (background jobs, Live view viewers)
+    Nothing,
+    /// this one render's sealer (the render child holds it apart from every table this wipes)
+    Sealer(&'a LinkSealer),
+}
+
+/// What the app does with Live view for the link, every tick (live_tick).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveAsk {
+    Nothing,
+    /// start Live view's streams (no Share screen)
+    Start,
+    /// stop them (the computer let go, the mark's Stop, or no link viewer for 8 s); Share's own viewers keep it on
+    Stop,
+}
+
+/// Where a computer's live/start stands (linkhttp's route).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveStep {
+    Asking,
+    /// allowed; the streams are starting
+    Starting,
+    /// allowed and the streams are on: the route issues the token now (live_token_issued)
+    Allowed,
+    Declined,
+    Expired,
+    /// the Kindle asks about another computer
+    Busy,
+}
+
+struct Push {
+    id: [u8; 16],
+    tag: SessionTag,
+    peer: PeerId,
+    peer_name: String,
     name: String,
-    peers: Vec<Peer>,
-    pending: Option<Pending>,
-    /// this run's name for a stream of change events: a restart starts a new one, so the computer
-    /// does not take the counter going back to 1 for a replay
-    event_boot: String,
-    /// (nonce, when it was used), oldest first
-    seen: Vec<(String, i64)>,
-    /// what the app should toast next (the pairing code)
-    notice: Option<String>,
+    size: u64,
+    state: PushState,
+    /// when it was offered, and when it was accepted
+    offered: u32,
+    accepted: u32,
+    /// when its question first came up (its buttons are ready READY_MS after)
+    shown: Option<u32>,
+    serial: u32,
+}
+
+struct LiveQ {
+    tag: SessionTag,
+    peer: PeerId,
+    peer_name: String,
+    serial: u32,
+    shown: Option<u32>,
+    answer: Option<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveMode {
+    /// the link has nothing running
+    Off,
+    /// allowed: the streams are to start
+    Wanted,
+    /// the link started the streams; it stops them
+    Running,
+}
+
+struct Link {
+    st: LinkState,
+    /// the keys and peers were read (or found missing); available: this build has Grimoire's own folder
     loaded: bool,
+    available: bool,
+    enabled: bool,
+    asleep: bool,
+    push: Option<Push>,
+    push_ended: Option<u32>,
+    declines: Vec<(PeerId, u32)>,
+    refusing: Vec<(PeerId, u32)>,
+    live_q: Option<LiveQ>,
+    /// a live/start this session made ended this way (taken once by its next start)
+    live_end: Option<(SessionTag, LiveStep)>,
+    live_mode: LiveMode,
+    live_seen: u32,
+    /// the computer watching through the link (its token was issued), for the mark
+    watcher: Option<(PeerId, SessionTag)>,
+    notices: Vec<LinkNotice>,
+    /// pairings of 2.4 were dropped at this start (the row's one-time note)
+    dropped_old: bool,
+    /// the last time a call brought (ms): what an end with no time of its own is dated by
+    now: u32,
 }
 
-static STATE: Mutex<Option<State>> = Mutex::new(None);
-static DISCOVERY: AtomicBool = AtomicBool::new(false);
-static ANNOUNCE_PORT: AtomicI32 = AtomicI32::new(8765);
-/// When the app last tried to take the server for the link (ms), so a busy port is retried every
-/// few seconds instead of every loop.
+/// The link's one state. A process-wide lock in the app (a forked child's wipe reaches it from whatever thread forked);
+/// in the unit tests each test thread has its own, so tests that run at once do not share a link.
+#[cfg(not(test))]
+static LINK: Mutex<Option<Link>> = Mutex::new(None);
+#[cfg(test)]
+thread_local! {
+    static LINK_T: &'static Mutex<Option<Link>> = Box::leak(Box::new(Mutex::new(None)));
+}
+
+#[cfg(not(test))]
+fn link_cell() -> &'static Mutex<Option<Link>> {
+    &LINK
+}
+#[cfg(test)]
+fn link_cell() -> &'static Mutex<Option<Link>> {
+    LINK_T.with(|m| *m)
+}
+static SERIAL: AtomicU32 = AtomicU32::new(0);
+/// When the app last tried to take the server for the link (ms), so a busy port is retried every few seconds.
 static SERVER_TRY_MS: AtomicU32 = AtomicU32::new(0);
+
+fn next_serial() -> u32 {
+    SERIAL.fetch_add(1, SeqCst).wrapping_add(1)
+}
+
+fn since(now: u32, t: u32) -> u32 {
+    now.wrapping_sub(t)
+}
+
+fn now_s() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+fn new_state() -> LinkState {
+    let mut st = LinkState::new(
+        Box::new(crate::util::random_fill),
+        Box::new(|text: &[u8]| match crate::userfonts::own_state_folder("link", true) {
+            Some(Ok(dir)) => crate::userfonts::own_file_write(&dir, PEERS_FILE, text),
+            Some(Err(why)) => {
+                qlog!("link: the peers cannot be kept: Grimoire's own folder %s", why);
+                false
+            }
+            None => false,
+        }),
+    );
+    st.set_name(sys_device_name());
+    st
+}
+
+fn with<R>(f: impl FnOnce(&mut Link) -> R) -> R {
+    let mut guard = link_cell().lock().unwrap_or_else(|e| e.into_inner());
+    let l = guard.get_or_insert_with(|| Link {
+        st: new_state(),
+        loaded: false,
+        available: false,
+        enabled: false,
+        asleep: false,
+        push: None,
+        push_ended: None,
+        declines: Vec::new(),
+        refusing: Vec::new(),
+        live_q: None,
+        live_end: None,
+        live_mode: LiveMode::Off,
+        live_seen: 0,
+        watcher: None,
+        notices: Vec::new(),
+        dropped_old: false,
+        now: 0,
+    });
+    if !l.loaded {
+        l.loaded = true;
+        load(l);
+    }
+    let r = f(l);
+    settle(l);
+    r
+}
+
+/// Reads the peers once: core dumps off first, the 2.4 link's files deleted (section 6.6), then the file read
+/// whole or not at all.
+fn load(l: &mut Link) {
+    cores_off();
+    let Some(dir) = crate::userfonts::own_state_folder("link", true) else {
+        l.available = false;
+        return;
+    };
+    l.available = true;
+    let Ok(dir) = dir else {
+        l.st.storage_refused();
+        return;
+    };
+    l.dropped_old = drop_old(&dir);
+    let mut text = crate::userfonts::own_file_read(&dir, PEERS_FILE, crate::linkstate::PEERS_FILE_MAX + 1);
+    l.st.load(text.as_deref());
+    if let Some(t) = text.as_mut() {
+        crate::linkwire::wipe(t);
+    }
+    if !l.st.storage_ok() {
+        qlog!("link: the peers file is not Grimoire's own or does not read; nothing pairs until Forget all");
+    }
+}
+
+/// The 2.4 link's key file (and its temporary file) in this folder, and the folder `<data root>/.link` that builds
+/// before 2.4 kept on the storage, are overwritten with zeros and deleted: their pairings are not carried over, and
+/// the computers pair again. True when there was one.
+fn drop_old(dir: &std::os::fd::OwnedFd) -> bool {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut dropped = false;
+    for name in OLD_FILES {
+        let Ok(c) = std::ffi::CString::new(name) else { continue };
+        // SAFETY: fstatat on the folder's descriptor with a NUL-terminated name, writing into the local st.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstatat(dir.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+            continue;
+        }
+        if st.st_mode & libc::S_IFMT == libc::S_IFREG {
+            // SAFETY: openat on the folder's descriptor with a NUL-terminated name; the descriptor is owned below.
+            let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+            if fd >= 0 {
+                // SAFETY: fd was just opened here and nothing else owns it.
+                let mut f = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd) };
+                let _ = f.write_all(&vec![0u8; (st.st_size as usize).min(64 * 1024)]).and_then(|()| f.sync_all());
+            }
+        }
+        // SAFETY: unlinkat on the folder's descriptor with a NUL-terminated name.
+        dropped |= unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) } == 0;
+    }
+    let old = format!("{}/.link", crate::store::store_root());
+    if let Ok(meta) = std::fs::symlink_metadata(&old) {
+        if meta.is_dir() {
+            for name in OLD_FILES {
+                let path = format!("{old}/{name}");
+                if let Ok(m) = std::fs::symlink_metadata(&path) {
+                    if m.is_file() {
+                        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&path) {
+                            let _ = f.write_all(&vec![0u8; (m.len() as usize).min(64 * 1024)]).and_then(|()| f.sync_all());
+                        }
+                    }
+                    dropped |= std::fs::remove_file(&path).is_ok();
+                }
+            }
+            let _ = std::fs::remove_dir(&old);
+        }
+    }
+    if dropped {
+        qlog!("link: the 2.4 link's keys were deleted; computers paired before pair again");
+    }
+    dropped
+}
+
+/// Core dumps off for this process once it holds the link's keys (the soft limit): a crash must not write a key
+/// into a file.
+fn cores_off() {
+    let mut was = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit writes one rlimit into was, which we own; setrlimit reads one from r.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_CORE, &mut was) == 0 && was.rlim_cur != 0 {
+            let r = libc::rlimit { rlim_cur: 0, rlim_max: was.rlim_max };
+            libc::setrlimit(libc::RLIMIT_CORE, &r);
+        }
+    }
+}
+
+/// After every change: what ended sessions and forgotten peers started ends with them (the PDF they offered or send,
+/// the Live view question and the watcher). httpd closes their connections, renders, viewers and upload on its next
+/// poll, as session_alive says.
+fn settle(l: &mut Link) {
+    let ended = l.st.take_ended();
+    let forgotten = l.st.take_forgotten();
+    if ended.is_empty() && forgotten.is_empty() {
+        return;
+    }
+    let gone = |tag: &SessionTag, peer: &PeerId| ended.contains(tag) || forgotten.contains(peer);
+    let now = l.now;
+    if let Some(p) = l.push.as_mut() {
+        if gone(&p.tag, &p.peer) {
+            if p.state.under_way() {
+                p.state = PushState::Cancelled;
+                l.push_ended = Some(now);
+                qlog!("link: a PDF offer ended with its session");
+            }
+            l.push = None;
+        }
+    }
+    if l.live_q.as_ref().is_some_and(|q| gone(&q.tag, &q.peer)) {
+        l.live_q = None;
+    }
+    if l.watcher.is_some_and(|(p, t)| gone(&t, &p)) {
+        l.watcher = None;
+    }
+    l.declines.retain(|(p, _)| !forgotten.contains(p));
+    l.refusing.retain(|(p, _)| !forgotten.contains(p));
+}
+
+// ---- 14.1: for the UI ----
+
+/// Whether this build can keep link keys: it has Grimoire's private state folder. When false the Settings row is
+/// hidden and the calls below refuse or answer empty.
+pub fn link_available() -> bool {
+    with(|l| l.available)
+}
+
+/// The Settings row. Off ends every session and half-open session, closes the pairing card (Failed(Off)), any PDF or
+/// Live view question, and stops discovery; the keys stay until Forget or Forget all.
+pub fn link_set_enabled(on: bool) {
+    let was = with(|l| {
+        let was = l.enabled;
+        l.enabled = on && l.available;
+        if !l.enabled {
+            l.st.card_interrupted(PairFailure::Off);
+            end_everything(l);
+        }
+        was
+    });
+    if was && !on {
+        crate::linkfind::pairing_window(false);
+    }
+}
+
+pub fn link_enabled() -> bool {
+    with(|l| l.enabled && l.available)
+}
+
+/// Every session and question ends, the keys stay (the row off, sleep).
+fn end_everything(l: &mut Link) {
+    l.st.end_all_sessions();
+    if let Some(p) = l.push.as_mut() {
+        if p.state.under_way() {
+            p.state = PushState::Cancelled;
+            l.push_ended = Some(l.now);
+        }
+    }
+    l.push = None;
+    l.live_q = None;
+    l.live_end = None;
+    l.watcher = None;
+}
+
+/// The pairing card opened: the attempt's ephemeral key and random are made, Live view streams nothing of the
+/// screen, and the card is announced on the network. It ends by itself 120 s after opening.
+pub fn pair_card_open(now_ms: u32) -> Result<(), PairRefusal> {
+    let r = with(|l| {
+        l.now = now_ms;
+        if !l.available {
+            return Err(PairRefusal::Unavailable);
+        }
+        if !l.enabled {
+            return Err(PairRefusal::Off);
+        }
+        l.st.card_open(now_ms)
+    });
+    if r.is_ok() {
+        live_set_state(LIVE_PAIRING); // (before the number can be drawn: it is never streamed)
+        crate::linkfind::pairing_window(true);
+        qlog!("link: the pairing card is open");
+    }
+    r
+}
+
+/// The card's state; called on every frame the card is up. It also ends the attempt on time.
+pub fn pair_card(now_ms: u32) -> PairCard {
+    with(|l| {
+        l.now = now_ms;
+        l.st.card(now_ms)
+    })
+}
+
+/// Confirm on the Kindle. Taken only in Comparing with confirm_ready; false otherwise.
+pub fn pair_confirm(now_ms: u32) -> bool {
+    let ok = with(|l| {
+        l.now = now_ms;
+        l.st.card_confirm(now_ms, now_s())
+    });
+    if ok {
+        qlog!("link: Confirm on the pairing card");
+    }
+    ok
+}
+
+/// Cancel: the attempt ends as Cancelled.
+pub fn pair_cancel() {
+    with(|l| l.st.card_cancel());
+}
+
+/// The card is closed: an attempt under way ends as Cancelled, Live view streams the screen again, and the card is
+/// no longer announced. A stored pairing keeps its 30 s of after-pairing answers.
+pub fn pair_card_close() {
+    let (was, asleep) = with(|l| {
+        let was = l.st.card_is_open();
+        l.st.card_close();
+        (was, l.asleep)
+    });
+    if was {
+        crate::linkfind::pairing_window(false);
+        if !asleep {
+            live_set_state(LIVE_AWAKE);
+        }
+        qlog!("link: the pairing card is closed");
+    }
+}
+
+/// Whether the pairing card is open.
+pub fn pair_card_is_open() -> bool {
+    with(|l| l.st.card_is_open())
+}
+
+/// The paired computers, oldest pairing first.
+pub fn peers() -> Vec<PeerInfo> {
+    with(|l| if l.available { l.st.peers() } else { Vec::new() })
+}
+
+/// Forget one: its entry and key go, and everything of section 6.4 ends now. False when no such peer (or the file
+/// could not be written, in which case nothing changed).
+pub fn forget(id: PeerId) -> bool {
+    let ok = with(|l| l.st.forget(&id, l.now));
+    if ok {
+        qlog!("link: a paired computer was forgotten");
+    }
+    ok
+}
+
+/// Forget every computer; the number forgotten.
+pub fn forget_all() -> usize {
+    let n = with(|l| l.st.forget_all(l.now));
+    qlog!("link: %d paired computer(s) forgotten", n as i32);
+    n
+}
+
+/// Whether any session is live: the small link mark of section 6.3.
+pub fn link_active() -> bool {
+    with(|l| l.st.any_session())
+}
+
+/// Whether the row should show its one-time note that computers paired before this version pair again.
+pub fn old_pairings_dropped() -> bool {
+    with(|l| l.dropped_old)
+}
+
+/// The one-time note was seen (the row or Pair a computer was used): it is not shown again.
+pub fn old_pairings_noted() {
+    with(|l| l.dropped_old = false);
+}
+
+/// The question about a PDF to show now, if any. The first call that returns it starts its 1 s.
+pub fn push_question(now_ms: u32) -> Option<PushQuestion> {
+    with(|l| {
+        l.now = now_ms;
+        push_expire(l, now_ms);
+        let p = l.push.as_mut().filter(|p| p.state == PushState::Asking)?;
+        let shown = *p.shown.get_or_insert(now_ms);
+        Some(PushQuestion {
+            serial: p.serial,
+            name: p.name.clone(),
+            size: p.size,
+            peer: p.peer,
+            peer_name: p.peer_name.clone(),
+            left_ms: PUSH_ASK_MS.saturating_sub(since(now_ms, p.offered)),
+            ready: since(now_ms, shown) >= READY_MS,
+        })
+    })
+}
+
+/// Import (true) or Decline (false) for that question. False when the question is no longer the current one or
+/// not yet ready.
+pub fn push_answer(serial: u32, accept: bool, now_ms: u32) -> bool {
+    let took = with(|l| {
+        l.now = now_ms;
+        push_expire(l, now_ms);
+        let Some(p) = l.push.as_mut().filter(|p| p.state == PushState::Asking && p.serial == serial) else { return false };
+        if p.shown.is_none_or(|t| since(now_ms, t) < READY_MS) {
+            return false;
+        }
+        if accept {
+            p.state = PushState::Accepted;
+            p.accepted = now_ms;
+        } else {
+            p.state = PushState::Declined;
+            let peer = p.peer;
+            l.push_ended = Some(now_ms);
+            l.declines.retain(|(_, t)| since(now_ms, *t) < DECLINE_WINDOW_MS);
+            l.declines.push((peer, now_ms));
+            if l.declines.iter().filter(|(p, _)| *p == peer).count() >= DECLINES_MAX {
+                l.refusing.retain(|(p, _)| *p != peer);
+                l.refusing.push((peer, now_ms));
+                l.declines.retain(|(p, _)| *p != peer);
+            }
+        }
+        true
+    });
+    if took {
+        qlog!("link: a PDF offer was answered on the Kindle (%s)", if accept { "Import" } else { "Decline" });
+        #[cfg(feature = "sim")]
+        sim_answered(if accept { "pdf yes" } else { "pdf no" });
+    }
+    took
+}
+
+/// A PDF question with no answer in 120 s, or an accepted one whose body did not start in 30 s, ends.
+fn push_expire(l: &mut Link, now: u32) {
+    let Some(p) = l.push.as_mut() else { return };
+    let late = match p.state {
+        PushState::Asking => since(now, p.offered) >= PUSH_ASK_MS,
+        PushState::Accepted => since(now, p.accepted) >= PUSH_BODY_START_MS,
+        _ => false,
+    };
+    if late {
+        p.state = if p.state == PushState::Asking { PushState::Expired } else { PushState::Failed };
+        l.push_ended = Some(now);
+    }
+}
+
+/// The question before a computer watches, if any. The first call that returns it starts its 30 s.
+pub fn live_question(now_ms: u32) -> Option<LiveQuestion> {
+    with(|l| {
+        l.now = now_ms;
+        live_expire(l, now_ms);
+        let q = l.live_q.as_mut().filter(|q| q.answer.is_none())?;
+        let shown = *q.shown.get_or_insert(now_ms);
+        Some(LiveQuestion {
+            serial: q.serial,
+            peer: q.peer,
+            peer_name: q.peer_name.clone(),
+            left_ms: LIVE_QUESTION_MS.saturating_sub(since(now_ms, shown)),
+            ready: since(now_ms, shown) >= READY_MS,
+        })
+    })
+}
+
+/// Allow (true) or Don't allow (false). False when not the current question or not yet ready.
+pub fn live_answer(serial: u32, allow: bool, now_ms: u32) -> bool {
+    let took = with(|l| {
+        l.now = now_ms;
+        live_expire(l, now_ms);
+        let Some(q) = l.live_q.as_mut().filter(|q| q.serial == serial && q.answer.is_none()) else { return false };
+        if q.shown.is_none_or(|t| since(now_ms, t) < READY_MS) {
+            return false;
+        }
+        q.answer = Some(allow);
+        true
+    });
+    if took {
+        qlog!("link: watching was answered on the Kindle (%s)", if allow { "Allow" } else { "Don't allow" });
+        #[cfg(feature = "sim")]
+        sim_answered(if allow { "live yes" } else { "live no" });
+    }
+    took
+}
+
+fn live_expire(l: &mut Link, now: u32) {
+    if l.live_q.as_ref().is_some_and(|q| q.answer.is_none() && q.shown.is_some_and(|t| since(now, t) >= LIVE_QUESTION_MS)) {
+        let q = l.live_q.take().expect("checked");
+        l.live_end = Some((q.tag, LiveStep::Expired));
+    }
+}
+
+/// The computer watching through the link, for the watching mark (with its Stop), drawn over menus too.
+pub fn link_watcher() -> Option<(PeerId, String)> {
+    with(|l| l.watcher.map(|(p, _)| (p, l.st.peer_name(&p).unwrap_or_default())))
+}
+
+/// The mark's Stop: ends the link's Live view (token and viewers) now.
+pub fn link_watch_stop() {
+    with(|l| {
+        l.watcher = None;
+        if l.live_mode == LiveMode::Wanted {
+            l.live_mode = LiveMode::Off;
+        }
+    });
+    qlog!("link: the watching mark's Stop");
+}
+
+pub fn take_notice() -> Option<LinkNotice> {
+    with(|l| (!l.notices.is_empty()).then(|| l.notices.remove(0)))
+}
+
+/// The name the link gives the Kindle (section 3's rules hold: link::set_device_name cleans it).
+pub fn set_device_name(name: &str) {
+    with(|l| l.st.set_name(name));
+}
+
+/// The name the link announces now.
+pub fn device_name_now() -> String {
+    with(|l| crate::linkwire::clean_name(&l.st_name(), "Kindle"))
+}
+
+impl Link {
+    fn st_name(&self) -> String {
+        self.st.name().to_string()
+    }
+}
 
 /// True at most once every 5 s: when the app may try to start the link's server again.
 pub fn server_due(now: u32) -> bool {
@@ -107,1071 +713,992 @@ pub fn server_due(now: u32) -> bool {
     true
 }
 
-fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.is_none() {
-        *guard = Some(State {
-            secret: [0u8; 32],
-            id: String::new(),
-            name: "Kindle Scribe".to_string(),
-            peers: Vec::new(),
-            pending: None,
-            event_boot: hex(&random_bytes(8).unwrap_or_else(|| vec![0x5a; 8])),
-            seen: Vec::new(),
-            notice: None,
-            loaded: false,
-        });
-    }
-    f(guard.as_mut().unwrap())
-}
+// ---- 14.2: for the server ----
 
-fn now_s() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
-// --- Bytes: hex, base64, randomness, SPKI ------------------------------------
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(DIGITS[(b >> 4) as usize] as char);
-        out.push(DIGITS[(b & 15) as usize] as char);
-    }
-    out
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    let bytes = text.as_bytes();
-    if bytes.len() % 2 != 0 {
-        return None;
-    }
-    let digit = |c: u8| -> Option<u8> {
-        match c {
-            b'0'..=b'9' => Some(c - b'0'),
-            b'a'..=b'f' => Some(c - b'a' + 10),
-            b'A'..=b'F' => Some(c - b'A' + 10),
-            _ => None,
-        }
-    };
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks(2) {
-        out.push(digit(pair[0])? << 4 | digit(pair[1])?);
-    }
-    Some(out)
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
-    }
-    out
-}
-
-fn unbase64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let mut acc = 0u32;
-    let mut bits = 0;
-    for c in text.bytes() {
-        let value = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            b'\n' | b'\r' | b' ' | b'\t' => continue,
-            _ => return None,
-        } as u32;
-        acc = (acc << 6) | value;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    Some(out)
-}
-
-fn random_bytes(n: usize) -> Option<Vec<u8>> {
-    let mut out = vec![0u8; n];
-    if crate::util::random_fill(&mut out) {
-        Some(out)
-    } else {
-        None
-    }
-}
-
-/// An X25519 public key as the SubjectPublicKeyInfo DER Napture sends and reads.
-const SPKI_PREFIX: [u8; 12] = [
-    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
-];
-
-fn spki_wrap(key: &[u8; 32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(SPKI_PREFIX.len() + 32);
-    out.extend_from_slice(&SPKI_PREFIX);
-    out.extend_from_slice(key);
-    out
-}
-
-fn spki_unwrap(der: &[u8]) -> Option<[u8; 32]> {
-    if der.len() != SPKI_PREFIX.len() + 32 || der[..SPKI_PREFIX.len()] != SPKI_PREFIX {
-        return None;
-    }
-    let mut key = [0u8; 32];
-    key.copy_from_slice(&der[SPKI_PREFIX.len()..]);
-    Some(key)
-}
-
-// --- HMAC-SHA256, HKDF and X25519 -------------------------------------------
-
-fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
-    let mut block = [0u8; 64];
-    if key.len() > 64 {
-        block[..32].copy_from_slice(&crate::sha256::sha256(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = Vec::new();
-    let mut outer = Vec::new();
-    for i in 0..64 {
-        inner.push(block[i] ^ 0x36);
-        outer.push(block[i] ^ 0x5c);
-    }
-    for part in parts {
-        inner.extend_from_slice(part);
-    }
-    outer.extend_from_slice(&crate::sha256::sha256(&inner));
-    crate::sha256::sha256(&outer)
-}
-
-fn hmac_hex(key: &[u8], parts: &[&[u8]]) -> String {
-    hex(&hmac(key, parts))
-}
-
-/// Equality that inspects every byte: a signature check does not say where it first differed.
-fn same_bytes(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for i in 0..a.len() {
-        diff |= a[i] ^ b[i];
-    }
-    diff == 0
-}
-
-/// HKDF-SHA256 (RFC 5869) for one 32-byte output, as Napture's crypto.hkdfSync does it.
-fn hkdf_sha256(shared: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
-    let prk = hmac(salt, &[shared]);
-    hmac(&prk, &[info, &[0x01]])
-}
-
-fn x25519_public(secret: &[u8; 32]) -> Option<[u8; 32]> {
-    use x25519_dalek::{PublicKey, StaticSecret};
-    let secret = StaticSecret::from(*secret);
-    Some(PublicKey::from(&secret).to_bytes())
-}
-
-fn x25519_shared(secret: &[u8; 32], peer: &[u8; 32]) -> Option<[u8; 32]> {
-    use x25519_dalek::{PublicKey, StaticSecret};
-    let secret = StaticSecret::from(*secret);
-    let shared = secret.diffie_hellman(&PublicKey::from(*peer));
-    if shared.as_bytes().iter().all(|&b| b == 0) {
-        return None;
-    }
-    Some(*shared.as_bytes())
-}
-
-fn device_id(public: &[u8; 32]) -> String {
-    hex(&crate::sha256::sha256(public)[..8])
-}
-
-fn format_code(code: &str) -> String {
-    if code.len() == 6 {
-        format!("{} {}", &code[..3], &code[3..])
-    } else {
-        code.to_string()
-    }
-}
-
-// --- The peer file ----------------------------------------------------------
-
-fn state_path() -> String {
-    format!("{}/.link/state", crate::store::store_root())
-}
-
-fn state_dir() -> String {
-    format!("{}/.link", crate::store::store_root())
-}
-
-fn ensure_loaded() {
-    with_state(|s| {
-        if s.loaded {
-            return;
-        }
-        s.loaded = true;
-        if let Ok(text) = std::fs::read_to_string(state_path()) {
-            for line in text.lines() {
-                let mut parts = line.splitn(5, ' ');
-                match parts.next() {
-                    Some("device") => {
-                        let id = parts.next().unwrap_or("");
-                        let secret = parts.next().unwrap_or("");
-                        let name = parts.next().unwrap_or("");
-                        if id.len() >= 16 && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
-                            s.id = id.to_string();
-                        }
-                        if let Some(bytes) = unhex(secret).filter(|b| b.len() == 32) {
-                            s.secret.copy_from_slice(&bytes);
-                        }
-                        if !name.is_empty() {
-                            s.name = name.to_string();
-                        }
-                    }
-                    Some("peer") => {
-                        let id = parts.next().unwrap_or("");
-                        let key = parts.next().unwrap_or("");
-                        let pubkey = parts.next().unwrap_or("");
-                        let name = parts.next().unwrap_or("Napture").trim();
-                        if id.len() < 16 || id.len() > 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-                            continue;
-                        }
-                        let Some(key) = unhex(key).filter(|b| b.len() == 32) else { continue };
-                        let Some(pubkey) = unbase64(pubkey).and_then(|bytes| spki_unwrap(&bytes)) else { continue };
-                        let mut link_key = [0u8; 32];
-                        link_key.copy_from_slice(&key);
-                        s.peers.push(Peer {
-                            id: id.to_string(),
-                            name: if name.is_empty() { "Napture".to_string() } else { name.to_string() },
-                            pubkey,
-                            key: link_key,
-                        });
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if s.secret.iter().all(|&b| b == 0) {
-            if let Some(bytes) = random_bytes(32) {
-                s.secret.copy_from_slice(&bytes);
-            }
-        }
-        if s.id.is_empty() {
-            if let Some(public) = x25519_public(&s.secret) {
-                s.id = device_id(&public);
-            }
-        }
-        save_locked(s);
-    });
-}
-
-fn save_locked(s: &State) {
-    let Some(name) = s.name.split(|c| c == '\n' || c == '\r').next() else { return };
-    let mut text = String::new();
-    text.push_str("# Grimoire link (Napture). The secret never leaves this Kindle.\n");
-    text.push_str(&format!("device {} {} {}\n", s.id, hex(&s.secret), name));
-    for peer in &s.peers {
-        let peer_name = peer.name.split(|c| c == '\n' || c == '\r').next().unwrap_or("Napture");
-        text.push_str(&format!(
-            "peer {} {} {} {}\n",
-            peer.id,
-            hex(&peer.key),
-            base64(&spki_wrap(&peer.pubkey)),
-            peer_name
-        ));
-    }
-    let _ = std::fs::create_dir_all(state_dir());
-    // The link keys are as private as the notebooks: owner-only.
-    #[cfg(unix)]
+/// The first act of every child that forks without exec: every key, half-open session, card secret and sealer the
+/// link's tables hold is zeroed in the child's copy of memory (a render child's own sealer is held apart, on its
+/// stack, by httpd's serve_in_child). Never loads anything.
+pub fn wipe_in_child(keep: Keep) {
+    // (a render child's sealer is its own, out of every table: Keep says so, and nothing here touches it)
+    let _ = keep;
     {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(state_dir()) {
-            let mut perms = meta.permissions();
-            perms.set_mode(0o700);
-            let _ = std::fs::set_permissions(state_dir(), perms);
-        }
-    }
-    let path = state_path();
-    if std::fs::write(&path, text).is_err() {
-        qlog!("link: could not write %s", &path);
-    }
-    // The link keys are as private as the notebooks: owner-only.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(&path) {
-            let mut perms = meta.permissions();
-            perms.set_mode(0o600);
-            let _ = std::fs::set_permissions(&path, perms);
-        }
-    }
-}
-
-// --- Pairing ----------------------------------------------------------------
-
-/// Starts a pairing, shows its code here, and returns the session the computer must finish with.
-pub fn pair_begin(client_id: &str, client_name: &str, client_pub_b64: &str) -> Option<String> {
-    ensure_loaded();
-    if client_id.len() < 16 || client_id.len() > 64 || !client_id.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let client_key = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der))?;
-
-    let session = hex(&random_bytes(16)?);
-    let value = random_bytes(4)?;
-    let number = u32::from_be_bytes([value[0], value[1], value[2], value[3]]) % 1_000_000;
-    let code = format!("{:06}", number);
-    let name: String = client_name
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(64)
-        .collect();
-    let name = if name.trim().is_empty() { "Napture".to_string() } else { name };
-
-    with_state(|s| {
-        s.pending = Some(Pending {
-            session: session.clone(),
-            code: code.clone(),
-            client_id: client_id.to_string(),
-            client_name: name,
-            client_pub: client_key,
-            expires: now_s() + PAIR_LIFETIME_S,
-            attempts: 0,
-        });
-        s.notice = Some(format!(
-            "{} {}",
-            tr("Napture link code:"),
-            format_code(&code)
-        ));
-    });
-    qlog!("link: pairing started (a code is on screen)");
-    Some(session)
-}
-
-/// Finishes a pairing: the code proves the exchange, and the derived key is kept for good.
-/// Returns (this Kindle's id, its name, its public key base64, the proof the computer checks).
-pub fn pair_finish(
-    session: &str,
-    code: &str,
-    client_id: &str,
-    _client_name: &str,
-    client_pub_b64: &str,
-) -> Option<(String, String, String, String)> {
-    ensure_loaded();
-    let client_key = unbase64(client_pub_b64).and_then(|der| spki_unwrap(&der))?;
-
-    let (secret, id, name) = with_state(|s| (s.secret, s.id.clone(), s.name.clone()));
-    let public = x25519_public(&secret)?;
-    let public_b64 = base64(&spki_wrap(&public));
-
-    let mut proof = String::new();
-    let mut exhausted = false;
-    let ok = with_state(|s| {
-        let Some(pending) = s.pending.as_mut() else { return false };
-        if pending.session != session || now_s() > pending.expires {
-            return false;
-        }
-        if pending.code != code.trim() || pending.client_id != client_id || pending.client_pub != client_key {
-            pending.attempts = pending.attempts.saturating_add(1);
-            exhausted = pending.attempts >= PAIR_ATTEMPTS;
-            return false;
-        }
-        let Some(shared) = x25519_shared(&secret, &client_key) else { return false };
-        let salt = format!("{}:{}", session, code.trim());
-        let key = hkdf_sha256(&shared, salt.as_bytes(), b"grimoire-link-v1");
-        proof = hmac_hex(&key, &[b"grimoire-pair-v1:", session.as_bytes()]);
-
-        let peer = Peer {
-            id: client_id.to_string(),
-            name: pending.client_name.clone(),
-            pubkey: client_key,
-            key,
+        let mut guard = match link_cell().try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            // (another thread held the state as this process forked: no wipe can be sure, so the child goes now)
+            // SAFETY: _exit in the forked child, which owns nothing that needs flushing.
+            Err(std::sync::TryLockError::WouldBlock) => unsafe { libc::_exit(127) },
         };
-        // TRANSLATORS: the toast on the Kindle when a computer finishes pairing, then its name
-        // ("Linked to lucbook").
-        let linked = format!("{} {}", tr("Linked to"), peer.name);
-        s.peers.retain(|p| p.id != peer.id);
-        s.peers.push(peer);
-        s.pending = None;
-        s.notice = Some(linked);
-        save_locked(s);
-        true
-    });
-    if !ok {
-        if exhausted {
-            // A new code has to be shown on the Kindle; guesses against this one stop here.
-            with_state(|s| s.pending = None);
-            qlog!("link: pairing cancelled after too many wrong codes");
+        if let Some(l) = guard.as_mut() {
+            l.st.wipe();
+            l.push = None;
+            l.live_q = None;
+            l.watcher = None;
+            l.loaded = true;
         }
-        return None;
     }
-    qlog!("link: a computer paired");
-    Some((id, name, public_b64, proof))
+    crate::httpd::link_wipe_in_child();
 }
 
-/// Cancels a pending pairing (link turned off, say).
-pub fn pair_cancel() {
-    with_state(|s| {
-        s.pending = None;
-        s.notice = None;
+/// Whether the session behind a tag is still live. httpd checks it on every poll for every connection, held answer,
+/// upload, render and viewer it keeps for a session, and closes or stops those whose session ended.
+pub fn session_alive(tag: SessionTag) -> bool {
+    with(|l| l.st.session_alive(tag))
+}
+
+/// The live session of a peer.
+#[cfg(test)]
+pub(crate) fn session_of(peer: &PeerId) -> Option<SessionTag> {
+    with(|l| l.st.peer_session(peer))
+}
+
+/// The peer a live session belongs to.
+pub fn session_peer(tag: SessionTag) -> Option<PeerId> {
+    with(|l| l.st.session_peer(tag))
+}
+
+/// The Kindle goes to sleep: every session and half-open session ends, the pairing card closes (Failed(Asleep)), a
+/// PDF or Live view question or transfer ends, the link's Live view token goes, and the UDP socket is no longer
+/// wanted.
+pub fn link_on_sleep() {
+    with(|l| {
+        l.asleep = true;
+        l.st.card_interrupted(PairFailure::Asleep);
+        end_everything(l);
     });
+    crate::linkfind::pairing_window(false);
 }
 
-/// The code the app should show, once.
-pub fn take_notice() -> Option<String> {
-    with_state(|s| s.notice.take())
+/// The Kindle woke.
+pub fn link_on_wake() {
+    with(|l| l.asleep = false);
 }
 
-/// Forgets a paired computer.
-pub fn unlink(peer_id: &str) {
-    ensure_loaded();
-    with_state(|s| {
-        s.peers.retain(|p| p.id != peer_id);
-        save_locked(s);
-    });
-    qlog!("link: a computer was unlinked");
+/// Whether the UDP socket on 47823 should be open: the row on, the Kindle awake, the build able.
+pub(crate) fn udp_wanted() -> bool {
+    with(|l| l.enabled && l.available && !l.asleep)
 }
 
-/// The answer a computer checks before trusting a newly discovered address: only a host with the
-/// pairing key can produce it, so a spoofed announcement cannot draw signed requests elsewhere.
-pub fn host_proof(peer_id: &str, challenge: &str) -> Option<String> {
-    ensure_loaded();
-    if challenge.is_empty()
-        || challenge.len() > 64
-        || !challenge.bytes().all(|c| c.is_ascii_hexdigit())
-    {
-        return None;
-    }
-    with_state(|s| {
-        let peer = s.peers.iter().find(|p| p.id == peer_id)?;
-        Some(hmac_hex(&peer.key, &[b"grimoire-host-v1:", challenge.as_bytes()]))
+/// The card announcement (section 4.1), Some only while the card is open.
+pub(crate) fn announcement(port: u16) -> Option<Vec<u8>> {
+    with(|l| l.st.card_is_open().then(|| crate::linkwire::announcement(l.st.name(), port)))
+}
+
+/// The answer to a find probe from a paired computer (section 4.2), past linkfind's budgets: None for a probe that
+/// does not parse, a random seen, or no peer's tag.
+pub(crate) fn find_answer(datagram: &[u8], port: u16) -> Option<Vec<u8>> {
+    let (r, t) = crate::linkwire::find_parse(datagram)?;
+    let a = with(|l| if l.enabled && !l.asleep { l.st.find(&r, &t, port) } else { None })?;
+    Some(crate::linkwire::here_datagram(port, &a))
+}
+
+/// A plain route of sections 5 and 7 (the gate passed): its JSON answer, or a plain error.
+pub(crate) fn plain_route(route: &str, body: &[u8], now: u32) -> Result<String, PlainError> {
+    with(|l| {
+        l.now = now;
+        if !l.enabled || l.asleep {
+            return Err(crate::linkstate::OFF);
+        }
+        let r = match route {
+            "/link/v2/pair/begin" => l.st.pair_begin(body, now),
+            "/link/v2/pair/reveal" => l.st.pair_reveal(body, now),
+            "/link/v2/pair/confirm" => l.st.pair_confirm(body, now, now_s()),
+            "/link/v2/pair/status" => l.st.pair_status(body, now),
+            "/link/v2/pair/cancel" => l.st.pair_cancel(body, now),
+            "/link/v2/session/start" => l.st.session_start(body, now),
+            "/link/v2/session/confirm" => l.st.session_confirm(body, now, now_s()),
+            _ => Err(crate::linkstate::NOT_FOUND),
+        };
+        if route == "/link/v2/session/confirm" && r.is_ok() {
+            qlog!("link: a session started");
+        }
+        r
     })
 }
 
-/// Whether any computer is paired (for the settings row's summary, if it wants one).
-pub fn paired_count() -> usize {
-    ensure_loaded();
-    with_state(|s| s.peers.len())
-}
-
-// --- Signed requests --------------------------------------------------------
-
-/// Checks a request's signature. `path` is the request target exactly as it arrived (query
-/// included), which is what the computer signs. The nonce is remembered, so a replay is refused.
-pub fn verify_signature(
-    peer_id: &str,
-    method: &[u8],
-    path: &[u8],
-    timestamp: &[u8],
-    nonce: &[u8],
-    body: &[u8],
-    signature: &[u8],
-) -> bool {
-    let hash = hex(&crate::sha256::sha256(body));
-    verify_signature_hash(peer_id, method, path, timestamp, nonce, hash.as_bytes(), signature)
-}
-
-/// The same check when the body's SHA-256 is already known (hex), as for an upload streamed to
-/// disk: the signature covers that hash, and the bytes are compared against it once they are in.
-pub fn verify_signature_hash(
-    peer_id: &str,
-    method: &[u8],
-    path: &[u8],
-    timestamp: &[u8],
-    nonce: &[u8],
-    body_hash_hex: &[u8],
-    signature: &[u8],
-) -> bool {
-    ensure_loaded();
-    let Ok(timestamp) = std::str::from_utf8(timestamp).unwrap_or("").parse::<i64>() else {
-        return false;
-    };
-    if (now_s() - timestamp).abs() > CLOCK_SKEW_S {
-        return false;
-    }
-    if nonce.len() < 8 || nonce.len() > 128 {
-        return false;
-    }
-    let nonce = String::from_utf8_lossy(nonce).into_owned();
-    let expected = with_state(|s| {
-        let peer = s.peers.iter().find(|p| p.id == peer_id)?;
-        Some(hmac_hex(
-            &peer.key,
-            &[
-                method,
-                b"\n",
-                path,
-                b"\n",
-                timestamp.to_string().as_bytes(),
-                b"\n",
-                nonce.as_bytes(),
-                b"\n",
-                body_hash_hex,
-            ],
-        ))
-    });
-    let Some(expected) = expected else { return false };
-    if !same_bytes(expected.as_bytes(), signature) {
-        return false;
-    }
-    with_state(|s| {
-        let now = now_s();
-        s.seen.retain(|(_, at)| now - *at <= CLOCK_SKEW_S);
-        if s.seen.iter().any(|(used, _)| *used == nonce) {
-            return false;
+/// Opens a sealed request (section 8) for linkhttp: Some once its first record opened and its counter is marked.
+pub(crate) fn open_request(sid: &[u8; 16], n: u32, route: &str, body: &[u8], stream: bool, reserve: u64, now: u32) -> Result<crate::linkstate::Accepted, PlainError> {
+    with(|l| {
+        l.now = now;
+        if !l.enabled || l.asleep {
+            return Err(crate::linkstate::OFF);
         }
-        if s.seen.len() >= SEEN_MAX {
-            s.seen.remove(0);
-        }
-        s.seen.push((nonce, now));
-        true
+        l.st.open_request(sid, n, route, body, stream, reserve, now)
     })
 }
 
-// --- The screen, for a paired computer's mirror -----------------------------
-
-/// When a computer last asked for a frame (ms), and when the screen was last copied.
-static MIRROR_LAST_MS: AtomicU32 = AtomicU32::new(0);
-static SCREEN_COPY_MS: AtomicU32 = AtomicU32::new(0);
-/// The screen at half size, as last copied while a mirror watched it.
-static SCREEN: Mutex<Option<Canvas>> = Mutex::new(None);
-
-/// Whether a computer asked for a frame in the last few seconds.
-pub fn mirror_wanted(now: u32) -> bool {
-    let last = MIRROR_LAST_MS.load(SeqCst);
-    last != 0 && now.wrapping_sub(last) < 4000
+/// A session reached its counter's or bytes' end with its last request: it ends once that answer is out.
+pub(crate) fn session_spent(tag: SessionTag) -> bool {
+    with(|l| l.st.session_spent(tag))
 }
 
-/// A mirror asked just now: keep the screen fresh for a moment longer.
-pub fn note_mirror_request(now: u32) {
-    MIRROR_LAST_MS.store(now, SeqCst);
+/// Request bytes opened beyond the first record (a PDF body's).
+pub(crate) fn session_opened(tag: SessionTag, bytes: u64) -> bool {
+    with(|l| l.st.session_opened(tag, bytes))
 }
 
-/// Copies the screen at half size, at most every 400 ms, while a mirror watches: a quarter of the
-/// pixels keeps the PNG small and the copy cheap on the Kindle.
-pub fn publish_screen(screen: &Canvas, now: u32) {
-    if !mirror_wanted(now) || screen.w < 2 || screen.h < 2 {
-        return;
-    }
-    let last = SCREEN_COPY_MS.load(SeqCst);
-    if last != 0 && now.wrapping_sub(last) < 400 {
-        return;
-    }
-    SCREEN_COPY_MS.store(now, SeqCst);
-
-    let (w, h) = (screen.w / 2, screen.h / 2);
-    let stride = screen.stride as usize;
-    let mut px = vec![0u8; w as usize * h as usize];
-    for y in 0..h as usize {
-        let row = (y * 2) * stride;
-        for x in 0..w as usize {
-            let i = row + x * 2;
-            let a = screen.px.get(i).copied().unwrap_or(255) as u16;
-            let b = screen.px.get(i + 1).copied().unwrap_or(a as u8) as u16;
-            let c = screen.px.get(i + stride).copied().unwrap_or(a as u8) as u16;
-            let d = screen.px.get(i + stride + 1).copied().unwrap_or(a as u8) as u16;
-            px[y * w as usize + x] = ((a + b + c + d) / 4) as u8;
-        }
-    }
-    let mut guard = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(Canvas { px, w, h, stride: w, clip: Rect::new(0, 0, w, h) });
+/// Something the session holds counts as use now.
+pub(crate) fn session_used(tag: SessionTag, now: u32) {
+    with(|l| l.st.session_used(tag, now));
 }
 
-/// The last copy, for the PNG route: its pixels (row-major, w wide) and size.
-pub fn screen_frame() -> Option<(Vec<u8>, i32, i32)> {
-    let guard = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().map(|c| (c.px.clone(), c.w, c.h))
+/// The session ends now (session/end and unpair after their answer, a spent session).
+pub(crate) fn session_end(tag: SessionTag) {
+    with(|l| l.st.end_session(tag));
 }
 
-// --- Live view, for a paired computer ---------------------------------------
-
-/// Live view asked for by the computer: 0 none, 1 asked (the app starts it next tick), 2 running,
-/// 3 the computer closed it (the app turns it off next tick). The streams are the Share screen's
-/// Live view, so nothing about the picture differs: this is only who may watch it, and with no card
-/// or code here.
-static LIVE_LINK: AtomicU32 = AtomicU32::new(0);
-/// When a viewer was last seen (ms), for the stop after nobody has watched for a while.
-static LIVE_SEEN_MS: AtomicU32 = AtomicU32::new(0);
-/// How long the streams stay on with no browser connected (a closed tab, a laptop asleep).
-const LIVE_NONE_MS: u32 = 8_000;
-
-/// The computer asked for Live view (the route's 503 says to try again in a moment). The ask is
-/// taken even from 2: the streams may have stopped under them (Live view ends itself, the Kindle
-/// slept), and the next tick starts them again.
-pub fn live_ask() {
-    LIVE_LINK.store(1, SeqCst);
-}
-
-/// Whether the app should turn the streams on now.
-pub fn live_asked() -> bool {
-    LIVE_LINK.load(SeqCst) == 1
-}
-
-/// The streams are on for the computer; forget the ask. `now` is the tick's own reading (the one
-/// `live_idle` is asked with): starting the streams takes a while, and now_ms() here would be later
-/// than this tick's now, which the wait below reads as wrapped round to a very long time.
-pub fn live_began(now: u32) {
-    LIVE_LINK.store(2, SeqCst);
-    LIVE_SEEN_MS.store(now, SeqCst);
-}
-
-pub fn live_running() -> bool {
-    LIVE_LINK.load(SeqCst) == 2
-}
-
-/// A viewer is connected (the app sees them each tick): live view stays on.
-pub fn live_seen(now: u32) {
-    if LIVE_LINK.load(SeqCst) == 2 {
-        LIVE_SEEN_MS.store(now, SeqCst);
-    }
-}
-
-/// Nobody has watched for a while: the streams can go. Signed, as live_poll's wait is: a reading
-/// taken before the last viewer's (a tick's now is older than what its httpd poll just stored) is
-/// no wait at all, not 49 days of it.
-pub fn live_idle(now: u32) -> bool {
-    LIVE_LINK.load(SeqCst) == 2
-        && now.wrapping_sub(LIVE_SEEN_MS.load(SeqCst)) as i32 > LIVE_NONE_MS as i32
-}
-
-/// The computer let go of Live view (`POST /link/live/stop`): the streams go at the next tick,
-/// rather than when the wait for a viewer runs out (a closed tab the Kindle cannot see go).
-pub fn live_hang_up() {
-    LIVE_LINK.store(3, SeqCst);
-}
-
-/// Whether a paired computer has closed its Live view.
-pub fn live_hung_up() -> bool {
-    LIVE_LINK.load(SeqCst) == 3
-}
-
-/// The streams are off again (or could not start): the next ask starts them afresh.
-pub fn live_forgotten() {
-    LIVE_LINK.store(0, SeqCst);
-}
-
-// --- Discovery --------------------------------------------------------------
-
-fn announcement(port: i32) -> Option<String> {
-    ensure_loaded();
-    let (id, name) = with_state(|s| (s.id.clone(), s.name.clone()));
-    let public = with_state(|s| x25519_public(&s.secret))?;
-    let name = name.replace('"', "'");
-    Some(format!(
-        "{}{{\"v\":{},\"id\":\"{}\",\"name\":\"{}\",\"port\":{},\"pub\":\"{}\"}}",
-        ANNOUNCEMENT_PREFIX,
-        PROTOCOL_VERSION,
-        id,
-        name,
-        port,
-        base64(&spki_wrap(&public))
-    ))
-}
-
-/// Turns the link on (the server owner is httpd's job) and keeps discovery running while awake.
-pub fn set_enabled(on: bool, port: i32) {
-    if !on {
-        stop_discovery();
-        return;
-    }
-    ensure_loaded();
-    let port = if (1024..=65535).contains(&port) { port } else { 8765 };
-    if DISCOVERY.load(SeqCst) {
-        if ANNOUNCE_PORT.load(SeqCst) == port {
-            return;
-        }
-        stop_discovery();
-    }
-    ANNOUNCE_PORT.store(port, SeqCst);
-    DISCOVERY.store(true, SeqCst);
-    std::thread::spawn(move || discovery_loop());
-}
-
-fn stop_discovery() {
-    DISCOVERY.store(false, SeqCst);
-}
-
-/// When the Library last changed, as the link saw it; the discovery thread compares it with what
-/// it has sent.
-static SENT_GENERATION: AtomicU32 = AtomicU32::new(1);
-static LAST_EVENT_MS: AtomicU32 = AtomicU32::new(0);
-static EVENT_SERIAL: AtomicU32 = AtomicU32::new(0);
-
-fn event_now_ms() -> u32 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u32)
-        .unwrap_or(0)
-}
-
-/// Sends one change event to every paired computer, each signed with that computer's link key: the
-/// event's name is public, but only the Kindle that holds a pairing key can ask its shelf to look
-/// again. Returns whether a datagram was handed to the network.
-fn send_library_event(socket: &UdpSocket) -> bool {
-    send_library_event_to(socket, SocketAddr::from((Ipv4Addr::BROADCAST, DISCOVERY_PORT)))
-}
-
-/// The same event to one address (the LAN's broadcast in use; a test's own socket here).
-fn send_library_event_to(socket: &UdpSocket, target: SocketAddr) -> bool {
-    let messages = with_state(|s| {
-        if s.peers.is_empty() {
-            return Vec::new();
-        }
-        let serial = EVENT_SERIAL.fetch_add(1, SeqCst).wrapping_add(1);
-        let signed = format!("grimoire-event-v1:{}:{}:{}", s.id, s.event_boot, serial);
-        s.peers
-            .iter()
-            .map(|peer| {
-                let sig = hmac_hex(&peer.key, &[signed.as_bytes()]);
-                format!(
-                    "{}{{\"v\":{},\"id\":\"{}\",\"boot\":\"{}\",\"serial\":{},\"sig\":\"{}\"}}",
-                    EVENT_PREFIX, PROTOCOL_VERSION, s.id, s.event_boot, serial, sig
-                )
-            })
-            .collect::<Vec<String>>()
+/// The sessions' own ends, the card's and the questions' timers: httpd's poll, with what it holds for a session.
+pub(crate) fn tick(now: u32, busy: &[SessionTag]) {
+    with(|l| {
+        l.now = now;
+        let watching = l.watcher.map(|(_, t)| t);
+        l.st.tick(now);
+        l.st.sessions_tick(now, &|t| busy.contains(&t) || watching == Some(t));
+        push_expire(l, now);
+        live_expire(l, now);
+        l.refusing.retain(|(_, t)| since(now, *t) < DECLINE_BUSY_MS);
     });
-    if messages.is_empty() {
-        return false;
-    }
-    // Sent twice: UDP may drop one, and the computer ignores a duplicate.
-    let mut sent = false;
-    for _ in 0..2 {
-        for message in &messages {
-            if socket.send_to(message.as_bytes(), target).is_ok() {
-                sent = true;
-            }
-        }
-    }
-    sent
 }
 
-fn discovery_loop() {
-    let socket = match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
-        Ok(socket) => socket,
-        Err(e) => {
-            qlog!("link: discovery could not listen on %d: %s", DISCOVERY_PORT as i32, &e.to_string());
-            return;
-        }
-    };
-    let _ = socket.set_broadcast(true);
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(400)));
-    let mut last_announce = Instant::now() - Duration::from_secs(60);
-    let mut buf = [0u8; 2048];
+/// Unpair from the computer: Forget for that peer, after its answer is out.
+pub(crate) fn unpair(peer: PeerId) {
+    if forget(peer) {
+        qlog!("link: a computer unpaired itself");
+    }
+}
 
-    while DISCOVERY.load(SeqCst) {
-        if last_announce.elapsed() >= Duration::from_secs(15) {
-            if let Some(text) = announcement(ANNOUNCE_PORT.load(SeqCst)) {
-                let _ = socket.send_to(text.as_bytes(), (Ipv4Addr::BROADCAST, DISCOVERY_PORT));
-            }
-            last_announce = Instant::now();
+/// A PDF offer (section 9.6) from session `tag`: the transfer's id, or a sealed error code. `share_busy` and
+/// `quiet` are httpd's (Share's upload under way; a send ended less than 5 s ago), `room` whether the storage keeps
+/// its floor with the PDF in.
+pub(crate) fn push_offer(tag: SessionTag, peer: PeerId, name: String, size: u64, share_busy: bool, quiet: bool, room: bool, now: u32) -> Result<[u8; 16], &'static str> {
+    with(|l| {
+        l.now = now;
+        push_expire(l, now);
+        if l.push.as_ref().is_some_and(|p| p.state.under_way()) || share_busy || l.refusing.iter().any(|(p, _)| *p == peer) {
+            return Err("busy");
         }
-        match socket.recv_from(&mut buf) {
-            Ok((n, from)) => {
-                if buf[..n].starts_with(PROBE) {
-                    if let Some(text) = announcement(ANNOUNCE_PORT.load(SeqCst)) {
-                        let target: SocketAddr = from;
-                        let _ = socket.send_to(text.as_bytes(), target);
+        if quiet || l.push_ended.is_some_and(|t| since(now, t) < PUSH_QUIET_MS) {
+            return Err("wait");
+        }
+        if !(PUSH_MIN..=crate::upload::UPLOAD_MAX).contains(&size) {
+            return Err(if size > crate::upload::UPLOAD_MAX { "too-large" } else { "bad-request" });
+        }
+        if !room {
+            return Err("no-room");
+        }
+        let id: [u8; 16] = crate::linkwire::random().ok_or("internal")?;
+        let peer_name = l.st.peer_name(&peer).unwrap_or_default();
+        l.push = Some(Push { id, tag, peer, peer_name, name, size, state: PushState::Asking, offered: now, accepted: 0, shown: None, serial: next_serial() });
+        qlog!("link: a paired computer offers a PDF of %u KB", (size >> 10) as u32);
+        Ok(id)
+    })
+}
+
+/// The transfer this session made, by its id.
+fn push_of(l: &mut Link, tag: SessionTag, id: &[u8; 16]) -> Option<usize> {
+    l.push.as_ref().filter(|p| p.tag == tag && crate::linkwire::same(&p.id, id)).map(|_| 0)
+}
+
+/// push/status: the transfer's state word, or `not-found`.
+pub(crate) fn push_status(tag: SessionTag, id: &[u8; 16], now: u32) -> Result<&'static str, &'static str> {
+    with(|l| {
+        l.now = now;
+        push_expire(l, now);
+        push_of(l, tag, id).ok_or("not-found")?;
+        Ok(l.push.as_ref().expect("found").state.word())
+    })
+}
+
+/// push/body: an accepted transfer of this session starts receiving: its size and the name to keep it under.
+pub(crate) fn push_body_start(tag: SessionTag, id: &[u8; 16], now: u32) -> Result<(u64, String), &'static str> {
+    with(|l| {
+        l.now = now;
+        push_expire(l, now);
+        push_of(l, tag, id).ok_or("not-found")?;
+        let p = l.push.as_mut().expect("found");
+        match p.state {
+            PushState::Accepted => {
+                p.state = PushState::Receiving;
+                Ok((p.size, p.name.clone()))
+            }
+            PushState::Asking => Err("bad-request"),
+            s if s.under_way() => Err("busy"),
+            PushState::Declined => Err("declined"),
+            PushState::Expired => Err("expired"),
+            PushState::Cancelled => Err("cancelled"),
+            _ => Err("failed"),
+        }
+    })
+}
+
+/// push/cancel: takes the question down or ends the transfer before or during its body.
+pub(crate) fn push_cancel(tag: SessionTag, id: &[u8; 16], now: u32) -> Result<(), &'static str> {
+    with(|l| {
+        l.now = now;
+        push_of(l, tag, id).ok_or("not-found")?;
+        let p = l.push.as_mut().expect("found");
+        if p.state.under_way() {
+            p.state = PushState::Cancelled;
+            l.push_ended = Some(now);
+        }
+        Ok(())
+    })
+}
+
+/// The body of a transfer is receiving for this session (httpd ends the upload when it no longer is).
+pub(crate) fn push_receiving(tag: SessionTag) -> bool {
+    with(|l| l.push.as_ref().is_some_and(|p| p.tag == tag && p.state == PushState::Receiving))
+}
+
+/// A transfer's body ended: Ok with the name kept, or Err.
+pub(crate) fn push_finished(tag: SessionTag, kept: Result<String, &'static str>, now: u32) {
+    with(|l| {
+        l.now = now;
+        let Some(p) = l.push.as_mut().filter(|p| p.tag == tag && p.state == PushState::Receiving) else { return };
+        match kept {
+            Ok(name) => {
+                p.state = PushState::Done;
+                l.notices.push(LinkNotice::PushKept { name });
+            }
+            Err(_) => {
+                p.state = PushState::Failed;
+                l.notices.push(LinkNotice::PushFailed);
+            }
+        }
+        l.push_ended = Some(now);
+    });
+}
+
+/// A question is up, or an accepted transfer waits for or receives its body: Share's upload is refused then.
+pub fn push_pending() -> bool {
+    with(|l| l.push.as_ref().is_some_and(|p| p.state.under_way()))
+}
+
+/// live/start (section 9.7) from session `tag`.
+pub(crate) fn live_start(tag: SessionTag, peer: PeerId, now: u32) -> LiveStep {
+    with(|l| {
+        l.now = now;
+        live_expire(l, now);
+        if let Some((t, end)) = l.live_end {
+            if t == tag {
+                l.live_end = None;
+                return end;
+            }
+        }
+        match l.live_q.as_mut() {
+            Some(q) if q.tag != tag => {
+                if q.answer.is_none() {
+                    return LiveStep::Busy;
+                }
+                // (another session's answered question that was never collected goes)
+                l.live_q = None;
+            }
+            Some(q) => {
+                return match q.answer {
+                    None => LiveStep::Asking,
+                    Some(false) => {
+                        l.live_q = None;
+                        LiveStep::Declined
+                    }
+                    Some(true) if crate::live::live_on() => LiveStep::Allowed,
+                    Some(true) => {
+                        if l.live_mode == LiveMode::Off {
+                            l.live_mode = LiveMode::Wanted;
+                        }
+                        LiveStep::Starting
+                    }
+                };
+            }
+            None => {}
+        }
+        let peer_name = l.st.peer_name(&peer).unwrap_or_default();
+        l.live_q = Some(LiveQ { tag, peer, peer_name, serial: next_serial(), shown: None, answer: None });
+        qlog!("link: a paired computer asks to watch");
+        LiveStep::Asking
+    })
+}
+
+/// The token went out to session `tag`'s computer: its yes is spent, and it is the one watching (another computer's
+/// Live view ends: httpd's token is replaced).
+pub(crate) fn live_token_issued(tag: SessionTag, peer: PeerId, now: u32) {
+    with(|l| {
+        l.now = now;
+        l.live_q = None;
+        l.watcher = Some((peer, tag));
+        l.live_seen = now;
+        if l.live_mode == LiveMode::Wanted {
+            l.live_mode = LiveMode::Running;
+        }
+    });
+}
+
+/// live/stop: this session's question goes, and its watching ends.
+pub(crate) fn live_stop(tag: SessionTag) {
+    with(|l| {
+        if l.live_q.as_ref().is_some_and(|q| q.tag == tag) {
+            l.live_q = None;
+        }
+        if l.watcher.is_some_and(|(_, t)| t == tag) {
+            l.watcher = None;
+        }
+    });
+}
+
+/// The computer watching and its session, for httpd's token.
+pub(crate) fn watcher_tag() -> Option<(PeerId, SessionTag)> {
+    with(|l| l.watcher)
+}
+
+/// Every tick while the row is on: what the app does with Live view for the link. The row and sleep come first,
+/// and only link viewers count for the link's own stop.
+pub fn live_tick(live_on: bool, link_viewers: i32, now_ms: u32) -> LiveAsk {
+    with(|l| {
+        l.now = now_ms;
+        let active = l.enabled && !l.asleep;
+        match l.live_mode {
+            LiveMode::Off => LiveAsk::Nothing,
+            LiveMode::Wanted if !active => {
+                l.live_mode = LiveMode::Off;
+                LiveAsk::Nothing
+            }
+            LiveMode::Wanted if live_on => {
+                // (Share's Live view has them on: the link watches them and never stops them)
+                l.live_mode = LiveMode::Off;
+                LiveAsk::Nothing
+            }
+            LiveMode::Wanted => {
+                l.live_mode = LiveMode::Running;
+                l.live_seen = now_ms;
+                LiveAsk::Start
+            }
+            LiveMode::Running => {
+                if link_viewers > 0 {
+                    l.live_seen = now_ms;
+                }
+                let idle = (now_ms.wrapping_sub(l.live_seen) as i32) > LIVE_NONE_MS as i32;
+                let let_go = l.watcher.is_none() && l.live_q.as_ref().is_none_or(|q| q.answer != Some(true));
+                if !active || !live_on || (let_go && link_viewers == 0) || (link_viewers == 0 && idle) {
+                    l.live_mode = LiveMode::Off;
+                    if link_viewers == 0 && idle {
+                        l.watcher = None;
+                    }
+                    return if live_on { LiveAsk::Stop } else { LiveAsk::Nothing };
+                }
+                LiveAsk::Nothing
+            }
+        }
+    })
+}
+
+/// Share's screen opened Live view itself (its card, for a phone): from now on the streams are Share's, and the link
+/// no longer stops them, even if it turned them on.
+pub fn live_shared() {
+    with(|l| {
+        if l.live_mode == LiveMode::Running {
+            l.live_mode = LiveMode::Off;
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_reset() {
+    let mut guard = link_cell().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+}
+
+/// For tests: a state with the given randomness and no file, the row on.
+#[cfg(test)]
+pub(crate) fn test_ready(rng: crate::linkstate::Rng) {
+    let mut st = LinkState::new(rng, Box::new(|_: &[u8]| true));
+    st.set_name("Kindle");
+    let mut guard = link_cell().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(Link {
+        st,
+        loaded: true,
+        available: true,
+        enabled: true,
+        asleep: false,
+        push: None,
+        push_ended: None,
+        declines: Vec::new(),
+        refusing: Vec::new(),
+        live_q: None,
+        live_end: None,
+        live_mode: LiveMode::Off,
+        live_seen: 0,
+        watcher: None,
+        notices: Vec::new(),
+        dropped_old: false,
+        now: 0,
+    });
+}
+
+/// For tests: a card in Comparing, a computer named `name` having begun and revealed.
+#[cfg(test)]
+pub(crate) fn test_card_comparing(name: &str) -> PairCard {
+    let mut x = 77u64;
+    test_ready(Box::new(move |b: &mut [u8]| {
+        for v in b.iter_mut() {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *v = (x >> 33) as u8;
+        }
+        true
+    }));
+    let mut c = computer::Computer::new(name);
+    pair_card_open(1000).expect("the card opens");
+    let a = plain_route("/link/v2/pair/begin", c.begin().as_bytes(), 1000).expect("P1");
+    let m = c.reveal(&a).expect("P3");
+    plain_route("/link/v2/pair/reveal", m.as_bytes(), 1000).expect("compare");
+    pair_card(1100)
+}
+
+// ---- the computer's side, for the tests and the scenarios ----
+
+/// A computer as Napture is, enough to pair and to seal requests (section 15): the tests' and the scenarios' own.
+#[cfg(any(test, feature = "sim"))]
+pub(crate) mod computer {
+    use crate::linkwire::*;
+
+    pub struct Computer {
+        pub id: [u8; 16],
+        pub name: String,
+        k_c: [u8; 32],
+        n_c: [u8; 32],
+        pub ps: [u8; 16],
+        pub keys: Option<PairKeys>,
+        pub number: u32,
+        pub peer_id: [u8; 16],
+        pub ltk: Option<Secret32>,
+        pub sid: [u8; 16],
+        pub c2k: Option<Secret32>,
+        pub k2c: Option<Secret32>,
+        pub n: u32,
+        /// session starts made (each start's randoms differ)
+        starts: u32,
+    }
+
+    impl Computer {
+        pub fn new(name: &str) -> Computer {
+            let seed = sha256(&[name.as_bytes()]);
+            let mut id = [0u8; 16];
+            id.copy_from_slice(&seed[..16]);
+            Computer {
+                id,
+                name: name.to_string(),
+                k_c: hmac(&seed, &[b"k"]),
+                n_c: hmac(&seed, &[b"n"]),
+                ps: [0; 16],
+                keys: None,
+                number: 0,
+                peer_id: [0; 16],
+                ltk: None,
+                sid: [0; 16],
+                c2k: None,
+                k2c: None,
+                n: 0,
+                starts: 0,
+            }
+        }
+
+        pub fn begin(&self) -> String {
+            let pk = x25519_public(&self.k_c);
+            let mut s = format!("{{\"v\":2,\"id\":\"{}\",\"name\":", hex(&self.id));
+            json_str(&mut s, &self.name);
+            s.push_str(&format!(",\"pub\":\"{}\",\"commit\":\"{}\"}}", hex(&pk), hex(&commit(&pk, &self.n_c))));
+            s
+        }
+
+        /// From P1's answer: the keys and the number; then P3's message.
+        pub fn reveal(&mut self, answer: &str) -> Option<String> {
+            let o = json_object(answer.as_bytes())?;
+            let (ps, id_k, name_k, pk_k, n_k) = (o.hex::<16>("ps")?, o.hex::<16>("id")?, o.str("name")?, o.hex::<32>("pub")?, o.hex::<32>("random")?);
+            let pk_c = x25519_public(&self.k_c);
+            let t = pair_transcript(&PairInputs { id_k: &id_k, name_k: name_k.as_bytes(), id_c: &self.id, name_c: self.name.as_bytes(), pk_k: &pk_k, pk_c: &pk_c, n_k: &n_k, n_c: &self.n_c });
+            let th = sha256(&[&t]);
+            let keys = pair_keys(&x25519(&self.k_c, &pk_k)?, &th);
+            self.ps = ps;
+            self.number = pair_number(&th);
+            self.peer_id = keys.peer_id;
+            self.ltk = Some(Secret32::new(*keys.link_key.bytes()));
+            self.keys = Some(keys);
+            Some(format!("{{\"ps\":\"{}\",\"random\":\"{}\"}}", hex(&ps), hex(&self.n_c)))
+        }
+
+        pub fn confirm(&self, right: bool) -> String {
+            let mac = self.keys.as_ref().map(|k| k.mac_c).unwrap_or([0; 32]);
+            let mac = if right { mac } else { [0x5a; 32] };
+            format!("{{\"ps\":\"{}\",\"mac\":\"{}\"}}", hex(&self.ps), hex(&mac))
+        }
+
+        /// P5's status message and the cancel's: the attempt's id alone.
+        #[cfg(feature = "sim")]
+        pub fn ps_only(&self) -> String {
+            format!("{{\"ps\":\"{}\"}}", hex(&self.ps))
+        }
+
+        /// A session's start message, with fresh randoms from `seed`.
+        pub fn start(&mut self, seed: u8) -> (String, [u8; 32], [u8; 32]) {
+            let ltk = self.ltk.as_ref().map(|k| *k.bytes()).unwrap_or([0; 32]);
+            let k = start_key(&ltk, &self.peer_id);
+            self.starts += 1;
+            let nc = hmac(&ltk, &[b"nc", &[seed], &self.starts.to_be_bytes()]);
+            let e_c = hmac(&ltk, &[b"ec", &[seed], &self.starts.to_be_bytes()]);
+            let pubc = x25519_public(&e_c);
+            (format!("{{\"v\":2,\"random\":\"{}\",\"pub\":\"{}\",\"tag\":\"{}\"}}", hex(&nc), hex(&pubc), hex(&start_tag(k.bytes(), &nc, &pubc))), nc, e_c)
+        }
+
+        /// From the start's answer: the session's keys; then the confirm's message.
+        pub fn started(&mut self, answer: &str, nc: &[u8; 32], e_c: &[u8; 32]) -> Option<String> {
+            let o = json_object(answer.as_bytes())?;
+            let (sid, ns, e_k, mac) = (o.hex::<16>("sid")?, o.hex::<32>("random")?, o.hex::<32>("pub")?, o.hex::<32>("mac")?);
+            let ltk = self.ltk.as_ref()?;
+            let ths = sha256(&[&session_transcript(&self.peer_id, nc, &ns, &x25519_public(e_c), &e_k)]);
+            let keys = session_keys(ltk.bytes(), &x25519(e_c, &e_k)?, &ths);
+            if !same(&keys.mac_k, &mac) || keys.sid != sid {
+                return None;
+            }
+            self.sid = sid;
+            self.n = 0;
+            let m = format!("{{\"sid\":\"{}\",\"mac\":\"{}\"}}", hex(&sid), hex(&keys.mac_c));
+            self.c2k = Some(keys.c2k);
+            self.k2c = Some(keys.k2c);
+            Some(m)
+        }
+
+        /// A sealed request: its counter and body.
+        pub fn request(&mut self, route: &str, head: &str, data: &[u8]) -> (u32, Vec<u8>) {
+            self.n += 1;
+            let mut s = LinkSealer::request(self.c2k.as_ref().expect("a session"), self.n, route);
+            let mut out = Vec::new();
+            let head = pad_head(head).expect("a head");
+            if data.is_empty() {
+                s.last(&head, &mut out);
+            } else {
+                s.record(&head, &mut out);
+                let mut chunks = data.chunks(RECORD_MAX).peekable();
+                while let Some(c) = chunks.next() {
+                    if chunks.peek().is_some() {
+                        s.record(c, &mut out);
+                    } else {
+                        s.last(c, &mut out);
                     }
                 }
             }
-            Err(e) => match e.kind() {
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {}
-                _ => break,
-            },
+            (self.n, out)
         }
-        // A change in the Library goes to the paired computers now, not at their shelf's next
-        // poll. A burst is coalesced, but the end of it is still sent.
-        let generation = crate::store::library_generation();
-        if generation != SENT_GENERATION.load(SeqCst) {
-            let now = event_now_ms();
-            let last = LAST_EVENT_MS.load(SeqCst);
-            if last == 0 || now.wrapping_sub(last) >= EVENT_MIN_MS {
-                if send_library_event(&socket) {
-                    SENT_GENERATION.store(generation, SeqCst);
-                    LAST_EVENT_MS.store(now, SeqCst);
-                }
+
+        /// A sealed answer opened: its head and data.
+        #[cfg(test)]
+        pub fn answer(&self, n: u32, route: &str, wire: &[u8]) -> Option<(String, Vec<u8>)> {
+            let plain = open_body(LinkOpener::answer(self.k2c.as_ref()?, n, route), wire).ok()?;
+            // (the head is record 0: its length is the first record's)
+            let l0 = u32::from_be_bytes(wire.get(..4)?.try_into().ok()?) as usize - TAG_LEN;
+            Some((String::from_utf8(plain[..l0].to_vec()).ok()?, plain[l0..].to_vec()))
+        }
+    }
+}
+
+// ---- the scenarios' Napture ----
+
+#[cfg(feature = "sim")]
+#[derive(Default)]
+struct SimNapture {
+    /// the computers by name, as each last was
+    computers: Vec<computer::Computer>,
+    /// what each begin got: "ok" or the error's code
+    begins: Vec<String>,
+    /// the user's answers, in order ("pdf yes", "live no", ...)
+    answers: Vec<&'static str>,
+    /// the computer's last answer, for `link.state`
+    state: String,
+    /// the last PDF offer's transfer id
+    transfer: [u8; 16],
+}
+
+#[cfg(feature = "sim")]
+static SIM: Mutex<Option<SimNapture>> = Mutex::new(None);
+
+#[cfg(feature = "sim")]
+fn sim<R>(f: impl FnOnce(&mut SimNapture) -> R) -> R {
+    let mut guard = SIM.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(SimNapture::default))
+}
+
+#[cfg(feature = "sim")]
+fn sim_answered(what: &'static str) {
+    sim(|n| n.answers.push(what));
+}
+
+#[cfg(feature = "sim")]
+fn sim_plain(route: &str, body: &str) -> String {
+    let r = plain_route(route, body.as_bytes(), now_ms());
+    let text = match &r {
+        Ok(a) => a.clone(),
+        Err(e) => e.code.to_string(),
+    };
+    sim(|n| n.state = text.clone());
+    text
+}
+
+/// The named computer's session, started (and kept) as Napture starts one; false when it could not be.
+#[cfg(feature = "sim")]
+fn sim_session(name: &str) -> bool {
+    let Some(mut c) = sim(|n| n.computers.iter().position(|c| c.name == name).map(|i| n.computers.remove(i))) else { return false };
+    let alive = c.c2k.is_some() && with(|l| l.st.sessions_of_sid(&c.sid));
+    let ok = alive || {
+        let (m, nc, e_c) = c.start(1);
+        let a = sim_plain("/link/v2/session/start", &m);
+        c.started(&a, &nc, &e_c).is_some_and(|m| sim_plain("/link/v2/session/confirm", &m).starts_with("{\"ok\""))
+    };
+    sim(|n| n.computers.push(c));
+    ok
+}
+
+/// A sealed request of the named computer, its session started first, opened and answered here as linkhttp answers
+/// the routes that need no connection; the answer's head.
+#[cfg(feature = "sim")]
+fn sim_sealed(name: &str, route: &str, head: &str) -> Option<String> {
+    if !sim_session(name) {
+        return None;
+    }
+    let mut c = sim(|n| n.computers.iter().position(|c| c.name == name).map(|i| n.computers.remove(i)))?;
+    let (n, body) = c.request(route, head, &[]);
+    let sid = c.sid;
+    sim(|s| s.computers.push(c));
+    let acc = open_request(&sid, n, route, &body, false, 8192, now_ms()).ok()?;
+    let h = acc.head?;
+    let answer = match route {
+        "/link/v2/push/offer" => {
+            let name = crate::upload::upload_name(h.str("name").map(str::as_bytes));
+            let size = h.int("size", u64::MAX)?;
+            match push_offer(acc.tag, acc.peer, name, size, false, false, true, now_ms()) {
+                Ok(id) => sim(|n| {
+                    n.transfer = id;
+                    format!("{{\"ok\":true,\"transfer\":\"{}\",\"state\":\"asking\"}}", crate::linkwire::hex(&id))
+                }),
+                Err(e) => format!("{{\"ok\":false,\"error\":\"{e}\"}}"),
             }
         }
+        "/link/v2/live/start" => match live_start(acc.tag, acc.peer, now_ms()) {
+            LiveStep::Asking => "{\"ok\":true,\"state\":\"asking\"}".to_string(),
+            LiveStep::Starting => "{\"ok\":true,\"state\":\"starting\"}".to_string(),
+            LiveStep::Allowed => {
+                // (the token goes out as linkhttp's answer would carry it: the computer watches from now on)
+                live_token_issued(acc.tag, acc.peer, now_ms());
+                "{\"ok\":true,\"state\":\"on\"}".to_string()
+            }
+            LiveStep::Declined => "{\"ok\":false,\"error\":\"declined\"}".to_string(),
+            LiveStep::Expired => "{\"ok\":false,\"error\":\"expired\"}".to_string(),
+            LiveStep::Busy => "{\"ok\":false,\"error\":\"busy\"}".to_string(),
+        },
+        "/link/v2/push/cancel" => match push_cancel(acc.tag, &sim(|n| n.transfer), now_ms()) {
+            Ok(()) => "{\"ok\":true,\"state\":\"cancelled\"}".to_string(),
+            Err(e) => format!("{{\"ok\":false,\"error\":\"{e}\"}}"),
+        },
+        "/link/v2/unpair" => {
+            unpair(acc.peer);
+            "{\"ok\":true}".to_string()
+        }
+        _ => "{\"ok\":true}".to_string(),
+    };
+    sim(|s| s.state = answer.clone());
+    Some(answer)
+}
+
+/// A script's `link VERB ARGS` line (docs/SIM.md), the computer's side of the real pairing, session, PDF and Live
+/// view code: `begin NAME` (P1, and P3 at once when P1 is taken, so the card shows the number), `confirm` /
+/// `confirm wrong` (P4 with the right MAC or another), `cancel` (the computer cancels), `status`, `peer NAME` (a
+/// computer that paired already, through the real pairing), `session NAME`, `pdf SIZE NAME` (the first paired
+/// computer offers a PDF), `pdf cancel` (it cancels its last offer), `live` (it asks to watch), `unpair` (the first
+/// one forgets itself). False for a line it does not know.
+#[cfg(feature = "sim")]
+pub fn sim_link(verb: &str, rest: &str) -> bool {
+    let rest = rest.trim();
+    let first = || peers().into_iter().next().and_then(|p| sim(|n| n.computers.iter().find(|c| PeerId(c.peer_id) == p.id).map(|c| c.name.clone())));
+    match verb {
+        "begin" => {
+            let name = if rest.is_empty() { "Napture" } else { rest };
+            let mut c = computer::Computer::new(name);
+            let a = sim_plain("/link/v2/pair/begin", &c.begin());
+            let ok = a.starts_with('{');
+            if ok {
+                if let Some(m) = c.reveal(&a) {
+                    sim_plain("/link/v2/pair/reveal", &m);
+                }
+            }
+            sim(|n| {
+                n.begins.push(if ok { "ok".to_string() } else { a.clone() });
+                n.computers.retain(|k| k.name != name);
+                n.computers.push(c);
+            });
+            true
+        }
+        "confirm" | "cancel" | "status" => {
+            let Some(c) = sim(|n| n.computers.pop()) else { return false };
+            let (route, body) = match verb {
+                "confirm" => ("/link/v2/pair/confirm", c.confirm(rest != "wrong")),
+                "cancel" => ("/link/v2/pair/cancel", c.ps_only()),
+                _ => ("/link/v2/pair/status", c.ps_only()),
+            };
+            sim(|n| n.computers.push(c));
+            sim_plain(route, &body);
+            true
+        }
+        "peer" => {
+            let name = if rest.is_empty() { "Napture" } else { rest };
+            let mut c = computer::Computer::new(name);
+            let now = now_ms();
+            let paired = with(|l| {
+                if l.st.card_open(now).is_err() {
+                    return false;
+                }
+                let ok = l.st.pair_begin(c.begin().as_bytes(), now).ok().and_then(|a| c.reveal(&a)).is_some_and(|m| l.st.pair_reveal(m.as_bytes(), now).is_ok());
+                let ok = ok && l.st.pair_confirm(c.confirm(true).as_bytes(), now, now_s()).is_ok() && l.st.card_confirm(now.wrapping_add(crate::linkstate::CONFIRM_READY_MS), now_s());
+                l.st.card_close();
+                ok
+            });
+            sim(|n| {
+                n.computers.retain(|k| k.name != name);
+                n.computers.push(c);
+            });
+            paired
+        }
+        "session" => {
+            let Some(name) = (if rest.is_empty() { first() } else { Some(rest.to_string()) }) else { return false };
+            sim_session(&name)
+        }
+        "pdf" if rest == "cancel" => {
+            let Some(name) = first() else { return false };
+            let head = format!("{{\"transfer\":\"{}\"}}", crate::linkwire::hex(&sim(|n| n.transfer)));
+            sim_sealed(&name, "/link/v2/push/cancel", &head).is_some()
+        }
+        "pdf" => {
+            let (size, file) = rest.split_once(' ').unwrap_or((rest, ""));
+            let Some(name) = first() else { return false };
+            let mut head = String::from("{\"name\":");
+            crate::linkwire::json_str(&mut head, file);
+            head.push_str(&format!(",\"size\":{}}}", size.parse::<u64>().unwrap_or(0)));
+            sim_sealed(&name, "/link/v2/push/offer", &head).is_some()
+        }
+        "live" => {
+            let Some(name) = first() else { return false };
+            sim_sealed(&name, "/link/v2/live/start", "{}").is_some()
+        }
+        "unpair" => {
+            let Some(name) = first() else { return false };
+            sim_sealed(&name, "/link/v2/unpair", "{}").is_some()
+        }
+        _ => false,
+    }
+}
+
+/// The scenarios' keys for the link's side (docs/SIM.md): `link.begins`, `link.answers`, `link.peers` (the paired
+/// computers' names), `link.name` (the name the link announces), `link.announcing`, `link.number` (the number the
+/// newest computer computed, as "123 456"), `link.state` (the computer's last answer), `link.active`.
+#[cfg(feature = "sim")]
+pub fn sim_probe(key: &str) -> Option<String> {
+    match key {
+        "begins" => Some(sim(|n| n.begins.join("|"))),
+        "answers" => Some(sim(|n| n.answers.join("|"))),
+        "peers" => Some(peers().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("|")),
+        "name" => Some(device_name_now()),
+        "announcing" => Some(if crate::linkfind::announcing() { "1" } else { "0" }.to_string()),
+        "number" => Some(sim(|n| n.computers.last().filter(|c| c.keys.is_some()).map(|c| {
+            let s = format!("{:06}", c.number);
+            format!("{} {}", &s[..3], &s[3..])
+        })).unwrap_or_default()),
+        "state" => Some(sim(|n| n.state.clone())),
+        "active" => Some(if link_active() { "1" } else { "0" }.to_string()),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::link::computer::Computer;
+    use std::sync::atomic::AtomicU64;
 
-    #[test]
-    fn base64_round_trips() {
-        let bytes: Vec<u8> = (0..40u8).collect();
-        assert_eq!(unbase64(&base64(&bytes)).unwrap(), bytes);
-        assert_eq!(base64(b"a"), "YQ==");
-        assert_eq!(base64(b"ab"), "YWI=");
-        assert_eq!(base64(b"abc"), "YWJj");
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    fn ready() -> std::sync::MutexGuard<'static, ()> {
+        let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        static N: AtomicU64 = AtomicU64::new(1);
+        let mut x = N.fetch_add(1, SeqCst);
+        test_ready(Box::new(move |b: &mut [u8]| {
+            for v in b.iter_mut() {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                *v = (x >> 33) as u8;
+            }
+            true
+        }));
+        g
+    }
+
+    /// Pairs `c` through the facade, as the card and a computer do.
+    fn pair(c: &mut Computer, now: u32) {
+        pair_card_open(now).expect("the card opens");
+        let a = plain_route("/link/v2/pair/begin", c.begin().as_bytes(), now).expect("P1");
+        let m = c.reveal(&a).expect("P3");
+        plain_route("/link/v2/pair/reveal", m.as_bytes(), now).expect("compare");
+        assert!(plain_route("/link/v2/pair/confirm", c.confirm(true).as_bytes(), now + 10).is_ok());
+        assert!(pair_confirm(now + 1500));
+        assert_eq!(pair_card(now + 1500).phase, PairPhase::Paired);
+        pair_card_close();
+    }
+
+    fn session(c: &mut Computer, now: u32) -> SessionTag {
+        let (m, nc, e_c) = c.start(3);
+        let a = plain_route("/link/v2/session/start", m.as_bytes(), now).expect("start");
+        let m = c.started(&a, &nc, &e_c).expect("keys");
+        plain_route("/link/v2/session/confirm", m.as_bytes(), now).expect("confirm");
+        with(|l| l.st.peer_session(&PeerId(c.peer_id))).expect("a session")
     }
 
     #[test]
-    fn spki_wraps_and_unwraps() {
-        let key = [7u8; 32];
-        assert_eq!(spki_unwrap(&spki_wrap(&key)).unwrap(), key);
-        assert!(spki_unwrap(&[0u8; 40]).is_none());
+    fn a_pdf_offer_asks_then_takes_its_answer() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        let peer = PeerId(c.peer_id);
+        let id = push_offer(tag, peer, "a.pdf".into(), 1000, false, false, true, 3000).expect("an offer");
+        assert_eq!(push_offer(tag, peer, "b.pdf".into(), 1000, false, false, true, 3000), Err("busy"), "one at a time");
+        assert!(push_pending());
+        let q = push_question(3100).expect("a question");
+        assert_eq!((q.name.as_str(), q.peer_name.as_str(), q.ready), ("a.pdf", "Laptop", false));
+        assert!(!push_answer(q.serial, true, 3500), "not before 1 s");
+        assert!(push_answer(q.serial, true, 4200));
+        assert_eq!(push_status(tag, &id, 4300), Ok("accepted"));
+        assert_eq!(push_body_start(tag, &id, 4400), Ok((1000, "a.pdf".to_string())));
+        push_finished(tag, Ok("a.pdf".into()), 5000);
+        assert_eq!(push_status(tag, &id, 5000), Ok("done"));
+        assert_eq!(take_notice(), Some(LinkNotice::PushKept { name: "a.pdf".into() }));
+        assert_eq!(push_offer(tag, peer, "c.pdf".into(), 1000, false, false, true, 6000), Err("wait"), "5 s quiet after an end");
+        assert_eq!(push_offer(tag, peer, "c.pdf".into(), u64::MAX, false, false, true, 20_000), Err("too-large"));
+        assert_eq!(push_offer(tag, peer, "c.pdf".into(), 1000, true, false, true, 20_000), Err("busy"), "Share's upload under way");
+        assert_eq!(push_offer(tag, peer, "c.pdf".into(), 1000, false, false, false, 20_000), Err("no-room"));
     }
 
     #[test]
-    fn hmac_matches_the_rfc_vector() {
-        // RFC 4231, test case 2.
-        let mac = hmac(b"Jefe", &[b"what do ya want ", b"for nothing?"]);
-        assert_eq!(hex(&mac), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-    }
-
-    #[test]
-    fn hkdf_matches_rfc5869_case_1() {
-        let ikm = [0x0bu8; 22];
-        let salt: Vec<u8> = (0..13u8).map(|i| i as u8).collect();
-        let info: Vec<u8> = (0xf0..0xfau8).collect();
-        let output = hkdf_sha256(&ikm, &salt, &info);
-        assert_eq!(hex(&output), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf");
-    }
-
-    #[test]
-    fn both_sides_derive_the_same_link_key() {
-        // The computer's side of the handshake (Napture: X25519 + HKDF-SHA256 + HMAC).
-        let kindle_secret = [1u8; 32];
-        let client_secret = [2u8; 32];
-        let kindle_public = x25519_public(&kindle_secret).unwrap();
-        let client_public = x25519_public(&client_secret).unwrap();
-
-        let salt = b"session:123456";
-        let kindle_key = hkdf_sha256(
-            &x25519_shared(&kindle_secret, &client_public).unwrap(),
-            salt,
-            b"grimoire-link-v1",
-        );
-        let client_key = hkdf_sha256(
-            &x25519_shared(&client_secret, &kindle_public).unwrap(),
-            salt,
-            b"grimoire-link-v1",
-        );
-        assert_eq!(kindle_key, client_key);
-        assert_eq!(
-            hmac_hex(&kindle_key, &[b"grimoire-pair-v1:", b"session"]),
-            hmac_hex(&client_key, &[b"grimoire-pair-v1:", b"session"])
-        );
-    }
-
-    #[test]
-    fn the_mirror_keeps_a_half_size_screen_while_watched() {
-        let mut screen = Canvas::default();
-        crate::canvas::canvas_init(&mut screen, 4, 4);
-        for b in screen.px.iter_mut() {
-            *b = 90;
+    fn three_declines_in_ten_minutes_make_offers_busy() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        let peer = PeerId(c.peer_id);
+        let mut t = 10_000;
+        for _ in 0..3 {
+            push_offer(tag, peer, "a.pdf".into(), 1000, false, false, true, t).expect("an offer");
+            let q = push_question(t).unwrap();
+            assert!(push_answer(q.serial, false, t + 1000));
+            t += 10_000;
         }
-        note_mirror_request(1_000);
-        publish_screen(&screen, 1_000);
-        let (px, w, h) = screen_frame().expect("a frame");
-        assert_eq!((w, h), (2, 2));
-        assert_eq!(px, vec![90; 4]);
+        assert_eq!(push_offer(tag, peer, "a.pdf".into(), 1000, false, false, true, t), Err("busy"));
+        tick(t + DECLINE_BUSY_MS, &[]);
+        let tag = session(&mut c, t + DECLINE_BUSY_MS);
+        assert!(push_offer(tag, peer, "a.pdf".into(), 1000, false, false, true, t + DECLINE_BUSY_MS).is_ok());
     }
 
     #[test]
-    fn live_view_stops_when_the_computer_says_so() {
-        live_ask();
-        assert!(live_asked());
-        live_began(1_000);
-        assert!(live_running());
-        live_hang_up();
-        assert!(live_hung_up());
-        live_forgotten();
-        assert!(!live_hung_up() && !live_running() && !live_asked());
-    }
-
-    /// Just started and nobody has connected yet is not idle, however the two readings line up:
-    /// a tick reads its now before it starts the streams (which takes a moment), so a viewer's
-    /// later reading, or a start stored as the tick's own, must never wrap round into a stop at once.
-    #[test]
-    fn live_view_is_not_idle_the_tick_it_starts() {
-        live_forgotten();
-        live_ask();
-        live_began(1_000);
-        assert!(!live_idle(999));
-        assert!(!live_idle(1_000));
-        assert!(!live_idle(1_000 + LIVE_NONE_MS));
-        assert!(live_idle(1_001 + LIVE_NONE_MS));
-        live_forgotten();
-        assert!(!live_idle(1_002 + LIVE_NONE_MS));
-    }
-
-    /// The wire format the computer reads: the Kindle's id, the run's boot and the counter are
-    /// signed with that computer's link key, so an event cannot be forged or replayed as newer.
-    #[test]
-    fn change_events_carry_the_link_keys_signature() {
-        let key = [7u8; 32];
-        with_state(|s| {
-            s.id = "abababababababab".to_string();
-            s.event_boot = "0123456789abcdef".to_string();
-            s.peers.clear();
-            s.peers.push(Peer {
-                id: "cdcdcdcdcdcdcdcd".to_string(),
-                name: "Test".to_string(),
-                pubkey: [1u8; 32],
-                key,
-            });
-        });
-        EVENT_SERIAL.store(6, SeqCst); // the next event is serial 7, the fixed vector's
-
-        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
-        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
-        receiver
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .expect("timeout");
-        assert!(send_library_event_to(
-            &sender,
-            receiver.local_addr().expect("address")
-        ));
-
-        let mut buf = [0u8; 2048];
-        let (n, _) = receiver.recv_from(&mut buf).expect("an event");
-        let text = std::str::from_utf8(&buf[..n]).expect("utf-8");
-        assert!(text.starts_with(EVENT_PREFIX));
-        let body = &text[EVENT_PREFIX.len()..];
-        assert!(body.contains("\"id\":\"abababababababab\""));
-        assert!(body.contains("\"boot\":\"0123456789abcdef\""));
-        assert!(body.contains("\"serial\":7"));
-
-        // The HMAC is Napture's: hmac-sha256(key, "grimoire-event-v1:<id>:<boot>:<serial>").
-        // The literal is Node's own result for this key and text, so the two sides agree on it.
-        let at = body.find("\"sig\":\"").expect("signature") + 7;
-        let sig = &body[at..at + 64];
-        assert_eq!(
-            sig,
-            "5f26d0d7de2eaf43b7e5ae28e2e4383cdaf2cf1b47b69ac17507b75a0e8cf618"
-        );
-
-        with_state(|s| s.peers.clear());
-    }
-
-    /// Each paired computer has its own link key: one datagram carries a signature only that
-    /// computer can check, so a Kindle event cannot be replayed to another pairing.
-    #[test]
-    fn change_events_are_signed_for_each_paired_computer() {
-        let first = [7u8; 32];
-        let second = [9u8; 32];
-        with_state(|s| {
-            s.id = "abababababababab".to_string();
-            s.event_boot = "0123456789abcdef".to_string();
-            s.peers.clear();
-            s.peers.push(Peer {
-                id: "cdcdcdcdcdcdcdcd".to_string(),
-                name: "First".to_string(),
-                pubkey: [1u8; 32],
-                key: first,
-            });
-            s.peers.push(Peer {
-                id: "efefefefefefefef".to_string(),
-                name: "Second".to_string(),
-                pubkey: [2u8; 32],
-                key: second,
-            });
-        });
-
-        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
-        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
-        receiver
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .expect("timeout");
-        assert!(send_library_event_to(
-            &sender,
-            receiver.local_addr().expect("address")
-        ));
-
-        // Two peers, each message sent twice.
-        let mut messages = Vec::new();
-        for _ in 0..4 {
-            let mut buf = [0u8; 2048];
-            let (n, _) = receiver.recv_from(&mut buf).expect("an event");
-            messages.push(std::str::from_utf8(&buf[..n]).expect("utf-8").to_string());
-        }
-        assert_eq!(messages.len(), 4);
-
-        // Every datagram names this Kindle and one serial; its signature is the HMAC of that
-        // serial's text under that computer's key. The two keys sign the same text differently.
-        let body = &messages[0][EVENT_PREFIX.len()..];
-        let serial: u32 = body
-            .split("\"serial\":")
-            .nth(1)
-            .expect("serial")
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect::<String>()
-            .parse()
-            .expect("number");
-        let text = format!("grimoire-event-v1:abababababababab:0123456789abcdef:{serial}");
-        let sig_of = |m: &str| {
-            let at = m.find("\"sig\":\"").expect("signature") + 7;
-            m[at..at + 64].to_string()
-        };
-        let expected = |key: [u8; 32]| hmac_hex(&key, &[text.as_bytes()]);
-        let first_sig = sig_of(&messages[0]);
-        let second_sig = sig_of(
-            messages
-                .iter()
-                .find(|m| !m.contains(&first_sig))
-                .expect("the second peer's event"),
-        );
-        assert_eq!(first_sig, expected(first));
-        assert_eq!(second_sig, expected(second));
-        assert_ne!(first_sig, second_sig);
-        assert_ne!(first_sig, expected(second));
-
-        with_state(|s| s.peers.clear());
-    }
-
-    /// Nothing is sent, and no serial is used up, when no computer is paired.
-    #[test]
-    fn change_events_need_a_paired_computer() {
-        with_state(|s| s.peers.clear());
-        let serial = EVENT_SERIAL.load(SeqCst);
-        let sender = UdpSocket::bind(("127.0.0.1", 0)).expect("sender");
-        let receiver = UdpSocket::bind(("127.0.0.1", 0)).expect("receiver");
-        receiver
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("timeout");
-
-        assert!(!send_library_event_to(
-            &sender,
-            receiver.local_addr().expect("address")
-        ));
-        assert_eq!(EVENT_SERIAL.load(SeqCst), serial);
-        let mut buf = [0u8; 64];
-        assert!(receiver.recv_from(&mut buf).is_err());
+    fn an_offer_ends_with_its_session_and_expires() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        let peer = PeerId(c.peer_id);
+        push_offer(tag, peer, "a.pdf".into(), 1000, false, false, true, 3000).unwrap();
+        session_end(tag);
+        assert!(!push_pending() && push_question(3100).is_none());
+        let tag = session(&mut c, 10_000);
+        let id = push_offer(tag, peer, "a.pdf".into(), 1000, false, false, true, 10_000).unwrap();
+        assert!(push_question(10_000 + PUSH_ASK_MS).is_none());
+        assert_eq!(push_status(tag, &id, 10_000 + PUSH_ASK_MS), Ok("expired"));
     }
 
     #[test]
-    fn signatures_compare_every_byte() {
-        assert!(same_bytes(b"abc", b"abc"));
-        assert!(!same_bytes(b"abc", b"abd"));
-        assert!(!same_bytes(b"abc", b"ab"));
+    fn live_view_asks_every_time_and_one_computer_watches() {
+        let _g = ready();
+        let (mut a, mut b) = (Computer::new("A"), Computer::new("B"));
+        pair(&mut a, 1000);
+        pair(&mut b, 2000);
+        let (ta, tb) = (session(&mut a, 3000), session(&mut b, 3000));
+        let (pa, pb) = (PeerId(a.peer_id), PeerId(b.peer_id));
+        assert_eq!(live_start(ta, pa, 4000), LiveStep::Asking);
+        assert_eq!(live_start(tb, pb, 4000), LiveStep::Busy);
+        let q = live_question(4100).expect("the question");
+        assert!(!live_answer(q.serial, false, 4500));
+        assert!(live_answer(q.serial, false, 5200));
+        assert_eq!(live_start(ta, pa, 5300), LiveStep::Declined);
+        assert_eq!(live_start(ta, pa, 5400), LiveStep::Asking, "the next start asks again");
+        let q = live_question(5500).unwrap();
+        assert!(live_question(5500 + LIVE_QUESTION_MS).is_none());
+        assert_eq!(live_start(ta, pa, 5600 + LIVE_QUESTION_MS), LiveStep::Expired);
+        let _ = q;
+        assert_eq!(live_start(tb, pb, 40_000), LiveStep::Asking);
+        let q = live_question(40_000).unwrap();
+        assert!(live_answer(q.serial, true, 41_000));
+        assert_eq!(live_start(tb, pb, 41_100), LiveStep::Starting);
+        assert_eq!(live_tick(false, 0, 41_200), LiveAsk::Start);
+        live_token_issued(tb, pb, 41_300);
+        assert_eq!(link_watcher().map(|(p, n)| (p, n)), Some((pb, "B".to_string())));
+        assert_eq!(live_tick(true, 1, 42_000), LiveAsk::Nothing);
+        link_watch_stop();
+        assert!(link_watcher().is_none());
+        assert_eq!(live_tick(true, 0, 42_100), LiveAsk::Stop);
+        // a session's end ends its watching
+        assert_eq!(live_start(ta, pa, 50_000), LiveStep::Asking);
+        let q = live_question(50_000).unwrap();
+        assert!(live_answer(q.serial, true, 51_000));
+        live_token_issued(ta, pa, 51_100);
+        assert!(forget(pa));
+        assert!(link_watcher().is_none() && !session_alive(ta));
     }
 
     #[test]
-    fn signatures_need_the_key() {
-        let key = [5u8; 32];
-        let body = b"{\"x\":1}";
-        let sig = hmac(
-            &key,
-            &[b"GET", b"\n", b"/link/manifest", b"\n", b"1700000000", b"\n", b"abcd1234", b"\n", hex(&crate::sha256::sha256(body)).as_bytes()],
-        );
-        assert_ne!(hex(&sig), hex(&[0u8; 32]));
+    fn the_row_off_and_sleep_end_sessions_and_keep_keys() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        assert!(link_active());
+        link_set_enabled(false);
+        assert!(!session_alive(tag) && !link_active());
+        assert_eq!(plain_route("/link/v2/session/start", c.start(9).0.as_bytes(), 3000), Err(crate::linkstate::OFF));
+        assert_eq!(pair_card_open(3000), Err(PairRefusal::Off));
+        link_set_enabled(true);
+        let tag = session(&mut c, 4000);
+        link_on_sleep();
+        assert!(!session_alive(tag));
+        assert_eq!(plain_route("/link/v2/session/start", c.start(10).0.as_bytes(), 5000), Err(crate::linkstate::OFF));
+        link_on_wake();
+        session(&mut c, 6000);
+        assert_eq!(peers().len(), 1, "the keys stay");
+    }
+
+    #[test]
+    fn a_sealed_request_round_trips_through_the_facade() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        session(&mut c, 2000);
+        let (n, body) = c.request("/link/v2/library", "{}", &[]);
+        let acc = open_request(&c.sid, n, "/link/v2/library", &body, false, 4096, 3000).expect("taken");
+        let mut sealer = acc.sealer;
+        let mut wire = Vec::new();
+        sealer.record(b"{\"ok\":true,\"type\":\"application/json\"}", &mut wire);
+        sealer.last(b"{}", &mut wire);
+        let (head, data) = c.answer(n, "/link/v2/library", &wire).expect("opens");
+        assert_eq!((head.as_str(), data.as_slice()), ("{\"ok\":true,\"type\":\"application/json\"}", b"{}".as_slice()));
+    }
+
+    #[test]
+    fn a_child_keeps_nothing() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        wipe_in_child(Keep::Nothing);
+        assert!(!session_alive(tag) && peers().is_empty());
     }
 }

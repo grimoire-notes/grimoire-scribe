@@ -147,7 +147,8 @@ Save sticker ("Pixel art N") and Place (fitted, selected, one undo step; refused
 the Stickers sheet's header and the action `pixel` (docs/DESIGN.md, Pixel art). The owner's rulings of 2026-12-07 are
 built as given, and so are the owner's answers to lane 1's questions the same day: gray cells are opaque (a white base
 under every painted run), white cells are solid white even on lined paper, a sticker's box takes the white cells, a
-finger paints while the pen is away, the piece is kept between openings, Place and Save sticker fit 80% of the view,
+finger paints while the pen is away (reversed by the owner on 2.4.0-beta.1, #431: only the pen paints, "palm
+rejection or just off for hand inputs"), the piece is kept between openings, Place and Save sticker fit 80% of the view,
 a resize steps in whole cells (mixed sizes refused), and Apply pen changes the gray alone. Waiting (lane 2):
 
 - **Line and rectangle** tools in the editor.
@@ -241,7 +242,8 @@ stroke over a stroke and its copies (docs/DESIGN.md, "Symmetry"). Waiting, by th
 
 ## Text notes (2.4, issue #405, Phase 0): what waits, and what is for the owner
 
-Built: the text note screen, a paired keyboard's keys on it with held keys repeating, the on-screen keyboard as a
+Built: the text note screen, a paired keyboard's keys on it with held keys repeating (Alt word keys and Meta line
+keys since 2.4.0-beta.1), undo and redo (`History`, 1 MiB, dropped at close), the on-screen keyboard as a
 line to compose, taps, pen selection and swipes, Files' text rows and New text note in `grimoire/notes`, basic
 markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (docs/DESIGN.md, "Text notes").
 
@@ -255,9 +257,11 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
   `Note YYYY-MM-DD.md`. The Notes place shows in Files' root once that folder is there.
 - **Files' Show chip** still says "PDFs, pictures, fonts" while text files are listed with them: a new text would
   need translating, so the words wait for the translators' next round.
-- **Not built (Phase 0's scope)**: undo and redo on a note; italic (no built-in family has an italic face);
-  relay typing from the on-screen keyboard; text boxes on a page; the lasso on text; Find in a note; exporting a
-  note; links from a note; renaming a note from its screen (Files' card renames it).
+- **Not built (Phase 0's scope)**: italic (no built-in family has an italic face);
+  relay typing from the on-screen keyboard; text boxes on a page; the lasso on text; replace in a note (Find is
+  built, #453); exporting a note; links from a note; renaming a note from its screen (Files' card renames it);
+  a numbered list renumbered as items move; quotes; strikethrough and links styled; setext headings; Find from the
+  screen without a paired keyboard (Ctrl+F opens it).
 - **A note opened from a folder outside Grimoire's** is read only (the storage outside Grimoire's folders stays read
   only, D26). Editing the Kindle's own documents would need that rule changed.
 - **Large notes**: a 256 KiB note in one paragraph is laid out whole after each edit in it (the layout is kept per
