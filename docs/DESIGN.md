@@ -2811,18 +2811,26 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   <n> stickers`, `stickers: a sticker placed n= ms=`; names never.
 - The stickers that come with Grimoire (2.4, issue #470; stickers.rs `sticker_defaults_at_start`, from `app_init` at
   every start, after the clipboard is cleared): five pixel art pieces the maintainer drew, `assets/stickers/<Name>.qpg`
-  built in (assets.rs `STICKERS`: Apple, Eye, Flower Pot, Fountain Pen, Guitar, not translated), so a first Stickers
-  sheet is not empty. Nothing is done when `root/.default-stickers` (`STICKER_DEFAULTS_MARK`) says set 1
-  (`STICKER_DEFAULTS_SET`) or later was given. Otherwise each is written by `sticker_write`, the one writer (the folder
-  made, the file atomic, `STICKERS_MAX` kept), under its own name; one whose name the folder has (`names_taken`, case
-  ignored, any entry) is left out rather than numbered, and a full library leaves the rest out. The record is written
-  when no write failed, so a start on a full storage writes what is missing at the next; after it, a sticker deleted or
-  renamed stays so. Written in the owner's order, they list newest first as Guitar, Fountain Pen, Flower Pot, Eye,
-  Apple, also where the storage keeps whole seconds (equal times list the higher name first). A failure is logged and
-  the start goes on. Log: `stickers: <n> of the 5 that come with Grimoire written (<n> names taken already, <n> past the
-  library's cap)`; names never. Scenarios: z_sticker_defaults_1_fresh, z_sticker_defaults_2_restart (its next start);
-  the other sticker scenarios start with the record in place (`# copy: tests/fixtures/stickers-given`), their library
-  empty.
+  built in (assets.rs `STICKERS`, a table of set, name and file: Apple, Eye, Flower Pot, Fountain Pen, Guitar, all set
+  1, not translated), so a first Stickers sheet is not empty. `root/.default-stickers` (`STICKER_DEFAULTS_MARK`)
+  records the highest set given, and a start writes only the entries of a set higher than that
+  (`sticker_defaults_write`): nothing once set 1 is recorded, and a later version's set 2 alone where set 1 was given,
+  so a set-1 sticker deleted never comes back. Unless 16 MB (`STICKER_DEFAULTS_ROOM`, the margin a PDF import keeps)
+  stays free on the storage after them (`pdfimport::storage_space`, one statvfs), none is written and no record: they
+  are written unasked and must not take the room a page's save needs. Otherwise the folder is made once and each is
+  written by `sticker_write_as`, `sticker_write`'s own writer (atomic), under its own name; `names_taken` and
+  `stickers_list` are read once, and each one written is counted in. One whose name the folder has (case ignored, any
+  entry) is left out rather than numbered, and a full library (`STICKERS_MAX`) leaves the rest out. The record is
+  written when no write failed, so a start on a full storage writes what is missing at the next; after it, a sticker
+  deleted or renamed stays so. Written in the owner's order, they list newest first as Guitar, Fountain Pen, Flower
+  Pot, Eye, Apple, also where the storage keeps whole seconds (equal times list the higher name first). A failure is
+  logged and the start goes on. Log: `stickers: too little room on the storage for the ones that come with Grimoire:
+  they are tried again at the next start`; `stickers: <n> of the <n> that come with Grimoire written (<n> names taken
+  already, <n> past the library's cap)`; `stickers: one that comes with Grimoire was not written (<error>)`;
+  `stickers: the ones that come with Grimoire are tried again at the next start` (after a failed write, or the folder
+  not made); `stickers: the record that they were given was not written: they are tried again at the next start`;
+  names never. Scenarios: z_sticker_defaults_1_fresh, z_sticker_defaults_2_restart (its next start); the other sticker
+  scenarios start with the record in place (`# copy: tests/fixtures/stickers-given`), their library empty.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
   stroke is judged by (`judged_samples`, shared with the lift; lengths in fixed point, 1/64 px) keeps its
   winding as the integer sum of the lasso's edges' contributions, computed with the one crossing expression

@@ -1884,14 +1884,16 @@ ordinary ink once placed: nothing on a page says it came from one.
   `Eye.qpg`, `Flower Pot.qpg`, `Fountain Pen.qpg` and `Guitar.qpg` (those names in every language; kept in the source
   as `assets/stickers/` and built into the app), are written into the folder the first time a version that has them
   starts on a data root, in that order, each as Save sticker writes one, and are stickers like any other from then on.
-  One whose name the folder already has, without regard to case (any entry: a folder at the name takes it too), is
-  left out: the entry there is left as it is, and no " 2" is made. Once the library holds 500, the rest are left out.
-  Then `root/.default-stickers` records that they were given: one line, the number of the set given, `1` (2.4's five;
-  a later version that gives more writes a higher number, so that its own are written once too). While it says 1 or
-  more (a plain file of at most 64 bytes holding a number; anything else is no record), none is written again, so a
-  sticker deleted or renamed stays as the user left it. A start at which one could not be written (the storage full)
-  writes no record, and the next start writes what is missing; a failure never stops the start. Older versions leave
-  the record alone.
+  Each belongs to a set, the version that first gave it: these five are set 1. Unless 16 MB stays free on the storage
+  after them, none is written and no record, and the next start looks again. One whose name the folder already has,
+  without regard to case (any entry: a folder at the name takes it too), is left out: the entry there is left as it
+  is, and no " 2" is made. Once the library holds 500, the rest are left out. Then `root/.default-stickers` records
+  that they were given: one line, the number of the highest set given, `1` for 2.4 (a plain file of at most 64 bytes
+  holding a number; anything else is no record, as 0). A start writes only those of a set higher than the record's
+  number, so a sticker deleted or renamed stays as the user left it: a later version that gives more puts them in set
+  2 or higher, writes only those, and records its number, and a set-1 sticker the user deleted does not come back. A
+  start at which one could not be written (the storage full) writes no record, and the next start writes what is
+  missing; a failure never stops the start. Older versions leave the record alone.
 - Placed from the Stickers sheet, a sticker goes on the open page by the paste's path (scaled down only to fit a
   smaller page, on the layer a paste lands on), centred in the view, selected, one undo step. A read-only page
   refuses the sheet and the placement. Save sticker is no edit: no undo step, and it works on a read-only page.
