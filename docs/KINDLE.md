@@ -653,11 +653,17 @@ nor is text or any other non-ink content.
 
 Only `nbk` is read: the folder's other files (the Scribe's `.kfx`, say) are ignored, and the notebook folder
 moves to `import/done/` when it is done, as a picture folder does. The original folder under `.notebooks/` is
-never changed. An `nbk` is up to 256 MB and a notebook up to 2000 pages. A file that does not read as a
-Kindle notebook is refused: `import: <id>: <why>; nothing imported` (its folder stays in `import/` until its
-files change, as a refused picture folder does). The import's other lines are `import: <id>: N page(s) of a
-Kindle notebook, for WxH pages` and `import: notebook <id> made of N page(s), N stroke(s) of a Kindle
-notebook`. No file name, title or page content is logged.
+never changed. An `nbk` is up to 256 MB and a notebook up to 2000 pages. The import holds the file once (its
+fingerprint records are taken out in place) and reads and writes one page at a time: a 98 MB notebook of 185
+pages takes about 1.3 times its size, well inside the import child's address-space margin of 512 MiB (DESIGN.md
+4; before 2.4.0-beta.1 such a notebook took over five times its size and failed, #467). A file that does not
+read as a Kindle notebook is refused: `import: <id>: <why>; nothing imported` (its folder stays in `import/`
+until its files change, as a refused picture folder does). The import's other lines are `import: <id>: N
+page(s) of a Kindle notebook, for WxH pages` and `import: notebook <id> made of N page(s), N stroke(s) of a
+Kindle notebook`. An import child that ends without a line of its own says how it ended in bgjob's line:
+`bg: import pid N FAILED (signal 6)` (an allocation over the margin aborts it) or `(exit E)`; that counts as one
+of the folder's three tries, after which it waits until its `nbk` changes (`import/.attempts`). No file name,
+title or page content is logged.
 
 The container and fragment format were worked out from real notebooks, the open `kfxlib` sources and
 Walnut356's `de_scribe` reader (format reference only: no code is taken from it); docs/BACKLOG.md had the
