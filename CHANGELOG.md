@@ -184,8 +184,8 @@
 - The Spray builds up by degrees where the pen holds still, every pattern alike, so a held spray pools gradually
   rather than at once (#432).
 - **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
-  text notes and the rest) too, 1,412 of 1,412.
-- Polish and Japanese show 189 and 188 of the 1,412 texts in English: most of the Package Store's newest steps and of
+  text notes and the rest) too, 1,414 of 1,414.
+- Polish and Japanese show 191 and 190 of the 1,414 texts in English: most of the Package Store's newest steps and of
   2.4's new texts, until their translator's text comes.
 - Share over Wi-Fi reads a request's address once: that one decoded path decides whether a render child answers it,
   what the log shows and what is answered, and a request that spells a route's own words with %-escapes is refused
@@ -220,6 +220,13 @@
   notebooks again. Reading a notebook now costs a bounded multiple of its size whatever the file holds: the table
   walk visits each page once, an Ion value nests at most 64 deep, and a page's story walk has a budget. A file past
   any of them is refused (`import: <id>: <why>; nothing imported`).
+- **Delete in Files** (#476). A folder's Delete and Rename no longer say "File changed. Try again." when something
+  was put in the folder or taken out after Files listed it: Files checks that it is the same folder, as it already did
+  before asking. Where a card offers no Rename and Delete, a line above Cancel says why: "Files deletes only inside
+  Grimoire's folders for your files." (documents, Downloads and the rest of the Kindle, and Grimoire's PDF copies), or
+  "Files does not delete a folder Grimoire uses." (Grimoire's own folder and its folders, such as import, templates
+  and trash, and import/done). Both texts in Spanish; Polish and Japanese show them in English until their
+  translator's text comes.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).

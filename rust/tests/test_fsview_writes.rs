@@ -447,6 +447,43 @@ fn trash_and_restore_a_file_and_a_folder() {
     fsview_rename_fallback_force(false);
 }
 
+// A folder is the item listed while it is the same folder (issue #476): what was put in it or taken out after it was
+// listed changes its size and time, and its Rename and Delete still go through; a file changed, or another folder
+// put at its name, is refused as before.
+fn a_folder_changed_inside_is_still_the_item_listed() {
+    let (root, g) = tree();
+    let st = open(&root, &g);
+    let trip = stat_of(&st, "grimoire/import/Trip");
+    // (a moment later, so the folder's time moves however fine the storage keeps it)
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(format!("{root}/grimoire/import/Trip/p3.png"), b"three").unwrap();
+    std::fs::remove_file(format!("{root}/grimoire/import/Trip/p1.png")).unwrap();
+    check!(!stat_of(&st, "grimoire/import/Trip").same(&trip));
+    check!(stat_of(&st, "grimoire/import/Trip").same_item(&trip));
+    let to = st.rename(&sp("grimoire/import/Trip"), &trip, b"Trip 2026");
+    check!(to == Ok(sp("grimoire/import/Trip 2026")));
+    let moved = stat_of(&st, "grimoire/import/Trip 2026");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(format!("{root}/grimoire/import/Trip 2026/p4.png"), b"four").unwrap();
+    let entry = st.trash(&sp("grimoire/import/Trip 2026"), &moved);
+    check!(entry.is_ok());
+    check!(names(&format!("{g}/trash/{}/Trip 2026", String::from_utf8_lossy(&entry.unwrap()))) == ["p2.png", "p3.png", "p4.png"]);
+    // another folder at the name: not the item listed
+    std::fs::create_dir_all(format!("{root}/grimoire/templates/Set")).unwrap();
+    let set = stat_of(&st, "grimoire/templates/Set");
+    std::fs::rename(format!("{root}/grimoire/templates/Set"), format!("{root}/grimoire/templates/Old set")).unwrap();
+    std::fs::create_dir_all(format!("{root}/grimoire/templates/Set")).unwrap();
+    check!(st.trash(&sp("grimoire/templates/Set"), &set) == Err(FsWriteErr::Changed));
+    check!(st.rename(&sp("grimoire/templates/Set"), &set, b"Other") == Err(FsWriteErr::Changed));
+    // a file changed is still refused, and a file is never a folder's item
+    let a = stat_of(&st, "grimoire/templates/a.png");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(format!("{root}/grimoire/templates/a.png"), b"template a, longer").unwrap();
+    check!(st.trash(&sp("grimoire/templates/a.png"), &a) == Err(FsWriteErr::Changed));
+    let old = stat_of(&st, "grimoire/templates/Old set");
+    check!(!old.same_item(&a) && !a.same_item(&old));
+}
+
 // A name taken where the item goes back: " 2", then " 3" (before a file's extension, at a folder's end).
 fn a_name_taken_on_restore() {
     let (root, g) = tree();
@@ -883,6 +920,7 @@ fn test_fsview_writes() {
     run!(what_an_import_holds_stays);
     run!(what_a_page_still_needs_stays);
     run!(trash_and_restore_a_file_and_a_folder);
+    run!(a_folder_changed_inside_is_still_the_item_listed);
     run!(a_name_taken_on_restore);
     run!(a_restore_refused);
     run!(notebooks_and_pages_in_the_trash);
