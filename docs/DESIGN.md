@@ -2101,6 +2101,13 @@ time is bounded the same way, whatever the file holds: a table's walk visits eac
 more bytes than the file has, an Ion value nests at most 64 deep, a page's story walk has a budget of values looked
 at, and all the pages together have one of eight times the file (64 MiB at least). A file past any of them is
 refused, with the reason in grimoire.log.
+A page's layout (#480) is drawn once for the notebook (`nbkpaper.rs`, with the vello_cpu rasterizer hayro already
+brings) into an 8-bit picture of the page's size, 256 rows at a time, written to `bg/` and let go of before the
+next page; page 1's is kept for its thumbnail, whose ink is drawn on it in place. The 98 MB notebook still peaks at
+1.28 times the file. A layout's reading counts against the same budget as the pages, and its drawing is bounded
+before anything is drawn: its shapes, its paths' numbers, its box and how far its points reach, then the length of
+its outline and how many dashes it makes on the page. A layout past a bound is not drawn and leaves its pages
+blank: the notebook still imports.
 The CI job `sandbox` mirrors a Scribe-sized colour page under the real cap. The mirror logs its pages, how many it
 drew, its time and `VmHWM` ("bg: export of ...: N pages, D drawn, T ms, VmHWM K kB").
 
