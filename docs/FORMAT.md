@@ -71,7 +71,7 @@ root/notes/                             text notes, plain .md files Files' New t
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
 root/import/<Name>/                     page pictures to become a notebook at the next start (Imports)
 root/import/.annotate/                  a page KOReader sends to annotate, and its request (Annotated pages)
-root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/ (2.4: and stickers/ and notes/), each with its record (The trash)
+root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/ (2.4: and stickers/ and notes/, and of the Kindle's documents/ with a book's sidecar), each with its record (The trash)
 root/trash/.grimoire-emptying/          what Empty trash is removing, out of every listing; gone when it ends (2.3; The trash)
 root/PDFs/                              the PDF mirror (an export, not data)
 root/.cache/pdf/<id>/                   the notebook PDF's page streams, disposable (2.1.0-beta.2)
@@ -2565,7 +2565,7 @@ kinds of entry, told apart by the name alone:
 |---|---|---|
 | `<id>-<time>` | a notebook's folder, as it was in `notebooks/` | every version (Library > Delete) |
 | `<id>-p<page id>-<time>` | a page file (`p<page id>.qpg`) | every version (the Pages view's Delete) |
-| `files-<YYYYMMDD-HHMMSS>-<4 hex>/` | a folder holding one file or folder of `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/`) under its own name, and `.grimoire-trash`, its record | 2.2 on (the storage layer, `fsview.rs`) |
+| `files-<YYYYMMDD-HHMMSS>-<4 hex>/` | a folder holding one file or folder of `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/`, `notes/`, or the Kindle's `documents/`) under its own name, and `.grimoire-trash`, its record; 2.4: a book's sidecar folder beside it (`Name.sdr` with `Name.pdf`), named in the record | 2.2 on (the storage layer, `fsview.rs`) |
 
 `<time>` is unix seconds; `<YYYYMMDD-HHMMSS>` is the local time and `<4 hex>` four lowercase hex digits
 (random), so two in one second have two folders. A page's place in its notebook is kept nowhere, so a page is
@@ -2589,10 +2589,30 @@ with `#` passed over, `from=` and `time=` each exactly once, `from=` a path unde
 return, no key this version does not know). A record that does not read so leaves its item listed and not
 restorable from Grimoire. A path with a line break in it cannot be recorded, so such an item is not trashed.
 
+2.4 (issue #484) adds one key, written only when a book went with its sidecar:
+
+```
+# Grimoire: where this went from, for Restore (docs/FORMAT.md, The trash)
+from=documents/Books/Dune.pdf
+time=1763200000
+with=Dune.sdr
+```
+
+`with=` is the name of the sidecar folder in the entry beside the item: at most once, and exactly the item's name
+before its last dot followed by `.sdr`, in any ASCII case (no `/`, no other name); a record whose `with=` is not
+so does not read. A version before 2.4 knows no `with=`, so it lists such an entry and does not restore it. A
+reader's sidecar is the folder the Kindle's reader or KOReader keeps beside a book for what it knows of it; the
+entry holds it so that it comes back with its book. When the item is no longer in the entry but the sidecar is
+(its book went back while the sidecar's name was taken), the entry is the sidecar's: listed by its name, and
+restored to `from=`'s folder under that name only, never numbered.
+
 Restore puts a file or folder back in the folder `from=` names, when that folder is still there, no import
-holds it, and it is inside Grimoire's `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/`; never the folder itself,
-never `import/done` itself); a name taken there gets " 2", " 3" and so on up to " 99" (before a file's
-extension: `Holiday 2.png`). Then the record and the emptied `files-...` folder are removed: the only removal the
+holds it, and it is inside Grimoire's `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/` or
+`notes/`, or inside the Kindle's `documents/` but never `documents/` itself nor its `dictionaries/` and
+`Downloads/`; never the folder itself, never `import/done` itself); a name taken there gets " 2", " 3" and so on
+up to " 99" (before a file's extension: `Holiday 2.png`). A sidecar named by `with=` then goes back beside it, at
+the stem the item went back under (`Dune 2.sdr` beside `Dune 2.pdf`); when that name is taken, the item stays
+back, and the record and the sidecar stay in the entry. Then the record and the emptied `files-...` folder are removed: the only removal the
 trash sees but Empty trash's. Anything put into that folder by hand stays there, in a folder with no record. A record
 whose `from=` is `grimoire/notebooks/<id>` over a folder named `<id>` restores that notebook, as `<id>-<time>` does
 (2.2 writes notebooks in the old form; the record form is read so a later version may write it).

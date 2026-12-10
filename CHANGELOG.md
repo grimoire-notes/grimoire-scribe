@@ -246,6 +246,15 @@
   taken for it. One toast says how many went and, by count, why any did not: "Moved 3 of 5 items to grimoire/trash. 1
   is in use by an import. 1 changed since it was listed." Every new text in Spanish; Polish and Japanese show them in
   English until their translator's text comes.
+- **Files renames and deletes in Documents** (#484). Files and folders inside the Kindle's documents folder, at any
+  depth, now have Rename, Delete and Select on their cards, as Grimoire's own folders do. Delete moves them to
+  Grimoire's trash, where Restore puts them back. A book goes with the folder the Kindle's reader and KOReader keep
+  beside it (`Name.sdr` beside `Name.pdf`, with its place and highlights): Delete and Restore move both, and Rename
+  renames both. Documents itself and the Kindle's dictionaries and Downloads folders in it are never renamed or
+  deleted (their card says "Files does not delete a folder the Kindle uses."); what is inside them can be. Text files
+  in documents still open read only. The Kindle's own library may still list a book deleted in Files until it next
+  refreshes its library. Versions before 2.4 list a book deleted with its folder in the trash but cannot restore it.
+  New text in Spanish; Polish and Japanese show it in English until their translator's text comes.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).

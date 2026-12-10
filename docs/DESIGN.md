@@ -3498,7 +3498,16 @@ are routed in `library.rs` as the Graph's are, and two fingers down does nothing
   but All storage with its real path as a second line, and the free space at the top. Rows are 150 px, paged, never scrolled; the
   keys are Left and Right (Up and Down unbound), Esc goes up and cancels at the root. The picker lists folders
   and PDFs only (the picture pick of 2.2, folders and pictures: issue #146), by `name_cmp`, folders first.
-- **Read only outside Grimoire's folders (D26).** Every listing, stat and open is fsview's walk: no link at any
+- **Read only outside Documents and Grimoire's folders (D26).** Files writes in two places only: what is inside
+  Grimoire's folders for the user's files, and (2.4, issue #484) what is inside the Kindle's `documents` folder, at
+  any depth, which it renames, moves to Grimoire's trash and puts back ("Files' storage writes", below). It never
+  writes `documents` itself nor the Kindle's `dictionaries` and `Downloads` in it (by name, in any case: their
+  contents may be), never changes what a file there holds (a text note opened from documents is read only), and
+  never reaches Grimoire's notebooks, PDF copies or trash through documents. The rest of the storage stays read
+  only: the Kindle and its reader keep their own folders where they look for them, and what Grimoire does not need
+  to move it does not move. The Kindle's own library may still list a book deleted in Files until the Kindle next
+  refreshes its library: Grimoire does not change the Kindle's catalog. Every listing, stat and open is fsview's
+  walk: no link at any
   component, one device, `grimoire/notebooks`, `PDFs` and `trash` refused by identity (so a path cased otherwise
   on a case-insensitive storage cannot reach them), a listing of names and kinds only, read in slices of at most 20 ms a tick (a
   folder row's picture count is a walk of its own, up to 200 ms), the
@@ -3527,8 +3536,8 @@ are routed in `library.rs` as the Graph's are, and two fingers down does nothing
 
 ## Files' storage writes (2.2, issue #117)
 
-`fsview.rs` writes since 2.2, inside Grimoire's folders for the user's files only, and `bgwork_copy.rs` copies
-into them. Files' cards rename and delete, and its Trash place restores ("Files: rename, delete and restore (2.2,
+`fsview.rs` writes since 2.2, inside Grimoire's folders for the user's files and (2.4, issue #484) inside the
+Kindle's `documents` folder only, and `bgwork_copy.rs` copies into Grimoire's folders. Files' cards rename and delete, and its Trash place restores ("Files: rename, delete and restore (2.2,
 issue #144)", below); the copy is called by a picture's Use as template and Use as photo, and by the Templates and
 Photos sheets' From a file... tile (issue #146, "From a file... and Use as template" below).
 
@@ -3536,9 +3545,34 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   `fonts`, `stickers` (the sticker library, #403) and `notes` (the text notes, #405; `FsStorage::write_zone`), never
   the folder itself and never `import/done` itself (what is inside it may be); never a dot-name, nor any other place
   the zones refuse, nor the rest of the storage (read-only, D26).
+  Since 2.4 (issue #484) one more zone, `documents` (`FsStorage::documents_zone`): what is inside the Kindle's
+  `documents` folder at any depth, never `documents` itself nor `documents/dictionaries` and `documents/Downloads`
+  (`KINDLE_KEPT`, in any case: what is inside them may be), so no folder takes one of their names either. The
+  listing zones (`zone_of`) are as before; only the allow-list grew. A path in `documents` is walked with
+  Grimoire's own folders refused by identity (`FsStorage::own`: Grimoire's folder, `notebooks`, `PDFs` and
+  `trash`, by `st_dev` and `st_ino`), and the item itself is checked against them too (`own_item`), so a folder of
+  Grimoire's reached by another path (Grimoire's folder inside documents, a bind mount) is never renamed or
+  trashed as a book; where Grimoire's folder is inside documents its own folders keep their own rules. A text note
+  writes only in Grimoire's folders (`can_edit`): in documents Files moves files, never what they hold.
   A restore writes in one more place: a notebook's folder back into `grimoire/notebooks`, by its id, the folder
   known by its identity. Every path goes through the walk (no link at any component, one device), and the trash
   and the notebooks folder are checked by `st_dev` and `st_ino` against what `FsStorage::open` noted.
+- **A book's sidecar** (2.4, issue #484). The Kindle's reader and KOReader keep what they know of a book (its
+  place, its highlights) in a folder beside it named for its stem, `Name.sdr` beside `Name.pdf` (`sidecar_name`:
+  the name before its last dot, then `.sdr`). Files never lists a `.sdr` (`part_refused`), so a book's sidecar
+  moves with it, in every write zone (it is in the same folder, so no place is added): a file's Delete moves the
+  sidecar into the same trash entry after the book, its name in the record (`with=`); Rename renames it to the new
+  stem (through a temporary name when only the case changes on a storage that folds case); Restore puts it back at
+  the stem the book went back under (" 2" included). The sidecar is one only when it is a folder, on the same
+  device, not Grimoire's own, and no other entry of the folder has the stem (`Name.pdf` beside `Name.txt` share
+  one, as KOReader keeps `metadata.<ext>.lua` per book in it): a shared one stays with the book left. The book is
+  the act: when its sidecar cannot follow, the book still goes and the log says so. Rename where the new stem's
+  sidecar is there already renames the book and leaves the sidecar its name (nothing is replaced). A restore
+  where the sidecar's name is taken puts the book back and keeps the entry, with the sidecar and its record
+  (`Restored::Parted`): it is listed then by the sidecar's name (`trash_record` gives the record of what is left)
+  and goes back at that name only, once it is free. Files says nothing more than the book's toast; the entry left
+  in the Trash place is the sign. Cut off between the book and its sidecar (a crash), the book is in the trash and
+  the sidecar where it was, and Restore pairs them again (it renames the sidecar only when it is in the entry).
 - **Never an overwrite.** Every rename is `renameat2(RENAME_NOREPLACE)` (by `syscall`, so no C library wrapper is
   needed). Where the storage refuses the flag or the kernel lacks the call (EINVAL, ENOSYS), and on the Mac, a
   look for the new name and then `renameat` would not do: Grimoire is not the only writer while it runs (files
@@ -3569,7 +3603,7 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   no trailing dot, no leading dot (a hidden name Files never lists), and a file keeps its extension in any case.
   It names the first rule broken (`NameRule`), so the screen can say which.
 - **Never a hard delete outside the trash.** Trash is one rename into a new folder `trash/files-<YYYYMMDD-HHMMSS>-<4
-  hex>/`, beside its record `.grimoire-trash` (`from=`, `time=`), written with `O_CREAT|O_EXCL|O_NOFOLLOW` and synced
+  hex>/`, beside its record `.grimoire-trash` (`from=`, `time=`, and `with=` for a book's sidecar, 2.4), written with `O_CREAT|O_EXCL|O_NOFOLLOW` and synced
   before the rename; a failure removes both, so nothing is left. Cut off between the record and the rename (a crash),
   the item never left: the entry is listed with its record, and Restore removes it, as it does an empty `files-` folder
   (`Restored::Nothing`, the one case where it puts nothing back). Restore reads the record strictly (a plain file, 4 KiB
@@ -3607,7 +3641,9 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   size and time, the reason a copy was refused, an errno when a call failed, and once a session the fallback.
 - **Tests**: `fsview.rs`'s unit tests (the name rules, the trash's names, the record read strictly, what an import
   holds), `bgjob.rs`'s (the jobs' paths), `bgwork_copy.rs`'s (the job's path), and
-  `rust/tests/test_fsview_writes.rs` (every refusal of the allow-list, a path with a line break, no replace with
+  `rust/tests/test_fsview_writes.rs` (every refusal of the allow-list, documents and its refusals with every check
+  of the walk and Grimoire's folder inside documents, a book's sidecar through trash, restore, rename, a rename
+  onto a sidecar there already, a shared one and a restore that parts them, a path with a line break, no replace with
   renameat2's flag and with the fallback forced through `fsview_rename_fallback_force`, another writer at the
   name between the fallback's check and its rename through `fsview_rename_seam`, a case-only rename, a rename and
   a trash stopped half way through `fsview_stop_at`, the busy check through real queued jobs, trash and restore of
@@ -3849,23 +3885,27 @@ The screens on the storage writes above: Files' cards (`browser.rs`) rename a fi
 trash, and the Trash place puts an entry back. Pick mode (New notebook's From a file..., and the picture pick of the
 Templates and Photos sheets) offers none of it.
 
-- **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files:
-  what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is inside `import`, `templates`, `photos`,
-  `fonts`, `stickers` and `notes`, at any depth, never the folder itself nor `import/done` itself). Every other place
-  stays read only, and so do PDF copies and the trash itself. The two rows follow the rows a card has for its kind (a
+- **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files
+  or inside the Kindle's documents folder: what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is
+  inside `import`, `templates`, `photos`, `fonts`, `stickers` and `notes`, at any depth, never the folder itself nor
+  `import/done` itself; since 2.4, issue #484, what is inside `documents`, never `documents` itself nor its
+  `dictionaries` and `Downloads`). Every other place stays read only, and so do PDF copies and the trash itself. A
+  text file in documents opens as a text note read only (`editable`). The two rows follow the rows a card has for its kind (a
   folder's Open and its import, a PDF's import, a picture's Use as template and Use as photo, issue #146) and stand
   above Cancel: a template's card is Use as photo, Rename, Delete, Cancel.
 - **Why not** (issue #476: the rows were left out with nothing said, and a folder's card seemed to offer Delete at
   random). Where a Files card has no Rename and Delete, one line above its Cancel says why (`card_why`, the runner's
-  `files.card.why`): "Files does not delete a folder Grimoire uses." on a folder Grimoire uses (its own folder, a
-  folder of it such as `import`, `templates`, `PDFs` or `trash`, and `import/done`), else "Files deletes only inside
-  Grimoire's folders for your files." (documents, Downloads, the Kindle's fonts, any other folder of the storage, a
-  file in Grimoire's own folder, what is inside PDF copies). A pick says nothing of it (it never offers them), nor
+  `files.card.why`): "Files does not delete a folder the Kindle uses." on `documents` and its `dictionaries` and
+  `Downloads` (2.4, issue #484; `fsview_kindle_folder`), "Files does not delete a folder Grimoire uses." on a
+  folder Grimoire uses (its own folder, a folder of it such as `import`, `templates`, `PDFs` or `trash`, and
+  `import/done`), else "Files deletes only in Documents and in Grimoire's folders for your files." (the storage's
+  Downloads, the Kindle's fonts, any other folder of the storage, a file in Grimoire's own folder, what is inside
+  PDF copies). A pick says nothing of it (it never offers them), nor
   does a trash entry's card (Restore) or a link (no card). A held item (an import's, a font in use) keeps its rows,
   and their toast says why when tapped ("Importing now.", "Font in use."): whether an import holds it can change
   while the card is open. The card's height takes the line in (two lines at most, 100 px), and the tallest folder
   cards fit the screen upright and sideways (`a_folder_card_and_its_why_fit_the_screen`). Scenarios:
-  files_55_why_no_delete, files_56_why_es_fit.
+  files_55_why_no_delete, files_56_why_es_fit (each on `tests/files_documents_tree.py`).
 - **Check first.** Every act checks the card's item again before it does anything (`unchanged`): by its path and its
   identity. A file must have the device, inode, size and time it had when its card opened; a folder the same device
   and inode (not its size and time, which change with what is put in it), so another folder renamed to its name is
@@ -3960,7 +4000,9 @@ Templates and Photos sheets) offers none of it.
   one entry: the place's Empty trash deletes them all, "Files: Empty trash", below). A page's entry has none (its place
   in its notebook was never kept).
 - **Restore** (`FsStorage::restore`, after the check): a file or folder goes back where its record says, " 2" when its
-  name is taken there: "Restored to %s." with its folder. A notebook (the name `store_delete` gives it, so the
+  name is taken there: "Restored to %s." with its folder (a book with its sidecar, "Files' storage writes" above; one
+  whose sidecar's name was taken there says the same, and the folder is read again, so the entry left is listed by
+  the sidecar's name). A notebook (the name `store_delete` gives it, so the
   Library's deletes come back too, or the record form) goes back to `notebooks/<id>`; then `store_restored` gives it "
   2", " 3"... when another notebook of its Library folder has its name (in any ASCII case: their PDF copies would be
   one file), keeping its modified time (it goes back to its place in the Library's order), and has the Graph's index
@@ -3994,7 +4036,9 @@ Templates and Photos sheets) offers none of it.
   `files_15_font_in_use` (the font in use and its Bold file: Delete refused, Rename with
   the setting following and the font still drawing), `files_16_font_kept` (the next start), `files_17_es_font_in_use`
   and `files_18_delete_twice` (two taps at one place on the card's Delete, on a folder's card and a file's on a first
-  row, upright and sideways: the question up and the item where it was; its Delete once it has been shown).
+  row, upright and sideways: the question up and the item where it was; its Delete once it has been shown), and
+  (2.4, issue #484) `files_64_documents_pair` (a book in documents deleted with its sidecar and restored, a restore
+  whose sidecar's name is taken and the sidecar's own restore after, Rename with the sidecar, a shared sidecar).
   `test_sec_font_verdict.rs` has the renamed font's verdict: no new check, in Grimoire's own folder and in the cache,
   and at the app's next start.
 
@@ -4095,7 +4139,8 @@ puts entries back and Delete for good deletes them (`browser.rs`, "selection"). 
 path its card uses, one after another, so every check a card's act makes is made for each.
 
 - **What can be selected** (`Browser::selectable`). In Files only, a file or folder whose card offers Rename and Delete
-  (`writable`: inside Grimoire's folders for the user's files, "Files: rename, delete and restore", above), and in the
+  (`writable`: inside Grimoire's folders for the user's files or, since 2.4, inside documents but for the Kindle's
+  `dictionaries` and `Downloads`, "Files: rename, delete and restore", above), and in the
   Trash place any entry it lists (what Empty trash deletes), while no Empty trash is queued or running. A pick never
   selects. A tap on a row that cannot be selected selects nothing and its toast says why, the words its card would
   have (`card_why`, issue #476), or "Files does not delete a link." for a link (no card).
@@ -4187,7 +4232,10 @@ path its card uses, one after another, so every check a card's act makes is made
   `restore_several_puts_folders_back_first_and_counts_what_failed`),
   `library.rs`'s `a_files_batch_holds_the_keys_and_ends_as_the_library_is_left`, and the scenarios
   `files_57_select_pages` to `files_63_select_es_fit` (its batches made slow with `GRIMOIRE_FILES_ITEM_MS`, so a
-  long one's staying notice and its Stop show, and its Stop is tapped).
+  long one's staying notice and its Stop show, and its Stop is tapped), and `files_65_documents_select` (2.4, issue
+  #484: in documents the Kindle's two folders refused with their card's words, Select all, three books with their
+  sidecars moved and restored as three items, and all 32 of a folder stopped). A book's sidecar is never listed, so
+  it is never selected beside its book and never counted twice: it goes in its book's item.
 
 ## Files: previews and the Covers view (2.2, issue #145)
 

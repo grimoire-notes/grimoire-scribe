@@ -776,7 +776,11 @@ deleting `grimoire/fonts/.cache/` has every font checked again.
 ## Files: rename, trash, restore and copy (2.2, the storage layer)
 
 Grimoire can rename, trash, restore and copy files inside its own `import/`, `templates/`, `photos/` and
-`fonts/` folders (docs/DESIGN.md, Files' storage writes). Files' cards rename and delete, and its Trash place
+`fonts/` folders (docs/DESIGN.md, Files' storage writes), and since 2.4 (issue #484) rename, trash and restore
+what is inside the Kindle's `documents` folder, never `documents` itself nor its `dictionaries` and `Downloads`.
+A book there goes to Grimoire's trash with its sidecar (`Name.sdr`, where the Kindle's reader and KOReader keep its
+place and highlights) and comes back with it. The Kindle's own library may still list a book deleted in Files
+until the Kindle next refreshes its library: Grimoire does not change the Kindle's catalog. Files' cards rename and delete, and its Trash place
 restores and shows the trash's size (docs/DESIGN.md, Files: rename, delete and restore); the copy is a picture's
 Use as template and Use as photo in Files, and the Templates and Photos sheets' From a file... tile
 (docs/DESIGN.md, From a file... and Use as template). grimoire.log says (never a file's name: the folder, sizes,
@@ -798,6 +802,16 @@ timings, reasons):
   the next number free), to rename by hand. A crash in the middle of one leaves it the same way.
 - `files: a trash entry that held nothing was removed`: Restore on an entry a trash cut off by a crash left (its
   record alone, or an empty folder); the item never left its folder.
+- A book's sidecar (2.4): `files: a book's sidecar went to the trash with it`, `... went back with it`, `... took
+  its new name`, and `files: a book's sidecar went back to <folder>` (its own restore, below). `files: a book's
+  sidecar stayed where it was: <why>`: the book went to the trash, its sidecar did not follow (Restore of the book
+  puts it back beside it all the same). `files: a book's sidecar kept its name: its new name is taken` (or a
+  system error's words): the book was renamed and a sidecar of the new name was there already; nothing was
+  replaced. `files: a book's sidecar stayed in the trash: <why>`: the book went back, its sidecar's name was taken
+  there; the Trash place lists the entry by the sidecar's name, and its Restore puts the sidecar back once that
+  name is free. `files: a sidecar another entry shares stayed where it was`: two books of one stem (`Name.pdf` and
+  `Name.txt`) share one sidecar, which stays with the book left. `files: a book's sidecar was left at a temporary
+  name`: a rename that changed only the case stopped half way; the sidecar has the new name numbered.
 - `files: the trash holds N entries, N files, N KB (read in T ms)`: Files' root or its Trash place read the
   trash's size (once a session, and again after a delete or a restore), a slice at a time; T is the time of the
   slices added up. `files: notebook <id> is back, its notebook.ini did not read`: a restored notebook whose own
