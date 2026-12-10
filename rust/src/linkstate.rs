@@ -230,9 +230,12 @@ impl Peer {
     }
 }
 
-/// What the card's attempt has, after P1 and before the reveal.
+/// What the card's attempt has, after P1 and before the reveal: the Kindle's id and name as P1 answered them go into
+/// the transcript, whatever the name is by the reveal.
 struct Begun {
     ps: [u8; 16],
+    id_k: [u8; 16],
+    name_k: String,
     id_c: [u8; 16],
     name_c: String,
     pk_c: [u8; 32],
@@ -761,7 +764,7 @@ impl LinkState {
         }
         let (Some(ps), Some(id_k)) = (self.rand::<16>(), self.device()) else { return Err(FULL) };
         let Some(card) = self.card.as_mut() else { return Err(NO_CARD) };
-        card.attempt = Attempt::Begun(Begun { ps, id_c, name_c, pk_c, commit });
+        card.attempt = Attempt::Begun(Begun { ps, id_k, name_k: self.name.clone(), id_c, name_c, pk_c, commit });
         let mut a = format!("{{\"v\":2,\"ps\":\"{}\",\"id\":\"{}\",\"name\":", hex(&ps), hex(&id_k));
         json_str(&mut a, &self.name);
         a.push_str(&format!(",\"pub\":\"{}\",\"random\":\"{}\"}}", hex(&card.pk_k), hex(&card.n_k)));
@@ -791,7 +794,6 @@ impl LinkState {
             Reach::Begun => {}
             r => return Err(r.refusal()),
         }
-        let name_k = self.name.clone();
         let Some(card) = self.card.as_mut() else { return Err(NO_CARD) };
         let Attempt::Begun(b) = &card.attempt else { return Err(ORDER) };
         if !same(&commit(&b.pk_c, &n_c), &b.commit) {
@@ -803,10 +805,9 @@ impl LinkState {
             self.attempt_end(PairFailure::Mismatch);
             return Err(KEY);
         };
-        let Some(id_k) = self.device else { return Err(FULL) };
         let Some(card) = self.card.as_mut() else { return Err(NO_CARD) };
         let Attempt::Begun(b) = std::mem::replace(&mut card.attempt, Attempt::None) else { return Err(ORDER) };
-        let t = pair_transcript(&PairInputs { id_k: &id_k, name_k: name_k.as_bytes(), id_c: &b.id_c, name_c: b.name_c.as_bytes(), pk_k: &card.pk_k, pk_c: &b.pk_c, n_k: &card.n_k, n_c: &n_c });
+        let t = pair_transcript(&PairInputs { id_k: &b.id_k, name_k: b.name_k.as_bytes(), id_c: &b.id_c, name_c: b.name_c.as_bytes(), pk_k: &card.pk_k, pk_c: &b.pk_c, n_k: &card.n_k, n_c: &n_c });
         let th = sha256(&[&t]);
         let keys = pair_keys(&dh, &th);
         drop(dh);
@@ -1327,6 +1328,31 @@ mod tests {
         assert_eq!(r.st.pair_status(&ps_msg(&ps), now + 2000), Ok(done.clone()));
         assert_eq!(r.st.pair_confirm(&mac_msg(&ps, &keys.mac_c), now + 2100, 1000), Ok(done));
         (PeerId(keys.peer_id), Secret32::new(*keys.link_key.bytes()))
+    }
+
+    // The transcript holds the Kindle's name as P1 answered it: renaming the Kindle between P1 and the reveal changes
+    // nothing of the number, and a low-order computer key at the reveal ends the attempt as a mismatch (403 key).
+    #[test]
+    fn the_reveal_uses_p1s_name_and_refuses_a_low_order_key() {
+        let mut r = rig(14);
+        let c = Computer::new(61, "Laptop");
+        r.st.card_open(0).unwrap();
+        let a = r.st.pair_begin(&c.p1(), 0).unwrap();
+        let (ps, _keys, number) = c.derive(&a);
+        r.st.set_name("Renamed Kindle");
+        assert_eq!(r.st.pair_reveal(&c.p3(&ps), 10), Ok("{\"state\":\"compare\"}".into()));
+        assert_eq!(r.st.card(20).number.map(|n| n.text()), Some(PairNumber(number).text()));
+        r.st.card_close();
+        // a public key of order 1 (all zeros, with its commitment): X25519 gives all zeros, refused
+        let zero = [0u8; 32];
+        let mut p1 = format!("{{\"v\":2,\"id\":\"{}\",\"name\":\"PC\"", hex(&[7u8; 16]));
+        p1.push_str(&format!(",\"pub\":\"{}\",\"commit\":\"{}\"}}", hex(&zero), hex(&commit(&zero, &[8u8; 32]))));
+        r.st.card_open(1000).unwrap();
+        let a = r.st.pair_begin(p1.as_bytes(), 1000).unwrap();
+        let ps = json_object(a.as_bytes()).unwrap().hex::<16>("ps").unwrap();
+        let p3 = format!("{{\"ps\":\"{}\",\"random\":\"{}\"}}", hex(&ps), hex(&[8u8; 32]));
+        assert_eq!(r.st.pair_reveal(p3.as_bytes(), 1010), Err(KEY));
+        assert_eq!(r.st.card(1020).phase, PairPhase::Failed(PairFailure::Mismatch));
     }
 
     #[test]
