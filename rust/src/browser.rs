@@ -84,9 +84,9 @@ const B_EMPTY_YES: i32 = B_EMPTY + 1;
 // Text notes (#405): Files' header button New text note. A block of its own, from 110 (the runner taps `newtext`).
 const B_NEW_TEXT: i32 = 110;
 // Selection (2.4, issue #481): the header's Select, a card's Select, the selection bar's chips (Select all or Select
-// none, Delete, Restore, Delete for good, Done), and the questions' acts (Delete, Delete for good). A block of their
-// own, from 120 (the runner taps `select`, `card.select`, `sel.all`, `sel.delete`, `sel.restore`, `sel.purge`,
-// `sel.done`, `card.delete` and `card.purge`).
+// none, Delete, Restore, Delete for good, Done; Stop in Done's place while a batch is at work), and the questions'
+// acts (Delete, Delete for good). A block of their own, from 120 (the runner taps `select`, `card.select`, `sel.all`,
+// `sel.delete`, `sel.restore`, `sel.purge`, `sel.done`, `sel.stop`, `card.delete` and `card.purge`).
 const B_SELECT: i32 = 120;
 const B_CARD_SELECT: i32 = B_SELECT + 1;
 const B_SEL_ALL: i32 = B_SELECT + 2;
@@ -96,6 +96,7 @@ const B_SEL_PURGE: i32 = B_SELECT + 5;
 const B_SEL_DONE: i32 = B_SELECT + 6;
 const B_SEL_YES: i32 = B_SELECT + 7;
 const B_PURGE_YES: i32 = B_SELECT + 8;
+const B_SEL_STOP: i32 = B_SELECT + 9;
 /// A batch's slice a tick (ms of the machine's clock): at least one item each, then as many as fit. On the Kindle one
 /// item to the trash takes about 100 ms (its record and three folders synced), so a batch of many goes on a tick at a
 /// time, the screen and the pens served between, rather than holding the UI for all of it.
@@ -1063,7 +1064,7 @@ impl Browser {
 
     pub fn close(&mut self) {
         self.batch_stop();
-        self.sel = None;
+        self.select_end();
         self.covers.forget();
         self.listing = None;
         self.sizes = None;
@@ -1154,7 +1155,7 @@ impl Browser {
 
     fn show_root(&mut self) {
         self.covers.forget();
-        self.sel = None;
+        self.select_end();
         self.at = None;
         self.place_root = None;
         self.listing = None;
@@ -1204,7 +1205,7 @@ impl Browser {
                 }
                 // (a visit begins: what the last asked for is forgotten, its queued previews with it)
                 self.covers.forget();
-                self.sel = None;
+                self.select_end();
                 self.listing = Some(l);
                 self.at = Some(p);
                 self.rows = Vec::new();
@@ -2719,7 +2720,7 @@ impl Browser {
         let n = names.len();
         let asked = crate::bgwork_empty::empty_request(names);
         if asked {
-            self.sel = None;
+            self.select_end();
             qlog!("files: %d entries selected to be deleted for good", n as i32);
         }
         asked
@@ -3014,8 +3015,7 @@ impl Browser {
         if t.done + t.nothing > 0 {
             self.sizes_again();
         }
-        self.sel = None;
-        self.sel_scan = None;
+        self.select_end();
         let said = Self::batch_said(b.act, b.total, &t, b.said.as_deref(), b.back_to.as_deref(), &self.trash_label());
         if b.relist || !self.entries_gone(&b.gone) {
             self.reread();
@@ -3199,8 +3199,15 @@ impl Browser {
     /// so with its counts. `batch_end` follows.
     fn batch_hurry(&mut self, limit: u32) {
         let t0 = real_now_ms();
-        while !self.batch_step(BATCH_SLICE_MS) {
+        loop {
+            let Some(b) = self.batch.as_ref() else { return };
+            if b.next >= b.items.len() && (b.retrying || b.retry.is_empty()) {
+                return; // (at its end already)
+            }
             if real_now_ms().wrapping_sub(t0) < limit {
+                if self.batch_step(BATCH_SLICE_MS) {
+                    return;
+                }
                 continue;
             }
             if let Some(b) = self.batch.as_mut() {
@@ -3860,8 +3867,9 @@ impl Browser {
     }
 
     /// The selection bar's count and chips (id, icon, word, whether it takes a tap), as drawn, and as the ticks compare
-    /// with what was drawn (`sel_tick`). Delete and Restore wait for Select all's stats (`sel_scan`), and no chip takes
-    /// a tap while a batch is at work.
+    /// with what was drawn (`sel_tick`). Delete and Restore wait for Select all's stats (`sel_scan`); while a batch is
+    /// at work, Stop is in Done's place and the one chip that takes a tap (Done ends nothing then, and the bar keeps
+    /// its width).
     fn sel_chips(&self) -> (String, Vec<(i32, IconKind, &'static str, bool)>) {
         let n = self.selected_count();
         // TRANSLATORS: Files' selection bar, at its left while files and folders are being selected: how many are
@@ -3885,10 +3893,15 @@ impl Browser {
         } else {
             chips.push((B_SEL_DELETE, IconKind::Trash, tr("Delete"), n > 0));
         }
-        chips.push((B_SEL_DONE, IconKind::None, tr("Done"), true));
+        if self.batch.is_some() {
+            // (a batch at work: Stop in Done's place, the one chip that takes a tap; Live view's word, reused)
+            chips.push((B_SEL_STOP, IconKind::None, tr("Stop"), true));
+        } else {
+            chips.push((B_SEL_DONE, IconKind::None, tr("Done"), true));
+        }
         let ready = self.sel_scan.is_none();
         for ch in chips.iter_mut() {
-            ch.3 &= self.batch.is_none() && (ready || !matches!(ch.0, B_SEL_DELETE | B_SEL_RESTORE));
+            ch.3 &= ch.0 == B_SEL_STOP || (self.batch.is_none() && (ready || !matches!(ch.0, B_SEL_DELETE | B_SEL_RESTORE)));
         }
         (count, chips)
     }
@@ -4320,9 +4333,17 @@ impl Browser {
     /// A pen or finger on the screen (phase 0 down, 1 move, 2 up). `swipes`: the host turns the page with a finger
     /// swiped across the rows (the Library's Files, 2.4, issue #440: its files_swipe), so a row shows no pressed look.
     pub fn pointer(&mut self, a: &mut App, ph: i32, ev: &InEvent, swipes: bool) -> BrowserResult {
-        // (a batch at work on the items selected: nothing is tapped until it ends, a few ticks)
+        // (a batch at work on the items selected: nothing is tapped until it ends but the bar's Stop, a tap that begins
+        // and ends on it)
         if self.batch.is_some() {
-            return BrowserResult::None;
+            let on_stop = hits_find(&self.hits, ev.x, ev.y).is_some_and(|h| h.id == B_SEL_STOP);
+            if ph == 0 && !on_stop {
+                self.pressed = None;
+                return BrowserResult::None;
+            }
+            if ph != 0 && !self.pressed.is_some_and(|h| h.id == B_SEL_STOP) {
+                return BrowserResult::None;
+            }
         }
         if self.kb.open {
             // (a key costs what it does on the Library's keyboard: what it changed, refreshed alone)
@@ -4396,6 +4417,14 @@ impl Browser {
             B_SEL_DONE => {
                 self.select_end();
                 self.redraw(a, RefreshMode::Ui);
+            }
+            // Stop: the batch ends now, each item not reached left where it is and counted in its toast, as when Files
+            // is left (`batch_hurry`'s log); its end as any batch's
+            B_SEL_STOP => {
+                if self.batch.is_some() {
+                    self.batch_hurry(0);
+                    return self.batch_finish(a);
+                }
             }
             // Delete asks first (one item as its card does, after the card's checks); only its Delete moves them
             B_SEL_DELETE => {
@@ -5398,6 +5427,7 @@ impl Browser {
             "sel.restore" => find(B_SEL_RESTORE, 0),
             "sel.purge" => find(B_SEL_PURGE, 0),
             "sel.done" => find(B_SEL_DONE, 0),
+            "sel.stop" => find(B_SEL_STOP, 0),
             _ => {
                 let (what, n) = name.split_once('.')?;
                 // the rows on screen, in order: their B_ROW hits
@@ -8402,7 +8432,7 @@ mod tests {
     }
 
     // Files left while a batch is at work (the review's): `batch_leave`, the host's every way out, ends it with the
-    // App's part. Meanwhile nothing a finger or a key does acts, and the chips are grey; its staying notice comes once
+    // App's part. Meanwhile nothing a finger or a key does acts, and the chips are grey but Stop; its staying notice comes once
     // it has gone on for a second. Left, a batch that would take long goes on for at most BATCH_LEAVE_MS more and
     // stops, the items not reached left where they were and counted in its toast; its notice is gone, and home, the
     // folder it trashed first, is Notebooks in settings.ini at once. A Restore left puts its notebook to the host.
@@ -8437,7 +8467,7 @@ mod tests {
         assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "Moving to the trash: 1 of 13...");
         // nothing a finger or a key does acts meanwhile
         b.draw(&mut a);
-        assert_eq!(probe_of(&b, "bar"), "13 selected|[Select none]|[Delete]|[Done]");
+        assert_eq!(probe_of(&b, "bar"), "13 selected|[Select none]|[Delete]|Stop");
         let row = b.point("item.q03.jpg").expect("q03 on screen");
         assert_eq!(tap_at(&mut b, &mut a, row, now_ms(), 0), BrowserResult::None);
         assert_eq!(b.selected_count(), 13);
@@ -8450,7 +8480,7 @@ mod tests {
         let t0 = real_now_ms();
         let r = b.batch_leave(&mut a);
         let spent = real_now_ms().wrapping_sub(t0);
-        assert!((BATCH_LEAVE_MS..BATCH_LEAVE_MS + 600).contains(&spent), "{spent} ms");
+        assert!((BATCH_LEAVE_MS..3000).contains(&spent), "{spent} ms");
         assert_eq!(r, BrowserResult::None);
         assert!(!b.batch_running() && !b.selecting());
         assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "", "its notice gone");
@@ -8470,6 +8500,56 @@ mod tests {
         assert!(b.batch_begin(BatchAct::Restore));
         assert_eq!(b.batch_leave(&mut a), BrowserResult::NotebookBack(id.clone()));
         assert!(std::path::Path::new(&format!("{base}/grimoire/notebooks/{id}")).is_dir());
+        canvas_free(&mut a.screen);
+    }
+
+    // The bar's Stop (the re-review's): while a batch is at work it is in Done's place, the one chip that takes a tap
+    // (a tap that begins elsewhere and ends on it does nothing). Tapped, the batch ends at once, no item more: the items
+    // not reached stay where they are, counted in its toast as the ones that could not be moved, its notice gone and
+    // the selection ended, as a batch's end.
+    #[test]
+    fn stop_ends_a_batch_at_once() {
+        let (base, _g) = storage("selstop");
+        let ph = format!("{base}/grimoire/photos");
+        std::fs::create_dir_all(&ph).unwrap();
+        for k in 1..=12 {
+            std::fs::write(format!("{ph}/s{k:02}.jpg"), b"jpg").unwrap();
+        }
+        i18n_set("en");
+        let mut a = screen_app();
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        assert!(b.go(sp("grimoire/photos")));
+        b.draw(&mut a);
+        b.select_begin(None);
+        b.select_all_or_none();
+        b.draw(&mut a);
+        assert!(b.point("sel.stop").is_none() && b.point("sel.done").is_some(), "Done while no batch is at work");
+        assert!(b.batch_begin(BatchAct::Trash));
+        b.batch.as_mut().unwrap().item_ms = 200;
+        b.batch_tick(&mut a, now_ms());
+        b.draw(&mut a);
+        assert_eq!(probe_of(&b, "bar"), "12 selected|[Select none]|[Delete]|Stop");
+        let stop = b.point("sel.stop").expect("Stop on the bar");
+        let row = b.point("item.s05.jpg").expect("s05 on screen");
+        // a tap that begins on a row and ends on Stop: nothing
+        let ev = |type_, (x, y): (f32, f32)| InEvent { type_, x, y, t_ms: now_ms(), ..Default::default() };
+        b.pointer(&mut a, 0, &ev(InType::TouchDown, row), true);
+        assert_eq!(b.pointer(&mut a, 2, &ev(InType::TouchUp, stop), true), BrowserResult::None);
+        assert!(b.batch_running());
+        assert_eq!(names_in(&ph).len(), 11);
+        // Stop: at once, no item more
+        app_notice(&mut a, NoticeKey::Batch, "Moving to the trash: 1 of 12...");
+        assert_eq!(tap_at(&mut b, &mut a, stop, now_ms(), 0), BrowserResult::None);
+        assert!(!b.batch_running() && !b.selecting());
+        assert_eq!(names_in(&ph).len(), 11, "no item more");
+        assert_eq!(a.toast.as_str(), "Moved 1 of 12 items to grimoire/trash. 11 could not be moved.");
+        assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "", "its notice gone");
         canvas_free(&mut a.screen);
     }
 

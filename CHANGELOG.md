@@ -234,11 +234,11 @@
   card would let you rename and delete can be selected (in the Trash, any entry); a tap on another row says why, and
   pickers never select. The selection is kept as you turn the screens. Items go one after another through the checks
   one item's Delete or Restore makes, a few at each tick, so the screen never freezes; a long batch shows how far it
-  is, and keys that would leave Files wait until it ends (if Grimoire must quit meanwhile, the items not yet reached
-  stay where they are). An item replaced after it was selected is never taken for it. One toast says how many went
-  and, by count, why any did not: "Moved 3 of 5 items to grimoire/trash. 1 is in use by an import. 1 changed since it
-  was listed." Every new text in Spanish; Polish and Japanese show them in English until their translator's text
-  comes.
+  is, with Stop to end it at once, and keys that would leave Files wait until it ends (stopped, or if Grimoire must
+  quit meanwhile, the items not yet reached stay where they are). An item replaced after it was selected is never
+  taken for it. One toast says how many went and, by count, why any did not: "Moved 3 of 5 items to grimoire/trash. 1
+  is in use by an import. 1 changed since it was listed." Every new text in Spanish; Polish and Japanese show them in
+  English until their translator's text comes.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).

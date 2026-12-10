@@ -519,7 +519,8 @@ path bar, from 1: Files, the place, then each folder; the last opens the Go to s
 shown, as the Delete question does), `files.newtext` (the header's New text note, 2.4, issue #405), the selection's (2.4, issue #481): `files.select`
 (the header's Select, the check mark), `files.card.select` (a card's Select, which begins with its row),
 `files.sel.all` (the bar's Select all, or Select none), `files.sel.delete`, `files.sel.restore`, `files.sel.purge`
-(the Trash place's Delete for good) and `files.sel.done`, and while selecting `files.row.N` and `files.item.NAME` tap
+(the Trash place's Delete for good) and `files.sel.done` (`files.sel.stop` in its place while a batch is at work:
+Stop), and while selecting `files.row.N` and `files.item.NAME` tap
 the row to select it or let it go; the bar's Delete question answers with `files.card.delete` (Keep them is
 `files.card.cancel`), Delete for good's with `files.card.purge` (Cancel is `files.card.cancel`), each once shown, as
 the Delete question does; and

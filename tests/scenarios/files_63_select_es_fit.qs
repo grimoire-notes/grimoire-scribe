@@ -9,8 +9,8 @@
 # (its count, Marcar todos and Desmarcar todos, Borrar, Listo; in the Trash place Restaurar and Borrar para siempre,
 # its widest), the Delete question for several, the toast of a batch where an item had changed, the refusal of a
 # link, the Restore toast, Delete for good's question, and the staying notice of a long batch (each item made to take
-# 300 ms, as on a slow storage), its chips gray. Grimoire quits while that batch is at work: it stops within a second
-# or so (the log's "files: batch stopped").
+# 300 ms, as on a slow storage), its chips gray but Detener (Stop) in Listo's place; Detener ends it at once, the
+# items not reached counted in its toast (the log's "files: batch stopped").
 # rust-only
 wait 300
 tap library files-card
@@ -139,7 +139,7 @@ expect files.card.details is ¿Borrar 32 elementos?
 shot 14-asked-sideways
 tap library files.card.cancel
 wait 300
-# upright, the 32 go: a long batch's staying notice, then Grimoire quits while it is at work
+# upright, the 32 go: a long batch's staying notice and its Stop
 rotate 0
 wait 400
 expect files.bar is 32 seleccionados|Desmarcar todos|Borrar|Listo
@@ -148,6 +148,13 @@ wait 500
 tap library files.card.delete
 waitfor notice has Moviendo a la papelera:
 expect notice has de 32...
-expect files.bar is 32 seleccionados|[Desmarcar todos]|[Borrar]|[Listo]
+expect files.bar is 32 seleccionados|[Desmarcar todos]|[Borrar]|Detener
 shot 15-notice
+tap library files.sel.stop
+waitfor files.batch is 0
+expect files.selecting is 0
+expect toast has Movidos a grimoire/trash:
+expect toast has de 32 elementos.
+expect toast has no se pudieron mover.
+shot 16-stopped
 quit
