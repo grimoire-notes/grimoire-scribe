@@ -2087,6 +2087,20 @@ capped at 1 GiB plus its margin, never left without one. Both caps are a Linux k
 `linux-kernel` feature (PORTING.md) applies them too, except that a child there that cannot read its size gets no
 address-space cap (an allocator there may hold more than 1 GiB from the start); the host build on macOS applies
 nothing.
+A Kindle notebook's import (`nbk.rs`, #467) keeps within its kind's 512 MiB by holding its `nbk` once: the
+fingerprint records are taken out in the file's own buffer, the tables are walked for where each row lies (no copy
+of a row is kept), each fragment is read, indexed and let go of, and a page's fragments are read again when that
+page is written, one page at a time. A 98 MB notebook of 185 pages peaks at 1.28 times the file
+(`rust/tests/test_nbk_memory.rs` bounds a made one at twice its size); read whole, with copies of its rows, every
+fragment's values and every page's ink at once, it took 5.6 times: about 370 MB on the Kindle, where the kernel's
+out-of-memory killer ended the import before it reached the margin (the child's oom_score_adj of 500 makes it the
+process taken, not the app). A child that ends otherwise than done says why in bgjob's line: `bg: <kind> pid N
+FAILED (signal S)`, `(exit E)`, or `(its end was not seen: <error>)`. An allocation the cap refuses aborts the child
+(signal 6) and the out-of-memory killer's kill is signal 9: neither leaves a line of the child's own. The reader's
+time is bounded the same way, whatever the file holds: a table's walk visits each page once and its rows claim no
+more bytes than the file has, an Ion value nests at most 64 deep, a page's story walk has a budget of values looked
+at, and all the pages together have one of eight times the file (64 MiB at least). A file past any of them is
+refused, with the reason in grimoire.log.
 The CI job `sandbox` mirrors a Scribe-sized colour page under the real cap. The mirror logs its pages, how many it
 drew, its time and `VmHWM` ("bg: export of ...: N pages, D drawn, T ms, VmHWM K kB").
 
