@@ -486,9 +486,16 @@ fn cur_req() -> Vec<u8> {
 fn reap_children() {
     for i in 0..MAX_CHILDREN {
         let pid = with(|s| s.children[i]);
-        // SAFETY: waitpid on a child this module forked and has not reaped (pid > 0); WNOHANG, and
-        // no status is wanted.
-        if pid > 0 && unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } > 0 {
+        let mut status: libc::c_int = 0;
+        // SAFETY: waitpid on a child this module forked and has not reaped (pid > 0); WNOHANG, its status into
+        // the local.
+        if pid > 0 && unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } > 0 {
+            // (a link render that exited says what it sealed: the rest of its reserve goes back to its session)
+            if let Some(tag) = with(|s| s.child_link[i]) {
+                if libc::WIFEXITED(status) {
+                    linkhttp::render_exited(tag, libc::WEXITSTATUS(status));
+                }
+            }
             if let Some(d) = with(|s| s.child_download[i]) {
                 if shared(d).state.load(SeqCst) != DL_DONE {
                     shared(d).state.store(DL_FAILED, SeqCst);
@@ -3412,17 +3419,19 @@ fn serve_in_child(c: usize, t: &Target) -> ! {
         s.child_response = true;
         s.child_head = t.head;
     });
-    match job {
-        Some(job) => {
-            linkhttp::link_render(c, job);
+    // (a link render's exit status says what it sealed, so the parent gives back the rest of its reserve)
+    let code = match job {
+        Some(job) => linkhttp::render_exit_code(linkhttp::link_render(c, job)),
+        None => {
+            route(t);
+            0
         }
-        None => route(t),
-    }
+    };
     // SAFETY: shutdown of the connection's write side, then _exit, which ends the child at once and
     // runs none of the parent's exit handlers or flushes (PORTING.md, The process model).
     unsafe {
         libc::shutdown(keep, libc::SHUT_WR);
-        libc::_exit(0)
+        libc::_exit(code)
     }
 }
 

@@ -859,6 +859,17 @@ pub(crate) fn session_spent(tag: SessionTag) -> bool {
     with(|l| l.st.session_spent(tag))
 }
 
+/// More of a session's sealing budget, taken once a request authenticated (the listing's); false when the session
+/// had not that much left (it then ends).
+pub(crate) fn session_reserve(tag: SessionTag, bytes: u64) -> bool {
+    with(|l| l.st.session_reserve(tag, bytes))
+}
+
+/// Budget a sealer took and did not seal, given back (a render's).
+pub(crate) fn session_refund(tag: SessionTag, bytes: u64) {
+    with(|l| l.st.session_refund(tag, bytes));
+}
+
 /// Request bytes opened beyond the first record (a PDF body's).
 pub(crate) fn session_opened(tag: SessionTag, bytes: u64) -> bool {
     with(|l| l.st.session_opened(tag, bytes))

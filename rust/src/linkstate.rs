@@ -1068,11 +1068,6 @@ impl LinkState {
         if !self.sessions[i].window.check(n) {
             return Err(REPLAY);
         }
-        if self.sessions[i].k2c_left < reserve {
-            let tag = self.sessions[i].tag;
-            self.end_session(tag);
-            return Err(NO_SESSION);
-        }
         let s = &mut self.sessions[i];
         let mut opener = LinkOpener::request(&s.c2k, n, route);
         let mut plain = Vec::new();
@@ -1081,6 +1076,15 @@ impl LinkState {
             wipe(&mut plain);
             return Err(BAD_RECORD);
         }
+        // (only an authenticated request may end its session for want of bytes: the session id travels in the clear)
+        if s.k2c_left < reserve {
+            wipe(&mut plain);
+            let tag = s.tag;
+            self.end_session(tag);
+            return Err(NO_SESSION);
+        }
+        // (a request's head is padded to 256, 512, 768 or 1024 bytes, section 8.3: any other is no head to use)
+        let padded = plain.len() % HEAD_PAD == 0 && (HEAD_PAD..=REQUEST_HEAD_MAX).contains(&plain.len());
         s.window.mark(n);
         s.last_ms = now;
         s.c2k_left = s.c2k_left.saturating_sub(opener.opened());
@@ -1089,7 +1093,7 @@ impl LinkState {
         let (tag, peer) = (s.tag, s.peer);
         let whole = matches!(r, Ok(Opened::Done));
         let head = match (stream, &r) {
-            (false, Ok(Opened::Done)) | (true, Ok(Opened::More)) => json_object(&plain),
+            (false, Ok(Opened::Done)) | (true, Ok(Opened::More)) if padded => json_object(&plain),
             _ => None,
         };
         wipe(&mut plain);
@@ -1101,6 +1105,14 @@ impl LinkState {
     /// that request's answer is out.
     pub fn session_spent(&self, tag: SessionTag) -> bool {
         self.sessions.iter().find(|s| s.tag == tag).is_some_and(|s| s.window.hi() == u32::MAX || s.c2k_left == 0 || s.k2c_left == 0)
+    }
+
+    /// Gives back what a sealer took of its session's Kindle-to-computer budget and did not seal (a render's, as its
+    /// child reported it, rounded so that never more comes back than went unused).
+    pub fn session_refund(&mut self, tag: SessionTag, bytes: u64) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.tag == tag) {
+            s.k2c_left = s.k2c_left.saturating_add(bytes).min(SESSION_BYTES);
+        }
     }
 
     /// Takes `bytes` more of a session's Kindle-to-computer budget for a sealer made apart (a render's); false when
@@ -1638,6 +1650,34 @@ mod tests {
         assert_eq!(acc.head, None);
         // an unknown session
         assert_eq!(r.st.open_request(&[0; 16], 4, "/link/v2/library", &[], false, 4096, 100_400).err(), Some(NO_SESSION));
+    }
+
+    // Only an authenticated request may end a session for want of bytes (the session id travels in the clear), a head
+    // that is not padded to 256, 512, 768 or 1024 bytes is no head, and what a sealer did not seal comes back.
+    #[test]
+    fn the_budget_is_checked_after_authentication() {
+        let mut r = rig(15);
+        let (id, ltk) = pair(&mut r, &Computer::new(63, "Laptop"), 0, true);
+        let (sid, c2k, k2c) = session(&mut r, &ltk, &id, 1, 100_000);
+        let tag = r.st.peer_session(&id).unwrap();
+        r.st.sessions[0].k2c_left = 1000;
+        let forged = request(&k2c, 1, "/link/v2/page", "{}");
+        assert_eq!(r.st.open_request(&sid, 1, "/link/v2/page", &forged, false, 4096, 100_100).err(), Some(BAD_RECORD));
+        assert!(r.st.session_alive(tag), "a forged request ends nothing");
+        // what a render did not seal comes back
+        r.st.session_refund(tag, 8192);
+        let acc = r.st.open_request(&sid, 1, "/link/v2/page", &request(&c2k, 1, "/link/v2/page", "{}"), false, 4096, 100_200).expect("taken");
+        assert_eq!(acc.head, Some(JObj::default()));
+        // a head not padded: taken (authenticated), no head to use
+        let mut s2 = LinkSealer::request(&c2k, 2, "/link/v2/page");
+        let mut short = Vec::new();
+        s2.last(b"{}", &mut short);
+        let acc = r.st.open_request(&sid, 2, "/link/v2/page", &short, false, 64, 100_300).expect("taken");
+        assert_eq!(acc.head, None);
+        // an authenticated request past the bytes left ends the session
+        r.st.sessions[0].k2c_left = 10;
+        assert_eq!(r.st.open_request(&sid, 3, "/link/v2/page", &request(&c2k, 3, "/link/v2/page", "{}"), false, 4096, 100_400).err(), Some(NO_SESSION));
+        assert!(!r.st.session_alive(tag));
     }
 
     #[test]

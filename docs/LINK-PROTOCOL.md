@@ -623,6 +623,10 @@ mac_sC  = HMAC(K_sc, "grimoire-link/2 computer session" || ths)
   its request counter reaching 2^32 - 1; 2^36 bytes sealed in either direction; `/link/v2/session/end`;
   `/link/v2/unpair`; Grimoire exiting. When a session ends, its keys are erased and everything that belongs to it
   ends as section 6.4 lists.
+- The Kindle reserves an answer's most bytes before it seals it, and gives back what the answer did not seal (a
+  render child says how much as it exits). A request that would pass the bytes left ends its session only once its
+  first record authenticated: the session id travels in the clear, so a request that does not authenticate ends
+  nothing.
 - A live session never by itself keeps the Kindle awake. Only Live view (section 9.7) and an accepted PDF body
   coming in (section 9.6) count as use.
 - After an end, the computer's next sealed request gets `401 no-session` and the computer starts a new session. It
@@ -746,7 +750,8 @@ onwards joined (none, for most operations). Record boundaries in the data carry 
 
 So a request body's wire length is exactly `(20 + head) + (20 x records) + size`, where `records` is
 `ceil(size / 65536)` for `size` data bytes. The padding hides what a head's length would say (a folder path's
-length, a page number's digits).
+length, a page number's digits). The Kindle answers a request whose head is not 256, 512, 768 or 1024 bytes with
+the sealed error `bad-request`.
 
 ### 8.4 Opening a body
 
@@ -873,7 +878,7 @@ Nothing is written on the Kindle before its user says yes, and nothing is import
 3. **Body: `/link/v2/push/body`.** Only after `accepted`, within 30 s. Head `{"transfer": "<id>"}`; data the PDF's
    bytes, exactly `size` of them, starting with `%PDF-`, in records of exactly 65536 bytes but the last (section
    8.3). `Content-Length` must equal `20 + 256 + 20 x ceil(size / 65536) + size` (the head pads to 256 bytes);
-   any other is refused before the body is read. The Kindle opens each record as it comes, at most two records per
+   any other is refused with the sealed error `bad-request` before the rest of the body is read. The Kindle opens each record as it comes, at most two records per
    pass of its main loop so that inking stays smooth, and writes its plaintext into the upload's temporary file
    (Share's rules: one file, made afresh, removed on every way out), so it never holds the body whole. It refuses
    the body (and removes the file) if a record fails, if the data goes past `size`, if it ends short, if it does

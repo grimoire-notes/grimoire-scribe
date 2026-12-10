@@ -811,6 +811,11 @@ impl LinkSealer {
     pub fn sealed(&self) -> u64 {
         self.sealed
     }
+    /// Takes `more` bytes of budget, already taken from its session (the listing's share, known only once the
+    /// request authenticated).
+    pub fn add_budget(&mut self, more: u64) {
+        self.budget = self.budget.saturating_add(more);
+    }
     /// Whether it refused to seal: what it wrote is to be dropped and its connection closed.
     pub fn broken(&self) -> bool {
         self.broken
