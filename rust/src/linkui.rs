@@ -653,6 +653,11 @@ fn question_told(a: &mut App, serial: u32) {
     }
 }
 
+/// The card shows a number: its frame's time is Confirm's (app_ask), and holds back no other answer.
+fn card_number_up(a: &App) -> bool {
+    a.linkui.sheet == Sheet::Card && a.linkui.card.as_ref().is_some_and(|c| c.number.is_some())
+}
+
 /// Whether a contact that came down as `ev` came READY_MS or more after the question's frame reached the panel (the
 /// card's number's, for Confirm): a PDF's or a watch's buttons, and Confirm, take nothing that came down sooner
 /// (sections 5 and 9.6), down to its lift.
@@ -810,7 +815,8 @@ pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
             Sheet::Card => at.is_some_and(|(id, _)| id == H_CONFIRM) && !question_ready_at(a, ev),
             _ => false,
         };
-        a.linkui.swallow = !app_asked_seen(a, ev) || early;
+        // (the card's number is asked for Confirm alone: Cancel is never held back by it)
+        a.linkui.swallow = (!card_number_up(a) && !app_asked_seen(a, ev)) || early;
         a.linkui.down = at;
         return true;
     }
@@ -839,7 +845,7 @@ pub fn linkui_key(a: &mut App, ev: &InEvent) -> bool {
     if a.asleep || !is_open(a) || ev.type_ != InType::Key {
         return false;
     }
-    if !ev.gamepad && (ev.value == ESC || ev.value == BACK) && app_asked_seen(a, ev) {
+    if !ev.gamepad && (ev.value == ESC || ev.value == BACK) && (card_number_up(a) || app_asked_seen(a, ev)) {
         let no = match a.linkui.sheet {
             Sheet::Card => H_CANCEL,
             Sheet::Peers => H_DONE,
