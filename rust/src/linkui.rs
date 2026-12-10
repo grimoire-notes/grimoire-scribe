@@ -132,6 +132,15 @@ pub fn is_open(a: &App) -> bool {
 }
 
 /// For app.rs's tests: a computer's ask to watch is on the screen (`up`), or no sheet is.
+
+/// The toast after Forget or Forget all when the list could not be saved yet: the computers are forgotten now, and
+/// the list is saved again until it takes the change (a restart before that would bring them back).
+fn not_saved_text() -> &'static str {
+    // TRANSLATORS: a toast after Forget or Forget all on Settings > Paired computers when the list could not be saved:
+    // the computers are forgotten now, and Grimoire tries to save the list again.
+    tr("Forgotten, but not saved yet. Grimoire will try again.")
+}
+
 #[cfg(test)]
 pub(crate) fn test_sheet_up(a: &mut App, up: bool) {
     a.linkui.sheet = if up {
@@ -672,9 +681,11 @@ fn act(a: &mut App, id: i32, arg: i32) {
         }
         H_FORGET => {
             let Some(p) = a.linkui.peers.get(arg as usize).cloned() else { return };
-            if link::forget(p.id) {
+            match link::forget(p.id) {
                 // TRANSLATORS: a toast after Forget on Settings > Paired computers; %s is the computer's name.
-                app_toast(a, &cformat!(tr("Forgot %s."), shown_name(&p.name, 40).as_str()), 3000);
+                Some(true) => app_toast(a, &cformat!(tr("Forgot %s."), shown_name(&p.name, 40).as_str()), 3000),
+                Some(false) => app_toast(a, not_saved_text(), 4000),
+                None => {}
             }
             a.linkui.peers = link::peers();
             let per = peers_per_page(a.h);
@@ -683,9 +694,12 @@ fn act(a: &mut App, id: i32, arg: i32) {
         }
         H_FORGET_ALL => show(a, Sheet::ForgetAll),
         H_FORGET_ALL_YES => {
-            link::forget_all();
-            // TRANSLATORS: a toast after Forget all on Settings > Paired computers.
-            app_toast(a, tr("Every paired computer is forgotten."), 3000);
+            if link::forget_all().1 {
+                // TRANSLATORS: a toast after Forget all on Settings > Paired computers.
+                app_toast(a, tr("Every paired computer is forgotten."), 3000);
+            } else {
+                app_toast(a, not_saved_text(), 4000);
+            }
             a.linkui.peers = link::peers();
             a.linkui.page = 0;
             show(a, Sheet::Peers);

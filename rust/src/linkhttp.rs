@@ -501,7 +501,12 @@ fn sealed_route(c: usize, route: &str, acc: Accepted, len: u64, now: u32) -> Lin
                     link::live_token_issued(tag, peer, now);
                     let mut head = String::from("{\"ok\":true,\"state\":\"on\",\"path\":\"/live\",\"name\":");
                     lw::json_str(&mut head, PAIR_COOKIE_NAME);
-                    head.push_str(&format!(",\"value\":\"{tok}\"}}"));
+                    head.push_str(",\"value\":\"");
+                    // (room for the token and the end first: the buffer must not grow once the token is in it, which
+                    // would leave a freed copy of it, and no other buffer holds the token)
+                    head.reserve(tok.len() + 2);
+                    head.push_str(&tok);
+                    head.push_str("\"}");
                     sealed(sealer, &head, &[]);
                     let mut tok = tok.into_bytes();
                     lw::wipe(&mut tok);
@@ -519,9 +524,10 @@ fn sealed_route(c: usize, route: &str, acc: Accepted, len: u64, now: u32) -> Lin
             sealed(sealer, "{\"ok\":true}", &[]);
         }
         "/link/v2/unpair" => {
-            sealed(sealer, "{\"ok\":true}", &[]);
-            // (the answer is sealed and in the out buffer; the session and the pairing end now)
+            // (section 9.8: the Kindle forgets, then answers; the answer still goes out, as httpd closes an ended
+            // session's connections only while they wait, never while they write)
             link::unpair(peer);
+            sealed(sealer, "{\"ok\":true}", &[]);
         }
         "/link/v2/session/end" => {
             sealed(sealer, "{\"ok\":true}", &[]);

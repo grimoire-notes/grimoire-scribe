@@ -34,6 +34,9 @@ pub const SESSION_MAX_MS: u32 = 4 * 3600 * 1000;
 pub const SESSION_BYTES: u64 = 1 << 36;
 /// The last-seen dates are written with the next write the file needs anyway, and at most this often by themselves.
 pub const LAST_SEEN_WRITE_MS: u32 = 3_600_000;
+/// A peers file write that failed is tried again after this long, then twice as long each time, up to the most.
+pub const WRITE_RETRY_FIRST_MS: u32 = 5_000;
+pub const WRITE_RETRY_MAX_MS: u32 = 600_000;
 /// The peers file read at most (section 6.1).
 pub const PEERS_FILE_MAX: usize = 8192;
 /// Find randoms remembered (a repeat is dropped before any HMAC).
@@ -339,6 +342,13 @@ pub struct LinkState {
     finds: VecDeque<[u8; 16]>,
     seen_dirty: bool,
     last_write_ms: Option<u32>,
+    /// a Forget (or Forget all) is in memory but not yet in the file: written again, with backoff, until it is
+    write_pending: bool,
+    /// Forget all of a file that did not read: that file is not used until the new one is written
+    fresh_pending: bool,
+    /// when the last write failed (None after a success), and how long until the next try
+    write_failed_ms: Option<u32>,
+    write_gap_ms: u32,
     /// peers forgotten (or replaced) and sessions ended since link.rs last took them: what they started ends too
     forgotten: Vec<PeerId>,
     ended: Vec<SessionTag>,
@@ -369,6 +379,10 @@ impl LinkState {
             finds: VecDeque::new(),
             seen_dirty: false,
             last_write_ms: None,
+            write_pending: false,
+            fresh_pending: false,
+            write_failed_ms: None,
+            write_gap_ms: WRITE_RETRY_FIRST_MS,
             forgotten: Vec::new(),
             ended: Vec::new(),
             rng,
@@ -444,36 +458,74 @@ impl LinkState {
         !self.storage_bad
     }
 
-    /// The peers file's text for these peers (in the order given) and this device.
-    fn peers_text<'a>(device: &[u8; 16], peers: impl Iterator<Item = &'a Peer>, extra: Option<(&PeerId, &Secret32, &[u8; 16], &str, i64)>) -> Vec<u8> {
-        let mut s = format!("{PEERS_HEAD}\ndevice {}\n", hex(device));
-        let mut line = |id: &PeerId, ltk: &Secret32, dev: &[u8; 16], name: &str, paired: i64, seen: i64| {
-            let mut key = hex(ltk.bytes());
-            s.push_str(&format!("peer {} {} {} {} {} {}\n", hex(&id.0), key, hex(dev), paired, seen, hex(name.as_bytes())));
-            // (the key's hex in this String goes with it: zeroed here, and the file's text by the caller)
-            // SAFETY: zeroing ASCII digits leaves valid UTF-8 (NUL bytes).
-            wipe(unsafe { key.as_bytes_mut() });
-        };
-        for p in peers {
-            line(&p.id, &p.ltk, &p.device, &p.name, p.paired_s, p.last_seen_s);
+    /// The peers file's text for these peers (in the order given) and this device. It is written into one buffer
+    /// sized exactly up front, the keys' digits straight into it: the buffer never grows (which would leave a freed
+    /// copy of the keys before it), and no other buffer ever holds a key's digits. The caller wipes it.
+    fn peers_text<'a>(device: &[u8; 16], peers: impl Iterator<Item = &'a Peer> + Clone, extra: Option<(&PeerId, &Secret32, &[u8; 16], &str, i64)>) -> Vec<u8> {
+        type Line<'b> = (&'b PeerId, &'b Secret32, &'b [u8; 16], &'b str, i64, i64);
+        let lines = || peers.clone().map(|p| (&p.id, &p.ltk, &p.device, p.name.as_str(), p.paired_s, p.last_seen_s)).chain(extra.map(|(id, ltk, dev, name, paired)| (id, ltk, dev, name, paired, 0)));
+        let digits = |n: i64| n.to_string().len();
+        // "peer " id " " key " " device " " paired " " seen " " name "\n"
+        let line_len = |l: &Line| 5 + 32 + 1 + 64 + 1 + 32 + 1 + digits(l.4) + 1 + digits(l.5) + 1 + 2 * l.3.len() + 1;
+        let size = PEERS_HEAD.len() + 1 + 7 + 32 + 1 + lines().map(|l| line_len(&l)).sum::<usize>();
+        let mut out: Vec<u8> = Vec::with_capacity(size);
+        let start = out.as_ptr();
+        out.extend_from_slice(PEERS_HEAD.as_bytes());
+        out.extend_from_slice(b"\ndevice ");
+        push_hex(&mut out, device);
+        out.push(b'\n');
+        for (id, ltk, dev, name, paired, seen) in lines() {
+            out.extend_from_slice(b"peer ");
+            push_hex(&mut out, &id.0);
+            out.push(b' ');
+            push_hex(&mut out, ltk.bytes());
+            out.push(b' ');
+            push_hex(&mut out, dev);
+            out.push(b' ');
+            out.extend_from_slice(paired.to_string().as_bytes());
+            out.push(b' ');
+            out.extend_from_slice(seen.to_string().as_bytes());
+            out.push(b' ');
+            push_hex(&mut out, name.as_bytes());
+            out.push(b'\n');
         }
-        if let Some((id, ltk, dev, name, paired)) = extra {
-            line(id, ltk, dev, name, paired, 0);
-        }
-        s.into_bytes()
+        debug_assert!(out.len() == size && out.as_ptr() == start, "the peers file's buffer grew");
+        out
     }
 
-    /// Writes the file for `keep` peers (those `keep` says yes to) plus `extra`. False when it could not be written.
+    /// Writes the file for `keep` peers (those `keep` says yes to) plus `extra`. False when it could not be written:
+    /// the next try then waits (WRITE_RETRY_FIRST_MS, doubling up to WRITE_RETRY_MAX_MS).
     fn save_with(&mut self, keep: &dyn Fn(&Peer) -> bool, extra: Option<(&PeerId, &Secret32, &[u8; 16], &str, i64)>, now: u32) -> bool {
-        let Some(device) = self.device() else { return false };
-        let mut text = Self::peers_text(&device, self.peers.iter().filter(|p| keep(p)), extra);
-        let ok = (self.saver)(&text);
-        wipe(&mut text);
+        let ok = match self.device() {
+            Some(device) => {
+                let mut text = Self::peers_text(&device, self.peers.iter().filter(|p| keep(p)), extra);
+                let ok = (self.saver)(&text);
+                wipe(&mut text);
+                ok
+            }
+            None => false,
+        };
         if ok {
             self.seen_dirty = false;
+            self.write_pending = false;
+            if std::mem::take(&mut self.fresh_pending) {
+                self.storage_bad = false;
+            }
             self.last_write_ms = Some(now);
+            self.write_failed_ms = None;
+            self.write_gap_ms = WRITE_RETRY_FIRST_MS;
+        } else {
+            if self.write_failed_ms.is_some() {
+                self.write_gap_ms = self.write_gap_ms.saturating_mul(2).min(WRITE_RETRY_MAX_MS);
+            }
+            self.write_failed_ms = Some(now);
         }
         ok
+    }
+
+    /// Whether a Forget is in memory but not yet written to the file.
+    pub fn write_pending(&self) -> bool {
+        self.write_pending
     }
 
     // ---- peers ----
@@ -498,18 +550,17 @@ impl LinkState {
         self.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone())
     }
 
-    /// Forget one: the file rewritten without it, its key gone, its sessions ended (link.rs ends the rest, from
-    /// `take_forgotten`). False when no such peer or the file could not be written (nothing changed then).
-    pub fn forget(&mut self, id: &PeerId, now: u32) -> bool {
+    /// Forget one: its entry and key go from memory and its sessions end at once (link.rs ends the rest, from
+    /// `take_forgotten`), then the file is rewritten without it. None when no such peer; Some(false) when the file
+    /// could not be written: the computer is forgotten all the same, and `tick` writes the file again, with
+    /// backoff, until it takes the change.
+    pub fn forget(&mut self, id: &PeerId, now: u32) -> Option<bool> {
         if !self.peers.iter().any(|p| p.id == *id) {
-            return false;
-        }
-        let gone = *id;
-        if !self.save_with(&|p: &Peer| p.id != gone, None, now) {
-            return false;
+            return None;
         }
         self.drop_peer(id);
-        true
+        self.write_pending = true;
+        Some(self.save_with(&|_: &Peer| true, None, now))
     }
 
     fn drop_peer(&mut self, id: &PeerId) {
@@ -519,20 +570,20 @@ impl LinkState {
         self.forgotten.push(*id);
     }
 
-    /// Forget every computer: a new file with none (which also clears a file that did not read). The number forgotten.
-    pub fn forget_all(&mut self, now: u32) -> usize {
+    /// Forget every computer: all of them go from memory at once, then a new file with none is written (which also
+    /// replaces a file that did not read, once written). The number forgotten, and whether the file took it (when
+    /// not, as for Forget).
+    pub fn forget_all(&mut self, now: u32) -> (usize, bool) {
         if self.storage_bad {
             self.device = None;
+            self.fresh_pending = true;
         }
-        if !self.save_with(&|_: &Peer| false, None, now) {
-            return 0;
-        }
-        self.storage_bad = false;
         let ids: Vec<PeerId> = self.peers.iter().map(|p| p.id).collect();
         for id in &ids {
             self.drop_peer(id);
         }
-        ids.len()
+        self.write_pending = true;
+        (ids.len(), self.save_with(&|_: &Peer| true, None, now))
     }
 
     /// Peers forgotten or replaced since the last call: whatever they started ends.
@@ -597,7 +648,11 @@ impl LinkState {
             self.after = None;
         }
         self.half.retain(|h| since(now, h.made_ms) < HALF_OPEN_MS);
-        if self.seen_dirty && self.last_write_ms.is_none_or(|t| since(now, t) >= LAST_SEEN_WRITE_MS) {
+        // (a write the file needs, a Forget's, or the lazy last-seen one; after a failure, not before its backoff,
+        // and never over a file that did not read unless Forget all replaces it)
+        let due = self.write_failed_ms.is_none_or(|t| since(now, t) >= self.write_gap_ms);
+        let seen_due = self.seen_dirty && self.last_write_ms.is_none_or(|t| since(now, t) >= LAST_SEEN_WRITE_MS);
+        if due && (self.write_pending || seen_due) && (!self.storage_bad || self.fresh_pending) {
             self.save_with(&|_: &Peer| true, None, now);
         }
     }
@@ -660,7 +715,7 @@ impl LinkState {
         let Some(Card { attempt: Attempt::Comparing(x), .. }) = self.card.as_ref() else { return false };
         let (id, dev, name) = (PeerId(x.keys.peer_id), x.id_c, x.name_c.clone());
         let replaced: Vec<PeerId> = self.peers.iter().filter(|p| p.device == dev || p.id == id).map(|p| p.id).collect();
-        let ltk = Secret32::new(*x.keys.link_key.bytes());
+        let ltk = Secret32::copy_of(&x.keys.link_key);
         let keep = |p: &Peer| p.device != dev && p.id != id;
         if self.peers.iter().filter(|p| keep(p)).count() >= PEERS_MAX || !self.save_with(&keep, Some((&id, &ltk, &dev, &name, now_s)), now) {
             self.attempt_end(PairFailure::Storage);
@@ -1151,7 +1206,7 @@ fn parse_peers(text: &[u8]) -> Option<([u8; 16], Vec<PeerLine>)> {
             return None;
         }
         let id = PeerId(unhex::<16>(f[1])?);
-        let ltk = Secret32::new(unhex::<32>(f[2])?);
+        let ltk = Secret32::from_hex(f[2])?;
         let dev = unhex::<16>(f[3])?;
         let (paired, seen) = (date(f[4])?, date(f[5])?);
         if f[6].len() % 2 != 0 || f[6].len() > 2 * NAME_BYTES_MAX {
@@ -1415,8 +1470,75 @@ mod tests {
         assert!(!r.st.storage_ok());
         assert_eq!(r.st.card_open(100_000), Err(PairRefusal::Storage));
         assert_eq!(r.st.peer_count(), 0, "a file that does not read is not used");
-        assert_eq!(r.st.forget_all(100_000), 0);
+        assert_eq!(r.st.forget_all(100_000), (0, true));
         assert!(r.st.storage_ok() && r.st.card_open(100_000).is_ok(), "Forget all writes a new file");
+    }
+
+    // Forget with a file that cannot be written: the computer is forgotten at once all the same (its sessions end,
+    // it cannot start one), the file is written again after its backoff, never on every tick, and once it takes the
+    // change the computer is gone from it too. Forget all of a file that did not read keeps it unused until the new
+    // file is written.
+    #[test]
+    fn forget_holds_when_the_file_cannot_be_written() {
+        let mut r = rig(12);
+        let (id, ltk) = pair(&mut r, &Computer::new(51, "Laptop"), 0, true);
+        let (other, _) = pair(&mut r, &Computer::new(53, "Desk"), 10_000, true);
+        session(&mut r, &ltk, &id, 1, 20_000);
+        let writes = Arc::new(Mutex::new(0u32));
+        *r.fail.lock().unwrap() = true;
+        assert_eq!(r.st.forget(&id, 21_000), Some(false));
+        assert!(!r.st.any_session() && r.st.peer_count() == 1 && r.st.write_pending());
+        assert_eq!(r.st.session_start(&start_msg(&ltk, &id, [9; 32], [2; 32]), 21_100), Err(UNKNOWN_PEER));
+        let w = writes.clone();
+        r.st.saver = Box::new(move |_t: &[u8]| {
+            *w.lock().unwrap() += 1;
+            false
+        });
+        for t in (21_100..21_000 + WRITE_RETRY_FIRST_MS).step_by(100) {
+            r.st.tick(t);
+        }
+        assert_eq!(*writes.lock().unwrap(), 0, "no write before its backoff");
+        r.st.tick(21_000 + WRITE_RETRY_FIRST_MS);
+        assert_eq!(*writes.lock().unwrap(), 1);
+        r.st.tick(21_000 + WRITE_RETRY_FIRST_MS + 100);
+        assert_eq!(*writes.lock().unwrap(), 1, "the next waits twice as long");
+        let f2 = r.file.clone();
+        r.st.saver = Box::new(move |t: &[u8]| {
+            *f2.lock().unwrap() = Some(t.to_vec());
+            true
+        });
+        r.st.tick(21_000 + 3 * WRITE_RETRY_FIRST_MS);
+        assert!(!r.st.write_pending());
+        let text = String::from_utf8(r.file.lock().unwrap().clone().unwrap()).unwrap();
+        assert!(!text.contains(&hex(&id.0)) && text.contains(&hex(&other.0)), "the file took the Forget");
+        // Forget all of a file that did not read
+        r.st.load(Some(b"grimoire-link-peers 2\ndevice 00\n"));
+        r.st.saver = Box::new(|_t: &[u8]| false);
+        assert_eq!(r.st.forget_all(200_000), (0, false));
+        assert!(!r.st.storage_ok(), "still unused: the new file is not written yet");
+        let f3 = r.file.clone();
+        r.st.saver = Box::new(move |t: &[u8]| {
+            *f3.lock().unwrap() = Some(t.to_vec());
+            true
+        });
+        r.st.tick(200_000 + WRITE_RETRY_FIRST_MS);
+        assert!(r.st.storage_ok() && r.st.card_open(205_100).is_ok());
+    }
+
+    // The peers file's text is written into a buffer that never grows (its key digits land only there), and it reads
+    // back as it was written.
+    #[test]
+    fn the_peers_file_is_written_in_one_buffer_and_reads_back() {
+        let mut r = rig(13);
+        let (id, ltk) = pair(&mut r, &Computer::new(55, "Ünïcode name"), 0, true);
+        pair(&mut r, &Computer::new(57, "PC 2"), 10_000, true);
+        let device = r.st.device().unwrap();
+        let text = LinkState::peers_text(&device, r.st.peers.iter(), None);
+        assert_eq!(text.len(), text.capacity(), "sized exactly");
+        let (dev2, lines) = parse_peers(&text).unwrap();
+        assert_eq!(dev2, device);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].0 == id && lines[0].1.bytes() == ltk.bytes() && lines[0].3 == "Ünïcode name");
     }
 
     #[test]
@@ -1529,7 +1651,7 @@ mod tests {
             let a = r.st.session_start(&start_msg(&ltk, &id, [5; 32], [2; 32]), 20_000).unwrap();
             (json_object(a.as_bytes()).unwrap().hex::<16>("sid").unwrap(), ())
         };
-        assert!(r.st.forget(&id, 20_100));
+        assert_eq!(r.st.forget(&id, 20_100), Some(true));
         let m = format!("{{\"sid\":\"{}\",\"mac\":\"{}\"}}", hex(&sid2), hex(&[0u8; 32]));
         assert_eq!(r.st.session_confirm(m.as_bytes(), 20_200, 0), Err(NO_SESSION), "Forget took its half-open session too");
     }
@@ -1561,7 +1683,7 @@ mod tests {
         r.st.end_all_sessions();
         assert!(!r.st.any_session());
         session(&mut r, &ltk, &id, 5, 30_000);
-        assert!(r.st.forget(&id, 30_100));
+        assert_eq!(r.st.forget(&id, 30_100), Some(true));
         assert!(!r.st.any_session() && r.st.peer_count() == 0);
         assert_eq!(r.st.session_start(&start_msg(&ltk, &id, [9; 32], [2; 32]), 30_200), Err(UNKNOWN_PEER));
     }

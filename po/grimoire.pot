@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.4.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-09 09:35-0600\n"
+"POT-Creation-Date: 2026-12-09 21:10-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5174,6 +5174,12 @@ msgstr ""
 #: rust/src/linkui.rs
 #, c-format
 msgid "Last seen %s"
+msgstr ""
+
+#. TRANSLATORS: a toast after Forget or Forget all on Settings > Paired computers when the list could not be saved:
+#. the computers are forgotten now, and Grimoire tries to save the list again.
+#: rust/src/linkui.rs
+msgid "Forgotten, but not saved yet. Grimoire will try again."
 msgstr ""
 
 #. TRANSLATORS: the pairing card after Cancel on the Kindle.

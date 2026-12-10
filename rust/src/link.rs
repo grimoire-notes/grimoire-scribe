@@ -243,15 +243,26 @@ fn now_s() -> i64 {
 }
 
 fn new_state() -> LinkState {
+    // (a failing write is said once, until one succeeds: linkstate tries again with backoff)
+    let mut said = false;
     let mut st = LinkState::new(
         Box::new(crate::util::random_fill),
-        Box::new(|text: &[u8]| match crate::userfonts::own_state_folder("link", true) {
-            Some(Ok(dir)) => crate::userfonts::own_file_write(&dir, PEERS_FILE, text),
-            Some(Err(why)) => {
-                qlog!("link: the peers cannot be kept: Grimoire's own folder %s", why);
-                false
+        Box::new(move |text: &[u8]| {
+            let ok = match crate::userfonts::own_state_folder("link", true) {
+                Some(Ok(dir)) => crate::userfonts::own_file_write(&dir, PEERS_FILE, text),
+                Some(Err(why)) => {
+                    if !said {
+                        qlog!("link: the peers cannot be kept: Grimoire's own folder %s", why);
+                    }
+                    false
+                }
+                None => false,
+            };
+            if !ok && !said {
+                qlog!("link: the peers file could not be written; it is tried again");
             }
-            None => false,
+            said = !ok;
+            ok
         }),
     );
     st.set_name(sys_device_name());
@@ -289,9 +300,12 @@ fn with<R>(f: impl FnOnce(&mut Link) -> R) -> R {
 }
 
 /// Reads the peers once: core dumps off first, the 2.4 link's files deleted (section 6.6), then the file read
-/// whole or not at all.
+/// whole or not at all. Only a missing file is no peers: one that is not Grimoire's own (owner, mode, a link), too
+/// long, or does not read is not used, and nothing pairs until Forget all.
 fn load(l: &mut Link) {
     cores_off();
+    // (the folder pre-2.4 builds kept on the storage goes whatever this build's own folder is)
+    l.dropped_old = drop_old_storage();
     let Some(dir) = crate::userfonts::own_state_folder("link", true) else {
         l.available = false;
         return;
@@ -301,24 +315,28 @@ fn load(l: &mut Link) {
         l.st.storage_refused();
         return;
     };
-    l.dropped_old = drop_old(&dir);
-    let mut text = crate::userfonts::own_file_read(&dir, PEERS_FILE, crate::linkstate::PEERS_FILE_MAX + 1);
-    l.st.load(text.as_deref());
-    if let Some(t) = text.as_mut() {
-        crate::linkwire::wipe(t);
+    l.dropped_old |= drop_old(&dir);
+    match crate::userfonts::own_file_read(&dir, PEERS_FILE, crate::linkstate::PEERS_FILE_MAX) {
+        Ok(None) => l.st.load(None),
+        Ok(Some(mut text)) => {
+            l.st.load(Some(&text));
+            crate::linkwire::wipe(&mut text);
+        }
+        Err(()) => l.st.storage_refused(),
+    }
+    if l.dropped_old {
+        qlog!("link: the 2.4 link's keys were deleted; computers paired before pair again");
     }
     if !l.st.storage_ok() {
         qlog!("link: the peers file is not Grimoire's own or does not read; nothing pairs until Forget all");
     }
 }
 
-/// The 2.4 link's key file (and its temporary file) in this folder, and the folder `<data root>/.link` that builds
-/// before 2.4 kept on the storage, are overwritten with zeros and deleted: their pairings are not carried over, and
-/// the computers pair again. True when there was one.
+/// The 2.4 link's key file (and its temporary file) in this folder is overwritten with zeros and deleted: its
+/// pairings are not carried over, and the computers pair again. True when there was one.
 fn drop_old(dir: &std::os::fd::OwnedFd) -> bool {
     use std::io::Write;
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
     let mut dropped = false;
     for name in OLD_FILES {
         let Ok(c) = std::ffi::CString::new(name) else { continue };
@@ -339,6 +357,15 @@ fn drop_old(dir: &std::os::fd::OwnedFd) -> bool {
         // SAFETY: unlinkat on the folder's descriptor with a NUL-terminated name.
         dropped |= unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) } == 0;
     }
+    dropped
+}
+
+/// The folder `<data root>/.link` that builds before 2.4 kept on the storage: its files overwritten with zeros, then
+/// it and they deleted. True when there was one of its files.
+fn drop_old_storage() -> bool {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut dropped = false;
     let old = format!("{}/.link", crate::store::store_root());
     if let Ok(meta) = std::fs::symlink_metadata(&old) {
         if meta.is_dir() {
@@ -355,9 +382,6 @@ fn drop_old(dir: &std::os::fd::OwnedFd) -> bool {
             }
             let _ = std::fs::remove_dir(&old);
         }
-    }
-    if dropped {
-        qlog!("link: the 2.4 link's keys were deleted; computers paired before pair again");
     }
     dropped
 }
@@ -523,21 +547,24 @@ pub fn peers() -> Vec<PeerInfo> {
     with(|l| if l.available { l.st.peers() } else { Vec::new() })
 }
 
-/// Forget one: its entry and key go, and everything of section 6.4 ends now. False when no such peer (or the file
-/// could not be written, in which case nothing changed).
-pub fn forget(id: PeerId) -> bool {
-    let ok = with(|l| l.st.forget(&id, l.now));
-    if ok {
-        qlog!("link: a paired computer was forgotten");
+/// Forget one: its entry and key go, and everything of section 6.4 ends now. None when no such peer; Some(false)
+/// when the peers file could not be written yet (the computer is forgotten all the same, and the file is written
+/// again until it takes the change).
+pub fn forget(id: PeerId) -> Option<bool> {
+    let r = with(|l| l.st.forget(&id, l.now));
+    match r {
+        Some(true) => qlog!("link: a paired computer was forgotten"),
+        Some(false) => qlog!("link: a paired computer was forgotten; the peers file is written again until it takes it"),
+        None => {}
     }
-    ok
+    r
 }
 
-/// Forget every computer; the number forgotten.
-pub fn forget_all() -> usize {
-    let n = with(|l| l.st.forget_all(l.now));
-    qlog!("link: %d paired computer(s) forgotten", n as i32);
-    n
+/// Forget every computer: the number forgotten, and whether the peers file took it (as for Forget when not).
+pub fn forget_all() -> (usize, bool) {
+    let (n, saved) = with(|l| l.st.forget_all(l.now));
+    qlog!("link: %d paired computer(s) forgotten%s", n as i32, if saved { "" } else { "; the peers file is written again until it takes it" });
+    (n, saved)
 }
 
 /// Whether any session is live: the small link mark of section 6.3.
@@ -860,9 +887,9 @@ pub(crate) fn tick(now: u32, busy: &[SessionTag]) {
     });
 }
 
-/// Unpair from the computer: Forget for that peer, after its answer is out.
+/// Unpair from the computer: Forget for that peer (section 9.8: the Kindle forgets, then answers).
 pub(crate) fn unpair(peer: PeerId) {
-    if forget(peer) {
+    if forget(peer).is_some() {
         qlog!("link: a computer unpaired itself");
     }
 }
@@ -1651,7 +1678,7 @@ mod tests {
         let q = live_question(50_000).unwrap();
         assert!(live_answer(q.serial, true, 51_000));
         live_token_issued(ta, pa, 51_100);
-        assert!(forget(pa));
+        assert_eq!(forget(pa), Some(true));
         assert!(link_watcher().is_none() && !session_alive(ta));
     }
 

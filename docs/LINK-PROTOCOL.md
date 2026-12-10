@@ -473,7 +473,9 @@ match of the numbers authenticates them too.
   (`openat`, `renameat`, `fsync` of the folder). A write first removes a temporary file a crash may have left,
   then makes a new one with `O_CREAT | O_EXCL | O_NOFOLLOW` and mode 0600, writes it, `fsync`s it, renames it over
   the old one, and `fsync`s the folder. A read takes at most 8 KiB. A file whose mode or owner is wrong, or that
-  does not read, is not used (the link reports it and pairs nothing until it is fixed or forgotten all).
+  does not read, is not used (the link reports it and pairs nothing until it is fixed or forgotten all). A write
+  that fails is tried again 5 s later, then after twice as long each time, at most 10 minutes apart, until one
+  succeeds.
 - Format (internal, this side only):
 
 ```
@@ -512,8 +514,11 @@ a small link mark where the user sees it outside Settings, so that a session nob
   ends everything that belongs to that peer: its half-open session, its live session, its Live view token and
   every viewer connected with it, its queued and running renders, its held events answer, and any PDF it offered,
   that was accepted, or that is coming in (the partial file removed). Their connections close and their children
-  stop.
-- **Forget all** does the same for every peer.
+  stop. If the file cannot be written, the peer is forgotten in memory all the same (nothing of it can start
+  again), the Kindle says the list is not saved yet, and the write is tried again as section 6.1 says; a restart
+  before it succeeds brings the entry back.
+- **Forget all** does the same for every peer. It also replaces a file that did not read, which stays unused until
+  the new one is written.
 - **The row going off** ends every session and half-open session with all of the above, closes the pairing card
   (the attempt ends as `off`) and any PDF or Live view question, stops discovery and finds, and makes every link
   route answer `403 off`. **It keeps the keys**: turning the row on again lets paired computers start sessions
@@ -1261,11 +1266,11 @@ pub struct PeerInfo {
 
 /// The paired computers, oldest pairing first.
 pub fn peers() -> Vec<PeerInfo>;
-/// Forget one: its entry and key go, and everything of section 6.4 ends now. False when no such peer (or the
-/// file could not be written, in which case nothing changed).
-pub fn forget(id: PeerId) -> bool;
-/// Forget every computer; the number forgotten.
-pub fn forget_all() -> usize;
+/// Forget one: its entry and key go, and everything of section 6.4 ends now. None when no such peer; else whether
+/// the file took it (false: forgotten in memory, written again with backoff, section 6.4).
+pub fn forget(id: PeerId) -> Option<bool>;
+/// Forget every computer: the number forgotten, and whether the file took it.
+pub fn forget_all() -> (usize, bool);
 /// Whether any session is live: the small link mark of section 6.3.
 pub fn link_active() -> bool;
 

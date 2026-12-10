@@ -4833,7 +4833,7 @@ mod tests {
         with(|s| s.link_live.as_mut().expect("issued").ip = Ipv4Addr::LOCALHOST);
         link_sessions_check(false);
         assert_eq!(scopes(&tok), PAIR_LIVE, "its session lives");
-        assert!(crate::link::forget(peer));
+        assert_eq!(crate::link::forget(peer), Some(true));
         link_sessions_check(false);
         assert_eq!(scopes(&tok), 0, "its computer forgotten");
         assert_eq!(scopes(&shared), PAIR_LIVE);
