@@ -1145,7 +1145,8 @@ mod tests {
 
     // A failed child's line says why: the signal that ended it (an abort, as an allocation over the cap makes, is
     // 6), else its exit status, else why its end was not seen. (wait(2)'s statuses, as Linux and macOS both encode
-    // them: a signal in the low seven bits, an exit status in the next byte.)
+    // them: a signal in the low seven bits, an exit status in the next byte. No child is forked for it: every fork in
+    // rust/src is listed with what its child does, test_sec_invariants.rs.)
     #[test]
     fn a_failed_child_says_why() {
         assert_eq!(end_reason(true, libc::SIGABRT, 0), "signal 6");
@@ -1153,19 +1154,6 @@ mod tests {
         assert_eq!(end_reason(true, 1 << 8, 0), "exit 1");
         assert_eq!(end_reason(true, 4 << 8, 0), "exit 4");
         assert_eq!(end_reason(false, 0, libc::ECHILD), format!("its end was not seen: {}", strerror(libc::ECHILD)));
-        // and a real one: a child killed as the kernel's OOM killer would (SIGKILL, which no handler takes and which
-        // leaves no crash report behind on a Mac)
-        // SAFETY: the child calls only getpid, kill and _exit, all async-signal-safe; the parent waits for it.
-        let pid = unsafe { libc::fork() };
-        if pid == 0 {
-            unsafe {
-                libc::kill(libc::getpid(), libc::SIGKILL);
-                libc::_exit(0);
-            }
-        }
-        let mut st = 0;
-        assert_eq!(unsafe { libc::waitpid(pid, &mut st, 0) }, pid);
-        assert_eq!(end_reason(true, st, 0), "signal 9");
     }
 
     fn queued(id: &str, path: &str, notify: bool) -> Job {
