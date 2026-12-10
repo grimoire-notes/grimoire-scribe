@@ -209,10 +209,10 @@
   no longer taken for the touch screen. grimoire.log notes each pairing and how it ended, and each input device
   Grimoire turns down.
 - **Large Kindle notebooks import** (#467). A Kindle notebook of 98 MB and 185 pages failed to import on the Kindle:
-  the import held the file several times over and every page's ink at once, over five times the file, more than an
-  import may take there, and ended without a line in grimoire.log. It now holds the file once and reads and writes
+  the import held the file several times over and every page's ink at once, over five times the file, so the Kindle
+  ran out of memory and ended it, without a line in grimoire.log. It now holds the file once and reads and writes
   one page at a time (about 1.3 times the file for that notebook), with the same pages and ink as before. A
-  background job that fails says how it ended: `bg: import pid N FAILED (signal 6)`, or `(exit 1)`. A notebook that
+  background job that fails says how it ended: `bg: import pid N FAILED (signal 9)`, or `(exit 1)`. A notebook that
   failed this way waits in `grimoire/import/` until its `nbk` changes: delete its folder there and tap Import Kindle
   notebooks again.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
