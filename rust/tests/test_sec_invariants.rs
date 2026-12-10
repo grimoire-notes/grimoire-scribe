@@ -847,18 +847,24 @@ fn a_font_added_from_a_file_is_told_as_it_is() {
     // and the longest name a copy may have there, which is what the scan takes of a font's path
     beside(&mut fails, DESIGN, "`USERFONT_REL_MAX`", &format!("{} bytes", grimoire::userfonts::USERFONT_REL_MAX));
     stands_on(&mut fails, DESIGN, "so it is refused as \"Path too long.\"", BGWORK_COPY, "CopyTo::Fonts => crate::userfonts::USERFONT_REL_MAX.min(FS_NAME_MAX),");
-    // the Kindle's fonts folder: a write is allowed only inside Grimoire's own folders. A rename or a delete asks
-    // write_zone (the allow-list, inside Grimoire's folder only), which asks zone_of (writable only below Grimoire's
-    // own folder, never at the storage's root): both held whole. The copy job writes only into Grimoire's folder of
+    // the Kindle's fonts folder: a write is allowed only inside Grimoire's own folders and (2.4, issue #484) inside the
+    // Kindle's documents folder. A rename or a delete asks write_zone (the allow-list): own_zone, inside Grimoire's
+    // folder only, which asks zone_of (writable only below Grimoire's own folder, never at the storage's root), and
+    // documents_zone, below `documents` at the storage's root only (never `fonts`, nor `documents` itself): all held
+    // whole. The copy job writes only into Grimoire's folder of
     // its kind, and only where zone_of says writable. (is_system, which zone_of asks of a name at the root, can only
     // refuse it, never make it writable, so it is not held.) part_refused, the names zone_of refuses in any folder
     // (2.4, issue #403, taken out of zone_of for the sticker library), is held whole with it.
     const ZONE_OF: &str = r#"fn zone_of(grimoire: Option<&StoragePath>, p: &StoragePath, pick: bool) -> FsZone { let comps: Vec<&[u8]> = p.components().collect(); if comps.iter().any(|n| part_refused(n)) { return FsZone::Refused; } if comps.first().is_some_and(|n| is_system(n)) { return FsZone::Refused; } if let Some(g) = grimoire { let gc: Vec<&[u8]> = g.components().collect(); if !gc.is_empty() && comps.len() > gc.len() && gc.iter().zip(&comps).all(|(a, b)| eq_nocase(a, b)) { let n = comps[gc.len()]; if OWN_REFUSED.iter().any(|s| eq_nocase(n, s)) || (pick && OWN_NOT_PICKED.iter().any(|s| eq_nocase(n, s))) { return FsZone::Refused; } if OWN_WRITABLE.iter().any(|s| eq_nocase(n, s)) { return FsZone::Writable; } if comps.len() == gc.len() + 1 && n.len() >= 4 && eq_nocase(&n[n.len() - 4..], b".ini") { return FsZone::Refused; } } } FsZone::ReadOnly }"#;
-    const WRITE_ZONE: &str = r#"fn write_zone(&self, p: &StoragePath) -> Option<&'static str> { let g = self.grimoire.as_ref()?; if zone_of(Some(g), p, false) != FsZone::Writable { return None; } let gl = g.components().count(); let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < gl + 2 || (comps.len() == gl + 2 && eq_nocase(comps[gl], b"import") && eq_nocase(comps[gl + 1], b"done")) { return None; } ["import", "templates", "photos", "fonts", "stickers", "notes"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes())) }"#;
+    const WRITE_ZONE: &str = r#"fn write_zone(&self, p: &StoragePath) -> Option<&'static str> { self.own_zone(p).or_else(|| self.documents_zone(p)) }"#;
+    const OWN_ZONE: &str = r#"fn own_zone(&self, p: &StoragePath) -> Option<&'static str> { let g = self.grimoire.as_ref()?; if zone_of(Some(g), p, false) != FsZone::Writable { return None; } let gl = g.components().count(); let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < gl + 2 || (comps.len() == gl + 2 && eq_nocase(comps[gl], b"import") && eq_nocase(comps[gl + 1], b"done")) { return None; } ["import", "templates", "photos", "fonts", "stickers", "notes"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes())) }"#;
+    const DOCUMENTS_ZONE: &str = r#"fn documents_zone(&self, p: &StoragePath) -> Option<&'static str> { if zone_of(self.grimoire.as_ref(), p, false) == FsZone::Refused { return None; } let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < 2 || !eq_nocase(comps[0], DOCUMENTS) || (comps.len() == 2 && KINDLE_KEPT.iter().any(|k| eq_nocase(comps[1], k))) { return None; } if let Some(g) = self.grimoire.as_ref() { let gc: Vec<&[u8]> = g.components().collect(); if !gc.is_empty() && comps.len() >= gc.len() && gc.iter().zip(&comps).all(|(a, b)| eq_nocase(a, b)) { return None; } } Some("documents") }"#;
     const PART_REFUSED: &str = r#"pub(crate) fn part_refused(n: &[u8]) -> bool { n.first() == Some(&b'.') || matches!(n.last(), Some(b'.' | b' ')) || (n.len() >= 4 && eq_nocase(&n[n.len() - 4..], b".sdr")) }"#;
-    let read_only = "**The Kindle's fonts folder is read only**, as every folder outside Grimoire's own is";
+    let read_only = "**The Kindle's fonts folder is read only**, as every folder outside Grimoire's own and the Kindle's documents is";
     told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn zone_of(", ZONE_OF);
     told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn write_zone(", WRITE_ZONE);
+    told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn own_zone(", OWN_ZONE);
+    told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn documents_zone(", DOCUMENTS_ZONE);
     told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "pub(crate) fn part_refused(", PART_REFUSED);
     told_on(&mut fails, DESIGN, read_only, BGWORK_COPY, r#"let dest = g.join(to.folder().as_bytes()).ok_or("a path too long")?;"#);
     told_on(&mut fails, DESIGN, read_only, BGWORK_COPY, r#"if st.zone(&dest.join(name).ok_or_else(|| long("a path too long"))?, false) != FsZone::Writable {"#);

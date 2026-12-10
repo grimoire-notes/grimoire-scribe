@@ -3831,7 +3831,8 @@ A font file from anywhere on the Kindle, its own fonts folder too, is copied int
   Restore alone). The card's file is checked again first ("File changed. Try again."). A copy that went in says
   "Copied to Fonts." unless the Font sheet is in front, in the Library or over a notebook's page
   (`library_sheet_folder`), which shows it.
-- **The Kindle's fonts folder is read only**, as every folder outside Grimoire's own is (`fsview`'s zones): a
+- **The Kindle's fonts folder is read only**, as every folder outside Grimoire's own and the Kindle's documents is
+  (`fsview`'s zones; documents since 2.4, issue #484, what is inside it only): a
   font's card there is Add to fonts and Cancel, with no Rename and no Delete, and the storage layer refuses a
   rename, a delete or any write there whatever a card would offer. Grimoire writes nothing into it, not even a
   mark or a cache: what the check keeps is kept for `grimoire/fonts`.
