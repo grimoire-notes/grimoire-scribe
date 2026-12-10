@@ -5,8 +5,9 @@
 # One finger swiped sideways across the Library's cards turns their page (2.4, issue #440): left the next page, right
 # the previous one, as the arrows turn it. Past the last page, and before the first, nothing happens and nothing is
 # refreshed. A short, slow or diagonal stroke, the pen and two fingers turn nothing; a swipe that begins and ends on
-# one card does not open it, and a tap still does. Upright, two rows of four (three pages of the 20 cards); sideways,
-# one row of five (four pages).
+# one card does not open it, and a tap still does. A cover shows no pressed look at the touch (issue #469): nothing is
+# refreshed until a tap opens it or a hold opens its menu. Upright, two rows of four (three pages of the 20 cards);
+# sideways, one row of five (four pages).
 wait 300
 expect library.items is 20
 expect library.pages is 3
@@ -25,6 +26,13 @@ wait 3600
 expect library.ui_at.1500.1800 is
 expect display.presents not -1
 fpath 1500 1800 600 1800 200
+wait 300
+expect library.page is 3
+expect display.presents is
+# and from a card: its cover shows no pressed look at the touch (issue #469), so again nothing is refreshed
+expect library.ui_at.1500.1000 is card.20
+expect display.presents not -1
+fpath 1500 1000 600 1000 200
 wait 300
 expect library.page is 3
 expect display.presents is
@@ -59,8 +67,29 @@ wait 300
 expect library.page is 1
 expect screen is library
 expect library.sheet is none
-# a tap still opens a card
-tap library card.1
+# a finger down on a cover: no pressed look and nothing refreshed while it is down (issue #469); held still, the
+# card's menu, as before
+expect library.ui_at.1500.1000 is card.4
+expect display.presents not -1
+touch down 1500 1000
+wait 300
+expect display.presents is
+expect library.sheet is none
+wait 400
+expect library.sheet is more
+touch up 1500 1000
+wait 300
+expect library.sheet is more
+tap library done
+wait 300
+expect library.sheet is none
+# a tap still opens a card: nothing is refreshed at its touch, the notebook at its lift
+expect display.presents not -1
+touch down library card.1
+wait 300
+expect display.presents is
+expect screen is library
+touch up library card.1
 wait 300
 expect screen is editor
 pentap panel library

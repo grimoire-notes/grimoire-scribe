@@ -620,7 +620,8 @@ pub struct LibraryState {
 
     hits: HitList,
     press: Press,
-    /// The hit the finger went down on (the C's pressed, which points at its pressed_copy).
+    /// The hit the finger went down on (the C's pressed, which points at its pressed_copy), shown pressed until the
+    /// lift unless it is a card's cover (press_shows).
     pressed: Option<Hit>,
     /// when the finger went down on it (a Buttons row held HOLD_MS: forget_row)
     pressed_at: u32,
@@ -11039,7 +11040,7 @@ fn files_event(a: &mut App, ev: &InEvent) {
     if files_swipe(a, ph, ev) {
         return;
     }
-    let r = with_files(a, |b, a| b.pointer(a, ph, ev));
+    let r = with_files(a, |b, a| b.pointer(a, ph, ev, true));
     files_result(a, r);
 }
 
@@ -11120,6 +11121,20 @@ fn library_gesture_action(a: &mut App, action: i32) {
 // notebook where the place has that action (the Library: the Graph, Files, home; Files: Files and home, as their
 // gestures do), and nothing where it has not; a swipe bound to nothing is no swipe here either, and its lift is the
 // tap or the nothing it always was. A swipe that was taken lets go of the card or row it began on, untapped.
+//
+// A cover, and a row in Files (browser.rs, Browser::pointer's `swipes`), shows no pressed look at its touch (2.4, issue
+// #469). The owner: "I do not think there should be a visible press highlight - it's visually disruptive and
+// frustrating to activate if you intend to swipe after your tap - it can just be silent there like it is when one
+// finger pressing in pages view for example." The look comes at the touch, before anyone knows whether the finger taps
+// or swipes, so every swipe flashed the cover it began on. The cover is quiet instead, for the pen as for a finger, as
+// a page's tile in the Pages view is (pagesview.rs): its tap opens it and its hold opens its menu, each drawing what
+// follows. The card's "...", the arrows, the chips and the + button keep their look.
+
+/// Whether a press on `h` shows the pressed look (app_press_feedback) from its touch to its lift: all but a card's
+/// cover (issue #469, above).
+fn press_shows(h: &Hit) -> bool {
+    h.id != H_CARD
+}
 
 /// The action a finger's swipe has on a paged list: gestures.ini's for one finger that way, as in a notebook (whose
 /// built-ins are Next page to the left and Previous page to the right). SHORTCUT_NONE with gestures off, for a swipe
@@ -11151,8 +11166,9 @@ fn library_swipe(a: &mut App, ph: i32, ev: &InEvent) -> bool {
     if action == SHORTCUT_NONE {
         return false;
     }
-    // (the card it began on is let go, as a lift away from it is)
-    if let Some(h) = lib(a).pressed.take() {
+    // (the card it began on is let go, as a lift away from it is; its cover showed no pressed look, but a press on
+    // a card's "..." did)
+    if let Some(h) = lib(a).pressed.take().filter(press_shows) {
         canvas_invert(&mut a.screen, h.r);
         app_invalidate(a, h.r, RefreshMode::Ui);
     }
@@ -12062,14 +12078,18 @@ fn library_event_in(a: &mut App, ev: &InEvent) {
         s.pressed = None;
         if let Some(h) = h {
             s.pressed = Some(h);
-            app_press_feedback(a, h.r);
+            if press_shows(&h) {
+                app_press_feedback(a, h.r);
+            }
         }
     } else if ph == 1 {
         press_move(&mut lib(a).press, ev.x, ev.y);
     } else if let Some(h) = lib(a).pressed {
         lib(a).pressed = None;
-        canvas_invert(&mut a.screen, h.r); // undo the pressed look
-        app_invalidate(a, h.r, RefreshMode::Ui);
+        if press_shows(&h) {
+            canvas_invert(&mut a.screen, h.r); // undo the pressed look
+            app_invalidate(a, h.r, RefreshMode::Ui);
+        }
         let s = lib(a);
         press_move(&mut s.press, ev.x, ev.y);
         if press_is_tap(&s.press, h.r) || rect_contains(h.r, ev.x as i32, ev.y as i32) {
@@ -12284,7 +12304,7 @@ pub fn library_tick(a: &mut App, now: u32) {
         }
     }
     // A card held still (HOLD_MS, 2.2): its menu, as its "..." opens it; the lift after it does nothing (nothing is
-    // pressed any more, and the menu's drawing took the pressed look away).
+    // pressed any more, and the cover showed no pressed look: press_shows).
     let on_library = a.scr == ScreenId::Library;
     let s = lib(a);
     if on_library
@@ -14752,6 +14772,77 @@ mod tests {
             lib(&mut a).modal = Modal::None;
             redraw(&mut a, RefreshMode::Ui);
         }
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // A card's cover shows no pressed look at its touch (2.4, issue #469): a finger that lands on it may yet swipe the
+    // page, and the look flashed the cover every swipe began on. Nothing is drawn at the down, for a finger or the pen,
+    // nor at a lift away from it; held still, its menu opens; tapped, it opens. The card's "..." keeps its look.
+    #[test]
+    fn a_cover_shows_no_pressed_look_at_its_touch() {
+        let root = std::env::temp_dir().join(format!("grimoire-cover-quiet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        for (name, folder) in [("A", ""), ("B", "School")] {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_create(name, folder, PAPER_BLANK, &mut nb), 0);
+        }
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        redraw(&mut a, RefreshMode::Ui);
+        let rest = a.screen.px.clone();
+        let hit = |a: &mut App, id: i32, idx: i32| lib(a).hits.h.iter().find(|h| h.id == id && h.arg == idx).map(|h| h.r).expect("drawn");
+        let mid = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
+        let ev = |type_: InType, (x, y): (i32, i32), t_ms: u32| InEvent { type_, x: x as f32, y: y as f32, t_ms, ..Default::default() };
+        let folder = lib(&mut a).items.iter().position(|it| it.is_folder).expect("the folder's card") as i32;
+        let book = lib(&mut a).items.iter().position(|it| !it.is_folder && !it.is_files).expect("A's card") as i32;
+        // a finger on A's cover, lifted away from it: nothing drawn at either end, nothing opened
+        a.dirty = RECT_EMPTY;
+        let cover = hit(&mut a, H_CARD, book);
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 1000));
+        assert!(lib(&mut a).pressed.is_some_and(|h| h.id == H_CARD), "the cover is pressed");
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty), "no look at the touch: {:?}", a.dirty);
+        library_event(&mut a, &ev(InType::TouchMove, (900, 60), 1100));
+        library_event(&mut a, &ev(InType::TouchUp, (900, 60), 1150));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty), "nothing to take off at the lift: {:?}", a.dirty);
+        assert_eq!((a.scr, lib(&mut a).modal), (ScreenId::Library, Modal::None));
+        // the pen: the same
+        library_event(&mut a, &ev(InType::PenDown, mid(cover), 3000));
+        assert!(lib(&mut a).pressed.is_some() && a.screen.px == rest && rect_is_empty(a.dirty), "the pen's touch");
+        library_event(&mut a, &ev(InType::PenMove, (900, 60), 3100));
+        library_event(&mut a, &ev(InType::PenUp, (900, 60), 3150));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty));
+        // held still: its menu, as before
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 5000));
+        assert!(a.screen.px == rest);
+        let at = lib(&mut a).pressed_at;
+        library_tick(&mut a, at.wrapping_add(HOLD_MS + 5));
+        assert_eq!((lib(&mut a).modal, lib(&mut a).target), (Modal::More, book), "held: its menu");
+        library_event(&mut a, &ev(InType::TouchUp, mid(cover), 5700));
+        assert_eq!(lib(&mut a).modal, Modal::More, "the lift after the hold does nothing");
+        lib(&mut a).modal = Modal::None;
+        redraw(&mut a, RefreshMode::Ui);
+        assert!(a.screen.px == rest);
+        // the card's "...": pressed, it shows the look, and the lift away takes it off
+        a.dirty = RECT_EMPTY;
+        let more = hit(&mut a, H_CARD_MORE, book);
+        library_event(&mut a, &ev(InType::TouchDown, mid(more), 7000));
+        assert!(a.screen.px != rest, "the \"...\" keeps its look");
+        library_event(&mut a, &ev(InType::TouchMove, (900, 60), 7100));
+        library_event(&mut a, &ev(InType::TouchUp, (900, 60), 7150));
+        assert!(a.screen.px == rest && a.dirty == more, "taken off at the lift: {:?}", a.dirty);
+        // tapped: the folder's cover opens it
+        a.dirty = RECT_EMPTY;
+        let cover = hit(&mut a, H_CARD, folder);
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 9000));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty));
+        library_event(&mut a, &ev(InType::TouchUp, mid(cover), 9080));
+        assert_eq!(probe(&mut a, "folder"), "School", "tapped open");
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
