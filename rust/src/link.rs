@@ -1435,7 +1435,7 @@ fn sim_sealed(name: &str, route: &str, head: &str) -> Option<String> {
     let h = acc.head?;
     let answer = match route {
         "/link/v2/push/offer" => {
-            let name = crate::upload::upload_name(h.str("name").map(str::as_bytes));
+            let name = crate::upload::link_upload_name(h.str("name").unwrap_or(""));
             let size = h.int("size", u64::MAX)?;
             match push_offer(acc.tag, acc.peer, name, size, false, false, true, now_ms()) {
                 Ok(id) => sim(|n| {

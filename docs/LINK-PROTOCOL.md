@@ -873,10 +873,11 @@ Nothing is written on the Kindle before its user says yes, and nothing is import
    5 s after the last one ended however it ended, and refuses `too-large` and `no-room` (the storage would keep
    less than its floor). Otherwise it shows a question, answers `{"ok": true, "transfer": "<32 hex>", "state":
    "asking"}`, and keeps the question up for at most 120 s. The question names the computer by its name from the
-   peer list (not from the request), and shows the PDF's name (cleaned as Share's uploads are,
-   `upload::upload_name`) and size, with Import and Decline. Its buttons take input only about 1 s after it
-   appears (counted from when its frame reached the screen; a contact that came down sooner answers nothing, down
-   to its lift), and Import is not placed where the question appears under the pen.
+   peer list (not from the request), and shows the PDF's name (cleaned as Share's uploads are, but never
+   percent-decoded, as it is JSON text: `upload::link_upload_name`) and size, with Import and Decline. Its buttons
+   take input only about 1 s after it appears (counted from when its frame reached the screen; a contact that came
+   down sooner answers nothing, down to its lift), and Import is not placed where the question appears under the
+   pen.
 2. **Status: `/link/v2/push/status`.** Head `{"transfer": "<id>"}`. Answer `{"ok": true, "state": "asking" |
    "accepted" | "declined" | "expired" | "cancelled" | "done" | "failed"}`. The computer asks every 1 s while the
    state is `asking`, and shows that it is waiting for the Kindle, with a Cancel.

@@ -46,6 +46,12 @@ pub fn upload_name(raw: Option<&[u8]>) -> String {
     raw.and_then(percent_decoded).and_then(|n| cleaned(&n)).unwrap_or_else(|| UPLOAD_FALLBACK.to_string())
 }
 
+/// The name of a PDF a paired computer offers (section 9.6 of docs/LINK-PROTOCOL.md): JSON text already, so cleaned as
+/// `upload_name` cleans, but never percent-decoded (a `%` in it is a `%`, `100%25.pdf` stays that name).
+pub fn link_upload_name(name: &str) -> String {
+    cleaned(name).unwrap_or_else(|| UPLOAD_FALLBACK.to_string())
+}
+
 /// `%XX` (two hex digits) as its byte, every other byte as it is, as text (a byte that is not UTF-8 as U+FFFD, which
 /// `cleaned` makes `_`); None for a `%` without two hex digits after it.
 fn percent_decoded(raw: &[u8]) -> Option<String> {
@@ -389,6 +395,13 @@ mod tests {
             assert_eq!(n(bad), UPLOAD_FALLBACK, "{bad}");
         }
         assert_eq!(upload_name(None), UPLOAD_FALLBACK);
+        // a paired computer's name is JSON text: cleaned the same, never percent-decoded
+        assert_eq!(upload_name(Some(b"100%25.pdf")), "100%.pdf");
+        assert_eq!(link_upload_name("100%25.pdf"), "100%25.pdf");
+        assert_eq!(link_upload_name("a%2Fb"), "a%2Fb.pdf");
+        assert_eq!(link_upload_name("50%"), "50%.pdf", "a lone % is a %, not a name that does not read");
+        assert_eq!(link_upload_name("a/b:c.PDF"), "a_b_c.PDF");
+        assert_eq!(link_upload_name(" . "), UPLOAD_FALLBACK);
         // raw bytes that are not UTF-8
         assert_eq!(upload_name(Some(b"\xff\xfe.pdf")), "__.pdf");
         // 252 bytes at most, cut before .pdf at a character's edge, so that " 99" still fits under 255

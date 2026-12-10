@@ -476,7 +476,7 @@ fn sealed_route(c: usize, route: &str, acc: Accepted, len: u64, now: u32) -> Lin
                 sealed_error(sealer, "bad-request");
                 return LinkStep::Answered;
             }
-            let name = crate::upload::upload_name(Some(name.as_bytes()));
+            let name = crate::upload::link_upload_name(name);
             let share_busy = with(|s| s.upload.st != UploadState::None && s.upload.link.is_none());
             let quiet = with(|s| s.quiet_from).is_some_and(|t| ms_since(now, t) < crate::upload::limit_ms("QUIET", crate::upload::UPLOAD_QUIET_MS) as i32);
             let room = crate::upload::free_bytes().is_some_and(|free| crate::fsview::fsview_room_for(free, size));
