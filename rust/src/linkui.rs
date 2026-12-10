@@ -568,7 +568,14 @@ pub fn linkui_tick(a: &mut App, now: u32) {
                 app_toast(a, tr("Not imported."), 3000);
             }
         },
-        Sheet::Live(q) => match { question_told(a, q.serial); link::live_question(now) } {
+        Sheet::Live(q) => match {
+            // (the log says when the question reached the panel, so that a slow start can be read from it; never who
+            // asks)
+            if question_told(a, q.serial) {
+                qlog!("link: the watch question is shown");
+            }
+            link::live_question(now)
+        } {
             Some(n) if n.serial == q.serial => {
                 if n.ready != q.ready {
                     a.linkui.sheet = Sheet::Live(n);
@@ -578,7 +585,17 @@ pub fn linkui_tick(a: &mut App, now: u32) {
             }
             _ => hide(a),
         },
-        Sheet::Peers | Sheet::ForgetAll => {}
+        Sheet::Peers => {
+            // (an ask to watch does not wait behind Paired computers, unseen until the computer's 60 s of asking run
+            // out: the list closes and the question comes up in its place, at the next lift as anywhere; Forget all's
+            // question is answered first)
+            if lifted(a) {
+                if let Some(q) = link::live_question(now) {
+                    show(a, Sheet::Live(q));
+                }
+            }
+        }
+        Sheet::ForgetAll => {}
         Sheet::None => {
             // (an ask to watch comes up at the next lift; its 30 s count from here, link.rs's first call)
             if lifted(a) {
@@ -596,12 +613,15 @@ pub fn linkui_tick(a: &mut App, now: u32) {
     }
 }
 
-/// Once the question's frame reached the panel, the link counts its 1 s (and a watch question's 30 s) from then.
-fn question_told(a: &mut App, serial: u32) {
+/// Once the question's frame reached the panel, the link counts its 1 s (and a watch question's 30 s) from then. True
+/// at that moment only (once for each question shown).
+fn question_told(a: &mut App, serial: u32) -> bool {
     if let (false, Asked::Shown(at)) = (a.linkui.seen_told, a.asked) {
         link::question_seen(serial, at);
         a.linkui.seen_told = true;
+        return true;
     }
+    false
 }
 
 /// The card shows a number: its frame's time is Confirm's (app_ask), and holds back no other answer.
