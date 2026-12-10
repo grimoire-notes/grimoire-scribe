@@ -3683,7 +3683,9 @@ wave (#421: the lane PRs #387 to #420), then what the owner's device tests of th
 the 2.4 features bindable, the pixel editor painting with the pen only and keeping its piece, ink feel, swiping the
 Library and Files, the marker as a solid line, and Back to the Apps page), the text note keys (#451) and markdown
 basics (#456), Clear back in the pixel editor (#455), Link to Napture with the Kindle side's hardening (#449, from
-nebuff's #448; an independent review's findings fixed before the merge), and What's new for them (#457). Spanish for
+nebuff's #448; an independent review's findings fixed before the merge), What's new for them (#457), and two
+Bluetooth keyboard fixes from the owner's test of `cd91d3f5` (#459: a BLE device at a public address is asked for
+with its "/P"; #461: a keyboard with vendor-defined values is no touch panel). Spanish for
 every text (1,399 of 1,399); Polish and Japanese show 176 and 175 of the texts in English. What's new is
 docs/whatsnew/2.4.0-beta.1.md, 13 items on one page.
 Automated: each PR's own gate and CI, and the full gate on the release commit with the pinned toolchain. Crate ages:
@@ -3693,7 +3695,10 @@ curve25519-dalek 4.1.3, curve25519-dalek-derive 0.1.1, fiat-crypto 0.2.9, rand_c
 wasmi_core and wasmi_ir 2.0.3 (2026-11-24) are two weeks old on 2026-12-08, and every other crate is old enough.
 RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend, which no build here selects) is let through with its reason in
 rust/deny.toml until x25519-dalek 3 is two weeks old (2026-12-13). Earlier candidates of this release (`7e6d00db`,
-`f008c8b7`) were on the owner's Scribe; this build is not yet on a Kindle.
+`f008c8b7`, `cd91d3f5`, `7e18d4be`) were on the owner's Scribe. This build, `4d6436dd`, is on it too (Linux 4.9.77):
+a BLE keyboard at a public address pairs, which `cd91d3f5` could not (its helper's HCI trace showed the connection
+asked for a random address), and types in a text note, which `7e18d4be` could not (its input node advertises every
+absolute code from ABS_MISC to ABS_MAX, the multitouch ones among them; Grimoire now attaches it as a keyboard).
 
 ## 2.3.1
 

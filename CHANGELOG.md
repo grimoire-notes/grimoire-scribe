@@ -200,6 +200,12 @@
   and sideways. Past the last page or before the first, nothing happens. These are the swipes that turn a notebook's
   pages, so Settings > Gestures sets them: set to nothing, they turn nothing here either. A tap on a cover or a row,
   and a finger held on one, work as before; the pen, a palm and two fingers turn nothing.
+- **Bluetooth keyboards** (#459, #461). A BLE keyboard or controller at a public address pairs: Grimoire asked the
+  Bluetooth helper for it by its digits alone, which the helper takes for a random address, so pairing waited out its
+  30 seconds and failed. A keyboard whose reports carry vendor-defined data besides its keys, as many gaming keyboards'
+  do, was taken for a touch panel on the Kindle and ignored; it types now, and connected before Grimoire starts it is
+  no longer taken for the touch screen. grimoire.log notes each pairing and how it ended, and each input device
+  Grimoire turns down.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).
