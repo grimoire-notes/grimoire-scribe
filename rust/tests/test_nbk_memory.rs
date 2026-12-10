@@ -3,6 +3,9 @@
 //! database of Ion fragments, in Amazon's fingerprint wrapping), imported as the import child does it, and every
 //! byte the import asks of the allocator is counted. The counting allocator is this test binary's own, so the
 //! numbers are exact and the same on any system; its own binary, so nothing else a test did weighs on them.
+//!
+//! And what the reading costs when the file is not as the Scribe writes it: small notebooks made here, each
+//! changed where one of the reader's guards looks, are refused at once.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -593,17 +596,35 @@ fn page_value(content: &[Vec<u8>]) -> Vec<u8> {
 /// stroke of its own in its content, and the symbol table sits among the fragments. Besides the pages in the
 /// notebook's reading order: two template pages and a page in no order, each with ink, not read; and the deltas
 /// table replaces the first page's first story and deletes the second page's.
-fn notebook(plan: &Plan, seed: u64) -> (Vec<u8>, Expect) {
-    let mut rng = Rng(seed);
-    let mut rows: Vec<Vec<u8>> = Vec::new();
-    let row = |id: &str, blob: &[u8]| sqlite::record(&[sqlite::Col::Text(id), sqlite::Col::Text("blob"), sqlite::Col::Blob(blob)]);
-    let symtab = ion::fragment(
+/// The symbol table's fragment: YJ_symbols, then the notebook's own (LOCAL).
+fn symtab() -> Vec<u8> {
+    ion::fragment(
         S_SYMTAB,
         &ion::structure(&[
             (S_IMPORTS, ion::list(&[ion::structure(&[(S_NAME, ion::string("YJ_symbols")), (S_VERSION, ion::int(10)), (S_MAX_ID, ion::int(851))])])),
             (S_SYMBOLS, ion::list(&LOCAL.iter().map(|s| ion::string(s)).collect::<Vec<_>>())),
         ]),
-    );
+    )
+}
+
+/// A fragments table's row.
+fn row(id: &str, blob: &[u8]) -> Vec<u8> {
+    sqlite::record(&[sqlite::Col::Text(id), sqlite::Col::Text("blob"), sqlite::Col::Blob(blob)])
+}
+
+/// The metadata fragment: the notebook's reading order, and its templates.
+fn metadata(order: Vec<Vec<u8>>, templates: Vec<Vec<u8>>) -> Vec<u8> {
+    let collections = ion::list(&[
+        ion::structure(&[(178, ion::string("note_template_collection")), (170, ion::list(&templates))]),
+        ion::structure(&[(178, ion::symbol(351)), (170, ion::list(&order))]),
+    ]);
+    ion::fragment(538, &ion::structure(&[(169, collections)]))
+}
+
+fn notebook(plan: &Plan, seed: u64) -> (Vec<u8>, Expect) {
+    let mut rng = Rng(seed);
+    let mut rows: Vec<Vec<u8>> = Vec::new();
+    let symtab = symtab();
     let mut expect = Expect { pages: plan.pages, strokes_by_page: Vec::new(), points: 0, digest: 0 };
     let mut digest = Digest::new();
     let mut replaced_story: Option<Vec<u8>> = None;
@@ -662,11 +683,7 @@ fn notebook(plan: &Plan, seed: u64) -> (Vec<u8>, Expect) {
             templates.push(ion::string(id));
         }
     }
-    let collections = ion::list(&[
-        ion::structure(&[(178, ion::string("note_template_collection")), (170, ion::list(&templates))]),
-        ion::structure(&[(178, ion::symbol(351)), (170, ion::list(&order))]),
-    ]);
-    rows.push(row("metadata", &ion::fragment(538, &ion::structure(&[(169, collections)]))));
+    rows.push(row("metadata", &metadata(order, templates)));
     let delta = |id: &str, blob: &[u8], deleted: i64| {
         sqlite::record(&[sqlite::Col::Text(id), sqlite::Col::Text("blob"), sqlite::Col::Blob(blob), sqlite::Col::Int(deleted)])
     };
@@ -766,4 +783,157 @@ fn a_real_kindle_notebook_imports_within_the_bound() {
     assert_eq!(rc, 0, "the notebook imports");
     check_bound(peak, size);
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+// ---- crafted files: the reader's guards ----
+
+/// A small notebook for the guards' tests: these fragments (id, type, value) in this order, then the symbol
+/// table and the reading order `pages`. Its database, before the fingerprint records, and the fragments
+/// table's root page.
+fn small_notebook(frags: &[(&str, u32, Vec<u8>)], pages: &[&str]) -> (Vec<u8>, u32) {
+    let mut rows: Vec<Vec<u8>> = frags.iter().map(|(id, ftype, v)| row(id, &ion::fragment(*ftype, v))).collect();
+    rows.push(row("$ion_symbol_table", &symtab()));
+    rows.push(row("metadata", &metadata(pages.iter().map(|p| ion::string(p)).collect(), Vec::new())));
+    let mut db = sqlite::Db::new();
+    let root = db.table("fragments", "CREATE TABLE fragments(id char(40), payload_type char(10), payload_value blob)", &rows);
+    (db.bytes(), root)
+}
+
+/// A content entry or story child naming the story `name`.
+fn names(name: &str) -> Vec<u8> {
+    ion::structure(&[(176, ion::string(name))])
+}
+
+/// Page n (from 1) of a database.
+fn page_mut(db: &mut [u8], n: u32) -> &mut [u8] {
+    let at = (n as usize - 1) * sqlite::PAGE;
+    &mut db[at..at + sqlite::PAGE]
+}
+
+fn be16(b: &[u8], at: usize) -> usize {
+    u16::from_be_bytes([b[at], b[at + 1]]) as usize
+}
+
+/// What reading the notebook in `db` gives, and how long it took (each crafted file here is refused in
+/// milliseconds; without its guard, it takes from seconds to longer than anyone waits).
+fn read_timed(db: &[u8]) -> (Result<grimoire::nbk::NbkNotebook, &'static str>, std::time::Duration) {
+    let file = fingerprint(db);
+    let t = std::time::Instant::now();
+    let r = grimoire::nbk::nbk_notebook(&file);
+    let took = t.elapsed();
+    eprintln!("read in {took:?}: {}", r.as_ref().map_or_else(|e| e.to_string(), |nb| format!("{} page(s)", nb.pages.len())));
+    (r, took)
+}
+
+/// A page naming one story, and the story: the notebook's fragments for the tests below.
+fn one_page(story_value: Vec<u8>) -> Vec<(&'static str, u32, Vec<u8>)> {
+    vec![("p", 260, page_value(&[names("s")])), ("s", 259, story_value)]
+}
+
+// A table's rows each have bytes of their own in the file: rows that claim more in all than the file holds (cells
+// sharing their bytes) are not read, before any of them is copied.
+#[test]
+fn a_table_whose_rows_claim_more_than_the_file_holds_does_not_read() {
+    let (mut db, root) = small_notebook(&one_page(story("s", &[], None)), &["p"]);
+    assert_eq!(read_timed(&db).0.map(|nb| nb.pages.len()), Ok(1));
+    // (its rows as they were, and the first row's cell named again and again after them)
+    let leaf = page_mut(&mut db, root);
+    assert_eq!(leaf[0], 0x0D, "the table is one leaf page");
+    let (had, first) = (be16(leaf, 3), [leaf[8], leaf[9]]);
+    let n = had + 1300;
+    assert!(8 + 2 * n < be16(leaf, 5), "the pointers stay off the cells");
+    leaf[3..5].copy_from_slice(&(n as u16).to_be_bytes());
+    for i in had..n {
+        leaf[8 + 2 * i..10 + 2 * i].copy_from_slice(&first);
+    }
+    assert_eq!(read_timed(&db).0.err(), Some("its fragments do not read"));
+}
+
+// A table's walk visits each page once: an overflow chain that comes back to a page it has been through is not
+// read.
+#[test]
+fn an_overflow_chain_that_comes_back_does_not_read() {
+    let long = ion::structure(&[(176, ion::string("s")), (146, ion::list(&[])), (local("nmdl.pressure"), ion::blob(&vec![7; 5 * sqlite::PAGE]))]);
+    let mut frags = one_page(long);
+    frags.reverse(); // (the long story first: its overflow pages are the file's first after page 1)
+    let (mut db, _) = small_notebook(&frags, &["p"]);
+    assert_eq!(read_timed(&db).0.map(|nb| nb.pages.len()), Ok(1));
+    let first = page_mut(&mut db, 2);
+    assert_eq!(first[..4], 3u32.to_be_bytes(), "page 2 is the story's first overflow page");
+    first[..4].copy_from_slice(&2u32.to_be_bytes());
+    assert_eq!(read_timed(&db).0.err(), Some("its fragments do not read"));
+}
+
+// The same for the table's B-tree: one whose interior page reaches a page a second time is not read.
+#[test]
+fn a_table_that_reaches_a_page_twice_does_not_read() {
+    let ids: Vec<String> = (0..5).map(|k| format!("pad-{k}")).collect();
+    let mut frags = one_page(story("s", &[], None));
+    for id in &ids {
+        frags.push((id.as_str(), 259, ion::structure(&[(176, ion::string(id)), (local("nmdl.pressure"), ion::blob(&[1; 1500]))])));
+    }
+    let (mut db, root) = small_notebook(&frags, &["p"]);
+    assert_eq!(read_timed(&db).0.map(|nb| nb.pages.len()), Ok(1));
+    // (its children as they were, and its first child named once more after them)
+    let top = page_mut(&mut db, root);
+    assert_eq!(top[0], 0x05, "the table's root is an interior page");
+    let (had, first) = (be16(top, 3), [top[12], top[13]]);
+    assert!(12 + 2 * (had + 1) < be16(top, 5), "the pointers stay off the cells");
+    top[3..5].copy_from_slice(&(had as u16 + 1).to_be_bytes());
+    top[12 + 2 * had..14 + 2 * had].copy_from_slice(&first);
+    assert_eq!(read_timed(&db).0.err(), Some("its fragments do not read"));
+}
+
+// A page's walk through the stories it names has a budget: stories that name one another over and over use it up,
+// and the notebook is not read (nor imported).
+#[test]
+fn stories_that_name_one_another_use_up_the_page_budget() {
+    let again: Vec<Vec<u8>> = (0..16).map(|_| names("s")).collect();
+    let (db, _) = small_notebook(&one_page(story("s", &again, None)), &["p"]);
+    assert_eq!(read_timed(&db).0.err(), Some(grimoire::nbk::NBK_OVER_BUDGET));
+
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let file = fingerprint(&db);
+    let (rc, _, folder, tmp) = import_measured("grimoire-nbk-budget", |nbk| std::fs::write(nbk, &file).unwrap());
+    assert_ne!(rc, 0, "the notebook is not imported");
+    let mut list = Vec::new();
+    grimoire::prelude::store_list(&mut list);
+    assert!(list.is_empty(), "no notebook is made");
+    assert!(folder.exists(), "the folder stays");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+// And all the pages together have a budget, a multiple of the file: pages that each read one large story again
+// use it up.
+#[test]
+fn pages_that_read_one_story_again_and_again_use_up_the_notebook_budget() {
+    let large = ion::structure(&[(176, ion::string("s")), (146, ion::list(&[])), (local("nmdl.pressure"), ion::blob(&vec![7; 1 << 20]))]);
+    let ids: Vec<String> = (0..80).map(|k| format!("p{k}")).collect();
+    let mut frags: Vec<(&str, u32, Vec<u8>)> = ids.iter().map(|id| (id.as_str(), 260, page_value(&[names("s")]))).collect();
+    frags.push(("s", 259, large));
+    let order: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let (db, _) = small_notebook(&frags, &order[..40]);
+    assert_eq!(read_timed(&db).0.map(|nb| nb.pages.len()), Ok(40), "40 pages read it 40 times: within the budget");
+    let (db, _) = small_notebook(&frags, &order);
+    assert_eq!(read_timed(&db).0.err(), Some(grimoire::nbk::NBK_OVER_BUDGET));
+}
+
+// An Ion value nested past the reader's limit (64) does not read, however deep it goes (the reader recurses, and
+// would run out of stack): here a page nested a hundred thousand lists deep is no page.
+#[test]
+fn an_ion_value_nested_past_the_limit_does_not_read() {
+    // lists in lists, each header claiming the rest of the value: L=14 and a three-byte VarUInt
+    let nested = |n: usize| {
+        let mut out = Vec::with_capacity(4 * n);
+        for i in 0..n {
+            let rest = 4 * (n - i - 1);
+            out.extend_from_slice(&[0xBE, (rest >> 14) as u8 & 0x7F, (rest >> 7) as u8 & 0x7F, 0x80 | (rest as u8 & 0x7F)]);
+        }
+        out
+    };
+    let deep_page = |n: usize| vec![("p", 260, page_value(&[nested(n), names("s")])), ("s", 259, story("s", &[], None))];
+    let (db, _) = small_notebook(&deep_page(50), &["p"]);
+    assert_eq!(read_timed(&db).0.map(|nb| nb.pages.len()), Ok(1), "50 deep reads");
+    let (db, _) = small_notebook(&deep_page(100_000), &["p"]);
+    assert_eq!(read_timed(&db).0.err(), Some("it holds no pages"));
 }

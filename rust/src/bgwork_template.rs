@@ -2281,7 +2281,7 @@ fn build_nbk_notebook(id: &str, src: &str, final_: &str, nbk_path: &str) -> i32 
         qlog!("import: %s: its Kindle notebook cannot be read; nothing imported", id);
         return IMPORT_REFUSED;
     };
-    let book = match nbk::nbk_open(data) {
+    let mut book = match nbk::nbk_open(data) {
         Ok(b) => b,
         Err(why) => {
             qlog!("import: %s: %s; nothing imported", id, why);
@@ -2311,7 +2311,13 @@ fn build_nbk_notebook(id: &str, src: &str, final_: &str, nbk_path: &str) -> i32 
         let mut pids: Vec<u32> = Vec::with_capacity(n);
         let mut strokes = 0;
         for i in 0..n {
-            let pg = book.page(i);
+            let pg = match book.page(i) {
+                Ok(pg) => pg,
+                Err(why) => {
+                    qlog!("import: %s: %s; nothing imported", id, why);
+                    break 'out IMPORT_REFUSED;
+                }
+            };
             strokes += pg.strokes.len();
             let pid = i as u32 + 1;
             let mut page = page_new(pw, ph, PAPER_BLANK);

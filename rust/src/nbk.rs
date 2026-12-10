@@ -16,6 +16,12 @@
 //! tables are walked for where each row lies, not for copies of the rows; each fragment is read
 //! from the database, looked at and let go of; and a page's fragments are read again when that
 //! page is asked for. What is held besides the file is an index of the fragments and one page.
+//!
+//! Cost: a file not as the Scribe writes it is refused, not followed for long. A table's walk visits
+//! each page once and its rows claim no more bytes than the file holds; an Ion value nests at most
+//! ION_MAX_DEPTH deep; a page's story walk has a budget (NBK_MAX_VISITS), and all the pages together
+//! have one too, a multiple of the file (NBK_WORK_TIMES). So reading a notebook costs a bounded
+//! multiple of its size, whatever is in it.
 
 use crate::prelude::*;
 use std::borrow::Cow;
@@ -36,6 +42,17 @@ const NBK_MAX_STROKES: usize = 20_000;
 const NBK_MAX_POINTS: usize = 400_000;
 /// the recursion through a page's stories is stopped here
 const NBK_MAX_DEPTH: usize = 12;
+/// A page's walk through its content and the stories it names looks at no more values than this, ten
+/// times the strokes a page may keep: past it the page is not read (the depth alone does not keep a walk
+/// short when stories name one another).
+const NBK_MAX_VISITS: usize = 10 * NBK_MAX_STROKES;
+/// What the pages may cost in all, a page at a time: the fragments they read again and the stroke points
+/// they decode, in bytes, and NBK_VISIT_COST for each value they look at; at most this many times the
+/// database's size (never less than NBK_WORK_FLOOR). In a notebook of the Scribe's own each story is one
+/// page's, so its pages cost less than the database once over.
+const NBK_WORK_TIMES: usize = 8;
+const NBK_WORK_FLOOR: usize = 64 << 20;
+const NBK_VISIT_COST: usize = 64;
 
 /// The Scribe's canvas: 15624 x 20832 at 2520 units per inch (a page of ours is that at the
 /// device's dpi: 1860 x 2480 at 300).
@@ -133,6 +150,34 @@ struct Cell {
     len: usize,
 }
 
+/// The pages a table's walk has been through, by number: in a SQLite file each page has one place, a
+/// B-tree page or one cell's overflow page, so a walk that comes to a page twice is not reading a table.
+struct PageSet(Vec<u64>);
+
+impl PageSet {
+    fn new(pages: usize) -> PageSet {
+        PageSet(vec![0; pages / 64 + 1])
+    }
+
+    /// Notes page n (one page_off found in the file); false when it was noted before.
+    fn first(&mut self, n: u32) -> bool {
+        let (word, bit) = (n as usize / 64, 1u64 << (n % 64));
+        let Some(w) = self.0.get_mut(word) else { return false };
+        let new = *w & bit == 0;
+        *w |= bit;
+        new
+    }
+}
+
+/// A table's walk: the rows found so far (at most max_rows), the bytes their payloads claim, and the
+/// pages it has been through.
+struct Walk {
+    out: Vec<Cell>,
+    max_rows: usize,
+    claimed: usize,
+    seen: PageSet,
+}
+
 fn be16(b: &[u8], at: usize) -> Option<usize> {
     Some((*b.get(at)? as usize) << 8 | *b.get(at + 1)? as usize)
 }
@@ -162,10 +207,15 @@ impl<'a> Sqlite<'a> {
 
     fn page_off(&self, n: u32) -> Option<usize> {
         let off = (n as usize).checked_sub(1)?.checked_mul(self.page)?;
-        if off + self.page > self.b.len() {
+        if off.checked_add(self.page)? > self.b.len() {
             return None;
         }
         Some(off)
+    }
+
+    /// How many whole pages the file holds.
+    fn pages(&self) -> usize {
+        self.b.len() / self.page
     }
 
     /// SQLite's big-endian 7-bit varint (up to nine bytes).
@@ -186,9 +236,10 @@ impl<'a> Sqlite<'a> {
         None
     }
 
-    /// A cell's payload, its local bytes and then its overflow chain's, piece by piece to `piece`. None
-    /// when it does not read (some pieces may have gone to `piece` by then).
-    fn payload_pieces(&self, c: Cell, mut piece: impl FnMut(&'a [u8])) -> Option<()> {
+    /// A cell's payload, its local bytes and then its overflow chain's, piece by piece to `piece` with the
+    /// page each lies on (0 for the local bytes). None when it does not read, or when `piece` refuses a
+    /// piece (some pieces may have gone to `piece` by then).
+    fn payload_pieces(&self, c: Cell, mut piece: impl FnMut(u32, &'a [u8]) -> Option<()>) -> Option<()> {
         let raw = self.b.get(c.start..c.end)?;
         let payload_len = c.len;
         if payload_len > self.b.len() {
@@ -203,22 +254,23 @@ impl<'a> Sqlite<'a> {
         }
         // (a cell cut short by its page's end gives what is there)
         let head = raw.get(..local.min(raw.len()))?;
-        piece(head);
+        piece(0, head)?;
         if payload_len <= max_local {
             return Some(());
         }
         // an overflow page: its next page number, then usable-4 bytes of the payload
         let mut got = head.len();
         let mut next = be32(raw, local)?;
+        // (a chain longer than the file has pages goes round)
         let mut guard = 0;
         while got < payload_len {
             guard += 1;
-            if guard > 1_000_000 {
+            if guard > self.pages() {
                 return None;
             }
             let off = self.page_off(next)?;
             let avail = (self.usable - 4).min(payload_len - got);
-            piece(self.b.get(off + 4..off + 4 + avail)?);
+            piece(next, self.b.get(off + 4..off + 4 + avail)?)?;
             got += avail;
             if got >= payload_len {
                 break;
@@ -233,58 +285,82 @@ impl<'a> Sqlite<'a> {
     fn payload(&self, c: Cell) -> Option<Cow<'a, [u8]>> {
         if c.len <= self.usable.checked_sub(35)? {
             let mut head = None;
-            self.payload_pieces(c, |p| head = Some(p))?;
+            self.payload_pieces(c, |_, p| {
+                head = Some(p);
+                Some(())
+            })?;
             return head.map(Cow::Borrowed);
         }
         if c.len > self.b.len() {
             return None;
         }
         let mut out = Vec::with_capacity(c.len);
-        self.payload_pieces(c, |p| out.extend_from_slice(p))?;
+        self.payload_pieces(c, |_, p| {
+            out.extend_from_slice(p);
+            Some(())
+        })?;
         Some(Cow::Owned(out))
     }
 
-    fn walk_leaf(&self, base: usize, hdr: usize, out: &mut Vec<Cell>, max_rows: usize) -> Option<()> {
+    fn walk_leaf(&self, base: usize, hdr: usize, w: &mut Walk) -> Option<()> {
         let ncell = be16(self.b, hdr + 3)?;
         let ptr = hdr + 8;
         let page_end = (base + self.usable).min(self.b.len());
+        // (a page's cell pointers lie on the page)
+        if ptr + 2 * ncell > page_end {
+            return None;
+        }
         for i in 0..ncell {
-            if out.len() >= max_rows {
+            if w.out.len() >= w.max_rows {
                 return Some(());
             }
             // (a cell's pointer is from the start of its page, the file header included on page 1)
             let cell = base + be16(self.b, ptr + 2 * i)?;
             let mut at = cell;
-            let payload_len = self.varint(&mut at)? as usize;
+            let payload_len = usize::try_from(self.varint(&mut at)?).ok()?;
             let _rowid = self.varint(&mut at)?;
+            // Every payload byte has a place of its own in the file: rows that claim more bytes in all
+            // than the file holds are not a table's.
+            w.claimed = w.claimed.checked_add(payload_len)?;
+            if w.claimed > self.b.len() {
+                return None;
+            }
             let c = Cell { start: at.min(page_end), end: page_end, len: payload_len };
             // (its overflow chain is followed now, copying nothing: a row that does not read fails the
             // whole table here, before any of its rows is used)
-            self.payload_pieces(c, |_| {})?;
-            out.push(c);
+            let seen = &mut w.seen;
+            self.payload_pieces(c, |page, _| (page == 0 || seen.first(page)).then_some(()))?;
+            w.out.push(c);
         }
         Some(())
     }
 
-    fn walk(&self, page: u32, out: &mut Vec<Cell>, max_rows: usize, depth: usize) -> Option<()> {
+    fn walk(&self, page: u32, w: &mut Walk, depth: usize) -> Option<()> {
         if depth > 64 {
             return None;
         }
         let base = self.page_off(page)?;
+        // (each page is walked once: a B-tree that reaches one twice is no table)
+        if !w.seen.first(page) {
+            return None;
+        }
         // page 1 holds SQLite's 100-byte file header before its B-tree page header
         let hdr = base + if page == 1 { 100 } else { 0 };
         let kind = *self.b.get(hdr)?;
         match kind {
-            0x0D => self.walk_leaf(base, hdr, out, max_rows),
+            0x0D => self.walk_leaf(base, hdr, w),
             0x05 => {
                 let ncell = be16(self.b, hdr + 3)?;
+                if hdr + 12 + 2 * ncell > base + self.usable {
+                    return None;
+                }
                 for i in 0..ncell {
                     let cell = base + be16(self.b, hdr + 12 + 2 * i)?;
                     let child = be32(self.b, cell)?;
-                    self.walk(child, out, max_rows, depth + 1)?;
+                    self.walk(child, w, depth + 1)?;
                 }
                 let right = be32(self.b, hdr + 8)?;
-                self.walk(right, out, max_rows, depth + 1)
+                self.walk(right, w, depth + 1)
             }
             _ => None,
         }
@@ -293,11 +369,11 @@ impl<'a> Sqlite<'a> {
     /// Where each of a table's rows lies (at most max_rows), in the table's order; none when any of
     /// it does not read.
     fn cells_of(&self, root: u32, max_rows: usize) -> Vec<Cell> {
-        let mut out = Vec::new();
-        if self.walk(root, &mut out, max_rows, 0).is_none() {
-            out.clear();
+        let mut w = Walk { out: Vec::new(), max_rows, claimed: 0, seen: PageSet::new(self.pages()) };
+        if self.walk(root, &mut w, 0).is_none() {
+            return Vec::new();
         }
-        out
+        w.out
     }
 
     /// A table's rows, one payload at a time: each is let go of before the next is gathered.
@@ -334,7 +410,7 @@ impl<'a> Record<'a> {
     fn new(b: &'a [u8]) -> Record<'a> {
         let mut r = Record { b, hdr: 0, body: 0 };
         let mut at = 0usize;
-        let hdr_len = varint_slice(b, &mut at).unwrap_or(0) as usize;
+        let hdr_len = varint_slice(b, &mut at).map_or(0, |v| usize::try_from(v).unwrap_or(usize::MAX));
         r.hdr = at.min(b.len());
         r.body = hdr_len.min(b.len());
         r
@@ -356,7 +432,7 @@ impl<'a> Record<'a> {
         let mut off = self.body;
         for _ in 0..i {
             let t = varint_slice(self.b, &mut at)?;
-            off += serial_len(t)?;
+            off = off.checked_add(serial_len(t)?)?;
         }
         Some(off)
     }
@@ -365,7 +441,7 @@ impl<'a> Record<'a> {
         let t = self.serial(i)?;
         let off = self.offset_of(i)?;
         let n = serial_len(t)?;
-        let d = self.b.get(off..off + n)?;
+        let d = self.b.get(off..off.checked_add(n)?)?;
         Some(match t {
             8 => 0,
             9 => 1,
@@ -392,7 +468,7 @@ impl<'a> Record<'a> {
         }
         let off = self.offset_of(i)?;
         let n = serial_len(t)?;
-        std::str::from_utf8(self.b.get(off..off + n)?).ok()
+        std::str::from_utf8(self.b.get(off..off.checked_add(n)?)?).ok()
     }
 
     fn blob(&self, i: usize) -> Option<&'a [u8]> {
@@ -402,7 +478,7 @@ impl<'a> Record<'a> {
         }
         let off = self.offset_of(i)?;
         let n = serial_len(t)?;
-        self.b.get(off..off + n)
+        self.b.get(off..off.checked_add(n)?)
     }
 }
 
@@ -418,7 +494,7 @@ fn serial_len(t: u64) -> Option<usize> {
         7 => 8,
         8 | 9 => 0,
         10 | 11 => 0,
-        n => ((n - 12) / 2) as usize,
+        n => usize::try_from((n - 12) / 2).ok()?,
     })
 }
 
@@ -598,6 +674,10 @@ impl Ion {
     }
 }
 
+/// Ion values nest no deeper than this here (a notebook's go a handful deep): the reader recurses into
+/// a value's values, and so does letting go of one, so a deeper one is not read.
+const ION_MAX_DEPTH: usize = 64;
+
 /// symbols 1..=9 are Ion's, 10..=imported_max are `$<id>` (KFX's shared YJ_symbols table), and the
 /// rest are the local table's names in order.
 struct SymTab {
@@ -694,6 +774,12 @@ impl<'a> IonReader<'a> {
         None
     }
 
+    /// A length: a VarUInt that fits this machine's numbers (on 32 bits too, so the same file reads the
+    /// same everywhere).
+    fn len(&mut self) -> Option<usize> {
+        usize::try_from(self.var_uint()?).ok()
+    }
+
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let end = self.i.checked_add(n)?;
         let s = self.b.get(self.i..end)?;
@@ -712,12 +798,17 @@ impl<'a> IonReader<'a> {
                 self.i += 4;
                 continue;
             }
-            return self.read();
+            return self.read(0);
         }
         None
     }
 
-    fn read(&mut self) -> Option<(Vec<String>, Ion)> {
+    /// One value at nesting `depth` (0 for a stream's own values). One nested deeper than ION_MAX_DEPTH
+    /// does not read, nor does the value holding it.
+    fn read(&mut self, depth: usize) -> Option<(Vec<String>, Ion)> {
+        if depth > ION_MAX_DEPTH {
+            return None;
+        }
         loop {
             let d = self.byte()?;
             let t = d >> 4;
@@ -732,7 +823,7 @@ impl<'a> IonReader<'a> {
                     if l == 15 {
                         return Some((Vec::new(), Ion::Null));
                     }
-                    let n = if l == 14 { self.var_uint()? as usize } else { l as usize };
+                    let n = if l == 14 { self.len()? } else { l as usize };
                     let data = self.take(n)?;
                     let mut v: i128 = 0;
                     for &x in data {
@@ -742,7 +833,7 @@ impl<'a> IonReader<'a> {
                     Some((Vec::new(), Ion::Int(v.clamp(i64::MIN as i128, i64::MAX as i128) as i64)))
                 }
                 4 => {
-                    let n = if l == 14 { self.var_uint()? as usize } else { l as usize };
+                    let n = if l == 14 { self.len()? } else { l as usize };
                     let data = self.take(n)?;
                     let v = match n {
                         0 => 0.0,
@@ -753,7 +844,7 @@ impl<'a> IonReader<'a> {
                     Some((Vec::new(), Ion::Float(v)))
                 }
                 5 | 6 => {
-                    let n = if l == 14 { self.var_uint()? as usize } else { l as usize };
+                    let n = if l == 14 { self.len()? } else { l as usize };
                     self.take(n)?;
                     Some((Vec::new(), Ion::Null))
                 }
@@ -774,7 +865,7 @@ impl<'a> IonReader<'a> {
                     Some((Vec::new(), Ion::Symbol(self.sym.name(id))))
                 }
                 8 | 9 | 10 => {
-                    let n = if l == 14 { self.var_uint()? as usize } else { l as usize };
+                    let n = if l == 14 { self.len()? } else { l as usize };
                     let data = self.take(n)?;
                     match t {
                         8 => Some((Vec::new(), Ion::Str(String::from_utf8_lossy(data).into_owned()))),
@@ -782,7 +873,7 @@ impl<'a> IonReader<'a> {
                     }
                 }
                 11 | 12 => {
-                    let n = if l == 14 { self.var_uint()? as usize } else { l as usize };
+                    let n = if l == 14 { self.len()? } else { l as usize };
                     let end = self.i.checked_add(n)?;
                     if end > self.b.len() {
                         return None;
@@ -793,7 +884,7 @@ impl<'a> IonReader<'a> {
                             self.i += 1;
                             continue;
                         }
-                        v.push(self.read()?.1);
+                        v.push(self.read(depth + 1)?.1);
                     }
                     Some((Vec::new(), Ion::List(v)))
                 }
@@ -801,7 +892,7 @@ impl<'a> IonReader<'a> {
                     if l == 15 {
                         return Some((Vec::new(), Ion::Null));
                     }
-                    let n = if l == 14 || l == 1 { self.var_uint()? as usize } else { l as usize };
+                    let n = if l == 14 || l == 1 { self.len()? } else { l as usize };
                     let end = self.i.checked_add(n)?;
                     if end > self.b.len() {
                         return None;
@@ -814,25 +905,25 @@ impl<'a> IonReader<'a> {
                         }
                         let id = self.var_uint()? as u32;
                         let name = self.sym.name(id);
-                        let (_, v) = self.read()?;
+                        let (_, v) = self.read(depth + 1)?;
                         fields.push((name, v));
                     }
                     Some((Vec::new(), Ion::Struct(fields)))
                 }
                 14 => {
-                    let n = if l == 14 { self.var_uint()? as usize } else { l as usize };
+                    let n = if l == 14 { self.len()? } else { l as usize };
                     let end = self.i.checked_add(n)?;
                     if end > self.b.len() {
                         return None;
                     }
-                    let alen = self.var_uint()? as usize;
+                    let alen = self.len()?;
                     let adata = self.take(alen)?;
                     let mut a = IonReader { b: adata, i: 0, sym: self.sym };
                     let mut anns = Vec::new();
                     while a.i < a.b.len() {
                         anns.push(a.sym.name(a.var_uint()? as u32));
                     }
-                    let (_, v) = self.read()?;
+                    let (_, v) = self.read(depth + 1)?;
                     if self.i != end {
                         return None;
                     }
@@ -957,10 +1048,19 @@ pub struct NbkDoc {
     usable: usize,
     sym: SymTab,
     frags: Vec<FragAt>,
+    /// fragments by id (ids are one row each), and by the story name they carry (the first that does)
+    by_id: HashMap<String, usize>,
+    by_name: HashMap<String, usize>,
     /// the page fragments, in the notebook's order (indexes into frags)
     pages: Vec<usize>,
     title: String,
+    /// what the pages read so far have cost (NBK_WORK_TIMES)
+    worked: usize,
 }
+
+/// Why a notebook whose pages ran out of their budgets (NBK_MAX_VISITS, NBK_WORK_TIMES) is not read, as the
+/// import logs it.
+pub const NBK_OVER_BUDGET: &str = "its pages refer to their ink too many times";
 
 impl NbkDoc {
     fn sql(&self) -> Sqlite<'_> {
@@ -981,7 +1081,13 @@ impl NbkDoc {
 
     /// The fragment a content entry names: by its id, else by the story name it carries.
     fn find_by_name(&self, name: &str) -> Option<usize> {
-        self.frags.iter().position(|f| f.id == name).or_else(|| self.frags.iter().position(|f| f.named.as_deref() == Some(name)))
+        self.by_id.get(name).or_else(|| self.by_name.get(name)).copied()
+    }
+
+    /// The most all the pages together may cost: the database NBK_WORK_TIMES over, and never less than
+    /// NBK_WORK_FLOOR.
+    fn work_budget(&self) -> usize {
+        self.db.len().saturating_mul(NBK_WORK_TIMES).max(NBK_WORK_FLOOR)
     }
 
     /// How many pages the notebook has.
@@ -994,29 +1100,133 @@ impl NbkDoc {
         &self.title
     }
 
-    /// Page i (0 to page_count - 1): its canvas and its ink.
-    pub fn page(&self, i: usize) -> NbkPage {
-        self.page_and_points(i).0
+    /// Page i (0 to page_count - 1): its canvas and its ink. An error when the page's walk through what it
+    /// names runs out of its budget, or the pages so far have cost too much in all (a notebook of the
+    /// Scribe's own does neither).
+    pub fn page(&mut self, i: usize) -> Result<NbkPage, &'static str> {
+        self.page_and_points(i).map(|(page, _)| page)
     }
 
     /// Page i and how many points its ink kept.
-    fn page_and_points(&self, i: usize) -> (NbkPage, usize) {
-        let Some(&at) = self.pages.get(i) else { return (NbkPage::default(), 0) };
+    fn page_and_points(&mut self, i: usize) -> Result<(NbkPage, usize), &'static str> {
+        let Some(&at) = self.pages.get(i) else { return Ok((NbkPage::default(), 0)) };
         let value = self.value_at(at);
         let cw = value.get("nmdl.canvas_width").and_then(Ion::as_f64).unwrap_or(NBK_CANVAS_W);
         let ch = value.get("nmdl.canvas_height").and_then(Ion::as_f64).unwrap_or(NBK_CANVAS_H);
-        let mut strokes = Vec::new();
-        let mut points = 0;
-        // (the stories this page names, each read once for the page however often it is named)
-        let mut stories = HashMap::new();
-        if let Some(Ion::List(content)) = value.get("$141") {
-            for c in content {
-                collect_strokes(c, self, &mut stories, &mut strokes, &mut points, 0);
+        let mut walk = PageWalk {
+            doc: self,
+            stories: HashMap::new(),
+            visits: 0,
+            work: 0,
+            budget: self.work_budget().saturating_sub(self.worked),
+            over: false,
+            out: Vec::new(),
+            points: 0,
+        };
+        if walk.charge(self.frags[at].cell.len) {
+            if let Some(Ion::List(content)) = value.get("$141") {
+                for c in content {
+                    walk.collect(c, 0);
+                }
             }
         }
+        let (over, work, strokes, points) = (walk.over, walk.work, walk.out, walk.points);
+        self.worked = self.worked.saturating_add(work);
+        if over {
+            return Err(NBK_OVER_BUDGET);
+        }
         let page = NbkPage { canvas_w: if cw > 0.0 { cw } else { NBK_CANVAS_W }, canvas_h: if ch > 0.0 { ch } else { NBK_CANVAS_H }, strokes };
-        (page, points)
+        Ok((page, points))
     }
+}
+
+/// A page's walk through its content and the stories it names: its ink so far, and what the walk has
+/// cost against its budgets.
+struct PageWalk<'d> {
+    doc: &'d NbkDoc,
+    /// the stories this page names, each read once for the page however often it is named
+    stories: HashMap<usize, Rc<Ion>>,
+    /// values looked at (NBK_MAX_VISITS)
+    visits: usize,
+    /// what the page has cost (NBK_WORK_TIMES), and what was left of the notebook's budget for it
+    work: usize,
+    budget: usize,
+    /// a budget ran out: the walk stops, and the page is not had
+    over: bool,
+    out: Vec<NbkStroke>,
+    points: usize,
+}
+
+impl PageWalk<'_> {
+    /// Adds n to what the page costs; false (and the walk over) once that is more than its budget.
+    fn charge(&mut self, n: usize) -> bool {
+        self.work = self.work.saturating_add(n);
+        if self.work > self.budget {
+            self.over = true;
+        }
+        !self.over
+    }
+
+    fn collect(&mut self, v: &Ion, depth: usize) {
+        if self.over || depth > NBK_MAX_DEPTH || self.out.len() >= NBK_MAX_STROKES {
+            return;
+        }
+        self.visits += 1;
+        if self.visits > NBK_MAX_VISITS {
+            self.over = true;
+            return;
+        }
+        if !self.charge(NBK_VISIT_COST) {
+            return;
+        }
+        if v.get("nmdl.type").and_then(Ion::as_symbol) == Some("nmdl.stroke") || v.get("nmdl.stroke_points").is_some() {
+            if self.points < NBK_MAX_POINTS {
+                // (its points are decoded from its blobs each time it is reached: that costs too)
+                if !self.charge(stroke_bytes(v)) {
+                    return;
+                }
+                if let Some(s) = stroke_from_ion(v) {
+                    self.points += s.points.len();
+                    self.out.push(s);
+                }
+            }
+            return;
+        }
+        // a content entry names the story fragment its ink lives in (`$176`, a symbol or a string)
+        if let Some(name) = v.get("$176").and_then(Ion::as_ref_name) {
+            if let Some(i) = self.doc.find_by_name(name) {
+                let story = match self.stories.get(&i) {
+                    Some(s) => s.clone(),
+                    None => {
+                        if !self.charge(self.doc.frags[i].cell.len) {
+                            return;
+                        }
+                        let s = Rc::new(self.doc.value_at(i));
+                        self.stories.insert(i, s.clone());
+                        s
+                    }
+                };
+                if let Some(Ion::List(children)) = story.get("$146") {
+                    for c in children {
+                        self.collect(c, depth + 1);
+                    }
+                }
+            }
+        }
+        for key in ["$146", "$141"] {
+            if let Some(Ion::List(children)) = v.get(key) {
+                for c in children {
+                    self.collect(c, depth + 1);
+                }
+            }
+        }
+    }
+}
+
+/// The bytes of a stroke's point blobs, which stroke_from_ion decodes.
+fn stroke_bytes(s: &Ion) -> usize {
+    let Some(pts) = s.get("nmdl.stroke_points") else { return 0 };
+    ["nmdl.position_x", "nmdl.position_y", "nmdl.pressure"].iter().filter_map(|k| pts.get(k).and_then(Ion::as_blob)).map(<[u8]>::len).sum()
 }
 
 fn stroke_from_ion(s: &Ion) -> Option<NbkStroke> {
@@ -1058,7 +1268,9 @@ fn decode_values(data: &[u8], n: usize) -> Option<Vec<f64>> {
         return None;
     }
     let mut at = 6usize;
-    let mut instrs: Vec<u8> = Vec::with_capacity(n);
+    // (two values a byte at most: room for more than that is never filled)
+    let room = n.min(2 * data.len());
+    let mut instrs: Vec<u8> = Vec::with_capacity(room);
     while instrs.len() < n {
         let b = *data.get(at)?;
         at += 1;
@@ -1067,7 +1279,7 @@ fn decode_values(data: &[u8], n: usize) -> Option<Vec<f64>> {
             instrs.push(b & 0x0F);
         }
     }
-    let mut vals = Vec::with_capacity(n);
+    let mut vals = Vec::with_capacity(room);
     let mut change: i64 = 0;
     let mut value: i64 = 0;
     for (i, &instr) in instrs.iter().enumerate() {
@@ -1107,39 +1319,6 @@ fn decode_values(data: &[u8], n: usize) -> Option<Vec<f64>> {
         vals.push(value as f64);
     }
     Some(vals)
-}
-
-fn collect_strokes(v: &Ion, doc: &NbkDoc, stories: &mut HashMap<usize, Rc<Ion>>, out: &mut Vec<NbkStroke>, points: &mut usize, depth: usize) {
-    if depth > NBK_MAX_DEPTH || out.len() >= NBK_MAX_STROKES {
-        return;
-    }
-    if v.get("nmdl.type").and_then(Ion::as_symbol) == Some("nmdl.stroke") || v.get("nmdl.stroke_points").is_some() {
-        if *points < NBK_MAX_POINTS {
-            if let Some(s) = stroke_from_ion(v) {
-                *points += s.points.len();
-                out.push(s);
-            }
-        }
-        return;
-    }
-    // a content entry names the story fragment its ink lives in (`$176`, a symbol or a string)
-    if let Some(name) = v.get("$176").and_then(Ion::as_ref_name) {
-        if let Some(i) = doc.find_by_name(name) {
-            let story = stories.entry(i).or_insert_with(|| Rc::new(doc.value_at(i))).clone();
-            if let Some(Ion::List(children)) = story.get("$146") {
-                for c in children {
-                    collect_strokes(c, doc, stories, out, points, depth + 1);
-                }
-            }
-        }
-    }
-    for key in ["$146", "$141"] {
-        if let Some(Ion::List(children)) = v.get(key) {
-            for c in children {
-                collect_strokes(c, doc, stories, out, points, depth + 1);
-            }
-        }
-    }
 }
 
 fn reading_order(frags: &[Frag]) -> Vec<String> {
@@ -1196,12 +1375,20 @@ pub fn nbk_open(mut data: Vec<u8>) -> Result<NbkDoc, &'static str> {
     if frags.is_empty() {
         return Err("it holds no fragments");
     }
-    let mut doc = NbkDoc { db: data, page, usable, sym, frags, pages: Vec::new(), title: String::new() };
+    let mut by_id = HashMap::with_capacity(frags.len());
+    let mut by_name = HashMap::new();
+    for (i, f) in frags.iter().enumerate() {
+        by_id.entry(f.id.clone()).or_insert(i);
+        if let Some(name) = &f.named {
+            by_name.entry(name.clone()).or_insert(i);
+        }
+    }
+    let mut doc = NbkDoc { db: data, page, usable, sym, frags, by_id, by_name, pages: Vec::new(), title: String::new(), worked: 0 };
     // `$169` gives the notebook's reading order; `note_template_collection` holds blank templates,
     // not pages the owner wrote. Without it, the database's own order is all there is.
     let order = doc.first_of("$538").or_else(|| doc.first_of("$258")).map_or_else(Vec::new, |f| reading_order(std::slice::from_ref(&f)));
     for id in order {
-        if let Some(i) = doc.frags.iter().position(|f| f.id == id && f.ftype == "$260") {
+        if let Some(&i) = doc.by_id.get(&id).filter(|&&i| doc.frags[i].ftype == "$260") {
             doc.pages.push(i);
         }
     }
@@ -1221,12 +1408,12 @@ pub fn nbk_notebook(data: &[u8]) -> Result<NbkNotebook, &'static str> {
     if data.len() > NBK_MAX_BYTES {
         return Err("the notebook is too big");
     }
-    let doc = nbk_open(data.to_vec())?;
+    let mut doc = nbk_open(data.to_vec())?;
     let mut pages = Vec::with_capacity(doc.page_count());
     let mut total_strokes = 0;
     let mut total_points = 0;
     for i in 0..doc.page_count() {
-        let (page, points) = doc.page_and_points(i);
+        let (page, points) = doc.page_and_points(i)?;
         total_strokes += page.strokes.len();
         total_points += points;
         pages.push(page);
