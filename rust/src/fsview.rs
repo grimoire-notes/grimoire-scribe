@@ -256,6 +256,18 @@ impl FsStat {
     pub fn same(&self, o: &FsStat) -> bool {
         (self.dev, self.ino, self.size, self.mtime, self.mtime_nsec) == (o.dev, o.ino, o.size, o.mtime, o.mtime_nsec)
     }
+
+    /// The same item as when it was listed, as a write acts on it (Files' Rename and Delete): a file by `same`, a folder
+    /// by its device and inode alone, since its size and time change with what is put in it or taken out (issue #476:
+    /// a folder whose contents changed after it was listed was refused with "File changed. Try again."). A folder and a
+    /// file are never the same item.
+    pub fn same_item(&self, o: &FsStat) -> bool {
+        let dir = |s: &FsStat| s.kind() == FsKind::Dir;
+        if dir(self) || dir(o) {
+            return dir(self) && dir(o) && (self.dev, self.ino) == (o.dev, o.ino);
+        }
+        self.same(o)
+    }
 }
 
 /// A listed entry: its name's bytes, its kind, and its stat once asked for (rows on screen only).
@@ -1611,7 +1623,7 @@ impl FsStorage {
 
     /// Renames the file or folder at `p` (as listed: `listed`) to `new_name` in the same folder, never over an
     /// entry: inside Grimoire's folders for the user's files only, not while an import holds it, only while it is
-    /// the item listed, and only to a name the rules allow (`fsview_name_check`). A rename that changes only the
+    /// the item listed (`FsStat::same_item`: a folder by its identity), and only to a name the rules allow (`fsview_name_check`). A rename that changes only the
     /// case, or that the storage says would land on the item itself (a storage that folds case), goes through a
     /// temporary name in the same folder, the new name numbered (" 2"; TooLong when that passes 255 bytes), and is
     /// undone when its second step fails. Its new path.
@@ -1625,7 +1637,7 @@ impl FsStorage {
         let d = dir.as_raw_fd();
         let c_old = cname(old)?;
         let now = stat_at(d, &c_old).map_err(|e| if e == FsErr::NotFound { FsWriteErr::Changed } else { FsWriteErr::Walk(e) })?;
-        if !now.same(listed) {
+        if !now.same_item(listed) {
             return Err(FsWriteErr::Changed);
         }
         let dir_item = match now.kind() {
@@ -1687,9 +1699,9 @@ impl FsStorage {
     /// Moves the file or folder at `p` (as listed: `listed`) to the trash, never deleting it: one rename into a new
     /// folder `trash/files-<YYYYMMDD-HHMMSS>-<4 hex>/`, beside its record (`.grimoire-trash`: where it was and
     /// when), written and synced first. Inside Grimoire's folders for the user's files only, not while an import
-    /// holds it, only while it is the item listed. Nothing is left behind when it fails. Cut off between its record
-    /// and its rename (a crash), the item never left: the trash lists the entry, and Restore removes it
-    /// (`Restored::Nothing`). The new entry's name in the trash.
+    /// holds it, only while it is the item listed (`FsStat::same_item`: a folder by its identity). Nothing is left
+    /// behind when it fails. Cut off between its record and its rename (a crash), the item never left: the trash lists
+    /// the entry, and Restore removes it (`Restored::Nothing`). The new entry's name in the trash.
     pub fn trash(&self, p: &StoragePath, listed: &FsStat) -> Result<Vec<u8>, FsWriteErr> {
         let zone = self.write_zone(p).ok_or(FsWriteErr::Refused)?;
         let (folder, name) = p.split_last().ok_or(FsWriteErr::Refused)?;
@@ -1703,7 +1715,7 @@ impl FsStorage {
         let dir = self.open_dir(&folder, false).map_err(FsWriteErr::Walk)?;
         let c = cname(name)?;
         let now = stat_at(dir.as_raw_fd(), &c).map_err(|e| if e == FsErr::NotFound { FsWriteErr::Changed } else { FsWriteErr::Walk(e) })?;
-        if !now.same(listed) {
+        if !now.same_item(listed) {
             return Err(FsWriteErr::Changed);
         }
         if !matches!(now.kind(), FsKind::File | FsKind::Dir) || now.dev != self.dev {

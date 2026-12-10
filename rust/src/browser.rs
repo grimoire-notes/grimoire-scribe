@@ -2262,11 +2262,8 @@ impl Browser {
     fn unchanged(&self, c: &Card) -> bool {
         let (Some(st), Some(_)) = (self.storage.as_ref(), self.card_row(c)) else { return false };
         let (Some(was), Ok(now)) = (c.stat, st.stat(&c.path, self.pick())) else { return false };
-        let dir = |s: &FsStat| s.mode & libc::S_IFMT as u32 == libc::S_IFDIR as u32;
-        if dir(&was) || dir(&now) {
-            return dir(&was) && dir(&now) && (was.dev, was.ino) == (now.dev, now.ino);
-        }
-        was.same(&now)
+        // (the rule fsview's writes check again by as they act)
+        was.same_item(&now)
     }
 
     /// Which part of the font `rel` (a path under grimoire/fonts as Settings names it: `Mine.ttf`, `Inter/Mine.ttf`)
@@ -2308,6 +2305,35 @@ impl Browser {
         self.mode == BrowseMode::Place
             && matches!(r.kind, RowKind::Pdf | RowKind::Dir | RowKind::Picture | RowKind::Font | RowKind::Other | RowKind::Text)
             && self.storage.as_ref().is_some_and(|st| st.can_write(&r.path))
+    }
+
+    /// Why a Files card offers no Rename and Delete (issue #476: the rows were left out with nothing said), one line
+    /// drawn above its Cancel: a folder Grimoire uses (its own folder, a folder of it, such as `import`, `templates`,
+    /// `PDFs` or `trash`, and `import/done`, where imports file their originals), or anything else outside Grimoire's
+    /// folders for the user's files (the allow-list). None where the card offers them, in a pick (which offers none
+    /// of it), and for a row whose kind never has them (a trash entry restores, a link has no card).
+    fn card_why(&self, r: &Row) -> Option<&'static str> {
+        let kinds = matches!(r.kind, RowKind::Pdf | RowKind::Dir | RowKind::Picture | RowKind::Font | RowKind::Other | RowKind::Text);
+        if self.pick() || !kinds || self.writable(r) {
+            return None;
+        }
+        let st = self.storage.as_ref()?;
+        let own = r.kind == RowKind::Dir
+            && (st.zone(&r.path, false) == FsZone::Writable
+                || st.grimoire_rel().is_some_and(|g| path_under(&r.path, g) && r.path.components().count() <= g.components().count() + 1));
+        Some(if own {
+            // TRANSLATORS: a line on a folder's card in Files, above Cancel, where the card has no Rename and Delete:
+            // the folder is one Grimoire itself uses (its own folder, or a folder of it such as grimoire/import,
+            // grimoire/templates, grimoire/PDFs or grimoire/trash), so Files never deletes or renames it. One or two
+            // lines of about 930 px at 34 px.
+            tr("Files does not delete a folder Grimoire uses.")
+        } else {
+            // TRANSLATORS: a line on a card in Files, above Cancel, where the card has no Rename and Delete: Files
+            // renames and deletes only what is inside Grimoire's folders for your files (grimoire/import, templates,
+            // photos, fonts, stickers and notes), never elsewhere on the Kindle. One or two lines of about 930 px at
+            // 34 px.
+            tr("Files deletes only inside Grimoire's folders for your files.")
+        })
     }
 
     /// Whether a row is a trash entry Restore can put back: a file's or folder's (`files-...`) or a notebook's. A
@@ -3169,16 +3195,19 @@ impl Browser {
         let cw = (aw - 2 * u(40.0)).min(u(980.0));
         let rh = u(130.0);
         let gap = u(12.0);
+        // (why the card has no Rename and Delete, issue #476: a line above Cancel)
+        let why = if card.goto { None } else { self.card_row(&card).and_then(|r| self.card_why(r)) };
+        let why_h = if why.is_some() { u(100.0) } else { 0 };
         // (the Go to sheet's folders that do not fit the screen are left out, from their end: Files' root lists
         // every place, and All storage every folder. The rows after them are kept: Set as home, Reset home to
         // Notebooks and Cancel)
-        let fit = ((ah - 2 * u(40.0) - 2 * u(24.0) - u(80.0) + gap) / (rh + gap)).max(2) as usize;
+        let fit = ((ah - 2 * u(40.0) - 2 * u(24.0) - u(80.0) - why_h + gap) / (rh + gap)).max(2) as usize;
         if lines.len() > fit {
             let tail = lines.iter().rev().take_while(|l| l.0 != B_GOTO).count();
             let keep = fit.saturating_sub(tail).min(lines.len() - tail);
             lines.drain(keep..lines.len() - tail);
         }
-        let ch = u(24.0) * 2 + u(80.0) + lines.len() as i32 * (rh + gap) - gap;
+        let ch = u(24.0) * 2 + u(80.0) + lines.len() as i32 * (rh + gap) - gap + why_h;
         let anchor = if card.goto {
             Rect::new(self.path_bar.x, self.path_bar.y, self.path_bar.w, self.path_bar.h)
         } else {
@@ -3193,6 +3222,10 @@ impl Browser {
         font_draw_left_name(c, FontFace::Regular, ui_small_size(), Rect::new(inner.x + u(8.0), inner.y, inner.w - u(16.0), u(80.0)), &details, 0);
         let mut y = inner.y + u(80.0);
         for (id, arg, icon, label) in &lines {
+            if let Some(w) = why.filter(|_| *id == B_CARD_CANCEL) {
+                ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(inner.x + u(8.0), y, inner.w - u(16.0), why_h - gap), w, 2, false, 0);
+                y += why_h;
+            }
             let r = Rect::new(inner.x, y, inner.w, rh);
             // (a picture's copy is the task's action in the picture pick, a font's in the font pick; in Files neither
             // of a picture's two is first, and a font's one is a row as the others)
@@ -4026,6 +4059,12 @@ impl Browser {
                     out.push_str(&self.card_lines(c).1.iter().map(|l| l.3.clone()).collect::<Vec<_>>().join("|"));
                 }
             }
+            // (why the card has no Rename and Delete, issue #476; empty where it has them, or says nothing)
+            "card.why" => {
+                if let Some(w) = self.card.as_ref().filter(|c| !c.goto && !c.confirm && !c.empty).and_then(|c| self.card_row(c)).and_then(|r| self.card_why(r)) {
+                    out.push_str(w);
+                }
+            }
             // Empty trash (2.3, issue #330): what its question says under its title, and whether its chip was on the
             // path bar as last drawn
             "card.text" => {
@@ -4249,6 +4288,154 @@ mod tests {
         assert!(!b.import_place_up());
         assert!(b.go(StoragePath::new(b"documents").unwrap()));
         assert!(!b.import_place_up());
+    }
+
+    // Where a Files card has no Rename and Delete it says why, in one line above Cancel (issue #476): a folder
+    // Grimoire uses (its own folder, a folder of it, `import/done`), or anything else outside Grimoire's folders for
+    // the user's files, a file as a folder. Nothing where the card has them, in a pick, or on a trash entry. Every
+    // folder inside the allow-list has them, at any depth and whatever its name.
+    #[test]
+    fn a_card_without_delete_says_why() {
+        let (base, _g) = storage("why");
+        for d in [
+            "documents/Books/Series", "Downloads/Got", "fonts/Mine", "grimoire/import/done/Old", "grimoire/import/Trip/One/Two",
+            "grimoire/templates/Planners/2026/Q1", "grimoire/templates/a&b; c'd %e #f", "grimoire/templates/Ünïcode é",
+            "grimoire/templates/Hidden", "grimoire/photos/Trip", "grimoire/fonts/Inter", "grimoire/stickers/Sub",
+            "grimoire/notes/Work", "grimoire/PDFs/School", "grimoire/packages/widgets",
+        ] {
+            std::fs::create_dir_all(format!("{base}/{d}")).unwrap();
+        }
+        put_files(&format!("{base}/documents"), &[("a.pdf", 10)]);
+        std::fs::write(format!("{base}/grimoire/templates/Hidden/.DS_Store"), b"x").unwrap();
+        i18n_set("en");
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        let card = |b: &mut Browser, name: &str| -> (Vec<String>, Option<&'static str>) {
+            let i = b.rows.iter().position(|r| r.name == name).unwrap_or_else(|| panic!("{name}"));
+            b.open_card(i);
+            let c = b.card.clone().expect("a card");
+            let rows = b.card_lines(&c).1.into_iter().map(|r| r.3).collect();
+            let why = b.card_why(&b.rows[i]);
+            b.card = None;
+            (rows, why)
+        };
+        let uses = Some("Files does not delete a folder Grimoire uses.");
+        let only = Some("Files deletes only inside Grimoire's folders for your files.");
+        let no_delete = |rows: &[String]| !rows.iter().any(|r| r == "Delete" || r == "Rename");
+        for (folder, name, why) in [
+            ("documents", "Books", only),
+            ("documents", "a.pdf", only),
+            ("documents/Books", "Series", only),
+            ("Downloads", "Got", only),
+            ("", "fonts", only),
+            ("fonts", "Mine", only),
+            ("", "grimoire", uses),
+            ("grimoire", "import", uses),
+            ("grimoire", "templates", uses),
+            ("grimoire", "PDFs", uses),
+            ("grimoire", "packages", uses),
+            ("grimoire", "trash", uses),
+            ("grimoire/import", "done", uses),
+            ("grimoire/PDFs", "School", only),
+            ("grimoire/packages", "widgets", only),
+        ] {
+            assert!(b.go(if folder.is_empty() { StoragePath::root() } else { sp(folder) }), "{folder}");
+            let (rows, w) = card(&mut b, name);
+            assert_eq!(w, why, "{folder}/{name}");
+            assert!(no_delete(&rows), "{folder}/{name}: {rows:?}");
+        }
+        for (folder, name) in [
+            ("grimoire/import", "Trip"),
+            ("grimoire/import/Trip/One", "Two"),
+            ("grimoire/import/done", "Old"),
+            ("grimoire/templates/Planners/2026", "Q1"),
+            ("grimoire/templates", "a&b; c'd %e #f"),
+            ("grimoire/templates", "Ünïcode é"),
+            ("grimoire/templates", "Hidden"),
+            ("grimoire/photos", "Trip"),
+            ("grimoire/fonts", "Inter"),
+            ("grimoire/stickers", "Sub"),
+            ("grimoire/notes", "Work"),
+        ] {
+            assert!(b.go(sp(folder)), "{folder}");
+            let (rows, w) = card(&mut b, name);
+            assert_eq!(w, None, "{folder}/{name}");
+            assert!(rows.ends_with(&["Rename".to_string(), "Delete".to_string(), "Cancel".to_string()]), "{folder}/{name}: {rows:?}");
+        }
+        // (a pick offers none of it, and says nothing of it)
+        let mut p = Browser::default();
+        assert!(p.open(PickSpec::import(), FilesPrefs::default()));
+        assert!(p.go(sp("documents")));
+        let (rows, w) = card(&mut p, "Books");
+        assert_eq!((rows.as_slice(), w), (&["Open".to_string(), "Cancel".to_string()][..], None));
+    }
+
+    // A folder whose contents changed after Files listed it is still the folder its card was opened for (issue #476):
+    // its Delete moves it to the trash, and its Rename renames it, where both said "File changed. Try again.".
+    #[test]
+    fn a_folder_changed_after_its_listing_is_renamed_and_deleted() {
+        let (base, _g) = storage("changed");
+        let t = format!("{base}/grimoire/templates");
+        std::fs::create_dir_all(format!("{t}/Planners")).unwrap();
+        std::fs::create_dir_all(format!("{t}/Sets")).unwrap();
+        std::fs::write(format!("{t}/Planners/a.png"), b"x").unwrap();
+        std::fs::write(format!("{t}/b.png"), b"x").unwrap();
+        std::fs::write(format!("{t}/c.png"), b"x").unwrap();
+        i18n_set("en");
+        let mut b = Browser::default();
+        assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+        assert!(b.go(sp("grimoire/templates")));
+        let at = |b: &Browser, n: &str| b.rows.iter().position(|r| r.name == n).unwrap();
+        b.open_card(at(&b, "Planners"));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::rename(format!("{t}/b.png"), format!("{t}/Planners/b.png")).unwrap();
+        assert_eq!(b.delete_ask(), Ok(()));
+        assert_eq!(b.trash_card(), Ok("Moved to grimoire/trash".to_string()));
+        assert!(!std::path::Path::new(&format!("{t}/Planners")).exists());
+        b.open_card(at(&b, "Sets"));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::rename(format!("{t}/c.png"), format!("{t}/Sets/c.png")).unwrap();
+        assert_eq!(b.rename_begin(), Ok(b"Sets".to_vec()));
+        assert_eq!(b.rename_to(b"Sets 2026"), Ok(Some(sp("grimoire/templates/Sets 2026"))));
+        assert!(std::path::Path::new(&format!("{t}/Sets 2026/c.png")).exists());
+    }
+
+    // The card and its line fit the screen, upright and turned (issue #476): every row of the tallest folder cards, with
+    // Delete or with the line in its place, is on the screen and clear of the line.
+    #[test]
+    fn a_folder_card_and_its_why_fit_the_screen() {
+        let (base, _g) = storage("whyfit");
+        for d in ["documents/Pics", "grimoire/import/Pics"] {
+            std::fs::create_dir_all(format!("{base}/{d}")).unwrap();
+            std::fs::write(format!("{base}/{d}/p.png"), b"x").unwrap();
+        }
+        i18n_set("en");
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        for (w, h) in [(1860, 2480), (2480, 1860)] {
+            let mut a = App { w, h, dpi: 300.0, ..Default::default() };
+            assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+            for (folder, n, last) in [("documents", 4, B_CARD_CANCEL), ("grimoire/import", 6, B_CARD_TRASH)] {
+                let mut b = Browser::default();
+                assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
+                assert!(b.go(sp(folder)));
+                b.draw(&mut a);
+                // (the Import place's Look again has no card)
+                let with_card: Vec<usize> = (0..b.row_rects.len()).filter(|&i| b.has_card(i)).collect();
+                for i in with_card {
+                    b.open_card(i);
+                    b.draw(&mut a);
+                    let at = format!("{w}x{h} {folder} row {i}");
+                    let c = b.card.as_ref().expect(&at);
+                    assert_eq!(c.hits.h.len(), n, "{at}");
+                    assert!(c.hits.h.iter().any(|x| x.id == last), "{at}");
+                    let screen = Rect::new(0, 0, w, h);
+                    assert!(rect_contains_rect(screen, c.rect), "{at}: {:?}", c.rect);
+                    assert!(c.hits.h.iter().all(|x| rect_contains_rect(c.rect, x.r)), "{at}");
+                    b.card = None;
+                }
+            }
+        }
     }
 
     fn sp(s: &str) -> StoragePath {

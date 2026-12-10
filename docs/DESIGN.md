@@ -3508,8 +3508,9 @@ issue #144)", below); the copy is called by a picture's Use as template and Use 
 Photos sheets' From a file... tile (issue #146, "From a file... and Use as template" below).
 
 - **Where it may write: an allow-list.** Only what is inside `grimoire/import`, `templates`, `photos`,
-  `fonts` and `notes` (the text notes, #405; `FsStorage::write_zone`), never the folder itself and never `import/done` itself (what is inside it
-  may be); never a dot-name, nor any other place the zones refuse, nor the rest of the storage (read-only, D26).
+  `fonts`, `stickers` (the sticker library, #403) and `notes` (the text notes, #405; `FsStorage::write_zone`), never
+  the folder itself and never `import/done` itself (what is inside it may be); never a dot-name, nor any other place
+  the zones refuse, nor the rest of the storage (read-only, D26).
   A restore writes in one more place: a notebook's folder back into `grimoire/notebooks`, by its id, the folder
   known by its identity. Every path goes through the walk (no link at any component, one device), and the trash
   and the notebooks folder are checked by `st_dev` and `st_ino` against what `FsStorage::open` noted.
@@ -3825,22 +3826,39 @@ Templates and Photos sheets) offers none of it.
 
 - **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files:
   what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is inside `import`, `templates`, `photos`,
-  `fonts` and `notes`, never the folder itself nor `import/done` itself). Every other place stays read only, and so do PDF copies
-  and the trash itself. The two rows follow the rows a card has for its kind (a folder's Open and its import, a PDF's
-  import, a picture's Use as template and Use as photo, issue #146) and stand above Cancel: a template's card is Use
-  as photo, Rename, Delete, Cancel.
+  `fonts`, `stickers` and `notes`, at any depth, never the folder itself nor `import/done` itself). Every other place
+  stays read only, and so do PDF copies and the trash itself. The two rows follow the rows a card has for its kind (a
+  folder's Open and its import, a PDF's import, a picture's Use as template and Use as photo, issue #146) and stand
+  above Cancel: a template's card is Use as photo, Rename, Delete, Cancel.
+- **Why not** (issue #476: the rows were left out with nothing said, and a folder's card seemed to offer Delete at
+  random). Where a Files card has no Rename and Delete, one line above its Cancel says why (`card_why`, the runner's
+  `files.card.why`): "Files does not delete a folder Grimoire uses." on a folder Grimoire uses (its own folder, a
+  folder of it such as `import`, `templates`, `PDFs` or `trash`, and `import/done`), else "Files deletes only inside
+  Grimoire's folders for your files." (documents, Downloads, the Kindle's fonts, any other folder of the storage, a
+  file in Grimoire's own folder, what is inside PDF copies). A pick says nothing of it (it never offers them), nor
+  does a trash entry's card (Restore) or a link (no card). A held item (an import's, a font in use) keeps its rows,
+  and their toast says why when tapped ("Importing now.", "Font in use."): whether an import holds it can change
+  while the card is open. The card's height takes the line in (two lines at most, 100 px), and the tallest folder
+  cards fit the screen upright and sideways (`a_folder_card_and_its_why_fit_the_screen`). Scenarios:
+  files_55_why_no_delete, files_56_why_es_fit.
 - **Check first.** Every act checks the card's item again before it does anything (`unchanged`): by its path and its
   identity. A file must have the device, inode, size and time it had when its card opened; a folder the same device
   and inode (not its size and time, which change with what is put in it), so another folder renamed to its name is
   refused. A card whose stat is not known acts on nothing. Refused: "File changed. Try again." and the folder is read
-  again, in the listing's slices. fsview's writes check again themselves (`FsStat::same`) at the moment they act.
+  again, in the listing's slices. fsview's writes check again themselves at the moment they act, by the same rule
+  (`FsStat::same_item`, which the card's check calls too: a file by `FsStat::same`, a folder by its device and inode).
+  Until issue #476 they compared a folder's size and time as well, so a folder that anything was put in or taken out
+  of after it was listed (a writer over USB, an import writing its mark into its folder) was refused at its Delete
+  and its Rename with "File changed. Try again." (files_54_delete_changed_folder).
 - **Held by an import.** Rename (before the keyboard opens) and Delete ask `FsStorage::busy` (through the writes):
   what a queued or running import works on, what is inside it, the folder a held PDF is in, and while a previous run's
   import holds the lock everything in `import/`; and a template or photo picked for a page, until the job that copies
   its picture into the notebook has ended (`bg_job_pictures`: renamed or deleted before, the page would draw white).
-  Held: "Importing now." and nothing is done. A picture whose copy into templates or photos waits (Use as template,
-  Use as photo) is not held: renamed or deleted before the copy job has opened it, it is not copied, and the copy's
-  end says "File changed. Try again.".
+  Held: "Importing now." and nothing is done. (The previous run's hold is never left behind by a run that ended:
+  `import/.lock` is a flock, which ends with the last process holding it, and only an import's children keep it;
+  the tick tries it every 10 s while another process holds it, `detached_poll`, issue #476's check.) A picture whose
+  copy into templates or photos waits (Use as template, Use as photo) is not held: renamed or deleted before the copy
+  job has opened it, it is not copied, and the copy's end says "File changed. Try again.".
 - **Rename** opens the keyboard (the Library's, hosted by the browser: `Browser.kb`, drawn over Files, its keys
   refreshed alone; a hardware keyboard's keys reach it through `library_keyboard_area`, and Esc or Back is its Cancel)
   with the name, titled Name (or Folder for a folder), the caret before a file's extension, so typing edits the stem
