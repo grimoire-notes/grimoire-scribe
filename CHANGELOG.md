@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.4.0-beta.1 (2026-12-09)
+## 2.4.0-beta.1 (2026-12-10)
 
 - **Link to Napture** (#448 by nebuff, #449, #458): a computer running Napture, nebuff's desktop app, pairs with the
   Kindle once, then shows your notebooks and pages without the Share screen, sends PDFs and watches Live view.
@@ -184,8 +184,8 @@
 - The Spray builds up by degrees where the pen holds still, every pattern alike, so a held spray pools gradually
   rather than at once (#432).
 - **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
-  text notes and the rest) too, 1,434 of 1,434.
-- Polish and Japanese show 211 and 210 of the 1,434 texts in English: most of the Package Store's newest steps and of
+  text notes and the rest) too, 1,435 of 1,435.
+- Polish and Japanese show 212 and 211 of the 1,435 texts in English: most of the Package Store's newest steps and of
   2.4's new texts, until their translator's text comes.
 - Share over Wi-Fi reads a request's address once: that one decoded path decides whether a render child answers it,
   what the log shows and what is answered, and a request that spells a route's own words with %-escapes is refused
