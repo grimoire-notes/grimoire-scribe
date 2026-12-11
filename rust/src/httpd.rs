@@ -5937,8 +5937,12 @@ mod tests {
         let offered = ask(&mut c, "/link/v2/push/offer", "{\"name\":\"Planner.pdf\",\"size\":4096}");
         assert!(offered.starts_with("{\"ok\":true,\"transfer\":\""), "{offered}");
         let id = offered["{\"ok\":true,\"transfer\":\"".len()..][..32].to_string();
-        with(|s| s.token = Some("tok".into()));
-        let upload = "POST /upload HTTP/1.1\r\nHost: 10.0.0.2:8765\r\nOrigin: http://10.0.0.2:8765\r\nX-Grimoire-Token: tok\r\nContent-Length: 4096\r\n\r\n%PDF-";
+        // (Share on a trusted network, asked at the Kindle's own address: the upload's own checks pass, #422)
+        with(|s| {
+            s.token = Some("tok".into());
+            s.share_pairing = false;
+        });
+        let upload = "POST /upload HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nOrigin: http://127.0.0.1:8765\r\nX-Grimoire-Token: tok\r\nContent-Length: 4096\r\n\r\n%PDF-";
         let out = handled_as(HTTPD_SHARE | HTTPD_LINK, upload);
         assert!(out.starts_with(b"HTTP/1.0 409"), "{}", String::from_utf8_lossy(&out));
         assert!(with(|s| s.cl[0].drain), "its body is still to come");
