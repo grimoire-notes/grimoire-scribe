@@ -1788,11 +1788,21 @@ pager's turn and redraw). At either end nothing is drawn: no page, no flash.
   chips, the pager and the + button never start one. Files in pick mode (over New notebook, the Templates or the
   Font sheet in the Library) is the same browser and turns the same way; the editor's picture pick does not.
 - **Taps and holds.** `library_swipe` and `files_swipe` see every contact before the tap handling and take only a
-  lift that was a swipe with an action. Such a lift lets go of the card or row it began on (its pressed look off,
-  nothing tapped), so a swipe that begins and ends on one card no longer opens it. A tap never leaves the 6 mm slop,
-  so it is never a swipe. A card's hold (its menu, `HOLD_MS`) and a row's hold (its card) need a still finger, and a
-  swipe moves within the 400 ms lead; a hold that opened a menu or card first takes the lift (the swipe is dropped).
-  The Library has no drag of cards.
+  lift that was a swipe with an action. Such a lift lets go of the card or row it began on (nothing tapped), so a
+  swipe that begins and ends on one card no longer opens it. A tap never leaves the 6 mm slop, so it is never a
+  swipe. A card's hold (its menu, `HOLD_MS`) and a row's hold (its card) need a still finger, and a swipe moves
+  within the 400 ms lead; a hold that opened a menu or card first takes the lift (the swipe is dropped). The Library
+  has no drag of cards.
+- **No pressed look where a swipe can start (issue #469).** A card's cover and a row (or Covers tile) of the Library's
+  Files show nothing at the touch: no invert, no DU. The look comes before anyone knows whether the finger taps or
+  swipes, so every swipe flashed the cover it began on (the owner: "it's visually disruptive and frustrating to
+  activate if you intend to swipe after your tap - it can just be silent there like it is when one finger pressing
+  in pages view"). They are quiet for the pen too, as the Pages view's tiles are (pagesview.rs: `PG_OPEN` and
+  `PG_TOGGLE` take no `app_press_feedback`): the tap opens what it is on and the hold opens its menu or card, each
+  drawing what follows. `library.rs` `press_shows` leaves out `H_CARD`; `Browser::pointer`'s `swipes` (true from the
+  Library's `files_event`, false from the editor's picture pick, whose rows no swipe turns and keep the look) leaves
+  out `B_ROW`. A card's "...", a row's "...", the arrows, the chips, the + button and every other button keep their
+  look.
 - **Pen, palm, fingers.** Only a TouchDown arms it. A pen contact, a palm-sized contact (`TOUCH_F_BROAD`) and the
   off-screen cancel (a second finger, the pen coming) end it with nothing. Two-finger gestures keep their own path
   (`library_gesture`): two fingers left or right turn nothing in the Library. Pinch zoom is the Graph's only, where
@@ -2122,6 +2132,45 @@ sum of its jobs'), a share render child's 5 minutes, soft, with 5 s more hard, n
 the job takes on the Kindle, so it ends a child that spins and never one that is getting somewhere; a worker a child
 starts sets its own, lower limit under it (each budget is at least every worker's). Live view's viewers take none:
 they serve a session as long as it is open.
+A Kindle notebook's import (`nbk.rs`, #467) keeps within its kind's 512 MiB by holding its `nbk` once: the
+fingerprint records are taken out in the file's own buffer, the tables are walked for where each row lies (no copy
+of a row is kept), each fragment is read, indexed and let go of, and a page's fragments are read again when that
+page is written, one page at a time. A 98 MB notebook of 185 pages peaks at 1.28 times the file
+(`rust/tests/test_nbk_memory.rs` bounds a made one at twice its size); read whole, with copies of its rows, every
+fragment's values and every page's ink at once, it took 5.6 times: about 370 MB on the Kindle, where the kernel's
+out-of-memory killer ended the import before it reached the margin (the child's oom_score_adj of 500 makes it the
+process taken, not the app). A child that ends otherwise than done says why in bgjob's line: `bg: <kind> pid N
+FAILED (signal S)`, `(exit E)`, or `(its end was not seen: <error>)`. An allocation the cap refuses aborts the child
+(signal 6) and the out-of-memory killer's kill is signal 9: neither leaves a line of the child's own. The reader's
+time is bounded the same way, whatever the file holds: a table's walk visits each page once and its rows claim no
+more bytes than the file has, an Ion value nests at most 64 deep, a page's story walk has a budget of values looked
+at, and all the pages together have one of eight times the file (64 MiB at least). Each fragment is decoded
+against what decoding it costs (128 bytes a value, more than one takes in memory, and the bytes of what it copies),
+at most 32 MiB over its own size and never more than its page or the notebook has left, and stops there: a value of
+one byte in the file is never decoded whole before it is counted. A file past any of them is refused, with the
+reason in grimoire.log.
+A page's layout (#480) is drawn once for each page canvas it is on (`nbkpaper.rs`, with the vello_cpu rasterizer
+hayro already brings) into an 8-bit picture of the page's size, 256 rows at a time, written to `bg/` and let go of
+before the next page; page 1's is kept for its thumbnail, whose ink is drawn on it in place. The 98 MB notebook
+still peaks at 1.28 times the file. A layout's reading is charged to the same budget as the pages, for what decoding
+it costs (a reading that stops at its limit included), and a layout that does not read is not read again. A page's
+canvas sides are 1 to 1,000,000 (the Scribe's own otherwise), and a layout squeezed onto the page to less than a
+thousandth of a pixel a pixel is not drawn. Its drawing is bounded before anything is drawn: its shapes, its paths'
+numbers (192,000), its box and how far its points reach, then what drawing it costs on the page, reckoned from its
+paths: the length of its outline (both sides of each stroke, four pen widths for each cap of each dash and each open
+end, the miter limit's widths, four at least, for each join), its dashes (8,192), the pieces its strokes expand to,
+and the area its shapes cover (16 pages). What takes no flattening is reckoned and checked first, and the
+flattening that counts a shape's lines stops once it has more than a shape may. The busiest of the Scribe's own
+layouts uses an eighth of each. Each stroke is then expanded once
+(its path flattened first, so that what the stroker makes is what was reckoned) and every outline is flattened to
+lines and counted as it is made: at most 262,144 lines in a drawing and 30,000 in one fill, which keeps the
+winding of any fill within the rasterizer's 16-bit count. A band of rows fills only the shapes that reach it. All of
+a notebook's drawings take their cost from one budget of four drawings at the bounds, and an import makes at most 16
+drawings. The worst drawings within the bounds hold under 30 MB over their picture and take a fraction of a second
+each. What the painter holds is allocated fallibly; what the rasterizer and stroker allocate inside a call is held
+by these bounds alone. A layout past a bound is not drawn and leaves its pages blank: the notebook still imports.
+Lines that lean less than 1/64 pixel from upright are drawn upright: the rasterizer can lose such a line's winding
+for a row of tiles when it runs within rounding of a tile's side.
 The CI job `sandbox` mirrors a Scribe-sized colour page under the real cap. The mirror logs its pages, how many it
 drew, its time and `VmHWM` ("bg: export of ...: N pages, D drawn, T ms, VmHWM K kB").
 
@@ -2854,6 +2903,28 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   `stickers.asking`, `stickers.keyboard`, `stickers.text`. Log: `lasso: sticker
   saved n= carried= ms=`, `stickers: saved one (<strokes> strokes, <bytes> bytes)`, `stickers: the sheet opened on
   <n> stickers`, `stickers: a sticker placed n= ms=`; names never.
+- The stickers that come with Grimoire (2.4, issue #470; stickers.rs `sticker_defaults_at_start`, from `app_init` at
+  every start, after the clipboard is cleared): five pixel art pieces the maintainer drew, `assets/stickers/<Name>.qpg`
+  built in (assets.rs `STICKERS`, a table of set, name and file: Apple, Eye, Flower Pot, Fountain Pen, Guitar, all set
+  1, not translated), so a first Stickers sheet is not empty. `root/.default-stickers` (`STICKER_DEFAULTS_MARK`)
+  records the highest set given, and a start writes only the entries of a set higher than that
+  (`sticker_defaults_write`): nothing once set 1 is recorded, and a later version's set 2 alone where set 1 was given,
+  so a set-1 sticker deleted never comes back. Unless 16 MB (`STICKER_DEFAULTS_ROOM`, the margin a PDF import keeps)
+  stays free on the storage after them (`pdfimport::storage_space`, one statvfs), none is written and no record: they
+  are written unasked and must not take the room a page's save needs. Otherwise the folder is made once and each is
+  written by `sticker_write_as`, `sticker_write`'s own writer (atomic), under its own name; `names_taken` and
+  `stickers_list` are read once, and each one written is counted in. One whose name the folder has (case ignored, any
+  entry) is left out rather than numbered, and a full library (`STICKERS_MAX`) leaves the rest out. The record is
+  written when no write failed, so a start on a full storage writes what is missing at the next; after it, a sticker
+  deleted or renamed stays so. Written in the owner's order, they list newest first as Guitar, Fountain Pen, Flower
+  Pot, Eye, Apple, also where the storage keeps whole seconds (equal times list the higher name first). A failure is
+  logged and the start goes on. Log: `stickers: too little room on the storage for the ones that come with Grimoire:
+  they are tried again at the next start`; `stickers: <n> of the <n> that come with Grimoire written (<n> names taken
+  already, <n> past the library's cap)`; `stickers: one that comes with Grimoire was not written (<error>)`;
+  `stickers: the ones that come with Grimoire are tried again at the next start` (after a failed write, or the folder
+  not made); `stickers: the record that they were given was not written: they are tried again at the next start`;
+  names never. Scenarios: z_sticker_defaults_1_fresh, z_sticker_defaults_2_restart (its next start); the other sticker
+  scenarios start with the record in place (`# copy: tests/fixtures/stickers-given`), their library empty.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
   stroke is judged by (`judged_samples`, shared with the lift; lengths in fixed point, 1/64 px) keeps its
   winding as the integer sum of the lasso's edges' contributions, computed with the one crossing expression
@@ -3472,7 +3543,19 @@ are routed in `library.rs` as the Graph's are, and two fingers down does nothing
   but All storage with its real path as a second line, and the free space at the top. Rows are 150 px, paged, never scrolled; the
   keys are Left and Right (Up and Down unbound), Esc goes up and cancels at the root. The picker lists folders
   and PDFs only (the picture pick of 2.2, folders and pictures: issue #146), by `name_cmp`, folders first.
-- **Read only outside Grimoire's folders (D26).** Every listing, stat and open is fsview's walk: no link at any
+- **Read only outside Documents and Grimoire's folders (D26).** Files writes in two places only: what is inside
+  Grimoire's folders for the user's files, and (2.4, issue #484) what is inside the Kindle's `documents` folder, at
+  any depth, which it renames, moves to Grimoire's trash and puts back ("Files' storage writes", below). It never
+  writes `documents` itself nor the Kindle's `dictionaries` and `Downloads` in it (by name, in any case: their
+  contents may be), never changes what a file there holds (a text note opened from documents is read only), never
+  reaches Grimoire's notebooks, PDF copies or trash through documents, and never renames or trashes a folder that
+  Grimoire's folder is inside. Documents is written on the Kindle's layout only: the Kindle's build, and off the
+  Kindle while `GRIMOIRE_PLACE_DOCUMENTS` is unset (read once, as the storage opens). A port whose storage names its
+  own Documents place keeps it, and `documents`, read only until the port decides. The rest of the storage stays
+  read only: the Kindle and its reader keep their own folders where they look for them, and what Grimoire does not
+  need to move it does not move. The Kindle's own library may still list a book deleted in Files until the Kindle next
+  refreshes its library: Grimoire does not change the Kindle's catalog. Every listing, stat and open is fsview's
+  walk: no link at any
   component, one device, `grimoire/notebooks`, `PDFs` and `trash` refused by identity (so a path cased otherwise
   on a case-insensitive storage cannot reach them), a listing of names and kinds only, read in slices of at most 20 ms a tick (a
   folder row's picture count is a walk of its own, up to 200 ms), the
@@ -3501,17 +3584,65 @@ are routed in `library.rs` as the Graph's are, and two fingers down does nothing
 
 ## Files' storage writes (2.2, issue #117)
 
-`fsview.rs` writes since 2.2, inside Grimoire's folders for the user's files only, and `bgwork_copy.rs` copies
-into them. Files' cards rename and delete, and its Trash place restores ("Files: rename, delete and restore (2.2,
+`fsview.rs` writes since 2.2, inside Grimoire's folders for the user's files and (2.4, issue #484) inside the
+Kindle's `documents` folder only, and `bgwork_copy.rs` copies into Grimoire's folders. Files' cards rename and delete, and its Trash place restores ("Files: rename, delete and restore (2.2,
 issue #144)", below); the copy is called by a picture's Use as template and Use as photo, and by the Templates and
 Photos sheets' From a file... tile (issue #146, "From a file... and Use as template" below).
 
 - **Where it may write: an allow-list.** Only what is inside `grimoire/import`, `templates`, `photos`,
-  `fonts` and `notes` (the text notes, #405; `FsStorage::write_zone`), never the folder itself and never `import/done` itself (what is inside it
-  may be); never a dot-name, nor any other place the zones refuse, nor the rest of the storage (read-only, D26).
+  `fonts`, `stickers` (the sticker library, #403) and `notes` (the text notes, #405; `FsStorage::write_zone`), never
+  the folder itself and never `import/done` itself (what is inside it may be); never a dot-name, nor any other place
+  the zones refuse, nor the rest of the storage (read-only, D26).
+  Since 2.4 (issue #484) one more zone, `documents` (`FsStorage::documents_zone`): what is inside the Kindle's
+  `documents` folder at any depth, never `documents` itself nor `documents/dictionaries` and `documents/Downloads`
+  (`KINDLE_KEPT`, in any case: what is inside them may be), so no folder takes one of their names either; a file at
+  one of those names is refused too, and its card says the Kindle uses it. The zone exists on the Kindle's layout
+  only (`FsStorage::kindle_docs`, `kindle_documents`: off the Kindle, `GRIMOIRE_PLACE_DOCUMENTS` unset when the
+  storage opens), as does the Kindle folders' card line (`FsStorage::kindle_folder`). The listing zones (`zone_of`)
+  are as before; only the allow-list grew. Grimoire's folder, what is inside it and every folder it is inside are
+  out of the zone by name (`related`). A path in `documents` is walked with Grimoire's own folders refused by
+  identity (`FsStorage::own`: Grimoire's folder, `notebooks`, `PDFs` and `trash`, by `st_dev` and `st_ino`), and
+  the item itself is checked against them and against every folder Grimoire's folder is inside (`own_item`,
+  `FsStorage::above`), so a folder of Grimoire's reached by another path (a bind mount, or another spelling of its
+  name on a storage that takes two forms of an accented letter for one) is never renamed or trashed as a book;
+  where Grimoire's folder is inside documents its own folders keep their own rules. A text note writes only in
+  Grimoire's folders (`can_edit`, and Files opens a note with `editable`): in documents Files moves files, never
+  what they hold. A folder that is a mount point or holds one is never moved to the trash (the mount points under
+  it, from `/proc/self/mountinfo`, read at most 1 MiB, `mounts_under`), and Empty trash never reaches into a mount
+  point inside the trash, whatever its device (`trash_mounts`); where the mount points cannot be read (the Mac), the
+  device checks remain.
   A restore writes in one more place: a notebook's folder back into `grimoire/notebooks`, by its id, the folder
   known by its identity. Every path goes through the walk (no link at any component, one device), and the trash
   and the notebooks folder are checked by `st_dev` and `st_ino` against what `FsStorage::open` noted.
+- **A book's sidecar** (2.4, issue #484). The Kindle's reader and KOReader keep what they know of a book (its
+  place, its highlights) in a folder beside it named for its stem, `Name.sdr` beside `Name.pdf` (`sidecar_name`:
+  the name before its last dot, then `.sdr`). Files never lists a `.sdr` (`part_refused`), so a book's sidecar
+  moves with it, in every write zone (it is in the same folder, so no place is added): a file's Delete moves the
+  sidecar into the same trash entry after the book, its name in the record (`with=`); Rename renames it to the new
+  stem (through a temporary name when only the case changes on a storage that folds case); Restore puts it back at
+  the stem the book went back under (" 2" included). The sidecar is one only when it is a folder, on the same
+  device, not Grimoire's own, and no other entry of the folder has the stem (`Name.pdf` beside `Name.txt` share
+  one, as KOReader keeps `metadata.<ext>.lua` per book in it): a shared one stays with the book left. The book is
+  the act: when its sidecar cannot follow, the book still goes and the log says so. Rename where the new stem's
+  sidecar is there already renames the book and leaves the sidecar its name (nothing is replaced). Rename is the
+  book, then its sidecar, not one step: the log says the book went first ("a book took its new name: its sidecar
+  follows"), so a sidecar a crash left at the old stem is known by the line that does not follow. A change of case
+  only, on a storage that folds case, moves the sidecar through a dot-name of its own (`.New.sdr`), which no
+  listing shows. Each move of a sidecar checks it again (`move_sidecar`): it is renamed, then looked at where it
+  went, and anything swapped in at its name meanwhile (a link, another folder) goes back where it was; the book's
+  act goes on. A restore puts the pair back together, at the first name free for both: a name whose sidecar name is
+  taken in the folder (a lone sidecar of no book, which Files cannot list or free) is passed over as a taken name
+  is ("Name 2.pdf" with "Name 2.sdr"). Only another writer between that look and the move, or a failure, parts them
+  (`Restored::Parted`): the book is back, and the sidecar stays in the entry for that book as it came back, renamed
+  there to the stem of the book's name and the record written anew under the book's new path (`park_sidecar`,
+  `rewrite_record`: at a dot-name of the entry's, then renamed over the record). The entry is listed then by the
+  sidecar's name (`trash_record` gives the record of what is left) and goes back beside that book only, at that
+  name, once it is free; never at the old stem, beside a book that is not its own. When it cannot take that name in
+  the entry, the record is written without `with=` and the entry restores nothing (Empty trash and Delete for good
+  remove it). Files says nothing more than the book's toast; the entry left in the Trash place is the sign. An entry
+  that still holds anything once its item is back keeps its record (told as Parted), so no entry is ever left
+  without one. Cut off between the book and its sidecar (a crash), the book is in the trash and the sidecar where
+  it was, and Restore puts the book back beside it (it moves the sidecar only when it is in the entry).
 - **Never an overwrite.** Every rename is `renameat2(RENAME_NOREPLACE)` (by `syscall`, so no C library wrapper is
   needed). Where the storage refuses the flag or the kernel lacks the call (EINVAL, ENOSYS), and on the Mac, a
   look for the new name and then `renameat` would not do: Grimoire is not the only writer while it runs (files
@@ -3542,7 +3673,7 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   no trailing dot, no leading dot (a hidden name Files never lists), and a file keeps its extension in any case.
   It names the first rule broken (`NameRule`), so the screen can say which.
 - **Never a hard delete outside the trash.** Trash is one rename into a new folder `trash/files-<YYYYMMDD-HHMMSS>-<4
-  hex>/`, beside its record `.grimoire-trash` (`from=`, `time=`), written with `O_CREAT|O_EXCL|O_NOFOLLOW` and synced
+  hex>/`, beside its record `.grimoire-trash` (`from=`, `time=`, and `with=` for a book's sidecar, 2.4), written with `O_CREAT|O_EXCL|O_NOFOLLOW` and synced
   before the rename; a failure removes both, so nothing is left. Cut off between the record and the rename (a crash),
   the item never left: the entry is listed with its record, and Restore removes it, as it does an empty `files-` folder
   (`Restored::Nothing`, the one case where it puts nothing back). Restore reads the record strictly (a plain file, 4 KiB
@@ -3579,8 +3710,13 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
 - **Logs** (no names, docs/KINDLE.md): the zone a rename, trash or restore acted in, a notebook's id, a copy's
   size and time, the reason a copy was refused, an errno when a call failed, and once a session the fallback.
 - **Tests**: `fsview.rs`'s unit tests (the name rules, the trash's names, the record read strictly, what an import
-  holds), `bgjob.rs`'s (the jobs' paths), `bgwork_copy.rs`'s (the job's path), and
-  `rust/tests/test_fsview_writes.rs` (every refusal of the allow-list, a path with a line break, no replace with
+  holds, a sidecar's name, the mount points of a mountinfo text), `bgjob.rs`'s (the jobs' paths), `bgwork_copy.rs`'s (the job's path), and
+  `rust/tests/test_fsview_writes.rs` (every refusal of the allow-list, documents and its refusals with every check
+  of the walk and Grimoire's folder inside documents, two levels deep and by another spelling of its name, documents
+  read only with `GRIMOIRE_PLACE_DOCUMENTS` set, a book's sidecar through trash, restore, rename, a rename onto a
+  sidecar there already, a shared one, a pair back at the first stem free for both, a restore parted by another
+  writer (numbered and not) and a link swapped in at the sidecar on each move through `fsview_sidecar_seam`, a record
+  whose `with=` names a file, a path with a line break, no replace with
   renameat2's flag and with the fallback forced through `fsview_rename_fallback_force`, another writer at the
   name between the fallback's check and its rename through `fsview_rename_seam`, a case-only rename, a rename and
   a trash stopped half way through `fsview_stop_at`, the busy check through real queued jobs, trash and restore of
@@ -3768,7 +3904,8 @@ A font file from anywhere on the Kindle, its own fonts folder too, is copied int
   Restore alone). The card's file is checked again first ("File changed. Try again."). A copy that went in says
   "Copied to Fonts." unless the Font sheet is in front, in the Library or over a notebook's page
   (`library_sheet_folder`), which shows it.
-- **The Kindle's fonts folder is read only**, as every folder outside Grimoire's own is (`fsview`'s zones): a
+- **The Kindle's fonts folder is read only**, as every folder outside Grimoire's own and the Kindle's documents is
+  (`fsview`'s zones; documents since 2.4, issue #484, what is inside it only): a
   font's card there is Add to fonts and Cancel, with no Rename and no Delete, and the storage layer refuses a
   rename, a delete or any write there whatever a card would offer. Grimoire writes nothing into it, not even a
   mark or a cache: what the check keeps is kept for `grimoire/fonts`.
@@ -3822,24 +3959,45 @@ The screens on the storage writes above: Files' cards (`browser.rs`) rename a fi
 trash, and the Trash place puts an entry back. Pick mode (New notebook's From a file..., and the picture pick of the
 Templates and Photos sheets) offers none of it.
 
-- **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files:
-  what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is inside `import`, `templates`, `photos`,
-  `fonts` and `notes`, never the folder itself nor `import/done` itself). Every other place stays read only, and so do PDF copies
-  and the trash itself. The two rows follow the rows a card has for its kind (a folder's Open and its import, a PDF's
-  import, a picture's Use as template and Use as photo, issue #146) and stand above Cancel: a template's card is Use
-  as photo, Rename, Delete, Cancel.
+- **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files
+  or inside the Kindle's documents folder: what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is
+  inside `import`, `templates`, `photos`, `fonts`, `stickers` and `notes`, at any depth, never the folder itself nor
+  `import/done` itself; since 2.4, issue #484, what is inside `documents`, never `documents` itself nor its
+  `dictionaries` and `Downloads`). Every other place stays read only, and so do PDF copies and the trash itself. A
+  text file in documents opens as a text note read only (`editable`). The two rows follow the rows a card has for its kind (a
+  folder's Open and its import, a PDF's import, a picture's Use as template and Use as photo, issue #146) and stand
+  above Cancel: a template's card is Use as photo, Rename, Delete, Cancel.
+- **Why not** (issue #476: the rows were left out with nothing said, and a folder's card seemed to offer Delete at
+  random). Where a Files card has no Rename and Delete, one line above its Cancel says why (`card_why`, the runner's
+  `files.card.why`): "Files does not delete a folder the Kindle uses." on `documents` and its `dictionaries` and
+  `Downloads` (2.4, issue #484; `fsview_kindle_folder`), "Files does not delete a folder Grimoire uses." on a
+  folder Grimoire uses (its own folder, a folder of it such as `import`, `templates`, `PDFs` or `trash`, and
+  `import/done`), else "Files deletes only in Documents and in Grimoire's folders for your files." (the storage's
+  Downloads, the Kindle's fonts, any other folder of the storage, a file in Grimoire's own folder, what is inside
+  PDF copies). A pick says nothing of it (it never offers them), nor
+  does a trash entry's card (Restore) or a link (no card). A held item (an import's, a font in use) keeps its rows,
+  and their toast says why when tapped ("Importing now.", "Font in use."): whether an import holds it can change
+  while the card is open. The card's height takes the line in (two lines at most, 100 px), and the tallest folder
+  cards fit the screen upright and sideways (`a_folder_card_and_its_why_fit_the_screen`). Scenarios:
+  files_55_why_no_delete, files_56_why_es_fit (each on `tests/files_documents_tree.py`).
 - **Check first.** Every act checks the card's item again before it does anything (`unchanged`): by its path and its
   identity. A file must have the device, inode, size and time it had when its card opened; a folder the same device
   and inode (not its size and time, which change with what is put in it), so another folder renamed to its name is
   refused. A card whose stat is not known acts on nothing. Refused: "File changed. Try again." and the folder is read
-  again, in the listing's slices. fsview's writes check again themselves (`FsStat::same`) at the moment they act.
+  again, in the listing's slices. fsview's writes check again themselves at the moment they act, by the same rule
+  (`FsStat::same_item`, which the card's check calls too: a file by `FsStat::same`, a folder by its device and inode).
+  Until issue #476 they compared a folder's size and time as well, so a folder that anything was put in or taken out
+  of after it was listed (a writer over USB, an import writing its mark into its folder) was refused at its Delete
+  and its Rename with "File changed. Try again." (files_54_delete_changed_folder).
 - **Held by an import.** Rename (before the keyboard opens) and Delete ask `FsStorage::busy` (through the writes):
   what a queued or running import works on, what is inside it, the folder a held PDF is in, and while a previous run's
   import holds the lock everything in `import/`; and a template or photo picked for a page, until the job that copies
   its picture into the notebook has ended (`bg_job_pictures`: renamed or deleted before, the page would draw white).
-  Held: "Importing now." and nothing is done. A picture whose copy into templates or photos waits (Use as template,
-  Use as photo) is not held: renamed or deleted before the copy job has opened it, it is not copied, and the copy's
-  end says "File changed. Try again.".
+  Held: "Importing now." and nothing is done. (The previous run's hold is never left behind by a run that ended:
+  `import/.lock` is a flock, which ends with the last process holding it, and only an import's children keep it;
+  the tick tries it every 10 s while another process holds it, `detached_poll`, issue #476's check.) A picture whose
+  copy into templates or photos waits (Use as template, Use as photo) is not held: renamed or deleted before the copy
+  job has opened it, it is not copied, and the copy's end says "File changed. Try again.".
 - **Rename** opens the keyboard (the Library's, hosted by the browser: `Browser.kb`, drawn over Files, its keys
   refreshed alone; a hardware keyboard's keys reach it through `library_keyboard_area`, and Esc or Back is its Cancel)
   with the name, titled Name (or Folder for a folder), the caret before a file's extension, so typing edits the stem
@@ -3916,7 +4074,10 @@ Templates and Photos sheets) offers none of it.
   one entry: the place's Empty trash deletes them all, "Files: Empty trash", below). A page's entry has none (its place
   in its notebook was never kept).
 - **Restore** (`FsStorage::restore`, after the check): a file or folder goes back where its record says, " 2" when its
-  name is taken there: "Restored to %s." with its folder. A notebook (the name `store_delete` gives it, so the
+  name is taken there: "Restored to %s." with its folder (a book with its sidecar, "Files' storage writes" above; one
+  whose sidecar's name is taken there goes back with it at the first name free for both; one whose sidecar another
+  writer took the name of meanwhile says the same, and the folder is read again, so the entry left is listed by the
+  sidecar's name). A notebook (the name `store_delete` gives it, so the
   Library's deletes come back too, or the record form) goes back to `notebooks/<id>`; then `store_restored` gives it "
   2", " 3"... when another notebook of its Library folder has its name (in any ASCII case: their PDF copies would be
   one file), keeping its modified time (it goes back to its place in the Library's order), and has the Graph's index
@@ -3950,7 +4111,9 @@ Templates and Photos sheets) offers none of it.
   `files_15_font_in_use` (the font in use and its Bold file: Delete refused, Rename with
   the setting following and the font still drawing), `files_16_font_kept` (the next start), `files_17_es_font_in_use`
   and `files_18_delete_twice` (two taps at one place on the card's Delete, on a folder's card and a file's on a first
-  row, upright and sideways: the question up and the item where it was; its Delete once it has been shown).
+  row, upright and sideways: the question up and the item where it was; its Delete once it has been shown), and
+  (2.4, issue #484) `files_64_documents_pair` (a book in documents deleted with its sidecar and restored, a restore
+  whose sidecar's name is taken, the pair back numbered, Rename with the sidecar, a shared sidecar).
   `test_sec_font_verdict.rs` has the renamed font's verdict: no new check, in Grimoire's own folder and in the cache,
   and at the app's next start.
 
@@ -4043,6 +4206,111 @@ Grimoire's removes anything there (docs/FORMAT.md, The trash). Before 2.3 the ow
   text checked for fit), `files_49_empty_trash_failed` (the staging folder held: "Couldn't empty the trash.", both
   entries still listed and restorable), `files_50` to `files_52` (that toast's fit in es, ja and pl) and
   `files_53_empty_trash_size` (a photo of 3 KB: its row, the question and the toast each say 3 KB).
+
+## Files: select several (2.4, issue #481)
+
+Files acts on several files and folders at once: Delete moves them all to the trash, and in the Trash place Restore
+puts entries back and Delete for good deletes them (`browser.rs`, "selection"). Each item goes through the one-item
+path its card uses, one after another, so every check a card's act makes is made for each.
+
+- **What can be selected** (`Browser::selectable`). In Files only, a file or folder whose card offers Rename and Delete
+  (`writable`: inside Grimoire's folders for the user's files or, since 2.4, inside documents but for the Kindle's
+  `dictionaries` and `Downloads`, "Files: rename, delete and restore", above), and in the
+  Trash place any entry it lists (what Empty trash deletes), while no Empty trash is queued or running. A pick never
+  selects. A tap on a row that cannot be selected selects nothing and its toast says why, the words its card would
+  have (`card_why`, issue #476), or "Files does not delete a link." for a link (no card).
+- **The way in.** The header's Select (the check mark, `B_SELECT`, before New text note; drawn only where a row on the
+  folder can be selected) begins with nothing selected; a card's Select (`B_CARD_SELECT`, above Cancel, on a row that
+  can be selected) begins with its row. Hold still opens a row's card; while selecting a hold is a tap.
+- **Selecting.** The path bar's band holds the selection bar (`draw_select_bar`, its chips `sel_chips`): "N selected"
+  at the left, then the chips Select all (Select none once every row that can be is selected), Delete (in the Trash
+  place: Restore and Delete for good) and Done. A chip that does not apply (nothing selected; Restore with a page
+  entry selected, which no card restores; Delete for good before the trash's size is known; Delete and Restore while
+  Select all's stats are still being read; every chip but Stop while a batch is at work) is drawn gray and takes no
+  tap. The chips are narrowed together to fit the band upright and sideways, a word too wide for its chip then taking
+  two lines (in Spanish, upright, the Trash place's Borrar para siempre); the count takes at most a quarter of the
+  band. A tap on a row selects it or lets it go: its check box (in the "..." place; a round mark at a tile's corner in
+  Covers) is filled and the row framed, and only the rect around the row and the bar is refreshed (one Ui: the App
+  keeps one dirty rect a flush, and GL16 leaves the unchanged pixels between them alone, so one refresh costs one
+  waveform where two would cost two). The header has Back (even at home) and no Select, New text note or "..."; Back,
+  Done and Esc end the selection, and so does another folder (`show_root`, `enter`). Swipes and the page keys turn the
+  screens as before, and the selection is kept across them: it is held by path, with each item's stat as it was when
+  it was selected (a tap reads it then), and a relist keeps only the items still listed (`sel_prune`). Select all
+  takes every row of the folder that can be selected, on every screen, and reads the stat of each that the listing has
+  not read yet (rows on screens never shown: `sel_scan`, for 30 ms at once, then on in the ticks, 5,000 rows at most),
+  so a batch never takes a file put in an item's place for the item. While selecting, the tick draws the bar again
+  only when what it would show is not what it shows (`sel_tick`: the stats all read, the trash's size known, Empty
+  trash at work or done), and Empty trash's own path-bar tick stays out (`empty_tick`): an idle selection refreshes
+  nothing (each Ui counts toward the cleaning Full).
+- **Delete** asks one question first, the Delete question's sheet: "Delete 3 items?", "Delete (moves them to
+  grimoire/trash)", "Keep them". With one item selected it is that item's own question (`Delete "name"?`), after the
+  card's own checks (held by an import, changed since it was selected, a font in use: said instead, as the card says
+  it). Nothing moves before the question's Delete.
+- **Restore** (the Trash place) asks nothing, as a card's Restore does not. **Delete for good** asks first, as Empty
+  trash does: "Delete for good?" with how many entries and their size ("2 entries (3 KB) will be deleted for good.",
+  Empty trash's words), "Delete for good", Cancel. Its Delete for good asks Empty trash's job for those entries by
+  name (`bgwork_empty::empty_request`, which deletes the entries named and nothing else) and the selection ends; the
+  job's end says what went, as Empty trash's does ("Deleted %d entries, freed %s.", or "Couldn't empty the trash.").
+- **The batch** (`Batch`, `batch_step`). Delete and Restore go through the items in the rows' order, as many as fit in a
+  slice of 60 ms (at least one) at each tick of the main loop (30 ms), so the screen never freezes for the whole batch:
+  a trash is about 100 ms an item on the Kindle (its writes are synced). The first slice runs at once, so a few items
+  end in it. While a batch runs, taps, swipes and the page keys do nothing but a tap on the bar's Stop (in Done's place
+  then, `B_SEL_STOP`: Live view's word reused, no new text), and the Library takes no key at all in Files but the
+  light's steps (home, new-note, files and Back among them: `library_shortcut`); Stop ends the batch at once
+  (`batch_hurry(0)`, then its end as any batch's), so a long one never holds Files for minutes; after a second the
+  staying notice says how far it is ("Moving to the trash: 3 of 40...", "Restoring: 3 of 40...", `NoticeKey::Batch`),
+  asked again at most as often as the panel redraws it. Each Delete item: its stat as selected, of a file or folder as
+  listed (one never read, or of a link or another kind, counts as changed), not held by an import (`FsStorage::busy`),
+  not a font Settings names, then `FsStorage::trash`, which checks the item and the imports again (a link put in an
+  item's place is another inode: changed). Each Restore item: the entry checked against its stat as selected (as a
+  card's `unchanged`), then `FsStorage::restore`; an entry whose folder is gone is tried once more after the rest, so a
+  folder selected with it, put back meanwhile, takes it whatever their order; a notebook is told to the store, which
+  reads the Library once a batch for the names taken and keeps the list up to date since (`store_restored_listed`: two
+  notebooks of one name come back as Gamma and Gamma 2), and to the host (the Library reads its notebooks again).
+- **Leaving mid-batch** (`batch_leave`). Every way out of Files the host has (Files closed, the Library left as Grimoire
+  quits, updates or opens something else, the home folder lost or gone to) ends a batch at work first, with the App's
+  part: its items go on for at most a second more (BATCH_LEAVE_MS), then it stops, each item not reached left where it
+  is (each is moved whole or not at all) and the log says `files: batch stopped: k of n done`; then its end as any
+  batch's (below), its staying notice cleared, home where it is now (`home_follows`: settings.ini never names a home
+  folder that went to the trash) and a notebook put back passed to the host. `Browser::close` and `open` stop one too,
+  for safety. Stop's items not reached are left the same way, with the same log line, but its toast does not count
+  them (below).
+- **The end** (`batch_end`). The items that went leave the rows at once (`entries_gone`); the folder is read again in
+  its slices instead when an item was not the one listed. One toast: with one item, what its card would have said;
+  with several, how many went ("Moved 5 items to grimoire/trash", "Restored 3 items."), or how many of how many and
+  then one sentence for each reason the rest did not, counts only ("Moved 3 of 5 items to grimoire/trash. 1 is in use
+  by an import. 1 changed since it was listed."; "%d is a font in use.", "%d could not be moved.", "%d could not be
+  restored."). The counts add up: an entry that held nothing to put back (its item never left its folder) counts with
+  the ones restored, and the items a batch stopped as Files was left did not reach with the ones that could not be
+  moved or restored. A batch ended by its Stop says how many of how many went and nothing of the rest, kept by choice
+  ("Moved 6 of 32 items to grimoire/trash.", "Restored 6 of 32 items."; a sentence still for each item tried that did
+  not go). The selection ends.
+- **Words** (Spanish in po/es.po; Polish and Japanese in English until translated): Select, %d selected, Select all
+  and Select none (context `files`), Delete for good, Delete for good?, Delete %d item?, Delete (moves them to %s),
+  Moved %d item to %s, Moved %d of %d item to %s., %d is in use by an import., %d changed since it was listed., %d is
+  a font in use., %d could not be moved., Restored %d item., Restored %d of %d item., %d could not be restored.,
+  Moving to the trash: %d of %d..., Restoring: %d of %d..., Files does not delete a link. Reused: Delete, Restore,
+  Done, Stop (Live view's), Keep them, Cancel, Delete "%s"?, Delete (moves it to %s), Moved to %s, Restored to %s.,
+  Importing now., File changed. Try again., Font in use., Couldn't move to trash., Couldn't restore., %d entry (%s)
+  will be deleted for good.
+- **Logs** (counts, no names): `files: N items selected go to the trash` (or `are put back`), `files: a batch of N
+  items ended: N done, N held by an import, N changed, N fonts in use, N failed, N held nothing, N not reached`,
+  `files: batch stopped: N of N done`, `files: N entries selected to be deleted for good`.
+- **Runner**: the taps `files.select`, `files.card.select`, `files.sel.all`, `files.sel.delete`, `files.sel.restore`,
+  `files.sel.purge`, `files.sel.done`, `files.sel.stop` and `files.card.purge`; the probes `files.selecting`,
+  `files.selected`, `files.selected.names`, `files.marks`, `files.bar` and `files.batch` (docs/SIM.md).
+- **Tests**: `browser.rs`'s unit tests (`only_the_rows_files_may_act_on_are_selected`,
+  `delete_several_counts_what_stayed_and_why`, `a_batchs_toast_counts_and_never_names`,
+  `the_trash_restores_several_and_deletes_some_for_good`, `the_selection_bar_and_its_marks_fit`,
+  `selecting_refreshes_nothing_at_rest`, `select_all_holds_each_item_as_it_was`,
+  `leaving_files_mid_batch_ends_it_with_the_app`, `stop_ends_a_batch_at_once`,
+  `restore_several_puts_folders_back_first_and_counts_what_failed`),
+  `library.rs`'s `a_files_batch_holds_the_keys_and_ends_as_the_library_is_left`, and the scenarios
+  `files_57_select_pages` to `files_63_select_es_fit` (its batches made slow with `GRIMOIRE_FILES_ITEM_MS`, so a
+  long one's staying notice and its Stop show, and its Stop is tapped), and `files_65_documents_select` (2.4, issue
+  #484: in documents the Kindle's two folders refused with their card's words, Select all, three books with their
+  sidecars moved and restored as three items, and all 32 of a folder stopped). A book's sidecar is never listed, so
+  it is never selected beside its book and never counted twice: it goes in its book's item.
 
 ## Files: previews and the Covers view (2.2, issue #145)
 
@@ -4907,8 +5175,9 @@ change costs the UI process one notebook, not the whole Library.
 
 A connection's head must be whole 10 s after its first byte and 30 s after its accept (`HEAD_DEADLINE_MS`,
 `HEAD_TOTAL_MS`), however steadily it comes. One address keeps at most 4 connections that have been reading a head
-for more than a second (`PER_ADDR_SLOW`): a new one closes its oldest. A full table makes room by closing a
-connection that said nothing for 3 s, else the oldest slow head.
+for more than a second (`PER_ADDR_SLOW`), or that read and drop what follows an early answer: a new one closes its
+oldest. A connection drops what follows its answer (Draining) only while its body is not all in. A full table makes
+room by closing a connection that said nothing for 3 s, else the oldest draining one, else the oldest slow head.
 
 Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop, non-blocking,
 at most 16 datagrams a pass (rust/PORTING.md section 6). The socket is open while the link is on and the Kindle
@@ -4961,18 +5230,26 @@ computer's PDFs within 10 minutes, that computer's offers answer busy for 10 min
 
 The Kindle asks its user each time a computer starts watching Live view through the link (`link::live_question`,
 `link::live_answer`): the question comes up at the next lift of the pen or finger, its buttons take input about 1 s
-after it appears, and it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`). A yes is spent when the token
-is issued. The token is the link's own (`link_live_open`): one at a time, good from the address that asked for it and
-from no other (`session_scopes`), first used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys`
-lists no keys for it and `POST /live/key` answers 403), and it takes none of Share's sessions. Allowing another
-computer ends the first one's Live view. Its viewers stop with its session (`live::live_end_link_viewers`), and Live
-view stops 8 s after the link's last viewer left, unless Share's own viewers watch; Share's screen opening Live view
-makes it Share's (`link::live_shared`). Live view's frames travel as for Share, unencrypted on the local network.
+after it appears, and it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`). After 3 Don't allows to one
+computer within 10 minutes, its starts answer busy for 10 minutes without asking (`DECLINES_MAX`, as for PDFs, counted
+apart), so that a computer asking again after every no cannot keep the question over the screen, Paired computers
+included. The log says when its frame reached the panel (`link: the watch question is shown`), never who asks, so that
+a slow start can be read from it. A yes is spent when the token is issued. The token is the link's own
+(`link_live_open`): one at a time, good from the address that asked for it and from no other (`session_scopes`), first
+used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys` lists no keys for it and `POST /live/key`
+answers 403), and it takes none of Share's sessions. Allowing another computer ends the first one's Live view. Its
+viewers stop with its session (`live::live_end_link_viewers`), and Live view stops 8 s after the link's last viewer
+left, unless Share's own viewers watch; Share's screen opening Live view makes it Share's (`link::live_shared`), from
+its Live view button or by Share opening while Live view runs (`share_open_live`). Live view's frames travel as for
+Share, unencrypted on the local network.
 
-While a computer watches through the link, the watching mark names it at the top of the screen, with a Stop that
-ends its Live view at once (`linkui.rs`); it is drawn over menus too and never streamed. A link viewer keeps the
-Kindle awake at most 10 minutes without local input (`link::LIVE_AWAKE_MS`); then the Kindle sleeps as usual, which
-ends the watching.
+While a computer watches through the link, Live view's chip shows it as for a browser watching through Share
+(`live_chip`: beside a notebook's panel or in the top right corner, and none while a menu, a sheet, Settings or the
+Pages view covers a notebook); the link draws nothing of its own. Stop on Share's Live view card ends the link's watch
+at once (`link::live_stop_on_kindle`, `httpd_link_live_end`): the token and the link's viewers go, the link does not
+start Live view again, and a yes not yet spent goes too; that computer's next start answers declined, once, and the
+one after asks again. A link viewer keeps the Kindle awake at most 10 minutes without local input
+(`link::LIVE_AWAKE_MS`); then the Kindle sleeps as usual, which ends the watching.
 
 ### The Kindle's side: Settings, the pairing card and the questions
 
@@ -4980,16 +5257,16 @@ Settings > General has Link to Napture (on or off; off by default) and two rows 
 computers (settingsmenu.rs). The three rows show only where the platform keeps Grimoire's network up for a paired
 computer (`Services.link`, light.rs) and the link can keep its keys.
 
-The card, the list, the link's two questions and the watching mark are the app's, not a screen's (linkui.rs), as the
-quick settings panel is: their contacts come before the screen's, and `app_flush` overlays them for a present and
-puts the screen's own pixels back afterwards, so a question comes up over the home screen, Settings, an app or a
-notebook alike. They are overlaid after Live view takes its copy of the present: nothing of them is streamed. While a
-sheet is up, its contacts are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`),
-and no stroke starts under it. Its keys are its own too, before any keyboard, app or shortcut (`linkui_key`): Esc
-and the device's Back answer Cancel, Decline or Don't allow (Done on Paired computers), once the frame has reached
-the panel; any other key or controller button does nothing, Enter too. A key never says yes: Confirm, Allow and
-Import are taps only. A key from Live view's browser (a phone watching through Share) does nothing while a sheet is
-up either: it is dropped, and the screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
+The card, the list and the link's two questions are the app's, not a screen's (linkui.rs), as the quick settings panel
+is: their contacts come before the screen's, and `app_flush` overlays them for a present and puts the screen's own
+pixels back afterwards, so a question comes up over the home screen, Settings, an app or a notebook alike. They are
+overlaid after Live view takes its copy of the present: nothing of them is streamed. While a sheet is up, its contacts
+are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`), and no stroke starts under
+it. Its keys are its own too, before any keyboard, app or shortcut (`linkui_key`): Esc and the device's Back answer
+Cancel, Decline or Don't allow (Done on Paired computers), once the frame has reached the panel; any other key or
+controller button does nothing, Enter too. A key never says yes: Confirm, Allow and Import are taps only. A key from
+Live view's browser (a phone watching through Share) does nothing while a sheet is up either: it is dropped, and the
+screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
 
 - **Pair a computer** opens the pairing card, with the link on only (with it off, a toast says to turn it on first;
   with 8 computers paired, to forget one first). While it is open Live view's state is `LIVE_PAIRING`, as for Share's
@@ -4997,7 +5274,9 @@ up either: it is dropped, and the screen under the sheet does not turn its page 
   (`link::pair_card_close`).
 - **Paired computers** lists each paired computer with its name, the day it paired and the day it was last seen and
   a Forget button, then Forget all, which asks first (`link::peers`, `link::forget`, `link::forget_all`). It opens
-  with the link off too, so a computer can be forgotten without turning the link on.
+  with the link off too, so a computer can be forgotten without turning the link on. A computer's ask to watch does
+  not wait behind it: the list closes and the question comes up in its place, at the next lift (Forget all's
+  question is answered first, as the pairing card is).
 - **A paired computer's PDF** comes up only after 1.5 s without input (`QUIET_MS`), never under a contact. Each
   question has a number of its own: a sheet goes as soon as the question it shows is no longer the one asked, however
   alike the next one looks, and its answer goes to that question alone.

@@ -634,7 +634,8 @@ pub struct LibraryState {
 
     hits: HitList,
     press: Press,
-    /// The hit the finger went down on (the C's pressed, which points at its pressed_copy).
+    /// The hit the finger went down on (the C's pressed, which points at its pressed_copy), shown pressed until the
+    /// lift unless it is a card's cover (press_shows).
     pressed: Option<Hit>,
     /// when the finger went down on it (a Buttons row held HOLD_MS: forget_row)
     pressed_at: u32,
@@ -10983,6 +10984,19 @@ fn with_files<R>(a: &mut App, f: impl FnOnce(&mut Browser, &mut App) -> R) -> R 
     r
 }
 
+/// Files is about to be left (each of the host's ways out of it): a batch on the items selected still at work goes
+/// on for a second at most and stops, and ends with the App's part (2.4, issue #481: `Browser::batch_leave`: its
+/// staying notice gone, home where it is now, its toast). True when it put a notebook back (the Library is read
+/// again where it is shown next).
+fn files_batch_leave(a: &mut App) -> bool {
+    if !a.lib.as_deref().is_some_and(|s| s.files.batch_running()) {
+        return false;
+    }
+    let r = with_files(a, |b, a| b.batch_leave(a));
+    lib(a).files.done = None;
+    matches!(r, BrowserResult::NotebookBack(_))
+}
+
 /// What the browser is handed of the settings for Files.
 fn files_prefs(a: &App) -> FilesPrefs {
     FilesPrefs { card: a.settings.files_card, sort: a.settings.files_sort, show: a.settings.files_show }
@@ -11056,6 +11070,8 @@ fn files_close(a: &mut App, to_library: bool) {
     let s = lib(a);
     let to_apps = s.files.mode == BrowseMode::Place && std::mem::take(&mut s.apps_return) && !to_library;
     let to_library = to_library || s.files.mode == BrowseMode::Place;
+    files_batch_leave(a);
+    let s = lib(a);
     s.files.close();
     if to_library {
         s.modal = if to_apps { Modal::Apps } else { Modal::None };
@@ -11063,6 +11079,7 @@ fn files_close(a: &mut App, to_library: bool) {
     app_notice_clear(a, NoticeKey::Loading);
     app_notice_clear(a, NoticeKey::Previews);
     app_notice_clear(a, NoticeKey::Trash);
+    app_notice_clear(a, NoticeKey::Batch);
     if to_library {
         reload(a);
     }
@@ -11219,7 +11236,7 @@ fn files_event(a: &mut App, ev: &InEvent) {
     if files_swipe(a, ph, ev) {
         return;
     }
-    let r = with_files(a, |b, a| b.pointer(a, ph, ev));
+    let r = with_files(a, |b, a| b.pointer(a, ph, ev, true));
     files_result(a, r);
 }
 
@@ -11246,6 +11263,11 @@ fn files_back(a: &mut App) -> bool {
 
 fn files_tick(a: &mut App, now: u32) {
     with_files(a, |b, a| b.tick(a, now));
+    // (a batch on the items selected that ended in this tick, 2.4, issue #481: a notebook it put back has the Library
+    // read again, as one Restore does)
+    if let Some(r) = lib(a).files.done.take() {
+        files_result(a, r);
+    }
 }
 
 /// Files' Empty trash ended (2.3, issue #330: app.rs's poll_jobs, at its last run, done or failed): its toast wherever
@@ -11300,6 +11322,20 @@ fn library_gesture_action(a: &mut App, action: i32) {
 // notebook where the place has that action (the Library: the Graph, Files, home; Files: Files and home, as their
 // gestures do), and nothing where it has not; a swipe bound to nothing is no swipe here either, and its lift is the
 // tap or the nothing it always was. A swipe that was taken lets go of the card or row it began on, untapped.
+//
+// A cover, and a row in Files (browser.rs, Browser::pointer's `swipes`), shows no pressed look at its touch (2.4, issue
+// #469). The owner: "I do not think there should be a visible press highlight - it's visually disruptive and
+// frustrating to activate if you intend to swipe after your tap - it can just be silent there like it is when one
+// finger pressing in pages view for example." The look comes at the touch, before anyone knows whether the finger taps
+// or swipes, so every swipe flashed the cover it began on. The cover is quiet instead, for the pen as for a finger, as
+// a page's tile in the Pages view is (pagesview.rs): its tap opens it and its hold opens its menu, each drawing what
+// follows. The card's "...", the arrows, the chips and the + button keep their look.
+
+/// Whether a press on `h` shows the pressed look (app_press_feedback) from its touch to its lift: all but a card's
+/// cover (issue #469, above).
+fn press_shows(h: &Hit) -> bool {
+    h.id != H_CARD
+}
 
 /// The action a finger's swipe has on a paged list: gestures.ini's for one finger that way, as in a notebook (whose
 /// built-ins are Next page to the left and Previous page to the right). SHORTCUT_NONE with gestures off, for a swipe
@@ -11331,8 +11367,9 @@ fn library_swipe(a: &mut App, ph: i32, ev: &InEvent) -> bool {
     if action == SHORTCUT_NONE {
         return false;
     }
-    // (the card it began on is let go, as a lift away from it is)
-    if let Some(h) = lib(a).pressed.take() {
+    // (the card it began on is let go, as a lift away from it is; its cover showed no pressed look, but a press on
+    // a card's "..." did)
+    if let Some(h) = lib(a).pressed.take().filter(press_shows) {
         canvas_invert(&mut a.screen, h.r);
         app_invalidate(a, h.r, RefreshMode::Ui);
     }
@@ -11382,6 +11419,11 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         return true;
     }
     if files_in_front(a) {
+        // (a batch on the items selected at work, 2.4, issue #481: no key leaves Files or turns its screens, home,
+        // new-note and files among them; Back waits too, and only the light's steps act, as anywhere)
+        if lib(a).files.batch_running() && !matches!(action, SHORTCUT_LIGHT_DOWN | SHORTCUT_LIGHT_UP | SHORTCUT_WARMTH_DOWN | SHORTCUT_WARMTH_UP) {
+            return true;
+        }
         match action {
             SHORTCUT_BACK | SHORTCUT_GO_BACK | SHORTCUT_CLOSE_MENU => return files_back(a),
             SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE => {
@@ -11587,6 +11629,10 @@ fn home_files(a: &mut App, p: &StoragePath) -> Result<(), FsErr> {
     if !(up || files_place(a)) {
         return Err(FsErr::Io(libc::ENODEV));
     }
+    // (Files leaves the folder it shows: a batch at work there ends first; no key brings this about while one is)
+    if files_batch_leave(a) {
+        reload(a);
+    }
     if !with_files(a, |b, _| b.enter_home(p)) {
         return Err(FsErr::Io(libc::EIO));
     }
@@ -11605,13 +11651,16 @@ fn home_files(a: &mut App, p: &StoragePath) -> Result<(), FsErr> {
 /// (`FsErr::Io`), not because the folder is gone or refused, keeps the setting: the Library's top for this run (the
 /// main menu no longer opens at home in it), the same toast, and the error in the log.
 fn home_lost(a: &mut App, why: FsErr) {
+    let mut back = false;
     if lib(a).files.open && lib(a).files.mode == BrowseMode::Place {
+        back = files_batch_leave(a);
         lib(a).files.close();
         app_notice_clear(a, NoticeKey::Loading);
         app_notice_clear(a, NoticeKey::Previews);
+        app_notice_clear(a, NoticeKey::Batch);
     }
     let s = lib(a);
-    let moved = !s.cur_folder.is_empty();
+    let moved = !s.cur_folder.is_empty() || back;
     s.cur_folder.clear();
     s.page = 0;
     if let FsErr::Io(e) = why {
@@ -11978,8 +12027,12 @@ pub fn library_leave(a: &mut App) {
         crate::packagestore::updates_close(a);
     }
     if !a.relayout && a.lib.as_deref().is_some_and(|s| s.files.open) {
+        // (a batch at work ends first, a second at most: the Library reads its notebooks again as it next comes in
+        // front, a notebook it put back among them)
+        files_batch_leave(a);
         lib(a).files.close();
         app_notice_clear(a, NoticeKey::Loading);
+        app_notice_clear(a, NoticeKey::Batch);
     }
     if !a.relayout && a.lib.as_deref().is_some_and(|s| s.map.open || s.map_picker.open) {
         // (the Graph saves its layout as it closes; a notebook it opened has kept what Back needs)
@@ -12242,14 +12295,18 @@ fn library_event_in(a: &mut App, ev: &InEvent) {
         s.pressed = None;
         if let Some(h) = h {
             s.pressed = Some(h);
-            app_press_feedback(a, h.r);
+            if press_shows(&h) {
+                app_press_feedback(a, h.r);
+            }
         }
     } else if ph == 1 {
         press_move(&mut lib(a).press, ev.x, ev.y);
     } else if let Some(h) = lib(a).pressed {
         lib(a).pressed = None;
-        canvas_invert(&mut a.screen, h.r); // undo the pressed look
-        app_invalidate(a, h.r, RefreshMode::Ui);
+        if press_shows(&h) {
+            canvas_invert(&mut a.screen, h.r); // undo the pressed look
+            app_invalidate(a, h.r, RefreshMode::Ui);
+        }
         let s = lib(a);
         press_move(&mut s.press, ev.x, ev.y);
         if press_is_tap(&s.press, h.r) || rect_contains(h.r, ev.x as i32, ev.y as i32) {
@@ -12464,7 +12521,7 @@ pub fn library_tick(a: &mut App, now: u32) {
         }
     }
     // A card held still (HOLD_MS, 2.2): its menu, as its "..." opens it; the lift after it does nothing (nothing is
-    // pressed any more, and the menu's drawing took the pressed look away).
+    // pressed any more, and the cover showed no pressed look: press_shows).
     let on_library = a.scr == ScreenId::Library;
     let s = lib(a);
     if on_library
@@ -14958,6 +15015,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // A card's cover shows no pressed look at its touch (2.4, issue #469): a finger that lands on it may yet swipe the
+    // page, and the look flashed the cover every swipe began on. Nothing is drawn at the down, for a finger or the pen,
+    // nor at a lift away from it; held still, its menu opens; tapped, it opens. The card's "..." keeps its look.
+    #[test]
+    fn a_cover_shows_no_pressed_look_at_its_touch() {
+        let root = std::env::temp_dir().join(format!("grimoire-cover-quiet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        for (name, folder) in [("A", ""), ("B", "School")] {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_create(name, folder, PAPER_BLANK, &mut nb), 0);
+        }
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        redraw(&mut a, RefreshMode::Ui);
+        let rest = a.screen.px.clone();
+        let hit = |a: &mut App, id: i32, idx: i32| lib(a).hits.h.iter().find(|h| h.id == id && h.arg == idx).map(|h| h.r).expect("drawn");
+        let mid = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
+        let ev = |type_: InType, (x, y): (i32, i32), t_ms: u32| InEvent { type_, x: x as f32, y: y as f32, t_ms, ..Default::default() };
+        let folder = lib(&mut a).items.iter().position(|it| it.is_folder).expect("the folder's card") as i32;
+        let book = lib(&mut a).items.iter().position(|it| !it.is_folder && !it.is_files).expect("A's card") as i32;
+        // a finger on A's cover, lifted away from it: nothing drawn at either end, nothing opened
+        a.dirty = RECT_EMPTY;
+        let cover = hit(&mut a, H_CARD, book);
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 1000));
+        assert!(lib(&mut a).pressed.is_some_and(|h| h.id == H_CARD), "the cover is pressed");
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty), "no look at the touch: {:?}", a.dirty);
+        library_event(&mut a, &ev(InType::TouchMove, (900, 60), 1100));
+        library_event(&mut a, &ev(InType::TouchUp, (900, 60), 1150));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty), "nothing to take off at the lift: {:?}", a.dirty);
+        assert_eq!((a.scr, lib(&mut a).modal), (ScreenId::Library, Modal::None));
+        // the pen: the same
+        library_event(&mut a, &ev(InType::PenDown, mid(cover), 3000));
+        assert!(lib(&mut a).pressed.is_some() && a.screen.px == rest && rect_is_empty(a.dirty), "the pen's touch");
+        library_event(&mut a, &ev(InType::PenMove, (900, 60), 3100));
+        library_event(&mut a, &ev(InType::PenUp, (900, 60), 3150));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty));
+        // held still: its menu, as before
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 5000));
+        assert!(a.screen.px == rest);
+        let at = lib(&mut a).pressed_at;
+        library_tick(&mut a, at.wrapping_add(HOLD_MS + 5));
+        assert_eq!((lib(&mut a).modal, lib(&mut a).target), (Modal::More, book), "held: its menu");
+        library_event(&mut a, &ev(InType::TouchUp, mid(cover), 5700));
+        assert_eq!(lib(&mut a).modal, Modal::More, "the lift after the hold does nothing");
+        lib(&mut a).modal = Modal::None;
+        redraw(&mut a, RefreshMode::Ui);
+        assert!(a.screen.px == rest);
+        // the card's "...": pressed, it shows the look, and the lift away takes it off
+        a.dirty = RECT_EMPTY;
+        let more = hit(&mut a, H_CARD_MORE, book);
+        library_event(&mut a, &ev(InType::TouchDown, mid(more), 7000));
+        assert!(a.screen.px != rest, "the \"...\" keeps its look");
+        library_event(&mut a, &ev(InType::TouchMove, (900, 60), 7100));
+        library_event(&mut a, &ev(InType::TouchUp, (900, 60), 7150));
+        assert!(a.screen.px == rest && a.dirty == more, "taken off at the lift: {:?}", a.dirty);
+        // tapped: the folder's cover opens it
+        a.dirty = RECT_EMPTY;
+        let cover = hit(&mut a, H_CARD, folder);
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 9000));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty));
+        library_event(&mut a, &ev(InType::TouchUp, mid(cover), 9080));
+        assert_eq!(probe(&mut a, "folder"), "School", "tapped open");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // A gesture bound to files or home (gestures.ini) acts while Files is up, as its key does: home leaves Files for
     // the Library's top, files goes to Files' root. And the Files card is no menu's notebook: a menu's target that
     // lands on it reads as none.
@@ -14997,6 +15125,59 @@ mod tests {
         assert!(!library_shortcut(&mut a, SHORTCUT_NEW_NOTE));
         assert_eq!((a.scr, notes()), (ScreenId::Library, 0));
         crate::textnote::textnote_free(&mut a);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // A batch on the items selected at work in Files (2.4, issue #481, the review's): no key leaves Files or turns its
+    // screens (home, new-note, files, Back, the page keys), each taken and nothing done. The Library left meanwhile
+    // (as Grimoire quits) ends it within a second or so: the folder it reached first, home, is Notebooks in
+    // settings.ini, the items not reached stay, its staying notice is gone, and Files is closed.
+    #[test]
+    fn a_files_batch_holds_the_keys_and_ends_as_the_library_is_left() {
+        let root = std::env::temp_dir().join(format!("grimoire-files-batch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("documents")).unwrap();
+        std::fs::create_dir_all(root.join("grimoire/photos/Trip")).unwrap();
+        for k in 1..=12 {
+            std::fs::write(root.join(format!("grimoire/photos/q{k:02}.jpg")), b"jpg").unwrap();
+        }
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        assert!(files_place(&mut a));
+        let home = Home::Files(StoragePath::new(b"grimoire/photos/Trip").unwrap());
+        a.settings.home.set(&home.value());
+        assert!(with_files(&mut a, |b, _| {
+            b.set_home(home.clone());
+            b.go(StoragePath::new(b"grimoire/photos").unwrap()) && {
+                b.select_begin(None);
+                b.select_all_or_none();
+                b.selected_count() == 13 && b.test_trash_selected(200)
+            }
+        }));
+        for k in [SHORTCUT_HOME, SHORTCUT_NEW_NOTE, SHORTCUT_FILES, SHORTCUT_BACK, SHORTCUT_NEXT_PAGE] {
+            assert!(library_shortcut(&mut a, k), "{k}");
+            assert!(files_shown(&a) && lib(&mut a).files.batch_running(), "{k}");
+        }
+        assert_eq!(a.scr, ScreenId::Library);
+        app_notice(&mut a, NoticeKey::Batch, "Moving to the trash: 1 of 13...");
+        // the Library left, as Grimoire quits
+        let t0 = real_now_ms();
+        library_leave(&mut a);
+        assert!(real_now_ms().wrapping_sub(t0) < 1800, "a second or so");
+        assert!(!lib(&mut a).files.open && !lib(&mut a).files.batch_running());
+        assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "");
+        assert_eq!(a.settings.home.as_str(), "", "home followed Trip to the trash");
+        assert!(!root.join("grimoire/photos/Trip").exists());
+        let left = std::fs::read_dir(root.join("grimoire/photos")).unwrap().count();
+        assert!((1..13).contains(&left), "the items not reached stay: {left}");
         library_free(&mut a);
         canvas_free(&mut a.screen);
         std::env::remove_var("GRIMOIRE_STORAGE");

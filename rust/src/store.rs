@@ -1900,9 +1900,21 @@ pub fn store_delete(id: &str) -> i32 {
 /// read of its own). 0; -1 when its notebook.ini does not read (`out` is left as it was: the Library does not list
 /// such a notebook); -2 when its new name could not be written (`out` has it under its own name, in its folder).
 pub fn store_restored(id: &str, out: &mut NotebookInfo, all: &mut Vec<NotebookInfo>) -> i32 {
+    store_restored_listed(id, out, all, false)
+}
+
+/// store_restored for one of several put back together (Files' Restore on the entries selected, 2.4, issue #481):
+/// with `listed`, `all` is already the Library as it is now but for this notebook (read by the first of them, and
+/// kept up to date since), so it is not read again: the notebook is added to it, in the Library's order.
+pub fn store_restored_listed(id: &str, out: &mut NotebookInfo, all: &mut Vec<NotebookInfo>, listed: bool) -> i32 {
     let mut nb = NotebookInfo::default();
     let read = store_load_info(id, &mut nb) == 0;
-    store_list(all);
+    if !listed {
+        store_list(all);
+    } else if read && !all.iter().any(|o| o.id == nb.id) {
+        all.push(nb.clone());
+        all.sort_by(cmp_modified);
+    }
     libindex_revalidate();
     if !read {
         return -1;

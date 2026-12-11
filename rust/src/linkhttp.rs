@@ -29,6 +29,23 @@ const RENDER_MAX: u64 = 16 << 20;
 const RENDER_RESERVE: u64 = RENDER_MAX + 8192 + 64 + 20 * (RENDER_MAX / 65536 + 2);
 /// A short answer (a head and no data) seals at most this much.
 const SHORT_RESERVE: u64 = 8192 + 64;
+/// A render child reports what it sealed in its exit status: 1 + the bytes in these units, rounded up (so the parent
+/// never gives back more than went unused); 0 or a signal says nothing, and nothing comes back.
+const RENDER_UNIT: u64 = 128 << 10;
+
+/// The exit status of a render child that sealed `sealed` bytes (link_render's answer).
+pub(super) fn render_exit_code(sealed: u64) -> i32 {
+    (1 + sealed.div_ceil(RENDER_UNIT)).min(255) as i32
+}
+
+/// A render child of session `tag` exited with `code`: the part of its reserve it did not seal goes back to the
+/// session (section 7: the 2^36 bytes count what is sealed, and a render reserves its most).
+pub(super) fn render_exited(tag: link::SessionTag, code: i32) {
+    if (1..255).contains(&code) {
+        let used = (code as u64 - 1) * RENDER_UNIT;
+        link::session_refund(tag, RENDER_RESERVE.saturating_sub(used));
+    }
+}
 
 /// What a route takes: plain JSON, or sealed.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,7 +187,23 @@ fn plain_ok(json: &str) {
 
 /// A sealed answer: its head, then its data in records (the last record the data's last), in the connection's out
 /// buffer (or straight to the socket, in a render child).
-fn sealed(mut sealer: LinkSealer, head: &str, data: &[u8]) -> bool {
+fn sealed(sealer: LinkSealer, head: &str, data: &[u8]) -> bool {
+    let (_, ok) = seal_answer(sealer, head, data);
+    ok
+}
+
+/// As `sealed`, for a sealer whose reserve is given back after: the bytes it sealed (all of its reserve when it
+/// refused, so nothing comes back).
+fn sealed_n(sealer: LinkSealer, head: &str, data: &[u8]) -> u64 {
+    match seal_answer(sealer, head, data) {
+        (n, true) => n,
+        (_, false) => u64::MAX,
+    }
+}
+
+/// Seals the answer and writes it out: the plaintext bytes sealed, and whether it went out (a sealer that refused
+/// writes nothing).
+fn seal_answer(mut sealer: LinkSealer, head: &str, data: &[u8]) -> (u64, bool) {
     let mut wire = Vec::with_capacity(head.len() + data.len() + 64 + 20 * (data.len() / 65536 + 2));
     if data.is_empty() {
         sealer.last(head.as_bytes(), &mut wire);
@@ -187,10 +220,10 @@ fn sealed(mut sealer: LinkSealer, head: &str, data: &[u8]) -> bool {
     }
     if sealer.broken() {
         // (a sealer that refused wrote nothing that can be read: the connection closes with no answer)
-        return false;
+        return (sealer.sealed(), false);
     }
     respond_bytes(200, "application/octet-stream", &wire, None, Some("no-store"), None);
-    true
+    (sealer.sealed(), true)
 }
 
 fn sealed_error(sealer: LinkSealer, code: &str) {
@@ -320,7 +353,8 @@ pub(super) fn link_request(c: usize, now: u32) -> LinkStep {
         return LinkStep::Answered;
     }
     let reserve = match route {
-        "/link/v2/library" => SHORT_RESERVE + manifest_with(|m| m.json.len() as u64) * 2 + 20 * 64,
+        // (the listing's share is taken once the request authenticated: nothing unauthenticated refreshes the manifest)
+        "/link/v2/library" => SHORT_RESERVE,
         "/link/v2/cover" | "/link/v2/page" | "/link/v2/folder-icon" => RENDER_RESERVE,
         _ => SHORT_RESERVE,
     };
@@ -355,6 +389,13 @@ fn sealed_route(c: usize, route: &str, acc: Accepted, len: u64, now: u32) -> Lin
     match route {
         "/link/v2/library" => {
             let json = manifest_with(|m| m.json.clone());
+            let more = json.len() as u64 + 20 * (json.len() as u64 / 65536 + 2);
+            if !link::session_reserve(tag, more) {
+                plain_error(ls::NO_SESSION);
+                return LinkStep::Answered;
+            }
+            let mut sealer = sealer;
+            sealer.add_budget(more);
             sealed(sealer, "{\"ok\":true,\"type\":\"application/json\"}", &json);
         }
         "/link/v2/cover" | "/link/v2/page" | "/link/v2/folder-icon" => {
@@ -435,7 +476,7 @@ fn sealed_route(c: usize, route: &str, acc: Accepted, len: u64, now: u32) -> Lin
                 sealed_error(sealer, "bad-request");
                 return LinkStep::Answered;
             }
-            let name = crate::upload::upload_name(Some(name.as_bytes()));
+            let name = crate::upload::link_upload_name(name);
             let share_busy = with(|s| s.upload.st != UploadState::None && s.upload.link.is_none());
             let quiet = with(|s| s.quiet_from).is_some_and(|t| ms_since(now, t) < crate::upload::limit_ms("QUIET", crate::upload::UPLOAD_QUIET_MS) as i32);
             let room = crate::upload::free_bytes().is_some_and(|free| crate::fsview::fsview_room_for(free, size));
@@ -471,10 +512,11 @@ fn sealed_route(c: usize, route: &str, acc: Accepted, len: u64, now: u32) -> Lin
                     return LinkStep::Answered;
                 }
             };
-            // (the exact wire length for this size: anything else is refused before the rest of the body is read)
+            // (the exact wire length for this size: anything else is refused before the rest of the body is read, with a
+            // sealed error, as every failure after record 0 is, section 8.4)
             if len != lw::request_wire_len(lw::HEAD_PAD, size) {
                 link::push_finished(tag, Err("length"), now);
-                plain_error(ls::LENGTH);
+                sealed_error(sealer, "bad-request");
                 return LinkStep::Answered;
             }
             let read = (with(|s| s.cl[c].reqlen) - head_len(&with(|s| s.cl[c].req[..s.cl[c].reqlen].to_vec())).unwrap_or(0)) as u64;
@@ -501,7 +543,12 @@ fn sealed_route(c: usize, route: &str, acc: Accepted, len: u64, now: u32) -> Lin
                     link::live_token_issued(tag, peer, now);
                     let mut head = String::from("{\"ok\":true,\"state\":\"on\",\"path\":\"/live\",\"name\":");
                     lw::json_str(&mut head, PAIR_COOKIE_NAME);
-                    head.push_str(&format!(",\"value\":\"{tok}\"}}"));
+                    head.push_str(",\"value\":\"");
+                    // (room for the token and the end first: the buffer must not grow once the token is in it, which
+                    // would leave a freed copy of it, and no other buffer holds the token)
+                    head.reserve(tok.len() + 2);
+                    head.push_str(&tok);
+                    head.push_str("\"}");
                     sealed(sealer, &head, &[]);
                     let mut tok = tok.into_bytes();
                     lw::wipe(&mut tok);
@@ -519,9 +566,10 @@ fn sealed_route(c: usize, route: &str, acc: Accepted, len: u64, now: u32) -> Lin
             sealed(sealer, "{\"ok\":true}", &[]);
         }
         "/link/v2/unpair" => {
-            sealed(sealer, "{\"ok\":true}", &[]);
-            // (the answer is sealed and in the out buffer; the session and the pairing end now)
+            // (section 9.8: the Kindle forgets, then answers; the answer still goes out, as httpd closes an ended
+            // session's connections only while they wait, never while they write)
             link::unpair(peer);
+            sealed(sealer, "{\"ok\":true}", &[]);
         }
         "/link/v2/session/end" => {
             sealed(sealer, "{\"ok\":true}", &[]);
@@ -587,7 +635,7 @@ pub(super) fn wipe_in_child() {
 /// Runs a render and writes its whole sealed answer into connection c's out buffer, as route does. Called only in the
 /// render child (serve_in_child), which holds the job apart from every table the wipe reaches. False when the answer
 /// is a sealed error.
-pub(super) fn link_render(c: usize, job: LinkRender) -> bool {
+pub(super) fn link_render(c: usize, job: LinkRender) -> u64 {
     with(|s| s.cur = c);
     let LinkRender { job, sealer, .. } = job;
     let png: Result<Vec<u8>, &str> = match &job {
@@ -631,15 +679,9 @@ pub(super) fn link_render(c: usize, job: LinkRender) -> bool {
         }
     };
     match png {
-        Ok(png) if png.len() as u64 <= RENDER_MAX => sealed(sealer, "{\"ok\":true,\"type\":\"image/png\"}", &png),
-        Ok(_) => {
-            sealed_error(sealer, "render-failed");
-            false
-        }
-        Err(code) => {
-            sealed_error(sealer, code);
-            false
-        }
+        Ok(png) if png.len() as u64 <= RENDER_MAX => sealed_n(sealer, "{\"ok\":true,\"type\":\"image/png\"}", &png),
+        Ok(_) => sealed_n(sealer, "{\"ok\":false,\"error\":\"render-failed\"}", &[]),
+        Err(code) => sealed_n(sealer, &format!("{{\"ok\":false,\"error\":\"{code}\"}}"), &[]),
     }
 }
 
@@ -647,7 +689,9 @@ pub(super) fn link_render(c: usize, job: LinkRender) -> bool {
 /// main process.
 pub(super) fn link_render_refused(c: usize, job: LinkRender) {
     with(|s| s.cur = c);
-    sealed_error(job.sealer, "busy");
+    let tag = job.tag;
+    let used = sealed_n(job.sealer, "{\"ok\":false,\"error\":\"busy\"}", &[]);
+    link::session_refund(tag, RENDER_RESERVE.saturating_sub(used));
 }
 
 /// The push ended: writes the sealed answer into c's out buffer (Ok: the name kept; Err: the error code), and tells

@@ -4,8 +4,7 @@
 # env: GRIMOIRE_LANG=es GRIMOIRE_CHECK_FIT=1 GRIMOIRE_SIM_ADDRS=en0=192.168.0.20 GRIMOIRE_STATE={state}
 # Link to Napture's sheets in Spanish (grimoire-link/2), every text checked to fit (GRIMOIRE_CHECK_FIT): Settings'
 # three rows, the pairing card waiting, with its number, confirmed on the Kindle, paired and failed, Paired computers
-# and Forget all's question, the two questions a paired computer brings, and the watching mark. The shots are the
-# translators'.
+# and Forget all's question, and the two questions a paired computer brings. The shots are the translators'.
 wait 300
 tap library settings
 wait 300
@@ -55,13 +54,4 @@ wait 300
 link live
 waitfor linkui.sheet is live
 shot 10-live
-wait 1200
-tap library linkui.allow
-wait 300
-link live
-wait 500
-link live
-wait 300
-expect linkui.mark is Portátil de Lucía
-shot 11-watching
 quit

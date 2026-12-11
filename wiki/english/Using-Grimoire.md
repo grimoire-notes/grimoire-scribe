@@ -195,22 +195,22 @@ them, and has the **Trusted network** switch that turns the code off.
 computer. **Settings > Link to Napture** (off by default) keeps the Kindle reachable for computers you
 paired, without the Share screen, while the Kindle is awake.
 
-To pair a computer, turn Link to Napture on, then open **Settings > Pair a computer**: the card waits
-while you choose the Kindle in Napture, then shows a six-digit code. Type it in Napture. The card says
-when the computer paired; **Cancel** ends the pairing. A computer can pair only while this card is open,
-and after too many wrong codes pairing is locked for a while.
+To pair a computer, turn Link to Napture on, open **Settings > Pair a computer**, then pair with the
+Kindle in Napture. The Kindle and the computer each show a six-digit number. If they are the same,
+press **Confirm** on both; if not, press **Cancel**. A computer can pair only while this card is open.
 
 **Settings > Paired computers** lists the computers you paired, with when each paired and was last
 seen. **Forget** removes one; **Forget all** removes every one, after asking. It works with the link
 off too.
 
-A PDF sent from Napture waits for you: the Kindle asks "Import ... from ...?" at a quiet moment (never
-in the middle of a stroke). **Import** adds it to the Library; **Not now** deletes it. When Napture asks
-to watch the screen, the Kindle asks every time; **Allow** starts Live view for that computer, which
-can only watch, and the Live view icon shows while it does.
+A PDF sent from Napture waits for you: the Kindle asks whether to import it at a quiet moment (never
+in the middle of a stroke). **Import** adds it to the Library; **Decline** deletes it. When Napture
+asks to watch the screen, the Kindle asks every time; **Allow** starts Live view for that computer,
+which can only watch. While it watches, Live view's small icon shows, as it does for a browser:
+**Library > Share** opens Live view's card, and its **Stop** ends the watching at once.
 
-**This is a beta: the link's traffic is not encrypted.** Pair at home, on a network you trust, and use
-the link only there. A later version adds a new pairing and encryption.
+After pairing, everything the computer and the Kindle send each other is encrypted. What a computer
+started ends when you forget it, when you turn the link off, and when the Kindle sleeps.
 
 ## Wi-Fi networks
 
@@ -284,7 +284,8 @@ passcode.
 - **Stickers** (2.4): select ink with the lasso and tap **Save sticker** in the selection's second row. A keyboard
   opens at once to name the sticker, on the name it would take ("Sticker 3") already selected: type a name to replace
   it, or tap **Done** to keep it. **Cancel** saves nothing. The tool picker's **Stickers** shows them as tiles; tap
-  one to place it in the middle of the page, selected to move, resize or turn.
+  one to place it in the middle of the page, selected to move, resize or turn. Five pixel art stickers come with
+  Grimoire (Apple, Eye, Flower Pot, Fountain Pen and Guitar); one you delete does not come back.
 - **Pixel art** (2.4): **New pixel art** in the Stickers sheet's header opens a grid to draw cell by cell, with the
   16 grays and white, a pencil, an eraser, fill and a picker. Only the pen paints there: a finger or the side of your
   hand on the grid changes nothing, so your hand can rest on the screen while you draw. Fingers still tap the

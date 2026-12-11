@@ -5,6 +5,8 @@
 # storage: 1
 # generate: tests/files_place_tree.py
 # rust-only
+# copy: tests/fixtures/stickers-given grimoire
+# (the stickers that come with Grimoire given already, issue #470: the sticker library starts empty)
 # The sticker library in Files (issue #403): grimoire/stickers is one of Grimoire's folders for the user's files, so a
 # sticker's card there offers Rename and Delete, as a template's does (a sticker is listed with All files, the Show
 # chip's other choice, as any file Grimoire does not open from Files). A word saved as "Sticker 1", then in Files
@@ -57,7 +59,7 @@ expect files.place is grimoire/stickers
 expect files.order is Sticker 1.qpg
 tap library files.item.Sticker_1.qpg
 wait 300
-expect files.card.rows is Rename|Delete|Cancel
+expect files.card.rows is Rename|Delete|Select|Cancel
 shot 01-card
 # Rename: the caret before the extension
 tap library files.card.rename
@@ -91,7 +93,7 @@ wait 300
 waitfor files.row.1 is Sticker 12.qpg
 tap library files.row.1
 wait 300
-expect files.card.rows is Restore|Cancel
+expect files.card.rows is Restore|Select|Cancel
 tap library files.card.restore
 wait 300
 expect toast is Restored to grimoire/stickers.

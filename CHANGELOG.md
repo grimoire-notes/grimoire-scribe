@@ -60,7 +60,7 @@
 
 <!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
-## 2.4.0-beta.1 (2026-12-09)
+## 2.4.0-beta.1 (2026-12-10)
 
 - **Link to Napture** (#448 by nebuff, #449, #458): a computer running Napture, nebuff's desktop app, pairs with the
   Kindle once, then shows your notebooks and pages without the Share screen, sends PDFs and watches Live view.
@@ -69,10 +69,11 @@
   computers (each with Forget, then Forget all, with the link on or off). After pairing, everything the computer and
   the Kindle send each other is encrypted, and what a computer started ends when it is forgotten, when the link is
   turned off and when the Kindle sleeps. A PDF from a paired computer is imported only after you choose Import on the
-  Kindle (Not now deletes it), and each time a computer asks to watch the screen the Kindle asks first; it can only
-  watch, and a bar at the top of the screen names it, with Stop. The Kindle announces itself on the network only
-  while the pairing card is open. A computer with an older Napture is told to update it. New texts in Spanish;
-  Polish and Japanese show them in English until their translator's text comes.
+  Kindle (Decline deletes it), and each time a computer asks to watch the screen the Kindle asks first. It can only
+  watch; Live view's icon shows it as for a browser, and Stop on Live view's card (Library > Share) ends it at once.
+  The Kindle announces itself on the network only while the pairing card is open. A computer with an older Napture is
+  told to update it. New texts in Spanish; Polish and Japanese show them in English until their translator's text
+  comes.
 - **Gray ink** (#418): Settings > Pen has a Gray ink row after Ink edges, Dots or Smooth. With Dots, the default for a
   new install and after the update, every stroke Ink edges does not draw solid shows as black dots fixed to the page:
   the pencils, charcoal, the Highlighter, the Shader and pens turned light or given grain or tilt shading. They go on
@@ -132,12 +133,13 @@
 - Stickers: Save sticker under a selection (its bar's second row) keeps the selected ink in a sticker library without
   changing the page. A keyboard opens at once to name it, on the name it would take ("Sticker 3") selected, so typing
   replaces it and Done keeps it; a paired keyboard types there too, and Cancel (or Esc) saves nothing, the selection
-  staying. The tool picker's Stickers shows the library as tiles with previews; a tap
-  places that sticker in the middle of the view, selected to move, resize or turn, in one undo step. A placed
-  sticker is ordinary ink (links are not saved with it). The sheet's header counts the stickers, and its Edit
-  renames them or moves them to Grimoire's trash, where Files' Trash can restore them. Up to 500 stickers of up to
-  4 MB each (#403). New text: Name the sticker; Spanish, Polish and Japanese show it in English until their
-  translator's text comes.
+  staying. The tool picker's Stickers shows the library as tiles with previews; a tap places that sticker in the
+  middle of the view, selected to move, resize or turn, in one undo step. A placed sticker is ordinary ink (links are
+  not saved with it). The sheet's header counts the stickers, and its Edit renames them or moves them to Grimoire's
+  trash, where Files' Trash can restore them. Up to 500 stickers of up to 4 MB each (#403). Five pixel art stickers
+  come with Grimoire, Apple, Eye, Flower Pot, Fountain Pen and Guitar: they are put in the library once, at the first
+  start, so one deleted does not come back (#470). New text: Name the sticker; Spanish, Polish and Japanese show it in
+  English until their translator's text comes.
 - **The 2.4 features from keys and buttons**. Every new control can be bound to a key, a controller's button or a
   gesture, none by default: the selection bar's `rotate-left`, `rotate-right`, `flip-horizontal`, `flip-vertical`,
   `apply-pen` and `save-sticker` (each with ink selected), `stickers` (the Stickers sheet, closed again by the same
@@ -242,8 +244,8 @@
 - The Spray builds up by degrees where the pen holds still, every pattern alike, so a held spray pools gradually
   rather than at once (#432).
 - **Spanish**. Every text is in Spanish: 2.4's new ones (saved pens, the eraser's Area, Symmetry, stickers, pixel art,
-  text notes and the rest) too, 1,361 of 1,361.
-- Polish and Japanese show 138 and 137 of the 1,361 texts in English: most of the Package Store's newest steps and of
+  text notes and the rest) too, 1,435 of 1,435.
+- Polish and Japanese show 212 and 211 of the 1,435 texts in English: most of the Package Store's newest steps and of
   2.4's new texts, until their translator's text comes.
 - Share over Wi-Fi reads a request's address once: that one decoded path decides whether a render child answers it,
   what the log shows and what is answered, and a request that spells a route's own words with %-escapes is refused
@@ -261,13 +263,58 @@
   swiped right to the previous one, as the arrows under them do; Files turns across its list the same way, upright
   and sideways. Past the last page or before the first, nothing happens. These are the swipes that turn a notebook's
   pages, so Settings > Gestures sets them: set to nothing, they turn nothing here either. A tap on a cover or a row,
-  and a finger held on one, work as before; the pen, a palm and two fingers turn nothing.
+  and a finger held on one, work as before; the pen, a palm and two fingers turn nothing. A cover or a row shows no
+  pressed look when touched, so a swipe does not flash the one it began on (#469).
 - **Bluetooth keyboards** (#459, #461). A BLE keyboard or controller at a public address pairs: Grimoire asked the
   Bluetooth helper for it by its digits alone, which the helper takes for a random address, so pairing waited out its
   30 seconds and failed. A keyboard whose reports carry vendor-defined data besides its keys, as many gaming keyboards'
   do, was taken for a touch panel on the Kindle and ignored; it types now, and connected before Grimoire starts it is
   no longer taken for the touch screen. grimoire.log notes each pairing and how it ended, and each input device
   Grimoire turns down.
+- **Large Kindle notebooks import** (#467). A Kindle notebook of 98 MB and 185 pages failed to import on the Kindle:
+  the import held the file several times over and every page's ink at once, over five times the file, so the Kindle
+  ran out of memory and ended it, without a line in grimoire.log. It now holds the file once and reads and writes
+  one page at a time (about 1.3 times the file for that notebook), with the same pages and ink as before. A
+  background job that fails says how it ended: `bg: import pid N FAILED (signal 9)`, or `(exit 1)`. A notebook that
+  failed this way waits in `grimoire/import/` until its `nbk` changes: delete its folder there and tap Import Kindle
+  notebooks again. Reading a notebook now costs a bounded multiple of its size whatever the file holds: the table
+  walk visits each page once, an Ion value nests at most 64 deep, each fragment is decoded within a budget of its
+  size, and a page's story walk has a budget. A file past any of them is refused (`import: <id>: <why>; nothing
+  imported`).
+- **Kindle notebooks keep their layouts** (#480). A notebook imported from the Kindle's own notebook app was on blank
+  paper in Grimoire. Each page is now on the layout the Scribe wrote it on, lines, dots, grids, checklists and
+  planners alike, drawn from the notebook's own copy of it and placed exactly where the ink was written. A page added
+  after one of them gets the same layout. A page the Scribe left plain is blank, and a layout Grimoire cannot draw
+  exactly, or one past the import's bounds on drawing time and memory, leaves its pages blank, with a line in
+  grimoire.log saying how many; the notebook still imports.
+- **Delete in Files** (#476). A folder's Delete and Rename no longer say "File changed. Try again." when something
+  was put in the folder or taken out after Files listed it: Files checks that it is the same folder, as it already did
+  before asking. Where a card offers no Rename and Delete, a line above Cancel says why: "Files deletes only inside
+  Grimoire's folders for your files." (documents, Downloads and the rest of the Kindle, and Grimoire's PDF copies), or
+  "Files does not delete a folder Grimoire uses." (Grimoire's own folder and its folders, such as import, templates
+  and trash, and import/done). Both texts in Spanish; Polish and Japanese show them in English until their
+  translator's text comes.
+- **Select several in Files** (#481). The check mark in Files' header, or Select on a row's card, begins a selection:
+  a tap on a row selects it or lets it go, and a bar in the path bar's place says how many are selected, with Select
+  all (then Select none), Delete and Done. Delete asks once ("Delete 3 items?") and moves them all to the trash; in
+  the Trash, Restore puts the entries selected back and Delete for good asks first, then deletes them. Only what a
+  card would let you rename and delete can be selected (in the Trash, any entry); a tap on another row says why, and
+  pickers never select. The selection is kept as you turn the screens. Items go one after another through the checks
+  one item's Delete or Restore makes, a few at each tick, so the screen never freezes; a long batch shows how far it
+  is, with Stop to end it at once, and keys that would leave Files wait until it ends (stopped, or if Grimoire must
+  quit meanwhile, the items not yet reached stay where they are). An item replaced after it was selected is never
+  taken for it. One toast says how many went and, by count, why any did not: "Moved 3 of 5 items to grimoire/trash. 1
+  is in use by an import. 1 changed since it was listed." Every new text in Spanish; Polish and Japanese show them in
+  English until their translator's text comes.
+- **Files renames and deletes in Documents** (#484). Files and folders inside the Kindle's documents folder, at any
+  depth, now have Rename, Delete and Select on their cards, as Grimoire's own folders do. Delete moves them to
+  Grimoire's trash, where Restore puts them back. A book goes with the folder the Kindle's reader and KOReader keep
+  beside it (`Name.sdr` beside `Name.pdf`, with its place and highlights): Delete and Restore move both, and Rename
+  renames both. Documents itself and the Kindle's dictionaries and Downloads folders in it are never renamed or
+  deleted (their card says "Files does not delete a folder the Kindle uses."); what is inside them can be. Text files
+  in documents still open read only. The Kindle's own library may still list a book deleted in Files until it next
+  refreshes its library. Versions before 2.4 list a book deleted with its folder in the trash but cannot restore it.
+  New text in Spanish; Polish and Japanese show it in English until their translator's text comes.
 - Housekeeping: package-check's size guard is 16 MB for the Kindle binary and 8 MB for the zip (the owner's choice
   for 2.4); `make test` passes on an x86_64 Linux host, and the Makefile's `RUST_BIN` falls back to rustup's
   `~/.cargo/bin` off the Mac (#383, badruk).

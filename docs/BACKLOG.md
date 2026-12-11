@@ -263,7 +263,8 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
   a numbered list renumbered as items move; quotes; strikethrough and links styled; setext headings; Find from the
   screen without a paired keyboard (Ctrl+F opens it).
 - **A note opened from a folder outside Grimoire's** is read only (the storage outside Grimoire's folders stays read
-  only, D26). Editing the Kindle's own documents would need that rule changed.
+  only, D26; in documents, since 2.4, Files renames and deletes but never changes what a file holds). Editing the
+  Kindle's own documents would need that rule changed.
 - **Large notes**: a 256 KiB note in one paragraph is laid out whole after each edit in it (the layout is kept per
   paragraph); not timed on a Scribe. docs/TESTING.md has no device check for text notes yet.
 - **Spanish, Japanese and Polish** for the new texts: in English until they are translated.
