@@ -22,7 +22,7 @@ published: a model trained only on synthetic ink has not been measured on real h
 | Training framework | PyTorch | CTC loss and bidirectional LSTMs are built in and well tested, and it runs on Apple's GPU and on any other computer. |
 
 Against the plan in the issue: 3 LSTM layers behind a strided convolution in place of 5 layers at
-the full point rate. That is about a tenth of the arithmetic per written character, for a device
+the full point rate. That is about a fifth of the arithmetic per written character (2.3 million multiply-adds against 11 million), for a device
 whose processor is the limit. Whether the smaller network gives up accuracy can only be
 measured on real handwriting; the depth is one number in the training command.
 
