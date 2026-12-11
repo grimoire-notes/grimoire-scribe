@@ -794,7 +794,13 @@ mod tests {
         assert_eq!(current(&a, "2.1.0"), 0);
         assert_eq!(current(&a, "2.0.0"), 1);
         assert_eq!(current(&a, "1.2.0"), 0);
-        assert!(notes()[current(notes(), GRIMOIRE_VERSION)].versions.contains(&GRIMOIRE_VERSION));
+        // A released version has notes of its own (the release preflight asks for a new docs/whatsnew file). Main's
+        // VERSION between releases is the next one's beta.0, a label never published: it opens the newest (#489).
+        if GRIMOIRE_VERSION.ends_with("-beta.0") {
+            assert_eq!(current(notes(), GRIMOIRE_VERSION), 0);
+        } else {
+            assert!(notes()[current(notes(), GRIMOIRE_VERSION)].versions.contains(&GRIMOIRE_VERSION));
+        }
     }
 
     #[test]
