@@ -162,8 +162,8 @@ def _random_string(rng):
     return "".join(out)
 
 
-def sample(corpus, rng):
-    """One unit's text: 1 to MAX_CHARS characters of the alphabet, single spaces, none at the ends."""
+def sample(corpus, rng, limit=MAX_CHARS):
+    """One unit's text: 1 to `limit` characters of the alphabet, single spaces, none at the ends."""
     for _ in range(100):
         r = rng.random()
         if r < 0.45:
@@ -181,6 +181,8 @@ def sample(corpus, rng):
         else:
             t = _note(corpus, rng)
         t = " ".join(t.split())
-        if 1 <= len(t) <= MAX_CHARS and all(c in INDEX for c in t):
+        if len(t) > limit and " " in t:
+            t = t[:t.rindex(" ", 0, limit + 1)] if " " in t[:limit + 1] else t
+        if 1 <= len(t) <= limit and all(c in INDEX for c in t):
             return t
     return "a"

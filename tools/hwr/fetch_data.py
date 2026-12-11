@@ -6,6 +6,8 @@ DIR/fonts/  single-line SVG fonts, from a pinned commit of a public collection. 
             own license in its metadata: the SIL Open Font License 1.1 for the EMS faces (the
             license text is fetched beside them), and the Hershey faces' own permissive notice.
 DIR/text/   books in the public domain in the United States, as running English text.
+DIR/uji/    the UJI Pen Characters set, version 2 (CC BY 4.0): separately written characters as
+            pen paths, by 60 writers. Used by uji.py.
 
 Nothing fetched here is part of Grimoire or goes into its repository. A font file is checked
 against its pinned SHA-256 and refused when it differs. A book whose bytes changed at its source
@@ -14,14 +16,19 @@ is kept with a warning, since only its words are used.
 
 import argparse
 import hashlib
+import io
 import os
 import sys
 import time
 import urllib.request
+import zipfile
 
 FONTS_COMMIT = "8c71f2d9e1a5292047bb88e5595a766241b82cc6"
 FONTS_URL = "https://gitlab.com/oskay/svg-fonts/-/raw/" + FONTS_COMMIT + "/fonts/"
 BOOK_URL = "https://www.gutenberg.org/cache/epub/%d/pg%d.txt"
+UJI_URL = "https://archive.ics.uci.edu/static/public/177/uji+pen+characters+version+2.zip"
+UJI_ZIP = "0881b522911b99d9922820289441b50fd3d307f71cd7f9cc70e86872424a5f90"
+UJI_TXT = "cc56f72f8477e763dd06a44746ba05a679e9232468aac93b3a7aad46a0300d61"
 
 FONTS = [
     ("EMS/EMSAllure.svg", "EMSAllure.svg", "d9ef1032a2059d3b90189b9cacc26124812962503d6e7bdfe8b09b09904ce379"),
@@ -114,7 +121,18 @@ def main():
             time.sleep(1)
         if hashlib.sha256(open(path, "rb").read()).hexdigest() != sha:
             print("pg%d.txt differs from the copy this script was written against" % num)
-    print("fonts: %d files, books: %d files" % (len(FONTS), len(BOOKS)))
+    uji = os.path.join(a.data, "uji")
+    os.makedirs(uji, exist_ok=True)
+    path = os.path.join(uji, "ujipenchars2.txt")
+    if not os.path.exists(path):
+        body = get(UJI_URL)
+        if hashlib.sha256(body).hexdigest() != UJI_ZIP:
+            sys.exit("the UJI archive is not the pinned file, refused")
+        with open(path, "wb") as f:
+            f.write(zipfile.ZipFile(io.BytesIO(body)).read("ujipenchars2.txt"))
+    if hashlib.sha256(open(path, "rb").read()).hexdigest() != UJI_TXT:
+        sys.exit("%s: not the pinned file; remove it and run again" % path)
+    print("fonts: %d files, books: %d files, UJI characters: 1 file" % (len(FONTS), len(BOOKS)))
 
 
 if __name__ == "__main__":

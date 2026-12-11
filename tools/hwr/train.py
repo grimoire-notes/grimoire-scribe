@@ -1,6 +1,10 @@
 """Train the recognizer on synthetic ink (issue #404).
 
     train.py --data DIR --run NAME [--steps 5000] [--batch 256] [--workers 10] [--device mps]
+             [--warm 1500] [--real 0.3]
+
+Each report measures three test sets: the training fonts and the held-out fonts, both on held-out
+text, and (when the UJI set was fetched) words set in the characters of its 20 test writers.
 
 Writes DIR/runs/NAME/: log.jsonl (one line per report), last.pt and best.pt (the weights with the
 lowest character error rate on the held-out fonts). Nothing is written inside the repository.
@@ -49,6 +53,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--report", type=int, default=500)
     ap.add_argument("--test", type=int, default=2000)
+    ap.add_argument("--warm", type=int, default=1500, help="steps over which the longest unit grows to full length")
+    ap.add_argument("--real", type=float, default=0.0, help="share of units set in real separately written characters (uji.py)")
     for k, v in M.DEFAULTS.items():
         if k not in ("n_features", "n_out"):
             ap.add_argument("--" + k, type=type(v), default=v)
@@ -65,7 +71,11 @@ def main():
 
     seen = D.test_set(a.data, False, a.test, 1001)
     held = D.test_set(a.data, True, a.test, 1002)
-    loader = torch.utils.data.DataLoader(D.Stream(a.data, a.batch, a.seed), batch_size=None,
+    real = None
+    if os.path.exists(os.path.join(a.data, "uji", "ujipenchars2.txt")):
+        import uji
+        real = uji.units(a.data, a.test, 2001)
+    loader = torch.utils.data.DataLoader(D.Stream(a.data, a.batch, a.seed, warm=a.warm, real=a.real), batch_size=None,
                                          num_workers=a.workers, prefetch_factor=8 if a.workers else None,
                                          persistent_workers=a.workers > 0)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -89,6 +99,9 @@ def main():
             row = dict(step=step, minutes=round((time.time() - t0) / 60, 2), units=units,
                        loss=round(run_loss / a.report, 4), cer_seen_fonts=round(cs, 4), exact_seen_fonts=round(es, 4),
                        cer_held_fonts=round(ch, 4), exact_held_fonts=round(eh, 4))
+            if real:
+                cr, er = evaluate(net, real, device)
+                row.update(cer_real_chars=round(cr, 4), exact_real_chars=round(er, 4))
             print(json.dumps(row), flush=True)
             log.write(json.dumps(row) + "\n")
             log.flush()
