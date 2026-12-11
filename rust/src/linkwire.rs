@@ -90,6 +90,30 @@ impl Secret32 {
     pub fn wipe(&mut self) {
         wipe(&mut self.0[..]);
     }
+    /// A second key with this one's bytes, copied heap to heap: no copy of it on the stack (section 6.5).
+    pub fn copy_of(other: &Secret32) -> Secret32 {
+        let mut k = Secret32(Box::new([0u8; 32]));
+        k.0.copy_from_slice(&other.0[..]);
+        k
+    }
+    /// The key from exactly 64 lowercase hex digits, decoded straight into its own buffer (unhex's rules); None for
+    /// any other text.
+    pub fn from_hex(text: &str) -> Option<Secret32> {
+        let t = text.as_bytes();
+        if t.len() != 64 {
+            return None;
+        }
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        };
+        let mut k = Secret32(Box::new([0u8; 32]));
+        for i in 0..32 {
+            k.0[i] = (digit(t[2 * i])? << 4) | digit(t[2 * i + 1])?;
+        }
+        Some(k)
+    }
 }
 
 impl Drop for Secret32 {
@@ -121,6 +145,16 @@ pub fn hex(bytes: &[u8]) -> String {
         s.push(DIGITS[(b & 15) as usize] as char);
     }
     s
+}
+
+/// Lowercase hex appended to `out`, two digits a byte, with no buffer of its own: for a key's digits, which must
+/// land only where the caller wipes them (the peers file's text).
+pub fn push_hex(out: &mut Vec<u8>, bytes: &[u8]) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    for &b in bytes {
+        out.push(DIGITS[(b >> 4) as usize]);
+        out.push(DIGITS[(b & 15) as usize]);
+    }
 }
 
 /// Exactly `N` bytes as 2N lowercase hex digits (section 2.1): any other length or character is refused.
@@ -776,6 +810,11 @@ impl LinkSealer {
     /// The plaintext bytes it sealed.
     pub fn sealed(&self) -> u64 {
         self.sealed
+    }
+    /// Takes `more` bytes of budget, already taken from its session (the listing's share, known only once the
+    /// request authenticated).
+    pub fn add_budget(&mut self, more: u64) {
+        self.budget = self.budget.saturating_add(more);
     }
     /// Whether it refused to seal: what it wrote is to be dropped and its connection closed.
     pub fn broken(&self) -> bool {

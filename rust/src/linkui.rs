@@ -1,12 +1,12 @@
 //! Link to Napture on the Kindle's side (grimoire-link/2, docs/LINK-PROTOCOL.md): the pairing card, the paired
-//! computers, the two questions a paired computer can bring (a PDF it offers, to import or not; a wish to watch the
-//! screen, to allow or not), and the mark that shows while a computer watches.
+//! computers, and the two questions a paired computer can bring (a PDF it offers, to import or not; a wish to watch
+//! the screen, to allow or not).
 //!
 //! Each sheet is the app's, not a screen's, as the quick settings panel is (quick.rs): its contacts come before the
 //! screen's, and app_flush overlays it for the present and puts the screen's own pixels back afterwards, so a question
 //! comes up over the home screen, Settings, an app or a notebook alike, and going leaves the screen as it was. It is
-//! overlaid after Live view's copy of the present is taken: nothing of a sheet or of the mark is streamed, and Live
-//! view's state is LIVE_PAIRING while the card is up (link::pair_card_open sets it).
+//! overlaid after Live view's copy of the present is taken: nothing of a sheet is streamed, and Live view's state is
+//! LIVE_PAIRING while the card is up (link::pair_card_open sets it).
 //!
 //! The card is opened by Settings > Pair a computer only. It shows the number and the computer's name together, only
 //! after the computer revealed its part, and says to confirm only if the computer shows the same number; its Confirm
@@ -19,8 +19,9 @@
 //! appear (link.rs counts it from the first call that returns the question, so a question is fetched only when it is
 //! about to be shown). A key never says yes: Esc and Back answer no, Enter does nothing.
 //!
-//! The watching mark names the computer watching through the link, with a Stop, drawn over menus too and apart from
-//! Share's Live view chip.
+//! While a computer watches through the link, Live view's own chip shows it, as for a browser watching through Share
+//! (app.rs live_chip), and Stop on Share's Live view card ends it (link::live_stop_on_kindle); this module draws
+//! nothing of its own for it.
 //!
 //! The link's state is link.rs's (section 14.1's calls); this module only shows it and passes the user's answers back.
 
@@ -42,7 +43,6 @@ const H_FORGET_ALL_YES: i32 = 9;
 const H_FORGET_ALL_NO: i32 = 10;
 const H_MORE: i32 = 11;
 const H_CONFIRM: i32 = 12;
-const H_STOP: i32 = 13;
 
 /// The sheet up, if any.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,16 +77,12 @@ pub struct LinkUi {
     /// the row a contact on the sheet came down on, and whether it came before the sheet was seen (app_asked_seen)
     down: Option<(i32, i32)>,
     swallow: bool,
+    /// the time the question's frame reached the panel was given to the link (link::question_seen)
+    seen_told: bool,
     /// a pen or finger is down (seen before any screen): no question comes up under it
     contact: bool,
     /// the device's name was given to the link
     named: bool,
-    /// the watching mark: the computer's name as drawn, its place, its Stop, the pixels it covers, a contact on it
-    mark: Option<String>,
-    mark_rect: Rect,
-    mark_hits: HitList,
-    mark_under: Canvas,
-    mark_down: bool,
 }
 
 /// A name from the network as a sheet shows it: control characters gone, at most `max` characters ("..." after).
@@ -121,17 +117,21 @@ fn peer_line(p: &PeerInfo) -> String {
     }
 }
 
-/// Whether (x, y) is on the watching mark: its contacts are its own, the top strip's pull included (quick.rs).
-pub fn mark_at(a: &App, x: f32, y: f32) -> bool {
-    a.linkui.mark.is_some() && rect_contains(a.linkui.mark_rect, x as i32, y as i32)
-}
-
 /// Whether a sheet of the link is up.
 pub fn is_open(a: &App) -> bool {
     a.linkui.sheet != Sheet::None
 }
 
 /// For app.rs's tests: a computer's ask to watch is on the screen (`up`), or no sheet is.
+
+/// The toast after Forget or Forget all when the list could not be saved yet: the computers are forgotten now, and
+/// the list is saved again until it takes the change (a restart before that would bring them back).
+fn not_saved_text() -> &'static str {
+    // TRANSLATORS: a toast after Forget or Forget all on Settings > Paired computers when the list could not be saved:
+    // the computers are forgotten now, and Grimoire tries to save the list again.
+    tr("Forgotten, but not saved yet. Grimoire will try again.")
+}
+
 #[cfg(test)]
 pub(crate) fn test_sheet_up(a: &mut App, up: bool) {
     a.linkui.sheet = if up {
@@ -174,14 +174,6 @@ fn sheet_rect(a: &App) -> Rect {
         }
     };
     crate::library::sheet_rect(aw, ah, h)
-}
-
-/// The watching mark's place: a bar at the top of the screen, in its middle (clear of the corner where Share's Live
-/// view chip sits).
-fn mark_rect(a: &App) -> Rect {
-    // (clear of the status corners: the clock and date on the left, the Live view icon on the right)
-    let w = (a.w - 2 * ui_px(280.0)).min(ui_px(1300.0));
-    Rect::new((a.w - w) / 2, ui_px(6.0), w, ui_px(104.0))
 }
 
 /// A button row as the Library's questions draw them: a frame, an icon and its label; the first of a question's
@@ -355,9 +347,10 @@ fn draw(a: &mut App) {
             let inner = ui_sheet(c, rect, "");
             let ask = live_ask(q);
             font_draw_wrapped(c, FontFace::Bold, ui_title_size(), Rect::new(inner.x, inner.y, inner.w, ui_px(200.0)), &ask, 2, 0, true, 0);
-            // TRANSLATORS: under the question to watch the screen: the computer can only look. Up to two lines of about
-            // 1500 px at 44 px.
-            let only = tr("It can only watch: it cannot write or tap. A mark at the top shows while it does.");
+            // TRANSLATORS: under the question to watch the screen: the computer can only look, and while it does Live
+            // view's small icon shows, as for a browser watching (beside a notebook's panel or in the top right
+            // corner). Up to two lines of about 1500 px at 44 px.
+            let only = tr("It can only watch: it cannot write or tap. The Live view icon shows while it does.");
             font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(inner.x, inner.y + ui_px(200.0), inner.w, ui_px(130.0) - gap), only, 2, 0, true, 0);
             let y = inner.y + ui_px(330.0);
             // TRANSLATORS: the first answer to a paired computer's wish to watch the screen. About 600 px at 44 px in bold.
@@ -387,31 +380,6 @@ fn live_ask(q: &LiveQuestion) -> String {
     cformat!(tr("%s wants to watch this screen"), shown_name(&q.peer_name, 40).as_str())
 }
 
-/// The watching mark, at its place: the eye, who watches, and Stop.
-fn draw_mark(a: &mut App, name: &str) {
-    let r = mark_rect(a);
-    let mut hits = HitList::default();
-    let c = &mut a.screen;
-    ui_frame(c, r, ui_px(20.0), 255, true, 0);
-    ui_frame(c, r, ui_px(20.0), 0, false, ui_px(5.0));
-    let side = r.h - ui_px(36.0);
-    ui_icon(c, IconKind::Eye, Rect::new(r.x + ui_px(22.0), r.y + ui_px(18.0), side, side), 0);
-    let stop_w = ui_px(240.0);
-    let stop = Rect::new(r.x + r.w - stop_w - ui_px(12.0), r.y + ui_px(12.0), stop_w, r.h - ui_px(24.0));
-    // TRANSLATORS: the mark at the top of the screen while a computer paired through Napture watches it (Live view);
-    // %s is the computer's name. About 900 px at 44 px in bold, the name included.
-    let text = cformat!(tr("%s is watching"), shown_name(name, 32).as_str());
-    let tx = r.x + side + ui_px(40.0);
-    font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, r.y, stop.x - tx - ui_px(10.0), r.h), &text, 0);
-    ui_frame(c, stop, ui_px(14.0), 0, false, ui_px(3.0));
-    // TRANSLATORS: the button on the watching mark that ends the computer's Live view at once. One word, about 200 px
-    // at 44 px in bold.
-    font_draw_centered(c, FontFace::Bold, ui_text_size(), stop, tr("Stop"), 0);
-    hits_add(&mut hits, stop, H_STOP, 0);
-    a.linkui.mark_rect = r;
-    a.linkui.mark_hits = hits;
-}
-
 // --- Showing and hiding -------------------------------------------------------------------------------------------
 
 /// Puts `sheet` up in place of the one up (if any): both places are refreshed, and the new sheet has not been seen
@@ -422,6 +390,7 @@ fn show(a: &mut App, sheet: Sheet) {
     a.linkui.sheet = sheet;
     a.linkui.down = None;
     a.linkui.swallow = false;
+    a.linkui.seen_told = false;
     let r = sheet_rect(a);
     a.linkui.rect = r;
     app_ask(a);
@@ -524,16 +493,11 @@ pub fn linkui_sleep(a: &mut App) {
     } else {
         silent(a);
     }
-    canvas_free(&mut a.linkui.mark_under);
-    a.linkui.mark = None;
-    a.linkui.mark_rect = RECT_EMPTY;
-    hits_clear(&mut a.linkui.mark_hits);
     a.linkui.contact = false;
 }
 
 pub fn linkui_free(a: &mut App) {
     canvas_free(&mut a.linkui.under);
-    canvas_free(&mut a.linkui.mark_under);
 }
 
 /// Whether a PDF's question may come up now: no contact down, no input for QUIET_MS, no other sheet of the app's up.
@@ -547,7 +511,7 @@ fn lifted(a: &App) -> bool {
 }
 
 /// Every tick: the device's name given to the link once; the card follows the link's state; a question asked comes up
-/// when it may, and one no longer asked goes; the watching mark follows who watches; the link's notices are toasts.
+/// when it may, and one no longer asked goes; the link's notices are toasts.
 pub fn linkui_tick(a: &mut App, now: u32) {
     if !a.linkui.named && a.settings.link_on {
         a.linkui.named = true;
@@ -564,21 +528,33 @@ pub fn linkui_tick(a: &mut App, now: u32) {
             link::LinkNotice::PushFailed => app_toast(a, tr("The PDF did not arrive whole. Nothing was imported."), 3000),
         }
     }
-    mark_tick(a);
     match a.linkui.sheet.clone() {
         Sheet::Card => {
+            // (once the number's frame reached the panel, Confirm's 1 s counts from then)
+            if let (false, Asked::Shown(at)) = (a.linkui.seen_told, a.asked) {
+                if a.linkui.card.as_ref().is_some_and(|c| c.phase == PairPhase::Comparing) {
+                    link::pair_number_seen(at);
+                    a.linkui.seen_told = true;
+                }
+            }
             let card = link::pair_card(now);
             if card_changed(a.linkui.card.as_ref(), &card) {
                 if card.phase == PairPhase::Paired {
                     qlog!("link: a computer paired from the card");
                 }
+                // (a number new on the card is a question asked: its frame's time is noted, app_ask)
+                let number_new = card.number.is_some() && a.linkui.card.as_ref().is_none_or(|o| o.number != card.number);
                 a.linkui.card = Some(card);
+                if number_new {
+                    app_ask(a);
+                    a.linkui.seen_told = false;
+                }
                 let r = a.linkui.rect;
                 app_invalidate(a, r, RefreshMode::Ui);
             }
         }
         // (a sheet is its question's by number: one that went, and another as alike as can be in its place, is not it)
-        Sheet::Pdf(o) => match link::push_question(now) {
+        Sheet::Pdf(o) => match { question_told(a, o.serial); link::push_question(now) } {
             Some(q) if q.serial == o.serial => {
                 if q.ready != o.ready {
                     a.linkui.sheet = Sheet::Pdf(q);
@@ -592,7 +568,14 @@ pub fn linkui_tick(a: &mut App, now: u32) {
                 app_toast(a, tr("Not imported."), 3000);
             }
         },
-        Sheet::Live(q) => match link::live_question(now) {
+        Sheet::Live(q) => match {
+            // (the log says when the question reached the panel, so that a slow start can be read from it; never who
+            // asks)
+            if question_told(a, q.serial) {
+                qlog!("link: the watch question is shown");
+            }
+            link::live_question(now)
+        } {
             Some(n) if n.serial == q.serial => {
                 if n.ready != q.ready {
                     a.linkui.sheet = Sheet::Live(n);
@@ -602,7 +585,17 @@ pub fn linkui_tick(a: &mut App, now: u32) {
             }
             _ => hide(a),
         },
-        Sheet::Peers | Sheet::ForgetAll => {}
+        Sheet::Peers => {
+            // (an ask to watch does not wait behind Paired computers, unseen until the computer's 60 s of asking run
+            // out: the list closes and the question comes up in its place, at the next lift as anywhere; Forget all's
+            // question is answered first)
+            if lifted(a) {
+                if let Some(q) = link::live_question(now) {
+                    show(a, Sheet::Live(q));
+                }
+            }
+        }
+        Sheet::ForgetAll => {}
         Sheet::None => {
             // (an ask to watch comes up at the next lift; its 30 s count from here, link.rs's first call)
             if lifted(a) {
@@ -620,21 +613,34 @@ pub fn linkui_tick(a: &mut App, now: u32) {
     }
 }
 
-/// The watching mark follows link::link_watcher: it comes, goes, or names another computer.
-fn mark_tick(a: &mut App) {
-    let now = link::link_watcher().map(|(_, name)| name);
-    if now == a.linkui.mark {
-        return;
+/// Once the question's frame reached the panel, the link counts its 1 s (and a watch question's 30 s) from then. True
+/// at that moment only (once for each question shown).
+fn question_told(a: &mut App, serial: u32) -> bool {
+    if let (false, Asked::Shown(at)) = (a.linkui.seen_told, a.asked) {
+        link::question_seen(serial, at);
+        a.linkui.seen_told = true;
+        return true;
     }
-    let old = a.linkui.mark_rect;
-    a.linkui.mark = now;
-    a.linkui.mark_down = false;
-    let r = if a.linkui.mark.is_some() { mark_rect(a) } else { RECT_EMPTY };
-    if r == RECT_EMPTY {
-        hits_clear(&mut a.linkui.mark_hits);
+    false
+}
+
+/// The card shows a number: its frame's time is Confirm's (app_ask), and holds back no other answer.
+fn card_number_up(a: &App) -> bool {
+    a.linkui.sheet == Sheet::Card && a.linkui.card.as_ref().is_some_and(|c| c.number.is_some())
+}
+
+/// Whether a contact that came down as `ev` came READY_MS or more after the question's frame reached the panel (the
+/// card's number's, for Confirm): a PDF's or a watch's buttons, and Confirm, take nothing that came down sooner
+/// (sections 5 and 9.6), down to its lift.
+fn question_ready_at(a: &App, ev: &InEvent) -> bool {
+    match a.asked {
+        Asked::No => true,
+        Asked::Drawn => false,
+        Asked::Shown(at) => {
+            let down = if ev.k_ms != 0 { ev.k_ms } else { ev.t_ms };
+            down.wrapping_sub(at) as i32 >= link::READY_MS as i32
+        }
     }
-    a.linkui.mark_rect = r;
-    app_invalidate(a, rect_union(old, r), RefreshMode::Ui);
 }
 
 // --- Contacts -----------------------------------------------------------------------------------------------------
@@ -672,9 +678,11 @@ fn act(a: &mut App, id: i32, arg: i32) {
         }
         H_FORGET => {
             let Some(p) = a.linkui.peers.get(arg as usize).cloned() else { return };
-            if link::forget(p.id) {
+            match link::forget(p.id) {
                 // TRANSLATORS: a toast after Forget on Settings > Paired computers; %s is the computer's name.
-                app_toast(a, &cformat!(tr("Forgot %s."), shown_name(&p.name, 40).as_str()), 3000);
+                Some(true) => app_toast(a, &cformat!(tr("Forgot %s."), shown_name(&p.name, 40).as_str()), 3000),
+                Some(false) => app_toast(a, not_saved_text(), 4000),
+                None => {}
             }
             a.linkui.peers = link::peers();
             let per = peers_per_page(a.h);
@@ -683,9 +691,12 @@ fn act(a: &mut App, id: i32, arg: i32) {
         }
         H_FORGET_ALL => show(a, Sheet::ForgetAll),
         H_FORGET_ALL_YES => {
-            link::forget_all();
-            // TRANSLATORS: a toast after Forget all on Settings > Paired computers.
-            app_toast(a, tr("Every paired computer is forgotten."), 3000);
+            if link::forget_all().1 {
+                // TRANSLATORS: a toast after Forget all on Settings > Paired computers.
+                app_toast(a, tr("Every paired computer is forgotten."), 3000);
+            } else {
+                app_toast(a, not_saved_text(), 4000);
+            }
             a.linkui.peers = link::peers();
             a.linkui.page = 0;
             show(a, Sheet::Peers);
@@ -697,21 +708,14 @@ fn act(a: &mut App, id: i32, arg: i32) {
             a.linkui.page = (a.linkui.page + 1) % pages;
             show(a, Sheet::Peers);
         }
-        H_STOP => {
-            // (the token and the viewers go now; Live view stops on the next tick unless Share's own viewers watch)
-            link::link_watch_stop();
-            crate::httpd::httpd_link_live_end();
-            mark_tick(a);
-        }
         _ => {}
     }
 }
 
-/// Every event, before the screen's: contacts are noted (a question waits for their lift); a contact on the watching
-/// mark is its own (a tap on Stop that lifts there stops the watching); while a sheet is up its contacts are its own:
-/// only a tap that came down after the sheet was seen and lifts on the row it came down on answers; any other contact,
-/// on the sheet or off it, does nothing, and no stroke starts under it. Returns whether the event was the link's (the
-/// screen must not see it).
+/// Every event, before the screen's: contacts are noted (a question waits for their lift); while a sheet is up its
+/// contacts are its own: only a tap that came down after the sheet was seen and lifts on the row it came down on
+/// answers; any other contact, on the sheet or off it, does nothing, and no stroke starts under it. Returns whether
+/// the event was the link's (the screen must not see it).
 pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
     let ph = app_pointer_phase(ev);
     match ph {
@@ -719,27 +723,7 @@ pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
         2 => a.linkui.contact = false,
         _ => {}
     }
-    if a.asleep {
-        return false;
-    }
-    if a.linkui.mark.is_some() && ph >= 0 && (a.linkui.mark_down || (ph == 0 && rect_contains(a.linkui.mark_rect, ev.x as i32, ev.y as i32))) {
-        if touch_cancelled(ev) {
-            a.linkui.mark_down = false;
-            return true;
-        }
-        match ph {
-            0 => a.linkui.mark_down = true,
-            2 => {
-                a.linkui.mark_down = false;
-                if hits_find(&a.linkui.mark_hits, ev.x, ev.y).is_some_and(|h| h.id == H_STOP) {
-                    act(a, H_STOP, 0);
-                }
-            }
-            _ => {}
-        }
-        return true;
-    }
-    if !is_open(a) {
+    if a.asleep || !is_open(a) {
         return false;
     }
     if ph < 0 {
@@ -751,7 +735,15 @@ pub fn linkui_event(a: &mut App, ev: &InEvent) -> bool {
     }
     let at = hits_find(&a.linkui.hits, ev.x, ev.y).map(|h| (h.id, h.arg));
     if ph == 0 {
-        a.linkui.swallow = !app_asked_seen(a, ev);
+        // (a question's buttons, and the card's Confirm, take only a contact that came down once they were ready, not
+        // one held from before)
+        let early = match a.linkui.sheet {
+            Sheet::Pdf(_) | Sheet::Live(_) => !question_ready_at(a, ev),
+            Sheet::Card => at.is_some_and(|(id, _)| id == H_CONFIRM) && !question_ready_at(a, ev),
+            _ => false,
+        };
+        // (the card's number is asked for Confirm alone: Cancel is never held back by it)
+        a.linkui.swallow = (!card_number_up(a) && !app_asked_seen(a, ev)) || early;
         a.linkui.down = at;
         return true;
     }
@@ -780,7 +772,7 @@ pub fn linkui_key(a: &mut App, ev: &InEvent) -> bool {
     if a.asleep || !is_open(a) || ev.type_ != InType::Key {
         return false;
     }
-    if !ev.gamepad && (ev.value == ESC || ev.value == BACK) && app_asked_seen(a, ev) {
+    if !ev.gamepad && (ev.value == ESC || ev.value == BACK) && (card_number_up(a) || app_asked_seen(a, ev)) {
         let no = match a.linkui.sheet {
             Sheet::Card => H_CANCEL,
             Sheet::Peers => H_DONE,
@@ -796,56 +788,34 @@ pub fn linkui_key(a: &mut App, ev: &InEvent) -> bool {
 
 // --- The present --------------------------------------------------------------------------------------------------
 
-/// The overlay for the present (after Live view took its copy): copies what the sheet and the watching mark cover,
-/// draws them, and leaves the screen's own pixels for linkui_uncover after the present. A sheet whose place moved (a
-/// turn) is drawn at its new place and has not been seen there yet.
+/// The overlay for the present (after Live view took its copy): copies what the sheet covers, draws it, and leaves the
+/// screen's own pixels for linkui_uncover after the present. A sheet whose place moved (a turn) is drawn at its new
+/// place and has not been seen there yet.
 pub fn linkui_cover(a: &mut App, dirty: &mut Rect) -> bool {
-    let mut any = false;
-    if is_open(a) {
-        let old = a.linkui.rect;
-        let now = sheet_rect(a);
-        if now != old {
-            *dirty = rect_union(*dirty, old);
-            a.linkui.rect = now;
-            app_ask(a);
-        }
-        if rect_overlaps(*dirty, now) {
-            *dirty = rect_union(*dirty, now);
-            canvas_free(&mut a.linkui.under);
-            if canvas_init(&mut a.linkui.under, now.w, now.h) == 0 {
-                canvas_blit(&mut a.linkui.under, &a.screen, now, 0, 0);
-                draw(a);
-                any = true;
-            }
-        }
+    if !is_open(a) {
+        return false;
     }
-    if let Some(name) = a.linkui.mark.clone() {
-        let old = a.linkui.mark_rect;
-        let now = mark_rect(a);
-        if now != old {
-            *dirty = rect_union(*dirty, old);
-        }
-        if rect_overlaps(*dirty, now) {
-            *dirty = rect_union(*dirty, now);
-            canvas_free(&mut a.linkui.mark_under);
-            if canvas_init(&mut a.linkui.mark_under, now.w, now.h) == 0 {
-                canvas_blit(&mut a.linkui.mark_under, &a.screen, now, 0, 0);
-                draw_mark(a, &name);
-                any = true;
-            }
-        }
+    let old = a.linkui.rect;
+    let now = sheet_rect(a);
+    if now != old {
+        *dirty = rect_union(*dirty, old);
+        a.linkui.rect = now;
+        app_ask(a);
     }
-    any
+    if !rect_overlaps(*dirty, now) {
+        return false;
+    }
+    *dirty = rect_union(*dirty, now);
+    canvas_free(&mut a.linkui.under);
+    if canvas_init(&mut a.linkui.under, now.w, now.h) != 0 {
+        return false;
+    }
+    canvas_blit(&mut a.linkui.under, &a.screen, now, 0, 0);
+    draw(a);
+    true
 }
 
 pub fn linkui_uncover(a: &mut App) {
-    // (the mark was drawn last: its pixels go back first)
-    if !a.linkui.mark_under.px.is_empty() {
-        let (w, h) = (a.linkui.mark_under.w, a.linkui.mark_under.h);
-        let r = a.linkui.mark_rect;
-        canvas_blit(&mut a.screen, &a.linkui.mark_under, Rect::new(0, 0, w, h), r.x, r.y);
-        canvas_free(&mut a.linkui.mark_under);
-    }
     if !a.linkui.under.px.is_empty() {
         let (w, h) = (a.linkui.under.w, a.linkui.under.h);
         let r = a.linkui.rect;
@@ -854,23 +824,17 @@ pub fn linkui_uncover(a: &mut App) {
     }
 }
 
-/// What the sheet and the watching mark cover on the panel (the screen guard leaves it out of its comparison).
+/// What the sheet covers on the panel (the screen guard leaves it out of its comparison).
 pub fn linkui_rect(a: &App) -> Rect {
-    let sheet = if is_open(a) { a.linkui.rect } else { RECT_EMPTY };
-    let mark = if a.linkui.mark.is_some() { a.linkui.mark_rect } else { RECT_EMPTY };
-    rect_union(sheet, mark)
+    if is_open(a) { a.linkui.rect } else { RECT_EMPTY }
 }
 
 // --- The runner ---------------------------------------------------------------------------------------------------
 
 /// The runner's tap targets (`tap library linkui.NAME`, on any screen): cancel, confirm, done, import, pdf.no, allow,
-/// live.no, forget.N (N the row on the page, from 0), forget-all, forget-all.yes, forget-all.no, more, stop (the
-/// watching mark's).
+/// live.no, forget.N (N the row on the page, from 0), forget-all, forget-all.yes, forget-all.no, more.
 pub fn control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     let center = |r: Rect| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
-    if name == "stop" {
-        return a.linkui.mark.as_ref().and_then(|_| a.linkui.mark_hits.h.iter().find(|h| h.id == H_STOP).map(|h| center(h.r)));
-    }
     if !is_open(a) {
         return None;
     }
@@ -917,8 +881,8 @@ fn phase_word(p: PairPhase) -> &'static str {
 /// The runner's keys (`linkui.*`): sheet (none, card, peers, forget-all, pdf, live), phase (the card's: waiting,
 /// comparing, confirmed, paired, failed.<why>), number (the card's number as drawn, while it shows one), ready
 /// (1 when the sheet's yes takes input), text (the card's text), ask (a question's words), peers (Paired computers'
-/// names as listed, joined by |), page, rect, mark (the computer the watching mark names, or empty), note (1 while the
-/// Link to Napture row shows its one-time note); and, in sim builds, link.* (link.rs `sim_probe`).
+/// names as listed, joined by |), page, rect, note (1 while the Link to Napture row shows its one-time note); and, in
+/// sim builds, link.* (link.rs `sim_probe`).
 pub fn linkui_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
     let u = &a.linkui;
     let card = match &u.sheet {
@@ -961,7 +925,6 @@ pub fn linkui_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
                 String::new()
             }
         }
-        "mark" => u.mark.clone().unwrap_or_default(),
         "note" => (link::old_pairings_dropped() as i32).to_string(),
         _ => {
             #[cfg(feature = "sim")]

@@ -223,7 +223,8 @@ GRIMOIRE-LINK-CARD/2 {"v":2,"name":"<the Kindle's name>","port":<the HTTP port>}
 answers a **card probe** from any address with the same text, unicast to the probe's source. A card probe is
 exactly 256 bytes: `GRIMOIRE-LINK-PROBE/2` followed by 235 spaces. A probe of any other length or content is
 ignored, so an answer is never larger than the probe that asked. The Kindle answers at most 4 card probes a
-second in all and 1 a second per source address. Outside the card it sends neither and ignores card probes.
+second in all and 1 a second per source address. Outside the card it sends neither and ignores card probes, and
+so it does once the card's attempt reached the comparison or ended (that card takes no other computer).
 
 The local network learns, while the card is open: that a Grimoire device with this name is at this address and
 port and is pairing now. A host that spoofs an announcement can at most offer itself as a pairing target; the
@@ -291,7 +292,8 @@ tell its user to update Grimoire on it (section 16.2). It never pairs with such 
   Live view. While the card is up, Live view's state is `LIVE_PAIRING` (nothing of the screen is streamed), as
   for Share's pairing card. The card shows the number and the computer's name together, only after a valid
   reveal, and says to confirm only if the computer shows the same number. Its Confirm takes input only about 1 s
-  after the number appears.
+  after the number appears (counted from when its frame reached the screen; a contact that came down sooner does
+  not confirm).
 - The number is not a secret (anyone who saw the messages can compute it). It is shown only on the two screens so
   that the comparison stays the user's own act.
 - With the card closed, every pairing route answers `403 no-card` and changes nothing, except the after-pairing
@@ -473,7 +475,9 @@ match of the numbers authenticates them too.
   (`openat`, `renameat`, `fsync` of the folder). A write first removes a temporary file a crash may have left,
   then makes a new one with `O_CREAT | O_EXCL | O_NOFOLLOW` and mode 0600, writes it, `fsync`s it, renames it over
   the old one, and `fsync`s the folder. A read takes at most 8 KiB. A file whose mode or owner is wrong, or that
-  does not read, is not used (the link reports it and pairs nothing until it is fixed or forgotten all).
+  does not read, is not used (the link reports it and pairs nothing until it is fixed or forgotten all). A write
+  that fails is tried again 5 s later, then after twice as long each time, at most 10 minutes apart, until one
+  succeeds.
 - Format (internal, this side only):
 
 ```
@@ -512,8 +516,11 @@ a small link mark where the user sees it outside Settings, so that a session nob
   ends everything that belongs to that peer: its half-open session, its live session, its Live view token and
   every viewer connected with it, its queued and running renders, its held events answer, and any PDF it offered,
   that was accepted, or that is coming in (the partial file removed). Their connections close and their children
-  stop.
-- **Forget all** does the same for every peer.
+  stop. If the file cannot be written, the peer is forgotten in memory all the same (nothing of it can start
+  again), the Kindle says the list is not saved yet, and the write is tried again as section 6.1 says; a restart
+  before it succeeds brings the entry back.
+- **Forget all** does the same for every peer. It also replaces a file that did not read, which stays unused until
+  the new one is written.
 - **The row going off** ends every session and half-open session with all of the above, closes the pairing card
   (the attempt ends as `off`) and any PDF or Live view question, stops discovery and finds, and makes every link
   route answer `403 off`. **It keeps the keys**: turning the row on again lets paired computers start sessions
@@ -525,11 +532,14 @@ a small link mark where the user sees it outside Settings, so that a session nob
 ### 6.5 Secrets in memory and in child processes
 
 - All link secrets (every peer's LTK, every session's keys, half-open sessions' keys, an open card's `k_K` and
-  `N_K`) live in one structure, never cloned, with keys zeroed when they go.
+  `N_K`) live in one structure, never cloned, with keys zeroed when they go. The hash and HMAC states that derive
+  them are zeroed when they go as well.
 - **Every child process that forks without exec wipes them as its first act** (`link::wipe_in_child(keep)`): a
   render child keeps only the one sealer of its answer; a Live view viewer child keeps nothing (Live view is not
   sealed in this version); a background job child keeps nothing. A child that execs does so at once, before any
-  other work.
+  other work. The wipe also zeroes the unused stack below the child's frame (copies the parent's calls left
+  there), and a child that finds the link's or the server's state held as it forked, so that no wipe can be sure,
+  exits at once.
 - `LinkSealer` is neither `Clone` nor `Copy`. The parent drops its `LinkRender` (and so its sealer) right after a
   fork succeeds. If the fork fails, the parent renders nothing in the main process: it seals the error `busy`
   itself and answers. A render that times out in the parent closes its connection and never seals.
@@ -618,6 +628,10 @@ mac_sC  = HMAC(K_sc, "grimoire-link/2 computer session" || ths)
   its request counter reaching 2^32 - 1; 2^36 bytes sealed in either direction; `/link/v2/session/end`;
   `/link/v2/unpair`; Grimoire exiting. When a session ends, its keys are erased and everything that belongs to it
   ends as section 6.4 lists.
+- The Kindle reserves an answer's most bytes before it seals it, and gives back what the answer did not seal (a
+  render child says how much as it exits). A request that would pass the bytes left ends its session only once its
+  first record authenticated: the session id travels in the clear, so a request that does not authenticate ends
+  nothing.
 - A live session never by itself keeps the Kindle awake. Only Live view (section 9.7) and an accepted PDF body
   coming in (section 9.6) count as use.
 - After an end, the computer's next sealed request gets `401 no-session` and the computer starts a new session. It
@@ -741,7 +755,8 @@ onwards joined (none, for most operations). Record boundaries in the data carry 
 
 So a request body's wire length is exactly `(20 + head) + (20 x records) + size`, where `records` is
 `ceil(size / 65536)` for `size` data bytes. The padding hides what a head's length would say (a folder path's
-length, a page number's digits).
+length, a page number's digits). The Kindle answers a request whose head is not 256, 512, 768 or 1024 bytes with
+the sealed error `bad-request`.
 
 ### 8.4 Opening a body
 
@@ -859,16 +874,18 @@ Nothing is written on the Kindle before its user says yes, and nothing is import
    5 s after the last one ended however it ended, and refuses `too-large` and `no-room` (the storage would keep
    less than its floor). Otherwise it shows a question, answers `{"ok": true, "transfer": "<32 hex>", "state":
    "asking"}`, and keeps the question up for at most 120 s. The question names the computer by its name from the
-   peer list (not from the request), and shows the PDF's name (cleaned as Share's uploads are,
-   `upload::upload_name`) and size, with Import and Decline. Its buttons take input only about 1 s after it
-   appears, and Import is not placed where the question appears under the pen.
+   peer list (not from the request), and shows the PDF's name (cleaned as Share's uploads are, but never
+   percent-decoded, as it is JSON text: `upload::link_upload_name`) and size, with Import and Decline. Its buttons
+   take input only about 1 s after it appears (counted from when its frame reached the screen; a contact that came
+   down sooner answers nothing, down to its lift), and Import is not placed where the question appears under the
+   pen.
 2. **Status: `/link/v2/push/status`.** Head `{"transfer": "<id>"}`. Answer `{"ok": true, "state": "asking" |
    "accepted" | "declined" | "expired" | "cancelled" | "done" | "failed"}`. The computer asks every 1 s while the
    state is `asking`, and shows that it is waiting for the Kindle, with a Cancel.
 3. **Body: `/link/v2/push/body`.** Only after `accepted`, within 30 s. Head `{"transfer": "<id>"}`; data the PDF's
    bytes, exactly `size` of them, starting with `%PDF-`, in records of exactly 65536 bytes but the last (section
    8.3). `Content-Length` must equal `20 + 256 + 20 x ceil(size / 65536) + size` (the head pads to 256 bytes);
-   any other is refused before the body is read. The Kindle opens each record as it comes, at most two records per
+   any other is refused with the sealed error `bad-request` before the rest of the body is read. The Kindle opens each record as it comes, at most two records per
    pass of its main loop so that inking stays smooth, and writes its plaintext into the upload's temporary file
    (Share's rules: one file, made afresh, removed on every way out), so it never holds the body whole. It refuses
    the body (and removes the file) if a record fails, if the data goes past `size`, if it ends short, if it does
@@ -898,12 +915,16 @@ Live view over the link is Share's Live view, watched by one computer, after the
 | `{"ok": true, "state": "on", "path": "/live", "name": "<cookie name>", "value": "<32 hex>"}` | the token: the computer may load the Live page |
 | `{"ok": false, "error": "declined"}` | the user said no (taken once; the next start asks again) |
 | `{"ok": false, "error": "expired"}` | no answer within 30 s |
-| `{"ok": false, "error": "busy"}` | the Kindle is asking about another computer |
+| `{"ok": false, "error": "busy"}` | the Kindle is asking about another computer, or its user said no to this computer 3 times within 10 minutes (then for 10 minutes) |
 
-**The question.** "<the computer's name from the peer list> wants to watch this screen", with Allow and Don't
-allow. It appears at the next pen lift, its buttons take input only about 1 s after it appears, and it goes after
-30 s unanswered (the 30 s count from when it appears). Every start of Live view asks: a yes is spent when the token
-is issued, and there is no setting that skips the question.
+**The question.** "<the computer's name from the peer list> wants to watch this screen", with Allow and Don't allow.
+It appears at the next lift of the pen or finger, once no other question of the link is up (Settings > Paired
+computers closes for it; the pairing card, Forget all's question and a PDF's question are answered first). Its
+buttons take input only about 1 s after it appears (as a PDF's question's do, section 9.6), and it goes after 30 s
+unanswered (the 30 s count from when it appears). Every start of Live view asks: a yes is spent when the token is
+issued, and there is no setting that skips the question. After 3 noes to one computer within 10 minutes, that
+computer's starts answer `busy` for 10 minutes without asking, so that a computer asking again after every no cannot
+keep the question over the screen. Chosen: those numbers, as for PDFs (section 9.6).
 
 **One computer at a time.** When the Kindle's user allows a computer while another computer watches through the
 link, the other computer's Live view ends: its token goes and its viewers stop. Share's own browsers are not
@@ -929,12 +950,17 @@ exposes.
 
 **Stop.** Head `{}`. Answer `{"ok": true}`. Takes down a question this session made, ends this computer's token and
 viewers, and stops Live view on the next tick unless Share's own viewers watch. Live view also stops 8 s after its
-last viewer left.
+last viewer left. Once Share's screen shows Live view's card, Live view is Share's, and the link no longer turns it
+off.
 
-**On the Kindle, while a computer watches:** a mark that names the computer and has a Stop that ends the link's
-Live view, drawn over menus too, distinct from Share's chip. A link viewer does not keep the Kindle awake for more
-than 10 minutes without local input; after that the Kindle sleeps as usual, which ends Live view. Chosen: the mark
-is a bar at the top of the screen, "<the computer's name> is watching", with Stop; and the 10 minutes.
+**On the Kindle, while a computer watches:** Live view's own icon shows, exactly as while a browser watches through
+Share: beside a notebook's panel or in the top right corner, and not while a menu, a sheet, Settings or the Pages
+view covers it. Nothing else is drawn for it. Stop on Share's Live view card (Share opens that card while Live view
+is on) ends the link's Live view at once: the token goes, the computer's viewers stop, the link does not start Live
+view again, and a yes not yet spent goes too. That computer's next start answers `declined`, once; the one after
+asks again. The computer does not start Live view again by itself after it ended. A link viewer does not keep the
+Kindle awake for more than 10 minutes without local input; after that the Kindle sleeps as usual, which ends Live
+view. Chosen: the 10 minutes.
 
 **Rules that hold unchanged.** Live view's privacy rules: while the Kindle shows a pairing card (Share's or the
 link's), its passcode, or any other screen Live view keeps private, the streams carry only the state frame and
@@ -989,7 +1015,7 @@ A request under `/link/` in the 2.4 form gets the plain-text refusal of section 
 | --- | --- |
 | `bad-request` | a head or data the operation does not take |
 | `not-found` | no such notebook, page, folder or transfer |
-| `busy` | renders queued to the limit, another PDF under way, or Live view asking about another computer |
+| `busy` | renders queued to the limit, another PDF under way, Live view asking about another computer, or 3 noes to this computer's PDFs or to its asks to watch within 10 minutes (sections 9.6 and 9.7) |
 | `wait` | a PDF ended less than 5 s ago |
 | `too-large` | over the PDF limit |
 | `no-room` | the storage would keep less than its floor |
@@ -1022,17 +1048,21 @@ A request under `/link/` in the 2.4 form gets the plain-text refusal of section 
 | PDF | 5 to 67108864 bytes; question 120 s; body to start 30 s after accepted; no stall over 30 s; whole body 600 s; 5 s quiet after any end; 2 records opened per main-loop pass; 3 declines in 10 minutes: 10 minutes of `busy` |
 | Names | 64 scalars, 128 bytes (section 3); a PDF's name 1024 bytes in the offer |
 | UDP | datagrams of at most 512 bytes; 32 a second checked in all, 4 a second per source; 4 find answers a second; 64 recent find randoms; card probes exactly 256 bytes, 4 answers a second in all, 1 per source |
-| Live view | 1 computer through the link at a time; start polled every 500 ms for at most 60 s; question 30 s; token first used within 30 s |
+| Live view | 1 computer through the link at a time; start polled every 500 ms for at most 60 s; question 30 s; token first used within 30 s; 3 noes in 10 minutes: 10 minutes of `busy` |
 
 The HTTP server, whenever the link keeps it up:
 
 - A connection must deliver its whole request head within 5 s of accept, however slowly it trickles.
-- At most 4 connections from one source address may be reading their head at once; more are closed at accept.
-- When every connection slot is taken, the oldest connection still reading its head is closed for the new one.
-- When only the link holds the server (Share's screen is closed), a path outside `/link/` answers `404` straight
-  after the request line, so that no other parser is reachable from the network. The one exception is Share's
-  Live view routes while a link Live view token is live, and then only for requests that carry that token from its
-  address.
+- At most 4 connections from one source address may be reading their head slowly or dropping what follows an
+  early answer at once; past that the oldest is closed at accept.
+- After an early answer, what the computer still sends is read and dropped (for at most 5 s) only while its body is
+  not all in; a request whose body came whole closes once its answer is out.
+- When every connection slot is taken, a connection that sent nothing yet is closed for the new one, else the
+  oldest one dropping what follows an answer, else the oldest one still reading its head.
+- When only the link holds the server (Share's screen is closed, and Live view, if it runs, was started for a
+  paired computer rather than from Share), a path outside `/link/` answers `404` straight after the request line,
+  so that no other parser is reachable from the network. The one exception is Share's Live view routes while a
+  link Live view token is live, and then only for requests that carry that token from its address.
 
 ## 12. Primitives and crates
 
@@ -1261,11 +1291,11 @@ pub struct PeerInfo {
 
 /// The paired computers, oldest pairing first.
 pub fn peers() -> Vec<PeerInfo>;
-/// Forget one: its entry and key go, and everything of section 6.4 ends now. False when no such peer (or the
-/// file could not be written, in which case nothing changed).
-pub fn forget(id: PeerId) -> bool;
-/// Forget every computer; the number forgotten.
-pub fn forget_all() -> usize;
+/// Forget one: its entry and key go, and everything of section 6.4 ends now. None when no such peer; else whether
+/// the file took it (false: forgotten in memory, written again with backoff, section 6.4).
+pub fn forget(id: PeerId) -> Option<bool>;
+/// Forget every computer: the number forgotten, and whether the file took it.
+pub fn forget_all() -> (usize, bool);
 /// Whether any session is live: the small link mark of section 6.3.
 pub fn link_active() -> bool;
 
@@ -1292,7 +1322,7 @@ pub fn push_question(now_ms: u32) -> Option<PushQuestion>;
 /// not yet ready.
 pub fn push_answer(serial: u32, accept: bool, now_ms: u32) -> bool;
 
-/// A computer asks to watch this screen (section 9.7). Shown at the next pen lift.
+/// A computer asks to watch this screen (section 9.7). Shown at the next lift of the pen or finger.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveQuestion {
     pub serial: u32,
@@ -1309,10 +1339,10 @@ pub fn live_question(now_ms: u32) -> Option<LiveQuestion>;
 /// Allow (true) or Don't allow (false). False when not the current question or not yet ready.
 pub fn live_answer(serial: u32, allow: bool, now_ms: u32) -> bool;
 
-/// The computer watching through the link, for the watching mark (with its Stop), drawn over menus too.
-pub fn link_watcher() -> Option<(PeerId, String)>;
-/// The mark's Stop: ends the link's Live view (token and viewers) now.
-pub fn link_watch_stop();
+/// Stop on Share's Live view card, which turns Live view off: the computer watching through the link no longer
+/// does, and a yes not yet spent goes; that computer's next start answers declined, once. httpd_link_live_end takes
+/// the token and viewers.
+pub fn live_stop_on_kindle();
 
 /// What the UI should say once (a toast). Never the number.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1470,7 +1500,8 @@ pub(crate) fn pairing_window(open: bool);
 /// Whether the UDP socket on 47823 should be open: the row on, the Kindle awake, the build able. The socket is
 /// non-blocking and polled by the main loop beside the server's (no thread).
 pub(crate) fn udp_wanted() -> bool;
-/// The card announcement (section 4.1), Some only while the card is open.
+/// The card announcement (section 4.1), Some only while the card is open and its attempt has not reached the
+/// comparison (none yet, or P1 answered).
 pub(crate) fn announcement(port: u16) -> Option<Vec<u8>>;
 /// The answer to a datagram that came to 47823 from `from`, to be sent to its source: a card probe while the card
 /// is open, or a find probe from a paired computer (section 4.2). None for anything else, the 2.4 probe included.
@@ -1488,7 +1519,7 @@ pub enum LiveAsk {
     Nothing,
     /// start Live view's streams (no Share screen)
     Start,
-    /// stop them (the computer let go, the mark's Stop, or no link viewer for 8 s); Share's own viewers keep it on
+    /// stop them (the computer let go, its token went, or no link viewer for 8 s); Share's own viewers keep it on
     Stop,
 }
 /// Called on every tick while the row is on: what the app does with Live view for the link. It tests the row and
@@ -1543,14 +1574,15 @@ fn link_push_start(c: usize, p: LinkPushStart);
 pub fn httpd_upload_busy() -> bool;
 /// Whether a send ended less than UPLOAD_QUIET_MS ago (Share's or the link's).
 pub fn httpd_upload_quiet(now_ms: u32) -> bool;
-/// A link transfer ended (however it ended): starts the quiet time.
-pub fn httpd_upload_ended(now_ms: u32);
-// And route_upload refuses a Share upload (409) while link::push_pending() is true:
+// And route_upload refuses a Share upload (409) while link::push_pending() is true, and (503) within the quiet time
+// after a link transfer ended however it ended, with a body or without (declined, expired, cancelled):
 pub fn push_pending() -> bool; // in link.rs: a question is up, or an accepted transfer waits for or receives its body
+pub fn push_ended_within(now_ms: u32, ms: u32) -> bool; // in link.rs: a transfer ended less than ms ago
 ```
 
-**The HTTP server's limits** (httpd.rs, section 11): the 5 s head deadline from accept, 4 head-reading connections
-per source address, eviction of the oldest head-reading connection when full, and the 404 for every path outside
+**The HTTP server's limits** (httpd.rs, section 11): the 5 s head deadline from accept, 4 slow head-reading or
+draining connections per source address, draining only for a body not all in, eviction when full (a silent
+connection, else the oldest draining, else the oldest head-reading), and the 404 for every path outside
 `/link/` while only the link holds the server (with the Live view exception of section 11).
 
 **What httpd.rs drops:** the 2.4 link's routes (`route_link_send`, `LinkUpload`'s hash, `/link/manifest`,
@@ -1710,9 +1742,11 @@ or drop.
   network can watch the screen while the link's Live view runs (pen strokes as they are drawn included), and can
   alter what the page shows the watcher. The session token is in the clear too: a host that sees it and can send
   from the computer's address (by taking that address over, say) can watch until the token goes, at the latest when
-  its session ends, Live view stops, or 8 s after its viewers leave. The Kindle's question, the watch-only rule, the
-  private screens and the watching mark hold regardless. Encrypted Live view, with the frames sealed in the session
-  and drawn by Napture itself, is a later step.
+  its session ends, Live view stops, or 8 s after its viewers leave. The Kindle's question, the watch-only rule and
+  the private screens hold regardless. Encrypted Live view, with the frames sealed in the session and drawn by
+  Napture itself, is a later step.
+- **The Kindle shows a watch as it shows a browser's.** Live view's icon is the only sign on the Kindle that a
+  computer watches, and it is not seen while a menu, a sheet, Settings or the Pages view covers a notebook.
 - **A stolen long-term key is a silent man in the middle** for later sessions, until the pairing is forgotten on
   both sides (section 7.5). On systems whose key store answers any program of the same user, a program running as
   the user can take Napture's key.

@@ -3679,26 +3679,54 @@ The first beta of 2.4, from `release/2.4.0`: cut from `main` at `1cbe183e` on 20
 2.4.0-beta.1 from main that day, and bumped at `7e6d00db`. It holds CHANGELOG's 2.4.0-beta.1 section: landscape
 notebooks (#357), the lasso's turns (#375), release-feed updates (#376) and the Graph's notebook names (#381), the 2.4
 wave (#421: the lane PRs #387 to #420), then what the owner's device tests of the first candidates asked for (#433 to
-#447: Symmetry's copies drawn live, the lasso's halo over dotted ink, the desk in dots, the sticker naming keyboard,
-the 2.4 features bindable, the pixel editor painting with the pen only and keeping its piece, ink feel, swiping the
-Library and Files, the marker as a solid line, and Back to the Apps page), the text note keys (#451) and markdown
-basics (#456), Clear back in the pixel editor (#455), Link to Napture with the Kindle side's hardening (#449, from
-nebuff's #448; an independent review's findings fixed before the merge), What's new for them (#457), and two
-Bluetooth keyboard fixes from the owner's test of `cd91d3f5` (#459: a BLE device at a public address is asked for
-with its "/P"; #461: a keyboard with vendor-defined values is no touch panel). Spanish for
-every text (1,399 of 1,399); Polish and Japanese show 176 and 175 of the texts in English. What's new is
-docs/whatsnew/2.4.0-beta.1.md, 13 items on one page.
-Automated: each PR's own gate and CI, and the full gate on the release commit with the pinned toolchain. Crate ages:
-rust/Cargo.lock is as 2.3.1 shipped it plus the link's key exchange (x25519-dalek 2.0.1 and its new dependencies
-curve25519-dalek 4.1.3, curve25519-dalek-derive 0.1.1, fiat-crypto 0.2.9, rand_core 0.6.4, subtle 2.6.1, cpufeatures
-0.2.17, rustc_version 0.4.1 and semver 1.0.28, published 2022-09-15 to 2026-04-04); wasmi, wasmi_collections,
-wasmi_core and wasmi_ir 2.0.3 (2026-11-24) are two weeks old on 2026-12-08, and every other crate is old enough.
-RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend, which no build here selects) is let through with its reason in
-rust/deny.toml until x25519-dalek 3 is two weeks old (2026-12-13). Earlier candidates of this release (`7e6d00db`,
-`f008c8b7`, `cd91d3f5`, `7e18d4be`) were on the owner's Scribe. This build, `4d6436dd`, is on it too (Linux 4.9.77):
-a BLE keyboard at a public address pairs, which `cd91d3f5` could not (its helper's HCI trace showed the connection
-asked for a random address), and types in a text note, which `7e18d4be` could not (its input node advertises every
-absolute code from ABS_MISC to ABS_MAX, the multitouch ones among them; Grimoire now attaches it as a keyboard).
+#447: Symmetry's copies drawn live, the lasso's halo over dotted ink, the desk in dots, the sticker naming keyboard, the
+2.4 features bindable, the pixel editor painting with the pen only and keeping its piece, ink feel, swiping the Library
+and Files, the marker as a solid line, and Back to the Apps page), the text note keys (#451) and markdown basics (#456),
+Clear back in the pixel editor (#455), Link to Napture with the Kindle side's hardening (#449, from nebuff's #448; an
+independent review's findings fixed before the merge), What's new for them (#457), and two Bluetooth keyboard fixes from
+the owner's test of `cd91d3f5` (#459: a BLE device at a public address is asked for with its "/P"; #461: a keyboard with
+vendor-defined values is no touch panel). Then Link to Napture's second protocol (#458: pairing by comparing a number on
+both screens, and sealed sessions; with nebuff's Napture 0.26.0; merged as #463, then two independent reviews' fixes and
+the rest of this list as #466), and from the owner's tests: Live view's card opened while a computer watches (#475), no
+watching bar (#468), a large Kindle notebook imported a page at a time (#467), no pressed look where a swipe can start
+(#469), five stickers that come with Grimoire (#470, the owner's, the flower pot's stray cell made flat), a changed
+folder's Delete in Files (#476), serde 1.0.228 (#477, 1.0.229 being yanked), Kindle notebooks' layouts (#480), selecting
+several in Files (#481) and Files writing in the Kindle's Documents (#484); each of #480, #481 and #484 had an
+independent review, its findings fixed before the merge. Spanish for every text (1,435 of 1,435); Polish and Japanese
+show 212 and 211 of the texts in English. What's new is docs/whatsnew/2.4.0-beta.1.md, 16 items on one page. The release
+is dated 2026-12-10, the owner's date.
+Automated: each PR's own gate and CI, the full gate on every merged candidate, and the full gate on the release commit
+from an empty `build/` with the pinned toolchain (rustc 1.97.1, zig 0.16.0). Crate ages: rust/Cargo.lock is as 2.3.1
+shipped it plus the link's key exchange (x25519-dalek 2.0.1 and its new dependencies curve25519-dalek 4.1.3,
+curve25519-dalek-derive 0.1.1, fiat-crypto 0.2.9, rand_core 0.6.4, subtle 2.6.1, cpufeatures 0.2.17, rustc_version 0.4.1
+and semver 1.0.28, published 2022-09-15 to 2026-04-04), the second protocol's sealing and key derivation (aead 0.6.1,
+aes 0.9.4, aes-gcm 0.11.1, block-buffer 0.12.1, cipher 0.5.2, cmov 0.5.4, cpubits 0.1.1, cpufeatures 0.3.1,
+crypto-common 0.2.2, ctr 0.10.1, ctutils 0.4.8, digest 0.11.3, ghash 0.6.0, hkdf 0.13.0, hmac 0.13.0, hybrid-array
+0.4.15, inout 0.2.6, polyval 0.7.3, sha2 0.11.1, typenum 1.20.1 and universal-hash 0.6.1, published 2026-02-27 to
+2026-11-07) and serde, serde_core and serde_derive at 1.0.228; wasmi, wasmi_collections, wasmi_core and wasmi_ir 2.0.3
+(2026-11-24) are 16 days old on 2026-12-10, and every crate is at least 14 days old on that date
+(`tools/check-crate-dates.py --tag-date 2026-12-10`). RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend, which no
+build here selects) is let through with its reason in rust/deny.toml until x25519-dalek 3 is two weeks old (2026-12-13).
+Earlier candidates of this release (`7e6d00db`, `f008c8b7`, `cd91d3f5`, `7e18d4be`) were on the owner's Scribe.
+`4d6436dd` was on it too (Linux 4.9.77): a BLE keyboard at a public address pairs, which `cd91d3f5` could not (its
+helper's HCI trace showed the connection asked for a random address), and types in a text note, which `7e18d4be` could
+not (its input node advertises every absolute code from ABS_MISC to ABS_MAX, the multitouch ones among them; Grimoire
+now attaches it as a keyboard).
+The second protocol's candidates were each installed on the owner's Scribe (firmware 5.20.3) from the gate's KPM
+package, after a backup of Grimoire's folder, with the notebooks and settings left as they were. `073981df` (build
+`007768ddd18b`) paired with Napture 0.26.0 once two things outside the build were put right: Grimoire's state folder on
+the Kindle was group-writable from an earlier install, which the pairing card refuses, and was made 2700 and 0600 with
+the owner's yes; and the Mac still had Napture 0.25.8, which speaks only the first protocol. The owner: "everything
+seems to work pretty well", with five asks: Live view slow to come up the first time (Napture's own first start gave up
+after 2.4 s; the Kindle side's part is #475), the watching bar (#468), a Kindle notebook import that stopped (the
+kernel's out-of-memory killer, on a 98 MB notebook: #467), the pressed look where a swipe starts (#469), and the owner's
+five stickers shipped with the app (#470). `a2f75d33` (build `1a7b19731dba`): "works", with folders in Files not always
+offering Delete (#476). `57c67cb9` (build `f9a9f701f7ac`): "Yes, it works". `b5f38694` (build `b40dbc5d8ae8`): "imports
+worked with layouts fully", and Files' selecting "is actually working", with the ask that Files write in Documents too
+(#484). `6fe202c2` (build `7f03211f206c`): "documents works". `d1d76f86`, the release commit before this text (build
+`bebfd5e40530`), differs from `7f03211f206c` in two bytes, What's new's date (2026-12-10 for 2026-12-09); it was
+installed the same way, and the owner, with What's new open: "ok looks good". The tagged commit is that tree with this
+text added; its binary is byte for byte that one (the release gate's cmp).
 
 ## 2.3.1
 

@@ -49,6 +49,7 @@ pub mod json_min;
 pub mod koreader;
 pub mod md5; // MD5 and KOReader's partial MD5, a book's key (2.1)
 pub mod nbk; // Kindle Scribe notebooks: .notebooks/<id>/nbk read into pages (2.3, issue #196)
+pub mod nbkpaper; // a Kindle notebook's layouts drawn as image papers (2.4, issue #480)
 pub mod sha256; // SHA-256, the digest of a file's whole contents (2.2.0)
 pub mod sigs; // the maintainers' Ed25519 signatures on the Store's catalog and the update feed (issue #426)
 pub mod latency;

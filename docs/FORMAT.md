@@ -65,6 +65,7 @@ root/templates/                         pictures the owner copies in to use as p
 root/photos/                            photos the owner copies in, each to be a page's paper (2.0; Photos)
 root/fonts/                             font files the owner copies in, for Classic's text (2.1.0-beta.2; Your own fonts)
 root/stickers/<Name>.qpg                selections Save sticker saved, placed again from the Stickers sheet (2.4, issue #403; Stickers)
+root/.default-stickers                  the record that the stickers that come with Grimoire were written into stickers/ (2.4, issue #470; Stickers)
 root/pixel-draft.txt                    the pixel editor's piece, kept between its openings and across restarts (2.4; Pixel art draft)
 root/notes/                             text notes, plain .md files Files' New text note makes (2.4; Text notes)
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
@@ -72,7 +73,7 @@ root/.opening                           the page or Library card being opened, w
 root/.held                              pages and cards a run stopped while opening, held back (2.4; Held pages)
 root/import/<Name>/                     page pictures to become a notebook at the next start (Imports)
 root/import/.annotate/                  a page KOReader sends to annotate, and its request (Annotated pages)
-root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/ (2.4: and stickers/ and notes/), each with its record (The trash)
+root/trash/                             deleted notebooks and pages, moved here, unlinked only by Files' Empty trash (2.3); from 2.2 also files and folders of import/, templates/, photos/ and fonts/ (2.4: and stickers/ and notes/, and of the Kindle's documents/ with a book's sidecar), each with its record (The trash)
 root/trash/.grimoire-emptying/          what Empty trash is removing, out of every listing; gone when it ends (2.3; The trash)
 root/PDFs/                              the PDF mirror (an export, not data)
 root/.cache/pdf/<id>/                   the notebook PDF's page streams, disposable (2.1.0-beta.2)
@@ -89,7 +90,7 @@ root/.cache/release-feed                the last answer of the platform's releas
 From 2.2.0 on Grimoire reads these files only when the entry at the name is a plain file: `settings.ini`,
 `folders.ini`, `sleep.pgm`, a notebook's `notebook.ini`, page files, `erased.txt`, `thumb.pgm`, previews and
 `bg/`, the pictures and folders of `templates/`, `photos/` and `import/`, the import marks and
-`import/.attempts`, an import's work files `links.part`, `names.part` and (2.2) `webs.part`, `clipboard.qpg`, (2.4) `pixel-draft.txt`, the shortcut files
+`import/.attempts`, an import's work files `links.part`, `names.part` and (2.2) `webs.part`, `clipboard.qpg`, (2.4) `pixel-draft.txt` and `.default-stickers`, the shortcut files
 (`shortcuts.ini`, `controller.ini`, `shortcuts/`, `gestures.ini`, `live-keys.ini`) and the PDF cache's
 records. A link there (to a file, to a folder or to nothing), a folder or anything else reads as a file that
 is not there; for the shortcut files it is a file that is there and does not read, as their section says. A
@@ -99,7 +100,7 @@ the check's verdicts, marks and previews (Your own fonts).
 
 The small text files are read up to a size, and a longer one is not read: `settings.ini`, `notebook.ini`,
 `folders.ini`, `bg/index.ini` and `bg/pages.ini` up to 1 MiB (1,048,576 bytes), an import folder's mark up to
-4 KiB, `import/.attempts` and a notebook's `erased.txt` up to 64 KiB, `pixel-draft.txt` (2.4) up to 32 KiB, an import's `links.part` up to 4,194,314
+4 KiB, `import/.attempts` and a notebook's `erased.txt` up to 64 KiB, `pixel-draft.txt` (2.4) up to 32 KiB, `.default-stickers` (2.4) up to 64 bytes, an import's `links.part` up to 4,194,314
 bytes, its `names.part` up to 406,000 and its `webs.part` (2.2) up to 4,194,304 (the most one worker's walk can
 have the first slice write: "Imports: PDFs" below), and a PGM (`thumb.pgm`, `sleep.pgm`, a preview) up to 64,000,064 bytes (its largest picture,
 8000 x 8000, and a header; 2.4: a Library card's `thumb.pgm` up to 2,097,152 pixels and its header). Page files
@@ -791,9 +792,9 @@ written without a sync (it has to outlive the process, not the power).
 
 ## Image papers (1.1 on)
 
-An image paper is a picture as a page's paper: a template the owner copied in, or a page of a
-document they imported as pictures. Its paper value (Registry) names the picture by an id of 24
-bits, and a role:
+An image paper is a picture as a page's paper: a template the owner copied in, a page of a
+document they imported as pictures, or the layout of a Kindle notebook's page (2.4.0-beta.1, a
+template). Its paper value (Registry) names the picture by an id of 24 bits, and a role:
 
 - **0, a template.** A page added after a page on it (the editor's next-page button, or a next-page
   key or controller button, at the end of the notebook, the page left when every page is deleted)
@@ -852,6 +853,10 @@ that one is taken by another key (0 is never given):
 - for a photo (2.0), a key of the same inputs as a template's but of another kind (its own seed):
   a photo is turned upright before it is fitted, so the same file used as a template and as a
   photo makes two pictures.
+- for a Kindle notebook's layout (2.4.0-beta.1), the key of the picture as stored, as for a page
+  picture of an import: the import draws it from the notebook's own drawing of the layout (KINDLE.md,
+  Kindle notebooks), 8-bit gray of the page's size, and two layouts that draw the same picture are
+  one file. Its pages are on it with role 0, a template.
 
 `index.ini` is `# ...`, then one `<pic>=<key, 16 hex digits>` line per picture. The keys are
 Grimoire's own; other writers can leave their pictures out of it. It is read up to 1 MiB (2.2.0 on): a
@@ -1883,7 +1888,8 @@ critical on purpose.
 
 Selections saved with Select mode's Save sticker (the selection's bar, its second row), to be placed on a page again
 from the tool picker's Stickers. One file a sticker, `<Name>.qpg`, written once, atomically (`.tmp`, fsync, rename),
-and never written again by Grimoire; the folder is made at the first save. The Stickers sheet is where the library
+and never written again by Grimoire; the folder is made at the first save, or when the stickers that come with
+Grimoire are written (below). The Stickers sheet is where the library
 is kept (the owner, 2026-12-07): its Edit renames a sticker (the file renamed in place, its bytes untouched) and moves
 stickers to the trash, through the storage layer Files writes with, so Files' Trash restores them (The trash).
 `stickers/` is one of Grimoire's folders for the user's files (as `templates/`, `photos/` and `fonts/`), so Files with
@@ -1930,6 +1936,20 @@ ordinary ink once placed: nothing on a page says it came from one.
   about twice the heaviest page of handwriting measured), nor (2.4) one past a page's own caps or drawing budget
   (Pages too heavy to show), which no page could take: its tile is crossed out, a tap
   on it says "Too large for a sticker.", and it is not placed.
+- The stickers that come with Grimoire (2.4, issue #470): five pixel art pieces the maintainer drew, `Apple.qpg`,
+  `Eye.qpg`, `Flower Pot.qpg`, `Fountain Pen.qpg` and `Guitar.qpg` (those names in every language; kept in the source
+  as `assets/stickers/` and built into the app), are written into the folder the first time a version that has them
+  starts on a data root, in that order, each as Save sticker writes one, and are stickers like any other from then on.
+  Each belongs to a set, the version that first gave it: these five are set 1. Unless 16 MB stays free on the storage
+  after them, none is written and no record, and the next start looks again. One whose name the folder already has,
+  without regard to case (any entry: a folder at the name takes it too), is left out: the entry there is left as it
+  is, and no " 2" is made. Once the library holds 500, the rest are left out. Then `root/.default-stickers` records
+  that they were given: one line, the number of the highest set given, `1` for 2.4 (a plain file of at most 64 bytes
+  holding a number; anything else is no record, as 0). A start writes only those of a set higher than the record's
+  number, so a sticker deleted or renamed stays as the user left it: a later version that gives more puts them in set
+  2 or higher, writes only those, and records its number, and a set-1 sticker the user deleted does not come back. A
+  start at which one could not be written (the storage full) writes no record, and the next start writes what is
+  missing; a failure never stops the start. Older versions leave the record alone.
 - Placed from the Stickers sheet, a sticker goes on the open page by the paste's path (scaled down only to fit a
   smaller page, on the layer a paste lands on), centred in the view, selected, one undo step. A read-only page
   refuses the sheet and the placement. Save sticker is no edit: no undo step, and it works on a read-only page.
@@ -2605,7 +2625,7 @@ kinds of entry, told apart by the name alone:
 |---|---|---|
 | `<id>-<time>` | a notebook's folder, as it was in `notebooks/` | every version (Library > Delete) |
 | `<id>-p<page id>-<time>` | a page file (`p<page id>.qpg`) | every version (the Pages view's Delete) |
-| `files-<YYYYMMDD-HHMMSS>-<4 hex>/` | a folder holding one file or folder of `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/`) under its own name, and `.grimoire-trash`, its record | 2.2 on (the storage layer, `fsview.rs`) |
+| `files-<YYYYMMDD-HHMMSS>-<4 hex>/` | a folder holding one file or folder of `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/`, `notes/`, or the Kindle's `documents/`) under its own name, and `.grimoire-trash`, its record; 2.4: a book's sidecar folder beside it (`Name.sdr` with `Name.pdf`), named in the record | 2.2 on (the storage layer, `fsview.rs`) |
 
 `<time>` is unix seconds; `<YYYYMMDD-HHMMSS>` is the local time and `<4 hex>` four lowercase hex digits
 (random), so two in one second have two folders. A page's place in its notebook is kept nowhere, so a page is
@@ -2629,10 +2649,38 @@ with `#` passed over, `from=` and `time=` each exactly once, `from=` a path unde
 return, no key this version does not know). A record that does not read so leaves its item listed and not
 restorable from Grimoire. A path with a line break in it cannot be recorded, so such an item is not trashed.
 
+2.4 (issue #484) adds one key, written only when a book went with its sidecar:
+
+```
+# Grimoire: where this went from, for Restore (docs/FORMAT.md, The trash)
+from=documents/Books/Dune.pdf
+time=1763200000
+with=Dune.sdr
+```
+
+`with=` is the name of the sidecar folder in the entry beside the item: at most once, and exactly the item's name
+before its last dot followed by `.sdr`, in any ASCII case (no `/`, no other name); a record whose `with=` is not
+so does not read. A version before 2.4 knows no `with=`, so it lists such an entry and does not restore it. A
+reader's sidecar is the folder the Kindle's reader or KOReader keeps beside a book for what it knows of it; the
+entry holds it so that it comes back with its book. When the item is no longer in the entry but the sidecar is
+(its book went back while another writer took the sidecar's name), the entry is the sidecar's: listed by its name,
+and restored to `from=`'s folder under that name only, never numbered. Its record then names the book as it went
+back: when the book came back numbered, Grimoire renamed the sidecar in the entry to the new stem and wrote the
+record anew (`from=documents/Books/Dune 2.pdf`, `with=Dune 2.sdr`), first at `.grimoire-trash-new` in the entry
+and then renamed over `.grimoire-trash`; a `.grimoire-trash-new` a crash left is removed by the next rewrite and
+is no record. When the sidecar could not take the new stem there, the record is written without `with=`, and the
+entry restores nothing.
+
 Restore puts a file or folder back in the folder `from=` names, when that folder is still there, no import
-holds it, and it is inside Grimoire's `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/`; never the folder itself,
-never `import/done` itself); a name taken there gets " 2", " 3" and so on up to " 99" (before a file's
-extension: `Holiday 2.png`). Then the record and the emptied `files-...` folder are removed: the only removal the
+holds it, and it is inside Grimoire's `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/` or
+`notes/`, or inside the Kindle's `documents/` but never `documents/` itself nor its `dictionaries/` and
+`Downloads/`; never the folder itself, never `import/done` itself); a name taken there gets " 2", " 3" and so on
+up to " 99" (before a file's extension: `Holiday 2.png`). A sidecar named by `with=` then goes back beside it, at
+the stem the item went back under (`Dune 2.sdr` beside `Dune 2.pdf`). The item and its sidecar go back together at
+the first name free for both: a number whose sidecar name is taken in the folder is passed over as a taken name
+is. When the sidecar cannot follow all the same (another writer between), the item stays back, and the record and
+the sidecar stay in the entry. An entry that still holds anything besides its record once the item is back keeps
+the record. Then the record and the emptied `files-...` folder are removed: the only removal the
 trash sees but Empty trash's. Anything put into that folder by hand stays there, in a folder with no record. A record
 whose `from=` is `grimoire/notebooks/<id>` over a folder named `<id>` restores that notebook, as `<id>-<time>` does
 (2.2 writes notebooks in the old form; the record form is read so a later version may write it).
