@@ -397,6 +397,9 @@ struct State {
     served: i32,
     /// HTTPD_SHARE, HTTPD_LIVE: who keeps the server up
     owners: u32,
+    /// HTTPD_LIVE is held for a paired computer's Live view alone (httpd_live_for_link), not Share's: only requests
+    /// with the link's token, from its address, reach anything outside /link/ then
+    live_for_link: bool,
     live_pairings: i32,
     live_keys: LiveKeys,
     /// the request being answered is a HEAD
@@ -450,6 +453,7 @@ impl Default for State {
             post: false,
             link_live: None,
             quiet_from: None,
+            live_for_link: false,
         }
     }
 }
@@ -486,9 +490,16 @@ fn cur_req() -> Vec<u8> {
 fn reap_children() {
     for i in 0..MAX_CHILDREN {
         let pid = with(|s| s.children[i]);
-        // SAFETY: waitpid on a child this module forked and has not reaped (pid > 0); WNOHANG, and
-        // no status is wanted.
-        if pid > 0 && unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } > 0 {
+        let mut status: libc::c_int = 0;
+        // SAFETY: waitpid on a child this module forked and has not reaped (pid > 0); WNOHANG, its status into
+        // the local.
+        if pid > 0 && unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } > 0 {
+            // (a link render that exited says what it sealed: the rest of its reserve goes back to its session)
+            if let Some(tag) = with(|s| s.child_link[i]) {
+                if libc::WIFEXITED(status) {
+                    linkhttp::render_exited(tag, libc::WEXITSTATUS(status));
+                }
+            }
             if let Some(d) = with(|s| s.child_download[i]) {
                 if shared(d).state.load(SeqCst) != DL_DONE {
                     shared(d).state.store(DL_FAILED, SeqCst);
@@ -576,8 +587,22 @@ pub fn httpd_acquire(owner: u32, port: i32, dpi: f32, gothic: bool) -> i32 {
         let token = crate::upload::new_token();
         with(|s| s.token = token);
     }
-    with(|s| s.owners |= owner);
+    with(|s| {
+        s.owners |= owner;
+        // (Share's Live view, from its screen: Share's own rules, its card and codes)
+        if owner & HTTPD_LIVE != 0 {
+            s.live_for_link = false;
+        }
+    });
     0
+}
+
+/// HTTPD_LIVE was just taken for a paired computer's Live view (true), with no Share screen asking for it (app.rs's
+/// link Live view start): until Share's Live view takes it (false, or its httpd_acquire), or it is released, a request
+/// outside /link/ is answered only when it carries the link's token from its address (section 11 of
+/// docs/LINK-PROTOCOL.md).
+pub fn httpd_live_for_link(on: bool) {
+    with(|s| s.live_for_link = on);
 }
 
 /// The style changed while the server may be up (Live view keeps it up across screens): the pages
@@ -612,6 +637,7 @@ pub fn httpd_release(owner: u32) {
         if owner & HTTPD_LIVE != 0 {
             s.live_keys = LiveKeys::default();
             s.link_live = None;
+            s.live_for_link = false;
         }
         s.owners == 0
     });
@@ -1894,8 +1920,8 @@ pub(super) fn link_live_end(peer: Option<crate::link::PeerId>) {
     }
 }
 
-/// The link's Live view token goes, and its viewers with it: the Kindle goes to sleep (app.rs). Share's Live view and
-/// its viewers go on.
+/// The link's Live view token goes, and its viewers with it: the Kindle goes to sleep, the link stops the Live view it
+/// started (app.rs), or Stop on Share's Live view card (share.rs). Share's Live view and its viewers go on.
 pub fn httpd_link_live_end() {
     link_live_end(None);
 }
@@ -2628,7 +2654,26 @@ fn upload_reply(c: usize, code: i32, msg: &str, drain: bool) {
 /// The upload request on connection c refused, before or while its body comes: the log says why (never a name).
 fn upload_refuse(c: usize, code: i32, msg: &str, why: &str) {
     qlog!("httpd: an upload was refused (%s)", why);
-    upload_reply(c, code, msg, true);
+    upload_reply(c, code, msg, body_unread(c));
+}
+
+/// Whether connection c's request said a body longer than what came with its head (or a body of no stated length):
+/// only then is what follows an early answer read and dropped (Draining); a request whose body is all in closes once
+/// its answer is out, and holds no slot meanwhile.
+fn body_unread(c: usize) -> bool {
+    with(|s| {
+        let raw = &s.cl[c].req[..s.cl[c].reqlen];
+        let Some(hl) = head_len(raw) else { return true };
+        let head = &raw[..hl];
+        if !header_all(head, "Transfer-Encoding").is_empty() {
+            return true;
+        }
+        match header_one(head, "Content-Length", 32) {
+            Ok(None) => false,
+            Ok(Some(v)) => crate::upload::body_length(Some(&v)).is_none_or(|n| n > (raw.len() - hl) as u64),
+            Err(()) => true,
+        }
+    })
 }
 
 /// `POST /upload` on connection c: its head checked, then its temporary file made and the body's first bytes (those
@@ -2677,16 +2722,19 @@ fn route_upload(c: usize) {
         // (a connection sends exactly the length it said: more is refused, as it is once the body is in)
         return upload_refuse(c, 400, "more than its length", "more bytes than its length");
     }
-    if upload_is_link() {
-        // (a paired computer's PDF is coming in: this one waits its turn, and that one goes on)
-        return upload_refuse(c, 409, "another PDF is being sent", "a paired computer's PDF was coming in");
+    if upload_is_link() || crate::link::push_pending() {
+        // (a paired computer's PDF is asked about, accepted or coming in: this one waits its turn, and that one goes
+        // on)
+        return upload_refuse(c, 409, "another PDF is being sent", "a paired computer's PDF was under way");
     }
     if upload_state() != UploadState::None {
         // (two sends at once: both end, and neither is kept)
         upload_end(UploadEnd::Another);
         return upload_refuse(c, 409, "another PDF is being sent", "a second upload came while one was under way");
     }
-    if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < limit_ms("QUIET", UPLOAD_QUIET_MS) as i32) {
+    let quiet = limit_ms("QUIET", UPLOAD_QUIET_MS);
+    // (a paired computer's PDF that ended without a body, declined, expired or cancelled, counts as a send that ended)
+    if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < quiet as i32) || crate::link::push_ended_within(now_ms(), quiet) {
         // (a send ended moments ago, Import or not: its question is seen to go before another can come)
         return upload_refuse(c, 503, "wait a few seconds", "too soon after the last one ended");
     }
@@ -2934,7 +2982,7 @@ fn link_sessions_check(all: bool) {
         let watching = crate::link::watcher_tag() == Some((peer, tag));
         if gone(tag) || !watching || (!used && ms_since(now_ms(), issued) > LINK_LIVE_FIRST_MS as i32) {
             if watching {
-                crate::link::link_watch_stop();
+                crate::link::watch_ended();
             }
             link_live_end(None);
         }
@@ -2945,7 +2993,9 @@ fn link_sessions_check(all: bool) {
 /// so does the Live view token. A render child holds its own job apart (serve_in_child took it out of its slot).
 pub(crate) fn link_wipe_in_child() {
     S.with(|cell| {
-        let Ok(mut s) = cell.try_borrow_mut() else { return };
+        // (the server's state held as this process forked: no wipe can be sure, so the child goes now, as link.rs's)
+        // SAFETY: _exit in the forked child, which owns nothing that needs flushing.
+        let Ok(mut s) = cell.try_borrow_mut() else { unsafe { libc::_exit(127) } };
         for k in s.cl.iter_mut() {
             k.link_render = None;
         }
@@ -3368,6 +3418,8 @@ fn scan_request_line(req: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 fn serve_in_child(c: usize, t: &Target) -> ! {
     // (a paired computer's render: its job and sealer leave the slot before the wipe, which zeroes every other one)
     let job = with(|s| s.cl[c].link_render.take());
+    // (the wipe is the child's first act, section 6.5: child_caps_apply's again below changes nothing)
+    crate::link::wipe_in_child(crate::link::Keep::Nothing);
     work_pump_set(None); // the pens are Grimoire's to read (common.h), never a child's
     input_forget_signal_pipe(); // (its numbers are closed below, and the render's files take them)
     let keep = with(|s| s.cl[c].fd);
@@ -3412,17 +3464,19 @@ fn serve_in_child(c: usize, t: &Target) -> ! {
         s.child_response = true;
         s.child_head = t.head;
     });
-    match job {
-        Some(job) => {
-            linkhttp::link_render(c, job);
+    // (a link render's exit status says what it sealed, so the parent gives back the rest of its reserve)
+    let code = match job {
+        Some(job) => linkhttp::render_exit_code(linkhttp::link_render(c, job)),
+        None => {
+            route(t);
+            0
         }
-        None => route(t),
-    }
+    };
     // SAFETY: shutdown of the connection's write side, then _exit, which ends the child at once and
     // runs none of the parent's exit handlers or flushes (PORTING.md, The process model).
     unsafe {
         libc::shutdown(keep, libc::SHUT_WR);
-        libc::_exit(0)
+        libc::_exit(code)
     }
 }
 
@@ -3441,6 +3495,11 @@ fn handle_request(c: usize) {
     // The link alone keeps the server (Settings > Link to Napture on, no Share screen, no Live view): only its own
     // routes are answered, so nothing else is there to reach on the network meanwhile.
     if owners() & (HTTPD_SHARE | HTTPD_LIVE) == 0 {
+        return respond_text(404, "not found");
+    }
+    // Live view runs for a paired computer alone (no Share screen, no Share Live view): only that computer's requests,
+    // with its token from its address, reach Live view's page and streams; nothing else is there to reach.
+    if owners() & HTTPD_SHARE == 0 && with(|s| s.live_for_link) && !link_live_here() {
         return respond_text(404, "not found");
     }
     let head = method == b"HEAD";
@@ -3505,7 +3564,8 @@ fn link_dispatch(c: usize, method: &[u8], path: &[u8]) {
     match linkhttp::link_request(c, now) {
         linkhttp::LinkStep::Answered => {
             // (what the computer still sends after an early answer is read and dropped, so that it reads the answer)
-            with(|s| s.cl[c].drain = true);
+            let drain = body_unread(c);
+            with(|s| s.cl[c].drain = drain);
         }
         linkhttp::LinkStep::Held => with(|s| {
             s.cl[c].st = ClientState::Held;
@@ -3666,11 +3726,17 @@ fn accept_new(now: u32) {
         let mut c: Option<usize> = None;
         let mut idle: Option<usize> = None;
         let mut slow: Option<usize> = None;
+        let mut draining: Option<usize> = None;
         with(|s| {
             for i in 0..MAX_CLIENTS {
                 let k = &s.cl[i];
                 if k.st == ClientState::Free {
                     c = c.or(Some(i));
+                } else if k.st == ClientState::Draining {
+                    // (its answer is out: what it still reads is only dropped)
+                    if draining.is_none_or(|j| ms_since(now, k.t0) > ms_since(now, s.cl[j].t0)) {
+                        draining = Some(i);
+                    }
                 } else if k.st == ClientState::Reading
                     && k.reqlen == 0
                     && ms_since(now, k.t0) > 3000
@@ -3685,8 +3751,9 @@ fn accept_new(now: u32) {
                 }
             }
         });
-        // (a full table makes room: a spare connection that said nothing first, else the oldest slow head)
-        let idle = idle.or(slow);
+        // (a full table makes room: a spare connection that said nothing first, else the oldest of those draining
+        // after their answer, else the oldest slow head)
+        let idle = idle.or(draining).or(slow);
         let listen = with(|s| s.listen);
         let c = match c {
             Some(c) => c,
@@ -3727,13 +3794,15 @@ fn accept_new(now: u32) {
             let seq = s.seq;
             s.cl[c] = Client { st: ClientState::Reading, fd, t0: now, seq, born: now, addr, ..Client::new() };
         });
-        // One address keeps at most PER_ADDR_SLOW connections reading a head slowly: past that its oldest goes, so
-        // one machine cannot hold the table with heads it never finishes.
+        // One address keeps at most PER_ADDR_SLOW connections reading a head slowly or draining after an answer:
+        // past that its oldest goes, so one machine cannot hold the table with heads it never finishes, nor with
+        // bodies it keeps sending after their refusal.
         let crowd: Vec<usize> = with(|s| {
             let mut v: Vec<usize> = (0..MAX_CLIENTS)
                 .filter(|&i| {
                     let k = &s.cl[i];
-                    i != c && k.st == ClientState::Reading && addr.is_some() && k.addr == addr && ms_since(now, k.born) > HEAD_SLOW_MS
+                    let slow = k.st == ClientState::Reading && ms_since(now, k.born) > HEAD_SLOW_MS;
+                    i != c && (slow || k.st == ClientState::Draining) && addr.is_some() && k.addr == addr
                 })
                 .collect();
             v.sort_by_key(|&i| std::cmp::Reverse(ms_since(now, s.cl[i].born)));
@@ -4484,6 +4553,68 @@ mod tests {
         state_reset();
     }
 
+    /// An early answer drains what follows only when the request's body is not all in; connections draining count
+    /// against their address as slow heads do, and a full table makes room with the oldest of them.
+    #[test]
+    fn only_an_unread_body_drains_and_draining_cannot_hold_the_table() {
+        use std::os::fd::AsRawFd;
+        state_reset();
+        link_ready(31);
+        // a refusal whose body came whole closes once it is out; one whose body is still to come drains
+        let (st, _) = link_handled(&sealed_head("/link/v2/library", &[0; 16], 1, 300), &[0u8; 300]);
+        assert_eq!(st, ClientState::Writing);
+        assert!(!with(|s| s.cl[0].drain), "nothing left to read");
+        let (st, out) = link_handled(&sealed_head("/link/v2/library", &[0; 16], 1, 70_000), &[0u8; 300]);
+        assert_eq!(st, ClientState::Writing, "{}", String::from_utf8_lossy(&out));
+        assert!(with(|s| s.cl[0].drain), "the rest of the body is read and dropped");
+        client_close(0);
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        l.set_nonblocking(true).expect("nonblocking");
+        let at = l.local_addr().expect("address");
+        with(|s| {
+            s.listen = l.as_raw_fd();
+            s.owners = HTTPD_SHARE;
+        });
+        let accept_until = |now: u32, done: &dyn Fn() -> bool| {
+            for _ in 0..400 {
+                accept_new(now);
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("a connection never reached the listen queue");
+        };
+        // one address: four draining, and a new connection from it closes the oldest
+        with(|s| {
+            for i in 0..4 {
+                s.cl[i] = Client { st: ClientState::Draining, fd: -1, t0: 1_000 + i as u32, born: 900 + i as u32, addr: Some(Ipv4Addr::LOCALHOST), ..Client::new() };
+            }
+        });
+        let _a = std::net::TcpStream::connect(at).expect("connect");
+        accept_until(2_000, &|| with(|s| s.cl.iter().any(|c| c.st == ClientState::Reading && c.born == 2_000)));
+        assert_eq!(with(|s| s.cl.iter().filter(|c| c.st == ClientState::Draining).count()), 3, "at most four of one address's");
+        assert_ne!(with(|s| s.cl[0].st), ClientState::Draining, "its oldest went");
+        for i in 0..MAX_CLIENTS {
+            client_close(i);
+        }
+        // a full table, draining from many addresses: the oldest of them makes room
+        with(|s| {
+            for i in 0..MAX_CLIENTS {
+                s.cl[i] = Client { st: ClientState::Draining, fd: -1, t0: 3_000, born: 3_000, addr: Some(Ipv4Addr::new(10, 0, 1, i as u8)), ..Client::new() };
+            }
+            s.cl[5].t0 = 2_500;
+        });
+        let _b = std::net::TcpStream::connect(at).expect("connect");
+        accept_until(4_000, &|| with(|s| s.cl.iter().any(|c| c.born == 4_000)));
+        assert_eq!(with(|s| (s.cl[5].st, s.cl[5].born)), (ClientState::Reading, 4_000), "the oldest draining made room");
+        for i in 0..MAX_CLIENTS {
+            client_close(i);
+        }
+        with(|s| s.listen = -1);
+        state_reset();
+    }
+
     /// While the link alone keeps the server only /link/ is answered: Share's pages, the fonts and Live view's
     /// page are not there to reach.
     #[test]
@@ -4496,6 +4627,15 @@ mod tests {
         assert!(get(HTTPD_LINK, "/link/manifest").starts_with(b"HTTP/1.0 403 "), "the link's own: the 2.4 form refused");
         assert!(get(HTTPD_LINK | HTTPD_LIVE, "/live").starts_with(b"HTTP/1.0 200 "), "Live view's own while it runs");
         assert!(get(HTTPD_LINK | HTTPD_SHARE, "/icon.svg").starts_with(b"HTTP/1.0 200 "), "Share's while it is open");
+        // Live view for a paired computer alone: nothing outside /link/ without its token, from its address
+        httpd_live_for_link(true);
+        for path in ["/live", "/live/stream", "/icon.svg", "/font/a.woff2", "/"] {
+            let out = get(HTTPD_LINK | HTTPD_LIVE, path);
+            assert!(out.starts_with(b"HTTP/1.0 404 "), "{path}: {}", String::from_utf8_lossy(&out));
+        }
+        assert!(get(HTTPD_LINK | HTTPD_LIVE | HTTPD_SHARE, "/icon.svg").starts_with(b"HTTP/1.0 200 "), "Share open");
+        httpd_live_for_link(false);
+        assert!(get(HTTPD_LINK | HTTPD_LIVE, "/live").starts_with(b"HTTP/1.0 200 "), "Share's Live view");
         state_reset();
     }
 
@@ -4826,6 +4966,22 @@ mod tests {
         assert_eq!(tok.len(), PAIR_TOKEN_LEN);
         assert_eq!(scopes(&shared), PAIR_LIVE, "Share's session stays");
         assert_eq!(scopes(&tok), PAIR_LIVE, "from the address it was issued to");
+        // (Live view for this computer alone: its token from its address passes the gate, nothing else does)
+        with(|s| {
+            s.owners = HTTPD_LINK | HTTPD_LIVE;
+            s.live_for_link = true;
+        });
+        at(&tok);
+        handle_request(0);
+        assert!(!with(|s| s.cl[0].out.data.starts_with(b"HTTP/1.0 404 ")), "its token passes");
+        at(&shared);
+        handle_request(0);
+        assert!(with(|s| s.cl[0].out.data.starts_with(b"HTTP/1.0 404 ")), "Share's session does not, Share being shut");
+        with(|s| {
+            s.owners = 0;
+            s.live_for_link = false;
+            buf_free(&mut s.cl[0].out);
+        });
         at(&tok);
         assert_eq!(share_scopes(), 0, "not one of Share's");
         with(|s| s.link_live.as_mut().expect("issued").ip = Ipv4Addr::new(10, 9, 9, 9));
@@ -4833,7 +4989,7 @@ mod tests {
         with(|s| s.link_live.as_mut().expect("issued").ip = Ipv4Addr::LOCALHOST);
         link_sessions_check(false);
         assert_eq!(scopes(&tok), PAIR_LIVE, "its session lives");
-        assert!(crate::link::forget(peer));
+        assert_eq!(crate::link::forget(peer), Some(true));
         link_sessions_check(false);
         assert_eq!(scopes(&tok), 0, "its computer forgotten");
         assert_eq!(scopes(&shared), PAIR_LIVE);
@@ -4943,6 +5099,39 @@ mod tests {
 
     /// A paired computer's PDF: offered, asked about on the Kindle, and only after Import its sealed body is taken,
     /// checked and kept in import/; the answer says the name kept. A body before the yes is refused.
+    /// Share's upload is refused (409) while a paired computer's PDF is asked about, and waits (503) for the quiet
+    /// time after it ended without a body, as after its own.
+    #[test]
+    fn a_share_upload_waits_for_a_paired_computers_pdf() {
+        state_reset();
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-sharewait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("root");
+        crate::store::store_init(dir.to_str().expect("root"));
+        link_ready(9);
+        let mut c = link_paired("Laptop");
+        let ask = |c: &mut crate::link::computer::Computer, route: &str, head: &str| {
+            let (n, body) = c.request(route, head, &[]);
+            let (_, out) = link_handled(&sealed_head(route, &c.sid, n, body.len()), &body);
+            c.answer(n, route, body_of(&out)).map(|a| a.0).unwrap_or_default()
+        };
+        let offered = ask(&mut c, "/link/v2/push/offer", "{\"name\":\"Planner.pdf\",\"size\":4096}");
+        assert!(offered.starts_with("{\"ok\":true,\"transfer\":\""), "{offered}");
+        let id = offered["{\"ok\":true,\"transfer\":\"".len()..][..32].to_string();
+        with(|s| s.token = Some("tok".into()));
+        let upload = "POST /upload HTTP/1.1\r\nHost: 10.0.0.2:8765\r\nOrigin: http://10.0.0.2:8765\r\nX-Grimoire-Token: tok\r\nContent-Length: 4096\r\n\r\n%PDF-";
+        let out = handled_as(HTTPD_SHARE | HTTPD_LINK, upload);
+        assert!(out.starts_with(b"HTTP/1.0 409"), "{}", String::from_utf8_lossy(&out));
+        assert!(with(|s| s.cl[0].drain), "its body is still to come");
+        assert_eq!(ask(&mut c, "/link/v2/push/cancel", &format!("{{\"transfer\":\"{id}\"}}")), "{\"ok\":true,\"state\":\"cancelled\"}");
+        let out = handled_as(HTTPD_SHARE | HTTPD_LINK, upload);
+        assert!(out.starts_with(b"HTTP/1.0 503"), "{}", String::from_utf8_lossy(&out));
+        with(|s| s.cl[0] = Client::new());
+        crate::link::test_reset();
+        state_reset();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_pushed_pdf_comes_only_after_the_yes_and_lands_in_import() {
         let dir = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("httpd-linkpush-{}", std::process::id()));

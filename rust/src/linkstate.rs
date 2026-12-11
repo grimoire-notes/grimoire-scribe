@@ -34,6 +34,9 @@ pub const SESSION_MAX_MS: u32 = 4 * 3600 * 1000;
 pub const SESSION_BYTES: u64 = 1 << 36;
 /// The last-seen dates are written with the next write the file needs anyway, and at most this often by themselves.
 pub const LAST_SEEN_WRITE_MS: u32 = 3_600_000;
+/// A peers file write that failed is tried again after this long, then twice as long each time, up to the most.
+pub const WRITE_RETRY_FIRST_MS: u32 = 5_000;
+pub const WRITE_RETRY_MAX_MS: u32 = 600_000;
 /// The peers file read at most (section 6.1).
 pub const PEERS_FILE_MAX: usize = 8192;
 /// Find randoms remembered (a repeat is dropped before any HMAC).
@@ -227,9 +230,12 @@ impl Peer {
     }
 }
 
-/// What the card's attempt has, after P1 and before the reveal.
+/// What the card's attempt has, after P1 and before the reveal: the Kindle's id and name as P1 answered them go into
+/// the transcript, whatever the name is by the reveal.
 struct Begun {
     ps: [u8; 16],
+    id_k: [u8; 16],
+    name_k: String,
     id_c: [u8; 16],
     name_c: String,
     pk_c: [u8; 32],
@@ -339,6 +345,13 @@ pub struct LinkState {
     finds: VecDeque<[u8; 16]>,
     seen_dirty: bool,
     last_write_ms: Option<u32>,
+    /// a Forget (or Forget all) is in memory but not yet in the file: written again, with backoff, until it is
+    write_pending: bool,
+    /// Forget all of a file that did not read: that file is not used until the new one is written
+    fresh_pending: bool,
+    /// when the last write failed (None after a success), and how long until the next try
+    write_failed_ms: Option<u32>,
+    write_gap_ms: u32,
     /// peers forgotten (or replaced) and sessions ended since link.rs last took them: what they started ends too
     forgotten: Vec<PeerId>,
     ended: Vec<SessionTag>,
@@ -369,6 +382,10 @@ impl LinkState {
             finds: VecDeque::new(),
             seen_dirty: false,
             last_write_ms: None,
+            write_pending: false,
+            fresh_pending: false,
+            write_failed_ms: None,
+            write_gap_ms: WRITE_RETRY_FIRST_MS,
             forgotten: Vec::new(),
             ended: Vec::new(),
             rng,
@@ -444,36 +461,74 @@ impl LinkState {
         !self.storage_bad
     }
 
-    /// The peers file's text for these peers (in the order given) and this device.
-    fn peers_text<'a>(device: &[u8; 16], peers: impl Iterator<Item = &'a Peer>, extra: Option<(&PeerId, &Secret32, &[u8; 16], &str, i64)>) -> Vec<u8> {
-        let mut s = format!("{PEERS_HEAD}\ndevice {}\n", hex(device));
-        let mut line = |id: &PeerId, ltk: &Secret32, dev: &[u8; 16], name: &str, paired: i64, seen: i64| {
-            let mut key = hex(ltk.bytes());
-            s.push_str(&format!("peer {} {} {} {} {} {}\n", hex(&id.0), key, hex(dev), paired, seen, hex(name.as_bytes())));
-            // (the key's hex in this String goes with it: zeroed here, and the file's text by the caller)
-            // SAFETY: zeroing ASCII digits leaves valid UTF-8 (NUL bytes).
-            wipe(unsafe { key.as_bytes_mut() });
-        };
-        for p in peers {
-            line(&p.id, &p.ltk, &p.device, &p.name, p.paired_s, p.last_seen_s);
+    /// The peers file's text for these peers (in the order given) and this device. It is written into one buffer
+    /// sized exactly up front, the keys' digits straight into it: the buffer never grows (which would leave a freed
+    /// copy of the keys before it), and no other buffer ever holds a key's digits. The caller wipes it.
+    fn peers_text<'a>(device: &[u8; 16], peers: impl Iterator<Item = &'a Peer> + Clone, extra: Option<(&PeerId, &Secret32, &[u8; 16], &str, i64)>) -> Vec<u8> {
+        type Line<'b> = (&'b PeerId, &'b Secret32, &'b [u8; 16], &'b str, i64, i64);
+        let lines = || peers.clone().map(|p| (&p.id, &p.ltk, &p.device, p.name.as_str(), p.paired_s, p.last_seen_s)).chain(extra.map(|(id, ltk, dev, name, paired)| (id, ltk, dev, name, paired, 0)));
+        let digits = |n: i64| n.to_string().len();
+        // "peer " id " " key " " device " " paired " " seen " " name "\n"
+        let line_len = |l: &Line| 5 + 32 + 1 + 64 + 1 + 32 + 1 + digits(l.4) + 1 + digits(l.5) + 1 + 2 * l.3.len() + 1;
+        let size = PEERS_HEAD.len() + 1 + 7 + 32 + 1 + lines().map(|l| line_len(&l)).sum::<usize>();
+        let mut out: Vec<u8> = Vec::with_capacity(size);
+        let start = out.as_ptr();
+        out.extend_from_slice(PEERS_HEAD.as_bytes());
+        out.extend_from_slice(b"\ndevice ");
+        push_hex(&mut out, device);
+        out.push(b'\n');
+        for (id, ltk, dev, name, paired, seen) in lines() {
+            out.extend_from_slice(b"peer ");
+            push_hex(&mut out, &id.0);
+            out.push(b' ');
+            push_hex(&mut out, ltk.bytes());
+            out.push(b' ');
+            push_hex(&mut out, dev);
+            out.push(b' ');
+            out.extend_from_slice(paired.to_string().as_bytes());
+            out.push(b' ');
+            out.extend_from_slice(seen.to_string().as_bytes());
+            out.push(b' ');
+            push_hex(&mut out, name.as_bytes());
+            out.push(b'\n');
         }
-        if let Some((id, ltk, dev, name, paired)) = extra {
-            line(id, ltk, dev, name, paired, 0);
-        }
-        s.into_bytes()
+        debug_assert!(out.len() == size && out.as_ptr() == start, "the peers file's buffer grew");
+        out
     }
 
-    /// Writes the file for `keep` peers (those `keep` says yes to) plus `extra`. False when it could not be written.
+    /// Writes the file for `keep` peers (those `keep` says yes to) plus `extra`. False when it could not be written:
+    /// the next try then waits (WRITE_RETRY_FIRST_MS, doubling up to WRITE_RETRY_MAX_MS).
     fn save_with(&mut self, keep: &dyn Fn(&Peer) -> bool, extra: Option<(&PeerId, &Secret32, &[u8; 16], &str, i64)>, now: u32) -> bool {
-        let Some(device) = self.device() else { return false };
-        let mut text = Self::peers_text(&device, self.peers.iter().filter(|p| keep(p)), extra);
-        let ok = (self.saver)(&text);
-        wipe(&mut text);
+        let ok = match self.device() {
+            Some(device) => {
+                let mut text = Self::peers_text(&device, self.peers.iter().filter(|p| keep(p)), extra);
+                let ok = (self.saver)(&text);
+                wipe(&mut text);
+                ok
+            }
+            None => false,
+        };
         if ok {
             self.seen_dirty = false;
+            self.write_pending = false;
+            if std::mem::take(&mut self.fresh_pending) {
+                self.storage_bad = false;
+            }
             self.last_write_ms = Some(now);
+            self.write_failed_ms = None;
+            self.write_gap_ms = WRITE_RETRY_FIRST_MS;
+        } else {
+            if self.write_failed_ms.is_some() {
+                self.write_gap_ms = self.write_gap_ms.saturating_mul(2).min(WRITE_RETRY_MAX_MS);
+            }
+            self.write_failed_ms = Some(now);
         }
         ok
+    }
+
+    /// Whether a Forget is in memory but not yet written to the file.
+    pub fn write_pending(&self) -> bool {
+        self.write_pending
     }
 
     // ---- peers ----
@@ -498,18 +553,17 @@ impl LinkState {
         self.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone())
     }
 
-    /// Forget one: the file rewritten without it, its key gone, its sessions ended (link.rs ends the rest, from
-    /// `take_forgotten`). False when no such peer or the file could not be written (nothing changed then).
-    pub fn forget(&mut self, id: &PeerId, now: u32) -> bool {
+    /// Forget one: its entry and key go from memory and its sessions end at once (link.rs ends the rest, from
+    /// `take_forgotten`), then the file is rewritten without it. None when no such peer; Some(false) when the file
+    /// could not be written: the computer is forgotten all the same, and `tick` writes the file again, with
+    /// backoff, until it takes the change.
+    pub fn forget(&mut self, id: &PeerId, now: u32) -> Option<bool> {
         if !self.peers.iter().any(|p| p.id == *id) {
-            return false;
-        }
-        let gone = *id;
-        if !self.save_with(&|p: &Peer| p.id != gone, None, now) {
-            return false;
+            return None;
         }
         self.drop_peer(id);
-        true
+        self.write_pending = true;
+        Some(self.save_with(&|_: &Peer| true, None, now))
     }
 
     fn drop_peer(&mut self, id: &PeerId) {
@@ -519,20 +573,20 @@ impl LinkState {
         self.forgotten.push(*id);
     }
 
-    /// Forget every computer: a new file with none (which also clears a file that did not read). The number forgotten.
-    pub fn forget_all(&mut self, now: u32) -> usize {
+    /// Forget every computer: all of them go from memory at once, then a new file with none is written (which also
+    /// replaces a file that did not read, once written). The number forgotten, and whether the file took it (when
+    /// not, as for Forget).
+    pub fn forget_all(&mut self, now: u32) -> (usize, bool) {
         if self.storage_bad {
             self.device = None;
+            self.fresh_pending = true;
         }
-        if !self.save_with(&|_: &Peer| false, None, now) {
-            return 0;
-        }
-        self.storage_bad = false;
         let ids: Vec<PeerId> = self.peers.iter().map(|p| p.id).collect();
         for id in &ids {
             self.drop_peer(id);
         }
-        ids.len()
+        self.write_pending = true;
+        (ids.len(), self.save_with(&|_: &Peer| true, None, now))
     }
 
     /// Peers forgotten or replaced since the last call: whatever they started ends.
@@ -569,6 +623,12 @@ impl LinkState {
         self.card.is_some()
     }
 
+    /// Whether the card is announced and answers card probes (section 4.1): while it is open and pairs, before P1 or
+    /// before the reveal. Once the numbers are compared, or the attempt ended, this card takes no other computer.
+    pub fn card_announcing(&self) -> bool {
+        self.card.as_ref().is_some_and(|c| matches!(c.attempt, Attempt::None | Attempt::Begun(_)))
+    }
+
     /// The attempt ends without a pairing: its secrets are erased, the card says why.
     fn attempt_end(&mut self, why: PairFailure) {
         let Some(card) = self.card.as_mut() else { return };
@@ -597,7 +657,11 @@ impl LinkState {
             self.after = None;
         }
         self.half.retain(|h| since(now, h.made_ms) < HALF_OPEN_MS);
-        if self.seen_dirty && self.last_write_ms.is_none_or(|t| since(now, t) >= LAST_SEEN_WRITE_MS) {
+        // (a write the file needs, a Forget's, or the lazy last-seen one; after a failure, not before its backoff,
+        // and never over a file that did not read unless Forget all replaces it)
+        let due = self.write_failed_ms.is_none_or(|t| since(now, t) >= self.write_gap_ms);
+        let seen_due = self.seen_dirty && self.last_write_ms.is_none_or(|t| since(now, t) >= LAST_SEEN_WRITE_MS);
+        if due && (self.write_pending || seen_due) && (!self.storage_bad || self.fresh_pending) {
             self.save_with(&|_: &Peer| true, None, now);
         }
     }
@@ -638,6 +702,16 @@ impl LinkState {
         true
     }
 
+    /// The card's number reached the panel at `at` (the time app_asked_seen counts from): Confirm's 1 s counts from
+    /// then rather than from the reveal.
+    pub fn card_number_seen(&mut self, at: u32) {
+        if let Some(Card { attempt: Attempt::Comparing(x), .. }) = self.card.as_mut() {
+            if !x.here {
+                x.shown_ms = at;
+            }
+        }
+    }
+
     /// Cancel on the card: the attempt ends as Cancelled.
     pub fn card_cancel(&mut self) {
         self.attempt_end(PairFailure::Cancelled);
@@ -660,7 +734,7 @@ impl LinkState {
         let Some(Card { attempt: Attempt::Comparing(x), .. }) = self.card.as_ref() else { return false };
         let (id, dev, name) = (PeerId(x.keys.peer_id), x.id_c, x.name_c.clone());
         let replaced: Vec<PeerId> = self.peers.iter().filter(|p| p.device == dev || p.id == id).map(|p| p.id).collect();
-        let ltk = Secret32::new(*x.keys.link_key.bytes());
+        let ltk = Secret32::copy_of(&x.keys.link_key);
         let keep = |p: &Peer| p.device != dev && p.id != id;
         if self.peers.iter().filter(|p| keep(p)).count() >= PEERS_MAX || !self.save_with(&keep, Some((&id, &ltk, &dev, &name, now_s)), now) {
             self.attempt_end(PairFailure::Storage);
@@ -706,7 +780,7 @@ impl LinkState {
         }
         let (Some(ps), Some(id_k)) = (self.rand::<16>(), self.device()) else { return Err(FULL) };
         let Some(card) = self.card.as_mut() else { return Err(NO_CARD) };
-        card.attempt = Attempt::Begun(Begun { ps, id_c, name_c, pk_c, commit });
+        card.attempt = Attempt::Begun(Begun { ps, id_k, name_k: self.name.clone(), id_c, name_c, pk_c, commit });
         let mut a = format!("{{\"v\":2,\"ps\":\"{}\",\"id\":\"{}\",\"name\":", hex(&ps), hex(&id_k));
         json_str(&mut a, &self.name);
         a.push_str(&format!(",\"pub\":\"{}\",\"random\":\"{}\"}}", hex(&card.pk_k), hex(&card.n_k)));
@@ -736,7 +810,6 @@ impl LinkState {
             Reach::Begun => {}
             r => return Err(r.refusal()),
         }
-        let name_k = self.name.clone();
         let Some(card) = self.card.as_mut() else { return Err(NO_CARD) };
         let Attempt::Begun(b) = &card.attempt else { return Err(ORDER) };
         if !same(&commit(&b.pk_c, &n_c), &b.commit) {
@@ -748,10 +821,9 @@ impl LinkState {
             self.attempt_end(PairFailure::Mismatch);
             return Err(KEY);
         };
-        let Some(id_k) = self.device else { return Err(FULL) };
         let Some(card) = self.card.as_mut() else { return Err(NO_CARD) };
         let Attempt::Begun(b) = std::mem::replace(&mut card.attempt, Attempt::None) else { return Err(ORDER) };
-        let t = pair_transcript(&PairInputs { id_k: &id_k, name_k: name_k.as_bytes(), id_c: &b.id_c, name_c: b.name_c.as_bytes(), pk_k: &card.pk_k, pk_c: &b.pk_c, n_k: &card.n_k, n_c: &n_c });
+        let t = pair_transcript(&PairInputs { id_k: &b.id_k, name_k: b.name_k.as_bytes(), id_c: &b.id_c, name_c: b.name_c.as_bytes(), pk_k: &card.pk_k, pk_c: &b.pk_c, n_k: &card.n_k, n_c: &n_c });
         let th = sha256(&[&t]);
         let keys = pair_keys(&dh, &th);
         drop(dh);
@@ -1012,11 +1084,6 @@ impl LinkState {
         if !self.sessions[i].window.check(n) {
             return Err(REPLAY);
         }
-        if self.sessions[i].k2c_left < reserve {
-            let tag = self.sessions[i].tag;
-            self.end_session(tag);
-            return Err(NO_SESSION);
-        }
         let s = &mut self.sessions[i];
         let mut opener = LinkOpener::request(&s.c2k, n, route);
         let mut plain = Vec::new();
@@ -1025,6 +1092,15 @@ impl LinkState {
             wipe(&mut plain);
             return Err(BAD_RECORD);
         }
+        // (only an authenticated request may end its session for want of bytes: the session id travels in the clear)
+        if s.k2c_left < reserve {
+            wipe(&mut plain);
+            let tag = s.tag;
+            self.end_session(tag);
+            return Err(NO_SESSION);
+        }
+        // (a request's head is padded to 256, 512, 768 or 1024 bytes, section 8.3: any other is no head to use)
+        let padded = plain.len() % HEAD_PAD == 0 && (HEAD_PAD..=REQUEST_HEAD_MAX).contains(&plain.len());
         s.window.mark(n);
         s.last_ms = now;
         s.c2k_left = s.c2k_left.saturating_sub(opener.opened());
@@ -1033,7 +1109,7 @@ impl LinkState {
         let (tag, peer) = (s.tag, s.peer);
         let whole = matches!(r, Ok(Opened::Done));
         let head = match (stream, &r) {
-            (false, Ok(Opened::Done)) | (true, Ok(Opened::More)) => json_object(&plain),
+            (false, Ok(Opened::Done)) | (true, Ok(Opened::More)) if padded => json_object(&plain),
             _ => None,
         };
         wipe(&mut plain);
@@ -1045,6 +1121,14 @@ impl LinkState {
     /// that request's answer is out.
     pub fn session_spent(&self, tag: SessionTag) -> bool {
         self.sessions.iter().find(|s| s.tag == tag).is_some_and(|s| s.window.hi() == u32::MAX || s.c2k_left == 0 || s.k2c_left == 0)
+    }
+
+    /// Gives back what a sealer took of its session's Kindle-to-computer budget and did not seal (a render's, as its
+    /// child reported it, rounded so that never more comes back than went unused).
+    pub fn session_refund(&mut self, tag: SessionTag, bytes: u64) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.tag == tag) {
+            s.k2c_left = s.k2c_left.saturating_add(bytes).min(SESSION_BYTES);
+        }
     }
 
     /// Takes `bytes` more of a session's Kindle-to-computer budget for a sealer made apart (a render's); false when
@@ -1151,7 +1235,7 @@ fn parse_peers(text: &[u8]) -> Option<([u8; 16], Vec<PeerLine>)> {
             return None;
         }
         let id = PeerId(unhex::<16>(f[1])?);
-        let ltk = Secret32::new(unhex::<32>(f[2])?);
+        let ltk = Secret32::from_hex(f[2])?;
         let dev = unhex::<16>(f[3])?;
         let (paired, seen) = (date(f[4])?, date(f[5])?);
         if f[6].len() % 2 != 0 || f[6].len() > 2 * NAME_BYTES_MAX {
@@ -1272,6 +1356,31 @@ mod tests {
         assert_eq!(r.st.pair_status(&ps_msg(&ps), now + 2000), Ok(done.clone()));
         assert_eq!(r.st.pair_confirm(&mac_msg(&ps, &keys.mac_c), now + 2100, 1000), Ok(done));
         (PeerId(keys.peer_id), Secret32::new(*keys.link_key.bytes()))
+    }
+
+    // The transcript holds the Kindle's name as P1 answered it: renaming the Kindle between P1 and the reveal changes
+    // nothing of the number, and a low-order computer key at the reveal ends the attempt as a mismatch (403 key).
+    #[test]
+    fn the_reveal_uses_p1s_name_and_refuses_a_low_order_key() {
+        let mut r = rig(14);
+        let c = Computer::new(61, "Laptop");
+        r.st.card_open(0).unwrap();
+        let a = r.st.pair_begin(&c.p1(), 0).unwrap();
+        let (ps, _keys, number) = c.derive(&a);
+        r.st.set_name("Renamed Kindle");
+        assert_eq!(r.st.pair_reveal(&c.p3(&ps), 10), Ok("{\"state\":\"compare\"}".into()));
+        assert_eq!(r.st.card(20).number.map(|n| n.text()), Some(PairNumber(number).text()));
+        r.st.card_close();
+        // a public key of order 1 (all zeros, with its commitment): X25519 gives all zeros, refused
+        let zero = [0u8; 32];
+        let mut p1 = format!("{{\"v\":2,\"id\":\"{}\",\"name\":\"PC\"", hex(&[7u8; 16]));
+        p1.push_str(&format!(",\"pub\":\"{}\",\"commit\":\"{}\"}}", hex(&zero), hex(&commit(&zero, &[8u8; 32]))));
+        r.st.card_open(1000).unwrap();
+        let a = r.st.pair_begin(p1.as_bytes(), 1000).unwrap();
+        let ps = json_object(a.as_bytes()).unwrap().hex::<16>("ps").unwrap();
+        let p3 = format!("{{\"ps\":\"{}\",\"random\":\"{}\"}}", hex(&ps), hex(&[8u8; 32]));
+        assert_eq!(r.st.pair_reveal(p3.as_bytes(), 1010), Err(KEY));
+        assert_eq!(r.st.card(1020).phase, PairPhase::Failed(PairFailure::Mismatch));
     }
 
     #[test]
@@ -1415,8 +1524,75 @@ mod tests {
         assert!(!r.st.storage_ok());
         assert_eq!(r.st.card_open(100_000), Err(PairRefusal::Storage));
         assert_eq!(r.st.peer_count(), 0, "a file that does not read is not used");
-        assert_eq!(r.st.forget_all(100_000), 0);
+        assert_eq!(r.st.forget_all(100_000), (0, true));
         assert!(r.st.storage_ok() && r.st.card_open(100_000).is_ok(), "Forget all writes a new file");
+    }
+
+    // Forget with a file that cannot be written: the computer is forgotten at once all the same (its sessions end,
+    // it cannot start one), the file is written again after its backoff, never on every tick, and once it takes the
+    // change the computer is gone from it too. Forget all of a file that did not read keeps it unused until the new
+    // file is written.
+    #[test]
+    fn forget_holds_when_the_file_cannot_be_written() {
+        let mut r = rig(12);
+        let (id, ltk) = pair(&mut r, &Computer::new(51, "Laptop"), 0, true);
+        let (other, _) = pair(&mut r, &Computer::new(53, "Desk"), 10_000, true);
+        session(&mut r, &ltk, &id, 1, 20_000);
+        let writes = Arc::new(Mutex::new(0u32));
+        *r.fail.lock().unwrap() = true;
+        assert_eq!(r.st.forget(&id, 21_000), Some(false));
+        assert!(!r.st.any_session() && r.st.peer_count() == 1 && r.st.write_pending());
+        assert_eq!(r.st.session_start(&start_msg(&ltk, &id, [9; 32], [2; 32]), 21_100), Err(UNKNOWN_PEER));
+        let w = writes.clone();
+        r.st.saver = Box::new(move |_t: &[u8]| {
+            *w.lock().unwrap() += 1;
+            false
+        });
+        for t in (21_100..21_000 + WRITE_RETRY_FIRST_MS).step_by(100) {
+            r.st.tick(t);
+        }
+        assert_eq!(*writes.lock().unwrap(), 0, "no write before its backoff");
+        r.st.tick(21_000 + WRITE_RETRY_FIRST_MS);
+        assert_eq!(*writes.lock().unwrap(), 1);
+        r.st.tick(21_000 + WRITE_RETRY_FIRST_MS + 100);
+        assert_eq!(*writes.lock().unwrap(), 1, "the next waits twice as long");
+        let f2 = r.file.clone();
+        r.st.saver = Box::new(move |t: &[u8]| {
+            *f2.lock().unwrap() = Some(t.to_vec());
+            true
+        });
+        r.st.tick(21_000 + 3 * WRITE_RETRY_FIRST_MS);
+        assert!(!r.st.write_pending());
+        let text = String::from_utf8(r.file.lock().unwrap().clone().unwrap()).unwrap();
+        assert!(!text.contains(&hex(&id.0)) && text.contains(&hex(&other.0)), "the file took the Forget");
+        // Forget all of a file that did not read
+        r.st.load(Some(b"grimoire-link-peers 2\ndevice 00\n"));
+        r.st.saver = Box::new(|_t: &[u8]| false);
+        assert_eq!(r.st.forget_all(200_000), (0, false));
+        assert!(!r.st.storage_ok(), "still unused: the new file is not written yet");
+        let f3 = r.file.clone();
+        r.st.saver = Box::new(move |t: &[u8]| {
+            *f3.lock().unwrap() = Some(t.to_vec());
+            true
+        });
+        r.st.tick(200_000 + WRITE_RETRY_FIRST_MS);
+        assert!(r.st.storage_ok() && r.st.card_open(205_100).is_ok());
+    }
+
+    // The peers file's text is written into a buffer that never grows (its key digits land only there), and it reads
+    // back as it was written.
+    #[test]
+    fn the_peers_file_is_written_in_one_buffer_and_reads_back() {
+        let mut r = rig(13);
+        let (id, ltk) = pair(&mut r, &Computer::new(55, "Ünïcode name"), 0, true);
+        pair(&mut r, &Computer::new(57, "PC 2"), 10_000, true);
+        let device = r.st.device().unwrap();
+        let text = LinkState::peers_text(&device, r.st.peers.iter(), None);
+        assert_eq!(text.len(), text.capacity(), "sized exactly");
+        let (dev2, lines) = parse_peers(&text).unwrap();
+        assert_eq!(dev2, device);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].0 == id && lines[0].1.bytes() == ltk.bytes() && lines[0].3 == "Ünïcode name");
     }
 
     #[test]
@@ -1492,6 +1668,34 @@ mod tests {
         assert_eq!(r.st.open_request(&[0; 16], 4, "/link/v2/library", &[], false, 4096, 100_400).err(), Some(NO_SESSION));
     }
 
+    // Only an authenticated request may end a session for want of bytes (the session id travels in the clear), a head
+    // that is not padded to 256, 512, 768 or 1024 bytes is no head, and what a sealer did not seal comes back.
+    #[test]
+    fn the_budget_is_checked_after_authentication() {
+        let mut r = rig(15);
+        let (id, ltk) = pair(&mut r, &Computer::new(63, "Laptop"), 0, true);
+        let (sid, c2k, k2c) = session(&mut r, &ltk, &id, 1, 100_000);
+        let tag = r.st.peer_session(&id).unwrap();
+        r.st.sessions[0].k2c_left = 1000;
+        let forged = request(&k2c, 1, "/link/v2/page", "{}");
+        assert_eq!(r.st.open_request(&sid, 1, "/link/v2/page", &forged, false, 4096, 100_100).err(), Some(BAD_RECORD));
+        assert!(r.st.session_alive(tag), "a forged request ends nothing");
+        // what a render did not seal comes back
+        r.st.session_refund(tag, 8192);
+        let acc = r.st.open_request(&sid, 1, "/link/v2/page", &request(&c2k, 1, "/link/v2/page", "{}"), false, 4096, 100_200).expect("taken");
+        assert_eq!(acc.head, Some(JObj::default()));
+        // a head not padded: taken (authenticated), no head to use
+        let mut s2 = LinkSealer::request(&c2k, 2, "/link/v2/page");
+        let mut short = Vec::new();
+        s2.last(b"{}", &mut short);
+        let acc = r.st.open_request(&sid, 2, "/link/v2/page", &short, false, 64, 100_300).expect("taken");
+        assert_eq!(acc.head, None);
+        // an authenticated request past the bytes left ends the session
+        r.st.sessions[0].k2c_left = 10;
+        assert_eq!(r.st.open_request(&sid, 3, "/link/v2/page", &request(&c2k, 3, "/link/v2/page", "{}"), false, 4096, 100_400).err(), Some(NO_SESSION));
+        assert!(!r.st.session_alive(tag));
+    }
+
     #[test]
     fn starts_are_refused_in_their_order() {
         let mut r = rig(9);
@@ -1529,7 +1733,7 @@ mod tests {
             let a = r.st.session_start(&start_msg(&ltk, &id, [5; 32], [2; 32]), 20_000).unwrap();
             (json_object(a.as_bytes()).unwrap().hex::<16>("sid").unwrap(), ())
         };
-        assert!(r.st.forget(&id, 20_100));
+        assert_eq!(r.st.forget(&id, 20_100), Some(true));
         let m = format!("{{\"sid\":\"{}\",\"mac\":\"{}\"}}", hex(&sid2), hex(&[0u8; 32]));
         assert_eq!(r.st.session_confirm(m.as_bytes(), 20_200, 0), Err(NO_SESSION), "Forget took its half-open session too");
     }
@@ -1561,7 +1765,7 @@ mod tests {
         r.st.end_all_sessions();
         assert!(!r.st.any_session());
         session(&mut r, &ltk, &id, 5, 30_000);
-        assert!(r.st.forget(&id, 30_100));
+        assert_eq!(r.st.forget(&id, 30_100), Some(true));
         assert!(!r.st.any_session() && r.st.peer_count() == 0);
         assert_eq!(r.st.session_start(&start_msg(&ltk, &id, [9; 32], [2; 32]), 30_200), Err(UNKNOWN_PEER));
     }

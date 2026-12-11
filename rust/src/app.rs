@@ -718,6 +718,10 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     store_set_device(dpi, w, h);
     // The lasso's clipboard lasts one session: an earlier one's goes before anything can paste it.
     clipboard_clear_at_start();
+    // The stickers that come with Grimoire go into the sticker library the first time a version that has them starts
+    // on this data root, never again (2.4, issue #470): one the user deletes stays deleted. A failure is logged, and
+    // the start goes on.
+    crate::stickers::sticker_defaults_at_start();
     settings_load(&mut a.settings);
     // (darker lines in imported PDFs: the imports this process queues are drawn at the setting, 2.2)
     crate::pdfimport::set_darker(crate::pdfwork::Gamma::from_index(a.settings.pdf_gamma));
@@ -1525,10 +1529,12 @@ pub enum NoticeKey {
     Import,
     /// Files' Empty trash at work (2.3, issue #330), while Files is up
     Trash,
+    /// Files moving the items selected to the trash, or putting them back (2.4, issue #481), while Files is up
+    Batch,
 }
 
 impl NoticeKey {
-    const ALL: [NoticeKey; 6] = [NoticeKey::FontCheck, NoticeKey::Loading, NoticeKey::Previews, NoticeKey::Book, NoticeKey::Import, NoticeKey::Trash];
+    const ALL: [NoticeKey; 7] = [NoticeKey::FontCheck, NoticeKey::Loading, NoticeKey::Previews, NoticeKey::Book, NoticeKey::Import, NoticeKey::Trash, NoticeKey::Batch];
 
     /// its name for the runner's notice.key
     pub fn name(self) -> &'static str {
@@ -1539,6 +1545,7 @@ impl NoticeKey {
             NoticeKey::Book => "book",
             NoticeKey::Import => "import",
             NoticeKey::Trash => "trash",
+            NoticeKey::Batch => "batch",
         }
     }
 }
@@ -1550,7 +1557,7 @@ pub const NOTICE_EVERY_MS: u32 = 2000;
 /// panel shows of it. Drawn like a toast: overlaid for its presents, never stored in App.screen.
 #[derive(Default)]
 pub struct Notice {
-    asked: [(FixedStr<256>, ScreenId); 6],
+    asked: [(FixedStr<256>, ScreenId); 7],
     /// the key and text on the panel, and where (empty: nothing of it is on the panel)
     shown: Option<NoticeKey>,
     shown_text: FixedStr<256>,
@@ -1578,6 +1585,11 @@ pub fn app_notice_clear(a: &mut App, key: NoticeKey) {
     a.notice.asked[key as usize].0.clear();
 }
 
+/// What the notice for `key` is asked to say now (empty: nothing), whether or not it is on the panel.
+pub fn app_notice_asked(a: &App, key: NoticeKey) -> &str {
+    a.notice.asked[key as usize].0.as_str()
+}
+
 /// The key whose notice shows now: none while a toast is up.
 fn notice_pick(a: &App) -> Option<NoticeKey> {
     if a.toast_visible {
@@ -1587,7 +1599,7 @@ fn notice_pick(a: &App) -> Option<NoticeKey> {
         let (text, asker) = &a.notice.asked[k as usize];
         !text.is_empty()
             && match k {
-                NoticeKey::FontCheck | NoticeKey::Loading | NoticeKey::Previews | NoticeKey::Trash => a.scr == *asker,
+                NoticeKey::FontCheck | NoticeKey::Loading | NoticeKey::Previews | NoticeKey::Trash | NoticeKey::Batch => a.scr == *asker,
                 NoticeKey::Book => true,
                 NoticeKey::Import => a.scr == ScreenId::Library && !crate::library::library_import_place_up(a),
             }
@@ -1871,6 +1883,7 @@ fn live_push_screen(a: &mut App, r: Rect) {
 pub fn live_view_open(a: &mut App) {
     // (Share's Live view from here on, even when a paired computer turned the streams on: the link no longer stops it)
     crate::link::live_shared();
+    crate::httpd::httpd_live_for_link(false);
     if !live_on() && !live_stream_start(a) {
         // TRANSLATORS: a toast: Live view could not start (no memory for its copy of the screen,
         // or the server's port is taken).
@@ -2573,7 +2586,12 @@ fn link_tick(a: &mut App, now: u32) {
     // or by the computer's stop (link::live_tick decides; Share's own Live view is never stopped by it).
     match crate::link::live_tick(live_on(), crate::live::live_link_viewers(), now) {
         crate::link::LiveAsk::Start => {
-            if live_on() || live_stream_start(a) {
+            let fresh = !live_on();
+            if !fresh || live_stream_start(a) {
+                if fresh {
+                    // (for the paired computer alone: only its token, from its address, reaches the server's pages)
+                    crate::httpd::httpd_live_for_link(true);
+                }
                 // The frame starts empty: the screen is drawn once so the first viewer sees it, not black. (Share's
                 // own start needs none: the Share screen redraws under its card.)
                 app_invalidate_all(a, RefreshMode::Ui);
@@ -2609,8 +2627,8 @@ fn link_tick(a: &mut App, now: u32) {
         qlog!("link: server released");
     }
 
-    // The pairing card, the paired computers, the link's questions and the watching mark (linkui.rs). The pairing
-    // number is drawn on the card only: never in a toast.
+    // The pairing card, the paired computers and the link's questions (linkui.rs). The pairing number is drawn on the
+    // card only: never in a toast. A computer watching through the link shows as Live view's chip does for a browser.
     crate::linkui::linkui_tick(a, now);
 }
 

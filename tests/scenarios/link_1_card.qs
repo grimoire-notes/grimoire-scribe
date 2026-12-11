@@ -25,6 +25,7 @@ link begin Lucía’s MacBook
 wait 300
 expect linkui.link.begins is no-card|ok
 expect linkui.phase is comparing
+expect linkui.link.announcing is 0
 expect linkui.number not
 expect linkui.ready is 0
 expect linkui.text is Pair with Lucía’s MacBook? Confirm only if the computer shows the same number.

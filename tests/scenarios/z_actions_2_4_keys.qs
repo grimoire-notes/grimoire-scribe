@@ -3,6 +3,8 @@
 # settings: shortcuts_enabled=1
 # copy: tests/fixtures/actions-2-4 .
 # rust-only
+# copy: tests/fixtures/stickers-given .
+# (the stickers that come with Grimoire given already, issue #470: the sticker library starts empty)
 # The 2.4 features from keys and a controller's button (the owner on 2.4.0-beta.1: "make sure that the controls are
 # wireable for any newer features"). None has a default key: this shortcuts.ini binds R to rotate-right, F to
 # flip-horizontal, K to save-sticker, T to stickers, Y to spray-pattern and G to gray-ink, and controller.ini the

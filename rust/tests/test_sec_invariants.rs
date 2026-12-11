@@ -811,6 +811,47 @@ fn the_docs_no_longer_say_what_the_code_does_not() {
     none_failed(&fails, "the documents and comments");
 }
 
+// Files in the Kindle's documents folder (2.4, issue #484). A text note writes its file by an absolute path, outside the
+// walk (textnote_save_now), so the sentence that Files never changes what a file in documents holds stands on a note
+// opened from there being read only: can_edit (Grimoire's own folders only), Files' editable, and the two places it
+// opens a note with it, which are all the places it opens one. A write in documents reaches none of Grimoire's own
+// folders by another path: write_dir walks with them refused by identity (the walk's own check), each write's folder
+// is opened by it (rename, trash, and the two restores), and own_item refuses the item that is one of them or holds
+// Grimoire's folder. And the zone is the Kindle's layout's alone (kindle_documents). Each held whole, with the
+// sentence that stands on it: the day one changes, it fails here until the sentence is read again and follows.
+#[test]
+fn files_in_documents_are_told_as_they_are() {
+    let mut fails = Vec::new();
+    const CAN_EDIT: &str = r#"pub fn can_edit(&self, p: &StoragePath) -> bool { self.own_zone(p).is_some() }"#;
+    const EDITABLE: &str = r#"fn editable(&self, r: &Row) -> bool { self.writable(r) && self.storage.as_ref().is_some_and(|st| st.can_edit(&r.path)) }"#;
+    const WRITE_DIR: &str = r#"fn write_dir(&self, folder: &StoragePath, zone: &str) -> Result<OwnedFd, FsErr> { self.walk(folder, false, zone == "documents") }"#;
+    const OWN_ITEM: &str = r#"fn own_item(&self, zone: &str, st: &FsStat) -> bool { zone == "documents" && (self.own.contains(&(st.dev, st.ino)) || self.above.contains(&(st.dev, st.ino))) }"#;
+    const KINDLE_DOCUMENTS: &str = r#"fn kindle_documents() -> bool { #[cfg(feature = "kindle")] { true } #[cfg(not(feature = "kindle"))] { std::env::var_os("GRIMOIRE_PLACE_DOCUMENTS").is_none() } }"#;
+    let holds = "never changes what a file there holds (a text note opened from documents is read only)";
+    told_on_code(&mut fails, DESIGN, holds, FSVIEW, "pub fn can_edit(", CAN_EDIT);
+    told_on_code(&mut fails, DESIGN, holds, BROWSER, "fn editable(", EDITABLE);
+    told_on(&mut fails, DESIGN, holds, BROWSER, "let w = self.editable(&row); return BrowserResult::OpenText(row.path.clone(), w);");
+    told_on(&mut fails, DESIGN, holds, BROWSER, "let w = self.editable(&r); return BrowserResult::OpenText(path, w);");
+    let opens = code(BROWSER).matches("return BrowserResult::OpenText(").count();
+    if opens != 2 {
+        fails.push(format!("{} opens a text note in {opens} places, not the two held here: the sentence is to follow", BROWSER.0));
+    }
+    let identity = "A path in `documents` is walked with Grimoire's own folders refused by identity";
+    told_on_code(&mut fails, DESIGN, identity, FSVIEW, "fn write_dir(", WRITE_DIR);
+    told_on_code(&mut fails, DESIGN, identity, FSVIEW, "fn own_item(", OWN_ITEM);
+    told_on(&mut fails, DESIGN, identity, FSVIEW, "if own && self.own.iter().any(|&o| Some(o) == id) { return Err(FsErr::Refused); }");
+    let walked = code(FSVIEW).matches("self.write_dir(&folder, zone)").count();
+    if walked != 4 || code(FSVIEW).contains("self.open_dir(&folder, false)") {
+        fails.push(format!("{}'s writes open their folder by write_dir {walked} times, not the four held here: the sentence is to follow", FSVIEW.0));
+    }
+    told_on(&mut fails, DESIGN, identity, FSVIEW, "if self.own_item(zone, &now) { return Err(FsWriteErr::Refused); }");
+    told_on(&mut fails, DESIGN, identity, FSVIEW, "now.dev != self.dev || self.own_item(zone, &now) { return Err(FsWriteErr::Refused); }");
+    let layout = "Documents is written on the Kindle's layout only";
+    told_on_code(&mut fails, DESIGN, layout, FSVIEW, "fn kindle_documents(", KINDLE_DOCUMENTS);
+    told_on(&mut fails, DESIGN, layout, FSVIEW, "kindle_docs: kindle_documents(),");
+    none_failed(&fails, "Files in documents");
+}
+
 // Add a font... and Add to fonts (2.2, issue #161): a font file copied into grimoire/fonts by the copy job is no
 // font until its check has passed. The sentences that say what keeps a copy from being taken for a font stand on
 // the code that does it: the temporary name's form (bgwork_copy.rs) and the scan's refusal of a dot-name
@@ -847,18 +888,24 @@ fn a_font_added_from_a_file_is_told_as_it_is() {
     // and the longest name a copy may have there, which is what the scan takes of a font's path
     beside(&mut fails, DESIGN, "`USERFONT_REL_MAX`", &format!("{} bytes", grimoire::userfonts::USERFONT_REL_MAX));
     stands_on(&mut fails, DESIGN, "so it is refused as \"Path too long.\"", BGWORK_COPY, "CopyTo::Fonts => crate::userfonts::USERFONT_REL_MAX.min(FS_NAME_MAX),");
-    // the Kindle's fonts folder: a write is allowed only inside Grimoire's own folders. A rename or a delete asks
-    // write_zone (the allow-list, inside Grimoire's folder only), which asks zone_of (writable only below Grimoire's
-    // own folder, never at the storage's root): both held whole. The copy job writes only into Grimoire's folder of
+    // the Kindle's fonts folder: a write is allowed only inside Grimoire's own folders and (2.4, issue #484) inside the
+    // Kindle's documents folder. A rename or a delete asks write_zone (the allow-list): own_zone, inside Grimoire's
+    // folder only, which asks zone_of (writable only below Grimoire's own folder, never at the storage's root), and
+    // documents_zone, below `documents` at the storage's root only (never `fonts`, nor `documents` itself): all held
+    // whole. The copy job writes only into Grimoire's folder of
     // its kind, and only where zone_of says writable. (is_system, which zone_of asks of a name at the root, can only
     // refuse it, never make it writable, so it is not held.) part_refused, the names zone_of refuses in any folder
     // (2.4, issue #403, taken out of zone_of for the sticker library), is held whole with it.
     const ZONE_OF: &str = r#"fn zone_of(grimoire: Option<&StoragePath>, p: &StoragePath, pick: bool) -> FsZone { let comps: Vec<&[u8]> = p.components().collect(); if comps.iter().any(|n| part_refused(n)) { return FsZone::Refused; } if comps.first().is_some_and(|n| is_system(n)) { return FsZone::Refused; } if let Some(g) = grimoire { let gc: Vec<&[u8]> = g.components().collect(); if !gc.is_empty() && comps.len() > gc.len() && gc.iter().zip(&comps).all(|(a, b)| eq_nocase(a, b)) { let n = comps[gc.len()]; if OWN_REFUSED.iter().any(|s| eq_nocase(n, s)) || (pick && OWN_NOT_PICKED.iter().any(|s| eq_nocase(n, s))) { return FsZone::Refused; } if OWN_WRITABLE.iter().any(|s| eq_nocase(n, s)) { return FsZone::Writable; } if comps.len() == gc.len() + 1 && n.len() >= 4 && eq_nocase(&n[n.len() - 4..], b".ini") { return FsZone::Refused; } } } FsZone::ReadOnly }"#;
-    const WRITE_ZONE: &str = r#"fn write_zone(&self, p: &StoragePath) -> Option<&'static str> { let g = self.grimoire.as_ref()?; if zone_of(Some(g), p, false) != FsZone::Writable { return None; } let gl = g.components().count(); let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < gl + 2 || (comps.len() == gl + 2 && eq_nocase(comps[gl], b"import") && eq_nocase(comps[gl + 1], b"done")) { return None; } ["import", "templates", "photos", "fonts", "stickers", "notes"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes())) }"#;
+    const WRITE_ZONE: &str = r#"fn write_zone(&self, p: &StoragePath) -> Option<&'static str> { self.own_zone(p).or_else(|| self.documents_zone(p)) }"#;
+    const OWN_ZONE: &str = r#"fn own_zone(&self, p: &StoragePath) -> Option<&'static str> { let g = self.grimoire.as_ref()?; if zone_of(Some(g), p, false) != FsZone::Writable { return None; } let gl = g.components().count(); let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < gl + 2 || (comps.len() == gl + 2 && eq_nocase(comps[gl], b"import") && eq_nocase(comps[gl + 1], b"done")) { return None; } ["import", "templates", "photos", "fonts", "stickers", "notes"].into_iter().find(|w| eq_nocase(comps[gl], w.as_bytes())) }"#;
+    const DOCUMENTS_ZONE: &str = r#"fn documents_zone(&self, p: &StoragePath) -> Option<&'static str> { if !self.kindle_docs || zone_of(self.grimoire.as_ref(), p, false) == FsZone::Refused { return None; } let comps: Vec<&[u8]> = p.components().collect(); if comps.len() < 2 || !eq_nocase(comps[0], DOCUMENTS) || (comps.len() == 2 && KINDLE_KEPT.iter().any(|k| eq_nocase(comps[1], k))) { return None; } if self.grimoire.as_ref().is_some_and(|g| !g.as_bytes().is_empty() && related(p.as_bytes(), g.as_bytes())) { return None; } Some("documents") }"#;
     const PART_REFUSED: &str = r#"pub(crate) fn part_refused(n: &[u8]) -> bool { n.first() == Some(&b'.') || matches!(n.last(), Some(b'.' | b' ')) || (n.len() >= 4 && eq_nocase(&n[n.len() - 4..], b".sdr")) }"#;
-    let read_only = "**The Kindle's fonts folder is read only**, as every folder outside Grimoire's own is";
+    let read_only = "**The Kindle's fonts folder is read only**, as every folder outside Grimoire's own and the Kindle's documents is";
     told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn zone_of(", ZONE_OF);
     told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn write_zone(", WRITE_ZONE);
+    told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn own_zone(", OWN_ZONE);
+    told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "fn documents_zone(", DOCUMENTS_ZONE);
     told_on_code(&mut fails, DESIGN, read_only, FSVIEW, "pub(crate) fn part_refused(", PART_REFUSED);
     told_on(&mut fails, DESIGN, read_only, BGWORK_COPY, r#"let dest = g.join(to.folder().as_bytes()).ok_or("a path too long")?;"#);
     told_on(&mut fails, DESIGN, read_only, BGWORK_COPY, r#"if st.zone(&dest.join(name).ok_or_else(|| long("a path too long"))?, false) != FsZone::Writable {"#);
@@ -1145,7 +1192,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on(&mut fails, DESIGN, "gone when it closes", HTTPD, "if !upload_is_link() { upload_end(UploadEnd::ShareClosed); } with(|s| s.token = None);");
     // the quiet time after a send ends, however it ends (Import too), with its figure
     let quiet = "**After an upload ends, however it ends, no new one is taken for `UPLOAD_QUIET_MS`**";
-    told_on(&mut fails, DESIGN, quiet, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < limit_ms("QUIET", UPLOAD_QUIET_MS) as i32) {"#);
+    told_on(&mut fails, DESIGN, quiet, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < quiet as i32) || crate::link::push_ended_within(now_ms(), quiet) {"#);
     told_on_code(&mut fails, DESIGN, quiet, HTTPD, "fn upload_drop(", UPLOAD_DROP);
     told_on(&mut fails, DESIGN, quiet, HTTPD, "if s.upload.st != UploadState::None && s.upload.client == i { s.upload = Upload { serial: s.upload.serial, ..Upload::default() }; s.quiet_from = Some(now_ms());");
     told_on(&mut fails, DESIGN, quiet, HTTPD, "let taken = (s.upload.part.take(), std::mem::take(&mut s.upload.name)); s.upload = Upload { serial: s.upload.serial, ..Upload::default() }; s.quiet_from = Some(now_ms()); taken });");
@@ -1222,7 +1269,7 @@ fn a_pdf_sent_from_the_share_page_is_told_as_it_is() {
     told_on_code(&mut fails, DESIGN, send, UPLOAD, "pub fn create(", PART_CREATE);
     told_on(&mut fails, DESIGN, send, HTTPD, "upload_reply_open(c, &code);");
     told_on(&mut fails, DESIGN, send, HTTPD, "let r = part.map_or(Err(libc::EBADF), |p| p.commit(&name));");
-    told_on(&mut fails, DESIGN, send, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < limit_ms("QUIET", UPLOAD_QUIET_MS) as i32) {"#);
+    told_on(&mut fails, DESIGN, send, HTTPD, r#"if with(|s| s.quiet_from).is_some_and(|t| ms_since(now_ms(), t) < quiet as i32) || crate::link::push_ended_within(now_ms(), quiet) {"#);
     beside(&mut fails, DESIGN, "before the next send after one ends", &format!("{} s", grimoire::upload::UPLOAD_QUIET_MS / 1000));
     none_failed(&fails, "a PDF sent from the Share page");
 }
@@ -1424,7 +1471,8 @@ fn the_links_server_side_is_told_as_it_is() {
     let crowd = "One address keeps at most 4 connections that have been reading a head for more than a second (`PER_ADDR_SLOW`)";
     told_on(&mut fails, DESIGN, crowd, HTTPD, "const PER_ADDR_SLOW: usize = 4;");
     told_on(&mut fails, DESIGN, crowd, HTTPD, "const HEAD_SLOW_MS: i32 = 1_000;");
-    told_on(&mut fails, DESIGN, "A full table makes room by closing a connection that said nothing for 3 s, else the oldest slow head", HTTPD, "let idle = idle.or(slow);");
+    told_on(&mut fails, DESIGN, "A full table makes room by closing a connection that said nothing for 3 s, else the oldest draining one, else the oldest slow head", HTTPD, "let idle = idle.or(draining).or(slow);");
+    told_on(&mut fails, DESIGN, "A connection drops what follows its answer (Draining) only while its body is not all in", HTTPD, "upload_reply(c, code, msg, body_unread(c));");
     // discovery: no thread, the card's window, the budgets
     let polled = "Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop";
     told_on(&mut fails, DESIGN, polled, HTTPD, "crate::linkfind::poll(now);");
@@ -1465,8 +1513,8 @@ fn the_links_server_side_is_told_as_it_is() {
 // Link to Napture's pairing, keys and sessions (grimoire-link/2): pairing only from the card, by a number compared on
 // both screens and confirmed on each; the keys in Grimoire's own folder, the 2.4 key files zeroed and removed, no key
 // in a forked child or a core file; the questions throttled and asked each time; Live view's token its own, watch
-// only, bound to its address; the watching mark; a link viewer never keeps the Kindle awake long. DESIGN.md, "Link to
-// Napture (grimoire-link/2)".
+// only, bound to its address; Live view's chip shows a watching computer and Share's Stop ends its watch at once; a
+// link viewer never keeps the Kindle awake long. DESIGN.md, "Link to Napture (grimoire-link/2)"; SECURITY.md.
 #[test]
 fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     let mut fails = Vec::new();
@@ -1485,9 +1533,9 @@ fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     told_on(&mut fails, DESIGN, "A build with no folder of its own has no link: the Settings rows are hidden (`link::link_available`)", LIBRARY, "(!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))");
     // no key in a child, no core file
     let child = "`child_caps_apply` first zeroes every key, half-open session, card secret and sealer in every child that runs on without an exec (`link::wipe_in_child`, which also clears httpd's and linkhttp's copies)";
-    const WIPE: &str = r#"pub fn wipe_in_child(keep: Keep) { let _ = keep; { let mut guard = match link_cell().try_lock() { Ok(g) => g, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(std::sync::TryLockError::WouldBlock) => unsafe { libc::_exit(127) }, }; if let Some(l) = guard.as_mut() { l.st.wipe(); l.push = None; l.live_q = None; l.watcher = None; l.loaded = true; } } crate::httpd::link_wipe_in_child(); }"#;
+    const WIPE: &str = r#"pub fn wipe_in_child(keep: Keep) { let _ = keep; scrub_stack(); { let mut guard = match link_cell().try_lock() { Ok(g) => g, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(std::sync::TryLockError::WouldBlock) => unsafe { libc::_exit(127) }, }; if let Some(l) = guard.as_mut() { l.st.wipe(); l.push = None; l.live_q = None; l.watcher = None; l.loaded = true; } } crate::httpd::link_wipe_in_child(); }"#;
     told_on_code(&mut fails, DESIGN, child, LINK, "pub fn wipe_in_child(", WIPE);
-    const HTTPD_WIPE: &str = r#"pub(crate) fn link_wipe_in_child() { S.with(|cell| { let Ok(mut s) = cell.try_borrow_mut() else { return }; for k in s.cl.iter_mut() { k.link_render = None; } s.upload.link = None; if let Some(mut l) = s.link_live.take() { crate::linkwire::wipe(&mut l.token); } }); linkhttp::wipe_in_child(); }"#;
+    const HTTPD_WIPE: &str = r#"pub(crate) fn link_wipe_in_child() { S.with(|cell| { let Ok(mut s) = cell.try_borrow_mut() else { unsafe { libc::_exit(127) } }; for k in s.cl.iter_mut() { k.link_render = None; } s.upload.link = None; if let Some(mut l) = s.link_live.take() { crate::linkwire::wipe(&mut l.token); } }); linkhttp::wipe_in_child(); }"#;
     told_on_code(&mut fails, DESIGN, child, HTTPD, "pub(crate) fn link_wipe_in_child(", HTTPD_WIPE);
     told_on(&mut fails, DESIGN, child, LINKHTTP, "pub(super) fn wipe_in_child() { HELD.with(|v| v.borrow_mut().clear()); }");
     told_on(&mut fails, DESIGN, child, LINKSTATE, "pub fn wipe(&mut self) { self.card = None; self.after = None; self.half.clear(); self.sessions.clear(); self.peers.clear(); self.finds.clear(); }");
@@ -1508,6 +1556,9 @@ fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     let asked = "it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`)";
     told_on(&mut fails, DESIGN, asked, LINK, "pub const LIVE_QUESTION_MS: u32 = 30_000;");
     told_on(&mut fails, DESIGN, "its buttons take input about 1 s after it appears", LINK, "pub const READY_MS: u32 = 1_000;");
+    let noes = "After 3 Don't allows to one computer within 10 minutes, its starts answer busy for 10 minutes without asking";
+    told_on(&mut fails, DESIGN, noes, LINK, "declined(&mut l.live_declines, &mut l.live_refusing, peer, now_ms);");
+    told_on(&mut fails, DESIGN, noes, LINK, "if l.live_refusing.iter().any(|(p, t)| *p == peer && since(now, *t) < DECLINE_BUSY_MS) { return LiveStep::Busy; }");
     // Live view's token
     const HERE: &str = r#"fn link_live_here() -> bool { let Some(cookie) = cookie_header() else { return false }; let Some(tok) = cookie_token(cookie.as_bytes()) else { return false }; let ip = peer_ipv4(cur_fd()); with(|s| { s.link_live.as_mut().is_some_and(|l| { let same = l.token.iter().zip(tok).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0; let here = same & (ip == Some(l.ip)); l.used |= here; here }) }) }"#;
     const SCOPES: &str = r#"fn session_scopes() -> u32 { let share = share_scopes(); if share != 0 { return share; } if link_live_here() { PAIR_LIVE } else { 0 } }"#;
@@ -1525,13 +1576,24 @@ fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     if !code_of(APP, "pub fn live_view_open(").is_some_and(|c| c.starts_with("pub fn live_view_open(a: &mut App) { crate::link::live_shared();")) {
         fails.push(format!("DESIGN.md says \"{shared}\", and rust/src/app.rs's live_view_open no longer starts with it"));
     }
-    // the mark and the 10 minutes
+    present(&mut fails, DESIGN, "or by Share opening while Live view runs (`share_open_live`)");
+    if !code_of(SHARE, "pub fn share_open_live(").is_some_and(|c| c.starts_with("pub fn share_open_live(a: &mut App) { crate::link::live_shared();")) {
+        fails.push(format!("DESIGN.md says \"{shared}\", and rust/src/share.rs's share_open_live no longer starts with it"));
+    }
+    // the chip, Share's Stop and the 10 minutes
     let awake = "A link viewer keeps the Kindle awake at most 10 minutes without local input (`link::LIVE_AWAKE_MS`)";
     told_on(&mut fails, DESIGN, awake, LINK, "pub const LIVE_AWAKE_MS: u32 = 600_000;");
     told_on(&mut fails, DESIGN, awake, APP, "all == 0 || (all == crate::live::live_link_viewers() && now.wrapping_sub(a.last_input) >= crate::link::LIVE_AWAKE_MS)");
     told_on(&mut fails, DESIGN, awake, APP, "&& link_viewers_let_sleep(a, now)");
-    let mark = "the watching mark names it at the top of the screen, with a Stop that ends its Live view at once";
-    told_on(&mut fails, DESIGN, mark, LINKUI, "link::link_watch_stop(); crate::httpd::httpd_link_live_end();");
+    let chip = "Live view's chip shows it as for a browser watching through Share (`live_chip`";
+    told_on(&mut fails, DESIGN, chip, APP, "let now = if live_on() { live_chip(a) } else { RECT_EMPTY };");
+    gone(&mut fails, LINK, "pub fn link_watcher(");
+    let stop = "Stop on Share's Live view card ends the link's watch at once (`link::live_stop_on_kindle`, `httpd_link_live_end`)";
+    let stopped = "crate::link::live_stop_on_kindle(); crate::httpd::httpd_link_live_end(); live_view_stop(a, true);";
+    told_on(&mut fails, DESIGN, stop, SHARE, stopped);
+    told_on(&mut fails, SECURITY, "and Stop on Live view's card (Library > Share) ends it at once", SHARE, stopped);
+    const KINDLE_STOP: &str = "pub fn live_stop_on_kindle() { with(|l| { let unspent = l.live_q.take_if(|q| q.answer == Some(true)).map(|q| q.tag); if let Some(tag) = unspent.or(l.watcher.map(|(_, t)| t)) { l.live_end = Some((tag, LiveStep::Declined)); } l.watcher = None; l.live_mode = LiveMode::Off; }); }";
+    told_on_code(&mut fails, DESIGN, stop, LINK, "pub fn live_stop_on_kindle(", KINDLE_STOP);
     // no screenshot route, no 2.4 routes
     for f in [LINK, LINKHTTP, APP, HTTPD] {
         gone(&mut fails, f, "/link/screen.png");

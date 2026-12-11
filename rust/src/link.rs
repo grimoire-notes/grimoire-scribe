@@ -6,7 +6,7 @@
 //! speaks to (section 14 of the protocol): it keeps that state for the process behind one lock, reads and writes
 //! the peers file in Grimoire's own folder (userfonts::own_state_folder, never the storage a computer reads over
 //! USB), and adds what is the app's: the row, sleep, the PDF a computer offers and the question about it, the
-//! question before a computer may watch, the watching mark, and the notices. The server side is httpd.rs and
+//! question before a computer may watch, who watches, and the notices. The server side is httpd.rs and
 //! linkhttp.rs (`/link/v2/*`), the UDP socket linkfind.rs; neither keeps a key.
 //!
 //! All of it runs on the main thread. Nothing here logs a number, a key, a random, a MAC, a tag, a token, a session
@@ -33,7 +33,9 @@ pub const PUSH_BODY_START_MS: u32 = 30_000;
 /// No offer is taken this soon after the last PDF ended, however it ended.
 pub const PUSH_QUIET_MS: u32 = 5_000;
 /// After this many declines of one computer's PDFs within DECLINE_WINDOW_MS, its offers answer busy for
-/// DECLINE_BUSY_MS (chosen: 3 in 10 minutes, then 10 minutes).
+/// DECLINE_BUSY_MS without asking; the same, counted apart, for its asks to watch (chosen: 3 in 10 minutes, then 10
+/// minutes). A computer that asks again after every no cannot keep a question over the screen (it closes Paired
+/// computers, where it would be forgotten).
 const DECLINES_MAX: usize = 3;
 const DECLINE_WINDOW_MS: u32 = 600_000;
 const DECLINE_BUSY_MS: u32 = 600_000;
@@ -131,7 +133,7 @@ pub enum LiveAsk {
     Nothing,
     /// start Live view's streams (no Share screen)
     Start,
-    /// stop them (the computer let go, the mark's Stop, or no link viewer for 8 s); Share's own viewers keep it on
+    /// stop them (the computer let go, its token went, or no link viewer for 8 s); Share's own viewers keep it on
     Stop,
 }
 
@@ -145,7 +147,7 @@ pub enum LiveStep {
     Allowed,
     Declined,
     Expired,
-    /// the Kindle asks about another computer
+    /// the Kindle asks about another computer, or this one was told no 3 times within 10 minutes
     Busy,
 }
 
@@ -195,12 +197,16 @@ struct Link {
     push_ended: Option<u32>,
     declines: Vec<(PeerId, u32)>,
     refusing: Vec<(PeerId, u32)>,
+    /// the same for asks to watch: Don't allow's, and the computers refused for it
+    live_declines: Vec<(PeerId, u32)>,
+    live_refusing: Vec<(PeerId, u32)>,
     live_q: Option<LiveQ>,
     /// a live/start this session made ended this way (taken once by its next start)
     live_end: Option<(SessionTag, LiveStep)>,
     live_mode: LiveMode,
     live_seen: u32,
-    /// the computer watching through the link (its token was issued), for the mark
+    /// the computer watching through the link (its token was issued): its session does not idle out meanwhile, and
+    /// httpd's token is good only while it is this one
     watcher: Option<(PeerId, SessionTag)>,
     notices: Vec<LinkNotice>,
     /// pairings of 2.4 were dropped at this start (the row's one-time note)
@@ -243,15 +249,26 @@ fn now_s() -> i64 {
 }
 
 fn new_state() -> LinkState {
+    // (a failing write is said once, until one succeeds: linkstate tries again with backoff)
+    let mut said = false;
     let mut st = LinkState::new(
         Box::new(crate::util::random_fill),
-        Box::new(|text: &[u8]| match crate::userfonts::own_state_folder("link", true) {
-            Some(Ok(dir)) => crate::userfonts::own_file_write(&dir, PEERS_FILE, text),
-            Some(Err(why)) => {
-                qlog!("link: the peers cannot be kept: Grimoire's own folder %s", why);
-                false
+        Box::new(move |text: &[u8]| {
+            let ok = match crate::userfonts::own_state_folder("link", true) {
+                Some(Ok(dir)) => crate::userfonts::own_file_write(&dir, PEERS_FILE, text),
+                Some(Err(why)) => {
+                    if !said {
+                        qlog!("link: the peers cannot be kept: Grimoire's own folder %s", why);
+                    }
+                    false
+                }
+                None => false,
+            };
+            if !ok && !said {
+                qlog!("link: the peers file could not be written; it is tried again");
             }
-            None => false,
+            said = !ok;
+            ok
         }),
     );
     st.set_name(sys_device_name());
@@ -270,6 +287,8 @@ fn with<R>(f: impl FnOnce(&mut Link) -> R) -> R {
         push_ended: None,
         declines: Vec::new(),
         refusing: Vec::new(),
+        live_declines: Vec::new(),
+        live_refusing: Vec::new(),
         live_q: None,
         live_end: None,
         live_mode: LiveMode::Off,
@@ -289,9 +308,12 @@ fn with<R>(f: impl FnOnce(&mut Link) -> R) -> R {
 }
 
 /// Reads the peers once: core dumps off first, the 2.4 link's files deleted (section 6.6), then the file read
-/// whole or not at all.
+/// whole or not at all. Only a missing file is no peers: one that is not Grimoire's own (owner, mode, a link), too
+/// long, or does not read is not used, and nothing pairs until Forget all.
 fn load(l: &mut Link) {
     cores_off();
+    // (the folder pre-2.4 builds kept on the storage goes whatever this build's own folder is)
+    l.dropped_old = drop_old_storage();
     let Some(dir) = crate::userfonts::own_state_folder("link", true) else {
         l.available = false;
         return;
@@ -301,24 +323,28 @@ fn load(l: &mut Link) {
         l.st.storage_refused();
         return;
     };
-    l.dropped_old = drop_old(&dir);
-    let mut text = crate::userfonts::own_file_read(&dir, PEERS_FILE, crate::linkstate::PEERS_FILE_MAX + 1);
-    l.st.load(text.as_deref());
-    if let Some(t) = text.as_mut() {
-        crate::linkwire::wipe(t);
+    l.dropped_old |= drop_old(&dir);
+    match crate::userfonts::own_file_read(&dir, PEERS_FILE, crate::linkstate::PEERS_FILE_MAX) {
+        Ok(None) => l.st.load(None),
+        Ok(Some(mut text)) => {
+            l.st.load(Some(&text));
+            crate::linkwire::wipe(&mut text);
+        }
+        Err(()) => l.st.storage_refused(),
+    }
+    if l.dropped_old {
+        qlog!("link: the 2.4 link's keys were deleted; computers paired before pair again");
     }
     if !l.st.storage_ok() {
         qlog!("link: the peers file is not Grimoire's own or does not read; nothing pairs until Forget all");
     }
 }
 
-/// The 2.4 link's key file (and its temporary file) in this folder, and the folder `<data root>/.link` that builds
-/// before 2.4 kept on the storage, are overwritten with zeros and deleted: their pairings are not carried over, and
-/// the computers pair again. True when there was one.
+/// The 2.4 link's key file (and its temporary file) in this folder is overwritten with zeros and deleted: its
+/// pairings are not carried over, and the computers pair again. True when there was one.
 fn drop_old(dir: &std::os::fd::OwnedFd) -> bool {
     use std::io::Write;
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
     let mut dropped = false;
     for name in OLD_FILES {
         let Ok(c) = std::ffi::CString::new(name) else { continue };
@@ -339,6 +365,15 @@ fn drop_old(dir: &std::os::fd::OwnedFd) -> bool {
         // SAFETY: unlinkat on the folder's descriptor with a NUL-terminated name.
         dropped |= unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) } == 0;
     }
+    dropped
+}
+
+/// The folder `<data root>/.link` that builds before 2.4 kept on the storage: its files overwritten with zeros, then
+/// it and they deleted. True when there was one of its files.
+fn drop_old_storage() -> bool {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut dropped = false;
     let old = format!("{}/.link", crate::store::store_root());
     if let Ok(meta) = std::fs::symlink_metadata(&old) {
         if meta.is_dir() {
@@ -355,9 +390,6 @@ fn drop_old(dir: &std::os::fd::OwnedFd) -> bool {
             }
             let _ = std::fs::remove_dir(&old);
         }
-    }
-    if dropped {
-        qlog!("link: the 2.4 link's keys were deleted; computers paired before pair again");
     }
     dropped
 }
@@ -402,8 +434,9 @@ fn settle(l: &mut Link) {
     if l.watcher.is_some_and(|(p, t)| gone(&t, &p)) {
         l.watcher = None;
     }
-    l.declines.retain(|(p, _)| !forgotten.contains(p));
-    l.refusing.retain(|(p, _)| !forgotten.contains(p));
+    for v in [&mut l.declines, &mut l.refusing, &mut l.live_declines, &mut l.live_refusing] {
+        v.retain(|(p, _)| !forgotten.contains(p));
+    }
 }
 
 // ---- 14.1: for the UI ----
@@ -523,21 +556,24 @@ pub fn peers() -> Vec<PeerInfo> {
     with(|l| if l.available { l.st.peers() } else { Vec::new() })
 }
 
-/// Forget one: its entry and key go, and everything of section 6.4 ends now. False when no such peer (or the file
-/// could not be written, in which case nothing changed).
-pub fn forget(id: PeerId) -> bool {
-    let ok = with(|l| l.st.forget(&id, l.now));
-    if ok {
-        qlog!("link: a paired computer was forgotten");
+/// Forget one: its entry and key go, and everything of section 6.4 ends now. None when no such peer; Some(false)
+/// when the peers file could not be written yet (the computer is forgotten all the same, and the file is written
+/// again until it takes the change).
+pub fn forget(id: PeerId) -> Option<bool> {
+    let r = with(|l| l.st.forget(&id, l.now));
+    match r {
+        Some(true) => qlog!("link: a paired computer was forgotten"),
+        Some(false) => qlog!("link: a paired computer was forgotten; the peers file is written again until it takes it"),
+        None => {}
     }
-    ok
+    r
 }
 
-/// Forget every computer; the number forgotten.
-pub fn forget_all() -> usize {
-    let n = with(|l| l.st.forget_all(l.now));
-    qlog!("link: %d paired computer(s) forgotten", n as i32);
-    n
+/// Forget every computer: the number forgotten, and whether the peers file took it (as for Forget when not).
+pub fn forget_all() -> (usize, bool) {
+    let (n, saved) = with(|l| l.st.forget_all(l.now));
+    qlog!("link: %d paired computer(s) forgotten%s", n as i32, if saved { "" } else { "; the peers file is written again until it takes it" });
+    (n, saved)
 }
 
 /// Whether any session is live: the small link mark of section 6.3.
@@ -574,6 +610,24 @@ pub fn push_question(now_ms: u32) -> Option<PushQuestion> {
     })
 }
 
+/// The pairing card's number reached the panel at `at_ms`: Confirm takes input 1 s from then (section 5).
+pub fn pair_number_seen(at_ms: u32) {
+    with(|l| l.st.card_number_seen(at_ms));
+}
+
+/// The question `serial` (a PDF's or a watch's) reached the panel at `at_ms` (the time app_asked_seen counts from):
+/// its 1 s, and a watch question's 30 s, count from then rather than from the first call that returned it.
+pub fn question_seen(serial: u32, at_ms: u32) {
+    with(|l| {
+        if let Some(p) = l.push.as_mut().filter(|p| p.serial == serial && p.state == PushState::Asking) {
+            p.shown = Some(at_ms);
+        }
+        if let Some(q) = l.live_q.as_mut().filter(|q| q.serial == serial && q.answer.is_none()) {
+            q.shown = Some(at_ms);
+        }
+    });
+}
+
 /// Import (true) or Decline (false) for that question. False when the question is no longer the current one or
 /// not yet ready.
 pub fn push_answer(serial: u32, accept: bool, now_ms: u32) -> bool {
@@ -591,13 +645,7 @@ pub fn push_answer(serial: u32, accept: bool, now_ms: u32) -> bool {
             p.state = PushState::Declined;
             let peer = p.peer;
             l.push_ended = Some(now_ms);
-            l.declines.retain(|(_, t)| since(now_ms, *t) < DECLINE_WINDOW_MS);
-            l.declines.push((peer, now_ms));
-            if l.declines.iter().filter(|(p, _)| *p == peer).count() >= DECLINES_MAX {
-                l.refusing.retain(|(p, _)| *p != peer);
-                l.refusing.push((peer, now_ms));
-                l.declines.retain(|(p, _)| *p != peer);
-            }
+            declined(&mut l.declines, &mut l.refusing, peer, now_ms);
         }
         true
     });
@@ -607,6 +655,18 @@ pub fn push_answer(serial: u32, accept: bool, now_ms: u32) -> bool {
         sim_answered(if accept { "pdf yes" } else { "pdf no" });
     }
     took
+}
+
+/// A no to `peer` at `now` (Decline, or Don't allow): after DECLINES_MAX of them within DECLINE_WINDOW_MS, `peer` is
+/// refused from now, for DECLINE_BUSY_MS.
+fn declined(declines: &mut Vec<(PeerId, u32)>, refusing: &mut Vec<(PeerId, u32)>, peer: PeerId, now: u32) {
+    declines.retain(|(_, t)| since(now, *t) < DECLINE_WINDOW_MS);
+    declines.push((peer, now));
+    if declines.iter().filter(|(p, _)| *p == peer).count() >= DECLINES_MAX {
+        refusing.retain(|(p, _)| *p != peer);
+        refusing.push((peer, now));
+        declines.retain(|(p, _)| *p != peer);
+    }
 }
 
 /// A PDF question with no answer in 120 s, or an accepted one whose body did not start in 30 s, ends.
@@ -650,6 +710,10 @@ pub fn live_answer(serial: u32, allow: bool, now_ms: u32) -> bool {
             return false;
         }
         q.answer = Some(allow);
+        if !allow {
+            let peer = q.peer;
+            declined(&mut l.live_declines, &mut l.live_refusing, peer, now_ms);
+        }
         true
     });
     if took {
@@ -667,20 +731,32 @@ fn live_expire(l: &mut Link, now: u32) {
     }
 }
 
-/// The computer watching through the link, for the watching mark (with its Stop), drawn over menus too.
-pub fn link_watcher() -> Option<(PeerId, String)> {
-    with(|l| l.watcher.map(|(p, _)| (p, l.st.peer_name(&p).unwrap_or_default())))
-}
-
-/// The mark's Stop: ends the link's Live view (token and viewers) now.
-pub fn link_watch_stop() {
+/// The link's token went (httpd: not used in time, or its session ended): nobody watches through the link now, and
+/// Live view stops on the next tick unless Share's own viewers watch (live_tick).
+pub(crate) fn watch_ended() {
     with(|l| {
         l.watcher = None;
         if l.live_mode == LiveMode::Wanted {
             l.live_mode = LiveMode::Off;
         }
     });
-    qlog!("link: the watching mark's Stop");
+}
+
+/// Stop on Share's Live view card (share.rs), which turns Live view off at once, viewers and all: a computer watching
+/// through the link is no longer counted as watching, the link does not start the streams again, and a yes the
+/// computer has not spent yet goes too. That computer's next live/start answers declined, once (rather than asking
+/// again at once), and the one after asks the Kindle's user again. A question not answered yet stays.
+/// httpd_link_live_end takes the token and the link's viewers.
+pub fn live_stop_on_kindle() {
+    with(|l| {
+        let unspent = l.live_q.take_if(|q| q.answer == Some(true)).map(|q| q.tag);
+        // (the computer still repeating its start is the one with the yes; else the one that watched)
+        if let Some(tag) = unspent.or(l.watcher.map(|(_, t)| t)) {
+            l.live_end = Some((tag, LiveStep::Declined));
+        }
+        l.watcher = None;
+        l.live_mode = LiveMode::Off;
+    });
 }
 
 pub fn take_notice() -> Option<LinkNotice> {
@@ -721,6 +797,7 @@ pub fn server_due(now: u32) -> bool {
 pub fn wipe_in_child(keep: Keep) {
     // (a render child's sealer is its own, out of every table: Keep says so, and nothing here touches it)
     let _ = keep;
+    scrub_stack();
     {
         let mut guard = match link_cell().try_lock() {
             Ok(g) => g,
@@ -738,6 +815,15 @@ pub fn wipe_in_child(keep: Keep) {
         }
     }
     crate::httpd::link_wipe_in_child();
+}
+
+/// The dead stack below the child's first frames, zeroed: copies of secrets the parent's deeper calls left there (a
+/// key X25519 took by value, a hash's state) are not inherited by a child that forks without exec (section 6.5).
+#[inline(never)]
+fn scrub_stack() {
+    let mut pad = [0u8; 64 * 1024];
+    crate::linkwire::wipe(&mut pad);
+    std::hint::black_box(&pad);
 }
 
 /// Whether the session behind a tag is still live. httpd checks it on every poll for every connection, held answer,
@@ -781,7 +867,7 @@ pub(crate) fn udp_wanted() -> bool {
 
 /// The card announcement (section 4.1), Some only while the card is open.
 pub(crate) fn announcement(port: u16) -> Option<Vec<u8>> {
-    with(|l| l.st.card_is_open().then(|| crate::linkwire::announcement(l.st.name(), port)))
+    with(|l| l.st.card_announcing().then(|| crate::linkwire::announcement(l.st.name(), port)))
 }
 
 /// The answer to a find probe from a paired computer (section 4.2), past linkfind's budgets: None for a probe that
@@ -832,6 +918,17 @@ pub(crate) fn session_spent(tag: SessionTag) -> bool {
     with(|l| l.st.session_spent(tag))
 }
 
+/// More of a session's sealing budget, taken once a request authenticated (the listing's); false when the session
+/// had not that much left (it then ends).
+pub(crate) fn session_reserve(tag: SessionTag, bytes: u64) -> bool {
+    with(|l| l.st.session_reserve(tag, bytes))
+}
+
+/// Budget a sealer took and did not seal, given back (a render's).
+pub(crate) fn session_refund(tag: SessionTag, bytes: u64) {
+    with(|l| l.st.session_refund(tag, bytes));
+}
+
 /// Request bytes opened beyond the first record (a PDF body's).
 pub(crate) fn session_opened(tag: SessionTag, bytes: u64) -> bool {
     with(|l| l.st.session_opened(tag, bytes))
@@ -857,12 +954,13 @@ pub(crate) fn tick(now: u32, busy: &[SessionTag]) {
         push_expire(l, now);
         live_expire(l, now);
         l.refusing.retain(|(_, t)| since(now, *t) < DECLINE_BUSY_MS);
+        l.live_refusing.retain(|(_, t)| since(now, *t) < DECLINE_BUSY_MS);
     });
 }
 
-/// Unpair from the computer: Forget for that peer, after its answer is out.
+/// Unpair from the computer: Forget for that peer (section 9.8: the Kindle forgets, then answers).
 pub(crate) fn unpair(peer: PeerId) {
-    if forget(peer) {
+    if forget(peer).is_some() {
         qlog!("link: a computer unpaired itself");
     }
 }
@@ -974,6 +1072,11 @@ pub fn push_pending() -> bool {
     with(|l| l.push.as_ref().is_some_and(|p| p.state.under_way()))
 }
 
+/// A paired computer's PDF ended (any way) less than `ms` ago: Share's next upload waits as after its own.
+pub fn push_ended_within(now: u32, ms: u32) -> bool {
+    with(|l| l.push_ended.is_some_and(|t| since(now, t) < ms))
+}
+
 /// live/start (section 9.7) from session `tag`.
 pub(crate) fn live_start(tag: SessionTag, peer: PeerId, now: u32) -> LiveStep {
     with(|l| {
@@ -1010,6 +1113,10 @@ pub(crate) fn live_start(tag: SessionTag, peer: PeerId, now: u32) -> LiveStep {
                 };
             }
             None => {}
+        }
+        // (a computer told no 3 times within 10 minutes is not asked about for 10 minutes)
+        if l.live_refusing.iter().any(|(p, t)| *p == peer && since(now, *t) < DECLINE_BUSY_MS) {
+            return LiveStep::Busy;
         }
         let peer_name = l.st.peer_name(&peer).unwrap_or_default();
         l.live_q = Some(LiveQ { tag, peer, peer_name, serial: next_serial(), shown: None, answer: None });
@@ -1056,7 +1163,13 @@ pub fn live_tick(live_on: bool, link_viewers: i32, now_ms: u32) -> LiveAsk {
         l.now = now_ms;
         let active = l.enabled && !l.asleep;
         match l.live_mode {
-            LiveMode::Off => LiveAsk::Nothing,
+            LiveMode::Off => {
+                // (no Live view runs at all, Share's included: nobody watches)
+                if !live_on {
+                    l.watcher = None;
+                }
+                LiveAsk::Nothing
+            }
             LiveMode::Wanted if !active => {
                 l.live_mode = LiveMode::Off;
                 LiveAsk::Nothing
@@ -1090,8 +1203,8 @@ pub fn live_tick(live_on: bool, link_viewers: i32, now_ms: u32) -> LiveAsk {
     })
 }
 
-/// Share's screen opened Live view itself (its card, for a phone): from now on the streams are Share's, and the link
-/// no longer stops them, even if it turned them on.
+/// Share's screen shows Live view's card (from its Live view button, or Share opened while Live view runs): from now
+/// on the streams are Share's, and the link no longer stops them, even if it turned them on.
 pub fn live_shared() {
     with(|l| {
         if l.live_mode == LiveMode::Running {
@@ -1122,6 +1235,8 @@ pub(crate) fn test_ready(rng: crate::linkstate::Rng) {
         push_ended: None,
         declines: Vec::new(),
         refusing: Vec::new(),
+        live_declines: Vec::new(),
+        live_refusing: Vec::new(),
         live_q: None,
         live_end: None,
         live_mode: LiveMode::Off,
@@ -1369,7 +1484,7 @@ fn sim_sealed(name: &str, route: &str, head: &str) -> Option<String> {
     let h = acc.head?;
     let answer = match route {
         "/link/v2/push/offer" => {
-            let name = crate::upload::upload_name(h.str("name").map(str::as_bytes));
+            let name = crate::upload::link_upload_name(h.str("name").unwrap_or(""));
             let size = h.int("size", u64::MAX)?;
             match push_offer(acc.tag, acc.peer, name, size, false, false, true, now_ms()) {
                 Ok(id) => sim(|n| {
@@ -1494,7 +1609,8 @@ pub fn sim_link(verb: &str, rest: &str) -> bool {
 
 /// The scenarios' keys for the link's side (docs/SIM.md): `link.begins`, `link.answers`, `link.peers` (the paired
 /// computers' names), `link.name` (the name the link announces), `link.announcing`, `link.number` (the number the
-/// newest computer computed, as "123 456"), `link.state` (the computer's last answer), `link.active`.
+/// newest computer computed, as "123 456"), `link.state` (the computer's last answer), `link.active`, `link.watching`
+/// (1 while a computer watches through the link: its token was issued and has not gone).
 #[cfg(feature = "sim")]
 pub fn sim_probe(key: &str) -> Option<String> {
     match key {
@@ -1509,6 +1625,7 @@ pub fn sim_probe(key: &str) -> Option<String> {
         })).unwrap_or_default()),
         "state" => Some(sim(|n| n.state.clone())),
         "active" => Some(if link_active() { "1" } else { "0" }.to_string()),
+        "watching" => Some(if watcher_tag().is_some() { "1" } else { "0" }.to_string()),
         _ => None,
     }
 }
@@ -1555,6 +1672,156 @@ mod tests {
         with(|l| l.st.peer_session(&PeerId(c.peer_id))).expect("a session")
     }
 
+    // The card is announced, and answers card probes, while it is open and takes a computer: before P1 and before the
+    // reveal, not while the numbers are compared nor after the attempt ended.
+    #[test]
+    fn the_card_is_announced_only_while_it_takes_a_computer() {
+        let _g = ready();
+        assert!(announcement(8765).is_none(), "no card");
+        pair_card_open(1000).expect("the card opens");
+        assert!(announcement(8765).is_some_and(|a| a.starts_with(b"GRIMOIRE-LINK-CARD/2 ")));
+        let mut c = Computer::new("Laptop");
+        let a = plain_route("/link/v2/pair/begin", c.begin().as_bytes(), 1100).expect("P1");
+        assert!(announcement(8765).is_some(), "begun");
+        let m = c.reveal(&a).expect("P3");
+        plain_route("/link/v2/pair/reveal", m.as_bytes(), 1200).expect("compare");
+        assert!(announcement(8765).is_none(), "comparing");
+        pair_cancel();
+        assert!(announcement(8765).is_none(), "ended");
+        pair_card_close();
+        pair_card_open(5000).expect("a new card");
+        assert!(announcement(8765).is_some(), "a new card takes a computer");
+        pair_card_close();
+    }
+
+    // A computer that watched through Share's own Live view: once that Live view stops, it no longer watches.
+    #[test]
+    fn the_watcher_goes_when_no_live_view_runs() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        with(|l| {
+            l.watcher = Some((PeerId(c.peer_id), tag));
+            l.live_mode = LiveMode::Off;
+        });
+        assert_eq!(live_tick(true, 1, 3000), LiveAsk::Nothing);
+        assert!(watcher_tag().is_some(), "Share's Live view runs: it watches");
+        assert_eq!(live_tick(false, 0, 3100), LiveAsk::Nothing);
+        assert!(watcher_tag().is_none(), "no Live view: nobody watches");
+    }
+
+    // Stop on Share's Live view card while a computer watches through the link: it no longer watches, the link does
+    // not start the streams again, its next start answers declined once, and the one after asks the Kindle's user
+    // again. A yes not spent yet (the streams started, the token not yet taken) goes with it: the computer's next
+    // start is declined rather than starting.
+    #[test]
+    fn stop_on_the_kindle_ends_the_links_watch_and_the_next_start_asks() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        let peer = PeerId(c.peer_id);
+        // watching: allowed, the streams started by the link, the token taken
+        assert_eq!(live_start(tag, peer, 3000), LiveStep::Asking);
+        let q = live_question(3000).expect("the question");
+        assert!(live_answer(q.serial, true, 4100));
+        assert_eq!(live_start(tag, peer, 4200), LiveStep::Starting);
+        assert_eq!(live_tick(false, 0, 4300), LiveAsk::Start);
+        live_token_issued(tag, peer, 4400);
+        assert_eq!(watcher_tag(), Some((peer, tag)));
+        assert_eq!(live_tick(true, 1, 5000), LiveAsk::Nothing);
+        live_stop_on_kindle();
+        assert!(watcher_tag().is_none(), "nobody watches");
+        assert!(with(|l| l.live_mode == LiveMode::Off && l.live_q.is_none()));
+        // (Live view is off now: nothing starts it again)
+        assert_eq!(live_tick(false, 0, 5100), LiveAsk::Nothing);
+        assert_eq!(live_tick(false, 0, 5100 + LIVE_NONE_MS + 1), LiveAsk::Nothing);
+        assert!(live_question(5200).is_none(), "no question comes up by itself");
+        assert_eq!(live_start(tag, peer, 5900), LiveStep::Declined, "the next start is told once");
+        assert_eq!(live_start(tag, peer, 6000), LiveStep::Asking, "the one after asks again");
+        let q = live_question(6000).expect("asked again");
+        // a yes not spent yet: Stop drops it, and the next start is declined instead of starting the streams
+        assert!(live_answer(q.serial, true, 7100));
+        assert_eq!(live_start(tag, peer, 7200), LiveStep::Starting);
+        assert_eq!(live_tick(false, 0, 7300), LiveAsk::Start);
+        live_stop_on_kindle();
+        assert_eq!(live_tick(false, 0, 7400), LiveAsk::Nothing);
+        assert_eq!(live_start(tag, peer, 7500), LiveStep::Declined, "a yes not spent is gone with Stop");
+        assert_eq!(live_start(tag, peer, 7600), LiveStep::Asking);
+        // a question not answered yet stays up, and its computer is not told no
+        live_stop_on_kindle();
+        assert!(live_question(7700).is_some());
+        assert_eq!(live_start(tag, peer, 7800), LiveStep::Asking);
+        // (a Stop is not a decline: the throttle counts Don't allow alone)
+        assert!(with(|l| l.live_declines.is_empty()));
+    }
+
+    // A computer that asks to watch again after every Don't allow: after 3 within 10 minutes its starts answer busy for
+    // 10 minutes without asking (no question comes up, so Paired computers stays open to forget it). Another computer
+    // is asked as before, and the first is asked again once the 10 minutes are over.
+    #[test]
+    fn three_dont_allows_in_ten_minutes_make_watch_asks_busy() {
+        let _g = ready();
+        let (mut a, mut b) = (Computer::new("A"), Computer::new("B"));
+        pair(&mut a, 1000);
+        pair(&mut b, 1500);
+        let (ta, tb) = (session(&mut a, 2000), session(&mut b, 2000));
+        let (pa, pb) = (PeerId(a.peer_id), PeerId(b.peer_id));
+        let mut t = 10_000;
+        for _ in 0..3 {
+            assert_eq!(live_start(ta, pa, t), LiveStep::Asking);
+            let q = live_question(t).expect("asked");
+            assert!(live_answer(q.serial, false, t + 1000));
+            assert_eq!(live_start(ta, pa, t + 1100), LiveStep::Declined);
+            t += 60_000;
+        }
+        assert_eq!(live_start(ta, pa, t), LiveStep::Busy);
+        assert!(live_question(t).is_none(), "nothing is asked");
+        assert_eq!(live_start(tb, pb, t), LiveStep::Asking, "another computer is asked");
+        let q = live_question(t).unwrap();
+        assert!(live_answer(q.serial, false, t + 1000));
+        assert_eq!(live_start(tb, pb, t + 1100), LiveStep::Declined);
+        // (the busy time counts from the third no)
+        let third = t - 60_000 + 1000;
+        tick(third + DECLINE_BUSY_MS, &[]);
+        let ta = session(&mut a, third + DECLINE_BUSY_MS);
+        assert_eq!(live_start(ta, pa, third + DECLINE_BUSY_MS), LiveStep::Asking, "asked again after 10 minutes");
+        // two noes, then a yes: not refused
+        let mut t = third + DECLINE_BUSY_MS;
+        let q = live_question(t).unwrap();
+        assert!(live_answer(q.serial, false, t + 1000));
+        assert_eq!(live_start(ta, pa, t + 1100), LiveStep::Declined);
+        t += 60_000;
+        assert_eq!(live_start(ta, pa, t), LiveStep::Asking);
+        let q = live_question(t).unwrap();
+        assert!(live_answer(q.serial, true, t + 1000));
+        assert_eq!(live_start(ta, pa, t + 1100), LiveStep::Starting);
+        // a PDF's declines are counted apart
+        assert!(with(|l| l.refusing.is_empty() && l.declines.is_empty()));
+    }
+
+    // Share's screen showing Live view's card makes the streams Share's (live_shared): the link no longer stops them
+    // when its own viewers are gone, browsers watching through Share included.
+    #[test]
+    fn once_share_has_live_view_the_link_never_stops_it() {
+        let _g = ready();
+        let mut c = Computer::new("Laptop");
+        pair(&mut c, 1000);
+        let tag = session(&mut c, 2000);
+        let peer = PeerId(c.peer_id);
+        assert_eq!(live_start(tag, peer, 3000), LiveStep::Asking);
+        let q = live_question(3000).unwrap();
+        assert!(live_answer(q.serial, true, 4100));
+        assert_eq!(live_start(tag, peer, 4200), LiveStep::Starting);
+        assert_eq!(live_tick(false, 0, 4300), LiveAsk::Start);
+        live_token_issued(tag, peer, 4400);
+        live_shared();
+        assert_eq!(live_tick(true, 0, 4400 + LIVE_NONE_MS + 1), LiveAsk::Nothing, "the link's 8 s rule no longer applies");
+        assert_eq!(live_tick(true, 0, 4400 + 10 * LIVE_NONE_MS), LiveAsk::Nothing);
+        assert_eq!(watcher_tag(), Some((peer, tag)), "it still watches, through Share's Live view");
+    }
+
     #[test]
     fn a_pdf_offer_asks_then_takes_its_answer() {
         let _g = ready();
@@ -1568,9 +1835,13 @@ mod tests {
         let q = push_question(3100).expect("a question");
         assert_eq!((q.name.as_str(), q.peer_name.as_str(), q.ready), ("a.pdf", "Laptop", false));
         assert!(!push_answer(q.serial, true, 3500), "not before 1 s");
-        assert!(push_answer(q.serial, true, 4200));
-        assert_eq!(push_status(tag, &id, 4300), Ok("accepted"));
-        assert_eq!(push_body_start(tag, &id, 4400), Ok((1000, "a.pdf".to_string())));
+        // (its frame reached the panel at 3400: the 1 s counts from there)
+        question_seen(q.serial, 3400);
+        assert!(!push_question(4200).unwrap().ready && !push_answer(q.serial, true, 4200), "1 s from the panel, not the first call");
+        assert!(push_question(4400).unwrap().ready);
+        assert!(push_answer(q.serial, true, 4400));
+        assert_eq!(push_status(tag, &id, 4500), Ok("accepted"));
+        assert_eq!(push_body_start(tag, &id, 4600), Ok((1000, "a.pdf".to_string())));
         push_finished(tag, Ok("a.pdf".into()), 5000);
         assert_eq!(push_status(tag, &id, 5000), Ok("done"));
         assert_eq!(take_notice(), Some(LinkNotice::PushKept { name: "a.pdf".into() }));
@@ -1641,18 +1912,19 @@ mod tests {
         assert_eq!(live_start(tb, pb, 41_100), LiveStep::Starting);
         assert_eq!(live_tick(false, 0, 41_200), LiveAsk::Start);
         live_token_issued(tb, pb, 41_300);
-        assert_eq!(link_watcher().map(|(p, n)| (p, n)), Some((pb, "B".to_string())));
+        assert_eq!(watcher_tag(), Some((pb, tb)));
         assert_eq!(live_tick(true, 1, 42_000), LiveAsk::Nothing);
-        link_watch_stop();
-        assert!(link_watcher().is_none());
+        // (the token went, httpd)
+        watch_ended();
+        assert!(watcher_tag().is_none());
         assert_eq!(live_tick(true, 0, 42_100), LiveAsk::Stop);
         // a session's end ends its watching
         assert_eq!(live_start(ta, pa, 50_000), LiveStep::Asking);
         let q = live_question(50_000).unwrap();
         assert!(live_answer(q.serial, true, 51_000));
         live_token_issued(ta, pa, 51_100);
-        assert!(forget(pa));
-        assert!(link_watcher().is_none() && !session_alive(ta));
+        assert_eq!(forget(pa), Some(true));
+        assert!(watcher_tag().is_none() && !session_alive(ta));
     }
 
     #[test]

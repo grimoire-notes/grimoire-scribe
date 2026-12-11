@@ -370,10 +370,6 @@ pub fn quick_event(a: &mut App, ev: &InEvent) -> bool {
         if a.scr == ScreenId::Editor && crate::editor::editor_control_at(a, ev.x, ev.y) {
             return false;
         }
-        // (so does Link to Napture's watching mark, with its Stop)
-        if crate::linkui::mark_at(a, ev.x, ev.y) {
-            return false;
-        }
         let q = &mut a.quick;
         if q.tracking {
             q.tracking = false;
