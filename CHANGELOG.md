@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.4.0 (unreleased)
+## 2.5.0 (unreleased)
 
 - **Share asks for a pairing code** (#422). The first time a browser connects, Share asks for the six-digit code the
   Share screen shows under the address; a phone that scans the QR code pairs at once. Each code works once and for
@@ -58,7 +58,7 @@
   vulnerability privately. New texts: Too heavy to show, Not opened, Open anyway and three messages; they show in
   English until their translations come.
 
-<!-- RELEASE-PLACEHOLDER (2.4.0): what 2.4.0 brings after 2.3.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
+<!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
 ## 2.4.0-beta.1 (2026-12-10)
 
