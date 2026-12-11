@@ -9,7 +9,7 @@ import struct
 
 import numpy as np
 
-ERASER, HIGHLIGHTER, MARKER = 3, 4, 7
+BALLPOINT, ERASER, HIGHLIGHTER, MARKER = 2, 3, 4, 7
 
 
 def read_page(path):
@@ -47,11 +47,20 @@ def read_page(path):
 
 
 def is_writing(tool, ext):
-    """Ink a hand writes letters with: not an erase stroke or floor marker, not a highlighter, and
-    of the marker's tips only the first two (its later tips spray)."""
+    """Ink a hand writes letters with, by a stroke's tool and tip variant as a page file stores
+    them. Left out: erase strokes and floor markers (tool 3), every highlighter tip (its shader
+    tip too), the marker's tips above 1 (they spray), and the ballpoint's cell tip (pixel art).
+    In memory the app gives spray and the shader tool ids of their own (11 and 12): the on-device
+    filter drops those as well.
+
+    Not handled here: ink an erase stroke hid stays in the file until the page is compacted, and
+    would be read. The on-device job has to leave out what erasing hid (README.md, Stage B)."""
+    tip = ext[2] & 15
     if tool in (ERASER, HIGHLIGHTER):
         return False
-    if tool == MARKER and (ext[2] & 15) > 1:
+    if tool == MARKER and tip > 1:
+        return False
+    if tool == BALLPOINT and tip == 1:
         return False
     return True
 

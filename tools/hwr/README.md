@@ -31,8 +31,9 @@ measured on real handwriting; the depth is one number in the training command.
 `features.py` is the reference. In words:
 
 1. A unit is a list of strokes, each a list of x, y in page pixels. Words are in reading order;
-   inside a word the strokes are in the order they were written. Erase strokes, floor markers,
-   highlighter and spray strokes are left out by the caller.
+   inside a word the strokes are in the order they were written. The caller leaves out what is
+   not writing: erase strokes and floor markers, highlighter, shader and spray strokes, and pixel
+   art's cells (`pages.py` `is_writing`).
 2. The unit's frame: a middle line `y = a + b x` and a scale `s`. `b` is the slope of a
    least-squares line through the ink (weighted by length), used only when the unit is more than 3
    times as wide as tall, fully from 8 times, and never more than 0.3. `a` is the median height of
@@ -171,6 +172,16 @@ Sheets 1 to 6 are sentences, 7 and 8 words, 9 and 10 numbers and marks, 11 and 1
 characters three times each. Sheets 1 to 10 are the test of a model: 100 lines, about 2,300
 characters, enough to tell a character error rate of 10% from one of 13%. A writer's sheets are
 either all in the test set or all in the training set, never split.
+
+## Left for the runtime (stage B)
+
+- **Erased ink.** An erase stroke hides ink without removing it from the page file, so a reader
+  of strokes sees words that are no longer on the page. Compaction drops strokes erasing hid
+  entirely; the index job has to leave out the rest (the same rule, without its cost on a heavy
+  page), and a word erased in part is an open case.
+- **The lexicon beam** and per-character alternates with a confidence, for the index.
+- **The scale of a part of a line**: the caller passes the line's `s` when it reads one word.
+- **Speed**: 16-bit or 8-bit weights and the device's timing decide the last sizes.
 
 ## Files
 
