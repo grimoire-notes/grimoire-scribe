@@ -243,6 +243,26 @@ fn rows_in(h: i32, pitch: i32, rows: i32, min: i32) -> (i32, i32, i32) {
     (n, pitch, (h - n * pitch) / 2)
 }
 
+// A checklist's rows in `h` px from `top`: their n + 1 edges (the rule under each row on the edge below it). `rows`
+// rows (0: as many as fit) at `pitch` px, never under `min`. When what is left under them would be under half a row,
+// the rows tile the region exactly (a px or two each taller), so the last rule falls on the region's bottom edge and
+// never a sliver above it (a double line with the divider there); else they start at the top and the rest stays white
+// below the last one. Fitting as many as there is room for takes the nearest whole number of rows.
+fn check_rows(top: i32, h: i32, pitch: i32, rows: i32, min: i32) -> Vec<i32> {
+    let (mut n, p, _) = rows_in(h, pitch, rows, min);
+    if n <= 0 {
+        return Vec::new();
+    }
+    let rest = h - n * p;
+    if rows <= 0 && rest >= p / 2 && h / (n + 1) >= min.max(1) {
+        n += 1;
+    }
+    if rows <= 0 || rest < p / 2 {
+        return edges(top, h, n);
+    }
+    (0..=n).map(|k| top + k * p).collect()
+}
+
 // `n` equal lengths tiling `len` px (the rest to the earlier ones, a px each).
 fn tile(len: i32, n: usize) -> Vec<i32> {
     if n == 0 {
@@ -331,7 +351,8 @@ fn kids_of(doc: &LytDoc, g: &LytGeom) -> Vec<Vec<usize>> {
                 out[i].push(next);
                 next += 1;
             }
-            out[i].sort_by_key(|&j| node.kids.iter().position(|&k| k == g.boxes[j].node));
+            let at = |j: usize| node.kids.iter().position(|&k| k == g.boxes[j].node);
+            lyt_sort_by(&mut out[i], |&a, &b| at(a) < at(b));
         }
     }
     out
@@ -524,13 +545,13 @@ impl<'a> Lay<'a> {
         let mut rs: Vec<Rect> = self.kids[i].iter().map(|&k| self.g.boxes[k].rect).filter(|r| !rect_is_empty(*r)).collect();
         let c = b.content;
         if axis == LytAxis::Down {
-            rs.sort_by_key(|r| r.y);
+            lyt_sort_by(&mut rs, |a, b| a.y < b.y);
             for p in rs.windows(2) {
                 let y = (p[0].y + p[0].h + p[1].y) / 2;
                 self.hrule(c.x, c.x + c.w, y, self.t2, G_RULE, 0, c);
             }
         } else {
-            rs.sort_by_key(|r| r.x);
+            lyt_sort_by(&mut rs, |a, b| a.x < b.x);
             for p in rs.windows(2) {
                 let x = (p[0].x + p[0].w + p[1].x) / 2;
                 self.vrule(x, c.y, c.y + c.h, self.t2, G_RULE, 0, c);
@@ -620,10 +641,15 @@ impl<'a> Lay<'a> {
         };
         match nk {
             Native::Ruled { margin: own_margin } => {
-                let (ny, _, off) = rows_in(c.h, p, 0, p);
+                // Rules from the region's top at the pitch (its top edge, a divider, a caption or the page's top band,
+                // is the first line's top). A last rule within half a pitch of the bottom edge is left out: the edge
+                // (often a divider or a frame) is that line, and a rule beside it would draw a double line with a
+                // sliver too thin to write in.
                 let (t, g) = if strong { (t3, G_STRONG) } else { (t2, G_RULE) };
-                for k in 1..=ny {
-                    self.hrule(c.x, c.x + c.w, c.y + off + k * p, t, g, 0, c);
+                let mut y = c.y + p;
+                while c.y + c.h - y >= p / 2 {
+                    self.hrule(c.x, c.x + c.w, y, t, g, 0, c);
+                    y += p;
                 }
                 // its margin: its own double line on a page-wide region, or one line asked for
                 if margin || (own_margin && c.w >= self.px(8000)) {
@@ -806,8 +832,8 @@ impl<'a> Lay<'a> {
         let cols = bpi(n, def, "cols").clamp(1, 2) as usize;
         let gap = if cols == 2 { self.px(400) } else { 0 };
         let widths = tile(c.w - gap * (cols as i32 - 1), cols);
-        let pitch = self.px(bpi(n, def, "pitch"));
-        let (nrows, pitch, off) = rows_in(c.h, pitch, bpi(n, def, "rows") as i32, self.px(500));
+        let ys = check_rows(c.y, c.h, self.px(bpi(n, def, "pitch")), bpi(n, def, "rows") as i32, self.px(500));
+        let nrows = ys.len() as i32 - 1;
         let num = bpon(n, def, "num");
         let boxk = bp(n, def, "box");
         let numw = if num { (mono_w(self.px(CAP_S), 2) + self.px(150)).max(self.px(450)) } else { 0 };
@@ -816,7 +842,8 @@ impl<'a> Lay<'a> {
         for (col, &w) in widths.iter().enumerate() {
             let cr = Rect { x, y: c.y, w, h: c.h };
             for k in 0..nrows {
-                let row = Rect { x: cr.x, y: c.y + off + k * pitch, w: cr.w, h: pitch };
+                let (top, pitch) = (ys[k as usize], ys[k as usize + 1] - ys[k as usize]);
+                let row = Rect { x: cr.x, y: top, w: cr.w, h: pitch };
                 // the rule under the row
                 self.hrule(row.x, row.x + row.w, row.y + pitch - self.t2 + self.t2 / 2, self.t2, G_RULE, 0, row);
                 let mut at = row.x + self.px(100);
@@ -1255,9 +1282,9 @@ impl<'a> Lay<'a> {
                 let (px, _) = self.text(Rect { x: inner.x + inner.w - numw, w: numw, ..inner }, page, FontFace::Fixed, CAP_M, CAP_S, G_LABEL, 2);
                 end = px;
             }
-            // dot leaders from the name to its page
+            // dot leaders from the name to its page (none with no number printed)
             let (x0, x1) = (lx + lw + self.px(150), end - self.px(150));
-            if x1 - x0 > 2 * self.t2 {
+            if numw > 0 && x1 - x0 > 2 * self.t2 {
                 self.hrule(x0, x1, base, self.t2, G_FAINT, self.t2, row);
             }
         }

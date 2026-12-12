@@ -212,30 +212,40 @@ fn names_are_baked() {
     check!(printed(&es_list).contains("enero") && printed(&en_list).contains("January"));
 }
 
-// Whole cells: a checklist's rows at their pitch with the rest split above and below; a ruled paper's lines at its
-// spacing; a graph paper's squares whole, the rest split to both sides.
+// Whole cells: a checklist's rows tile its region (the nearest whole number of rows, the last rule on the bottom
+// edge), or with a number of rows asked for start at the top (tiling it when under half a row would be left); a
+// ruled paper's lines at its spacing from the top, none within half a line of the bottom edge (review, #493: a rule
+// there drew a double line with the divider under it); a graph paper's squares whole, the rest split to both sides.
 fn whole_cells() {
     let page = "grimoire-layout 1\nroot=1\ntop=0\nside=0\nbottom=0\nn.1=";
     let v = LytVars::default();
-    // checklist, 7 mm rows: 9 of 83 px in 800, 26 px above and 27 below
+    // checklist, 7 mm rows (83 px) in 800: 9.6 rows, so 10 rows of 80 px, the last rule on the bottom edge
     let d = parse(&format!("{page}checklist\nn.1.pitch=700\n"));
-    let pitch = lyt_mm_px(700, 300.0);
     let list = lyt_draw_list(&d, &v, W, H, 300.0);
     let r = rules(&list, 119, true);
-    check!(r.len() == (H / pitch) as usize);
-    check!(r.windows(2).all(|p| p[1].0 - p[0].0 == pitch));
-    let off = r[0].0 + 2 - pitch;
-    let below = H - (r[r.len() - 1].0 + 2);
-    check!((off - below).abs() <= 1 && off >= 0);
+    check!(r.len() == 10);
+    check!(r.windows(2).all(|p| p[1].0 - p[0].0 == H / 10));
+    check!(r[0].0 + 2 == H / 10 && r[r.len() - 1].0 + 2 == H);
     // every row's box, 3.8 mm, in its row
     let boxes: Vec<Rect> = list.iter().filter_map(|p| if let LytPrim::Frame { r, gray: 68, .. } = p { Some(*r) } else { None }).collect();
     check!(boxes.len() == r.len() && boxes.iter().all(|b| b.w == lyt_mm_px(380, 300.0) && b.h == b.w));
-    // Narrow rule without a margin, filling: 12 lines 65 px apart, the first a whole line from the top
+    // three rows of 9 mm asked for: at the top, the rest white under the third
+    let d = parse(&format!("{page}checklist\nn.1.rows=3\nn.1.pitch=900\n"));
+    let r = rules(&lyt_draw_list(&d, &v, W, H, 300.0), 119, true);
+    let pitch = lyt_mm_px(900, 300.0);
+    check!(r.len() == 3 && (0..3).all(|k| r[k].0 + 2 == (k as i32 + 1) * pitch));
+    // seven rows that just do not fit at 11 mm: shrunk to tile the region, the last rule on its bottom edge
+    let d = parse(&format!("{page}checklist\nn.1.rows=7\nn.1.pitch=1100\n"));
+    let r = rules(&lyt_draw_list(&d, &v, W, H, 300.0), 119, true);
+    check!(r.len() == 7 && r[6].0 + 2 == H);
+    // Narrow rule without a margin, filling: lines 65 px apart from a whole line under the top, the last more than
+    // half a line above the bottom edge (11 of them in 800 px: a 12th would be 20 px above it)
     let d = parse(&format!("{page}paper\nn.1.kind=5\n"));
     let list = lyt_draw_list(&d, &v, W, H, 300.0);
     let r = rules(&list, 119, true);
     let p = lyt_mm_px(550, 300.0);
-    check!(r.len() == (H / p) as usize && r.windows(2).all(|q| q[1].0 - q[0].0 == p));
+    check!(r.len() == 11 && r.windows(2).all(|q| q[1].0 - q[0].0 == p));
+    check!((r[0].0 + 1 - p).abs() <= 1 && H - (r[10].0 + 1) >= p / 2);
     check!(rules(&list, 102, false).is_empty());
     // graph paper: 10 whole squares across (11 lines), 5 px over on each side
     let d = parse(&format!("{page}paper\nn.1.kind=11\n"));
@@ -554,13 +564,15 @@ fn samples_cover_every_choice() {
 }
 
 // The samples' pixels, hashed (recorded on the recording host, whose libm and fonts draw them; another host checks
-// the rules above, not these): a change to how any block draws shows here first.
+// the rules above, not these): a change to how any block draws shows here first. Samples 0 and 6 re-recorded for the
+// review's whole-cell fix (#493): a checklist's rows tile its region or start at its top, and a ruled paper's lines
+// start a line under its top with none within half a line of its bottom edge.
 const GOLDENS: [(usize, u64); 6] = [
-    (0, 0xbd9f_15ad_ea75_8761),
+    (0, 0x2d4a_b346_ed86_e301),
     (1, 0x6f2c_a3f2_f50e_42c2),
     (2, 0x23ee_81ff_8ac0_f179),
     (3, 0xd20e_9ed8_aa5d_e98c),
-    (6, 0x7c1f_f8e5_6006_e4f0),
+    (6, 0x305b_15c6_7456_23f0),
     (8, 0xe824_6ac3_0031_2643),
 ];
 fn goldens() {

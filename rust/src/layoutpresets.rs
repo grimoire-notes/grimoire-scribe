@@ -500,6 +500,7 @@ const PLANNER_INDEX: &str = concat!(
     "n.3.size=l\n",
     "n.3.text=Planner {year}\n",
     "n.4=index\n",
+    "n.4.pages=0\n",
     "n.5=tabs\n",
 );
 const PLANNER_YEAR: &str = concat!(

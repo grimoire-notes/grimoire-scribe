@@ -280,8 +280,9 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // alone. The Shader's wash, back to 2.4.0-beta.1's, draws its rows as before: no row goes back over itself.)
 // Custom layouts join the renderer fingerprint (#493): previews and cards redraw once. Every sample layout
 // (layoutdraw.rs lyt_every_drawing) is drawn and hashed after the papers, so a change to how any block draws retires
-// the pictures drawn before it (0x717f_a5b4_e22a_02f7 before).
-const K_RENDER_FINGERPRINT: u64 = 0xe632_d53a_aa1f_dd11;
+// the pictures drawn before it (0x717f_a5b4_e22a_02f7 before). Then (0xe632_d53a_aa1f_dd11 before) the review's
+// whole-cell fix: checklist rows tile their region or start at its top, ruled lines leave no sliver at a divider.
+const K_RENDER_FINGERPRINT: u64 = 0x5207_1d44_3a28_c72b;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();
