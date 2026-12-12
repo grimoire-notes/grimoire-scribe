@@ -227,9 +227,118 @@ fn classify(t: &str, bracket: bool) -> LinkTo {
     LinkTo::Title(t.to_string())
 }
 
+/// What a scan of one line looks up more than once, made the first time it is asked: where each `]]` is, where a
+/// Markdown description's `]` and a target's `)` close from each byte, Org's closing `=` and `~`, and each run of
+/// backticks with the next run as long. So a line costs about its length, whatever it holds (a line of `[` or of
+/// `=a ` as long as a note may be among them), not its length for each opening it holds.
+#[derive(Default)]
+struct Tables {
+    dbl: Option<Vec<u32>>,
+    bclose: Option<Vec<u32>>,
+    pclose: Option<Vec<u32>>,
+    org_close: [Option<Vec<u32>>; 2],
+    runs: Option<(Vec<(u32, u32)>, Vec<u32>)>,
+}
+
+/// None in the tables.
+const NO: u32 = u32::MAX;
+
+/// Org's emphasis rules (org-emphasis-regexp-components): what may come before an opening marker (besides the
+/// line's start), and after a closing one (besides its end).
+pub(crate) fn org_pre(c: u8) -> bool {
+    c.is_ascii_whitespace() || b"-('\"{".contains(&c)
+}
+pub(crate) fn org_post(c: u8) -> bool {
+    c.is_ascii_whitespace() || b"-.,:!?;'\")}\\[".contains(&c)
+}
+
+impl Tables {
+    /// The first `]]` at or after `from` (its first `]`).
+    fn dbl_from(&mut self, b: &[u8], from: usize) -> Option<usize> {
+        let v = self.dbl.get_or_insert_with(|| (0..b.len().saturating_sub(1)).filter(|&p| b[p] == b']' && b[p + 1] == b']').map(|p| p as u32).collect());
+        let k = v.partition_point(|&p| (p as usize) < from);
+        v.get(k).map(|&p| p as usize)
+    }
+
+    /// Scanning from `k` for the `]` (`close`) that closes at depth 0, `open` nesting, a backslash before ASCII
+    /// punctuation escaping it, white space ending the scan when `stop_ws`: for every byte, from the line's end back.
+    fn closes(b: &[u8], open: u8, close: u8, stop_ws: bool) -> Vec<u32> {
+        let n = b.len();
+        let mut t = vec![NO; n + 2];
+        for k in (0..n).rev() {
+            t[k] = match b[k] {
+                b'\\' if b.get(k + 1).is_some_and(|c| c.is_ascii_punctuation()) => t[(k + 2).min(n)],
+                c if c == close => k as u32,
+                c if c == open => match t[k + 1] {
+                    NO => NO,
+                    m => t[m as usize + 1],
+                },
+                c if stop_ws && c.is_ascii_whitespace() => NO,
+                _ => t[k + 1],
+            };
+        }
+        t
+    }
+
+    fn bclose(&mut self, b: &[u8], k: usize) -> Option<usize> {
+        let t = self.bclose.get_or_insert_with(|| Tables::closes(b, b'[', b']', false));
+        Some(t[k.min(b.len())]).filter(|&m| m != NO).map(|m| m as usize)
+    }
+
+    fn pclose(&mut self, b: &[u8], k: usize) -> Option<usize> {
+        let t = self.pclose.get_or_insert_with(|| Tables::closes(b, b'(', b')', true));
+        Some(t[k.min(b.len())]).filter(|&m| m != NO).map(|m| m as usize)
+    }
+
+    /// The first closing `m` (`=` or `~`) at or after `from`: one after something that is not white space, at the
+    /// line's end or before org_post.
+    fn org_close_from(&mut self, b: &[u8], m: u8, from: usize) -> Option<usize> {
+        let v = self.org_close[(m == b'~') as usize].get_or_insert_with(|| {
+            (1..b.len()).filter(|&k| b[k] == m && !b[k - 1].is_ascii_whitespace() && b.get(k + 1).is_none_or(|&c| org_post(c))).map(|k| k as u32).collect()
+        });
+        let k = v.partition_point(|&p| (p as usize) < from);
+        v.get(k).map(|&p| p as usize)
+    }
+
+    /// The run of backticks starting at `i`: the start of the next run as long, and that run's length. None when
+    /// none closes it (or `i` starts no run).
+    fn run_closed(&mut self, b: &[u8], i: usize) -> Option<usize> {
+        let (runs, next) = self.runs.get_or_insert_with(|| {
+            let mut runs: Vec<(u32, u32)> = Vec::new();
+            let mut k = 0;
+            while k < b.len() {
+                if b[k] == b'`' {
+                    let n = b[k..].iter().take_while(|&&c| c == b'`').count();
+                    runs.push((k as u32, n as u32));
+                    k += n;
+                } else {
+                    k += 1;
+                }
+            }
+            let mut next = vec![NO; runs.len()];
+            let mut last = std::collections::HashMap::new();
+            for k in (0..runs.len()).rev() {
+                if let Some(&j) = last.get(&runs[k].1) {
+                    next[k] = j;
+                }
+                last.insert(runs[k].1, k as u32);
+            }
+            (runs, next)
+        });
+        let r = runs.partition_point(|&(p, _)| (p as usize) < i);
+        if runs.get(r).is_none_or(|&(p, _)| p as usize != i) {
+            return None;
+        }
+        match next[r] {
+            NO => None,
+            j => Some((runs[j as usize].0 + runs[j as usize].1) as usize),
+        }
+    }
+}
+
 /// A bracket link starting at `i` (`[[`): its end, its target's bytes and its description's. `escapes`: Org's, where
 /// an odd run of backslashes before a bracket makes it part of the target; a wiki link's target holds no bracket.
-fn bracket_at(b: &[u8], i: usize, escapes: bool) -> Option<(usize, (usize, usize), Option<(usize, usize)>)> {
+fn bracket_at(b: &[u8], i: usize, escapes: bool, t: &mut Tables) -> Option<(usize, (usize, usize), Option<(usize, usize)>)> {
     if b.get(i) != Some(&b'[') || b.get(i + 1) != Some(&b'[') {
         return None;
     }
@@ -254,7 +363,7 @@ fn bracket_at(b: &[u8], i: usize, escapes: bool) -> Option<(usize, (usize, usize
         b'[' => {
             // (the description: at least one byte, up to the first `]]` after it)
             let d0 = j + 2;
-            let d1 = (d0 + 1..b.len().saturating_sub(1)).find(|&p| b[p] == b']' && b[p + 1] == b']')?;
+            let d1 = t.dbl_from(b, d0 + 1)?;
             Some((d1 + 2, (t0, j), Some((d0, d1))))
         }
         _ => None,
@@ -264,49 +373,16 @@ fn bracket_at(b: &[u8], i: usize, escapes: bool) -> Option<(usize, (usize, usize
 /// A Markdown inline link starting at `i` (`[`): its end, its target's bytes and its description's (None when
 /// empty). The description holds balanced brackets and backslash escapes; the target no white space, balanced
 /// parentheses.
-fn md_inline_at(b: &[u8], i: usize) -> Option<(usize, (usize, usize), Option<(usize, usize)>)> {
+fn md_inline_at(b: &[u8], i: usize, t: &mut Tables) -> Option<(usize, (usize, usize), Option<(usize, usize)>)> {
     if b.get(i) != Some(&b'[') {
         return None;
     }
-    let mut j = i + 1;
-    let mut depth = 0;
-    loop {
-        match *b.get(j)? {
-            b'\\' if b.get(j + 1).is_some_and(|c| c.is_ascii_punctuation()) => j += 2,
-            b'[' => {
-                depth += 1;
-                j += 1;
-            }
-            b']' if depth == 0 => break,
-            b']' => {
-                depth -= 1;
-                j += 1;
-            }
-            _ => j += 1,
-        }
-    }
+    let j = t.bclose(b, i + 1)?;
     if b.get(j + 1) != Some(&b'(') {
         return None;
     }
     let t0 = j + 2;
-    let mut k = t0;
-    let mut paren = 0;
-    loop {
-        match *b.get(k)? {
-            b'\\' if b.get(k + 1).is_some_and(|c| c.is_ascii_punctuation()) => k += 2,
-            b'(' => {
-                paren += 1;
-                k += 1;
-            }
-            b')' if paren == 0 => break,
-            b')' => {
-                paren -= 1;
-                k += 1;
-            }
-            c if c.is_ascii_whitespace() => return None,
-            _ => k += 1,
-        }
-    }
+    let k = t.pclose(b, t0)?;
     if k == t0 {
         return None;
     }
@@ -315,42 +391,29 @@ fn md_inline_at(b: &[u8], i: usize) -> Option<(usize, (usize, usize), Option<(us
 }
 
 /// Org's verbatim or code span (`=..=`, `~..~`) starting at `i`: its end. As Org's emphasis rules have it: the
-/// marker at the line's start or after white space or one of `-('"{`, not followed by white space; the closing marker
-/// after something that is not white space, at the line's end or before white space or one of `-.,:!?;'")}\[`.
-fn org_code_at(b: &[u8], i: usize) -> Option<usize> {
+/// marker at the line's start or after org_pre, not followed by white space; the closing marker after something that
+/// is not white space, at the line's end or before org_post.
+fn org_code_at(b: &[u8], i: usize, t: &mut Tables) -> Option<usize> {
     let m = *b.get(i)?;
     if m != b'=' && m != b'~' {
         return None;
     }
-    if i > 0 && !(b[i - 1].is_ascii_whitespace() || b"-('\"{".contains(&b[i - 1])) {
+    if i > 0 && !org_pre(b[i - 1]) {
         return None;
     }
     if b.get(i + 1).is_none_or(|c| c.is_ascii_whitespace()) {
         return None;
     }
-    (i + 2..b.len()).find(|&k| b[k] == m && !b[k - 1].is_ascii_whitespace() && b.get(k + 1).is_none_or(|&c| c.is_ascii_whitespace() || b"-.,:!?;'\")}\\[".contains(&c))).map(|k| k + 1)
+    t.org_close_from(b, m, i + 2).map(|k| k + 1)
 }
 
 /// A Markdown code span starting at `i` (a run of backticks): its end, at the next run of as many. A run with none
 /// after it is no span (None: its backticks are plain text).
-fn md_code_at(b: &[u8], i: usize) -> Option<usize> {
+fn md_code_at(b: &[u8], i: usize, t: &mut Tables) -> Option<usize> {
     if b.get(i) != Some(&b'`') || (i > 0 && b[i - 1] == b'`') {
         return None;
     }
-    let n = b[i..].iter().take_while(|&&c| c == b'`').count();
-    let mut k = i + n;
-    while k < b.len() {
-        if b[k] == b'`' {
-            let r = b[k..].iter().take_while(|&&c| c == b'`').count();
-            if r == n {
-                return Some(k + r);
-            }
-            k += r;
-        } else {
-            k += 1;
-        }
-    }
-    None
+    t.run_closed(b, i)
 }
 
 /// A bare web address starting at `i` (`http://`, `https://` or `mailto:`, not inside a word): its end, before white
@@ -364,10 +427,16 @@ fn bare_at(line: &str, i: usize) -> Option<usize> {
         return None;
     }
     let mut e = i + rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '[' | ']')).unwrap_or(rest.len());
-    loop {
+    // (the parentheses counted once, and as the end comes back)
+    let (mut open, mut close) = (0usize, 0usize);
+    for &c in &b[i..e] {
+        open += (c == b'(') as usize;
+        close += (c == b')') as usize;
+    }
+    while e > i {
         let last = b[e - 1];
-        let unbalanced = || b[i..e].iter().filter(|&&c| c == b')').count() > b[i..e].iter().filter(|&&c| c == b'(').count();
-        if matches!(last, b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'' | b'"') || (last == b')' && unbalanced()) {
+        if matches!(last, b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'' | b'"') || (last == b')' && close > open) {
+            close -= (last == b')') as usize;
             e -= 1;
         } else {
             break;
@@ -377,16 +446,18 @@ fn bare_at(line: &str, i: usize) -> Option<usize> {
 }
 
 /// The links of one paragraph (no '\n'), left to right, not overlapping, none inside a code span
-/// (Org =..= and ~..~, Md backticks). The caller skips paragraphs inside code blocks.
+/// (Org =..= and ~..~, Md backticks). The caller skips paragraphs inside code blocks. About as long as the line to
+/// find (Tables).
 pub fn links_in_line(line: &str, d: Dialect) -> Vec<NoteLink> {
     let b = line.as_bytes();
     let org = d == Dialect::Org;
     let mut out = Vec::new();
+    let mut t = Tables::default();
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
         if c == b'[' {
-            let found = bracket_at(b, i, org).map(|f| (f, true)).or_else(|| if org { None } else { md_inline_at(b, i).filter(|_| i == 0 || b[i - 1] != b'!').map(|f| (f, false)) });
+            let found = bracket_at(b, i, org, &mut t).map(|f| (f, true)).or_else(|| if org || (i > 0 && b[i - 1] == b'!') { None } else { md_inline_at(b, i, &mut t).map(|f| (f, false)) });
             if let Some(((end, (t0, t1), desc), bracket)) = found {
                 let raw = &line[t0..t1];
                 let to = if org { classify(&org_link_unescape(raw), true) } else { classify(raw, bracket) };
@@ -395,7 +466,7 @@ pub fn links_in_line(line: &str, d: Dialect) -> Vec<NoteLink> {
                 continue;
             }
         }
-        let code = if org { org_code_at(b, i) } else { md_code_at(b, i) };
+        let code = if org { org_code_at(b, i, &mut t) } else { md_code_at(b, i, &mut t) };
         if let Some(end) = code {
             i = end;
             continue;
@@ -409,7 +480,7 @@ pub fn links_in_line(line: &str, d: Dialect) -> Vec<NoteLink> {
             i += b[i..].iter().take_while(|&&c| c == b'`').count();
             continue;
         }
-        if let Some(end) = bare_at(line, i).filter(|_| matches!(c, b'h' | b'm')) {
+        if let Some(end) = matches!(c, b'h' | b'm').then(|| bare_at(line, i)).flatten() {
             out.push(NoteLink { start: i, end, target: (i, end), desc: None, to: LinkTo::Web(line[i..end].to_string()) });
             i = end;
             continue;
@@ -732,6 +803,20 @@ mod tests {
                     assert_eq!(l.desc.map(|r| part(&line, r)), Some("The note"), "{line}");
                 }
             }
+        }
+    }
+
+    // A line as long as a text may be, full of openings nothing closes (brackets, parentheses, verbatim and code
+    // markers, backtick runs), is read in about its length: each opening finds its closing one with a search.
+    #[test]
+    fn lines_of_unclosed_openings_read_in_bounded_time() {
+        let n = crate::textedit::TEXT_MAX;
+        for (unit, d) in [("[", Org), ("[", Md), ("[[a", Org), ("[[a][", Org), ("[a](", Md), ("[a](b ", Md), ("=a ", Org), ("~a ", Org), ("`", Md), ("``a ", Md), ("(", Md), ("https://a.b/(", Md)] {
+            let line = unit.repeat(n / unit.len());
+            let t = std::time::Instant::now();
+            let links = links_in_line(&line, d);
+            assert!(t.elapsed().as_secs() < 5, "{unit:?} {d:?}: {:?}", t.elapsed());
+            assert!(links.len() <= line.len());
         }
     }
 }

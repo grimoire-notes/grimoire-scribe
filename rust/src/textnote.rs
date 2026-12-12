@@ -1,10 +1,20 @@
-//! The text note screen (Rust only, issue #405, Phase 0): a plain `.md` or `.txt` file typed and read on the Kindle.
+//! The text note screen (Rust only, issue #405, Phase 0; Org and links, #492): a plain `.md`, `.txt` or `.org` file
+//! typed and read on the Kindle.
 //! Files opens one (a text file's row), and its header's New text note makes one in Grimoire's own `notes` folder
 //! (never the Kindle's documents folder, which the Kindle's own reader lists). The file stays plain text: the screen
 //! styles each line as basic markdown as it is typed (notemd.rs), headings larger in the bold face, list items with
 //! a hanging indent, tasks with a box a tap checks, `**bold**` in the bold face, `code` and code fences in the fixed
 //! face (nothing in a fence read as markdown), a rule (`---`, `* * *`) drawn as a line, the markers kept on screen in
-//! a lighter gray so what the caret edits is what is seen. The text and its layout are textedit.rs's.
+//! a lighter gray so what the caret edits is what is seen. The text and its layout are textedit.rs's. An `.org` file
+//! is read as Org instead (orgline.rs: headings, `#+title:`, blocks, drawers, tables, TODO keywords, Org's
+//! emphasis), and opens read only when a save would change its bytes (textview.rs's textdoc_open: not UTF-8, a
+//! control character such as a form feed, mixed line endings), saying so.
+//! - Links (notelink.rs, docs/GRIMACS.md section 3): what a link shows is drawn underlined, its target collapsed
+//!   while the caret is away from its paragraph. A finger's tap on one follows it (a pen's places the caret): a
+//!   notebook's page (`grimoire:n:..`) opens in the notebook; a note (`id:`, `roam:`, `[[Title]]`) opens in Grimacs;
+//!   a file (`file:`, a Markdown relative link) opens in Grimacs only from a note inside Grimoire's `notes` folder
+//!   and only to a note inside it; a web link opens on a computer (Grimoire on the Kindle says so). The note is
+//!   saved first.
 //!
 //! - Typing: a paired keyboard types straight into the note (its key hook in app.rs comes before every keyboard and
 //!   shortcut): the characters, Enter a line break (carrying a list's marker on, outside a code fence), Tab four
@@ -42,12 +52,14 @@
 //!   Grimacs's buffers share; this screen holds one, with its file, its header, its keyboard and its saving.
 
 use crate::fsview::StoragePath;
+use crate::notelink::{link_at, link_target, LinkTo};
 use crate::prelude::*;
 use crate::textedit::{EditKind, History, Sel, TextBuf, TEXT_MAX};
 use crate::textview::{
-    dialect_of, edit_key_of, textdoc_apply, textdoc_bytes, textdoc_line_done, textdoc_seek, textdoc_toggle_box, textview_boxes, textview_caret_line,
-    textview_forget, textview_line, textview_line_parts, textview_lines, textview_page, textview_paint, textview_place, textview_settle_arm,
-    textview_settle_due, textview_shown, textview_sync, Did, EditKey, Seek, TextDoc,
+    dialect_of, edit_key_of, textdoc_apply, textdoc_bytes, textdoc_line_done, textdoc_open, textdoc_seek, textdoc_toggle_box, textview_boxes,
+    textview_caret_line, textview_forget, textview_hit, textview_line, textview_line_looks, textview_line_parts, textview_line_shown, textview_lines,
+    textview_links, textview_page, textview_paint, textview_place, textview_settle_arm, textview_settle_due, textview_shown, textview_sync, Dialect, Did,
+    EditKey, ReadOnlyWhy, Seek, TextDoc, ViewHit,
 };
 
 // Hit ids.
@@ -144,21 +156,36 @@ pub fn textnote_open(a: &mut App, path: &str, folder: Option<StoragePath>, bytes
         app_toast(a, tr("File too large to open."), 3000);
         return false;
     }
-    let (text, utf8) = match std::str::from_utf8(bytes) {
-        Ok(t) => (t.to_string(), true),
-        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), false),
-    };
-    let crlf = text.contains("\r\n");
-    let text = if crlf { text.replace("\r\n", "\n") } else { text };
     let name = path.rsplit('/').next().unwrap_or(path).to_string();
-    let readonly = !writable || !utf8;
-    let mut buf = TextBuf::new(&text);
-    buf.set_journal(!readonly);
-    let doc = TextDoc { buf, dialect: dialect_of(&name), readonly, crlf, ..Default::default() };
+    let dialect = dialect_of(&name);
+    let (doc, why) = if dialect == Dialect::Org {
+        // (an Org file: writable only when a save would write its bytes back as they are)
+        let Some(opened) = textdoc_open(bytes, dialect, writable) else { return false };
+        opened
+    } else {
+        let (text, utf8) = match std::str::from_utf8(bytes) {
+            Ok(t) => (t.to_string(), true),
+            Err(_) => (String::from_utf8_lossy(bytes).into_owned(), false),
+        };
+        let crlf = text.contains("\r\n");
+        let text = if crlf { text.replace("\r\n", "\n") } else { text };
+        let readonly = !writable || !utf8;
+        let mut buf = TextBuf::new(&text);
+        buf.set_journal(!readonly);
+        (TextDoc { buf, dialect, readonly, crlf, ..Default::default() }, ReadOnlyWhy::No)
+    };
     let s = st(a);
     *s = TextNoteState { open: true, path: path.to_string(), folder, name, fresh, doc, ..Default::default() };
-    qlog!("text note: opened (%d bytes%s%s)", bytes.len() as i32, if s.doc.readonly { ", read only" } else { "" }, if crlf { ", CR LF" } else { "" });
+    qlog!("text note: opened (%d bytes%s%s)", bytes.len() as i32, if s.doc.readonly { ", read only" } else { "" }, if s.doc.crlf { ", CR LF" } else { "" });
+    let told = matches!(why, ReadOnlyWhy::NotUtf8 | ReadOnlyWhy::Controls | ReadOnlyWhy::MixedEndings).then(|| s.name.clone());
     app_switch(a, ScreenId::Text);
+    if let Some(name) = told {
+        // TRANSLATORS: a toast when an Org file (.org) tapped in Files opens read only because saving it would change
+        // its bytes (it is not UTF-8, holds a control character such as a form feed, or mixes line endings): %s is the
+        // file's name. One line of about 1500 px at 44 px, or two.
+        let msg = cformat!(tr("%s opened read only: saving would change it."), name.as_str());
+        app_toast(a, &msg, 4000);
+    }
     true
 }
 
@@ -644,6 +671,108 @@ fn toggle_box(a: &mut App, ps: usize) {
     paint(a, false, false);
 }
 
+/// Where a `file:` link (or a Markdown relative link) in the note at `note_path` goes, as grimacs_open_target takes
+/// it (`file:<path relative to notes>[::search]`): only from a note inside `notes` (Grimoire's notes folder,
+/// roam_dir()), its path read from the note's own folder there (roam_resolve_rel: never out of `notes`, never an
+/// absolute path or `~`). None for anything else.
+pub(crate) fn note_file_target(note_path: &str, notes: &str, path: &str, search: Option<&str>) -> Option<String> {
+    let rel = note_path.strip_prefix(notes.trim_end_matches('/'))?.strip_prefix('/').filter(|r| !r.is_empty() && !r.ends_with('/'))?;
+    let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    let r = crate::roam::roam_resolve_rel(dir, path)?;
+    Some(match search {
+        Some(s) => format!("file:{r}::{s}"),
+        None => format!("file:{r}"),
+    })
+}
+
+/// A finger's tap on the link that starts at byte `at`: followed, the note saved first (one that could not be saved
+/// stays, saying so). A notebook's page opens in the notebook; a note (id:, roam:, a title) and a file inside the
+/// notes folder open in Grimacs; a web link opens on a computer, where Grimoire can (on the Kindle a toast says
+/// so). A link that goes nowhere is told.
+fn follow_link(a: &mut App, at: usize) {
+    let s = st(a);
+    let Some(l) = link_at(s.doc.buf.text(), at, s.doc.dialect) else { return };
+    let (path, folder) = (s.path.clone(), s.folder.clone());
+    // (where it goes, decided before anything is saved: a link that goes nowhere saves nothing)
+    enum Go {
+        Page(String, u32),
+        Grimacs(String),
+        Web(String),
+        Nowhere,
+        Computer,
+    }
+    let go = match &l.to {
+        LinkTo::Page(nb, pid) => {
+            let here = crate::nav::nav_target_state(&format!("n:{nb}:p{pid}")).is_some_and(|t| matches!(t, crate::nav::NavTarget::Here(..)));
+            if here {
+                Go::Page(nb.clone(), *pid)
+            } else {
+                // TRANSLATORS: a toast when a link in a text note goes to a notebook's page that is gone (deleted). One
+                // line of about 1500 px at 44 px.
+                app_toast(a, tr("Notebook or page no longer exists."), 3000);
+                return;
+            }
+        }
+        LinkTo::Node(_) | LinkTo::Title(_) => Go::Grimacs(link_target(&l.to)),
+        LinkTo::File(p, search) => match note_file_target(&path, &crate::roam::roam_dir(), p, search.as_deref()) {
+            Some(t) => Go::Grimacs(t),
+            None => Go::Nowhere,
+        },
+        LinkTo::Web(u) => {
+            let lower = u.to_ascii_lowercase();
+            if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
+                Go::Nowhere
+            } else if sys_opens_links() {
+                Go::Web(u.clone())
+            } else {
+                Go::Computer
+            }
+        }
+    };
+    match go {
+        Go::Nowhere => {
+            qlog!("text note: a link goes nowhere");
+            // TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
+            // folder, a note that is not there). One line of about 1000 px at 44 px.
+            app_toast(a, tr("Couldn't open that note."), 3000);
+        }
+        Go::Computer => {
+            // TRANSLATORS: a toast when a web link is tapped in a text note on the Kindle, which opens no web pages:
+            // Grimoire on a computer opens them. One line of about 1300 px at 44 px.
+            app_toast(a, tr("Web links open on your computer."), 3000);
+        }
+        Go::Web(u) => {
+            if !sys_open_link(&u) {
+                qlog!("text note: a web link did not open");
+            }
+        }
+        Go::Page(nb, pid) => {
+            if save_first(a) {
+                crate::editor::editor_open_notebook_at(a, &nb, pid, false);
+            }
+        }
+        Go::Grimacs(target) => {
+            if save_first(a) && !crate::grimacs::grimacs_open_target(a, &target, crate::grimacs::GrimacsFrom::Files(folder)) {
+                // TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
+                // folder, a note that is not there). One line of about 1000 px at 44 px.
+                app_toast(a, tr("Couldn't open that note."), 3000);
+            }
+        }
+    }
+}
+
+/// The note written before a link takes Grimoire elsewhere: true when nothing is left unwritten; false, with a
+/// toast, when it could not be.
+fn save_first(a: &mut App) -> bool {
+    if textnote_save_now(a) {
+        return true;
+    }
+    // TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
+    // about 1000 px at 44 px.
+    app_toast(a, tr("Couldn't save note."), 4000);
+    false
+}
+
 pub fn textnote_event(a: &mut App, ev: &InEvent) {
     let phase = app_pointer_phase(ev);
     if phase < 0 || !st(a).open {
@@ -741,8 +870,13 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
                 if textview_page(&mut st(a).doc, dy < 0.0, false) {
                     paint(a, false, false);
                 }
-            } else if !p.moved && textview_place(&mut st(a).doc, p.x0, p.y0, false) {
-                paint(a, false, false);
+            } else if !p.moved {
+                // (a finger's tap on a link follows it; a pen's, as anywhere, puts the caret there)
+                if let ViewHit::Link(at) = textview_hit(&st(a).doc, p.x0 as i32, p.y0 as i32) {
+                    follow_link(a, at);
+                } else if textview_place(&mut st(a).doc, p.x0, p.y0, false) {
+                    paint(a, false, false);
+                }
             }
         }
         _ => st(a).drag = Drag::None,
@@ -807,9 +941,12 @@ pub fn textnote_tick(a: &mut App, now: u32) {
 /// selection, line (the caret's visual line), lines, first (the first line shown), rows (lines shown), body (where
 /// the lines are drawn, `x y w h`), hold (the code of the key held down that repeats, 0 for none), undo and redo
 /// (the steps each can take now), find (the find line up) and find.count (the match selected, its number and how
-/// many: `2/5`, `0/0` for none), line.N.text and line.N.style (`plain`, `h1` to `h6`, `item`, `task`, `done`,
-/// `rule`, `fence`, `code`), line.N.bold and line.N.code (its bold parts and its code parts, each joined by `|`).
-/// The layout's values are textview.rs's accessors.
+/// many: `2/5`, `0/0` for none), links (the links' parts on screen: a wrapped link counts once for each line),
+/// line.N.text, line.N.shown (as drawn: a collapsed link target as its scheme and an ellipsis) and line.N.style
+/// (`plain`, `h1` to `h8`, `item`, `task`, `done`, `partial`, `rule`, `fence`, `code`, `title`, `keyword`, `drawer`,
+/// `comment`, `table`: textview.rs's ViewLine.style), line.N.bold, line.N.code, line.N.links (what its paragraph's
+/// links show), line.N.todo (its TODO and DONE keywords), line.N.underline and line.N.strike (each its parts joined
+/// by `|`). The layout's values are textview.rs's accessors.
 pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     let Some(s) = a.tn.as_deref_mut() else { return -1 };
     let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
@@ -842,6 +979,7 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
         "find" => (s.find as i32).to_string(),
         "find.count" => format!("{}/{}", s.find_count.0, s.find_count.1),
         "body" => format!("{} {} {} {}", d.view.body.x, d.view.body.y, d.view.body.w, d.view.body.h),
+        "links" => textview_links(d).len().to_string(),
         _ => {
             let Some(rest) = key.strip_prefix("line.") else { return -1 };
             let (n, what) = rest.split_once('.').unwrap_or((rest, ""));
@@ -850,8 +988,13 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
                 None => String::new(),
                 Some(l) => match what {
                     "text" => esc(&text[l.start..l.end]),
+                    "shown" => esc(&textview_line_shown(d, g).unwrap_or_default()),
                     "style" => l.style.to_string(),
                     "bold" | "code" => textview_line_parts(d, g, what == "code").iter().map(|&(a, b)| &text[a..b]).collect::<Vec<_>>().join("|"),
+                    "links" | "todo" | "underline" | "strike" => {
+                        let look = if what == "links" { "link" } else { what };
+                        esc(&textview_line_looks(d, g, look).iter().map(|&(a, b)| &text[a..b]).collect::<Vec<_>>().join("|"))
+                    }
                     _ => return -1,
                 },
             }
@@ -862,8 +1005,8 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
 }
 
 /// Where the runner's `tap text NAME` taps (docs/SIM.md): `back`, `keyboard` (the header's), `line.N` (visual line
-/// N's start, while shown) and `line.N.end` (past its end), `box.N` (the Nth task box shown, from 1). None for a
-/// control not on the screen now.
+/// N's start, while shown) and `line.N.end` (past its end), `box.N` (the Nth task box shown, from 1), `link.N` (the
+/// Nth link's part shown, from 1: a wrapped link has one for each line). None for a control not on the screen now.
 pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     let s = a.tn.as_deref().filter(|s| s.open)?;
     let mid = |r: Rect| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
@@ -879,6 +1022,10 @@ pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
         let k: usize = k.parse().ok()?;
         return textview_boxes(&s.doc).get(k.checked_sub(1)?).map(|(r, _)| mid(*r));
     }
+    if let Some(k) = name.strip_prefix("link.") {
+        let k: usize = k.parse().ok()?;
+        return textview_links(&s.doc).get(k.checked_sub(1)?).map(|(r, _)| mid(*r));
+    }
     let rest = name.strip_prefix("line.")?;
     let (n, end) = match rest.strip_suffix(".end") {
         Some(n) => (n, true),
@@ -888,4 +1035,40 @@ pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     let row = textview_line(&s.doc, g)?.row?;
     let y = (row.y + row.h / 2) as f32;
     Some((if end { (row.x + row.w - ui_px(4.0)) as f32 } else { row.x as f32 }, y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A `file:` link (or a Markdown relative link) goes to a note only from a note inside the notes folder, read from
+    // that note's own folder there, never out of it, never to an absolute path or a home folder's.
+    #[test]
+    fn a_file_link_goes_only_from_and_to_the_notes_folder() {
+        let notes = "/mnt/us/grimoire/notes";
+        let t = |note: &str, path: &str, search: Option<&str>| note_file_target(note, notes, path, search);
+        // inside: from the top and from a folder, `..` folded, a search kept
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "b.org", None).as_deref(), Some("file:b.org"));
+        assert_eq!(t("/mnt/us/grimoire/notes/physics/waves.org", "sound.org", Some("*Pitch")).as_deref(), Some("file:physics/sound.org::*Pitch"));
+        assert_eq!(t("/mnt/us/grimoire/notes/physics/waves.org", "../todo.md", None).as_deref(), Some("file:todo.md"));
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "./sub/c.org", None).as_deref(), Some("file:sub/c.org"));
+        assert_eq!(t("/mnt/us/grimoire/notes/", "b.org", None), None);
+        // the notes folder named with its slash
+        assert_eq!(note_file_target("/n/notes/a.md", "/n/notes/", "b.md", None).as_deref(), Some("file:b.md"));
+        // a note outside the notes folder: nowhere, whatever the link
+        assert_eq!(t("/mnt/us/documents/a.org", "b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes-old/a.org", "b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/a.org", "notes/b.org", None), None);
+        // `..` leaving the notes folder
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "../secret.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/x/a.org", "../../b.org", None), None);
+        // absolute, a home folder's, a scheme, a backslash
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "/etc/passwd", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "/mnt/us/grimoire/notes/b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "~/b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "C:/b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "sub\\b.org", None), None);
+        // not a note: no
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "picture.png", None), None);
+    }
 }
