@@ -5874,6 +5874,18 @@ pub fn editor_picture_made(a: &mut App) {
     }
 }
 
+/// Notebook `nb` at page `pid` (0: where it was left), opened for Grimacs: Back with nothing before it returns to
+/// Grimacs (grimacs_resume; #492, L4 fills it). False when it did not open.
+pub fn editor_open_from_grimacs(a: &mut App, nb: &str, pid: u32) -> bool {
+    editor_open_notebook_at(a, nb, pid, false);
+    a.scr == ScreenId::Editor && a.ed.as_deref().is_some_and(|s| s.open && s.nb.id.as_bytes() == nb.as_bytes())
+}
+
+/// Back from Grimacs to the page it was opened from, as it was left (#492; L4 fills it).
+pub fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32) {
+    editor_open_notebook_at(a, nb, pid, false);
+}
+
 pub fn editor_save_now(a: &mut App) -> bool {
     pixel_keep(a);
     save_page(a)
@@ -12938,6 +12950,20 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             gray_ink_toggle(a);
             return true;
         }
+        // Grimacs (#492): the page written, then Grimacs opened from it (its Back comes back to the page)
+        SHORTCUT_GRIMACS => {
+            let (nb, pid) = (ed(a).nb.id, ed(a).open_pid());
+            editor_save_now(a);
+            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Page { nb, pid });
+            return true;
+        }
+        // Capture note (#492): the page written, then a new note of Grimacs's that links back to it
+        SHORTCUT_CAPTURE_NOTE => {
+            let (nb, pid) = (ed(a).nb.id, ed(a).open_pid());
+            editor_save_now(a);
+            crate::grimacs::grimacs_capture_page(a, nb.as_str(), pid);
+            return true;
+        }
         _=>{}
     }
     if (SHORTCUT_INVERT..=SHORTCUT_UPDATE_CHANNEL).contains(&action) {
@@ -16001,8 +16027,9 @@ pub fn editor_tick(a: &mut App, now: u32) {
     let s = ed(a);
     if s.open && drained && s.owner == Owner::None && !s.pinching && s.lm.state == LmState::Off && !s.find.open {
         // (one cache's work a tick: the Graph of all notebooks' index waits for backlinks.ini's check)
-        if !backlinks_step() {
-            libindex_step();
+        // (and, when both have nothing to do, the notes' node index, #492)
+        if !backlinks_step() && !libindex_step() {
+            crate::roam::roam_step();
         }
     }
     let s = ed_ref(a);

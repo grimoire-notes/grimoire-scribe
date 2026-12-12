@@ -814,6 +814,18 @@ fn home_apps(s: &Settings) -> Vec<HomeApp> {
     home_apps_of(s, &crate::apppkg::app_package_list())
 }
 
+/// The All apps page's launchers: the home row's (home_apps), then Grimacs last (#492, arg 4; its icon the
+/// banner's "G").
+fn apps_page_apps(s: &Settings) -> Vec<HomeApp> {
+    let mut apps = home_apps(s);
+    let px = crate::globalui::gui_app_icon_side().clamp(1, u16::MAX as i32) as u16;
+    let icon = AppIcon { glyph: IconKind::Keyboard, image: Some(crate::grimacsdash::grimacs_icon(px)) };
+    // TRANSLATORS: (the All apps page's launcher, under its square, about 300 px at 36 px) Grimacs, the notes'
+    // editor. Grimacs is its name: keep it as it is.
+    apps.push(HomeApp { icon, label: tr("Grimacs").to_string(), arg: 4 });
+    apps
+}
+
 /// `home_apps` over the installed packages given (app_package_list(): in name order, and the index a
 /// package launcher's arg names).
 fn home_apps_of(s: &Settings, installed: &[crate::widgetpkg::WidgetInstall]) -> Vec<HomeApp> {
@@ -7958,6 +7970,12 @@ fn home_app(a: &mut App, app: i32) {
             share_open(a);
             lib(a).apps_return = from_apps;
         }
+        4 => {
+            // Grimacs (#492): a screen of its own, its Back returning to the All apps page when it was opened from it
+            lib(a).modal = Modal::None;
+            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Apps);
+            lib(a).apps_return = from_apps;
+        }
         3 => {
             // The Package Store is a Library sheet of its own: it opens without the Settings stack.
             library_app_used(a, 3);
@@ -8014,7 +8032,7 @@ fn apps_page_square(aw: i32, ah: i32, local: i32) -> Rect {
 /// sidebar.
 fn draw_apps(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
-    let apps = home_apps(&a.settings);
+    let apps = apps_page_apps(&a.settings);
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
@@ -11488,6 +11506,8 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         SHORTCUT_HOME => library_home(a),
         // (2.4, no default key: Files' New text note, from the Library too)
         SHORTCUT_NEW_NOTE => return library_new_note(a),
+        // (Grimacs, #492, no default key)
+        SHORTCUT_GRIMACS => crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Library),
         // Left and Right: the list's previous and next screen, as its arrows (while there is one).
         SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE => {
             let want = if action == SHORTCUT_NEXT_PAGE { H_NEXT } else { H_PREV };
@@ -11862,12 +11882,20 @@ fn graph_tick(a: &mut App, now: u32) {
     });
     // The caches the Graph reads, kept on quiet ticks as the editor keeps them (no notebook may have been
     // opened since Grimoire started: the index's first check runs here then).
-    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !backlinks_step() {
-        libindex_step();
+    // (and, when both have nothing to do, the notes' node index, #492)
+    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !backlinks_step() && !libindex_step() {
+        crate::roam::roam_step();
     }
     if lib(a).map.needs_redraw {
         redraw(a, RefreshMode::Ui);
     }
+}
+
+/// The Graph of all notebooks with node `id`'s dot picked; its Back returns to Grimacs (#492; L5 fills it). False
+/// when it did not open.
+pub fn library_graph_from_grimacs(a: &mut App, id: &str) -> bool {
+    let _ = (a, id);
+    false
 }
 
 /// A notebook the Graph opened is closing back to it (editor.rs: Back with nothing before it, or the Library
@@ -13286,7 +13314,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 } else {
                     // (arg 2, Settings, has no launcher since #319; it keeps its name, so a check that the row
                     // has no `app.settings` sees one that came back)
-                    name.push_str(["files", "share", "settings", "store", "", "", "whats-new", "about"].get(hit.arg as usize).copied().unwrap_or(""));
+                    name.push_str(["files", "share", "settings", "store", "grimacs", "", "whats-new", "about"].get(hit.arg as usize).copied().unwrap_or(""));
                 }
             }
             if matches!(hit.id, H_GESTURE_GROUP | H_BUTTON_GROUP) {
@@ -13885,13 +13913,31 @@ mod tests {
             act(&mut a, &Hit { id: H_APPS, ..Default::default() });
             assert_eq!(lib(&mut a).modal, Modal::Apps);
             let page = launchers(&mut a);
-            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 6, 7], "{w}x{h}: the three, then What's new and About");
+            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4, 6, 7], "{w}x{h}: the three, Grimacs, then What's new and About");
             assert_eq!(page[..3].iter().map(|l| l.1.x).collect::<Vec<_>>(), row.iter().map(|l| l.1.x).collect::<Vec<_>>());
             close_modal(&mut a);
         }
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The All apps page (#492): the home row's launchers in their order, then Grimacs last, its icon the banner's
+    // "G" at the launcher's icon side; the home row itself has no Grimacs.
+    #[test]
+    fn the_apps_page_lists_the_home_row_then_grimacs_last() {
+        let mut st = Settings::default();
+        settings_default(&mut st);
+        st.recent_apps.set("share,files");
+        let row: Vec<i32> = home_apps(&st).iter().map(|a| a.arg).collect();
+        let page = apps_page_apps(&st);
+        assert_eq!(page.len(), row.len() + 1);
+        assert_eq!(page[..row.len()].iter().map(|a| a.arg).collect::<Vec<_>>(), row);
+        let last = page.last().unwrap();
+        assert_eq!((last.arg, last.label.as_str(), last.icon.glyph), (4, "Grimacs", IconKind::Keyboard));
+        let side = crate::globalui::gui_app_icon_side() as u16;
+        assert!(last.icon.image.as_ref().is_some_and(|i| i.w == side && i.h == side));
+        assert!(!row.contains(&4));
     }
 
     // The home's header (#332): no bat and nothing that opens What's new, at the top level as in a folder, in Gothic
