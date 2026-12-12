@@ -8855,3 +8855,306 @@ msgstr ""
 #: rust/src/plannersheet.rs
 msgid "New planner"
 msgstr ""
+
+#. TRANSLATORS: the names of the layouts Grimoire comes with, under each one's picture on the Custom layout
+#. sheet's Start from page and in the New planner sheet's page choosers (about 230 px at 31 px, two lines at most).
+#. "Cornell+" is Cornell notes with more; "Time-block day" plans a day in blocks of time; a week spread is a week
+#. on one half of a page turned sideways and notes on the other. The "Planner ..." ones are made for a planner's
+#. index, year, month, week, day and notes pages.
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Daily"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Time-block day"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week + notes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Year at a glance"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Cornell+"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Meeting"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Habits"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Project"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Priorities"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Kanban"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Songwriting"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Book notes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Monthly log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Future log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week spread"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Dot grid"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner index"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner year"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner month"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner week"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner day"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner notes"
+msgstr ""
+
+#. TRANSLATORS: words the layouts Grimoire comes with print on a page: captions (a small heading in a 6 mm strip
+#. over a region, about 300 px at 28 px) and headings (about 600 px at 38 px). Short is best; a page made in a
+#. language keeps them in it. In "Planner {year}" keep {year} as it is: the planner's year fills it in.
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Top 3"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Tasks"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Plan"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Re-plan"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Shutdown"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "To do"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Goals"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Notes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Topic"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Cues"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Summary"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Meeting"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Attendees"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Agenda"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Actions"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Project"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Goal"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Due"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Milestones"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Next actions"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Urgent and important"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Important, not urgent"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Urgent, not important"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Neither"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Doing"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Done"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Song"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Lyrics"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Title"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Author"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Key ideas"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Quotes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Thoughts"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Future log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Planner {year}"
+msgstr ""
