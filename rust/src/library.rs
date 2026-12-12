@@ -16384,14 +16384,18 @@ mod tests {
         assert_eq!(learn_row_at(GROUP_PAGES, 2).unwrap().act, [SHORTCUT_ZOOM_OUT, SHORTCUT_ZOOM_IN]);
         assert_eq!(learn_row_at(GROUP_PAGES, 7).unwrap().act, [SHORTCUT_LANDSCAPE_FIT, 0]);
         assert_eq!(learn_row_at(GROUP_PAGES, 8).unwrap().act, [SHORTCUT_GESTURE_NEW_PAGE, 0]);
-        assert_eq!(group_row_count(GROUP_INDEX), 7);
+        // (Index: Capture note's row last, 2.5, issue #492)
+        assert_eq!(group_row_count(GROUP_INDEX), 8);
         assert_eq!(ACTION_GROUPS[GROUP_INDEX].probe, "index");
         assert_eq!(learn_row_at(GROUP_INDEX, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
-        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4)
-        assert_eq!(group_row_count(GROUP_MENUS), 11);
+        assert_eq!(learn_row_at(GROUP_INDEX, 7).unwrap().act, [SHORTCUT_CAPTURE_NOTE, 0]);
+        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4, then Grimacs', 2.5, issue #492: the twelfth,
+        // GROUP_ROWS_MAX)
+        assert_eq!(group_row_count(GROUP_MENUS), 12);
         assert_eq!(learn_row_at(GROUP_MENUS, 9).unwrap().act, [SHORTCUT_PIXEL, 0]);
         assert_eq!(learn_row_at(GROUP_MENUS, 10).unwrap().act, [SHORTCUT_STICKERS, 0]);
-        assert!(learn_row_at(GROUP_MENUS, 11).is_none());
+        assert_eq!(learn_row_at(GROUP_MENUS, 11).unwrap().act, [SHORTCUT_GRIMACS, 0]);
+        assert!(learn_row_at(GROUP_MENUS, 12).is_none());
         assert_eq!(group_row_count(GROUP_SCREEN), 10);
         assert_eq!(group_row_count(GROUP_SYSTEM), 6);
         assert_eq!(binding_row_count(BUTTONS, GROUP_SYSTEM), 4);
