@@ -265,8 +265,9 @@ pub fn music_default() -> PaperKind {
     music_encode(&m)
 }
 
-/// Pickers offer the fixed kinds in paper_at() order, then one "Custom music" tile.
-pub const PAPER_PICKER_COUNT: i32 = PICKER_PAPERS + 1;
+/// Pickers offer the fixed kinds in paper_at() order, then the "Custom layout" tile (#493) and the "Custom music"
+/// tile: 18 tiles, the owner's three rows of six, whole.
+pub const PAPER_PICKER_COUNT: i32 = PICKER_PAPERS + 2;
 
 // The English names are identifiers too: /api/list.json gives them to scripts (httpd.c), so they
 // never change with the language; paper_label is what the screens and the share pages show.
@@ -353,7 +354,8 @@ pub fn part_label(p: MusicPart) -> &'static str {
 
 /// The order papers are offered in pickers (index 0..PICKER_PAPERS-1 -> kind), in the owner's three
 /// rows of six (rc.9): the rules with and without a margin (with first since 2.4, issue #394); Cornell,
-/// dots, graph, music, tab, blank; cross grid, isometric, hexagon, Seyes, then the pickers' Custom music tile.
+/// dots, graph, music, tab, blank; cross grid, isometric, hexagon, Seyes, then the pickers' Custom layout tile (#493)
+/// and their Custom music tile, the last.
 pub fn paper_at(index: i32) -> PaperKind {
     const ORDER: [PaperKind; PICKER_PAPERS as usize] = [
         PAPER_NARROW,
@@ -1219,7 +1221,8 @@ mod tests {
             assert!(!seen[k.0 as usize] && paper_is_known(k));
         }
         assert_eq!((paper_at(-5), paper_at(99)), (PAPER_NARROW, PAPER_SEYES));
-        assert_eq!(PAPER_PICKER_COUNT, 17);
+        // (then Custom layout and Custom music: three rows of six, #493)
+        assert_eq!(PAPER_PICKER_COUNT, 18);
         // (the rules with a margin first, then without: issue #394)
         let first: Vec<PaperKind> = (0..6).map(paper_at).collect();
         assert_eq!(first, [PAPER_NARROW, PAPER_MEDIUM, PAPER_WIDE, PAPER_NARROW_NM, PAPER_MEDIUM_NM, PAPER_WIDE_NM]);
@@ -1278,7 +1281,7 @@ mod tests {
 
     // The Custom layout values (#493): role and id round trip in the 0x6 namespace, a value with role 2 or 3 or bits
     // 26-27 set is a newer version's, the pickers never take one (New notebook carries a layout apart) and the
-    // pickers' tiles are still 17 here (lane E adds the tile).
+    // pickers' tiles are 18 (the Custom layout tile left of Custom music).
     #[test]
     fn layout_values_round_trip() {
         for (role, id) in [(LYT_ROLE_REPEAT, 1), (LYT_ROLE_FIXED, 7), (LYT_ROLE_REPEAT, 0xFF_FFFF), (LYT_ROLE_FIXED, 0x12_3456)] {
@@ -1298,7 +1301,7 @@ mod tests {
             assert_eq!(paper_name(k), "Newer paper");
         }
         assert!(!paper_is_layout(PAPER_BLANK) && !paper_is_layout(music_default()) && !paper_is_layout(paper_image(0, 1)));
-        assert_eq!(PAPER_PICKER_COUNT, 17);
+        assert_eq!(PAPER_PICKER_COUNT, 18);
     }
 
     #[test]
