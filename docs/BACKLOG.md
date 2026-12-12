@@ -46,7 +46,8 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
     with edits instead of asking.
 - **Cut for the zip** (DESIGN 8's list, in its order, while the zip was over 7,950,000 bytes): the `*Help*` buffer
   (C-h k says what the keys run in the echo area; C-h b and describe-bindings are gone); `*Buffer List*` (C-x C-b
-  opens C-x b's minibuffer; M-x list-buffers is gone). Each comes back as its
+  opens C-x b's minibuffer; M-x list-buffers is gone); the dailies beyond today, yesterday, tomorrow and a capture
+  today (`C-c n d f`, `b`, `c`, `v` and `.`, and their M-x names). Each comes back as its
   own change once there is room.
 - **Japanese and Polish**: the wave's 74 new texts (listed in the pull request) show in English until they are
   translated.

@@ -107,7 +107,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-c d | the start screen | |
 | C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert | header's Search, Insert link |
 | C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |
-| C-c n d d y t n f b c v . | the dailies: today, yesterday, tomorrow, a capture, the next and previous, a date, its capture, the folder | `C-c` chip, `n`, `d` |
+| C-c n d d y t n | the dailies: today, yesterday, tomorrow, a capture today | `C-c` chip, `n`, `d` |
 | RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message) | a tap on the link |
 | C-c C-l, C-c & | insert or edit a link; back along the mark ring | |
 | C-c C-t, C-c C-q | the TODO keyword cycled; tags | |

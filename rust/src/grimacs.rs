@@ -165,8 +165,6 @@ pub(crate) enum Ask {
     Song,
     Artist(String),
     Transcriber(String, String),
-    /// a daily's date: goto or capture
-    Daily(bool),
     /// C-c C-l: the target, then the description; the link at point replaced
     Link(Option<(usize, usize)>),
     LinkDesc(String, Option<(usize, usize)>),

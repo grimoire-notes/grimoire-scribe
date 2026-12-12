@@ -43,11 +43,6 @@ pub enum Cmd {
     DailyYesterday,
     DailyTomorrow,
     DailyCapture,
-    DailyNext,
-    DailyPrev,
-    DailyDate,
-    DailyCaptureDate,
-    DailyDir,
     Recenter,
     SearchFwd,
     SearchBack,
@@ -138,11 +133,6 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("C-c n d y", Cmd::DailyYesterday),
     ("C-c n d t", Cmd::DailyTomorrow),
     ("C-c n d n", Cmd::DailyCapture),
-    ("C-c n d f", Cmd::DailyNext),
-    ("C-c n d b", Cmd::DailyPrev),
-    ("C-c n d c", Cmd::DailyDate),
-    ("C-c n d v", Cmd::DailyCaptureDate),
-    ("C-c n d .", Cmd::DailyDir),
     ("C-l", Cmd::Recenter),
     ("C-s", Cmd::SearchFwd),
     ("C-r", Cmd::SearchBack),
@@ -231,12 +221,7 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("org-roam-alias-remove", Cmd::AliasRemove),
     ("org-roam-buffer-toggle", Cmd::RoamBuffer),
     ("org-roam-capture", Cmd::Capture),
-    ("org-roam-dailies-capture-date", Cmd::DailyCaptureDate),
     ("org-roam-dailies-capture-today", Cmd::DailyCapture),
-    ("org-roam-dailies-find-directory", Cmd::DailyDir),
-    ("org-roam-dailies-goto-date", Cmd::DailyDate),
-    ("org-roam-dailies-goto-next-note", Cmd::DailyNext),
-    ("org-roam-dailies-goto-previous-note", Cmd::DailyPrev),
     ("org-roam-dailies-goto-today", Cmd::DailyToday),
     ("org-roam-dailies-goto-tomorrow", Cmd::DailyTomorrow),
     ("org-roam-dailies-goto-yesterday", Cmd::DailyYesterday),
@@ -483,11 +468,6 @@ mod tests {
             ("C-c n d y", "org-roam-dailies-goto-yesterday"),
             ("C-c n d t", "org-roam-dailies-goto-tomorrow"),
             ("C-c n d n", "org-roam-dailies-capture-today"),
-            ("C-c n d f", "org-roam-dailies-goto-next-note"),
-            ("C-c n d b", "org-roam-dailies-goto-previous-note"),
-            ("C-c n d c", "org-roam-dailies-goto-date"),
-            ("C-c n d v", "org-roam-dailies-capture-date"),
-            ("C-c n d .", "org-roam-dailies-find-directory"),
             ("C-l", "recenter-top-bottom"),
             ("C-s", "isearch-forward"),
             ("C-r", "isearch-backward"),
@@ -627,11 +607,11 @@ mod tests {
         let c = which_key_rows("C-c");
         assert_eq!(c.iter().find(|r| r.key == "n").unwrap().desc, "+roam");
         let d = which_key_rows("C-c n d");
-        assert_eq!(d.len(), 9);
-        let goto = d.iter().find(|r| r.key == "b").unwrap();
-        // "org-roam-dailies-goto-previous-note" is 35 characters: cut at 27, the last an ellipsis
+        assert_eq!(d.len(), 4);
+        let goto = d.iter().find(|r| r.key == "y").unwrap();
+        // "org-roam-dailies-goto-yesterday" is 31 characters: cut at 27, the last an ellipsis
         assert_eq!(goto.desc.chars().count(), WK_DESC_MAX);
-        assert_eq!(goto.desc, "org-roam-dailies-goto-prev…");
+        assert_eq!(goto.desc, "org-roam-dailies-goto-yest…");
         assert_eq!(wk_cut("find-file"), "find-file");
         assert!(which_key_rows("C-q").is_empty());
     }

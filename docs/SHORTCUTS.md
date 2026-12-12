@@ -726,7 +726,7 @@ command.
 | C-c n f, C-c n i, C-c n l | org-roam-node-find, org-roam-node-insert, the backlinks buffer (the header's Search, Insert link and Links) |
 | C-c n g | the Graph of all notebooks at this node; its Back returns to Grimacs |
 | C-c n c | a chord chart |
-| C-c n d d, y, t, n, f, b, c, v, . | the dailies: today, yesterday, tomorrow, a capture today, the next and previous, a date, a capture on it, the folder |
+| C-c n d d, y, t, n | the dailies: today, yesterday, tomorrow, a capture today |
 | C-l | the screen cleaned (a flash) |
 | C-s, C-r | isearch forward, backward |
 | C-v, M-v, Page Down, Page Up | a screen (a finger's swipe too) |

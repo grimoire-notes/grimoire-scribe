@@ -907,12 +907,6 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
             let fields = vec![("song".to_string(), song), ("artist".to_string(), artist), ("transcriber".to_string(), tx)];
             capture(a, NewNode { title, template: Template::ChordChart, fields, page: None }, None);
         }
-        Ask::Daily(cap) => {
-            let ymd = parse_ymd(text.trim()).or_else(|| text.trim().is_empty().then(|| ymd_of(0)));
-            if let Some(ymd) = ymd {
-                daily_open(a, ymd, cap);
-            }
-        }
         Ask::Link(range) => {
             let t = text.trim().to_string();
             if !t.is_empty() {
@@ -1094,7 +1088,6 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::DailyYesterday => daily_open(a, ymd_of(-1), false),
         Cmd::DailyTomorrow => daily_open(a, ymd_of(1), false),
         Cmd::DailyCapture => daily_open(a, ymd_of(0), true),
-        Cmd::DailyNext | Cmd::DailyPrev | Cmd::DailyDate | Cmd::DailyCaptureDate | Cmd::DailyDir => daily_more(a, c),
         Cmd::Recenter => {
             // (C-l: the screen drawn again and cleaned, the one flash a user asks for)
             g::draw_all(a);
@@ -1960,15 +1953,6 @@ fn ymd_of(days: i64) -> (i32, i32, i32) {
     (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
 }
 
-/// `YYYY-MM-DD`.
-pub(crate) fn parse_ymd(s: &str) -> Option<(i32, i32, i32)> {
-    let mut p = s.splitn(3, '-');
-    let y: i32 = p.next()?.parse().ok()?;
-    let m: i32 = p.next()?.parse().ok()?;
-    let d: i32 = p.next()?.parse().ok()?;
-    ((1..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
-}
-
 /// A daily note visited (made when missing); with `capture` an entry `\n* ` added at its end, the caret after it.
 fn daily_open(a: &mut App, ymd: (i32, i32, i32), capture: bool) {
     let c = match roam_daily(ymd, true) {
@@ -1984,33 +1968,6 @@ fn daily_open(a: &mut App, ymd: (i32, i32, i32), capture: bool) {
     let n = cur(a).doc.buf.len();
     if g::may_edit(a) && textdoc_replace(&mut cur(a).doc, n, n, "\n* ", now_ms()) {
         g::after(a, Did::Edited);
-    }
-}
-
-/// The dailies beyond d, y, t and n: the next and previous daily that exists, a date's daily (goto or capture),
-/// and find-file in `daily/`.
-fn daily_more(a: &mut App, c: Cmd) {
-    let today = ymd_of(0);
-    let today_s = format!("{:04}-{:02}-{:02}", today.0, today.1, today.2);
-    match c {
-        Cmd::DailyNext | Cmd::DailyPrev => {
-            let mut days: Vec<String> = roam_files().into_iter().filter_map(|(r, _)| r.strip_prefix("daily/").and_then(|n| n.strip_suffix(".org")).filter(|n| parse_ymd(n).is_some()).map(|n| n.to_string())).collect();
-            days.sort();
-            let rel = cur(a).rel.clone();
-            let here = base_name(&rel).strip_suffix(".org").filter(|n| rel.starts_with("daily/") && parse_ymd(n).is_some()).map_or(today_s, |n| n.to_string());
-            let to = if c == Cmd::DailyNext { days.iter().find(|d| **d > here) } else { days.iter().rev().find(|d| **d < here) };
-            match to.and_then(|d| parse_ymd(d)) {
-                Some(ymd) => daily_open(a, ymd, false),
-                None => echo(a, tr("No matches")),
-            }
-        }
-        Cmd::DailyDate | Cmd::DailyCaptureDate => {
-            // TRANSLATORS: Grimacs's prompt for a daily note's date: keep YYYY-MM-DD's order (it is what is typed),
-            // the letters may be translated; %s is today's date, taken by an empty answer. About 1300 px at 44 px.
-            let p = cformat!(tr("Daily (YYYY-MM-DD, default %s): "), today_s.as_str());
-            open_mini(a, Ask::Daily(c == Cmd::DailyCaptureDate), &p, "", Vec::new(), false);
-        }
-        _ => find_file(a, "daily/"),
     }
 }
 
@@ -2223,13 +2180,9 @@ mod tests {
         assert_eq!(search_offset(t, "here"), Some(t.find("Here").unwrap()));
     }
 
-    // Dates for the dailies, and names of the buffers.
+    // Names of the buffers, and what grimacs.ini's recent files may name.
     #[test]
     fn dates_and_names() {
-        assert_eq!(parse_ymd("2026-12-12"), Some((2026, 12, 12)));
-        assert_eq!(parse_ymd("2026-13-01"), None);
-        assert_eq!(parse_ymd("12/12/2026"), None);
-        assert_eq!(parse_ymd(""), None);
         assert_eq!(base_name("daily/2026-12-12.org"), "2026-12-12.org");
         assert_eq!(base_name("a.org"), "a.org");
         assert!(recent_ok("x.md") && recent_ok("n:abc:p4") && !recent_ok("n:abc:p0") && !recent_ok("../x.org") && !recent_ok("x.txt"));

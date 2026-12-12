@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 09:00-0600\n"
+"POT-Creation-Date: 2026-12-12 09:07-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3538,13 +3538,6 @@ msgstr ""
 #. and -remove). About 400 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "Ref: "
-msgstr ""
-
-#. TRANSLATORS: Grimacs's prompt for a daily note's date: keep YYYY-MM-DD's order (it is what is typed),
-#. the letters may be translated; %s is today's date, taken by an empty answer. About 1300 px at 44 px.
-#: rust/src/grimacscmd.rs
-#, c-format
-msgid "Daily (YYYY-MM-DD, default %s): "
 msgstr ""
 
 #. TRANSLATORS: Grimacs's prompt when a page is captured as a new note that links back to it: the note's title
