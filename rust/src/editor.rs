@@ -5842,6 +5842,13 @@ pub fn editor_open_notebook(a: &mut App, id: &str) {
     bgimage_retry_missing(); // (a picture the Library found missing may be there now)
     use_page_size(s);
     s.index = requested.and_then(|pid|s.nb.page_ids.iter().position(|&p|p==pid)).map_or_else(||clampi(s.nb.last_page,0,s.nb.npages()-1),|i|i as i32);
+    // A planner opens on today's page (#493, planner.ini open=today), unless a page was asked for; another notebook,
+    // or a planner with no page for today, where it was left.
+    if requested.is_none() {
+        if let Some(i) = planner_today_page(&s.nb, calendar_today()).filter(|&i| i < s.nb.npages()) {
+            s.index = i;
+        }
+    }
     s.page = s.page_at(s.index);
     if s.page.is_none() {
         s.free_histories();
@@ -13434,6 +13441,15 @@ fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
     let (old, before) = (p.paper, lyt_page_key(p));
     let role = if paper_is_layout(old) { paper_layout_role(old) } else { LYT_ROLE_REPEAT };
     let new = paper_layout(role, id);
+    // Undo gives back the paper value alone (the chunk keeps the new layout). A page whose layout lives only in its
+    // chunk (copied byte for byte by an older version from a notebook that held the file) would then name a file this
+    // notebook lacks and draw white: its layout is claimed here first, and undo gives back the value naming it.
+    let mut undo_to = old;
+    if paper_is_layout(old) && lyt_of_paper(s.nb.id.as_str(), old).is_none() {
+        if let Some(oid) = lyt_of_page(p).and_then(|(d, _)| lyt_claim(s.nb.id.as_str(), &d)) {
+            undo_to = paper_layout(role, oid);
+        }
+    }
     let kept = (p.paper, p.tail.clone());
     let p = s.open_page_mut().unwrap();
     if !lyt_page_set(p, id, role, doc, vars) {
@@ -13445,7 +13461,7 @@ fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
     let changed = lyt_page_key(s.open_page().unwrap()) != before;
     if changed {
         if let Some(hi) = s.cur_hist() {
-            history_push_paper(&mut s.hist[hi].h, old, new);
+            history_push_paper(&mut s.hist[hi].h, undo_to, new);
         }
         mark_changed(s); // (before it is drawn: page_is_its_file)
         render_page_full(a);
@@ -13788,11 +13804,18 @@ fn modal_act(a: &mut App, h: Hit) {
         compose(a, sheet);
         let s = ed(a);
         let (pgw, pgh) = (s.pgw, s.pgh);
-        let start = s.open_page().and_then(lyt_of_page).map(|(d, _)| (*d).clone());
+        let (start, page_vars) = match s.open_page().and_then(lyt_of_page) {
+            Some((d, v)) => (Some((*d).clone()), v),
+            None => (None, LytVars::default()),
+        };
         // (read from the page files' first bytes: the open page's own may not be written yet, so it is left out by id)
         let pid = s.open_pid();
         let others = if paper_is_layout(paper) { lyt_pages_using(&s.nb, paper_layout_id(paper)).iter().filter(|&&p| p != pid).count() as i32 } else { 0 };
-        with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_open(b, a, start, pgw, pgh, false, others));
+        with_modal(a, |s| &mut s.lyb, |b, a| {
+            layoutbuild_open(b, a, start, pgw, pgh, false, others);
+            // (the page's own bindings: a planner page's date heading, arrows and tabs drawn as they are on it)
+            layoutbuild_page_vars(b, page_vars);
+        });
         let r = rect_union(sheet, with_modal(a, |s| &mut s.lyb, layoutbuild_draw));
         app_invalidate(a, r, RefreshMode::Ui);
         touch_context(a);
@@ -25771,6 +25794,87 @@ mod layout_host_tests {
         mark_changed(ed(&mut a));
         assert!(save_page(&mut a));
         assert_eq!(store_page_paper(&ed_ref(&a).nb, 1), want);
+        editor_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // Custom layout from a planner's day page (review, #493): the builder draws with the page's own bindings (its unit
+    // and date: the heading's date, its arrows), offers no Date this page (the page has its date), and Use layout,
+    // This page, leaves every binding as it was.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn use_layout_on_a_planner_day_page_keeps_its_bindings() {
+        let (root, mut a, plan) = open_planner("bind");
+        assert!(go_to_page(&mut a, day_index(&plan, 6)));
+        let before = lyt_of_page(ed_ref(&a).open_page().unwrap()).unwrap().1;
+        assert_eq!((before.get("unit"), before.get("date")), (Some("day"), Some("2027-01-06")));
+        compose_all(&mut a, RefreshMode::Full);
+        open_menu(&mut a, SHORTCUT_PAPER);
+        let at = editor_panel_point(&mut a, "paper.layout").expect("the tile");
+        tap(&mut a, at);
+        assert!(ed_ref(&a).lyb.open);
+        let mut out = String::new();
+        editor_probe(&mut a, "layout_vars", &mut out, 4096);
+        assert_eq!(out, lyt_vars_write(&before), "the builder draws with the page's bindings");
+        let at = editor_panel_point(&mut a, "layout.tab.page").expect("the Page tab");
+        tap(&mut a, at);
+        assert!(editor_panel_point(&mut a, "layout.param.date.today").is_none(), "a dated page keeps its date");
+        let at = editor_panel_point(&mut a, "layout.done").expect("Use layout");
+        tap(&mut a, at);
+        a.asked = Asked::No; // (the question shown long enough to answer)
+        let at = editor_panel_point(&mut a, "layout.apply.page").expect("This page");
+        tap(&mut a, at);
+        assert!(!ed_ref(&a).lyb.open);
+        let after = lyt_of_page(ed_ref(&a).open_page().unwrap()).unwrap().1;
+        assert_eq!(after, before, "unit and date kept");
+        editor_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // Undo of Use layout on a page whose layout lives only in its chunk (review, #493: a page an older version copied
+    // byte for byte from a notebook that held its file): the layout is claimed into this notebook first, so the value
+    // undo gives back names a file here and the page draws its old layout, not white.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn undo_on_a_page_whose_layout_lived_in_its_chunk_draws_it_again() {
+        let old = lyt_new("down");
+        let new = lyt_new("across");
+        let (root, mut a, _) = open_app("chunkonly", 1, None);
+        let stray = (lyt_key(&old) as u32 & 0xFF_FFFF) ^ 0x5A5A5;
+        let nb = ed_ref(&a).nb.id.clone();
+        let p = ed(&mut a).open_page_mut().unwrap();
+        assert!(lyt_page_set(p, stray, LYT_ROLE_REPEAT, &old, None));
+        assert!(lyt_of_paper(nb.as_str(), paper_layout(LYT_ROLE_REPEAT, stray)).is_none(), "no file for its id here");
+        assert_eq!(lyt_of_page(ed_ref(&a).open_page().unwrap()).map(|(d, _)| lyt_key(&d)), Some(lyt_key(&old)));
+        apply_layout(&mut a, &new, None, false);
+        assert_eq!(lyt_of_page(ed_ref(&a).open_page().unwrap()).map(|(d, _)| lyt_key(&d)), Some(lyt_key(&new)));
+        assert!(editor_shortcut(&mut a, SHORTCUT_UNDO));
+        let back = lyt_of_page(ed_ref(&a).open_page().unwrap()).map(|(d, _)| lyt_key(&d));
+        assert_eq!(back, Some(lyt_key(&old)), "undo draws the old layout");
+        assert!(editor_shortcut(&mut a, SHORTCUT_REDO));
+        assert_eq!(lyt_of_page(ed_ref(&a).open_page().unwrap()).map(|(d, _)| lyt_key(&d)), Some(lyt_key(&new)));
+        editor_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // A planner opens on today's page (planner.ini open=today; review, #493) wherever it was left; a page asked for
+    // (a link's, a search's) wins.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn a_planner_opens_on_todays_page_unless_a_page_is_asked_for() {
+        let (root, mut a, plan) = open_planner("today");
+        let (today, other) = (day_index(&plan, 6), day_index(&plan, 20));
+        assert!(go_to_page(&mut a, other));
+        let id = ed_ref(&a).nb.id.clone();
+        let other_pid = ed_ref(&a).nb.page_ids[other as usize];
+        std::env::set_var("GRIMOIRE_SIM_TODAY", "2027-01-06");
+        editor_open_notebook(&mut a, id.as_str());
+        let opened = ed_ref(&a).index;
+        editor_open_notebook_at(&mut a, id.as_str(), other_pid, false);
+        let asked = ed_ref(&a).index;
+        std::env::remove_var("GRIMOIRE_SIM_TODAY");
+        assert_eq!(opened, today, "opened on today's page");
+        assert_eq!(asked, other, "the page asked for");
         editor_free(&mut a);
         let _ = std::fs::remove_dir_all(root);
     }

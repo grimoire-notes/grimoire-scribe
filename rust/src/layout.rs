@@ -402,7 +402,8 @@ static BLOCKS: [LytBlockDef; 9] = [
     block("checklist", nc_("layout block", "Checklist"), IconKind::Check, P_CHECKLIST, 2500, 1000, false),
     block("schedule", nc_("layout block", "Schedule"), IconKind::Clock, P_SCHEDULE, 2500, 4000, false),
     block("month", nc_("layout block", "Month"), IconKind::Calendar, P_MONTH, 3500, 3000, false),
-    block("tracker", nc_("layout block", "Tracker"), IconKind::Grid, P_TRACKER, 4000, 2000, false),
+    // (a tracker's chip shows circles to fill, unlike the month's grid of days)
+    block("tracker", nc_("layout block", "Tracker"), IconKind::Bubbles, P_TRACKER, 4000, 2000, false),
     // (8 x 40 mm as a column of tabs, 40 x 8 as a row: oriented by the region's shape)
     block("tabs", nc_("layout block", "Tabs"), IconKind::Link, P_TABS, 800, 4000, true),
     block("index", nc_("layout block", "Index"), IconKind::Agenda, P_INDEX, 4000, 3000, true),

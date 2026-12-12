@@ -421,6 +421,8 @@ struct Ini {
     first: CivilDate,
     months: u8,
     week_start: u8,
+    /// open=today: the planner opens on today's page
+    open_today: bool,
     /// pid to its key ("day:2027-01-04")
     pages: HashMap<u32, String>,
 }
@@ -471,6 +473,7 @@ fn ini_read(path: &str) -> Option<Ini> {
             "start" => start = civil_parse_month(v),
             "months" => ini.months = v.parse::<u8>().ok().filter(|&m| (1..=PLANNER_MONTHS_MAX).contains(&m)).unwrap_or(0),
             "weekstart" => ini.week_start = if v == "6" { CAL_SUNDAY } else { CAL_MONDAY },
+            "open" => ini.open_today = v == "today",
             _ => {
                 if let Some(pid) = k.strip_prefix("page.").and_then(|p| p.parse::<u32>().ok()).filter(|&p| p > 0) {
                     if key_ok(v) {
@@ -533,9 +536,13 @@ pub fn planner_is_planner(nb: &str) -> bool {
     digits > 0 && matches!(rest.get(digits), None | Some(b'\n') | Some(b'\r'))
 }
 
-/// index of today's page (day, else week, else month holding it), when the notebook is a planner
+/// index of today's page (day, else week, else month holding it), when the notebook is a planner that opens on
+/// today (planner.ini open=today): the editor opens it there, unless a page was asked for (a link, a search)
 pub fn planner_today_page(nb: &NotebookInfo, today: CivilDate) -> Option<i32> {
     let ini = ini_read(&ini_path(nb.id.as_str())?)?;
+    if !ini.open_today {
+        return None;
+    }
     let pages = ini.pages(nb);
     let pid = today_in(today, ini.week_start, &|k| pages.get(k))? as u32;
     nb.page_ids.iter().position(|&p| p == pid).map(|i| i as i32)

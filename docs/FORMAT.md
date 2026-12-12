@@ -2711,7 +2711,8 @@ chunk's bytes, never by the key a chunk claims.
 collision. `index.ini` is a cache: the files are the truth, an id is used only for a file just checked byte for byte
 or just written, and a line whose file is missing is free again at the next write. `planner.ini` is a generated
 planner's: `grimoire-planner 1`, `start=YYYY-MM`, `months=N`, `weekstart=0|6`, `open=today` and
-`page.<page id>=<unit>:<date>` for every page it made (`-` for no date). A planner's tabs and day cells are its
+`page.<page id>=<unit>:<date>` for every page it made (`-` for no date). With `open=today` 2.5 opens the planner on
+today's page (day, else week, else month) whenever it is opened without a page asked for. A planner's tabs and day cells are its
 `doclinks.ini` links (Document links).
 
 **`root/layouts/`** holds My layouts: `<Name>.layout` (names FAT-safe, at most 95 bytes), written by the builder and

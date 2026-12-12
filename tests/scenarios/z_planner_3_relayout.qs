@@ -23,6 +23,9 @@ expect editor.modal is paper
 pentap panel paper.layout
 wait 300
 expect editor.modal is layout
+# (the builder draws with the page's own bindings: its date heading and arrows as on the page)
+expect editor.layout_vars has unit=day
+expect editor.layout_vars has date=2027-01-06
 shot 01-builder
 pentap panel layout.region.1
 pentap panel layout.tab.block

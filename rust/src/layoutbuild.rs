@@ -207,6 +207,9 @@ pub struct LayoutBuild {
     dpi: f32,
     /// Date this page: Today (the date chosen then)
     date: Option<CivilDate>,
+    /// the bindings of the page it was opened on (a planner page's unit, date, start...): the preview and the solve
+    /// draw with them, and Date this page adds its date to them
+    page_vars: LytVars,
     newer: bool,
     sel: u16,
     tab: Tab,
@@ -643,6 +646,8 @@ enum Kind {
     Step { label: String, value: String, less: Option<Act>, more: Option<Act>, name: String },
     Switch { label: String, on: bool, act: Act, name: String },
     Field { label: String, value: String, placeholder: bool, act: Act, name: String },
+    /// a value chosen from a list that opens over the inspector (the paper): a button with a chevron, not a field
+    Picker { label: String, value: String, act: Act, name: String },
     Note(String),
 }
 #[derive(Clone, Debug)]
@@ -661,6 +666,7 @@ enum Look {
     Value(String),
     Switch { text: String, on: bool },
     Field { text: String, placeholder: bool },
+    Picker(String),
     Note(String),
 }
 #[derive(Clone, Debug)]
@@ -754,7 +760,7 @@ fn param_item(doc: &LytDoc, node: u16, d: &'static LytParamDef, music: PaperKind
             Kind::Chips { label: Some(label), chips }
         }
         LytParamType::Text => Kind::Field { label, value: v.to_string(), placeholder: false, act: Act::Text(node, d.key), name },
-        LytParamType::Paper => Kind::Field { label, value: paper_text(v, music), placeholder: false, act: Act::Paper(node, d.key), name },
+        LytParamType::Paper => Kind::Picker { label, value: paper_text(v, music), act: Act::Paper(node, d.key), name },
         LytParamType::Switch => {
             let on = v == "1";
             Kind::Switch { label, on, act: set(if on { "0" } else { "1" }.to_string()), name }
@@ -1003,7 +1009,8 @@ fn page_items(b: &LayoutBuild) -> Vec<Item> {
     .collect();
     // TRANSLATORS: the Custom layout sheet's Page tab, beside the chips Monday and Sunday (about 420 px at 34 px).
     out.push(Item { key: Some("weekstart"), kind: Kind::Chips { label: Some(tr("Week starts on").to_string()), chips } });
-    if has_dates(doc) {
+    // (a page that has a date already, a planner's day, week or month, keeps it: no choice shown)
+    if has_dates(doc) && b.page_vars.get("date").is_none() {
         let chips = vec![
             Chip {
                 icon: IconKind::None,
@@ -1116,6 +1123,17 @@ fn item_lines(it: &Item, w: i32) -> Vec<Line> {
             }
             vec![vec![cell(0, w, Look::Label(label.clone()), None, String::new())], vec![cell(0, w, field, Some(act.clone()), name.clone())]]
         }
+        Kind::Picker { label, value, act, name } => {
+            let lw = label_need(label);
+            let pick = Look::Picker(value.clone());
+            if lw <= w / 2 && lw + lg + px(FIELD_MIN) <= w {
+                return vec![vec![
+                    cell(0, lw, Look::Label(label.clone()), None, String::new()),
+                    cell(lw + lg, w - lw - lg, pick, Some(act.clone()), name.clone()),
+                ]];
+            }
+            vec![vec![cell(0, w, Look::Label(label.clone()), None, String::new())], vec![cell(0, w, pick, Some(act.clone()), name.clone())]]
+        }
         Kind::Note(text) => vec![vec![cell(0, w, Look::Note(text.clone()), None, String::new())]],
     }
 }
@@ -1150,7 +1168,7 @@ fn paginate(list: &[Item], w: i32, h: i32) -> (Vec<Vec<Line>>, usize) {
 // ---- the layout's state ----
 
 fn vars(b: &LayoutBuild) -> LytVars {
-    let mut v = LytVars::default();
+    let mut v = b.page_vars.clone();
     if let Some(d) = b.date {
         v.set("date", &civil_text(d));
     }
@@ -1249,6 +1267,18 @@ pub fn layoutbuild_open(b: &mut LayoutBuild, a: &mut App, start: Option<LytDoc>,
     b.rect = g.card;
     b.pv = g.pv;
     b.mode = g.mode;
+}
+
+/// The bindings of the page the builder was opened on (after layoutbuild_open; the editor's): the preview and the
+/// solve draw the page's own date, tabs and arrows with them, and Use layout with Date this page gives them back with
+/// the date added, never in their place.
+pub fn layoutbuild_page_vars(b: &mut LayoutBuild, v: LytVars) {
+    b.page_vars = v;
+    if b.page_vars.get("date").is_some() {
+        b.date = None;
+    }
+    b.pv_key = (0, 0, 0);
+    resolve(b);
 }
 
 pub fn layoutbuild_close(b: &mut LayoutBuild) {
@@ -1430,11 +1460,13 @@ fn verb_enabled(b: &LayoutBuild, v: Verb) -> bool {
     }
 }
 
+// (every verb's label at one size: the smallest any of them needs in its button, so the strip reads as one)
 fn draw_verbs(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
+    let ts = VERBS.iter().enumerate().map(|(i, &v)| ui_button_text_px(g.verbs[i], verb_label(v), ButtonStyle::Plain)).fold(f32::MAX, f32::min);
     for (i, &v) in VERBS.iter().enumerate() {
         let r = g.verbs[i];
         let on = verb_enabled(b, v);
-        ui_button(&mut a.screen, r, IconKind::None, verb_label(v), if on { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+        ui_button_text_at(&mut a.screen, r, verb_label(v), if on { ButtonStyle::Plain } else { ButtonStyle::Disabled }, ts);
         if on {
             spot(b, r, verb_name(v), Act::Verb(v));
         }
@@ -1474,6 +1506,14 @@ fn draw_look(c: &mut Canvas, r: Rect, look: &Look) {
             } else {
                 font_draw_left_name(c, FontFace::Regular, ui_small_size(), tr_, text, 0);
             }
+        }
+        Look::Picker(text) => {
+            // (a chip's frame, the value in bold, a chevron at its right: it opens a list)
+            draw_chip(c, r, IconKind::None, "", false, false);
+            let ch = (r.h - px(28.0)).max(1);
+            ui_icon(c, IconKind::Next, Rect::new(r.x + r.w - ch - px(16.0), r.y + (r.h - ch) / 2, ch, ch), 0);
+            let tr_ = Rect::new(r.x + px(24.0), r.y, (r.w - ch - px(56.0)).max(0), r.h);
+            font_draw_left_name(c, FontFace::Bold, ui_small_size(), tr_, text, 0);
         }
         Look::Note(t) => ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size() * 0.82, r, t, 2, false, 0),
     }
@@ -3168,7 +3208,7 @@ pub fn layoutbuild_tick(b: &mut LayoutBuild, a: &mut App, now: u32, dirty: &mut 
     shown
 }
 
-/// after Done: the layout, and the bindings when Date this page was chosen
+/// after Done: the layout, and the bindings when Date this page was chosen (the page's own with the date added)
 pub fn layoutbuild_result(b: &LayoutBuild) -> Option<(LytDoc, Option<LytVars>)> {
     if !b.done {
         return None;
@@ -3273,7 +3313,8 @@ fn sel_text(b: &LayoutBuild) -> String {
 }
 
 /// probe keys: recipe, sel, tab, name, dirty, cramped, keyboard, asking, undo, redo, mode (wide or stacked), hits (the
-/// controls drawn), sub (paper, start, graft or empty), page (the inspector's, from 1), text (the keyboard's), newer
+/// controls drawn), sub (paper, start, graft or empty), page (the inspector's, from 1), text (the keyboard's), newer,
+/// vars (the bindings the preview draws with)
 pub fn layoutbuild_probe(b: &LayoutBuild, key: &str) -> Option<String> {
     Some(match key {
         "recipe" => lyt_recipe(&b.doc),
@@ -3314,6 +3355,7 @@ pub fn layoutbuild_probe(b: &LayoutBuild, key: &str) -> Option<String> {
         "page" => (b.insp_page + 1).to_string(),
         "text" => if b.kb.open { b.kb.text.as_str().to_string() } else { String::new() },
         "newer" => (b.newer as i32).to_string(),
+        "vars" => lyt_vars_write(&vars(b)),
         _ => return None,
     })
 }
@@ -3902,6 +3944,44 @@ mod tests {
         a.asked = Asked::No;
         assert_eq!(tap(&mut b, &mut a, "layout.apply.page"), LytBuildResult::Done);
         assert!(!layoutbuild_apply_all(&b));
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // Opened on a page with bindings (review, #493): the preview draws with them, and Date this page adds today's date
+    // to them rather than putting a date alone in their place; a page that has a date already is offered no choice.
+    #[test]
+    fn the_page_bindings_are_kept_and_date_this_page_adds_to_them() {
+        setup();
+        let mut a = app(1872, 1404);
+        a.asked = Asked::No;
+        let mut page = LytVars::default();
+        page.set("unit", "notes");
+        page.set("start", "2027-01");
+        page.set("months", "12");
+        let mut b = open(&mut a, mixed(), true, 0);
+        layoutbuild_page_vars(&mut b, page.clone());
+        assert_eq!(probe(&b, "vars"), lyt_vars_write(&page));
+        tap(&mut b, &mut a, "layout.tab.page");
+        tap(&mut b, &mut a, "layout.param.date.today");
+        assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
+        let vars = layoutbuild_result(&b).unwrap().1.expect("the bindings, dated");
+        for k in ["unit", "start", "months"] {
+            assert_eq!(vars.get(k), page.get(k), "{k} kept");
+        }
+        assert_eq!(vars.get("date"), Some(civil_text(calendar_today()).as_str()));
+
+        // a planner's day page: its own date drawn, no Date this page, and Use layout keeps its bindings
+        let mut day = LytVars::default();
+        day.set("unit", "day");
+        day.set("date", "2027-01-06");
+        let mut b = open(&mut a, mixed(), true, 0);
+        layoutbuild_page_vars(&mut b, day.clone());
+        assert_eq!(probe(&b, "vars"), lyt_vars_write(&day));
+        tap(&mut b, &mut a, "layout.tab.page");
+        assert!(layoutbuild_point(&b, "layout.param.date.today").is_none());
+        assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
+        assert!(layoutbuild_result(&b).unwrap().1.is_none(), "the page's bindings left as they are");
         canvas_free(&mut a.screen);
         reset();
     }

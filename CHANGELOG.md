@@ -19,8 +19,8 @@
   notebook in seconds: Index, Year, Months, Weeks, Days and Notes pages, from any month for 1 to 12 months, weeks from
   Monday or Sunday, each kind on or off with its own layout. Its tabs, day cells, week numbers and arrows are real
   links a finger follows, listed in the Links bar as "From the planner (%d)", and a PDF export keeps them as links with
-  the pages' names as its outline. A full year from January is 433 pages. Changing the day layout on every day page at
-  once (Use layout, All pages) links the changed pages again.
+  the pages' names as its outline. A full year from January is 433 pages. A planner opens on today's page. Changing
+  the day layout on every day page at once (Use layout, All pages) links the changed pages again.
 - Page previews, Library cards and kept drawings are drawn again once after this update: the renderer's fingerprint
   now includes the layout blocks.
 - New texts: the builder, its blocks and their settings, the presets and their captions, month and weekday names and

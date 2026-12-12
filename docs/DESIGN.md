@@ -5682,8 +5682,12 @@ pixels clipped to the region asked for; a region drawn alone equals the same reg
 - Lines at least 2 px at 300 dpi, strong 3 px, heavy frames 5 px, scaled by dpi and never under 1 px.
 - No gray fills or bands: the one fill is solid black, under the white text of a planner's own tab. Weekends are told
   apart by bold numbers.
-- Whole cells: rulings, grids and checklists end on a whole pitch, the remainder split to the region's sides;
-  schedules, months and trackers fill their region exactly. Rows are never under 5 mm (a schedule's 15 or 30 minute
+- Whole cells: grids end on a whole pitch, the remainder split to the region's sides. A ruled paper's lines start a
+  line under the region's top at their spacing, and a line that would fall within half a line of the bottom edge is
+  left out (that edge, often a divider or a frame, is the line: no double line with a sliver beside it). A checklist's
+  rows tile its region (the nearest whole number of rows, the last rule on the bottom edge); with a number of rows
+  asked for they start at the top and the rest stays white under them, unless under half a row would be left, when
+  they tile it. Schedules, months and trackers fill their region exactly. Rows are never under 5 mm (a schedule's 15 or 30 minute
   steps fall back to 30 or 60 where they would be).
 - Printed text is Terminess, the same in every theme, 2.4, 3.2 or 4.5 mm, shrunk to fit down to 2.4 mm, then cut to
   whole words or left out, never wrapped and never cut inside a number.
@@ -5695,7 +5699,9 @@ the same whatever the language later.
 
 **The builder** (`layoutbuild.rs`), hosted by the editor's Paper sheet and by New notebook, nearly full screen. Wide
 arrangement (inner width 1500 px or more): the preview at the left with the verbs under or beside it, the inspector at
-the right. Stacked (the 1404 px upright screen): the preview with the verbs beside it, the inspector under them.
+the right. Stacked (the 1404 px upright screen): the preview with the verbs beside it, the inspector under them. The
+verbs' labels share one size (the smallest any of them needs). Opened on a page, the builder draws with the page's
+own bindings (a planner page's date, arrows and tabs as the page shows them).
 
 - The preview is the page at its proportions, drawn at a reduced dpi, with dashed region guides, the selected region
   framed, and cramped regions hatched in a corner. It is one hit: regions and dividers are found by geometry.
@@ -5708,7 +5714,9 @@ the right. Stacked (the 1404 px upright screen): the preview with the verbs besi
 - The inspector has three tabs, their rows paged, never scrolled. Block: the chooser (planner blocks last, and
   Layout..., which grafts a preset or a saved layout into the region: mix and match), then the block's parameters.
   Region: Size (a share or fixed mm), frame, caption, lines, and a repeat's count. Page: name, margins, top band,
-  Mirror for the left hand, the week's first day, and Date this page when the layout prints dates.
+  Mirror for the left hand, the week's first day, and Date this page when the layout prints dates and the page has no
+  date of its own (Today adds the date to the page's bindings, never in their place). The paper of a Paper block is a
+  button with a chevron that opens the paper grid.
 - Start from... (the presets and My layouts, with Edit, Rename and Delete), Planner... (New notebook only), Save... (on
   a saved layout: Save or Save as new...), Cancel and **Use layout**. Back closes the keyboard, then a question, then a
   sub-picker, then asks "Discard this layout?" when there are changes. The draft is written at most every 2 s.
@@ -5720,7 +5728,8 @@ page" or "All %d pages with this layout"; All pages saves the open page, then se
 (when held) and on disk as one page, skipping read-only and heavy pages, and is not undoable. In a planner the
 changed pages are linked again (`planner_relink`) from their new layouts, every other page's links untouched. The
 editor's paper cache is keyed by the page's layout key too (`lyt_page_key`), so two day pages on one value never share
-what the eraser restores toward.
+what the eraser restores toward. A page whose layout lived only in its chunk (copied byte for byte by an older version)
+has it claimed into the notebook before the change, so the value undo gives back names a file there.
 
 **Planners** (`planner.rs`, `plannersheet.rs`). New planner (the Home's + menu, or Planner... in the builder from New
 notebook) makes a notebook of dated pages: Index, Year, each month followed by the weeks that start in it (the first
@@ -5733,7 +5742,12 @@ and is no link, and targets outside the span are dropped. The links are document
 a finger, shown in the Links bar as "From the planner (%d)", exported as PDF link annotations with the pages' names
 as the outline. The plan refuses over 14,000 links, or 1,000 on one page. The notebook is written in a work folder
 (pages, the page list, `doclinks.ini`, `nav.ini`, `layouts/planner.ini`, `notebook.ini` last) and renamed into place;
-any failure removes the work folder. It opens on today's page when today is in its span.
+any failure removes the work folder. It opens on today's page when today is in its span, then and every time it is
+opened (`planner.ini` `open=today`), unless a page was asked for (a link, a search). The sheet makes a plan's pages at
+each change and its links once the choices have rested 300 ms (or at Create), so a tap never waits for a few hundred
+page layouts to be solved. The Index lists the year, the months and Notes as links; it prints no page numbers by
+default (pages inserted later would make them wrong), its Page numbers setting prints the numbers the planner was made
+with.
 
 Tests: `test_layout.rs` (calendar, parser caps and refusals, canonical round trip, keys, fuzzing, edits, geometry on
 every screen size, tokens), `test_layoutstore.rs` (the chunk, compaction, claims, resolution, copies, My layouts,

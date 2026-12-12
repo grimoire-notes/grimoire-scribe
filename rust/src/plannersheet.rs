@@ -2,8 +2,10 @@
 //! kinds and the layout of each, a summary of pages and links, then Create planner. Hosted by the Library (New
 //! notebook's Custom layout sheet, and the Home's + menu).
 //!
-//! Every change makes the plan again (planner_plan at the size the planner will have and store_dpi()), so the
-//! summary line says what Create makes, or why it cannot: the same plan is then what planner_create writes. Each
+//! Every change makes the plan's pages again at once (their count, or why there can be none), and its links once
+//! the owner has paused for PLAN_IDLE_MS (planner_plan at the size the planner will have and store_dpi(): a few
+//! hundred page layouts solved, too slow on the device to run at every tap), so the summary line says what Create
+//! makes, or why it cannot: the same plan is then what planner_create writes (a Create before the pause makes it then). Each
 //! kind's layout chip opens a paged list of layouts in the same card (the presets for that kind first, then the
 //! other presets, then My layouts): mix and match per kind of page. Controls are hits registered as drawn, a few
 //! dozen at most (HIT_MAX is 128).
@@ -33,6 +35,8 @@ const B_BACK: i32 = 11;
 
 /// the Notes pages a planner starts with, at most (the stepper's top)
 const NOTES_MAX: u8 = 20;
+/// how long the choices rest before the plan's links are made (each change makes its pages at once)
+const PLAN_IDLE_MS: u32 = 300;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PsResult {
@@ -75,8 +79,10 @@ pub struct PlannerSheet {
     page_h: i32,
     landscape: bool,
     folder: String,
-    /// the plan of what the sheet shows, made again at every change
+    /// the plan of what the sheet shows, made again at every change (its links once `due` has passed)
     plan: Option<Result<PlannerPlan, PlannerErr>>,
+    /// a change's time while the plan holds its pages alone (its links still to be made: tick, Create)
+    due: Option<u32>,
     /// why the last Create made nothing (or a layout could not be read), until the next change
     error: String,
     error_code: String,
@@ -142,6 +148,14 @@ fn spec_on(s: &PlannerSheet) -> PlannerSpec {
 
 fn replan(s: &mut PlannerSheet) {
     s.plan = Some(planner_plan(&spec_on(s), s.page_w, s.page_h, store_dpi()));
+    s.due = None;
+}
+
+// After a change: the plan's pages at once (no page's links solved), its links from the tick once the choices have
+// rested PLAN_IDLE_MS (or at Create).
+fn replan_soon(s: &mut PlannerSheet, now: u32) {
+    s.plan = Some(planner_plan_with(&spec_on(s), s.page_w, s.page_h, store_dpi(), &|_, _| Vec::new()));
+    s.due = matches!(s.plan, Some(Ok(_))).then_some(now);
 }
 
 /// The planner's name: "Planner 2027", or "Planner 2027-2028" for a span across a new year.
@@ -202,6 +216,10 @@ fn summary(s: &PlannerSheet) -> (String, bool) {
         return (making_text().to_string(), false);
     }
     match &s.plan {
+        Some(Ok(p)) if s.due.is_some() => {
+            let n = p.pages.len() as i64;
+            (cformat!(ng_("%d page", "%d pages", n), n as i32), false)
+        }
         Some(Ok(p)) => {
             let (n, l) = (p.pages.len() as i64, p.links.len() as i64);
             let pages = cformat!(ng_("%d page", "%d pages", n), n as i32);
@@ -357,6 +375,7 @@ pub fn plannersheet_close(s: &mut PlannerSheet) {
     s.chooser = None;
     s.items.clear();
     s.plan = None;
+    s.due = None;
 }
 
 // A row's label at the left of its control (one line, a smaller size, or two lines before it is cut).
@@ -560,6 +579,15 @@ pub fn plannersheet_draw(s: &mut PlannerSheet, a: &mut App) -> Rect {
 /// Create planner: the notice on the panel first (the writing holds the main loop for a few seconds), then the
 /// notebook, made from the plan the summary shows.
 fn create(s: &mut PlannerSheet, a: &mut App, dirty: &mut Rect) -> PsResult {
+    if s.due.is_some() {
+        // (tapped before the choices rested: the links made now; a refusal shows instead)
+        replan(s);
+        if !matches!(s.plan, Some(Ok(_))) {
+            plannersheet_draw(s, a);
+            *dirty = s.rect;
+            return PsResult::Redraw;
+        }
+    }
     let Some(Ok(plan)) = s.plan.take() else { return PsResult::None };
     s.making = true;
     s.error.clear();
@@ -687,7 +715,7 @@ pub fn plannersheet_pointer(s: &mut PlannerSheet, a: &mut App, phase: i32, ev: &
     if again {
         s.error.clear();
         s.error_code.clear();
-        replan(s);
+        replan_soon(s, now_ms());
     }
     plannersheet_draw(s, a);
     *dirty = s.rect;
@@ -712,9 +740,18 @@ pub fn plannersheet_back(s: &mut PlannerSheet, a: &mut App, dirty: &mut Rect) ->
     PsResult::Cancel
 }
 
-/// Nothing runs on its own: the plan is made as each change is.
-pub fn plannersheet_tick(_s: &mut PlannerSheet, _a: &mut App, _now: u32, _dirty: &mut Rect) -> bool {
-    false
+/// The plan's links, once the choices have rested PLAN_IDLE_MS after a change: the summary drawn again with them (or
+/// with why there can be no planner).
+pub fn plannersheet_tick(s: &mut PlannerSheet, a: &mut App, now: u32, dirty: &mut Rect) -> bool {
+    *dirty = RECT_EMPTY;
+    let Some(at) = s.due else { return false };
+    if !s.open || s.making || (now.wrapping_sub(at) as i32) < PLAN_IDLE_MS as i32 {
+        return false;
+    }
+    replan(s);
+    plannersheet_draw(s, a);
+    *dirty = s.rect;
+    true
 }
 
 /// "planner.*" control names
@@ -754,6 +791,14 @@ pub fn plannersheet_point(s: &PlannerSheet, name: &str) -> Option<(f32, f32)> {
     s.hits.h.iter().find(|h| h.id == id && h.arg == arg).map(|h| ((h.r.x + h.r.w / 2) as f32, (h.r.y + h.r.h / 2) as f32))
 }
 
+// What Create makes, for the probes: while the links wait for the pause, the whole plan made here.
+fn full_plan(s: &PlannerSheet) -> Option<Result<PlannerPlan, PlannerErr>> {
+    if s.due.is_some() {
+        return Some(planner_plan(&spec_on(s), s.page_w, s.page_h, store_dpi()));
+    }
+    s.plan.clone()
+}
+
 /// probe keys: summary ("2027-01 12 mon index,year,month,week,day,notes 433 8501"), making, error; also chooser (the
 /// kind whose list is open, "" for none) and choices (its rows, in order, joined by `|`)
 pub fn plannersheet_probe(s: &PlannerSheet, key: &str) -> Option<String> {
@@ -763,7 +808,7 @@ pub fn plannersheet_probe(s: &PlannerSheet, key: &str) -> Option<String> {
     match key {
         "summary" => {
             let kinds: Vec<&str> = (0..6).filter(|&k| s.on[k]).map(|k| PLANNER_KINDS[k]).collect();
-            let (pages, links) = match &s.plan {
+            let (pages, links) = match &full_plan(s) {
                 Some(Ok(p)) => (p.pages.len(), p.links.len()),
                 _ => (0, 0),
             };
@@ -780,7 +825,7 @@ pub fn plannersheet_probe(s: &PlannerSheet, key: &str) -> Option<String> {
         "making" => Some(if s.making { "1" } else { "0" }.to_string()),
         "error" => Some(if !s.error_code.is_empty() {
             s.error_code.clone()
-        } else if let Some(Err(e)) = &s.plan {
+        } else if let Some(Err(e)) = &full_plan(s) {
             refusal(*e).1
         } else {
             String::new()
@@ -978,6 +1023,51 @@ mod tests {
         assert_eq!(plannersheet_probe(&s, "chooser").as_deref(), Some(""));
         assert_eq!(plannersheet_back(&mut s, &mut a, &mut d), PsResult::Cancel);
         assert!(!s.open && plannersheet_probe(&s, "summary").is_none());
+        canvas_free(&mut a.screen);
+    }
+
+    // A tap makes the plan's pages alone (review, #493: a whole plan, every page's links solved, at every tap was too
+    // slow for the device): the summary counts pages, then the tick makes the links once the choices have rested
+    // PLAN_IDLE_MS, and the summary counts them too. A Create before then makes them first.
+    #[test]
+    fn the_planner_sheet_makes_its_links_once_the_choices_rest() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        i18n_set("en");
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, 1860, 2480), 0);
+        let mut s = PlannerSheet::default();
+        plannersheet_open(&mut s, &mut a, 1860, 2480, false, "");
+        s.spec.start_y = 2027;
+        s.spec.start_m = 1;
+        replan(&mut s);
+        plannersheet_draw(&mut s, &mut a);
+        let (x, y) = plannersheet_point(&s, "planner.months.less").unwrap();
+        let ev = InEvent { x, y, ..Default::default() };
+        let mut d = RECT_EMPTY;
+        plannersheet_pointer(&mut s, &mut a, 0, &ev, &mut d);
+        assert_eq!(plannersheet_pointer(&mut s, &mut a, 2, &ev, &mut d), PsResult::Redraw);
+        let at = s.due.expect("the links wait");
+        assert!(matches!(&s.plan, Some(Ok(p)) if p.pages.len() == 397 && p.links.is_empty()));
+        assert_eq!(summary(&s).0, "397 pages");
+        // (the probe says what Create makes: the links too)
+        let probed = plannersheet_probe(&s, "summary").unwrap();
+        assert!(probed.contains(" 397 ") && !probed.ends_with(" 0"));
+        assert!(!plannersheet_tick(&mut s, &mut a, at.wrapping_add(PLAN_IDLE_MS - 10), &mut d));
+        assert!(plannersheet_tick(&mut s, &mut a, at.wrapping_add(PLAN_IDLE_MS), &mut d));
+        assert!(s.due.is_none() && !rect_is_empty(d));
+        let links = match &s.plan {
+            Some(Ok(p)) => p.links.len(),
+            _ => 0,
+        };
+        assert!(links > 0 && summary(&s).0 == format!("397 pages, {links} links"));
+        assert_eq!(plannersheet_probe(&s, "summary").unwrap(), probed);
+        assert!(!plannersheet_tick(&mut s, &mut a, at.wrapping_add(10 * PLAN_IDLE_MS), &mut d), "nothing more to make");
+        // Create before the pause: the links are made then (here the plan alone is checked, not the writing)
+        replan_soon(&mut s, at);
+        assert!(s.due.is_some());
+        replan(&mut s);
+        assert!(s.due.is_none() && matches!(&s.plan, Some(Ok(p)) if p.links.len() == links));
         canvas_free(&mut a.screen);
     }
 }
