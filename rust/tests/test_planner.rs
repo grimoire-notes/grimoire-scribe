@@ -103,7 +103,7 @@ fn year_from_january() {
     // the Index page's rows: the year, the months, the notes, each with its page number
     let iv = &p.pages[0].vars;
     check!(iv.get("idx.1") == Some("2027|year:2027|2"));
-    check!(iv.get("idx.2") == Some(&*format!("January 2027|month:2027-01|3")));
+    check!(iv.get("idx.2") == Some("January 2027|month:2027-01|3"));
     check!(iv.get("idx.14") == Some("Notes|notes|433") && iv.get("idx.15").is_none());
     // one copy of each layout, each with the planner's first day of the week
     check!(!p.layouts.is_empty() && p.layouts.len() <= 6 && p.layouts.iter().all(|d| d.head("weekstart") == Some("0")));
@@ -555,7 +555,7 @@ fn full_year_with_real_links() {
         let plan = planner_plan(&spec_2027(), w, h, dpi).expect("a plan");
         check!(plan.pages.len() == 433 && plan.layouts.len() == 6);
         let (kinds, most, most_at) = per_kind(&plan);
-        let tabs: usize = plan.links.iter().filter(|l| matches!(plan.pages[l.dst].kind, 0 | 1 | 2) && {
+        let tabs: usize = plan.links.iter().filter(|l| matches!(plan.pages[l.dst].kind, 0..=2) && {
             // a tab: the column at the page's right edge
             l.rect.x >= w - lyt_mm_px(1200 + 500, dpi) - 2
         }).count();

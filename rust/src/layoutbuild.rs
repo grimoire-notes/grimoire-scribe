@@ -678,7 +678,7 @@ fn cell(x: i32, w: i32, look: Look, act: Option<Act>, name: String) -> Cell {
 }
 
 fn mm_text(hmm: u32) -> String {
-    if hmm % 100 == 0 {
+    if hmm.is_multiple_of(100) {
         format!("{} mm", hmm / 100)
     } else {
         format!("{}.{} mm", hmm / 100, hmm % 100 / 10)
@@ -920,8 +920,8 @@ fn text_has_date(t: &str) -> bool {
     let mut rest = t;
     while let Some(i) = rest.find('{') {
         let after = &rest[i + 1..];
-        if after.starts_with('{') {
-            rest = &after[1..];
+        if let Some(a) = after.strip_prefix('{') {
+            rest = a;
             continue;
         }
         let Some(j) = after.find('}') else { return false };
@@ -1582,7 +1582,7 @@ fn tile_grid(b: &LayoutBuild, area: Rect) -> TileGrid {
     TileGrid { area, cols, rows, tw, th, gap, x0: area.x + (area.w - total).max(0) / 2 }
 }
 
-fn tile_canvas<'a>(tiles: &'a mut Vec<(u64, Canvas)>, key: u64, make: impl FnOnce(&mut Canvas)) -> Option<&'a Canvas> {
+fn tile_canvas(tiles: &mut Vec<(u64, Canvas)>, key: u64, make: impl FnOnce(&mut Canvas)) -> Option<&Canvas> {
     if let Some(i) = tiles.iter().position(|(k, _)| *k == key) {
         return Some(&tiles[i].1);
     }
@@ -1933,7 +1933,7 @@ fn draw_hint(a: &mut App, r: Rect) {
     }
     let lh = font_ascent(FontFace::Regular, size) + font_descent(FontFace::Regular, size);
     let lines = font_wrap_lines(FontFace::Regular, size, text, r.w, None);
-    if lines < 1 || lines > 5 || lines * lh > r.h {
+    if !(1..=5).contains(&lines) || lines * lh > r.h {
         return;
     }
     ui_text(&mut a.screen, FontFace::Regular, size, size, Rect::new(r.x, r.y, r.w, lines * lh), text, lines, false, 80);
@@ -2359,7 +2359,7 @@ fn begin_drag(b: &LayoutBuild, idx: usize) -> Option<Drag> {
     let pn = b.doc.node(dv.parent)?;
     let mid = (dv.from + dv.to) / 2;
     let (mx, my) = if dv.axis == LytAxis::Down { (mid, dv.at) } else { (dv.at, mid) };
-    let pbox = b.geom.boxes.iter().filter(|bx| bx.node == dv.parent && rect_contains(rect_inflate(bx.rect, 1), mx, my)).last()?;
+    let pbox = b.geom.boxes.iter().rfind(|bx| bx.node == dv.parent && rect_contains(rect_inflate(bx.rect, 1), mx, my))?;
     let mut lens = Vec::new();
     let mut mins = Vec::new();
     for &k in &pn.kids {

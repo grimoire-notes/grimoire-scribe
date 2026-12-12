@@ -1059,7 +1059,7 @@ fn recipe_size(s: LytSize) -> String {
     match s {
         LytSize::Mm(v) => {
             let t = (v as u64 + 5) / 10; // tenths of a mm, rounded
-            if t % 10 == 0 {
+            if t.is_multiple_of(10) {
                 format!(" {}mm", t / 10)
             } else {
                 format!(" {}.{}mm", t / 10, t % 10)

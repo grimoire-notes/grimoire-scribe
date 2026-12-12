@@ -521,7 +521,7 @@ fn random_edits_keep_the_rules() {
         let ids: Vec<u16> = d.nodes.iter().map(|n| n.id).collect();
         let node = ids[rand() % ids.len()];
         let before = d.clone();
-        let axis = if rand() % 2 == 0 { LytAxis::Down } else { LytAxis::Across };
+        let axis = if rand().is_multiple_of(2) { LytAxis::Down } else { LytAxis::Across };
         let size = match rand() % 3 {
             0 => LytSize::Mm((rand() % 6000) as u32),
             1 => LytSize::Share(1 + (rand() % 9) as u32),

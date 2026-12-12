@@ -118,7 +118,7 @@ fn src_label(src: &Src) -> (String, bool) {
     match src {
         Src::Preset(id) => {
             let p = lyt_presets().iter().find(|p| p.id == *id);
-            (p.map_or_else(|| block_paper(), |p| c_("layout preset", p.label).to_string()), false)
+            (p.map_or_else(block_paper, |p| c_("layout preset", p.label).to_string()), false)
         }
         Src::Mine(name, _) => (name.clone(), true),
         Src::Plain => (block_paper(), false),
