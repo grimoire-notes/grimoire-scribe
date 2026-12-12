@@ -16,6 +16,8 @@ page's `lout` chunk, and New planner. Waiting:
   Planner presets, the panel kept clear of a planner's tab column, or as it is.
 - **Not run on a Scribe** (docs/TESTING.md, Custom layouts and planners): building with the pen, planner tabs by
   finger, the 1404 x 1872 fit, a planner PDF in a desktop reader, erasing on two planner day pages.
+- **The Kindle zip's room**: 7,972,073 bytes with this feature, 27,927 under the 8,000,000 guard (D23). Main and the
+  Grimacs work keep growing it: the next feature may need the guard raised, as for 2.4 (#421). The owner's call.
 - **Japanese and Polish** show the new texts, block names, presets and calendar names in English until their
   translator's text comes.
 - **Blocks for later** (the registry and format leave room): table, a 2 x 2 matrix with axis labels, timeline, chord

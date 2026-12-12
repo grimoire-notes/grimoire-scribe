@@ -4209,3 +4209,6 @@ screen where noted):
    the outline list the months, weeks and days by name?
 5. **Erasing on two planner day pages**: write over the date heading on one day page, turn to the next, write and
    erase there with the precise eraser. Does the erased area show the second page's own date, never the first's?
+6. **A planner day page's layout changed**: on a day page, Paper, Custom layout.... Does the preview show the page's
+   own date and arrows? Change a region, Use layout, This page: does the page keep its date and its tabs? Then go to
+   the Home and open the planner again: does it open on today's page?
