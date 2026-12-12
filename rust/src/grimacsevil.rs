@@ -186,8 +186,10 @@ pub struct Evil {
     /// the last f, F, t or T, and the last search (backwards)
     pub find: Option<(u8, char)>,
     pub search: Option<(String, bool)>,
-    /// the column j and k keep (usize::MAX: the line's end, after $)
+    /// the column j and k keep (usize::MAX: the line's end, after $), and where the cursor was left with it (moved
+    /// since by anything else, a tap, C-n, a search: the column starts again from there)
     pub col: Option<usize>,
+    pub col_at: usize,
     /// the last change (`.`) and the keys typed in insert state after it
     pub last: Option<(Command, Vec<EditKey>)>,
     /// insert state: the command that entered it, its count, the keys typed, the undo stamp it started at
@@ -1282,6 +1284,7 @@ pub fn evil_exec(ev: &mut Evil, d: &mut TextDoc, c: Command, v: View, t: u32) ->
     if ev.state != State::Insert {
         d.hist.join_since(mark);
     }
+    ev.col_at = d.buf.caret();
     out
 }
 
@@ -1290,7 +1293,7 @@ fn normal_exec(ev: &mut Evil, d: &mut TextDoc, c: Command, v: View, mark: u64, t
     let c0 = d.buf.caret();
     let collapsed = d.buf.has_selection() && put(d, c0);
     let p = clamp(d.buf.text(), d.buf.caret());
-    if !matches!(c.act, Act::Move(Motion::Down | Motion::Up | Motion::HalfDown | Motion::HalfUp)) {
+    if c0 != ev.col_at || !matches!(c.act, Act::Move(Motion::Down | Motion::Up | Motion::HalfDown | Motion::HalfUp)) {
         ev.col = None;
     }
     let out = match c.act {
@@ -2063,6 +2066,12 @@ mod tests {
         assert_eq!(caret(t, 21, "j j k"), 33);
         assert_eq!(caret(t, 21, "j k"), 21, "back at the column");
         assert_eq!(caret(t, 21, "$ j"), 33);
+        // (the cursor put elsewhere by a tap or an Emacs key: j's column starts again from there)
+        let (mut ev, mut d) = doc(t, 21);
+        run(&mut ev, &mut d, "j");
+        d.buf.set_caret(26, false);
+        run(&mut ev, &mut d, "k");
+        assert_eq!(d.buf.caret(), 3);
         assert_eq!(caret(t, 0, "w"), 6);
         assert_eq!(caret(t, 0, "w w"), 10);
         assert_eq!(caret(t, 0, "w w w"), 11);

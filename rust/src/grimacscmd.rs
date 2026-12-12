@@ -717,6 +717,8 @@ fn ask_conflict(a: &mut App, i: usize, then: Then) {
         s.shown += 1;
         let n = s.shown;
         s.bufs[i].shown = n;
+        // (insert or visual state never goes on in another buffer: its undo stamp is the first one's)
+        s.evil.shown();
     }
     // TRANSLATORS: Grimacs's question (Emacs's y-or-n) when a note with unsaved edits was changed by another
     // program: %s is its name; y writes the edits over the file, n keeps them in an auto-save file. Keep "(y or n)"

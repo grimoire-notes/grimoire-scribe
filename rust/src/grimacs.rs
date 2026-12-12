@@ -1505,6 +1505,8 @@ pub fn grimacs_tick(a: &mut App, now: u32) {
             let mut did = Did::Nothing;
             for _ in 0..due.min(KB_REPEAT_BATCH) {
                 let mark = st(a).mark;
+                // (evil mode's insert state keeps the repeats for `.` as it keeps the first)
+                crate::grimacsevil::evil_noted(&mut st(a).evil, h.key);
                 match textdoc_apply(&mut cur(a).doc, with_mark(h.key, mark), now) {
                     d @ (Did::Edited | Did::Undone) => did = d,
                     Did::Moved if did == Did::Nothing => did = Did::Moved,
@@ -1810,6 +1812,7 @@ pub fn grimacs_open(a: &mut App, from: GrimacsFrom) {
     s.cur = 0;
     s.shown += 1;
     s.bufs[0].shown = s.shown;
+    s.evil.shown();
     if a.scr == ScreenId::Grimacs {
         redraw(a);
     } else {
@@ -2063,6 +2066,34 @@ mod tests {
         assert!(!ini.contains("evil="), "{ini}");
         typ(&mut a, "q");
         assert_eq!(probe(&mut a, "text"), "two\\nqthree\\n");
+    }
+
+    /// Evil mode: a key held in insert state is kept for `.` with its repeats; Grimacs left in insert state and
+    /// opened again starts in normal state.
+    #[test]
+    fn evil_held_insert_key_and_reopen() {
+        let (mut a, _r) = front("evilhold", &[("h.md", "\n")]);
+        key(&mut a, 45, M);
+        typ(&mut a, "evil-mode");
+        key(&mut a, RET, 0);
+        find_file(&mut a, "h.md");
+        typ(&mut a, "i");
+        let x = InEvent { value: 45, ..Default::default() };
+        grimacs_key(&mut a, &x);
+        let at = st(&mut a).hold.expect("x held").at;
+        grimacs_tick(&mut a, at.wrapping_add(2 * KB_REPEAT_MS));
+        grimacs_key_up(&mut a, &x);
+        let n = probe(&mut a, "text").matches('x').count();
+        assert!(n > 1, "{}", probe(&mut a, "text"));
+        key(&mut a, 1, 0);
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        typ(&mut a, ".");
+        assert_eq!(probe(&mut a, "text").matches('x').count(), 2 * n, "{}", probe(&mut a, "text"));
+        typ(&mut a, "i");
+        assert_eq!(probe(&mut a, "evil"), "insert");
+        grimacs_leave(&mut a);
+        grimacs_open(&mut a, GrimacsFrom::Library);
+        assert_eq!(probe(&mut a, "evil"), "normal");
     }
 
     /// which-key's longest sheet (C-x) and the touch minibuffer with its on-screen keyboard stay on the screen at
