@@ -86,6 +86,8 @@ enum Ask {
     Discard,
     Apply,
     Delete,
+    // Save... on a layout opened from My layouts: over it, or as a new one
+    Save,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum KbFor {
@@ -155,6 +157,8 @@ enum Act {
     AskNo,
     ApplyPage,
     ApplyAll,
+    SaveOver,
+    SaveNew,
 }
 
 /// a control drawn this time: its place, its scenario name and what it does (its hit's arg is its index)
@@ -801,7 +805,7 @@ fn block_items(b: &LayoutBuild) -> Vec<Item> {
     if b.geom.cramped.contains(&b.sel) {
         // TRANSLATORS: the Custom layout sheet's Block tab when the selected region is smaller than its block needs to
         // be comfortable to write in (one line of about 700 px at 34 px, or two).
-        out.push(Item { key: None, kind: Kind::Note(tr("Too small for this block").to_string()) });
+        out.push(Item { key: None, kind: Kind::Note(tr("Too small to write in").to_string()) });
     }
     if let Some(bd) = lyt_block(&n.word) {
         for d in bd.params {
@@ -1877,6 +1881,23 @@ fn draw_ask(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
             spot(b, every, "layout.apply.all", Act::ApplyAll);
             spot(b, cancel, "layout.ask.no", Act::AskNo);
         }
+        Ask::Save => {
+            let (q, in_) = ask_card(g, 0, 3, true);
+            let c = &mut a.screen;
+            ui_sheet(c, q, "");
+            let over = Rect::new(in_.x, in_.y, in_.w, bh);
+            let new = Rect::new(in_.x, in_.y + bh + gap, in_.w, bh);
+            let cancel = Rect::new(in_.x, in_.y + in_.h - bh, in_.w, bh);
+            ui_button(c, over, IconKind::None, tr("Save"), ButtonStyle::Primary);
+            // TRANSLATORS: the second answer to Save... on a layout opened from My layouts (a button of about 1000 px
+            // at 44 px): keep the changes as another saved layout, named next on the keyboard (the first, Save, keeps
+            // them in the one it came from).
+            ui_button(c, new, IconKind::None, tr("Save as new..."), ButtonStyle::Plain);
+            ui_button(c, cancel, IconKind::None, tr("Cancel"), ButtonStyle::Plain);
+            spot(b, over, "layout.save.over", Act::SaveOver);
+            spot(b, new, "layout.save.new", Act::SaveNew);
+            spot(b, cancel, "layout.ask.no", Act::AskNo);
+        }
     }
 }
 
@@ -2012,19 +2033,10 @@ fn kb_done(b: &mut LayoutBuild, a: &mut App, dirty: &mut Rect) -> LytBuildResult
             if name.is_empty() {
                 return kb_refused(b, a, save_error(LytSaveErr::Name), dirty);
             }
-            let replace = b.from.as_ref().filter(|(_, n)| *n == name).map(|(f, _)| f.clone());
-            let mut d = b.doc.clone();
-            d.set_head("name", &name);
-            match lyt_library_save(&d, &name, replace.as_deref()) {
-                Ok(file) => {
-                    commit(b, d);
-                    b.from = Some((file, name));
-                    // TRANSLATORS: a toast: Save... on the Custom layout sheet kept the layout (one line of about
-                    // 1700 px at 44 px in bold).
-                    app_toast(a, tr("Saved to My layouts"), 2500);
-                }
+            match save_layout(b, a, &name, None) {
                 Err(e @ (LytSaveErr::Name | LytSaveErr::Exists)) => return kb_refused(b, a, save_error(e), dirty),
                 Err(e) => app_toast(a, save_error(e), 3000),
+                Ok(()) => {}
             }
         }
         KbFor::Rename => {
@@ -2046,6 +2058,20 @@ fn kb_done(b: &mut LayoutBuild, a: &mut App, dirty: &mut Rect) -> LytBuildResult
         }
     }
     kb_close(b, a, dirty)
+}
+
+// The layout written to My layouts under name (over the file replace names, else as a new one); from then on it is the
+// saved layout the sheet edits.
+fn save_layout(b: &mut LayoutBuild, a: &mut App, name: &str, replace: Option<&str>) -> Result<(), LytSaveErr> {
+    let mut d = b.doc.clone();
+    d.set_head("name", name);
+    let file = lyt_library_save(&d, name, replace)?;
+    commit(b, d);
+    b.from = Some((file, name.to_string()));
+    // TRANSLATORS: a toast: Save... on the Custom layout sheet kept the layout (one line of about 1700 px at 44 px in
+    // bold).
+    app_toast(a, tr("Saved to My layouts"), 2500);
+    Ok(())
 }
 
 // A name refused for itself: the toast says why and the keyboard stays up with it, to be changed.
@@ -2654,8 +2680,12 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
                 LytBuildResult::Planner
             }
             Bar::Save => {
-                let name = b.doc.name().to_string();
-                kb_open(b, a, KbFor::Save, &name, dirty)
+                if b.from.is_some() {
+                    ask(b, a, Ask::Save, dirty)
+                } else {
+                    let name = b.doc.name().to_string();
+                    kb_open(b, a, KbFor::Save, &name, dirty)
+                }
             }
             Bar::Cancel => cancel_or_ask(b, a, dirty),
             Bar::Use => {
@@ -2817,6 +2847,21 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
         },
         Act::ApplyPage => finish(b, false, dirty),
         Act::ApplyAll => finish(b, true, dirty),
+        Act::SaveOver => {
+            b.ask = Ask::None;
+            if let Some((file, saved)) = b.from.clone() {
+                let name = if b.doc.name().is_empty() { saved } else { b.doc.name().to_string() };
+                if let Err(e) = save_layout(b, a, &name, Some(&file)) {
+                    app_toast(a, save_error(e), 3000);
+                }
+            }
+            redraw(b, a, dirty)
+        }
+        Act::SaveNew => {
+            b.ask = Ask::None;
+            let name = b.doc.name().to_string();
+            kb_open(b, a, KbFor::Save, &name, dirty)
+        }
     }
 }
 
@@ -3247,6 +3292,7 @@ pub fn layoutbuild_probe(b: &LayoutBuild, key: &str) -> Option<String> {
             Ask::Discard => "discard",
             Ask::Apply => "apply",
             Ask::Delete => "delete",
+            Ask::Save => "save",
         }
         .to_string(),
         "undo" => b.undo.len().to_string(),
@@ -3453,6 +3499,9 @@ mod tests {
                         check(&b, &a, &format!("{at} apply"));
                         ask(&mut b, &mut a, Ask::Discard, &mut dirty);
                         check(&b, &a, &format!("{at} discard"));
+                        b.from = Some(("week.layout".to_string(), "Week".to_string()));
+                        ask(&mut b, &mut a, Ask::Save, &mut dirty);
+                        check(&b, &a, &format!("{at} save"));
                         layoutbuild_close(&mut b);
                         canvas_free(&mut a.screen);
                     }
@@ -3855,6 +3904,42 @@ mod tests {
         assert_eq!(a.asked, Asked::Drawn);
         assert_eq!(tap(&mut b, &mut a, "layout.apply.all"), LytBuildResult::None);
         assert_eq!(probe(&b, "asking"), "apply");
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // Save... names a new layout on the keyboard; on one opened from My layouts it asks first: Save (over it) or Save
+    // as new... (the keyboard). The base's library refuses every write, which the toast says; the sheet stays.
+    #[test]
+    fn save_asks_over_or_new_for_a_saved_layout() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, mixed(), false, 0);
+        tap(&mut b, &mut a, "layout.save");
+        assert_eq!(probe(&b, "keyboard"), "1");
+        assert_eq!(probe(&b, "asking"), "0");
+        for k in ["w", "k", "done"] {
+            tap(&mut b, &mut a, &format!("layout.key.{k}"));
+        }
+        assert_eq!(probe(&b, "keyboard"), "0");
+        assert!(b.open && b.from.is_none());
+
+        b.from = Some(("week.layout".to_string(), "Week".to_string()));
+        layoutbuild_draw(&mut b, &mut a);
+        a.asked = Asked::No;
+        tap(&mut b, &mut a, "layout.save");
+        assert_eq!(probe(&b, "asking"), "save");
+        a.asked = Asked::No;
+        tap(&mut b, &mut a, "layout.save.new");
+        assert_eq!((probe(&b, "asking").as_str(), probe(&b, "keyboard").as_str()), ("0", "1"));
+        tap(&mut b, &mut a, "layout.key.cancel");
+        assert_eq!(probe(&b, "keyboard"), "0");
+        a.asked = Asked::No;
+        tap(&mut b, &mut a, "layout.save");
+        a.asked = Asked::No;
+        assert_eq!(tap(&mut b, &mut a, "layout.save.over"), LytBuildResult::Redraw);
+        assert_eq!(probe(&b, "asking"), "0");
+        assert!(b.open);
         canvas_free(&mut a.screen);
         reset();
     }

@@ -8942,7 +8942,7 @@ msgstr ""
 #. TRANSLATORS: the Custom layout sheet's Block tab when the selected region is smaller than its block needs to
 #. be comfortable to write in (one line of about 700 px at 34 px, or two).
 #: rust/src/layoutbuild.rs
-msgid "Too small for this block"
+msgid "Too small to write in"
 msgstr ""
 
 #. TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Region tab (chips, about
@@ -9068,6 +9068,13 @@ msgstr ""
 msgid "This page"
 msgstr ""
 
+#. TRANSLATORS: the second answer to Save... on a layout opened from My layouts (a button of about 1000 px
+#. at 44 px): keep the changes as another saved layout, named next on the keyboard (the first, Save, keeps
+#. them in the one it came from).
+#: rust/src/layoutbuild.rs
+msgid "Save as new..."
+msgstr ""
+
 #. TRANSLATORS: chips over the keyboard while a Custom layout heading's or caption's text is typed: each puts
 #. a token in the text that prints the page's date, its weekday, its day of the month, its month, its year or
 #. its week number (about 200 px at 34 px in bold, two lines at most).
@@ -9125,8 +9132,8 @@ msgstr ""
 msgid "Use letters and numbers"
 msgstr ""
 
-#. TRANSLATORS: a toast: Save... on the Custom layout sheet kept the layout (one line of about
-#. 1700 px at 44 px in bold).
+#. TRANSLATORS: a toast: Save... on the Custom layout sheet kept the layout (one line of about 1700 px at 44 px in
+#. bold).
 #: rust/src/layoutbuild.rs
 msgid "Saved to My layouts"
 msgstr ""
