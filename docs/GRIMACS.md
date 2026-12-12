@@ -566,4 +566,38 @@ notebooks also starts a new pass of the node index over the notes' files.
 
 ## 7. Tests and device checks
 
-(Written by L6.)
+### 7.1 On the Mac
+
+- Unit tests in every module above, `rust/tests/test_roam.rs` (the index, the round trips through `textdoc_open`
+  and `textdoc_bytes`, the slug's goldens) and `rust/tests/test_nav_node_links.rs` (a links.ini with `id:` lines
+  read, written and carried as an older build carries them).
+- `rust/tests/test_sec_invariants.rs` holds docs/DESIGN.md's sentence "Grimacs opens and writes files inside Notes
+  only" on the code of `roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of`, `roam_autosave_of` and the folder check
+  they share, on `roam_dir`, and on the text note's `note_file_target`: a change to any of them fails there until the
+  sentence is read again.
+- Scenarios (all `# rust-only`): `grimacs_0_open` to `grimacs_11_readonly` (the screen), `roam_1_index` (the
+  index), `text_8_org` and `text_9_links` (Org and links in text notes), `roam_page_1_link` to `roam_page_3` (pages
+  and notes), `roam_graph_1` (the Graph), and end to end across all of them:
+
+| Scenario | What it follows |
+|---|---|
+| `grimacs_e2e_1` | `C-c n i` puts a page's link in a note; RET on it opens the page; the editor's Back returns to Grimacs at the same caret |
+| `grimacs_e2e_2` | a page's link to a note, tapped, opens Grimacs; Back returns to the page |
+| `grimacs_e2e_3` | `C-c n l` lists a note linking to the node under Backlinks and the page linking to it under Pages |
+| `grimacs_e2e_4` | the Graph's Notes island; a note's Open, then Back to the Graph; `C-c n g`, then the Graph's Back, and its gesture |
+| `grimacs_e2e_5` | a text note's `id:` link, opened from Files, opens Grimacs; Back returns to Files at that folder |
+| `grimacs_e2e_6` | `capture-note` on a page makes a note linking back to it, and the page lists it under Linked from |
+| `grimacs_e2e_7` | a text note outside Notes links to settings.ini and `/etc/passwd`: nothing opens or is written; a grimacs.ini whose lines leave Notes loads without them and its next write drops them |
+| `grimacs_e2e_8` | a buffer with edits whose file is replaced across sleep: the file is not written over, `#name#` holds the edits, and Grimacs asks on waking |
+
+- Languages: `tests/l10n/grimacs.qs` (run by `make l10n-check` in every language and style, every text checked for
+  fit) visits the node picker, the Graph's note card, the start screen, which-key, the minibuffer, a buffer,
+  `*org-roam*` and a capture buffer.
+- `tools/roam_emacs_check.sh` (not in the gate; section 4.8) compares the index with org-roam's own.
+
+### 7.2 On the Kindle
+
+docs/TESTING.md, "2.5, Grimacs (issue #492): device checks", asks them on the Scribe's new firmware with and without
+a paired keyboard: the start screen's grays, typing in a large note, capture from a page, a page's link to a note
+and Back, the Graph's island, and the owner's notes copied in, edited, copied back and synced in Emacs with only
+the edits changed. None is reported yet. The Manta gets Grimacs through a later core sync of its own port.

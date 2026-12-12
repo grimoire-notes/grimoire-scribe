@@ -4,6 +4,49 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## Grimacs (2.5, issue #492): what waits, and what is for the owner
+
+Built on branch 492-grimacs (Rust only; docs/GRIMACS.md): an Emacs-style screen over org-roam's `.org` and md-roam's
+`.md` notes in `grimoire/notes`, crossed with notebooks (a node links to a page, a page to a node, backlinks both
+ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are docs/TESTING.md's "2.5, Grimacs
+(issue #492): device checks". Waiting:
+
+- **Later (not in this wave)**: a page as a real node on the computer (`notes/pages/<notebook slug>-p<N>.org` with an
+  id drawer, `:GRIMOIRE_PAGE: n:<nb>:p<pid>`, `#+title:` the page's Index name, `#+filetags: :notebook:`), so that
+  node-to-page links can be `[[id:..]]` and org-roam on a computer sees pages; handwriting recognition (#404)
+  feeding those pages' bodies and node-find's search; split windows (C-x 2 and 3) when sideways, Org folding (TAB
+  cycling), a dated agenda, a user capture templates file, M-y, keyboard macros, a QR card for web links, typing in
+  Live view, a mirror of the notes over the computer link, and a query language in the Graph.
+- **The Manta port**: Grimacs reaches it only through a core sync in that port's own repository after this merges
+  (its core snapshot has no text notes yet). A follow-up there, not here.
+- **Defaults the owner may overrule** (none blocks): (1) the org-roam directory is `grimoire/notes` itself, text
+  notes and nodes together, mirrored by hand with a computer for now; (2) Grimacs is the All apps page's last
+  launcher, after the packages, and the home row is unchanged (pinning it there is a one-line change); (3) `.md`
+  node links are written `[Title](id:X)`, as md-roam indexes them (`[[id:X]]` is read too); (4) Ctrl is Emacs, Alt
+  is Meta, Cmd keeps copy and paste, Esc quits what is pending, else is Back; (5) a notebook's links to notes stop
+  at 12 KiB of lines, so older versions keep them; (6) new nodes are `.org`, and the chord-chart template ships
+  (`C-c n c`); (7) completion shows prefix matches first and substring matches after them; (8) Grimacs shows on
+  main as soon as it is merged; (9) a file the editor could not save byte for byte opens read only in Grimacs and as
+  an `.org` text note, while `.md` and `.txt` text notes keep 2.4's behaviour; (10) a buffer whose file changed on
+  disk is never overwritten without a yes, and where nothing can be asked its text goes to `#name#`; (11) the chord
+  chart's Transcriber is asked (default: the last one given); (12) the wave is held to the zip's 8,000,000-byte
+  guard (docs/GRIMACS.md section 7 has the sizes).
+- **Questions from the build, for the owner**:
+  - The start screen's feather says Grimoire's version in the echo area; opening About with Back to Grimacs needs
+    an About entry point the Library does not offer yet.
+  - Link to...'s Note... chip shows once the notes have a node (or when a link to a note is changed); showing it
+    always would move the chips of the older Link to... scenarios.
+  - `C-c C-t` changes only the TODO keyword; Org also aligns the heading's tags again.
+  - An `.org` file node with no `#+title:` is titled by its path without the extension (org-roam's documented
+    intent); the org-roam on the owner's computer gives it an empty title.
+  - Bare `id:X` and `<id:X>` links are not read as links (org-roam indexes them).
+  - `C-c n g`, then a note opened from that Graph: Grimacs's Back then returns to the Graph, not to where Grimacs was
+    first opened.
+  - `C-l` cleans the screen but does not recenter; the I-search prompts are not translated; `C-x k` saves a buffer
+    with edits instead of asking.
+- **Japanese and Polish**: the wave's 73 new texts (listed in the pull request) show in English until they are
+  translated.
+
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner
 
 Built on branch 422-h2-network (Rust only; docs/DESIGN.md, Who Share answers): Share asks each browser for a

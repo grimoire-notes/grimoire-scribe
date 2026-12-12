@@ -481,7 +481,8 @@ pen pan/zoom use 82/83, `select` 84, `select-exact` 85, `new-pages` 86, `save` t
 the size keys' `size-smaller`, `size-larger` and `quick-size` 105 to 107 (2.2), Files' `files` 108 and `home`
 109 (2.2), `symmetry` 110 and `pixel` 111 (2.4), and the 2.4 features' `stickers` 112, `save-sticker` 113,
 `rotate-left` 114, `rotate-right` 115, `flip-horizontal` 116, `flip-vertical` 117, `apply-pen` 118, `save-pen` 119,
-`saved-pen-previous` 120, `saved-pen-next` 121, `spray-pattern` 122, `gray-ink` 123 and `new-note` 124.
+`saved-pen-previous` 120, `saved-pen-next` 121, `spray-pattern` 122, `gray-ink` 123 and `new-note` 124, and Grimacs's
+`grimacs` 125 and `capture-note` 126 (2.5, issue #492).
 Groups are Editing, Tools,
 Pages, Index, Menus, Screen, System, Selection and Pens (2.4's two last). `tool:pencil` remains a compatibility entry even though
 the current Tools learning list starts with the mechanical pencil.
@@ -592,6 +593,8 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `spray-pattern` | Cycle | Pens | Key, pad, touch, shape, pen |
 | `gray-ink` | Toggle | Pens | Key, pad, touch, shape, pen |
 | `new-note` | OneShot | Menus (no Buttons row; Library) | Key, pad, touch, shape, pen |
+| `grimacs` | OneShot | Menus (its 12th row; Library and Page; bound to nothing by default): opens Grimacs, whose Back returns where it was opened | Key, pad, touch, shape, pen |
+| `capture-note` | OneShot | Index (its 8th row; Page): asks for a title and makes a note of Grimacs's whose body links back to the page, opened in Grimacs | Key, pad, touch, shape, pen |
 
 ### The Graph's keys
 
@@ -688,6 +691,65 @@ and the note is written again a moment later. The history is kept while the note
 steps go first), and dropped as it closes. A note opened read only has none.
 While a note is open the keyboard is read even with Enable shortcuts off, the setting given back as the note is
 left (provisional: docs/BACKLOG.md).
+
+An `.org` note (2.5, issue #492) is read as Org: Enter continues a list item (`-`, `+`, `1.`) and is a plain line
+break on a heading or inside a block; Tab and Shift+Tab indent a list item by two spaces; Ctrl+B and Ctrl+I put
+`*` and `/` around the selection; a tap on a box writes `[X]`. A finger's tap on a link follows it (docs/GRIMACS.md
+section 3); a pen's tap places the caret.
+
+### Grimacs's keys (2.5, issue #492)
+
+Grimacs (docs/GRIMACS.md) reads a paired keyboard as Emacs does, with or without Enable shortcuts on while it is in
+front (the setting given back as it is left, as a text note does). Ctrl is Emacs's Control and Alt (a Mac's Option)
+its Meta; Cmd (a PC's Windows key) keeps the text note's Cmd+C, X, V, Z, S, A and F; Ctrl with Alt is never a
+binding. Esc quits what is pending (a prefix, the minibuffer, which-key, the mark), as C-g does, and with nothing
+pending is Back. A Ctrl key bound to nothing says "C-q is undefined" and goes no further; a plain key bound to
+nothing types. These keys are fixed, not shortcuts.ini lines, and each has a touch route: the echo row's chips
+`C-x`, `C-c`, `M-x` and `C-g` open which-key's sheet for their prefix at once, whose rows are tapped down to the
+command.
+
+| keys | does |
+|---|---|
+| C-g, Esc | keyboard-quit: a prefix, a question, the mark |
+| M-x | execute-extended-command: every command by name |
+| C-x C-f | find-file (inside Notes only) |
+| C-x C-s, C-x s | save-buffer, save-some-buffers |
+| C-x b, C-x C-b, C-x k | switch-to-buffer, list-buffers, kill-buffer (it saves first) |
+| C-x C-c | save every buffer and leave, as Back |
+| C-/, C-_, C-x u; Cmd+Shift+Z | undo; redo |
+| C-SPC, C-x h, C-x C-x | set-mark, mark-whole-buffer, exchange-point-and-mark |
+| C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list |
+| C-x p p | project-switch-project: a notebook |
+| C-x 1, 2, 3, 0, o | "One window: this is paper." |
+| C-h k, C-h b, C-h e | describe-key, describe-bindings, view-echo-area-messages |
+| C-c d | the start screen |
+| C-c n f, C-c n i, C-c n l | org-roam-node-find, org-roam-node-insert, the backlinks buffer (the header's Search, Insert link and Links) |
+| C-c n g | the Graph of all notebooks at this node; its Back returns to Grimacs |
+| C-c n c | a chord chart |
+| C-c n d d, y, t, n, f, b, c, v, . | the dailies: today, yesterday, tomorrow, a capture today, the next and previous, a date, a capture on it, the folder |
+| C-l | the screen cleaned (a flash) |
+| C-s, C-r | isearch forward, backward |
+| C-v, M-v, Page Down, Page Up | a screen (a finger's swipe too) |
+| M-<, M-> | the buffer's start, end |
+| C-f, C-b, C-n, C-p, C-a, C-e, M-f, M-b | moves (the arrows, Home and End too) |
+| C-d, M-d, M-DEL, C-k, C-w, M-w, C-y | delete-char, kill-word, backward-kill-word, kill-line, kill-region, copy, yank (one kill slot: the keyboard's clipboard) |
+| RET, C-c C-o | follow the link at the caret, else a line break (a list continued) |
+| TAB, S-TAB | indent a list item or the lines; on an Org heading "Folding comes later." |
+| C-c C-l, C-c & | insert or edit a link; back along the mark ring |
+| C-c C-t, C-c C-q | the TODO keyword cycled; tags |
+| C-c C-c | a box toggled; in a capture buffer, finish it (the header's Check) |
+| C-c C-k | a capture aborted, its file deleted (the header's Close) |
+| M-RET, M-Left, M-Right | a new heading or item; a heading or item promoted, demoted |
+| C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." |
+
+M-x has the rest by name: org-id-get-create, org-roam-alias-add and -remove, org-roam-tag-add and -remove,
+org-roam-ref-add and -remove, org-roam-node-random, org-roam-db-sync, org-roam-capture, grimacs-capture-markdown,
+grimacs-chord-chart, org-agenda, org-todo-list, recentf, revert-buffer, recover-this-file and butterfly.
+
+In the minibuffer typing filters at once; C-n, C-p and the arrows move; Page Down and Up (C-v, M-v) page; Tab
+completes the common prefix; RET takes the selected row (or the input when nothing matches); M-RET takes the input
+as typed; C-g quits. A question that wants y or n takes only `y`, `n` and C-g. On the start screen the arrows,
+C-n, C-p, `j`, `k` and Tab move the selection, RET acts, `g` draws it again and `q` shows the last buffer.
 
 ## Live view keys
 
