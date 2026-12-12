@@ -33,4 +33,4 @@ tap panel previous
 wait 300
 expect editor.page is 1
 expect editor.links is 2 2
-expect editor.link.1 is id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9
+expect editor.links_ini has ,id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9

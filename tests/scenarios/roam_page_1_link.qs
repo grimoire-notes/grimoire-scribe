@@ -84,7 +84,9 @@ tap panel nodepick.row.1
 wait 100
 expect toast is Linked to Harbour.
 expect editor.links is 2 2
-expect editor.link.2 is id:0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3
+# A page's links are in seed order, and a link's seed comes from the clock: the targets, not their order
+expect editor.links_ini has ,id:0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3
+expect editor.links_ini has ,id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9
 # Undo takes it away; redo brings it back
 tap panel undo
 wait 100
@@ -100,6 +102,6 @@ tap library card.1
 wait 300
 expect editor.page is 1
 expect editor.links is 2 2
-expect editor.link.1 is id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9
-expect editor.link.2 is id:0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3
+expect editor.links_ini has ,id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9
+expect editor.links_ini has ,id:0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3
 expect editor.links_dirty is 0
