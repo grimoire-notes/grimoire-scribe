@@ -371,11 +371,12 @@ fn replace_if_same(dir: &str, path: &str, was: &[u8], data: &[u8]) -> i32 {
 // Whether page p holds data this version reads past (docs/FORMAT.md, Compaction): ext bytes on a
 // stroke (a newer version's colour, layer or flags, or a tip variant this version lacks; one it
 // knows is fine), an erase stroke whose texture this version
-// lacks (drawn here as the round tip), chunks after the strokes, or a paper it does not know (drawn
-// here blank). The version that wrote it may draw the page otherwise, so how it looks here cannot
-// tell what may be left out of it.
+// lacks (drawn here as the round tip), chunks after the strokes (but a Custom layout's `lout` chunk this
+// version reads: layoutstore.rs lyt_tail_known), or a paper it does not know (drawn here blank). The
+// version that wrote it may draw the page otherwise, so how it looks here cannot tell what may be left
+// out of it.
 fn holds_newer_data(p: &Page) -> bool {
-    if !p.tail.is_empty() || !paper_is_known(p.paper) {
+    if (!p.tail.is_empty() && !lyt_tail_known(&p.tail)) || !paper_is_known(p.paper) {
         return true;
     }
     for s in &p.strokes {

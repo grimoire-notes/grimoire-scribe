@@ -1130,7 +1130,8 @@ fn unique_name(
 fn paper_preview(s: &mut LibraryState, dpi: f32, mut k: PaperKind) -> Option<&Canvas> {
     // A newer version's paper (also as a card's fallback), and an image paper: that is one of a
     // notebook's own pictures (picture_card), here blank.
-    if !paper_is_known(k) || paper_is_image(k) {
+    // Custom layout (#493): lane E draws layouts
+    if !paper_is_known(k) || paper_is_image(k) || paper_is_layout(k) {
         k = PAPER_BLANK;
     }
     let c: &mut Canvas = if paper_is_custom(k) {
@@ -12694,11 +12695,12 @@ fn card_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         );
     } else {
         // (as paper_preview draws it)
+        // Custom layout (#493): lane E draws layouts
         csnprintf!(
             out,
             cap,
             "paper %u",
-            if !paper_is_known(k) || paper_is_image(k) {
+            if !paper_is_known(k) || paper_is_image(k) || paper_is_layout(k) {
                 PAPER_BLANK.0
             } else {
                 k.0

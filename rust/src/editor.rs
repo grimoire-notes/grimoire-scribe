@@ -1920,7 +1920,8 @@ fn prev_canvas(s: &mut EditorState, which: Prev) -> &mut Canvas {
 
 fn paper_preview(s: &mut EditorState, dpi: f32, k: PaperKind) -> Option<&Canvas> {
     let mut k = k;
-    if !paper_is_known(k) {
+    // Custom layout (#493): lane E draws layouts
+    if !paper_is_known(k) || paper_is_layout(k) {
         k = PAPER_BLANK; // a newer version's paper: blank, as it renders here
     }
     let which;

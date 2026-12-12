@@ -44,8 +44,8 @@ pub const PAPER_COUNT: i32 = 21;
 /// Custom music sheet since rc.9 (their kinds stay: pages on them draw as always).
 pub const PICKER_PAPERS: i32 = 16;
 /// A custom music layout (see MusicLayout): this flag | systems << 24 | part i << 4*i.
-/// The top four bits name the namespace: 0x5 is image papers (below), 0x6 is reserved for a
-/// ruled-paper builder (docs/FORMAT.md).
+/// The top four bits name the namespace: 0x5 is image papers (below), 0x6 is custom layouts
+/// (docs/FORMAT.md, Page layouts).
 pub const PAPER_CUSTOM_FLAG: u32 = 0x40000000;
 
 /// An image paper: PAPER_IMAGE_FLAG | role << 24 | id, a picture kept in the page's notebook as
@@ -73,6 +73,28 @@ pub fn paper_image(role: i32, id: u32) -> PaperKind {
 #[inline]
 pub fn paper_image_id(k: PaperKind) -> u32 {
     k.0 & 0xFFFFFF
+}
+
+/// A custom layout (docs/FORMAT.md, Page layouts): PAPER_LAYOUT_FLAG | role << 24 | id, the id of one of the page's
+/// notebook's layout files, layouts/<id, 6 hex digits>.layout. Role 0 repeats (a page added after it gets it too), 1 is
+/// fixed (a dated planner page: a page added after it gets the notebook's paper). Bits 26-27 are kept and are 0: a
+/// value with them set, or with role 2 or 3, is a newer version's.
+pub const PAPER_LAYOUT_FLAG: u32 = 0x6000_0000;
+pub const LYT_ROLE_REPEAT: i32 = 0;
+pub const LYT_ROLE_FIXED: i32 = 1;
+/// a well-formed custom layout (Custom layout, #493)
+pub fn paper_is_layout(k: PaperKind) -> bool {
+    (k.0 & 0xF000_0000) == PAPER_LAYOUT_FLAG && (k.0 >> 24 & 15) <= LYT_ROLE_FIXED as u32
+}
+/// id: the low 24 bits are used
+pub fn paper_layout(role: i32, id: u32) -> PaperKind {
+    PaperKind(PAPER_LAYOUT_FLAG | ((role as u32) & 3) << 24 | (id & 0xFF_FFFF))
+}
+pub fn paper_layout_id(k: PaperKind) -> u32 {
+    k.0 & 0xFF_FFFF
+}
+pub fn paper_layout_role(k: PaperKind) -> i32 {
+    (k.0 >> 24 & 3) as i32
 }
 
 /// The parts a custom music system stacks, top to bottom. Stored on disk: never reorder.
@@ -111,14 +133,15 @@ pub struct MusicLayout {
 pub fn paper_is_custom(k: PaperKind) -> bool {
     (k.0 & 0xF0000000) == PAPER_CUSTOM_FLAG
 }
-/// A fixed kind, a well-formed custom layout or a well-formed image paper. Anything else is a paper
-/// from a newer version: pages keep it, draw it blank and call it "Newer paper".
+/// A fixed kind, a well-formed custom music layout, a well-formed image paper or a well-formed Custom layout (its
+/// layout is the page's chunk or its notebook's file: page_paper_render draws it). Anything else is a paper from a
+/// newer version: pages keep it, draw it blank and call it "Newer paper".
 pub fn paper_is_known(k: PaperKind) -> bool {
-    k.0 < PAPER_COUNT as u32 || decode(k).is_some() || paper_is_image(k)
+    k.0 < PAPER_COUNT as u32 || decode(k).is_some() || paper_is_image(k) || paper_is_layout(k)
 }
-/// A kind the pickers offer (a fixed kind or a well-formed custom layout) as it is; anything else
-/// becomes `fallback`, an image paper too: it needs its notebook's picture (a new notebook, the
-/// music layout setting).
+/// A kind the pickers offer (a fixed kind or a well-formed custom music layout) as it is; anything else
+/// becomes `fallback`, an image paper and a Custom layout too: each needs its notebook's picture or layout file (a
+/// new notebook, the music layout setting; New notebook carries a Custom layout apart, lyt_start_notebook).
 pub fn paper_sanitize(v: u32, fallback: PaperKind) -> PaperKind {
     if v < PAPER_COUNT as u32 || decode(PaperKind(v)).is_some() {
         PaperKind(v)
@@ -247,7 +270,7 @@ pub const PAPER_PICKER_COUNT: i32 = PICKER_PAPERS + 1;
 
 // The English names are identifiers too: /api/list.json gives them to scripts (httpd.c), so they
 // never change with the language; paper_label is what the screens and the share pages show.
-/// e.g. "Narrow rule", "Narrow, no margin", "Template", "Imported page", "Newer paper"
+/// e.g. "Narrow rule", "Narrow, no margin", "Template", "Imported page", "Custom layout", "Newer paper"
 pub fn paper_name(k: PaperKind) -> &'static str {
     // A picture: a template the owner copied in, or a page of an imported document.
     if paper_is_image(k) {
@@ -282,6 +305,11 @@ pub fn paper_name(k: PaperKind) -> &'static str {
         PAPER_HEX => nc_("paper", "Hexagon"),
         PAPER_SEYES => nc_("paper", "Seyes rule"),
         _ => {
+            if paper_is_layout(k) {
+                // TRANSLATORS: the name of a page's paper composed on the Custom layout sheet (regions of papers,
+                // headings, checklists, calendars), where a page's paper is named, as "Custom music" is.
+                return nc_("paper", "Custom layout");
+            }
             if paper_is_known(k) {
                 return nc_("paper", "Custom music");
             }
@@ -360,7 +388,7 @@ fn lrintf(x: f32) -> i32 {
 fn px_mm(mm: f32, dpi: f32) -> i32 {
     lrintf(mm_to_px(mm, dpi))
 }
-fn thick(px300: f32, dpi: f32) -> i32 {
+pub(crate) fn thick(px300: f32, dpi: f32) -> i32 {
     let t = lrintf(px300 * dpi / 300.0);
     if t < 1 {
         1
@@ -980,17 +1008,17 @@ const SEYES_MARGIN: u8 = 34;
 // Seyes, Blank and the music papers are unchanged.
 // Narrow, Medium and Wide rule (and Cornell's rules): the rules 2 px (were 175), the header 3 px (150),
 // the margin's two lines 2 px (140).
-const RULED_RULE: u8 = 119;
-const RULED_HEADER: u8 = 85;
-const RULED_MARGIN: u8 = 102;
+pub(crate) const RULED_RULE: u8 = 119;
+pub(crate) const RULED_HEADER: u8 = 85;
+pub(crate) const RULED_MARGIN: u8 = 102;
 // Cornell's cue and summary lines, 3 px (were 120), and its labels (150).
-const CORNELL_LINE: u8 = 68;
-const CORNELL_LABEL: u8 = 85;
+pub(crate) const CORNELL_LINE: u8 = 68;
+pub(crate) const CORNELL_LABEL: u8 = 85;
 // Graph paper: its lines 2 px (were 200 at 1 px), every fifth 3 px (170 at 2 px).
-const GRID_LINE: u8 = 136;
-const GRID_FIFTH: u8 = 85;
+pub(crate) const GRID_LINE: u8 = 136;
+pub(crate) const GRID_FIFTH: u8 = 85;
 // Dot grid's dots, 2.4 px in radius as before (were 90).
-const DOT_GRAY: u8 = 51;
+pub(crate) const DOT_GRAY: u8 = 51;
 // Cross grid's crosses, 2 px (were 140).
 const RETICLE_GRAY: u8 = 85;
 // Isometric and Hexagon paper's lines, 2.0 px anti-aliased (were 190 and 175 at 1.5 px).
@@ -1232,17 +1260,45 @@ mod tests {
         assert_eq!(paper_name(music_default()), "Custom music");
         assert_eq!(paper_name(paper_image(PAPER_ROLE_TEMPLATE, 7)), "Template");
         assert_eq!(paper_name(paper_image(PAPER_ROLE_DOCUMENT, 7)), "Imported page");
-        assert_eq!(paper_name(PaperKind(0x60000001)), "Newer paper");
+        assert_eq!(paper_name(PaperKind(0x63000001)), "Newer paper");
+        assert_eq!(paper_name(paper_layout(LYT_ROLE_REPEAT, 7)), "Custom layout");
+        assert_eq!(paper_name(paper_layout(LYT_ROLE_FIXED, 0xFF_FFFF)), "Custom layout");
         assert_eq!(paper_name(PaperKind(PAPER_COUNT as u32)), "Newer paper");
         assert_eq!(music_part_name(PART_TAB6), "Tab, 6 lines");
         assert_eq!(music_part_name(PART_NONE), "");
         // The labels follow the language in use; the names do not.
         i18n_set("es");
         assert_eq!((paper_label(PAPER_BLANK), paper_name(PAPER_BLANK)), ("En blanco", "Blank"));
+        assert_eq!(paper_label(paper_layout(LYT_ROLE_REPEAT, 7)), "Dise\u{f1}o a medida");
         assert_eq!(part_label(PART_TREBLE), c_("music part", "Treble staff"));
         assert_ne!(part_label(PART_TREBLE), "Treble staff");
         i18n_set("en");
         assert_eq!(paper_label(PAPER_BLANK), "Blank");
+    }
+
+    // The Custom layout values (#493): role and id round trip in the 0x6 namespace, a value with role 2 or 3 or bits
+    // 26-27 set is a newer version's, the pickers never take one (New notebook carries a layout apart) and the
+    // pickers' tiles are still 17 here (lane E adds the tile).
+    #[test]
+    fn layout_values_round_trip() {
+        for (role, id) in [(LYT_ROLE_REPEAT, 1), (LYT_ROLE_FIXED, 7), (LYT_ROLE_REPEAT, 0xFF_FFFF), (LYT_ROLE_FIXED, 0x12_3456)] {
+            let k = paper_layout(role, id);
+            assert_eq!(k.0 >> 28, 6, "{k:?}");
+            assert!(paper_is_layout(k) && paper_is_known(k), "{k:?}");
+            assert_eq!((paper_layout_role(k), paper_layout_id(k)), (role, id));
+            assert!(!paper_is_image(k) && !paper_is_custom(k) && !paper_is_document(k) && !paper_view_draws(k));
+            assert_eq!(paper_sanitize(k.0, PAPER_MEDIUM), PAPER_MEDIUM);
+        }
+        // (the id keeps its low 24 bits, the role its low 2)
+        assert_eq!(paper_layout(LYT_ROLE_FIXED, 0x7F12_3456), paper_layout(LYT_ROLE_FIXED, 0x12_3456));
+        assert_eq!(paper_layout(5, 9), paper_layout(LYT_ROLE_FIXED, 9));
+        for v in [0x6200_0001u32, 0x6300_0001, 0x6400_0001, 0x6800_0001, 0x6C00_0001, 0x6F00_0000] {
+            let k = PaperKind(v);
+            assert!(!paper_is_layout(k) && !paper_is_known(k), "{v:#x}");
+            assert_eq!(paper_name(k), "Newer paper");
+        }
+        assert!(!paper_is_layout(PAPER_BLANK) && !paper_is_layout(music_default()) && !paper_is_layout(paper_image(0, 1)));
+        assert_eq!(PAPER_PICKER_COUNT, 17);
     }
 
     #[test]
