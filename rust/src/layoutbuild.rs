@@ -647,7 +647,8 @@ enum Kind {
 }
 #[derive(Clone, Debug)]
 struct Item {
-    /// the parameter it shows (None for the chooser, a size, a note)
+    /// the parameter it shows (None for the chooser, a size, a note): what the registry test counts the rows by
+    #[cfg_attr(not(test), allow(dead_code))]
     key: Option<&'static str>,
     kind: Kind,
 }
@@ -3343,11 +3344,23 @@ mod tests {
         i18n_set("en");
         ui_set_theme(UiTheme::Gothic);
         gui_status_style(1, false);
+        // (the simulator's panel upright again, as the tests after these find it)
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (0, 0);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
     }
 
     fn app(w: i32, h: i32) -> App {
         let mut a = App { w, h, dpi: 300.0, ..Default::default() };
         assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+        // (the simulator's build presents a pressed control's look at once: its panel, turned as the screen is)
+        #[cfg(feature = "sim")]
+        {
+            let (mut sw, mut sh) = (w, h);
+            crate::sim_sdl::display_set_orientation(if w > h { 1 } else { 0 }, &mut sw, &mut sh);
+        }
         a
     }
 
