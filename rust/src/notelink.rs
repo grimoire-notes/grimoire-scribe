@@ -665,6 +665,19 @@ mod tests {
         assert_eq!(link_at(md, 4, Md).map(|l| (l.start, l.end)), Some((2, md.len())));
     }
 
+    // A description Org's writer guarded (a `]` before U+200B) reads back whole, its link's end the real `]]`; one
+    // with a raw `]]` in it ends there, as Org reads it.
+    #[test]
+    fn guarded_descriptions_read_back() {
+        let line = link_text(&LinkTo::Node("X".into()), "x]]y]", Org);
+        let l = one(&line, Org);
+        assert_eq!((l.start, l.end), (0, line.len()));
+        assert_eq!(l.desc.map(|r| part(&line, r)), Some(format!("x]{Z}]y]{Z}").as_str()));
+        let raw = "[[id:X][a]]b]] c";
+        let l = one(raw, Org);
+        assert_eq!((part(raw, (l.start, l.end)), l.desc.map(|r| part(raw, r))), ("[[id:X][a]]", Some("a")));
+    }
+
     // What each target is followed by.
     #[test]
     fn link_targets() {
