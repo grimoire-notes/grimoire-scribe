@@ -142,6 +142,10 @@ pub struct InEvent {
     /// and its vendor and product numbers (EVIOCGID), 0 where nobody says
     pub hid_vendor: u16,
     pub hid_product: u16,
+    /// and which connection of it: a number its platform gives each attachment of a device, never 0 (input_evdev.rs and
+    /// the headless runner: a new one at each), on its IN_HID_* and on each of its keys, so that two devices of one name
+    /// and numbers attached at once are told apart (an open app's held keys, apphost.rs); 0 where nobody says
+    pub hid_attach: u32,
 }
 
 /// The time a stroke records for a pen sample: the kernel's when known, else when it was read.

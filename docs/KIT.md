@@ -233,7 +233,7 @@ nothing is to be drawn. A module ignores a kind it does not know, and returns 0.
 | 3 | DRAG_START | as TAP | where it came down | as TAP. The contact moved past the slop |
 | 4 | DRAG_MOVE | as TAP | the newest sample | how many samples it holds (1 to 256), which `event_points` copies |
 | 5 | DRAG_END | as TAP | where it lifted (a cancelled drag: its newest sample) | 1 when the contact was cancelled, else 0 |
-| 6 | KEY (apps) | the key's code, as `app_key`'s | its modifiers; 1 pressed, 0 let go | 0 |
+| 6 | KEY (apps) | the key's code, as `app_key`'s (from Grimoire 2.5.0 a modifier alone too: [In each host](#in-each-host)) | its modifiers; 1 pressed, 0 let go | 0 |
 | 9 | SETTINGS | 0 | 0, 0 | 0: the reader changed the package's settings, and `setting` answers the new values |
 
 A contact on the body is one of these, by one recogniser for both hosts (`kithost.rs`, `KitPointer`):
@@ -297,7 +297,9 @@ types into it with this.
   after each event; on a Kindle, where a package's calls take longer, this is the bound that holds). An input event
   calls `kit_event` at most three times (a lift past the slop whose moves were not seen: DRAG_START, DRAG_MOVE and
   DRAG_END) and the host's own export at most once, and the tick calls `kit_event` once more (a PRESS or a
-  DRAG_MOVE); the module is drawn once at most. A drag's samples reach it only on the pace's turn and at the lift,
+  DRAG_MOVE); the module is drawn once at most. A keyboard or controller that goes calls nothing itself: each let-go
+  it owes an app (one for each key of it held, [In each host](#in-each-host)) is an input event of its own in that
+  count, one KEY and one `app_key`, taken before the next event is read. A drag's samples reach it only on the pace's turn and at the lift,
   at most 256 to a DRAG_MOVE, and what the host does for each sample is constant: the recogniser keeps the newest
   256.
 
@@ -313,7 +315,19 @@ types into it with this.
   every phase inside the body and for the lift wherever it is, and `app_key` for every key, each before `kit_event`.
   While an app is open the keys are its own: no shortcut of Grimoire's acts but `back` and `home`, which leave it
   ([APPS.md](APPS.md#lifecycle-and-exports)). On a Kindle a keyboard and a controller are read only while Settings >
-  Shortcuts is on: an app gets keys while it is on, and none with it off.
+  Shortcuts is on: an app gets keys while it is on, and none with it off. From Grimoire 2.5.0 (an app that needs it
+  sets `min_grimoire_version: 2.5.0`), a modifier key pressed and let go on its own is a KEY with its own code (the
+  left and the right: Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), its press with its own bit
+  in `a`, its let-go with the modifiers still held; only an app gets it, and none of Grimoire's shortcuts acts on
+  it. Its let-go comes only after a press the app was told of (not one held before it opened, pressed while the
+  Kindle slept, or pressed while a keyboard of Grimoire's was over it). A module that acts on every KEY pressed,
+  whatever its id, now also gets the modifier's own (Shift and A are two). Also from 2.5.0, when a keyboard or
+  controller goes away while keys or buttons of it are held, the app gets a let-go for each, a KEY with `a` 0 and
+  `b` 0 (and `app_key`), in the order they were pressed, each an input event of its own ([How a pass follows
+  input](#how-a-pass-follows-input)), before any input read after it went; a key is that connection's of the
+  device (of two of one model, only the one that went lets go). Gone while the Kindle sleeps, it is let go at the
+  wake, before anything else. At most 32 held keys of each device are kept for this, and 160 in all; one forgotten
+  past that gets no let-go ([APPS.md](APPS.md#lifecycle-and-exports)).
 
 ## Capabilities
 
@@ -350,7 +364,7 @@ and to the kit's own:
 | the slop of a tap or a press | 5 mm each way (`TAP_SLOP_MM`) |
 | a press | a contact held 600 ms (`HOLD_MS`) |
 | the passes input owes while a contact is down | one every 120 ms at most (`KIT_PASS_MS`) |
-| the input events between two ticks of the main loop | 64 (`INPUT_BATCH_MAX`), or as many as 8 ms of handling reach (`INPUT_BATCH_MS`); what they call: [How a pass follows input](#how-a-pass-follows-input) |
+| the input events between two ticks of the main loop | 64 (`INPUT_BATCH_MAX`), or as many as 8 ms of handling reach (`INPUT_BATCH_MS`), each let-go owed for a device that went one of them; what they call: [How a pass follows input](#how-a-pass-follows-input) |
 
 A length is compared with its limit before the module's memory is read. A call past the command, hit region or
 text limit is stopped the way a call that runs past its instruction budget is, and Grimoire's log names the
@@ -412,4 +426,5 @@ hold that the panel shows what the screen does after a frame's pass drawn in par
 fast refreshes of a press or a drag, and `z_kit_redraw_app.qs`, `z_kit_redraw_run.qs` and `z_kit_redraw_widget.qs`
 after the passes an app asks for a second apart and back to back, and those a widget asks for;
 `z_kit_input_cancel.qs` a frame's cancelled contact; `z_kit_keys.qs` and `z_kit_keys_off.qs` the keys of an open
-app; `z_kit_settings.qs` a widget's SETTINGS.
+app, and `z_kit_keys_modifiers.qs` a modifier alone in an app and in a keyboard of Grimoire's, and a keyboard that
+goes with keys held, Shift among them, awake and asleep; `z_kit_settings.qs` a widget's SETTINGS.

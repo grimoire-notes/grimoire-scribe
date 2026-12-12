@@ -60,14 +60,16 @@ fn presses_and_modifiers() {
     let mut s = HidKeys::default();
     let mut p = [HidPress::default(); 2];
     hidkeys_sync(&mut s, None, 0, 0);
-    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 29, 1, &mut p) == 0);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 29, 1, &mut p) == 1 && p[0].code == 29 && p[0].mods == KEYMOD_CTRL && !p[0].up);
     check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 44, 1, &mut p) == 1 && p[0].code == 44 && p[0].mods == KEYMOD_CTRL && !p[0].up);
     check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 44, 1, &mut p) == 0); // duplicate down
     check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 44, 2, &mut p) == 0); // auto-repeat
     check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 44, 0, &mut p) == 1 && p[0].code == 44 && p[0].up); // its release
     check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 44, 0, &mut p) == 0); // released again: nothing
-    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 97, 1, &mut p) == 0);
-    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 29, 0, &mut p) == 0); // right Ctrl remains held; no modifier's release
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 97, 1, &mut p) == 1 && p[0].code == 97 && p[0].mods == KEYMOD_CTRL);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 97, 1, &mut p) == 0); // (held: once)
+    // the left Ctrl let go, the right one still held: its let-go carries Ctrl
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 29, 0, &mut p) == 1 && p[0].code == 29 && p[0].up && p[0].mods == KEYMOD_CTRL);
     check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 44, 1, &mut p) == 1 && p[0].mods == KEYMOD_CTRL);
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 116, 1, &mut p) == 0); // external power never quits
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 116, 0, &mut p) == 0);
@@ -76,14 +78,15 @@ fn presses_and_modifiers() {
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 304, 1, &mut p) == 1 && p[0].gamepad && !p[0].up);
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 304, 0, &mut p) == 1 && p[0].code == 304 && p[0].gamepad && p[0].up);
 }
-// A modifier held on a keyboard rides on each pen and touch event (input_evdev's queue), as a modifier
-// alone is no event: Shift held while + is tapped opens the Pages view's count pad.
+// A modifier held on a keyboard rides on each pen and touch event (input_evdev's queue), as Grimoire's
+// screens take a modifier only so (its own press is an open app's alone): Shift held while + is tapped
+// opens the Pages view's count pad.
 fn pointer_events_carry_held_modifiers() {
     let mut kb = HidKeys::default();
     let mut other = HidKeys::default();
     let mut p = [HidPress::default(); 2];
     check!(hidkeys_pointer_mods(InType::TouchUp, [&kb, &other]) == 0);
-    check!(hidkeys_event(&mut kb, HidKind::Keyboard, 1, 42, 1, &mut p) == 0); // Shift down: no event
+    check!(hidkeys_event(&mut kb, HidKind::Keyboard, 1, 42, 1, &mut p) == 1 && p[0].code == 42); // Shift down
     for t in [InType::PenDown, InType::PenMove, InType::PenUp, InType::PenHover, InType::PenLeave,
         InType::TouchDown, InType::TouchMove, InType::TouchUp] {
         check!(hidkeys_pointer_mods(t, [&kb, &other]) == KEYMOD_SHIFT as u32);
@@ -93,13 +96,56 @@ fn pointer_events_carry_held_modifiers() {
         check!(hidkeys_pointer_mods(t, [&kb, &other]) == 0);
     }
     // Two keyboards: both keyboards' modifiers.
-    check!(hidkeys_event(&mut other, HidKind::Keyboard, 1, 125, 1, &mut p) == 0);
+    check!(hidkeys_event(&mut other, HidKind::Keyboard, 1, 125, 1, &mut p) == 1 && p[0].mods == KEYMOD_META);
     check!(hidkeys_pointer_mods(InType::TouchUp, [&kb, &other]) == (KEYMOD_SHIFT | KEYMOD_META) as u32);
     // Let go: none.
-    check!(hidkeys_event(&mut kb, HidKind::Keyboard, 1, 42, 0, &mut p) == 0);
-    check!(hidkeys_event(&mut other, HidKind::Keyboard, 1, 125, 0, &mut p) == 0);
+    check!(hidkeys_event(&mut kb, HidKind::Keyboard, 1, 42, 0, &mut p) == 1 && p[0].up);
+    check!(hidkeys_event(&mut other, HidKind::Keyboard, 1, 125, 0, &mut p) == 1 && p[0].up);
     check!(hidkeys_pointer_mods(InType::PenUp, [&kb, &other]) == 0);
     check!(hidkeys_modifier(54) && hidkeys_modifier(100) && !hidkeys_modifier(44));
+}
+// A modifier alone (#495): Ctrl, Shift, Alt and Meta, left and right, pressed and let go, are key events with their
+// own codes, as an open app takes them; the press carries its own bit, the let-go the modifiers still held. Shift and
+// a letter: the letter with Shift's bit, and nothing more for it. Everything held let go (a device gone, PIN input up):
+// one let-go for each, the keys first, then the modifiers.
+fn modifiers_alone_are_keys() {
+    let mut s = HidKeys::default();
+    let mut p = [HidPress::default(); 2];
+    hidkeys_sync(&mut s, None, 0, 0);
+    // a lone Shift: KEY 42 pressed, then let go
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 42, 1, &mut p) == 1 && p[0].code == 42 && !p[0].up && p[0].mods == KEYMOD_SHIFT && !p[0].gamepad);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 42, 2, &mut p) == 0); // (its repeat)
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 42, 0, &mut p) == 1 && p[0].code == 42 && p[0].up && p[0].mods == 0);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 42, 0, &mut p) == 0); // (not held)
+    // Shift+A: Shift's own press, then A with Shift's bit, A's let-go with it, Shift's without
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 42, 1, &mut p) == 1 && p[0].code == 42);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 30, 1, &mut p) == 1 && p[0].code == 30 && !p[0].up && p[0].mods == KEYMOD_SHIFT);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 30, 0, &mut p) == 1 && p[0].code == 30 && p[0].up && p[0].mods == KEYMOD_SHIFT);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 42, 0, &mut p) == 1 && p[0].code == 42 && p[0].up && p[0].mods == 0);
+    check!(hidkeys_mods(&s) == 0);
+    // every modifier, each its own code and bit, on a keyboard and on a controller's mixed HID alike
+    for kind in [HidKind::Keyboard, HidKind::Gamepad] {
+        for (code, bit) in [(29, KEYMOD_CTRL), (97, KEYMOD_CTRL), (42, KEYMOD_SHIFT), (54, KEYMOD_SHIFT), (56, KEYMOD_ALT), (100, KEYMOD_ALT), (125, KEYMOD_META), (126, KEYMOD_META)] {
+            check!(hidkeys_modifier(code));
+            check!(hidkeys_event(&mut s, kind, 1, code, 1, &mut p) == 1 && p[0].code == code && !p[0].up && p[0].mods == bit && !p[0].gamepad);
+            check!(hidkeys_event(&mut s, kind, 1, code, 0, &mut p) == 1 && p[0].code == code && p[0].up && p[0].mods == 0 && !p[0].gamepad);
+        }
+    }
+    // two keys and Shift held when everything is let go: the two keys with Shift, then Shift with nothing
+    let mut ups = [HidPress::default(); 8];
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 42, 1, &mut p) == 1);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 105, 1, &mut p) == 1 && hidkeys_event(&mut s, HidKind::Keyboard, 1, 30, 1, &mut p) == 1);
+    let n = hidkeys_resync(&mut s, HidKind::Keyboard, None, 0, 0, &mut ups);
+    check!(n == 3);
+    check!(ups[0].code == 30 && ups[0].up && ups[0].mods == KEYMOD_SHIFT && ups[1].code == 105 && ups[1].up && ups[1].mods == KEYMOD_SHIFT);
+    check!(ups[2].code == 42 && ups[2].up && ups[2].mods == 0);
+    check!(hidkeys_mods(&s) == 0 && hidkeys_resync(&mut s, HidKind::Keyboard, None, 0, 0, &mut ups) == 0);
+    // a modifier held after the resync (pressed in the lost frames) is held without a press, and let go as any key
+    let mut held = [0u8; HID_KEY_BYTES];
+    add(&mut held, 56);
+    check!(hidkeys_resync(&mut s, HidKind::Keyboard, Some(&held), 0, 0, &mut ups) == 0 && hidkeys_mods(&s) == KEYMOD_ALT);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 56, 1, &mut p) == 0);
+    check!(hidkeys_event(&mut s, HidKind::Keyboard, 1, 56, 0, &mut p) == 1 && p[0].code == 56 && p[0].up);
 }
 fn hats_drop_and_pin_resync() {
     let mut s = HidKeys::default();
@@ -134,14 +180,16 @@ fn resync_releases_what_went() {
     hidkeys_sync(&mut s, None, 0, 0);
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 312, 1, &mut p) == 1); // L2 held (Erase while held, say)
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 304, 1, &mut p) == 1);
-    check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 29, 1, &mut p) == 0); // a modifier: never released into ups
+    check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 29, 1, &mut p) == 1 && p[0].code == 29 && !p[0].gamepad); // a mixed HID's Ctrl
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 3, 17, 1, &mut p) == 1 && p[0].code == 545);
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 0, 3, 0, &mut p) == 0); // SYN_DROPPED: the frames in between are lost
-    // A fresh state with South still held, L2 and the hat let go: their releases, South's later.
+    // A fresh state with South still held, L2, the hat and Ctrl let go: their releases (L2 with Ctrl, as held before;
+    // Ctrl last, with nothing held after it), South's later.
     let mut held = [0u8; HID_KEY_BYTES];
     add(&mut held, 304);
     let n = hidkeys_resync(&mut s, HidKind::Gamepad, Some(&held), 0, 0, &mut ups[..8]);
-    check!(n == 2 && ups[0].code == 312 && ups[0].up && ups[0].gamepad && ups[1].code == 545 && ups[1].up);
+    check!(n == 3 && ups[0].code == 312 && ups[0].up && ups[0].gamepad && ups[0].mods == KEYMOD_CTRL && ups[1].code == 545 && ups[1].up);
+    check!(ups[2].code == 29 && ups[2].up && !ups[2].gamepad && ups[2].mods == 0);
     check!(!s.dropped);
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 312, 0, &mut p) == 0); // gone already
     check!(hidkeys_event(&mut s, HidKind::Gamepad, 1, 304, 0, &mut p) == 1 && p[0].code == 304 && p[0].up);
@@ -588,6 +636,7 @@ fn test_hidkeys() {
     run!(capabilities);
     run!(presses_and_modifiers);
     run!(pointer_events_carry_held_modifiers);
+    run!(modifiers_alone_are_keys);
     run!(hats_drop_and_pin_resync);
     run!(resync_releases_what_went);
     run!(power_key_on_firmware_5_20);

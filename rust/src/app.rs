@@ -1123,6 +1123,12 @@ fn live_keys_tick(a: &mut App) {
     live_block(false);
 }
 
+/// A modifier key's own press or let-go (hidkeys_modifier; a keyboard's, never a controller's button): an open app's
+/// alone (app_event_screens).
+fn app_modifier_key(ev: &InEvent) -> bool {
+    !ev.gamepad && hidkeys_modifier(ev.value)
+}
+
 /// A key that, with the shortcuts on, is bound in the open app's place to one of the shortcuts that leave an app
 /// (APP_LEAVE_ACTIONS): it acts (app_shortcut_action closes the app). False for every other key, which is the app's.
 fn app_leave_key(a: &mut App, ev: &InEvent) -> bool {
@@ -1141,6 +1147,27 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
     live_block(true);
     if ev.type_ == InType::Quit {
         a.running = false;
+        return;
+    }
+    // A modifier key alone (Ctrl, Shift, Alt or Meta, left or right: hidkeys_modifier), pressed or let go, is an open
+    // app's and nothing else's (#495): Grimoire's shortcuts, keyboards and text take a modifier only as the KEYMOD_*
+    // bits of what is pressed with it. Its press reaches the app when another key's would (no sheet of the link's and
+    // no PDF fill in the way), and not while a keyboard of Grimoire's is open over the app (it is part of the typing
+    // there); its let-go only when the app was told of its press (apphost_holds: not one held before the app opened,
+    // or pressed while a keyboard of Grimoire's was over it). No shortcut acts on it, `back` and `home` neither.
+    if (ev.type_ == InType::Key || ev.type_ == InType::KeyUp) && app_modifier_key(ev) {
+        if a.asleep || !crate::apphost::apphost_open(a) {
+            return;
+        }
+        if ev.type_ == InType::Key {
+            if crate::linkui::is_open(a) || crate::pdfimport::fill_busy().is_some() || app_keyboard_area(a).is_some() {
+                return;
+            }
+            note_input(a);
+        } else if !crate::apphost::apphost_holds(a, ev) {
+            return;
+        }
+        crate::apphost::apphost_key_event(a, ev);
         return;
     }
     if ev.type_ == InType::Key {
@@ -1184,7 +1211,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         if !a.asleep && crate::apphost::apphost_open(a) {
             note_input(a);
             if !app_leave_key(a, ev) {
-                crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, true);
+                crate::apphost::apphost_key_event(a, ev);
             }
             return;
         }
@@ -1238,7 +1265,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         }
         // (an open app is told a key was let go, as it is told one was pressed)
         if !a.asleep && crate::apphost::apphost_open(a) {
-            crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, false);
+            crate::apphost::apphost_key_event(a, ev);
         }
         return;
     }
@@ -1247,6 +1274,11 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             // (whichever went, its release cannot come)
             a.hold_code = 0;
             editor_hold_eraser(a, !a.live_holds.is_empty());
+        }
+        // An open app is owed a let-go of each key and button the device held (#495): the main loop hands them over
+        // before the next input it reads, or at the wake when the Kindle sleeps (apphost_let_go_next).
+        if ev.type_ == InType::HidDetach {
+            crate::apphost::apphost_hid_gone(a, ev);
         }
         hid_changed(a, ev);
         return;
