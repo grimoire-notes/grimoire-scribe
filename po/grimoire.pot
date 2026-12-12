@@ -8855,3 +8855,285 @@ msgstr ""
 #: rust/src/plannersheet.rs
 msgid "New planner"
 msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's action bar: the presets and saved layouts to start from (a button of
+#. about 300 px at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Start from..."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's action bar in New notebook: makes a dated planner instead (about 300
+#. px at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Planner..."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's action bar: keeps the layout in My layouts under a name (about 300 px
+#. at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Save..."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's verbs beside the page's preview, on buttons of about 220 px at 44 px
+#. (or two lines at 34 px): split the selected region in two, one part above the other; in two side by side;
+#. join it with the next one; take it away (the others take its room); select the region holding it.
+#: rust/src/layoutbuild.rs
+msgid "Split down"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Split across"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Merge"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Remove"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Parent"
+msgstr ""
+
+#. TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): the selected
+#. region's block and its settings; the region itself (its size, frame, caption); the whole page.
+#: rust/src/layoutbuild.rs
+msgctxt "layout tab"
+msgid "Block"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout tab"
+msgid "Region"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout tab"
+msgid "Page"
+msgstr ""
+
+#. TRANSLATORS: a Custom layout setting left to the region itself (a paper's own line spacing, a checklist's rows
+#. fitted to its room), in place of a number between the setting's - and + (about 190 px at 34 px in bold).
+#: rust/src/layoutbuild.rs
+msgctxt "layout value"
+msgid "Auto"
+msgstr ""
+
+#. TRANSLATORS: in the Custom layout sheet's paper grid, the last layout made on the Custom music sheet (a tile's
+#. label, 192 px at 31 px, one line or two).
+#: rust/src/layoutbuild.rs
+msgid "Your custom music"
+msgstr ""
+
+#. TRANSLATORS: the last chip of the Custom layout sheet's block chooser: puts a preset or a saved layout into the
+#. selected region (mix and match; about 230 px at 34 px in bold beside an icon, two lines at most).
+#: rust/src/layoutbuild.rs
+msgid "Layout..."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Block tab for a region a newer Grimoire made, which this one keeps as
+#. it is (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Newer block"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Block tab when the selected region is smaller than its block needs to
+#. be comfortable to write in (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Too small to write in"
+msgstr ""
+
+#. TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Region tab (chips, about
+#. 280 px at 34 px): a share of its split (1 to 9, against its neighbours' shares), or fixed in mm.
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Share"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Fixed"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab, beside their - and + (one line of about 420 px at 34 px each):
+#. the room at the page's sides and bottom; the room kept clear at its top (under the status bar).
+#: rust/src/layoutbuild.rs
+msgid "Margins"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Top band"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: the layout's columns the other way round, for writing
+#. with the left hand (a switch's row, about 600 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Mirror for the left hand"
+msgstr ""
+
+#. TRANSLATORS: the day a Custom layout's weeks start on (chips beside "Week starts on", about 280 px at 34 px,
+#. capitalized as a choice).
+#: rust/src/layoutbuild.rs
+msgctxt "week start"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "week start"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab, beside the chips Monday and Sunday (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Week starts on"
+msgstr ""
+
+#. TRANSLATORS: the date the Custom layout's page is given: today's (a chip beside "Date this page",
+#. about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Today"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none
+#. or today's (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Date this page"
+msgstr ""
+
+#. TRANSLATORS: on a crossed-out tile of the Custom layout sheet's My layouts: a layout file this Grimoire
+#. cannot read because a newer Grimoire made it (about 190 px at 31 px, up to three lines).
+#. TRANSLATORS: the Custom layout sheet on a layout a newer Grimoire made, which this one cannot change (two
+#. lines at most of about 1200 px at 44 px); under it only Cancel and Start over.
+#: rust/src/layoutbuild.rs
+msgid "Made by a newer Grimoire"
+msgstr ""
+
+#. TRANSLATORS: on a crossed-out tile of the Custom layout sheet's My layouts: a layout file that does not read
+#. (about 190 px at 31 px).
+#: rust/src/layoutbuild.rs
+msgid "Damaged"
+msgstr ""
+
+#. TRANSLATORS: the two lists of the Custom layout sheet's Start from... (tabs of about 300 px at 44 px): the
+#. layouts Grimoire comes with, and the ones saved with Save...
+#: rust/src/layoutbuild.rs
+msgid "Presets"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "My layouts"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's My layouts with nothing saved yet (one line of about 1000 px at
+#. 44 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "No saved layouts yet"
+msgstr ""
+
+#. TRANSLATORS: the question before the Custom layout sheet closes with changes not used or saved (up to
+#. two lines of about 1000 px at 44 px).
+#: rust/src/layoutbuild.rs
+msgid "Discard this layout?"
+msgstr ""
+
+#. TRANSLATORS: the answers to "Discard this layout?" (buttons of about 480 px at 44 px): stay on the
+#. sheet; close it, the changes gone.
+#: rust/src/layoutbuild.rs
+msgid "Keep editing"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Discard"
+msgstr ""
+
+#. TRANSLATORS: Use layout in the editor when other pages of the notebook have the layout this page had: the
+#. first answer changes this page only, the second every page with it (%d, from 2, counts them; a button of
+#. about 1000 px at 44 px, or two lines at 34 px). The line under it says it is for good.
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "All %d page with this layout"
+msgid_plural "All %d pages with this layout"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: under "All %d pages with this layout" (one line of about 1000 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "This can't be undone."
+msgstr ""
+
+#. TRANSLATORS: the first answer to Use layout when other pages have the layout too (about 1000 px at 44 px).
+#: rust/src/layoutbuild.rs
+msgid "This page"
+msgstr ""
+
+#. TRANSLATORS: the second answer to Save... on a layout opened from My layouts (a button of about 1000 px
+#. at 44 px): keep the changes as another saved layout, named next on the keyboard (the first, Save, keeps
+#. them in the one it came from).
+#: rust/src/layoutbuild.rs
+msgid "Save as new..."
+msgstr ""
+
+#. TRANSLATORS: chips over the keyboard while a Custom layout heading's or caption's text is typed: each puts
+#. a token in the text that prints the page's date, its weekday, its day of the month, its month, its year or
+#. its week number (about 200 px at 34 px in bold, two lines at most).
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Date"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Weekday"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Day"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Year"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Week"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's note under its verbs, on a large screen only (up to five lines of about
+#. 950 px at 34 px): the gestures on the page's preview. A region is one part of the page; a hold selects the
+#. region holding the one under it.
+#: rust/src/layoutbuild.rs
+msgid ""
+"Draw a line across a region with the pen to split it there. Drag a line "
+"between regions to resize them. Hold a region to select the one around it."
+msgstr ""
+
+#. TRANSLATORS: toasts of the Custom layout sheet's Save... and of renaming a saved layout (one line of about
+#. 1700 px at 44 px in bold, or two): the file could not be written; the name is a saved layout's already; the
+#. name has no letter or number a file can be named with.
+#: rust/src/layoutbuild.rs
+msgid "Couldn't save layout (storage full?)"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "A layout has that name"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Use letters and numbers"
+msgstr ""
+
+#. TRANSLATORS: a toast: Save... on the Custom layout sheet kept the layout (one line of about 1700 px at 44 px in
+#. bold).
+#: rust/src/layoutbuild.rs
+msgid "Saved to My layouts"
+msgstr ""
