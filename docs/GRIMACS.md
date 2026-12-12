@@ -67,7 +67,6 @@ The feather under the start screen's items says Grimoire's version.
 | `*Messages*` | every echo of this run, the notes the index skipped and why (C-h e) | the buffer it came from |
 | a file's name | a note in Notes (`name<2>` for a second of the same name) | |
 | `*Buffer List*`, `*Bookmark List*` | C-x C-b, C-x r l: one line each, the file a link | the buffer it came from |
-| `*Help*` | C-h k, C-h b | the buffer it came from |
 | `*org-roam*` | the node's backlinks (C-c n l, the header's Links; again goes back) | the buffer it came from |
 | `*Org Agenda*` | the agenda (the start screen's Open org-agenda, then `t`; M-x org-todo-list): the TODO list | the buffer it came from |
 
@@ -104,7 +103,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list | `C-x` chip, `r` |
 | C-x p p | project-switch-project: a notebook | dashboard's Open project |
 | C-x 1, 2, 3, 0, o | "One window: this is paper." | |
-| C-h k, C-h b, C-h e | describe-key, describe-bindings, view-echo-area-messages | |
+| C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
 | C-c d | the start screen | |
 | C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert | header's Search, Insert link |
 | C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |

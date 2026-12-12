@@ -44,6 +44,9 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
     first opened.
   - `C-l` cleans the screen but does not recenter; the I-search prompts are not translated; `C-x k` saves a buffer
     with edits instead of asking.
+- **Cut for the zip** (DESIGN 8's list, in its order, while the zip was over 7,950,000 bytes): the `*Help*` buffer
+  (C-h k says what the keys run in the echo area; C-h b and describe-bindings are gone). Each comes back as its
+  own change once there is room.
 - **Japanese and Polish**: the wave's 74 new texts (listed in the pull request) show in English until they are
   translated.
 

@@ -77,7 +77,6 @@ pub(crate) enum Kind {
     OrgRoam,
     Agenda,
     BufferList,
-    Help,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -337,7 +336,6 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::OrgRoam => "Org-Roam",
         Kind::Agenda => "Org-Agenda",
         Kind::BufferList => "Buffer Menu",
-        Kind::Help => "Help",
         Kind::Scratch | Kind::Messages => "Fundamental",
     }
 }
@@ -1026,7 +1024,8 @@ pub(crate) fn show_wk(a: &mut App, prefix: &str) {
     redraw(a);
 }
 
-/// describe-key: the keys typed after C-h k, until they name a command or nothing, described in *Help*.
+/// describe-key: the keys typed after C-h k, until they name a command or nothing, said in the echo area (no
+/// *Help* buffer: DESIGN 8's first cut, for the zip).
 fn describe_key(a: &mut App, ch: &str) {
     let seq = if st(a).prefix.is_empty() { ch.to_string() } else { format!("{} {ch}", st(a).prefix) };
     if lookup(&seq) == Lookup::Prefix {
@@ -1035,8 +1034,7 @@ fn describe_key(a: &mut App, ch: &str) {
     }
     st(a).describe = false;
     st(a).prefix.clear();
-    let text = crate::grimacskeys::describe_key_text(&seq);
-    cmd::special(a, Kind::Help, "*Help*", &format!("{text}\n"), Dialect::Md);
+    echo(a, &crate::grimacskeys::describe_key_text(&seq));
 }
 
 /// A key with nothing pending that no binding took: the dashboard's and the generated buffers' own keys, RET on a
@@ -1051,7 +1049,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::Agenda | Kind::BufferList | Kind::Help | Kind::Messages);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::Agenda | Kind::BufferList | Kind::Messages);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;

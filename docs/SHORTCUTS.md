@@ -721,7 +721,7 @@ command.
 | C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list |
 | C-x p p | project-switch-project: a notebook |
 | C-x 1, 2, 3, 0, o | "One window: this is paper." |
-| C-h k, C-h b, C-h e | describe-key, describe-bindings, view-echo-area-messages |
+| C-h k, C-h e | describe-key (the echo area says what the next keys run), view-echo-area-messages |
 | C-c d | the start screen |
 | C-c n f, C-c n i, C-c n l | org-roam-node-find, org-roam-node-insert, the backlinks buffer (the header's Search, Insert link and Links) |
 | C-c n g | the Graph of all notebooks at this node; its Back returns to Grimacs |

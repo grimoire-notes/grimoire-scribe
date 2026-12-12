@@ -3,7 +3,7 @@
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492): which-key. A prefix typed and a pause of 1 s shows its sheet (C-c-: its keys sorted, plain keys
 # first, a prefix a +group); the next key acts and hides it; C-g hides it. The chips show it at once: C-c, then n
-# (+roam), then f runs org-roam-node-find. C-h k describes a key. (That the sheet waits for the pause is the module
+# (+roam), then f runs org-roam-node-find. C-h k says what a key runs. (That the sheet waits for the pause is the module
 # test's, with its own clock: here a loaded machine's 300 ms can be over a second.)
 wait 300
 action grimacs
@@ -61,7 +61,7 @@ expect grimacs.whichkey.row.10 is r → +bookmarks
 tap grimacs chip.C-g
 wait 200
 expect grimacs.whichkey is
-# C-h k, then C-x C-f: *Help* says what it runs
+# C-h k, then C-x C-f: the echo area says what it runs (no *Help* buffer: DESIGN 8's first cut)
 key 35 1
 keyup 35 1
 key 37 0
@@ -71,9 +71,5 @@ keyup 45 1
 key 33 1
 keyup 33 1
 wait 200
-expect grimacs.buffer is *Help*
-expect grimacs.line.0 is C-x C-f runs the command find-file
-key 16 0
-keyup 16 0
-wait 200
 expect grimacs.buffer is *dashboard*
+expect grimacs.echo is C-x C-f runs the command find-file

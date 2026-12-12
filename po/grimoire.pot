@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 08:40-0600\n"
+"POT-Creation-Date: 2026-12-12 09:00-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3587,7 +3587,7 @@ msgid_plural "%d packages installed. Grimacs started in %s seconds."
 msgstr[0] ""
 msgstr[1] ""
 
-#. TRANSLATORS: the *Help* buffer's line for Grimacs's describe-key (C-h k): the first %s is the keys
+#. TRANSLATORS: Grimacs's echo area for describe-key (C-h k): the first %s is the keys
 #. (C-x C-f), the second the command's name (find-file); keep both as they are. A line of about 1500 px at
 #. 44 px; it wraps.
 #: rust/src/grimacskeys.rs

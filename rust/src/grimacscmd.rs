@@ -7,7 +7,7 @@
 //! grimacs.ini itself.
 
 use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Capture, Kind, Stamp, Then, GRIMACS_BUFFERS_MAX, SAVE_IDLE_MS, SAVE_RETRY_MS};
-use crate::grimacskeys::{cmd_by_name, describe_bindings_text, Cmd, COMMANDS};
+use crate::grimacskeys::{cmd_by_name, Cmd, COMMANDS};
 use crate::grimacsmini::*;
 use crate::notelink::{link_at, link_text, LinkTo, NoteLink};
 use crate::prelude::*;
@@ -512,7 +512,7 @@ pub(crate) fn show(a: &mut App, i: usize) {
     }
 }
 
-/// A buffer of generated text (*Help*, *org-roam*, *Org Agenda*, *Buffer List*, *Messages*) made or filled again
+/// A buffer of generated text (*org-roam*, *Org Agenda*, *Buffer List*, *Messages*) made or filled again
 /// and shown; `q` goes back to the buffer it was opened from.
 pub(crate) fn special(a: &mut App, kind: Kind, name: &str, text: &str, d: Dialect) {
     let back = cur(a).name.clone();
@@ -1087,7 +1087,6 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             st(a).prefix.clear();
             st(a).echo = "C-h k-".into();
         }
-        Cmd::DescribeBindings => help_bindings(a),
         Cmd::Messages => messages(a),
         Cmd::Dashboard => show(a, 0),
         Cmd::NodeFind | Cmd::Capture => node_find(a, false),
@@ -1396,11 +1395,6 @@ pub(crate) fn buffer_list_text(bufs: &[Buffer], cur: usize) -> String {
         out.push_str(&format!("{c}{r}{m} {:<20} {size:>6}  {:<13} {file}\n", b.name, g::mode_name(b)));
     }
     out
-}
-
-/// *Help* for C-h b: every binding by its prefix.
-fn help_bindings(a: &mut App) {
-    special(a, Kind::Help, "*Help*", &describe_bindings_text(), Dialect::Org);
 }
 
 /// *Messages* (C-h e): this visit's echoes, then what the index left out, each with why.

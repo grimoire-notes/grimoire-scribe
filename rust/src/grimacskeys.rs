@@ -33,7 +33,6 @@ pub enum Cmd {
     Project,
     OneWindow,
     DescribeKey,
-    DescribeBindings,
     Messages,
     Dashboard,
     NodeFind,
@@ -129,7 +128,6 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("C-x 0", Cmd::OneWindow),
     ("C-x o", Cmd::OneWindow),
     ("C-h k", Cmd::DescribeKey),
-    ("C-h b", Cmd::DescribeBindings),
     ("C-h e", Cmd::Messages),
     ("C-c d", Cmd::Dashboard),
     ("C-c n f", Cmd::NodeFind),
@@ -196,7 +194,6 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("delete-char", Cmd::DeleteChar),
     ("delete-other-windows", Cmd::OneWindow),
     ("delete-window", Cmd::OneWindow),
-    ("describe-bindings", Cmd::DescribeBindings),
     ("describe-key", Cmd::DescribeKey),
     ("end-of-buffer", Cmd::BufEnd),
     ("eval-expression", Cmd::Eval),
@@ -382,11 +379,6 @@ pub fn lookup(seq: &str) -> Lookup {
     }
 }
 
-/// The keys bound to a command, joined by ", " (describe-bindings and the dashboard's own), "" for none.
-pub fn keys_of(c: Cmd) -> String {
-    BINDINGS.iter().filter(|(_, k)| *k == c).map(|(s, _)| *s).collect::<Vec<_>>().join(", ")
-}
-
 /// One row of which-key's sheet: the next key, and what it does (a command's name, or a `+group`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WkRow {
@@ -439,7 +431,7 @@ pub fn which_key_rows(prefix: &str) -> Vec<WkRow> {
 /// describe-key's text for a key sequence: "C-x C-f runs the command find-file", or "%s is undefined".
 pub fn describe_key_text(seq: &str) -> String {
     match lookup(seq) {
-        // TRANSLATORS: the *Help* buffer's line for Grimacs's describe-key (C-h k): the first %s is the keys
+        // TRANSLATORS: Grimacs's echo area for describe-key (C-h k): the first %s is the keys
         // (C-x C-f), the second the command's name (find-file); keep both as they are. A line of about 1500 px at
         // 44 px; it wraps.
         Lookup::Cmd(c) => cformat!(tr("%s runs the command %s"), seq, cmd_name(c)),
@@ -447,29 +439,6 @@ pub fn describe_key_text(seq: &str) -> String {
         // (C-q). One line of about 1500 px at 44 px.
         _ => cformat!(tr("%s is undefined"), seq),
     }
-}
-
-/// describe-bindings's text (the *Help* buffer, Org): every binding, grouped by its prefix, each line
-/// `KEYS<padding>COMMAND`.
-pub fn describe_bindings_text() -> String {
-    let mut groups: Vec<(String, Vec<(&str, Cmd)>)> = Vec::new();
-    for &(keys, c) in BINDINGS {
-        let g = keys.rsplit_once(' ').map_or("", |(p, _)| p).to_string();
-        match groups.iter_mut().find(|(p, _)| *p == g) {
-            Some((_, v)) => v.push((keys, c)),
-            None => groups.push((g, vec![(keys, c)])),
-        }
-    }
-    groups.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut out = String::new();
-    for (g, v) in groups {
-        out.push_str(&format!("* {}\n", if g.is_empty() { "global-map" } else { &g }));
-        for (keys, c) in v {
-            out.push_str(&format!("{keys:<16}{}\n", cmd_name(c)));
-        }
-        out.push('\n');
-    }
-    out
 }
 
 #[cfg(test)]
@@ -505,7 +474,6 @@ mod tests {
             ("C-x r l", "bookmark-bmenu-list"),
             ("C-x p p", "project-switch-project"),
             ("C-h k", "describe-key"),
-            ("C-h b", "describe-bindings"),
             ("C-h e", "view-echo-area-messages"),
             ("C-c d", "dashboard-open"),
             ("C-c n f", "org-roam-node-find"),
@@ -670,15 +638,10 @@ mod tests {
         assert!(which_key_rows("C-q").is_empty());
     }
 
-    // describe-key and describe-bindings say what each key runs.
+    // describe-key says what each key runs.
     #[test]
     fn help_texts_say_what_keys_run() {
         assert_eq!(describe_key_text("C-x C-f"), "C-x C-f runs the command find-file");
         assert_eq!(describe_key_text("C-q"), "C-q is undefined");
-        let b = describe_bindings_text();
-        assert!(b.contains("* C-c n\n"));
-        assert!(b.contains("C-c n f         org-roam-node-find\n"));
-        assert!(b.contains("* global-map\n"));
-        assert_eq!(keys_of(Cmd::Undo), "C-x u, C-/, C-_");
     }
 }
