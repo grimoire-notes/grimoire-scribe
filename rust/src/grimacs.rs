@@ -176,6 +176,9 @@ pub(crate) enum Ask {
     Butterfly,
     /// isearch: backwards, and where it started
     Isearch(bool, usize),
+    /// evil mode's `:` line, and its `/` and `?` search (backwards, and where it started)
+    Ex,
+    EvilSearch(bool, usize),
 }
 
 /// What comes after a save that had to ask (a changed file's question answered).
@@ -242,6 +245,8 @@ pub struct GrimacsState {
     press: Press,
     drag: Drag,
     hold: Option<Hold>,
+    /// evil mode's held key: its code, the command it runs again, and when
+    evil_hold: Option<(i32, crate::grimacsevil::Command, u32)>,
     /// the paired keyboard is read because Grimacs asked (Settings > Shortcuts is off)
     keys_forced: bool,
     pub(crate) frame: GrimacsFrame,
@@ -269,6 +274,9 @@ pub struct GrimacsState {
     pub(crate) roam_gen: u32,
     /// what a minibuffer's rows stand for (recent entries, notebook ids)
     pub(crate) picks: Vec<String>,
+    /// evil mode (grimacsevil.rs), and the echo row's chips as drawn
+    pub(crate) evil: crate::grimacsevil::Evil,
+    pub(crate) chips: Vec<String>,
 }
 
 pub(crate) fn st(a: &mut App) -> &mut GrimacsState {
@@ -341,8 +349,9 @@ fn caret_line(d: &TextDoc) -> usize {
     d.buf.text()[..d.buf.caret()].bytes().filter(|&b| b == b'\n').count() + 1
 }
 
-/// The mode line's text: `-:**-  name  Top  L12  (Org)` (`--` saved, `**` modified, `%%` read only).
-pub(crate) fn mode_line(b: &Buffer) -> String {
+/// The mode line's text: `-:**-  name  Top  L12  (Org)` (`--` saved, `**` modified, `%%` read only), evil mode's
+/// state `tag` (`<N> `) before the name.
+pub(crate) fn mode_line(b: &Buffer, tag: &str) -> String {
     let ro = b.kind == Kind::Dashboard || b.doc.readonly;
     let flag = if ro {
         "%%"
@@ -367,7 +376,7 @@ pub(crate) fn mode_line(b: &Buffer) -> String {
         };
         (pos, caret_line(&b.doc))
     };
-    format!("-:{flag}-  {:<18} {pos:<5} L{line:<6} ({})", b.name, mode_name(b))
+    format!("-:{flag}-  {tag}{:<w$} {pos:<5} L{line:<6} ({})", b.name, mode_name(b), w = 18 - tag.len().min(18))
 }
 
 // ---- drawing ----
@@ -499,7 +508,8 @@ fn dash_info_line(a: &mut App) -> String {
 /// The mode line drawn as the buffer is now (inverse, the fixed face). Returns its rect.
 pub(crate) fn draw_mode(a: &mut App) -> Rect {
     let r = st(a).frame.mode;
-    let text = mode_line(cur(a));
+    let tag = crate::grimacsevil::evil_tag(&st(a).evil);
+    let text = mode_line(cur(a), tag);
     canvas_fill(&mut a.screen, r, 0);
     let px = ui_text_size();
     font_draw_left_name(&mut a.screen, FontFace::Fixed, px, Rect::new(r.x + ui_px(12.0), r.y, r.w - ui_px(24.0), r.h), &text, 255);
@@ -522,13 +532,15 @@ pub(crate) fn draw_echo(a: &mut App) -> Rect {
     let mut x = r.x;
     let y = r.y + (r.h - ch) / 2;
     let mut chips = Vec::new();
-    for (i, label) in CHIPS.iter().enumerate() {
+    let labels = chip_labels(st(a), r.w);
+    for (i, label) in labels.iter().enumerate() {
         let w = crate::globalui::gui_chip_w(label);
         let cr = Rect::new(x, y, w, ch);
         crate::globalui::gui_chip(&mut a.screen, cr, label, false);
         chips.push((cr, i as i32));
         x += w + ui_px(12.0);
     }
+    st(a).chips = labels;
     let echo = st(a).echo.clone();
     let line = echo.lines().next().unwrap_or("");
     font_draw_left_name(&mut a.screen, FontFace::Fixed, ui_text_size(), Rect::new(x + ui_px(12.0), r.y, (r.x + r.w - x - ui_px(12.0)).max(0), r.h), line, 0);
@@ -538,6 +550,22 @@ pub(crate) fn draw_echo(a: &mut App) -> Rect {
     }
     s.echo_drawn = echo;
     r
+}
+
+/// The echo row's chips for a row `w` wide: C-x, C-c, M-x and C-g; with evil mode on SPC (the leader) and its state
+/// (`<N>`, a tap goes in and out of insert state) after them, SPC taking C-x's place (M-x still has every command)
+/// when all six would leave the echo text under 400 px.
+pub(crate) fn chip_labels(s: &GrimacsState, w: i32) -> Vec<String> {
+    let mut v: Vec<String> = CHIPS.iter().map(|c| c.to_string()).collect();
+    if s.evil.on {
+        v.push("SPC".into());
+        v.push(crate::grimacsevil::evil_tag(&s.evil).trim_end().to_string());
+        let used: i32 = v.iter().map(|l| crate::globalui::gui_chip_w(l) + ui_px(12.0)).sum();
+        if w - used - ui_px(12.0) < ui_px(400.0) {
+            v.remove(0);
+        }
+    }
+    v
 }
 
 /// What is over the body: the minibuffer's rows (a paired keyboard's) or its card and keyboard (touch),
@@ -692,7 +720,8 @@ fn sync_mode(a: &mut App, any: bool) -> Option<Rect> {
     if a.scr != ScreenId::Grimacs {
         return None;
     }
-    let now = mode_line(cur(a));
+    let tag = crate::grimacsevil::evil_tag(&st(a).evil);
+    let now = mode_line(cur(a), tag);
     let was = std::mem::take(&mut st(a).mode_drawn);
     st(a).mode_drawn = was.clone();
     if now == was || (!any && now.get(..5) == was.get(..5)) {
@@ -771,6 +800,7 @@ pub fn grimacs_leave(a: &mut App) {
     s.drag = Drag::None;
     s.pressed = None;
     s.hold = None;
+    s.evil_hold = None;
     s.prefix.clear();
     s.wk = None;
     s.describe = false;
@@ -889,6 +919,7 @@ pub fn grimacs_key(a: &mut App, ev: &InEvent) -> bool {
     let (code, mods) = (ev.value, ev.key_mods);
     st(a).touch = false;
     st(a).hold = None;
+    st(a).evil_hold = None;
     // an on-screen keyboard up takes the keys that type (as every keyboard of Grimoire's does)
     if (st(a).mini.open && st(a).mini.touch) || st(a).kb.open {
         let chord = chord_of(code, mods);
@@ -922,9 +953,17 @@ pub fn grimacs_key(a: &mut App, ev: &InEvent) -> bool {
         st(a).echo.clear();
     }
     let t = if ev.t_ms != 0 { ev.t_ms } else { now_ms() };
+    let chord = crate::grimacsevil::evil_chord(&st(a).evil, chord);
     if let Some(ch) = chord.as_deref() {
         if st(a).describe {
             describe_key(a, ch);
+            sync_echo(a);
+            return true;
+        }
+        if crate::grimacsevil::evil_key(a, ch, t) {
+            if let Some(c) = st(a).evil.repeat.take() {
+                st(a).evil_hold = Some((code, c, now_ms().wrapping_add(KB_HOLD_MS).max(1)));
+            }
             sync_echo(a);
             return true;
         }
@@ -1050,6 +1089,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         return;
     }
     st(a).hold = key.repeats().then(|| Hold { code, key, at: now_ms().wrapping_add(KB_HOLD_MS).max(1) });
+    crate::grimacsevil::evil_noted(&mut st(a).evil, key);
     edit(a, key, t);
 }
 
@@ -1163,6 +1203,9 @@ pub fn grimacs_key_up(a: &mut App, ev: &InEvent) {
     if let Some(s) = a.gm.as_deref_mut() {
         if s.hold.is_some_and(|h| h.code == ev.value) {
             s.hold = None;
+        }
+        if s.evil_hold.is_some_and(|h| h.0 == ev.value) {
+            s.evil_hold = None;
         }
     }
 }
@@ -1423,21 +1466,25 @@ fn tap(a: &mut App, id: i32, arg: i32) {
 
 /// A chord chip: which-key's sheet for C-x or C-c at once, the M-x minibuffer, or C-g.
 pub(crate) fn chip(a: &mut App, i: usize) {
+    let Some(label) = st(a).chips.get(i).cloned() else { return };
     if st(a).mini.open {
         // (over a question, only C-g: it quits the question)
-        if i == 3 {
+        if label == "C-g" {
             cmd::mini_finish(a, MiniEnd::Quit);
         }
         return;
     }
-    match CHIPS.get(i).copied() {
-        Some("M-x") => {
+    match label.as_str() {
+        "M-x" => {
             end_prefix(a);
             cmd::run(a, Cmd::Mx);
         }
-        Some("C-g") => cmd::run(a, Cmd::Quit),
-        Some(p) => show_wk(a, p),
-        None => {}
+        "C-g" => cmd::run(a, Cmd::Quit),
+        l if l.starts_with('<') => {
+            end_prefix(a);
+            crate::grimacsevil::evil_state_chip(a);
+        }
+        p => show_wk(a, p),
     }
 }
 
@@ -1471,6 +1518,14 @@ pub fn grimacs_tick(a: &mut App, now: u32) {
                 st(a).hold = None;
             }
             after(a, did);
+        }
+    }
+    // evil mode's held key (j, x, u...): again when due
+    if let Some((code, c, at)) = st(a).evil_hold {
+        if (now.wrapping_sub(at) as i32) >= 0 && !display_fast_busy() {
+            crate::grimacsevil::evil_run(a, c, now);
+            let again = st(a).evil.repeat.take().is_some();
+            st(a).evil_hold = again.then(|| (code, c, now.wrapping_add(KB_REPEAT_MS).max(1)));
         }
     }
     // the on-screen keyboards' own: a held delete, and their grayscale refresh once typing pauses
@@ -1644,7 +1699,10 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "dirty" => (b.dirty as i32).to_string(),
         "saves" => b.saves.to_string(),
         "echo" => s.echo.clone(),
-        "modeline" => mode_line(b),
+        "modeline" => mode_line(b, crate::grimacsevil::evil_tag(&s.evil)),
+        "evil" => crate::grimacsevil::evil_probe(&s.evil, ""),
+        "evil.keys" | "evil.reg" => crate::grimacsevil::evil_probe(&s.evil, key),
+        "chips" => s.chips.join(" "),
         "mini" => if s.mini.open { s.mini.prompt.clone() } else { String::new() },
         "mini.input" => if s.mini.open { s.mini.input.text().to_string() } else { String::new() },
         "mini.count" => if s.mini.open { mini_count(&s.mini) } else { String::new() },
@@ -1719,7 +1777,8 @@ pub fn grimacs_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
         _ => {}
     }
     if let Some(c) = name.strip_prefix("chip.") {
-        return find(H_CHIP, CHIPS.iter().position(|x| *x == c)? as i32);
+        let at = s.chips.iter().position(|x| x == c || (c == "state" && x.starts_with('<')))?;
+        return find(H_CHIP, at as i32);
     }
     if let Some(k) = num("wk.") {
         return find(H_WK, k);
@@ -1792,18 +1851,18 @@ mod tests {
     fn the_mode_line() {
         let mut b = Buffer { name: "Waves.org".into(), doc: TextDoc::new("a\nb\nc", Dialect::Org, false), ..Default::default() };
         b.doc.buf.set_caret(4, false);
-        assert!(mode_line(&b).starts_with("-:---  Waves.org "));
-        assert!(mode_line(&b).contains(" L3 ") && mode_line(&b).ends_with("(Org)"));
+        assert!(mode_line(&b, "").starts_with("-:---  Waves.org "));
+        assert!(mode_line(&b, "").contains(" L3 ") && mode_line(&b, "").ends_with("(Org)"));
         b.dirty = true;
-        assert!(mode_line(&b).starts_with("-:**-"));
+        assert!(mode_line(&b, "").starts_with("-:**-"));
         b.doc.readonly = true;
-        assert!(mode_line(&b).starts_with("-:%%-"));
+        assert!(mode_line(&b, "").starts_with("-:%%-"));
         let d = Buffer { name: "*dashboard*".into(), kind: Kind::Dashboard, ..Default::default() };
-        assert!(mode_line(&d).starts_with("-:%%-  *dashboard*") && mode_line(&d).ends_with("(Dashboard)"));
+        assert!(mode_line(&d, "").starts_with("-:%%-  *dashboard*") && mode_line(&d, "").ends_with("(Dashboard)"));
         let s = Buffer { name: "*scratch*".into(), kind: Kind::Scratch, ..Default::default() };
-        assert!(mode_line(&s).ends_with("(Fundamental)"));
+        assert!(mode_line(&s, "").ends_with("(Fundamental)"));
         let m = Buffer { name: "x.md".into(), doc: TextDoc::new("", Dialect::Md, false), ..Default::default() };
-        assert!(mode_line(&m).ends_with("(Markdown)"));
+        assert!(mode_line(&m, "").ends_with("(Markdown)"));
     }
 
     // Edits and moves: what changes the text looks at the file first; the mark makes moves select.
@@ -1913,6 +1972,97 @@ mod tests {
             let p = grimacs_control_point(&a, &format!("dash.{n}")).unwrap();
             assert!(p.1 > f.body.y as f32 && p.1 < f.mode.y as f32, "dash.{n} {p:?}");
         }
+    }
+
+    /// Evil mode on the screen: M-x evil-mode (kept in grimacs.ini), the state on the mode line and its chips (SPC
+    /// taking C-x's place upright at 1404x1872, not sideways), Emacs's keys in normal state, a change and insert
+    /// state, Esc, a read-only buffer, the leader on the start screen, and off again.
+    #[test]
+    fn evil_mode_on_the_screen() {
+        let (mut a, r) = front("evil", &[("e.md", "one two\nthree\n")]);
+        key(&mut a, 45, M);
+        typ(&mut a, "evil-mode");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Evil mode enabled");
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        let ini = std::fs::read_to_string(r.join("grimacs.ini")).unwrap();
+        assert!(ini.lines().any(|l| l == "evil=1"), "{ini}");
+        assert_eq!(probe(&mut a, "chips"), "C-c M-x C-g SPC <N>");
+        for c in ["SPC", "state", "C-g"] {
+            let p = grimacs_control_point(&a, &format!("chip.{c}")).unwrap();
+            assert!(p.0 > 0.0 && p.0 < 1404.0, "{c} {p:?}");
+        }
+        assert!(grimacs_control_point(&a, "chip.C-x").is_none());
+        (a.w, a.h) = (1872, 1404);
+        assert_eq!(canvas_init(&mut a.screen, 1872, 1404), 0);
+        draw_all(&mut a);
+        assert_eq!(probe(&mut a, "chips"), "C-x C-c M-x C-g SPC <N>");
+        (a.w, a.h) = (1404, 1872);
+        assert_eq!(canvas_init(&mut a.screen, 1404, 1872), 0);
+        draw_all(&mut a);
+        // the start screen: j moves, SPC is the leader's prefix
+        typ(&mut a, "j");
+        assert_eq!(probe(&mut a, "dash.sel"), "1");
+        key(&mut a, 57, 0);
+        assert_eq!(probe(&mut a, "prefix"), "SPC");
+        key(&mut a, 34, C);
+        assert_eq!(probe(&mut a, "prefix"), "");
+        // C-x C-f in normal state; d w; i, typing, Esc
+        find_file(&mut a, "e.md");
+        assert!(probe(&mut a, "modeline").starts_with("-:---  <N> e.md"), "{}", probe(&mut a, "modeline"));
+        typ(&mut a, "dw");
+        assert_eq!(probe(&mut a, "text"), "two\\nthree\\n");
+        assert_eq!(probe(&mut a, "dirty"), "1");
+        assert_eq!(probe(&mut a, "evil.reg"), "one ");
+        typ(&mut a, "i");
+        assert_eq!(probe(&mut a, "evil"), "insert");
+        assert!(probe(&mut a, "modeline").contains("<I> e.md"));
+        assert_eq!(probe(&mut a, "chips"), "C-c M-x C-g SPC <I>");
+        typ(&mut a, "x");
+        key(&mut a, 1, 0);
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        assert_eq!(probe(&mut a, "text"), "xtwo\\nthree\\n");
+        typ(&mut a, "u");
+        assert_eq!(probe(&mut a, "text"), "two\\nthree\\n");
+        // the state chip, then C-g: insert and back
+        tap(&mut a, H_CHIP, 4);
+        assert_eq!(probe(&mut a, "evil"), "insert");
+        key(&mut a, 34, C);
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        // v and Esc; Esc with nothing pending is Back's (here: nothing pending, so the visit is left)
+        typ(&mut a, "v");
+        assert_eq!(probe(&mut a, "evil"), "visual");
+        key(&mut a, 26, C);
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        // a read-only buffer: x refused
+        key(&mut a, 35, C);
+        typ(&mut a, "e");
+        assert_eq!(probe(&mut a, "buffer"), "*Messages*");
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "echo"), "Buffer is read-only");
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "buffer"), "e.md");
+        // the `:` line
+        key(&mut a, 39, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "mini"), ":");
+        typ(&mut a, "nope");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Not an editor command: nope");
+        key(&mut a, 39, KEYMOD_SHIFT);
+        typ(&mut a, "2");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "caret"), "4");
+        // off again
+        key(&mut a, 45, M);
+        typ(&mut a, "evil-mode");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Evil mode disabled");
+        assert_eq!(probe(&mut a, "chips"), "C-x C-c M-x C-g");
+        assert!(probe(&mut a, "modeline").starts_with("-:**-  e.md"));
+        let ini = std::fs::read_to_string(r.join("grimacs.ini")).unwrap();
+        assert!(!ini.contains("evil="), "{ini}");
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "text"), "two\\nqthree\\n");
     }
 
     /// which-key's longest sheet (C-x) and the touch minibuffer with its on-screen keyboard stay on the screen at

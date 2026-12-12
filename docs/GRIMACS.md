@@ -165,6 +165,7 @@ In Grimoire's data folder beside settings.ini, written atomically and only when 
     bookmark=<offset>,<path>\t<name>
     buffer=<caret>,<path>
     transcriber=<name>
+    evil=1
 
 Twenty recent entries at most, newest first. It is read strictly: a line whose path leaves Notes (or whose page
 form is not a page's) is dropped, an unknown key is carried as it is, and a file there but unreadable is never
@@ -172,7 +173,8 @@ written over. The buffers come back at the next start unread, each read when it 
 
 ### 2.8 Probes and taps
 
-`expect grimacs.KEY` reads: `open`, `from` (library, apps, page, graph, files), `buffer`, `buffers` (file buffers),
+`expect grimacs.KEY` reads: `evil` (off, normal, insert, visual), `evil.keys` (a command's keys typed so far),
+`evil.reg` (the register), `chips` (the echo row's chips as drawn), `open`, `from` (library, apps, page, graph, files), `buffer`, `buffers` (file buffers),
 `buffer.list`, `file`, `caret`, `selection`, `mark`, `text`, `disk`, `disk.bytes`, `lines`, `dirty`, `saves`,
 `echo`, `modeline`, `mini` (the prompt), `mini.input`, `mini.count` (`3/12`), `mini.touch`, `mini.row.N`,
 `whichkey` (its prefix), `whichkey.row.N` (`key → command`), `capture`, `readonly` (0, utf8, controls, endings,
@@ -180,7 +182,79 @@ asked), `conflict`, `autosave`, `keys`, `keyboard`, `prefix`, `dash.sel`, `dash.
 `line.N.style`. Text is escaped (`\n`, `\t`, `\\`).
 
 `tap grimacs NAME` taps: `back`, `keys`, `find`, `insert`, `links`, `finish`, `abort`, `footer`, `chip.C-x`,
-`chip.C-c`, `chip.M-x`, `chip.C-g`, `wk.N`, `mini.row.N`, `dash.N`, `link.N` and `line.N` (each from 1).
+`chip.C-c`, `chip.M-x`, `chip.C-g`, `chip.SPC` and `chip.state` (evil mode's), `wk.N`, `mini.row.N`, `dash.N`, `link.N` and `line.N` (each from 1).
+
+### 2.9 Evil mode
+
+`M-x evil-mode` (or `SPC t e`) turns vim's keys on and off, as Doom Emacs has them; it is off at first and
+grimacs.ini keeps it (`evil=1`). The echo area says "Evil mode enabled" or "Evil mode disabled". The mode line shows
+the state before the buffer's name: `<N>` normal, `<I>` insert, `<V>` visual (by character or by line). Every buffer
+shown starts in normal state. The code is grimacsevil.rs.
+
+In insert state every key types and every Emacs key works as with evil mode off. In normal and visual state the
+keys below are evil's; keys with Ctrl or Alt (C-x, C-c, M-x, C-s...) stay Emacs's, but C-d, C-u and C-r. Esc and
+C-[ leave insert and visual state; in normal state with nothing pending Esc is Back, as before. C-g leaves insert
+and visual state too, and still quits a prefix, which-key or the minibuffer. A change typed in a read-only buffer
+says "Buffer is read-only". Lines are the text's lines, not the rows a long line wraps to.
+
+| Keys (normal state) | What they do |
+|---|---|
+| h j k l, the arrows | a character, a line (the column kept) |
+| w b e, W B E | words (letters, digits, `_`; punctuation a word of its own), WORDs (anything but blanks) |
+| 0 ^ $ | the line's start, its first non-blank, its end |
+| gg, G | the first line, the last (a count: that line) |
+| f F t T, ; , | to (before) a character on the line; again, reversed |
+| %, { } | the matching bracket; the paragraph's end, start |
+| C-d C-u, H M L | half a screen down, up; the screen's top, middle, bottom line |
+| RET, + - | a link at the cursor followed, else the next line; the next, previous line |
+| a count before any of them | that many times (`3w`, `2dd`, `d2w`, `2d3w` six words) |
+| d c y with a motion or an object | delete, change (then insert state), yank (`cw` to the word's end) |
+| iw aw iW aW, i" a" i' a', i( a( i[ a[ i{ a{, ip ap | text objects: inner and around (`ib`, `iB` too) |
+| dd cc yy, >> << | whole lines (`cc` keeps the indent); indent, outdent as Tab and Shift+Tab do |
+| D C Y; x X s S | to the line's end (`Y` too, as in Doom); a character after, before; s and S change |
+| r, J, ~ | replace a character; join lines; turn the case |
+| p P | put after, before (lines below, above) |
+| u, C-r | undo, redo (a change and its typing are one step) |
+| . | the last change again (with what was typed after it; a count replaces its own) |
+| i a I A o O | insert state: here, after, at the first non-blank, at the end, a new line below, above |
+| v V | visual state by character, by line |
+| / ?, n N, * # | search forward, backward (the minibuffer, as isearch); again, reversed; the word at the cursor |
+| : | the `:` line |
+| SPC | the leader |
+
+In visual state the motions move the cursor and the selection follows; `d` `x` delete, `c` `s` change, `y` yanks,
+`>` `<` indent and outdent the lines, `~` turns the case, `o` goes to the other end; `X` `D` `Y` `C` `S` take whole
+lines; `v` and `V` switch or leave; Esc leaves.
+
+There is one register. A delete or a yank also goes to the keyboard's clipboard (as M-w); when the clipboard holds
+something else (M-w, a copy made elsewhere), `p` and `P` put that.
+
+The `:` line takes `w` (save-buffer), `q` and `wq` and `x` (save every buffer and leave, as Back), `q!` (the
+buffer's edits not yet written dropped, then leave), `e FILE` (find-file; after `e ` the files in Notes complete as
+C-x C-f's do; `e` alone is C-x C-f), `b NAME` (a buffer; after `b ` the buffers complete; `b` alone is C-x b) and a
+line's number. Anything else says "Not an editor command: %s".
+
+The leader, SPC in normal and visual state (and on the start screen), shows which-key's sheet after the pause, or
+at once from the `SPC` chip:
+
+| Keys | Command |
+|---|---|
+| SPC f f, SPC ., SPC f s, SPC f r | find-file, find-file, save-buffer, recentf (`+file`) |
+| SPC b b, SPC ,, SPC b k, SPC b s | switch-to-buffer, switch-to-buffer, kill-buffer, save-buffer (`+buffer`) |
+| SPC : | execute-extended-command |
+| SPC h k | describe-key (`+help`) |
+| SPC q q | save every buffer and leave (`+quit`) |
+| SPC n r f, i, r, g, n | node-find, node-insert, the backlinks buffer, the Graph, org-roam-capture (`+notes`, `+roam`) |
+| SPC n r d t, y, m | the dailies: today, yesterday, tomorrow (`+dailies`) |
+| SPC n c | a chord chart |
+| SPC t e | evil mode off (`+toggle`) |
+| SPC d | the start screen |
+
+On the start screen in normal state `j`, `k` and RET work as before, and SPC and `:` are evil's.
+
+With evil mode on the echo row has two chips more after C-g: `SPC` (the leader's sheet) and the state (`<N>`: a tap
+goes into insert state at the cursor, again back to normal). When the six chips would leave the echo text less than
+400 px (1404x1872 upright), `SPC` takes C-x's place, and C-x's keys stay on the keyboard and in M-x.
 
 ## 3. Org styling and links in text
 
@@ -578,7 +652,8 @@ notebooks also starts a new pass of the node index over the notes' files.
   only" on the code of `roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of`, `roam_autosave_of` and the folder check
   they share, on `roam_dir`, and on the text note's `note_file_target`: a change to any of them fails there until the
   sentence is read again.
-- Scenarios (all `# rust-only`): `grimacs_0_open` to `grimacs_11_readonly` (the screen), `roam_1_index` (the
+- Scenarios (all `# rust-only`): `grimacs_0_open` to `grimacs_11_readonly` (the screen), `grimacs_evil_1_keys`,
+  `grimacs_evil_2_touch` (1404x1872, upright and sideways) and `grimacs_evil_3_leader_ex` (evil mode), `roam_1_index` (the
   index), `text_8_org` and `text_9_links` (Org and links in text notes), `roam_page_1_link` to `roam_page_3` (pages
   and notes), `roam_graph_1` (the Graph), and end to end across all of them:
 

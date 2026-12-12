@@ -35,6 +35,8 @@ pub(crate) struct Ini {
     /// (caret, path): the buffers of the last visit
     pub buffers: Vec<(usize, String)>,
     pub transcriber: String,
+    /// evil mode on (`evil=1`)
+    pub evil: bool,
     pub unknown: Vec<String>,
     /// the text last read or written, and whether the file may be written (not when it could not be read whole)
     pub written: String,
@@ -92,6 +94,8 @@ pub(crate) fn ini_parse(text: &str) -> Ini {
                 }
             }
             "transcriber" => ini.transcriber = v.to_string(),
+            "evil" if v == "1" || v == "0" => ini.evil = v == "1",
+            "evil" => {}
             _ => ini.unknown.push(line.to_string()),
         }
     }
@@ -106,6 +110,9 @@ pub(crate) fn ini_text(ini: &Ini) -> String {
     }
     if !ini.transcriber.is_empty() {
         rest.push_str(&format!("transcriber={}\n", ini.transcriber));
+    }
+    if ini.evil {
+        rest.push_str("evil=1\n");
     }
     for u in &ini.unknown {
         rest.push_str(u);
@@ -146,6 +153,7 @@ pub(crate) fn ini_load(a: &mut App) {
     s.ini = ini;
     s.ini.locked = locked;
     s.ini.written = if locked { String::new() } else { ini_text(&s.ini) };
+    s.evil.on = s.ini.evil;
     let bufs = s.ini.buffers.clone();
     for (caret, rel) in bufs {
         if buffer_of_rel(a, &rel).is_none() && file_buffers(a) < GRIMACS_BUFFERS_MAX {
@@ -517,6 +525,7 @@ pub(crate) fn show(a: &mut App, i: usize) {
     let n = s.shown;
     s.bufs[i].shown = n;
     s.bufs[i].asked = false;
+    s.evil.shown();
     let r0 = s.redraws;
     check_disk(a, i, true);
     if st(a).redraws == r0 {
@@ -566,7 +575,7 @@ pub(crate) fn quit_window(a: &mut App) {
 
 /// Buffer `i` read again from its file (one undo step when it stays writable, so an undo gives the edits back).
 /// False when the file does not read.
-fn revert(a: &mut App, i: usize) -> bool {
+pub(crate) fn revert(a: &mut App, i: usize) -> bool {
     let rel = st(a).bufs[i].rel.clone();
     let Some((d, why, stamp)) = read_doc(a, &rel) else { return false };
     let b = &mut st(a).bufs[i];
@@ -817,16 +826,20 @@ pub(crate) fn mini_finish(a: &mut App, e: MiniEnd) {
 
 /// The input changed: isearch finds again.
 pub(crate) fn mini_changed(a: &mut App) {
-    if let Ask::Isearch(back, start) = st(a).ask {
-        let q = st(a).mini.input.text().to_string();
-        isearch_at(a, &q, start, back);
+    match st(a).ask {
+        Ask::Isearch(back, start) | Ask::EvilSearch(back, start) => {
+            let q = st(a).mini.input.text().to_string();
+            isearch_at(a, &q, start, back);
+        }
+        Ask::Ex => crate::grimacsevil::evil_ex_cands(a),
+        _ => {}
     }
 }
 
 /// C-g on a question.
 fn quit_ask(a: &mut App, ask: Ask) {
     match ask {
-        Ask::Isearch(_, start) => {
+        Ask::Isearch(_, start) | Ask::EvilSearch(_, start) => {
             cur(a).doc.buf.set_caret(start, false);
         }
         Ask::Conflict(name, _) => {
@@ -972,6 +985,8 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
             // (RET: the match stays selected, the caret at its end)
             st(a).mark = false;
         }
+        Ask::Ex => crate::grimacsevil::evil_ex(a, &text),
+        Ask::EvilSearch(back, start) => crate::grimacsevil::evil_search(a, &text, back, start),
     }
 }
 
@@ -1259,6 +1274,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             }
         }
         Cmd::Recover => recover(a),
+        Cmd::EvilMode => crate::grimacsevil::evil_toggle(a),
         Cmd::Butterfly => {
             // TRANSLATORS: Grimacs's M-x butterfly (a joke on Emacs's): a y-or-n question; keep "(y or n)" as it is.
             // One line of about 1700 px at 44 px.
@@ -1269,6 +1285,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
 
 /// C-g: what is pending let go (a prefix, which-key, the mark, describe-key), "Quit".
 fn quit(a: &mut App) {
+    crate::grimacsevil::evil_quit(a);
     let s = st(a);
     s.describe = false;
     let had_wk = s.wk.is_some();
@@ -1448,7 +1465,7 @@ fn find_file(a: &mut App, dir: &str) {
 
 /// find-file's answer: a folder goes on into it; a note's path inside notes is visited (a new one made at its first
 /// save); anything else is refused.
-fn find_file_answer(a: &mut App, text: &str) {
+pub(crate) fn find_file_answer(a: &mut App, text: &str) {
     let t = text.trim();
     if t.ends_with('/') && roam_rel_ok(t.trim_end_matches('/'), false) {
         find_file(a, t);
@@ -1680,7 +1697,7 @@ fn insert_link(a: &mut App, target: &str, desc: &str, range: Option<(usize, usiz
 // ---- isearch ----
 
 /// The match of `q` from `start` selected (the caret at its end).
-fn isearch_at(a: &mut App, q: &str, start: usize, back: bool) {
+pub(crate) fn isearch_at(a: &mut App, q: &str, start: usize, back: bool) {
     if q.is_empty() {
         cur(a).doc.buf.set_caret(start, false);
         g::paint_body(a, false, true);
