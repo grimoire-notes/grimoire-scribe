@@ -198,9 +198,10 @@ fn every_paper_is_in_the_fingerprint() {
     // squares (issue #394), one paper draws otherwise, and this is 2.3.0's ink with this build's papers; the rebuilt
     // page is still 2.3's by INK_FINGERPRINT_BEFORE_2_4, and every paper's own hash is test_golden's. Since Custom
     // layouts (#493) it is that with this build's layouts too, which page_render_fingerprint_with hashes after the
-    // papers (0x1d06_6c1c_5287_a0f7 before).)
+    // papers (0x1d06_6c1c_5287_a0f7 before; 0xdf15_26a1_d142_2db1 before the review's whole-cell fix of checklist
+    // rows and ruled lines).)
     if RECORDING_HOST {
-        check!(page_render_fingerprint_with(before, &paper_render) == 0xdf15_26a1_d142_2db1);
+        check!(page_render_fingerprint_with(before, &paper_render) == 0xe02b_551a_2642_9c31);
     }
     let mut nb = NotebookInfo::default();
     check!(store_create("Before 2.3.0", "", PAPER_NARROW, &mut nb) == 0);

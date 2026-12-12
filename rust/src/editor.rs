@@ -25841,7 +25841,7 @@ mod layout_host_tests {
         let new = lyt_new("across");
         let (root, mut a, _) = open_app("chunkonly", 1, None);
         let stray = (lyt_key(&old) as u32 & 0xFF_FFFF) ^ 0x5A5A5;
-        let nb = ed_ref(&a).nb.id.clone();
+        let nb = ed_ref(&a).nb.id;
         let p = ed(&mut a).open_page_mut().unwrap();
         assert!(lyt_page_set(p, stray, LYT_ROLE_REPEAT, &old, None));
         assert!(lyt_of_paper(nb.as_str(), paper_layout(LYT_ROLE_REPEAT, stray)).is_none(), "no file for its id here");
@@ -25865,7 +25865,7 @@ mod layout_host_tests {
         let (root, mut a, plan) = open_planner("today");
         let (today, other) = (day_index(&plan, 6), day_index(&plan, 20));
         assert!(go_to_page(&mut a, other));
-        let id = ed_ref(&a).nb.id.clone();
+        let id = ed_ref(&a).nb.id;
         let other_pid = ed_ref(&a).nb.page_ids[other as usize];
         std::env::set_var("GRIMOIRE_SIM_TODAY", "2027-01-06");
         editor_open_notebook(&mut a, id.as_str());
