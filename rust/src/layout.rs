@@ -597,9 +597,10 @@ fn clean_value(v: &str, cap: usize) -> String {
     cut_at_bytes(&s, cap.min(LYT_VALUE_MAX)).to_string()
 }
 // A decimal number with no sign, no leading zero (but "0") and at most 9 digits.
+// (ten digits: a custom music paper is 0x4... in decimal; parse refuses what passes u32)
 fn dec_u32(s: &str) -> Option<u32> {
     let b = s.as_bytes();
-    if b.is_empty() || b.len() > 9 || (b.len() > 1 && b[0] == b'0') || !b.iter().all(|c| c.is_ascii_digit()) {
+    if b.is_empty() || b.len() > 10 || (b.len() > 1 && b[0] == b'0') || !b.iter().all(|c| c.is_ascii_digit()) {
         return None;
     }
     s.parse().ok()
