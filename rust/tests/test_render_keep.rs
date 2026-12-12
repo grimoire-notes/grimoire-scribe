@@ -196,9 +196,11 @@ fn every_paper_is_in_the_fingerprint() {
     // (and with this build's papers it was 2.3.0's whole fingerprint as test_golden recorded it then,
     // 0x3583_e261_89a3_8730: the page rebuilt here is the one 2.3 hashed. Since 2.4's Seyes, its margin of whole
     // squares (issue #394), one paper draws otherwise, and this is 2.3.0's ink with this build's papers; the rebuilt
-    // page is still 2.3's by INK_FINGERPRINT_BEFORE_2_4, and every paper's own hash is test_golden's.)
+    // page is still 2.3's by INK_FINGERPRINT_BEFORE_2_4, and every paper's own hash is test_golden's. Since Custom
+    // layouts (#493) it is that with this build's layouts too, which page_render_fingerprint_with hashes after the
+    // papers (0x1d06_6c1c_5287_a0f7 before).)
     if RECORDING_HOST {
-        check!(page_render_fingerprint_with(before, &paper_render) == 0x1d06_6c1c_5287_a0f7);
+        check!(page_render_fingerprint_with(before, &paper_render) == 0xdf15_26a1_d142_2db1);
     }
     let mut nb = NotebookInfo::default();
     check!(store_create("Before 2.3.0", "", PAPER_NARROW, &mut nb) == 0);

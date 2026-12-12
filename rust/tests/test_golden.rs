@@ -278,7 +278,10 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // keep one tone there; and the marker's real-ink row (variant 1) draws 2.3's solid line, the first tip's, with its
 // slight pool, not the felt tip's dark core in a soft edge. (0xa446_1567_d6fa_f659 with the highlighter's change
 // alone. The Shader's wash, back to 2.4.0-beta.1's, draws its rows as before: no row goes back over itself.)
-const K_RENDER_FINGERPRINT: u64 = 0x717f_a5b4_e22a_02f7;
+// Custom layouts join the renderer fingerprint (#493): previews and cards redraw once. Every sample layout
+// (layoutdraw.rs lyt_every_drawing) is drawn and hashed after the papers, so a change to how any block draws retires
+// the pictures drawn before it (0x717f_a5b4_e22a_02f7 before).
+const K_RENDER_FINGERPRINT: u64 = 0xe632_d53a_aa1f_dd11;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();
