@@ -49,7 +49,161 @@ schemes, backslashes, `.` and `..` leaving Notes, names starting with `.` or `#`
 
 ## 4. Nodes, files and the index (L2)
 
-(Written by L2.)
+### 4.1 Where nodes live
+
+Nodes are the `.org` and `.md` files in Grimoire's Notes folder, `grimoire/notes` (store_root()/notes), at any
+depth up to eight path components. New nodes are made at its top, named as org-roam names them:
+`%Y%m%d%H%M%S-<slug>.org` in local time (`.md` for the Markdown template), taken with O_EXCL; when the name is
+taken the time moves on a second, up to 10 tries. Dailies are `daily/YYYY-MM-DD.org`. Text notes made by the text
+note (`Note 2026-12-12.md`) share the folder and become nodes only once they have an id.
+
+The index reads every `.org` and `.md` file below Notes and leaves out, naming each in `roam_skipped` (at most 100,
+which Grimacs shows in `*Messages*`):
+
+| Left out | Why |
+|---|---|
+| a folder or note whose name starts with `.` or `#`, or holds `:`, `\` or a control character | Name |
+| a note that is a link, or not a regular file | NotRegular |
+| a note over 256 KiB (the editor's TEXT_MAX) | TooBig |
+| anything past 4000 files (by path), 20000 nodes, 50000 links or 20000 notebook links to nodes | PastCap |
+
+Emacs's own files are left out without a word: auto-save files `#name#` and lock files `.#name`. Nothing is
+followed through a link, and nothing deeper than eight components is listed.
+
+### 4.2 `.org`, as org-roam reads it
+
+Checked against org-roam 20260425.1623 in Emacs 31.1 (`tools/roam_emacs_check.sh`, 4.8):
+
+- The file's node is a property drawer before the first heading, holding `:ID:`. Only blank lines and `#`
+  comment lines may come before it: a `#+title:` before the drawer means no file node. Its title is every
+  `#+title:` line joined by a space, links shown as their descriptions; with none, the path without its
+  extension.
+- A heading's node is a heading (`*`s and a space) whose drawer comes right after its heading line, or after its
+  planning line (`SCHEDULED:`, `DEADLINE:`, `CLOSED:`). A blank line between them, or a drawer holding anything but
+  property lines, makes no node. Its title is the heading without TODO keyword, priority and tags; its outline path
+  is its ancestors' titles (statistics cookies such as `[1/2]` taken out).
+- `:ROAM_EXCLUDE:` with any value but `nil` makes no node. `KEY+:` lines add to KEY.
+- Aliases (`:ROAM_ALIASES:`) and refs (`:ROAM_REFS:`) are split as Emacs's split-string-and-unquote splits them, so
+  `"Alias with spaces" alias2` is two aliases. Tags are `#+filetags:` for the file's node; a heading's node has the
+  file's tags, every ancestor's and its own.
+- TODO keywords are the file's `#+TODO:`, `#+SEQ_TODO:` and `#+TYP_TODO:` lines (before `|` not done, after it
+  done), or TODO and DONE when it has none.
+- Links count everywhere but in src, example, export and comment blocks (only when the block ends before the next
+  heading), `#` comment lines, `:` fixed-width lines, `=verbatim=` and `~code~`, `:ROAM_REFS:` and
+  `#+transclude:`. A link belongs to the nearest enclosing node: its heading's, else the nearest ancestor that is a
+  node, else the file's. Outside every node it counts for nothing.
+
+What is kept exactly as found: the case of ids and keywords, custom keywords and property keys, src blocks, CRLF
+line endings (written back as CRLF), a missing final line break and a byte order mark. A note the editor cannot
+write back byte for byte (not UTF-8, a control character such as a form feed, mixed line endings) is still indexed
+but opens read only.
+
+### 4.3 `.md`, as md-roam reads it
+
+md-roam is not part of Grimoire; its rules were read from md-roam.el at commit
+`1113a568138c1e1084a3cd41a04a9cff2ff14a72` (github.com/nobiot/md-roam, 2025-04-19) and are not checked by the
+Emacs batch run unless `MD_ROAM_DIR` names a checkout.
+
+- Front matter: a first line `---`, closed by the next `---` line. `id:` and `title:` lines (with no title: the
+  path without its extension); `roam_aliases: ["One", "Two words"]` (a list in brackets); `roam_refs:` (space
+  separated, quoted values kept whole).
+- Tags: `#tag` and `@tag` words anywhere in the front matter but the `roam_refs:` line, and also `tags: [a, b]`.
+  Grimacs writes them as `tags: #a #b`.
+- One node per file. Links: `[d](id:X)` and `[[id:X]]` are id links; `[[Title]]` names a node by title, then
+  alias, then the same with white space folded, then as an id. Fenced code is skipped.
+
+### 4.4 Ids and what Grimacs writes
+
+New ids are uppercase UUID v4 (`F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9`), as org-id makes them; ids are read as
+any string and compared exactly. Every edit is a replacement of the bytes it changes, one undo step, never a
+rewrite of the file:
+
+| Edit | `.org` | `.md` |
+|---|---|---|
+| an id (`M-x org-id-get-create`) | `:PROPERTIES:` / `:ID:       <UUID>` / `:END:` after the heading or its planning line; for the file, at the top after any `#` comment lines; or the `:ID:` line before an existing drawer's `:END:` | `id: <UUID>` as the front matter's first line (front matter made when there is none) |
+| an alias or ref added | the property line written `%-10s %s`, the new value first, values with spaces or quotes quoted; the drawer and id made first | `roam_aliases: ["New", "Old one"]`; `roam_refs: https://x @key` |
+| an alias or ref removed | the value taken out; the line goes with the last one | the same |
+| a tag added or removed | the file's node: the first `#+filetags:` line, or a new one after the drawer as org-roam places it; a heading: its tags, which (as org-roam's tag commands do) include the inherited ones, aligned to end at column 77 | `tags: #a #b` |
+| the TODO keyword (`C-c C-t`) | the next keyword of the heading's sequence, then none; only the keyword changes | none |
+
+### 4.5 Templates and dailies
+
+| Template | File | Text (`<id>` a new UUID; the caret where `%?` is) |
+|---|---|---|
+| default | `<time>-<slug>.org` | `:PROPERTIES:\n:ID:       <id>\n:END:\n#+title: <title>\n#+date: <YYYY-MM-DD>\n\n%?` |
+| Markdown note | `<time>-<slug>.md` | `---\nid: <id>\ntitle: <title>\ndate: <YYYY-MM-DD>\n---\n\n%?` |
+| chord chart | `<time>-<slug>.org`, title `<artist> - <song>` | the drawer, `#+title:`, `#+CHART_NAME: <song>`, `#+COMPOSER: <artist>`, `#+TRANSCRIBER: <transcriber>`, then `\n* Intro\n\n%?\n\n* A\n\n\n\n* B\n\n` |
+| from a page | as default | default's text, then `\nFrom [[grimoire:n:<nb>:p<pid>][<Notebook / Page>]]\n\n%?` |
+| daily | `daily/YYYY-MM-DD.org` | the drawer and `#+title: YYYY-MM-DD\n` |
+
+The slug is org-roam-node-slugify's: accents taken off (21 combining marks, from a table made by
+`tools/roam_slug_table.py`), every run of characters that are not letters or digits one `_`, trimmed, lowercased:
+`Café` becomes `cafe`, `ブラウニー` stays. The `daily` folder is made when missing, never through a link.
+
+### 4.6 The index: `grimoire/roam-index.ini`
+
+A cache like backlinks.ini: deleting it loses nothing, and a file that does not read (a bad line, over 4 MiB,
+another `v=`) is built again. Every answer comes from the notes.
+
+```
+# Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)
+v=1
+file=<stamp, 16 hex>,<mtime s>,<o|m>,<path relative to notes>
+node=<level>,<pos>,<id>\t<title>
+olp=<id>\t<ancestor>...
+alias=<id>\t<alias>
+tag=<id>\t<tag>
+ref=<id>\t<ref>
+link=<pos>,<n|p|t|f|w>,<source id, or ->\t<target>
+todo=<pos>,<level>,<0|1 done>,<line>\t<KEYWORD>\t<title>\t<file title>[\t<tag>...]
+book=<notebook id>,<links.ini stamp, 16 hex>
+page=<page id>\t<node id>
+```
+
+Link kinds: `n` a node (its id), `p` a notebook's page (`n:<nb>:p<pid>`), `t` a title, `f` a file (with its
+`::search`), `w` the web. `book=` and `page=` are the notebooks' links to nodes, read from their `links.ini`
+(`link.<pid>=<seed>,id:<ID>` lines, read the same way however an older version carried them).
+
+It is kept current a step at a time on quiet ticks (Grimacs's own, the editor's idle chain after backlinks and the
+Graph's index, and the Graph's tick): a step reads the cache; or lists one folder; or checks 16 notes' stamps and
+reads at most one changed note; or checks 8 notebooks' `links.ini` stamps and reads at most one. A pass starts when
+the index is first used and whenever Grimacs, a notebook or the Graph of all notebooks opens; at its end what is
+gone is dropped and the file is written atomically, only when it changed. A note Grimacs saves is indexed from
+its text at once. When there is no cache to read, the first use also reads the notes at the top of Notes (at most
+64), so they are found at once. Queries never step. The index is per thread and starts again when the store's
+root changes.
+
+### 4.7 Safety
+
+Every path Grimacs uses inside Notes goes through `roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of` and
+`roam_autosave_of` (1.2): no absolute path, no `~`, no drive or scheme, no backslash, no `.` or `..` leaving
+Notes, no name starting with `.` or `#`, no folder or note that is a link. Notes are read with O_NOFOLLOW up to 256
+KiB; new notes are made with O_EXCL; the cache is written atomically. Grimacs never reads or writes org-roam's
+database or any Emacs file.
+
+### 4.8 Bringing notes over, and the Emacs check
+
+To use notes from a computer: make sure the files are downloaded (not online-only placeholders of a sync
+service), then copy only the `.org` files, keeping their folders (`posts/`, `daily/`), into `grimoire/notes` over
+USB or MTP (on a desktop, into its storage folder). Other files (exports, editor state, names holding `:`) stay
+behind; some USB targets refuse a name with `:` and would fail a folder copy. Grimacs indexes them on quiet ticks,
+or at once with `M-x org-roam-db-sync`. Back: copy `grimoire/notes/**/*.org` to the computer and run
+`M-x org-roam-db-sync` there. One direction at a time; the newer copy wins.
+
+`sh tools/roam_emacs_check.sh` (not part of the gate) copies `tests/fixtures/roam/notes` to a temporary folder,
+runs `org-roam-db-sync` on it in `emacs --batch` (a temporary HOME and database, never the user's), and compares
+nodes, aliases, tags, refs and id links with the index's view (the ignored test `roam_dump` in
+`rust/tests/test_roam.rs`). It skips with a note when Emacs or org-roam is missing. org-roam rules not mirrored:
+
+- A file with no `#+title:` gets an empty title in this org-roam (its fallback to the file name is not reached);
+  Grimacs shows the path without its extension, as org-roam documents.
+- org-roam's default excludes `data/` (org-attach's folder) and indexes names starting with `.`; Grimacs indexes
+  `data/` and leaves out `.` and `#` names. The check runs org-roam with Grimacs's exclusions.
+- org-roam also reads bare `id:X` and `<id:X>` links; Grimacs reads id links in brackets only.
+- Citations (`[cite:@key]`) are not reflinks in Grimacs: a reflink is a web link to one of the node's refs.
+- Changing a TODO keyword leaves the heading's tags where they are; Org aligns them again.
+
+Grimacs's own state (recent files, bookmarks, buffers) is `grimoire/grimacs.ini`, written up in section 2.
 
 ## 5. Notebooks and nodes (L4)
 

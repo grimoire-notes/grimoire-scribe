@@ -1,0 +1,4 @@
+#+title: No id here
+
+* TODO A task in a file with no id
+A link to [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000A][Waves]] counts for nothing here.

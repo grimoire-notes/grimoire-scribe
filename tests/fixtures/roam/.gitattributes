@@ -1,0 +1,2 @@
+# The fixture notes are bytes the tests compare exactly (one is CRLF on purpose): no conversion, no whitespace checks.
+notes/** -text -whitespace

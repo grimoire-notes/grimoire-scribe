@@ -4,15 +4,16 @@
 //!
 //! - Paths (final): `roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of` and `roam_autosave_of`. Nothing in Grimacs
 //!   builds a path inside notes by hand; nothing outside notes is opened or written through them.
-//! - The rest is owned by lane L2 (the index in roamindex.rs, the file reader in roamfile.rs, ids and slugs in
-//!   roamid.rs). Until it lands, the lookups are naive: a synchronous scan of the `.org` files at the top of notes
-//!   (a file's own node only), and a new node is made with the default template or from a page.
+//! - The rest calls the index (roamindex.rs: root/roam-index.ini, its steps and queries), the file reader and its
+//!   edits (roamfile.rs) and ids, slugs and new files (roamid.rs).
 #![allow(dead_code)]
 
-use crate::notelink::{link_text, LinkTo};
 use crate::prelude::*;
+use crate::roamfile;
+use crate::roamid;
+use crate::roamindex;
 use crate::textedit::TEXT_MAX;
-use crate::textview::{Dialect, TextEdit};
+use crate::textview::{dialect_of, Dialect, TextEdit};
 
 pub const ROAM_FILES_MAX: usize = 4000;
 pub const ROAM_NODES_MAX: usize = 20000;
@@ -248,366 +249,290 @@ pub fn roam_autosave_of(rel: &str) -> Option<String> {
     checked_abs(dirs, &format!("#{name}#"))
 }
 
-// ---- the index (L2) ----
+// ---- the index (roamindex.rs) ----
 
 /// Grimoire's `notes` folder, where the nodes are: store_root()/notes.
 pub fn roam_dir() -> String {
     format!("{}/notes", store_root().trim_end_matches('/'))
 }
 
-/// One step of the index's work on an idle tick: true while there is more to do. (L2)
+/// One step of the index's work on an idle tick (the cache read; or a folder listed; or 16 notes' stamps checked
+/// with at most one read; or 8 notebooks' links.ini stamps with at most one read): true while there is more to do.
 pub fn roam_step() -> bool {
-    false
+    roamindex::ix_step()
 }
 
-/// The index asked to look at the folder again (Grimacs opened). (L2)
-pub fn roam_revalidate() {}
+/// The index asked to look at the folder again (Grimacs opened, a notebook opened, the Graph of all notebooks).
+pub fn roam_revalidate() {
+    roamindex::ix_revalidate()
+}
 
-/// The index brought up to date now, for at most `budget_ms`: true when it is. (L2)
+/// The index brought up to date now, for at most `budget_ms`: true when it is.
 pub fn roam_sync_now(budget_ms: u32) -> bool {
-    let _ = budget_ms;
-    true
+    roamindex::ix_sync_now(budget_ms)
 }
 
-/// Whether the index has read every file. (L2)
+/// Whether the index has checked every file (no pass under way).
 pub fn roam_complete() -> bool {
-    true
+    roamindex::ix_complete()
 }
 
-/// Files read, of how many. (L2)
+/// Files checked, of how many.
 pub fn roam_progress() -> (usize, usize) {
-    (0, 0)
+    roamindex::ix_progress()
 }
 
-/// Moves on whenever what the index answers changes. (L2)
+/// Moves on whenever what the index answers changes (only then).
 pub fn roam_generation() -> u32 {
-    0
+    roamindex::ix_generation()
 }
 
-/// The index's cache written when it has changes. True when nothing is left unwritten. (L2)
+/// The index's cache written when it has changes. True when nothing is left unwritten.
 pub fn roam_flush() -> bool {
-    true
+    roamindex::ix_flush()
 }
 
-/// A note Grimacs (or the text note) has just written, `rel` inside notes, with its text. (L2)
+/// A note Grimacs (or the text note) has just written, `rel` inside notes, with its text: indexed from it at once.
 pub fn roam_note_saved(rel: &str, text: &str) {
-    let _ = (rel, text);
+    roamindex::ix_note_saved(rel, text)
 }
 
-/// A note removed. (L2)
+/// A note removed.
 pub fn roam_note_gone(rel: &str) {
-    let _ = rel;
+    roamindex::ix_note_gone(rel)
 }
 
-/// What the last pass left out. (L2)
+/// What the last pass left out (at most 100), path relative to notes.
 pub fn roam_skipped() -> Vec<(RoamSkip, String)> {
-    Vec::new()
+    roamindex::ix_skipped()
 }
 
-/// A notebook's links to nodes, as its links.ini holds them after a save (page id, target). (L2)
+/// A notebook's links to nodes, as its links.ini holds them after a save (page id, target `id:X`).
 pub fn roam_page_links_saved(nb: &str, links: &[(u32, String)]) {
-    let _ = (nb, links);
+    roamindex::ix_page_links_saved(nb, links)
 }
 
-/// A line's text after an Org keyword `key` (`#+title:`), in any ASCII case.
-fn keyword_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let l = line.trim_start();
-    (l.len() >= key.len() && l.as_bytes()[..key.len()].eq_ignore_ascii_case(key.as_bytes())).then(|| l[key.len()..].trim())
-}
-
-/// A file's own node as the naive reader finds it: an `:ID:` in a property drawer before the first heading (blank
-/// lines and `#` comment lines may come before the drawer), and its first `#+title:` (none: the path without its
-/// extension).
-fn file_node_of(rel: &str, text: &str, mtime: i64) -> Option<RoamNode> {
-    let mut lines = text.lines().map(|l| l.strip_suffix('\r').unwrap_or(l)).peekable();
-    while lines.peek().is_some_and(|l| l.trim().is_empty() || *l == "#" || l.starts_with("# ")) {
-        lines.next();
-    }
-    if !lines.next()?.trim().eq_ignore_ascii_case(":PROPERTIES:") {
-        return None;
-    }
-    let mut id = None;
-    for l in lines.by_ref() {
-        let t = l.trim();
-        if t.eq_ignore_ascii_case(":END:") {
-            break;
-        }
-        if let Some(v) = keyword_value(t, ":ID:").filter(|v| !v.is_empty()) {
-            id.get_or_insert(v.to_string());
-        }
-    }
-    let id = id?;
-    let mut title = None;
-    for l in text.lines() {
-        if l.starts_with('*') {
-            break;
-        }
-        if let Some(v) = keyword_value(l.strip_suffix('\r').unwrap_or(l), "#+title:") {
-            title = Some(v.to_string());
-            break;
-        }
-    }
-    let title = title.unwrap_or_else(|| rel.rsplit_once('.').map_or(rel, |(stem, _)| stem).to_string());
-    Some(RoamNode { id, title, file: rel.to_string(), mtime, dialect: Dialect::Org, ..Default::default() })
-}
-
-/// A file at the top of notes: its modification time (s) when it is a regular file roam_abs_of takes, and its
-/// text when `read` (at most TEXT_MAX bytes, UTF-8).
-fn top_file(rel: &str, read: bool) -> Option<(i64, Option<String>)> {
-    let abs = roam_abs_of(rel)?;
-    let m = std::fs::symlink_metadata(&abs).ok().filter(|m| m.file_type().is_file())?;
-    let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-    let text = if read { Some(String::from_utf8(read_file_max(&abs, TEXT_MAX)?).ok()?) } else { None };
-    Some((mtime, text))
-}
-
-/// The notes at the top of notes (`.org` and `.md`, names roam_rel_ok takes, regular files) with their
-/// modification times, newest first (by name after), at most ROAM_FILES_MAX by name.
-fn scan_top() -> Vec<(String, i64)> {
-    let Ok(rd) = std::fs::read_dir(roam_dir()) else { return Vec::new() };
-    let mut names: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| roam_rel_ok(n, true)).collect();
-    names.sort();
-    names.truncate(ROAM_FILES_MAX);
-    let mut files: Vec<(String, i64)> = names.into_iter().filter_map(|n| top_file(&n, false).map(|(t, _)| (n, t))).collect();
-    files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
-    files
-}
-
-/// Every file node of the `.org` files at the top of notes, newest file first.
-fn scan_nodes() -> Vec<RoamNode> {
-    let mut nodes = Vec::new();
-    for (rel, _) in scan_top() {
-        if !rel.to_ascii_lowercase().ends_with(".org") {
-            continue;
-        }
-        if let Some((mtime, Some(text))) = top_file(&rel, true) {
-            if let Some(n) = file_node_of(&rel, &text, mtime) {
-                nodes.push(n);
-                if nodes.len() >= ROAM_NODES_MAX {
-                    break;
-                }
-            }
-        }
-    }
-    nodes
-}
-
-/// The node with id `id`. (naive: a scan of notes/*.org's file-level `:ID:` and `#+title:`)
+/// The node with id `id` (ids compared exactly).
 pub fn roam_node(id: &str) -> Option<RoamNode> {
-    if id.is_empty() {
-        return None;
-    }
-    scan_nodes().into_iter().find(|n| n.id == id)
+    roamindex::ix_node(id)
 }
 
-/// The title of node `id`. (naive: through roam_node)
+/// The title of node `id`.
 pub fn roam_title_of(id: &str) -> Option<String> {
     roam_node(id).map(|n| n.title)
 }
 
-/// The node holding byte `pos` of file `rel`. (naive: the file's own node)
+/// The node holding byte `pos` of file `rel` (the nearest enclosing one), read from the file now.
 pub fn roam_node_at(rel: &str, pos: usize) -> Option<RoamNode> {
-    let _ = pos;
-    if rel.contains('/') || !rel.to_ascii_lowercase().ends_with(".org") {
-        return None;
-    }
-    let (mtime, text) = top_file(rel, true)?;
-    file_node_of(rel, &text?, mtime)
+    let (text, mtime) = read_note(rel).ok()?;
+    roamfile::node_at(&text, dialect_of(rel), rel, pos, mtime)
 }
 
-/// The node a title link names. (naive: the newest node whose title is exactly `name`)
+/// A note's text and mtime (s): NotFound when it is not there (or not a regular file inside notes), TooBig past
+/// TEXT_MAX.
+fn read_note(rel: &str) -> Result<(String, i64), RoamErr> {
+    let abs = roam_abs_of(rel).ok_or(RoamErr::NotFound)?;
+    let m = std::fs::symlink_metadata(&abs).ok().filter(|m| m.file_type().is_file()).ok_or(RoamErr::NotFound)?;
+    if m.len() as usize > TEXT_MAX {
+        return Err(RoamErr::TooBig);
+    }
+    let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+    let bytes = read_file_max(&abs, TEXT_MAX).ok_or(RoamErr::NotFound)?;
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), mtime))
+}
+
+/// The node a title link names: the newest whose title is `name`, else whose alias is, else the same with white
+/// space folded, else the node whose id it is (md-roam's order).
 pub fn roam_resolve_title(name: &str) -> Option<RoamNode> {
-    scan_nodes().into_iter().find(|n| n.title == name)
+    roamindex::ix_resolve_title(name)
 }
 
 /// One per title and alias, ranked by i18n_name_match, ties newest file first; an EMPTY (blank) query lists every
-/// candidate, newest file first (never nothing). With `pages`, the named pages after the nodes. (naive: the top
-/// level's `.org` titles, no pages)
+/// candidate, newest file first (never nothing). With `pages`, the named pages after the nodes.
 pub fn roam_candidates(query: &str, pages: bool) -> Vec<RoamCandidate> {
-    let _ = pages;
-    let blank = query.trim().is_empty();
-    let mut out: Vec<RoamCandidate> = scan_nodes()
-        .into_iter()
-        .map(|n| RoamCandidate { score: if blank { 0 } else { i18n_name_match(&n.title, query) }, text: n.title, kind: CandidateKind::Node { id: n.id, alias: false } })
-        .filter(|c| blank || c.score > 0)
-        .collect();
-    // (stable: ties stay newest file first)
-    out.sort_by(|a, b| b.score.cmp(&a.score));
-    out
+    roamindex::ix_candidates(query, pages)
 }
 
-/// The nodes and pages that link to node `id`. (L2)
+/// The nodes (one per link, sorted by the source's title, with previews) and pages that link to node `id`.
 pub fn roam_backlinks(id: &str) -> Vec<Backlink> {
-    let _ = id;
-    Vec::new()
+    roamindex::ix_backlinks(id, true)
 }
 
-/// The nodes whose refs name node `id`'s refs. (L2)
+/// The nodes with a web link to one of node `id`'s refs.
 pub fn roam_reflinks(id: &str) -> Vec<Backlink> {
-    let _ = id;
-    Vec::new()
+    roamindex::ix_reflinks(id)
 }
 
-/// The nodes that link to notebook `nb`'s page `pid`. (L2)
+/// The nodes that link to notebook `nb`'s page `pid`.
 pub fn roam_page_backlinks(nb: &str, pid: u32) -> Vec<RoamNode> {
-    let _ = (nb, pid);
-    Vec::new()
+    roamindex::ix_page_backlinks(nb, pid)
 }
 
-/// Every TODO heading of the indexed `.org` files. (L2)
+/// Every TODO heading of the indexed `.org` files, by file then position.
 pub fn roam_todos() -> Vec<RoamTodo> {
-    Vec::new()
+    roamindex::ix_todos()
 }
 
-/// The notes Grimacs may visit, with their modification times (s). (naive: the top of notes' `.org` and `.md`
-/// files, newest first)
+/// The notes the index holds, with their modification times (s), newest first.
 pub fn roam_files() -> Vec<(String, i64)> {
-    scan_top()
+    roamindex::ix_files()
 }
 
 /// The nodes and their links for the Graph. Reads the cache file first if this thread never loaded it (one file);
 /// never steps. The Graph's forked layout child inherits the state and calls it through libindex_graph as the
-/// parent does (2.6). (L2)
+/// parent does (2.6).
 pub fn roam_graph() -> RoamGraph {
-    RoamGraph::default()
+    roamindex::ix_graph()
 }
 
 /// A new node's id: an uppercase UUID version 4, as org-id makes them (`F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9`).
 pub fn roam_new_id() -> String {
-    let mut b = [0u8; 16];
-    if !random_fill(&mut b) {
-        // (no system randomness: the clock and a counter, still unique within this run)
-        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let seed = (sys_wall_clock() as u64).rotate_left(20) ^ now_ms() as u64 ^ ((N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u64) << 40);
-        for (i, x) in b.iter_mut().enumerate() {
-            *x = (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(i as u32 * 8) >> 56) as u8 ^ i as u8;
-        }
-    }
-    b[6] = (b[6] & 0x0F) | 0x40;
-    b[8] = (b[8] & 0x3F) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+    roamid::new_id()
 }
 
-/// A title as a file name's slug. (naive: ASCII letters and digits kept, lowercased; every other run one `_`;
-/// `_` trimmed at both ends. L2 writes org-roam's whole rule.)
+/// A title as a file name's slug: org-roam-node-slugify (DESIGN 2.9).
 pub fn roam_slug(title: &str) -> String {
-    let mut s = String::with_capacity(title.len());
-    for c in title.chars() {
-        if c.is_ascii_alphanumeric() {
-            s.push(c.to_ascii_lowercase());
-        } else if !s.ends_with('_') {
-            s.push('_');
-        }
-    }
-    s.trim_matches('_').to_string()
+    roamid::slug(title)
 }
 
-/// A new node's file made at the top of notes with O_EXCL, named `%Y%m%d%H%M%S-<slug>.org` in local time (on a
-/// clash the time moves on a second, up to 10 tries), and its text written: the id drawer, `#+title:`,
-/// `#+date:` and a blank line, then for a page the link back to it; the caret where typing starts. (naive: the
-/// default template and from a page; the others are L2's and give NotFound)
+/// Whether notes is a real folder (never a link).
+fn notes_ok() -> bool {
+    std::fs::symlink_metadata(roam_dir()).is_ok_and(|m| m.file_type().is_dir())
+}
+
+/// A new node's file made at the top of notes with O_EXCL, named `%Y%m%d%H%M%S-<slug>.<org|md>` in local time (on
+/// a clash the time moves on a second, up to 10 tries), its template's text written (DESIGN 2.9) and indexed; the
+/// caret where typing starts. Daily: the daily note of the date the title gives (`YYYY-MM-DD`; none: today), made
+/// with its head (Exists when there is one).
 pub fn roam_create(n: &NewNode) -> Result<Created, RoamErr> {
-    let page = match (n.template, &n.page) {
-        (Template::Default, _) => None,
-        (Template::FromPage, Some((nb, pid, desc))) if *pid != 0 && !nb.is_empty() => Some(link_text(&LinkTo::Page(nb.clone(), *pid), desc, Dialect::Org)),
-        (Template::FromPage, _) => return Err(RoamErr::BadName),
-        _ => return Err(RoamErr::NotFound),
-    };
-    let title = n.title.trim();
-    if title.is_empty() || title.chars().any(|c| c.is_control()) {
-        return Err(RoamErr::BadName);
-    }
-    let dir = roam_dir();
-    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir()) {
+    if !notes_ok() {
         return Err(RoamErr::NoFolder);
     }
-    let slug = roam_slug(title);
     let t0 = sys_wall_clock();
-    for k in 0..10 {
-        let tm = local_tm(t0 + k);
-        let (y, mo, d) = (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
-        let rel = format!("{y:04}{mo:02}{d:02}{:02}{:02}{:02}-{slug}.org", tm.tm_hour, tm.tm_min, tm.tm_sec);
-        if !roam_rel_ok(&rel, true) {
-            return Err(RoamErr::BadName);
-        }
-        let Some(path) = roam_abs_of(&rel) else { continue };
-        let id = roam_new_id();
-        let mut text = format!(":PROPERTIES:\n:ID:       {id}\n:END:\n#+title: {title}\n#+date: {y:04}-{mo:02}-{d:02}\n\n");
-        if let Some(link) = &page {
-            text.push_str(&format!("\nFrom {link}\n\n"));
-        }
-        if text.len() > TEXT_MAX {
-            return Err(RoamErr::TooBig);
-        }
-        let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) if e.raw_os_error() == Some(libc::ENOSPC) => return Err(RoamErr::Full),
-            Err(_) => return Err(RoamErr::NoFolder),
-        };
-        if std::io::Write::write_all(&mut f, text.as_bytes()).is_err() {
-            drop(f);
-            let _ = std::fs::remove_file(&path);
-            return Err(RoamErr::Full);
-        }
-        let caret = text.len();
-        return Ok(Created { path, rel, id, text, caret });
+    if n.template == Template::Daily {
+        let ymd = ymd_of_title(n.title.trim()).unwrap_or_else(|| {
+            let tm = local_tm(t0);
+            (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+        });
+        return daily(ymd, true, true);
     }
-    Err(RoamErr::Exists)
+    let id = roamid::new_id();
+    // (the template checked first: a title that cannot be made is BadName whatever the time)
+    roamfile::template(n, &id, &roamid::ymd_of(t0))?;
+    let (path, rel, text, t) = roamid::create_timed(t0, |t| {
+        let (text, _, title, ext) = roamfile::template(n, &id, &roamid::ymd_of(t))?;
+        Ok((roamid::stamp_name(t, &roamid::slug(&title), ext), text))
+    })?;
+    let caret = roamfile::template(n, &id, &roamid::ymd_of(t))?.1;
+    roam_note_saved(&rel, &text);
+    Ok(Created { path, rel, id, text, caret })
 }
 
-/// The daily note of a date, made when `create`. (L2)
+/// `YYYY-MM-DD` read as a date.
+fn ymd_of_title(s: &str) -> Option<(i32, i32, i32)> {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<i32> { s.get(r).filter(|x| x.bytes().all(|c| c.is_ascii_digit()))?.parse().ok() };
+    Some((num(0..4)?, num(5..7)?, num(8..10)?))
+}
+
+/// The daily note of a date, `daily/YYYY-MM-DD.org`: the file's text (the caret at its end) when it is there; else
+/// made with the daily head when `create` (the folder made first, never through a link), else NotFound.
 pub fn roam_daily(ymd: (i32, i32, i32), create: bool) -> Result<Created, RoamErr> {
-    let _ = (ymd, create);
-    Err(RoamErr::NotFound)
+    daily(ymd, create, false)
 }
 
-/// The edits that give the node at `at` an id (org-id-get-create), and the id. (L2)
+fn daily(ymd: (i32, i32, i32), create: bool, must_be_new: bool) -> Result<Created, RoamErr> {
+    let (y, m, d) = ymd;
+    if !(1..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return Err(RoamErr::BadName);
+    }
+    if !notes_ok() {
+        return Err(RoamErr::NoFolder);
+    }
+    let date = format!("{y:04}-{m:02}-{d:02}");
+    let rel = format!("daily/{date}.org");
+    match read_note(&rel) {
+        Ok((text, _)) => {
+            if must_be_new {
+                return Err(RoamErr::Exists);
+            }
+            let id = roamfile::parse(&rel, &text, Dialect::Org, 0).nodes.into_iter().find(|n| n.level == 0).map(|n| n.id).unwrap_or_default();
+            let path = roam_abs_of(&rel).ok_or(RoamErr::NotFound)?;
+            let caret = text.len();
+            return Ok(Created { path, rel, id, text, caret });
+        }
+        Err(RoamErr::TooBig) => return Err(RoamErr::TooBig),
+        Err(_) => {}
+    }
+    if !create {
+        return Err(RoamErr::NotFound);
+    }
+    let dir = format!("{}/daily", roam_dir());
+    match std::fs::symlink_metadata(&dir) {
+        Ok(md) if md.file_type().is_dir() => {}
+        Ok(_) => return Err(RoamErr::NoFolder),
+        Err(_) => match std::fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(e) if e.raw_os_error() == Some(libc::ENOSPC) => return Err(RoamErr::Full),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(RoamErr::NoFolder),
+        },
+    }
+    let id = roamid::new_id();
+    let (text, caret, _, _) = roamfile::template(&NewNode { template: Template::Daily, ..Default::default() }, &id, &date)?;
+    match roamid::write_new(&rel, &text) {
+        Ok(path) => {
+            roam_note_saved(&rel, &text);
+            Ok(Created { path, rel, id, text, caret })
+        }
+        // (made a moment ago by someone else: that one)
+        Err(RoamErr::Exists) if !must_be_new => daily(ymd, false, false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The edits that give the node at `at` an id (org-id-get-create: the heading's drawer, or the file's before the
+/// first heading; md: the front matter's `id:`), and the id. No edits when it has one.
 pub fn roam_ensure_id(text: &str, d: Dialect, at: usize) -> (Vec<TextEdit>, String) {
-    let _ = (text, d, at);
-    (vec![], String::new())
+    roamfile::ensure_id(text, d, at)
 }
 
-/// The node at `at`'s aliases, tags or refs. (L2)
+/// The node at `at`'s aliases, tags or refs.
 pub fn roam_values(text: &str, d: Dialect, at: usize, key: RoamKey) -> Vec<String> {
-    let _ = (text, d, at, key);
-    Vec::new()
+    roamfile::values(text, d, at, key)
 }
 
-/// The edits that add `value` to the node at `at`'s aliases, tags or refs. (L2)
+/// The edits that add `value` to the node at `at`'s aliases, tags or refs (prepended; a drawer made first).
 pub fn roam_add_value(text: &str, d: Dialect, at: usize, key: RoamKey, value: &str) -> Vec<TextEdit> {
-    let _ = (text, d, at, key, value);
-    Vec::new()
+    roamfile::add_value(text, d, at, key, value)
 }
 
-/// The edits that take `value` from the node at `at`'s aliases, tags or refs. (L2)
+/// The edits that take `value` from the node at `at`'s aliases, tags or refs.
 pub fn roam_remove_value(text: &str, d: Dialect, at: usize, key: RoamKey, value: &str) -> Vec<TextEdit> {
-    let _ = (text, d, at, key, value);
-    Vec::new()
+    roamfile::remove_value(text, d, at, key, value)
 }
 
-/// The edits that move the heading at `at` to its next TODO keyword. (L2)
+/// The edits that move the heading at `at` to its next TODO keyword (the file's `#+TODO:` sequences honoured).
 pub fn roam_todo_cycle(text: &str, d: Dialect, at: usize) -> Vec<TextEdit> {
-    let _ = (text, d, at);
-    Vec::new()
+    roamfile::todo_cycle(text, d, at)
 }
 
-/// The *org-roam* buffer's text for node `id`. (L2)
+/// The *org-roam* buffer's text for node `id`: its title, then Backlinks:, Reflinks: and Pages:.
 pub fn roam_backlinks_text(id: &str) -> Option<String> {
-    let _ = id;
-    None
+    roamindex::ix_backlinks_text(id)
 }
 
-/// The *Org Agenda* buffer's text: its header line, then one line per TODO heading. (the header only until L2)
+/// The *Org Agenda* buffer's text: its header line, then one line per TODO heading not done.
 pub fn roam_agenda_text() -> String {
-    "Global list of TODO items of type: ALL\n".to_string()
+    roamindex::ix_agenda_text()
 }
 
-/// What the runner's `roam.*` checks read (docs/SIM.md). (L2)
+/// What the runner's `roam.*` checks read (docs/SIM.md).
 pub fn roam_probe(key: &str, out: &mut String, cap: usize) -> i32 {
-    let _ = (key, out, cap);
-    -1
+    roamindex::ix_probe(key, out, cap)
 }
 
 #[cfg(test)]
@@ -858,18 +783,25 @@ mod tests {
         assert_eq!((n.title.as_str(), n.file.as_str(), n.level, n.pos, n.dialect), ("Waves", "20261201120000-waves.org", 0, 0, Dialect::Org));
         assert_eq!(roam_title_of("BBB-2").as_deref(), Some("Standing waves"));
         assert_eq!(roam_title_of("CCC-3").as_deref(), Some("notitle"));
-        for id in ["DDD-4", "EEE-5", "FFF-6", "GGG-7", "", "aaa-1"] {
+        // (a Markdown node is one; a title before the drawer, a hidden name and the empty or other-case id are not;
+        // posts/ is read by the index's steps, not by the first look at the top of notes)
+        assert_eq!(roam_title_of("EEE-5").as_deref(), Some("Md"));
+        for id in ["DDD-4", "FFF-6", "GGG-7", "", "aaa-1"] {
             assert_eq!(roam_node(id), None, "{id}");
         }
         assert_eq!(roam_resolve_title("Standing waves").map(|n| n.id).as_deref(), Some("BBB-2"));
         assert_eq!(roam_resolve_title("standing waves"), None);
         assert_eq!(roam_node_at("b.org", 40).map(|n| n.id).as_deref(), Some("BBB-2"));
         assert_eq!(roam_node_at("noid.org", 0), None);
-        assert_eq!(roam_node_at("posts/deep.org", 0), None);
+        assert_eq!(roam_node_at("posts/deep.org", 0).map(|n| n.id).as_deref(), Some("GGG-7"));
         let files: Vec<String> = roam_files().into_iter().map(|f| f.0).collect();
         let mut sorted = files.clone();
         sorted.sort();
         assert_eq!(sorted, ["20261201120000-waves.org", "b.org", "late.org", "noid.org", "note.md", "notitle.org"]);
+        while roam_step() {}
+        assert!(roam_complete());
+        assert_eq!(roam_node("GGG-7").map(|n| n.title).as_deref(), Some("posts/deep"));
+        assert_eq!(roam_skipped(), [(RoamSkip::Name, ".hidden.org".to_string())]);
         let _ = std::fs::remove_dir_all(&r);
     }
 
@@ -934,22 +866,27 @@ mod tests {
         assert_eq!(roam_create(&NewNode { title: "  ".into(), ..Default::default() }), Err(RoamErr::BadName));
         assert_eq!(roam_create(&NewNode { title: "a\nb".into(), ..Default::default() }), Err(RoamErr::BadName));
         assert_eq!(roam_create(&NewNode { title: "x".repeat(300), ..Default::default() }), Err(RoamErr::BadName));
-        assert_eq!(roam_create(&NewNode { title: "M".into(), template: Template::Markdown, ..Default::default() }), Err(RoamErr::NotFound));
+        assert_eq!(roam_create(&NewNode { title: "M".into(), template: Template::ChordChart, ..Default::default() }), Err(RoamErr::BadName));
         std::fs::remove_dir(r.join("notes")).unwrap();
         assert_eq!(roam_create(&NewNode { title: "Waves".into(), ..Default::default() }), Err(RoamErr::NoFolder));
         let _ = std::fs::remove_dir_all(&r);
     }
 
     #[test]
-    fn the_stubs_answer_nothing() {
-        assert!(!roam_step());
+    fn an_empty_notes_folder_answers_nothing_and_writes_no_cache() {
+        let r = root("empty");
+        while roam_step() {}
         assert!(roam_sync_now(10) && roam_complete() && roam_flush());
-        assert_eq!((roam_progress(), roam_generation()), ((0, 0), 0));
+        assert_eq!(roam_progress(), (0, 0));
         assert!(roam_skipped().is_empty() && roam_todos().is_empty() && roam_backlinks("X").is_empty());
         assert_eq!(roam_graph(), RoamGraph::default());
-        assert_eq!(roam_daily((2026, 12, 12), true), Err(RoamErr::NotFound));
+        assert_eq!(roam_daily((2026, 12, 12), false), Err(RoamErr::NotFound));
         assert_eq!(roam_agenda_text(), "Global list of TODO items of type: ALL\n");
         let mut s = String::new();
-        assert_eq!(roam_probe("complete", &mut s, 64), -1);
+        assert_eq!(roam_probe("complete", &mut s, 64), 0);
+        assert_eq!(s, "1");
+        assert_eq!(roam_probe("nope", &mut s, 64), -1);
+        assert!(!r.join("roam-index.ini").exists());
+        let _ = std::fs::remove_dir_all(&r);
     }
 }
