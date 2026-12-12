@@ -655,6 +655,12 @@ pub struct EditorState {
     lb: LinkBar,
     /// the Find sheet (findsheet.rs), over the page while it is open
     find: FindSheet,
+    /// the node picker (nodepick.rs), Link to...'s Note...: drawn in `find`'s place (pick mode) while it is open
+    np: crate::nodepick::NodePick,
+    /// the last note the node picker's Create made (its path under notes, and its text): the runner's probe
+    np_made: (String, String),
+    /// the toast the next pick says instead of its own (the node picker's: the note's title, or a note made)
+    np_msg: Option<String>,
     /// Link to... (linkbar.rs in pick mode): where a new link goes, while its area waits (lm Pick)
     lt: LinkBar,
     /// the long-press card (linkcard.rs): a link held on the page, or a row held on the bar
@@ -740,6 +746,9 @@ pub struct EditorState {
     /// opened from the Graph the Library shows (2.0.0-beta.2): Back with nothing before it, and the Library
     /// button, go back to that Graph (library_return_to_graph); kept across links into other notebooks
     from_graph: bool,
+    /// opened from Grimacs (editor_open_from_grimacs, #492): Back with nothing before it, and the Library button,
+    /// go back to Grimacs (grimacs_resume); kept across links into other notebooks, as from_graph is
+    from_grimacs: bool,
     requested_page: Option<u32>,
     previews_checked: u32,
     // whether a previews batch of the notebook whose previews show was queued or running at the last tick
@@ -1240,6 +1249,36 @@ fn with_find<R>(a: &mut App, f: impl FnOnce(&mut FindSheet, &mut App, &NotebookI
     s.find = find;
     s.nb = nb;
     s.nav = nav;
+    r
+}
+
+// The Find sheet where it meets r, or the node picker in its place: what they cover.
+fn find_draw(a: &mut App, r: Rect) -> Rect {
+    if ed_ref(a).np.open {
+        with_np(a, |np, f, a| crate::nodepick::nodepick_draw(np, f, a, r))
+    } else {
+        with_find(a, |f, a, nb, nav| findsheet_draw(f, a, nb, nav, r))
+    }
+}
+
+// A contact on the Find sheet, or on the node picker in its place (phase 0 down, 1 move, 2 up).
+fn find_pointer(a: &mut App, ph: i32, ev: &InEvent, d: &mut Rect) -> FsResult {
+    if ed_ref(a).np.open {
+        with_np(a, |np, f, a| crate::nodepick::nodepick_pointer(np, f, a, ph, ev, d))
+    } else {
+        with_find(a, |f, a, nb, nav| findsheet_pointer(f, a, nb, nav, ph, ev, d))
+    }
+}
+
+// The same for the node picker (nodepick.rs) and the Find sheet it is drawn in.
+fn with_np<R>(a: &mut App, f: impl FnOnce(&mut crate::nodepick::NodePick, &mut FindSheet, &mut App) -> R) -> R {
+    let s = ed(a);
+    let mut np = std::mem::take(&mut s.np);
+    let mut find = std::mem::take(&mut s.find);
+    let r = f(&mut np, &mut find, a);
+    let s = ed(a);
+    s.np = np;
+    s.find = find;
     r
 }
 
@@ -1815,6 +1854,8 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     if let Some(k)=name.strip_prefix("find.key.") {
         return s.find.open.then(|| kb_key_point(&s.find.kb, k)).flatten();
     }
+    // The node picker's rows (Link to...'s Note...): nodepick.row.1 is the top one.
+    if let Some(n)=name.strip_prefix("nodepick."){return crate::nodepick::nodepick_point(&s.np,&s.find,n);}
     if let Some(n)=name.strip_prefix("quicksize."){return quicksize_control_point(&s.qs,n);}
     if let Some(n)=name.strip_prefix("display."){return dispmenu_control_point(&s.dm,n);}
     if name=="elsewhere.current" {return s.destination.point(&format!("book.{}",s.nb.id));}
@@ -4405,7 +4446,7 @@ fn compose(a: &mut App, r: Rect) {
             let clip = a.screen.clip;
             canvas_set_clip(&mut a.screen, r);
             with_pv(a, pagesview_draw);
-            with_find(a, |f, a, nb, nav| findsheet_draw(f, a, nb, nav, r));
+            find_draw(a, r);
             a.screen.clip = clip;
             return;
         }
@@ -4653,7 +4694,7 @@ fn draw_menus(a: &mut App, r: Rect) {
     // The Find sheet's card of rows and keyboard, where r meets them.
     let s = ed_ref(a);
     if s.find.open {
-        with_find(a, |f, a, nb, nav| findsheet_draw(f, a, nb, nav, r));
+        find_draw(a, r);
     }
     // The Links bar, over everything (laid out again as it is drawn: a turn changes the screen it is on).
     let s = ed_ref(a);
@@ -5734,8 +5775,10 @@ pub fn editor_open_notebook(a: &mut App, id: &str) {
     let requested=ed(a).requested_page.take();
     ed(a).notebook_back.clear();
     ed(a).from_graph = false;
+    ed(a).from_grimacs = false;
     backlinks_revalidate(); // (another notebook may have changed its links since: checked on idle ticks)
     libindex_revalidate(); // (and the Graph of all notebooks' index, for any notebook's files)
+    crate::roam::roam_revalidate(); // (and the notes' index, for the notes' titles and their links to pages)
     close_notebook(a);
     // Every way into a notebook comes here (the Library's card and its menu, a new notebook): its
     // compaction, queued or running, is stopped before anything here reads or writes its pages (a
@@ -5874,16 +5917,35 @@ pub fn editor_picture_made(a: &mut App) {
     }
 }
 
-/// Notebook `nb` at page `pid` (0: where it was left), opened for Grimacs: Back with nothing before it returns to
-/// Grimacs (grimacs_resume; #492, L4 fills it). False when it did not open.
+/// Notebook `nb` at page `pid` (0: where it was left), opened for Grimacs: Back with nothing before it, and the
+/// Library button, return to Grimacs (grimacs_resume, #492). False when it did not open.
 pub fn editor_open_from_grimacs(a: &mut App, nb: &str, pid: u32) -> bool {
-    editor_open_notebook_at(a, nb, pid, false);
-    a.scr == ScreenId::Editor && a.ed.as_deref().is_some_and(|s| s.open && s.nb.id.as_bytes() == nb.as_bytes())
+    if pid == 0 {
+        editor_open_notebook(a, nb);
+    } else {
+        editor_open_notebook_at(a, nb, pid, false);
+    }
+    let open = a.scr == ScreenId::Editor && a.ed.as_deref().is_some_and(|s| s.open && s.nb.id.as_bytes() == nb.as_bytes());
+    if open {
+        ed(a).from_grimacs = true;
+    }
+    open
 }
 
-/// Back from Grimacs to the page it was opened from, as it was left (#492; L4 fills it).
+/// Back from Grimacs to the page it was opened from (#492): as it was left (its view, its back list, and a Back
+/// to Grimacs or the Graph it had) when the editor still holds that notebook open, else opened at that page.
 pub fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32) {
-    editor_open_notebook_at(a, nb, pid, false);
+    let held = a.ed.as_deref().is_some_and(|s| s.open && s.nb.id.as_bytes() == nb.as_bytes());
+    if !held {
+        editor_open_notebook_at(a, nb, pid, false);
+        return;
+    }
+    if ed_ref(a).open_pid() != pid {
+        if let Some(i) = ed_ref(a).nb.page_ids.iter().position(|&p| p == pid) {
+            go_to_page(a, i as i32);
+        }
+    }
+    app_switch(a, ScreenId::Editor);
 }
 
 pub fn editor_save_now(a: &mut App) -> bool {
@@ -9227,6 +9289,10 @@ fn lt_open_for(a: &mut App, centre_y: i32, current: &str, no_pages: bool) {
     ) < 0 {
         qlog!("index: no memory to list the Index for a link");
     }
+    // Note... (Grimacs, #492): once the notes have a note to link to, or for links that go to a note now.
+    if linkbar_is_node(current) || !crate::roam::roam_candidates("", false).is_empty() {
+        linkbar_pick_add_note(&mut lt, current);
+    }
     linkbar_layout_pick(&mut lt, aw, ah, top, top_y, bottom_y);
     let rect = lt.rect;
     s.lt = lt;
@@ -9245,7 +9311,9 @@ fn lt_result(a: &mut App, r: LbResult, d: Rect) {
             let Some(p) = ed_ref(a).lt.picks.get(i as usize).copied() else { return ;
             };
             if p.kind == PickKind::Index {destination_open(a);}
-            else if p.kind == PickKind::NewPage {
+            else if p.kind == PickKind::Node {
+                node_pick_open(a);
+            } else if p.kind == PickKind::NewPage {
                 newpage_start(a);
             } else {
                 let target = p.target.as_str().to_string();
@@ -9477,7 +9545,7 @@ fn link_pick_as(a: &mut App, target: &str, new_page: i32) {
     s.links_dirty = false; // (the save wrote every migrated area too)
     s.changed = true;
     let to = made.map_or(-1, |l| nav_link_page(&l, &s.nb));
-    let msg = nav_target_label(target).map_or_else(||linked_msg(s,to,new_page),|name|cformat!(tr("Linked to %s."),&name));
+    let msg = pick_msg(s, target, to, new_page);
     lm_close(a, u); // (the rectangle goes; with the eye on, compose draws the new box)
     repaint_panel(a, RefreshMode::Ui); // (Undo is enabled now)
     if from_bar {
@@ -9514,6 +9582,19 @@ fn recent_push(s: &mut EditorState, target: &str) {
 
 /// What a pick says (6.7 step 5): where the link goes now (`to` a page index, or the Index), or the page New
 /// page... added (`new_page` its number, else -1).
+// What a pick's toast says: the node picker's own words, a note's or another notebook's page's name, or linked_msg.
+fn pick_msg(s: &mut EditorState, target: &str, to: i32, new_page: i32) -> String {
+    if let Some(m) = s.np_msg.take() {
+        return m;
+    }
+    if linkbar_is_node(target) {
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to the note of
+        // Grimacs's with this title (%s).
+        return cformat!(tr("Linked to %s."), linkbar_node_label(target).as_str());
+    }
+    nav_target_label(target).map_or_else(|| linked_msg(s, to, new_page), |name| cformat!(tr("Linked to %s."), &name))
+}
+
 fn linked_msg(s: &EditorState, to: i32, new_page: i32) -> String {
     let mut msg = String::new();
     if new_page > 0 {
@@ -9589,7 +9670,7 @@ fn link_retarget(a: &mut App, target: &str, new_page: i32) {
     s.changed = true;
     let to = nav_link_page(&NavLink { target: FixedStr::from_str(target), ..Default::default() }, &s.nb,
     );
-    let msg = nav_target_label(target).map_or_else(||linked_msg(s,to,new_page),|name|cformat!(tr("Linked to %s."),&name));
+    let msg = pick_msg(s, target, to, new_page);
     lm_close(a, u);
     repaint_panel(a, RefreshMode::Ui);
     if from_bar {
@@ -10282,6 +10363,15 @@ fn card_result(a: &mut App, r: LcResult, d: Rect) {
         LcResult::Row(CardRow::Redraw) => card_redraw(a),
         LcResult::Row(CardRow::Delete) => card_delete(a),
         LcResult::Row(CardRow::Close) => card_close(a),
+        LcResult::Row(CardRow::Open) => {
+            // Open note (#492): the card goes, and the bar it was held on, then the note opens in Grimacs.
+            let (target, from_bar) = (ed_ref(a).card.target.as_str().to_string(), ed_ref(a).card.from_bar);
+            card_close(a);
+            if from_bar && ed_ref(a).lb.open {
+                bar_stay(a);
+            }
+            follow_target(a, &target);
+        }
         _ => {}
     }
 }
@@ -11555,8 +11645,107 @@ fn find_pick_open(a: &mut App) {
     app_invalidate(a, rect_union(r, lt_rect), RefreshMode::Ui);
 }
 
+// Link to...'s Note... (#492): the node picker in the Find sheet's place, docked as Link to...'s Search docks it.
+fn node_pick_open(a: &mut App) {
+    let dock = if ed_ref(a).lt.top { dock_top_y(a) } else { 0 };
+    let s = ed(a);
+    s.lt.hidden = true;
+    let lt_rect = s.lt.rect;
+    with_np(a, |np, f, a| crate::nodepick::nodepick_open(np, f, a, dock));
+    compose(a, lt_rect);
+    let r = find_draw(a, Rect { x: 0, y: 0, w: a.w, h: a.h });
+    app_invalidate(a, rect_union(r, lt_rect), RefreshMode::Ui);
+}
+
+// Whether the links Link to... waits to place (a new area, or a retarget's) may go to note target t: its id one a
+// page can link to, and the notebook's links to notes within what older versions keep. Else a toast says why.
+fn node_target_ok(a: &mut App, t: &str) -> bool {
+    let s = ed_ref(a);
+    if nav_node_target(t).is_none() || t.len() >= NAV_TARGET_LEN {
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the note picked in Link to...'s
+        // Note... has an ID a notebook page's link cannot hold (too long, or with spaces).
+        app_toast(a, tr("This note's ID can't be linked from a page."), 3000);
+        return false;
+    }
+    let pid = s.open_pid();
+    let mut target = FixedStr::default();
+    target.set(t);
+    let trial: Vec<NavLink> = if !s.lm.retarget.is_empty() {
+        s.lm.retarget.iter().filter_map(|&seed| nav_link_get(&s.nav, s.card.pid, seed)).map(|l| NavLink { target, ..l }).collect()
+    } else {
+        let seed = (1..=u32::MAX).find(|&k| nav_link_get(&s.nav, pid, k).is_none()).unwrap_or(1);
+        vec![NavLink { pid, seed, target, area: s.lm.area, has_area: true, outline: s.lm.outline, ..Default::default() }]
+    };
+    if !nav_node_fits(&s.nav, &trial) {
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link to a note is refused, as
+        // older versions of Grimoire keep only so many bytes of links they do not read (about 12 KiB).
+        app_toast(a, tr("This notebook has as many note links as older versions of Grimoire can keep."), 4000);
+        return false;
+    }
+    true
+}
+
+// A row of the node picker: a note is linked to; Create makes the note from this page (its link back to the page in
+// it), then links to it. The picker closes with Link to... (link_pick's lm_drop), or stays up on a refusal.
+fn node_pick_row(a: &mut App, row: crate::nodepick::NpRow) {
+    use crate::nodepick::NpRow;
+    match row {
+        NpRow::Node { id, title } => {
+            let target = format!("id:{id}");
+            if !node_target_ok(a, &target) {
+                return;
+            }
+            // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to the
+            // note of Grimacs's with this title (%s).
+            ed(a).np_msg = Some(cformat!(tr("Linked to %s."), title.as_str()));
+            link_pick(a, &target);
+            ed(a).np_msg = None;
+        }
+        NpRow::Create(title) => {
+            // (a UUID's room first: a note made and then refused would be left unlinked)
+            if !node_target_ok(a, &format!("id:{}", "0".repeat(36))) {
+                return;
+            }
+            let s = ed_ref(a);
+            let (nb, pid) = (s.nb.id.as_str().to_string(), s.open_pid());
+            let name = nav_name(&s.nav, pid);
+            let desc = if name.is_empty() {
+                format!("{}, page {}", s.nb.name.as_str(), s.index + 1)
+            } else {
+                format!("{} / {}", s.nb.name.as_str(), name)
+            };
+            let made = crate::roam::roam_create(&crate::roam::NewNode {
+                title: title.clone(),
+                template: crate::roam::Template::FromPage,
+                page: Some((nb, pid, desc)),
+                ..Default::default()
+            });
+            let c = match made {
+                Ok(c) => c,
+                Err(e) => {
+                    qlog!("grimacs: a note from a page was not made (%s)", format!("{e:?}").as_str());
+                    app_toast(a, tr("Couldn't save link."), 3000);
+                    return;
+                }
+            };
+            crate::roam::roam_note_saved(&c.rel, &c.text);
+            let target = format!("id:{}", c.id);
+            ed(a).np_made = (c.rel.clone(), c.text.clone());
+            if !node_target_ok(a, &target) {
+                return;
+            }
+            // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): Link to...'s Note... made a note
+            // of Grimacs's with this title (%s) from the page, and the new link goes to it.
+            ed(a).np_msg = Some(cformat!(tr("Linked to new note «%s»."), title.as_str()));
+            link_pick(a, &target);
+            ed(a).np_msg = None;
+        }
+    }
+}
+
 // The sheet is gone without a word (leaving the editor, a sleep, the notebook closing, a page drawn whole).
 fn find_drop(s: &mut EditorState) {
+    crate::nodepick::nodepick_close(&mut s.np);
     s.find.open = false;
     s.find.has_pressed = false;
     keyboard_close(&mut s.find.kb);
@@ -11604,6 +11793,11 @@ fn find_go(a: &mut App, index: i32) {
 // then the card of rows, then the key, each its own fast refresh.
 fn find_result(a: &mut App, r: FsResult, d: Rect) {
     match r {
+        FsResult::Go(i) if ed_ref(a).np.open => {
+            if let Some(row) = crate::nodepick::nodepick_row(&ed_ref(a).np, i).cloned() {
+                node_pick_row(a, row);
+            }
+        }
         FsResult::Go(i) if ed_ref(a).find.mode == FindMode::Pick => {
             // Link to...'s Search: the link goes there, with no page change and nothing on the back list.
             let s = ed(a);
@@ -11748,6 +11942,30 @@ fn bar_from_rows(s: &EditorState) -> Vec<LbFrom> {
         let page = if name.is_empty() { cformat!(tr("Page %d"), i as i32 + 1) } else { name.to_string() };
         out.push(LbFrom { target: FixedStr::from_str(&target), page: -1, count: f.count, label: format!("{} / {}", nb.name.as_str(), page), named: true });
     }
+    // Then the notes whose text links to this page (Grimacs, #492), each a row to the note.
+    let room = LB_FROM_MAX.saturating_sub(out.len());
+    if room > 0 {
+        let nodes = crate::roam::roam_page_backlinks(s.nb.id.as_str(), pid);
+        out.extend(node_from_rows(&nodes, room));
+    }
+    out
+}
+
+/// The Links bar's "Linked from" rows of notes (#492): one per note, to `id:<ID>`, its title the label, at most
+/// `room`; a note whose target does not fit a link's (NAV_TARGET_LEN) is left out.
+fn node_from_rows(nodes: &[crate::roam::RoamNode], room: usize) -> Vec<LbFrom> {
+    let mut out: Vec<LbFrom> = Vec::new();
+    for n in nodes {
+        if out.len() >= room || out.try_reserve(1).is_err() {
+            break;
+        }
+        let target = format!("id:{}", n.id);
+        if target.len() >= NAV_TARGET_LEN || nav_node_target(&target).is_none() || out.iter().any(|f| f.target.as_str() == target) {
+            continue;
+        }
+        let label = if n.title.trim().is_empty() { tr("Note").to_string() } else { n.title.clone() };
+        out.push(LbFrom { target: FixedStr::from_str(&target), page: -1, count: 1, label, named: true });
+    }
     out
 }
 
@@ -11776,6 +11994,10 @@ fn bar_show(a: &mut App, count_open: bool) {
         }
     } else if s.from_graph {
         lb.back_graph = true; // ("Back to Graph": the Library's, which opened this notebook)
+    } else if s.from_grimacs {
+        // TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
+        // notebook it opened (about 500 px at 44 px).
+        lb.back_to.set_cut(tr("Grimacs"));
     }
     let from = bar_from_rows(s);
     linkbar_set_from(&mut lb, from, backlinks_generation());
@@ -12075,6 +12297,8 @@ fn bar_back(a: &mut App) {
         return_to_notebook(a);
     } else if s.from_graph {
         back_to_graph(a);
+    } else if s.from_grimacs {
+        back_to_grimacs(a);
     }
 }
 
@@ -12151,7 +12375,10 @@ fn bar_result(a: &mut App, r: LbResult, d: Rect) {
                 if let Some(chip) = linkbar_chip_rect(&ed_ref(a).lb, i) {bar_hold(a, i, chip);}
                 return;
             }
-            if nav_external_target(e.target.as_str()).is_some() {bar_stay(a);follow_target(a,e.target.as_str());}
+            // (another notebook's page, or a note in Grimacs: followed, Back returns)
+            if nav_external_target(e.target.as_str()).is_some() || nav_node_target(e.target.as_str()).is_some() {
+                bar_stay(a);follow_target(a,e.target.as_str());
+            }
             else if e.page == NAV_TO_INDEX {
                 // The link target "index" keeps its list meaning; only the bar's Index button is the map.
                 if ed_ref(a).peek.active {bar_commit(a);}
@@ -12356,6 +12583,11 @@ fn panel_act(a: &mut App, h: Hit) {
             // (a toast left up from the page does not follow to the Library; one the Library raises as it opens,
             // its Graph's, stays)
             app_toast_dismiss(a);
+            // (a notebook Grimacs opened goes back to Grimacs, #492)
+            if ed_ref(a).from_grimacs {
+                back_to_grimacs(a);
+                return;
+            }
             // (a notebook the Library's Graph opened goes back to that Graph: the Library as it was left)
             let to_graph = ed_ref(a).from_graph;
             close_notebook(a);
@@ -13055,6 +13287,9 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         }
         if ed_ref(a).back.is_empty() && ed_ref(a).from_graph {
             return back_to_graph(a);
+        }
+        if ed_ref(a).back.is_empty() && ed_ref(a).from_grimacs {
+            return back_to_grimacs(a);
         }
         // Back to the page the last link, Find or Pages view left: the newest on the list that is still
         // in the notebook and is not the page on show, which is not pushed again.
@@ -13874,7 +14109,11 @@ fn pinch(a: &mut App, ev: &InEvent) {
         if s.owner == Owner::Find && !s.owner_is_pen {
             // The first finger was on a row of the Find sheet (a keyboard key typed at its down): it is let go.
             s.owner = Owner::None;
-            let r = with_find(a, |f, a, _nb, _nav| findsheet_cancel_press(f, a));
+            let r = if ed_ref(a).np.open {
+                with_np(a, crate::nodepick::nodepick_cancel_press)
+            } else {
+                with_find(a, |f, a, _nb, _nav| findsheet_cancel_press(f, a))
+            };
             app_invalidate(a, r, RefreshMode::Fast);
         }
         let s = ed(a);
@@ -14902,8 +15141,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             if rect_contains(s.find.kb.area, ev.x as i32, ev.y as i32) || rect_contains(s.find.rect, ev.x as i32, ev.y as i32) {
                 s.owner = Owner::Find;
                 let mut d = RECT_EMPTY;
-                let r = with_find(a, |f, a, nb, nav| {
-                    findsheet_pointer(f, a, nb, nav, 0, ev, &mut d)});
+                let r = find_pointer(a, 0, ev, &mut d);
                 find_result(a, r, d);
             } else {
                 s.owner = Owner::Outside;
@@ -15309,8 +15547,7 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
         }
         Owner::Find => {
             let mut d = RECT_EMPTY;
-            let r = with_find(a, |f, a, nb, nav| {
-                findsheet_pointer(f, a, nb, nav, ph, ev, &mut d)});
+            let r = find_pointer(a, ph, ev, &mut d);
             if ph == 2 {
                 ed(a).owner = Owner::None;
             }
@@ -15989,7 +16226,8 @@ pub fn editor_tick(a: &mut App, now: u32) {
     // Typing on the Find sheet pauses: its keyboard's grayscale refresh, the card of rows with it. Or delete held
     // down deletes again: the rows the text finds now, after the text line's refresh, as for a key.
     let s = ed(a);
-    if s.open && s.find.open && with_find(a, |f, a, nb, nav| findsheet_tick(f, a, nb, nav, now)) == FsResult::Changed {
+    if s.open && s.find.open && (if s.np.open { with_np(a, |np, f, a| crate::nodepick::nodepick_tick(np, f, a, now)) }
+        else { with_find(a, |f, a, nb, nav| findsheet_tick(f, a, nb, nav, now)) }) == FsResult::Changed {
         find_result(a, FsResult::Changed, RECT_EMPTY);
     }
     // Rename's keyboard on a link's card (its typing through the keyboard host, as every keyboard's): a held
@@ -16034,12 +16272,16 @@ pub fn editor_tick(a: &mut App, now: u32) {
     }
     let s = ed_ref(a);
     let gen = backlinks_generation();
+    let rgen = crate::roam::roam_generation();
     if s.open && s.lb.open && s.lb.mode == LbMode::List && !s.lb.hidden && !s.peek.active && s.owner == Owner::None
-        && !s.card.open && s.lb.from_gen != gen {
-        // (drawn again only when its rows changed: a check that found nothing new here redraws nothing)
+        && !s.card.open && (s.lb.from_gen != gen || s.lb.roam_gen != rgen) {
+        // (drawn again only when its rows changed: a check that found nothing new here redraws nothing; the notes'
+        // index moving on redraws the links to notes too, their titles)
         let rows = bar_from_rows(s);
-        if rows == s.lb.from {
+        let nodes = s.lb.roam_gen != rgen && s.lb.entries[..s.lb.n].iter().any(|e| linkbar_is_node(e.target.as_str()));
+        if rows == s.lb.from && !nodes {
             ed(a).lb.from_gen = gen;
+            ed(a).lb.roam_gen = rgen;
         } else {
             bar_rebuild(a);
         }
@@ -16728,6 +16970,30 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         csnprintf!(out, cap, "%s", if !s.find.open { "0" } else if s.find.mode == FindMode::Pick { "pick" } else { "go" });
     } else if let Some(k) = key.strip_prefix("find.") {
         if !findsheet_probe(&s.find, k, out, cap) {
+            return -1;
+        }
+    } else if key == "links_ini" {
+        // The `link.` lines of the open notebook's links.ini as written (a space between them): what a page's
+        // links to notes leave there (#492).
+        let mut dir = String::new();
+        let text = if s.open && store_notebook_dir(s.nb.id.as_str(), &mut dir, 700) == 0 {
+            std::fs::read_to_string(format!("{dir}/links.ini")).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("link.")).collect();
+        csnprintf!(out, cap, "%s", lines.join(" ").as_str());
+    } else if key == "nodepick" {
+        // The node picker (Link to...'s Note...): open (1) or not (0).
+        csnprintf!(out, cap, "%d", s.np.open as i32);
+    } else if let Some(k) = key.strip_prefix("nodepick.") {
+        // Its rows ("rows", "N", "id.N"), and what its last Create made ("made": the note's path under notes,
+        // "made.text": its text, each line end shown as \n).
+        if k == "made" {
+            csnprintf!(out, cap, "%s", s.np_made.0.as_str());
+        } else if k == "made.text" {
+            csnprintf!(out, cap, "%s", s.np_made.1.replace('\n', "\\n").as_str());
+        } else if !crate::nodepick::nodepick_probe(&s.np, k, out, cap) {
             return -1;
         }
     } else if (key == "keyboard" || key == "text" || key == "caret")
@@ -24883,6 +25149,94 @@ mod tests {
         assert!(std::fs::read(&path).unwrap() == d, "the file stays as it is");
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    // The Links bar's "Linked from" rows of notes (#492), from a list of notes as the notes' index gives it: one row
+    // each to `id:<ID>`, titled, never more than the room; an id a page's link cannot hold is left out.
+    #[test]
+    fn notes_that_link_to_a_page_are_linked_from_rows() {
+        use crate::roam::RoamNode;
+        let node = |id: &str, title: &str| RoamNode { id: id.into(), title: title.into(), ..Default::default() };
+        let long = "A".repeat(61);
+        let nodes = [
+            node("F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9", "Waves"),
+            node(&long, "Too long"),
+            node("ABC", "Too short"),
+            node("0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3", "  "),
+            node("F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9", "Waves again"),
+            node("20261201T090000", "Dated"),
+        ];
+        let rows = node_from_rows(&nodes, 8);
+        let want = |t: &str, label: &str| LbFrom { target: FixedStr::from_str(t), page: -1, count: 1, label: label.into(), named: true };
+        assert_eq!(rows, vec![
+            want("id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9", "Waves"),
+            want("id:0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3", tr("Note")),
+            want("id:20261201T090000", "Dated"),
+        ]);
+        assert_eq!(node_from_rows(&nodes, 1).len(), 1);
+        assert!(node_from_rows(&nodes, 0).is_empty() && node_from_rows(&[], 4).is_empty());
+        // A row of a note is followed, never a page here (no page index).
+        assert!(rows.iter().all(|f| f.page < 0 && nav_node_target(f.target.as_str()).is_some()));
+    }
+
+    // Grimacs opened a notebook (a link in a note): Back with nothing before it, the Links bar's back chip and the
+    // Library button go back to Grimacs (grimacs_resume), the notebook closed; a link followed into another notebook
+    // keeps that, and a notebook opened from the Library does not (#492).
+    #[cfg(feature = "sim")]
+    #[test]
+    fn back_from_a_notebook_grimacs_opened_resumes_grimacs() {
+        let root = std::env::temp_dir().join(format!("grimoire-from-grimacs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("From a note", "", PAPER_BLANK, &mut nb), 0);
+        let mut other = NotebookInfo::default();
+        assert_eq!(store_create("Another", "", PAPER_BLANK, &mut other), 0);
+        let mut a = opened(&nb);
+        crate::grimacs::grimacs_init(&mut a);
+        let grimacs = |a: &App| a.scr == ScreenId::Grimacs && a.gm.as_deref().is_some_and(|g| g.open);
+        let back = |a: &mut App| {
+            app_switch(a, ScreenId::Grimacs);
+            crate::grimacs::grimacs_resume(a);
+            assert!(grimacs(a));
+        };
+        for way in 0..3 {
+            back(&mut a);
+            assert!(editor_open_from_grimacs(&mut a, nb.id.as_str(), nb.page_ids[0]));
+            assert!(a.scr == ScreenId::Editor && ed_ref(&a).from_grimacs);
+            match way {
+                0 => assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK)),
+                1 => {
+                    bar_show(&mut a, false);
+                    assert_eq!(linkbar_back_text(&ed_ref(&a).lb, 0), cformat!(tr("Back to %s"), tr("Grimacs")));
+                    bar_back(&mut a);
+                }
+                _ => panel_act(&mut a, Hit { id: P_LIBRARY, ..Default::default() }),
+            }
+            assert!(grimacs(&a), "way {way}");
+            assert!(!ed_ref(&a).open && !ed_ref(&a).from_grimacs);
+        }
+        // Across a link into another notebook it holds: Back returns to the first notebook, then to Grimacs.
+        assert!(editor_open_from_grimacs(&mut a, nb.id.as_str(), 0));
+        assert!(open_external_page(&mut a, other.id.as_str(), other.page_ids[0], true));
+        assert!(ed_ref(&a).from_grimacs && ed_ref(&a).nb.id == other.id);
+        assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK));
+        assert!(a.scr == ScreenId::Editor && ed_ref(&a).nb.id == nb.id && ed_ref(&a).from_grimacs);
+        assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK));
+        assert!(grimacs(&a));
+        // Opened from the Library: Back is no way to Grimacs.
+        app_switch(&mut a, ScreenId::Editor);
+        editor_open_notebook(&mut a, nb.id.as_str());
+        assert!(!ed_ref(&a).from_grimacs);
+        // Back from Grimacs to a page the editor still holds: that page as it was left, its view too.
+        let (zoom, pid) = (ed_ref(&a).zoom, ed_ref(&a).open_pid());
+        app_switch(&mut a, ScreenId::Grimacs);
+        crate::grimacs::grimacs_resume(&mut a);
+        assert!(ed_ref(&a).open, "the editor holds the notebook while Grimacs is in front");
+        editor_return_from_grimacs(&mut a, nb.id.as_str(), pid);
+        assert!(a.scr == ScreenId::Editor && ed_ref(&a).open && ed_ref(&a).open_pid() == pid && ed_ref(&a).zoom == zoom);
+        editor_leave(&mut a);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 pub fn editor_map_point(a: &App, spec: &str) -> Option<(f32, f32)> {
@@ -24906,11 +25260,43 @@ fn destination_open(a:&mut App) {
 fn follow_target(a:&mut App,target:&str)->bool {
     if let Some((id,pid))=nav_external_target(target) {
         open_external_page(a,id,pid,true)
+    } else if nav_node_target(target).is_some() {
+        open_node(a,target)
     } else if target=="index" {map_show(a,false);ed_ref(a).map.open}
     else {
         let l=NavLink{target:FixedStr::from_str(target),..Default::default()};let to=nav_link_page(&l,&ed_ref(a).nb);
         if to>=0 {go_to_page_pushing(a,to)}else{app_toast(a,tr("Linked page isn't in this notebook."),3000);false}
     }
+}
+
+// A link to a note (#492): the page saved and the links flushed, as for another notebook's page, then Grimacs opens
+// the note with Back to this page. False (staying, Grimacs's message said why) when it did not open.
+fn open_node(a: &mut App, target: &str) -> bool {
+    if !save_page_leaving(a) {
+        return false;
+    }
+    links_flush(a);
+    if ed_ref(a).links_dirty {
+        app_toast(a, tr("Couldn't save links."), 3000);
+        return false;
+    }
+    let s = ed_ref(a);
+    let from = crate::grimacs::GrimacsFrom::Page { nb: s.nb.id, pid: s.open_pid() };
+    crate::grimacs::grimacs_open_target(a, target, from)
+}
+
+// Back to Grimacs from a notebook it opened: the page saved and the notebook closed, as the Library button does,
+// and Grimacs shown as it was left. False (staying) when the page could not be saved.
+fn back_to_grimacs(a: &mut App) -> bool {
+    app_flush(a);
+    if !save_page(a) {
+        return false;
+    }
+    close_notebook(a);
+    ed(a).from_grimacs = false;
+    crate::grimacs::grimacs_resume(a);
+    app_toast(a, "", 0);
+    true
 }
 
 // Both following a link and returning across notebooks must save the current links and validate
@@ -24945,8 +25331,9 @@ fn open_external_page(a:&mut App,id:&str,pid:u32,push_origin:bool)->bool {
         let origin=NotebookBack{id:s.nb.id,pid:s.open_pid(),zoom:s.zoom,ox:s.ox,oy:s.oy,view_w:s.view_w,view_h:s.view_h,back:s.back.clone()};
         let mut back=std::mem::take(&mut ed(a).notebook_back);
         if push_origin {if back.len()>=32 {back.remove(0);}back.push(origin);}
-        let from_graph=ed_ref(a).from_graph;
-        editor_open_notebook_at(a,id,pid,false);ed(a).notebook_back=back;ed(a).from_graph=from_graph;ed_ref(a).open&&ed_ref(a).nb.id==id&&ed_ref(a).open_pid()==pid
+        let (from_graph,from_grimacs)=(ed_ref(a).from_graph,ed_ref(a).from_grimacs);
+        editor_open_notebook_at(a,id,pid,false);ed(a).notebook_back=back;ed(a).from_graph=from_graph;ed(a).from_grimacs=from_grimacs;
+        ed_ref(a).open&&ed_ref(a).nb.id==id&&ed_ref(a).open_pid()==pid
 }
 
 /// The Library's Graph opened a node (2.0.0-beta.2): notebook id at page pid, as editor_open_notebook_at opens
