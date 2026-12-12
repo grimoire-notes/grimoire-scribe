@@ -1,0 +1,16 @@
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-00000000000B
+:END:
+#+title: Standing waves
+#+date: 2026-12-01
+
+Nodes and antinodes. From [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000A][Waves]].
+
+#+begin_src emacs-lisp
+;; [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000C][not a link: in a src block]]
+(message "standing")
+#+end_src
+
+# a comment: [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000C][not a link]]
+: fixed width [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000C][not a link]]
+Verbatim =[[id:0A1B2C3D-1111-4AAA-8AAA-00000000000C]]= and code ~[[id:0A1B2C3D-1111-4AAA-8AAA-00000000000C]]~ are not links.

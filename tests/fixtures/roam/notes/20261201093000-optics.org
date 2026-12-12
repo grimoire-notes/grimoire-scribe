@@ -1,0 +1,12 @@
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-00000000000C
+:END:
+#+title: Optics
+#+TODO: TODO NEXT | DONE
+
+See https://example.org for light, and the page [[grimoire:n:RoamBook:p1][Field notes / Sketch]].
+
+* TODO Read about lenses :reading:
+* NEXT Grind a mirror
+* DONE Buy a prism
+* A heading with no keyword

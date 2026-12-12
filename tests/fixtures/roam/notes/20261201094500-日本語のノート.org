@@ -1,0 +1,11 @@
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-00000000000D
+:END:
+#+title: 日本語のノート
+#+filetags: :日本語:
+
+* 見出し :タグ:
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-0000000000D1
+:END:
+[[id:0A1B2C3D-1111-4AAA-8AAA-00000000000A][波]]へのリンク。

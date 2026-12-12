@@ -1,0 +1,12 @@
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-000000000010
+:END:
+#+title: Links of all kinds
+
+* See [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000C][Optics]] in a heading
+#+begin_quote
+Quoted [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000B][Standing waves]].
+#+end_quote
+| cell | [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000A][Waves]] |
+A file link [[file:20261201090000-waves.org::*Interference][Interference]].
+A web link [[https://example.org][Example]] and a missing node [[id:0A1B2C3D-1111-4AAA-8AAA-000000000099][Gone]].
