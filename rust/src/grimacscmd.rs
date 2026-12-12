@@ -1899,6 +1899,17 @@ fn value_ask(a: &mut App, key: RoamKey, add: bool) {
         return;
     }
     let (text, d, at) = here(a);
+    if d == Dialect::Md {
+        // (a `.md` node's aliases, tags and refs are read only: DESIGN 8's fifth cut, for the zip)
+        let what = match key {
+            RoamKey::Alias => "alias",
+            RoamKey::Tag => "tag",
+            RoamKey::Ref => "ref",
+        };
+        let name = format!("org-roam-{what}-{}", if add { "add" } else { "remove" });
+        echo(a, &cformat!(tr("%s is undefined"), name.as_str()));
+        return;
+    }
     let cands = if add { Vec::new() } else { roam_values(&text, d, at, key).into_iter().enumerate().map(|(i, v)| Cand { text: v, note: String::new(), arg: i }).collect() };
     let p = match key {
         // TRANSLATORS: Grimacs's prompt for a node's tags (org-roam-tag-add and -remove). About 400 px at 44 px.

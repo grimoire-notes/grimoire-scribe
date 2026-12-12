@@ -742,9 +742,9 @@ command.
 | M-RET, M-Left, M-Right | a new heading or item; a heading or item promoted, demoted |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." |
 
-M-x has the rest by name: org-id-get-create, org-roam-alias-add and -remove, org-roam-tag-add and -remove,
-org-roam-ref-add and -remove, org-roam-node-random, org-roam-db-sync, org-roam-capture, grimacs-capture-markdown,
-grimacs-chord-chart, recentf, revert-buffer, recover-this-file and butterfly.
+M-x has the rest by name: org-id-get-create; org-roam-alias-add and -remove, org-roam-tag-add and -remove and
+org-roam-ref-add and -remove (in `.org` notes only); org-roam-node-random, org-roam-db-sync, org-roam-capture,
+grimacs-capture-markdown, grimacs-chord-chart, recentf, revert-buffer, recover-this-file and butterfly.
 
 In the minibuffer typing filters at once; C-n, C-p and the arrows move; Page Down and Up (C-v, M-v) page; Tab
 completes the common prefix; RET takes the selected row (or the input when nothing matches); M-RET takes the input

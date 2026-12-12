@@ -48,7 +48,8 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   (C-h k says what the keys run in the echo area; C-h b and describe-bindings are gone); `*Buffer List*` (C-x C-b
   opens C-x b's minibuffer; M-x list-buffers is gone); the dailies beyond today, yesterday, tomorrow and a capture
   today (`C-c n d f`, `b`, `c`, `v` and `.`, and their M-x names); the agenda (M-x org-agenda and org-todo-list,
-  and the start screen's Open org-agenda; the notes' index still records their TODO headings for it). Each comes back as its
+  and the start screen's Open org-agenda; the notes' index still records their TODO headings for it); writing a
+  `.md` node's aliases, tags and refs (read as before; in an `.md` buffer those M-x commands say "%s is undefined"). Each comes back as its
   own change once there is room.
 - **Japanese and Polish**: the wave's 74 new texts (listed in the pull request) show in English until they are
   translated.

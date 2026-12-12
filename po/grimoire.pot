@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 09:13-0600\n"
+"POT-Creation-Date: 2026-12-12 09:18-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3518,6 +3518,13 @@ msgstr ""
 msgid "No Graph yet."
 msgstr ""
 
+#. TRANSLATORS: Grimacs's echo area when a key bound to nothing is typed (Emacs's words): %s is the keys
+#. (C-q). One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/grimacskeys.rs
+#, c-format
+msgid "%s is undefined"
+msgstr ""
+
 #. TRANSLATORS: Grimacs's prompt for a node's tags (org-roam-tag-add and -remove). About 400 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "Tags: "
@@ -3574,13 +3581,6 @@ msgstr[1] ""
 #: rust/src/grimacskeys.rs
 #, c-format
 msgid "%s runs the command %s"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's echo area when a key bound to nothing is typed (Emacs's words): %s is the keys
-#. (C-q). One line of about 1500 px at 44 px.
-#: rust/src/grimacskeys.rs
-#, c-format
-msgid "%s is undefined"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's minibuffer, the last row when what was typed names nothing yet: a tap (or Enter) makes

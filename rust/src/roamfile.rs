@@ -1369,128 +1369,29 @@ fn org_change(text: &str, at: usize, key: RoamKey, value: &str, add: bool) -> Ve
     org_put(&o, e, Some((k, &combine_quote(&v)))).0
 }
 
-/// md-roam's front matter list `["a", "b c"]`.
-fn md_list(vals: &[String]) -> String {
-    let items: Vec<String> = vals
-        .iter()
-        .map(|v| {
-            let mut s = String::from("\"");
-            for c in v.chars() {
-                if c == '"' || c == '\\' {
-                    s.push('\\');
-                }
-                s.push(c);
-            }
-            s.push('"');
-            s
-        })
-        .collect();
-    format!("[{}]", items.join(", "))
-}
-
-fn md_change(text: &str, key: RoamKey, value: &str, add: bool) -> Vec<TextEdit> {
-    let m = md_of(text);
-    let nl = nl_of(text);
-    if key == RoamKey::Tag && !value.chars().all(|c| is_alnum(c) || c == '_' || c == '-') {
-        return Vec::new();
-    }
-    let cur = match key {
-        RoamKey::Alias => md_aliases(&m),
-        RoamKey::Ref => md_refs(&m),
-        RoamKey::Tag => md_tags(&m),
-    };
-    let Some(new) = changed_list(&cur, value, add) else { return Vec::new() };
-    // the line written, and the line it replaces (None: a new one before the closing ---)
-    let (line, old): (Option<String>, Option<usize>) = match key {
-        RoamKey::Alias => (Some(format!("roam_aliases: {}", md_list(&new))).filter(|_| !new.is_empty()), m.line("roam_aliases:", false)),
-        RoamKey::Ref => (Some(format!("roam_refs: {}", combine_quote(&new))).filter(|_| !new.is_empty()), m.line("roam_refs:", false)),
-        RoamKey::Tag => {
-            let tl = m.line("tags:", true);
-            let list_form = tl.is_some() && m.value("tags:", true).is_some_and(|(_, v)| v.starts_with('['));
-            if add {
-                match tl {
-                    Some(k) if list_form => {
-                        let mut items = yaml_list(m.value("tags:", true).map_or("", |x| x.1)).unwrap_or_default();
-                        items.push(value.to_string());
-                        (Some(format!("tags: [{}]", items.join(", "))), Some(k))
-                    }
-                    Some(k) => (Some(format!("{} #{value}", m.s(k).trim_end())), Some(k)),
-                    None => (Some(format!("tags: #{value}")), None),
-                }
-            } else {
-                // (a tag is taken from the tags line; one only elsewhere in the front matter stays)
-                let Some(k) = tl else { return Vec::new() };
-                let s = m.s(k);
-                let rest = if list_form {
-                    let items: Vec<String> = yaml_list(&s[5..]).unwrap_or_default().into_iter().filter(|x| x != value).collect();
-                    if items.is_empty() {
-                        None
-                    } else {
-                        Some(format!("tags: [{}]", items.join(", ")))
-                    }
-                } else {
-                    let all: Vec<&str> = s[5..].split_whitespace().collect();
-                    let toks: Vec<&str> = all.iter().copied().filter(|w| *w != format!("#{value}") && *w != format!("@{value}")).collect();
-                    if toks.len() == all.len() {
-                        return Vec::new();
-                    }
-                    if toks.is_empty() {
-                        None
-                    } else {
-                        Some(format!("tags: {}", toks.join(" ")))
-                    }
-                };
-                if rest.as_deref() == Some(s) {
-                    return Vec::new();
-                }
-                (rest, Some(k))
-            }
-        }
-    };
-    let mut edits = Vec::new();
-    match (line, old) {
-        (Some(l), Some(k)) => edits.push(TextEdit { at: m.ln[k].at, del: m.ln[k].end - m.ln[k].at, ins: l }),
-        (None, Some(k)) => edits.push(TextEdit { at: m.ln[k].at, del: m.ln[k].next - m.ln[k].at, ins: String::new() }),
-        (Some(l), None) => match m.fm_end {
-            Some(e) => edits.push(TextEdit { at: m.ln[e].at, del: 0, ins: format!("{l}{nl}") }),
-            None => {
-                // (no front matter: one made, with an id, as org-id-get-create makes a drawer)
-                let id = crate::roamid::new_id();
-                return vec![TextEdit { at: 0, del: 0, ins: format!("---{nl}id: {id}{nl}{l}{nl}---{nl}") }];
-            }
-        },
-        (None, None) => return Vec::new(),
-    }
-    if add && md_id(&m).is_none() {
-        let id = crate::roamid::new_id();
-        edits.push(TextEdit { at: m.ln[0].next, del: 0, ins: format!("id: {id}{nl}") });
-    }
-    edits.sort_by(|a, b| b.at.cmp(&a.at));
-    edits
-}
-
 /// The edits that add `value` to the node at `at`'s aliases, tags or refs: added first (org-roam-property-add,
-/// org-roam-tag-add), the drawer (front matter) and id made first when there is none. Empty when nothing changes or
-/// the value cannot be written (blank, a line break, a tag Org or md-roam cannot hold).
+/// org-roam-tag-add), the drawer and id made first when there is none. Empty when nothing changes or the value
+/// cannot be written (blank, a line break, a tag Org cannot hold), and in Markdown: `.md` nodes' aliases, tags and
+/// refs are read, never written (DESIGN 8's fifth cut, for the zip).
 pub fn add_value(text: &str, d: Dialect, at: usize, key: RoamKey, value: &str) -> Vec<TextEdit> {
     if !value_ok(value) {
         return Vec::new();
     }
     match d {
         Dialect::Org => org_change(text, at, key, value, true),
-        Dialect::Md => md_change(text, key, value, true),
+        Dialect::Md => Vec::new(),
     }
 }
 
 /// The edits that take `value` (every equal one) from the node at `at`'s aliases, tags or refs; the property's line
-/// goes with its last value.
+/// goes with its last value. Empty in Markdown, as add_value.
 pub fn remove_value(text: &str, d: Dialect, at: usize, key: RoamKey, value: &str) -> Vec<TextEdit> {
     if value.is_empty() {
         return Vec::new();
     }
     match d {
         Dialect::Org => org_change(text, at, key, value, false),
-        Dialect::Md => md_change(text, key, value, false),
+        Dialect::Md => Vec::new(),
     }
 }
 

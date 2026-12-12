@@ -343,9 +343,9 @@ rewrite of the file:
 | Edit | `.org` | `.md` |
 |---|---|---|
 | an id (`M-x org-id-get-create`) | `:PROPERTIES:` / `:ID:       <UUID>` / `:END:` after the heading or its planning line; for the file, at the top after any `#` comment lines; or the `:ID:` line before an existing drawer's `:END:` | `id: <UUID>` as the front matter's first line (front matter made when there is none) |
-| an alias or ref added | the property line written `%-10s %s`, the new value first, values with spaces or quotes quoted; the drawer and id made first | `roam_aliases: ["New", "Old one"]`; `roam_refs: https://x @key` |
-| an alias or ref removed | the value taken out; the line goes with the last one | the same |
-| a tag added or removed | the file's node: the first `#+filetags:` line, or a new one after the drawer as org-roam places it; a heading: its tags, which (as org-roam's tag commands do) include the inherited ones, aligned to end at column 77 | `tags: #a #b` |
+| an alias or ref added | the property line written `%-10s %s`, the new value first, values with spaces or quotes quoted; the drawer and id made first | none: read only (cut for the zip); M-x says "org-roam-alias-add is undefined" |
+| an alias or ref removed | the value taken out; the line goes with the last one | none, as above |
+| a tag added or removed | the file's node: the first `#+filetags:` line, or a new one after the drawer as org-roam places it; a heading: its tags, which (as org-roam's tag commands do) include the inherited ones, aligned to end at column 77 | none, as above |
 | the TODO keyword (`C-c C-t`) | the next keyword of the heading's sequence, then none; only the keyword changes | none |
 
 ### 4.5 Templates and dailies

@@ -316,15 +316,13 @@ fn aliases_and_refs_are_written_as_org_roam_writes_them() {
     // CRLF kept
     let c = "* H\r\n:PROPERTIES:\r\n:ID:       X\r\n:END:\r\n";
     assert_eq!(add(c, o, 0, RoamKey::Alias, "New"), "* H\r\n:PROPERTIES:\r\n:ID:       X\r\n:ROAM_ALIASES: New\r\n:END:\r\n");
+    // Markdown: read, never written (DESIGN 8's fifth cut)
     let m = Dialect::Md;
-    let fm = "---\nid: X\ntitle: T\n---\n\nBody\n";
-    let a1 = add(fm, m, 0, RoamKey::Alias, "Old one");
-    assert_eq!(a1, "---\nid: X\ntitle: T\nroam_aliases: [\"Old one\"]\n---\n\nBody\n");
-    assert_eq!(add(&a1, m, 0, RoamKey::Alias, "New"), "---\nid: X\ntitle: T\nroam_aliases: [\"New\", \"Old one\"]\n---\n\nBody\n");
-    assert_eq!(remove(&a1, m, 0, RoamKey::Alias, "Old one"), fm);
-    let r1 = add(fm, m, 0, RoamKey::Ref, "@key");
-    assert_eq!(add(&r1, m, 0, RoamKey::Ref, "https://x"), "---\nid: X\ntitle: T\nroam_refs: https://x @key\n---\n\nBody\n");
-    assert_eq!(roamfile::values(&r1, m, 0, RoamKey::Ref), ["@key"]);
+    let a1 = "---\nid: X\ntitle: T\nroam_aliases: [\"Old one\"]\nroam_refs: @key\n---\n\nBody\n";
+    assert_eq!(roamfile::values(a1, m, 0, RoamKey::Alias), ["Old one"]);
+    assert_eq!(roamfile::values(a1, m, 0, RoamKey::Ref), ["@key"]);
+    assert!(roamfile::add_value(a1, m, 0, RoamKey::Alias, "New").is_empty() && roamfile::remove_value(a1, m, 0, RoamKey::Alias, "Old one").is_empty());
+    assert!(roamfile::add_value(a1, m, 0, RoamKey::Ref, "https://x").is_empty());
 }
 
 #[test]
@@ -355,12 +353,9 @@ fn tags_are_written_as_org_roam_writes_them() {
     assert!(add(inh, o, 20, RoamKey::Tag, "n").starts_with(&format!("#+filetags: :f:\n* H{}:n:f:own:\n", " ".repeat(77 - 9 - 3))), "org-roam-tag-add writes the inherited tags onto the heading");
     assert_eq!(roamfile::values(inh, o, 20, RoamKey::Tag), ["f", "own"]);
     let m = Dialect::Md;
-    let fm = "---\nid: X\ntags: #a\n---\n";
-    assert_eq!(add(fm, m, 0, RoamKey::Tag, "b"), "---\nid: X\ntags: #a #b\n---\n");
-    assert_eq!(add("---\nid: X\n---\n", m, 0, RoamKey::Tag, "b"), "---\nid: X\ntags: #b\n---\n");
-    assert_eq!(remove("---\nid: X\ntags: #a #b\n---\n", m, 0, RoamKey::Tag, "a"), "---\nid: X\ntags: #b\n---\n");
-    assert_eq!(remove(fm, m, 0, RoamKey::Tag, "a"), "---\nid: X\n---\n");
-    assert_eq!(add("---\nid: X\ntags: [a, b]\n---\n", m, 0, RoamKey::Tag, "c"), "---\nid: X\ntags: [a, b, c]\n---\n");
+    assert!(roamfile::add_value("---\nid: X\ntags: #a\n---\n", m, 0, RoamKey::Tag, "b").is_empty());
+    assert!(roamfile::remove_value("---\nid: X\ntags: #a #b\n---\n", m, 0, RoamKey::Tag, "a").is_empty());
+    assert_eq!(roamfile::values("---\nid: X\ntags: [a, b]\n---\n", m, 0, RoamKey::Tag), ["a", "b"]);
     assert_eq!(roamfile::values("---\nid: X\ntags: #a\nx: #b\n---\n", m, 0, RoamKey::Tag), ["a", "b"]);
 }
 
