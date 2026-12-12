@@ -1,2 +1,469 @@
-//! Grimacs's minibuffer and its completion list (Rust only, Grimacs, issue #492). Owned by lane L3.
-#![allow(dead_code)]
+//! Grimacs's minibuffer and its completion list (Rust only, Grimacs, issue #492): a prompt, a line of input and the
+//! candidates it finds (docs/GRIMACS.md, section 2).
+//!
+//! - Input: with a paired keyboard a single line of its own (a TextBuf of at most MINI_INPUT_MAX bytes, the text
+//!   note's edit keys) in the echo row, the candidates in up to MINI_ROWS rows above the mode line; on touch the
+//!   on-screen keyboard docked at the bottom with the prompt as its title, and a card of up to MINI_TOUCH_ROWS rows
+//!   (fewer sideways) above it.
+//! - Filtering: i18n_name_match (the beginning of a name, then of a word, then anywhere; accents and case ignored),
+//!   ties in the caller's order; an empty input (or only spaces) lists every candidate in the caller's order, so it
+//!   never finds nothing. A command that creates offers a last row "[Create] <input>" when no candidate is the input.
+//! - Keys: typing filters at once; C-n, C-p and the arrows move; C-v, M-v and the page keys page; Tab completes the
+//!   common prefix; RET takes the selected row (the input when there is none); M-RET takes the input as typed; C-g
+//!   and Esc quit. A y-or-n question answers only to y, n and C-g.
+
+use crate::prelude::*;
+use crate::textedit::TextBuf;
+
+/// The input's longest, in bytes.
+pub const MINI_INPUT_MAX: usize = 256;
+/// The rows shown with a paired keyboard (vertico's count).
+pub const MINI_ROWS: usize = 10;
+/// The rows of the touch card, upright and sideways.
+pub const MINI_TOUCH_ROWS: usize = 8;
+pub const MINI_TOUCH_ROWS_SIDEWAYS: usize = 5;
+
+/// A candidate: its text, a gray note drawn after it (a page's mark, a key), and the caller's own number.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cand {
+    pub text: String,
+    pub note: String,
+    pub arg: usize,
+}
+
+/// The minibuffer: its prompt, input and candidates, and the rows found.
+#[derive(Default)]
+pub struct Mini {
+    pub open: bool,
+    pub prompt: String,
+    pub input: TextBuf,
+    pub cands: Vec<Cand>,
+    /// the candidates found for the input, best first (indices into cands)
+    pub shown: Vec<usize>,
+    /// the selected row (the [Create] row is the one after the last shown), and the first row drawn
+    pub sel: usize,
+    pub top: usize,
+    /// the command creates: a [Create] row when no candidate is the input
+    pub create: bool,
+    pub create_row: bool,
+    /// a y-or-n question
+    pub yn: bool,
+    /// opened by touch: the on-screen keyboard holds the input
+    pub touch: bool,
+    pub kb: Keyboard,
+}
+
+/// What the minibuffer was left with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MiniEnd {
+    /// still open
+    None,
+    /// a candidate (its arg and text)
+    Pick(usize, String),
+    /// the [Create] row, or RET with nothing found by a command that creates: the input
+    Create(String),
+    /// the input as typed (no candidates, or M-RET)
+    Input(String),
+    Quit,
+}
+
+/// What a key did to the minibuffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MiniDid {
+    Nothing,
+    /// the input changed (the rows found again)
+    Edited,
+    /// the caret, or the selected row, moved
+    Moved,
+    End(MiniEnd),
+}
+
+/// Opens the minibuffer: `prompt`, `initial` input (the caret at its end), the candidates in the caller's order.
+pub fn mini_open(m: &mut Mini, prompt: &str, initial: &str, cands: Vec<Cand>, create: bool, touch: bool) {
+    let mut input = TextBuf::new(&initial[..floor_char_boundary(initial, MINI_INPUT_MAX)]);
+    let n = input.len();
+    input.set_caret(n, false);
+    *m = Mini { open: true, prompt: prompt.to_string(), input, cands, create, touch, ..Default::default() };
+    if touch {
+        let mut title = String::from(prompt.trim_end());
+        if let Some(t) = title.strip_suffix(':') {
+            title = t.to_string();
+        }
+        keyboard_open(&mut m.kb, &title, m.input.text().as_bytes());
+    }
+    mini_filter(m);
+}
+
+/// A y-or-n question as a minibuffer: its two rows `y` and `n`.
+pub fn mini_open_yn(m: &mut Mini, prompt: &str, touch: bool) {
+    let cands = vec![Cand { text: "y".into(), note: String::new(), arg: 1 }, Cand { text: "n".into(), note: String::new(), arg: 0 }];
+    mini_open(m, prompt, "", cands, false, touch);
+    m.yn = true;
+}
+
+/// The largest char boundary of `s` at or below `max`.
+fn floor_char_boundary(s: &str, max: usize) -> usize {
+    let mut i = max.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// The rows there are: those found, and the [Create] row.
+pub fn mini_rows(m: &Mini) -> usize {
+    m.shown.len() + m.create_row as usize
+}
+
+/// The candidates found again for the input: ranked by i18n_name_match, ties in the caller's order; an empty input
+/// lists them all. The selection goes to the first row.
+pub fn mini_filter(m: &mut Mini) {
+    let q = m.input.text().trim();
+    if q.is_empty() {
+        m.shown = (0..m.cands.len()).collect();
+    } else {
+        let mut ranked: Vec<(i32, usize)> = m.cands.iter().enumerate().map(|(i, c)| (i18n_name_match(&c.text, q), i)).filter(|&(r, _)| r > 0).collect();
+        // (stable: ties keep the caller's order)
+        ranked.sort_by_key(|&(r, _)| -r);
+        m.shown = ranked.into_iter().map(|(_, i)| i).collect();
+    }
+    m.create_row = m.create && !q.is_empty() && !m.cands.iter().any(|c| c.text == q);
+    m.sel = 0;
+    m.top = 0;
+}
+
+/// The input set to `text` (the on-screen keyboard's line), the rows found again.
+pub fn mini_set_input(m: &mut Mini, text: &str) {
+    let t = &text[..floor_char_boundary(text, MINI_INPUT_MAX)];
+    if t == m.input.text() {
+        return;
+    }
+    m.input = TextBuf::new(t);
+    let n = m.input.len();
+    m.input.set_caret(n, false);
+    mini_filter(m);
+}
+
+/// The selection moved by `delta` rows (stopping at the ends), the first row drawn kept so it shows among `rows`.
+pub fn mini_move(m: &mut Mini, delta: i32, rows: usize) -> bool {
+    let n = mini_rows(m);
+    if n == 0 {
+        return false;
+    }
+    let to = (m.sel as i64 + delta as i64).clamp(0, n as i64 - 1) as usize;
+    let moved = to != m.sel;
+    m.sel = to;
+    mini_scroll(m, rows);
+    moved
+}
+
+/// The first row drawn moved so the selection is among `rows`.
+pub fn mini_scroll(m: &mut Mini, rows: usize) {
+    let rows = rows.max(1);
+    if m.sel < m.top {
+        m.top = m.sel;
+    } else if m.sel >= m.top + rows {
+        m.top = m.sel + 1 - rows;
+    }
+}
+
+/// Tab: the input completed to what every candidate whose text starts with it (case ignored) has in common, or,
+/// when none does, what every row found has in common. False when nothing was added.
+pub fn mini_complete(m: &mut Mini) -> bool {
+    let q = m.input.text().to_string();
+    let lower = q.to_lowercase();
+    let mut pool: Vec<&str> = m.shown.iter().map(|&i| m.cands[i].text.as_str()).filter(|t| t.to_lowercase().starts_with(&lower)).collect();
+    if pool.is_empty() {
+        return false;
+    }
+    pool.dedup();
+    let mut common = pool[0].to_string();
+    for t in &pool[1..] {
+        let n = common.chars().zip(t.chars()).take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase())).map(|(a, _)| a.len_utf8()).sum();
+        common.truncate(n);
+    }
+    if common.len() <= q.len() {
+        return false;
+    }
+    mini_set_input(m, &common);
+    true
+}
+
+/// RET: the selected row, or the [Create] row, or (nothing found) the input: as Create for a command that creates.
+pub fn mini_ret(m: &Mini) -> MiniEnd {
+    let input = m.input.text().trim().to_string();
+    if m.sel < m.shown.len() {
+        let c = &m.cands[m.shown[m.sel]];
+        return MiniEnd::Pick(c.arg, c.text.clone());
+    }
+    if m.create && !input.is_empty() {
+        return MiniEnd::Create(input);
+    }
+    MiniEnd::Input(m.input.text().to_string())
+}
+
+/// `n/N`: the selected row's number from 1 and how many rows there are (`0/0` for none).
+pub fn mini_count(m: &Mini) -> String {
+    let n = mini_rows(m);
+    format!("{}/{}", if n == 0 { 0 } else { m.sel + 1 }, n)
+}
+
+/// Row `i`'s text as drawn: a candidate's, or "[Create] <input>".
+pub fn mini_row_text(m: &Mini, i: usize) -> Option<String> {
+    if i < m.shown.len() {
+        return Some(m.cands[m.shown[i]].text.clone());
+    }
+    // TRANSLATORS: Grimacs's minibuffer, the last row when what was typed names nothing yet: a tap (or Enter) makes
+    // it (%s is what was typed). One row of about 1500 px at 44 px.
+    (i == m.shown.len() && m.create_row).then(|| cformat!(tr("[Create] %s"), m.input.text().trim()))
+}
+
+/// A paired keyboard's key on the minibuffer (its chord as Emacs names it, and the key itself for typing).
+pub fn mini_key(m: &mut Mini, chord: Option<&str>, code: i32, mods: u32, rows: usize) -> MiniDid {
+    let did = |b: bool| if b { MiniDid::Moved } else { MiniDid::Nothing };
+    if m.yn {
+        return match chord {
+            Some("y") | Some("Y") => MiniDid::End(MiniEnd::Pick(1, "y".into())),
+            Some("n") | Some("N") => MiniDid::End(MiniEnd::Pick(0, "n".into())),
+            Some("C-g") | Some("ESC") => MiniDid::End(MiniEnd::Quit),
+            _ => MiniDid::Nothing,
+        };
+    }
+    match chord.unwrap_or("") {
+        "C-g" | "ESC" => return MiniDid::End(MiniEnd::Quit),
+        "RET" => return MiniDid::End(mini_ret(m)),
+        "M-RET" => return MiniDid::End(MiniEnd::Input(m.input.text().to_string())),
+        "TAB" => return if mini_complete(m) { MiniDid::Edited } else { MiniDid::Nothing },
+        "C-n" | "<down>" => return did(mini_move(m, 1, rows)),
+        "C-p" | "<up>" => return did(mini_move(m, -1, rows)),
+        "C-v" | "<next>" => return did(mini_move(m, rows as i32, rows)),
+        "M-v" | "<prior>" => return did(mini_move(m, -(rows as i32), rows)),
+        _ => {}
+    }
+    let b = &mut m.input;
+    match chord.unwrap_or("") {
+        "C-f" | "<right>" => return did(b.move_char(false, false, false)),
+        "C-b" | "<left>" => return did(b.move_char(true, false, false)),
+        "M-f" => return did(b.move_char(false, true, false)),
+        "M-b" => return did(b.move_char(true, true, false)),
+        "C-a" | "<home>" => return did(b.move_doc(false, false)),
+        "C-e" | "<end>" => return did(b.move_doc(true, false)),
+        _ => {}
+    }
+    let changed = match chord.unwrap_or("") {
+        "DEL" => b.backspace(),
+        "C-d" | "<deletechar>" => b.delete_forward(),
+        "M-DEL" => b.delete_word(false),
+        "M-d" => b.delete_word(true),
+        "C-k" => {
+            let n = b.len();
+            b.set_caret(n, true);
+            b.replace_selection("")
+        }
+        "C-y" => insert(b, &keyboard_clipboard()),
+        _ => match keyboard_hw_char(code, mods) {
+            Some(ch) => char::from_u32(ch).is_some_and(|c| insert(b, c.encode_utf8(&mut [0u8; 4]))),
+            None => return MiniDid::Nothing,
+        },
+    };
+    if changed {
+        mini_filter(m);
+        MiniDid::Edited
+    } else {
+        MiniDid::Nothing
+    }
+}
+
+/// `s` (its first line) typed at the input's caret while it fits MINI_INPUT_MAX.
+fn insert(b: &mut TextBuf, s: &str) -> bool {
+    let line = s.split('\n').next().unwrap_or("");
+    let room = MINI_INPUT_MAX.saturating_sub(b.len() - (b.selection().1 - b.selection().0));
+    b.replace_selection(&line[..floor_char_boundary(line, room)])
+}
+
+// ---- drawing ----
+
+/// The minibuffer's line (a paired keyboard's): the prompt in bold, then the input with its caret, in the fixed
+/// face, into `r` (cleared first).
+pub fn mini_draw_line(c: &mut Canvas, r: Rect, m: &Mini) {
+    canvas_fill(c, r, 255);
+    let px = ui_text_size();
+    let (asc, desc) = (font_ascent(FontFace::Fixed, px), font_descent(FontFace::Fixed, px));
+    let base = r.y + (r.h - asc - desc) / 2 + asc;
+    canvas_set_clip(c, r);
+    let x = r.x + font_draw(c, FontFace::FixedBold, px, r.x, base, &m.prompt, 0);
+    let t = m.input.text();
+    font_draw(c, FontFace::Fixed, px, x, base, t, 0);
+    let cx = x + font_measure(FontFace::Fixed, px, &t[..m.input.caret()]);
+    canvas_fill(c, Rect::new(cx, base - asc, ui_px(4.0).max(2), asc + desc), 0);
+    canvas_reset_clip(c);
+}
+
+/// The rows of candidates from the first drawn, at most `max`, each `row_h` tall, into `r` (cleared first, a rule
+/// along its top): the selected row inverse, a note in gray at the row's right, the first row after the count.
+/// Returns the rects of the rows drawn (row i's number is `m.top + i`).
+pub fn mini_draw_rows(c: &mut Canvas, r: Rect, m: &Mini, max: usize, row_h: i32) -> Vec<Rect> {
+    canvas_fill(c, r, 255);
+    canvas_fill(c, Rect::new(r.x, r.y, r.w, ui_px(3.0).max(2)), 0);
+    let px = ui_text_size();
+    let pad = ui_px(16.0);
+    let mut rects = Vec::new();
+    let n = mini_rows(m);
+    for k in 0..max.min(n.saturating_sub(m.top)) {
+        let i = m.top + k;
+        let row = Rect::new(r.x, r.y + ui_px(8.0) + k as i32 * row_h, r.w, row_h);
+        let text = mini_row_text(m, i).unwrap_or_default();
+        let lead = if k == 0 { format!("{} ", mini_count(m)) } else { String::new() };
+        let lw = if lead.is_empty() { 0 } else { font_measure(FontFace::Fixed, px, &lead) };
+        if !lead.is_empty() {
+            font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + pad, row.y, lw, row.h), &lead, 0x50);
+        }
+        let note = (i < m.shown.len()).then(|| m.cands[m.shown[i]].note.as_str()).unwrap_or("");
+        let nw = if note.is_empty() { 0 } else { font_measure(FontFace::Fixed, px, note) + pad };
+        let tr_ = Rect::new(row.x + pad + lw, row.y, (row.w - 2 * pad - lw - nw).max(0), row.h);
+        font_draw_left_name(c, FontFace::Fixed, px, tr_, &text, 0);
+        if !note.is_empty() {
+            font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + row.w - pad - nw + pad, row.y, nw - pad, row.h), note, 0x70);
+        }
+        if i == m.sel {
+            canvas_invert(c, row);
+        }
+        rects.push(row);
+    }
+    rects
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cands(names: &[&str]) -> Vec<Cand> {
+        names.iter().enumerate().map(|(i, n)| Cand { text: n.to_string(), note: String::new(), arg: i }).collect()
+    }
+
+    fn typed(m: &mut Mini, s: &str) {
+        for ch in s.chars() {
+            insert(&mut m.input, ch.encode_utf8(&mut [0u8; 4]));
+        }
+        mini_filter(m);
+    }
+
+    fn rows(m: &Mini) -> Vec<String> {
+        (0..mini_rows(m)).filter_map(|i| mini_row_text(m, i)).collect()
+    }
+
+    // An empty input (or only spaces) lists every candidate in the caller's order; it never finds nothing.
+    #[test]
+    fn an_empty_input_lists_every_candidate() {
+        let mut m = Mini::default();
+        mini_open(&mut m, "Node: ", "", cands(&["Waves", "Oscillations", "Physics"]), true, false);
+        assert_eq!(rows(&m), ["Waves", "Oscillations", "Physics"]);
+        assert_eq!(mini_count(&m), "1/3");
+        typed(&mut m, "  ");
+        assert_eq!(rows(&m), ["Waves", "Oscillations", "Physics"]);
+        assert!(!m.create_row);
+    }
+
+    // Filtering ranks the beginning of a name, then of a word, then anywhere; ties keep the caller's order; accents
+    // and case are ignored.
+    #[test]
+    fn filtering_ranks_and_keeps_ties_in_order() {
+        let mut m = Mini::default();
+        let names = ["Standing waves", "Waves", "Microwaves", "Wavelets", "Café notes", "Sea"];
+        mini_open(&mut m, "Node: ", "", cands(&names), false, false);
+        typed(&mut m, "wave");
+        assert_eq!(rows(&m), ["Waves", "Wavelets", "Standing waves", "Microwaves"]);
+        mini_set_input(&mut m, "CAFE");
+        assert_eq!(rows(&m), ["Café notes"]);
+        mini_set_input(&mut m, "zzz");
+        assert!(rows(&m).is_empty());
+        assert_eq!(mini_count(&m), "0/0");
+        assert_eq!(mini_ret(&m), MiniEnd::Input("zzz".into()));
+    }
+
+    // A command that creates offers "[Create] <input>" when no candidate is the input, and RET with nothing found
+    // creates; a candidate that is the input takes no Create row.
+    #[test]
+    fn the_create_row() {
+        let mut m = Mini::default();
+        mini_open(&mut m, "Node: ", "", cands(&["Waves", "Wavelets"]), true, false);
+        typed(&mut m, "Wav");
+        assert_eq!(rows(&m), ["Waves", "Wavelets", "[Create] Wav"]);
+        assert_eq!(mini_count(&m), "1/3");
+        assert_eq!(mini_ret(&m), MiniEnd::Pick(0, "Waves".into()));
+        mini_move(&mut m, 5, 10);
+        assert_eq!(m.sel, 2);
+        assert_eq!(mini_ret(&m), MiniEnd::Create("Wav".into()));
+        mini_set_input(&mut m, "Waves");
+        assert_eq!(rows(&m), ["Waves"]);
+        mini_set_input(&mut m, "Tides");
+        assert_eq!(rows(&m), ["[Create] Tides"]);
+        assert_eq!(mini_ret(&m), MiniEnd::Create("Tides".into()));
+    }
+
+    // C-n and C-p move the selection and stop at the ends; paging moves by the rows shown, the first row drawn
+    // following.
+    #[test]
+    fn moving_and_paging() {
+        let names: Vec<String> = (0..25).map(|i| format!("n{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let mut m = Mini::default();
+        mini_open(&mut m, "M-x ", "", cands(&refs), false, false);
+        assert_eq!(mini_key(&mut m, Some("C-p"), 0, 0, 10), MiniDid::Nothing);
+        assert_eq!(mini_key(&mut m, Some("C-n"), 0, 0, 10), MiniDid::Moved);
+        assert_eq!((m.sel, m.top), (1, 0));
+        mini_key(&mut m, Some("C-v"), 0, 0, 10);
+        assert_eq!((m.sel, m.top), (11, 2));
+        mini_key(&mut m, Some("<next>"), 0, 0, 10);
+        mini_key(&mut m, Some("<next>"), 0, 0, 10);
+        assert_eq!((m.sel, m.top), (24, 15));
+        assert_eq!(mini_count(&m), "25/25");
+        mini_key(&mut m, Some("M-v"), 0, 0, 10);
+        assert_eq!((m.sel, m.top), (14, 14));
+        assert_eq!(mini_ret(&m), MiniEnd::Pick(14, "n14".into()));
+    }
+
+    // Tab completes the common prefix of the candidates that start with the input.
+    #[test]
+    fn tab_completes_the_common_prefix() {
+        let mut m = Mini::default();
+        mini_open(&mut m, "M-x ", "", cands(&["org-roam-node-find", "org-roam-node-insert", "org-todo", "find-file"]), false, false);
+        typed(&mut m, "org-r");
+        assert_eq!(mini_key(&mut m, Some("TAB"), 15, 0, 10), MiniDid::Edited);
+        assert_eq!(m.input.text(), "org-roam-node-");
+        assert_eq!(mini_key(&mut m, Some("TAB"), 15, 0, 10), MiniDid::Nothing);
+        mini_set_input(&mut m, "ORG-T");
+        mini_complete(&mut m);
+        assert_eq!(m.input.text(), "org-todo");
+    }
+
+    // Keys edit the line; M-RET takes the input as typed; C-g quits; a y-or-n question answers only y, n and C-g.
+    #[test]
+    fn keys_and_questions() {
+        let mut m = Mini::default();
+        mini_open(&mut m, "Node: ", "Wa", cands(&["Waves"]), true, false);
+        assert_eq!(m.input.caret(), 2);
+        assert_eq!(mini_key(&mut m, Some("v"), 47, 0, 10), MiniDid::Edited);
+        assert_eq!(m.input.text(), "Wav");
+        assert_eq!(mini_key(&mut m, Some("DEL"), 14, 0, 10), MiniDid::Edited);
+        assert_eq!(mini_key(&mut m, Some("C-a"), 30, 1, 10), MiniDid::Moved);
+        assert_eq!(mini_key(&mut m, Some("C-k"), 37, 1, 10), MiniDid::Edited);
+        assert_eq!(m.input.text(), "");
+        typed(&mut m, "Wa");
+        assert_eq!(mini_key(&mut m, Some("M-RET"), 28, 4, 10), MiniDid::End(MiniEnd::Input("Wa".into())));
+        assert_eq!(mini_key(&mut m, Some("RET"), 28, 0, 10), MiniDid::End(MiniEnd::Pick(0, "Waves".into())));
+        assert_eq!(mini_key(&mut m, Some("C-g"), 34, 1, 10), MiniDid::End(MiniEnd::Quit));
+        let mut q = Mini::default();
+        mini_open_yn(&mut q, "Save? (y or n) ", false);
+        assert_eq!(mini_key(&mut q, Some("x"), 45, 0, 10), MiniDid::Nothing);
+        assert_eq!(mini_key(&mut q, Some("RET"), 28, 0, 10), MiniDid::Nothing);
+        assert_eq!(mini_key(&mut q, Some("y"), 21, 0, 10), MiniDid::End(MiniEnd::Pick(1, "y".into())));
+        assert_eq!(mini_key(&mut q, Some("n"), 49, 0, 10), MiniDid::End(MiniEnd::Pick(0, "n".into())));
+        assert_eq!(mini_key(&mut q, Some("C-g"), 34, 1, 10), MiniDid::End(MiniEnd::Quit));
+        // the input holds MINI_INPUT_MAX bytes at most
+        let mut l = Mini::default();
+        mini_open(&mut l, "Link: ", &"a".repeat(300), Vec::new(), false, false);
+        assert_eq!(l.input.len(), MINI_INPUT_MAX);
+        assert_eq!(mini_key(&mut l, Some("b"), 48, 0, 10), MiniDid::Nothing);
+    }
+}
