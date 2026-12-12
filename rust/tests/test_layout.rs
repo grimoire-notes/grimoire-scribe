@@ -428,6 +428,15 @@ fn tokens_and_baked_names() {
     let mut sun = d.clone();
     sun.set_head("weekstart", "6");
     check!(lyt_expand(&sun, &dated("2027-01-03"), "{week}") == "2" && lyt_expand(&d, &dated("2027-01-03"), "{week}") == "53");
+    // a week's name carries the year its week belongs to, not its first day's (integration, #493): the Sunday week
+    // from 2026-12-27 is week 1 of 2027, the Monday week from 2029-12-31 week 1 of 2030, the Monday week from
+    // 2026-12-28 week 53 of 2026; a plain {year} is still the date's
+    check!(lyt_format(&sun, &dated("2026-12-27"), "fmt.weekname") == "Week 1, 2027");
+    check!(lyt_expand(&sun, &dated("2026-12-27"), "{fmt.weekname}|{year}") == "Week 1, 2027|2026");
+    check!(lyt_format(&d, &dated("2029-12-31"), "fmt.weekname") == "Week 1, 2030");
+    check!(lyt_format(&d, &dated("2026-12-28"), "fmt.weekname") == "Week 53, 2026");
+    check!(lyt_format(&sun, &dated("2027-12-26"), "fmt.weekname") == "Week 1, 2028");
+    check!(civil_week_year(day(2027, 1, 1), CAL_MONDAY) == 2026 && civil_week_year(day(2027, 1, 1), CAL_SUNDAY) == 2027);
     // (names a head list lacks or miscounts: English)
     let mut odd = d.clone();
     odd.set_head("names.wd", "a,b");

@@ -528,8 +528,90 @@ fn pages_carry_their_bindings() {
         check!(vars.get("unit") == plan.pages[i].vars.get("unit") && vars.get("date") == plan.pages[i].vars.get("date"));
         check!(vars.get("start") == Some("2027-01") && chunk.id == paper_layout_id(pg.paper));
     }
-    if ok == 0 {
-        eprintln!("  skipped until lane A (no layout chunk on a page)");
+    // (every page read carries its chunk now that the store writes it: integration, #493)
+    check!(ok == 5);
+}
+
+// ---- the lanes together (integration, #493): the real presets, lyt_links and the store ----
+
+// Links a plan gives each kind of page, and the most on one page.
+fn per_kind(p: &PlannerPlan) -> ([usize; 6], usize, usize) {
+    let mut kinds = [0usize; 6];
+    let mut per = vec![0usize; p.pages.len()];
+    for l in &p.links {
+        kinds[p.pages[l.src].kind as usize] += 1;
+        per[l.src] += 1;
+    }
+    let (most_at, most) = per.iter().copied().enumerate().max_by_key(|&(i, n)| (n, usize::MAX - i)).unwrap_or((0, 0));
+    (kinds, most, most_at)
+}
+
+// DESIGN 1.5's worked count with the real presets and lyt_links: a year from January 2027, Monday weeks, every kind
+// on, makes 433 pages on 6 layouts and 8,501 links: tabs 6,048, the Year page 377, months 448, weeks 521, days 1,093
+// and the Index's 14 rows. The densest page is the Year page (390), under PLANNER_PAGE_LINKS_MAX. The same on the
+// smaller and larger screens: the counts are the layouts', not the pixels'.
+fn full_year_with_real_links() {
+    for (w, h, dpi) in [(PW, PH, store_dpi()), (1404, 1872, 227.0), (1920, 2560, 300.0)] {
+        let plan = planner_plan(&spec_2027(), w, h, dpi).expect("a plan");
+        check!(plan.pages.len() == 433 && plan.layouts.len() == 6);
+        let (kinds, most, most_at) = per_kind(&plan);
+        let tabs: usize = plan.links.iter().filter(|l| matches!(plan.pages[l.dst].kind, 0 | 1 | 2) && {
+            // a tab: the column at the page's right edge
+            l.rect.x >= w - lyt_mm_px(1200 + 500, dpi) - 2
+        }).count();
+        if plan.links.len() != 8501 || tabs != 6048 {
+            eprintln!("  {w}x{h}: {} links, tabs {tabs}, per kind {kinds:?}, densest {most} on page {most_at}", plan.links.len());
+        }
+        check!(plan.links.len() == 8501 && tabs == 6048);
+        check!(kinds == [14 + 13, 377 + 13, 448 + 12 * 13, 521 + 53 * 14, 1093 + 365 * 14, 14]);
+        check!(most == 390 && most_at == 1 && most <= PLANNER_PAGE_LINKS_MAX);
+    }
+}
+
+// A planner made by planner_create draws its tabs where its links are: on the Index, Year and March pages the tab
+// column lyt_links gives at store_dpi() is in doclinks.ini rect for rect, except the page's own tab, which has no
+// link and is drawn black (white text on a black fill); every doc link of the page is one of its layout's slots.
+fn tabs_are_where_the_links_are() {
+    let dpi = store_dpi();
+    let plan = planner_plan(&spec_2027(), PW, PH, dpi).expect("a plan");
+    let nb = make(&plan, "Tabs", "");
+    let dl = doclinks_load(nb.id.as_str());
+    let march = find(&plan, 2, day(2027, 3, 1));
+    for (i, own) in [(0usize, "index".to_string()), (1, "year:2027".to_string()), (march, "month:2027-03".to_string())] {
+        let mut p = None;
+        check!(store_load_page(&nb, i as i32, PW, PH, &mut p) == 0);
+        let Some(pg) = p else { continue };
+        let Some((doc, vars)) = lyt_of_page(&pg) else {
+            check!(false);
+            continue;
+        };
+        let slots = lyt_links(&doc, &vars, nb.page_w, nb.page_h, dpi);
+        let links = doclinks_of(&dl, i as u32 + 1);
+        check!(!links.is_empty() && links.iter().all(|l| slots.iter().any(|s| s.rect == l.area())));
+        let Some(me) = slots.iter().find(|s| s.target == own) else {
+            check!(false);
+            continue;
+        };
+        let column: Vec<&LytLink> = slots.iter().filter(|s| s.rect.x == me.rect.x && s.rect.w == me.rect.w).collect();
+        check!(column.len() == 14);
+        check!(links.iter().all(|l| l.area() != me.rect));
+        check!(column.iter().filter(|s| s.target != own).all(|s| links.iter().any(|l| l.area() == s.rect)));
+        // drawn: the own tab mostly black, the others mostly white
+        let mut c = Canvas::default();
+        check!(canvas_init(&mut c, PW, PH) == 0);
+        check!(lyt_render(&mut c, &doc, &vars, PW, PH, Rect::new(0, 0, PW, PH), dpi));
+        let black = |r: Rect| {
+            let mut n = 0;
+            for y in r.y..r.y + r.h {
+                for x in r.x..r.x + r.w {
+                    n += (c.px[(y * c.stride + x) as usize] == 0) as i32;
+                }
+            }
+            n * 100 / (r.w * r.h).max(1)
+        };
+        check!(black(me.rect) > 60);
+        check!(column.iter().filter(|s| s.target != own).all(|s| black(s.rect) < 40));
+        canvas_free(&mut c);
     }
 }
 
@@ -554,6 +636,8 @@ fn test_planner() {
     run!(links_bar_label);
     run!(toasts_fit);
     run!(pages_carry_their_bindings);
+    run!(full_year_with_real_links);
+    run!(tabs_are_where_the_links_are);
     let _ = std::fs::remove_dir_all(&r);
     done();
 }

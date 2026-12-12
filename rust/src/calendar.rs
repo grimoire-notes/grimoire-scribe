@@ -127,6 +127,16 @@ pub fn civil_week_number(d: CivilDate, week_start: u8) -> u8 {
     ((civil_days(first) - civil_days(y1)) / 7 + 1).clamp(1, 53) as u8
 }
 
+/// the year a week of civil_week_number belongs to: the ISO year for a Monday start; for a Sunday start the year of
+/// the week's last day (the week holding 1 January is week 1 of the new year). "Week 1, 2027" for the Sunday week
+/// from 2026-12-27, "Week 1, 2030" for the Monday week from 2029-12-31
+pub fn civil_week_year(d: CivilDate, week_start: u8) -> i32 {
+    if week_start % 7 == CAL_MONDAY {
+        return civil_iso_week(d).0;
+    }
+    civil_add_days(civil_week_start(d, week_start), 6).y
+}
+
 // n ASCII digits at s[at..], as a number
 fn digits(s: &[u8], at: usize, n: usize) -> Option<u32> {
     let mut v = 0u32;

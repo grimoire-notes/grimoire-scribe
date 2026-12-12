@@ -1203,13 +1203,16 @@ fn token(doc: &LytDoc, vars: &LytVars, tok: &str, depth: u8, out: &mut String) {
         "m" => mnum.into_iter().for_each(|m| out.push_str(&m.to_string())),
         "d" => date.into_iter().for_each(|d| out.push_str(&d.d.to_string())),
         "dd" => date.into_iter().for_each(|d| out.push_str(&format!("{:02}", d.d))),
+        // (inside a week's format, depth 2, the year its week belongs to: "Week 1, 2027" for the week from 2026-12-27
+        // with Sunday weeks, "Week 1, 2030" for the Monday week from 2029-12-31)
+        "year" if depth == 2 => date.into_iter().for_each(|d| out.push_str(&civil_week_year(d, week_start_of(doc)).to_string())),
         "year" => date.into_iter().for_each(|d| out.push_str(&d.y.to_string())),
         "week" => date.into_iter().for_each(|d| out.push_str(&civil_week_number(d, week_start_of(doc)).to_string())),
         "title" | "i" => out.push_str(vars.get(tok).unwrap_or("")),
         _ => {
             if let Some(f) = tok.strip_prefix("fmt.") {
                 if depth == 0 && !f.is_empty() && date.is_some() {
-                    expand(doc, vars, fmt_text(doc, tok), 1, out);
+                    expand(doc, vars, fmt_text(doc, tok), fmt_depth(tok), out);
                 }
             }
         }
@@ -1267,8 +1270,16 @@ pub fn lyt_format(doc: &LytDoc, vars: &LytVars, key: &str) -> String {
     if vars.date().is_none() {
         return out;
     }
-    expand(doc, vars, fmt_text(doc, key), 1, &mut out);
+    expand(doc, vars, fmt_text(doc, key), fmt_depth(key), &mut out);
     cut_at_bytes(&out, LYT_TEXT_MAX).to_string()
+}
+// The depth a format expands at: 2 for a week's (its {year} is the week's year), else 1.
+fn fmt_depth(key: &str) -> u8 {
+    if matches!(key, "fmt.week" | "fmt.weekname") {
+        2
+    } else {
+        1
+    }
 }
 
 // A name as a head list holds it: no comma, no line end, trimmed.
