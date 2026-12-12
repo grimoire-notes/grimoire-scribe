@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 07:56-0600\n"
+"POT-Creation-Date: 2026-12-12 08:40-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3181,13 +3181,17 @@ msgctxt "bar"
 msgid "p. %d"
 msgstr ""
 
-#. TRANSLATORS: Grimacs's *scratch* buffer's text (Emacs's words, made Grimacs's): two comment lines; C-c n f
-#. is a key (keep it). Each line about 1500 px at 44 px; they wrap.
+#. TRANSLATORS: Grimacs's *scratch* buffer's first line (Emacs's words, made Grimacs's), a comment: keep the
+#. `;; ` before it. About 1500 px at 44 px; it wraps.
 #: rust/src/grimacs.rs
 msgid ""
 ";; This buffer is for notes you don't want to keep. Grimacs has no Lisp; it "
-"has ink.\n"
-";; To make a note, use C-c n f and type a title."
+"has ink."
+msgstr ""
+
+#. TRANSLATORS: the *scratch* buffer's second line, a comment: keep the `;; `; C-c n f is a key (keep it).
+#: rust/src/grimacs.rs
+msgid ";; To make a note, use C-c n f and type a title."
 msgstr ""
 
 #. TRANSLATORS: the line over a capture buffer in Grimacs (org-capture's own words): C-c C-c and C-c C-k are

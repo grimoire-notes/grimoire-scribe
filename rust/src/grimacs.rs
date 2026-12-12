@@ -307,9 +307,12 @@ pub fn grimacs_frame(aw: i32, ah: i32, bottom: i32) -> GrimacsFrame {
 
 /// The buffers' first three: the dashboard, *scratch* and *Messages*, made at init.
 fn base_buffers() -> Vec<Buffer> {
-    // TRANSLATORS: Grimacs's *scratch* buffer's text (Emacs's words, made Grimacs's): two comment lines; C-c n f
-    // is a key (keep it). Each line about 1500 px at 44 px; they wrap.
-    let scratch = tr(";; This buffer is for notes you don't want to keep. Grimacs has no Lisp; it has ink.\n;; To make a note, use C-c n f and type a title.");
+    // TRANSLATORS: Grimacs's *scratch* buffer's first line (Emacs's words, made Grimacs's), a comment: keep the
+    // `;; ` before it. About 1500 px at 44 px; it wraps.
+    let first = tr(";; This buffer is for notes you don't want to keep. Grimacs has no Lisp; it has ink.");
+    // TRANSLATORS: the *scratch* buffer's second line, a comment: keep the `;; `; C-c n f is a key (keep it).
+    let second = tr(";; To make a note, use C-c n f and type a title.");
+    let scratch = format!("{first}\n{second}");
     let mut sd = TextDoc::new(&format!("{scratch}\n\n"), Dialect::Md, false);
     let n = sd.buf.len();
     sd.buf.set_caret(n, false);
