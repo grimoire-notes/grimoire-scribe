@@ -4187,3 +4187,28 @@ on the device's own library:
 5. **Nothing written**: note graph-all.ini's size and time (`ls -l --full-time /mnt/us/grimoire/graph-all.ini`) before
    opening the Graph twice without changing a link: they stay. In Classic (Settings, theme) the tags have Classic's
    rounded button frame.
+
+## 2.5, Custom layouts and planners (issue #493): device checks
+
+Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
+2480, 1920 x 2560 and 1986 x 2648 both ways, the planner's counts and links (docs/DESIGN.md, Custom layouts and
+planners), and the scenarios z_layout_*, z_layout_host_* and z_planner_*. On a Kindle Scribe (and a 1404 x 1872
+screen where noted):
+
+1. **Building with the pen**: in a notebook, Paper, Custom layout..., Start from... Dot grid. Does a pen line across
+   the preview split the region where it was drawn, snapping to a half or a third when near one? Does a finger tap
+   select a region and a finger drag on a line between regions resize it, with the pen's hand resting on the screen
+   ignored? Does Use layout draw the page crisply, and does Undo take it back in one step?
+2. **Planner tabs by finger**: New planner from the + menu, Create planner. Does it open on today's page? Does a
+   finger tap on a month tab, a day cell of the Year page and a heading's arrows go to the right page, with the page's
+   own tab drawn black? Where the toolbar panel covers the tab column, is moving the panel enough, or should the tabs
+   sit at the left?
+3. **1404 x 1872 upright fit**: is every control of the builder (each inspector tab, the paper grid, Start from...,
+   the name keyboard) whole and easy to hit, and is the preview large enough to draw a cut on?
+4. **A planner PDF in a desktop reader**: export a planner's PDF. Do its tabs and day cells work as links, and does
+   the outline list the months, weeks and days by name?
+5. **Erasing on two planner day pages**: write over the date heading on one day page, turn to the next, write and
+   erase there with the precise eraser. Does the erased area show the second page's own date, never the first's?
+6. **A planner day page's layout changed**: on a day page, Paper, Custom layout.... Does the preview show the page's
+   own date and arrows? Change a region, Use layout, This page: does the page keep its date and its tabs? Then go to
+   the Home and open the planner again: does it open on today's page?

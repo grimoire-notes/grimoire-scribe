@@ -29,10 +29,10 @@ const CHECK_MS: u32 = 1500;
 
 // ---- the paper pickers' layout ----
 
-/// The paper pickers' tiles: the fixed papers in paper_at() order, then Custom music... More layouts...
-/// (this sheet) and, in the editor's Paper sheet, Photos... (this sheet on the photos) are buttons
-/// beside Cancel since rc.9, so the tiles keep the owner's three rows of six. This sheet shares that grid
-/// exactly since issue #195.
+/// The paper pickers' tiles: the fixed papers in paper_at() order, then Custom layout... (#493) and Custom
+/// music..., 18 tiles, the owner's three rows of six whole. More layouts... (this sheet) and, in the editor's Paper
+/// sheet, Photos... (this sheet on the photos) are buttons beside Cancel since rc.9, so the tiles keep those rows.
+/// This sheet shares that grid exactly since issue #195.
 pub const PAPER_SHEET_TILES: i32 = PAPER_PICKER_COUNT;
 pub const PAPER_SHEET_EDITOR_TILES: i32 = PAPER_PICKER_COUNT;
 /// The pickers' columns: always six, so each row is one of the owner's rows (rc.9).

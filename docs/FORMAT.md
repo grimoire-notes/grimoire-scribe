@@ -38,6 +38,11 @@ root/notebooks/<id>/source.ini          the book a notebook annotates, page by p
 root/notebooks/<id>/nav.ini             its named sections (1.2.0; Named sections)
 root/notebooks/<id>/links.ini           links drawn on its pages (2.0; Links)
 root/notebooks/<id>/doclinks.ini        links a document brought: a planner PDF's tabs (2.1.0-beta.2; Document links)
+root/notebooks/<id>/layouts/<6 hex>.layout   a Custom layout the notebook's pages use (2.5; Page layouts)
+root/notebooks/<id>/layouts/index.ini   which content each layout file holds, a cache (Page layouts)
+root/notebooks/<id>/layouts/planner.ini a generated planner's span and page map (Page layouts)
+root/layouts/<Name>.layout              the owner's saved layouts, My layouts (Page layouts)
+root/layouts/.last.layout, .draft.layout   the last layout used; the builder's unsaved work (Page layouts)
 root/backlinks.ini                      links between notebooks, turned around (2.0.0-beta.2; a cache: Backlinks cache)
 root/graph-index.ini                    every notebook's pages, names and links, for the Graph (2.0.0-beta.2; a cache: Library index)
 root/graph-all.ini                      the Graph of all notebooks' layout (2.0.0-beta.2; a cache: Library index)
@@ -450,6 +455,10 @@ zip, a `grimoire-pull` copy or an older version.
   that data may draw the page otherwise (a colour, a layer, a texture that covers less than the
   round tip), so how 1.1 draws the page cannot tell what may be left out of it. A version that
   adds such data can count on 1.1 never rewriting a page that carries it.
+- From 2.5 on, a tail of `lout` chunks this version reads (version 1, within its caps, the first one
+  readable: Page layouts) is no newer data, and a page on a Custom layout it knows is compacted like any
+  other: its paper value and its chunks are written back byte for byte, and it draws as it did. A tail
+  with any other chunk, or a `lout` chunk of a later version, is left as it is.
 - A page with floors (Scoped erase strokes, 2.0.0-beta.2) has ext[1] != 0, so every version, 2.0.0-beta.2
   included for now, leaves it as it is (teaching compaction floors is in docs/BACKLOG.md). A move or cut
   lists the source page when the original erase strokes stay behind there.
@@ -655,7 +664,7 @@ for cell (Stickers): a piece of 128 x 128 at the largest cells takes about a thi
 | 0 to 16 | fixed kinds (below), append-only: a later kind takes the next number |
 | `0x4.......` | a custom music layout (below) |
 | `0x5.......` | an image paper: a picture of the page's notebook (1.1; Image papers) |
-| `0x6.......` | reserved for a ruled-paper builder |
+| `0x6.......` | a Custom layout: a page composed of regions (2.5; Page layouts) |
 | anything else | unassigned |
 
 | kind | paper | | kind | paper |
@@ -690,6 +699,7 @@ the value and writes it back (version 2).
 |---|---|---|---|
 | `CLIP` | critical | the clipboard's source and its carried links; only in `root/clipboard.qpg`, never in a notebook's page | 2.0.0-beta.2 |
 | `layr` | safe | user layers' eyes, names and opacity, keyed by floor (User layers) | 2.4 |
+| `lout` | safe | the page's Custom layout and its bindings (its date, its planner unit) (Page layouts) | 2.5 |
 
 ### Frozen invariants
 
@@ -2582,6 +2592,14 @@ page.
   `n:` form and stays a broken link, Page gone, to repair); `index` is left out (the
   Index of which notebook?); other notebook targets and targets this version does not know are kept as
   they are. A copy holding erase strokes is listed in the destination's `erased.txt`.
+- A page on a Custom layout (2.5; Page layouts) takes its layout into the destination's `layouts/`. The
+  layout is found as the page draws it: its `lout` chunk when the chunk's id is the paper value's, else the
+  source's `layouts/<id>.layout`. It is claimed in the destination by its content (the destination's id for
+  the same layout when it has one, else a new file), and the copy's paper value and chunk point at that id,
+  with the page's bindings kept; a page already pointing there is the source file byte for byte. A layout
+  page that does not resolve (no chunk of its id and no file) becomes Blank with no chunk, so it never draws
+  another layout of the destination. A read-only page whose layout would need another id is refused, and a
+  failed claim refuses the copy; a refused copy removes the layout files it wrote with its pages.
 
 What older versions do with a copied page: it is an ordinary page of its notebook. 1.0.0-beta draws an
 image paper blank and `bg/pages.ini` brings it back in 1.1 on (Image papers); 1.0.0-beta and 1.0.0-rc.1
@@ -2590,6 +2608,133 @@ beta.4 show the page and its picture and never read `links.ini`; 2.0.0-beta.5 to
 as a target they do not know (it does nothing there). The released 2.0.0-beta.1 (2026-11-01) follows `n:`
 targets into the other notebook, as every build since 2.0.0-rc.2 does. Moving pages needs nothing of any
 version: each reads the `pages` order it finds.
+
+## Page layouts: `layouts/` and the `lout` chunk (2.5, issue #493)
+
+A Custom layout composes a page from regions: each region holds a paper (any fixed kind or a custom music layout) or
+a block (a date heading, a checklist, a schedule, a month, a tracker, tabs, an index), and regions split down or
+across, or repeat for the days of a week or the months of a year. Sizes are hundredths of a millimetre and shares,
+never pixels, so one layout draws on every page size. The builder (docs/DESIGN.md, Custom layouts) writes it; New
+planner generates notebooks of it.
+
+**The paper value.** `0x60000000 | role << 24 | id`: bits 24 and 25 the role (0 repeat: pages added after it get the
+same value; 1 fixed: pages added after it get the notebook's paper, as a planner's dated page does), bits 26 and 27
+kept (0), bits 0 to 23 the id of one of the notebook's layout files. A value with role 2 or 3, or bit 26 or 27 set, is
+a later version's ("Newer paper"). Pages on a layout are version 2. `paper_name` calls it "Custom layout" (the share
+page's list). New notebook carries a chosen layout apart from `paper`: the notebook is made on a fixed paper, then its
+first page and its `paper` move to the layout, as a template's notebook does.
+
+**The description, `grimoire-layout 1`.** UTF-8 text lines. Line 1 is exactly `grimoire-layout <major>`; another major
+draws white and is carried. Then `key=value` lines; `#` comments and blank lines are skipped, and one trailing CR is
+stripped. Keys are `[a-z0-9._-]`, at most 63 bytes; values at most 511 bytes (text at most 95 after its tokens are
+filled in). A key given twice refuses the file.
+
+| head key | meaning | default |
+|---|---|---|
+| `name` | the layout's name (shown, never logged) | "" |
+| `root` | the root node's id | required |
+| `lang` | the language its names were baked in | `en` |
+| `made` | the Grimoire version that wrote it | "" |
+| `top`, `side`, `bottom` | page margins, hundredths of a mm (top: the status bar's band) | 1200, 500, 500 |
+| `mirror` | 1: across splits and tabs mirrored (the left hand) | 0 |
+| `weekstart` | 0 Monday, 6 Sunday | 0 |
+| `need` | a comma list of features without which the drawing would mislead; with one this version lacks, the whole layout draws white and the builder offers only Start over | "" |
+| `names.month`, `names.mon` | 12 full and 12 short month names, comma-separated | English |
+| `names.weekday`, `names.wd`, `names.w1` | 7 weekday names full, short and narrow, Monday first | English |
+| `names.index`, `names.notes`, `names.year` | the words tabs and index rows print | English |
+| `fmt.day`, `fmt.week`, `fmt.month`, `fmt.weekname` | date formats with tokens | English |
+
+Head keys this version does not know are carried. Month and weekday names and formats are baked in when a layout is
+made, so a page prints the same in every language and on every device.
+
+Nodes are `n.<id>=<word>` (id 1 to 512, decimal, no leading zero) and `n.<id>.<key>=<value>`. The words `down` and
+`across` are splits, `repeat` a repeat, and every other word a block (below). Split keys: `kids` (a comma list of ids,
+in order), `sizes` (one per kid: `1400` is 14.00 mm fixed, `*3` three shares, `=` the block's comfortable minimum),
+`lines` (0 or 1: lines between kids), `gap`. Repeat keys: `kids` (exactly one: the template), `count` (1 to 62), `each`
+(`none`, `day`, `week`, `month`), `from` (`week`, `month`, `year`), `cols` (1 to 12), `link` (0 or 1: each cell links
+to its date's page), `lines`, `gap`. Every node takes `frame` (`none`, `thin`, `heavy`), `caption` (text), `pad`
+(hundredths of a mm) and `else` (a block word drawn in its place by a version that does not know its word; two hops at
+most).
+
+Tree rules (a file that breaks one is refused whole): `root` names a node; every `kids` id names a node; a node has
+one parent at most and the root none; no cycles; depth at most 12; a repeat has one kid; `sizes` has as many items as
+`kids`. Nodes no known key reaches are carried and never drawn.
+
+The blocks (append-only: a word never changes meaning, nor does a parameter; an absent key is its default; a key this
+version does not know is ignored by drawing and carried by editing):
+
+| word | parameters (key: values, default) | smallest region (mm) |
+|---|---|---|
+| `blank` | none | 5 x 5 |
+| `paper` | `kind`: a paper value (10), `fit`: fill/page (fill), `pitch`: mm 3 to 15 (0: the paper's own), `margin`: 0/1, `weight`: normal/strong | 10 x 10 |
+| `heading` | `text`: text (`{date}`), `size`: s/m/l (m), `align`: left/center/right, `line`: 0/1 (a write-in line), `rule`: 0/1, `arrows`: 0/1 (links to the previous and next unit), `link`: none/week/month/year | 20 x 8 |
+| `checklist` | `rows`: 0 to 60 (0: as many as fit), `pitch`: mm 5 to 15 (7), `box`: square/round/none, `num`: 0/1, `cols`: 1 or 2 | 25 x 10 |
+| `schedule` | `from`: hour 0 to 23 (7), `to`: hour 1 to 24 (21), `step`: 60/30/15 (30), `clock`: 24/12, `labels`: left/right | 25 x 40 |
+| `month` | `title`: 0/1 (1), `weeknum`: 0/1 (1), `offset`: -1 to 1 (0), `link`: 0/1 (1) | 35 x 30 |
+| `tracker` | `rows`: 1 to 40 (8), `cols`: days/week/count, `count`: 1 to 31 (10), `names`: mm 15 to 60 (30), `mark`: square/circle | 40 x 20 |
+| `tabs` | `items`: months/path, `index`: 0/1 (1), `year`: 0/1 (1) | 8 x 40 (40 x 8 across) |
+| `index` | `rows`: 0 to 60 (0), `pages`: 0/1 (1) | 40 x 30 |
+
+A word this version does not know draws its `else` chain, else white; its frame and caption still draw. A value out of
+range draws as the default. Writing is canonical: line 1, the head keys sorted bytewise, then each node in ascending
+id, its word line and its keys sorted bytewise, LF line ends, comments dropped. A layout's key is FNV-1a 64 of the
+canonical bytes with the offset basis xor `0x6c61796f75740001`: equal layouts get equal keys.
+
+Caps: a file 64 KiB (read as a plain file only, its size checked first); a line 512 bytes and 2,048 lines; 256 nodes,
+depth 12, 32 keys a node; a repeat 62 cells and a solve 1,024 boxes; a `lout` chunk 72 KiB; 1,024 layouts a notebook;
+500 files in `root/layouts/`. A file with a NUL, invalid UTF-8, a line too long, a key twice, a malformed node id or a
+cap passed is refused whole. Drawing cost is reckoned before drawing (20,000 line segments, 120,000 dots, 4,000
+glyphs); a layout over it draws white. There are no paths, URLs, includes or references by name in the format.
+
+**Bindings.** A page's own values, `key=value` lines of at most 4 KiB: `date` (YYYY-MM-DD), `unit` (index, year, month,
+week, day, notes), `start` (YYYY-MM), `months`, `title`, and in a planner's index `idx.<n>=<label>|<target>|<page>`.
+Keys this version does not know are carried. Text tokens: `{date}`, `{weekday}`, `{wd}`, `{w1}`, `{d}`, `{dd}`,
+`{month}`, `{mon}`, `{m}`, `{year}`, `{week}`, `{title}`, `{i}` and `{fmt.<name>}`; `{{` is a brace; an unknown token,
+and a date token with no date bound, is nothing. Within a week's format `{year}` is the year the week belongs to.
+
+**The `lout` chunk** (safe): u8 version 1, u8 flags 0, u16 0, u32 the layout id, u64 the layout's key, u32 n and the
+description's canonical text, u32 n and the bindings; bytes after these are reserved and carried. A page has one; it
+is written beside other chunks in place of its first `lout`. A page finds its layout so:
+
+1. its paper is a well-formed layout value, else it has none;
+2. its `lout` chunk parses and its id is the value's: the chunk's description and bindings;
+3. else the notebook's `layouts/<id>.layout`, with the chunk's bindings when a chunk parses;
+4. else white paper; the page keeps everything.
+
+The chunk makes each page whole by itself (a copy of the file elsewhere draws the same); the file serves pages added
+after a layout page (which copy only the value) and `notebook.ini`'s `paper`. An undo of a layout change restores the
+value only; the chunk left with another id is passed over by rule 2. Parsed descriptions are cached by a hash of the
+chunk's bytes, never by the key a chunk claims.
+
+**`layouts/` in a notebook.** `<6 hex>.layout` files hold the canonical text, written once and never changed.
+`index.ini` lines are `<6 hex>=<16 hex key>`; an id comes from the key's low 24 bits (0 becomes 1), the next one on a
+collision. `index.ini` is a cache: the files are the truth, an id is used only for a file just checked byte for byte
+or just written, and a line whose file is missing is free again at the next write. `planner.ini` is a generated
+planner's: `grimoire-planner 1`, `start=YYYY-MM`, `months=N`, `weekstart=0|6`, `open=today` and
+`page.<page id>=<unit>:<date>` for every page it made (`-` for no date). With `open=today` 2.5 opens the planner on
+today's page (day, else week, else month) whenever it is opened without a page asked for. A planner's tabs and day cells are its
+`doclinks.ini` links (Document links).
+
+**`root/layouts/`** holds My layouts: `<Name>.layout` (names FAT-safe, at most 95 bytes), written by the builder and
+replaced as a whole; pages never point at them. Files lists the folder read-only; a file copied in over USB or Share
+is checked before it is offered, and one that does not read is shown crossed with its reason. `.last.layout` is the
+last layout used and `.draft.layout` the builder's unsaved work, both written atomically.
+
+**Raw zips** carry `layouts/` under `raw/layouts/`. The notebook PDF and pictures draw layout pages as the editor
+does, and a planner's document links are the PDF's link annotations and its pages' names its outline.
+
+**What each version shows.**
+
+| reader | a layout page | a planner's tabs and names |
+|---|---|---|
+| 2.5 on | the layout, editable; compacted (it reads the `lout` chunk) | tabs, names, today's page, relink |
+| 2.1.0-beta.2 to 2.5.0-beta.0 | blank, "Newer paper"; ink, value and chunk kept through saves; compaction leaves it; Copy page and Copy to notebook copy value and chunk together | tabs work (areas over a blank page); names in the Index and Find |
+| 1.2.0 to 2.1.0-beta.1 | blank, "Newer paper"; value and chunk kept | names only |
+| 1.1.0-beta.1 to 1.1.0-beta.2 | blank, "Newer paper"; value and chunk kept | none |
+| 1.0.0-beta and 1.0.0-rc.1 | blank; a re-save writes a version 1 Blank page without the value or the chunk; a layout `paper` in `notebook.ini` is read and saved as Medium rule | none |
+
+The renderer's fingerprint includes every block's sample drawing, so page previews, Library cards and kept drawings
+made before 2.5 are drawn again once after the update.
 
 ## Folder icons and pictures: `root/folder-looks.ini`
 

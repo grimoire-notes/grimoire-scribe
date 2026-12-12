@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: Grimoire 2.4.0-beta.1\n"
+"Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 21:36-0600\n"
+"POT-Creation-Date: 2026-12-12 08:57-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -226,11 +226,11 @@ msgctxt "tool"
 msgid "Calligraphy pen"
 msgstr ""
 
-#: rust/src/actions.rs
+#: rust/src/actions.rs rust/src/layoutbuild.rs
 msgid "Undo"
 msgstr ""
 
-#: rust/src/actions.rs
+#: rust/src/actions.rs rust/src/layoutbuild.rs
 msgid "Redo"
 msgstr ""
 
@@ -723,7 +723,8 @@ msgid "New text note"
 msgstr ""
 
 #. TRANSLATORS: the name of a notebook that has none (it is saved with it, as a name given).
-#: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/store.rs rust/src/ui.rs
+#: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/planner.rs
+#: rust/src/store.rs rust/src/ui.rs
 msgid "Untitled"
 msgstr ""
 
@@ -1519,10 +1520,10 @@ msgstr ""
 #. the main one), or at 34 px, or two lines of that.
 #. TRANSLATORS: the pairing card's button that closes it and ends the pairing.
 #: rust/src/browser.rs rust/src/calibrate.rs rust/src/editor.rs
-#: rust/src/keyboard.rs rust/src/library.rs rust/src/linkbar.rs
-#: rust/src/linkui.rs rust/src/musicbuild.rs rust/src/packagestore.rs
-#: rust/src/pagesview.rs rust/src/pixelart.rs rust/src/share.rs
-#: rust/src/stickersheet.rs
+#: rust/src/keyboard.rs rust/src/layoutbuild.rs rust/src/library.rs
+#: rust/src/linkbar.rs rust/src/linkui.rs rust/src/musicbuild.rs
+#: rust/src/packagestore.rs rust/src/pagesview.rs rust/src/pixelart.rs
+#: rust/src/plannersheet.rs rust/src/share.rs rust/src/stickersheet.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1546,13 +1547,13 @@ msgstr ""
 msgid "Delete (moves it to %s)"
 msgstr ""
 
-#: rust/src/browser.rs rust/src/library.rs
+#: rust/src/browser.rs rust/src/layoutbuild.rs rust/src/library.rs
 msgid "Keep it"
 msgstr ""
 
 #. TRANSLATORS: in Files too, the title of the question before a file or folder is deleted, with its name.
 #. TRANSLATORS: the title of the question before a notebook is deleted, with its name.
-#: rust/src/browser.rs rust/src/library.rs
+#: rust/src/browser.rs rust/src/layoutbuild.rs rust/src/library.rs
 #, c-format
 msgid "Delete \"%s\"?"
 msgstr ""
@@ -1617,8 +1618,9 @@ msgstr[1] ""
 #. (one of three side by side, about 340 px at 34 px in capitals beside an icon; shrinks to fit).
 #. TRANSLATORS: a held page's sheet in the Pages view, a row (about 950 px at 34 px): give the page
 #. a name (its naming keyboard, titled Page name).
-#: rust/src/browser.rs rust/src/editor.rs rust/src/library.rs
-#: rust/src/mapview.rs rust/src/pagesview.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/editor.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/mapview.rs rust/src/pagesview.rs
+#: rust/src/stickersheet.rs
 msgid "Rename"
 msgstr ""
 
@@ -1626,8 +1628,8 @@ msgstr ""
 #. moves it to the trash (a row of about 800 px at 44 px).
 #. TRANSLATORS: the button that deletes the saved pen held in the tool picker (the pen's settings only, never
 #. ink), beside Rename (about 340 px at 34 px in capitals beside an icon).
-#: rust/src/browser.rs rust/src/editor.rs rust/src/library.rs
-#: rust/src/pagesview.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/editor.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/pagesview.rs rust/src/stickersheet.rs
 msgid "Delete"
 msgstr ""
 
@@ -1939,8 +1941,8 @@ msgstr ""
 #. 600 px at 44 px).
 #. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
 #: rust/src/browser.rs rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs
-#: rust/src/library.rs rust/src/linkcard.rs rust/src/linkui.rs
-#: rust/src/stickersheet.rs
+#: rust/src/layoutbuild.rs rust/src/library.rs rust/src/linkcard.rs
+#: rust/src/linkui.rs rust/src/stickersheet.rs
 msgid "Done"
 msgstr ""
 
@@ -1959,7 +1961,7 @@ msgstr ""
 
 #. TRANSLATORS: Files' Sort chip on its path bar while the rows go by name (one word of about 220 px at
 #. 34 px in bold; a tap puts the newest first).
-#: rust/src/browser.rs
+#: rust/src/browser.rs rust/src/layoutbuild.rs
 msgid "Name"
 msgstr ""
 
@@ -1999,7 +2001,8 @@ msgctxt "keyboard"
 msgid "Folder"
 msgstr ""
 
-#: rust/src/browser.rs rust/src/library.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/layoutbuild.rs rust/src/library.rs
+#: rust/src/stickersheet.rs
 msgctxt "keyboard"
 msgid "Name"
 msgstr ""
@@ -2158,11 +2161,11 @@ msgstr ""
 msgid "Touch was fine: skip (tap with the pen)"
 msgstr ""
 
-#: rust/src/calibrate.rs
+#: rust/src/calibrate.rs rust/src/layoutbuild.rs
 msgid "Save"
 msgstr ""
 
-#: rust/src/calibrate.rs
+#: rust/src/calibrate.rs rust/src/layoutbuild.rs
 msgid "Start over"
 msgstr ""
 
@@ -2288,6 +2291,13 @@ msgstr ""
 #. TRANSLATORS: the title of the editor's paper sheet, which changes the open page's paper.
 #: rust/src/editor.rs
 msgid "Paper for this page"
+msgstr ""
+
+#. TRANSLATORS: the paper tile before Custom music..., here and in the editor's paper sheet (the same room:
+#. 192 px at 31 px in New notebook sideways, on one line or two): it opens the sheet that composes a page
+#. from regions (a paper, a heading, a checklist, a calendar...).
+#: rust/src/editor.rs rust/src/library.rs
+msgid "Custom layout..."
 msgstr ""
 
 #. TRANSLATORS: the last paper's tile, here and in the editor's paper sheet: it opens a sheet
@@ -2468,7 +2478,7 @@ msgstr ""
 msgid "%d%%"
 msgstr ""
 
-#: rust/src/editor.rs
+#: rust/src/editor.rs rust/src/library.rs
 msgid "Couldn't save page. Is the storage full?"
 msgstr ""
 
@@ -2910,6 +2920,16 @@ msgstr ""
 msgid "Eraser: %s"
 msgstr ""
 
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines) after Use layout on the Custom
+#. layout sheet, when the owner chose to change every page that was on the same layout; %d is how many
+#. pages were changed (pages made by a newer version are left as they are and not counted).
+#: rust/src/editor.rs
+#, c-format
+msgid "Changed %d page"
+msgid_plural "Changed %d pages"
+msgstr[0] ""
+msgstr[1] ""
+
 #. TRANSLATORS: the staying notice while a notebook's page is drawn as the open page's template (the
 #. Templates sheet's From a notebook..., issue #195): a few seconds on a dense page.
 #: rust/src/editor.rs
@@ -3005,7 +3025,7 @@ msgstr ""
 
 #. TRANSLATORS: Select mode's Copy button when the selection carries links: %d is how many
 #. (shown so the writer sees the links go along before acting).
-#: rust/src/editor/select.rs
+#: rust/src/editor/select.rs rust/src/plannersheet.rs
 #, c-format
 msgid "%d link"
 msgid_plural "%d links"
@@ -3130,7 +3150,7 @@ msgstr ""
 
 #. TRANSLATORS: on the share index, under a notebook: its pages, when it last changed and its
 #. paper, then links to it as a page of pictures and to the studio (Effects).
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/plannersheet.rs
 #, c-format
 msgid "%d page"
 msgid_plural "%d pages"
@@ -3260,7 +3280,8 @@ msgstr[1] ""
 
 #. TRANSLATORS: the Templates sheet's button back to the papers, under its icon (348 px at
 #. 34 px).
-#: rust/src/httpd.rs rust/src/library.rs rust/src/tplsheet.rs
+#: rust/src/httpd.rs rust/src/layoutbuild.rs rust/src/library.rs
+#: rust/src/tplsheet.rs
 msgid "Back"
 msgstr ""
 
@@ -3726,6 +3747,1334 @@ msgstr ""
 #: rust/src/keyboard.rs
 msgctxt "key"
 msgid "space"
+msgstr ""
+
+#. TRANSLATORS: how an embedded paper fills its region in a Custom layout: its lines stretched over the whole
+#. region, or drawn as on a page of its own (chips in the Custom layout sheet's inspector, about 280 px at 34 px;
+#. a longer one takes two lines).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Fill"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "As a page"
+msgstr ""
+
+#. TRANSLATORS: the weight of an embedded paper's lines in a Custom layout (chips, about 280 px at 34 px).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Normal"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Strong"
+msgstr ""
+
+#. TRANSLATORS: the size of a Custom layout heading's text (chips, about 280 px at 34 px).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Small"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Medium"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Large"
+msgstr ""
+
+#. TRANSLATORS: where a Custom layout heading's text sits across its region (chips, about 280 px at 34 px).
+#. TRANSLATORS: the side of a Custom layout schedule its hours are printed on (chips, about 280 px at 34 px).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Left"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Center"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Right"
+msgstr ""
+
+#. TRANSLATORS: what a Custom layout heading links to when it is tapped with a finger in a planner: nothing, or
+#. the page of its date's week, month or year (chips, about 280 px at 34 px).
+#. TRANSLATORS: a Custom layout region's frame: none, a thin line or a heavy one (chips, about 280 px at 34 px).
+#. TRANSLATORS: what each cell of a Custom layout's repeated region stands for: nothing, or a day, a week or a
+#. month (dated pages print each cell's date) (chips, about 280 px at 34 px).
+#. TRANSLATORS: the span the dated cells of a Custom layout's repeated region cover: none (counted from the
+#. page's date), or the page's week, month or year (chips, about 280 px at 34 px).
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+msgctxt "layout choice"
+msgid "None"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Week"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Year"
+msgstr ""
+
+#. TRANSLATORS: the box before each of a Custom layout checklist's rows: a square, a circle or none (chips,
+#. about 280 px at 34 px).
+#. TRANSLATORS: the mark in each of a Custom layout habit tracker's cells: a square or a circle (chips, about
+#. 280 px at 34 px).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Square"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Round"
+msgstr ""
+
+#. TRANSLATORS: a Custom layout schedule's rows: one an hour, or every 30 or 15 minutes (chips, about 280 px at
+#. 34 px).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "60 min"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "30 min"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "15 min"
+msgstr ""
+
+#. TRANSLATORS: a Custom layout schedule's hours, on the 24-hour clock (14) or the 12-hour one (2 pm) (chips,
+#. about 280 px at 34 px).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "24-hour"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "12-hour"
+msgstr ""
+
+#. TRANSLATORS: a Custom layout habit tracker's columns: the days of the page's month (1 to 31), the days of the
+#. week (Monday to Sunday), or numbered columns (1 to the count) (chips, about 280 px at 34 px; two lines are
+#. fine).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Days of the month"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Days of the week"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Numbered"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Circle"
+msgstr ""
+
+#. TRANSLATORS: the tabs a Custom layout's Tabs block shows: one a month, or the page's own year, month and week
+#. (chips, about 280 px at 34 px; two lines are fine).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Months"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Year, month, week"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Thin"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Heavy"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Day"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout region holding a paper: which paper, how it fills the region, its
+#. lines' spacing, a margin line, its lines' weight (beside their controls in the Custom layout sheet's
+#. inspector, one line of about 420 px at 34 px).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Paper"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Fit"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Spacing"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Margin"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Line weight"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout heading: its text (dates fill in), size, alignment, a line to write
+#. on, a rule under it, arrows to the previous and next day, week or month, and what it links to (one line of about
+#. 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Text"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Size"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Align"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Write-in line"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Rule under"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Arrows"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Links to"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout checklist: how many rows (0 fits as many as there is room for),
+#. their height, the box before each, numbered rows, one or two columns (one line of about 420 px at 34 px each).
+#. TRANSLATORS: the settings of a Custom layout habit tracker: its rows (one a habit), its columns, how many
+#. numbered columns, the width of the habits' names, the mark in each cell (one line of about 420 px at 34 px each).
+#. TRANSLATORS: the settings of a planner's index in a Custom layout: how many rows (0 fits as many as there is room
+#. for) and the page numbers beside them (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Rows"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Row height"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Box"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Numbers"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Columns"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout schedule: its first and last hour, the minutes a row stands for, the
+#. clock its hours are printed on and the side they are printed on (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "From"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "To"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Step"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Clock"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Labels"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout month calendar: the month's name over it, week numbers beside it,
+#. which month (the page's own, the one before or after) and whether its days link to their pages in a planner (one
+#. line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Title"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Week numbers"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Links"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout region repeated in cells: how many cells, what each stands for (a
+#. day, a week, a month), the span dated cells cover, columns, cells linking to their pages in a planner, lines and
+#. space between the cells (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Count"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Names width"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Mark"
+msgstr ""
+
+#. TRANSLATORS: the settings of a planner's tabs in a Custom layout: which tabs, and a tab to the planner's index
+#. and one to its year page (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Tabs"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Index tab"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Year tab"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Page numbers"
+msgstr ""
+
+#. TRANSLATORS: the settings every Custom layout region has: its frame, a caption over it, the space inside its
+#. frame (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Frame"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Caption"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Padding"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout region split in parts: lines between the parts and the space between
+#. them (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Lines between"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Gap"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Each"
+msgstr ""
+
+#. TRANSLATORS: the kinds of block a Custom layout region holds, on the Custom layout sheet's block chooser (a
+#. chip's name under its icon, about 230 px at 34 px, two lines at most): an empty region, an embedded paper (any
+#. of the papers), a heading (a date or a title), a checklist, a schedule of hours, a month's calendar, a habit
+#. tracker (a grid of rows and day columns), a planner's tabs and a planner's index of pages.
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Blank"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Paper"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Heading"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Checklist"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Schedule"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Tracker"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Tabs"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Index"
+msgstr ""
+
+#. TRANSLATORS: the months' full names, as a Custom layout or a planner prints them on a page ("January 2027" over a
+#. month's calendar, in a dated heading, on a planner's tabs). They are baked into the layout when it is made, so a
+#. page keeps them whatever the language later. In the language's own capitals (lowercase in Spanish).
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "January"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "February"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "March"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "April"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "May"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "June"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "July"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "August"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "September"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "October"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "November"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "December"
+msgstr ""
+
+#. TRANSLATORS: months, as short as the language writes them on a date: "Oct 10, 14:32" on the
+#. Library's cards, which are narrow when the Kindle is sideways.
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Jan"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Feb"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Mar"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Apr"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "May"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Jun"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Jul"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Aug"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Sep"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Oct"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Nov"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Dec"
+msgstr ""
+
+#. TRANSLATORS: the weekdays' full names, Monday first, as a Custom layout prints them on a dated page ("Monday 4
+#. January 2027"); baked into the layout when it is made. In the language's own capitals (lowercase in Spanish).
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Tuesday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Wednesday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Thursday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Friday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Saturday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: the weekdays' short names, Monday first, over a Custom layout's week columns and day headings ("Mon
+#. 4"): at most 3 or 4 letters, in about 60 px at 28 px.
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Mon"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Tue"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Wed"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Thu"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Fri"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Sat"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Sun"
+msgstr ""
+
+#. TRANSLATORS: the weekdays' narrowest names, over a month calendar's columns in a Custom layout (one letter where
+#. the language has one, as M T W T F S S in English). The English given is the weekday's full name, so that each
+#. day can have its own letter (Spanish's Tuesday and Thursday are M and J): write only the narrow form.
+#. Untranslated, the English full name's first letter is printed.
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Tuesday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Wednesday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Thursday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Friday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Saturday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: how a Custom layout or a planner writes a date, with the parts in braces filled in (keep each {name}
+#. as it is, in any order; {d} is the day's number, {weekday} and {month} the full names above): a day ("Monday 4
+#. January 2027"), a week ("Week 1"), a month ("January 2027") and a week with its year ("Week 1, 2027", a planner's
+#. page name). Baked into the layout when it is made.
+#: rust/src/layout.rs
+msgctxt "date format"
+msgid "{weekday} {d} {month} {year}"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "date format"
+msgid "Week {week}"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/plannersheet.rs
+msgctxt "date format"
+msgid "{month} {year}"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "date format"
+msgid "Week {week}, {year}"
+msgstr ""
+
+#. TRANSLATORS: the words a planner's tabs and index print: the tab to the planner's index of pages, its pages of
+#. notes, and its year page's tab (about 80 px at 28 px on a tab: short).
+#: rust/src/layout.rs rust/src/planner.rs
+msgctxt "planner"
+msgid "Index"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/planner.rs
+msgctxt "planner"
+msgid "Notes"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "planner"
+msgid "Year"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's action bar: the presets and saved layouts to start from (a button of
+#. about 300 px at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Start from..."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's action bar in New notebook: makes a dated planner instead (about 300
+#. px at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Planner..."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's action bar: keeps the layout in My layouts under a name (about 300 px
+#. at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Save..."
+msgstr ""
+
+#. TRANSLATORS: takes the layout built on the Custom music sheet (342 px at 34 px, under a check).
+#: rust/src/layoutbuild.rs rust/src/musicbuild.rs
+msgid "Use layout"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's verbs beside the page's preview, on buttons of about 220 px at 44 px
+#. (or two lines at 34 px): split the selected region in two, one part above the other; in two side by side;
+#. join it with the next one; take it away (the others take its room); select the region holding it.
+#: rust/src/layoutbuild.rs
+msgid "Split down"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Split across"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Merge"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Remove"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Parent"
+msgstr ""
+
+#. TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): the selected
+#. region's block and its settings; the region itself (its size, frame, caption); the whole page.
+#: rust/src/layoutbuild.rs
+msgctxt "layout tab"
+msgid "Block"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout tab"
+msgid "Region"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout tab"
+msgid "Page"
+msgstr ""
+
+#. TRANSLATORS: the title of the sheet that composes a page from regions (each a paper, a heading, a checklist,
+#. a calendar...), opened from the Custom layout tile of the paper pickers.
+#: rust/src/layoutbuild.rs
+msgid "Custom layout"
+msgstr ""
+
+#. TRANSLATORS: a Custom layout setting left to the region itself (a paper's own line spacing, a checklist's rows
+#. fitted to its room), in place of a number between the setting's - and + (about 190 px at 34 px in bold).
+#: rust/src/layoutbuild.rs
+msgctxt "layout value"
+msgid "Auto"
+msgstr ""
+
+#. TRANSLATORS: in the Custom layout sheet's paper grid, the last layout made on the Custom music sheet (a tile's
+#. label, 192 px at 31 px, one line or two).
+#: rust/src/layoutbuild.rs
+msgid "Your custom music"
+msgstr ""
+
+#. TRANSLATORS: the last chip of the Custom layout sheet's block chooser: puts a preset or a saved layout into the
+#. selected region (mix and match; about 230 px at 34 px in bold beside an icon, two lines at most).
+#: rust/src/layoutbuild.rs
+msgid "Layout..."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Block tab for a region a newer Grimoire made, which this one keeps as
+#. it is (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Newer block"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Block tab when the selected region is smaller than its block needs to
+#. be comfortable to write in (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Too small to write in"
+msgstr ""
+
+#. TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Region tab (chips, about
+#. 280 px at 34 px): a share of its split (1 to 9, against its neighbours' shares), or fixed in mm.
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Share"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Fixed"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab, beside their - and + (one line of about 420 px at 34 px each):
+#. the room at the page's sides and bottom; the room kept clear at its top (under the status bar).
+#: rust/src/layoutbuild.rs
+msgid "Margins"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Top band"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: the layout's columns the other way round, for writing
+#. with the left hand (a switch's row, about 600 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Mirror for the left hand"
+msgstr ""
+
+#. TRANSLATORS: the day a Custom layout's weeks start on (chips beside "Week starts on", about 280 px at 34 px,
+#. capitalized as a choice).
+#: rust/src/layoutbuild.rs
+msgctxt "week start"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "week start"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab, beside the chips Monday and Sunday (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Week starts on"
+msgstr ""
+
+#. TRANSLATORS: the date the Custom layout's page is given: today's (a chip beside "Date this page",
+#. about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Today"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none
+#. or today's (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Date this page"
+msgstr ""
+
+#. TRANSLATORS: on a crossed-out tile of the Custom layout sheet's My layouts: a layout file this Grimoire
+#. cannot read because a newer Grimoire made it (about 190 px at 31 px, up to three lines).
+#. TRANSLATORS: the Custom layout sheet on a layout a newer Grimoire made, which this one cannot change (two
+#. lines at most of about 1200 px at 44 px); under it only Cancel and Start over.
+#: rust/src/layoutbuild.rs
+msgid "Made by a newer Grimoire"
+msgstr ""
+
+#. TRANSLATORS: on a crossed-out tile of the Custom layout sheet's My layouts: a layout file that does not read
+#. (about 190 px at 31 px).
+#: rust/src/layoutbuild.rs
+msgid "Damaged"
+msgstr ""
+
+#. TRANSLATORS: the two lists of the Custom layout sheet's Start from... (tabs of about 300 px at 44 px): the
+#. layouts Grimoire comes with, and the ones saved with Save...
+#: rust/src/layoutbuild.rs
+msgid "Presets"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "My layouts"
+msgstr ""
+
+#. TRANSLATORS: the Stickers sheet's button that starts Edit (choose stickers to rename or delete), in its
+#. header (about 300 px at 44 px).
+#: rust/src/layoutbuild.rs rust/src/stickersheet.rs
+msgid "Edit"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's My layouts with nothing saved yet (one line of about 1000 px at
+#. 44 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "No saved layouts yet"
+msgstr ""
+
+#. TRANSLATORS: the question before the Custom layout sheet closes with changes not used or saved (up to
+#. two lines of about 1000 px at 44 px).
+#: rust/src/layoutbuild.rs
+msgid "Discard this layout?"
+msgstr ""
+
+#. TRANSLATORS: the answers to "Discard this layout?" (buttons of about 480 px at 44 px): stay on the
+#. sheet; close it, the changes gone.
+#: rust/src/layoutbuild.rs
+msgid "Keep editing"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Discard"
+msgstr ""
+
+#. TRANSLATORS: Use layout in the editor when other pages of the notebook have the layout this page had: the
+#. first answer changes this page only, the second every page with it (%d, from 2, counts them; a button of
+#. about 1000 px at 44 px, or two lines at 34 px). The line under it says it is for good.
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "All %d page with this layout"
+msgid_plural "All %d pages with this layout"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: under "All %d pages with this layout" (one line of about 1000 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "This can't be undone."
+msgstr ""
+
+#. TRANSLATORS: the first answer to Use layout when other pages have the layout too (about 1000 px at 44 px).
+#: rust/src/layoutbuild.rs
+msgid "This page"
+msgstr ""
+
+#. TRANSLATORS: the second answer to Save... on a layout opened from My layouts (a button of about 1000 px
+#. at 44 px): keep the changes as another saved layout, named next on the keyboard (the first, Save, keeps
+#. them in the one it came from).
+#: rust/src/layoutbuild.rs
+msgid "Save as new..."
+msgstr ""
+
+#. TRANSLATORS: chips over the keyboard while a Custom layout heading's or caption's text is typed: each puts
+#. a token in the text that prints the page's date, its weekday, its day of the month, its month, its year or
+#. its week number (about 200 px at 34 px in bold, two lines at most).
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Date"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Weekday"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Day"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Year"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Week"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's note under its verbs, on a large screen only (up to five lines of about
+#. 950 px at 34 px): the gestures on the page's preview. A region is one part of the page; a hold selects the
+#. region holding the one under it.
+#: rust/src/layoutbuild.rs
+msgid ""
+"Draw a line across a region with the pen to split it there. Drag a line "
+"between regions to resize them. Hold a region to select the one around it."
+msgstr ""
+
+#. TRANSLATORS: toasts of the Custom layout sheet's Save... and of renaming a saved layout (one line of about
+#. 1700 px at 44 px in bold, or two): the file could not be written; the name is a saved layout's already; the
+#. name has no letter or number a file can be named with.
+#: rust/src/layoutbuild.rs
+msgid "Couldn't save layout (storage full?)"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "A layout has that name"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Use letters and numbers"
+msgstr ""
+
+#. TRANSLATORS: a toast: Save... on the Custom layout sheet kept the layout (one line of about 1700 px at 44 px in
+#. bold).
+#: rust/src/layoutbuild.rs
+msgid "Saved to My layouts"
+msgstr ""
+
+#. TRANSLATORS: the names of the layouts Grimoire comes with, under each one's picture on the Custom layout
+#. sheet's Start from page and in the New planner sheet's page choosers (about 230 px at 31 px, two lines at most).
+#. "Cornell+" is Cornell notes with more; "Time-block day" plans a day in blocks of time; a week spread is a week
+#. on one half of a page turned sideways and notes on the other. The "Planner ..." ones are made for a planner's
+#. index, year, month, week, day and notes pages.
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Daily"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Time-block day"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week + notes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Year at a glance"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Cornell+"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Meeting"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Habits"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Project"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Priorities"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Kanban"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Songwriting"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Book notes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Monthly log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Future log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week spread"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Dot grid"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner index"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner year"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner month"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner week"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner day"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner notes"
+msgstr ""
+
+#. TRANSLATORS: words the layouts Grimoire comes with print on a page: captions (a small heading in a 6 mm strip
+#. over a region, about 300 px at 28 px) and headings (about 600 px at 38 px). Short is best; a page made in a
+#. language keeps them in it. In "Planner {year}" keep {year} as it is: the planner's year fills it in.
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Top 3"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Tasks"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Plan"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Re-plan"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Shutdown"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "To do"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Goals"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Notes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Topic"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Cues"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Summary"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Meeting"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Attendees"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Agenda"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Actions"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Project"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Goal"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Due"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Milestones"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Next actions"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Urgent and important"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Important, not urgent"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Urgent, not important"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Neither"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Doing"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Done"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Song"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Lyrics"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Title"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Author"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Key ideas"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Quotes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Thoughts"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Future log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Planner {year}"
 msgstr ""
 
 #: rust/src/library.rs rust/src/packagestore.rs
@@ -4907,6 +6256,12 @@ msgstr ""
 msgid "Import over Wi-Fi"
 msgstr ""
 
+#. TRANSLATORS: the title of the sheet that makes a dated planner (a notebook of year, month, week and day pages
+#. whose tabs are links); also the Home's + menu row that opens it.
+#: rust/src/library.rs rust/src/plannersheet.rs
+msgid "New planner"
+msgstr ""
+
 #: rust/src/library.rs
 msgid "Searching... Put the controller in pairing mode."
 msgstr ""
@@ -5375,6 +6730,13 @@ msgstr ""
 #: rust/src/linkbar.rs
 #, c-format
 msgid "From the PDF (%d)"
+msgstr ""
+
+#. TRANSLATORS: the same row in a planner (a notebook made by New planner): its tabs and day cells are links;
+#. %d how many (about 700 px at 44 px; also the Links bar's header inside them, bold, about 900 px).
+#: rust/src/linkbar.rs
+#, c-format
+msgid "From the planner (%d)"
 msgstr ""
 
 #. TRANSLATORS: the caption over a Links bar chip for a page whose links come TO the open page (in this
@@ -5853,11 +7215,6 @@ msgstr ""
 #. 4-string bass...).
 #: rust/src/musicbuild.rs
 msgid "Start from"
-msgstr ""
-
-#. TRANSLATORS: takes the layout built on the Custom music sheet (342 px at 34 px, under a check).
-#: rust/src/musicbuild.rs
-msgid "Use layout"
 msgstr ""
 
 #. TRANSLATORS: a link to a page of a notebook that was deleted (a Links bar chip, the long-press card's
@@ -6577,6 +7934,13 @@ msgctxt "paper"
 msgid "Seyes rule"
 msgstr ""
 
+#. TRANSLATORS: the name of a page's paper composed on the Custom layout sheet (regions of papers,
+#. headings, checklists, calendars), where a page's paper is named, as "Custom music" is.
+#: rust/src/paper.rs
+msgctxt "paper"
+msgid "Custom layout"
+msgstr ""
+
 #: rust/src/paper.rs
 msgctxt "paper"
 msgid "Custom music"
@@ -6988,6 +8352,153 @@ msgstr ""
 msgid "It takes back the data its earlier install kept."
 msgstr ""
 
+#. TRANSLATORS: the New planner sheet's rows of page kinds, each with an on/off switch and the chip of its
+#. layout: the planner's index page, its year page, its month pages, week pages, day pages and pages of
+#. notes (about 150 px at 44 px on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Index"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Year"
+msgstr ""
+
+#. TRANSLATORS: also the label of the planner's length in months (its - and + buttons beside it).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Months"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Weeks"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Days"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Notes"
+msgstr ""
+
+#. TRANSLATORS: the name a new planner gets (renamed in the Library like any notebook): %d its year.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Planner %d"
+msgstr ""
+
+#. TRANSLATORS: the same for a planner from one year into the next (one starting in July): its two years.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Planner %d-%d"
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's summary line (bold, about 1200 px at 44 px, or two lines) when the
+#. planner would have more document links than a notebook keeps: how many, and the most.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Too many links: %d of %d"
+msgstr ""
+
+#. TRANSLATORS: the same when one page would have more links than a page keeps: how many, and the most.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Too many links on one page: %d of %d"
+msgstr ""
+
+#. TRANSLATORS: the same when the planner would have more pages than a notebook keeps.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Too many pages: %d of %d"
+msgstr ""
+
+#. TRANSLATORS: the same when every kind of page is switched off (or there would be no page at all).
+#: rust/src/plannersheet.rs
+msgid "Turn on at least one kind of page."
+msgstr ""
+
+#. TRANSLATORS: the same when the layout chosen for a kind of page cannot be used (made by a newer
+#. Grimoire, or damaged): %s is the kind ("Days").
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Can't use the layout for: %s"
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's summary line (bold, about 1200 px at 44 px, or two lines) when Create
+#. planner made nothing: the storage is full or a file could not be written.
+#: rust/src/plannersheet.rs
+msgid "Couldn't make the planner (storage full?)"
+msgstr ""
+
+#. TRANSLATORS: the staying notice (in the toast's place, bold, about 1700 px at 44 px) while Create planner
+#. writes the planner's pages (a few seconds), and the sheet's summary line meanwhile.
+#: rust/src/plannersheet.rs
+msgid "Making your planner..."
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's main button: makes the planner as a new notebook (a button of 380 px or
+#. more, at the buttons' size).
+#: rust/src/plannersheet.rs
+msgid "Create planner"
+msgstr ""
+
+#. TRANSLATORS: the two choices of the first day of a planner's week (buttons of about 200 px, capitals).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's first row: the month the planner starts with, between < and > buttons
+#. (the row's label: about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Starts"
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's row choosing the first day of the planner's weeks, beside its two
+#. choices (about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Week starts on"
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's heading over the kinds of pages the planner has, each with its switch
+#. and the chip of its layout (bold, about 700 px at 44 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Pages"
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's row of how many pages of notes the planner ends with, beside its - and +
+#. buttons (about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Notes pages"
+msgstr ""
+
+#. TRANSLATORS: the heading of the list of layouts a kind of page of the planner can have (bold, at the left of
+#. the kind's name: about 800 px at 44 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Choose a layout"
+msgstr ""
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines) as a new planner opens: its tabs and day
+#. cells are links a finger follows (the pen writes on them).
+#: rust/src/plannersheet.rs
+msgid "Tap a tab with your finger to go there."
+msgstr ""
+
 #: rust/src/quick.rs
 msgid "Quick settings"
 msgstr ""
@@ -7382,12 +8893,6 @@ msgstr ""
 msgid "Stickers (%d)"
 msgstr ""
 
-#. TRANSLATORS: the Stickers sheet's button that starts Edit (choose stickers to rename or delete), in its
-#. header (about 300 px at 44 px).
-#: rust/src/stickersheet.rs
-msgid "Edit"
-msgstr ""
-
 #. TRANSLATORS: the question before the stickers chosen on the Stickers sheet go to Grimoire's trash (more than
 #. one: %d from 2), up to 2 lines of about 1000 px at 44 px; Files' Trash can restore them.
 #: rust/src/stickersheet.rs
@@ -7542,68 +9047,6 @@ msgid ""
 "folder. Your fonts stay on this Kindle: use fonts you have the right to use. "
 "If a font ever goes wrong, delete its file here and Grimoire is back in "
 "Terminess."
-msgstr ""
-
-#. TRANSLATORS: months, as short as the language writes them on a date: "Oct 10, 14:32" on the
-#. Library's cards, which are narrow when the Kindle is sideways.
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Jan"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Feb"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Mar"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Apr"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "May"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Jun"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Jul"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Aug"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Sep"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Oct"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Nov"
-msgstr ""
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Dec"
 msgstr ""
 
 #. TRANSLATORS: a date and time, "Oct 10, 14:32": the month (as above), the day, then hours and

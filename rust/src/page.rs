@@ -548,11 +548,17 @@ pub fn stroke_mark_tiles(m: &mut TileMask, s: &Stroke, dpi: f32) {
         tile_mask_mark(m, r);
     }
 }
-/// The page's paper alone over region, as page_render draws it: an image paper from its notebook's
-/// picture (bgimage.c), any other kind by paper_render (which draws an image paper blank). Wherever
+/// The page's paper alone over region, as page_render draws it: a Custom layout from its chunk or its notebook's
+/// layout file (layoutdraw.rs), an image paper from its notebook's picture (bgimage.c), any other kind by
+/// paper_render (which draws both of those blank). Wherever
 /// a page's paper is needed apart from its ink (what an erase stroke restores toward, drawn live),
 /// take it from here.
 pub fn page_paper_render(c: &mut Canvas, p: &Page, region: Rect, dpi: f32) {
+    // Custom layout (#493): the page's layout, from its chunk or its notebook's file (layoutdraw.rs)
+    if paper_is_layout(p.paper) {
+        lyt_page_paper_render(c, p, region, dpi);
+        return;
+    }
     if paper_is_image(p.paper) {
         bgimage_render(c, p.nb.as_str(), p.paper, region);
     } else {
@@ -1783,9 +1789,10 @@ fn fnv_words(mut h: u64, px: &[u8]) -> u64 {
 
 /// The fingerprint of a renderer that draws ink as this build does (its hash `ink`, page_ink_fingerprint)
 /// and each paper as `paper` does: every one of paper_every_drawing() drawn whole on its own fixed page
-/// (paper_fingerprint_page) and hashed after the ink. page_render_fingerprint is this with paper_render; a
-/// test passes an earlier build's papers to see that its drawings are not trusted. 0 when there is no
-/// memory for a page.
+/// (paper_fingerprint_page) and hashed after the ink, then every Custom layout sample (#493, layoutdraw.rs
+/// lyt_fingerprint: the layouts draw their papers with paper_render whatever `paper`). page_render_fingerprint is
+/// this with paper_render; a test passes an earlier build's papers to see that its drawings are not trusted. 0 when
+/// there is no memory for a page.
 pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperKind, Rect, f32)) -> u64 {
     if ink == 0 {
         return 0;
@@ -1802,7 +1809,7 @@ pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperK
         work_pump_off(|| paper(&mut c, k, whole, 300.0));
         fp = fnv_words(fp ^ k.0 as u64, &c.px[..(w * h) as usize]);
     }
-    fp
+    lyt_fingerprint(fp)
 }
 
 /// The ink half of the renderer's fingerprint: a small fixed page with a stroke of every tool (ink and

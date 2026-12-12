@@ -527,10 +527,11 @@ pub fn create_fresh_nofollow_as(path: &str, read: bool, mode: u32) -> std::io::R
     open()
 }
 
-/// Removes a work folder Grimoire was building (`files` first, then the files of its bg/ and its own, then the
-/// folders), by descriptor and never through a link: a folder, or a bg/, that is a link is unlinked itself and
-/// never entered, so a planted link cannot make root delete the files of another folder (security review
-/// 2026-11). A folder left inside (not Grimoire's) stays, and so does the work folder then.
+/// Removes a work folder Grimoire was building (`files` first, then the files of its bg/ and layouts/ and its own,
+/// then the folders), by descriptor and never through a link: a folder, a bg/ or a layouts/ that is a link is
+/// unlinked itself and never entered, so a planted link cannot make root delete the files of another folder
+/// (security review 2026-11). A folder left inside (not Grimoire's) stays, and so does the work folder then.
+/// (layouts/: a planner's work folder, #493, left by a power loss before its notebook.ini.)
 pub fn remove_work_dir(work: &std::path::Path, files: &[&std::ffi::CStr]) {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(work.as_os_str().as_bytes()) else { return };
@@ -547,14 +548,16 @@ pub fn remove_work_dir(work: &std::path::Path, files: &[&std::ffi::CStr]) {
         // SAFETY: unlinkat on the descriptor we own and a NUL-terminated name.
         unsafe { libc::unlinkat(fd, f.as_ptr(), 0) };
     }
-    // SAFETY: openat on the descriptor we own; the descriptor it returns is closed below.
-    let bg = unsafe { libc::openat(fd, c"bg".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
-    if bg >= 0 {
-        unlink_files_at(bg);
-        // SAFETY: closing the descriptor opened above, then removing the folder by its name in ours.
-        unsafe {
-            libc::close(bg);
-            libc::unlinkat(fd, c"bg".as_ptr(), libc::AT_REMOVEDIR);
+    for sub in [c"bg", c"layouts"] {
+        // SAFETY: openat on the descriptor we own; the descriptor it returns is closed below.
+        let d = unsafe { libc::openat(fd, sub.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+        if d >= 0 {
+            unlink_files_at(d);
+            // SAFETY: closing the descriptor opened above, then removing the folder by its name in ours.
+            unsafe {
+                libc::close(d);
+                libc::unlinkat(fd, sub.as_ptr(), libc::AT_REMOVEDIR);
+            }
         }
     }
     unlink_files_at(fd);
@@ -1098,6 +1101,30 @@ impl<const N: usize> PartialEq<&str> for FixedStr<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A work folder with pages, a bg/ and a planner's layouts/ (#493) goes whole; a layouts/ that is a link is
+    // unlinked itself, and what it names stays.
+    #[test]
+    fn a_work_folder_goes_with_its_bg_and_layouts() {
+        let d = std::env::temp_dir().join(format!("grimoire-remove-work-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let work = d.join(".import-x");
+        for sub in ["bg", "layouts"] {
+            std::fs::create_dir_all(work.join(sub)).unwrap();
+            std::fs::write(work.join(sub).join("a"), b"1").unwrap();
+        }
+        std::fs::write(work.join("p1.qpg"), b"1").unwrap();
+        remove_work_dir(&work, &[]);
+        assert!(!work.exists());
+        let other = d.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("keep.layout"), b"1").unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::os::unix::fs::symlink(&other, work.join("layouts")).unwrap();
+        remove_work_dir(&work, &[]);
+        assert!(!work.exists() && other.join("keep.layout").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_message_shown_is_at_most_256_bytes_cut_between_two_characters() {
