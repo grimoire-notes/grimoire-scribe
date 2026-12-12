@@ -115,6 +115,8 @@ const P_SAVED_DONE: i32 = 72;
 const P_PICK_SYMMETRY: i32 = 80;
 /// the tool picker's Stickers (the Stickers sheet, issue #403; a number apart from the other lanes' new ones)
 const P_PICK_STICKERS: i32 = 90;
+/// the Paper sheet's Custom layout... tile: the builder (Custom layout (#493), whose block is 150-159)
+const P_PICK_LAYOUT: i32 = 150;
 
 /// Which input started the current gesture, and what it does.
 #[repr(i32)]
@@ -827,6 +829,13 @@ pub struct EditorState {
     // first such draw (white_gen), whichever page is open by then.
     white_caches: bool,
     white_gen: u32,
+    // Custom layout (#493): the builder sheet (the Paper sheet's Custom layout... tile), the tile's preview and what
+    // it was drawn from (layout_prev_k: lyt_key mixed with the tile's size), and lyt_page_key of the page s.paper
+    // was drawn for (0 for a page on no layout: page_paper draws s.paper again when the open page's differs).
+    lyb: LayoutBuild,
+    layout_prev: Canvas,
+    layout_prev_k: u64,
+    paper_lk: u64,
 }
 
 // (The C's S, a->ed.)
@@ -1787,12 +1796,14 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     if name=="map.current" {return mapview_node_point(&s.map,&s.open_pid().to_string());}
     if let Some(n)=name.strip_prefix("map."){return mapview_control_point(&s.map,n);}
     if name.starts_with("music."){return musicbuild_control_point(&s.mb,name);}
+    // Custom layout (#493): the builder's controls (layout.done, layout.cancel, ...: layoutbuild_point's names)
+    if name.starts_with("layout.") {return s.lyb.open.then(||layoutbuild_point(&s.lyb,name)).flatten();}
     // The Paper sheet's tiles and buttons: paper.<kind number>, paper.custom, paper.more, paper.photos,
     // paper.cancel (only while it shows: its Cancel is among the hits).
     if let Some(n)=name.strip_prefix("paper.") {
         if !s.modal_hits.h.iter().any(|h|h.id==P_PICK_CANCEL) {return None;}
         let (id,arg)=match n {"custom"=>(P_PICK_CUSTOM,None),"more"=>(P_PICK_MORE,None),"photos"=>(P_PICK_PHOTOS,None),
-            "cancel"=>(P_PICK_CANCEL,None),k=>(P_PICK_PAPER,Some(k.parse::<i32>().ok()?))};
+            "cancel"=>(P_PICK_CANCEL,None),"layout"=>(P_PICK_LAYOUT,None),k=>(P_PICK_PAPER,Some(k.parse::<i32>().ok()?))}; // Custom layout (#493): paper.layout
         return s.modal_hits.h.iter().find(|h|h.id==id&&arg.is_none_or(|v|h.arg==v)).map(|h|((h.r.x+h.r.w/2) as f32,(h.r.y+h.r.h/2) as f32));
     }
     if let Some(n)=name.strip_prefix("pages."){return pagesview_control_point(&s.pv,n);}
@@ -1977,6 +1988,49 @@ fn paper_preview(s: &mut EditorState, dpi: f32, k: PaperKind) -> Option<&Canvas>
     }
 }
 
+/// Custom layout (#493): the Custom layout... tile's layout in the editor's Paper sheet: the open page's (with its
+/// bindings) when it is on one, else the last one used, else the preset "Daily".
+fn layout_tile_source(page: Option<&Page>) -> Option<(std::sync::Arc<LytDoc>, LytVars)> {
+    page.and_then(lyt_of_page)
+        .or_else(|| lyt_last_get().map(|d| (std::sync::Arc::new(d), LytVars::default())))
+        .or_else(|| lyt_preset("daily").map(|d| (std::sync::Arc::new(d), LytVars::default())))
+}
+
+/// Custom layout (#493): a layout's picture for a paper picker's tile (the editor's Paper sheet, New notebook): doc
+/// on a page_w x page_h page, drawn by lyt_preview into `prev` at the largest size of the page's proportions that
+/// fits `fit` (no page-size canvas), and kept while the layout, its bindings and the sizes stay the same (`prev_k`,
+/// lyt_key mixed with them). False when there is no memory for it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_prev_draw(prev: &mut Canvas, prev_k: &mut u64, doc: &LytDoc, vars: &LytVars, page_w: i32, page_h: i32, dpi: f32, fit: (i32, i32)) -> bool {
+    if page_w <= 0 || page_h <= 0 || fit.0 <= 0 || fit.1 <= 0 {
+        return false;
+    }
+    let (w, h) = if fit.0 as i64 * page_h as i64 <= fit.1 as i64 * page_w as i64 {
+        (fit.0, (fit.0 as i64 * page_h as i64 / page_w as i64).max(1) as i32)
+    } else {
+        ((fit.1 as i64 * page_w as i64 / page_h as i64).max(1) as i32, fit.1)
+    };
+    // (FNV-1a 64 over the layout's key, its bindings and the four sizes; never 0, which is "none drawn")
+    let mut k = lyt_key(doc) ^ 0xcbf2_9ce4_8422_2325;
+    let sizes = [w, h, page_w, page_h].map(|v| v as u32 as u64);
+    for v in lyt_vars_write(vars).bytes().map(u64::from).chain(sizes) {
+        k = (k ^ v).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let k = k.max(1);
+    if !prev.px.is_empty() && *prev_k == k && prev.w == w && prev.h == h {
+        return true;
+    }
+    canvas_free(prev);
+    *prev_k = 0;
+    if canvas_init(prev, w, h) != 0 {
+        return false;
+    }
+    // (a layout its drawing refuses is white, as on its page)
+    lyt_preview(doc, vars, page_w, page_h, dpi, prev);
+    *prev_k = k;
+    true
+}
+
 fn draw_paper_sheet(a: &mut App) {
     let mut g = PaperGrid::default();
     let paper_rect = paper_sheet_rect(a, &mut g);
@@ -1993,11 +2047,18 @@ fn draw_paper_sheet(a: &mut App) {
     let page_k = s.open_page().map(|p| p.paper);
     let page_custom = page_k.is_some_and(|k| paper_is_known(k) && paper_is_custom(k));
     let page_picture = page_k.is_some_and(paper_is_image);
+    // Custom layout (#493): the tile left of Custom music, selected while the page is on a layout
+    let page_layout = page_k.is_some_and(paper_is_layout);
+    let layout_src = layout_tile_source(s.open_page());
+    let (pgw, pgh) = (s.pgw, s.pgh);
     for i in 0..PAPER_SHEET_EDITOR_TILES {
         // The last tile: Custom music shows this page's layout, or the last one built (also for a
         // newer layout this build cannot draw, which is then not selected either).
-        let custom = i == PICKER_PAPERS;
-        let k = if custom {
+        let custom = i == PICKER_PAPERS + 1; // Custom layout (#493): Custom music moved right one
+        let layout = i == PICKER_PAPERS;
+        let k = if layout {
+            if page_layout { page_k.unwrap() } else { PAPER_BLANK }
+        } else if custom {
             if page_custom {
                 page_k.unwrap()
             } else {
@@ -2013,10 +2074,17 @@ fn draw_paper_sheet(a: &mut App) {
             h: g.th,
         };
         canvas_fill(c, tr_, 255);
-        if let Some(pv) = paper_preview(s, dpi, k) {
+        if layout {
+            // Custom layout (#493): its layout drawn at the tile's size
+            if let Some((doc, vars)) = layout_src.as_ref() {
+                if layout_prev_draw(&mut s.layout_prev, &mut s.layout_prev_k, doc, vars, pgw, pgh, dpi, (tr_.w, tr_.h)) {
+                    canvas_blit_fit(c, &s.layout_prev, tr_);
+                }
+            }
+        } else if let Some(pv) = paper_preview(s, dpi, k) {
             canvas_blit_fit(c, pv, tr_);
         }
-        let sel = if custom { page_custom } else { page_k == Some(k) };
+        let sel = if layout { page_layout } else if custom { page_custom } else { page_k == Some(k) };
         ui_frame(
             c,
             rect_inflate(tr_, if sel { ui_px(10.0) } else { 0 }),
@@ -2025,14 +2093,14 @@ fn draw_paper_sheet(a: &mut App) {
             false,
             if sel { ui_px(9.0) } else { ui_px(3.0) },
         );
-        // (Custom music... as in New notebook, which says its room.)
-        let label = if custom { tr("Custom music...") } else { paper_label(k) };
+        // (Custom music... and Custom layout... as in New notebook, which says their room.)
+        let label = if layout { tr("Custom layout...") } else if custom { tr("Custom music...") } else { paper_label(k) };
         paper_tile_label(c, tr_, gap_, label, sel);
         hits_add(
             &mut s.modal_hits,
             Rect { x: tr_.x, y: tr_.y, w: g.tw, h: g.th + ui_px(90.0) ,
             },
-            if custom { P_PICK_CUSTOM } else { P_PICK_PAPER },
+            if layout { P_PICK_LAYOUT } else if custom { P_PICK_CUSTOM } else { P_PICK_PAPER },
             k.0 as i32,
         );
     }
@@ -2486,18 +2554,22 @@ fn touch_context(a: &App) {
     }
     let Some(s) = a.ed.as_deref() else { return };
     let pans = s.open && !sheet_open(s);
-    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open;
+    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open
+        || layoutbuild_keyboard_area(&s.lyb).is_some(); // Custom layout (#493): the builder's own keyboard
     // The pen's hand rests on the page alone: nothing over it, and never on its panel or the strip.
     let ink = pans && a.scr == ScreenId::Editor && !keyboard_open && matches!(s.lm.state, LmState::Off | LmState::Armed | LmState::Lasso);
     let strip = if matches!(s.lm.state, LmState::Armed | LmState::Lasso) { s.lm.strip } else { RECT_EMPTY };
     let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
+    // Custom layout (#493): the builder's keyboard's keys
+    let keys = if rect_is_empty(keys) { layoutbuild_keyboard_area(&s.lyb).unwrap_or(RECT_EMPTY) } else { keys };
     input_touch_context(TgView {
         scrolls_v: pans && (a.h - status_reserved(a)) as f32 / s.zoom < s.pgh as f32 - 0.5,
         scrolls_h: pans && a.w as f32 / s.zoom < s.pgw as f32 - 0.5,
         zoom_ok: a.settings.pinch_zoom
             && !s.map_kb.open
             && !s.add_kb.open
-            && !(s.paper_open || s.mb.open || s.ts.open || s.stk.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open),
+            && !(s.paper_open || s.mb.open || s.ts.open || s.stk.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open
+                || s.lyb.open), // Custom layout (#493)
         gestures_on: a.settings.gestures,
         record: false,
         keyboard_open,
@@ -2694,15 +2766,19 @@ fn peek_paper(s: &EditorState, slot: usize) -> Option<PaperKind> {
         return None;
     }
     let pid = s.peek.pid;
-    let k = s.hist.iter().find(|h| h.page_id == pid).and_then(|h| h.page.as_deref()).or(e.page.as_deref())?.paper;
-    (s.open_page()?.paper == k).then_some(k)
+    let p = s.hist.iter().find(|h| h.page_id == pid).and_then(|h| h.page.as_deref()).or(e.page.as_deref())?;
+    let k = p.paper;
+    // Custom layout (#493): pages on one layout value share their paper only with the same chunk (a planner's day
+    // pages print their own dates)
+    (s.open_page()?.paper == k && lyt_page_key(p) == s.open_page().map_or(0, lyt_page_key)).then_some(k)
 }
 
 // The open page's paper alone (s.paper, page_paper), paper k, current for the view: made here when it is not,
 // unless a stroke is being drawn (an erase stroke's brush holds it). The first such frame of a paper or a page
 // size draws a page of paper (10-40 ms on the Kindle). Some(k) when it is current.
 fn rules_paper(s: &mut EditorState, k: PaperKind, dpi: f32) -> Option<PaperKind> {
-    let current = |s: &EditorState| s.paper.px.is_some() && s.paper.w == s.pgw && s.paper.h == s.pgh && s.paper_k == k && !s.paper_stale;
+    let current = |s: &EditorState| s.paper.px.is_some() && s.paper.w == s.pgw && s.paper.h == s.pgh && s.paper_k == k && !s.paper_stale
+        && s.paper_lk == s.open_page().map_or(0, lyt_page_key); // Custom layout (#493): as page_paper's
     if !current(s) && (s.cur.is_some() || !page_paper(s, dpi) || !current(s)) {
         return None;
     }
@@ -4629,6 +4705,14 @@ fn draw_menus(a: &mut App, r: Rect) {
     if s.mb.open && rect_overlaps(r, s.mb.rect) {
         with_modal(a, |s| &mut s.mb, musicbuild_draw);
     }
+    // Custom layout (#493): the builder, over the page (its keyboard over it too, and the toasts above that)
+    let s = ed_ref(a);
+    if s.lyb.open && (rect_overlaps(r, s.lyb.rect) || layoutbuild_keyboard_area(&s.lyb).is_some_and(|k| rect_overlaps(r, k))) {
+        with_modal(a, |s| &mut s.lyb, layoutbuild_draw);
+    }
+    if let Some(k) = layoutbuild_keyboard_area(&ed_ref(a).lyb).filter(|_| ed_ref(a).lyb.open) {
+        a.toast_floor = k.y;
+    }
     let s = ed_ref(a);
     if s.tools_open && rect_overlaps(r, s.tools_rect) {
         draw_tools(a);
@@ -5914,7 +5998,11 @@ fn page_paper(s: &mut EditorState, dpi: f32) -> bool {
     }
     let fresh = s.paper.px.is_none();
     let k = s.open_page().unwrap().paper;
-    if fresh || s.paper_k != k || s.paper_stale {
+    // Custom layout (#493): a layout page's paper is its chunk's too (its layout and bindings: a planner's day pages
+    // share one value, never one key), so s.paper is drawn again when the page's key is not the one it was drawn for
+    // (0 for every page on no layout: nothing changes for them)
+    let lk = lyt_page_key(s.open_page().unwrap());
+    if fresh || s.paper_k != k || s.paper_stale || s.paper_lk != lk {
         // (Held shared, where the C draws in place: no stroke is drawing toward it now, and the
         // last one's brush lets go of it, as it is begun afresh for the next. Its pixels are drawn
         // again where they are, as the C's are, when nothing else holds them: a page-size canvas
@@ -5937,6 +6025,7 @@ fn page_paper(s: &mut EditorState, dpi: f32) -> bool {
             }
         }
         s.paper_k = k;
+        s.paper_lk = lk; // Custom layout (#493)
         s.paper_stale = false;
         bgimage_take_missing();
         let whole = Rect { x: 0, y: 0, w: c.w, h: c.h ,
@@ -7226,6 +7315,7 @@ fn sheet_open(s: &EditorState) -> bool {
         || s.card.open
         || s.qs.open
         || s.stn.kb.open
+        || s.lyb.open // Custom layout (#493)
 }
 
 /// Whether the pen's next contact is no ink: the Links bar is up (a tap on it, or outside it, which closes or
@@ -9673,6 +9763,7 @@ fn lm_check_menus(a: &mut App) {
                 || s.lb.open
                 || (s.find.open && s.find.mode != FindMode::Pick)
                 || (s.pv.open && !s.pv.picking)
+                || s.lyb.open // Custom layout (#493)
         }
     };
     if other {
@@ -12387,7 +12478,8 @@ fn front_menu(s: &EditorState) -> i32 {
     if s.tools_open {
         return SHORTCUT_TOOL_PICKER;
     }
-    if s.mb.open || s.ts.open || s.paper_open {
+    if s.mb.open || s.ts.open || s.paper_open || s.lyb.open {
+        // Custom layout (#493): the builder is the Paper sheet's too
         return SHORTCUT_PAPER;
     }
     if s.dm.open {
@@ -12473,6 +12565,13 @@ fn close_front(a: &mut App, draw: bool) {
     if s.mb.open {
         r = rect_union(r, s.mb.rect);
     }
+    // Custom layout (#493): the builder and its keyboard (its work stays in its draft)
+    if s.lyb.open {
+        r = rect_union(r, s.lyb.rect);
+        if let Some(k) = layoutbuild_keyboard_area(&s.lyb) {
+            r = rect_union(r, k);
+        }
+    }
     close_sheets(a);
     if !draw {
         return;
@@ -12532,6 +12631,8 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
         return None;
     }
     [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
+        // Custom layout (#493): the builder's keyboard (a name, a caption, a heading's text)
+        .or_else(|| s.lyb.open.then(|| layoutbuild_keyboard_area(&s.lyb)).flatten().filter(|r| !rect_is_empty(*r)))
 }
 
 /// Where a key pressed on the notebook acts (actions.rs app_place): its Graph, its Pages view, else the page.
@@ -12742,6 +12843,21 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         }
         let k = &ed_ref(a).stk;
         if k.asking || k.kb.open {
+            return false;
+        }
+    }
+    // Custom layout (#493): the builder's Back (Close menu, Back, Go back and its own menu's key, Paper) goes back one
+    // layer of it: its keyboard, a list over it, the question whether to discard its changes, then the sheet (Back
+    // with nothing of its own to take back closes it). With its keyboard up nothing else acts.
+    if ed_ref(a).lyb.open {
+        if matches!(action, SHORTCUT_CLOSE_MENU | SHORTCUT_GO_BACK | SHORTCUT_BACK | SHORTCUT_PAPER) {
+            let mut d = RECT_EMPTY;
+            let r = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_back(b, a, &mut d));
+            let r = if r == LytBuildResult::None && ed_ref(a).lyb.open { LytBuildResult::Cancel } else { r };
+            layout_result(a, r, d);
+            return true;
+        }
+        if layoutbuild_keyboard_area(&ed_ref(a).lyb).is_some() {
             return false;
         }
     }
@@ -13259,6 +13375,183 @@ fn apply_paper(a: &mut App, k: PaperKind) {
     ed(a).last_up = now_ms(); // (the idle save 2 s after the drawing, seconds on a dense page, as before)
 }
 
+// ---- Custom layout (#493): the builder over the page, and a layout applied ----
+
+/// Custom layout (#493): what the builder asked after a contact, Back or its tick (d: where it drew): its drawing
+/// shown (a drag's with a Fast refresh), or the sheet closed, and on Use layout its layout put on the page (and, when
+/// the owner chose it, on every page that was on the same layout).
+fn layout_result(a: &mut App, r: LytBuildResult, d: Rect) {
+    match r {
+        LytBuildResult::Done => {
+            // (what the sheet made, read before it closes)
+            let s = ed(a);
+            let made = layoutbuild_result(&s.lyb);
+            let all = layoutbuild_apply_all(&s.lyb);
+            layout_close(a, d);
+            if let Some((doc, vars)) = made {
+                apply_layout(a, &doc, vars.as_ref(), all);
+            }
+        }
+        LytBuildResult::Cancel => layout_close(a, d),
+        LytBuildResult::Fast if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Fast),
+        // (Planner... is New notebook's alone)
+        LytBuildResult::Redraw | LytBuildResult::None | LytBuildResult::Planner if !rect_is_empty(d) => {
+            app_invalidate(a, d, RefreshMode::Ui)
+        }
+        _ => {}
+    }
+    touch_context(a);
+}
+
+/// Custom layout (#493): the builder closed, the page under it (and under its keyboard) drawn again.
+fn layout_close(a: &mut App, d: Rect) {
+    let s = ed(a);
+    let mut r = rect_union(d, s.lyb.rect);
+    if let Some(k) = layoutbuild_keyboard_area(&s.lyb) {
+        r = rect_union(r, k);
+    }
+    layoutbuild_close(&mut s.lyb);
+    compose(a, r);
+    app_invalidate(a, r, RefreshMode::Ui);
+}
+
+/// Custom layout (#493): `doc` becomes the open page's paper (its notebook's layout file, content-keyed, and the
+/// page's chunk), one undo step; with `vars` (Date this page) the page's bindings too. A page that was on a layout
+/// keeps its role (a planner's day page stays fixed), any other repeats it. With `all`, every other page that was
+/// on the page's layout takes it too (not undoable: the sheet said so before), each held in memory and written as
+/// it is in memory, so the next save of one can never write the old layout back; read-only and heavy pages are left
+/// as they are. In a planner the changed pages' tabs are made again from their new layout (planner_relink).
+fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
+    if refuse_readonly(a) {
+        return;
+    }
+    let s = ed(a);
+    let Some(id) = lyt_claim(s.nb.id.as_str(), doc) else {
+        app_toast(a, tr("Couldn't save page. Is the storage full?"), 5000);
+        return;
+    };
+    let p = s.open_page().unwrap();
+    let (old, before) = (p.paper, lyt_page_key(p));
+    let role = if paper_is_layout(old) { paper_layout_role(old) } else { LYT_ROLE_REPEAT };
+    let new = paper_layout(role, id);
+    let kept = (p.paper, p.tail.clone());
+    let p = s.open_page_mut().unwrap();
+    if !lyt_page_set(p, id, role, doc, vars) {
+        // (a chunk past its cap: the page as it was)
+        (p.paper, p.tail) = kept;
+        app_toast(a, tr("Couldn't save page. Is the storage full?"), 5000);
+        return;
+    }
+    let changed = lyt_page_key(s.open_page().unwrap()) != before;
+    if changed {
+        if let Some(hi) = s.cur_hist() {
+            history_push_paper(&mut s.hist[hi].h, old, new);
+        }
+        mark_changed(s); // (before it is drawn: page_is_its_file)
+        render_page_full(a);
+        compose_all(a, RefreshMode::Full);
+        ed(a).last_up = now_ms();
+    }
+    lyt_last_set(doc);
+    let shared = std::sync::Arc::new(doc.clone());
+    let s = ed(a);
+    let open_vars = s.open_page().and_then(lyt_of_page).map(|(_, v)| v).or_else(|| vars.cloned()).unwrap_or_default();
+    let mut pages = vec![(s.open_pid(), shared.clone(), open_vars)];
+    if all && paper_is_layout(old) {
+        let (others, failed) = layout_apply_others(a, paper_layout_id(old), id, doc, &shared, &mut pages);
+        let n = others + changed as usize;
+        if failed {
+            app_toast(a, tr("Couldn't save page. Is the storage full?"), 5000);
+        } else {
+            let mut msg = String::new();
+            // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines) after Use layout on the Custom
+            // layout sheet, when the owner chose to change every page that was on the same layout; %d is how many
+            // pages were changed (pages made by a newer version are left as they are and not counted).
+            csnprintf!(&mut msg, 160, ng_("Changed %d page", "Changed %d pages", n as i64), n as i32);
+            app_toast(a, &msg, 3000);
+        }
+    }
+    let s = ed(a);
+    if (changed || pages.len() > 1) && planner_is_planner(s.nb.id.as_str()) {
+        // (a planner: the changed pages' tabs and links follow their layout; then the links as at the open)
+        if planner_relink(&s.nb, &pages) < 0 {
+            qlog!("editor: %s: the planner's links could not be made again", s.nb.id.as_str());
+        }
+        s.dl = doclinks_load(s.nb.id.as_str());
+        doclinks_prune(&mut s.dl, &s.nb);
+        s.boxes.stale = true;
+        compose_all(a, RefreshMode::Ui);
+    }
+}
+
+/// Custom layout (#493): All pages with this layout: every page of the notebook but the open one whose paper is
+/// layout `old` takes layout `id` (doc), its bindings kept. A page held in memory (visited this session) is changed
+/// there and that page is written; any other is read, changed, written and dropped; read-only and heavy pages are
+/// left as they are. Work is pumped between pages. Each changed page joins `pages` (its id, the layout and its
+/// bindings, for planner_relink). The open page's file is written first. How many pages were changed (a page already
+/// on it as it is, unchanged, is not written), and whether a write failed (that page is left as it was, in memory and
+/// on disk).
+fn layout_apply_others(
+    a: &mut App,
+    old: u32,
+    id: u32,
+    doc: &LytDoc,
+    shared: &std::sync::Arc<LytDoc>,
+    pages: &mut Vec<(u32, std::sync::Arc<LytDoc>, LytVars)>,
+) -> (usize, bool) {
+    if !save_page(a) {
+        return (0, true);
+    }
+    let s = ed(a);
+    let open = s.open_pid();
+    let pids = lyt_pages_using(&s.nb, old);
+    let mut failed = false;
+    let mut saved = Vec::new();
+    for pid in pids {
+        if pid == open {
+            continue;
+        }
+        work_pump();
+        let s = ed(a);
+        let Some(index) = s.nb.page_ids.iter().position(|&p| p == pid).map(|i| i as i32) else { continue };
+        let held = s.hist.iter().position(|h| h.page_id == pid && h.page.is_some());
+        let mut loaded = None;
+        if held.is_none() && (s.load_page(index, &mut loaded) != 0 || loaded.is_none()) {
+            continue;
+        }
+        let nb = &s.nb;
+        let p: &mut Page = match held {
+            Some(e) => s.hist[e].page.as_deref_mut().unwrap(),
+            None => loaded.as_deref_mut().unwrap(),
+        };
+        if p.readonly || p.heavy || !paper_is_layout(p.paper) {
+            continue;
+        }
+        let (kept, before) = ((p.paper, p.tail.clone()), lyt_page_key(p));
+        let role = paper_layout_role(p.paper);
+        let set = lyt_page_set(p, id, role, doc, None);
+        if set && lyt_page_key(p) == before {
+            continue;
+        }
+        if !set || store_save_page(nb, index, p) != 0 {
+            // (memory and disk stay one page: the one they were)
+            (p.paper, p.tail) = kept;
+            failed = true;
+            continue;
+        }
+        let vars = lyt_of_page(p).map(|(_, v)| v).unwrap_or_default();
+        pages.push((pid, shared.clone(), vars));
+        saved.push(pid);
+    }
+    let s = ed(a);
+    cache_free(s); // (the Links bar's peeks of them)
+    s.paper_stale = true;
+    for &pid in &saved {
+        pagesview_page_saved(&mut s.pv, pid);
+    }
+    (saved.len(), failed)
+}
+
 // A template picked on the Templates sheet becomes this page's paper, as any paper does (one undo
 // step): template_install gives its paper value at once, and the page draws white until the
 // background job has made its picture for this notebook (editor_tick then draws it). One that
@@ -13488,6 +13781,23 @@ fn modal_act(a: &mut App, h: Hit) {
         app_invalidate(a, r, RefreshMode::Ui);
         return;
     }
+    if h.id == P_PICK_LAYOUT {
+        // Custom layout (#493): the builder in the Paper sheet's place, starting from the page's layout (None: its
+        // draft, else the last one used, else "Daily"), for the notebook's page size; `others` is how many other
+        // pages are on that layout (Use layout then asks This page or All pages).
+        compose(a, sheet);
+        let s = ed(a);
+        let (pgw, pgh) = (s.pgw, s.pgh);
+        let start = s.open_page().and_then(lyt_of_page).map(|(d, _)| (*d).clone());
+        // (read from the page files' first bytes: the open page's own may not be written yet, so it is left out by id)
+        let pid = s.open_pid();
+        let others = if paper_is_layout(paper) { lyt_pages_using(&s.nb, paper_layout_id(paper)).iter().filter(|&&p| p != pid).count() as i32 } else { 0 };
+        with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_open(b, a, start, pgw, pgh, false, others));
+        let r = rect_union(sheet, with_modal(a, |s| &mut s.lyb, layoutbuild_draw));
+        app_invalidate(a, r, RefreshMode::Ui);
+        touch_context(a);
+        return;
+    }
     compose(a, sheet);
     app_invalidate(a, sheet, RefreshMode::Ui);
 }
@@ -13648,6 +13958,9 @@ pub fn editor_free(a: &mut App) {
     musicbuild_free(&mut s.mb);
     tplsheet_close(&mut s.ts);
     stickersheet_close(&mut s.stk);
+    // Custom layout (#493)
+    layoutbuild_close(&mut s.lyb);
+    canvas_free(&mut s.layout_prev);
     a.ed = None;
 }
 
@@ -13679,6 +13992,7 @@ fn close_sheets(a: &mut App) {
     stickersheet_close(&mut s.stk);
     pixel_close(&mut s.pix);
     s.stn = StickerNaming::default();
+    layoutbuild_close(&mut s.lyb); // Custom layout (#493): its work stays in its draft
 }
 
 /// Opens Settings over the notebook, saving the page first (the quick settings panel's Settings
@@ -13897,7 +14211,9 @@ fn pinch(a: &mut App, ev: &InEvent) {
         // legacy one's, with the zoom setting). Regrab sends value 1 (zoom) or 2 (pan).
         let classified = ev.value != 0;
         // (The bar does not pan or zoom the page behind it.)
-        if s.owner != Owner::None || s.paper_open || s.mb.open || s.ts.open || s.stk.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open || (!classified && !pinch_zoom) {
+        if s.owner != Owner::None || s.paper_open || s.mb.open || s.ts.open || s.stk.open || s.lb.open || s.find.open || s.lt.open || s.card.open || s.qs.open || (!classified && !pinch_zoom)
+            || s.lyb.open // Custom layout (#493)
+        {
             return;
         }
         let regrab = s.pinching;
@@ -14076,6 +14392,7 @@ fn corner_sheet_open(s: &EditorState) -> bool {
         || s.stk.open
         || s.lb.open
         || (s.find.open && s.find.mode != FindMode::Pick)
+        || s.lyb.open // Custom layout (#493)
 }
 
 /// Whether a keyboard the card, New page... or Find PICK opened, or the toolbar's count pad, lies over the clock
@@ -14154,6 +14471,7 @@ fn fs_can_arm(a: &App, in_links_bar: bool) -> bool {
     }
     if s.pv.open || s.tools_open || s.widgets_open || s.mb.open || s.dm.open || s.paper_open || s.ts.open || s.stk.open || s.find.open || s.lt.open || s.card.open || s.qs.open
         || s.lm.state != LmState::Off || s.pv.kb.open || s.find.kb.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open
+        || s.lyb.open // Custom layout (#493)
     {
         return false;
     }
@@ -14649,6 +14967,7 @@ pub fn editor_event(a: &mut App, ev: &InEvent) {
 /// a keyboard of the Pages view, Find, New page..., the long-press card or the count pad being typed on.
 fn gestures_refused(s: &EditorState) -> bool {
     !s.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open
+        || layoutbuild_keyboard_area(&s.lyb).is_some() // Custom layout (#493): the builder's keyboard
 }
 
 fn editor_gesture(a: &mut App, ev: &InEvent) {
@@ -15042,6 +15361,15 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             let mut d = RECT_EMPTY;
             with_modal(a, |s| &mut s.mb, |mb, a| musicbuild_pointer(mb, a, 0, ev.x, ev.y, ev.t_ms, &mut d),
             );
+            return;
+        }
+        // Custom layout (#493): the builder takes every contact while it is up, pen and finger (it tells them
+        // apart: the pen cuts, a finger selects and drags), on it or outside it (where it does nothing)
+        if s.lyb.open {
+            s.owner = Owner::Build;
+            let mut d = RECT_EMPTY;
+            let r = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_pointer(b, a, 0, ev, &mut d));
+            layout_result(a, r, d);
             return;
         }
         if s.dm.open {
@@ -15438,6 +15766,15 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
                 return;
             }
             tools_tap(a);
+        }
+        // Custom layout (#493): the builder's contact (the Owner the Custom music sheet's is too)
+        Owner::Build if s.lyb.open => {
+            let mut d = RECT_EMPTY;
+            let r = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_pointer(b, a, ph, ev, &mut d));
+            if ph == 2 {
+                ed(a).owner = Owner::None;
+            }
+            layout_result(a, r, d);
         }
         Owner::Build => {
             let mut d = RECT_EMPTY;
@@ -15865,6 +16202,15 @@ pub fn editor_tick(a: &mut App, now: u32) {
         app_keyboard_tick(a, &mut kb, now);
         ed(a).stk.kb = kb;
     }
+    // Custom layout (#493): the builder's tick (a finger held, its draft kept, its keyboard's repeats and pauses)
+    let s = ed(a);
+    if s.open && s.lyb.open {
+        let mut d = RECT_EMPTY;
+        let drawn = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_tick(b, a, now, &mut d));
+        if drawn && !rect_is_empty(d) {
+            app_invalidate(a, d, RefreshMode::Ui);
+        }
+    }
     if ed(a).open {
         with_pv(a, |pv, a, nb, nav| pagesview_tick(pv, a, nb, nav, now));
     }
@@ -16152,6 +16498,19 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         return 0;
     }
     if key=="pages.screen" {let pv=&ed_ref(a).pv;csnprintf!(out,cap,"%d",if !pv.open {0} else if pv.index_tab {pv.index_screen+1} else {pv.screen+1});return 0;}
+    // Custom layout (#493): the builder's own keyboard while it is up: its title, what the field holds, or that with its
+    // caret drawn in (as the other keyboards' below)
+    if matches!(key, "keyboard" | "text" | "caret") && a.ed.as_deref().is_some_and(|s| s.open && s.lyb.open) {
+        if let Some(kb) = layoutbuild_keyboard(&mut ed(a).lyb).filter(|kb| kb.open) {
+            let shown = match key {
+                "keyboard" => kb.title.as_str().to_string(),
+                "text" => kb.text.as_str().to_string(),
+                _ => keyboard_caret_probe(kb),
+            };
+            csnprintf!(out, cap, "%s", &shown);
+            return 0;
+        }
+    }
     // Where `tap panel NAME` taps, "X Y" (empty for none): a script holds the toolbar's + there (editor.at.next).
     if let Some(name)=key.strip_prefix("at.") {
         out.clear();
@@ -16842,6 +17201,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             "tools"
         } else if s.mb.open {
             "music"
+        } else if s.lyb.open {
+            "layout" // Custom layout (#493): the builder
         } else if s.dm.open {
             "display"
         } else if s.ts.open {
@@ -17035,6 +17396,8 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             csnprintf!(out, cap, "none");
         } else if paper_is_custom(s.open_page().unwrap().paper) {
             csnprintf!(out, cap, "custom");
+        } else if paper_is_layout(s.open_page().unwrap().paper) {
+            csnprintf!(out, cap, "layout"); // Custom layout (#493)
         } else {
             csnprintf!(out, cap, "%d", s.open_page().unwrap().paper.0 as i32);
         }
@@ -17143,6 +17506,26 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             let decoded = has_page && music_decode(s.open_page().unwrap().paper, &mut m);
             app_probe_music(if decoded { Some(&m) } else { None }, out, cap);
         }
+    } else if key == "layout" {
+        // Custom layout (#493): the builder's layout while it is open (its recipe, lyt_recipe), else the page's,
+        // empty for none.
+        let v = if s.lyb.open {
+            layoutbuild_probe(&s.lyb, "recipe").unwrap_or_default()
+        } else if has_page {
+            lyt_of_page(s.open_page().unwrap()).map_or(String::new(), |(d, _)| lyt_recipe(&d))
+        } else {
+            String::new()
+        };
+        csnprintf!(out, cap, "%s", &v);
+    } else if let Some(k) = key.strip_prefix("layout_") {
+        // Custom layout (#493): the builder's own keys (sel, tab, name, dirty, cramped, keyboard, asking, undo,
+        // redo: layoutbuild_probe), empty while it is closed or for a key it has no value for.
+        let v = if s.lyb.open { layoutbuild_probe(&s.lyb, k).unwrap_or_default() } else { String::new() };
+        csnprintf!(out, cap, "%s", &v);
+    } else if key == "paper_lk" {
+        // Custom layout (#493): what the open page's paper alone (s.paper, what erase strokes restore toward) was last
+        // drawn for: its page's lyt_page_key in hex, 0 for a page on no layout.
+        csnprintf!(out, cap, "%s", &format!("{:x}", s.paper_lk));
     } else {
         return -1;
     }
@@ -17635,6 +18018,7 @@ mod tests {
             |s: &mut EditorState, on: bool| s.find.open = on,
             |s: &mut EditorState, on: bool| s.card.open = on,
             |s: &mut EditorState, on: bool| s.qs.open = on,
+            |s: &mut EditorState, on: bool| s.lyb.open = on, // Custom layout (#493)
         ] {
             open(ed(&mut a), true);
             assert_eq!(editor_live_panel(&a), panel);
@@ -22177,6 +22561,7 @@ mod tests {
             |s: &mut EditorState, on: bool| s.paper_open = on,
             |s: &mut EditorState, on: bool| s.lb.open = on,
             |s: &mut EditorState, on: bool| s.find.open = on,
+            |s: &mut EditorState, on: bool| s.lyb.open = on, // Custom layout (#493)
         ] {
             assert!(editor_page_in_front(&a));
             open(ed(&mut a), true);
@@ -24950,4 +25335,291 @@ fn back_to_graph(a: &mut App) -> bool {
 
 pub fn editor_settings_background(a:&mut App) {
     compose(a,Rect::new(0,0,a.w,a.h));
+}
+
+// ---- Custom layout (#493): the host's tests (the builder, the Paper sheet's tile, apply and apply-all) ----
+
+#[cfg(test)]
+mod layout_host_tests {
+    use super::*;
+
+    fn bare_app(w: i32, h: i32) -> App {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        i18n_set("en");
+        let mut a = App { w, h, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+        a.ed = Some(Box::default());
+        let s = ed(&mut a);
+        s.pgw = w;
+        s.pgh = h;
+        a
+    }
+
+    // A notebook of `pages` blank pages in a store of its own, open in the editor at its first page (the screen
+    // and the pages 1860 x 2480). With `doc`, every page is on that layout on disk before it is opened (its id: the
+    // last of the answer).
+    #[cfg(feature = "sim")]
+    fn open_app(tag: &str, pages: i32, doc: Option<&LytDoc>) -> (std::path::PathBuf, App, u32) {
+        let root = std::env::temp_dir().join(format!("grimoire-lyt-host-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Layouts", "", PAPER_BLANK, &mut nb), 0);
+        for i in 1..pages {
+            assert_eq!(store_add_page(&mut nb, i, PAPER_BLANK), 0);
+        }
+        let id = doc.map_or(0, |d| lyt_claim(nb.id.as_str(), d).unwrap());
+        if let Some(d) = doc {
+            for i in 0..pages {
+                let mut p = None;
+                assert_eq!(store_load_page(&nb, i, 1860, 2480, &mut p), 0);
+                let mut p = p.unwrap();
+                assert!(lyt_page_set(&mut p, id, LYT_ROLE_REPEAT, d, None));
+                assert_eq!(store_save_page(&nb, i, &p), 0);
+            }
+        }
+        let (mut w, mut h) = (0, 0);
+        crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        let mut a = bare_app(1860, 2480);
+        settings_default(&mut a.settings);
+        a.scr = ScreenId::Editor;
+        nav_init(&mut ed(&mut a).nav);
+        editor_open_notebook(&mut a, nb.id.as_str());
+        assert!(ed_ref(&a).open);
+        (root, a, id)
+    }
+
+    #[cfg(feature = "sim")]
+    fn tap(a: &mut App, (x, y): (f32, f32)) {
+        let t = now_ms();
+        editor_event(a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t, value: 1, ..Default::default() });
+        editor_event(a, &InEvent { type_: InType::TouchUp, x, y, t_ms: t + 60, ..Default::default() });
+    }
+
+    // The Paper sheet's tiles, in their order: (hit id, its arg, its rect).
+    fn paper_tiles(s: &EditorState) -> Vec<(i32, i32, Rect)> {
+        s.modal_hits.h.iter().filter(|h| matches!(h.id, P_PICK_PAPER | P_PICK_LAYOUT | P_PICK_CUSTOM)).map(|h| (h.id, h.arg, h.r)).collect()
+    }
+
+    // The owner's ask: the Custom layout tile sits left of Custom music, rounding the picker out to six by three. The
+    // fixed papers keep their order and places; then Custom layout... (row 3, column 5) and Custom music... (row 3,
+    // column 6), at 1404 x 1872 and 1860 x 2480, upright and sideways.
+    #[test]
+    fn the_paper_sheets_tiles_are_six_by_three_custom_layout_before_custom_music() {
+        for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860)] {
+            let mut a = bare_app(w, h);
+            a.scr = ScreenId::Editor;
+            ed(&mut a).open = true;
+            ed(&mut a).paper_open = true;
+            draw_paper_sheet(&mut a);
+            let t = paper_tiles(ed_ref(&a));
+            assert_eq!(t.len(), 18, "{w}x{h}");
+            for (i, &(id, arg, _)) in t.iter().enumerate().take(PICKER_PAPERS as usize) {
+                assert_eq!((id, arg), (P_PICK_PAPER, paper_at(i as i32).0 as i32), "{w}x{h}: tile {i}");
+            }
+            assert_eq!(t[16].0, P_PICK_LAYOUT, "{w}x{h}");
+            assert_eq!(t[17].0, P_PICK_CUSTOM, "{w}x{h}");
+            let mut xs: Vec<i32> = t.iter().map(|e| e.2.x).collect();
+            let mut ys: Vec<i32> = t.iter().map(|e| e.2.y).collect();
+            xs.sort_unstable();
+            xs.dedup();
+            ys.sort_unstable();
+            ys.dedup();
+            assert_eq!((xs.len(), ys.len()), (6, 3), "{w}x{h}: six columns, three rows");
+            for (i, e) in t.iter().enumerate() {
+                assert_eq!((e.2.x, e.2.y), (xs[i % 6], ys[i / 6]), "{w}x{h}: tile {i} at its row and column");
+            }
+            assert_eq!(editor_panel_point(&mut a, "paper.layout"), Some(((t[16].2.x + t[16].2.w / 2) as f32, (t[16].2.y + t[16].2.h / 2) as f32)));
+            canvas_free(&mut a.screen);
+        }
+    }
+
+    // The paper alone (s.paper, what the eraser restores toward) is drawn again for a page whose layout key differs
+    // from the one it was drawn for, though the paper value is the same (a planner's day pages share one value and
+    // differ in their chunk); a page on no layout keeps paper_lk 0 and is not drawn again for it.
+    #[test]
+    fn the_paper_cache_follows_the_pages_layout_key() {
+        let mut a = bare_app(600, 800);
+        let s = ed(&mut a);
+        s.nb.page_ids = vec![1, 2, 3];
+        let v = paper_layout(LYT_ROLE_FIXED, 7);
+        for (pid, tail) in [(1, Some(b"one".to_vec())), (2, Some(b"two".to_vec())), (3, None)] {
+            let e = s.entry_for(pid).unwrap();
+            let mut p = page_new(600, 800, PAPER_BLANK);
+            if let Some(t) = tail {
+                p.paper = v;
+                p.tail = t;
+            }
+            s.hist[e].page = Some(p);
+        }
+        let mark = |s: &mut EditorState| std::rc::Rc::get_mut(s.paper.px.as_mut().unwrap()).unwrap()[0] = 7;
+        let marked = |s: &EditorState| s.paper.px.as_ref().unwrap()[0] == 7;
+        let open = |s: &mut EditorState, i: i32| {
+            s.index = i;
+            s.page = Some(s.nb.page_ids[i as usize]);
+            assert!(page_paper(s, 300.0));
+        };
+        open(s, 0);
+        let k1 = lyt_page_key(s.open_page().unwrap());
+        assert!(k1 != 0 && s.paper_lk == k1);
+        mark(s);
+        open(s, 0);
+        assert!(marked(s), "the same page: not drawn again");
+        open(s, 1);
+        let k2 = lyt_page_key(s.open_page().unwrap());
+        assert!(k2 != 0 && k2 != k1 && s.paper_lk == k2);
+        assert!(!marked(s), "the same value, another key: drawn again");
+        assert_eq!(s.paper_k, v);
+        open(s, 2);
+        assert_eq!(s.paper_lk, 0);
+        mark(s);
+        open(s, 2);
+        assert!(marked(s), "a page on no layout: drawn once");
+        assert!(rules_paper(s, PAPER_BLANK, 300.0).is_some());
+    }
+
+    // The builder's keyboard up refuses gestures (as every other keyboard of the editor's). The stub builder has no
+    // keyboard: there this holds that the builder open without one refuses none.
+    #[test]
+    fn gestures_are_refused_while_the_builders_keyboard_is_up() {
+        let mut a = bare_app(1860, 2480);
+        ed(&mut a).open = true;
+        assert!(!gestures_refused(ed_ref(&a)));
+        with_modal(&mut a, |s| &mut s.lyb, |b, a| layoutbuild_open(b, a, None, 1860, 2480, false, 0));
+        let opened = layoutbuild_keyboard(&mut ed(&mut a).lyb).map(|kb| {
+            kb.open = true;
+            kb.area = Rect::new(0, 1500, 1860, 980);
+        });
+        let typing = layoutbuild_keyboard_area(&ed_ref(&a).lyb).is_some();
+        assert_eq!(gestures_refused(ed_ref(&a)), typing);
+        if opened.is_some() {
+            assert!(typing && gestures_refused(ed_ref(&a)));
+        }
+        layoutbuild_close(&mut ed(&mut a).lyb);
+        assert!(!gestures_refused(ed_ref(&a)));
+    }
+
+    // "Changed %d pages" holds 2000 pages on two lines of a toast at most, in every language and style, upright.
+    #[test]
+    fn the_changed_pages_toast_fits() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        let screen = Rect::new(0, 0, 1860, 2480);
+        for l in 0..i18n_language_count() {
+            i18n_set(i18n_language_code(l).unwrap());
+            for (th, fam) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)] {
+                ui_set_theme(th);
+                font_set_family(fam);
+                for n in [1, 2, 2000] {
+                    let mut msg = String::new();
+                    csnprintf!(&mut msg, 160, ng_("Changed %d page", "Changed %d pages", n as i64), n);
+                    let lines = font_wrap_lines(FontFace::Bold, ui_text_size(), &msg, ui_toast_room(screen), None);
+                    assert!((1..=2).contains(&lines), "{}: \"{msg}\" needs {lines} lines", i18n_current());
+                }
+            }
+        }
+        font_set_family(0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+    }
+
+    // The Paper sheet's Custom layout... tile opens the builder over the page (the sheet closes); the pen on it draws
+    // nothing; Use layout puts its layout on the page in one undo step, which undo takes back and redo puts back.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn the_tile_opens_the_builder_and_use_layout_is_one_undo_step() {
+        let (root, mut a, _) = open_app("tile", 1, None);
+        compose_all(&mut a, RefreshMode::Full);
+        open_menu(&mut a, SHORTCUT_PAPER);
+        assert!(ed_ref(&a).paper_open);
+        let at = editor_panel_point(&mut a, "paper.layout").expect("the tile");
+        tap(&mut a, at);
+        let s = ed_ref(&a);
+        assert!(s.lyb.open && !s.paper_open, "the builder in the Paper sheet's place");
+        let mut out = String::new();
+        editor_probe(&mut a, "modal", &mut out, 64);
+        assert_eq!(out, "layout");
+        // the pen across the page under it: no stroke
+        let t = now_ms();
+        let pen = |type_, x: f32, t_ms| InEvent { type_, x, y: 1200.0, pressure: 0.5, t_ms, ..Default::default() };
+        editor_event(&mut a, &pen(InType::PenDown, 600.0, t));
+        for i in 1..20 {
+            editor_event(&mut a, &pen(InType::PenMove, 600.0 + i as f32 * 20.0, t + i * 13));
+        }
+        editor_event(&mut a, &pen(InType::PenUp, 1000.0, t + 300));
+        assert!(ed_ref(&a).open_page().unwrap().strokes.is_empty(), "the pen drew on the page under the builder");
+        assert!(ed_ref(&a).lyb.open);
+        // Use layout
+        let done = editor_panel_point(&mut a, "layout.done").expect("Use layout");
+        tap(&mut a, done);
+        let s = ed_ref(&a);
+        assert!(!s.lyb.open);
+        let k = s.open_page().unwrap().paper;
+        assert!(paper_is_layout(k), "{k:?}");
+        assert_eq!(paper_layout_role(k), LYT_ROLE_REPEAT);
+        editor_probe(&mut a, "paper", &mut out, 64);
+        assert_eq!(out, "layout");
+        assert!(editor_shortcut(&mut a, SHORTCUT_UNDO));
+        assert_eq!(ed_ref(&a).open_page().unwrap().paper, PAPER_BLANK);
+        assert!(editor_shortcut(&mut a, SHORTCUT_REDO));
+        assert_eq!(ed_ref(&a).open_page().unwrap().paper, k);
+        // Back closes the builder (the stub has nothing of its own to take back)
+        open_menu(&mut a, SHORTCUT_PAPER);
+        let at = editor_panel_point(&mut a, "paper.layout").unwrap();
+        tap(&mut a, at);
+        assert!(ed_ref(&a).lyb.open);
+        assert!(editor_shortcut(&mut a, SHORTCUT_BACK));
+        assert!(!ed_ref(&a).lyb.open);
+        assert_eq!(ed_ref(&a).open_page().unwrap().paper, k, "Back changed nothing");
+        editor_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // All pages with this layout: pages visited (held in memory) and pages not, each changed in memory and on disk
+    // as one page, so a later save of one keeps the new layout; the toast counts them.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn all_pages_with_this_layout_change_in_memory_and_on_disk() {
+        let old = lyt_new("down");
+        let new = lyt_new("across");
+        let (root, mut a, oid) = open_app("all", 5, Some(&old));
+        let nid = lyt_claim(ed_ref(&a).nb.id.as_str(), &new).unwrap();
+        assert_ne!(oid, nid);
+        // the last page on another paper: left as it is
+        let s = ed(&mut a);
+        let last = s.nb.npages() - 1;
+        let mut p = None;
+        assert_eq!(s.load_page(last, &mut p), 0);
+        let mut p = p.unwrap();
+        p.paper = PAPER_GRID;
+        assert_eq!(store_save_page(&s.nb, last, &p), 0);
+        // pages 2 and 3 visited, then page 1 again
+        assert!(go_to_page(&mut a, 1));
+        assert!(go_to_page(&mut a, 2));
+        assert!(go_to_page(&mut a, 0));
+        let held = |a: &App, pid: u32| a.ed.as_deref().unwrap().hist.iter().find(|h| h.page_id == pid).and_then(|h| h.page.as_deref()).map(|p| p.paper);
+        let pids = ed_ref(&a).nb.page_ids.clone();
+        assert_eq!(held(&a, pids[1]), Some(paper_layout(LYT_ROLE_REPEAT, oid)));
+        apply_layout(&mut a, &new, None, true);
+        let want = paper_layout(LYT_ROLE_REPEAT, nid);
+        let s = ed_ref(&a);
+        assert_eq!(s.open_page().unwrap().paper, want);
+        assert_eq!(held(&a, pids[1]), Some(want), "page 2 in memory");
+        assert_eq!(held(&a, pids[2]), Some(want), "page 3 in memory");
+        let nb = ed_ref(&a).nb.clone();
+        for i in 0..4 {
+            assert_eq!(store_page_paper(&nb, i), want, "page {} on disk", i + 1);
+        }
+        assert_eq!(store_page_paper(&nb, 4), PAPER_GRID, "a page on another paper");
+        assert_eq!(a.toast.as_str(), "Changed 4 pages");
+        // page 2 shows it, and a save of it keeps it
+        assert!(go_to_page(&mut a, 1));
+        assert_eq!(ed_ref(&a).open_page().unwrap().paper, want);
+        mark_changed(ed(&mut a));
+        assert!(save_page(&mut a));
+        assert_eq!(store_page_paper(&ed_ref(&a).nb, 1), want);
+        editor_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
