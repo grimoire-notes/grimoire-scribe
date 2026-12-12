@@ -3,7 +3,7 @@
 //!
 //! - The banner: BANNER's 9 rows of 63 cells drawn as pixel cells (never font glyphs: the block characters are not in
 //!   the embedded font), a cell `min(24 px, width / 63)` wide and twice as tall, centred; then "G R I M A C S" in
-//!   bold, the four items (the label in bold padded to 30 columns, its keys in gray, the fixed face), the line with
+//!   bold, the three items (the label in bold padded to 30 columns, its keys in gray, the fixed face), the line with
 //!   the packages installed and the time Grimacs took to start, and the feather at the foot.
 //! - The layout is one function of the area (dash_layout), so drawing, taps and the fit test agree. Gaps shrink
 //!   before anything is cut; the whole is centred both ways.
@@ -14,7 +14,7 @@ use crate::appicon::IconImage;
 use crate::prelude::*;
 
 /// How many items the dashboard lists.
-pub const DASH_ITEMS: usize = 4;
+pub const DASH_ITEMS: usize = 3;
 /// The feather (md-feather), the footer's glyph.
 pub const FEATHER: u32 = 0xF06D3;
 /// The items' labels are padded to this many columns before their keys.
@@ -85,12 +85,9 @@ pub fn dash_item(i: usize) -> (&'static str, &'static str) {
         // TRANSLATORS: an item of Grimacs's start screen (the dashboard), in the fixed face, padded to 30 columns before
         // its keys: opens a notebook ("project"). Keep it under 30 characters.
         0 => (tr("Open project"), "C-x p p"),
-        // TRANSLATORS: an item of Grimacs's start screen: the list of every TODO heading (org-agenda is a command's
-        // name: keep it). Keep it under 30 characters.
-        1 => (tr("Open org-agenda"), "M-x org-agenda"),
         // TRANSLATORS: an item of Grimacs's start screen: go to a place bookmarked in a note. Keep it under 30
         // characters.
-        2 => (tr("Jump to bookmark"), "C-x r b"),
+        1 => (tr("Jump to bookmark"), "C-x r b"),
         // TRANSLATORS: an item of Grimacs's start screen: the notes and notebooks opened last. Keep it under 30
         // characters (31 fit, a key's room after it).
         _ => (tr("Recently opened files"), "M-x recentf"),
@@ -272,7 +269,7 @@ mod tests {
                     assert!(rect_contains_rect(f.body, *r), "{what}: {r:?} outside {:?}", f.body);
                 }
                 assert!(l.title.y >= l.banner.y + l.banner.h && l.items[0].y >= l.title.y + l.title.h, "{what}");
-                assert!(l.info.y >= l.items[3].y + l.items[3].h && l.footer.y >= l.info.y + l.info.h, "{what}");
+                assert!(l.info.y >= l.items[DASH_ITEMS - 1].y + l.items[DASH_ITEMS - 1].h && l.footer.y >= l.info.y + l.info.h, "{what}");
                 let px = dash_px();
                 for i in 0..DASH_ITEMS {
                     let (label, keys) = dash_item(i);

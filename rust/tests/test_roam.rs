@@ -872,7 +872,7 @@ fn candidates_are_ranked_and_an_empty_query_lists_them_all() {
 }
 
 #[test]
-fn the_backlinks_and_agenda_texts_are_their_goldens() {
+fn the_backlinks_texts_are_their_goldens() {
     let r = fixture_root("texts");
     assert!(roam_sync_now(30_000));
     let text = roam_backlinks_text(&id("B")).unwrap();
@@ -895,15 +895,6 @@ A file link [[file:20261201090000-waves.org::*Interference][Interference]].\nA w
     assert!(text.starts_with("Interference\n\nReflinks:\n\n"), "{text}");
     assert!(text.contains(&format!("[[id:{}][Optics]] (Top)\nSee https://example.org for light", id("C"))));
     assert_eq!(roam_backlinks_text("NOPE"), None);
-    let agenda = [
-        "Global list of TODO items of type: ALL",
-        "  Optics: [[file:20261201093000-optics.org::9][TODO Read about lenses]]  :reading:",
-        "  Optics: [[file:20261201093000-optics.org::10][NEXT Grind a mirror]]",
-        "  CRLF note: [[file:20261201100000-crlf_note.org::6][TODO Check line endings]]",
-        "  No id here: [[file:20261201101500-no_id.org::3][TODO A task in a file with no id]]",
-        "  Heading nodes: [[file:20261201103000-heading_nodes.org::15][TODO Write tests]]  :outline:work:",
-    ];
-    assert_eq!(roam_agenda_text(), agenda.map(|l| format!("{l}\n")).concat());
     let _ = std::fs::remove_dir_all(&r);
 }
 

@@ -1,10 +1,10 @@
 # settings: status_mode=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
-# Grimacs (#492): the start screen. Its four items, the selection moved by the arrows, j and k, C-n and C-p, and Tab
-# (round past either end); RET on "Recently opened files" opens recentf's minibuffer, C-g quits it; a tap on an item
-# does it; g draws it again; q shows the last buffer (none: it stays); C-c d comes back to it; the feather says the
-# version; plain keys type nothing on it.
+# Grimacs (#492): the start screen. Its three items (no agenda: DESIGN 8's fourth cut), the selection moved by the
+# arrows, j and k, C-n and C-p, and Tab (round past either end); RET on "Recently opened files" opens recentf's
+# minibuffer, C-g quits it; a tap on an item does it; g draws it again; q shows the last buffer (none: it stays);
+# C-c d comes back to it; the feather says the version; plain keys type nothing on it.
 wait 300
 action grimacs
 wait 300
@@ -13,9 +13,9 @@ expect grimacs.buffer is *dashboard*
 expect grimacs.modeline has *dashboard*
 expect grimacs.modeline has (Dashboard)
 expect grimacs.dash.row.1 is Open project
-expect grimacs.dash.row.2 is Open org-agenda
-expect grimacs.dash.row.3 is Jump to bookmark
-expect grimacs.dash.row.4 is Recently opened files
+expect grimacs.dash.row.2 is Jump to bookmark
+expect grimacs.dash.row.3 is Recently opened files
+expect grimacs.dash.row.4 is
 expect grimacs.dash.sel is 0
 key 108 0
 keyup 108 0
@@ -34,7 +34,7 @@ keyup 25 1
 expect grimacs.dash.sel is 1
 key 103 0
 keyup 103 0
-expect grimacs.dash.sel is 4
+expect grimacs.dash.sel is 3
 key 15 0
 keyup 15 0
 expect grimacs.dash.sel is 1
@@ -42,9 +42,7 @@ key 15 0
 keyup 15 0
 key 15 0
 keyup 15 0
-key 15 0
-keyup 15 0
-expect grimacs.dash.sel is 4
+expect grimacs.dash.sel is 3
 wait 1000
 # RET on Recently opened files: recentf's minibuffer (nothing visited yet), C-g quits it
 key 28 0
@@ -71,21 +69,16 @@ tap grimacs chip.C-g
 wait 200
 expect grimacs.mini is
 # Jump to bookmark with none
-tap grimacs dash.3
-wait 200
-expect grimacs.echo is No bookmarks yet.
-# Open org-agenda: its dispatcher, t lists the TODOs
 tap grimacs dash.2
 wait 200
-expect grimacs.whichkey is org-agenda
-expect grimacs.whichkey.row.1 has t
-key 20 0
-keyup 20 0
+expect grimacs.echo is No bookmarks yet.
+# C-h e: *Messages*; q back to the dashboard, which q leaves for the last buffer shown
+key 35 1
+keyup 35 1
+key 18 0
+keyup 18 0
 wait 200
-expect grimacs.whichkey is
-expect grimacs.buffer is *Org Agenda*
-expect grimacs.line.0 has Global list of TODO items
-# q back to the dashboard, which q leaves for the last buffer shown
+expect grimacs.buffer is *Messages*
 key 16 0
 keyup 16 0
 wait 200
@@ -97,7 +90,7 @@ expect grimacs.buffer is *dashboard*
 key 16 0
 keyup 16 0
 wait 200
-expect grimacs.buffer is *Org Agenda*
+expect grimacs.buffer is *Messages*
 key 46 1
 keyup 46 1
 key 32 0

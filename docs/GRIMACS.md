@@ -62,20 +62,19 @@ The feather under the start screen's items says Grimoire's version.
 
 | Buffer | What it is | `q` |
 |---|---|---|
-| `*dashboard*` | the start screen: the banner, four items, the start line | the buffer shown last |
+| `*dashboard*` | the start screen: the banner, three items, the start line | the buffer shown last |
 | `*scratch*` | text that is never saved | |
 | `*Messages*` | every echo of this run, the notes the index skipped and why (C-h e) | the buffer it came from |
 | a file's name | a note in Notes (`name<2>` for a second of the same name) | |
 | `*Bookmark List*` | C-x r l: one line each, the file a link | the buffer it came from |
 | `*org-roam*` | the node's backlinks (C-c n l, the header's Links; again goes back) | the buffer it came from |
-| `*Org Agenda*` | the agenda (the start screen's Open org-agenda, then `t`; M-x org-todo-list): the TODO list | the buffer it came from |
 
 At most eight file buffers: opening a ninth kills the saved one shown least recently ("Killed buffer %s to make
 room"); with every one edited, that one is written first. The three Grimacs starts with cannot be killed. A file
 that is not there yet opens as an empty buffer and is made at its first save.
 
-The start screen's items are Open project (a notebook, opened at its first page), Open org-agenda (its
-dispatcher: `t` the TODO list), Jump to bookmark and Recently opened files, each with its keys in gray. The arrows,
+The start screen's items are Open project (a notebook, opened at its first page), Jump to bookmark and
+Recently opened files, each with its keys in gray. The arrows,
 C-n and C-p, `j` and `k`, and Tab move the selection (round past either end); RET or a tap does the item; `g` draws
 the screen again; `q` shows the buffer shown last.
 
@@ -117,7 +116,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." | |
 
 M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart, the alias, ref and tag
-add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync, org-agenda, org-todo-list,
+add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
 recentf, revert-buffer, recover-this-file, butterfly. A key bound to nothing says "%s is undefined"; Ctrl with Alt
 does nothing. TAB on an Org heading says folding comes later; elsewhere it is the text note's Tab.
 

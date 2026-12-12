@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 09:07-0600\n"
+"POT-Creation-Date: 2026-12-12 09:13-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3257,17 +3257,6 @@ msgstr ";; Para crear una nota, usa C-c n f y escribe un título."
 msgid "Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’."
 msgstr "Búfer de captura. Terminar ‘C-c C-c’, cancelar ‘C-c C-k’."
 
-#. TRANSLATORS: a row of Grimacs's agenda dispatcher (a sheet like which-key's): lists every TODO heading. About
-#. 600 px at 44 px in the fixed face.
-#: rust/src/grimacs.rs
-msgid "List of all TODO entries"
-msgstr "Lista de todas las entradas TODO"
-
-#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
-#: rust/src/grimacs.rs rust/src/grimacscmd.rs
-msgid "Quit"
-msgstr "Salir"
-
 #. TRANSLATORS: Grimacs's echo area when Tab is typed on an Org heading (org-cycle's folding is not made yet).
 #. One line of about 800 px at 44 px.
 #: rust/src/grimacs.rs
@@ -3366,6 +3355,11 @@ msgstr "%s cambió en el disco; ¿guardar de todos modos? (y o n)"
 #: rust/src/grimacscmd.rs
 msgid "The ink has been flipped, bit by bit."
 msgstr "La tinta se ha volteado, bit a bit."
+
+#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Quit"
+msgstr "Salir"
 
 #. TRANSLATORS: (also) when a search finds nothing.
 #. TRANSLATORS: the home's search found nothing, above the hint under it.
@@ -3608,12 +3602,6 @@ msgstr "Capturar nota: "
 #: rust/src/grimacsdash.rs
 msgid "Open project"
 msgstr "Abrir proyecto"
-
-#. TRANSLATORS: an item of Grimacs's start screen: the list of every TODO heading (org-agenda is a command's
-#. name: keep it). Keep it under 30 characters.
-#: rust/src/grimacsdash.rs
-msgid "Open org-agenda"
-msgstr "Abrir org-agenda"
 
 #. TRANSLATORS: an item of Grimacs's start screen: go to a place bookmarked in a note. Keep it under 30
 #. characters.
@@ -8825,10 +8813,6 @@ msgstr "Seleccionado: usa Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Copiado"
-
-#, c-format
-#~ msgid "Daily (YYYY-MM-DD, default %s): "
-#~ msgstr "Diario (AAAA-MM-DD, por defecto %s): "
 
 #, fuzzy
 #~ msgid "Linked to"

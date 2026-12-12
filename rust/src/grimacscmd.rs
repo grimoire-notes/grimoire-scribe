@@ -512,7 +512,7 @@ pub(crate) fn show(a: &mut App, i: usize) {
     }
 }
 
-/// A buffer of generated text (*org-roam*, *Org Agenda*, *Bookmark List*, *Messages*) made or filled again
+/// A buffer of generated text (*org-roam*, *Bookmark List*, *Messages*) made or filled again
 /// and shown; `q` goes back to the buffer it was opened from.
 pub(crate) fn special(a: &mut App, kind: Kind, name: &str, text: &str, d: Dialect) {
     let back = cur(a).name.clone();
@@ -1237,8 +1237,6 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             roam_sync_now(2000);
             index_notice(a);
         }
-        Cmd::Agenda => g::show_wk(a, "org-agenda"),
-        Cmd::TodoList => agenda(a),
         Cmd::Recentf => recentf(a),
         Cmd::Revert => {
             if kind == Kind::File {
@@ -1895,12 +1893,6 @@ fn graph(a: &mut App) {
     }
 }
 
-/// *Org Agenda* (M-x org-todo-list, org-agenda t): every TODO heading of the notes.
-fn agenda(a: &mut App) {
-    let text = roam_agenda_text();
-    special(a, Kind::Agenda, "*Org Agenda*", &text, Dialect::Org);
-}
-
 /// Tags, aliases and refs: the question (taking away offers the node's own).
 fn value_ask(a: &mut App, key: RoamKey, add: bool) {
     if cur(a).kind != Kind::File {
@@ -1973,12 +1965,11 @@ fn daily_open(a: &mut App, ymd: (i32, i32, i32), capture: bool) {
 
 // ---- the dashboard's items and the entry points ----
 
-/// A dashboard item: projects, the agenda's dispatcher, bookmarks, recent files.
+/// A dashboard item: projects, bookmarks, recent files.
 pub(crate) fn dash_item(a: &mut App, i: usize) {
     match i {
         0 => project(a),
-        1 => g::show_wk(a, "org-agenda"),
-        2 => run(a, Cmd::BookmarkJump),
+        1 => run(a, Cmd::BookmarkJump),
         _ => recentf(a),
     }
 }

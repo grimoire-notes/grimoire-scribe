@@ -744,7 +744,7 @@ command.
 
 M-x has the rest by name: org-id-get-create, org-roam-alias-add and -remove, org-roam-tag-add and -remove,
 org-roam-ref-add and -remove, org-roam-node-random, org-roam-db-sync, org-roam-capture, grimacs-capture-markdown,
-grimacs-chord-chart, org-agenda, org-todo-list, recentf, revert-buffer, recover-this-file and butterfly.
+grimacs-chord-chart, recentf, revert-buffer, recover-this-file and butterfly.
 
 In the minibuffer typing filters at once; C-n, C-p and the arrows move; Page Down and Up (C-v, M-v) page; Tab
 completes the common prefix; RET takes the selected row (or the input when nothing matches); M-RET takes the input

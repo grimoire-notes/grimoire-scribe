@@ -525,11 +525,6 @@ pub fn roam_backlinks_text(id: &str) -> Option<String> {
     roamindex::ix_backlinks_text(id)
 }
 
-/// The *Org Agenda* buffer's text: its header line, then one line per TODO heading not done.
-pub fn roam_agenda_text() -> String {
-    roamindex::ix_agenda_text()
-}
-
 /// What the runner's `roam.*` checks read (docs/SIM.md).
 pub fn roam_probe(key: &str, out: &mut String, cap: usize) -> i32 {
     roamindex::ix_probe(key, out, cap)
@@ -881,7 +876,6 @@ mod tests {
         assert!(roam_skipped().is_empty() && roam_todos().is_empty() && roam_backlinks("X").is_empty());
         assert_eq!(roam_graph(), RoamGraph::default());
         assert_eq!(roam_daily((2026, 12, 12), false), Err(RoamErr::NotFound));
-        assert_eq!(roam_agenda_text(), "Global list of TODO items of type: ALL\n");
         let mut s = String::new();
         assert_eq!(roam_probe("complete", &mut s, 64), 0);
         assert_eq!(s, "1");

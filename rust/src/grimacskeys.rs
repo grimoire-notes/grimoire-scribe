@@ -87,8 +87,6 @@ pub enum Cmd {
     DbSync,
     Capture,
     CaptureMarkdown,
-    Agenda,
-    TodoList,
     Recentf,
     Revert,
     Recover,
@@ -207,7 +205,6 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("move-beginning-of-line", Cmd::LineStart),
     ("move-end-of-line", Cmd::LineEnd),
     ("next-line", Cmd::LineNext),
-    ("org-agenda", Cmd::Agenda),
     ("org-capture-kill", Cmd::CaptureKill),
     ("org-ctrl-c-ctrl-c", Cmd::CtrlCCtrlC),
     ("org-id-get-create", Cmd::IdGetCreate),
@@ -235,7 +232,6 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("org-roam-tag-remove", Cmd::TagRemove),
     ("org-set-tags-command", Cmd::SetTags),
     ("org-todo", Cmd::Todo),
-    ("org-todo-list", Cmd::TodoList),
     ("other-window", Cmd::OneWindow),
     ("previous-line", Cmd::LinePrev),
     ("project-switch-project", Cmd::Project),
@@ -519,7 +515,7 @@ mod tests {
         for n in [
             "org-id-get-create", "org-roam-alias-add", "org-roam-alias-remove", "org-roam-tag-add", "org-roam-tag-remove", "org-roam-ref-add",
             "org-roam-ref-remove", "org-roam-node-random", "org-roam-db-sync", "org-roam-capture", "grimacs-capture-markdown", "grimacs-chord-chart",
-            "org-agenda", "org-todo-list", "recentf", "revert-buffer", "recover-this-file", "butterfly", "undo-redo",
+            "recentf", "revert-buffer", "recover-this-file", "butterfly", "undo-redo",
         ] {
             assert!(cmd_by_name(n).is_some(), "{n}");
         }

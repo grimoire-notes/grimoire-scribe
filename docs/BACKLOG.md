@@ -15,7 +15,7 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   id drawer, `:GRIMOIRE_PAGE: n:<nb>:p<pid>`, `#+title:` the page's Index name, `#+filetags: :notebook:`), so that
   node-to-page links can be `[[id:..]]` and org-roam on a computer sees pages; handwriting recognition (#404)
   feeding those pages' bodies and node-find's search; split windows (C-x 2 and 3) when sideways, Org folding (TAB
-  cycling), a dated agenda, a user capture templates file, M-y, keyboard macros, a QR card for web links, typing in
+  cycling), the agenda, a user capture templates file, M-y, keyboard macros, a QR card for web links, typing in
   Live view, a mirror of the notes over the computer link, and a query language in the Graph.
 - **The Manta port**: Grimacs reaches it only through a core sync in that port's own repository after this merges
   (its core snapshot has no text notes yet). A follow-up there, not here.
@@ -47,7 +47,8 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
 - **Cut for the zip** (DESIGN 8's list, in its order, while the zip was over 7,950,000 bytes): the `*Help*` buffer
   (C-h k says what the keys run in the echo area; C-h b and describe-bindings are gone); `*Buffer List*` (C-x C-b
   opens C-x b's minibuffer; M-x list-buffers is gone); the dailies beyond today, yesterday, tomorrow and a capture
-  today (`C-c n d f`, `b`, `c`, `v` and `.`, and their M-x names). Each comes back as its
+  today (`C-c n d f`, `b`, `c`, `v` and `.`, and their M-x names); the agenda (M-x org-agenda and org-todo-list,
+  and the start screen's Open org-agenda; the notes' index still records their TODO headings for it). Each comes back as its
   own change once there is room.
 - **Japanese and Polish**: the wave's 74 new texts (listed in the pull request) show in English until they are
   translated.

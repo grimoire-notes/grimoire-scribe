@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 09:07-0600\n"
+"POT-Creation-Date: 2026-12-12 09:13-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3200,17 +3200,6 @@ msgstr ""
 msgid "Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’."
 msgstr ""
 
-#. TRANSLATORS: a row of Grimacs's agenda dispatcher (a sheet like which-key's): lists every TODO heading. About
-#. 600 px at 44 px in the fixed face.
-#: rust/src/grimacs.rs
-msgid "List of all TODO entries"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
-#: rust/src/grimacs.rs rust/src/grimacscmd.rs
-msgid "Quit"
-msgstr ""
-
 #. TRANSLATORS: Grimacs's echo area when Tab is typed on an Org heading (org-cycle's folding is not made yet).
 #. One line of about 800 px at 44 px.
 #: rust/src/grimacs.rs
@@ -3308,6 +3297,11 @@ msgstr ""
 #. One line of about 1200 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "The ink has been flipped, bit by bit."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Quit"
 msgstr ""
 
 #. TRANSLATORS: (also) when a search finds nothing.
@@ -3550,12 +3544,6 @@ msgstr ""
 #. its keys: opens a notebook ("project"). Keep it under 30 characters.
 #: rust/src/grimacsdash.rs
 msgid "Open project"
-msgstr ""
-
-#. TRANSLATORS: an item of Grimacs's start screen: the list of every TODO heading (org-agenda is a command's
-#. name: keep it). Keep it under 30 characters.
-#: rust/src/grimacsdash.rs
-msgid "Open org-agenda"
 msgstr ""
 
 #. TRANSLATORS: an item of Grimacs's start screen: go to a place bookmarked in a note. Keep it under 30

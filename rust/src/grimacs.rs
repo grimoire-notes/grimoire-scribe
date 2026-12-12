@@ -75,7 +75,6 @@ pub(crate) enum Kind {
     Scratch,
     Messages,
     OrgRoam,
-    Agenda,
     BufferList,
 }
 
@@ -332,7 +331,6 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::File => "Markdown",
         Kind::Dashboard => "Dashboard",
         Kind::OrgRoam => "Org-Roam",
-        Kind::Agenda => "Org-Agenda",
         Kind::BufferList => "Buffer Menu",
         Kind::Scratch | Kind::Messages => "Fundamental",
     }
@@ -951,14 +949,6 @@ fn seq_key(a: &mut App, ch: &str) -> bool {
         }
         return false;
     }
-    if st(a).prefix == "org-agenda" {
-        // (the agenda's dispatcher: t lists the TODOs, any other key leaves it)
-        end_prefix(a);
-        if ch == "t" {
-            cmd::run(a, Cmd::TodoList);
-        }
-        return true;
-    }
     if !pending && !chord_held(ch) {
         return false;
     }
@@ -1006,14 +996,7 @@ pub(crate) fn end_prefix(a: &mut App) {
 
 /// which-key's sheet shown for `prefix` (from a pause, or a chip at once).
 pub(crate) fn show_wk(a: &mut App, prefix: &str) {
-    let rows = if prefix == "org-agenda" {
-        // (org-agenda's dispatcher: its two keys)
-        // TRANSLATORS: a row of Grimacs's agenda dispatcher (a sheet like which-key's): lists every TODO heading. About
-        // 600 px at 44 px in the fixed face.
-        vec![WkRow { key: "t".into(), desc: tr("List of all TODO entries").into(), group: false }, WkRow { key: "q".into(), desc: tr("Quit").into(), group: false }]
-    } else {
-        which_key_rows(prefix)
-    };
+    let rows = which_key_rows(prefix);
     let s = st(a);
     s.prefix = prefix.to_string();
     s.prefix_at = 0;
@@ -1047,7 +1030,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::Agenda | Kind::BufferList | Kind::Messages);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -1409,13 +1392,6 @@ fn tap(a: &mut App, id: i32, arg: i32) {
         H_WK => {
             let Some(wk) = st(a).wk.clone() else { return };
             let Some(row) = wk.rows.get(arg as usize) else { return };
-            if wk.prefix == "org-agenda" {
-                end_prefix(a);
-                if row.key == "t" {
-                    cmd::run(a, Cmd::TodoList);
-                }
-                return;
-            }
             let seq = format!("{} {}", wk.prefix, row.key);
             match lookup(&seq) {
                 Lookup::Prefix => show_wk(a, &seq),

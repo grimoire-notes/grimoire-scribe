@@ -21,7 +21,7 @@
 //! Lines after a `file=` belong to it; `olp=`, `alias=`, `tag=` and `ref=` to the `node=` before them; `page=` to
 //! the `book=` before it. Files come in path order, notebooks in id order. Tabs and line breaks in a value are
 //! kept as spaces (a cache only). `todo=` carries the heading's line, its file's title and its tags (DESIGN 2.6's
-//! line has neither; the agenda shows all three).
+//! line has neither), kept for the agenda (cut from 2.5 for the zip: DESIGN 8).
 //!
 //! Kept current by steps on idle ticks (roam_step): the cache read; or one folder listed; or 16 files' stamps
 //! checked with at most one changed file read and parsed; or 8 notebooks' links.ini stamps checked with at most one
@@ -1286,12 +1286,6 @@ pub fn ix_backlinks_text(id: &str) -> Option<String> {
         })
         .collect();
     Some(crate::roamfile::backlinks_text(&node.title, &back_e, &refl_e, &pages))
-}
-
-pub fn ix_agenda_text() -> String {
-    let mut todos = ix_todos();
-    todos.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.pos.cmp(&b.pos)));
-    crate::roamfile::agenda_text(&todos)
 }
 
 /// What the runner's `roam.*` checks read: complete, files, nodes, links, pagelinks, title.<id>, backlinks.<id>.

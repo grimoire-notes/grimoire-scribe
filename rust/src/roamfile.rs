@@ -1638,22 +1638,6 @@ pub fn backlinks_text(title: &str, back: &[TextEntry], refl: &[TextEntry], pages
     out
 }
 
-/// The `*Org Agenda*` buffer's text for `M-x org-todo-list`: its header line, then each TODO heading not done, in
-/// file then position order: `  <file title>: [[file:<path>::<line>][<KEYWORD> <title>]]  :tags:`.
-pub fn agenda_text(todos: &[RoamTodo]) -> String {
-    let mut out = String::from("Global list of TODO items of type: ALL\n");
-    for t in todos.iter().filter(|t| !t.done) {
-        let desc = if t.title.is_empty() { t.keyword.clone() } else { format!("{} {}", t.keyword, t.title) };
-        let link = link_text(&LinkTo::File(t.file.clone(), Some(t.line.to_string())), &desc, Dialect::Org);
-        out.push_str(&format!("  {}: {link}", t.file_title));
-        if !t.tags.is_empty() {
-            out.push_str(&format!("  {}", tag_string(&t.tags)));
-        }
-        out.push('\n');
-    }
-    out
-}
-
 /// The node byte `at` of a file's text is in (the nearest enclosing one), as parse reads it.
 pub fn node_at(text: &str, d: Dialect, rel: &str, at: usize, mtime: i64) -> Option<RoamNode> {
     let p = parse(rel, text, d, mtime);
