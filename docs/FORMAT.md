@@ -68,6 +68,10 @@ root/stickers/<Name>.qpg                selections Save sticker saved, placed ag
 root/.default-stickers                  the record that the stickers that come with Grimoire were written into stickers/ (2.4, issue #470; Stickers)
 root/pixel-draft.txt                    the pixel editor's piece, kept between its openings and across restarts (2.4; Pixel art draft)
 root/notes/                             text notes, plain .md files Files' New text note makes (2.4; Text notes)
+root/notes/**/*.org, root/notes/**/*.md Grimacs's notes: org-roam's .org and md-roam's .md files, a node each that has an id (2.5, issue #492; Grimacs)
+root/notes/**/#<name>#                  a Grimacs buffer's auto-save file: its edits, where the file itself could not be written over (2.5; Grimacs)
+root/roam-index.ini                     the notes' nodes and links, for Grimacs (2.5; a cache: Grimacs)
+root/grimacs.ini                        Grimacs's recent files, bookmarks and open buffers (2.5; Grimacs)
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
 root/.opening                           the page or Library card being opened, while it is (2.4; Held pages)
 root/.held                              pages and cards a run stopped while opening, held back (2.4; Held pages)
@@ -1068,6 +1072,60 @@ typing stops and whenever the screen is left; a file read with CR LF line breaks
 other file goes with a note: nothing else in `notes/` is Grimoire's, and an older version leaves the folder alone
 (Files lists its files as other files).
 
+### Grimacs: `root/notes/`, `roam-index.ini`, `grimacs.ini` (2.5, issue #492)
+
+Grimacs (docs/GRIMACS.md) keeps its notes in the same `notes/` folder, as org-roam's `.org` files and md-roam's
+`.md` files, at any depth up to 8 path parts. A note is a node when it holds an id: an `.org` file's property
+drawer before its first heading, or a heading's drawer, with `:ID:`; an `.md` file's front matter with `id:`. New
+nodes are made at the top of `notes/` as org-roam names them, `<YYYYMMDDHHMMSS>-<slug>.org` (`.md` for a Markdown
+note), never over anything (O_EXCL); dailies are `notes/daily/YYYY-MM-DD.org`. Their bytes are org-roam's own
+(docs/GRIMACS.md section 4), so the same files open unchanged in org-roam on a computer. An edit replaces only the
+bytes it changes; a file Grimacs could not write back byte for byte (not UTF-8, a control character other than tab
+and line breaks, mixed line endings) opens read only and is never written. Notes are read and written at most
+256 KiB, atomically, as text notes are. Since 2.5 Files lists `.org` files beside `.md` and `.txt` as text notes.
+
+Names starting with `.` or `#`, or holding `:`, `\` or a control character, are never read as notes, and nothing
+is followed through a link. `#<name>#` beside a note is its auto-save file (Emacs's name for it): the edits of a
+buffer whose file changed on disk while nothing could ask (sleep, power, leaving), never written over the file
+itself. A save of the note removes it.
+
+`root/roam-index.ini` is a cache in the pattern of `backlinks.ini`: deleting it loses nothing, and a file that does
+not read (a bad line, over 4 MiB, another `v=`) is built again from the notes.
+
+```
+# Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)
+v=1
+file=<stamp, 16 hex>,<mtime s>,<o|m>,<path relative to notes>
+node=<level>,<pos>,<id>\t<title>
+olp=<id>\t<ancestor>...
+alias=<id>\t<alias>
+tag=<id>\t<tag>
+ref=<id>\t<ref>
+link=<pos>,<n|p|t|f|w>,<source id, or ->\t<target>
+todo=<pos>,<level>,<0|1 done>,<line>\t<KEYWORD>\t<title>\t<file title>[\t<tag>...]
+book=<notebook id>,<links.ini stamp, 16 hex>
+page=<page id>\t<node id>
+```
+
+Lines after a `file=` line are that note's; after a `book=` line, that notebook's links to nodes (read from its
+`links.ini`). It holds at most 4000 files, 20000 nodes, 50000 links and 20000 notebook links to nodes. It is
+written atomically and only when it changed.
+
+`root/grimacs.ini` is Grimacs's own state, at most 64 KiB, written atomically when it changes:
+
+```
+# Grimoire: Grimacs's recent files, bookmarks and buffers (deleting it forgets them)
+recent=<path relative to notes, or n:<notebook id>:p<page id>>
+bookmark=<offset>,<path relative to notes>\t<name>
+buffer=<caret>,<path relative to notes>
+transcriber=<the last Transcriber given>
+```
+
+It is read strictly: a `recent=`, `bookmark=` or `buffer=` line whose path would leave `notes/` (absolute, `~`,
+`..`, a name starting with `.` or `#`, `\` or `:`), or whose offset is not a number, is dropped and left out of the
+next write; a key this version does not know is carried. A file there but unreadable is never written over.
+Grimacs writes nothing else outside `notes/`, and reads only the notebooks' `links.ini` there.
+
 ### Imports: `root/import/<Name>/`
 
 At startup, each folder `import/<Name>/` that holds page pictures (named as templates are) becomes
@@ -1835,6 +1893,12 @@ past that, or past 256 KiB, the file does not read there, so its links are read-
 never overwritten. A beta.5 build that deletes a link leaves its area line, which this version drops as
 an orphan at its next save; one that changes a link's target keeps it, and it still matches. links.ini
 has no version line: a later kind of area comes as a key of its own, which this version carries.
+
+From 2.5 (issue #492) a link may also go to one of Grimacs's notes: the target `id:<ID>`, the note's id, 13 to 60
+bytes from `!` to `~` after `id:` (`link.12=0a1b2c3d,id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9`). It has an area and an
+outline as any link. Its outline line is simplified to at most 255 bytes, and a notebook's links to notes take at
+most 12 KiB of `link.`, `area.` and `outline.` lines (line ends counted): past that a new one is refused, so every
+older 2.x build can still carry them as unknown lines (below).
 
 Unknown lines are carried in order, up to 255 bytes each and 16 KiB together, as `nav.ini`'s are,
 and a file that does not read (the same rules) disables adding and changing links and is never
@@ -2724,6 +2788,11 @@ other name as an entry it does not know (not restorable).
   `white`, `panel_tools`, `before_eraser` and `shortcuts_enabled` are such keys: what a version
   does without them is in their own sections.) Neither file may grow past 1 MiB (1,048,576 bytes)
   in any version: from 2.2.0 on a longer one is not read (their sections).
+- Grimacs's data (2.5): the notes themselves, in org-roam's and md-roam's own formats; files of its own in the data
+  root that no older version reads (`roam-index.ini`, a cache, and `grimacs.ini`); and a page's link to a note as a
+  `links.ini` target older 2.x builds carry byte for byte, within a budget that keeps them under those builds'
+  limit for lines they do not read. Nothing of the notes goes into `graph-index.ini`, `graph-all.ini`'s pages or
+  `backlinks.ini`.
 
 ## Moving between versions
 
@@ -2917,6 +2986,18 @@ What 2.3 and the versions before it do with stickers (2.4, issue #403):
 | `root/stickers/` and its `*.qpg` files | never read: no version before 2.4 looks for the folder. 2.2 and 2.3's Files list it as a folder of the storage, its stickers with All files, and offer no Rename or Delete there (it is not one of their folders for the user's files) |
 | `trash/files-.../` holding a sticker, its record's `from=` under `grimoire/stickers` | listed in 2.2 and 2.3's Trash, not restorable there (their Restore takes `import/`, `templates/`, `photos/` and `fonts/` alone); emptied by 2.3's Empty trash as any entry. Back in 2.4 it restores |
 | a page with a sticker placed on it | an ordinary page: a placed sticker is the paste of its strokes, ink and erase strokes as a paste writes them (Scoped erase strokes) |
+
+What 2.4 and the versions before it do with Grimacs's data (2.5, issue #492):
+
+| new data (2.5) | 2.4 and older 2.x builds (2.0.0-beta.0 on) |
+|---|---|
+| `id:` link lines in `links.ini` (a page's link to a note) | carried byte for byte with their area and outline lines: unseen, not tappable, written back after the links they read. Their Copy page, Cut, Paste and Clear page leave them out. A new link of theirs may take a carried link's seed on the same page (32-bit seeds; 2.5 keeps the last line). Inside the 12 KiB budget they never meet their 16 KiB refusal. |
+| `grimoire:` links in notes | plain text in a text note (2.4's text notes style no links) |
+| `.org` files in `notes/` | not text notes to them (their Files opens `.md` and `.txt`): never opened or changed |
+| `#<name>#` auto-save files in `notes/` | not text notes to them: never opened or changed |
+| `roam-index.ini`, `grimacs.ini` | never read or written |
+| the notes' positions in the Graph of all notebooks (`pos._roam.<page id>` in `graph-all.ini`) | dropped when their Graph saves: a cache, made again |
+| `graph-index.ini`, `backlinks.ini` | unchanged: nothing of the notes is written there |
 
 ## Highlighter rendering in 1.2.0
 

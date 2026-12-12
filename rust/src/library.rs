@@ -651,6 +651,9 @@ pub struct LibraryState {
     map_picker: NotebookPicker,
     map_keep: Option<MapKeep>,
     map_return: bool,
+    /// The Graph was opened by Grimacs (`C-c n g`, #492: library_graph_from_grimacs): however it closes (graph_close),
+    /// Grimacs comes back.
+    map_grimacs: bool,
     /// Back from a text note Files opened (#405): Files again at this folder as the Library enters (None: the root)
     text_return: Option<Option<StoragePath>>,
     /// Home (2.2, issue #160; home.rs). The main menu has not been used yet in this run: while that is so it
@@ -812,6 +815,18 @@ struct HomeApp {
 /// Settings' sidebar, and What's new and About are the Apps page's foot buttons.
 fn home_apps(s: &Settings) -> Vec<HomeApp> {
     home_apps_of(s, &crate::apppkg::app_package_list())
+}
+
+/// The All apps page's launchers: the home row's (home_apps), then Grimacs last (#492, arg 4; its icon the
+/// banner's "G").
+fn apps_page_apps(s: &Settings) -> Vec<HomeApp> {
+    let mut apps = home_apps(s);
+    let px = crate::globalui::gui_app_icon_side().clamp(1, u16::MAX as i32) as u16;
+    let icon = AppIcon { glyph: IconKind::Keyboard, image: Some(crate::grimacsdash::grimacs_icon(px)) };
+    // TRANSLATORS: (the All apps page's launcher, under its square, about 300 px at 36 px) Grimacs, the notes'
+    // editor. Grimacs is its name: keep it as it is.
+    apps.push(HomeApp { icon, label: tr("Grimacs").to_string(), arg: 4 });
+    apps
 }
 
 /// `home_apps` over the installed packages given (app_package_list(): in name order, and the index a
@@ -7958,6 +7973,12 @@ fn home_app(a: &mut App, app: i32) {
             share_open(a);
             lib(a).apps_return = from_apps;
         }
+        4 => {
+            // Grimacs (#492): a screen of its own, its Back returning to the All apps page when it was opened from it
+            lib(a).modal = Modal::None;
+            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Apps);
+            lib(a).apps_return = from_apps;
+        }
         3 => {
             // The Package Store is a Library sheet of its own: it opens without the Settings stack.
             library_app_used(a, 3);
@@ -8014,7 +8035,7 @@ fn apps_page_square(aw: i32, ah: i32, local: i32) -> Rect {
 /// sidebar.
 fn draw_apps(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
-    let apps = home_apps(&a.settings);
+    let apps = apps_page_apps(&a.settings);
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
@@ -10810,11 +10831,19 @@ fn with_graph<R>(a: &mut App, f: impl FnOnce(&mut MapView, &mut App) -> R) -> R 
 // False when it could not be built: it has said why, and the Library stays.
 fn graph_open(a: &mut App, keep: Option<MapKeep>) -> bool {
     app_toast(a, "", 0);
+    if keep.is_none() {
+        // (opened afresh: not Grimacs's, whose library_graph_from_grimacs says so after; #492)
+        lib(a).map_grimacs = false;
+    }
     graph_show(a, keep)
 }
 
 // graph_open keeping the toast up (a node's notebook that did not open has said so).
 fn graph_show(a: &mut App, keep: Option<MapKeep>) -> bool {
+    if keep.as_ref().is_none_or(|k| k.pick.is_none()) {
+        // (the Graph of all notebooks: the notes' index checks its files again meanwhile, #492)
+        crate::roam::roam_revalidate();
+    }
     let s = lib(a);
     s.modal = Modal::None;
     s.pressed = None;
@@ -10845,12 +10874,17 @@ fn graph_show(a: &mut App, keep: Option<MapKeep>) -> bool {
     true
 }
 
-// Back (or two fingers down again): the Library, as it was.
+// Back (or two fingers down again): the Library, as it was; Grimacs again when it opened the Graph (#492), however
+// the Graph closes (its Back and Close, its gesture, the index-map key).
 fn graph_close(a: &mut App) {
     let s = lib(a);
     mapview_close(&mut s.map);
     s.map_picker.open = false;
     s.map_keep = None;
+    if std::mem::take(&mut s.map_grimacs) {
+        crate::grimacs::grimacs_resume(a);
+        return;
+    }
     redraw(a, RefreshMode::Full);
 }
 
@@ -10877,6 +10911,17 @@ fn graph_pick(a: &mut App, pick: &str) {
 fn graph_result(a: &mut App, r: MapResult) {
     match r {
         MapResult::Close => graph_close(a),
+        // A note's Open (#492): Grimacs at that node, the Graph kept for its Back, as for a notebook's page.
+        MapResult::Target(t) if t.as_str().starts_with("id:") => {
+            let keep = mapview_keep(&lib(a).map);
+            mapview_close(&mut lib(a).map);
+            lib(a).map_keep = Some(keep);
+            if !crate::grimacs::grimacs_open_target(a, t.as_str(), crate::grimacs::GrimacsFrom::Graph) && a.scr == ScreenId::Library {
+                // (it did not open, and has said so: the Graph again, its toast kept)
+                lib(a).map_keep = None;
+                graph_show(a, Some(keep));
+            }
+        }
         MapResult::Target(t) => {
             // A node's Open: that notebook at that page, the Graph kept for Back.
             let Some((id, pid)) = nav_external_target(t.as_str()) else { return };
@@ -11488,6 +11533,8 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         SHORTCUT_HOME => library_home(a),
         // (2.4, no default key: Files' New text note, from the Library too)
         SHORTCUT_NEW_NOTE => return library_new_note(a),
+        // (Grimacs, #492, no default key)
+        SHORTCUT_GRIMACS => crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Library),
         // Left and Right: the list's previous and next screen, as its arrows (while there is one).
         SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE => {
             let want = if action == SHORTCUT_NEXT_PAGE { H_NEXT } else { H_PREV };
@@ -11862,12 +11909,37 @@ fn graph_tick(a: &mut App, now: u32) {
     });
     // The caches the Graph reads, kept on quiet ticks as the editor keeps them (no notebook may have been
     // opened since Grimoire started: the index's first check runs here then).
-    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !backlinks_step() {
-        libindex_step();
+    // (and, when both have nothing to do, the notes' node index, #492)
+    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !backlinks_step() && !libindex_step() {
+        crate::roam::roam_step();
     }
     if lib(a).map.needs_redraw {
         redraw(a, RefreshMode::Ui);
     }
+}
+
+/// The Graph of all notebooks with node `id`'s dot picked (Grimacs's `C-c n g`, #492); however it closes, Grimacs
+/// comes back (graph_close). False when it did not open (it could not be built, or the library is past its caps,
+/// where only one notebook's Graph shows): Grimacs is in front again, the Library's toast said why.
+pub fn library_graph_from_grimacs(a: &mut App, id: &str) -> bool {
+    if a.lib.is_none() {
+        return false;
+    }
+    // (the main menu is in use: it does not go home as it comes in front)
+    lib(a).home_pending = false;
+    if a.scr != ScreenId::Library {
+        app_switch(a, ScreenId::Library);
+    }
+    if !graph_open(a, None) || !lib(a).map.open {
+        let s = lib(a);
+        mapview_close(&mut s.map);
+        s.map_picker.open = false;
+        crate::grimacs::grimacs_resume(a);
+        return false;
+    }
+    lib(a).map_grimacs = true;
+    with_graph(a, |m, a| mapview_select_note(m, a, &Nav::default(), id));
+    true
 }
 
 /// A notebook the Graph opened is closing back to it (editor.rs: Back with nothing before it, or the Library
@@ -13286,7 +13358,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 } else {
                     // (arg 2, Settings, has no launcher since #319; it keeps its name, so a check that the row
                     // has no `app.settings` sees one that came back)
-                    name.push_str(["files", "share", "settings", "store", "", "", "whats-new", "about"].get(hit.arg as usize).copied().unwrap_or(""));
+                    name.push_str(["files", "share", "settings", "store", "grimacs", "", "whats-new", "about"].get(hit.arg as usize).copied().unwrap_or(""));
                 }
             }
             if matches!(hit.id, H_GESTURE_GROUP | H_BUTTON_GROUP) {
@@ -13885,13 +13957,31 @@ mod tests {
             act(&mut a, &Hit { id: H_APPS, ..Default::default() });
             assert_eq!(lib(&mut a).modal, Modal::Apps);
             let page = launchers(&mut a);
-            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 6, 7], "{w}x{h}: the three, then What's new and About");
+            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4, 6, 7], "{w}x{h}: the three, Grimacs, then What's new and About");
             assert_eq!(page[..3].iter().map(|l| l.1.x).collect::<Vec<_>>(), row.iter().map(|l| l.1.x).collect::<Vec<_>>());
             close_modal(&mut a);
         }
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The All apps page (#492): the home row's launchers in their order, then Grimacs last, its icon the banner's
+    // "G" at the launcher's icon side; the home row itself has no Grimacs.
+    #[test]
+    fn the_apps_page_lists_the_home_row_then_grimacs_last() {
+        let mut st = Settings::default();
+        settings_default(&mut st);
+        st.recent_apps.set("share,files");
+        let row: Vec<i32> = home_apps(&st).iter().map(|a| a.arg).collect();
+        let page = apps_page_apps(&st);
+        assert_eq!(page.len(), row.len() + 1);
+        assert_eq!(page[..row.len()].iter().map(|a| a.arg).collect::<Vec<_>>(), row);
+        let last = page.last().unwrap();
+        assert_eq!((last.arg, last.label.as_str(), last.icon.glyph), (4, "Grimacs", IconKind::Keyboard));
+        let side = crate::globalui::gui_app_icon_side() as u16;
+        assert!(last.icon.image.as_ref().is_some_and(|i| i.w == side && i.h == side));
+        assert!(!row.contains(&4));
     }
 
     // The home's header (#332): no bat and nothing that opens What's new, at the top level as in a folder, in Gothic
@@ -15867,6 +15957,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The Graph Grimacs opened (C-c n g, #492): the note's dot picked; however it closes (a Close result, go-back,
+    // the index-map key, its gesture) Grimacs comes back and the field is cleared. A note's Open that Grimacs does not
+    // take (its stub) shows the Graph again, still Grimacs's. A Graph opened afresh is the Library's again.
+    #[test]
+    fn the_graph_grimacs_opened_closes_back_to_grimacs() {
+        use crate::roamgraph::{roamgraph_inject, roamgraph_parse_spec};
+        let root = std::env::temp_dir().join(format!("grimoire-graph-grimacs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        mapview_forget_all_ini();
+        let mut x = NotebookInfo::default();
+        assert_eq!(store_create("X", "", PAPER_BLANK, &mut x), 0);
+        let mut n = 0;
+        while libindex_step() {
+            n += 1;
+            assert!(n < 10_000);
+        }
+        roamgraph_inject(Some(roamgraph_parse_spec(&format!("N1=Waves;N2=Tides;N1>N2;N2>{}:{}", x.id.as_str(), x.page_ids[0]))));
+        let mut a = pen_record_app();
+        crate::grimacs::grimacs_init(&mut a);
+        lib(&mut a).modal = Modal::None;
+        a.scr = ScreenId::Grimacs;
+        let note = |a: &mut App| {
+            let mut out = String::new();
+            mapview_probe(&lib(a).map, "selected.note", &mut out);
+            out
+        };
+        assert!(library_graph_from_grimacs(&mut a, "N1"));
+        assert_eq!(a.scr, ScreenId::Library);
+        assert!(graph_shown(&a) && lib(&mut a).map_grimacs);
+        assert_eq!(note(&mut a), "N1");
+        graph_result(&mut a, MapResult::Target(FixedStr::from_str("id:N1")));
+        assert_eq!(a.scr, ScreenId::Library);
+        assert!(graph_shown(&a) && lib(&mut a).map_grimacs, "the Graph again, still Grimacs's");
+        assert_eq!(note(&mut a), "N1", "the dot picked again");
+        type Close = fn(&mut App);
+        let ways: [(&str, Close); 4] = [
+            ("Close", |a| graph_result(a, MapResult::Close)),
+            ("go-back", |a| assert!(library_shortcut(a, SHORTCUT_GO_BACK))),
+            ("index-map", |a| assert!(library_shortcut(a, SHORTCUT_INDEX_MAP))),
+            ("gesture", |a| graph_event(a, &InEvent { type_: InType::Gesture, value: G_2_DOWN, ..Default::default() })),
+        ];
+        for (what, close) in ways {
+            if a.scr != ScreenId::Grimacs {
+                app_switch(&mut a, ScreenId::Grimacs);
+            }
+            assert!(library_graph_from_grimacs(&mut a, "N2"), "{what}");
+            assert_eq!(note(&mut a), "N2", "{what}");
+            close(&mut a);
+            assert_eq!(a.scr, ScreenId::Grimacs, "{what}");
+            assert!(!lib(&mut a).map_grimacs && !graph_shown(&a), "{what}");
+        }
+        // A Graph opened afresh (a flag left over from a way out that did not close it) closes to the Library.
+        app_switch(&mut a, ScreenId::Library);
+        lib(&mut a).map_grimacs = true;
+        assert!(graph_open(&mut a, None));
+        assert!(!lib(&mut a).map_grimacs);
+        graph_close(&mut a);
+        assert_eq!(a.scr, ScreenId::Library);
+        roamgraph_inject(None);
+        while bg_busy() {
+            let mut k = -1;
+            bg_poll_job(Some(&mut k), None);
+            sleep_ms(2);
+        }
+        mapview_forget_all_ini();
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // A library past the Graph of all notebooks' caps (here 10000 linked pages): the Graph from the Library says
     // so and opens the notebooks' browser, a notebook picked there is its Graph, and Back from the browser alone
     // is the Library (before, the Graph closed at once and showed nothing).
@@ -16338,14 +16499,18 @@ mod tests {
         assert_eq!(learn_row_at(GROUP_PAGES, 2).unwrap().act, [SHORTCUT_ZOOM_OUT, SHORTCUT_ZOOM_IN]);
         assert_eq!(learn_row_at(GROUP_PAGES, 7).unwrap().act, [SHORTCUT_LANDSCAPE_FIT, 0]);
         assert_eq!(learn_row_at(GROUP_PAGES, 8).unwrap().act, [SHORTCUT_GESTURE_NEW_PAGE, 0]);
-        assert_eq!(group_row_count(GROUP_INDEX), 7);
+        // (Index: Capture note's row last, 2.5, issue #492)
+        assert_eq!(group_row_count(GROUP_INDEX), 8);
         assert_eq!(ACTION_GROUPS[GROUP_INDEX].probe, "index");
         assert_eq!(learn_row_at(GROUP_INDEX, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
-        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4)
-        assert_eq!(group_row_count(GROUP_MENUS), 11);
+        assert_eq!(learn_row_at(GROUP_INDEX, 7).unwrap().act, [SHORTCUT_CAPTURE_NOTE, 0]);
+        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4, then Grimacs', 2.5, issue #492: the twelfth,
+        // GROUP_ROWS_MAX)
+        assert_eq!(group_row_count(GROUP_MENUS), 12);
         assert_eq!(learn_row_at(GROUP_MENUS, 9).unwrap().act, [SHORTCUT_PIXEL, 0]);
         assert_eq!(learn_row_at(GROUP_MENUS, 10).unwrap().act, [SHORTCUT_STICKERS, 0]);
-        assert!(learn_row_at(GROUP_MENUS, 11).is_none());
+        assert_eq!(learn_row_at(GROUP_MENUS, 11).unwrap().act, [SHORTCUT_GRIMACS, 0]);
+        assert!(learn_row_at(GROUP_MENUS, 12).is_none());
         assert_eq!(group_row_count(GROUP_SCREEN), 10);
         assert_eq!(group_row_count(GROUP_SYSTEM), 6);
         assert_eq!(binding_row_count(BUTTONS, GROUP_SYSTEM), 4);

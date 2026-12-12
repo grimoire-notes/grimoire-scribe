@@ -1,0 +1,623 @@
+# Grimacs
+
+Grimacs (2.5, issue #492; Rust only) is a screen of Grimoire for notes kept as text: an Emacs-style editor over
+the `.org` and `.md` files in Grimoire's own Notes folder, read and written in org-roam's file format so the same
+files open unchanged in Emacs on a computer.
+
+## 1. Overview
+
+### 1.1 What Grimacs is
+
+Grimacs looks and answers like a terminal Emacs: a start screen, buffers, a mode line, an echo area, a minibuffer
+with a completion list, the pending prefix's keys shown as it is typed, and org-roam's keys for notes. Its editor
+is the text note's (textview.rs and textedit.rs, the same engine, every Markdown feature kept) with an Org dialect
+added. Its notes are org-roam nodes in `grimoire/notes`, indexed into a cache that can be thrown away at any time
+and built again. A node can link to a notebook's page and a page can link to a node; each shows the other in its
+backlinks, and the Graph of all notebooks shows the notes as one more island. Everything a key does has a touch
+route, because a Kindle without a keyboard has no Ctrl key.
+
+It is a copy in spirit. No Lisp, no evaluation, one window at a time, completion ranked by prefix with substring
+matches after them, and e-ink rules first: no flash except on entering, `C-l`, and one easter egg.
+
+### 1.2 How Grimacs is opened
+
+| From | How | Back goes to |
+|---|---|---|
+| The All apps page | the built-in tile "Grimacs", the page's last launcher, after the installed packages. The home row is unchanged. | the All apps page |
+| The Library or a page | the action `grimacs` (Buttons, Gestures and shortcuts: Menus; bound to nothing by default) | where it was opened |
+| A page | following a link to a node (`id:`), from the page, the Links bar or the editor's Graph | that page |
+| A page | the action `capture-note` ("Capture note", Index): a new node whose body links back to the page | that page |
+| The Library's Graph | a note's dot, then Open | the Graph as it was |
+| A text note opened from Files | a link to a node (`id:`, `[[Title]]`, `roam:`); a `file:` link only from a note inside Notes | Files at that folder |
+
+Opening Grimacs from the All apps page or the `grimacs` action shows the start screen. Buffers opened before stay
+in memory while Grimoire runs. Files still opens `.org` and `.md` notes in the plain text-note screen; Grimacs is
+the workspace for nodes, the text note the quick reader. The tile's icon is drawn at run time from the start
+screen's banner (its "G"): no new asset and no font change.
+
+Grimacs opens and writes files inside Notes only: every path it uses goes through one resolver (`roam_rel_ok`,
+`roam_resolve_rel`, `roam_abs_of` and `roam_autosave_of` in roam.rs), which refuses absolute paths, `~`, drives,
+schemes, backslashes, `.` and `..` leaving Notes, names starting with `.` or `#`, and links of any kind on disk.
+
+## 2. Screens and keys
+
+The screen is grimacs.rs (the frame, keys, taps, probes), grimacskeys.rs (the keymap and M-x's names),
+grimacsmini.rs (the minibuffer), grimacsdash.rs (the start screen) and grimacscmd.rs (the commands, buffers, files
+and grimacs.ini).
+
+### 2.1 The frame
+
+From the top: Grimoire's header (Back, the buffer's name, its actions), the body (the buffer's lines), the mode line
+(`-:---  name   Top   L12   (Org)`: `**` edited, `%%` read only; the window's place; the caret's line; the mode),
+and the echo row: the four chips `C-x`, `C-c`, `M-x` and `C-g`, then the last message (or the minibuffer). The
+header's actions are the keyboard (a line typed on the on-screen keyboard, put in with a line break; Done closes
+it), Search (`C-c n f`), Insert link (`C-c n i`) and Links (`C-c n l`); a capture buffer has Check (`C-c C-c`) and
+Close (`C-c C-k`) instead of Search and Insert link, and a read-only buffer only Search and Links. While an
+on-screen keyboard is up on a screen too short for the header and a row above it (1404x1872 sideways), the header
+is put away until the keyboard closes.
+
+The feather under the start screen's items says Grimoire's version.
+
+### 2.2 Buffers
+
+| Buffer | What it is | `q` |
+|---|---|---|
+| `*dashboard*` | the start screen: the banner, three items, the start line | the buffer shown last |
+| `*scratch*` | text that is never saved | |
+| `*Messages*` | every echo of this run, the notes the index skipped and why (C-h e) | the buffer it came from |
+| a file's name | a note in Notes (`name<2>` for a second of the same name) | |
+| `*Bookmark List*` | C-x r l: one line each, the file a link | the buffer it came from |
+| `*org-roam*` | the node's backlinks (C-c n l, the header's Links; again goes back) | the buffer it came from |
+
+At most eight file buffers: opening a ninth kills the saved one shown least recently ("Killed buffer %s to make
+room"); with every one edited, that one is written first. The three Grimacs starts with cannot be killed. A file
+that is not there yet opens as an empty buffer and is made at its first save.
+
+The start screen's items are Open project (a notebook, opened at its first page), Jump to bookmark and
+Recently opened files, each with its keys in gray. The arrows,
+C-n and C-p, `j` and `k`, and Tab move the selection (round past either end); RET or a tap does the item; `g` draws
+the screen again; `q` shows the buffer shown last.
+
+### 2.3 Keys
+
+A paired keyboard's keys go to Grimacs while it is in front, with Shortcuts on or off. Everything a key does has a
+touch route: the chips open which-key's sheet for their prefix at once, and its rows are tapped through to the
+command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
+
+| Keys | Command | Touch |
+|---|---|---|
+| C-g | keyboard-quit: a prefix, a question, the mark | the `C-g` chip |
+| M-x | execute-extended-command | the `M-x` chip |
+| C-x C-f | find-file (Notes only) | `C-x` chip, `C-f` |
+| C-x C-s, C-x s | save-buffer, save-some-buffers ("Saved %d buffers") | `C-x` chip |
+| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) | `C-x` chip |
+| C-x C-c | save every buffer and leave | `C-x` chip, Back |
+| C-/, C-_, C-x u | undo | `C-x` chip, `u` |
+| C-SPC, C-x h, C-x C-x | the mark: moves select; mark-whole-buffer; exchange-point-and-mark | `C-x` chip |
+| C-w, M-w, C-y | kill-region, copy (the keyboard's clipboard), yank | |
+| C-k, M-d, M-DEL, C-d | kill-line, kill-word, backward-kill-word, delete-char | |
+| C-f C-b C-n C-p C-a C-e, M-f M-b, M-< M->, C-v M-v | moves (the arrows, Home, End and the page keys too) | a finger's swipe turns a screen |
+| C-s, C-r | isearch (C-s and C-r again: the next; RET stays; C-g goes back) | |
+| C-l | the screen cleaned (a flash) | |
+| C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list | `C-x` chip, `r` |
+| C-x p p | project-switch-project: a notebook | dashboard's Open project |
+| C-x 1, 2, 3, 0, o | "One window: this is paper." | |
+| C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
+| C-c d | the start screen | |
+| C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert | header's Search, Insert link |
+| C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |
+| C-c n d d y t n | the dailies: today, yesterday, tomorrow, a capture today | `C-c` chip, `n`, `d` |
+| RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message) | a tap on the link |
+| C-c C-l, C-c & | insert or edit a link; back along the mark ring | |
+| C-c C-t, C-c C-q | the TODO keyword cycled; tags | |
+| C-c C-c | a checkbox toggled; in a capture, finish it | header's Check |
+| C-c C-k | a capture aborted: its file deleted | header's Close |
+| M-RET, M-Left, M-Right | a new item or heading; a heading's level | |
+| C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." | |
+
+M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart, the alias, ref and tag
+add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
+recentf, revert-buffer, recover-this-file, butterfly. A key bound to nothing says "%s is undefined"; Ctrl with Alt
+does nothing. TAB on an Org heading says folding comes later; elsewhere it is the text note's Tab.
+
+### 2.4 The minibuffer and which-key
+
+A question opens the minibuffer: with a paired keyboard in the echo row, its candidates in up to ten rows above
+the mode line; after a tap, on the on-screen keyboard with the prompt as its title and a card of up to eight rows
+(five sideways, fewer on a short screen). An empty input lists every candidate; typing filters (a name's beginning
+first, then the rest); C-n and C-p or the arrows move; the page keys page; Tab completes the common prefix; RET
+takes the selected row; M-RET takes the input as typed; a `[Create] %s` row makes a new note; C-g quits ("Quit").
+y-or-n questions take only `y`, `n` and C-g. A prefix typed and a pause of 1 s shows which-key's sheet for it at
+the foot of the screen; the next key or a tap on a row goes on, C-g or a tap outside closes it.
+
+### 2.5 Refreshes
+
+Entering Grimacs is the only flash besides C-l and M-x butterfly. A typed key redraws only the lines that changed
+(fast, presented at once), and the grayscale settles 0.9 s after typing pauses. The mode line and the echo row are
+drawn again on their own (fast) when they change. A buffer switch, a minibuffer or which-key opening or closing
+redraws the screen in grays.
+
+### 2.6 Saving, files changed on disk, auto-save files
+
+A buffer with edits is written to its file 2 s after typing pauses (retried 10 s later if the write fails), and on
+C-x C-s, C-x s, C-x C-c, Back, leaving, and before sleep. Before every write, and when a buffer is shown, Grimacs
+is entered or the Kindle wakes, the file is looked at (its size, time and inode):
+
+| File | Buffer | What happens |
+|---|---|---|
+| unchanged | any | nothing |
+| changed | no edits | read again ("Reverted buffer from file"), one undo step |
+| gone | no edits | the buffer kept as it is; a save makes the file again |
+| changed | edits, Grimacs in front | "%s changed on disk; save anyway? (y or n)": `y` writes over it; `n` keeps the edits in the auto-save file `#name#` and reads the file again ("Your edits are in %s") |
+| changed | edits, nobody to ask (sleep, leaving) | the edits written to `#name#`, the file left as it is; asked when the buffer is next shown |
+
+M-x recover-this-file puts `#name#` back into the buffer as one undo step; the next save removes `#name#`. A note
+opened while a newer `#name#` is beside it says so. A note Grimacs could not write back byte for byte (not UTF-8,
+a control character such as a form feed, mixed line endings) opens read only, says why, and is never written.
+
+### 2.7 grimacs.ini
+
+In Grimoire's data folder beside settings.ini, written atomically and only when it changes, at most 64 KiB:
+
+    # Grimoire: Grimacs's recent files, bookmarks and buffers (deleting it forgets them)
+    recent=waves.org
+    recent=n:<notebook id>:p<page id>
+    bookmark=<offset>,<path>\t<name>
+    buffer=<caret>,<path>
+    transcriber=<name>
+
+Twenty recent entries at most, newest first. It is read strictly: a line whose path leaves Notes (or whose page
+form is not a page's) is dropped, an unknown key is carried as it is, and a file there but unreadable is never
+written over. The buffers come back at the next start unread, each read when it is first shown.
+
+### 2.8 Probes and taps
+
+`expect grimacs.KEY` reads: `open`, `from` (library, apps, page, graph, files), `buffer`, `buffers` (file buffers),
+`buffer.list`, `file`, `caret`, `selection`, `mark`, `text`, `disk`, `disk.bytes`, `lines`, `dirty`, `saves`,
+`echo`, `modeline`, `mini` (the prompt), `mini.input`, `mini.count` (`3/12`), `mini.touch`, `mini.row.N`,
+`whichkey` (its prefix), `whichkey.row.N` (`key → command`), `capture`, `readonly` (0, utf8, controls, endings,
+asked), `conflict`, `autosave`, `keys`, `keyboard`, `prefix`, `dash.sel`, `dash.row.N`, `line.N` and
+`line.N.style`. Text is escaped (`\n`, `\t`, `\\`).
+
+`tap grimacs NAME` taps: `back`, `keys`, `find`, `insert`, `links`, `finish`, `abort`, `footer`, `chip.C-x`,
+`chip.C-c`, `chip.M-x`, `chip.C-g`, `wk.N`, `mini.row.N`, `dash.N`, `link.N` and `line.N` (each from 1).
+
+## 3. Org styling and links in text
+
+The text note (textnote.rs) and Grimacs's buffers draw a text the same way (textview.rs). A file whose name ends in
+`.org` (any case) is read as Org (orgline.rs); every other text file as Markdown (notemd.rs). The text is never
+changed to style it: every marker stays on screen in a lighter gray, so what the caret edits is what is seen. Each
+line is read with only what the line above it left open, so a key lays out again only the lines it changed.
+
+### 3.1 The Org subset
+
+| Kind | Read as | Drawn as |
+|---|---|---|
+| Heading | one or more `*` at the line's start, then a space (`*bold*` is not one) | bold; level 1 at 1.25 times the text, level 2 at 1.12, deeper at the text's size; the stars gray |
+| Title | `#+title:` | bold at 1.5 times the text, `#+title:` gray |
+| TODO keyword | `TODO` or `DONE` right after a heading's stars | TODO white on a black badge; DONE gray |
+| Priority, tags | `[#A]` after the keyword; `:a:b:` as a heading's last word | gray |
+| Keyword line | any other `#+key:` line, and any other line starting `#+` | gray |
+| Block | `#+begin_<kind>` .. `#+end_<kind>`, in any case | its begin and end lines gray in the fixed face; inside `src`, `example`, `export` and `comment` blocks the fixed face, nothing read as Org; inside others (`quote`, `center`, ...) Org, but no heading |
+| Drawer | `:NAME:` alone on a line .. `:END:` (a heading also ends one) | gray |
+| Comment | `# ` at the line's start (after white space) | gray |
+| Fixed width | `: ` at the line's start | the fixed face |
+| Table row | `\|` at the line's start | the fixed face, its bars gray |
+| Rule | five or more `-` alone | its dashes gray, then a line |
+| List item | `-`, `+`, `1.`, `1)`, and `*` only when indented, then a space | a hanging indent, the marker gray |
+| Box | `[ ]`, `[X]` (`[x]` read too) or `[-]` after an item's marker | a box: empty, checked, or with a dash |
+| Emphasis | `*bold*`, `/italic/`, `_underline_`, `+strike+`, `=verbatim=`, `~code~` | bold; regular (no italic face); underlined; struck through; the fixed face; the fixed face. The markers gray |
+
+Emphasis follows Org's rules: an opening marker at the line's start or after white space or one of `-('"{`, a
+closing one before the line's end, white space or one of `-.,:!?;'")}\[`; no white space just inside either; the
+first closing marker that fits ends it. Emphasis nests (`*bold /and italic/*`), except inside `=..=` and `~..~`,
+where nothing is read, links included. A block or a drawer never closed runs to the text's end (Org would read its
+first line as text: the screen cannot look ahead without laying out every line below it).
+
+Keys in Org: Enter on a list item starts the next item (the next number, a box unchecked) and on an empty item ends
+the list; on a heading, and inside a block, it is a plain line break. Tab indents a list item (or the lines
+selected) two spaces and Shift+Tab takes two away. Ctrl (or Cmd) with B and I put `*` and `/` around the selection
+or take them off, and with nothing selected put in a pair, the caret between. A tap on a box writes `X` (and a
+space back); `[-]` becomes `[X]`.
+
+### 3.2 Markdown's front matter
+
+A Markdown text whose first line is `---`, with a closing `---` line within the 64 lines after it (md-roam's front
+matter is closed), has front matter: that line, the lines after it that read as YAML (`key: value`, a list's
+`- item`, a `#` comment, an indented or empty line) and the `---` that closes them are drawn gray as keyword lines,
+not a heading or a rule. The first line that does not read as YAML ends it early and is read as Markdown. A note that
+only starts with a `---` rule (no closing line) reads as it always has: a rule, then its headings, lists and tasks.
+Nothing else changes for `.md` and `.txt` notes, apart from links (below).
+
+### 3.3 Links
+
+Links are read the same way in both dialects (notelink.rs): `[[target][description]]` and `[[target]]` in Org,
+`[description](target)`, `[[Title]]` and bare `https://` addresses in Markdown, and bare addresses, plain `id:X` and
+angle `<id:X>` links in Org (org-roam indexes those two as id links). They are not read in code, comments, drawers,
+keyword lines or front matter.
+
+What a link shows (its description, or its target when it has none) is black and underlined; its brackets are gray.
+A target behind a description is collapsed to its scheme and an ellipsis (`[[id:…][Pitch]]`) while the caret is not
+on that line, and shown whole while it is, so it can be edited. A read-only text shows no caret and keeps its targets
+collapsed. Zero-width characters (U+200B, which Org's writer puts in a description that holds `]`, and the like)
+take no room.
+
+A finger's tap on a link in a text note follows it, the note saved first; a pen's tap puts the caret there, as
+anywhere else in the text:
+
+| Link | A finger's tap |
+|---|---|
+| `grimoire:n:<notebook>:p<page>` | opens the notebook at that page; "Notebook or page no longer exists." when it is gone |
+| `id:X`, `roam:<Title>`, `[[Title]]` | opens the node in Grimacs (Back returns to Files); "Couldn't open that note." when it cannot |
+| `file:<path>[::search]`, a Markdown relative link | only from a note inside Notes, read from that note's folder and never out of Notes (roam_resolve_rel): opens it in Grimacs. From anywhere else, or to anywhere else, "Couldn't open that note." |
+| `http:`, `https:`, `mailto:` | opens in the computer's browser on the desktop app; on the Kindle "Web links open on your computer." |
+| any other scheme | "Couldn't open that note." |
+
+### 3.4 Opening `.org` files
+
+Files lists `.org` files as text files beside `.md` and `.txt`. An `.org` file opens writable only when saving it
+would write back exactly the bytes it was read from: valid UTF-8, no control character other than tab and line
+breaks (a form feed is one), and line breaks all `\n` or all `\r\n`. Otherwise it opens read only and says so:
+"<name> opened read only: saving would change it." A file outside Grimoire's folders opens read only as before,
+without that toast. `.md` and `.txt` notes open as they did.
+
+### 3.5 The probes' style names
+
+`textnote.line.N.style` (and Grimacs's line probes, through textview.rs's `ViewLine.style`) is one of: `plain`,
+`h1` to `h8` (a heading's level), `item`, `task` (an empty box), `done` (a checked box), `partial` (`[-]`), `rule`,
+`fence` (a Markdown fence's line; an Org block's begin and end lines), `code` (inside a fence or a verbatim block; a
+fixed-width line), `title`, `keyword` (another `#+key:` line; a front matter line), `drawer`, `comment` and `table`.
+The text note's probes add `line.N.shown` (the line as drawn, a collapsed target as its scheme and `…`),
+`line.N.links`, `line.N.todo`, `line.N.underline` and `line.N.strike` (those parts of the line's paragraph, joined
+by `|`), and `links` (how many links' parts are on screen); `tap text link.N` taps the Nth.
+
+## 4. Nodes, files and the index
+
+### 4.1 Where nodes live
+
+Nodes are the `.org` and `.md` files in Grimoire's Notes folder, `grimoire/notes` (store_root()/notes), at any
+depth up to eight path components. New nodes are made at its top, named as org-roam names them:
+`%Y%m%d%H%M%S-<slug>.org` in local time (`.md` for the Markdown template), taken with O_EXCL; when the name is
+taken the time moves on a second, up to 10 tries. Dailies are `daily/YYYY-MM-DD.org`. Text notes made by the text
+note (`Note 2026-12-12.md`) share the folder and become nodes only once they have an id.
+
+The index reads every `.org` and `.md` file below Notes and leaves out, naming each in `roam_skipped` (at most 100,
+which Grimacs shows in `*Messages*`):
+
+| Left out | Why |
+|---|---|
+| a folder or note whose name starts with `.` or `#`, or holds `:`, `\` or a control character | Name |
+| a note that is a link, or not a regular file | NotRegular |
+| a note over 256 KiB (the editor's TEXT_MAX) | TooBig |
+| anything past 4000 files (by path), 20000 nodes, 50000 links or 20000 notebook links to nodes | PastCap |
+
+Emacs's own files are left out without a word: auto-save files `#name#` and lock files `.#name`. Nothing is
+followed through a link, and nothing deeper than eight components is listed.
+
+### 4.2 `.org`, as org-roam reads it
+
+Checked against org-roam 20260425.1623 in Emacs 31.1 (`tools/roam_emacs_check.sh`, 4.8):
+
+- The file's node is a property drawer before the first heading, holding `:ID:`. Only `#` comment lines may come
+  before it: a blank line or a `#+title:` before the drawer means no file node. Its title is every
+  `#+title:` line joined by a space, links shown as their descriptions; with none, the path without its
+  extension.
+- A heading's node is a heading (`*`s and a space) whose drawer comes right after its heading line, or after its
+  planning line (`SCHEDULED:`, `DEADLINE:`, `CLOSED:`). A blank line between them, or a drawer holding anything but
+  property lines, makes no node. Its title is the heading without TODO keyword, priority and tags; its outline path
+  is its ancestors' titles (statistics cookies such as `[1/2]` taken out).
+- `:ROAM_EXCLUDE:` with any value but `nil` makes no node. `KEY+:` lines add to KEY.
+- Aliases (`:ROAM_ALIASES:`) and refs (`:ROAM_REFS:`) are split as Emacs's split-string-and-unquote splits them, so
+  `"Alias with spaces" alias2` is two aliases. Tags are `#+filetags:` for the file's node; a heading's node has the
+  file's tags, every ancestor's and its own.
+- TODO keywords are the file's `#+TODO:`, `#+SEQ_TODO:` and `#+TYP_TODO:` lines (before `|` not done, after it
+  done), or TODO and DONE when it has none.
+- Links count everywhere but in src, example, export and comment blocks (only when the block ends before the next
+  heading), `#` comment lines, `:` fixed-width lines, `=verbatim=` and `~code~`, `:ROAM_REFS:` and
+  `#+transclude:`. A link belongs to the nearest enclosing node: its heading's, else the nearest ancestor that is a
+  node, else the file's. Outside every node it counts for nothing.
+
+What is kept exactly as found: the case of ids and keywords, custom keywords and property keys, src blocks, CRLF
+line endings (written back as CRLF), a missing final line break and a byte order mark. A note the editor cannot
+write back byte for byte (not UTF-8, a control character such as a form feed, mixed line endings) is still indexed
+but opens read only.
+
+### 4.3 `.md`, as md-roam reads it
+
+md-roam is not part of Grimoire; its rules were read from md-roam.el at commit
+`1113a568138c1e1084a3cd41a04a9cff2ff14a72` (github.com/nobiot/md-roam, 2025-04-19) and are not checked by the
+Emacs batch run unless `MD_ROAM_DIR` names a checkout.
+
+- Front matter: a first line `---`, closed by the next `---` line. `id:` and `title:` lines (with no title: the
+  path without its extension); `roam_aliases: ["One", "Two words"]` (a list in brackets); `roam_refs:` (space
+  separated, quoted values kept whole).
+- Tags: `#tag` and `@tag` words anywhere in the front matter but the `roam_refs:` line, and also `tags: [a, b]`.
+  Grimacs writes them as `tags: #a #b`.
+- One node per file. Links: `[d](id:X)` and `[[id:X]]` are id links; `[[Title]]` names a node by title, then
+  alias, then the same with white space folded, then as an id. Fenced code is skipped.
+
+### 4.4 Ids and what Grimacs writes
+
+New ids are uppercase UUID v4 (`F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9`), as org-id makes them; ids are read as
+any string and compared exactly. Every edit is a replacement of the bytes it changes, one undo step, never a
+rewrite of the file:
+
+| Edit | `.org` | `.md` |
+|---|---|---|
+| an id (`M-x org-id-get-create`) | `:PROPERTIES:` / `:ID:       <UUID>` / `:END:` after the heading or its planning line; for the file, at the top after any `#` comment lines; or the `:ID:` line before an existing drawer's `:END:` | `id: <UUID>` as the front matter's first line (front matter made when there is none) |
+| an alias or ref added | the property line written `%-10s %s`, the new value first, values with spaces or quotes quoted; the drawer and id made first | none: read only (cut for the zip); M-x says "org-roam-alias-add is undefined" |
+| an alias or ref removed | the value taken out; the line goes with the last one | none, as above |
+| a tag added or removed | the file's node: the first `#+filetags:` line, or a new one after the drawer as org-roam places it; a heading: its tags, which (as org-roam's tag commands do) include the inherited ones, aligned to end at column 77 | none, as above |
+| the TODO keyword (`C-c C-t`) | the next keyword of the heading's sequence, then none; only the keyword changes | none |
+
+### 4.5 Templates and dailies
+
+| Template | File | Text (`<id>` a new UUID; the caret where `%?` is) |
+|---|---|---|
+| default | `<time>-<slug>.org` | `:PROPERTIES:\n:ID:       <id>\n:END:\n#+title: <title>\n#+date: <YYYY-MM-DD>\n\n%?` |
+| Markdown note | `<time>-<slug>.md` | `---\nid: <id>\ntitle: <title>\ndate: <YYYY-MM-DD>\n---\n\n%?` |
+| chord chart | `<time>-<slug>.org`, title `<artist> - <song>` | the drawer, `#+title:`, `#+CHART_NAME: <song>`, `#+COMPOSER: <artist>`, `#+TRANSCRIBER: <transcriber>`, then `\n* Intro\n\n%?\n\n* A\n\n\n\n* B\n\n` |
+| from a page | as default | default's text, then `\nFrom [[grimoire:n:<nb>:p<pid>][<Notebook / Page>]]\n\n%?` |
+| daily | `daily/YYYY-MM-DD.org` | the drawer and `#+title: YYYY-MM-DD\n` |
+
+The slug is org-roam-node-slugify's: accents taken off (21 combining marks, from a table made by
+`tools/roam_slug_table.py`), every run of characters that are not letters or digits one `_`, trimmed, lowercased:
+`Café` becomes `cafe`, `ブラウニー` stays. A slug that would make the name longer than 249 bytes is cut at a
+character's end (the title stays whole in the note), so that a save's `<name>.tmp` and the auto-save file's
+`#<name>#.tmp` fit in a 255-byte file name. A note with a longer name, made elsewhere, opens read only ("its name is
+too long to save"). The `daily` folder is made when missing, never through a link.
+
+### 4.6 The index: `grimoire/roam-index.ini`
+
+A cache like backlinks.ini: deleting it loses nothing, and a file that does not read (a bad line, over 4 MiB,
+another `v=`) is built again. Every answer comes from the notes.
+
+```
+# Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)
+v=1
+file=<stamp, 16 hex>,<mtime s>,<o|m>,<path relative to notes>
+node=<level>,<pos>,<id>\t<title>
+olp=<id>\t<ancestor>...
+alias=<id>\t<alias>
+tag=<id>\t<tag>
+ref=<id>\t<ref>
+link=<pos>,<n|p|t|f|w>,<source id, or ->\t<target>
+todo=<pos>,<level>,<0|1 done>,<line>\t<KEYWORD>\t<title>\t<file title>[\t<tag>...]
+book=<notebook id>,<links.ini stamp, 16 hex>
+page=<page id>\t<node id>
+```
+
+Link kinds: `n` a node (its id), `p` a notebook's page (`n:<nb>:p<pid>`), `t` a title, `f` a file (with its
+`::search`), `w` the web. `book=` and `page=` are the notebooks' links to nodes, read from their `links.ini`
+(`link.<pid>=<seed>,id:<ID>` lines, read the same way however an older version carried them).
+
+It is kept current a step at a time on quiet ticks (Grimacs's own, the editor's idle chain after backlinks and the
+Graph's index, and the Graph's tick): a step reads the cache; or lists one folder; or checks 16 notes' stamps and
+reads at most one changed note; or checks 8 notebooks' `links.ini` stamps and reads at most one. A pass starts when
+the index is first used and whenever Grimacs, a notebook or the Graph of all notebooks opens; at its end what is
+gone is dropped and the file is written atomically, only when it changed. A note Grimacs saves is indexed from
+its text at once. When there is no cache to read, the first use also reads the notes at the top of Notes (at most
+64), so they are found at once. Queries never step. The index is per thread and starts again when the store's
+root changes.
+
+### 4.7 Safety
+
+Every path Grimacs uses inside Notes goes through `roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of` and
+`roam_autosave_of` (1.2): no absolute path, no `~`, no drive or scheme, no backslash, no `.` or `..` leaving
+Notes, no name starting with `.` or `#`, no folder or note that is a link. Notes are read with O_NOFOLLOW up to 256
+KiB; new notes are made with O_EXCL; the cache is written atomically. Grimacs never reads or writes org-roam's
+database or any Emacs file.
+
+### 4.8 Bringing notes over, and the Emacs check
+
+To use notes from a computer: make sure the files are downloaded (not online-only placeholders of a sync
+service), then copy only the `.org` files, keeping their folders (`posts/`, `daily/`), into `grimoire/notes` over
+USB or MTP (on a desktop, into its storage folder). Other files (exports, editor state, names holding `:`) stay
+behind; some USB targets refuse a name with `:` and would fail a folder copy. Grimacs indexes them on quiet ticks,
+or at once with `M-x org-roam-db-sync`. Back: copy `grimoire/notes/**/*.org` to the computer and run
+`M-x org-roam-db-sync` there. One direction at a time; the newer copy wins.
+
+`sh tools/roam_emacs_check.sh` (not part of the gate) copies `tests/fixtures/roam/notes` to a temporary folder,
+runs `org-roam-db-sync` on it in `emacs --batch` (a temporary HOME and database, never the user's), and compares
+nodes, aliases, tags, refs and id links with the index's view (the ignored test `roam_dump` in
+`rust/tests/test_roam.rs`). It skips with a note when Emacs or org-roam is missing. org-roam rules not mirrored:
+
+- A file with no `#+title:` gets an empty title in this org-roam (its fallback to the file name is not reached);
+  Grimacs shows the path without its extension, as org-roam documents.
+- org-roam's default excludes `data/` (org-attach's folder) and indexes names starting with `.`; Grimacs indexes
+  `data/` and leaves out `.` and `#` names. The check runs org-roam with Grimacs's exclusions.
+- Citations are not reflinks in Grimacs: a reflink is a web link to one of the node's refs. A `[cite:@key]` in
+  `:ROAM_REFS:` is kept as the ref `@key`, as org-roam keeps it.
+- Changing a TODO keyword leaves the heading's tags where they are; Org aligns them again.
+
+Grimacs's own state (recent files, bookmarks, buffers) is `grimoire/grimacs.ini`, written up in section 2.
+
+## 5. Notebooks and nodes
+
+### 5.1 The two link forms
+
+| From | To | Form | Where |
+|---|---|---|---|
+| A notebook page | a node | the target `id:<ID>` of a page link | the notebook's `links.ini`, e.g. `link.12=0a1b2c3d,id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9` |
+| A node | a notebook page | `[[grimoire:n:<notebook>:p<page id>][Notebook / Page name]]` (Org), `[Notebook / Page name](grimoire:n:<notebook>:p<page id>)` (Markdown) | the note's text |
+
+A page's link to a node is a page link like any other: the same lasso area, outline, seed, long-press card, undo,
+clipboard and Copy page. Its target is `id:` and the node's ID, 13 to 60 bytes from `!` to `~` (`nav_node_target`,
+nav.rs). Every UUID fits; a node whose ID does not cannot be linked from a page ("This note's ID can't be linked
+from a page."). Such a link is never a page of the notebook: the PDF export, the notebooks' backlinks and the
+Recent chips of Link to... leave it out, and nothing about pages is said for it.
+
+### 5.2 Making a link to a node
+
+- On a page: Links bar > New link (or the `add-link` action), the lasso, then Link to...'s chip **Note...**, after
+  Somewhere Else. The chip is there once the notes have a node.
+- Note... opens the node picker in the Find sheet's place: a keyboard titled "Link to a note" and up to five rows
+  (three sideways). With nothing typed it lists every node, newest file first; typing finds titles (the beginning of
+  the title, then of a word, then anywhere; accents and capitals ignored), best first. Once something is typed
+  that is no node's title, the last row is "[Create] %s". A tap on a row, or Done on the first row, picks it;
+  Cancel goes back to Link to....
+- A node picked: the area is linked to it, saved, one undo step; the toast names the node ("Linked to Waves.").
+- Create: a new `.org` node at the top of Notes with that title (the FromPage template: its ID drawer, `#+title:`,
+  `#+date:` and a line `From [[grimoire:n:<notebook>:p<page id>][Notebook / Page name]]`, or "Notebook, page N"
+  for a page with no name in the Index), then the area is linked to it, "Linked to new note «%s»." The page stays
+  on the screen: both directions are linked at once.
+- Retargeting a page link (its card's Change where it goes...) offers Note... too.
+
+### 5.3 Following links both ways
+
+- A page's link to a node, followed (a finger tap on its area, its Links bar row, its card's **Open note**, or the
+  editor's Graph): the page is saved and the notebook's links written, then Grimacs opens the node
+  (`grimacs_open_target`, with the page as where it came from). If it cannot, the page stays and Grimacs says why.
+  Grimacs's Back returns to that page as it was left (`editor_return_from_grimacs`): the same page, view and back
+  list, while the editor still holds the notebook; otherwise the notebook opens at that page.
+- The `grimacs` action on a page opens Grimacs the same way; Back returns to the page.
+- A node's link to a page, followed in Grimacs, opens the notebook at that page (`editor_open_from_grimacs`). In a
+  notebook Grimacs opened, Back with nothing before it on the page's back list, the Links bar's back chip ("Back
+  to Grimacs") and the Library button all save the page, close the notebook and return to Grimacs
+  (`grimacs_resume`). That holds across links followed into other notebooks, as a notebook the Graph opened goes
+  back to the Graph.
+- A page's Links bar lists, under Linked from, after the notebooks' rows, one row per node whose note links to the
+  page (`roam_page_backlinks`): its title, to `id:<ID>`. A tap opens the node in Grimacs, Back returns. The bar is
+  built again when the notes' index moves on.
+
+### 5.4 Labels
+
+| Where | A link to a node shows |
+|---|---|
+| Links bar rows, Linked from rows, the long-press card's title | the node's title (`roam_title_of`) |
+| the same while the notes' index has not read every note yet | "Note" |
+| the same once the index has read every note and none has the ID | "Note not found" |
+| the long-press card's rows | Open note, Delete link |
+
+### 5.5 What older versions do
+
+| Thing | Older 2.x builds (2.0.0-beta.0 on) |
+|---|---|
+| `id:` link lines in `links.ini` | carried byte for byte with their area and outline lines: unseen, not tappable, written back after the links they read. Their Copy page, Cut, Paste and Clear page leave them out. A new link of theirs may take a carried link's seed on the same page (32-bit seeds; this build keeps the last line). Inside the budget below they never meet the 16 KiB refusal. |
+| `grimoire:` links in notes | plain text in a text note |
+| `.org` files in Notes | not listed by Files there (it lists `.md` and `.txt`): unseen, untouched |
+| `roam-index.ini`, `grimacs.ini` | never read |
+| the notes' positions in the Graph of all notebooks (`pos._roam.<n>` in graph-all.ini) | dropped when their Graph saves: a cache, made again |
+| graph-index.ini, backlinks.ini | unchanged: nothing of notes is written there |
+
+### 5.6 The budget
+
+An older build keeps the lines of `links.ini` it does not read in 16 KiB, each line at most 255 bytes, and refuses
+to write its links past that. So that every older build can carry a notebook's links to nodes:
+
+- a link to a node's outline line is simplified to at most 255 bytes (points that change the shape least go first;
+  an open outline keeps its ends);
+- a notebook's links to nodes take at most 12 KiB (`NODE_CARRY_BUDGET`, nav.rs) of their link, area and outline
+  lines, line ends counted (`nav_node_carry_bytes`). A new link to a node, a new area or outline, a restored link
+  (undo, paste) or a copied page past it is refused: "This notebook has as many note links as older versions of
+  Grimoire can keep." A link to a UUID with an area and no outline takes about 90 bytes, so about 130 of them fit.
+
+## 6. The Graph
+
+The Graph of all notebooks shows the notes as one more island, named "Notes" (roamgraph.rs).
+
+### 6.1 The notes' book
+
+- The notes join the Graph as a book with the id `_roam`, which no notebook has: notebook ids are made of digits,
+  `-` and hex. A notebook folder made by hand with that exact name leaves the notes out of the Graph, and the log
+  says so once.
+- Its pages are the nodes that link or are linked (the Graph shows linked things only). A node's page id is the
+  FNV-1a 32 of its id; when two ids would share one, the later in id order is hashed again with a salt (1, 2, and
+  on) until it is free, and 0 is made 1. The same ids give the same page ids, so a note's dot keeps its place.
+- A node's links: to another node as a page of the same book, to a notebook's page as a link to another notebook.
+  A page's links to nodes (links.ini `id:<ID>` targets) join that page's own notebook as links to `_roam`.
+- Everything about the notes lives in memory. `libindex_graph` adds the book and the pages' links as it builds the
+  model; the library index's entries, graph-index.ini and backlinks.ini never hold them (older versions read
+  graph-index.ini, where `n:_roam:p..` would be a broken link). While the node index is still being built, the
+  Graph shows what it has, and builds again when the index's generation moves.
+- The layout child of a big Graph is forked: it inherits the node index as the app holds it and calls the same
+  `libindex_graph`, so it lays out the same book. Nothing is read from disk for it and nothing is written before it.
+- Positions are kept in graph-all.ini as every notebook's are: `pos._roam.<page id>=<x>,<y>`. They are kept while
+  the notes are not in the model (the index being built), and never forgotten as a trashed notebook's are. Older
+  versions drop those lines when their Graph saves: the file is a cache.
+- The notes count toward the Graph's limits (8000 linked pages, 40000 links). Past them, the Graph opens one
+  notebook, and its anchors beside the plot show the notes linked with its pages as a last group, "Notes".
+
+### 6.2 What a note's dot shows and does
+
+- Its label is the note's title (its id when the title is blank), never "Page N". The island's name tag is "Notes".
+- Its card says "Waves (note)" and its links ("Links to 2, linked from 1."), with no page number. Rename is off.
+- Open (or a second tap) goes to Grimacs at that node (`id:<ID>`). From the Library's Graph, Back in Grimacs shows
+  the Graph again as it was, the note still picked; a note that does not open leaves the Graph as it was, its toast
+  up. From the editor's Graph, the editor follows the link as it follows a page's.
+- The List tab lists a notebook's links between pages only; a page's links to notes are the Graph's anchors and
+  the Links bar's.
+
+### 6.3 `C-c n g`
+
+`C-c n g` opens the Library's Graph of all notebooks with the current node's dot picked
+(`library_graph_from_grimacs`). However the Graph then closes (its Back, its two-finger gesture, the index-map key),
+Grimacs comes back as it was left. A Graph that cannot be built, or a library past the limits (where only one
+notebook's Graph can show), leaves Grimacs in front and the Library's toast says why. Opening the Graph of all
+notebooks also starts a new pass of the node index over the notes' files.
+
+### 6.4 Checks
+
+- Unit tests: roamgraph.rs (page ids and their salting, the book, labels, the card, targets), libindex.rs (the
+  notes in memory only, the same model twice, a notebook named `_roam`), mapview.rs (the island, titles, the card,
+  Open, picking a note, kept positions, the limits' fallback with its "Notes" anchors), library.rs (every way the
+  Graph closes returns to Grimacs when Grimacs opened it).
+- Scenario `tests/scenarios/roam_graph_1.qs` (Rust only): the sim's node graph (`GRIMOIRE_SIM_ROAM_GRAPH`, items
+  joined by `;`: `ID=Title` with `_` for a space, `ID>ID`, `ID>NOTEBOOK:PAGE`, `NOTEBOOK:PAGE>ID`) drawn as an
+  island; a note picked with `tap map-node note:ID`; the probes `map.notes` (the notes' dots) and
+  `map.selected.note` (the picked note's id).
+
+## 7. Tests and device checks
+
+### 7.1 On the Mac
+
+- Unit tests in every module above, `rust/tests/test_roam.rs` (the index, the round trips through `textdoc_open`
+  and `textdoc_bytes`, the slug's goldens) and `rust/tests/test_nav_node_links.rs` (a links.ini with `id:` lines
+  read, written and carried as an older build carries them).
+- `rust/tests/test_sec_invariants.rs` holds docs/DESIGN.md's sentence "Grimacs opens and writes files inside Notes
+  only" on the code of `roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of`, `roam_autosave_of` and the folder check
+  they share, on `roam_dir`, and on the text note's `note_file_target`: a change to any of them fails there until the
+  sentence is read again.
+- Scenarios (all `# rust-only`): `grimacs_0_open` to `grimacs_11_readonly` (the screen), `roam_1_index` (the
+  index), `text_8_org` and `text_9_links` (Org and links in text notes), `roam_page_1_link` to `roam_page_3` (pages
+  and notes), `roam_graph_1` (the Graph), and end to end across all of them:
+
+| Scenario | What it follows |
+|---|---|
+| `grimacs_e2e_1` | `C-c n i` puts a page's link in a note; RET on it opens the page; the editor's Back returns to Grimacs at the same caret |
+| `grimacs_e2e_2` | a page's link to a note, tapped, opens Grimacs; Back returns to the page |
+| `grimacs_e2e_3` | `C-c n l` lists a note linking to the node under Backlinks and the page linking to it under Pages |
+| `grimacs_e2e_4` | the Graph's Notes island; a note's Open, then Back to the Graph; `C-c n g`, then the Graph's Back, and its gesture |
+| `grimacs_e2e_5` | a text note's `id:` link, opened from Files, opens Grimacs; Back returns to Files at that folder |
+| `grimacs_e2e_6` | `capture-note` on a page makes a note linking back to it, and the page lists it under Linked from |
+| `grimacs_e2e_7` | a text note outside Notes links to settings.ini and `/etc/passwd`: nothing opens or is written; a grimacs.ini whose lines leave Notes loads without them and its next write drops them |
+| `grimacs_e2e_8` | a buffer with edits whose file is replaced across sleep: the file is not written over, `#name#` holds the edits, and Grimacs asks on waking |
+
+- Languages: `tests/l10n/grimacs.qs` (run by `make l10n-check` in every language and style, every text checked for
+  fit) visits the node picker, the Graph's note card, the start screen, which-key, the minibuffer, a buffer,
+  `*org-roam*` and a capture buffer.
+- `tools/roam_emacs_check.sh` (not in the gate; section 4.8) compares the index with org-roam's own.
+
+### 7.2 Size
+
+The zip guard is 8,000,000 bytes (tests/package_check.sh); the wave keeps under 7,950,000. Measured with
+`make kindle` and `make package`:
+
+| Build | Kindle binary | Zip |
+|---|---|---|
+| main before the wave (cd1f52b0) | 14,995,248 | 7,683,075 |
+| the five parts merged | 15,575,424 | 7,986,746 |
+| after DESIGN 8's five cuts | 15,545,152 | 7,970,679 |
+| after the review's fixes | 15,552,432 | 7,973,784 |
+
+The cuts, in DESIGN 8's order: the `*Help*` buffer (3,411 bytes of zip), `*Buffer List*` (932), the dailies
+beyond d, y, t and n (2,892), the agenda (5,897) and writing a `.md` node's aliases, tags and refs (2,935). The
+review's fixes added 3,102. The zip is 23,784 bytes over 7,950,000 and 26,216 under the guard: what comes next is
+the owner's call (docs/BACKLOG.md).
+
+### 7.3 On the Kindle
+
+docs/TESTING.md, "2.5, Grimacs (issue #492): device checks", asks them on the Scribe's new firmware with and without
+a paired keyboard: the start screen's grays, typing in a large note, capture from a page, a page's link to a note
+and Back, the Graph's island, and the owner's notes copied in, edited, copied back and synced in Emacs with only
+the edits changed. None is reported yet. The Manta gets Grimacs through a later core sync of its own port.

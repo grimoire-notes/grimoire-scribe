@@ -1,0 +1,10 @@
+:PROPERTIES:
+:ID:       0A1B2C3D-0000-4000-8000-000000000001
+:END:
+#+title: Waves
+#+date: 2026-12-01
+
+The sea comes in.
+* Tides
+See [[id:0A1B2C3D-0000-4000-8000-000000000002][Tide tables]] and [[file:tide.org::*Spring][spring tides]].
+- [ ] a task

@@ -298,3 +298,31 @@ passcode.
   **Close** or a restart of Grimoire, so a Place by mistake costs nothing: undo it on the page and open the editor
   again. To start a new piece, tap **Clear** (the broom beside Undo and Redo); Undo brings the old one back while the editor is open.
   The piece is kept in `grimoire/pixel-draft.txt` (Undo's history is not, after a restart).
+
+## Grimacs (2.5)
+
+Grimacs is an Emacs-style editor for notes kept as text, built into Grimoire: open it from the All apps page (its
+tile is last, after your packages) or bind the `grimacs` action to a key or a gesture. Its notes are the `.org` and
+`.md` files in `grimoire/notes`, written in org-roam's own format, so the same files open unchanged in Emacs with
+org-roam on a computer.
+
+- **Keys**: Ctrl is Emacs's Control and Alt its Meta. `C-c n f` finds a note (or makes one when no title matches),
+  `C-c n i` puts a link to a note or a notebook's page at the caret, `C-c n l` shows what links to the note, `C-c n d
+  d` opens today's daily note, `M-x` reaches every command by name, `C-g` (or Esc) quits what is pending, and `C-x
+  C-c` (or Back) saves and leaves.
+- **Without a keyboard**: the four chips under the mode line (`C-x`, `C-c`, `M-x`, `C-g`) open a sheet of what each
+  prefix does; tap your way down to the command. The header has Search, Insert link and Links buttons, and an
+  on-screen keyboard.
+- **Notes and pages**: a note can link to a page of a notebook, and a page to a note (Link to... > **Note...** in the
+  Links bar's New link). Each lists the other where its links are shown (a note's Pages, a page's Linked from), and
+  the Graph of all notebooks shows the notes as an island named Notes. The `capture-note` action (Settings >
+  Buttons or Gestures, Index group) makes a note from the page you are on, with a link back to it.
+- **Saving**: a note is saved two seconds after you stop typing, and when you leave. If a note changed on the
+  storage while you had unsaved edits in it (copied in over USB, say), Grimacs asks before writing over it; where it
+  cannot ask (sleep, leaving), your edits go to `#name#` beside the note, and `M-x recover-this-file` brings them
+  back.
+- **Bringing notes over**: copy only the `.org` files of your notes folder (keeping their subfolders) into
+  `grimoire/notes`, then run `M-x org-roam-db-sync` in Grimacs. Back on the computer, copy them back and run the
+  same command in Emacs. One direction at a time: the newer copy wins.
+
+Files also opens `.org` notes, styled as Org, and a finger's tap on a link in a text note follows it.

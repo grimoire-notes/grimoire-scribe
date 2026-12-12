@@ -688,6 +688,15 @@ def l10n(args, hooks):
                      [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'),
                       ('GRIMOIRE_WIFI_SCRIPT', os.path.abspath('tests/fixtures/wifi/helper.sh'))],
                      inis[style] + ['shortcuts_enabled=1'], 6.0)
+        # Grimacs (2.5, issue #492) from its fixture, in every language and style: the editor's node picker, the
+        # start screen, which-key, the minibuffer, a buffer, *org-roam*, a capture and the Graph's note card.
+        g = header('tests/l10n/grimacs.qs')
+        for lang in langs:
+            for style in styles_for(lang):
+                n = f'grimacs-{lang}-{style}'
+                t = task(n, 'tests/l10n/grimacs.qs', f'{b}/scen/l10n/{n}',
+                         [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')], inis[style], 5.0)
+                t.generate = g['generate']
     for t in tasks:
         t.serial = t.name in args.serial
     run_all(tasks, args, hooks)

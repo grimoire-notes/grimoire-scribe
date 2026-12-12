@@ -250,3 +250,17 @@ require abbreviating *Actualizaciones*. Record-card refusal lines are tested in 
 | Import Kindle notebooks; the Kindle app; the cloud | **Importar cuadernos del Kindle**; **la app del Kindle**; **la nube** | |
 | From a notebook... (Templates) | **Desde un cuaderno...** | As *Desde un archivo...*. |
 | Trash; Empty trash (chip, question); its entries; for good | **Papelera**; **Vaciar papelera**, *¿Vaciar la papelera?*; **elementos**; **para siempre** | The toast says *espacio liberado: %s*, so no verb has to agree with a size. |
+
+## Grimacs (2.5, issue #492)
+
+Emacs's own names stay as they are, never translated: command names (*org-roam-node-find*, *recover-this-file*), key
+names (*C-c n f*, *M-x*), buffer names (*\*scratch\**, *\*org-roam\**) and mode names (*(Org)*). What reads as a
+sentence is translated, in the voice above; Emacs's echo-area messages stay as terse as the English.
+
+| English | Spanish | Alternatives, notes |
+| --- | --- | --- |
+| Grimacs | **Grimacs** | A name, kept as it is everywhere (the Apps page's tile, the action, the header). |
+| buffer (a note open in Grimacs, or one of its own pages: *Switch to buffer*, *Killed buffer %s*, *Saved %d buffers*) | **búfer**, **búferes** (*Cambiar a búfer*, *Se cerró el búfer %s para hacer sitio*, *Guardados %d búferes*) | Emacs's Spanish word. *Memoria intermedia* is the textbook's and too long; *buffer* untranslated reads as English. |
+| node (an org-roam note with an id: *Node:*, *No node with ID %s*) | **nodo** (*Nodo:*, *No hay ningún nodo con el ID %s*) | Where the reader sees notes (the Links bar, Link to..., the Graph's card) the English says *note* and the Spanish **nota**: *Abrir nota*, *%s (nota)*. |
+| capture (org-capture: *Capture note*, *Capture buffer*, *Capture aborted*) | **captura**, **capturar** (*Capturar nota*, *Búfer de captura*, *Captura cancelada*) | The Store's *Screenshot* is also *Captura*; the two never meet on one screen. *Apunte rápido* reads well but loses the command's name. |
+| y or n (Emacs's questions) | **(y o n)** | The keys stay `y` and `n`: they are what the keyboard answers with. |

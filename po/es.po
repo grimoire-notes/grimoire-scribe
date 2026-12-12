@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 16:17-0600\n"
+"POT-Creation-Date: 2026-12-12 10:31-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -721,6 +721,23 @@ msgstr "Tinta gris"
 #: rust/src/actions.rs
 msgid "New text note"
 msgstr "Nota de texto nueva"
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) in the Library and on a
+#. page: opens Grimacs, the notes' editor (on a page, the page saved first). Grimacs is its name: keep it as
+#. it is.
+#. TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
+#. notebook it opened (about 500 px at 44 px).
+#. TRANSLATORS: (the All apps page's launcher, under its square, about 300 px at 36 px) Grimacs, the notes'
+#. editor. Grimacs is its name: keep it as it is.
+#: rust/src/actions.rs rust/src/editor.rs rust/src/library.rs
+msgid "Grimacs"
+msgstr "Grimacs"
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) on a page: makes a new
+#. note in Grimacs that links back to this page, and opens it to type in.
+#: rust/src/actions.rs
+msgid "Capture note"
+msgstr "Capturar nota"
 
 #. TRANSLATORS: the name of a notebook that has none (it is saved with it, as a name given).
 #: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/store.rs rust/src/ui.rs
@@ -1491,7 +1508,9 @@ msgstr "Descargas"
 
 #. TRANSLATORS: Files' row for grimoire/notes, where text notes are kept and New text note makes them (44 px
 #. in a row of 150 px).
-#: rust/src/browser.rs
+#. TRANSLATORS: the Graph of all notebooks' name tag over the notes' dots (Grimacs's notes, as a notebook's name
+#. tag names its pages; the labels' bold 34 px, at most 420 px), and the group of notes beside one notebook's Graph.
+#: rust/src/browser.rs rust/src/roamgraph.rs
 msgid "Notes"
 msgstr "Notas"
 
@@ -2763,16 +2782,11 @@ msgid "Name the new page"
 msgstr "Nombre de la página nueva"
 
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines).
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the note Link to...'s
+#. Note... was to make could not be written, so no link was made.
 #: rust/src/editor.rs
 msgid "Couldn't save link."
 msgstr "No se pudo guardar el enlace."
-
-#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to
-#. the page with this name in the Index (%s).
-#: rust/src/editor.rs
-#, c-format
-msgid "Linked to %s."
-msgstr "Enlazado con %s."
 
 #. TRANSLATORS: a toast, once, after the first link is made (about 1700 px at 44 px in bold, or two
 #. lines): a finger's tap on the link goes where it goes; a finger held on it opens its card (rename,
@@ -2780,6 +2794,17 @@ msgstr "Enlazado con %s."
 #: rust/src/editor.rs
 msgid "Linked. Finger tap to go there; hold for more."
 msgstr "Enlazado. Toca con un dedo para ir; mantén para más."
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to the note of
+#. Grimacs's with this title (%s).
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to
+#. the page with this name in the Index (%s).
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to the
+#. note of Grimacs's with this title (%s).
+#: rust/src/editor.rs
+#, c-format
+msgid "Linked to %s."
+msgstr "Enlazado con %s."
 
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): New page... added page %d at the
 #. end of the notebook and the new link goes to it.
@@ -2872,6 +2897,28 @@ msgid "Hold a saved pen to rename or delete it."
 msgstr ""
 "Mantén presionada una herramienta guardada para renombrarla o borrarla."
 
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the note picked in Link to...'s
+#. Note... has an ID a notebook page's link cannot hold (too long, or with spaces).
+#: rust/src/editor.rs
+msgid "This note's ID can't be linked from a page."
+msgstr "El ID de esta nota no se puede enlazar desde una página."
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link to a note is refused, as
+#. older versions of Grimoire keep only so many bytes of links they do not read (about 12 KiB).
+#: rust/src/editor.rs
+msgid ""
+"This notebook has as many note links as older versions of Grimoire can keep."
+msgstr ""
+"Este cuaderno tiene tantos enlaces a notas como pueden guardar las versiones "
+"anteriores de Grimoire."
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): Link to...'s Note... made a note
+#. of Grimacs's with this title (%s) from the page, and the new link goes to it.
+#: rust/src/editor.rs
+#, c-format
+msgid "Linked to new note «%s»."
+msgstr "Enlazado a la nota nueva «%s»."
+
 #: rust/src/editor.rs
 msgid "Hold: Quick"
 msgstr "Pausa: Corta"
@@ -2887,6 +2934,13 @@ msgstr "Pausa: Normal"
 #: rust/src/editor.rs
 msgid "No shape in the last stroke."
 msgstr "No hay una forma en el último trazo."
+
+#. TRANSLATORS: a Links bar "Linked from" row of a note of Grimacs's with no title (about 700 px at 44 px).
+#. TRANSLATORS: what a link to a note of Grimacs's is called while its title is not known yet (a Links bar
+#. chip, the long-press card's title; about 700 px at 44 px).
+#: rust/src/editor.rs rust/src/linkbar.rs
+msgid "Note"
+msgstr "Nota"
 
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a finger tapped a link
 #. whose page was deleted (or that a newer Grimoire made, to a place this one cannot open).
@@ -2993,17 +3047,27 @@ msgstr "No se pudo usar la foto (detalles en %s)."
 msgid "Unknown finger shape. See Settings > Gestures."
 msgstr "Figura desconocida. Consulta Ajustes > Gestos."
 
-#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a link to another notebook's page
-#. was followed, but that notebook or page is gone.
-#: rust/src/editor.rs
-msgid "Notebook or page no longer exists."
-msgstr "El cuaderno o la página ya no existen."
+#: rust/src/editor.rs rust/src/linkbar.rs
+#, c-format
+msgid "Back to %s"
+msgstr "Volver a %s"
 
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a link to a note was followed, but
+#. the page's links could not be written first, so the page stays.
 #: rust/src/editor.rs
 msgid "Couldn't save links."
 msgstr "No se pudieron guardar los enlaces."
 
-#: rust/src/editor.rs
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a link to another notebook's page
+#. was followed, but that notebook or page is gone.
+#. TRANSLATORS: a toast when a link in a text note goes to a notebook's page that is gone (deleted). One
+#. line of about 1500 px at 44 px.
+#: rust/src/editor.rs rust/src/textnote.rs
+msgid "Notebook or page no longer exists."
+msgstr "El cuaderno o la página ya no existen."
+
+#. TRANSLATORS: (also) when a page cannot be opened.
+#: rust/src/editor.rs rust/src/grimacscmd.rs
 msgid "Couldn't open page."
 msgstr "No se pudo abrir la página."
 
@@ -3172,6 +3236,426 @@ msgctxt "bar"
 msgid "p. %d"
 msgstr "pág. %d"
 
+#. TRANSLATORS: Grimacs's *scratch* buffer's first line (Emacs's words, made Grimacs's), a comment: keep the
+#. `;; ` before it. About 1500 px at 44 px; it wraps.
+#: rust/src/grimacs.rs
+msgid ""
+";; This buffer is for notes you don't want to keep. Grimacs has no Lisp; it "
+"has ink."
+msgstr ""
+";; Este búfer es para notas que no quieres guardar. Grimacs no tiene Lisp; "
+"tiene tinta."
+
+#. TRANSLATORS: the *scratch* buffer's second line, a comment: keep the `;; `; C-c n f is a key (keep it).
+#: rust/src/grimacs.rs
+msgid ";; To make a note, use C-c n f and type a title."
+msgstr ";; Para crear una nota, usa C-c n f y escribe un título."
+
+#. TRANSLATORS: the line over a capture buffer in Grimacs (org-capture's own words): C-c C-c and C-c C-k are
+#. keys (keep them). One line of about 1700 px at 44 px in the fixed face.
+#: rust/src/grimacs.rs
+msgid "Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’."
+msgstr "Búfer de captura. Terminar ‘C-c C-c’, cancelar ‘C-c C-k’."
+
+#. TRANSLATORS: Grimacs's echo area when Tab is typed on an Org heading (org-cycle's folding is not made yet).
+#. One line of about 800 px at 44 px.
+#: rust/src/grimacs.rs
+msgid "Folding comes later."
+msgstr "El plegado llegará más adelante."
+
+#. TRANSLATORS: (also) the label at the left of the on-screen keyboard's text line on a text note.
+#. TRANSLATORS: the label at the left of the on-screen keyboard's text line on a text note: the line typed there
+#. goes into the note at the caret when Done is tapped (keep it short: about 200 px at 44 px in bold).
+#: rust/src/grimacs.rs rust/src/textnote.rs
+msgctxt "keyboard"
+msgid "Line"
+msgstr "Línea"
+
+#. TRANSLATORS: (also) Grimoire's name and version.
+#: rust/src/grimacs.rs rust/src/library.rs
+#, c-format
+msgid "Grimoire %s"
+msgstr "Grimoire %s"
+
+#. TRANSLATORS: Grimacs's echo area when a note with no edits was changed by another program and is
+#. read again. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Reverted buffer from file"
+msgstr "Búfer recargado del archivo"
+
+#. TRANSLATORS: Grimacs's echo area when a link or C-x C-f names a file outside the Notes
+#. folder, which Grimacs never opens. One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Grimacs visits files in Notes only."
+msgstr "Grimacs solo abre archivos de Notas."
+
+#. TRANSLATORS: (also) when a new note cannot be made.
+#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
+#. 1000 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "Couldn't make note."
+msgstr "No se pudo crear la nota."
+
+#. TRANSLATORS: (also) a text note's toast for a file over its size limit.
+#. TRANSLATORS: a toast when a text file tapped in Files is larger than a text note may be (256 KB). One line
+#. of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "File too large to open."
+msgstr "Archivo demasiado grande para abrirlo."
+
+#. TRANSLATORS: a toast when a text file tapped in Files could not be read (gone since it was listed, or a
+#. link). One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/library.rs
+msgid "Couldn't open file."
+msgstr "No se pudo abrir el archivo."
+
+#. TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
+#. another program): %s is the file's name. About 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s opened read only: its name is too long to save."
+msgstr "%s se abrió en solo lectura: su nombre es demasiado largo para guardarlo."
+
+#. TRANSLATORS: Grimacs's echo area (and a text note's toast) for a file a save could not write back as it
+#. is (not UTF-8, a control character, mixed line endings): %s is the file's name. About 1500 px at 44 px.
+#. TRANSLATORS: a toast when an Org file (.org) tapped in Files opens read only because saving it would change
+#. its bytes (it is not UTF-8, holds a control character such as a form feed, or mixes line endings): %s is the
+#. file's name. One line of about 1500 px at 44 px, or two.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+#, c-format
+msgid "%s opened read only: saving would change it."
+msgstr "%s se abrió en solo lectura: guardarlo lo cambiaría."
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a note's auto-save file (#name#, its unsaved
+#. edits) is newer than the note: %s is the note's name; M-x recover-this-file is a command (keep it).
+#. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s has auto save data; consider M-x recover-this-file"
+msgstr "%s tiene datos de autoguardado; prueba M-x recover-this-file"
+
+#. TRANSLATORS: Grimacs's echo area when a note could not be written (the storage full, or the file
+#. refused). One line of about 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Not saved"
+msgstr "Sin guardar"
+
+#. TRANSLATORS: Grimacs's echo area when a ninth note is opened and the note shown least recently (saved) is
+#. closed to keep eight: %s is its name. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Killed buffer %s to make room"
+msgstr "Se cerró el búfer %s para hacer sitio"
+
+#. TRANSLATORS: Grimacs's echo area after C-x s (save-some-buffers): %d the notes written. One line of about
+#. 800 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Saved %d buffer"
+msgid_plural "Saved %d buffers"
+msgstr[0] "Guardado %d búfer"
+msgstr[1] "Guardados %d búferes"
+
+#. TRANSLATORS: Grimacs's question (Emacs's y-or-n) when a note with unsaved edits was changed by another
+#. program: %s is its name; y writes the edits over the file, n keeps them in an auto-save file. Keep "(y or n)"
+#. as it is. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s changed on disk; save anyway? (y or n)"
+msgstr "%s cambió en el disco; ¿guardar de todos modos? (y o n)"
+
+#. TRANSLATORS: Grimacs's M-x butterfly, its last line (a joke on Emacs's: the screen has just flashed clean).
+#. One line of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "The ink has been flipped, bit by bit."
+msgstr "La tinta se ha volteado, bit a bit."
+
+#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Quit"
+msgstr "Salir"
+
+#. TRANSLATORS: (also) when a search finds nothing.
+#. TRANSLATORS: the home's search found nothing, above the hint under it.
+#. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
+#: rust/src/grimacscmd.rs rust/src/library.rs rust/src/textnote.rs
+msgid "No matches"
+msgstr "Sin resultados"
+
+#. TRANSLATORS: Grimacs's chord chart, its second question: the song's artist. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Artist: "
+msgstr "Artista: "
+
+#. TRANSLATORS: Grimacs's chord chart, its third question: who wrote the chart down (the last answer
+#. offered). About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Transcriber: "
+msgstr "Transcriptor: "
+
+#. TRANSLATORS: Grimacs's C-c C-l (org-insert-link), its second question: the text the link shows.
+#. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Description: "
+msgstr "Descripción: "
+
+#. TRANSLATORS: Grimacs's echo area after answering n to the changed-file question: the note was read
+#. again and the edits kept in its auto-save file, %s (#name#). One line of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Your edits are in %s"
+msgstr "Tus cambios están en %s"
+
+#. TRANSLATORS: Grimacs's M-x butterfly, shown just before the screen flashes (a joke on Emacs's).
+#. One line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Amazing physics going on…"
+msgstr "Una física asombrosa en marcha…"
+
+#. TRANSLATORS: Grimacs's C-x b prompt (switch-to-buffer): %s the buffer RET shows. About 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Switch to buffer (default %s): "
+msgstr "Cambiar a búfer (por defecto %s): "
+
+#. TRANSLATORS: Grimacs's C-x k prompt (kill-buffer): %s the buffer RET closes. About 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Kill buffer (default %s): "
+msgstr "Cerrar búfer (por defecto %s): "
+
+#. TRANSLATORS: Grimacs's echo area after C-SPC (Emacs's words): moves now select. About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Mark set"
+msgstr "Marca puesta"
+
+#. TRANSLATORS: Grimacs's C-x r m prompt (bookmark-set): the bookmark's name. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Bookmark: "
+msgstr "Marcador: "
+
+#. TRANSLATORS: Grimacs's echo area when C-x r b finds no bookmark. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "No bookmarks yet."
+msgstr "Aún no hay marcadores."
+
+#. TRANSLATORS: Grimacs's C-x r b prompt (bookmark-jump). About 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Jump to bookmark: "
+msgstr "Ir al marcador: "
+
+#. TRANSLATORS: Grimacs's echo area for the window keys (C-x 1, 2, 3, 0, o): Grimacs has one window, and
+#. a joke on e-paper. One line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "One window: this is paper."
+msgstr "Una sola ventana: esto es papel."
+
+#. TRANSLATORS: Grimacs's C-c C-l prompt (org-insert-link): the link's target (id:..., file:..., a web
+#. address). About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Link: "
+msgstr "Enlace: "
+
+#. TRANSLATORS: Grimacs's echo area for C-x C-e and M-: (Emacs's eval keys): Grimacs has no Lisp, and a
+#. joke on writing by hand. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Grimacs has no Lisp. Try the pen."
+msgstr "Grimacs no tiene Lisp. Prueba con el lápiz."
+
+#. TRANSLATORS: Grimacs's M-x butterfly (a joke on Emacs's): a y-or-n question; keep "(y or n)" as it is.
+#. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Do you really want to unleash the powers of the butterfly? (y or n)"
+msgstr "¿De verdad quieres desatar los poderes de la mariposa? (y o n)"
+
+#. TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes. One line
+#. of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Wrote %s"
+msgstr "Escrito %s"
+
+#. TRANSLATORS: a line of Grimacs's *Messages*: a file in Notes the node index left out, %s its path; why
+#. in parentheses. About 1500 px at 44 px; it wraps.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (name): %s"
+msgstr "Sin indexar (nombre): %s"
+
+#. TRANSLATORS: as "Not indexed (name): %s": the file is larger than notes may be.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (over 256 KB): %s"
+msgstr "Sin indexar (más de 256 KB): %s"
+
+#. TRANSLATORS: as "Not indexed (name): %s": a link or a folder where a note was expected.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (not a file): %s"
+msgstr "Sin indexar (no es un archivo): %s"
+
+#. TRANSLATORS: as "Not indexed (name): %s": past the number of notes the index holds.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (too many notes): %s"
+msgstr "Sin indexar (demasiadas notas): %s"
+
+#. TRANSLATORS: Grimacs's C-x C-f prompt (find-file): the path of a note in Notes, "~/" standing for the Notes
+#. folder (keep it). About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Find file: ~/"
+msgstr "Buscar archivo: ~/"
+
+#. TRANSLATORS: Grimacs's M-x recentf prompt: the files and pages opened lately. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Open recent: "
+msgstr "Abrir reciente: "
+
+#. TRANSLATORS: Grimacs's C-x p p prompt (project-switch-project): a notebook to open. About 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Switch to project: "
+msgstr "Cambiar a proyecto: "
+
+#. TRANSLATORS: a page of a notebook as Grimacs names it when the page has no name: %s the notebook, %d the
+#. page's number. Also a new note's link back to the page. About 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s, page %d"
+msgstr "%s, página %d"
+
+#. TRANSLATORS: (also) a text note's: a web address is opened on a computer, not on the device.
+#. TRANSLATORS: a toast when a web link is tapped in a text note on the Kindle, which opens no web pages:
+#. Grimoire on a computer opens them. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "Web links open on your computer."
+msgstr "Los enlaces web se abren en tu ordenador."
+
+#. TRANSLATORS: Grimacs's question when a title link names no note yet: %s the title; y makes the note. Keep
+#. "(y or n)" as it is. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "No node “%s”. Create it? (y or n)"
+msgstr "No hay nodo «%s». ¿Crearlo? (y o n)"
+
+#. TRANSLATORS: Grimacs's echo area when an id: link names no note: %s the id. One line of about 1500 px
+#. at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "No node with ID %s"
+msgstr "No hay ningún nodo con el ID %s"
+
+#. TRANSLATORS: (also) a page of a notebook.
+#: rust/src/grimacscmd.rs rust/src/httpd.rs
+msgid "Page"
+msgstr "Página"
+
+#. TRANSLATORS: Grimacs's echo area while the notes are read for the first time: %d notes read of %d.
+#. One line of about 800 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Indexing notes… %d/%d"
+msgstr "Indexando notas… %d/%d"
+
+#. TRANSLATORS: Grimacs's C-c n f and C-c n i prompt (org-roam's): a note's title. About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Node: "
+msgstr "Nodo: "
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-k in a new note: the note was deleted. About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Capture aborted"
+msgstr "Captura cancelada"
+
+#. TRANSLATORS: Grimacs's echo area for C-c n c in a chord chart: charts are exported to a PDF by the
+#. computer's own Emacs (C-c C-e C is its key there; keep it). One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Chord charts export on your computer (C-c C-e C)."
+msgstr "Las partituras de acordes se exportan en tu ordenador (C-c C-e C)."
+
+#. TRANSLATORS: Grimacs's chord chart, its first question: the song's name. About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Song: "
+msgstr "Canción: "
+
+#. TRANSLATORS: Grimacs's echo area for C-c n g while the Graph cannot show notes yet. About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "No Graph yet."
+msgstr "Aún no hay Grafo."
+
+#. TRANSLATORS: Grimacs's echo area when a key bound to nothing is typed (Emacs's words): %s is the keys
+#. (C-q). One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/grimacskeys.rs
+#, c-format
+msgid "%s is undefined"
+msgstr "%s no está definida"
+
+#. TRANSLATORS: Grimacs's prompt for a node's tags (org-roam-tag-add and -remove). About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Tags: "
+msgstr "Etiquetas: "
+
+#. TRANSLATORS: Grimacs's prompt for a node's other title (org-roam-alias-add and -remove). About 400 px.
+#: rust/src/grimacscmd.rs
+msgid "Alias: "
+msgstr "Alias: "
+
+#. TRANSLATORS: Grimacs's prompt for a node's reference, a web address or a citation key (org-roam-ref-add
+#. and -remove). About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Ref: "
+msgstr "Referencia: "
+
+#. TRANSLATORS: Grimacs's prompt when a page is captured as a new note that links back to it: the note's title
+#. (the page's name offered). About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Capture note: "
+msgstr "Capturar nota: "
+
+#. TRANSLATORS: an item of Grimacs's start screen (the dashboard), in the fixed face, padded to 30 columns before
+#. its keys: opens a notebook ("project"). Keep it under 30 characters.
+#: rust/src/grimacsdash.rs
+msgid "Open project"
+msgstr "Abrir proyecto"
+
+#. TRANSLATORS: an item of Grimacs's start screen: go to a place bookmarked in a note. Keep it under 30
+#. characters.
+#: rust/src/grimacsdash.rs
+msgid "Jump to bookmark"
+msgstr "Ir a un marcador"
+
+#. TRANSLATORS: an item of Grimacs's start screen: the notes and notebooks opened last. Keep it under 30
+#. characters (31 fit, a key's room after it).
+#: rust/src/grimacsdash.rs
+msgid "Recently opened files"
+msgstr "Archivos abiertos recientemente"
+
+#. TRANSLATORS: the line under Grimacs's start screen's items (a joke on Emacs's start line: the count is the
+#. real number of Package Store apps and widgets installed, the time the real one): %d the count, %s the seconds
+#. ("0.042"). One line of about 1500 px at 44 px in the fixed face.
+#: rust/src/grimacsdash.rs
+#, c-format
+msgid "%d package installed. Grimacs started in %s seconds."
+msgid_plural "%d packages installed. Grimacs started in %s seconds."
+msgstr[0] "%d paquete instalado. Grimacs arrancó en %s segundos."
+msgstr[1] "%d paquetes instalados. Grimacs arrancó en %s segundos."
+
+#. TRANSLATORS: Grimacs's echo area for describe-key (C-h k): the first %s is the keys
+#. (C-x C-f), the second the command's name (find-file); keep both as they are. A line of about 1500 px at
+#. 44 px; it wraps.
+#: rust/src/grimacskeys.rs
+#, c-format
+msgid "%s runs the command %s"
+msgstr "%s ejecuta el comando %s"
+
+#. TRANSLATORS: Grimacs's minibuffer, the last row when what was typed names nothing yet: a tap (or Enter) makes
+#. it (%s is what was typed). One row of about 1500 px at 44 px.
+#. TRANSLATORS: the last row of a list of notes (Grimacs's own, and the list Link to...'s Note... opens):
+#. make a note with the title typed, %s (about 1300 px at 44 px).
+#: rust/src/grimacsmini.rs rust/src/nodepick.rs
+#, c-format
+msgid "[Create] %s"
+msgstr "[Crear] %s"
+
 #: rust/src/httpd.rs
 msgid "export failed"
 msgstr "la exportación falló"
@@ -3318,10 +3802,6 @@ msgstr[1] "%d cuadernos"
 #: rust/src/httpd.rs rust/src/library.rs rust/src/tplsheet.rs
 msgid "Back"
 msgstr "Volver"
-
-#: rust/src/httpd.rs
-msgid "Page"
-msgstr "Página"
 
 #: rust/src/httpd.rs
 msgid "Go"
@@ -3891,12 +4371,6 @@ msgstr "Ver todo"
 #: rust/src/library.rs
 msgid "Sort"
 msgstr "Ordenar"
-
-#. TRANSLATORS: the home's search found nothing, above the hint under it.
-#. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
-#: rust/src/library.rs rust/src/textnote.rs
-msgid "No matches"
-msgstr "Sin resultados"
 
 #: rust/src/library.rs
 msgid "This folder is empty"
@@ -5283,11 +5757,6 @@ msgstr "GitHub de Ganten"
 
 #: rust/src/library.rs
 #, c-format
-msgid "Grimoire %s"
-msgstr "Grimoire %s"
-
-#: rust/src/library.rs
-#, c-format
 msgid "Storage: %s of %s used"
 msgstr "Almacenamiento: %s de %s en uso"
 
@@ -5431,18 +5900,18 @@ msgstr "Importando %d cuadernos del Kindle."
 msgid "Another import is still going. This one starts after it."
 msgstr "Hay otra importación en curso. Esta empezará cuando termine."
 
-#. TRANSLATORS: a toast when a text file tapped in Files could not be read (gone since it was listed, or a
-#. link). One line of about 1000 px at 44 px.
-#: rust/src/library.rs
-msgid "Couldn't open file."
-msgstr "No se pudo abrir el archivo."
-
 #. TRANSLATORS: a toast as Grimoire starts (or goes home): the folder set as home is not there any more, or is
 #. not one Grimoire opens, so the Library's top level shows and home is Notebooks again. One line of about
 #. 1000 px at 44 px in bold.
 #: rust/src/library.rs
 msgid "Home folder not found."
 msgstr "No se encontró la carpeta de inicio."
+
+#. TRANSLATORS: what a link to a note of Grimacs's is called once every note was read and none has its ID
+#. (a Links bar chip, the long-press card's title; about 700 px at 44 px).
+#: rust/src/linkbar.rs
+msgid "Note not found"
+msgstr "No se encuentra la nota"
 
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
 #. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
@@ -5499,11 +5968,6 @@ msgstr "Áreas"
 msgid "‹ Page %d"
 msgstr "‹ Página %d"
 
-#: rust/src/linkbar.rs
-#, c-format
-msgid "Back to %s"
-msgstr "Volver a %s"
-
 #. TRANSLATORS: the Links bar's chip back to the Graph (the Library's Graph of all notebooks, which opened
 #. this notebook); a chip of at most about 18 characters.
 #: rust/src/linkbar.rs
@@ -5519,6 +5983,12 @@ msgstr "Página nueva..."
 #: rust/src/linkbar.rs
 msgid "Somewhere Else"
 msgstr "En otro lugar"
+
+#. TRANSLATORS: the chip of Link to... (after Somewhere Else) that links to a note of Grimacs's, picked or made
+#. in a list of the notes (about 700 px at 44 px in bold upright, 600 sideways).
+#: rust/src/linkbar.rs
+msgid "Note..."
+msgstr "Nota..."
 
 #. TRANSLATORS: the header of Link to..., the card that picks where a new link goes (about 1100 px at 44 px
 #. in bold).
@@ -5537,6 +6007,12 @@ msgstr "Elegir entre las páginas..."
 #: rust/src/linkcard.rs rust/src/mapview.rs rust/src/nav.rs
 msgid "Page gone"
 msgstr "Página borrada"
+
+#. TRANSLATORS: a row of the long-press card of a link to a note of Grimacs's: open that note (about 700 px
+#. at 44 px).
+#: rust/src/linkcard.rs
+msgid "Open note"
+msgstr "Abrir nota"
 
 #. TRANSLATORS: a row of the card a finger held on a link opens, for a link to a page with no name:
 #. %d is that page's number; the row names it (about 700 px at 44 px).
@@ -5896,6 +6372,13 @@ msgid_plural "%d notebooks left out"
 msgstr[0] "%d cuaderno fuera"
 msgstr[1] "%d cuadernos fuera"
 
+#. TRANSLATORS: the Graph's card for a note's dot (a note of Grimacs, not a notebook's page): the pages and
+#. notes it links to, and those that link to it (small text, the screen's width).
+#: rust/src/mapview.rs
+#, c-format
+msgid "Links to %d, linked from %d."
+msgstr "Enlaces a %d, desde %d."
+
 #. TRANSLATORS: the Graph of all notebooks' card for a page of another notebook than the open one: its
 #. notebook's name, its page number there, then its links (small text, the screen's width).
 #: rust/src/mapview.rs
@@ -5973,6 +6456,12 @@ msgstr "Usar este diseño"
 #: rust/src/nav.rs
 msgid "Notebook gone"
 msgstr "Cuaderno borrado"
+
+#. TRANSLATORS: the title of the keyboard of the list of notes that Link to...'s Note... opens, in its text line
+#. (about 560 px at 44 px in bold): pick or make the note of Grimacs's a new link goes to.
+#: rust/src/nodepick.rs
+msgid "Link to a note"
+msgstr "Enlazar a una nota"
 
 #. TRANSLATORS: the title of the pick the Templates sheet's From a notebook... tile opens (issue
 #. #195), while the notebook whose page it takes is picked.
@@ -7136,6 +7625,13 @@ msgstr "Bloqueo de rotación"
 msgid "Auto brightness"
 msgstr "Brillo automático"
 
+#. TRANSLATORS: the Graph's card for a note's dot (a note of Grimacs, not a notebook's page): its title, then that it
+#. is a note (bold 40 px, the screen's width less 60 px).
+#: rust/src/roamgraph.rs
+#, c-format
+msgid "%s (note)"
+msgstr "%s (nota)"
+
 #. TRANSLATORS: the heading of the tool picker's row of saved pens (named pens of the user's own, each a tool
 #. with its pen feel), at the left of the Save pen button: about 520 px at 34 px in capitals, shrinking to fit.
 #: rust/src/savedpens.rs
@@ -7548,18 +8044,6 @@ msgid_plural "Moved %d stickers to %s"
 msgstr[0] "Se movió %d sticker a %s"
 msgstr[1] "Se movieron %d stickers a %s"
 
-#. TRANSLATORS: a toast when a text file tapped in Files is larger than a text note may be (256 KB). One line
-#. of about 1500 px at 44 px.
-#: rust/src/textnote.rs
-msgid "File too large to open."
-msgstr "Archivo demasiado grande para abrirlo."
-
-#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
-#. 1000 px at 44 px.
-#: rust/src/textnote.rs
-msgid "Couldn't make note."
-msgstr "No se pudo crear la nota."
-
 #. TRANSLATORS: a toast when Back on a text note could not write it (a full storage): Back again leaves
 #. without the latest changes. One line of about 1700 px at 44 px, or two.
 #: rust/src/textnote.rs
@@ -7579,13 +8063,6 @@ msgstr "%s (solo lectura)"
 msgid "Saved."
 msgstr "Nota guardada."
 
-#. TRANSLATORS: the label at the left of the on-screen keyboard's text line on a text note: the line typed there
-#. goes into the note at the caret when Done is tapped (keep it short: about 200 px at 44 px in bold).
-#: rust/src/textnote.rs
-msgctxt "keyboard"
-msgid "Line"
-msgstr "Línea"
-
 #. TRANSLATORS: the label at the left of the on-screen keyboard's text line while it finds text in a text note
 #. (Ctrl+F): what is typed there is found in the note, Done (or Enter) goes to the next match (keep it short:
 #. about 200 px at 44 px in bold).
@@ -7593,6 +8070,12 @@ msgstr "Línea"
 msgctxt "keyboard"
 msgid "Find"
 msgstr "Buscar"
+
+#. TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
+#. folder, a note that is not there). One line of about 1000 px at 44 px.
+#: rust/src/textnote.rs
+msgid "Couldn't open that note."
+msgstr "No se pudo abrir esa nota."
 
 #. TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
 #. about 1000 px at 44 px.
@@ -8351,9 +8834,6 @@ msgstr "Copiado"
 #, c-format
 #~ msgid "%s is watching"
 #~ msgstr "%s está mirando"
-
-#~ msgid "Type this code in Napture on your computer:"
-#~ msgstr "Escribe este código en Napture, en tu computadora:"
 
 #, c-format
 #~ msgid "Too many wrong codes. Try again in %d seconds."

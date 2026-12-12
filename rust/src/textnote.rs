@@ -1,10 +1,20 @@
-//! The text note screen (Rust only, issue #405, Phase 0): a plain `.md` or `.txt` file typed and read on the Kindle.
+//! The text note screen (Rust only, issue #405, Phase 0; Org and links, #492): a plain `.md`, `.txt` or `.org` file
+//! typed and read on the Kindle.
 //! Files opens one (a text file's row), and its header's New text note makes one in Grimoire's own `notes` folder
 //! (never the Kindle's documents folder, which the Kindle's own reader lists). The file stays plain text: the screen
 //! styles each line as basic markdown as it is typed (notemd.rs), headings larger in the bold face, list items with
 //! a hanging indent, tasks with a box a tap checks, `**bold**` in the bold face, `code` and code fences in the fixed
 //! face (nothing in a fence read as markdown), a rule (`---`, `* * *`) drawn as a line, the markers kept on screen in
-//! a lighter gray so what the caret edits is what is seen. The text and its layout are textedit.rs's.
+//! a lighter gray so what the caret edits is what is seen. The text and its layout are textedit.rs's. An `.org` file
+//! is read as Org instead (orgline.rs: headings, `#+title:`, blocks, drawers, tables, TODO keywords, Org's
+//! emphasis), and opens read only when a save would change its bytes (textview.rs's textdoc_open: not UTF-8, a
+//! control character such as a form feed, mixed line endings), saying so.
+//! - Links (notelink.rs, docs/GRIMACS.md section 3): what a link shows is drawn underlined, its target collapsed
+//!   while the caret is away from its paragraph. A finger's tap on one follows it (a pen's places the caret): a
+//!   notebook's page (`grimoire:n:..`) opens in the notebook; a note (`id:`, `roam:`, `[[Title]]`) opens in Grimacs;
+//!   a file (`file:`, a Markdown relative link) opens in Grimacs only from a note inside Grimoire's `notes` folder
+//!   and only to a note inside it; a web link opens on a computer (Grimoire on the Kindle says so). The note is
+//!   saved first.
 //!
 //! - Typing: a paired keyboard types straight into the note (its key hook in app.rs comes before every keyboard and
 //!   shortcut): the characters, Enter a line break (carrying a list's marker on, outside a code fence), Tab four
@@ -38,11 +48,19 @@
 //! - Saving: atomic (a temporary file, fsync, rename), a moment after the last edit, and on leaving, at sleep, at the
 //!   power key and when Grimoire leaves. A file outside Grimoire's folders for the user's files, or one that is not
 //!   UTF-8, is opened read only (Files writes nowhere else).
+//! - The text's view and edit core (its layout, drawing, keys, edits and find) is textview.rs's `TextDoc`, which
+//!   Grimacs's buffers share; this screen holds one, with its file, its header, its keyboard and its saving.
 
 use crate::fsview::StoragePath;
-use crate::notemd::{md_emphasis, md_enter, md_indent, md_line_after, md_toggle, Block, Edits, Enter, Fence, Span, INDENT};
+use crate::notelink::{link_at, link_target, LinkTo};
 use crate::prelude::*;
-use crate::textedit::{move_home_end, move_line, EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
+use crate::textedit::{EditKind, History, Sel, TextBuf, TEXT_MAX};
+use crate::textview::{
+    dialect_of, edit_key_of, textdoc_apply, textdoc_bytes, textdoc_line_done, textdoc_open, textdoc_seek, textdoc_toggle_box, textview_boxes,
+    textview_caret_line, textview_forget, textview_hit, textview_line, textview_line_looks, textview_line_parts, textview_line_shown, textview_lines,
+    textview_links, textview_page, textview_paint, textview_place, textview_settle_arm, textview_settle_due, textview_shown, textview_sync, Dialect, Did,
+    EditKey, ReadOnlyWhy, Seek, TextDoc, ViewHit,
+};
 
 // Hit ids.
 const H_BACK: i32 = 1;
@@ -54,204 +72,12 @@ const SAVE_IDLE_MS: u32 = 2000;
 const SAVE_RETRY_MS: u32 = 10000;
 /// Typing paused this long: one grayscale refresh of what the fast ones drew (the keyboard's KB_SETTLE_MS).
 const SETTLE_MS: u32 = 900;
-/// The gray a marker is drawn in (`#`, `- `, `**`): lighter than the text, still read.
-const MARKER_GRAY: u8 = 0x80;
-/// What Tab types where it does not indent a list item.
-const TAB: &str = INDENT;
-
-/// What a paragraph of a note looks like: what it is, its heading level (0 for none), its parts as drawn, where a list
-/// item's own text starts (its later lines are indented to it; 0 for none), a task's box (its place, checked), and
-/// the code fence open after it (what the paragraph after it is read with).
-#[derive(Clone, Debug, PartialEq)]
-pub struct NoteFmt {
-    block: Block,
-    level: u8,
-    spans: Vec<Span>,
-    hang: usize,
-    task: Option<(usize, bool)>,
-    fence: Option<Fence>,
-}
-
-/// The size of a paragraph's text: the body text's, a heading's larger (levels 4 to 6 are the body's size, bold).
-fn px_of(level: u8) -> f32 {
-    let t = ui_text_size();
-    match level {
-        1 => t * 1.6,
-        2 => t * 1.3,
-        3 => t * 1.15,
-        _ => t,
-    }
-}
-
-/// The width of each of a task box's three characters (`[`, the space or `x`, `]`): a third of what `[ ]` measures,
-/// so a box checked is as wide as one unchecked and a tap on it moves nothing after it.
-fn box_char_w(px: f32) -> i32 {
-    font_measure(FontFace::Regular, px, "[ ]") / 3
-}
-
-/// A part's face: code in the fixed face (Terminess, whatever the font), bold where what holds it is.
-fn face_of(bold: bool, code: bool) -> FontFace {
-    match (code, bold) {
-        (true, true) => FontFace::FixedBold,
-        (true, false) => FontFace::Fixed,
-        (false, true) => FontFace::Bold,
-        (false, false) => FontFace::Regular,
-    }
-}
-
-/// The layout's measures: the theme's text faces (as every screen's text, they follow the theme and the font
-/// chosen), markdown's styles from each paragraph's own text and the code fence open above it.
-struct NoteShaper;
-
-impl Shaper for NoteShaper {
-    type Fmt = NoteFmt;
-    fn format(&self, para: &str, prev: Option<&NoteFmt>) -> NoteFmt {
-        let m = md_line_after(para, prev.and_then(|f| f.fence));
-        let (level, hang, task) = match m.block {
-            Block::Heading(n) => (n, 0, None),
-            Block::Item => (0, m.marker_end, None),
-            Block::Task(done) => (0, m.marker_end, Some((m.box_at, done))),
-            Block::Plain | Block::Rule | Block::Fence | Block::Code => (0, 0, None),
-        };
-        NoteFmt { block: m.block, level, spans: m.spans(para.len()), hang, task, fence: m.fence }
-    }
-    fn same_after(&self, a: &NoteFmt, b: &NoteFmt) -> bool {
-        a.fence == b.fence
-    }
-    fn line_h(&self, f: &NoteFmt) -> i32 {
-        (px_of(f.level) * 1.45).round_ties_even() as i32
-    }
-    fn indent(&self, para: &str, f: &NoteFmt, first: bool) -> i32 {
-        if first || f.hang == 0 {
-            0
-        } else {
-            self.width(para, f, 0, f.hang)
-        }
-    }
-    fn width(&self, para: &str, f: &NoteFmt, from: usize, to: usize) -> i32 {
-        let px = px_of(f.level);
-        let mut w = 0;
-        // (the spans are in order and do not overlap: those before `from` are passed over by a search, and the walk
-        // stops at `to`, so a width costs its own spans and not the paragraph's)
-        let first = f.spans.partition_point(|sp| sp.end <= from);
-        for sp in f.spans[first..].iter().take_while(|sp| sp.start < to) {
-            let (a, b) = (sp.start.max(from), sp.end.min(to));
-            if a < b && sp.boxed {
-                // (the box's characters are one byte each)
-                w += box_char_w(px) * (b - a) as i32;
-            } else if a < b {
-                w += font_measure(face_of(sp.bold, sp.code), px, &para[a..b]);
-            }
-        }
-        w
-    }
-}
-
-/// What a key does on a note.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Key {
-    /// what keyboard_key_input says: a character, Backspace, Left, Right, Home, End (Shift: selecting), Ctrl with A,
-    /// C, X and V, Esc (Cancel) and Enter (Done, a line break here)
-    Kb(KbInput),
-    Up(bool),
-    Down(bool),
-    WordLeft(bool),
-    WordRight(bool),
-    DocStart(bool),
-    DocEnd(bool),
-    PageUp,
-    PageDown,
-    Tab,
-    Delete,
-    DeleteWordBack,
-    DeleteWordForward,
-    Save,
-    Undo,
-    Redo,
-    /// Shift+Tab: the lines touched one level out
-    Outdent,
-    /// Ctrl+B and Ctrl+I: the selection's `**` or `*` on or off
-    Bold,
-    Italic,
-    /// Ctrl+F: the find line
-    Find,
-}
-
-impl Key {
-    /// A held key acts again (hidkeys drops the kernel's repeat): what types, deletes, indents or moves the caret, and
-    /// undo and redo (as a desktop's do).
-    fn repeats(self) -> bool {
-        match self {
-            Key::Kb(k) => matches!(k, KbInput::Char(_) | KbInput::Backspace | KbInput::Left(_) | KbInput::Right(_) | KbInput::Done),
-            Key::Save | Key::DocStart(_) | Key::DocEnd(_) | Key::Bold | Key::Italic | Key::Find => false,
-            _ => true,
-        }
-    }
-}
-
-/// What a paired keyboard's key (Linux evdev code, KEYMOD_* bits) does on a note: keyboard_key_input's keys, and the
-/// note's own: Up and Down (103, 108), Page Up and Page Down (104, 109), Tab and Shift+Tab (15), Delete (111); Ctrl or
-/// Alt with Left and Right (105, 106) a word, and with Backspace and Delete (14, 111) a word (Meta too, as Cmd); Meta
-/// alone with Left and Right the visual line's start and end (Home's and End's), and with Up and Down the note's start
-/// and end; Ctrl (or Cmd) with Home and End (102, 107) the note's start and end, with S (31) a save, with Z (44) undo,
-/// with Shift and Z, or with Y (21), redo, with B (48) and I (23) bold and italic, with F (33) the find line. Ctrl and
-/// Alt together (AltGr on many layouts) is none of these. None for any other key, which goes on to the shortcuts.
-fn note_key(code: i32, mods: u32) -> Option<Key> {
-    let has = |m: i32| mods & m as u32 != 0;
-    let (shift, ctrl, alt, meta) = (has(KEYMOD_SHIFT), has(KEYMOD_CTRL), has(KEYMOD_ALT), has(KEYMOD_META));
-    let plain = !ctrl && !alt && !meta;
-    // Ctrl or Cmd: the edit keys, as every keyboard of Grimoire's has them
-    let cmd = (ctrl || meta) && !alt;
-    // by word: Ctrl, or Alt as a Mac's Option (not both: AltGr), and Ctrl with Cmd as before
-    let word = (ctrl != alt && !meta) || (ctrl && meta && !alt);
-    // by line: Meta alone, as a Mac's Cmd
-    let line = meta && !ctrl && !alt;
-    Some(match code {
-        103 if plain => Key::Up(shift),
-        108 if plain => Key::Down(shift),
-        103 if line => Key::DocStart(shift),
-        108 if line => Key::DocEnd(shift),
-        104 if plain => Key::PageUp,
-        109 if plain => Key::PageDown,
-        15 if plain && !shift => Key::Tab,
-        15 if plain => Key::Outdent,
-        111 if word || line => Key::DeleteWordForward,
-        111 if plain => Key::Delete,
-        14 if word || line => Key::DeleteWordBack,
-        105 if line => Key::Kb(KbInput::Home(shift)),
-        106 if line => Key::Kb(KbInput::End(shift)),
-        105 if word => Key::WordLeft(shift),
-        106 if word => Key::WordRight(shift),
-        102 if cmd => Key::DocStart(shift),
-        107 if cmd => Key::DocEnd(shift),
-        31 if cmd => Key::Save,
-        44 if cmd && !shift => Key::Undo,
-        44 if cmd => Key::Redo,
-        21 if cmd && !shift => Key::Redo,
-        48 if cmd && !shift => Key::Bold,
-        23 if cmd && !shift => Key::Italic,
-        33 if cmd && !shift => Key::Find,
-        _ => return keyboard_key_input(code, mods).map(Key::Kb),
-    })
-}
-
-/// What an edit made by `key` from the caret and selection `before` is to undo: typing, a run of Backspace or of
-/// Delete (each with nothing selected), or a step of its own.
-fn edit_kind(key: Key, before: Sel) -> EditKind {
-    let none = before.caret == before.anchor;
-    match key {
-        Key::Kb(KbInput::Char(_)) => EditKind::Type,
-        Key::Kb(KbInput::Backspace) if none => EditKind::Back,
-        Key::Delete if none => EditKind::Forward,
-        _ => EditKind::Other,
-    }
-}
 
 /// A held key: its code (its release ends it), what it does, and when it acts next.
 #[derive(Clone, Copy, Debug)]
 struct Hold {
     code: i32,
-    key: Key,
+    key: EditKey,
     at: u32,
 }
 
@@ -272,20 +98,6 @@ enum Drag {
     Keys,
 }
 
-/// One visual line as drawn: what decides its pixels (compared to draw again only what changed).
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Row {
-    y: i32,
-    h: i32,
-    text: String,
-    spans: Vec<Span>,
-    block: Block,
-    level: u8,
-    indent: i32,
-    caret: Option<i32>,
-    sel: Option<(i32, i32)>,
-}
-
 /// The screen's state, which textnote_init makes (a.tn).
 #[derive(Default)]
 pub struct TextNoteState {
@@ -294,17 +106,13 @@ pub struct TextNoteState {
     path: String,
     folder: Option<StoragePath>,
     name: String,
-    readonly: bool,
-    /// the file's line breaks were CR LF: written back so
-    crlf: bool,
     /// made by New text note in this visit: still empty on leaving, it is removed
     fresh: bool,
-    buf: TextBuf,
-    /// undo and redo of buf's edits (dropped as the note closes; a read-only note has none)
-    hist: History,
-    lay: TextLayout<NoteFmt>,
-    /// the visual line at the top of the body
-    first: usize,
+    /// the text, its undo and redo (dropped as the note closes; a read-only note has none), whether it is read
+    /// only and whether its line breaks were CR LF (written back so), and its view: the layout, the first visual line
+    /// shown, where the lines are drawn (its body), the rows as last drawn, the task boxes on screen, the grayscale
+    /// refresh due once typing pauses
+    doc: TextDoc,
     /// edits not written yet, and when the last was made (a failed save moves it on)
     dirty: bool,
     edited_at: u32,
@@ -317,37 +125,22 @@ pub struct TextNoteState {
     pressed: Option<Rect>,
     press: Press,
     drag: Drag,
-    /// where the note's lines are drawn, the rows as last drawn, and the scroll bar's thumb as last drawn
-    body: Rect,
-    rows: Vec<Row>,
-    bar: Option<(i32, i32)>,
-    /// the task boxes on screen: where (a tap's target), and their paragraph's start
-    boxes: Vec<(Rect, usize)>,
     hold: Option<Hold>,
-    /// the grayscale refresh due once typing pauses, and what it covers
-    settle_at: u32,
-    settle_rect: Rect,
     /// the paired keyboard is read because the note asked (Settings > Shortcuts is off)
     keys_forced: bool,
     /// written so far in this visit (the runner's)
     saves: u32,
     /// the on-screen keyboard is the find line (Ctrl+F), not the composer; what it last found (Ctrl+F's line again),
-    /// the match selected (its number from 1, how many: the runner's), "No matches" told for what is on the line now,
-    /// and the note as find compares it (fold) with the buf's edit count it was made at
+    /// the match selected (its number from 1, how many: the runner's), and "No matches" told for what is on the line
+    /// now
     find: bool,
     find_query: String,
     find_count: (usize, usize),
     find_none: bool,
-    folded: Option<(u64, String)>,
 }
 
 fn st(a: &mut App) -> &mut TextNoteState {
     a.tn.as_deref_mut().unwrap()
-}
-
-/// The shaper's generation: what lays the whole note out again when it changes (the theme, the font, the size).
-fn generation() -> u64 {
-    ((ui_theme() as u64) << 48) ^ ((font_look() as u64) << 32) ^ ui_text_size().to_bits() as u64
 }
 
 // ---- opening, saving, leaving ----
@@ -363,20 +156,36 @@ pub fn textnote_open(a: &mut App, path: &str, folder: Option<StoragePath>, bytes
         app_toast(a, tr("File too large to open."), 3000);
         return false;
     }
-    let (text, utf8) = match std::str::from_utf8(bytes) {
-        Ok(t) => (t.to_string(), true),
-        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), false),
-    };
-    let crlf = text.contains("\r\n");
-    let text = if crlf { text.replace("\r\n", "\n") } else { text };
     let name = path.rsplit('/').next().unwrap_or(path).to_string();
-    let readonly = !writable || !utf8;
-    let mut buf = TextBuf::new(&text);
-    buf.set_journal(!readonly);
+    let dialect = dialect_of(&name);
+    let (doc, why) = if dialect == Dialect::Org {
+        // (an Org file: writable only when a save would write its bytes back as they are)
+        let Some(opened) = textdoc_open(bytes, dialect, writable) else { return false };
+        opened
+    } else {
+        let (text, utf8) = match std::str::from_utf8(bytes) {
+            Ok(t) => (t.to_string(), true),
+            Err(_) => (String::from_utf8_lossy(bytes).into_owned(), false),
+        };
+        let crlf = text.contains("\r\n");
+        let text = if crlf { text.replace("\r\n", "\n") } else { text };
+        let readonly = !writable || !utf8;
+        let mut buf = TextBuf::new(&text);
+        buf.set_journal(!readonly);
+        (TextDoc { buf, dialect, readonly, crlf, ..Default::default() }, ReadOnlyWhy::No)
+    };
     let s = st(a);
-    *s = TextNoteState { open: true, path: path.to_string(), folder, name, readonly, crlf, fresh, buf, ..Default::default() };
-    qlog!("text note: opened (%d bytes%s%s)", bytes.len() as i32, if s.readonly { ", read only" } else { "" }, if crlf { ", CR LF" } else { "" });
+    *s = TextNoteState { open: true, path: path.to_string(), folder, name, fresh, doc, ..Default::default() };
+    qlog!("text note: opened (%d bytes%s%s)", bytes.len() as i32, if s.doc.readonly { ", read only" } else { "" }, if s.doc.crlf { ", CR LF" } else { "" });
+    let told = matches!(why, ReadOnlyWhy::NotUtf8 | ReadOnlyWhy::Controls | ReadOnlyWhy::MixedEndings).then(|| s.name.clone());
     app_switch(a, ScreenId::Text);
+    if let Some(name) = told {
+        // TRANSLATORS: a toast when an Org file (.org) tapped in Files opens read only because saving it would change
+        // its bytes (it is not UTF-8, holds a control character such as a form feed, or mixes line endings): %s is the
+        // file's name. One line of about 1500 px at 44 px, or two.
+        let msg = cformat!(tr("%s opened read only: saving would change it."), name.as_str());
+        app_toast(a, &msg, 4000);
+    }
     true
 }
 
@@ -415,11 +224,11 @@ pub fn textnote_new(a: &mut App, folder: Option<StoragePath>) -> bool {
 /// The note written now if it has edits not written yet. True when nothing is left unwritten.
 pub fn textnote_save_now(a: &mut App) -> bool {
     let Some(s) = a.tn.as_deref_mut() else { return true };
-    if !s.open || !s.dirty || s.readonly {
+    if !s.open || !s.dirty || s.doc.readonly {
         return true;
     }
-    let data = if s.crlf { s.buf.text().replace('\n', "\r\n") } else { s.buf.text().to_string() };
-    if write_file_atomic(&s.path, data.as_bytes()) != 0 {
+    let data = textdoc_bytes(&s.doc);
+    if write_file_atomic(&s.path, &data) != 0 {
         qlog!("text note: could not be saved (%d bytes)", data.len() as i32);
         s.edited_at = now_ms().wrapping_add(SAVE_RETRY_MS - SAVE_IDLE_MS);
         return false;
@@ -427,7 +236,7 @@ pub fn textnote_save_now(a: &mut App) -> bool {
     s.dirty = false;
     s.save_told = false;
     s.saves += 1;
-    s.hist.mark_saved();
+    s.doc.hist.mark_saved();
     true
 }
 
@@ -486,7 +295,7 @@ pub fn textnote_leave(a: &mut App) {
     textnote_save_now(a);
     let s = st(a);
     s.hold = None;
-    if s.fresh && s.buf.is_empty() && !s.readonly {
+    if s.fresh && s.doc.buf.is_empty() && !s.doc.readonly {
         // (New text note left with nothing typed: the empty file it made goes)
         let _ = std::fs::remove_file(&s.path);
         qlog!("text note: an empty new note was removed");
@@ -499,9 +308,9 @@ pub fn textnote_leave(a: &mut App) {
     keyboard_close(&mut s.kb);
     s.find = false;
     s.open = false;
-    s.rows.clear();
+    textview_forget(&mut s.doc);
     // (the history goes with the visit: a note opened again starts with none)
-    s.hist = History::default();
+    s.doc.hist = History::default();
 }
 
 /// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.
@@ -524,7 +333,7 @@ fn draw_all(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
     let full = Rect::new(0, 0, aw, ah);
     canvas_fill(&mut a.screen, full, 255);
-    let (readonly, name) = (st(a).readonly, st(a).name.clone());
+    let (readonly, name) = (st(a).doc.readonly, st(a).name.clone());
     let title = if readonly {
         // TRANSLATORS: a text note's title (the header, about 1200 px at 56 px) for a file it cannot change (outside
         // Grimoire's folders, or not UTF-8 text): %s is the file's name.
@@ -544,9 +353,8 @@ fn draw_all(a: &mut App) {
     let kb_top = if s.kb.open { keyboard_area(&s.kb, full).y } else { ah };
     let top = head.foot + ui_px(20.0);
     let bottom = if s.kb.open { kb_top - ui_px(16.0) } else { ah - m };
-    s.body = Rect::new(m, top, aw - 2 * m, (bottom - top).max(ui_px(60.0)));
-    s.rows.clear();
-    s.bar = None;
+    s.doc.view.body = Rect::new(m, top, aw - 2 * m, (bottom - top).max(ui_px(60.0)));
+    textview_forget(&mut s.doc);
     paint(a, true, true);
     let App { screen, tn, .. } = a;
     let s = tn.as_deref_mut().unwrap();
@@ -559,417 +367,51 @@ fn draw_all(a: &mut App) {
     a.toast_floor = floor;
 }
 
-/// The scroll bar's track: a thin strip at the body's right edge, inside the margin.
-fn bar_track(body: Rect) -> Rect {
-    Rect::new(body.x + body.w + ui_px(8.0), body.y, ui_px(10.0), body.h)
-}
-
-/// The visual line g's rect on screen, its top `y0` below the body's top (the first line shown's y).
-fn row_rect(body: Rect, l: &LineRef, y0: i32) -> Rect {
-    Rect::new(body.x, body.y + l.y - y0, body.w, l.h)
-}
-
-/// The note's lines drawn as they are now: the layout follows the text, the caret is kept on screen (`follow`), and
-/// each line whose pixels would change is drawn again. `full`: every line drawn (the caller refreshes the screen);
-/// otherwise each run of changed lines is refreshed on the fast waveform, on its own, and the grayscale refresh
-/// that cleans them is due once typing pauses.
+/// The note's lines drawn as they are now (textview_paint): the layout follows the text, the caret is kept on screen
+/// (`follow`), and each line whose pixels would change is drawn again. `full`: every line drawn (the caller
+/// refreshes the screen); otherwise each run of changed lines is refreshed on the fast waveform, on its own, and the
+/// grayscale refresh that cleans them is due once typing pauses.
 fn paint(a: &mut App, full: bool, follow: bool) {
-    let sh = NoteShaper;
-    let gen = generation();
-    let s = st(a);
-    let body = s.body;
-    s.lay.sync(&mut s.buf, &sh, body.w, gen);
-    let text = s.buf.text();
-    let lines = s.lay.lines.max(1);
-    s.first = s.first.min(lines - 1);
-    // the caret on screen: the first line moved just enough
-    if follow {
-        let g = s.lay.line_of(s.buf.caret(), s.buf.at_end);
-        if g < s.first {
-            s.first = g;
-        } else {
-            let lg = s.lay.line(&sh, text, g);
-            let top = s.lay.line(&sh, text, s.first).y;
-            if lg.y + lg.h - top > body.h {
-                let need = lg.y + lg.h - body.h;
-                let mut f = s.lay.line_at_y(need);
-                if s.lay.line(&sh, text, f).y < need {
-                    f += 1;
-                }
-                s.first = f.min(g);
-            }
-        }
-    }
-    // the rows: from the first, every line that fits whole
-    let y0 = s.lay.line(&sh, text, s.first).y;
-    let (sel0, sel1) = s.buf.selection();
-    let caret_g = (!s.readonly && sel0 == sel1).then(|| s.lay.line_of(s.buf.caret(), s.buf.at_end));
-    let mut want: Vec<(Row, LineRef)> = Vec::new();
-    let mut boxes = Vec::new();
-    for g in s.first..lines {
-        let l = s.lay.line(&sh, text, g);
-        if l.y + l.h - y0 > body.h && !want.is_empty() {
-            break;
-        }
-        let p = &s.lay.paras[l.para];
-        let pt = &text[p.start..p.end];
-        let (ls, le) = (l.start - p.start, l.end - p.start);
-        let col = |off: usize| l.indent + sh.width(pt, &p.fmt, ls, off.clamp(l.start, l.end) - p.start);
-        let caret = (caret_g == Some(g)).then(|| col(s.buf.caret()));
-        let sel = (sel0 < sel1 && sel0 <= l.end && sel1 > l.start).then(|| {
-            let x0 = col(sel0.max(l.start));
-            let mut x1 = col(sel1.min(l.end));
-            // (a selection that goes on past this line: the line's end shown selected too)
-            if sel1 > l.end {
-                x1 += ui_px(12.0);
-            }
-            (x0, x1)
-        });
-        let spans = p.fmt.spans.iter().filter(|sp| sp.end > ls && sp.start < le).map(|sp| Span { start: sp.start.max(ls) - ls, end: sp.end.min(le) - ls, ..*sp }).collect();
-        if let Some((at, _)) = p.fmt.task.filter(|&(at, _)| at >= ls && at + 3 <= le) {
-            let x = body.x + col(p.start + at);
-            let w = sh.width(pt, &p.fmt, at, at + 3);
-            boxes.push((rect_inflate(Rect::new(x, body.y + l.y - y0, w, l.h), ui_px(20.0)), p.start));
-        }
-        let row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, level: p.fmt.level, indent: l.indent, caret, sel };
-        want.push((row, l));
-    }
-    s.boxes = boxes;
-    // the scroll bar: its thumb as the share of the note shown, where it is (none while the note fits)
-    let shown = want.last().map_or(0, |(r, _)| r.y + r.h);
-    let total = s.lay.height.max(1);
-    let bar = (total > body.h).then(|| {
-        let track = bar_track(body);
-        let h = ((track.h as i64 * shown as i64) / total as i64).max(ui_px(40.0) as i64) as i32;
-        let y = track.y + ((track.h - h) as i64 * y0 as i64 / (total - shown).max(1) as i64) as i32;
-        (y, h.min(track.h))
-    });
-    // what to draw again: every row in full, else the rows that differ from what was drawn (and those gone)
-    let old = std::mem::take(&mut s.rows);
-    let mut dirty: Vec<(i32, i32)> = Vec::new();
     let App { screen, tn, .. } = a;
     let s = tn.as_deref_mut().unwrap();
-    let text = s.buf.text();
-    if full {
-        canvas_fill(screen, rect_union(body, bar_track(body)), 255);
-    }
-    for (k, (row, l)) in want.iter().enumerate() {
-        if !full && old.get(k) == Some(row) {
-            continue;
-        }
-        let r = row_rect(body, l, y0);
-        let p = &s.lay.paras[l.para];
-        draw_row(screen, r, row, &text[l.start..l.end], &p.fmt);
-        dirty.push((r.y, r.y + r.h));
-    }
-    // (rows drawn before below the last now: cleared)
-    let end_y = want.last().map_or(body.y, |(r, _)| body.y + r.y + r.h);
-    if !full {
-        if let Some(last) = old.iter().filter(|r| body.y + r.y + r.h > end_y).map(|r| body.y + r.y + r.h).max() {
-            canvas_fill(screen, Rect::new(body.x, end_y, body.w, last - end_y), 255);
-            dirty.push((end_y, last));
-        }
-    }
-    let bar_changed = full || bar != s.bar;
-    if bar_changed {
-        let track = bar_track(body);
-        canvas_fill(screen, track, 255);
-        if let Some((y, h)) = bar {
-            canvas_fill(screen, Rect::new(track.x + ui_px(3.0), y, track.w - ui_px(6.0), h), 0);
-        }
-    }
-    s.rows = want.into_iter().map(|(r, _)| r).collect();
-    s.bar = bar;
+    let rects = textview_paint(screen, &mut s.doc, full, follow);
     if full {
         return;
     }
-    // runs of changed rows, each one fast refresh of its own, the bar's strip with the run beside it
-    dirty.sort_unstable();
-    let mut runs: Vec<(i32, i32)> = Vec::new();
-    for (y, e) in dirty {
-        match runs.last_mut() {
-            Some(last) if y <= last.1 => last.1 = last.1.max(e),
-            _ => runs.push((y, e)),
-        }
-    }
-    let mut rects: Vec<Rect> = runs.iter().map(|&(y, e)| Rect::new(body.x, y, body.w, e - y)).collect();
-    if bar_changed {
-        let track = bar_track(body);
-        if bar.is_some() || s.bar.is_some() || full {
-            rects.push(track);
-        }
-    }
     for r in rects {
-        let s = st(a);
-        s.settle_rect = rect_union(s.settle_rect, r);
         app_invalidate(a, r, RefreshMode::Fast);
         app_flush(a);
     }
-    let s = st(a);
-    if !rect_is_empty(s.settle_rect) {
-        s.settle_at = now_ms().wrapping_add(SETTLE_MS).max(1);
-    }
-}
-
-/// One visual line drawn into its rect: cleared, its parts in their faces (markers lighter, a task's box as a box, code
-/// in the fixed face), a rule's line, the selection inverted, the caret.
-fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str, fmt: &NoteFmt) {
-    canvas_fill(c, r, 255);
-    canvas_set_clip(c, r);
-    let px = px_of(fmt.level);
-    let (asc, desc) = (font_ascent(FontFace::Regular, px), font_descent(FontFace::Regular, px));
-    let base = r.y + (r.h - asc - desc) / 2 + asc;
-    let mut x = r.x + row.indent;
-    for sp in &row.spans {
-        let (a, b, marker, boxed) = (sp.start, sp.end, sp.marker, sp.boxed);
-        let part = &text[a..b];
-        let face = face_of(sp.bold, sp.code);
-        let w = if boxed { box_char_w(px) * (b - a) as i32 } else { font_measure(face, px, part) };
-        if boxed && b - a == 3 {
-            // a task's box, the side of the text's capitals, centred in the room its three characters take
-            let side = asc.min(w).max(ui_px(16.0));
-            let bx = Rect::new(x + (w - side) / 2, base - side, side, side);
-            let t = ui_px(4.0).max(2);
-            canvas_rect_outline(c, bx, t, 0);
-            if fmt.task.is_some_and(|(_, done)| done) {
-                let (x0, y0, s) = (bx.x as f32, bx.y as f32, side as f32);
-                let (ax, ay) = (fmla(s, 0.2, x0), fmla(s, 0.5, y0));
-                let (bx, by) = (fmla(s, 0.42, x0), fmla(s, 0.75, y0));
-                let (cx, cy) = (fmla(s, 0.82, x0), fmla(s, 0.22, y0));
-                canvas_line_aa(c, ax, ay, bx, by, t as f32, 0);
-                canvas_line_aa(c, bx, by, cx, cy, t as f32, 0);
-            }
-        } else {
-            font_draw(c, face, px, x, base, part, if marker { MARKER_GRAY } else { 0 });
-        }
-        x += w;
-    }
-    if row.block == Block::Rule {
-        // a rule: its marks kept (what the caret edits), and a line from after them to the line's end, at its middle
-        let t = ui_px(3.0).max(2);
-        let x0 = x + ui_px(16.0);
-        if x0 < r.x + r.w {
-            canvas_fill(c, Rect::new(x0, r.y + r.h / 2 - t / 2, r.x + r.w - x0, t), 0);
-        }
-    }
-    if let Some((x0, x1)) = row.sel {
-        canvas_invert(c, rect_intersect(Rect::new(r.x + x0, r.y, x1 - x0, r.h), r));
-    }
-    if let Some(cx) = row.caret {
-        let bar = Rect::new((r.x + cx - ui_px(2.0)).min(r.x + r.w - ui_px(4.0)), r.y + r.h / 8, ui_px(4.0).max(2), r.h - r.h / 4);
-        canvas_fill(c, bar, 0);
-    }
-    canvas_reset_clip(c);
+    // (the pause counts from the last fast refresh)
+    textview_settle_arm(&mut st(a).doc);
 }
 
 // ---- editing ----
 
-/// The caret's paragraph: where it starts and ends in the text.
-fn para_around(text: &str, at: usize) -> (usize, usize) {
-    let s = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let e = text[at..].find('\n').map_or(text.len(), |i| at + i);
-    (s, e)
-}
-
-/// The code fence open above the paragraph that holds `at`, the layout as the text is now (None outside any).
-fn fence_above(lay: &TextLayout<NoteFmt>, at: usize) -> Option<Fence> {
-    lay.para_of(at).checked_sub(1).and_then(|i| lay.paras.get(i)).and_then(|p| p.fmt.fence)
-}
-
-/// Enter: a line break at the caret (in place of a selection), a list's marker carried on to the new line, or on
-/// an empty item its marker taken away (ending the list); inside a code fence (`open`, the fence open above the
-/// caret's paragraph) a plain line break.
-fn newline(buf: &mut TextBuf, open: Option<Fence>) -> bool {
-    if buf.has_selection() {
-        return buf.replace_selection("\n");
-    }
-    let at = buf.caret();
-    let (ps, pe) = para_around(buf.text(), at);
-    match md_enter(&buf.text()[ps..pe], at - ps, open) {
-        Enter::Plain => buf.replace_selection("\n"),
-        Enter::Continue(m) => buf.replace_selection(&format!("\n{m}")),
-        Enter::End => {
-            buf.set_caret(ps, false);
-            buf.set_caret(pe, true);
-            buf.replace_selection("")
-        }
-    }
-}
-
-/// Edits of notemd's (Tab, Shift+Tab, Ctrl+B, Ctrl+I: from the text's end to its start) made to buf, each a
-/// replacement of its own (one undo step together, History::record), and the selection they leave set. False, and
-/// nothing changed, when there are none or they would take the text past TEXT_MAX.
-fn apply_edits(buf: &mut TextBuf, e: Option<Edits>) -> bool {
-    let Some(e) = e else { return false };
-    let grow: i64 = e.edits.iter().map(|d| d.ins.len() as i64 - d.del as i64).sum();
-    if buf.text().len() as i64 + grow > TEXT_MAX as i64 {
-        return false;
-    }
-    for d in &e.edits {
-        buf.set_caret(d.at, false);
-        buf.set_caret(d.at + d.del, true);
-        buf.replace_selection(d.ins);
-    }
-    buf.set_sel(Sel { caret: e.caret, anchor: e.anchor, at_end: false });
-    true
-}
-
-/// What a key did: nothing, an edit, an undo or a redo, a move of the caret (or the selection), or the note's Esc.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Did {
-    Nothing,
-    Edited,
-    Undone,
-    Moved,
-    Esc,
-}
-
-/// A key applied to the note at `t` (ms, the key's own time): an edit it makes is an undo step (or goes on with the
-/// last, History::record), and a move of the caret ends the step typing was making.
-fn apply(a: &mut App, key: Key, t: u32) -> Did {
-    let before = st(a).buf.sel();
-    let did = act(a, key);
-    let s = st(a);
-    match did {
-        Did::Edited => s.hist.record(&mut s.buf, before, edit_kind(key, before), t),
-        Did::Moved => s.hist.seal(),
-        _ => {}
-    }
-    did
-}
-
-/// What a key does to the note.
-fn act(a: &mut App, key: Key) -> Did {
-    let sh = NoteShaper;
-    let s = st(a);
-    let ro = s.readonly;
-    let edited = |changed: bool| if changed { Did::Edited } else { Did::Nothing };
-    let undone = |changed: bool| if changed { Did::Undone } else { Did::Nothing };
-    let moved = |changed: bool| if changed { Did::Moved } else { Did::Nothing };
-    // (the layout as the text is now, for the moves by visual line)
-    let gen = generation();
-    s.lay.sync(&mut s.buf, &sh, s.body.w, gen);
-    let buf = &mut s.buf;
-    match key {
-        Key::Kb(KbInput::Cancel) => Did::Esc,
-        Key::Kb(KbInput::Char(c)) if !ro => edited(char::from_u32(c).is_some_and(|ch| buf.replace_selection(ch.encode_utf8(&mut [0u8; 4])))),
-        Key::Kb(KbInput::Backspace) if !ro => edited(buf.backspace()),
-        Key::Kb(KbInput::Done) if !ro => {
-            let open = fence_above(&s.lay, buf.selection().0);
-            edited(newline(buf, open))
-        }
-        Key::Tab if !ro => {
-            // (a list item, or lines selected: indented; anywhere else four spaces typed)
-            let (anchor, caret) = (buf.anchor(), buf.caret());
-            let item = matches!(s.lay.paras[s.lay.para_of(caret)].fmt.block, Block::Item | Block::Task(_));
-            if anchor == caret && !item {
-                edited(buf.replace_selection(TAB))
-            } else {
-                let e = md_indent(buf.text(), anchor, caret, false);
-                edited(apply_edits(buf, e))
-            }
-        }
-        Key::Outdent if !ro => {
-            let e = md_indent(buf.text(), buf.anchor(), buf.caret(), true);
-            edited(apply_edits(buf, e))
-        }
-        Key::Bold | Key::Italic if !ro => {
-            let e = md_emphasis(buf.text(), buf.anchor(), buf.caret(), if key == Key::Bold { "**" } else { "*" });
-            edited(apply_edits(buf, e))
-        }
-        Key::Delete if !ro => edited(buf.delete_forward()),
-        Key::DeleteWordBack if !ro => edited(buf.delete_word(false)),
-        Key::DeleteWordForward if !ro => edited(buf.delete_word(true)),
-        Key::Undo if !ro => undone(s.hist.undo(buf)),
-        Key::Redo if !ro => undone(s.hist.redo(buf)),
-        Key::Kb(KbInput::Left(x)) => moved(buf.move_char(true, false, x)),
-        Key::Kb(KbInput::Right(x)) => moved(buf.move_char(false, false, x)),
-        Key::WordLeft(x) => moved(buf.move_char(true, true, x)),
-        Key::WordRight(x) => moved(buf.move_char(false, true, x)),
-        Key::DocStart(x) => moved(buf.move_doc(false, x)),
-        Key::DocEnd(x) => moved(buf.move_doc(true, x)),
-        Key::Kb(KbInput::Home(x)) => moved(move_home_end(buf, &s.lay, &sh, false, x)),
-        Key::Kb(KbInput::End(x)) => moved(move_home_end(buf, &s.lay, &sh, true, x)),
-        Key::Up(x) => moved(move_line(buf, &s.lay, &sh, false, x)),
-        Key::Down(x) => moved(move_line(buf, &s.lay, &sh, true, x)),
-        Key::Kb(KbInput::SelectAll) => {
-            let was = buf.selection();
-            buf.select_all();
-            moved(was != buf.selection())
-        }
-        Key::Kb(KbInput::Copy) => {
-            if buf.has_selection() {
-                keyboard_clipboard_set(buf.selected());
-            }
-            Did::Nothing
-        }
-        Key::Kb(KbInput::Cut) => {
-            if !buf.has_selection() {
-                return Did::Nothing;
-            }
-            keyboard_clipboard_set(buf.selected());
-            if ro {
-                Did::Nothing
-            } else {
-                edited(buf.replace_selection(""))
-            }
-        }
-        Key::Kb(KbInput::Paste) if !ro => edited(buf.replace_selection(&keyboard_clipboard())),
-        Key::PageUp | Key::PageDown => moved(page(a, key == Key::PageDown, true)),
-        Key::Save => {
-            if textnote_save_now(a) && !st(a).readonly {
+/// A key applied to the note at `t` (ms, the key's own time) through textdoc_apply, the note answering its asks: a
+/// save (Ctrl+S) written now, and the find line (Ctrl+F) up.
+fn apply(a: &mut App, key: EditKey, t: u32) -> Did {
+    match textdoc_apply(&mut st(a).doc, key, t) {
+        Did::Save => {
+            if textnote_save_now(a) && !st(a).doc.readonly {
                 // TRANSLATORS: a toast when Ctrl+S saved a text note. One line of about 600 px at 44 px.
                 app_toast(a, tr("Saved."), 1500);
             }
             Did::Nothing
         }
-        Key::Find => {
+        Did::Find => {
             find_open(a);
             Did::Nothing
         }
-        _ => Did::Nothing,
+        did => did,
     }
-}
-
-/// A screen of the note on (`down`) or back: the line after the last shown at the top, or the screen above it,
-/// one line of the last kept. With `caret` the caret goes along, to the same x on the new top line (Page Up and
-/// Page Down); a swipe leaves it. False when the note did not move.
-fn page(a: &mut App, down: bool, caret: bool) -> bool {
-    let sh = NoteShaper;
-    let s = st(a);
-    let text = s.buf.text();
-    let lines = s.lay.lines.max(1);
-    let shown = s.rows.len().max(1);
-    let to = if down {
-        (s.first + shown.saturating_sub(1).max(1)).min(lines - 1)
-    } else {
-        let top = s.lay.line(&sh, text, s.first).y;
-        let last = s.lay.line(&sh, text, (s.first + shown.saturating_sub(1)).min(lines - 1));
-        let need = top - (s.body.h - (last.y + last.h - top).min(s.body.h)) - (s.body.h - last.h).max(0);
-        let mut f = s.lay.line_at_y(need.max(0));
-        if s.lay.line(&sh, text, f).y < need {
-            f += 1;
-        }
-        f.min(s.first.saturating_sub(1))
-    };
-    if to == s.first {
-        return false;
-    }
-    s.first = to;
-    if caret {
-        let x = s.buf.goal_x.unwrap_or_else(|| s.lay.x_of(&sh, s.buf.text(), s.buf.caret(), s.buf.at_end));
-        let (off, at_end) = s.lay.offset_at(&sh, s.buf.text(), to, x);
-        s.buf.set_caret_at(off, at_end, false);
-        s.buf.goal_x = Some(x);
-    }
-    true
 }
 
 /// After a key: the edit noted for the save (an undo or a redo back to the text last written needs none), and the
 /// lines drawn again (the caret kept on screen).
 fn after(a: &mut App, did: Did) {
     match did {
-        Did::Nothing | Did::Esc => return,
+        Did::Nothing | Did::Esc | Did::Save | Did::Find => return,
         Did::Edited => {
             let s = st(a);
             s.dirty = true;
@@ -977,7 +419,7 @@ fn after(a: &mut App, did: Did) {
         }
         Did::Undone => {
             let s = st(a);
-            s.dirty = !s.hist.is_saved();
+            s.dirty = !s.doc.hist.is_saved();
             s.edited_at = now_ms();
         }
         Did::Moved => {}
@@ -995,7 +437,7 @@ pub fn textnote_key(a: &mut App, ev: &InEvent) -> bool {
         find_key(a, ev);
         return true;
     }
-    let Some(key) = note_key(ev.value, ev.key_mods) else { return false };
+    let Some(key) = edit_key_of(ev.value, ev.key_mods) else { return false };
     // (a new key ends a hold, and a key that repeats starts its own)
     st(a).hold = key.repeats().then(|| Hold { code: ev.value, key, at: now_ms().wrapping_add(KB_HOLD_MS).max(1) });
     let did = apply(a, key, if ev.t_ms != 0 { ev.t_ms } else { now_ms() });
@@ -1048,15 +490,8 @@ fn composer_toggle(a: &mut App) {
 fn composer_done(a: &mut App) {
     let s = st(a);
     let line = s.kb.text.as_str().to_string();
-    if !s.readonly {
-        // (the line and its break one undo step; the fence open above the line's paragraph read before it goes in)
-        let gen = generation();
-        s.lay.sync(&mut s.buf, &NoteShaper, s.body.w, gen);
-        let open = fence_above(&s.lay, s.buf.selection().0);
-        let before = s.buf.sel();
-        s.buf.replace_selection(&line);
-        newline(&mut s.buf, open);
-        s.hist.record(&mut s.buf, before, EditKind::Other, now_ms());
+    // (the line and its break one undo step)
+    if textdoc_line_done(&mut s.doc, &line, now_ms()) {
         s.dirty = true;
         s.edited_at = now_ms();
     }
@@ -1076,6 +511,18 @@ fn composer_done(a: &mut App) {
     app_flush(a);
 }
 
+/// What is on the on-screen keyboard's line put in at the caret (no line break), one undo step, when the note can
+/// take it.
+fn put_line(s: &mut TextNoteState, line: &str) {
+    if !line.is_empty() && !s.doc.readonly {
+        let before = s.doc.buf.sel();
+        s.doc.buf.replace_selection(line);
+        s.doc.hist.record(&mut s.doc.buf, before, EditKind::Other, now_ms());
+        s.dirty = true;
+        s.edited_at = now_ms();
+    }
+}
+
 /// The keyboard closed (its Cancel, Esc, the header's button): what is still on its line is put in at the caret
 /// first (no line break), and the note's lines take the room it leaves.
 fn composer_close(a: &mut App) {
@@ -1083,66 +530,13 @@ fn composer_close(a: &mut App) {
     keyboard_close(&mut s.kb);
     let line = s.kb.text.as_str().to_string();
     s.kb.text.clear();
-    if !line.is_empty() && !s.readonly {
-        let before = s.buf.sel();
-        s.buf.replace_selection(&line);
-        s.hist.record(&mut s.buf, before, EditKind::Other, now_ms());
-        s.dirty = true;
-        s.edited_at = now_ms();
-    }
+    put_line(s, &line);
     draw_all(a);
     touch_context(a);
     app_invalidate_all(a, RefreshMode::Ui);
 }
 
 // ---- find ----
-
-/// A character as find compares it: its lower case when that is one character of as many bytes, else itself, so a
-/// match's place in the note folded is its place in the note.
-fn fold_char(c: char) -> char {
-    let mut l = c.to_lowercase();
-    match (l.next(), l.next()) {
-        (Some(x), None) if x.len_utf8() == c.len_utf8() => x,
-        _ => c,
-    }
-}
-
-/// Text as find compares it (fold_char), byte for byte as long.
-fn fold(t: &str) -> String {
-    t.chars().map(fold_char).collect()
-}
-
-/// Where find goes from the selection: on as the find line is typed (a match where the selection starts stays), to
-/// the next match, or to the one before; past the last or the first, round to the other end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Seek {
-    Typed,
-    Next,
-    Prev,
-}
-
-/// The match of `q` in `folded` (both folded: case is not compared) that `seek` from the selection s0..s1 lands on:
-/// its start, its number from 1, and how many there are. None when there are none (or `q` is empty). One pass, the
-/// matches not overlapping.
-fn find_in(folded: &str, q: &str, s0: usize, s1: usize, seek: Seek) -> Option<(usize, usize, usize)> {
-    if q.is_empty() {
-        return None;
-    }
-    let (mut n, mut pick, mut first, mut last) = (0, None, None, None);
-    for (m, _) in folded.match_indices(q) {
-        n += 1;
-        first = first.or(Some((m, n)));
-        last = Some((m, n));
-        match seek {
-            Seek::Typed if pick.is_none() && m >= s0 => pick = Some((m, n)),
-            Seek::Next if pick.is_none() && m >= s1 => pick = Some((m, n)),
-            Seek::Prev if m < s0 => pick = Some((m, n)),
-            _ => {}
-        }
-    }
-    let (m, k) = pick.or(if seek == Seek::Prev { last } else { first })?;
-    Some((m, k, n))
-}
 
 /// Ctrl+F: the on-screen keyboard up as the find line (the composer's line, when it was up, put in at the caret
 /// first, as its Cancel puts it), holding the selection when that is text on one line, else what was found last, all
@@ -1151,15 +545,9 @@ fn find_open(a: &mut App) {
     let s = st(a);
     if s.kb.open {
         let line = s.kb.text.as_str().to_string();
-        if !line.is_empty() && !s.readonly {
-            let before = s.buf.sel();
-            s.buf.replace_selection(&line);
-            s.hist.record(&mut s.buf, before, EditKind::Other, now_ms());
-            s.dirty = true;
-            s.edited_at = now_ms();
-        }
+        put_line(s, &line);
     }
-    let sel = s.buf.selected();
+    let sel = s.doc.buf.selected();
     let seed = if !sel.is_empty() && !sel.contains('\n') && sel.len() <= KB_TEXT_MAX { sel.to_string() } else { s.find_query.clone() };
     // TRANSLATORS: the label at the left of the on-screen keyboard's text line while it finds text in a text note
     // (Ctrl+F): what is typed there is found in the note, Done (or Enter) goes to the next match (keep it short:
@@ -1208,21 +596,16 @@ fn find_done(a: &mut App) {
 /// left as it was and "No matches" told once for what the line holds (again at each next or previous).
 fn find_seek(a: &mut App, seek: Seek) {
     let s = st(a);
-    let q = fold(s.kb.text.as_str());
-    let edits = s.buf.edits;
-    if s.folded.as_ref().map(|f| f.0) != Some(edits) {
-        s.folded = Some((edits, fold(s.buf.text())));
-    }
-    let folded = s.folded.as_ref().map_or("", |f| f.1.as_str());
-    let (s0, s1) = s.buf.selection();
-    match find_in(folded, &q, s0, s1, seek) {
+    let q = s.kb.text.as_str().to_string();
+    let (s0, s1) = s.doc.buf.selection();
+    match textdoc_seek(&mut s.doc, &q, s0, s1, seek) {
         Some((m, k, n)) => {
             s.find_count = (k, n);
             s.find_none = false;
-            let before = s.buf.sel();
-            s.buf.set_sel(Sel { caret: m + q.len(), anchor: m, at_end: false });
-            if before != s.buf.sel() {
-                s.hist.seal();
+            let before = s.doc.buf.sel();
+            s.doc.buf.set_sel(Sel { caret: m + q.len(), anchor: m, at_end: false });
+            if before != s.doc.buf.sel() {
+                s.doc.hist.seal();
             }
             paint(a, false, true);
         }
@@ -1259,10 +642,10 @@ fn find_key(a: &mut App, ev: &InEvent) {
             app_type_text(a, KbInput::SelectAll);
         }
         31 if cmd => {
-            act(a, Key::Save);
+            apply(a, EditKey::Save, now_ms());
         }
         104 | 109 if plain => {
-            if page(a, ev.value == 109, false) {
+            if textview_page(&mut st(a).doc, ev.value == 109, false) {
                 paint(a, false, false);
             }
         }
@@ -1276,44 +659,118 @@ fn find_key(a: &mut App, ev: &InEvent) {
 
 // ---- pen and finger ----
 
-/// The caret's place under (x, y) on the body: the visual line there (the last shown below them), the nearest
-/// boundary on it.
-fn place_at(s: &mut TextNoteState, x: f32, y: f32, extend: bool) -> bool {
-    let sh = NoteShaper;
-    let text = s.buf.text();
-    let top = s.lay.line(&sh, text, s.first).y;
-    let last_shown = s.first + s.rows.len().saturating_sub(1);
-    let g = s.lay.line_at_y(top + (y as i32 - s.body.y).max(0)).clamp(s.first, last_shown.max(s.first));
-    let (off, at_end) = s.lay.offset_at(&sh, text, g, x as i32 - s.body.x);
-    let before = s.buf.sel();
-    s.buf.set_caret_at(off, at_end, extend);
-    let moved = before != s.buf.sel();
-    if moved {
-        // (a caret put somewhere ends the undo step typing was making)
-        s.hist.seal();
-    }
-    moved
-}
-
 /// A tap on a task's box (the paragraph that starts at `ps`): `[ ]` becomes `[x]` and back, an edit of one byte
 /// that leaves the caret where it was.
 fn toggle_box(a: &mut App, ps: usize) {
     let s = st(a);
-    if s.readonly {
+    if !textdoc_toggle_box(&mut s.doc, ps, now_ms()) {
         return;
     }
-    let (_, pe) = para_around(s.buf.text(), ps);
-    let Some((off, to)) = md_toggle(&s.buf.text()[ps..pe]) else { return };
-    let before = s.buf.sel();
-    s.buf.set_caret(ps + off, false);
-    s.buf.set_caret(ps + off + 1, true);
-    s.buf.replace_selection(to);
-    s.buf.set_sel(before);
-    // (one undo step, the caret and selection where they were on either side of it)
-    s.hist.record(&mut s.buf, before, EditKind::Other, now_ms());
     s.dirty = true;
     s.edited_at = now_ms();
     paint(a, false, false);
+}
+
+/// Where a `file:` link (or a Markdown relative link) in the note at `note_path` goes, as grimacs_open_target takes
+/// it (`file:<path relative to notes>[::search]`): only from a note inside `notes` (Grimoire's notes folder,
+/// roam_dir()), its path read from the note's own folder there (roam_resolve_rel: never out of `notes`, never an
+/// absolute path or `~`). None for anything else.
+pub(crate) fn note_file_target(note_path: &str, notes: &str, path: &str, search: Option<&str>) -> Option<String> {
+    let rel = note_path.strip_prefix(notes.trim_end_matches('/'))?.strip_prefix('/').filter(|r| !r.is_empty() && !r.ends_with('/'))?;
+    let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    let r = crate::roam::roam_resolve_rel(dir, path)?;
+    Some(match search {
+        Some(s) => format!("file:{r}::{s}"),
+        None => format!("file:{r}"),
+    })
+}
+
+/// A finger's tap on the link that starts at byte `at`: followed, the note saved first (one that could not be saved
+/// stays, saying so). A notebook's page opens in the notebook; a note (id:, roam:, a title) and a file inside the
+/// notes folder open in Grimacs; a web link opens on a computer, where Grimoire can (on the Kindle a toast says
+/// so). A link that goes nowhere is told.
+fn follow_link(a: &mut App, at: usize) {
+    let s = st(a);
+    let Some(l) = link_at(s.doc.buf.text(), at, s.doc.dialect) else { return };
+    let (path, folder) = (s.path.clone(), s.folder.clone());
+    // (where it goes, decided before anything is saved: a link that goes nowhere saves nothing)
+    enum Go {
+        Page(String, u32),
+        Grimacs(String),
+        Web(String),
+        Nowhere,
+        Computer,
+    }
+    let go = match &l.to {
+        LinkTo::Page(nb, pid) => {
+            let here = crate::nav::nav_target_state(&format!("n:{nb}:p{pid}")).is_some_and(|t| matches!(t, crate::nav::NavTarget::Here(..)));
+            if here {
+                Go::Page(nb.clone(), *pid)
+            } else {
+                // TRANSLATORS: a toast when a link in a text note goes to a notebook's page that is gone (deleted). One
+                // line of about 1500 px at 44 px.
+                app_toast(a, tr("Notebook or page no longer exists."), 3000);
+                return;
+            }
+        }
+        LinkTo::Node(_) | LinkTo::Title(_) => Go::Grimacs(link_target(&l.to)),
+        LinkTo::File(p, search) => match note_file_target(&path, &crate::roam::roam_dir(), p, search.as_deref()) {
+            Some(t) => Go::Grimacs(t),
+            None => Go::Nowhere,
+        },
+        LinkTo::Web(u) => {
+            let lower = u.to_ascii_lowercase();
+            if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
+                Go::Nowhere
+            } else if sys_opens_links() {
+                Go::Web(u.clone())
+            } else {
+                Go::Computer
+            }
+        }
+    };
+    match go {
+        Go::Nowhere => {
+            qlog!("text note: a link goes nowhere");
+            // TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
+            // folder, a note that is not there). One line of about 1000 px at 44 px.
+            app_toast(a, tr("Couldn't open that note."), 3000);
+        }
+        Go::Computer => {
+            // TRANSLATORS: a toast when a web link is tapped in a text note on the Kindle, which opens no web pages:
+            // Grimoire on a computer opens them. One line of about 1300 px at 44 px.
+            app_toast(a, tr("Web links open on your computer."), 3000);
+        }
+        Go::Web(u) => {
+            if !sys_open_link(&u) {
+                qlog!("text note: a web link did not open");
+            }
+        }
+        Go::Page(nb, pid) => {
+            if save_first(a) {
+                crate::editor::editor_open_notebook_at(a, &nb, pid, false);
+            }
+        }
+        Go::Grimacs(target) => {
+            if save_first(a) && !crate::grimacs::grimacs_open_target(a, &target, crate::grimacs::GrimacsFrom::Files(folder)) {
+                // TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
+                // folder, a note that is not there). One line of about 1000 px at 44 px.
+                app_toast(a, tr("Couldn't open that note."), 3000);
+            }
+        }
+    }
+}
+
+/// The note written before a link takes Grimoire elsewhere: true when nothing is left unwritten; false, with a
+/// toast, when it could not be.
+fn save_first(a: &mut App) -> bool {
+    if textnote_save_now(a) {
+        return true;
+    }
+    // TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
+    // about 1000 px at 44 px.
+    app_toast(a, tr("Couldn't save note."), 4000);
+    false
 }
 
 pub fn textnote_event(a: &mut App, ev: &InEvent) {
@@ -1334,14 +791,14 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
             s.pressed = Some(h.r);
             app_press_feedback(a, h.r);
             return;
-        } else if let Some(&(_, ps)) = s.boxes.iter().find(|(r, _)| rect_contains(*r, x as i32, y as i32)) {
+        } else if let Some(&(_, ps)) = textview_boxes(&s.doc).iter().find(|(r, _)| rect_contains(*r, x as i32, y as i32)) {
             s.drag = Drag::Box(ps);
             return;
-        } else if rect_contains(rect_inflate(s.body, ui_px(20.0)), x as i32, y as i32) {
+        } else if rect_contains(rect_inflate(s.doc.view.body, ui_px(20.0)), x as i32, y as i32) {
             if pen {
                 s.drag = Drag::Select;
                 let shift = ev.key_mods & KEYMOD_SHIFT as u32 != 0;
-                if place_at(s, x, y, shift) {
+                if textview_place(&mut s.doc, x, y, shift) {
                     paint(a, false, false);
                 }
             } else {
@@ -1376,7 +833,7 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
     press_move(&mut st(a).press, x, y);
     match drag {
         Drag::Select if phase == 1 => {
-            if place_at(st(a), x, y, true) {
+            if textview_place(&mut st(a).doc, x, y, true) {
                 paint(a, false, false);
             }
         }
@@ -1400,7 +857,7 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
         Drag::Box(ps) => {
             st(a).drag = Drag::None;
             let s = st(a);
-            if !s.press.moved && s.boxes.iter().any(|(r, b)| *b == ps && rect_contains(*r, x as i32, y as i32)) {
+            if !s.press.moved && textview_boxes(&s.doc).iter().any(|(r, b)| *b == ps && rect_contains(*r, x as i32, y as i32)) {
                 toggle_box(a, ps);
             }
         }
@@ -1410,11 +867,16 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
             let (dx, dy) = (p.x - p.x0, p.y - p.y0);
             if dy.abs() > ui_px(150.0) as f32 && dy.abs() > dx.abs() {
                 // (up: on through the note, as a page is turned forward; down: back)
-                if page(a, dy < 0.0, false) {
+                if textview_page(&mut st(a).doc, dy < 0.0, false) {
                     paint(a, false, false);
                 }
-            } else if !p.moved && place_at(st(a), p.x0, p.y0, false) {
-                paint(a, false, false);
+            } else if !p.moved {
+                // (a finger's tap on a link follows it; a pen's, as anywhere, puts the caret there)
+                if let ViewHit::Link(at) = textview_hit(&st(a).doc, p.x0 as i32, p.y0 as i32) {
+                    follow_link(a, at);
+                } else if textview_place(&mut st(a).doc, p.x0, p.y0, false) {
+                    paint(a, false, false);
+                }
             }
         }
         _ => st(a).drag = Drag::None,
@@ -1457,12 +919,10 @@ pub fn textnote_tick(a: &mut App, now: u32) {
             find_seek(a, Seek::Typed);
         }
     }
-    let s = st(a);
-    if s.settle_at != 0 && (now.wrapping_sub(s.settle_at) as i32) >= 0 && st(a).hold.is_none() {
-        let s = st(a);
-        s.settle_at = 0;
-        let r = std::mem::replace(&mut s.settle_rect, RECT_EMPTY);
-        app_invalidate(a, r, RefreshMode::Ui);
+    if st(a).hold.is_none() {
+        if let Some(r) = textview_settle_due(&mut st(a).doc, now) {
+            app_invalidate(a, r, RefreshMode::Ui);
+        }
     }
     let s = st(a);
     if s.dirty && now.wrapping_sub(s.edited_at) >= SAVE_IDLE_MS && (now.wrapping_sub(s.edited_at) as i32) >= 0 && !textnote_save_now(a) && !st(a).save_told {
@@ -1481,21 +941,24 @@ pub fn textnote_tick(a: &mut App, now: u32) {
 /// selection, line (the caret's visual line), lines, first (the first line shown), rows (lines shown), body (where
 /// the lines are drawn, `x y w h`), hold (the code of the key held down that repeats, 0 for none), undo and redo
 /// (the steps each can take now), find (the find line up) and find.count (the match selected, its number and how
-/// many: `2/5`, `0/0` for none), line.N.text and line.N.style (`plain`, `h1` to `h6`, `item`, `task`, `done`,
-/// `rule`, `fence`, `code`), line.N.bold and line.N.code (its bold parts and its code parts, each joined by `|`).
+/// many: `2/5`, `0/0` for none), links (the links' parts on screen: a wrapped link counts once for each line),
+/// line.N.text, line.N.shown (as drawn: a collapsed link target as its scheme and an ellipsis) and line.N.style
+/// (`plain`, `h1` to `h8`, `item`, `task`, `done`, `partial`, `rule`, `fence`, `code`, `title`, `keyword`, `drawer`,
+/// `comment`, `table`: textview.rs's ViewLine.style), line.N.bold, line.N.code, line.N.links (what its paragraph's
+/// links show), line.N.todo (its TODO and DONE keywords), line.N.underline and line.N.strike (each its parts joined
+/// by `|`). The layout's values are textview.rs's accessors.
 pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
-    let sh = NoteShaper;
     let Some(s) = a.tn.as_deref_mut() else { return -1 };
     let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
-    let gen = generation();
-    if s.open && s.body.w > 0 {
-        s.lay.sync(&mut s.buf, &sh, s.body.w, gen);
+    if s.open && s.doc.view.body.w > 0 {
+        textview_sync(&mut s.doc);
     }
-    let text = s.buf.text();
+    let d = &s.doc;
+    let text = d.buf.text();
     let v: String = match key {
         "open" => (s.open as i32).to_string(),
         "name" => s.name.clone(),
-        "readonly" => (s.readonly as i32).to_string(),
+        "readonly" => (d.readonly as i32).to_string(),
         "dirty" => (s.dirty as i32).to_string(),
         "saves" => s.saves.to_string(),
         "keys" => (s.keys_forced as i32).to_string(),
@@ -1503,52 +966,37 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
         "keyboard.text" => s.kb.text.as_str().to_string(),
         "text" => esc(text),
         "file" => std::fs::read(&s.path).map_or("-".to_string(), |b| esc(&String::from_utf8_lossy(&b))),
-        "caret" => s.buf.caret().to_string(),
-        "anchor" => s.buf.anchor().to_string(),
-        "selection" => esc(s.buf.selected()),
-        "line" => s.lay.line_of(s.buf.caret(), s.buf.at_end).to_string(),
-        "lines" => s.lay.lines.to_string(),
-        "first" => s.first.to_string(),
-        "rows" => s.rows.len().to_string(),
+        "caret" => d.buf.caret().to_string(),
+        "anchor" => d.buf.anchor().to_string(),
+        "selection" => esc(d.buf.selected()),
+        "line" => textview_caret_line(d).to_string(),
+        "lines" => textview_lines(d).to_string(),
+        "first" => textview_shown(d).0.to_string(),
+        "rows" => textview_shown(d).1.to_string(),
         "hold" => s.hold.map_or(0, |h| h.code).to_string(),
-        "undo" => s.hist.steps().0.to_string(),
-        "redo" => s.hist.steps().1.to_string(),
+        "undo" => d.hist.steps().0.to_string(),
+        "redo" => d.hist.steps().1.to_string(),
         "find" => (s.find as i32).to_string(),
         "find.count" => format!("{}/{}", s.find_count.0, s.find_count.1),
-        "body" => format!("{} {} {} {}", s.body.x, s.body.y, s.body.w, s.body.h),
+        "body" => format!("{} {} {} {}", d.view.body.x, d.view.body.y, d.view.body.w, d.view.body.h),
+        "links" => textview_links(d).len().to_string(),
         _ => {
             let Some(rest) = key.strip_prefix("line.") else { return -1 };
             let (n, what) = rest.split_once('.').unwrap_or((rest, ""));
             let Ok(g) = n.parse::<usize>() else { return -1 };
-            if g >= s.lay.lines {
-                String::new()
-            } else {
-                let l = s.lay.line(&sh, text, g);
-                let p = &s.lay.paras[l.para];
-                match what {
+            match textview_line(d, g) {
+                None => String::new(),
+                Some(l) => match what {
                     "text" => esc(&text[l.start..l.end]),
-                    "style" => match (p.fmt.level, p.fmt.task, p.fmt.hang) {
-                        _ if p.fmt.block == Block::Rule => "rule".into(),
-                        _ if p.fmt.block == Block::Fence => "fence".into(),
-                        _ if p.fmt.block == Block::Code => "code".into(),
-                        (1..=6, _, _) => format!("h{}", p.fmt.level),
-                        (_, Some((_, true)), _) => "done".into(),
-                        (_, Some(_), _) => "task".into(),
-                        (_, _, h) if h > 0 => "item".into(),
-                        _ => "plain".into(),
-                    },
-                    "bold" => {
-                        let pt = &text[p.start..p.end];
-                        let parts: Vec<&str> = p.fmt.spans.iter().filter(|sp| sp.bold && !sp.marker && !sp.code && p.fmt.level == 0).map(|sp| &pt[sp.start..sp.end]).collect();
-                        parts.join("|")
-                    }
-                    "code" => {
-                        let pt = &text[p.start..p.end];
-                        let parts: Vec<&str> = p.fmt.spans.iter().filter(|sp| sp.code && !sp.marker).map(|sp| &pt[sp.start..sp.end]).collect();
-                        parts.join("|")
+                    "shown" => esc(&textview_line_shown(d, g).unwrap_or_default()),
+                    "style" => l.style.to_string(),
+                    "bold" | "code" => textview_line_parts(d, g, what == "code").iter().map(|&(a, b)| &text[a..b]).collect::<Vec<_>>().join("|"),
+                    "links" | "todo" | "underline" | "strike" => {
+                        let look = if what == "links" { "link" } else { what };
+                        esc(&textview_line_looks(d, g, look).iter().map(|&(a, b)| &text[a..b]).collect::<Vec<_>>().join("|"))
                     }
                     _ => return -1,
-                }
+                },
             }
         }
     };
@@ -1557,8 +1005,8 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
 }
 
 /// Where the runner's `tap text NAME` taps (docs/SIM.md): `back`, `keyboard` (the header's), `line.N` (visual line
-/// N's start, while shown) and `line.N.end` (past its end), `box.N` (the Nth task box shown, from 1). None for a
-/// control not on the screen now.
+/// N's start, while shown) and `line.N.end` (past its end), `box.N` (the Nth task box shown, from 1), `link.N` (the
+/// Nth link's part shown, from 1: a wrapped link has one for each line). None for a control not on the screen now.
 pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     let s = a.tn.as_deref().filter(|s| s.open)?;
     let mid = |r: Rect| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
@@ -1572,7 +1020,11 @@ pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     }
     if let Some(k) = name.strip_prefix("box.") {
         let k: usize = k.parse().ok()?;
-        return s.boxes.get(k.checked_sub(1)?).map(|(r, _)| mid(*r));
+        return textview_boxes(&s.doc).get(k.checked_sub(1)?).map(|(r, _)| mid(*r));
+    }
+    if let Some(k) = name.strip_prefix("link.") {
+        let k: usize = k.parse().ok()?;
+        return textview_links(&s.doc).get(k.checked_sub(1)?).map(|(r, _)| mid(*r));
     }
     let rest = name.strip_prefix("line.")?;
     let (n, end) = match rest.strip_suffix(".end") {
@@ -1580,204 +1032,43 @@ pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
         None => (rest, false),
     };
     let g: usize = n.parse().ok()?;
-    let row = s.rows.get(g.checked_sub(s.first)?)?;
-    let y = (s.body.y + row.y + row.h / 2) as f32;
-    Some((if end { (s.body.x + s.body.w - ui_px(4.0)) as f32 } else { (s.body.x + row.indent) as f32 }, y))
+    let row = textview_line(&s.doc, g)?.row?;
+    let y = (row.y + row.h / 2) as f32;
+    Some((if end { (row.x + row.w - ui_px(4.0)) as f32 } else { row.x as f32 }, y))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // The keys by word, by line and of undo: Ctrl or Alt by word (Shift selecting) and deleting a word; Meta (Cmd, a
-    // PC's Windows key) to the visual line's ends as Home and End, and with Up and Down to the note's ends, as Ctrl
-    // with Home and End; Ctrl or Cmd with Z undo, with Shift and Z or with Y redo. Ctrl with Alt (AltGr) is none of
-    // them, and Alt with Up, Down or a letter goes on to the shortcuts.
+    // A `file:` link (or a Markdown relative link) goes to a note only from a note inside the notes folder, read from
+    // that note's own folder there, never out of it, never to an absolute path or a home folder's.
     #[test]
-    fn keys_by_word_by_line_and_of_undo() {
-        let (ctrl, shift, alt, meta) = (KEYMOD_CTRL as u32, KEYMOD_SHIFT as u32, KEYMOD_ALT as u32, KEYMOD_META as u32);
-        let k = note_key;
-        for m in [ctrl, alt, ctrl | meta] {
-            assert_eq!(k(105, m), Some(Key::WordLeft(false)), "mods {m}");
-            assert_eq!(k(106, m), Some(Key::WordRight(false)), "mods {m}");
-            assert_eq!(k(105, m | shift), Some(Key::WordLeft(true)), "mods {m}");
-            assert_eq!(k(106, m | shift), Some(Key::WordRight(true)), "mods {m}");
-        }
-        for m in [ctrl, alt, meta, ctrl | shift, alt | shift] {
-            assert_eq!(k(14, m), Some(Key::DeleteWordBack), "mods {m}");
-            assert_eq!(k(111, m), Some(Key::DeleteWordForward), "mods {m}");
-        }
-        assert_eq!(k(105, meta), Some(Key::Kb(KbInput::Home(false))));
-        assert_eq!(k(106, meta), Some(Key::Kb(KbInput::End(false))));
-        assert_eq!(k(105, meta | shift), Some(Key::Kb(KbInput::Home(true))));
-        assert_eq!(k(106, meta | shift), Some(Key::Kb(KbInput::End(true))));
-        assert_eq!(k(102, shift), Some(Key::Kb(KbInput::Home(true))));
-        assert_eq!(k(107, shift), Some(Key::Kb(KbInput::End(true))));
-        assert_eq!(k(103, meta), Some(Key::DocStart(false)));
-        assert_eq!(k(108, meta | shift), Some(Key::DocEnd(true)));
-        for m in [ctrl, meta] {
-            assert_eq!(k(102, m), Some(Key::DocStart(false)));
-            assert_eq!(k(107, m | shift), Some(Key::DocEnd(true)));
-            assert_eq!(k(44, m), Some(Key::Undo));
-            assert_eq!(k(44, m | shift), Some(Key::Redo));
-            assert_eq!(k(21, m), Some(Key::Redo));
-            assert_eq!(k(31, m), Some(Key::Save));
-        }
-        // the plain keys as they were
-        assert_eq!(k(105, 0), Some(Key::Kb(KbInput::Left(false))));
-        assert_eq!(k(106, shift), Some(Key::Kb(KbInput::Right(true))));
-        assert_eq!(k(103, shift), Some(Key::Up(true)));
-        assert_eq!(k(14, 0), Some(Key::Kb(KbInput::Backspace)));
-        assert_eq!(k(111, 0), Some(Key::Delete));
-        assert_eq!(k(44, 0), Some(Key::Kb(KbInput::Char('z' as u32))));
-        assert_eq!(k(21, shift), Some(Key::Kb(KbInput::Char('Y' as u32))));
-        // AltGr (Ctrl with Alt) moves by a character and deletes nothing as a word; Alt with what is no edit key, and
-        // Ctrl with Up, Down or Shift and Y, go on to the shortcuts
-        assert_eq!(k(105, ctrl | alt), Some(Key::Kb(KbInput::Left(false))));
-        assert_eq!(k(14, ctrl | alt), None);
-        assert_eq!(k(44, ctrl | alt), None);
-        for (code, m) in [(103, alt), (108, alt), (103, ctrl), (108, ctrl), (44, alt), (21, ctrl | shift), (30, alt)] {
-            assert_eq!(k(code, m), None, "key {code} mods {m}");
-        }
-        // undo and redo repeat while held, as typing does; a save does not
-        assert!(Key::Undo.repeats() && Key::Redo.repeats() && !Key::Save.repeats());
-        // what each edit is to undo
-        let none = Sel { caret: 3, anchor: 3, at_end: false };
-        let some = Sel { caret: 3, anchor: 1, at_end: false };
-        assert_eq!(edit_kind(Key::Kb(KbInput::Char('a' as u32)), some), EditKind::Type);
-        assert_eq!(edit_kind(Key::Kb(KbInput::Backspace), none), EditKind::Back);
-        assert_eq!(edit_kind(Key::Kb(KbInput::Backspace), some), EditKind::Other);
-        assert_eq!(edit_kind(Key::Delete, none), EditKind::Forward);
-        for key in [Key::Kb(KbInput::Done), Key::Kb(KbInput::Paste), Key::Kb(KbInput::Cut), Key::Tab, Key::DeleteWordBack, Key::Outdent, Key::Bold, Key::Italic] {
-            assert_eq!(edit_kind(key, none), EditKind::Other, "{key:?}");
-        }
-    }
-
-    // A width costs the spans it meets, not the paragraph's (they are in order: a search finds the first): a paragraph
-    // of bold words as long as a text may be (four spans a word) and one unbroken word as long each lay out, and lay out
-    // again after a key typed in the middle, in bounded time; and a width over part of a paragraph is what walking
-    // every span gives.
-    #[test]
-    fn a_long_paragraph_lays_out_in_bounded_time() {
-        assert_eq!(font_init(), 0);
-        let sh = NoteShaper;
-        let n = TEXT_MAX - 64;
-        let bold = "**bo** ".repeat(n / 7);
-        let word = "a".repeat(n);
-        for text in [&bold, &word] {
-            let t = std::time::Instant::now();
-            let mut b = TextBuf::new(text);
-            let mut l = TextLayout::default();
-            l.sync(&mut b, &sh, 1200, 1);
-            assert!(l.lines > 100);
-            assert!(text == &word || l.paras[0].fmt.spans.len() >= 4 * (n / 7), "{}", l.paras[0].fmt.spans.len());
-            b.set_caret(text.len() / 2, false);
-            assert!(b.replace_selection("x"));
-            l.sync(&mut b, &sh, 1200, 1);
-            assert!(t.elapsed().as_secs() < 30, "{:?}", t.elapsed());
-        }
-        let p = "- [ ] **one** two **three** four";
-        let f = sh.format(p, None);
-        let px = px_of(f.level);
-        for (a, z) in [(0, p.len()), (2, 9), (6, 20), (9, 9), (12, p.len()), (0, 1), (p.len(), p.len())] {
-            let mut every = 0;
-            for sp in &f.spans {
-                let (x, y) = (sp.start.max(a), sp.end.min(z));
-                if x < y && sp.boxed {
-                    every += box_char_w(px) * (y - x) as i32;
-                } else if x < y {
-                    every += font_measure(face_of(sp.bold, sp.code), px, &p[x..y]);
-                }
-            }
-            assert_eq!(sh.width(p, &f, a, z), every, "{a}..{z}");
-        }
-    }
-
-    // The markdown keys: Tab and Shift+Tab, Ctrl (or Cmd) with B, I and F; with Alt, or Shift with B, I or F, none of
-    // them (on to the shortcuts). Bold, italic and find do not repeat while held; Tab and Shift+Tab do.
-    #[test]
-    fn keys_of_markdown_and_find() {
-        let (ctrl, shift, alt, meta) = (KEYMOD_CTRL as u32, KEYMOD_SHIFT as u32, KEYMOD_ALT as u32, KEYMOD_META as u32);
-        let k = note_key;
-        assert_eq!(k(15, 0), Some(Key::Tab));
-        assert_eq!(k(15, shift), Some(Key::Outdent));
-        assert_eq!(k(15, ctrl), None);
-        for m in [ctrl, meta] {
-            assert_eq!(k(48, m), Some(Key::Bold));
-            assert_eq!(k(23, m), Some(Key::Italic));
-            assert_eq!(k(33, m), Some(Key::Find));
-            for code in [48, 23, 33] {
-                assert_eq!(k(code, m | shift), None, "{code}");
-                assert_eq!(k(code, m | alt), None, "{code}");
-            }
-        }
-        // the letters themselves, typed
-        assert_eq!(k(48, 0), Some(Key::Kb(KbInput::Char('b' as u32))));
-        assert_eq!(k(23, shift), Some(Key::Kb(KbInput::Char('I' as u32))));
-        assert!(!Key::Bold.repeats() && !Key::Italic.repeats() && !Key::Find.repeats());
-        assert!(Key::Tab.repeats() && Key::Outdent.repeats());
-    }
-
-    // Find ignores case (a character's lower case when it is one character of as many bytes, so a match's place is
-    // its place in the note), goes on from the selection as it is typed (a match where it starts stays), next from the
-    // match's end and back from its start, round past either end, and counts every match.
-    #[test]
-    fn find_ignores_case_and_goes_round() {
-        let t = fold("Milk, eggs, MILK and milky Ägg");
-        assert_eq!(t.len(), "Milk, eggs, MILK and milky Ägg".len());
-        assert!(t.starts_with("milk, eggs, milk and milky ägg"));
-        // (a lower case of more characters, or of other bytes, stays as it was)
-        assert_eq!(fold("\u{130}x"), "\u{130}x");
-        let q = fold("MILK");
-        assert_eq!(find_in(&t, &q, 0, 0, Seek::Typed), Some((0, 1, 3)));
-        assert_eq!(find_in(&t, &q, 0, 4, Seek::Next), Some((12, 2, 3)));
-        assert_eq!(find_in(&t, &q, 12, 16, Seek::Next), Some((21, 3, 3)));
-        assert_eq!(find_in(&t, &q, 21, 25, Seek::Next), Some((0, 1, 3)));
-        assert_eq!(find_in(&t, &q, 0, 4, Seek::Prev), Some((21, 3, 3)));
-        assert_eq!(find_in(&t, &q, 21, 25, Seek::Prev), Some((12, 2, 3)));
-        // typed on: the match where the selection starts stays, else the next after it, else round to the first
-        assert_eq!(find_in(&t, &fold("milky"), 12, 16, Seek::Typed), Some((21, 1, 1)));
-        assert_eq!(find_in(&t, &fold("eggs"), 30, 30, Seek::Typed), Some((6, 1, 1)));
-        assert_eq!(find_in(&t, &fold("äGG"), 0, 0, Seek::Typed), Some((27, 1, 1)));
-        assert_eq!(find_in(&t, "", 0, 0, Seek::Next), None);
-        assert_eq!(find_in(&t, "bread", 0, 0, Seek::Next), None);
-    }
-
-    // A code fence typed above lines of markdown makes them code, the paragraphs after it laid out again as laying the
-    // whole note out afresh lays them, and taken away makes them markdown again; a fence never closed runs to the end.
-    #[test]
-    fn a_fence_typed_and_taken_away_lays_out_as_a_fresh_layout() {
-        assert_eq!(font_init(), 0);
-        let sh = NoteShaper;
-        let mut b = TextBuf::new("# Head\n- item\n**bold** `x`\n* * *\nend");
-        let mut l = TextLayout::default();
-        l.sync(&mut b, &sh, 1200, 1);
-        let blocks = |l: &TextLayout<NoteFmt>| l.paras.iter().map(|p| p.fmt.block).collect::<Vec<_>>();
-        assert_eq!(blocks(&l), [Block::Heading(1), Block::Item, Block::Plain, Block::Rule, Block::Plain]);
-        let check = |b: &mut TextBuf, l: &mut TextLayout<NoteFmt>| {
-            l.sync(b, &sh, 1200, 1);
-            let mut whole = TextLayout::default();
-            whole.sync(&mut TextBuf::new(b.text()), &sh, 1200, 1);
-            assert_eq!((&l.paras, l.height), (&whole.paras, whole.height), "{:?}", b.text());
-        };
-        b.set_caret(7, false);
-        assert!(b.replace_selection("```\n"));
-        check(&mut b, &mut l);
-        assert_eq!(blocks(&l), [Block::Heading(1), Block::Fence, Block::Code, Block::Code, Block::Code, Block::Code]);
-        // every part of a line in the fence is code (the fixed face), none of it bold
-        let code = &l.paras[3];
-        assert!(code.fmt.spans.iter().all(|sp| sp.code && !sp.bold));
-        // closed before the rule: what follows is markdown again
-        b.set_caret(b.text().find("* * *").unwrap(), false);
-        assert!(b.replace_selection("```\n"));
-        check(&mut b, &mut l);
-        assert_eq!(blocks(&l), [Block::Heading(1), Block::Fence, Block::Code, Block::Code, Block::Fence, Block::Rule, Block::Plain]);
-        // the opening fence taken away: the closing one opens a fence to the end
-        b.set_caret(7, false);
-        b.set_caret(11, true);
-        assert!(b.replace_selection(""));
-        check(&mut b, &mut l);
-        assert_eq!(blocks(&l), [Block::Heading(1), Block::Item, Block::Plain, Block::Fence, Block::Code, Block::Code]);
-        assert_eq!(l.paras[2].fmt.spans.iter().filter(|sp| sp.code && !sp.marker).count(), 1);
+    fn a_file_link_goes_only_from_and_to_the_notes_folder() {
+        let notes = "/mnt/us/grimoire/notes";
+        let t = |note: &str, path: &str, search: Option<&str>| note_file_target(note, notes, path, search);
+        // inside: from the top and from a folder, `..` folded, a search kept
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "b.org", None).as_deref(), Some("file:b.org"));
+        assert_eq!(t("/mnt/us/grimoire/notes/physics/waves.org", "sound.org", Some("*Pitch")).as_deref(), Some("file:physics/sound.org::*Pitch"));
+        assert_eq!(t("/mnt/us/grimoire/notes/physics/waves.org", "../todo.md", None).as_deref(), Some("file:todo.md"));
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "./sub/c.org", None).as_deref(), Some("file:sub/c.org"));
+        assert_eq!(t("/mnt/us/grimoire/notes/", "b.org", None), None);
+        // the notes folder named with its slash
+        assert_eq!(note_file_target("/n/notes/a.md", "/n/notes/", "b.md", None).as_deref(), Some("file:b.md"));
+        // a note outside the notes folder: nowhere, whatever the link
+        assert_eq!(t("/mnt/us/documents/a.org", "b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes-old/a.org", "b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/a.org", "notes/b.org", None), None);
+        // `..` leaving the notes folder
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "../secret.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/x/a.org", "../../b.org", None), None);
+        // absolute, a home folder's, a scheme, a backslash
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "/etc/passwd", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "/mnt/us/grimoire/notes/b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "~/b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "C:/b.org", None), None);
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "sub\\b.org", None), None);
+        // not a note: no
+        assert_eq!(t("/mnt/us/grimoire/notes/a.org", "picture.png", None), None);
     }
 }

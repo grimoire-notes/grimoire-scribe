@@ -2098,6 +2098,8 @@ enum Step {
     Share(FixedStr<96>,bool),
     /// `tap text NAME` / `pentap text NAME`: a text note's control (textnote_control_point, #405)
     Text(FixedStr<96>, bool),
+    /// `tap grimacs NAME` / `pentap grimacs NAME`: a control of Grimacs's (grimacs_control_point, #492)
+    Grimacs(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
     Strokes(FixedStr<512>,usize,u32,usize),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
@@ -2619,6 +2621,16 @@ fn script_step_in(st: &mut State) -> Step {
                 name.set_bytes(sc.word(95).unwrap_or(b""));
                 return Step::Text(name, a == b"pentap");
             }
+            if b == b"grimacs" {
+                if st.qh != st.qt {
+                    st.unread = Some(line.clone());
+                    st.line_no -= 1;
+                    return Step::Batch;
+                }
+                let mut name = FixedStr::new();
+                name.set_bytes(sc.word(95).unwrap_or(b""));
+                return Step::Grimacs(name, a == b"pentap");
+            }
             if b==b"library" {
                 if st.qh!=st.qt {st.unread=Some(line.clone());st.line_no-=1;return Step::Batch;}
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Library(name,a==b"pentap");
@@ -2986,7 +2998,9 @@ fn script_step(mut a: Option<&mut App>) {
                 // The App fires it as a key press would; a name that is no action fails the run like a failed check.
                 let ok = a.as_deref_mut().and_then(|a| {
                     let action = shortcut_action(name.as_str());
-                    (action >= 0 && crate::editor::editor_shortcut(a, action)).then_some(())
+                    // (in the Library, where no notebook takes it, as a key press there: library_shortcut, #492)
+                    let library = |a: &mut App| a.scr == ScreenId::Library && crate::library::library_shortcut(a, action);
+                    (action >= 0 && (crate::editor::editor_shortcut(a, action) || library(a))).then_some(())
                 });
                 with(|st| if ok.is_none() {
                     err(&bformat("expect failed (line %d): no action %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
@@ -3057,6 +3071,18 @@ fn script_step(mut a: Option<&mut App>) {
                     Some((x, y)) => st.tap_events(x, y, pen),
                     None => {
                         err(format!("expect failed (line {}): no text note control {}\n", st.line_no, name.as_str()).as_bytes());
+                        st.expect_total += 1;
+                        st.expect_failed += 1;
+                    }
+                });
+                break;
+            }
+            Step::Grimacs(name, pen) => {
+                let at = a.as_deref().and_then(|a| crate::grimacs::grimacs_control_point(a, name.as_str()));
+                with(|st| match at {
+                    Some((x, y)) => st.tap_events(x, y, pen),
+                    None => {
+                        err(format!("expect failed (line {}): no grimacs control {}\n", st.line_no, name.as_str()).as_bytes());
                         st.expect_total += 1;
                         st.expect_failed += 1;
                     }

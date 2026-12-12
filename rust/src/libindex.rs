@@ -700,31 +700,62 @@ pub fn libindex_with<R>(f: impl FnOnce(&[LibEntry]) -> R) -> R {
 /// editor's own replaced by `live` (its live NotebookInfo and Nav, unsaved links included) when given,
 /// with the open page. Notebooks the index could not read or left out, and those left out of the Graph
 /// (libindex_omits: the live one too), are skipped (links to them are neither edges nor broken).
+///
+/// The notes (Grimacs, #492: roamgraph.rs) are one more book, `_roam`, and the pages' links to them are added to
+/// their notebooks' books, in memory only: the index's entries, libindex_text and graph-index.ini never hold them.
+/// The Graph's forked layout child calls this as the parent does and builds the same book from the roam state it
+/// inherited. A real notebook with the id `_roam` leaves the notes out.
 /// graph_build_all's result.
 pub fn libindex_graph(g: &mut GraphModel, live: Option<&GraphBook>, open: Option<(&str, u32)>) -> i32 {
     with(|l| {
         let folders = omit_folders(l).to_vec();
+        let clash = find(l, crate::roamgraph::ROAM_BOOK).is_ok() || live.is_some_and(|b| crate::roamgraph::roamgraph_is_book(b.id.as_str()));
+        let roam = crate::roamgraph::roamgraph_book(clash);
+        let to_notes: &[(FixedStr<STORE_ID_LEN>, GraphLink)] = roam.as_ref().map_or(&[], |r| &r.page_links);
+        let shown = |e: &LibEntry| !live.is_some_and(|b| b.id == e.book.id) && e.readable() && !e.left_out && !graph_omits(&e.book, &folders);
+        // (the books whose pages link to notes, copied with those links: sorted by id, the live one among them)
+        let mut copies: Vec<GraphBook> = Vec::new();
+        if !to_notes.is_empty() {
+            let theirs = |b: &GraphBook| -> Option<GraphBook> {
+                let at = to_notes.partition_point(|n| n.0 < b.id);
+                let n = to_notes[at..].iter().take_while(|n| n.0 == b.id).count();
+                (n > 0).then(|| {
+                    let mut c = b.clone();
+                    c.links.extend(to_notes[at..at + n].iter().map(|n| n.1));
+                    c.links.sort_unstable();
+                    c.links.dedup();
+                    c
+                })
+            };
+            copies.extend(l.entries.iter().filter(|e| shown(e)).filter_map(|e| theirs(&e.book)));
+            copies.extend(live.filter(|b| !graph_omits(b, &folders)).and_then(theirs));
+            copies.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+        let own = |b: &GraphBook| -> Option<usize> { copies.binary_search_by(|c| c.id.cmp(&b.id)).ok() };
         let mut books: Vec<&GraphBook> = Vec::new();
         let mut skip: Vec<FixedStr<STORE_ID_LEN>> = Vec::new();
-        if books.try_reserve(l.entries.len() + 1).is_err() {
+        if books.try_reserve(l.entries.len() + 2).is_err() {
             return -1;
         }
         for e in &l.entries {
             if live.is_some_and(|b| b.id == e.book.id) {
                 continue;
             }
-            if e.readable() && !e.left_out && !graph_omits(&e.book, &folders) {
-                books.push(&e.book);
+            if shown(e) {
+                books.push(own(&e.book).map_or(&e.book, |k| &copies[k]));
             } else if skip.try_reserve(1).is_ok() {
                 skip.push(e.book.id);
             }
         }
         if let Some(b) = live {
             if !graph_omits(b, &folders) {
-                books.push(b);
+                books.push(own(b).map_or(b, |k| &copies[k]));
             } else if skip.try_reserve(1).is_ok() {
                 skip.push(b.id);
             }
+        }
+        if let Some(r) = &roam {
+            books.push(&r.book);
         }
         // Until a check has gone through every notebook, a link to a notebook the index has not read yet is
         // not known to be broken: it is left out, as one to a notebook it could not read is.
@@ -732,7 +763,8 @@ pub fn libindex_graph(g: &mut GraphModel, live: Option<&GraphBook>, open: Option
             for b in &books {
                 for link in &b.links {
                     if let GraphTo::Other(id, _) = link.to {
-                        let known = live.is_some_and(|lb| lb.id == id) || find(l, id.as_str()).is_ok();
+                        let known = live.is_some_and(|lb| lb.id == id) || find(l, id.as_str()).is_ok()
+                            || (roam.is_some() && crate::roamgraph::roamgraph_is_book(id.as_str()));
                         if !known && !skip.contains(&id) && skip.try_reserve(1).is_ok() {
                             skip.push(id);
                         }
@@ -1129,5 +1161,84 @@ mod tests {
         assert_eq!(libindex_reads(), 20);
         assert!(n >= 20 / LIB_STATS_PER_STEP, "{n} ticks");
         let _ = std::fs::remove_dir_all(&r);
+    }
+
+    // The notes (Grimacs, #492): libindex_graph adds the `_roam` book, and a page's links to notes to its notebook's
+    // book, in memory only: the entries, libindex_text and graph-index.ini never hold them. The same roam state twice
+    // gives the same model (what the Graph's forked layout child relies on), and with no notes the model is what it
+    // was.
+    #[test]
+    fn the_notes_join_the_graph_in_memory_only() {
+        use crate::roamgraph::{roamgraph_inject, roamgraph_parse_spec};
+        let r = root("notes");
+        let (a, b) = (book("A", 3), book("B", 2));
+        link(&a, 0, &format!("n:{}:p{}", b.id.as_str(), b.page_ids[0]), 1); // A1 -> B1
+        settle();
+        let model = || {
+            let mut g = GraphModel::default();
+            assert_eq!(libindex_graph(&mut g, None, None), 0);
+            g
+        };
+        let before = model();
+        let entries = libindex_with(|e| e.to_vec());
+        let text = libindex_with(libindex_text);
+        // N1 links to N2 and to A's page 3; B's page 2 links to N1; N3 links to nothing.
+        let spec = format!("N1=Waves;N2=Tides;N3=Alone;N1>N2;N1>{}:{};{}:{}>N1", a.id.as_str(), a.page_ids[2], b.id.as_str(), b.page_ids[1]);
+        roamgraph_inject(Some(roamgraph_parse_spec(&spec)));
+        let g = model();
+        assert_eq!(g.books.len(), 3);
+        assert_eq!(g.books[2].as_str(), "_roam", "the notes' book sorts after the notebooks' ids");
+        assert_eq!(g.nodes.len(), before.nodes.len() + 4, "N1, N2, A3 and B2");
+        assert_eq!(g.edges.len(), before.edges.len() + 3, "N1-N2, N1-A3 and B2-N1");
+        assert_eq!(g.nodes.iter().filter(|n| n.book == 2).count(), 2);
+        let n1 = graph_node_in(&g, 2, crate::roamgraph::roamgraph_pids(&["N1"])[0]);
+        assert!(n1 >= 0);
+        assert_eq!((g.nodes[n1 as usize].links_to, g.nodes[n1 as usize].linked_from), (2, 1));
+        assert_eq!(format!("{:?}", model()), format!("{g:?}"), "the same state twice: the same model");
+        // Nothing of the notes is kept or written.
+        assert_eq!(libindex_with(|e| e.to_vec()), entries);
+        assert_eq!(libindex_with(libindex_text), text);
+        assert!(!String::from_utf8_lossy(&text).contains("_roam"));
+        libindex_revalidate();
+        settle();
+        assert!(flush_now());
+        let file = std::fs::read(r.join("graph-index.ini")).unwrap();
+        assert!(!String::from_utf8_lossy(&file).contains("_roam") && !String::from_utf8_lossy(&file).contains("id:"));
+        assert!(std::fs::read(r.join("backlinks.ini")).map_or(true, |t| !String::from_utf8_lossy(&t).contains("_roam")));
+        // A notebook's live book (the editor's) gets its pages' links to notes too.
+        let mut info = NotebookInfo::default();
+        let mut nav = Nav::default();
+        nav_init(&mut nav);
+        assert_eq!(store_load_info(b.id.as_str(), &mut info), 0);
+        nav_load(b.id.as_str(), &mut nav);
+        let mut live = GraphModel::default();
+        assert_eq!(libindex_graph(&mut live, Some(&graph_book_of(&info, &nav)), Some((b.id.as_str(), b.page_ids[1]))), 0);
+        assert_eq!((live.nodes.len(), live.edges.len()), (g.nodes.len(), g.edges.len()));
+        assert!(live.open >= 0 && live.nodes[live.open as usize].linked);
+        // No notes: the model is what it was.
+        roamgraph_inject(None);
+        assert_eq!(format!("{:?}", model()), format!("{before:?}"));
+        std::fs::remove_dir_all(r).unwrap();
+    }
+
+    // A real notebook with the id `_roam` (a folder made by hand): the notes are left out of the Graph, the notebook
+    // is drawn as any other.
+    #[test]
+    fn a_notebook_called_roam_leaves_the_notes_out() {
+        use crate::roamgraph::{roamgraph_inject, roamgraph_parse_spec};
+        let r = root("roam-clash");
+        let dir = r.join("notebooks/_roam");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notebook.ini"), "name=Mine\nfolder=\npaper=4\ncreated=1\nmodified=1\nlast_page=0\nnext_page_id=3\npage_w=1860\npage_h=2480\npages=1,2\n").unwrap();
+        std::fs::write(dir.join("links.ini"), "link.1=00000001,p2\n").unwrap();
+        settle();
+        roamgraph_inject(Some(roamgraph_parse_spec("N1=Waves;N2=Tides;N1>N2")));
+        let mut g = GraphModel::default();
+        assert_eq!(libindex_graph(&mut g, None, None), 0);
+        assert_eq!(g.books.len(), 1);
+        assert_eq!(g.nodes.len(), 2, "the notebook's two pages, no note");
+        assert!(crate::roamgraph::roamgraph_notes().is_empty());
+        roamgraph_inject(None);
+        std::fs::remove_dir_all(r).unwrap();
     }
 }
