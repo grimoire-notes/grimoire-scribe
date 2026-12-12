@@ -757,9 +757,9 @@ pub(crate) fn is_pdf(n: &[u8]) -> bool {
     n.len() > 4 && n[n.len() - 4..].eq_ignore_ascii_case(b".pdf")
 }
 
-/// A text file Files opens as a text note (#405): `.md` or `.txt`.
+/// A text file Files opens as a text note (#405): `.md` or `.txt`, or `.org` (read as Org, #492).
 pub(crate) fn is_text(n: &[u8]) -> bool {
-    [b".md".as_slice(), b".txt"].iter().any(|e| n.len() > e.len() && n[n.len() - e.len()..].eq_ignore_ascii_case(e))
+    [b".md".as_slice(), b".txt", b".org"].iter().any(|e| n.len() > e.len() && n[n.len() - e.len()..].eq_ignore_ascii_case(e))
 }
 
 pub(crate) fn is_font(n: &[u8]) -> bool {
@@ -5763,7 +5763,7 @@ mod tests {
     #[test]
     fn text_files_open_as_notes_and_notes_is_a_writable_place() {
         let (base, _g) = storage("texts");
-        put_files(&format!("{base}/documents/T"), &[("a.md", 10), ("b.TXT", 10), ("c.markdown", 10)]);
+        put_files(&format!("{base}/documents/T"), &[("a.md", 10), ("b.TXT", 10), ("c.markdown", 10), ("d.Org", 10), ("e.organ", 10), (".org", 10)]);
         put_files(&format!("{base}/grimoire/notes"), &[("n.md", 10)]);
         put_files(&format!("{base}/grimoire/import"), &[("README.txt", 10)]);
         i18n_set("en");
@@ -5773,8 +5773,9 @@ mod tests {
         assert_eq!(b.row_label(&b.rows[2]), "Notes");
         assert_eq!(b.row_sub(&b.rows[2]), "grimoire/notes");
         assert!(b.go(sp("documents/T")));
-        assert_eq!(row_names(&b), ["a.md", "b.TXT"]);
+        assert_eq!(row_names(&b), ["a.md", "b.TXT", "d.Org"]);
         assert!(b.rows.iter().all(|r| r.kind == RowKind::Text));
+        assert!(is_text(b"waves.org") && !is_text(b".org") && !is_text(b"waves.organ"));
         let lines = |b: &mut Browser, i: usize| -> (String, Vec<String>) {
             b.open_card(i);
             let c = b.card.clone().expect("a card");

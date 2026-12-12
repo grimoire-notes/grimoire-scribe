@@ -1,0 +1,5 @@
+#+title: Links
+First line.
+See [[id:7a1e0c44-3b9f-4d21-8e5a-c0d6f1a2b3c4][Pitch]] here.
+Web: [[https://example.com/waves][a web page]]
+- [ ] check the box

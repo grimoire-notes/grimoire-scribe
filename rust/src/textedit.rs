@@ -349,6 +349,18 @@ impl TextBuf {
     pub fn damage_all(&mut self) {
         self.damage = Some((0, 0));
     }
+
+    /// The bytes from..to to be laid out again though the text did not change (a paragraph whose look follows the
+    /// caret: a link's target shown whole while the caret is in its paragraph), merged with what changed.
+    pub fn damage_range(&mut self, from: usize, to: usize) {
+        let to = to.min(self.text.len());
+        let from = from.min(to);
+        let tail = self.text.len() - to;
+        self.damage = Some(match self.damage {
+            Some((p, t)) => (p.min(from), t.min(tail)),
+            None => (from, tail),
+        });
+    }
 }
 
 /// What measures a paragraph for the layout: its format (from its text and the format of the paragraph before it: a
@@ -360,6 +372,12 @@ pub trait Shaper {
     /// The format of a paragraph (no line break in it), `prev` the format of the paragraph before it (None for the
     /// first).
     fn format(&self, para: &str, prev: Option<&Self::Fmt>) -> Self::Fmt;
+    /// The format of the paragraph that starts at byte `start` of the text: `format`, unless the shaper's look
+    /// depends on where a paragraph is (the caret's paragraph shows what others hide). The layout calls this one.
+    fn format_at(&self, para: &str, start: usize, prev: Option<&Self::Fmt>) -> Self::Fmt {
+        let _ = start;
+        self.format(para, prev)
+    }
     /// Whether a paragraph of format `a` leaves the paragraph after it as one of format `b` does (what `format` reads
     /// of `prev`): when an edit leaves it so, the paragraphs after the edit are as they were. Every format the same
     /// unless a shaper reads `prev`.
@@ -547,7 +565,7 @@ fn build<S: Shaper>(sh: &S, width: i32, text: &str, from: usize, to: usize, prev
     loop {
         let e = text[s..to].find('\n').map_or(to, |i| s + i);
         let p = &text[s..e];
-        let fmt = sh.format(p, out.last().map(|q| &q.fmt).or(prev));
+        let fmt = sh.format_at(p, s, out.last().map(|q| &q.fmt).or(prev));
         let breaks = wrap(sh, p, &fmt, width);
         let line_h = sh.line_h(&fmt).max(1);
         out.push(Para { start: s, end: e, fmt, breaks, first_line: 0, y: 0, line_h });
@@ -601,7 +619,7 @@ impl<F: Clone + PartialEq + std::fmt::Debug> TextLayout<F> {
             let (done, rest) = self.paras.split_at_mut(k);
             let p = &mut rest[0];
             let pt = &text[p.start..p.end];
-            let fmt = sh.format(pt, Some(&done[k - 1].fmt));
+            let fmt = sh.format_at(pt, p.start, Some(&done[k - 1].fmt));
             follows = !sh.same_after(&fmt, &p.fmt);
             if fmt != p.fmt {
                 p.breaks = wrap(sh, pt, &fmt, width);
@@ -1706,5 +1724,62 @@ mod tests {
         assert_eq!(b.text(), "dabQ");
         assert!(!h.undo(&mut b));
         assert_eq!((b.text(), h.steps()), ("dabQ", (0, 0)));
+    }
+
+    /// A shaper whose look follows where a paragraph is: the one holding byte `at` is 40 pixels a line high.
+    struct Placed {
+        at: usize,
+    }
+    impl Shaper for Placed {
+        type Fmt = bool;
+        fn format(&self, _para: &str, _prev: Option<&bool>) -> bool {
+            false
+        }
+        fn format_at(&self, para: &str, start: usize, _prev: Option<&bool>) -> bool {
+            start <= self.at && self.at <= start + para.len()
+        }
+        fn line_h(&self, f: &bool) -> i32 {
+            if *f {
+                40
+            } else {
+                20
+            }
+        }
+        fn indent(&self, _: &str, _: &bool, _: bool) -> i32 {
+            0
+        }
+        fn width(&self, p: &str, _: &bool, from: usize, to: usize) -> i32 {
+            10 * p[from..to].chars().count() as i32
+        }
+    }
+
+    // A range damaged with no edit lays out its paragraph alone again (the layout reads where each paragraph starts
+    // through format_at), what it gives is what a fresh layout gives, and the text and its edit count are as they were.
+    #[test]
+    fn a_range_damaged_without_an_edit_lays_out_its_paragraph_again() {
+        let text = "one\ntwo two\nthree\nfour";
+        let mut b = TextBuf::new(text);
+        let mut l = TextLayout::default();
+        l.sync(&mut b, &Placed { at: 0 }, 200, 1);
+        assert_eq!(l.paras.iter().map(|p| p.fmt).collect::<Vec<_>>(), [true, false, false, false]);
+        assert_eq!(l.height, 40 + 3 * 20);
+        let edits = b.edits;
+        // the caret's paragraph moves from the first to the third: each laid out again on its own
+        let sh = Placed { at: 14 };
+        let before = l.laid_out;
+        b.damage_range(0, 3);
+        l.sync(&mut b, &sh, 200, 1);
+        b.damage_range(12, 17);
+        l.sync(&mut b, &sh, 200, 1);
+        assert_eq!(l.laid_out - before, 2);
+        assert_eq!(l.paras.iter().map(|p| p.fmt).collect::<Vec<_>>(), [false, false, true, false]);
+        let mut f = TextLayout::default();
+        f.sync(&mut TextBuf::new(text), &sh, 200, 1);
+        assert_eq!((l.paras.clone(), l.lines, l.height), (f.paras, f.lines, f.height));
+        assert_eq!((b.text(), b.edits), (text, edits));
+        // out of range: clamped to the text
+        b.damage_range(20, 99);
+        l.sync(&mut b, &sh, 200, 1);
+        assert_eq!(l.height, 40 + 3 * 20);
     }
 }

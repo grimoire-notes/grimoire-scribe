@@ -1,31 +1,43 @@
 //! The view and edit core of a text document (Rust only, Grimacs, issue #492): what the text note screen
-//! (textnote.rs) drew and edited, moved here so that Grimacs's buffers (grimacs.rs) show and edit their text the same
-//! way. A `TextDoc` is a document's text (textedit.rs's TextBuf), its undo history, its dialect (Markdown, or Org,
-//! which lays out as Markdown until the Org styling comes), whether it is read only and whether its file's line
-//! breaks were CR LF; its `TextView` is what was drawn and where (the layout, the first visual line shown, the rows as
-//! drawn, the scroll bar, the task boxes, the grayscale refresh due once typing pauses).
+//! (textnote.rs) draws and edits, shared with Grimacs's buffers (grimacs.rs), which show and edit their text the same
+//! way. A `TextDoc` is a document's text (textedit.rs's TextBuf), its undo history, its dialect (Markdown, or Org),
+//! whether it is read only and whether its file's line breaks were CR LF; its `TextView` is what was drawn and where
+//! (the layout, the first visual line shown, the rows as drawn, the scroll bar, the task boxes and the links' parts
+//! on screen, the grayscale refresh due once typing pauses).
 //!
+//! - Styling: each paragraph is read as Markdown (notemd.rs) or Org (orgline.rs), with what the paragraph above it
+//!   left open (a code fence, the front matter, an Org block or drawer), and drawn in its look: headings larger and
+//!   bold, list items hanging, boxes drawn, markers gray, code in the fixed face, Org's emphasis, a TODO keyword as
+//!   an inverse badge. Links (notelink.rs, both dialects): what a link shows (its description, else its target) black
+//!   and underlined, its brackets and target gray; a target behind a description is collapsed to its scheme and an
+//!   ellipsis (`[[id:…][Waves]]`) while the caret is not in its paragraph, and shown whole while it is (the caret's
+//!   paragraph is laid out again as the caret comes and goes; a read-only document has no caret shown and keeps them
+//!   collapsed). Zero-width characters (U+200B, which Org's writer puts in descriptions, and the like) take no room.
 //! - Drawing: `textview_paint` lays the text out, keeps the caret on screen and draws into a canvas the visual lines
 //!   whose pixels changed, returning the runs of them for the host to refresh on the fast waveform; the host asks
 //!   `textview_settle_due` on its ticks for the grayscale refresh that cleans them once typing pauses. Nothing here
 //!   refreshes the panel: the host does, as it holds the App.
 //! - Keys: `edit_key_of` reads a paired keyboard's key as an `EditKey`, and `textdoc_apply` does it (an undo step
-//!   each edit, textedit.rs's History), returning what it did; a save and Find are asks the host answers.
+//!   each edit, textedit.rs's History), returning what it did; a save and Find are asks the host answers. In Org,
+//!   Enter carries a list's marker on (a heading's line breaks plainly), Tab indents a list two spaces, Ctrl+B and
+//!   Ctrl+I put `*` and `/` pairs, and a box's toggle writes `X`.
 //! - Files: `textdoc_open` makes a document of a file's bytes, writable only when a save would give the same bytes
 //!   back, and `textdoc_bytes` gives the bytes a save writes. A generated text (no file) is `TextDoc::new`.
-//! - The accessors (`textview_line`, `textview_shown`, `textview_boxes`, ...) are what the runner's probes and taps
-//!   read: the text note's `textnote.line.N.*` and `tap text line.N` go through them.
+//! - The accessors (`textview_line`, `textview_shown`, `textview_boxes`, `textview_links`, ...) are what the runner's
+//!   probes and taps read: the text note's `textnote.line.N.*` and `tap text line.N` go through them.
 
-use crate::notemd::{md_emphasis, md_enter, md_indent, md_line_after, md_toggle, Block, Edits, Enter, Fence, Span, INDENT};
+use crate::notelink::{links_in_line, NoteLink};
+use crate::notemd::{md_emphasis, md_enter, md_indent_by, md_line_after, md_toggle, Block, Carry, Edits, Enter, Span, INDENT};
+use crate::orgline::{org_emphasis, org_enter, org_line_after, org_spans, org_toggle, ORG_INDENT};
 use crate::prelude::*;
 use crate::textedit::{move_home_end, move_line, EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
 
 /// Typing paused this long: one grayscale refresh of what the fast ones drew (the keyboard's KB_SETTLE_MS).
 const SETTLE_MS: u32 = 900;
-/// The gray a marker is drawn in (`#`, `- `, `**`): lighter than the text, still read.
+/// The gray a marker is drawn in (`#`, `- `, `**`, a link's brackets and target): lighter than the text, still read.
 const MARKER_GRAY: u8 = 0x80;
-/// What Tab types where it does not indent a list item.
-const TAB: &str = INDENT;
+/// What a collapsed link target shows after its scheme.
+const ELLIPSIS: &str = "\u{2026}";
 
 /// How a document's text is read: Markdown (`.md`, `.txt`), or Org (`.org`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,27 +65,41 @@ pub struct TextEdit {
     pub ins: String,
 }
 
-/// What a paragraph of a document looks like: what it is, its heading level (0 for none), its parts as drawn, where
-/// a list item's own text starts (its later lines are indented to it; 0 for none), a task's box (its place, checked),
-/// and the code fence open after it (what the paragraph after it is read with).
+/// What a paragraph of a document looks like: what it is, its heading level (0 for none) and its text's size (a
+/// multiple of the body text's), its parts as drawn, where a list item's own text starts (its later lines are indented
+/// to it; 0 for none), a task's box (its place, and 0 empty, 1 checked, 2 partly), what it leaves open for the
+/// paragraph after it, its links (their bytes), whether a link's target in it collapses away from the caret, and
+/// whether it was laid out showing them whole (the caret in it).
 #[derive(Clone, Debug, PartialEq)]
 struct ViewFmt {
     block: Block,
     level: u8,
+    scale: f32,
     spans: Vec<Span>,
     hang: usize,
-    task: Option<(usize, bool)>,
-    fence: Option<Fence>,
+    task: Option<(usize, u8)>,
+    carry: Carry,
+    links: Vec<(usize, usize)>,
+    collapsible: bool,
+    reveal: bool,
 }
 
-/// The size of a paragraph's text: the body text's, a heading's larger (levels 4 to 6 are the body's size, bold).
-fn px_of(level: u8) -> f32 {
-    let t = ui_text_size();
-    match level {
-        1 => t * 1.6,
-        2 => t * 1.3,
-        3 => t * 1.15,
-        _ => t,
+/// The size of a paragraph's text: the body text's times its scale.
+fn px_of(scale: f32) -> f32 {
+    ui_text_size() * scale
+}
+
+/// A paragraph's scale: Markdown's headings 1.6, 1.3, 1.15 (levels 4 to 6 the body's size, bold); Org's title 1.5 and
+/// headings 1.25, 1.12 (level 3 and deeper the body's size, bold).
+fn scale_of(d: Dialect, b: Block) -> f32 {
+    match (d, b) {
+        (Dialect::Md, Block::Heading(1)) => 1.6,
+        (Dialect::Md, Block::Heading(2)) => 1.3,
+        (Dialect::Md, Block::Heading(3)) => 1.15,
+        (Dialect::Org, Block::Title) => 1.5,
+        (Dialect::Org, Block::Heading(1)) => 1.25,
+        (Dialect::Org, Block::Heading(2)) => 1.12,
+        _ => 1.0,
     }
 }
 
@@ -93,31 +119,199 @@ fn face_of(bold: bool, code: bool) -> FontFace {
     }
 }
 
+/// The width of the part a..b of span sp (inside it, on character boundaries): nothing for a hidden part, the
+/// ellipsis for a stub, a box's characters a third of a box each, else the text measured in its face.
+fn part_w(para: &str, sp: &Span, a: usize, b: usize, px: f32) -> i32 {
+    if a >= b || sp.hidden {
+        0
+    } else if sp.stub {
+        font_measure(face_of(sp.bold, sp.code), px, ELLIPSIS)
+    } else if sp.boxed {
+        // (the box's characters are one byte each)
+        box_char_w(px) * (b - a) as i32
+    } else {
+        font_measure(face_of(sp.bold, sp.code), px, &para[a..b])
+    }
+}
+
+/// How a link's part looks: gray (brackets, a target shown), what the link shows (black, underlined), the one
+/// character a collapsed target shows as an ellipsis, or hidden (the rest of a collapsed target, a zero-width
+/// character).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    Gray,
+    Label,
+    Stub,
+    Hidden,
+}
+
+/// Whether c takes no room: the zero-width space (Org's writer guards a description's `]` with it), non-joiner,
+/// joiner, word joiner, and the byte order mark.
+fn zero_width(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}')
+}
+
+/// The character of a link's target that shows as an ellipsis while the target is collapsed: the first after its
+/// scheme's colon (`id:`, `https:`), or its first. None when the link shows its target (no description) or there is
+/// too little after the scheme to hide.
+fn stub_of(para: &str, l: &NoteLink) -> Option<(usize, usize)> {
+    l.desc?;
+    let (t0, t1) = l.target;
+    let t = &para[t0..t1];
+    let b = t.as_bytes();
+    let scheme = t.find(':').filter(|&c| c > 0 && b[0].is_ascii_alphabetic() && b[..c].iter().all(|&x| x.is_ascii_alphanumeric() || matches!(x, b'+' | b'.' | b'-')));
+    let k0 = t0 + scheme.map_or(0, |c| c + 1);
+    let mut rest = para[k0..t1].chars();
+    let first = rest.next()?;
+    rest.next()?;
+    Some((k0, k0 + first.len_utf8()))
+}
+
+/// The looks of the links' parts, in order: what a link shows (its description, else its target) Label, the rest of
+/// it Gray, a collapsed target (not `reveal`) its stub and the rest Hidden.
+fn link_looks(para: &str, links: &[NoteLink], reveal: bool) -> Vec<(usize, usize, Look)> {
+    let mut out = Vec::with_capacity(links.len() * 5);
+    for l in links {
+        let label = l.desc.unwrap_or(l.target);
+        let stub = stub_of(para, l).filter(|_| !reveal);
+        let mut cuts = vec![l.start, l.end, label.0, label.1, l.target.0, l.target.1];
+        if let Some((a, b)) = stub {
+            cuts.extend([a, b]);
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        for w in cuts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let look = if label.0 <= a && b <= label.1 {
+                Look::Label
+            } else if let Some((k0, k1)) = stub.filter(|&(k0, _)| k0 <= a && b <= l.target.1) {
+                if b <= k1 && a >= k0 && a < k1 {
+                    Look::Stub
+                } else if a >= k1 {
+                    Look::Hidden
+                } else {
+                    Look::Gray
+                }
+            } else {
+                Look::Gray
+            };
+            out.push((a, b, look));
+        }
+    }
+    out
+}
+
+/// The spans cut where the looks' parts start and end, each part in its look over what it was (in order, not
+/// overlapping). Linear in both.
+fn overlay(spans: Vec<Span>, looks: &[(usize, usize, Look)]) -> Vec<Span> {
+    if looks.is_empty() {
+        return spans;
+    }
+    let mut out = Vec::with_capacity(spans.len() + 2 * looks.len());
+    let mut r = 0;
+    for sp in spans {
+        let mut at = sp.start;
+        while at < sp.end {
+            while r < looks.len() && looks[r].1 <= at {
+                r += 1;
+            }
+            match looks.get(r) {
+                Some(&(rs, re, look)) if rs <= at => {
+                    let e = re.min(sp.end);
+                    let mut p = Span { start: at, end: e, ..sp };
+                    match look {
+                        Look::Gray => p.marker = true,
+                        Look::Label => p.link = true,
+                        Look::Stub => {
+                            p.marker = true;
+                            p.stub = true;
+                        }
+                        Look::Hidden => p.hidden = true,
+                    }
+                    out.push(p);
+                    at = e;
+                }
+                Some(&(rs, _, _)) if rs < sp.end => {
+                    out.push(Span { start: at, end: rs, ..sp });
+                    at = rs;
+                }
+                _ => {
+                    out.push(Span { start: at, ..sp });
+                    at = sp.end;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The layout's measures: the theme's text faces (as every screen's text, they follow the theme and the font
-/// chosen), markdown's styles from each paragraph's own text and the code fence open above it. Org lays out as
-/// Markdown for now.
+/// chosen), each paragraph's look from its own text, its dialect and what the paragraph above it left open, and
+/// the caret (None: no paragraph shows its links' targets whole).
 struct ViewShaper {
-    #[allow(dead_code)] // (the Org styling reads it)
     dialect: Dialect,
+    caret: Option<usize>,
+}
+
+impl ViewShaper {
+    /// A paragraph's format, `start` its place in the text when the layout knows it (the caret's paragraph shows its
+    /// links' targets whole).
+    fn shape(&self, para: &str, start: Option<usize>, prev: Option<&ViewFmt>) -> ViewFmt {
+        let org = self.dialect == Dialect::Org;
+        let carried = match prev {
+            Some(f) => f.carry,
+            None if org => Carry::None,
+            None => Carry::Top,
+        };
+        let m = if org { org_line_after(para, carried) } else { md_line_after(para, carried) };
+        let mut spans = if org { org_spans(&m, para) } else { m.spans(para.len()) };
+        let (level, hang, task) = match m.block {
+            Block::Heading(n) => (n, 0, None),
+            Block::Item => (0, m.marker_end, None),
+            Block::Task(done) => (0, m.marker_end, Some((m.box_at, done as u8))),
+            Block::Partial => (0, m.marker_end, Some((m.box_at, 2))),
+            _ => (0, 0, None),
+        };
+        // links: not in code, comments, drawers and keyword lines (front matter among them), nor on a rule
+        let linkable = !matches!(m.block, Block::Fence | Block::Code | Block::Comment | Block::Drawer | Block::Keyword | Block::Rule);
+        let links = if linkable { links_in_line(para, self.dialect) } else { Vec::new() };
+        let collapsible = links.iter().any(|l| stub_of(para, l).is_some());
+        let reveal = collapsible && matches!((start, self.caret), (Some(s), Some(c)) if s <= c && c <= s + para.len());
+        if !links.is_empty() {
+            spans = overlay(spans, &link_looks(para, &links, reveal));
+        }
+        if para.bytes().any(|c| c == 0xE2 || c == 0xEF) {
+            let hide: Vec<(usize, usize, Look)> = para.char_indices().filter(|&(_, c)| zero_width(c)).map(|(i, c)| (i, i + c.len_utf8(), Look::Hidden)).collect();
+            spans = overlay(spans, &hide);
+        }
+        ViewFmt {
+            block: m.block,
+            level,
+            scale: scale_of(self.dialect, m.block),
+            spans,
+            hang,
+            task,
+            carry: m.carry,
+            links: links.iter().map(|l| (l.start, l.end)).collect(),
+            collapsible,
+            reveal,
+        }
+    }
 }
 
 impl Shaper for ViewShaper {
     type Fmt = ViewFmt;
     fn format(&self, para: &str, prev: Option<&ViewFmt>) -> ViewFmt {
-        let m = md_line_after(para, prev.and_then(|f| f.fence));
-        let (level, hang, task) = match m.block {
-            Block::Heading(n) => (n, 0, None),
-            Block::Item => (0, m.marker_end, None),
-            Block::Task(done) => (0, m.marker_end, Some((m.box_at, done))),
-            Block::Plain | Block::Rule | Block::Fence | Block::Code => (0, 0, None),
-        };
-        ViewFmt { block: m.block, level, spans: m.spans(para.len()), hang, task, fence: m.fence }
+        self.shape(para, None, prev)
+    }
+    fn format_at(&self, para: &str, start: usize, prev: Option<&ViewFmt>) -> ViewFmt {
+        self.shape(para, Some(start), prev)
     }
     fn same_after(&self, a: &ViewFmt, b: &ViewFmt) -> bool {
-        a.fence == b.fence
+        a.carry == b.carry
     }
     fn line_h(&self, f: &ViewFmt) -> i32 {
-        (px_of(f.level) * 1.45).round_ties_even() as i32
+        (px_of(f.scale) * 1.45).round_ties_even() as i32
     }
     fn indent(&self, para: &str, f: &ViewFmt, first: bool) -> i32 {
         if first || f.hang == 0 {
@@ -127,27 +321,37 @@ impl Shaper for ViewShaper {
         }
     }
     fn width(&self, para: &str, f: &ViewFmt, from: usize, to: usize) -> i32 {
-        let px = px_of(f.level);
+        let px = px_of(f.scale);
         let mut w = 0;
         // (the spans are in order and do not overlap: those before `from` are passed over by a search, and the walk
         // stops at `to`, so a width costs its own spans and not the paragraph's)
         let first = f.spans.partition_point(|sp| sp.end <= from);
         for sp in f.spans[first..].iter().take_while(|sp| sp.start < to) {
-            let (a, b) = (sp.start.max(from), sp.end.min(to));
-            if a < b && sp.boxed {
-                // (the box's characters are one byte each)
-                w += box_char_w(px) * (b - a) as i32;
-            } else if a < b {
-                w += font_measure(face_of(sp.bold, sp.code), px, &para[a..b]);
-            }
+            w += part_w(para, sp, sp.start.max(from), sp.end.min(to), px);
         }
         w
     }
 }
 
-/// The shaper of a document's dialect.
+/// The shaper of a document's dialect, with its caret when the caret is shown (a writable document).
 fn shaper_of(d: &TextDoc) -> ViewShaper {
-    ViewShaper { dialect: d.dialect }
+    ViewShaper { dialect: d.dialect, caret: (!d.readonly).then(|| d.buf.caret()) }
+}
+
+/// The layout brought up to date for `view.body`'s width and textview_generation(): what changed laid out again,
+/// then the paragraph the caret is in laid out showing its links' targets whole, and one that showed them before
+/// (the caret has left it) laid out again collapsing them, each on its own.
+fn relayout(d: &mut TextDoc) {
+    let sh = shaper_of(d);
+    let gen = textview_generation();
+    let w = d.view.body.w;
+    d.view.lay.sync(&mut d.buf, &sh, w, gen);
+    let want = sh.caret.map(|c| d.view.lay.para_of(c));
+    let wrong: Vec<(usize, usize)> = d.view.lay.paras.iter().enumerate().filter(|(i, p)| p.fmt.reveal != (p.fmt.collapsible && Some(*i) == want)).map(|(_, p)| (p.start, p.end)).collect();
+    for (a, b) in wrong {
+        d.buf.damage_range(a, b);
+        d.view.lay.sync(&mut d.buf, &sh, w, gen);
+    }
 }
 
 /// One visual line as drawn: what decides its pixels (compared to draw again only what changed).
@@ -158,7 +362,8 @@ struct Row {
     text: String,
     spans: Vec<Span>,
     block: Block,
-    level: u8,
+    scale: f32,
+    task: Option<(usize, u8)>,
     indent: i32,
     caret: Option<i32>,
     sel: Option<(i32, i32)>,
@@ -178,7 +383,7 @@ pub struct TextView {
     bar: Option<(i32, i32)>,
     /// the task boxes on screen: where (a tap's target), and their paragraph's start
     boxes: Vec<(Rect, usize)>,
-    /// the links' fragments on screen: where, and the link's start (none until the links are styled)
+    /// the links' parts on screen: where (one for each visual line a link is on), and the link's start
     links: Vec<(Rect, usize)>,
     /// the grayscale refresh due once typing pauses, and what it covers
     settle_at: u32,
@@ -301,11 +506,10 @@ fn row_rect(body: Rect, l: &LineRef, y0: i32) -> Rect {
 /// runs of changed rows (and the bar's strip), in order, each for the caller to refresh Fast and flush on its
 /// own; the Ui settle is armed.
 pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool) -> Vec<Rect> {
+    relayout(d);
     let sh = shaper_of(d);
-    let gen = textview_generation();
     let TextDoc { buf, readonly, view: s, .. } = d;
     let body = s.body;
-    s.lay.sync(buf, &sh, body.w, gen);
     let text = buf.text();
     let lines = s.lay.lines.max(1);
     s.first = s.first.min(lines - 1);
@@ -333,6 +537,7 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
     let caret_g = (!*readonly && sel0 == sel1).then(|| s.lay.line_of(buf.caret(), buf.at_end));
     let mut want: Vec<(Row, LineRef)> = Vec::new();
     let mut boxes = Vec::new();
+    let mut links = Vec::new();
     for g in s.first..lines {
         let l = s.lay.line(&sh, text, g);
         if l.y + l.h - y0 > body.h && !want.is_empty() {
@@ -358,10 +563,18 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
             let w = sh.width(pt, &p.fmt, at, at + 3);
             boxes.push((rect_inflate(Rect::new(x, body.y + l.y - y0, w, l.h), ui_px(20.0)), p.start));
         }
-        let row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, level: p.fmt.level, indent: l.indent, caret, sel };
+        // each link's part on this line, where a tap follows it
+        for &(a, b) in p.fmt.links.iter().filter(|&&(a, b)| b > ls && a < le) {
+            let (x0, x1) = (col(p.start + a.max(ls)), col(p.start + b.min(le)));
+            if x1 > x0 {
+                links.push((Rect::new(body.x + x0, body.y + l.y - y0, x1 - x0, l.h), p.start + a));
+            }
+        }
+        let row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel };
         want.push((row, l));
     }
     s.boxes = boxes;
+    s.links = links;
     // the scroll bar: its thumb as the share of the text shown, where it is (none while the text fits)
     let shown = want.last().map_or(0, |(r, _)| r.y + r.h);
     let total = s.lay.height.max(1);
@@ -382,8 +595,7 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
             continue;
         }
         let r = row_rect(body, l, y0);
-        let p = &s.lay.paras[l.para];
-        draw_row(c, r, row, &text[l.start..l.end], &p.fmt);
+        draw_row(c, r, row, &text[l.start..l.end]);
         dirty.push((r.y, r.y + r.h));
     }
     // (rows drawn before below the last now: cleared)
@@ -440,42 +652,66 @@ pub(crate) fn textview_settle_arm(d: &mut TextDoc) {
     }
 }
 
-/// One visual line drawn into its rect: cleared, its parts in their faces (markers lighter, a task's box as a box, code
-/// in the fixed face), a rule's line, the selection inverted, the caret.
-fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str, fmt: &ViewFmt) {
+/// One visual line drawn into its rect: cleared, its parts in their faces (markers, a DONE keyword and a link's
+/// target lighter, a task's box as a box, code in the fixed face, a TODO keyword white on black), what a link shows
+/// and an underline's text underlined, a strike's text struck through, a collapsed target's character as an
+/// ellipsis and a hidden part not at all, a rule's line, the selection inverted, the caret.
+fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str) {
     canvas_fill(c, r, 255);
     canvas_set_clip(c, r);
-    let px = px_of(fmt.level);
+    let px = px_of(row.scale);
     let (asc, desc) = (font_ascent(FontFace::Regular, px), font_descent(FontFace::Regular, px));
     let base = r.y + (r.h - asc - desc) / 2 + asc;
+    let t = ui_px(3.0).max(2);
     let mut x = r.x + row.indent;
     for sp in &row.spans {
-        let (a, b, marker, boxed) = (sp.start, sp.end, sp.marker, sp.boxed);
+        let (a, b) = (sp.start, sp.end);
+        let w = part_w(text, sp, a, b, px);
+        if sp.hidden || w == 0 {
+            continue;
+        }
         let part = &text[a..b];
         let face = face_of(sp.bold, sp.code);
-        let w = if boxed { box_char_w(px) * (b - a) as i32 } else { font_measure(face, px, part) };
-        if boxed && b - a == 3 {
+        let gray = if sp.marker || sp.done { MARKER_GRAY } else { 0 };
+        if sp.boxed && b - a == 3 {
             // a task's box, the side of the text's capitals, centred in the room its three characters take
             let side = asc.min(w).max(ui_px(16.0));
             let bx = Rect::new(x + (w - side) / 2, base - side, side, side);
             let t = ui_px(4.0).max(2);
             canvas_rect_outline(c, bx, t, 0);
-            if fmt.task.is_some_and(|(_, done)| done) {
-                let (x0, y0, s) = (bx.x as f32, bx.y as f32, side as f32);
-                let (ax, ay) = (fmla(s, 0.2, x0), fmla(s, 0.5, y0));
-                let (bx, by) = (fmla(s, 0.42, x0), fmla(s, 0.75, y0));
-                let (cx, cy) = (fmla(s, 0.82, x0), fmla(s, 0.22, y0));
-                canvas_line_aa(c, ax, ay, bx, by, t as f32, 0);
-                canvas_line_aa(c, bx, by, cx, cy, t as f32, 0);
+            let (x0, y0, s) = (bx.x as f32, bx.y as f32, side as f32);
+            match row.task.map(|(_, state)| state) {
+                Some(1) => {
+                    let (ax, ay) = (fmla(s, 0.2, x0), fmla(s, 0.5, y0));
+                    let (bx, by) = (fmla(s, 0.42, x0), fmla(s, 0.75, y0));
+                    let (cx, cy) = (fmla(s, 0.82, x0), fmla(s, 0.22, y0));
+                    canvas_line_aa(c, ax, ay, bx, by, t as f32, 0);
+                    canvas_line_aa(c, bx, by, cx, cy, t as f32, 0);
+                }
+                // (partly done: a dash across it)
+                Some(2) => canvas_fill(c, Rect::new(bx.x + side / 4, bx.y + side / 2 - t / 2, side - side / 2, t), 0),
+                _ => {}
             }
+        } else if sp.todo {
+            // a TODO keyword: a badge, black reaching a little into the space around it, its letters white
+            let pad = ui_px(4.0);
+            canvas_fill(c, Rect::new(x - pad, r.y + r.h / 8, w + 2 * pad, r.h - r.h / 4), 0);
+            font_draw(c, face, px, x, base, part, 255);
+        } else if sp.stub {
+            font_draw(c, face, px, x, base, ELLIPSIS, MARKER_GRAY);
         } else {
-            font_draw(c, face, px, x, base, part, if marker { MARKER_GRAY } else { 0 });
+            font_draw(c, face, px, x, base, part, gray);
+        }
+        if sp.link || sp.underline {
+            canvas_fill(c, Rect::new(x, base + desc / 2, w, t), gray);
+        }
+        if sp.strike {
+            canvas_fill(c, Rect::new(x, base - asc * 3 / 8 - t / 2, w, t), gray);
         }
         x += w;
     }
     if row.block == Block::Rule {
         // a rule: its marks kept (what the caret edits), and a line from after them to the line's end, at its middle
-        let t = ui_px(3.0).max(2);
         let x0 = x + ui_px(16.0);
         if x0 < r.x + r.w {
             canvas_fill(c, Rect::new(x0, r.y + r.h / 2 - t / 2, r.x + r.w - x0, t), 0);
@@ -518,22 +754,32 @@ pub struct ViewLine {
     pub end: usize,
     /// its paragraph's bytes
     pub para: (usize, usize),
-    /// textnote's line.N.style names: plain, h1..h6, item, task, done, rule, fence, code
+    /// textnote's line.N.style names: plain, h1..h8 (a heading's level), item, task (a box empty), done (a box
+    /// checked), partial (a box partly checked, `[-]`), rule, fence (a code fence's line; an Org block's begin and end
+    /// lines), code (what a fence or a verbatim block holds; an Org fixed-width line), and for Org, and Markdown's
+    /// front matter: title (`#+title:`), keyword (another `#+key:` line; a front matter line), drawer (a drawer's
+    /// lines), comment (`# `), table (a table's row)
     pub style: &'static str,
     /// while shown: x at the body's left plus its indent, its row's y and h, w to the body's right edge
     pub row: Option<Rect>,
 }
 
-/// A paragraph's style name (textnote's line.N.style).
+/// A paragraph's style name (textnote's line.N.style; ViewLine.style says which there are).
 fn style_of(f: &ViewFmt) -> &'static str {
-    match (f.level, f.task, f.hang) {
-        _ if f.block == Block::Rule => "rule",
-        _ if f.block == Block::Fence => "fence",
-        _ if f.block == Block::Code => "code",
-        (1..=6, _, _) => ["h1", "h2", "h3", "h4", "h5", "h6"][f.level as usize - 1],
-        (_, Some((_, true)), _) => "done",
-        (_, Some(_), _) => "task",
-        (_, _, h) if h > 0 => "item",
+    match f.block {
+        Block::Rule => "rule",
+        Block::Fence => "fence",
+        Block::Code => "code",
+        Block::Title => "title",
+        Block::Keyword => "keyword",
+        Block::Drawer => "drawer",
+        Block::Comment => "comment",
+        Block::Table => "table",
+        Block::Partial => "partial",
+        Block::Heading(n) => ["h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8"][(n.clamp(1, 8) - 1) as usize],
+        Block::Task(true) => "done",
+        Block::Task(false) => "task",
+        Block::Item => "item",
         _ => "plain",
     }
 }
@@ -541,9 +787,7 @@ fn style_of(f: &ViewFmt) -> &'static str {
 /// The layout brought up to date for `view.body`'s width and textview_generation(), without drawing (probes call
 /// it first; paint does it itself).
 pub fn textview_sync(d: &mut TextDoc) {
-    let sh = shaper_of(d);
-    let gen = textview_generation();
-    d.view.lay.sync(&mut d.buf, &sh, d.view.body.w, gen);
+    relayout(d);
 }
 
 /// How many visual lines the layout has.
@@ -581,7 +825,7 @@ pub fn textview_line_parts(d: &TextDoc, n: usize, code: bool) -> Vec<(usize, usi
     let f = &p.fmt;
     f.spans
         .iter()
-        .filter(|sp| if code { sp.code && !sp.marker } else { sp.bold && !sp.marker && !sp.code && f.level == 0 })
+        .filter(|sp| if code { sp.code && !sp.marker } else { sp.bold && !sp.marker && !sp.code && f.level == 0 && f.block != Block::Title })
         .map(|sp| (p.start + sp.start, p.start + sp.end))
         .collect()
 }
@@ -601,10 +845,53 @@ pub fn textview_boxes(d: &TextDoc) -> Vec<(Rect, usize)> {
     d.view.boxes.clone()
 }
 
-/// The links' fragments on screen: rect and the link's start, top to bottom, a wrapped link once per fragment
-/// (`tap grimacs link.N`). Empty until the links are styled.
+/// The links' parts on screen: rect and the link's start, top to bottom, a wrapped link once for each visual line
+/// it is on (`tap text link.N`, `tap grimacs link.N`).
 pub fn textview_links(d: &TextDoc) -> Vec<(Rect, usize)> {
     d.view.links.clone()
+}
+
+/// Line `n`'s text as drawn: a collapsed link target's hidden part left out and its shown character an ellipsis,
+/// a zero-width character left out (textnote's line.N.shown). None past the last.
+pub(crate) fn textview_line_shown(d: &TextDoc, n: usize) -> Option<String> {
+    let (p, i) = line_para(d, n)?;
+    let (ls, le) = p.span(i);
+    let pt = &d.buf.text()[p.start..p.end];
+    let mut out = String::new();
+    for sp in p.fmt.spans.iter().filter(|sp| sp.end > ls && sp.start < le) {
+        if sp.hidden {
+            continue;
+        }
+        if sp.stub {
+            out.push_str(ELLIPSIS);
+        } else {
+            out.push_str(&pt[sp.start.max(ls)..sp.end.min(le)]);
+        }
+    }
+    Some(out)
+}
+
+/// Line `n`'s paragraph's parts with a look, as byte ranges of the text, in order: `link` what links show, `todo`
+/// TODO keywords (DONE ones too, with `done`), `underline`, `strike` (textnote's line.N.links and the like).
+pub(crate) fn textview_line_looks(d: &TextDoc, n: usize, look: &str) -> Vec<(usize, usize)> {
+    let Some((p, _)) = line_para(d, n) else { return Vec::new() };
+    let on = |sp: &Span| match look {
+        "link" => sp.link,
+        "todo" => sp.todo || sp.done,
+        "underline" => sp.underline,
+        "strike" => sp.strike,
+        _ => false,
+    };
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for sp in p.fmt.spans.iter().filter(|sp| on(sp)) {
+        let (a, b) = (p.start + sp.start, p.start + sp.end);
+        // (one range for a look cut in parts: a link's description over a zero-width character)
+        match out.last_mut() {
+            Some(last) if last.1 == a => last.1 = b,
+            _ => out.push((a, b)),
+        }
+    }
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -807,21 +1094,29 @@ fn para_around(text: &str, at: usize) -> (usize, usize) {
     (s, e)
 }
 
-/// The code fence open above the paragraph that holds `at`, the layout as the text is now (None outside any).
-fn fence_above(lay: &TextLayout<ViewFmt>, at: usize) -> Option<Fence> {
-    lay.para_of(at).checked_sub(1).and_then(|i| lay.paras.get(i)).and_then(|p| p.fmt.fence)
+/// What the paragraph above the one that holds `at` leaves open (a code fence, the front matter, an Org block or
+/// drawer), the layout as the text is now: Carry::Top for the first paragraph of a Markdown text (its front matter
+/// may start there), Carry::None for an Org one's.
+fn carry_above(lay: &TextLayout<ViewFmt>, at: usize, dialect: Dialect) -> Carry {
+    match lay.para_of(at).checked_sub(1).and_then(|i| lay.paras.get(i)) {
+        Some(p) => p.fmt.carry,
+        None if dialect == Dialect::Md => Carry::Top,
+        None => Carry::None,
+    }
 }
 
 /// Enter: a line break at the caret (in place of a selection), a list's marker carried on to the new line, or on
-/// an empty item its marker taken away (ending the list); inside a code fence (`open`, the fence open above the
-/// caret's paragraph) a plain line break.
-fn newline(buf: &mut TextBuf, open: Option<Fence>) -> bool {
+/// an empty item its marker taken away (ending the list); inside a code fence or an Org block (`open`, what the
+/// paragraph above the caret's leaves open) and on an Org heading a plain line break.
+fn newline(buf: &mut TextBuf, open: Carry, dialect: Dialect) -> bool {
     if buf.has_selection() {
         return buf.replace_selection("\n");
     }
     let at = buf.caret();
     let (ps, pe) = para_around(buf.text(), at);
-    match md_enter(&buf.text()[ps..pe], at - ps, open) {
+    let line = &buf.text()[ps..pe];
+    let enter = if dialect == Dialect::Org { org_enter(line, at - ps, open) } else { md_enter(line, at - ps, open) };
+    match enter {
         Enter::Plain => buf.replace_selection("\n"),
         Enter::Continue(m) => buf.replace_selection(&format!("\n{m}")),
         Enter::End => {
@@ -889,33 +1184,36 @@ fn act(d: &mut TextDoc, key: EditKey) -> Did {
         _ => {}
     }
     let sh = shaper_of(d);
-    let TextDoc { buf, hist, view: s, readonly, .. } = d;
-    let ro = *readonly;
+    let TextDoc { buf, hist, view: s, readonly, dialect, .. } = d;
+    let (ro, org) = (*readonly, *dialect == Dialect::Org);
+    // (a level of indent: Org's lists take two spaces, Markdown's four)
+    let unit = if org { ORG_INDENT } else { INDENT };
     match key {
         EditKey::Kb(KbInput::Cancel) => Did::Esc,
         EditKey::Kb(KbInput::Char(c)) if !ro => edited(char::from_u32(c).is_some_and(|ch| buf.replace_selection(ch.encode_utf8(&mut [0u8; 4])))),
         EditKey::Kb(KbInput::Backspace) if !ro => edited(buf.backspace()),
         EditKey::Kb(KbInput::Done) if !ro => {
-            let open = fence_above(&s.lay, buf.selection().0);
-            edited(newline(buf, open))
+            let open = carry_above(&s.lay, buf.selection().0, *dialect);
+            edited(newline(buf, open, *dialect))
         }
         EditKey::Tab if !ro => {
-            // (a list item, or lines selected: indented; anywhere else four spaces typed)
+            // (a list item, or lines selected: indented; anywhere else a level of indent typed)
             let (anchor, caret) = (buf.anchor(), buf.caret());
-            let item = matches!(s.lay.paras[s.lay.para_of(caret)].fmt.block, Block::Item | Block::Task(_));
+            let item = matches!(s.lay.paras[s.lay.para_of(caret)].fmt.block, Block::Item | Block::Task(_) | Block::Partial);
             if anchor == caret && !item {
-                edited(buf.replace_selection(TAB))
+                edited(buf.replace_selection(unit))
             } else {
-                let e = md_indent(buf.text(), anchor, caret, false);
+                let e = md_indent_by(buf.text(), anchor, caret, false, unit);
                 edited(apply_edits(buf, e))
             }
         }
         EditKey::Outdent if !ro => {
-            let e = md_indent(buf.text(), buf.anchor(), buf.caret(), true);
+            let e = md_indent_by(buf.text(), buf.anchor(), buf.caret(), true, unit);
             edited(apply_edits(buf, e))
         }
         EditKey::Bold | EditKey::Italic if !ro => {
-            let e = md_emphasis(buf.text(), buf.anchor(), buf.caret(), if key == EditKey::Bold { "**" } else { "*" });
+            let bold = key == EditKey::Bold;
+            let e = if org { org_emphasis(buf.text(), buf.anchor(), buf.caret(), if bold { b'*' } else { b'/' }) } else { md_emphasis(buf.text(), buf.anchor(), buf.caret(), if bold { "**" } else { "*" }) };
             edited(apply_edits(buf, e))
         }
         EditKey::Delete if !ro => edited(buf.delete_forward()),
@@ -968,10 +1266,10 @@ pub(crate) fn textdoc_line_done(d: &mut TextDoc, line: &str, t: u32) -> bool {
         return false;
     }
     textview_sync(d);
-    let open = fence_above(&d.view.lay, d.buf.selection().0);
+    let open = carry_above(&d.view.lay, d.buf.selection().0, d.dialect);
     let before = d.buf.sel();
     d.buf.replace_selection(line);
-    newline(&mut d.buf, open);
+    newline(&mut d.buf, open, d.dialect);
     d.hist.record(&mut d.buf, before, EditKind::Other, t);
     true
 }
@@ -1061,8 +1359,9 @@ pub fn textdoc_toggle_box(d: &mut TextDoc, para_start: usize, t: u32) -> bool {
     }
     let ps = para_start;
     let (_, pe) = para_around(d.buf.text(), ps);
-    let Some((off, to)) = md_toggle(&d.buf.text()[ps..pe]) else { return false };
-    let to = if to == "x" && d.dialect == Dialect::Org { "X" } else { to };
+    let line = &d.buf.text()[ps..pe];
+    let toggled = if d.dialect == Dialect::Org { org_toggle(line) } else { md_toggle(line) };
+    let Some((off, to)) = toggled else { return false };
     let before = d.buf.sel();
     d.buf.set_caret(ps + off, false);
     d.buf.set_caret(ps + off + 1, true);
@@ -1217,7 +1516,7 @@ mod tests {
     #[test]
     fn a_long_paragraph_lays_out_in_bounded_time() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None };
         let n = TEXT_MAX - 64;
         let bold = "**bo** ".repeat(n / 7);
         let word = "a".repeat(n);
@@ -1235,7 +1534,7 @@ mod tests {
         }
         let p = "- [ ] **one** two **three** four";
         let f = sh.format(p, None);
-        let px = px_of(f.level);
+        let px = px_of(f.scale);
         for (a, z) in [(0, p.len()), (2, 9), (6, 20), (9, 9), (12, p.len()), (0, 1), (p.len(), p.len())] {
             let mut every = 0;
             for sp in &f.spans {
@@ -1305,7 +1604,7 @@ mod tests {
     #[test]
     fn a_fence_typed_and_taken_away_lays_out_as_a_fresh_layout() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None };
         let mut b = TextBuf::new("# Head\n- item\n**bold** `x`\n* * *\nend");
         let mut l = TextLayout::default();
         l.sync(&mut b, &sh, 1200, 1);
@@ -1430,5 +1729,179 @@ mod tests {
         assert_eq!(textdoc_find(&mut f, "wave", 6, true), Some((0, 4)));
         assert_eq!(textdoc_find(&mut f, "wave", 0, true), Some((12, 16)));
         assert_eq!(textdoc_find(&mut f, "", 0, false), None);
+    }
+
+    /// A writable doc of `text` in `dialect`, laid out and drawn into a canvas `w` wide, the caret at `caret`.
+    fn painted(text: &str, dialect: Dialect, w: i32, caret: usize) -> (TextDoc, Canvas) {
+        assert_eq!(font_init(), 0);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, w + 200, 2400), 0);
+        let mut d = TextDoc::new(text, dialect, false);
+        d.view.body = Rect::new(20, 20, w, 2300);
+        d.buf.set_caret(caret, false);
+        textview_paint(&mut c, &mut d, true, false);
+        (d, c)
+    }
+
+    /// Visual line n's text as drawn (textview_line_shown).
+    fn shown(d: &TextDoc, n: usize) -> String {
+        textview_line_shown(d, n).unwrap()
+    }
+
+    // A link's target collapses to its scheme and an ellipsis while the caret is away from its paragraph, and shows
+    // whole while the caret is in it: the paragraph is laid out again as the caret comes and goes, and the layout is
+    // the one a fresh layout with the caret there makes. A read-only doc keeps them collapsed; a link with no
+    // description shows its target, and a bare address shows whole.
+    #[test]
+    fn a_link_target_shows_whole_only_while_the_caret_is_in_its_paragraph() {
+        let text = "Top line\nSee [[id:7a1e0c44][Pitch]] here\nand [[https://example.com/a][a page]]\n[[id:X][one]] [[Title]] https://example.com";
+        let (mut d, mut c) = painted(text, Dialect::Org, 1600, 0);
+        assert_eq!(shown(&d, 1), "See [[id:\u{2026}][Pitch]] here");
+        assert_eq!(shown(&d, 2), "and [[https:\u{2026}][a page]]");
+        // (`id:X`: nothing after its first character to hide)
+        assert_eq!(shown(&d, 3), "[[id:X][one]] [[Title]] https://example.com");
+        let pitch = text.find("Pitch").unwrap();
+        assert_eq!(textview_line_looks(&d, 1, "link"), [(pitch, pitch + 5)]);
+        assert_eq!(textview_line_looks(&d, 3, "link").iter().map(|&(a, b)| &text[a..b]).collect::<Vec<_>>(), ["one", "Title", "https://example.com"]);
+        let check_fresh = |d: &TextDoc| {
+            let mut fresh = TextDoc::new(d.buf.text(), d.dialect, d.readonly);
+            fresh.buf.set_caret(d.buf.caret(), false);
+            fresh.view.body = d.view.body;
+            textview_sync(&mut fresh);
+            let fmts = |x: &TextDoc| x.view.lay.paras.iter().map(|p| (p.fmt.clone(), p.breaks.clone())).collect::<Vec<_>>();
+            assert_eq!(fmts(d), fmts(&fresh));
+            assert_eq!(d.view.lay.height, fresh.view.lay.height);
+        };
+        check_fresh(&d);
+        // the caret into the link's paragraph by key: its target whole; on to the next: collapsed again
+        assert_eq!(textdoc_apply(&mut d, EditKey::Down(false), 1), Did::Moved);
+        textview_paint(&mut c, &mut d, false, true);
+        assert_eq!(shown(&d, 1), "See [[id:7a1e0c44][Pitch]] here");
+        assert_eq!(shown(&d, 2), "and [[https:\u{2026}][a page]]");
+        check_fresh(&d);
+        let before = d.view.lay.laid_out;
+        assert_eq!(textdoc_apply(&mut d, EditKey::Down(false), 2), Did::Moved);
+        textview_sync(&mut d);
+        assert_eq!(shown(&d, 1), "See [[id:\u{2026}][Pitch]] here");
+        assert_eq!(shown(&d, 2), "and [[https://example.com/a][a page]]");
+        // (only the two paragraphs laid out again, one each)
+        assert_eq!(d.view.lay.laid_out - before, 2);
+        check_fresh(&d);
+        // the caret far off and back: only those laid out again
+        let before = d.view.lay.laid_out;
+        d.buf.set_caret(0, false);
+        textview_sync(&mut d);
+        assert_eq!(d.view.lay.laid_out - before, 1);
+        assert_eq!(shown(&d, 2), "and [[https:\u{2026}][a page]]");
+        check_fresh(&d);
+        // read only: no caret shown, every target collapsed
+        let mut ro = TextDoc::new(text, Dialect::Org, true);
+        ro.view.body = d.view.body;
+        ro.buf.set_caret(12, false);
+        textview_sync(&mut ro);
+        assert_eq!(shown(&ro, 1), "See [[id:\u{2026}][Pitch]] here");
+        // Markdown: an inline link's target, `[[Title]]` whole
+        let (md, _) = painted("x\n[a page](https://example.com/a) and [[Title]]", Dialect::Md, 1600, 0);
+        assert_eq!(shown(&md, 1), "[a page](https:\u{2026}) and [[Title]]");
+        assert_eq!(textview_line_looks(&md, 1, "link").len(), 2);
+    }
+
+    // Each visual line a link is on has a rect a tap finds (textview_hit's Link, the link's start): a link wrapped
+    // over two lines has two, each on its own line, over what is drawn there; and the widths still add: a line's
+    // parts measured one by one make what the whole measures, a hidden part nothing, a collapsed target an ellipsis.
+    #[test]
+    fn a_wrapped_link_has_a_rect_on_each_line_and_widths_add() {
+        let words = "word ".repeat(12);
+        let text = format!("{words}[[https://example.com/a][a description long enough to wrap over two lines of the body]] after\u{200B}x");
+        let (d, _) = painted(&text, Dialect::Org, 900, 0);
+        let links = textview_links(&d);
+        assert!(textview_lines(&d) >= 2);
+        assert!(links.len() >= 2, "{links:?}");
+        assert!(links.iter().all(|&(_, at)| at == words.len()));
+        for w in links.windows(2) {
+            assert!(w[1].0.y > w[0].0.y, "{links:?}");
+        }
+        for (r, at) in &links {
+            assert_eq!(textview_hit(&d, r.x + r.w / 2, r.y + r.h / 2), ViewHit::Link(*at));
+            assert!(r.w > 0 && r.x >= d.view.body.x, "{r:?}");
+        }
+        // the first part starts where the link's text does on its line, the last ends where it does on its own
+        let l0 = textview_line(&d, textview_lay_line_of(&d, words.len())).unwrap();
+        assert_eq!(links[0].0.y, l0.row.unwrap().y);
+        // widths: the parts of each paragraph measured one by one make what the whole measures
+        let sh = shaper_of(&d);
+        for p in &d.view.lay.paras {
+            let pt = &d.buf.text()[p.start..p.end];
+            let whole = sh.width(pt, &p.fmt, 0, pt.len());
+            let parts: i32 = p.fmt.spans.iter().map(|sp| sh.width(pt, &p.fmt, sp.start, sp.end)).sum();
+            assert_eq!(whole, parts);
+            for sp in p.fmt.spans.iter().filter(|sp| sp.hidden) {
+                assert_eq!(sh.width(pt, &p.fmt, sp.start, sp.end), 0);
+            }
+        }
+        // a zero-width space takes no room, shown or not
+        assert!(shown(&d, textview_lines(&d) - 1).ends_with("afterx"));
+        // a collapsed target's ellipsis measures as one
+        let (c, _) = painted("x\n[[id:7a1e0c44][P]]", Dialect::Org, 900, 0);
+        let p = &c.view.lay.paras[1];
+        let px = px_of(p.fmt.scale);
+        let stub = p.fmt.spans.iter().find(|sp| sp.stub).expect("a stub");
+        let pt = &c.buf.text()[p.start..p.end];
+        assert_eq!(sh.width(pt, &p.fmt, stub.start, stub.end), font_measure(FontFace::Regular, px, ELLIPSIS));
+    }
+
+    /// The visual line that holds offset `off`.
+    fn textview_lay_line_of(d: &TextDoc, off: usize) -> usize {
+        d.view.lay.line_of(off, false)
+    }
+
+    // An Org text's lines have their style names (ViewLine.style), Org's sizes (the title 1.5, headings 1.25 and
+    // 1.12, deeper ones the text's), and Org's keys: Enter continues a list item and breaks a heading plainly, Tab
+    // indents an item two spaces, Ctrl+B and Ctrl+I put `*` and `/` pairs, a box's tap writes `X`.
+    #[test]
+    fn org_lines_have_their_styles_sizes_and_keys() {
+        let text = ":PROPERTIES:\n:ID: x\n:END:\n#+title: T\n#+date: d\n* One\n** TODO Two\n*** Three\n- item\n- [ ] task\n- [X] done\n- [-] some\n#+begin_src\n* code\n#+end_src\n| a |\n# c\n-----\n: fixed\nplain";
+        let (mut d, _) = painted(text, Dialect::Org, 1600, 0);
+        let styles: Vec<&str> = (0..textview_lines(&d)).map(|n| textview_line(&d, n).unwrap().style).collect();
+        assert_eq!(styles, ["drawer", "drawer", "drawer", "title", "keyword", "h1", "h2", "h3", "item", "task", "done", "partial", "fence", "code", "fence", "table", "comment", "rule", "code", "plain"]);
+        let scale = |n: usize| d.view.lay.paras[n].fmt.scale;
+        assert_eq!([scale(3), scale(5), scale(6), scale(7), scale(19)], [1.5, 1.25, 1.12, 1.0, 1.0]);
+        assert_eq!(textview_line_looks(&d, 6, "todo"), [(text.find("TODO").unwrap(), text.find("TODO").unwrap() + 4)]);
+        // Markdown's sizes as before, and `* item` an item there
+        let (md, _) = painted("# One\n## Two\n### Three\n* item", Dialect::Md, 1600, 0);
+        let mscale: Vec<f32> = md.view.lay.paras.iter().map(|p| p.fmt.scale).collect();
+        assert_eq!(mscale, [1.6, 1.3, 1.15, 1.0]);
+        assert_eq!(textview_line(&md, 3).unwrap().style, "item");
+        // Enter: on an item the next item; on a heading a plain break
+        let item_end = text.find("- item").unwrap() + 6;
+        d.buf.set_caret(item_end, false);
+        assert_eq!(textdoc_apply(&mut d, EditKey::Kb(KbInput::Done), 1), Did::Edited);
+        assert!(d.buf.text().contains("- item\n- \n- [ ] task"));
+        let one_end = d.buf.text().find("* One").unwrap() + 5;
+        d.buf.set_caret(one_end, false);
+        assert_eq!(textdoc_apply(&mut d, EditKey::Kb(KbInput::Done), 2), Did::Edited);
+        assert!(d.buf.text().contains("* One\n\n** TODO"));
+        // Tab on an item: two spaces
+        let at = d.buf.text().find("- [ ] task").unwrap() + 3;
+        d.buf.set_caret(at, false);
+        assert_eq!(textdoc_apply(&mut d, EditKey::Tab, 3), Did::Edited);
+        assert!(d.buf.text().contains("\n  - [ ] task"));
+        assert_eq!(textdoc_apply(&mut d, EditKey::Outdent, 4), Did::Edited);
+        assert!(d.buf.text().contains("\n- [ ] task"));
+        // Ctrl+B and Ctrl+I
+        let p = d.buf.text().find("plain").unwrap();
+        d.buf.set_caret(p, false);
+        d.buf.set_caret(p + 5, true);
+        assert_eq!(textdoc_apply(&mut d, EditKey::Bold, 5), Did::Edited);
+        assert!(d.buf.text().ends_with("*plain*"));
+        assert_eq!(textdoc_apply(&mut d, EditKey::Italic, 6), Did::Edited);
+        assert!(d.buf.text().ends_with("*/plain/*"));
+        // a box's tap writes X, and a partly done one becomes X too
+        let t = d.buf.text().find("- [ ] task").unwrap();
+        assert!(textdoc_toggle_box(&mut d, t, 7));
+        assert!(d.buf.text().contains("- [X] task"));
+        let s = d.buf.text().find("- [-] some").unwrap();
+        assert!(textdoc_toggle_box(&mut d, s, 8));
+        assert!(d.buf.text().contains("- [X] some"));
     }
 }
