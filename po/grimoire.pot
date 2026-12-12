@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 09:18-0600\n"
+"POT-Creation-Date: 2026-12-12 10:31-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3232,6 +3232,13 @@ msgstr ""
 msgid "Grimacs visits files in Notes only."
 msgstr ""
 
+#. TRANSLATORS: (also) when a new note cannot be made.
+#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
+#. 1000 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "Couldn't make note."
+msgstr ""
+
 #. TRANSLATORS: (also) a text note's toast for a file over its size limit.
 #. TRANSLATORS: a toast when a text file tapped in Files is larger than a text note may be (256 KB). One line
 #. of about 1500 px at 44 px.
@@ -3243,6 +3250,13 @@ msgstr ""
 #. link). One line of about 1000 px at 44 px.
 #: rust/src/grimacscmd.rs rust/src/library.rs
 msgid "Couldn't open file."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
+#. another program): %s is the file's name. About 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s opened read only: its name is too long to save."
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area (and a text note's toast) for a file a save could not write back as it
@@ -3488,13 +3502,6 @@ msgstr ""
 #. TRANSLATORS: Grimacs's C-c n f and C-c n i prompt (org-roam's): a note's title. About 400 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "Node: "
-msgstr ""
-
-#. TRANSLATORS: (also) when a new note cannot be made.
-#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
-#. 1000 px at 44 px.
-#: rust/src/grimacscmd.rs rust/src/textnote.rs
-msgid "Couldn't make note."
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area after C-c C-k in a new note: the note was deleted. About 500 px at 44 px.

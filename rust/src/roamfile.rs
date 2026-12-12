@@ -5,8 +5,8 @@
 //! `.org`, as org-roam reads it (org-roam-db.el; checked against org-roam in Emacs batch, tools/roam_emacs_check.sh):
 //! - A heading is a line of `*`s and a space. A block (`#+begin_X` .. `#+end_X`, any case, indented or not) counts
 //!   only when its end comes before the next heading; src, example, export and comment blocks are verbatim.
-//! - The file's node is a property drawer before the first heading (only blank lines and `#` comment lines before
-//!   it) holding `:ID:`; a heading's node is a drawer right after its heading line, or after its planning line. A
+//! - The file's node is a property drawer before the first heading (only `#` comment lines before it, no blank
+//!   line) holding `:ID:`; a heading's node is a drawer right after its heading line, or after its planning line. A
 //!   drawer holds property lines only. `:ROAM_EXCLUDE:` (any value but `nil`) makes it no node. `KEY+` lines add to
 //!   KEY. A heading with no title is no node.
 //! - Titles: the file's is every `#+title:` joined by a space (none: the path without its extension); a heading's is
@@ -529,31 +529,33 @@ fn org_of(t: &str) -> Org<'_> {
     let n = ln.len();
     let s = |k: usize| &t[ln[k].at..ln[k].end];
     let head: Vec<bool> = (0..n).map(|k| heading_level(s(k)).is_some()).collect();
-    // blocks: a #+begin_X whose #+end_X comes before the next heading
+    // blocks: a #+begin_X whose #+end_X comes before the next heading. Each begin's end is found in one pass from the
+    // last line up (the nearest end of each name below, forgotten at a heading), so many begins with no end cost one
+    // pass, not one for each.
+    let name_of = |l: &str, p: &str| starts_ic(l, p).then(|| l[p.len()..].chars().take_while(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase());
+    let mut end_of: Vec<Option<(usize, bool)>> = vec![None; n];
+    let mut ends: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for k in (0..n).rev() {
+        if head[k] {
+            ends.clear();
+            continue;
+        }
+        let l = lead(s(k));
+        if let Some(name) = name_of(l, "#+end_") {
+            ends.insert(name, k);
+        } else if l.len() > 8 {
+            if let Some(name) = name_of(l, "#+begin_") {
+                end_of[k] = ends.get(&name).map(|&j| (j, matches!(name.as_str(), "src" | "example" | "export" | "comment")));
+            }
+        }
+    }
     let mut verb = vec![false; n];
     let mut k = 0;
     while k < n {
-        let l = lead(s(k));
-        if !head[k] && l.len() > 8 && starts_ic(l, "#+begin_") {
-            let name: String = l[8..].chars().take_while(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
-            let close = format!("#+end_{name}");
-            let mut j = k + 1;
-            let mut found = None;
-            while j < n && !head[j] {
-                let m = lead(s(j));
-                if starts_ic(m, &close) && m[close.len()..].chars().next().is_none_or(char::is_whitespace) {
-                    found = Some(j);
-                    break;
-                }
-                j += 1;
-            }
-            if let Some(j) = found {
-                if matches!(name.as_str(), "src" | "example" | "export" | "comment") {
-                    verb[k..=j].iter_mut().for_each(|v| *v = true);
-                    k = j + 1;
-                    continue;
-                }
-            }
+        if let Some((j, true)) = end_of[k] {
+            verb[k..=j].iter_mut().for_each(|v| *v = true);
+            k = j + 1;
+            continue;
         }
         k += 1;
     }
@@ -580,10 +582,11 @@ fn org_of(t: &str) -> Org<'_> {
         seqs.push(Seq { todo: vec!["TODO".into()], done: vec!["DONE".into()], typ: false });
     }
     let kws: Vec<&str> = seqs.iter().flat_map(|q| q.todo.iter().chain(&q.done)).map(String::as_str).collect();
-    // the file's drawer: before the first heading, after blank and comment lines only
+    // the file's drawer: before the first heading, after `#` comment lines only (Org's rule: a blank line before it
+    // means no file drawer, as org-roam reads it)
     let mut file_drawer = None;
     let mut k = 0;
-    while k < n && !head[k] && (blank(s(k)) || is_comment(s(k))) {
+    while k < n && !head[k] && is_comment(s(k)) {
         k += 1;
     }
     if k < n && !head[k] {
@@ -679,6 +682,33 @@ fn source_of(o: &Org, line: usize, file_id: &Option<String>) -> Option<String> {
     file_id.clone()
 }
 
+/// A `:ROAM_REFS:` value's refs as org-roam keeps them (org-roam-db-insert-refs): split as split-string-and-unquote
+/// does, and an org-cite reference `[cite:@k]` (or `[cite/style:@k1;@k2]`) taken as its keys, each `@k`.
+fn refs_of(v: &str) -> Vec<String> {
+    split_unquote(v, false).into_iter().flat_map(|r| cite_keys(&r).unwrap_or_else(|| vec![r])).collect()
+}
+
+/// An org-cite reference's keys (`[cite:@a;@b]` gives `@a`, `@b`; Org's citation key characters), or None for
+/// anything else.
+fn cite_keys(r: &str) -> Option<Vec<String>> {
+    let rest = r.strip_prefix("[cite")?.strip_suffix(']')?;
+    let colon = rest.find(':')?;
+    let style = &rest[..colon];
+    if !(style.is_empty() || (style.len() > 1 && style.starts_with('/') && style[1..].chars().all(|c| c.is_alphanumeric() || matches!(c, '/' | '_' | '-')))) {
+        return None;
+    }
+    let key_char = |c: &char| c.is_alphanumeric() || "-.:?!`'/*@+|(){}<>&_^$#%~".contains(*c);
+    let keys: Vec<String> = rest[colon + 1..]
+        .split(';')
+        .filter_map(|p| {
+            let at = p.find('@')?;
+            let k: String = p[at + 1..].chars().take_while(key_char).collect();
+            (!k.is_empty()).then(|| format!("@{k}"))
+        })
+        .collect();
+    (!keys.is_empty()).then_some(keys)
+}
+
 fn parse_org(rel: &str, t: &str, mtime: i64) -> Parsed {
     let o = org_of(t);
     let title = file_title(&o, rel);
@@ -690,7 +720,7 @@ fn parse_org(rel: &str, t: &str, mtime: i64) -> Parsed {
             title: title.clone(),
             aliases: d.get("ROAM_ALIASES").map(|v| split_unquote(&v, false)).unwrap_or_default(),
             tags: uniq(o.filetags.clone()),
-            refs: d.get("ROAM_REFS").map(|v| split_unquote(&v, false)).unwrap_or_default(),
+            refs: d.get("ROAM_REFS").map(|v| refs_of(&v)).unwrap_or_default(),
             file: rel.to_string(),
             level: 0,
             pos: 0,
@@ -709,7 +739,7 @@ fn parse_org(rel: &str, t: &str, mtime: i64) -> Parsed {
                 title: display(h.title.as_deref().unwrap_or("")),
                 aliases: d.and_then(|d| d.get("ROAM_ALIASES")).map(|v| split_unquote(&v, false)).unwrap_or_default(),
                 tags: tags.clone(),
-                refs: d.and_then(|d| d.get("ROAM_REFS")).map(|v| split_unquote(&v, false)).unwrap_or_default(),
+                refs: d.and_then(|d| d.get("ROAM_REFS")).map(|v| refs_of(&v)).unwrap_or_default(),
                 file: rel.to_string(),
                 level: h.level.min(255) as u8,
                 pos: o.ln[h.line].at,

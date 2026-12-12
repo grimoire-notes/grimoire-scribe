@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 09:18-0600\n"
+"POT-Creation-Date: 2026-12-12 10:31-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3289,6 +3289,13 @@ msgstr "Búfer recargado del archivo"
 msgid "Grimacs visits files in Notes only."
 msgstr "Grimacs solo abre archivos de Notas."
 
+#. TRANSLATORS: (also) when a new note cannot be made.
+#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
+#. 1000 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "Couldn't make note."
+msgstr "No se pudo crear la nota."
+
 #. TRANSLATORS: (also) a text note's toast for a file over its size limit.
 #. TRANSLATORS: a toast when a text file tapped in Files is larger than a text note may be (256 KB). One line
 #. of about 1500 px at 44 px.
@@ -3301,6 +3308,13 @@ msgstr "Archivo demasiado grande para abrirlo."
 #: rust/src/grimacscmd.rs rust/src/library.rs
 msgid "Couldn't open file."
 msgstr "No se pudo abrir el archivo."
+
+#. TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
+#. another program): %s is the file's name. About 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s opened read only: its name is too long to save."
+msgstr "%s se abrió en solo lectura: su nombre es demasiado largo para guardarlo."
 
 #. TRANSLATORS: Grimacs's echo area (and a text note's toast) for a file a save could not write back as it
 #. is (not UTF-8, a control character, mixed line endings): %s is the file's name. About 1500 px at 44 px.
@@ -3546,13 +3560,6 @@ msgstr "Indexando notas… %d/%d"
 #: rust/src/grimacscmd.rs
 msgid "Node: "
 msgstr "Nodo: "
-
-#. TRANSLATORS: (also) when a new note cannot be made.
-#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
-#. 1000 px at 44 px.
-#: rust/src/grimacscmd.rs rust/src/textnote.rs
-msgid "Couldn't make note."
-msgstr "No se pudo crear la nota."
 
 #. TRANSLATORS: Grimacs's echo area after C-c C-k in a new note: the note was deleted. About 500 px at 44 px.
 #: rust/src/grimacscmd.rs

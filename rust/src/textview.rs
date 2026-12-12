@@ -251,6 +251,8 @@ fn overlay(spans: Vec<Span>, looks: &[(usize, usize, Look)]) -> Vec<Span> {
 struct ViewShaper {
     dialect: Dialect,
     caret: Option<usize>,
+    /// what the text's first paragraph is read with: Carry::Top when it may open Markdown's front matter (front_top)
+    top: Carry,
 }
 
 impl ViewShaper {
@@ -260,8 +262,7 @@ impl ViewShaper {
         let org = self.dialect == Dialect::Org;
         let carried = match prev {
             Some(f) => f.carry,
-            None if org => Carry::None,
-            None => Carry::Top,
+            None => self.top,
         };
         let m = if org { org_line_after(para, carried) } else { md_line_after(para, carried) };
         let mut spans = if org { org_spans(&m, para) } else { m.spans(para.len()) };
@@ -335,7 +336,28 @@ impl Shaper for ViewShaper {
 
 /// The shaper of a document's dialect, with its caret when the caret is shown (a writable document).
 fn shaper_of(d: &TextDoc) -> ViewShaper {
-    ViewShaper { dialect: d.dialect, caret: (!d.readonly).then(|| d.buf.caret()) }
+    ViewShaper { dialect: d.dialect, caret: (!d.readonly).then(|| d.buf.caret()), top: front_top(d.buf.text(), d.dialect) }
+}
+
+/// The most lines after a Markdown text's first `---` line its closing `---` may come in, for front matter.
+const FRONT_LINES_MAX: usize = 64;
+
+/// What a text's first line is read with: Carry::Top (front matter may open) for a Markdown text whose first line is
+/// `---` and that has a closing `---` line within FRONT_LINES_MAX lines after it, as md-roam's front matter needs one;
+/// else Carry::None, so a note that only starts with a `---` rule reads as it always has.
+fn front_top(text: &str, dialect: Dialect) -> Carry {
+    if dialect != Dialect::Md {
+        return Carry::None;
+    }
+    let mut lines = text.split('\n');
+    if lines.next().is_none_or(|l| l.trim_end() != "---") {
+        return Carry::None;
+    }
+    if lines.take(FRONT_LINES_MAX).any(|l| l.trim_end() == "---") {
+        Carry::Top
+    } else {
+        Carry::None
+    }
 }
 
 /// The layout brought up to date for `view.body`'s width and textview_generation(): what changed laid out again,
@@ -345,6 +367,15 @@ fn relayout(d: &mut TextDoc) {
     let sh = shaper_of(d);
     let gen = textview_generation();
     let w = d.view.body.w;
+    // (front matter closed or opened by an edit below the first paragraph: that paragraph read again, and the
+    // paragraphs after it as what it leaves open changes)
+    if d.view.top != sh.top {
+        d.view.top = sh.top;
+        if let Some(p) = d.view.lay.paras.first() {
+            let e = p.end;
+            d.buf.damage_range(0, e);
+        }
+    }
     d.view.lay.sync(&mut d.buf, &sh, w, gen);
     let want = sh.caret.map(|c| d.view.lay.para_of(c));
     let wrong: Vec<(usize, usize)> = d.view.lay.paras.iter().enumerate().filter(|(i, p)| p.fmt.reveal != (p.fmt.collapsible && Some(*i) == want)).map(|(_, p)| (p.start, p.end)).collect();
@@ -390,6 +421,8 @@ pub struct TextView {
     settle_rect: Rect,
     /// the text as find compares it (fold), with the buf's edit count it was made at
     folded: Option<(u64, String)>,
+    /// what the layout read the first paragraph with (front_top), to lay it out again when that changes
+    top: Carry,
 }
 
 /// One document on screen. `crlf`: the file's line endings were all \r\n; textdoc_bytes writes them back.
@@ -1095,13 +1128,11 @@ fn para_around(text: &str, at: usize) -> (usize, usize) {
 }
 
 /// What the paragraph above the one that holds `at` leaves open (a code fence, the front matter, an Org block or
-/// drawer), the layout as the text is now: Carry::Top for the first paragraph of a Markdown text (its front matter
-/// may start there), Carry::None for an Org one's.
-fn carry_above(lay: &TextLayout<ViewFmt>, at: usize, dialect: Dialect) -> Carry {
+/// drawer), the layout as the text is now: `top` (front_top) for the text's first paragraph.
+fn carry_above(lay: &TextLayout<ViewFmt>, at: usize, top: Carry) -> Carry {
     match lay.para_of(at).checked_sub(1).and_then(|i| lay.paras.get(i)) {
         Some(p) => p.fmt.carry,
-        None if dialect == Dialect::Md => Carry::Top,
-        None => Carry::None,
+        None => top,
     }
 }
 
@@ -1193,7 +1224,7 @@ fn act(d: &mut TextDoc, key: EditKey) -> Did {
         EditKey::Kb(KbInput::Char(c)) if !ro => edited(char::from_u32(c).is_some_and(|ch| buf.replace_selection(ch.encode_utf8(&mut [0u8; 4])))),
         EditKey::Kb(KbInput::Backspace) if !ro => edited(buf.backspace()),
         EditKey::Kb(KbInput::Done) if !ro => {
-            let open = carry_above(&s.lay, buf.selection().0, *dialect);
+            let open = carry_above(&s.lay, buf.selection().0, sh.top);
             edited(newline(buf, open, *dialect))
         }
         EditKey::Tab if !ro => {
@@ -1266,7 +1297,7 @@ pub(crate) fn textdoc_line_done(d: &mut TextDoc, line: &str, t: u32) -> bool {
         return false;
     }
     textview_sync(d);
-    let open = carry_above(&d.view.lay, d.buf.selection().0, d.dialect);
+    let open = carry_above(&d.view.lay, d.buf.selection().0, front_top(d.buf.text(), d.dialect));
     let before = d.buf.sel();
     d.buf.replace_selection(line);
     newline(&mut d.buf, open, d.dialect);
@@ -1516,7 +1547,7 @@ mod tests {
     #[test]
     fn a_long_paragraph_lays_out_in_bounded_time() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, top: Carry::None };
         let n = TEXT_MAX - 64;
         let bold = "**bo** ".repeat(n / 7);
         let word = "a".repeat(n);
@@ -1604,7 +1635,7 @@ mod tests {
     #[test]
     fn a_fence_typed_and_taken_away_lays_out_as_a_fresh_layout() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, top: Carry::None };
         let mut b = TextBuf::new("# Head\n- item\n**bold** `x`\n* * *\nend");
         let mut l = TextLayout::default();
         l.sync(&mut b, &sh, 1200, 1);
@@ -1741,6 +1772,50 @@ mod tests {
         d.buf.set_caret(caret, false);
         textview_paint(&mut c, &mut d, true, false);
         (d, c)
+    }
+
+    // A Markdown note that only starts with a `---` rule reads as it always has: a rule, then headings, tasks (their
+    // boxes tappable) and items. Front matter needs its closing `---` (md-roam's) within FRONT_LINES_MAX lines; typed
+    // in or taken away, the note lays out as a fresh layout of it does.
+    #[test]
+    fn a_leading_rule_is_front_matter_only_when_it_is_closed() {
+        use Block::*;
+        let doc = |text: &str| {
+            let (mut d, why) = textdoc_open(text.as_bytes(), Dialect::Md, true).unwrap();
+            assert_eq!(why, ReadOnlyWhy::No);
+            d.view.body = Rect::new(20, 20, 1300, 2300);
+            textview_sync(&mut d);
+            d
+        };
+        let blocks = |d: &TextDoc| d.view.lay.paras.iter().map(|p| p.fmt.block).collect::<Vec<_>>();
+        assert_eq!(font_init(), 0);
+        let d = doc("---\n# Shopping\n- [ ] milk\n- eggs\n\nSome prose here.\n");
+        assert_eq!(blocks(&d), [Rule, Heading(1), Task(false), Item, Plain, Plain, Plain]);
+        assert_eq!(d.view.lay.paras[2].fmt.task.map(|t| t.1), Some(0), "the task's box is there");
+        let d = doc("---\n\n## Notes\n  indented code\n- item\n");
+        assert!(!blocks(&d).contains(&Keyword), "{:?}", blocks(&d));
+        assert_eq!(blocks(&d)[..3], [Rule, Plain, Heading(2)]);
+        // closed: front matter
+        let d = doc("---\nid: x\ntitle: T\n---\n# H\n");
+        assert_eq!(blocks(&d), [Keyword, Keyword, Keyword, Keyword, Heading(1), Plain]);
+        // a closing line further than FRONT_LINES_MAX lines: a rule
+        let far = format!("---\n{}---\n", "a: b\n".repeat(FRONT_LINES_MAX));
+        assert_eq!(blocks(&doc(&far))[0], Rule);
+        let near = format!("---\n{}---\n", "a: b\n".repeat(FRONT_LINES_MAX - 1));
+        assert_eq!(blocks(&doc(&near))[0], Keyword);
+        // the closing line typed, then taken away: as a fresh layout each time
+        let mut d = doc("---\nid: x\n# H\n");
+        assert_eq!(blocks(&d), [Rule, Plain, Heading(1), Plain]);
+        assert!(textdoc_replace(&mut d, 10, 10, "---\n", 1));
+        textview_sync(&mut d);
+        assert_eq!(d.buf.text(), "---\nid: x\n---\n# H\n");
+        assert_eq!(blocks(&d), blocks(&doc(d.buf.text())));
+        assert_eq!(blocks(&d), [Keyword, Keyword, Keyword, Heading(1), Plain]);
+        assert!(textdoc_replace(&mut d, 10, 14, "", 2));
+        textview_sync(&mut d);
+        assert_eq!(blocks(&d), [Rule, Plain, Heading(1), Plain]);
+        // Enter on the first line of a note that only starts with a rule: as on any rule (a plain line break)
+        assert_eq!(carry_above(&d.view.lay, 0, front_top(d.buf.text(), d.dialect)), Carry::None);
     }
 
     /// Visual line n's text as drawn (textview_line_shown).

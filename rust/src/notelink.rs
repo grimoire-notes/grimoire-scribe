@@ -445,6 +445,29 @@ fn bare_at(line: &str, i: usize) -> Option<usize> {
     (e > i + head.len()).then_some(e)
 }
 
+/// Org's plain id link `id:X` at `i` (ol.el's org-link-plain-re for the id type): `id:` at a word's start, then
+/// characters that are not white space, a bracket, a parenthesis, `<` or `>`, the last not punctuation (but `/`).
+/// Its end. Not right after a `[`: a bracket link left unclosed (`[[id:X`) is no link at all here.
+fn plain_id_at(line: &str, i: usize) -> Option<usize> {
+    if !line[i..].starts_with("id:") || line[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '[') {
+        return None;
+    }
+    let s = i + 3;
+    let b = line.as_bytes();
+    let mut e = s + line[s..].find(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '(' | ')' | '<' | '>')).unwrap_or(line.len() - s);
+    while e > s && b[e - 1].is_ascii_punctuation() && b[e - 1] != b'/' {
+        e -= 1;
+    }
+    (e > s).then_some(e)
+}
+
+/// Org's angle id link `<id:X>` at `i` (org-link-angle-re, on one line): its end, after the `>`.
+fn angle_id_at(line: &str, i: usize) -> Option<usize> {
+    let rest = line[i..].strip_prefix("<id:")?;
+    let close = rest.find('>')?;
+    (close > 0).then_some(i + 4 + close + 1)
+}
+
 /// The links of one paragraph (no '\n'), left to right, not overlapping, none inside a code span
 /// (Org =..= and ~..~, Md backticks). The caller skips paragraphs inside code blocks. About as long as the line to
 /// find (Tables).
@@ -478,6 +501,17 @@ pub fn links_in_line(line: &str, d: Dialect) -> Vec<NoteLink> {
         if !org && c == b'`' {
             // (a run of backticks no span closes: plain text, all of it)
             i += b[i..].iter().take_while(|&&c| c == b'`').count();
+            continue;
+        }
+        // (Org's plain `id:X` and angle `<id:X>` links, which org-roam indexes as id links)
+        if let Some(end) = (org && c == b'i').then(|| plain_id_at(line, i)).flatten() {
+            out.push(NoteLink { start: i, end, target: (i, end), desc: None, to: LinkTo::Node(line[i + 3..end].to_string()) });
+            i = end;
+            continue;
+        }
+        if let Some(end) = (org && c == b'<').then(|| angle_id_at(line, i)).flatten() {
+            out.push(NoteLink { start: i, end, target: (i + 1, end - 1), desc: None, to: LinkTo::Node(line[i + 4..end - 1].to_string()) });
+            i = end;
             continue;
         }
         if let Some(end) = matches!(c, b'h' | b'm').then(|| bare_at(line, i)).flatten() {
@@ -585,6 +619,31 @@ mod tests {
         assert_eq!(l[0].to, LinkTo::Node("F1E2-D3".into()));
         assert_eq!(part(line, (l[1].start, l[1].end)), "[[id:AB12]]");
         assert_eq!((l[1].desc, l[1].to.clone()), (None, LinkTo::Node("AB12".into())));
+    }
+
+    // Org's plain `id:X` and angle `<id:X>` links (org-roam indexes both as id links): a plain one starts a word and
+    // ends before white space, a bracket, a parenthesis or trailing punctuation; neither in code, nor in Markdown.
+    #[test]
+    fn org_plain_and_angle_id_links() {
+        let line = "see id:BBBB-0001 here, (id:CC.) and <id:DD 1> or x=id:EE; paid:FF";
+        let l = links_in_line(line, Org);
+        let got: Vec<(&str, LinkTo)> = l.iter().map(|k| (part(line, (k.start, k.end)), k.to.clone())).collect();
+        assert_eq!(
+            got,
+            [
+                ("id:BBBB-0001", LinkTo::Node("BBBB-0001".into())),
+                ("id:CC", LinkTo::Node("CC".into())),
+                ("<id:DD 1>", LinkTo::Node("DD 1".into())),
+                ("id:EE", LinkTo::Node("EE".into())),
+            ]
+        );
+        assert_eq!(part(line, l[2].target), "id:DD 1");
+        assert!(l.iter().all(|k| k.desc.is_none()));
+        // a bracket link's own `id:` is that link only; code, an empty id, and Markdown read none
+        assert_eq!(links_in_line("[[id:AA][see id:BB]]", Org).len(), 1);
+        assert!(links_in_line("=id:AA= ~<id:BB>~ id: <id:>", Org).is_empty());
+        assert!(links_in_line("see id:AA and <id:BB>", Md).is_empty());
+        assert_eq!(one("id:a/b/.", Org).to, LinkTo::Node("a/b/".into()));
     }
 
     // Org's title links: org-roam's `roam:` and a target with no scheme; a title with a colon and a space is a title.

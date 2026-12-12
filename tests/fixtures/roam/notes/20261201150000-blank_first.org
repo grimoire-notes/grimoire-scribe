@@ -1,0 +1,7 @@
+
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-0000000000E2
+:END:
+#+title: A blank line first
+
+A blank line before the drawer makes no node, so this link to [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000A][Waves]] counts for nothing.

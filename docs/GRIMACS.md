@@ -222,17 +222,19 @@ space back); `[-]` becomes `[X]`.
 
 ### 3.2 Markdown's front matter
 
-A Markdown text whose first line is `---` has front matter: that line, the lines after it that read as YAML (`key:
-value`, a list's `- item`, a `#` comment, an indented or empty line) and the `---` that closes them are drawn gray as
-keyword lines, not a heading or a rule. The first line that does not read as YAML ends it early and is read as
-Markdown (so a note that starts with a `---` rule shows that one line gray). Nothing else changes for `.md` and
-`.txt` notes, apart from links (below).
+A Markdown text whose first line is `---`, with a closing `---` line within the 64 lines after it (md-roam's front
+matter is closed), has front matter: that line, the lines after it that read as YAML (`key: value`, a list's
+`- item`, a `#` comment, an indented or empty line) and the `---` that closes them are drawn gray as keyword lines,
+not a heading or a rule. The first line that does not read as YAML ends it early and is read as Markdown. A note that
+only starts with a `---` rule (no closing line) reads as it always has: a rule, then its headings, lists and tasks.
+Nothing else changes for `.md` and `.txt` notes, apart from links (below).
 
 ### 3.3 Links
 
 Links are read the same way in both dialects (notelink.rs): `[[target][description]]` and `[[target]]` in Org,
-`[description](target)`, `[[Title]]` and bare `https://` addresses in Markdown, and bare addresses in Org. They are
-not read in code, comments, drawers, keyword lines or front matter.
+`[description](target)`, `[[Title]]` and bare `https://` addresses in Markdown, and bare addresses, plain `id:X` and
+angle `<id:X>` links in Org (org-roam indexes those two as id links). They are not read in code, comments, drawers,
+keyword lines or front matter.
 
 What a link shows (its description, or its target when it has none) is black and underlined; its brackets are gray.
 A target behind a description is collapsed to its scheme and an ellipsis (`[[id:…][Pitch]]`) while the caret is not
@@ -296,8 +298,8 @@ followed through a link, and nothing deeper than eight components is listed.
 
 Checked against org-roam 20260425.1623 in Emacs 31.1 (`tools/roam_emacs_check.sh`, 4.8):
 
-- The file's node is a property drawer before the first heading, holding `:ID:`. Only blank lines and `#`
-  comment lines may come before it: a `#+title:` before the drawer means no file node. Its title is every
+- The file's node is a property drawer before the first heading, holding `:ID:`. Only `#` comment lines may come
+  before it: a blank line or a `#+title:` before the drawer means no file node. Its title is every
   `#+title:` line joined by a space, links shown as their descriptions; with none, the path without its
   extension.
 - A heading's node is a heading (`*`s and a space) whose drawer comes right after its heading line, or after its
@@ -360,7 +362,10 @@ rewrite of the file:
 
 The slug is org-roam-node-slugify's: accents taken off (21 combining marks, from a table made by
 `tools/roam_slug_table.py`), every run of characters that are not letters or digits one `_`, trimmed, lowercased:
-`Café` becomes `cafe`, `ブラウニー` stays. The `daily` folder is made when missing, never through a link.
+`Café` becomes `cafe`, `ブラウニー` stays. A slug that would make the name longer than 249 bytes is cut at a
+character's end (the title stays whole in the note), so that a save's `<name>.tmp` and the auto-save file's
+`#<name>#.tmp` fit in a 255-byte file name. A note with a longer name, made elsewhere, opens read only ("its name is
+too long to save"). The `daily` folder is made when missing, never through a link.
 
 ### 4.6 The index: `grimoire/roam-index.ini`
 
@@ -421,8 +426,8 @@ nodes, aliases, tags, refs and id links with the index's view (the ignored test 
   Grimacs shows the path without its extension, as org-roam documents.
 - org-roam's default excludes `data/` (org-attach's folder) and indexes names starting with `.`; Grimacs indexes
   `data/` and leaves out `.` and `#` names. The check runs org-roam with Grimacs's exclusions.
-- org-roam also reads bare `id:X` and `<id:X>` links; Grimacs reads id links in brackets only.
-- Citations (`[cite:@key]`) are not reflinks in Grimacs: a reflink is a web link to one of the node's refs.
+- Citations are not reflinks in Grimacs: a reflink is a web link to one of the node's refs. A `[cite:@key]` in
+  `:ROAM_REFS:` is kept as the ref `@key`, as org-roam keeps it.
 - Changing a TODO keyword leaves the heading's tags where they are; Org aligns them again.
 
 Grimacs's own state (recent files, bookmarks, buffers) is `grimoire/grimacs.ini`, written up in section 2.

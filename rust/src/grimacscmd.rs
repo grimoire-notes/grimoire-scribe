@@ -302,7 +302,13 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
         return None;
     };
     let stamp = stamp_of(&abs);
+    // (a name too long for a save's `.tmp` and the auto-save file: never made here, and opened read only)
+    let saves = roam_name_saves(rel);
     if stamp == (0, 0, 0) {
+        if !saves {
+            echo(a, tr("Couldn't make note."));
+            return None;
+        }
         // (a new file: an empty buffer, written at its first save)
         let (d, _) = textdoc_open(b"", dialect_of(rel), true)?;
         return Some((d, ReadOnlyWhy::No, stamp));
@@ -316,7 +322,7 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
         echo(a, tr("Couldn't open file."));
         return None;
     };
-    let Some((d, why)) = textdoc_open(&bytes, dialect_of(rel), true) else {
+    let Some((d, why)) = textdoc_open(&bytes, dialect_of(rel), saves) else {
         echo(a, tr("File too large to open."));
         return None;
     };
@@ -329,6 +335,12 @@ fn open_notices(a: &mut App, i: usize) {
         let b = &st(a).bufs[i];
         (b.name.clone(), b.rel.clone(), b.doc.readonly, b.stamp)
     };
+    if ro && !roam_name_saves(&rel) {
+        // TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
+        // another program): %s is the file's name. About 1500 px at 44 px.
+        echo(a, &cformat!(tr("%s opened read only: its name is too long to save."), name.as_str()));
+        return;
+    }
     if ro {
         // TRANSLATORS: Grimacs's echo area (and a text note's toast) for a file a save could not write back as it
         // is (not UTF-8, a control character, mixed line endings): %s is the file's name. About 1500 px at 44 px.
@@ -1352,13 +1364,17 @@ fn switch_default(a: &mut App) -> String {
 }
 
 /// kill-buffer: a file's edits written first (a conflicted one's to its auto-save file); the dashboard, *scratch*
-/// and *Messages* stay.
+/// and *Messages* stay. A buffer whose edits could be written nowhere (the storage full, its folder gone) is kept,
+/// with "Not saved": its text is in no file yet.
 fn kill_buffer(a: &mut App, i: usize) {
     if i < 3 {
         show(a, i);
         return;
     }
-    save_quiet(a, i);
+    if !save_quiet(a, i) {
+        echo(a, tr("Not saved"));
+        return;
+    }
     let was = st(a).cur;
     kill_at(a, i);
     if i == was || st(a).cur != was {

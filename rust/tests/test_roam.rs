@@ -104,9 +104,47 @@ fn targets(p: &roamfile::Parsed) -> Vec<(char, Option<&str>, &str)> {
 
 // ---- reading `.org` ----
 
+// The file's drawer: only `#` comment lines may come before it, no blank line, as org-roam reads it (the fixtures
+// 20261201150000-blank_first.org and 20261201151500-comment_first.org, checked by tools/roam_emacs_check.sh).
+#[test]
+fn a_file_drawer_after_a_blank_line_is_no_node() {
+    let d = ":PROPERTIES:\n:ID:       F-1\n:END:\n#+title: T\n";
+    for (pre, nodes) in [("", 1), ("# c\n", 1), ("# c\n#\n", 1), ("\n", 0), ("# c\n\n", 0), ("  \n", 0), ("#+title: T\n", 0)] {
+        let p = roamfile::parse("a.org", &format!("{pre}{d}"), Dialect::Org, 0);
+        assert_eq!(p.nodes.len(), nodes, "{pre:?}");
+    }
+}
+
+// Plain `id:X` and angle `<id:X>` links are id links, as org-roam indexes them (not in verbatim); an org-cite ref in
+// `:ROAM_REFS:` is its keys, as org-roam keeps them.
+#[test]
+fn plain_and_angle_id_links_and_cite_refs() {
+    let t = ":PROPERTIES:\n:ID:       F-1\n:ROAM_REFS: https://x.org/a @k1 [cite:@k2] [cite/t:@k3;@k4]\n:END:\n#+title: T\n\n\
+see id:A-1 here, <id:B-1> and [[id:C-1][c]]; not =id:D-1=.\n";
+    let p = roamfile::parse("a.org", t, Dialect::Org, 0);
+    assert_eq!(node(&p, "F-1").refs, ["https://x.org/a", "@k1", "@k2", "@k3", "@k4"]);
+    assert_eq!(targets(&p), [('n', Some("F-1"), "A-1"), ('n', Some("F-1"), "B-1"), ('n', Some("F-1"), "C-1")]);
+}
+
+// Blocks: a begin counts only when its own end comes before the next heading; src, example, export and comment are
+// verbatim (no links read). A note of nothing but begins with no end (as long as a note may be) reads in one pass.
+#[test]
+fn blocks_end_before_the_next_heading_and_read_in_one_pass() {
+    let t = ":PROPERTIES:\n:ID:       F-1\n:END:\n#+begin_src x\n[[id:A]]\n#+END_SRC\n#+begin_quote\n[[id:B]]\n#+end_quote\n\
+#+begin_example\n[[id:C]]\n* H\n#+end_example\n#+begin_src\n#+begin_example\n[[id:D]]\n#+end_example\n[[id:E]]\n#+end_srcx\n";
+    let p = roamfile::parse("a.org", t, Dialect::Org, 0);
+    let got: Vec<&str> = targets(&p).into_iter().map(|(_, _, t)| t).collect();
+    assert_eq!(got, ["B", "C", "E"]);
+    let big = "#+begin_src\n".repeat(256 * 1024 / 12);
+    let t0 = std::time::Instant::now();
+    let p = roamfile::parse("big.org", &big, Dialect::Org, 0);
+    assert!(p.nodes.is_empty());
+    assert!(t0.elapsed() < std::time::Duration::from_millis(400), "{:?}", t0.elapsed());
+}
+
 #[test]
 fn org_file_and_heading_nodes_are_read_as_org_roam_reads_them() {
-    let t = "\n# a comment\n:properties:\n:id:       F-1\n:ROAM_ALIASES: \"Alias with spaces\" alias2\n:ROAM_ALIASES+: third\n\
+    let t = "# a comment\n:properties:\n:id:       F-1\n:ROAM_ALIASES: \"Alias with spaces\" alias2\n:ROAM_ALIASES+: third\n\
 :ROAM_REFS: https://example.org @key\n:END:\n#+TITLE: Waves\n#+filetags: :physics:waves:\n#+title: and [[id:X][more]]\n\n\
 * TODO [#A] Interference [1/2] :a:\n:PROPERTIES:\n:ID:       H-1\n:END:\n** Beats :b:a:\nSCHEDULED: <2026-12-02 Wed>\n:PROPERTIES:\n\
 :ID: H-2\n:END:\n*** COMMENT kept :c:\n  :PROPERTIES:\n  :ID: H-3\n  :END:\n* Excluded\n:PROPERTIES:\n:ID: H-4\n:ROAM_EXCLUDE: t\n:END:\n\
@@ -134,7 +172,7 @@ fn org_file_and_heading_nodes_are_read_as_org_roam_reads_them() {
     assert_eq!(p.title, "Waves and more");
     assert_eq!(p.todos.len(), 1);
     let td = &p.todos[0];
-    assert_eq!((td.keyword.as_str(), td.title.as_str(), td.line, td.level, td.done), ("TODO", "Interference [1/2]", 13, 1, false));
+    assert_eq!((td.keyword.as_str(), td.title.as_str(), td.line, td.level, td.done), ("TODO", "Interference [1/2]", 12, 1, false));
     assert_eq!((td.file.as_str(), td.file_title.as_str(), td.tags.clone()), ("dir/waves.org", "Waves and more", vec!["physics".to_string(), "waves".into(), "a".into()]));
 }
 
@@ -146,7 +184,8 @@ fn org_file_nodes_need_their_drawer_first() {
     assert!(none(":PROPERTIES:\n:ID: A\n"), "no :END:");
     assert!(none(":PROPERTIES:\n:ID:\n:END:\n"), "an empty id");
     assert!(none("* H\n:PROPERTIES:\n:ID: A\n:END:\n") == false);
-    let p = roamfile::parse("sub/no title.org", "\n\n# c\n#\n:PROPERTIES:\n:ID: A\n:END:\nBody\n", Dialect::Org, 0);
+    assert!(none("\n\n# c\n#\n:PROPERTIES:\n:ID: A\n:END:\n"), "a blank line before the drawer (org-roam's rule)");
+    let p = roamfile::parse("sub/no title.org", "# c\n#\n:PROPERTIES:\n:ID: A\n:END:\nBody\n", Dialect::Org, 0);
     assert_eq!((p.nodes[0].id.as_str(), p.nodes[0].title.as_str()), ("A", "sub/no title"), "no #+title: the path without its extension");
     // (a byte order mark is not part of the first line)
     let p = roamfile::parse("b.org", "\u{feff}:PROPERTIES:\n:ID: B\n:END:\n#+title: Bom\n", Dialect::Org, 0);
@@ -560,10 +599,10 @@ fn the_fixture_notes_are_indexed_and_never_changed() {
     want.sort();
     got.sort();
     assert_eq!(got, want);
-    assert_eq!(roam_progress(), (12, 12));
+    assert_eq!(roam_progress(), (14, 14));
     let mut s = String::new();
     assert_eq!(roam_probe("nodes", &mut s, 64), 0);
-    assert_eq!(s, "16");
+    assert_eq!(s, "17");
     assert_eq!(roam_skipped(), [(RoamSkip::Name, ".hidden".to_string())], "the auto-save file is left out without a word");
     // what each fixture shows
     let w = roam_node(&id("A")).unwrap();
@@ -599,7 +638,7 @@ fn the_fixture_notes_are_indexed_and_never_changed() {
         .collect();
     assert_eq!(
         back,
-        [(id("E1"), "Check line endings".into()), (id("10"), "Links of all kinds".into()), (id("13"), "Markdown one".into()), (id("B"), "Standing waves".into()), (id("D1"), "見出し".into())]
+        [(id("E3"), "A comment line first".into()), (id("E3"), "A comment line first".into()), (id("E1"), "Check line endings".into()), (id("10"), "Links of all kinds".into()), (id("13"), "Markdown one".into()), (id("B"), "Standing waves".into()), (id("D1"), "見出し".into())]
     );
     assert_eq!(roam_backlinks(&id("14")).len(), 1, "a Markdown title link is a link");
     let refl: Vec<String> = roam_reflinks(&id("A1")).into_iter().filter_map(|b| if let Backlink::Node { src, .. } = b { Some(src.id) } else { None }).collect();

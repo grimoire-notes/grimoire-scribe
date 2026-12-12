@@ -11,7 +11,7 @@
 //!   10 times.
 
 use crate::prelude::*;
-use crate::roam::{roam_abs_of, roam_rel_ok, RoamErr};
+use crate::roam::{roam_abs_of, roam_name_saves, roam_rel_ok, RoamErr, ROAM_NOTE_NAME_MAX};
 
 /// A new node's id: an uppercase UUID version 4, as org-id makes them (`F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9`).
 pub fn new_id() -> String {
@@ -80,16 +80,24 @@ pub fn ymd_of(t: i64) -> String {
     format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
 }
 
-/// `%Y%m%d%H%M%S-<slug>.<ext>` of `t` (seconds) in local time: a new node's file name.
+/// `%Y%m%d%H%M%S-<slug>.<ext>` of `t` (seconds) in local time: a new node's file name. A slug too long for a name a
+/// save can write (ROAM_NOTE_NAME_MAX) is cut at a character's end, and `_` trimmed again; the title is kept whole
+/// in the note.
 pub fn stamp_name(t: i64, slug: &str, ext: &str) -> String {
     let tm = local_tm(t);
+    let room = ROAM_NOTE_NAME_MAX.saturating_sub(15 + 1 + ext.len());
+    let mut cut = slug.len().min(room);
+    while !slug.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let slug = if cut < slug.len() { slug[..cut].trim_end_matches('_') } else { slug };
     format!("{:04}{:02}{:02}{:02}{:02}{:02}-{slug}.{ext}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
 /// A new file `rel` inside notes made with O_EXCL and `text` written to it: its absolute path. Exists when the name
 /// is taken; NoFolder when a folder on the way is missing or a link; Full when the storage is.
 pub fn write_new(rel: &str, text: &str) -> Result<String, RoamErr> {
-    if !roam_rel_ok(rel, true) {
+    if !roam_rel_ok(rel, true) || !roam_name_saves(rel) {
         return Err(RoamErr::BadName);
     }
     if text.len() > crate::textedit::TEXT_MAX {

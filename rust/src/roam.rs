@@ -152,6 +152,15 @@ const PATH_DEPTH_MAX: usize = 8;
 /// The longest component and the longest path, in bytes.
 const NAME_MAX: usize = 255;
 const PATH_MAX: usize = 1024;
+/// The longest note name a save can write: a save writes `<name>.tmp` first, and the auto-save file is `#<name>#`,
+/// written through `#<name>#.tmp`, so each still fits in NAME_MAX.
+pub const ROAM_NOTE_NAME_MAX: usize = NAME_MAX - 6;
+
+/// Whether the note `rel`'s file name is short enough for its saves and its auto-save file (ROAM_NOTE_NAME_MAX). A
+/// note with a longer name (made elsewhere) opens read only.
+pub fn roam_name_saves(rel: &str) -> bool {
+    rel.rsplit('/').next().unwrap_or(rel).len() <= ROAM_NOTE_NAME_MAX
+}
 
 /// Whether a file's name ends `.org` or `.md`, in any ASCII case.
 fn is_note_name(name: &str) -> bool {
@@ -766,7 +775,7 @@ mod tests {
         let notes = r.join("notes");
         let w = |n: &str, t: &str| std::fs::write(notes.join(n), t).unwrap();
         w("20261201120000-waves.org", ":PROPERTIES:\n:ID:       AAA-1\n:END:\n#+title: Waves\n#+date: 2026-12-01\n\nBody\n");
-        w("b.org", "\n# a comment\n:properties:\n:id: BBB-2\n:END:\n#+TITLE: Standing waves\n");
+        w("b.org", "# a comment\n:properties:\n:id: BBB-2\n:END:\n#+TITLE: Standing waves\n");
         w("notitle.org", ":PROPERTIES:\n:ID: CCC-3\n:END:\nNo title\n");
         w("noid.org", "#+title: No id\n");
         w("late.org", "#+title: Late\n:PROPERTIES:\n:ID: DDD-4\n:END:\n");
@@ -855,12 +864,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
+    /// A title too long for a file name makes a note whose name is cut so that a save (`<name>.tmp`) and the
+    /// auto-save file (`#<name>#.tmp`) still fit in 255 bytes; the title is kept whole in the note.
+    #[test]
+    fn a_long_title_makes_a_name_every_save_can_write() {
+        let r = root("longtitle");
+        for title in ["x".repeat(300), "x".repeat(236), "\u{8a9e}".repeat(80), format!("{}\u{e9}", "a".repeat(229))] {
+            let c = roam_create(&NewNode { title: title.clone(), ..Default::default() }).unwrap();
+            let name = c.rel.rsplit('/').next().unwrap();
+            assert!(name.len() <= ROAM_NOTE_NAME_MAX && name.ends_with(".org") && !name.contains("_.org"), "{name}");
+            assert!(c.text.contains(&format!("#+title: {title}\n")));
+            assert_eq!(crate::util::write_file_atomic(&c.path, c.text.as_bytes()), 0, "{name}");
+            let auto = roam_autosave_of(&c.rel).unwrap();
+            assert_eq!(crate::util::write_file_atomic(&auto, b"x"), 0, "{name}");
+        }
+        // a name longer than that is never made, and is not one a save can write
+        assert_eq!(roamid::write_new(&format!("{}.org", "y".repeat(250)), "a"), Err(RoamErr::BadName));
+        assert!(!roam_name_saves(&format!("d/{}.org", "y".repeat(246))) && roam_name_saves(&format!("d/{}.org", "y".repeat(245))));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
     #[test]
     fn a_new_node_is_refused_what_cannot_be_made() {
         let r = root("refused");
         assert_eq!(roam_create(&NewNode { title: "  ".into(), ..Default::default() }), Err(RoamErr::BadName));
         assert_eq!(roam_create(&NewNode { title: "a\nb".into(), ..Default::default() }), Err(RoamErr::BadName));
-        assert_eq!(roam_create(&NewNode { title: "x".repeat(300), ..Default::default() }), Err(RoamErr::BadName));
         assert_eq!(roam_create(&NewNode { title: "M".into(), template: Template::ChordChart, ..Default::default() }), Err(RoamErr::BadName));
         std::fs::remove_dir(r.join("notes")).unwrap();
         assert_eq!(roam_create(&NewNode { title: "Waves".into(), ..Default::default() }), Err(RoamErr::NoFolder));

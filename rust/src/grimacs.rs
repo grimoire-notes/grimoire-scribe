@@ -2272,6 +2272,58 @@ mod tests {
         }
     }
 
+    /// C-x k on a buffer whose edits cannot be written (a failed write, or its folder gone) keeps the buffer and its
+    /// text, with "Not saved"; once the write works, C-x k writes and kills it.
+    #[test]
+    fn kill_buffer_keeps_edits_it_could_not_write() {
+        let (mut a, r) = front("killfail", &[("k.org", "mine\n")]);
+        find_file(&mut a, "k.org");
+        typ(&mut a, "Q");
+        crate::util::FAIL_WRITE_AT.with(|n| n.set(1));
+        key(&mut a, 45, C);
+        typ(&mut a, "k");
+        key(&mut a, RET, 0);
+        crate::util::FAIL_WRITE_AT.with(|n| n.set(0));
+        assert!(probe(&mut a, "buffer.list").contains("k.org"), "the buffer is kept");
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "text"), probe(&mut a, "dirty")), ("k.org".into(), "Qmine\\n".into(), "1".into()));
+        assert_eq!(probe(&mut a, "echo"), "Not saved");
+        assert_eq!(std::fs::read_to_string(r.join("notes/k.org")).unwrap(), "mine\n");
+        // (the write works again: killed, the edits in the file)
+        key(&mut a, 45, C);
+        typ(&mut a, "k");
+        key(&mut a, RET, 0);
+        assert!(!probe(&mut a, "buffer.list").contains("k.org"));
+        assert_eq!(std::fs::read_to_string(r.join("notes/k.org")).unwrap(), "Qmine\n");
+        // its folder taken away behind it: kept, nothing written anywhere
+        std::fs::create_dir_all(r.join("notes/sub")).unwrap();
+        std::fs::write(r.join("notes/sub/s.org"), "sub\n").unwrap();
+        find_file(&mut a, "sub/s.org");
+        typ(&mut a, "Z");
+        std::fs::remove_dir_all(r.join("notes/sub")).unwrap();
+        key(&mut a, 45, C);
+        typ(&mut a, "k");
+        key(&mut a, RET, 0);
+        assert!(probe(&mut a, "buffer.list").contains("s.org"), "the buffer is kept");
+        assert_eq!((probe(&mut a, "text"), probe(&mut a, "echo")), ("Zsub\\n".into(), "Not saved".into()));
+    }
+
+    /// A note whose name is too long for a save's `.tmp` and its auto-save file (made by another program) opens read
+    /// only, saying why; C-x C-f never makes one.
+    #[test]
+    fn a_note_with_a_name_too_long_to_save_is_read_only() {
+        let long = format!("{}.org", "y".repeat(246));
+        let (mut a, r) = front("longname", &[(long.as_str(), "a\n")]);
+        find_file(&mut a, &long);
+        assert_eq!(probe(&mut a, "readonly"), "asked");
+        assert_eq!(probe(&mut a, "echo"), format!("{long} opened read only: its name is too long to save."));
+        typ(&mut a, "b");
+        assert_eq!(probe(&mut a, "dirty"), "0");
+        let new = format!("{}.org", "z".repeat(246));
+        find_file(&mut a, &new);
+        assert_eq!(probe(&mut a, "echo"), "Couldn't make note.");
+        assert!(std::fs::symlink_metadata(r.join("notes").join(&new)).is_err());
+    }
+
     /// grimacs.ini keeps the recent files and the buffers open: a new Grimacs puts them back, read only when shown.
     #[test]
     fn grimacs_ini_puts_the_buffers_back() {

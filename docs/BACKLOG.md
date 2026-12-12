@@ -39,11 +39,13 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   - `C-c C-t` changes only the TODO keyword; Org also aligns the heading's tags again.
   - An `.org` file node with no `#+title:` is titled by its path without the extension (org-roam's documented
     intent); the org-roam on the owner's computer gives it an empty title.
-  - Bare `id:X` and `<id:X>` links are not read as links (org-roam indexes them).
   - `C-c n g`, then a note opened from that Graph: Grimacs's Back then returns to the Graph, not to where Grimacs was
     first opened.
   - `C-l` cleans the screen but does not recenter; the I-search prompts are not translated; `C-x k` saves a buffer
-    with edits instead of asking.
+    with edits instead of asking (a buffer whose save fails is kept, with "Not saved").
+  - A finger tap on a link in a `.md` or `.txt` note opened from Files follows it (a web link opens the browser, or
+    on a Kindle says so), where 2.4 placed the caret; the pen still places the caret. Following only note and page
+    links in `.txt` notes, or only with the pen held a certain way, is a small change if wanted.
 - **Cut for the zip** (DESIGN 8's list, in its order, while the zip was over 7,950,000 bytes): the `*Help*` buffer
   (C-h k says what the keys run in the echo area; C-h b and describe-bindings are gone); `*Buffer List*` (C-x C-b
   opens C-x b's minibuffer; M-x list-buffers is gone); the dailies beyond today, yesterday, tomorrow and a capture
