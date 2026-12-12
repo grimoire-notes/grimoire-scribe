@@ -774,6 +774,13 @@ fn rare_notices(out: &mut Vec<String>) -> usize {
     put(cformat!("%s", tr("Couldn't save links: undo unsuccessful.")));
     put(cformat!("%s", tr("Couldn't save links: redo unsuccessful.")));
     put(cformat!(tr("Linked to new page %d."), 2000));
+    // Custom layouts and planners (2.5, #493): All pages with this layout, My layouts' saves, a planner made or not.
+    put(cformat!(ng_("Changed %d page", "Changed %d pages", 2000), 2000));
+    put(cformat!("%s", tr("Saved to My layouts")));
+    put(cformat!("%s", tr("Couldn't save layout (storage full?)")));
+    put(cformat!("%s", tr("A layout has that name")));
+    put(cformat!("%s", tr("Tap a tab with your finger to go there.")));
+    put(cformat!("%s", tr("Couldn't make the planner (storage full?)")));
     out.len()
 }
 
@@ -867,6 +874,9 @@ fn the_links_bar_strings_fit() {
             };
             // the header (up to 64 links) beside the X and the pager (1780 - 118 - 394)
             check!(at("header", font_measure(FontFace::Bold, ts, &cformat!(tr("Links on this page (%d)"), 64)), 1200));
+            // a planner's document links (2.5, #493): the row's name and, bold, the header inside them, with 2000
+            check!(at("planner row", font_measure(FontFace::Regular, ts, &cformat!(tr("From the planner (%d)"), 2000)), 786));
+            check!(at("planner header", font_measure(FontFace::Bold, ts, &cformat!(tr("From the planner (%d)"), 2000)), 1000));
             check!(at("hint", font_measure(FontFace::Regular, small, tr("Tap a link to look. Tap the page to stay.")), 1700));
             check!(at("none", font_measure(FontFace::Regular, ts, tr("No links on this page yet.")), 1700));
             check!(at("unreadable", font_measure(FontFace::Regular, ts, tr("Couldn't read links.")), 1700));

@@ -4,6 +4,40 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## Custom layouts and planners (2.5, issue #493): what waits, and what is for the owner
+
+Built on branch layout-int (Rust only; docs/DESIGN.md, Custom layouts and planners; docs/FORMAT.md, Page layouts):
+the Custom layout tile, the builder, nine blocks, 24 presets, My layouts, layouts carried in each notebook and in each
+page's `lout` chunk, and New planner. Waiting:
+
+- **The editor's floating panel covers a planner's tabs** at its default place (the right edge, where the Planner
+  presets put the 12 mm tab column): a finger tap there reaches the panel, not the tab. Moving the panel (or Mirror
+  for the left hand, which puts the tabs at the left) works today. For the owner: tabs at the left by default in the
+  Planner presets, the panel kept clear of a planner's tab column, or as it is.
+- **Not run on a Scribe** (docs/TESTING.md, Custom layouts and planners): building with the pen, planner tabs by
+  finger, the 1404 x 1872 fit, a planner PDF in a desktop reader, erasing on two planner day pages.
+- **Japanese and Polish** show the new texts, block names, presets and calendar names in English until their
+  translator's text comes.
+- **Blocks for later** (the registry and format leave room): table, a 2 x 2 matrix with axis labels, timeline, chord
+  boxes, a handwriting guide, storyboard frames, a key or legend, mandala, kanban cards, a coordinate plane, chess
+  and go boards.
+- **A crisp zoomed-out view** for layout pages (a `paper_render_view` for layouts): below 100% they are resampled
+  as image papers are.
+- **Planners**: extend by months, quarters, collections with generated index grids, longer spans with thinned tabs,
+  day pages made the first time their link is tapped, a Today action in the editor; relink on open when the device's
+  density differs from the one the planner was made at (link areas are page pixels at `store_dpi()`).
+- **Older versions and other devices**: bake layout pages into image papers; share a layout as a QR code or through
+  the Share page's upload.
+- **`layouts/pages.ini`** to bring back layout pages a 1.0.0-beta re-save made Blank (as `bg/pages.ini` does).
+- **Smart blocks** (a checklist that counts its ticks) need ink awareness: out of the static paper model on purpose.
+- **`root/layouts/` writable in Files** (OWN_WRITABLE and the pinned zone text in test_sec_invariants.rs): a
+  security change that needs the owner's sign-off; until then rename and delete live in the builder's My layouts.
+- **A page copied by an older version** into a notebook whose same layout id is another layout draws right (its
+  chunk), but pages added after it without a chunk take the notebook's file: re-claim such a page when it next
+  changes.
+- **Undo of Date this page** alone (a binding, not a paper value) is not an undo step.
+- **A repeat from the builder**: repeats come from presets and grafts; the builder has no verb that makes one.
+
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner
 
 Built on branch 422-h2-network (Rust only; docs/DESIGN.md, Who Share answers): Share asks each browser for a
@@ -1500,10 +1534,10 @@ jumbled"):
 - **The KOReader library entry for Grimoire** as an option in the KOReader sheet (owner, 2026-10-31).
 - **Stroke eraser sweeps on dense pages**: batch a sweep's redraws (needs an input-peek API) and cache brush
   checkpoints (the eraser lane's notes, rc.12).
-- **Custom Paper builder.** A picker tile that builds custom versions of ruled, dot grid, graph
-  paper, cross grid, isometric, hexagon and Seyes paper (spacing, line weight, margins). Needs a
-  new paper namespace in the page format (docs/FORMAT.md); older versions show such pages as
-  blank "Newer paper".
+- **Custom Paper builder.** Done in 2.5 by the Custom layout builder (#493): a picker tile that composes a page of
+  regions, each any paper with its spacing, weight and margin, or a block; the 0x6 paper namespace (docs/FORMAT.md,
+  Page layouts); older versions show such pages as blank "Newer paper". Cross grid, isometric and hexagon spacing
+  stay the papers' own (Custom layouts and planners, below).
 - **Smart-shape snapping to geometry.** A snapped shape's corners, ends and edges stick to other
   shapes, lines and points already on the page.
 ## Exact-area lasso and the live preview (beta.2 lane B3): deferred

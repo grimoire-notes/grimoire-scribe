@@ -45,6 +45,20 @@ fn heading_doc(t: &str) -> LytDoc {
     }
 }
 
+/// The paper a page draws (page_paper_render, whole page): what compaction and copies must keep (integration, #493).
+fn paper_px(p: &Page) -> Vec<u8> {
+    let mut c = Canvas::default();
+    assert_eq!(canvas_init(&mut c, W, H), 0);
+    page_paper_render(&mut c, p, Rect::new(0, 0, W, H), DPI);
+    let px = c.px.clone();
+    canvas_free(&mut c);
+    px
+}
+/// How many of its pixels are not white (a layout that draws nothing would be 0).
+fn inked(px: &[u8]) -> usize {
+    px.iter().filter(|&&v| v != 255).count()
+}
+
 fn vars(pairs: &[(&str, &str)]) -> LytVars {
     let mut v = LytVars::default();
     for (k, x) in pairs {
@@ -269,6 +283,14 @@ fn compaction_keeps_the_chunk() {
     let (d, v) = lyt_of_page(&back).unwrap();
     assert_eq!(*d, doc);
     assert_eq!(v.get("date"), Some("2027-01-04"));
+    // the drawing through lane B's renderer (integration, #493): the compacted page draws its layout, dated, exactly
+    // as the page did before compaction
+    let mut before = page_new(W, H, PAPER_MEDIUM);
+    before.nb.set_bytes(nb.id.as_bytes());
+    assert!(lyt_page_set(&mut before, id, LYT_ROLE_REPEAT, &doc, Some(&vars(&[("date", "2027-01-04")]))));
+    let drawn = paper_px(&before);
+    assert!(inked(&drawn) > 1000, "the layout draws");
+    assert!(paper_px(&back) == drawn, "the compacted page draws its layout as before");
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -581,8 +603,20 @@ fn copy_points_pages_at_their_layout_in_the_destination() {
     let (d, v) = lyt_of_page(&p).unwrap();
     assert_eq!((&*d, v.get("date")), (&a, Some("2027-01-04")));
     assert_eq!(p.strokes.len(), 1);
+    // drawn through lane B's renderer (integration, #493): the copy draws what the source page draws, dated, though
+    // dst holds another layout under the source's id
+    let from = load(&src, 0);
+    let drawn = paper_px(&from);
+    assert!(inked(&drawn) > 1000 && paper_px(&p) == drawn, "the copy draws the source's layout");
     // (dst's own layout under ia is untouched)
     assert_eq!(lyt_load(dst.id.as_str(), ia), Some(heading_doc("dst's own")));
+    // Duplicate page (Copy page within the notebook): the copy is the page file, its chunk with it, and draws the same
+    let n = src.npages();
+    assert_eq!(store_duplicate_page(&mut src, 0, n), 0);
+    let dup = load(&src, n);
+    assert_eq!(dup.tail, from.tail, "the chunk travels with the page");
+    assert_eq!(dup.paper, from.paper);
+    assert!(paper_px(&dup) == drawn, "the duplicate draws the same");
 
     // (6) The same id in both: byte for byte.
     let mut dst2 = notebook("Same");

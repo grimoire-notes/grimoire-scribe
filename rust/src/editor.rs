@@ -25393,8 +25393,159 @@ mod layout_host_tests {
     #[cfg(feature = "sim")]
     fn tap(a: &mut App, (x, y): (f32, f32)) {
         let t = now_ms();
-        editor_event(a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t, value: 1, ..Default::default() });
+        // (a finger's tap: no TOUCH_F_BROAD, which the builder takes for a palm)
+        editor_event(a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t, ..Default::default() });
         editor_event(a, &InEvent { type_: InType::TouchUp, x, y, t_ms: t + 60, ..Default::default() });
+    }
+
+    // A planner of January 2027 (Monday weeks, every kind on, the real presets and link slots) made by planner_create
+    // in a store of its own, open in the editor at its first page (1860 x 2480 at 300 dpi). Integration (#493).
+    #[cfg(feature = "sim")]
+    fn open_planner(tag: &str) -> (std::path::PathBuf, App, PlannerPlan) {
+        let root = std::env::temp_dir().join(format!("grimoire-lyt-planner-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        store_set_device(300.0, 1860, 2480);
+        let mut spec = planner_default_spec(CivilDate { y: 2027, m: 1, d: 1 });
+        spec.months = 1;
+        let plan = planner_plan(&spec, 1860, 2480, store_dpi()).expect("a plan");
+        let mut nb = NotebookInfo::default();
+        assert!(planner_create(&plan, "Planner 2027", "", false, &mut nb).is_ok());
+        let (mut w, mut h) = (0, 0);
+        crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        let mut a = bare_app(1860, 2480);
+        settings_default(&mut a.settings);
+        a.scr = ScreenId::Editor;
+        nav_init(&mut ed(&mut a).nav);
+        editor_open_notebook(&mut a, nb.id.as_str());
+        assert!(ed_ref(&a).open);
+        (root, a, plan)
+    }
+
+    #[cfg(feature = "sim")]
+    fn day_index(plan: &PlannerPlan, d: u8) -> i32 {
+        plan.pages.iter().position(|p| p.kind == 4 && p.date == Some(CivilDate { y: 2027, m: 1, d })).unwrap() as i32
+    }
+
+    // A stroke along the date heading's row of a planner day page, with the pen or with the eraser end.
+    #[cfg(feature = "sim")]
+    fn heading_stroke(a: &mut App, eraser: bool, t: u32) {
+        let ev = |type_, x: f32, t_ms| InEvent { type_, x, y: 225.0, pressure: 0.6, eraser, t_ms, ..Default::default() };
+        editor_event(a, &ev(InType::PenDown, 200.0, t));
+        for i in 1..=40 {
+            editor_event(a, &ev(InType::PenMove, 200.0 + i as f32 * 25.0, t + i * 12));
+        }
+        editor_event(a, &ev(InType::PenUp, 1200.0, t + 500));
+    }
+
+    // The paper cache with real drawing (integration, #493): two planner day pages share one paper value and differ in
+    // their chunk (their dates). On the second, a stroke over the date heading is erased: what the eraser restores
+    // toward (s.paper) and what the screen then shows in the heading's row are the second page's own paper, never the
+    // first page's (whose date differs there).
+    #[cfg(feature = "sim")]
+    #[test]
+    fn erasing_on_the_second_of_two_day_pages_restores_its_own_paper() {
+        let (root, mut a, plan) = open_planner("erase");
+        let (d1, d2) = (day_index(&plan, 6), day_index(&plan, 7));
+        assert!(go_to_page(&mut a, d1));
+        compose_all(&mut a, RefreshMode::Full);
+        heading_stroke(&mut a, false, now_ms());
+        assert!(page_paper(ed(&mut a), 300.0)); // (s.paper made for the first day page)
+        let first = ed_ref(&a).open_page().unwrap().paper;
+        assert!(go_to_page(&mut a, d2));
+        assert_eq!(ed_ref(&a).open_page().unwrap().paper, first, "one value for both");
+        compose_all(&mut a, RefreshMode::Full);
+        let t = now_ms().wrapping_add(2000);
+        heading_stroke(&mut a, false, t);
+        assert!(!ed_ref(&a).open_page().unwrap().strokes.is_empty(), "the pen wrote on the heading");
+        heading_stroke(&mut a, true, t.wrapping_add(2000));
+        compose_all(&mut a, RefreshMode::Full);
+        let render = |a: &App, index: i32| -> Vec<u8> {
+            let s = ed_ref(a);
+            let mut p = None;
+            assert_eq!(s.load_page(index, &mut p), 0);
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, 1860, 2480), 0);
+            page_paper_render(&mut c, p.as_deref().unwrap(), Rect::new(0, 0, 1860, 2480), 300.0);
+            c.px
+        };
+        let (own, other) = (render(&a, d2), render(&a, d1));
+        // the heading's row, left of the tabs and the panel
+        let row = Rect::new(60, 160, 1300, 130);
+        let cut = |px: &[u8], stride: i32| -> Vec<u8> {
+            (row.y..row.y + row.h).flat_map(|y| px[(y * stride + row.x) as usize..(y * stride + row.x + row.w) as usize].to_vec()).collect()
+        };
+        assert!(cut(&own, 1860) != cut(&other, 1860), "the two dates draw differently there");
+        assert!(cut(&a.screen.px, a.screen.stride) == cut(&own, 1860), "the erased heading shows the second page's paper");
+        // what a precise eraser or white ink restores toward (s.paper, made at their pen-down): this page's paper,
+        // though the first day page's was made last for the same value
+        assert!(page_paper(ed(&mut a), 300.0));
+        let s = ed_ref(&a);
+        assert_eq!(s.paper_lk, lyt_page_key(s.open_page().unwrap()));
+        let paper = s.paper.px.as_ref().expect("the paper the eraser restores toward");
+        assert!(cut(paper, s.paper.stride) == cut(&own, 1860), "s.paper is the second page's own paper");
+        editor_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // All pages with this layout on a real planner (integration, #493): from a day page, with two other day pages
+    // visited (held in memory), every day page takes the new layout in memory and on disk, keeping its date; read back
+    // from disk they draw it; planner_relink gave the day pages their new layout's links and left every other page's
+    // links as they were; the editor holds the links doclinks.ini now has.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn all_pages_on_a_planner_relink_only_the_changed_pages() {
+        let (root, mut a, plan) = open_planner("all");
+        let days: Vec<i32> = (1..=31).map(|d| day_index(&plan, d)).collect();
+        assert!(go_to_page(&mut a, days[1]));
+        assert!(go_to_page(&mut a, days[2]));
+        assert!(go_to_page(&mut a, days[0]));
+        let nb = ed_ref(&a).nb.clone();
+        let before = doclinks_load(nb.id.as_str());
+        let mut new = lyt_preset("planner-day").unwrap();
+        let heading = lyt_leaves(&new).into_iter().find(|&id| new.node(id).is_some_and(|n| n.word == "heading")).unwrap();
+        assert!(lyt_set_block(&mut new, heading, "blank"));
+        apply_layout(&mut a, &new, None, true);
+        let id = paper_layout_id(ed_ref(&a).open_page().unwrap().paper);
+        let want = paper_layout(LYT_ROLE_FIXED, id);
+        assert_eq!(a.toast.as_str(), "Changed 31 pages");
+        let held = |a: &App, pid: u32| a.ed.as_deref().unwrap().hist.iter().find(|h| h.page_id == pid).and_then(|h| h.page.as_deref()).map(|p| (p.paper, lyt_page_key(p)));
+        for &i in &days[1..3] {
+            let pid = nb.page_ids[i as usize];
+            assert_eq!(held(&a, pid).map(|h| h.0), Some(want), "page {} in memory", i + 1);
+        }
+        let key = lyt_key(&new);
+        for (n, &i) in days.iter().enumerate() {
+            assert_eq!(store_page_paper(&nb, i), want, "page {} on disk", i + 1);
+            let mut p = None;
+            assert_eq!(store_load_page(&nb, i, 1860, 2480, &mut p), 0);
+            let (doc, vars) = lyt_of_page(p.as_deref().unwrap()).expect("it draws a layout");
+            assert_eq!(lyt_key(&doc), key);
+            assert_eq!(vars.date(), Some(CivilDate { y: 2027, m: 1, d: n as u8 + 1 }), "its date kept");
+            if n < 3 {
+                let pid = nb.page_ids[i as usize];
+                assert_eq!(held(&a, pid).map(|h| h.1), Some(lyt_page_key(p.as_deref().unwrap())), "memory and disk are one page");
+            }
+        }
+        let after = doclinks_load(nb.id.as_str());
+        let day_pids: Vec<u32> = days.iter().map(|&i| nb.page_ids[i as usize]).collect();
+        let others = |dl: &DocLinks| -> Vec<DocLink> { dl.links.iter().filter(|l| !day_pids.contains(&l.pid)).cloned().collect() };
+        assert!(!others(&before).is_empty() && others(&before) == others(&after), "every other page's links as they were");
+        let vars = plan.pages[days[3] as usize].vars.clone();
+        let slots = lyt_links(&new, &vars, 1860, 2480, store_dpi());
+        let mut lost = 0;
+        for &pid in &day_pids {
+            let was = doclinks_of(&before, pid).len();
+            let now = doclinks_of(&after, pid);
+            assert!(now.len() < was && now.iter().all(|l| slots.iter().any(|s| s.rect == l.area())));
+            lost += was - now.len();
+        }
+        // each day page loses its heading's links: two arrows and its week, less the arrows off the span (to
+        // 2026-12-31 and 2027-02-01)
+        assert_eq!(lost, 31 * 3 - 2);
+        assert_eq!(ed_ref(&a).dl.links, after.links, "the editor holds the links doclinks.ini has");
+        editor_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     // The Paper sheet's tiles, in their order: (hit id, its arg, its rect).
@@ -25540,8 +25691,9 @@ mod layout_host_tests {
         let mut out = String::new();
         editor_probe(&mut a, "modal", &mut out, 64);
         assert_eq!(out, "layout");
-        // the pen across the page under it: no stroke
-        let t = now_ms();
+        // the pen across the page under it: no stroke (its time well before the taps that follow: a finger within
+        // PEN_HAND_MS of the pen is the hand that holds it)
+        let t = now_ms().wrapping_sub(5000);
         let pen = |type_, x: f32, t_ms| InEvent { type_, x, y: 1200.0, pressure: 0.5, t_ms, ..Default::default() };
         editor_event(&mut a, &pen(InType::PenDown, 600.0, t));
         for i in 1..20 {

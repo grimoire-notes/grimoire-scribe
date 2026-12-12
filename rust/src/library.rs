@@ -18424,7 +18424,8 @@ mod layout_host_tests {
     fn tap_named(a: &mut App, name: &str) {
         let (x, y) = library_control_point(a, name).unwrap_or_else(|| panic!("no {name}"));
         let t = now_ms();
-        library_event(a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t, value: 1, ..Default::default() });
+        // (a finger's tap: no TOUCH_F_BROAD, which the builder takes for a palm)
+        library_event(a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t, ..Default::default() });
         library_event(a, &InEvent { type_: InType::TouchUp, x, y, t_ms: t + 60, ..Default::default() });
     }
 

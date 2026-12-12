@@ -102,7 +102,7 @@ time at N ms in place of the host's time since it started, as on a machine up th
 anywhere from 0 to 4294967295, the range of app time, which wraps to 0 after it, as the Kindle's does
 after 49.7 days awake (tests/scenarios/z_kit_input_app_wrap.qs crosses the wrap mid-scenario).
 
-Four more:
+Five more:
 
 - `GRIMOIRE_LANG=es` (or `en`, or a locale name such as `es_MX.UTF-8`) picks the language that
   Settings > Language's Automatic stands for, ranking above `LC_ALL`, `LC_MESSAGES` and `LANG`.
@@ -117,6 +117,9 @@ Four more:
   line comes before the runner's `expect:` summary). It hears only of texts cut short: an overlap, or a
   control drawn off the screen, is a scenario's to check with the probes of rects (`editor.panel_rect`,
   `editor.at.NAME`, `library.ui_at.X.Y`).
+- `GRIMOIRE_SIM_TODAY=YYYY-MM-DD` (simulator and headless runner only, 2.5) is the date `calendar_today` gives:
+  the New planner sheet's first month, and the page a planner opens on (tests/scenarios/z_planner_*.qs set
+  2027-01-06). Without it, the machine's local date.
 - `GRIMOIRE_HOST=koreader` starts it as KOReader's Grimoire plugin does (on the Kindle,
   `app/grimoire.sh --hosted koreader` sets it): the Library's Exit reads Back to KOReader, and
   sleep mode 2 shows the page.
@@ -658,7 +661,7 @@ shows what the app holds.
 | `editor.stroke_start` | where the open page's newest stroke starts, in page px rounded, `x y`; empty with no stroke |
 | `editor.stroke_points` | sample count of the newest stored stroke, zero with no stroke |
 | `editor.stroke_tip` | the newest stroke's tip variant (src/brush.h: 0 its tool's first tip, 1 the vertical highlighter and the marker's and the Ink pen's real ink (2.4); a turned lasso selection's, 2.4: 2 the horizontal highlighter, 1 to 3 the fountain pen's nib turned, mirrored, or both, 1 the calligraphy pen leaning left, docs/FORMAT.md Tip variants); empty with no stroke |
-| `editor.modal` | what is in front of the page: `none`, `sticker-name` (Save sticker's naming keyboard, over a selection or the pixel editor, 2.4: `editor.keyboard` its title, `editor.text` and `editor.caret` what it holds, `tap panel stickername.key.K` its key K, `done`, `cancel`, `del`, `shift` or a character), `add-pad` (the toolbar's count pad), `find` (the Find sheet), `card` (the long-press card, or Rename's keyboard over it), `linkto` (Link to..., or New page...'s keyboard over it), `links` (the Links bar), `tools` (the tool picker), `paper` (Paper for this page), `music` (Custom music), `display` (the Display sheet), `templates` (the Templates or Photos sheet), `stickers` (the Stickers sheet, 2.4), `pixel` (the pixel editor, 2.4), `files` (the picture pick its From a file... tile opens, 2.2), `saved-name` (Save pen's or Rename's keyboard over the tool picker, 2.4) or `pages` (the Pages view) |
+| `editor.modal` | what is in front of the page: `none`, `sticker-name` (Save sticker's naming keyboard, over a selection or the pixel editor, 2.4: `editor.keyboard` its title, `editor.text` and `editor.caret` what it holds, `tap panel stickername.key.K` its key K, `done`, `cancel`, `del`, `shift` or a character), `add-pad` (the toolbar's count pad), `find` (the Find sheet), `card` (the long-press card, or Rename's keyboard over it), `linkto` (Link to..., or New page...'s keyboard over it), `links` (the Links bar), `tools` (the tool picker), `paper` (Paper for this page), `music` (Custom music), `display` (the Display sheet), `templates` (the Templates or Photos sheet), `stickers` (the Stickers sheet, 2.4), `pixel` (the pixel editor, 2.4), `files` (the picture pick its From a file... tile opens, 2.2), `saved-name` (Save pen's or Rename's keyboard over the tool picker, 2.4), `layout` (the Custom layout sheet, 2.5) or `pages` (the Pages view) |
 | `editor.layers` | whether the screen is what its layers make of it: `ok`, or `X Y`, the first pixel that differs from the screen composed again whole (the page, the panel and then each menu that is up in its order) by more than 64 gray levels (the edges of a frame drawn again over itself differ by a little). A panel drawn over a sheet, the Find sheet's keyboard or the Links bar shows here. The check leaves the screen as it composed it, so it says what was wrong once |
 | `editor.wear` | the DU wear not cleaned yet (display.rs `DuWear`, issue #11): the screen area fast refreshes turned back to paper (the erasers, a dragged selection), in thousandths of the screen, with ` owed` while a toolbar drag owes a clean; past 250 the next pause cleans it with one `clean` refresh, then `0` |
 | `editor.panel_at.X.Y` | the name of the panel's button at screen point (X, Y) (the panel's names, above; between two buttons or in the frame's margin beside one, the nearest, as a finger there takes it), empty for none (a greyed-out button), after settling a stale panel as a tap would: the way to check what a raw coordinate hits. Empty while no notebook is open |
@@ -751,7 +754,12 @@ shows what the app holds.
 | `editor.link.N.area` | the open page's link N's area (links.ini's `area.` line), `x y w h` in page px; empty for a link without one (a beta.5 link not migrated yet, or a dormant one) and past the last |
 | `editor.migrate_left` | how many pages of the open notebook have a link without an area and have not been tried this session: the idle ticks migrate one a tick (a page is tried once, at its first read or by the idle ticks) |
 | `editor.links_dirty` | `1` while migrated link areas wait to be written to links.ini (after a 2 s pause, or 2 s after a failed write), else `0` |
-| `editor.paper` | the page's paper as its number in src/paper.h (1 medium rule, 2 wide rule, 3 sheet music, 6 medium rule without a margin, 8 grand staff...), `custom` for a Custom music layout, `none` with no notebook open |
+| `editor.paper` | the page's paper as its number in src/paper.h (1 medium rule, 2 wide rule, 3 sheet music, 6 medium rule without a margin, 8 grand staff...), `custom` for a Custom music layout, `layout` for a Custom layout (2.5), `none` with no notebook open |
+| `editor.layout`, `library.layout` | Custom layouts (2.5, issue #493; docs/DESIGN.md, Custom layouts and planners): the recipe of the Custom layout sheet's layout while it is open, else of the page's layout (editor) or New notebook's choice (library); empty for none. A recipe is one line: `down[heading 14mm \| checklist *1]`, a block's word (a paper's `paper:<kind>`), a container's word with its kids in brackets, `repeat(7 day)[...]` for a repeat, each kid's size after it (` 14mm`, ` *3`, nothing for the block's minimum) |
+| `editor.layout_<key>`, `library.layout_<key>` | the open Custom layout sheet's state: `sel` (the selected region's number in reading order, 0 for none; a container as `across:2-3`), `tab` (`block`, `region`, `page`), `name`, `dirty` (`1` with changes), `cramped` (regions under their block's minimum), `keyboard` (`1` while its keyboard is up), `text` (what the keyboard holds), `asking` (`0`, `discard`, `apply`, `delete` or `save`), `undo` and `redo` (steps), `mode` (`wide` or `stacked`), `hits` (the sheet's registered hits), `sub` (`start`, `paper`, ... while a sub-picker is up, else empty), `page`, `newer` (`1` for a layout made by a newer Grimoire) |
+| `editor.paper_lk` | the open page's layout key the paper cache was drawn for (`lyt_page_key`: 0 for a page on no layout) |
+| `editor.doclinks`, `editor.doclink.N` | the open page's document links and all of the notebook's, `page notebook` (`17 8501` on a planner's day page); link N of the page (from 1), `p<target page number> x y w h`, empty past the last |
+| `library.planner`, `library.planner_<key>` | the New planner sheet: its summary, `<start> <months> <mon\|sun> <kinds on> <pages> <links>` (`2027-01 12 mon index,year,month,week,day,notes 433 8501`), or the refusal's reason; `making` (`1` while the planner is written), `error`, `chooser`, `choices`, `name` |
 | `editor.panel` | `expanded` or `collapsed` |
 | `editor.widgets` | the open widget frames: their count, then their ids (`0`, or `1 com.example.timer`) |
 | `editor.widgets.open` | `1` while the Widgets popup is up, else `0` |
@@ -764,7 +772,7 @@ shows what the app holds.
 | `editor.hold_eraser` | `1` while a controller's Erase while held is down (from its press to its release), else `0` |
 | `editor.music` | the Custom music layout on the Custom music sheet while it is open, else the page's if its paper is custom, else empty: the systems per page, a colon, then the parts top to bottom (`treble`, `bass`, `alto`, `tenor`, `drums`, `plain`, `tab4` to `tab7`, `lyrics`), e.g. `4: treble tab6 bass` |
 | `editor.music_max` | while the editor's Custom music sheet is open, the most systems its layout fits on the page it is for (that page's height), else empty |
-| `library.sheet` | what is open over the cards: `none`, `new` (New notebook), `settings`, `more` (a notebook's menu), `folder-more` (a folder's menu), `move` (Move to), `delete`, `keyboard`, `display`, `music`, `koreader`, `language` (Settings > Language's list), `shortcuts` (Settings > Shortcuts), `buttons` (its Buttons sheet), `pair-menu` (Settings > Pair, 2.0.0-beta.2), `pair` (its Pair a controller... sheet), `wifi` (Settings > Wi-Fi, 2.1.0-beta.2), `updates`, `gestures`, `about` (What's new, Rust only), `font` (Settings > Font, Classic only: 2.1), `merge` (a folder moved or renamed onto a name that is there: 2.1; hits `merge.into`, `merge.both`, Cancel is `done`), `files-more` (the Files card's menu, 2.2), `ink-edges` and `gray-ink` (Settings > Pen's Ink edges and Gray ink lists, 2.3 and 2.4) or `exit` (Exit Grimoire?, Esc at the top level: 2.0.0-beta.2) |
+| `library.sheet` | what is open over the cards: `none`, `new` (New notebook), `settings`, `more` (a notebook's menu), `folder-more` (a folder's menu), `move` (Move to), `delete`, `keyboard`, `display`, `music`, `koreader`, `language` (Settings > Language's list), `shortcuts` (Settings > Shortcuts), `buttons` (its Buttons sheet), `pair-menu` (Settings > Pair, 2.0.0-beta.2), `pair` (its Pair a controller... sheet), `wifi` (Settings > Wi-Fi, 2.1.0-beta.2), `updates`, `gestures`, `about` (What's new, Rust only), `font` (Settings > Font, Classic only: 2.1), `merge` (a folder moved or renamed onto a name that is there: 2.1; hits `merge.into`, `merge.both`, Cancel is `done`), `files-more` (the Files card's menu, 2.2), `ink-edges` and `gray-ink` (Settings > Pen's Ink edges and Gray ink lists, 2.3 and 2.4), `layout` (the Custom layout sheet over New notebook, 2.5), `planner` (the New planner sheet, 2.5) or `exit` (Exit Grimoire?, Esc at the top level: 2.0.0-beta.2) |
 | `library.device.name` | the device's name Settings > System > About shows as its title: the Kindle's model on the Kindle; elsewhere the platform's own device name (`sys_device_name`, rust/PORTING.md) as it is, when that is neither empty nor Kindle (`GRIMOIRE_SIM_DEVICE_NAME` in the simulator); else This computer, in the language in use. It answers on any screen, with the name About would show (issue #275) |
 | `templates.count`, `templates.ready` | the Templates (or Photos) sheet in front, over New notebook or the page: how many templates it offers, and how many of those have their previews; `templates.page`, `templates.pages` its pages of tiles (from 1), `templates.selected` the selected tile's name, `templates.names` the tiles' names in order joined by `\|`, `templates.copying` `1` while its From a file... tile waits for a copy (2.2), all empty while it is closed. `tap library templates.from_file` (over New notebook) and `tap panel templates.from_file` (over the page) tap that tile, `templates.from_notebook` the From a notebook... tile of either host's Templates sheet (2.2, #195), `templates.back` its Back. Over New notebook that tile's pick of a notebook and page is `library.picker` (`1` while it is up), tapped as `tap library elsewhere.book.ID`, `tap library elsewhere.page.N`, `elsewhere.back`, ... (the editor's names, under `library.`) Over the page the picture pick it opens is the editor's: its `files.*` keys and taps are the Library's, asked as `tap panel files.item.NAME` and so on |
 | `stickers.count`, `stickers.sheet` | the sticker library (2.4, issue #403; docs/FORMAT.md Stickers): `stickers.count` how many stickers `grimoire/stickers` lists now (any screen); `stickers.sheet` `1` while the editor's Stickers sheet is open, else `0`; while it is open `stickers.names` its tiles' names in order (newest first) joined by `\|`, `stickers.ready` how many tiles of the page shown have their previews (drawn, too large to draw, or crossed out), `stickers.failed` how many tiles are crossed out (a sticker that does not read), `stickers.page`, `stickers.pages` its pages of tiles (from 1), `stickers.title` its header (`Stickers (3)`, `Stickers` with none), `stickers.edit` `1` in Edit, `stickers.chosen` the names chosen in Edit (in the list's order, joined by `\|`), `stickers.asking` `1` while the question before more than one is deleted is up, `stickers.keyboard` `1` while Rename's keyboard is and `stickers.text` what it holds, all empty while it is closed. `tap panel select.save-sticker` taps Select mode's Save sticker, `tap panel picker.stickers` the tool picker's Stickers, `tap panel stickers.tile.N` the list's N-th tile (from 0, while its page is shown: in Edit it chooses it or lets it go), `stickers.prev`, `stickers.next`, `stickers.cancel`, `stickers.edit` (Edit, or Done in Edit), `stickers.pixel` (New pixel art, in the header while not in Edit: it opens the pixel editor), `stickers.rename`, `stickers.delete`, `stickers.ask.delete` and `stickers.ask.keep` the sheet's buttons, `stickers.kb.KEY` a key of Rename's keyboard (`done`, `del`, `cancel`, `shift`, or a character). `waitfor stickers.ready is N` waits for the previews, drawn one a tick; the question answers no tap that came down less than 450 ms after it was shown (`wait 600` first) |
@@ -850,7 +858,7 @@ shows what the app holds.
 | `library.text` | the keyboard's text while it is open |
 | `library.caret` | the same with its caret drawn in as `\|` and a selection in `[` `]` (`ab\|cd`, `a[bc\|]d`), empty while no keyboard is open (2.1.0-beta.2) |
 | `library.landscape` | `1` while New notebook's Landscape is on (the notebook it makes is wider than tall, the screen turned: 2480x1860 on an 1860x2480 Kindle, #357), else `0`; off each time the sheet opens. `tap library new.landscape` turns it |
-| `library.paper` | the paper picked in New notebook, numbered as for `editor.paper`; `notebook` after a page picked with From a notebook... (2.2, #195), as `template` after a template picture |
+| `library.paper` | the paper picked in New notebook, numbered as for `editor.paper` (`layout` for a Custom layout, 2.5); `notebook` after a page picked with From a notebook... (2.2, #195), as `template` after a template picture |
 | `library.music` | as `editor.music`, for New notebook's Custom music sheet and its picked paper |
 | `display.ink` | `1` while a pen stroke is marked live ink (`display_live_ink`), else `0` |
 | `display.ink_frames` | fast refreshes submitted while a stroke was still active; used to check input backlogs |
@@ -984,6 +992,40 @@ that entry's links on the page (`editor.link_card.links`; no Redraw for two or m
 hold it on the page."), above the bar in the chip's column (`linkcard_place_above`), the bar staying under it; while
 the bar looks at another page it first looks at its own again (`editor.bar.peek is 0`), the borders coming with the
 page area's GL16 rather than DU strips.
+
+### Custom layouts and planners (2.5, issue #493)
+
+The Custom layout sheet's controls are named for `pentap panel NAME` and `tap panel NAME` in the editor, and for `tap
+library NAME` over New notebook (`editor.at.NAME`, `library.ui_at.X.Y` give where they are). The paper pickers' tile is
+`paper.layout` (`paper.custom` stays Custom music). In the sheet:
+
+- `layout.done` (Use layout), `layout.cancel`, `layout.start` (Start from...), `layout.planner` (Planner..., New
+  notebook only), `layout.save`, `layout.name` (the name field: its keyboard), `layout.preview`.
+- The verbs: `layout.split.down`, `layout.split.across`, `layout.merge`, `layout.remove`, `layout.parent`,
+  `layout.undo`, `layout.redo`.
+- Regions and dividers, by geometry: `layout.region.N` (the middle of the Nth region in reading order, from 1) and
+  `layout.divider.N` (the Nth divider's middle). A pen line across the preview splits a region there (`pen line`).
+- The inspector: `layout.tab.block|region|page`, `layout.insp.prev|next` (its pages), `layout.block.<word>` (the
+  chooser), `layout.graft` (Layout...), `layout.param.<key>` (a switch or a text field), `layout.param.<key>.less|more`
+  (a stepper), `layout.param.<key>.<value>` (a choice), `layout.size.share|fixed|less|more`, and in the paper grid
+  `layout.paper.<kind>`, `layout.paper.prev|next|back|custom`.
+- Start from...: `layout.sub.presets|mine|prev|next|back`, `layout.preset.<id>` (`daily`, `week`, `planner-day`...),
+  `layout.mine.N` (My layouts by name, from 1), and in its Edit mode `layout.sub.edit|rename|delete`.
+- Questions: `layout.ask.yes|no`, `layout.apply.page|all` (This page or All %d pages with this layout),
+  `layout.save.over|new` (Save or Save as new...), `layout.startover` (on a layout made by a newer Grimoire).
+- The keyboard: `layout.key.<k>` (a character), `layout.key.done|cancel|bksp|shift|space`, and over a heading's text
+  the token chips `layout.token.<k>`.
+
+A question takes no tap that came down before it was shown, nor one under 450 ms after (`app_asked_seen`): a script
+waits 600 ms after the tap that opens one. A finger within 700 ms of the pen is the writing hand's, and is ignored.
+
+The New planner sheet (`tap library add`, `tap library add.new-planner`, or `layout.planner` in the builder from New
+notebook): `planner.create`, `planner.cancel`, `planner.start.prev|next`, `planner.months.less|more`,
+`planner.week.mon|sun`, `planner.kind.<word>` (the switch of index, year, month, week, day or notes),
+`planner.kind.<word>.layout` (its layout chooser), `planner.choice.N` (a row of the chooser),
+`planner.notes.less|more`. A planner's tabs are document links: `editor.doclink.N` gives each one's target and area
+for a finger `tap` (on 1860 x 2480 the tab column is x 1659 to 1801 from y 142, 163 px a tab; the floating panel's
+default place covers it, so z_planner_2_tabs moves the panel with `# settings: panel_x=20`).
 
 ## Languages in tests
 
