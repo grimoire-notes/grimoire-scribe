@@ -703,6 +703,8 @@ fn step(x: &mut Index) -> bool {
             let cur = x.files.binary_search_by(|f| f.rel.as_str().cmp(&rel)).ok();
             let st = roam_abs_of(&rel).and_then(|a| stat_of(&a));
             match st {
+                // (gone since the listing: nothing to say)
+                None if roam_abs_of(&rel).is_some_and(|a| std::fs::symlink_metadata(a).is_err()) => {}
                 None => skip(&mut p.skipped, RoamSkip::NotRegular, &rel),
                 Some((_, size, _)) if size as usize > TEXT_MAX => skip(&mut p.skipped, RoamSkip::TooBig, &rel),
                 Some((stamp, _, _)) if cur.is_some_and(|i| x.files[i].stamp == stamp) => {
