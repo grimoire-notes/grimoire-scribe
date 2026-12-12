@@ -750,8 +750,10 @@ fn lib_read(path: &str) -> Result<LytDoc, LytErr> {
 /// why. The name is the file's without ".layout"; sorted by name, case ignored.
 pub fn lyt_library_list() -> Vec<LytEntry> {
     let dir = lyt_library_dir();
-    let mut files = lib_files(&dir);
-    files.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+    // (sorted as "name in lower case NUL name": by name, case ignored, then as written; a file name holds no NUL)
+    let mut keyed: Vec<String> = lib_files(&dir).into_iter().map(|f| format!("{}\0{f}", f.to_lowercase())).collect();
+    keyed.sort();
+    let files = keyed.into_iter().filter_map(|k| k.split_once('\0').map(|(_, f)| f.to_string()));
     let mut out = Vec::new();
     for f in files {
         if out.len() >= LYT_LIBRARY_MAX {

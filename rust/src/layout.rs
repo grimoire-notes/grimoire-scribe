@@ -878,7 +878,7 @@ pub fn lyt_parse(text: &[u8]) -> Result<LytDoc, LytErr> {
     for (id, n) in nodes {
         let Some(word) = n.word else { return Err(LytErr::Node(id)) };
         let mut params = n.params;
-        params.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        lyt_sort_by(&mut params, |a, b| a.0 < b.0);
         out.push(LytNode { id, word, kids: n.kids.unwrap_or_default(), sizes: n.sizes.unwrap_or_default(), params });
     }
     let mut hv = Vec::new();
@@ -1013,7 +1013,7 @@ pub fn lyt_write(doc: &LytDoc) -> String {
     let root = doc.root.to_string();
     let mut head: Vec<(&str, &str)> = doc.head.iter().filter(|(k, _)| k != "root").map(|(k, v)| (k.as_str(), v.as_str())).collect();
     head.push(("root", &root));
-    head.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    lyt_sort_by(&mut head, |a, b| a.0 < b.0);
     for (k, v) in head {
         out.push_str(k);
         out.push('=');
@@ -1021,7 +1021,7 @@ pub fn lyt_write(doc: &LytDoc) -> String {
         out.push('\n');
     }
     let mut nodes: Vec<&LytNode> = doc.nodes.iter().collect();
-    nodes.sort_by_key(|n| n.id);
+    lyt_sort_by(&mut nodes, |a, b| a.id < b.id);
     for n in nodes {
         out.push_str(&format!("n.{}={}\n", n.id, n.word));
         let kids = join_ids(&n.kids);
@@ -1033,7 +1033,7 @@ pub fn lyt_write(doc: &LytDoc) -> String {
         if !n.sizes.is_empty() {
             keys.push(("sizes", &sizes));
         }
-        keys.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        lyt_sort_by(&mut keys, |a, b| a.0 < b.0);
         for (k, v) in keys {
             out.push_str(&format!("n.{}.{}={}\n", n.id, k, v));
         }
@@ -1153,9 +1153,22 @@ pub fn lyt_vars_parse(text: &[u8]) -> Option<LytVars> {
     Some(v)
 }
 
+/// A stable insertion sort, `less` the strict order. The layout's lists are short and mostly sorted already (a head's
+/// keys, a node's params, a split's kids, the bindings), and this loop costs the Kindle binary a few hundred bytes a
+/// use where the standard library's stable sort costs several KB for every closure it is given.
+pub fn lyt_sort_by<T>(v: &mut [T], mut less: impl FnMut(&T, &T) -> bool) {
+    for i in 1..v.len() {
+        let mut j = i;
+        while j > 0 && less(&v[j], &v[j - 1]) {
+            v.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+}
+
 pub fn lyt_vars_write(v: &LytVars) -> String {
     let mut p: Vec<&(String, String)> = v.pairs.iter().collect();
-    p.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    lyt_sort_by(&mut p, |a, b| a.0 < b.0);
     let mut out = String::new();
     for (k, val) in p {
         out.push_str(k);
@@ -1382,7 +1395,7 @@ fn remove_subtree(doc: &mut LytDoc, node: u16) {
     doc.nodes.retain(|n| !ids.contains(&n.id));
 }
 fn sort_nodes(doc: &mut LytDoc) {
-    doc.nodes.sort_by_key(|n| n.id);
+    lyt_sort_by(&mut doc.nodes, |a, b| a.id < b.id);
 }
 // Copies src's subtree at `from` into doc under ids free there (the copy's root under `root_id` when given, which
 // must be free), lowest first; its root's id, or None when the ids run out.
@@ -1713,7 +1726,8 @@ fn largest_remainder(total: i64, weights: &[i64]) -> Vec<i64> {
         given += out[i];
         rem.push((p % sum, i));
     }
-    rem.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    // (largest remainder first; equal ones in order, as they were pushed)
+    lyt_sort_by(&mut rem, |a, b| a.0 > b.0);
     for &(_, i) in rem.iter().take((total - given).max(0) as usize) {
         out[i] += 1;
     }
