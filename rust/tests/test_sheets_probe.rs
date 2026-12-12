@@ -183,7 +183,8 @@ fn labels(p: &mut Probe) {
             for k in 0..6 {
                 let tr_ = Rect { x: 200, y: 20, w: g[k].tw, h: g[k].th };
                 for i in 0..PAPER_SHEET_TILES {
-                    let label = if i < PICKER_PAPERS { paper_label(paper_at(i)) } else { tr("Custom music...") };
+                    // (Custom layout (#493): its tile before Custom music's)
+                    let label = if i < PICKER_PAPERS { paper_label(paper_at(i)) } else if i == PICKER_PAPERS { tr("Custom layout...") } else { tr("Custom music...") };
                     for sel in 0..2 {
                         let all = Rect { x: 0, y: 0, w: c.w, h: c.h };
                         canvas_fill(&mut c, all, 255);
@@ -1195,6 +1196,8 @@ fn penset_events(p: &mut Probe) {
 // (#337: the sheets start under the status bar, never over its items: the Paper sheet's landscape grid, Custom
 // music's landscape place and the sheets over New notebook's card, which starts lower. Their lines were recorded
 // from this build, in sheets_probe_c.txt and sheets_probe_rust_templates.txt.)
+// (Custom layout, #493: every labels line again, from this build on aarch64 macOS: the pickers' 18 tiles, Custom
+// layout... before Custom music..., the last two of the last row.)
 fn recorded(name: &str) -> String {
     let all = if cfg!(feature = "sim") && name == "penset events" {
         include_str!("fixtures/sheets_probe_c_tilt.txt")

@@ -10319,3 +10319,20 @@ msgstr "Usa letras y números"
 #: rust/src/layoutbuild.rs
 msgid "Saved to My layouts"
 msgstr "Guardado en Mis diseños"
+
+#. TRANSLATORS: the paper tile before Custom music..., here and in the editor's paper sheet (the same room:
+#. 192 px at 31 px in New notebook sideways, on one line or two): it opens the sheet that composes a page
+#. from regions (a paper, a heading, a checklist, a calendar...).
+#: rust/src/library.rs rust/src/editor.rs
+msgid "Custom layout..."
+msgstr "Diseño a medida..."
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines) after Use layout on the Custom
+#. layout sheet, when the owner chose to change every page that was on the same layout; %d is how many
+#. pages were changed (pages made by a newer version are left as they are and not counted).
+#: rust/src/editor.rs
+#, c-format
+msgid "Changed %d page"
+msgid_plural "Changed %d pages"
+msgstr[0] "Cambiada %d página"
+msgstr[1] "Cambiadas %d páginas"
