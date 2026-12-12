@@ -635,7 +635,9 @@ mod tests {
     // page to rename, and its link changes by a new one).
     #[test]
     fn a_link_to_a_note_opens_it_or_is_deleted() {
-        let root = std::env::temp_dir().join(format!("grimoire-card-note-{}", std::process::id()));
+        // (a name of its own for this run: the time, as this file names no process, test_sec_invariants.rs)
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("grimoire-card-note-{t}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("notes")).unwrap();
         assert_eq!(store_init(root.to_str().unwrap()), 0);
