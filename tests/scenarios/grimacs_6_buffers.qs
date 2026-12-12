@@ -2,7 +2,8 @@
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492): buffers. Eight files at most: a ninth kills the one shown least recently that is saved ("Killed
-# buffer %s to make room"); C-x b switches; C-x C-b lists them; C-x k kills one (default the one in front).
+# buffer %s to make room"); C-x b switches, and C-x C-b as it (no *Buffer List*: DESIGN 8's second cut); C-x k
+# kills one (default the one in front).
 wait 300
 action grimacs
 wait 300
@@ -121,18 +122,17 @@ expect grimacs.buffers is 8
 expect grimacs.echo is Killed buffer b2.md to make room
 expect grimacs.buffer.list not b2.md
 expect grimacs.buffer.list has b1.md
-# C-x C-b: *Buffer List*
+# C-x C-b: the C-x b minibuffer
 key 45 1
 keyup 45 1
 key 48 1
 keyup 48 1
 wait 200
-expect grimacs.buffer is *Buffer List*
-expect grimacs.line.0 has CRM Buffer
-expect grimacs.text has [[file:b1.md][b1.md]]
-key 16 0
-keyup 16 0
+expect grimacs.mini has Switch to buffer (default b1.md)
+key 34 1
+keyup 34 1
 wait 200
+expect grimacs.mini is
 expect grimacs.buffer is b9.md
 # C-x k with an empty answer: the buffer in front
 key 45 1
@@ -146,4 +146,4 @@ keyup 28 0
 wait 200
 expect grimacs.buffers is 7
 expect grimacs.buffer.list not b9.md
-expect grimacs.buffer is *Buffer List*
+expect grimacs.buffer not b9.md

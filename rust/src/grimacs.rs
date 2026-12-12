@@ -2088,16 +2088,16 @@ mod tests {
         let (mut a, _r) = front("mx", &[]);
         key(&mut a, 45, M);
         assert_eq!(probe(&mut a, "mini.count"), format!("1/{}", crate::grimacskeys::COMMANDS.len()));
-        typ(&mut a, "list-buf");
-        assert_eq!(probe(&mut a, "mini.row.1"), "list-buffers");
+        typ(&mut a, "view-echo");
+        assert_eq!(probe(&mut a, "mini.row.1"), "view-echo-area-messages");
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "mini"), "");
-        assert_eq!(probe(&mut a, "buffer"), "*Buffer List*");
+        assert_eq!(probe(&mut a, "buffer"), "*Messages*");
         key(&mut a, 45, M);
         typ(&mut a, "no-such-command");
         assert_eq!(probe(&mut a, "mini.count"), "0/0");
         key(&mut a, RET, 0);
-        assert_eq!(probe(&mut a, "buffer"), "*Buffer List*", "nothing to run");
+        assert_eq!(probe(&mut a, "buffer"), "*Messages*", "nothing to run");
         key(&mut a, 34, C);
         assert_eq!(probe(&mut a, "mini"), "");
     }
@@ -2271,7 +2271,8 @@ mod tests {
         assert_eq!(probe(&mut a, "file"), rel, "back to the buffer it came from");
     }
 
-    /// C-x C-b's list, q back from it; C-x k kills the buffer in front (never the three Grimacs starts with).
+    /// C-x C-b asks for a buffer as C-x b does (no *Buffer List*: DESIGN 8's second cut); C-x k kills the buffer
+    /// in front (never the three Grimacs starts with).
     #[test]
     fn the_buffer_list_and_killing_buffers() {
         let (mut a, _r) = front("list", &[("l1.md", "1\n"), ("l2.md", "2\n")]);
@@ -2279,9 +2280,8 @@ mod tests {
         find_file(&mut a, "l2.md");
         key(&mut a, 45, C);
         key(&mut a, 48, C);
-        assert_eq!(probe(&mut a, "buffer"), "*Buffer List*");
-        assert!(probe(&mut a, "text").contains("[[file:l1.md][l1.md]]"));
-        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "mini"), "Switch to buffer (default l1.md): ");
+        key(&mut a, 34, C);
         assert_eq!(probe(&mut a, "buffer"), "l2.md");
         key(&mut a, 45, C);
         typ(&mut a, "k");

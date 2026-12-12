@@ -66,7 +66,7 @@ The feather under the start screen's items says Grimoire's version.
 | `*scratch*` | text that is never saved | |
 | `*Messages*` | every echo of this run, the notes the index skipped and why (C-h e) | the buffer it came from |
 | a file's name | a note in Notes (`name<2>` for a second of the same name) | |
-| `*Buffer List*`, `*Bookmark List*` | C-x C-b, C-x r l: one line each, the file a link | the buffer it came from |
+| `*Bookmark List*` | C-x r l: one line each, the file a link | the buffer it came from |
 | `*org-roam*` | the node's backlinks (C-c n l, the header's Links; again goes back) | the buffer it came from |
 | `*Org Agenda*` | the agenda (the start screen's Open org-agenda, then `t`; M-x org-todo-list): the TODO list | the buffer it came from |
 
@@ -91,7 +91,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | M-x | execute-extended-command | the `M-x` chip |
 | C-x C-f | find-file (Notes only) | `C-x` chip, `C-f` |
 | C-x C-s, C-x s | save-buffer, save-some-buffers ("Saved %d buffers") | `C-x` chip |
-| C-x b, C-x C-b, C-x k | switch-to-buffer, list-buffers, kill-buffer (it saves first) | `C-x` chip |
+| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) | `C-x` chip |
 | C-x C-c | save every buffer and leave | `C-x` chip, Back |
 | C-/, C-_, C-x u | undo | `C-x` chip, `u` |
 | C-SPC, C-x h, C-x C-x | the mark: moves select; mark-whole-buffer; exchange-point-and-mark | `C-x` chip |

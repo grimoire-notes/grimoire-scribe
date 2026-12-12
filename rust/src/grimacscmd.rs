@@ -512,7 +512,7 @@ pub(crate) fn show(a: &mut App, i: usize) {
     }
 }
 
-/// A buffer of generated text (*org-roam*, *Org Agenda*, *Buffer List*, *Messages*) made or filled again
+/// A buffer of generated text (*org-roam*, *Org Agenda*, *Bookmark List*, *Messages*) made or filled again
 /// and shown; `q` goes back to the buffer it was opened from.
 pub(crate) fn special(a: &mut App, kind: Kind, name: &str, text: &str, d: Dialect) {
     let back = cur(a).name.clone();
@@ -1003,11 +1003,6 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             let p = cformat!(tr("Switch to buffer (default %s): "), def.as_str());
             open_mini(a, Ask::SwitchBuffer, &p, "", cands, false);
         }
-        Cmd::ListBuffers => {
-            let s = st(a);
-            let text = buffer_list_text(&s.bufs, s.cur);
-            special(a, Kind::BufferList, "*Buffer List*", &text, Dialect::Org);
-        }
         Cmd::KillBuffer => {
             let def = cur(a).name.clone();
             // (the default first, as RET with nothing typed takes the first row)
@@ -1381,20 +1376,6 @@ fn kill_buffer(a: &mut App, i: usize) {
     } else {
         g::redraw(a);
     }
-}
-
-/// *Buffer List*'s text (C-x C-b): a header, then one line per buffer, `CRM Buffer Size Mode File`, a file's a link.
-pub(crate) fn buffer_list_text(bufs: &[Buffer], cur: usize) -> String {
-    let mut out = String::from("CRM Buffer                Size  Mode          File\n");
-    for (i, b) in bufs.iter().enumerate() {
-        let c = if i == cur { '.' } else { ' ' };
-        let r = if b.kind != Kind::File || b.doc.readonly { '%' } else { ' ' };
-        let m = if b.dirty { '*' } else { ' ' };
-        let size = b.doc.buf.len();
-        let file = if b.kind == Kind::File { link_text(&LinkTo::File(b.rel.clone(), None), &b.rel, Dialect::Org) } else { String::new() };
-        out.push_str(&format!("{c}{r}{m} {:<20} {size:>6}  {:<13} {file}\n", b.name, g::mode_name(b)));
-    }
-    out
 }
 
 /// *Messages* (C-h e): this visit's echoes, then what the index left out, each with why.
@@ -2240,19 +2221,6 @@ mod tests {
         assert_eq!(search_offset(t, "*Two words"), Some(23));
         assert_eq!(search_offset(t, "*Three"), None);
         assert_eq!(search_offset(t, "here"), Some(t.find("Here").unwrap()));
-    }
-
-    // *Buffer List*: the header, the flags (current, read only, modified), and a file's link.
-    #[test]
-    fn the_buffer_list() {
-        let mut f = Buffer { name: "a.org".into(), rel: "a.org".into(), doc: TextDoc::new("hello", Dialect::Org, false), ..Default::default() };
-        f.dirty = true;
-        let bufs = vec![Buffer { name: "*dashboard*".into(), kind: Kind::Dashboard, ..Default::default() }, f];
-        let t = buffer_list_text(&bufs, 1);
-        let lines: Vec<&str> = t.lines().collect();
-        assert!(lines[0].starts_with("CRM Buffer"));
-        assert!(lines[1].starts_with(" %  *dashboard*"));
-        assert!(lines[2].starts_with(". * a.org") && lines[2].contains("     5  Org") && lines[2].ends_with("[[file:a.org][a.org]]"));
     }
 
     // Dates for the dailies, and names of the buffers.

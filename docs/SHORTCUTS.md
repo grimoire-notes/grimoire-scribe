@@ -714,7 +714,7 @@ command.
 | M-x | execute-extended-command: every command by name |
 | C-x C-f | find-file (inside Notes only) |
 | C-x C-s, C-x s | save-buffer, save-some-buffers |
-| C-x b, C-x C-b, C-x k | switch-to-buffer, list-buffers, kill-buffer (it saves first) |
+| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) |
 | C-x C-c | save every buffer and leave, as Back |
 | C-/, C-_, C-x u; Cmd+Shift+Z | undo; redo |
 | C-SPC, C-x h, C-x C-x | set-mark, mark-whole-buffer, exchange-point-and-mark |
