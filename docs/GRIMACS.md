@@ -32,8 +32,8 @@ matches after them, and e-ink rules first: no flash except on entering, `C-l`, a
 
 Opening Grimacs from the All apps page or the `grimacs` action shows the start screen. Buffers opened before stay
 in memory while Grimoire runs. Files still opens `.org` and `.md` notes in the plain text-note screen; Grimacs is
-the workspace for nodes, the text note the quick reader. The tile's icon is drawn at run time from the start
-screen's banner (its "G"): no new asset and no font change.
+the workspace for nodes, the text note the quick reader. The tile's icon, the Hungry Tome (a horned book opened like a mouth, one eye on its cover, its pages for
+teeth), is drawn at run time from a 24 x 24 grid in grimacsdash.rs: no new asset and no font change.
 
 Grimacs opens and writes files inside Notes only: every path it uses goes through one resolver (`roam_rel_ok`,
 `roam_resolve_rel`, `roam_abs_of` and `roam_autosave_of` in roam.rs), which refuses absolute paths, `~`, drives,
