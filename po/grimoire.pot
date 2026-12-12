@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 10:31-0600\n"
+"POT-Creation-Date: 2026-12-12 11:27-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3581,6 +3581,44 @@ msgid "%d package installed. Grimacs started in %s seconds."
 msgid_plural "%d packages installed. Grimacs started in %s seconds."
 msgstr[0] ""
 msgstr[1] ""
+
+#. TRANSLATORS: Grimacs's echo area when an evil mode key that changes text is typed in a buffer that
+#. cannot change (Emacs's words). One line of about 700 px at 44 px.
+#: rust/src/grimacsevil.rs
+msgid "Buffer is read-only"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when evil mode's / ? n N * # find nothing (vim's words): %s is what was
+#. searched for. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, c-format
+msgid "Pattern not found: %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when evil mode's :b names no buffer (vim's words): %s is what was
+#. typed. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, c-format
+msgid "No matching buffer for %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for an evil mode `:` command it does not have (vim's words): %s is what
+#. was typed. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, c-format
+msgid "Not an editor command: %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x evil-mode (vim's keys on, Emacs's words). One line of about 700 px
+#. at 44 px.
+#: rust/src/grimacsevil.rs
+msgid "Evil mode enabled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x evil-mode again (vim's keys off). One line of about 700 px at 44 px.
+#: rust/src/grimacsevil.rs
+msgid "Evil mode disabled"
+msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area for describe-key (C-h k): the first %s is the keys
 #. (C-x C-f), the second the command's name (find-file); keep both as they are. A line of about 1500 px at

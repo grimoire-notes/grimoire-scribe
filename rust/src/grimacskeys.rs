@@ -91,6 +91,7 @@ pub enum Cmd {
     Revert,
     Recover,
     Butterfly,
+    EvilMode,
 }
 
 /// Every key sequence Grimacs binds (DESIGN 1.13, 1.11's dailies), keys as Emacs writes them, space-separated.
@@ -167,6 +168,42 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("M-:", Cmd::Eval),
 ];
 
+/// Evil mode's leader (SPC in normal and visual state), as Doom Emacs binds it: looked up and listed by which-key as
+/// BINDINGS are.
+pub const LEADER: &[(&str, Cmd)] = &[
+    ("SPC f f", Cmd::FindFile),
+    ("SPC f s", Cmd::Save),
+    ("SPC f r", Cmd::Recentf),
+    ("SPC b b", Cmd::SwitchBuffer),
+    ("SPC b k", Cmd::KillBuffer),
+    ("SPC b s", Cmd::Save),
+    ("SPC .", Cmd::FindFile),
+    ("SPC ,", Cmd::SwitchBuffer),
+    ("SPC :", Cmd::Mx),
+    ("SPC h k", Cmd::DescribeKey),
+    ("SPC q q", Cmd::SaveKill),
+    ("SPC n r f", Cmd::NodeFind),
+    ("SPC n r i", Cmd::NodeInsert),
+    ("SPC n r r", Cmd::RoamBuffer),
+    ("SPC n r g", Cmd::Graph),
+    ("SPC n r d t", Cmd::DailyToday),
+    ("SPC n r d y", Cmd::DailyYesterday),
+    ("SPC n r d m", Cmd::DailyTomorrow),
+    ("SPC n r n", Cmd::Capture),
+    ("SPC n c", Cmd::ChordChart),
+    ("SPC t e", Cmd::EvilMode),
+    ("SPC d", Cmd::Dashboard),
+];
+
+/// The key sequences of a prefix's table: the leader's for `SPC ...`, else BINDINGS.
+fn table_of(seq: &str) -> &'static [(&'static str, Cmd)] {
+    if seq == "SPC" || seq.starts_with("SPC ") {
+        LEADER
+    } else {
+        BINDINGS
+    }
+}
+
 /// M-x's table: every command by its Emacs name, sorted, each name once (several names may run one command).
 pub const COMMANDS: &[(&str, Cmd)] = &[
     ("backward-char", Cmd::CharBack),
@@ -185,6 +222,7 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("end-of-buffer", Cmd::BufEnd),
     ("eval-expression", Cmd::Eval),
     ("eval-last-sexp", Cmd::Eval),
+    ("evil-mode", Cmd::EvilMode),
     ("exchange-point-and-mark", Cmd::ExchangeMark),
     ("execute-extended-command", Cmd::Mx),
     ("find-file", Cmd::FindFile),
@@ -261,6 +299,14 @@ const GROUPS: &[(&str, &str)] = &[
     ("C-x r", "+bookmarks"),
     ("C-x p", "+project"),
     ("C-h", "+help"),
+    ("SPC f", "+file"),
+    ("SPC b", "+buffer"),
+    ("SPC n", "+notes"),
+    ("SPC n r", "+roam"),
+    ("SPC n r d", "+dailies"),
+    ("SPC t", "+toggle"),
+    ("SPC h", "+help"),
+    ("SPC q", "+quit"),
 ];
 
 /// which-key's longest description (which-key.el's max-description-length).
@@ -340,10 +386,10 @@ pub enum Lookup {
     Undefined,
 }
 
-/// A key sequence (chords joined by spaces) looked up in BINDINGS.
+/// A key sequence (chords joined by spaces) looked up in BINDINGS (the leader's in LEADER).
 pub fn lookup(seq: &str) -> Lookup {
     let mut prefix = false;
-    for &(keys, c) in BINDINGS {
+    for &(keys, c) in table_of(seq) {
         if keys == seq {
             return Lookup::Cmd(c);
         }
@@ -386,7 +432,7 @@ fn key_order(k: &str) -> (bool, String, String) {
 pub fn which_key_rows(prefix: &str) -> Vec<WkRow> {
     let mut rows: Vec<WkRow> = Vec::new();
     let head = format!("{prefix} ");
-    for &(keys, c) in BINDINGS {
+    for &(keys, c) in table_of(prefix) {
         let Some(rest) = keys.strip_prefix(&head) else { continue };
         let (key, more) = match rest.split_once(' ') {
             Some((k, _)) => (k, true),
@@ -521,11 +567,18 @@ mod tests {
         }
     }
 
-    // No key sequence is both a command and the prefix of a longer one, and none is bound twice.
+    // No key sequence is both a command and the prefix of a longer one, and none is bound twice (the leader's too).
     #[test]
     fn no_key_is_both_a_prefix_and_a_command() {
-        for (i, &(a, _)) in BINDINGS.iter().enumerate() {
-            for &(b, _) in &BINDINGS[i + 1..] {
+        for table in [BINDINGS, LEADER] {
+            no_prefix_is_a_command(table);
+        }
+        assert!(LEADER.iter().all(|(k, _)| k.starts_with("SPC ")) && !BINDINGS.iter().any(|(k, _)| k.starts_with("SPC")));
+    }
+
+    fn no_prefix_is_a_command(table: &[(&str, Cmd)]) {
+        for (i, &(a, _)) in table.iter().enumerate() {
+            for &(b, _) in &table[i + 1..] {
                 assert_ne!(a, b, "bound twice");
                 let pa = format!("{a} ");
                 let pb = format!("{b} ");

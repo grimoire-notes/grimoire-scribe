@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 10:31-0600\n"
+"POT-Creation-Date: 2026-12-12 11:27-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3314,7 +3314,8 @@ msgstr "No se pudo abrir el archivo."
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "%s opened read only: its name is too long to save."
-msgstr "%s se abrió en solo lectura: su nombre es demasiado largo para guardarlo."
+msgstr ""
+"%s se abrió en solo lectura: su nombre es demasiado largo para guardarlo."
 
 #. TRANSLATORS: Grimacs's echo area (and a text note's toast) for a file a save could not write back as it
 #. is (not UTF-8, a control character, mixed line endings): %s is the file's name. About 1500 px at 44 px.
@@ -3638,6 +3639,44 @@ msgid "%d package installed. Grimacs started in %s seconds."
 msgid_plural "%d packages installed. Grimacs started in %s seconds."
 msgstr[0] "%d paquete instalado. Grimacs arrancó en %s segundos."
 msgstr[1] "%d paquetes instalados. Grimacs arrancó en %s segundos."
+
+#. TRANSLATORS: Grimacs's echo area when an evil mode key that changes text is typed in a buffer that
+#. cannot change (Emacs's words). One line of about 700 px at 44 px.
+#: rust/src/grimacsevil.rs
+msgid "Buffer is read-only"
+msgstr "El búfer es de solo lectura"
+
+#. TRANSLATORS: Grimacs's echo area when evil mode's / ? n N * # find nothing (vim's words): %s is what was
+#. searched for. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, c-format
+msgid "Pattern not found: %s"
+msgstr "Patrón no encontrado: %s"
+
+#. TRANSLATORS: Grimacs's echo area when evil mode's :b names no buffer (vim's words): %s is what was
+#. typed. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, c-format
+msgid "No matching buffer for %s"
+msgstr "Ningún búfer coincide con %s"
+
+#. TRANSLATORS: Grimacs's echo area for an evil mode `:` command it does not have (vim's words): %s is what
+#. was typed. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, c-format
+msgid "Not an editor command: %s"
+msgstr "No es una orden del editor: %s"
+
+#. TRANSLATORS: Grimacs's echo area after M-x evil-mode (vim's keys on, Emacs's words). One line of about 700 px
+#. at 44 px.
+#: rust/src/grimacsevil.rs
+msgid "Evil mode enabled"
+msgstr "Modo evil activado"
+
+#. TRANSLATORS: Grimacs's echo area after M-x evil-mode again (vim's keys off). One line of about 700 px at 44 px.
+#: rust/src/grimacsevil.rs
+msgid "Evil mode disabled"
+msgstr "Modo evil desactivado"
 
 #. TRANSLATORS: Grimacs's echo area for describe-key (C-h k): the first %s is the keys
 #. (C-x C-f), the second the command's name (find-file); keep both as they are. A line of about 1500 px at

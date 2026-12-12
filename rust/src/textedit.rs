@@ -906,6 +906,34 @@ impl History {
         self.open = false;
     }
 
+    /// Where the history is now, for join_since.
+    pub fn stamp(&self) -> u64 {
+        self.last_id
+    }
+
+    /// The steps made since `stamp` joined into one (Grimacs's evil mode: a change and what was typed after it are
+    /// one undo step), its changes in the order made, the caret before the first and after the last.
+    pub fn join_since(&mut self, stamp: u64) {
+        let n = self.undo.iter().rev().take_while(|s| s.id > stamp).count();
+        if n < 2 {
+            return;
+        }
+        let k = self.undo.len() - n;
+        let mut rest: Vec<Step> = self.undo.drain(k..).collect();
+        let mut top = rest.remove(0);
+        for s in rest {
+            top.changes.extend(s.changes);
+            top.after = s.after;
+            top.t = s.t;
+            top.id = s.id;
+            top.cost += s.cost - STEP_COST;
+            self.bytes -= STEP_COST;
+        }
+        top.kind = EditKind::Other;
+        self.undo.push_back(top);
+        self.open = false;
+    }
+
     /// The newest step undone: its changes taken back, the newest first, and the caret and selection as they were
     /// before it. False when there is none.
     pub fn undo(&mut self, buf: &mut TextBuf) -> bool {
