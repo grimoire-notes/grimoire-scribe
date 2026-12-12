@@ -137,6 +137,7 @@ pub mod grimacskeys; // Grimacs's key chords, keymap and M-x table (Rust only, G
 pub mod grimacsmini; // Grimacs's minibuffer and completion (Rust only, Grimacs)
 pub mod grimacsdash; // Grimacs's start screen and its icon (Rust only, Grimacs)
 pub mod grimacscmd; // Grimacs's commands: files, buffers, nodes, capture, dailies (Rust only, Grimacs)
+pub mod grimacsevil; // Grimacs's evil mode: vim's keys on a toggle (Rust only, Grimacs)
 pub mod nodepick; // the editor's node picker: Link to... > Note... (Rust only, Grimacs)
 pub mod roamgraph; // the notes as one more book of the Graph of all notebooks (Rust only, Grimacs)
 pub mod fsview; // one storage layer: the walk, zones, listing and stats of the Kindle's storage (2.1), and its writes in Grimoire's folders (2.2)
