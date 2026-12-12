@@ -4679,6 +4679,16 @@ it was opened. The text note's view and edit core is `textview.rs` (`TextDoc`), 
 buffers share; links in notes are `notelink.rs`'s; the nodes, their index and the one path resolver every file
 Grimacs opens or writes goes through are `roam.rs`'s. The whole design, by part, is docs/GRIMACS.md.
 
+Grimacs opens and writes files inside Notes only. Every note, auto-save file `#name#` and daily it opens or writes,
+whether named by a link, `C-x C-f`, grimacs.ini, a bookmark, a recent entry, a capture or a daily, is a path
+relative to `grimoire/notes` that `roam_rel_ok` takes: not empty, no leading `/` or `~`, no `\`, `:` or control
+character, no empty part and no part starting with `.` or `#` (so no `.` or `..`), at most 8 parts. A link's path
+is folded from its note's folder by `roam_resolve_rel`, which refuses what leaves Notes. The path is then joined to
+`roam_dir()` (`store_root()/notes`) by `roam_abs_of` or `roam_autosave_of`, which give nothing when a folder on the
+way is not a real directory (a link is not one) or the file itself is there and is not a regular file. Outside
+Notes Grimacs writes only its own `grimacs.ini` and the `roam-index.ini` cache at the data root, and reads only the
+notebooks' `links.ini`. A text note opened from outside Notes hands no `file:` target to Grimacs.
+
 ## Darker lines in imported PDFs (2.2, issue #173)
 
 Faint planners read poorly on e-ink. An option darkens the lines of a PDF as it is imported: a gamma on the gray

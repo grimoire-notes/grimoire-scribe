@@ -51,6 +51,8 @@ const TPLSHEET: File = ("rust/src/tplsheet.rs", include_str!("../src/tplsheet.rs
 const WEBLINKS: File = ("rust/src/weblinks.rs", include_str!("../src/weblinks.rs"));
 const DOCLINKS: File = ("rust/src/doclinks.rs", include_str!("../src/doclinks.rs"));
 const LINKCARD: File = ("rust/src/linkcard.rs", include_str!("../src/linkcard.rs"));
+const ROAM: File = ("rust/src/roam.rs", include_str!("../src/roam.rs"));
+const TEXTNOTE: File = ("rust/src/textnote.rs", include_str!("../src/textnote.rs"));
 const EDITOR: File = ("rust/src/editor.rs", include_str!("../src/editor.rs"));
 const HTTPD: File = ("rust/src/httpd.rs", include_str!("../src/httpd.rs"));
 const UPLOAD: File = ("rust/src/upload.rs", include_str!("../src/upload.rs"));
@@ -850,6 +852,34 @@ fn files_in_documents_are_told_as_they_are() {
     told_on_code(&mut fails, DESIGN, layout, FSVIEW, "fn kindle_documents(", KINDLE_DOCUMENTS);
     told_on(&mut fails, DESIGN, layout, FSVIEW, "kindle_docs: kindle_documents(),");
     none_failed(&fails, "Files in documents");
+}
+
+// Grimacs (2.5, issue #492): every file it opens or writes in Notes is named by a path relative to Notes, checked by
+// one resolver in roam.rs. DESIGN.md's sentence stands on the whole of that resolver: the check of a path
+// (roam_rel_ok), a link's path folded from its note's folder (roam_resolve_rel), and the join to the Notes folder
+// that refuses a link on the way (roam_abs_of, roam_autosave_of and the checked_abs they share), with the Notes
+// folder itself, and on the text note's one way of handing a file link on. A change to any of them fails here until
+// the sentence is read again and follows.
+#[test]
+fn grimacs_files_inside_notes_are_told_as_they_are() {
+    let mut fails = Vec::new();
+    const REL_OK: &str = r#"pub fn roam_rel_ok(rel: &str, note: bool) -> bool { if rel.is_empty() || rel.len() > PATH_MAX || rel.starts_with('/') || rel.starts_with('~') { return false; } if rel.chars().any(|c| c == '\\' || c == ':' || c.is_control()) { return false; } let mut n = 0; for part in rel.split('/') { n += 1; if n > PATH_DEPTH_MAX || part.is_empty() || part.len() > NAME_MAX || part.starts_with('.') || part.starts_with('#') { return false; } } !note || is_note_name(rel.rsplit('/').next().unwrap_or(rel)) }"#;
+    const RESOLVE: &str = r#"pub fn roam_resolve_rel(dir: &str, path: &str) -> Option<String> { if path.is_empty() || path.starts_with('/') || path.starts_with('~') || path.contains('\\') || path.contains(':') { return None; } if !dir.is_empty() && !roam_rel_ok(dir, false) { return None; } let mut parts: Vec<&str> = if dir.is_empty() { Vec::new() } else { dir.split('/').collect() }; for part in path.split('/') { match part { "" => return None, "." => {} ".." => { parts.pop()?; } p => parts.push(p), } } let rel = parts.join("/"); roam_rel_ok(&rel, true).then_some(rel) }"#;
+    const ABS_OF: &str = r#"pub fn roam_abs_of(rel: &str) -> Option<String> { if !roam_rel_ok(rel, false) { return None; } let parts: Vec<&str> = rel.split('/').collect(); let (name, dirs) = parts.split_last()?; checked_abs(dirs, name) }"#;
+    const AUTOSAVE_OF: &str = r##"pub fn roam_autosave_of(rel: &str) -> Option<String> { if !roam_rel_ok(rel, false) { return None; } let parts: Vec<&str> = rel.split('/').collect(); let (name, dirs) = parts.split_last()?; checked_abs(dirs, &format!("#{name}#")) }"##;
+    const CHECKED_ABS: &str = r#"fn checked_abs(dirs: &[&str], name: &str) -> Option<String> { let mut p = roam_dir(); let real_dir = |p: &str| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir()); if !real_dir(&p) { return None; } for d in dirs { p.push('/'); p.push_str(d); if !real_dir(&p) { return None; } } p.push('/'); p.push_str(name); match std::fs::symlink_metadata(&p) { Ok(m) if m.file_type().is_file() => Some(p), Ok(_) => None, Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(p), Err(_) => None, } }"#;
+    let inside = "Grimacs opens and writes files inside Notes only.";
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "pub fn roam_rel_ok(", REL_OK);
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "pub fn roam_resolve_rel(", RESOLVE);
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "pub fn roam_abs_of(", ABS_OF);
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "pub fn roam_autosave_of(", AUTOSAVE_OF);
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "fn checked_abs(", CHECKED_ABS);
+    told_on(&mut fails, DESIGN, inside, ROAM, "format!(\"{}/notes\", store_root().trim_end_matches('/'))");
+    let handed = "A text note opened from outside Notes hands no `file:` target to Grimacs.";
+    const NOTE_FILE: &str = r#"pub(crate) fn note_file_target(note_path: &str, notes: &str, path: &str, search: Option<&str>) -> Option<String> { let rel = note_path.strip_prefix(notes.trim_end_matches('/'))?.strip_prefix('/').filter(|r| !r.is_empty() && !r.ends_with('/'))?; let dir = rel.rsplit_once('/').map_or("", |(d, _)| d); let r = crate::roam::roam_resolve_rel(dir, path)?; Some(match search { Some(s) => format!("file:{r}::{s}"), None => format!("file:{r}"), }) }"#;
+    told_on_code(&mut fails, DESIGN, handed, TEXTNOTE, "pub(crate) fn note_file_target(", NOTE_FILE);
+    told_on(&mut fails, DESIGN, handed, TEXTNOTE, "LinkTo::File(p, search) => match note_file_target(&path, &crate::roam::roam_dir(), p, search.as_deref()) {");
+    none_failed(&fails, "Grimacs's files inside Notes");
 }
 
 // Add a font... and Add to fonts (2.2, issue #161): a font file copied into grimoire/fonts by the copy job is no

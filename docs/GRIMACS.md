@@ -39,7 +39,7 @@ Grimacs opens and writes files inside Notes only: every path it uses goes throug
 `roam_resolve_rel`, `roam_abs_of` and `roam_autosave_of` in roam.rs), which refuses absolute paths, `~`, drives,
 schemes, backslashes, `.` and `..` leaving Notes, names starting with `.` or `#`, and links of any kind on disk.
 
-## 2. Screens and keys (L3)
+## 2. Screens and keys
 
 The screen is grimacs.rs (the frame, keys, taps, probes), grimacskeys.rs (the keymap and M-x's names),
 grimacsmini.rs (the minibuffer), grimacsdash.rs (the start screen) and grimacscmd.rs (the commands, buffers, files
@@ -184,7 +184,7 @@ asked), `conflict`, `autosave`, `keys`, `keyboard`, `prefix`, `dash.sel`, `dash.
 `tap grimacs NAME` taps: `back`, `keys`, `find`, `insert`, `links`, `finish`, `abort`, `footer`, `chip.C-x`,
 `chip.C-c`, `chip.M-x`, `chip.C-g`, `wk.N`, `mini.row.N`, `dash.N`, `link.N` and `line.N` (each from 1).
 
-## 3. Org styling and links in text (L1)
+## 3. Org styling and links in text
 
 The text note (textnote.rs) and Grimacs's buffers draw a text the same way (textview.rs). A file whose name ends in
 `.org` (any case) is read as Org (orgline.rs); every other text file as Markdown (notemd.rs). The text is never
@@ -271,7 +271,7 @@ The text note's probes add `line.N.shown` (the line as drawn, a collapsed target
 `line.N.links`, `line.N.todo`, `line.N.underline` and `line.N.strike` (those parts of the line's paragraph, joined
 by `|`), and `links` (how many links' parts are on screen); `tap text link.N` taps the Nth.
 
-## 4. Nodes, files and the index (L2)
+## 4. Nodes, files and the index
 
 ### 4.1 Where nodes live
 
@@ -429,7 +429,7 @@ nodes, aliases, tags, refs and id links with the index's view (the ignored test 
 
 Grimacs's own state (recent files, bookmarks, buffers) is `grimoire/grimacs.ini`, written up in section 2.
 
-## 5. Notebooks and nodes (L4)
+## 5. Notebooks and nodes
 
 ### 5.1 The two link forms
 
@@ -509,7 +509,7 @@ to write its links past that. So that every older build can carry a notebook's l
   (undo, paste) or a copied page past it is refused: "This notebook has as many note links as older versions of
   Grimoire can keep." A link to a UUID with an area and no outline takes about 90 bytes, so about 130 of them fit.
 
-## 6. The Graph (L5)
+## 6. The Graph
 
 The Graph of all notebooks shows the notes as one more island, named "Notes" (roamgraph.rs).
 
@@ -564,6 +564,6 @@ notebooks also starts a new pass of the node index over the notes' files.
   island; a note picked with `tap map-node note:ID`; the probes `map.notes` (the notes' dots) and
   `map.selected.note` (the picked note's id).
 
-## 7. Tests and device checks (L6)
+## 7. Tests and device checks
 
 (Written by L6.)
