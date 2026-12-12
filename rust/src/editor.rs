@@ -11724,6 +11724,8 @@ fn node_pick_row(a: &mut App, row: crate::nodepick::NpRow) {
                 Ok(c) => c,
                 Err(e) => {
                     qlog!("grimacs: a note from a page was not made (%s)", format!("{e:?}").as_str());
+                    // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the note Link to...'s
+                    // Note... was to make could not be written, so no link was made.
                     app_toast(a, tr("Couldn't save link."), 3000);
                     return;
                 }
@@ -11963,6 +11965,7 @@ fn node_from_rows(nodes: &[crate::roam::RoamNode], room: usize) -> Vec<LbFrom> {
         if target.len() >= NAV_TARGET_LEN || nav_node_target(&target).is_none() || out.iter().any(|f| f.target.as_str() == target) {
             continue;
         }
+        // TRANSLATORS: a Links bar "Linked from" row of a note of Grimacs's with no title (about 700 px at 44 px).
         let label = if n.title.trim().is_empty() { tr("Note").to_string() } else { n.title.clone() };
         out.push(LbFrom { target: FixedStr::from_str(&target), page: -1, count: 1, label, named: true });
     }
@@ -25277,6 +25280,8 @@ fn open_node(a: &mut App, target: &str) -> bool {
     }
     links_flush(a);
     if ed_ref(a).links_dirty {
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a link to a note was followed, but
+        // the page's links could not be written first, so the page stays.
         app_toast(a, tr("Couldn't save links."), 3000);
         return false;
     }
