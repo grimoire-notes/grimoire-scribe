@@ -2,6 +2,30 @@
 
 ## 2.5.0 (unreleased)
 
+- **Custom layout builder** (#493). A Custom layout... tile sits left of Custom music in the paper pickers (the editor's
+  Paper sheet and New notebook), which are now six by three. It opens a builder that composes a page from regions:
+  each region holds any paper (the 16 papers and the music papers, with their own spacing, weight and margin) or a
+  block (a date heading, a checklist, a schedule, a month calendar, a habit tracker, tabs, an index), or a whole
+  preset or saved layout grafted in. Draw a line across a region with the pen to split it there; tap to select, drag a
+  line between regions to resize, and Split, Merge, Remove, Parent, Undo and Redo. The inspector's Block, Region and
+  Page tabs come from the block registry. Start from 18 presets (Daily, Time-block day, Week, Week + notes, Month,
+  Year at a glance, Cornell+, Meeting, Habits, Project, Priorities, Kanban, Songwriting, Book notes, Monthly log, Future
+  log, Week spread, Dot grid) or My layouts, save your own, and Use layout on this page or on every page with the same
+  layout. Sizes are millimetres and shares, so one layout draws crisply on every screen and in landscape; regions too
+  small for their block are marked. Layouts live inside each notebook (`layouts/` and a `lout` page chunk), so pages
+  copy, export and compact with their layout (docs/FORMAT.md, Page layouts). Older versions show layout pages as
+  blank "Newer paper" and keep them.
+- **Planners** (#493). New planner (the Home's + menu, or Planner... in the builder from New notebook) makes a dated
+  notebook in seconds: Index, Year, Months, Weeks, Days and Notes pages, from any month for 1 to 12 months, weeks from
+  Monday or Sunday, each kind on or off with its own layout. Its tabs, day cells, week numbers and arrows are real
+  links a finger follows, listed in the Links bar as "From the planner (%d)", and a PDF export keeps them as links with
+  the pages' names as its outline. A full year from January is 433 pages. A planner opens on today's page. Changing
+  the day layout on every day page at once (Use layout, All pages) links the changed pages again.
+- Page previews, Library cards and kept drawings are drawn again once after this update: the renderer's fingerprint
+  now includes the layout blocks.
+- New texts: the builder, its blocks and their settings, the presets and their captions, month and weekday names and
+  date formats, the New planner sheet, "Custom layout...", "Changed %d pages" and "From the planner (%d)"; Spanish
+  has them, Japanese and Polish show them in English until their translator's text comes.
 - **Share asks for a pairing code** (#422). The first time a browser connects, Share asks for the six-digit code the
   Share screen shows under the address; a phone that scans the QR code pairs at once. Each code works once and for
   five minutes, and a wrong one makes the next wait longer. A paired browser stays paired from the same network

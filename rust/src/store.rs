@@ -1642,13 +1642,15 @@ pub fn store_note_papers_in(bgdir: &str, pids: &[u32], papers: &[PaperKind]) -> 
 }
 
 /// The paper of a page added after (or left in place of) a page on `after`: the same paper, but a
-/// document page's picture (an imported page image, paper_is_document) belongs to that page alone:
-/// then the notebook's own paper (Blank if that is a document page's too). A template stays.
+/// document page's picture (an imported page image, paper_is_document) belongs to that page alone, and so does a
+/// fixed Custom layout (a dated planner page, LYT_ROLE_FIXED: a second "Monday 4 January" would mislead): then the
+/// notebook's own paper (Blank if that is one of those too). A template and a repeating layout stay.
 pub fn store_new_page_paper(nb: &NotebookInfo, after: PaperKind) -> PaperKind {
-    if !paper_is_document(after) {
+    let fixed = |k: PaperKind| paper_is_document(k) || (paper_is_layout(k) && paper_layout_role(k) == LYT_ROLE_FIXED);
+    if !fixed(after) {
         return after;
     }
-    if paper_is_document(nb.paper) {
+    if fixed(nb.paper) {
         PAPER_BLANK
     } else {
         nb.paper
@@ -3460,9 +3462,13 @@ fn copied_picture_key(src_ix: &BgIndex, src_id: &str, pic: u32, data: Option<&[u
 /// template, a photo, an imported or book page) takes its picture along into dst's bg/: under the
 /// same id when dst has it free (or holds the same picture there), else under a new one, and then the
 /// copy's paper value (bytes 16 to 19) is the only change to its bytes. A read-only page whose picture
-/// would need a new id is refused. Then dst's bg/index.ini and bg/pages.ini, and last its notebook.ini,
-/// which lists the copies. 0 with `out` (one PageCopy per page, in order) and dst updated; -1 with dst
-/// as it was and no page file left behind.
+/// would need a new id is refused. A page on a Custom layout takes its layout into dst's layouts/ the
+/// same way (layoutstore.rs lyt_copy_across: claimed there by its content, the copy's value and `lout`
+/// chunk pointed at dst's id, the page then written from what was read; a read-only page that would
+/// need that is refused, and a layout file the copy wrote goes with it on a failure). Then dst's
+/// bg/index.ini and bg/pages.ini, and last its notebook.ini, which lists the copies. 0 with `out`
+/// (one PageCopy per page, in order) and dst updated; -1 with dst as it was and no page file left
+/// behind.
 pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookInfo, at: i32, out: &mut Vec<PageCopy>) -> i32 {
     out.clear();
     if pids.is_empty() || src.id == dst.id || at < 0 || at > dst.npages() || dst.page_ids.len() + pids.len() > STORE_MAX_PAGES {
@@ -3571,6 +3577,19 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
                 pg.paper = want;
                 paper = want;
             }
+        }
+        // Custom layout (#493): the page's layout claimed in dst and the page pointed at it (layoutstore.rs lyt_copy_across)
+        match lyt_copy_across(src, dst, &mut pg, &mut written) {
+            LytCopy::Unchanged => {}
+            LytCopy::Changed => {
+                if pg.readonly {
+                    qlog!("store: p%u.qpg of %s is read-only and its layout needs another id in %s; not copied", pid, &src.id, &dst.id);
+                    bail!();
+                }
+                data = None;
+                paper = pg.paper;
+            }
+            LytCopy::Refuse => bail!(),
         }
         // The copy's id: dst's next, never one whose file is there already (as take_page_id).
         let mut tries = 0;
@@ -6866,6 +6885,25 @@ pub fn settings_save(s: &Settings) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Custom layout (#493): a page added after a repeating layout page gets the same layout; after a fixed one (a
+    // dated planner page) the notebook's paper, or Blank when that is a fixed layout or a document page too; a
+    // template and a document page as before.
+    #[test]
+    fn a_new_page_after_a_fixed_layout_takes_the_notebooks_paper() {
+        let mut nb = NotebookInfo { paper: PAPER_DOTS, ..Default::default() };
+        let (rep, fix) = (paper_layout(LYT_ROLE_REPEAT, 7), paper_layout(LYT_ROLE_FIXED, 7));
+        assert_eq!(store_new_page_paper(&nb, rep), rep);
+        assert_eq!(store_new_page_paper(&nb, fix), PAPER_DOTS);
+        nb.paper = rep; // (a planner's notebook: its Notes layout)
+        assert_eq!(store_new_page_paper(&nb, fix), rep);
+        nb.paper = paper_layout(LYT_ROLE_FIXED, 9);
+        assert_eq!(store_new_page_paper(&nb, fix), PAPER_BLANK);
+        assert_eq!(store_new_page_paper(&nb, paper_image(PAPER_ROLE_DOCUMENT, 3)), PAPER_BLANK);
+        assert_eq!(store_new_page_paper(&nb, paper_image(PAPER_ROLE_TEMPLATE, 3)), paper_image(PAPER_ROLE_TEMPLATE, 3));
+        // (a newer version's role: kept, as every unknown paper is)
+        assert_eq!(store_new_page_paper(&nb, PaperKind(0x6300_0007)), PaperKind(0x6300_0007));
+    }
 
     // Notebook ids' random part comes from the system: ids made back to back on one thread, in the same
     // millisecond, differ.

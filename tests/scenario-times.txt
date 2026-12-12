@@ -590,6 +590,14 @@ z_lasso_turn_3_pens 3.8
 z_lasso_turn_4_small 4.2
 z_lasso_turn_5_link 2.2
 z_lasso_turn_6_ksc 3.9
+z_layout_1_build 4.7
+z_layout_2_nomad_upright 5.9
+z_layout_3_nomad_sideways 5.8
+z_layout_4_turn_sleep 5.2
+z_layout_5_mix 7.7
+z_layout_host_1_tile 3.7
+z_layout_host_2_new 3.9
+z_layout_host_3_small 2.7
 z_link_0_migrate 8.2
 z_link_0b_reopen 0.6
 z_link_1_make 5.3
@@ -704,6 +712,9 @@ z_pixel_2_small_es 6.8
 z_pixel_3_pen_only 3.4
 z_pixel_4_palm_draft 5.2
 z_pixel_5_draft_restart 1.8
+z_planner_1_make 4.6
+z_planner_2_tabs 4.6
+z_planner_3_relayout 33.9
 z_previews_10_renderer 1.0
 z_previews_1_tiles 8.6
 z_previews_2_kept 2.5

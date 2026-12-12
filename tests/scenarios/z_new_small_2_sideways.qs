@@ -21,9 +21,12 @@ expect library.ui_at.287.300 is
 expect library.ui_at.1180.300 is paper.7
 expect library.ui_at.1320.468 is
 expect library.ui_at.1498.468 is new.rename
-# Custom music..., the last tile, and its label's room, end above the buttons
-expect library.ui_at.1008.1140 is paper.custom
+# Custom layout... (#493), the fifth of the last row, then Custom music..., the last tile: their labels' room ends
+# above the buttons
+expect library.ui_at.1008.1140 is paper.layout
 expect library.ui_at.1008.1170 is
+expect library.ui_at.1214.1140 is paper.custom
+expect library.ui_at.1214.1170 is
 # the buttons along the bottom, 380 px each
 expect library.ui_at.300.1254 is done
 expect library.ui_at.710.1254 is paper.more
