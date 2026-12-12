@@ -593,7 +593,23 @@ notebooks also starts a new pass of the node index over the notes' files.
   `*org-roam*` and a capture buffer.
 - `tools/roam_emacs_check.sh` (not in the gate; section 4.8) compares the index with org-roam's own.
 
-### 7.2 On the Kindle
+### 7.2 Size
+
+The zip guard is 8,000,000 bytes (tests/package_check.sh); the wave keeps under 7,950,000. Measured with
+`make kindle` and `make package`:
+
+| Build | Kindle binary | Zip |
+|---|---|---|
+| main before the wave (cd1f52b0) | 14,995,248 | 7,683,075 |
+| the five parts merged | 15,575,424 | 7,986,746 |
+| after DESIGN 8's five cuts | 15,545,152 | 7,970,679 |
+
+The cuts, in DESIGN 8's order: the `*Help*` buffer (3,411 bytes of zip), `*Buffer List*` (932), the dailies
+beyond d, y, t and n (2,892), the agenda (5,897) and writing a `.md` node's aliases, tags and refs (2,935). The
+zip is still 20,679 bytes over 7,950,000 and under the guard: what comes next is the owner's call
+(docs/BACKLOG.md).
+
+### 7.3 On the Kindle
 
 docs/TESTING.md, "2.5, Grimacs (issue #492): device checks", asks them on the Scribe's new firmware with and without
 a paired keyboard: the start screen's grays, typing in a large note, capture from a page, a page's link to a note

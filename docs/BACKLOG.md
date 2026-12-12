@@ -30,7 +30,7 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   an `.org` text note, while `.md` and `.txt` text notes keep 2.4's behaviour; (10) a buffer whose file changed on
   disk is never overwritten without a yes, and where nothing can be asked its text goes to `#name#`; (11) the chord
   chart's Transcriber is asked (default: the last one given); (12) the wave is held to the zip's 8,000,000-byte
-  guard (docs/GRIMACS.md section 7 has the sizes).
+  guard (docs/GRIMACS.md section 7.2 has the sizes).
 - **Questions from the build, for the owner**:
   - The start screen's feather says Grimoire's version in the echo area; opening About with Back to Grimacs needs
     an About entry point the Library does not offer yet.
@@ -49,9 +49,12 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   opens C-x b's minibuffer; M-x list-buffers is gone); the dailies beyond today, yesterday, tomorrow and a capture
   today (`C-c n d f`, `b`, `c`, `v` and `.`, and their M-x names); the agenda (M-x org-agenda and org-todo-list,
   and the start screen's Open org-agenda; the notes' index still records their TODO headings for it); writing a
-  `.md` node's aliases, tags and refs (read as before; in an `.md` buffer those M-x commands say "%s is undefined"). Each comes back as its
-  own change once there is room.
-- **Japanese and Polish**: the wave's 74 new texts (listed in the pull request) show in English until they are
+  `.md` node's aliases, tags and refs (read as before; in an `.md` buffer those M-x commands say "%s is
+  undefined"). Each comes back as its own change once there is room.
+- **Size, for the owner**: after all five cuts the zip is 7,970,679 bytes, 20,679 over the 7,950,000 the wave
+  aimed for and 29,321 under the 8,000,000 guard (docs/GRIMACS.md section 7.2). DESIGN 8's list is used up: raising
+  the target or the guard, or another cut, is the owner's decision.
+- **Japanese and Polish**: the wave's 71 new texts (listed in the pull request) show in English until they are
   translated.
 
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner
