@@ -355,6 +355,9 @@ pub struct LinkBar {
     pub doc_links: i32,
     /// inside the document links' chips: the grid lists `docs`, the header names them
     pub in_docs: bool,
+    // Custom layout (#493)
+    /// the document links are a planner's (its tabs and day cells): the row and header say "From the planner"
+    pub docs_planner: bool,
 }
 
 // (Arrays derive Default only up to 32 elements: written by hand, as EditorState's LinkBoxes.)
@@ -402,6 +405,8 @@ impl Default for LinkBar {
             docs: Vec::new(),
             doc_links: 0,
             in_docs: false,
+            // Custom layout (#493)
+            docs_planner: false,
         }
     }
 }
@@ -433,6 +438,8 @@ pub fn linkbar_set_docs(lb: &mut LinkBar, nb: &NotebookInfo, links: &[(u32, Rect
     lb.docs.clear();
     lb.doc_links = links.len() as i32;
     lb.in_docs = inside && !links.is_empty();
+    // Custom layout (#493): a planner's links are named as its (planner.ini's first line read, once per set)
+    lb.docs_planner = !links.is_empty() && planner_is_planner(nb.id.as_str());
     let mut order: Vec<usize> = (0..links.len()).collect();
     order.sort_by_key(|&i| (links[i].1.y, links[i].1.x, i));
     let line = mm_to_px(LINE_MM, dpi) as i32;
@@ -641,14 +648,19 @@ fn chip_column(c: &mut Canvas, r: Rect, page: i32, count: i32) {
 }
 
 // The "From the PDF (%d)" chip: the page's document links, which a tap opens as chips of their own.
-fn draw_docs_chip(c: &mut Canvas, r: Rect, n: i32) {
+// Custom layout (#493): "From the planner (%d)" in a planner.
+fn draw_docs_chip(c: &mut Canvas, r: Rect, n: i32, planner: bool) {
     ui_frame(c, r, u(16.0), 255, true, 0);
     ui_frame(c, r, u(16.0), 0, false, u(3.0));
     let col_w = u(60.0);
     let name = Rect { x: r.x + u(18.0), y: r.y, w: r.w - u(18.0) - col_w - u(14.0), h: r.h };
     // TRANSLATORS: the last row of the Links bar when the page has document links (a planner PDF's tabs):
     // %d how many; a tap opens them grouped by the page they go to (about 700 px at 44 px).
-    font_draw_left(c, FontFace::Regular, ui_text_size(), name, &cformat!(tr("From the PDF (%d)"), n), 0);
+    let pdf = tr("From the PDF (%d)");
+    // TRANSLATORS: the same row in a planner (a notebook made by New planner): its tabs and day cells are links;
+    // %d how many (about 700 px at 44 px; also the Links bar's header inside them, bold, about 900 px).
+    let label = if planner { tr("From the planner (%d)") } else { pdf };
+    font_draw_left(c, FontFace::Regular, ui_text_size(), name, &cformat!(label, n), 0);
     let arrow = Rect { x: r.x + r.w - col_w - u(8.0), y: r.y, w: col_w, h: r.h };
     font_draw_centered(c, FontFace::Bold, ui_text_size(), arrow, "\u{203a}", 0);
 }
@@ -724,6 +736,8 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
         // TRANSLATORS: the Links bar's header inside the page's document links (a planner PDF's tabs), %d how many
         // (bold, about 900 px at 44 px).
         let head_name = cformat!(tr("From the PDF (%d)"), lb.doc_links);
+        // Custom layout (#493): a planner's
+        let head_name = if lb.docs_planner { cformat!(tr("From the planner (%d)"), lb.doc_links) } else { head_name };
         font_draw_left_name(c,FontFace::Bold,ts,Rect::new(left,hy,(count.x-left-u(15.0)).max(0),bh),&head_name,0);
     } else {
         font_draw_left_name(c,FontFace::Bold,ts,Rect::new(left,hy,(count.x-left-u(15.0)).max(0),bh),nb.name.as_str(),0);
@@ -752,7 +766,7 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
         }
         let r = Rect { x: inn.x + (k % lb.cols) * (cw + gap), y: cy + (k / lb.cols) * (ch + u(16.0)), w: cw, h: ch };
         if linkbar_is_docs_row(lb, i) {
-            draw_docs_chip(c, r, lb.doc_links);
+            draw_docs_chip(c, r, lb.doc_links, lb.docs_planner); // Custom layout (#493)
         } else if let Some(f) = linkbar_from_row(lb, i) {
             draw_from_chip(c, r, f, i == lb.selected);
         } else {

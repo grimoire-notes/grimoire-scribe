@@ -9583,3 +9583,157 @@ msgstr "Diseño a medida"
 #: rust/src/plannersheet.rs
 msgid "New planner"
 msgstr "Nueva agenda"
+
+#. TRANSLATORS: the New planner sheet's rows of page kinds, each with an on/off switch and the chip of its
+#. layout: the planner's index page, its year page, its month pages, week pages, day pages and pages of
+#. notes (about 150 px at 44 px on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Index"
+msgstr "Índice"
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Year"
+msgstr "Año"
+
+#. TRANSLATORS: also the label of the planner's length in months (its - and + buttons beside it).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Months"
+msgstr "Meses"
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Weeks"
+msgstr "Semanas"
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Days"
+msgstr "Días"
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Notes"
+msgstr "Notas"
+
+#. TRANSLATORS: the name a new planner gets (renamed in the Library like any notebook): %d its year.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Planner %d"
+msgstr "Agenda %d"
+
+#. TRANSLATORS: the same for a planner from one year into the next (one starting in July): its two years.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Planner %d-%d"
+msgstr "Agenda %d-%d"
+
+#. TRANSLATORS: the New planner sheet's summary line (bold, about 1200 px at 44 px, or two lines) when the
+#. planner would have more document links than a notebook keeps: how many, and the most.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Too many links: %d of %d"
+msgstr "Demasiados enlaces: %d de %d"
+
+#. TRANSLATORS: the same when one page would have more links than a page keeps: how many, and the most.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Too many links on one page: %d of %d"
+msgstr "Demasiados enlaces en una página: %d de %d"
+
+#. TRANSLATORS: the same when the planner would have more pages than a notebook keeps.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Too many pages: %d of %d"
+msgstr "Demasiadas páginas: %d de %d"
+
+#. TRANSLATORS: the same when every kind of page is switched off (or there would be no page at all).
+#: rust/src/plannersheet.rs
+msgid "Turn on at least one kind of page."
+msgstr "Activa al menos un tipo de página."
+
+#. TRANSLATORS: the same when the layout chosen for a kind of page cannot be used (made by a newer
+#. Grimoire, or damaged): %s is the kind ("Days").
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Can't use the layout for: %s"
+msgstr "No se puede usar el diseño de: %s"
+
+#. TRANSLATORS: the New planner sheet's summary line (bold, about 1200 px at 44 px, or two lines) when Create
+#. planner made nothing: the storage is full or a file could not be written.
+#: rust/src/plannersheet.rs
+msgid "Couldn't make the planner (storage full?)"
+msgstr "No se pudo crear la agenda (¿almacenamiento lleno?)"
+
+#. TRANSLATORS: the staying notice (in the toast's place, bold, about 1700 px at 44 px) while Create planner
+#. writes the planner's pages (a few seconds), and the sheet's summary line meanwhile.
+#: rust/src/plannersheet.rs
+msgid "Making your planner..."
+msgstr "Creando tu agenda..."
+
+#. TRANSLATORS: the New planner sheet's main button: makes the planner as a new notebook (a button of 380 px or
+#. more, at the buttons' size).
+#: rust/src/plannersheet.rs
+msgid "Create planner"
+msgstr "Crear agenda"
+
+#. TRANSLATORS: the two choices of the first day of a planner's week (buttons of about 200 px, capitals).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Monday"
+msgstr "Lunes"
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Sunday"
+msgstr "Domingo"
+
+#. TRANSLATORS: the New planner sheet's first row: the month the planner starts with, between < and > buttons
+#. (the row's label: about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Starts"
+msgstr "Empieza"
+
+#. TRANSLATORS: the New planner sheet's row choosing the first day of the planner's weeks, beside its two
+#. choices (about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Week starts on"
+msgstr "La semana empieza el"
+
+#. TRANSLATORS: the New planner sheet's heading over the kinds of pages the planner has, each with its switch
+#. and the chip of its layout (bold, about 700 px at 44 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Pages"
+msgstr "Páginas"
+
+#. TRANSLATORS: the New planner sheet's row of how many pages of notes the planner ends with, beside its - and +
+#. buttons (about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Notes pages"
+msgstr "Páginas de notas"
+
+#. TRANSLATORS: the heading of the list of layouts a kind of page of the planner can have (bold, at the left of
+#. the kind's name: about 800 px at 44 px).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Choose a layout"
+msgstr "Elige un diseño"
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines) as a new planner opens: its tabs and day
+#. cells are links a finger follows (the pen writes on them).
+#: rust/src/plannersheet.rs
+msgid "Tap a tab with your finger to go there."
+msgstr "Toca una pestaña con el dedo para ir allí."
+
+#. TRANSLATORS: the same row in a planner (a notebook made by New planner): its tabs and day cells are links;
+#. %d how many (about 700 px at 44 px; also the Links bar's header inside them, bold, about 900 px).
+#: rust/src/linkbar.rs
+#, c-format
+msgid "From the planner (%d)"
+msgstr "De la agenda (%d)"
