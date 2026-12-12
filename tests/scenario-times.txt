@@ -218,6 +218,14 @@ z_lasso_6_finger_hold 6.6
 z_lasso_7_finger_link 5.4
 z_lasso_8_finger_paste 10.2
 z_lasso_9_finger_guards 11.8
+z_layout_1_build 4.7
+z_layout_2_nomad_upright 5.9
+z_layout_3_nomad_sideways 5.8
+z_layout_4_turn_sleep 5.2
+z_layout_5_mix 7.7
+z_layout_host_1_tile 3.7
+z_layout_host_2_new 3.9
+z_layout_host_3_small 2.7
 z_link_0_migrate 8.0
 z_link_0b_reopen 0.6
 z_link_1_make 5.3
@@ -258,6 +266,9 @@ z_pages_move_undo 8.2
 z_pages_new_1 8.9
 z_pages_new_2_book 2.0
 z_photo_1_page 4.7
+z_planner_1_make 4.6
+z_planner_2_tabs 4.6
+z_planner_3_relayout 33.9
 z_rc2_clear_links 3.3
 z_rc2_controls 1.3
 z_rc7_release_sweep 8.0
