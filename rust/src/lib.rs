@@ -191,6 +191,16 @@ pub mod sim_sdl; // the headless runner (the SDL window simulator is not ported:
 #[allow(unused_variables, clippy::ptr_arg)]
 pub mod platform_none; // host builds: tools and cargo test link no platform
 
+// Custom layout (#493): civil dates, the layout model, its storage, presets and drawing, the builder sheet, planners
+pub mod calendar;
+pub mod layout;
+pub mod layoutstore;
+pub mod layoutpresets;
+pub mod layoutdraw;
+pub mod layoutbuild;
+pub mod planner;
+pub mod plannersheet;
+
 /// Every header's surface, as the C's one namespace: `use crate::prelude::*;` in each module.
 pub mod prelude {
     pub use crate::actions::*;
@@ -283,4 +293,13 @@ pub mod prelude {
     pub use crate::pkgtrust::*;
     pub use crate::util::*;
     pub use crate::{buf_printf, cformat, csnprintf, qlog};
+    // Custom layout (#493)
+    pub use crate::calendar::*;
+    pub use crate::layout::*;
+    pub use crate::layoutstore::*;
+    pub use crate::layoutpresets::*;
+    pub use crate::layoutdraw::*;
+    pub use crate::layoutbuild::*;
+    pub use crate::planner::*;
+    pub use crate::plannersheet::*;
 }

@@ -548,11 +548,17 @@ pub fn stroke_mark_tiles(m: &mut TileMask, s: &Stroke, dpi: f32) {
         tile_mask_mark(m, r);
     }
 }
-/// The page's paper alone over region, as page_render draws it: an image paper from its notebook's
-/// picture (bgimage.c), any other kind by paper_render (which draws an image paper blank). Wherever
+/// The page's paper alone over region, as page_render draws it: a Custom layout from its chunk or its notebook's
+/// layout file (layoutdraw.rs), an image paper from its notebook's picture (bgimage.c), any other kind by
+/// paper_render (which draws both of those blank). Wherever
 /// a page's paper is needed apart from its ink (what an erase stroke restores toward, drawn live),
 /// take it from here.
 pub fn page_paper_render(c: &mut Canvas, p: &Page, region: Rect, dpi: f32) {
+    // Custom layout (#493): the page's layout, from its chunk or its notebook's file (layoutdraw.rs)
+    if paper_is_layout(p.paper) {
+        lyt_page_paper_render(c, p, region, dpi);
+        return;
+    }
     if paper_is_image(p.paper) {
         bgimage_render(c, p.nb.as_str(), p.paper, region);
     } else {
@@ -1570,7 +1576,8 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
 /// what the PDF cache, and every picture drawn with Smooth, are kept under. page_render_fingerprint_look names each look.
 pub fn page_render_fingerprint() -> u64 {
     static FP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *FP.get_or_init(|| page_render_fingerprint_with(page_ink_fingerprint(), &paper_render))
+    // (Custom layout, #493: every layout drawing's samples mixed in, layoutdraw.rs lyt_fingerprint)
+    *FP.get_or_init(|| lyt_fingerprint(page_render_fingerprint_with(page_ink_fingerprint(), &paper_render)))
 }
 
 /// The fingerprint of the renderer with Ink edges at e (2.3, #320): Smooth's is page_render_fingerprint; Solid's is

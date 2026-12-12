@@ -202,7 +202,7 @@ fn papers_newer_than_this_version() {
     check!(paper_is_known(music_encode(&m)));
     check!(!paper_is_known(PaperKind(PAPER_COUNT as u32)) && !paper_is_known(PaperKind(IMAGE_PAPER)));
     check!(!paper_is_known(PaperKind(MUSIC_NEWER)) && !paper_is_known(PaperKind(PAPER_CUSTOM_FLAG)));
-    check!(!paper_is_known(PaperKind(0x60000123)) && !paper_is_known(PaperKind(0xFFFFFFFF)));
+    check!(!paper_is_known(PaperKind(0x63000123)) && !paper_is_known(PaperKind(0xFFFFFFFF)));
     check!(paper_name(PaperKind(IMAGE_PAPER)) == "Newer paper");
     check!(paper_name(PaperKind(MUSIC_NEWER)) == "Newer paper");
     check!(paper_name(music_encode(&m)) == "Custom music");
@@ -401,6 +401,32 @@ fn make_notebook(name: &str, nb: &mut NotebookInfo, pages: i32) {
 
 fn page_file(nb: &NotebookInfo, pid: u32) -> String {
     format!("{}/notebooks/{}/p{}.qpg", root(), nb.id, pid)
+}
+
+// Custom layout (#493): a page on a layout (paper_layout(0, 7)) with a `lout` chunk in its tail is written as v2 with
+// Blank in the u16 field older versions read, reads back with its paper value and tail byte for byte, and the
+// frozen 1.0.0-beta reader opens it (as Blank paper, its strokes all there).
+fn layout_pages_through_every_version() {
+    let mut p = page_new(1860, 2480, paper_layout(LYT_ROLE_REPEAT, 7));
+    page_add(&mut p, wave(TOOL_BALLPOINT, 600.0, 22, None));
+    let mut tail = Vec::new();
+    check!(chunk(&mut tail, b"lout", &[0x5Au8; 32]) == 40);
+    set_tail(&mut p, &tail);
+    let mut d = Vec::new();
+    check!(page_serialize(&p, &mut d) == 0 && d.len() > 20);
+    check!(rd16(&d[4..]) == 2 && rd16(&d[6..]) as u32 == PAPER_BLANK.0);
+    check!(d.ends_with(&tail));
+    let mut q = None;
+    check!(page_deserialize(&d, &mut q) == 0);
+    if let Some(q) = q {
+        check!(q.paper == paper_layout(LYT_ROLE_REPEAT, 7) && q.tail == tail && q.strokes.len() == 1 && !q.readonly);
+        let mut d2 = Vec::new();
+        check!(page_serialize(&q, &mut d2) == 0 && d2 == d);
+    }
+    let mut bp = BetaPage::default();
+    check!(beta_page_deserialize(&d, &mut bp) == 0);
+    check!(bp.n == 1 && bp.paper == BETA_PAPER_BLANK);
+    beta_page_free(&mut bp);
 }
 
 // (d) A newer page opens read-only: never set aside, never counted as damage, never rewritten.
@@ -1734,6 +1760,7 @@ fn test_format() {
     let _ = std::fs::remove_dir_all(&r);
     check!(store_init(&r) == 0);
     run!(papers_newer_than_this_version);
+    run!(layout_pages_through_every_version);
     run!(beta_opens_what_we_write);
     run!(plain_pages_match_beta_writer);
     run!(newer_pages_open_readonly);
