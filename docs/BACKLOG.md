@@ -44,7 +44,7 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
     first opened.
   - `C-l` cleans the screen but does not recenter; the I-search prompts are not translated; `C-x k` saves a buffer
     with edits instead of asking.
-- **Japanese and Polish**: the wave's 73 new texts (listed in the pull request) show in English until they are
+- **Japanese and Polish**: the wave's 74 new texts (listed in the pull request) show in English until they are
   translated.
 
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner

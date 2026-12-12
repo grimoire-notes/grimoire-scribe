@@ -68,7 +68,7 @@
   that links back to it. Files opens `.org` files as text notes, styled as Org, and a finger's tap follows a link in
   a text note. A note changed on the storage while Grimacs has edits in it is never written over without a yes.
 - New texts: Grimacs's prompts, questions and messages, its start screen, Capture note, the Note... picker and its
-  toasts, and the Graph's note card (73 in all); Spanish has them, Polish and Japanese show them in English until
+  toasts, and the Graph's note card (74 in all); Spanish has them, Polish and Japanese show them in English until
   their translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
