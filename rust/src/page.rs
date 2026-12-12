@@ -1576,8 +1576,7 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
 /// what the PDF cache, and every picture drawn with Smooth, are kept under. page_render_fingerprint_look names each look.
 pub fn page_render_fingerprint() -> u64 {
     static FP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    // (Custom layout, #493: every layout drawing's samples mixed in, layoutdraw.rs lyt_fingerprint)
-    *FP.get_or_init(|| lyt_fingerprint(page_render_fingerprint_with(page_ink_fingerprint(), &paper_render)))
+    *FP.get_or_init(|| page_render_fingerprint_with(page_ink_fingerprint(), &paper_render))
 }
 
 /// The fingerprint of the renderer with Ink edges at e (2.3, #320): Smooth's is page_render_fingerprint; Solid's is
@@ -1790,9 +1789,10 @@ fn fnv_words(mut h: u64, px: &[u8]) -> u64 {
 
 /// The fingerprint of a renderer that draws ink as this build does (its hash `ink`, page_ink_fingerprint)
 /// and each paper as `paper` does: every one of paper_every_drawing() drawn whole on its own fixed page
-/// (paper_fingerprint_page) and hashed after the ink. page_render_fingerprint is this with paper_render; a
-/// test passes an earlier build's papers to see that its drawings are not trusted. 0 when there is no
-/// memory for a page.
+/// (paper_fingerprint_page) and hashed after the ink, then every Custom layout sample (#493, layoutdraw.rs
+/// lyt_fingerprint: the layouts draw their papers with paper_render whatever `paper`). page_render_fingerprint is
+/// this with paper_render; a test passes an earlier build's papers to see that its drawings are not trusted. 0 when
+/// there is no memory for a page.
 pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperKind, Rect, f32)) -> u64 {
     if ink == 0 {
         return 0;
@@ -1809,7 +1809,7 @@ pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperK
         work_pump_off(|| paper(&mut c, k, whole, 300.0));
         fp = fnv_words(fp ^ k.0 as u64, &c.px[..(w * h) as usize]);
     }
-    fp
+    lyt_fingerprint(fp)
 }
 
 /// The ink half of the renderer's fingerprint: a small fixed page with a stroke of every tool (ink and
