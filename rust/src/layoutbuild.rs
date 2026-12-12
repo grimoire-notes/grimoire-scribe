@@ -3448,7 +3448,7 @@ mod tests {
         }
     }
 
-    const SCREENS: [(i32, i32); 7] = [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860), (1920, 2560), (2560, 1920), (1986, 2648)];
+    const SCREENS: [(i32, i32); 8] = [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860), (1920, 2560), (2560, 1920), (1986, 2648), (2648, 1986)];
 
     // The sheet on every screen, upright and sideways, at every status bar size, in both themes and in English,
     // Spanish, Japanese and Polish: each tab's every page (a heading's, then a paper's Block tab), the paper grid's
