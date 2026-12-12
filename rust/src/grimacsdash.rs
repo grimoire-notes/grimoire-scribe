@@ -1,5 +1,5 @@
 //! Grimacs's start screen (Rust only, Grimacs, issue #492): the dashboard, drawn on a character grid, and the
-//! launcher's icon (docs/GRIMACS.md, section 2).
+//! launcher's icon, the Hungry Tome (docs/GRIMACS.md, section 2).
 //!
 //! - The banner: BANNER's 9 rows of 63 cells drawn as pixel cells (never font glyphs: the block characters are not in
 //!   the embedded font), a cell `min(24 px, width / 63)` wide and twice as tall, centred; then "G R I M A C S" in
@@ -49,31 +49,68 @@ pub fn banner_cell(c: char) -> (u8, u8) {
     }
 }
 
-/// The launcher's icon (the All apps page's Grimacs): the banner's "G" (columns 0 to 7 of rows 0 to 4), each cell
-/// one unit wide and two tall (8 x 10 units), scaled by a whole number of pixels a unit and centred in a white
-/// square of `px` a side.
+/// The launcher's icon (the All apps page's Grimacs), the Hungry Tome: a horned book opened like a mouth, one eye
+/// on its upper cover, its pages for teeth. TOME holds the left half of a 24 x 24 grid; the right half is its mirror.
+/// A cell is a whole number of pixels when the square is 24 px or more, centred in a white square of `px` a side;
+/// below that the grid is sampled.
+const TOME: [&str; 24] = [
+    "............",
+    ".KK.........",
+    ".KHK........",
+    "..KHK.......",
+    "..KHHK......",
+    "...KHKKKKKKK",
+    "..KPPPPPPPPP",
+    "..KPGGGGGGGG",
+    "..KPGPPPPKKK",
+    "..KPGPPPKWWY",
+    "..KPGPPKWWYK",
+    "..KPGPPPKWWY",
+    "..KPGPPPPKKK",
+    "..KPGGGGGGGG",
+    "..KKKKKKKKKK",
+    "..KTTTTTTTTT",
+    "..KTMTMTMTMT",
+    "..KMMMMMMMBB",
+    "..KMTMTMTMBB",
+    "..KTTTTTTTTT",
+    "..KKKKKKKKKK",
+    "..KPGGGGGGGG",
+    "..KPPPPPPPPP",
+    "...KKKKKKKKK",
+];
+
+/// A TOME cell's gray: outline, horns, cover, gilt, eye, iris, teeth, mouth, ribbon; anything else white.
+fn tome_gray(c: u8) -> u8 {
+    match c {
+        b'K' => 0,
+        b'H' => 0xE0,
+        b'P' => 0x60,
+        b'G' => 0xD0,
+        b'W' => 0xFF,
+        b'Y' => 0xA0,
+        b'T' => 0xF0,
+        b'M' => 0x20,
+        b'B' => 0x80,
+        _ => 0xFF,
+    }
+}
+
+/// TOME's cell at column `c` (0..24) of row `r`, the right half mirrored.
+fn tome_cell(c: usize, r: usize) -> u8 {
+    let row = TOME[r].as_bytes();
+    row[if c < 12 { c } else { 23 - c }]
+}
+
+/// The Hungry Tome in a white square of `px` a side (TOME's comment).
 pub fn grimacs_icon(px: u16) -> IconImage {
     let side = px.max(1) as usize;
     let mut gray = vec![255u8; side * side];
-    let (cols, rows) = (8usize, 5usize);
-    let unit = (side / (rows * 2)).min(side / cols).max(1);
-    let (gw, gh) = (cols * unit, rows * 2 * unit);
-    let (x0, y0) = (side.saturating_sub(gw) / 2, side.saturating_sub(gh) / 2);
-    for (r, line) in BANNER.iter().take(rows).enumerate() {
-        for (c, ch) in line.chars().take(cols).enumerate() {
-            let (top, bottom) = banner_cell(ch);
-            for (half, g) in [(0, top), (1, bottom)] {
-                if g == 255 {
-                    continue;
-                }
-                let y = y0 + (r * 2 + half) * unit;
-                let x = x0 + c * unit;
-                for yy in y..(y + unit).min(side) {
-                    for xx in x..(x + unit).min(side) {
-                        gray[yy * side + xx] = g;
-                    }
-                }
-            }
+    let box_ = if side >= 24 { side / 24 * 24 } else { side };
+    let o = (side - box_) / 2;
+    for y in 0..box_ {
+        for x in 0..box_ {
+            gray[(o + y) * side + o + x] = tome_gray(tome_cell(x * 24 / box_, y * 24 / box_));
         }
     }
     IconImage { w: side as u16, h: side as u16, gray }
@@ -217,24 +254,30 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_is_the_banners_g() {
+    fn the_icon_is_the_hungry_tome() {
         let i = grimacs_icon(128);
         assert_eq!((i.w, i.h, i.gray.len()), (128, 128, 128 * 128));
-        // 12 px a unit: 96 x 120 px, 16 px from the left and 4 from the top
-        let at = |ux: usize, uy: usize| i.gray[(4 + uy * 12 + 6) * 128 + 16 + ux * 12 + 6];
-        // row 0, "  ▄████ ": the third cell's bottom half black, its top white; the eighth white
-        assert_eq!((at(2, 0), at(2, 1), at(3, 0), at(7, 0)), (255, 0, 0, 255));
-        // row 1, " ██▒ ▀█▒": a gray cell, then a top half
-        assert_eq!((at(3, 2), at(3, 3), at(5, 2), at(5, 3)), (0x80, 0x80, 0, 255));
-        // row 3, "░▓█  ██▓": the lightest and darkest grays
-        assert_eq!((at(0, 6), at(1, 6)), (0xC0, 0x40));
-        // the margins are white
+        // 5 px a cell: 120 px, 4 from each edge; `at` reads a cell's middle
+        let at = |c: usize, r: usize| i.gray[(4 + r * 5 + 2) * 128 + 4 + c * 5 + 2];
+        // a horn, the cover, the gilt, the eye's white, iris and pupil
+        assert_eq!((at(2, 2), at(21, 2), at(3, 8), at(4, 8)), (0xE0, 0xE0, 0x60, 0xD0));
+        assert_eq!((at(8, 10), at(10, 10), at(11, 10), at(12, 10)), (0xFF, 0xA0, 0, 0));
+        // the teeth, the mouth, the ribbon
+        assert_eq!((at(5, 15), at(5, 17), at(11, 17), at(12, 18)), (0xF0, 0x20, 0x80, 0x80));
+        // the grid is its own mirror
+        for r in 0..24 {
+            for c in 0..12 {
+                assert_eq!(at(c, r), at(23 - c, r), "cell {c},{r}");
+            }
+        }
+        // the margins and the corners are white
         assert!(i.gray[..4 * 128].iter().all(|&g| g == 255));
-        assert_eq!(i.gray[64 * 128 + 5], 255);
+        assert_eq!((at(0, 0), at(23, 23)), (255, 255));
         // tiny and huge squares still make a square
         let t = grimacs_icon(4);
         assert_eq!((t.w, t.h, t.gray.len()), (4, 4, 16));
         assert_eq!(grimacs_icon(0).gray.len(), 1);
+        assert_eq!(grimacs_icon(1000).gray.len(), 1000 * 1000);
     }
 
     // The cells: black, half black (top, bottom), the three grays, white.
