@@ -62,9 +62,9 @@ rows (T, 4)
 ```
 
 Training: CTC loss, AdamW, one-cycle learning rate to 0.003, gradient norm held to 5, dropout 0.1
-between LSTM layers, batches of 256 units of like length. The longest unit grows from 6 characters
-to 48 over the first 1,500 steps: CTC finds its alignments on single words long before it does on
-whole lines.
+between LSTM layers, batches of 256 units of like length. CTC emits only blanks for about the first
+1,000 steps, then the error falls fast. `--warm N` grows the longest unit from 6 characters to 48
+over the first N steps; in the one run that used it, it did not shorten that start.
 
 ## The package and `model.bin`
 
@@ -134,6 +134,20 @@ Three fonts (EMSTech, EMSNeato, EMSQwandry), two books and the UJI set's 20 test
 trained on. Every report of a training run measures three test sets, all on the held-out books'
 text: the training fonts, the held-out fonts, and words in the test writers' characters.
 
+## First runs
+
+5,000 steps of 256 units each (1.28 million units, made as it trains), about 30 minutes on an Apple
+GPU. Character error rate by CTC's best path, 2,000 units per test set:
+
+| Run | Training units | Training fonts | Held-out fonts | Real characters, 20 held-out writers |
+|---|---|---|---|---|
+| a1 | fonts only | 4.2% | 15.9% | 17.3% |
+| a2 | 70% fonts, 30% real characters of 40 other writers (`--real 0.3 --warm 1500`) | 6.6% | 15.5% | 7.2% |
+
+The real-character words are unjoined, and in a2 the training and test words are put together the
+same way from different people's characters. Neither run has been measured on handwriting written
+in lines.
+
 ## Running it
 
 The Python environment and all data live outside the repository. `DATA` is any folder outside it.
@@ -145,7 +159,7 @@ PY=~/Library/Caches/grimoire-hwr-venv/bin/python
 cd tools/hwr
 $PY fetch_data.py --data DATA                       # fonts, books and the UJI set, about 22 MB
 $PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes
-$PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/
+$PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/; add --real 0.3 for run a2's mix
 $PY evaluate.py --data DATA --run a1 --show 20
 $PY uji.py --data DATA --run a1 --show 20           # words in real, separately written characters
 $PY export.py --data DATA --run a1 --out DATA/packages/org.grimoire.hwr.en

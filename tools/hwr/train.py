@@ -1,7 +1,7 @@
 """Train the recognizer on synthetic ink (issue #404).
 
     train.py --data DIR --run NAME [--steps 5000] [--batch 256] [--workers 10] [--device mps]
-             [--warm 1500] [--real 0.3]
+             [--real 0.3] [--warm 1500]
 
 Each report measures three test sets: the training fonts and the held-out fonts, both on held-out
 text, and (when the UJI set was fetched) words set in the characters of its 20 test writers.
@@ -53,7 +53,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--report", type=int, default=500)
     ap.add_argument("--test", type=int, default=2000)
-    ap.add_argument("--warm", type=int, default=1500, help="steps over which the longest unit grows to full length")
+    ap.add_argument("--warm", type=int, default=0, help="steps over which the longest unit grows to full length")
     ap.add_argument("--real", type=float, default=0.0, help="share of units set in real separately written characters (uji.py)")
     for k, v in M.DEFAULTS.items():
         if k not in ("n_features", "n_out"):
