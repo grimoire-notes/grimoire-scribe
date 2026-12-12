@@ -261,20 +261,27 @@ the controller's own bindings bind it to `back` or `home`, which none of the bin
 does; a finger can always leave, by the two-finger swipe. A keyboard of Grimoire's open over the app takes the keys that type.
 The kit's `key_char` gives the character a key types.
 
-A modifier key pressed and let go on its own is a key of its own, with its own code: Ctrl 29 (left)
-and 97 (right), Shift 42 and 54, Alt 56 and 100, Meta 125 and 126. Its press carries its own bit, its
-release the modifiers still held, and a key pressed with it carries its bit as before (Shift and A: 42
-pressed with 2, then 30 with 2, then their releases). Only an app gets these: Grimoire's own screens
-take a modifier only as the bits of what is pressed with it, no shortcut acts on one (`back` and `home`
-neither), and a keyboard of Grimoire's open over the app takes a modifier's press with the keys that
-type. An app that ignores codes it does not know is unaffected.
+From Grimoire 2.5.0, a modifier key pressed and let go on its own is a key of its own, with its own
+code: Ctrl 29 (left) and 97 (right), Shift 42 and 54, Alt 56 and 100, Meta 125 and 126. Its press
+carries its own bit, its release the modifiers still held, and a key pressed with it carries its bit
+as before (Shift and A: 42 pressed with 2, then 30 with 2, then their releases). Only an app gets
+these: Grimoire's own screens take a modifier only as the bits of what is pressed with it, no shortcut
+acts on one (`back` and `home` neither), and a keyboard of Grimoire's open over the app takes a
+modifier's press with the keys that type. A modifier's release reaches the app only when its press
+did: not one held before the app opened, pressed while the Kindle slept, or pressed while a keyboard
+of Grimoire's was over the app. An app that ignores codes it does not know is unaffected; an app that
+acts on every press, whatever its code, now also gets the modifier's own (Shift and A are two
+presses). An app that needs these keys sets `min_grimoire_version: 2.5.0`.
 
-When a keyboard or controller goes away (switched off, out of range, unplugged) while keys or buttons
-of it are held, the app gets a release for each of them, `app_key` with `down` 0 and `mods` 0 and a
-KEY event, in the order they were pressed, before anything else reaches it: nothing stays held. A key
-is that device's when it came from a device of the same name and numbers (vendor and product). While
-the Kindle sleeps no key reaches an app, and the keys of a device that goes then are forgotten without
-a release.
+Also from 2.5.0: when a keyboard or controller goes away (switched off, out of range, unplugged)
+while keys or buttons of it are held, the app gets a release for each of them, `app_key` with `down`
+0 and `mods` 0 and a KEY event, in the order they were pressed, each as an input event of its own,
+before any input read after the device went: nothing stays held. A key is that device's when it came
+from the same connection of it: on a Kindle, of two keyboards or controllers of the same model, only
+the keys of the one that went are let go. If the device goes while the Kindle sleeps, when no key
+reaches an app, the releases come at the wake, before anything else. Grimoire keeps up to 32 held
+keys and buttons of each device for this, and 160 in all; past that it forgets the oldest of that
+device (or of all), which then gets no release when its device goes.
 
 `app_status_bar` is called once, before the first frame. Returning 0 starts with the bar hidden and
 1 with it shown; the manifest's `spec.status_bar` is the fallback. The app can change it at any time

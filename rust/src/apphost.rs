@@ -486,32 +486,57 @@ pub struct AppRun {
     /// a pass it asks for within the pause of this is back to back (apphost_tick)
     quick_at: Option<u32>,
     /// the keys and buttons the app was told are pressed and has not been told were let go, each with the device it
-    /// came from, oldest first: a device that goes lets its own go (apphost_hid_gone)
+    /// came from, oldest first: a device that goes owes the app a let-go of each of its own (apphost_hid_gone,
+    /// apphost_let_go_next)
     held: Vec<AppHeldKey>,
 }
 
-/// A key or button an open app holds (AppRun::held): its code and its device's name and numbers, as IN_KEY carries
-/// them (all empty for a key no device sent).
+/// A key or button an open app holds (AppRun::held): its code and its device as IN_KEY carries it (its name, numbers
+/// and connection; all empty and 0 for a key no device sent), and whether that device has gone, so that the app is
+/// owed its let-go.
 #[derive(Clone, Copy, Debug, Default)]
 struct AppHeldKey {
     code: i32,
     name: FixedStr<41>,
     vendor: u16,
     product: u16,
+    attach: u32,
+    gone: bool,
 }
 
 impl AppHeldKey {
     fn of(ev: &InEvent) -> AppHeldKey {
-        AppHeldKey { code: ev.value, name: ev.hid_name, vendor: ev.hid_vendor, product: ev.hid_product }
+        AppHeldKey { code: ev.value, name: ev.hid_name, vendor: ev.hid_vendor, product: ev.hid_product, attach: ev.hid_attach, gone: false }
     }
+    /// It came from the device (the connection) that ev names: the same name, numbers and connection. Two devices of
+    /// one name and numbers attached at once are two devices where the platform numbers each connection (input_evdev.rs,
+    /// the headless runner), and one where it gives none (0).
     fn from_device(&self, ev: &InEvent) -> bool {
-        self.name == ev.hid_name && self.vendor == ev.hid_vendor && self.product == ev.hid_product
+        self.name == ev.hid_name && self.vendor == ev.hid_vendor && self.product == ev.hid_product && self.attach == ev.hid_attach
+    }
+    fn same_device(&self, o: &AppHeldKey) -> bool {
+        self.name == o.name && self.vendor == o.vendor && self.product == o.product && self.attach == o.attach
     }
 }
 
-/// At most this many keys and buttons held are kept for an app (AppRun::held); one pressed past it lets the oldest go
-/// unseen (no keyboard and controller together hold so many).
-const APP_HELD_MAX: usize = 32;
+/// The keys and buttons held that are kept for an app (AppRun::held): at most APP_HELD_PER_DEVICE of one device, so
+/// that one device's many never push another's out, and APP_HELD_MAX in all (five devices' worth: the four
+/// keyboards and controllers input_evdev.rs reads, and the keys no device sent). One pressed past either forgets the
+/// oldest of its device, or of all, which then gets no let-go when its device goes (docs/APPS.md).
+pub const APP_HELD_PER_DEVICE: usize = 32;
+pub const APP_HELD_MAX: usize = 5 * APP_HELD_PER_DEVICE;
+
+/// A key pressed that the app now holds (AppRun::held), within APP_HELD_PER_DEVICE and APP_HELD_MAX.
+fn app_held_push(held: &mut Vec<AppHeldKey>, key: AppHeldKey) {
+    if held.iter().filter(|h| h.same_device(&key)).count() >= APP_HELD_PER_DEVICE {
+        if let Some(i) = held.iter().position(|h| h.same_device(&key)) {
+            held.remove(i);
+        }
+    } else if held.len() >= APP_HELD_MAX {
+        held.remove(0);
+    }
+    held.push(key);
+}
 
 impl AppRun {
     pub fn is_open(&self) -> bool {
@@ -790,32 +815,51 @@ pub fn apphost_key_event(a: &mut App, ev: &InEvent) {
         Some(i) if !down => {
             held.remove(i);
         }
-        None if down => {
-            if held.len() >= APP_HELD_MAX {
-                held.remove(0);
-            }
-            held.push(key);
-        }
+        None if down => app_held_push(held, key),
         _ => {}
     }
     apphost_key(a, ev.value, ev.key_mods as i32, down);
 }
 
-/// A keyboard or controller went (ev: its IN_HID_DETACH, with its name and numbers): each key and button of it that
-/// the open app was told is pressed, and was not told was let go, is let go now, one let-go for each, in the order
-/// they were pressed (`app_key` and KEY, as apphost_key), with no modifiers (the device holds none any more). The
-/// app is told nothing when `tell` is false (asleep: no key reaches an app then), and they are forgotten all the same.
-pub fn apphost_hid_gone(a: &mut App, ev: &InEvent, tell: bool) {
+/// Whether the open app holds ev's key: it was told the key was pressed on ev's device and not yet that it was let
+/// go. A modifier's let-go reaches the app only then (app.rs), so that the app never gets one whose press it was not
+/// told (held before it opened, or pressed while a keyboard of Grimoire's was over it).
+pub fn apphost_holds(a: &App, ev: &InEvent) -> bool {
+    a.app_view.open && a.app_view.held.iter().any(|h| h.code == ev.value && h.from_device(ev))
+}
+
+/// A keyboard or controller went (ev: its IN_HID_DETACH, with its name, numbers and connection): each key and button
+/// of it that the open app was told is pressed, and was not told was let go, is owed a let-go. Nothing is called here:
+/// the main loop hands them over one at a time, each as an input event of its own (apphost_let_go_next), so the
+/// detach calls the module no more than any input event does (docs/KIT.md, How a pass follows input). While the
+/// Kindle sleeps they wait for the wake.
+pub fn apphost_hid_gone(a: &mut App, ev: &InEvent) {
     if !a.app_view.open {
         return;
     }
-    let gone: Vec<i32> = a.app_view.held.iter().filter(|h| h.from_device(ev)).map(|h| h.code).collect();
-    a.app_view.held.retain(|h| !h.from_device(ev));
-    if tell {
-        for code in gone {
-            apphost_key(a, code, 0, false);
-        }
+    for h in a.app_view.held.iter_mut().filter(|h| h.from_device(ev)) {
+        h.gone = true;
     }
+}
+
+/// Whether the open app is owed a let-go of a key or button of a device that went (apphost_hid_gone), and can be
+/// given it now (awake).
+pub fn apphost_let_go_owed(a: &App) -> bool {
+    !a.asleep && a.app_view.open && a.app_view.held.iter().any(|h| h.gone)
+}
+
+/// The next let-go the open app is owed for a device that went, in the order the keys were pressed: `app_key` with
+/// `down` 0 and `mods` 0 (the device holds nothing any more) and a KEY event, as apphost_key. False when none is owed
+/// or the Kindle sleeps. The main loop calls it before it reads each input event, and counts each as one
+/// (mainloop.rs), so the let-gos come before anything read after the detach and the batch's bounds hold.
+pub fn apphost_let_go_next(a: &mut App) -> bool {
+    if !apphost_let_go_owed(a) {
+        return false;
+    }
+    let Some(i) = a.app_view.held.iter().position(|h| h.gone) else { return false };
+    let h = a.app_view.held.remove(i);
+    apphost_key(a, h.code, 0, false);
+    true
 }
 
 /// A key pressed (`down`) or let go, for the open app: `app_key`, and a KEY event for `kit_event` (the key's code,

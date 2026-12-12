@@ -105,10 +105,17 @@ struct State {
     // shortcuts are on, but watched, listed and announced only while they are, as on the Kindle.
     hids: [InputHid; 4],
     nhids: usize,
+    /// each of hids' connection number (InEvent::hid_attach: a new one at each attach, as input_evdev.rs
+    /// gives them) and the modifier keys held on it, kept in step with hids
+    hid_attach: [u32; 4],
+    hid_mods: [HidKeys; 4],
+    /// the last connection number given (hid_attach)
+    attach_next: u32,
     /// "hid keys NAME": the attached device the script's key, keyup and axis lines come from from then on
     /// (its name and numbers on each event, so its shortcuts profile applies), until "hid keys" alone or
-    /// its detach; None: the script's own keyboard, no device (the default shortcuts)
-    key_dev: Option<InputHid>,
+    /// its detach; None: the script's own keyboard, no device (the default shortcuts). With its connection
+    /// number (hid_attach).
+    key_dev: Option<(InputHid, u32)>,
 
     // input_sample_hook's (Live view's): called for each pen event as it is queued, and before
     // each event is taken. They run under this module's borrow: by input.h's rule they only store
@@ -199,8 +206,9 @@ struct State {
     /// `mods N`: the KEYMOD_* bits every pen and touch event carries from then on (a paired keyboard's
     /// Shift held while tapping, say), 0 for none
     ptr_mods: u32,
-    /// The modifier keys a script's `key` holds (29, 42, 54, 56, 97, 100, 125, 126) until its `keyup`:
-    /// as input_evdev.rs, every pen and touch event and key carries them, and a modifier's own press and
+    /// The modifier keys a script's `key` holds (29, 42, 54, 56, 97, 100, 125, 126) until its `keyup`, on
+    /// the script's own keyboard (no device; a device's are its hid_mods): as input_evdev.rs, every pen and
+    /// touch event carries those of every keyboard, a key those of its own, and a modifier's own press and
     /// let-go are events only an open app takes (app.rs)
     mod_keys: HidKeys,
     /// Where the script's own clock is in a held legacy `touch` contact: its `touch down`'s time,
@@ -276,6 +284,9 @@ impl Default for State {
             shortcuts_enabled: false,
             hids: [InputHid::default(); 4],
             nhids: 0,
+            hid_attach: [0; 4],
+            hid_mods: [HidKeys::default(); 4],
+            attach_next: 0,
             key_dev: None,
             sample_fn: None,
             sample_batch: None,
@@ -383,13 +394,35 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 impl State {
-    /// A key's device: the one "hid keys" named (its name and numbers), else none.
+    /// A key's device: the one "hid keys" named (its name, numbers and connection), else none.
     fn key_from(&self, e: &mut InEvent) {
-        if let Some(h) = self.key_dev {
+        if let Some((h, attach)) = self.key_dev {
             e.hid_name = h.name;
             e.hid_vendor = h.vendor;
             e.hid_product = h.product;
+            e.hid_attach = attach;
         }
+    }
+    /// The modifier keys held on the keyboard a script's key line comes from: the device "hid keys" named
+    /// (its hid_mods), else the script's own keyboard (mod_keys). Each device's are its own, as
+    /// input_evdev.rs keeps them, so one that goes takes its own with it.
+    fn key_mods_of(&mut self) -> &mut HidKeys {
+        let at = self.key_dev.and_then(|(_, attach)| (0..self.nhids).find(|&i| self.hid_attach[i] == attach));
+        match at {
+            Some(i) => &mut self.hid_mods[i],
+            None => &mut self.mod_keys,
+        }
+    }
+    /// The keyboards' modifier keys: the script's own keyboard's and each attached keyboard's (not a
+    /// controller's, as input_evdev.rs reads them for a pen or touch event).
+    fn keyboards(&self) -> impl Iterator<Item = &HidKeys> {
+        std::iter::once(&self.mod_keys).chain((0..self.nhids).filter(|&i| !self.hids[i].gamepad).map(|i| &self.hid_mods[i]))
+    }
+    /// What the keyboards hold now (hidkeys_mods_held), as input_evdev.rs sets it after each key event and
+    /// detach: every attached device's together, with `mods N`'s.
+    fn mods_sync(&self) {
+        let m = std::iter::once(&self.mod_keys).chain(self.hid_mods[..self.nhids].iter()).fold(0, |m, k| m | hidkeys_mods(k));
+        hidkeys_set_mods_held(m | (self.ptr_mods as i32));
     }
     fn q_push(&mut self, mut e: InEvent) {
         let n = (self.qt + 1) % QN;
@@ -398,7 +431,7 @@ impl State {
         }
         let t = e.type_ as i32;
         if t >= InType::PenDown as i32 && t <= InType::TouchUp as i32 {
-            e.key_mods = self.ptr_mods | hidkeys_pointer_mods(e.type_, [&self.mod_keys]);
+            e.key_mods = self.ptr_mods | hidkeys_pointer_mods(e.type_, self.keyboards());
         }
         if let Some(f) = self.sample_fn {
             if t >= InType::PenDown as i32 && t <= InType::PenLeave as i32 {
@@ -2419,13 +2452,14 @@ fn script_step_in(st: &mut State) -> Step {
             let mut iv = [0i32; 3]; // code, mods, pad
             scan_ints(s, 1, &mut iv);
             if iv[2] == 0 && hidkeys_modifier(iv[0]) {
-                // A modifier is held (key) or let go (keyup): every later key, pen and touch event carries it, and its
-                // press and let-go are events of their own (an open app's alone, app.rs), as input_evdev.rs reads a
-                // keyboard: hidkeys_event decides them (a second press while held, or a let-go of one not held, is none).
+                // A modifier is held (key) or let go (keyup) on the keyboard the line comes from (key_mods_of): every
+                // later pen and touch event carries it, and that keyboard's keys, and its press and let-go are events of
+                // their own (an open app's alone, app.rs), as input_evdev.rs reads a keyboard: hidkeys_event decides
+                // them (a second press while held, or a let-go of one not held, is none).
                 let mut out = [HidPress::default(); 2];
-                let n = hidkeys_event(&mut st.mod_keys, HidKind::Keyboard, 1, iv[0], (a.len() == 3) as i32, &mut out);
+                let n = hidkeys_event(st.key_mods_of(), HidKind::Keyboard, 1, iv[0], (a.len() == 3) as i32, &mut out);
                 // (and what the keyboards hold, as input_evdev.rs sets it after each key event)
-                hidkeys_set_mods_held(hidkeys_mods(&st.mod_keys) | (st.ptr_mods as i32));
+                st.mods_sync();
                 for p in &out[..n as usize] {
                     let mut e = InEvent {
                         type_: if p.up { InType::KeyUp } else { InType::Key },
@@ -2442,7 +2476,7 @@ fn script_step_in(st: &mut State) -> Step {
             let mut e = InEvent {
                 type_: if a.len() > 3 { InType::KeyUp } else { InType::Key },
                 value: iv[0],
-                key_mods: iv[1] as u32 | hidkeys_mods(&st.mod_keys) as u32,
+                key_mods: iv[1] as u32 | hidkeys_mods(st.key_mods_of()) as u32,
                 gamepad: iv[2] != 0,
                 t_ms: now_ms(),
                 ..Default::default()
@@ -2500,8 +2534,8 @@ fn script_step_in(st: &mut State) -> Step {
             }
             let mut name = String::new();
             hidkeys_name(&mut name, FixedStr::<41>::CAP, raw);
-            match st.hids[..st.nhids].iter().find(|h| h.name.as_str() == name) {
-                Some(h) => st.key_dev = Some(*h),
+            match (0..st.nhids).find(|&i| st.hids[i].name.as_str() == name) {
+                Some(i) => st.key_dev = Some((st.hids[i], st.hid_attach[i])),
                 None => {
                     err(&bformat("script: hid keys names no device attached: %s", &[B::S(s)]));
                     st.expect_unknown_line();
@@ -2540,6 +2574,10 @@ fn script_step_in(st: &mut State) -> Step {
                 }
                 h.switch_layout = h.gamepad && hidkeys_switch(h.name.as_str(), &buttons);
                 st.hids[st.nhids] = h;
+                st.attach_next = st.attach_next.wrapping_add(1).max(1);
+                st.hid_attach[st.nhids] = st.attach_next;
+                st.hid_mods[st.nhids] = HidKeys::default();
+                e.hid_attach = st.attach_next;
                 st.nhids += 1;
                 e.gamepad = h.gamepad;
                 e.value = h.held as i32;
@@ -2547,11 +2585,16 @@ fn script_step_in(st: &mut State) -> Step {
                 e.gamepad = st.hids[i].gamepad;
                 e.hid_vendor = st.hids[i].vendor;
                 e.hid_product = st.hids[i].product;
-                if st.key_dev.is_some_and(|k| k.name == st.hids[i].name) {
+                e.hid_attach = st.hid_attach[i];
+                if st.key_dev.is_some_and(|(_, attach)| attach == st.hid_attach[i]) {
                     st.key_dev = None; // (its keys cannot come any more)
                 }
+                // (its modifiers go with it, as input_evdev.rs's key_detach: what the keyboards hold is the rest's)
                 st.nhids -= 1;
                 st.hids[i] = st.hids[st.nhids];
+                st.hid_attach[i] = st.hid_attach[st.nhids];
+                st.hid_mods[i] = st.hid_mods[st.nhids];
+                st.mods_sync();
             } else {
                 err(&bformat("script: bad hid line: %s", &[B::S(s)]));
                 st.expect_unknown_line();
@@ -4775,6 +4818,45 @@ mod tests {
         let mut hids = [InputHid::default(); 4];
         assert_eq!(input_hids(&mut hids), 0);
         assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (1, 1));
+    }
+
+    // A modifier held on a device ("hid keys NAME", key 42) is that device's, as input_evdev.rs keeps each
+    // device's: its detach takes it along (hidkeys_mods_held, the pen and the script's own keys no longer carry
+    // it), and the script keyboard's later keyup 42 is no let-go, as it never held it (#495). Each attach is a
+    // connection of its own (hid_attach), so of two devices of one name the first's detach is its own.
+    #[test]
+    fn a_devices_modifiers_go_with_it_and_each_attach_is_a_connection_of_its_own() {
+        fresh();
+        hidkeys_set_mods_held(0);
+        script(
+            "hid-mods",
+            "hid attach key Keyboard\nhid attach key Keyboard\nhid keys Keyboard\nkey 42 0\nkey 30 0\n\
+             hid detach Keyboard\nkeyup 42 0\nkey 31 0\nhid keys Keyboard\nkey 32 0\nwait 0\n",
+        );
+        input_shortcuts_enable(true);
+        let sh = KEYMOD_SHIFT as u32;
+        let got: Vec<_> = batch()
+            .iter()
+            .map(|ev| (ev.type_, ev.value, ev.key_mods, ev.hid_name.as_str().to_string(), ev.hid_attach))
+            .collect();
+        let kb = |t, v, m, at| (t, v, m, "Keyboard".to_string(), at);
+        let none = |t, v, m| (t, v, m, String::new(), 0);
+        assert_eq!(
+            got,
+            vec![
+                kb(InType::HidAttach, 0, 0, 1),
+                kb(InType::HidAttach, 0, 0, 2),
+                kb(InType::Key, 42, sh, 1),
+                kb(InType::Key, 30, sh, 1),
+                kb(InType::HidDetach, 0, 0, 1),
+                none(InType::Key, 31, 0),
+                kb(InType::Key, 32, 0, 2),
+            ]
+        );
+        // what the keyboards hold: nothing, since the device that held Shift went
+        assert_eq!(hidkeys_mods_held(), 0);
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (0, 0));
+        hidkeys_set_mods_held(0);
     }
 
     // tests/fixtures/sim_probe.c's twin: tests/fixtures/sim_probe.qs through this runner, the same

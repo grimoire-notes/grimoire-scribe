@@ -1153,7 +1153,8 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
     // app's and nothing else's (#495): Grimoire's shortcuts, keyboards and text take a modifier only as the KEYMOD_*
     // bits of what is pressed with it. Its press reaches the app when another key's would (no sheet of the link's and
     // no PDF fill in the way), and not while a keyboard of Grimoire's is open over the app (it is part of the typing
-    // there); its let-go as any let-go does. No shortcut acts on it, `back` and `home` neither.
+    // there); its let-go only when the app was told of its press (apphost_holds: not one held before the app opened,
+    // or pressed while a keyboard of Grimoire's was over it). No shortcut acts on it, `back` and `home` neither.
     if (ev.type_ == InType::Key || ev.type_ == InType::KeyUp) && app_modifier_key(ev) {
         if a.asleep || !crate::apphost::apphost_open(a) {
             return;
@@ -1163,6 +1164,8 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
                 return;
             }
             note_input(a);
+        } else if !crate::apphost::apphost_holds(a, ev) {
+            return;
         }
         crate::apphost::apphost_key_event(a, ev);
         return;
@@ -1272,9 +1275,10 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             a.hold_code = 0;
             editor_hold_eraser(a, !a.live_holds.is_empty());
         }
-        // An open app is let go of each key and button the device held, before anything more reaches it (#495).
+        // An open app is owed a let-go of each key and button the device held (#495): the main loop hands them over
+        // before the next input it reads, or at the wake when the Kindle sleeps (apphost_let_go_next).
         if ev.type_ == InType::HidDetach {
-            crate::apphost::apphost_hid_gone(a, ev, !a.asleep);
+            crate::apphost::apphost_hid_gone(a, ev);
         }
         hid_changed(a, ev);
         return;

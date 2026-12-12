@@ -492,6 +492,9 @@ struct KeyDev {
     /// the Kindle's helper reporting one, let alone the same one at every connection.
     vendor: u16,
     product: u16,
+    /// this connection's number (State::attach_next): on its IN_HID_* and its keys (InEvent::hid_attach), so that
+    /// two devices of one name and numbers are two
+    attach: u32,
     kind: HidKind,
     /// another app held it exclusively when it came
     held: bool,
@@ -660,6 +663,8 @@ struct State {
     keys_enabled: bool,
     keys_init: bool,
     keys_scan: u32,
+    /// the last connection number given a device that came (KeyDev::attach): each one a new number, never 0
+    attach_next: u32,
     /// the keyboard drain reads (g_key_read): its index in keys
     key_read: usize,
     /// Nodes found to be no keyboard or controller, by input_open or a scan: never opened again while
@@ -756,6 +761,7 @@ impl Default for State {
             keys_enabled: false,
             keys_init: false,
             keys_scan: 0,
+            attach_next: 0,
             key_read: 0,
             key_none: HidNoneCache::default(),
             pens_read_ms: 0,
@@ -1932,6 +1938,7 @@ impl State {
             t_ms: now_ms(),
             hid_vendor: k.vendor,
             hid_product: k.product,
+            hid_attach: k.attach,
             ..Default::default()
         };
         e.hid_name = k.name;
@@ -2013,9 +2020,14 @@ impl State {
     fn key_announce(&mut self, i: usize, type_: InType) {
         let k = &self.keys[i];
         let mut e = InEvent { type_, gamepad: k.kind == HidKind::Gamepad, value: k.held as i32, t_ms: now_ms(),
-            hid_vendor: k.vendor, hid_product: k.product, ..Default::default() };
+            hid_vendor: k.vendor, hid_product: k.product, hid_attach: k.attach, ..Default::default() };
         e.hid_name.set_bytes(k.name.as_bytes());
         self.q_push(e);
+    }
+    // A connection number for a device that came (KeyDev::attach): a new one each time, never 0.
+    fn attach_new(&mut self) -> u32 {
+        self.attach_next = self.attach_next.wrapping_add(1).max(1);
+        self.attach_next
     }
     // A device that went away: unplugged, out of range, or unreadable after a resync.
     fn key_detach(&mut self, i: usize) {
@@ -2130,9 +2142,11 @@ impl State {
                 qlog!("input: %s (%s) is no keyboard or controller", &path, &shown);
             } else {
                 let slot = slot as usize;
+                let attach = self.attach_new();
                 self.keys[slot] = KeyDev {
                     fd,
                     kind,
+                    attach,
                     switch_layout: kind == HidKind::Gamepad && hidkeys_switch(&name_s, &keys),
                     ..Default::default()
                 };
@@ -3643,6 +3657,7 @@ mod tests {
         s.keys[0].kind = HidKind::Keyboard;
         s.keys[0].name.set("Keyboard");
         s.keys[0].vendor = 0x05ac;
+        s.keys[0].attach = s.attach_new();
         let key = |s: &mut State, code: u16, value: i32| {
             s.key_read = 0;
             s.handle_key(&InputEvent { type_: EV_KEY, code, value, ..Default::default() });
@@ -3652,7 +3667,7 @@ mod tests {
             let mut e = InEvent::default();
             let mut got = Vec::new();
             while s.q_pop(&mut e) {
-                assert_eq!((e.hid_name.as_str(), e.hid_vendor), ("Keyboard", 0x05ac), "the device it came from");
+                assert_eq!((e.hid_name.as_str(), e.hid_vendor, e.hid_attach), ("Keyboard", 0x05ac, 1), "the device it came from");
                 got.push((e.type_, e.value, e.key_mods));
             }
             got
@@ -3678,11 +3693,15 @@ mod tests {
         let mut e = InEvent::default();
         let mut got = Vec::new();
         while s.q_pop(&mut e) {
-            got.push((e.type_, e.value, e.hid_name.as_str().to_string()));
+            got.push((e.type_, e.value, e.hid_name.as_str().to_string(), e.hid_attach));
         }
-        assert_eq!(got, [(InType::Key, 54, "Keyboard".to_string()), (InType::HidDetach, 0, "Keyboard".to_string())]);
+        assert_eq!(got, [(InType::Key, 54, "Keyboard".to_string(), 1), (InType::HidDetach, 0, "Keyboard".to_string(), 1)]);
         assert_eq!(hidkeys_mods_held(), 0);
         hidkeys_set_mods_held(0);
+        // each connection a number of its own, never 0, also past the last
+        assert_eq!(s.attach_new(), 2);
+        s.attach_next = u32::MAX;
+        assert_eq!(s.attach_new(), 1);
     }
 
     fn event(type_: u16, code: u16, value: i32, t_us: u64) -> PenEv {

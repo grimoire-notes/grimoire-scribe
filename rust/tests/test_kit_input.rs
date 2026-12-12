@@ -1010,6 +1010,8 @@ fn an_apps_drag_is_seen_whole_where_it_leaves_the_body_and_app_pointer_only_insi
 /// event makes at most three events for `kit_event` (a lift past the slop whose moves were not seen: DRAG_START,
 /// DRAG_MOVE and DRAG_END), whatever the contact was, and a tick at most one more (a PRESS or a DRAG_MOVE); the main
 /// loop's batch ends at INPUT_BATCH_MAX events. In an app, the review's case: a batch of downs and lifts past the slop.
+/// (A keyboard's going calls nothing itself, and each let-go it owes is an input event of its own:
+/// one_device_holding_many_keys_never_pushes_out_anothers_and_each_let_go_is_an_input_event.)
 #[test]
 fn an_input_event_makes_at_most_three_events_and_a_tick_one_more() {
     // the recogniser in each of its states, given each kind of sample
@@ -1262,27 +1264,43 @@ fn let_go_probe() -> Kit {
     k
 }
 
-/// A key or button of the device `name` (its numbers 0x05ac and the name's length), pressed or let go, through the
-/// App's input, and the tick after.
+/// A key or button of the device `name` (its numbers 0x05ac and the name's length, no connection number), pressed or
+/// let go, through the App's input, and the tick after.
 fn press_from(a: &mut App, name: &str, code: i32, pad: bool, down: bool) {
+    press_at(a, name, 0, code, pad, down);
+}
+
+/// The same, of the device's connection `attach` (InEvent::hid_attach).
+fn press_at(a: &mut App, name: &str, attach: u32, code: i32, pad: bool, down: bool) {
     let type_ = if down { InType::Key } else { InType::KeyUp };
-    let mut ev = InEvent { type_, value: code, gamepad: pad, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: name.len() as u16, ..Default::default() };
+    let mut ev = InEvent { type_, value: code, gamepad: pad, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: name.len() as u16, hid_attach: attach, ..Default::default() };
     ev.hid_name.set(name);
     grimoire::app::app_event(a, &ev);
     grimoire::apphost::apphost_tick(a, now_ms());
 }
 
-/// The device `name` goes (as press_from names it), and the tick after.
+/// The device `name` goes (as press_from names it): its IN_HID_DETACH through the App's input, then the let-gos the app
+/// is owed, as the main loop hands them over (apphost_let_go_next), and the tick after.
 fn gone(a: &mut App, name: &str, pad: bool) {
-    let mut ev = InEvent { type_: InType::HidDetach, gamepad: pad, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: name.len() as u16, ..Default::default() };
+    gone_at(a, name, 0, pad);
+}
+
+/// The same, of the device's connection `attach`; how many let-gos the main loop handed over.
+fn gone_at(a: &mut App, name: &str, attach: u32, pad: bool) -> usize {
+    let mut ev = InEvent { type_: InType::HidDetach, gamepad: pad, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: name.len() as u16, hid_attach: attach, ..Default::default() };
     ev.hid_name.set(name);
     grimoire::app::app_event(a, &ev);
+    let mut n = 0;
+    while grimoire::apphost::apphost_let_go_next(a) {
+        n += 1;
+    }
     grimoire::apphost::apphost_tick(a, now_ms());
+    n
 }
 
 /// A keyboard or controller that goes while keys or buttons of it are held lets each of them go in the open app
 /// (#495): one let-go each, `app_key` and KEY, the one pressed last last; none for a key of another device, one let go
-/// already, or one of no device; and none while the Kindle sleeps, when they are forgotten.
+/// already, or one of no device; and while the Kindle sleeps none, then each at the wake, before anything else.
 #[test]
 fn a_device_that_goes_lets_go_of_each_key_it_held_in_an_open_app() {
     let root = fresh_root("modgone");
@@ -1313,17 +1331,120 @@ fn a_device_that_goes_lets_go_of_each_key_it_held_in_an_open_app() {
     press_from(&mut a, "Keyboard", 42, false, true);
     gone(&mut a, "Keyboard", false);
     assert_eq!(a.app_view.status(), "u005 s00451 l00042 v005 t00451", "Shift");
-    // while the Kindle sleeps: nothing, and they are forgotten
+    // while the Kindle sleeps: nothing, the let-go waits for the wake; then it comes before anything the main loop
+    // reads, and once
     press_from(&mut a, "Keyboard", 30, false, true);
     a.asleep = true;
     gone(&mut a, "Keyboard", false);
+    assert!(!grimoire::apphost::apphost_let_go_owed(&a), "none handed over while asleep");
+    assert_eq!(a.app_view.status(), "u005 s00451 l00042 v005 t00451", "none while asleep");
     a.asleep = false;
+    assert!(grimoire::apphost::apphost_let_go_owed(&a), "owed at the wake");
+    assert!(grimoire::apphost::apphost_let_go_next(&mut a));
+    assert!(!grimoire::apphost::apphost_let_go_next(&mut a), "one let-go for it");
+    grimoire::apphost::apphost_tick(&mut a, now_ms());
+    assert_eq!(a.app_view.status(), "u006 s00481 l00030 v006 t00481", "A, at the wake");
     gone(&mut a, "Keyboard", false);
-    grimoire::apphost::apphost_draw(&mut a);
-    assert_eq!(a.app_view.status(), "u005 s00451 l00042 v005 t00451", "none while asleep, none after");
+    assert_eq!(a.app_view.status(), "u006 s00481 l00030 v006 t00481", "nothing more");
     // the script's own keyboard's key is still held: its let-go comes as any
     press(&mut a, 32, 0, false, false);
-    assert_eq!(a.app_view.status(), "u006 s00483 l00032 v006 t00483");
+    assert_eq!(a.app_view.status(), "u007 s00513 l00032 v007 t00513");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Two devices of one name and numbers are two devices when their connections are numbered (InEvent::hid_attach, as
+/// the Kindle's and the runner's are): when one goes only its own buttons are let go in the open app, and the other's
+/// real let-go later is the only one of its button (#495).
+#[test]
+fn of_two_devices_alike_only_the_one_that_goes_lets_go_of_its_own() {
+    let root = fresh_root("modtwins");
+    let id = "test.ki.modtwins";
+    let mut a = app_open_with(&root, id, &let_go_probe().bytes(), "key.Escape=back\n");
+    press_at(&mut a, "Pad", 1, 304, true, true);
+    press_at(&mut a, "Pad", 2, 305, true, true);
+    assert_eq!(gone_at(&mut a, "Pad", 1, true), 1);
+    assert_eq!(a.app_view.status(), "u001 s00304 l00304 v001 t00304", "the first one's button alone");
+    press_at(&mut a, "Pad", 2, 305, true, false);
+    assert_eq!(a.app_view.status(), "u002 s00609 l00305 v002 t00609", "the second one's, let go on it");
+    assert_eq!(gone_at(&mut a, "Pad", 2, true), 0);
+    assert_eq!(a.app_view.status(), "u002 s00609 l00305 v002 t00609", "and never again");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The held keys an app is owed let-gos for are kept per device (#495): a keyboard holding more than
+/// APP_HELD_PER_DEVICE forgets its own oldest, never a controller's buttons, and each device's going lets go of what
+/// is kept of it. A detach calls the module for nothing itself: each let-go is an input event of its own
+/// (apphost_let_go_next), one KEY and one `app_key` each, as KIT.md's bound for an input event says.
+#[test]
+fn one_device_holding_many_keys_never_pushes_out_anothers_and_each_let_go_is_an_input_event() {
+    use grimoire::apphost::{apphost_let_go_next, APP_HELD_PER_DEVICE};
+    assert_eq!(APP_HELD_PER_DEVICE, 32);
+    let root = fresh_root("modmany");
+    let id = "test.ki.modmany";
+    let mut a = app_open_with(&root, id, &let_go_probe().bytes(), "key.Escape=back\n");
+    for code in 304..=319 {
+        press_at(&mut a, "Pad", 1, code, true, true);
+    }
+    for code in 2..=40 {
+        press_at(&mut a, "Keyboard", 2, code, false, true);
+    }
+    // the keyboard goes: its detach alone calls nothing
+    let mut ev = InEvent { type_: InType::HidDetach, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: 8, hid_attach: 2, ..Default::default() };
+    ev.hid_name.set("Keyboard");
+    grimoire::app::app_event(&mut a, &ev);
+    grimoire::apphost::apphost_tick(&mut a, now_ms());
+    assert_eq!(a.app_view.status(), "u000 s00000 l00000 v000 t00000", "the detach event itself calls no export");
+    // then one let-go at a time: one KEY and one app_key each, for its newest 32 keys (9 to 40) in their order
+    let mut n = 0;
+    while apphost_let_go_next(&mut a) {
+        n += 1;
+        grimoire::apphost::apphost_tick(&mut a, now_ms());
+        let s = a.app_view.status().to_string();
+        assert_eq!((said(&s, 'u'), said(&s, 'v'), said(&s, 'l')), (n, n, 8 + n), "let-go {n}: {s}");
+    }
+    assert_eq!(n, 32);
+    assert_eq!(a.app_view.status(), "u032 s00784 l00040 v032 t00784");
+    // the controller's sixteen buttons were kept: its going lets each go
+    assert_eq!(gone_at(&mut a, "Pad", 1, true), 16);
+    assert_eq!(a.app_view.status(), "u048 s05768 l00319 v048 t05768");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A modifier's let-go reaches an open app only when the app was told of its press (#495): Shift held before the app
+/// opened, or pressed while the Kindle slept, is let go unseen; one pressed in the app is let go as before.
+#[test]
+fn a_modifier_let_go_whose_press_the_app_never_saw_reaches_it_never() {
+    let root = fresh_root("modunseen");
+    let id = "test.ki.modunseen";
+    let shift = KEYMOD_SHIFT as u32;
+    let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, ..Default::default() };
+    assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+    grimoire::library::library_init(&mut a);
+    a.scr = ScreenId::Library;
+    a.settings.shortcuts_enabled = true;
+    let module = key_probe().bytes();
+    app_package_install(&app_manifest(id, "Keys", &[], false, &module), &module, None, "", SCREEN.0, SCREEN.1).unwrap();
+    // Shift pressed in the Library, the app opened, A pressed and let go with Shift's bit, then Shift let go
+    press(&mut a, 42, shift, false, true);
+    assert!(grimoire::apphost::apphost_launch(&mut a, id));
+    press(&mut a, 30, shift, false, true);
+    press(&mut a, 30, shift, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00030 m00002 d0 a002 c00030 o00002 w0");
+    press(&mut a, 42, 0, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00030 m00002 d0 a002 c00030 o00002 w0", "Shift's let-go, its press unseen");
+    // pressed while asleep, let go awake: unseen too
+    a.asleep = true;
+    press(&mut a, 54, shift, false, true);
+    a.asleep = false;
+    press(&mut a, 54, 0, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00030 m00002 d0 a002 c00030 o00002 w0", "the right Shift's");
+    // pressed in the app: both
+    press(&mut a, 42, shift, false, true);
+    press(&mut a, 42, 0, false, false);
+    assert_eq!(a.app_view.status(), "k004 i00042 m00000 d0 a004 c00042 o00000 w0");
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);
 }
