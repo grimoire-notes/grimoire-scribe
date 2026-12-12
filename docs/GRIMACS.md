@@ -608,11 +608,12 @@ The zip guard is 8,000,000 bytes (tests/package_check.sh); the wave keeps under 
 | main before the wave (cd1f52b0) | 14,995,248 | 7,683,075 |
 | the five parts merged | 15,575,424 | 7,986,746 |
 | after DESIGN 8's five cuts | 15,545,152 | 7,970,679 |
+| after the review's fixes | 15,552,432 | 7,973,784 |
 
 The cuts, in DESIGN 8's order: the `*Help*` buffer (3,411 bytes of zip), `*Buffer List*` (932), the dailies
 beyond d, y, t and n (2,892), the agenda (5,897) and writing a `.md` node's aliases, tags and refs (2,935). The
-zip is still 20,679 bytes over 7,950,000 and under the guard: what comes next is the owner's call
-(docs/BACKLOG.md).
+review's fixes added 3,102. The zip is 23,784 bytes over 7,950,000 and 26,216 under the guard: what comes next is
+the owner's call (docs/BACKLOG.md).
 
 ### 7.3 On the Kindle
 

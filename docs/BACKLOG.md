@@ -53,10 +53,10 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   and the start screen's Open org-agenda; the notes' index still records their TODO headings for it); writing a
   `.md` node's aliases, tags and refs (read as before; in an `.md` buffer those M-x commands say "%s is
   undefined"). Each comes back as its own change once there is room.
-- **Size, for the owner**: after all five cuts the zip is 7,970,679 bytes, 20,679 over the 7,950,000 the wave
-  aimed for and 29,321 under the 8,000,000 guard (docs/GRIMACS.md section 7.2). DESIGN 8's list is used up: raising
+- **Size, for the owner**: after all five cuts and the review's fixes the zip is 7,973,784 bytes, 23,784 over the
+  7,950,000 the wave aimed for and 26,216 under the 8,000,000 guard (docs/GRIMACS.md section 7.2). DESIGN 8's list is used up: raising
   the target or the guard, or another cut, is the owner's decision.
-- **Japanese and Polish**: the wave's 71 new texts (listed in the pull request) show in English until they are
+- **Japanese and Polish**: the wave's 72 new texts (listed in the pull request) show in English until they are
   translated.
 
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner
