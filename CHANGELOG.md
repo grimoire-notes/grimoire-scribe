@@ -58,6 +58,12 @@
   vulnerability privately. New texts: Too heavy to show, Not opened, Open anyway and three messages; they show in
   English until their translations come.
 
+- **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
+  open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app
+  can bind an action to Shift alone. When a keyboard or controller goes away while keys or buttons of it are held, the
+  open app is told each of them was let go, so nothing stays held. Grimoire's own shortcuts, keyboards and text are
+  as before: a modifier counts only with the key pressed with it.
+
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
 ## 2.4.0-beta.1 (2026-12-10)

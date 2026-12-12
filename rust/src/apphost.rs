@@ -485,7 +485,33 @@ pub struct AppRun {
     /// when a pass the app asked for last refreshed something, or the app last sent a fast refresh, by the app's clock:
     /// a pass it asks for within the pause of this is back to back (apphost_tick)
     quick_at: Option<u32>,
+    /// the keys and buttons the app was told are pressed and has not been told were let go, each with the device it
+    /// came from, oldest first: a device that goes lets its own go (apphost_hid_gone)
+    held: Vec<AppHeldKey>,
 }
+
+/// A key or button an open app holds (AppRun::held): its code and its device's name and numbers, as IN_KEY carries
+/// them (all empty for a key no device sent).
+#[derive(Clone, Copy, Debug, Default)]
+struct AppHeldKey {
+    code: i32,
+    name: FixedStr<41>,
+    vendor: u16,
+    product: u16,
+}
+
+impl AppHeldKey {
+    fn of(ev: &InEvent) -> AppHeldKey {
+        AppHeldKey { code: ev.value, name: ev.hid_name, vendor: ev.hid_vendor, product: ev.hid_product }
+    }
+    fn from_device(&self, ev: &InEvent) -> bool {
+        self.name == ev.hid_name && self.vendor == ev.hid_vendor && self.product == ev.hid_product
+    }
+}
+
+/// At most this many keys and buttons held are kept for an app (AppRun::held); one pressed past it lets the oldest go
+/// unseen (no keyboard and controller together hold so many).
+const APP_HELD_MAX: usize = 32;
 
 impl AppRun {
     pub fn is_open(&self) -> bool {
@@ -616,6 +642,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 input: KitInput::default(),
                 worn: None,
                 quick_at: None,
+                held: Vec::new(),
             };
             // An app may override the manifest preference once, before its first frame.
             if let Some(want) = a.app_view.runtime.as_mut().and_then(|r| r.export_status_bar()) {
@@ -660,6 +687,7 @@ pub fn apphost_close(a: &mut App) {
     a.app_view.body = RECT_EMPTY;
     a.app_view.last_body = RECT_EMPTY;
     a.app_view.launched_at = None;
+    a.app_view.held.clear();
     // The app owned the whole surface; put the Library back now.
     crate::library::library_app_closed(a);
 }
@@ -703,7 +731,7 @@ pub fn apphost_event(a: &mut App, ev: &InEvent) -> bool {
         return true;
     }
     if ev.type_ == InType::Key || ev.type_ == InType::KeyUp {
-        apphost_key(a, ev.value, ev.key_mods as i32, ev.type_ == InType::Key);
+        apphost_key_event(a, ev);
         return true;
     }
     let ph = app_pointer_phase(ev);
@@ -746,6 +774,48 @@ pub fn apphost_event(a: &mut App, ev: &InEvent) -> bool {
     }
     apphost_after_input(a);
     true
+}
+
+/// A key or a controller's button pressed or let go (ev: its IN_KEY or IN_KEY_UP, with the device it came from), for
+/// the open app: as apphost_key, and kept while the app holds it, so that its device's going lets it go
+/// (apphost_hid_gone).
+pub fn apphost_key_event(a: &mut App, ev: &InEvent) {
+    if !a.app_view.open {
+        return;
+    }
+    let down = ev.type_ == InType::Key;
+    let key = AppHeldKey::of(ev);
+    let held = &mut a.app_view.held;
+    match held.iter().position(|h| h.code == key.code && h.from_device(ev)) {
+        Some(i) if !down => {
+            held.remove(i);
+        }
+        None if down => {
+            if held.len() >= APP_HELD_MAX {
+                held.remove(0);
+            }
+            held.push(key);
+        }
+        _ => {}
+    }
+    apphost_key(a, ev.value, ev.key_mods as i32, down);
+}
+
+/// A keyboard or controller went (ev: its IN_HID_DETACH, with its name and numbers): each key and button of it that
+/// the open app was told is pressed, and was not told was let go, is let go now, one let-go for each, in the order
+/// they were pressed (`app_key` and KEY, as apphost_key), with no modifiers (the device holds none any more). The
+/// app is told nothing when `tell` is false (asleep: no key reaches an app then), and they are forgotten all the same.
+pub fn apphost_hid_gone(a: &mut App, ev: &InEvent, tell: bool) {
+    if !a.app_view.open {
+        return;
+    }
+    let gone: Vec<i32> = a.app_view.held.iter().filter(|h| h.from_device(ev)).map(|h| h.code).collect();
+    a.app_view.held.retain(|h| !h.from_device(ev));
+    if tell {
+        for code in gone {
+            apphost_key(a, code, 0, false);
+        }
+    }
 }
 
 /// A key pressed (`down`) or let go, for the open app: `app_key`, and a KEY event for `kit_event` (the key's code,

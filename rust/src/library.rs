@@ -14633,6 +14633,40 @@ mod tests {
         canvas_free(&mut a.screen);
     }
 
+    // A modifier alone is nothing to a keyboard of Grimoire's (#495): Shift pressed and let go types nothing and
+    // closes nothing, nor do the others; Shift with a letter types its capital, as before. With an app open under the
+    // keyboard, the modifier is part of the typing there and does not reach the app either.
+    #[test]
+    fn a_modifier_alone_types_nothing_and_shift_with_a_letter_types_its_capital() {
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        lib(&mut a).modal = Modal::None;
+        open_kb(&mut a, KbPurpose::NewName, "Name", b"ab");
+        let ev = |a: &mut App, type_: InType, code: i32, mods: i32| {
+            app_event(a, &InEvent { type_, value: code, key_mods: mods as u32, t_ms: now_ms(), ..Default::default() });
+        };
+        for (code, bit) in [(42, KEYMOD_SHIFT), (54, KEYMOD_SHIFT), (29, KEYMOD_CTRL), (97, KEYMOD_CTRL), (56, KEYMOD_ALT), (125, KEYMOD_META)] {
+            ev(&mut a, InType::Key, code, bit);
+            ev(&mut a, InType::KeyUp, code, 0);
+        }
+        assert_eq!(lib(&mut a).kb.text.as_str(), "ab", "nothing typed");
+        assert!(lib(&mut a).kb.open, "nor the keyboard closed");
+        ev(&mut a, InType::Key, 42, KEYMOD_SHIFT);
+        ev(&mut a, InType::Key, 46, KEYMOD_SHIFT);
+        ev(&mut a, InType::KeyUp, 46, KEYMOD_SHIFT);
+        ev(&mut a, InType::KeyUp, 42, 0);
+        assert_eq!(lib(&mut a).kb.text.as_str(), "abC", "Shift+C types C");
+        // an app open under it (no module here, so nothing of it runs): still nothing typed, and the keyboard stays
+        a.app_view.open = true;
+        ev(&mut a, InType::Key, 42, KEYMOD_SHIFT);
+        ev(&mut a, InType::KeyUp, 42, 0);
+        assert_eq!(lib(&mut a).kb.text.as_str(), "abC");
+        assert!(lib(&mut a).kb.open);
+        a.app_view.open = false;
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+    }
+
     fn record_side(a: &mut App, t_ms: u32, down: bool) {
         library_event(a, &InEvent { type_: InType::PenButton, t_ms, side_button: down, ..Default::default() });
     }

@@ -841,8 +841,9 @@ impl State {
         let t = e.type_ as i32;
         let pen = t >= InType::PenDown as i32 && t <= InType::PenLeave as i32;
         let touch = t >= InType::TouchDown as i32 && t <= InType::TouchUp as i32;
-        // The modifier keys held on any keyboard ride on each pen and touch event (a modifier alone is
-        // no event): Shift held while + is tapped opens the Pages view's count pad (pagesview, ADD_MODS).
+        // The modifier keys held on any keyboard ride on each pen and touch event (Grimoire's screens take
+        // a modifier alone as no event: only an open app does, app.rs): Shift held while + is tapped opens
+        // the Pages view's count pad (pagesview, ADD_MODS).
         e.key_mods |= hidkeys_pointer_mods(e.type_, self.keys.iter().filter(|k| k.fd >= 0 && k.kind == HidKind::Keyboard).map(|k| &k.keys));
         if (pen && e.type_ != InType::PenHover && post_inc(&mut self.logged_pen) < 120)
             || (touch && post_inc(&mut self.logged_touch) < 120)
@@ -3622,6 +3623,68 @@ mod tests {
         hidkeys_set_mods_held(0);
     }
 
+    // A keyboard's modifier alone is a key event of its device, pressed and let go, as any key is (#495): Shift's
+    // press carries its own bit, the key under it the same, Shift's let-go none. A resync that finds keys let go in
+    // lost frames lets them go, the modifiers last; the device's going is announced after its keys.
+    #[test]
+    fn a_modifier_alone_is_a_key_event_of_its_device_and_a_resync_lets_it_go() {
+        let mut p = [-1; 2];
+        // SAFETY: pipe initializes this local descriptor pair; the writer is this test's, the reader key_detach's.
+        assert_eq!(unsafe { libc::pipe(p.as_mut_ptr()) }, 0);
+        // SAFETY: the writer is this test's.
+        unsafe { libc::close(p[1]) };
+        let mut s = State::default();
+        s.input_grabbed = true;
+        s.keys_init = true;
+        for k in s.keys.iter_mut() {
+            k.fd = -1;
+        }
+        s.keys[0].fd = p[0];
+        s.keys[0].kind = HidKind::Keyboard;
+        s.keys[0].name.set("Keyboard");
+        s.keys[0].vendor = 0x05ac;
+        let key = |s: &mut State, code: u16, value: i32| {
+            s.key_read = 0;
+            s.handle_key(&InputEvent { type_: EV_KEY, code, value, ..Default::default() });
+            s.handle_key(&InputEvent { type_: EV_SYN, code: SYN_REPORT, ..Default::default() });
+        };
+        let taken = |s: &mut State| {
+            let mut e = InEvent::default();
+            let mut got = Vec::new();
+            while s.q_pop(&mut e) {
+                assert_eq!((e.hid_name.as_str(), e.hid_vendor), ("Keyboard", 0x05ac), "the device it came from");
+                got.push((e.type_, e.value, e.key_mods));
+            }
+            got
+        };
+        let (sh, ctrl) = (KEYMOD_SHIFT as u32, KEYMOD_CTRL as u32);
+        key(&mut s, 42, 1);
+        key(&mut s, 30, 1);
+        key(&mut s, 30, 2); // (a repeat: nothing)
+        key(&mut s, 30, 0);
+        key(&mut s, 42, 0);
+        assert_eq!(taken(&mut s), [(InType::Key, 42, sh), (InType::Key, 30, sh), (InType::KeyUp, 30, sh), (InType::KeyUp, 42, 0)]);
+        assert_eq!(hidkeys_mods_held(), 0);
+        // Ctrl and A held, both let go in frames that were lost: A's let-go with Ctrl, then Ctrl's with nothing held.
+        key(&mut s, 29, 1);
+        key(&mut s, 30, 1);
+        assert_eq!(hidkeys_mods_held(), KEYMOD_CTRL);
+        s.key_ups(0, None, 0, 0);
+        assert_eq!(taken(&mut s), [(InType::Key, 29, ctrl), (InType::Key, 30, ctrl), (InType::KeyUp, 30, ctrl), (InType::KeyUp, 29, 0)]);
+        assert_eq!(hidkeys_mods_held(), 0);
+        // Its going: the announcement, with its name, after what it sent.
+        key(&mut s, 54, 1);
+        s.key_detach(0);
+        let mut e = InEvent::default();
+        let mut got = Vec::new();
+        while s.q_pop(&mut e) {
+            got.push((e.type_, e.value, e.hid_name.as_str().to_string()));
+        }
+        assert_eq!(got, [(InType::Key, 54, "Keyboard".to_string()), (InType::HidDetach, 0, "Keyboard".to_string())]);
+        assert_eq!(hidkeys_mods_held(), 0);
+        hidkeys_set_mods_held(0);
+    }
+
     fn event(type_: u16, code: u16, value: i32, t_us: u64) -> PenEv {
         PenEv { type_, code, value, t_us }
     }
@@ -3654,11 +3717,12 @@ mod tests {
         s.input_grabbed = true;
         s.logged_pen = 1000;
         s.logged_touch = 1000;
-        // Shift held on a keyboard (its held bits, as hidkeys_event leaves them: a modifier alone is no event).
+        // Shift held on a keyboard (its held bits, as hidkeys_event leaves them; its press is an event too, an open
+        // app's alone, not pushed here).
         let mut shift = [HidPress::default(); 2];
         s.keys[0].fd = 99;
         s.keys[0].kind = HidKind::Keyboard;
-        assert_eq!(hidkeys_event(&mut s.keys[0].keys, HidKind::Keyboard, 1, 42, 1, &mut shift), 0);
+        assert_eq!(hidkeys_event(&mut s.keys[0].keys, HidKind::Keyboard, 1, 42, 1, &mut shift), 1);
         // A keyboard gone away (its slot closed) adds nothing, though its bits say Ctrl.
         s.keys[1].fd = -1;
         s.keys[1].kind = HidKind::Keyboard;

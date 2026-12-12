@@ -439,7 +439,10 @@ and counted; unknown future lines are carried within the limits in FORMAT.md.
 
 Key names include letters, digits, Left/Right/Up/Down, PageUp/PageDown, Space, Enter, Tab,
 Escape, VolumeUp/VolumeDown, PlayPause, NextSong/PreviousSong, Home, End, Back and `codeNN` (Linux
-evdev number 1–767). Modifiers Ctrl, Shift, Alt, Meta match exactly. Gamepad buttons are named
+evdev number 1–767). Modifiers Ctrl, Shift, Alt, Meta match exactly. A modifier pressed on its own
+is no shortcut: Grimoire takes a modifier only as part of the key pressed with it (and of a pen or
+touch event, as Shift held while + is tapped), and a line binding one alone (`key.code42=...`) never
+acts for a paired keyboard. An open app gets it as a key of its own ([APPS.md](APPS.md#lifecycle-and-exports)). Gamepad buttons are named
 South, East, North, West, L1, R1, L2, R2, Select, Start, Up, Down, Left, Right, LT, RT (analog
 triggers, above), or numbered 256–767. Later duplicate bindings replace earlier ones. Up to 64 bindings and 64 KiB of
 configuration are accepted. An existing empty file deliberately disables mappings.

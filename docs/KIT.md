@@ -233,7 +233,7 @@ nothing is to be drawn. A module ignores a kind it does not know, and returns 0.
 | 3 | DRAG_START | as TAP | where it came down | as TAP. The contact moved past the slop |
 | 4 | DRAG_MOVE | as TAP | the newest sample | how many samples it holds (1 to 256), which `event_points` copies |
 | 5 | DRAG_END | as TAP | where it lifted (a cancelled drag: its newest sample) | 1 when the contact was cancelled, else 0 |
-| 6 | KEY (apps) | the key's code, as `app_key`'s | its modifiers; 1 pressed, 0 let go | 0 |
+| 6 | KEY (apps) | the key's code, as `app_key`'s (a modifier alone too: [In each host](#in-each-host)) | its modifiers; 1 pressed, 0 let go | 0 |
 | 9 | SETTINGS | 0 | 0, 0 | 0: the reader changed the package's settings, and `setting` answers the new values |
 
 A contact on the body is one of these, by one recogniser for both hosts (`kithost.rs`, `KitPointer`):
@@ -313,7 +313,13 @@ types into it with this.
   every phase inside the body and for the lift wherever it is, and `app_key` for every key, each before `kit_event`.
   While an app is open the keys are its own: no shortcut of Grimoire's acts but `back` and `home`, which leave it
   ([APPS.md](APPS.md#lifecycle-and-exports)). On a Kindle a keyboard and a controller are read only while Settings >
-  Shortcuts is on: an app gets keys while it is on, and none with it off.
+  Shortcuts is on: an app gets keys while it is on, and none with it off. A modifier key pressed and let go on its
+  own is a KEY with its own code (the left and the right: Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125
+  and 126), its press with its own bit in `a`, its let-go with the modifiers still held; only an app gets it, and
+  none of Grimoire's shortcuts acts on it. When a keyboard or controller goes away while keys or buttons of it are
+  held, the app gets a let-go for each, a KEY with `a` 0 and `b` 0 (and `app_key`), in the order they were pressed,
+  before anything else reaches it; none while the Kindle sleeps, when no key reaches an app and those keys are
+  forgotten.
 
 ## Capabilities
 
@@ -412,4 +418,5 @@ hold that the panel shows what the screen does after a frame's pass drawn in par
 fast refreshes of a press or a drag, and `z_kit_redraw_app.qs`, `z_kit_redraw_run.qs` and `z_kit_redraw_widget.qs`
 after the passes an app asks for a second apart and back to back, and those a widget asks for;
 `z_kit_input_cancel.qs` a frame's cancelled contact; `z_kit_keys.qs` and `z_kit_keys_off.qs` the keys of an open
-app; `z_kit_settings.qs` a widget's SETTINGS.
+app, and `z_kit_keys_modifiers.qs` a modifier alone in an app and in a keyboard of Grimoire's, and a keyboard that
+goes with keys held; `z_kit_settings.qs` a widget's SETTINGS.

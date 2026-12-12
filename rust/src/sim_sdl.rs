@@ -200,7 +200,8 @@ struct State {
     /// Shift held while tapping, say), 0 for none
     ptr_mods: u32,
     /// The modifier keys a script's `key` holds (29, 42, 54, 56, 97, 100, 125, 126) until its `keyup`:
-    /// as input_evdev.rs, a modifier alone is no event, and every pen and touch event and key carries them
+    /// as input_evdev.rs, every pen and touch event and key carries them, and a modifier's own press and
+    /// let-go are events only an open app takes (app.rs)
     mod_keys: HidKeys,
     /// Where the script's own clock is in a held legacy `touch` contact: its `touch down`'s time,
     /// then on by each `wait`'s MS. A `touch move` or `touch up` is stamped with it (never later
@@ -2418,11 +2419,24 @@ fn script_step_in(st: &mut State) -> Step {
             let mut iv = [0i32; 3]; // code, mods, pad
             scan_ints(s, 1, &mut iv);
             if iv[2] == 0 && hidkeys_modifier(iv[0]) {
-                // A modifier is held (key) or let go (keyup), no event of its own (input_evdev.rs).
-                let mut none = [HidPress::default(); 2];
-                hidkeys_event(&mut st.mod_keys, HidKind::Keyboard, 1, iv[0], (a.len() == 3) as i32, &mut none);
+                // A modifier is held (key) or let go (keyup): every later key, pen and touch event carries it, and its
+                // press and let-go are events of their own (an open app's alone, app.rs), as input_evdev.rs reads a
+                // keyboard: hidkeys_event decides them (a second press while held, or a let-go of one not held, is none).
+                let mut out = [HidPress::default(); 2];
+                let n = hidkeys_event(&mut st.mod_keys, HidKind::Keyboard, 1, iv[0], (a.len() == 3) as i32, &mut out);
                 // (and what the keyboards hold, as input_evdev.rs sets it after each key event)
                 hidkeys_set_mods_held(hidkeys_mods(&st.mod_keys) | (st.ptr_mods as i32));
+                for p in &out[..n as usize] {
+                    let mut e = InEvent {
+                        type_: if p.up { InType::KeyUp } else { InType::Key },
+                        value: p.code,
+                        key_mods: iv[1] as u32 | p.mods as u32,
+                        t_ms: now_ms(),
+                        ..Default::default()
+                    };
+                    st.key_from(&mut e);
+                    st.q_push(e);
+                }
                 continue;
             }
             let mut e = InEvent {

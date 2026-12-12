@@ -1170,6 +1170,164 @@ fn a_controllers_buttons_reach_an_open_app_and_one_bound_to_back_leaves_it() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A modifier key alone, pressed and let go, reaches an open app as its own key (#495): KEY 42 for the left Shift
+/// (and `app_key`), its press with Shift's bit, its let-go with none; the right Ctrl as 97. No shortcut acts on one,
+/// not even one bound to `back` or `home`; and Shift with a letter is still the letter with Shift's bit.
+#[test]
+fn a_modifier_alone_reaches_an_open_app_as_its_key_pressed_and_let_go_and_leaves_it_never() {
+    let root = fresh_root("modkeys");
+    let id = "test.ki.modkeys";
+    let shift = KEYMOD_SHIFT as u32;
+    let ini = "key.Escape=back\nkey.Shift+code42=back\nkey.code42=home\nkey.Ctrl+code97=back\n";
+    let mut a = app_open_with(&root, id, &key_probe().bytes(), ini);
+    press(&mut a, 42, shift, false, true);
+    assert_eq!(a.app_view.status(), "k001 i00042 m00002 d1 a001 c00042 o00002 w1", "Shift pressed alone");
+    assert!(a.app_view.open, "bound to back or home, it is the app's all the same");
+    press(&mut a, 42, 0, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00042 m00000 d0 a002 c00042 o00000 w0", "and let go");
+    press(&mut a, 97, KEYMOD_CTRL as u32, false, true);
+    assert_eq!(a.app_view.status(), "k003 i00097 m00001 d1 a003 c00097 o00001 w1", "the right Ctrl");
+    press(&mut a, 97, 0, false, false);
+    assert!(a.app_view.open);
+    // Shift+A: Shift's press, then A with Shift's bit (the letter as before), then their let-gos
+    press(&mut a, 42, shift, false, true);
+    press(&mut a, 30, shift, false, true);
+    assert_eq!(a.app_view.status(), "k006 i00030 m00002 d1 a006 c00030 o00002 w1", "A with Shift's bit");
+    press(&mut a, 30, shift, false, false);
+    press(&mut a, 42, 0, false, false);
+    assert_eq!(a.app_view.status(), "k008 i00042 m00000 d0 a008 c00042 o00000 w0");
+    // while the Kindle sleeps none reaches it, as no key does
+    a.asleep = true;
+    press(&mut a, 42, shift, false, true);
+    press(&mut a, 42, 0, false, false);
+    a.asleep = false;
+    grimoire::apphost::apphost_draw(&mut a);
+    assert_eq!(a.app_view.status(), "k008 i00042 m00000 d0 a008 c00042 o00000 w0", "nothing while asleep");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// With no app open a modifier alone is nothing to Grimoire's screens (#495): no shortcut is looked up for it, even
+/// one bound to it, and Shift with a letter is the letter with Shift's bit, one key, as before.
+#[test]
+fn grimoires_own_screens_take_no_event_for_a_modifier_alone() {
+    let root = fresh_root("modscreens");
+    let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, ..Default::default() };
+    assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+    grimoire::library::library_init(&mut a);
+    a.scr = ScreenId::Library;
+    a.settings.shortcuts_enabled = true;
+    let ini = root.join("shortcuts.ini");
+    std::fs::write(&ini, "key.Shift+code42=settings\nkey.code42=settings\nkey.Ctrl+code29=settings\n").unwrap();
+    shortcuts_load_all(&mut a.shortcuts, ini.to_str().unwrap(), "/nonexistent/controller.ini");
+    let shift = KEYMOD_SHIFT as u32;
+    for (code, mods) in [(42, shift), (54, shift), (29, KEYMOD_CTRL as u32), (56, KEYMOD_ALT as u32), (125, KEYMOD_META as u32)] {
+        press(&mut a, code, mods, false, true);
+        press(&mut a, code, 0, false, false);
+        assert_eq!(a.last_shortcut_code, 0, "no shortcut looked up for {code}");
+    }
+    press(&mut a, 42, shift, false, true);
+    press(&mut a, 30, shift, false, true);
+    assert_eq!((a.last_shortcut_code, a.last_shortcut_mods), (30, KEYMOD_SHIFT), "Shift+A is A with Shift's bit");
+    press(&mut a, 30, shift, false, false);
+    press(&mut a, 42, 0, false, false);
+    assert_eq!((a.last_shortcut_code, a.last_shortcut_mods), (30, KEYMOD_SHIFT), "and their let-gos are no keys");
+    grimoire::library::library_free(&mut a);
+    canvas_free(&mut a.screen);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A probe of let-gos: its `kit_event` counts the KEYs let go (`u`), adds up their codes (`s`) and keeps the last
+/// one's (`l`); its `app_key` counts and adds up its own let-gos (`v`, `t`). Presses count nothing.
+fn let_go_probe() -> Kit {
+    let r = |n: i32| R_AT + 4 * n;
+    let fields: [(&str, usize, i32); 5] = [("u", 3, r(0)), ("s", 5, r(1)), ("l", 5, r(2)), ("v", 3, r(3)), ("t", 5, r(4))];
+    let mut say = Vec::new();
+    let mut template = String::new();
+    for (letter, n, from) in fields {
+        if !template.is_empty() {
+            template.push(' ');
+        }
+        template.push_str(letter);
+        let at = SAID_AT + template.len() as i32;
+        template.push_str(&"0".repeat(n));
+        say.extend(seq(&[load(from), digits_of(at, n)]));
+    }
+    let mut k = Kit::new(Host::App, seq(&[say, host_status(SAID_AT, template.len() as i32)]));
+    k.data = vec![(SAID_AT as u32, template.into_bytes())];
+    k.code.push(Vec::new()); // app_pointer
+    k.code.push(when(seq(&[arg(2), i(0), vec![EQ]]), seq(&[bump(r(3), i(1)), bump(r(4), arg(0))]))); // app_key
+    let up = seq(&[bump(r(0), i(1)), bump(r(1), arg(1)), store(r(2), arg(1))]);
+    k.event = Some(seq(&[when(seq(&[arg(0), i(EV_KEY), vec![EQ]]), when(seq(&[arg(3), i(0), vec![EQ]]), up)), i(1)]));
+    k
+}
+
+/// A key or button of the device `name` (its numbers 0x05ac and the name's length), pressed or let go, through the
+/// App's input, and the tick after.
+fn press_from(a: &mut App, name: &str, code: i32, pad: bool, down: bool) {
+    let type_ = if down { InType::Key } else { InType::KeyUp };
+    let mut ev = InEvent { type_, value: code, gamepad: pad, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: name.len() as u16, ..Default::default() };
+    ev.hid_name.set(name);
+    grimoire::app::app_event(a, &ev);
+    grimoire::apphost::apphost_tick(a, now_ms());
+}
+
+/// The device `name` goes (as press_from names it), and the tick after.
+fn gone(a: &mut App, name: &str, pad: bool) {
+    let mut ev = InEvent { type_: InType::HidDetach, gamepad: pad, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: name.len() as u16, ..Default::default() };
+    ev.hid_name.set(name);
+    grimoire::app::app_event(a, &ev);
+    grimoire::apphost::apphost_tick(a, now_ms());
+}
+
+/// A keyboard or controller that goes while keys or buttons of it are held lets each of them go in the open app
+/// (#495): one let-go each, `app_key` and KEY, the one pressed last last; none for a key of another device, one let go
+/// already, or one of no device; and none while the Kindle sleeps, when they are forgotten.
+#[test]
+fn a_device_that_goes_lets_go_of_each_key_it_held_in_an_open_app() {
+    let root = fresh_root("modgone");
+    let id = "test.ki.modgone";
+    let mut a = app_open_with(&root, id, &let_go_probe().bytes(), "key.Escape=back\n");
+    assert_eq!(a.app_view.status(), "u000 s00000 l00000 v000 t00000");
+    // two keys held on the keyboard, a button on the controller, a key of the script's own keyboard (no device)
+    press_from(&mut a, "Keyboard", 30, false, true);
+    press_from(&mut a, "Keyboard", 31, false, true);
+    press_from(&mut a, "Pad", 304, true, true);
+    press(&mut a, 32, 0, false, true);
+    // and one pressed and let go on the keyboard: let go once
+    press_from(&mut a, "Keyboard", 44, false, true);
+    press_from(&mut a, "Keyboard", 44, false, false);
+    assert_eq!(a.app_view.status(), "u001 s00044 l00044 v001 t00044");
+    gone(&mut a, "Keyboard", false);
+    assert_eq!(a.app_view.status(), "u003 s00105 l00031 v003 t00105", "two let-gos, 30 and 31, in their order");
+    gone(&mut a, "Keyboard", false);
+    assert_eq!(a.app_view.status(), "u003 s00105 l00031 v003 t00105", "nothing more for it");
+    // a device of the same name with other numbers is another device: the controller's button stays held
+    let mut other = InEvent { type_: InType::HidDetach, gamepad: true, t_ms: now_ms(), hid_vendor: 0x2dc8, hid_product: 3, ..Default::default() };
+    other.hid_name.set("Pad");
+    grimoire::app::app_event(&mut a, &other);
+    assert_eq!(a.app_view.status(), "u003 s00105 l00031 v003 t00105");
+    gone(&mut a, "Pad", true);
+    assert_eq!(a.app_view.status(), "u004 s00409 l00304 v004 t00409", "the controller's button");
+    // a modifier held on a keyboard that goes is let go as any key
+    press_from(&mut a, "Keyboard", 42, false, true);
+    gone(&mut a, "Keyboard", false);
+    assert_eq!(a.app_view.status(), "u005 s00451 l00042 v005 t00451", "Shift");
+    // while the Kindle sleeps: nothing, and they are forgotten
+    press_from(&mut a, "Keyboard", 30, false, true);
+    a.asleep = true;
+    gone(&mut a, "Keyboard", false);
+    a.asleep = false;
+    gone(&mut a, "Keyboard", false);
+    grimoire::apphost::apphost_draw(&mut a);
+    assert_eq!(a.app_view.status(), "u005 s00451 l00042 v005 t00451", "none while asleep, none after");
+    // the script's own keyboard's key is still held: its let-go comes as any
+    press(&mut a, 32, 0, false, false);
+    assert_eq!(a.app_view.status(), "u006 s00483 l00032 v006 t00483");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A SETTINGS event owes a drawing pass only when `kit_event` says the picture changed: in an app and in a frame, a
 /// module that answers SETTINGS with 0 is told and not drawn for it.
 #[test]
