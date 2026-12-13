@@ -637,6 +637,11 @@ pub trait KitHost {
     fn kit_status_bar_h(&self) -> i32;
     /// The points of the DRAG_MOVE the module is being told of (`kit_event`), oldest first; none in another call.
     fn kit_points(&self) -> &[(i32, i32)];
+    /// A metric of the host's own (docs/KIT.md, Metrics), answered before the theme's (`kit_metric`); None for an id
+    /// it does not have.
+    fn kit_host_metric(&self, _id: i32) -> Option<i32> {
+        None
+    }
 }
 
 /// A call of the kit as its work sees it: the call's budget, the module's memory and the host.
@@ -1168,6 +1173,9 @@ fn version(cx: &mut dyn Call, [ptr, cap]: [i32; 2]) -> Res<i32> {
 fn metric(cx: &mut dyn Call, [id]: [i32; 1]) -> Res<i32> {
     cx.charge(KIT_CHARGE_CALL)?;
     let host = cx.host();
+    if let Some(v) = host.kit_host_metric(id) {
+        return Ok(v);
+    }
     Ok(kit_metric(id, host.kit_body(), host.kit_status_bar_h()))
 }
 
