@@ -143,6 +143,7 @@ which no screen draws yet, is the kit's own.
 | 42 | GRAY_MUTED | 100 | a field's hint |
 | 43 | GRAY_DISABLED | 170 | a disabled control |
 | 44 | GRAY_RULE | 140 | a field's and a select's outline in Classic |
+| 50 | KEYS_FAST | 1: the pass input owes an app with no contact down is refreshed fast while the app animates ([How a pass follows input](#how-a-pass-follows-input)); -1 before Grimoire 2.5.0 | |
 
 ## Text
 
@@ -272,7 +273,7 @@ types into it with this.
 - The drawing pass that input owes is not drawn at once: the host's tick draws it, once for all the input since the
   last pass. While a contact is down, none is drawn while it may still be a tap, so that a tap is one pass, at its
   lift; once it is a press or a drag, at most one every 120 ms (`KIT_PASS_MS`, a selection's drag's pace), refreshed
-  fast; after the lift, at once, refreshed as Grimoire's screens are. None is drawn while the panel's last fast
+  fast; after the lift, at once, refreshed as Grimoire's screens are (in an app that is animating, fast: below). None is drawn while the panel's last fast
   refresh is still showing. The waits are counted on the app's clock, the same however long the Kindle has been on.
 - A fast refresh shows grays as black and white, and a refresh drives only the pixels that change: so once the
   contact has lifted, all that its fast refreshes covered gets one full-depth refresh (a clean of that part alone),
@@ -284,6 +285,18 @@ types into it with this.
   is refreshed fast, and what it covered is cleaned the same way, the pause after the last fast pass or the last pass
   back to back that changed nothing (an animation is cleaned once, after it stops). A widget's is refreshed as
   Grimoire's screens are, its frame at full depth.
+- From Grimoire 2.5.0, in an app that is animating (a pass now would be back to back, or what fast refreshes covered
+  still waits for its clean), the pass input owes with no contact down (a key's, and the one at a lift: so a press's
+  or a drag's lift, whose own fast refreshes wait for their clean, is fast too) is refreshed fast, as a pass the app
+  asks for back to back is: it still waits while the panel's last fast refresh shows, what it covered joins what the
+  clean owes, and it is not counted toward the whole-screen refresh Grimoire sends after every 30 full-depth ones. So
+  a game whose frames run fast can return nonzero for a key and have the key's picture on the panel with its next
+  frame. An app that is not animating gets the full-depth refresh, as before. The metric KEYS_FAST (50) is 1 on a
+  Grimoire that does this ([Metrics](#metrics)); an older one answers -1, and there a key's pass is refreshed at full
+  depth, so a game that wants fast key passes on it returns 0 for keys and draws them in the pass it asks for.
+- A redraw request's time runs from the call that asked, also when it asked in a pass the tick drew for input: from
+  Grimoire 2.5.0 such a request is no longer due in that same tick (before, a request asked in a pass input owed
+  could come due at once, whatever its delay).
 - A `kit_event` that returns 0 owes no pass. A call of a host's own export (`app_pointer`, `app_key`,
   `widget_tap`) says nothing of the picture, so it owes one.
 - Only the part of the screen the pass changed is refreshed, none when it changed nothing; a widget's pass refreshes
@@ -410,6 +423,7 @@ refreshes of a tap, a long press, a drag, a flood and a drag that leaves the bod
 `z_kit_input_overlap.qs`, `z_kit_input_minute.qs`, `z_kit_input_clean_app.qs` and `z_kit_input_clean_widget.qs`
 hold that the panel shows what the screen does after a frame's pass drawn in part, a status bar's minute and the
 fast refreshes of a press or a drag, and `z_kit_redraw_app.qs`, `z_kit_redraw_run.qs` and `z_kit_redraw_widget.qs`
-after the passes an app asks for a second apart and back to back, and those a widget asks for;
+after the passes an app asks for a second apart and back to back, and those a widget asks for, and
+`z_kit_keys_fast.qs` after a key's passes in an app that animates and in one at rest;
 `z_kit_input_cancel.qs` a frame's cancelled contact; `z_kit_keys.qs` and `z_kit_keys_off.qs` the keys of an open
 app; `z_kit_settings.qs` a widget's SETTINGS.
