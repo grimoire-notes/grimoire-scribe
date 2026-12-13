@@ -11324,7 +11324,7 @@ fn widget_input_tick(a: &mut App, now: u32) {
             f.input.answered();
             continue;
         }
-        if let Some(mode) = f.input.pass_now(turn, fast_busy) {
+        if let Some(mode) = f.input.pass_now(turn, fast_busy, false) {
             let body = widget_body(f);
             let kept = kit_keep(&a.screen, body);
             compose(a, body);
