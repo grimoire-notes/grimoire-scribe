@@ -1153,6 +1153,79 @@ fn an_open_apps_keys_reach_it_pressed_and_let_go_with_their_code_and_modifiers_a
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An App with an app of `module` open whose manifest gives it the keys bound to `back` (`spec.back_key: app`, #516),
+/// shortcuts on with `shortcuts` as shortcuts.ini.
+fn app_open_back_key(root: &std::path::Path, id: &str, module: &[u8], shortcuts: &str) -> App {
+    let m = app_manifest(id, "Keys", &[], false, module).replace("  status_bar: false\n", "  status_bar: false\n  back_key: app\n");
+    assert!(m.contains("back_key: app"));
+    app_package_install(&m, module, None, "", SCREEN.0, SCREEN.1).unwrap();
+    let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, ..Default::default() };
+    assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+    grimoire::library::library_init(&mut a);
+    a.scr = ScreenId::Library;
+    a.settings.shortcuts_enabled = true;
+    let ini = root.join("shortcuts.ini");
+    std::fs::write(&ini, shortcuts).unwrap();
+    shortcuts_load_all(&mut a.shortcuts, ini.to_str().unwrap(), "/nonexistent/controller.ini");
+    assert!(grimoire::apphost::apphost_launch(&mut a, id));
+    a
+}
+
+/// An app whose manifest says `spec.back_key: app` gets the key bound to `back` (Esc, code 1) as a key of its own,
+/// pressed and let go, and a controller's button bound to `back` too, with its own code; it stays open. A key bound
+/// to `home` still leaves it, and so does the two-finger swipe (#516).
+#[test]
+fn an_app_that_asks_for_the_back_key_gets_it_and_home_and_the_swipe_still_leave() {
+    let root = fresh_root("backkey");
+    let id = "test.ki.backkey";
+    let keys = "key.Escape=back\nkey.h=home\npad.305=back\n";
+    let mut a = app_open_back_key(&root, id, &key_probe().bytes(), keys);
+    assert!(grimoire::apphost::apphost_back_key(&a));
+    press(&mut a, 1, 0, false, true);
+    assert!(a.app_view.open, "Esc is the app's");
+    assert_eq!(a.app_view.status(), "k001 i00001 m00000 d1 a001 c00001 o00000 w1", "Esc pressed: app_key and KEY, code 1");
+    press(&mut a, 1, 0, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00001 m00000 d0 a002 c00001 o00000 w0", "and let go");
+    press(&mut a, 305, 0, true, true);
+    assert!(a.app_view.open, "a button bound to back is the app's");
+    assert_eq!(a.app_view.status(), "k003 i00305 m00000 d1 a003 c00305 o00000 w1");
+    press(&mut a, 35, 0, false, true);
+    assert!(!a.app_view.open, "a key bound to home leaves it");
+    app_done(a, id);
+    // the two-finger swipe up from the bottom to the middle
+    let mut a = app_open_back_key(&root, id, &key_probe().bytes(), keys);
+    assert!(grimoire::apphost::apphost_event(&mut a, &InEvent { type_: InType::Gesture, value: grimoire::touchgest::G_2_UP, x: 930.0, y: 2300.0, x2: 930.0, y2: 1200.0, ..Default::default() }));
+    assert!(!a.app_view.open, "the swipe leaves it");
+    app_done(a, id);
+    // without the field, Esc leaves as before
+    let mut a = app_open_with(&root, id, &key_probe().bytes(), keys);
+    assert!(!grimoire::apphost::apphost_back_key(&a));
+    press(&mut a, 1, 0, false, true);
+    assert!(!a.app_view.open, "Esc leaves an app that did not ask for it");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The kit's metric BACK_KEY (51) is 1 in an app whose manifest says `spec.back_key: app`, 0 in one that does not
+/// (#516). The probe says the metric plus one in its status line.
+#[test]
+fn the_back_key_metric_says_whether_the_back_key_is_the_apps() {
+    let root = fresh_root("backkeymetric");
+    let probe = || {
+        let mut k = Kit::new(Host::App, seq(&[i(grimoire::apphost::M_BACK_KEY), invoke("metric"), i(1), vec![ADD], digits_of(SAID_AT + 1, 1), host_status(SAID_AT, 2)]));
+        k.data = vec![(SAID_AT as u32, b"b0".to_vec())];
+        k
+    };
+    let id = "test.ki.backkeymetric";
+    let a = app_open_back_key(&root, id, &probe().bytes(), "");
+    assert_eq!(a.app_view.status(), "b2", "asked for: 1");
+    app_done(a, id);
+    let a = app_open_with(&root, id, &probe().bytes(), "");
+    assert_eq!(a.app_view.status(), "b1", "not asked for: 0");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A controller's buttons reach an open app as keys (`app_key` and KEY, with the button's code), and one leaves the
 /// app when the controller's bindings bind it to `back`, looked up among the controller's bindings, not the keys'.
 #[test]
