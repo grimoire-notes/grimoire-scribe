@@ -3673,6 +3673,18 @@ They check the headless runner's panel; on the Kindle, check what the screen sho
     notebook it came from, its lines as thick and its gaps as wide (before 2.2 they kept their width in mm and came
     out a little thicker and wider). Undo.
 
+## 2.4.0
+
+The first stable release of 2.4, from `release/2.4.0`: 2.4.0-beta.1 (tag `v2.4.0-beta.1` on 2d3bad11, the owner's
+device tests below), then the bump, after the owner chose (2026-12-12) to make 2.4 stable on the Kindle, with the
+Supernote build left on its 2.4 beta 1 (issue #514). The code is 2.4.0-beta.1's; the build differs in `VERSION` and
+What's new (docs/whatsnew/2.4.0.md: 2.4.0-beta.1's list for a 2.3.1 install, with a thanks line). Polish and Japanese
+show the same texts in English as in 2.4.0-beta.1. Automated: the full gate on the release commit (`c64ad7aa`) from an
+empty `build/` with the pinned toolchain (rustc 1.97.1, zig 0.16.0); every crate is at least 14 days old on 2026-12-12
+(`tools/check-crate-dates.py --tag-date 2026-12-12`).
+On the owner's Scribe (firmware 5.20.3): `c64ad7aa` (build `71c53d7aff79`, the gate's KPM package, installed after a
+backup of Grimoire's folder, with the notebooks and settings left as they were). The owner: "it's good".
+
 ## 2.4.0-beta.1
 
 The first beta of 2.4, from `release/2.4.0`: cut from `main` at `1cbe183e` on 2026-12-07, after the owner approved a
