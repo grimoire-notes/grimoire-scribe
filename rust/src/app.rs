@@ -1040,7 +1040,8 @@ fn app_text_key(a: &mut App, ev: &InEvent) -> bool {
 
 /// The shortcuts that still act while an app is open: the ways out of it. A key bound to `back` (Esc, in the keys
 /// Grimoire writes) or to `home` closes the app, as the two-finger swipe does, and does nothing more (the Library is
-/// where the app was opened from); every other key goes to the app (apphost_key), and no other shortcut acts.
+/// where the app was opened from); every other key goes to the app (apphost_key), and no other shortcut acts. An app
+/// whose manifest asks for the `back` key (`spec.back_key: app`) gets it as a key of its own (app_leave_key).
 pub const APP_LEAVE_ACTIONS: [i32; 2] = [SHORTCUT_BACK, SHORTCUT_HOME];
 
 /// Shared keyboard/controller/Live view dispatch. Callers own enablement, wake gating and
@@ -1131,7 +1132,9 @@ fn app_leave_key(a: &mut App, ev: &InEvent) -> bool {
     }
     let src = if ev.gamepad { ActionSrc::Pad } else { ActionSrc::Key };
     let action = shortcuts_lookup_at(app_key_map(a, ev), src, ev.value, ev.key_mods as i32, app_place(a));
-    APP_LEAVE_ACTIONS.contains(&action) && app_shortcut_action(a, action, src)
+    // (an app that asks for the `back` key gets it as a key of its own: apphost_back_key)
+    let theirs = action == SHORTCUT_BACK && crate::apphost::apphost_back_key(a);
+    APP_LEAVE_ACTIONS.contains(&action) && !theirs && app_shortcut_action(a, action, src)
 }
 
 fn app_event_screens(a: &mut App, ev: &InEvent) {

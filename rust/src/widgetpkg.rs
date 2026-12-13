@@ -492,7 +492,18 @@ pub struct WidgetSpec {
     pub minimizable: bool,
     /// App packages only: show Grimoire's shared status bar over the app. Widget packages ignore it.
     pub status_bar: bool,
+    /// App packages only: `app` gives the app the keys bound to Grimoire's `back` shortcut (Esc) as keys of its own,
+    /// in place of leaving it; empty or `grimoire`, they leave it (apppkg.rs checks the value; `back_key_app`).
+    /// A Grimoire before 2.5.0 does not read it. Widget packages ignore it.
+    pub back_key: String,
     pub size: WidgetSize,
+}
+
+impl WidgetSpec {
+    /// The app asks for the keys bound to `back` (`back_key: app`, docs/APPS.md, Returning Home).
+    pub fn back_key_app(&self) -> bool {
+        self.back_key == "app"
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -721,6 +732,7 @@ pub fn widget_package_parse(text: &str) -> Result<WidgetPackage, String> {
             icon_size: ystr(s, "icon_size").parse().unwrap_or(0),
             minimizable: ybool(s, "minimizable", true),
             status_bar: ybool(s, "status_bar", true),
+            back_key: ystr(s, "back_key"),
             size: ysize(s.get("size"))?,
         };
     }

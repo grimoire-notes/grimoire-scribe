@@ -13,6 +13,10 @@
   storage has room for it.
 - Live view pauses while a password is typed on the Kindle (the Wi-Fi password keyboard): the browser shows "Paused
   while a password is typed on the Kindle" and gets nothing of the screen until the keyboard closes (#422).
+- **Apps can take the back key** (#516). An app whose manifest says `spec.back_key: app` gets the key bound to
+  Back (Esc) as a key of its own, so a game can use Esc for its own Back and Pause screens instead of leaving. The
+  Home key, the two-finger swipe and the quick settings panel's Settings still leave it, and the app leaves by itself.
+  Older Grimoire versions ignore the field. Apps can tell with the kit's metric BACK_KEY (51).
 - The Package Store, widget installs, apps' web requests and the update check start the Kindle's own curl by its
   absolute path, with none of Grimoire's environment, and need TLS 1.2 or later. The Kindle's build reads no
   environment override for the Store's address or the device model, and the Store's picture and license cache keeps
