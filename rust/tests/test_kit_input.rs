@@ -178,10 +178,10 @@ fn a_drag_move_holds_the_newest_256_samples_however_many_came() {
 fn a_pass_input_owes_waits_while_a_tap_may_come_is_paced_while_a_contact_is_down_and_is_at_once_after() {
     assert_eq!(KIT_PASS_MS, 120);
     let mut k = KitInput::default();
-    assert_eq!(k.pass_now(false, false), None, "nothing owed");
+    assert_eq!(k.pass_now(false, false, false), None, "nothing owed");
     k.owe();
-    assert_eq!(k.pass_now(false, false), Some(RefreshMode::Ui), "no contact: at once, as the UI");
-    assert_eq!(k.pass_now(false, true), None, "never while the last fast refresh is showing");
+    assert_eq!(k.pass_now(false, false, false), Some(RefreshMode::Ui), "no contact: at once, as the UI");
+    assert_eq!(k.pass_now(false, true, false), None, "never while the last fast refresh is showing");
     k.answered();
     assert!(!k.owed());
     // a contact that may still be a tap: no turn, no pass
@@ -189,12 +189,12 @@ fn a_pass_input_owes_waits_while_a_tap_may_come_is_paced_while_a_contact_is_down
     k.owe();
     assert!(!k.turn(1000, false));
     assert!(!k.turn(1000 + HOLD_MS - 1, false));
-    assert_eq!(k.pass_now(false, false), None);
+    assert_eq!(k.pass_now(false, false, false), None);
     // a drag: a turn now, then none for KIT_PASS_MS; on each turn the pass is drawn, refreshed fast
     k.pointer.moved(200, 0, false);
     assert!(k.turn(2000, false));
-    assert_eq!(k.pass_now(true, false), Some(RefreshMode::Fast));
-    assert_eq!(k.pass_now(false, false), None, "not between turns");
+    assert_eq!(k.pass_now(true, false, false), Some(RefreshMode::Fast));
+    assert_eq!(k.pass_now(false, false, false), None, "not between turns");
     assert!(!k.turn(2000 + KIT_PASS_MS - 1, false));
     assert!(!k.turn(2000 + KIT_PASS_MS, true), "not while the last fast refresh is showing");
     assert!(k.turn(2000 + KIT_PASS_MS, false));
@@ -204,11 +204,45 @@ fn a_pass_input_owes_waits_while_a_tap_may_come_is_paced_while_a_contact_is_down
     k.owe();
     k.pointer.tick(HOLD_MS);
     assert!(k.turn(HOLD_MS, false));
-    assert_eq!(k.pass_now(true, false), Some(RefreshMode::Fast));
+    assert_eq!(k.pass_now(true, false, false), Some(RefreshMode::Fast));
     // the lift: at once
     k.pointer.up(0, 0, false);
-    assert_eq!(k.pass_now(false, false), Some(RefreshMode::Ui));
+    assert_eq!(k.pass_now(false, false, false), Some(RefreshMode::Ui));
     assert!(!k.turn(HOLD_MS + 1000, false), "no contact, no turn");
+}
+
+/// With no contact down, the pass input owes a body that is animating (an app whose fast refreshes go on: apphost.rs
+/// apphost_tick) is refreshed fast, and still waits while the panel's last fast refresh shows; with a contact down,
+/// `animating` changes nothing.
+#[test]
+fn a_pass_input_owes_with_no_contact_down_is_fast_while_the_body_animates() {
+    let mut k = KitInput::default();
+    k.owe();
+    assert_eq!(k.pass_now(false, false, true), Some(RefreshMode::Fast), "animating: fast");
+    assert_eq!(k.pass_now(false, true, true), None, "it waits while the last fast refresh shows");
+    assert_eq!(k.pass_now(false, false, false), Some(RefreshMode::Ui), "not animating: as the UI");
+    k.pointer.down(0, 0, 0, -1, 0, slop(), false);
+    assert_eq!(k.pass_now(false, false, true), None, "a contact that may be a tap: no pass, animating or not");
+    k.pointer.tick(HOLD_MS);
+    assert_eq!(k.pass_now(true, false, true), Some(RefreshMode::Fast));
+    assert_eq!(k.pass_now(false, false, true), None, "a contact down: on the pace's turn alone");
+}
+
+/// A redraw request asked after the `now` a host's tick read (in a pass that tick drew for input) is not due in that
+/// tick: its delay runs from when it was asked, at any uptime and across the clock's wrap. Asked farther ahead than
+/// REDRAW_AHEAD_MAX, it is a request asked about 2^32 ms before, long due.
+#[test]
+fn a_redraw_request_asked_after_the_ticks_now_waits_its_delay_from_when_it_was_asked() {
+    use grimoire::wasmhost::{Redraw, REDRAW_AHEAD_MAX};
+    for base in UPTIMES {
+        let t = |dt: u32| base.wrapping_add(dt);
+        let r = Redraw::asked(None, t(5), 300);
+        assert!(!r.due(t(0)), "{base:#x}: not due in the tick whose pass asked");
+        assert_eq!(r.left(t(0)), 305, "{base:#x}");
+        assert!(!r.due(t(304)) && r.due(t(305)), "{base:#x}: due its delay after it was asked");
+        assert!(!Redraw::asked(None, t(REDRAW_AHEAD_MAX), 100).due(t(0)), "{base:#x}");
+        assert!(Redraw::asked(None, t(REDRAW_AHEAD_MAX + 1), 100).due(t(0)), "{base:#x}");
+    }
 }
 
 /// Where the app's clock (`now_ms`, a u32 of milliseconds) may stand when a contact begins: soon after a start, 256 ms
@@ -1653,7 +1687,7 @@ fn a_pass_an_app_asks_for_while_fast_refreshes_wait_for_their_clean_is_fast() {
     assert_eq!(asked_tick(&mut a, 11_100 + HOLD_MS), Some((Rect::new(100, 100, 900, 1200), RefreshMode::Fast)), "the press's pass: the square moved, fast");
     assert_eq!(asked_tick(&mut a, 12_000), Some((held, RefreshMode::Fast)), "the request with the press's fast refresh owed its clean: fast");
     touch(&mut a, InType::TouchUp, 12_100);
-    assert_eq!(asked_tick(&mut a, 12_100), Some((held, RefreshMode::Ui)), "the lift's pass, as the UI");
+    assert_eq!(asked_tick(&mut a, 12_100), Some((held, RefreshMode::Fast)), "the lift's pass, fast: the press's fast refreshes wait for their clean (#515)");
     assert_eq!(asked_tick(&mut a, 12_249), None);
     assert_eq!(asked_tick(&mut a, 12_250), Some((Rect::new(100, 100, 900, 1200), RefreshMode::Clean)), "the clean of both fast refreshes");
     assert_eq!(asked_tick(&mut a, 13_000), Some((held, RefreshMode::Ui)), "the next request after a rest: full depth");
@@ -1682,7 +1716,7 @@ fn a_pass_an_app_asks_for_within_the_pause_of_an_input_passs_fast_refresh_is_fas
     assert_eq!(asked_tick(&mut a, 13_000), None);
     assert_eq!(asked_tick(&mut a, 13_000 + HOLD_MS), Some((Rect::new(100, 100, 900, 1200), RefreshMode::Fast)), "the press's pass, fast");
     touch(&mut a, InType::TouchUp, 13_700);
-    assert_eq!(asked_tick(&mut a, 13_700), Some((held, RefreshMode::Ui)));
+    assert_eq!(asked_tick(&mut a, 13_700), Some((held, RefreshMode::Fast)), "the lift's pass, fast: the press's fast refresh waits for its clean (#515)");
     assert_eq!(asked_tick(&mut a, 13_850), Some((Rect::new(100, 100, 900, 1200), RefreshMode::Clean)), "its clean, the pen away");
     grimoire::status::status_pen(&InEvent { type_: InType::PenHover, x: 300.0, y: 300.0, ..Default::default() });
     assert_eq!(asked_tick(&mut a, 14_000), Some((held, RefreshMode::Fast)), "400 ms after the fast refresh, the pen near: fast");
@@ -1794,10 +1828,139 @@ fn a_pass_an_app_asks_for_between_a_lift_and_its_clean_is_fast() {
     let pressed = asked_run(&mut a, 10_000, 1_010, 1_890, 10, Rect::new(100, 100, 900, 1200));
     assert_eq!(pressed, vec![(1_010 + HOLD_MS, RefreshMode::Fast)], "the press's pass, fast");
     touch(&mut a, InType::TouchUp, 11_900);
-    assert_eq!(asked_tick(&mut a, 11_900), Some((held, RefreshMode::Ui)), "the lift's pass, as the UI");
+    assert_eq!(asked_tick(&mut a, 11_900), Some((held, RefreshMode::Fast)), "the lift's pass, fast: the press's fast refresh waits for its clean (#515)");
     assert_eq!(asked_tick(&mut a, 12_000), Some((held, RefreshMode::Fast)), "390 ms after the press's fast refresh, 100 ms into the lift's pause: fast");
     let after = asked_run(&mut a, 10_000, 2_010, 2_500, 10, Rect::new(100, 100, 900, 1200));
     assert_eq!(after, vec![(2_150, RefreshMode::Clean)], "one clean, the pause after the request's fast refresh");
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A key pressed for an open app at `t` by the app's clock (`app_key` and KEY, which the modules here answer 1).
+#[cfg(feature = "sim")]
+fn key_at(a: &mut App, code: i32, t: u32) {
+    sim_clock_set(Some(t));
+    grimoire::apphost::apphost_key(a, code, 0, true);
+}
+
+/// The pass a key owes an app that animates (its passes back to back, 100 ms apart) is refreshed fast, as its frames
+/// are, and cleaned once with them after the last; it moves the app's last fast refresh as a frame does. In an app
+/// that is not animating (a pass a second, each after a rest) it is refreshed at full depth, as before, and owes
+/// nothing (#515).
+#[cfg(feature = "sim")]
+#[test]
+fn a_keys_pass_is_fast_while_an_app_animates_and_at_full_depth_after_a_rest() {
+    let root = fresh_root("keyfast");
+    let (ui, fast, clean) = (RefreshMode::Ui, RefreshMode::Fast, RefreshMode::Clean);
+    // (passes 100 ms apart while it has drawn fewer than seven, each changing the square: the launch's, 10_100,
+    // 10_200, the key's, 10_300, 10_400 and 10_500, the last asking for none)
+    let id = "test.ki.keyfast";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, Some(7)).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_100), Some((ASKED_SQUARE, ui)));
+    assert_eq!(asked_tick(&mut a, 10_200), Some((ASKED_SQUARE, fast)));
+    key_at(&mut a, 30, 10_240);
+    assert_eq!(asked_tick(&mut a, 10_240), Some((ASKED_SQUARE, fast)), "the key's pass, 40 ms after a frame: fast");
+    let got = asked_run(&mut a, 10_000, 250, 1_000, 10, ASKED_SQUARE);
+    assert_eq!(got, vec![(300, fast), (400, fast), (500, fast), (650, clean)], "the frames go on; one clean after the last");
+    assert!(a.app_view.status().starts_with("p007 "), "{}", a.app_view.status());
+    // after a rest: the key's pass at full depth, and no clean
+    key_at(&mut a, 30, 11_000);
+    assert_eq!(asked_tick(&mut a, 11_000), Some((ASKED_SQUARE, ui)), "not animating: full depth");
+    assert_eq!(asked_run(&mut a, 10_000, 1_010, 2_000, 10, ASKED_SQUARE), vec![], "nothing owed a clean");
+    app_done(a, id);
+    // a key 140 ms after the last frame of an animation that stopped, before its clean: fast (a clean is owed), and
+    // the clean waits the pause after it
+    let id = "test.ki.keyfast.end";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, Some(3)).bytes(), 10_000);
+    assert_eq!(asked_run(&mut a, 10_000, 10, 200, 10, ASKED_SQUARE), vec![(100, ui), (200, fast)]);
+    key_at(&mut a, 30, 10_340);
+    assert_eq!(asked_tick(&mut a, 10_340), Some((ASKED_SQUARE, fast)));
+    assert_eq!(asked_run(&mut a, 10_000, 350, 1_000, 10, ASKED_SQUARE), vec![(490, clean)]);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The fast pass a key owes an app that animates waits while the panel's last fast refresh still shows, as every pass
+/// input owes does, and is drawn once it has ended (#515).
+#[cfg(feature = "sim")]
+#[test]
+fn a_keys_fast_pass_while_an_app_animates_waits_while_the_last_fast_refresh_shows() {
+    let root = fresh_root("keybusy");
+    let id = "test.ki.keybusy";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, None).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_100), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    assert_eq!(asked_tick(&mut a, 10_200), Some((ASKED_SQUARE, RefreshMode::Fast)));
+    sim_fast_busy_set(true);
+    key_at(&mut a, 30, 10_220);
+    assert_eq!(asked_tick(&mut a, 10_220), None, "the last fast refresh still shows");
+    assert_eq!(asked_tick(&mut a, 10_260), None);
+    sim_fast_busy_set(false);
+    assert_eq!(asked_tick(&mut a, 10_270), Some((ASKED_SQUARE, RefreshMode::Fast)), "once it has ended: fast");
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The fast passes keys owe an app that animates are not counted toward the whole-screen Full that every 30th
+/// full-depth refresh becomes (app.rs app_flush); a key's pass after a rest is, as before (#515).
+#[cfg(feature = "sim")]
+#[test]
+fn a_keys_fast_pass_while_an_app_animates_is_not_counted_toward_the_cleaning_full() {
+    let root = fresh_root("keyfull");
+    let (mut w, mut h) = SCREEN;
+    grimoire::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+    let id = "test.ki.keyfull";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, Some(13)).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_100), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    grimoire::app::app_flush(&mut a);
+    a.ui_refreshes_since_full = 29;
+    // (keys 50 ms after each frame; each frame and each key's pass refreshed fast and flushed)
+    for n in 1..=5u32 {
+        let t = 10_100 + n * 100;
+        assert_eq!(asked_tick(&mut a, t), Some((ASKED_SQUARE, RefreshMode::Fast)), "frame {n}");
+        grimoire::app::app_flush(&mut a);
+        key_at(&mut a, 30, t + 50);
+        assert_eq!(asked_tick(&mut a, t + 50), Some((ASKED_SQUARE, RefreshMode::Fast)), "key {n}");
+        grimoire::app::app_flush(&mut a);
+    }
+    assert_eq!(a.ui_refreshes_since_full, 29, "no fast pass counted");
+    app_done(a, id);
+    // after a rest a key's pass is a full-depth refresh, counted: the 30th is the Full
+    let id = "test.ki.keyfull.rest";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 1000, Some(2)).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 11_000), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    grimoire::app::app_flush(&mut a);
+    a.ui_refreshes_since_full = 29;
+    key_at(&mut a, 30, 12_000);
+    assert_eq!(asked_tick(&mut a, 12_000), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    grimoire::app::app_flush(&mut a);
+    assert_eq!(a.ui_refreshes_since_full, 0, "counted, and the 30th became the Full");
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A request an app makes in the pass a key owes is due its delay after the call that asked, not in the tick that drew
+/// that pass: the tick reads the clock at its start, and the pass runs later (#515). Here the tick is given a time 5 ms
+/// before the clock the module reads.
+#[cfg(feature = "sim")]
+#[test]
+fn a_request_made_in_a_keys_pass_is_not_due_in_the_same_tick() {
+    let root = fresh_root("keyask");
+    let id = "test.ki.keyask";
+    // (a square that changes with each pass, asking for one 300 ms after each)
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 300, None).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_300), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    key_at(&mut a, 30, 11_000);
+    sim_clock_set(Some(11_005));
+    a.dirty = RECT_EMPTY;
+    grimoire::apphost::apphost_tick(&mut a, 11_000);
+    assert_eq!((a.dirty, a.dirty_mode), (ASKED_SQUARE, RefreshMode::Ui), "the key's pass, once");
+    assert!(a.app_view.status().starts_with("p003 "), "{}: one pass for the key, none more in its tick", a.app_view.status());
+    assert_eq!(asked_tick(&mut a, 11_304), None, "not before 300 ms after the call that asked");
+    assert_eq!(asked_tick(&mut a, 11_305), Some((ASKED_SQUARE, RefreshMode::Ui)));
     sim_clock_set(None);
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);

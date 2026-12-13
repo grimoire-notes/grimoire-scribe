@@ -392,6 +392,15 @@ nothing is drawn only when it is touched, a key is pressed or Grimoire itself re
 e-ink panel takes a few hundred milliseconds and its share of the battery: ask for the next pass when there
 is something new to show (the next minute for a clock, the next poll for a request in flight).
 
+From Grimoire 2.5.0, while an app is animating (a pass now would be back to back, or a clean is
+still owed, as after a press or a drag), the pass a key or a lift owes is refreshed fast too, as its
+frames are, and cleaned with them: a game can return nonzero for a key during play and the key shows
+with the next frame, with no full-depth refresh in between and nothing counted toward Grimoire's
+whole-screen refresh. Not animating, that pass is refreshed at full depth as before. The kit's
+metric KEYS_FAST (50) is 1 on a Grimoire that does this and -1 on an older one
+([KIT.md](KIT.md#how-a-pass-follows-input)). Also from 2.5.0 a request asked in a pass drawn for
+input waits its delay like any other; before, it could come due in the same tick.
+
 `battery_percent` returns -1 when the device cannot tell. `wifi_connected` returns 1, 0 or -1.
 `wifi_ssid` returns the connected network's name, empty when there is none. `time_text` and
 `date_text` write human-readable local time and date into the caller's buffer, returning the number

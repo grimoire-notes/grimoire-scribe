@@ -41,6 +41,10 @@
   absolute path, with none of Grimoire's environment, and need TLS 1.2 or later. The Kindle's build reads no
   environment override for the Store's address or the device model, and the Store's picture and license cache keeps
   to 1024 files and 64 MB (#422).
+- **Keys drawn fast in an app that animates** (#515). While an app's frames are refreshed fast (a game in play), the
+  picture a key or a tap brings is refreshed fast too, with the frames, and cleaned with them, instead of a slower
+  full-depth refresh that also counted toward the whole-screen flash. A redraw an app asks for while it draws a key's
+  picture now waits its delay instead of coming at once. Apps can tell with the kit's metric KEYS_FAST (50).
 - New texts: the pairing form (Connect, Each browser needs the code once., the wait), the Live view pause, and the
   Share over Wi-Fi page (Trusted network: no pairing code, Any browser on this Wi-Fi can open Share., Paired
   browsers: %d, %s, last used %s, Forget paired browsers, Paired browsers forgotten.); Spanish, Polish and Japanese

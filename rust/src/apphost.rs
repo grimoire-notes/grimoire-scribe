@@ -974,6 +974,29 @@ fn apphost_failed(a: &mut App) -> bool {
     true
 }
 
+/// Whether the app's last fast refresh (`quick_at`) is within the pause of `now` (apphost_pause, counted across the
+/// clock's wrap): a pass at `now` is back to back with it.
+fn apphost_back_to_back(a: &App, now: u32) -> bool {
+    let pause = apphost_pause(a);
+    a.app_view.quick_at.is_some_and(|at| now.wrapping_sub(at) < pause)
+}
+
+/// Whether the app is animating at `now`: a pass is back to back with its last fast refresh, or what fast refreshes
+/// covered still waits for its clean. A pass it asks for is then refreshed fast, and so is one input owes with no
+/// contact down (apphost_tick).
+fn apphost_animating(a: &App, now: u32) -> bool {
+    let v = &a.app_view;
+    apphost_back_to_back(a, now) || v.worn.is_some() || v.input.fast_refreshed()
+}
+
+/// A fast pass back to back that changed nothing holds the owed clean back, as a frame that changed would: a frame
+/// that does not change in the middle of an animation does not let the clean out (apphost_tick).
+fn apphost_hold_clean(a: &mut App, now: u32) {
+    if let Some((w, _)) = a.app_view.worn {
+        a.app_view.worn = Some((w, now));
+    }
+}
+
 /// Ticks an app's timers and its requested redraws. Called from the Library tick.
 pub fn apphost_tick(a: &mut App, now: u32) {
     if !a.app_view.open {
@@ -1004,9 +1027,21 @@ pub fn apphost_tick(a: &mut App, now: u32) {
             return;
         }
     }
-    if let Some(mode) = a.app_view.input.pass_now(turn, fast_busy) {
+    // With no contact down (a key's pass, a tap's at its lift) the pass is refreshed as the UI is, unless the app is
+    // animating: its last fast refresh within the pause, or a clean still owed (apphost_animating). Then it is refreshed
+    // fast, as a pass the app asks for back to back is: it still waits while the last fast refresh shows, it moves
+    // `quick_at` when it changed something, what it covered joins what the clean owes, and as a fast refresh it is not
+    // counted toward the cleaning Full (app_flush). A key in a game shows with the game's next frame, not a full-depth
+    // refresh later.
+    let animating = apphost_animating(a, now);
+    let back_to_back = apphost_back_to_back(a, now);
+    let contact = a.app_view.input.pointer.is_down();
+    if let Some(mode) = a.app_view.input.pass_now(turn, fast_busy, animating) {
         let changed = apphost_pass(a, mode);
         a.app_view.refreshed(changed, mode, now);
+        if !contact && back_to_back && rect_is_empty(changed) {
+            apphost_hold_clean(a, now);
+        }
         if apphost_failed(a) {
             return;
         }
@@ -1022,19 +1057,14 @@ pub fn apphost_tick(a: &mut App, now: u32) {
     // again, and gets it no sooner than APP_REDRAW_MIN_MS later; while no request is due nothing is drawn and nothing
     // is refreshed.
     if a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
-        let pause = apphost_pause(a);
-        let v = &a.app_view;
-        let back_to_back = v.quick_at.is_some_and(|at| now.wrapping_sub(at) < pause);
-        let rested = v.worn.is_none() && !v.input.fast_refreshed() && !back_to_back;
-        let mode = if rested { RefreshMode::Ui } else { RefreshMode::Fast };
+        let back_to_back = apphost_back_to_back(a, now);
+        let mode = if apphost_animating(a, now) { RefreshMode::Fast } else { RefreshMode::Ui };
         let changed = apphost_pass(a, mode);
         a.app_view.refreshed(changed, mode, now);
         if !rect_is_empty(changed) {
             a.app_view.quick_at = Some(now);
         } else if back_to_back {
-            if let Some((w, _)) = a.app_view.worn {
-                a.app_view.worn = Some((w, now));
-            }
+            apphost_hold_clean(a, now);
         }
     }
     // (once no contact is down, what the fast refreshes covered is owed one Clean refresh, the pause after the last
