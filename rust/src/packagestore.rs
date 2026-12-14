@@ -3724,7 +3724,7 @@ pub fn store_draw(a: &mut App) {
         return;
     }
     let App { screen: c, store: ui, w, h, .. } = a;
-    ui.hits.h.clear();
+    hits_clear(&mut ui.hits);
     match ui.view {
         StoreView::List => draw_list(c, ui, *w, *h),
         StoreView::Detail => draw_detail(c, ui, *w, *h),

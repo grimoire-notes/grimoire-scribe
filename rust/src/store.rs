@@ -197,6 +197,9 @@ pub struct Settings {
     /// Two fingers left on the last page add a page (settings.ini gesture_new_page, on by default); off, a
     /// gesture only says it is the last page (a key's next page still adds one).
     pub gesture_new_page: bool,
+    /// Moving with the keys (keynav.rs, issue #526): the arrows, Tab, Enter and Esc, and a controller's d-pad, A and B,
+    /// over the menus, sheets and dialogs (settings.ini key_nav, on by default); off, those keys are shortcuts alone.
+    pub key_nav: bool,
     /// Legacy status-display value, normalized to the clock corner (1) on load.
     pub status_mode: i32,
     pub shapes: bool,
@@ -5455,6 +5458,7 @@ pub fn settings_default(s: &mut Settings) {
     s.gestures = true;
     s.landscape_fit = true;
     s.gesture_new_page = true;
+    s.key_nav = true;
     s.status_mode = 1;
     s.shapes = true;
     s.shape_hold_ms = 550;
@@ -5903,6 +5907,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"rotation_lock" => s.rotation_lock = keep_int("rotation_lock", v, 0, 4),
         b"status_mode" => s.status_mode = keep_int("status_mode", v, 0, 2),
         b"gesture_new_page" => s.gesture_new_page = keep_bool("gesture_new_page", v),
+        b"key_nav" => s.key_nav = keep_bool("key_nav", v),
         b"before_eraser" => {
             // A pen this version does not have (a newer one's), the eraser or no number at all is none
             // here, and stays in the file.
@@ -6728,6 +6733,7 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_int(&mut b, "clock_12h", s.clock_12h as i32);
     put_int(&mut b, "rotation_lock", s.rotation_lock);
     put_int(&mut b, "gesture_new_page", s.gesture_new_page as i32);
+    put_int(&mut b, "key_nav", s.key_nav as i32);
     put_int(&mut b, "status_mode", s.status_mode);
     put_int(&mut b, "shapes", s.shapes as i32);
     put_int(&mut b, "shape_hold_ms", s.shape_hold_ms);

@@ -166,6 +166,8 @@ const H_KO_ITEM: i32 = 40;
 const H_SHORTCUTS: i32 = 41;
 const H_SHORTCUT_ENABLE: i32 = 42;
 const H_SHORTCUT_RELOAD: i32 = 43;
+/// Settings > Shortcuts' Move with the keys (settings.ini key_nav, keynav.rs, issue #526)
+const H_KEY_NAV: i32 = 5260;
 const H_BUTTONS: i32 = 44;
 const H_BUTTON_GROUP: i32 = 45;
 const H_BUTTON_ROW: i32 = 46;
@@ -2484,8 +2486,8 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
     font_draw_left(c, FontFace::Regular, ls, lr, &line2, 60);
     let mr = Rect::new(r.x + r.w - more, r.y + th + ui_px(20.0), more, ui_px(110.0));
     ui_button(c, mr, IconKind::More, "", ButtonStyle::Plain);
-    hits_add(&mut s.hits, tb, H_CARD, idx as i32);
-    hits_add(&mut s.hits, mr, H_CARD_MORE, idx as i32);
+    hits_add_as(&mut s.hits, tb, H_CARD, idx as i32, HitRole::Primary);
+    hits_add_as(&mut s.hits, mr, H_CARD_MORE, idx as i32, HitRole::Menu);
 }
 
 /// The Files card (2.2): Files' icon where a notebook's page is, its name, the storage's free space as Files' root
@@ -2510,8 +2512,8 @@ fn draw_files_card(c: &mut Canvas, s: &mut LibraryState, r: Rect, idx: usize) {
     }
     let mr = Rect::new(r.x + r.w - more, r.y + th + ui_px(20.0), more, ui_px(110.0));
     ui_button(c, mr, IconKind::More, "", ButtonStyle::Plain);
-    hits_add(&mut s.hits, tb, H_CARD, idx as i32);
-    hits_add(&mut s.hits, mr, H_CARD_MORE, idx as i32);
+    hits_add_as(&mut s.hits, tb, H_CARD, idx as i32, HitRole::Primary);
+    hits_add_as(&mut s.hits, mr, H_CARD_MORE, idx as i32, HitRole::Menu);
 }
 
 // The folder icon sheet (2.3, issue #230): a grid of FOLDER_ICONS, the folder's picture line, and the way to its
@@ -2789,7 +2791,7 @@ fn draw_base(a: &mut App) {
     let (head, actions) = gui_header(c, aw, title, !top_level, &[(IconKind::Search, H_SEARCH), (IconKind::Gear, H_SETTINGS)]);
     let mut drawn = HomeDrawn::default();
     if !rect_is_empty(head.back) {
-        hits_add(&mut s.hits, head.back, H_BACK, 0);
+        hits_add_as(&mut s.hits, head.back, H_BACK, 0, HitRole::Back);
         drawn.header.push(("back", head.back));
     }
     drawn.header.push(("title", head.title));
@@ -2895,12 +2897,9 @@ fn draw_base(a: &mut App) {
     let (pr, nr, line) = pager_rects(aw, ah);
     gui_icon_button(c, pr, IconKind::Prev, if s.page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
     gui_icon_button(c, nr, IconKind::Next, if s.page < pages - 1 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-    if s.page > 0 {
-        hits_add(&mut s.hits, pr, H_PREV, 0);
-    }
-    if s.page < pages - 1 {
-        hits_add(&mut s.hits, nr, H_NEXT, 0);
-    }
+    // (for the keys, the grid's pager: Down past its last row turns to the next screen, keynav.rs)
+    let grid = (0..pp).fold(RECT_EMPTY, |u, i| rect_union(u, card_rect(aw, ah, i)));
+    hits_add_pager_at(&mut s.hits, if s.page > 0 { pr } else { RECT_EMPTY }, (H_PREV, 0), if s.page < pages - 1 { nr } else { RECT_EMPTY }, (H_NEXT, 0), grid);
     let mut pl = String::new();
     // TRANSLATORS: between the home's page buttons, as before (1320 px at 44 px).
     csnprintf!(&mut pl, 96, tr("Page %d of %d"), s.page + 1, pages);
@@ -5087,8 +5086,8 @@ fn draw_updates(a: &mut App) {
     let App { screen: c, lib, store, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     let page = settings_page(c, aw, ah, tr("Updates"), true, false);
-    hits_add(&mut s.hits, page.back, H_SETTINGS_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_SETTINGS_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let gap = ui_px(16.0);
     let section_h = ui_px(54.0);
@@ -5273,12 +5272,7 @@ fn draw_updates(a: &mut App) {
         }
     }
     ui_row_pager(c, &list);
-    if list.page > 0 {
-        hits_add(&mut s.hits, list.prev, H_UPD_PKG_PAGE, -1);
-    }
-    if list.page + 1 < list.pages {
-        hits_add(&mut s.hits, list.next, H_UPD_PKG_PAGE, 1);
-    }
+    hits_add_pager(&mut s.hits, &list, (H_UPD_PKG_PAGE, -1), (H_UPD_PKG_PAGE, 1));
 }
 
 /// A Settings submenu's full screen: Back and the title above a rule, the list's rows below (its own
@@ -5292,8 +5286,8 @@ fn draw_settings_menu(a: &mut App, title: &str, rows: &[MenuRow]) {
     } = a;
     let s = lib.as_deref_mut().unwrap();
     let page = settings_page(c, aw, ah, title, true, false);
-    hits_add(&mut s.hits, page.back, H_SETTINGS_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_SETTINGS_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let shown: Vec<&MenuRow> = rows
         .iter()
@@ -5318,12 +5312,7 @@ fn draw_settings_menu(a: &mut App, title: &str, rows: &[MenuRow]) {
         }
     }
     ui_row_pager(c, &list);
-    if list.page > 0 {
-        hits_add(&mut s.hits, list.prev, H_SETTINGS_PAGE, -1);
-    }
-    if list.page + 1 < list.pages {
-        hits_add(&mut s.hits, list.next, H_SETTINGS_PAGE, 1);
-    }
+    hits_add_pager(&mut s.hits, &list, (H_SETTINGS_PAGE, -1), (H_SETTINGS_PAGE, 1));
 }
 
 // A vertical list of full-width buttons inside a sheet.
@@ -5406,7 +5395,8 @@ fn draw_menu(a: &mut App, title: &str, rows: &[MenuRow]) -> Vec<Rect> {
             font_draw_left(c, FontFace::Bold, ui_text_size(), text_rect, &row.label, fg);
         }
         if row.st != ButtonStyle::Disabled {
-            hits_add(&mut s.hits, r, row.id, row.arg);
+            // (the answer highlighted, Exit Grimoire?'s, is where the keys start)
+            hits_add_as(&mut s.hits, r, row.id, row.arg, if row.st == ButtonStyle::Selected { HitRole::Current } else { HitRole::Button });
         }
     }
     rects
@@ -5833,7 +5823,7 @@ fn wifi_clip_hits(hits: &mut HitList, from: usize, clip: Rect) {
     while i < hits.h.len() {
         let r = rect_intersect(hits.h[i].r, clip);
         if rect_is_empty(r) {
-            hits.h.remove(i);
+            hits_remove(hits, i);
         } else {
             hits.h[i].r = r;
             i += 1;
@@ -5950,8 +5940,8 @@ fn draw_wifi_sheet(a: &mut App) {
     let s = lib.as_deref_mut().unwrap();
     // TRANSLATORS: the title of Settings > Wi-Fi.
     let page = settings_page(c, aw, ah, tr("Wi-Fi"), true, false);
-    hits_add(&mut s.hits, page.back, H_SETTINGS_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_SETTINGS_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let status_h = ui_px(110.0);
     let gap = ui_px(16.0);
@@ -6649,8 +6639,8 @@ fn draw_bind_group(a: &mut App, kind: BindKind, group: usize) {
     let (aw, ah) = (a.w, a.h);
     let title = tr(ACTION_GROUPS[group].title);
     let page = settings_page(&mut a.screen, aw, ah, title, true, false);
-    hits_add(&mut lib(a).hits, page.back, bind_done_hit(kind), 0);
-    hits_add(&mut lib(a).hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut lib(a).hits, page.back, bind_done_hit(kind), 0, HitRole::Back);
+    hits_add_as(&mut lib(a).hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let gap = ui_px(14.0);
     let min_h = ui_px(90.0);
@@ -6664,12 +6654,7 @@ fn draw_bind_group(a: &mut App, kind: BindKind, group: usize) {
         let list = ui_row_page(in_, n as usize, lib(a).bind_page, ui_px(140.0), min_h);
         lib(a).bind_page = list.page;
         ui_row_pager(&mut a.screen, &list);
-        if list.page > 0 {
-            hits_add(&mut lib(a).hits, list.prev, H_BIND_PAGE, -1);
-        }
-        if list.page + 1 < list.pages {
-            hits_add(&mut lib(a).hits, list.next, H_BIND_PAGE, 1);
-        }
+        hits_add_pager(&mut lib(a).hits, &list, (H_BIND_PAGE, -1), (H_BIND_PAGE, 1));
         (list.rows, list.first)
     };
     for (k, row_rect) in rects.into_iter().enumerate() {
@@ -7269,18 +7254,13 @@ fn draw_settings(a: &mut App) {
             ..row
         };
         ui_row(c, r, &row);
-        hits_add(&mut s.hits, r, H_SET_CAT, i as i32);
+        hits_add_as(&mut s.hits, r, H_SET_CAT, i as i32, if i as i32 == active { HitRole::Current } else { HitRole::Button });
     }
     ui_row_pager(c, &cat_page);
-    if cat_page.page > 0 {
-        hits_add(&mut s.hits, cat_page.prev, H_SET_CAT_PAGE, -1);
-    }
-    if cat_page.page + 1 < cat_page.pages {
-        hits_add(&mut s.hits, cat_page.next, H_SET_CAT_PAGE, 1);
-    }
+    hits_add_pager(&mut s.hits, &cat_page, (H_SET_CAT_PAGE, -1), (H_SET_CAT_PAGE, 1));
     let exit = Rect::new(pad, content_bottom - exit_h, side_w, exit_h);
     ui_row(c, exit, &UiRow::new(IconKind::Exit, tr("Exit")));
-    hits_add(&mut s.hits, exit, H_SETTINGS_EXIT, 0);
+    hits_add_as(&mut s.hits, exit, H_SETTINGS_EXIT, 0, HitRole::Danger);
     let cat = &cats[active as usize];
     let content_x = pad + side_w + ui_px(48.0);
     let content_w = aw - content_x - pad;
@@ -7447,16 +7427,12 @@ fn draw_settings(a: &mut App) {
             None => UiRow::new(item.icon, label),
         };
         ui_row(c, *r, &row);
-        hits_add(&mut s.hits, *r, setting_hit(item.id), 0);
+        // (the keys start on the category's first row, keynav.rs)
+        hits_add_as(&mut s.hits, *r, setting_hit(item.id), 0, if Some(r) == list.rows.first() { HitRole::Primary } else { HitRole::Button });
     }
     ui_row_pager(c, &list);
-    if list.page > 0 {
-        hits_add(&mut s.hits, list.prev, H_SET_ROWS_PAGE, -1);
-    }
-    if list.page + 1 < list.pages {
-        hits_add(&mut s.hits, list.next, H_SET_ROWS_PAGE, 1);
-    }
-    hits_add(&mut s.hits, page.close, H_CANCEL, 0);
+    hits_add_pager(&mut s.hits, &list, (H_SET_ROWS_PAGE, -1), (H_SET_ROWS_PAGE, 1));
+    hits_add_as(&mut s.hits, page.close, H_CANCEL, 0, HitRole::Back);
 }
 
 /// The Font sheet's third sample line, the same in every language: digits, the punctuation Spanish
@@ -7591,8 +7567,8 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
     let (lh, lh2) = (ui_px(60.0), ui_px(80.0));
     // TRANSLATORS: the title of Settings > Font, the list of fonts Classic can be drawn in.
     let page = settings_page(c, aw, ah, tr("Font"), true, false);
-    hits_add(&mut s.hits, page.back, H_FONT_CANCEL, 0);
-    hits_add(&mut s.hits, page.close, H_FONT_DONE, 0);
+    hits_add_as(&mut s.hits, page.back, H_FONT_CANCEL, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_FONT_DONE, 0, HitRole::Back);
     let in_ = page.content;
     let sample = Rect::new(in_.x, in_.y, in_.w, sample_h);
     ui_frame(c, sample, ui_px(16.0), 0, false, ui_px(3.0));
@@ -8053,8 +8029,8 @@ fn draw_apps(a: &mut App) {
         let next = Rect::new(aw - m - side, by, side, bh);
         ui_button(c, prev, IconKind::Prev, "", if s.apps_page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, next, IconKind::Next, "", if s.apps_page + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-        if s.apps_page > 0 { hits_add(&mut s.hits, prev, H_APPS_PREV, 0); }
-        if s.apps_page + 1 < pages { hits_add(&mut s.hits, next, H_APPS_NEXT, 0); }
+        let grid = (0..per as i32).fold(RECT_EMPTY, |u, i| rect_union(u, apps_page_square(aw, ah, i)));
+        hits_add_pager_at(&mut s.hits, if s.apps_page > 0 { prev } else { RECT_EMPTY }, (H_APPS_PREV, 0), if s.apps_page + 1 < pages { next } else { RECT_EMPTY }, (H_APPS_NEXT, 0), grid);
     }
 }
 
@@ -8137,19 +8113,22 @@ fn draw_modal(a: &mut App) {
             s.about_body_px = h.body_px;
             s.about_lead = h.lead;
             s.about_area = h.area;
-            for (r, id, arg) in [
-                (h.close, H_ABOUT_CLOSE, 0),
-                (h.prev, H_ABOUT_PREV, 0),
-                (h.next, H_ABOUT_NEXT, 0),
-                (h.sidebar_prev, H_ABOUT_SIDEBAR, -1),
-                (h.sidebar_next, H_ABOUT_SIDEBAR, 1),
-            ] {
+            for (r, id, arg) in [(h.close, H_ABOUT_CLOSE, 0), (h.prev, H_ABOUT_PREV, 0), (h.next, H_ABOUT_NEXT, 0)] {
                 if !rect_is_empty(r) {
-                    hits_add(&mut s.hits, r, id, arg);
+                    hits_add_as(&mut s.hits, r, id, arg, if id == H_ABOUT_CLOSE { HitRole::Back } else { HitRole::Button });
                 }
             }
-            for (r, i) in &h.rows {
-                hits_add(&mut s.hits, *r, H_ABOUT_ROW, *i as i32);
+            // (the versions' list pages for the keys as for a finger: Down past its last row turns it, keynav.rs)
+            let rows = h.rows.iter().fold(RECT_EMPTY, |u, (r, _)| rect_union(u, *r));
+            hits_add_pager_at(&mut s.hits, h.sidebar_prev, (H_ABOUT_SIDEBAR, -1), h.sidebar_next, (H_ABOUT_SIDEBAR, 1), rows);
+            if h.sidebar_page <= 0 {
+                hits_mark_id(&mut s.hits, H_ABOUT_SIDEBAR, Some(-1), HitRole::Disabled);
+            }
+            if h.sidebar_page + 1 >= h.sidebar_pages {
+                hits_mark_id(&mut s.hits, H_ABOUT_SIDEBAR, Some(1), HitRole::Disabled);
+            }
+            for (k, (r, i)) in h.rows.iter().enumerate() {
+                hits_add_as(&mut s.hits, *r, H_ABOUT_ROW, *i as i32, if h.marked == k as i32 + 1 { HitRole::Current } else { HitRole::Button });
             }
         }
         Modal::Updates => draw_updates(a),
@@ -8359,6 +8338,13 @@ fn draw_modal(a: &mut App) {
                     0,
                     ButtonStyle::Plain,
                 ),
+                // TRANSLATORS: (Shortcuts sheet) a switch: the arrow keys, Tab, Enter and Esc, and a controller's
+                // d-pad, A and B, move over the menus and sheets and open what they are on (about 1300 px at 44 px
+                // in bold).
+                menu_row(if a.settings.key_nav { IconKind::Check } else { IconKind::None }, tr("Move with the keys"), H_KEY_NAV, 0, ButtonStyle::Plain),
+                // TRANSLATORS: (Shortcuts sheet) one line under Move with the keys, how it goes (two lines of about
+                // 1300 px at 34 px at most).
+                menu_row(IconKind::None, tr("Arrows move, Enter opens, Esc goes back. On a page, Tab opens the toolbar."), H_NONE, 0, ButtonStyle::Disabled),
                 MenuRow {
                     name: dev.is_some(),
                     ..menu_row(
@@ -9039,8 +9025,8 @@ fn draw_device(a: &mut App) {
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     let page = settings_page(c, aw, ah, tr("About"), true, false);
-    hits_add(&mut s.hits, page.back, H_DEVICE_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_DEVICE_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let px = ui_text_size();
     let name = device_name();
@@ -9098,8 +9084,15 @@ fn draw_device(a: &mut App) {
     }
     ui_row_pager(c, &list);
     if list.pages > 1 {
-        hits_add(&mut s.hits, list.prev, H_LINK_PAGE, -1);
-        hits_add(&mut s.hits, list.next, H_LINK_PAGE, 1);
+        // (both arrows are hits, as before; the one with no page that way is none for the keys)
+        let area = list.rows.iter().fold(RECT_EMPTY, |u, &r| rect_union(u, r));
+        hits_add_pager_at(&mut s.hits, list.prev, (H_LINK_PAGE, -1), list.next, (H_LINK_PAGE, 1), area);
+        if list.page == 0 {
+            hits_mark_id(&mut s.hits, H_LINK_PAGE, Some(-1), HitRole::Disabled);
+        }
+        if list.page + 1 >= list.pages {
+            hits_mark_id(&mut s.hits, H_LINK_PAGE, Some(1), HitRole::Disabled);
+        }
     }
 }
 
@@ -9112,8 +9105,8 @@ fn draw_link(a: &mut App) {
     let i = (s.device_link.max(0) as usize).min(ABOUT_LINKS.len().saturating_sub(1));
     let link = &ABOUT_LINKS[i];
     let page = settings_page(c, aw, ah, tr(link.name), true, false);
-    hits_add(&mut s.hits, page.back, H_LINK_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_LINK_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     // TRANSLATORS: Settings > System > About > a link, above the link's QR code.
     font_draw_left(c, FontFace::Regular, ui_text_size(), Rect::new(in_.x, in_.y, in_.w, ui_px(70.0)), tr("Scan with a phone's camera"), 0);
@@ -9137,8 +9130,9 @@ fn draw_pick_cards(a: &mut App, title: &str, rows: &[(String, i32, bool)], pick:
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     let page = settings_page(c, aw, ah, title, true, false);
-    hits_add(&mut s.hits, page.back, back, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, back, 0, HitRole::Back);
+    let _ = pick;
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let gap = ui_px(16.0);
     let n = rows.len() as i32;
@@ -9163,7 +9157,7 @@ fn draw_pick_cards(a: &mut App, title: &str, rows: &[(String, i32, bool)], pick:
             false,
             fg,
         );
-        hits_add(&mut s.hits, r, pick, *arg);
+        hits_add_as(&mut s.hits, r, pick, *arg, if *selected { HitRole::Current } else { HitRole::Button });
     }
 }
 
@@ -10012,6 +10006,12 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_SHORTCUT_OWN => toggle_own_shortcuts(a),
+        H_KEY_NAV => {
+            a.settings.key_nav = !a.settings.key_nav;
+            settings_save(&a.settings);
+            qlog!("settings: key_nav %d", a.settings.key_nav as i32);
+            redraw(a, RefreshMode::Ui);
+        }
         H_SHORTCUT_ENABLE | H_SHORTCUT_RELOAD => {
             let mut path = String::new();
             csnprintf!(&mut path, 1024, "%s/shortcuts.ini", &store_root());
@@ -10027,7 +10027,7 @@ fn act(a: &mut App, h: &Hit) {
                     a.settings.shortcuts_enabled,
                     a.settings.controller
                 );
-                input_shortcuts_enable(a.settings.shortcuts_enabled);
+                input_shortcuts_enable(app_keys_read(a));
                 // The Bluetooth helper serves shortcuts alone: it goes with them, and comes back with
                 // them while Bluetooth controller stays on.
                 if !a.settings.shortcuts_enabled {
@@ -13186,7 +13186,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_UPD_PKG_PAGE => if hit.arg < 0 { "updates.pkg.prev" } else { "updates.pkg.next" },
                 H_UPD_PKG_REFRESH => "updates.pkg.refresh",
                 H_SET_DARK => "dark",
-                H_SET_ROTATE => "rotate", H_SHORTCUT_ENABLE => "shortcuts.enable", H_BT_TOGGLE => "bluetooth",
+                H_SET_ROTATE => "rotate", H_SHORTCUT_ENABLE => "shortcuts.enable", H_KEY_NAV => "shortcuts.keynav", H_BT_TOGGLE => "bluetooth",
                 H_PAIR => "pair", H_BUTTONS => "buttons",
                 H_GESTURES_RESET => "gestures.reset", H_GESTURES_DONE => "done",
                 H_GESTURES_RESET_CONFIRM => "gestures.reset.confirm",
@@ -17982,6 +17982,65 @@ pub fn library_keyboard_area(a: &App) -> Option<Rect> {
         return s.files.keyboard_area();
     }
     (s.modal == Modal::Kb && s.kb.open && !rect_is_empty(s.kb.area)).then_some(s.kb.area)
+}
+
+/// The Library for the keys (keynav.rs): in the order its contacts go (library_event_in), the surface in front and
+/// its hits. Its sheets and dialogs are Menus over lib.hits (Settings over a notebook too); the Graph has keys of its
+/// own; Files, the Package Store, Packages and the sheets with lists of their own have no front yet (issue #526's K1
+/// gives them theirs); a gesture being recorded and a button being learned take every key.
+pub fn library_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    let Some(s) = a.lib.as_deref() else { return FocusFront::of(FrontKind::Off) };
+    let over_editor = library_settings_active(a);
+    if !over_editor && a.scr != ScreenId::Library {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if a.store.open || a.pkg.open || library_record_active(a) {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if files_shown(a) && s.modal != Modal::Exit {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if graph_shown(a) {
+        return FocusFront::of(FrontKind::Native);
+    }
+    match s.modal {
+        // (a keyboard's keys type on the on-screen keyboard, app_text_key; a controller's have no adapter yet)
+        Modal::Kb => return FocusFront::of(if pad { FrontKind::Off } else { FrontKind::Text }),
+        Modal::Templates | Modal::Display | Modal::Music | Modal::Wifi => return FocusFront::of(FrontKind::Off),
+        Modal::Buttons if s.learn_row >= 0 => return FocusFront::of(FrontKind::Off),
+        _ => {}
+    }
+    let sub = if s.modal == Modal::Settings { s.settings_cat as u32 } else { 0 };
+    let name = if s.modal == Modal::None { "library" } else { "library.sheet" };
+    let mut f = FocusFront::menu(focus_key(ScreenId::Library, s.modal as u32, sub), name, &s.hits, RECT_EMPTY);
+    // The answers' roles by what they are: Keep it first and Delete never first; a sheet's Cancel the way back.
+    match s.modal {
+        Modal::Delete => {
+            hits_mark_id(&mut f.hits, H_DELETE_YES, None, HitRole::Danger);
+            hits_mark_id(&mut f.hits, H_CANCEL, None, HitRole::Primary);
+        }
+        Modal::New => {
+            hits_mark_id(&mut f.hits, H_NEW_CREATE, None, HitRole::Primary);
+            hits_mark_id(&mut f.hits, H_CANCEL, None, HitRole::Back);
+        }
+        Modal::Exit => f.follow = Some(exit_follow),
+        Modal::None => {}
+        _ => hits_mark_id(&mut f.hits, H_CANCEL, None, HitRole::Back),
+    }
+    f
+}
+
+/// Exit Grimoire?'s highlight follows the focus ring, so Enter answers what the ring is on (keynav.rs).
+fn exit_follow(a: &mut App, h: &Hit) {
+    if lib(a).modal != Modal::Exit || !matches!(h.id, H_EXIT_YES | H_EXIT_NO) {
+        return;
+    }
+    let no = h.id == H_EXIT_NO;
+    if lib(a).exit_no != no {
+        lib(a).exit_no = no;
+        redraw(a, RefreshMode::Ui);
+    }
 }
 
 /// The notebook hosts a settings dialog and all its nested sheets without changing screens.

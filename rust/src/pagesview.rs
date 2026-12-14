@@ -1032,7 +1032,7 @@ fn draw_footer(v:&mut PagesView,a:&mut App,screens:i32,k:i32,all:bool,undo:Optio
     let y=ah-ui_px(170.0);
     let c=&mut a.screen;
     canvas_fill(c,Rect::new(0,y,aw,ah-y),255);canvas_hline(c,0,aw,y,ui_px(3.0),0);
-    v.hits.h.retain(|h|h.r.y<y);
+    hits_retain(&mut v.hits, |h|h.r.y<y);
     let side=ui_px(120.0);let wide=ui_px(260.0);let gap=ui_px(12.0);
     // (no arrows since 2.0.0-rc.12: one finger flicked sideways, or the page-turn action, turns the screen)
     // Move (the grip) and Copy to notebook... (the notebook) act on the ticked pages. With nothing

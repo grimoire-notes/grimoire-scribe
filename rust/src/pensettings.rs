@@ -1015,6 +1015,11 @@ fn pad_sample(a: &mut App, ev: &InEvent, first: bool) {
 // A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page (the Highlighter's
 // shows its tip in use; tool:shader, bound by name, the Shader's, 2.4, #400); Esc (back) as Back. Ctrl+S writes the
 // settings now.
+/// Pen feel for the keys (keynav.rs): none yet, so the ring has no place on it (issue #526, K1).
+pub fn pensettings_focus_front(_a: &App, _pad: bool) -> crate::keynav::FocusFront {
+    crate::keynav::FocusFront::of(crate::keynav::FrontKind::Off)
+}
+
 pub fn pensettings_shortcut(a: &mut App, action: i32) -> bool {
     let tool = (SHORTCUT_TOOL_BASE..SHORTCUT_TOOL_BASE + TOOL_COUNT as i32).contains(&action);
     if !tool && !matches!(action, SHORTCUT_PEN_FEEL | SHORTCUT_CLOSE_MENU | SHORTCUT_BACK | SHORTCUT_SAVE) {

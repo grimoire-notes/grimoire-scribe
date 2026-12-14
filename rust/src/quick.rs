@@ -482,6 +482,11 @@ pub fn quick_uncover(a: &mut App) {
 }
 
 /// The runner's quick.* keys (and, through editor.*, the old editor.quick.* names).
+/// The quick panel for the keys (keynav.rs): none yet, so the ring has no place on it (issue #526, K1).
+pub fn quick_focus_front(_a: &App, _pad: bool) -> crate::keynav::FocusFront {
+    crate::keynav::FocusFront::of(crate::keynav::FrontKind::Off)
+}
+
 pub fn quick_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
     let q = &a.quick;
     match key {
