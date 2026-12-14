@@ -12576,6 +12576,7 @@ const KF_GRAPH: u32 = 18;
 const KF_PIXEL: u32 = 19;
 const KF_PIXEL_CARD: u32 = 20;
 const KF_STRIP: u32 = 21;
+const KF_KEYBOARD: u32 = 22;
 /// The strip's Cancel and a held page's Open anyway, as the keys' fronts list them (no list of the editor's has
 /// them: their contacts are found by their rects).
 const KF_HIT_STRIP_CANCEL: i32 = 1;
@@ -12600,8 +12601,9 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     }
     let key = |sheet: u32, sub: u32| focus_key(ScreenId::Editor, sheet, sub);
     let menu = |sheet: u32, sub: u32, name: &'static str, hits: &HitList, bounds: Rect| FocusFront::menu(key(sheet, sub), name, hits, bounds);
-    // (an open keyboard: a keyboard's keys type there, app_text_key; a controller's have no adapter yet)
-    let typing = || FocusFront::of(if pad { FrontKind::Off } else { FrontKind::Text });
+    // (an open keyboard: a keyboard's keys type there, app_text_key; a controller's have no adapter yet, and its B
+    // is the keyboard's Cancel, a menu with nothing to walk)
+    let typing = || if pad { menu(KF_KEYBOARD, 0, "editor.keyboard", &HitList::default(), RECT_EMPTY) } else { FocusFront::of(FrontKind::Text) };
     if s.stn.kb.open {
         return typing();
     }
@@ -12632,7 +12634,7 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     }
     // Find's keyboard is up while it is: a keyboard types; a controller picks among the pages it found.
     if s.find.open {
-        if !pad || s.find.n == 0 {
+        if !pad || s.find.n == 0 || rect_is_empty(s.find.rect) {
             return typing();
         }
         return menu(KF_FIND, 0, "editor.find", &s.find.hits, s.find.rect);

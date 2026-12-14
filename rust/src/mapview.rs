@@ -5266,9 +5266,10 @@ fn focus_id(k: MapHitKind) -> (i32, i32) {
     }
 }
 
-// A dot's place for the ring: a square about its centre, the dot and 12 px round it (24 to 59 px from the centre).
+// A dot's place for the ring: a square about its centre, the dot and 4 px round it (16 to 59 px from the centre;
+// the ring stands out of it, clear of the dot's label as far as it can be).
 fn focus_node_rect(v: &MapView, i: usize, c: (f32, f32)) -> Rect {
-    let h = (dot_r(v, i) + 12.0).clamp(24.0, (u(59.0) as f32).max(24.0));
+    let h = (dot_r(v, i) + 4.0).clamp(16.0, (u(59.0) as f32).max(16.0));
     rect_from_points(c.0, c.1, c.0, c.1, h)
 }
 
@@ -5337,7 +5338,7 @@ fn list_view(v: &MapView) -> Rect {
 /// keyboard's keys are the Graph's own while the shortcuts are on (Native: its arrows pan, Enter opens, as
 /// shortcuts_lookup_graph says); a controller's, and a keyboard's with the shortcuts off, walk it as a menu: its
 /// tabs, View, the selected page's card, the notebooks' names, the anchors, the List tab's rows, and the dots drawn
-/// in the plot (focus_nodes), the selected one (else the open page's) first. A tap selects a dot, a second opens its
+/// in the plot (focus_nodes), the first of them (the selected one, else the open page's) where the ring starts. A tap selects a dot, a second opens its
 /// page (as a finger's); B (Esc) clears the selection, then closes. Its `view` is the plot (or the List tab's
 /// rows): the host's scroll hook calls mapview_focus_scroll.
 pub fn mapview_focus_front(v: &MapView, pad: bool, shortcuts: bool, key: u32, name: &'static str) -> crate::keynav::FocusFront {
@@ -5350,10 +5351,10 @@ pub fn mapview_focus_front(v: &MapView, pad: bool, shortcuts: bool, key: u32, na
     }
     let mut hits = HitList::default();
     let nodes = if v.list { Vec::new() } else { focus_nodes(v, focus_room(v)) };
-    // (the last first: the ring's tap finds the topmost hit at its point, as the Graph's own does)
-    for &(i, r) in nodes.iter().rev() {
-        let first = i as i32 == v.selected || (v.selected < 0 && v.g.nodes[i].open);
-        hits_add_as(&mut hits, r, KF_NODE, i as i32, if first { HitRole::Primary } else { HitRole::Button });
+    // (the last first: the ring's tap finds the topmost hit at its point, as the Graph's own does; the first, the
+    // selected dot, else the open page's, else the one whose label comes first, is where the ring starts)
+    for (k, &(i, r)) in nodes.iter().enumerate().rev() {
+        hits_add_as(&mut hits, r, KF_NODE, i as i32, if k == 0 { HitRole::Primary } else { HitRole::Button });
     }
     for h in v.hits.iter().filter(|h| !matches!(h.kind, MapHitKind::Node(_))) {
         let (id, arg) = focus_id(h.kind);

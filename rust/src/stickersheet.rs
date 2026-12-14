@@ -342,6 +342,10 @@ pub fn stickersheet_draw(s: &mut StickerSheet, a: &mut App) -> Rect {
     let mut k = 0;
     while k < s.per && ((first + k) as usize) < s.list.len() {
         draw_tile(s, c, (first + k) as usize, cell(in_, &g, gap, k));
+        // (the keys' ring starts on the page's first sticker)
+        if k == 0 {
+            hits_mark_last(&mut s.hits, HitRole::Primary);
+        }
         k += 1;
     }
     if s.pages > 1 {
