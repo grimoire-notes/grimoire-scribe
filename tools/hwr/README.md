@@ -50,7 +50,7 @@ measured on real handwriting; the depth is one number in the training command.
    - `yr` is the point's height over the middle line in units of `s`, held to -3..3.
 
 A unit of about 13 characters is about 330 rows; a character is about 25 rows, and never fewer
-than 10 in the synthetic set.
+than 10 in the synthetic set's hand 1 (8.7 in hand 2, whose tight writers set words closer).
 
 ## Model
 
@@ -108,6 +108,25 @@ Only data the project may train on and ship the result of, commercial use includ
   drifting and waving baseline, each letter a little off in size, place and angle, lowercase
   letters joined, dots and bars added after the word, rounded corners, the pen's sampling distance
   and noise, a stroke now and then split or drawn backwards.
+- **The joined hand** (`synth.py` hand 2, `cursive.py`, `train.py --hand 2`). Fonts rarely write
+  like a joined adult hand, so hand 2 adds what they lack, from the common school and adult forms
+  of joined writing and not from anyone's ink. Each choice is made per writer with a probability,
+  holds for the whole unit, and keeps hand 1's choice as one of its outcomes:
+  - about a third of writers keep the font's letters, a third swap a share of their lowercase
+    letters for joined forms, a third swap most of them;
+  - joined forms of all 26 lowercase letters, with variants: looped and stick ascenders (b, d, h,
+    k, l, a narrow loop for l), the looped e, f with two loops or one, looped and hooked
+    descenders (g, j, y, z), the shouldered and the arched r, the pointed and the round s, the
+    looped and the plain z, ovals (a, c, d, g, o, q) reached over the top or cut into;
+  - letters joined more often (most pairs in a joined hand), capitals sometimes joined to the next
+    letter, by curved connecting strokes that leave a letter the way the pen moved and arrive
+    along the next letter's first stroke (straight lines for a fifth of writers, as in hand 1);
+  - entry strokes before a word's first letter and exit strokes after its last;
+  - dots, bars and crosses made at once (the pen lifts and comes back) or after the word;
+  - word gaps measured on the ink between baseline and x-height, from wide down to touching and,
+    rarely, two words in one stroke; for some writers hand 1's gaps by the font's advance.
+  Hand 1 is unchanged: for a seed it writes the same strokes as before hand 2 existed. The test
+  sets in every training report stay in hand 1.
 - **Fonts**: 30 faces from a public collection of single-line SVG fonts at a pinned commit
   (`fetch_data.py` lists them with their SHA-256). 27 name the SIL Open Font License in their
   metadata, each derived from a font the file names; 3 derive from the Hershey fonts, whose notice
@@ -158,7 +177,7 @@ VIRTUAL_ENV=~/Library/Caches/grimoire-hwr-venv uv pip install -r tools/hwr/requi
 PY=~/Library/Caches/grimoire-hwr-venv/bin/python
 cd tools/hwr
 $PY fetch_data.py --data DATA                       # fonts, books and the UJI set, about 22 MB
-$PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes
+$PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes; --hand 2 the joined hand
 $PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/; add --real 0.3 for run a2's mix
 $PY evaluate.py --data DATA --run a1 --show 20
 $PY uji.py --data DATA --run a1 --show 20           # words in real, separately written characters
@@ -203,6 +222,7 @@ either all in the test set or all in the training set, never split.
 |---|---|
 | `features.py` | feature spec v1, the reference |
 | `fonts.py`, `text.py`, `synth.py` | glyph paths, the text to write, the synthetic hand |
+| `cursive.py` | joined letter forms and connecting strokes for synth.py's hand 2 |
 | `data.py`, `model.py`, `train.py`, `evaluate.py` | batches, the network, training, measuring |
 | `export.py` | `model.bin` writer and reader, the reference forward pass, the fixture |
 | `uji.py` | words from a public set of real, separately written characters |

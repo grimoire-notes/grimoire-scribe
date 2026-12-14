@@ -1,6 +1,6 @@
 """Measure a trained recognizer (issue #404).
 
-    evaluate.py --data DIR --run NAME                 the synthetic test sets, on the CPU
+    evaluate.py --data DIR --run NAME [--hand 2]      the synthetic test sets, on the CPU
     evaluate.py --data DIR --run NAME --ink FILE.jsonl   labeled real ink (collect.py's output)
     evaluate.py --model FOLDER/model.bin --ink FILE.jsonl   the same, from an exported package
 
@@ -55,6 +55,7 @@ def main():
     ap.add_argument("--ink")
     ap.add_argument("--n", type=int, default=2000)
     ap.add_argument("--show", type=int, default=0)
+    ap.add_argument("--hand", type=int, default=1, help="write the synthetic test sets in synth.py's hand 1 or 2")
     a = ap.parse_args()
 
     if a.model:
@@ -86,7 +87,7 @@ def main():
         return
     for name, held in (("training fonts, held-out text", False), ("held-out fonts, held-out text", True)):
         print(name)
-        report([(kind_of(t), t, read(x)) for x, t in D.test_set(a.data, held, a.n, 1002 if held else 1001)], a.show)
+        report([(kind_of(t), t, read(x)) for x, t in D.test_set(a.data, held, a.n, 1002 if held else 1001, a.hand)], a.show)
 
 
 if __name__ == "__main__":

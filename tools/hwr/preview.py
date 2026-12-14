@@ -1,6 +1,6 @@
 """Draw synthetic ink to a PNG, to look at what the generator writes (issue #404).
 
-    preview.py --data DIR --out sheet.png [--n 24] [--seed 1] [--font NAME]
+    preview.py --data DIR --out sheet.png [--n 24] [--seed 1] [--font NAME] [--hand 2] [--text "words"]
 
 Each unit is drawn twice: its strokes as generated (pen-downs in alternating grays), and the points
 features.py resamples it to. Needs Pillow.
@@ -25,6 +25,8 @@ def main():
     ap.add_argument("--n", type=int, default=24)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--font")
+    ap.add_argument("--hand", type=int, default=1, choices=synth.HANDS)
+    ap.add_argument("--text", help="write this text in every row, in a new writer each time")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
     fs = fonts.load_fonts(os.path.join(a.data, "fonts"))
@@ -35,9 +37,11 @@ def main():
     img = Image.new("L", (width, row * a.n), 255)
     d = ImageDraw.Draw(img)
     for i in range(a.n):
-        t = text.sample(corpus, rng)
+        t = a.text or text.sample(corpus, rng)
         f = synth.pick_font(t, fs, rng)
-        strokes = synth.ink(t, f, rng)
+        if f is None:
+            continue
+        strokes = synth.ink(t, f, rng, hand=a.hand)
         pts = np.concatenate(strokes)
         lo, hi = pts.min(0), pts.max(0)
         k = min(0.5 * width / max(hi[0] - lo[0], 1), 0.6 * row / max(hi[1] - lo[1], 1), 3.0)
