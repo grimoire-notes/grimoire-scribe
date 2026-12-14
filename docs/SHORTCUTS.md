@@ -136,6 +136,43 @@ the same rule. To get the new keys into an edited file, delete it and Reload (or
 Older versions refuse the new action names (`save`, `back`, `two-finger-up`, `new-notebook`, `new-folder`,
 `share`, `settings`, and the other 2.0.0-beta.2 ones), one line each.
 
+## Moving with the keys (2.5, issue #526)
+
+The arrow keys, Tab, Enter and Esc move over Grimoire's menus, sheets and dialogs and open what they are on, as
+a finger does, and so do a controller's d-pad, left stick, A and B. **Settings > Shortcuts > Move with the keys**
+turns it off (settings.ini `key_nav`, on by default). On the Kindle the keys are read while shortcuts are on (as
+before); on every other build they are always read. The engine is rust/src/keynav.rs; each surface hands it the
+controls it drew (its hits), so a control a finger can tap is one the keys can reach.
+
+**The ring.** The first arrow shows a ring around the control that has the focus (black between two white bands,
+square or chamfered as the style's corners are) and moves nothing; the next ones move it. A sheet opened fresh
+starts on its highlighted row, then its first content row, then the control nearest its top left corner; one come
+back to (Back from a sheet under it) starts where it was left. A tap or a pen stroke hides the ring, and the next
+arrow shows it where it was. The ring is drawn over the screen for each refresh and taken away after it, so it is
+never in a page's pixels, a saved shot or Live view.
+
+| keys | a controller | does |
+|---|---|---|
+| the arrows | the d-pad, the left stick | move to the nearest control that way (one in line first); at a list's end, Up and Down turn its page |
+| Tab, Shift+Tab | | the next and previous control in reading order, around |
+| Home, End | | the first and last control |
+| Enter, Space | A | taps the control in focus |
+| Esc | B | back: the sheet's Back or Cancel, as Esc always did |
+| PageUp, PageDown | L1, R1 | the list's previous and next page |
+| the Menu key, Shift+F10 | X | the control's own menu (a card's More), else holds it |
+| Tab on a page | Start | the toolbar takes the focus (`menus`); Esc gives the page back |
+| | Mode (Home) | the Library (`home`) |
+
+A held arrow moves again after 400 ms, then every 200 ms. A slider takes Left and Right a step each; a Delete or
+Exit that cannot be undone is never where the ring starts. On a page the keys stay the page's (the starter's
+Left and Right turn pages); Tab, or Start, gives the arrows to the toolbar, and they come back to the page with
+Esc, B, or Tab again. A key the scheme binds that the ring does not use (the Library's Left and Right at a row's
+end) still does what its line says.
+
+The starter map binds `key.Tab=menus`, `pad.315=menus` (Start, which turned the page; the d-pad's Right still
+does) and `pad.316=home`. A map with lines that binds the Mode button to nothing gets `home` for it in memory,
+as an old file gets the d-pad. The 2.4 starter, unedited, becomes this one at the next start.
+
 ## Controller buttons
 
 **Settings > Shortcuts > Buttons...** shows what each button does and learns new ones (the device

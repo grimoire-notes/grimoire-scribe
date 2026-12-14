@@ -938,10 +938,10 @@ static ACTIONS: [ActionInfo; 110] = [
         ActionKind::Menu,
     ),
     nm(
-        // TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: the toolbar takes the focus, so the
-        // arrow keys move over its buttons (Tab, or a controller's Start, by default); again, the page has it back.
         SHORTCUT_MENUS,
         "menus",
+        // TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: the toolbar takes the focus, so the
+        // arrow keys move over its buttons (Tab, or a controller's Start, by default); again, the page has it back.
         n_("Open the toolbar"),
         GROUP_MENUS,
         IconKind::Expand,

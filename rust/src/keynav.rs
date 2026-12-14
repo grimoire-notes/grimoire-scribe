@@ -149,6 +149,7 @@ const BTN_DPAD_DOWN: i32 = 545;
 const BTN_DPAD_LEFT: i32 = 546;
 const BTN_DPAD_RIGHT: i32 = 547;
 /// A controller's Mode (Guide, Home) button: `pad.316=home` (shortcuts.rs PAD_HOME), not the engine's.
+#[cfg(test)]
 const BTN_MODE: i32 = 316;
 
 /// A key's meaning to the engine: code (evdev), the modifiers held (KEYMOD_*), whether a controller sent it and
@@ -222,10 +223,13 @@ pub(crate) enum Act {
 pub(crate) fn decide(kind: FrontKind, shown: bool, k: NavKey, bound: bool, toolbar: bool) -> Act {
     match kind {
         FrontKind::Menu => {}
-        // (the bare page: only the way into the toolbar is the engine's, Tab or Start when no shortcut has them)
+        // (the bare page: only the way into the toolbar and back out of the notebook are the engine's, when no shortcut
+        // has those keys)
         FrontKind::Page => {
             return match k {
                 NavKey::Toolbar | NavKey::Next if !bound => Act::ToolbarOn,
+                // (Esc goes back to the Library with no shortcut for it, as the Library's sheets do)
+                NavKey::Back { .. } if !bound => Act::Back,
                 _ => Act::Pass,
             };
         }
@@ -363,11 +367,16 @@ fn gap(a: Rect, b: Rect) -> i64 {
 fn is_candidate(c: Rect, t: Rect, d: Dir) -> bool {
     let (cl, cr, ct, cb) = (c.x, c.x + c.w, c.y, c.y + c.h);
     let (tl, tr, tt, tb) = (t.x, t.x + t.w, t.y, t.y + t.h);
+    // (Android's edges, and the target's middle past the current one's far edge: a button above a row's last card,
+    // a few pixels further out, is not to its right. One out of the beam is wholly past that edge: the last row of a
+    // sheet's rows has nothing below it, not the sidebar's row that ends a little lower.)
+    let (tcx2, tcy2) = (tl + tr, tt + tb);
+    let beam = in_beam(c, t, d);
     match d {
-        Dir::Right => (cl < tl || cr <= tl) && cr < tr,
-        Dir::Left => (cr > tr || cl >= tr) && cl > tl,
-        Dir::Down => (ct < tt || cb <= tt) && cb < tb,
-        Dir::Up => (cb > tb || ct >= tb) && ct > tt,
+        Dir::Right => (cl < tl || cr <= tl) && cr < tr && tcx2 >= 2 * cr && (beam || tl >= cr),
+        Dir::Left => (cr > tr || cl >= tr) && cl > tl && tcx2 <= 2 * cl && (beam || tr <= cl),
+        Dir::Down => (ct < tt || cb <= tt) && cb < tb && tcy2 >= 2 * cb && (beam || tt >= cb),
+        Dir::Up => (cb > tb || ct >= tb) && ct > tt && tcy2 <= 2 * ct && (beam || tb <= ct),
     }
 }
 
@@ -558,15 +567,17 @@ pub(crate) fn unreachable(ts: &[Target]) -> Vec<(i32, i32)> {
     (0..ts.len()).filter(|&j| !seen[j] && ts[j].parent.is_none()).map(|j| (ts[j].id, ts[j].arg)).collect()
 }
 
-/// The ring's box around a target: outset by the ring's half width, kept inside the screen and the surface (where it
+/// The ring's box around a target: outset by the ring's width, kept inside the screen and the surface (where it
 /// would leave them, its bands go inside the target instead).
 pub(crate) fn ring_box(r: Rect, bounds: Rect, screen: Rect) -> Rect {
     let limit = if rect_is_empty(bounds) || !rect_overlaps(bounds, r) { screen } else { rect_intersect(bounds, screen) };
     rect_intersect(rect_inflate(r, ring_out()), limit)
 }
 
+/// How far the ring stands out of its control: its three bands, so the black one clears the control's own border by
+/// the inner white band (a card's or a button's outline stays one line, the ring another).
 fn ring_out() -> i32 {
-    ui_px(6.0).max(2)
+    ring_bands().2
 }
 /// The ring's three bands, from outside in: white, black, white.
 fn ring_bands() -> (i32, i32, i32) {
@@ -576,14 +587,25 @@ fn ring_bands() -> (i32, i32, i32) {
 fn ring_radius(b: Rect) -> i32 {
     (gui_radius() + ring_out()).min(b.w.min(b.h) / 2).max(0)
 }
+/// Gothic's cut at the ring's outer edge: a control's own (ui_frame's, gui_radius) moved out by the ring's width, so its
+/// diagonals run beside the control's at the distance its sides do.
+fn ring_cut(b: Rect) -> f32 {
+    let r0 = gui_radius() as f32;
+    (r0 + r0 / 4.0 + ring_out() as f32 * (2.0 - std::f32::consts::SQRT_2)).min(b.w.min(b.h) as f32 * 0.5).max(0.0)
+}
 
-/// How far into the box the ring's pixels reach from each side (its corners curve in): the strips a ring-only
+/// How far into the box the ring's pixels reach from each side (its corners curve or cut in): the strips a ring-only
 /// present takes.
 fn ring_reach(b: Rect) -> i32 {
     let (_, _, t) = ring_bands();
-    let r = ring_radius(b) as f32;
-    let inner = (r - t as f32).max(0.0);
-    let corner = (r - inner * std::f32::consts::FRAC_1_SQRT_2).ceil() as i32 + 1;
+    let corner = if gui_gothic() {
+        // (the band beside a cut, x + y from cut to cut + t * sqrt 2, is in reach where min(x, y) is)
+        ((ring_cut(b) + t as f32 * std::f32::consts::SQRT_2) * 0.5).ceil() as i32 + 1
+    } else {
+        let r = ring_radius(b) as f32;
+        let inner = (r - t as f32).max(0.0);
+        (r - inner * std::f32::consts::FRAC_1_SQRT_2).ceil() as i32 + 1
+    };
     t.max(corner)
 }
 
@@ -599,8 +621,7 @@ fn draw_ring(c: &mut Canvas, b: Rect) {
     let gothic = gui_gothic();
     let (hw, hh) = (b.w as f32 * 0.5, b.h as f32 * 0.5);
     let (cx, cy) = (b.x as f32 + hw, b.y as f32 + hh);
-    let cut = (r + r / 4.0).min(hw.min(hh));
-    let k = hw + hh - cut;
+    let k = hw + hh - ring_cut(b);
     let reach = ring_reach(b).max(w3 + 1);
     let stride = c.stride as usize;
     for y in b.y..b.y + b.h {
@@ -765,12 +786,20 @@ fn resolve(nav: &mut KeyNav, f: &FocusFront, ts: &[Target]) -> Option<usize> {
     if ts.is_empty() {
         return None;
     }
+    // (a dialog that highlights its own answer: the focus is that answer, whichever moved it, the ring or the dialog's
+    // own Left and Right)
+    if f.follow.is_some() {
+        if let Some(j) = ts.iter().position(|t| t.role == HitRole::Current) {
+            set_focus(nav, f.key, &ts[j]);
+            return Some(j);
+        }
+    }
     let same = nav.key == f.key;
     let kin = (nav.key & !0xff) == (f.key & !0xff) && nav.key != 0;
     let by_id = nav.cur.and_then(|(id, arg)| ts.iter().position(|t| t.id == id && t.arg == arg));
     let j = if (same || kin) && by_id.is_some() {
         by_id
-    } else if same && nav.cur.is_some() {
+    } else if same && (nav.cur.is_some() || nav.anchor.is_some()) {
         let at = nav.anchor.unwrap_or((nav.cur_r.x + nav.cur_r.w / 2, nav.cur_r.y + nav.cur_r.h / 2));
         nearest(ts, at, nav.anchor_area)
     } else {
@@ -792,9 +821,11 @@ fn set_focus(nav: &mut KeyNav, key: u32, t: &Target) {
 // ---- the keys, at the app's dispatch ----
 
 /// Whether a shortcut is bound to this key in this place now (shortcuts on).
-fn key_bound(a: &App, ev: &InEvent) -> bool {
-    app_shortcuts_on(a)
-        && shortcuts_lookup_at(app_key_map(a, ev), ActionSrc::from(ev.gamepad), ev.value, ev.key_mods as i32, app_place(a)) != SHORTCUT_NONE
+fn key_action(a: &App, ev: &InEvent) -> i32 {
+    if !app_shortcuts_on(a) {
+        return SHORTCUT_NONE;
+    }
+    shortcuts_lookup_at(app_key_map(a, ev), ActionSrc::from(ev.gamepad), ev.value, ev.key_mods as i32, app_place(a))
 }
 
 /// Whether the controller that sent ev numbers its buttons in the Switch layout (as input_hids says, by its name).
@@ -850,14 +881,32 @@ pub fn keynav_key(a: &mut App, ev: &InEvent) -> bool {
 fn key_act(a: &mut App, ev: &InEvent, k: NavKey) -> bool {
     a.keynav.pad = ev.gamepad;
     let f = keynav_front(a, ev.gamepad);
-    let bound = key_bound(a, ev);
+    let action = key_action(a, ev);
+    let bound = action != SHORTCUT_NONE;
     if a.scr != ScreenId::Editor {
         a.keynav.toolbar = false;
     }
     if f.kind != FrontKind::Menu {
         a.keynav.shown = false;
     }
-    let act = decide(f.kind, a.keynav.shown, k, bound, a.keynav.toolbar && is_toolbar(&f));
+    let toolbar = a.keynav.toolbar && is_toolbar(&f);
+    // (a dialog that highlights its own answer, the highlight following the ring, shows where the focus is already:
+    // the first arrow moves it, from the answer highlighted, as Exit Grimoire?'s Left and Right always did)
+    if f.kind == FrontKind::Menu && !a.keynav.shown && f.follow.is_some()
+        && matches!(k, NavKey::Move(_) | NavKey::Next | NavKey::Prev | NavKey::First | NavKey::Last)
+    {
+        let ts = targets(&f, screen_rect(a));
+        if let Some(t) = ts.iter().find(|t| t.role == HitRole::Current) {
+            set_focus(&mut a.keynav, f.key, t);
+            a.keynav.shown = true;
+        }
+    }
+    // (Tab gives the page back as it took the toolbar: its `menus` line, or the fixed key with none)
+    if toolbar && k == NavKey::Next && (action == SHORTCUT_MENUS || !bound) {
+        keynav_toolbar(a, false);
+        return true;
+    }
+    let act = decide(f.kind, a.keynav.shown, k, bound, toolbar);
     match act {
         Act::Pass => {
             // (Left and Right at a row's end go on to their shortcut, the list's screens: the ring lands at the far
@@ -913,7 +962,18 @@ fn menu_act(a: &mut App, ev: &InEvent, f: &FocusFront, act: Act, bound: bool) ->
                 slide(a, f, &t, if d == Dir::Right { 1 } else { -1 });
                 return true;
             }
-            if let Some(j) = step(&ts, cur, d) {
+            let next = step(&ts, cur, d);
+            // (Down past a paged list's last row, and Up past its first, turn its page while it has one that way)
+            if let Some(area) = pager_track(f, &t, d) {
+                let leaves = next.is_none_or(|j| {
+                    let r = ts[j].r;
+                    !rect_contains(area, r.x + r.w / 2, r.y + r.h / 2)
+                });
+                if leaves && page_turn(a, f, Some(&t), if d == Dir::Down { 1 } else { -1 }, true) {
+                    return true;
+                }
+            }
+            if let Some(j) = next {
                 set_focus(&mut a.keynav, f.key, &ts[j]);
                 follow(a, f, &ts[j]);
                 if let Some(s) = f.scroll.filter(|_| !rect_is_empty(f.view) && !rect_contains_rect(f.view, ts[j].r)) {
@@ -935,6 +995,8 @@ fn menu_act(a: &mut App, ev: &InEvent, f: &FocusFront, act: Act, bound: bool) ->
             match d {
                 Dir::Down => page_turn(a, f, Some(&t), 1, true) || true,
                 Dir::Up => page_turn(a, f, Some(&t), -1, true) || true,
+                // (a dialog that moves its own highlight has its Left and Right: Exit Grimoire?'s)
+                Dir::Left | Dir::Right if f.follow.is_some() => false,
                 Dir::Left | Dir::Right if bound => {
                     let x = if d == Dir::Right { screen.x } else { screen.x + screen.w };
                     a.keynav.anchor = Some((x, t.r.y + t.r.h / 2));
@@ -989,6 +1051,17 @@ fn follow(a: &mut App, f: &FocusFront, t: &Target) {
 
 /// The front's page arrow that way (the one nearest the focused target), tapped; the ring then lands on the new
 /// page's first row (next) or last (previous), in the arrow's list area. False when there is none.
+/// The list a target is in, when the surface pages it Down (or Up) from there: its pager's track.
+fn pager_track(f: &FocusFront, t: &Target, d: Dir) -> Option<Rect> {
+    let role = match d {
+        Dir::Down => HitRole::PageNext,
+        Dir::Up => HitRole::PagePrev,
+        _ => return None,
+    };
+    let (cx, cy) = (t.r.x + t.r.w / 2, t.r.y + t.r.h / 2);
+    (0..f.hits.h.len()).map(|i| hits_meta(&f.hits, i)).find(|m| m.role == role && rect_contains(m.track, cx, cy)).map(|m| m.track)
+}
+
 fn page_turn(a: &mut App, f: &FocusFront, from: Option<&Target>, dir: i32, edge: bool) -> bool {
     let role = if dir > 0 { HitRole::PageNext } else { HitRole::PagePrev };
     let at = from.map_or((a.w / 2, a.h / 2), |t| (t.r.x + t.r.w / 2, t.r.y + t.r.h / 2));
@@ -1395,9 +1468,9 @@ pub fn keynav_check(a: &mut App) -> Option<String> {
 }
 
 fn focus_surface(a: &mut App, f: &FocusFront) -> String {
-    if f.name == "library" {
+    if f.name == "library" || f.name == "library.sheet" {
         let mut s = String::new();
-        if crate::library::library_probe(a, "sheet", &mut s, 64) == 0 {
+        if crate::library::library_probe(a, "sheet", &mut s, 64) == 0 && s != "none" {
             return format!("library.{s}");
         }
     }
@@ -1492,6 +1565,37 @@ mod tests {
         for c in 1..4 {
             assert_eq!(step(&v, c, Dir::Up), Some(0));
         }
+    }
+
+    #[test]
+    fn a_button_above_a_rows_end_is_not_to_its_right() {
+        // The Library's Sort button over the last card of a row, reaching 4 px further right: Right from the card has
+        // nothing (its shortcut turns the screen), Up has the button.
+        let card = t(0, 1406, 724, 402, 536);
+        let sort = t(1, 1410, 596, 400, 88);
+        let left = t(2, 954, 724, 402, 536);
+        let ts = [card, sort, left];
+        assert_eq!(step(&ts, 0, Dir::Right), None);
+        assert_eq!(step(&ts, 0, Dir::Up), Some(1));
+        assert_eq!(step(&ts, 0, Dir::Left), Some(2));
+        assert_eq!(step(&ts, 2, Dir::Right), Some(0));
+    }
+
+    #[test]
+    fn nothing_below_a_sheets_last_row() {
+        // Settings: the sidebar's last category ends below the last content row; Down from that row has nothing,
+        // Left has the category.
+        let row = t(0, 656, 844, 1154, 118);
+        let cat = t(1, 50, 902, 558, 120);
+        let above = t(2, 656, 700, 1154, 118);
+        let ts = [row, cat, above];
+        assert_eq!(step(&ts, 0, Dir::Down), None);
+        assert_eq!(step(&ts, 0, Dir::Left), Some(1));
+        assert_eq!(step(&ts, 0, Dir::Up), Some(2));
+        // a lone card on the next row, out of the column's beam, is still below
+        let card = t(0, 1406, 724, 402, 536);
+        let lone = t(1, 50, 1460, 402, 536);
+        assert_eq!(step(&[card, lone], 0, Dir::Down), Some(1));
     }
 
     #[test]
@@ -1688,10 +1792,12 @@ mod tests {
         // the context key only with the ring up
         assert_eq!(decide(Menu, false, Context, false, false), Act::Pass);
         assert_eq!(decide(Menu, true, Context, false, false), Act::Context);
-        // the page: Tab and Start enter the toolbar when no shortcut has them; nothing else is the engine's
+        // the page: Tab and Start enter the toolbar, and Esc leaves, when no shortcut has them; nothing else is the engine's
         assert_eq!(decide(Page, false, Next, false, false), Act::ToolbarOn);
         assert_eq!(decide(Page, false, Toolbar, true, false), Act::Pass);
         assert_eq!(decide(Page, false, Move(Dir::Left), false, false), Act::Pass);
+        assert_eq!(decide(Page, false, Back { pad: false }, false, false), Act::Back);
+        assert_eq!(decide(Page, false, Back { pad: true }, true, false), Act::Pass);
         // in the toolbar: Esc or B leaves it
         assert_eq!(decide(Menu, true, Back { pad: false }, true, true), Act::ToolbarOff);
         assert_eq!(decide(Menu, true, Back { pad: true }, false, true), Act::ToolbarOff);

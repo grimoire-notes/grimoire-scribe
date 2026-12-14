@@ -1,5 +1,6 @@
 # settings: status_mode=1
 # env: GRIMOIRE_CHECK_FIT=1
+# env: GRIMOIRE_CHECK_FOCUS=1
 # env: GRIMOIRE_SIM_ADDRS=wlan0=192.168.0.20
 # storage: 1
 # Every screen and sheet, upright and sideways, for the fit check: make l10n-check runs this in
@@ -192,7 +193,8 @@ shot 02-shortcuts-disabled
 tap library shortcuts.enable
 wait 50
 expect settings.shortcuts_enabled is 1
-key 305 0 1
+# (a button the keys' navigation leaves alone: B goes back, issue #526)
+key 308 0 1
 wait 50
 shot 02-shortcuts-input
 hid attach held Mapper Pad

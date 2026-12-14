@@ -15,7 +15,8 @@ wait 300
 expect screen is text
 expect textnote.open is 1
 expect textnote.readonly is 0
-expect textnote.keys is 1
+# (off the Kindle keyboards are read with the shortcuts off too, issue #526: the note has nothing to ask for)
+expect textnote.keys is 0
 expect textnote.text is
 expect storage.exists.grimoire/notes is 1
 key 35 2

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 16:17-0600\n"
+"POT-Creation-Date: 2026-12-14 13:21-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -297,6 +297,12 @@ msgstr "Pantalla"
 #: rust/src/actions.rs
 msgid "Pen feel"
 msgstr "Sensibilidad"
+
+#. TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: the toolbar takes the focus, so the
+#. arrow keys move over its buttons (Tab, or a controller's Start, by default); again, the page has it back.
+#: rust/src/actions.rs
+msgid "Open the toolbar"
+msgstr "Abrir la barra de herramientas"
 
 #: rust/src/actions.rs
 msgid "Fold the toolbar"
@@ -5079,6 +5085,22 @@ msgstr "Atajos propios para este dispositivo"
 #, c-format
 msgid "Reload shortcuts.ini (%d, %d refused)"
 msgstr "Recargar shortcuts.ini (%d, %d rechazadas)"
+
+#. TRANSLATORS: (Shortcuts sheet) a switch: the arrow keys, Tab, Enter and Esc, and a controller's
+#. d-pad, A and B, move over the menus and sheets and open what they are on (about 1300 px at 44 px
+#. in bold).
+#: rust/src/library.rs
+msgid "Move with the keys"
+msgstr "Moverse con las teclas"
+
+#. TRANSLATORS: (Shortcuts sheet) one line under Move with the keys, how it goes (two lines of about
+#. 1300 px at 34 px at most).
+#: rust/src/library.rs
+msgid ""
+"Arrows move, Enter opens, Esc goes back. On a page, Tab opens the toolbar."
+msgstr ""
+"Las flechas mueven, Intro abre, Esc vuelve. En una página, Tab abre la barra "
+"de herramientas."
 
 #: rust/src/library.rs
 msgid "Buttons..."
