@@ -18002,8 +18002,16 @@ pub fn library_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     if files_shown(a) && s.modal != Modal::Exit {
         return FocusFront::of(FrontKind::Off);
     }
+    // The Graph's own front (mapview.rs; the notebooks' picker past its caps passes the keys on, as before).
     if graph_shown(a) {
-        return FocusFront::of(FrontKind::Native);
+        if s.map_picker.open {
+            return FocusFront::of(FrontKind::Native);
+        }
+        let mut f = crate::mapview::mapview_focus_front(&s.map, pad, app_shortcuts_on(a), focus_key(ScreenId::Library, 0xff00, s.map.list as u32), "library.graph");
+        if f.kind == FrontKind::Menu {
+            f.scroll = Some(|a, r, dir| with_graph(a, |m, a| crate::mapview::mapview_focus_scroll(m, a, &Nav::default(), r, dir)));
+        }
+        return f;
     }
     match s.modal {
         // (a keyboard's keys type on the on-screen keyboard, app_text_key; a controller's have no adapter yet)

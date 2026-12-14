@@ -687,13 +687,13 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
     canvas_fill(c, Rect { x: card.x + (card.w - u(160.0)) / 2, y: gy + u(14.0), w: u(160.0), h: u(8.0) }, 160);
     let hy = gy + u(36.0);
     let head = Rect { x: inn.x, y: hy, w: inn.w, h: u(100.0) };
-    hits_add(&mut lb.hits, Rect { x: card.x, y: card.y, w: card.w, h: hy + u(100.0) - card.y }, LB_GRIP, 0);
+    hits_add_as(&mut lb.hits, Rect { x: card.x, y: card.y, w: card.w, h: hy + u(100.0) - card.y }, LB_GRIP, 0, HitRole::Skip);
     // The X, and the pager left of it with more than a screenful.
     let bw = u(118.0);
     let bh = u(100.0);
     let x_btn = Rect { x: head.x + head.w - bw, y: hy, w: bw, h: bh };
     ui_button(c, x_btn, IconKind::Close, "", ButtonStyle::Plain);
-    hits_add(&mut lb.hits, x_btn, LB_X, 0);
+    hits_add_as(&mut lb.hits, x_btn, LB_X, 0, HitRole::Back);
     let mut right = x_btn.x - u(16.0);
     if lb.screens > 1 {
         let next = Rect { x: right - bw, y: hy, w: bw, h: bh };
@@ -705,12 +705,16 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
         let mut pt = String::new();
         csnprintf!(&mut pt, 16, "%d/%d", lb.screen + 1, lb.screens);
         font_draw_centered(c, FontFace::Bold, ui_small_size(), lab, &pt, 0);
-        if lb.screen > 0 {
-            hits_add(&mut lb.hits, prev, LB_PREV, 0);
-        }
-        if lb.screen < lb.screens - 1 {
-            hits_add(&mut lb.hits, next, LB_NEXT, 0);
-        }
+        // (the keys' pager: Down past the chips' last row turns to the next screen, Up past the first to the previous)
+        let chips = chips_area(lb);
+        hits_add_pager_at(
+            &mut lb.hits,
+            if lb.screen > 0 { prev } else { RECT_EMPTY },
+            (LB_PREV, 0),
+            if lb.screen < lb.screens - 1 { next } else { RECT_EMPTY },
+            (LB_NEXT, 0),
+            chips,
+        );
         right = prev.x - u(16.0);
     }
     let ts=ui_text_size();
@@ -761,7 +765,7 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
             let broken = foreign_state(&mut lb.foreign, e.target).is_some_and(|t| nav_target_broken(&t));
             draw_chip(c, r, &e, &label, named, i == lb.selected, broken);
         }
-        hits_add(&mut lb.hits, r, LB_CHIP, i);
+        hits_add_as(&mut lb.hits, r, LB_CHIP, i, if i == lb.selected { HitRole::Current } else { HitRole::Button });
     }
     let ty=card.y+card.h-u(160.0);let gap=u(20.0);let width=(inn.w-2*gap)/3;
     let name=Rect::new(inn.x,ty,width,u(140.0));
@@ -1190,12 +1194,16 @@ fn draw_pick(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav) -> Rec
         let mut pt = String::new();
         csnprintf!(&mut pt, 16, "%d/%d", lb.screen + 1, lb.screens);
         font_draw_centered(c, FontFace::Bold, ui_small_size(), lab, &pt, 0);
-        if lb.screen > 0 {
-            hits_add(&mut lb.hits, prev, LB_PREV, 0);
-        }
-        if lb.screen < lb.screens - 1 {
-            hits_add(&mut lb.hits, next, LB_NEXT, 0);
-        }
+        // (the keys' pager: Down past the chips' last row turns to the next screen, Up past the first to the previous)
+        let chips = chips_area(lb);
+        hits_add_pager_at(
+            &mut lb.hits,
+            if lb.screen > 0 { prev } else { RECT_EMPTY },
+            (LB_PREV, 0),
+            if lb.screen < lb.screens - 1 { next } else { RECT_EMPTY },
+            (LB_NEXT, 0),
+            chips,
+        );
         right = prev.x - u(16.0);
     }
     let ts = ui_text_size();
@@ -1217,7 +1225,7 @@ fn draw_pick(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav) -> Rec
         let (label, named) = pick_label(&mut lb.foreign, nb, nav, &p);
         let current = !lb.current.is_empty() && p.kind != PickKind::NewPage && p.target == lb.current.as_str();
         draw_pick_chip(c, r, &p, &label, named, current);
-        hits_add(&mut lb.hits, r, LB_CHIP, i);
+        hits_add_as(&mut lb.hits, r, LB_CHIP, i, if current { HitRole::Current } else { HitRole::Button });
     }
     for (r, id) in pick_tools(lb) {
         let (icon, label) = match id {
@@ -1230,9 +1238,16 @@ fn draw_pick(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav) -> Rec
             _ => (IconKind::Close, tr("Cancel")),
         };
         ui_button(c, r, icon, label, ButtonStyle::Plain);
-        hits_add(&mut lb.hits, r, id, 0);
+        hits_add_as(&mut lb.hits, r, id, 0, if id == LB_CANCEL { HitRole::Back } else { HitRole::Button });
     }
     card
+}
+
+// Where a screen of the chips is (their rows from the first's top), for the keys' pager.
+fn chips_area(lb: &LinkBar) -> Rect {
+    let inn = inner(lb);
+    let rows = (lb.per + lb.cols.max(1) - 1) / lb.cols.max(1);
+    Rect { x: inn.x, y: chips_y(lb), w: inn.w, h: (rows * (u(124.0) + u(16.0))).max(1) }
 }
 
 /// The name of what Link to... has at screen point (x, y), for the runner's editor.ui_at (docs/SIM.md):

@@ -320,12 +320,12 @@ pub fn stickersheet_draw(s: &mut StickerSheet, a: &mut App) -> Rect {
             hits_add(&mut s.hits, rn, SK_HIT_RENAME, 0);
         }
         if n >= 1 {
-            hits_add(&mut s.hits, dl, SK_HIT_DELETE, 0);
+            hits_add_as(&mut s.hits, dl, SK_HIT_DELETE, 0, HitRole::Danger);
         }
     } else {
         let cancel = Rect { x: in_.x + in_.w - bw, y: by, w: bw, h: bh };
         ui_button(c, cancel, IconKind::None, tr("Cancel"), ButtonStyle::Plain);
-        hits_add(&mut s.hits, cancel, SK_HIT_CANCEL, 0);
+        hits_add_as(&mut s.hits, cancel, SK_HIT_CANCEL, 0, HitRole::Back);
     }
     // Only the previews of the tiles on screen stay in memory.
     let first = s.page * s.per;
@@ -362,12 +362,15 @@ pub fn stickersheet_draw(s: &mut StickerSheet, a: &mut App) -> Rect {
         let nr = Rect { x: lr.x + lw, y: by, w: pw, h: bh };
         ui_button(c, pr, IconKind::Prev, "", if s.page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, nr, IconKind::Next, "", if s.page < s.pages - 1 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-        if s.page > 0 {
-            hits_add(&mut s.hits, pr, SK_HIT_PREV, 0);
-        }
-        if s.page < s.pages - 1 {
-            hits_add(&mut s.hits, nr, SK_HIT_NEXT, 0);
-        }
+        // (the keys' pager: Down past the tiles' last row turns to the next page, Up past the first to the previous)
+        hits_add_pager_at(
+            &mut s.hits,
+            if s.page > 0 { pr } else { RECT_EMPTY },
+            (SK_HIT_PREV, 0),
+            if s.page < s.pages - 1 { nr } else { RECT_EMPTY },
+            (SK_HIT_NEXT, 0),
+            Rect { x: in_.x, y: in_.y, w: in_.w, h: by - in_.y },
+        );
         if lw > 0 {
             font_draw_centered(c, FontFace::Bold, ui_text_size(), lr, &pl, 0);
         }
@@ -412,8 +415,20 @@ fn draw_question(s: &mut StickerSheet, c: &mut Canvas) {
     // TRANSLATORS: the answer to "Delete 3 stickers?" that deletes nothing (about 480 px at 44 px).
     ui_button(c, keep, IconKind::None, tr("Keep them"), ButtonStyle::Plain);
     ui_button(c, del, IconKind::None, tr("Delete"), ButtonStyle::Primary);
-    hits_add(&mut s.hits, keep, SK_HIT_ASK_KEEP, 0);
-    hits_add(&mut s.hits, del, SK_HIT_ASK_DELETE, 0);
+    // (the keys' ring starts on the answer that deletes nothing)
+    hits_add_as(&mut s.hits, keep, SK_HIT_ASK_KEEP, 0, HitRole::Primary);
+    hits_add_as(&mut s.hits, del, SK_HIT_ASK_DELETE, 0, HitRole::Danger);
+}
+
+/// Its controls for the keys (keynav.rs): with the Delete question up only its answers, in its rect; else the
+/// sheet's, in the sheet's; and whether it is the question's.
+pub fn stickersheet_focus_hits(s: &StickerSheet) -> (HitList, Rect, bool) {
+    let mut l = s.hits.clone();
+    if !s.asking {
+        return (l, s.rect, false);
+    }
+    hits_retain(&mut l, |h| h.id == SK_HIT_ASK_KEEP || h.id == SK_HIT_ASK_DELETE);
+    (l, s.ask_rect, true)
 }
 
 // Rename's keyboard over the sheet, on the chosen sticker's name, along the bottom; the keyboard's rect.
