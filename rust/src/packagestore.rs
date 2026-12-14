@@ -1049,10 +1049,16 @@ pub fn store_back(a: &mut App) {
 }
 
 /// Back by a key or a controller's B (Esc, the device's Back, library.rs): a page past the list goes back a step as
-/// its Back arrow does (a package's page to the list, its uninstall question to the package), and the list (or a
-/// page with no Back arrow) leaves the Store as store_back does (issue #526).
+/// its Back arrow does (a package's page to the list, its uninstall question to the package), and the list, its
+/// stand-ins (Reading the Store..., a catalog that could not be read) and a page with no Back arrow leave the Store as
+/// store_back does (issue #526).
 pub fn store_key_back(a: &mut App) {
-    if a.store.view != StoreView::List && !a.store.kb.open {
+    let past_list = match a.store.view {
+        StoreView::List | StoreView::Busy => false,
+        StoreView::Error => a.store.selected.is_some() || a.store.repo_install,
+        _ => true,
+    };
+    if past_list && !a.store.kb.open {
         if let Some(h) = a.store.hits.h.iter().find(|h| h.id == H_BACK).copied() {
             tapped(a, h);
             return;
