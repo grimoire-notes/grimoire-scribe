@@ -988,8 +988,9 @@ lists acceptance targets and decision rules; synthetic fixtures cannot satisfy t
 4. In Gestures record a two-finger tap for Undo; then reassign an occupied pattern. The card
    must name the action losing it. Try fingers far apart, diagonal motion and the nearby pen;
    each refusal should give its reason, with readable text.
-5. Record Z, N or a loop three times for Pages. Draw it upright, sideways and zoomed in. Reject
-   V/check as too easy by accident; an unknown shape should fade without adding ink or undo.
+5. Record Z, N or a loop three times for Pages. Draw it upright, sideways and zoomed in. A V or
+   check records too, kept strict (issue #534): it fires drawn much like it was recorded, and a
+   loose swipe does not fire it; an unknown shape should fade without adding ink or undo.
 6. Tap the clock corner: its clock still toggles. Start a deliberate shape there: it can fire.
 7. Hold a row to clear. Reset restores built-ins and confirms when shapes exist. Cancel a
    recording and try an unwritable gesture file: neither should change live bindings.

@@ -2627,7 +2627,33 @@ The record card keeps three sample slots and Use, Try again, Disable and Cancel.
 says "no gesture", then closes the card. First input selects a
 pattern, one-finger swipe, shape or pen-button gesture. Paired rows continue to the second member after saving the first. Patterns can be accepted with Use after a valid attempt;
 shapes require two consistent samples, with an optional third. Conflict and accidental-slip
-checks run before saving, with progress/refusal text in the line's own rectangle. Moving a
+checks run before saving, with progress/refusal text in the line's own rectangle. Since issue
+#534 the record checks are these:
+
+- Consistency: each later sample within FS_CONSIST_MAX (75 per mille) of every earlier one. A
+  sample that is not is shown dotted in the next slot, and the line asks again ("Not like the
+  first one", "Not like the first two").
+- Separation: the new shape is the shape of another action when its distance to it is within that
+  shape's threshold (Use moves it here), and too close when within the larger of the two
+  thresholds, with no pad (it was 20). A closed shape (the ends a seventh of the diagonal apart or
+  nearer) and an open one are never compared, at recording or at runtime; a shape whose samples
+  differ, or a draw whose ends are between a seventh and a fifth apart, meets both.
+- The slip check refuses nothing. It measures the slip distance, the least distance from the
+  shape to 1764 synthetic slips of the finger, once, before Use ("Checking how near a slip
+  comes..."), and saves it with the shape (gestures.ini format 2, docs/FORMAT.md). At runtime it
+  caps the shape's threshold: a shape that is one open turn of 15 to 300 degrees (a V, an L, a
+  check mark, a C) fires within 35 per mille, and only for a draw of one turn within 30 degrees of
+  its own; any other within the slip distance less 11, but never under 35 nor over its threshold.
+  A draw within the threshold but past the cap is refused as a slip. A shape kept strict says so
+  ("Kept strict: a slip looks like it. Draw it much like this."). Before issue #534 the check
+  refused any shape a slip came within its threshold plus 10 of, and the first sample alone when
+  it was one open turn: most simple shapes could not be recorded.
+
+grimoire.log has a line for each record check (`shape record: ACTION ...`: refused and why, a
+sample unlike the earlier ones with its distance, same as or too close to another action with the
+distances and thresholds, and the slip distance, cap, turn and closure once checked) and, on a
+page, for each shape that fired or came near (`shape: fired ACTION d1 D cap C thr T d2 D2`, or
+`shape: no ACTION (REASON) ...`). Moving a
 binding names the losing action; replacing a carried newer shape requires an explicit second
 Use after the warning. Try again resets the attempt, Cancel returns without saving, and no
 attempt within 10 s closes the idle card. Pen taps on either surface are UI input, never ink.

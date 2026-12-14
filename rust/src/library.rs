@@ -553,6 +553,12 @@ pub struct LibraryState {
     record_samples: [FsSample; FS_SAMPLES_MAX],
     record_sample_count: usize,
     record_checks_done: bool,
+    /// the candidate's slip distance (fs_slip_distance), once the checks before Use have run;
+    /// FS_SLIP_FAR before (issue #534)
+    record_slip: i32,
+    /// a sample refused as not like the earlier ones, drawn dotted in the next slot until the next
+    /// stroke, so the difference shows
+    record_unlike: Option<FsSample>,
     record_stroke: FsStroke,
     record_previous_stroke: FsStroke,
     record_previous_lift: Option<FsLift>,
@@ -3692,6 +3698,8 @@ fn open_record_card(a: &mut App, action: i32) -> bool {
         s.record_samples = [FsSample::default(); FS_SAMPLES_MAX];
         s.record_sample_count = 0;
         s.record_checks_done = false;
+        s.record_slip = FS_SLIP_FAR;
+        s.record_unlike = None;
         s.record_stroke = FsStroke::default();
         s.record_previous_stroke = FsStroke::default();
         s.record_previous_lift = None;
@@ -3735,6 +3743,7 @@ fn close_record_card(a: &mut App) {
     s.record_pen_redraw = false;
     s.record_trail = RECT_EMPTY;
     s.record_line.clear();
+    s.record_unlike = None;
     s.pressed = None;
     redraw(a, RefreshMode::Ui);
 }
@@ -3979,6 +3988,9 @@ fn record_event(a: &mut App, ev: &InEvent) -> bool {
         if ev.value & TOUCH_F_BROAD != 0 {
             fs_kill(&mut s.record_stroke, FsReason::Broad);
         }
+        if !button {
+            s.record_unlike = None;
+        }
         s.record_touch_active = true;
         s.record_touch_origin = !button;
         s.record_attempted |= !button;
@@ -4029,6 +4041,7 @@ fn record_event(a: &mut App, ev: &InEvent) -> bool {
     s.record_previous_lift = Some(lift);
     s.record_previous_lift_ms = t;
     if s.record_two_strokes_pending {
+        record_log_refused(a, FsReason::TwoStrokes);
         record_refusal(a, shape_refusal_line(FsReason::TwoStrokes));
     } else {
         match lift {
@@ -4045,11 +4058,26 @@ fn record_event(a: &mut App, ev: &InEvent) -> bool {
                 // TRANSLATORS: a single-finger tap or hold on the record card cannot be assigned.
                 record_refusal(a, tr("One finger is kept for taps and links."));
             }
-            FsLift::Refused(reason) => record_refusal(a, shape_refusal_line(reason)),
+            FsLift::Refused(reason) => {
+                record_log_refused(a, reason);
+                record_refusal(a, shape_refusal_line(reason));
+            }
             _ => redraw_record_card(a),
         }
     }
     true
+}
+
+/// The record card's action as grimoire.log names it.
+fn record_action_name(a: &mut App) -> &'static str {
+    shortcut_action_name(lib(a).record_action).unwrap_or("unknown")
+}
+
+/// grimoire.log's line for a stroke the record card refused (issue #534: the owner could not see
+/// why shapes were refused).
+fn record_log_refused(a: &mut App, why: FsReason) {
+    let name = record_action_name(a);
+    qlog!("shape record: %s refused %s", name, fs_reason_name(why));
 }
 
 fn record_touch_name(key: GestureKey, out: &mut String) {
@@ -4080,7 +4108,7 @@ fn shape_refusal_line(reason: FsReason) -> &'static str {
         FsReason::TooSlow => tr("Too slow: draw it in one go."),
         FsReason::LateStart => tr("Start moving as soon as you touch."),
         FsReason::Paused => tr("You held still, so it stopped."),
-        FsReason::Straight => tr("Too straight: give it two turns."),
+        FsReason::Straight => tr("Too straight: give it a turn."),
         FsReason::Tangled => tr("Too many turns: draw a simpler shape."),
         FsReason::Broad => tr("Use a fingertip, not the hand."),
         FsReason::TwoStrokes => tr("One stroke, without lifting."),
@@ -4145,6 +4173,7 @@ fn check_shape_candidate(a: &mut App) -> bool {
     if n < 2 {
         return false;
     }
+    let name = shortcut_action_name(action).unwrap_or("unknown");
     let mut candidate = FsGesture::default();
     fs_prepare(&mut candidate, &samples[..n]);
     let mut others = [FsGesture::default(); FS_SHAPES_MAX];
@@ -4157,21 +4186,17 @@ fn check_shape_candidate(a: &mut App) -> bool {
             no += 1;
         }
     }
-    match fs_record_separation(&candidate, &others[..no]) {
+    let same = match fs_record_separation(&candidate, &others[..no]) {
         FsSeparation::SameAs(i) => {
-            let loser = other_actions[i];
-            let mut line = String::new();
-            // TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
-            csnprintf!(&mut line, 256, tr("That is the shape for %s. Use moves it here."), action_label(loser));
-            let s = lib(a);
-            s.record_same_action = loser;
-            s.record_checks_done = true;
-            s.record_phase = RecordPhase::Ready;
-            s.record_line = line;
-            redraw_record_card(a);
-            return true;
+            let d = fs_shape_distance(&candidate, &others[i]);
+            qlog!("shape record: %s same as %s (d %d <= %d)", name,
+                shortcut_action_name(other_actions[i]).unwrap_or("unknown"), d, others[i].thr);
+            Some(other_actions[i])
         }
         FsSeparation::TooClose(i) => {
+            let d = fs_shape_distance(&candidate, &others[i]);
+            qlog!("shape record: %s too close to %s (d %d, thr %d and %d)", name,
+                shortcut_action_name(other_actions[i]).unwrap_or("unknown"), d, candidate.thr, others[i].thr);
             let mut line = String::new();
             // TRANSLATORS: the record card's status line; %s is the action whose shape is too close.
             csnprintf!(&mut line, 256, tr("Too close to the shape for %s."), action_label(other_actions[i]));
@@ -4179,34 +4204,66 @@ fn check_shape_candidate(a: &mut App) -> bool {
             s.record_sample_count = 0;
             s.record_samples = [FsSample::default(); FS_SAMPLES_MAX];
             s.record_checks_done = false;
+            s.record_slip = FS_SLIP_FAR;
             s.record_phase = RecordPhase::Wait;
             s.record_line = line;
             redraw_record_card(a);
             return false;
         }
-        FsSeparation::Clear => {}
-    }
+        FsSeparation::Clear => None,
+    };
     {
         let s = lib(a);
         s.record_phase = RecordPhase::Checking;
-        s.record_line = tr("Checking that a slip cannot draw it...").to_string();
+        // TRANSLATORS: the record card's status line while it measures how near a slip of the
+        // finger comes to the new shape (about a second on the Kindle).
+        s.record_line = tr("Checking how near a slip comes...").to_string();
     }
     draw_record_line(a);
-    if fs_record_bank(&candidate, &mut work_pump).is_err() {
-        let s = lib(a);
-        s.record_sample_count = 0;
-        s.record_samples = [FsSample::default(); FS_SAMPLES_MAX];
-        s.record_checks_done = false;
-        s.record_phase = RecordPhase::Wait;
-        // TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
-        s.record_line = cformat!("%s\n%s", tr("Too easy to make by accident."), tr("Give it two turns or a loop."));
-        redraw_record_card(a);
-        return false;
+    // The slip bank refuses nothing since issue #534: it measures the slip distance, which caps
+    // the shape's threshold at runtime (fs_cap).
+    let (slip, path) = fs_slip_distance(&candidate, &mut work_pump);
+    candidate.slip = slip;
+    let cap = fs_cap(&candidate);
+    {
+        let mut turn = String::new();
+        if candidate.turn > 0 {
+            csnprintf!(&mut turn, 32, "one turn %d", candidate.turn);
+        } else {
+            turn.push_str("not one turn");
+        }
+        let mut near = String::new();
+        if path == usize::MAX {
+            near.push_str("none");
+        } else {
+            csnprintf!(&mut near, 16, "%d", path as i32);
+        }
+        let closure = match candidate.closure {
+            FS_CLOSED => "closed",
+            FS_MIXED => "mixed",
+            _ => "open",
+        };
+        qlog!("shape record: %s checked: %d samples, spread %d, thr %d, slip %d (path %s), cap %d, %s, %s",
+            name, n as i32, candidate.spread, candidate.thr, slip, &near, cap, &turn, closure);
     }
     let s = lib(a);
+    s.record_slip = slip;
     s.record_phase = RecordPhase::Ready;
     s.record_checks_done = true;
-    s.record_line.clear();
+    if let Some(loser) = same {
+        let mut line = String::new();
+        // TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
+        csnprintf!(&mut line, 256, tr("That is the shape for %s. Use moves it here."), action_label(loser));
+        s.record_same_action = loser;
+        s.record_line = line;
+    } else if cap < candidate.thr {
+        // TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
+        // shape is kept but fires only for a close draw, because a slip of the finger can look like
+        // it (a V, an L, a check mark).
+        s.record_line = tr("Kept strict: a slip looks like it. Draw it much like this.").to_string();
+    } else {
+        s.record_line.clear();
+    }
     redraw_record_card(a);
     true
 }
@@ -4224,23 +4281,10 @@ fn record_shape_sample(a: &mut App, sample: FsSample) {
         let action = lib(a).record_action;
         let has_own = gesturemap_shape_of(&a.gestures, action).is_some();
         if fs_record_room(current.saturating_sub(has_own as usize)).is_err() {
+            record_log_refused(a, FsReason::Full);
             let s = lib(a);
             s.record_phase = RecordPhase::Wait;
             s.record_line = shape_refusal_line(FsReason::Full).to_string();
-            redraw_record_card(a);
-            return;
-        }
-        {
-            let s = lib(a);
-            s.record_phase = RecordPhase::Checking;
-            s.record_line = tr("Checking that a slip cannot draw it...").to_string();
-        }
-        draw_record_line(a);
-        if fs_record_first(&sample, &mut work_pump).is_err() {
-            let s = lib(a);
-            s.record_phase = RecordPhase::Wait;
-            // TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
-            s.record_line = cformat!("%s\n%s", tr("Too easy to make by accident."), tr("Give it two turns or a loop."));
             redraw_record_card(a);
             return;
         }
@@ -4248,6 +4292,7 @@ fn record_shape_sample(a: &mut App, sample: FsSample) {
         s.record_samples[0] = sample;
         s.record_sample_count = 1;
         s.record_checks_done = false;
+        s.record_slip = FS_SLIP_FAR;
         s.record_phase = RecordPhase::Shape;
         s.record_line = tr("Good. Draw it again (2 of 3).").to_string();
         redraw_record_card(a);
@@ -4255,9 +4300,19 @@ fn record_shape_sample(a: &mut App, sample: FsSample) {
     }
     let earlier = lib(a).record_samples;
     if fs_record_consistent(&sample, &earlier[..count]).is_err() {
+        let d = earlier[..count].iter().map(|e| fs_distance(&sample, e)).max().unwrap_or(0);
+        let name = record_action_name(a);
+        qlog!("shape record: %s sample %d unlike (d %d > %d)", name, count as i32 + 1, d, FS_CONSIST_MAX);
         let s = lib(a);
         s.record_phase = RecordPhase::Shape;
-        s.record_line = tr("Not like the first one: draw it again.").to_string();
+        s.record_unlike = Some(sample);
+        s.record_line = if count == 1 {
+            tr("Not like the first one: draw it again.").to_string()
+        } else {
+            // TRANSLATORS: the record card's status line when the third sample is not like the
+            // first two (1320 px at 44 px or two lines at 34 px).
+            tr("Not like the first two: draw it again.").to_string()
+        };
         redraw_record_card(a);
         return;
     }
@@ -4266,6 +4321,7 @@ fn record_shape_sample(a: &mut App, sample: FsSample) {
         s.record_samples[count] = sample;
         s.record_sample_count = count + 1;
         s.record_checks_done = false;
+        s.record_slip = FS_SLIP_FAR;
         s.record_same_action = 0;
         s.record_newer_confirm = false;
         s.record_phase = RecordPhase::Ready;
@@ -4318,11 +4374,16 @@ fn use_recording(a: &mut App) {
     }
     let samples = lib(a).record_samples;
     let count = lib(a).record_sample_count;
+    let slip = lib(a).record_slip;
     let mut next = a.gestures.clone();
-    let loser = gesturemap_shape_set(&mut next, action, &samples[..count]);
+    let loser = gesturemap_shape_set(&mut next, action, &samples[..count], slip);
     if loser < 0 || !save_gesture_map(a, next) {
         app_toast(a, tr("Couldn't save gestures."), 3000);
         return;
+    }
+    if let Some(g) = gesturemap_shape_of(&a.gestures, action) {
+        let name = shortcut_action_name(action).unwrap_or("unknown");
+        qlog!("shape record: %s saved (format %d)", name, fs_format_of(g) as i32);
     }
     if loser != 0 && loser != action {
         let mut msg = String::new();
@@ -6794,6 +6855,34 @@ fn draw_shape_thumb(c: &mut Canvas, r: Rect, g: &FsGesture) {
     c.clip = old_clip;
 }
 
+/// A refused sample in its slot (record_unlike): the outline of the slot, and the shape's 32 points
+/// joined by dots, as the live trail draws a stroke, so it reads as not kept. Pure black and white.
+fn draw_unlike_thumb(c: &mut Canvas, r: Rect, sample: &FsSample) {
+    canvas_fill(c, r, 255);
+    canvas_rect_outline(c, r, ui_px(2.0), 0);
+    let old_clip = c.clip;
+    canvas_set_clip(c, rect_intersect(old_clip, r));
+    let pad = ui_px(10.0);
+    let side_x = (r.w - 2 * pad).max(1);
+    let side_y = (r.h - 2 * pad).max(1);
+    let mut xy = [(0.0f32, 0.0f32); FS_N];
+    for (i, p) in xy.iter_mut().enumerate() {
+        *p = (
+            (r.x + pad + sample.xy[i * 2] as i32 * side_x / 255) as f32,
+            (r.y + pad + sample.xy[i * 2 + 1] as i32 * side_y / 255) as f32,
+        );
+    }
+    canvas_dot_poly(c, &xy, ui_px(3.0).max(1), ui_px(14.0).max(1), 0, 0);
+    let clip = rect_intersect(r, c.clip);
+    for y in clip.y..clip.y + clip.h {
+        for x in clip.x..clip.x + clip.w {
+            let i = (y * c.stride + x) as usize;
+            c.px[i] = if c.px[i] < 128 { 0 } else { 255 };
+        }
+    }
+    c.clip = old_clip;
+}
+
 fn draw_gestures_modal(a: &mut App) {
     let group = lib(a).gestures_group;
     if group >= 0 {
@@ -6896,6 +6985,7 @@ fn draw_record_card(a: &mut App) {
     let key = lib(a).record_key;
     let samples = lib(a).record_samples;
     let nsamples = lib(a).record_sample_count;
+    let unlike = lib(a).record_unlike;
     let (screen, lib) = (&mut a.screen, &mut a.lib);
     let s = lib.as_deref_mut().unwrap();
     let in_ = ui_sheet(screen, card, "");
@@ -6966,16 +7056,21 @@ fn draw_record_card(a: &mut App) {
                 &number,
                 120,
             );
+            let thumb = Rect::new(
+                r.x + ui_px(20.0),
+                r.y + ui_px(20.0),
+                r.w - ui_px(40.0),
+                r.h - ui_px(40.0),
+            );
             if i < nsamples {
                 let mut g = FsGesture::default();
                 fs_prepare(&mut g, &samples[..=i]);
-                let thumb = Rect::new(
-                    r.x + ui_px(20.0),
-                    r.y + ui_px(20.0),
-                    r.w - ui_px(40.0),
-                    r.h - ui_px(40.0),
-                );
                 draw_shape_thumb(screen, thumb, &g);
+            } else if i == nsamples {
+                // the sample just refused as not like the others, dotted as the live trail is
+                if let Some(sample) = unlike {
+                    draw_unlike_thumb(screen, thumb, &sample);
+                }
             }
         }
     }
@@ -6990,13 +7085,14 @@ fn draw_record_card(a: &mut App) {
         false,
         0,
     );
-    // TRANSLATORS: the record card's footer, about 1320 px at 34 px; shape recordings need two turns or a loop.
+    // TRANSLATORS: the record card's footer, about 1320 px at 34 px; turns and loops make the
+    // shapes least like a slip of the finger.
     font_draw_centered(
         screen,
         FontFace::Regular,
         ui_small_size(),
         Rect::new(in_.x, card.y + card.h - ui_px(230.0), in_.w, ui_px(60.0)),
-        tr("One stroke, without lifting. Two turns or a loop."),
+        tr("One stroke, without lifting. Turns and loops work best."),
         0,
     );
     let by = card.y + card.h - ui_px(150.0);
@@ -15962,7 +16058,7 @@ mod tests {
         let points: Vec<FsPt> = frames.iter().map(|f| FsPt { x: f.x, y: f.y }).collect();
         let mut sample = FsSample::default();
         fs_sample_of(&points, &mut sample);
-        assert_eq!(gesturemap_shape_set(&mut a.gestures, SHORTCUT_UNDO, &[sample, sample]), 0);
+        assert_eq!(gesturemap_shape_set(&mut a.gestures, SHORTCUT_UNDO, &[sample, sample], FS_SLIP_FAR), 0);
         gesture_binding_text_for_caps(&a, SHORTCUT_UNDO, 2, &mut text);
         assert_eq!(text, "finger shape +1");
         gesture_binding_text_for_caps(&a, SHORTCUT_UNDO, 3, &mut text);
@@ -15984,6 +16080,98 @@ mod tests {
             assert!(binding_row_index(GESTURES, GROUP_PAGES, action).is_some());
             assert!(binding_row_index(BUTTONS, GROUP_PAGES, action).is_none());
         }
+    }
+
+    #[test]
+    fn record_card_keeps_one_turn_shapes_strict() {
+        // Issue #534: a one-turn shape records (kept strict, its slip distance saved in format 2),
+        // a shape no slip comes near records with an empty line (format 1), and a sample unlike the
+        // earlier ones is shown and asked for again.
+        use crate::fingershape_synth::{capture, ideal, shape_frames, vary_record, Draw, Rng};
+        let recorded = |name: &str, seed: u32| -> [FsSample; 3] {
+            let mut r = Rng::new(seed);
+            let mut ss = [FsSample::default(); 3];
+            for k in 0..3u32 {
+                let dv = vary_record(&mut r, seed * 10 + k);
+                assert_eq!(capture(&shape_frames(name, &dv), 1000, FsMode::Record, &mut ss[k as usize]), FsLift::Shape);
+            }
+            ss
+        };
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (a.w, a.h);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
+        library_init(&mut a);
+        gesturemap_defaults(&mut a.gestures);
+        let root = std::env::temp_dir().join(format!("grimoire-record-slip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        lib(&mut a).gestures_file_readable = true;
+        lib(&mut a).modal = Modal::Gestures;
+        lib(&mut a).gestures_group = 0;
+
+        // A V: three samples, then the slip walk; kept strict, and Use saves its slip.
+        open_record_card(&mut a, SHORTCUT_UNDO);
+        for (k, sample) in recorded("V", 90).into_iter().enumerate() {
+            record_shape_sample(&mut a, sample);
+            assert_eq!(lib(&mut a).record_sample_count, k + 1);
+        }
+        assert_eq!(probe(&mut a, "record"), "ready");
+        assert!(lib(&mut a).record_checks_done);
+        assert_eq!(lib(&mut a).record_slip, 30);
+        assert_eq!(probe(&mut a, "record.line"), "Kept strict: a slip looks like it. Draw it much like this.");
+        use_recording(&mut a);
+        let g = gesturemap_shape_of(&a.gestures, SHORTCUT_UNDO).copied().unwrap();
+        assert_eq!((g.slip, g.thr, fs_cap(&g), fs_format_of(&g)), (30, 82, FS_STRICT_T, FS_FORMAT_SLIP));
+        let file = std::fs::read_to_string(gesture_path()).unwrap();
+        assert!(file.contains("\nshape.undo=2,3,30,"));
+
+        // A Z: no slip comes within its threshold + 10, so no note, and format 1.
+        open_record_card(&mut a, SHORTCUT_REDO);
+        for sample in recorded("Z", 99) {
+            record_shape_sample(&mut a, sample);
+        }
+        assert_eq!(probe(&mut a, "record"), "ready");
+        assert_eq!(lib(&mut a).record_slip, 104);
+        assert_eq!(probe(&mut a, "record.line"), "");
+        use_recording(&mut a);
+        let g = gesturemap_shape_of(&a.gestures, SHORTCUT_REDO).copied().unwrap();
+        // (the measured slip stays in memory; the file's format 1 line reads back as not known,
+        // which caps it the same: at T_g)
+        assert_eq!((g.slip, g.thr, fs_cap(&g), fs_format_of(&g)), (104, 85, 85, FS_FORMAT));
+        let file = std::fs::read_to_string(gesture_path()).unwrap();
+        assert!(file.contains("\nshape.redo=1,3,"));
+
+        // Unlike the first one, then unlike the first two: shown (record_unlike), not kept.
+        open_record_card(&mut a, SHORTCUT_PAGES);
+        let z = recorded("Z", 99);
+        let circle = ideal("circle", &Draw::default());
+        record_shape_sample(&mut a, z[0]);
+        record_shape_sample(&mut a, circle);
+        assert_eq!(probe(&mut a, "record.line"), "Not like the first one: draw it again.");
+        assert_eq!(lib(&mut a).record_sample_count, 1);
+        assert_eq!(lib(&mut a).record_unlike.map(|u| u.xy), Some(circle.xy));
+        record_shape_sample(&mut a, z[1]);
+        record_shape_sample(&mut a, circle);
+        assert_eq!(probe(&mut a, "record.line"), "Not like the first two: draw it again.");
+        assert_eq!(probe(&mut a, "record"), "shape 2");
+        assert!(lib(&mut a).record_unlike.is_some());
+        // (a third sample like the first two is kept)
+        record_shape_sample(&mut a, z[2]);
+        assert_eq!(lib(&mut a).record_sample_count, 3);
+        // the card's next opening starts clean
+        open_record_card(&mut a, SHORTCUT_PAGES);
+        assert!(lib(&mut a).record_unlike.is_none());
+        assert_eq!(lib(&mut a).record_slip, FS_SLIP_FAR);
+        close_record_card(&mut a);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -16033,10 +16221,14 @@ mod tests {
         let mut sample = FsSample::default();
         fs_sample_of(&points, &mut sample);
         record_shape_sample(&mut a, sample);
-        assert_eq!(probe(&mut a, "record.line"), "Too easy to make by accident.\nGive it two turns or a loop.");
+        // A V is no longer refused on sample 1 (issue #534): the slip check runs once before Use
+        // and keeps the shape strict instead.
+        assert_eq!(probe(&mut a, "record.line"), "Good. Draw it again (2 of 3).");
+        assert_eq!(lib(&mut a).record_sample_count, 1);
+        open_record_card(&mut a, SHORTCUT_UNDO);
         assert_eq!(lib(&mut a).record_sample_count, 0);
 
-        // Three actual shape captures run the existing sample, consistency and bank checks.
+        // Three actual shape captures run the existing sample, consistency and slip checks.
         for attempt in 0..3 {
             let frames = shape_frames("square", &Draw::default());
             for (i, f) in frames.iter().enumerate() {
@@ -16096,7 +16288,7 @@ mod tests {
         }
         assert_eq!(probe(&mut a, "record"), "0");
 
-        assert_eq!(gesturemap_shape_set(&mut a.gestures, SHORTCUT_UNDO, &samples[..2]), 0);
+        assert_eq!(gesturemap_shape_set(&mut a.gestures, SHORTCUT_UNDO, &samples[..2], FS_SLIP_FAR), 0);
         open_record_card(&mut a, SHORTCUT_REDO);
         {
             let s = lib(&mut a);

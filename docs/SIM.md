@@ -464,9 +464,14 @@ candidate tap with `library.ui_at.X.Y`. Tap an action, expect `library.gestures.
 to name it and `library.record` to be `wait`. A paired row continues with the second member
 after saving the first. Use `tapn`/`swipe` for a pattern; expect `pattern touch.2.tap` (for example), then tap
 Use. For a shape, use `shape Z ...` with distinct seeds for repeated samples, checking
-`shape 1`, then `ready`; a third sample is optional. Use runs the slip/conflict checks before
-saving, or the third sample runs them immediately. If the first Use discovers that another
-action owns the shape, the card names it and a second Use confirms the move.
+`shape 1`, then `ready`; a third sample is optional. Use runs the conflict checks and measures
+the slip distance before saving, or the third sample runs them immediately; a shape a slip comes
+near is kept strict and says so (`Kept strict: a slip looks like it. Draw it much like this.`). If
+the first Use discovers that another action owns the shape, the card names it and a second Use
+confirms the move. The simulator times finger frames on a clock of their own, which moves on by
+each shape's frames and catches up with the main clock only when it is behind: after several
+shapes on the card, `wait` a few seconds before a `pen` line whose last contact the next finger
+shape is timed against (s_shape_11_one_turn).
 Check `library.record.line` for the refusal or reassignment reason, and check
 `gestures.ACTION`, `gestures.shape.ACTION` and the file after success. Try again restarts the
 attempt; Disable saves "nothing" for the action and closes the card; Cancel leaves the bindings
@@ -814,7 +819,7 @@ shows what the app holds.
 | `settings.whatsnew_seen` | the version whose What's new notes were last shown or due, as settings.ini has it (`whatsnew_seen`): at the first start after an update the older version's until the Library opens the notes, then this version's (2.0.0) |
 | `settings.rotation_lock` | `0` follows the sensor, `1..4` locks rotation to stored value minus 1 |
 | `touch.tune` | `v1` or `new` (provisional `TG_TUNE`) |
-| `fshape.last` | `<fired\|reject\|refused\|cancel> <action\|reason> <d1> <thr> <d2>`, empty before any outcome |
+| `fshape.last` | `<fired\|reject\|refused\|cancel> <action\|reason> <d1> <thr> <d2> <cap>`, empty before any outcome; `cap` is the threshold the shape fired or was refused under (issue #534: 35 for a one-turn shape, else its threshold capped by its slip distance), and a refusal past it reads `reject Slip` |
 | `fshape.fired` | fired count since last read; reading consumes the count |
 | `fshape.state` | `idle`, `pending`, `drawing`, `dead` |
 | `fshape.trail` | current trail rectangle `x y w h`, empty for none |

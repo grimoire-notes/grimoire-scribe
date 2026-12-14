@@ -71,17 +71,17 @@ fn a_line_overrides_and_nothing_turns_off() {
     check!(gesturemap_key_for(&m, SHORTCUT_LINKS, ActionSrc::Touch).is_none());
 }
 
-// One-finger taps remain reserved; directions load, and newer shape versions are carried.
+// One-finger taps remain reserved; directions load, and newer shape versions (3 and up) are carried.
 fn refused_lines_are_counted() {
     let (m, n) = parsed(
         "touch.1.tap=undo\ntouch.1.left=undo\ntouch.4.up=undo\ntouch.2.sideways=undo\ntouch.2=undo\n\
          touch.2.up.more=undo\nfoo.bar=undo\nno equals sign\ntouch.2.up=frobnicate\ntouch.2.up=\n\
-         shape.undo=2,3,ab\nshape.undo.x=1,2\npen.Button.tap=un do\ntouch.2.tap=redo\n",
+         shape.undo=3,3,ab\nshape.undo.x=1,2\npen.Button.tap=un do\ntouch.2.tap=redo\n",
     );
     check!(n == 11 && m.refused == 11);
     check!(gesturemap_action(&m, touch(2, TouchKind::Tap)) == SHORTCUT_REDO);
     check!(gesturemap_action(&m, touch(2, TouchKind::Up)) == SHORTCUT_LINKS);
-    check!(gesturemap_carried(&m) == b"shape.undo=2,3,ab\n");
+    check!(gesturemap_carried(&m) == b"shape.undo=3,3,ab\n");
     check!(gesturemap_action(&m, touch(1, TouchKind::Left)) == SHORTCUT_UNDO);
 }
 
@@ -107,7 +107,7 @@ fn hold_eraser_is_not_a_touch_action() {
 fn pen_and_shape_lines_are_carried() {
     let (m, n) = parsed(
         "pen.Button.double=undo\npen.button2.TAP=nothing\npen.Eraser.drag=pan\npen.Button.drag=zoom\n\
-         shape.undo=2,2,00ff,ff00\nshape.Undo=2,3,aa,bb,cc\nshape.frobnicate=2,2,00,11\n\
+         shape.undo=3,2,00ff,ff00\nshape.Undo=3,3,aa,bb,cc\nshape.frobnicate=3,2,00,11\n\
          pen.Button.hold=frobnicate\npen.Button3.tap=undo\n",
     );
     check!(n == 0);
@@ -118,7 +118,7 @@ fn pen_and_shape_lines_are_carried() {
     check!(gesturemap_action(&m, pen(PenBtn::Button, PenKind::Hold)) == 0); // its built-in: none
     check!(
         gesturemap_carried(&m)
-            == b"pen.button2.TAP=nothing\npen.Eraser.drag=pan\nshape.Undo=2,3,aa,bb,cc\nshape.frobnicate=2,2,00,11\npen.Button.hold=frobnicate\npen.Button3.tap=undo\n"
+            == b"pen.button2.TAP=nothing\npen.Eraser.drag=pan\nshape.Undo=3,3,aa,bb,cc\nshape.frobnicate=3,2,00,11\npen.Button.hold=frobnicate\npen.Button3.tap=undo\n"
     );
     check!(gesturemap_action(&m, touch(2, TouchKind::Down)) == SHORTCUT_INDEX_MAP);
     // pan and zoom are a drag slot's alone
@@ -132,7 +132,7 @@ fn pen_and_shape_lines_are_carried() {
     check!(n == 1 && gesturemap_carried(&m).is_empty());
     let mut text = String::new();
     for i in 0..20 {
-        text.push_str(&format!("shape.a{i:02}=2,2,{}\n", "b".repeat(990))); // 1005 bytes a line
+        text.push_str(&format!("shape.a{i:02}=3,2,{}\n", "b".repeat(990))); // 1005 bytes a line
     }
     let (m, n) = parsed(&text);
     check!(n == 4 && gesturemap_carried(&m).len() == 16 * 1005);
@@ -223,7 +223,7 @@ fn writing_patterns_and_shapes() {
     let mut text = Vec::new();
     check!(gesturemap_format(&m, &mut text) && text.starts_with(b"# Grimoire: gestures (Settings > Gestures)."));
     let z = recorded_samples("Z");
-    check!(gesturemap_shape_set(&mut m, SHORTCUT_UNDO, &z) == 0);
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_UNDO, &z, FS_SLIP_FAR) == 0);
     check!(gesturemap_set(&mut m, touch(1, TouchKind::Left), SHORTCUT_UNDO) == SHORTCUT_NEXT_PAGE);
     check!(gesturemap_set(&mut m, touch(2, TouchKind::Tap), SHORTCUT_REDO) == 0);
     check!(gesturemap_set(&mut m, touch(2, TouchKind::Tap), SHORTCUT_UNDO) == SHORTCUT_REDO);
@@ -237,23 +237,25 @@ fn writing_patterns_and_shapes() {
     check!(n == 0 && gesturemap_shape_of(&back, SHORTCUT_UNDO).unwrap().samples[..2] == z);
     let mut again = Vec::new();
     check!(gesturemap_format(&back, &mut again) && again == text);
-    check!(gesturemap_shape_set(&mut back, SHORTCUT_REDO, &z) == SHORTCUT_UNDO);
+    check!(gesturemap_shape_set(&mut back, SHORTCUT_REDO, &z, FS_SLIP_FAR) == SHORTCUT_UNDO);
     check!(gesturemap_shape_of(&back, SHORTCUT_UNDO).is_none() && gesturemap_shape_of(&back, SHORTCUT_REDO).is_some());
     check!(gesturemap_action(&back, touch(2, TouchKind::Tap)) == SHORTCUT_UNDO);
     gesturemap_clear_action(&mut back, SHORTCUT_REDO);
     check!(gesturemap_shape_of(&back, SHORTCUT_REDO).is_none());
     check!(gesturemap_set(&mut back, touch(1, TouchKind::Tap), SHORTCUT_UNDO) == -1);
     check!(gesturemap_set(&mut back, touch(2, TouchKind::Tap), SHORTCUT_HOLD_ERASER) == -1);
-    check!(gesturemap_shape_set(&mut back, SHORTCUT_HOLD_ERASER, &z) == -1);
+    check!(gesturemap_shape_set(&mut back, SHORTCUT_HOLD_ERASER, &z, FS_SLIP_FAR) == -1);
     let (mut newer, refused) = parsed("shape.undo=9,opaque,newer,data\ntouch.1.up=redo\n");
     check!(refused == 0 && gesturemap_shape_newer(&newer, SHORTCUT_UNDO));
     check!(gesturemap_format(&newer, &mut text) && String::from_utf8_lossy(&text).ends_with("shape.undo=9,opaque,newer,data\n"));
-    check!(gesturemap_shape_set(&mut newer, SHORTCUT_UNDO, &z) == 0 && !gesturemap_shape_newer(&newer, SHORTCUT_UNDO));
+    check!(gesturemap_shape_set(&mut newer, SHORTCUT_UNDO, &z, FS_SLIP_FAR) == 0 && !gesturemap_shape_newer(&newer, SHORTCUT_UNDO));
     let (_, refused) = parsed("shape.undo=1,2,ab,cd\nshape.hold-eraser=9,opaque\ntouch.1.tap=redo\n");
     check!(refused == 3);
     // Valid known shapes have a 32-record cap even when every line uses a different action.
     let mut encoded = [0; FS_VALUE_MAX];
-    let value = fs_encode(&z, &mut encoded).unwrap();
+    let mut zg = FsGesture::default();
+    fs_prepare(&mut zg, &z);
+    let value = fs_encode(&zg, &mut encoded).unwrap();
     let names: Vec<_> = (1..=SHORTCUT_LAST).filter(|&a| action_sources(a) & SRC_SHAPE != 0).take(FS_SHAPES_MAX + 1).collect();
     check!(names.len() == FS_SHAPES_MAX + 1);
     let mut input = String::new();
@@ -261,6 +263,144 @@ fn writing_patterns_and_shapes() {
     let (capped, refused) = parsed(&input);
     check!(refused == 1 && gesturemap_shapes(&capped).len() == FS_SHAPES_MAX);
 }
+
+/// A shape recorded the way the record card records it: three recording-like draws through the
+/// real capture and gates, then fs_prepare (test_fingershape's rec).
+fn rec(name: &str, seed: u32) -> FsGesture {
+    use grimoire::fingershape_synth::*;
+    let mut r = Rng::new(seed);
+    let mut ss = Vec::new();
+    for k in 0..3 {
+        let dv = vary_record(&mut r, seed * 10 + k);
+        let mut s = FsSample::default();
+        check!(capture(&shape_frames(name, &dv), 1000, FsMode::Record, &mut s) == FsLift::Shape);
+        ss.push(s);
+    }
+    let mut g = FsGesture::default();
+    fs_prepare(&mut g, &ss);
+    g
+}
+
+// Format 2 (issue #534) carries the slip distance of a shape a slip comes near; any other shape is
+// written in format 1, as before. Both load and write back byte for byte, and a SLIP out of range
+// is refused and counted.
+fn shape_formats_load_and_write_back() {
+    let v = rec("V", 90);
+    let z = rec("Z", 99);
+    check!(v.thr == 82 && z.thr == 85);
+    let (mut m, _) = parsed("");
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_UNDO, &v.samples, 30) == 0);
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_REDO, &z.samples, 104) == 0);
+    // only what the reader takes back is set
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_PAGES, &z.samples, FS_SLIP_FAR + 1) == -1);
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_PAGES, &z.samples, -1) == -1);
+    check!(gesturemap_shape_of(&m, SHORTCUT_PAGES).is_none());
+    let mut text = Vec::new();
+    check!(gesturemap_format(&m, &mut text));
+    let t = String::from_utf8(text.clone()).unwrap();
+    check!(t.contains("# shape.ACTION=1,N,S1,S2[,S3] or 2,N,SLIP,S1,S2[,S3]: a finger shape you drew;"));
+    let undo = t.lines().find(|l| l.starts_with("shape.undo=")).unwrap().to_string();
+    let redo = t.lines().find(|l| l.starts_with("shape.redo=")).unwrap().to_string();
+    check!(undo.starts_with("shape.undo=2,3,30,") && undo.len() == 11 + 3 + 3 + 3 * 129);
+    check!(redo.starts_with("shape.redo=1,3,") && redo.len() == 11 + 3 + 3 * 129);
+    let (back, n) = parsed(&t);
+    check!(n == 0 && back.refused == 0);
+    let gu = *gesturemap_shape_of(&back, SHORTCUT_UNDO).unwrap();
+    let gr = *gesturemap_shape_of(&back, SHORTCUT_REDO).unwrap();
+    check!(gu.slip == 30 && gu.samples == v.samples && gu.thr == 82 && gu.turn == v.turn && fs_cap(&gu) == FS_STRICT_T);
+    check!(gr.slip == FS_SLIP_FAR && gr.samples == z.samples && gr.thr == 85 && fs_cap(&gr) == 85);
+    let mut again = Vec::new();
+    check!(gesturemap_format(&back, &mut again) && again == text);
+    // a SLIP past 106, or none: refused and counted, not carried
+    for bad in [undo.replacen("=2,3,30,", "=2,3,107,", 1), undo.replacen("=2,3,30,", "=2,3,", 1)] {
+        let (m2, n) = parsed(&format!("{bad}\n"));
+        check!(n == 1 && m2.refused == 1 && gesturemap_shape_of(&m2, SHORTCUT_UNDO).is_none() && gesturemap_carried(&m2).is_empty());
+    }
+}
+
+// A format 1 line as 2.4 and earlier wrote it loads with the slip not known (the cap is T_g), fires
+// its action as it did, and writes back unchanged; the same shape with a slip in format 2 fires too.
+fn owners_format_1_lines_load_and_fire() {
+    let z = rec("Z", 5);
+    let mut line = String::from("shape.undo=1,3");
+    for smp in &z.samples {
+        line.push(',');
+        for b in smp.xy {
+            line.push_str(&format!("{b:02x}"));
+        }
+    }
+    let file = format!("touch.2.tap=redo\n{line}\n");
+    let (m, n) = parsed(&file);
+    check!(n == 0 && m.refused == 0 && gesturemap_carried(&m).is_empty());
+    let g = *gesturemap_shape_of(&m, SHORTCUT_UNDO).unwrap();
+    check!(g.slip == FS_SLIP_FAR && g.samples == z.samples && g.thr == z.thr && fs_cap(&g) == g.thr);
+    let shapes = gesturemap_shapes(&m);
+    let gs: Vec<FsGesture> = shapes.iter().map(|(_, g)| *g).collect();
+    let d = grimoire::fingershape_synth::Draw::default();
+    let fired = fs_match(&grimoire::fingershape_synth::ideal("Z", &d), &gs, &mut || {});
+    check!(fired.fired.map(|i| shapes[i].0) == Some(SHORTCUT_UNDO));
+    check!(fs_match(&grimoire::fingershape_synth::ideal("circle", &d), &gs, &mut || {}).fired.is_none());
+    let mut text = Vec::new();
+    check!(gesturemap_format(&m, &mut text));
+    let t = String::from_utf8(text).unwrap();
+    check!(t.contains(&format!("\n{line}\n")) && t.contains("touch.2.tap=redo\n"));
+}
+
+/// tests/fixtures/gestures/format2/gestures.ini, which s_shape_12_format2 loads: a V for Undo in
+/// format 2 (slip 30), a Z for Redo in format 1, and a format 2 line for Pages whose SLIP is out of
+/// range (refused). This test holds the file to what the encoder writes; with
+/// GRIMOIRE_WRITE_FIXTURES=1 it writes the file instead.
+fn format2_fixture_is_current() {
+    let v = rec("V", 90);
+    let z = rec("Z", 99);
+    let mut buf = [0u8; FS_VALUE_MAX];
+    let mut vg = v;
+    vg.slip = 30;
+    let undo = fs_encode(&vg, &mut buf).unwrap().to_string();
+    let redo = fs_encode(&z, &mut buf).unwrap().to_string();
+    check!(undo.starts_with("2,3,30,") && redo.starts_with("1,3,"));
+    let pages = undo.replacen("2,3,30,", "2,3,107,", 1);
+    let text = format!(
+        "# Format 2 shapes (issue #534); written by test_gesturemap's format2_fixture_is_current.\n\
+         shape.undo={undo}\nshape.redo={redo}\nshape.{}={pages}\n",
+        shortcut_action_name(SHORTCUT_PAGES).unwrap()
+    );
+    let (m, n) = parsed(&text);
+    check!(n == 1 && gesturemap_shapes(&m).len() == 2);
+    let path = format!("{}/../tests/fixtures/gestures/format2/gestures.ini", env!("CARGO_MANIFEST_DIR"));
+    if std::env::var("GRIMOIRE_WRITE_FIXTURES").as_deref() == Ok("1") {
+        std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+    }
+    check!(std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()));
+}
+
+/// The shapes of the committed fixtures (made without the record checks) under the rules of issue
+/// #534: format 1 lines, so the slip is not known and each keeps its threshold. None reads as one
+/// turn. The Z (Undo) is open and every loop closed, so a Z drawn is compared with the Z alone, and
+/// a loop drawn with the loops alone.
+fn fixture_shapes_under_the_new_rules() {
+    let mut got = Vec::new();
+    for dir in ["stress8", "match32", "onefinger"] {
+        let path = format!("{}/../tests/fixtures/gestures/{dir}/gestures.ini", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (m, n) = parsed(&text);
+        check!(n == 0);
+        let (mut one_turn, mut closed, mut mixed) = (0, 0, 0);
+        for (action, g) in gesturemap_shapes(&m) {
+            eprintln!("  {dir} {}: thr {} turn {} closure {} cap {} slip {}", shortcut_action_name(*action).unwrap_or("?"), g.thr, g.turn, g.closure, fs_cap(g), g.slip);
+            check!(g.slip == FS_SLIP_FAR);
+            check!(fs_cap(g) == if g.turn > 0 { FS_STRICT_T } else { g.thr });
+            one_turn += (g.turn > 0) as i32;
+            closed += (g.closure == FS_CLOSED) as i32;
+            mixed += (g.closure == FS_MIXED) as i32;
+        }
+        got.push((dir, gesturemap_shapes(&m).len(), one_turn, closed, mixed));
+    }
+    eprintln!("  (fixture, shapes, one-turn, closed, mixed): {got:?}");
+    check!(got == FIXTURE_CLASSES);
+}
+const FIXTURE_CLASSES: [(&str, usize, i32, i32, i32); 3] = [("stress8", 8, 0, 7, 0), ("match32", 32, 0, 31, 0), ("onefinger", 0, 0, 0, 0)];
 
 fn atomic_saves_and_read_protection() {
     let dir = format!("{}/gesturemap-write-{}", tl_tmp(), std::process::id());
@@ -281,7 +421,7 @@ fn atomic_saves_and_read_protection() {
     std::fs::write(&path, vec![b'#'; GESTURES_CAP as usize + 1]).unwrap();
     check!(gesturemap_load(&mut m, &path) == -1 && !m.writable);
     check!(gesturemap_set(&mut m, touch(2, TouchKind::Tap), SHORTCUT_UNDO) == -1);
-    check!(gesturemap_shape_set(&mut m, SHORTCUT_UNDO, &recorded_samples("Z")) == -1);
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_UNDO, &recorded_samples("Z"), FS_SLIP_FAR) == -1);
     check!(gesturemap_save(&m, &path) == -1 && std::fs::metadata(&path).unwrap().len() == GESTURES_CAP + 1);
     check!(gesturemap_reset(&mut m, &path) == 0 && m.writable && !std::path::Path::new(&path).exists());
     check!(gesturemap_action(&m, touch(2, TouchKind::Down)) == SHORTCUT_INDEX_MAP);
@@ -497,6 +637,10 @@ fn test_gesturemap() {
     run!(key_for_order);
     run!(the_names);
     run!(writing_patterns_and_shapes);
+    run!(shape_formats_load_and_write_back);
+    run!(owners_format_1_lines_load_and_fire);
+    run!(format2_fixture_is_current);
+    run!(fixture_shapes_under_the_new_rules);
     run!(atomic_saves_and_read_protection);
     run!(pen_slots_write_clear_and_move);
     run!(pen_slot_validation);

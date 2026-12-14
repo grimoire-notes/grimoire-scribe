@@ -1,10 +1,11 @@
 // test_fingershape: the recorded one-finger shape gestures' pure module (docs/index-hook/
 // index-hook-shape-gestures-2026-10-27.json, section 10.1): the capture state machine, every gate on
 // both sides of its edge, the integer $P matcher's invariances and exact scores, the decision
-// (threshold, margin, structure guard), the record checks (consistency, separation, the slip bank)
-// and the gestures.ini shape value. The shapes come from fingershape_synth, which draws them with
-// integer arithmetic and a fixed-seed PRNG: every score asserted here is the same on every
-// architecture by construction, so the numbers are exact, not ranges.
+// (threshold, margin, structure guard, the one-turn rule, the closure classes and the slip cap),
+// the record checks (consistency, separation, the slip distance) and the gestures.ini shape value.
+// The shapes come from fingershape_synth, which draws them with integer arithmetic and a
+// fixed-seed PRNG: every score asserted here is the same on every architecture by construction,
+// so the numbers are exact, not ranges.
 #![allow(clippy::needless_range_loop)]
 mod testlib;
 use grimoire::fingershape_synth::*;
@@ -564,11 +565,13 @@ fn v_and_caret() {
     check!(fs_distance(&v, &c) == 264);
     check!(fs_distance(&c, &v) == 264);
     check!(fs_distance(&v, &c) >= 2 * FS_T_MAX);
-    // This artificial bank bypasses recording, which refuses these one-turn shapes.
-    // Keep exact distance and noisy-fire snapshots to guard rotation and the new structure rule.
+    // One-turn shapes record since issue #534 and fire under the strict rule: a one-turn candidate
+    // of about the same total turn, within FS_STRICT_T. Noisy draws (turned at most 8 degrees)
+    // fire their own shape or nothing, never the other.
     let gv = rec("V", 21);
     let gc = rec("caret", 22);
-    eprintln!("  V: spread {} thr {} ratio {}; caret: spread {} thr {} ratio {}", gv.spread, gv.thr, gv.ratio, gc.spread, gc.thr, gc.ratio);
+    eprintln!("  V: spread {} thr {} ratio {} turn {}; caret: spread {} thr {} ratio {} turn {}", gv.spread, gv.thr, gv.ratio, gv.turn, gc.spread, gc.thr, gc.ratio, gc.turn);
+    check!(gv.turn > 0 && gc.turn > 0 && fs_cap(&gv) == FS_STRICT_T && fs_cap(&gc) == FS_STRICT_T);
     let gs = [gv, gc];
     let mut r = Rng::new(23);
     let (mut fv, mut fc, mut wrong) = (0, 0, 0);
@@ -596,15 +599,16 @@ fn v_and_caret() {
     eprintln!("  V fired {fv}/30, caret fired {fc}/30, wrong {wrong}");
     check!(wrong == 0);
     check!(fv == V_FIRED && fc == CARET_FIRED);
-    // each candidate's exact distances to both
+    // each ideal candidate's exact distances to both: each fires its own
     let mv = fs_match(&ideal("V", &d), &gs, &mut none);
     let mc = fs_match(&ideal("caret", &d), &gs, &mut none);
     eprintln!("  ideal V: {mv:?}\n  ideal caret: {mc:?}");
-    check!(mv.fired.is_none() && mc.fired.is_none() && mv.why == FsReason::Structure && mc.why == FsReason::Structure);
+    check!(mv.fired == Some(0) && mc.fired == Some(1));
     check!(mv.d1 == V_D1 && mv.d2 == FS_FAR + 1 && mc.d1 == CARET_D1 && mc.d2 == FS_FAR + 1);
+    check!(mv.cap == FS_STRICT_T && mc.cap == FS_STRICT_T);
 }
-const V_FIRED: i32 = 5;
-const CARET_FIRED: i32 = 9;
+const V_FIRED: i32 = 20;
+const CARET_FIRED: i32 = 24;
 const V_D1: i32 = 22;
 const CARET_D1: i32 = 14;
 
@@ -651,8 +655,11 @@ fn rotation() {
     }
     eprintln!("  Z turned: D_g at most {slack} over the best drawn turn");
     check!(slack == Z_TURN_SLACK);
-    // So a copy of Undo's Z turned 15-26 degrees, recorded for Redo, is refused as Undo's shape or
-    // as too close; and wherever it is not, Undo's own Z still fires at every turn within +-9.
+    // So a copy of Undo's Z turned 15-26 degrees, recorded for Redo, is refused as Undo's shape,
+    // or recorded (separation has no pad since issue #534: near is d < max(T_h, T_new)). Where it
+    // is recorded, Undo's own Z within +-9 never fires Redo: it fires Undo or, between the two,
+    // is unclear and fires nothing.
+    let mut table = Vec::new();
     for turn in [-25, -23, -20, -18, -15, 15, 18, 20, 23, 26] {
         let mut ss = Vec::new();
         for k in 0..3 {
@@ -661,15 +668,34 @@ fn rotation() {
         let mut copy = FsGesture::default();
         fs_prepare(&mut copy, &ss);
         let sep = fs_record_separation(&copy, &[z]);
+        let (mut own, mut unclear) = (0, 0);
         if sep == FsSeparation::Clear {
             for rot in -9..=9 {
-                check!(fs_match(&ideal("Z", &Draw { rot, ..d }), &[z, copy], &mut none).fired == Some(0));
+                let m = fs_match(&ideal("Z", &Draw { rot, ..d }), &[z, copy], &mut none);
+                check!(m.fired != Some(1));
+                own += (m.fired == Some(0)) as i32;
+                unclear += (m.why == FsReason::Unclear) as i32;
             }
         } else {
             check!(sep == FsSeparation::SameAs(0) || sep == FsSeparation::TooClose(0));
         }
+        table.push((turn, sep == FsSeparation::Clear, own, unclear));
     }
+    eprintln!("  Z copies turned (turn, recorded, Undo fired of 19, unclear): {table:?}");
+    check!(table == Z_COPIES);
 }
+const Z_COPIES: [(i32, bool, i32, i32); 10] = [
+    (-25, true, 13, 6),
+    (-23, true, 12, 7),
+    (-20, false, 0, 0),
+    (-18, false, 0, 0),
+    (-15, false, 0, 0),
+    (15, false, 0, 0),
+    (18, false, 0, 0),
+    (20, false, 0, 0),
+    (23, false, 0, 0),
+    (26, true, 14, 5),
+];
 const Z_TURNED: [(i32, i32, bool); 11] = [
     (-25, 120, false),
     (-20, 82, false),
@@ -684,10 +710,6 @@ const Z_TURNED: [(i32, i32, bool); 11] = [
     (25, 105, false),
 ];
 const Z_TURN_SLACK: i32 = 11;
-/// A Z drawn 80% as wide is 60 from the upright Z, one 124% as wide 61.
-const CONSIST_EDGE: (i32, i32) = (80, 124);
-/// ...and one 65% as wide is past 60 from the upright Z but within 60 of the 80% one.
-const CONSIST_FAR: i32 = 65;
 
 fn thresholds() {
     check!(fs_threshold(0) == 70);
@@ -735,7 +757,15 @@ fn unknown_shapes() {
             fired.push((*name, i));
         }
     }
-    check!(fired == [("N", 0), ("Z", 1), ("S", 2), ("circle", 3)]);
+    // A square is near the circle as a cloud (69, within its 81). The open N, Z and S stood within
+    // the margin of it and left it unclear; they are no longer compared with a closed candidate
+    // (issue #534), so it fires the circle, as it does wherever the circle is the only closed shape.
+    check!(fired == [("N", 0), ("Z", 1), ("S", 2), ("circle", 3), ("square", 3)]);
+    let sq = ideal("square", &d);
+    let old_d2 = (0..3).map(|i| fs_gesture_distance(&gs[i], &sq)).min().unwrap().min(FS_FAR + 1);
+    eprintln!("  square: d2 from the open shapes {old_d2}");
+    check!(fs_decide(69, 81, old_d2, fs_ratio(&sq), gs[3].ratio) == FsReason::Unclear);
+    check!(fs_match(&sq, &gs[3..], &mut none).fired == Some(0));
     let sp = fs_match(&ideal("star", &d), &gs, &mut none);
     check!(sp.fired.is_none() && sp.why == FsReason::NoMatch);
     // nothing recorded: nothing fires
@@ -786,9 +816,14 @@ fn match_exact() {
             continue;
         }
         let m = fs_match(&s, &gs, &mut none);
-        let mut d: Vec<(i32, usize)> = gs.iter().enumerate().map(|(i, g)| (fs_gesture_distance(g, &s).min(FS_FAR + 1), i)).collect();
+        // (only the gestures of the candidate's closure class are compared)
+        let class = fs_closure_of(&s);
+        let mut d: Vec<(i32, usize)> = gs.iter().enumerate().filter(|(_, g)| fs_closure_meets(class, g.closure)).map(|(i, g)| (fs_gesture_distance(g, &s).min(FS_FAR + 1), i)).collect();
         d.sort();
-        if (m.best, m.d1, m.d2) != (d[0].1 as i32, d[0].0, d[1].0) {
+        d.push((FS_FAR + 1, usize::MAX));
+        d.push((FS_FAR + 1, usize::MAX));
+        let best = if d[0].1 == usize::MAX { -1 } else { d[0].1 as i32 };
+        if (m.best, m.d1, m.d2) != (best, d[0].0, d[1].0) {
             differ += 1;
             eprintln!("  match_exact {k}: {m:?} against {:?}", &d[..2]);
         }
@@ -797,8 +832,6 @@ fn match_exact() {
 }
 const MARGIN: (i32, i32, i32, i32) = (0, 15, 72, 16);
 const SQUARE_SHIFTS: [i32; 3] = [30, 43, 30];
-const ALPHA_N: (i32, i32, i32) = (109, 95, 81);
-const ZIGZAG_SEED: u32 = 1;
 
 fn structure_guard() {
     // A circle recorded alone. A spiral of two tight turns and a circle drawn twice are near it as
@@ -839,87 +872,99 @@ const GUARD_D1: (i32, i32, i32) = (44, 5, 5);
 fn pump() {
     // work_pump after a gesture whenever the comparisons (a sample against one of the candidate's
     // 3 tries) have passed another multiple of 4: 8 shapes of 3 samples are 9 each, so a call after
-    // every gesture, 8 in all
+    // every gesture compared. A Z (open) is not compared with the circle (closed), which costs
+    // nothing.
     let mut gs = Vec::new();
     for (k, name) in ["N", "Z", "S", "circle", "alpha", "M", "e", "two"].iter().enumerate() {
         gs.push(rec(name, 70 + k as u32));
     }
+    let z = ideal("Z", &Draw::default());
+    let compared = gs.iter().filter(|g| fs_closure_meets(fs_closure_of(&z), g.closure)).count() as i32;
     let mut n = 0;
-    fs_match(&ideal("Z", &Draw::default()), &gs, &mut || n += 1);
-    check!(n == 8);
+    fs_match(&z, &gs, &mut || n += 1);
+    eprintln!("  pump: {n} calls, {compared} of 8 gestures compared");
+    check!(n == compared && n == PUMP_CALLS);
 }
+const PUMP_CALLS: i32 = 7;
 
 // ---- recording (sections 5 and 6.3) ----
 
-fn record_first() {
-    // Sample 1's quick slip check at T_MIN refuses the one-turn shapes at once.
-    let mut r = Rng::new(81);
-    for (name, slip) in [
-        ("V", true),
-        ("caret", true),
-        ("lt", true),
-        ("gt", true),
-        ("check", true),
-        ("L", true),
-        ("U", true),
-        ("C", true),
-        ("N", false),
-        ("Z", false),
-        ("S", false),
-        ("circle", false),
-    ] {
-        let dv = vary_record(&mut r, 1);
-        let mut s = FsSample::default();
-        check!(capture(&shape_frames(name, &dv), 1000, FsMode::Record, &mut s) == FsLift::Shape);
-        let res = fs_record_first(&s, &mut none);
-        if res != if slip { Err(FsReason::Slip) } else { Ok(()) } {
-            eprintln!("  FIRST {name}: {res:?}");
-        }
-        check!(res == if slip { Err(FsReason::Slip) } else { Ok(()) });
-    }
-}
+/// The record card's test recordings: rec(name, 90 + k).
+const CLASS_NAMES: [&str; 12] = ["V", "caret", "check", "lt", "gt", "L", "U", "C", "N", "Z", "S", "circle"];
 
-fn record_bank() {
-    // The full check before Use: one-turn shapes are refused, two turns or a loop pass.
+fn one_turn_class() {
+    // Every sample's turn signature, and what fs_prepare makes of them: the one-turn shapes have
+    // turn > 0 (most samples one open turn, reverse at most 12), the others 0; the circle is closed.
     let mut got = Vec::new();
-    for (k, name) in ["V", "caret", "check", "lt", "gt", "L", "U", "C", "N", "Z", "S", "circle"].iter().enumerate() {
+    for (k, name) in CLASS_NAMES.iter().enumerate() {
         let g = rec(name, 90 + k as u32);
+        let mut sigs = [(0, 0, false); 3];
+        for i in 0..3 {
+            sigs[i] = fs_turn_sig(&g.samples[i]);
+        }
+        eprintln!("  class {name}: thr {} turn {} closure {} sigs {sigs:?}", g.thr, g.turn, g.closure);
+        got.push((g.thr, g.turn, g.closure, sigs));
+        // turn is the mean of the one-turn samples' totals
+        let ones: Vec<i32> = (0..3).filter_map(|i| fs_one_turn(&g.samples[i], FS_ONE_TURN_REC_REV)).collect();
+        check!(g.turn == if ones.len() * 2 > 3 { ones.iter().sum::<i32>() / ones.len() as i32 } else { 0 });
+    }
+    check!(got == ONE_TURN_CLASS);
+    // fs_one_turn's edges: closed, reverse turn, total
+    let o = fs_one_turn(&ideal("V", &Draw::default()), FS_ONE_TURN_REV);
+    check!(o.is_some());
+    check!(fs_one_turn(&ideal("circle", &Draw::default()), FS_ONE_TURN_REV).is_none());
+    check!(fs_one_turn(&ideal("Z", &Draw::default()), FS_ONE_TURN_REV).is_none());
+}
+const ONE_TURN_CLASS: [(i32, i32, u8, [(i32, i32, bool); 3]); 12] = [
+    (82, 129, FS_OPEN, [(0, 130, false), (3, 128, false), (0, 128, false)]),
+    (70, 127, FS_OPEN, [(129, 0, false), (126, 0, false), (128, 0, false)]),
+    (72, 111, FS_OPEN, [(3, 110, false), (0, 111, false), (0, 109, false)]),
+    (91, 128, FS_OPEN, [(3, 130, false), (0, 122, false), (0, 131, false)]),
+    (70, 129, FS_OPEN, [(126, 3, false), (129, 6, false), (125, 0, false)]),
+    (70, 93, FS_OPEN, [(0, 88, false), (4, 93, false), (0, 95, false)]),
+    (70, 176, FS_OPEN, [(0, 176, false), (0, 175, false), (0, 177, false)]),
+    (74, 228, FS_OPEN, [(0, 226, false), (0, 235, false), (0, 223, false)]),
+    (70, 0, FS_OPEN, [(137, 138, false), (139, 136, false), (135, 137, false)]),
+    (85, 0, FS_OPEN, [(133, 134, false), (133, 134, false), (130, 130, false)]),
+    (77, 0, FS_OPEN, [(172, 185, false), (169, 176, false), (172, 183, false)]),
+    (82, 0, FS_CLOSED, [(0, 0, true), (0, 0, true), (0, 0, true)]),
+];
+
+fn slip_distance() {
+    // The walk before Use: the least D_g of any bank path, and that path. It refuses nothing; the
+    // one-turn shapes are capped at FS_STRICT_T, the others at their slip distance - 11 (floor 35),
+    // which leaves T_g wherever the bank check before issue #534 passed.
+    let mut got = Vec::new();
+    let mut hits = Vec::new();
+    let mut p = [FsPt::default(); FS_BANK_PTS];
+    let mut bank_s = FsSample::default();
+    for (k, name) in CLASS_NAMES.iter().enumerate() {
+        let mut g = rec(name, 90 + k as u32);
         let mut pumps = 0;
-        let hit = fs_bank_hit(&g, g.thr, &mut || pumps += 1);
-        check!(fs_record_bank(&g, &mut none) == if hit.is_some() { Err(FsReason::Slip) } else { Ok(()) });
-        eprintln!("  bank {name}: thr {} hit {hit:?} pumps {pumps}", g.thr);
-        got.push(hit);
-        if hit.is_none() {
-            // the whole bank was walked, pumped every 64 paths
-            check!(pumps == (fs_bank_len() - 1) / FS_BANK_PUMP);
+        let (slip, path) = fs_slip_distance(&g, &mut || pumps += 1);
+        // the whole bank is walked, pumped every 64 paths, whatever it finds
+        check!(pumps == (fs_bank_len() - 1) / FS_BANK_PUMP);
+        // The equivalence that keeps format 1 lines as they were: a slip distance over
+        // T_g + FS_BANK_PAD is exactly the bank check passing at T_g.
+        let hit = fs_bank_hit(&g, g.thr, &mut none);
+        check!((slip > g.thr + FS_BANK_PAD) == hit.is_none());
+        hits.push(hit);
+        if path != usize::MAX {
+            let n = fs_bank_path(path, &mut p);
+            fs_sample_of(&p[..n], &mut bank_s);
+            check!(fs_gesture_distance(&g, &bank_s) == slip);
+        } else {
+            check!(slip == FS_SLIP_FAR);
         }
+        g.slip = slip;
+        eprintln!("  slip {name}: thr {} slip {slip} path {} cap {} hit {hit:?} pumps {pumps}", g.thr, path as i64, fs_cap(&g));
+        got.push((slip, path, fs_cap(&g)));
+        check!(fs_format_of(&g) == if hit.is_none() { FS_FORMAT } else { FS_FORMAT_SLIP });
     }
-    check!(got == BANK_HITS);
-    // The pad: a C (a 270 degree arc) is nearest the bank's 220 degree arcs, and some recordings
-    // of it are only within T + 10 of them. Every one of 10 is refused, as the design requires.
-    let mut r = Rng::new(97);
-    let mut refused = 0;
-    for k in 0..10u32 {
-        let mut ss = Vec::new();
-        for j in 0..3 {
-            let mut s = FsSample::default();
-            check!(capture(&shape_frames("C", &vary_record(&mut r, 970 + 3 * k + j)), 1000, FsMode::Record, &mut s) == FsLift::Shape);
-            ss.push(s);
-        }
-        let mut g = FsGesture::default();
-        fs_prepare(&mut g, &ss);
-        if fs_record_bank(&g, &mut none) == Err(FsReason::Slip) {
-            refused += 1;
-        }
-        // and without the pad one would pass
-        if k == C_UNPADDED {
-            check!(fs_bank_hit(&g, g.thr - FS_BANK_PAD, &mut none).is_none());
-        }
-    }
-    check!(refused == 10);
+    check!(got == SLIP_DISTANCES);
+    check!(hits == BANK_HITS);
     // the bank itself: 1764 paths, generated on the fly
     check!(fs_bank_len() == 1764);
-    let mut p = [FsPt::default(); FS_BANK_PTS];
     check!(fs_bank_path(0, &mut p) == 3);
     eprintln!("  bank path 0: {:?}", &p[..3]);
     check!(p[..3] == [FsPt { x: 0, y: 0 }, FsPt { x: 800, y: 0 }, FsPt { x: 3571, y: 1600 }]);
@@ -932,16 +977,257 @@ fn record_bank() {
     check!(fs_bank_path(1763, &mut p) == 15);
     check!(fs_bank_path(1764, &mut p) == 0);
 }
+const M: usize = usize::MAX;
+const SLIP_DISTANCES: [(i32, usize, i32); 12] = [
+    (30, 941, 35),
+    (34, 950, 35),
+    (19, 960, 35),
+    (16, 856, 35),
+    (28, 937, 35),
+    (38, 477, 35),
+    (14, 1611, 35),
+    (66, 1615, 35),
+    (106, M, 70),
+    (104, 1689, 85),
+    (90, 1686, 77),
+    (106, M, 82),
+];
+const BANK_HITS: [Option<usize>; 12] =
+    [Some(761), Some(771), Some(42), Some(587), Some(669), Some(208), Some(1574), Some(1614), None, None, None, None];
 
-/// The bank against 10 recordings of each shape (section 5's results): the one-turn shapes are
-/// refused in every recording; N, Z and the circle pass in every one. Slow in the debug run:
+fn match_one_turn() {
+    // A V recorded (slip 30): a V drawn turned up to 12 degrees fires, with every turn tried.
+    let mut g = rec("V", 90);
+    g.slip = 30;
+    check!(g.turn == 129 && fs_cap(&g) == FS_STRICT_T);
+    let d = Draw::default();
+    let mut got = Vec::new();
+    for rot in [-12, -8, -4, 0, 4, 8, 12] {
+        let s = ideal("V", &Draw { rot, ..d });
+        let m = fs_match(&s, &[g], &mut none);
+        let (cw, ccw, closed) = fs_turn_sig(&s);
+        eprintln!("  V turned {rot}: {m:?} sig ({cw}, {ccw}, {closed})");
+        got.push((rot, m.d1, cw.min(ccw), cw + ccw, m.fired.is_some()));
+    }
+    check!(got == V_TURNED);
+    // The nearest slide of the bank is a V, and it fires: the trade the one-turn shapes make.
+    let mut p = [FsPt::default(); FS_BANK_PTS];
+    let mut s = FsSample::default();
+    let n = fs_bank_path(941, &mut p);
+    fs_sample_of(&p[..n], &mut s);
+    let m = fs_match(&s, &[g], &mut none);
+    eprintln!("  bank slide 941: {m:?}");
+    check!(m.fired == Some(0) && m.d1 == 30);
+    // A hairpin and an L are far from the V as clouds (past 130).
+    let n = fs_bank_path(1620, &mut p);
+    fs_sample_of(&p[..n], &mut s);
+    let hp = fs_match(&s, &[g], &mut none);
+    let l = fs_match(&ideal("L", &d), &[g], &mut none);
+    eprintln!("  hairpin 1620: {hp:?}\n  L: {l:?}");
+    check!(hp.fired.is_none() && hp.why == FsReason::NoMatch && hp.d1 == FS_FAR + 1);
+    check!(l.fired.is_none() && l.why == FsReason::NoMatch && l.d1 == FS_FAR + 1);
+    // The whole bank against the V: what fires (within 35 and one turn of about 129 degrees),
+    // what is near as a cloud but not one such turn (Structure), and what is within T_g but past
+    // the cap (Slip). The first Structure path is one turn too many or of another total.
+    let (mut fired, mut structure, mut slip, mut first_structure) = (0, 0, 0, None);
+    for i in 0..fs_bank_len() {
+        let n = fs_bank_path(i, &mut p);
+        fs_sample_of(&p[..n], &mut s);
+        let m = fs_match(&s, &[g], &mut none);
+        match m.why {
+            FsReason::None => fired += 1,
+            FsReason::Structure => {
+                structure += 1;
+                if first_structure.is_none() {
+                    let (cw, ccw, closed) = fs_turn_sig(&s);
+                    eprintln!("  bank path {i} against the V: {m:?} sig ({cw}, {ccw}, {closed})");
+                    first_structure = Some((i, m.d1, cw, ccw));
+                }
+            }
+            FsReason::Slip => slip += 1,
+            _ => {}
+        }
+    }
+    eprintln!("  the bank against the V: {fired} fire, {structure} Structure, {slip} Slip");
+    check!((fired, structure, slip) == V_BANK && first_structure.is_none());
+    // Near as a cloud but not this one turn: a V with a hook at its end (a reverse turn). And a V
+    // drawn ever wider (a smaller total turn), up to the first that does not fire.
+    let hooked = |hook: i32| {
+        let pts = [FsPt { x: 0, y: 0 }, FsPt { x: 250, y: 500 }, FsPt { x: 500, y: 0 }, FsPt { x: 500 + hook, y: hook }];
+        let mut s = FsSample::default();
+        fs_sample_of(&pts, &mut s);
+        s
+    };
+    let mut hooks = Vec::new();
+    for hook in [0, 20, 40, 60] {
+        let hs = hooked(hook);
+        let m = fs_match(&hs, &[g], &mut none);
+        let (cw, ccw, _) = fs_turn_sig(&hs);
+        hooks.push((hook, m.d1, cw, ccw, m.why));
+    }
+    eprintln!("  hooked V (hook, d1, cw, ccw, why): {hooks:?}");
+    check!(hooks == V_HOOKS);
+    let mut wide = None;
+    for aspect in 100..=220 {
+        let ws = ideal("V", &Draw { aspect, ..d });
+        let m = fs_match(&ws, &[g], &mut none);
+        if m.why != FsReason::None {
+            let (cw, ccw, _) = fs_turn_sig(&ws);
+            eprintln!("  V at aspect {aspect}: {m:?} sig ({cw}, {ccw})");
+            wide = Some((aspect, m.d1, cw + ccw, m.why));
+            break;
+        }
+    }
+    check!(wide == V_WIDE);
+    // Within T_g but past the cap: Slip. The first V made narrower that reads so.
+    let mut slip_at = None;
+    for aspect in (40..=100).rev() {
+        let m = fs_match(&ideal("V", &Draw { aspect, ..d }), &[g], &mut none);
+        if m.why == FsReason::Slip {
+            eprintln!("  V at aspect {aspect}: {m:?}");
+            slip_at = Some((aspect, m.d1, m.cap, m.thr));
+            break;
+        }
+    }
+    check!(slip_at == V_SLIP);
+}
+const V_TURNED: [(i32, i32, i32, i32, bool); 7] = [
+    (-12, 14, 0, 128, true),
+    (-8, 17, 0, 127, true),
+    (-4, 20, 0, 128, true),
+    (0, 11, 0, 127, true),
+    (4, 17, 0, 127, true),
+    (8, 16, 0, 127, true),
+    (12, 15, 0, 128, true),
+];
+const V_BANK: (i32, i32, i32) = (2, 0, 8);
+/// A hook of 60 turns back 33 degrees, past the 25 a one-turn candidate may: Structure, though
+/// as a cloud it is within the cap.
+const V_HOOKS: [(i32, i32, i32, i32, FsReason); 4] =
+    [(0, 11, 0, 127, FsReason::None), (20, 20, 8, 126, FsReason::None), (40, 32, 19, 124, FsReason::None), (60, 33, 33, 127, FsReason::Structure)];
+/// A V drawn wider leaves the cap (Slip) while its turn is still within 30 of 129.
+const V_WIDE: Option<(i32, i32, i32, FsReason)> = Some((112, 36, 121, FsReason::Slip));
+const V_SLIP: Option<(i32, i32, i32, i32)> = Some((84, 37, 35, 82));
+
+fn match_slip_cap() {
+    // Multi-turn shapes a slip comes near: the threshold capped at the slip distance - 11.
+    let mut got = Vec::new();
+    for (k, name) in ["question", "two", "star", "seven", "zigzag"].iter().enumerate() {
+        let mut g = rec(name, 300 + k as u32);
+        let (slip, path) = fs_slip_distance(&g, &mut none);
+        g.slip = slip;
+        eprintln!("  {name} ({}): thr {} slip {slip} path {} cap {} turn {} closure {}", 300 + k, g.thr, path as i64, fs_cap(&g), g.turn, g.closure);
+        let mut p = [FsPt::default(); FS_BANK_PTS];
+        let mut bs = FsSample::default();
+        let n = fs_bank_path(path, &mut p);
+        fs_sample_of(&p[..n], &mut bs);
+        check!(fs_gesture_distance(&g, &bs) == slip);
+        got.push((g.thr, slip, path, fs_cap(&g), g.turn > 0, g.closure));
+    }
+    check!(got == SLIP_CAPS);
+    // A question mark: a draw between the cap and T_g is Slip, one under the cap fires, and the same
+    // shape read from a format 1 line (slip not known) fires both, as before issue #534.
+    let mut q = rec("question", 300);
+    q.slip = SLIP_CAPS[0].1;
+    let cap = fs_cap(&q);
+    let mut far = q;
+    far.slip = FS_SLIP_FAR;
+    check!(fs_cap(&far) == far.thr);
+    let mut r = Rng::new(310);
+    let (mut slipped, mut fired) = (None, None);
+    for k in 0..200u32 {
+        let dv = vary_use(&mut r, k);
+        let mut s = FsSample::default();
+        if capture(&shape_frames("question", &dv), 1000, FsMode::Runtime, &mut s) != FsLift::Shape {
+            continue;
+        }
+        let m = fs_match(&s, &[q], &mut none);
+        let mf = fs_match(&s, &[far], &mut none);
+        if slipped.is_none() && m.why == FsReason::Slip {
+            check!(m.d1 > cap && m.d1 <= m.thr && m.cap == cap);
+            check!(mf.fired == Some(0) && mf.cap == mf.thr);
+            slipped = Some((k, m.d1));
+        }
+        if fired.is_none() && m.fired == Some(0) {
+            check!(m.d1 <= cap && mf.fired == Some(0));
+            fired = Some((k, m.d1));
+        }
+    }
+    eprintln!("  question: Slip at {slipped:?}, fired at {fired:?} (cap {cap})");
+    check!(slipped == QUESTION_SLIP && fired == QUESTION_FIRED);
+}
+const SLIP_CAPS: [(i32, i32, usize, i32, bool, u8); 5] = [
+    (70, 66, 738, 55, false, FS_OPEN),
+    (86, 104, 1536, 86, false, FS_OPEN),
+    (87, 83, 1130, 72, false, FS_CLOSED),
+    (70, 43, 846, 35, true, FS_OPEN),
+    (77, 83, 1125, 72, false, FS_OPEN),
+];
+const QUESTION_SLIP: Option<(u32, i32)> = Some((2, 60));
+const QUESTION_FIRED: Option<(u32, i32)> = Some((0, 15));
+
+fn closure_filter() {
+    // A C is never compared with a circle, nor a circle with a C: each is the other's closure class.
+    let circle = rec("circle", 101);
+    let c = rec("C", 97);
+    check!(circle.closure == FS_CLOSED && c.closure == FS_OPEN);
+    let d = Draw::default();
+    let (ic, io) = (ideal("C", &d), ideal("circle", &d));
+    check!(fs_closure_of(&ic) == FS_OPEN && fs_closure_of(&io) == FS_CLOSED);
+    let mc = fs_match(&ic, &[circle], &mut none);
+    let mo = fs_match(&io, &[c], &mut none);
+    // (the distances the matcher no longer measures, for the record)
+    eprintln!("  C against the circle: D {} (thr {}); circle against the C: D {} (thr {})", fs_gesture_distance(&circle, &ic), circle.thr, fs_gesture_distance(&c, &io), c.thr);
+    check!(mc.best == -1 && mc.fired.is_none() && mc.why == FsReason::NoMatch);
+    check!(mo.best == -1 && mo.fired.is_none() && mo.why == FsReason::NoMatch);
+    check!(fs_record_separation(&c, &[circle]) == FsSeparation::Clear);
+    check!(fs_record_separation(&circle, &[c]) == FsSeparation::Clear);
+    // the rule
+    for g in [FS_OPEN, FS_CLOSED, FS_MIXED] {
+        check!(fs_closure_meets(FS_NEAR, g));
+    }
+    for cand in [FS_OPEN, FS_CLOSED, FS_NEAR] {
+        check!(fs_closure_meets(cand, FS_MIXED));
+    }
+    check!(!fs_closure_meets(FS_OPEN, FS_CLOSED) && !fs_closure_meets(FS_CLOSED, FS_OPEN));
+    check!(fs_closure_meets(FS_OPEN, FS_OPEN) && fs_closure_meets(FS_CLOSED, FS_CLOSED));
+    // The band: the ends a seventh of the diagonal apart are closed, a fifth near, more open. A
+    // square drawn with a gap at its corner (the diagonal 255 x 1.414, so a seventh is 51.5 and a
+    // fifth 72.1 in sample units).
+    let mut classes = Vec::new();
+    for gap in [0, 51, 52, 72, 73, 80] {
+        let pts = [FsPt { x: gap, y: 0 }, FsPt { x: 255, y: 0 }, FsPt { x: 255, y: 255 }, FsPt { x: 0, y: 255 }, FsPt { x: 0, y: 0 }];
+        let mut s = FsSample::default();
+        fs_sample_of(&pts, &mut s);
+        classes.push((gap, fs_closure_of(&s)));
+    }
+    eprintln!("  square with a gap: {classes:?}");
+    check!(classes == SQUARE_GAPS);
+    // a gesture whose recordings differ is mixed
+    let mut g = FsGesture::default();
+    fs_prepare(&mut g, &[circle.samples[0], c.samples[0]]);
+    check!(g.closure == FS_MIXED);
+}
+const SQUARE_GAPS: [(i32, u8); 6] = [(0, FS_CLOSED), (51, FS_CLOSED), (52, FS_NEAR), (72, FS_NEAR), (73, FS_OPEN), (80, FS_OPEN)];
+
+/// The bank check as it refused before issue #534, against 10 recordings of each shape (section 5's
+/// results): the one-turn shapes are in reach of a slip in every recording; N, Z and the circle in
+/// none. Each recording also holds the format 1 equivalence with its slip distance. Slow in the
+/// debug run:
 ///   cargo test --release --test test_fingershape -- --ignored bank_acceptance
 #[test]
 #[ignore]
 fn bank_acceptance() {
     let mut table = Vec::new();
     for name in ["V", "caret", "lt", "gt", "check", "L", "U", "C", "seven", "N", "Z", "S", "circle", "zigzag", "alpha", "square", "two", "spiral", "triangle", "M", "W", "e", "question", "star"] {
-        let pass = (0..10u32).filter(|s| fs_record_bank(&rec(name, 900 + 37 * s), &mut none).is_ok()).count();
+        let mut pass = 0;
+        for k in 0..10u32 {
+            let g = rec(name, 900 + 37 * k);
+            let ok = fs_bank_hit(&g, g.thr, &mut none).is_none();
+            // the format 1 equivalence (slip_distance), on every recording
+            check!((fs_slip_distance(&g, &mut none).0 > g.thr + FS_BANK_PAD) == ok);
+            pass += ok as usize;
+        }
         table.push((name, pass));
     }
     eprintln!("passes of 10: {table:?}");
@@ -985,12 +1271,10 @@ const BANK_ACCEPTANCE: [(&str, usize); 24] = [
     ("question", 0),
     ("star", 5),
 ];
-const C_UNPADDED: u32 = 6;
-const BANK_HITS: [Option<usize>; 12] =
-    [Some(761), Some(771), Some(42), Some(587), Some(669), Some(208), Some(1574), Some(1614), None, None, None, None];
 
 fn record_consistent() {
-    // A later sample within 60 per mille of an earlier one is kept; 65 is "not like the first one".
+    // A later sample within FS_CONSIST_MAX (75 since issue #534) of every earlier one is kept.
+    check!(FS_CONSIST_MAX == 75);
     let z0 = ideal("Z", &Draw::default());
     let near = Draw { size_mm: 70, rot: 5, aspect: 92, shift: 16, ms: 641, jitter: 8, wobble: 32, cx: 988, cy: 1351, seed: 22, ..Draw::default() };
     let far = Draw { size_mm: 84, rot: -6, aspect: 91, shift: 47, ms: 670, jitter: 3, wobble: 21, cx: 838, cy: 1292, seed: 11, ..Draw::default() };
@@ -1000,23 +1284,33 @@ fn record_consistent() {
     check!(fs_distance(&z0, &a) == 56);
     check!(fs_distance(&z0, &b) == 65);
     check!(fs_record_consistent(&a, &[z0]).is_ok());
-    check!(fs_record_consistent(&b, &[z0]) == Err(FsReason::Inconsistent));
-    // 60 itself is in, 61 out: Z drawn narrower and wider, at exactly 60 and 61 from the first
-    let c = ideal("Z", &Draw { aspect: CONSIST_EDGE.0, ..Draw::default() });
-    let c2 = ideal("Z", &Draw { aspect: CONSIST_EDGE.1, ..Draw::default() });
-    eprintln!("  Z stretched {}%: {}, {}%: {}", CONSIST_EDGE.0, fs_distance(&z0, &c), CONSIST_EDGE.1, fs_distance(&z0, &c2));
-    check!(fs_distance(&z0, &c) == 60 && fs_record_consistent(&c, &[z0]).is_ok());
-    check!(fs_distance(&z0, &c2) == 61 && fs_record_consistent(&c2, &[z0]) == Err(FsReason::Inconsistent));
-    // Being near sample 2 cannot rescue sample 3 when it is too far from sample 1.
-    // Test both orders so consistency cannot depend on which earlier sample is checked first.
+    // (65 was "not like the first one" at the old limit of 60)
+    check!(fs_record_consistent(&b, &[z0]).is_ok());
+    // The edges: Z drawn narrower and wider, at 75 and just past it from the first
+    let mut edges = Vec::new();
+    for aspect in [72, 73, 74, 128, 130, 131, 132] {
+        let c = ideal("Z", &Draw { aspect, ..Draw::default() });
+        let d = fs_distance(&z0, &c);
+        check!(fs_record_consistent(&c, &[z0]).is_ok() == (d <= FS_CONSIST_MAX));
+        edges.push((aspect, d));
+    }
+    eprintln!("  Z stretched: {edges:?}");
+    check!(edges == CONSIST_EDGES);
+    // Being near sample 2 cannot rescue sample 3 when it is too far from sample 1. Test both
+    // orders so consistency cannot depend on which earlier sample is checked first.
+    let c = ideal("Z", &Draw { aspect: CONSIST_EDGES[1].0, ..Draw::default() });
     let c3 = ideal("Z", &Draw { aspect: CONSIST_FAR, ..Draw::default() });
-    eprintln!("  Z at {CONSIST_FAR}%: {} from the first, {} from the 80% one", fs_distance(&z0, &c3), fs_distance(&c, &c3));
+    eprintln!("  Z at {CONSIST_FAR}%: {} from the first, {} from the {}% one", fs_distance(&z0, &c3), fs_distance(&c, &c3), CONSIST_EDGES[1].0);
     check!(fs_distance(&z0, &c3) > FS_CONSIST_MAX && fs_distance(&c, &c3) <= FS_CONSIST_MAX);
     check!(fs_record_consistent(&c3, &[z0]) == Err(FsReason::Inconsistent));
     check!(fs_record_consistent(&c3, &[z0, c]) == Err(FsReason::Inconsistent));
     check!(fs_record_consistent(&c3, &[c, z0]) == Err(FsReason::Inconsistent));
     check!(fs_record_consistent(&b, &[]).is_ok());
 }
+/// Z drawn at these aspects (%), and its distance from the upright Z: 75 is kept, 76 and more not.
+const CONSIST_EDGES: [(i32, i32); 7] = [(72, 78), (73, 75), (74, 70), (128, 69), (130, 72), (131, 74), (132, 76)];
+/// ...and one this narrow is past 75 from the upright Z but within 75 of the 73% one.
+const CONSIST_FAR: i32 = 60;
 
 fn record_separation() {
     let z_undo = rec("Z", 101);
@@ -1027,24 +1321,24 @@ fn record_separation() {
     let e = rec("e", 106);
     // the same shape for another action: "That is the shape for Undo. Use moves it here."
     check!(fs_record_separation(&z_redo, &[n, z_undo]) == FsSeparation::SameAs(1));
-    // an e is near a circle as a cloud (a loop with a bar): within the circle's own threshold
+    // An e is near a circle as a cloud (a loop with a bar), within the circle's own threshold, and
+    // was refused as the circle's shape. It is open and the circle closed: the matcher never
+    // compares one with the other's draws, so separation leaves them apart (issue #534).
     let sep = fs_record_separation(&e, &[n, s, circle]);
-    eprintln!("  e against circle: {sep:?}, D {} thr {}", fs_gesture_distance(&circle, &e.samples[0]), circle.thr);
-    check!(sep == FsSeparation::SameAs(2));
-    // near enough to be confused: an alpha after an N (d over T_N, under max(T_N, T_alpha) + 20)
+    eprintln!("  e against circle: {sep:?}, D {} thr {}, closure {} and {}", fs_gesture_distance(&circle, &e.samples[0]), circle.thr, e.closure, circle.closure);
+    check!(fs_shape_distance(&e, &circle) <= circle.thr);
+    check!(e.closure == FS_OPEN && circle.closure == FS_CLOSED && sep == FsSeparation::Clear);
+    // An alpha after an N, 109 apart with thresholds 95 and 81: too close under the old pad of 20,
+    // clear now (near is d < max(T_h, T_new)).
     let n2 = rec("N", 200);
     let alpha = rec("alpha", 204);
     let d = fs_shape_distance(&alpha, &n2);
     eprintln!("  alpha against N: D {d}, T_N {}, T_alpha {}", n2.thr, alpha.thr);
-    check!(fs_record_separation(&alpha, &[s, n2]) == FsSeparation::TooClose(1));
-    check!(d > n2.thr && d < n2.thr.max(alpha.thr) + FS_SEPARATE_PAD);
     check!((d, n2.thr, alpha.thr) == ALPHA_N);
+    check!(fs_record_separation(&alpha, &[s, n2]) == FsSeparation::Clear);
     // The distance is taken both ways (each shape's samples turned against the other's), so it
-    // is symmetric, and so is "too close": N after alpha is refused just as alpha after N. (One way
-    // only, N after alpha was Clear.)
+    // is symmetric, and so is the verdict, and it is no more than either one-way measure.
     check!(fs_shape_distance(&n2, &alpha) == d);
-    check!(fs_record_separation(&n2, &[alpha]) == FsSeparation::TooClose(0));
-    // and it is no more than either one-way measure
     let mut one_way = 1000;
     for i in 0..3 {
         one_way = one_way.min(fs_gesture_distance(&n2, &alpha.samples[i]));
@@ -1068,27 +1362,36 @@ fn record_separation() {
     check!(asym == 0);
     // A shape too close to one action is never saved by being another's: a Z for Redo that is
     // Undo's shape and too close to a third action's is refused, naming the third, whichever is
-    // listed first. (A zigzag is near a Z as a cloud: the first recording of one that is too close
-    // to this Z without being its shape stands in for the third action.)
-    let z_new = rec("Z", 102);
+    // listed first. (Too close is within the new shape's threshold and past the other's, so the
+    // new Z is one with a wide threshold, 90; the first recording of another shape that is too
+    // close to it stands in for the third action.)
+    let z_new = rec("Z", 201);
+    let z_undo = rec("Z", ZIGZAG_UNDO);
+    check!(z_new.thr == 90);
     let mut too_close = None;
-    for seed in 0..40u32 {
-        let h = rec("zigzag", 300 + seed);
-        let dh = fs_shape_distance(&z_new, &h);
-        if dh > h.thr && dh < h.thr.max(z_new.thr) + FS_SEPARATE_PAD {
-            too_close = Some((seed, h));
-            break;
+    'search: for seed in 0..40u32 {
+        for name in TOO_CLOSE_NAMES {
+            let h = rec(name, 300 + seed);
+            let dh = fs_shape_distance(&z_new, &h);
+            if dh > h.thr && dh < h.thr.max(z_new.thr) {
+                too_close = Some((seed, name, h));
+                break 'search;
+            }
         }
     }
-    check!(too_close.map(|t| t.0) == Some(ZIGZAG_SEED));
+    eprintln!("  a shape too close to the Z: {:?}", too_close.map(|t| (300 + t.0, t.1)));
+    check!(too_close.map(|t| (t.0, t.1)) == TOO_CLOSE);
+    let too_close = too_close.map(|t| (t.0, t.2));
     if let Some((seed, h)) = too_close {
-        eprintln!("  a zigzag (seed {}) too close to the Z: D {} T {}", 300 + seed, fs_shape_distance(&z_new, &h), h.thr);
+        eprintln!("  that shape (seed {}): D {} T {} and {}; the Undo Z: D {} T {}", 300 + seed, fs_shape_distance(&z_new, &h), h.thr, z_new.thr, fs_shape_distance(&z_new, &z_undo), z_undo.thr);
         check!(fs_record_separation(&z_new, &[z_undo]) == FsSeparation::SameAs(0));
         check!(fs_record_separation(&z_new, &[h]) == FsSeparation::TooClose(0));
         check!(fs_record_separation(&z_new, &[z_undo, h]) == FsSeparation::TooClose(1));
         check!(fs_record_separation(&z_new, &[h, z_undo]) == FsSeparation::TooClose(0));
     }
     // The shape of two actions at once: moving it would leave it the other's, so too close.
+    let z_new = rec("Z", 102);
+    let z_undo = rec("Z", 101);
     let z_third = rec("Z", 103);
     check!(fs_shape_distance(&z_new, &z_third) <= z_third.thr);
     check!(matches!(fs_record_separation(&z_new, &[z_undo, z_third]), FsSeparation::TooClose(_)));
@@ -1099,6 +1402,10 @@ fn record_separation() {
     check!(fs_record_room(31).is_ok());
     check!(fs_record_room(32) == Err(FsReason::Full));
 }
+const ALPHA_N: (i32, i32, i32) = (109, 95, 81);
+const TOO_CLOSE_NAMES: [&str; 6] = ["zigzag", "N", "two", "S", "W", "M"];
+const TOO_CLOSE: Option<(u32, &str)> = Some((10, "two"));
+const ZIGZAG_UNDO: u32 = 101;
 
 // ---- the gestures.ini value (section 8) ----
 
@@ -1106,35 +1413,105 @@ fn record_separation() {
 const DESIGN_Z: &str = "1607180331034c00660581079b0ab609d00cea04ec17d829cb3fba53a66592777c86689855ab44bf34d41ee312f62cf447f362f57cf995ffb0fdc7fae0fbedf7";
 
 fn codec() {
+    // Format 1: a shape no slip comes near (slip over T_g + 10, or not known).
     let g = rec("Z", 5);
+    check!(g.slip == FS_SLIP_FAR && fs_format_of(&g) == FS_FORMAT);
     let mut buf = [0u8; FS_VALUE_MAX];
-    let mut v = fs_encode(&g.samples[..3], &mut buf).unwrap().to_string();
-    check!(v.len() == 3 + 3 * 129 && v.len() == FS_VALUE_MAX);
+    let mut v = fs_encode(&g, &mut buf).unwrap().to_string();
+    check!(v.len() == 3 + 3 * 129 && v.len() + 4 == FS_VALUE_MAX);
     check!(v.starts_with("1,3,"));
     let mut out = [FsSample::default(); 3];
-    check!(fs_decode(&v, &mut out) == Ok(3));
+    check!(fs_decode(&v, &mut out) == Ok((3, FS_SLIP_FAR)));
     check!(out == g.samples);
-    // only what the reader takes back is written: 2 or 3 samples, none degenerate
+    // byte for byte what the format 1 writer before issue #534 wrote: "1,N" and the hex samples
+    let mut old = String::from("1,3");
+    for smp in &g.samples {
+        old.push(',');
+        for b in smp.xy {
+            old.push_str(&format!("{b:02x}"));
+        }
+    }
+    check!(v == old);
+    // Only what the reader takes back is written: 2 or 3 samples, none degenerate, a slip in range.
     let flat = FsSample::default();
-    check!(fs_encode(&[], &mut buf) == Err(FsCodec::Malformed));
-    check!(fs_encode(&g.samples[..1], &mut buf) == Err(FsCodec::Malformed));
-    check!(fs_encode(&[g.samples[0], flat], &mut buf) == Err(FsCodec::Malformed));
-    check!(fs_encode(&[flat, flat, flat], &mut buf) == Err(FsCodec::Malformed));
-    let four = [g.samples[0], g.samples[1], g.samples[2], g.samples[0]];
-    check!(fs_encode(&four, &mut buf) == Err(FsCodec::Malformed));
+    let prep = |ss: &[FsSample]| {
+        let mut x = FsGesture::default();
+        fs_prepare(&mut x, ss);
+        x
+    };
+    check!(fs_encode(&prep(&[]), &mut buf) == Err(FsCodec::Malformed));
+    check!(fs_encode(&prep(&g.samples[..1]), &mut buf) == Err(FsCodec::Malformed));
+    check!(fs_encode(&prep(&[g.samples[0], flat]), &mut buf) == Err(FsCodec::Malformed));
+    check!(fs_encode(&prep(&[flat, flat, flat]), &mut buf) == Err(FsCodec::Malformed));
+    let mut bad_n = g;
+    bad_n.n = 4;
+    check!(fs_encode(&bad_n, &mut buf) == Err(FsCodec::Malformed));
+    for slip in [-1, FS_SLIP_FAR + 1] {
+        let mut x = g;
+        x.slip = slip;
+        check!(fs_encode(&x, &mut buf) == Err(FsCodec::Malformed));
+    }
     // a decoded shape is the very shape: it matches with the same score
     let mut g2 = FsGesture::default();
     fs_prepare(&mut g2, &out);
-    check!(g2.spread == g.spread && g2.thr == g.thr && g2.ratio == g.ratio);
+    check!(g2.spread == g.spread && g2.thr == g.thr && g2.ratio == g.ratio && g2.turn == g.turn && g2.closure == g.closure);
     // case
-    check!(fs_decode(&v.to_ascii_uppercase(), &mut out) == Ok(3));
+    check!(fs_decode(&v.to_ascii_uppercase(), &mut out) == Ok((3, FS_SLIP_FAR)));
     check!(out == g.samples);
     // two samples
-    v = fs_encode(&g.samples[..2], &mut buf).unwrap().to_string();
+    v = fs_encode(&prep(&g.samples[..2]), &mut buf).unwrap().to_string();
     check!(v.len() == 3 + 2 * 129);
-    check!(fs_decode(&v, &mut out) == Ok(2));
+    check!(fs_decode(&v, &mut out) == Ok((2, FS_SLIP_FAR)));
     check!(out[..2] == g.samples[..2]);
     let h0 = v.split(',').nth(2).unwrap().to_string();
+    // Format 2: a shape a slip comes within T_g + 10 of carries its slip distance.
+    let mut vg = rec("V", 90);
+    vg.slip = 30;
+    check!(fs_format_of(&vg) == FS_FORMAT_SLIP);
+    let v2 = fs_encode(&vg, &mut buf).unwrap().to_string();
+    check!(v2.starts_with("2,3,30,") && v2.len() == 3 + 3 + 3 * 129);
+    check!(fs_decode(&v2, &mut out) == Ok((3, 30)));
+    check!(out == vg.samples);
+    // a Z with slip 104 (T_g 85): format 1, byte for byte as before
+    let mut zg = rec("Z", 99);
+    zg.slip = 104;
+    check!(zg.thr == 85 && fs_format_of(&zg) == FS_FORMAT);
+    let v1 = fs_encode(&zg, &mut buf).unwrap().to_string();
+    check!(v1.starts_with("1,3,") && fs_decode(&v1, &mut out) == Ok((3, FS_SLIP_FAR)));
+    // at the edge: slip T_g + 10 is format 2, T_g + 11 format 1
+    zg.slip = zg.thr + FS_BANK_PAD;
+    check!(fs_encode(&zg, &mut buf).unwrap().starts_with("2,3,95,"));
+    zg.slip = zg.thr + FS_BANK_PAD + 1;
+    check!(fs_encode(&zg, &mut buf).unwrap().starts_with("1,3,"));
+    // the longest value: three digits of slip
+    let mut big = vg;
+    big.thr = FS_T_MAX;
+    big.slip = 100;
+    check!(fs_encode(&big, &mut buf).unwrap().len() == FS_VALUE_MAX);
+    big.slip = 0;
+    check!(fs_encode(&big, &mut buf).unwrap().starts_with("2,3,0,"));
+    // SLIP is 1-3 digits, at most 106
+    for (field, want) in [
+        ("0", Ok((2, 0))),
+        ("106", Ok((2, FS_SLIP_FAR))),
+        ("030", Ok((2, 30))),
+        ("107", Err(FsCodec::Malformed)),
+        ("-1", Err(FsCodec::Malformed)),
+        ("", Err(FsCodec::Malformed)),
+        ("1000", Err(FsCodec::Malformed)),
+        ("3a", Err(FsCodec::Malformed)),
+        (" 3", Err(FsCodec::Malformed)),
+    ] {
+        let line = format!("2,2,{field},{h0},{h0}");
+        let got = fs_decode(&line, &mut out);
+        if got != want {
+            eprintln!("  SLIP {field:?}: {got:?}");
+        }
+        check!(got == want);
+    }
+    // a format 2 value missing its slip field, or with one sample too many
+    check!(fs_decode(&format!("2,2,{h0},{h0}"), &mut out) == Err(FsCodec::Malformed));
+    check!(fs_decode(&format!("2,2,30,{h0},{h0},{h0}"), &mut out) == Err(FsCodec::Malformed));
     // malformed: count, hex, length, extra or missing fields, a degenerate sample
     for bad in [
         format!("1,1,{h0}"),
@@ -1147,20 +1524,66 @@ fn codec() {
         format!("1,2,{h0}, {}", &h0[1..]),
         format!("0,2,{h0},{h0}"),
         format!("x,2,{h0},{h0}"),
+        // (a format 1 value with a slip field reads as a sample of 2 hex digits)
+        format!("1,2,30,{h0},{h0}"),
         String::new(),
         "1".into(),
+        "2".into(),
     ] {
         check!(fs_decode(&bad, &mut out) == Err(FsCodec::Malformed));
     }
     // another format: carried
-    check!(fs_decode("2,whatever,the,newer,one,writes", &mut out) == Err(FsCodec::Newer));
+    check!(fs_decode("3,whatever,the,newer,one,writes", &mut out) == Err(FsCodec::Newer));
     check!(fs_decode("17", &mut out) == Err(FsCodec::Newer));
     // the design's example decodes and is a Z to our Z gesture
     let d = format!("1,2,{DESIGN_Z},{DESIGN_Z}");
-    check!(fs_decode(&d, &mut out) == Ok(2));
+    check!(fs_decode(&d, &mut out) == Ok((2, FS_SLIP_FAR)));
     check!(fs_gesture_distance(&g, &out[0]) == 30);
     check!(fs_match(&out[0], &[g], &mut none).fired == Some(0));
 }
+
+/// Format 1 lines (every shape recorded before issue #534) fire as they did: with the slip not
+/// known the cap is T_g, so for a shape that is not one turn the matcher is the old one (the
+/// threshold, the margin, the ratio guard and the open single-turn guard) apart from the closure
+/// classes, which only ever take a fire away. The old decision is rebuilt here from its parts.
+fn format1_fires_as_before() {
+    let mut r = Rng::new(820);
+    let (mut same, mut filtered, mut fired) = (0, 0, 0);
+    for (k, name) in ["Z", "N", "S", "circle", "alpha", "M", "W", "e", "square", "triangle"].iter().enumerate() {
+        let g = rec(name, 800 + k as u32);
+        check!(g.slip == FS_SLIP_FAR && g.turn == 0 && fs_cap(&g) == g.thr);
+        for j in 0..60u32 {
+            let dv = vary_use(&mut r, j);
+            // its own shape, and the other shapes and slips around it
+            let fr = match j % 3 {
+                0 => shape_frames(name, &dv),
+                1 => shape_frames(SHAPES[j as usize % SHAPES.len()], &dv),
+                _ => frames_of(&place(&slip_path(SLIPS[j as usize % SLIPS.len()], &mut r), false, &dv), &dv),
+            };
+            let mut s = FsSample::default();
+            if capture(&fr, 1000, FsMode::Runtime, &mut s) != FsLift::Shape {
+                continue;
+            }
+            let m = fs_match(&s, &[g], &mut none);
+            let d1 = fs_gesture_distance(&g, &s).min(FS_FAR + 1);
+            let mut old = fs_decide(d1, g.thr, FS_FAR + 1, fs_ratio(&s), g.ratio);
+            if old == FsReason::None && fs_open_single_turn(&s) {
+                old = FsReason::Structure;
+            }
+            if fs_closure_meets(fs_closure_of(&s), g.closure) {
+                check!(m.why == old && m.d1 == d1 && m.cap == g.thr);
+                same += 1;
+                fired += (old == FsReason::None) as i32;
+            } else {
+                check!(m.fired.is_none() && m.best == -1);
+                filtered += 1;
+            }
+        }
+    }
+    eprintln!("  format 1: {same} draws decided as before ({fired} fired), {filtered} of the other closure class not compared");
+    check!((same, fired, filtered) == FORMAT1_DRAWS);
+}
+const FORMAT1_DRAWS: (i32, i32, i32) = (413, 196, 110);
 
 /// A noisy returning hairpin used to match S as an unordered cloud. Its endpoint gap and
 /// one-way signed turns must keep it out even when its cloud distance is within the S threshold.
@@ -1190,27 +1613,24 @@ struct Corpus {
     slips: Vec<(&'static str, u32, u32)>,
 }
 
-/// The shapes the corpus records, in the order a user would: each is kept when separation and the
-/// full slip bank accept it, as the record card does.
+/// The shapes the corpus records, in the order a user would: each is kept when separation accepts
+/// it, with its slip distance, as the record card does since issue #534.
 const CORPUS_SHAPES: [&str; 12] = ["N", "Z", "S", "circle", "alpha", "two", "M", "e", "triangle", "W", "spiral", "square"];
 
 /// Records the corpus shapes, then draws `per_shape` use-like and recording-like tries of each
 /// kept shape and `per_kind` slips of each kind against them.
 fn corpus_run(per_shape: u32, per_kind: u32, quiet: bool) -> Corpus {
-    corpus_run_padded(per_shape, per_kind, quiet, FS_BANK_PAD)
-}
-
-fn corpus_run_padded(per_shape: u32, per_kind: u32, quiet: bool, pad: i32) -> Corpus {
     let mut kept: Vec<(&'static str, FsGesture)> = Vec::new();
     for (k, name) in CORPUS_SHAPES.iter().enumerate() {
-        let g = rec(name, 200 + k as u32);
+        let mut g = rec(name, 200 + k as u32);
         let others: Vec<FsGesture> = kept.iter().map(|k| k.1).collect();
         let sep = fs_record_separation(&g, &others);
-        let bank = fs_bank_hit(&g, g.thr + pad - FS_BANK_PAD, &mut none);
+        let (slip, path) = fs_slip_distance(&g, &mut none);
+        g.slip = slip;
         if !quiet {
-            eprintln!("  record {name}: thr {} sep {sep:?} bank {bank:?}", g.thr);
+            eprintln!("  record {name}: thr {} sep {sep:?} slip {slip} (path {}) cap {}", g.thr, path as i64, fs_cap(&g));
         }
-        if sep == FsSeparation::Clear && bank.is_none() {
+        if sep == FsSeparation::Clear {
             kept.push((name, g));
         }
     }
@@ -1304,10 +1724,9 @@ fn corpus() {
     corpus_accept_gates(&c);
     // (300 slips of a kind cannot hold a rate per 1000: corpus_full holds the slip gates)
 }
-// (N is refused: a hairpin reaches it within T + 10; the 2, e, spiral and square are another
-// kept shape's or too close to one)
-const CORPUS_KEPT: [&str; 7] = ["Z", "S", "circle", "alpha", "M", "triangle", "W"];
-const CORPUS_ACCEPT: (u32, u32, u32) = (132, 140, 140);
+// (the 2, the spiral and the square are another kept shape's: the Z's, the e's and the circle's)
+const CORPUS_KEPT: [&str; 9] = ["N", "Z", "S", "circle", "alpha", "M", "e", "triangle", "W"];
+const CORPUS_ACCEPT: (u32, u32, u32) = (170, 180, 180);
 const CORPUS_SLIPS: [(&str, u32, u32); 7] =
     [("swipe", 91, 0), ("thumbarc", 126, 0), ("slide", 240, 0), ("hairpin", 289, 0), ("drift", 160, 0), ("scrub", 9, 0), ("scribble", 277, 1)];
 
@@ -1333,9 +1752,9 @@ fn corpus_full() {
 const CORPUS_FULL_SLIPS: [(&str, u32, u32); 7] = [
     ("swipe", 3256, 0),
     ("thumbarc", 5951, 0),
-    ("slide", 9444, 2),
-    ("hairpin", 11651, 0),
-    ("drift", 6829, 1),
+    ("slide", 9444, 0),
+    ("hairpin", 11651, 2),
+    ("drift", 6829, 0),
     ("scrub", 183, 0),
     ("scribble", 11223, 59),
 ];
@@ -1379,8 +1798,8 @@ fn bench() {
     }
     let t = std::time::Instant::now();
     let g = rec("N", 5);
-    let _ = std::hint::black_box(fs_record_bank(&g, &mut none));
-    eprintln!("  full slip bank for N: {:?}", t.elapsed());
+    let _ = std::hint::black_box(fs_slip_distance(&g, &mut none));
+    eprintln!("  slip distance walk for N: {:?}", t.elapsed());
 }
 
 /// The design's ceiling (10.1): 2.5 ms on the host for 32 shapes x 3 samples, in an optimized
@@ -1438,24 +1857,16 @@ fn test_fingershape() {
     run!(structure_guard);
     run!(near_closed_hairpin_is_not_an_s);
     run!(pump);
-    run!(record_first);
-    run!(record_bank);
+    run!(one_turn_class);
+    run!(slip_distance);
+    run!(match_one_turn);
+    run!(match_slip_cap);
+    run!(closure_filter);
     run!(record_consistent);
     run!(record_separation);
     run!(codec);
+    run!(format1_fires_as_before);
     run!(corpus);
     run!(bench);
-    done();
-}
-
-/// Compare the reviewed pad choices on the same deterministic full corpus.
-#[test]
-#[ignore]
-fn corpus_pad_study() {
-    for pad in [0, 10] {
-        let c = corpus_run_padded(700, 12_000, true, pad);
-        eprintln!("PAD {pad}: kept {:?}; use {}/{}; recording {}/{}; wrong {}; slips {:?}",
-            c.kept, c.ok_use, c.tries, c.ok_rec, c.tries, c.wrong, c.slips);
-    }
     done();
 }
