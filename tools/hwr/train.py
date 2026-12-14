@@ -4,7 +4,7 @@
     train.py --data DIR --run NAME --resume [--steps 20000]   go on from last.pt (a longer run too)
     train.py --data DIR --run NAME --init OTHER               start from another run's best weights
 
-Every --eval-every steps the averaged weights (--ema) are measured by CTC's best path on:
+Every --eval-every steps (500) the averaged weights (--ema) are measured by CTC's best path on:
 
     fonts_seen   the training fonts, held-out text                      how well it fits
     fonts_held   the held-out fonts, held-out text                      a guard
@@ -136,7 +136,7 @@ def options():
     g.add_argument("--ortho", type=int, default=1, help="1: orthogonal recurrent weights at the start")
     g.add_argument("--torch-init", action="store_true", help="PyTorch's own start (the first runs')")
     g = ap.add_argument_group("evaluation")
-    g.add_argument("--eval-every", "--report", dest="eval_every", type=int, default=250)
+    g.add_argument("--eval-every", "--report", dest="eval_every", type=int, default=500)
     g.add_argument("--test", type=int, default=2000, help="units in each test set")
     g.add_argument("--val", type=int, default=2000, help="units in each validation set")
     g.add_argument("--select", default="auto", help="the set best.pt is chosen on: auto, uji_val, unipen_val, ...")

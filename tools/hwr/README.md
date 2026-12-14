@@ -61,10 +61,11 @@ rows (T, 4)
   -> linear to 96 outputs, log-softmax                                           output 0 is the blank
 ```
 
-Training: CTC loss, AdamW, one-cycle learning rate to 0.003, gradient norm held to 5, dropout 0.1
-between LSTM layers, batches of 256 units of like length. CTC emits only blanks for about the first
-1,000 steps, then the error falls fast. `--warm N` grows the longest unit from 6 characters to 48
-over the first N steps; in the one run that used it, it did not shorten that start.
+Training (the section "Training" below has every setting): CTC loss, AdamW, batches of 256 units of
+like length, dropout 0.1 between LSTM layers. The first runs used a one-cycle learning rate to 0.003
+and PyTorch's own starting weights; CTC emitted only blanks for about the first 1,000 steps, then
+the error fell fast. `--warm N` grows the longest unit from 6 characters to 48 over the first N
+steps; in the one run that used it, it did not shorten that start.
 
 ## The package and `model.bin`
 
@@ -121,7 +122,9 @@ Only data the project may train on and ship the result of, commercial use includ
 - **Real characters** (`uji.py`): the UJI Pen Characters set, version 2, under CC BY 4.0: 11,640
   characters written one at a time by 60 people, as pen paths with a baseline. A writer's
   characters set side by side make unjoined words in a real hand. The set's own 20 test writers
-  are a test set here; its 40 training writers can be mixed into training (`train.py --real`).
+  are a test set here. Six of its 40 training writers (`uji.VAL_WRITERS`, from both of the set's
+  sites) are a validation set; the other 34 can be mixed into training (`train.py --mix`). Runs a1
+  and a2 came before this split and trained on all 40.
   Credit: F. Prat, M. J. Castro, D. Llorens, A. Marzal and J. M. Vilar, UJI Pen Characters
   (Version 2), UCI Machine Learning Repository, 2008, https://doi.org/10.24432/C5FG8S.
 - **Donated handwriting** under CC0, when there is some: `prompts.py` makes the sheets a writer
@@ -158,8 +161,9 @@ VIRTUAL_ENV=~/Library/Caches/grimoire-hwr-venv uv pip install -r tools/hwr/requi
 PY=~/Library/Caches/grimoire-hwr-venv/bin/python
 cd tools/hwr
 $PY fetch_data.py --data DATA                       # fonts, books and the UJI set, about 22 MB
-$PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes
-$PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/; add --real 0.3 for run a2's mix
+$PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes (--aug 1: bent)
+$PY cost.py --hidden 128 --layers 3                 # what a size costs on the device
+$PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/; "Training" has the settings
 $PY evaluate.py --data DATA --run a1 --show 20
 $PY uji.py --data DATA --run a1 --show 20           # words in real, separately written characters
 $PY export.py --data DATA --run a1 --out DATA/packages/org.grimoire.hwr.en
@@ -203,7 +207,9 @@ either all in the test set or all in the training set, never split.
 |---|---|
 | `features.py` | feature spec v1, the reference |
 | `fonts.py`, `text.py`, `synth.py` | glyph paths, the text to write, the synthetic hand |
-| `data.py`, `model.py`, `train.py`, `evaluate.py` | batches, the network, training, measuring |
+| `data.py`, `model.py`, `train.py`, `evaluate.py` | sources and batches, the network, training, measuring |
+| `augment.py` | bending any source's ink the way real pens and hands differ |
+| `cost.py` | parameters and multiply-adds per written character for any sizes |
 | `export.py` | `model.bin` writer and reader, the reference forward pass, the fixture |
 | `uji.py` | words from a public set of real, separately written characters |
 | `pages.py`, `prompts.py`, `collect.py` | page files to ink, the sheets, labeled real ink |
