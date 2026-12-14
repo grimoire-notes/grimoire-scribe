@@ -2934,7 +2934,8 @@ fn list_page(nb: &mut NotebookInfo, at: i32, pid: u32) -> i32 {
 /// Pages. Index is the position in nb->page_ids.
 /// Writes an empty page at the notebook's page size (never over a page file already there: the
 /// next free id) + info. Its paper is store_new_page_paper(nb, paper): callers pass the paper of
-/// the page it follows (or replaces).
+/// the page it follows (or replaces). A custom layout's page is dated the day it is added
+/// (layoutstore.rs lyt_date_new_page, #527).
 pub fn store_add_page(nb: &mut NotebookInfo, at_index: i32, paper: PaperKind) -> i32 {
     if nb.page_ids.len() >= STORE_MAX_PAGES {
         return -1;
@@ -2949,6 +2950,7 @@ pub fn store_add_page(nb: &mut NotebookInfo, at_index: i32, paper: PaperKind) ->
     let paper = store_new_page_paper(nb, paper); // never another page's document picture
     let mut p = page_new(w, h, paper);
     p.nb.set_bytes(nb.id.as_bytes());
+    lyt_date_new_page(nb, &mut p, calendar_today()); // (a custom layout's page: its own date, #527)
     let rc = write_page_file(nb, pid, &p);
     drop(p);
     if rc != 0 {
@@ -3006,6 +3008,7 @@ pub fn store_add_pages(nb: &mut NotebookInfo, at_index: i32, n: i32, paper: Pape
     let paper = store_new_page_paper(nb, paper); // never another page's document picture
     let mut p = page_new(w, h, paper);
     p.nb.set_bytes(nb.id.as_bytes());
+    lyt_date_new_page(nb, &mut p, calendar_today()); // (a custom layout's pages: the day they were added, #527)
     let mut blank = Vec::new();
     if page_serialize(&p, &mut blank) != 0 {
         return -1;

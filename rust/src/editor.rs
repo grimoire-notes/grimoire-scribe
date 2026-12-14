@@ -289,6 +289,9 @@ struct LinkBoxes {
     /// the page's document links' exact areas, page px (the eye draws them dotted and unnumbered; no row of
     /// the bar stands for one of them: they fold into its "From the PDF" row)
     doc: Vec<Rect>,
+    /// a custom layout's tabs with no link of the user's over them (#527), page px: drawn as the document links are,
+    /// a place a link can go (a tab linked once is that link's box)
+    slots: Vec<Rect>,
     /// how many boxes the eye's last paint drew (the scripts' editor.eye_drawn: 0 when it painted none)
     drawn: usize,
     /// how many document-link boxes it drew (editor.eye_docs)
@@ -297,7 +300,7 @@ struct LinkBoxes {
 // (arrays derive Default only up to 32 elements: EditorState keeps its derive)
 impl Default for LinkBoxes {
     fn default() -> Self {
-        LinkBoxes { n: 0, link: [NavLink::default(); LB_MAX], area: [RECT_EMPTY; LB_MAX], entry: [0; LB_MAX], stale: true, doc: Vec::new(), drawn: 0, doc_drawn: 0,
+        LinkBoxes { n: 0, link: [NavLink::default(); LB_MAX], area: [RECT_EMPTY; LB_MAX], entry: [0; LB_MAX], stale: true, doc: Vec::new(), slots: Vec::new(), drawn: 0, doc_drawn: 0,
         }
     }
 }
@@ -836,6 +839,10 @@ pub struct EditorState {
     layout_prev: Canvas,
     layout_prev_k: u64,
     paper_lk: u64,
+    // Custom layout (#527): the open page's tabs as link slots, page px (lyt_slots; none on a page of a generated
+    // planner, whose tabs are document links), and what they were read for: the page's id and lyt_page_key.
+    slots: Vec<LytSlot>,
+    slots_key: (u32, u64),
 }
 
 // (The C's S, a->ed.)
@@ -4327,7 +4334,13 @@ fn shape_slider_follow(a: &mut App, h: Hit, x: f32) {
 /// The open page's link boxes, made again if anything changed since they were made (LinkBoxes).
 fn boxes_get(a: &mut App) {
     let dpi = a.dpi;
+    // (a custom layout's tabs: their own key, the page's layout and bindings, #527)
+    let was = ed_ref(a).slots_key;
+    slots_get(a);
     let s = ed(a);
+    if s.slots_key != was {
+        s.boxes.stale = true;
+    }
     if !s.boxes.stale {
         return;
     }
@@ -4355,6 +4368,7 @@ fn boxes_get(a: &mut App) {
     let mut numbers = [0u8; LB_MAX];
     linkbar_group(&s.nb, &links[..n], &areas[..n], dpi, &mut entries, &mut numbers,
     );
+    s.boxes.slots = s.slots.iter().map(|t| t.rect).filter(|r| !areas[..n].iter().any(|u| rect_overlaps(*u, *r))).collect();
     s.boxes.link = links;
     s.boxes.area = areas;
     s.boxes.entry = numbers;
@@ -4407,7 +4421,10 @@ fn draw_areas(a: &mut App, r: Rect) {
         let top=status_reserved(a);let (zoom,ox,oy)=peek_view(a.w,a.h-top,s.pgw,s.pgh,a.settings.landscape_fit||top>0);
         (links,areas,n,zoom,ox,oy-top as f32/zoom,docs)
     } else {
-        boxes_get(a);let s=ed_ref(a);(s.boxes.link,s.boxes.area,s.boxes.n,s.zoom,s.ox,s.oy,s.boxes.doc.clone())
+        boxes_get(a);let s=ed_ref(a);
+        // (a custom layout's open tabs drawn as the document links are, #527)
+        let mut docs=s.boxes.doc.clone();docs.extend(s.boxes.slots.iter().copied());
+        (s.boxes.link,s.boxes.area,s.boxes.n,s.zoom,s.ox,s.oy,docs)
     };
     ed(a).boxes.drawn = n;
     ed(a).boxes.doc_drawn = docs.len();
@@ -4449,6 +4466,11 @@ fn eye_bounds(a: &mut App) -> Rect {
     for i in 0..ed_ref(a).boxes.doc.len() {
         let s = ed_ref(a);
         let sr = box_screen(s, s.boxes.doc[i]);
+        u = rect_union(u, eye_reach(a, sr));
+    }
+    for i in 0..ed_ref(a).boxes.slots.len() {
+        let s = ed_ref(a);
+        let sr = box_screen(s, s.boxes.slots[i]);
         u = rect_union(u, eye_reach(a, sr));
     }
     rect_intersect(u, Rect { x: 0, y: 0, w: a.w, h: a.h ,
@@ -10065,9 +10087,87 @@ fn web_link_under(a: &App, x: f32, y: f32) -> Option<(WebLink, bool)> {
     weblinks_at(&s.wl, page, s.nb.page_ids[s.index as usize], px, py, NAV_LINK_MIN_MM * a.dpi / 25.4)
 }
 
+// ---- a custom layout's tabs as link slots (#527) ----
+
+// The open page's tabs (lyt_slots) on a page of a custom layout in a notebook that is not a generated planner, for
+// the page and layout `key` (pid, lyt_page_key): none for any other page.
+fn slots_read(a: &App, key: (u32, u64)) -> Vec<LytSlot> {
+    let s = ed_ref(a);
+    if key.0 == 0 || key.1 == 0 || crate::planner::planner_is_planner(s.nb.id.as_str()) {
+        return Vec::new();
+    }
+    match s.open_page().and_then(lyt_of_page) {
+        Some((doc, vars)) => lyt_slots(&doc, &vars, s.pgw, s.pgh, a.dpi),
+        None => Vec::new(),
+    }
+}
+fn slots_key(s: &EditorState) -> (u32, u64) {
+    (s.open_pid(), s.open_page().map_or(0, lyt_page_key))
+}
+// The open page's slots, read again when its page or layout changed.
+fn slots_get(a: &mut App) {
+    let key = slots_key(ed_ref(a));
+    if ed_ref(a).slots_key != key {
+        let v = slots_read(a, key);
+        let s = ed(a);
+        s.slots = v;
+        s.slots_key = key;
+    }
+}
+// The slot under (x, y) on screen, by its own area (a tab is a finger's size already), when no link of the user's
+// is there (a tab linked once is that link). A slot the layout gives the Index goes to it; any other is open: a tap
+// gives it a target.
+fn slot_under(a: &App, x: f32, y: f32) -> Option<LytSlot> {
+    let s = ed_ref(a);
+    s.open_page()?;
+    let key = slots_key(s);
+    let fresh;
+    let slots = if s.slots_key == key {
+        &s.slots
+    } else {
+        fresh = slots_read(a, key);
+        &fresh
+    };
+    if slots.is_empty() {
+        return None;
+    }
+    let (mut px, mut py) = (0.0, 0.0);
+    to_page(s, x, y, &mut px, &mut py);
+    let at = slots.iter().find(|t| rect_contains(t.rect, px.floor() as i32, py.floor() as i32))?.clone();
+    let mut l = NavLink::default();
+    (!link_under(a, x, y, &mut l)).then_some(at)
+}
+// Link to... for a slot (its area the tab's), as Add a link's lasso ends: the same refusals first (a read-only
+// notebook, links that cannot be read, a page at its link limit).
+fn slot_link(a: &mut App, area: Rect) {
+    if refuse_readonly(a) {
+        return;
+    }
+    let s = ed(a);
+    if !s.nav.links_writable {
+        app_toast(a, tr("Couldn't read links in this notebook."), 3000);
+        return;
+    }
+    let pid = s.open_pid();
+    if nav_links_of(&s.nav, pid, &mut 0) >= NAV_LINKS_PER_PAGE {
+        let mut msg = String::new();
+        csnprintf!(&mut msg, 160, tr("Link limit (%d) reached: delete one first."), NAV_LINKS_PER_PAGE);
+        app_toast(a, &msg, 3000);
+        return;
+    }
+    let s = ed(a);
+    s.lm = LinkMaking { state: LmState::Pick, area, strip: RECT_EMPTY, ..Default::default() };
+    let u = area_band(a);
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+    app_flush(a);
+    lt_open(a);
+}
+
 // A finger's tap at (x, y): a link there goes to its page, or opens the Index. The user's links first (their
 // growth to a finger's 7 mm too), then a document link (a planner's tab, its growth too), then a web link (2.2: its
-// card): Grimoire's own links to pages win over a web link's area wherever they reach.
+// card), then a custom layout's tab (#527: the Index's goes there, any other opens Link to... for it): Grimoire's own
+// links to pages win over a web link's area wherever they reach.
 fn link_follow(a: &mut App, x: f32, y: f32) {
     let mut l = NavLink::default();
     if !link_under(a, x, y, &mut l) {
@@ -10075,6 +10175,13 @@ fn link_follow(a: &mut App, x: f32, y: f32) {
             follow_target(a, &format!("p{}", d.target));
         } else if let Some((w, _)) = web_link_under(a, x, y) {
             card_show_web(a, &w);
+        } else if let Some(t) = slot_under(a, x, y) {
+            slots_get(a);
+            if t.target == "index" {
+                follow_target(a, "index");
+            } else {
+                slot_link(a, t.rect);
+            }
         }
         return;
     }
@@ -10321,6 +10428,10 @@ fn card_open_link(a: &mut App) {
     let mut l = NavLink::default();
     let (x0, y0) = (ed(a).link_press.x0, ed(a).link_press.y0);
     if !link_under(a, x0, y0, &mut l) {
+        // (a custom layout's tab held: Link to... for it, the Index's too, to send it elsewhere, #527)
+        if let Some(t) = slot_under(a, x0, y0) {
+            slot_link(a, t.rect);
+        }
         return;
     }
     if !ed(a).nav.links_writable {
@@ -13798,15 +13909,16 @@ fn modal_act(a: &mut App, h: Hit) {
         return;
     }
     if h.id == P_PICK_LAYOUT {
-        // Custom layout (#493): the builder in the Paper sheet's place, starting from the page's layout (None: its
-        // draft, else the last one used, else "Daily"), for the notebook's page size; `others` is how many other
-        // pages are on that layout (Use layout then asks This page or All pages).
+        // Custom layout (#493): the builder in the Paper sheet's place, starting from the page's layout, else one region
+        // of the page's own paper (#527; None, a picture or a template: its draft, else the last one used, else
+        // "Daily"), for the notebook's page size; `others` is how many other pages are on that layout (Use layout then
+        // asks This page or All pages).
         compose(a, sheet);
         let s = ed(a);
         let (pgw, pgh) = (s.pgw, s.pgh);
         let (start, page_vars) = match s.open_page().and_then(lyt_of_page) {
             Some((d, v)) => (Some((*d).clone()), v),
-            None => (None, LytVars::default()),
+            None => (lyt_start_paper(paper), LytVars::default()),
         };
         // (read from the page files' first bytes: the open page's own may not be written yet, so it is left out by id)
         let pid = s.open_pid();
@@ -14459,7 +14571,7 @@ pub fn editor_control_at(a: &App, x: f32, y: f32) -> bool {
         return doc_link_under(a, x, y).is_some();
     }
     let mut l = NavLink::default();
-    link_under(a, x, y, &mut l) || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some()
+    link_under(a, x, y, &mut l) || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some() || slot_under(a, x, y).is_some()
 }
 
 /// Whether the finger lift being handled was a tap in the corner, which the clock took (status.rs
@@ -16248,7 +16360,7 @@ pub fn editor_tick(a: &mut App, now: u32) {
         let (x0, y0) = (ed(a).link_press.x0, ed(a).link_press.y0);
         let mut l = NavLink::default();
         let spoiled = ed_ref(a).link_spoiled || ed_ref(a).pen_near;
-        if link_under(a, x0, y0, &mut l) || spoiled || !sel_finger_arm(a, x0, y0) {
+        if link_under(a, x0, y0, &mut l) || slot_under(a, x0, y0).is_some() || spoiled || !sel_finger_arm(a, x0, y0) {
             card_open_link(a);
         }
     }
@@ -17011,6 +17123,19 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         // The open page's document links, and all of the notebook's: `page notebook`.
         let pid = if has_page { s.nb.page_ids[s.index as usize] } else { 0 };
         csnprintf!(out, cap, "%d %d", if has_page { doclinks_of(&s.dl, pid).len() as i32 } else { 0 }, s.dl.links.len() as i32);
+    } else if key == "layout_slots" {
+        // Custom layout (#527): the open page's tabs as link slots and how many of them no link of the user's is
+        // over: `slots open` (0 0 on a page of no layout and in a generated planner).
+        let key = slots_key(s);
+        let slots = if s.slots_key == key { s.slots.clone() } else { slots_read(a, key) };
+        let mut links = [NavLink::default(); LB_MAX];
+        let mut areas = [RECT_EMPTY; LB_MAX];
+        let n = match s.open_page() {
+            Some(page) if key.0 != 0 => nav_link_areas(&s.nav, page, key.0, NAV_LINK_MIN_MM * a.dpi / 25.4, &mut links, &mut areas) as usize,
+            _ => 0,
+        };
+        let open = slots.iter().filter(|t| !areas[..n].iter().any(|u| rect_overlaps(*u, t.rect))).count();
+        csnprintf!(out, cap, "%d %d", slots.len() as i32, open as i32);
     } else if let Some(n) = key.strip_prefix("doclink.") {
         // The open page's document link N (from 1, annotation order): its target's page number from 1 and its
         // area, `p<number> x y w h`; empty past the last.

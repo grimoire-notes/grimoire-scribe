@@ -45,7 +45,7 @@ const SPOT: i32 = 1;
 /// the fractions a cut and a divider snap to
 const SNAPS: [(i64, i64); 5] = [(1, 4), (1, 3), (1, 2), (2, 3), (3, 4)];
 /// the tokens of a date (2.5 of the design): a text holding one asks the page for a date
-const DATE_TOKENS: [&str; 11] = ["date", "weekday", "wd", "w1", "month", "mon", "m", "d", "dd", "year", "week"];
+const DATE_TOKENS: [&str; 11] = LYT_DATE_TOKENS;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LytBuildResult {
@@ -1261,6 +1261,9 @@ pub fn layoutbuild_open(b: &mut LayoutBuild, a: &mut App, start: Option<LytDoc>,
     b.newer = lyt_newer(&doc);
     b.doc = if !b.newer && lyt_check(&doc).is_err() { default_doc() } else { doc };
     b.changed = resumed;
+    // (#527: every page made from a custom layout has its own date, the day it was made: Use layout dates the page
+    // today unless it has a date already, layoutbuild_page_vars, or the owner chose None)
+    b.date = Some(calendar_today());
     b.sel = lyt_leaves(&b.doc).first().copied().unwrap_or(b.doc.root);
     resolve(b);
     let g = geo(b, a);
@@ -3937,6 +3940,14 @@ mod tests {
         a.asked = Asked::No;
         assert_eq!(tap(&mut b, &mut a, "layout.apply.all"), LytBuildResult::Done);
         assert!(layoutbuild_apply_all(&b));
+        // (the open page dated today unless the owner chose None, #527: every page made from a layout has a date)
+        assert_eq!(layoutbuild_result(&b).unwrap().1.unwrap().get("date"), Some(civil_text(calendar_today()).as_str()));
+        let mut b = open(&mut a, mixed(), false, 4);
+        tap(&mut b, &mut a, "layout.tab.page");
+        tap(&mut b, &mut a, "layout.param.date.none");
+        tap(&mut b, &mut a, "layout.done");
+        a.asked = Asked::No;
+        assert_eq!(tap(&mut b, &mut a, "layout.apply.all"), LytBuildResult::Done);
         assert!(layoutbuild_result(&b).unwrap().1.is_none());
 
         let mut b = open(&mut a, mixed(), false, 4);
@@ -3961,7 +3972,8 @@ mod tests {
         page.set("months", "12");
         let mut b = open(&mut a, mixed(), true, 0);
         layoutbuild_page_vars(&mut b, page.clone());
-        assert_eq!(probe(&b, "vars"), lyt_vars_write(&page));
+        // (dated today from the start, #527)
+        assert_eq!(probe(&b, "vars"), lyt_vars_write(&lyt_vars_dated(&page, calendar_today())));
         tap(&mut b, &mut a, "layout.tab.page");
         tap(&mut b, &mut a, "layout.param.date.today");
         assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);

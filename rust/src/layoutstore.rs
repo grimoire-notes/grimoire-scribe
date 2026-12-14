@@ -534,6 +534,25 @@ pub fn lyt_page_set(p: &mut Page, id: u32, role: i32, doc: &LytDoc, vars: Option
     true
 }
 
+/// A page just made on a custom layout gets its own date (#527: the day it was added, `day`): when its paper is a layout
+/// that repeats (a planner's dated page, LYT_ROLE_FIXED, is never made here) in a notebook that is not a generated
+/// planner (planner.ini: the planner dates its own pages) and the layout resolves (the notebook's layouts/<id>), its
+/// chunk is written with that layout and date=`day`, its other bindings kept. Pure: the caller writes the page. False
+/// (p as it was) otherwise.
+pub fn lyt_date_new_page(nb: &NotebookInfo, p: &mut Page, day: CivilDate) -> bool {
+    if !paper_is_layout(p.paper) || paper_layout_role(p.paper) != LYT_ROLE_REPEAT || crate::planner::planner_is_planner(nb.id.as_str()) {
+        return false;
+    }
+    let id = paper_layout_id(p.paper);
+    let Some((doc, vars)) = lyt_of_page(p).or_else(|| Some((lyt_of_paper(nb.id.as_str(), p.paper)?, LytVars::default()))) else {
+        return false;
+    };
+    if vars.date().is_some() {
+        return false;
+    }
+    lyt_page_set(p, id, LYT_ROLE_REPEAT, &doc, Some(&lyt_vars_dated(&vars, day)))
+}
+
 /// page ids of nb, in notebook order, whose paper is a layout with this id: store_page_paper (the first 20 bytes;
 /// a missing file counts as nb.paper) for each page. Complete here (lane A keeps it): All pages with this layout
 /// (the editor) and a planner's relink start from it, and it never reads a page's strokes.
@@ -549,8 +568,8 @@ pub fn lyt_pages_using(nb: &NotebookInfo, id: u32) -> Vec<u32> {
 }
 
 /// a new notebook's first page and notebook.ini paper on doc (after store_create_oriented), as store_start_on puts
-/// one on a template: doc claimed in its layouts/, its first page on it (repeat, no bindings) and saved, then its
-/// own paper (what new pages get) and notebook.ini. 0, or -1 with nothing more done once a step fails.
+/// one on a template: doc claimed in its layouts/, its first page on it (repeat, dated today since #527) and saved,
+/// then its own paper (what new pages get) and notebook.ini. 0, or -1 with nothing more done once a step fails.
 pub fn lyt_start_notebook(nb: &mut NotebookInfo, doc: &LytDoc) -> i32 {
     let (mut w, mut h) = (0, 0);
     store_notebook_page_size(nb, &mut w, &mut h);
@@ -560,7 +579,9 @@ pub fn lyt_start_notebook(nb: &mut NotebookInfo, doc: &LytDoc) -> i32 {
     }
     let Some(mut p) = p else { return -1 };
     let Some(id) = lyt_claim(nb.id.as_str(), doc) else { return -1 };
-    if !lyt_page_set(&mut p, id, LYT_ROLE_REPEAT, doc, None) {
+    // (its own date, the day it was made, #527)
+    let today = lyt_vars_dated(&LytVars::default(), calendar_today());
+    if !lyt_page_set(&mut p, id, LYT_ROLE_REPEAT, doc, Some(&today)) {
         return -1;
     }
     let rc = store_save_page(nb, 0, &p);

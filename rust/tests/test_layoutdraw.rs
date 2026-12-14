@@ -47,6 +47,12 @@ impl Rng {
         (self.0 % n.max(1) as u64) as i32
     }
 }
+// doc without its background
+fn no_back(d: &LytDoc) -> LytDoc {
+    let mut d = d.clone();
+    lyt_set_back(&mut d, None);
+    d
+}
 fn top_band(doc: &LytDoc, dpi: f32) -> i32 {
     let hmm = doc.head("top").and_then(|t| t.parse::<i64>().ok()).filter(|&t| t <= 10_000).unwrap_or(1200);
     lyt_mm_px(hmm, dpi)
@@ -56,7 +62,7 @@ fn gray_of(p: &LytPrim) -> Option<u8> {
         LytPrim::Line { gray, .. } | LytPrim::Frame { gray, .. } | LytPrim::Fill { gray, .. } | LytPrim::Circle { gray, .. } | LytPrim::Text { gray, .. } => {
             Some(gray)
         }
-        LytPrim::Paper { .. } => None,
+        LytPrim::Paper { .. } | LytPrim::Back { .. } => None,
     }
 }
 fn texts(list: &[LytPrim]) -> Vec<(Rect, String, u8, FontFace)> {
@@ -84,7 +90,7 @@ fn rules(list: &[LytPrim], gray: u8, horizontal: bool) -> Vec<(i32, i32, i32)> {
 
 // The samples are what the fingerprint hashes: every one of them parses and binds (none is dropped).
 fn samples_all_parse() {
-    check!(lyt_every_drawing().len() == 12);
+    check!(lyt_every_drawing().len() == 18);
     for (d, _) in lyt_every_drawing() {
         check!(lyt_check(&d).is_ok() && !lyt_newer(&d));
     }
@@ -122,9 +128,10 @@ fn purity() {
     }
 }
 
-// The e-ink rules of the list (DESIGN 1.6), for every sample: the grays are the panel's levels, the only fill is
-// black, every rule, frame and circle is at least 2 px at 300 dpi, nothing is in the top band, and the rules, frames
-// and fills are inside the page.
+// The e-ink rules of the list (DESIGN 1.6, amended by #527), for every sample: the grays are the panel's levels, the
+// only fills are black (the active tab) and white knockouts listed right after a background (in its run, before
+// anything else), every rule, frame and circle is at least 2 px at 300 dpi, nothing is in the top band, and the
+// rules, frames and fills are inside the page.
 fn primitive_list_rules() {
     let t2 = 2; // thick(2, 300)
     for (i, (d, v)) in lyt_every_drawing().iter().enumerate() {
@@ -133,10 +140,18 @@ fn primitive_list_rules() {
             check!(!list.is_empty());
             let top = top_band(d, dpi);
             let page = whole(w, h);
-            for p in &list {
+            // (the background's run: its pattern and knockouts, up to the first primitive of the layout itself)
+            let run = if lyt_back(d).is_some() { lyt_draw_list(d, v, w, h, dpi).len() - lyt_draw_list(&no_back(d), v, w, h, dpi).len() } else { 0 };
+            for (k, p) in list.iter().enumerate() {
                 let r = lyt_prim_rect(p);
                 let ok_gray = gray_of(p).is_none_or(|g| LYT_GRAYS.contains(&g));
-                let ok_fill = !matches!(p, LytPrim::Fill { gray, .. } if *gray != 0);
+                let ok_fill = match p {
+                    LytPrim::Fill { gray: 0, .. } => k >= run,
+                    LytPrim::Fill { gray: 255, .. } => k < run,
+                    LytPrim::Fill { .. } => false,
+                    LytPrim::Back { .. } => k < run,
+                    _ => true,
+                };
                 let ok_width = dpi != 300.0
                     || match *p {
                         LytPrim::Line { w, .. } | LytPrim::Frame { w, .. } | LytPrim::Circle { w, .. } => w >= t2,
@@ -165,7 +180,7 @@ fn pixels_outside_text() {
             let c = render(d, v, w, h, dpi);
             let mut skip = vec![false; (w * h) as usize];
             for p in lyt_draw_list(d, v, w, h, dpi) {
-                if matches!(p, LytPrim::Text { .. } | LytPrim::Circle { .. } | LytPrim::Paper { .. }) {
+                if matches!(p, LytPrim::Text { .. } | LytPrim::Circle { .. } | LytPrim::Paper { .. } | LytPrim::Back { .. }) {
                     let r = rect_intersect(lyt_prim_rect(&p), whole(w, h));
                     for y in r.y..r.y + r.h {
                         skip[(y * w + r.x) as usize..(y * w + r.x + r.w) as usize].fill(true);
@@ -442,7 +457,7 @@ fn cost_refusal() {
                 LytPrim::Frame { .. } => seg += 4,
                 LytPrim::Circle { .. } => dots += 1,
                 LytPrim::Text { text, .. } => glyphs += text.chars().count() as u32,
-                LytPrim::Paper { .. } => {}
+                LytPrim::Paper { .. } | LytPrim::Back { .. } => {}
             }
         }
         check!(c.segments >= seg && c.dots >= dots && c.glyphs >= glyphs);
@@ -563,6 +578,266 @@ fn samples_cover_every_choice() {
     check!(s.iter().any(|(d, _)| d.nodes.iter().any(|n| n.word == "paper" && n.param("kind").and_then(|k| k.parse::<u32>().ok()).is_some_and(|k| paper_is_custom(PaperKind(k))))));
 }
 
+// ---- a page's background, the centered page's frames, the tabs' words and slots (#527) ----
+
+// "Centered on dots" as its preset writes it: dots behind a center of plain paper in a thin frame, 80% both ways.
+const CENTERED: &str = "grimoire-layout 1\nback=10\nroot=1\nside=0\nbottom=0\nn.1=down\nn.1.kids=2,3,4\nn.1.sizes=*1,*8,*1\n\
+n.2=blank\nn.4=blank\nn.3=across\nn.3.kids=5,6,7\nn.3.sizes=*1,*8,*1\nn.5=blank\nn.7=blank\n\
+n.6=paper\nn.6.kind=4\nn.6.role=center\nn.6.frame=thin\n";
+
+// the knockouts of a list: its white fills
+fn knockouts(list: &[LytPrim]) -> Vec<Rect> {
+    list.iter().filter_map(|p| if let LytPrim::Fill { r, gray: 255 } = p { Some(*r) } else { None }).collect()
+}
+
+// A background is the paper as a page of its own, page-wide in phase: outside the knockouts the centered page equals
+// paper_render of Dot grid pixel for pixel (Normal, its own spacing), so the dots of the left and right margins sit
+// on the same columns; the center (its box and `clear` around) is white but for its frame; no background (none,
+// Blank, a paper no background takes, a word this build lacks) leaves the list exactly as it is without the key.
+fn background_page_wide() {
+    let d = parse(CENTERED);
+    let v = LytVars::default();
+    for (w, h, dpi) in [(1404, 1872, 227.0), (1860, 2480, 300.0)] {
+        let c = render(&d, &v, w, h, dpi);
+        let mut want = canvas(w, h, 255);
+        paper_render(&mut want, PAPER_DOTS, whole(w, h), dpi);
+        let list = lyt_draw_list(&d, &v, w, h, dpi);
+        let ko = knockouts(&list);
+        check!(!ko.is_empty() && matches!(list[0], LytPrim::Back { kind: PAPER_DOTS, .. }));
+        // (inside the solved page: the top band above it is the device's, white)
+        let a = lyt_solve(&d, &v, w, h, dpi).page;
+        let mut bad = 0;
+        for y in a.y..a.y + a.h {
+            for x in a.x..a.x + a.w {
+                if !ko.iter().any(|r| rect_contains(*r, x, y)) && c.px[(y * w + x) as usize] != want.px[(y * w + x) as usize] {
+                    bad += 1;
+                }
+            }
+        }
+        if bad > 0 {
+            eprintln!("  {w}x{h}: {bad} pixels unlike the Dot grid page");
+        }
+        check!(bad == 0);
+        // (and some dots in each margin)
+        let g = lyt_solve(&d, &v, w, h, dpi);
+        let f = lyt_frame_of(&d).expect("centered");
+        for m in [f.top, f.bottom, f.left, f.right] {
+            let r = g.boxes.iter().find(|b| b.node == m).map(|b| b.rect).unwrap_or_default();
+            let dark = (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).filter(|&(x, y)| c.px[(y * w + x) as usize] < 200).count();
+            check!(dark > 0);
+        }
+    }
+    let plain = no_back(&d);
+    let a = lyt_draw_list(&plain, &v, W, H, 300.0);
+    check!(knockouts(&a).is_empty() && !a.iter().any(|p| matches!(p, LytPrim::Back { .. })));
+    for none in ["4", "1", "2", "12", "99", "sparkles", ""] {
+        let mut t = plain.clone();
+        t.set_head("back", none);
+        check!(lyt_back(&t).is_none() && lyt_draw_list(&t, &v, W, H, 300.0) == a);
+    }
+}
+
+// The knockouts: no pattern pixel within `clear` of a region that is not a Background region (a checklist, a heading)
+// or of a framed container, a Background region's caption strip is white, and a plain split's gap shows the pattern.
+fn background_knockouts() {
+    let v = vars("date=2027-04-12\n");
+    let text = "grimoire-layout 1\nback=11\nback.clear=300\nroot=1\nn.1=down\nn.1.kids=2,3,4\nn.1.gap=900\n\
+n.2=heading\nn.3=across\nn.3.kids=5,6\nn.3.frame=thin\nn.5=checklist\nn.6=blank\nn.4=blank\nn.4.caption=Notes\n";
+    let d = parse(text);
+    let (w, h, dpi) = (1404, 1872, 227.0);
+    let with = render(&d, &v, w, h, dpi);
+    let without = render(&no_back(&d), &v, w, h, dpi);
+    let g = lyt_solve(&d, &v, w, h, dpi);
+    let clear = lyt_mm_px(300, dpi);
+    let page = g.page;
+    let boxr = |id: u16| g.boxes.iter().find(|b| b.node == id).copied().expect("box");
+    // (the heading and the framed across, `clear` around; the caption strip of the Background region)
+    let n4 = boxr(4);
+    let strip = Rect { x: n4.rect.x, y: n4.rect.y, w: n4.rect.w, h: n4.content.y - n4.rect.y };
+    check!(strip.h > 0);
+    for r in [rect_intersect(rect_inflate(boxr(2).rect, clear), page), rect_intersect(rect_inflate(boxr(3).rect, clear), page), strip] {
+        let differ = (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (y * w + x) as usize)).filter(|&k| with.px[k] != without.px[k]).count();
+        if differ > 0 {
+            eprintln!("  {differ} pattern pixels in {r:?}");
+        }
+        check!(differ == 0);
+    }
+    // the Background region below its strip, and the plain split's gaps, show the pattern
+    let below = Rect { x: n4.content.x, y: n4.content.y, w: n4.content.w, h: n4.content.h };
+    let shows = |r: Rect| (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (y * w + x) as usize)).any(|k| with.px[k] != without.px[k]);
+    check!(shows(below));
+    let (b2, b3) = (boxr(2).rect, boxr(3).rect);
+    check!(b3.y - (b2.y + b2.h) > 2 * clear);
+    // (outside the clear of both: the gap's middle)
+    let mid = (b2.y + b2.h + b3.y) / 2;
+    check!(shows(Rect { x: page.x, y: mid - 2, w: page.w, h: 4 }));
+}
+
+// Every pattern and every weight draws: each of LYT_BACK_PAPERS and LYT_MOTIFS at light, normal and strong behind the
+// centered page is on the panel's grays (its circles and papers aside), page-wide (some pixels in each margin), and
+// unlike no background; a weight differs from normal where the pattern takes one (not isometric, hexagon, staves), a
+// spacing of its own differs too. The samples draw each motif, a background as a paper (`Back`), one as rulings, and
+// each weight.
+fn samples_cover_every_background() {
+    let base = parse(CENTERED);
+    let v = LytVars::default();
+    let (w, h, dpi) = (702, 936, 113.5);
+    let plain = render(&no_back(&base), &v, w, h, dpi);
+    let mut patterns: Vec<LytPattern> = LYT_BACK_PAPERS.iter().map(|&k| LytPattern::Paper(k)).collect();
+    patterns.extend(LYT_MOTIFS.iter().map(|&(m, _)| LytPattern::Motif(m)));
+    check!(patterns.len() == 13);
+    for p in patterns {
+        let mut got: Vec<u64> = Vec::new();
+        for weight in 0..3u8 {
+            let mut d = base.clone();
+            lyt_set_back(&mut d, Some(LytBack { pattern: p, pitch: 0, weight, clear: LYT_BACK_CLEAR }));
+            check!(lyt_back(&d).map(|b| b.pattern) == Some(p));
+            let c = render(&d, &v, w, h, dpi);
+            check!(c.px != plain.px);
+            let list = lyt_draw_list(&d, &v, w, h, dpi);
+            check!(list.iter().all(|q| gray_of(q).is_none_or(|g| LYT_GRAYS.contains(&g))));
+            got.push(fnv(&c));
+        }
+        let weighs = lyt_back_pitch_range(p).is_some();
+        if weighs != (got[0] != got[1] && got[1] != got[2]) {
+            eprintln!("  {p:?}: weights {got:x?}");
+        }
+        check!(weighs == (got[0] != got[1] && got[1] != got[2]));
+        if let Some((lo, _)) = lyt_back_pitch_range(p) {
+            let mut d = base.clone();
+            lyt_set_back(&mut d, Some(LytBack { pattern: p, pitch: lo, weight: 1, clear: LYT_BACK_CLEAR }));
+            check!(fnv(&render(&d, &v, w, h, dpi)) != got[1]);
+        }
+    }
+    let s = lyt_every_drawing();
+    let backs: Vec<LytBack> = s.iter().filter_map(|(d, _)| lyt_back(d)).collect();
+    for (m, _) in LYT_MOTIFS {
+        check!(backs.iter().any(|b| b.pattern == LytPattern::Motif(m)));
+    }
+    for wt in 0..3u8 {
+        check!(backs.iter().any(|b| b.weight == wt));
+    }
+    let lists: Vec<Vec<LytPrim>> = s.iter().filter(|(d, _)| lyt_back(d).is_some()).map(|(d, v)| lyt_draw_list(d, v, W, H, 300.0)).collect();
+    check!(lists.iter().any(|l| matches!(l.first(), Some(LytPrim::Back { .. }))));
+    check!(lists.iter().any(|l| matches!(l.first(), Some(LytPrim::Circle { .. }))));
+    check!(lists.iter().any(|l| matches!(l.first(), Some(LytPrim::Line { .. }))));
+}
+
+// The frame styles as the design draws them: double two black outlines 1.2 mm apart, dashed four gray dashed lines,
+// corners eight black arms of min(6 mm, a quarter of the side), ornate those and four rings; each keeps its content
+// clear of it by lyt_frame_inset.
+fn frame_styles() {
+    let v = LytVars::default();
+    let dpi = 300.0;
+    // (thick(2) and thick(3) at 300 dpi: the thin and the corners insets)
+    let t2 = lyt_frame_inset("thin", dpi);
+    let t3 = lyt_frame_inset("corners", dpi);
+    for style in ["double", "dashed", "corners", "ornate"] {
+        let d = parse(&format!("grimoire-layout 1\nroot=1\nn.1=blank\nn.1.frame={style}\n"));
+        let list = lyt_draw_list(&d, &v, W, H, dpi);
+        let g = lyt_solve(&d, &v, W, H, dpi);
+        let b = g.boxes[0];
+        let inset = lyt_frame_inset(style, dpi);
+        check!(inset > 0 && b.content == Rect { x: b.rect.x + inset, y: b.rect.y + inset, w: b.rect.w - 2 * inset, h: b.rect.h - 2 * inset });
+        match style {
+            "double" => {
+                let f: Vec<(Rect, i32, u8)> = list.iter().filter_map(|p| if let LytPrim::Frame { r, w, gray } = p { Some((*r, *w, *gray)) } else { None }).collect();
+                check!(f.len() == 2 && f.iter().all(|&(_, w, g)| w == t2 && g == 0));
+                check!(f[1].0.x - f[0].0.x == t2 + lyt_mm_px(120, dpi) && f[0].0 == b.rect);
+            }
+            "dashed" => {
+                check!(list.len() == 4 && list.iter().all(|p| matches!(p, LytPrim::Line { w, gray: 119, dash, .. } if *w == t2 && *dash > 0)));
+            }
+            _ => {
+                let lines: Vec<&LytPrim> = list.iter().filter(|p| matches!(p, LytPrim::Line { .. })).collect();
+                let rings = list.iter().filter(|p| matches!(p, LytPrim::Circle { gray: 0, .. })).count();
+                check!(lines.len() == 8 && lines.iter().all(|p| matches!(p, LytPrim::Line { w, gray: 0, dash: 0, .. } if *w == t3)));
+                check!(rings == if style == "ornate" { 4 } else { 0 });
+                let arm = lyt_mm_px(600, dpi).min(b.rect.w / 4);
+                check!(lines.iter().any(|p| matches!(p, LytPrim::Line { x0, x1, y0, y1, .. } if y0 == y1 && x1 - x0 == arm)));
+                // (the rings, in the corners, clear the content: from a ring's centre to the content's nearest point is
+                // more than its radius and its line)
+                let k = b.content;
+                for p in &list {
+                    if let LytPrim::Circle { cx, cy, r, w, .. } = p {
+                        let (nx, ny) = ((*cx).clamp(k.x, k.x + k.w - 1), (*cy).clamp(k.y, k.y + k.h - 1));
+                        let far = (((nx - cx) * (nx - cx) + (ny - cy) * (ny - cy)) as f64).sqrt();
+                        check!(far > (*r + *w) as f64);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The cost guard counts the background: its pattern (a paper's cost over the page, as an embedded paper's) and one
+// segment a knockout, added to the layout's own; a page the layout alone draws is refused with a background that takes
+// it past the cap (white, no list, no slots): Daily on a hexagon background on a page of 47 x 63 cm (1860 x 2480 at 100
+// dpi: about 22,000 segments of hexagons).
+fn background_cost() {
+    let v = vars("date=2027-01-04\n");
+    let (w, h) = (1860, 2480);
+    let d = parse(DAILY);
+    let mut hex = d.clone();
+    hex.set_head("back", "19");
+    for dpi in [300.0, 100.0] {
+        let (a, b) = (lyt_cost(&d, &v, w, h, dpi), lyt_cost(&hex, &v, w, h, dpi));
+        let ko = knockouts(&lyt_draw_list(&hex, &v, w, h, 300.0)).len() as u32;
+        check!(b.segments > a.segments && b.dots == a.dots && b.glyphs == a.glyphs);
+        if dpi == 300.0 {
+            check!(ko > 0 && b.segments >= a.segments + ko);
+        }
+        check!(a.segments <= LYT_COST_MAX.segments && a.dots <= LYT_COST_MAX.dots && a.glyphs <= LYT_COST_MAX.glyphs);
+        check!((b.segments > LYT_COST_MAX.segments) == (dpi == 100.0));
+    }
+    check!(!lyt_draw_list(&d, &v, w, h, 100.0).is_empty() && lyt_draw_list(&hex, &v, w, h, 100.0).is_empty());
+    check!(lyt_slots(&hex, &v, w, h, 100.0).is_empty() && lyt_links(&hex, &v, w, h, 100.0).is_empty());
+    let mut c = canvas(w, h, 0);
+    check!(!lyt_render(&mut c, &hex, &v, w, h, whole(w, h), 100.0) && c.px.iter().all(|&p| p == 255));
+}
+
+// The tabs' own words (index.text, year.text): a word in the node's place of the head's, a token filled in from the
+// page's date, and every tab a slot (lyt_slots) with its target and label, the Index tab's "index" whatever its word.
+fn tab_words_and_slots() {
+    let base = "grimoire-layout 1\nroot=1\nn.1=across\nn.1.kids=2,3\nn.1.sizes=*1,1200\nn.2=blank\nn.3=tabs\n";
+    let v = LytVars::default();
+    // (a page's size where the Index and Year tabs fit beside the twelve months; the first two tabs' labels)
+    let (pw, ph) = (1860, 2480);
+    let labels = |d: &LytDoc, v: &LytVars| -> Vec<String> { lyt_slots(d, v, pw, ph, 300.0).into_iter().take(2).map(|s| s.label).collect() };
+    let d = parse(base);
+    check!(labels(&d, &v) == ["Index", "Year"]);
+    let sl = lyt_slots(&d, &v, pw, ph, 300.0);
+    check!(sl.len() == 14 && sl[0].target == "index" && sl[1].target.is_empty() && sl[2].label == "Jan" && sl[2].target.is_empty());
+    check!(!rect_overlaps(sl[0].rect, sl[1].rect));
+    let d = parse(&format!("{base}n.3.index.text=Contents\nn.3.year.text=Plans\n"));
+    check!(labels(&d, &v) == ["Contents", "Plans"]);
+    check!(lyt_tab_word(&d, 3, "index") == "Contents" && lyt_tab_word(&d, 3, "year") == "Plans");
+    // (a head's baked word under the node's own)
+    let d = parse(&format!("{base}names.index=Índice\n"));
+    check!(labels(&d, &v) == ["Índice", "Year"] && lyt_tab_word(&d, 3, "index") == "Índice");
+    // (a date: the year's number, or the word with its tokens filled in; the Year tab then goes to the year)
+    let dated = vars("date=2027-04-12\n");
+    let d = parse(base);
+    check!(labels(&d, &dated) == ["Index", "2027"]);
+    let d = parse(&format!("{base}n.3.year.text=Year {{year}}\n"));
+    check!(labels(&d, &dated) == ["Index", "Year 2027"] && labels(&d, &v) == ["Index", "Year"]);
+    check!(lyt_slots(&d, &dated, pw, ph, 300.0)[1].target == "year:2027");
+    // (hidden: the switch, as before)
+    let d = parse(&format!("{base}n.3.index=0\n"));
+    check!(labels(&d, &v) == ["Year", "Jan"]);
+    // (the drawing prints the word)
+    // (the drawing prints the word: a row of tabs across the top of the page)
+    let d = parse("grimoire-layout 1\nroot=1\nn.1=down\nn.1.kids=2,3\nn.1.sizes=1200,*1\nn.2=tabs\nn.2.index.text=Plan\nn.3=blank\n");
+    let drawn = texts(&lyt_draw_list(&d, &v, pw, ph, 300.0));
+    if !drawn.iter().any(|(_, t, _, _)| t == "Plan") {
+        eprintln!("  tabs drawn: {:?}", drawn.iter().map(|x| x.1.clone()).collect::<Vec<_>>());
+    }
+    check!(drawn.iter().any(|(_, t, _, _)| t == "Plan"));
+    // (no tabs: no slots; a refused layout: none)
+    check!(lyt_slots(&parse("grimoire-layout 1\nroot=1\nn.1=checklist\n"), &v, W, H, 300.0).is_empty());
+    check!(lyt_slots(&parse("grimoire-layout 1\nneed=holograms\nroot=1\nn.1=tabs\n"), &v, W, H, 300.0).is_empty());
+}
+
 // The samples' pixels, hashed (recorded on the recording host, whose libm and fonts draw them; another host checks
 // the rules above, not these): a change to how any block draws shows here first. Samples 0 and 6 re-recorded for the
 // review's whole-cell fix (#493): a checklist's rows tile its region or start at its top, and a ruled paper's lines
@@ -672,6 +947,12 @@ fn test_layoutdraw() {
     run!(preview_has_lines);
     run!(fingerprint);
     run!(samples_cover_every_choice);
+    run!(background_page_wide);
+    run!(background_knockouts);
+    run!(samples_cover_every_background);
+    run!(frame_styles);
+    run!(background_cost);
+    run!(tab_words_and_slots);
     run!(goldens);
     run!(presets_drawn);
     done();

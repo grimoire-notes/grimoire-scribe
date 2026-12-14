@@ -8172,6 +8172,12 @@ fn planner_open(a: &mut App, from_new: bool) {
     input_touch_context(library_touch_view(a));
 }
 
+/// Custom layout (#527): what New notebook's Custom layout sheet starts from: the layout chosen, else one region of the
+/// paper chosen (lyt_start_paper), else None (a template chosen: the builder's own start).
+fn new_layout_start(s: &LibraryState) -> Option<LytDoc> {
+    s.new_layout.clone().or_else(|| if s.new_tpl.is_empty() { lyt_start_paper(s.new_paper) } else { None })
+}
+
 /// Custom layout (#493): what the Custom layout sheet asked after a contact, Back or its tick (d: where it drew): Use
 /// layout chooses its layout for the new notebook (in a template's or a paper's place) and New notebook is in front
 /// again, as after Cancel; Planner... opens the New planner sheet in its place.
@@ -8218,7 +8224,7 @@ fn planner_result(a: &mut App, r: PsResult, d: Rect) {
             if std::mem::take(&mut s.planner_from_new) {
                 // New notebook's Custom layout sheet again, as it was (opened again, from its draft, if it closed)
                 if !s.lyb.open {
-                    let start = s.new_layout.clone();
+                    let start = new_layout_start(s);
                     let (pw, ph) = store_new_page_size(s.new_landscape);
                     let mut b = std::mem::take(&mut s.lyb);
                     layoutbuild_open(&mut b, a, start, pw, ph, true, 0);
@@ -10098,11 +10104,12 @@ fn act(a: &mut App, h: &Hit) {
             s.new_layout = None; // Custom layout (#493): a paper takes the place of a layout chosen before
             redraw(a, RefreshMode::Ui);
         }
-        // Custom layout (#493): the builder over New notebook, starting from the layout chosen (None: its draft, else
-        // the last one used, else "Daily"), at the new notebook's page size
+        // Custom layout (#493): the builder over New notebook, starting from the layout chosen, else one region of the
+        // paper chosen (#527; None, a template: its draft, else the last one used, else "Daily"), at the new
+        // notebook's page size
         H_PAPER_LAYOUT => {
             let s = lib(a);
-            let start = s.new_layout.clone();
+            let start = new_layout_start(s);
             let (pw, ph) = store_new_page_size(s.new_landscape);
             let mut b = std::mem::take(&mut s.lyb);
             layoutbuild_open(&mut b, a, start, pw, ph, true, 0);

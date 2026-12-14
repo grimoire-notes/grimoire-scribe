@@ -294,6 +294,36 @@ fn compaction_keeps_the_chunk() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+// A centered page with a background (#527), claimed in a notebook, copied to another (lyt_copy_across) and compacted
+// there keeps its chunk byte for byte and draws as it did.
+#[test]
+fn a_centered_page_travels() {
+    let root = fresh_root("centered");
+    let mut src = notebook("Centered");
+    let d = lyt_preset("folio").unwrap();
+    put_on(&src, 0, &d, "date=2027-04-12\n");
+    let from = load(&src, 0);
+    let drawn = paper_px(&from);
+    assert!(inked(&drawn) > 1000);
+    let mut dst = notebook("Elsewhere");
+    let mut out = Vec::new();
+    assert_eq!(store_copy_pages_to(&src, &[src.page_ids[0]], &mut dst, 1, &mut out), 0);
+    let p = load(&dst, 1);
+    assert_eq!(p.tail, from.tail, "the chunk byte for byte (the same id free in dst)");
+    let pid = dst.page_ids[1];
+    assert_eq!(compact_note_page(dst.id.as_str(), pid), 0);
+    assert_eq!(bg_compact_pages(dst.id.as_str(), DPI), 0);
+    let mut back = None;
+    assert_eq!(store_read_page(&dst, 1, &mut back), 0);
+    let back = back.unwrap();
+    assert_eq!(back.tail, from.tail);
+    let (doc, v) = lyt_of_page(&back).unwrap();
+    assert!(lyt_frame_of(&doc).is_some() && lyt_back(&doc).is_some() && v.get("date") == Some("2027-04-12"));
+    assert!(paper_px(&back) == drawn, "draws as it did");
+    let _ = &mut src;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 // ---- claims ----
 
 /// Two layouts whose keys share their low 24 bits (as ids: 0 is 1), found by a bounded search over a heading's text.
@@ -460,14 +490,26 @@ fn how_a_page_finds_its_layout() {
     p.paper = PaperKind(0x6300_0000 | ia); // (role 3: a newer version's)
     assert!(lyt_of_page(&p).is_none());
 
-    // A notebook started on a; a page added after it has no chunk and draws a from the file.
+    // A notebook started on a; a page added after it draws a, dated the day it was added (#527: its chunk holds a
+    // and date=today), as the first page is.
     assert_eq!(lyt_start_notebook(&mut nb, &a), 0);
+    let today = civil_text(calendar_today());
+    assert_eq!(lyt_of_page(&load(&nb, 0)).unwrap().1.get("date"), Some(today.as_str()));
     let paper = nb.paper;
     assert_eq!(store_add_page(&mut nb, 1, paper), 0);
     let added = load(&nb, 1);
-    assert!(lyt_chunk_get(&added.tail).is_none());
+    assert_eq!(lyt_chunk_get(&added.tail).map(|c| (c.id, c.key)), Some((ia, lyt_key(&a))));
     assert_eq!(added.paper, paper_layout(LYT_ROLE_REPEAT, ia));
-    assert_eq!(*lyt_of_page(&added).unwrap().0, a);
+    let (d, v) = lyt_of_page(&added).unwrap();
+    assert_eq!((&*d, v.get("date")), (&a, Some(today.as_str())));
+    // (a batch of pages: each dated, the same bytes; a page on no layout: no chunk)
+    let mut undo = None;
+    assert_eq!(store_add_pages(&mut nb, 2, 2, paper, &mut undo), 0);
+    for i in [2, 3] {
+        assert_eq!(lyt_of_page(&load(&nb, i)).unwrap().1.get("date"), Some(today.as_str()));
+    }
+    assert_eq!(store_add_page(&mut nb, 4, PAPER_DOTS), 0);
+    assert!(lyt_chunk_get(&load(&nb, 4).tail).is_none());
     assert_eq!(lyt_of_paper(nb.id.as_str(), nb.paper).as_deref(), Some(&a));
     assert!(lyt_of_paper(nb.id.as_str(), PAPER_DOTS).is_none());
 
@@ -867,7 +909,7 @@ fn planner_vars(kind: &str) -> LytVars {
     v
 }
 
-// The presets: 18 general ones then 6 planner ones, each id and key its own, each text canonical with lang=en,
+// The presets: 21 general ones then 6 planner ones, each id and key its own, each text canonical with lang=en,
 // passing lyt_check, every key one the registry defines and every value one it takes; each has a label, and
 // lyt_preset bakes it with its name. No region is cramped on any of the four page sizes, undated and dated (the
 // planner ones with the bindings a planner gives). Songwriting's music is a custom music paper. Each preset's
@@ -875,10 +917,10 @@ fn planner_vars(kind: &str) -> LytVars {
 #[test]
 fn the_presets() {
     let all = lyt_presets();
-    assert_eq!(all.len(), 24);
-    assert_eq!(all.iter().filter(|p| p.planner.is_none()).count(), 18);
-    assert!(all[..18].iter().all(|p| p.planner.is_none()));
-    let kinds: Vec<&str> = all[18..].iter().map(|p| p.planner.unwrap()).collect();
+    assert_eq!(all.len(), 27);
+    assert_eq!(all.iter().filter(|p| p.planner.is_none()).count(), 21);
+    assert!(all[..21].iter().all(|p| p.planner.is_none()));
+    let kinds: Vec<&str> = all[21..].iter().map(|p| p.planner.unwrap()).collect();
     assert_eq!(kinds, PLANNER_KINDS.to_vec());
     let mut keys = std::collections::HashSet::new();
     let mut ids = std::collections::HashSet::new();
@@ -931,9 +973,24 @@ fn the_presets() {
     // and titles (no week numbers), the month's by days and week numbers (no title), arrows on month, week and day
     // headings, the week's heading to its month, the day's to its week, the week's day cells.
     let get = |id: &str| lyt_parse(lyt_presets().iter().find(|p| p.id == id).unwrap().text.as_bytes()).unwrap();
-    for p in &all[18..] {
+    for p in &all[21..] {
         assert_eq!(get(p.id).nodes.iter().filter(|n| n.word == "tabs").count(), 1, "{}", p.id);
     }
+    // The centered ones (#527), after Daily: a center (role=center) of plain or ruled paper in its frame, on dots,
+    // quatrefoils or nothing; 80% both ways, or fixed 12 mm margins.
+    assert_eq!(all[1..4].iter().map(|p| p.id).collect::<Vec<_>>(), ["centered-dots", "folio", "bordered"]);
+    for (id, back, frame, size) in [
+        ("centered-dots", Some(LytPattern::Paper(PAPER_DOTS)), "thin", "80%"),
+        ("folio", Some(LytPattern::Motif(LytMotif::Quatrefoil)), "ornate", "80%"),
+        ("bordered", None, "double", "custom"),
+    ] {
+        let d = lyt_preset(id).unwrap();
+        let f = lyt_frame_of(&d).unwrap_or_else(|| panic!("{id}: not centered"));
+        assert_eq!(lyt_back(&d).map(|b| b.pattern), back, "{id}");
+        assert_eq!(lyt_param(&d, f.center, "frame"), frame, "{id}");
+        assert_eq!(lyt_frame_size_name(&d, W, H, DPI), size, "{id}");
+    }
+    assert_eq!(lyt_back(&lyt_preset("folio").unwrap()).map(|b| b.weight), Some(0));
     let words = |d: &LytDoc, w: &str| d.nodes.iter().filter(|n| n.word == w).cloned().collect::<Vec<_>>();
     let y = get("planner-year");
     assert_eq!(words(&y, "month")[0].params, vec![("link".into(), "1".into()), ("weeknum".into(), "0".into())]);
