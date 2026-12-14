@@ -481,12 +481,27 @@ pub fn quick_uncover(a: &mut App) {
     canvas_blit(&mut a.screen, &a.quick.under, Rect::new(0, 0, w, h), r.x, r.y);
 }
 
-/// The runner's quick.* keys (and, through editor.*, the old editor.quick.* names).
-/// The quick panel for the keys (keynav.rs): none yet, so the ring has no place on it (issue #526, K1).
-pub fn quick_focus_front(_a: &App, _pad: bool) -> crate::keynav::FocusFront {
-    crate::keynav::FocusFront::of(crate::keynav::FrontKind::Off)
+/// The quick panel's surface code for the keys (keynav.rs focus_key's sheet): its own, over any screen.
+const QUICK_FOCUS_SHEET: u32 = 0xfe01;
+
+/// The quick panel for the keys and a controller (keynav.rs, issue #526): Close (Back), Settings, Rotation lock and
+/// Auto brightness, then the two sliders, which Left and Right move a step at a time as a drag does. Its controls as
+/// the panel lays them out now (its own hits are made at the present).
+pub fn quick_focus_front(a: &App, _pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront};
+    let q = &a.quick;
+    let lay = quick_layout(a);
+    let mut hits = HitList::default();
+    hits_add_as(&mut hits, lay.close, Q_CLOSE, 0, HitRole::Back);
+    for (id, r) in lay.buttons {
+        hits_add(&mut hits, r, id, 0);
+    }
+    hits_add_slider(&mut hits, &quick_slider(q.brightness, tr("Brightness"), lay.bright), Q_BRIGHT, 0);
+    hits_add_slider(&mut hits, &quick_slider(q.warmth, tr("Warmth"), lay.warm), Q_WARM, 0);
+    FocusFront::menu(focus_key(a.scr, QUICK_FOCUS_SHEET, 0), "quick", &hits, lay.rect)
 }
 
+/// The runner's quick.* keys (and, through editor.*, the old editor.quick.* names).
 pub fn quick_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
     let q = &a.quick;
     match key {

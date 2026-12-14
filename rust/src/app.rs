@@ -1052,6 +1052,31 @@ fn app_text_key(a: &mut App, ev: &InEvent) -> bool {
     }
 }
 
+/// Whether the controller that sent ev numbers its buttons in the Switch layout (B 304, A 305, Y 306, X 307, + 313),
+/// as input_hids says by its name; false for a keyboard's key and every other pad (Linux's convention).
+pub fn app_pad_switch(ev: &InEvent) -> bool {
+    if !ev.gamepad || ev.hid_name.is_empty() {
+        return false;
+    }
+    let mut hids = [InputHid::default(); 8];
+    let n = input_hids(&mut hids).clamp(0, 8) as usize;
+    hids[..n].iter().any(|h| h.switch_layout && h.name == ev.hid_name)
+}
+
+/// A controller's button over an open on-screen keyboard (keynav.rs's adapter, issue #526): X deletes, Y types a space,
+/// Start is Done and B Cancel (keyboard_pad_input), through app_type_text as a keyboard's keys are; the d-pad and A
+/// walk and press its keys (keyboard_focus_front, the screens' fronts). False for any other button, with no keyboard
+/// open, or with Move with the keys off.
+fn app_pad_text_key(a: &mut App, ev: &InEvent) -> bool {
+    if !ev.gamepad || !a.settings.key_nav || app_keyboard_area(a).is_none() {
+        return false;
+    }
+    match keyboard_pad_input(ev.value, app_pad_switch(ev)) {
+        Some(input) => app_type_text(a, input),
+        None => false,
+    }
+}
+
 /// The shortcuts that still act while an app is open: the ways out of it. A key bound to `back` (Esc, in the keys
 /// Grimoire writes) or to `home` closes the app, as the two-finger swipe does, and does nothing more (the Library is
 /// where the app was opened from); every other key goes to the app (apphost_key), and no other shortcut acts.
@@ -1061,6 +1086,11 @@ pub const APP_LEAVE_ACTIONS: [i32; 2] = [SHORTCUT_BACK, SHORTCUT_HOME];
 /// press/release identity; the editor owns modal/stroke guards. Status actions work on every screen.
 /// While an app is open only the shortcuts that leave it act (APP_LEAVE_ACTIONS).
 pub(crate) fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
+    // (Back with the quick panel open closes it, as a tap outside it does, and nothing under it: issue #526)
+    if action == SHORTCUT_BACK && a.quick.open {
+        crate::quick::quick_close(a);
+        return true;
+    }
     if crate::apphost::apphost_open(a) {
         if !APP_LEAVE_ACTIONS.contains(&action) {
             return false;
@@ -1146,7 +1176,10 @@ pub(crate) fn app_back_action(a: &mut App, src: ActionSrc) -> bool {
 /// (APP_LEAVE_ACTIONS): it acts (app_shortcut_action closes the app). False for every other key, which is the app's.
 fn app_leave_key(a: &mut App, ev: &InEvent) -> bool {
     if !app_shortcuts_on(a) {
-        return false;
+        // (a controller's Mode button leaves with the shortcuts off too, while Move with the keys is on: its fixed key,
+        // as the d-pad's are, so a controller is never kept in a game, issue #526)
+        let mode = ev.gamepad && ev.value == PAD_HOME && ev.key_mods == 0 && a.settings.key_nav;
+        return mode && app_shortcut_action(a, SHORTCUT_HOME, ActionSrc::Pad);
     }
     let src = if ev.gamepad { ActionSrc::Pad } else { ActionSrc::Key };
     let action = shortcuts_lookup_at(app_key_map(a, ev), src, ev.value, ev.key_mods as i32, app_place(a));
@@ -1192,6 +1225,12 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         // Cmd with A, C, X and V) before any shortcut or the sheet it is over: none of them reaches what is under it.
         // (On the Kindle a keyboard is read only while Settings > Shortcuts is on.)
         if !a.asleep && !ev.gamepad && app_text_key(a, ev) {
+            note_input(a);
+            return;
+        }
+        // A controller over such a keyboard: X, Y, Start and B delete, space, Done and Cancel (the d-pad and A are the
+        // focus ring's, keynav.rs, below).
+        if !a.asleep && app_pad_text_key(a, ev) {
             note_input(a);
             return;
         }

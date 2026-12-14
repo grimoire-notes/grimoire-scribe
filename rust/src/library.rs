@@ -11715,6 +11715,11 @@ pub fn library_back(a: &mut App) -> bool {
         app_switch(a, ScreenId::Share);
         return true;
     }
+    // (the package manager is in front of every sheet, the All apps page's too, issue #526)
+    if a.pkg.open {
+        crate::widgetpkgui::packages_ui_back(a);
+        return true;
+    }
     let tap = |a: &mut App, id: i32| act(a, &Hit { id, ..Default::default() });
     if files_in_front(a) {
         return files_back(a);
@@ -11784,7 +11789,7 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::Font => tap(a, H_FONT_CANCEL),
         Modal::Gestures if reset_asked => tap(a, H_GESTURES_RESET_CANCEL),
         Modal::Gestures => tap(a, H_GESTURES_DONE),
-        Modal::Store => crate::packagestore::store_back(a),
+        Modal::Store => crate::packagestore::store_key_back(a),
         Modal::New | Modal::Settings | Modal::More | Modal::FolderMore | Modal::Move | Modal::Delete
         | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort => close_modal(a),
     }
@@ -17996,19 +18001,36 @@ pub fn library_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     if !over_editor && a.scr != ScreenId::Library {
         return FocusFront::of(FrontKind::Off);
     }
-    if a.store.open || a.pkg.open || library_record_active(a) {
+    // (the Package Store and Settings > Packages over it, each with its keyboard: packagestore.rs, widgetpkgui.rs)
+    if a.store.open {
+        return crate::packagestore::store_focus_front(&a.store, pad);
+    }
+    if a.pkg.open {
+        return crate::widgetpkgui::packages_ui_focus_front(&a.pkg, pad);
+    }
+    if library_record_active(a) {
         return FocusFront::of(FrontKind::Off);
     }
+    // (Files, its card and its rename keyboard: browser.rs)
     if files_shown(a) && s.modal != Modal::Exit {
-        return FocusFront::of(FrontKind::Off);
+        return s.files.focus_front(ScreenId::Library, FILES_FOCUS_SHEET, pad);
     }
     if graph_shown(a) {
         return FocusFront::of(FrontKind::Native);
     }
+    let sheet = |hits: &HitList, sub: u32, bounds: Rect| {
+        FocusFront::menu(focus_key(ScreenId::Library, s.modal as u32, sub), "library.sheet", hits, bounds)
+    };
     match s.modal {
-        // (a keyboard's keys type on the on-screen keyboard, app_text_key; a controller's have no adapter yet)
-        Modal::Kb => return FocusFront::of(if pad { FrontKind::Off } else { FrontKind::Text }),
-        Modal::Templates | Modal::Display | Modal::Music | Modal::Wifi => return FocusFront::of(FrontKind::Off),
+        // (a keyboard's keys type on the on-screen keyboard, app_text_key; a controller walks its keys, and its X, Y,
+        // Start and B are Backspace, space, Done and Cancel: app.rs)
+        Modal::Kb => return if pad { keyboard_focus_front(&s.kb, ScreenId::Library, 0) } else { FocusFront::of(FrontKind::Text) },
+        // (From a notebook... over the sheet: notebookpicker.rs)
+        Modal::Templates if s.tpl_picker.open => return s.tpl_picker.focus_front(ScreenId::Library, TPL_PICKER_FOCUS_SHEET),
+        Modal::Templates => return sheet(&s.ts.hits, 0, s.ts.rect),
+        Modal::Display => return sheet(&s.dm.hits, s.dm.page as u32, RECT_EMPTY),
+        Modal::Music => return sheet(&s.mb.hits, 0, s.mb.rect),
+        Modal::Wifi => return wifi_focus_front(s),
         Modal::Buttons if s.learn_row >= 0 => return FocusFront::of(FrontKind::Off),
         _ => {}
     }
@@ -18030,6 +18052,77 @@ pub fn library_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         _ => hits_mark_id(&mut f.hits, H_CANCEL, None, HitRole::Back),
     }
     f
+}
+
+/// Files' surface code for the keys over the Library (keynav.rs focus_key's sheet): its own, apart from the sheets
+/// it is opened over.
+const FILES_FOCUS_SHEET: u32 = 0xfe04;
+/// The Templates sheet's From a notebook... pick's (its own: its places are its folders and a notebook's pages)
+const TPL_PICKER_FOCUS_SHEET: u32 = 0xfe05;
+
+/// Settings > Wi-Fi for the keys (keynav.rs, issue #526): its buttons and its rows, each saved row's trash never where
+/// the ring starts (it forgets the network at once), and the list's scroll hook, which scrolls the row the ring goes to
+/// clear of the list's edges, so the next row shows; Other...'s page as Settings' menus are.
+fn wifi_focus_front(s: &LibraryState) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront};
+    let ws = &s.wifi;
+    let mut f = FocusFront::menu(focus_key(ScreenId::Library, Modal::Wifi as u32, ws.view as u32), "library.sheet", &s.hits, RECT_EMPTY);
+    hits_mark_id(&mut f.hits, H_WIFI_OTHER_CANCEL, None, HitRole::Back);
+    hits_mark_id(&mut f.hits, H_WIFI_DELETE, None, HitRole::Danger);
+    if ws.view != WIFI_VIEW_OTHER && !rect_is_empty(ws.list) {
+        f.view = wifi_focus_view(ws.list);
+        f.scroll = Some(wifi_focus_scroll);
+    }
+    f
+}
+
+/// Where a focused row sits with no scroll needed: the list less half a row and a gap at each end (a list too short
+/// for that: its middle line, so that every row is centred).
+fn wifi_focus_view(list: Rect) -> Rect {
+    let gap = ui_px(14.0);
+    let rh = wifi_row_h(list.h);
+    let m = rh / 2 + gap;
+    if list.h - 2 * m >= rh {
+        Rect::new(list.x, list.y + m, list.w, list.h - 2 * m)
+    } else {
+        Rect::new(list.x, list.y + list.h / 2, list.w, 1)
+    }
+}
+
+/// The scroll hook (keynav.rs FocusFront::scroll): the ring went to `r` (`dir` 0) out of the list's view, or is at
+/// its edge going down (1) or up (-1). True when the list scrolled.
+fn wifi_focus_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    let ws = &lib(a).wifi;
+    let list = ws.list;
+    let cy = r.y + r.h / 2;
+    if ws.view == WIFI_VIEW_OTHER || rect_is_empty(list) || cy < list.y || cy >= list.y + list.h {
+        return false;
+    }
+    let gap = ui_px(14.0);
+    let rh = wifi_row_h(list.h);
+    let row = (cy - list.y + ws.scroll).div_euclid(rh + gap);
+    let next = wifi_scroll_for(row, dir, ws.scroll, ws.scroll_max, list.h, rh, gap);
+    if next == ws.scroll {
+        return false;
+    }
+    lib(a).wifi.scroll = next;
+    redraw(a, RefreshMode::Ui);
+    true
+}
+
+/// The list's scroll that shows row `row` (rows `rh` tall, `gap` apart, in a list `list_h` tall) with half a row and a
+/// gap beyond it where the list goes on (where it is already so, the scroll it has); a row on, down or up, for `dir`
+/// 1 or -1. Within 0 and `max`.
+fn wifi_scroll_for(row: i32, dir: i32, scroll: i32, max: i32, list_h: i32, rh: i32, gap: i32) -> i32 {
+    let pitch = rh + gap;
+    if dir != 0 {
+        return (scroll + dir.signum() * pitch).clamp(0, max.max(0));
+    }
+    let top = row * pitch;
+    let m = rh / 2 + gap;
+    let (lo, hi) = (top + rh + m - list_h, top - m);
+    let want = if lo <= hi { scroll.clamp(lo, hi) } else { top - (list_h - rh) / 2 };
+    want.clamp(0, max.max(0))
 }
 
 /// Exit Grimoire?'s highlight follows the focus ring, so Enter answers what the ring is on (keynav.rs).

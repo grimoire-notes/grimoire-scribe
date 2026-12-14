@@ -504,12 +504,24 @@ pub fn textnote_leave(a: &mut App) {
     s.hist = History::default();
 }
 
-/// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.
-/// A text note for the keys (keynav.rs): a keyboard's keys type (Text); a controller's do nothing yet (issue #526,
-/// K1).
-pub fn textnote_focus_front(_a: &App, pad: bool) -> crate::keynav::FocusFront {
-    crate::keynav::FocusFront::of(if pad { crate::keynav::FrontKind::Off } else { crate::keynav::FrontKind::Text })
+/// A text note for the keys (keynav.rs, issue #526): a keyboard's keys type (Text). A controller walks the header
+/// (Back, the keyboard button), and the on-screen keyboard's keys while it is up (keyboard_focus_front; X, Y, Start and
+/// B are its Backspace, space, Done and Cancel: app.rs).
+pub fn textnote_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    let Some(s) = a.tn.as_deref().filter(|s| s.open) else { return FocusFront::of(FrontKind::Off) };
+    if !pad {
+        return FocusFront::of(FrontKind::Text);
+    }
+    if s.kb.open {
+        return keyboard_focus_front(&s.kb, ScreenId::Text, 0);
+    }
+    let mut f = FocusFront::menu(focus_key(ScreenId::Text, 0, 0), "text", &s.hits, RECT_EMPTY);
+    hits_mark_id(&mut f.hits, H_BACK, None, HitRole::Back);
+    f
 }
+
+/// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.
 
 pub fn textnote_keyboard_area(a: &App) -> Option<Rect> {
     a.tn.as_deref().filter(|s| s.open && s.kb.open).map(|s| s.kb.area)

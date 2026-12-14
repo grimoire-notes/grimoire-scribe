@@ -1595,6 +1595,52 @@ pub fn keyboard_key_rect(kb: &Keyboard, code: u32, r: &mut Rect) -> bool {
     false
 }
 
+/// The hit id of a keyboard's keys for keyboard and controller navigation (keynav.rs): the arg is the key's code.
+pub const KB_FOCUS_ID: i32 = 0x4b42;
+/// A keyboard's sheet code in its surface key (keynav.rs focus_key), its owner's number added: the ring remembers its
+/// place on each keyboard, and on each of its pages, apart from the sheet the keyboard is over.
+pub const KB_FOCUS_SHEET: u32 = 0xfb00;
+
+/// Every key of the page showing now (as last drawn): its place and its code (a character, or a KB_KEY_* code), the
+/// page's own keys first, then the text line's. What a controller's d-pad walks (keyboard_focus_front).
+pub fn keyboard_key_targets(kb: &Keyboard) -> Vec<(Rect, u32)> {
+    if !kb.open || rect_is_empty(kb.area) {
+        return Vec::new();
+    }
+    let mut keys = [Key::default(); MAX_KEYS];
+    let n = layout(kb.area, kb.page, &mut keys);
+    keys.iter().take(n).map(|k| (k.r, k.code)).collect()
+}
+
+/// An open keyboard for a controller's buttons (keynav.rs, issue #526): a menu over its keys, which the d-pad walks
+/// and A presses as a tap does; the ring starts on the page's first key, and comes back where it was on each page.
+/// `owner` tells the keyboards of one screen apart. (A keyboard's own keys type, app_text_key: for them the keyboard
+/// is Text.)
+pub fn keyboard_focus_front(kb: &Keyboard, screen: ScreenId, owner: u32) -> crate::keynav::FocusFront {
+    let mut hits = HitList::default();
+    for (i, (r, code)) in keyboard_key_targets(kb).into_iter().enumerate() {
+        hits_add_as(&mut hits, r, KB_FOCUS_ID, code as i32, if i == 0 { HitRole::Primary } else { HitRole::Button });
+    }
+    let key = crate::keynav::focus_key(screen, KB_FOCUS_SHEET + owner, kb.page.max(0) as u32);
+    crate::keynav::FocusFront::menu(key, "keyboard", &hits, kb.area)
+}
+
+/// What a controller's button does on an open keyboard besides the ring's d-pad and A (keynav.rs's adapter, issue
+/// #526): X deletes, Y types a space, Start (a Switch-layout pad's +) is Done and B Cancel. `switch`: the pad numbers
+/// its buttons as a Switch controller does (B 304, A 305, Y 306, X 307, + 313); every other pad as Linux's
+/// convention (A 304, B 305, X 307, Y 308, Start 315). None for any other button.
+pub fn keyboard_pad_input(code: i32, switch: bool) -> Option<KbInput> {
+    const BTN_X: i32 = 307;
+    let (b, y, start) = if switch { (304, 306, 313) } else { (305, 308, 315) };
+    match code {
+        BTN_X => Some(KbInput::Backspace),
+        c if c == y => Some(KbInput::Char(' ' as u32)),
+        c if c == start => Some(KbInput::Done),
+        c if c == b => Some(KbInput::Cancel),
+        _ => None,
+    }
+}
+
 /// Pointer events only (pen or touch, already unified by the caller as down/move/up).
 /// *dirty receives the rect needing redraw (may be empty). Characters and backspace type on
 /// touch-down (no waiting for the lift); Shift, the page keys, Cancel and Done act on release. Delete's
@@ -3344,5 +3390,56 @@ mod tests {
         }
         i18n_set("en");
         ui_set_theme(UiTheme::Gothic);
+    }
+
+    /// A controller over an open keyboard (keynav.rs's adapter, issue #526): its keys are the ring's targets, the page's
+    /// first key where it starts, each tapped as a finger taps it; X deletes, Y types a space, Start (+) is Done and B
+    /// Cancel, by the pad's printed labels in either layout, and no other button is the keyboard's.
+    #[test]
+    fn a_controller_walks_and_types_on_the_keyboard() {
+        let mut kb = opened(b"ab");
+        let screen = Rect { x: 0, y: 0, w: 1860, h: 2480 };
+        kb.area = keyboard_area(&kb, screen);
+        let keys = keyboard_key_targets(&kb);
+        let mut r = RECT_EMPTY;
+        assert!(keyboard_key_rect(&kb, KB_KEY_DONE, &mut r));
+        assert!(keys.contains(&(r, KB_KEY_DONE)), "Done is a target");
+        assert!(keys.iter().any(|k| k.1 == KB_KEY_LEFT) && keys.iter().any(|k| k.1 == 'q' as u32));
+        assert!(keys.iter().all(|k| rect_contains_rect(kb.area, k.0)), "every key inside the keyboard");
+        let f = keyboard_focus_front(&kb, ScreenId::Library, 3);
+        assert_eq!(f.kind, crate::keynav::FrontKind::Menu);
+        assert_eq!(f.hits.h.len(), keys.len());
+        assert_eq!((f.hits.h[0].id, f.hits.h[0].arg, hits_meta(&f.hits, 0).role), (KB_FOCUS_ID, '1' as i32, HitRole::Primary));
+        assert_eq!(f.key & 0xff, 0, "the letters page");
+        // (another page is another place for the ring)
+        kb.page = 3;
+        assert_ne!(keyboard_focus_front(&kb, ScreenId::Library, 3).key, f.key);
+        // (a tap on a key's target types it, as a finger's does)
+        kb.page = 0;
+        let (q, _) = *keys.iter().find(|k| k.1 == 'q' as u32).unwrap();
+        let (x, y) = ((q.x + q.w / 2) as f32, (q.y + q.h / 2) as f32);
+        at(&mut kb, 0, x, y, 1000);
+        at(&mut kb, 2, x, y, 1050);
+        assert_eq!(kb.text.as_str(), "abq");
+        // X, Y, Start and B, in the Linux layout and the Switch layout
+        for (switch, b, y, start) in [(false, 305, 308, 315), (true, 304, 306, 313)] {
+            assert_eq!(keyboard_pad_input(307, switch), Some(KbInput::Backspace));
+            assert_eq!(keyboard_pad_input(y, switch), Some(KbInput::Char(' ' as u32)));
+            assert_eq!(keyboard_pad_input(start, switch), Some(KbInput::Done));
+            assert_eq!(keyboard_pad_input(b, switch), Some(KbInput::Cancel));
+            // (A, the d-pad, L1 and R1, Select and Mode are not the adapter's)
+            for other in [if switch { 305 } else { 304 }, 544, 545, 546, 547, 310, 311, 314, 316] {
+                assert_eq!(keyboard_pad_input(other, switch), None, "{other} {switch}");
+            }
+        }
+        let mut d = RECT_EMPTY;
+        keyboard_input(&mut kb, &keyboard_pad_input(308, false).unwrap(), &mut d);
+        keyboard_input(&mut kb, &keyboard_pad_input(307, false).unwrap(), &mut d);
+        keyboard_input(&mut kb, &keyboard_pad_input(307, false).unwrap(), &mut d);
+        assert_eq!(kb.text.as_str(), "ab");
+        assert_eq!(keyboard_input(&mut kb, &keyboard_pad_input(315, false).unwrap(), &mut d), KbResult::Done);
+        // (a closed keyboard has no keys)
+        keyboard_close(&mut kb);
+        assert!(keyboard_key_targets(&kb).is_empty());
     }
 }
