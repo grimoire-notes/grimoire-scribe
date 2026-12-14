@@ -4658,6 +4658,13 @@ msgctxt "layout param"
 msgid "Holds"
 msgstr ""
 
+#. TRANSLATORS: the value of the Holds row of the Custom layout sheet's Contents tab for a centered page itself
+#. (its center and margins; a tap goes to the Page tab, where Layout area is; about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout holds"
+msgid "Centered layout"
+msgstr ""
+
 #. TRANSLATORS: under the Holds row of a Custom layout region that shows the page's background (one line
 #. of about 700 px at 34 px, or two); %s is the background's name (Dot grid, Quatrefoils...).
 #: rust/src/layoutbuild.rs

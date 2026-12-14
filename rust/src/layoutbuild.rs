@@ -939,6 +939,13 @@ fn block_items(b: &LayoutBuild) -> Vec<Item> {
     // heading, a checklist...); a tap opens the list to choose from (about 420 px at 34 px).
     let holds = c_("layout param", "Holds").to_string();
     let v = preview_vars(b);
+    // (a centered page's own frame holds its center and margins: what it is is the Page tab's to change, #527)
+    if lyt_frame_of(doc).is_some_and(|f| b.sel == f.root || b.sel == f.middle) {
+        // TRANSLATORS: the value of the Holds row of the Custom layout sheet's Contents tab for a centered page itself
+        // (its center and margins; a tap goes to the Page tab, where Layout area is; about 420 px at 34 px).
+        let value = c_("layout holds", "Centered layout").to_string();
+        return vec![Item { key: None, kind: Kind::Picker { label: holds, icon: IconKind::None, value, act: Act::PageTab, name: "layout.holds".to_string() } }];
+    }
     if n.is_container() {
         let mut out = vec![Item {
             key: None,
@@ -5474,6 +5481,11 @@ mod tests {
         select(&mut b, f.root);
         layoutbuild_draw(&mut b, &mut a);
         assert!(layoutbuild_point(&b, "layout.split.down").is_none(), "the skeleton's root is not split");
+        // (what the page itself holds is the Page tab's: no block replaces the skeleton from Contents)
+        b.tab = Tab::Block;
+        layoutbuild_draw(&mut b, &mut a);
+        tap(&mut b, &mut a, "layout.holds");
+        assert_eq!((probe(&b, "tab").as_str(), probe(&b, "sub").as_str()), ("page", ""));
         // a pen line across the center: it stays the center, now two rows
         select(&mut b, f.center);
         layoutbuild_draw(&mut b, &mut a);
