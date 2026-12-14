@@ -23,6 +23,9 @@ wait 300
 expect editor.modal is layout
 pentap panel layout.start
 wait 200
+# (Dot grid on the third page of presets: Centered on dots, Folio and Bordered page come after Daily, #527)
+pentap panel layout.sub.next
+wait 200
 pentap panel layout.sub.next
 wait 200
 pentap panel layout.preset.dots

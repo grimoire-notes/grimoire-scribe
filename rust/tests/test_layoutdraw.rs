@@ -825,7 +825,6 @@ fn tab_words_and_slots() {
     // (hidden: the switch, as before)
     let d = parse(&format!("{base}n.3.index=0\n"));
     check!(labels(&d, &v) == ["Year", "Jan"]);
-    // (the drawing prints the word)
     // (the drawing prints the word: a row of tabs across the top of the page)
     let d = parse("grimoire-layout 1\nroot=1\nn.1=down\nn.1.kids=2,3\nn.1.sizes=1200,*1\nn.2=tabs\nn.2.index.text=Plan\nn.3=blank\n");
     let drawn = texts(&lyt_draw_list(&d, &v, pw, ph, 300.0));
@@ -836,6 +835,22 @@ fn tab_words_and_slots() {
     // (no tabs: no slots; a refused layout: none)
     check!(lyt_slots(&parse("grimoire-layout 1\nroot=1\nn.1=checklist\n"), &v, W, H, 300.0).is_empty());
     check!(lyt_slots(&parse("grimoire-layout 1\nneed=holograms\nroot=1\nn.1=tabs\n"), &v, W, H, 300.0).is_empty());
+}
+
+// Every date token on a page, dated and not (#527, "the date placeholders show up as that string in brackets"): a
+// heading and a caption of all of them print the date's words, or nothing at all on a page with no date (not the
+// braces, not the spaces between them).
+fn tokens_drawn() {
+    let all = LYT_DATE_TOKENS.iter().map(|t| format!("{{{t}}}")).collect::<Vec<_>>().join(" ");
+    let d = parse(&format!("grimoire-layout 1\nroot=1\nn.1=down\nn.1.kids=2,3\nn.1.sizes=2000,*1\nn.2=heading\nn.2.text={all}\nn.3=paper\nn.3.caption={all}\n"));
+    let undated = texts(&lyt_draw_list(&d, &LytVars::default(), W, H, 300.0));
+    if !undated.is_empty() {
+        eprintln!("  undated texts: {:?}", undated.iter().map(|x| x.1.clone()).collect::<Vec<_>>());
+    }
+    check!(undated.is_empty());
+    let dated = texts(&lyt_draw_list(&d, &vars("date=2027-04-12\n"), W, H, 300.0));
+    check!(dated.len() == 2);
+    check!(dated.iter().all(|(_, t, _, _)| !t.contains('{') && !t.contains('}') && t.contains("2027") && t.contains("April")));
 }
 
 // The samples' pixels, hashed (recorded on the recording host, whose libm and fonts draw them; another host checks
@@ -953,6 +968,7 @@ fn test_layoutdraw() {
     run!(frame_styles);
     run!(background_cost);
     run!(tab_words_and_slots);
+    run!(tokens_drawn);
     run!(goldens);
     run!(presets_drawn);
     done();

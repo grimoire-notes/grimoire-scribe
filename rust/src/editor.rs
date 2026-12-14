@@ -17665,6 +17665,37 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             String::new()
         };
         csnprintf!(out, cap, "%s", &v);
+    } else if key == "page_vars" {
+        // Custom layout (#527): the open page's own bindings (its `lout` chunk's), `key=value` joined by spaces, empty
+        // for none or a page on no layout.
+        let v = if has_page { lyt_of_page(s.open_page().unwrap()).map_or(String::new(), |(_, v)| lyt_vars_write(&v).trim_end().replace('\n', " ")) } else { String::new() };
+        csnprintf!(out, cap, "%s", &v);
+    } else if key == "page_texts" {
+        // Custom layout (#527): every text the open page's layout prints, in drawing order, joined by `|` (empty for
+        // none): what a token printed, never its braces.
+        let v = match has_page.then(|| lyt_of_page(s.open_page().unwrap())).flatten() {
+            Some((d, v)) => lyt_draw_list(&d, &v, s.pgw, s.pgh, a.dpi)
+                .iter()
+                .filter_map(|p| if let LytPrim::Text { text, .. } = p { Some(text.as_str()) } else { None })
+                .collect::<Vec<_>>()
+                .join("|"),
+            None => String::new(),
+        };
+        csnprintf!(out, cap, "%s", &v);
+    } else if let Some(n) = key.strip_prefix("layout_slot.") {
+        // Custom layout (#527): the open page's tab N (from 1, lyt_slots' order) on the screen: its centre, its
+        // target ("-" for none) and its label, `x y target label`; empty past the last.
+        let k = slots_key(s);
+        let slots = if s.slots_key == k { s.slots.clone() } else { slots_read(a, k) };
+        let i = atoi(n) - 1;
+        match (i >= 0).then(|| slots.get(i as usize)).flatten() {
+            Some(t) => {
+                let r = box_screen(s, t.rect);
+                let target = if t.target.is_empty() { "-" } else { t.target.as_str() };
+                csnprintf!(out, cap, "%d %d %s %s", r.x + r.w / 2, r.y + r.h / 2, target, t.label.as_str())
+            }
+            None => csnprintf!(out, cap, "%s", ""),
+        };
     } else if let Some(k) = key.strip_prefix("layout_") {
         // Custom layout (#493): the builder's own keys (sel, tab, name, dirty, cramped, keyboard, asking, undo,
         // redo: layoutbuild_probe), empty while it is closed or for a key it has no value for.

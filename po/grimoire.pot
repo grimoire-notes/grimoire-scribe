@@ -3808,7 +3808,8 @@ msgstr ""
 
 #. TRANSLATORS: what a Custom layout heading links to when it is tapped with a finger in a planner: nothing, or
 #. the page of its date's week, month or year (chips, about 280 px at 34 px).
-#. TRANSLATORS: a Custom layout region's frame: none, a thin line or a heavy one (chips, about 280 px at 34 px).
+#. TRANSLATORS: a Custom layout region's frame: none, a thin line, a heavy one, two thin lines, a dashed line,
+#. corners only, or corners with a small ring in each (chips, about 280 px at 34 px).
 #. TRANSLATORS: what each cell of a Custom layout's repeated region stands for: nothing, or a day, a week or a
 #. month (dated pages print each cell's date) (chips, about 280 px at 34 px).
 #. TRANSLATORS: the span the dated cells of a Custom layout's repeated region cover: none (counted from the
@@ -3919,6 +3920,26 @@ msgstr ""
 #: rust/src/layout.rs
 msgctxt "layout choice"
 msgid "Heavy"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Double"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Dashed"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Corners"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Ornate"
 msgstr ""
 
 #: rust/src/layout.rs
@@ -4108,6 +4129,18 @@ msgctxt "layout param"
 msgid "Year tab"
 msgstr ""
 
+#. TRANSLATORS: the word the Index tab and the Year tab of a Custom layout's Tabs block print, which the owner may
+#. change (empty: the planner's own word, "Index" and the year or "Year"; one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Index tab word"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Year tab word"
+msgstr ""
+
 #: rust/src/layout.rs
 msgctxt "layout param"
 msgid "Page numbers"
@@ -4148,12 +4181,13 @@ msgid "Each"
 msgstr ""
 
 #. TRANSLATORS: the kinds of block a Custom layout region holds, on the Custom layout sheet's block chooser (a
-#. chip's name under its icon, about 230 px at 34 px, two lines at most): an empty region, an embedded paper (any
-#. of the papers), a heading (a date or a title), a checklist, a schedule of hours, a month's calendar, a habit
-#. tracker (a grid of rows and day columns), a planner's tabs and a planner's index of pages.
+#. chip's name under its icon, about 230 px at 34 px, two lines at most): a region that shows the page's
+#. background (a pattern chosen for the whole page, or plain white), an embedded paper (any of the papers), a
+#. heading (a date or a title), a checklist, a schedule of hours, a month's calendar, a habit tracker (a grid of
+#. rows and day columns), a planner's tabs and a planner's index of pages.
 #: rust/src/layout.rs
 msgctxt "layout block"
-msgid "Blank"
+msgid "Background"
 msgstr ""
 
 #: rust/src/layout.rs
@@ -4782,6 +4816,24 @@ msgstr ""
 #: rust/src/layoutpresets.rs
 msgctxt "layout preset"
 msgid "Daily"
+msgstr ""
+
+#. TRANSLATORS: layouts Grimoire comes with (#527): a page of dots with a plain region in a thin frame at its
+#. middle; a plain region in an ornate frame on a pattern of quatrefoils (as an old book's page); a ruled page in a
+#. double frame with white margins.
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Centered on dots"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Folio"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Bordered page"
 msgstr ""
 
 #: rust/src/layoutpresets.rs

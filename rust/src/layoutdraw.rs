@@ -636,8 +636,9 @@ impl<'a> Lay<'a> {
             let top = b.rect.y + inset;
             let lead = self.px(100);
             let strip = Rect { x: b.rect.x + inset + lead, y: top, w: b.rect.w - 2 * inset - 2 * lead, h: b.content.y - top };
+            // (trimmed: an undated page's "{date} {week}" prints nothing, not a lone space)
             let t = lyt_expand(doc, &bv, caption);
-            self.text(strip, &t, FontFace::FixedBold, CAP_S, CAP_S, G_LABEL, 0);
+            self.text(strip, t.trim(), FontFace::FixedBold, CAP_S, CAP_S, G_LABEL, 0);
         }
         if n.is_container() {
             if lyt_param(doc, n.id, "lines") == "1" {
@@ -1001,7 +1002,8 @@ impl<'a> Lay<'a> {
         if !self.drawing() {
             return;
         }
-        let text = lyt_expand(self.doc, bv, bp(n, def, "text"));
+        // (trimmed: an undated page's "{date} {week}" prints nothing, not a lone space)
+        let text = lyt_expand(self.doc, bv, bp(n, def, "text")).trim().to_string();
         let align = match bp(n, def, "align") {
             "center" => 1,
             "right" => 2,

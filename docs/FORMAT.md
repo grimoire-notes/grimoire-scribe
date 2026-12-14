@@ -2643,6 +2643,10 @@ filled in). A key given twice refuses the file.
 | `names.weekday`, `names.wd`, `names.w1` | 7 weekday names full, short and narrow, Monday first | English |
 | `names.index`, `names.notes`, `names.year` | the words tabs and index rows print | English |
 | `fmt.day`, `fmt.week`, `fmt.month`, `fmt.weekname` | date formats with tokens | English |
+| `back` | the page's background (issue #527): a paper value (10 dot grid, 11 graph, 17 cross grid, 5, 6, 7 ruled without a margin, 20 Seyes, 18 isometric, 19 hexagon, 3 sheet music) or a motif (`quatrefoil`, `stonework`, `rosette`); 4 (Blank) and any other value: none | none |
+| `back.pitch` | the background's spacing, hundredths of a mm: dots, graph and cross grid 300 to 1500, ruled 500 to 1500, Seyes 600 to 1200, the motifs 600 to 2000; 0 or out of range: the pattern's own (isometric, hexagon and sheet music take none) | 0 |
+| `back.weight` | `light`, `normal` or `strong` (isometric, hexagon and sheet music: always normal) | `normal` |
+| `back.clear` | hundredths of a mm kept free of the background around every region that hides it, 0 to 1000 | 200 |
 
 Head keys this version does not know are carried. Month and weekday names and formats are baked in when a layout is
 made, so a page prints the same in every language and on every device.
@@ -2652,9 +2656,10 @@ Nodes are `n.<id>=<word>` (id 1 to 512, decimal, no leading zero) and `n.<id>.<k
 in order), `sizes` (one per kid: `1400` is 14.00 mm fixed, `*3` three shares, `=` the block's comfortable minimum),
 `lines` (0 or 1: lines between kids), `gap`. Repeat keys: `kids` (exactly one: the template), `count` (1 to 62), `each`
 (`none`, `day`, `week`, `month`), `from` (`week`, `month`, `year`), `cols` (1 to 12), `link` (0 or 1: each cell links
-to its date's page), `lines`, `gap`. Every node takes `frame` (`none`, `thin`, `heavy`), `caption` (text), `pad`
-(hundredths of a mm) and `else` (a block word drawn in its place by a version that does not know its word; two hops at
-most).
+to its date's page), `lines`, `gap`. Every node takes `frame` (`none`, `thin`, `heavy`, and since issue #527 `double`,
+`dashed`, `corners`, `ornate`; a style this version lacks draws none), `caption` (text), `pad` (hundredths of a mm),
+`else` (a block word drawn in its place by a version that does not know its word; two hops at most) and `role`
+(`center`: the center of a centered page, below).
 
 Tree rules (a file that breaks one is refused whole): `root` names a node; every `kids` id names a node; a node has
 one parent at most and the root none; no cycles; depth at most 12; a repeat has one kid; `sizes` has as many items as
@@ -2665,18 +2670,29 @@ version does not know is ignored by drawing and carried by editing):
 
 | word | parameters (key: values, default) | smallest region (mm) |
 |---|---|---|
-| `blank` | none | 5 x 5 |
+| `blank` | none (labelled Background since issue #527: the page's background shows in it, white where it has none) | 5 x 5 |
 | `paper` | `kind`: a paper value (10), `fit`: fill/page (fill), `pitch`: mm 3 to 15 (0: the paper's own), `margin`: 0/1, `weight`: normal/strong | 10 x 10 |
 | `heading` | `text`: text (`{date}`), `size`: s/m/l (m), `align`: left/center/right, `line`: 0/1 (a write-in line), `rule`: 0/1, `arrows`: 0/1 (links to the previous and next unit), `link`: none/week/month/year | 20 x 8 |
 | `checklist` | `rows`: 0 to 60 (0: as many as fit), `pitch`: mm 5 to 15 (7), `box`: square/round/none, `num`: 0/1, `cols`: 1 or 2 | 25 x 10 |
 | `schedule` | `from`: hour 0 to 23 (7), `to`: hour 1 to 24 (21), `step`: 60/30/15 (30), `clock`: 24/12, `labels`: left/right | 25 x 40 |
 | `month` | `title`: 0/1 (1), `weeknum`: 0/1 (1), `offset`: -1 to 1 (0), `link`: 0/1 (1) | 35 x 30 |
 | `tracker` | `rows`: 1 to 40 (8), `cols`: days/week/count, `count`: 1 to 31 (10), `names`: mm 15 to 60 (30), `mark`: square/circle | 40 x 20 |
-| `tabs` | `items`: months/path, `index`: 0/1 (1), `year`: 0/1 (1) | 8 x 40 (40 x 8 across) |
+| `tabs` | `items`: months/path, `index`: 0/1 (1), `year`: 0/1 (1), `index.text`, `year.text`: text, the word the Index and Year tabs print (""; the head's `names.index`, `names.year`, and with a date the year's number; tokens are filled in from the page's date) | 8 x 40 (40 x 8 across) |
 | `index` | `rows`: 0 to 60 (0), `pages`: 0/1 (1) | 40 x 30 |
 
 A word this version does not know draws its `else` chain, else white; its frame and caption still draw. A value out of
-range draws as the default. Writing is canonical: line 1, the head keys sorted bytewise, then each node in ascending
+range draws as the default.
+
+**The page's background and centered pages (issue #527).** With `back`, the background is drawn first over the page
+inside its margins, in the phase a page of that paper has on its own (a paper at its own spacing and normal weight is
+drawn exactly as that paper's page; otherwise in whole cells, the rest split to both sides), then white over every
+region that hides it, `back.clear` around: every leaf that is not `blank` (a word this version does not know too),
+every split or repeat with a frame or a caption, and a `blank` region's caption strip. Plain splits stay transparent,
+so their gaps show the background. Its cost counts with the layout's. A version before 2.5 ignores the keys (a
+white page around the regions). A centered page is `down[top | across[left | center | right] | bottom]`: three kids
+each, the middle kid of the across marked `role=center`, the margins `blank` (or anything); usually head `side` and
+`bottom` 0, and shares (80%: `*1,*8,*1` both ways) or fixed margins. Any other shape is not centered and draws as it
+is. Writing is canonical: line 1, the head keys sorted bytewise, then each node in ascending
 id, its word line and its keys sorted bytewise, LF line ends, comments dropped. A layout's key is FNV-1a 64 of the
 canonical bytes with the offset basis xor `0x6c61796f75740001`: equal layouts get equal keys.
 
@@ -2688,7 +2704,9 @@ glyphs); a layout over it draws white. There are no paths, URLs, includes or ref
 
 **Bindings.** A page's own values, `key=value` lines of at most 4 KiB: `date` (YYYY-MM-DD), `unit` (index, year, month,
 week, day, notes), `start` (YYYY-MM), `months`, `title`, and in a planner's index `idx.<n>=<label>|<target>|<page>`.
-Keys this version does not know are carried. Text tokens: `{date}`, `{weekday}`, `{wd}`, `{w1}`, `{d}`, `{dd}`,
+Keys this version does not know are carried. Since issue #527 every page made from a custom layout outside a generated
+planner has its own `date`, the day it was made: Use layout writes it (unless the owner chooses none), a page added to
+the notebook gets the day it was added, and a new notebook's first page the day it was made. Text tokens: `{date}`, `{weekday}`, `{wd}`, `{w1}`, `{d}`, `{dd}`,
 `{month}`, `{mon}`, `{m}`, `{year}`, `{week}`, `{title}`, `{i}` and `{fmt.<name>}`; `{{` is a brace; an unknown token,
 and a date token with no date bound, is nothing. Within a week's format `{year}` is the year the week belongs to.
 
@@ -2713,7 +2731,9 @@ or just written, and a line whose file is missing is free again at the next writ
 planner's: `grimoire-planner 1`, `start=YYYY-MM`, `months=N`, `weekstart=0|6`, `open=today` and
 `page.<page id>=<unit>:<date>` for every page it made (`-` for no date). With `open=today` 2.5 opens the planner on
 today's page (day, else week, else month) whenever it is opened without a page asked for. A planner's tabs and day cells are its
-`doclinks.ini` links (Document links).
+`doclinks.ini` links (Document links). Outside a generated planner (issue #527), a layout's tabs are link slots: the
+Index tab opens the notebook's Index, and any tab given a target is a hand-drawn link (`links.ini`, its area the tab's),
+which a version that does not know slots follows as any link.
 
 **`root/layouts/`** holds My layouts: `<Name>.layout` (names FAT-safe, at most 95 bytes), written by the builder and
 replaced as a whole; pages never point at them. Files lists the folder read-only; a file copied in over USB or Share
