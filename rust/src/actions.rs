@@ -398,7 +398,6 @@ static K_INDEX: [LearnRow; 7] = [
 ];
 
 static K_MENUS: [LearnRow; 12] = [
-    lr(None, [SHORTCUT_MENUS, 0], IconKind::Expand),
     lr(None, [SHORTCUT_TOOL_PICKER, 0], IconKind::Grid),
     lr(None, [SHORTCUT_PAPER, 0], IconKind::Paper),
     lr(None, [SHORTCUT_DISPLAY, 0], IconKind::Brightness),
@@ -410,6 +409,8 @@ static K_MENUS: [LearnRow; 12] = [
     lr(None, [SHORTCUT_STATUS_CORNER, 0], IconKind::Clock),
     lr(None, [SHORTCUT_PIXEL, 0], IconKind::Grid),
     lr(None, [SHORTCUT_STICKERS, 0], IconKind::Image),
+    // (last, so the rows before keep their places: issue #526's toolbar focus)
+    lr(None, [SHORTCUT_MENUS, 0], IconKind::Expand),
 ];
 
 static K_SCREEN: [LearnRow; 10] = [

@@ -2444,7 +2444,8 @@ fn script_step_in(st: &mut State) -> Step {
             // axis CODE VALUE: an axis of a controller as Linux's generic driver reports an Xbox One
             // S's (X, Y, RX and RY 0 to 65535, its triggers ABS_Z and ABS_RZ 0 to 1023, the hat),
             // decided and decoded as input_evdev.c does: a trigger pulled past half is LT's (or RT's)
-            // press, let back to a quarter its release. Its other axes do nothing.
+            // press, let back to a quarter its release. The left stick, X and Y, is the d-pad (issue #526):
+            // pushed past half an arrow's press, let back to a quarter its release. Its other axes do nothing.
             if st.axis_trig.axis[0] == 0 {
                 let none = [0u8; HID_KEY_BYTES];
                 let mut axes = [0u8; HID_ABS_BYTES];

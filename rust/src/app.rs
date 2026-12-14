@@ -3791,6 +3791,16 @@ pub fn app_probe_tool(t: ToolKind) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    /// Keyboards and controllers are read on the Kindle only while the shortcuts are on (its device scan costs
+    /// power); every other build reads them always, so moving with the keys needs no shortcuts (issue #526).
+    #[test]
+    fn keys_are_read_off_the_kindle_with_the_shortcuts_off() {
+        assert!(!keys_read_rule(false, true));
+        assert!(keys_read_rule(true, true));
+        assert!(keys_read_rule(false, false));
+        assert!(keys_read_rule(true, false));
+    }
+
     #[test]
     fn probe_music_writes_as_snprintf_would() {
         let mut out = String::from("old");

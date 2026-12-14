@@ -886,7 +886,9 @@ fn key_act(a: &mut App, ev: &InEvent, k: NavKey) -> bool {
     if a.scr != ScreenId::Editor {
         a.keynav.toolbar = false;
     }
-    if f.kind != FrontKind::Menu {
+    // (the keys are the page's, an app's or the Graph's there: the ring goes until the next arrow on a menu; over a
+    // keyboard or a surface with no front yet it stays, and is back on the menu under it)
+    if matches!(f.kind, FrontKind::Page | FrontKind::App | FrontKind::Native) {
         a.keynav.shown = false;
     }
     let toolbar = a.keynav.toolbar && is_toolbar(&f);
@@ -1279,7 +1281,10 @@ fn ring_want(a: &mut App) -> Rect {
     }
     let f = keynav_front(a, a.keynav.pad);
     if f.kind != FrontKind::Menu {
-        a.keynav.shown = false;
+        // (kept over a keyboard and a surface with no front: back with the menu under them)
+        if matches!(f.kind, FrontKind::Page | FrontKind::App | FrontKind::Native) {
+            a.keynav.shown = false;
+        }
         return RECT_EMPTY;
     }
     let screen = screen_rect(a);

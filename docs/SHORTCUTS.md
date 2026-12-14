@@ -164,10 +164,13 @@ never in a page's pixels, a saved shot or Live view.
 | | Mode (Home) | the Library (`home`) |
 
 A held arrow moves again after 400 ms, then every 200 ms. A slider takes Left and Right a step each; a Delete or
-Exit that cannot be undone is never where the ring starts. On a page the keys stay the page's (the starter's
-Left and Right turn pages); Tab, or Start, gives the arrows to the toolbar, and they come back to the page with
-Esc, B, or Tab again. A key the scheme binds that the ring does not use (the Library's Left and Right at a row's
-end) still does what its line says.
+Exit that cannot be undone is never where the ring starts. Exit Grimoire? keeps its own highlight: the ring is on
+it, and Left and Right at its edge move that highlight as they always did. The on-screen keyboard takes the keys
+while it is up; the ring comes back on the sheet under it when it closes. On a page the keys stay the page's (the
+starter's Left and Right turn pages, Esc goes back to the Library); Tab, or Start, gives the arrows to the toolbar,
+the ring on the pen in use, and they come back to the page with Esc, B, Tab again or a pen stroke, still in the
+notebook. Left and Right at the toolbar's edge still turn pages. A key the scheme binds that the ring does not use
+(the Library's Left and Right at a row's end) still does what its line says.
 
 The starter map binds `key.Tab=menus`, `pad.315=menus` (Start, which turned the page; the d-pad's Right still
 does) and `pad.316=home`. A map with lines that binds the Mode button to nothing gets `home` for it in memory,
