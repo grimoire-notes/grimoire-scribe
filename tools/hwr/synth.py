@@ -132,18 +132,21 @@ def _word(text, x, st, rng):
     return out + at_end, x
 
 
-def ink(text, font, rng):
-    """The strokes of `text` written once. The font must have every character of it."""
+def ink(text, font, rng, words=None):
+    """The strokes of `text` written once. The font must have every character of it. A list passed
+    as `words` is filled with each stroke's word number (augment.py joins strokes only inside a
+    word); it changes nothing else, the random draws included."""
     st = Style(font, rng)
-    strokes, x = [], 0.0
+    strokes, x, ids = [], 0.0, []
     space = font.glyphs[" "][1] if " " in font.glyphs else 1.0
     for i, word in enumerate(text.split(" ")):
         if i:
             x += max(0.35, space * st.space * (1.0 + rng.normal(0.0, 0.2)))
         w, x = _word(word, x, st, rng)
         strokes.extend(w)
-    out = []
-    for s in strokes:
+        ids.extend([i] * len(w))
+    out, out_ids = [], []
+    for s, wid in zip(strokes, ids):
         s = s.copy()
         for _ in range(st.round):
             s = _chaikin(s, st.round_w)
@@ -173,6 +176,9 @@ def ink(text, font, rng):
             if rng.random() < st.reverse:
                 p = p[::-1]
             out.append(p * st.px + st.origin)
+            out_ids.append(wid)
+    if words is not None:
+        words[:] = out_ids
     return out
 
 
