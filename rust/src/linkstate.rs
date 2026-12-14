@@ -43,8 +43,16 @@ pub const PEERS_FILE_MAX: usize = 8192;
 pub const RECENT_FINDS: usize = 64;
 const PEERS_HEAD: &str = "grimoire-link-peers 2";
 
-fn since(now: u32, t: u32) -> u32 {
-    now.wrapping_sub(t)
+pub(crate) fn since(now: u32, t: u32) -> u32 {
+    // A `now` a little before `t` is none passed: the app's tick reads the clock once a pass and the server again for
+    // each request, so the card's tick may carry a time a few ms older than a half-open session's (it was taken for
+    // 49 days, and the session dropped between its start and its confirm). Times here lie hours apart at most.
+    let d = now.wrapping_sub(t);
+    if (d as i32) < 0 {
+        0
+    } else {
+        d
+    }
 }
 
 /// A paired computer's id (section 5.3). Not secret, never sent; the identity of a peer-list entry. Its Debug
@@ -1717,6 +1725,24 @@ mod tests {
         let k = start_key(ltk.bytes(), &id.0);
         let low = format!("{{\"v\":2,\"random\":\"{}\",\"pub\":\"{}\",\"tag\":\"{}\"}}", hex(&[32u8; 32]), hex(&[0u8; 32]), hex(&start_tag(k.bytes(), &[32; 32], &[0; 32])));
         assert_eq!(r.st.session_start(low.as_bytes(), 3000), Err(KEY));
+    }
+
+    // The app's tick reads the clock once per pass and the server reads it again for each request, so the card's
+    // tick can come with a time a few ms before a half-open session's: that is no time passed, not 49 days.
+    #[test]
+    fn a_tick_with_an_earlier_time_keeps_a_half_open_session() {
+        let mut r = rig(11);
+        let (id, ltk) = pair(&mut r, &Computer::new(46, "Laptop"), 0, true);
+        let a = r.st.session_start(&start_msg(&ltk, &id, [1; 32], [2; 32]), 5050).unwrap();
+        let sid = json_object(a.as_bytes()).unwrap().hex::<16>("sid").unwrap();
+        r.st.tick(5000);
+        assert!(r.st.half.iter().any(|h| h.sid == sid), "a tick 50 ms before the start keeps it");
+        r.st.tick(5049 + HALF_OPEN_MS);
+        assert!(r.st.half.iter().any(|h| h.sid == sid), "still within its 10 s");
+        r.st.tick(5050 + HALF_OPEN_MS);
+        assert!(!r.st.half.iter().any(|h| h.sid == sid), "10 s on, it is gone");
+        assert_eq!(since(5000, 5050), 0);
+        assert_eq!(since(5, u32::MAX - 4), 10, "over the clock's wrap");
     }
 
     #[test]

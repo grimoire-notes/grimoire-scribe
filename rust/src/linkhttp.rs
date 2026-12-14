@@ -608,7 +608,7 @@ pub(super) fn link_held(c: usize, now: u32) -> bool {
 }
 
 fn since_ms(now: u32, t: u32) -> u32 {
-    now.wrapping_sub(t)
+    crate::linkstate::since(now, t)
 }
 
 /// The connection went away (hang-up, timeout, server stop) while held, queued or receiving a push.
