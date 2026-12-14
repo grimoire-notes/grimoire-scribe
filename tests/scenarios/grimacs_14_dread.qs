@@ -15,7 +15,7 @@ keyup 45 1
 key 32 0
 keyup 32 0
 wait 200
-expect grimacs.mini is Dread (directory): 
+expect grimacs.mini has Dread (directory):
 expect grimacs.mini.input is /notes/
 key 28 0
 keyup 28 0
@@ -54,7 +54,7 @@ expect grimacs.dread.sel is b2.md
 key 13 2
 keyup 13 2
 wait 200
-expect grimacs.mini is Create directory: 
+expect grimacs.mini has Create directory:
 key 49 0
 keyup 49 0
 key 18 0
@@ -73,7 +73,7 @@ expect grimacs.dread.sel is b1.md
 key 19 2
 keyup 19 2
 wait 200
-expect grimacs.mini is Rename b1.md to: 
+expect grimacs.mini has Rename b1.md to:
 expect grimacs.mini.input is b1.md
 key 30 1
 keyup 30 1
@@ -105,7 +105,7 @@ expect grimacs.dread.sel is keys.md
 key 46 2
 keyup 46 2
 wait 200
-expect grimacs.mini is Copy keys.md to: 
+expect grimacs.mini has Copy keys.md to:
 key 30 1
 keyup 30 1
 key 37 1
