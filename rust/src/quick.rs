@@ -496,8 +496,13 @@ pub fn quick_focus_front(a: &App, _pad: bool) -> crate::keynav::FocusFront {
     for (id, r) in lay.buttons {
         hits_add(&mut hits, r, id, 0);
     }
-    hits_add_slider(&mut hits, &quick_slider(q.brightness, tr("Brightness"), lay.bright), Q_BRIGHT, 0);
-    hits_add_slider(&mut hits, &quick_slider(q.warmth, tr("Warmth"), lay.warm), Q_WARM, 0);
+    // (the ring a little wider than the row, clear of its label, which starts where the row does)
+    let ring = |mut s: Slider| {
+        s.r = Rect::new(s.r.x - ui_px(16.0), s.r.y, s.r.w + ui_px(32.0), s.r.h);
+        s
+    };
+    hits_add_slider(&mut hits, &ring(quick_slider(q.brightness, tr("Brightness"), lay.bright)), Q_BRIGHT, 0);
+    hits_add_slider(&mut hits, &ring(quick_slider(q.warmth, tr("Warmth"), lay.warm)), Q_WARM, 0);
     FocusFront::menu(focus_key(a.scr, QUICK_FOCUS_SHEET, 0), "quick", &hits, lay.rect)
 }
 

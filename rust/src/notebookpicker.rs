@@ -208,6 +208,11 @@ impl NotebookPicker {
         }
         self.draw(a);app_invalidate_all(a,RefreshMode::Ui);NotebookPick::None
     }
+    /// Back by a key or a controller's B (library.rs library_back, issue #526): its Back arrow's step, a notebook's
+    /// pages back to the notebooks. False when that closes it (the caller's Cancel).
+    pub fn back(&mut self)->bool {
+        if self.selected.take().is_some(){self.screen=0;true}else{self.open=false;false}
+    }
     /// The pick for the keys (keynav.rs, issue #526): its rows or page tiles, Back, At the end and the page arrows, as
     /// last drawn. `screen` and `sheet` are the surface it is over; a folder or a notebook's pages is a place of its own.
     pub fn focus_front(&self,screen:ScreenId,sheet:u32)->crate::keynav::FocusFront {

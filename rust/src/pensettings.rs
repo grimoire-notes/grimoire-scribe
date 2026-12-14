@@ -1037,7 +1037,10 @@ pub fn pensettings_focus_front(a: &App, _pad: bool) -> crate::keynav::FocusFront
             // (Reset puts the tab's values back at once: never where the ring starts)
             H_RESET => HitRole::Danger,
             H_SLIDER if (h.arg as usize) < s.slider_rows.len() => {
-                hits_add_slider(&mut hits, &slider_row(&a.settings, s, h.arg as usize), H_SLIDER, h.arg);
+                // (the ring a little wider than the row, clear of its label, which starts where the row does)
+                let mut sl = slider_row(&a.settings, s, h.arg as usize);
+                sl.r = Rect::new(sl.r.x - ui_px(16.0), sl.r.y, sl.r.w + ui_px(32.0), sl.r.h);
+                hits_add_slider(&mut hits, &sl, H_SLIDER, h.arg);
                 rows = rect_union(rows, h.r);
                 continue;
             }

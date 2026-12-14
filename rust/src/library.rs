@@ -11753,6 +11753,13 @@ pub fn library_back(a: &mut App) -> bool {
             lib(a).exit_no = false;
             open_modal(a, Modal::Exit);
         }
+        // (From a notebook... over it: its own Back arrow's step, then the Templates sheet again, issue #526)
+        Modal::Templates if lib(a).tpl_picker.open => {
+            let mut p = std::mem::take(&mut lib(a).tpl_picker);
+            let stays = p.back();
+            lib(a).tpl_picker = if stays { p } else { NotebookPicker::default() };
+            redraw(a, if stays { RefreshMode::Ui } else { RefreshMode::Full });
+        }
         Modal::Templates => {
             tplsheet_close(&mut lib(a).ts);
             lib(a).modal = Modal::New;
@@ -13472,6 +13479,9 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
             out,
             cap,
         );
+    } else if key == "wifi.scroll" {
+        // How far Settings > Wi-Fi's list is scrolled, in pixels (a drag's or the keys', issue #526).
+        csnprintf!(out, cap, "%d", s.wifi.scroll);
     } else if key == "music" {
         // The layout on the Custom music sheet while it is open, else New notebook's custom paper.
         let mut m = MusicLayout::default();
@@ -13503,6 +13513,32 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Settings > Wi-Fi's list by the keys (issue #526): a row the ring moves to is scrolled into view with half a row
+    // and a gap beyond it, a row already so keeps the scroll, and an arrow at the list's edge scrolls a row; always
+    // within 0 and the list's end.
+    #[test]
+    fn the_wifi_list_scrolls_to_the_rings_row() {
+        let (rh, gap, list_h, max) = (100, 10, 500, 1000);
+        // (rows 110 px apart; the margin beyond a row is 60 px)
+        assert_eq!(wifi_scroll_for(0, 0, 0, max, list_h, rh, gap), 0);
+        assert_eq!(wifi_scroll_for(2, 0, 0, max, list_h, rh, gap), 0, "row 2 (220 to 320) is in view with its margin");
+        // row 4 (440 to 540) needs 540 + 60 - 500 = 100
+        assert_eq!(wifi_scroll_for(4, 0, 0, max, list_h, rh, gap), 100);
+        // back up: row 1 (110 to 210) needs at most 110 - 60 = 50
+        assert_eq!(wifi_scroll_for(1, 0, 300, max, list_h, rh, gap), 50);
+        // the first row: the top
+        assert_eq!(wifi_scroll_for(0, 0, 300, max, list_h, rh, gap), 0);
+        // past the end: the end
+        assert_eq!(wifi_scroll_for(20, 0, 0, max, list_h, rh, gap), max);
+        // a list shorter than a row and its margins: the row in the middle
+        assert_eq!(wifi_scroll_for(3, 0, 0, max, 150, rh, gap), 330 - 25);
+        // at an edge: a row's pitch either way, within 0 and the end
+        assert_eq!(wifi_scroll_for(0, 1, 100, max, list_h, rh, gap), 210);
+        assert_eq!(wifi_scroll_for(0, -1, 50, max, list_h, rh, gap), 0);
+        assert_eq!(wifi_scroll_for(0, 1, 950, max, list_h, rh, gap), max);
+        assert_eq!(wifi_scroll_for(0, 1, 0, -5, list_h, rh, gap), 0, "a list that does not scroll");
+    }
 
     // The Library's cards in memory keep to LIBRARY_THUMB_BUDGET: past it the cards drawn longest ago go (each read
     // again when next drawn), never the one being drawn.

@@ -522,7 +522,6 @@ pub fn textnote_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
 }
 
 /// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.
-
 pub fn textnote_keyboard_area(a: &App) -> Option<Rect> {
     a.tn.as_deref().filter(|s| s.open && s.kb.open).map(|s| s.kb.area)
 }
