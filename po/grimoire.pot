@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-14 11:32-0600\n"
+"POT-Creation-Date: 2026-12-14 14:01-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1746,8 +1746,11 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. TRANSLATORS: a toast in Files: the file or folder went to the trash folder on the Kindle's storage (%s).
+#. TRANSLATORS: Grimacs's dread after x: where the entries went (%s the trash folder as the owner finds
+#. it, "grimoire/trash" on the Kindle); Files' Trash puts them back. One line of about 1200 px at 44 px.
 #. TRANSLATORS: a deleted notebook went to the trash folder on the Kindle's storage (%s).
-#: rust/src/browser.rs rust/src/library.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/dread.rs rust/src/library.rs
+#: rust/src/stickersheet.rs
 #, c-format
 msgid "Moved to %s"
 msgstr ""
@@ -2345,18 +2348,18 @@ msgstr ""
 msgid "(No deletions requested)"
 msgstr ""
 
-#. TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name). Keep "(yes or no)" and the answers
-#. yes and no as they are. About 1200 px at 44 px.
+#. TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name): it goes to Grimoire's trash, from
+#. where Files puts it back. Keep "(yes or no)" and the answers yes and no as they are. About 1200 px at 44 px.
 #: rust/src/dread.rs
 #, c-format
-msgid "Delete %s? (yes or no) "
+msgid "Move %s to the trash? (yes or no) "
 msgstr ""
 
-#. TRANSLATORS: as "Delete %s? (yes or no) ", for %d entries.
+#. TRANSLATORS: as "Move %s to the trash? (yes or no) ", for %d entries.
 #: rust/src/dread.rs
 #, c-format
-msgid "Delete %d file? (yes or no) "
-msgid_plural "Delete %d files? (yes or no) "
+msgid "Move %d file to the trash? (yes or no) "
+msgid_plural "Move %d files to the trash? (yes or no) "
 msgstr[0] ""
 msgstr[1] ""
 
@@ -2384,11 +2387,11 @@ msgstr ""
 msgid "Couldn't copy: dread copies files into Notes, never over one."
 msgstr ""
 
-#. TRANSLATORS: Grimacs's dread when an entry could not be deleted (%s its name): outside Notes, or a
-#. folder that is not empty. One line of about 1200 px at 44 px.
+#. TRANSLATORS: Grimacs's dread when an entry could not be moved to the trash (%s its name): outside
+#. Notes, or the storage refused it. One line of about 1200 px at 44 px.
 #: rust/src/dread.rs
 #, c-format
-msgid "Couldn't delete %s"
+msgid "Couldn't move %s to the trash"
 msgstr ""
 
 #. TRANSLATORS: the title of the keyboard that names the page a held link goes to (about 1500 px at 44 px).

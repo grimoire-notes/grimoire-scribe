@@ -2701,7 +2701,8 @@ mod tests {
     }
 
     /// dread on C-x d: Notes listed (its folders first, `..` above them), point moved with n, p and M->, a note
-    /// opened with RET, a folder made, a note moved into a folder, a file copied, one deleted after a yes-or-no; `^`
+    /// opened with RET, a folder made, a note moved into a folder, a file copied, one moved to the trash after a
+    /// yes-or-no (never deleted: Files' Trash holds it with its record); `^`
     /// up to the data folder, whose own folders and settings are not listed, nothing written outside Notes; q back.
     #[test]
     fn dread_lists_and_acts_inside_notes() {
@@ -2745,7 +2746,7 @@ mod tests {
         typ(&mut a, "posts/");
         key(&mut a, RET, 0);
         assert!(r.join("notes/posts/b.md").is_file() && !r.join("notes/b.md").exists());
-        // C copies a.org to c.org; m, d, u mark; x deletes what d flagged after "yes"
+        // C copies a.org to c.org; m, d, u mark; x moves what d flagged to the trash after "yes"
         typ(&mut a, "p");
         key(&mut a, 52, M | KEYMOD_SHIFT);
         assert_eq!(probe(&mut a, "dread.sel"), "a.org");
@@ -2761,15 +2762,25 @@ mod tests {
         assert_eq!(probe(&mut a, "dread.entries"), "..,new,posts,a.org,Dc.org".replace(',', ", "));
         assert!(probe(&mut a, "text").contains("\\nD - "), "the mark in the line");
         typ(&mut a, "x");
-        assert_eq!(probe(&mut a, "mini"), "Delete c.org? (yes or no) ");
-        // (y is not yes: nothing deleted, the question asked again)
+        assert_eq!(probe(&mut a, "mini"), "Move c.org to the trash? (yes or no) ");
+        // (y is not yes: nothing moved, the question asked again)
         typ(&mut a, "y");
         key(&mut a, RET, 0);
         assert!(r.join("notes/c.org").is_file());
-        assert_eq!(probe(&mut a, "mini"), "Delete c.org? (yes or no) ");
+        assert_eq!(probe(&mut a, "mini"), "Move c.org to the trash? (yes or no) ");
         typ(&mut a, "yes");
         key(&mut a, RET, 0);
         assert!(!r.join("notes/c.org").exists());
+        // (in the trash, in an entry of its own beside its record, as Files' Delete leaves it: never deleted)
+        let kept: Vec<std::path::PathBuf> = std::fs::read_dir(r.join("trash"))
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("files-")))
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(std::fs::read_to_string(kept[0].join("c.org")).unwrap(), "* a\n");
+        assert!(kept[0].join(".grimoire-trash").is_file(), "its record");
+        assert!(probe(&mut a, "echo").starts_with("Moved to "), "{}", probe(&mut a, "echo"));
         assert_eq!(probe(&mut a, "dread.entries"), "..,new,posts,a.org".replace(',', ", "));
         // point follows the caret another command moved (C-s): m marks the line the caret is on
         key(&mut a, 51, M | KEYMOD_SHIFT);

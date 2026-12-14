@@ -3,7 +3,7 @@
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs's dread (#524), a directory buffer as Emacs's dired, on C-x d: the prompt offers /notes/, RET lists it
 # (folders first, `..` above), its mode line says dread. n and p move, RET opens a note; + makes a folder, R moves a
-# note into it, C copies one, d flags one and x deletes it after a yes-or-no; a finger's tap on a folder goes in, ^
+# note into it, C copies one, d flags one and x moves it to the trash after a yes-or-no; a finger's tap on a folder goes in, ^
 # comes back up and up again to the data folder, where Grimoire's own folders and settings are not listed and
 # nothing can be made; a path above the data folder is refused; q goes back to the buffer dread was opened from.
 wait 300
@@ -129,7 +129,7 @@ keyup 28 0
 wait 300
 expect grimacs.dread.entries has change.org, copy.md, escape.org
 expect grimacs.dread.sel is keys.md
-# d flags copy.md, x deletes it after yes
+# d flags copy.md, x moves it to the trash after yes
 key 103 0
 keyup 103 0
 key 103 0
@@ -144,7 +144,7 @@ expect grimacs.dread.sel is escape.org
 key 45 0
 keyup 45 0
 wait 200
-expect grimacs.mini has Delete copy.md? (yes or no)
+expect grimacs.mini has Move copy.md to the trash? (yes or no)
 key 21 0
 keyup 21 0
 key 18 0
@@ -154,6 +154,7 @@ keyup 31 0
 key 28 0
 keyup 28 0
 wait 300
+expect grimacs.echo has Moved to
 expect grimacs.dread.entries is .., new, b2.md, b3.md, b4.md, b5.md, b6.md, b7.md, b8.md, b9.md, change.org, escape.org, formfeed.org, keys.md, other.org, tide.org, waves.org
 # a finger's tap on new/ goes in; ^ comes back up, and up again to the data folder
 key 51 6

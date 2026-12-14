@@ -5,7 +5,8 @@
 //! - Keys: n, p, SPC, j, k, the arrows, C-n and C-p move; M-< and M-> go to the first and last entry; RET (also `f`
 //!   and `e`) opens a note in Grimacs or goes into a folder (`..` up); `^` goes up; `g` lists again; `+` makes a
 //!   folder; `R` renames or moves; `C` copies a file; `m` marks, `d` flags for deletion, `u` unmarks (each then moves
-//!   on), DEL unmarks the entry above, `U` unmarks all; `x` deletes the flagged after a yes-or-no; `q` goes back to
+//!   on), DEL unmarks the entry above, `U` unmarks all; `x` moves the flagged to Grimoire's trash after a yes-or-no
+//!   (Files' Trash lists them and puts them back); `q` goes back to
 //!   the buffer dread came from. With entries marked `*`, R and C act on them (into a folder). A finger's tap opens
 //!   what it lands on; a pen's tap moves point there.
 //! - Where: the data folder (store_root) is `/`, and nothing above it is ever listed. Every path is walked component
@@ -13,9 +14,10 @@
 //!   device is not entered), and what the core's storage layer keeps to itself is never listed: dot-names, names that
 //!   end in a dot or a space, sidecars (fsview's part_refused), Grimoire's own folders (notebooks, app...) and the
 //!   data folder's own `.ini` files.
-//! - Writes (a folder made, a rename or a move, a copy, a delete) happen inside Notes only, on names Grimacs may hold
-//!   (roam_rel_ok): a rename never replaces an entry (fsview's rename_noreplace), a copy never writes over one
-//!   (O_EXCL), a folder is deleted only when it is empty, and Notes itself is never renamed or deleted. Grimacs opens
+//! - Writes (a folder made, a rename or a move, a copy, a move to the trash) happen inside Notes only, on names
+//!   Grimacs may hold (roam_rel_ok): a rename never replaces an entry (fsview's rename_noreplace), a copy never writes
+//!   over one (O_EXCL), nothing is ever deleted (x goes through FsStorage::trash, as Files' Delete), and Notes itself
+//!   is never renamed or trashed. Grimacs opens
 //!   `.org` and `.md` notes in Notes only; anything else listed is looked at, and may be copied into Notes.
 
 use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Kind};
@@ -615,7 +617,7 @@ fn ask_where(a: &mut App, rename: bool) {
     cmd::open_mini(a, Ask::Dread(ask), &p, &initial, Vec::new(), false);
 }
 
-/// x: the flagged entries deleted, after a yes-or-no.
+/// x: the flagged entries moved to Grimoire's trash, after a yes-or-no.
 fn ask_delete(a: &mut App) {
     let Some(d) = here(a) else { return };
     let names = marked(d, b'D');
@@ -625,12 +627,12 @@ fn ask_delete(a: &mut App) {
         return;
     }
     let p = if names.len() == 1 {
-        // TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name). Keep "(yes or no)" and the answers
-        // yes and no as they are. About 1200 px at 44 px.
-        cformat!(tr("Delete %s? (yes or no) "), names[0].as_str())
+        // TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name): it goes to Grimoire's trash, from
+        // where Files puts it back. Keep "(yes or no)" and the answers yes and no as they are. About 1200 px at 44 px.
+        cformat!(tr("Move %s to the trash? (yes or no) "), names[0].as_str())
     } else {
-        // TRANSLATORS: as "Delete %s? (yes or no) ", for %d entries.
-        cformat!(ng_("Delete %d file? (yes or no) ", "Delete %d files? (yes or no) ", names.len() as i64), names.len() as i32)
+        // TRANSLATORS: as "Move %s to the trash? (yes or no) ", for %d entries.
+        cformat!(ng_("Move %d file to the trash? (yes or no) ", "Move %d files to the trash? (yes or no) ", names.len() as i64), names.len() as i32)
     };
     cmd::open_yes_or_no(a, Ask::Dread(DreadAsk::Delete(names)), &p);
 }
@@ -719,15 +721,22 @@ pub(crate) fn dread_answer(a: &mut App, q: DreadAsk, text: &str) {
                 }
             }
             let mut failed = None;
+            let mut moved = 0;
             for name in &names {
-                if !delete_entry(a, &root, &join(&dir, name)) {
+                if trash_entry(a, &root, &join(&dir, name)) {
+                    moved += 1;
+                } else {
                     failed = Some(name.clone());
                 }
             }
             if let Some(f) = failed {
-                // TRANSLATORS: Grimacs's dread when an entry could not be deleted (%s its name): outside Notes, or a
-                // folder that is not empty. One line of about 1200 px at 44 px.
-                echo(a, &cformat!(tr("Couldn't delete %s"), f.as_str()));
+                // TRANSLATORS: Grimacs's dread when an entry could not be moved to the trash (%s its name): outside
+                // Notes, or the storage refused it. One line of about 1200 px at 44 px.
+                echo(a, &cformat!(tr("Couldn't move %s to the trash"), f.as_str()));
+            } else if moved > 0 {
+                // TRANSLATORS: Grimacs's dread after x: where the entries went (%s the trash folder as the owner finds
+                // it, "grimoire/trash" on the Kindle); Files' Trash puts them back. One line of about 1200 px at 44 px.
+                echo(a, &cformat!(tr("Moved to %s"), crate::pdfimport::own_folder_shown("trash").as_str()));
             }
         }
         DreadAsk::Dir => {}
@@ -816,20 +825,31 @@ fn copy_file(root: &str, from: &str, to: &str) -> bool {
     true
 }
 
-/// `rel` deleted (inside Notes only): a file, or a folder that is empty. The saved buffers that visited the file
-/// killed.
-fn delete_entry(a: &mut App, root: &str, rel: &str) -> bool {
-    if !dread_write_ok(rel) {
+/// `rel` (inside Notes only, a file or a folder with what is in it) moved to Grimoire's trash as Files' Delete moves
+/// it (FsStorage::trash: one rename beside its record, never deleted; Files' Trash lists it and puts it back). The
+/// saved buffers that visited it, or a note inside it, killed.
+fn trash_entry(a: &mut App, root: &str, rel: &str) -> bool {
+    if !dread_write_ok(rel) || !matches!(dread_walk(root, rel), Some((_, At::File | At::Dir))) {
         return false;
     }
-    let ok = match dread_walk(root, rel) {
-        Some((abs, At::File)) => std::fs::remove_file(abs).is_ok(),
-        Some((abs, At::Dir)) => std::fs::remove_dir(abs).is_ok(),
-        _ => false,
-    };
+    let ok = (|| {
+        let fs = crate::stickers::sticker_storage()?;
+        let mut p = fs.grimoire_rel()?.clone();
+        for part in rel.split('/') {
+            if part.is_empty() {
+                return None;
+            }
+            p = p.join(part.as_bytes())?;
+        }
+        let stat = fs.stat(&p, false).ok()?;
+        fs.trash(&p, &stat).ok()
+    })()
+    .is_some();
     if ok {
         let r = in_notes(rel).unwrap_or("").to_string();
-        let gone: Vec<usize> = st(a).bufs.iter().enumerate().filter(|(_, b)| b.kind == Kind::File && b.rel == r && !b.dirty).map(|(i, _)| i).collect();
+        let inside = format!("{r}/");
+        let gone: Vec<usize> =
+            st(a).bufs.iter().enumerate().filter(|(_, b)| b.kind == Kind::File && (b.rel == r || b.rel.starts_with(&inside)) && !b.dirty).map(|(i, _)| i).collect();
         for i in gone.into_iter().rev() {
             cmd::kill_at(a, i);
         }

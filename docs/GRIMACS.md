@@ -297,7 +297,7 @@ folder, the size (`1.2K`), the date (the time within half a year, else the year)
 | `R` | "Rename %s to: ", the name offered: a new name, or a folder to move it into (a name ending `/`, or a folder there) |
 | `C` | "Copy %s to: ": a file copied (at most 64 MB), never over another |
 | `m`, `d`, `u`, DEL, `U` | marked `*`, flagged `D` for deletion, unmarked (each moves on); DEL unmarks the entry above; `U` unmarks all. With entries marked `*`, R and C take them all, into a folder |
-| `x` | the flagged deleted, after "Delete %s? (yes or no)" (no first; `yes` typed whole, as C-x C-c's question in section 2.3): a file, or a folder only when it is empty. A saved buffer visiting a deleted file is killed |
+| `x` | the flagged moved to Grimoire's trash, after "Move %s to the trash? (yes or no)" (no first; `yes` typed whole, as C-x C-c's question in section 2.3): a file, or a folder with what is in it, as Files' Delete moves it (never deleted; Files' Trash lists it and puts it back). A saved buffer visiting it, or a note inside it, is killed |
 | `q` | the buffer dread was opened from |
 
 The entry at point is the line the caret is on: after C-s, or any other key that moves the caret, RET, `m`, `d`,
@@ -307,7 +307,7 @@ Where it reaches: nothing above Grimoire's data folder, and nothing the storage 
 no dot-names, names ending in a dot or a space, sidecars, Grimoire's own folders (`notebooks`, `app`, `bluetooth`,
 `.cache`) or the data folder's own `.ini` files. Every path is walked a name at a time without following a link: a
 link is neither listed nor entered, nor is a folder on another device. It writes (makes, renames, moves, copies,
-deletes) inside Notes only, on names Grimacs may hold (`roam_rel_ok`), and never Notes itself; a rename never
+moves to the trash) inside Notes only, on names Grimacs may hold (`roam_rel_ok`), and never Notes itself; a rename never
 replaces an entry (`rename_noreplace`), a copy is made with O_EXCL. Anything else says "dread writes inside Notes
 only." Open buffers follow a note renamed or moved, and the node index is read again.
 
