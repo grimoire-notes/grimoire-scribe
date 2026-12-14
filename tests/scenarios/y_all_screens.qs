@@ -713,7 +713,7 @@ wait 50
 expect library.sheet is new
 # Custom layout (2.5, #493): the builder over New notebook, its Contents, Size and Page tabs, the Holds panel, Page >
 # Centered with the background chooser (#527), Start from... with its presets (and its Into the center chips), then
-# Planner... (the New planner sheet), whose Cancel goes back to the builder, and the builder's Cancel.
+# Planner... (the New planner sheet), whose Cancel goes back to the builder, and the builder's Cancel (Discard).
 tap library paper.layout
 wait 200
 expect library.sheet is layout
@@ -755,7 +755,12 @@ shot 20-planner
 tap library planner.cancel
 wait 200
 expect library.sheet is layout
+# (Centered was a change: Cancel asks first, and Discard closes the sheet)
 tap library layout.cancel
+wait 600
+expect library.layout_asking is discard
+shot 20-layout-discard
+tap library layout.ask.yes
 wait 200
 expect library.sheet is new
 tap library paper.more
