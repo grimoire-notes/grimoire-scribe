@@ -58,6 +58,18 @@
   vulnerability privately. New texts: Too heavy to show, Not opened, Open anyway and three messages; they show in
   English until their translations come.
 
+- **Fingers and pen** (#535). Fingers held still on the page change what the pen does until they lift. Two fingers
+  held still on the page, then the pen: the pen's stroke is a lasso, and the selection stays for the bar after the
+  fingers lift. Two fingers held still at the left edge (the right edge for a left-handed writer): the pen erases what
+  its loop goes around. One finger held still, then the pen well away from it, gives one stroke; it is off as built
+  in. Dashed rings around the fingers show that the chord is armed. Settings > Gestures > Fingers and pen picks what
+  each place does (Off, Select (lasso), Select exact area, Erase an area while held, Erase while held, White ink, or
+  a pen) and the writing hand; gestures.ini keeps them as `pen.Chord2.page`, `pen.Chord2.edge`, `pen.Chord1.page`
+  and `pen.Chord.side`, lines that 2.0 to 2.4 carry unchanged. Erase an area while held is also a pen button's hold
+  or drag action. A two-finger tap, swipe, pinch or pan does what it did. New texts: Fingers and pen, its rows,
+  picks and hints, and Erase an area while held; Spanish has them, Polish and Japanese show them in English until
+  their translator's text comes.
+
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
 ## 2.4.0-beta.1 (2026-12-10)

@@ -2390,6 +2390,8 @@ The live keys are:
 - `touch.<2|3>.<up|down|left|right|tap>` for two- and (on capable panels) three-finger patterns.
 - `pen.<Button|Button2>.<tap|double|triple|hold|drag>` for pen-button gestures. `Button2` is live
   only when the pen reports BTN_STYLUS2.
+- `pen.Chord2.page`, `pen.Chord2.edge`, `pen.Chord1.page` and `pen.Chord.side` for fingers and pen
+  (2.5, issue #535), below.
 - `shape.<action>=1,N,S1,S2[,S3]` for a recorded shape. `N` is 2 or 3 samples. Each sample
   stores 32 normalized points in drawing order as x then y, two hexadecimal digits per coordinate
   (128 hexadecimal digits per sample). The encoder uses lowercase hex; the decoder accepts either
@@ -2414,6 +2416,33 @@ duplicate is kept. Unsupported `pen.Button2.*`
 lines and all `pen.Eraser.*` lines are carried verbatim, never shown or dispatched. The eraser
 end continues to erase by contact, independently of gestures.
 
+Fingers and pen (2.5, issue #535) are what the pen does while fingers are held still on the page. Two
+fingertips that land within 200 ms of each other, 18 to 55 mm apart, and stay within 3 mm of where they
+landed for 450 ms after the second landed arm a chord. The pen's first place must be at least 40 mm from
+the nearer finger; on the page it must also be past both fingers on the writing side, unless both fingers
+are in a corner on their own side. One finger held still for 600 ms, landed with the pen away for 1 s, at
+least 12 mm from every edge, arms the one-finger slot when the pen then comes at least 60 mm from it and
+20 mm past it on the writing side; that chord lasts one stroke. The keys:
+
+- `pen.Chord2.page`: two fingers anywhere else on the page. Built in: `select`.
+- `pen.Chord2.edge`: two fingers both within 20 mm of the fingers' side of the screen. Built in:
+  `hold-area-eraser`. Fingers there with this slot off arm nothing; they never fall back to the page's slot.
+- `pen.Chord1.page`: one finger. Built in: `nothing` (off).
+- `pen.Chord.side`: `left` (built in: a right-handed writer, the fingers on the left) or `right`.
+
+A slot's value is `nothing`, `select`, `select-exact`, `hold-eraser`, `hold-area-eraser`, `white`, or a
+`tool:` name; the pen's eraser end and its button keep their own meaning during a chord, and Settings are
+never written by one. The same action may be on several slots and on any other gesture. A known action a
+chord cannot give (`undo`) is refused and counted; a name-like value this version does not know is carried
+and the slot keeps its built-in, as is a `pen.` slot it does not know (`pen.Chord3.page`). The keys sit
+under `pen.` because every version from 2.0.0 on carries an unknown pen slot with a name-like value
+unchanged, so a file written by 2.5 keeps its chord lines through an older version's save. The writer emits
+each slot only when it differs from its built-in, in the order above, then `pen.Chord.side=right` when set.
+
+`hold-area-eraser` (Erase an area while held, 2.5) is the eraser's Area loop while held, whatever Settings
+> Eraser says. Besides a chord's slot, it is legal in a pen button's `hold` and `drag` slots, as
+`hold-eraser` is.
+
 A click is a press of at most 450 ms with no nib contact. When double or triple is bound,
 a single click waits 350 ms after release; otherwise it fires immediately. Double and triple
 require each next press within 350 ms of the previous release, and resolve 350 ms after the
@@ -2421,8 +2450,8 @@ last release. A hovering hold fires once at 1200 ms. Nib contact while held begi
 lift or release ends it. Leaving proximity cancels pending clicks and ends holds/drags.
 
 After the comment header, the writer emits changed touch slots (`=nothing` for a cleared built-in),
-then changed live pen slots (Button before Button2, tap/double/triple/hold/drag), shape lines,
-and carried lines in their read order. Line endings are
+then changed live pen slots (Button before Button2, tap/double/triple/hold/drag), the fingers-and-pen
+lines, shape lines, and carried lines in their read order. Line endings are
 LF. Unknown or newer-format lines are carried byte-for-byte, up to 1 KiB per line and 16 KiB total;
 the file itself is bounded to 64 KiB. A `shape.<action>` value with a nonzero unsupported format
 version is carried verbatim and shown as "finger shape (newer version)"; recording a replacement

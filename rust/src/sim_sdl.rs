@@ -531,9 +531,34 @@ impl State {
         self.pen_arrives(&e);
         let t_ms = e.t_ms;
         self.q_push(e);
+        self.pen_after(&e);
         self.px = x;
         self.py = y;
         t_ms
+    }
+
+    /// The pen's lift and leaving reach touchgest after the pen's own event (a lasso finishes before a chord's end).
+    fn pen_after(&mut self, e: &InEvent) {
+        let news = match e.type_ {
+            InType::PenUp => TgPenNews::Up,
+            InType::PenLeave => TgPenNews::Leave,
+            _ => return,
+        };
+        let mut out = TgOut::default();
+        let k = self.tg_now();
+        touchgest_pen(&mut self.tg, k, news, &mut out);
+        self.tg_out(&out);
+    }
+
+    /// touchgest's events queued in order, and its chord note to grimoire.log (touchgest_note_line).
+    fn tg_out(&mut self, out: &TgOut) {
+        for e in &out.ev[..out.n] {
+            self.q_push(*e);
+        }
+        let mut line = String::new();
+        if touchgest_note_line(out, &mut line) {
+            qlog!("%s", &line);
+        }
     }
 
     fn side_event(&mut self, second: bool, down: bool, at: u32) {
@@ -555,6 +580,7 @@ impl State {
             up.type_ = InType::PenUp;
             self.pen_arrives(&up);
             self.q_push(up);
+            self.pen_after(&up);
         }
         self.pen_arrives(&hover);
         self.q_push(hover);
@@ -571,15 +597,27 @@ impl State {
     // A pen event about to be queued (the script's, or the stand-in raw node's): the pen ends what
     // fingers are doing (the Kindle's pen_frame arrival rule), before its event ...
     fn pen_arrives(&mut self, e: &InEvent) {
-        let arrives = matches!(e.type_, InType::PenDown | InType::PenMove)
-            || (e.type_ == InType::PenHover && !self.tpen.prox);
-        if arrives && touchgest_busy(&self.tg) {
+        // (touchgest_pen: an armed chord keeps the fingers and judges the pen's place)
+        let at = TgPenAt::Pos(e.x, e.y);
+        let news = match e.type_ {
+            InType::PenDown | InType::PenMove if !self.tpen.touching => Some(TgPenNews::Down(at)),
+            InType::PenHover if !self.tpen.prox => Some(TgPenNews::Arrive(at)),
+            InType::PenHover => Some(TgPenNews::Hover(at)),
+            _ => None,
+        };
+        if let Some(news) = news {
+            let mut out = TgOut::default();
+            let k = self.tg_now();
+            touchgest_pen(&mut self.tg, k, news, &mut out);
+            self.tg_out(&out);
+        }
+        // (the runner's rule as it was: with no chord, every pen contact ends the fingers down, not only its touch)
+        let pen_on = matches!(e.type_, InType::PenDown | InType::PenMove);
+        if pen_on && !touchgest_chord_on(&self.tg) && touchgest_busy(&self.tg) {
             let mut out = TgOut::default();
             let k = self.tg_now();
             touchgest_cancel(&mut self.tg, k, &mut out);
-            for c in &out.ev[..out.n] {
-                self.q_push(*c);
-            }
+            self.tg_out(&out);
         }
         // ... and touchgest sees it near, touching, or gone.
         let at = self.tg_now();
@@ -653,11 +691,21 @@ impl State {
         }
         let mut out = TgOut::default();
         touchgest_frame(&mut self.tg, &f, &self.tpen, &mut out);
-        for e in &out.ev[..out.n] {
-            self.q_push(*e);
-        }
+        self.tg_out(&out);
         self.flast = self.fclock;
         self.fclock = self.fclock.wrapping_add(ms);
+    }
+
+    /// `finger cancel`: the system takes every contact away (the port's touch cancel as the pen comes near):
+    /// touchgest_cancel_system with the runner's pen, and the script's fingers are no longer reported.
+    fn tg_cancel_system(&mut self) {
+        self.fclock_start();
+        let k = self.tg_now();
+        let mut out = TgOut::default();
+        let pen = self.tpen;
+        touchgest_cancel_system(&mut self.tg, k, &pen, &mut out);
+        self.tg_out(&out);
+        self.fingers = [None; TG_MAX + 1];
     }
 
     /// swipe N X Y DX DY STEPS SEP LANDGAP: N fingers centred on (X, Y), SEP px apart across the
@@ -783,23 +831,50 @@ impl State {
                     self.flast = at;
                     self.fclock = at;
                 }
-                TgTraceLine::Pen { k_ms, what } => {
+                TgTraceLine::Pen { k_ms, what, judge } => {
                     let origin = *source_origin.get_or_insert(k_ms);
                     let at = target_origin.wrapping_add(k_ms.wrapping_sub(origin));
                     self.tg_trace_ticks(&mut last_k, at);
                     self.tpen.hover = None;
                     self.tpen.last = (-1_000_000.0, -1_000_000.0);
+                    let was_prox = self.tpen.prox;
                     match what {
                         TgTracePen::Prox => { self.tpen.prox = true; self.tpen.touching = false; }
                         TgTracePen::Down => { self.tpen.prox = true; self.tpen.touching = true; }
                         TgTracePen::Up => { self.tpen.prox = true; self.tpen.touching = false; }
                         TgTracePen::Leave => { self.tpen.prox = false; self.tpen.touching = false; self.tpen.left_ms = at; }
                     }
-                    if what != TgTracePen::Leave && touchgest_busy(&self.tg) {
+                    // (the trace has no pen places: a chord's judge is the line's word, or waits for one)
+                    let place = judge.map_or(TgPenAt::Unknown, TgPenAt::Judged);
+                    let news = match what {
+                        TgTracePen::Prox if !was_prox => TgPenNews::Arrive(place),
+                        TgTracePen::Prox => TgPenNews::Hover(place),
+                        TgTracePen::Down => TgPenNews::Down(place),
+                        TgTracePen::Up => TgPenNews::Up,
+                        TgTracePen::Leave => TgPenNews::Leave,
+                    };
+                    // (with no chord, the replay's rule stays: any line but a leave ends the fingers)
+                    let chord = touchgest_chord_on(&self.tg);
+                    let mut out = TgOut::default();
+                    touchgest_pen(&mut self.tg, at, news, &mut out);
+                    self.tg_out(&out);
+                    if !chord && !touchgest_chord_on(&self.tg) && what != TgTracePen::Leave && touchgest_busy(&self.tg) {
                         let mut out = TgOut::default();
                         touchgest_cancel(&mut self.tg, at, &mut out);
-                        for event in &out.ev[..out.n] { self.q_push(*event); }
+                        self.tg_out(&out);
                     }
+                    self.flast = at;
+                    self.fclock = at;
+                }
+                TgTraceLine::Cancel { k_ms } => {
+                    let origin = *source_origin.get_or_insert(k_ms);
+                    let at = target_origin.wrapping_add(k_ms.wrapping_sub(origin));
+                    self.tg_trace_ticks(&mut last_k, at);
+                    let mut out = TgOut::default();
+                    let pen = self.tpen;
+                    touchgest_cancel_system(&mut self.tg, at, &pen, &mut out);
+                    self.tg_out(&out);
+                    self.fingers = [None; TG_MAX + 1];
                     self.flast = at;
                     self.fclock = at;
                 }
@@ -810,7 +885,7 @@ impl State {
                     frame.k_ms = at;
                     let mut out = TgOut::default();
                     touchgest_frame(&mut self.tg, &frame, &self.tpen, &mut out);
-                    for event in &out.ev[..out.n] { self.q_push(*event); }
+                    self.tg_out(&out);
                     self.fingers = [None; TG_MAX + 1];
                     for c in &frame.c[..frame.n.min(TG_MAX)] {
                         let slot = (c.slot + 1).clamp(1, TG_MAX as i32) as usize;
@@ -832,7 +907,7 @@ impl State {
             *from = from.wrapping_add(10);
             let mut out = TgOut::default();
             touchgest_tick(&mut self.tg, *from, &mut out);
-            for event in &out.ev[..out.n] { self.q_push(*event); }
+            self.tg_out(&out);
             gap -= 10;
         }
         *from = to;
@@ -2872,6 +2947,9 @@ fn script_step_in(st: &mut State) -> Step {
                 err(&bformat("script: bad battery line: %s", &[B::S(s)]));
                 st.expect_unknown_line();
             }
+        } else if a == b"finger" && b == b"cancel" {
+            // finger cancel: the system takes every contact away (touchgest_cancel_system)
+            st.tg_cancel_system();
         } else if a == b"finger" {
             // finger ID down|move X Y [MAJOR] [TOOL], finger ID up X Y: the frame being built
             let (id, used) = strtol10(b);
@@ -3374,9 +3452,7 @@ fn poll_in(ev: &mut InEvent, timeout_ms: i32, mut a: Option<&mut App>) -> i32 {
         let mut out = TgOut::default();
         let k = st.tg_now();
         touchgest_tick(&mut st.tg, k, &mut out);
-        for e in &out.ev[..out.n] {
-            st.q_push(*e);
-        }
+        st.tg_out(&out);
         out.n > 0
     });
     if ticked && with(|st| st.q_pop(ev)) {

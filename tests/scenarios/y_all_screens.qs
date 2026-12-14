@@ -24,7 +24,8 @@ tap library gestures
 wait 50
 expect library.sheet is gestures
 shot p3-gestures
-# sideways the list's twelve rows (2.4's Selection and Pens groups among them) still fit one page, a little shorter,
+# sideways the list's thirteen rows (2.4's Selection and Pens groups and 2.5's Fingers and pen among them) still fit
+# one page, a little shorter,
 # Reset gestures the last
 rotate 1
 wait 100
@@ -32,6 +33,30 @@ shot p3-gestures-sideways
 expect library.ui_at.1240.1749 is gestures.reset
 rotate 0
 wait 100
+# Fingers and pen (issue #535), and a place's pick sheet
+tap library gestures.chords
+wait 50
+expect library.sheet is fingers-pen
+shot p3-fingers-pen
+rotate 1
+wait 100
+shot p3-fingers-pen-sideways
+rotate 0
+wait 100
+tap library chords.edge
+wait 50
+expect library.sheet is fingers-pen.edge
+shot p3-fingers-pen-pick
+rotate 1
+wait 100
+shot p3-fingers-pen-pick-sideways
+rotate 0
+wait 100
+tap library chord-pick.back
+wait 50
+tap library settings.back
+wait 50
+expect library.sheet is gestures
 tap library gestures.group.editing
 wait 50
 expect library.gestures_group is editing

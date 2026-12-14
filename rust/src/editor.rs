@@ -421,6 +421,16 @@ struct WidgetDragView {
     samples_at_last_show: u32,
 }
 
+/// A fingers-and-pen chord the editor applies (ChordBegin to ChordEnd, issue #535): its slot (CHORD_*), the
+/// action gestures.ini gives it, when it began, the strokes drawn under it, and the rings at the fingers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ChordState {
+    slot: i32,
+    action: i32,
+    strokes: u16,
+    cue: Rect,
+}
+
 #[derive(Default)]
 pub struct EditorState {
     /// when the open page's Pages preview was last made from its canvas (save_page), and whether the
@@ -494,11 +504,16 @@ pub struct EditorState {
     pb_pen: PbPen,
     pb_buttons: u8,
     pb_erasers: u8,
+    /// the buttons held whose hold or drag is Erase an area while held (pb_erasers has them too)
+    pb_areas: u8,
     pb_point: Option<(f32, f32)>,
     pb_last: Option<(PenBtn, PenKind)>,
     pb_drag: Option<PenDrag>,
     hold_eraser: bool,
     hold_eraser_key: bool,
+    /// fingers held, then the pen (issue #535): what the pen does while they are held, and the last end's reason
+    chord: ChordState,
+    chord_end: i32,
     nb: NotebookInfo,
     index: i32,
     /// The open page (the C's Page *page, which lives in the session cache, hist): the page id of its
@@ -2503,7 +2518,22 @@ fn touch_context(a: &App) {
         ink,
         controls: [s.panel, strip],
         keys,
+        chords: chord_bits(a),
+        chord_right: gesturemap_chord_right(&a.gestures),
+        w: a.w,
+        h: a.h,
     });
+}
+
+/// The fingers-and-pen slots on (TG_CHORD_*): those gestures.ini gives an action, with gestures on.
+fn chord_bits(a: &App) -> u8 {
+    if !a.settings.gestures {
+        return 0;
+    }
+    [(CHORD_PAGE, TG_CHORD_PAGE), (CHORD_EDGE, TG_CHORD_EDGE), (CHORD_ONE, TG_CHORD_ONE)]
+        .iter()
+        .filter(|&&(slot, _)| gesturemap_chord(&a.gestures, slot) != 0)
+        .fold(0, |bits, &(_, bit)| bits | bit)
 }
 
 /// Where a page rests on a screen: (zoom, the least zoom, the most). The page fills the screen's width
@@ -5961,7 +5991,7 @@ fn draw_begin(a: &mut App, ev: &InEvent) {
     let dpi = a.dpi;
     let App { settings: st, ed, .. } = a;
     let s = ed.as_deref_mut().unwrap();
-    let mut ps = pen_stroke(st, ev.eraser || s.hold_eraser, ev.side_button);
+    let mut ps = chord_stroke(st, s, ev, pen_stroke(st, ev.eraser || s.hold_eraser, ev.side_button));
     // The pen's button drawing white while the eraser is in use: with the pen a tap on the eraser
     // goes back to, a pin too (pen_drawing_tool knows only the tool button's).
     if ps.act == PenAct::White && st.current_tool == TOOL_ERASER {
@@ -7261,8 +7291,9 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
     let st = &a.settings;
     let momentary = (ev.side_button && pb_momentary(a, PenBtn::Button))
         || (ev.side_button2 && pb_momentary(a, PenBtn::Button2));
-    let mut ps = pen_stroke(st, ev.eraser || s.hold_eraser || momentary, ev.side_button);
-    if ps.act == PenAct::Area {
+    let area = (ev.side_button && pb_area(a, PenBtn::Button)) || (ev.side_button2 && pb_area(a, PenBtn::Button2));
+    let mut ps = chord_stroke(st, s, ev, pen_stroke(st, ev.eraser || s.hold_eraser || momentary, ev.side_button));
+    if ps.act == PenAct::Area || area {
         return; // (the eraser's Area loop draws no ink: the app draws the loop, as the lasso's)
     }
     if ps.act == PenAct::White && st.current_tool == TOOL_ERASER {
@@ -7339,8 +7370,13 @@ fn pb_key(button: PenBtn, kind: PenKind) -> GestureKey {
 
 fn pb_momentary(a: &App, button: PenBtn) -> bool {
     [PenKind::Hold, PenKind::Drag].iter().any(|&kind| {
-        gesturemap_action(&a.gestures, pb_key(button, kind)) == SHORTCUT_HOLD_ERASER
+        matches!(gesturemap_action(&a.gestures, pb_key(button, kind)), SHORTCUT_HOLD_ERASER | SHORTCUT_HOLD_AREA_ERASER)
     })
+}
+
+/// The button's hold or drag is Erase an area while held: held, its contacts are the eraser's Area loop.
+fn pb_area(a: &App, button: PenBtn) -> bool {
+    [PenKind::Hold, PenKind::Drag].iter().any(|&kind| gesturemap_action(&a.gestures, pb_key(button, kind)) == SHORTCUT_HOLD_AREA_ERASER)
 }
 
 /// The early Live hook sees the button bits before the queued down reaches the editor.
@@ -7355,14 +7391,22 @@ fn pb_reset(s: &mut EditorState) {
     s.pb_pen = PbPen::default();
     s.pb_buttons = 0;
     s.pb_erasers = 0;
+    s.pb_areas = 0;
     s.pb_drag = None;
     s.hold_eraser_key = false;
     s.hold_eraser = false;
+    // (a chord's fingers too: their lift may never come here, the screen or the notebook gone, the Kindle asleep;
+    // the rings go with the screen's next draw)
+    if s.chord.slot != 0 {
+        qlog!("chord: ended (the page was left): %d strokes", s.chord.strokes as i32);
+        s.chord = ChordState::default();
+        s.chord_end = CHORD_END_CANCEL;
+    }
     sel_hold_reset(s);
 }
 
 fn pb_dispatch(a: &mut App, action: i32) {
-    if action <= 0 || action == SHORTCUT_HOLD_ERASER { return; }
+    if action <= 0 || action == SHORTCUT_HOLD_ERASER || action == SHORTCUT_HOLD_AREA_ERASER { return; }
     let (x, y) = ed_ref(a).pb_point.unwrap_or((a.w as f32 * 0.5, a.h as f32 * 0.5));
     editor_shortcut_at(a, action, x, y, ActionSrc::Pen);
 }
@@ -7515,9 +7559,11 @@ fn pb_input(a: &mut App, ev: &InEvent) -> bool {
             let was = ed_ref(a).pb_buttons & bit != 0;
             if was == down { continue; }
             let eraser = down && pb_momentary(a, button);
+            let area = down && pb_area(a, button);
             let s = ed(a);
             if down { s.pb_buttons |= bit; } else { s.pb_buttons &= !bit; }
             if eraser { s.pb_erasers |= bit; } else { s.pb_erasers &= !bit; }
+            if area { s.pb_areas |= bit; } else { s.pb_areas &= !bit; }
             s.hold_eraser = s.hold_eraser_key || s.pb_erasers != 0;
             let out = penbutton_event(&mut s.pb, &config, PbIn { t_ms: ev.t_ms, button, down }, pen);
             pb_out(a, out, ev.t_ms);
@@ -7530,7 +7576,7 @@ fn pb_input(a: &mut App, ev: &InEvent) -> bool {
     }
     if ev.type_ == InType::PenLeave {
         let s = ed(a);
-        s.pb_buttons = 0; s.pb_erasers = 0;
+        s.pb_buttons = 0; s.pb_erasers = 0; s.pb_areas = 0;
         s.hold_eraser = s.hold_eraser_key;
     }
     if ed_ref(a).owner == Owner::PenDrag || consumed {
@@ -14685,7 +14731,128 @@ fn editor_gesture(a: &mut App, ev: &InEvent) {
     editor_shortcut_at(a, action, ev.x2, ev.y2, ActionSrc::Touch);
 }
 
+/// What a chord held now (issue #535), or a pen button held for Erase an area while held, makes of the stroke
+/// the pen starts (`ps`, what it would be). The pen's eraser end and its buttons keep their meaning: a chord's tool
+/// is the plain tip's. Settings are never written: the chord's end needs nothing put back.
+fn chord_stroke(st: &Settings, s: &EditorState, ev: &InEvent, ps: PenStroke) -> PenStroke {
+    if s.pb_areas != 0 && !ev.eraser {
+        return PenStroke { act: PenAct::Area, tool: TOOL_ERASER };
+    }
+    if s.chord.slot == 0 || ev.eraser || ev.side_button || ev.side_button2 {
+        return ps;
+    }
+    let action = s.chord.action;
+    let tool = action - SHORTCUT_TOOL_BASE;
+    match action {
+        SHORTCUT_HOLD_AREA_ERASER => PenStroke { act: PenAct::Area, tool: TOOL_ERASER },
+        SHORTCUT_HOLD_ERASER => pen_stroke(st, true, false),
+        SHORTCUT_WHITE => PenStroke { act: PenAct::White, tool: pen_drawing_tool(st) },
+        _ if tool == TOOL_ERASER.0 => pen_stroke(st, true, false),
+        _ if (0..TOOL_COUNT as i32).contains(&tool) && action_info(action).is_some() => {
+            PenStroke { act: PenAct::Ink, tool: settings_tool_pen(st, ToolKind(tool)) }
+        }
+        _ => ps,
+    }
+}
+
+/// Where a chord's fingers are, for the log: "two fingers on the page", "two fingers at the left edge".
+fn chord_place(a: &App, slot: i32) -> &'static str {
+    match slot {
+        CHORD_EDGE if gesturemap_chord_right(&a.gestures) => "two fingers at the right edge",
+        CHORD_EDGE => "two fingers at the left edge",
+        CHORD_ONE => "one finger",
+        _ => "two fingers on the page",
+    }
+}
+
+/// Fingers held still, then the pen (touchgest.rs's chords, issue #535). ChordBegin: the pen does the slot's
+/// action (gestures.ini) while they are held, with rings at the fingers; refused, with a log line, when the page
+/// is not in front. ChordEnd: the pen is its own again. A lasso being drawn finishes at the pen's lift, and a
+/// selection made stays until a tap outside it, Done or a pen, as a held button's does; a stroke under way
+/// finishes as it began.
+fn editor_chord(a: &mut App, ev: &InEvent) {
+    if ev.type_ == InType::ChordEnd {
+        chord_finish(a, ev.value);
+        return;
+    }
+    let slot = ev.value;
+    if ed_ref(a).chord.slot != 0 {
+        chord_finish(a, CHORD_END_CANCEL); // (a ChordEnd lost: never two at once)
+    }
+    let place = chord_place(a, slot);
+    let s = ed_ref(a);
+    let readonly = s.open_page().is_none_or(|p| p.readonly);
+    let why = if !s.open || a.scr != ScreenId::Editor || crate::library::library_settings_active(a) {
+        "no page in front"
+    } else if sheet_open(s) {
+        "a sheet is open"
+    } else if s.peek.active {
+        "the page peek is up"
+    } else if s.card.open {
+        "the card is open"
+    } else if s.lm.state != LmState::Off {
+        "a link is being made"
+    } else if s.pv.open {
+        "the Pages view is open"
+    } else if readonly {
+        "the page is read-only"
+    } else {
+        ""
+    };
+    if !why.is_empty() {
+        qlog!("chord: ignored (%s): %s", place, why);
+        return;
+    }
+    let action = gesturemap_chord(&a.gestures, slot);
+    if action == 0 {
+        qlog!("chord: ignored (%s): that place is off", place);
+        return;
+    }
+    // One finger: the hold's armed lasso (its ring) becomes the chord's cue, and its lift pastes nothing.
+    let (select, exact) = (matches!(action, SHORTCUT_SELECT | SHORTCUT_SELECT_EXACT), action == SHORTCUT_SELECT_EXACT);
+    let ring = if slot == CHORD_ONE { sel_chord_take_finger(a, select, exact) } else { RECT_EMPTY };
+    let took = !rect_is_empty(ring);
+    let pts: &[(f32, f32)] = if slot == CHORD_ONE { &[(ev.x, ev.y)] } else { &[(ev.x, ev.y), (ev.x2, ev.y2)] };
+    let cue = if took { ring } else { chord_cue(a, pts) };
+    ed(a).chord = ChordState { slot, action, strokes: 0, cue };
+    let name = shortcut_action_name(action).unwrap_or("?");
+    if select && !took && !sel_chord(a, true, exact) {
+        qlog!("chord: armed (%s): nothing, Select is already on", place);
+        return;
+    }
+    qlog!("chord: armed (%s): %s", place, name);
+}
+
+/// The chord's end (CHORD_END_*): Select mode a chord entered ends unless a lasso or a selection keeps it, the
+/// rings are drawn away, and the pen is its own again. Nothing with no chord on.
+fn chord_finish(a: &mut App, reason: i32) {
+    let c = ed_ref(a).chord;
+    if c.slot == 0 {
+        return;
+    }
+    let s = ed(a);
+    s.chord = ChordState::default();
+    s.chord_end = reason;
+    sel_chord(a, false, false);
+    chord_cue_clear(a, c.cue);
+    let reason_text = match reason {
+        CHORD_END_STROKE => "the pen's stroke ended, the fingers no longer reported",
+        r => touchgest_chord_end_text(r),
+    };
+    let name = shortcut_action_name(c.action).unwrap_or("?");
+    if c.strokes == 1 {
+        qlog!("chord: ended (%s): 1 stroke, %s", reason_text, name);
+    } else {
+        qlog!("chord: ended (%s): %d strokes, %s", reason_text, c.strokes as i32, name);
+    }
+}
+
 fn editor_event_in(a: &mut App, ev: &InEvent) {
+    // A chord's end, whatever is in front: the pen must never keep its tool past the fingers.
+    if ev.type_ == InType::ChordEnd {
+        chord_finish(a, ev.value);
+        return;
+    }
     // (Open anyway on a page held back: before anything else can take the contact)
     if held_page_event(a, ev) {
         return;
@@ -14785,6 +14952,15 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
     if ev.type_ == InType::Gesture {
         editor_gesture(a, ev);
         return;
+    }
+    if ev.type_ == InType::ChordBegin {
+        editor_chord(a, ev);
+        return;
+    }
+    if ev.type_ == InType::PenDown && s.chord.slot != 0 {
+        s.chord.strokes = s.chord.strokes.saturating_add(1);
+        let (n, action) = (s.chord.strokes as i32, s.chord.action);
+        qlog!("chord: used: the pen's stroke %d (%s)", n, shortcut_action_name(action).unwrap_or("?"));
     }
     if ev.type_ == InType::PenLeave {
         s.pen_near = false;
@@ -16810,6 +16986,17 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         csnprintf!(out, cap, "%s", v);
     } else if key == "hold_eraser" {
         csnprintf!(out, cap, "%d", if s.hold_eraser { 1 } else { 0 }); // Erase while held is down
+    } else if key == "chord" {
+        // The chord on now (issue #535): its action's name and its slot ("select page"), empty with none.
+        if s.chord.slot != 0 {
+            csnprintf!(out, cap, "%s %s", shortcut_action_name(s.chord.action).unwrap_or("?"), touchgest_chord_slot_name(s.chord.slot));
+        } else {
+            csnprintf!(out, cap, "");
+        }
+    } else if key == "chord_end" {
+        csnprintf!(out, cap, "%s", touchgest_chord_end_name(s.chord_end)); // the last chord's end
+    } else if key == "chord_strokes" {
+        csnprintf!(out, cap, "%d", s.chord.strokes as i32); // the pen's strokes under the chord on now
     } else if key == "owner" {
         // Who has the contact now: "none", or the owner and which input ("lasso pen", "link finger").
         if s.owner == Owner::None {
@@ -23144,6 +23331,257 @@ mod tests {
         finger(&mut a, InType::TouchUp, 900.0, 1300.0);
         assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), n + 2);
         assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ---- fingers and pen: the chords (issue #535) ----
+
+    // A chord's begin or end as touchgest sends it: the slot or the end's reason, the fingers' places.
+    fn chord_ev(a: &mut App, type_: InType, value: i32, x: f32, y: f32, x2: f32, y2: f32) {
+        editor_event(a, &InEvent { type_, value, x, y, x2, y2, ..Default::default() });
+    }
+    fn chord_begin(a: &mut App, slot: i32) {
+        chord_ev(a, InType::ChordBegin, slot, 120.0, 900.0, 120.0, 1250.0);
+    }
+    fn chord_probe(a: &mut App, key: &str) -> String {
+        let mut out = String::new();
+        editor_probe(a, key, &mut out, 64);
+        out
+    }
+    // A pen stroke (screen px) from (x, y) across 300 px, its tool.
+    fn chord_stroke_at(a: &mut App, x: f32, y: f32, t: u32) -> ToolKind {
+        pen_event(a, InType::PenDown, false, x, y, t);
+        for k in 1..10 {
+            pen_event(a, InType::PenMove, false, x + 30.0 * k as f32, y, t + 10 * k);
+        }
+        pen_event(a, InType::PenUp, false, x + 300.0, y, t + 100);
+        ed_ref(a).open_page().unwrap().strokes.last().unwrap().tool
+    }
+
+    // Two fingers held on the page lasso (the built-in): each pen loop while they are held is a lasso; the selection
+    // made stays after they lift, as a held button's does, and a tap outside it ends Select mode; then the pen draws.
+    #[test]
+    fn chord_lasso_while_held() {
+        let mut a = fshape_app();
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        chord_begin(&mut a, CHORD_PAGE);
+        assert_eq!(chord_probe(&mut a, "chord"), "select page");
+        let s = ed_ref(&a);
+        assert_eq!(s.sel.state, SelState::Armed);
+        assert!(s.sel.by_chord && s.sel.chord_held);
+        assert!(!rect_is_empty(s.chord.cue), "the rings at the fingers");
+        sel_lasso(&mut a, 400.0, 600.0, 100.0, false, 1000);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        assert_eq!(ed_ref(&a).sel.ids.len(), 2);
+        assert_eq!(chord_probe(&mut a, "chord_strokes"), "1");
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        assert_eq!(chord_probe(&mut a, "chord"), "");
+        assert_eq!(chord_probe(&mut a, "chord_end"), "lifted");
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected, "the selection stays for the bar");
+        sel_lasso_free_tap(&mut a, 800.0, 1100.0, 1400);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        let n = ed_ref(&a).open_page().unwrap().strokes.len();
+        chord_stroke_at(&mut a, 200.0, 1200.0, 2000);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), n + 1, "the pen draws again");
+        // A loop round nothing, then the end: Select mode goes with the fingers.
+        chord_begin(&mut a, CHORD_PAGE);
+        sel_lasso(&mut a, 800.0, 1100.0, 60.0, false, 3000);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Armed, "held: the next loop lassoes too");
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+    }
+
+    // The chord ends while a loop is drawn (the fingers lift, or the system's cancel ends it at the stroke's end): the
+    // loop finishes at the pen's lift and selects; round nothing, Select mode is off at the lift.
+    #[test]
+    fn chord_end_mid_lasso() {
+        let mut a = fshape_app();
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        for (exact, round) in [(false, true), (true, true), (false, false)] {
+            if exact {
+                assert_eq!(gesturemap_chord_set(&mut a.gestures, CHORD_PAGE, SHORTCUT_SELECT_EXACT), 0);
+            }
+            chord_begin(&mut a, CHORD_PAGE);
+            let (cx, cy) = if round { (400.0, 600.0) } else { (800.0, 1100.0) };
+            pen_event(&mut a, InType::PenDown, false, cx - 100.0, cy - 100.0, 1000);
+            if exact {
+                assert!(ed_ref(&a).sel.exact, "select-exact: each lasso in exact area");
+            }
+            chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+            let ring = [(cx, cy - 105.0), (cx + 100.0, cy - 100.0), (cx + 105.0, cy), (cx + 100.0, cy + 100.0), (cx, cy + 105.0), (cx - 100.0, cy + 100.0), (cx - 105.0, cy), (cx - 100.0, cy - 90.0)];
+            for (k, &(x, y)) in ring.iter().enumerate() {
+                pen_event(&mut a, InType::PenMove, false, x, y, 1010 + 10 * k as u32);
+            }
+            pen_event(&mut a, InType::PenUp, false, cx - 100.0, cy - 90.0, 1200);
+            assert_eq!(ed_ref(&a).sel.state, if round { SelState::Selected } else { SelState::Off });
+            sel_off(&mut a);
+        }
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), 2, "no loop was ink");
+    }
+
+    // Select mode on already (the panel's): the chord changes nothing, and its end leaves Select mode on.
+    #[test]
+    fn chord_over_select_mode() {
+        let mut a = fshape_app();
+        sel_toggle(&mut a);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Armed);
+        chord_begin(&mut a, CHORD_PAGE);
+        assert!(!ed_ref(&a).sel.by_chord);
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Armed);
+    }
+
+    // A tool on the chord: the pen's strokes are that tool's while the fingers are held, the pen's own after; the
+    // eraser end and the pen's button keep their meaning; live ink draws what the stroke will be.
+    #[test]
+    fn chord_tool_reverts_at_the_end() {
+        let mut a = fshape_app();
+        a.settings.current_tool = TOOL_BALLPOINT;
+        let hl = SHORTCUT_TOOL_BASE + TOOL_HIGHLIGHTER.0;
+        assert_eq!(gesturemap_chord_set(&mut a.gestures, CHORD_PAGE, hl), 0);
+        chord_begin(&mut a, CHORD_PAGE);
+        assert_eq!(chord_probe(&mut a, "chord"), "tool:highlighter page");
+        let ev = InEvent { type_: InType::PenDown, x: 200.0, y: 300.0, ..Default::default() };
+        let mut style = LiveStyle::default();
+        editor_live_style(&a, &ev, &mut style);
+        assert_eq!(style.tool as i32, TOOL_HIGHLIGHTER.0);
+        let st = &a.settings;
+        let s = ed_ref(&a);
+        let side = InEvent { side_button: true, ..ev };
+        let own = pen_stroke(st, false, true);
+        assert_eq!(chord_stroke(st, s, &side, own).tool, own.tool, "the pen's button wins");
+        let tip = InEvent { eraser: true, ..ev };
+        let own = pen_stroke(st, true, false);
+        assert_eq!(chord_stroke(st, s, &tip, own).act, own.act, "the eraser end wins");
+        assert_eq!(chord_stroke_at(&mut a, 200.0, 300.0, 1000), TOOL_HIGHLIGHTER);
+        assert_eq!(chord_stroke_at(&mut a, 200.0, 400.0, 1200), TOOL_HIGHLIGHTER);
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        assert_eq!(chord_stroke_at(&mut a, 200.0, 500.0, 1400), TOOL_BALLPOINT);
+        assert_eq!(a.settings.current_tool, TOOL_BALLPOINT, "settings never written");
+        // A stroke under way when the chord ends finishes as it began.
+        chord_begin(&mut a, CHORD_PAGE);
+        pen_event(&mut a, InType::PenDown, false, 200.0, 700.0, 2000);
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        pen_event(&mut a, InType::PenMove, false, 400.0, 700.0, 2050);
+        pen_event(&mut a, InType::PenUp, false, 500.0, 700.0, 2100);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.last().unwrap().tool, TOOL_HIGHLIGHTER);
+    }
+
+    // Two fingers at the edge erase an area (the built-in): a loop deletes what it encloses, one undo step.
+    #[test]
+    fn chord_area_eraser() {
+        let mut a = fshape_app();
+        let strokes = |a: &App| ed_ref(a).open_page().unwrap().strokes.len();
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        to_page(ed(&mut a), 400.0, 1100.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        let depth = undo_depth(&mut a);
+        chord_begin(&mut a, CHORD_EDGE);
+        assert_eq!(chord_probe(&mut a, "chord"), "hold-area-eraser edge");
+        let ev = InEvent { type_: InType::PenDown, x: 300.0, y: 500.0, ..Default::default() };
+        let mut style = LiveStyle::default();
+        editor_live_style(&a, &ev, &mut style);
+        assert_eq!(style.enabled, 0, "the loop draws no live ink");
+        sel_lasso(&mut a, 400.0, 600.0, 100.0, false, 1000);
+        assert_eq!(strokes(&a), 2);
+        assert_eq!(undo_depth(&mut a), depth + 1);
+        undo_redo(&mut a, true);
+        assert_eq!(strokes(&a), 4);
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        assert_eq!(chord_stroke_at(&mut a, 200.0, 1300.0, 2000), a.settings.current_tool);
+    }
+
+    // The pen's button held for Erase an area while held: its contacts are the Area loop.
+    #[test]
+    fn hold_area_eraser_on_a_pen_button() {
+        let mut a = fshape_app();
+        assert!(gesturemap_set(&mut a.gestures, pb_key(PenBtn::Button, PenKind::Hold), SHORTCUT_HOLD_AREA_ERASER) >= 0);
+        app_gestures_sync(&mut a);
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        pen_event(&mut a, InType::PenHover, false, 300.0, 500.0, 1000);
+        pen_event(&mut a, InType::PenButton, true, 300.0, 500.0, 1010);
+        assert!(ed_ref(&a).pb_areas != 0 && ed_ref(&a).hold_eraser);
+        sel_lasso(&mut a, 400.0, 600.0, 100.0, true, 1020);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), 0);
+        pen_event(&mut a, InType::PenButton, false, 300.0, 500.0, 1300);
+        assert_eq!(ed_ref(&a).pb_areas, 0);
+    }
+
+    // The rings: drawn at the fingers at the begin, drawn away at the end; nothing is applied, with a line saying why,
+    // when the page is not in front; an end with no begin does nothing; leaving the page ends the chord.
+    #[test]
+    fn chord_cue_gating_and_lifecycle() {
+        let mut a = fshape_app();
+        let dark = |a: &App, r: Rect| (r.y..r.y + r.h).any(|y| (r.x..r.x + r.w).any(|x| a.screen.px[(y * a.screen.stride + x) as usize] < 128));
+        chord_begin(&mut a, CHORD_PAGE);
+        let cue = ed_ref(&a).chord.cue;
+        assert!(rect_contains(cue, 120, 900) && rect_contains(cue, 120, 1250));
+        assert!(dark(&a, cue), "the rings are drawn");
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        assert!(!dark(&a, cue), "and drawn away");
+        // an end with no begin
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        assert_eq!(chord_probe(&mut a, "chord"), "");
+        // the card open; a read-only page
+        ed(&mut a).card.open = true;
+        chord_begin(&mut a, CHORD_PAGE);
+        assert_eq!(chord_probe(&mut a, "chord"), "");
+        ed(&mut a).card.open = false;
+        let ip = ed_ref(&a).page_ix().unwrap();
+        ed(&mut a).hist[ip].page.as_deref_mut().unwrap().readonly = true;
+        chord_begin(&mut a, CHORD_PAGE);
+        assert_eq!(chord_probe(&mut a, "chord"), "");
+        assert_eq!(ed_ref(&a).sel.state, SelState::Off);
+        ed(&mut a).hist[ip].page.as_deref_mut().unwrap().readonly = false;
+        // the slot off since the view was pushed
+        assert_eq!(gesturemap_chord_set(&mut a.gestures, CHORD_PAGE, 0), 0);
+        chord_begin(&mut a, CHORD_PAGE);
+        assert_eq!(chord_probe(&mut a, "chord"), "");
+        // leaving the page (the Kindle asleep) ends it: the pen is its own after
+        assert_eq!(gesturemap_chord_set(&mut a.gestures, CHORD_PAGE, SHORTCUT_TOOL_BASE + TOOL_MARKER.0), 0);
+        chord_begin(&mut a, CHORD_PAGE);
+        assert_eq!(chord_probe(&mut a, "chord"), "tool:marker page");
+        editor_suspend(&mut a);
+        assert_eq!(chord_probe(&mut a, "chord"), "");
+        assert_eq!(chord_probe(&mut a, "chord_end"), "cancel");
+    }
+
+    // One finger's chord over its hold: the hold's armed lasso is taken over before the finger's cancel, so its lift
+    // pastes nothing; its ring is the chord's cue, and the pen's loop selects.
+    #[test]
+    fn chord_one_finger_no_paste() {
+        let root = fhold_root("chord1");
+        let mut a = fshape_app();
+        fhold_clipboard(&mut a);
+        assert_eq!(gesturemap_chord_set(&mut a.gestures, CHORD_ONE, SHORTCUT_SELECT), 0);
+        let n = ed_ref(&a).open_page().unwrap().strokes.len();
+        ed(&mut a).pen_left = now_ms().wrapping_sub(5000);
+        finger_hold(&mut a, 600.0, 1000.0);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Lasso);
+        let ring = ed_ref(&a).sel.lasso_rect;
+        chord_ev(&mut a, InType::ChordBegin, CHORD_ONE, 600.0, 1000.0, 600.0, 1000.0);
+        let s = ed_ref(&a);
+        assert_eq!(s.owner, Owner::None);
+        assert_eq!(s.sel.state, SelState::Armed);
+        assert!(s.sel.by_chord && !s.sel.by_finger);
+        assert_eq!(s.chord.cue, ring);
+        // the finger's stream ends with the off-screen cancel: nothing pasted
+        finger_v(&mut a, InType::TouchUp, -10000.0, -10000.0, TOUCH_F_CANCEL);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), n, "no paste");
+        // the pen's loop round the word selects
+        sel_lasso(&mut a, 400.0, 615.0, 130.0, false, now_ms());
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_STROKE, 600.0, 1000.0, 600.0, 1000.0);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), n);
         std::fs::remove_dir_all(root).unwrap();
     }
 

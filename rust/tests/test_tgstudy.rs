@@ -39,9 +39,22 @@ fn trace_parser_handles_header_frames_pen_outcomes_and_bad_lines() {
         touchgest_trace_parse_line("P 50 down"),
         Ok(TgTraceLine::Pen {
             k_ms: 50,
-            what: TgTracePen::Down
+            what: TgTracePen::Down,
+            judge: None
         })
     ));
+    // a chord's judge rides on the sample it ran on; the system's cancel is its own line
+    assert!(matches!(
+        touchgest_trace_parse_line("P 52 down far"),
+        Ok(TgTraceLine::Pen { k_ms: 52, what: TgTracePen::Down, judge: Some(true) })
+    ));
+    assert!(matches!(
+        touchgest_trace_parse_line("P 53 prox near"),
+        Ok(TgTraceLine::Pen { k_ms: 53, what: TgTracePen::Prox, judge: Some(false) })
+    ));
+    assert!(touchgest_trace_parse_line("P 53 prox sideways").is_err());
+    assert!(matches!(touchgest_trace_parse_line("C 60 system"), Ok(TgTraceLine::Cancel { k_ms: 60 })));
+    assert!(touchgest_trace_parse_line("C 60").is_err());
     match touchgest_trace_parse_line("E 54 shape fired undo 41 78 160").unwrap() {
         TgTraceLine::Outcome { k_ms, text } => {
             assert_eq!((k_ms, text), (54, "shape fired undo 41 78 160"))
