@@ -4293,8 +4293,9 @@ fn nudge(b: &mut LayoutBuild, dx: i32, dy: i32, hmm: i64) -> bool {
 /// bits): the keys that mean something on the preview. An arrow selects the nearest region that way; Shift with an
 /// arrow moves the selection's divider on that side 1 mm (with Alt 5 mm), one undo step a press (a centered page's
 /// margin with Keep centered on moves its opposite too); Delete removes the selection; Ctrl+Z undoes and
-/// Ctrl+Shift+Z redoes; Escape is Back. None for any other key and for a key that changes nothing, so the host's own
-/// keys and focus handle it.
+/// Ctrl+Shift+Z redoes; Escape is Back. Those keys are the sheet's even when they change nothing (Fast with nothing to
+/// draw: an arrow past the last region never turns the page under the sheet); None for any other key, so the host's
+/// own keys handle it.
 pub fn layoutbuild_key(b: &mut LayoutBuild, a: &mut App, key: u32, mods: u32, dirty: &mut Rect) -> LytBuildResult {
     *dirty = RECT_EMPTY;
     if !b.open || b.kb.open {
@@ -4303,11 +4304,20 @@ pub fn layoutbuild_key(b: &mut LayoutBuild, a: &mut App, key: u32, mods: u32, di
     if key == KEY_ESC {
         return layoutbuild_back(b, a, dirty);
     }
-    if b.newer || b.ask != Ask::None || b.sub != Sub::None || b.press.down {
-        return LytBuildResult::None;
-    }
     let has = |m: i32| mods & m as u32 != 0;
     let (shift, ctrl, alt) = (has(KEYMOD_SHIFT), has(KEYMOD_CTRL) || has(KEYMOD_META), has(KEYMOD_ALT));
+    let ours = match key {
+        KEY_Z => ctrl,
+        KEY_DELETE | KEY_BKSP | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT => !ctrl,
+        _ => false,
+    };
+    if !ours {
+        return LytBuildResult::None;
+    }
+    // (a question, a chooser or a contact in front: the preview's keys wait, taken)
+    if b.newer || b.ask != Ask::None || b.sub != Sub::None || b.press.down {
+        return LytBuildResult::Fast;
+    }
     let done = match key {
         KEY_Z if ctrl => step_history(b, !shift),
         KEY_DELETE | KEY_BKSP if !ctrl && verb_enabled(b, Verb::Remove) => {
@@ -4344,7 +4354,7 @@ pub fn layoutbuild_key(b: &mut LayoutBuild, a: &mut App, key: u32, mods: u32, di
     if done {
         redraw(b, a, dirty)
     } else {
-        LytBuildResult::None
+        LytBuildResult::Fast
     }
 }
 
@@ -5637,7 +5647,10 @@ mod tests {
         // the heading over the rest: Down to the nearest under it (the checklist's centre is higher than the paper's)
         assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_DOWN, 0, &mut d), LytBuildResult::Redraw);
         assert_eq!(probe(&b, "sel"), "4");
-        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_RIGHT, 0, &mut d), LytBuildResult::None, "nothing further right");
+        // (nothing further right: the key is still the sheet's, nothing drawn)
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_RIGHT, 0, &mut d), LytBuildResult::Fast);
+        assert!(rect_is_empty(d));
+        assert_eq!(probe(&b, "sel"), "4");
         assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_LEFT, 0, &mut d), LytBuildResult::Redraw);
         assert_eq!(probe(&b, "sel"), "2");
         assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_DOWN, 0, &mut d), LytBuildResult::Redraw);

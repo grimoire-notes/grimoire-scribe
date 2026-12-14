@@ -1029,7 +1029,8 @@ library NAME` over New notebook (`editor.at.NAME`, `library.ui_at.X.Y` give wher
   centered page `layout.sub.center|whole` (Into the center, Whole page).
 - Keys (#527, while the sheet's own keyboard is down): an arrow selects the nearest region that way, Shift with an
   arrow moves the selection's divider on that side 1 mm (with Alt 5 mm), Delete removes the selection, Ctrl+Z and
-  Ctrl+Shift+Z undo and redo, Escape is Back (`key CODE MODS`).
+  Ctrl+Shift+Z undo and redo, Escape is Back (`key CODE MODS`). Those keys are the sheet's even when they change
+  nothing (an arrow past the last region never turns the page under it).
 - Questions: `layout.ask.yes|no`, `layout.apply.page|all` (This page or All %d pages with this layout),
   `layout.save.over|new` (Save or Save as new...), `layout.startover` (on a layout made by a newer Grimoire).
 - The keyboard: `layout.key.<k>` (a character), `layout.key.done|cancel|bksp|shift|space`, and over a heading's text
