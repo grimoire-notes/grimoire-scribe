@@ -785,6 +785,27 @@ fn shown_text(doc: &LytDoc, vars: &LytVars, raw: &str) -> String {
     t
 }
 
+// A Tabs block's word key (index.text, year.text): which tab it names (#527).
+fn tab_word_key(key: &str) -> Option<&'static str> {
+    match key {
+        "index.text" => Some("index"),
+        "year.text" => Some("year"),
+        _ => None,
+    }
+}
+
+// The word an empty Tabs word field stands for: what the tab prints with these bindings, as the preview draws it (the
+// Year tab the year of the page's span, else of its date; without either, and the Index tab always, lyt_tab_word).
+fn tab_word_shown(doc: &LytDoc, node: u16, which: &str, vars: &LytVars) -> String {
+    if which == "year" {
+        let y = vars.get("start").and_then(civil_parse_month).map(|(y, _)| y).or_else(|| vars.date().map(|d| d.y));
+        if let Some(y) = y {
+            return y.to_string();
+        }
+    }
+    lyt_tab_word(doc, node, which)
+}
+
 // One parameter's item, generated from its definition: steppers for numbers and mm, chips for a choice, a field for
 // text and for a paper, a switch for on and off. (vars: the preview's, for what a text prints)
 fn param_item(doc: &LytDoc, node: u16, d: &'static LytParamDef, music: PaperKind, vars: &LytVars) -> Item {
@@ -838,14 +859,9 @@ fn param_item(doc: &LytDoc, node: u16, d: &'static LytParamDef, music: PaperKind
         }
         LytParamType::Text => {
             // (a Tabs block's word left empty shows the word it prints, in gray: #527)
-            let tab = match d.key {
-                "index.text" => Some("index"),
-                "year.text" => Some("year"),
-                _ => None,
-            };
-            match tab {
+            match tab_word_key(d.key) {
                 Some(which) if v.trim().is_empty() => {
-                    Kind::Field { label, value: lyt_tab_word(doc, node, which), placeholder: true, act: Act::Text(node, d.key), name }
+                    Kind::Field { label, value: tab_word_shown(doc, node, which, vars), placeholder: true, act: Act::Text(node, d.key), name }
                 }
                 _ => Kind::Field { label, value: shown_text(doc, vars, v), placeholder: false, act: Act::Text(node, d.key), name },
             }
@@ -2859,9 +2875,16 @@ fn kb_done(b: &mut LayoutBuild, a: &mut App, dirty: &mut Rect) -> LytBuildResult
             commit(b, d);
         }
         KbFor::Text(node, key) => {
+            // (a Tabs word left as it was offered, the word the tab prints already: the field stays empty, so a dated
+            // page's Year tab keeps printing each page's own year rather than the one shown here, #527)
+            let offered = tab_word_key(key).is_some_and(|which| {
+                lyt_param(&b.doc, node, key).trim().is_empty() && typed.trim() == tab_word_shown(&b.doc, node, which, &preview_vars(b))
+            });
             let mut d = b.doc.clone();
             if let Some(n) = d.node_mut(node) {
-                n.set_param(key, &typed);
+                if !offered {
+                    n.set_param(key, &typed);
+                }
             }
             commit(b, d);
         }
@@ -3821,8 +3844,8 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
         Act::Text(node, key) => {
             let mut v = lyt_param(&b.doc, node, key).to_string();
             // (a Tabs block's word starts from the word it prints, #527)
-            if v.trim().is_empty() && (key == "index.text" || key == "year.text") {
-                v = lyt_tab_word(&b.doc, node, if key == "year.text" { "year" } else { "index" });
+            if let Some(which) = tab_word_key(key).filter(|_| v.trim().is_empty()) {
+                v = tab_word_shown(&b.doc, node, which, &preview_vars(b));
             }
             kb_open(b, a, KbFor::Text(node, key), &v, dirty)
         }
@@ -5727,6 +5750,22 @@ mod tests {
             tap(&mut b, &mut a, &format!("layout.key.{k}"));
         }
         assert_eq!(lyt_param(&b.doc, b.sel, "index.text"), "Itoc");
+        // the Year tab on a dated page prints its year: the empty field shows it, the keyboard starts from it, and
+        // Done with it unchanged leaves the field empty (each page keeps printing its own year, not this one)
+        let mut page = LytVars::default();
+        page.set("date", "2027-04-12");
+        layoutbuild_page_vars(&mut b, page);
+        let field = items(&b, Tab::Block).into_iter().find(|it| it.key == Some("year.text")).unwrap();
+        assert!(matches!(field.kind, Kind::Field { ref value, placeholder: true, .. } if value == "2027"), "{:?}", field.kind);
+        tap(&mut b, &mut a, "layout.param.year.text");
+        assert_eq!(probe(&b, "text"), "2027");
+        tap(&mut b, &mut a, "layout.key.done");
+        assert_eq!(lyt_param(&b.doc, b.sel, "year.text"), "", "left as offered");
+        tap(&mut b, &mut a, "layout.param.year.text");
+        for k in ["bksp", "bksp", "y", "done"] {
+            tap(&mut b, &mut a, &format!("layout.key.{k}"));
+        }
+        assert_eq!(lyt_param(&b.doc, b.sel, "year.text"), "20y");
         tap(&mut b, &mut a, "layout.param.year");
         assert_eq!(lyt_param(&b.doc, b.sel, "year"), "0");
         canvas_free(&mut a.screen);
