@@ -787,11 +787,18 @@ fn kill_next(a: &mut App) {
         g::grimacs_leave_now(a);
         return;
     }
-    let cands = vec![Cand { text: "no".into(), note: String::new(), arg: 0 }, Cand { text: "yes".into(), note: String::new(), arg: 1 }];
     // TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits (Emacs's words): yes leaves
     // Grimacs and the edits are lost, no stays. Keep "(yes or no)" and the answers yes and no as they are. One line of
     // about 1700 px at 44 px.
-    open_mini(a, Ask::KillAnyway, tr("Modified buffers exist; exit anyway? (yes or no) "), "", cands, false);
+    open_yes_or_no(a, Ask::KillAnyway, tr("Modified buffers exist; exit anyway? (yes or no) "));
+}
+
+/// A yes-or-no question (Emacs's yes-or-no-p): its rows `no` (first, so RET alone answers no) and `yes`, and what is
+/// typed taken as it is, so only `yes` typed whole (or its row picked) answers yes; `y` is asked again.
+pub(crate) fn open_yes_or_no(a: &mut App, ask: Ask, prompt: &str) {
+    let cands = vec![Cand { text: "no".into(), note: String::new(), arg: 0 }, Cand { text: "yes".into(), note: String::new(), arg: 1 }];
+    open_mini(a, ask, prompt, "", cands, false);
+    st(a).mini.yes_no = true;
 }
 
 /// The yes-or-no's answer: yes lets every unsaved buffer's edits go (the buffers killed) and leaves; no stays; any

@@ -48,6 +48,9 @@ pub struct Mini {
     pub create_row: bool,
     /// a y-or-n question
     pub yn: bool,
+    /// a yes-or-no question (Emacs's yes-or-no-p): RET takes what was typed as it is, never a row it found, so `y`
+    /// is not `yes`; with nothing typed, the selected row (a tap picks its row, whatever was typed)
+    pub yes_no: bool,
     /// opened by touch: the on-screen keyboard holds the input
     pub touch: bool,
     pub kb: Keyboard,
@@ -190,8 +193,12 @@ pub fn mini_complete(m: &mut Mini) -> bool {
 }
 
 /// RET: the selected row, or the [Create] row, or (nothing found) the input: as Create for a command that creates.
+/// A yes-or-no question with something typed: the input, as typed.
 pub fn mini_ret(m: &Mini) -> MiniEnd {
     let input = m.input.text().trim().to_string();
+    if m.yes_no && !input.is_empty() {
+        return MiniEnd::Input(input);
+    }
     if m.sel < m.shown.len() {
         let c = &m.cands[m.shown[m.sel]];
         return MiniEnd::Pick(c.arg, c.text.clone());
@@ -399,6 +406,23 @@ mod tests {
         mini_set_input(&mut m, "Tides");
         assert_eq!(rows(&m), ["[Create] Tides"]);
         assert_eq!(mini_ret(&m), MiniEnd::Create("Tides".into()));
+    }
+
+    // A yes-or-no question: RET alone takes the selected row (no, the first, or yes moved to); anything typed is the
+    // answer as typed, so `y` (whose row is yes) is not yes.
+    #[test]
+    fn a_yes_or_no_takes_what_is_typed() {
+        let mut m = Mini::default();
+        mini_open(&mut m, "Delete a.org? (yes or no) ", "", cands(&["no", "yes"]), false, false);
+        m.yes_no = true;
+        assert_eq!(mini_ret(&m), MiniEnd::Pick(0, "no".into()));
+        mini_move(&mut m, 1, 10);
+        assert_eq!(mini_ret(&m), MiniEnd::Pick(1, "yes".into()));
+        typed(&mut m, "y");
+        assert_eq!(rows(&m), ["yes"]);
+        assert_eq!(mini_ret(&m), MiniEnd::Input("y".into()));
+        mini_set_input(&mut m, " yes ");
+        assert_eq!(mini_ret(&m), MiniEnd::Input("yes".into()));
     }
 
     // C-n and C-p move the selection and stop at the ends; paging moves by the rows shown, the first row drawn

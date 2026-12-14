@@ -130,7 +130,9 @@ C-x C-c leaves as Emacs's save-buffers-kill-terminal does (#524). With nothing u
 where it was opened from. Each file buffer holding edits is asked about in turn, "Save file %s? (y or n)": `y`
 writes it, `n` leaves it unsaved. When one is left unsaved, "Modified buffers exist; exit anyway? (yes or no)" is
 asked, its first row `no` (RET alone stays, the edits kept): `yes` kills the unsaved buffers, their edits gone and
-their files as they were, and leaves. C-g at either question stays. Every question has rows a finger taps. TAB on an Org heading says folding comes later; elsewhere it is the text note's Tab.
+their files as they were, and leaves. As Emacs's yes-or-no-p, a yes-or-no question takes what is typed as it is:
+`yes` typed whole (or its row picked), never `y`, which is asked again. C-g at either question stays. Every
+question has rows a finger taps. TAB on an Org heading says folding comes later; elsewhere it is the text note's Tab.
 
 ### 2.4 The minibuffer and which-key
 
@@ -276,12 +278,13 @@ goes into insert state at the cursor, again back to normal). When the six chips 
 
 ### 2.10 dread (C-x d)
 
-dread is Grimacs's dired (dread.rs, #524): `C-x d` (or `M-x dread`) asks "Dread (directory): ", `/notes/` offered
-(Notes; the visiting note's folder is where point starts) and every folder below Grimoire's data folder among the
-rows, `/` standing for the data folder itself. Its buffer, named for the folder (`notes/`), lists one entry a line in
-the fixed face, as `ls -l` does: the mark, `d` for a folder, the size (`1.2K`), the date (the time within half a
-year, else the year) and the name, a folder's with `/`; folders first, `..` above them below the top. The entry at
-point is drawn inverse; the mode line says `(dread)`, the buffer read only (`%%`).
+dread is Grimacs's dired (dread.rs, #524): `C-x d` (or `M-x dread`) asks "Dread (directory): ", the visited note's
+folder offered as Emacs offers its default directory (`/notes/` from any other buffer; point starts on that note)
+and every folder below Grimoire's data folder among the rows, `/` standing for the data folder itself. Its buffer,
+named for the folder (`notes/`), lists one entry a line in the fixed face, as `ls -l` does: the mark, `d` for a
+folder, the size (`1.2K`), the date (the time within half a year, else the year) and the name, a folder's with
+`/`; folders first, `..` above them below the top. The entry at point is drawn inverse; the mode line says
+`(dread)`, the buffer read only (`%%`).
 
 | Keys | What they do |
 |---|---|
@@ -294,8 +297,11 @@ point is drawn inverse; the mode line says `(dread)`, the buffer read only (`%%`
 | `R` | "Rename %s to: ", the name offered: a new name, or a folder to move it into (a name ending `/`, or a folder there) |
 | `C` | "Copy %s to: ": a file copied (at most 64 MB), never over another |
 | `m`, `d`, `u`, DEL, `U` | marked `*`, flagged `D` for deletion, unmarked (each moves on); DEL unmarks the entry above; `U` unmarks all. With entries marked `*`, R and C take them all, into a folder |
-| `x` | the flagged deleted, after "Delete %s? (yes or no)" (no first): a file, or a folder only when it is empty. A saved buffer visiting a deleted file is killed |
+| `x` | the flagged deleted, after "Delete %s? (yes or no)" (no first; `yes` typed whole, as C-x C-c's question in section 2.3): a file, or a folder only when it is empty. A saved buffer visiting a deleted file is killed |
 | `q` | the buffer dread was opened from |
+
+The entry at point is the line the caret is on: after C-s, or any other key that moves the caret, RET, `m`, `d`,
+`R` and the rest act on that line, as dired's do.
 
 Where it reaches: nothing above Grimoire's data folder, and nothing the storage layer keeps to itself (fsview.rs):
 no dot-names, names ending in a dot or a space, sidecars, Grimoire's own folders (`notebooks`, `app`, `bluetooth`,

@@ -1481,7 +1481,11 @@ fn tap(a: &mut App, id: i32, arg: i32) {
         H_MINI => {
             let s = st(a);
             s.mini.sel = arg as usize;
-            let e = mini_ret(&s.mini);
+            // (a tap picks the row it lands on, in a yes-or-no question too, whatever was typed)
+            let e = match s.mini.shown.get(s.mini.sel) {
+                Some(&k) if s.mini.yes_no => MiniEnd::Pick(s.mini.cands[k].arg, s.mini.cands[k].text.clone()),
+                _ => mini_ret(&s.mini),
+            };
             cmd::mini_finish(a, e);
         }
         H_DASH => {
@@ -2625,6 +2629,11 @@ mod tests {
         typ(&mut a, "n");
         assert_eq!(probe(&mut a, "mini"), "Modified buffers exist; exit anyway? (yes or no) ");
         assert_eq!(probe(&mut a, "mini.row.1"), "no", "RET alone answers no");
+        // (y is not yes: the row it finds is not taken, the question asked again)
+        typ(&mut a, "y");
+        assert_eq!(probe(&mut a, "mini.row.1"), "yes");
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "mini.input"), a.scr), ("Modified buffers exist; exit anyway? (yes or no) ".into(), String::new(), ScreenId::Grimacs));
         typ(&mut a, "no");
         key(&mut a, RET, 0);
         assert_eq!((probe(&mut a, "mini"), probe(&mut a, "dirty"), a.scr), (String::new(), "1".into(), ScreenId::Grimacs));
@@ -2753,9 +2762,24 @@ mod tests {
         assert!(probe(&mut a, "text").contains("\\nD - "), "the mark in the line");
         typ(&mut a, "x");
         assert_eq!(probe(&mut a, "mini"), "Delete c.org? (yes or no) ");
+        // (y is not yes: nothing deleted, the question asked again)
+        typ(&mut a, "y");
+        key(&mut a, RET, 0);
+        assert!(r.join("notes/c.org").is_file());
+        assert_eq!(probe(&mut a, "mini"), "Delete c.org? (yes or no) ");
         typ(&mut a, "yes");
         key(&mut a, RET, 0);
         assert!(!r.join("notes/c.org").exists());
+        assert_eq!(probe(&mut a, "dread.entries"), "..,new,posts,a.org".replace(',', ", "));
+        // point follows the caret another command moved (C-s): m marks the line the caret is on
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "dread.sel"), "..");
+        key(&mut a, 31, C);
+        typ(&mut a, "a.org");
+        key(&mut a, RET, 0);
+        typ(&mut a, "m");
+        assert_eq!(probe(&mut a, "dread.entries"), "..,new,posts,*a.org".replace(',', ", "));
+        typ(&mut a, "U");
         assert_eq!(probe(&mut a, "dread.entries"), "..,new,posts,a.org".replace(',', ", "));
         // ^ to the data folder: Grimoire's own folders and its .ini files are not listed; nothing written there
         key(&mut a, 7, KEYMOD_SHIFT);
@@ -2779,5 +2803,13 @@ mod tests {
         assert_eq!(probe(&mut a, "echo"), "dread stays inside Grimoire's data folder.");
         typ(&mut a, "q");
         assert_eq!(probe(&mut a, "buffer"), "a.org");
+        // from a note in a folder, C-x d offers that folder (Emacs's default directory), point on the note
+        find_file(&mut a, "posts/b.md");
+        assert_eq!(probe(&mut a, "file"), "posts/b.md");
+        key(&mut a, 45, C);
+        typ(&mut a, "d");
+        assert_eq!(probe(&mut a, "mini.input"), "/notes/posts/");
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "dread.dir"), probe(&mut a, "dread.sel")), ("/notes/posts".into(), "b.md".into()));
     }
 }

@@ -401,10 +401,21 @@ fn dir_cands(root: &str) -> Vec<String> {
     out
 }
 
-/// C-x d: "Dread (directory): " with Notes offered (and every folder below the data folder, as vertico would).
+/// C-x d: "Dread (directory): " with the folder of the note visited offered, as Emacs offers default-directory
+/// (Notes from any other buffer; the folder listed from dread's), and every folder below the data folder among the
+/// rows, as vertico would.
 pub(crate) fn dread_ask(a: &mut App) {
     let cands = dir_cands(&store_root()).into_iter().enumerate().map(|(i, t)| Cand { text: t, note: String::new(), arg: i }).collect();
-    let dir = here(a).map(|d| format!("/{}/", d.dir).replace("//", "/")).unwrap_or_else(|| "/notes/".into());
+    let dir = match here(a) {
+        Some(d) => format!("/{}/", d.dir).replace("//", "/"),
+        None => {
+            let b = cur(a);
+            match b.rel.rsplit_once('/') {
+                Some((f, _)) if b.kind == Kind::File && !f.is_empty() => format!("/notes/{f}/"),
+                _ => "/notes/".into(),
+            }
+        }
+    };
     // TRANSLATORS: Grimacs's C-x d prompt (dread, its directory buffer: Emacs's dired), a folder's path in Grimoire's
     // data folder, "/" standing for that folder. Keep "Dread" (its name). About 700 px at 44 px.
     cmd::open_mini(a, Ask::Dread(DreadAsk::Dir), tr("Dread (directory): "), &dir, cands, false);
@@ -510,11 +521,24 @@ fn refresh(a: &mut App) {
     g::redraw(a);
 }
 
+/// Point's entry taken from the caret's line when another command moved the caret (C-s, C-f at a line's end, M-g
+/// g...), so that RET, d, R and the rest act on the line the caret is on, as dired's do. The folder's line keeps the
+/// entry there was.
+fn follow_caret(a: &mut App) {
+    let b = cur(a);
+    let line = b.doc.buf.text()[..b.doc.buf.caret()].matches('\n').count();
+    let Some(d) = b.dread.as_deref_mut() else { return };
+    if line >= 1 && line <= d.entries.len() {
+        d.sel = line - 1;
+    }
+}
+
 /// A dread buffer's key with nothing pending (grimacs_key, before the keymap): true when dread took it.
 pub(crate) fn dread_key(a: &mut App, ch: &str) -> bool {
     if here(a).is_none() {
         return false;
     }
+    follow_caret(a);
     let page = (st(a).frame.body.h / (ui_text_size() * 1.45).max(1.0) as i32).max(1) as i64;
     match ch {
         "n" | "SPC" | "j" | "<down>" | "C-n" => step(a, 1),
@@ -608,8 +632,7 @@ fn ask_delete(a: &mut App) {
         // TRANSLATORS: as "Delete %s? (yes or no) ", for %d entries.
         cformat!(ng_("Delete %d file? (yes or no) ", "Delete %d files? (yes or no) ", names.len() as i64), names.len() as i32)
     };
-    let cands = vec![Cand { text: "no".into(), note: String::new(), arg: 0 }, Cand { text: "yes".into(), note: String::new(), arg: 1 }];
-    cmd::open_mini(a, Ask::Dread(DreadAsk::Delete(names)), &p, "", cands, false);
+    cmd::open_yes_or_no(a, Ask::Dread(DreadAsk::Delete(names)), &p);
 }
 
 /// A dread question's answer (grimacscmd's answer).

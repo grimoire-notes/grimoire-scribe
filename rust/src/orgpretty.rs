@@ -165,13 +165,23 @@ fn bullet_of(c: u8) -> Option<u8> {
     }
 }
 
-/// The entities of `s` from `from` to `to`, outside the parts `skip` holds: `\name` with a name of ENTITIES, then
-/// `{}` (taken with it) or anything but a letter.
+/// The entities of `s` from `from` to `to`, outside the parts `skip` holds (sorted by their starts): `\name` with a
+/// name of ENTITIES, then `{}` (taken with it) or anything but a letter. Linear in the line and the parts, however
+/// long the line.
 fn entities(s: &str, from: usize, to: usize, skip: &[(usize, usize)], out: &mut Vec<(usize, usize, Pretty)>) {
     let b = s.as_bytes();
     let mut i = from;
+    // (the first part that may still hold i: every part before it ends at or before i)
+    let mut k = 0;
     while i < to {
-        if b[i] != b'\\' || skip.iter().any(|&(a, e)| a <= i && i < e) {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        while k < skip.len() && skip[k].1 <= i {
+            k += 1;
+        }
+        if k < skip.len() && skip[k].0 <= i {
             i += 1;
             continue;
         }
@@ -239,6 +249,7 @@ pub fn pretty_looks(s: &str, m: &MdLine, links: &[NoteLink], d: Dialect) -> Vec<
         code.push((l.start, l.end));
     }
     if org && s.contains('\\') {
+        code.sort_unstable();
         entities(s, m.marker_end.min(s.len()), s.len(), &code, &mut v);
     }
     v.retain(|x| x.0 < x.1 && x.1 <= s.len());
@@ -436,6 +447,16 @@ mod tests {
         assert!(looks("\\alpha", Dialect::Md).is_empty(), "Markdown has none");
         assert!(ENTITIES.windows(2).all(|w| w[0].0 < w[1].0), "sorted for the search");
         assert!(ENTITIES.len() + G_ENTITY as usize <= 255);
+        // (between, before and after links and verbatim, in any order of their parts: only those outside them)
+        let l = looks("\\pi [[x][\\beta]] =\\mu= \\to [[\\nu]] ~\\xi~ \\deg", Dialect::Org);
+        let ents: Vec<&str> = l.iter().filter(|x| matches!(x.1, Glyph(g) if g >= G_ENTITY)).map(|x| x.0.as_str()).collect();
+        assert_eq!(ents, ["\\pi", "\\to", "\\deg"]);
+        // (a long line of them, links and verbatim between, read in one pass)
+        let long = "\\alpha [[a]] =v= ".repeat(12_000);
+        let t = std::time::Instant::now();
+        let l = looks(&long, Dialect::Org);
+        assert_eq!(l.iter().filter(|x| matches!(x.1, Glyph(g) if g >= G_ENTITY)).count(), 12_000);
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
     }
 
     // Every entity's character is one the faces draw (their own, or Terminess's), in both themes.
