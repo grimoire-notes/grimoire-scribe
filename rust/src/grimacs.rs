@@ -2703,6 +2703,8 @@ mod tests {
         key(&mut a, 45, C);
         typ(&mut a, "d");
         assert_eq!((probe(&mut a, "mini"), probe(&mut a, "mini.input")), ("Dread (directory): ".into(), "/notes/".into()));
+        // (the folders offered: Notes and what is below it, never Grimoire's own)
+        assert_eq!((probe(&mut a, "mini.row.1"), probe(&mut a, "mini.row.2"), probe(&mut a, "mini.count")), ("/notes/".into(), "/notes/posts/".into(), "1/2".into()));
         key(&mut a, RET, 0);
         assert_eq!((probe(&mut a, "mode"), probe(&mut a, "buffer"), probe(&mut a, "dread.dir")), ("dread".into(), "notes/".into(), "/notes".into()));
         assert_eq!(probe(&mut a, "dread.entries"), "..,posts,a.org,b.md".replace(',', ", "));

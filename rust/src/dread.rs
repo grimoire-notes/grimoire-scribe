@@ -357,15 +357,34 @@ fn open_dir(a: &mut App, rel: &str, at: Option<&str>) -> bool {
     true
 }
 
+/// The folders in folder `rel` dread would list, by the directory entries' own types (no stat for a file: a
+/// folder of thousands of pictures costs one read). None when `rel` cannot be walked.
+fn sub_dirs(root: &str, rel: &str) -> Option<Vec<String>> {
+    let (abs, At::Dir) = dread_walk(root, rel)? else { return None };
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(abs).ok()?.flatten() {
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if let Ok(n) = e.file_name().into_string() {
+            if name_ok(&n, rel.is_empty()) {
+                out.push(n);
+            }
+        }
+    }
+    out.sort_by_key(|n| n.to_lowercase());
+    Some(out)
+}
+
 /// The folders C-x d offers: Notes first, then the data folder and every folder below it dread lists, at most
-/// DIRS_DEPTH deep, each as `/path/`.
+/// DIRS_DEPTH deep and DIRS_MAX of them, each as `/path/`.
 fn dir_cands(root: &str) -> Vec<String> {
     let mut out = vec!["/notes/".to_string(), "/".to_string()];
     let mut queue = vec![String::new()];
-    while let Some(rel) = queue.pop() {
-        let Some(list) = dread_list(root, &rel) else { continue };
-        for e in list.iter().filter(|e| e.dir && e.name != "..") {
-            let r = join(&rel, &e.name);
+    'walk: while let Some(rel) = queue.pop() {
+        let Some(list) = sub_dirs(root, &rel) else { continue };
+        for name in &list {
+            let r = join(&rel, name);
             let shown = format!("/{r}/");
             if !out.contains(&shown) {
                 out.push(shown);
@@ -374,7 +393,7 @@ fn dir_cands(root: &str) -> Vec<String> {
                 queue.push(r);
             }
             if out.len() >= DIRS_MAX {
-                return out;
+                break 'walk;
             }
         }
     }
@@ -753,8 +772,18 @@ fn copy_file(root: &str, from: &str, to: &str) -> bool {
     if !dread_write_ok(to) {
         return false;
     }
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
     let (Some((fa, At::File)), Some((ta, At::Nothing))) = (dread_walk(root, from), dread_walk(root, to)) else { return false };
-    let Some(bytes) = std::fs::metadata(&fa).ok().filter(|m| m.len() <= COPY_MAX).and_then(|_| std::fs::read(&fa).ok()) else { return false };
+    // (read through a handle that is no link and a regular file, at most COPY_MAX)
+    let Ok(src) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&fa) else { return false };
+    if !src.metadata().is_ok_and(|m| m.file_type().is_file() && m.len() <= COPY_MAX) {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    if src.take(COPY_MAX + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > COPY_MAX {
+        return false;
+    }
     let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&ta) else { return false };
     if f.write_all(&bytes).and_then(|_| f.sync_all()).is_err() {
         drop(f);
