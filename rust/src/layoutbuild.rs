@@ -1096,11 +1096,18 @@ fn head_hmm(doc: &LytDoc, key: &str, def: u32) -> u32 {
     doc.head(key).and_then(|v| v.parse::<u32>().ok()).filter(|&v| v <= 10_000).unwrap_or(def)
 }
 
-// Whether a text of the layout asks for a date (a heading's {date}, a caption's {weekday}...) or a repeat counts
-// days, weeks or months: only then does Date this page mean anything.
+// Whether a text of the layout asks for a date (a heading's {date}, a caption's {weekday}...), a repeat counts days,
+// weeks or months, or a block draws from the page's date (a month's calendar, a tracker's days, a Tabs block's active
+// month and Year tab, a heading's arrows and link, #527): only then does Date this page mean anything.
 fn has_dates(doc: &LytDoc) -> bool {
     doc.nodes.iter().any(|n| {
         if n.is_repeat() && lyt_param(doc, n.id, "each") != "none" {
+            return true;
+        }
+        let word = lyt_block_of(n).map_or("", |d| d.word);
+        if matches!(word, "month" | "tracker" | "tabs")
+            || (word == "heading" && (lyt_param(doc, n.id, "arrows") == "1" || lyt_param(doc, n.id, "link") != "none"))
+        {
             return true;
         }
         let own: &'static [LytParamDef] = match lyt_block(&n.word) {
@@ -1688,12 +1695,18 @@ pub fn layoutbuild_open(b: &mut LayoutBuild, a: &mut App, start: Option<LytDoc>,
 /// The bindings of the page the builder was opened on (after layoutbuild_open; the editor's): the preview and the
 /// solve draw the page's own date, tabs and arrows with them, and Use layout gives them back with the date chosen,
 /// never in their place. A planner's dated page (one with a unit) keeps its date and offers no choice; any other page
-/// with a date of its own opens on it (#527: Date this page then changes it, or None takes it away).
+/// with a date of its own opens on it (#527: Date this page then changes it, or None takes it away). A planner's
+/// undated page (its Index, Year or Notes: a unit, no date) opens on None, as before #527: the planner dates its own
+/// pages, and today's date would print the wrong year on a planner of another year.
 pub fn layoutbuild_page_vars(b: &mut LayoutBuild, v: LytVars) {
     b.page_vars = v;
-    b.planner_page = b.page_vars.get("unit").is_some() && b.page_vars.get("date").is_some();
+    let planner = b.page_vars.get("unit").is_some();
+    b.planner_page = planner && b.page_vars.get("date").is_some();
     b.page_dated = false;
-    if b.planner_page {
+    if planner && !b.planner_page {
+        b.date = None;
+        b.date_pick = false;
+    } else if b.planner_page {
         b.date = None;
     } else if let Some(d) = b.page_vars.date() {
         b.page_vars.pairs.retain(|(k, _)| k != "date");
@@ -5284,9 +5297,17 @@ mod tests {
         page.set("months", "12");
         let mut b = open(&mut a, mixed(), true, 0);
         layoutbuild_page_vars(&mut b, page.clone());
-        // (dated today from the start, #527)
-        assert_eq!(probe(&b, "vars"), lyt_vars_write(&lyt_vars_dated(&page, calendar_today())));
+        // (a planner's undated page opens on None: the planner dates its own pages, #527; today's date would print
+        // the wrong year on a planner of another year)
+        assert_eq!(probe(&b, "vars"), lyt_vars_write(&page));
+        assert_eq!(probe(&b, "date"), "");
         tap(&mut b, &mut a, "layout.tab.page");
+        assert!(page_to(&mut b, &mut a, "layout.param.date.none"));
+        let row = items(&b, Tab::Page).into_iter().find(|it| it.key == Some("date")).expect("Date this page offered");
+        assert!(
+            matches!(row.kind, Kind::Chips { ref chips, .. } if chips.iter().any(|c| c.name == "layout.param.date.none" && c.on)),
+            "None is on"
+        );
         assert!(page_to(&mut b, &mut a, "layout.param.date.today"));
         tap(&mut b, &mut a, "layout.param.date.today");
         assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
@@ -5742,6 +5763,45 @@ mod tests {
         assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
         let (_, vars) = layoutbuild_result(&b).unwrap();
         assert_eq!(vars.expect("the page's bindings, its date taken away").get("date"), None);
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // Date this page is offered wherever the page's date shows, a text's token or not (#527): the owner's "2026" page
+    // is one Tabs block (its active month and its Year tab follow the date), a month's calendar, a tracker's days, a
+    // heading's arrows. A layout the date changes nothing on offers no choice.
+    #[test]
+    fn date_this_page_is_offered_where_the_date_shows() {
+        setup();
+        let mut a = app(1860, 2480);
+        for (word, key, value, offered) in [
+            ("tabs", "", "", true),
+            ("month", "", "", true),
+            ("tracker", "", "", true),
+            ("heading", "arrows", "1", true),
+            ("heading", "link", "week", true),
+            ("heading", "", "", false),
+            ("checklist", "", "", false),
+        ] {
+            let mut d = lyt_new(word);
+            let root = d.root;
+            let n = d.node_mut(root).unwrap();
+            if word == "heading" {
+                n.set_param("text", "Notes");
+            }
+            if !key.is_empty() {
+                n.set_param(key, value);
+            }
+            let mut b = open(&mut a, d, false, 0);
+            tap(&mut b, &mut a, "layout.tab.page");
+            assert_eq!(page_to(&mut b, &mut a, "layout.param.date.none"), offered, "{word} {key}={value}");
+            if offered {
+                // (and None leaves the page undated: its Tabs block's Year tab says its word, no month is active)
+                tap(&mut b, &mut a, "layout.param.date.none");
+                assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
+                assert!(layoutbuild_result(&b).unwrap().1.is_none(), "{word}: no date written");
+            }
+        }
         canvas_free(&mut a.screen);
         reset();
     }

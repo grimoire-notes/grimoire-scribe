@@ -9,6 +9,8 @@
 # env: GRIMOIRE_SIM_SIZE=1920x2560
 # env: GRIMOIRE_SIM_TODAY=2027-04-12
 # settings: link_areas=1
+# settings: shortcuts_enabled=1
+# copy: tests/fixtures/link-keys .
 wait 300
 tap library add
 wait 200
@@ -99,4 +101,35 @@ expect editor.layout_slots is 13 12
 shot 04-linked
 tap 1790 2050
 wait 400
+expect editor.page is 2
+# a box drawn by hand over part of the November tab: the tab is that link all over
+tap panel expand
+wait 200
+pentap panel previous
+wait 300
+expect editor.page is 1
+pentap panel collapse
+wait 200
+expect editor.layout_slot.12 is 1790 2229 month:2027-11 Nov
+key 38 0
+expect editor.strip is new
+pen down 1740 2160
+pen move 1800 2160
+pen move 1800 2215
+pen move 1740 2215
+pen move 1742 2163
+pen up 1742 2163
+wait 400
+expect editor.linkto is pick
+tap panel linkto.pages
+wait 300
+expect editor.modal is pages
+tap panel pages.page.2
+wait 400
+expect editor.modal is none
+expect editor.links is 2 2
+expect editor.layout_slots is 13 11
+tap 1845 2300
+wait 400
+expect editor.modal is none
 expect editor.page is 2

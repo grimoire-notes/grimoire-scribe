@@ -4225,3 +4225,10 @@ screen where noted):
 9. **Pick a date** (#527): on a page made from a layout with a date heading, Paper, Custom layout..., Page, Date this
    page, Pick a date, a day and a month on, Use layout. Does the heading show that date, and does reopening the sheet
    show it again (and None take it away)?
+10. **A page of tabs outside a planner** (#527; tests/scenarios/z_layout_6_tabs.qs): on a notebook's page made of one
+    Tabs block, Paper, Custom layout..., the Tabs region, Contents: rename the Index tab, switch the Year tab off; Page,
+    Date this page: None keeps the page undated (no month filled black, the Year tab its word), Today fills this
+    month. Use layout. A finger tap on the Index tab opens the Index; on a month tab, Link to...; once linked, the tab
+    follows. A box drawn by hand over part of a tab before this version: does a tap anywhere on that tab follow it,
+    never offering a second link? A planner's Index page, Custom layout..., Use layout: is its heading unchanged (no
+    date added)?

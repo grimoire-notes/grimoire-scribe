@@ -10125,9 +10125,10 @@ fn slots_get(a: &mut App) {
     }
 }
 // The slot under (x, y) on screen, by its own area (a tab is a finger's size already), when no link of the user's
-// is there (a tab linked once is that link). A slot the layout gives the Index goes to it; any other is open: a tap
-// gives it a target.
-fn slot_under(a: &App, x: f32, y: f32) -> Option<LytSlot> {
+// is there (a tab linked once is that link), with the link of the user's that covers part of it, if one does (a box
+// drawn by hand over a tab, smaller than it: the tab is that link all over, as the eye shows it, never a second
+// one). A slot the layout gives the Index goes to it; any other is open: a tap gives it a target.
+fn slot_under(a: &App, x: f32, y: f32) -> Option<(LytSlot, Option<NavLink>)> {
     let s = ed_ref(a);
     s.open_page()?;
     let key = slots_key(s);
@@ -10145,7 +10146,16 @@ fn slot_under(a: &App, x: f32, y: f32) -> Option<LytSlot> {
     to_page(s, x, y, &mut px, &mut py);
     let at = slots.iter().find(|t| rect_contains(t.rect, px.floor() as i32, py.floor() as i32))?.clone();
     let mut l = NavLink::default();
-    (!link_under(a, x, y, &mut l)).then_some(at)
+    if link_under(a, x, y, &mut l) {
+        return None;
+    }
+    // (the user's links' areas as the eye's boxes have them: boxes_get)
+    let mut links = [NavLink::default(); LB_MAX];
+    let mut areas = [RECT_EMPTY; LB_MAX];
+    let page = s.open_page()?;
+    let n = nav_link_areas(&s.nav, page, key.0, NAV_LINK_MIN_MM * a.dpi / 25.4, &mut links, &mut areas).max(0) as usize;
+    let over = (0..n).find(|&i| rect_overlaps(areas[i], at.rect)).map(|i| links[i]);
+    Some((at, over))
 }
 // Link to... for a slot (its area the tab's), as Add a link's lasso ends: the same refusals first (a read-only
 // notebook, links that cannot be read, a page at its link limit).
@@ -10183,17 +10193,25 @@ fn link_follow(a: &mut App, x: f32, y: f32) {
     if !link_under(a, x, y, &mut l) {
         if let Some(d) = doc_link_under(a, x, y) {
             follow_target(a, &format!("p{}", d.target));
+            return;
         } else if let Some((w, _)) = web_link_under(a, x, y) {
             card_show_web(a, &w);
-        } else if let Some(t) = slot_under(a, x, y) {
-            slots_get(a);
-            if t.target == "index" {
-                follow_target(a, "index");
-            } else {
-                slot_link(a, t.rect);
-            }
+            return;
         }
-        return;
+        match slot_under(a, x, y) {
+            // (a tab a link of the user's covers in part: that link)
+            Some((_, Some(over))) => l = over,
+            Some((t, None)) => {
+                slots_get(a);
+                if t.target == "index" {
+                    follow_target(a, "index");
+                } else {
+                    slot_link(a, t.rect);
+                }
+                return;
+            }
+            None => return,
+        }
     }
     if ed_ref(a).nav.links_writable && nav_target_state(l.target.as_str()).is_some_and(|t| nav_target_broken(&t)) {
         // A link to a page or notebook that was deleted: its card (titled "... / Page gone" or "Notebook
@@ -10438,11 +10456,16 @@ fn card_open_link(a: &mut App) {
     let mut l = NavLink::default();
     let (x0, y0) = (ed(a).link_press.x0, ed(a).link_press.y0);
     if !link_under(a, x0, y0, &mut l) {
-        // (a custom layout's tab held: Link to... for it, the Index's too, to send it elsewhere, #527)
-        if let Some(t) = slot_under(a, x0, y0) {
-            slot_link(a, t.rect);
+        // (a custom layout's tab held: Link to... for it, the Index's too, to send it elsewhere, #527; a tab a link of
+        // the user's covers in part: that link's card)
+        match slot_under(a, x0, y0) {
+            Some((_, Some(over))) => l = over,
+            Some((t, None)) => {
+                slot_link(a, t.rect);
+                return;
+            }
+            None => return,
         }
-        return;
     }
     if !ed(a).nav.links_writable {
         return;
