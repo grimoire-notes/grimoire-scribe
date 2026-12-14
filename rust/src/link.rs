@@ -240,9 +240,8 @@ fn next_serial() -> u32 {
     SERIAL.fetch_add(1, SeqCst).wrapping_add(1)
 }
 
-fn since(now: u32, t: u32) -> u32 {
-    now.wrapping_sub(t)
-}
+// (one clock read per app pass, another per request: an earlier `now` is none passed, linkstate::since)
+use crate::linkstate::since;
 
 fn now_s() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
