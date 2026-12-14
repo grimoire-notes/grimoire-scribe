@@ -12593,6 +12593,11 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         return crate::library::library_focus_front(a, pad);
     }
     let Some(s) = a.ed.as_deref().filter(|s| s.open) else { return FocusFront::of(FrontKind::Off) };
+    // (a contact under way, or a surface out of the editor's state while it acts, with_pv's and the like, which may
+    // present before it is back: no front then, and the ring stays for the surface's return)
+    if s.owner != Owner::None || s.nb.id.is_empty() {
+        return FocusFront::of(FrontKind::Off);
+    }
     let key = |sheet: u32, sub: u32| focus_key(ScreenId::Editor, sheet, sub);
     let menu = |sheet: u32, sub: u32, name: &'static str, hits: &HitList, bounds: Rect| FocusFront::menu(key(sheet, sub), name, hits, bounds);
     // (an open keyboard: a keyboard's keys type there, app_text_key; a controller's have no adapter yet)
