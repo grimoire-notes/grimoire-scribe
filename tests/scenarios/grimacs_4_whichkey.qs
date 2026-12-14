@@ -57,7 +57,7 @@ tap grimacs chip.C-x
 wait 200
 expect grimacs.whichkey is C-x
 expect grimacs.whichkey.row.5 is b → switch-to-buffer
-expect grimacs.whichkey.row.10 is r → +bookmarks
+expect grimacs.whichkey.row.11 is r → +bookmarks
 tap grimacs chip.C-g
 wait 200
 expect grimacs.whichkey is
