@@ -76,6 +76,8 @@ pub(crate) enum Kind {
     Messages,
     OrgRoam,
     BufferList,
+    /// dread's directory listing (dread.rs)
+    Dread,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -116,6 +118,8 @@ pub(crate) struct Buffer {
     pub caret0: usize,
     /// a generated buffer's: the buffer it was opened from (q goes back there)
     pub back: String,
+    /// dread's folder and entries (Kind::Dread)
+    pub dread: Option<Box<crate::dread::Dread>>,
 }
 
 /// A held key: its code (its release ends it), what it does, and when it acts next.
@@ -171,6 +175,9 @@ pub(crate) enum Ask {
     CaptureNote(String, u32, String),
     /// y-or-n: a file changed on disk (the buffer's name), and what comes after the answer
     Conflict(String, Then),
+    /// C-x C-c's y-or-n for a buffer with unsaved edits (its name), then its yes-or-no for those left unsaved
+    SaveKill(String),
+    KillAnyway,
     /// y-or-n: a title link to no node
     CreateTitle(String),
     Butterfly,
@@ -179,6 +186,8 @@ pub(crate) enum Ask {
     /// evil mode's `:` line, and its `/` and `?` search (backwards, and where it started)
     Ex,
     EvilSearch(bool, usize),
+    /// dread's questions (dread.rs)
+    Dread(crate::dread::DreadAsk),
 }
 
 /// What comes after a save that had to ask (a changed file's question answered).
@@ -188,8 +197,10 @@ pub(crate) enum Then {
     Nothing,
     /// C-x s: every buffer
     SaveAll,
-    /// Back and C-x C-c: every buffer, then leave
+    /// Back: every buffer, then leave
     Leave,
+    /// C-x C-c: the next buffer with unsaved edits asked about, then leave
+    Kill,
     /// a capture's C-c C-c
     Finish,
 }
@@ -274,6 +285,8 @@ pub struct GrimacsState {
     pub(crate) roam_gen: u32,
     /// what a minibuffer's rows stand for (recent entries, notebook ids)
     pub(crate) picks: Vec<String>,
+    /// the buffers C-x C-c was told not to save (their names), until it ends
+    pub(crate) kill_skip: Vec<String>,
     /// evil mode (grimacsevil.rs), and the echo row's chips as drawn
     pub(crate) evil: crate::grimacsevil::Evil,
     pub(crate) chips: Vec<String>,
@@ -341,6 +354,7 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::OrgRoam => "Org-Roam",
         Kind::BufferList => "Buffer Menu",
         Kind::Scratch | Kind::Messages => "Fundamental",
+        Kind::Dread => "dread",
     }
 }
 
@@ -485,8 +499,10 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
     let App { screen, gm, .. } = a;
     let s = gm.as_deref_mut().unwrap();
     let i = s.cur;
+    let pretty = !s.ini.plain;
     let b = &mut s.bufs[i];
     b.doc.view.body = body;
+    b.doc.pretty = pretty;
     let rects = textview_paint(screen, &mut b.doc, full, follow);
     if full {
         return;
@@ -967,6 +983,11 @@ pub fn grimacs_key(a: &mut App, ev: &InEvent) -> bool {
             sync_echo(a);
             return true;
         }
+        // (dread's own keys, with nothing pending: n, p, RET, d, x...; the rest go on to the keymap)
+        if cur(a).kind == Kind::Dread && st(a).prefix.is_empty() && st(a).wk.is_none() && crate::dread::dread_key(a, ch) {
+            sync_echo(a);
+            return true;
+        }
         if seq_key(a, ch) {
             sync_echo(a);
             return true;
@@ -1062,14 +1083,16 @@ fn describe_key(a: &mut App, ch: &str) {
 fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
     let kind = cur(a).kind;
     if chord == Some("ESC") {
-        grimacs_back(a);
+        // (Esc with nothing pending quits, as C-g does: C-x C-c leaves Grimacs, as in Emacs, and Back stays the
+        // header's; #524)
+        cmd::run(a, Cmd::Quit);
         return;
     }
     if kind == Kind::Dashboard {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -1296,6 +1319,14 @@ pub fn grimacs_event(a: &mut App, ev: &InEvent) {
         } else if s.mini.open || s.wk.is_some() {
             s.drag = Drag::Outside;
             return;
+        } else if cur(a).kind == Kind::Dread {
+            // (dread: a pen's tap puts point on the entry, a finger's opens it at the lift)
+            if pen {
+                crate::dread::dread_tap(a, x, y, false);
+            } else {
+                st(a).drag = Drag::Finger;
+            }
+            return;
         } else if cur(a).kind != Kind::Dashboard {
             let b = cur(a);
             match textview_hit(&b.doc, x as i32, y as i32) {
@@ -1360,6 +1391,8 @@ pub fn grimacs_event(a: &mut App, ev: &InEvent) {
                 if textview_page(&mut cur(a).doc, dy < 0.0, false) {
                     paint_body(a, false, false);
                 }
+            } else if !p.moved && cur(a).kind == Kind::Dread {
+                crate::dread::dread_tap(a, p.x0, p.y0, true);
             } else if !p.moved {
                 if let ViewHit::Link(at) = textview_hit(&cur(a).doc, p.x0 as i32, p.y0 as i32) {
                     cmd::follow_at(a, at);
@@ -1583,7 +1616,7 @@ pub fn grimacs_tick(a: &mut App, now: u32) {
 
 // ---- app.rs's hooks ----
 
-/// Back (and Esc with nothing pending): every buffer written (a changed file asked about first), then back to
+/// Back (the header's, and the Back action): every buffer written (a changed file asked about first), then back to
 /// where Grimacs was opened from: the All apps page, the Library, the page, the Graph, or Files at its folder.
 pub fn grimacs_back(a: &mut App) {
     if a.gm.as_deref().is_some_and(|s| s.open) && a.scr == ScreenId::Grimacs && !cmd::save_all_asking(a, Then::Leave) {
@@ -1592,7 +1625,7 @@ pub fn grimacs_back(a: &mut App) {
     grimacs_leave_now(a);
 }
 
-/// Back's leaving, once every buffer is written.
+/// Back's and C-x C-c's leaving, once every buffer is written (or, for C-x C-c, its edits let go).
 pub(crate) fn grimacs_leave_now(a: &mut App) {
     grimacs_save_all(a);
     let from = std::mem::take(&mut st(a).from);
@@ -1659,6 +1692,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
     let Some(s) = a.gm.as_deref_mut() else { return -1 };
     let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
     let i = s.cur.min(s.bufs.len().saturating_sub(1));
+    s.bufs[i].doc.pretty = !s.ini.plain;
     if s.open && s.bufs[i].doc.view.body.w > 0 {
         textview_sync(&mut s.bufs[i].doc);
     }
@@ -1725,6 +1759,8 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "keyboard" => (s.kb.open as i32).to_string(),
         "dash.sel" => s.dash_sel.map_or(0, |i| i + 1).to_string(),
         "prefix" => s.prefix.clone(),
+        "pretty" => (!s.ini.plain as i32).to_string(),
+        "mode" => mode_name(b).to_string(),
         _ => {
             if let Some(n) = key.strip_prefix("mini.row.") {
                 rows(n.parse().unwrap_or(0)).unwrap_or_default()
@@ -1738,6 +1774,9 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 } else {
                     String::new()
                 }
+            } else if let Some(k) = key.strip_prefix("dread.") {
+                let Some(v) = crate::dread::dread_probe(b, k) else { return -1 };
+                v
             } else if let Some(rest) = key.strip_prefix("line.") {
                 let (n, what) = rest.split_once('.').unwrap_or((rest, ""));
                 let Ok(g) = n.parse::<usize>() else { return -1 };
@@ -1746,6 +1785,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                     Some(l) => match what {
                         "" => esc(&text[l.start..l.end]),
                         "style" => l.style.to_string(),
+                        "seen" => esc(&textview_line_seen(d, g)),
                         _ => return -1,
                     },
                 }
@@ -2032,7 +2072,7 @@ mod tests {
         assert_eq!(probe(&mut a, "evil"), "insert");
         key(&mut a, 34, C);
         assert_eq!(probe(&mut a, "evil"), "normal");
-        // v and Esc; Esc with nothing pending is Back's (here: nothing pending, so the visit is left)
+        // v and C-[ (Esc while evil is on)
         typ(&mut a, "v");
         assert_eq!(probe(&mut a, "evil"), "visual");
         key(&mut a, 26, C);
@@ -2560,5 +2600,182 @@ mod tests {
         assert_eq!(probe(&mut a, "mini.row.1"), "bk.md");
         key(&mut a, RET, 0);
         assert_eq!((probe(&mut a, "file"), probe(&mut a, "caret")), ("bk.md".into(), "11".into()));
+    }
+
+    // ---- #524: C-x C-c, org-pretty, dread ----
+
+    /// C-x C-c as Emacs's save-buffers-kill-terminal: nothing unsaved leaves at once; a buffer with edits is asked
+    /// about (y saves it), and one left unsaved asks "Modified buffers exist; exit anyway?" (no stays, yes lets the
+    /// edits go and leaves). Esc with nothing pending no longer leaves: it quits, as C-g does.
+    #[test]
+    fn c_x_c_c_leaves_as_emacs_does() {
+        let (mut a, r) = front("cxcc", &[("k.md", "one\n")]);
+        crate::library::library_init(&mut a);
+        let cxcc = |a: &mut App| {
+            key(a, 45, C);
+            key(a, 46, C);
+        };
+        key(&mut a, 1, 0);
+        assert_eq!((probe(&mut a, "echo"), a.scr), ("Quit".into(), ScreenId::Grimacs), "Esc stays");
+        find_file(&mut a, "k.md");
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "dirty"), "1");
+        cxcc(&mut a);
+        assert_eq!(probe(&mut a, "mini"), "Save file k.md? (y or n)");
+        typ(&mut a, "n");
+        assert_eq!(probe(&mut a, "mini"), "Modified buffers exist; exit anyway? (yes or no) ");
+        assert_eq!(probe(&mut a, "mini.row.1"), "no", "RET alone answers no");
+        typ(&mut a, "no");
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "dirty"), a.scr), (String::new(), "1".into(), ScreenId::Grimacs));
+        // y saves it, and with nothing else unsaved Grimacs is left
+        cxcc(&mut a);
+        typ(&mut a, "y");
+        assert_eq!(std::fs::read_to_string(r.join("notes/k.md")).unwrap(), "xone\n");
+        assert_eq!((a.scr, probe(&mut a, "open")), (ScreenId::Library, "0".into()));
+        // again, its edits let go: the buffer killed, the file as it was
+        grimacs_open(&mut a, GrimacsFrom::Library);
+        assert_eq!(a.scr, ScreenId::Grimacs);
+        find_file(&mut a, "k.md");
+        typ(&mut a, "zz");
+        cxcc(&mut a);
+        typ(&mut a, "n");
+        typ(&mut a, "yes");
+        key(&mut a, RET, 0);
+        assert_eq!(a.scr, ScreenId::Library);
+        assert_eq!(std::fs::read_to_string(r.join("notes/k.md")).unwrap(), "xone\n");
+        assert!(!probe(&mut a, "buffer.list").split('|').any(|b| b == "k.md"));
+        // nothing unsaved: left at once; C-g at the question stays
+        grimacs_open(&mut a, GrimacsFrom::Library);
+        cxcc(&mut a);
+        assert_eq!(a.scr, ScreenId::Library);
+        grimacs_open(&mut a, GrimacsFrom::Library);
+        find_file(&mut a, "k.md");
+        typ(&mut a, "q");
+        cxcc(&mut a);
+        key(&mut a, 34, C);
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "echo"), a.scr), (String::new(), "Quit".into(), ScreenId::Grimacs));
+        crate::library::library_free(&mut a);
+    }
+
+    /// org-pretty, on by default: flowers for the headings' stars, emphasis without its markers, a link as its
+    /// description, a bullet, `#+title:` gone, an entity; the caret's line as it is. M-x org-pretty turns it off (kept
+    /// in grimacs.ini) and on again. Markdown the same.
+    #[test]
+    fn org_pretty_shows_flowers_away_from_the_caret() {
+        let note = "#+title: Waves\n* One\n** Two /it/ and *b*\n- item [[id:X][Desc]]\n\\alpha{} \\to x\n";
+        let (mut a, r) = front("pretty", &[("p.org", note), ("m.md", "## Head\n**bold** `code` [d](x.md)\n- a\n")]);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "pretty"), "1");
+        let seen = |a: &mut App| (0..5).map(|n| probe(a, &format!("line.{n}.seen"))).collect::<Vec<_>>();
+        assert_eq!(seen(&mut a), ["#+title: Waves", "\u{273F} One", "\u{2740} Two it and b", "\u{2013} item Desc", "\u{3B1} \u{2192} x"]);
+        assert_eq!(probe(&mut a, "line.2"), "** Two /it/ and *b*", "the text itself is untouched");
+        key(&mut a, 49, C);
+        assert_eq!(seen(&mut a)[..2], ["Waves", "* One"]);
+        key(&mut a, 45, M);
+        typ(&mut a, "org-pretty");
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "pretty")), ("Org-pretty mode disabled".into(), "0".into()));
+        assert_eq!(seen(&mut a)[2], "** Two /it/ and *b*");
+        assert!(std::fs::read_to_string(r.join("grimacs.ini")).unwrap().contains("pretty=0\n"));
+        key(&mut a, 45, M);
+        typ(&mut a, "org-pretty");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Org-pretty mode enabled");
+        assert!(!std::fs::read_to_string(r.join("grimacs.ini")).unwrap().contains("pretty="));
+        assert_eq!(seen(&mut a)[2], "\u{2740} Two it and b");
+        find_file(&mut a, "m.md");
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        let md: Vec<String> = (0..3).map(|n| probe(&mut a, &format!("line.{n}.seen"))).collect();
+        assert_eq!(md, ["\u{2740} Head", "bold code d", "- a"], "the caret's line (the last) as it is");
+    }
+
+    /// dread on C-x d: Notes listed (its folders first, `..` above them), point moved with n, p and M->, a note
+    /// opened with RET, a folder made, a note moved into a folder, a file copied, one deleted after a yes-or-no; `^`
+    /// up to the data folder, whose own folders and settings are not listed, nothing written outside Notes; q back.
+    #[test]
+    fn dread_lists_and_acts_inside_notes() {
+        let (mut a, r) = front("dread", &[("a.org", "* a\n"), ("b.md", "# b\n")]);
+        std::fs::create_dir_all(r.join("notes/posts")).unwrap();
+        std::fs::create_dir_all(r.join("notebooks")).unwrap();
+        find_file(&mut a, "a.org");
+        key(&mut a, 45, C);
+        typ(&mut a, "d");
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "mini.input")), ("Dread (directory): ".into(), "/notes/".into()));
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "mode"), probe(&mut a, "buffer"), probe(&mut a, "dread.dir")), ("dread".into(), "notes/".into(), "/notes".into()));
+        assert_eq!(probe(&mut a, "dread.entries"), "..,posts,a.org,b.md".replace(',', ", "));
+        assert_eq!(probe(&mut a, "dread.sel"), "a.org", "point on the note dread was asked from");
+        assert!(probe(&mut a, "modeline").contains("(dread)"));
+        typ(&mut a, "p");
+        assert_eq!(probe(&mut a, "selection"), "posts/", "point's name shown inverse");
+        typ(&mut a, "n");
+        assert_eq!(probe(&mut a, "dread.sel"), "a.org");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "a.org");
+        key(&mut a, 45, C);
+        typ(&mut a, "d");
+        key(&mut a, RET, 0);
+        // + makes a folder
+        key(&mut a, 13, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "mini"), "Create directory: ");
+        typ(&mut a, "new");
+        key(&mut a, RET, 0);
+        assert!(r.join("notes/new").is_dir());
+        assert_eq!(probe(&mut a, "dread.sel"), "new");
+        // R moves b.md into posts
+        key(&mut a, 52, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "dread.sel"), "b.md");
+        key(&mut a, 19, KEYMOD_SHIFT);
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "mini.input")), ("Rename b.md to: ".into(), "b.md".into()));
+        key(&mut a, 30, C);
+        key(&mut a, 37, C);
+        typ(&mut a, "posts/");
+        key(&mut a, RET, 0);
+        assert!(r.join("notes/posts/b.md").is_file() && !r.join("notes/b.md").exists());
+        // C copies a.org to c.org; m, d, u mark; x deletes what d flagged after "yes"
+        typ(&mut a, "p");
+        key(&mut a, 52, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "dread.sel"), "a.org");
+        key(&mut a, 46, KEYMOD_SHIFT);
+        key(&mut a, 30, C);
+        key(&mut a, 37, C);
+        typ(&mut a, "c.org");
+        key(&mut a, RET, 0);
+        assert_eq!(std::fs::read_to_string(r.join("notes/c.org")).unwrap(), "* a\n");
+        assert_eq!(probe(&mut a, "dread.entries"), "..,new,posts,a.org,c.org".replace(',', ", "));
+        key(&mut a, 52, M | KEYMOD_SHIFT);
+        typ(&mut a, "d");
+        assert_eq!(probe(&mut a, "dread.entries"), "..,new,posts,a.org,Dc.org".replace(',', ", "));
+        assert!(probe(&mut a, "text").contains("\\nD - "), "the mark in the line");
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "mini"), "Delete c.org? (yes or no) ");
+        typ(&mut a, "yes");
+        key(&mut a, RET, 0);
+        assert!(!r.join("notes/c.org").exists());
+        assert_eq!(probe(&mut a, "dread.entries"), "..,new,posts,a.org".replace(',', ", "));
+        // ^ to the data folder: Grimoire's own folders and its .ini files are not listed; nothing written there
+        key(&mut a, 7, KEYMOD_SHIFT);
+        assert_eq!((probe(&mut a, "dread.dir"), probe(&mut a, "dread.sel")), ("/".into(), "notes".into()));
+        let top = probe(&mut a, "dread.entries");
+        assert!(!top.contains("notebooks") && !top.contains(".ini") && top.contains("notes"), "{top}");
+        key(&mut a, 19, KEYMOD_SHIFT);
+        key(&mut a, 30, C);
+        key(&mut a, 37, C);
+        typ(&mut a, "x");
+        key(&mut a, RET, 0);
+        assert!(r.join("notes").is_dir() && !r.join("x").exists());
+        assert_eq!(probe(&mut a, "echo"), "dread writes inside Notes only.");
+        // C-x d stays inside the data folder; q goes back to the buffer it came from
+        key(&mut a, 45, C);
+        typ(&mut a, "d");
+        key(&mut a, 30, C);
+        key(&mut a, 37, C);
+        typ(&mut a, "/../..");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "dread stays inside Grimoire's data folder.");
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "buffer"), "a.org");
     }
 }

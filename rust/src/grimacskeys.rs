@@ -92,6 +92,8 @@ pub enum Cmd {
     Recover,
     Butterfly,
     EvilMode,
+    OrgPretty,
+    Dread,
 }
 
 /// Every key sequence Grimacs binds (DESIGN 1.13, 1.11's dailies), keys as Emacs writes them, space-separated.
@@ -105,6 +107,7 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("C-x C-b", Cmd::SwitchBuffer),
     ("C-x k", Cmd::KillBuffer),
     ("C-x C-c", Cmd::SaveKill),
+    ("C-x d", Cmd::Dread),
     ("C-x u", Cmd::Undo),
     ("C-/", Cmd::Undo),
     ("C-_", Cmd::Undo),
@@ -219,6 +222,7 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("delete-other-windows", Cmd::OneWindow),
     ("delete-window", Cmd::OneWindow),
     ("describe-key", Cmd::DescribeKey),
+    ("dread", Cmd::Dread),
     ("end-of-buffer", Cmd::BufEnd),
     ("eval-expression", Cmd::Eval),
     ("eval-last-sexp", Cmd::Eval),
@@ -252,6 +256,7 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("org-metaleft", Cmd::MetaLeft),
     ("org-metaright", Cmd::MetaRight),
     ("org-open-at-point", Cmd::OpenAtPoint),
+    ("org-pretty", Cmd::OrgPretty),
     ("org-roam-alias-add", Cmd::AliasAdd),
     ("org-roam-alias-remove", Cmd::AliasRemove),
     ("org-roam-buffer-toggle", Cmd::RoamBuffer),
@@ -650,7 +655,9 @@ mod tests {
         assert!(!n[2].group);
         let x = which_key_rows("C-x");
         let keys: Vec<&str> = x.iter().map(|r| r.key.as_str()).collect();
-        assert_eq!(keys, ["0", "1", "2", "3", "b", "h", "k", "o", "p", "r", "s", "u", "C-b", "C-c", "C-e", "C-f", "C-s", "C-x"]);
+        assert_eq!(keys, ["0", "1", "2", "3", "b", "d", "h", "k", "o", "p", "r", "s", "u", "C-b", "C-c", "C-e", "C-f", "C-s", "C-x"]);
+        assert_eq!(x.iter().find(|r| r.key == "d").unwrap().desc, "dread");
+        assert_eq!(x.iter().find(|r| r.key == "C-c").unwrap().desc, "save-buffers-kill-terminal");
         assert_eq!(x.iter().find(|r| r.key == "r").unwrap().desc, "+bookmarks");
         assert_eq!(x.iter().find(|r| r.key == "p").unwrap().desc, "+project");
         let c = which_key_rows("C-c");

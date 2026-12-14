@@ -703,7 +703,7 @@ Grimacs (docs/GRIMACS.md) reads a paired keyboard as Emacs does, with or without
 front (the setting given back as it is left, as a text note does). Ctrl is Emacs's Control and Alt (a Mac's Option)
 its Meta; Cmd (a PC's Windows key) keeps the text note's Cmd+C, X, V, Z, S, A and F; Ctrl with Alt is never a
 binding. Esc quits what is pending (a prefix, the minibuffer, which-key, the mark), as C-g does, and with nothing
-pending is Back. A Ctrl key bound to nothing says "C-q is undefined" and goes no further; a plain key bound to
+pending only says "Quit" (#524): C-x C-c leaves, as in Emacs, and so does the header's Back. A Ctrl key bound to nothing says "C-q is undefined" and goes no further; a plain key bound to
 nothing types. These keys are fixed, not shortcuts.ini lines, and each has a touch route: the echo row's chips
 `C-x`, `C-c`, `M-x` and `C-g` open which-key's sheet for their prefix at once, whose rows are tapped down to the
 command.
@@ -715,7 +715,8 @@ command.
 | C-x C-f | find-file (inside Notes only) |
 | C-x C-s, C-x s | save-buffer, save-some-buffers |
 | C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) |
-| C-x C-c | save every buffer and leave, as Back |
+| C-x C-c | save-buffers-kill-terminal: each buffer with edits asked about ("Save file %s? (y or n)"), then "Modified buffers exist; exit anyway? (yes or no)" if one is left unsaved; then Grimacs is left (#524) |
+| C-x d | dread, a folder's listing (as dired: docs/GRIMACS.md section 2.10) |
 | C-/, C-_, C-x u; Cmd+Shift+Z | undo; redo |
 | C-SPC, C-x h, C-x C-x | set-mark, mark-whole-buffer, exchange-point-and-mark |
 | C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list |

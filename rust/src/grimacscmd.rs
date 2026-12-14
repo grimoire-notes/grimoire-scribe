@@ -37,6 +37,8 @@ pub(crate) struct Ini {
     pub transcriber: String,
     /// evil mode on (`evil=1`)
     pub evil: bool,
+    /// org-pretty off (`pretty=0`; on is the default)
+    pub plain: bool,
     pub unknown: Vec<String>,
     /// the text last read or written, and whether the file may be written (not when it could not be read whole)
     pub written: String,
@@ -96,6 +98,8 @@ pub(crate) fn ini_parse(text: &str) -> Ini {
             "transcriber" => ini.transcriber = v.to_string(),
             "evil" if v == "1" || v == "0" => ini.evil = v == "1",
             "evil" => {}
+            "pretty" if v == "1" || v == "0" => ini.plain = v == "0",
+            "pretty" => {}
             _ => ini.unknown.push(line.to_string()),
         }
     }
@@ -113,6 +117,9 @@ pub(crate) fn ini_text(ini: &Ini) -> String {
     }
     if ini.evil {
         rest.push_str("evil=1\n");
+    }
+    if ini.plain {
+        rest.push_str("pretty=0\n");
     }
     for u in &ini.unknown {
         rest.push_str(u);
@@ -199,7 +206,7 @@ pub(crate) fn base_name(rel: &str) -> &str {
 }
 
 /// A buffer name not taken: `name`, else `name<2>`, `name<3>`...
-fn unique_name(a: &mut App, name: &str) -> String {
+pub(crate) fn unique_name(a: &mut App, name: &str) -> String {
     let taken = |s: &str, a: &mut App| st(a).bufs.iter().any(|b| b.name == s);
     if !taken(name, a) {
         return name.to_string();
@@ -488,7 +495,7 @@ fn make_room(a: &mut App) -> bool {
 }
 
 /// Buffer `i` taken out (nothing saved here), the one in front kept in front.
-fn kill_at(a: &mut App, i: usize) {
+pub(crate) fn kill_at(a: &mut App, i: usize) {
     let s = st(a);
     if i < 3 || i >= s.bufs.len() {
         return;
@@ -740,6 +747,66 @@ fn go_on(a: &mut App, then: Then) {
             }
         }
         Then::Finish => finish_capture(a),
+        Then::Kill => kill_next(a),
+    }
+}
+
+// ---- C-x C-c ----
+
+/// C-x C-c (save-buffers-kill-terminal): with no unsaved edits, Grimacs is left at once, back to where it was opened
+/// from; else each buffer with edits is asked about as save-some-buffers asks ("Save file %s? (y or n)"), and when
+/// some stay unsaved, "Modified buffers exist; exit anyway? (yes or no)": yes lets their edits go and leaves, no
+/// stays. C-g at any question stays, nothing let go.
+pub(crate) fn save_buffers_kill(a: &mut App) {
+    st(a).kill_skip.clear();
+    kill_next(a);
+}
+
+/// The file buffers with unsaved edits, in order.
+fn unsaved(a: &mut App) -> Vec<usize> {
+    st(a).bufs.iter().enumerate().filter(|(_, b)| b.kind == Kind::File && b.dirty && !b.lazy).map(|(i, _)| i).collect()
+}
+
+/// C-x C-c's next step: the next buffer with edits not yet asked about, or the question about those left unsaved, or
+/// Grimacs left.
+fn kill_next(a: &mut App) {
+    let left = unsaved(a);
+    let s = st(a);
+    let next = left.iter().copied().find(|&i| !s.kill_skip.contains(&s.bufs[i].name));
+    if let Some(i) = next {
+        let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel.clone());
+        // TRANSLATORS: Grimacs's question on C-x C-c (Emacs's save-some-buffers) for a note with unsaved edits: %s is
+        // its path in Notes; y saves it, n leaves it unsaved. Keep "(y or n)" as it is. One line of about 1700 px at
+        // 44 px.
+        let q = cformat!(tr("Save file %s? (y or n)"), rel.as_str());
+        open_yn(a, Ask::SaveKill(name), &q);
+        return;
+    }
+    if left.is_empty() {
+        st(a).kill_skip.clear();
+        g::grimacs_leave_now(a);
+        return;
+    }
+    let cands = vec![Cand { text: "no".into(), note: String::new(), arg: 0 }, Cand { text: "yes".into(), note: String::new(), arg: 1 }];
+    // TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits (Emacs's words): yes leaves
+    // Grimacs and the edits are lost, no stays. Keep "(yes or no)" and the answers yes and no as they are. One line of
+    // about 1700 px at 44 px.
+    open_mini(a, Ask::KillAnyway, tr("Modified buffers exist; exit anyway? (yes or no) "), "", cands, false);
+}
+
+/// The yes-or-no's answer: yes lets every unsaved buffer's edits go (the buffers killed) and leaves; no stays; any
+/// other answer asks again.
+fn kill_anyway(a: &mut App, text: &str) {
+    match text.trim() {
+        "yes" => {
+            for i in unsaved(a).into_iter().rev() {
+                kill_at(a, i);
+            }
+            st(a).kill_skip.clear();
+            g::grimacs_leave_now(a);
+        }
+        "no" => st(a).kill_skip.clear(),
+        _ => kill_next(a),
     }
 }
 
@@ -779,6 +846,28 @@ pub(crate) fn tick(a: &mut App, now: u32) {
         Some(true) => g::sync_mode_now(a),
         Some(false) => st(a).bufs[i].edited_at = now.wrapping_add(SAVE_RETRY_MS - SAVE_IDLE_MS) | 1,
     }
+}
+
+// ---- org-pretty ----
+
+/// M-x org-pretty: org-pretty off or on in every buffer (kept in grimacs.ini as `pretty=0` while off), the screen
+/// drawn again.
+fn org_pretty(a: &mut App) {
+    let s = st(a);
+    s.ini.plain = !s.ini.plain;
+    let on = !s.ini.plain;
+    for b in &mut s.bufs {
+        b.doc.pretty = on;
+    }
+    ini_save(a);
+    g::redraw(a);
+    // TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are
+    // drawn with their markup out of sight. One line of about 700 px at 44 px.
+    let on_msg = tr("Org-pretty mode enabled");
+    // TRANSLATORS: Grimacs's echo area after M-x org-pretty again: the notes' markup shown as it is. One line of
+    // about 700 px at 44 px.
+    let off_msg = tr("Org-pretty mode disabled");
+    echo(a, if on { on_msg } else { off_msg });
 }
 
 // ---- the minibuffer's questions ----
@@ -848,7 +937,9 @@ fn quit_ask(a: &mut App, ask: Ask) {
             if let Some(i) = g::buf_index(a, &name) {
                 st(a).bufs[i].asked = true;
             }
+            st(a).kill_skip.clear();
         }
+        Ask::SaveKill(_) | Ask::KillAnyway => st(a).kill_skip.clear(),
         _ => {}
     }
     // TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
@@ -970,6 +1061,23 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
             }
             go_on(a, then);
         }
+        Ask::SaveKill(name) => {
+            if let Some(i) = g::buf_index(a, &name).filter(|_| yes) {
+                match save_asking(a, i, Then::Kill) {
+                    // (the changed file's question is up: its answer goes on)
+                    None => return,
+                    Some(true) => g::sync_mode_now(a),
+                    Some(false) => {
+                        echo(a, tr("Not saved"));
+                        st(a).kill_skip.push(name);
+                    }
+                }
+            } else {
+                st(a).kill_skip.push(name);
+            }
+            kill_next(a);
+        }
+        Ask::KillAnyway => kill_anyway(a, &text),
         Ask::CreateTitle(title) => {
             if yes {
                 capture(a, NewNode { title, ..Default::default() }, None);
@@ -989,6 +1097,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         }
         Ask::Ex => crate::grimacsevil::evil_ex(a, &text),
         Ask::EvilSearch(back, start) => crate::grimacsevil::evil_search(a, &text, back, start),
+        Ask::Dread(q) => crate::dread::dread_answer(a, q, &text),
     }
 }
 
@@ -1036,11 +1145,9 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             let p = cformat!(tr("Kill buffer (default %s): "), def.as_str());
             open_mini(a, Ask::KillBuffer, &p, "", cands, false);
         }
-        Cmd::SaveKill => {
-            if save_all_asking(a, Then::Leave) {
-                g::grimacs_leave_now(a);
-            }
-        }
+        Cmd::SaveKill => save_buffers_kill(a),
+        Cmd::OrgPretty => org_pretty(a),
+        Cmd::Dread => crate::dread::dread_ask(a),
         Cmd::Undo => {
             g::edit(a, key(EditKey::Undo), t);
         }

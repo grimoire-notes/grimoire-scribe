@@ -29,6 +29,7 @@
 use crate::notelink::{links_in_line, NoteLink};
 use crate::notemd::{md_emphasis, md_enter, md_indent_by, md_line_after, md_toggle, Block, Carry, Edits, Enter, Span, INDENT};
 use crate::orgline::{org_emphasis, org_enter, org_line_after, org_spans, org_toggle, ORG_INDENT};
+use crate::orgpretty::{glyph_draw, glyph_w, lean, pretty_looks, Pretty};
 use crate::prelude::*;
 use crate::textedit::{move_home_end, move_line, EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
 
@@ -39,12 +40,14 @@ const MARKER_GRAY: u8 = 0x80;
 /// What a collapsed link target shows after its scheme.
 const ELLIPSIS: &str = "\u{2026}";
 
-/// How a document's text is read: Markdown (`.md`, `.txt`), or Org (`.org`).
+/// How a document's text is read: Markdown (`.md`, `.txt`), or Org (`.org`); or Fixed, a generated text read as
+/// nothing but its characters, every line in the fixed face (Grimacs's dread listing, whose columns line up).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Dialect {
     #[default]
     Md,
     Org,
+    Fixed,
 }
 
 /// `.org` in any ASCII case is Org; every other name is Md (`.md`, `.txt`).
@@ -68,8 +71,9 @@ pub struct TextEdit {
 /// What a paragraph of a document looks like: what it is, its heading level (0 for none) and its text's size (a
 /// multiple of the body text's), its parts as drawn, where a list item's own text starts (its later lines are indented
 /// to it; 0 for none), a task's box (its place, and 0 empty, 1 checked, 2 partly), what it leaves open for the
-/// paragraph after it, its links (their bytes), whether a link's target in it collapses away from the caret, and
-/// whether it was laid out showing them whole (the caret in it).
+/// paragraph after it, its links (their bytes), whether its look away from the caret differs from its look with the
+/// caret in it (a link's target collapses; org-pretty hides its markup), and whether it was laid out with the caret
+/// in it (its markup and links' targets shown whole).
 #[derive(Clone, Debug, PartialEq)]
 struct ViewFmt {
     block: Block,
@@ -124,6 +128,9 @@ fn face_of(bold: bool, code: bool) -> FontFace {
 fn part_w(para: &str, sp: &Span, a: usize, b: usize, px: f32) -> i32 {
     if a >= b || sp.hidden {
         0
+    } else if sp.glyph != 0 {
+        // (a glyph's room counted once, on its first byte)
+        if a > sp.start { 0 } else { glyph_w(sp.glyph, face_of(sp.bold, sp.code), px) }
     } else if sp.stub {
         font_measure(face_of(sp.bold, sp.code), px, ELLIPSIS)
     } else if sp.boxed {
@@ -143,6 +150,8 @@ enum Look {
     Label,
     Stub,
     Hidden,
+    /// org-pretty's: drawn as a glyph (orgpretty.rs)
+    Glyph(u8),
 }
 
 /// Whether c takes no room: the zero-width space (Org's writer guards a description's `]` with it), non-joiner,
@@ -227,6 +236,7 @@ fn overlay(spans: Vec<Span>, looks: &[(usize, usize, Look)]) -> Vec<Span> {
                             p.stub = true;
                         }
                         Look::Hidden => p.hidden = true,
+                        Look::Glyph(g) => p.glyph = g,
                     }
                     out.push(p);
                     at = e;
@@ -251,6 +261,8 @@ fn overlay(spans: Vec<Span>, looks: &[(usize, usize, Look)]) -> Vec<Span> {
 struct ViewShaper {
     dialect: Dialect,
     caret: Option<usize>,
+    /// org-pretty on (TextDoc.pretty; never for Fixed)
+    pretty: bool,
     /// what the text's first paragraph is read with: Carry::Top when it may open Markdown's front matter (front_top)
     top: Carry,
 }
@@ -259,6 +271,10 @@ impl ViewShaper {
     /// A paragraph's format, `start` its place in the text when the layout knows it (the caret's paragraph shows its
     /// links' targets whole).
     fn shape(&self, para: &str, start: Option<usize>, prev: Option<&ViewFmt>) -> ViewFmt {
+        if self.dialect == Dialect::Fixed {
+            let spans = vec![Span { start: 0, end: para.len(), code: true, ..Default::default() }];
+            return ViewFmt { block: Block::Code, level: 0, scale: 1.0, spans, hang: 0, task: None, carry: Carry::None, links: Vec::new(), collapsible: false, reveal: false };
+        }
         let org = self.dialect == Dialect::Org;
         let carried = match prev {
             Some(f) => f.carry,
@@ -276,10 +292,30 @@ impl ViewShaper {
         // links: not in code, comments, drawers and keyword lines (front matter among them), nor on a rule
         let linkable = !matches!(m.block, Block::Fence | Block::Code | Block::Comment | Block::Drawer | Block::Keyword | Block::Rule);
         let links = if linkable { links_in_line(para, self.dialect) } else { Vec::new() };
-        let collapsible = links.iter().any(|l| stub_of(para, l).is_some());
-        let reveal = collapsible && matches!((start, self.caret), (Some(s), Some(c)) if s <= c && c <= s + para.len());
-        if !links.is_empty() {
-            spans = overlay(spans, &link_looks(para, &links, reveal));
+        let in_para = matches!((start, self.caret), (Some(s), Some(c)) if s <= c && c <= s + para.len());
+        // org-pretty: its looks away from the caret's line; the caret's line shows its markup as it is
+        let pretty = if self.pretty { pretty_looks(para, &m, &links, self.dialect) } else { Vec::new() };
+        let collapsible = !pretty.is_empty() || links.iter().any(|l| stub_of(para, l).is_some());
+        let reveal = collapsible && in_para;
+        if !pretty.is_empty() && !reveal {
+            let looks: Vec<(usize, usize, Look)> = pretty
+                .iter()
+                .map(|&(a, b, p)| {
+                    let look = match p {
+                        Pretty::Hide => Look::Hidden,
+                        Pretty::Glyph(g) => Look::Glyph(g),
+                        Pretty::Label => Look::Label,
+                    };
+                    (a, b, look)
+                })
+                .collect();
+            spans = overlay(spans, &looks);
+        } else {
+            // (slanted only while pretty)
+            spans.iter_mut().for_each(|sp| sp.italic = false);
+            if !links.is_empty() {
+                spans = overlay(spans, &link_looks(para, &links, reveal));
+            }
         }
         if para.bytes().any(|c| c == 0xE2 || c == 0xEF) {
             let hide: Vec<(usize, usize, Look)> = para.char_indices().filter(|&(_, c)| zero_width(c)).map(|(i, c)| (i, i + c.len_utf8(), Look::Hidden)).collect();
@@ -336,7 +372,7 @@ impl Shaper for ViewShaper {
 
 /// The shaper of a document's dialect, with its caret when the caret is shown (a writable document).
 fn shaper_of(d: &TextDoc) -> ViewShaper {
-    ViewShaper { dialect: d.dialect, caret: (!d.readonly).then(|| d.buf.caret()), top: front_top(d.buf.text(), d.dialect) }
+    ViewShaper { dialect: d.dialect, caret: (!d.readonly).then(|| d.buf.caret()), pretty: d.pretty && d.dialect != Dialect::Fixed, top: front_top(d.buf.text(), d.dialect) }
 }
 
 /// The most lines after a Markdown text's first `---` line its closing `---` may come in, for front matter.
@@ -375,6 +411,12 @@ fn relayout(d: &mut TextDoc) {
             let e = p.end;
             d.buf.damage_range(0, e);
         }
+    }
+    // (org-pretty turned on or off: every paragraph read again)
+    if d.view.pretty != sh.pretty {
+        d.view.pretty = sh.pretty;
+        let n = d.buf.len();
+        d.buf.damage_range(0, n);
     }
     d.view.lay.sync(&mut d.buf, &sh, w, gen);
     let want = sh.caret.map(|c| d.view.lay.para_of(c));
@@ -423,9 +465,12 @@ pub struct TextView {
     folded: Option<(u64, String)>,
     /// what the layout read the first paragraph with (front_top), to lay it out again when that changes
     top: Carry,
+    /// whether the layout was made with org-pretty on
+    pretty: bool,
 }
 
-/// One document on screen. `crlf`: the file's line endings were all \r\n; textdoc_bytes writes them back.
+/// One document on screen. `crlf`: the file's line endings were all \r\n; textdoc_bytes writes them back. `pretty`:
+/// drawn with org-pretty (orgpretty.rs; Grimacs's buffers, while it is on), the caret's line as it is.
 #[derive(Default)]
 pub struct TextDoc {
     pub buf: TextBuf,
@@ -433,6 +478,7 @@ pub struct TextDoc {
     pub dialect: Dialect,
     pub readonly: bool,
     pub crlf: bool,
+    pub pretty: bool,
     pub view: TextView,
 }
 
@@ -706,7 +752,10 @@ fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str) {
         let part = &text[a..b];
         let face = face_of(sp.bold, sp.code);
         let gray = if sp.marker || sp.done { MARKER_GRAY } else { 0 };
-        if sp.boxed && b - a == 3 {
+        if sp.glyph != 0 {
+            // org-pretty's flower, bullet or entity: black, as the text is
+            glyph_draw(c, sp.glyph, face, px, x, base, asc, w, if sp.done { MARKER_GRAY } else { 0 });
+        } else if sp.boxed && b - a == 3 {
             // a task's box, the side of the text's capitals, centred in the room its three characters take
             let side = asc.min(w).max(ui_px(16.0));
             let bx = Rect::new(x + (w - side) / 2, base - side, side, side);
@@ -734,6 +783,9 @@ fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str) {
             font_draw(c, face, px, x, base, ELLIPSIS, MARKER_GRAY);
         } else {
             font_draw(c, face, px, x, base, part, gray);
+            if sp.italic {
+                lean(c, r, x, x + w);
+            }
         }
         if sp.link || sp.underline {
             canvas_fill(c, Rect::new(x, base + desc / 2, w, t), gray);
@@ -861,6 +913,38 @@ pub fn textview_line_parts(d: &TextDoc, n: usize, code: bool) -> Vec<(usize, usi
         .filter(|sp| if code { sp.code && !sp.marker } else { sp.bold && !sp.marker && !sp.code && f.level == 0 && f.block != Block::Title })
         .map(|sp| (p.start + sp.start, p.start + sp.end))
         .collect()
+}
+
+/// Visual line `n` as it is drawn: hidden parts left out, a glyph of org-pretty's as a character standing for it (a
+/// flower `✿ ❀ ✾ ❁` by level, a bullet `– ◦ •`, an entity its character). The runner's `line.N.seen`.
+pub fn textview_line_seen(d: &TextDoc, n: usize) -> String {
+    let Some((p, i)) = line_para(d, n) else { return String::new() };
+    let text = d.buf.text();
+    let (s, e) = p.span(i);
+    let (ls, le) = (p.start + s, p.start + e);
+    let mut out = String::new();
+    for sp in &p.fmt.spans {
+        let (a, b) = ((p.start + sp.start).max(ls), (p.start + sp.end).min(le));
+        if a >= b || sp.hidden {
+            continue;
+        }
+        match sp.glyph {
+            0 if sp.stub => out.push_str(ELLIPSIS),
+            0 => out.extend(text[a..b].chars().filter(|&c| !zero_width(c))),
+            g if a == p.start + sp.start => out.push_str(match g {
+                1 => "\u{273F}",
+                2 => "\u{2740}",
+                3 => "\u{273E}",
+                4 => "\u{2741}",
+                crate::orgpretty::G_DASH => "\u{2013}",
+                crate::orgpretty::G_RING => "\u{25E6}",
+                crate::orgpretty::G_DOT => "\u{2022}",
+                g => crate::orgpretty::entity_text(g),
+            }),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The caret's visual line.
@@ -1547,7 +1631,7 @@ mod tests {
     #[test]
     fn a_long_paragraph_lays_out_in_bounded_time() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None, top: Carry::None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None };
         let n = TEXT_MAX - 64;
         let bold = "**bo** ".repeat(n / 7);
         let word = "a".repeat(n);
@@ -1635,7 +1719,7 @@ mod tests {
     #[test]
     fn a_fence_typed_and_taken_away_lays_out_as_a_fresh_layout() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None, top: Carry::None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None };
         let mut b = TextBuf::new("# Head\n- item\n**bold** `x`\n* * *\nend");
         let mut l = TextLayout::default();
         l.sync(&mut b, &sh, 1200, 1);

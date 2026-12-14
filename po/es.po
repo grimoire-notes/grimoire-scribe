@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 11:27-0600\n"
+"POT-Creation-Date: 2026-12-14 11:32-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -727,8 +727,8 @@ msgstr "Nota de texto nueva"
 #. it is.
 #. TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
 #. notebook it opened (about 500 px at 44 px).
-#. TRANSLATORS: (the All apps page's launcher, under its square, about 300 px at 36 px) Grimacs, the notes'
-#. editor. Grimacs is its name: keep it as it is.
+#. TRANSLATORS: (the home row's and the All apps page's launcher, under its square, about 300 px at 36 px)
+#. Grimacs, the notes' editor. Grimacs is its name: keep it as it is.
 #: rust/src/actions.rs rust/src/editor.rs rust/src/library.rs
 msgid "Grimacs"
 msgstr "Grimacs"
@@ -2335,6 +2335,103 @@ msgstr "Esta página es ahora la pantalla de reposo"
 msgid "Couldn't save sleep screen"
 msgstr "No se pudo guardar la pantalla de reposo"
 
+#. TRANSLATORS: Grimacs's dread (its directory buffer, Emacs's dired) when a folder cannot be listed: %s is the
+#. folder's path in Grimoire's data folder. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Can't list %s"
+msgstr "No se puede listar %s"
+
+#. TRANSLATORS: Grimacs's C-x d prompt (dread, its directory buffer: Emacs's dired), a folder's path in Grimoire's
+#. data folder, "/" standing for that folder. Keep "Dread" (its name). About 700 px at 44 px.
+#: rust/src/dread.rs
+msgid "Dread (directory): "
+msgstr "Dread (carpeta): "
+
+#. TRANSLATORS: Grimacs's echo area when a link or C-x C-f names a file outside the Notes
+#. folder, which Grimacs never opens. One line of about 1100 px at 44 px.
+#: rust/src/dread.rs rust/src/grimacscmd.rs
+msgid "Grimacs visits files in Notes only."
+msgstr "Grimacs solo abre archivos de Notas."
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), the `+` prompt: a new folder's name, made in the folder
+#. listed. About 600 px at 44 px.
+#: rust/src/dread.rs
+msgid "Create directory: "
+msgstr "Crear carpeta: "
+
+#: rust/src/dread.rs
+#, c-format
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "%d archivo"
+msgstr[1] "%d archivos"
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), the R prompt: where the entry goes (%s its name, or "2 files").
+#. About 900 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Rename %s to: "
+msgstr "Renombrar %s como: "
+
+#. TRANSLATORS: Grimacs's dread, the C prompt: where a copy of the file goes (%s its name, or "2 files").
+#. About 900 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Copy %s to: "
+msgstr "Copiar %s a: "
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), x with nothing flagged with d (Emacs's words). One line.
+#: rust/src/dread.rs
+msgid "(No deletions requested)"
+msgstr "(No se pidió borrar nada)"
+
+#. TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name). Keep "(yes or no)" and the answers
+#. yes and no as they are. About 1200 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Delete %s? (yes or no) "
+msgstr "¿Borrar %s? (yes o no) "
+
+#. TRANSLATORS: as "Delete %s? (yes or no) ", for %d entries.
+#: rust/src/dread.rs
+#, c-format
+msgid "Delete %d file? (yes or no) "
+msgid_plural "Delete %d files? (yes or no) "
+msgstr[0] "¿Borrar %d archivo? (yes o no) "
+msgstr[1] "¿Borrar %d archivos? (yes o no) "
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired) when the folder typed at C-x d is above Grimoire's data
+#. folder, or one of its own it keeps to itself. Keep "dread" (its name). One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "dread stays inside Grimoire's data folder."
+msgstr "dread no sale de la carpeta de datos de Grimoire."
+
+#. TRANSLATORS: Grimacs's dread when a folder would be made, or an entry renamed or moved, outside the
+#. Notes folder (dread changes nothing else). Keep "dread". One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "dread writes inside Notes only."
+msgstr "dread solo escribe dentro de Notas."
+
+#. TRANSLATORS: Grimacs's dread when a folder could not be made (%s its path). One line.
+#: rust/src/dread.rs
+#, c-format
+msgid "Can't make %s"
+msgstr "No se puede crear %s"
+
+#. TRANSLATORS: Grimacs's dread when a copy could not be made: a folder, a file over 64 MB, a name taken,
+#. or a place outside Notes. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "Couldn't copy: dread copies files into Notes, never over one."
+msgstr "No se pudo copiar: dread copia archivos a Notas, nunca encima de otro."
+
+#. TRANSLATORS: Grimacs's dread when an entry could not be deleted (%s its name): outside Notes, or a
+#. folder that is not empty. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Couldn't delete %s"
+msgstr "No se pudo borrar %s"
+
 #. TRANSLATORS: the title of the keyboard that names the page a held link goes to (about 1500 px at 44 px).
 #. TRANSLATORS: the naming keyboard's title, 96 px text-field header.
 #: rust/src/editor.rs rust/src/pagesview.rs
@@ -3283,12 +3380,6 @@ msgstr "Grimoire %s"
 msgid "Reverted buffer from file"
 msgstr "Búfer recargado del archivo"
 
-#. TRANSLATORS: Grimacs's echo area when a link or C-x C-f names a file outside the Notes
-#. folder, which Grimacs never opens. One line of about 1100 px at 44 px.
-#: rust/src/grimacscmd.rs
-msgid "Grimacs visits files in Notes only."
-msgstr "Grimacs solo abre archivos de Notas."
-
 #. TRANSLATORS: (also) when a new note cannot be made.
 #. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
 #. 1000 px at 44 px.
@@ -3365,11 +3456,38 @@ msgstr[1] "Guardados %d búferes"
 msgid "%s changed on disk; save anyway? (y or n)"
 msgstr "%s cambió en el disco; ¿guardar de todos modos? (y o n)"
 
+#. TRANSLATORS: Grimacs's question on C-x C-c (Emacs's save-some-buffers) for a note with unsaved edits: %s is
+#. its path in Notes; y saves it, n leaves it unsaved. Keep "(y or n)" as it is. One line of about 1700 px at
+#. 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Save file %s? (y or n)"
+msgstr "¿Guardar el archivo %s? (y o n)"
+
+#. TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits (Emacs's words): yes leaves
+#. Grimacs and the edits are lost, no stays. Keep "(yes or no)" and the answers yes and no as they are. One line of
+#. about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Modified buffers exist; exit anyway? (yes or no) "
+msgstr "Hay búferes modificados; ¿salir de todos modos? (yes o no) "
+
 #. TRANSLATORS: Grimacs's M-x butterfly, its last line (a joke on Emacs's: the screen has just flashed clean).
 #. One line of about 1200 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "The ink has been flipped, bit by bit."
 msgstr "La tinta se ha volteado, bit a bit."
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are
+#. drawn with their markup out of sight. One line of about 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-pretty mode enabled"
+msgstr "Modo org-pretty activado"
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-pretty again: the notes' markup shown as it is. One line of
+#. about 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-pretty mode disabled"
+msgstr "Modo org-pretty desactivado"
 
 #. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
 #: rust/src/grimacscmd.rs
