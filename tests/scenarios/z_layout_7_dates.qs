@@ -30,6 +30,8 @@ pen line 120 900 1000 900 20 0.5 0.5
 wait 200
 pentap panel layout.region.1
 wait 100
+pentap panel layout.holds
+wait 100
 pentap panel layout.block.heading
 wait 100
 pentap panel layout.param.text

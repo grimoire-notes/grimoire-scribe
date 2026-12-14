@@ -38,6 +38,11 @@ page's `lout` chunk, and New planner. Waiting:
   chunk), but pages added after it without a chunk take the notebook's file: re-claim such a page when it next
   changes.
 - **Undo of Date this page** alone (a binding, not a paper value) is not an undo step.
+- **The builder's rework (#527)** is not run on a Scribe or a Manta (docs/TESTING.md, checks 7 to 9). Its Page tab
+  takes two pages on 1860 x 2480 for a centered page (four upright and five sideways on 1404 x 1872): for the owner,
+  whether the centered page's rows (size, margins, Keep centered, frame) want a sheet of their own.
+- **A keyboard focus for the builder's controls** (2.9 of the design): its keys today are the preview's alone (arrows,
+  Shift+arrows, Delete, Ctrl+Z, Escape); Tab through the inspector waits for an app-wide focus model.
 - **A repeat from the builder**: repeats come from presets and grafts; the builder has no verb that makes one.
 
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner

@@ -9945,6 +9945,16 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
         }
         return true;
     }
+    // Custom layout (#527): the builder's preview keys (arrows, Shift+arrows, Delete, Ctrl+Z, Escape) while it is up
+    // and its own keyboard is not; a key it does nothing with goes on as before
+    if ed_ref(a).open && ed_ref(a).lyb.open && layoutbuild_keyboard_area(&ed_ref(a).lyb).is_none() {
+        let mut d = RECT_EMPTY;
+        let r = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_key(b, a, ev.value as u32, ev.key_mods, &mut d));
+        if r != LytBuildResult::None {
+            layout_result(a, r, d);
+            return true;
+        }
+    }
     if !ed_ref(a).pv.open {
         return false;
     }

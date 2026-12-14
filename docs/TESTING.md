@@ -4212,3 +4212,16 @@ screen where noted):
 6. **A planner day page's layout changed**: on a day page, Paper, Custom layout.... Does the preview show the page's
    own date and arrows? Change a region, Use layout, This page: does the page keep its date and its tabs? Then go to
    the Home and open the planner again: does it open on today's page?
+7. **A centered page and its background** (#527; tests/scenarios/z_layout_6_center.qs, z_layout_7_center_margins.qs,
+   z_layout_8_center_small.qs): Paper, Custom layout..., Page, Layout area Centered. Do the size chips, the margin
+   steppers and Keep centered read clearly to someone who never used the sheet? Drag the center's edge with a finger:
+   does the readout stay readable under the finger, and does the opposite margin follow? Background Quatrefoils,
+   Strong: on the page, are the motifs crisp and none cut in half at the center's edge? Start from... Daily, Into the
+   center: is the frame and the background kept?
+8. **The sheet for a first-time user** (#527): with no explanation, can someone make a page of a heading over a
+   checklist (Contents tab, Holds), resize it (Size tab, or a drag with the readout), and find their way back up with
+   the crumb line? Does a pen line too short to cut say why? On a paired keyboard, do the arrows, Shift+arrows, Delete,
+   Ctrl+Z and Escape do what the sheet's buttons do?
+9. **Pick a date** (#527): on a page made from a layout with a date heading, Paper, Custom layout..., Page, Date this
+   page, Pick a date, a day and a month on, Use layout. Does the heading show that date, and does reopening the sheet
+   show it again (and None take it away)?

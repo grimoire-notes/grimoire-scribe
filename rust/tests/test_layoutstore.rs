@@ -492,7 +492,7 @@ fn how_a_page_finds_its_layout() {
 
     // A notebook started on a; a page added after it draws a, dated the day it was added (#527: its chunk holds a
     // and date=today), as the first page is.
-    assert_eq!(lyt_start_notebook(&mut nb, &a), 0);
+    assert_eq!(lyt_start_notebook(&mut nb, &a, Some(calendar_today())), 0);
     let today = civil_text(calendar_today());
     assert_eq!(lyt_of_page(&load(&nb, 0)).unwrap().1.get("date"), Some(today.as_str()));
     let paper = nb.paper;
@@ -566,7 +566,7 @@ fn a_notebook_started_on_a_layout() {
         let mut nb = NotebookInfo::default();
         assert_eq!(store_create_oriented("Planned", "", PAPER_MEDIUM, landscape, &mut nb), 0);
         let a = lyt_preset("week-notes").unwrap();
-        assert_eq!(lyt_start_notebook(&mut nb, &a), 0);
+        assert_eq!(lyt_start_notebook(&mut nb, &a, Some(calendar_today())), 0);
         let id = lyt_claim(nb.id.as_str(), &a).unwrap();
         assert_eq!(nb.paper, paper_layout(LYT_ROLE_REPEAT, id));
         let mut back = NotebookInfo::default();
@@ -584,7 +584,7 @@ fn a_notebook_started_on_a_layout() {
     }
     let mut nb = NotebookInfo::default();
     nb.id.set("no-such-notebook");
-    assert_eq!(lyt_start_notebook(&mut nb, &doc_a()), -1);
+    assert_eq!(lyt_start_notebook(&mut nb, &doc_a(), Some(calendar_today())), -1);
     assert_eq!(lyt_claim("no-such-notebook", &doc_a()), None);
     assert!(!root.join("notebooks/no-such-notebook").exists(), "no folder made for it");
     std::fs::remove_dir_all(root).unwrap();

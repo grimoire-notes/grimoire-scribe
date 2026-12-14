@@ -3763,12 +3763,12 @@ msgid "As a page"
 msgstr ""
 
 #. TRANSLATORS: the weight of an embedded paper's lines in a Custom layout (chips, about 280 px at 34 px).
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout choice"
 msgid "Normal"
 msgstr ""
 
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout choice"
 msgid "Strong"
 msgstr ""
@@ -3838,7 +3838,7 @@ msgstr ""
 #. about 280 px at 34 px).
 #. TRANSLATORS: the mark in each of a Custom layout habit tracker's cells: a square or a circle (chips, about
 #. 280 px at 34 px).
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout choice"
 msgid "Square"
 msgstr ""
@@ -3960,7 +3960,7 @@ msgctxt "layout param"
 msgid "Fit"
 msgstr ""
 
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout param"
 msgid "Spacing"
 msgstr ""
@@ -3970,7 +3970,7 @@ msgctxt "layout param"
 msgid "Margin"
 msgstr ""
 
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout param"
 msgid "Line weight"
 msgstr ""
@@ -4534,37 +4534,38 @@ msgstr ""
 
 #. TRANSLATORS: the Custom layout sheet's verbs beside the page's preview, on buttons of about 220 px at 44 px
 #. (or two lines at 34 px): split the selected region in two, one part above the other; in two side by side;
-#. join it with the next one; take it away (the others take its room); select the region holding it.
+#. join it with the next part of its split (with the previous one when it is the last); take it away (the
+#. others take its room).
 #: rust/src/layoutbuild.rs
-msgid "Split down"
+msgid "Split into rows"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
-msgid "Split across"
+msgid "Split into columns"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
-msgid "Merge"
+msgid "Join with previous"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Join with next"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
 msgid "Remove"
 msgstr ""
 
-#: rust/src/layoutbuild.rs
-msgid "Parent"
-msgstr ""
-
-#. TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): the selected
-#. region's block and its settings; the region itself (its size, frame, caption); the whole page.
+#. TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): what the selected
+#. region holds and its settings; the region's own box (its size, frame, caption); the whole page.
 #: rust/src/layoutbuild.rs
 msgctxt "layout tab"
-msgid "Block"
+msgid "Contents"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
 msgctxt "layout tab"
-msgid "Region"
+msgid "Size"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
@@ -4591,29 +4592,121 @@ msgstr ""
 msgid "Your custom music"
 msgstr ""
 
-#. TRANSLATORS: the last chip of the Custom layout sheet's block chooser: puts a preset or a saved layout into the
-#. selected region (mix and match; about 230 px at 34 px in bold beside an icon, two lines at most).
+#. TRANSLATORS: the first tile of the Custom layout sheet's Holds panel: puts a preset or a saved layout into the
+#. selected region (mix and match; a tile of about 330 px at 34 px in bold beside an icon, two lines at most).
 #: rust/src/layoutbuild.rs
-msgid "Layout..."
+msgid "Put a layout here..."
 msgstr ""
 
-#. TRANSLATORS: the Custom layout sheet's Block tab for a region a newer Grimoire made, which this one keeps as
-#. it is (one line of about 700 px at 34 px, or two).
+#. TRANSLATORS: the backgrounds of a Custom layout's page (tiles of the background chooser, 192 px at 31 px,
+#. and the Background row's value): none (white), then the papers by their names, then three ornamental
+#. patterns: four-lobed tracery, a wall of stone blocks, small rose windows.
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Plain"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Quatrefoils"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Stonework"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Rosettes"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout holds"
+msgid "Rows (%d)"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout holds"
+msgid "Columns (%d)"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout holds"
+msgid "Repeated (%d)"
+msgstr ""
+
+#. TRANSLATORS: the last line of the Custom layout sheet's Contents tab, on every screen (one line of about 700 px
+#. at 34 px, or two): the pen gesture on the page's preview. A region is one part of the page.
+#: rust/src/layoutbuild.rs
+msgid "Draw a line across a region with the pen to split it."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Contents tab for a region a newer Grimoire made, which this one keeps
+#. as it is (one line of about 700 px at 34 px, or two).
 #: rust/src/layoutbuild.rs
 msgid "Newer block"
 msgstr ""
 
-#. TRANSLATORS: the Custom layout sheet's Block tab when the selected region is smaller than its block needs to
-#. be comfortable to write in (one line of about 700 px at 34 px, or two).
+#. TRANSLATORS: the first row of the Custom layout sheet's Contents tab: what the selected region holds (a paper, a
+#. heading, a checklist...); a tap opens the list to choose from (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Holds"
+msgstr ""
+
+#. TRANSLATORS: under the Holds row of a Custom layout region that shows the page's background (one line
+#. of about 700 px at 34 px, or two); %s is the background's name (Dot grid, Quatrefoils...).
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "Shows the page's background: %s."
+msgstr ""
+
+#. TRANSLATORS: the same, for a page with no background (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Plain white. Choose a background in the Page tab."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Contents tab when the selected region is smaller than its block needs
+#. to be comfortable to write in (one line of about 700 px at 34 px, or two).
 #: rust/src/layoutbuild.rs
 msgid "Too small to write in"
 msgstr ""
 
-#. TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Region tab (chips, about
-#. 280 px at 34 px): a share of its split (1 to 9, against its neighbours' shares), or fixed in mm.
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout size"
+msgid "%d%%"
+msgstr ""
+
+#. TRANSLATORS: a centered Custom layout's center shaped wider than tall, and one sized by hand (chips of the
+#. Page tab, about 280 px at 34 px; also after "Center: " in the Size tab).
 #: rust/src/layoutbuild.rs
 msgctxt "layout size"
-msgid "Share"
+msgid "Landscape"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Custom"
+msgstr ""
+
+#. TRANSLATORS: the Size row of a centered Custom layout's center and margins, which the Page tab sizes
+#. together (a button of about 420 px at 34 px in bold); %s is 80%, Square, Custom...
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "Center: %s"
+msgstr ""
+
+#. TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Size tab (chips, about 280 px
+#. at 34 px): a number of parts of its split, shared with its neighbours' parts as the page grows or shrinks; or
+#. fixed in mm.
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Flexible"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
@@ -4621,14 +4714,106 @@ msgctxt "layout size"
 msgid "Fixed"
 msgstr ""
 
+#. TRANSLATORS: a Flexible region's size between its - and + (about 190 px at 34 px in bold): how many
+#. parts of its split it takes.
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "%d part"
+msgid_plural "%d parts"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: a centered Custom layout's margins beside their - and + in the Page tab (one line of about 420
+#. px at 34 px each): the top and bottom ones together, the two sides together; or each alone (Top, Bottom,
+#. Left, Right) while Keep centered is off.
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Top and bottom"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Sides"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Top"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Bottom"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Left"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Right"
+msgstr ""
+
+#. TRANSLATORS: a switch of the Custom layout sheet's Page tab (about 600 px at 34 px): a centered layout's
+#. opposite margins move together, so it stays in the middle of the page.
+#: rust/src/layoutbuild.rs
+msgid "Keep centered"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: the pattern behind the page's Background regions and
+#. around a centered layout (a picker's label, about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Background"
+msgstr ""
+
+#. TRANSLATORS: the lightest weight of a Custom layout page's background lines (a chip beside Normal and
+#. Strong, about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout choice"
+msgid "Light"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: how far a page's background keeps away from the regions
+#. drawn over it (beside its - and +, one line of about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Space around regions"
+msgstr ""
+
+#. TRANSLATORS: under a Custom layout's Background rows when no region of the page shows it yet (one line of
+#. about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Shows in Background regions and around a centered layout."
+msgstr ""
+
+#. TRANSLATORS: where a Custom layout's regions go (chips beside "Layout area" in the Page tab, about 280 px
+#. at 34 px): the whole page, or a box in its middle with a margin all round.
+#: rust/src/layoutbuild.rs
+msgctxt "layout area"
+msgid "Whole page"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout area"
+msgid "Centered"
+msgstr ""
+
+#. TRANSLATORS: the first row of the Custom layout sheet's Page tab (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Layout area"
+msgstr ""
+
 #. TRANSLATORS: the Custom layout sheet's Page tab, beside their - and + (one line of about 420 px at 34 px each):
-#. the room at the page's sides and bottom; the room kept clear at its top (under the status bar).
+#. the room at the page's sides and bottom; the room kept clear at its top, under the status bar.
 #: rust/src/layoutbuild.rs
 msgid "Margins"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
-msgid "Top band"
+msgid "Space for the status bar"
 msgstr ""
 
 #. TRANSLATORS: the Custom layout sheet's Page tab: the layout's columns the other way round, for writing
@@ -4660,10 +4845,78 @@ msgstr ""
 msgid "Today"
 msgstr ""
 
-#. TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none
-#. or today's (about 420 px at 34 px).
+#. TRANSLATORS: the third chip beside "Date this page": another day, chosen with the day and month
+#. steppers under it (about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Pick a date"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none,
+#. today's or another day's (about 420 px at 34 px).
 #: rust/src/layoutbuild.rs
 msgid "Date this page"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Day"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Month"
+msgstr ""
+
+#. TRANSLATORS: over the Custom layout sheet's preview while the layout is one region (up to three lines of
+#. about 500 px at 34 px in bold, on a white chip): how to begin.
+#: rust/src/layoutbuild.rs
+msgid ""
+"Start from a layout, or draw a line across the page with the pen to split it."
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Page"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Center"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Top margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Bottom margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Left margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Right margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Rows"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Columns"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Repeated"
 msgstr ""
 
 #. TRANSLATORS: on a crossed-out tile of the Custom layout sheet's My layouts: a layout file this Grimoire
@@ -4680,6 +4933,16 @@ msgstr ""
 msgid "Damaged"
 msgstr ""
 
+#: rust/src/layoutbuild.rs
+msgctxt "layout tile"
+msgid "Unsaved"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout tile"
+msgid "Last used"
+msgstr ""
+
 #. TRANSLATORS: the two lists of the Custom layout sheet's Start from... (tabs of about 300 px at 44 px): the
 #. layouts Grimoire comes with, and the ones saved with Save...
 #: rust/src/layoutbuild.rs
@@ -4694,6 +4957,31 @@ msgstr ""
 #. header (about 300 px at 44 px).
 #: rust/src/layoutbuild.rs rust/src/stickersheet.rs
 msgid "Edit"
+msgstr ""
+
+#. TRANSLATORS: the first line of Put a layout here... in the Custom layout sheet (about 1000 px at 34 px): the
+#. region the layout chosen goes into; %s is its name (Left margin, Checklist, Center...).
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "Into: %s"
+msgstr ""
+
+#. TRANSLATORS: Start from... on a centered Custom layout (chips, about 400 px at 34 px each): the layout chosen
+#. goes into the center, the margins and background kept; or it replaces the whole page.
+#: rust/src/layoutbuild.rs
+msgctxt "layout target"
+msgid "Into the center"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout target"
+msgid "Whole page"
+msgstr ""
+
+#. TRANSLATORS: the first line of the Custom layout sheet's Start from... (about 1000 px at 34 px, or two
+#. lines): a tile replaces the whole layout, and Undo brings it back.
+#: rust/src/layoutbuild.rs
+msgid "Replaces the whole page. Undo brings it back."
 msgstr ""
 
 #. TRANSLATORS: the Custom layout sheet's My layouts with nothing saved yet (one line of about 1000 px at
@@ -4760,16 +5048,6 @@ msgstr ""
 
 #: rust/src/layoutbuild.rs
 msgctxt "layout token"
-msgid "Day"
-msgstr ""
-
-#: rust/src/layoutbuild.rs
-msgctxt "layout token"
-msgid "Month"
-msgstr ""
-
-#: rust/src/layoutbuild.rs
-msgctxt "layout token"
 msgid "Year"
 msgstr ""
 
@@ -4778,13 +5056,11 @@ msgctxt "layout token"
 msgid "Week"
 msgstr ""
 
-#. TRANSLATORS: the Custom layout sheet's note under its verbs, on a large screen only (up to five lines of about
-#. 950 px at 34 px): the gestures on the page's preview. A region is one part of the page; a hold selects the
-#. region holding the one under it.
+#. TRANSLATORS: the keyboard's title for Save... on the Custom layout sheet: the name the layout is kept under
+#. in My layouts (about 900 px at 44 px).
 #: rust/src/layoutbuild.rs
-msgid ""
-"Draw a line across a region with the pen to split it there. Drag a line "
-"between regions to resize them. Hold a region to select the one around it."
+msgctxt "keyboard"
+msgid "Name in My layouts"
 msgstr ""
 
 #. TRANSLATORS: toasts of the Custom layout sheet's Save... and of renaming a saved layout (one line of about
@@ -4806,6 +5082,18 @@ msgstr ""
 #. bold).
 #: rust/src/layoutbuild.rs
 msgid "Saved to My layouts"
+msgstr ""
+
+#. TRANSLATORS: a toast of the Custom layout sheet when a background (or its spacing or weight) would make the
+#. page more than Grimoire draws on one page (one line of about 1700 px at 44 px in bold, or two).
+#: rust/src/layoutbuild.rs
+msgid "That is too much to draw on one page."
+msgstr ""
+
+#. TRANSLATORS: a toast of the Custom layout sheet after a pen line on the preview too short to
+#. split the region under it (one line of about 1700 px at 44 px in bold, or two).
+#: rust/src/layoutbuild.rs
+msgid "Draw across most of the region to split it."
 msgstr ""
 
 #. TRANSLATORS: the names of the layouts Grimoire comes with, under each one's picture on the Custom layout

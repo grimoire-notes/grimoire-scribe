@@ -508,29 +508,11 @@ impl<'a> Lay<'a> {
             return;
         }
         self.in_back = true;
-        match bk.pattern {
-            LytPattern::Paper(kind) => {
-                let native = match kind {
-                    PAPER_NARROW_NM | PAPER_MEDIUM_NM | PAPER_WIDE_NM => Some(Native::Ruled { margin: false }),
-                    PAPER_GRID => Some(Native::Grid),
-                    PAPER_DOTS => Some(Native::Dots),
-                    PAPER_RETICLE => Some(Native::Cross),
-                    PAPER_SEYES => Some(Native::Seyes),
-                    _ => None,
-                };
-                match native {
-                    // a spacing of its own, or a weight other than normal: whole cells over the page
-                    Some(nk) if bk.pitch > 0 || bk.weight != 1 => self.ruling(a, kind, nk, bk.pitch as i64, bk.weight, false),
-                    // else the paper exactly as on a page of its own (isometric, hexagon and the staves always)
-                    _ => self.put(LytPrim::Back { r: a, kind }),
-                }
-            }
-            LytPattern::Motif(m) => self.motif(a, m, bk.pitch, bk.weight),
-        }
         // The knockouts: every leaf that is not a Background region (a word this build lacks too: it draws white),
         // every container with a frame or a caption, a Background region's caption strip; each kept `clear` around.
         let doc = self.doc;
         let clear = self.px(bk.clear as i64);
+        let mut knock = Vec::new();
         for i in 0..self.g.boxes.len() {
             let b = self.g.boxes[i];
             let Some(n) = doc.node(b.node) else { continue };
@@ -554,16 +536,44 @@ impl<'a> Lay<'a> {
             };
             let k = rect_intersect(rect_inflate(r, clear), a);
             if !rect_is_empty(k) {
-                self.put(LytPrim::Fill { r: k, gray: G_WHITE });
+                knock.push(k);
             }
+        }
+        match bk.pattern {
+            LytPattern::Paper(kind) => {
+                let native = match kind {
+                    PAPER_NARROW_NM | PAPER_MEDIUM_NM | PAPER_WIDE_NM => Some(Native::Ruled { margin: false }),
+                    PAPER_GRID => Some(Native::Grid),
+                    PAPER_DOTS => Some(Native::Dots),
+                    PAPER_RETICLE => Some(Native::Cross),
+                    PAPER_SEYES => Some(Native::Seyes),
+                    _ => None,
+                };
+                match native {
+                    // a spacing of its own, or a weight other than normal: whole cells over the page
+                    Some(nk) if bk.pitch > 0 || bk.weight != 1 => self.ruling(a, kind, nk, bk.pitch as i64, bk.weight, false),
+                    // else the paper exactly as on a page of its own (isometric, hexagon and the staves always)
+                    _ => self.put(LytPrim::Back { r: a, kind }),
+                }
+            }
+            LytPattern::Motif(m) => self.motif(a, m, bk.pitch, bk.weight, &knock),
+        }
+        for k in knock {
+            self.put(LytPrim::Fill { r: k, gray: G_WHITE });
         }
         self.in_back = false;
     }
 
     // A motif over a in whole cells at `pitch` hundredths of a mm (0: its own, 10 mm; Stonework 8 mm), the rest split
     // to both sides: quatrefoils (four rings through each cell's middle), stonework (courses and staggered joints) or
-    // rosettes (a ring and a dot on a half-drop grid). Gray by weight: light 136, normal 119, strong 68.
-    fn motif(&mut self, a: Rect, m: LytMotif, pitch: u32, weight: u8) {
+    // rosettes (a ring and a dot on a half-drop grid). Gray by weight: light 136, normal 119, strong 68. A quatrefoil or
+    // rosette that would reach into one of `knock` (the regions kept white, with their space around) is left out
+    // whole, never cut in half at the white's edge.
+    fn motif(&mut self, a: Rect, m: LytMotif, pitch: u32, weight: u8, knock: &[Rect]) {
+        let clear_of = |cx: i32, cy: i32, e: i32| {
+            let r = Rect { x: cx - e, y: cy - e, w: 2 * e + 1, h: 2 * e + 1 };
+            knock.iter().all(|&k| rect_is_empty(rect_intersect(k, r)))
+        };
         let own = if m == LytMotif::Stonework { 800 } else { 1000 };
         let p = self.px(if pitch > 0 { pitch } else { own } as i64).max(8);
         let w = weight.min(2) as usize;
@@ -582,6 +592,9 @@ impl<'a> Lay<'a> {
                 for j in 0..ny {
                     for i in 0..nx {
                         let (cx, cy) = (x0 + i * p + p / 2, y0 + j * p + p / 2);
+                        if !clear_of(cx, cy, 2 * r + t) {
+                            continue;
+                        }
                         for (dx, dy) in [(0, -r), (0, r), (-r, 0), (r, 0)] {
                             self.put(LytPrim::Circle { cx: cx + dx, cy: cy + dy, r, w: t, gray: g });
                         }
@@ -609,6 +622,9 @@ impl<'a> Lay<'a> {
                         let (cx, cy) = (x0 + i * p + p / 2, y0 + j * p + p / 2 + drop);
                         if cy + p / 2 > y0 + ny * p {
                             break;
+                        }
+                        if !clear_of(cx, cy, r + t) {
+                            continue;
                         }
                         self.put(LytPrim::Circle { cx, cy, r, w: t, gray: g });
                         self.put(LytPrim::Circle { cx, cy, r: dot, w: dot, gray: dark });

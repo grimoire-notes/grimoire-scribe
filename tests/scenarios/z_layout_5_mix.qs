@@ -28,6 +28,8 @@ wait 100
 expect library.layout is across[paper:10 *1 | paper:10 *1]
 tap library layout.region.1
 wait 100
+tap library layout.holds
+wait 100
 tap library layout.block.month
 wait 100
 expect library.layout is across[month *1 | paper:10 *1]
@@ -50,6 +52,8 @@ wait 300
 # the Week preset into the right region
 tap library layout.region.2
 wait 100
+tap library layout.holds
+wait 100
 tap library layout.graft
 wait 200
 shot 01-layout-chooser
@@ -59,6 +63,8 @@ expect library.layout has across[month *1 | down[heading
 expect library.layout has repeat(7 day)
 # the saved "cal" into the left region
 tap library layout.region.1
+wait 100
+tap library layout.holds
 wait 100
 tap library layout.graft
 wait 200

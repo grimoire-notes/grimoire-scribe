@@ -21,6 +21,17 @@
   links a finger follows, listed in the Links bar as "From the planner (%d)", and a PDF export keeps them as links with
   the pages' names as its outline. A full year from January is 433 pages. A planner opens on today's page. Changing
   the day layout on every day page at once (Use layout, All pages) links the changed pages again.
+- **The Custom layout sheet, made clearer** (#527). It opens on the page's own paper, nothing changed; Start from...
+  offers the unsaved draft and the last layout used first. The verbs say what they do (Split into rows, Split into
+  columns, Join with next, Remove), and a crumb line over the tabs (Page > Center > ...) replaces Parent. The tabs are
+  Contents (what the region holds, from a panel of tiles, with Put a layout here...), Size (Flexible or Fixed, in
+  parts or mm) and Page. Page > Layout area > Centered puts the layout in a centered frame (90%, 80%, 70%, Square or
+  Landscape, margins 5 mm a tap, Keep centered) over a page background: any of ten papers or Quatrefoils, Stonework
+  or Rosettes, with its spacing, line weight and space around regions; Start from... on a centered page goes into
+  the center or replaces the whole page. Dividers show handles and a live mm readout while dragged; a pen line too
+  short to cut says why; a background too dense to draw is refused with a toast. Date this page offers None, Today or
+  Pick a date, and the sheet's text fields show the date words, never braces. On a paired keyboard the arrows select,
+  Shift+arrows move a divider, Delete removes, Ctrl+Z undoes and Escape goes back.
 - Page previews, Library cards and kept drawings are drawn again once after this update: the renderer's fingerprint
   now includes the layout blocks.
 - New texts: the builder, its blocks and their settings, the presets and their captions, month and weekday names and

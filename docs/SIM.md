@@ -756,7 +756,7 @@ shows what the app holds.
 | `editor.links_dirty` | `1` while migrated link areas wait to be written to links.ini (after a 2 s pause, or 2 s after a failed write), else `0` |
 | `editor.paper` | the page's paper as its number in src/paper.h (1 medium rule, 2 wide rule, 3 sheet music, 6 medium rule without a margin, 8 grand staff...), `custom` for a Custom music layout, `layout` for a Custom layout (2.5), `none` with no notebook open |
 | `editor.layout`, `library.layout` | Custom layouts (2.5, issue #493; docs/DESIGN.md, Custom layouts and planners): the recipe of the Custom layout sheet's layout while it is open, else of the page's layout (editor) or New notebook's choice (library); empty for none. A recipe is one line: `down[heading 14mm \| checklist *1]`, a block's word (a paper's `paper:<kind>`), a container's word with its kids in brackets, `repeat(7 day)[...]` for a repeat, each kid's size after it (` 14mm`, ` *3`, nothing for the block's minimum) |
-| `editor.layout_<key>`, `library.layout_<key>` | the open Custom layout sheet's state: `sel` (the selected region's number in reading order, 0 for none; a container as `across:2-3`), `tab` (`block`, `region`, `page`), `name`, `dirty` (`1` with changes), `cramped` (regions under their block's minimum), `keyboard` (`1` while its keyboard is up), `text` (what the keyboard holds), `asking` (`0`, `discard`, `apply`, `delete` or `save`), `undo` and `redo` (steps), `mode` (`wide` or `stacked`), `hits` (the sheet's registered hits), `sub` (`start`, `paper`, ... while a sub-picker is up, else empty), `page`, `newer` (`1` for a layout made by a newer Grimoire) |
+| `editor.layout_<key>`, `library.layout_<key>` | the open Custom layout sheet's state: `sel` (the selected region's number in reading order, 0 for none; a container as `across:2-3`), `tab` (`block`, `region`, `page`), `name`, `dirty` (`1` with changes), `cramped` (regions under their block's minimum), `keyboard` (`1` while its keyboard is up), `text` (what the keyboard holds), `asking` (`0`, `discard`, `apply`, `delete` or `save`), `undo` and `redo` (steps), `mode` (`wide` or `stacked`), `hits` (the sheet's registered hits), `sub` (`start`, `paper`, `graft`, `holds`, `back` while a sub-picker is up, else empty), `page`, `newer` (`1` for a layout made by a newer Grimoire); since #527 `back` (the page's background: `quatrefoil`, a paper's number, empty for none), `frame` (a centered page's size: `90%`, `80%`, `70%`, `square`, `landscape`, `custom`; empty when not centered), `crumb` (the crumb line's names, ` > ` between), `keep` (Keep centered, `1` or `0`), `date` (the date the page gets, `YYYY-MM-DD`, empty for none) |
 | `editor.paper_lk` | the open page's layout key the paper cache was drawn for (`lyt_page_key`: 0 for a page on no layout) |
 | `editor.layout_vars` | the open Custom layout sheet's bindings, as Use layout would give them (issue #527: `date` is today unless the page has a date or None was chosen) |
 | `editor.page_vars`, `editor.page_texts` | the open page's own bindings (its `lout` chunk's: `date=2027-04-12 unit=day`, empty for none), and every text its layout prints, in drawing order, joined by `\|` (a date token prints its date, or nothing on a page with none) |
@@ -1004,16 +1004,32 @@ library NAME` over New notebook (`editor.at.NAME`, `library.ui_at.X.Y` give wher
 
 - `layout.done` (Use layout), `layout.cancel`, `layout.start` (Start from...), `layout.planner` (Planner..., New
   notebook only), `layout.save`, `layout.name` (the name field: its keyboard), `layout.preview`.
-- The verbs: `layout.split.down`, `layout.split.across`, `layout.merge`, `layout.remove`, `layout.parent`,
-  `layout.undo`, `layout.redo`.
+- The verbs: `layout.split.down` (Split into rows), `layout.split.across` (Split into columns), `layout.merge` (Join
+  with next, or with previous for a last region), `layout.remove`, `layout.undo`, `layout.redo`.
+- The crumb line over the tabs (#527): `layout.crumb.N` (the Nth step of the path to the selection, 1 the page);
+  `layout.parent` stands for the step before the selection's (what the Parent verb was).
 - Regions and dividers, by geometry: `layout.region.N` (the middle of the Nth region in reading order, from 1) and
   `layout.divider.N` (the Nth divider's middle). A pen line across the preview splits a region there (`pen line`).
-- The inspector: `layout.tab.block|region|page`, `layout.insp.prev|next` (its pages), `layout.block.<word>` (the
-  chooser), `layout.graft` (Layout...), `layout.param.<key>` (a switch or a text field), `layout.param.<key>.less|more`
-  (a stepper), `layout.param.<key>.<value>` (a choice), `layout.size.share|fixed|less|more`, and in the paper grid
-  `layout.paper.<kind>`, `layout.paper.prev|next|back|custom`.
+- The inspector: `layout.tab.block|region|page` (Contents, Size, Page), `layout.insp.prev|next` (its pages),
+  `layout.holds` (the Contents tab's Holds picker: the Holds panel, whose tiles are `layout.block.<word>` and
+  `layout.graft` (Put a layout here...), `layout.holds.prev|next|back`), `layout.param.<key>` (a switch or a text
+  field), `layout.param.<key>.less|more` (a stepper), `layout.param.<key>.<value>` (a choice),
+  `layout.size.share|fixed|less|more` (`layout.size.center` on a centered page's margin: to the Page tab), and in the
+  paper grid `layout.paper.<kind>`, `layout.paper.prev|next|back|custom`.
+- The Page tab (#527): `layout.param.area.whole|centered` (Layout area), on a centered page
+  `layout.center.size.90|80|70|square|landscape`, `layout.center.tb|sides.less|more` (Keep centered on) or
+  `layout.center.top|bottom|left|right.less|more`, `layout.center.keep`, `layout.center.frame.<style>`; then
+  `layout.param.back` (the background chooser: `layout.back.none|<paper kind>|quatrefoil|stonework|rosette`,
+  `layout.back.prev|next|back`), `layout.param.back.pitch.less|more`, `layout.param.back.weight.light|normal|strong`,
+  `layout.param.back.clear.less|more`; Date this page `layout.param.date.none|today|pick`, and after Pick a date
+  `layout.date.day.less|more`, `layout.date.month.less|more`.
 - Start from...: `layout.sub.presets|mine|prev|next|back`, `layout.preset.<id>` (`daily`, `week`, `planner-day`...),
-  `layout.mine.N` (My layouts by name, from 1), and in its Edit mode `layout.sub.edit|rename|delete`.
+  `layout.preset.unsaved` and `layout.preset.last` (the unsaved draft's and the last layout used's tiles, first when
+  there are), `layout.mine.N` (My layouts by name, from 1), in its Edit mode `layout.sub.edit|rename|delete`, and on a
+  centered page `layout.sub.center|whole` (Into the center, Whole page).
+- Keys (#527, while the sheet's own keyboard is down): an arrow selects the nearest region that way, Shift with an
+  arrow moves the selection's divider on that side 1 mm (with Alt 5 mm), Delete removes the selection, Ctrl+Z and
+  Ctrl+Shift+Z undo and redo, Escape is Back (`key CODE MODS`).
 - Questions: `layout.ask.yes|no`, `layout.apply.page|all` (This page or All %d pages with this layout),
   `layout.save.over|new` (Save or Save as new...), `layout.startover` (on a layout made by a newer Grimoire).
 - The keyboard: `layout.key.<k>` (a character), `layout.key.done|cancel|bksp|shift|space`, and over a heading's text

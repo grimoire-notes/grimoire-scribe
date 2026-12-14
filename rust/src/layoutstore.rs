@@ -568,9 +568,10 @@ pub fn lyt_pages_using(nb: &NotebookInfo, id: u32) -> Vec<u32> {
 }
 
 /// a new notebook's first page and notebook.ini paper on doc (after store_create_oriented), as store_start_on puts
-/// one on a template: doc claimed in its layouts/, its first page on it (repeat, dated today since #527) and saved,
-/// then its own paper (what new pages get) and notebook.ini. 0, or -1 with nothing more done once a step fails.
-pub fn lyt_start_notebook(nb: &mut NotebookInfo, doc: &LytDoc) -> i32 {
+/// one on a template: doc claimed in its layouts/, its first page on it (repeat, dated `day` since #527: the day it
+/// was made unless the Custom layout sheet chose another or none) and saved, then its own paper (what new pages get)
+/// and notebook.ini. 0, or -1 with nothing more done once a step fails.
+pub fn lyt_start_notebook(nb: &mut NotebookInfo, doc: &LytDoc, day: Option<CivilDate>) -> i32 {
     let (mut w, mut h) = (0, 0);
     store_notebook_page_size(nb, &mut w, &mut h);
     let mut p: Option<Box<Page>> = None;
@@ -579,9 +580,9 @@ pub fn lyt_start_notebook(nb: &mut NotebookInfo, doc: &LytDoc) -> i32 {
     }
     let Some(mut p) = p else { return -1 };
     let Some(id) = lyt_claim(nb.id.as_str(), doc) else { return -1 };
-    // (its own date, the day it was made, #527)
-    let today = lyt_vars_dated(&LytVars::default(), calendar_today());
-    if !lyt_page_set(&mut p, id, LYT_ROLE_REPEAT, doc, Some(&today)) {
+    // (its own date, #527)
+    let dated = day.map(|d| lyt_vars_dated(&LytVars::default(), d)).unwrap_or_default();
+    if !lyt_page_set(&mut p, id, LYT_ROLE_REPEAT, doc, Some(&dated)) {
         return -1;
     }
     let rc = store_save_page(nb, 0, &p);

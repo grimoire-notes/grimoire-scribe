@@ -1161,6 +1161,11 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             note_input(a);
             return;
         }
+        // (New notebook's Custom layout sheet: its preview's keys, #527)
+        if !a.asleep && !ev.gamepad && crate::library::library_layout_key(a, ev) {
+            note_input(a);
+            return;
+        }
         // A text note in front types a paired keyboard's keys into the note (textnote.rs), its on-screen keyboard up
         // or not, before any keyboard or shortcut: the characters, Enter a line break, Tab, the arrows by character
         // and line, Page Up and Page Down, Delete, and its Ctrl keys. Any other key goes on to the shortcuts.

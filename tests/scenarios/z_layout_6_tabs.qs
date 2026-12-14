@@ -36,6 +36,13 @@ expect editor.layout_sel is 4
 pentap panel layout.param.index.text
 wait 200
 expect editor.layout_keyboard is 1
+# (the keyboard starts from the word the tab prints, #527)
+expect editor.layout_text is Index
+pentap panel layout.key.bksp
+pentap panel layout.key.bksp
+pentap panel layout.key.bksp
+pentap panel layout.key.bksp
+pentap panel layout.key.bksp
 pentap panel layout.key.p
 pentap panel layout.key.l
 pentap panel layout.key.a

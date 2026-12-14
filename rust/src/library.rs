@@ -680,6 +680,8 @@ pub struct LibraryState {
     pls: PlannerSheet,
     /// the layout New notebook makes its notebook on (None: none), its tile's preview and that preview's key
     new_layout: Option<LytDoc>,
+    /// Custom layout (#527): the date the Custom layout sheet chose for the new notebook's first page (None: none)
+    new_layout_day: Option<CivilDate>,
     layout_prev: Canvas,
     layout_prev_k: u64,
     /// the New planner sheet was opened from New notebook's Custom layout sheet (its Cancel goes back there)
@@ -8186,8 +8188,9 @@ fn layout_result(a: &mut App, r: LytBuildResult, d: Rect) {
         LytBuildResult::Done | LytBuildResult::Cancel => {
             let s = lib(a);
             if r == LytBuildResult::Done {
-                if let Some((doc, _)) = layoutbuild_result(&s.lyb) {
+                if let Some((doc, vars)) = layoutbuild_result(&s.lyb) {
                     lyt_last_set(&doc);
+                    s.new_layout_day = vars.and_then(|v| v.date());
                     s.new_layout = Some(doc);
                     s.new_tpl.clear(); // (a layout takes the place of a template picked before)
                     s.new_tpl_page = None;
@@ -9589,7 +9592,8 @@ fn create_notebook(a: &mut App) {
         let tpl_ok = s.new_tpl.is_empty() || start_on_template(&mut nb, s.new_tpl.as_str());
         // Custom layout (#493): a layout chosen starts the notebook on it (its first page and its notebook.ini paper:
         // store_create_oriented refuses a layout value); a failure leaves it on the paper it was made with
-        let lyt_ok = s.new_layout.take().is_none_or(|doc| lyt_start_notebook(&mut nb, &doc) == 0);
+        let day = s.new_layout_day.take();
+        let lyt_ok = s.new_layout.take().is_none_or(|doc| lyt_start_notebook(&mut nb, &doc, day) == 0);
         if !lyt_ok {
             qlog!("library: %s: the new notebook could not start on its layout", nb.id.as_str());
         }
@@ -12036,6 +12040,24 @@ pub fn library_back(a: &mut App) -> bool {
 /// A keyboard's key while a Library dialog takes keys of its own (section 9), before any shortcut: Exit
 /// Grimoire?'s Enter (the highlighted answer), Left and Right (the highlight) and Esc (No), and New notebook's
 /// Enter (Create). True when it took the key; Exit Grimoire? takes every key (nothing behind it acts).
+/// Custom layout (#527): New notebook's Custom layout sheet takes its preview keys (layoutbuild_key: arrows,
+/// Shift+arrows, Delete, Ctrl+Z, Escape) while it is up and its own keyboard is not. False for any key it does
+/// nothing with.
+pub fn library_layout_key(a: &mut App, ev: &InEvent) -> bool {
+    if a.scr != ScreenId::Library || a.lib.as_deref().is_none_or(|s| s.modal != Modal::Layout || !s.lyb.open) {
+        return false;
+    }
+    let mut d = RECT_EMPTY;
+    let mut b = std::mem::take(&mut lib(a).lyb);
+    let r = layoutbuild_key(&mut b, a, ev.value as u32, ev.key_mods, &mut d);
+    lib(a).lyb = b;
+    if r == LytBuildResult::None {
+        return false;
+    }
+    layout_result(a, r, d);
+    true
+}
+
 pub fn library_modal_key(a: &mut App, code: i32) -> bool {
     if a.scr != ScreenId::Library || graph_shown(a) || files_in_front(a) || library_record_active(a) {
         return false;

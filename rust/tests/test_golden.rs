@@ -285,8 +285,9 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // Then (0x5207_1d44_3a28_c72b before) the page's background and the centered page (#527): six samples join
 // lyt_every_drawing (dots, stonework, quatrefoils, isometric, graph paper and rosettes behind regions, with the double,
 // dashed, corners and ornate frames and the tabs' own words); the twelve samples before draw as they did (their
-// goldens unchanged). layout-int is unreleased: previews and cards redraw once at its release, as before.
-const K_RENDER_FINGERPRINT: u64 = 0x2319_3c28_d7df_69c4;
+// goldens unchanged). layout-int is unreleased: previews and cards redraw once at its release, as before. Then
+// (0x2319_3c28_d7df_69c4 before) a quatrefoil or rosette that would cross a region kept white is left out whole.
+const K_RENDER_FINGERPRINT: u64 = 0x09c8_2eb5_90b7_34d0;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();

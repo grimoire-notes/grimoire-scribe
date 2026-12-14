@@ -29,6 +29,8 @@ expect editor.layout_vars has date=2027-01-06
 shot 01-builder
 pentap panel layout.region.1
 pentap panel layout.tab.block
+pentap panel layout.holds
+wait 100
 pentap panel layout.block.blank
 wait 100
 expect editor.layout_dirty is 1
