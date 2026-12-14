@@ -3084,6 +3084,39 @@ mod tests {
         default_fit(&mut v);
         (v, nav)
     }
+    // The Graph for the keys (issue #526): a keyboard with the shortcuts on keeps its own keys; a controller, or a
+    // keyboard with them off, walks it as a menu whose ring starts on the selected dot, every dot drawn and every
+    // control in reach, each dot's place inside the plot.
+    #[test]
+    fn the_keys_walk_the_graph_from_its_selected_dot() {
+        use crate::keynav::{default_target, targets, unreachable, FrontKind};
+        for (w, h) in [(1860, 2480), (1404, 1872)] {
+            let (mut v, nav) = view(w, h, 6, true);
+            v.selected = 1;
+            let mut c = Canvas::default();
+            canvas_init(&mut c, w, h);
+            render(&mut v, &mut c, &nav);
+            assert_eq!(mapview_focus_front(&v, false, true, 0, "t").kind, FrontKind::Native);
+            for (pad, shortcuts) in [(true, true), (true, false), (false, false)] {
+                let f = mapview_focus_front(&v, pad, shortcuts, 0, "t");
+                assert_eq!(f.kind, FrontKind::Menu);
+                let screen = Rect { x: 0, y: 0, w, h };
+                let ts = targets(&f, screen);
+                let first = default_target(&ts, None).expect("a first place");
+                assert_eq!((ts[first].id, ts[first].arg), (KF_NODE, 1));
+                let drawn = v.hits.iter().filter(|h| matches!(h.kind, MapHitKind::Node(_))).count();
+                let dots = ts.iter().filter(|t| t.id == KF_NODE).count();
+                assert!(drawn >= 2 && dots == drawn, "every dot drawn is a place: {dots} of {drawn}");
+                for t in ts.iter().filter(|t| t.id == KF_NODE) {
+                    assert_eq!(rect_intersect(t.r, plot(&v)), t.r);
+                }
+                assert!(unreachable(&ts).is_empty(), "{:?}", unreachable(&ts));
+            }
+            let mut closed = v;
+            closed.open = false;
+            assert_eq!(mapview_focus_front(&closed, true, true, 0, "t").kind, FrontKind::Off);
+        }
+    }
     #[test]
     fn fitted_nodes_and_labels_stay_in_the_viewport() {
         for (w, h) in [(1860, 2480), (2480, 1860)] {
