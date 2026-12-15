@@ -92,12 +92,40 @@ pub(crate) struct Capture {
     pub insert: Option<(String, usize, usize, String)>,
 }
 
+/// Where a buffer's file is (docs/GRIMACS.md 2.11).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Loc {
+    /// A note: its path relative to Notes (today's `rel`), under roam.rs's rules.
+    Note(String),
+    /// On a machine without a files reach: an init-folder file, its name in the data root's `grimacs` folder.
+    Config(String),
+    /// On a computer: a file outside Notes, as shown (`~/...`) and as it really is (links resolved).
+    File { shown: String, real: String },
+}
+
+impl Default for Loc {
+    fn default() -> Self {
+        Loc::Note(String::new())
+    }
+}
+
+impl Loc {
+    /// A note's path relative to Notes; None for any other file.
+    pub fn rel(&self) -> Option<&str> {
+        match self {
+            Loc::Note(r) => Some(r),
+            _ => None,
+        }
+    }
+}
+
 /// One buffer.
 #[derive(Default)]
 pub(crate) struct Buffer {
     pub name: String,
-    /// a file's path relative to notes, and its folder ("" at the top)
-    pub rel: String,
+    /// where its file is (a generated buffer's: Loc::Note(""), no file)
+    pub loc: Loc,
+    /// a note's folder relative to Notes ("" at the top; a computer file's: "")
     pub folder: String,
     pub doc: TextDoc,
     pub stamp: Stamp,
@@ -122,6 +150,19 @@ pub(crate) struct Buffer {
     pub dread: Option<Box<crate::dread::Dread>>,
     /// a new note whose folders are not there yet: the 2 s write leaves it, and a save asks to make them
     pub dirs_missing: bool,
+    /// a computer file's major mode by its name (Emacs's auto-mode-alist): "" for a note (its dialect says)
+    pub mode: &'static str,
+    /// a computer file whose backup (`name~`) this run has made, or was let go without one
+    pub backed_up: bool,
+    /// a computer file's auto-save copy is due at this time (now_ms | 1; 0: none due)
+    pub autosave_due: u32,
+}
+
+impl Buffer {
+    /// A note's path relative to Notes, "" for any other buffer (generated ones, computer files).
+    pub fn rel(&self) -> &str {
+        self.loc.rel().unwrap_or("")
+    }
 }
 
 /// A held key: its code (its release ends it), what it does, and when it acts next.
@@ -352,6 +393,7 @@ pub(crate) fn buf_index(a: &mut App, name: &str) -> Option<usize> {
 /// The mode's name the mode line shows in parentheses.
 pub(crate) fn mode_name(b: &Buffer) -> &'static str {
     match b.kind {
+        Kind::File if !b.mode.is_empty() => b.mode,
         Kind::File if b.doc.dialect == Dialect::Org => "Org",
         Kind::File => "Markdown",
         Kind::Dashboard => "Dashboard",
@@ -1731,13 +1773,13 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "buffer" => b.name.clone(),
         "buffers" => s.bufs.iter().filter(|b| b.kind == Kind::File).count().to_string(),
         "buffer.list" => s.bufs.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join("|"),
-        "file" => b.rel.clone(),
+        "file" => b.rel().to_string(),
         "caret" => d.buf.caret().to_string(),
         "selection" => esc(d.buf.selected()),
         "mark" => (s.mark as i32).to_string(),
         "text" => esc(text),
         "disk" | "disk.bytes" => {
-            let bytes = crate::roam::roam_abs_of(&b.rel).and_then(|p| std::fs::read(p).ok());
+            let bytes = crate::roam::roam_abs_of(b.rel()).and_then(|p| std::fs::read(p).ok());
             match (key, bytes) {
                 (_, None) => "-".to_string(),
                 ("disk", Some(v)) => esc(&String::from_utf8_lossy(&v)),
@@ -1767,7 +1809,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         }
         .to_string(),
         "conflict" => (b.conflict as i32).to_string(),
-        "autosave" => crate::roam::roam_autosave_of(&b.rel).is_some_and(|p| std::fs::symlink_metadata(p).is_ok()).then_some("1").unwrap_or("0").to_string(),
+        "autosave" => crate::roam::roam_autosave_of(b.rel()).is_some_and(|p| std::fs::symlink_metadata(p).is_ok()).then_some("1").unwrap_or("0").to_string(),
         "keys" => (s.keys_forced as i32).to_string(),
         "keyboard" => (s.kb.open as i32).to_string(),
         "dash.sel" => s.dash_sel.map_or(0, |i| i + 1).to_string(),

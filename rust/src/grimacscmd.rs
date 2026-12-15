@@ -6,7 +6,7 @@
 //! nothing here builds a path to a note by hand, and nothing outside the notes folder is opened or written but
 //! grimacs.ini itself.
 
-use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Capture, Kind, Stamp, Then, GRIMACS_BUFFERS_MAX, SAVE_IDLE_MS, SAVE_RETRY_MS};
+use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Capture, Kind, Loc, Stamp, Then, GRIMACS_BUFFERS_MAX, SAVE_IDLE_MS, SAVE_RETRY_MS};
 use crate::grimacskeys::{cmd_by_name, Cmd, COMMANDS};
 use crate::grimacsmini::*;
 use crate::notelink::{link_at, link_text, LinkTo, NoteLink};
@@ -166,7 +166,7 @@ pub(crate) fn ini_load(a: &mut App) {
         if buffer_of_rel(a, &rel).is_none() && file_buffers(a) < GRIMACS_BUFFERS_MAX {
             let name = unique_name(a, base_name(&rel));
             let folder = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-            st(a).bufs.push(Buffer { name, rel, folder, lazy: true, caret0: caret, ..Default::default() });
+            st(a).bufs.push(Buffer { name, loc: Loc::Note(rel), folder, lazy: true, caret0: caret, ..Default::default() });
         }
     }
 }
@@ -177,7 +177,7 @@ pub(crate) fn ini_save(a: &mut App) {
     if !s.ini_read || s.ini.locked {
         return;
     }
-    s.ini.buffers = s.bufs.iter().filter(|b| b.kind == Kind::File && b.capture.is_none()).map(|b| (if b.lazy { b.caret0 } else { b.doc.buf.caret() }, b.rel.clone())).collect();
+    s.ini.buffers = s.bufs.iter().filter(|b| b.kind == Kind::File && b.capture.is_none()).map(|b| (if b.lazy { b.caret0 } else { b.doc.buf.caret() }, b.rel().to_string())).collect();
     let text = ini_text(&s.ini);
     if text == s.ini.written {
         return;
@@ -215,7 +215,7 @@ pub(crate) fn unique_name(a: &mut App, name: &str) -> String {
 }
 
 fn buffer_of_rel(a: &mut App, rel: &str) -> Option<usize> {
-    st(a).bufs.iter().position(|b| b.kind == Kind::File && b.rel == rel)
+    st(a).bufs.iter().position(|b| b.kind == Kind::File && b.rel() == rel)
 }
 
 fn file_buffers(a: &mut App) -> usize {
@@ -279,7 +279,7 @@ pub(crate) fn check_disk(a: &mut App, i: usize, can_ask: bool) -> bool {
     if b.kind != Kind::File || b.lazy {
         return true;
     }
-    let Some(abs) = roam_abs_of(&b.rel) else { return true };
+    let Some(abs) = roam_abs_of(b.rel()) else { return true };
     let (was, dirty) = (b.stamp, b.dirty);
     let now = stamp_of(&abs);
     let ask = can_ask && may_ask(a);
@@ -402,7 +402,7 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp, bool
 fn open_notices(a: &mut App, i: usize) {
     let (name, rel, ro, stamp, missing) = {
         let b = &st(a).bufs[i];
-        (b.name.clone(), b.rel.clone(), b.doc.readonly, b.stamp, b.dirs_missing)
+        (b.name.clone(), b.rel().to_string(), b.doc.readonly, b.stamp, b.dirs_missing)
     };
     if stamp == (0, 0, 0) && !ro {
         // TRANSLATORS: Grimacs's echo area (Emacs's words) when C-x C-f names a file that is not there yet: an empty
@@ -440,7 +440,7 @@ fn open_notices(a: &mut App, i: usize) {
 
 /// A buffer grimacs.ini put back read now (its first show). False when it no longer opens (it is dropped).
 fn load_lazy(a: &mut App, i: usize) -> bool {
-    let rel = st(a).bufs[i].rel.clone();
+    let rel = st(a).bufs[i].rel().to_string();
     let Some((mut d, why, stamp, missing)) = read_doc(a, &rel) else {
         st(a).bufs.remove(i);
         return false;
@@ -509,7 +509,7 @@ pub(crate) fn visit(a: &mut App, rel: &str, place: Place) -> bool {
             }
             let name = unique_name(a, base_name(rel));
             let folder = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-            st(a).bufs.push(Buffer { name, rel: rel.to_string(), folder, doc: d, why, stamp, dirs_missing, ..Default::default() });
+            st(a).bufs.push(Buffer { name, loc: Loc::Note(rel.to_string()), folder, doc: d, why, stamp, dirs_missing, ..Default::default() });
             let i = st(a).bufs.len() - 1;
             open_notices(a, i);
             i
@@ -649,7 +649,7 @@ pub(crate) fn quit_window(a: &mut App) {
 /// Buffer `i` read again from its file (one undo step when it stays writable, so an undo gives the edits back).
 /// False when the file does not read.
 pub(crate) fn revert(a: &mut App, i: usize) -> bool {
-    let rel = st(a).bufs[i].rel.clone();
+    let rel = st(a).bufs[i].rel().to_string();
     let Some((d, why, stamp, missing)) = read_doc(a, &rel) else { return false };
     let b = &mut st(a).bufs[i];
     b.dirs_missing = missing;
@@ -697,7 +697,7 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
         return false;
     }
     let stamp = stamp_of(&abs);
-    let rel = b.rel.clone();
+    let rel = b.rel().to_string();
     let b = &mut st(a).bufs[i];
     b.stamp = stamp;
     b.dirty = false;
@@ -719,8 +719,8 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
 /// Buffer `i`'s text written to its auto-save file `#name#` (the file itself untouched). Its name, or None.
 fn write_autosave(a: &mut App, i: usize) -> Option<String> {
     let b = &st(a).bufs[i];
-    let auto = roam_autosave_of(&b.rel)?;
-    (write_file_atomic(&auto, &textdoc_bytes(&b.doc)) == 0).then(|| format!("#{}#", base_name(&b.rel)))
+    let auto = roam_autosave_of(b.rel())?;
+    (write_file_atomic(&auto, &textdoc_bytes(&b.doc)) == 0).then(|| format!("#{}#", base_name(b.rel())))
 }
 
 /// Shutdown, sleep, power, leaving: buffer `i` written when it has edits, unless its file changed on disk (a
@@ -778,13 +778,13 @@ fn save_abs(a: &mut App, i: usize) -> Option<String> {
     if st(a).bufs[i].stamp == (0, 0, 0) && roam_dir_ensure().is_err() {
         return None;
     }
-    roam_abs_of(&st(a).bufs[i].rel)
+    roam_abs_of(st(a).bufs[i].rel())
 }
 
 /// Whether buffer `i` is a new file whose folders are still not there (made since by someone else: no longer).
 fn dirs_still_missing(a: &mut App, i: usize) -> bool {
     let b = &mut st(a).bufs[i];
-    if b.dirs_missing && roam_abs_of(&b.rel).is_some() {
+    if b.dirs_missing && roam_abs_of(b.rel()).is_some() {
         b.dirs_missing = false;
     }
     b.dirs_missing
@@ -792,7 +792,7 @@ fn dirs_still_missing(a: &mut App, i: usize) -> bool {
 
 /// Emacs's question before a new file's folders are made, for buffer `i`.
 fn ask_make_dirs(a: &mut App, i: usize, then: Then) {
-    let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel.clone());
+    let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel().to_string());
     if st(a).cur != i {
         show(a, i);
     }
@@ -810,7 +810,7 @@ fn make_dirs_answer(a: &mut App, name: &str, then: Then, yes: bool) {
         canceled(a);
         return;
     }
-    let rel = st(a).bufs[i].rel.clone();
+    let rel = st(a).bufs[i].rel().to_string();
     let dir = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
     if !dir.is_empty() && roam_mkdirs(&dir).is_err() {
         // TRANSLATORS: Grimacs's echo area when a folder could not be made (a file in its place, the storage full,
@@ -922,7 +922,7 @@ fn kill_next(a: &mut App) {
     let s = st(a);
     let next = left.iter().copied().find(|&i| !s.kill_skip.contains(&s.bufs[i].name));
     if let Some(i) = next {
-        let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel.clone());
+        let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel().to_string());
         // TRANSLATORS: Grimacs's question on C-x C-c (Emacs's save-some-buffers) for a note with unsaved edits: %s is
         // its path in Notes; y saves it, n leaves it unsaved. Keep "(y or n)" as it is. One line of about 1700 px at
         // 44 px.
@@ -1631,7 +1631,7 @@ fn save_cmd(a: &mut App) {
     if b.kind != Kind::File || !b.dirty {
         return;
     }
-    let rel = b.rel.clone();
+    let rel = b.rel().to_string();
     match save_asking(a, i, Then::Nothing) {
         // TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes. One line
         // of about 1200 px at 44 px.
@@ -1704,7 +1704,7 @@ fn messages(a: &mut App) {
 /// The title of the buffer in front: its node's, else its name.
 fn buffer_title(a: &mut App) -> String {
     let b = cur(a);
-    let (rel, caret, name) = (b.rel.clone(), b.doc.buf.caret(), b.name.clone());
+    let (rel, caret, name) = (b.rel().to_string(), b.doc.buf.caret(), b.name.clone());
     roam_node_at(&rel, caret).map_or(name, |n| n.title)
 }
 
@@ -1797,7 +1797,7 @@ fn bookmark_set(a: &mut App, name: &str) {
     if name.is_empty() || !line_ok(name) || cur(a).kind != Kind::File {
         return;
     }
-    let (rel, at) = (cur(a).rel.clone(), cur(a).doc.buf.caret());
+    let (rel, at) = (cur(a).rel().to_string(), cur(a).doc.buf.caret());
     let bm = &mut st(a).ini.bookmarks;
     bm.retain(|b| b.2 != name);
     bm.push((at, rel, name.to_string()));
@@ -2145,7 +2145,7 @@ fn finish_capture(a: &mut App) {
 fn capture_kill(a: &mut App) {
     let i = st(a).cur;
     let Some(c) = st(a).bufs[i].capture.clone() else { return };
-    let rel = st(a).bufs[i].rel.clone();
+    let rel = st(a).bufs[i].rel().to_string();
     if let Some(abs) = roam_abs_of(&rel) {
         if std::fs::symlink_metadata(&abs).is_ok_and(|m| m.file_type().is_file()) {
             let _ = std::fs::remove_file(&abs);
@@ -2184,7 +2184,7 @@ fn roam_buffer(a: &mut App) {
         quit_window(a);
         return;
     }
-    let (rel, at) = (cur(a).rel.clone(), cur(a).doc.buf.caret());
+    let (rel, at) = (cur(a).rel().to_string(), cur(a).doc.buf.caret());
     let node = if cur(a).kind == Kind::File { roam_node_at(&rel, at) } else { None };
     let text = match &node {
         Some(n) => roam_backlinks_text(&n.id).unwrap_or_else(|| format!("{}\n", n.title)),
@@ -2195,7 +2195,7 @@ fn roam_buffer(a: &mut App) {
 
 /// C-c n g: the Graph of all notebooks at the node at point.
 fn graph(a: &mut App) {
-    let (rel, at) = (cur(a).rel.clone(), cur(a).doc.buf.caret());
+    let (rel, at) = (cur(a).rel().to_string(), cur(a).doc.buf.caret());
     let id = roam_node_at(&rel, at).map(|n| n.id).unwrap_or_default();
     g::grimacs_save_all(a);
     if !crate::library::library_graph_from_grimacs(a, &id) {
@@ -2248,7 +2248,7 @@ fn recover(a: &mut App) {
     if cur(a).kind != Kind::File {
         return;
     }
-    let rel = cur(a).rel.clone();
+    let rel = cur(a).rel().to_string();
     let Some(auto) = roam_autosave_of(&rel) else { return };
     let Some(bytes) = read_file_max(&auto, TEXT_MAX) else { return };
     let Some((d, _)) = textdoc_open(&bytes, cur(a).doc.dialect, true) else { return };

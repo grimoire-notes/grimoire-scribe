@@ -20,7 +20,7 @@
 //!   is never renamed or trashed. Grimacs opens
 //!   `.org` and `.md` notes in Notes only; anything else listed is looked at, and may be copied into Notes.
 
-use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Kind};
+use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Kind, Loc};
 use crate::grimacscmd as cmd;
 use crate::grimacsmini::Cand;
 use crate::prelude::*;
@@ -412,7 +412,7 @@ pub(crate) fn dread_ask(a: &mut App) {
         Some(d) => format!("/{}/", d.dir).replace("//", "/"),
         None => {
             let b = cur(a);
-            match b.rel.rsplit_once('/') {
+            match b.rel().rsplit_once('/') {
                 Some((f, _)) if b.kind == Kind::File && !f.is_empty() => format!("/notes/{f}/"),
                 _ => "/notes/".into(),
             }
@@ -645,8 +645,8 @@ pub(crate) fn dread_answer(a: &mut App, q: DreadAsk, text: &str) {
             Some(rel) => {
                 // (point on the note dread was asked from, when it is in that folder, as dired-jump would)
                 let b = cur(a);
-                let from = (b.kind == Kind::File && format!("notes/{}", b.rel).rsplit_once('/').map(|(d, _)| d) == Some(rel.as_str()))
-                    .then(|| cmd::base_name(&b.rel).to_string());
+                let from = (b.kind == Kind::File && format!("notes/{}", b.rel()).rsplit_once('/').map(|(d, _)| d) == Some(rel.as_str()))
+                    .then(|| cmd::base_name(b.rel()).to_string());
                 open_dir(a, &rel, from.as_deref());
             }
             // TRANSLATORS: Grimacs's dread (Emacs's dired) when the folder typed at C-x d is above Grimoire's data
@@ -781,18 +781,18 @@ fn rename_entry(a: &mut App, root: &str, from: &str, to: &str) -> bool {
         if b.kind != Kind::File {
             continue;
         }
-        let new = if b.rel == fr {
+        let new = if b.rel() == fr {
             tr_.clone()
-        } else if let Some(rest) = b.rel.strip_prefix(&format!("{fr}/")) {
+        } else if let Some(rest) = b.rel().strip_prefix(&format!("{fr}/")) {
             format!("{tr_}/{rest}")
         } else {
             continue;
         };
         let base = cmd::base_name(&new).to_string();
-        let name = if base == cmd::base_name(&st(a).bufs[k].rel) { st(a).bufs[k].name.clone() } else { cmd::unique_name(a, &base) };
+        let name = if base == cmd::base_name(st(a).bufs[k].rel()) { st(a).bufs[k].name.clone() } else { cmd::unique_name(a, &base) };
         let b = &mut st(a).bufs[k];
         b.folder = parent(&new).to_string();
-        b.rel = new;
+        b.loc = Loc::Note(new);
         b.name = name;
     }
     true
@@ -849,7 +849,7 @@ fn trash_entry(a: &mut App, root: &str, rel: &str) -> bool {
         let r = in_notes(rel).unwrap_or("").to_string();
         let inside = format!("{r}/");
         let gone: Vec<usize> =
-            st(a).bufs.iter().enumerate().filter(|(_, b)| b.kind == Kind::File && (b.rel == r || b.rel.starts_with(&inside)) && !b.dirty).map(|(i, _)| i).collect();
+            st(a).bufs.iter().enumerate().filter(|(_, b)| b.kind == Kind::File && (b.rel() == r || b.rel().starts_with(&inside)) && !b.dirty).map(|(i, _)| i).collect();
         for i in gone.into_iter().rev() {
             cmd::kill_at(a, i);
         }
