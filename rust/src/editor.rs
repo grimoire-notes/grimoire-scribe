@@ -12577,6 +12577,11 @@ const KF_PIXEL: u32 = 19;
 const KF_PIXEL_CARD: u32 = 20;
 const KF_STRIP: u32 = 21;
 const KF_KEYBOARD: u32 = 22;
+const KF_FILES: u32 = 23;
+const KF_DESTINATION: u32 = 24;
+/// The notebook's keyboards for a controller (keyboard.rs keyboard_focus_front's owner): each its own number, from
+/// here, so the ring keeps its place on each.
+const KB_OWNER_EDITOR: u32 = 0x10;
 /// The strip's Cancel and a held page's Open anyway, as the keys' fronts list them (no list of the editor's has
 /// them: their contacts are found by their rects).
 const KF_HIT_STRIP_CANCEL: i32 = 1;
@@ -12601,27 +12606,28 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     }
     let key = |sheet: u32, sub: u32| focus_key(ScreenId::Editor, sheet, sub);
     let menu = |sheet: u32, sub: u32, name: &'static str, hits: &HitList, bounds: Rect| FocusFront::menu(key(sheet, sub), name, hits, bounds);
-    // (an open keyboard: a keyboard's keys type there, app_text_key; a controller's have no adapter yet, and its B
-    // is the keyboard's Cancel, a menu with nothing to walk)
-    let typing = || if pad { menu(KF_KEYBOARD, 0, "editor.keyboard", &HitList::default(), RECT_EMPTY) } else { FocusFront::of(FrontKind::Text) };
+    // (an open keyboard: a keyboard's keys type there, app_text_key; a controller walks its keys and A presses the
+    // one under the ring, keyboard.rs keyboard_focus_front, X, Y, Start and B being app.rs's app_pad_text_key)
+    let typing = |kb: &Keyboard, owner: u32| {
+        if pad { crate::keyboard::keyboard_focus_front(kb, ScreenId::Editor, KB_OWNER_EDITOR + owner) } else { FocusFront::of(FrontKind::Text) }
+    };
     if s.stn.kb.open {
-        return typing();
+        return typing(&s.stn.kb, 0);
     }
-    // (the picture pick and the destination picker are the Library's Files and notebook picker, whose lists are
-    // theirs: no front yet)
+    // (the picture pick and the destination picker: the Library's Files and notebook picker, with their own fronts)
     if s.files.open {
-        return FocusFront::of(FrontKind::Off);
+        return s.files.focus_front(ScreenId::Editor, KF_FILES, pad);
     }
     if s.pix.open {
         let (hits, bounds, card) = pixel_focus_hits(&s.pix);
         return menu(if card { KF_PIXEL_CARD } else { KF_PIXEL }, 0, "editor.pixel", &hits, bounds);
     }
     if s.destination.open {
-        return FocusFront::of(FrontKind::Off);
+        return s.destination.focus_front(ScreenId::Editor, KF_DESTINATION);
     }
     if s.map.open {
         if s.map_kb.open {
-            return typing();
+            return typing(&s.map_kb, 1);
         }
         let mut f = mapview_focus_front(&s.map, pad, app_shortcuts_on(a), key(KF_GRAPH, s.map.list as u32), "editor.graph");
         if f.kind == FrontKind::Menu {
@@ -12630,18 +12636,18 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         return f;
     }
     if s.add_kb.open {
-        return typing();
+        return typing(&s.add_kb, 2);
     }
     // Find's keyboard is up while it is: a keyboard types; a controller picks among the pages it found.
     if s.find.open {
         if !pad || s.find.n == 0 || rect_is_empty(s.find.rect) {
-            return typing();
+            return typing(&s.find.kb, 3);
         }
         return menu(KF_FIND, 0, "editor.find", &s.find.hits, s.find.rect);
     }
     if s.card.open {
         if s.card.kb.open {
-            return typing();
+            return typing(&s.card.kb, 4);
         }
         return menu(KF_CARD, 0, "editor.card", &s.card.hits, s.card.rect);
     }
@@ -12649,7 +12655,7 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         return menu(KF_QUICKSIZE, 0, "editor.quicksize", &s.qs.hits, s.qs.rect);
     }
     if s.lm.state == LmState::Naming && s.lm.kb.open {
-        return typing();
+        return typing(&s.lm.kb, 5);
     }
     if s.lt.open && !s.lt.hidden {
         return menu(KF_LINKTO, 0, "editor.linkto", &s.lt.hits, s.lt.rect);
@@ -12658,8 +12664,13 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         return menu(KF_LINKS, 0, "editor.links", &s.lb.hits, s.lb.rect);
     }
     if s.pv.open {
-        if s.pv.kb.open || s.pv.overlay {
-            return typing();
+        if s.pv.kb.open {
+            return typing(&s.pv.kb, 6);
+        }
+        // (the count pad's overlay: a keyboard's digits type there; a controller's B closes it, a menu with nothing
+        // to walk)
+        if s.pv.overlay {
+            return if pad { menu(KF_KEYBOARD, 0, "editor.keyboard", &HitList::default(), RECT_EMPTY) } else { FocusFront::of(FrontKind::Text) };
         }
         return match pagesview_focus(&s.pv, a) {
             PvFocus::Off => FocusFront::of(FrontKind::Off),
@@ -12677,7 +12688,7 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         return menu(KF_WIDGETS, 0, "editor.widgets", &s.widgets_hits, s.widgets_rect);
     }
     if s.sp_kb.open {
-        return typing();
+        return typing(&s.sp_kb, 7);
     }
     if s.tools_open {
         if s.shapes_menu {
@@ -12702,7 +12713,7 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     }
     if s.stk.open {
         if s.stk.kb.open {
-            return typing();
+            return typing(&s.stk.kb, 8);
         }
         let (hits, bounds, asking) = stickersheet_focus_hits(&s.stk);
         return menu(if asking { KF_STICKERS_ASK } else { KF_STICKERS }, 0, "editor.stickers", &hits, bounds);

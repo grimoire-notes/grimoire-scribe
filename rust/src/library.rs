@@ -18027,9 +18027,9 @@ pub fn library_keyboard_area(a: &App) -> Option<Rect> {
 }
 
 /// The Library for the keys (keynav.rs): in the order its contacts go (library_event_in), the surface in front and
-/// its hits. Its sheets and dialogs are Menus over lib.hits (Settings over a notebook too); the Graph has keys of its
-/// own; Files, the Package Store, Packages and the sheets with lists of their own have no front yet (issue #526's K1
-/// gives them theirs); a gesture being recorded and a button being learned take every key.
+/// its hits. Its sheets and dialogs are Menus over lib.hits (Settings over a notebook too); Files, the Package Store,
+/// Packages and the sheets with lists of their own give theirs; the Graph is a Menu over its dots for a controller and
+/// keeps its own keys for a keyboard; a gesture being recorded and a button being learned take every key.
 pub fn library_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     use crate::keynav::{focus_key, FocusFront, FrontKind};
     let Some(s) = a.lib.as_deref() else { return FocusFront::of(FrontKind::Off) };
