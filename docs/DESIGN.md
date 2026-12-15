@@ -5652,3 +5652,108 @@ a same-id package from another source takes no data, an app's uninstall keeps or
 `a_repository_left_in_the_import_folder_is_offered_then_installed`, `settingsmenu.rs`'s rows, and the scenarios
 z_package_consent (the trust page of a same-id package from another source, with its data's fate) and
 z_package_uninstall_choice (the uninstall choice, keep).
+
+## Custom layouts and planners (2.5, issue #493)
+
+A page composed of regions, each its own paper or block, built on the device and drawn natively on every page size.
+The format is docs/FORMAT.md, Page layouts.
+
+**The tile.** The paper pickers (the editor's Paper sheet and New notebook) are six by three: the 16 fixed papers,
+then **Custom layout...** (row 3, column 5) and Custom music... (row 3, column 6). The tile shows the page's layout, or
+New notebook's choice, or the last layout used, or the Daily preset, drawn at the tile's size (`lyt_preview`), and is
+selected when the page or the choice is on a layout.
+
+**The model** (`layout.rs`, `calendar.rs`). A layout is a tree: splits (`down`, `across`) give their kids fixed sizes
+in hundredths of a mm, shares, or the block's comfortable minimum; a `repeat` lays one template out for each day of a
+week, day of a month, week or month, with its own date bound in each cell. Geometry is integer arithmetic from mm and
+dpi (`lyt_solve`): kids tile their parent exactly, fixed sizes and minimums first, shrunk in proportion (and marked
+cramped) when they do not fit, the rest by shares with the remainder to the earlier kids. The block registry
+(`LYT_BLOCKS`) is append-only: a block is one registry entry and one draw arm (and one links arm if it links) in
+`layoutdraw.rs`; the builder's chooser and inspector, the recipe and the probes come from the registry. A layout made
+by a later version with a block this one lacks draws that region as its `else` word or as white, and is carried.
+
+**Drawing** (`layoutdraw.rs`). Three pure steps: the solved boxes, a list of primitives (`lyt_draw_list`), the
+pixels clipped to the region asked for; a region drawn alone equals the same region of the whole page. The e-ink rules:
+
+- Every gray the layout chooses (rules, frames, dashes, box outlines, text, fills) is one of the panel's levels from
+  paper.rs's palette: 136, 119, 102, 85, 68, 51, 0 and 255. Rules, frames, dashes and fills are axis-aligned and drawn
+  without anti-aliasing. Text and circles are anti-aliased as all Grimoire text is, and an embedded paper draws as it
+  does on its own page.
+- Lines at least 2 px at 300 dpi, strong 3 px, heavy frames 5 px, scaled by dpi and never under 1 px.
+- No gray fills or bands: the one fill is solid black, under the white text of a planner's own tab. Weekends are told
+  apart by bold numbers.
+- Whole cells: grids end on a whole pitch, the remainder split to the region's sides. A ruled paper's lines start a
+  line under the region's top at their spacing, and a line that would fall within half a line of the bottom edge is
+  left out (that edge, often a divider or a frame, is the line: no double line with a sliver beside it). A checklist's
+  rows tile its region (the nearest whole number of rows, the last rule on the bottom edge); with a number of rows
+  asked for they start at the top and the rest stays white under them, unless under half a row would be left, when
+  they tile it. Schedules, months and trackers fill their region exactly. Rows are never under 5 mm (a schedule's 15 or 30 minute
+  steps fall back to 30 or 60 where they would be).
+- Printed text is Terminess, the same in every theme, 2.4, 3.2 or 4.5 mm, shrunk to fit down to 2.4 mm, then cut to
+  whole words or left out, never wrapped and never cut inside a number.
+- Nothing is printed in the top band (12 mm by default), where the status bar is drawn over the page.
+- Cost is reckoned before drawing (`lyt_cost`); a layout over `LYT_COST_MAX` draws white, never part of a page.
+
+Names and formats (months, weekdays, "Week {week}, {year}") are baked into a layout when it is made, so a page prints
+the same whatever the language later.
+
+**The builder** (`layoutbuild.rs`), hosted by the editor's Paper sheet and by New notebook, nearly full screen. Wide
+arrangement (inner width 1500 px or more): the preview at the left with the verbs under or beside it, the inspector at
+the right. Stacked (the 1404 px upright screen): the preview with the verbs beside it, the inspector under them. The
+verbs' labels share one size (the smallest any of them needs). Opened on a page, the builder draws with the page's
+own bindings (a planner page's date, arrows and tabs as the page shows them).
+
+- The preview is the page at its proportions, drawn at a reduced dpi, with dashed region guides, the selected region
+  framed, and cramped regions hatched in a corner. It is one hit: regions and dividers are found by geometry.
+- The pen draws the cut: a stroke across a region (at least 60% of its extent) splits it there, mostly horizontal
+  down, mostly vertical across, snapped to a quarter, a third, a half, two thirds or three quarters within 3 mm, else
+  to a whole mm, with a dashed line following the pen. A tap selects a region, a finger held selects the region
+  around it, a drag from a divider resizes (one undo step). A finger within 700 ms of the pen, a broad contact, or a
+  finger while the pen is down is the hand that writes, and is ignored.
+- Verbs: Split down, Split across, Merge, Remove, Parent, Undo and Redo (64 steps).
+- The inspector has three tabs, their rows paged, never scrolled. Block: the chooser (planner blocks last, and
+  Layout..., which grafts a preset or a saved layout into the region: mix and match), then the block's parameters.
+  Region: Size (a share or fixed mm), frame, caption, lines, and a repeat's count. Page: name, margins, top band,
+  Mirror for the left hand, the week's first day, and Date this page when the layout prints dates and the page has no
+  date of its own (Today adds the date to the page's bindings, never in their place). The paper of a Paper block is a
+  button with a chevron that opens the paper grid.
+- Start from... (the presets and My layouts, with Edit, Rename and Delete), Planner... (New notebook only), Save... (on
+  a saved layout: Save or Save as new...), Cancel and **Use layout**. Back closes the keyboard, then a question, then a
+  sub-picker, then asks "Discard this layout?" when there are changes. The draft is written at most every 2 s.
+- A question takes no tap that came down before it was shown (`app_asked_seen`).
+
+**Applying.** Use layout puts the layout on the page as one undo step (the paper value; the `lout` chunk holds the
+description and the page's bindings). When other pages of the notebook use the layout the page had, it asks "This
+page" or "All %d pages with this layout"; All pages saves the open page, then sets every other such page in memory
+(when held) and on disk as one page, skipping read-only and heavy pages, and is not undoable. In a planner the
+changed pages are linked again (`planner_relink`) from their new layouts, every other page's links untouched. The
+editor's paper cache is keyed by the page's layout key too (`lyt_page_key`), so two day pages on one value never share
+what the eraser restores toward. A page whose layout lived only in its chunk (copied byte for byte by an older version)
+has it claimed into the notebook before the change, so the value undo gives back names a file there.
+
+**Planners** (`planner.rs`, `plannersheet.rs`). New planner (the Home's + menu, or Planner... in the builder from New
+notebook) makes a notebook of dated pages: Index, Year, each month followed by the weeks that start in it (the first
+month also takes the week holding its 1st), each week by its days, then Notes. Starts any month, 1 to 12 months,
+Monday (ISO weeks) or Sunday weeks, each kind on or off with its own layout (the Planner presets, or any saved layout),
+0 to 20 Notes pages. A full year from January 2027 with Monday weeks is 433 pages and 8,501 links. Every link slot a
+layout declares (tabs, month day cells and week numbers, week pages' days, heading arrows and links, index rows) has
+a target (`day:`, `week:`, `month:`, `year:`, `index`, `notes`) mapped to its page; a page's own tab is drawn black
+and is no link, and targets outside the span are dropped. The links are document links (Document links), followed by
+a finger, shown in the Links bar as "From the planner (%d)", exported as PDF link annotations with the pages' names
+as the outline. The plan refuses over 14,000 links, or 1,000 on one page. The notebook is written in a work folder
+(pages, the page list, `doclinks.ini`, `nav.ini`, `layouts/planner.ini`, `notebook.ini` last) and renamed into place;
+any failure removes the work folder. It opens on today's page when today is in its span, then and every time it is
+opened (`planner.ini` `open=today`), unless a page was asked for (a link, a search). The sheet makes a plan's pages at
+each change and its links once the choices have rested 300 ms (or at Create), so a tap never waits for a few hundred
+page layouts to be solved. The Index lists the year, the months and Notes as links; it prints no page numbers by
+default (pages inserted later would make them wrong), its Page numbers setting prints the numbers the planner was made
+with.
+
+Tests: `test_layout.rs` (calendar, parser caps and refusals, canonical round trip, keys, fuzzing, edits, geometry on
+every screen size, tokens), `test_layoutstore.rs` (the chunk, compaction, claims, resolution, copies, My layouts,
+presets), `test_layoutdraw.rs` (purity, palette and widths, fills, cost, link slots, every language), `test_planner.rs`
+(order and counts, the full-year count with the real presets, names, links, budgets, the written notebook, its tabs
+against its links, relink, today), the builder's fit and gesture tests in `layoutbuild.rs`, the planner sheet's in
+`plannersheet.rs`, the host's in editor.rs and library.rs (the 6 x 3 tiles, Use layout as one undo step, All pages in
+memory and on disk and on a planner, erasing on two planner day pages), `test_doclinks.rs` (a planner's PDF), and the
+scenarios z_layout_*, z_layout_host_* and z_planner_*.
