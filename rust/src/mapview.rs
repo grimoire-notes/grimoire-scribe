@@ -3084,9 +3084,9 @@ mod tests {
         default_fit(&mut v);
         (v, nav)
     }
-    // The Graph for the keys (issue #526): a keyboard with the shortcuts on keeps its own keys; a controller, or a
-    // keyboard with them off, walks it as a menu whose ring starts on the selected dot, every dot drawn and every
-    // control in reach, each dot's place inside the plot.
+    // The Graph for the keys (issue #526): a controller and a keyboard walk it as a menu whose ring starts on the
+    // selected dot, every dot drawn and every control in reach, each dot's place inside the plot (a keyboard's arrows
+    // pan it while the ring is hidden, mapview_key_pans, before the front is asked).
     #[test]
     fn the_keys_walk_the_graph_from_its_selected_dot() {
         use crate::keynav::{default_target, targets, unreachable, FrontKind};
@@ -3096,9 +3096,8 @@ mod tests {
             let mut c = Canvas::default();
             canvas_init(&mut c, w, h);
             render(&mut v, &mut c, &nav);
-            assert_eq!(mapview_focus_front(&v, false, true, 0, "t").kind, FrontKind::Native);
-            for (pad, shortcuts) in [(true, true), (true, false), (false, false)] {
-                let f = mapview_focus_front(&v, pad, shortcuts, 0, "t");
+            {
+                let f = mapview_focus_front(&v, 0, "t");
                 assert_eq!(f.kind, FrontKind::Menu);
                 let screen = Rect { x: 0, y: 0, w, h };
                 let ts = targets(&f, screen);
@@ -3114,7 +3113,7 @@ mod tests {
             }
             let mut closed = v;
             closed.open = false;
-            assert_eq!(mapview_focus_front(&closed, true, true, 0, "t").kind, FrontKind::Off);
+            assert_eq!(mapview_focus_front(&closed, 0, "t").kind, FrontKind::Off);
         }
     }
     #[test]
@@ -5367,20 +5366,17 @@ fn list_view(v: &MapView) -> Rect {
     Rect::new(0, y, v.w, (v.h - y).max(0))
 }
 
-/// The Graph for the keys (keynav.rs), for its hosts' fronts (editor.rs, library.rs; `key` and `name` theirs): a
-/// keyboard's keys are the Graph's own while the shortcuts are on (Native: its arrows pan, Enter opens, as
-/// shortcuts_lookup_graph says); a controller's, and a keyboard's with the shortcuts off, walk it as a menu: its
-/// tabs, View, the selected page's card, the notebooks' names, the anchors, the List tab's rows, and the dots drawn
-/// in the plot (focus_nodes), the first of them (the selected one, else the open page's) where the ring starts. A tap selects a dot, a second opens its
-/// page (as a finger's); B (Esc) clears the selection, then closes. Its `view` is the plot (or the List tab's
-/// rows): the host's scroll hook calls mapview_focus_scroll.
-pub fn mapview_focus_front(v: &MapView, pad: bool, shortcuts: bool, key: u32, name: &'static str) -> crate::keynav::FocusFront {
+/// The Graph for the keys (keynav.rs), for its hosts' fronts (editor.rs, library.rs; `key` and `name` theirs): a menu
+/// the ring walks, for a controller and a keyboard alike: its tabs, View, the selected page's card, the notebooks'
+/// names, the anchors, the List tab's rows, and the dots drawn in the plot (focus_nodes), the first of them (the
+/// selected one, else the open page's) where the ring starts. A tap selects a dot, a second opens its page (as a
+/// finger's); B (Esc) clears the selection, then closes. Its `view` is the plot (or the List tab's rows): the host's
+/// scroll hook calls mapview_focus_scroll. A keyboard's plain arrows still pan it while the ring is hidden, with the
+/// shortcuts on (mapview_key_pans); Tab, Home or End bring the ring.
+pub fn mapview_focus_front(v: &MapView, key: u32, name: &'static str) -> crate::keynav::FocusFront {
     use crate::keynav::{FocusFront, FrontKind};
     if !v.open {
         return FocusFront::of(FrontKind::Off);
-    }
-    if !pad && shortcuts {
-        return FocusFront::of(FrontKind::Native);
     }
     let mut hits = HitList::default();
     let nodes = if v.list { Vec::new() } else { focus_nodes(v, focus_room(v)) };
@@ -5396,6 +5392,17 @@ pub fn mapview_focus_front(v: &MapView, pad: bool, shortcuts: bool, key: u32, na
     let mut f = FocusFront::menu(key, name, &hits, RECT_EMPTY);
     f.view = if v.list { list_view(v) } else { plot(v) };
     f
+}
+
+/// Whether a key is the Graph's own pan, not the ring's (app.rs, before keynav.rs takes the keys): a keyboard's plain
+/// arrow, with the shortcuts on (shortcuts_lookup_graph's arrows), over either Graph in front, while the ring is
+/// hidden. Once Tab, Home or End brings the ring the arrows walk it, until a touch hides it again.
+pub fn mapview_key_pans(a: &App, ev: &InEvent) -> bool {
+    if ev.gamepad || ev.key_mods != 0 || !matches!(ev.value, 103 | 105 | 106 | 108) || !app_shortcuts_on(a) || crate::keynav::keynav_ring_arrow(a, ev) {
+        return false;
+    }
+    let f = crate::keynav::keynav_front(a, false);
+    f.kind == crate::keynav::FrontKind::Menu && matches!(f.name, "editor.graph" | "library.graph")
 }
 
 /// The Graph's scroll for the keys (its hosts' FocusFront.scroll over mapview_focus_front's front; r the ring's

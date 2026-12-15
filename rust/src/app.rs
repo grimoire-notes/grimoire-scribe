@@ -1208,8 +1208,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             return;
         }
         // Moving with the keys (keynav.rs): the arrows, Tab, Enter, Esc and a controller's d-pad, A and B over the
-        // menu, sheet or dialog in front, and the way into the notebook's toolbar; the rest goes on.
-        if !a.asleep && crate::keynav::keynav_key(a, ev) {
+        // menu, sheet or dialog in front, and the way into the notebook's toolbar; the rest goes on. (The Graph's
+        // arrows pan it while the ring is hidden, with the shortcuts on: mapview_key_pans.)
+        if !a.asleep && !crate::mapview::mapview_key_pans(a, ev) && crate::keynav::keynav_key(a, ev) {
             note_input(a);
             return;
         }
