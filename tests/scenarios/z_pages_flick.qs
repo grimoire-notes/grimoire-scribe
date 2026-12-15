@@ -31,10 +31,16 @@ fpath 1000 900 1150 1500 200
 wait 200
 expect editor.pages.screen is 2
 expect editor.modal is pages
+# Moving with the keys (issue #526): the first arrow shows the ring and turns nothing (the arrows at a row's end
+# turn the screen: keynav_ed_pages); PageDown and PageUp turn it
 key 106 0
 wait 200
+expect editor.pages.screen is 2
+expect focus.shown is 1
+key 109 0
+wait 200
 expect editor.pages.screen is 3
-key 105 0
+key 104 0
 wait 200
 expect editor.pages.screen is 2
 shot 01-screen-2

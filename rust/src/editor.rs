@@ -2034,6 +2034,10 @@ fn draw_paper_sheet(a: &mut App) {
             if custom { P_PICK_CUSTOM } else { P_PICK_PAPER },
             k.0 as i32,
         );
+        // (the keys' ring starts on the page's paper)
+        if sel {
+            hits_mark_last(&mut s.modal_hits, HitRole::Current);
+        }
     }
     // Along the bottom, right to left: Cancel, Photos... (the Templates sheet on the photos) and More
     // layouts... (the Templates sheet), selected while the page is on a picture.
@@ -2045,13 +2049,13 @@ fn draw_paper_sheet(a: &mut App) {
     // TRANSLATORS: the paper sheets' button that opens the Templates sheet, of pictures copied into
     // grimoire/templates to write on as paper (a button: 348 px at 44 px, or two lines at 34 px).
     ui_button(c, more, IconKind::None, tr("More layouts..."), if page_picture { ButtonStyle::Selected } else { ButtonStyle::Plain });
-    hits_add(&mut s.modal_hits, more, P_PICK_MORE, if page_picture { page_k.unwrap().0 as i32 } else { PAPER_BLANK.0 as i32 });
+    hits_add_as(&mut s.modal_hits, more, P_PICK_MORE, if page_picture { page_k.unwrap().0 as i32 } else { PAPER_BLANK.0 as i32 }, if page_picture { HitRole::Current } else { HitRole::Button });
     // TRANSLATORS: the editor's Paper sheet's button that opens the Photos sheet (photos copied into
     // grimoire/photos), beside More layouts... (its room).
     ui_button(c, photos, IconKind::None, tr("Photos..."), ButtonStyle::Plain);
     hits_add(&mut s.modal_hits, photos, P_PICK_PHOTOS, 0);
     ui_button(c, cancel, IconKind::None, tr("Cancel"), ButtonStyle::Plain);
-    hits_add(&mut s.modal_hits, cancel, P_PICK_CANCEL, 0);
+    hits_add_as(&mut s.modal_hits, cancel, P_PICK_CANCEL, 0, HitRole::Back);
 }
 
 /// The tool picker's Stickers (issue #403): the Stickers sheet over the page, on the library as it is now. A read-only
@@ -3908,7 +3912,8 @@ fn draw_tools(a: &mut App) {
         let sel = if s.pin_mode { settings_pinned(st, settings_tool_pen(st, t)) } else { picker_tool(st.current_tool) == t };
         ui_button(c, r, ui_tool_icon(t.0), name, if sel { ButtonStyle::Selected } else { ButtonStyle::Plain },
         );
-        hits_add(&mut s.tools_hits, r, P_PICK_TOOL, t.0);
+        // (the keys' ring starts on the pen in use)
+        hits_add_as(&mut s.tools_hits, r, P_PICK_TOOL, t.0, if sel && !s.pin_mode { HitRole::Current } else { HitRole::Button });
     }
     // The ink row, out of use in Pin mode (the pins are pens, whatever they draw).
     let iy = y + ui_px(100.0) + rows * bh + (rows - 1) * g + g;
@@ -4174,9 +4179,11 @@ fn draw_shape_menu(a: &mut App) {
         if shape_slider_id(id) {
             // (a slider's hit is its row and the gaps beside it, so a finger a little off still drags it)
             let band=Rect{y:r.y-g/2,h:r.h+g,..r};
-            shape_slider_draw(c,id,band,st);hits_add(&mut s.tools_hits,band,id,0);continue;
+            shape_slider_draw(c,id,band,st);
+            // (Left and Right step it for the keys, from where its knob is)
+            let mut sl=shape_slider(id,band,st);sl.r=band;hits_add_slider(&mut s.tools_hits,&sl,id,0);continue;
         }
-        ui_button(c,r,IconKind::None,label,ButtonStyle::Plain);hits_add(&mut s.tools_hits,r,id,0);
+        ui_button(c,r,IconKind::None,label,ButtonStyle::Plain);hits_add_as(&mut s.tools_hits,r,id,0,if id==P_SHAPE_DONE {HitRole::Back} else {HitRole::Button});
     }
 }
 
@@ -12546,22 +12553,261 @@ fn editor_overlay_open(s: &EditorState) -> bool {
         || s.card.kb.open
 }
 
-/// The notebook for the keys (keynav.rs): Settings over it is the Library's front; the toolbar while it has the focus
-/// (the `menus` action, Tab or Start), the bare page otherwise (whose only key of the engine's is the way into the
-/// toolbar); anything over the page has no front yet.
+// The notebook's surfaces for the keys (keynav.rs): each one's sheet code in its surface key (keynav's
+// TOOLBAR_SHEET, 1, is the toolbar's). The ring keeps its place per surface, and comes back to it when a surface
+// over it closes.
+const KF_PAPER: u32 = 2;
+const KF_PICKER: u32 = 3;
+const KF_SHAPES: u32 = 4;
+const KF_WIDGETS: u32 = 5;
+const KF_TEMPLATES: u32 = 6;
+const KF_DISPLAY: u32 = 7;
+const KF_MUSIC: u32 = 8;
+const KF_STICKERS: u32 = 9;
+const KF_STICKERS_ASK: u32 = 10;
+const KF_QUICKSIZE: u32 = 11;
+const KF_PAGES: u32 = 12;
+const KF_PAGES_CARD: u32 = 13;
+const KF_FIND: u32 = 14;
+const KF_LINKS: u32 = 15;
+const KF_LINKTO: u32 = 16;
+const KF_CARD: u32 = 17;
+const KF_GRAPH: u32 = 18;
+const KF_PIXEL: u32 = 19;
+const KF_PIXEL_CARD: u32 = 20;
+const KF_STRIP: u32 = 21;
+const KF_KEYBOARD: u32 = 22;
+/// The strip's Cancel and a held page's Open anyway, as the keys' fronts list them (no list of the editor's has
+/// them: their contacts are found by their rects).
+const KF_HIT_STRIP_CANCEL: i32 = 1;
+const P_HELD_OPEN: i32 = 91;
+/// The widgets' frames on the page, as the toolbar's front lists them (arg the frame's place in WidgetHost.frames): a
+/// frame's close, its minimize, and a minimized frame's bar (a tap restores it). Their contacts are the frames' own
+/// (widget_down), as a finger's are.
+const P_FRAME_CLOSE: i32 = 92;
+const P_FRAME_MIN: i32 = 93;
+const P_FRAME_BAR: i32 = 94;
+
+/// The notebook for the keys (keynav.rs), in the order its contacts go (editor_event_in): Settings over it is the
+/// Library's front; then whatever is over the page, each sheet, card, popup and bar a Menu over its own hits (a
+/// keyboard's keys type on an open keyboard: Text; a controller has no keys there yet); the Graph a Menu too, whose
+/// plain arrows pan it while the ring is hidden (mapview_focus_front); the strip of a link being made its Cancel; the
+/// toolbar while it has the focus (the `menus` action, Tab or Start), with the widgets' frames on the page (their
+/// close and minimize); the bare page otherwise, whose only key of the engine's is the way into the toolbar.
 pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     use crate::keynav::{focus_key, FocusFront, FrontKind, TOOLBAR_SHEET};
     if crate::library::library_settings_active(a) {
         return crate::library::library_focus_front(a, pad);
     }
     let Some(s) = a.ed.as_deref().filter(|s| s.open) else { return FocusFront::of(FrontKind::Off) };
+    // (a contact under way, or a surface out of the editor's state while it acts, with_pv's and the like, which may
+    // present before it is back: no front then, and the ring stays for the surface's return)
+    if s.owner != Owner::None || s.nb.id.is_empty() {
+        return FocusFront::of(FrontKind::Off);
+    }
+    let key = |sheet: u32, sub: u32| focus_key(ScreenId::Editor, sheet, sub);
+    let menu = |sheet: u32, sub: u32, name: &'static str, hits: &HitList, bounds: Rect| FocusFront::menu(key(sheet, sub), name, hits, bounds);
+    // (an open keyboard: a keyboard's keys type there, app_text_key; a controller's have no adapter yet, and its B
+    // is the keyboard's Cancel, a menu with nothing to walk)
+    let typing = || if pad { menu(KF_KEYBOARD, 0, "editor.keyboard", &HitList::default(), RECT_EMPTY) } else { FocusFront::of(FrontKind::Text) };
+    if s.stn.kb.open {
+        return typing();
+    }
+    // (the picture pick and the destination picker are the Library's Files and notebook picker, whose lists are
+    // theirs: no front yet)
+    if s.files.open {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if s.pix.open {
+        let (hits, bounds, card) = pixel_focus_hits(&s.pix);
+        return menu(if card { KF_PIXEL_CARD } else { KF_PIXEL }, 0, "editor.pixel", &hits, bounds);
+    }
+    if s.destination.open {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if s.map.open {
+        if s.map_kb.open {
+            return typing();
+        }
+        let mut f = mapview_focus_front(&s.map, key(KF_GRAPH, s.map.list as u32), "editor.graph");
+        if f.kind == FrontKind::Menu {
+            f.scroll = Some(graph_scroll);
+        }
+        return f;
+    }
+    if s.add_kb.open {
+        return typing();
+    }
+    // Find's keyboard is up while it is: a keyboard types; a controller picks among the pages it found.
+    if s.find.open {
+        if !pad || s.find.n == 0 || rect_is_empty(s.find.rect) {
+            return typing();
+        }
+        return menu(KF_FIND, 0, "editor.find", &s.find.hits, s.find.rect);
+    }
+    if s.card.open {
+        if s.card.kb.open {
+            return typing();
+        }
+        return menu(KF_CARD, 0, "editor.card", &s.card.hits, s.card.rect);
+    }
+    if s.qs.open {
+        return menu(KF_QUICKSIZE, 0, "editor.quicksize", &s.qs.hits, s.qs.rect);
+    }
+    if s.lm.state == LmState::Naming && s.lm.kb.open {
+        return typing();
+    }
+    if s.lt.open && !s.lt.hidden {
+        return menu(KF_LINKTO, 0, "editor.linkto", &s.lt.hits, s.lt.rect);
+    }
+    if s.lb.open {
+        return menu(KF_LINKS, 0, "editor.links", &s.lb.hits, s.lb.rect);
+    }
+    if s.pv.open {
+        if s.pv.kb.open || s.pv.overlay {
+            return typing();
+        }
+        return match pagesview_focus(&s.pv, a) {
+            PvFocus::Off => FocusFront::of(FrontKind::Off),
+            PvFocus::Card(bounds) => menu(KF_PAGES_CARD, 0, "editor.pages.card", &s.pv.hits, bounds),
+            PvFocus::Grid { screen, turns } => {
+                let mut f = menu(KF_PAGES, screen as u32, "editor.pages", &s.pv.hits, RECT_EMPTY);
+                if turns {
+                    f.scroll = Some(pages_scroll);
+                }
+                f
+            }
+        };
+    }
+    if s.widgets_open {
+        return menu(KF_WIDGETS, 0, "editor.widgets", &s.widgets_hits, s.widgets_rect);
+    }
+    if s.sp_kb.open {
+        return typing();
+    }
+    if s.tools_open {
+        if s.shapes_menu {
+            return menu(KF_SHAPES, 0, "editor.shapes", &s.tools_hits, s.tools_rect);
+        }
+        let mut f = menu(KF_PICKER, s.pin_mode as u32, "editor.picker", &s.tools_hits, s.tools_rect);
+        // (the saved pens scrolled: the ring scrolls them as it reaches the rows shown's ends)
+        if s.sp_rows.0 < s.sp_rows.1 {
+            f.view = s.sp_view;
+            f.scroll = Some(picker_scroll);
+        }
+        return f;
+    }
+    if s.mb.open {
+        return menu(KF_MUSIC, 0, "editor.music", &s.mb.hits, s.mb.rect);
+    }
+    if s.dm.open {
+        return menu(KF_DISPLAY, 0, "editor.display", &s.dm.hits, s.dm.rect);
+    }
+    if s.ts.open {
+        return menu(KF_TEMPLATES, 0, "editor.templates", &s.ts.hits, s.ts.rect);
+    }
+    if s.stk.open {
+        if s.stk.kb.open {
+            return typing();
+        }
+        let (hits, bounds, asking) = stickersheet_focus_hits(&s.stk);
+        return menu(if asking { KF_STICKERS_ASK } else { KF_STICKERS }, 0, "editor.stickers", &hits, bounds);
+    }
+    if s.paper_open {
+        return menu(KF_PAPER, 0, "editor.paper", &s.modal_hits, s.paper_rect);
+    }
+    // A link being made: its strip's Cancel (the lasso is the pen's).
+    if matches!(s.lm.state, LmState::Armed | LmState::Lasso) {
+        let mut l = HitList::default();
+        hits_add(&mut l, strip_cancel(s.lm.strip), KF_HIT_STRIP_CANCEL, 0);
+        return menu(KF_STRIP, 0, "editor.strip", &l, s.lm.strip);
+    }
     if editor_overlay_open(s) {
         return FocusFront::of(FrontKind::Off);
     }
     if crate::keynav::keynav_toolbar_on(a) {
-        return FocusFront::menu(focus_key(ScreenId::Editor, TOOLBAR_SHEET, s.collapsed as u32), "editor.toolbar", &s.hits, RECT_EMPTY);
+        let mut f = menu(TOOLBAR_SHEET, s.collapsed as u32, "editor.toolbar", &s.hits, RECT_EMPTY);
+        // (a page held back: its Open anyway, beside the toolbar's buttons)
+        if open_page_held(s) && !s.peek.active {
+            let (_, button) = heavy_note_rects(a, true);
+            hits_add(&mut f.hits, button, P_HELD_OPEN, 0);
+        }
+        frames_focus_hits(s, &mut f.hits);
+        return f;
     }
     FocusFront::of(FrontKind::Page)
+}
+
+/// The widgets' frames on the page for the toolbar's front (issue #526): from the lowest to the topmost, each frame's
+/// whole rect (no target: a frame above covers what is under it, as for a finger) and its close and minimize, or a
+/// minimized one's bar. Nothing where the toolbar takes the contact first (editor_event_in's order).
+fn frames_focus_hits(s: &EditorState, l: &mut HitList) {
+    for i in s.widgets.draw_order() {
+        let Some(f) = s.widgets.frames.get(i) else { continue };
+        let r = f.rect();
+        if rect_is_empty(r) {
+            continue;
+        }
+        let clear = !rect_overlaps(r, s.panel);
+        if f.layout.minimized {
+            if clear {
+                hits_add(l, r, P_FRAME_BAR, i as i32);
+            }
+            continue;
+        }
+        if clear {
+            hits_add_as(l, r, P_FRAME_BAR, i as i32, HitRole::Skip);
+        }
+        for (id, b) in [(P_FRAME_MIN, f.minimize_rect()), (P_FRAME_CLOSE, f.close_rect())] {
+            if !rect_is_empty(b) && !rect_overlaps(b, s.panel) {
+                hits_add(l, b, id, i as i32);
+            }
+        }
+    }
+}
+
+/// The tool picker's scroll for the keys (keynav.rs FocusFront.scroll): the ring past the last saved pens' row
+/// shown scrolls a row on, past the first a row back; leaving the rows upwards shows them from the top again.
+fn picker_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    let s = ed(a);
+    let (shown, total) = s.sp_rows;
+    if !s.tools_open || s.shapes_menu || shown >= total {
+        return false;
+    }
+    let view = s.sp_view;
+    let top = match dir {
+        0 if r.y + r.h <= view.y => 0,
+        0 => return false,
+        _ if !rect_contains_rect(view, r) => return false,
+        1 if r.y + r.h + savedpens_row_pitch() / 2 > view.y + view.h => s.sp_top + 1,
+        -1 if r.y < view.y + savedpens_row_pitch() / 2 => s.sp_top - 1,
+        _ => return false,
+    };
+    let top = clampi(top, 0, total - shown);
+    if top == s.sp_top {
+        return false;
+    }
+    s.sp_top = top;
+    draw_tools(a);
+    let r = ed_ref(a).tools_rect;
+    app_invalidate(a, r, RefreshMode::Ui);
+    true
+}
+
+/// The Pages view's screens for the keys (keynav.rs FocusFront.scroll): the ring past a row's end of tiles turns
+/// to the next screen, past a row's start to the previous one (as a flick does; it lands on the new screen's first
+/// place, its surface key's `sub` being the screen).
+fn pages_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    if dir == 0 || !ed_ref(a).pv.open {
+        return false;
+    }
+    let tile = ed_ref(a).pv.hits.h.iter().any(|h| pagesview_is_tile(h) && h.r == r);
+    tile && with_pv(a, |pv, a, nb, nav| pagesview_turn(pv, a, nb, nav, dir > 0))
+}
+
+/// The Graph for the keys: its view follows the ring (mapview_focus_scroll).
+fn graph_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    with_map(a, |map, a, _, nav| mapview_focus_scroll(map, a, nav, r, dir))
 }
 
 /// The toolbar about to take the focus: its hits as the panel shows them (a stroke just ended: Undo and Clear may
@@ -15457,7 +15703,8 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
                     // (a press that stayed on the name changed nothing, and gets no refresh)
                     if std::mem::take(&mut s.tools_slider) {
                         settings_save(&a.settings);
-                        shape_slider_draw(&mut a.screen, h.id, h.r, &a.settings);
+                        // (the menu drawn again: its slider's hit holds the value the keys step from)
+                        draw_tools(a);
                         app_invalidate(a, h.r, RefreshMode::Ui);
                     }
                 }

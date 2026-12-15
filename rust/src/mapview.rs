@@ -3084,6 +3084,38 @@ mod tests {
         default_fit(&mut v);
         (v, nav)
     }
+    // The Graph for the keys (issue #526): a controller and a keyboard walk it as a menu whose ring starts on the
+    // selected dot, every dot drawn and every control in reach, each dot's place inside the plot (a keyboard's arrows
+    // pan it while the ring is hidden, mapview_key_pans, before the front is asked).
+    #[test]
+    fn the_keys_walk_the_graph_from_its_selected_dot() {
+        use crate::keynav::{default_target, targets, unreachable, FrontKind};
+        for (w, h) in [(1860, 2480), (1404, 1872)] {
+            let (mut v, nav) = view(w, h, 6, true);
+            v.selected = 1;
+            let mut c = Canvas::default();
+            canvas_init(&mut c, w, h);
+            render(&mut v, &mut c, &nav);
+            {
+                let f = mapview_focus_front(&v, 0, "t");
+                assert_eq!(f.kind, FrontKind::Menu);
+                let screen = Rect { x: 0, y: 0, w, h };
+                let ts = targets(&f, screen);
+                let first = default_target(&ts, None).expect("a first place");
+                assert_eq!((ts[first].id, ts[first].arg), (KF_NODE, 1));
+                let drawn = v.hits.iter().filter(|h| matches!(h.kind, MapHitKind::Node(_))).count();
+                let dots = ts.iter().filter(|t| t.id == KF_NODE).count();
+                assert!(drawn >= 2 && dots == drawn, "every dot drawn is a place: {dots} of {drawn}");
+                for t in ts.iter().filter(|t| t.id == KF_NODE) {
+                    assert_eq!(rect_intersect(t.r, plot(&v)), t.r);
+                }
+                assert!(unreachable(&ts).is_empty(), "{:?}", unreachable(&ts));
+            }
+            let mut closed = v;
+            closed.open = false;
+            assert_eq!(mapview_focus_front(&closed, 0, "t").kind, FrontKind::Off);
+        }
+    }
     #[test]
     fn fitted_nodes_and_labels_stay_in_the_viewport() {
         for (w, h) in [(1860, 2480), (2480, 1860)] {
@@ -5244,6 +5276,200 @@ pub fn mapview_control_point(v:&MapView,name:&str)->Option<(f32,f32)> {
     let id=match name{"view"=>VIEW,"back"=>BACK,"graph"=>GRAPH,"list"=>LIST,"pages"=>PAGES,"rename"=>RENAME,"open"=>OPEN,
         "around"|"adjacent"=>ADJACENT,_=>return None};
     v.hits.iter().find(|h|h.kind==MapHitKind::Control(id)).map(|h|((h.rect.x+h.rect.w/2) as f32,(h.rect.y+h.rect.h/2) as f32))
+}
+
+// ---- the keys (keynav.rs): the Graph as a surface the ring walks ----
+
+// The Graph's targets in a front's hit list: the id says what it is, the arg which (the control's id, the dot's
+// node, the List tab's row, the anchor, the notebook).
+const KF_CONTROL: i32 = 1;
+const KF_NODE: i32 = 2;
+const KF_LINK: i32 = 3;
+const KF_ANCHOR: i32 = 4;
+const KF_NAME: i32 = 5;
+
+fn focus_id(k: MapHitKind) -> (i32, i32) {
+    match k {
+        MapHitKind::Control(c) => (KF_CONTROL, c as i32),
+        MapHitKind::Node(i) => (KF_NODE, i as i32),
+        MapHitKind::Link(i) => (KF_LINK, i as i32),
+        MapHitKind::Anchor(i) => (KF_ANCHOR, i as i32),
+        MapHitKind::Name(b) => (KF_NAME, b as i32),
+    }
+}
+
+// A dot's place for the ring: a square about its centre, the dot and 4 px round it (16 to 59 px from the centre;
+// the ring stands out of it, clear of the dot's label as far as it can be).
+fn focus_node_rect(v: &MapView, i: usize, c: (f32, f32)) -> Rect {
+    let h = (dot_r(v, i) + 4.0).clamp(16.0, (u(59.0) as f32).max(16.0));
+    rect_from_points(c.0, c.1, c.0, c.1, h)
+}
+
+// How many dots a front has room for beside the last render's other hits (a hit list holds HIT_MAX).
+fn focus_room(v: &MapView) -> usize {
+    HIT_MAX.saturating_sub(v.hits.iter().filter(|h| !matches!(h.kind, MapHitKind::Node(_))).count())
+}
+
+// The dots the ring visits, at most `room`, from the last render (the dots drawn): those whose centre is in the plot
+// and under no control, name or anchor, by the label order (the selected, the open page, the selected's
+// neighbours, the labelled, the named, by degree); one whose centre another's square holds, or whose square holds
+// another's centre, is left out (each one the ring visits takes the taps at its centre, mapview's nearest dot).
+fn focus_nodes(v: &MapView, room: usize) -> Vec<(usize, Rect)> {
+    let pr = plot(v);
+    let inside = |r: Rect, c: (f32, f32)| rect_contains(r, c.0 as i32, c.1 as i32);
+    let others: Vec<Rect> = v.hits.iter().filter(|h| !matches!(h.kind, MapHitKind::Node(_))).map(|h| h.rect).collect();
+    let mut dots: Vec<(usize, (f32, f32))> = v
+        .hits
+        .iter()
+        .filter_map(|h| match h.kind {
+            MapHitKind::Node(i) if i < v.g.nodes.len() => Some((i, h.centre)),
+            _ => None,
+        })
+        .filter(|&(_, c)| inside(pr, c) && !others.iter().any(|&r| inside(r, c)))
+        .collect();
+    dots.sort_by_cached_key(|&(i, _)| {
+        let n = &v.g.nodes[i];
+        let rank = if i as i32 == v.selected {
+            0
+        } else if is_selected(v, i) {
+            1
+        } else if n.open {
+            2
+        } else if v.selected >= 0 && graph_edge_between(&v.g, v.selected, i as i32) >= 0 {
+            3
+        } else if v.label_nodes.iter().any(|l| l.0 == i) {
+            4
+        } else if n.named {
+            5
+        } else {
+            6
+        };
+        (rank, std::cmp::Reverse(n.degree), n.pid)
+    });
+    let mut kept: Vec<(usize, Rect)> = Vec::new();
+    for (i, c) in dots {
+        if kept.len() >= room {
+            break;
+        }
+        let r = focus_node_rect(v, i, c);
+        let clash = kept.iter().any(|&(_, k)| inside(k, c) || rect_contains(r, k.x + k.w / 2, k.y + k.h / 2));
+        if !clash {
+            kept.push((i, r));
+        }
+    }
+    kept
+}
+
+// The List tab's rows' place (under its heading, to the screen's foot).
+fn list_view(v: &MapView) -> Rect {
+    let y = gui_status_h() + u(290.0);
+    Rect::new(0, y, v.w, (v.h - y).max(0))
+}
+
+/// The Graph for the keys (keynav.rs), for its hosts' fronts (editor.rs, library.rs; `key` and `name` theirs): a menu
+/// the ring walks, for a controller and a keyboard alike: its tabs, View, the selected page's card, the notebooks'
+/// names, the anchors, the List tab's rows, and the dots drawn in the plot (focus_nodes), the first of them (the
+/// selected one, else the open page's) where the ring starts. A tap selects a dot, a second opens its page (as a
+/// finger's); B (Esc) clears the selection, then closes. Its `view` is the plot (or the List tab's rows): the host's
+/// scroll hook calls mapview_focus_scroll. A keyboard's plain arrows still pan it while the ring is hidden, with the
+/// shortcuts on (mapview_key_pans); Tab, Home or End bring the ring.
+pub fn mapview_focus_front(v: &MapView, key: u32, name: &'static str) -> crate::keynav::FocusFront {
+    use crate::keynav::{FocusFront, FrontKind};
+    if !v.open {
+        return FocusFront::of(FrontKind::Off);
+    }
+    let mut hits = HitList::default();
+    let nodes = if v.list { Vec::new() } else { focus_nodes(v, focus_room(v)) };
+    // (the last first: the ring's tap finds the topmost hit at its point, as the Graph's own does; the first, the
+    // selected dot, else the open page's, else the one whose label comes first, is where the ring starts)
+    for (k, &(i, r)) in nodes.iter().enumerate().rev() {
+        hits_add_as(&mut hits, r, KF_NODE, i as i32, if k == 0 { HitRole::Primary } else { HitRole::Button });
+    }
+    for h in v.hits.iter().filter(|h| !matches!(h.kind, MapHitKind::Node(_))) {
+        let (id, arg) = focus_id(h.kind);
+        hits_add_as(&mut hits, h.rect, id, arg, if h.kind == MapHitKind::Control(BACK) { HitRole::Back } else { HitRole::Button });
+    }
+    let mut f = FocusFront::menu(key, name, &hits, RECT_EMPTY);
+    f.view = if v.list { list_view(v) } else { plot(v) };
+    f
+}
+
+/// Whether a key is the Graph's own pan, not the ring's (app.rs, before keynav.rs takes the keys): a keyboard's plain
+/// arrow, with the shortcuts on (shortcuts_lookup_graph's arrows), over either Graph in front, while the ring is
+/// hidden. Once Tab, Home or End brings the ring the arrows walk it, until a touch hides it again.
+pub fn mapview_key_pans(a: &App, ev: &InEvent) -> bool {
+    if ev.gamepad || ev.key_mods != 0 || !matches!(ev.value, 103 | 105 | 106 | 108) || !app_shortcuts_on(a) || crate::keynav::keynav_ring_arrow(a, ev) {
+        return false;
+    }
+    let f = crate::keynav::keynav_front(a, false);
+    f.kind == crate::keynav::FrontKind::Menu && matches!(f.name, "editor.graph" | "library.graph")
+}
+
+/// The Graph's scroll for the keys (its hosts' FocusFront.scroll over mapview_focus_front's front; r the ring's
+/// target, dir as keynav.rs gives it): a dot the plot shows only in part comes to the plot's middle; past the last
+/// dot that way (Down or Right, Up or Left: the plot's edge the dot is nearer first) the view pans a sixth of the
+/// plot, while there are dots beyond it there. The List tab's rows scroll a row past the last one shown, and show
+/// from the first again as the ring leaves them upwards. True when the view moved (and was drawn again).
+pub fn mapview_focus_scroll(v: &mut MapView, a: &mut App, nav: &Nav, r: Rect, dir: i32) -> bool {
+    if !v.open || v.drag.is_some() {
+        return false;
+    }
+    if v.list {
+        let view = list_view(v);
+        let row = v.hits.iter().any(|h| matches!(h.kind, MapHitKind::Link(_)) && h.rect == r);
+        let to = match dir {
+            0 if r.y + r.h <= view.y => 0,
+            1 if row => v.list_offset + 1,
+            -1 if row => v.list_offset.saturating_sub(1),
+            _ => return false,
+        };
+        let to = to.min(v.list_rows.len().saturating_sub(1));
+        if to == v.list_offset {
+            return false;
+        }
+        v.list_offset = to;
+        paint(v, a, nav, RefreshMode::Ui);
+        return true;
+    }
+    let screen = full(v);
+    let Some(i) = focus_nodes(v, focus_room(v)).into_iter().find(|&(_, k)| k == r || rect_intersect(k, screen) == r).map(|n| n.0) else {
+        return false;
+    };
+    let Some(p) = location(v, i) else { return false };
+    let pr = plot(v);
+    if dir == 0 {
+        let (cx, cy) = ((pr.x + pr.w / 2) as f32, (pr.y + pr.h / 2) as f32);
+        v.ox = p.0 - cx / v.zoom;
+        v.oy = p.1 - cy / v.zoom;
+        moved(v, a, nav);
+        return true;
+    }
+    let (sx, sy) = screen_point(v, p);
+    let (fx, fy) = if dir > 0 {
+        (((pr.x + pr.w) as f32 - sx) / pr.w.max(1) as f32, ((pr.y + pr.h) as f32 - sy) / pr.h.max(1) as f32)
+    } else {
+        ((sx - pr.x as f32) / pr.w.max(1) as f32, (sy - pr.y as f32) / pr.h.max(1) as f32)
+    };
+    let beyond = |across: bool| {
+        (0..v.g.nodes.len()).filter_map(|j| location(v, j)).map(|q| screen_point(v, q)).any(|(qx, qy)| match (across, dir > 0) {
+            (true, true) => qx > (pr.x + pr.w) as f32,
+            (true, false) => qx < pr.x as f32,
+            (false, true) => qy > (pr.y + pr.h) as f32,
+            (false, false) => qy < pr.y as f32,
+        })
+    };
+    for across in if fx <= fy { [true, false] } else { [false, true] } {
+        if beyond(across) {
+            if across {
+                v.ox += dir as f32 * pr.w as f32 / 6.0 / v.zoom;
+            } else {
+                v.oy += dir as f32 * pr.h as f32 / 6.0 / v.zoom;
+            }
+            moved(v, a, nav);
+            return true;
+        }
+    }
+    false
 }
 
 fn render_foreign(v:&mut MapView,c:&mut Canvas) {

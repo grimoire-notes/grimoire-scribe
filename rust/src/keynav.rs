@@ -767,6 +767,18 @@ pub fn keynav_toolbar_on(a: &App) -> bool {
     a.keynav.toolbar
 }
 
+/// Whether a keyboard's plain arrow is the ring's on a surface with arrows of its own (the Custom layout sheet's
+/// preview): while the ring is up and Move with the keys on, the arrows walk it; with it hidden they are the
+/// surface's.
+pub fn keynav_ring_arrow(a: &App, ev: &InEvent) -> bool {
+    a.settings.key_nav
+        && a.keynav.shown
+        && !a.asleep
+        && !ev.gamepad
+        && ev.key_mods == 0
+        && matches!(ev.value, KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)
+}
+
 /// The surface's remembered place.
 fn remembered(nav: &KeyNav, key: u32) -> Option<(i32, i32, (i32, i32))> {
     nav.memory.iter().rev().find(|m| m.key == key).map(|m| (m.id, m.arg, m.at))
