@@ -407,8 +407,8 @@ anything else Fundamental (drawn as written: org-pretty hides nothing there).
 
 The open is O_NOFOLLOW on the real path, then the file is looked at again before it is read.
 
-**Saving.** A file outside Notes is written only when a save is asked for: C-x C-s, `s-s`, evil's `:w`, `y` to C-x s
-or C-x C-c. A buffer without edits says "(No changes need to be saved)". A save:
+**Saving.** A file outside Notes is written only when a save is asked for: C-x C-s, `s-s`, evil's `:w` (and `:wq` and
+`:x`, which write the file in front, then leave), `y` to C-x s or C-x C-c. A buffer without edits says "(No changes need to be saved)". A save:
 
 1. looks the path up again: when it now leads to another file (a link changed), "%s now names another file: not
    saved.";

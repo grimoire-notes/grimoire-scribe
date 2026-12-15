@@ -1877,7 +1877,19 @@ pub(crate) fn evil_ex(a: &mut App, text: &str) {
     match ex_parse(text) {
         Ex::Nothing => {}
         Ex::Write => cmd::run(a, Cmd::Save),
-        Ex::Quit | Ex::WriteQuit => g::grimacs_back(a),
+        Ex::Quit => g::grimacs_back(a),
+        Ex::WriteQuit => {
+            // (Back writes every note; a computer file is written only on a save asked for, as `:wq` asks: saved first,
+            // and left only once it is written, not while a question of its save is up)
+            let i = st(a).cur;
+            if matches!(st(a).bufs[i].loc, g::Loc::File { .. }) && st(a).bufs[i].dirty {
+                cmd::run(a, Cmd::Save);
+                if st(a).bufs[i].dirty || st(a).mini.open {
+                    return;
+                }
+            }
+            g::grimacs_back(a);
+        }
         Ex::QuitForce => {
             // (the edits not yet written dropped: the file read again, or a new file's never made)
             let i = st(a).cur;

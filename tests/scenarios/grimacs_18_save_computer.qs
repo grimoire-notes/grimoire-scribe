@@ -6,7 +6,8 @@
 # Grimacs on a computer (#544): a file outside Notes is written only when a save is asked for. Typing and a pause
 # write nothing; C-x C-s writes it ("Wrote" and its path) and keeps its text from before as plan.txt~, once a run; a
 # clean buffer's C-x C-s says there is nothing to save; C-x s asks about it; Back leaves it modified with its edits in
-# its auto-save copy, and coming back says so; C-x C-c asks, n then no stays.
+# its auto-save copy, and coming back says so; C-x C-c asks, n then no stays. With evil mode, :q leaves the edits in
+# the auto-save copy and :wq writes the file before leaving.
 wait 300
 action grimacs
 wait 300
@@ -167,3 +168,114 @@ key 21 0
 keyup 21 0
 wait 300
 expect screen is library
+# evil's :q leaves a computer file's edits in its auto-save copy, the file as it was; :wq writes it, then leaves
+action grimacs
+wait 300
+expect screen is grimacs
+key 45 4
+keyup 45 4
+wait 200
+key 18 0
+keyup 18 0
+key 47 0
+keyup 47 0
+key 23 0
+keyup 23 0
+key 38 0
+keyup 38 0
+key 12 0
+keyup 12 0
+key 50 0
+keyup 50 0
+key 24 0
+keyup 24 0
+key 32 0
+keyup 32 0
+key 18 0
+keyup 18 0
+key 28 0
+keyup 28 0
+wait 200
+expect grimacs.evil is normal
+key 45 1
+keyup 45 1
+key 48 0
+keyup 48 0
+wait 200
+key 25 0
+keyup 25 0
+key 38 0
+keyup 38 0
+key 30 0
+keyup 30 0
+key 49 0
+keyup 49 0
+key 52 0
+keyup 52 0
+key 20 0
+keyup 20 0
+key 45 0
+keyup 45 0
+key 20 0
+keyup 20 0
+key 28 0
+keyup 28 0
+wait 300
+expect grimacs.buffer is plan.txt
+expect grimacs.disk is xyzwA plan.\n
+key 23 0
+keyup 23 0
+key 22 0
+keyup 22 0
+key 1 0
+keyup 1 0
+wait 100
+key 39 2
+keyup 39 2
+key 16 0
+keyup 16 0
+key 28 0
+keyup 28 0
+wait 300
+expect screen is library
+action grimacs
+wait 300
+key 45 1
+keyup 45 1
+key 48 0
+keyup 48 0
+wait 200
+key 25 0
+keyup 25 0
+key 38 0
+keyup 38 0
+key 30 0
+keyup 30 0
+key 49 0
+keyup 49 0
+key 52 0
+keyup 52 0
+key 20 0
+keyup 20 0
+key 45 0
+keyup 45 0
+key 20 0
+keyup 20 0
+key 28 0
+keyup 28 0
+wait 300
+expect grimacs.dirty is 1
+expect grimacs.autosave is 1
+expect grimacs.disk is xyzwA plan.\n
+key 39 2
+keyup 39 2
+key 17 0
+keyup 17 0
+key 16 0
+keyup 16 0
+key 28 0
+keyup 28 0
+wait 300
+expect screen is library
+expect grimacs.disk is xyzwuA plan.\n
+expect grimacs.dirty is 0
