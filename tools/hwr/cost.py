@@ -4,7 +4,7 @@ does per written character.
     cost.py                                       the default sizes (model.DEFAULTS)
     cost.py --hidden 128 --layers 4 --stride 4    any sizes; the others stay at their defaults
     cost.py --grid                                README.md's grid
-    cost.py --measure DATA [--mix fonts=1,uji=1]  rows per character measured on training ink
+    cost.py --measure DATA [--mix fonts=1,uji=1] [--joined 1]   rows per character measured on training ink
 
 Multiply-adds per frame (one frame per `stride` feature rows):
 
@@ -75,14 +75,15 @@ GRID = [
 ]
 
 
-def measure(data, mix, n=2000, seed=5):
-    """Rows per character of n training units of each source in `mix`, with no augmentation."""
+def measure(data, mix, n=2000, seed=5, joined=0.0):
+    """Rows per character of n training units of each source in `mix`, with no augmentation;
+    `joined` is the fonts source's share in synth.py's hand 2, as train.py's --joined."""
     import numpy as np
     import data as D
     import features
     out = {}
     for name in D.parse_mix(mix):
-        src = D.SOURCES[name](data)
+        src = D.source(name, data, joined=joined)
         rng = np.random.default_rng(seed)
         rows = chars = 0
         while chars == 0 or n > 0:
@@ -105,9 +106,10 @@ def main():
     ap.add_argument("--grid", action="store_true")
     ap.add_argument("--measure", metavar="DATA")
     ap.add_argument("--mix", default="fonts=1,uji=1")
+    ap.add_argument("--joined", type=float, default=0.0, help="with --measure: the fonts source's share in hand 2")
     a = ap.parse_args()
     if a.measure:
-        for name, v in measure(a.measure, a.mix).items():
+        for name, v in measure(a.measure, a.mix, joined=a.joined).items():
             print("%-8s %.1f rows per character" % (name, v))
         return
     sizes = {k: getattr(a, k) for k in ("conv", "kernel", "stride", "hidden", "layers", "n_out", "n_features")}

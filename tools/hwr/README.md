@@ -423,6 +423,35 @@ The last column is evaluate.py `--hand 2 --n 1000`: the held-out fonts and text 
 joined hand. Half and half keeps hand 1's sets within half a point and reads the joined hand as
 well as hand 2 alone does.
 
+### Round 2 baseline
+
+Run a2 (the 2.3 M size, 5,000 steps, the first runs' trainer and data), measured once on every
+set after the four lanes of this round were merged, so later runs compare with it. Character
+error rate by CTC's best path and by the beam with `en.lm` at the constants in its header (beam
+64, prune 0.0001, alpha 0.7, beta 2.5, oov 3), on the same output of the network:
+
+| Set | Units | Characters | Best path | Beam |
+|---|---|---|---|---|
+| UNIPEN validation writers, joined (cursive words and lines of text) | 9,727 | 107,525 | 33.63% | 22.73% |
+| UNIPEN validation writers, every category | 26,449 | 124,970 | 34.91% | 25.85% |
+| UNIPEN test writers, joined (looked at once this round) | 9,251 | 107,546 | 31.60% | 20.92% |
+| UNIPEN test writers, every category | 16,729 | 117,868 | 32.89% | 23.11% |
+| UJI, 20 held-out writers, held-out text (a guard) | 2,000 | 27,776 | 7.23% | 3.27% |
+| held-out fonts, held-out text (a guard) | 2,000 | 26,394 | 15.52% | 6.50% |
+| training fonts, held-out text | 2,000 | 26,464 | 6.61% | 3.28% |
+
+On UNIPEN's validation writers the beam lowers the error on every kind of unit of more than one
+character (cursive words 36.65% to 24.30%, lines of text 31.12% to 21.43%) and raises it on
+isolated capitals (56.28% to 61.71%) and marks (66.56% to 81.41%): a character on its own is not
+language, and the model and the word list pull it toward a lowercase letter. a2 trained on the
+UJI validation writers (`uji.VAL_WRITERS`), so its `uji_val` is not a measure. The smoke run of
+the merged code (`smoke300-all`: `--mix fonts=0.4,uji=0.2,unipen=0.4 --joined 0.5`, 300 steps)
+drew every source and both hands, evaluated, saved, resumed and exported; at 300 steps it is
+still in CTC's blank-only start, as every run is before step 1,000.
+
+Commands: `evaluate.py --data DATA --run a2 --lm DATA/lm/en.lm` (the three test sets),
+`--unipen val` and `--unipen test` added to it for UNIPEN.
+
 ## Reading
 
 `decode.py` turns the network's output into text, and `lm.py` makes and reads the language model
