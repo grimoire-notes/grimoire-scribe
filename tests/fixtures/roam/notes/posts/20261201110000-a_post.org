@@ -1,0 +1,6 @@
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-000000000011
+:END:
+#+title: A post
+
+Back to [[file:../20261201090000-waves.org][the waves note]].

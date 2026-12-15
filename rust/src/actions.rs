@@ -101,6 +101,10 @@ pub const SHORTCUT_SPRAY_PATTERN: i32 = 122;
 pub const SHORTCUT_GRAY_INK: i32 = 123;
 /// A new text note in the Library, as Files' plus button makes one (issue #405).
 pub const SHORTCUT_NEW_NOTE: i32 = 124;
+/// Grimacs, the notes' editor (issue #492), from the Library or a page (the page saved first).
+pub const SHORTCUT_GRIMACS: i32 = 125;
+/// The page as a new note of Grimacs's that links back to it (issue #492).
+pub const SHORTCUT_CAPTURE_NOTE: i32 = 126;
 /// On a page, the toolbar takes the focus for moving with the keys, or gives it back (keynav.rs, issue #526).
 pub const SHORTCUT_MENUS: i32 = 127;
 
@@ -125,7 +129,8 @@ pub const GROUP_SYSTEM: usize = 6;
 pub const GROUP_SELECTION: usize = 7;
 pub const GROUP_PENS: usize = 8;
 pub const N_GROUPS: usize = 9;
-pub const GROUP_ROWS_MAX: usize = 12;
+/// The most rows a group has (the Buttons and Gestures sheets page a group's rows where they do not fit).
+pub const GROUP_ROWS_MAX: usize = 13;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActionKind {
@@ -247,7 +252,7 @@ static K_EDITING: [LearnRow; 12] = [
     lr(None,[SHORTCUT_SHAPE_HOLD,0],IconKind::Clock),
     lr(None,[SHORTCUT_SHAPE_LAST,0],IconKind::Grid),
     lr(None, [SHORTCUT_SELECT, 0], IconKind::Lasso),
-    // (2.4, #401: the group's twelfth row, GROUP_ROWS_MAX)
+    // (2.4, #401: the group's twelfth row)
     lr(None, [SHORTCUT_SYMMETRY, 0], IconKind::Copy),
 ];
 
@@ -346,7 +351,7 @@ static K_TOOLS: [LearnRow; 12] = [
         [SHORTCUT_PICKER_PREV, SHORTCUT_PICKER_NEXT],
         IconKind::Grid,
     ),
-    // (2.2: the group's twelfth row, GROUP_ROWS_MAX; quick-size has none, it is bound by name)
+    // (2.2: the group's twelfth row; quick-size has none, it is bound by name)
     lr(
         // TRANSLATORS: (Buttons and Gestures sheets, a row as Previous / next tool, about 1100 px at 44 px in bold
         // with the buttons' names) the buttons or gestures that take the pen in use to the next smaller and the next
@@ -387,7 +392,7 @@ static K_PAGES: [LearnRow; 11] = [
     lr(None, [SHORTCUT_PEN_ZOOM, 0], IconKind::Expand),
 ];
 
-static K_INDEX: [LearnRow; 7] = [
+static K_INDEX: [LearnRow; 8] = [
     lr(None, [SHORTCUT_LINKS, 0], IconKind::Link),
     lr(None,[SHORTCUT_INDEX_MAP,0],IconKind::Grid),
     lr(None, [SHORTCUT_GO_TO_PAGE, 0], IconKind::Search),
@@ -395,9 +400,10 @@ static K_INDEX: [LearnRow; 7] = [
     lr(None, [SHORTCUT_ADD_LINK, 0], IconKind::LinkPlus),
     lr(None, [SHORTCUT_NAME_PAGE, 0], IconKind::Rename),
     lr(None, [SHORTCUT_LINK_AREAS, 0], IconKind::Eye),
+    lr(None, [SHORTCUT_CAPTURE_NOTE, 0], IconKind::LinkPlus),
 ];
 
-static K_MENUS: [LearnRow; 12] = [
+static K_MENUS: [LearnRow; 13] = [
     lr(None, [SHORTCUT_TOOL_PICKER, 0], IconKind::Grid),
     lr(None, [SHORTCUT_PAPER, 0], IconKind::Paper),
     lr(None, [SHORTCUT_DISPLAY, 0], IconKind::Brightness),
@@ -409,6 +415,7 @@ static K_MENUS: [LearnRow; 12] = [
     lr(None, [SHORTCUT_STATUS_CORNER, 0], IconKind::Clock),
     lr(None, [SHORTCUT_PIXEL, 0], IconKind::Grid),
     lr(None, [SHORTCUT_STICKERS, 0], IconKind::Image),
+    lr(None, [SHORTCUT_GRIMACS, 0], IconKind::Keyboard),
     // (last, so the rows before keep their places: issue #526's toolbar focus)
     lr(None, [SHORTCUT_MENUS, 0], IconKind::Expand),
 ];
@@ -533,7 +540,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 99] = [
+pub static K_ACTIONS: [(&str, i32); 101] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -629,6 +636,8 @@ pub static K_ACTIONS: [(&str, i32); 99] = [
     ("spray-pattern", SHORTCUT_SPRAY_PATTERN),
     ("gray-ink", SHORTCUT_GRAY_INK),
     ("new-note", SHORTCUT_NEW_NOTE),
+    ("grimacs", SHORTCUT_GRIMACS),
+    ("capture-note", SHORTCUT_CAPTURE_NOTE),
     ("menus", SHORTCUT_MENUS),
 ];
 
@@ -649,7 +658,7 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER + 1] = [
     ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 110] = [
+static ACTIONS: [ActionInfo; 112] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -1503,6 +1512,19 @@ static ACTIONS: [ActionInfo; 110] = [
         SHORTCUT_NEW_NOTE, "new-note", n_("New text note"), None, IconKind::Plus,
         GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
     ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) in the Library and on a
+        // page: opens Grimacs, the notes' editor (on a page, the page saved first). Grimacs is its name: keep it as
+        // it is.
+        SHORTCUT_GRIMACS, "grimacs", n_("Grimacs"), None, IconKind::Keyboard,
+        GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
+    ),
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) on a page: makes a new
+        // note in Grimacs that links back to this page, and opens it to type in.
+        SHORTCUT_CAPTURE_NOTE, "capture-note", n_("Capture note"), None, IconKind::LinkPlus,
+        GROUP_INDEX, 0, ActionKind::OneShot, SRC_ALL,
+    ),
 ];
 
 pub fn action_info(id: i32) -> Option<&'static ActionInfo> {
@@ -1634,6 +1656,7 @@ static K_PLACES: &[(i32, u8)] = &[
     (SHORTCUT_FILES, PL_LIBRARY),
     (SHORTCUT_HOME, PL_LIBRARY),
     (SHORTCUT_NEW_NOTE, PL_LIBRARY),
+    (SHORTCUT_GRIMACS, PL_LIBRARY | PL_PAGE),
 ];
 
 /// The places an action acts in (PL_* bits): K_PLACES's, else a notebook page alone.
@@ -1650,6 +1673,8 @@ pub fn app_place(a: &App) -> u8 {
         ScreenId::Library | ScreenId::Share | ScreenId::Calib => PL_LIBRARY,
         // (a text note: its keys are its own, textnote_key; a shortcut that is not its key looks in the Library's)
         ScreenId::Text => PL_LIBRARY,
+        // (Grimacs, likewise: its keys are its own, grimacs_key)
+        ScreenId::Grimacs => PL_LIBRARY,
         ScreenId::Penset => PL_PENFEEL,
         ScreenId::Editor if crate::library::library_settings_active(a) => PL_PAGE,
         ScreenId::Editor => crate::editor::editor_place(a),
@@ -1778,6 +1803,9 @@ mod tests {
         for id in SHORTCUT_STICKERS..SHORTCUT_NEW_NOTE {
             assert_eq!(action_places(id), PL_PAGE, "{}", action_label(id));
         }
+        // (Grimacs's: opened from the Library or a page; a page is captured from a page)
+        assert_eq!(action_places(SHORTCUT_GRIMACS), PL_LIBRARY | PL_PAGE);
+        assert_eq!(action_places(SHORTCUT_CAPTURE_NOTE), PL_PAGE);
     }
 
     /// The actions offered: all of them on the Kindle (every service, a front light); the light's (Light and Warmth)

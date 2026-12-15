@@ -43,11 +43,11 @@ fn registry_names_groups_and_labels() {
         "status-corner",
         "gesture-new-page",
     ];
-    // (Editing: Symmetry, 2.4; Menus: Pixel art and Stickers, 2.4, Open the toolbar, issue #526; 2.4's Selection and
-    // Pens groups, last)
-    let expected_group_rows = [12usize, 12, 11, 7, 12, 10, 6, 5, 5];
+    // (Editing: Symmetry, 2.4; Menus: Pixel art and Stickers, 2.4; 2.4's Selection and Pens groups, last; Index:
+    // Capture note and Menus: Grimacs, 2.5; Menus: Open the toolbar, issue #526)
+    let expected_group_rows = [12usize, 12, 11, 8, 13, 10, 6, 5, 5];
     check!(ACTION_GROUPS.len() == N_GROUPS && N_GROUPS == expected_group_rows.len());
-    check!(SHORTCUT_LAST == SHORTCUT_MENUS && SHORTCUT_MENUS == 127 && SHORTCUT_NEW_NOTE == 124 && SHORTCUT_STICKERS == 112 && SHORTCUT_PIXEL == 111 && SHORTCUT_SYMMETRY == 110 && SHORTCUT_HOME == 109 && SHORTCUT_FILES == 108 && SHORTCUT_QUICK_SIZE == 107 && SHORTCUT_SIZE_LARGER == 106 && SHORTCUT_SIZE_SMALLER == 105 && SHORTCUT_PAN_DOWN == 104 && SHORTCUT_GRAPH_VIEW == 100 && SHORTCUT_SELECT_ALL == 95 && SHORTCUT_SAVE == 87 && SHORTCUT_BACK == 88 && SHORTCUT_TWO_FINGER_UP == 89 && SHORTCUT_NEW_NOTEBOOK == 90 && SHORTCUT_NEW_FOLDER == 91 && SHORTCUT_SHARE == 92 && SHORTCUT_SETTINGS == 93 && SHORTCUT_SELECT == 84 && SHORTCUT_SELECT_EXACT == 85 && SHORTCUT_NEW_PAGES == 86 && SHORTCUT_GESTURE_NEW_PAGE == 54 && SHORTCUT_STATUS_MODE == 55);
+    check!(SHORTCUT_LAST == SHORTCUT_MENUS && SHORTCUT_MENUS == 127 && SHORTCUT_CAPTURE_NOTE == 126 && SHORTCUT_GRIMACS == 125 && SHORTCUT_NEW_NOTE == 124 && SHORTCUT_STICKERS == 112 && SHORTCUT_PIXEL == 111 && SHORTCUT_SYMMETRY == 110 && SHORTCUT_HOME == 109 && SHORTCUT_FILES == 108 && SHORTCUT_QUICK_SIZE == 107 && SHORTCUT_SIZE_LARGER == 106 && SHORTCUT_SIZE_SMALLER == 105 && SHORTCUT_PAN_DOWN == 104 && SHORTCUT_GRAPH_VIEW == 100 && SHORTCUT_SELECT_ALL == 95 && SHORTCUT_SAVE == 87 && SHORTCUT_BACK == 88 && SHORTCUT_TWO_FINGER_UP == 89 && SHORTCUT_NEW_NOTEBOOK == 90 && SHORTCUT_NEW_FOLDER == 91 && SHORTCUT_SHARE == 92 && SHORTCUT_SETTINGS == 93 && SHORTCUT_SELECT == 84 && SHORTCUT_SELECT_EXACT == 85 && SHORTCUT_NEW_PAGES == 86 && SHORTCUT_GESTURE_NEW_PAGE == 54 && SHORTCUT_STATUS_MODE == 55);
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
     let mut all = Vec::new();
@@ -65,14 +65,14 @@ fn registry_names_groups_and_labels() {
         check!(id >= 1 && id <= SHORTCUT_LAST);
         all.push(id);
     }
-    check!(K_ACTIONS.len() == old_names.len() + 63); // (+1: pixel, 2.4; +13: the 2.4 features' controls, 112 to 124; +1: menus, 127, issue #526)
+    check!(K_ACTIONS.len() == old_names.len() + 65); // (+1: pixel, 2.4; +13: the 2.4 features' controls, 112 to 124; +2: grimacs and capture-note, 2.5; +1: menus, 127, issue #526)
     for name in old_names {
         check!(action_by_name(name) != SHORTCUT_NONE);
     }
     // (94 since 2.4's Shader, issue #400, the Highlighter's tip, bound by name; 95 since 2.4's Symmetry, issue #401; 96 since 2.4's Pixel art, issue #406;
     // 109 since the 2.4 features' thirteen: Stickers, the selection bar's six, saved pens' three, Spray pattern, Gray ink, New text note;
-    // 110 since menus, the toolbar's focus, issue #526)
-    check!(all.len() == 110);
+    // 111 since 2.5's Grimacs and Capture note, issue #492; 112 since menus, the toolbar's focus, issue #526)
+    check!(all.len() == 112);
     check!(i18n_set("en"));
     for id in all.iter().copied() {
         let info = action_info(id);
@@ -88,7 +88,7 @@ fn registry_names_groups_and_labels() {
             check!(other.is_some_and(|p| p.pair == id && p.group == info.group));
         }
     }
-    check!(ids.len() == 110 && names.len() == 110);
+    check!(ids.len() == 112 && names.len() == 112);
     for (g, want) in expected_group_rows.iter().enumerate() {
         check!(
             group_row_count(g) == *want
