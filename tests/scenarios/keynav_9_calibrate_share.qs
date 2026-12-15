@@ -2,7 +2,8 @@
 # rust-only
 # Calibration and Share with the keys (issue #526). Calibration: while the pen's targets are up, its one button,
 # Cancel, has the ring; while touch's are, Skip is first (tapped with the pen, as that phase asks), then the check's
-# Save first, never Cancel. Share: its buttons by the arrows, Esc back to the Library.
+# Save first, never Cancel. Share: its buttons by the arrows, Esc back to the Library. Back (Esc, B) on calibration
+# is its Cancel.
 wait 200
 tap library settings
 wait 200
@@ -75,3 +76,29 @@ key 1 0
 keyup 1 0
 wait 400
 expect screen is library
+# Back on calibration is its Cancel, the old calibration kept: Esc, and a controller's B
+tap library settings
+wait 200
+tap library settings.cat.3
+wait 100
+tap library calibrate
+wait 300
+expect screen is calib
+key 1 0
+keyup 1 0
+wait 300
+expect screen is library
+expect library.sheet is settings
+expect settings.pen.valid is 1
+hid attach pad Xbox Wireless Controller
+wait 50
+tap library settings.cat.3
+wait 100
+tap library calibrate
+wait 300
+expect screen is calib
+key 305 0 1
+keyup 305 0 1
+wait 300
+expect screen is library
+expect settings.pen.valid is 1

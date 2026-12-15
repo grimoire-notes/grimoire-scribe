@@ -881,9 +881,11 @@ pub fn keynav_key(a: &mut App, ev: &InEvent) -> bool {
     if a.keynav.hold.is_some_and(|h| h.ev.value != ev.value || h.ev.gamepad != ev.gamepad) {
         a.keynav.hold = None;
     }
+    let toolbar = a.keynav.toolbar;
     let taken = key_act(a, ev, k);
-    // (a move key held repeats: the platforms drop the kernel's repeats)
-    if taken && matches!(k, NavKey::Move(_) | NavKey::Next | NavKey::Prev) {
+    // (a move key held repeats: the platforms drop the kernel's repeats; Tab that gave the toolbar the focus, or took
+    // it back, does not, or a long press would give it and take it at once)
+    if taken && matches!(k, NavKey::Move(_) | NavKey::Next | NavKey::Prev) && a.keynav.toolbar == toolbar {
         a.keynav.hold = Some(Repeat { ev: *ev, next: now_ms().wrapping_add(KB_HOLD_MS) });
     } else {
         a.keynav.hold = None;
@@ -996,14 +998,11 @@ fn menu_act(a: &mut App, ev: &InEvent, f: &FocusFront, act: Act, bound: bool) ->
                 }
                 return true;
             }
-            // At an edge: a scrolled list scrolls a row; Down and Up turn a paged list's page; Left and Right go on
-            // to their shortcut (the Library's screens, as before).
-            if let Some(s) = f.scroll {
-                let dir = match d {
-                    Dir::Down | Dir::Right => 1,
-                    Dir::Up | Dir::Left => -1,
-                };
-                if s(a, t.r, dir) {
+            // At an edge: a scrolled list scrolls a row (Down and Up: its lists scroll up and down, so Left and Right
+            // never scroll one); Down and Up turn a paged list's page; Left and Right go on to their shortcut (the
+            // Library's screens, as before).
+            if let Some(s) = f.scroll.filter(|_| matches!(d, Dir::Down | Dir::Up)) {
+                if s(a, t.r, if d == Dir::Down { 1 } else { -1 }) {
                     return true;
                 }
             }
@@ -1260,7 +1259,8 @@ pub fn keynav_tick(a: &mut App, now: u32) {
                 a.keynav.hold = None;
                 return;
             };
-            let taken = a.keynav.shown && key_act(a, &ev, k);
+            let toolbar = a.keynav.toolbar;
+            let taken = a.keynav.shown && key_act(a, &ev, k) && a.keynav.toolbar == toolbar;
             a.keynav.hold = if taken { Some(Repeat { ev, next: h.next.wrapping_add(REPEAT_MS).max(now.wrapping_add(1)) }) } else { None };
         }
     }
