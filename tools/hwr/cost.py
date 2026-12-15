@@ -14,7 +14,8 @@ Multiply-adds per frame (one frame per `stride` feature rows):
     output        n_out * 2 * hidden
 
 times rows per character / stride. Rows per character is 25 by default: synthetic training ink
-measures 24.5, words in the UJI writers' characters 21.4 (--measure). The sigmoids, tanhs and
+measures 24.5, words in the UJI writers' characters 21.4 (--measure), the UNIPEN validation
+writers' joined writing 18.1. The sigmoids, tanhs and
 the other per-cell arithmetic (about 10 * hidden per direction, layer and frame) are left out.
 
 Weights: PyTorch counts two biases per LSTM gate row, model.bin stores their sum; both are printed.

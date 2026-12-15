@@ -149,7 +149,8 @@ GPU. Character error rate by CTC's best path, 2,000 units per test set:
 
 The real-character words are unjoined, and in a2 the training and test words are put together the
 same way from different people's characters. Neither run has been measured on handwriting written
-in lines.
+in lines. Both trained on shorter units than they were measured on (Round 2
+checks, below).
 
 ## Training
 
@@ -158,7 +159,7 @@ in lines.
 | Setting | Default | What it does |
 |---|---|---|
 | `--steps`, `--batch` | 5000, 256 | updates, and units in each |
-| `--lr`, `--sched`, `--warmup`, `--lr-end` | 0.003, cosine, 300, 0.02 | the rate climbs in a straight line from 0 to `--lr` over `--warmup` steps, then falls along a cosine to 2% of it at the last step. `--sched onecycle` is the first runs' schedule, step for step; `constant` holds `--lr` after the climb. The rate is a function of the step alone, so a resumed run goes on where it stopped. |
+| `--lr`, `--sched`, `--warmup`, `--lr-end` | 0.003, cosine, 300, 0.02 | the rate climbs in a straight line from 0 to `--lr` over `--warmup` steps, then falls along a cosine to 2% of it at the last step. `--sched onecycle` is the first runs' schedule, step for step (the rate and Adam's first beta); `constant` holds `--lr` after the climb. The rate is a function of the step alone, so a resumed run goes on where it stopped. |
 | `--clip` | 5 | the gradient's norm is held to this (0: not held) |
 | `--wd` | 0.0001 | AdamW's weight decay |
 | `--ema` | 0.999 | weight averaging: an exponential average of the weights, its decay growing as (1 + step) / (10 + step) up to this. The average is what is measured and saved; 0 measures and saves the raw weights. |
@@ -166,12 +167,13 @@ in lines.
 | `--eval-every`, `--test`, `--val`, `--select` | 500, 2000, 2000, auto | when to measure, the units in each test and validation set, and the set best.pt is chosen on (below) |
 | `--mix` | `fonts=0.7,uji=0.3` | the training sources and their shares (below). `--real R`, the first runs' flag, is `--mix fonts=1-R,uji=R`. |
 | `--aug`, `--aug-sources`, `--aug-*` | 0.5, all | the share of each source's units bent for real pens, and how far (below) |
-| `--resume` | | go on from `last.pt`: the run's own settings from `args.json`, and any flag given again over them (a larger `--steps` makes the run longer; the cosine then stretches to the new end) |
+| `--resume` | | go on from `last.pt`: the run's own settings from `args.json`, and any flag given again over them (a larger `--steps` makes it longer: the cosine is laid over the new length, so a finished run's rate rises again) |
 | `--init RUN` | | start from another run's `best.pt` (or a `.pt` path), with its sizes: a second stage on other data |
 | `--conv --kernel --stride --hidden --layers --dropout` | 64 7 3 64 3 0.1 | the network's sizes, data in `model.bin` |
 
 A run writes `DATA/runs/NAME/`: `args.json` (every setting, the commit, the parameters and
-multiply-adds per character, and each resume), `log.jsonl` (one line per evaluation), `last.pt`
+multiply-adds per character, and each resume), `log.jsonl` (one line per evaluation: the rate,
+the loss, the gradient's norm, the share of time spent waiting for data, each set's error), `last.pt`
 (the averaged and the raw weights and the optimizer: what a resume needs) and `best.pt` (the
 weights `evaluate.py`, `uji.py` and `export.py` read). A name that exists is refused unless
 `--resume`.
@@ -280,7 +282,46 @@ size, and the sizes after, on the best data:
    while `unipen_val` still falls.
 
 Every run reports its multiply-adds per character; the recommended model is the best one at or
-under 10 M, and the ceiling is reported beside it.
+under 10 M, and the ceiling is reported beside it. Time: a 3,000-step run of the 2.3 M size takes
+about 37 minutes beside another run on an Apple GPU (Round 2 checks); the larger sizes take longer
+by less than their arithmetic, as a small LSTM leaves the GPU partly idle, so time the first
+3,000 steps of each before planning the rest.
+
+### Round 2 checks
+
+Same seed (1), `--workers 6`, two runs sharing an Apple GPU, the 2.3 M size. Character error
+rate by CTC's best path; 2,000 units for each synthetic and UJI set (the same units in the old and
+the new code). UNIPEN: the validation writers' 9,727 joined units (8,417 cursive words, 1,310
+lines), read through the UNIPEN lane's `unipen.py`; no run here trained on UNIPEN.
+
+1,000 steps, the first runs' defaults (the code before this round) against the new ones: both
+still emit only blanks (error 99.7% to 100% on every set). CTC leaves that start between steps
+1,000 and 1,500 in every run so far, and a 1,000-step schedule has lowered its rate before then.
+So the comparison was run to 3,000 steps, with two steps between:
+
+| Run | What changed | Training fonts | Held-out fonts | UJI test writers | UJI validation writers | UNIPEN validation, joined |
+|---|---|---|---|---|---|---|
+| t3k-old | the code before this round, its defaults (fonts only) | 12.2% | 22.8% | 19.4% | 20.6% | 43.5% |
+| t3k-plain | this code: `--mix fonts=0.7,uji=0.3`, the first runs' trainer (`--sched onecycle --torch-init --ema 0 --aug 0`) | 14.5% | 23.7% | 11.5% | 10.7% | 41.7% |
+| t3k-noaug | and the new trainer: warmup and cosine, open forget gates and orthogonal start, weight averaging (`--aug 0`) | 14.0% | 22.1% | 11.4% | 10.0% | 40.4% |
+| t3k-new | and the augmentation: the new defaults | 13.3% | 20.5% | 11.6% | 9.7% | 38.2% |
+| a2, for reference | 5,000 steps, first runs' trainer, 70/30 mix of 40 UJI writers | 6.6% | 15.5% | 7.2% | trained on | 33.6% |
+
+Each change lowers the UNIPEN error, which is real joined writing none of these runs saw:
+the mix by 1.8 points, the trainer by 1.3, the augmentation by 2.1; 5.3 in all at the same step.
+The guards improved too: held-out fonts by 2.4 points, the UJI test writers by 7.9 (that one is the
+mix's, as in a2). t3k-plain cycled the learning rate but not Adam's first beta, which the first
+runs' schedule also cycled; `--sched onecycle` now does both, step for step.
+
+The stream the first runs trained on left out the longest units. A worker makes 2,048 units, drops
+those over 1,200 rows and cuts the rest, sorted by length, into batches of 256; with even one
+dropped, the last batch (the 255 longest) was not used. 0.79% of units are over 1,200 rows, so
+every pool lost its longest batch: the first runs trained on units of 10.3 characters on average,
+where the test sets hold 13.1. The stream now keeps every unit. A step therefore holds about a
+quarter more characters and takes 1.7 to 2 times the GPU time of a first-runs step (0.33 to 0.35
+seconds against 0.59 to 0.73 alone, the same loop on each stream's batches); a 3,000-step run took
+37 minutes beside another run. The loop itself costs the same as before, and no step waits for data
+(`data_wait` in the log, under 4%).
 
 ## Running it
 

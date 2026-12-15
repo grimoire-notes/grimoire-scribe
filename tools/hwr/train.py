@@ -62,18 +62,27 @@ def evaluate(net, items, device, batch=200):
     return errs / chars, exact / len(items)
 
 
+def _one_cycle(i, a, first, middle, last):
+    """PyTorch's OneCycleLR, 5% up: from first to middle and on to last, both along a cosine."""
+    up = 0.05 * a.steps - 1
+    if i <= up:
+        f, start, stop = i / max(up, 1e-9), first, middle
+    else:
+        f, start, stop = (i - up) / max(a.steps - 1 - up, 1e-9), middle, last
+    return stop + (start - stop) * 0.5 * (1.0 + math.cos(math.pi * min(f, 1.0)))
+
+
+def beta1_at(i, a):
+    """AdamW's first beta for update i: cycled from 0.95 to 0.85 and back under --sched onecycle,
+    as the first runs' OneCycleLR did; else AdamW's 0.9."""
+    return _one_cycle(i, a, 0.95, 0.85, 0.95) if a.sched == "onecycle" else 0.9
+
+
 def lr_at(i, a):
     """The learning rate of update i (0 is the first)."""
     if a.sched == "onecycle":
-        # The first runs' schedule (PyTorch's OneCycleLR, 5% up): from lr / 25 up to lr and down
-        # to lr / 250000, both halves along a cosine.
-        top, lo, end = a.lr, a.lr / 25.0, a.lr / 25.0 / 1e4
-        up = 0.05 * a.steps - 1
-        if i <= up:
-            f, start, stop = i / max(up, 1e-9), lo, top
-        else:
-            f, start, stop = (i - up) / max(a.steps - 1 - up, 1e-9), top, end
-        return stop + (start - stop) * 0.5 * (1.0 + math.cos(math.pi * min(f, 1.0)))
+        # The first runs' schedule: from lr / 25 up to lr and down to lr / 250000.
+        return _one_cycle(i, a, a.lr / 25.0, a.lr, a.lr / 25.0 / 1e4)
     if i < a.warmup:
         return a.lr * (i + 1) / a.warmup
     if a.sched == "constant":
@@ -249,11 +258,12 @@ def main():
     net_params = list(net.parameters())
     ema_params = list(ema.parameters()) if ema is not None else []
     t0, run_loss, run_norm, counted, skipped, units = time.time(), 0.0, 0.0, 0, 0, done_units
-    step = step0
+    step, waited, since, ready = step0, 0.0, time.time(), time.time()
     for x, n, y, yn in loader:
-        lr = lr_at(step, a)
+        waited += time.time() - ready
+        lr, beta1 = lr_at(step, a), beta1_at(step, a)
         for group in opt.param_groups:
-            group["lr"] = lr
+            group["lr"], group["betas"] = lr, (beta1, group["betas"][1])
         net.train()
         logp, frames = net(x.to(device), n.to(device))
         loss = ctc(logp.transpose(0, 1).cpu(), y, frames.cpu(), yn)
@@ -276,7 +286,8 @@ def main():
         if step % a.eval_every == 0 or step == a.steps:
             judged = ema if ema is not None else net
             row = dict(step=step, minutes=round(done_minutes + (time.time() - t0) / 60, 2), units=units, lr=round(lr, 6),
-                       loss=round(run_loss / max(counted, 1), 4), grad_norm=round(float(run_norm) / max(counted, 1), 3))
+                       loss=round(run_loss / max(counted, 1), 4), grad_norm=round(float(run_norm) / max(counted, 1), 3),
+                       data_wait=round(waited / max(time.time() - since, 1e-9), 3))
             if skipped:
                 row["skipped"] = skipped
             for name, items in sets.items():
@@ -290,7 +301,7 @@ def main():
             print(json.dumps(row), flush=True)
             log.write(json.dumps(row) + "\n")
             log.flush()
-            run_loss, run_norm, counted, skipped = 0.0, 0.0, 0, 0
+            run_loss, run_norm, counted, skipped, waited, since = 0.0, 0.0, 0, 0, 0.0, time.time()
             state = dict(cfg=net.cfg, state=judged.state_dict(), step=step, row=row, params=params,
                          macs_per_char=macs, averaged=ema is not None)
             if best_step == step:
@@ -299,6 +310,7 @@ def main():
                        os.path.join(out, "last.pt"))
         if step >= a.steps:
             break
+        ready = time.time()
     print("best %s %.4f at step %d" % (select, best, best_step), flush=True)
 
 
