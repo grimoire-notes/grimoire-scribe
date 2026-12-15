@@ -26,6 +26,10 @@ pub enum TraceEvent {
         k_ms: u32,
         text: String,
     },
+    /// the system took every contact (C lines: the port's touch cancel)
+    Cancel {
+        k_ms: u32,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,7 +104,8 @@ pub fn parse_trace(text: &str) -> Result<Vec<TraceEvent>, String> {
                 dpi,
             }),
             Ok(TgTraceLine::Frame(frame)) => events.push(TraceEvent::Frame(frame)),
-            Ok(TgTraceLine::Pen { k_ms, what }) => events.push(TraceEvent::Pen { k_ms, what }),
+            Ok(TgTraceLine::Pen { k_ms, what, .. }) => events.push(TraceEvent::Pen { k_ms, what }),
+            Ok(TgTraceLine::Cancel { k_ms }) => events.push(TraceEvent::Cancel { k_ms }),
             Ok(TgTraceLine::Outcome { k_ms, text }) => events.push(TraceEvent::Outcome {
                 k_ms,
                 text: text.to_owned(),
@@ -352,6 +357,7 @@ fn outcome_name(outcome: TgOutcome) -> (String, Option<i32>) {
         TgOutcome::Rejected(reason) => {
             (format!("rejected {}", touchgest_reject_name(reason)), None)
         }
+        TgOutcome::Chord(slot) => (format!("chord {}", touchgest_chord_slot_name(slot)), None),
     }
 }
 
@@ -505,7 +511,7 @@ pub fn replay(split: &SplitTrace, names: &[String], tune: &TgTune) -> Vec<BlockR
         }
         let k_ms = match event {
             TraceEvent::Frame(frame) => Some(frame.k_ms),
-            TraceEvent::Pen { k_ms, .. } | TraceEvent::Outcome { k_ms, .. } => Some(*k_ms),
+            TraceEvent::Pen { k_ms, .. } | TraceEvent::Outcome { k_ms, .. } | TraceEvent::Cancel { k_ms } => Some(*k_ms),
             TraceEvent::Header { .. } => None,
         };
         if let (Some(now), Some(target)) = (clock.as_mut(), k_ms) {
@@ -523,6 +529,12 @@ pub fn replay(split: &SplitTrace, names: &[String], tune: &TgTune) -> Vec<BlockR
                 clock = Some(frame.k_ms);
             }
             TraceEvent::Pen { k_ms, what } => apply_pen(&mut pen, *k_ms, *what),
+            TraceEvent::Cancel { k_ms } => {
+                let mut out = TgOut::default();
+                touchgest_cancel_system(&mut g, *k_ms, &pen, &mut out);
+                collect_output(&g, &out, *k_ms, &mut blocks[block_no], &mut class);
+                clock = Some(*k_ms);
+            }
             TraceEvent::Outcome { k_ms, text } => blocks[block_no]
                 .trace_outcomes
                 .push(format!("E {k_ms} {text}")),

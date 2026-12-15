@@ -1247,17 +1247,28 @@ impl State {
         self.P.eraser = self.P.tool_rubber || self.W.rubber;
         let s = self.pen_state();
         let touching = pensync_contact(&s, self.pen.has_touch_btn, self.pen.ap.minimum);
-        if self.trace.fd >= 0 {
-            self.trace_pen(touching);
+        // The pen arrived (or touched) while a finger, likely the palm, was down: that touch ends with the
+        // off-screen cancel, a pinch with PinchEnd, before the pen's own event, and every contact waits to
+        // lift (the pen always wins: a PenDown must never meet a pinch); unless two fingers held still armed a
+        // chord, which keeps them for the pen (touchgest_pen judges where it came).
+        let k = pensync_ms(self.pen_frame_us, self.pen_mono, now_ms());
+        let arrive = self.P.prox && !self.P.was_prox;
+        let down = touching && !self.P.was_touching;
+        let mut judge = None;
+        if arrive || down {
+            let at = self.map(&self.pen_cal, norm(self.P.x, &self.pen.ax), norm(self.P.y, &self.pen.ay));
+            for (now, news) in [(arrive, TgPenNews::Arrive(TgPenAt::Pos(at.0, at.1))), (down, TgPenNews::Down(TgPenAt::Pos(at.0, at.1)))] {
+                if now {
+                    let mut out = TgOut::default();
+                    touchgest_pen(&mut self.tg, k, news, &mut out);
+                    self.tg_push(&out);
+                    self.tg_note(k, &out);
+                    judge = judge.or(touchgest_trace_judge(&out));
+                }
+            }
         }
-        if ((self.P.prox && !self.P.was_prox) || (touching && !self.P.was_touching)) && touchgest_busy(&self.tg) {
-            // The pen arrived (or touched) while a finger, likely the palm, was down: that touch ends
-            // with the off-screen cancel, a pinch with PinchEnd, before the pen's own event, and every
-            // contact waits to lift. (The pen always wins: a PenDown must never meet a pinch.)
-            let mut out = TgOut::default();
-            touchgest_cancel(&mut self.tg, pensync_ms(self.pen_frame_us, self.pen_mono, now_ms()), &mut out,
-            );
-            self.tg_push(&out);
+        if self.trace.fd >= 0 {
+            self.trace_pen(touching, judge);
         }
         // The button transition precedes contact so a button held on landing starts a drag.
         // Leave cancels both buttons itself; synthetic releases would revive proximity
@@ -1275,18 +1286,32 @@ impl State {
         } else {
             self.side_check();
         }
+        let mut after = None;
         if touching && !self.P.was_touching {
             self.emit_pen(InType::PenDown);
         } else if touching && self.P.dirty {
             self.emit_pen(InType::PenMove);
         } else if !touching && self.P.was_touching {
             self.emit_pen(InType::PenUp);
+            after = Some(TgPenNews::Up);
         } else if !touching && self.P.prox && self.P.dirty {
             self.emit_pen(InType::PenHover);
+            let at = self.map(&self.pen_cal, norm(self.P.x, &self.pen.ax), norm(self.P.y, &self.pen.ay));
+            after = Some(TgPenNews::Hover(TgPenAt::Pos(at.0, at.1)));
+        }
+        if let Some(news) = after {
+            let mut out = TgOut::default();
+            touchgest_pen(&mut self.tg, k, news, &mut out);
+            self.tg_push(&out);
+            self.tg_note(k, &out);
         }
         if !self.P.prox && self.P.was_prox {
             self.emit_pen(InType::PenLeave);
             self.pen_left_ms = now_ms();
+            let mut out = TgOut::default();
+            touchgest_pen(&mut self.tg, k, TgPenNews::Leave, &mut out);
+            self.tg_push(&out);
+            self.tg_note(k, &out);
         }
         if touching {
             // (where it touched, for touchgest; emit_pen's own mapping, read on the touch side)
@@ -1627,6 +1652,7 @@ impl State {
             touchgest_trace_frame(f, grabbed, &mut self.trace.buf);
             touchgest_trace_outcome(f.k_ms, out.outcome, grabbed, &mut self.trace.buf);
         }
+        self.tg_note(f.k_ms, out);
         let ended = was_busy && !touchgest_busy(&self.tg);
         if ended {
             // The touch session is over: its gaps and how it went, or one finger's size.
@@ -1656,6 +1682,19 @@ impl State {
         }
     }
 
+    // A chord's note (touchgest_note_line: armed, kept, ended, a near miss) to grimoire.log, and its end to the
+    // trace; from a frame, the pen's news or the tick.
+    fn tg_note(&mut self, k_ms: u32, out: &TgOut) {
+        let grabbed = self.input_grabbed;
+        let mut line = String::new();
+        if grabbed && touchgest_note_line(out, &mut line) {
+            self.tlog_line(k_ms, &line);
+        }
+        if self.trace.fd >= 0 && self.trace.buf.len() + 48 <= TRACE_ROOM {
+            touchgest_trace_note(k_ms, out, grabbed, &mut self.trace.buf);
+        }
+    }
+
     fn tlog_line(&mut self, k_ms: u32, line: &str) {
         match self.tlog.budget.admit(k_ms) {
             LogDecision::Line => qlog!("%s", line),
@@ -1664,8 +1703,9 @@ impl State {
             LogDecision::Skip => {}}
     }
 
-    // The pen's coming and going for the trace, never where (no write here: the touch side flushes).
-    fn trace_pen(&mut self, touching: bool) {
+    // The pen's coming and going for the trace, never where (no write here: the touch side flushes); `judge`, a
+    // chord's judge's word on the sample it ran on.
+    fn trace_pen(&mut self, touching: bool, judge: Option<&str>) {
         let what = if self.P.prox && !self.P.was_prox {
             "prox"
         } else if touching && !self.P.was_touching {
@@ -1679,7 +1719,15 @@ impl State {
         };
         if self.trace.buf.len() + 32 <= TRACE_ROOM {
             let k = pensync_ms(self.pen_frame_us, self.pen_mono, now_ms());
-            touchgest_trace_pen(k, what, self.input_grabbed, &mut self.trace.buf);
+            // (static words: the trace's lines never allocate)
+            let w = match (what, judge) {
+                ("prox", Some("far")) => "prox far",
+                ("prox", Some("near")) => "prox near",
+                ("down", Some("far")) => "down far",
+                ("down", Some("near")) => "down near",
+                _ => what,
+            };
+            touchgest_trace_pen(k, w, self.input_grabbed, &mut self.trace.buf);
         }
     }
 
@@ -3209,8 +3257,10 @@ pub fn input_poll(ev: &mut InEvent, timeout_ms: i32) -> i32 {
     with(|s| {
         if s.touch_events == touch_events && s.input_grabbed && touchgest_busy(&s.tg) {
             let mut out = TgOut::default();
-            touchgest_tick(&mut s.tg, now_ms(), &mut out);
+            let k = now_ms();
+            touchgest_tick(&mut s.tg, k, &mut out);
             s.tg_push(&out);
+            s.tg_note(k, &out);
         }
     });
     if r > 0 {

@@ -169,7 +169,7 @@ macro_rules! phase {
 // What the watchdog calls an event (InType's order) and a screen (ScreenId's): a slow batch names its
 // slowest event, which tells a page turn from a sheet opening. Never a key's value or a place.
 fn event_name(t: i32) -> &'static str {
-    const K: [&str; 25] = [
+    const K: [&str; 27] = [
         "none",
         "pen down",
         "pen move",
@@ -195,9 +195,11 @@ fn event_name(t: i32) -> &'static str {
         "controller or keyboard went",
         "key up",
         "gesture",
+        "chord begin",
+        "chord end",
     ];
-    const _: () = assert!(K.len() == InType::Gesture as usize + 1, "an event name for each InType");
-    if t >= 0 && t <= InType::Gesture as i32 {
+    const _: () = assert!(K.len() == InType::ChordEnd as usize + 1, "an event name for each InType");
+    if t >= 0 && t <= InType::ChordEnd as i32 {
         K[t as usize]
     } else {
         "?"

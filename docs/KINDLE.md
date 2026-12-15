@@ -924,6 +924,12 @@ and a pan still work). The pen wins near the fingers; a fresh hover at least 60 
 a pinch can begin straight after writing. A gesture refused because of the nearby pen does not fire, and a swipe refused only for that says "Move the pen away, then swipe." now
 and then. A palm resting beside the writing hand fires nothing.
 
+Fingers held still on the page, then the pen, change what the pen does until they lift (2.5, Settings >
+Gestures > Fingers and pen; docs/SHORTCUTS.md). `grimoire.log` says what each did: `touch: chord: armed: two
+fingers on the page, 31 mm apart, held still 452 ms (0.8 mm at most)`, `chord: armed (two fingers on the page):
+select`, `touch: chord: ended (the fingers lifted) after 1 stroke`, and for a still pair that armed nothing, why
+(`touch: chord: not armed: the second finger came 260 ms after the first`).
+
 `grimoire.log` has a line per touch session while Grimoire has the screen: the contacts, the gaps
 between them landing and lifting, and what became of it (`touch: session 2 contacts, landing gaps 0 112
 ms, lift gaps 0 40 ms: fired 2.down`, or `rejected pen`, `zoom`, `pan`, `palm`), a line with the
@@ -946,7 +952,9 @@ off unless you turn it on:
 3. Do the touch script below. Grimoire appends to `grimoire/touch-trace.txt`: a `# grimoire touch-trace 1`
    header line at each start, `F` lines (one per touch frame: kernel time, then `slot:id:x:y:major:tool`
    for each contact), `P` lines (the pen's state changes only: prox, down, up, leave; never its
-   position) and `E` lines (what the recognizer decided). It stops at 4 MB, with one `E ... cap` line.
+   position; `far` or `near` after one when fingers held for a chord judged it, 2.5), `C` lines (the system took
+   the fingers away, where it does) and `E` lines (what the recognizer decided, `chord` and `chord-end` among
+   them). It stops at 4 MB, with one `E ... cap` line.
 4. Delete `grimoire/touch-trace` so the next start does not record, and send `grimoire.log` and
    `grimoire/touch-trace.txt`. The trace is never in a notebook, an export or the share server, and
    nothing is written while the Kindle's own passcode keypad has the screen.

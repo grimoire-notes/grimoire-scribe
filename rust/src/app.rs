@@ -1426,7 +1426,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
     // pages go into theirs (2.2), so no Library action and no editor meets that commit (its keys: above). A PDF
     // KOReader handed over by its path holds nothing: its import writes no notebook the user can reach (book_holds).
     if (book_holds(a) || crate::pdfimport::fill_busy().is_some())
-        && (app_pointer_phase(ev) >= 0 || ev.type_ == InType::PinchBegin || ev.type_ == InType::Key || ev.type_ == InType::Gesture)
+        && (app_pointer_phase(ev) >= 0 || ev.type_ == InType::PinchBegin || ev.type_ == InType::Key || ev.type_ == InType::Gesture || ev.type_ == InType::ChordBegin)
     {
         return;
     }
@@ -1434,7 +1434,8 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         && (app_pointer_phase(ev) >= 0
             || ev.type_ == InType::PinchBegin
             || ev.type_ == InType::PenButton
-            || ev.type_ == InType::Gesture)
+            || ev.type_ == InType::Gesture
+            || ev.type_ == InType::ChordBegin)
     {
         note_input(a);
     }

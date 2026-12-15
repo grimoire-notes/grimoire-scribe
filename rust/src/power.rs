@@ -195,7 +195,8 @@ pub fn power_asleep_drops(ev: &InEvent) -> bool {
         | InType::TouchUp
         | InType::PinchBegin
         | InType::PinchMove
-        | InType::Gesture => true,
+        | InType::Gesture
+        | InType::ChordBegin => true,
         InType::PenButton => ev.side_button, // the press; its release gets through
         _ => false,
     }

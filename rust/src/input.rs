@@ -76,7 +76,30 @@ pub enum InType {
     /// two or three fingers made a recognized gesture: value = id (touchgest.rs's G_*); (x, y) start
     /// midpoint, (x2, y2) end midpoint
     Gesture = 24,
+    /// fingers held still, then the pen (touchgest.rs's chords): value = the slot (CHORD_PAGE, CHORD_EDGE,
+    /// CHORD_ONE); (x, y) and (x2, y2) the fingers (the same place twice for one finger)
+    ChordBegin = 25,
+    /// the chord ended: value = why (CHORD_END_*); (x, y), (x2, y2) where its fingers were
+    ChordEnd = 26,
 }
+
+/// A ChordBegin's slot: two fingers on the page, two at the edge on the fingers' side, one finger.
+pub const CHORD_PAGE: i32 = 1;
+pub const CHORD_EDGE: i32 = 2;
+pub const CHORD_ONE: i32 = 3;
+/// A ChordEnd's reason: a finger lifted, the fingers moved before the pen, no pen came in time, the pen's
+/// stroke ended (fingers the system took, or one finger), the pen left before a stroke, no stroke in time, another
+/// touch, touch input reset, a finger turned palm, the pen came too near the fingers.
+pub const CHORD_END_LIFTED: i32 = 1;
+pub const CHORD_END_MOVED: i32 = 2;
+pub const CHORD_END_EXPIRED: i32 = 3;
+pub const CHORD_END_STROKE: i32 = 4;
+pub const CHORD_END_LEFT: i32 = 5;
+pub const CHORD_END_TIMEOUT: i32 = 6;
+pub const CHORD_END_TOUCH: i32 = 7;
+pub const CHORD_END_CANCEL: i32 = 8;
+pub const CHORD_END_PALM: i32 = 9;
+pub const CHORD_END_NEAR: i32 = 10;
 
 /// TouchDown/Move/Up value bit: the contact's TOUCH_MAJOR passed T_palm (touchgest_set_palm_major;
 /// logged only in this version).

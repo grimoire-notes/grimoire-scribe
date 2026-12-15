@@ -105,6 +105,10 @@ pub const SHORTCUT_NEW_NOTE: i32 = 124;
 pub const SHORTCUT_GRIMACS: i32 = 125;
 /// The page as a new note of Grimacs's that links back to it (issue #492).
 pub const SHORTCUT_CAPTURE_NOTE: i32 = 126;
+/// The eraser's Area loop while held (issue #535), whatever Settings > Eraser says: the built-in for two fingers
+/// at the edge (gestures.ini pen.Chord2.edge), and a pen button's hold or drag. 125 to 127 are taken on other
+/// branches (the Grimacs app's two, keynav's Menus).
+pub const SHORTCUT_HOLD_AREA_ERASER: i32 = 128;
 
 pub const SRC_KEY: u8 = 1;
 pub const SRC_PAD: u8 = 2;
@@ -535,7 +539,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 100] = [
+pub static K_ACTIONS: [(&str, i32); 101] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -633,6 +637,7 @@ pub static K_ACTIONS: [(&str, i32); 100] = [
     ("new-note", SHORTCUT_NEW_NOTE),
     ("grimacs", SHORTCUT_GRIMACS),
     ("capture-note", SHORTCUT_CAPTURE_NOTE),
+    ("hold-area-eraser", SHORTCUT_HOLD_AREA_ERASER),
 ];
 
 /// The tools offered, by their action names: TOOL_PICKER's and the Shader's, the Highlighter's tip (2.4, #400:
@@ -652,7 +657,7 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER + 1] = [
     ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 111] = [
+static ACTIONS: [ActionInfo; 112] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -1508,6 +1513,13 @@ static ACTIONS: [ActionInfo; 111] = [
         // note in Grimacs that links back to this page, and opens it to type in.
         SHORTCUT_CAPTURE_NOTE, "capture-note", n_("Capture note"), None, IconKind::LinkPlus,
         GROUP_INDEX, 0, ActionKind::OneShot, SRC_ALL,
+    ),
+    // (the pen's alone: a chord's slot and a pen button's hold or drag; no Buttons or Gestures row)
+    ai(
+        // TRANSLATORS: (Settings > Gestures > Fingers and pen, a card about 640 px wide at 44 px, two lines) the
+        // pen erases what its loop goes round while the fingers (or the pen's button) are held.
+        SHORTCUT_HOLD_AREA_ERASER, "hold-area-eraser", n_("Erase an area while held"), None, IconKind::Eraser,
+        GROUP_EDITING, 0, ActionKind::Momentary, SRC_PEN,
     ),
 ];
 

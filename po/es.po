@@ -739,6 +739,12 @@ msgstr "Grimacs"
 msgid "Capture note"
 msgstr "Capturar nota"
 
+#. TRANSLATORS: (Settings > Gestures > Fingers and pen, a card about 640 px wide at 44 px, two lines) the
+#. pen erases what its loop goes round while the fingers (or the pen's button) are held.
+#: rust/src/actions.rs
+msgid "Erase an area while held"
+msgstr "Borrar un área manteniendo presionado"
+
 #. TRANSLATORS: the name of a notebook that has none (it is saved with it, as a name given).
 #: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/planner.rs
 #: rust/src/store.rs rust/src/ui.rs
@@ -2250,6 +2256,108 @@ msgstr "Lápiz listo."
 #: rust/src/calibrate.rs
 msgid "Calibration saved"
 msgstr "Calibración guardada"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen: a place for the fingers that does nothing (a card
+#. about 640 px wide at 44 px, and after "Two fingers on the page: ").
+#: rust/src/chordsheet.rs
+msgctxt "chord"
+msgid "Off"
+msgstr "No"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen: the writing hand is the left one, so the fingers rest on the
+#. right (a card about 640 px wide at 44 px, and after "Writing hand: ").
+#: rust/src/chordsheet.rs
+msgctxt "hand"
+msgid "Left"
+msgstr "Izquierda"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen: the writing hand is the right one (the built-in).
+#: rust/src/chordsheet.rs
+msgctxt "hand"
+msgid "Right"
+msgstr "Derecha"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen: a pick sheet's title (the header, about 1000 px at 44 px
+#. bold): what the pen does while two fingers are held still on the page.
+#: rust/src/chordsheet.rs
+msgid "Two fingers on the page"
+msgstr "Dos dedos en la página"
+
+#. TRANSLATORS: a pick sheet's title (the header): two fingers held still at the right edge of the screen,
+#. for a left-handed writer.
+#: rust/src/chordsheet.rs
+msgid "Two fingers at the right edge"
+msgstr "Dos dedos en el borde derecho"
+
+#. TRANSLATORS: a pick sheet's title (the header): two fingers held still at the left edge of the screen.
+#: rust/src/chordsheet.rs
+msgid "Two fingers at the left edge"
+msgstr "Dos dedos en el borde izquierdo"
+
+#. TRANSLATORS: a pick sheet's title (the header): one finger held still on the page.
+#: rust/src/chordsheet.rs
+msgid "One finger"
+msgstr "Un dedo"
+
+#. TRANSLATORS: a pick sheet's title (the header): which hand holds the pen (Right or Left).
+#: rust/src/chordsheet.rs
+msgid "Writing hand"
+msgstr "Mano con la que escribes"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen, a row (about 1300 px at 44 px bold): %s is what the pen
+#. does while two fingers are held still on the page (an action's name, or Off).
+#: rust/src/chordsheet.rs
+#, c-format
+msgid "Two fingers on the page: %s"
+msgstr "Dos dedos en la página: %s"
+
+#. TRANSLATORS: a row of the same sheet: two fingers held still at the right edge (a left-handed writer).
+#: rust/src/chordsheet.rs
+#, c-format
+msgid "Two fingers at the right edge: %s"
+msgstr "Dos dedos en el borde derecho: %s"
+
+#. TRANSLATORS: a row of the same sheet: two fingers held still at the left edge (a right-handed writer).
+#: rust/src/chordsheet.rs
+#, c-format
+msgid "Two fingers at the left edge: %s"
+msgstr "Dos dedos en el borde izquierdo: %s"
+
+#. TRANSLATORS: a row of the same sheet: one finger held still on the page, then one stroke of the pen.
+#: rust/src/chordsheet.rs
+#, c-format
+msgid "One finger: %s"
+msgstr "Un dedo: %s"
+
+#. TRANSLATORS: Settings > Gestures, a row (about 1300 px at 44 px bold), and the sheet it opens's title: what the
+#. pen does while fingers are held still on the page.
+#: rust/src/chordsheet.rs
+msgid "Fingers and pen"
+msgstr "Dedos y lápiz"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen, a row (about 1300 px at 44 px bold): %s is Right or Left,
+#. the hand that holds the pen (the fingers rest on the other side).
+#: rust/src/chordsheet.rs
+#, c-format
+msgid "Writing hand: %s"
+msgstr "Mano con la que escribes: %s"
+
+#. TRANSLATORS: the hint below the Fingers and pen sheet's rows (about 1300 px at 44 px bold, or two lines at 34 px).
+#: rust/src/chordsheet.rs
+msgid "Hold the fingers still until rings show around them, then use the pen. Lift them and the pen goes back to its tool."
+msgstr "Mantén los dedos quietos hasta que aparezcan círculos a su alrededor y luego usa el lápiz. Levántalos y el lápiz vuelve a su herramienta."
+
+#. TRANSLATORS: a second hint on the same sheet (about 1300 px at 44 px bold, or two lines at 34 px): one finger
+#. held still gives the pen one stroke, and the pen must start far from the finger.
+#: rust/src/chordsheet.rs
+msgid "One finger works for one stroke, with the pen started well away from it."
+msgstr "Un dedo sirve para un trazo, con el lápiz empezando lejos de él."
+
+#. TRANSLATORS: a hint on the same sheet while Settings > Gestures' switch is off (about 1300 px at 44 px bold,
+#. or two lines at 34 px).
+#: rust/src/chordsheet.rs
+msgid "Gestures are off: these wait until they are on."
+msgstr "Los gestos están desactivados: esto espera a que se activen."
 
 #. TRANSLATORS: the Status bar settings page's row for how large the shared status bar is, which a
 #. tap moves to the next size. Two lines of about 365 px at 34 px.

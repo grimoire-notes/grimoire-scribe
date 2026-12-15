@@ -11,6 +11,11 @@ use crate::fsview::{FsErr, StoragePath};
 use crate::home::{home_folder_there, Home};
 use crate::templates::Template;
 
+// Settings > Gestures > Fingers and pen (issue #535): its sheets, hits and probe words.
+#[path = "chordsheet.rs"]
+mod chordsheet;
+use chordsheet::*;
+
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Modal {
@@ -55,6 +60,11 @@ enum Modal {
     /// Settings > Pen > the pen button (Rust only; a number of its own as Wifi's): what holding the
     /// side button while writing does, as Language's list of choices
     SideButton = 370,
+    /// Settings > Gestures > Fingers and pen (issue #535, a number of its own beside SideButton's): what the pen does
+    /// while fingers are held still on the page (chordsheet.rs)
+    FingersPen = 371,
+    /// Fingers and pen > a slot's (or the writing hand's) pick sheet, as SideButton's list (LibraryState.chord_pick)
+    ChordPick = 372,
     /// Settings > Pen > the eraser (Rust only): whole strokes, or precise
     EraserMode = 380,
     /// Settings > System > About (Rust only): what this Kindle is, the storage used, and its links
@@ -537,6 +547,8 @@ pub struct LibraryState {
     gestures_file_readable: bool,
     gestures_refused: i32,
     gestures_reset_confirm: bool,
+    /// Fingers and pen's pick sheet (Modal::ChordPick): the slot (CHORD_*), or CHORD_PICK_HAND
+    chord_pick: i32,
     /// What's new, the full-screen browser: the version shown (its entry in about::notes()), the
     /// versions sidebar's page and the reader's page. As it last drew: the sidebar's rows and selected
     /// row, the reader's pages, whether its page has the signature, its body size and leading, and the
@@ -6669,6 +6681,9 @@ fn bind_menu_rows(a: &App, kind: BindKind) -> Vec<MenuRow> {
             ButtonStyle::Plain,
         ));
     }
+    if kind.modal == GESTURES.modal {
+        rows.push(chords_menu_row());
+    }
     let reset_text = if kind.modal == BUTTONS.modal {
         tr("Reset buttons")
     } else {
@@ -8413,6 +8428,8 @@ fn draw_modal(a: &mut App) {
         }
         Modal::Buttons => draw_bind_sheet(a, BUTTONS),
         Modal::Gestures => draw_gestures_modal(a),
+        Modal::FingersPen => draw_chords_sheet(a),
+        Modal::ChordPick => draw_chord_pick(a),
         Modal::Shortcuts => {
             let mut last = String::new();
             if a.last_shortcut_code != 0 {
@@ -9529,6 +9546,8 @@ fn settings_sheet(m: Modal) -> bool {
             | Modal::Pair
             | Modal::Buttons
             | Modal::Gestures
+            | Modal::FingersPen
+            | Modal::ChordPick
             | Modal::Font
             | Modal::Wifi
             | Modal::ShareMenu
@@ -9919,6 +9938,9 @@ fn act(a: &mut App, h: &Hit) {
     if !matches!(h.id, H_SETTINGS_PAGE | H_SET_CAT_PAGE | H_SET_ROWS_PAGE) {
         lib(a).settings_menu_page = 0;
     }
+    if chords_tap(a, h.id, h.arg) {
+        return;
+    }
     let it = target_item(lib(a));
     match h.id {
         H_BACK => {
@@ -10172,6 +10194,7 @@ fn act(a: &mut App, h: &Hit) {
             let back = match lib(a).modal {
                 Modal::Pair => Modal::PairMenu,
                 Modal::Buttons => Modal::Shortcuts,
+                Modal::FingersPen => Modal::Gestures,
                 _ => Modal::Settings,
             };
             open_modal(a, back);
@@ -12066,6 +12089,8 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::Font => tap(a, H_FONT_CANCEL),
         Modal::Gestures if reset_asked => tap(a, H_GESTURES_RESET_CANCEL),
         Modal::Gestures => tap(a, H_GESTURES_DONE),
+        Modal::FingersPen => tap(a, H_SETTINGS_BACK),
+        Modal::ChordPick => tap(a, H_CHORD_PICK_BACK),
         Modal::Store => crate::packagestore::store_back(a),
         Modal::New | Modal::Settings | Modal::More | Modal::FolderMore | Modal::Move | Modal::Delete
         | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort => close_modal(a),
@@ -13137,6 +13162,15 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
     if a.lib.is_none() {
         return -1;
     }
+    // Settings > Gestures > Fingers and pen's choices (chordsheet.rs): chords.page, chords.edge, chords.one, chords.hand.
+    if let Some(w) = key.strip_prefix("chords.") {
+        let mut v = String::new();
+        if !chords_probe(a, w, &mut v) {
+            return -1;
+        }
+        csnprintf!(out, cap, "%s", &v);
+        return 0;
+    }
     if key == "update" {
         // (a release feed's version, as the page would draw it now)
         upd_sync_feed(a);
@@ -13378,6 +13412,10 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
             crate::userfonts::userfont_resolve(f);
         }
         csnprintf!(out, cap, "%s", &f.as_ref().map_or(String::new(), font_row_note));
+    } else if key == "sheet" && matches!(s.modal, Modal::FingersPen | Modal::ChordPick) {
+        let mut name = String::new();
+        chords_sheet_name(s, &mut name);
+        csnprintf!(out, cap, "%s", &name);
     } else if key == "sheet" && s.modal == Modal::SideButton {
         csnprintf!(out, cap, "pen-button");
     } else if key == "sheet" && s.modal == Modal::EraserMode {
@@ -13619,6 +13657,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_PAPER_LAYOUT => "paper.layout", // Custom layout (#493)
                 _ => "",
             });
+            chords_hit_name(hit.id, hit.arg, &mut name);
             if hit.id == H_LANG_PICK {
                 name.push_str(i18n_language_code(hit.arg).unwrap_or("auto"));
             }
