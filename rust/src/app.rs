@@ -1114,6 +1114,10 @@ pub(crate) fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> b
         status_corner_shortcut(a);
         return true;
     }
+    if a.scr == ScreenId::Calib {
+        // (Back leaves calibration as its Cancel does, the old calibration kept: Esc, a controller's B; issue #526)
+        return action == SHORTCUT_BACK && crate::calibrate::calibrate_back(a);
+    }
     if a.scr == ScreenId::Penset {
         pensettings_shortcut(a, action);
         return false;
