@@ -4461,6 +4461,140 @@ pub fn layoutbuild_keyboard_area(b: &LayoutBuild) -> Option<Rect> {
     (b.open && b.kb.open).then_some(b.kb.area)
 }
 
+// ---- the keys and a controller (issue #526) ----
+
+/// The hit id of the sheet's controls for the keys (keynav.rs): the arg is a hash of the control's scenario name, so
+/// the ring keeps to its control when the sheet draws its controls again in another order.
+pub const LYB_FOCUS_SPOT: i32 = 0x4c42;
+/// The hit id of the preview's regions for the keys: the arg is the region's node.
+pub const LYB_FOCUS_REGION: i32 = 0x4c52;
+/// The sheet's keyboard among the keyboards of its screen (keyboard.rs keyboard_focus_front's owner).
+const KB_OWNER_BUILDER: u32 = 0x20;
+
+/// A control's identity for the ring: its scenario name hashed (FNV-1a), never negative.
+fn focus_arg(name: &str) -> i32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for c in name.bytes() {
+        h ^= c as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    (h & 0x7fff_ffff) as i32
+}
+
+/// The view the sheet shows, for the ring's memory: the sheet with its preview, a chooser over the band, the Holds
+/// panel or the paper grid in the inspector's place, a question.
+fn focus_view(b: &LayoutBuild) -> u32 {
+    let ask = match b.ask {
+        Ask::None => 0,
+        Ask::Discard => 1,
+        Ask::Apply => 2,
+        Ask::Delete => 3,
+        Ask::Save => 4,
+    };
+    let sub = match b.sub {
+        Sub::None => 0,
+        Sub::Start => 1,
+        Sub::Graft => 2,
+        Sub::Back => 3,
+        Sub::Block => 4,
+        Sub::Paper => 5,
+    };
+    if ask != 0 { 0x10 | ask } else { sub }
+}
+
+/// The preview's regions on the screen: each leaf's first box (a repeat's first cell), with its node.
+fn focus_regions(b: &LayoutBuild) -> Vec<(Rect, u16)> {
+    lyt_leaves(&b.doc)
+        .into_iter()
+        .filter_map(|id| first_box(&b.geom, id).map(|bx| (rect_intersect(to_screen(b, bx.rect), b.pv), id)))
+        .filter(|(r, _)| !rect_is_empty(*r))
+        .collect()
+}
+
+/// The sheet for the keys and a controller (keynav.rs, issue #526), over the surface `screen` and `sheet`: its controls
+/// as drawn, and in the preview's place its regions, the selected one where the ring starts. The ring on a region
+/// selects it (`follow`, the host's hook that calls layoutbuild_focus_select), so the arrows walk the regions as the
+/// preview's own arrows do and go on to the controls at its edge. Cancel is the way back; a question starts on Keep
+/// editing (Keep it), its Discard (Delete) and a saved layout's Delete never where the ring starts, and an arrow past
+/// the sheet's edge stays on it. While the sheet's keyboard is up: Text for a keyboard's keys (they type), its keys and
+/// the token chips for a controller's.
+pub fn layoutbuild_focus_front(b: &LayoutBuild, screen: ScreenId, sheet: u32, pad: bool, follow: crate::keynav::FocusFollow) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    if !b.open {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if b.kb.open {
+        if !pad {
+            return FocusFront::of(FrontKind::Text);
+        }
+        let mut f = keyboard_focus_front(&b.kb, screen, KB_OWNER_BUILDER);
+        for s in &b.spots {
+            hits_add(&mut f.hits, s.r, LYB_FOCUS_SPOT, focus_arg(&s.name));
+        }
+        return f;
+    }
+    let mut hits = HitList::default();
+    // (a chooser starts on its tile chosen, else its first: Start from... and Put a layout here...'s layout being
+    // edited, the background the page has, what the region holds, its paper)
+    let back = matches!(b.sub, Sub::Back).then(|| back_value(lyt_back(&b.doc).map(|x| x.pattern)));
+    let word = b.doc.node(b.sel).map_or(String::new(), |n| n.word.clone());
+    let paper = matches!(b.sub, Sub::Paper).then(|| lyt_param(&b.doc, b.sub_target.0, b.sub_target.1).parse::<u32>().unwrap_or(PAPER_BLANK.0));
+    let first_tile = b.spots.iter().position(|s| matches!(s.act, Act::SubTile(_) | Act::PickBack(_) | Act::Block(_) | Act::PickPaper(_)));
+    let chosen_tile = b.spots.iter().position(|s| match &s.act {
+        Act::SubTile(i) => b.sub_edit && b.sub_chosen == Some(*i),
+        Act::PickBack(v) => back.as_ref() == Some(v),
+        Act::Block(w) => *w == word,
+        Act::PickPaper(k) => paper == Some(*k),
+        _ => false,
+    });
+    let start = if b.sub == Sub::None { None } else { chosen_tile.or(first_tile) };
+    for (k, s) in b.spots.iter().enumerate() {
+        let role = match s.act {
+            Act::Preview => continue,
+            _ if start == Some(k) => HitRole::Primary,
+            Act::Bar(Bar::Cancel) | Act::SubBack => HitRole::Back,
+            Act::AskNo if matches!(b.ask, Ask::Discard | Ask::Delete) => HitRole::Primary,
+            Act::AskNo => HitRole::Back,
+            Act::AskYes | Act::ApplyAll | Act::SubDelete => HitRole::Danger,
+            Act::ApplyPage | Act::SaveOver => HitRole::Primary,
+            _ => HitRole::Button,
+        };
+        hits_add_as(&mut hits, s.r, LYB_FOCUS_SPOT, focus_arg(&s.name), role);
+    }
+    let preview = b.spots.iter().any(|s| s.act == Act::Preview);
+    if preview {
+        for (r, id) in focus_regions(b) {
+            let role = if id == b.sel && start.is_none() { HitRole::Primary } else { HitRole::Button };
+            hits_add_as(&mut hits, r, LYB_FOCUS_REGION, id as i32, role);
+        }
+    }
+    let name = if screen == ScreenId::Library { "library.sheet" } else { "editor.layout" };
+    let mut f = FocusFront::menu(focus_key(screen, sheet, focus_view(b)), name, &hits, b.rect);
+    if preview {
+        f.follow = Some(follow);
+    }
+    // (the sheet's edges are walls: an arrow past them is no page turned under it, no screen of the Library's)
+    f.scroll = Some(focus_wall);
+    f
+}
+
+/// The sheet's FocusFront.scroll: at its edges the ring stays (true, the arrow taken).
+fn focus_wall(_: &mut App, _: Rect, _: i32) -> bool {
+    true
+}
+
+/// The ring went onto a region of the preview (the host's follow hook, layoutbuild_focus_front): it is selected, as
+/// the preview's arrows select one. None when it is the selection already, or no region.
+pub fn layoutbuild_focus_select(b: &mut LayoutBuild, a: &mut App, h: &Hit, dirty: &mut Rect) -> LytBuildResult {
+    *dirty = RECT_EMPTY;
+    let node = h.arg as u16;
+    if !b.open || b.kb.open || h.id != LYB_FOCUS_REGION || h.arg < 0 || node == b.sel || !lyt_leaves(&b.doc).contains(&node) {
+        return LytBuildResult::None;
+    }
+    select(b, node);
+    redraw(b, a, dirty)
+}
+
 fn kb_key_code(name: &str) -> Option<u32> {
     Some(match name {
         "done" => KB_KEY_DONE,
@@ -5223,6 +5357,69 @@ mod tests {
         tap(&mut b, &mut a, "layout.param.mirror");
         assert_eq!(b.doc.head("mirror"), Some("1"));
         assert_eq!(probe(&b, "dirty"), "1");
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // The sheet for the keys and a controller (issue #526): its controls with their roles and the preview's regions,
+    // the selected one where the ring starts; a region the ring goes onto selected; the question's Keep editing where
+    // the ring starts and Discard never; the Holds panel on what the region holds; the keyboard: Text for a keyboard,
+    // its keys and the token chips for a controller.
+    #[test]
+    fn the_sheet_for_the_keys() {
+        use crate::keynav::{FocusFront, FrontKind};
+        setup();
+        let mut a = app(1404, 1872);
+        a.asked = Asked::No;
+        let mut b = open(&mut a, mixed(), false, 0);
+        fn nofollow(_: &mut App, _: &Hit) {}
+        let front = |b: &LayoutBuild, pad: bool| layoutbuild_focus_front(b, ScreenId::Editor, 25, pad, nofollow);
+        let role_of = |f: &FocusFront, id: i32, arg: i32| (0..f.hits.h.len()).find(|&i| f.hits.h[i].id == id && f.hits.h[i].arg == arg).map(|i| hits_meta(&f.hits, i).role);
+        let f = front(&b, false);
+        assert_eq!((f.kind, f.name), (FrontKind::Menu, "editor.layout"));
+        assert!(f.follow.is_some() && f.scroll.is_some());
+        let regions: Vec<Hit> = f.hits.h.iter().copied().filter(|h| h.id == LYB_FOCUS_REGION).collect();
+        assert_eq!(regions.len(), 5);
+        assert!(regions.iter().all(|h| rect_contains_rect(b.pv, h.r)));
+        assert_eq!(role_of(&f, LYB_FOCUS_REGION, b.sel as i32), Some(HitRole::Primary));
+        assert_eq!(role_of(&f, LYB_FOCUS_SPOT, focus_arg("layout.cancel")), Some(HitRole::Back));
+        assert!(!f.hits.h.iter().any(|h| h.r == b.pv), "the preview's own spot is its regions");
+        // the ring onto another region: it is selected
+        let other = regions.iter().find(|h| h.arg != b.sel as i32).copied().unwrap();
+        let mut d = RECT_EMPTY;
+        assert_eq!(layoutbuild_focus_select(&mut b, &mut a, &other, &mut d), LytBuildResult::Redraw);
+        assert_eq!(b.sel as i32, other.arg);
+        assert_eq!(layoutbuild_focus_select(&mut b, &mut a, &other, &mut d), LytBuildResult::None);
+        assert_eq!(role_of(&front(&b, true), LYB_FOCUS_REGION, other.arg), Some(HitRole::Primary));
+        // the Holds panel: what the region holds where the ring starts, the regions no start of their own
+        tap(&mut b, &mut a, "layout.holds");
+        assert_eq!(probe(&b, "sub"), "holds");
+        let f = front(&b, true);
+        let word = b.doc.node(b.sel).unwrap().word.clone();
+        assert_eq!(role_of(&f, LYB_FOCUS_SPOT, focus_arg(&format!("layout.block.{word}"))), Some(HitRole::Primary));
+        assert_eq!(role_of(&f, LYB_FOCUS_REGION, b.sel as i32), Some(HitRole::Button));
+        let mut d = RECT_EMPTY;
+        layoutbuild_back(&mut b, &mut a, &mut d);
+        // Discard this layout?: Keep editing where the ring starts, Discard never; no regions under the question
+        tap(&mut b, &mut a, "layout.split.down");
+        tap(&mut b, &mut a, "layout.cancel");
+        assert_eq!(probe(&b, "asking"), "discard");
+        let f = front(&b, true);
+        assert_eq!(role_of(&f, LYB_FOCUS_SPOT, focus_arg("layout.ask.no")), Some(HitRole::Primary));
+        assert_eq!(role_of(&f, LYB_FOCUS_SPOT, focus_arg("layout.ask.yes")), Some(HitRole::Danger));
+        assert!(!f.hits.h.iter().any(|h| h.id == LYB_FOCUS_REGION) && f.follow.is_none());
+        a.asked = Asked::No;
+        tap(&mut b, &mut a, "layout.ask.no");
+        // the name's keyboard: Text for a keyboard; for a controller its keys
+        tap(&mut b, &mut a, "layout.name");
+        assert_eq!(probe(&b, "keyboard"), "1");
+        assert_eq!(front(&b, false).kind, FrontKind::Text);
+        let f = front(&b, true);
+        assert_eq!((f.kind, f.name), (FrontKind::Menu, "keyboard"));
+        assert!(f.hits.h.iter().all(|h| h.id != LYB_FOCUS_REGION));
+        // shut: nothing
+        b.open = false;
+        assert_eq!(front(&b, true).kind, FrontKind::Off);
         canvas_free(&mut a.screen);
         reset();
     }

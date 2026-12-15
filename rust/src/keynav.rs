@@ -754,6 +754,7 @@ pub fn keynav_front(a: &App, pad: bool) -> FocusFront {
         ScreenId::Calib => crate::calibrate::calibrate_focus_front(a, pad),
         ScreenId::Share => crate::share::share_focus_front(a, pad),
         ScreenId::Text => crate::textnote::textnote_focus_front(a, pad),
+        ScreenId::Grimacs => crate::grimacs::grimacs_focus_front(a, pad),
         _ => FocusFront::of(FrontKind::Off),
     }
 }
@@ -765,6 +766,18 @@ fn screen_rect(a: &App) -> Rect {
 /// Whether the notebook's toolbar has the focus (editor_focus_front reads it).
 pub fn keynav_toolbar_on(a: &App) -> bool {
     a.keynav.toolbar
+}
+
+/// Whether a keyboard's plain arrow is the ring's on a surface with arrows of its own (the Custom layout sheet's
+/// preview): while the ring is up and Move with the keys on, the arrows walk it; with it hidden they are the
+/// surface's.
+pub fn keynav_ring_arrow(a: &App, ev: &InEvent) -> bool {
+    a.settings.key_nav
+        && a.keynav.shown
+        && !a.asleep
+        && !ev.gamepad
+        && ev.key_mods == 0
+        && matches!(ev.value, KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)
 }
 
 /// The surface's remembered place.

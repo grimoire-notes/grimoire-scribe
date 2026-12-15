@@ -12100,6 +12100,11 @@ pub fn library_layout_key(a: &mut App, ev: &InEvent) -> bool {
     if a.scr != ScreenId::Library || a.lib.as_deref().is_none_or(|s| s.modal != Modal::Layout || !s.lyb.open) {
         return false;
     }
+    // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet, #526)
+    if crate::keynav::keynav_ring_arrow(a, ev) {
+        crate::keynav::keynav_key(a, ev);
+        return true;
+    }
     let mut d = RECT_EMPTY;
     let mut b = std::mem::take(&mut lib(a).lyb);
     let r = layoutbuild_key(&mut b, a, ev.value as u32, ev.key_mods, &mut d);
@@ -18604,6 +18609,9 @@ pub fn library_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         Modal::Display => return sheet(&s.dm.hits, s.dm.page as u32, RECT_EMPTY),
         Modal::Music => return sheet(&s.mb.hits, 0, s.mb.rect),
         Modal::Wifi => return wifi_focus_front(s),
+        // (Custom layout and New planner: their own controls, the builder's preview regions among them, #526)
+        Modal::Layout => return layoutbuild_focus_front(&s.lyb, ScreenId::Library, Modal::Layout as u32, pad, layout_focus_follow),
+        Modal::Planner => return plannersheet_focus_front(&s.pls, a, ScreenId::Library, Modal::Planner as u32),
         Modal::Buttons if s.learn_row >= 0 => return FocusFront::of(FrontKind::Off),
         _ => {}
     }
@@ -18696,6 +18704,20 @@ fn wifi_scroll_for(row: i32, dir: i32, scroll: i32, max: i32, list_h: i32, rh: i
     let (lo, hi) = (top + rh + m - list_h, top - m);
     let want = if lo <= hi { scroll.clamp(lo, hi) } else { top - (list_h - rh) / 2 };
     want.clamp(0, max.max(0))
+}
+
+/// The Custom layout sheet's preview: the region the ring goes onto is selected (layoutbuild_focus_front).
+fn layout_focus_follow(a: &mut App, h: &Hit) {
+    if a.scr != ScreenId::Library || lib(a).modal != Modal::Layout {
+        return;
+    }
+    let mut d = RECT_EMPTY;
+    let mut b = std::mem::take(&mut lib(a).lyb);
+    let r = layoutbuild_focus_select(&mut b, a, h, &mut d);
+    lib(a).lyb = b;
+    if r != LytBuildResult::None {
+        layout_result(a, r, d);
+    }
 }
 
 /// Exit Grimoire?'s highlight follows the focus ring, so Enter answers what the ring is on (keynav.rs).

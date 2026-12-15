@@ -1142,9 +1142,12 @@ pub(crate) fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> b
         return false;
     }
     if a.scr == ScreenId::Grimacs {
-        // (Grimacs: Back leaves it, as its Esc does; no other shortcut acts over it)
+        // (Grimacs: Back leaves it, as its Esc does, once which-key's sheet or the minibuffer is gone (a controller's B
+        // closes them first, issue #526); no other shortcut acts over it)
         if action == SHORTCUT_BACK {
-            crate::grimacs::grimacs_back(a);
+            if !crate::grimacs::grimacs_overlay_back(a) {
+                crate::grimacs::grimacs_back(a);
+            }
             return true;
         }
         return false;

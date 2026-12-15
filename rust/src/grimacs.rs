@@ -1689,6 +1689,168 @@ pub fn grimacs_keyboard_area(a: &App) -> Option<Rect> {
     }
 }
 
+// ---- the keys and a controller (issue #526) ----
+
+/// The focus ring's own targets on Grimacs's body (keynav.rs): a link (arg its start), a task box (arg its paragraph's
+/// start), a dread entry (arg its index).
+const H_FOCUS_LINK: i32 = 0x4731;
+const H_FOCUS_BOX: i32 = 0x4732;
+const H_FOCUS_DREAD: i32 = 0x4733;
+/// The surface codes of focus_key's sheet: the buffer, which-key's sheet, the minibuffer, the composer's keyboard.
+const FOCUS_BUFFER: u32 = 0;
+const FOCUS_WK: u32 = 1;
+const FOCUS_MINI: u32 = 2;
+const FOCUS_COMPOSER: u32 = 3;
+
+/// dread's entries on screen: each entry's first row and its index (line 0 is the folder's).
+fn dread_rows(b: &Buffer) -> Vec<(Rect, usize)> {
+    let Some(d) = b.dread.as_deref() else { return Vec::new() };
+    let (first, n) = textview_shown(&b.doc);
+    let text = b.doc.buf.text();
+    let mut out: Vec<(Rect, usize)> = Vec::new();
+    for k in first..first + n {
+        let Some(line) = textview_line(&b.doc, k) else { break };
+        let Some(row) = line.row else { continue };
+        let at = text.get(..line.start).map_or(0, |t| t.matches('\n').count());
+        if at == 0 || at > d.entries.len() || out.last().is_some_and(|l| l.1 == at - 1) {
+            continue;
+        }
+        out.push((row, at - 1));
+    }
+    out
+}
+
+/// Grimacs for the keys and a controller (keynav.rs, issue #526). A keyboard's keys are Grimacs's own (grimacs_key):
+/// Text. For a controller's, a menu: with which-key's sheet or the minibuffer up, their rows and the chips (what a
+/// finger can tap then), the minibuffer's on-screen keyboard's keys too, the ring starting on the row selected; with
+/// the composer's keyboard up, its keys, the header and the chips; else the header, the chips and the buffer's own
+/// rows: the dashboard's items, dread's entries, a note's links and task boxes, Down past the last row shown and Up
+/// past the first scrolling the buffer.
+pub fn grimacs_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    let Some(s) = a.gm.as_deref().filter(|s| s.open && a.scr == ScreenId::Grimacs) else { return FocusFront::of(FrontKind::Off) };
+    if !pad {
+        return FocusFront::of(FrontKind::Text);
+    }
+    let Some(b) = s.bufs.get(s.cur) else { return FocusFront::of(FrontKind::Off) };
+    let overlay = s.mini.open || s.wk.is_some();
+    let kb = if s.mini.open { Some(&s.mini.kb).filter(|k| s.mini.touch && k.open) } else { Some(&s.kb).filter(|k| k.open) };
+    let sheet = if s.wk.is_some() {
+        FOCUS_WK
+    } else if s.mini.open {
+        FOCUS_MINI
+    } else if kb.is_some() {
+        FOCUS_COMPOSER
+    } else {
+        FOCUS_BUFFER
+    };
+    let mut hits = HitList::default();
+    if let Some(kb) = kb {
+        for (r, code) in keyboard_key_targets(kb) {
+            hits_add(&mut hits, r, KB_FOCUS_ID, code as i32);
+        }
+        if !s.mini.open {
+            hits_mark(&mut hits, 0, HitRole::Primary);
+        }
+    }
+    for h in &s.hits.h {
+        if overlay && !matches!(h.id, H_MINI | H_WK | H_CHIP) {
+            continue;
+        }
+        // (the chips which-key's sheet covers: its rows are the keys then, B its C-g)
+        if h.id == H_CHIP && s.wk.as_ref().is_some_and(|w| !rect_is_empty(rect_intersect(h.r, w.area))) {
+            continue;
+        }
+        let role = match h.id {
+            H_BACK => HitRole::Back,
+            H_MINI if h.arg as usize == s.mini.sel => HitRole::Current,
+            H_DASH if h.arg as usize == s.dash_sel.unwrap_or(0) => HitRole::Primary,
+            _ => HitRole::Button,
+        };
+        hits_add_as(&mut hits, h.r, h.id, h.arg, role);
+    }
+    let mut scroll = false;
+    if sheet == FOCUS_BUFFER && b.kind != Kind::Dashboard {
+        if b.kind == Kind::Dread {
+            let sel = b.dread.as_deref().map_or(0, |d| d.sel);
+            for (r, i) in dread_rows(b) {
+                hits_add_as(&mut hits, r, H_FOCUS_DREAD, i as i32, if i == sel { HitRole::Primary } else { HitRole::Button });
+            }
+        } else {
+            for (r, at) in textview_links(&b.doc) {
+                hits_add(&mut hits, r, H_FOCUS_LINK, at as i32);
+            }
+            for (r, at) in textview_boxes(&b.doc) {
+                hits_add(&mut hits, r, H_FOCUS_BOX, at as i32);
+            }
+        }
+        scroll = true;
+    }
+    let dread = scroll && b.kind == Kind::Dread;
+    let sub = if sheet == FOCUS_BUFFER { s.cur as u32 } else { 0 };
+    let name = match sheet {
+        FOCUS_WK => "grimacs.which-key",
+        FOCUS_MINI => "grimacs.minibuffer",
+        FOCUS_COMPOSER => "grimacs.keyboard",
+        _ => "grimacs",
+    };
+    let mut f = FocusFront::menu(focus_key(ScreenId::Grimacs, sheet, sub), name, &hits, RECT_EMPTY);
+    if scroll {
+        f.scroll = Some(grimacs_focus_scroll);
+    }
+    if dread {
+        f.follow = Some(grimacs_focus_follow);
+    }
+    f
+}
+
+/// dread's point follows the ring onto an entry (FocusFront.follow), so its highlight is where the ring is.
+fn grimacs_focus_follow(a: &mut App, h: &Hit) {
+    if h.id == H_FOCUS_DREAD && h.arg >= 0 && a.scr == ScreenId::Grimacs && a.gm.as_deref().is_some_and(|s| s.open) {
+        crate::dread::dread_focus_select(a, h.arg as usize);
+    }
+}
+
+/// The buffer's scroll for the ring (keynav.rs FocusFront.scroll), at the last row shown going down (`dir` 1) or the
+/// first going up (-1): dread's listing a row on (dread_focus_scroll), a note's view a screen on. True when it moved.
+fn grimacs_focus_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    if dir == 0 || a.scr != ScreenId::Grimacs || a.gm.as_deref().is_none_or(|s| !s.open || s.mini.open || s.wk.is_some()) {
+        return false;
+    }
+    match cur(a).kind {
+        Kind::Dashboard => false,
+        Kind::Dread => {
+            let k = dread_rows(cur(a)).into_iter().find(|(row, _)| row.y == r.y).map(|(_, k)| k);
+            k.is_some_and(|k| crate::dread::dread_focus_scroll(a, k, dir))
+        }
+        _ => {
+            if textview_page(&mut cur(a).doc, dir > 0, false) {
+                paint_body(a, false, false);
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
+/// Back while which-key's sheet or the minibuffer is up (a controller's B, a device's Back): it goes, as a tap outside
+/// it does, and Grimacs stays. False with neither up.
+pub fn grimacs_overlay_back(a: &mut App) -> bool {
+    if a.scr != ScreenId::Grimacs || a.gm.as_deref().is_none_or(|s| !s.open) {
+        return false;
+    }
+    if st(a).mini.open {
+        cmd::mini_finish(a, MiniEnd::Quit);
+    } else if st(a).wk.is_some() {
+        end_prefix(a);
+    } else {
+        return false;
+    }
+    sync_echo(a);
+    true
+}
+
 // ---- the runner's ----
 
 /// What the runner's `grimacs.*` checks read (docs/SIM.md, docs/GRIMACS.md section 2). -1 for any other.
@@ -2019,6 +2181,53 @@ mod tests {
             let p = grimacs_control_point(&a, &format!("dash.{n}")).unwrap();
             assert!(p.1 > f.body.y as f32 && p.1 < f.mode.y as f32, "dash.{n} {p:?}");
         }
+    }
+
+    /// Grimacs for the keys and a controller (issue #526): a keyboard's keys are Grimacs's own (Text); for a
+    /// controller, dread's entries on screen with point's where the ring starts, point following the ring (the follow
+    /// hook), the listing a row on past the last row shown with point kept on the ring's entry; with the minibuffer
+    /// up, its rows, and Back closing it before it would leave.
+    #[test]
+    fn a_controller_walks_dread_and_the_minibuffer() {
+        use crate::keynav::FrontKind;
+        let files: Vec<(String, String)> = (0..60).map(|i| (format!("n{i:02}.md"), format!("# {i}\n"))).collect();
+        let refs: Vec<(&str, &str)> = files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+        let (mut a, _r) = front("focus", &refs);
+        assert_eq!(grimacs_focus_front(&a, false).kind, FrontKind::Text);
+        let f = grimacs_focus_front(&a, true);
+        assert_eq!((f.kind, f.name), (FrontKind::Menu, "grimacs"));
+        assert!(f.hits.h.iter().any(|h| h.id == H_DASH) && f.hits.h.iter().any(|h| h.id == H_CHIP), "the dashboard's items and the chips");
+        key(&mut a, 45, C);
+        key(&mut a, 32, 0);
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "mode"), "dread");
+        assert_eq!(probe(&mut a, "dread.sel"), "n00.md");
+        let rows = |a: &App| -> Vec<(Hit, HitRole)> {
+            let f = grimacs_focus_front(a, true);
+            (0..f.hits.h.len()).filter(|&i| f.hits.h[i].id == H_FOCUS_DREAD).map(|i| (f.hits.h[i], hits_meta(&f.hits, i).role)).collect()
+        };
+        let r = rows(&a);
+        assert!(r.len() > 10 && r.len() < 61, "{}", r.len());
+        assert_eq!(r[0].0.arg, 0, "..");
+        assert_eq!(r.iter().filter(|(_, role)| *role == HitRole::Primary).map(|(h, _)| h.arg).collect::<Vec<_>>(), vec![1]);
+        let f = grimacs_focus_front(&a, true);
+        (f.follow.expect("dread's follow"))(&mut a, &r[3].0);
+        assert_eq!(probe(&mut a, "dread.sel"), "n02.md");
+        let (last, _) = *r.last().unwrap();
+        let k = last.arg as usize;
+        assert!((f.scroll.expect("the scroll"))(&mut a, last.r, 1));
+        let r2 = rows(&a);
+        assert!(r2.iter().any(|(h, _)| h.arg as usize == k) && r2.iter().any(|(h, _)| h.arg as usize == k + 1), "{k}");
+        assert_eq!(probe(&mut a, "dread.sel"), format!("n{:02}.md", k - 1));
+        key(&mut a, 45, M);
+        assert!(!probe(&mut a, "mini").is_empty());
+        let f = grimacs_focus_front(&a, true);
+        assert_eq!(f.name, "grimacs.minibuffer");
+        assert!(f.hits.h.iter().all(|h| matches!(h.id, H_MINI | H_CHIP)), "only the minibuffer's rows and the chips");
+        assert!(grimacs_overlay_back(&mut a));
+        assert_eq!(probe(&mut a, "mini"), "");
+        assert!(st(&mut a).open && a.scr == ScreenId::Grimacs);
+        assert!(!grimacs_overlay_back(&mut a));
     }
 
     /// Evil mode on the screen: M-x evil-mode (kept in grimacs.ini), the state on the mode line and its chips (SPC

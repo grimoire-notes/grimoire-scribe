@@ -174,6 +174,21 @@ notebook. Left and Right at the toolbar's edge still turn pages. A key the schem
 
 In a notebook the tool picker, the paper sheet and its sheets, Widgets, Stickers, Quick sizes, the Links bar, Link to... and a link's card take the ring as the Library's sheets do (a slider takes Left and Right). In the Pages view the ring starts on the open page's tile; Enter taps the tile (a tap ticks it; two quick ones, a double tap, open it), the Menu key holds it (its card, whose Open opens it too), the arrows at a row's end turn the screen and PageUp and PageDown turn it too. There a controller's A is the ring's: Ctrl+Z or the bottom row's Undo undoes, and X redoes while the ring is hidden. The Graph keeps its own keys on a keyboard (the arrows pan, V switches the view); a controller, or a keyboard with the shortcuts off, walks its tabs, View, the card and the dots drawn, A on a dot selects it and A again opens its page. Go to page's results take the ring from a controller (a keyboard types), and B over an open keyboard cancels it.
 
+The Custom layout sheet (from New notebook or a notebook's Paper sheet) and the New planner sheet take the ring too. On
+the layout sheet the ring starts on the selected region of the preview, and the region the ring goes onto is
+selected, so the arrows walk the regions and go on to the inspector, the verbs and the bar at the preview's edge;
+the sheet's edges are walls, so no arrow turns a page or the Library's screen under it. With the ring hidden the
+preview keeps its own arrows (the nearest region), Shift+arrows still move a divider, and Esc, Ctrl+Z and Delete do
+what they did; Tab shows the ring. A question starts on Keep editing (Keep it), Use layout's on This page and Save...'s
+on Save, a Discard or Delete never; a chooser (Start from..., the Holds panel, Background, a paper) starts on what
+is chosen. On New planner the ring starts on
+Create planner; a kind's list of layouts starts on the one the kind has, and Down past a screen's last row turns to
+the next. Grimacs keeps a keyboard's keys (they are Emacs's); a controller walks the header, the start screen's
+items, the echo row's chips, dread's entries (point follows the ring) and a note's links and task boxes, Down past
+the last row shown scrolling the buffer. A on a chip shows which-key's sheet, whose rows take the ring; the
+minibuffer's rows and its on-screen keyboard do too, Start its Done. B closes which-key's sheet or the minibuffer
+first, then leaves Grimacs as Esc does.
+
 The starter map binds `key.Tab=menus`, `pad.315=menus` (Start, which turned the page; the d-pad's Right still
 does) and `pad.316=home`. A map with lines that binds the Mode button to nothing gets `home` for it in memory,
 as an old file gets the d-pad. The 2.4 starter, unedited, becomes this one at the next start.

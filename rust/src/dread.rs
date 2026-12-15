@@ -879,6 +879,57 @@ pub(crate) fn dread_tap(a: &mut App, x: f32, y: f32, open: bool) {
     }
 }
 
+/// The focus ring went onto entry `k` (from 0; issue #526, grimacs_focus_front): point on it, as a finger's tap
+/// puts it, so dread's own highlight is where the ring is.
+pub(crate) fn dread_focus_select(a: &mut App, k: usize) {
+    let Some(d) = here(a) else { return };
+    if k >= d.entries.len() || d.sel == k {
+        return;
+    }
+    d.sel = k;
+    put_point(a);
+    g::after(a, Did::Moved);
+}
+
+/// The focus ring on entry `k` and a controller's arrow past the listing's last row shown (`dir` 1) or its first
+/// (-1), issue #526: the listing brings the next entry that way into view, point staying on entry `k` while it is
+/// still shown, so the ring and point stay together and the next arrow goes on to the entry just shown. True when
+/// the listing moved.
+pub(crate) fn dread_focus_scroll(a: &mut App, k: usize, dir: i32) -> bool {
+    let Some(d) = here(a) else { return false };
+    let n = d.entries.len();
+    let to = k as i64 + dir.signum() as i64;
+    if dir == 0 || to < 0 || to as usize >= n {
+        return false;
+    }
+    let before = crate::textview::textview_shown(&cur(a).doc).0;
+    if let Some(d) = here(a) {
+        d.sel = to as usize;
+    }
+    put_point(a);
+    g::after(a, Did::Moved);
+    if crate::textview::textview_shown(&cur(a).doc).0 == before {
+        return false;
+    }
+    if entry_shown(cur(a), k) {
+        if let Some(d) = here(a) {
+            d.sel = k;
+        }
+        put_point(a);
+        g::after(a, Did::Moved);
+    }
+    true
+}
+
+/// Whether entry `k`'s line is on the screen.
+fn entry_shown(b: &Buffer, k: usize) -> bool {
+    let (first, n) = crate::textview::textview_shown(&b.doc);
+    let text = b.doc.buf.text();
+    (first..first + n).any(|v| {
+        crate::textview::textview_line(&b.doc, v).is_some_and(|l| l.row.is_some() && text.get(..l.start).map_or(0, |t| t.matches('\n').count()) == k + 1)
+    })
+}
+
 /// What the runner's `grimacs.dread.*` keys read: `dir` (the folder, "/" + its path), `sel` (the entry at point's
 /// name), `entries` (the names in order, marks before them, comma-separated), `count`.
 pub(crate) fn dread_probe(b: &Buffer, key: &str) -> Option<String> {

@@ -740,6 +740,33 @@ pub fn plannersheet_back(s: &mut PlannerSheet, a: &mut App, dirty: &mut Rect) ->
     PsResult::Cancel
 }
 
+/// The sheet for the keys and a controller (keynav.rs, issue #526), over the surface `screen` and `sheet`: its controls
+/// as drawn, Create planner where the ring starts and Cancel the way back; a kind's list of layouts a place of its own,
+/// starting on the layout the kind has, its pager turned by Down past its last row and Up past its first.
+pub fn plannersheet_focus_front(s: &PlannerSheet, a: &App, screen: ScreenId, sheet: u32) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    if !s.open {
+        return FocusFront::of(FrontKind::Off);
+    }
+    let mut hits = s.hits.clone();
+    hits_retain(&mut hits, |h| h.id != B_PAGE);
+    hits_mark_id(&mut hits, B_CREATE, None, HitRole::Primary);
+    hits_mark_id(&mut hits, B_CANCEL, None, HitRole::Back);
+    hits_mark_id(&mut hits, B_BACK, None, HitRole::Back);
+    let sub = match s.chooser {
+        Some(k) => {
+            if let Some(at) = s.items.iter().position(|it| it.src == s.src[k]) {
+                hits_mark_id(&mut hits, B_CHOICE, Some(at as i32), HitRole::Current);
+            }
+            let p = list_page(s, &geo(a));
+            hits_add_pager(&mut hits, &p, (B_PAGE, -1), (B_PAGE, 1));
+            1 + k as u32
+        }
+        None => 0,
+    };
+    FocusFront::menu(focus_key(screen, sheet, sub), "library.sheet", &hits, s.rect)
+}
+
 /// The plan's links, once the choices have rested PLAN_IDLE_MS after a change: the summary drawn again with them (or
 /// with why there can be no planner).
 pub fn plannersheet_tick(s: &mut PlannerSheet, a: &mut App, now: u32, dirty: &mut Rect) -> bool {
@@ -1023,6 +1050,44 @@ mod tests {
         assert_eq!(plannersheet_probe(&s, "chooser").as_deref(), Some(""));
         assert_eq!(plannersheet_back(&mut s, &mut a, &mut d), PsResult::Cancel);
         assert!(!s.open && plannersheet_probe(&s, "summary").is_none());
+        canvas_free(&mut a.screen);
+    }
+
+    // The sheet for the keys and a controller (issue #526): Create planner where the ring starts, Cancel the way back;
+    // a kind's list a place of its own (another surface key), the ring starting on the layout the kind has, its pager
+    // the d-pad's at the list's ends (PageNext and, past the first screen, PagePrev: no targets of their own).
+    #[test]
+    fn the_planner_sheet_for_the_keys() {
+        use crate::keynav::{focus_key, FrontKind};
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        i18n_set("en");
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, 1860, 2480), 0);
+        let mut s = PlannerSheet::default();
+        assert_eq!(plannersheet_focus_front(&s, &a, ScreenId::Library, 9).kind, FrontKind::Off);
+        plannersheet_open(&mut s, &mut a, 1860, 2480, false, "");
+        plannersheet_draw(&mut s, &mut a);
+        let role = |f: &crate::keynav::FocusFront, id: i32, arg: Option<i32>| {
+            (0..f.hits.h.len()).find(|&i| f.hits.h[i].id == id && arg.is_none_or(|g| f.hits.h[i].arg == g)).map(|i| hits_meta(&f.hits, i).role)
+        };
+        let f = plannersheet_focus_front(&s, &a, ScreenId::Library, 9);
+        assert_eq!((f.kind, f.name, f.key), (FrontKind::Menu, "library.sheet", focus_key(ScreenId::Library, 9, 0)));
+        assert_eq!(role(&f, B_CREATE, None), Some(HitRole::Primary));
+        assert_eq!(role(&f, B_CANCEL, None), Some(HitRole::Back));
+        let (x, y) = plannersheet_point(&s, "planner.kind.day.layout").unwrap();
+        let ev = InEvent { x, y, ..Default::default() };
+        let mut d = RECT_EMPTY;
+        plannersheet_pointer(&mut s, &mut a, 0, &ev, &mut d);
+        plannersheet_pointer(&mut s, &mut a, 2, &ev, &mut d);
+        assert_eq!(plannersheet_probe(&s, "chooser").as_deref(), Some("day"));
+        let f = plannersheet_focus_front(&s, &a, ScreenId::Library, 9);
+        assert_ne!(f.key, focus_key(ScreenId::Library, 9, 0));
+        assert_eq!(role(&f, B_CHOICE, Some(0)), Some(HitRole::Current));
+        assert_eq!(role(&f, B_CHOICE, Some(1)), Some(HitRole::Button));
+        assert_eq!(role(&f, B_BACK, None), Some(HitRole::Back));
+        assert_eq!(role(&f, B_PAGE, Some(1)), Some(HitRole::PageNext));
+        assert_eq!(role(&f, B_PAGE, Some(-1)), None, "the first screen: no screen before it");
         canvas_free(&mut a.screen);
     }
 

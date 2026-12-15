@@ -10048,6 +10048,11 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
     // Custom layout (#527): the builder's preview keys (arrows, Shift+arrows, Delete, Ctrl+Z, Escape) while it is up
     // and its own keyboard is not; a key it does nothing with goes on as before
     if ed_ref(a).open && ed_ref(a).lyb.open && layoutbuild_keyboard_area(&ed_ref(a).lyb).is_none() {
+        // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet, #526)
+        if crate::keynav::keynav_ring_arrow(a, ev) {
+            crate::keynav::keynav_key(a, ev);
+            return true;
+        }
         let mut d = RECT_EMPTY;
         let r = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_key(b, a, ev.value as u32, ev.key_mods, &mut d));
         if r != LytBuildResult::None {
@@ -13079,6 +13084,7 @@ const KF_STRIP: u32 = 21;
 const KF_KEYBOARD: u32 = 22;
 const KF_FILES: u32 = 23;
 const KF_DESTINATION: u32 = 24;
+const KF_LAYOUT: u32 = 25;
 /// The notebook's keyboards for a controller (keyboard.rs keyboard_focus_front's owner): each its own number, from
 /// here, so the ring keeps its place on each.
 const KB_OWNER_EDITOR: u32 = 0x10;
@@ -13205,6 +13211,10 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     if s.mb.open {
         return menu(KF_MUSIC, 0, "editor.music", &s.mb.hits, s.mb.rect);
     }
+    // (Custom layout over the page: its controls and its preview's regions, layoutbuild.rs)
+    if s.lyb.open {
+        return layoutbuild_focus_front(&s.lyb, ScreenId::Editor, KF_LAYOUT, pad, layout_focus_follow);
+    }
     if s.dm.open {
         return menu(KF_DISPLAY, 0, "editor.display", &s.dm.hits, s.dm.rect);
     }
@@ -13268,6 +13278,18 @@ fn picker_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
     let r = ed_ref(a).tools_rect;
     app_invalidate(a, r, RefreshMode::Ui);
     true
+}
+
+/// The Custom layout sheet's preview: the region the ring goes onto is selected (layoutbuild_focus_front).
+fn layout_focus_follow(a: &mut App, h: &Hit) {
+    if a.scr != ScreenId::Editor || !ed_ref(a).open || !ed_ref(a).lyb.open {
+        return;
+    }
+    let mut d = RECT_EMPTY;
+    let r = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_focus_select(b, a, h, &mut d));
+    if r != LytBuildResult::None {
+        layout_result(a, r, d);
+    }
 }
 
 /// The Pages view's screens for the keys (keynav.rs FocusFront.scroll): the ring past a row's end of tiles turns
