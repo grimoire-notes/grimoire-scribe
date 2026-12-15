@@ -4,7 +4,8 @@
 //! surface in front owns exactly one such list at a time; the engine reads that list through one front function per
 //! screen module (FocusFront), moves a ring over it spatially, and acts on a target with a synthetic finger tap
 //! through app_event, the path a finger takes. The ring is an overlay drawn at present time and put back after, as
-//! the toast and the Live chip are (app.rs app_flush_in): screens never draw it.
+//! the toast and the Live chip are (app.rs app_flush_in): screens never draw it. Like the toast it is never in Live
+//! view's frame but a layer of its own, which each viewer draws from the ring's box and look (keynav_live, issue #545).
 //!
 //! The seam for the screen modules (stable: K1 and K2 of issue #526 fill their fronts without touching this file):
 //! * `pub fn xxx_focus_front(a: &App, pad: bool) -> FocusFront`, one per screen module, called by `keynav_front`
@@ -571,71 +572,101 @@ pub(crate) fn unreachable(ts: &[Target]) -> Vec<(i32, i32)> {
 /// would leave them, its bands go inside the target instead).
 pub(crate) fn ring_box(r: Rect, bounds: Rect, screen: Rect) -> Rect {
     let limit = if rect_is_empty(bounds) || !rect_overlaps(bounds, r) { screen } else { rect_intersect(bounds, screen) };
-    rect_intersect(rect_inflate(r, ring_out()), limit)
+    rect_intersect(rect_inflate(r, ring_out(RingLook::now())), limit)
+}
+
+/// What the ring's pixels on a box depend on beside the box: the theme's corners (cut in Gothic, round in Classic),
+/// its bands' widths and the controls' own radius, at the UI's scale. Live view's ring layer carries it packed in a
+/// word (live.rs live_focus_ring), so a tile viewer draws the very ring the panel shows, whatever its own process
+/// knows of the theme and the scale (keynav_ring_px).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RingLook {
+    gothic: bool,
+    /// the outer and the inner white band's width
+    w: u8,
+    /// the black band's width
+    d: u8,
+    /// the controls' corner radius (gui_radius)
+    r0: u8,
+}
+
+impl RingLook {
+    /// The look the panel's ring has now.
+    pub(crate) fn now() -> RingLook {
+        let px = |v: i32| v.clamp(0, 255) as u8;
+        RingLook { gothic: gui_gothic(), w: px(ui_px(3.0).max(1)), d: px(ui_px(6.0).max(2)), r0: px(gui_radius()) }
+    }
+    /// As one word: w, d and r0 in its low three bytes, 1 in the top one for Gothic.
+    pub(crate) fn pack(self) -> u32 {
+        self.w as u32 | (self.d as u32) << 8 | (self.r0 as u32) << 16 | (self.gothic as u32) << 24
+    }
+    pub(crate) fn unpack(v: u32) -> RingLook {
+        RingLook { gothic: (v >> 24) & 1 != 0, w: v as u8, d: (v >> 8) as u8, r0: (v >> 16) as u8 }
+    }
 }
 
 /// How far the ring stands out of its control: its three bands, so the black one clears the control's own border by
 /// the inner white band (a card's or a button's outline stays one line, the ring another).
-fn ring_out() -> i32 {
-    ring_bands().2
+fn ring_out(look: RingLook) -> i32 {
+    ring_bands(look).2
 }
-/// The ring's three bands, from outside in: white, black, white.
-fn ring_bands() -> (i32, i32, i32) {
-    let w = ui_px(3.0).max(1);
-    (w, w + ui_px(6.0).max(2), 2 * w + ui_px(6.0).max(2))
+/// The ring's three bands, from outside in: white, black, white (where each ends, in from the outer edge).
+fn ring_bands(look: RingLook) -> (i32, i32, i32) {
+    let (w, d) = ((look.w as i32).max(1), (look.d as i32).max(2));
+    (w, w + d, 2 * w + d)
 }
-fn ring_radius(b: Rect) -> i32 {
-    (gui_radius() + ring_out()).min(b.w.min(b.h) / 2).max(0)
+fn ring_radius(b: Rect, look: RingLook) -> i32 {
+    (look.r0 as i32 + ring_out(look)).min(b.w.min(b.h) / 2).max(0)
 }
 /// Gothic's cut at the ring's outer edge: a control's own (ui_frame's, gui_radius) moved out by the ring's width, so its
 /// diagonals run beside the control's at the distance its sides do.
-fn ring_cut(b: Rect) -> f32 {
-    let r0 = gui_radius() as f32;
-    (r0 + r0 / 4.0 + ring_out() as f32 * (2.0 - std::f32::consts::SQRT_2)).min(b.w.min(b.h) as f32 * 0.5).max(0.0)
+fn ring_cut(b: Rect, look: RingLook) -> f32 {
+    let r0 = look.r0 as f32;
+    (r0 + r0 / 4.0 + ring_out(look) as f32 * (2.0 - std::f32::consts::SQRT_2)).min(b.w.min(b.h) as f32 * 0.5).max(0.0)
 }
 
 /// How far into the box the ring's pixels reach from each side (its corners curve or cut in): the strips a ring-only
 /// present takes.
-fn ring_reach(b: Rect) -> i32 {
-    let (_, _, t) = ring_bands();
-    let corner = if gui_gothic() {
+fn ring_reach(b: Rect, look: RingLook) -> i32 {
+    let (_, _, t) = ring_bands(look);
+    let corner = if look.gothic {
         // (the band beside a cut, x + y from cut to cut + t * sqrt 2, is in reach where min(x, y) is)
-        ((ring_cut(b) + t as f32 * std::f32::consts::SQRT_2) * 0.5).ceil() as i32 + 1
+        ((ring_cut(b, look) + t as f32 * std::f32::consts::SQRT_2) * 0.5).ceil() as i32 + 1
     } else {
-        let r = ring_radius(b) as f32;
+        let r = ring_radius(b, look) as f32;
         let inner = (r - t as f32).max(0.0);
         (r - inner * std::f32::consts::FRAC_1_SQRT_2).ceil() as i32 + 1
     };
     t.max(corner)
 }
 
-/// The ring drawn into the canvas over box b: pure black and white, never a gray (it is presented on the fast
-/// waveform), with the theme's corners (round in Classic, cut in Gothic).
-fn draw_ring(c: &mut Canvas, b: Rect) {
-    let b = rect_intersect(b, Rect::new(0, 0, c.w, c.h));
-    if rect_is_empty(b) {
+/// The ring on a w x h box at (0, 0), drawn with look: put(x, y, v) at each pixel it covers, v 255 on its white bands
+/// and 0 on its black one; nothing anywhere else (outside its outer edge, Gothic's cut corners, inside its inner
+/// edge). Pure black and white, never a gray (it is presented on the fast waveform), with the theme's corners. Every
+/// value in the loop is a whole number or a half, so the pixels are the same wherever the box is: draw_ring puts them
+/// on the panel's screen and keynav_ring_px in Live view's layer.
+fn ring_each(w: i32, h: i32, look: RingLook, mut put: impl FnMut(i32, i32, u8)) {
+    if w <= 0 || h <= 0 {
         return;
     }
-    let (w1, w2, w3) = ring_bands();
-    let r = ring_radius(b) as f32;
-    let gothic = gui_gothic();
-    let (hw, hh) = (b.w as f32 * 0.5, b.h as f32 * 0.5);
-    let (cx, cy) = (b.x as f32 + hw, b.y as f32 + hh);
-    let k = hw + hh - ring_cut(b);
-    let reach = ring_reach(b).max(w3 + 1);
-    let stride = c.stride as usize;
-    for y in b.y..b.y + b.h {
-        let mid = y >= b.y + reach && y < b.y + b.h - reach;
-        let mut x = b.x;
-        while x < b.x + b.w {
-            if mid && x == b.x + reach && b.x + b.w - reach > x {
-                x = b.x + b.w - reach;
+    let b = Rect::new(0, 0, w, h);
+    let (w1, w2, w3) = ring_bands(look);
+    let r = ring_radius(b, look) as f32;
+    let (hw, hh) = (w as f32 * 0.5, h as f32 * 0.5);
+    let k = hw + hh - ring_cut(b, look);
+    let reach = ring_reach(b, look).max(w3 + 1);
+    for y in 0..h {
+        let mid = y >= reach && y < h - reach;
+        let mut x = 0;
+        while x < w {
+            if mid && x == reach && w - reach > x {
+                x = w - reach;
                 continue;
             }
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let (ax, ay) = ((px - cx).abs(), (py - cy).abs());
+            let (ax, ay) = ((px - hw).abs(), (py - hh).abs());
             // (how far inside the outer edge, in px)
-            let d = if gothic {
+            let d = if look.gothic {
                 -((ax - hw).max(ay - hh).max((ax + ay - k) * std::f32::consts::FRAC_1_SQRT_2))
             } else {
                 let qx = ax - (hw - r);
@@ -655,11 +686,39 @@ fn draw_ring(c: &mut Canvas, b: Rect) {
                 None
             };
             if let Some(v) = v {
-                c.px[y as usize * stride + x as usize] = v;
+                put(x, y, v);
             }
             x += 1;
         }
     }
+}
+
+/// The ring drawn into the canvas over box b (cut to the canvas), with the look the panel's ring has now.
+fn draw_ring(c: &mut Canvas, b: Rect) {
+    let b = rect_intersect(b, Rect::new(0, 0, c.w, c.h));
+    if rect_is_empty(b) {
+        return;
+    }
+    let stride = c.stride as usize;
+    let px = &mut c.px;
+    ring_each(b.w, b.h, RingLook::now(), |x, y, v| px[(b.y + y) as usize * stride + (b.x + x) as usize] = v);
+}
+
+/// Live view's ring layer (live.rs LIVE_LAYER_RING, issue #545): the ring on a w x h box with look (a RingLook packed,
+/// as live_focus_ring was told it) as gray and alpha, two bytes a pixel in rows w apart, into the first w * h * 2
+/// bytes of out, every one of them written: (v, 255) where the ring is, v its white or its black, and (0, 0)
+/// everywhere else, where a browser shows what it has under the ring. The panel's ring pixel for pixel (ring_each).
+pub fn keynav_ring_px(w: i32, h: i32, look: u32, out: &mut [u8]) {
+    let n = (w.max(0) as usize) * (h.max(0) as usize) * 2;
+    debug_assert!(out.len() >= n, "keynav_ring_px: {} bytes for {w} x {h}", out.len());
+    let Some(out) = out.get_mut(..n) else { return };
+    out.fill(0);
+    let row = w.max(0) as usize * 2;
+    ring_each(w, h, RingLook::unpack(look), |x, y, v| {
+        let k = y as usize * row + x as usize * 2;
+        out[k] = v;
+        out[k + 1] = 255;
+    });
 }
 
 // ---- the engine's state ----
@@ -709,6 +768,8 @@ pub struct KeyNav {
     /// the ring's box on the panel now, and the one this flush wants
     drawn: Rect,
     want: Rect,
+    /// Live view's ring layer was told a ring (keynav_live): it is told none once the ring goes
+    live: bool,
     /// the pixels under the ring while it is drawn into the screen for a present
     under: Canvas,
     under_at: Rect,
@@ -1321,7 +1382,7 @@ fn own_present(a: &mut App, r: Rect, m: RefreshMode) {
 /// The strips of box b the ring's pixels lie in (its sides, its corners curving in): a ring-only present takes
 /// these, so the grays inside the control are never sent on the fast waveform.
 fn ring_strips(b: Rect) -> Vec<Rect> {
-    let s = ring_reach(b);
+    let s = ring_reach(b, RingLook::now());
     if b.w <= 2 * s || b.h <= 2 * s {
         return vec![b];
     }
@@ -1404,8 +1465,9 @@ pub fn keynav_flush_own(a: &mut App) {
     }
 }
 
-/// The ring over what the screen's present carries (after Live view's copy, so it is never streamed; under the toast
-/// and the notice): true when it was drawn into the screen, to be put back after the present (keynav_uncover).
+/// The ring over what the screen's present carries (after Live view's copy, so it is never in the frame: Live view has
+/// it as a layer of its own, keynav_live; under the toast and the notice): true when it was drawn into the screen, to
+/// be put back after the present (keynav_uncover).
 pub fn keynav_cover(a: &mut App, dirty: &mut Rect) -> bool {
     let want = a.keynav.want;
     if rect_is_empty(want) || !rect_overlaps(*dirty, want) {
@@ -1420,6 +1482,29 @@ pub fn keynav_cover(a: &mut App, dirty: &mut Rect) -> bool {
 
 pub fn keynav_uncover(a: &mut App) {
     ring_put_back(a);
+}
+
+/// Live view's ring layer (live.rs LIVE_LAYER_RING; issue #545, the owner: "the new controller highlights don't show
+/// in the live view"): the ring's box on the panel after this flush (drawn) and its look, told at each flush while a
+/// ring is up or was told, so a browser shows the ring where the panel does, and none once it goes. The frame holds
+/// no pixel of it (keynav_cover draws it after Live view's copy, and its own presents push nothing): a tile viewer
+/// draws it from these words. Never while a password keyboard is up (issue #422: the ring on its keys would show
+/// what is typed; library_secret_typed): app_flush_in calls this after the ring's own presents (keynav_flush_own),
+/// on its early return (nothing else to present: a keyboard up was told by the full flush that drew it) and on a
+/// full flush only once it has told Live view whether one is (live_set_private). With no ring and none told, two
+/// loads; with Live view off, nothing. (live_focus_ring writes only a change, and tells none while the state is
+/// not awake.)
+pub fn keynav_live(a: &mut App) {
+    if rect_is_empty(a.keynav.drawn) && !a.keynav.live {
+        return;
+    }
+    if !live_on() {
+        a.keynav.live = false;
+        return;
+    }
+    let r = if crate::library::library_secret_typed(a) { RECT_EMPTY } else { a.keynav.drawn };
+    live_focus_ring(a.w, a.h, r, RingLook::now().pack());
+    a.keynav.live = !rect_is_empty(r);
 }
 
 // ---- the runner ----
@@ -1831,7 +1916,7 @@ mod tests {
         for (dpi, w, h) in [(300.0, 1404, 1872), (300.0, 1920, 2560)] {
             ui_init(dpi);
             let screen = Rect::new(0, 0, w, h);
-            let o = ring_out();
+            let o = ring_out(RingLook::now());
             // outset in the open
             assert_eq!(ring_box(Rect::new(100, 100, 200, 80), RECT_EMPTY, screen), Rect::new(100 - o, 100 - o, 200 + 2 * o, 80 + 2 * o));
             // at the screen's edge: kept on it
@@ -1859,7 +1944,7 @@ mod tests {
         assert_eq!(px(10, 10), 128);
         assert_eq!(px(200, 150), 128);
         // the bands across the top edge: white, black, white
-        let (w1, w2, _) = ring_bands();
+        let (w1, w2, _) = ring_bands(RingLook::now());
         assert_eq!(px(200, 50), 255);
         assert_eq!(px(200, 50 + w1), 0);
         assert_eq!(px(200, 50 + w2), 255);
@@ -1874,5 +1959,139 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Live view's ring layer (issue #545) is the panel's ring alone: (v, 255) exactly where draw_ring writes v over
+    /// a canvas, (0, 0) wherever it writes nothing (outside, Gothic's cut corners, inside), every byte written
+    /// whatever was there, in both themes and at any box (a corner's radius held to half a small box, wide and
+    /// screen-sized boxes).
+    #[test]
+    fn the_ring_layer_is_the_ring_alone() {
+        ui_init(300.0);
+        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+            ui_set_theme(theme);
+            for (w, h) in [(40, 30), (200, 80), (400, 300), (1404, 200), (1404, 1872)] {
+                let (ox, oy) = (13, 7);
+                let mut c = Canvas::default();
+                assert_eq!(canvas_init(&mut c, w + 2 * ox, h + 2 * oy), 0);
+                let full = Rect::new(0, 0, c.w, c.h);
+                canvas_fill(&mut c, full, 128);
+                draw_ring(&mut c, Rect::new(ox, oy, w, h));
+                let n = (w * h * 2) as usize;
+                // (stale bytes, as a viewer's buffer holds the last layer's: all n written, none after them)
+                let mut px = vec![7u8; n + 3];
+                keynav_ring_px(w, h, RingLook::now().pack(), &mut px);
+                assert_eq!(&px[n..], &[7, 7, 7], "{theme:?} {w}x{h}: past the layer");
+                let px = &px[..n];
+                assert!(px.iter().all(|&v| v == 0 || v == 255), "{theme:?} {w}x{h}: only 0 and 255");
+                let (mut ring, mut clear) = (0, 0);
+                for y in 0..c.h {
+                    for x in 0..c.w {
+                        let v = c.px[(y * c.stride + x) as usize];
+                        let inside = x >= ox && x < ox + w && y >= oy && y < oy + h;
+                        if !inside {
+                            assert_eq!(v, 128, "{theme:?} {w}x{h}: drawn outside the box at ({x}, {y})");
+                            continue;
+                        }
+                        let k = (((y - oy) * w + (x - ox)) * 2) as usize;
+                        if v == 128 {
+                            assert_eq!((px[k], px[k + 1]), (0, 0), "{theme:?} {w}x{h}: ({x}, {y}) clear");
+                            clear += 1;
+                        } else {
+                            assert_eq!((px[k], px[k + 1]), (v, 255), "{theme:?} {w}x{h}: ({x}, {y}) the ring's");
+                            ring += 1;
+                        }
+                    }
+                }
+                assert!(ring > 0 && clear > 0, "{theme:?} {w}x{h}: {ring} drawn, {clear} clear");
+                canvas_free(&mut c);
+            }
+        }
+        ui_set_theme(UiTheme::Gothic);
+    }
+
+    /// The look in a word: the theme's corners, the bands and the controls' radius, at the UI's scale, back as they
+    /// were.
+    #[test]
+    fn a_ring_look_packs_and_unpacks() {
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Classic);
+        let classic = RingLook::now();
+        assert_eq!((classic.gothic, classic.w, classic.d, classic.r0), (false, 3, 6, 24));
+        ui_set_theme(UiTheme::Gothic);
+        let gothic = RingLook::now();
+        assert_eq!((gothic.gothic, gothic.w, gothic.d, gothic.r0), (true, 3, 6, 16));
+        assert_eq!(gothic.pack(), 3 | 6 << 8 | 16 << 16 | 1 << 24);
+        ui_init(600.0);
+        let big = RingLook::now();
+        assert_eq!((big.gothic, big.w, big.d, big.r0), (true, 6, 12, 32));
+        for l in [classic, gothic, big] {
+            assert_eq!(RingLook::unpack(l.pack()), l);
+            assert_eq!(ring_bands(l), (l.w as i32, (l.w + l.d) as i32, (2 * l.w + l.d) as i32));
+        }
+        ui_init(300.0);
+    }
+
+    /// A viewer draws the ring with the look it was told, not with its own process's theme: a Gothic ring told, then
+    /// the theme Classic, is still Gothic's.
+    #[test]
+    fn the_ring_layer_keeps_the_look_it_was_told() {
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        let told = RingLook::now().pack();
+        let (w, h) = (300, 120);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, w, h), 0);
+        canvas_fill(&mut c, Rect::new(0, 0, w, h), 128);
+        draw_ring(&mut c, Rect::new(0, 0, w, h));
+        ui_set_theme(UiTheme::Classic);
+        let n = (w * h * 2) as usize;
+        let (mut px, mut now) = (vec![0u8; n], vec![0u8; n]);
+        keynav_ring_px(w, h, told, &mut px);
+        for (k, &v) in c.px.iter().take((w * h) as usize).enumerate() {
+            let want = if v == 128 { (0, 0) } else { (v, 255) };
+            assert_eq!((px[2 * k], px[2 * k + 1]), want, "pixel {k}");
+        }
+        keynav_ring_px(w, h, RingLook::now().pack(), &mut now);
+        assert_ne!(now, px, "Classic's round corners are not Gothic's cut ones");
+        ui_set_theme(UiTheme::Gothic);
+        canvas_free(&mut c);
+    }
+
+    /// keynav_live tells Live view's ring layer the ring's box on the panel and its look, and none once it goes:
+    /// nothing while Live view is off, and nothing for a screen of another size than the frame's (a turn not told
+    /// yet).
+    #[test]
+    fn keynav_live_tells_the_ring_and_takes_it_away() {
+        ui_init(300.0);
+        let mut a = App::default();
+        a.w = 400;
+        a.h = 300;
+        crate::live::live_stop();
+        a.keynav.drawn = Rect::new(10, 20, 100, 50);
+        keynav_live(&mut a);
+        assert!(!a.keynav.live, "Live view off: nothing told");
+        assert_eq!(live_start(400, 300), 0);
+        keynav_live(&mut a);
+        assert!(a.keynav.live);
+        let (r, px) = live_layer_now(LIVE_LAYER_RING);
+        assert_eq!(r, a.keynav.drawn);
+        let mut want = vec![0u8; (r.w * r.h * 2) as usize];
+        keynav_ring_px(r.w, r.h, RingLook::now().pack(), &mut want);
+        assert_eq!(px, want);
+        // moved, then gone
+        a.keynav.drawn = Rect::new(200, 100, 120, 60);
+        keynav_live(&mut a);
+        assert_eq!(live_layer_now(LIVE_LAYER_RING).0, a.keynav.drawn);
+        a.keynav.drawn = RECT_EMPTY;
+        keynav_live(&mut a);
+        assert!(!a.keynav.live && rect_is_empty(live_layer_now(LIVE_LAYER_RING).0));
+        // turned, the frame not yet: nothing
+        a.w = 300;
+        a.h = 400;
+        a.keynav.drawn = Rect::new(10, 20, 100, 50);
+        keynav_live(&mut a);
+        assert!(rect_is_empty(live_layer_now(LIVE_LAYER_RING).0));
+        crate::live::live_stop();
     }
 }

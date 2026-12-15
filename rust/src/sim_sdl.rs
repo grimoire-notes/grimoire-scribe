@@ -1773,10 +1773,11 @@ fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -
 }
 
 /// "live.stale.X.Y.W.H": how many pixels of that screen rect the browser's picture (live_picture_now: the
-/// frame's tiles with the toolbar's and the corner's layers over them and the toast with its alpha, every
-/// layer switched on) shows more than a unit of gray off what the simulated panel shows there, the panel's
-/// colors as drawn (Invert colors undone): 0 where a browser shows what the Kindle does (2.0.0, issue #16:
-/// the toolbar gone from the browser while the Kindle showed it beside a menu). "none" while Live view is
+/// frame's tiles with the toolbar's and the corner's layers over them, then the focus ring and the toast with
+/// their alpha, every layer switched on) shows more than a unit of gray off what the simulated panel shows
+/// there, the panel's colors as drawn (Invert colors undone): 0 where a browser shows what the Kindle does
+/// (2.0.0, issue #16: the toolbar gone from the browser while the Kindle showed it beside a menu; 2.5, issue
+/// #545: the focus ring gone from it while the Kindle showed it). "none" while Live view is
 /// off or the rect is not inside the screen. Keep the rect clear of the live chip, which the panel shows
 /// and the stream never holds, and of a refresh's dithered grays.
 fn live_stale(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> bool {
@@ -1844,6 +1845,48 @@ fn live_toast_stale(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usiz
                 let under = a.screen.px[(r.y + y) as usize * a.screen.stride as usize + (r.x + x) as usize] as i32;
                 let seen = (g * al + under * (255 - al) + 127) / 255;
                 if (seen - shown as i32).abs() > 1 {
+                    n += 1;
+                }
+            }
+        }
+        csnprintf!(out, cap, "%lld", n);
+        true
+    })
+}
+
+/// "live.ring.stale": how many pixels of Live view's focus ring layer (issue #545: live_layer_now, the ring's
+/// bands as a tile viewer draws them) where it shows (alpha above 0), the live chip left out, the browser's
+/// picture (live_picture_now: every layer, the toast over the ring) shows more than a unit of gray off what the
+/// simulated panel shows there, the panel's colors as drawn (Invert colors undone): 0 when a browser shows the
+/// ring where and as the Kindle does; "none" while the layer holds none. (The ring is pure black and white,
+/// which a fast refresh leaves as it is.)
+fn live_ring_stale(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> bool {
+    if key != b"live.ring.stale" {
+        return false;
+    }
+    let Some(a) = a else { return false };
+    let (r, px) = live_layer_now(LIVE_LAYER_RING);
+    let seen = if rect_is_empty(r) { None } else { live_picture_now(r) };
+    let Some(seen) = seen else {
+        csnprintf!(out, cap, "%s", "none");
+        return true;
+    };
+    with(|st| {
+        let ew = st.w;
+        let inside = r.x >= 0 && r.y >= 0 && r.x + r.w <= ew && r.y + r.h <= st.h;
+        if st.eink.is_empty() || a.screen.w != ew || a.screen.h != st.h || !inside {
+            return false;
+        }
+        let mut n = 0i64;
+        for y in 0..r.h {
+            for x in 0..r.w {
+                let k = (y * r.w + x) as usize;
+                if px[2 * k + 1] == 0 || rect_contains(a.chip_at, r.x + x, r.y + y) {
+                    continue;
+                }
+                let shown = st.eink[(r.y + y) as usize * ew as usize + (r.x + x) as usize];
+                let shown = if st.sim_invert { 255 - shown } else { shown };
+                if (seen[k] as i32 - shown as i32).abs() > 1 {
                     n += 1;
                 }
             }
@@ -1955,6 +1998,7 @@ fn expect_check_as(gone: bool, mut a: Option<&mut App>) {
         && !display_waves(&key, &mut got, GOT_CAP)
         && !display_desk(&key, &mut got, GOT_CAP)
         && !live_toast_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
+        && !live_ring_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !live_frame_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !live_stale(a.as_deref_mut(), &key, &mut got, GOT_CAP)
         && !power_probe(&key, &mut got, GOT_CAP)

@@ -396,12 +396,70 @@ module.exports = async function browserChecks(ok) {
         q.raw.calls = []; q.paint();
         ok('toast: a state but awake takes it away and keeps the toolbar', at(5, 30) < 0 && at(10, 30) >= 0);
         t.push(frame(5, new Uint8Array([0, 0, 255])));
-        t.push(lay(3, 0, 0, 10, 10)); t.push(batch(0, 1));
+        t.push(lay(4, 0, 0, 10, 10)); t.push(batch(0, 1));
         t.push(lay(2, 5, 30, 60, 10)); t.push(batch(0, 1));
         for (let i = 0; i < 5; i++) await turn();
         q.raw.calls = []; q.paint();
         ok('layers: an id the page does not know is left out, and the next batch draws as before',
             at(0, 0) < 0 && at(5, 30) >= 0);
+    }
+    // The focus ring of the keys and a controller (layer 3; issue #545): drawn after the toolbar and before the
+    // toast, though the stream sends it last (over the toolbar where they meet, under the toast, as on the
+    // Kindle); no switch of its own (the toolbar switched off, the ring still shows); moved, drawn at its new
+    // place and its old one made again; gone with w = 0; taken away with the toast by any state but awake, the
+    // toolbar kept, and not back with awake until the stream sends it; and a hello takes it away.
+    {
+        const q = page();
+        await turn();
+        const t = q.readers['/live/stream'];
+        t.push(hello(1));
+        const lay = (id, x, y, w, h) => {
+            const b = new Uint8Array(w ? 14 : 10), d = new DataView(b.buffer);
+            b[0] = id; [x, y, w, h].forEach((v, k) => d.setUint16(2 + k * 2, v, true));
+            return frame(9, b);
+        };
+        const tb = {close() {}};
+        q.decode(tb);  // (every layer's picture is this one: they are told apart by where they are drawn)
+        t.push(lay(0, 10, 20, 30, 40)); t.push(lay(2, 5, 70, 80, 10)); t.push(lay(3, 30, 50, 40, 30)); t.push(batch(0, 1));
+        for (let i = 0; i < 5; i++) await turn();
+        q.raw.calls = []; q.paint();
+        const at = (x, y) => q.raw.calls.findIndex(c => c[0] === 'drawImage' && c[1] === tb && c[6] === x && c[7] === y);
+        const page_at = (x, y) => q.raw.calls.some(c => c[0] === 'drawImage' && c[1] !== tb && c[6] === x && c[7] === y);
+        ok('ring: drawn after the toolbar and before the toast, as on the Kindle', at(10, 20) >= 0 &&
+            at(30, 50) > at(10, 20) && at(5, 70) > at(30, 50));
+        const toolbar = q.elements.find(e => e.textContent === 'toolbar');
+        q.raw.calls = []; toolbar.click(); q.paint();  // (the toolbar's rect made again: the ring's part of it from 30, 50)
+        ok('ring: the toolbar switched off, the ring still shows', at(10, 20) < 0 && at(30, 50) >= 0);
+        toolbar.click(); q.paint();
+        t.push(lay(3, 60, 0, 20, 15)); t.push(batch(0, 1));
+        for (let i = 0; i < 5; i++) await turn();
+        q.raw.calls = []; q.paint();  // (the old place and the new: the toolbar's part from 30, 20, the toast's from 30, 70)
+        ok('ring: moved, drawn at its new place, its old one made again from the page, the toolbar and the toast',
+            at(60, 0) >= 0 && at(30, 50) < 0 && page_at(30, 0) && at(30, 20) >= 0 && at(30, 70) >= 0);
+        t.push(lay(3, 0, 0, 0, 0)); t.push(batch(0, 1));
+        for (let i = 0; i < 5; i++) await turn();
+        q.raw.calls = []; q.paint();
+        ok('ring: gone with w = 0, its place made again from the page', at(60, 0) < 0 && page_at(60, 0));
+        t.push(lay(3, 30, 50, 40, 30)); t.push(batch(0, 1));
+        for (let i = 0; i < 5; i++) await turn();
+        q.paint();
+        t.push(frame(5, new Uint8Array([2, 0, 255])));
+        for (let i = 0; i < 5; i++) await turn();
+        q.raw.calls = []; q.paint();  // (the ring's and the toast's places: the toolbar's part from 10, 50)
+        ok('ring: a state but awake takes it and the toast away and keeps the toolbar', at(30, 50) < 0 && at(5, 70) < 0 &&
+            at(10, 50) >= 0);
+        t.push(frame(5, new Uint8Array([0, 0, 255])));
+        for (let i = 0; i < 5; i++) await turn();
+        q.raw.calls = []; toolbar.click(); toolbar.click(); q.paint();
+        ok('ring: awake again, none until the stream sends it', at(30, 50) < 0);
+        t.push(lay(3, 30, 50, 40, 30)); t.push(batch(0, 1));
+        for (let i = 0; i < 5; i++) await turn();
+        q.raw.calls = []; q.paint();
+        ok('ring: sent again, drawn again', at(30, 50) >= 0);
+        t.push(hello(1));
+        for (let i = 0; i < 5; i++) await turn();
+        q.raw.calls = []; q.paint();
+        ok('ring: a hello takes it away', at(30, 50) < 0);
     }
     const select = p.elements.find(e => e.tag === 'select'), picker = p.elements.find(e => e.type === 'color');
     ok('dot: the size small and the first color by default, settable without storage', select.value === 'small' &&

@@ -4268,3 +4268,35 @@ is a result.
    up) return to Grimacs?
 8. **A changed file**: with a buffer edited and not saved, the Kindle put to sleep and the note replaced over USB,
    does Grimacs ask on waking, and are the edits in `#name#` beside the note whatever the answer?
+
+## 2.5, the focus ring in Live view (issue #545): device checks
+
+The owner: "the new controller highlights don't show in the live view". The focus ring of the keys and a
+controller (issue #526) is a fourth layer of Live view's stream, drawn over the page, the toolbar and the clock
+corner and under the toast, with no setting: the stream carries only its box and its look, and each viewer draws
+its pixels with the panel's own function. The automated checks: `rust/tests/test_live.rs` (the layer's rect and
+its pixels, the panel's ring; moved, another look, cut to the screen, gone; nothing while pairing, paused or
+asleep; after a hello; a turn; the layer is its words alone; the browser's picture draws it over the panel and
+under the toast), keynav.rs's unit tests (the layer is the panel's ring alone in both themes and at any size; its
+look packs and unpacks; a viewer keeps the look it was told; `keynav_live` tells it and takes it away),
+`tests/scenarios/keynav_live_ring.qs` (in the simulator: on the Library's cards, moved, hidden by a tap, on a
+notebook's toolbar, sideways, asleep, the pairing card; the browser's picture against the simulated panel),
+`tests/scenarios/live_3_password_over_notebook.qs` (a password keyboard over a notebook pauses Live view, and the
+ring on its keys is never sent) and `tests/live_browser_check.js` (the page draws it between the toolbar and the
+toast, with the toolbar switched off, moved, gone, dropped with any state but awake, cleared by a hello).
+What only the Scribe and a real browser can show:
+
+1. **The Library.** Pair a browser. Connect a controller (or a keyboard) and press the d-pad (an arrow): the ring
+   shows on the first card on the Kindle and in the browser, in the same place with the same look (white, black,
+   white; round corners in Classic, cut ones in Gothic). Move it a few times: it moves in both, and nothing of it
+   stays behind in the browser.
+2. **A tap.** Tap a control: the ring goes from both. Press the d-pad again: it comes back in both.
+3. **A notebook.** Open a notebook with A and press Start: the ring is on the toolbar in both. The ring has no
+   switch: with the browser's Show toolbar off it still shows, over the page where the Kindle's toolbar is.
+4. **Sideways.** Turn the Kindle with the ring up: the browser shows it in its sideways place.
+5. **A toast.** Make a toast while the ring is under it (Nothing to select., from the lasso on empty paper): the
+   toast covers the ring in both.
+6. **Asleep and the pairing card.** Press the power button with the ring up: it leaves the browser's picture at
+   once. Open Library > Share > Live view (the card): no ring in the browser while the card shows.
+7. **A password.** Settings > Wi-Fi, a network that asks for a password, the controller walking the keyboard's
+   keys: the browser says it is paused and shows no ring. The same from a notebook (Settings from its toolbar).

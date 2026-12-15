@@ -1,8 +1,9 @@
 //! live.h: Live view, a computer's browser watching what Grimoire shows (docs/DESIGN.md, Live view).
 //!
 //! While it is on, every rect the main loop presents is copied from App.screen into a shared frame
-//! (one memcpy of a rect it presents anyway; the toast and the live chip are never in it: the toast
-//! comes as a layer, below, and the chip not at all) and its 64 px tiles are marked. A browser that
+//! (one memcpy of a rect it presents anyway; the toast, the focus ring and the live chip are never in
+//! it: the toast and the ring come as layers, below, and the chip not at all) and its 64 px tiles are
+//! marked. A browser that
 //! has paired (pair.h) gets a viewer child of its own, forked by the share server: it sends the
 //! tiles that changed as gray PNGs over one long HTTP response (GET /live/stream), at most about 30
 //! batches a second, and never holds up the pen: a slow browser only makes the marks pile up, and
@@ -53,6 +54,17 @@
 //! (live_resize), and so does the state leaving LIVE_AWAKE (live_set_state): a toast told while the
 //! state is not LIVE_AWAKE is told as none, so one drawn over the pairing card never reaches a
 //! browser afterwards. The Kindle's own screen is unchanged.
+//!
+//! The focus ring of the keys and a controller (keynav.rs; issue #545, the owner: "the new
+//! controller highlights don't show in the live view") is a fourth layer, drawn over the panel and
+//! the corner and under the toast, as on the panel, and always shown. It is an overlay never in the
+//! frame either, and its own presents (where it moves or goes) push nothing, so the frame holds only
+//! its words: its box and its look (live_focus_ring, told at each flush while a ring is up: two loads
+//! a flush while none is, nothing while Live view is off). Each tile viewer draws the layer's pixels
+//! from them with the function the panel's ring is drawn with (keynav_ring_px): pure white and black
+//! on its bands, clear everywhere else. It is told as none while the state is not LIVE_AWAKE, as the
+//! toast is, and never while a password keyboard is up (keynav_live, after app_flush_in has told
+//! live_set_private).
 //!
 //! Two epochs. The screen's moves on at a start and a turn, the only times the tiles start again
 //! from white. The ink epoch moves on whenever ink drawn before can no longer join what comes (a
@@ -111,15 +123,18 @@
 //!                the panel (no ink over it). The quick ink is round: nibs, grain, smoothing, tilt and
 //!                the paper white ink brings back come with the tiles.
 //!   9 layer      u8 LIVE_LAYER_PANEL (the editor's panel), LIVE_LAYER_STATUS (the clock and battery
-//!                corner) or LIVE_LAYER_TOAST (the toast), u8 0, u16 x, y, w, h, then the PNG of that
-//!                rect (/live/stream only); w = 0 and no PNG when the layer is not on the screen. In
-//!                the batch it changed in, and again after every hello. The tiles under it hold what
-//!                is under it. The panel's and the corner's PNGs are gray; the toast's is gray and
-//!                alpha (live_layer_bpp), opaque on the toast and clear outside its round or pointed
-//!                ends, which the browser draws over what it shows there. The browser draws the
-//!                layers in the order of their ids, the toast over the others, and leaves out an id
-//!                it does not know: a page from before the toast layer shows no toast and nothing
-//!                else changes, so the version stays 3.
+//!                corner), LIVE_LAYER_TOAST (the toast) or LIVE_LAYER_RING (the focus ring), u8 0,
+//!                u16 x, y, w, h, then the PNG of that rect (/live/stream only); w = 0 and no PNG when
+//!                the layer is not on the screen. In the batch it changed in, and again after every
+//!                hello. The tiles under it hold what is under it. The panel's and the corner's PNGs
+//!                are gray; the toast's and the ring's are gray and alpha (live_layer_bpp, color type
+//!                4): the toast's opaque on the toast and clear outside its round or pointed ends, the
+//!                ring's (255, 255) on its white bands, (0, 255) on its black one and (0, 0)
+//!                everywhere else (outside it, Gothic's cut corners, inside it), each drawn over what
+//!                the browser shows there. The browser draws the layers in LIVE_LAYER_ORDER: the
+//!                panel, the corner, the ring, the toast over them all; and leaves out an id it does
+//!                not know: a page from before the toast layer shows no toast, one from before the
+//!                ring layer no ring, and nothing else changes, so the version stays 3.
 
 use crate::prelude::*;
 use std::cell::RefCell;
@@ -161,19 +176,36 @@ pub const LIVE_STYLE: i32 = 8;
 pub const LIVE_LAYER: i32 = 9;
 /// the streams' version, in each hello
 pub const LIVE_VERSION: u32 = 3;
-/// the layers (frame 9): the editor's panel, the clock and battery corner, and the toast
-pub const LIVE_LAYERS: usize = 3;
+/// the layers (frame 9): the editor's panel, the clock and battery corner, the toast, and the focus ring
+pub const LIVE_LAYERS: usize = 4;
 pub const LIVE_LAYER_PANEL: usize = 0;
 pub const LIVE_LAYER_STATUS: usize = 1;
-/// the last layer: its buffer is the toast's size at most, not the screen's (live_start)
+/// its buffer is the toast's size at most, not the screen's, and the last in the frame (live_start)
 pub const LIVE_LAYER_TOAST: usize = 2;
-const _: () = assert!(LIVE_LAYER_TOAST == LIVE_LAYERS - 1, "the toast's buffer is the last in the frame");
+/// the focus ring of the keys and a controller (keynav.rs, issue #545): only its words are in the frame (its rect
+/// and its look, live_focus_ring), no buffer; each tile viewer draws its pixels (keynav_ring_px)
+pub const LIVE_LAYER_RING: usize = 3;
+/// The order the layers are drawn in over the page, by the browser and by live_picture_now: the ring over the
+/// panel and the corner and under the toast, as the panel shows them (app.rs app_flush_in).
+pub const LIVE_LAYER_ORDER: [usize; LIVE_LAYERS] =
+    [LIVE_LAYER_PANEL, LIVE_LAYER_STATUS, LIVE_LAYER_RING, LIVE_LAYER_TOAST];
+/// The layers with a gray buffer of w * h bytes in the frame, after the pixels: the panel's and the corner's. The
+/// toast's buffer comes after them, the last in the frame; the ring has none.
+const LIVE_GRAY_LAYERS: usize = 2;
+const _: () = assert!(
+    LIVE_LAYER_PANEL < LIVE_GRAY_LAYERS
+        && LIVE_LAYER_STATUS < LIVE_GRAY_LAYERS
+        && LIVE_LAYER_TOAST == LIVE_GRAY_LAYERS
+        && LIVE_LAYER_RING > LIVE_LAYER_TOAST,
+    "the frame's buffers: the pixels, the gray layers', then the toast's, the last; the ring has none"
+);
 
 /// Bytes a pixel of layer i holds, and its PNG's channels: gray for the panel and the corner; gray and
 /// alpha for the toast (live_layer_drawn), whose round or pointed ends let through what the browser
-/// shows under them, so its look never depends on the other layers' switches.
+/// shows under them, so its look never depends on the other layers' switches, and for the ring, clear
+/// outside its bands (keynav_ring_px).
 pub const fn live_layer_bpp(i: usize) -> usize {
-    if i == LIVE_LAYER_TOAST {
+    if i == LIVE_LAYER_TOAST || i == LIVE_LAYER_RING {
         2
     } else {
         1
@@ -231,7 +263,8 @@ const _: () = assert!(cfg!(target_has_atomic = "32"), "the tile marks must work 
 // w * h bytes (the same in either orientation), rows w apart, right after this header (the C's
 // flexible array member), then a buffer of as many bytes for the panel's layer and for the
 // corner's, and last the toast's, of toast_cap bytes (frame_layout: a toast is far smaller than the
-// screen and its buffer is too). Each tile viewer slot has marks of its own: a viewer takes its
+// screen and its buffer is too); the ring's layer is its words alone, with no buffer (live_focus_ring:
+// each tile viewer draws it). Each tile viewer slot has marks of its own: a viewer takes its
 // marks as it sends, which must leave the other's. pen is live_pen_word's. ack_* is
 // live_presented's watermark, written between two steps of ack_version (odd while it changes) so a
 // viewer reads it whole. woken: a slot's wake byte is on its way (wake): the child clears it once
@@ -339,11 +372,12 @@ struct Frame {
 /// buffers), the toast's buffer (as many rows of the longer side as the tallest toast,
 /// ui_toast_max_h, and never more than w * h pixels, at live_layer_bpp's two bytes a pixel, gray and
 /// alpha; at most 2648 x 220 x 2 bytes, about 1.2 MB, where a gray buffer like the others would be
-/// 4.6 to 5.3 MB) and the mapping's whole size.
+/// 4.6 to 5.3 MB) and the mapping's whole size. (The ring's layer has no buffer: its words are in
+/// Shared.)
 fn frame_layout(w: i32, h: i32) -> (usize, usize, usize) {
     let px_len = (w as usize) * (h as usize);
     let toast_cap = ((w.max(h) as usize) * (ui_toast_max_h().max(1) as usize)).min(px_len) * live_layer_bpp(LIVE_LAYER_TOAST);
-    (px_len, toast_cap, SHARED_SIZE + px_len * LIVE_LAYERS + toast_cap)
+    (px_len, toast_cap, SHARED_SIZE + px_len * (1 + LIVE_GRAY_LAYERS) + toast_cap)
 }
 
 impl Frame {
@@ -364,19 +398,24 @@ impl Frame {
     fn px_len(&self) -> usize {
         self.px_len
     }
-    /// How many bytes layer i's buffer holds: px_len, or the toast's toast_cap (live_layer_bpp's bytes
-    /// a pixel).
+    /// How many bytes layer i's buffer holds: px_len, the toast's toast_cap (live_layer_bpp's bytes
+    /// a pixel), or none for the ring, whose words are all the frame holds of it.
     fn layer_cap(&self, i: usize) -> usize {
-        if i == LIVE_LAYER_TOAST {
+        if i == LIVE_LAYER_RING {
+            0
+        } else if i == LIVE_LAYER_TOAST {
             self.toast_cap
         } else {
             self.px_len
         }
     }
     /// The first byte of layer i's buffer (layer_cap(i) bytes), read and written in short copies as px.
+    /// Never the ring's, which has none.
     fn layer_px(&self, i: usize) -> *mut u8 {
-        // SAFETY: the mapping holds px_len bytes of pixels, then px_len for each layer before the
-        // toast's (the last: LIVE_LAYER_TOAST == LIVE_LAYERS - 1), then toast_cap (frame_layout).
+        debug_assert!(i != LIVE_LAYER_RING && i < LIVE_LAYERS, "layer {i} has no buffer");
+        // SAFETY: the mapping holds px_len bytes of pixels, then px_len for each gray layer before the
+        // toast's (LIVE_LAYER_TOAST == LIVE_GRAY_LAYERS), then toast_cap (frame_layout); the callers
+        // never ask for the ring's (layer_cap 0: nothing is read or written through it).
         unsafe { self.px().add(self.px_len * (1 + i)) }
     }
 }
@@ -790,8 +829,8 @@ pub fn live_reset() {
 }
 
 /// LIVE_AWAKE, LIVE_ASLEEP or LIVE_PAIRING (the pairing card is up: nothing is sent while it is).
-/// Any but LIVE_AWAKE takes the pen and the toast away. While a secret is typed (live_set_private), LIVE_AWAKE is
-/// told as LIVE_PRIVATE.
+/// Any but LIVE_AWAKE takes the pen, the toast and the focus ring away. While a secret is typed (live_set_private),
+/// LIVE_AWAKE is told as LIVE_PRIVATE.
 pub fn live_set_state(state: i32) {
     BASE_STATE.store(state, Relaxed);
     publish_state(if state == LIVE_AWAKE && PRIVATE.load(Relaxed) { LIVE_PRIVATE } else { state });
@@ -829,11 +868,14 @@ fn publish_state(state: i32) {
     }
     if state != LIVE_AWAKE {
         sh.pen.store(0, SeqCst); // (the browsers take it away with the state)
-        // The toast too (the browsers drop theirs with the state): the sleep screen has none, and one
-        // over the pairing card is never kept for afterwards (live_layer tells none meanwhile).
-        let mut was = [0u8; 20];
-        if sh.layers[LIVE_LAYER_TOAST].read(&mut was).is_none() || get32(&was[8..]) != 0 {
-            sh.layers[LIVE_LAYER_TOAST].write(&[0u8; 20]);
+        // The toast and the focus ring too (the browsers drop theirs with the state): the sleep screen
+        // has neither, and one over the pairing card or a password keyboard is never kept for afterwards
+        // (live_layer and live_focus_ring tell none meanwhile).
+        for i in [LIVE_LAYER_TOAST, LIVE_LAYER_RING] {
+            let mut was = [0u8; 20];
+            if sh.layers[i].read(&mut was).is_none() || get32(&was[8..]) != 0 {
+                sh.layers[i].write(&[0u8; 20]);
+            }
         }
     }
     fence(SeqCst);
@@ -1120,13 +1162,14 @@ pub fn live_set_raw_map(m: Option<&LiveRawMap>) {
 /// Layer i (LIVE_LAYER_PANEL, LIVE_LAYER_STATUS, LIVE_LAYER_TOAST) is r of screen now, or not on
 /// the screen (r empty): its pixels copied into the layer's buffer, the tile viewers woken. An empty
 /// layer told again changes nothing, and so does the same rect with the same pixels. (The toast's
-/// layer, which has alpha, takes the rect as opaque: app_flush gives it live_layer_drawn's instead.)
+/// layer, which has alpha, takes the rect as opaque: app_flush gives it live_layer_drawn's instead.
+/// The ring's has no buffer and is told by live_focus_ring alone: here it changes nothing.)
 pub fn live_layer(i: usize, screen: &Canvas, r: Rect) {
     let Some(f) = frame() else { return };
     let sh = f.sh();
     let w = sh.w.load(SeqCst) as i32;
     let h = sh.h.load(SeqCst) as i32;
-    if screen.w != w || screen.h != h || i >= LIVE_LAYERS {
+    if screen.w != w || screen.h != h || i >= LIVE_LAYERS || i == LIVE_LAYER_RING {
         return; // (a turn not told yet: live_resize comes, and the flush after it tells the layers)
     }
     let r = rect_intersect(r, Rect { x: 0, y: 0, w, h });
@@ -1153,13 +1196,14 @@ pub fn live_layer(i: usize, screen: &Canvas, r: Rect) {
 /// edge of them) it lets through as much of what is under it as the white showed through. Over the
 /// same picture the browser's composite is the Kindle's, to a unit of gray at that edge. Nothing is
 /// drawn while the layer is told as none anyway (Live view off, the state not awake, r off the
-/// screen), and without memory for the two canvases the layer is none.
+/// screen), and without memory for the two canvases the layer is none. (Not the ring's, which has
+/// alpha but no buffer: live_focus_ring tells it.)
 pub fn live_layer_drawn(i: usize, r: Rect, draw: impl Fn(&mut Canvas, Rect)) {
     let Some(f) = frame() else { return };
     let sh = f.sh();
     let w = sh.w.load(SeqCst) as i32;
     let h = sh.h.load(SeqCst) as i32;
-    if i >= LIVE_LAYERS || live_layer_bpp(i) != 2 {
+    if i >= LIVE_LAYERS || live_layer_bpp(i) != 2 || i == LIVE_LAYER_RING {
         return;
     }
     let cut = rect_intersect(r, Rect { x: 0, y: 0, w, h });
@@ -1190,6 +1234,40 @@ pub fn live_layer_drawn(i: usize, r: Rect, draw: impl Fn(&mut Canvas, Rect)) {
     });
     canvas_free(&mut black);
     canvas_free(&mut white);
+}
+
+/// The focus ring of the keys and a controller (keynav.rs, issue #545) is box r of the screen now, drawn
+/// with look (keynav's RingLook, packed), or none (r empty): Live view's ring layer. Only these words go
+/// in the frame (x, y, w, h, look: 20 bytes); each tile viewer draws the layer's pixels from them with
+/// keynav_ring_px, the function the panel's ring is drawn with. Told as none while the state is not
+/// LIVE_AWAKE (the pairing card, a password keyboard, sleep), as the toast is, and publish_state takes
+/// it away as the state leaves LIVE_AWAKE. The same words told again change nothing (a compare of
+/// five words), and a change is one Seq write and a wake of the tile viewers, which costs no call to
+/// the system while there is none. A screen of another size than the frame's (a turn not told yet:
+/// live_resize empties the layer, and the turned screen's flush tells it) changes nothing.
+pub fn live_focus_ring(screen_w: i32, screen_h: i32, r: Rect, look: u32) {
+    let Some(f) = frame() else { return };
+    let sh = f.sh();
+    let (w, h) = (sh.w.load(SeqCst) as i32, sh.h.load(SeqCst) as i32);
+    if screen_w != w || screen_h != h {
+        return;
+    }
+    let r = rect_intersect(r, Rect { x: 0, y: 0, w, h });
+    let mut words = [0u8; 20];
+    if !rect_is_empty(r) && sh.state.load(SeqCst) == LIVE_AWAKE as u32 {
+        put32(&mut words, r.x as u32);
+        put32(&mut words[4..], r.y as u32);
+        put32(&mut words[8..], r.w as u32);
+        put32(&mut words[12..], r.h as u32);
+        put32(&mut words[16..], look);
+    }
+    let layer = &sh.layers[LIVE_LAYER_RING];
+    let mut was = [0u8; 20];
+    if layer.read(&mut was).is_some() && was == words {
+        return;
+    }
+    layer.write(&words);
+    wake_tiles();
 }
 
 /// A pixel drawn over black (b) and over white (w) as one with alpha: (gray, alpha), the gray not
@@ -1262,8 +1340,9 @@ fn layer_write(f: &Frame, i: usize, r: Rect, fill: impl Fn(i32, &mut [u8])) {
 }
 
 /// Layer i as the frame holds it now (the main loop's side, for the runner's probes and the tests):
-/// its rect and its pixels (rows r.w pixels apart, live_layer_bpp(i) bytes each: the toast's gray
-/// and alpha); an empty rect and none when it is not on the screen, or Live view is off.
+/// its rect and its pixels (rows r.w pixels apart, live_layer_bpp(i) bytes each: the toast's and the
+/// ring's gray and alpha, the ring's drawn from its words as a tile viewer draws them); an empty rect
+/// and none when it is not on the screen, or Live view is off.
 pub fn live_layer_now(i: usize) -> (Rect, Vec<u8>) {
     let Some(f) = frame() else { return (RECT_EMPTY, Vec::new()) };
     let mut words = [0u8; 20];
@@ -1272,6 +1351,14 @@ pub fn live_layer_now(i: usize) -> (Rect, Vec<u8>) {
     }
     let r = Rect { x: get32(&words) as i32, y: get32(&words[4..]) as i32, w: get32(&words[8..]) as i32, h: get32(&words[12..]) as i32 };
     let n = (r.w.max(0) as usize) * (r.h.max(0) as usize) * live_layer_bpp(i);
+    if i == LIVE_LAYER_RING {
+        if n == 0 {
+            return (RECT_EMPTY, Vec::new());
+        }
+        let mut px = vec![0u8; n];
+        crate::keynav::keynav_ring_px(r.w, r.h, get32(&words[16..]), &mut px);
+        return (r, px);
+    }
     if n == 0 || n > f.layer_cap(i) {
         return (RECT_EMPTY, Vec::new());
     }
@@ -1305,9 +1392,9 @@ pub fn live_frame_differs(screen: &Canvas, skip: Rect) -> Option<i64> {
 
 /// The browser's picture of r as the frame holds it now (the main loop's side, for the runner's
 /// probes): the tiles (the page under the layers), with the panel's and the corner's layers over them
-/// and the toast's drawn over those with its alpha, as a browser with every layer switched on draws
-/// them; rows r.w pixels apart, gray. None while Live view is off, or r is not inside the frame's
-/// screen (a turn not told yet).
+/// and the focus ring's and then the toast's drawn over those with their alpha (LIVE_LAYER_ORDER), as
+/// a browser with every layer switched on draws them; rows r.w pixels apart, gray. None while Live
+/// view is off, or r is not inside the frame's screen (a turn not told yet).
 pub fn live_picture_now(r: Rect) -> Option<Vec<u8>> {
     let f = frame()?;
     let sh = f.sh();
@@ -1322,7 +1409,7 @@ pub fn live_picture_now(r: Rect) -> Option<Vec<u8>> {
         let row = unsafe { std::slice::from_raw_parts(f.px().add((r.y as usize + y) * w as usize + r.x as usize) as *const u8, r.w as usize) };
         out[y * r.w as usize..][..r.w as usize].copy_from_slice(row);
     }
-    for i in 0..LIVE_LAYERS {
+    for i in LIVE_LAYER_ORDER {
         let (l, px) = live_layer_now(i);
         let cut = rect_intersect(l, r);
         if rect_is_empty(cut) {
@@ -2639,8 +2726,8 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
                     }
                 }
                 // The layers that changed, after the tiles (the page under them first), each whole,
-                // in the order of their ids (the toast last): one being written as it is read comes
-                // at the next wake, which its write makes.
+                // in the order of their ids (the browser draws them in LIVE_LAYER_ORDER's): one being
+                // written as it is read comes at the next wake, which its write makes.
                 for i in 0..LIVE_LAYERS {
                     if !ok || sh.layers[i].version.load(SeqCst) == layer_sent[i] {
                         continue;
@@ -2649,16 +2736,34 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
                     let Some(v) = sh.layers[i].read(&mut words) else { continue };
                     let r = Rect { x: get32(&words) as i32, y: get32(&words[4..]) as i32, w: get32(&words[8..]) as i32, h: get32(&words[12..]) as i32 };
                     let n = (r.w.max(0) as usize) * (r.h.max(0) as usize) * live_layer_bpp(i);
-                    if n > f.layer_cap(i) || (n > 0 && layer_buf.try_reserve(n.saturating_sub(layer_buf.len())).is_err()) {
-                        continue;
-                    }
-                    layer_buf.resize(n.max(layer_buf.len()), 0);
-                    // SAFETY: n bytes from the start of layer i's buffer, which holds layer_cap(i) >= n;
-                    // a copy of bytes the main loop may be rewriting, checked whole by the version below.
-                    unsafe { std::ptr::copy_nonoverlapping(f.layer_px(i) as *const u8, layer_buf.as_mut_ptr(), n) };
-                    fence(SeqCst);
-                    if sh.layers[i].version.load(SeqCst) != v {
-                        continue;
+                    if i == LIVE_LAYER_RING {
+                        // Its words alone are in the frame, read whole above: its pixels drawn here, as
+                        // the panel's ring is (keynav_ring_px writes all n bytes: layer_buf holds the
+                        // last layer's). Inside the hello's screen, so never more than two bytes a pixel
+                        // of it.
+                        let inside = r.x >= 0 && r.y >= 0 && r.w >= 0 && r.h >= 0 && r.w <= w - r.x && r.h <= h - r.y;
+                        if !inside
+                            || n > 2 * f.px_len()
+                            || (n > 0 && layer_buf.try_reserve(n.saturating_sub(layer_buf.len())).is_err())
+                        {
+                            continue;
+                        }
+                        layer_buf.resize(n.max(layer_buf.len()), 0);
+                        crate::keynav::keynav_ring_px(r.w, r.h, get32(&words[16..]), &mut layer_buf[..n]);
+                    } else {
+                        if n > f.layer_cap(i)
+                            || (n > 0 && layer_buf.try_reserve(n.saturating_sub(layer_buf.len())).is_err())
+                        {
+                            continue;
+                        }
+                        layer_buf.resize(n.max(layer_buf.len()), 0);
+                        // SAFETY: n bytes from the start of layer i's buffer, which holds layer_cap(i) >= n;
+                        // a copy of bytes the main loop may be rewriting, checked whole by the version below.
+                        unsafe { std::ptr::copy_nonoverlapping(f.layer_px(i) as *const u8, layer_buf.as_mut_ptr(), n) };
+                        fence(SeqCst);
+                        if sh.layers[i].version.load(SeqCst) != v {
+                            continue;
+                        }
                     }
                     // The state again, as after a run's snapshot: nothing goes once it is not awake.
                     if sh.state.load(SeqCst) != LIVE_AWAKE as u32 || sh.epoch.load(SeqCst) != epoch {
@@ -2887,4 +2992,29 @@ pub fn live_link_viewers() -> i32 {
         let count = |r: std::ops::Range<usize>| r.filter(|&i| s.v[i].pid > 0 && s.v[i].of_link(None)).count() as i32;
         count(0..LIVE_VIEWERS).max(count(LIVE_VIEWERS..LIVE_VIEWERS * 2))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The mapping (issue #545): the pixels, the panel's and the corner's gray buffers, then the toast's, the last, and
+    // no buffer for the ring, whose words are one more Seq<5> in Shared (24 bytes).
+    #[test]
+    fn the_frame_has_no_buffer_for_the_ring() {
+        ui_init(300.0);
+        let (px_len, toast_cap, size) = frame_layout(128, 128);
+        assert_eq!(px_len, 128 * 128);
+        assert!(toast_cap > 0 && toast_cap <= 2 * px_len);
+        assert_eq!(size, SHARED_SIZE + 3 * px_len + toast_cap);
+        // (the toast's buffer ends where the mapping does)
+        assert_eq!(SHARED_SIZE + px_len * (1 + LIVE_LAYER_TOAST) + toast_cap, size);
+        let f = Frame { base: std::ptr::null_mut(), size, px_len, toast_cap };
+        assert_eq!((f.layer_cap(LIVE_LAYER_PANEL), f.layer_cap(LIVE_LAYER_STATUS)), (px_len, px_len));
+        assert_eq!((f.layer_cap(LIVE_LAYER_TOAST), f.layer_cap(LIVE_LAYER_RING)), (toast_cap, 0));
+        assert_eq!(std::mem::size_of::<Seq<5>>(), 24);
+        assert_eq!(std::mem::size_of::<[Seq<5>; LIVE_LAYERS]>(), 24 * 4);
+        assert_eq!(LIVE_LAYER_ORDER, [LIVE_LAYER_PANEL, LIVE_LAYER_STATUS, LIVE_LAYER_RING, LIVE_LAYER_TOAST]);
+        assert_eq!((live_layer_bpp(LIVE_LAYER_TOAST), live_layer_bpp(LIVE_LAYER_RING)), (2, 2));
+    }
 }

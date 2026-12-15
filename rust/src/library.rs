@@ -5607,10 +5607,16 @@ pub(crate) fn library_wifi_from_share(a: &App) -> bool {
         .is_some_and(|s| s.share_wifi_return && s.modal == Modal::Wifi)
 }
 
-/// Whether a secret is being typed: a password keyboard (the Wi-Fi sheet's) is up (Live view pauses meanwhile,
-/// issue #422).
+/// Whether a secret is being typed: a password keyboard (the Wi-Fi sheet's) is up, on the Library or on Settings
+/// over a notebook (the same front: library_settings_from_notebook), and Live view pauses meanwhile (issue #422;
+/// live_3_password_over_notebook.qs). The focus ring on its keys is never in Live view either (keynav_live).
 pub(crate) fn library_secret_typed(a: &App) -> bool {
-    a.scr == ScreenId::Library && a.lib.as_deref().is_some_and(|s| s.modal == Modal::Kb && s.kb.open && s.kb.secret)
+    a.lib.as_deref().is_some_and(|s| {
+        (a.scr == ScreenId::Library || (a.scr == ScreenId::Editor && s.settings_return_editor))
+            && s.modal == Modal::Kb
+            && s.kb.open
+            && s.kb.secret
+    })
 }
 
 /// Back from the password keyboard: the Wi-Fi page stays open, its nearby list fresh.

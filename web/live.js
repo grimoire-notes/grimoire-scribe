@@ -16,10 +16,12 @@
 // is no /live/pen; a hello or any state but awake takes it away), 7 samples (u32 ink epoch, u32
 // reset, then 20 bytes a sample, the first u32 its identity: the kernel's time of its frame in
 // microseconds), 8 ink style (64 bytes), 9 layer (u8 0 the toolbar, 1 the clock and battery
-// corner, 2 the toast; u8 0; u16 x, y, w, h; the PNG, none while it is not on the screen: drawn over
-// the page in that order, the toolbar and the corner unless switched off here, the toast always, its
-// PNG with alpha so that what shows under its round ends is what this page shows there; an id this
-// page does not know is left out). src/live.h (live.rs's head) has them byte by byte. Under node
+// corner, 2 the toast, 3 the focus ring of the keys or a controller; u8 0; u16 x, y, w, h; the PNG,
+// none while it is not on the screen: drawn over the page in the order toolbar, corner, ring, toast,
+// the toolbar and the corner unless switched off here, the ring and the toast always, their PNGs
+// with alpha so that what shows under the toast's round ends and around and inside the ring's bands
+// is what this page shows there; an id this page does not know is left out). src/live.h (live.rs's
+// head) has them byte by byte. Under node
 // (tests/live_check.js) it only exports the frame reader, the pure parts below and CodecRecorder
 // (which the check runs on a stand-in encoder); tests/live_browser_check.js runs the page itself
 // on DOM and canvas stand-ins.
@@ -1113,13 +1115,17 @@
     let penEpoch = 0, tileInk = 0, fastConnected = false, paintSamples = [], debug = false, monitor = false;
     let batchAck = 0, batchAckMs = 0, batchInk = 0, paintedAck = 0, paintedAckMs = 0, paintedInk = 0, layer = null;
     let tileHellos = 0, helloWaiters = [], penW = 0, penH = 0;
-    // The layers (frame 9) as the stream has them: [{x, y, w, h, bmp}] (w 0: not on the screen), drawn
-    // in this order, and whether each shows here (layerOn: the toolbar and the clock and battery corner,
-    // both by default, each with its switch; the toast, TOAST, always: 2.0.0-beta.2, the owner: "Enable
-    // toasts on the live view display. they don't show up now.").
-    const TOAST = 2;
-    const layers = [0, 1, TOAST].map(() => ({x: 0, y: 0, w: 0, h: 0, bmp: null}));
-    const layerOn = [true, true, true];
+    // The layers (frame 9) as the stream has them, by id: [{x, y, w, h, bmp}] (w 0: not on the screen),
+    // drawn in ORDER (the focus ring over the toolbar and the corner, the toast over them all, as on the
+    // Kindle), and whether each shows here (layerOn: the toolbar and the clock and battery corner, both
+    // by default, each with its switch; the toast, TOAST, always: 2.0.0-beta.2, the owner: "Enable
+    // toasts on the live view display. they don't show up now."; the focus ring of the keys and a
+    // controller, RING, always too: issue #545, the owner: "the new controller highlights don't show
+    // in the live view").
+    const TOAST = 2, RING = 3;
+    const layers = [0, 1, TOAST, RING].map(() => ({x: 0, y: 0, w: 0, h: 0, bmp: null}));
+    const layerOn = [true, true, true, true];
+    const ORDER = [0, 1, RING, TOAST];
     // size: the picture's size (liveSize), remembered; Monitor mode and a pop-out or PiP window fit
     // it whatever it is. shownSize: viewSize's answer at the last layout. bright: the picture's
     // brightness (liveBrightness), remembered.
@@ -2459,21 +2465,25 @@
         const x1 = Math.min(raw.width, Math.ceil(x + w)), y1 = Math.min(raw.height, Math.ceil(y + h));
         if (x1 <= x0 || y1 <= y0) return;
         rawCtx.drawImage(page, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
-        layers.forEach((l, i) => {
+        ORDER.forEach(i => {
+            const l = layers[i];
             if (!layerOn[i] || !l.w || !l.bmp) return;
             const ix0 = Math.max(x0, l.x), iy0 = Math.max(y0, l.y), ix1 = Math.min(x1, l.x + l.w), iy1 = Math.min(y1, l.y + l.h);
             if (ix1 > ix0 && iy1 > iy0) rawCtx.drawImage(l.bmp, ix0 - l.x, iy0 - l.y, ix1 - ix0, iy1 - iy0, ix0, iy0, ix1 - ix0, iy1 - iy0);
         });
         repaint(x0, y0, x1 - x0, y1 - y0);
     }
-    // The toast goes with any state but awake, as the pen does: the Kindle's sleep screen has none, and
-    // one over the pairing card is never shown. (Awake again, the stream says whether one is up.)
-    function dropToast() {
-        const l = layers[TOAST], {x, y, w, h} = l;
-        if (!w) return;
-        if (l.bmp && l.bmp.close) l.bmp.close();
-        Object.assign(l, {x: 0, y: 0, w: 0, h: 0, bmp: null});
-        composeSoon(x, y, w, h);
+    // The toast and the focus ring go with any state but awake, as the pen does: the Kindle's sleep
+    // screen has neither, and one over the pairing card or a password keyboard is never shown. (Awake
+    // again, the stream says whether one is up.)
+    function dropOverlays() {
+        for (const i of [TOAST, RING]) {
+            const l = layers[i], {x, y, w, h} = l;
+            if (!w) continue;
+            if (l.bmp && l.bmp.close) l.bmp.close();
+            Object.assign(l, {x: 0, y: 0, w: 0, h: 0, bmp: null});
+            composeSoon(x, y, w, h);
+        }
     }
     function union(a, b) {
         const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
@@ -2575,7 +2585,7 @@
                         kindleWarmth = warm;
                         look();
                     }
-                    if (s !== 0) { ink.reset(); paintSamples = []; movePen(null); dropToast(); }  // (any state but awake takes the pen and the toast away)
+                    if (s !== 0) { ink.reset(); paintSamples = []; movePen(null); dropOverlays(); }  // (any state but awake takes the pen, the toast and the ring away)
                     // (4: a password is being typed on the Kindle: the picture stays as it was, dimmed, until it is done)
                     bodies(b => b.classList.toggle('paused', s === 4));
                     if (s === 0) status(words.live, true);
