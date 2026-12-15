@@ -71,10 +71,13 @@ pub enum PickKind {
     Recent,
     /// a named page, in the Index's order
     Entry,
+    /// Note...: a note of Grimacs's, picked or made in the node picker (nodepick.rs)
+    Node,
 }
 
-/// A chip of Link to...: its kind, the target it gives ("index", "p<page id>"; empty for New page...) and
-/// the page's index (NAV_TO_INDEX for The Index, -1 for New page...).
+/// A chip of Link to...: its kind, the target it gives ("index", "p<page id>"; empty for New page... and Note...,
+/// or for Note... the note a retarget's links go to now) and the page's index (NAV_TO_INDEX for The Index, -1 for
+/// New page... and Note...).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LbPick {
     pub kind: PickKind,
@@ -348,6 +351,8 @@ pub struct LinkBar {
     pub from: Vec<LbFrom>,
     /// the backlinks cache's generation the rows were made at (the editor builds the bar again past it)
     pub from_gen: u32,
+    /// the same for the notes' index (roam_generation): its notes' rows and labels
+    pub roam_gen: u32,
     /// the page's document links (doclinks.ini) grouped by target in reading order: what the "From the PDF"
     /// row opens (any number: a month page of a planner has a link for every day)
     pub docs: Vec<LbEntry>,
@@ -355,6 +360,9 @@ pub struct LinkBar {
     pub doc_links: i32,
     /// inside the document links' chips: the grid lists `docs`, the header names them
     pub in_docs: bool,
+    // Custom layout (#493)
+    /// the document links are a planner's (its tabs and day cells): the row and header say "From the planner"
+    pub docs_planner: bool,
 }
 
 // (Arrays derive Default only up to 32 elements: written by hand, as EditorState's LinkBoxes.)
@@ -399,9 +407,12 @@ impl Default for LinkBar {
             foreign: Vec::new(),
             from: Vec::new(),
             from_gen: 0,
+            roam_gen: 0,
             docs: Vec::new(),
             doc_links: 0,
             in_docs: false,
+            // Custom layout (#493)
+            docs_planner: false,
         }
     }
 }
@@ -433,6 +444,8 @@ pub fn linkbar_set_docs(lb: &mut LinkBar, nb: &NotebookInfo, links: &[(u32, Rect
     lb.docs.clear();
     lb.doc_links = links.len() as i32;
     lb.in_docs = inside && !links.is_empty();
+    // Custom layout (#493): a planner's links are named as its (planner.ini's first line read, once per set)
+    lb.docs_planner = !links.is_empty() && planner_is_planner(nb.id.as_str());
     let mut order: Vec<usize> = (0..links.len()).collect();
     order.sort_by_key(|&i| (links[i].1.y, links[i].1.x, i));
     let line = mm_to_px(LINE_MM, dpi) as i32;
@@ -489,6 +502,27 @@ pub fn linkbar_set_from(lb: &mut LinkBar, mut rows: Vec<LbFrom>, generation: u32
     lb.incoming = rows.len() as i32;
     lb.from = rows;
     lb.from_gen = generation;
+    lb.roam_gen = crate::roam::roam_generation();
+}
+
+/// What a link to a note (an `id:` target) is called: the note's title, "Note" while the notes' index does not know
+/// it yet, "Note not found" once the index has read every note without finding it.
+pub fn linkbar_node_label(target: &str) -> String {
+    let id = target.strip_prefix("id:").unwrap_or(target);
+    match crate::roam::roam_title_of(id).filter(|t| !t.trim().is_empty()) {
+        Some(t) => t,
+        // TRANSLATORS: what a link to a note of Grimacs's is called once every note was read and none has its ID
+        // (a Links bar chip, the long-press card's title; about 700 px at 44 px).
+        None if crate::roam::roam_complete() => tr("Note not found").to_string(),
+        // TRANSLATORS: what a link to a note of Grimacs's is called while its title is not known yet (a Links bar
+        // chip, the long-press card's title; about 700 px at 44 px).
+        None => tr("Note").to_string(),
+    }
+}
+
+/// Whether a target names a note of Grimacs's (`id:`), as the bar and the card label it.
+pub fn linkbar_is_node(target: &str) -> bool {
+    target.starts_with("id:")
 }
 
 /// The card on an aw x ah screen: its width, its height from how many rows its entries need (the most
@@ -527,6 +561,9 @@ fn entry_name<'a>(nb: &NotebookInfo, nav: &'a Nav, e: &LbEntry) -> &'a str {
 /// What an entry is called: its Index name (and true), "Page %d" for a page with none (false), "The Index"
 /// (false); "" for a page that is not here.
 fn entry_label(foreign: &mut Vec<(FixedStr<NAV_TARGET_LEN>, NavTarget)>, nb: &NotebookInfo, nav: &Nav, e: &LbEntry) -> (String, bool) {
+    if linkbar_is_node(e.target.as_str()) {
+        return (linkbar_node_label(e.target.as_str()), true);
+    }
     if let Some(t) = foreign_state(foreign, e.target) {
         return (nav_target_state_label(&t), true);
     }
@@ -599,7 +636,7 @@ fn draw_chip(c: &mut Canvas, r: Rect, e: &LbEntry, label: &str, named: bool, sel
         let ih = u(56.0);
         ui_icon(c, IconKind::Notebook, Rect { x: name.x, y: r.y + (r.h - ih) / 2, w: ih, h: ih }, 0);
         font_draw_left(c, FontFace::Regular, ts, Rect { x: name.x + ih + u(10.0), y: name.y, w: name.w - ih - u(10.0), h: name.h }, tr("The Index"), 0);
-    } else if nav_external_target(e.target.as_str()).is_some() {
+    } else if nav_external_target(e.target.as_str()).is_some() || linkbar_is_node(e.target.as_str()) {
         font_draw_left_name(c,FontFace::Bold,ts,name,label,0);
         if broken {
             dim(c, name);
@@ -641,14 +678,19 @@ fn chip_column(c: &mut Canvas, r: Rect, page: i32, count: i32) {
 }
 
 // The "From the PDF (%d)" chip: the page's document links, which a tap opens as chips of their own.
-fn draw_docs_chip(c: &mut Canvas, r: Rect, n: i32) {
+// Custom layout (#493): "From the planner (%d)" in a planner.
+fn draw_docs_chip(c: &mut Canvas, r: Rect, n: i32, planner: bool) {
     ui_frame(c, r, u(16.0), 255, true, 0);
     ui_frame(c, r, u(16.0), 0, false, u(3.0));
     let col_w = u(60.0);
     let name = Rect { x: r.x + u(18.0), y: r.y, w: r.w - u(18.0) - col_w - u(14.0), h: r.h };
     // TRANSLATORS: the last row of the Links bar when the page has document links (a planner PDF's tabs):
     // %d how many; a tap opens them grouped by the page they go to (about 700 px at 44 px).
-    font_draw_left(c, FontFace::Regular, ui_text_size(), name, &cformat!(tr("From the PDF (%d)"), n), 0);
+    let pdf = tr("From the PDF (%d)");
+    // TRANSLATORS: the same row in a planner (a notebook made by New planner): its tabs and day cells are links;
+    // %d how many (about 700 px at 44 px; also the Links bar's header inside them, bold, about 900 px).
+    let label = if planner { tr("From the planner (%d)") } else { pdf };
+    font_draw_left(c, FontFace::Regular, ui_text_size(), name, &cformat!(label, n), 0);
     let arrow = Rect { x: r.x + r.w - col_w - u(8.0), y: r.y, w: col_w, h: r.h };
     font_draw_centered(c, FontFace::Bold, ui_text_size(), arrow, "\u{203a}", 0);
 }
@@ -687,13 +729,13 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
     canvas_fill(c, Rect { x: card.x + (card.w - u(160.0)) / 2, y: gy + u(14.0), w: u(160.0), h: u(8.0) }, 160);
     let hy = gy + u(36.0);
     let head = Rect { x: inn.x, y: hy, w: inn.w, h: u(100.0) };
-    hits_add(&mut lb.hits, Rect { x: card.x, y: card.y, w: card.w, h: hy + u(100.0) - card.y }, LB_GRIP, 0);
+    hits_add_as(&mut lb.hits, Rect { x: card.x, y: card.y, w: card.w, h: hy + u(100.0) - card.y }, LB_GRIP, 0, HitRole::Skip);
     // The X, and the pager left of it with more than a screenful.
     let bw = u(118.0);
     let bh = u(100.0);
     let x_btn = Rect { x: head.x + head.w - bw, y: hy, w: bw, h: bh };
     ui_button(c, x_btn, IconKind::Close, "", ButtonStyle::Plain);
-    hits_add(&mut lb.hits, x_btn, LB_X, 0);
+    hits_add_as(&mut lb.hits, x_btn, LB_X, 0, HitRole::Back);
     let mut right = x_btn.x - u(16.0);
     if lb.screens > 1 {
         let next = Rect { x: right - bw, y: hy, w: bw, h: bh };
@@ -705,12 +747,16 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
         let mut pt = String::new();
         csnprintf!(&mut pt, 16, "%d/%d", lb.screen + 1, lb.screens);
         font_draw_centered(c, FontFace::Bold, ui_small_size(), lab, &pt, 0);
-        if lb.screen > 0 {
-            hits_add(&mut lb.hits, prev, LB_PREV, 0);
-        }
-        if lb.screen < lb.screens - 1 {
-            hits_add(&mut lb.hits, next, LB_NEXT, 0);
-        }
+        // (the keys' pager: Down past the chips' last row turns to the next screen, Up past the first to the previous)
+        let chips = chips_area(lb);
+        hits_add_pager_at(
+            &mut lb.hits,
+            if lb.screen > 0 { prev } else { RECT_EMPTY },
+            (LB_PREV, 0),
+            if lb.screen < lb.screens - 1 { next } else { RECT_EMPTY },
+            (LB_NEXT, 0),
+            chips,
+        );
         right = prev.x - u(16.0);
     }
     let ts=ui_text_size();
@@ -724,6 +770,8 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
         // TRANSLATORS: the Links bar's header inside the page's document links (a planner PDF's tabs), %d how many
         // (bold, about 900 px at 44 px).
         let head_name = cformat!(tr("From the PDF (%d)"), lb.doc_links);
+        // Custom layout (#493): a planner's
+        let head_name = if lb.docs_planner { cformat!(tr("From the planner (%d)"), lb.doc_links) } else { head_name };
         font_draw_left_name(c,FontFace::Bold,ts,Rect::new(left,hy,(count.x-left-u(15.0)).max(0),bh),&head_name,0);
     } else {
         font_draw_left_name(c,FontFace::Bold,ts,Rect::new(left,hy,(count.x-left-u(15.0)).max(0),bh),nb.name.as_str(),0);
@@ -752,7 +800,7 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
         }
         let r = Rect { x: inn.x + (k % lb.cols) * (cw + gap), y: cy + (k / lb.cols) * (ch + u(16.0)), w: cw, h: ch };
         if linkbar_is_docs_row(lb, i) {
-            draw_docs_chip(c, r, lb.doc_links);
+            draw_docs_chip(c, r, lb.doc_links, lb.docs_planner); // Custom layout (#493)
         } else if let Some(f) = linkbar_from_row(lb, i) {
             draw_from_chip(c, r, f, i == lb.selected);
         } else {
@@ -761,7 +809,7 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
             let broken = foreign_state(&mut lb.foreign, e.target).is_some_and(|t| nav_target_broken(&t));
             draw_chip(c, r, &e, &label, named, i == lb.selected, broken);
         }
-        hits_add(&mut lb.hits, r, LB_CHIP, i);
+        hits_add_as(&mut lb.hits, r, LB_CHIP, i, if i == lb.selected { HitRole::Current } else { HitRole::Button });
     }
     let ty=card.y+card.h-u(160.0);let gap=u(20.0);let width=(inn.w-2*gap)/3;
     let name=Rect::new(inn.x,ty,width,u(140.0));
@@ -974,6 +1022,11 @@ pub fn linkbar_probe(lb: &LinkBar, key: &str, out: &mut String, cap: usize) -> b
             _ => v,
         };
         csnprintf!(out, cap, "%s", &v);
+    } else if let Some(k) = key.strip_prefix("note.") {
+        // Entry K's label when it is a link to a note (its title, "Note" or "Note not found"); empty otherwise.
+        let e = k.parse::<usize>().ok().and_then(|k| k.checked_sub(1)).filter(|&k| lb.open && k < lb.n).map(|k| lb.entries[k]);
+        let v = e.filter(|e| linkbar_is_node(e.target.as_str())).map_or(String::new(), |e| linkbar_node_label(e.target.as_str()));
+        csnprintf!(out, cap, "%s", &v);
     } else if key == "pager" {
         // The pager's screenful, "2/3"; empty with one screenful or closed.
         if lb.open && lb.screens > 1 {
@@ -993,6 +1046,9 @@ pub fn linkbar_probe(lb: &LinkBar, key: &str, out: &mut String, cap: usize) -> b
             let e = &lb.entries[i as usize];
             if e.page == NAV_TO_INDEX {
                 csnprintf!(out, cap, "%s", "index");
+            } else if linkbar_is_node(e.target.as_str()) {
+                // (a link to a note: its label is `note.N`)
+                csnprintf!(out, cap, "%s", if e.count > 1 { cformat!("note x%d", e.count) } else { "note".to_string() }.as_str());
             } else if let Some(t) = lb.foreign.iter().find(|(k, _)| *k == e.target).map(|(_, t)| t) {
                 // (another notebook's page, as the bar found it: `elsewhere`, or `gone` for a broken link)
                 csnprintf!(out, cap, "%s", if nav_target_broken(t) { "gone" } else { "elsewhere" });
@@ -1079,6 +1135,22 @@ pub fn linkbar_build_pick(
     rc
 }
 
+/// Link to...'s Note... chip (Grimacs, #492), after Somewhere Else: the node picker finds or makes the note a link
+/// goes to. `current` is a retarget's target: a note's marks the chip as the current one. Before the layout.
+pub fn linkbar_pick_add_note(lb: &mut LinkBar, current: &str) {
+    let at = lb.picks.iter().position(|p| p.kind == PickKind::Index).map_or(lb.picks.len(), |i| i + 1);
+    let mut target = FixedStr::default();
+    if linkbar_is_node(current) {
+        target.set_cut(current);
+    }
+    if lb.picks.try_reserve(1).is_err() {
+        return;
+    }
+    lb.picks.insert(at, LbPick { kind: PickKind::Node, target, page: -1 });
+    let cur = lb.current;
+    lb.selected = if cur.is_empty() { -1 } else { lb.picks.iter().position(|p| p.kind != PickKind::NewPage && p.target == cur.as_str()).map_or(-1, |i| i as i32) };
+}
+
 /// Whether Link to... docks at the top: the area it is for (its screen rect's centre, `centre_y`) is in the
 /// lower 45% of an `ah` tall screen, where a card docked at the bottom would cover it.
 pub fn linkbar_pick_docks_top(centre_y: i32, ah: i32) -> bool {
@@ -1116,6 +1188,9 @@ fn pick_label(foreign: &mut Vec<(FixedStr<NAV_TARGET_LEN>, NavTarget)>, nb: &Not
         // it (about 700 px at 44 px in bold upright, 600 sideways).
         PickKind::NewPage => (tr("New page...").to_string(), false),
         PickKind::Index => (tr("Somewhere Else").to_string(), false),
+        // TRANSLATORS: the chip of Link to... (after Somewhere Else) that links to a note of Grimacs's, picked or made
+        // in a list of the notes (about 700 px at 44 px in bold upright, 600 sideways).
+        PickKind::Node => (tr("Note...").to_string(), false),
         _ => {
             let e = LbEntry { target: p.target, page: p.page, count: 1, first_box: RECT_EMPTY };
             entry_label(foreign, nb, nav, &e)
@@ -1138,6 +1213,7 @@ fn draw_pick_chip(c: &mut Canvas, r: Rect, p: &LbPick, label: &str, named: bool,
             PickKind::Index => IconKind::Notebook,
             PickKind::Recent => IconKind::Clock,
             PickKind::Entry => IconKind::None,
+            PickKind::Node => IconKind::FileOther,
         }
     };
     if icon != IconKind::None {
@@ -1190,12 +1266,16 @@ fn draw_pick(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav) -> Rec
         let mut pt = String::new();
         csnprintf!(&mut pt, 16, "%d/%d", lb.screen + 1, lb.screens);
         font_draw_centered(c, FontFace::Bold, ui_small_size(), lab, &pt, 0);
-        if lb.screen > 0 {
-            hits_add(&mut lb.hits, prev, LB_PREV, 0);
-        }
-        if lb.screen < lb.screens - 1 {
-            hits_add(&mut lb.hits, next, LB_NEXT, 0);
-        }
+        // (the keys' pager: Down past the chips' last row turns to the next screen, Up past the first to the previous)
+        let chips = chips_area(lb);
+        hits_add_pager_at(
+            &mut lb.hits,
+            if lb.screen > 0 { prev } else { RECT_EMPTY },
+            (LB_PREV, 0),
+            if lb.screen < lb.screens - 1 { next } else { RECT_EMPTY },
+            (LB_NEXT, 0),
+            chips,
+        );
         right = prev.x - u(16.0);
     }
     let ts = ui_text_size();
@@ -1217,7 +1297,7 @@ fn draw_pick(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav) -> Rec
         let (label, named) = pick_label(&mut lb.foreign, nb, nav, &p);
         let current = !lb.current.is_empty() && p.kind != PickKind::NewPage && p.target == lb.current.as_str();
         draw_pick_chip(c, r, &p, &label, named, current);
-        hits_add(&mut lb.hits, r, LB_CHIP, i);
+        hits_add_as(&mut lb.hits, r, LB_CHIP, i, if current { HitRole::Current } else { HitRole::Button });
     }
     for (r, id) in pick_tools(lb) {
         let (icon, label) = match id {
@@ -1230,9 +1310,16 @@ fn draw_pick(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav) -> Rec
             _ => (IconKind::Close, tr("Cancel")),
         };
         ui_button(c, r, icon, label, ButtonStyle::Plain);
-        hits_add(&mut lb.hits, r, id, 0);
+        hits_add_as(&mut lb.hits, r, id, 0, if id == LB_CANCEL { HitRole::Back } else { HitRole::Button });
     }
     card
+}
+
+// Where a screen of the chips is (their rows from the first's top), for the keys' pager.
+fn chips_area(lb: &LinkBar) -> Rect {
+    let inn = inner(lb);
+    let rows = (lb.per + lb.cols.max(1) - 1) / lb.cols.max(1);
+    Rect { x: inn.x, y: chips_y(lb), w: inn.w, h: (rows * (u(124.0) + u(16.0))).max(1) }
 }
 
 /// The name of what Link to... has at screen point (x, y), for the runner's editor.ui_at (docs/SIM.md):
@@ -1286,6 +1373,7 @@ pub fn linkbar_probe_pick(lb: &LinkBar, key: &str, out: &mut String, cap: usize)
                     PickKind::Index => "elsewhere".to_string(),
                     PickKind::Recent => cformat!("recent p%d", p.page + 1),
                     PickKind::Entry => cformat!("p%d", p.page + 1),
+                    PickKind::Node => "note".to_string(),
                 };
                 if !lb.current.is_empty() && p.kind != PickKind::NewPage && p.target == lb.current.as_str() {
                     v.push_str(" current");
@@ -1308,6 +1396,7 @@ pub fn linkbar_control_point(lb:&LinkBar,name:&str)->Option<(f32,f32)> {
     let (id,arg)=if lb.mode==LbMode::Pick {
         match name {
             "elsewhere"=>(LB_CHIP,lb.picks.iter().position(|p|p.kind==PickKind::Index)? as i32),
+            "note"=>(LB_CHIP,lb.picks.iter().position(|p|p.kind==PickKind::Node)? as i32),
             "pages"=>(LB_PAGES,0),"search"=>(LB_SEARCH,0),"cancel"=>(LB_CANCEL,0),
             n if n.starts_with("chip.")=>(LB_CHIP,n[5..].parse::<i32>().ok()?-1),
             _=>return None,
@@ -1346,6 +1435,43 @@ mod tests {
         // A new open reads it again.
         let mut fresh = LinkBar::default();
         assert_ne!(entry_label(&mut fresh.foreign, &nb, &nav, &e).0, first);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // A link to a note (#492): labelled with the note's title, "Note not found" once the notes' index knows every note
+    // without it; Link to...'s Note... chip after Somewhere Else, marked current for links that go to a note.
+    #[test]
+    fn links_to_notes_are_labelled_and_picked_with_note() {
+        let root = std::env::temp_dir().join(format!("grimoire-bar-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let id = "F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9";
+        std::fs::write(root.join("notes/20261201090000-waves.org"), format!(":PROPERTIES:\n:ID:       {id}\n:END:\n#+title: Waves\n")).unwrap();
+        let (nb, nav) = (NotebookInfo { page_ids: vec![1, 2], ..Default::default() }, Nav::default());
+        let mut lb = LinkBar::default();
+        let e = |t: &str| LbEntry { target: FixedStr::from_str(t), page: -1, count: 1, first_box: RECT_EMPTY };
+        assert_eq!(entry_label(&mut lb.foreign, &nb, &nav, &e(&format!("id:{id}"))), ("Waves".to_string(), true));
+        let gone = "id:00000000-0000-4000-8000-000000000000";
+        let want = if crate::roam::roam_complete() { tr("Note not found") } else { tr("Note") };
+        assert_eq!(entry_label(&mut lb.foreign, &nb, &nav, &e(gone)), (want.to_string(), true));
+        assert!(lb.foreign.is_empty(), "no notebook read for a note");
+        // The chip: third, after New page... and Somewhere Else; the current one for a note's links.
+        let mut pick = LinkBar::default();
+        let mut nav2 = Nav::default();
+        nav_init(&mut nav2);
+        assert_eq!(nav_set_name(&mut nav2, 2, "Tides"), 0);
+        for current in ["", "p2", gone] {
+            assert_eq!(linkbar_build_pick(&mut pick, &nb, &nav2, &[], 1, current, false), 0);
+            linkbar_pick_add_note(&mut pick, current);
+            let kinds: Vec<PickKind> = pick.picks.iter().map(|p| p.kind).collect();
+            assert_eq!(kinds, vec![PickKind::NewPage, PickKind::Index, PickKind::Node, PickKind::Entry]);
+            let selected = match current { "" => -1, "p2" => 3, _ => 2 };
+            assert_eq!(pick.selected, selected, "{current}");
+        }
+        assert_eq!(pick.picks[2].target.as_str(), gone);
+        let p = pick.picks[2];
+        assert_eq!(pick_label(&mut pick.foreign, &nb, &nav2, &p).0, tr("Note..."));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

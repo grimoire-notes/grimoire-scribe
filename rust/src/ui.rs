@@ -364,8 +364,9 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
     k[IconKind::Calculator as usize] = 0xF00EC; // md-calculator
     k[IconKind::Package as usize] = 0xF03D7; // md-package_variant_closed
     // (the bundled Terminess subset carries these three by their nearest existing glyph: the icon
-    // font is built from the app's needs, not the whole Nerd Font set)
-    k[IconKind::Calendar as usize] = 0xF0150; // md-clock_outline
+    // font is built from the app's needs, not the whole Nerd Font set; Calendar is a month's grid of
+    // days, unlike the clock a schedule shows, #493)
+    k[IconKind::Calendar as usize] = 0xF0570; // md-view_grid
     k[IconKind::Agenda as usize] = 0xF125F; // md-bookshelf (an agenda's list, clearer at 60 px)
     k[IconKind::Browser as usize] = 0xF0AB6; // md-file_cabinet
     k[IconKind::Wifi as usize] = 0xF05A9; // md-wifi
@@ -1344,20 +1345,163 @@ pub struct Hit {
     pub id: i32,
     pub arg: i32,
 }
-/// The C's Hit h[128] and n: at most HIT_MAX hits, the rest ignored.
+/// The C's Hit h[128] and n: at most HIT_MAX hits, the rest ignored. `meta` says what a hit is for the keys
+/// (keynav.rs): only the hits that are not plain buttons have an entry, by their index in `h`.
 #[derive(Clone, Debug, Default)]
 pub struct HitList {
     pub h: Vec<Hit>,
+    pub meta: Vec<HitMeta>,
 }
 pub const HIT_MAX: usize = 128;
+
+/// What a hit is for keyboard and controller navigation (keynav.rs). A plain button (the default) is focused and
+/// tapped; the others change how the ring treats it.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HitRole {
+    /// a control the ring visits and Enter or A taps
+    #[default]
+    Button,
+    /// never focused (a drag handle, a drawing area, a backdrop)
+    Skip,
+    /// greyed out: never focused
+    Disabled,
+    /// the way back (a sheet's Back or X): never the ring's first place
+    Back,
+    /// an answer that loses something (Delete): never the ring's first place
+    Danger,
+    /// where the ring goes first on its surface
+    Primary,
+    /// the choice in use (a picked row, the pen in use): the ring's first place after Primary
+    Current,
+    /// a text field: Enter opens its keyboard, as a tap does
+    Field,
+    /// a slider: Left and Right step its value (val of steps), Up and Down move on
+    Slider,
+    /// the list's previous page: no target of its own, Up past the list's first row taps it
+    PagePrev,
+    /// the list's next page: Down past the list's last row taps it
+    PageNext,
+    /// a control's own menu (a card's "..."): reached by Tab after its control and by the context key
+    Menu,
+}
+
+/// A hit's role and, for a slider, where its value is (val of steps on its track) and the track; for a pager,
+/// `track` is the list's area, where the ring lands after the page turns. `idx` is the hit's index in the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HitMeta {
+    pub idx: u8,
+    pub role: HitRole,
+    pub val: u16,
+    pub steps: u16,
+    pub track: Rect,
+}
+
 #[inline]
 pub fn hits_clear(l: &mut HitList) {
     l.h.clear();
+    l.meta.clear();
 }
 #[inline]
 pub fn hits_add(l: &mut HitList, r: Rect, id: i32, arg: i32) {
     if l.h.len() < HIT_MAX {
         l.h.push(Hit { r, id, arg });
+    }
+}
+/// hits_add with a role for the keys (a plain Button adds no meta).
+pub fn hits_add_as(l: &mut HitList, r: Rect, id: i32, arg: i32, role: HitRole) {
+    if l.h.len() >= HIT_MAX {
+        return;
+    }
+    hits_add(l, r, id, arg);
+    if role != HitRole::Button {
+        hits_set_meta(l, l.h.len() - 1, HitMeta { role, ..HitMeta::default() });
+    }
+}
+/// The role of hit i (a hit added before, whatever role it had).
+pub fn hits_mark(l: &mut HitList, i: usize, role: HitRole) {
+    let mut m = hits_meta(l, i);
+    m.role = role;
+    hits_set_meta(l, i, m);
+}
+/// The role of every hit with this id (and this arg, when arg is Some).
+pub fn hits_mark_id(l: &mut HitList, id: i32, arg: Option<i32>, role: HitRole) {
+    for i in 0..l.h.len() {
+        if l.h[i].id == id && arg.is_none_or(|a| a == l.h[i].arg) {
+            hits_mark(l, i, role);
+        }
+    }
+}
+/// The role of the hit added last (none added: nothing).
+pub fn hits_mark_last(l: &mut HitList, role: HitRole) {
+    if let Some(i) = l.h.len().checked_sub(1) {
+        hits_mark(l, i, role);
+    }
+}
+fn hits_set_meta(l: &mut HitList, i: usize, mut m: HitMeta) {
+    if i >= l.h.len() {
+        return;
+    }
+    m.idx = i as u8;
+    match l.meta.iter_mut().find(|e| e.idx as usize == i) {
+        Some(e) => *e = m,
+        None => l.meta.push(m),
+    }
+}
+/// A slider's hit (its whole row), with its value as a step of its track: Left and Right move it a step.
+pub fn hits_add_slider(l: &mut HitList, s: &Slider, id: i32, arg: i32) {
+    if l.h.len() >= HIT_MAX {
+        return;
+    }
+    hits_add(l, s.r, id, arg);
+    let span = s.max - s.min;
+    let steps = if s.step > 0.0 && span > 0.0 { (span / s.step).round().clamp(1.0, 1000.0) as u16 } else { 100 };
+    let val = if span > 0.0 { (((s.value - s.min) / span) * steps as f32).round().clamp(0.0, steps as f32) as u16 } else { 0 };
+    hits_set_meta(l, l.h.len() - 1, HitMeta { role: HitRole::Slider, val, steps, track: s.track, ..HitMeta::default() });
+}
+/// A paged list's arrows (ui_row_page's prev and next), each added only while there is a page that way, as the
+/// callers did: `prev` and `next` are their (id, arg). The ring takes them as the list's pager.
+pub fn hits_add_pager(l: &mut HitList, p: &RowPage, prev: (i32, i32), next: (i32, i32)) {
+    let area = p.rows.iter().fold(RECT_EMPTY, |u, &r| rect_union(u, r));
+    hits_add_pager_at(l, if p.page > 0 { p.prev } else { RECT_EMPTY }, prev, if p.page + 1 < p.pages { p.next } else { RECT_EMPTY }, next, area);
+}
+/// The same for arrows of a list laid out some other way: an empty rect adds no arrow; `area` is where the list's
+/// rows are (the ring lands on its first or last row after a turn).
+pub fn hits_add_pager_at(l: &mut HitList, prev_r: Rect, prev: (i32, i32), next_r: Rect, next: (i32, i32), area: Rect) {
+    for (r, (id, arg), role) in [(prev_r, prev, HitRole::PagePrev), (next_r, next, HitRole::PageNext)] {
+        if rect_is_empty(r) || l.h.len() >= HIT_MAX {
+            continue;
+        }
+        hits_add(l, r, id, arg);
+        hits_set_meta(l, l.h.len() - 1, HitMeta { role, track: area, ..HitMeta::default() });
+    }
+}
+/// Hit i's meta: a plain Button's when it has none.
+pub fn hits_meta(l: &HitList, i: usize) -> HitMeta {
+    l.meta.iter().find(|m| m.idx as usize == i).copied().unwrap_or(HitMeta { idx: i.min(255) as u8, ..HitMeta::default() })
+}
+/// Takes hit i out, its meta with it (the later hits' indexes follow).
+pub fn hits_remove(l: &mut HitList, i: usize) {
+    if i >= l.h.len() {
+        return;
+    }
+    l.h.remove(i);
+    l.meta.retain(|m| m.idx as usize != i);
+    for m in l.meta.iter_mut() {
+        if m.idx as usize > i {
+            m.idx -= 1;
+        }
+    }
+}
+/// Keeps the hits `keep` says to keep, their meta with them.
+pub fn hits_retain(l: &mut HitList, mut keep: impl FnMut(&Hit) -> bool) {
+    let mut i = 0;
+    while i < l.h.len() {
+        if keep(&l.h[i]) {
+            i += 1;
+        } else {
+            hits_remove(l, i);
+        }
     }
 }
 /// Topmost (last added) hit containing the point, or None.
@@ -1417,6 +1561,17 @@ mod tests {
         assert_eq!(ui_tool_icon(-1), IconKind::Pencil);
         assert_eq!(K_ICON_CP[IconKind::None as usize], 0);
         assert!(K_ICON_CP[1..].iter().all(|&cp| cp != 0));
+    }
+
+    // The Custom layout builder's block chooser (#493): every block's chip draws a glyph of its own (the Month chip
+    // once drew the Schedule chip's clock), and the planner rows' calendar is no clock.
+    #[test]
+    fn every_layout_block_chip_has_a_glyph_of_its_own() {
+        let cps: Vec<u32> = crate::layout::lyt_blocks().iter().filter(|b| b.icon != IconKind::None).map(|b| K_ICON_CP[b.icon as usize]).collect();
+        for (i, a) in cps.iter().enumerate() {
+            assert!(!cps[i + 1..].contains(a), "two blocks draw U+{a:X}");
+        }
+        assert_ne!(K_ICON_CP[IconKind::Calendar as usize], K_ICON_CP[IconKind::Clock as usize]);
     }
 
     #[test]
@@ -1526,6 +1681,53 @@ mod tests {
         assert_eq!(l.h.len(), HIT_MAX);
         hits_clear(&mut l);
         assert!(l.h.is_empty());
+    }
+
+    #[test]
+    fn hit_meta_follows_its_hit() {
+        let mut l = HitList::default();
+        let r = Rect::new(0, 0, 10, 10);
+        hits_add(&mut l, r, 1, 0);
+        hits_add_as(&mut l, r, 2, 0, HitRole::Danger);
+        hits_add(&mut l, r, 3, 0);
+        hits_mark_last(&mut l, HitRole::Primary);
+        assert_eq!(hits_meta(&l, 0).role, HitRole::Button);
+        assert_eq!(hits_meta(&l, 1).role, HitRole::Danger);
+        assert_eq!(hits_meta(&l, 2).role, HitRole::Primary);
+        assert_eq!(l.meta.len(), 2, "a plain button has no meta");
+        // (taking a hit out keeps the later ones' meta on them)
+        hits_remove(&mut l, 0);
+        assert_eq!((l.h[0].id, hits_meta(&l, 0).role), (2, HitRole::Danger));
+        assert_eq!((l.h[1].id, hits_meta(&l, 1).role), (3, HitRole::Primary));
+        hits_retain(&mut l, |h| h.id != 2);
+        assert_eq!((l.h.len(), hits_meta(&l, 0).role), (1, HitRole::Primary));
+        hits_mark_id(&mut l, 3, None, HitRole::Current);
+        assert_eq!(hits_meta(&l, 0).role, HitRole::Current);
+        assert_eq!(l.meta.len(), 1, "marked again, not twice");
+        hits_clear(&mut l);
+        assert!(l.h.is_empty() && l.meta.is_empty(), "hits_clear clears meta too");
+        // (past HIT_MAX a hit is dropped, and its meta with it)
+        for i in 0..HIT_MAX as i32 {
+            hits_add(&mut l, r, i, 0);
+        }
+        hits_add_as(&mut l, r, 999, 0, HitRole::Danger);
+        assert_eq!((l.h.len(), l.meta.len()), (HIT_MAX, 0));
+    }
+
+    #[test]
+    fn slider_and_pager_hits_carry_their_meta() {
+        let mut l = HitList::default();
+        let s = Slider { r: Rect::new(0, 0, 400, 80), track: Rect::new(100, 35, 280, 10), min: 0.0, max: 24.0, step: 1.0, value: 6.0, ..Slider::default() };
+        hits_add_slider(&mut l, &s, 7, 1);
+        let m = hits_meta(&l, 0);
+        assert_eq!((m.role, m.val, m.steps, m.track), (HitRole::Slider, 6, 24, s.track));
+        let p = RowPage { rows: vec![Rect::new(0, 100, 400, 80), Rect::new(0, 200, 400, 80)], first: 0, page: 0, pages: 2,
+            prev: Rect::new(0, 300, 50, 50), next: Rect::new(350, 300, 50, 50) };
+        hits_add_pager(&mut l, &p, (9, -1), (9, 1));
+        // (page 0: no previous arrow, as the callers had it)
+        assert_eq!(l.h.len(), 2);
+        let m = hits_meta(&l, 1);
+        assert_eq!((l.h[1].arg, m.role, m.track), (1, HitRole::PageNext, Rect::new(0, 100, 400, 180)));
     }
 
     #[test]

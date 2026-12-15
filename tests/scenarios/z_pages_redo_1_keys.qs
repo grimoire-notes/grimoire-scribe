@@ -53,15 +53,21 @@ expect editor.pages.redo is 0
 expect editor.pages.undo.kind is move
 expect editor.pages.at.redo is
 expect editor.strokes is 1
-# The controller's undo and redo (South, North)
-key 304 0 1
+# The controller's undo and redo (South, North). Moving with the keys (issue #526): in the Pages view South is
+# the ring's (it shows the ring, then opens what the ring is on) and North, with the ring up, holds the tile under
+# it; with the ring hidden North still redoes. Undo there is Ctrl+Z, or the bottom row's Undo.
+key 44 1
 wait 200
 expect editor.page_ids is 1,2,3,4,5
 key 307 0 1
 wait 200
 expect editor.page_ids is 1,3,4,5,2
-# The bottom row's Redo
 key 304 0 1
+wait 200
+expect focus.shown is 1
+expect editor.page_ids is 1,3,4,5,2
+# The bottom row's Redo
+key 44 1
 wait 200
 tap panel pages.redo
 wait 200

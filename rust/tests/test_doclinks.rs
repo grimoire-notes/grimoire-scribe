@@ -54,6 +54,42 @@ fn document_links_file_fills_taps_carrying_and_the_pdf() {
     a_year_page_taps_boxes_folds_and_prints();
     copy_page_and_copy_to_notebook_carry_what_travels();
     book_links_text_and_mapping();
+    a_planners_pdf_has_its_links_and_an_outline();
+}
+
+/// PDF text as export.rs writes it (pdf_text): UTF-16BE in hex after FEFF, here in lower case.
+fn pdf_hex(s: &str) -> String {
+    let mut out = String::from("<feff");
+    for u in s.encode_utf16() {
+        out.push_str(&format!("{u:04x}"));
+    }
+    out.push('>');
+    out
+}
+
+// A planner made by New planner (#493, integration: lanes A, B and D together) exports as a hyperlinked PDF: every
+// one of its document links is a link annotation, and its pages' names (nav.ini) are the PDF's outline. January 2027
+// alone, Monday weeks, every kind on, on this store's 800 x 1000 pages.
+fn a_planners_pdf_has_its_links_and_an_outline() {
+    let mut spec = planner_default_spec(CivilDate { y: 2027, m: 1, d: 1 });
+    spec.months = 1;
+    let plan = planner_plan(&spec, 800, 1000, store_dpi()).expect("a plan");
+    let mut nb = NotebookInfo::default();
+    assert!(planner_create(&plan, "Planner 2027", "", false, &mut nb).is_ok());
+    let mut back = NotebookInfo::default();
+    assert_eq!(store_load_info(nb.id.as_str(), &mut back), 0);
+    assert_eq!(back.npages() as usize, plan.pages.len());
+    let dl = doclinks_load(back.id.as_str());
+    assert!(dl.links.len() > 100 && dl.links.len() == plan.links.len(), "{} of {}", dl.links.len(), plan.links.len());
+    let mut buf = Buf::default();
+    assert_eq!(export_notebook_pdf(&back, 72.0, &mut buf), 0);
+    let pdf = String::from_utf8_lossy(&buf.data).to_lowercase();
+    assert_eq!(pdf.matches("/subtype /link").count(), plan.links.len(), "every document link is an annotation");
+    assert!(pdf.contains("/type /outlines") && pdf.contains("/pagemode /useoutlines"));
+    for name in ["Index", "2027", "January 2027", "Week 1, 2027", "Monday 4 January 2027", "Notes"] {
+        assert!(pdf.contains(&format!("/title {}", pdf_hex(name))), "the outline names {name}");
+    }
+    assert_eq!(pdf.matches("/title <feff").count(), plan.pages.iter().filter(|p| !p.name.is_empty()).count() + 1);
 }
 
 fn file_round_trip_caps_and_unknown_lines() {

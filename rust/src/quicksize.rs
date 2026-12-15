@@ -413,7 +413,8 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
         draw_sample(a, q, t, well, i, None);
         let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
         ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, &quicksize_chip_label(t, i), 1, true, if on { 255 } else { 0 });
-        hits_add(&mut q.hits, r, QS_CHIP, i as i32);
+        // (the keys' ring starts on the width in use)
+        hits_add_as(&mut q.hits, r, QS_CHIP, i as i32, if on { HitRole::Current } else { HitRole::Button });
     }
     if t == TOOL_ERASER {
         const MODES: [&str; QS_MODES] = [

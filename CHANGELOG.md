@@ -2,6 +2,41 @@
 
 ## 2.5.0 (unreleased)
 
+- **Custom layout builder** (#493). A Custom layout... tile sits left of Custom music in the paper pickers (the editor's
+  Paper sheet and New notebook), which are now six by three. It opens a builder that composes a page from regions:
+  each region holds any paper (the 16 papers and the music papers, with their own spacing, weight and margin) or a
+  block (a date heading, a checklist, a schedule, a month calendar, a habit tracker, tabs, an index), or a whole
+  preset or saved layout grafted in. Draw a line across a region with the pen to split it there; tap to select, drag a
+  line between regions to resize, and Split, Merge, Remove, Parent, Undo and Redo. The inspector's Block, Region and
+  Page tabs come from the block registry. Start from 18 presets (Daily, Time-block day, Week, Week + notes, Month,
+  Year at a glance, Cornell+, Meeting, Habits, Project, Priorities, Kanban, Songwriting, Book notes, Monthly log, Future
+  log, Week spread, Dot grid) or My layouts, save your own, and Use layout on this page or on every page with the same
+  layout. Sizes are millimetres and shares, so one layout draws crisply on every screen and in landscape; regions too
+  small for their block are marked. Layouts live inside each notebook (`layouts/` and a `lout` page chunk), so pages
+  copy, export and compact with their layout (docs/FORMAT.md, Page layouts). Older versions show layout pages as
+  blank "Newer paper" and keep them.
+- **Planners** (#493). New planner (the Home's + menu, or Planner... in the builder from New notebook) makes a dated
+  notebook in seconds: Index, Year, Months, Weeks, Days and Notes pages, from any month for 1 to 12 months, weeks from
+  Monday or Sunday, each kind on or off with its own layout. Its tabs, day cells, week numbers and arrows are real
+  links a finger follows, listed in the Links bar as "From the planner (%d)", and a PDF export keeps them as links with
+  the pages' names as its outline. A full year from January is 433 pages. A planner opens on today's page. Changing
+  the day layout on every day page at once (Use layout, All pages) links the changed pages again.
+- **The Custom layout sheet, made clearer** (#527). It opens on the page's own paper, nothing changed; Start from...
+  offers the unsaved draft and the last layout used first. The verbs say what they do (Split into rows, Split into
+  columns, Join with next, Remove), and a crumb line over the tabs (Page > Center > ...) replaces Parent. The tabs are
+  Contents (what the region holds, from a panel of tiles, with Put a layout here...), Size (Flexible or Fixed, in
+  parts or mm) and Page. Page > Layout area > Centered puts the layout in a centered frame (90%, 80%, 70%, Square or
+  Landscape, margins 5 mm a tap, Keep centered) over a page background: any of ten papers or Quatrefoils, Stonework
+  or Rosettes, with its spacing, line weight and space around regions; Start from... on a centered page goes into
+  the center or replaces the whole page. Dividers show handles and a live mm readout while dragged; a pen line too
+  short to cut says why; a background too dense to draw is refused with a toast. Date this page offers None, Today or
+  Pick a date, and the sheet's text fields show the date words, never braces. On a paired keyboard the arrows select,
+  Shift+arrows move a divider, Delete removes, Ctrl+Z undoes and Escape goes back.
+- Page previews, Library cards and kept drawings are drawn again once after this update: the renderer's fingerprint
+  now includes the layout blocks.
+- New texts: the builder, its blocks and their settings, the presets and their captions, month and weekday names and
+  date formats, the New planner sheet, "Custom layout...", "Changed %d pages" and "From the planner (%d)"; Spanish
+  has them, Japanese and Polish show them in English until their translator's text comes.
 - **Share asks for a pairing code** (#422). The first time a browser connects, Share asks for the six-digit code the
   Share screen shows under the address; a phone that scans the QR code pairs at once. Each code works once and for
   five minutes, and a wrong one makes the next wait longer. A paired browser stays paired from the same network
@@ -57,6 +92,19 @@
   processor-time limit; the Library keeps at most 32 MB of cards in memory. SECURITY.md says how to report a
   vulnerability privately. New texts: Too heavy to show, Not opened, Open anyway and three messages; they show in
   English until their translations come.
+
+- **Grimacs** (#492). A new screen, opened from the All apps page's last tile or the `grimacs` action: an
+  Emacs-style editor over the notes in `grimoire/notes`, written in org-roam's `.org` format (and md-roam's `.md`), so
+  the same files open unchanged in Emacs on a computer. A start screen, buffers, a mode line, an echo area, a
+  minibuffer with completion, which-key, and org-roam's keys: find a note (`C-c n f`), insert a link (`C-c n i`), its
+  backlinks (`C-c n l`), dailies and capture. Every key has a touch route through the echo row's chips. A note can
+  link to a notebook's page and a page to a note (Link to... > Note...), each shown in the other's backlinks; the
+  Graph of all notebooks shows the notes as an island named Notes; the `capture-note` action makes a note from a page
+  that links back to it. Files opens `.org` files as text notes, styled as Org, and a finger's tap follows a link in
+  a text note. A note changed on the storage while Grimacs has edits in it is never written over without a yes.
+- New texts: Grimacs's prompts, questions and messages, its start screen, Capture note, the Note... picker and its
+  toasts, and the Graph's note card (71 in all); Spanish has them, Polish and Japanese show them in English until
+  their translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

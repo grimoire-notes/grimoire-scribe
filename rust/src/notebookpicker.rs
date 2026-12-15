@@ -62,7 +62,7 @@ impl NotebookPicker {
         canvas_fill(&mut a.screen,Rect::new(0,0,w,h),255);
         let back=Rect::new(u(30.0),u(20.0),u(150.0),u(150.0));
         ui_button(&mut a.screen,back,IconKind::Back,"",ButtonStyle::Plain);
-        hits_add(&mut self.hits,back,1,0);
+        hits_add_as(&mut self.hits,back,1,0,HitRole::Back);
         let mut title=self.selected.as_ref().map_or_else(||if self.folder.is_empty(){tr("Notebooks").to_string()}else{self.folder.clone()},|nb|nb.name.as_str().to_string());
         if self.pages && self.selected.is_none() {
             // TRANSLATORS: the title of the pick the Templates sheet's From a notebook... tile opens (issue
@@ -119,10 +119,14 @@ impl NotebookPicker {
             }
         }
         let bottom=h-u(170.0);
-        for (id,enabled,x,icon) in [(6,self.screen>0,u(50.0),IconKind::Prev),(7,(self.screen+1)*per<total,w-u(250.0),IconKind::Next)] {
+        // (the rows' or the tiles' pager for the keys: Down past the last turns the page, as L1 and R1 do)
+        let area=Rect::new(0,u(220.0),w,(bottom-u(220.0)).max(1));
+        let mut arrows=[RECT_EMPTY;2];
+        for (k,(enabled,x,icon)) in [(self.screen>0,u(50.0),IconKind::Prev),((self.screen+1)*per<total,w-u(250.0),IconKind::Next)].into_iter().enumerate() {
             let r=Rect::new(x,bottom,u(200.0),u(140.0));ui_button(&mut a.screen,r,icon,"",if enabled{ButtonStyle::Plain}else{ButtonStyle::Disabled});
-            if enabled {hits_add(&mut self.hits,r,id,0);}
+            if enabled {arrows[k]=r;}
         }
+        hits_add_pager_at(&mut self.hits,arrows[0],(6,0),arrows[1],(7,0),area);
         let count=format!("{} / {}",self.screen+1,total.div_ceil(per).max(1));
         font_draw_centered(&mut a.screen,FontFace::Regular,ui_text_size(),Rect::new(w/2-u(200.0),bottom,u(400.0),u(140.0)),&count,0);
     }
@@ -203,6 +207,18 @@ impl NotebookPicker {
             6=>self.screen=self.screen.saturating_sub(1),7=>self.screen+=1,_=>{}
         }
         self.draw(a);app_invalidate_all(a,RefreshMode::Ui);NotebookPick::None
+    }
+    /// Back by a key or a controller's B (library.rs library_back, issue #526): its Back arrow's step, a notebook's
+    /// pages back to the notebooks. False when that closes it (the caller's Cancel).
+    pub fn back(&mut self)->bool {
+        if self.selected.take().is_some(){self.screen=0;true}else{self.open=false;false}
+    }
+    /// The pick for the keys (keynav.rs, issue #526): its rows or page tiles, Back, At the end and the page arrows, as
+    /// last drawn. `screen` and `sheet` are the surface it is over; a folder or a notebook's pages is a place of its own.
+    pub fn focus_front(&self,screen:ScreenId,sheet:u32)->crate::keynav::FocusFront {
+        // (each folder a surface of its own, not kin to the others: a row's place in one is not a row of another)
+        let depth=if self.folder.is_empty(){0}else{1+self.folder.matches('/').count().min(14) as u32};
+        crate::keynav::FocusFront::menu(crate::keynav::focus_key(screen,sheet^(depth<<12),u32::from(self.selected.is_some())),"elsewhere",&self.hits,RECT_EMPTY)
     }
     pub fn point(&self,name:&str)->Option<(f32,f32)> {
         let (id,arg)=if name=="back"{(1,0)}else if name=="up"{(2,0)}else if name=="next"{(7,0)}else if name=="previous"{(6,0)}else if name=="end"{(8,0)}

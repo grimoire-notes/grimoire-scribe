@@ -125,6 +125,23 @@ pub mod findsheet; // the Find sheet: go to a page by its number or name (Rust o
 pub mod textedit; // the multi-line text engine of text notes: buffer, caret, selection, layout (Rust only, #405)
 pub mod notemd; // basic markdown of text notes: headings, lists, tasks, bold (Rust only, #405)
 pub mod textnote; // the text note screen: a .md or .txt typed and read (Rust only, #405)
+pub mod textview; // a text document's view and edit core, the text note's and Grimacs's buffers' (Rust only, Grimacs)
+pub mod notelink; // links in notes' text, Org and Markdown: parse, write, escape (Rust only, Grimacs)
+pub mod orgline; // Org lines: the classifier and edit helpers, beside notemd.rs (Rust only, Grimacs)
+pub mod orgpretty; // org-pretty: Org and Markdown drawn with their markup out of sight (Rust only, Grimacs)
+pub mod roam; // the notes' nodes: the roam API, its types and the paths inside Notes (Rust only, Grimacs)
+pub mod roamid; // node ids, slugs and timestamped names (Rust only, Grimacs)
+pub mod roamfile; // a .org or .md note's nodes, todos and links, and its edits (Rust only, Grimacs)
+pub mod roamindex; // root/roam-index.ini: the nodes' cache, its steps and queries (Rust only, Grimacs)
+pub mod grimacs; // the Grimacs screen: an Emacs-alike for the notes (Rust only, Grimacs)
+pub mod grimacskeys; // Grimacs's key chords, keymap and M-x table (Rust only, Grimacs)
+pub mod grimacsmini; // Grimacs's minibuffer and completion (Rust only, Grimacs)
+pub mod grimacsdash; // Grimacs's start screen and its icon (Rust only, Grimacs)
+pub mod grimacscmd; // Grimacs's commands: files, buffers, nodes, capture, dailies (Rust only, Grimacs)
+pub mod grimacsevil; // Grimacs's evil mode: vim's keys on a toggle (Rust only, Grimacs)
+pub mod dread; // Grimacs's dread: a directory buffer on C-x d, as Emacs's dired (Rust only, Grimacs)
+pub mod nodepick; // the editor's node picker: Link to... > Note... (Rust only, Grimacs)
+pub mod roamgraph; // the notes as one more book of the Graph of all notebooks (Rust only, Grimacs)
 pub mod fsview; // one storage layer: the walk, zones, listing and stats of the Kindle's storage (2.1), and its writes in Grimoire's folders (2.2)
 pub mod home; // the home folder: settings.ini's home= read strictly, and what it names (2.2)
 pub mod httpd;
@@ -153,6 +170,7 @@ pub mod linkstate; // the link's peers, pairing card and sessions, with no clock
 pub mod linkui; // Link to Napture on the Kindle: the pairing card, the paired computers, the link's questions (2.4)
 pub mod linkfind; // the link's discovery: announcements, probes and change events over UDP (link.rs makes them)
 pub mod quick; // the global quick settings panel (2.3)
+pub mod keynav; // keyboard and controller navigation: the focus ring over the menus, sheets and dialogs (issue #526)
 pub mod ui;
 pub mod upload; // Send a PDF from the Share page: the request's rules, the name shown, the temporary file (2.2, #175)
 pub mod widgets; // the editor's widget windows and widgets.ini (2.2, issue #200)
@@ -190,6 +208,16 @@ pub mod sim_sdl; // the headless runner (the SDL window simulator is not ported:
 #[cfg(not(any(feature = "kindle", feature = "sim")))]
 #[allow(unused_variables, clippy::ptr_arg)]
 pub mod platform_none; // host builds: tools and cargo test link no platform
+
+// Custom layout (#493): civil dates, the layout model, its storage, presets and drawing, the builder sheet, planners
+pub mod calendar;
+pub mod layout;
+pub mod layoutstore;
+pub mod layoutpresets;
+pub mod layoutdraw;
+pub mod layoutbuild;
+pub mod planner;
+pub mod plannersheet;
 
 /// Every header's surface, as the C's one namespace: `use crate::prelude::*;` in each module.
 pub mod prelude {
@@ -283,4 +311,13 @@ pub mod prelude {
     pub use crate::pkgtrust::*;
     pub use crate::util::*;
     pub use crate::{buf_printf, cformat, csnprintf, qlog};
+    // Custom layout (#493)
+    pub use crate::calendar::*;
+    pub use crate::layout::*;
+    pub use crate::layoutstore::*;
+    pub use crate::layoutpresets::*;
+    pub use crate::layoutdraw::*;
+    pub use crate::layoutbuild::*;
+    pub use crate::planner::*;
+    pub use crate::plannersheet::*;
 }

@@ -772,7 +772,10 @@ pub fn linkui_key(a: &mut App, ev: &InEvent) -> bool {
     if a.asleep || !is_open(a) || ev.type_ != InType::Key {
         return false;
     }
-    if !ev.gamepad && (ev.value == ESC || ev.value == BACK) && (card_number_up(a) || app_asked_seen(a, ev)) {
+    // (a controller's B is Cancel too, by its printed label in either layout; A and every other button do nothing)
+    let pad_b = ev.gamepad && ev.key_mods == 0 && ev.value == if crate::app::app_pad_switch(ev) { 304 } else { 305 };
+    let cancel = if ev.gamepad { pad_b } else { ev.value == ESC || ev.value == BACK };
+    if cancel && (card_number_up(a) || app_asked_seen(a, ev)) {
         let no = match a.linkui.sheet {
             Sheet::Card => H_CANCEL,
             Sheet::Peers => H_DONE,

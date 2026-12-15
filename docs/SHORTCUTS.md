@@ -136,6 +136,64 @@ the same rule. To get the new keys into an edited file, delete it and Reload (or
 Older versions refuse the new action names (`save`, `back`, `two-finger-up`, `new-notebook`, `new-folder`,
 `share`, `settings`, and the other 2.0.0-beta.2 ones), one line each.
 
+## Moving with the keys (2.5, issue #526)
+
+The arrow keys, Tab, Enter and Esc move over Grimoire's menus, sheets and dialogs and open what they are on, as
+a finger does, and so do a controller's d-pad, left stick, A and B. **Settings > Shortcuts > Move with the keys**
+turns it off (settings.ini `key_nav`, on by default). On the Kindle the keys are read while shortcuts are on (as
+before); on every other build they are always read. The engine is rust/src/keynav.rs; each surface hands it the
+controls it drew (its hits), so a control a finger can tap is one the keys can reach.
+
+**The ring.** The first arrow shows a ring around the control that has the focus (black between two white bands,
+square or chamfered as the style's corners are) and moves nothing; the next ones move it. A sheet opened fresh
+starts on its highlighted row, then its first content row, then the control nearest its top left corner; one come
+back to (Back from a sheet under it) starts where it was left. A tap or a pen stroke hides the ring, and the next
+arrow shows it where it was. The ring is drawn over the screen for each refresh and taken away after it, so it is
+never in a page's pixels, a saved shot or Live view.
+
+| keys | a controller | does |
+|---|---|---|
+| the arrows | the d-pad, the left stick | move to the nearest control that way (one in line first); at a list's end, Up and Down turn its page |
+| Tab, Shift+Tab | | the next and previous control in reading order, around |
+| Home, End | | the first and last control |
+| Enter, Space | A | taps the control in focus |
+| Esc | B | back: the sheet's Back or Cancel, as Esc always did |
+| PageUp, PageDown | L1, R1 | the list's previous and next page |
+| the Menu key, Shift+F10 | X | the control's own menu (a card's More), else holds it |
+| Tab on a page | Start | the toolbar takes the focus (`menus`); Esc gives the page back |
+| | Mode (Home) | the Library (`home`) |
+
+A held arrow moves again after 400 ms, then every 200 ms. A slider takes Left and Right a step each; a Delete or
+Exit that cannot be undone is never where the ring starts. Exit Grimoire? keeps its own highlight: the ring is on
+it, and Left and Right at its edge move that highlight as they always did. The on-screen keyboard takes the keys
+while it is up; the ring comes back on the sheet under it when it closes. On a page the keys stay the page's (the
+starter's Left and Right turn pages, Esc goes back to the Library); Tab, or Start, gives the arrows to the toolbar,
+the ring on the pen in use, and they come back to the page with Esc, B, Tab again or a pen stroke, still in the
+notebook. Left and Right at the toolbar's edge still turn pages. A key the scheme binds that the ring does not use
+(the Library's Left and Right at a row's end) still does what its line says.
+
+In a notebook the tool picker, the paper sheet and its sheets, Widgets, Stickers, Quick sizes, the Links bar, Link to... and a link's card take the ring as the Library's sheets do (a slider takes Left and Right). In the Pages view the ring starts on the open page's tile; Enter taps the tile (a tap ticks it; two quick ones, a double tap, open it), the Menu key holds it (its card, whose Open opens it too), the arrows at a row's end turn the screen and PageUp and PageDown turn it too. There a controller's A is the ring's: Ctrl+Z or the bottom row's Undo undoes, and X redoes while the ring is hidden. In the Graph the ring walks its tabs, View, the card, the List tab's rows and the dots drawn; Enter or A on a dot selects it and again opens its page. On a keyboard with the shortcuts on the arrows still pan it while the ring is hidden (V switches the view); Tab, Home or End bring the ring, and the arrows walk it until a touch hides it. With the toolbar's focus, the arrows reach the widgets' frames on the page too: each one's close and minimize, and a minimized one's bar, which brings it back. Go to page's results take the ring from a controller (a keyboard types), and B over an open keyboard cancels it.
+
+The Custom layout sheet (from New notebook or a notebook's Paper sheet) and the New planner sheet take the ring too. On
+the layout sheet the ring starts on the selected region of the preview, and the region the ring goes onto is
+selected, so the arrows walk the regions and go on to the inspector, the verbs and the bar at the preview's edge;
+the sheet's edges are walls, so no arrow turns a page or the Library's screen under it. With the ring hidden the
+preview keeps its own arrows (the nearest region), Shift+arrows still move a divider, and Esc, Ctrl+Z and Delete do
+what they did; Tab shows the ring, and so does an arrow while a chooser or a question is up (the preview's keys
+wait then). A question starts on Keep editing (Keep it), Use layout's on This page and Save...'s
+on Save, a Discard or Delete never; a chooser (Start from..., the Holds panel, Background, a paper) starts on what
+is chosen. On New planner the ring starts on
+Create planner; a kind's list of layouts starts on the one the kind has, and Down past a screen's last row turns to
+the next (Page Up and Page Down turn its screens too). Grimacs keeps a keyboard's keys (they are Emacs's); a controller walks the header, the start screen's
+items, the echo row's chips, dread's entries (point follows the ring) and a note's links and task boxes, Down past
+the last row shown scrolling the buffer. A on a chip shows which-key's sheet, whose rows take the ring; the
+minibuffer's rows and its on-screen keyboard do too, Start its Done. B closes which-key's sheet or the minibuffer
+first, then leaves Grimacs as Esc does.
+
+The starter map binds `key.Tab=menus`, `pad.315=menus` (Start, which turned the page; the d-pad's Right still
+does) and `pad.316=home`. A map with lines that binds the Mode button to nothing gets `home` for it in memory,
+as an old file gets the d-pad. The 2.4 starter, unedited, becomes this one at the next start.
+
 ## Controller buttons
 
 **Settings > Shortcuts > Buttons...** shows what each button does and learns new ones (the device
@@ -282,7 +340,8 @@ Actions, in the Buttons sheet's groups:
   `pixel` (2.4, issue #406) opens the pixel editor over a notebook page, as the Stickers sheet's New pixel art
   does (docs/DESIGN.md, Pixel art); it has its own row in the Buttons sheet's Menus group, and does nothing
   without a notebook page in front. `stickers` (2.4) opens the Stickers sheet over a notebook page, as the tool
-  picker's Stickers does, and closes it pressed again, as a menu's own button; its row is the Menus group's last.
+  picker's Stickers does, and closes it pressed again, as a menu's own button; its row follows Pixel art's, and
+  Open the toolbar's (`menus`, 2.5, issue #526) is the group's last, its twelfth.
   Placing a sticker is a tap on its tile in the sheet: no action.
 
 `previous-tool` and `next-tool` step through the pens on the editor's toolbar alone: the tool button's
@@ -481,7 +540,8 @@ pen pan/zoom use 82/83, `select` 84, `select-exact` 85, `new-pages` 86, `save` t
 the size keys' `size-smaller`, `size-larger` and `quick-size` 105 to 107 (2.2), Files' `files` 108 and `home`
 109 (2.2), `symmetry` 110 and `pixel` 111 (2.4), and the 2.4 features' `stickers` 112, `save-sticker` 113,
 `rotate-left` 114, `rotate-right` 115, `flip-horizontal` 116, `flip-vertical` 117, `apply-pen` 118, `save-pen` 119,
-`saved-pen-previous` 120, `saved-pen-next` 121, `spray-pattern` 122, `gray-ink` 123 and `new-note` 124.
+`saved-pen-previous` 120, `saved-pen-next` 121, `spray-pattern` 122, `gray-ink` 123 and `new-note` 124, and Grimacs's
+`grimacs` 125 and `capture-note` 126 (2.5, issue #492).
 Groups are Editing, Tools,
 Pages, Index, Menus, Screen, System, Selection and Pens (2.4's two last). `tool:pencil` remains a compatibility entry even though
 the current Tools learning list starts with the mechanical pencil.
@@ -592,6 +652,8 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `spray-pattern` | Cycle | Pens | Key, pad, touch, shape, pen |
 | `gray-ink` | Toggle | Pens | Key, pad, touch, shape, pen |
 | `new-note` | OneShot | Menus (no Buttons row; Library) | Key, pad, touch, shape, pen |
+| `grimacs` | OneShot | Index (its 9th row, after Capture note; Library and Page; bound to nothing by default): opens Grimacs, whose Back returns where it was opened | Key, pad, touch, shape, pen |
+| `capture-note` | OneShot | Index (its 8th row; Page): asks for a title and makes a note of Grimacs's whose body links back to the page, opened in Grimacs | Key, pad, touch, shape, pen |
 
 ### The Graph's keys
 
@@ -688,6 +750,69 @@ and the note is written again a moment later. The history is kept while the note
 steps go first), and dropped as it closes. A note opened read only has none.
 While a note is open the keyboard is read even with Enable shortcuts off, the setting given back as the note is
 left (provisional: docs/BACKLOG.md).
+
+An `.org` note (2.5, issue #492) is read as Org: Enter continues a list item (`-`, `+`, `1.`) and is a plain line
+break on a heading or inside a block; Tab and Shift+Tab indent a list item by two spaces; Ctrl+B and Ctrl+I put
+`*` and `/` around the selection; a tap on a box writes `[X]`. A finger's tap on a link follows it (docs/GRIMACS.md
+section 3); a pen's tap places the caret.
+
+### Grimacs's keys (2.5, issue #492)
+
+Grimacs (docs/GRIMACS.md) reads a paired keyboard as Emacs does, with or without Enable shortcuts on while it is in
+front (the setting given back as it is left, as a text note does). Ctrl is Emacs's Control and Alt (a Mac's Option)
+its Meta; Cmd (a PC's Windows key) keeps the text note's Cmd+C, X, V, Z, S, A and F; Ctrl with Alt is never a
+binding. Esc quits what is pending (a prefix, the minibuffer, which-key, the mark), as C-g does, and with nothing
+pending only says "Quit" (#524): C-x C-c leaves, as in Emacs, and so does the header's Back. A Ctrl key bound to nothing says "C-q is undefined" and goes no further; a plain key bound to
+nothing types. These keys are fixed, not shortcuts.ini lines, and each has a touch route: the echo row's chips
+`C-x`, `C-c`, `M-x` and `C-g` open which-key's sheet for their prefix at once, whose rows are tapped down to the
+command.
+
+| keys | does |
+|---|---|
+| C-g, Esc | keyboard-quit: a prefix, a question, the mark |
+| M-x | execute-extended-command: every command by name |
+| C-x C-f | find-file (inside Notes only) |
+| C-x C-s, C-x s | save-buffer, save-some-buffers |
+| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) |
+| C-x C-c | save-buffers-kill-terminal: each buffer with edits asked about ("Save file %s? (y or n)"), then "Modified buffers exist; exit anyway? (yes or no)" if one is left unsaved; then Grimacs is left (#524) |
+| C-x d | dread, a folder's listing (as dired: docs/GRIMACS.md section 2.10) |
+| C-/, C-_, C-x u; Cmd+Shift+Z | undo; redo |
+| C-SPC, C-x h, C-x C-x | set-mark, mark-whole-buffer, exchange-point-and-mark |
+| C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list |
+| C-x p p | project-switch-project: a notebook |
+| C-x 1, 2, 3, 0, o | "One window: this is paper." |
+| C-h k, C-h e | describe-key (the echo area says what the next keys run), view-echo-area-messages |
+| C-c d | the start screen |
+| C-c n f, C-c n i, C-c n l | org-roam-node-find, org-roam-node-insert, the backlinks buffer (the header's Search, Insert link and Links) |
+| C-c n g | the Graph of all notebooks at this node; its Back returns to Grimacs |
+| C-c n c | a chord chart |
+| C-c n d d, y, t, n | the dailies: today, yesterday, tomorrow, a capture today |
+| C-l | the screen cleaned (a flash) |
+| C-s, C-r | isearch forward, backward |
+| C-v, M-v, Page Down, Page Up | a screen (a finger's swipe too) |
+| M-<, M-> | the buffer's start, end |
+| C-f, C-b, C-n, C-p, C-a, C-e, M-f, M-b | moves (the arrows, Home and End too) |
+| C-d, M-d, M-DEL, C-k, C-w, M-w, C-y | delete-char, kill-word, backward-kill-word, kill-line, kill-region, copy, yank (one kill slot: the keyboard's clipboard) |
+| RET, C-c C-o | follow the link at the caret, else a line break (a list continued) |
+| TAB, S-TAB | indent a list item or the lines; on an Org heading "Folding comes later." |
+| C-c C-l, C-c & | insert or edit a link; back along the mark ring |
+| C-c C-t, C-c C-q | the TODO keyword cycled; tags |
+| C-c C-c | a box toggled; in a capture buffer, finish it (the header's Check) |
+| C-c C-k | a capture aborted, its file deleted (the header's Close) |
+| M-RET, M-Left, M-Right | a new heading or item; a heading or item promoted, demoted |
+| C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." |
+
+M-x has the rest by name: org-id-get-create; org-roam-alias-add and -remove, org-roam-tag-add and -remove and
+org-roam-ref-add and -remove (in `.org` notes only); org-roam-node-random, org-roam-db-sync, org-roam-capture,
+grimacs-capture-markdown, grimacs-chord-chart, recentf, revert-buffer, recover-this-file and butterfly.
+
+`M-x evil-mode` turns on vim's keys as Doom Emacs has them (normal, insert and visual state, operators and text
+objects, `.`, `:` and the SPC leader; docs/GRIMACS.md section 2.9); C-x, C-c and M-x keep working in every state.
+
+In the minibuffer typing filters at once; C-n, C-p and the arrows move; Page Down and Up (C-v, M-v) page; Tab
+completes the common prefix; RET takes the selected row (or the input when nothing matches); M-RET takes the input
+as typed; C-g quits. A question that wants y or n takes only `y`, `n` and C-g. On the start screen the arrows,
+C-n, C-p, `j`, `k` and Tab move the selection, RET acts, `g` draws it again and `q` shows the last buffer.
 
 ## Live view keys
 

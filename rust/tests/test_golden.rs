@@ -278,7 +278,16 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // keep one tone there; and the marker's real-ink row (variant 1) draws 2.3's solid line, the first tip's, with its
 // slight pool, not the felt tip's dark core in a soft edge. (0xa446_1567_d6fa_f659 with the highlighter's change
 // alone. The Shader's wash, back to 2.4.0-beta.1's, draws its rows as before: no row goes back over itself.)
-const K_RENDER_FINGERPRINT: u64 = 0x717f_a5b4_e22a_02f7;
+// Custom layouts join the renderer fingerprint (#493): previews and cards redraw once. Every sample layout
+// (layoutdraw.rs lyt_every_drawing) is drawn and hashed after the papers, so a change to how any block draws retires
+// the pictures drawn before it (0x717f_a5b4_e22a_02f7 before). Then (0xe632_d53a_aa1f_dd11 before) the review's
+// whole-cell fix: checklist rows tile their region or start at its top, ruled lines leave no sliver at a divider.
+// Then (0x5207_1d44_3a28_c72b before) the page's background and the centered page (#527): six samples join
+// lyt_every_drawing (dots, stonework, quatrefoils, isometric, graph paper and rosettes behind regions, with the double,
+// dashed, corners and ornate frames and the tabs' own words); the twelve samples before draw as they did (their
+// goldens unchanged). layout-int is unreleased: previews and cards redraw once at its release, as before. Then
+// (0x2319_3c28_d7df_69c4 before) a quatrefoil or rosette that would cross a region kept white is left out whole.
+const K_RENDER_FINGERPRINT: u64 = 0x09c8_2eb5_90b7_34d0;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();

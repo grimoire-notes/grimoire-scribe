@@ -12,10 +12,11 @@ pub enum ScreenId {
     Calib = 3,  // SCR_CALIB
     Share = 4,  // SCR_SHARE
     Text = 5,  // a text note (textnote.rs, Rust only, #405)
+    Grimacs = 6,  // Grimacs (grimacs.rs, Rust only, #492)
 }
 impl ScreenId {
     /// SCR_COUNT
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
 }
 
 /// Screen modules keep their own state; each allocates it in its *_init (library.rs, editor.rs,
@@ -26,6 +27,7 @@ pub use crate::library::LibraryState;
 pub use crate::pensettings::PenSetState;
 pub use crate::share::ShareState;
 pub use crate::textnote::TextNoteState;
+pub use crate::grimacs::GrimacsState;
 
 /// The one App of a process (mainloop.rs owns it, boxed). There is no global pointer to it: what the
 /// C reaches through one (app_probe's g_probe_app, live_hover's g_live_app) is passed or mirrored
@@ -163,6 +165,8 @@ pub struct App {
     pub share: Option<Box<ShareState>>,
     /// a text note (textnote.rs)
     pub tn: Option<Box<TextNoteState>>,
+    /// Grimacs (grimacs.rs)
+    pub gm: Option<Box<GrimacsState>>,
     /// The power button press being followed (its release decides which fallback it needs).
     /// 0 none
     pub power_down_at: u32,
@@ -190,6 +194,8 @@ pub struct App {
     /// The question on the screen that asks before something is deleted (app_ask), and how far its frame is:
     /// drawn, or on the panel since when. A contact answers it only once it has been shown (app_asked_seen).
     pub asked: Asked,
+    /// Keyboard and controller navigation (keynav.rs): the focus ring, its surface's memory, a held key's repeat.
+    pub keynav: crate::keynav::KeyNav,
 }
 
 /// A question that asks before something is deleted (`Delete "name"?`, Files' and the Library's) must be seen
@@ -225,6 +231,7 @@ pub use crate::pensettings::{
 };
 pub use crate::share::{share_enter, share_event, share_free, share_init, share_leave, share_tick};
 pub use crate::textnote::{textnote_enter, textnote_event, textnote_free, textnote_init, textnote_leave, textnote_tick};
+pub use crate::grimacs::{grimacs_enter, grimacs_event, grimacs_free, grimacs_init, grimacs_leave, grimacs_tick};
 
 // Cross-screen entry points: the screens' (documented at their definitions), and app.c's own.
 pub use crate::calibrate::calibrate_open;
@@ -389,6 +396,8 @@ static K_SCREENS: [ScreenOps; ScreenId::COUNT] = [
     },
     // a text note (Rust only)
     ScreenOps { init: textnote_init, free_: textnote_free, enter: textnote_enter, leave: textnote_leave, event: textnote_event, tick: textnote_tick },
+    // Grimacs (Rust only)
+    ScreenOps { init: grimacs_init, free_: grimacs_free, enter: grimacs_enter, leave: grimacs_leave, event: grimacs_event, tick: grimacs_tick },
 ];
 
 fn ops(s: ScreenId) -> &'static ScreenOps {
@@ -747,7 +756,7 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     if std::fs::metadata(&switch).is_ok() {
         input_touch_trace(Some(&cformat!("%s/touch-trace.txt", &store_root())));
     }
-    input_shortcuts_enable(app_shortcuts_on(a));
+    input_shortcuts_enable(app_keys_read(a));
     // The Bluetooth helper (bluetooth.h): the launcher says where its script is; in the simulator a
     // test may stand a helper in. It starts a moment after the first frame, if it is wanted.
     #[cfg(feature = "sim")]
@@ -887,6 +896,9 @@ pub fn app_shutdown(a: &mut App) {
     if a.scr == ScreenId::Text {
         crate::textnote::textnote_save_now(a);
     }
+    if a.scr == ScreenId::Grimacs {
+        crate::grimacs::grimacs_save_all(a);
+    }
     (ops(a.scr).leave)(a);
     settings_save(&a.settings);
     // The viewers stop before anything else is freed, and before bg_detach_rest: a detached export
@@ -976,6 +988,18 @@ pub fn app_shortcuts_on(a: &App) -> bool {
     a.settings.shortcuts_enabled
 }
 
+/// Whether keyboards and controllers are read (input_shortcuts_enable): on the Kindle only while the shortcuts are on
+/// (the device scan costs power there); elsewhere always, so moving with the keys (keynav.rs) works with the shortcuts
+/// off, which then turn the bindings off and nothing more.
+pub fn app_keys_read(a: &App) -> bool {
+    keys_read_rule(a.settings.shortcuts_enabled, cfg!(feature = "kindle"))
+}
+
+/// app_keys_read's rule.
+pub fn keys_read_rule(shortcuts_on: bool, kindle: bool) -> bool {
+    shortcuts_on || !kindle
+}
+
 /// The shortcuts a key or button of ev's device uses: the device's own (its profile, while on), else the
 /// default (shortcuts.ini and controller.ini). gestures.ini, the pen's button and finger shapes are not per
 /// device.
@@ -998,6 +1022,7 @@ pub fn app_keyboard_area(a: &App) -> Option<Rect> {
         ScreenId::Library => crate::library::library_keyboard_area(a),
         ScreenId::Editor => crate::editor::editor_keyboard_area(a),
         ScreenId::Text => crate::textnote::textnote_keyboard_area(a),
+        ScreenId::Grimacs => crate::grimacs::grimacs_keyboard_area(a),
         _ => None,
     }
 }
@@ -1038,6 +1063,31 @@ fn app_text_key(a: &mut App, ev: &InEvent) -> bool {
     }
 }
 
+/// Whether the controller that sent ev numbers its buttons in the Switch layout (B 304, A 305, Y 306, X 307, + 313),
+/// as input_hids says by its name; false for a keyboard's key and every other pad (Linux's convention).
+pub fn app_pad_switch(ev: &InEvent) -> bool {
+    if !ev.gamepad || ev.hid_name.is_empty() {
+        return false;
+    }
+    let mut hids = [InputHid::default(); 8];
+    let n = input_hids(&mut hids).clamp(0, 8) as usize;
+    hids[..n].iter().any(|h| h.switch_layout && h.name == ev.hid_name)
+}
+
+/// A controller's button over an open on-screen keyboard (keynav.rs's adapter, issue #526): X deletes, Y types a space,
+/// Start is Done and B Cancel (keyboard_pad_input), through app_type_text as a keyboard's keys are; the d-pad and A
+/// walk and press its keys (keyboard_focus_front, the screens' fronts). False for any other button, with no keyboard
+/// open, or with Move with the keys off.
+fn app_pad_text_key(a: &mut App, ev: &InEvent) -> bool {
+    if !ev.gamepad || !a.settings.key_nav || app_keyboard_area(a).is_none() {
+        return false;
+    }
+    match keyboard_pad_input(ev.value, app_pad_switch(ev)) {
+        Some(input) => app_type_text(a, input),
+        None => false,
+    }
+}
+
 /// The shortcuts that still act while an app is open: the ways out of it. A key bound to `back` (Esc, in the keys
 /// Grimoire writes) or to `home` closes the app, as the two-finger swipe does, and does nothing more (the Library is
 /// where the app was opened from); every other key goes to the app (apphost_key), and no other shortcut acts.
@@ -1046,7 +1096,12 @@ pub const APP_LEAVE_ACTIONS: [i32; 2] = [SHORTCUT_BACK, SHORTCUT_HOME];
 /// Shared keyboard/controller/Live view dispatch. Callers own enablement, wake gating and
 /// press/release identity; the editor owns modal/stroke guards. Status actions work on every screen.
 /// While an app is open only the shortcuts that leave it act (APP_LEAVE_ACTIONS).
-fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
+pub(crate) fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
+    // (Back with the quick panel open closes it, as a tap outside it does, and nothing under it: issue #526)
+    if action == SHORTCUT_BACK && a.quick.open {
+        crate::quick::quick_close(a);
+        return true;
+    }
     if crate::apphost::apphost_open(a) {
         if !APP_LEAVE_ACTIONS.contains(&action) {
             return false;
@@ -1070,6 +1125,10 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
         status_corner_shortcut(a);
         return true;
     }
+    if a.scr == ScreenId::Calib {
+        // (Back leaves calibration as its Cancel does, the old calibration kept: Esc, a controller's B; issue #526)
+        return action == SHORTCUT_BACK && crate::calibrate::calibrate_back(a);
+    }
     if a.scr == ScreenId::Penset {
         pensettings_shortcut(a, action);
         return false;
@@ -1082,6 +1141,17 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
         // (a text note: Back leaves it, as its Esc does; no other shortcut acts over the note)
         if action == SHORTCUT_BACK {
             crate::textnote::textnote_back(a);
+            return true;
+        }
+        return false;
+    }
+    if a.scr == ScreenId::Grimacs {
+        // (Grimacs: Back leaves it, as its Esc does, once which-key's sheet or the minibuffer is gone (a controller's B
+        // closes them first, issue #526); no other shortcut acts over it)
+        if action == SHORTCUT_BACK {
+            if !crate::grimacs::grimacs_overlay_back(a) {
+                crate::grimacs::grimacs_back(a);
+            }
             return true;
         }
         return false;
@@ -1123,11 +1193,19 @@ fn live_keys_tick(a: &mut App) {
     live_block(false);
 }
 
+/// The back action, as a key bound to `back` does it (keynav.rs: Esc with nothing bound to it, a controller's B).
+pub(crate) fn app_back_action(a: &mut App, src: ActionSrc) -> bool {
+    app_shortcut_action(a, SHORTCUT_BACK, src)
+}
+
 /// A key that, with the shortcuts on, is bound in the open app's place to one of the shortcuts that leave an app
 /// (APP_LEAVE_ACTIONS): it acts (app_shortcut_action closes the app). False for every other key, which is the app's.
 fn app_leave_key(a: &mut App, ev: &InEvent) -> bool {
     if !app_shortcuts_on(a) {
-        return false;
+        // (a controller's Mode button leaves with the shortcuts off too, while Move with the keys is on: its fixed key,
+        // as the d-pad's are, so a controller is never kept in a game, issue #526)
+        let mode = ev.gamepad && ev.value == PAD_HOME && ev.key_mods == 0 && a.settings.key_nav;
+        return mode && app_shortcut_action(a, SHORTCUT_HOME, ActionSrc::Pad);
     }
     let src = if ev.gamepad { ActionSrc::Pad } else { ActionSrc::Key };
     let action = shortcuts_lookup_at(app_key_map(a, ev), src, ev.value, ev.key_mods as i32, app_place(a));
@@ -1161,10 +1239,20 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             note_input(a);
             return;
         }
+        // (New notebook's Custom layout sheet: its preview's keys, #527)
+        if !a.asleep && !ev.gamepad && crate::library::library_layout_key(a, ev) {
+            note_input(a);
+            return;
+        }
         // A text note in front types a paired keyboard's keys into the note (textnote.rs), its on-screen keyboard up
         // or not, before any keyboard or shortcut: the characters, Enter a line break, Tab, the arrows by character
         // and line, Page Up and Page Down, Delete, and its Ctrl keys. Any other key goes on to the shortcuts.
         if !a.asleep && !ev.gamepad && !a.quick.open && crate::textnote::textnote_key(a, ev) {
+            note_input(a);
+            return;
+        }
+        // Grimacs in front takes a paired keyboard's keys the same way (grimacs.rs), before any keyboard or shortcut.
+        if !a.asleep && !ev.gamepad && !a.quick.open && crate::grimacs::grimacs_key(a, ev) {
             note_input(a);
             return;
         }
@@ -1173,6 +1261,12 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         // Cmd with A, C, X and V) before any shortcut or the sheet it is over: none of them reaches what is under it.
         // (On the Kindle a keyboard is read only while Settings > Shortcuts is on.)
         if !a.asleep && !ev.gamepad && app_text_key(a, ev) {
+            note_input(a);
+            return;
+        }
+        // A controller over such a keyboard: X, Y, Start and B delete, space, Done and Cancel (the d-pad and A are the
+        // focus ring's, keynav.rs, below).
+        if !a.asleep && app_pad_text_key(a, ev) {
             note_input(a);
             return;
         }
@@ -1186,6 +1280,13 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             if !app_leave_key(a, ev) {
                 crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, true);
             }
+            return;
+        }
+        // Moving with the keys (keynav.rs): the arrows, Tab, Enter, Esc and a controller's d-pad, A and B over the
+        // menu, sheet or dialog in front, and the way into the notebook's toolbar; the rest goes on. (The Graph's
+        // arrows pan it while the ring is hidden, with the shortcuts on: mapview_key_pans.)
+        if !a.asleep && !crate::mapview::mapview_key_pans(a, ev) && crate::keynav::keynav_key(a, ev) {
+            note_input(a);
             return;
         }
         // A Library dialog with keys of its own (Exit Grimoire?, New notebook's Enter) takes them before any shortcut.
@@ -1232,9 +1333,14 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             a.hold_code = 0;
             editor_hold_eraser(a, !a.live_holds.is_empty());
         }
+        // (a held move key stops repeating)
+        crate::keynav::keynav_key_up(a, ev);
         // (a text note's held key repeats until its release)
         if a.scr == ScreenId::Text {
             crate::textnote::textnote_key_up(a, ev);
+        }
+        if a.scr == ScreenId::Grimacs {
+            crate::grimacs::grimacs_key_up(a, ev);
         }
         // (an open app is told a key was let go, as it is told one was pressed)
         if !a.asleep && crate::apphost::apphost_open(a) {
@@ -1243,6 +1349,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         return;
     }
     if ev.type_ == InType::HidAttach || ev.type_ == InType::HidDetach {
+        if ev.type_ == InType::HidDetach {
+            crate::keynav::keynav_stop(a);
+        }
         if ev.type_ == InType::HidDetach && a.hold_code != 0 {
             // (whichever went, its release cannot come)
             a.hold_code = 0;
@@ -1267,6 +1376,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         }
         if a.scr == ScreenId::Text {
             crate::textnote::textnote_suspend(a);
+        }
+        if a.scr == ScreenId::Grimacs {
+            crate::grimacs::grimacs_save_all(a);
         }
         // It replaces the press before it: a fallback that one left waiting must not go off while
         // this key is down (a sleep request in the middle of a hold: press, see nothing, then hold).
@@ -1314,6 +1426,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
     if ev.type_ == InType::Sleep {
         a.power_pressed_at = 0;
         a.power_answered = true;
+        crate::keynav::keynav_sleep(a);
         app_sleep(a);
         return;
     }
@@ -1331,6 +1444,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             }
             if a.scr == ScreenId::Text && !crate::textnote::textnote_suspend(a) {
                 qlog!("wake: could not save the open text note; keeping it in memory");
+            }
+            if a.scr == ScreenId::Grimacs && !crate::grimacs::grimacs_save_all(a) {
+                qlog!("wake: could not save every Grimacs buffer; keeping them in memory");
             }
         }
         app_wake(a);
@@ -1369,6 +1485,11 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             || ev.type_ == InType::Gesture)
     {
         note_input(a);
+    }
+    // A finger or the pen (not a tap of keynav's own) hides the focus ring and leaves the toolbar's focus; the control
+    // touched is where the ring starts next.
+    if !a.asleep && (app_pointer_phase(ev) == 0 || ev.type_ == InType::PinchBegin || ev.type_ == InType::Gesture) {
+        crate::keynav::keynav_pointer(a, ev);
     }
     // A finger tap in the clock and battery's corner of the notebook page, on no control, turns it on or
     // off; the screen sees the touch as it always does.
@@ -2011,6 +2132,9 @@ fn app_sleep(a: &mut App) {
     if a.scr == ScreenId::Text && !crate::textnote::textnote_suspend(a) {
         qlog!("sleep: could not save the open text note; keeping it in memory");
     }
+    if a.scr == ScreenId::Grimacs && !crate::grimacs::grimacs_save_all(a) {
+        qlog!("sleep: could not save every Grimacs buffer; keeping them in memory");
+    }
     if a.scr == ScreenId::Share {
         share_sleep(a);
     }
@@ -2132,6 +2256,7 @@ fn app_leave(a: &mut App) {
     let saved = match a.scr {
         ScreenId::Editor => editor_save_now(a),
         ScreenId::Text => crate::textnote::textnote_save_now(a),
+        ScreenId::Grimacs => crate::grimacs::grimacs_save_all(a),
         _ => true,
     };
     let now = now_ms();
@@ -2744,6 +2869,9 @@ fn app_tick_screens(a: &mut App, now: u32) {
         a.pending_rotation = -1;
     }
     (ops(a.scr).tick)(a, now);
+    if !a.asleep {
+        crate::keynav::keynav_tick(a, now);
+    }
     live_tick(a, now);
     status_tick(a, now);
     if a.toast_visible && now.wrapping_sub(a.toast_until) as i32 >= 0 {
@@ -2802,6 +2930,19 @@ fn invalidate_in(a: &mut App, r: Rect, m: RefreshMode) {
     a.changes = a.changes.wrapping_add(1);
 }
 
+/// A part of the screen sent with the next present and nothing more: no change counted (keynav.rs: where the focus
+/// ring moved under an overlay, it goes with the screen's present).
+pub(crate) fn app_dirty_join(a: &mut App, r: Rect, m: RefreshMode) {
+    let r = rect_intersect(r, Rect::new(0, 0, a.w, a.h));
+    if rect_is_empty(r) {
+        return;
+    }
+    if rect_is_empty(a.dirty) || m.strength() > a.dirty_mode.strength() {
+        a.dirty_mode = m;
+    }
+    a.dirty = rect_union(a.dirty, r);
+}
+
 pub fn app_invalidate_all(a: &mut App, m: RefreshMode) {
     app_invalidate(a, Rect { x: 0, y: 0, w: a.w, h: a.h ,
         }, m,
@@ -2828,6 +2969,8 @@ fn app_flush_in(a: &mut App) {
         app_invalidate(a, healed, RefreshMode::Ui);
     }
     live_chip_sync(a);
+    // The focus ring's own presents where it moved or went, before the screen's (keynav.rs).
+    crate::keynav::keynav_flush_own(a);
     if rect_is_empty(a.dirty) && rect_is_empty(with(|s| s.self_dirty)) {
         live_presented(a.live_processed, a.live_processed_ms);
         status_flush(a); // (the clock and battery corner alone: its own small refresh, if one is due)
@@ -2889,6 +3032,14 @@ fn app_flush_in(a: &mut App) {
     if link_covered && m.strength() < RefreshMode::Ui.strength() {
         m = RefreshMode::Ui;
     }
+    // The focus ring over what this present carries of it, after Live view's copy (never streamed), under the chip,
+    // the notice and the toast; its pixels are put back after the present (keynav.rs).
+    let ringed = {
+        let mut d = a.dirty;
+        let covered = crate::keynav::keynav_cover(a, &mut d);
+        a.dirty = d;
+        covered
+    };
     // The chip over what it covers, put back after the present, as the toast is.
     let chip = a.chip_at;
     let mut chipped = !rect_is_empty(chip) && rect_overlaps(a.dirty, chip);
@@ -2946,6 +3097,9 @@ fn app_flush_in(a: &mut App) {
         canvas_blit(&mut a.screen, &a.chip_under, Rect { x: 0, y: 0, w: chip.w, h: chip.h ,
             }, chip.x, chip.y,
         );
+    }
+    if ringed {
+        crate::keynav::keynav_uncover(a);
     }
     if link_covered {
         crate::linkui::linkui_uncover(a);
@@ -3237,12 +3391,18 @@ fn append_cut(out: &mut String, cap: usize, piece: &str) {
 /// all. 0 and the value in out, -1 for an unknown key. (The C finds the App through g_probe_app; the
 /// runner passes it here: sim_sdl.rs's probe point is handed the App by mainloop.rs.)
 pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
-    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text"];
+    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text", "grimacs"];
     if cap == 0 {
         return -1;
     }
     if key == "quick" || key.starts_with("quick.") {
         return crate::quick::quick_probe(a, key, out, cap);
+    }
+    if key == "focus" || key.starts_with("focus.") {
+        let mut v = String::new();
+        crate::keynav::keynav_probe(a, key, &mut v);
+        crate::util::strlcpy_q(out, &v, cap);
+        return 0;
     }
     if let Some(k) = key.strip_prefix("linkui.") {
         return crate::linkui::linkui_probe(a, k, out, cap);
@@ -3252,6 +3412,12 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     if let Some(k) = key.strip_prefix("textnote.") {
         return crate::textnote::textnote_probe(a, k, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("grimacs.") {
+        return crate::grimacs::grimacs_probe(a, k, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("roam.") {
+        return crate::roam::roam_probe(k, out, cap);
     }
     if let Some(k) = key.strip_prefix("status.") {
         return status_probe(a, k, out, cap);
@@ -3325,7 +3491,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     // Settings, under their settings.ini names.
     let st = &a.settings;
-    let nums: [(&str, i32); 41] = [
+    let nums: [(&str, i32); 42] = [
         ("settings.invert", st.invert as i32),
         ("settings.mirror_pdf", st.mirror_pdf as i32),
         ("settings.follow_rotation", st.follow_rotation as i32),
@@ -3358,6 +3524,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         ("settings.gestures", st.gestures as i32),
         ("settings.landscape_fit", st.landscape_fit as i32),
         ("settings.gesture_new_page", st.gesture_new_page as i32),
+        ("settings.key_nav", st.key_nav as i32),
         ("settings.hints", st.hints),
         ("settings.link_areas", st.link_areas as i32),
         ("settings.symmetry", st.symmetry),
@@ -3718,6 +3885,16 @@ pub fn app_probe_tool(t: ToolKind) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keyboards and controllers are read on the Kindle only while the shortcuts are on (its device scan costs
+    /// power); every other build reads them always, so moving with the keys needs no shortcuts (issue #526).
+    #[test]
+    fn keys_are_read_off_the_kindle_with_the_shortcuts_off() {
+        assert!(!keys_read_rule(false, true));
+        assert!(keys_read_rule(true, true));
+        assert!(keys_read_rule(false, false));
+        assert!(keys_read_rule(true, false));
+    }
 
     #[test]
     fn probe_music_writes_as_snprintf_would() {
@@ -4365,7 +4542,7 @@ pub fn app_toggle_shortcuts(a: &mut App) {
     }
     a.settings.shortcuts_enabled = !a.settings.shortcuts_enabled;
     settings_save(&a.settings);
-    input_shortcuts_enable(a.settings.shortcuts_enabled);
+    input_shortcuts_enable(app_keys_read(a));
     if !a.settings.shortcuts_enabled {
         bt_stop();
     } else if a.settings.controller && bt_present() {

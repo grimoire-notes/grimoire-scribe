@@ -29,10 +29,10 @@ const CHECK_MS: u32 = 1500;
 
 // ---- the paper pickers' layout ----
 
-/// The paper pickers' tiles: the fixed papers in paper_at() order, then Custom music... More layouts...
-/// (this sheet) and, in the editor's Paper sheet, Photos... (this sheet on the photos) are buttons
-/// beside Cancel since rc.9, so the tiles keep the owner's three rows of six. This sheet shares that grid
-/// exactly since issue #195.
+/// The paper pickers' tiles: the fixed papers in paper_at() order, then Custom layout... (#493) and Custom
+/// music..., 18 tiles, the owner's three rows of six whole. More layouts... (this sheet) and, in the editor's Paper
+/// sheet, Photos... (this sheet on the photos) are buttons beside Cancel since rc.9, so the tiles keep those rows.
+/// This sheet shares that grid exactly since issue #195.
 pub const PAPER_SHEET_TILES: i32 = PAPER_PICKER_COUNT;
 pub const PAPER_SHEET_EDITOR_TILES: i32 = PAPER_PICKER_COUNT;
 /// The pickers' columns: always six, so each row is one of the owner's rows (rc.9).
@@ -640,7 +640,7 @@ pub fn tplsheet_draw(s: &mut TplSheet, a: &mut App) -> Rect {
     // TRANSLATORS: the Templates sheet's button back to the papers, under its icon (348 px at
     // 34 px).
     ui_button(c, back, IconKind::Back, tr("Back"), ButtonStyle::Plain);
-    hits_add(&mut s.hits, back, TS_HIT_BACK, 0);
+    hits_add_as(&mut s.hits, back, TS_HIT_BACK, 0, HitRole::Back);
     // Only the previews of the tiles on screen stay in memory (each about 130 KB).
     let first = s.page * s.per;
     for k in 0..s.shown.len() as i32 {
@@ -684,7 +684,9 @@ pub fn tplsheet_draw(s: &mut TplSheet, a: &mut App) -> Rect {
         ui_frame(c, rect_inflate(tr, if sel { ui_px(10.0) } else { 0 }), ui_px(12.0), 0, false, if sel { ui_px(9.0) } else { ui_px(3.0) });
         tile_name(c, tr, t.name.as_str(), t.page, sel);
         if have {
-            hits_add(&mut s.hits, Rect { x: tr.x, y: tr.y, w: tr.w, h: tr.h + ui_px(90.0) }, TS_HIT_TILE, i); // (none waiting, unusable)
+            // (none waiting, unusable; the one picked is where the ring starts)
+            let role = if sel { HitRole::Current } else { HitRole::Button };
+            hits_add_as(&mut s.hits, Rect { x: tr.x, y: tr.y, w: tr.w, h: tr.h + ui_px(90.0) }, TS_HIT_TILE, i, role);
         }
         k += 1;
     }
@@ -705,12 +707,10 @@ pub fn tplsheet_draw(s: &mut TplSheet, a: &mut App) -> Rect {
         let pr = Rect { x: lr.x - ui_px(220.0), y: back.y, w: ui_px(220.0), h: bh };
         ui_button(c, pr, IconKind::Prev, "", if s.page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, nr, IconKind::Next, "", if s.page < s.pages - 1 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-        if s.page > 0 {
-            hits_add(&mut s.hits, pr, TS_HIT_PREV, 0);
-        }
-        if s.page < s.pages - 1 {
-            hits_add(&mut s.hits, nr, TS_HIT_NEXT, 0);
-        }
+        // (the grid's pager for the keys: Down past its last row turns the page, L1 and R1 too)
+        let area = rect_union(cell(0), cell(s.per - 1));
+        let (pr, nr) = (if s.page > 0 { pr } else { RECT_EMPTY }, if s.page < s.pages - 1 { nr } else { RECT_EMPTY });
+        hits_add_pager_at(&mut s.hits, pr, (TS_HIT_PREV, 0), nr, (TS_HIT_NEXT, 0), area);
         let mut pl = String::new();
         // TRANSLATORS: (also) between the Templates sheet's page buttons, in bold: 440 px at 44 px.
         csnprintf!(&mut pl, 96, tr("Page %d of %d"), s.page + 1, s.pages);

@@ -185,7 +185,7 @@ fn draw(a: &mut App) {
             // TRANSLATORS: calibration's buttons, bars across the screen (1708 px at 44 px). While the
             // pen is calibrated, a finger works them, and the pen while touch is.
             ui_button(c, cancel, IconKind::None, if st.phase == Phase::Pen { tr("Cancel (tap with a finger)") } else { tr("Cancel") }, ButtonStyle::Plain);
-            hits_add(&mut st.hits, cancel, B_CANCEL, 0);
+            hits_add_as(&mut st.hits, cancel, B_CANCEL, 0, HitRole::Back);
             if st.phase == Phase::Touch {
                 let skip = bars[1];
                 draw_calib_button(c, skip, IconKind::None, tr("Touch was fine: skip (tap with the pen)"), false);
@@ -199,9 +199,9 @@ fn draw(a: &mut App) {
             draw_calib_button(c, save, IconKind::Check, tr("Save"), true);
             draw_calib_button(c, redo, IconKind::None, tr("Start over"), false);
             ui_button(c, cancel, IconKind::None, tr("Cancel (keep the old calibration)"), ButtonStyle::Plain);
-            hits_add(&mut st.hits, save, B_SAVE, 0);
+            hits_add_as(&mut st.hits, save, B_SAVE, 0, HitRole::Primary);
             hits_add(&mut st.hits, redo, B_REDO, 0);
-            hits_add(&mut st.hits, cancel, B_CANCEL, 0);
+            hits_add_as(&mut st.hits, cancel, B_CANCEL, 0, HitRole::Back);
         }
     }
     app_invalidate_all(a, RefreshMode::Ui);
@@ -405,3 +405,23 @@ pub fn calibrate_event(a: &mut App, ev: &InEvent) {
 }
 
 pub fn calibrate_tick(_a: &mut App, _now: u32) {}
+
+/// Back (Esc, a controller's B: app_shortcut_action): its Cancel, the old calibration kept. False with no
+/// calibration up.
+pub fn calibrate_back(a: &mut App) -> bool {
+    if a.cal.is_none() || a.scr != ScreenId::Calib {
+        return false;
+    }
+    restore_old(a);
+    leave_to(a);
+    true
+}
+
+/// Calibration for the keys (keynav.rs): its buttons. While touch is calibrated a finger's tap is a target, so the
+/// keys tap the buttons with the pen there, as the screen asks.
+pub fn calibrate_focus_front(a: &App, _pad: bool) -> crate::keynav::FocusFront {
+    let Some(st) = a.cal.as_deref() else { return crate::keynav::FocusFront::of(crate::keynav::FrontKind::Off) };
+    let mut f = crate::keynav::FocusFront::menu(crate::keynav::focus_key(ScreenId::Calib, st.phase as u32, 0), "calibrate", &st.hits, RECT_EMPTY);
+    f.pen = st.phase == Phase::Touch;
+    f
+}

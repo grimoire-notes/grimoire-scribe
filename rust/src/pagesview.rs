@@ -634,7 +634,7 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     let by = gui_status_h() + (ui_px(190.0) - bh) / 2;
     let back = Rect { x: m, y: by, w: bh, h: bh };
     ui_button(c, back, IconKind::Back, "", ButtonStyle::Plain);
-    hits_add(&mut v.hits, back, PG_BACK, 0);
+    hits_add_as(&mut v.hits, back, PG_BACK, 0, HitRole::Back);
     let k = ticked_in(v, nb.npages());
     let mut del = String::new();
     if k != 0 {
@@ -694,11 +694,11 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     if v.unified {
         canvas_fill(c,Rect::new(0,0,aw,th0),255);hits_clear(&mut v.hits);
         if v.picking {
-            ui_button(c,back,IconKind::Back,"",ButtonStyle::Plain);hits_add(&mut v.hits,back,PG_BACK,0);
+            ui_button(c,back,IconKind::Back,"",ButtonStyle::Plain);hits_add_as(&mut v.hits,back,PG_BACK,0,HitRole::Back);
             font_draw_left_name(c,FontFace::Bold,ui_title_size(),Rect::new(ui_px(230.0),by,aw-ui_px(280.0),bh),nb.name.as_str(),0);
         } else {
             let tabs=index_navigation(c,aw,2);
-            for (i,id) in [PG_BACK,PG_GRAPH,PG_LIST,PG_TAB].into_iter().enumerate(){hits_add(&mut v.hits,tabs[i],id,0);}
+            for (i,id) in [PG_BACK,PG_GRAPH,PG_LIST,PG_TAB].into_iter().enumerate(){hits_add_as(&mut v.hits,tabs[i],id,0,if id==PG_BACK{HitRole::Back}else{HitRole::Button});}
         }
     }
     gui_status_bar(c, aw, sys_wall_clock());
@@ -813,7 +813,7 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
                 0,
             );
         }
-        hits_add(&mut v.hits, tr_, PG_OPEN, i);
+        hits_add_as(&mut v.hits, tr_, PG_OPEN, i, tile_role(cur, n == 0 && v.current / per.max(1) != v.screen));
         if !v.picking {
             hits_add(&mut v.hits, rect_inflate(cb, ui_px(30.0)), PG_TOGGLE, i);
         }
@@ -828,12 +828,15 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     let screen = if v.index_tab { v.index_screen } else { v.screen };
     ui_button(c, pr, IconKind::Prev, "", if screen > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
     ui_button(c, nr, IconKind::Next, "", if screen < screens - 1 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-    if screen > 0 {
-        hits_add(&mut v.hits, pr, PG_PREV, 0);
-    }
-    if screen < screens - 1 {
-        hits_add(&mut v.hits, nr, PG_NEXT, 0);
-    }
+    // (the keys' pager: Down past the grid's last row turns to the next screen, Up past its first to the previous)
+    hits_add_pager_at(
+        &mut v.hits,
+        if screen > 0 { pr } else { RECT_EMPTY },
+        (PG_PREV, 0),
+        if screen < screens - 1 { nr } else { RECT_EMPTY },
+        (PG_NEXT, 0),
+        Rect { x: 0, y: th0, w: aw, h: y - th0 },
+    );
     let jump = Rect { x: aw / 2 - ui_px(300.0), y: pr.y, w: ui_px(600.0), h: pr.h };
     // (not while picking: Link to...'s Search finds a page by number or name)
     if !v.picking {
@@ -1032,7 +1035,7 @@ fn draw_footer(v:&mut PagesView,a:&mut App,screens:i32,k:i32,all:bool,undo:Optio
     let y=ah-ui_px(170.0);
     let c=&mut a.screen;
     canvas_fill(c,Rect::new(0,y,aw,ah-y),255);canvas_hline(c,0,aw,y,ui_px(3.0),0);
-    v.hits.h.retain(|h|h.r.y<y);
+    hits_retain(&mut v.hits, |h|h.r.y<y);
     let side=ui_px(120.0);let wide=ui_px(260.0);let gap=ui_px(12.0);
     // (no arrows since 2.0.0-rc.12: one finger flicked sideways, or the page-turn action, turns the screen)
     // Move (the grip) and Copy to notebook... (the notebook) act on the ticked pages. With nothing
@@ -1115,11 +1118,13 @@ fn redraw_tiles(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav,only:Optio
 fn draw_tiles(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav) {
     v.cache.sync(nb,false);
     let (cols,rows,..)=geom(a,v);
+    // (the keys' ring starts on the open page's tile, else on the screen's first: tile_role)
+    let here=v.current/(cols*rows).max(1)==v.screen;
     for slot in 0..cols*rows {
         let i=v.screen*(cols*rows)+slot;
         let Some(&pid)=nb.page_ids.get(i as usize)else{break};
         let cell=draw_tile(v,a,nb,nav,slot,i,pid);
-        hits_add(&mut v.hits,cell,PG_OPEN,i);
+        hits_add_as(&mut v.hits,cell,PG_OPEN,i,tile_role(i==v.current,slot==0&&!here));
     }
     retain_screen(v,a,nb);
 }
@@ -1227,7 +1232,7 @@ fn draw_context(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav,page:i32) 
         }
         let text=Rect::new(r.x+rh+ui_px(10.0),r.y,r.w-rh-ui_px(30.0),r.h);
         font_draw_left(&mut a.screen,FontFace::Bold,ui_text_size(),text,label,fg);
-        if enabled {hits_add(&mut v.hits,r,id,0);}
+        if enabled {hits_add_as(&mut v.hits,r,id,0,match id {PG_CONTEXT_CANCEL=>HitRole::Back,PG_CONTEXT_DELETE=>HitRole::Danger,_=>HitRole::Button});}
     }
     a.toast_floor=card.y;
 }
@@ -2057,6 +2062,37 @@ pub fn pagesview_control_point(v:&PagesView,name:&str)->Option<(f32,f32)> {
     // The same names find the bottom row's Delete and Move to... while no held card is up (it hides
     // the row's hits): ticked pages, then Delete, is the grid's own way to delete them (issue #18).
     find(id).or_else(||match name {"delete"=>find(PG_DELETE),"move-to"=>find(PG_MOVE),_=>None})
+}
+
+/// A tile's role for the keys: the open page's is Current; the screen's first, when the open page is on another
+/// screen, Primary (where the ring lands on a screen it has not been on).
+fn tile_role(current:bool,first:bool)->HitRole {
+    if current {HitRole::Current} else if first {HitRole::Primary} else {HitRole::Button}
+}
+
+/// What the view offers the keys (keynav.rs; editor.rs builds the front): nothing while a drag carries pages; a held
+/// tile's card, in its rect; else the grid and its rows, on its screen, whose edges turn the screen (pagesview_turn)
+/// unless the view is picking a page for Link to..., whose arrows are the pager.
+pub enum PvFocus {
+    Off,
+    Card(Rect),
+    Grid { screen: i32, turns: bool },
+}
+
+pub fn pagesview_focus(v:&PagesView,a:&App)->PvFocus {
+    if v.drag.is_some() {
+        return PvFocus::Off;
+    }
+    if v.context.is_some() {
+        return PvFocus::Card(card_rect_at((a.w,a.h)));
+    }
+    let turns=v.unified&&!v.picking&&!v.index_tab;
+    PvFocus::Grid { screen: if turns {v.screen.clamp(0,255)} else {0}, turns }
+}
+
+/// Whether a hit is a page's tile (the ring past a row of them turns the screen).
+pub fn pagesview_is_tile(h:&Hit)->bool {
+    h.id==PG_OPEN
 }
 
 pub fn pagesview_grid(v:&PagesView,a:&App)->(i32,i32) {let (cols,rows,..)=geom(a,v);(cols,rows)}
