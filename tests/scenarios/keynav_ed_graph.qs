@@ -1,8 +1,8 @@
 # rust-only
 # generate: tests/map_fixture.py --library 3x3
 # env: GRIMOIRE_CHECK_FOCUS=1
-# Both Graphs with a controller (issue #526): a keyboard's keys stay the Graph's own (its arrows pan, with the
-# shortcuts on); a controller walks it as a menu, its tabs, View, the dots drawn and the selected page's card. A
+# Both Graphs with a controller (issue #526): a keyboard's arrows still pan it while the ring is hidden (with the
+# shortcuts on, keynav_ed_graph_keys); a controller walks it as a menu, its tabs, View, the dots drawn and the selected page's card. A
 # selects the dot the ring is on, A again opens its page; B clears the selection, then closes the Graph.
 wait 300
 key 50 0
@@ -10,7 +10,8 @@ wait 100
 expect library.map is graph
 wait 2500
 expect library.map.books is 3
-expect focus.kind is native
+expect focus.kind is menu
+expect focus.shown is 0
 key 545 0 1
 keyup 545 0 1
 wait 200

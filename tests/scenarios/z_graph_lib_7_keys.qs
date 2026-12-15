@@ -3,10 +3,10 @@
 # env: GRIMOIRE_CHECK_FIT=1
 # The Library's Graph on a keyboard: the
 # arrows pan it, V switches View: All and View: Adjacent, Enter opens the one page selected in its notebook, and
-# Close menu (key.x in tests/map_fixture.py's shortcuts.ini) closes it. Up/Down do nothing in the Library itself.
+# Close menu (key.x in tests/map_fixture.py's shortcuts.ini) closes it. Up/Down do nothing in the Library itself
+# (checked last: since issue #526 the first Up shows the focus ring there, and a Graph opened with the ring up gives
+# the ring its arrows, keynav_ed_graph_keys).
 wait 300
-key 103 0
-expect library.map is 0
 key 50 0
 wait 100
 expect library.map is graph
@@ -31,5 +31,7 @@ tap panel library
 expect screen is library
 expect library.map is graph
 key 45 0
+expect library.map is 0
+key 103 0
 expect library.map is 0
 quit
