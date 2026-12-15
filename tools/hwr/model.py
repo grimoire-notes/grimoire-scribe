@@ -34,6 +34,23 @@ class Recognizer(nn.Module):
         return torch.log_softmax(self.out(y), dim=-1), n
 
 
+def init_lstm(net, forget_bias=1.0, orthogonal=True):
+    """Training's starting weights (the runtime does not see this): each LSTM's forget gate leaning
+    open, so the cell keeps what it holds at the start, and recurrent weights that are orthogonal,
+    so a step neither grows nor shrinks the state. PyTorch's own start is uniform throughout;
+    forget_bias None keeps its biases."""
+    h = net.cfg["hidden"]
+    with torch.no_grad():
+        for name, p in net.lstm.named_parameters():
+            if name.startswith("weight_hh") and orthogonal:
+                for g in range(4):
+                    nn.init.orthogonal_(p[g * h:(g + 1) * h])
+            elif name.startswith("bias_ih") and forget_bias is not None:
+                p[h:2 * h].fill_(forget_bias)
+            elif name.startswith("bias_hh") and forget_bias is not None:
+                p[h:2 * h].zero_()
+
+
 def greedy(logp, n):
     """CTC's best path per row: the most likely output per frame, repeats merged, blanks dropped."""
     best = logp.argmax(-1).cpu().numpy()

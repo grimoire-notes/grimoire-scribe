@@ -61,10 +61,11 @@ rows (T, 4)
   -> linear to 96 outputs, log-softmax                                           output 0 is the blank
 ```
 
-Training: CTC loss, AdamW, one-cycle learning rate to 0.003, gradient norm held to 5, dropout 0.1
-between LSTM layers, batches of 256 units of like length. CTC emits only blanks for about the first
-1,000 steps, then the error falls fast. `--warm N` grows the longest unit from 6 characters to 48
-over the first N steps; in the one run that used it, it did not shorten that start.
+Training (the section "Training" below has every setting): CTC loss, AdamW, batches of 256 units of
+like length, dropout 0.1 between LSTM layers. The first runs used a one-cycle learning rate to 0.003
+and PyTorch's own starting weights; CTC emitted only blanks for about the first 1,000 steps, then
+the error fell fast. `--warm N` grows the longest unit from 6 characters to 48 over the first N
+steps; in the one run that used it, it did not shorten that start.
 
 ## The package and `model.bin`
 
@@ -121,7 +122,9 @@ Only data the project may train on and ship the result of, commercial use includ
 - **Real characters** (`uji.py`): the UJI Pen Characters set, version 2, under CC BY 4.0: 11,640
   characters written one at a time by 60 people, as pen paths with a baseline. A writer's
   characters set side by side make unjoined words in a real hand. The set's own 20 test writers
-  are a test set here; its 40 training writers can be mixed into training (`train.py --real`).
+  are a test set here. Six of its 40 training writers (`uji.VAL_WRITERS`, from both of the set's
+  sites) are a validation set; the other 34 can be mixed into training (`train.py --mix`). Runs a1
+  and a2 came before this split and trained on all 40.
   Credit: F. Prat, M. J. Castro, D. Llorens, A. Marzal and J. M. Vilar, UJI Pen Characters
   (Version 2), UCI Machine Learning Repository, 2008, https://doi.org/10.24432/C5FG8S.
 - **Donated handwriting** under CC0, when there is some: `prompts.py` makes the sheets a writer
@@ -146,7 +149,179 @@ GPU. Character error rate by CTC's best path, 2,000 units per test set:
 
 The real-character words are unjoined, and in a2 the training and test words are put together the
 same way from different people's characters. Neither run has been measured on handwriting written
-in lines.
+in lines. Both trained on shorter units than they were measured on (Round 2
+checks, below).
+
+## Training
+
+`train.py --help` lists every setting. The defaults:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `--steps`, `--batch` | 5000, 256 | updates, and units in each |
+| `--lr`, `--sched`, `--warmup`, `--lr-end` | 0.003, cosine, 300, 0.02 | the rate climbs in a straight line from 0 to `--lr` over `--warmup` steps, then falls along a cosine to 2% of it at the last step. `--sched onecycle` is the first runs' schedule, step for step (the rate and Adam's first beta); `constant` holds `--lr` after the climb. The rate is a function of the step alone, so a resumed run goes on where it stopped. |
+| `--clip` | 5 | the gradient's norm is held to this (0: not held) |
+| `--wd` | 0.0001 | AdamW's weight decay |
+| `--ema` | 0.999 | weight averaging: an exponential average of the weights, its decay growing as (1 + step) / (10 + step) up to this. The average is what is measured and saved; 0 measures and saves the raw weights. |
+| `--forget-bias`, `--ortho` | 1, 1 | the LSTMs start with their forget gates leaning open and orthogonal recurrent weights. `--torch-init` is PyTorch's own start, as in a1 and a2. The runtime does not see either. |
+| `--eval-every`, `--test`, `--val`, `--select` | 500, 2000, 2000, auto | when to measure, the units in each test and validation set, and the set best.pt is chosen on (below) |
+| `--mix` | `fonts=0.7,uji=0.3` | the training sources and their shares (below). `--real R`, the first runs' flag, is `--mix fonts=1-R,uji=R`. |
+| `--aug`, `--aug-sources`, `--aug-*` | 0.5, all | the share of each source's units bent for real pens, and how far (below) |
+| `--resume` | | go on from `last.pt`: the run's own settings from `args.json`, and any flag given again over them (a larger `--steps` makes it longer: the cosine is laid over the new length, so a finished run's rate rises again) |
+| `--init RUN` | | start from another run's `best.pt` (or a `.pt` path), with its sizes: a second stage on other data |
+| `--conv --kernel --stride --hidden --layers --dropout` | 64 7 3 64 3 0.1 | the network's sizes, data in `model.bin` |
+
+A run writes `DATA/runs/NAME/`: `args.json` (every setting, the commit, the parameters and
+multiply-adds per character, and each resume), `log.jsonl` (one line per evaluation: the rate,
+the loss, the gradient's norm, the share of time spent waiting for data, each set's error), `last.pt`
+(the averaged and the raw weights and the optimizer: what a resume needs) and `best.pt` (the
+weights `evaluate.py`, `uji.py` and `export.py` read). A name that exists is refused unless
+`--resume`.
+
+### Measuring, and the checkpoint kept
+
+Every `--eval-every` steps the averaged weights are measured by CTC's best path on:
+
+| Set | What | Role |
+|---|---|---|
+| `fonts_seen` | the training fonts, the held-out books' text | how well it fits |
+| `fonts_held` | the three held-out fonts, the held-out books' text | a guard |
+| `uji_test` | words in the characters of the UJI set's 20 test writers | a guard |
+| `uji_val` | words in the characters of its 6 validation writers | chooses `best.pt` when there is no UNIPEN |
+| `unipen_val` | the UNIPEN validation writers (`unipen.py`) | chooses `best.pt` |
+
+`best.pt` is the step with the lowest error on `--select`: `auto` is `unipen_val` when `unipen.py`
+gives one, else `uji_val`. The guards are reported at every step and never chosen on (the first
+runs chose on the held-out fonts, a test set). Between runs, the measure is the UNIPEN validation
+writers' error, by best path and by beam; a run whose held-out fonts or UJI test writers are more
+than 2 points worse than the best run so far is not taken. Donated sheets are test writers only:
+`train.py` does not read them, and runs are not chosen on them.
+
+### Sources
+
+`data.py` holds the sources. Each gives one unit at a time as strokes in page pixels, its text, and
+each stroke's word number when it knows it.
+
+- `fonts`: training text in one of the 27 training fonts (`synth.py`).
+- `uji`: training text in the separately written characters of one of the 34 UJI training writers.
+- `unipen`: real writing of the UNIPEN training writers, through `tools/hwr/unipen.py`: either its
+  `train_source(data, cats)` and `validation(data, n, seed)`, or its reader (`load`, `sample`,
+  `bend`, `JOINED`), which `data.py` adapts. A real unit longer than the current limit is passed
+  over, not cut. `--unipen-cats cursive,text` keeps to some categories. The validation set is
+  every unit of the validation writers' joined writing (cursive words and lines of free text); the
+  test writers are not read by training.
+
+The shares in `--mix` are scaled to add up to 1: `--mix fonts=0.4,uji=0.2,unipen=0.4`. The flags
+`--real R` and `--unipen U` give the same as `--mix fonts=1-R-U,uji=R,unipen=U`, and `--select
+unipen` the same as `--select unipen_val`.
+
+### Augmentation for real pens
+
+`augment.py` bends a share (`--aug`, 0.5) of the units of the sources in `--aug-sources` (all three)
+before `features.py` reads them, so the feature spec and the runtime do not change. Lengths are in
+the unit's scale s; each unit draws its own amount of each change between none and the strength,
+as a writer would; a strength of 0 turns that change off. `preview.py --aug 1` (with `--source uji`
+for the real characters) draws what it does.
+
+| Flag | Default | Change |
+|---|---|---|
+| `--aug-slant` | 0.12 | shear x -= k y, k from a normal of this deviation (about 7 degrees) |
+| `--aug-size` | 0.12 | letters grow and shrink along the line, heights times 1 plus up to this, in a slow wave |
+| `--aug-aspect` | 0.1 | the width times exp of a normal of this deviation |
+| `--aug-wander` | 0.1 | the baseline rises and falls by up to this, in a slow wave along the line |
+| `--aug-rotate` | 2.5 | the unit turned by a normal of this many degrees |
+| `--aug-spacing` | 0.015,0.1 | the pen's sampling distance, drawn per stroke between the two and changing along the stroke as a hand speeds up and slows down |
+| `--aug-jitter` | 0.006 | noise on every sampled point, up to this deviation |
+| `--aug-drop`, `--aug-drop-len` | 0.3, 0.15 | up to this share of the dots over the letters left out: strokes shorter than `drop-len` well above the middle line. Marks on the baseline (periods, commas) say something and stay, and so do bars: a t without its bar would teach the network that a bare stem may be a t. |
+| `--aug-join`, `--aug-join-reach` | 0.6, 1.0 | up to this share of the pen lifts inside a word drawn as a joining stroke that sags below the straight line, when the pen moves on to the right by less than the reach. Never across a word's gap; a source that does not know its words gets half the reach. This turns the UJI writers' separate characters into joined words. |
+| `--aug-split` | 0.03 | strokes broken in two where the pen skipped |
+
+### What a size costs
+
+`cost.py` prints the parameters and the multiply-adds per written character for any sizes:
+per frame, the convolution's `conv * kernel * n_features`, each layer's
+`2 * 4 * hidden * (inputs + hidden)` (inputs `conv` for the first, `2 * hidden` after) and the
+output's `n_out * 2 * hidden`, times 25 rows per character divided by the stride. 25 is the high
+side: `--measure DATA` counts 24.5 for synthetic ink and 21.4 for words in UJI characters, and the
+UNIPEN validation writers' joined writing has 18.1, so on real joined writing each figure below is
+about three quarters as much. `train.py` writes the figure into `args.json` and every checkpoint.
+
+| conv | stride | hidden | layers | parameters | f16 model | multiply-adds per character |
+|---|---|---|---|---|---|---|
+| 64 | 3 | 64 | 3 | 279,456 | 0.56 MB | 2.30 M (a1, a2) |
+| 64 | 3 | 96 | 3 | 590,240 | 1.18 MB | 4.88 M |
+| 64 | 3 | 160 | 2 | 938,912 | 1.87 MB | 7.78 M |
+| 64 | 3 | 128 | 3 | 1,015,712 | 2.03 MB | 8.41 M |
+| 64 | 3 | 96 | 5 | 1,035,680 | 2.06 MB | 8.57 M |
+| 96 | 3 | 128 | 3 | 1,049,408 | 2.09 MB | 8.69 M |
+| 64 | 4 | 128 | 4 | 1,410,976 | 2.81 MB | 8.77 M |
+| 128 | 3 | 256 | 4 | 5,574,368 | 11.13 MB | 46.31 M |
+
+### The grid to try first
+
+Error on real writing is first a question of data and then of size: a1 and a2 have the same size
+and differ only in data, and the UJI test writers went from 17.3% to 7.2%. Joined writing in lines,
+which no source had before UNIPEN, is the largest gap left. So the data comes first, at the cheap
+size, and the sizes after, on the best data:
+
+1. **Data, at 2.3 M (64 x 3), 10,000 steps each, best.pt on `unipen_val`.** `--mix` with UNIPEN at
+   0.3 and 0.5 (UJI 0.2, fonts the rest), each with `--aug 0.5` and `--aug 0`: four runs. This says
+   whether UNIPEN carries the real-writing error and whether the bending still helps once real
+   joined writing is in the mix. Fonts stay in every run: they hold the numbers, marks and capitals
+   a handwriting set has few of.
+2. **Sizes, on the winning data, 20,000 steps each, `--ema 0.9995`.** At or under 10 M per
+   character: 96 x 3 (4.9 M), 128 x 3 (8.4 M), 96 x 5 (8.6 M) and 128 x 4 at stride 4 (8.8 M). Width
+   at a fixed depth is the plainest measure of what capacity buys; 96 x 5 against 128 x 3 is depth
+   against width at one cost; stride 4 asks whether 6.25 frames a character (2.5 for the smallest
+   characters, enough for CTC's blank between doubled letters) lose accuracy, which would pay for
+   a fourth layer. For 128 cells, `--lr 0.002` and `--dropout 0.2`: larger LSTMs train better at a
+   lower rate, and the real writers in the mix are few enough to be learned by heart.
+3. **The ceiling, with no limit:** 256 x 4 with 128 filters (46 M per character), `--lr 0.001`,
+   30,000 steps. It shows what the 10 M limit costs; it is not a model for the device.
+4. Then the schedule's length: the best run at or under 10 M resumed (`--resume --steps 40000`)
+   while `unipen_val` still falls.
+
+Every run reports its multiply-adds per character; the recommended model is the best one at or
+under 10 M, and the ceiling is reported beside it. Time: a 3,000-step run of the 2.3 M size takes
+about 37 minutes beside another run on an Apple GPU (Round 2 checks); the larger sizes take longer
+by less than their arithmetic, as a small LSTM leaves the GPU partly idle, so time the first
+3,000 steps of each before planning the rest.
+
+### Round 2 checks
+
+Same seed (1), `--workers 6`, two runs sharing an Apple GPU, the 2.3 M size. Character error
+rate by CTC's best path; 2,000 units for each synthetic and UJI set (the same units in the old and
+the new code). UNIPEN: the validation writers' 9,727 joined units (8,417 cursive words, 1,310
+lines), read through the UNIPEN lane's `unipen.py`; no run here trained on UNIPEN.
+
+1,000 steps, the first runs' defaults (the code before this round) against the new ones: both
+still emit only blanks (error 99.7% to 100% on every set). CTC leaves that start between steps
+1,000 and 1,500 in every run so far, and a 1,000-step schedule has lowered its rate before then.
+So the comparison was run to 3,000 steps, with two steps between:
+
+| Run | What changed | Training fonts | Held-out fonts | UJI test writers | UJI validation writers | UNIPEN validation, joined |
+|---|---|---|---|---|---|---|
+| t3k-old | the code before this round, its defaults (fonts only) | 12.2% | 22.8% | 19.4% | 20.6% | 43.5% |
+| t3k-plain | this code: `--mix fonts=0.7,uji=0.3`, the first runs' trainer (`--sched onecycle --torch-init --ema 0 --aug 0`) | 14.5% | 23.7% | 11.5% | 10.7% | 41.7% |
+| t3k-noaug | and the new trainer: warmup and cosine, open forget gates and orthogonal start, weight averaging (`--aug 0`) | 14.0% | 22.1% | 11.4% | 10.0% | 40.4% |
+| t3k-new | and the augmentation: the new defaults | 13.3% | 20.5% | 11.6% | 9.7% | 38.2% |
+| a2, for reference | 5,000 steps, first runs' trainer, 70/30 mix of 40 UJI writers | 6.6% | 15.5% | 7.2% | trained on | 33.6% |
+
+Each change lowers the UNIPEN error, which is real joined writing none of these runs saw:
+the mix by 1.8 points, the trainer by 1.3, the augmentation by 2.1; 5.3 in all at the same step.
+The guards improved too: held-out fonts by 2.4 points, the UJI test writers by 7.9 (that one is the
+mix's, as in a2). t3k-plain cycled the learning rate but not Adam's first beta, which the first
+runs' schedule also cycled; `--sched onecycle` now does both, step for step.
+
+The stream the first runs trained on left out the longest units. A worker makes 2,048 units, drops
+those over 1,200 rows and cuts the rest, sorted by length, into batches of 256; with even one
+dropped, the last batch (the 255 longest) was not used. 0.79% of units are over 1,200 rows, so
+every pool lost its longest batch: the first runs trained on units of 10.3 characters on average,
+where the test sets hold 13.1. The stream now keeps every unit. A step therefore holds about a
+quarter more characters and takes 1.7 to 2 times the GPU time of a first-runs step (0.33 to 0.35
+seconds against 0.59 to 0.73 alone, the same loop on each stream's batches); a 3,000-step run took
+37 minutes beside another run. The loop itself costs the same as before, and no step waits for data
+(`data_wait` in the log, under 4%).
 
 ## Running it
 
@@ -158,8 +333,9 @@ VIRTUAL_ENV=~/Library/Caches/grimoire-hwr-venv uv pip install -r tools/hwr/requi
 PY=~/Library/Caches/grimoire-hwr-venv/bin/python
 cd tools/hwr
 $PY fetch_data.py --data DATA                       # fonts, books and the UJI set, about 22 MB
-$PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes
-$PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/; add --real 0.3 for run a2's mix
+$PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes (--aug 1: bent)
+$PY cost.py --hidden 128 --layers 3                 # what a size costs on the device
+$PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/; "Training" has the settings
 $PY evaluate.py --data DATA --run a1 --show 20
 $PY uji.py --data DATA --run a1 --show 20           # words in real, separately written characters
 $PY export.py --data DATA --run a1 --out DATA/packages/org.grimoire.hwr.en
@@ -203,7 +379,9 @@ either all in the test set or all in the training set, never split.
 |---|---|
 | `features.py` | feature spec v1, the reference |
 | `fonts.py`, `text.py`, `synth.py` | glyph paths, the text to write, the synthetic hand |
-| `data.py`, `model.py`, `train.py`, `evaluate.py` | batches, the network, training, measuring |
+| `data.py`, `model.py`, `train.py`, `evaluate.py` | sources and batches, the network, training, measuring |
+| `augment.py` | bending any source's ink the way real pens and hands differ |
+| `cost.py` | parameters and multiply-adds per written character for any sizes |
 | `export.py` | `model.bin` writer and reader, the reference forward pass, the fixture |
 | `uji.py` | words from a public set of real, separately written characters |
 | `pages.py`, `prompts.py`, `collect.py` | page files to ink, the sheets, labeled real ink |
