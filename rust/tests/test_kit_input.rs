@@ -1491,7 +1491,8 @@ fn one_device_holding_many_keys_never_pushes_out_anothers_and_each_let_go_is_an_
     let root = fresh_root("modmany");
     let id = "test.ki.modmany";
     let mut a = app_open_with(&root, id, &let_go_probe().bytes(), "key.Escape=back\n");
-    for code in 304..=319 {
+    // (all sixteen buttons but Mode, 316, which leaves the app: issue #526)
+    for code in (304..=319).filter(|&c| c != 316) {
         press_at(&mut a, "Pad", 1, code, true, true);
     }
     for code in 2..=40 {
@@ -1513,9 +1514,9 @@ fn one_device_holding_many_keys_never_pushes_out_anothers_and_each_let_go_is_an_
     }
     assert_eq!(n, 32);
     assert_eq!(a.app_view.status(), "u032 s00784 l00040 v032 t00784");
-    // the controller's sixteen buttons were kept: its going lets each go
-    assert_eq!(gone_at(&mut a, "Pad", 1, true), 16);
-    assert_eq!(a.app_view.status(), "u048 s05768 l00319 v048 t05768");
+    // the controller's fifteen buttons were kept: its going lets each go
+    assert_eq!(gone_at(&mut a, "Pad", 1, true), 15);
+    assert_eq!(a.app_view.status(), "u047 s05452 l00319 v047 t05452");
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);
 }
