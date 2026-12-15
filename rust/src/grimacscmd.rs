@@ -310,13 +310,67 @@ pub(crate) fn check_disk(a: &mut App, i: usize, can_ask: bool) -> bool {
     }
 }
 
-/// A file's bytes as a doc, or the echo saying why it does not open.
-fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
-    let Some(abs) = roam_abs_of(rel) else {
-        echo(a, tr("Grimacs visits files in Notes only."));
+/// Why Notes reach refuses a typed path (docs/GRIMACS.md 2.6), by the first rule it breaks: out of Notes (a
+/// leading `/` or `~`, a `\`, `:` or control character, or a `..` above Notes); more than 8 parts; a name starting
+/// with `.` or `#`; not a `.org` or `.md` note. roam.rs's pinned rules decide what opens; this says why something
+/// does not.
+pub(crate) fn note_refusal(typed: &str) -> &'static str {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut out = typed.starts_with(['/', '~']) || typed.chars().any(|c| c == '\\' || c == ':' || c.is_control());
+    for p in typed.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => out |= parts.pop().is_none(),
+            p => parts.push(p),
+        }
+    }
+    let name = parts.last().copied().unwrap_or("");
+    if out || name.is_empty() {
+        return tr("Grimacs visits files in Notes only.");
+    }
+    if parts.len() > 8 {
+        // TRANSLATORS: Grimacs's echo area for a path in Notes with more than 8 parts (folders and the note's
+        // name, Notes itself counted as the first folder). One line of about 1000 px at 44 px.
+        return tr("Notes go at most 8 folders deep.");
+    }
+    if parts.iter().any(|p| p.starts_with(['.', '#'])) {
+        // TRANSLATORS: Grimacs's echo area for a path in Notes with a folder or name starting with "." or "#"
+        // (hidden names, and Emacs's auto-save files #name#). Keep ". or #". One line of about 1100 px at 44 px.
+        return tr("A name in Notes can't start with . or #.");
+    }
+    if !roam_rel_ok(name, true) && roam_rel_ok(name, false) {
+        // TRANSLATORS: Grimacs's echo area for a file in Notes that is not a note (a name not ending in .org or
+        // .md). Keep ".org" and ".md". One line of about 1000 px at 44 px.
+        return tr("Notes holds .org and .md notes only.");
+    }
+    tr("Grimacs visits files in Notes only.")
+}
+
+/// The echo for a Notes folder that is not one Grimacs can use (a file or a link in its place, or none made).
+pub(crate) fn notes_unusable(a: &mut App) {
+    let dir = roam_dir();
+    // TRANSLATORS: Grimacs's echo area when its notes folder is missing and cannot be made, or is a file or a link:
+    // %s is the folder's path. One line of about 1700 px at 44 px.
+    echo(a, &cformat!(tr("Notes (%s) is not a folder Grimacs can use."), dir.as_str()));
+}
+
+/// A note's folder as the make-folders question shows it: `~/` standing for Notes, as C-x C-f's prompt has it.
+fn note_dir_shown(rel: &str) -> String {
+    format!("~/{}/", rel.rsplit_once('/').map_or("", |(d, _)| d))
+}
+
+/// A file's bytes as a doc, or the echo saying why it does not open. A new note whose folders are not there yet is
+/// an empty doc, with true as its fourth part.
+fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp, bool)> {
+    let Some((abs, missing)) = roam_abs_of(rel).map(|p| (p, 0)).or_else(|| roam_abs_planned(rel)) else {
+        if roam_dir_ensure().is_err() {
+            notes_unusable(a);
+        } else {
+            echo(a, tr("Grimacs visits files in Notes only."));
+        }
         return None;
     };
-    let stamp = stamp_of(&abs);
+    let stamp = if missing > 0 { (0, 0, 0) } else { stamp_of(&abs) };
     // (a name too long for a save's `.tmp` and the auto-save file: never made here, and opened read only)
     let saves = roam_name_saves(rel);
     if stamp == (0, 0, 0) {
@@ -326,7 +380,7 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
         }
         // (a new file: an empty buffer, written at its first save)
         let (d, _) = textdoc_open(b"", dialect_of(rel), true)?;
-        return Some((d, ReadOnlyWhy::No, stamp));
+        return Some((d, ReadOnlyWhy::No, stamp, missing > 0));
     }
     if stamp.0 > TEXT_MAX as u64 {
         // TRANSLATORS: (also) a text note's toast for a file over its size limit.
@@ -341,15 +395,26 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
         echo(a, tr("File too large to open."));
         return None;
     };
-    Some((d, why, stamp))
+    Some((d, why, stamp, false))
 }
 
 /// What a file buffer says as it opens: read only, or an auto-save file newer than the file.
 fn open_notices(a: &mut App, i: usize) {
-    let (name, rel, ro, stamp) = {
+    let (name, rel, ro, stamp, missing) = {
         let b = &st(a).bufs[i];
-        (b.name.clone(), b.rel.clone(), b.doc.readonly, b.stamp)
+        (b.name.clone(), b.rel.clone(), b.doc.readonly, b.stamp, b.dirs_missing)
     };
+    if stamp == (0, 0, 0) && !ro {
+        // TRANSLATORS: Grimacs's echo area (Emacs's words) when C-x C-f names a file that is not there yet: an empty
+        // buffer, the file written at its first save. Keep the parentheses. One line of about 500 px at 44 px.
+        echo(a, tr("(New file)"));
+        if missing {
+            // TRANSLATORS: Grimacs's echo area (Emacs's words) when the new file's folders are not there either; M-x
+            // make-directory and RET are a command and a key (keep them). One line of about 1900 px at 44 px.
+            echo(a, tr("Use M-x make-directory RET RET to create the directory and its parents"));
+        }
+        return;
+    }
     if ro && !roam_name_saves(&rel) {
         // TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
         // another program): %s is the file's name. About 1500 px at 44 px.
@@ -376,7 +441,7 @@ fn open_notices(a: &mut App, i: usize) {
 /// A buffer grimacs.ini put back read now (its first show). False when it no longer opens (it is dropped).
 fn load_lazy(a: &mut App, i: usize) -> bool {
     let rel = st(a).bufs[i].rel.clone();
-    let Some((mut d, why, stamp)) = read_doc(a, &rel) else {
+    let Some((mut d, why, stamp, missing)) = read_doc(a, &rel) else {
         st(a).bufs.remove(i);
         return false;
     };
@@ -386,6 +451,7 @@ fn load_lazy(a: &mut App, i: usize) -> bool {
     b.doc = d;
     b.why = why;
     b.stamp = stamp;
+    b.dirs_missing = missing;
     b.lazy = false;
     open_notices(a, i);
     true
@@ -431,19 +497,19 @@ pub(crate) fn search_offset(text: &str, s: &str) -> Option<usize> {
 /// does not open.
 pub(crate) fn visit(a: &mut App, rel: &str, place: Place) -> bool {
     if !roam_rel_ok(rel, true) {
-        echo(a, tr("Grimacs visits files in Notes only."));
+        echo(a, note_refusal(rel));
         return false;
     }
     let i = match buffer_of_rel(a, rel) {
         Some(i) => i,
         None => {
-            let Some((d, why, stamp)) = read_doc(a, rel) else { return false };
+            let Some((d, why, stamp, dirs_missing)) = read_doc(a, rel) else { return false };
             if !make_room(a) {
                 return false;
             }
             let name = unique_name(a, base_name(rel));
             let folder = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-            st(a).bufs.push(Buffer { name, rel: rel.to_string(), folder, doc: d, why, stamp, ..Default::default() });
+            st(a).bufs.push(Buffer { name, rel: rel.to_string(), folder, doc: d, why, stamp, dirs_missing, ..Default::default() });
             let i = st(a).bufs.len() - 1;
             open_notices(a, i);
             i
@@ -584,8 +650,9 @@ pub(crate) fn quit_window(a: &mut App) {
 /// False when the file does not read.
 pub(crate) fn revert(a: &mut App, i: usize) -> bool {
     let rel = st(a).bufs[i].rel.clone();
-    let Some((d, why, stamp)) = read_doc(a, &rel) else { return false };
+    let Some((d, why, stamp, missing)) = read_doc(a, &rel) else { return false };
     let b = &mut st(a).bufs[i];
+    b.dirs_missing = missing;
     let same_kind = !b.doc.readonly && !d.readonly && b.doc.crlf == d.crlf;
     if same_kind {
         let n = b.doc.buf.len();
@@ -623,7 +690,8 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
     if b.doc.readonly {
         return false;
     }
-    let Some(abs) = roam_abs_of(&b.rel) else { return false };
+    let Some(abs) = save_abs(a, i) else { return false };
+    let b = &st(a).bufs[i];
     let bytes = textdoc_bytes(&b.doc);
     if write_file_atomic(&abs, &bytes) != 0 {
         return false;
@@ -636,6 +704,7 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
     b.conflict = false;
     b.asked = false;
     b.edited_at = 0;
+    b.dirs_missing = false;
     b.saves += 1;
     b.doc.hist.mark_saved();
     roam_note_saved(&rel, b.doc.buf.text());
@@ -662,7 +731,12 @@ pub(crate) fn save_quiet(a: &mut App, i: usize) -> bool {
     if b.kind != Kind::File || !b.dirty || b.lazy {
         return true;
     }
-    let Some(abs) = roam_abs_of(&b.rel) else { return false };
+    // (folders are made only when asked: a new file's text stays in its buffer until then)
+    if dirs_still_missing(a, i) {
+        return false;
+    }
+    let Some(abs) = save_abs(a, i) else { return false };
+    let b = &st(a).bufs[i];
     if b.conflict || stamp_of(&abs) != b.stamp {
         st(a).bufs[i].conflict = true;
         return write_autosave(a, i).is_some();
@@ -678,7 +752,15 @@ pub(crate) fn save_asking(a: &mut App, i: usize, then: Then) -> Option<bool> {
     if b.kind != Kind::File || !b.dirty || b.lazy {
         return Some(true);
     }
-    let Some(abs) = roam_abs_of(&b.rel) else { return Some(false) };
+    if dirs_still_missing(a, i) {
+        if !may_ask(a) {
+            return Some(false);
+        }
+        ask_make_dirs(a, i, then);
+        return None;
+    }
+    let Some(abs) = save_abs(a, i) else { return Some(false) };
+    let b = &st(a).bufs[i];
     if b.conflict || stamp_of(&abs) != b.stamp {
         st(a).bufs[i].conflict = true;
         if may_ask(a) {
@@ -689,6 +771,72 @@ pub(crate) fn save_asking(a: &mut App, i: usize, then: Then) -> Option<bool> {
         return Some(false);
     }
     Some(write_buffer(a, i))
+}
+
+/// Buffer `i`'s file as a save writes it; a new note's first write makes Notes first when it has gone.
+fn save_abs(a: &mut App, i: usize) -> Option<String> {
+    if st(a).bufs[i].stamp == (0, 0, 0) && roam_dir_ensure().is_err() {
+        return None;
+    }
+    roam_abs_of(&st(a).bufs[i].rel)
+}
+
+/// Whether buffer `i` is a new file whose folders are still not there (made since by someone else: no longer).
+fn dirs_still_missing(a: &mut App, i: usize) -> bool {
+    let b = &mut st(a).bufs[i];
+    if b.dirs_missing && roam_abs_of(&b.rel).is_some() {
+        b.dirs_missing = false;
+    }
+    b.dirs_missing
+}
+
+/// Emacs's question before a new file's folders are made, for buffer `i`.
+fn ask_make_dirs(a: &mut App, i: usize, then: Then) {
+    let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel.clone());
+    if st(a).cur != i {
+        show(a, i);
+    }
+    // TRANSLATORS: Grimacs's question (Emacs's words) when a file is saved into folders that are not there: %s is
+    // the folder; y makes it (and its parents) and saves, n saves nothing. Keep "(y or n)" as it is. One line of
+    // about 1700 px at 44 px.
+    let q = cformat!(tr("Directory %s does not exist; create? (y or n)"), note_dir_shown(&rel).as_str());
+    open_yn(a, Ask::MakeDirs(name, then), &q);
+}
+
+/// The make-folders question's answer: y makes them and writes the buffer, then goes on; n (and C-g) saves nothing.
+fn make_dirs_answer(a: &mut App, name: &str, then: Then, yes: bool) {
+    let Some(i) = g::buf_index(a, name) else { return };
+    if !yes {
+        canceled(a);
+        return;
+    }
+    let rel = st(a).bufs[i].rel.clone();
+    let dir = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    if !dir.is_empty() && roam_mkdirs(&dir).is_err() {
+        // TRANSLATORS: Grimacs's echo area when a folder could not be made (a file in its place, the storage full,
+        // or no right to write there): %s is the folder. One line of about 1200 px at 44 px.
+        echo(a, &cformat!(tr("Couldn't make %s."), note_dir_shown(&rel).as_str()));
+        return;
+    }
+    st(a).bufs[i].dirs_missing = false;
+    if !write_buffer(a, i) {
+        echo(a, tr("Not saved"));
+        return;
+    }
+    if then == Then::Nothing {
+        echo(a, &cformat!(tr("Wrote %s"), rel.as_str()));
+    }
+    g::sync_mode_now(a);
+    go_on(a, then);
+}
+
+/// A save let go at its question (n, or C-g): nothing written, the buffer kept as it is, nothing that was to follow
+/// done.
+fn canceled(a: &mut App) {
+    st(a).kill_skip.clear();
+    // TRANSLATORS: Grimacs's echo area (Emacs's words) after n or C-g at the question that makes a new file's folders:
+    // nothing was saved. One word, about 400 px at 44 px.
+    echo(a, tr("Canceled"));
 }
 
 /// Every buffer with edits saved (a changed file asked about, one at a time). True when nothing waits on a
@@ -839,7 +987,7 @@ pub(crate) fn tick(a: &mut App, now: u32) {
     if st(a).mini.open {
         return;
     }
-    let due = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && b.edited_at != 0 && now.wrapping_sub(b.edited_at) >= SAVE_IDLE_MS && (now.wrapping_sub(b.edited_at) as i32) >= 0);
+    let due = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && !b.dirs_missing && b.edited_at != 0 && now.wrapping_sub(b.edited_at) >= SAVE_IDLE_MS && (now.wrapping_sub(b.edited_at) as i32) >= 0);
     let Some(i) = due else { return };
     let b = &st(a).bufs[i];
     if b.conflict && b.asked {
@@ -947,6 +1095,10 @@ fn quit_ask(a: &mut App, ask: Ask) {
             st(a).kill_skip.clear();
         }
         Ask::SaveKill(_) | Ask::KillAnyway => st(a).kill_skip.clear(),
+        Ask::MakeDirs(..) => {
+            canceled(a);
+            return;
+        }
         _ => {}
     }
     // TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
@@ -1068,6 +1220,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
             }
             go_on(a, then);
         }
+        Ask::MakeDirs(name, then) => make_dirs_answer(a, &name, then, yes),
         Ask::SaveKill(name) => {
             if let Some(i) = g::buf_index(a, &name).filter(|_| yes) {
                 match save_asking(a, i, Then::Kill) {
@@ -1587,7 +1740,16 @@ pub(crate) fn find_file_answer(a: &mut App, text: &str) {
         find_file(a, t);
         return;
     }
-    if !roam_rel_ok(t, true) || roam_abs_of(t).is_none() {
+    if !roam_rel_ok(t, true) {
+        echo(a, note_refusal(t));
+        return;
+    }
+    if roam_dir_ensure().is_err() {
+        notes_unusable(a);
+        return;
+    }
+    // (a note in folders not there yet opens too: they are made at its save, when asked)
+    if roam_abs_planned(t).is_none() {
         echo(a, tr("Grimacs visits files in Notes only."));
         return;
     }

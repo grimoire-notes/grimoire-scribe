@@ -265,6 +265,83 @@ pub fn roam_dir() -> String {
     format!("{}/notes", store_root().trim_end_matches('/'))
 }
 
+/// Notes made when it is not there (create_dir, its mode from the umask), then checked to be a real folder by
+/// symlink_metadata. A file or a link in its place is never replaced: Err, as when it cannot be made. Grimacs's
+/// enter, a new node, a daily and a new note's first write call it; store_init does not (Files would show an empty
+/// `notes` to everyone).
+pub fn roam_dir_ensure() -> Result<(), ()> {
+    let dir = roam_dir();
+    if std::fs::symlink_metadata(&dir).is_err() {
+        // (made a moment ago by someone else: the check below takes it)
+        let _ = std::fs::create_dir(&dir);
+    }
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir()) {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
+/// A note's absolute path while its folders may not be there yet, and how many of them are missing. `rel` passes
+/// roam_rel_ok(rel, true); roam_dir() and each folder on the way that is there are real directories by
+/// symlink_metadata (never a link); the first missing folder ends the walk (every one after it is missing too); with
+/// none missing, the file is absent or a regular file, as roam_abs_of says. None otherwise.
+pub fn roam_abs_planned(rel: &str) -> Option<(String, usize)> {
+    if !roam_rel_ok(rel, true) {
+        return None;
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    let (name, dirs) = parts.split_last()?;
+    let mut p = roam_dir();
+    if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_dir()) {
+        return None;
+    }
+    for (k, d) in dirs.iter().enumerate() {
+        p.push('/');
+        p.push_str(d);
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_dir() => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                for rest in &dirs[k + 1..] {
+                    p.push('/');
+                    p.push_str(rest);
+                }
+                p.push('/');
+                p.push_str(name);
+                return Some((p, dirs.len() - k));
+            }
+            _ => return None,
+        }
+    }
+    roam_abs_of(rel).map(|p| (p, 0))
+}
+
+/// The folders of `rel_dir` (a folder's path relative to notes, as roam_rel_ok takes it) made one at a time under
+/// roam_dir() with create_dir, each then checked to be a real directory by symlink_metadata, so none is gone through
+/// when it is a link; at most PATH_DEPTH_MAX levels. Err at the first that is not one or cannot be made (those made
+/// before it stay, as Emacs's make-directory leaves them).
+pub fn roam_mkdirs(rel_dir: &str) -> Result<(), ()> {
+    if !roam_rel_ok(rel_dir, false) {
+        return Err(());
+    }
+    let real_dir = |p: &str| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir());
+    let mut p = roam_dir();
+    if !real_dir(&p) {
+        return Err(());
+    }
+    for d in rel_dir.split('/').take(PATH_DEPTH_MAX) {
+        p.push('/');
+        p.push_str(d);
+        if std::fs::symlink_metadata(&p).is_err() {
+            let _ = std::fs::create_dir(&p);
+        }
+        if !real_dir(&p) {
+            return Err(());
+        }
+    }
+    Ok(())
+}
+
 /// One step of the index's work on an idle tick (the cache read; or a folder listed; or 16 notes' stamps checked
 /// with at most one read; or 8 notebooks' links.ini stamps with at most one read): true while there is more to do.
 pub fn roam_step() -> bool {
@@ -414,7 +491,7 @@ fn notes_ok() -> bool {
 /// caret where typing starts. Daily: the daily note of the date the title gives (`YYYY-MM-DD`; none: today), made
 /// with its head (Exists when there is one).
 pub fn roam_create(n: &NewNode) -> Result<Created, RoamErr> {
-    if !notes_ok() {
+    if roam_dir_ensure().is_err() {
         return Err(RoamErr::NoFolder);
     }
     let t0 = sys_wall_clock();
@@ -458,7 +535,8 @@ fn daily(ymd: (i32, i32, i32), create: bool, must_be_new: bool) -> Result<Create
     if !(1..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return Err(RoamErr::BadName);
     }
-    if !notes_ok() {
+    // (Notes made for a daily that is to be made; a look for one makes nothing)
+    if if create { roam_dir_ensure().is_err() } else { !notes_ok() } {
         return Err(RoamErr::NoFolder);
     }
     let date = format!("{y:04}-{m:02}-{d:02}");
@@ -890,8 +968,84 @@ mod tests {
         assert_eq!(roam_create(&NewNode { title: "  ".into(), ..Default::default() }), Err(RoamErr::BadName));
         assert_eq!(roam_create(&NewNode { title: "a\nb".into(), ..Default::default() }), Err(RoamErr::BadName));
         assert_eq!(roam_create(&NewNode { title: "M".into(), template: Template::ChordChart, ..Default::default() }), Err(RoamErr::BadName));
+        // (Notes made again when it is gone; a file in its place is never replaced)
         std::fs::remove_dir(r.join("notes")).unwrap();
+        assert!(roam_create(&NewNode { title: "Waves".into(), ..Default::default() }).is_ok());
+        std::fs::remove_dir_all(r.join("notes")).unwrap();
+        std::fs::write(r.join("notes"), b"x").unwrap();
         assert_eq!(roam_create(&NewNode { title: "Waves".into(), ..Default::default() }), Err(RoamErr::NoFolder));
+        assert_eq!(roam_daily((2026, 12, 12), true), Err(RoamErr::NoFolder));
+        assert_eq!(std::fs::read(r.join("notes")).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// Notes made when it is missing (store_init makes none); never in place of a file or a link.
+    #[test]
+    fn the_notes_folder_is_made_when_missing() {
+        let r = std::env::temp_dir().join(format!("grimoire-roam-ensure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        assert_eq!(store_init(r.to_str().unwrap()), 0);
+        let notes = r.join("notes");
+        assert!(!notes.exists(), "store_init makes no notes folder");
+        assert_eq!(roam_dir_ensure(), Ok(()));
+        assert!(notes.is_dir());
+        assert_eq!(roam_dir_ensure(), Ok(()));
+        std::fs::remove_dir(&notes).unwrap();
+        std::fs::write(&notes, b"keep").unwrap();
+        assert_eq!(roam_dir_ensure(), Err(()));
+        assert_eq!(std::fs::read(&notes).unwrap(), b"keep");
+        std::fs::remove_file(&notes).unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::create_dir(r.join("elsewhere")).unwrap();
+            std::os::unix::fs::symlink(r.join("elsewhere"), &notes).unwrap();
+            assert_eq!(roam_dir_ensure(), Err(()));
+            assert!(std::fs::symlink_metadata(&notes).unwrap().file_type().is_symlink());
+        }
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// A note in folders not made yet: its path and how many are missing; the folders made one at a time, never
+    /// through a link or a file, at most 8 levels.
+    #[test]
+    fn a_note_in_new_folders_is_planned_and_its_folders_made() {
+        let r = root("planned");
+        let notes = r.join("notes");
+        let n = notes.to_str().unwrap().to_string();
+        assert_eq!(roam_abs_planned("x.org"), Some((format!("{n}/x.org"), 0)));
+        assert_eq!(roam_abs_planned("ideas/2026/x.org"), Some((format!("{n}/ideas/2026/x.org"), 2)));
+        for bad in ["ideas/x.txt", "../x.org", ".a/x.org", "a/#b/x.org", "/x.org", "a/b/c/d/e/f/g/h/x.org"] {
+            assert_eq!(roam_abs_planned(bad), None, "{bad}");
+        }
+        std::fs::write(notes.join("ideas"), b"").unwrap();
+        assert_eq!(roam_abs_planned("ideas/2026/x.org"), None, "a file on the way");
+        assert_eq!(roam_mkdirs("ideas/2026"), Err(()));
+        std::fs::remove_file(notes.join("ideas")).unwrap();
+        assert_eq!(roam_mkdirs("ideas/2026"), Ok(()));
+        assert!(notes.join("ideas/2026").is_dir());
+        assert_eq!(roam_abs_planned("ideas/2026/x.org"), Some((format!("{n}/ideas/2026/x.org"), 0)));
+        assert_eq!(roam_abs_of("ideas/2026/x.org"), Some(format!("{n}/ideas/2026/x.org")));
+        assert_eq!(roam_mkdirs("ideas/2026"), Ok(()), "made already");
+        assert_eq!(roam_mkdirs("a/b/c/d/e/f/g/h"), Ok(()), "eight levels");
+        assert_eq!(roam_mkdirs("b/c/d/e/f/g/h/i/j"), Err(()), "nine levels");
+        assert!(!notes.join("b").exists());
+        for bad in ["", "../out", "a/../b", ".hidden", "a\\b"] {
+            assert_eq!(roam_mkdirs(bad), Err(()), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            let out = r.join("out");
+            std::fs::create_dir(&out).unwrap();
+            std::os::unix::fs::symlink(&out, notes.join("link")).unwrap();
+            assert_eq!(roam_abs_planned("link/new/x.org"), None);
+            assert_eq!(roam_mkdirs("link/new"), Err(()));
+            assert!(!out.join("new").exists());
+        }
+        // (no notes folder: nothing planned, nothing made)
+        std::fs::remove_dir_all(&notes).unwrap();
+        assert_eq!(roam_abs_planned("x.org"), None);
+        assert_eq!(roam_mkdirs("a"), Err(()));
+        assert!(!notes.exists());
         let _ = std::fs::remove_dir_all(&r);
     }
 

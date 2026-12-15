@@ -120,6 +120,8 @@ pub(crate) struct Buffer {
     pub back: String,
     /// dread's folder and entries (Kind::Dread)
     pub dread: Option<Box<crate::dread::Dread>>,
+    /// a new note whose folders are not there yet: the 2 s write leaves it, and a save asks to make them
+    pub dirs_missing: bool,
 }
 
 /// A held key: its code (its release ends it), what it does, and when it acts next.
@@ -175,6 +177,8 @@ pub(crate) enum Ask {
     CaptureNote(String, u32, String),
     /// y-or-n: a file changed on disk (the buffer's name), and what comes after the answer
     Conflict(String, Then),
+    /// y-or-n: a new file's folders made (the buffer's name), and what comes after the answer
+    MakeDirs(String, Then),
     /// C-x C-c's y-or-n for a buffer with unsaved edits (its name), then its yes-or-no for those left unsaved
     SaveKill(String),
     KillAnyway,
@@ -784,9 +788,14 @@ pub fn grimacs_free(a: &mut App) {
 
 pub fn grimacs_enter(a: &mut App) {
     if !a.relayout {
+        // (Notes made when it is not there, so the first C-x C-f on a new data folder has somewhere to go)
+        let notes = crate::roam::roam_dir_ensure();
         crate::roam::roam_revalidate();
         if !st(a).ini_read {
             cmd::ini_load(a);
+        }
+        if notes.is_err() {
+            cmd::notes_unusable(a);
         }
     }
     if !app_shortcuts_on(a) && !st(a).keys_forced {
@@ -2437,6 +2446,124 @@ mod tests {
             assert_eq!(probe(&mut a, "buffer"), "*dashboard*", "{rel}");
         }
         assert!(!cmd::open_target(&mut a, "file:../../x.org", None));
+    }
+
+    /// A data folder with no notes folder (a new one): Grimacs makes it on enter, and C-x C-f, typing and C-x C-s
+    /// write the first note. A file in its place is never replaced, and the echo says so.
+    #[test]
+    fn notes_is_made_on_enter_and_a_first_note_saved() {
+        let (mut a, r) = front("nonotes", &[]);
+        std::fs::remove_dir(r.join("notes")).unwrap();
+        grimacs_enter(&mut a);
+        assert!(r.join("notes").is_dir());
+        find_file(&mut a, "foo.org");
+        assert_eq!(probe(&mut a, "buffer"), "foo.org");
+        assert_eq!(probe(&mut a, "echo"), "(New file)");
+        typ(&mut a, "hi");
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(probe(&mut a, "echo"), "Wrote foo.org");
+        assert_eq!(std::fs::read(r.join("notes/foo.org")).unwrap(), b"hi");
+        // (a new note's first write makes Notes again when it went)
+        find_file(&mut a, "bar.org");
+        typ(&mut a, "b");
+        std::fs::remove_dir_all(r.join("notes")).unwrap();
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(std::fs::read(r.join("notes/bar.org")).unwrap(), b"b");
+        std::fs::remove_dir_all(r.join("notes")).unwrap();
+        std::fs::write(r.join("notes"), b"x").unwrap();
+        let said = format!("Notes ({}) is not a folder Grimacs can use.", crate::roam::roam_dir());
+        grimacs_enter(&mut a);
+        assert_eq!(probe(&mut a, "echo"), said);
+        find_file(&mut a, "baz.org");
+        assert_eq!(probe(&mut a, "echo"), said);
+        assert_eq!(probe(&mut a, "buffer"), "bar.org");
+        assert_eq!(std::fs::read(r.join("notes")).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// What Notes reach refuses says why (docs/GRIMACS.md 2.6).
+    #[test]
+    fn refusals_say_why() {
+        let (mut a, r) = front("refuse", &[]);
+        let only = "Grimacs visits files in Notes only.";
+        let notes = "Notes holds .org and .md notes only.";
+        let dot = "A name in Notes can't start with . or #.";
+        let deep = "Notes go at most 8 folders deep.";
+        for (typed, why) in [
+            ("/x.org", only),
+            ("~/../x.org", only),
+            ("C:\\x.org", only),
+            ("../x.org", only),
+            ("a/../../x.org", only),
+            ("", only),
+            ("plan.txt", notes),
+            ("init.el", notes),
+            ("todo", notes),
+            ("a/b/todo", notes),
+            (".hidden/x.org", dot),
+            ("#x.org", dot),
+            ("a/.git/x.org", dot),
+            ("a/b/c/d/e/f/g/h/i/x.org", deep),
+            ("a/b/c/d/e/f/g/h/x.org", deep),
+        ] {
+            assert_eq!(cmd::note_refusal(typed), why, "{typed}");
+        }
+        find_file(&mut a, "plan.txt");
+        assert_eq!(probe(&mut a, "echo"), notes);
+        find_file(&mut a, "a/b/c/d/e/f/g/h/i/x.org");
+        assert_eq!(probe(&mut a, "echo"), deep);
+        assert_eq!(probe(&mut a, "buffer"), "*dashboard*");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// A note in folders that are not there opens as a new file; the 2 s write leaves it; C-x C-s asks to make the
+    /// folders: n and C-g save nothing ("Canceled"), y makes them and writes. Back asks too, and stays on n.
+    #[test]
+    fn a_note_in_new_folders_asks_before_they_are_made() {
+        let (mut a, r) = front("newdirs", &[]);
+        find_file(&mut a, "ideas/2026/x.org");
+        assert_eq!(probe(&mut a, "buffer"), "x.org");
+        assert_eq!(probe(&mut a, "echo"), "Use M-x make-directory RET RET to create the directory and its parents");
+        assert!(st(&mut a).messages.iter().any(|m| m == "(New file)"));
+        typ(&mut a, "idea");
+        let late = now_ms().wrapping_add(SAVE_IDLE_MS + 500);
+        grimacs_tick(&mut a, late);
+        assert_eq!((probe(&mut a, "saves"), probe(&mut a, "dirty"), probe(&mut a, "mini")), ("0".into(), "1".into(), String::new()));
+        let ask = "Directory ~/ideas/2026/ does not exist; create? (y or n)";
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(probe(&mut a, "mini"), ask);
+        key(&mut a, 49, 0);
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "dirty")), ("Canceled".into(), "1".into()));
+        assert!(!r.join("notes/ideas").exists());
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        key(&mut a, 34, C);
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "mini")), ("Canceled".into(), String::new()));
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        key(&mut a, 21, 0);
+        assert_eq!(probe(&mut a, "echo"), "Wrote ideas/2026/x.org");
+        assert_eq!(std::fs::read(r.join("notes/ideas/2026/x.org")).unwrap(), b"idea");
+        assert_eq!((probe(&mut a, "dirty"), probe(&mut a, "saves")), ("0".into(), "1".into()));
+        // Back: asked; n stays in Grimacs with the edits
+        find_file(&mut a, "more/y.org");
+        typ(&mut a, "y");
+        grimacs_back(&mut a);
+        assert_eq!(probe(&mut a, "mini"), "Directory ~/more/ does not exist; create? (y or n)");
+        key(&mut a, 49, 0);
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "open")), ("Canceled".into(), "1".into()));
+        assert_eq!(a.scr, ScreenId::Grimacs);
+        assert!(!r.join("notes/more").exists());
+        // (folders made since by someone else: the save writes without asking)
+        std::fs::create_dir(r.join("notes/more")).unwrap();
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(probe(&mut a, "echo"), "Wrote more/y.org");
+        assert_eq!(std::fs::read(r.join("notes/more/y.org")).unwrap(), b"y");
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     /// C-c n f with a new title: a capture buffer at once; C-c C-c saves and leaves capture; C-c C-k deletes the file.
