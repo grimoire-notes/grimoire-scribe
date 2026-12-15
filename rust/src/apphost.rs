@@ -497,6 +497,9 @@ pub struct AppRun {
     /// came from, oldest first: a device that goes owes the app a let-go of each of its own (apphost_hid_gone,
     /// apphost_let_go_next)
     held: Vec<AppHeldKey>,
+    /// opened by the focus ring (keynav.rs: A or Enter on its tile) and not touched since: closing it brings the ring
+    /// back, where the tile is (apphost_close)
+    ring: bool,
 }
 
 /// A key or button an open app holds (AppRun::held): its code and its device as IN_KEY carries it (its name, numbers
@@ -657,6 +660,8 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
             return false;
         }
     };
+    // (a tile the ring pressed: the ring comes back to it when the app closes)
+    let ring = a.settings.key_nav && crate::keynav::keynav_injecting();
     match AppRuntime::new(&it, &m, &module, a.w, a.h, a.settings.clock_12h) {
         Ok(r) => {
             let icon = if m.spec.icon.trim().is_empty() { IconKind::Grid } else { widget_icon(&m.spec.icon) };
@@ -676,6 +681,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 worn: None,
                 quick_at: None,
                 held: Vec::new(),
+                ring,
             };
             // An app may override the manifest preference once, before its first frame.
             if let Some(want) = a.app_view.runtime.as_mut().and_then(|r| r.export_status_bar()) {
@@ -721,8 +727,30 @@ pub fn apphost_close(a: &mut App) {
     a.app_view.last_body = RECT_EMPTY;
     a.app_view.launched_at = None;
     a.app_view.held.clear();
+    let ring = std::mem::take(&mut a.app_view.ring);
     // The app owned the whole surface; put the Library back now.
     crate::library::library_app_closed(a);
+    if ring {
+        ring_back(a);
+    }
+}
+
+/// The focus ring back on the Library after an app the ring opened closed (issue #526): shown as the first arrow
+/// shows it, where it was, on the app's tile (keynav.rs remembers the place on each surface; a Back that returns to
+/// the All apps page finds its tile there).
+fn ring_back(a: &mut App) {
+    if !a.settings.key_nav || a.asleep {
+        return;
+    }
+    let mut shown = String::new();
+    if crate::keynav::keynav_probe(a, "focus.shown", &mut shown) && shown == "1" {
+        return;
+    }
+    let t = now_ms();
+    const KEY_DOWN: i32 = 108;
+    let ev = InEvent { type_: InType::Key, value: KEY_DOWN, t_ms: t, k_ms: t, ..Default::default() };
+    crate::keynav::keynav_key(a, &ev);
+    crate::keynav::keynav_key_up(a, &InEvent { type_: InType::KeyUp, ..ev });
 }
 
 /// True when an app currently owns the screen.
@@ -777,6 +805,10 @@ pub fn apphost_event(a: &mut App, ev: &InEvent) -> bool {
     let ph = app_pointer_phase(ev);
     if ph < 0 {
         return false;
+    }
+    // (a contact in the app: the ring does not come back when it closes, as a contact anywhere hides it)
+    if ph == 0 {
+        a.app_view.ring = false;
     }
     let body = app_body(a);
     // The shared status bar is chrome, not app content: a contact begins only in the body, and app_pointer is told

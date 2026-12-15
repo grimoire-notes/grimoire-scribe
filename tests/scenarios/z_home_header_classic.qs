@@ -5,8 +5,8 @@
 # rust-only
 # z_home_header.qs in Classic (#332; this was z_home_bat_classic.qs, #319's bat): no bat and nothing on the home
 # that opens What's new, Search then Settings at the far right, What's new from the Apps page's foot button, Back
-# and the folder's name in a folder, and the row of Files, Package Store and Share, then the installed app, and Show
-# All, upright and sideways. The status bar's clock is held still, so the shots are the same on every run.
+# and the folder's name in a folder, and the row of Files, Package Store, Share and Grimacs, then the installed app,
+# and Show All, upright and sideways. The status bar's clock is held still, so the shots are the same on every run.
 clock 1700000000
 wait 3600
 expect screen is library
@@ -22,7 +22,8 @@ expect library.ui_at.1762.153 is settings
 expect library.ui_at.139.364 is app.files
 expect library.ui_at.365.364 is app.store
 expect library.ui_at.591.364 is app.share
-expect library.ui_at.817.364 is app.com.example.fixture
+expect library.ui_at.817.364 is app.grimacs
+expect library.ui_at.1043.364 is app.com.example.fixture
 expect library.ui_at.1721.364 is apps
 expect library.ui_has.app.settings is 0
 shot 01-home
@@ -55,7 +56,8 @@ expect library.ui_at.2382.153 is settings
 expect library.ui_at.140.364 is app.files
 expect library.ui_at.360.364 is app.store
 expect library.ui_at.580.364 is app.share
-expect library.ui_at.800.364 is app.com.example.fixture
+expect library.ui_at.800.364 is app.grimacs
+expect library.ui_at.1020.364 is app.com.example.fixture
 expect library.ui_at.2340.364 is apps
 shot 02-home-sideways
 tap library apps

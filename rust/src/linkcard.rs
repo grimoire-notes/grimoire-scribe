@@ -403,7 +403,13 @@ fn draw_row(c: &mut LinkCard, s: &mut Canvas, k: usize, r: Rect) {
     // (a long translation takes a smaller size on one line, down to the small one, then two lines)
     ui_text(s, FontFace::Regular, ui_text_size(), ui_small_size(), lr, &c.labels[k], 2, false, fg);
     if on {
-        hits_add(&mut c.hits, r, LC_ROW, k as i32);
+        // (the keys' ring never starts on Delete or Close)
+        let role = match c.rows[k] {
+            CardRow::Delete => HitRole::Danger,
+            CardRow::Close => HitRole::Back,
+            _ => HitRole::Button,
+        };
+        hits_add_as(&mut c.hits, r, LC_ROW, k as i32, role);
     }
 }
 

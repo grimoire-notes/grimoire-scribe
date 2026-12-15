@@ -4,7 +4,7 @@
 # presets; INT installs it. The sheet is in its wide arrangement: the preview at the left (the page's root region at
 # 95,344, 933 x 1220), the verbs in two rows under it, the inspector at the right. From the Dot grid preset, a pen line
 # across the middle of the preview cuts the page in two halves; the top becomes a heading (Large, centered), the
-# bottom a checklist (one row more, numbered); the heading's region made Fixed (the 97 mm it had) and one 5 mm step
+# bottom a checklist (one row more, numbered), each from the Contents tab's Holds picker (#527); the heading's region made Fixed (the 97 mm it had) and one 5 mm step
 # shorter; Undo and Redo of that; Use layout. Gothic, at the medium status bar (the default).
 # rust-only
 # env: GRIMOIRE_SIM_SIZE=1860x2480
@@ -35,6 +35,8 @@ expect editor.layout is down[paper:10 *1 | paper:10 *1]
 expect editor.layout_sel is 1
 pentap panel layout.region.1
 wait 100
+pentap panel layout.holds
+wait 100
 pentap panel layout.block.heading
 wait 100
 pentap panel layout.param.size.l
@@ -44,6 +46,8 @@ wait 100
 pentap panel layout.region.2
 wait 100
 expect editor.layout_sel is 2
+pentap panel layout.holds
+wait 100
 pentap panel layout.block.checklist
 wait 100
 pentap panel layout.param.rows.more

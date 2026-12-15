@@ -453,6 +453,219 @@ fn tokens_and_baked_names() {
     check!(lyt_expand(&e, &v, "{date}") == "lunes, 4 de enero de 2027");
 }
 
+// ---- a page's background, the centered page, the tabs' words and a page's own date (#527) ----
+
+// The background's head keys: every pattern parses (the papers by their value, the motifs by their word), Blank and
+// anything else is none; a spacing out of its pattern's range reads as its own, a weight this build lacks as normal,
+// a clear past 10 mm as 2 mm; lyt_set_back writes only what is not a default, lyt_write sorts them, and None takes
+// them all away.
+fn background_keys() {
+    let base = parse("grimoire-layout 1\nroot=1\nn.1=blank\n");
+    for k in LYT_BACK_PAPERS {
+        let mut d = base.clone();
+        d.set_head("back", &k.0.to_string());
+        check!(lyt_back(&d).map(|b| b.pattern) == Some(LytPattern::Paper(k)));
+    }
+    for (m, w) in LYT_MOTIFS {
+        let mut d = base.clone();
+        d.set_head("back", w);
+        check!(lyt_back(&d) == Some(LytBack { pattern: LytPattern::Motif(m), pitch: 0, weight: 1, clear: LYT_BACK_CLEAR }));
+        check!(lyt_back_pattern(&lyt_back_word(LytPattern::Motif(m))) == Some(LytPattern::Motif(m)));
+    }
+    for none in ["4", "1", "0", "21", "12", "-10", "10.0", "Dots", "sparkles", ""] {
+        let mut d = base.clone();
+        d.set_head("back", none);
+        check!(lyt_back(&d).is_none());
+    }
+    check!(lyt_back(&base).is_none());
+    let read = |t: &str| lyt_back(&parse(&format!("grimoire-layout 1\n{t}root=1\nn.1=blank\n"))).unwrap();
+    check!(read("back=10\nback.pitch=300\n").pitch == 300 && read("back=10\nback.pitch=1500\n").pitch == 1500);
+    check!(read("back=10\nback.pitch=299\n").pitch == 0 && read("back=10\nback.pitch=1501\n").pitch == 0 && read("back=10\nback.pitch=x\n").pitch == 0);
+    check!(read("back=20\nback.pitch=500\n").pitch == 0 && read("back=20\nback.pitch=800\n").pitch == 800);
+    check!(read("back=rosette\nback.pitch=2000\n").pitch == 2000 && read("back=rosette\nback.pitch=500\n").pitch == 0);
+    check!(read("back=18\nback.pitch=800\n").pitch == 0 && read("back=18\nback.weight=strong\n").weight == 1);
+    check!(read("back=11\nback.weight=light\n").weight == 0 && read("back=11\nback.weight=strong\n").weight == 2 && read("back=11\nback.weight=bold\n").weight == 1);
+    check!(read("back=11\nback.clear=0\n").clear == 0 && read("back=11\nback.clear=1000\n").clear == 1000 && read("back=11\nback.clear=1001\n").clear == LYT_BACK_CLEAR);
+    let mut d = base.clone();
+    lyt_set_back(&mut d, Some(LytBack { pattern: LytPattern::Paper(PAPER_DOTS), pitch: 0, weight: 1, clear: LYT_BACK_CLEAR }));
+    check!(lyt_write(&d) == "grimoire-layout 1\nback=10\nroot=1\nn.1=blank\n");
+    lyt_set_back(&mut d, Some(LytBack { pattern: LytPattern::Motif(LytMotif::Stonework), pitch: 900, weight: 0, clear: 50 }));
+    check!(lyt_write(&d) == "grimoire-layout 1\nback=stonework\nback.clear=50\nback.pitch=900\nback.weight=light\nroot=1\nn.1=blank\n");
+    check!(lyt_back(&parse(&lyt_write(&d))) == Some(LytBack { pattern: LytPattern::Motif(LytMotif::Stonework), pitch: 900, weight: 0, clear: 50 }));
+    lyt_set_back(&mut d, None);
+    check!(lyt_write(&d) == lyt_write(&base));
+    // (the pattern ranges)
+    check!(lyt_back_pitch_range(LytPattern::Paper(PAPER_GRID)) == Some((300, 1500)) && lyt_back_pitch_range(LytPattern::Paper(PAPER_HEX)).is_none());
+    check!(lyt_back_pitch_range(LytPattern::Paper(PAPER_MUSIC)).is_none() && lyt_back_pitch_range(LytPattern::Paper(PAPER_WIDE_NM)) == Some((500, 1500)));
+}
+
+// The centered skeleton: wrap puts the root in the middle of `down[top | across[left | center | right] | bottom]` at
+// 80% (1:8:1 both ways), thin when it had no frame, head side and bottom 0; unwrap gives back the description (the
+// head's side and bottom as they were); wrap refuses a centered page and past the node cap; lyt_frame_of is none once
+// a margin is removed or the middle row gains a kid; the size chips read back; Square and Landscape solve to their
+// shape; lyt_split_inside keeps the size and moves role, frame, caption and pad; unknown keys survive lyt_set_block,
+// lyt_graft into a margin, and a write and parse.
+fn centered_skeleton() {
+    let text = "grimoire-layout 1\nroot=1\nn.1=down\nn.1.frame=heavy\nn.1.kids=2,3\nn.1.sizes=1200,*1\nn.2=heading\nn.3=paper\nn.3.kind=10\n";
+    let orig = parse(text);
+    let mut d = orig.clone();
+    let f = lyt_frame_wrap(&mut d).expect("wrapped");
+    check!(lyt_frame_of(&d) == Some(f) && f.center == 1 && d.root == f.root);
+    check!(d.head("side") == Some("0") && d.head("bottom") == Some("0") && lyt_param(&d, 1, "role") == "center");
+    check!(lyt_frame_size_name(&d, 1860, 2480, 300.0) == "80%" && lyt_param(&d, 1, "frame") == "heavy");
+    check!([f.top, f.bottom, f.left, f.right].iter().all(|&m| d.node(m).is_some_and(|n| n.word == "blank")));
+    check!(lyt_frame_wrap(&mut d).is_none()); // (already centered)
+    check!(lyt_frame_unwrap(&mut d));
+    if lyt_write(&d) != lyt_write(&orig) {
+        eprintln!("  unwrapped:\n{}", lyt_write(&d));
+    }
+    check!(lyt_write(&d) == lyt_write(&orig));
+    check!(!lyt_frame_unwrap(&mut d));
+    // (no frame: thin; a head side of its own kept as 0 then given back)
+    let mut e = parse("grimoire-layout 1\nside=300\nroot=1\nn.1=checklist\n");
+    lyt_frame_wrap(&mut e).unwrap();
+    check!(lyt_param(&e, 1, "frame") == "thin" && e.head("side") == Some("0"));
+    check!(lyt_frame_unwrap(&mut e) && e.head("side").is_none() && e.head("bottom").is_none() && lyt_param(&e, 1, "frame") == "thin");
+    // the cap: six more nodes past LYT_NODES_MAX refuse
+    // (an across of 10 downs of 24 leaves: 251 nodes, written in id order as lyt_write writes them)
+    let mut big = String::from("grimoire-layout 1\nroot=1\nn.1=across\nn.1.kids=2,3,4,5,6,7,8,9,10,11\n");
+    for c in 0..10u32 {
+        let first = 12 + c * 24;
+        let kids: Vec<String> = (first..first + 24).map(|i| i.to_string()).collect();
+        big.push_str(&format!("n.{}=down\nn.{}.kids={}\n", c + 2, c + 2, kids.join(",")));
+    }
+    for i in 12..12 + 240 {
+        big.push_str(&format!("n.{i}=blank\n"));
+    }
+    let mut b = parse(&big);
+    check!(b.nodes.len() == LYT_NODES_MAX - 5);
+    check!(b.nodes.len() + 6 > LYT_NODES_MAX && lyt_frame_wrap(&mut b).is_none() && lyt_write(&b) == big);
+    // the shape it must have
+    let mut d = orig.clone();
+    let f = lyt_frame_wrap(&mut d).unwrap();
+    let mut gone = d.clone();
+    check!(lyt_remove(&mut gone, f.top).is_some() && lyt_frame_of(&gone).is_none());
+    let mut wider = d.clone();
+    check!(lyt_split(&mut wider, f.left, LytAxis::Across, 5000).is_some() && lyt_frame_of(&wider).is_none());
+    // the size chips, exact
+    for (t, name) in [((1, 18, 1), "90%"), ((1, 8, 1), "80%"), ((3, 14, 3), "70%")] {
+        check!(lyt_frame_set_shares(&mut d, t, t) && lyt_frame_size_name(&d, 1860, 2480, 300.0) == name);
+        let three = |id: u16| d.node(id).unwrap().sizes.clone();
+        check!(three(f.root) == vec![LytSize::Share(t.0), LytSize::Share(t.1), LytSize::Share(t.2)] && three(f.middle) == three(f.root));
+    }
+    check!(lyt_frame_set_margins(&mut d, 1200, 1200, 1200, 1200) && lyt_frame_size_name(&d, 1860, 2480, 300.0) == "custom");
+    check!(d.node(f.root).unwrap().sizes == vec![LytSize::Mm(1200), LytSize::Share(1), LytSize::Mm(1200)]);
+    // Square and Landscape: the center's box that shape within a px
+    for (w, h, dpi) in [(1920, 2560, 300.0), (1404, 1872, 227.0), (1860, 2480, 300.0)] {
+        for (num, den, name) in [(1, 1, "square"), (3, 4, "landscape")] {
+            check!(lyt_frame_set_aspect(&mut d, w, h, dpi, num, den));
+            let g = lyt_solve(&d, &LytVars::default(), w, h, dpi);
+            let c = g.boxes.iter().find(|b| b.node == f.center).unwrap().rect;
+            let off = (c.w as i64 * num as i64 - c.h as i64 * den as i64).abs();
+            if off > den as i64 {
+                eprintln!("  {w}x{h} {name}: {}x{}", c.w, c.h);
+            }
+            check!(off <= den as i64 && g.cramped.is_empty());
+            check!(lyt_frame_size_name(&d, w, h, dpi) == name);
+        }
+    }
+    check!(!lyt_frame_set_aspect(&mut orig.clone(), 1404, 1872, 227.0, 1, 1));
+    // lyt_split_inside on the center: the skeleton keeps a center, now the new container
+    let mut d = orig.clone();
+    let f = lyt_frame_wrap(&mut d).unwrap();
+    let mut t = d.clone();
+    t.node_mut(f.center).unwrap().set_param("caption", "Notes");
+    t.node_mut(f.center).unwrap().set_param("pad", "200");
+    let copy = lyt_split_inside(&mut t, f.center, LytAxis::Across, 5000).expect("split inside");
+    let g = lyt_frame_of(&t).expect("still centered");
+    let c = t.node(g.center).unwrap();
+    check!(g.center != f.center && c.word == "across" && c.kids == vec![f.center, copy]);
+    check!(c.param("frame") == Some("heavy") && c.param("caption") == Some("Notes") && c.param("pad") == Some("200") && c.param("role") == Some("center"));
+    for id in [f.center, copy] {
+        let n = t.node(id).unwrap();
+        check!(n.param("role").is_none() && n.param("frame").is_none() && n.param("caption").is_none() && n.param("pad").is_none());
+    }
+    check!(t.node(g.middle).unwrap().sizes == d.node(f.middle).unwrap().sizes); // (the size kept)
+    check!(lyt_split_inside(&mut t, g.center, LytAxis::Down, 0).is_none() && lyt_split_inside(&mut t, 999, LytAxis::Down, 5000).is_none());
+    // unknown keys survive
+    let mut u = d.clone();
+    u.set_head("zz.future", "1");
+    u.node_mut(f.left).unwrap().set_param("zz", "2");
+    u.node_mut(f.center).unwrap().set_param("zz", "3");
+    check!(lyt_set_block(&mut u, f.left, "checklist") && lyt_set_block(&mut u, f.center, "month"));
+    check!(lyt_frame_of(&u).is_some() && lyt_param(&u, f.center, "role") == "center");
+    check!(lyt_graft(&mut u, f.top, &parse("grimoire-layout 1\nroot=1\nn.1=across\nn.1.kids=2,3\nn.2=heading\nn.3=checklist\n")).is_some());
+    let back = parse(&lyt_write(&u));
+    check!(back.head("zz.future") == Some("1") && back.node(f.left).unwrap().param("zz") == Some("2") && back.node(f.center).unwrap().param("zz") == Some("3"));
+    check!(lyt_frame_of(&back).is_some() && lyt_write(&back) == lyt_write(&u));
+}
+
+// The frame styles keep a region's content in by their width (at 300 dpi: thin 2, heavy 5, double two lines and 1.2 mm,
+// dashed 2, corners 3, ornate 3 and 3 mm), and the solve uses it.
+fn frame_insets() {
+    let want = [("none", 0), ("thin", 2), ("heavy", 5), ("double", 18), ("dashed", 2), ("corners", 3), ("ornate", 38), ("sparkly", 0)];
+    for (style, px) in want {
+        check!(lyt_frame_inset(style, 300.0) == px);
+        let d = parse(&format!("grimoire-layout 1\nroot=1\nn.1=checklist\nn.1.frame={style}\n"));
+        let g = lyt_solve(&d, &LytVars::default(), 1860, 2480, 300.0);
+        let b = g.boxes[0];
+        check!(b.content.x - b.rect.x == px && b.rect.x + b.rect.w - (b.content.x + b.content.w) == px);
+    }
+    check!(lyt_frame_inset("ornate", 227.0) < lyt_frame_inset("ornate", 300.0));
+    // the registry offers the four new styles
+    let def = lyt_param_def("checklist", "frame").unwrap();
+    for style in ["double", "dashed", "corners", "ornate"] {
+        check!(lyt_param_valid(&def.ty, style));
+    }
+    check!(lyt_param_def("blank", "role").is_some_and(|d| lyt_param_valid(&d.ty, "center")) && !lyt_node_params().iter().any(|d| d.key == "role"));
+}
+
+// Every date token prints with a date and prints nothing without one: no surface shows a raw brace (#527, the owner's
+// report); a layout's builder, a page, a card: all print through lyt_expand. The tabs' own words (index.text,
+// year.text) read as written, else the head's, else the English. A page's own date (lyt_vars_dated) is added, never
+// put in the place of one it has.
+fn every_token_with_and_without_a_date() {
+    i18n_set("en");
+    let d = lyt_new("heading");
+    let v = dated("2027-04-12");
+    let none = LytVars::default();
+    let want = [("date", "Monday 12 April 2027"), ("weekday", "Monday"), ("wd", "Mon"), ("w1", "M"), ("month", "April"), ("mon", "Apr"), ("m", "4"), ("d", "12"), ("dd", "12"), ("year", "2027"), ("week", "15")];
+    check!(want.len() == LYT_DATE_TOKENS.len());
+    for (tok, printed) in want {
+        check!(LYT_DATE_TOKENS.contains(&tok));
+        let t = format!("{{{tok}}}");
+        let got = lyt_expand(&d, &v, &t);
+        if got != printed {
+            eprintln!("  {{{tok}}}: {got:?}");
+        }
+        check!(got == printed);
+        check!(lyt_expand(&d, &none, &t).is_empty());
+        check!(lyt_expand(&d, &none, &format!("Week {t}, day")) == "Week , day");
+    }
+    // (the builder's chips, together, as the owner typed them)
+    let all = "{date} {weekday} {d} {month} {year} {week}";
+    check!(lyt_expand(&d, &v, all) == "Monday 12 April 2027 Monday 12 April 2027 15" && !lyt_expand(&d, &none, all).contains('{'));
+    check!(!lyt_expand(&d, &none, "{day} {Week} {fmt.weekname}").contains('{'));
+    // a page's own date
+    let today = day(2027, 4, 12);
+    let mut page = LytVars::default();
+    page.set("unit", "day");
+    let dated_page = lyt_vars_dated(&page, today);
+    check!(dated_page.get("date") == Some("2027-04-12") && dated_page.get("unit") == Some("day"));
+    check!(lyt_vars_dated(&dated("2026-01-01"), today).get("date") == Some("2026-01-01"));
+    // the tabs' words
+    let t = parse("grimoire-layout 1\nroot=1\nn.1=tabs\n");
+    check!(lyt_tab_word(&t, 1, "index") == "Index" && lyt_tab_word(&t, 1, "year") == "Year");
+    let t = parse("grimoire-layout 1\nnames.index=Contenido\nroot=1\nn.1=tabs\nn.1.year.text=  Plans  \n");
+    check!(lyt_tab_word(&t, 1, "index") == "Contenido" && lyt_tab_word(&t, 1, "year") == "Plans");
+    check!(lyt_param_def("tabs", "index.text").is_some() && lyt_param_def("tabs", "year.text").is_some() && lyt_param(&t, 1, "index.text").is_empty());
+    // the builder's start on a page's own paper
+    let p = lyt_start_paper(PAPER_DOTS).unwrap();
+    check!(p.nodes.len() == 1 && lyt_param(&p, p.root, "kind") == "10" && p.name() == "Dot grid");
+    check!(lyt_start_paper(PAPER_BLANK).is_some() && lyt_start_paper(PaperKind(9999)).is_none());
+    check!(lyt_start_paper(paper_layout(LYT_ROLE_REPEAT, 5)).is_none());
+}
+
 // ---- edits ----
 
 // The builder's edits on known shapes: a split nests then inserts siblings with their shares, a fixed size splits in
@@ -802,5 +1015,9 @@ fn test_layout() {
     run!(repeat_cells_and_hits);
     run!(page_keys);
     run!(store_helpers);
+    run!(background_keys);
+    run!(centered_skeleton);
+    run!(frame_insets);
+    run!(every_token_with_and_without_a_date);
     done();
 }

@@ -23,14 +23,17 @@ matches after them, and e-ink rules first: no flash except on entering, `C-l`, a
 
 | From | How | Back goes to |
 |---|---|---|
-| The All apps page | the built-in tile "Grimacs", the page's last launcher, after the installed packages. The home row is unchanged. | the All apps page |
+| The home row | the built-in launcher "Grimacs", after Files, Package Store and Share (#524) | the home |
+| The All apps page | the same launcher, once, in the home row's order (Files, Package Store, Share, Grimacs, then the installed packages) | the All apps page |
 | The Library or a page | the action `grimacs` (Buttons, Gestures and shortcuts: Menus; bound to nothing by default) | where it was opened |
 | A page | following a link to a node (`id:`), from the page, the Links bar or the editor's Graph | that page |
 | A page | the action `capture-note` ("Capture note", Index): a new node whose body links back to the page | that page |
 | The Library's Graph | a note's dot, then Open | the Graph as it was |
 | A text note opened from Files | a link to a node (`id:`, `[[Title]]`, `roam:`); a `file:` link only from a note inside Notes | Files at that folder |
 
-Opening Grimacs from the All apps page or the `grimacs` action shows the start screen. Buffers opened before stay
+Opening Grimacs from a launcher or the `grimacs` action shows the start screen. It is left by the header's Back
+(every buffer saved first), by C-x C-c (as Emacs's, section 2.3), and by evil mode's `:q`, each to where it was
+opened from. Buffers opened before stay
 in memory while Grimoire runs. Files still opens `.org` and `.md` notes in the plain text-note screen; Grimacs is
 the workspace for nodes, the text note the quick reader. The tile's icon, the Hungry Tome (a horned book opened like a mouth, one eye on its cover, its pages for
 teeth), is drawn at run time from a 24 x 24 grid in grimacsdash.rs: no new asset and no font change.
@@ -68,6 +71,7 @@ The feather under the start screen's items says Grimoire's version.
 | a file's name | a note in Notes (`name<2>` for a second of the same name) | |
 | `*Bookmark List*` | C-x r l: one line each, the file a link | the buffer it came from |
 | `*org-roam*` | the node's backlinks (C-c n l, the header's Links; again goes back) | the buffer it came from |
+| `notes/` (a folder's name and `/`; `/` for the data folder) | dread's listing of a folder (C-x d, section 2.10); one at a time | the buffer it came from |
 
 At most eight file buffers: opening a ninth kills the saved one shown least recently ("Killed buffer %s to make
 room"); with every one edited, that one is written first. The three Grimacs starts with cannot be killed. A file
@@ -86,12 +90,14 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 
 | Keys | Command | Touch |
 |---|---|---|
-| C-g | keyboard-quit: a prefix, a question, the mark | the `C-g` chip |
+| C-g, Esc | keyboard-quit: a prefix, a question, the mark. Esc with nothing pending does only that too (#524) | the `C-g` chip |
 | M-x | execute-extended-command | the `M-x` chip |
 | C-x C-f | find-file (Notes only) | `C-x` chip, `C-f` |
 | C-x C-s, C-x s | save-buffer, save-some-buffers ("Saved %d buffers") | `C-x` chip |
 | C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) | `C-x` chip |
-| C-x C-c | save every buffer and leave | `C-x` chip, Back |
+| C-x C-c | save-buffers-kill-terminal (below) | `C-x` chip, `C-c` |
+| Back (the header's) | save every buffer and leave | Back |
+| C-x d | dread: a folder's listing (section 2.10) | `C-x` chip, `d` |
 | C-/, C-_, C-x u | undo | `C-x` chip, `u` |
 | C-SPC, C-x h, C-x C-x | the mark: moves select; mark-whole-buffer; exchange-point-and-mark | `C-x` chip |
 | C-w, M-w, C-y | kill-region, copy (the keyboard's clipboard), yank | |
@@ -117,8 +123,16 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 
 M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart, the alias, ref and tag
 add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
-recentf, revert-buffer, recover-this-file, butterfly. A key bound to nothing says "%s is undefined"; Ctrl with Alt
-does nothing. TAB on an Org heading says folding comes later; elsewhere it is the text note's Tab.
+recentf, revert-buffer, recover-this-file, butterfly, org-pretty (section 3.6) and dread. A key bound to nothing
+says "%s is undefined"; Ctrl with Alt does nothing.
+
+C-x C-c leaves as Emacs's save-buffers-kill-terminal does (#524). With nothing unsaved Grimacs is left at once, for
+where it was opened from. Each file buffer holding edits is asked about in turn, "Save file %s? (y or n)": `y`
+writes it, `n` leaves it unsaved. When one is left unsaved, "Modified buffers exist; exit anyway? (yes or no)" is
+asked, its first row `no` (RET alone stays, the edits kept): `yes` kills the unsaved buffers, their edits gone and
+their files as they were, and leaves. As Emacs's yes-or-no-p, a yes-or-no question takes what is typed as it is:
+`yes` typed whole (or its row picked), never `y`, which is asked again. C-g at either question stays. Every
+question has rows a finger taps. TAB on an Org heading says folding comes later; elsewhere it is the text note's Tab.
 
 ### 2.4 The minibuffer and which-key
 
@@ -140,7 +154,7 @@ redraws the screen in grays.
 ### 2.6 Saving, files changed on disk, auto-save files
 
 A buffer with edits is written to its file 2 s after typing pauses (retried 10 s later if the write fails), and on
-C-x C-s, C-x s, C-x C-c, Back, leaving, and before sleep. Before every write, and when a buffer is shown, Grimacs
+C-x C-s, C-x s, Back, leaving, and before sleep (C-x C-c asks first, section 2.3). Before every write, and when a buffer is shown, Grimacs
 is entered or the Kindle wakes, the file is looked at (its size, time and inode):
 
 | File | Buffer | What happens |
@@ -166,8 +180,10 @@ In Grimoire's data folder beside settings.ini, written atomically and only when 
     buffer=<caret>,<path>
     transcriber=<name>
     evil=1
+    pretty=0
 
-Twenty recent entries at most, newest first. It is read strictly: a line whose path leaves Notes (or whose page
+`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. Twenty recent entries at most,
+newest first. It is read strictly: a line whose path leaves Notes (or whose page
 form is not a page's) is dropped, an unknown key is carried as it is, and a file there but unreadable is never
 written over. The buffers come back at the next start unread, each read when it is first shown.
 
@@ -178,8 +194,11 @@ written over. The buffers come back at the next start unread, each read when it 
 `buffer.list`, `file`, `caret`, `selection`, `mark`, `text`, `disk`, `disk.bytes`, `lines`, `dirty`, `saves`,
 `echo`, `modeline`, `mini` (the prompt), `mini.input`, `mini.count` (`3/12`), `mini.touch`, `mini.row.N`,
 `whichkey` (its prefix), `whichkey.row.N` (`key → command`), `capture`, `readonly` (0, utf8, controls, endings,
-asked), `conflict`, `autosave`, `keys`, `keyboard`, `prefix`, `dash.sel`, `dash.row.N`, `line.N` and
-`line.N.style`. Text is escaped (`\n`, `\t`, `\\`).
+asked), `conflict`, `autosave`, `keys`, `keyboard`, `prefix`, `dash.sel`, `dash.row.N`, `line.N`,
+`line.N.style`, `line.N.seen` (the line as drawn: hidden markers left out, a flower or bullet as `✿ ❀ ✾ ❁ – ◦ •`, an
+entity as its character), `pretty` (1 while org-pretty is on), `mode` (the mode line's mode: Org, Markdown, dread...),
+and dread's `dread.dir` (`/notes`), `dread.sel` (the entry at point), `dread.entries` (the names in order, a mark
+before a marked one: `*a.org`, `Dc.org`) and `dread.count`. Text is escaped (`\n`, `\t`, `\\`).
 
 `tap grimacs NAME` taps: `back`, `keys`, `find`, `insert`, `links`, `finish`, `abort`, `footer`, `chip.C-x`,
 `chip.C-c`, `chip.M-x`, `chip.C-g`, `chip.SPC` and `chip.state` (evil mode's), `wk.N`, `mini.row.N`, `dash.N`, `link.N` and `line.N` (each from 1).
@@ -193,7 +212,8 @@ shown starts in normal state. The code is grimacsevil.rs.
 
 In insert state every key types and every Emacs key works as with evil mode off. In normal and visual state the
 keys below are evil's; keys with Ctrl or Alt (C-x, C-c, M-x, C-s...) stay Emacs's, but C-d, C-u and C-r. Esc and
-C-[ leave insert and visual state; in normal state with nothing pending Esc is Back, as before. C-g leaves insert
+C-[ leave insert and visual state; in normal state with nothing pending Esc quits, as C-g does (#524: `:q` and C-x
+C-c leave). C-g leaves insert
 and visual state too, and still quits a prefix, which-key or the minibuffer. A change typed in a read-only buffer
 says "Buffer is read-only". Lines are the text's lines, not the rows a long line wraps to.
 
@@ -256,11 +276,47 @@ With evil mode on the echo row has two chips more after C-g: `SPC` (the leader's
 goes into insert state at the cursor, again back to normal). When the six chips would leave the echo text less than
 400 px (1404x1872 upright), `SPC` takes C-x's place, and C-x's keys stay on the keyboard and in M-x.
 
+### 2.10 dread (C-x d)
+
+dread is Grimacs's dired (dread.rs, #524): `C-x d` (or `M-x dread`) asks "Dread (directory): ", the visited note's
+folder offered as Emacs offers its default directory (`/notes/` from any other buffer; point starts on that note)
+and every folder below Grimoire's data folder among the rows, `/` standing for the data folder itself. Its buffer,
+named for the folder (`notes/`), lists one entry a line in the fixed face, as `ls -l` does: the mark, `d` for a
+folder, the size (`1.2K`), the date (the time within half a year, else the year) and the name, a folder's with
+`/`; folders first, `..` above them below the top. The entry at point is drawn inverse; the mode line says
+`(dread)`, the buffer read only (`%%`).
+
+| Keys | What they do |
+|---|---|
+| n, p, SPC, j, k, the arrows, C-n, C-p | the next or previous entry |
+| M-<, M->, C-v, M-v, the page keys | the first or last entry, a screen down or up |
+| RET, `f`, `e`; a finger's tap | a folder entered (`..` up); a `.org` or `.md` note inside Notes opened in Grimacs; anything else "Grimacs visits files in Notes only." A pen's tap moves point there |
+| `^` | the folder above, point on the one left |
+| `g` | listed again, marks kept |
+| `+` | "Create directory: ", a new folder in the one listed |
+| `R` | "Rename %s to: ", the name offered: a new name, or a folder to move it into (a name ending `/`, or a folder there) |
+| `C` | "Copy %s to: ": a file copied (at most 64 MB), never over another |
+| `m`, `d`, `u`, DEL, `U` | marked `*`, flagged `D` for deletion, unmarked (each moves on); DEL unmarks the entry above; `U` unmarks all. With entries marked `*`, R and C take them all, into a folder |
+| `x` | the flagged moved to Grimoire's trash, after "Move %s to the trash? (yes or no)" (no first; `yes` typed whole, as C-x C-c's question in section 2.3): a file, or a folder with what is in it, as Files' Delete moves it (never deleted; Files' Trash lists it and puts it back). A saved buffer visiting it, or a note inside it, is killed |
+| `q` | the buffer dread was opened from |
+
+The entry at point is the line the caret is on: after C-s, or any other key that moves the caret, RET, `m`, `d`,
+`R` and the rest act on that line, as dired's do.
+
+Where it reaches: nothing above Grimoire's data folder, and nothing the storage layer keeps to itself (fsview.rs):
+no dot-names, names ending in a dot or a space, sidecars, Grimoire's own folders (`notebooks`, `app`, `bluetooth`,
+`.cache`) or the data folder's own `.ini` files. Every path is walked a name at a time without following a link: a
+link is neither listed nor entered, nor is a folder on another device. It writes (makes, renames, moves, copies,
+moves to the trash) inside Notes only, on names Grimacs may hold (`roam_rel_ok`), and never Notes itself; a rename never
+replaces an entry (`rename_noreplace`), a copy is made with O_EXCL. Anything else says "dread writes inside Notes
+only." Open buffers follow a note renamed or moved, and the node index is read again.
+
 ## 3. Org styling and links in text
 
 The text note (textnote.rs) and Grimacs's buffers draw a text the same way (textview.rs). A file whose name ends in
 `.org` (any case) is read as Org (orgline.rs); every other text file as Markdown (notemd.rs). The text is never
-changed to style it: every marker stays on screen in a lighter gray, so what the caret edits is what is seen. Each
+changed to style it: every marker stays on screen in a lighter gray, so what the caret edits is what is seen (in
+Grimacs, org-pretty puts them out of sight off the caret's line: section 3.6). Each
 line is read with only what the line above it left open, so a key lays out again only the lines it changed.
 
 ### 3.1 The Org subset
@@ -344,6 +400,26 @@ fixed-width line), `title`, `keyword` (another `#+key:` line; a front matter lin
 The text note's probes add `line.N.shown` (the line as drawn, a collapsed target as its scheme and `…`),
 `line.N.links`, `line.N.todo`, `line.N.underline` and `line.N.strike` (those parts of the line's paragraph, joined
 by `|`), and `links` (how many links' parts are on screen); `tap text link.N` taps the Nth.
+
+### 3.6 org-pretty (Grimacs)
+
+In Grimacs, org-pretty draws a note with its markup out of sight (orgpretty.rs, #524), as org-bullets,
+org-hide-emphasis-markers and org-appear do together. It is on at first; `M-x org-pretty` turns it off and on ("Org-
+pretty mode enabled", "Org-pretty mode disabled") and grimacs.ini keeps it (`pretty=0`). The text note in Files
+draws as before. The text is never changed: the line the caret is on (its paragraph) shows every marker again, so
+what is edited is what is seen, and only the lines the caret leaves and enters are drawn again.
+
+| Kind | Drawn as |
+|---|---|
+| Heading (Org's stars, Markdown's `#`) | one flower in place of the stars, by level: ✿ ❀ ✾ ❁, then round again. The fonts have none of them, so each is drawn as a shape at the heading's size |
+| `#+title:` | the title alone |
+| List item | `-` as `–`, `+` as `◦`, `*` as `•`; a numbered one as it is; a box as before |
+| Emphasis | the markers hidden, the emphasis shown: bold, italic (slanted; Org's `/italic/` only), underline, `=verbatim=` and `~code~` in the fixed face, struck through; Markdown's `**` and backticks hidden too |
+| Link | its description, or its target when it has none; the brackets and the target hidden |
+| Rule | the line alone |
+| Entity | Org's `\alpha`, `\to`, `\times`, `\deg`... (Greek, arrows, math and Latin-1 symbols) as their characters |
+
+Nothing else changes: keyword lines, drawers, blocks, tables and comments draw as in section 3.1.
 
 ## 4. Nodes, files and the index
 

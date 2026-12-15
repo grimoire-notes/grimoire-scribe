@@ -25,7 +25,8 @@ pentap panel next
 wait 120
 expect editor.pages is 2
 expect editor.page is 2
-# 7 s of keys only, one every half second: Left and Right, then the controller's previous and next.
+# 7 s of keys only, one every half second: Left and Right, then the controller's previous and next (Select, and the
+# d-pad's Right: Start opens the toolbar since issue #526).
 key 105 0
 wait 500
 expect editor.page is 1
@@ -35,7 +36,7 @@ expect editor.page is 2
 key 314 0 1
 wait 500
 expect editor.page is 1
-key 315 0 1
+key 547 0 1
 wait 500
 expect editor.page is 2
 key 105 0
@@ -44,7 +45,7 @@ key 106 0
 wait 500
 key 314 0 1
 wait 500
-key 315 0 1
+key 547 0 1
 wait 500
 key 105 0
 wait 500
@@ -52,7 +53,7 @@ key 106 0
 wait 500
 key 314 0 1
 wait 500
-key 315 0 1
+key 547 0 1
 wait 500
 key 105 0
 wait 500

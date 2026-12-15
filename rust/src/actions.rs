@@ -105,9 +105,10 @@ pub const SHORTCUT_NEW_NOTE: i32 = 124;
 pub const SHORTCUT_GRIMACS: i32 = 125;
 /// The page as a new note of Grimacs's that links back to it (issue #492).
 pub const SHORTCUT_CAPTURE_NOTE: i32 = 126;
+/// On a page, the toolbar takes the focus for moving with the keys, or gives it back (keynav.rs, issue #526).
+pub const SHORTCUT_MENUS: i32 = 127;
 /// The eraser's Area loop while held (issue #535), whatever Settings > Eraser says: the built-in for two fingers
-/// at the edge (gestures.ini pen.Chord2.edge), and a pen button's hold or drag. 125 to 127 are taken on other
-/// branches (the Grimacs app's two, keynav's Menus).
+/// at the edge (gestures.ini pen.Chord2.edge), and a pen button's hold or drag.
 pub const SHORTCUT_HOLD_AREA_ERASER: i32 = 128;
 
 pub const SRC_KEY: u8 = 1;
@@ -393,7 +394,7 @@ static K_PAGES: [LearnRow; 11] = [
     lr(None, [SHORTCUT_PEN_ZOOM, 0], IconKind::Expand),
 ];
 
-static K_INDEX: [LearnRow; 8] = [
+static K_INDEX: [LearnRow; 9] = [
     lr(None, [SHORTCUT_LINKS, 0], IconKind::Link),
     lr(None,[SHORTCUT_INDEX_MAP,0],IconKind::Grid),
     lr(None, [SHORTCUT_GO_TO_PAGE, 0], IconKind::Search),
@@ -402,6 +403,8 @@ static K_INDEX: [LearnRow; 8] = [
     lr(None, [SHORTCUT_NAME_PAGE, 0], IconKind::Rename),
     lr(None, [SHORTCUT_LINK_AREAS, 0], IconKind::Eye),
     lr(None, [SHORTCUT_CAPTURE_NOTE, 0], IconKind::LinkPlus),
+    // (beside Capture note: Menus has its twelfth row, GROUP_ROWS_MAX, in Open the toolbar's, issue #526)
+    lr(None, [SHORTCUT_GRIMACS, 0], IconKind::Keyboard),
 ];
 
 static K_MENUS: [LearnRow; 12] = [
@@ -416,7 +419,8 @@ static K_MENUS: [LearnRow; 12] = [
     lr(None, [SHORTCUT_STATUS_CORNER, 0], IconKind::Clock),
     lr(None, [SHORTCUT_PIXEL, 0], IconKind::Grid),
     lr(None, [SHORTCUT_STICKERS, 0], IconKind::Image),
-    lr(None, [SHORTCUT_GRIMACS, 0], IconKind::Keyboard),
+    // (last, so the rows before keep their places: issue #526's toolbar focus)
+    lr(None, [SHORTCUT_MENUS, 0], IconKind::Expand),
 ];
 
 static K_SCREEN: [LearnRow; 10] = [
@@ -539,7 +543,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 101] = [
+pub static K_ACTIONS: [(&str, i32); 102] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -637,6 +641,7 @@ pub static K_ACTIONS: [(&str, i32); 101] = [
     ("new-note", SHORTCUT_NEW_NOTE),
     ("grimacs", SHORTCUT_GRIMACS),
     ("capture-note", SHORTCUT_CAPTURE_NOTE),
+    ("menus", SHORTCUT_MENUS),
     ("hold-area-eraser", SHORTCUT_HOLD_AREA_ERASER),
 ];
 
@@ -657,7 +662,7 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER + 1] = [
     ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 112] = [
+static ACTIONS: [ActionInfo; 113] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -944,6 +949,16 @@ static ACTIONS: [ActionInfo; 112] = [
         n_("Pen feel"),
         GROUP_MENUS,
         IconKind::Tune,
+        ActionKind::Menu,
+    ),
+    nm(
+        SHORTCUT_MENUS,
+        "menus",
+        // TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: the toolbar takes the focus, so the
+        // arrow keys move over its buttons (Tab, or a controller's Start, by default); again, the page has it back.
+        n_("Open the toolbar"),
+        GROUP_MENUS,
+        IconKind::Expand,
         ActionKind::Menu,
     ),
     nm(
@@ -1506,7 +1521,7 @@ static ACTIONS: [ActionInfo; 112] = [
         // page: opens Grimacs, the notes' editor (on a page, the page saved first). Grimacs is its name: keep it as
         // it is.
         SHORTCUT_GRIMACS, "grimacs", n_("Grimacs"), None, IconKind::Keyboard,
-        GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
+        GROUP_INDEX, 0, ActionKind::OneShot, SRC_ALL,
     ),
     ai(
         // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) on a page: makes a new

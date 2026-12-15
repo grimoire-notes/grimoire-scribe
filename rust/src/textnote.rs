@@ -279,7 +279,7 @@ pub fn textnote_free(a: &mut App) {
 }
 
 pub fn textnote_enter(a: &mut App) {
-    if !app_shortcuts_on(a) && !st(a).keys_forced {
+    if !app_keys_read(a) && !st(a).keys_forced {
         // (the paired keyboard is read while a note is open, Shortcuts on or off: given back on leaving)
         input_shortcuts_enable(true);
         st(a).keys_forced = true;
@@ -301,7 +301,7 @@ pub fn textnote_leave(a: &mut App) {
         qlog!("text note: an empty new note was removed");
     }
     if std::mem::take(&mut s.keys_forced) {
-        let on = app_shortcuts_on(a);
+        let on = app_keys_read(a);
         input_shortcuts_enable(on);
     }
     let s = st(a);
@@ -311,6 +311,23 @@ pub fn textnote_leave(a: &mut App) {
     textview_forget(&mut s.doc);
     // (the history goes with the visit: a note opened again starts with none)
     s.doc.hist = History::default();
+}
+
+/// A text note for the keys (keynav.rs, issue #526): a keyboard's keys type (Text). A controller walks the header
+/// (Back, the keyboard button), and the on-screen keyboard's keys while it is up (keyboard_focus_front; X, Y, Start and
+/// B are its Backspace, space, Done and Cancel: app.rs).
+pub fn textnote_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    let Some(s) = a.tn.as_deref().filter(|s| s.open) else { return FocusFront::of(FrontKind::Off) };
+    if !pad {
+        return FocusFront::of(FrontKind::Text);
+    }
+    if s.kb.open {
+        return keyboard_focus_front(&s.kb, ScreenId::Text, 0);
+    }
+    let mut f = FocusFront::menu(focus_key(ScreenId::Text, 0, 0), "text", &s.hits, RECT_EMPTY);
+    hits_mark_id(&mut f.hits, H_BACK, None, HitRole::Back);
+    f
 }
 
 /// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.

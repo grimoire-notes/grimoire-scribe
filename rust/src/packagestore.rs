@@ -1048,6 +1048,25 @@ pub fn store_back(a: &mut App) {
     crate::library::store_backed(a);
 }
 
+/// Back by a key or a controller's B (Esc, the device's Back, library.rs): a page past the list goes back a step as
+/// its Back arrow does (a package's page to the list, its uninstall question to the package), and the list, its
+/// stand-ins (Reading the Store..., a catalog that could not be read) and a page with no Back arrow leave the Store as
+/// store_back does (issue #526).
+pub fn store_key_back(a: &mut App) {
+    let past_list = match a.store.view {
+        StoreView::List | StoreView::Busy => false,
+        StoreView::Error => a.store.selected.is_some() || a.store.repo_install,
+        _ => true,
+    };
+    if past_list && !a.store.kb.open {
+        if let Some(h) = a.store.hits.h.iter().find(|h| h.id == H_BACK).copied() {
+            tapped(a, h);
+            return;
+        }
+    }
+    store_back(a);
+}
+
 /// The Library is leaving (a notebook opened, a turn): keep nothing downloading behind it.
 pub fn store_leave(a: &mut App) {
     if a.store.open {
@@ -2883,7 +2902,9 @@ fn draw_header_hits(ui: &mut PackageStoreUi, page: &StorePage) {
     }
 }
 
-fn draw_pager(c: &mut Canvas, ui: &mut PackageStoreUi, area: Rect, page: i32, pages: i32) {
+/// The list's page arrows and its page line in `area`; `cards`, where the list's cards are (the ring lands on the first
+/// or the last after a turn, keynav.rs).
+fn draw_pager(c: &mut Canvas, ui: &mut PackageStoreUi, area: Rect, cards: Rect, page: i32, pages: i32) {
     if pages <= 1 {
         return;
     }
@@ -2894,12 +2915,8 @@ fn draw_pager(c: &mut Canvas, ui: &mut PackageStoreUi, area: Rect, page: i32, pa
     let next = Rect::new(area.x + area.w - bw, y, bw, bh);
     gui_icon_button(c, prev, IconKind::Prev, if page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
     gui_icon_button(c, next, IconKind::Next, if page + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-    if page > 0 {
-        hits_add(&mut ui.hits, prev, H_PREV, 0);
-    }
-    if page + 1 < pages {
-        hits_add(&mut ui.hits, next, H_NEXT, 0);
-    }
+    let (prev, next) = (if page > 0 { prev } else { RECT_EMPTY }, if page + 1 < pages { next } else { RECT_EMPTY });
+    hits_add_pager_at(&mut ui.hits, prev, (H_PREV, 0), next, (H_NEXT, 0), cards);
     font_draw_centered(
         c,
         FontFace::Fixed,
@@ -3066,7 +3083,9 @@ fn draw_list(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
             draw_package_card(c, r, p, featured, icon_image);
             hits_add(&mut ui.hits, r, H_CARD, card_arg(*item));
         }
-        draw_pager(c, ui, Rect::new(area.x, bottom - PAGER_H, area.w, PAGER_H), ui.page, pages);
+        // (the whole grid, a short last screen's too: the ring lands on its first row or its last after a turn)
+        let cards = Rect::new(area.x, grid_top, area.w, rows * (card_h + gap) - gap);
+        draw_pager(c, ui, Rect::new(area.x, bottom - PAGER_H, area.w, PAGER_H), cards, ui.page, pages);
     }
     if !ui.dev_note.is_empty() {
         font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, bottom - PAGER_H - ui_px(76.0), area.w, ui_px(34.0)), &ui.dev_note, 110);
@@ -3473,7 +3492,8 @@ fn draw_trust(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     // the Store opens again (about 1500 px at 30 px).
     let back_label = if ui.dev_dir.is_empty() { tr("Back to the package") } else { tr("Not now") };
     ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), cancel, back_label, 1, true, 120);
-    hits_add(&mut ui.hits, cancel, H_BACK, 0);
+    // (arg 1: a Cancel apart from the header's Back arrow, for the focus ring's place)
+    hits_add(&mut ui.hits, cancel, H_BACK, 1);
 }
 
 /// Reading and accepting the license a package is installed under. The page is the text, and the
@@ -3552,7 +3572,8 @@ fn draw_agree(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     gui_button_row(c, accept, IconKind::Check, tr("I accept the license"), ButtonStyle::Primary);
     hits_add(&mut ui.hits, accept, H_AGREE, 0);
     ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), cancel, tr("Don't install"), 1, true, 120);
-    hits_add(&mut ui.hits, cancel, H_BACK, 0);
+    // (arg 1: a Cancel apart from the header's Back arrow, for the focus ring's place)
+    hits_add(&mut ui.hits, cancel, H_BACK, 1);
 }
 
 fn draw_license(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
@@ -3659,7 +3680,8 @@ fn draw_remove(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     gui_button_row(c, keep, IconKind::Close, tr("Uninstall, keep its data"), ButtonStyle::Plain);
     hits_add(&mut ui.hits, keep, H_UNINSTALL_KEEP, 0);
     gui_button_row(c, cancel, IconKind::Back, tr("Cancel"), ButtonStyle::Plain);
-    hits_add(&mut ui.hits, cancel, H_BACK, 0);
+    // (arg 1: a Cancel apart from the header's Back arrow, for the focus ring's place)
+    hits_add(&mut ui.hits, cancel, H_BACK, 1);
 }
 
 fn draw_install_repo(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
@@ -3729,7 +3751,7 @@ pub fn store_draw(a: &mut App) {
         return;
     }
     let App { screen: c, store: ui, w, h, .. } = a;
-    ui.hits.h.clear();
+    hits_clear(&mut ui.hits);
     match ui.view {
         StoreView::List => draw_list(c, ui, *w, *h),
         StoreView::Detail => draw_detail(c, ui, *w, *h),
@@ -3747,6 +3769,41 @@ pub fn store_draw(a: &mut App) {
         keyboard_draw(&mut ui.kb, c, screen);
     }
 }
+
+/// The Package Store for the keys and a controller (keynav.rs, issue #526): each view's controls as last drawn, each
+/// view a place of its own. Back and X are the way back; Install leads a package's page and Uninstall is never where
+/// the ring starts; on the uninstall page, Cancel is (both answers delete). Its keyboard's keys for a controller while
+/// it types a search or a repository (a keyboard's keys type there).
+pub fn store_focus_front(ui: &PackageStoreUi, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    if ui.kb.open {
+        return if pad { keyboard_focus_front(&ui.kb, ScreenId::Library, KB_OWNER_STORE) } else { FocusFront::of(FrontKind::Text) };
+    }
+    // (each view a surface of its own, not kin to the others: back on a view, the ring is where it was on it)
+    let sheet = STORE_FOCUS_SHEET ^ ((ui.view as u32 & 0xf) << 12);
+    let mut f = FocusFront::menu(focus_key(ScreenId::Library, sheet, 0), "store", &ui.hits, RECT_EMPTY);
+    hits_mark_id(&mut f.hits, H_CLOSE, None, HitRole::Back);
+    hits_mark_id(&mut f.hits, H_BACK, None, HitRole::Back);
+    if ui.view == StoreView::Remove {
+        hits_mark_id(&mut f.hits, H_UNINSTALL_YES, None, HitRole::Danger);
+        hits_mark_id(&mut f.hits, H_UNINSTALL_KEEP, None, HitRole::Danger);
+        // (its Cancel, under the two answers)
+        hits_mark_id(&mut f.hits, H_BACK, Some(1), HitRole::Primary);
+    }
+    hits_mark_id(&mut f.hits, H_UNINSTALL, None, HitRole::Danger);
+    hits_mark_id(&mut f.hits, H_INSTALL, None, HitRole::Primary);
+    // (the list starts on its first card, not the header's buttons; the filter in use is the chips' place)
+    if let Some(i) = f.hits.h.iter().position(|h| h.id == H_CARD) {
+        hits_mark(&mut f.hits, i, HitRole::Primary);
+    }
+    hits_mark_id(&mut f.hits, H_FILTER, Some(ui.filter), HitRole::Current);
+    f
+}
+
+/// The Store's surface code for the keys (keynav.rs focus_key's sheet), and its keyboard's owner number
+/// (keyboard_focus_front).
+const STORE_FOCUS_SHEET: u32 = 0xfe03;
+const KB_OWNER_STORE: u32 = 1;
 
 // ---- probes and the scenario selector ----
 

@@ -44,8 +44,8 @@ fn live_keys_text(defaults: &Shortcuts) -> String {
 }
 
 /// Whether text is live-keys.ini as an earlier Grimoire wrote it (from the Kindle's starter map of 2.0.0-beta.1,
-/// of 2.0.0-beta.2 to 2.1, before the size keys, of 2.2 to 2.3.0-beta.1, before the Ink pen, or of 2.3.0-beta.2 to
-/// 2.3, before the Spray; a CRLF copy counts), which nobody edited. Those name the retired fineliner, which reads as
+/// of 2.0.0-beta.2 to 2.1, before the size keys, of 2.2 to 2.3.0-beta.1, before the Ink pen, of 2.3.0-beta.2 to
+/// 2.3, before the Spray, or of 2.4, before the toolbar's focus on Tab; a CRLF copy counts), which nobody edited. Those name the retired fineliner, which reads as
 /// the Ink pen (action_by_name) and so is written back by the Ink pen's name, and the retired fountain pen, which
 /// reads as the Calligraphy pen: the file's are taken as those names to compare.
 fn live_keys_old_starter(text: &[u8]) -> bool {
@@ -53,7 +53,7 @@ fn live_keys_old_starter(text: &[u8]) -> bool {
         .replace("\r\n", "\n")
         .replace("=tool:fineliner\n", "=tool:inkpen\n")
         .replace("=tool:fountain\n", "=tool:calligraphy\n");
-    [OLD_KINDLE_STARTER_2_0, OLD_KINDLE_STARTER_2_1, OLD_KINDLE_STARTER_2_2, OLD_KINDLE_STARTER_2_3]
+    [OLD_KINDLE_STARTER_2_0, OLD_KINDLE_STARTER_2_1, OLD_KINDLE_STARTER_2_2, OLD_KINDLE_STARTER_2_3, OLD_KINDLE_STARTER_2_4]
         .iter()
         .any(|old| text == live_keys_text(&shortcuts_parse_text(old)))
 }
@@ -302,7 +302,8 @@ mod tests {
         let path = path.to_str().unwrap();
         let now = live_keys_text(&shortcuts_parse_text(shortcuts_starter()));
         assert!(now.contains("key.5=tool:inkpen\n") && now.contains("key.7=tool:spray\n"), "{now}");
-        let old = now.replace("key.5=tool:inkpen\n", "key.5=tool:fineliner\n").replace("key.7=tool:spray\n", "key.7=tool:fountain\n");
+        let v24 = live_keys_text(&shortcuts_parse_text(OLD_KINDLE_STARTER_2_4));
+        let old = v24.replace("key.5=tool:inkpen\n", "key.5=tool:fineliner\n").replace("key.7=tool:spray\n", "key.7=tool:fountain\n");
         assert!(old != now && live_keys_old_starter(old.as_bytes()) && !live_keys_old_starter(now.as_bytes()));
         std::fs::write(path, &old).unwrap();
         let keys = live_keys_load(path);
@@ -326,7 +327,7 @@ mod tests {
         let path = dir.join("live-keys.ini");
         let path = path.to_str().unwrap();
         let now = live_keys_text(&shortcuts_parse_text(shortcuts_starter()));
-        let old = now.replace("key.7=tool:spray\n", "key.7=tool:fountain\n");
+        let old = live_keys_text(&shortcuts_parse_text(OLD_KINDLE_STARTER_2_4)).replace("key.7=tool:spray\n", "key.7=tool:fountain\n");
         assert!(old != now && live_keys_old_starter(old.as_bytes()));
         std::fs::write(path, &old).unwrap();
         let keys = live_keys_load(path);
@@ -337,6 +338,24 @@ mod tests {
         let keys = live_keys_load(path);
         assert_eq!(std::fs::read_to_string(path).unwrap(), edited);
         assert_eq!(shortcuts_lookup_at(&keys, ActionSrc::Key, 8, 0, PL_PAGE), SHORTCUT_TOOL_BASE + TOOL_CALLIGRAPHY.0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// The live-keys.ini 2.4 wrote (that starter map's keys), unedited, becomes this build's, Tab the toolbar's focus
+    /// (issue #526).
+    #[test]
+    fn the_2_4_live_keys_starter_takes_tab() {
+        let dir = std::env::temp_dir().join(format!("grimoire-live-keys-24-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("live-keys.ini");
+        let path = path.to_str().unwrap();
+        let now = live_keys_text(&shortcuts_parse_text(shortcuts_starter()));
+        let old = live_keys_text(&shortcuts_parse_text(OLD_KINDLE_STARTER_2_4));
+        assert!(old != now && live_keys_old_starter(old.as_bytes()) && !live_keys_old_starter(now.as_bytes()));
+        std::fs::write(path, &old).unwrap();
+        let keys = live_keys_load(path);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), now);
+        assert_eq!(shortcuts_lookup_at(&keys, ActionSrc::Key, 15, 0, PL_PAGE), SHORTCUT_MENUS);
         std::fs::remove_dir_all(dir).unwrap();
     }
     /// The live-keys.ini 2.0.0-beta.2 to 2.1 wrote (that starter map's keys), unedited, becomes this build's and so

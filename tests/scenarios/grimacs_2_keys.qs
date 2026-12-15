@@ -105,11 +105,19 @@ keyup 45 1
 key 18 1
 keyup 18 1
 expect grimacs.echo is Grimacs has no Lisp. Try the pen.
-# C-g with nothing pending: Quit; Esc with nothing pending is Back
+# C-g with nothing pending: Quit; so is Esc (#524: it no longer leaves); C-x C-c, nothing unsaved, leaves at once
 key 34 1
 keyup 34 1
 expect grimacs.echo is Quit
 key 1 0
 keyup 1 0
+wait 300
+expect screen is grimacs
+expect grimacs.echo is Quit
+expect grimacs.dirty is 0
+key 45 1
+key 46 1
+keyup 46 1
+keyup 45 1
 wait 300
 expect screen is library

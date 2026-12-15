@@ -3,10 +3,12 @@
 //! the editor (this page's paper) and New notebook (a new notebook's), nearly full screen.
 //!
 //! The sheet: the page's preview (one hit: regions, dividers and repeat cells are found by geometry when touched),
-//! the verbs beside or under it (Split down, Split across, Merge, Remove, Parent, Undo, Redo), the inspector (tabs
-//! Block, Region and Page, paged, never scrolled) and the action bar (Start from..., Planner... in New notebook,
-//! Save..., Cancel, Use layout). The inspector is generated from the registry (layout.rs): a block added there gets
-//! its rows here with no change to this file. Every committed edit is one step of an undo stack of canonical texts,
+//! the verbs beside or under it (Split into rows, Split into columns, Join with next, Remove, Undo, Redo), the path
+//! to the selection (a line of crumbs, each tappable), the inspector (tabs Contents, Size and Page, paged, never
+//! scrolled) and the action bar (Start from..., Planner... in New notebook, Save..., Cancel, Use layout). The
+//! inspector is generated from the registry (layout.rs): a block added there gets its rows here with no change to
+//! this file. The Page tab also centers the layout in margins (a skeleton of five regions, layout.rs lyt_frame_*)
+//! and chooses the page's background (#527). Every committed edit is one step of an undo stack of canonical texts,
 //! and the work is kept as a draft (lyt_draft_set) at most every DRAFT_MS from the tick.
 
 use crate::prelude::*;
@@ -45,7 +47,14 @@ const SPOT: i32 = 1;
 /// the fractions a cut and a divider snap to
 const SNAPS: [(i64, i64); 5] = [(1, 4), (1, 3), (1, 2), (2, 3), (3, 4)];
 /// the tokens of a date (2.5 of the design): a text holding one asks the page for a date
-const DATE_TOKENS: [&str; 11] = ["date", "weekday", "wd", "w1", "month", "mon", "m", "d", "dd", "year", "week"];
+const DATE_TOKENS: [&str; 11] = LYT_DATE_TOKENS;
+/// a centered page's margin steppers: 5 mm a tap, 0 to 60 mm (hundredths of a mm)
+const MARGIN_STEP: u32 = 500;
+const MARGIN_MAX: u32 = 6000;
+/// a background's spacing and its space around regions: 0.5 mm a tap
+const BACK_STEP: u32 = 50;
+/// how long a toast of the sheet's own stays (a failed pen cut, a background refused)
+const TOAST_MS: i32 = 2500;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LytBuildResult {
@@ -74,10 +83,15 @@ enum Sub {
     None,
     /// the paper grid of a Paper parameter, in the inspector's place
     Paper,
-    /// Start from...: presets and My layouts over the middle band, the whole layout replaced
+    /// Start from...: presets and My layouts over the middle band, the whole layout replaced (or, on a centered
+    /// page, put into its center)
     Start,
-    /// Layout...: the same, grafted into the selected region
+    /// Put a layout here...: the same, grafted into the selected region
     Graft,
+    /// the Holds panel: what a region can hold, as tiles in the inspector's place
+    Block,
+    /// the background chooser over the middle band (#527)
+    Back,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Ask {
@@ -110,11 +124,10 @@ enum Verb {
     Across,
     Merge,
     Remove,
-    Parent,
     Undo,
     Redo,
 }
-const VERBS: [Verb; 7] = [Verb::Down, Verb::Across, Verb::Merge, Verb::Remove, Verb::Parent, Verb::Undo, Verb::Redo];
+const VERBS: [Verb; 6] = [Verb::Down, Verb::Across, Verb::Merge, Verb::Remove, Verb::Undo, Verb::Redo];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bar {
     Start,
@@ -145,6 +158,30 @@ enum Act {
     Head(&'static str, String),
     HeadStep(&'static str, i32),
     Today(bool),
+    /// Date this page: Pick a date, and its day (false) or month (true) stepped
+    DatePick,
+    DateStep(bool, i32),
+    /// a crumb: the region it names selected
+    Crumb(u16),
+    /// the Holds row: the Holds panel
+    Holds,
+    /// Layout area: Centered (true) or Whole page
+    Area(bool),
+    /// a centered page's size chip ("90", "80", "70", "square", "landscape")
+    CenterSize(&'static str),
+    /// a centered page's margin stepper ("tb", "sides", "top", "bottom", "left", "right"), -1 or +1
+    CenterStep(&'static str, i32),
+    Keep,
+    /// the Size tab of a skeleton region: its size is the Page tab's
+    PageTab,
+    /// Background: the chooser; a pattern chosen ("none" or a back value); spacing, weight, space around regions
+    BackOpen,
+    PickBack(String),
+    BackPitch(i32),
+    BackWeight(u8),
+    BackClear(i32),
+    /// Start from... on a centered page: into its center (true) or the whole page
+    SubInto(bool),
     SubPage(i32),
     SubMine(bool),
     SubEdit,
@@ -181,6 +218,8 @@ struct Drag {
     /// where the contact came down along the axis (page px), and +1 or -1 (a mirrored Across split)
     start: i32,
     sign: i64,
+    /// a centered page's margin dragged with Keep centered on: the opposite margin follows (#527)
+    keep: bool,
     work: LytDoc,
 }
 
@@ -205,11 +244,25 @@ pub struct LayoutBuild {
     pub new_notebook: bool,
     doc: LytDoc,
     dpi: f32,
-    /// Date this page: Today (the date chosen then)
+    /// Date this page: the date the page gets (today by default, #527), None for none
     date: Option<CivilDate>,
-    /// the bindings of the page it was opened on (a planner page's unit, date, start...): the preview and the solve
-    /// draw with them, and Date this page adds its date to them
+    /// Date this page is Pick a date (its day and month steppers shown)
+    date_pick: bool,
+    /// the bindings of the page it was opened on (a planner page's unit, date, start...) less a date of its own: the
+    /// preview and the solve draw with them, and Date this page adds its date to them
     page_vars: LytVars,
+    /// the page had a date of its own (not a planner's): Use layout gives its bindings back even with None chosen
+    page_dated: bool,
+    /// a planner's dated page: its date stays, no choice offered
+    planner_page: bool,
+    /// Keep centered (a centered page's margins move in pairs; builder state, not saved)
+    keep: bool,
+    /// Start from... on a centered page goes into the center (Into the center) or replaces the whole page
+    sub_center: bool,
+    /// the unsaved draft and the last layout used, offered as the first tiles of Start from... (when they differ
+    /// from what the sheet opened on)
+    draft: Option<LytDoc>,
+    last: Option<LytDoc>,
     newer: bool,
     sel: u16,
     tab: Tab,
@@ -281,13 +334,13 @@ struct Geo {
     card: Rect,
     band: Rect,
     pv: Rect,
-    verbs: [Rect; 7],
+    verbs: [Rect; 6],
+    /// the path to the selection, one line over the tabs
+    crumb: Rect,
     tabs: [Rect; 3],
     insp: Rect,
     bar: Vec<(Rect, Bar)>,
     name: Rect,
-    // the room left under the verbs, where the gestures are told when they fit (empty when none is left)
-    hint: Rect,
 }
 
 fn bar_label(k: Bar) -> &'static str {
@@ -307,19 +360,33 @@ fn bar_label(k: Bar) -> &'static str {
     }
 }
 
-fn verb_label(v: Verb) -> &'static str {
+// (prev: Join with previous, the selection being its split's last part)
+fn verb_label(v: Verb, prev: bool) -> &'static str {
     match v {
         // TRANSLATORS: the Custom layout sheet's verbs beside the page's preview, on buttons of about 220 px at 44 px
         // (or two lines at 34 px): split the selected region in two, one part above the other; in two side by side;
-        // join it with the next one; take it away (the others take its room); select the region holding it.
-        Verb::Down => tr("Split down"),
-        Verb::Across => tr("Split across"),
-        Verb::Merge => tr("Merge"),
+        // join it with the next part of its split (with the previous one when it is the last); take it away (the
+        // others take its room).
+        Verb::Down => tr("Split into rows"),
+        Verb::Across => tr("Split into columns"),
+        Verb::Merge if prev => tr("Join with previous"),
+        Verb::Merge => tr("Join with next"),
         Verb::Remove => tr("Remove"),
-        Verb::Parent => tr("Parent"),
         Verb::Undo => tr("Undo"),
         Verb::Redo => tr("Redo"),
     }
+}
+// every label a verb button can show (the button sized for the widest)
+fn verb_labels() -> [&'static str; 7] {
+    [
+        verb_label(Verb::Down, false),
+        verb_label(Verb::Across, false),
+        verb_label(Verb::Merge, false),
+        verb_label(Verb::Merge, true),
+        verb_label(Verb::Remove, false),
+        verb_label(Verb::Undo, false),
+        verb_label(Verb::Redo, false),
+    ]
 }
 fn verb_name(v: Verb) -> &'static str {
     match v {
@@ -327,7 +394,6 @@ fn verb_name(v: Verb) -> &'static str {
         Verb::Across => "layout.split.across",
         Verb::Merge => "layout.merge",
         Verb::Remove => "layout.remove",
-        Verb::Parent => "layout.parent",
         Verb::Undo => "layout.undo",
         Verb::Redo => "layout.redo",
     }
@@ -335,10 +401,10 @@ fn verb_name(v: Verb) -> &'static str {
 
 fn tab_label(t: Tab) -> &'static str {
     match t {
-        // TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): the selected
-        // region's block and its settings; the region itself (its size, frame, caption); the whole page.
-        Tab::Block => c_("layout tab", "Block"),
-        Tab::Region => c_("layout tab", "Region"),
+        // TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): what the selected
+        // region holds and its settings; the region's own box (its size, frame, caption); the whole page.
+        Tab::Block => c_("layout tab", "Contents"),
+        Tab::Region => c_("layout tab", "Size"),
         Tab::Page => c_("layout tab", "Page"),
     }
 }
@@ -415,10 +481,10 @@ fn bar_layout(b: &LayoutBuild, inner: Rect) -> (Vec<(Rect, Bar)>, i32) {
 
 // The widest a verb's label is on two lines (the least a verb button can be).
 fn verb_need() -> i32 {
-    VERBS.iter().map(|&v| ui_button_two_line_w(px(VERB_H), verb_label(v), ButtonStyle::Plain)).max().unwrap_or(0).max(px(150.0))
+    verb_labels().iter().map(|&l| ui_button_two_line_w(px(VERB_H), l, ButtonStyle::Plain)).max().unwrap_or(0).max(px(150.0))
 }
 fn verb_need_one() -> i32 {
-    VERBS.iter().map(|&v| ui_button_need_w(px(VERB_H), IconKind::None, verb_label(v), ButtonStyle::Plain)).max().unwrap_or(0)
+    verb_labels().iter().map(|&l| ui_button_need_w(px(VERB_H), IconKind::None, l, ButtonStyle::Plain)).max().unwrap_or(0)
 }
 
 fn grid_rects(area: Rect, cols: i32, rows: i32, gap: i32) -> Vec<Rect> {
@@ -463,6 +529,18 @@ fn name_chip(card: Rect) -> Rect {
     Rect::new(right - w, y, w, h)
 }
 
+// The crumb's line, the tabs under it and the inspector under them, in a column.
+fn insp_column(g: &mut Geo, col: Rect) {
+    let (gap, tab_h, line) = (px(GAP), px(TAB_H), px(LINE));
+    g.crumb = Rect::new(col.x, col.y, col.w, line);
+    let ty = col.y + line + gap;
+    for (i, r) in grid_rects(Rect::new(col.x, ty, col.w, tab_h), 3, 1, gap).into_iter().enumerate() {
+        g.tabs[i] = r;
+    }
+    let iy = ty + tab_h + gap;
+    g.insp = Rect::new(col.x, iy, col.w, (col.y + col.h - iy).max(0));
+}
+
 fn geo(b: &LayoutBuild, a: &App) -> Geo {
     let card = card(a);
     let inner = ui_sheet_inner(card, true);
@@ -470,7 +548,6 @@ fn geo(b: &LayoutBuild, a: &App) -> Geo {
     let (bar, bar_h) = bar_layout(b, inner);
     let band = Rect::new(inner.x, inner.y, inner.w, (inner.h - bar_h - gap).max(0));
     let mut g = Geo { card, band, bar, name: name_chip(card), ..Default::default() };
-    let tab_h = px(TAB_H);
     let vneed = verb_need();
     if inner.w >= px(WIDE_MIN) {
         g.mode = Mode::Wide;
@@ -478,63 +555,48 @@ fn geo(b: &LayoutBuild, a: &App) -> Geo {
         // (a) the verbs in a column between the preview and the inspector
         let vw = verb_need_one().clamp(px(200.0), px(340.0)).max(vneed);
         let (aw, ah) = fit_page(b, band.w - vw - imin - 2 * gap, band.h);
-        // (b) the verbs in two rows under the preview
+        // (b) the verbs in two rows of three under the preview
         let verbs_h = 2 * px(VERB_H) + gap;
         let (mut bw, mut bh) = fit_page(b, band.w - imin - gap, band.h - verbs_h - gap);
-        let col_b = bw.max(4 * vneed + 3 * gap);
+        let col_b = bw.max(3 * vneed + 2 * gap);
         if band.w - col_b - gap < imin {
             (bw, bh) = (0, 0);
         }
         if aw as i64 * ah as i64 >= bw as i64 * bh as i64 {
             g.pv = Rect::new(band.x, band.y + (band.h - ah) / 2, aw, ah);
             let vx = band.x + aw + gap;
-            let vh = px(VERB_H).min((band.h - 6 * gap) / 7);
+            let vh = px(VERB_H).min((band.h - 5 * gap) / 6);
             for (i, r) in g.verbs.iter_mut().enumerate() {
                 *r = Rect::new(vx, band.y + i as i32 * (vh + gap), vw, vh);
             }
             let ix = vx + vw + gap;
-            let col = Rect::new(ix, band.y, band.x + band.w - ix, band.h);
-            for (i, r) in grid_rects(Rect::new(col.x, col.y, col.w, tab_h), 3, 1, gap).into_iter().enumerate() {
-                g.tabs[i] = r;
-            }
-            g.insp = Rect::new(col.x, col.y + tab_h + gap, col.w, col.h - tab_h - gap);
+            insp_column(&mut g, Rect::new(ix, band.y, band.x + band.w - ix, band.h));
         } else {
             g.pv = Rect::new(band.x + (col_b - bw) / 2, band.y, bw, bh);
             let verbs = Rect::new(band.x, band.y + bh + gap, col_b, verbs_h);
-            for (i, r) in grid_rects(verbs, 4, 2, gap).into_iter().take(7).enumerate() {
+            for (i, r) in grid_rects(verbs, 3, 2, gap).into_iter().take(6).enumerate() {
                 g.verbs[i] = r;
             }
-            let hy = verbs.y + verbs.h + 2 * gap;
-            g.hint = Rect::new(band.x + gap, hy, col_b - 2 * gap, (band.y + band.h - hy).max(0));
             let ix = band.x + col_b + gap;
-            let col = Rect::new(ix, band.y, band.x + band.w - ix, band.h);
-            for (i, r) in grid_rects(Rect::new(col.x, col.y, col.w, tab_h), 3, 1, gap).into_iter().enumerate() {
-                g.tabs[i] = r;
-            }
-            g.insp = Rect::new(col.x, col.y + tab_h + gap, col.w, col.h - tab_h - gap);
+            insp_column(&mut g, Rect::new(ix, band.y, band.x + band.w - ix, band.h));
         }
     } else {
         g.mode = Mode::Stacked;
-        // the preview at the left of the band's top 44%, the verbs in two columns beside it, the tabs and the
-        // inspector under them at the band's width
+        // the preview at the left of the band's top 44%, the verbs in two columns of three beside it, the crumb, the
+        // tabs and the inspector under them at the band's width
         let verbs_w = 2 * vneed + gap;
         let (mut pw, mut ph) = fit_page(b, band.w - verbs_w - gap, band.h * 44 / 100);
-        if ph < 4 * px(80.0) + 3 * gap {
-            ph = 4 * px(80.0) + 3 * gap;
+        if ph < 3 * px(80.0) + 2 * gap {
+            ph = 3 * px(80.0) + 2 * gap;
             pw = (ph as i64 * b.page_w.max(1) as i64 / b.page_h.max(1) as i64) as i32;
         }
         g.pv = Rect::new(band.x, band.y, pw, ph);
         let verbs = Rect::new(band.x + pw + gap, band.y, band.w - pw - gap, ph);
-        let rects = grid_rects(verbs, 2, 4, gap);
-        for (i, r) in rects.into_iter().take(7).enumerate() {
+        for (i, r) in grid_rects(verbs, 2, 3, gap).into_iter().take(6).enumerate() {
             g.verbs[i] = r;
         }
         let ty = band.y + ph + gap;
-        for (i, r) in grid_rects(Rect::new(band.x, ty, band.w, tab_h), 3, 1, gap).into_iter().enumerate() {
-            g.tabs[i] = r;
-        }
-        let iy = ty + tab_h + gap;
-        g.insp = Rect::new(band.x, iy, band.w, (band.y + band.h - iy).max(0));
+        insp_column(&mut g, Rect::new(band.x, ty, band.w, (band.y + band.h - ty).max(0)));
     }
     g
 }
@@ -646,8 +708,9 @@ enum Kind {
     Step { label: String, value: String, less: Option<Act>, more: Option<Act>, name: String },
     Switch { label: String, on: bool, act: Act, name: String },
     Field { label: String, value: String, placeholder: bool, act: Act, name: String },
-    /// a value chosen from a list that opens over the inspector (the paper): a button with a chevron, not a field
-    Picker { label: String, value: String, act: Act, name: String },
+    /// a value chosen from a list that opens over the inspector or the band (a paper, what a region holds, the
+    /// background): a button with a chevron, not a field
+    Picker { label: String, icon: IconKind, value: String, act: Act, name: String },
     Note(String),
 }
 #[derive(Clone, Debug)]
@@ -666,7 +729,7 @@ enum Look {
     Value(String),
     Switch { text: String, on: bool },
     Field { text: String, placeholder: bool },
-    Picker(String),
+    Picker(IconKind, String),
     Note(String),
 }
 #[derive(Clone, Debug)]
@@ -708,9 +771,44 @@ fn your_music() -> &'static str {
     tr("Your custom music")
 }
 
+// A text as the page prints it, its tokens filled in with vars (the preview's: a sample date when the page has none),
+// never with a token's braces (#527): the sheet's Text rows show what will print. A text that prints nothing here
+// shows its tokens' names.
+fn shown_text(doc: &LytDoc, vars: &LytVars, raw: &str) -> String {
+    if !raw.contains('{') {
+        return raw.to_string();
+    }
+    let t = lyt_expand(doc, vars, raw);
+    if t.trim().is_empty() {
+        return raw.chars().filter(|&c| c != '{' && c != '}').collect();
+    }
+    t
+}
+
+// A Tabs block's word key (index.text, year.text): which tab it names (#527).
+fn tab_word_key(key: &str) -> Option<&'static str> {
+    match key {
+        "index.text" => Some("index"),
+        "year.text" => Some("year"),
+        _ => None,
+    }
+}
+
+// The word an empty Tabs word field stands for: what the tab prints with these bindings, as the preview draws it (the
+// Year tab the year of the page's span, else of its date; without either, and the Index tab always, lyt_tab_word).
+fn tab_word_shown(doc: &LytDoc, node: u16, which: &str, vars: &LytVars) -> String {
+    if which == "year" {
+        let y = vars.get("start").and_then(civil_parse_month).map(|(y, _)| y).or_else(|| vars.date().map(|d| d.y));
+        if let Some(y) = y {
+            return y.to_string();
+        }
+    }
+    lyt_tab_word(doc, node, which)
+}
+
 // One parameter's item, generated from its definition: steppers for numbers and mm, chips for a choice, a field for
-// text and for a paper, a switch for on and off.
-fn param_item(doc: &LytDoc, node: u16, d: &'static LytParamDef, music: PaperKind) -> Item {
+// text and for a paper, a switch for on and off. (vars: the preview's, for what a text prints)
+fn param_item(doc: &LytDoc, node: u16, d: &'static LytParamDef, music: PaperKind, vars: &LytVars) -> Item {
     let v = lyt_param(doc, node, d.key);
     let label = c_("layout param", d.label).to_string();
     let name = format!("layout.param.{}", d.key);
@@ -759,8 +857,16 @@ fn param_item(doc: &LytDoc, node: u16, d: &'static LytParamDef, music: PaperKind
                 .collect();
             Kind::Chips { label: Some(label), chips }
         }
-        LytParamType::Text => Kind::Field { label, value: v.to_string(), placeholder: false, act: Act::Text(node, d.key), name },
-        LytParamType::Paper => Kind::Picker { label, value: paper_text(v, music), act: Act::Paper(node, d.key), name },
+        LytParamType::Text => {
+            // (a Tabs block's word left empty shows the word it prints, in gray: #527)
+            match tab_word_key(d.key) {
+                Some(which) if v.trim().is_empty() => {
+                    Kind::Field { label, value: tab_word_shown(doc, node, which, vars), placeholder: true, act: Act::Text(node, d.key), name }
+                }
+                _ => Kind::Field { label, value: shown_text(doc, vars, v), placeholder: false, act: Act::Text(node, d.key), name },
+            }
+        }
+        LytParamType::Paper => Kind::Picker { label, icon: IconKind::None, value: paper_text(v, music), act: Act::Paper(node, d.key), name },
         LytParamType::Switch => {
             let on = v == "1";
             Kind::Switch { label, on, act: set(if on { "0" } else { "1" }.to_string()), name }
@@ -779,9 +885,9 @@ fn block_label(bd: &LytBlockDef) -> &'static str {
 }
 
 fn graft_label() -> &'static str {
-    // TRANSLATORS: the last chip of the Custom layout sheet's block chooser: puts a preset or a saved layout into the
-    // selected region (mix and match; about 230 px at 34 px in bold beside an icon, two lines at most).
-    tr("Layout...")
+    // TRANSLATORS: the first tile of the Custom layout sheet's Holds panel: puts a preset or a saved layout into the
+    // selected region (mix and match; a tile of about 330 px at 34 px in bold beside an icon, two lines at most).
+    tr("Put a layout here...")
 }
 
 // A node whose word this build does not know (made by a newer Grimoire): kept and drawn as its fallback, never edited.
@@ -789,36 +895,108 @@ fn is_newer_block(n: &LytNode) -> bool {
     !n.is_container() && lyt_block(&n.word).is_none()
 }
 
+// The name of a background's pattern (Plain for none).
+fn back_label(p: Option<LytPattern>) -> String {
+    match p {
+        // TRANSLATORS: the backgrounds of a Custom layout's page (tiles of the background chooser, 192 px at 31 px,
+        // and the Background row's value): none (white), then the papers by their names, then three ornamental
+        // patterns: four-lobed tracery, a wall of stone blocks, small rose windows.
+        None => c_("background", "Plain").to_string(),
+        Some(LytPattern::Paper(k)) => paper_label(k).to_string(),
+        Some(LytPattern::Motif(LytMotif::Quatrefoil)) => c_("background", "Quatrefoils").to_string(),
+        Some(LytPattern::Motif(LytMotif::Stonework)) => c_("background", "Stonework").to_string(),
+        Some(LytPattern::Motif(LytMotif::Rosette)) => c_("background", "Rosettes").to_string(),
+    }
+}
+
+// A container's Holds value: "Rows (3)", "Columns (2)", "Repeated (7)".
+fn container_text(doc: &LytDoc, n: &LytNode) -> String {
+    // TRANSLATORS: what a Custom layout region split in parts holds, in the Holds row of the sheet's Contents tab
+    // (about 400 px at 34 px in bold): parts one above the other, side by side, or one part repeated; %d counts them.
+    match n.word.as_str() {
+        "down" => cformat!(c_("layout holds", "Rows (%d)"), n.kids.len() as i32),
+        "across" => cformat!(c_("layout holds", "Columns (%d)"), n.kids.len() as i32),
+        _ => cformat!(c_("layout holds", "Repeated (%d)"), lyt_param(doc, n.id, "count").parse::<i32>().unwrap_or(1)),
+    }
+}
+
+// A block's parameters in the order its rows show: a word field (key.text) right under its switch (key), so the Tabs
+// block reads Index tab, its word, Year tab, its word (#527).
+fn params_in_order(params: &'static [LytParamDef]) -> Vec<&'static LytParamDef> {
+    let word_of = |d: &LytParamDef| d.key.strip_suffix(".text").filter(|k| params.iter().any(|s| s.key == *k)).is_some();
+    let mut out = Vec::new();
+    for d in params {
+        if word_of(d) {
+            continue;
+        }
+        out.push(d);
+        if let Some(t) = params.iter().find(|t| t.key.strip_suffix(".text") == Some(d.key)) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+fn hint_text() -> &'static str {
+    // TRANSLATORS: the last line of the Custom layout sheet's Contents tab, on every screen (one line of about 700 px
+    // at 34 px, or two): the pen gesture on the page's preview. A region is one part of the page.
+    tr("Draw a line across a region with the pen to split it.")
+}
+
 fn block_items(b: &LayoutBuild) -> Vec<Item> {
     let doc = &b.doc;
     let Some(n) = doc.node(b.sel) else { return vec![] };
     if is_newer_block(n) {
-        // TRANSLATORS: the Custom layout sheet's Block tab for a region a newer Grimoire made, which this one keeps as
-        // it is (one line of about 700 px at 34 px, or two).
+        // TRANSLATORS: the Custom layout sheet's Contents tab for a region a newer Grimoire made, which this one keeps
+        // as it is (one line of about 700 px at 34 px, or two).
         return vec![Item { key: None, kind: Kind::Note(tr("Newer block").to_string()) }];
     }
-    let mut chips: Vec<Chip> = blocks_in_order()
-        .into_iter()
-        .map(|bd| Chip {
-            icon: bd.icon,
-            text: block_label(bd).to_string(),
-            on: n.word == bd.word,
-            act: Act::Block(bd.word),
-            name: format!("layout.block.{}", bd.word),
-        })
-        .collect();
-    chips.push(Chip { icon: IconKind::FolderOpen, text: graft_label().to_string(), on: false, act: Act::Graft, name: "layout.graft".to_string() });
-    let mut out = vec![Item { key: None, kind: Kind::Chips { label: None, chips } }];
+    // TRANSLATORS: the first row of the Custom layout sheet's Contents tab: what the selected region holds (a paper, a
+    // heading, a checklist...); a tap opens the list to choose from (about 420 px at 34 px).
+    let holds = c_("layout param", "Holds").to_string();
+    let v = preview_vars(b);
+    // (a centered page's own frame holds its center and margins: what it is is the Page tab's to change, #527)
+    if lyt_frame_of(doc).is_some_and(|f| b.sel == f.root || b.sel == f.middle) {
+        // TRANSLATORS: the value of the Holds row of the Custom layout sheet's Contents tab for a centered page itself
+        // (its center and margins; a tap goes to the Page tab, where Layout area is; about 420 px at 34 px).
+        let value = c_("layout holds", "Centered layout").to_string();
+        return vec![Item { key: None, kind: Kind::Picker { label: holds, icon: IconKind::None, value, act: Act::PageTab, name: "layout.holds".to_string() } }];
+    }
+    if n.is_container() {
+        let mut out = vec![Item {
+            key: None,
+            kind: Kind::Picker { label: holds, icon: IconKind::None, value: container_text(doc, n), act: Act::Holds, name: "layout.holds".to_string() },
+        }];
+        let extra: &'static [LytParamDef] = if n.axis().is_some() { lyt_split_params() } else { lyt_repeat_params() };
+        for d in extra {
+            out.push(param_item(doc, b.sel, d, b.music, &v));
+        }
+        return out;
+    }
+    let Some(bd) = lyt_block(&n.word) else { return vec![] };
+    let mut out = vec![Item {
+        key: None,
+        kind: Kind::Picker { label: holds, icon: bd.icon, value: block_label(bd).to_string(), act: Act::Holds, name: "layout.holds".to_string() },
+    }];
+    if bd.word == "blank" {
+        let note = match lyt_back(doc) {
+            // TRANSLATORS: under the Holds row of a Custom layout region that shows the page's background (one line
+            // of about 700 px at 34 px, or two); %s is the background's name (Dot grid, Quatrefoils...).
+            Some(bk) => cformat!(tr("Shows the page's background: %s."), back_label(Some(bk.pattern)).as_str()),
+            // TRANSLATORS: the same, for a page with no background (one line of about 700 px at 34 px, or two).
+            None => tr("Plain white. Choose a background in the Page tab.").to_string(),
+        };
+        out.push(Item { key: None, kind: Kind::Note(note) });
+    }
     if b.geom.cramped.contains(&b.sel) {
-        // TRANSLATORS: the Custom layout sheet's Block tab when the selected region is smaller than its block needs to
-        // be comfortable to write in (one line of about 700 px at 34 px, or two).
+        // TRANSLATORS: the Custom layout sheet's Contents tab when the selected region is smaller than its block needs
+        // to be comfortable to write in (one line of about 700 px at 34 px, or two).
         out.push(Item { key: None, kind: Kind::Note(tr("Too small to write in").to_string()) });
     }
-    if let Some(bd) = lyt_block(&n.word) {
-        for d in bd.params {
-            out.push(param_item(doc, b.sel, d, b.music));
-        }
+    for d in params_in_order(bd.params) {
+        out.push(param_item(doc, b.sel, d, b.music, &v));
     }
+    out.push(Item { key: None, kind: Kind::Note(hint_text().to_string()) });
     out
 }
 
@@ -844,8 +1022,38 @@ fn share_shown(w: u32, top: u32) -> u32 {
     }
 }
 
+// A centered page's size as the sheet names it (lyt_frame_size_name's word).
+fn center_size_label(word: &str) -> String {
+    match word {
+        "90%" => cformat!(c_("layout size", "%d%%"), 90),
+        "80%" => cformat!(c_("layout size", "%d%%"), 80),
+        "70%" => cformat!(c_("layout size", "%d%%"), 70),
+        "square" => c_("layout choice", "Square").to_string(),
+        // TRANSLATORS: a centered Custom layout's center shaped wider than tall, and one sized by hand (chips of the
+        // Page tab, about 280 px at 34 px; also after "Center: " in the Size tab).
+        "landscape" => c_("layout size", "Landscape").to_string(),
+        _ => c_("layout size", "Custom").to_string(),
+    }
+}
+
+// Whether node is one of a centered page's skeleton regions (its center, a margin, its middle row or its root).
+fn in_skeleton(doc: &LytDoc, node: u16) -> bool {
+    lyt_frame_of(doc).is_some_and(|f| [f.root, f.middle, f.center, f.top, f.bottom, f.left, f.right].contains(&node))
+}
+
 fn size_items(b: &LayoutBuild) -> Vec<Item> {
     let doc = &b.doc;
+    if in_skeleton(doc, b.sel) && lyt_parent(doc, b.sel).is_some() {
+        // (the skeleton is sized as a set, in the Page tab: this row goes there)
+        let word = lyt_frame_size_name(doc, b.page_w, b.page_h, b.dpi);
+        // TRANSLATORS: the Size row of a centered Custom layout's center and margins, which the Page tab sizes
+        // together (a button of about 420 px at 34 px in bold); %s is 80%, Square, Custom...
+        let value = cformat!(tr("Center: %s"), center_size_label(word).as_str());
+        return vec![Item {
+            key: None,
+            kind: Kind::Picker { label: c_("layout param", "Size").to_string(), icon: IconKind::None, value, act: Act::PageTab, name: "layout.size.center".to_string() },
+        }];
+    }
     let Some((p, i)) = lyt_parent(doc, b.sel) else { return vec![] };
     let Some(pn) = doc.node(p) else { return vec![] };
     if pn.axis().is_none() {
@@ -853,9 +1061,10 @@ fn size_items(b: &LayoutBuild) -> Vec<Item> {
     }
     let s = pn.sizes.get(i).copied().unwrap_or(LytSize::Auto);
     let fixed = matches!(s, LytSize::Mm(_));
-    // TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Region tab (chips, about
-    // 280 px at 34 px): a share of its split (1 to 9, against its neighbours' shares), or fixed in mm.
-    let share = c_("layout size", "Share");
+    // TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Size tab (chips, about 280 px
+    // at 34 px): a number of parts of its split, shared with its neighbours' parts as the page grows or shrinks; or
+    // fixed in mm.
+    let share = c_("layout size", "Flexible");
     let fixed_l = c_("layout size", "Fixed");
     let chips = vec![
         Chip { icon: IconKind::None, text: share.to_string(), on: !fixed, act: Act::SizeKind(false), name: "layout.size.share".to_string() },
@@ -868,7 +1077,9 @@ fn size_items(b: &LayoutBuild) -> Vec<Item> {
             let sizes: Vec<LytSize> = if pn.sizes.len() == pn.kids.len() { pn.sizes.clone() } else { vec![LytSize::Auto; pn.kids.len()] };
             let (w, top) = share_scale(&sizes);
             let shown = share_shown(w[i], top);
-            (shown.to_string(), shown > 1, shown < 9)
+            // TRANSLATORS: a Flexible region's size between its - and + (about 190 px at 34 px in bold): how many
+            // parts of its split it takes.
+            (cformat!(ng_("%d part", "%d parts", shown as i64), shown as i32), shown > 1, shown < 9)
         }
     };
     out.push(Item {
@@ -886,20 +1097,13 @@ fn size_items(b: &LayoutBuild) -> Vec<Item> {
 
 fn region_items(b: &LayoutBuild) -> Vec<Item> {
     let doc = &b.doc;
-    let Some(n) = doc.node(b.sel) else { return vec![] };
+    if doc.node(b.sel).is_none() {
+        return vec![];
+    }
+    let v = preview_vars(b);
     let mut out = size_items(b);
     for d in lyt_node_params() {
-        out.push(param_item(doc, b.sel, d, b.music));
-    }
-    let extra: &'static [LytParamDef] = if n.axis().is_some() {
-        lyt_split_params()
-    } else if n.is_repeat() {
-        lyt_repeat_params()
-    } else {
-        &[]
-    };
-    for d in extra {
-        out.push(param_item(doc, b.sel, d, b.music));
+        out.push(param_item(doc, b.sel, d, b.music, &v));
     }
     out
 }
@@ -908,11 +1112,18 @@ fn head_hmm(doc: &LytDoc, key: &str, def: u32) -> u32 {
     doc.head(key).and_then(|v| v.parse::<u32>().ok()).filter(|&v| v <= 10_000).unwrap_or(def)
 }
 
-// Whether a text of the layout asks for a date (a heading's {date}, a caption's {weekday}...) or a repeat counts
-// days, weeks or months: only then does Date this page mean anything.
+// Whether a text of the layout asks for a date (a heading's {date}, a caption's {weekday}...), a repeat counts days,
+// weeks or months, or a block draws from the page's date (a month's calendar, a tracker's days, a Tabs block's active
+// month and Year tab, a heading's arrows and link, #527): only then does Date this page mean anything.
 fn has_dates(doc: &LytDoc) -> bool {
     doc.nodes.iter().any(|n| {
         if n.is_repeat() && lyt_param(doc, n.id, "each") != "none" {
+            return true;
+        }
+        let word = lyt_block_of(n).map_or("", |d| d.word);
+        if matches!(word, "month" | "tracker" | "tabs")
+            || (word == "heading" && (lyt_param(doc, n.id, "arrows") == "1" || lyt_param(doc, n.id, "link") != "none"))
+        {
             return true;
         }
         let own: &'static [LytParamDef] = match lyt_block(&n.word) {
@@ -940,10 +1151,176 @@ fn text_has_date(t: &str) -> bool {
     false
 }
 
+// A centered page's margins as written (top, bottom, left, right), whole mm in hundredths, from the solved page.
+fn margins_hmm(b: &LayoutBuild, f: &LytFrame) -> (u32, u32, u32, u32) {
+    let len = |id: u16, across: bool| {
+        first_box(&b.geom, id).map_or(0, |bx| {
+            let px_ = if across { bx.rect.w } else { bx.rect.h };
+            ((px_hmm(px_ as i64, b.dpi) + 50) / 100 * 100).clamp(0, LYT_SIZE_MM_MAX as i64) as u32
+        })
+    };
+    (len(f.top, false), len(f.bottom, false), len(f.left, true), len(f.right, true))
+}
+
+// A background pattern's own spacing, hundredths of a mm (what Auto draws: layoutdraw.rs ruling and motif).
+fn back_own(p: LytPattern) -> u32 {
+    match p {
+        LytPattern::Motif(LytMotif::Stonework) => 800,
+        LytPattern::Motif(_) => 1000,
+        LytPattern::Paper(k) => match k {
+            PAPER_NARROW_NM => 550,
+            PAPER_MEDIUM_NM => 710,
+            PAPER_WIDE_NM => 900,
+            PAPER_SEYES => 800,
+            _ => 500,
+        },
+    }
+}
+
+// Whether some region of the layout shows the page's background (a Background leaf; a centered page's margins are).
+fn shows_back(doc: &LytDoc) -> bool {
+    lyt_leaves(doc).iter().any(|&l| doc.node(l).is_some_and(|n| n.word == "blank"))
+}
+
+// A date in the layout's own words (its baked names): fmt is a text of tokens.
+fn date_text(doc: &LytDoc, d: CivilDate, fmt: &str) -> String {
+    lyt_expand(doc, &lyt_vars_dated(&LytVars::default(), d), fmt)
+}
+
+// The Page tab's rows for a centered page (#527): its size, its margins (in pairs while Keep centered is on), Keep
+// centered and the center's frame.
+fn center_items(b: &LayoutBuild, f: &LytFrame, out: &mut Vec<Item>) {
+    let doc = &b.doc;
+    let cur = lyt_frame_size_name(doc, b.page_w, b.page_h, b.dpi);
+    let chips = [("90", "90%"), ("80", "80%"), ("70", "70%"), ("square", "square"), ("landscape", "landscape")]
+        .iter()
+        .map(|&(v, w)| Chip { icon: IconKind::None, text: center_size_label(w), on: cur == w, act: Act::CenterSize(v), name: format!("layout.center.size.{v}") })
+        .collect();
+    out.push(Item { key: None, kind: Kind::Chips { label: Some(c_("layout param", "Size").to_string()), chips } });
+    let (t, bo, wl, wr) = margins_hmm(b, f);
+    // (left and right as the page draws them: a mirrored page draws its written left at the right)
+    let (l, r) = if doc.head("mirror") == Some("1") { (wr, wl) } else { (wl, wr) };
+    let step = |label: &str, v: u32, side: &'static str| Item {
+        key: None,
+        kind: Kind::Step {
+            label: label.to_string(),
+            value: mm_text(v),
+            less: (v > 0).then_some(Act::CenterStep(side, -1)),
+            more: (v < MARGIN_MAX).then_some(Act::CenterStep(side, 1)),
+            name: format!("layout.center.{side}"),
+        },
+    };
+    if b.keep {
+        // TRANSLATORS: a centered Custom layout's margins beside their - and + in the Page tab (one line of about 420
+        // px at 34 px each): the top and bottom ones together, the two sides together; or each alone (Top, Bottom,
+        // Left, Right) while Keep centered is off.
+        out.push(step(c_("layout margin", "Top and bottom"), t, "tb"));
+        out.push(step(c_("layout margin", "Sides"), l, "sides"));
+    } else {
+        out.push(step(c_("layout margin", "Top"), t, "top"));
+        out.push(step(c_("layout margin", "Bottom"), bo, "bottom"));
+        out.push(step(c_("layout margin", "Left"), l, "left"));
+        out.push(step(c_("layout margin", "Right"), r, "right"));
+    }
+    // TRANSLATORS: a switch of the Custom layout sheet's Page tab (about 600 px at 34 px): a centered layout's
+    // opposite margins move together, so it stays in the middle of the page.
+    out.push(Item { key: None, kind: Kind::Switch { label: tr("Keep centered").to_string(), on: b.keep, act: Act::Keep, name: "layout.center.keep".to_string() } });
+    if let Some(d) = doc.node(f.center).and_then(|n| lyt_param_def(&n.word, "frame")) {
+        let mut it = param_item(doc, f.center, d, b.music, &LytVars::default());
+        if let Kind::Chips { chips, .. } = &mut it.kind {
+            for ch in chips.iter_mut() {
+                ch.name = ch.name.replacen("layout.param.", "layout.center.", 1);
+            }
+        }
+        it.key = None;
+        out.push(it);
+    }
+}
+
+// The Page tab's rows for the page's background (#527): the pattern (a picker opening the chooser), its spacing and
+// line weight where it takes them, the space kept clear around the regions, and a note when nothing shows it.
+fn back_items(b: &LayoutBuild, out: &mut Vec<Item>) {
+    let doc = &b.doc;
+    let bk = lyt_back(doc);
+    out.push(Item {
+        key: Some("back"),
+        kind: Kind::Picker {
+            // TRANSLATORS: the Custom layout sheet's Page tab: the pattern behind the page's Background regions and
+            // around a centered layout (a picker's label, about 420 px at 34 px).
+            label: c_("layout param", "Background").to_string(),
+            icon: IconKind::None,
+            value: back_label(bk.map(|x| x.pattern)),
+            act: Act::BackOpen,
+            name: "layout.param.back".to_string(),
+        },
+    });
+    let Some(bk) = bk else { return };
+    if let Some((lo, hi)) = lyt_back_pitch_range(bk.pattern) {
+        let cur = if bk.pitch == 0 { back_own(bk.pattern) } else { bk.pitch };
+        out.push(Item {
+            key: None,
+            kind: Kind::Step {
+                label: c_("layout param", "Spacing").to_string(),
+                value: if bk.pitch == 0 { auto_text().to_string() } else { mm_text(bk.pitch) },
+                less: (cur > lo).then_some(Act::BackPitch(-1)),
+                more: (cur < hi).then_some(Act::BackPitch(1)),
+                name: "layout.param.back.pitch".to_string(),
+            },
+        });
+        let chips = [
+            // TRANSLATORS: the lightest weight of a Custom layout page's background lines (a chip beside Normal and
+            // Strong, about 280 px at 34 px).
+            (0u8, "light", c_("layout choice", "Light")),
+            (1, "normal", c_("layout choice", "Normal")),
+            (2, "strong", c_("layout choice", "Strong")),
+        ]
+        .iter()
+        .map(|&(w, v, t)| Chip { icon: IconKind::None, text: t.to_string(), on: bk.weight == w, act: Act::BackWeight(w), name: format!("layout.param.back.weight.{v}") })
+        .collect();
+        out.push(Item { key: None, kind: Kind::Chips { label: Some(c_("layout param", "Line weight").to_string()), chips } });
+    }
+    out.push(Item {
+        key: None,
+        kind: Kind::Step {
+            // TRANSLATORS: the Custom layout sheet's Page tab: how far a page's background keeps away from the regions
+            // drawn over it (beside its - and +, one line of about 420 px at 34 px).
+            label: tr("Space around regions").to_string(),
+            value: mm_text(bk.clear),
+            less: (bk.clear > 0).then_some(Act::BackClear(-1)),
+            more: (bk.clear < 1000).then_some(Act::BackClear(1)),
+            name: "layout.param.back.clear".to_string(),
+        },
+    });
+    if !shows_back(doc) {
+        // TRANSLATORS: under a Custom layout's Background rows when no region of the page shows it yet (one line of
+        // about 700 px at 34 px, or two).
+        out.push(Item { key: None, kind: Kind::Note(tr("Shows in Background regions and around a centered layout.").to_string()) });
+    }
+}
+
 fn page_items(b: &LayoutBuild) -> Vec<Item> {
     let doc = &b.doc;
+    let frame = lyt_frame_of(doc);
+    let area = vec![
+        Chip {
+            icon: IconKind::None,
+            // TRANSLATORS: where a Custom layout's regions go (chips beside "Layout area" in the Page tab, about 280 px
+            // at 34 px): the whole page, or a box in its middle with a margin all round.
+            text: c_("layout area", "Whole page").to_string(),
+            on: frame.is_none(),
+            act: Act::Area(false),
+            name: "layout.param.area.whole".to_string(),
+        },
+        Chip { icon: IconKind::None, text: c_("layout area", "Centered").to_string(), on: frame.is_some(), act: Act::Area(true), name: "layout.param.area.centered".to_string() },
+    ];
+    // TRANSLATORS: the first row of the Custom layout sheet's Page tab (about 420 px at 34 px).
+    let mut out = vec![Item { key: Some("area"), kind: Kind::Chips { label: Some(c_("layout param", "Layout area").to_string()), chips: area } }];
+    if let Some(f) = frame {
+        center_items(b, &f, &mut out);
+    }
+    back_items(b, &mut out);
     let name = doc.name();
-    let mut out = vec![Item {
+    out.push(Item {
         key: Some("name"),
         kind: Kind::Field {
             label: tr("Name").to_string(),
@@ -952,23 +1329,25 @@ fn page_items(b: &LayoutBuild) -> Vec<Item> {
             act: Act::Name,
             name: "layout.param.name".to_string(),
         },
-    }];
+    });
     let side = head_hmm(doc, "side", 500);
     let top = head_hmm(doc, "top", 1200);
     // TRANSLATORS: the Custom layout sheet's Page tab, beside their - and + (one line of about 420 px at 34 px each):
-    // the room at the page's sides and bottom; the room kept clear at its top (under the status bar).
+    // the room at the page's sides and bottom; the room kept clear at its top, under the status bar.
     let margins = tr("Margins");
-    let band = tr("Top band");
-    out.push(Item {
-        key: Some("side"),
-        kind: Kind::Step {
-            label: margins.to_string(),
-            value: mm_text(side),
-            less: (side > 0).then_some(Act::HeadStep("side", -100)),
-            more: (side < 3000).then_some(Act::HeadStep("side", 100)),
-            name: "layout.param.margins".to_string(),
-        },
-    });
+    let band = tr("Space for the status bar");
+    if frame.is_none() {
+        out.push(Item {
+            key: Some("side"),
+            kind: Kind::Step {
+                label: margins.to_string(),
+                value: mm_text(side),
+                less: (side > 0).then_some(Act::HeadStep("side", -100)),
+                more: (side < 3000).then_some(Act::HeadStep("side", 100)),
+                name: "layout.param.margins".to_string(),
+            },
+        });
+    }
     out.push(Item {
         key: Some("top"),
         kind: Kind::Step {
@@ -1009,8 +1388,9 @@ fn page_items(b: &LayoutBuild) -> Vec<Item> {
     .collect();
     // TRANSLATORS: the Custom layout sheet's Page tab, beside the chips Monday and Sunday (about 420 px at 34 px).
     out.push(Item { key: Some("weekstart"), kind: Kind::Chips { label: Some(tr("Week starts on").to_string()), chips } });
-    // (a page that has a date already, a planner's day, week or month, keeps it: no choice shown)
-    if has_dates(doc) && b.page_vars.get("date").is_none() {
+    // (a planner's dated page keeps its date: no choice shown; any other page that prints a date gets one, #527)
+    if has_dates(doc) && !b.planner_page {
+        let today = calendar_today();
         let chips = vec![
             Chip {
                 icon: IconKind::None,
@@ -1024,14 +1404,39 @@ fn page_items(b: &LayoutBuild) -> Vec<Item> {
                 // TRANSLATORS: the date the Custom layout's page is given: today's (a chip beside "Date this page",
                 // about 280 px at 34 px).
                 text: tr("Today").to_string(),
-                on: b.date.is_some(),
+                on: b.date == Some(today) && !b.date_pick,
                 act: Act::Today(true),
                 name: "layout.param.date.today".to_string(),
             },
+            Chip {
+                icon: IconKind::None,
+                // TRANSLATORS: the third chip beside "Date this page": another day, chosen with the day and month
+                // steppers under it (about 280 px at 34 px).
+                text: tr("Pick a date").to_string(),
+                on: b.date_pick,
+                act: Act::DatePick,
+                name: "layout.param.date.pick".to_string(),
+            },
         ];
-        // TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none
-        // or today's (about 420 px at 34 px).
+        // TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none,
+        // today's or another day's (about 420 px at 34 px).
         out.push(Item { key: Some("date"), kind: Kind::Chips { label: Some(tr("Date this page").to_string()), chips } });
+        if let (true, Some(d)) = (b.date_pick, b.date) {
+            for (month, label, fmt, name) in
+                [(false, c_("layout token", "Day"), "{wd} {d}", "layout.date.day"), (true, c_("layout token", "Month"), "{mon} {year}", "layout.date.month")]
+            {
+                out.push(Item {
+                    key: None,
+                    kind: Kind::Step {
+                        label: label.to_string(),
+                        value: date_text(doc, d, fmt),
+                        less: Some(Act::DateStep(month, -1)),
+                        more: Some(Act::DateStep(month, 1)),
+                        name: name.to_string(),
+                    },
+                });
+            }
+        }
     }
     out
 }
@@ -1090,7 +1495,9 @@ fn item_lines(it: &Item, w: i32) -> Vec<Line> {
             out
         }
         Kind::Step { label, value, less, more, name } => {
-            let (sw, vw) = (px(STEP_W), value_w());
+            // (a value longer than a number, a date's "Mon 14", gets the room it needs)
+            let sw = px(STEP_W);
+            let vw = value_w().max(font_measure(FontFace::Bold, ui_small_size(), value) + px(16.0)).min((w - 2 * sw - 2 * cg).max(value_w()));
             let stepper = 2 * sw + vw + 2 * cg;
             let x0 = w - stepper;
             let controls = vec![
@@ -1123,9 +1530,9 @@ fn item_lines(it: &Item, w: i32) -> Vec<Line> {
             }
             vec![vec![cell(0, w, Look::Label(label.clone()), None, String::new())], vec![cell(0, w, field, Some(act.clone()), name.clone())]]
         }
-        Kind::Picker { label, value, act, name } => {
+        Kind::Picker { label, icon, value, act, name } => {
             let lw = label_need(label);
-            let pick = Look::Picker(value.clone());
+            let pick = Look::Picker(*icon, value.clone());
             if lw <= w / 2 && lw + lg + px(FIELD_MIN) <= w {
                 return vec![vec![
                     cell(0, lw, Look::Label(label.clone()), None, String::new()),
@@ -1175,8 +1582,14 @@ fn vars(b: &LayoutBuild) -> LytVars {
     v
 }
 
+// What the sheet draws with: the page's bindings, and a sample date (today) when the page gets none, so a date
+// placeholder shows what it will print (#527; the page itself prints nothing for it).
+fn preview_vars(b: &LayoutBuild) -> LytVars {
+    lyt_vars_dated(&vars(b), calendar_today())
+}
+
 fn resolve(b: &mut LayoutBuild) {
-    b.geom = lyt_solve(&b.doc, &vars(b), b.page_w, b.page_h, b.dpi);
+    b.geom = lyt_solve(&b.doc, &preview_vars(b), b.page_w, b.page_h, b.dpi);
     if b.doc.node(b.sel).is_none() {
         b.sel = lyt_leaves(&b.doc).first().copied().unwrap_or(b.doc.root);
     }
@@ -1224,9 +1637,20 @@ fn select(b: &mut LayoutBuild, node: u16) {
     if b.sel != node {
         b.sel = node;
         b.insp_page = 0;
-        if b.sub == Sub::Paper {
+        if matches!(b.sub, Sub::Paper | Sub::Block) {
             b.sub = Sub::None;
         }
+    }
+}
+
+// Keep centered as it opens: on unless the page is centered with margins that differ side to side.
+fn keep_of(b: &LayoutBuild) -> bool {
+    match lyt_frame_of(&b.doc) {
+        Some(f) => {
+            let (t, bo, l, r) = margins_hmm(b, &f);
+            t.abs_diff(bo) <= 100 && l.abs_diff(r) <= 100
+        }
+        None => true,
     }
 }
 
@@ -1238,8 +1662,16 @@ fn default_doc() -> LytDoc {
 /// asks "This page" or "All %d pages with this layout"
 pub fn layoutbuild_open(b: &mut LayoutBuild, a: &mut App, start: Option<LytDoc>, page_w: i32, page_h: i32, new_notebook: bool, others: i32) {
     let mut resumed = false;
+    // (opened on a layout, or on the page's own paper, #527: the unsaved draft and the last layout used are tiles of
+    // Start from..., never a silent start)
+    let (mut draft, mut last) = (None, None);
     let doc = match start {
-        Some(d) => d,
+        Some(d) => {
+            let key = lyt_key(&d);
+            draft = lyt_draft_get().filter(|x| lyt_key(x) != key && !lyt_newer(x));
+            last = lyt_last_get().filter(|x| lyt_key(x) != key && !lyt_newer(x) && draft.as_ref().is_none_or(|y| lyt_key(y) != lyt_key(x)));
+            d
+        }
         None => match lyt_draft_get() {
             Some(d) => {
                 resumed = true;
@@ -1256,13 +1688,20 @@ pub fn layoutbuild_open(b: &mut LayoutBuild, a: &mut App, start: Option<LytDoc>,
         dpi: if a.dpi > 0.0 { a.dpi } else { 300.0 },
         others: others.max(0),
         music: a.settings.music_layout,
+        draft,
+        last,
+        sub_center: true,
         ..Default::default()
     };
     b.newer = lyt_newer(&doc);
     b.doc = if !b.newer && lyt_check(&doc).is_err() { default_doc() } else { doc };
     b.changed = resumed;
+    // (#527: every page made from a custom layout has its own date, the day it was made: Use layout dates the page
+    // today unless it has a date already, layoutbuild_page_vars, or the owner chose None)
+    b.date = Some(calendar_today());
     b.sel = lyt_leaves(&b.doc).first().copied().unwrap_or(b.doc.root);
     resolve(b);
+    b.keep = keep_of(b);
     let g = geo(b, a);
     b.rect = g.card;
     b.pv = g.pv;
@@ -1270,12 +1709,26 @@ pub fn layoutbuild_open(b: &mut LayoutBuild, a: &mut App, start: Option<LytDoc>,
 }
 
 /// The bindings of the page the builder was opened on (after layoutbuild_open; the editor's): the preview and the
-/// solve draw the page's own date, tabs and arrows with them, and Use layout with Date this page gives them back with
-/// the date added, never in their place.
+/// solve draw the page's own date, tabs and arrows with them, and Use layout gives them back with the date chosen,
+/// never in their place. A planner's dated page (one with a unit) keeps its date and offers no choice; any other page
+/// with a date of its own opens on it (#527: Date this page then changes it, or None takes it away). A planner's
+/// undated page (its Index, Year or Notes: a unit, no date) opens on None, as before #527: the planner dates its own
+/// pages, and today's date would print the wrong year on a planner of another year.
 pub fn layoutbuild_page_vars(b: &mut LayoutBuild, v: LytVars) {
     b.page_vars = v;
-    if b.page_vars.get("date").is_some() {
+    let planner = b.page_vars.get("unit").is_some();
+    b.planner_page = planner && b.page_vars.get("date").is_some();
+    b.page_dated = false;
+    if planner && !b.planner_page {
         b.date = None;
+        b.date_pick = false;
+    } else if b.planner_page {
+        b.date = None;
+    } else if let Some(d) = b.page_vars.date() {
+        b.page_vars.pairs.retain(|(k, _)| k != "date");
+        b.page_dated = true;
+        b.date = Some(d);
+        b.date_pick = d != calendar_today();
     }
     b.pv_key = (0, 0, 0);
     resolve(b);
@@ -1326,7 +1779,7 @@ fn snap_page(b: &LayoutBuild) -> i64 {
 }
 
 fn preview_key(b: &LayoutBuild) -> (u64, i32, i32) {
-    let d = b.date.map_or(0, |d| (d.y as u64) << 16 | (d.m as u64) << 8 | d.d as u64);
+    let d = preview_vars(b).date().map_or(0, |d| (d.y as u64) << 16 | (d.m as u64) << 8 | d.d as u64);
     (lyt_key(&b.doc) ^ d.rotate_left(40), b.pv.w, b.pv.h)
 }
 
@@ -1339,16 +1792,53 @@ fn ensure_preview(b: &mut LayoutBuild) {
     if b.pv.w <= 0 || b.pv.h <= 0 || canvas_init(&mut b.pv_canvas, b.pv.w, b.pv.h) != 0 {
         return;
     }
-    let v = vars(b);
+    let v = preview_vars(b);
     if !lyt_preview(&b.doc, &v, b.page_w, b.page_h, b.dpi, &mut b.pv_canvas) {
         canvas_fill(&mut b.pv_canvas, Rect::new(0, 0, b.pv.w, b.pv.h), 255);
     }
     b.pv_key = key;
 }
 
-// The preview and its overlay: every region's edge a dashed gray guide, the cramped ones with a hatched corner, the
-// selection a heavy black frame with corner ticks (on every cell of a repeat), a divider being dragged, the cut the
-// pen is drawing.
+// The dividers that touch box r (page px): those lying along one of its edges over part of it, with the middle of
+// that part (page px) where a handle goes.
+fn touching(g: &LytGeom, r: Rect) -> Vec<(usize, i32)> {
+    let mut out = Vec::new();
+    for (i, dv) in g.dividers.iter().enumerate() {
+        let (edge0, edge1, span0, span1) = if dv.axis == LytAxis::Down { (r.y, r.y + r.h, r.x, r.x + r.w) } else { (r.x, r.x + r.w, r.y, r.y + r.h) };
+        let on_edge = (dv.at - edge0).abs() <= 2 || (dv.at - edge1).abs() <= 2;
+        let (a, z) = (dv.from.max(span0), dv.to.min(span1));
+        if on_edge && z - a > 2 {
+            out.push((i, (a + z) / 2));
+        }
+    }
+    out
+}
+
+// A white chip with a line of small text in it, at the middle of r's top (inside clip): the drag's readout, the empty
+// layout's note. Left out where it does not fit in `lines` lines.
+fn overlay_note(c: &mut Canvas, r: Rect, text: &str, lines: i32) {
+    let size = ui_small_size();
+    let pad = px(16.0);
+    let w = (font_measure(FontFace::Bold, size, text) + 2 * pad).min(r.w - 2 * px(8.0));
+    if w <= 2 * pad {
+        return;
+    }
+    let n = font_wrap_lines(FontFace::Bold, size, text, w - 2 * pad, None);
+    let lh = font_ascent(FontFace::Bold, size) + font_descent(FontFace::Bold, size);
+    let h = n * lh + 2 * px(10.0);
+    if !(1..=lines).contains(&n) || h > r.h {
+        return;
+    }
+    let cr = Rect::new(r.x + (r.w - w) / 2, r.y, w, h);
+    ui_frame(c, cr, ui_card_radius(), 255, true, 0);
+    ui_frame(c, cr, ui_card_radius(), 0, false, px(3.0));
+    ui_text(c, FontFace::Bold, size, size, rect_inflate(cr, -pad.min(px(10.0))), text, n, true, 0);
+}
+
+// The preview and its overlay: every region's edge a dashed gray guide and every divider a solid gray line, the
+// cramped regions with a hatched corner, the selection a heavy black frame with corner ticks (on every cell of a
+// repeat) and a handle on each divider that touches it, a divider being dragged with its two sides in mm, the cut the
+// pen is drawing, and on a layout of one region a line saying how to begin.
 fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
     ensure_preview(b);
     let c = &mut a.screen;
@@ -1363,11 +1853,20 @@ fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
     }
     let saved = c.clip;
     canvas_set_clip(c, rect_intersect(pv, saved));
-    let dragging = if let Gesture::Drag(d) = &b.gesture { Some(lyt_solve(&d.work, &vars(b), b.page_w, b.page_h, b.dpi)) } else { None };
+    let dragging = if let Gesture::Drag(d) = &b.gesture { Some(lyt_solve(&d.work, &preview_vars(b), b.page_w, b.page_h, b.dpi)) } else { None };
     let g = dragging.as_ref().unwrap_or(&b.geom);
     let t = px(2.0).max(1);
     for bx in &g.boxes {
         dash_outline(c, to_screen(b, bx.rect), t, 136);
+    }
+    // (the dividers, what a finger drags, solid: they read apart from the regions' own edges)
+    let dt = px(3.0).max(1);
+    for dv in &g.dividers {
+        if dv.axis == LytAxis::Down {
+            canvas_fill(c, Rect::new(sx(b, dv.from), sy(b, dv.at) - dt / 2, sx(b, dv.to) - sx(b, dv.from), dt), 119);
+        } else {
+            canvas_fill(c, Rect::new(sx(b, dv.at) - dt / 2, sy(b, dv.from), dt, sy(b, dv.to) - sy(b, dv.from)), 119);
+        }
     }
     for bx in &g.boxes {
         let r = to_screen(b, bx.rect);
@@ -1386,6 +1885,7 @@ fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
         }
     }
     let heavy = px(6.0).max(2);
+    let mut handles = Vec::new();
     for bx in g.boxes.iter().filter(|bx| bx.node == b.sel) {
         let r = rect_inflate(to_screen(b, bx.rect), -px(2.0));
         canvas_rect_outline(c, r, heavy, 0);
@@ -1393,36 +1893,76 @@ fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
         for (x, y) in [(r.x, r.y), (r.x + r.w, r.y), (r.x, r.y + r.h), (r.x + r.w, r.y + r.h)] {
             canvas_fill(c, Rect::new(x - k / 2, y - k / 2, k, k), 0);
         }
+        if handles.is_empty() {
+            handles = touching(g, bx.rect);
+        }
     }
-    if let Gesture::Drag(d) = &b.gesture {
-        if let Some(dv) = g.dividers.iter().find(|dv| dv.parent == d.parent && dv.index as usize == d.i) {
-            let w = px(5.0);
-            if dv.axis == LytAxis::Down {
-                canvas_fill(c, Rect::new(sx(b, dv.from), sy(b, dv.at) - w / 2, sx(b, dv.to) - sx(b, dv.from), w), 0);
+    // a handle on each divider the selection touches (the one dragged too): a black bar 10 mm long on a white one
+    let dragged = if let Gesture::Drag(d) = &b.gesture { g.dividers.iter().position(|dv| dv.parent == d.parent && dv.index as usize == d.i) } else { None };
+    if let Some(i) = dragged {
+        if !handles.iter().any(|h| h.0 == i) {
+            let dv = g.dividers[i];
+            handles.push((i, (dv.from + dv.to) / 2));
+        }
+    }
+    let (hl, ht, hw) = (px(118.0), px(6.0).max(2), px(4.0).max(1));
+    for &(i, mid) in &handles {
+        let dv = g.dividers[i];
+        let r = if dv.axis == LytAxis::Down {
+            Rect::new(sx(b, mid) - hl / 2, sy(b, dv.at) - ht / 2, hl, ht)
+        } else {
+            Rect::new(sx(b, dv.at) - ht / 2, sy(b, mid) - hl / 2, ht, hl)
+        };
+        canvas_fill(c, rect_inflate(r, hw), 255);
+        canvas_fill(c, r, 0);
+    }
+    if let (Some(i), Gesture::Drag(d)) = (dragged, &b.gesture) {
+        // the readout: the two sides of the divider in mm, beside its handle
+        let dv = g.dividers[i];
+        let len = |k: usize| -> Option<i64> {
+            let id = *d.work.node(d.parent)?.kids.get(k)?;
+            let bx = first_box(g, id)?;
+            Some((if d.axis == LytAxis::Down { bx.rect.h } else { bx.rect.w }) as i64)
+        };
+        if let (Some(x), Some(y)) = (len(d.i), len(d.i + 1)) {
+            let mm = |v: i64| (px_hmm(v, b.dpi) + 50) / 100;
+            let text = format!("{} mm | {} mm", mm(x), mm(y));
+            let mid = handles.iter().find(|h| h.0 == i).map_or((dv.from + dv.to) / 2, |h| h.1);
+            let (hx, hy) = if dv.axis == LytAxis::Down { (sx(b, mid), sy(b, dv.at)) } else { (sx(b, dv.at), sy(b, mid)) };
+            let lh = px(LINE) * 3 / 4;
+            // (beside the handle: above a row's divider, or under it near the top; right of a column's, or left)
+            let y0 = if dv.axis == LytAxis::Down { if hy - lh - px(24.0) > pv.y { hy - lh - px(24.0) } else { hy + px(24.0) } } else { hy - lh / 2 };
+            let area = if dv.axis == LytAxis::Down {
+                Rect::new(pv.x, y0, pv.w, lh)
+            } else if hx + px(24.0) + px(360.0) <= pv.x + pv.w {
+                Rect::new(hx + px(24.0), y0, px(360.0), lh)
             } else {
-                canvas_fill(c, Rect::new(sx(b, dv.at) - w / 2, sy(b, dv.from), w, sy(b, dv.to) - sy(b, dv.from)), 0);
-            }
+                Rect::new(hx - px(24.0) - px(360.0), y0, px(360.0), lh)
+            };
+            let area = if dv.axis == LytAxis::Down { Rect::new((hx - px(220.0)).max(pv.x), area.y, px(440.0).min(pv.w), area.h) } else { area };
+            overlay_note(c, area, &text, 1);
         }
     }
     if let Gesture::Cut(pts) = &b.gesture {
+        // (a stroke that will cut draws its straight cut; one that will not draws nothing)
         let t = px(5.0);
-        match cut_of(b, pts) {
-            Some(cut) => {
-                let r = to_screen(b, cut.rect);
-                if cut.axis == LytAxis::Down {
-                    let y = sy(b, cut.pos);
-                    dash_line(c, r.x, y, r.x + r.w, y, t);
-                } else {
-                    let x = sx(b, cut.pos);
-                    dash_line(c, x, r.y, x, r.y + r.h, t);
-                }
-            }
-            None => {
-                if let (Some(&(x0, y0)), Some(&(x1, y1))) = (pts.first(), pts.last()) {
-                    dash_line(c, sx(b, x0), sy(b, y0), sx(b, x1), sy(b, y1), t);
-                }
+        if let Some(cut) = cut_of(b, pts) {
+            let r = to_screen(b, cut.rect);
+            if cut.axis == LytAxis::Down {
+                let y = sy(b, cut.pos);
+                dash_line(c, r.x, y, r.x + r.w, y, t);
+            } else {
+                let x = sx(b, cut.pos);
+                dash_line(c, x, r.y, x, r.y + r.h, t);
             }
         }
+    }
+    if !b.newer && b.doc.node(b.doc.root).is_some_and(|n| !n.is_container()) && !matches!(b.gesture, Gesture::Cut(_)) {
+        // TRANSLATORS: over the Custom layout sheet's preview while the layout is one region (up to three lines of
+        // about 500 px at 34 px in bold, on a white chip): how to begin.
+        let text = tr("Start from a layout, or draw a line across the page with the pen to split it.");
+        let r = Rect::new(pv.x + px(16.0), pv.y + pv.h / 2 - px(80.0), pv.w - px(32.0), pv.h / 2);
+        overlay_note(c, r, text, 3);
     }
     c.clip = saved;
     ui_frame(c, rect_inflate(pv, px(3.0)), 0, 0, false, px(3.0));
@@ -1448,13 +1988,28 @@ fn draw_name(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
     spot(b, r, "layout.name", Act::Name);
 }
 
+// The selection is a centered page's skeleton root or middle row (Split, Join and Remove would break it), or one of
+// its five regions (Join and Remove would).
+fn skeleton_part(doc: &LytDoc, node: u16) -> (bool, bool) {
+    match lyt_frame_of(doc) {
+        Some(f) => ([f.root, f.middle].contains(&node), [f.middle, f.center, f.top, f.bottom, f.left, f.right].contains(&node)),
+        None => (false, false),
+    }
+}
+
+// Join with previous: the selection is the last part of its split.
+fn join_prev(b: &LayoutBuild) -> bool {
+    lyt_parent(&b.doc, b.sel).and_then(|(p, i)| b.doc.node(p).map(|n| i + 1 == n.kids.len() && i > 0)).unwrap_or(false)
+}
+
 fn verb_enabled(b: &LayoutBuild, v: Verb) -> bool {
     let doc = &b.doc;
     let parent = lyt_parent(doc, b.sel);
+    let (frame, kid) = skeleton_part(doc, b.sel);
     match v {
-        Verb::Down | Verb::Across => doc.node(b.sel).is_some(),
-        Verb::Merge => parent.is_some_and(|(p, _)| doc.node(p).is_some_and(|n| n.axis().is_some() && n.kids.len() > 1)),
-        Verb::Remove | Verb::Parent => parent.is_some(),
+        Verb::Down | Verb::Across => doc.node(b.sel).is_some() && !frame,
+        Verb::Merge => !kid && parent.is_some_and(|(p, _)| doc.node(p).is_some_and(|n| n.axis().is_some() && n.kids.len() > 1)),
+        Verb::Remove => !kid && parent.is_some(),
         Verb::Undo => !b.undo.is_empty(),
         Verb::Redo => !b.redo.is_empty(),
     }
@@ -1462,14 +2017,122 @@ fn verb_enabled(b: &LayoutBuild, v: Verb) -> bool {
 
 // (every verb's label at one size: the smallest any of them needs in its button, so the strip reads as one)
 fn draw_verbs(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
-    let ts = VERBS.iter().enumerate().map(|(i, &v)| ui_button_text_px(g.verbs[i], verb_label(v), ButtonStyle::Plain)).fold(f32::MAX, f32::min);
+    let prev = join_prev(b);
+    let ts = VERBS.iter().enumerate().map(|(i, &v)| ui_button_text_px(g.verbs[i], verb_label(v, prev), ButtonStyle::Plain)).fold(f32::MAX, f32::min);
     for (i, &v) in VERBS.iter().enumerate() {
         let r = g.verbs[i];
         let on = verb_enabled(b, v);
-        ui_button_text_at(&mut a.screen, r, verb_label(v), if on { ButtonStyle::Plain } else { ButtonStyle::Disabled }, ts);
+        ui_button_text_at(&mut a.screen, r, verb_label(v, prev), if on { ButtonStyle::Plain } else { ButtonStyle::Disabled }, ts);
         if on {
             spot(b, r, verb_name(v), Act::Verb(v));
         }
+    }
+}
+
+// ---- the crumb: the path to the selection (#527) ----
+
+// The regions from the root down to the selection, a centered page's middle row left out (it is no region the owner
+// made).
+fn crumb_path(b: &LayoutBuild) -> Vec<u16> {
+    let doc = &b.doc;
+    let mut path = vec![b.sel];
+    let mut n = b.sel;
+    for _ in 0..=LYT_DEPTH_MAX {
+        match lyt_parent(doc, n) {
+            Some((p, _)) => {
+                path.push(p);
+                n = p;
+            }
+            None => break,
+        }
+    }
+    path.reverse();
+    if let Some(f) = lyt_frame_of(doc) {
+        path.retain(|&id| id != f.middle || id == b.sel);
+    }
+    path
+}
+
+// A region's name in the crumb: the root is Page; a centered page's regions their own names (left and right as drawn);
+// a split Rows or Columns, a repeat Repeated; a leaf its block's name.
+fn crumb_name(b: &LayoutBuild, id: u16) -> String {
+    let doc = &b.doc;
+    // TRANSLATORS: the steps of the Custom layout sheet's path to the selected region (a line of tappable crumbs
+    // over the inspector's tabs, each about 250 px at 34 px in bold): the whole page; a centered layout's center and
+    // its four margins; a region split in rows, in columns, or repeated.
+    if id == doc.root {
+        return c_("layout crumb", "Page").to_string();
+    }
+    if let Some(f) = lyt_frame_of(doc) {
+        let mirror = doc.head("mirror") == Some("1");
+        let (l, r) = if mirror { (f.right, f.left) } else { (f.left, f.right) };
+        let named = [
+            (f.center, c_("layout crumb", "Center")),
+            (f.top, c_("layout crumb", "Top margin")),
+            (f.bottom, c_("layout crumb", "Bottom margin")),
+            (l, c_("layout crumb", "Left margin")),
+            (r, c_("layout crumb", "Right margin")),
+        ];
+        if let Some((_, t)) = named.iter().find(|(n, _)| *n == id) {
+            return t.to_string();
+        }
+    }
+    let Some(n) = doc.node(id) else { return String::new() };
+    match n.word.as_str() {
+        "down" => c_("layout crumb", "Rows").to_string(),
+        "across" => c_("layout crumb", "Columns").to_string(),
+        "repeat" => c_("layout crumb", "Repeated").to_string(),
+        _ => lyt_block(&n.word).map_or_else(|| tr("Newer block").to_string(), |bd| block_label(bd).to_string()),
+    }
+}
+
+// The crumbs drawn in the line r: every step when they fit, else Page, an ellipsis and the last two (then the last
+// one), each a chip that selects its region; the selection's own chip black. Its separators are chevrons.
+fn draw_crumb(b: &mut LayoutBuild, a: &mut App, r: Rect) {
+    if rect_is_empty(r) {
+        return;
+    }
+    let path = crumb_path(b);
+    let names: Vec<String> = path.iter().map(|&id| crumb_name(b, id)).collect();
+    let n = path.len();
+    let sep = px(44.0);
+    let dots = "...";
+    let need = |k: Option<usize>| match k {
+        Some(i) => chip_need(IconKind::None, &names[i]).max(px(110.0)),
+        None => font_measure(FontFace::Bold, ui_small_size(), dots) + px(16.0),
+    };
+    let width = |list: &[Option<usize>]| list.iter().map(|&k| need(k)).sum::<i32>() + sep * (list.len() as i32 - 1).max(0);
+    let mut options: Vec<Vec<Option<usize>>> = Vec::new();
+    if n <= 4 {
+        options.push((0..n).map(Some).collect());
+    }
+    if n >= 3 {
+        options.push(vec![Some(0), None, Some(n - 2), Some(n - 1)]);
+    }
+    if n >= 2 {
+        options.push(vec![Some(0), None, Some(n - 1)]);
+    }
+    let fits = options.into_iter().find(|l| width(l) <= r.w);
+    let lone = fits.is_none();
+    let list = fits.unwrap_or_else(|| vec![Some(n - 1)]);
+    let mut x = r.x;
+    for (j, &k) in list.iter().enumerate() {
+        if j > 0 {
+            let s = px(36.0);
+            ui_icon(&mut a.screen, IconKind::Next, Rect::new(x + (sep - s) / 2, r.y + (r.h - s) / 2, s, s), 85);
+            x += sep;
+        }
+        let w = if lone { r.w } else { need(k) };
+        let cr = Rect::new(x, r.y, w, r.h);
+        match k {
+            Some(i) => {
+                let last = i + 1 == n;
+                draw_chip(&mut a.screen, cr, IconKind::None, &names[i], last, false);
+                spot(b, cr, format!("layout.crumb.{}", i + 1), Act::Crumb(path[i]));
+            }
+            None => font_draw_centered(&mut a.screen, FontFace::Bold, ui_small_size(), cr, dots, 0),
+        }
+        x += w;
     }
 }
 
@@ -1507,12 +2170,17 @@ fn draw_look(c: &mut Canvas, r: Rect, look: &Look) {
                 font_draw_left_name(c, FontFace::Regular, ui_small_size(), tr_, text, 0);
             }
         }
-        Look::Picker(text) => {
-            // (a chip's frame, the value in bold, a chevron at its right: it opens a list)
+        Look::Picker(icon, text) => {
+            // (a chip's frame, the value in bold after its icon, a chevron at its right: it opens a list)
             draw_chip(c, r, IconKind::None, "", false, false);
             let ch = (r.h - px(28.0)).max(1);
             ui_icon(c, IconKind::Next, Rect::new(r.x + r.w - ch - px(16.0), r.y + (r.h - ch) / 2, ch, ch), 0);
-            let tr_ = Rect::new(r.x + px(24.0), r.y, (r.w - ch - px(56.0)).max(0), r.h);
+            let mut x = r.x + px(24.0);
+            if *icon != IconKind::None {
+                ui_icon(c, *icon, Rect::new(x - px(4.0), r.y + (r.h - ch) / 2, ch, ch), 0);
+                x += ch + px(8.0);
+            }
+            let tr_ = Rect::new(x, r.y, (r.x + r.w - ch - px(32.0) - x).max(0), r.h);
             font_draw_left_name(c, FontFace::Bold, ui_small_size(), tr_, text, 0);
         }
         Look::Note(t) => ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size() * 0.82, r, t, 2, false, 0),
@@ -1695,7 +2363,115 @@ fn draw_papers(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
     strip_back(b, a, strip_r, "layout.paper.back");
 }
 
-// ---- Start from... and Layout...: presets and My layouts ----
+// ---- the Holds panel (#527): what a region can hold ----
+
+// Its tiles, in order: Put a layout here..., then every block (Background first, the planner's last): (icon, label,
+// what a tap does, its name, the block's word).
+fn holds_tiles() -> Vec<(IconKind, &'static str, Act, String, &'static str)> {
+    let mut v = vec![(IconKind::FolderOpen, graft_label(), Act::Graft, "layout.graft".to_string(), "")];
+    for bd in blocks_in_order() {
+        v.push((bd.icon, block_label(bd), Act::Block(bd.word), format!("layout.block.{}", bd.word), bd.word));
+    }
+    v
+}
+
+fn holds_grid(area: Rect, n: usize) -> (i32, i32, i32) {
+    let cg = px(CHIP_GAP);
+    let th = px(LINE) + px(24.0);
+    let cols = (1..=3).rev().find(|&c| (area.w - (c - 1) * cg) / c >= px(330.0)).unwrap_or(1);
+    let rows = ((area.h + cg) / (th + cg)).max(1).min((n as i32 + cols - 1) / cols);
+    (cols, rows, th)
+}
+
+// The Holds panel in the inspector's place: large tiles, each an icon and a name, paged, with Back. The region's own
+// block is drawn chosen.
+fn draw_blocks(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
+    let strip = px(LINE) + px(LINE_GAP);
+    let area = Rect::new(g.insp.x, g.insp.y, g.insp.w, g.insp.h - strip);
+    let tiles = holds_tiles();
+    let (cols, rows, th) = holds_grid(area, tiles.len());
+    let cg = px(CHIP_GAP);
+    let tw = (area.w - (cols - 1) * cg) / cols;
+    let per = cols * rows;
+    let pages = (tiles.len() as i32 + per - 1) / per;
+    b.sub_page = clampi(b.sub_page, 0, pages - 1);
+    let word = b.doc.node(b.sel).map_or(String::new(), |n| n.word.clone());
+    for k in 0..per {
+        let i = (b.sub_page * per + k) as usize;
+        let Some((icon, label, act, name, w)) = tiles.get(i).cloned() else { break };
+        let r = Rect::new(area.x + (k % cols) * (tw + cg), area.y + (k / cols) * (th + cg), tw, th);
+        draw_chip(&mut a.screen, r, icon, label, !w.is_empty() && w == word, false);
+        spot(b, r, name, act);
+    }
+    let strip_r = Rect::new(g.insp.x, g.insp.y + g.insp.h - px(LINE), g.insp.w, px(LINE));
+    let page = b.sub_page;
+    draw_pager(b, a, strip_r, page, pages, "layout.holds", Act::SubPage);
+    strip_back(b, a, strip_r, "layout.holds.back");
+}
+
+// ---- the background chooser (#527) ----
+
+// Plain, the ten papers a background may be, then the three motifs.
+fn back_choices() -> Vec<Option<LytPattern>> {
+    let mut v = vec![None];
+    v.extend(LYT_BACK_PAPERS.iter().map(|&k| Some(LytPattern::Paper(k))));
+    v.extend(LYT_MOTIFS.iter().map(|&(m, _)| Some(LytPattern::Motif(m))));
+    v
+}
+fn back_value(p: Option<LytPattern>) -> String {
+    p.map_or_else(|| "none".to_string(), lyt_back_word)
+}
+
+// A tile of the chooser: the pattern alone over a third of a page (as the paper grid shows a paper), at its own
+// spacing and Normal weight.
+fn back_miniature(cv: &mut Canvas, p: Option<LytPattern>, pw: i32, ph: i32, dpi: f32, tw: i32, th: i32) {
+    let mut d = lyt_new("blank");
+    for k in ["side", "bottom", "top"] {
+        d.set_head(k, "0");
+    }
+    lyt_set_back(&mut d, p.map(|pattern| LytBack { pattern, pitch: 0, weight: 1, clear: LYT_BACK_CLEAR }));
+    if canvas_init(cv, tw, th) == 0 && !lyt_preview(&d, &LytVars::default(), (pw / 3).max(1), (ph / 3).max(1), dpi, cv) {
+        canvas_fill(cv, Rect::new(0, 0, tw, th), 255);
+    }
+}
+
+// The background chooser over the middle band: its name over the tiles, the tiles paged, Back.
+fn draw_backs(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
+    let band = g.band;
+    let h = px(LINE);
+    let gap = px(GAP);
+    font_draw_left(&mut a.screen, FontFace::Bold, ui_text_size(), Rect::new(band.x, band.y, band.w, h), c_("layout param", "Background"), 0);
+    let top = band.y + h + gap;
+    let strip_r = Rect::new(band.x, band.y + band.h - h, band.w, h);
+    let area = Rect::new(band.x, top, band.w, (strip_r.y - px(LINE_GAP) - top).max(1));
+    let choices = back_choices();
+    let tg = tile_grid(b, area);
+    let per = tg.per();
+    let pages = (choices.len() as i32 + per - 1) / per;
+    b.sub_page = clampi(b.sub_page, 0, pages - 1);
+    let cur = lyt_back(&b.doc).map(|x| x.pattern);
+    let (pw, ph, dpi) = (b.page_w, b.page_h, b.dpi);
+    for k in 0..per {
+        let i = (b.sub_page * per + k) as usize;
+        let Some(&p) = choices.get(i) else { break };
+        let t = tg.tile(k);
+        let key = 1u64 << 62 | (i as u64) << 32 | (t.w as u64) << 16 | t.h as u64;
+        let c = &mut a.screen;
+        canvas_fill(c, t, 255);
+        if let Some(cv) = tile_canvas(&mut b.tiles, key, |cv| back_miniature(cv, p, pw, ph, dpi, t.w, t.h)) {
+            canvas_blit(c, cv, Rect::new(0, 0, t.w, t.h), t.x, t.y);
+        }
+        let selected = p == cur;
+        ui_frame(c, t, 0, 0, false, if selected { px(7.0) } else { px(2.0) });
+        paper_tile_label(c, t, tg.gap, &back_label(p), selected);
+        spot(b, Rect::new(t.x, t.y, t.w, t.h + px(TILE_LABEL)), format!("layout.back.{}", back_value(p)), Act::PickBack(back_value(p)));
+    }
+    let page = b.sub_page;
+    draw_pager(b, a, strip_r, page, pages, "layout.back", Act::SubPage);
+    strip_back(b, a, strip_r, "layout.back.back");
+}
+
+// ---- Start from... and Put a layout here...: presets and My layouts ----
 
 fn presets_in_order() -> Vec<&'static LytPreset> {
     let all = lyt_presets();
@@ -1713,11 +2489,29 @@ fn bad_reason(e: LytErr) -> &'static str {
     }
 }
 
+// Start from...'s first tiles (#527): the unsaved draft and the last layout used, when the sheet opened on something
+// else: (name, label, layout).
+fn start_extras(b: &LayoutBuild) -> Vec<(&'static str, &'static str, &LytDoc)> {
+    if b.sub != Sub::Start || b.sub_mine {
+        return Vec::new();
+    }
+    let mut v = Vec::new();
+    // TRANSLATORS: the first tiles of the Custom layout sheet's Start from... (a tile's label, 192 px at 31 px, one
+    // line or two): the layout left unsaved when the sheet last closed; the layout last used on a page.
+    if let Some(d) = &b.draft {
+        v.push(("unsaved", c_("layout tile", "Unsaved"), d));
+    }
+    if let Some(d) = &b.last {
+        v.push(("last", c_("layout tile", "Last used"), d));
+    }
+    v
+}
+
 fn chooser_count(b: &LayoutBuild) -> usize {
     if b.sub_mine {
         b.lib.len()
     } else {
-        presets_in_order().len()
+        start_extras(b).len() + presets_in_order().len()
     }
 }
 
@@ -1729,7 +2523,11 @@ fn chooser_doc(b: &LayoutBuild, i: usize) -> Option<LytDoc> {
         }
         lyt_library_read(&e.file).ok()
     } else {
-        lyt_preset(presets_in_order().get(i)?.id)
+        let x = start_extras(b);
+        match x.get(i) {
+            Some(&(_, _, d)) => Some(d.clone()),
+            None => lyt_preset(presets_in_order().get(i - x.len())?.id),
+        }
     }
 }
 
@@ -1772,6 +2570,31 @@ fn draw_chooser(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
         }
         x += w + gap;
     }
+    // the line under them says where a tile goes: into a region, the page's center, or in the whole page's place
+    y += h + gap;
+    let line = Rect::new(band.x, y, band.w, h);
+    let centered = lyt_frame_of(&b.doc).is_some();
+    if b.sub == Sub::Graft {
+        // TRANSLATORS: the first line of Put a layout here... in the Custom layout sheet (about 1000 px at 34 px): the
+        // region the layout chosen goes into; %s is its name (Left margin, Checklist, Center...).
+        let text = cformat!(tr("Into: %s"), crumb_name(b, b.sel).as_str());
+        ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.82, line, &text, 2, false, 0);
+    } else if centered {
+        // TRANSLATORS: Start from... on a centered Custom layout (chips, about 400 px at 34 px each): the layout chosen
+        // goes into the center, the margins and background kept; or it replaces the whole page.
+        let chips = [(true, c_("layout target", "Into the center"), "layout.sub.center"), (false, c_("layout target", "Whole page"), "layout.sub.whole")];
+        let cw = chips.iter().map(|c| chip_need(IconKind::None, c.1)).max().unwrap_or(0).max(px(300.0)).min((band.w - px(CHIP_GAP)) / 2);
+        for (k, &(into, label, name)) in chips.iter().enumerate() {
+            let r = Rect::new(band.x + k as i32 * (cw + px(CHIP_GAP)), y, cw, h);
+            draw_chip(&mut a.screen, r, IconKind::None, label, b.sub_center == into, false);
+            spot(b, r, name, Act::SubInto(into));
+        }
+    } else {
+        // TRANSLATORS: the first line of the Custom layout sheet's Start from... (about 1000 px at 34 px, or two
+        // lines): a tile replaces the whole layout, and Undo brings it back.
+        let text = tr("Replaces the whole page. Undo brings it back.");
+        ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.82, line, text, 2, false, 0);
+    }
     let top = y + h + gap;
     let strip_r = Rect::new(band.x, band.y + band.h - h, band.w, h);
     let area = Rect::new(band.x, top, band.w, (strip_r.y - px(LINE_GAP) - top).max(1));
@@ -1789,21 +2612,26 @@ fn draw_chooser(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
         let pages = (n as i32 + per - 1) / per;
         b.sub_page = clampi(b.sub_page, 0, pages - 1);
         let (pw, ph, dpi) = (b.page_w, b.page_h, b.dpi);
-        let v = vars(b);
+        let v = preview_vars(b);
+        let extras: Vec<(&'static str, &'static str)> = start_extras(b).iter().map(|&(n, l, _)| (n, l)).collect();
         for k in 0..per {
             let i = (b.sub_page * per + k) as usize;
             if i >= n {
                 break;
             }
             let t = tg.tile(k);
-            let (label, bad, name) = if b.sub_mine {
+            // (a preset's tile is kept by the preset's place, a draft's or last layout's by its own: 4096 on)
+            let (label, bad, name, slot) = if b.sub_mine {
                 let e = &b.lib[i];
-                (e.name.clone(), e.bad, format!("layout.mine.{}", i + 1))
+                (e.name.clone(), e.bad, format!("layout.mine.{}", i + 1), i)
+            } else if let Some(&(nm, l)) = extras.get(i) {
+                (l.to_string(), None, format!("layout.preset.{nm}"), 4096 + i)
             } else {
-                let p = presets_in_order()[i];
-                (c_("layout preset", p.label).to_string(), None, format!("layout.preset.{}", p.id))
+                let j = i - extras.len();
+                let p = presets_in_order()[j];
+                (c_("layout preset", p.label).to_string(), None, format!("layout.preset.{}", p.id), j)
             };
-            let key = (b.sub_mine as u64) << 63 | (i as u64) << 32 | (t.w as u64) << 16 | t.h as u64;
+            let key = (b.sub_mine as u64) << 63 | (slot as u64) << 32 | (t.w as u64) << 16 | t.h as u64;
             canvas_fill(&mut a.screen, t, 255);
             if bad.is_none() {
                 let doc = chooser_doc(b, i);
@@ -1960,25 +2788,6 @@ fn token_label(k: &str) -> &'static str {
     }
 }
 
-// What the pen and a finger do on the preview, where the wide sheet has room for all of it under the verbs (left out
-// where it does not fit whole: the verbs do the same).
-fn draw_hint(a: &mut App, r: Rect) {
-    // TRANSLATORS: the Custom layout sheet's note under its verbs, on a large screen only (up to five lines of about
-    // 950 px at 34 px): the gestures on the page's preview. A region is one part of the page; a hold selects the
-    // region holding the one under it.
-    let text = tr("Draw a line across a region with the pen to split it there. Drag a line between regions to resize them. Hold a region to select the one around it.");
-    let size = ui_small_size();
-    if r.w <= 0 || r.h <= 0 {
-        return;
-    }
-    let lh = font_ascent(FontFace::Regular, size) + font_descent(FontFace::Regular, size);
-    let lines = font_wrap_lines(FontFace::Regular, size, text, r.w, None);
-    if !(1..=5).contains(&lines) || lines * lh > r.h {
-        return;
-    }
-    ui_text(&mut a.screen, FontFace::Regular, size, size, Rect::new(r.x, r.y, r.w, lines * lh), text, lines, false, 80);
-}
-
 fn draw_tokens(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
     if !matches!(b.kb_for, KbFor::Text(..)) {
         return;
@@ -2003,6 +2812,9 @@ fn draw_tokens(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
 fn kb_title(b: &LayoutBuild, f: KbFor) -> &'static str {
     match f {
         KbFor::Text(node, key) => b.doc.node(node).and_then(|n| lyt_param_def(&n.word, key)).map_or(c_("keyboard", "Name"), |d| c_("layout param", d.label)),
+        // TRANSLATORS: the keyboard's title for Save... on the Custom layout sheet: the name the layout is kept under
+        // in My layouts (about 900 px at 44 px).
+        KbFor::Save => c_("keyboard", "Name in My layouts"),
         _ => c_("keyboard", "Name"),
     }
 }
@@ -2063,9 +2875,16 @@ fn kb_done(b: &mut LayoutBuild, a: &mut App, dirty: &mut Rect) -> LytBuildResult
             commit(b, d);
         }
         KbFor::Text(node, key) => {
+            // (a Tabs word left as it was offered, the word the tab prints already: the field stays empty, so a dated
+            // page's Year tab keeps printing each page's own year rather than the one shown here, #527)
+            let offered = tab_word_key(key).is_some_and(|which| {
+                lyt_param(&b.doc, node, key).trim().is_empty() && typed.trim() == tab_word_shown(&b.doc, node, which, &preview_vars(b))
+            });
             let mut d = b.doc.clone();
             if let Some(n) = d.node_mut(node) {
-                n.set_param(key, &typed);
+                if !offered {
+                    n.set_param(key, &typed);
+                }
             }
             commit(b, d);
         }
@@ -2108,6 +2927,8 @@ fn save_layout(b: &mut LayoutBuild, a: &mut App, name: &str, replace: Option<&st
     d.set_head("name", name);
     let file = lyt_library_save(&d, name, replace)?;
     commit(b, d);
+    // (saved: Cancel and Back close without asking until the next change)
+    b.changed = false;
     b.from = Some((file, name.to_string()));
     // TRANSLATORS: a toast: Save... on the Custom layout sheet kept the layout (one line of about 1700 px at 44 px in
     // bold).
@@ -2151,19 +2972,27 @@ pub fn layoutbuild_draw(b: &mut LayoutBuild, a: &mut App) -> Rect {
         ui_text(&mut a.screen, FontFace::Bold, ui_text_size(), ui_small_size(), g.band, text, 2, true, 0);
     } else if matches!(b.sub, Sub::Start | Sub::Graft) {
         draw_chooser(b, a, &g);
+    } else if b.sub == Sub::Back {
+        draw_backs(b, a, &g);
     } else {
         draw_preview(b, a);
         spot(b, g.pv, "layout.preview", Act::Preview);
         draw_verbs(b, a, &g);
-        draw_hint(a, g.hint);
+        draw_crumb(b, a, g.crumb);
         draw_tabs(b, a, &g);
-        if b.sub == Sub::Paper {
-            draw_papers(b, a, &g);
-        } else {
-            draw_inspector(b, a, &g);
+        match b.sub {
+            Sub::Paper => draw_papers(b, a, &g),
+            Sub::Block => draw_blocks(b, a, &g),
+            _ => draw_inspector(b, a, &g),
         }
     }
+    // (while a chooser covers the band, only Cancel acts: Use layout would use the layout hidden behind it)
+    let covered = matches!(b.sub, Sub::Start | Sub::Graft | Sub::Back);
     for (r, k) in g.bar.clone() {
+        if covered && k != Bar::Cancel {
+            ui_button(&mut a.screen, r, IconKind::None, bar_label(k), ButtonStyle::Disabled);
+            continue;
+        }
         ui_button(&mut a.screen, r, IconKind::None, bar_label(k), bar_style(k));
         let name = match k {
             Bar::Start => "layout.start",
@@ -2337,13 +3166,27 @@ fn cut_of(b: &LayoutBuild, pts: &[(i32, i32)]) -> Option<Cut> {
     Some(Cut { node: bx.node, rect: r, axis, pos, at, frac: None })
 }
 
+// A region split in two at `at`: a centered page's center or margin into a new container in its place (it stays that
+// region of the skeleton, #527), any other as lyt_split does. Its new part (a split container's is a Background region
+// rather than a copy of all it held).
+fn split_node(d: &mut LytDoc, node: u16, axis: LytAxis, at: u32) -> Option<u16> {
+    let (_, kid) = skeleton_part(d, node);
+    let container = d.node(node)?.is_container();
+    let new = if kid { lyt_split_inside(d, node, axis, at)? } else { lyt_split(d, node, axis, at)? };
+    if container {
+        lyt_set_block(d, new, "blank");
+    }
+    Some(new)
+}
+
 fn do_cut(b: &mut LayoutBuild, cut: Cut) -> bool {
     let mut d = b.doc.clone();
-    let before = lyt_parent(&d, cut.node).and_then(|(p, _)| {
+    let inside = skeleton_part(&d, cut.node).1;
+    let before = lyt_parent(&d, cut.node).filter(|_| !inside).and_then(|(p, _)| {
         let pn = d.node(p)?;
         (pn.axis() == Some(cut.axis)).then(|| (p, if pn.sizes.len() == pn.kids.len() { pn.sizes.clone() } else { vec![LytSize::Auto; pn.kids.len()] }))
     });
-    if lyt_split(&mut d, cut.node, cut.axis, cut.at).is_none() {
+    if split_node(&mut d, cut.node, cut.axis, cut.at).is_none() {
         return false;
     }
     if let Some((k, q)) = cut.frac {
@@ -2410,7 +3253,21 @@ fn begin_drag(b: &LayoutBuild, idx: usize) -> Option<Drag> {
     }
     let sizes = if pn.sizes.len() == pn.kids.len() { pn.sizes.clone() } else { vec![LytSize::Auto; pn.kids.len()] };
     let sign = if dv.axis == LytAxis::Across && b.doc.head("mirror") == Some("1") { -1 } else { 1 };
-    Some(Drag { parent: dv.parent, i: dv.index as usize, axis: dv.axis, lens, mins, sizes, start: dv.at, sign, work: b.doc.clone() })
+    let keep = b.keep && lyt_frame_of(&b.doc).is_some_and(|f| dv.parent == f.root || dv.parent == f.middle);
+    Some(Drag { parent: dv.parent, i: dv.index as usize, axis: dv.axis, lens, mins, sizes, start: dv.at, sign, keep, work: b.doc.clone() })
+}
+
+// A centered page's margin dragged with Keep centered on: both margins `m` px, the center the rest (whole mm for fixed
+// margins, else shares of the lengths).
+fn keep_sizes(d: &Drag, m: i64, dpi: f32) -> Vec<LytSize> {
+    let total: i64 = d.lens.iter().sum();
+    if let LytSize::Mm(_) = d.sizes[0] {
+        let mm = LytSize::Mm(((px_hmm(m, dpi) + 50) / 100 * 100).clamp(0, LYT_SIZE_MM_MAX as i64) as u32);
+        return vec![mm, LytSize::Share(1), mm];
+    }
+    let mut v = vec![LytSize::Share(m.max(1) as u32), LytSize::Share((total - 2 * m).clamp(1, LYT_SHARE_MAX as i64) as u32), LytSize::Share(m.max(1) as u32)];
+    reduce(&mut v);
+    v
 }
 
 // The kids' sizes with kid i at a px and kid i + 1 at bb px (the rest as they were): shares stay shares (scaled so the
@@ -2468,6 +3325,24 @@ fn drag_to(b: &mut LayoutBuild, along: i32) {
     let dpi = b.dpi;
     let Gesture::Drag(d) = &mut b.gesture else { return };
     let i = d.i;
+    if d.keep && d.lens.len() == 3 {
+        // (the opposite margin follows: the one dragged sets both, in whole mm)
+        let total: i64 = d.lens.iter().sum();
+        let moved = (along - d.start) as i64 * d.sign;
+        let m = if i == 0 { d.lens[0] + moved } else { d.lens[2] - moved };
+        let (lo, hi) = (d.mins[0].max(d.mins[2]), (total - d.mins[1]) / 2);
+        if lo > hi {
+            return;
+        }
+        let hmm = (px_hmm(m.clamp(lo, hi), dpi) + 50) / 100 * 100;
+        let m = (lyt_mm_px(hmm, dpi) as i64).clamp(lo, hi);
+        let sizes = keep_sizes(d, m, dpi);
+        let mut w = d.work.clone();
+        if lyt_set_sizes(&mut w, d.parent, &sizes) {
+            d.work = w;
+        }
+        return;
+    }
     let total = d.lens[i] + d.lens[i + 1];
     let (lo, hi) = (d.mins[i], total - d.mins[i + 1]);
     if lo > hi {
@@ -2641,26 +3516,92 @@ fn sub_tile(b: &mut LayoutBuild, a: &mut App, i: usize, dirty: &mut Rect) -> Lyt
     redraw(b, a, dirty)
 }
 
-// A preset or a saved layout tapped: the whole layout replaced (Start from...), or grafted into the selection.
-fn take_doc(b: &mut LayoutBuild, doc: LytDoc, from: Option<(String, String)>) {
-    if b.sub == Sub::Graft {
-        let mut d = b.doc.clone();
-        if let Some(r) = lyt_graft(&mut d, b.sel, &doc) {
-            if commit(b, d) {
-                b.sel = r;
-                b.insp_page = 0;
+// doc grafted into region node, selected after; into a centered page's center it stays the center (role=center and the
+// center's frame on the grafted root, #527).
+fn graft_into(b: &mut LayoutBuild, node: u16, doc: &LytDoc) {
+    let center = lyt_frame_of(&b.doc).is_some_and(|f| f.center == node);
+    let frame = lyt_param(&b.doc, node, "frame").to_string();
+    let mut d = b.doc.clone();
+    if let Some(r) = lyt_graft(&mut d, node, doc) {
+        if center {
+            if let Some(n) = d.node_mut(r) {
+                n.set_param("role", "center");
+                n.set_param("frame", &frame);
             }
         }
+        if commit(b, d) {
+            b.sel = r;
+            b.insp_page = 0;
+        }
+    }
+}
+
+// A preset or a saved layout tapped: the whole layout replaced (Start from...; on a centered page, by default, put
+// into its center), or grafted into the selection (Put a layout here...).
+fn take_doc(b: &mut LayoutBuild, doc: LytDoc, from: Option<(String, String)>) {
+    if b.sub == Sub::Graft {
+        let sel = b.sel;
+        graft_into(b, sel, &doc);
         return;
     }
     if lyt_newer(&doc) {
         return;
+    }
+    if let (true, Some(f)) = (b.sub_center, lyt_frame_of(&b.doc)) {
+        graft_into(b, f.center, &doc);
+        return;
+    }
+    // (the page's background, a page setting of its own, stays when the layout chosen has none)
+    let mut doc = doc;
+    if lyt_back(&doc).is_none() {
+        lyt_set_back(&mut doc, lyt_back(&b.doc));
     }
     commit(b, doc);
     b.from = from;
     b.sel = lyt_leaves(&b.doc).first().copied().unwrap_or(b.doc.root);
     b.insp_page = 0;
     resolve(b);
+    b.keep = keep_of(b);
+}
+
+// A centered page's margin stepper (#527): from the margin's mm now to the next 5 mm step up or down (0 to 60 mm),
+// every margin then fixed; with Keep centered on, "tb" and "sides" set a pair. Left and right as the page draws them.
+fn center_step(b: &mut LayoutBuild, side: &str, dir: i32) -> bool {
+    let Some(f) = lyt_frame_of(&b.doc) else { return false };
+    let (mut t, mut bo, mut l, mut r) = margins_hmm(b, &f);
+    let st = |v: u32| if dir > 0 { (v / MARGIN_STEP + 1) * MARGIN_STEP } else { v.saturating_sub(1) / MARGIN_STEP * MARGIN_STEP }.min(MARGIN_MAX);
+    let mirror = b.doc.head("mirror") == Some("1");
+    match side {
+        "tb" => (t, bo) = (st(t), st(t)),
+        "sides" => {
+            let v = st(if mirror { r } else { l });
+            (l, r) = (v, v);
+        }
+        "top" => t = st(t),
+        "bottom" => bo = st(bo),
+        "left" if mirror => r = st(r),
+        "left" => l = st(l),
+        "right" if mirror => l = st(l),
+        _ => r = st(r),
+    }
+    let mut d = b.doc.clone();
+    lyt_frame_set_margins(&mut d, t, bo, l, r) && commit(b, d)
+}
+
+// The page's background changed to `back` (#527), unless the page would then be too much to draw (the change refused
+// with a toast: the page would print white).
+fn set_back(b: &mut LayoutBuild, a: &mut App, back: Option<LytBack>) -> bool {
+    let mut d = b.doc.clone();
+    lyt_set_back(&mut d, back);
+    let over = |c: LytCost| c.segments > LYT_COST_MAX.segments || c.dots > LYT_COST_MAX.dots || c.glyphs > LYT_COST_MAX.glyphs;
+    let v = preview_vars(b);
+    if over(lyt_cost(&d, &v, b.page_w, b.page_h, b.dpi)) && !over(lyt_cost(&b.doc, &v, b.page_w, b.page_h, b.dpi)) {
+        // TRANSLATORS: a toast of the Custom layout sheet when a background (or its spacing or weight) would make the
+        // page more than Grimoire draws on one page (one line of about 1700 px at 44 px in bold, or two).
+        app_toast(a, tr("That is too much to draw on one page."), TOAST_MS);
+        return false;
+    }
+    commit(b, d)
 }
 
 fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuildResult {
@@ -2672,7 +3613,7 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
             match v {
                 Verb::Down | Verb::Across => {
                     let axis = if v == Verb::Down { LytAxis::Down } else { LytAxis::Across };
-                    if lyt_split(&mut d, sel, axis, 5000).is_some() {
+                    if split_node(&mut d, sel, axis, 5000).is_some() {
                         commit(b, d);
                     }
                 }
@@ -2688,11 +3629,6 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
                         select(b, n);
                     }
                 }
-                Verb::Parent => {
-                    if let Some((p, _)) = lyt_parent(&b.doc, sel) {
-                        select(b, p);
-                    }
-                }
                 Verb::Undo => {
                     step_history(b, true);
                 }
@@ -2700,6 +3636,134 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
                     step_history(b, false);
                 }
             }
+            redraw(b, a, dirty)
+        }
+        Act::Crumb(n) => {
+            select(b, n);
+            redraw(b, a, dirty)
+        }
+        Act::Holds => {
+            b.sub = Sub::Block;
+            // (opened at the page holding the region's own block)
+            let g = geo(b, a);
+            let strip = px(LINE) + px(LINE_GAP);
+            let tiles = holds_tiles();
+            let (cols, rows, _) = holds_grid(Rect::new(g.insp.x, g.insp.y, g.insp.w, g.insp.h - strip), tiles.len());
+            let word = b.doc.node(b.sel).map_or(String::new(), |n| n.word.clone());
+            b.sub_page = tiles.iter().position(|t| t.4 == word).map_or(0, |i| i as i32 / (cols * rows).max(1));
+            redraw(b, a, dirty)
+        }
+        Act::Area(centered) => {
+            let mut d = b.doc.clone();
+            if centered {
+                if let Some(f) = lyt_frame_wrap(&mut d) {
+                    if commit(b, d) {
+                        b.keep = true;
+                        select(b, f.center);
+                    }
+                }
+            } else if lyt_frame_unwrap(&mut d) && commit(b, d) {
+                let root = b.doc.root;
+                select(b, root);
+            }
+            redraw(b, a, dirty)
+        }
+        Act::CenterSize(v) => {
+            let mut d = b.doc.clone();
+            let ok = match v {
+                "90" => lyt_frame_set_shares(&mut d, (1, 18, 1), (1, 18, 1)),
+                "80" => lyt_frame_set_shares(&mut d, (1, 8, 1), (1, 8, 1)),
+                "70" => lyt_frame_set_shares(&mut d, (3, 14, 3), (3, 14, 3)),
+                "square" => lyt_frame_set_aspect(&mut d, b.page_w, b.page_h, b.dpi, 1, 1),
+                _ => lyt_frame_set_aspect(&mut d, b.page_w, b.page_h, b.dpi, 3, 4),
+            };
+            if ok && commit(b, d) {
+                b.keep = true;
+            }
+            redraw(b, a, dirty)
+        }
+        Act::CenterStep(side, dir) => {
+            center_step(b, side, dir);
+            redraw(b, a, dirty)
+        }
+        Act::Keep => {
+            b.keep = !b.keep;
+            redraw(b, a, dirty)
+        }
+        Act::PageTab => {
+            b.tab = Tab::Page;
+            b.insp_page = 0;
+            b.sub = Sub::None;
+            redraw(b, a, dirty)
+        }
+        Act::BackOpen => {
+            open_sub(b, Sub::Back);
+            let cur = back_value(lyt_back(&b.doc).map(|x| x.pattern));
+            let g = geo(b, a);
+            let h = px(LINE);
+            let top = g.band.y + h + px(GAP);
+            let per = tile_grid(b, Rect::new(g.band.x, top, g.band.w, (g.band.y + g.band.h - h - px(LINE_GAP) - top).max(1))).per();
+            b.sub_page = back_choices().iter().position(|&p| back_value(p) == cur).map_or(0, |i| i as i32 / per.max(1));
+            redraw(b, a, dirty)
+        }
+        Act::PickBack(v) => {
+            let old = lyt_back(&b.doc);
+            let new = lyt_back_pattern(&v).map(|pattern| {
+                // (its spacing kept where the new pattern takes it, its weight and space around kept)
+                let pitch = old.map_or(0, |o| o.pitch);
+                let pitch = match lyt_back_pitch_range(pattern) {
+                    Some((lo, hi)) if (lo..=hi).contains(&pitch) => pitch,
+                    _ => 0,
+                };
+                LytBack { pattern, pitch, weight: old.map_or(1, |o| o.weight), clear: old.map_or(LYT_BACK_CLEAR, |o| o.clear) }
+            });
+            set_back(b, a, new);
+            b.sub = Sub::None;
+            redraw(b, a, dirty)
+        }
+        Act::BackPitch(dir) => {
+            if let Some(mut bk) = lyt_back(&b.doc) {
+                if let Some((lo, hi)) = lyt_back_pitch_range(bk.pattern) {
+                    let cur = if bk.pitch == 0 { back_own(bk.pattern) } else { bk.pitch };
+                    bk.pitch = if dir < 0 { cur.saturating_sub(BACK_STEP) } else { cur + BACK_STEP }.clamp(lo, hi);
+                    set_back(b, a, Some(bk));
+                }
+            }
+            redraw(b, a, dirty)
+        }
+        Act::BackWeight(w) => {
+            if let Some(mut bk) = lyt_back(&b.doc) {
+                bk.weight = w.min(2);
+                set_back(b, a, Some(bk));
+            }
+            redraw(b, a, dirty)
+        }
+        Act::BackClear(dir) => {
+            if let Some(mut bk) = lyt_back(&b.doc) {
+                bk.clear = if dir < 0 { bk.clear.saturating_sub(BACK_STEP) } else { bk.clear + BACK_STEP }.min(1000);
+                set_back(b, a, Some(bk));
+            }
+            redraw(b, a, dirty)
+        }
+        Act::SubInto(into) => {
+            b.sub_center = into;
+            redraw(b, a, dirty)
+        }
+        Act::DatePick => {
+            b.date_pick = true;
+            b.date = Some(b.date.unwrap_or_else(calendar_today));
+            resolve(b);
+            redraw(b, a, dirty)
+        }
+        Act::DateStep(month, dir) => {
+            let d = b.date.unwrap_or_else(calendar_today);
+            b.date = Some(if month {
+                let (y, m) = civil_add_months(d.y, d.m, dir);
+                CivilDate { y, m, d: d.d.min(civil_days_in_month(y, m)) }
+            } else {
+                civil_add_days(d, dir as i64)
+            });
+            resolve(b);
             redraw(b, a, dirty)
         }
         Act::Tab(t) => {
@@ -2762,6 +3826,7 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
             if lyt_set_block(&mut d, b.sel, word) {
                 commit(b, d);
             }
+            b.sub = Sub::None;
             redraw(b, a, dirty)
         }
         Act::Graft => {
@@ -2777,7 +3842,11 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
             redraw(b, a, dirty)
         }
         Act::Text(node, key) => {
-            let v = lyt_param(&b.doc, node, key).to_string();
+            let mut v = lyt_param(&b.doc, node, key).to_string();
+            // (a Tabs block's word starts from the word it prints, #527)
+            if let Some(which) = tab_word_key(key).filter(|_| v.trim().is_empty()) {
+                v = tab_word_shown(&b.doc, node, which, &preview_vars(b));
+            }
             kb_open(b, a, KbFor::Text(node, key), &v, dirty)
         }
         Act::Paper(node, key) => {
@@ -2823,6 +3892,7 @@ fn act(b: &mut LayoutBuild, a: &mut App, act: Act, dirty: &mut Rect) -> LytBuild
         }
         Act::Today(on) => {
             b.date = if on { Some(calendar_today()) } else { None };
+            b.date_pick = false;
             resolve(b);
             redraw(b, a, dirty)
         }
@@ -3007,6 +4077,11 @@ fn pointer_up(b: &mut LayoutBuild, a: &mut App, ev: &InEvent, dirty: &mut Rect) 
                     if !b.press.moved && !cancelled {
                         let (x0, y0) = (b.press.x0, b.press.y0);
                         select_at(b, x0, y0, false);
+                    } else if !cancelled {
+                        // (a stroke, not a tap, that made no cut: why, #527)
+                        // TRANSLATORS: a toast of the Custom layout sheet after a pen line on the preview too short to
+                        // split the region under it (one line of about 1700 px at 44 px in bold, or two).
+                        app_toast(a, tr("Draw across most of the region to split it."), TOAST_MS);
                     }
                 }
             }
@@ -3177,6 +4252,155 @@ pub fn layoutbuild_back(b: &mut LayoutBuild, a: &mut App, dirty: &mut Rect) -> L
     cancel_or_ask(b, a, dirty)
 }
 
+// ---- the preview's keys (#527, 2.9 of the design: the app-wide focus model is not the builder's) ----
+
+const KEY_ESC: u32 = 1;
+const KEY_BKSP: u32 = 14;
+const KEY_Z: u32 = 44;
+const KEY_UP: u32 = 103;
+const KEY_LEFT: u32 = 105;
+const KEY_RIGHT: u32 = 106;
+const KEY_DOWN: u32 = 108;
+const KEY_DELETE: u32 = 111;
+
+// The region nearest the selection in direction (dx, dy) (one of them 1 or -1): among the leaves past the selection's
+// edge that way, those overlapping it on the other axis first, then by the distance between centres.
+fn nearest(b: &LayoutBuild, dx: i32, dy: i32) -> Option<u16> {
+    let r = first_box(&b.geom, b.sel)?.rect;
+    let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
+    let mut best: Option<(bool, i64, u16)> = None;
+    for id in lyt_leaves(&b.doc) {
+        let Some(bx) = first_box(&b.geom, id).map(|x| x.rect) else { continue };
+        if id == b.sel || rect_is_empty(bx) {
+            continue;
+        }
+        let past = match (dx, dy) {
+            (1, _) => bx.x >= r.x + r.w - 2,
+            (-1, _) => bx.x + bx.w <= r.x + 2,
+            (_, 1) => bx.y >= r.y + r.h - 2,
+            _ => bx.y + bx.h <= r.y + 2,
+        };
+        if !past {
+            continue;
+        }
+        let overlap = if dx != 0 { bx.y < r.y + r.h && r.y < bx.y + bx.h } else { bx.x < r.x + r.w && r.x < bx.x + bx.w };
+        let (ex, ey) = ((bx.x + bx.w / 2 - cx) as i64, (bx.y + bx.h / 2 - cy) as i64);
+        let key = (!overlap, ex * ex + ey * ey, id);
+        if best.is_none_or(|b_| (key.0, key.1) < (b_.0, b_.1)) {
+            best = Some(key);
+        }
+    }
+    best.map(|x| x.2)
+}
+
+// The selection's divider on side (dx, dy) moved `hmm` that way: one undo step (a centered page's margin with Keep
+// centered on takes its opposite along).
+fn nudge(b: &mut LayoutBuild, dx: i32, dy: i32, hmm: i64) -> bool {
+    let Some(r) = first_box(&b.geom, b.sel).map(|x| x.rect) else { return false };
+    let (axis, edge) = match (dx, dy) {
+        (1, _) => (LytAxis::Across, r.x + r.w),
+        (-1, _) => (LytAxis::Across, r.x),
+        (_, 1) => (LytAxis::Down, r.y + r.h),
+        _ => (LytAxis::Down, r.y),
+    };
+    let Some(idx) = touching(&b.geom, r).into_iter().map(|t| t.0).find(|&i| {
+        let dv = b.geom.dividers[i];
+        dv.axis == axis && (dv.at - edge).abs() <= 2
+    }) else {
+        return false;
+    };
+    let Some(d) = begin_drag(b, idx) else { return false };
+    let delta = lyt_mm_px(hmm, b.dpi) as i64 * (dx + dy) as i64 * d.sign;
+    let total = d.lens[d.i] + d.lens[d.i + 1];
+    let sizes = if d.keep && d.lens.len() == 3 {
+        let all: i64 = d.lens.iter().sum();
+        let m = if d.i == 0 { d.lens[0] + delta } else { d.lens[2] - delta };
+        let (lo, hi) = (d.mins[0].max(d.mins[2]), (all - d.mins[1]) / 2);
+        if lo > hi {
+            return false;
+        }
+        keep_sizes(&d, m.clamp(lo, hi), b.dpi)
+    } else {
+        let (lo, hi) = (d.mins[d.i], total - d.mins[d.i + 1]);
+        if lo > hi {
+            return false;
+        }
+        let a_ = (d.lens[d.i] + delta).clamp(lo, hi);
+        drag_sizes(&d, a_, total - a_, None, b.dpi)
+    };
+    let mut w = b.doc.clone();
+    lyt_set_sizes(&mut w, d.parent, &sizes) && commit(b, w)
+}
+
+/// A hardware key while the sheet is open and its own keyboard is not (the host's key path; evdev code, KEYMOD_*
+/// bits): the keys that mean something on the preview. An arrow selects the nearest region that way; Shift with an
+/// arrow moves the selection's divider on that side 1 mm (with Alt 5 mm), one undo step a press (a centered page's
+/// margin with Keep centered on moves its opposite too); Delete removes the selection; Ctrl+Z undoes and
+/// Ctrl+Shift+Z redoes; Escape is Back. Those keys are the sheet's even when they change nothing (Fast with nothing to
+/// draw: an arrow past the last region never turns the page under the sheet); None for any other key, so the host's
+/// own keys handle it.
+pub fn layoutbuild_key(b: &mut LayoutBuild, a: &mut App, key: u32, mods: u32, dirty: &mut Rect) -> LytBuildResult {
+    *dirty = RECT_EMPTY;
+    if !b.open || b.kb.open {
+        return LytBuildResult::None;
+    }
+    if key == KEY_ESC {
+        return layoutbuild_back(b, a, dirty);
+    }
+    let has = |m: i32| mods & m as u32 != 0;
+    let (shift, ctrl, alt) = (has(KEYMOD_SHIFT), has(KEYMOD_CTRL) || has(KEYMOD_META), has(KEYMOD_ALT));
+    let ours = match key {
+        KEY_Z => ctrl,
+        KEY_DELETE | KEY_BKSP | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT => !ctrl,
+        _ => false,
+    };
+    if !ours {
+        return LytBuildResult::None;
+    }
+    // (a question, a chooser or a contact in front: the preview's keys wait, taken)
+    if b.newer || b.ask != Ask::None || b.sub != Sub::None || b.press.down {
+        return LytBuildResult::Fast;
+    }
+    let done = match key {
+        KEY_Z if ctrl => step_history(b, !shift),
+        KEY_DELETE | KEY_BKSP if !ctrl && verb_enabled(b, Verb::Remove) => {
+            let mut d = b.doc.clone();
+            match lyt_remove(&mut d, b.sel) {
+                Some(n) if commit(b, d) => {
+                    select(b, n);
+                    true
+                }
+                _ => false,
+            }
+        }
+        KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT if !ctrl => {
+            let (dx, dy) = match key {
+                KEY_UP => (0, -1),
+                KEY_DOWN => (0, 1),
+                KEY_LEFT => (-1, 0),
+                _ => (1, 0),
+            };
+            if shift {
+                nudge(b, dx, dy, if alt { 500 } else { 100 })
+            } else {
+                match nearest(b, dx, dy) {
+                    Some(n) => {
+                        select(b, n);
+                        true
+                    }
+                    None => false,
+                }
+            }
+        }
+        _ => false,
+    };
+    if done {
+        redraw(b, a, dirty)
+    } else {
+        LytBuildResult::Fast
+    }
+}
+
 /// From the host's tick while it is open: a finger held still on the preview selects the region holding what is under
 /// it (HOLD_MS); the draft is written at most every DRAFT_MS, never under a contact. True with *dirty when something
 /// was drawn to show.
@@ -3208,12 +4432,15 @@ pub fn layoutbuild_tick(b: &mut LayoutBuild, a: &mut App, now: u32, dirty: &mut 
     shown
 }
 
-/// after Done: the layout, and the bindings when Date this page was chosen (the page's own with the date added)
+/// after Done: the layout, and the page's bindings with the date chosen (the page's own with the date added, or taken
+/// away for None on a page that had one); None for the bindings when they stay as they are (a planner's dated page,
+/// or None chosen on a page with no date)
 pub fn layoutbuild_result(b: &LayoutBuild) -> Option<(LytDoc, Option<LytVars>)> {
     if !b.done {
         return None;
     }
-    Some((b.doc.clone(), b.date.map(|_| vars(b))))
+    let v = (!b.planner_page && (b.date.is_some() || b.page_dated)).then(|| vars(b));
+    Some((b.doc.clone(), v))
 }
 
 /// after Done in the editor: the owner chose "All pages with this layout"
@@ -3232,6 +4459,147 @@ pub fn layoutbuild_keyboard(b: &mut LayoutBuild) -> Option<&mut Keyboard> {
 
 pub fn layoutbuild_keyboard_area(b: &LayoutBuild) -> Option<Rect> {
     (b.open && b.kb.open).then_some(b.kb.area)
+}
+
+/// Whether a chooser, a question or the newer file's notice is over the preview, no contact down, its own keyboard
+/// shut: layoutbuild_key takes the preview's arrows then and does nothing with them, so the hosts give a keyboard's
+/// plain arrow to the focus ring instead, which shows on the chooser's or the question's buttons (issue #526).
+pub fn layoutbuild_over_preview(b: &LayoutBuild) -> bool {
+    b.open && !b.kb.open && !b.press.down && (b.newer || b.ask != Ask::None || b.sub != Sub::None)
+}
+
+// ---- the keys and a controller (issue #526) ----
+
+/// The hit id of the sheet's controls for the keys (keynav.rs): the arg is a hash of the control's scenario name, so
+/// the ring keeps to its control when the sheet draws its controls again in another order.
+pub const LYB_FOCUS_SPOT: i32 = 0x4c42;
+/// The hit id of the preview's regions for the keys: the arg is the region's node.
+pub const LYB_FOCUS_REGION: i32 = 0x4c52;
+/// The sheet's keyboard among the keyboards of its screen (keyboard.rs keyboard_focus_front's owner).
+const KB_OWNER_BUILDER: u32 = 0x20;
+
+/// A control's identity for the ring: its scenario name hashed (FNV-1a), never negative.
+fn focus_arg(name: &str) -> i32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for c in name.bytes() {
+        h ^= c as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    (h & 0x7fff_ffff) as i32
+}
+
+/// The view the sheet shows, for the ring's memory: the sheet with its preview, a chooser over the band, the Holds
+/// panel or the paper grid in the inspector's place, a question.
+fn focus_view(b: &LayoutBuild) -> u32 {
+    let ask = match b.ask {
+        Ask::None => 0,
+        Ask::Discard => 1,
+        Ask::Apply => 2,
+        Ask::Delete => 3,
+        Ask::Save => 4,
+    };
+    let sub = match b.sub {
+        Sub::None => 0,
+        Sub::Start => 1,
+        Sub::Graft => 2,
+        Sub::Back => 3,
+        Sub::Block => 4,
+        Sub::Paper => 5,
+    };
+    if ask != 0 { 0x10 | ask } else { sub }
+}
+
+/// The preview's regions on the screen: each leaf's first box (a repeat's first cell), with its node.
+fn focus_regions(b: &LayoutBuild) -> Vec<(Rect, u16)> {
+    lyt_leaves(&b.doc)
+        .into_iter()
+        .filter_map(|id| first_box(&b.geom, id).map(|bx| (rect_intersect(to_screen(b, bx.rect), b.pv), id)))
+        .filter(|(r, _)| !rect_is_empty(*r))
+        .collect()
+}
+
+/// The sheet for the keys and a controller (keynav.rs, issue #526), over the surface `screen` and `sheet`: its controls
+/// as drawn, and in the preview's place its regions, the selected one where the ring starts. The ring on a region
+/// selects it (`follow`, the host's hook that calls layoutbuild_focus_select), so the arrows walk the regions as the
+/// preview's own arrows do and go on to the controls at its edge. Cancel is the way back; a question starts on Keep
+/// editing (Keep it), its Discard (Delete) and a saved layout's Delete never where the ring starts, and an arrow past
+/// the sheet's edge stays on it. While the sheet's keyboard is up: Text for a keyboard's keys (they type), its keys and
+/// the token chips for a controller's.
+pub fn layoutbuild_focus_front(b: &LayoutBuild, screen: ScreenId, sheet: u32, pad: bool, follow: crate::keynav::FocusFollow) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    if !b.open {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if b.kb.open {
+        if !pad {
+            return FocusFront::of(FrontKind::Text);
+        }
+        let mut f = keyboard_focus_front(&b.kb, screen, KB_OWNER_BUILDER);
+        for s in &b.spots {
+            hits_add(&mut f.hits, s.r, LYB_FOCUS_SPOT, focus_arg(&s.name));
+        }
+        return f;
+    }
+    let mut hits = HitList::default();
+    // (a chooser starts on its tile chosen, else its first: Start from... and Put a layout here...'s layout being
+    // edited, the background the page has, what the region holds, its paper)
+    let back = matches!(b.sub, Sub::Back).then(|| back_value(lyt_back(&b.doc).map(|x| x.pattern)));
+    let word = b.doc.node(b.sel).map_or(String::new(), |n| n.word.clone());
+    let paper = matches!(b.sub, Sub::Paper).then(|| lyt_param(&b.doc, b.sub_target.0, b.sub_target.1).parse::<u32>().unwrap_or(PAPER_BLANK.0));
+    let first_tile = b.spots.iter().position(|s| matches!(s.act, Act::SubTile(_) | Act::PickBack(_) | Act::Block(_) | Act::PickPaper(_)));
+    let chosen_tile = b.spots.iter().position(|s| match &s.act {
+        Act::SubTile(i) => b.sub_edit && b.sub_chosen == Some(*i),
+        Act::PickBack(v) => back.as_ref() == Some(v),
+        Act::Block(w) => *w == word,
+        Act::PickPaper(k) => paper == Some(*k),
+        _ => false,
+    });
+    let start = if b.sub == Sub::None { None } else { chosen_tile.or(first_tile) };
+    for (k, s) in b.spots.iter().enumerate() {
+        let role = match s.act {
+            Act::Preview => continue,
+            _ if start == Some(k) => HitRole::Primary,
+            Act::Bar(Bar::Cancel) | Act::SubBack => HitRole::Back,
+            Act::AskNo if matches!(b.ask, Ask::Discard | Ask::Delete) => HitRole::Primary,
+            Act::AskNo => HitRole::Back,
+            Act::AskYes | Act::ApplyAll | Act::SubDelete => HitRole::Danger,
+            Act::ApplyPage | Act::SaveOver => HitRole::Primary,
+            _ => HitRole::Button,
+        };
+        hits_add_as(&mut hits, s.r, LYB_FOCUS_SPOT, focus_arg(&s.name), role);
+    }
+    let preview = b.spots.iter().any(|s| s.act == Act::Preview);
+    if preview {
+        for (r, id) in focus_regions(b) {
+            let role = if id == b.sel && start.is_none() { HitRole::Primary } else { HitRole::Button };
+            hits_add_as(&mut hits, r, LYB_FOCUS_REGION, id as i32, role);
+        }
+    }
+    let name = if screen == ScreenId::Library { "library.sheet" } else { "editor.layout" };
+    let mut f = FocusFront::menu(focus_key(screen, sheet, focus_view(b)), name, &hits, b.rect);
+    if preview {
+        f.follow = Some(follow);
+    }
+    // (the sheet's edges are walls: an arrow past them is no page turned under it, no screen of the Library's)
+    f.scroll = Some(focus_wall);
+    f
+}
+
+/// The sheet's FocusFront.scroll: at its edges the ring stays (true, the arrow taken).
+fn focus_wall(_: &mut App, _: Rect, _: i32) -> bool {
+    true
+}
+
+/// The ring went onto a region of the preview (the host's follow hook, layoutbuild_focus_front): it is selected, as
+/// the preview's arrows select one. None when it is the selection already, or no region.
+pub fn layoutbuild_focus_select(b: &mut LayoutBuild, a: &mut App, h: &Hit, dirty: &mut Rect) -> LytBuildResult {
+    *dirty = RECT_EMPTY;
+    let node = h.arg as u16;
+    if !b.open || b.kb.open || h.id != LYB_FOCUS_REGION || h.arg < 0 || node == b.sel || !lyt_leaves(&b.doc).contains(&node) {
+        return LytBuildResult::None;
+    }
+    select(b, node);
+    redraw(b, a, dirty)
 }
 
 fn kb_key_code(name: &str) -> Option<u32> {
@@ -3267,6 +4635,15 @@ pub fn layoutbuild_point(b: &LayoutBuild, name: &str) -> Option<(f32, f32)> {
     }
     if let Some(sp) = b.spots.iter().find(|s| s.name == name) {
         return Some(mid(sp.r));
+    }
+    // (the crumb before the selection's: what the Parent verb was, #527)
+    if name == "layout.parent" {
+        let (p, _) = lyt_parent(&b.doc, b.sel)?;
+        let p = match lyt_frame_of(&b.doc) {
+            Some(f) if p == f.middle => f.root,
+            _ => p,
+        };
+        return b.spots.iter().find(|s| s.act == Act::Crumb(p)).map(|s| mid(s.r));
     }
     // regions and dividers, found by geometry (on the preview, while it is the sheet's)
     if !b.spots.iter().any(|s| s.act == Act::Preview) {
@@ -3313,8 +4690,10 @@ fn sel_text(b: &LayoutBuild) -> String {
 }
 
 /// probe keys: recipe, sel, tab, name, dirty, cramped, keyboard, asking, undo, redo, mode (wide or stacked), hits (the
-/// controls drawn), sub (paper, start, graft or empty), page (the inspector's, from 1), text (the keyboard's), newer,
-/// vars (the bindings the preview draws with)
+/// controls drawn), sub (paper, start, graft, holds, back or empty), page (the inspector's, from 1), text (the
+/// keyboard's), newer, vars (the bindings the page gets), back (the background's value, empty for none), frame (a
+/// centered page's size: 90%, 80%, 70%, square, landscape, custom; empty when not centered), crumb (the path to the
+/// selection, " > " between), keep (Keep centered, 1 or 0), date (the date the page gets, empty for none)
 pub fn layoutbuild_probe(b: &LayoutBuild, key: &str) -> Option<String> {
     Some(match key {
         "recipe" => lyt_recipe(&b.doc),
@@ -3350,8 +4729,15 @@ pub fn layoutbuild_probe(b: &LayoutBuild, key: &str) -> Option<String> {
             Sub::Paper => "paper",
             Sub::Start => "start",
             Sub::Graft => "graft",
+            Sub::Block => "holds",
+            Sub::Back => "back",
         }
         .to_string(),
+        "back" => b.doc.head("back").filter(|_| lyt_back(&b.doc).is_some()).unwrap_or("").to_string(),
+        "frame" => lyt_frame_size_name(&b.doc, b.page_w, b.page_h, b.dpi).to_string(),
+        "crumb" => crumb_path(b).iter().map(|&id| crumb_name(b, id)).collect::<Vec<_>>().join(" > "),
+        "keep" => (b.keep as i32).to_string(),
+        "date" => b.date.map_or(String::new(), civil_text),
         "page" => (b.insp_page + 1).to_string(),
         "text" => if b.kb.open { b.kb.text.as_str().to_string() } else { String::new() },
         "newer" => (b.newer as i32).to_string(),
@@ -3466,6 +4852,22 @@ mod tests {
         layoutbuild_probe(b, k).unwrap()
     }
 
+    // the inspector turned to the page with control `name` on it (from its first), or false when no page has it
+    fn page_to(b: &mut LayoutBuild, a: &mut App, name: &str) -> bool {
+        b.insp_page = 0;
+        layoutbuild_draw(b, a);
+        for _ in 0..12 {
+            if layoutbuild_point(b, name).is_some() {
+                return true;
+            }
+            if layoutbuild_point(b, "layout.insp.next").is_none() {
+                return false;
+            }
+            tap(b, a, "layout.insp.next");
+        }
+        false
+    }
+
     // Every control drawn is on the card, at least 72 px each way, none over another, no text cut short, at most
     // 100 of them, none dropped (HIT_MAX); with the keyboard up, none under it.
     fn check(b: &LayoutBuild, a: &App, at: &str) {
@@ -3506,8 +4908,11 @@ mod tests {
     const SCREENS: [(i32, i32); 8] = [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860), (1920, 2560), (2560, 1920), (1986, 2648), (2648, 1986)];
 
     // The sheet on every screen, upright and sideways, at every status bar size, in both themes and in English,
-    // Spanish, Japanese and Polish: each tab's every page (a heading's, then a paper's Block tab), the paper grid's
-    // every page, Start from... (Presets and My layouts), the keyboard with its token chips, and the two questions.
+    // Spanish, Japanese and Polish: each tab's every page (a heading's, then a paper's Contents tab), the paper grid's
+    // every page, the Holds panel's, Start from... (Presets and My layouts), the keyboard with its token chips, the
+    // questions; then a centered page with a background (#527): its Page tab's every page with Keep centered on and
+    // off and Pick a date, the background chooser's every page, Start from... with its Into the center chips, Put a
+    // layout here..., a margin's Size tab and a divider's drag with its readout.
     #[test]
     fn the_sheet_fits_every_screen_in_every_state() {
         setup();
@@ -3535,6 +4940,10 @@ mod tests {
                         assert_eq!(b.sub, Sub::Paper);
                         every_page(&mut b, &mut a, &format!("{at} paper grid"), true);
                         b.sub = Sub::None;
+                        act(&mut b, &mut a, Act::Holds, &mut dirty);
+                        assert_eq!(b.sub, Sub::Block);
+                        every_page(&mut b, &mut a, &format!("{at} holds"), true);
+                        b.sub = Sub::None;
                         open_sub(&mut b, Sub::Start);
                         layoutbuild_draw(&mut b, &mut a);
                         check(&b, &a, &format!("{at} start from"));
@@ -3557,6 +4966,8 @@ mod tests {
                         b.from = Some(("week.layout".to_string(), "Week".to_string()));
                         ask(&mut b, &mut a, Ask::Save, &mut dirty);
                         check(&b, &a, &format!("{at} save"));
+                        b.ask = Ask::None;
+                        centered_states(&mut b, &mut a, &at);
                         layoutbuild_close(&mut b);
                         canvas_free(&mut a.screen);
                     }
@@ -3566,8 +4977,53 @@ mod tests {
         reset();
     }
 
-    // The busiest state, the paper grid open on the Block tab of a 12-region layout, keyboard down and up, registers at
-    // most 100 controls on the smallest screen and the largest.
+    // A centered page with a background and a dated heading, every state of its own checked (the fit test's part).
+    fn centered_states(b: &mut LayoutBuild, a: &mut App, at: &str) {
+        let mut dirty = RECT_EMPTY;
+        b.tab = Tab::Page;
+        b.insp_page = 0;
+        act(b, a, Act::Area(true), &mut dirty);
+        assert!(lyt_frame_of(&b.doc).is_some(), "{at}: centered");
+        act(b, a, Act::PickBack(PAPER_DOTS.0.to_string()), &mut dirty);
+        b.tab = Tab::Page;
+        b.date_pick = true;
+        for keep in [true, false] {
+            b.keep = keep;
+            every_page(b, a, &format!("{at} centered page keep {keep}"), false);
+        }
+        act(b, a, Act::BackOpen, &mut dirty);
+        assert_eq!(b.sub, Sub::Back);
+        every_page(b, a, &format!("{at} background chooser"), true);
+        b.sub = Sub::None;
+        open_sub(b, Sub::Start);
+        layoutbuild_draw(b, a);
+        check(b, a, &format!("{at} start from, centered"));
+        assert!(layoutbuild_point(b, "layout.sub.center").is_some() && layoutbuild_point(b, "layout.sub.whole").is_some());
+        open_sub(b, Sub::Graft);
+        layoutbuild_draw(b, a);
+        check(b, a, &format!("{at} put a layout here"));
+        b.sub = Sub::None;
+        let f = lyt_frame_of(&b.doc).unwrap();
+        select(b, f.left);
+        for t in [Tab::Block, Tab::Region] {
+            b.tab = t;
+            every_page(b, a, &format!("{at} left margin {t:?}"), false);
+        }
+        // a drag of the center's left edge, its readout drawn
+        select(b, f.center);
+        layoutbuild_draw(b, a);
+        let idx = b.geom.dividers.iter().position(|d| d.parent == f.middle && d.index == 0).unwrap();
+        let d = begin_drag(b, idx).unwrap();
+        let start = d.start;
+        b.gesture = Gesture::Drag(Box::new(d));
+        drag_to(b, start + 40);
+        layoutbuild_draw(b, a);
+        check(b, a, &format!("{at} drag"));
+        b.gesture = Gesture::None;
+    }
+
+    // The busiest state, the paper grid open on the Contents tab of a 12-region layout, keyboard down and up, registers
+    // at most 100 controls on the smallest screen and the largest; so do the Holds panel and the background chooser.
     #[test]
     fn the_busiest_state_keeps_to_100_hits() {
         setup();
@@ -3587,6 +5043,12 @@ mod tests {
             kb_open(&mut b, &mut a, KbFor::Name, "Week", &mut dirty);
             check(&b, &a, &format!("{w}x{h} keyboard"));
             assert!(b.spots.len() <= 100);
+            kb_close(&mut b, &mut a, &mut dirty);
+            act(&mut b, &mut a, Act::Holds, &mut dirty);
+            check(&b, &a, &format!("{w}x{h} holds"));
+            act(&mut b, &mut a, Act::BackOpen, &mut dirty);
+            check(&b, &a, &format!("{w}x{h} background chooser"));
+            println!("{w}x{h}: {} hits with the background chooser open", b.spots.len());
             canvas_free(&mut a.screen);
         }
         reset();
@@ -3807,28 +5269,53 @@ mod tests {
                 _ => vec![n],
             }
         };
+        // (the Holds panel: every block's tile and Put a layout here..., on some page)
+        let holds = |b: &mut LayoutBuild, a: &mut App| {
+            let mut d = RECT_EMPTY;
+            act(b, a, Act::Holds, &mut d);
+            let mut names = Vec::new();
+            for k in 0..12 {
+                b.sub_page = k;
+                layoutbuild_draw(b, a);
+                if b.sub_page != k {
+                    break;
+                }
+                names.extend(b.spots.iter().map(|s| s.name.clone()));
+            }
+            b.sub = Sub::None;
+            names
+        };
         for bd in lyt_blocks() {
             let mut b = open(&mut a, lyt_new(bd.word), false, 0);
             b.tab = Tab::Block;
             let list = items(&b, Tab::Block);
             assert_eq!(list.iter().filter(|it| it.key.is_some()).count(), bd.params.len(), "{}", bd.word);
             let names = names_on_pages(&mut b, &mut a);
-            assert!(names.contains(&format!("layout.block.{}", bd.word)), "{}: {names:?}", bd.word);
-            assert!(names.contains(&"layout.graft".to_string()));
+            assert!(names.contains(&"layout.holds".to_string()), "{}: {names:?}", bd.word);
             for d in bd.params {
                 for w in wants(d) {
                     assert!(names.contains(&w), "{}: no {w} in {names:?}", bd.word);
                 }
             }
+            let names = holds(&mut b, &mut a);
+            assert!(names.contains(&"layout.graft".to_string()), "{names:?}");
+            for other in lyt_blocks() {
+                assert!(names.contains(&format!("layout.block.{}", other.word)), "{}: {names:?}", bd.word);
+            }
         }
+        // a split's and a repeat's own settings are what it holds (Contents); its box's are the Size tab's
         for (word, params) in [("down", lyt_split_params()), ("repeat", lyt_repeat_params())] {
             let mut b = open(&mut a, lyt_new(word), false, 0);
             let root = b.doc.root;
             select(&mut b, root);
+            b.tab = Tab::Block;
+            let list = items(&b, Tab::Block);
+            assert_eq!(list.iter().filter(|it| it.key.is_some()).count(), params.len(), "{word}");
+            let mut names = names_on_pages(&mut b, &mut a);
             b.tab = Tab::Region;
             let list = items(&b, Tab::Region);
-            assert_eq!(list.iter().filter(|it| it.key.is_some()).count(), lyt_node_params().len() + params.len(), "{word}");
-            let names = names_on_pages(&mut b, &mut a);
+            assert_eq!(list.iter().filter(|it| it.key.is_some()).count(), lyt_node_params().len(), "{word}");
+            names.extend(names_on_pages(&mut b, &mut a));
             for d in lyt_node_params().iter().chain(params) {
                 for w in wants(d) {
                     assert!(names.contains(&w), "{word}: no {w} in {names:?}");
@@ -3850,7 +5337,10 @@ mod tests {
         assert_eq!(lyt_param(&b.doc, b.sel, "align"), "center");
         tap(&mut b, &mut a, "layout.param.rule");
         assert_eq!(lyt_param(&b.doc, b.sel, "rule"), "1");
+        tap(&mut b, &mut a, "layout.holds");
+        assert_eq!(probe(&b, "sub"), "holds");
         tap(&mut b, &mut a, "layout.block.checklist");
+        assert_eq!(probe(&b, "sub"), "");
         assert_eq!(b.doc.node(b.sel).unwrap().word, "checklist");
         tap(&mut b, &mut a, "layout.param.rows.more");
         assert_eq!(lyt_param(&b.doc, b.sel, "rows"), "1");
@@ -3874,6 +5364,69 @@ mod tests {
         tap(&mut b, &mut a, "layout.param.mirror");
         assert_eq!(b.doc.head("mirror"), Some("1"));
         assert_eq!(probe(&b, "dirty"), "1");
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // The sheet for the keys and a controller (issue #526): its controls with their roles and the preview's regions,
+    // the selected one where the ring starts; a region the ring goes onto selected; the question's Keep editing where
+    // the ring starts and Discard never; the Holds panel on what the region holds; the keyboard: Text for a keyboard,
+    // its keys and the token chips for a controller.
+    #[test]
+    fn the_sheet_for_the_keys() {
+        use crate::keynav::{FocusFront, FrontKind};
+        setup();
+        let mut a = app(1404, 1872);
+        a.asked = Asked::No;
+        let mut b = open(&mut a, mixed(), false, 0);
+        fn nofollow(_: &mut App, _: &Hit) {}
+        let front = |b: &LayoutBuild, pad: bool| layoutbuild_focus_front(b, ScreenId::Editor, 25, pad, nofollow);
+        let role_of = |f: &FocusFront, id: i32, arg: i32| (0..f.hits.h.len()).find(|&i| f.hits.h[i].id == id && f.hits.h[i].arg == arg).map(|i| hits_meta(&f.hits, i).role);
+        let f = front(&b, false);
+        assert_eq!((f.kind, f.name), (FrontKind::Menu, "editor.layout"));
+        assert!(f.follow.is_some() && f.scroll.is_some());
+        let regions: Vec<Hit> = f.hits.h.iter().copied().filter(|h| h.id == LYB_FOCUS_REGION).collect();
+        assert_eq!(regions.len(), 5);
+        assert!(regions.iter().all(|h| rect_contains_rect(b.pv, h.r)));
+        assert_eq!(role_of(&f, LYB_FOCUS_REGION, b.sel as i32), Some(HitRole::Primary));
+        assert_eq!(role_of(&f, LYB_FOCUS_SPOT, focus_arg("layout.cancel")), Some(HitRole::Back));
+        assert!(!f.hits.h.iter().any(|h| h.r == b.pv), "the preview's own spot is its regions");
+        // the ring onto another region: it is selected
+        let other = regions.iter().find(|h| h.arg != b.sel as i32).copied().unwrap();
+        let mut d = RECT_EMPTY;
+        assert_eq!(layoutbuild_focus_select(&mut b, &mut a, &other, &mut d), LytBuildResult::Redraw);
+        assert_eq!(b.sel as i32, other.arg);
+        assert_eq!(layoutbuild_focus_select(&mut b, &mut a, &other, &mut d), LytBuildResult::None);
+        assert_eq!(role_of(&front(&b, true), LYB_FOCUS_REGION, other.arg), Some(HitRole::Primary));
+        // the Holds panel: what the region holds where the ring starts, the regions no start of their own
+        tap(&mut b, &mut a, "layout.holds");
+        assert_eq!(probe(&b, "sub"), "holds");
+        let f = front(&b, true);
+        let word = b.doc.node(b.sel).unwrap().word.clone();
+        assert_eq!(role_of(&f, LYB_FOCUS_SPOT, focus_arg(&format!("layout.block.{word}"))), Some(HitRole::Primary));
+        assert_eq!(role_of(&f, LYB_FOCUS_REGION, b.sel as i32), Some(HitRole::Button));
+        let mut d = RECT_EMPTY;
+        layoutbuild_back(&mut b, &mut a, &mut d);
+        // Discard this layout?: Keep editing where the ring starts, Discard never; no regions under the question
+        tap(&mut b, &mut a, "layout.split.down");
+        tap(&mut b, &mut a, "layout.cancel");
+        assert_eq!(probe(&b, "asking"), "discard");
+        let f = front(&b, true);
+        assert_eq!(role_of(&f, LYB_FOCUS_SPOT, focus_arg("layout.ask.no")), Some(HitRole::Primary));
+        assert_eq!(role_of(&f, LYB_FOCUS_SPOT, focus_arg("layout.ask.yes")), Some(HitRole::Danger));
+        assert!(!f.hits.h.iter().any(|h| h.id == LYB_FOCUS_REGION) && f.follow.is_none());
+        a.asked = Asked::No;
+        tap(&mut b, &mut a, "layout.ask.no");
+        // the name's keyboard: Text for a keyboard; for a controller its keys
+        tap(&mut b, &mut a, "layout.name");
+        assert_eq!(probe(&b, "keyboard"), "1");
+        assert_eq!(front(&b, false).kind, FrontKind::Text);
+        let f = front(&b, true);
+        assert_eq!((f.kind, f.name), (FrontKind::Menu, "keyboard"));
+        assert!(f.hits.h.iter().all(|h| h.id != LYB_FOCUS_REGION));
+        // shut: nothing
+        b.open = false;
+        assert_eq!(front(&b, true).kind, FrontKind::Off);
         canvas_free(&mut a.screen);
         reset();
     }
@@ -3924,6 +5477,7 @@ mod tests {
         a.asked = Asked::No;
         let mut b = open(&mut a, mixed(), true, 0);
         tap(&mut b, &mut a, "layout.tab.page");
+        assert!(page_to(&mut b, &mut a, "layout.param.date.today"));
         tap(&mut b, &mut a, "layout.param.date.today");
         assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
         let (doc, vars) = layoutbuild_result(&b).unwrap();
@@ -3937,6 +5491,15 @@ mod tests {
         a.asked = Asked::No;
         assert_eq!(tap(&mut b, &mut a, "layout.apply.all"), LytBuildResult::Done);
         assert!(layoutbuild_apply_all(&b));
+        // (the open page dated today unless the owner chose None, #527: every page made from a layout has a date)
+        assert_eq!(layoutbuild_result(&b).unwrap().1.unwrap().get("date"), Some(civil_text(calendar_today()).as_str()));
+        let mut b = open(&mut a, mixed(), false, 4);
+        tap(&mut b, &mut a, "layout.tab.page");
+        assert!(page_to(&mut b, &mut a, "layout.param.date.none"));
+        tap(&mut b, &mut a, "layout.param.date.none");
+        tap(&mut b, &mut a, "layout.done");
+        a.asked = Asked::No;
+        assert_eq!(tap(&mut b, &mut a, "layout.apply.all"), LytBuildResult::Done);
         assert!(layoutbuild_result(&b).unwrap().1.is_none());
 
         let mut b = open(&mut a, mixed(), false, 4);
@@ -3961,8 +5524,18 @@ mod tests {
         page.set("months", "12");
         let mut b = open(&mut a, mixed(), true, 0);
         layoutbuild_page_vars(&mut b, page.clone());
+        // (a planner's undated page opens on None: the planner dates its own pages, #527; today's date would print
+        // the wrong year on a planner of another year)
         assert_eq!(probe(&b, "vars"), lyt_vars_write(&page));
+        assert_eq!(probe(&b, "date"), "");
         tap(&mut b, &mut a, "layout.tab.page");
+        assert!(page_to(&mut b, &mut a, "layout.param.date.none"));
+        let row = items(&b, Tab::Page).into_iter().find(|it| it.key == Some("date")).expect("Date this page offered");
+        assert!(
+            matches!(row.kind, Kind::Chips { ref chips, .. } if chips.iter().any(|c| c.name == "layout.param.date.none" && c.on)),
+            "None is on"
+        );
+        assert!(page_to(&mut b, &mut a, "layout.param.date.today"));
         tap(&mut b, &mut a, "layout.param.date.today");
         assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
         let vars = layoutbuild_result(&b).unwrap().1.expect("the bindings, dated");
@@ -3979,7 +5552,7 @@ mod tests {
         layoutbuild_page_vars(&mut b, day.clone());
         assert_eq!(probe(&b, "vars"), lyt_vars_write(&day));
         tap(&mut b, &mut a, "layout.tab.page");
-        assert!(layoutbuild_point(&b, "layout.param.date.today").is_none());
+        assert!(!page_to(&mut b, &mut a, "layout.param.date.today"));
         assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
         assert!(layoutbuild_result(&b).unwrap().1.is_none(), "the page's bindings left as they are");
         canvas_free(&mut a.screen);
@@ -4094,6 +5667,385 @@ mod tests {
                 }
             }
         }
+        reset();
+    }
+
+    // Opened on a page's own paper (#527): nothing changed yet, the layout one region; the unsaved draft and the last
+    // layout used are Start from...'s first tiles, and while it covers the band only Cancel of the bar acts.
+    #[test]
+    fn it_opens_on_the_page_and_offers_the_draft_as_a_tile() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, lyt_start_paper(PAPER_DOTS).unwrap(), false, 0);
+        assert_eq!(probe(&b, "recipe"), "paper:10");
+        assert_eq!(probe(&b, "dirty"), "0");
+        assert_eq!(probe(&b, "crumb"), "Page");
+        b.draft = Some(mixed());
+        b.last = Some(lyt_preset("daily").unwrap());
+        tap(&mut b, &mut a, "layout.start");
+        assert_eq!(probe(&b, "sub"), "start");
+        assert!(layoutbuild_point(&b, "layout.preset.last").is_some());
+        assert!(layoutbuild_point(&b, "layout.done").is_none() && layoutbuild_point(&b, "layout.save").is_none());
+        assert!(layoutbuild_point(&b, "layout.cancel").is_some());
+        tap(&mut b, &mut a, "layout.preset.unsaved");
+        assert_eq!(probe(&b, "recipe"), lyt_recipe(&mixed()));
+        assert_eq!(probe(&b, "sub"), "");
+        assert!(layoutbuild_point(&b, "layout.done").is_some());
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // Page > Layout area > Centered, then Whole page: two undo steps back to the start. On a centered page the
+    // skeleton's regions are named in the crumb and cannot be joined or removed; a pen cut on its center keeps it the
+    // center; the crumb and Parent select each ancestor.
+    #[test]
+    fn a_centered_page_keeps_its_skeleton() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, mixed(), false, 0);
+        let start = lyt_write(&b.doc);
+        tap(&mut b, &mut a, "layout.tab.page");
+        tap(&mut b, &mut a, "layout.param.area.centered");
+        assert_eq!((probe(&b, "frame").as_str(), probe(&b, "keep").as_str()), ("80%", "1"));
+        let f = lyt_frame_of(&b.doc).unwrap();
+        assert_eq!(b.sel, f.center);
+        assert_eq!(probe(&b, "crumb"), "Page > Center");
+        tap(&mut b, &mut a, "layout.param.area.whole");
+        assert!(lyt_frame_of(&b.doc).is_none());
+        tap(&mut b, &mut a, "layout.undo");
+        tap(&mut b, &mut a, "layout.undo");
+        assert_eq!(lyt_write(&b.doc), start);
+
+        let mut b = open(&mut a, lyt_new("paper"), false, 0);
+        act(&mut b, &mut a, Act::Area(true), &mut RECT_EMPTY.clone());
+        let f = lyt_frame_of(&b.doc).unwrap();
+        for (n, name) in [(f.center, "Page > Center"), (f.top, "Page > Top margin"), (f.left, "Page > Left margin"), (f.right, "Page > Right margin")] {
+            select(&mut b, n);
+            layoutbuild_draw(&mut b, &mut a);
+            assert_eq!(probe(&b, "crumb"), name);
+            assert!(layoutbuild_point(&b, "layout.merge").is_none() && layoutbuild_point(&b, "layout.remove").is_none(), "{name}");
+            assert!(layoutbuild_point(&b, "layout.split.down").is_some(), "{name}");
+        }
+        select(&mut b, f.root);
+        layoutbuild_draw(&mut b, &mut a);
+        assert!(layoutbuild_point(&b, "layout.split.down").is_none(), "the skeleton's root is not split");
+        // (what the page itself holds is the Page tab's: no block replaces the skeleton from Contents)
+        b.tab = Tab::Block;
+        layoutbuild_draw(&mut b, &mut a);
+        tap(&mut b, &mut a, "layout.holds");
+        assert_eq!((probe(&b, "tab").as_str(), probe(&b, "sub").as_str()), ("page", ""));
+        // a pen line across the center: it stays the center, now two rows
+        select(&mut b, f.center);
+        layoutbuild_draw(&mut b, &mut a);
+        let c = to_screen(&b, first_box(&b.geom, f.center).unwrap().rect);
+        let y = (c.y + c.h / 2) as f32;
+        // (from well inside its edges: a contact near a divider drags it)
+        pen_line(&mut b, &mut a, (c.x as f32 + 60.0, y), ((c.x + c.w) as f32 - 60.0, y), 1000);
+        let g = lyt_frame_of(&b.doc).expect("still centered");
+        assert_eq!(b.doc.node(g.center).unwrap().word, "down");
+        assert_eq!(lyt_param(&b.doc, g.center, "frame"), "thin");
+        assert_eq!(probe(&b, "crumb"), "Page > Center > Paper");
+        tap(&mut b, &mut a, "layout.parent");
+        assert_eq!(b.sel, g.center);
+        tap(&mut b, &mut a, "layout.crumb.1");
+        assert_eq!(b.sel, g.root);
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // A centered page's margin dragged with Keep centered on moves both margins, one undo step; with it off, the one
+    // dragged alone. The steppers set fixed margins 5 mm a tap; the size chips set shares.
+    #[test]
+    fn keep_centered_moves_both_margins() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, lyt_new("paper"), false, 0);
+        act(&mut b, &mut a, Act::Area(true), &mut RECT_EMPTY.clone());
+        let f = lyt_frame_of(&b.doc).unwrap();
+        let drag = |b: &mut LayoutBuild, a: &mut App, dx: f32, t: u32| {
+            let idx = b.geom.dividers.iter().position(|d| d.parent == f.middle && d.index == 0).unwrap();
+            let (x, y) = point(b, &format!("layout.divider.{}", idx + 1));
+            let mut d = RECT_EMPTY;
+            layoutbuild_pointer(b, a, 0, &ev(InType::TouchDown, (x, y), t), &mut d);
+            assert!(matches!(b.gesture, Gesture::Drag(_)));
+            for k in 1..=4 {
+                layoutbuild_pointer(b, a, 1, &ev(InType::TouchMove, (x + dx * k as f32 / 4.0, y), t + k * 100), &mut d);
+            }
+            layoutbuild_pointer(b, a, 2, &ev(InType::TouchUp, (x + dx, y), t + 600), &mut d);
+        };
+        let (_, _, l0, r0) = margins_hmm(&b, &f);
+        let undo = b.undo.len();
+        drag(&mut b, &mut a, 60.0, 1000);
+        assert_eq!(b.undo.len(), undo + 1);
+        let (_, _, l1, r1) = margins_hmm(&b, &f);
+        assert!(l1 > l0 && l1.abs_diff(r1) <= 100, "{l0} {r0} -> {l1} {r1}");
+        b.keep = false;
+        drag(&mut b, &mut a, 60.0, 3000);
+        let (_, _, l2, r2) = margins_hmm(&b, &f);
+        assert!(l2 > l1 && r2.abs_diff(r1) <= 100, "{l1} {r1} -> {l2} {r2}");
+        // the steppers: Keep centered on, Top and bottom 5 mm a tap from where they are
+        b.keep = true;
+        b.tab = Tab::Page;
+        layoutbuild_draw(&mut b, &mut a);
+        let (t0, _, _, _) = margins_hmm(&b, &f);
+        tap(&mut b, &mut a, "layout.center.tb.more");
+        let (t1, bo1, _, _) = margins_hmm(&b, &f);
+        assert_eq!((t1, bo1), ((t0 / 500 + 1) * 500, (t0 / 500 + 1) * 500));
+        assert_eq!(probe(&b, "frame"), "custom");
+        tap(&mut b, &mut a, "layout.center.size.70");
+        assert_eq!(probe(&b, "frame"), "70%");
+        tap(&mut b, &mut a, "layout.center.size.square");
+        assert_eq!(probe(&b, "frame"), "square");
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // A pen stroke, not a tap, that makes no cut says why in a toast.
+    #[test]
+    fn a_short_pen_line_says_why() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, lyt_new("paper"), false, 0);
+        let (from, to) = (at_root(&b, 0.3, 0.5), at_root(&b, 0.55, 0.5));
+        pen_line(&mut b, &mut a, from, to, 1000);
+        assert_eq!(probe(&b, "recipe"), "paper:10");
+        assert_eq!(a.toast.as_str(), tr("Draw across most of the region to split it."));
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // Split of a split adds a Background region, not a copy of all it held.
+    #[test]
+    fn splitting_a_split_adds_a_background_region() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, mixed(), false, 0);
+        let root = b.doc.root;
+        select(&mut b, root);
+        layoutbuild_draw(&mut b, &mut a);
+        tap(&mut b, &mut a, "layout.split.across");
+        let r = probe(&b, "recipe");
+        assert!(r.starts_with("across[down[") && r.ends_with("| blank *1]"), "{r}");
+        assert_eq!(lyt_leaves(&b.doc).len(), 6);
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // Start from... on a centered page puts the layout into the center (the skeleton, background and frame kept); Whole
+    // page replaces it all but keeps the background when the layout has none.
+    #[test]
+    fn start_from_goes_into_the_center() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, lyt_new("paper"), false, 0);
+        let mut d = RECT_EMPTY;
+        act(&mut b, &mut a, Act::Area(true), &mut d);
+        let center = lyt_frame_of(&b.doc).unwrap().center;
+        act(&mut b, &mut a, Act::Param(center, "frame", "double".to_string()), &mut d);
+        act(&mut b, &mut a, Act::PickBack("quatrefoil".to_string()), &mut d);
+        assert_eq!(probe(&b, "back"), "quatrefoil");
+        tap(&mut b, &mut a, "layout.start");
+        assert_eq!(probe(&b, "sub"), "start");
+        tap(&mut b, &mut a, "layout.preset.daily");
+        let f = lyt_frame_of(&b.doc).expect("still centered");
+        assert_eq!(lyt_param(&b.doc, f.center, "frame"), "double");
+        assert_eq!(probe(&b, "back"), "quatrefoil");
+        let daily = lyt_preset("daily").unwrap();
+        assert_eq!(b.doc.node(f.center).unwrap().word, daily.node(daily.root).unwrap().word);
+        tap(&mut b, &mut a, "layout.start");
+        tap(&mut b, &mut a, "layout.sub.whole");
+        tap(&mut b, &mut a, "layout.preset.daily");
+        assert!(lyt_frame_of(&b.doc).is_none());
+        assert_eq!(probe(&b, "back"), "quatrefoil");
+        assert_eq!(probe(&b, "recipe"), lyt_recipe(&lyt_preset("daily").unwrap()));
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // The background chooser sets the page's background and its spacing, weight and space around; a change that would
+    // be too much to draw is refused with a toast.
+    #[test]
+    fn the_background_rows_and_the_cost_check() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, lyt_new("blank"), false, 0);
+        tap(&mut b, &mut a, "layout.tab.page");
+        tap(&mut b, &mut a, "layout.param.back");
+        assert_eq!(probe(&b, "sub"), "back");
+        tap(&mut b, &mut a, &format!("layout.back.{}", PAPER_DOTS.0));
+        assert_eq!((probe(&b, "sub").as_str(), probe(&b, "back").as_str()), ("", "10"));
+        tap(&mut b, &mut a, "layout.param.back.pitch.more");
+        assert_eq!(lyt_back(&b.doc).unwrap().pitch, 550);
+        tap(&mut b, &mut a, "layout.param.back.weight.light");
+        assert_eq!(lyt_back(&b.doc).unwrap().weight, 0);
+        tap(&mut b, &mut a, "layout.param.back.clear.less");
+        assert_eq!(lyt_back(&b.doc).unwrap().clear, 150);
+        // a background more than a page draws (dots over a page as wide as a hall: the sheet at 30 dpi) is refused,
+        // and the toast says why
+        let mut a = app(1860, 2480);
+        a.dpi = 30.0;
+        let mut b = open(&mut a, lyt_new("blank"), false, 0);
+        let before = lyt_write(&b.doc);
+        act(&mut b, &mut a, Act::PickBack(PAPER_DOTS.0.to_string()), &mut RECT_EMPTY.clone());
+        assert_eq!(lyt_write(&b.doc), before);
+        assert_eq!(probe(&b, "back"), "");
+        assert_eq!(a.toast.as_str(), tr("That is too much to draw on one page."));
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // The preview's keys: arrows select the nearest region that way, Shift+arrows move a divider 1 mm (one undo step),
+    // Delete removes, Ctrl+Z and Ctrl+Shift+Z undo and redo; other keys are left to the host.
+    #[test]
+    fn the_preview_keys() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, mixed(), false, 0);
+        let mut d = RECT_EMPTY;
+        let leaves = lyt_leaves(&b.doc);
+        select(&mut b, leaves[0]);
+        // the heading over the rest: Down to the nearest under it (the checklist's centre is higher than the paper's)
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_DOWN, 0, &mut d), LytBuildResult::Redraw);
+        assert_eq!(probe(&b, "sel"), "4");
+        // (nothing further right: the key is still the sheet's, nothing drawn)
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_RIGHT, 0, &mut d), LytBuildResult::Fast);
+        assert!(rect_is_empty(d));
+        assert_eq!(probe(&b, "sel"), "4");
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_LEFT, 0, &mut d), LytBuildResult::Redraw);
+        assert_eq!(probe(&b, "sel"), "2");
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_DOWN, 0, &mut d), LytBuildResult::Redraw);
+        assert_eq!(probe(&b, "sel"), "3");
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_UP, 0, &mut d), LytBuildResult::Redraw);
+        assert_eq!(probe(&b, "sel"), "2");
+        // Shift+Right: the paper's right edge 1 mm on, one step
+        let w0 = first_box(&b.geom, b.sel).unwrap().rect.w;
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_RIGHT, KEYMOD_SHIFT as u32, &mut d), LytBuildResult::Redraw);
+        let w1 = first_box(&b.geom, b.sel).unwrap().rect.w;
+        assert!((w1 - w0 - lyt_mm_px(100, 300.0)).abs() <= 2, "{w0} -> {w1}");
+        assert_eq!(probe(&b, "undo"), "1");
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_DELETE, 0, &mut d), LytBuildResult::Redraw);
+        assert_eq!(lyt_leaves(&b.doc).len(), 4);
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_Z, KEYMOD_CTRL as u32, &mut d), LytBuildResult::Redraw);
+        assert_eq!(lyt_leaves(&b.doc).len(), 5);
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_Z, (KEYMOD_CTRL | KEYMOD_SHIFT) as u32, &mut d), LytBuildResult::Redraw);
+        assert_eq!(lyt_leaves(&b.doc).len(), 4);
+        assert_eq!(layoutbuild_key(&mut b, &mut a, 30, 0, &mut d), LytBuildResult::None, "A is the host's");
+        assert_eq!(layoutbuild_key(&mut b, &mut a, KEY_ESC, 0, &mut d), LytBuildResult::Redraw, "Back asks first");
+        assert_eq!(probe(&b, "asking"), "discard");
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // The Tabs block (#527): the Index tab's and Year tab's switches with each one's word under it; an empty word shows
+    // the word it prints, the keyboard starts from it, and Done keeps the new word.
+    #[test]
+    fn the_tab_words_are_fields_under_their_switches() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut b = open(&mut a, lyt_new("tabs"), false, 0);
+        let order: Vec<&str> = items(&b, Tab::Block).iter().filter_map(|it| it.key).collect();
+        let at = |k: &str| order.iter().position(|x| *x == k).unwrap();
+        assert_eq!((at("index") + 1, at("year") + 1), (at("index.text"), at("year.text")), "{order:?}");
+        let field = items(&b, Tab::Block).into_iter().find(|it| it.key == Some("index.text")).unwrap();
+        assert!(matches!(field.kind, Kind::Field { ref value, placeholder: true, .. } if value == "Index"));
+        tap(&mut b, &mut a, "layout.param.index.text");
+        assert_eq!(probe(&b, "text"), "Index");
+        for k in ["bksp", "bksp", "bksp", "bksp", "t", "o", "c", "done"] {
+            tap(&mut b, &mut a, &format!("layout.key.{k}"));
+        }
+        assert_eq!(lyt_param(&b.doc, b.sel, "index.text"), "Itoc");
+        // the Year tab on a dated page prints its year: the empty field shows it, the keyboard starts from it, and
+        // Done with it unchanged leaves the field empty (each page keeps printing its own year, not this one)
+        let mut page = LytVars::default();
+        page.set("date", "2027-04-12");
+        layoutbuild_page_vars(&mut b, page);
+        let field = items(&b, Tab::Block).into_iter().find(|it| it.key == Some("year.text")).unwrap();
+        assert!(matches!(field.kind, Kind::Field { ref value, placeholder: true, .. } if value == "2027"), "{:?}", field.kind);
+        tap(&mut b, &mut a, "layout.param.year.text");
+        assert_eq!(probe(&b, "text"), "2027");
+        tap(&mut b, &mut a, "layout.key.done");
+        assert_eq!(lyt_param(&b.doc, b.sel, "year.text"), "", "left as offered");
+        tap(&mut b, &mut a, "layout.param.year.text");
+        for k in ["bksp", "bksp", "y", "done"] {
+            tap(&mut b, &mut a, &format!("layout.key.{k}"));
+        }
+        assert_eq!(lyt_param(&b.doc, b.sel, "year.text"), "20y");
+        tap(&mut b, &mut a, "layout.param.year");
+        assert_eq!(lyt_param(&b.doc, b.sel, "year"), "0");
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // Date placeholders (#527): the sheet's Text rows and preview print a sample date (today) when the page gets none,
+    // never braces; Pick a date steps a day and a month; None on a page that had a date takes it away.
+    #[test]
+    fn dates_print_and_can_be_picked() {
+        setup();
+        let mut a = app(1860, 2480);
+        let mut h = lyt_new("heading");
+        let root = h.root;
+        h.node_mut(root).unwrap().set_param("text", "{weekday} {d} {month} {year} {week}");
+        let mut b = open(&mut a, h, false, 0);
+        let mut page = LytVars::default();
+        page.set("date", "2027-04-12");
+        layoutbuild_page_vars(&mut b, page);
+        assert_eq!(probe(&b, "date"), "2027-04-12");
+        let field = items(&b, Tab::Block).into_iter().find(|it| it.key == Some("text")).unwrap();
+        assert!(matches!(field.kind, Kind::Field { ref value, .. } if value == "Monday 12 April 2027 15"), "{:?}", field.kind);
+        tap(&mut b, &mut a, "layout.tab.page");
+        assert!(page_to(&mut b, &mut a, "layout.date.day.more"), "a page dated another day opens on Pick a date");
+        tap(&mut b, &mut a, "layout.date.day.more");
+        tap(&mut b, &mut a, "layout.date.month.more");
+        assert_eq!(probe(&b, "date"), "2027-05-13");
+        // None: no date on the page, the sheet still shows a sample (today) and no braces
+        tap(&mut b, &mut a, "layout.param.date.none");
+        assert_eq!(probe(&b, "date"), "");
+        let field = items(&b, Tab::Block).into_iter().find(|it| it.key == Some("text")).unwrap();
+        assert!(matches!(field.kind, Kind::Field { ref value, .. } if !value.contains('{') && !value.trim().is_empty()));
+        assert_eq!(preview_vars(&b).date(), Some(calendar_today()));
+        assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
+        let (_, vars) = layoutbuild_result(&b).unwrap();
+        assert_eq!(vars.expect("the page's bindings, its date taken away").get("date"), None);
+        canvas_free(&mut a.screen);
+        reset();
+    }
+
+    // Date this page is offered wherever the page's date shows, a text's token or not (#527): the owner's "2026" page
+    // is one Tabs block (its active month and its Year tab follow the date), a month's calendar, a tracker's days, a
+    // heading's arrows. A layout the date changes nothing on offers no choice.
+    #[test]
+    fn date_this_page_is_offered_where_the_date_shows() {
+        setup();
+        let mut a = app(1860, 2480);
+        for (word, key, value, offered) in [
+            ("tabs", "", "", true),
+            ("month", "", "", true),
+            ("tracker", "", "", true),
+            ("heading", "arrows", "1", true),
+            ("heading", "link", "week", true),
+            ("heading", "", "", false),
+            ("checklist", "", "", false),
+        ] {
+            let mut d = lyt_new(word);
+            let root = d.root;
+            let n = d.node_mut(root).unwrap();
+            if word == "heading" {
+                n.set_param("text", "Notes");
+            }
+            if !key.is_empty() {
+                n.set_param(key, value);
+            }
+            let mut b = open(&mut a, d, false, 0);
+            tap(&mut b, &mut a, "layout.tab.page");
+            assert_eq!(page_to(&mut b, &mut a, "layout.param.date.none"), offered, "{word} {key}={value}");
+            if offered {
+                // (and None leaves the page undated: its Tabs block's Year tab says its word, no month is active)
+                tap(&mut b, &mut a, "layout.param.date.none");
+                assert_eq!(tap(&mut b, &mut a, "layout.done"), LytBuildResult::Done);
+                assert!(layoutbuild_result(&b).unwrap().1.is_none(), "{word}: no date written");
+            }
+        }
+        canvas_free(&mut a.screen);
         reset();
     }
 }

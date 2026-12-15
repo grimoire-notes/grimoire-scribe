@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-12 12:56-0600\n"
+"POT-Creation-Date: 2026-12-14 14:01-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -296,6 +296,12 @@ msgstr ""
 
 #: rust/src/actions.rs
 msgid "Pen feel"
+msgstr ""
+
+#. TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: the toolbar takes the focus, so the
+#. arrow keys move over its buttons (Tab, or a controller's Start, by default); again, the page has it back.
+#: rust/src/actions.rs
+msgid "Open the toolbar"
 msgstr ""
 
 #: rust/src/actions.rs
@@ -727,8 +733,8 @@ msgstr ""
 #. it is.
 #. TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
 #. notebook it opened (about 500 px at 44 px).
-#. TRANSLATORS: (the All apps page's launcher, under its square, about 300 px at 36 px) Grimacs, the notes'
-#. editor. Grimacs is its name: keep it as it is.
+#. TRANSLATORS: (the home row's and the All apps page's launcher, under its square, about 300 px at 36 px)
+#. Grimacs, the notes' editor. Grimacs is its name: keep it as it is.
 #: rust/src/actions.rs rust/src/editor.rs rust/src/library.rs
 msgid "Grimacs"
 msgstr ""
@@ -1754,8 +1760,11 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. TRANSLATORS: a toast in Files: the file or folder went to the trash folder on the Kindle's storage (%s).
+#. TRANSLATORS: Grimacs's dread after x: where the entries went (%s the trash folder as the owner finds
+#. it, "grimoire/trash" on the Kindle); Files' Trash puts them back. One line of about 1200 px at 44 px.
 #. TRANSLATORS: a deleted notebook went to the trash folder on the Kindle's storage (%s).
-#: rust/src/browser.rs rust/src/library.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/dread.rs rust/src/library.rs
+#: rust/src/stickersheet.rs
 #, c-format
 msgid "Moved to %s"
 msgstr ""
@@ -2303,19 +2312,26 @@ msgstr ""
 
 #. TRANSLATORS: the hint below the Fingers and pen sheet's rows (about 1300 px at 44 px bold, or two lines at 34 px).
 #: rust/src/chordsheet.rs
-msgid "Hold the fingers still until rings show around them, then use the pen. Lift them and the pen goes back to its tool."
+msgid ""
+"Hold the fingers still until rings show around them, then use the pen. Lift "
+"them and the pen goes back to its tool."
 msgstr ""
 
 #. TRANSLATORS: a second hint on the same sheet (about 1300 px at 44 px bold, or two lines at 34 px): one finger
 #. held still gives the pen one stroke, and the pen must start far from the finger.
 #: rust/src/chordsheet.rs
-msgid "One finger works for one stroke, with the pen started well away from it."
+msgid ""
+"One finger works for one stroke, with the pen started well away from it."
 msgstr ""
 
 #. TRANSLATORS: a hint on the same sheet while Settings > Gestures' switch is off (about 1300 px at 44 px bold,
 #. or two lines at 34 px).
 #: rust/src/chordsheet.rs
 msgid "Gestures are off: these wait until they are on."
+msgstr ""
+
+#: rust/src/chordsheet.rs rust/src/library.rs
+msgid "Couldn't save gestures."
 msgstr ""
 
 #. TRANSLATORS: the Status bar settings page's row for how large the shared status bar is, which a
@@ -2403,6 +2419,103 @@ msgstr ""
 
 #: rust/src/dispmenu.rs
 msgid "Couldn't save sleep screen"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread (its directory buffer, Emacs's dired) when a folder cannot be listed: %s is the
+#. folder's path in Grimoire's data folder. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Can't list %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-x d prompt (dread, its directory buffer: Emacs's dired), a folder's path in Grimoire's
+#. data folder, "/" standing for that folder. Keep "Dread" (its name). About 700 px at 44 px.
+#: rust/src/dread.rs
+msgid "Dread (directory): "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a link or C-x C-f names a file outside the Notes
+#. folder, which Grimacs never opens. One line of about 1100 px at 44 px.
+#: rust/src/dread.rs rust/src/grimacscmd.rs
+msgid "Grimacs visits files in Notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), the `+` prompt: a new folder's name, made in the folder
+#. listed. About 600 px at 44 px.
+#: rust/src/dread.rs
+msgid "Create directory: "
+msgstr ""
+
+#: rust/src/dread.rs
+#, c-format
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), the R prompt: where the entry goes (%s its name, or "2 files").
+#. About 900 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Rename %s to: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread, the C prompt: where a copy of the file goes (%s its name, or "2 files").
+#. About 900 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Copy %s to: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), x with nothing flagged with d (Emacs's words). One line.
+#: rust/src/dread.rs
+msgid "(No deletions requested)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name): it goes to Grimoire's trash, from
+#. where Files puts it back. Keep "(yes or no)" and the answers yes and no as they are. About 1200 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Move %s to the trash? (yes or no) "
+msgstr ""
+
+#. TRANSLATORS: as "Move %s to the trash? (yes or no) ", for %d entries.
+#: rust/src/dread.rs
+#, c-format
+msgid "Move %d file to the trash? (yes or no) "
+msgid_plural "Move %d files to the trash? (yes or no) "
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired) when the folder typed at C-x d is above Grimoire's data
+#. folder, or one of its own it keeps to itself. Keep "dread" (its name). One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "dread stays inside Grimoire's data folder."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread when a folder would be made, or an entry renamed or moved, outside the
+#. Notes folder (dread changes nothing else). Keep "dread". One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "dread writes inside Notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread when a folder could not be made (%s its path). One line.
+#: rust/src/dread.rs
+#, c-format
+msgid "Can't make %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread when a copy could not be made: a folder, a file over 64 MB, a name taken,
+#. or a place outside Notes. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "Couldn't copy: dread copies files into Notes, never over one."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread when an entry could not be moved to the trash (%s its name): outside
+#. Notes, or the storage refused it. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Couldn't move %s to the trash"
 msgstr ""
 
 #. TRANSLATORS: the title of the keyboard that names the page a held link goes to (about 1500 px at 44 px).
@@ -3354,12 +3467,6 @@ msgstr ""
 msgid "Reverted buffer from file"
 msgstr ""
 
-#. TRANSLATORS: Grimacs's echo area when a link or C-x C-f names a file outside the Notes
-#. folder, which Grimacs never opens. One line of about 1100 px at 44 px.
-#: rust/src/grimacscmd.rs
-msgid "Grimacs visits files in Notes only."
-msgstr ""
-
 #. TRANSLATORS: (also) when a new note cannot be made.
 #. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
 #. 1000 px at 44 px.
@@ -3435,10 +3542,37 @@ msgstr[1] ""
 msgid "%s changed on disk; save anyway? (y or n)"
 msgstr ""
 
+#. TRANSLATORS: Grimacs's question on C-x C-c (Emacs's save-some-buffers) for a note with unsaved edits: %s is
+#. its path in Notes; y saves it, n leaves it unsaved. Keep "(y or n)" as it is. One line of about 1700 px at
+#. 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Save file %s? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits (Emacs's words): yes leaves
+#. Grimacs and the edits are lost, no stays. Keep "(yes or no)" and the answers yes and no as they are. One line of
+#. about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Modified buffers exist; exit anyway? (yes or no) "
+msgstr ""
+
 #. TRANSLATORS: Grimacs's M-x butterfly, its last line (a joke on Emacs's: the screen has just flashed clean).
 #. One line of about 1200 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "The ink has been flipped, bit by bit."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are
+#. drawn with their markup out of sight. One line of about 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-pretty mode enabled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-pretty again: the notes' markup shown as it is. One line of
+#. about 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-pretty mode disabled"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
@@ -4385,12 +4519,12 @@ msgid "As a page"
 msgstr ""
 
 #. TRANSLATORS: the weight of an embedded paper's lines in a Custom layout (chips, about 280 px at 34 px).
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout choice"
 msgid "Normal"
 msgstr ""
 
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout choice"
 msgid "Strong"
 msgstr ""
@@ -4430,7 +4564,8 @@ msgstr ""
 
 #. TRANSLATORS: what a Custom layout heading links to when it is tapped with a finger in a planner: nothing, or
 #. the page of its date's week, month or year (chips, about 280 px at 34 px).
-#. TRANSLATORS: a Custom layout region's frame: none, a thin line or a heavy one (chips, about 280 px at 34 px).
+#. TRANSLATORS: a Custom layout region's frame: none, a thin line, a heavy one, two thin lines, a dashed line,
+#. corners only, or corners with a small ring in each (chips, about 280 px at 34 px).
 #. TRANSLATORS: what each cell of a Custom layout's repeated region stands for: nothing, or a day, a week or a
 #. month (dated pages print each cell's date) (chips, about 280 px at 34 px).
 #. TRANSLATORS: the span the dated cells of a Custom layout's repeated region cover: none (counted from the
@@ -4459,7 +4594,7 @@ msgstr ""
 #. about 280 px at 34 px).
 #. TRANSLATORS: the mark in each of a Custom layout habit tracker's cells: a square or a circle (chips, about
 #. 280 px at 34 px).
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout choice"
 msgid "Square"
 msgstr ""
@@ -4545,6 +4680,26 @@ msgstr ""
 
 #: rust/src/layout.rs
 msgctxt "layout choice"
+msgid "Double"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Dashed"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Corners"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Ornate"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
 msgid "Day"
 msgstr ""
 
@@ -4561,7 +4716,7 @@ msgctxt "layout param"
 msgid "Fit"
 msgstr ""
 
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout param"
 msgid "Spacing"
 msgstr ""
@@ -4571,7 +4726,7 @@ msgctxt "layout param"
 msgid "Margin"
 msgstr ""
 
-#: rust/src/layout.rs
+#: rust/src/layout.rs rust/src/layoutbuild.rs
 msgctxt "layout param"
 msgid "Line weight"
 msgstr ""
@@ -4730,6 +4885,18 @@ msgctxt "layout param"
 msgid "Year tab"
 msgstr ""
 
+#. TRANSLATORS: the word the Index tab and the Year tab of a Custom layout's Tabs block print, which the owner may
+#. change (empty: the planner's own word, "Index" and the year or "Year"; one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Index tab word"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Year tab word"
+msgstr ""
+
 #: rust/src/layout.rs
 msgctxt "layout param"
 msgid "Page numbers"
@@ -4770,12 +4937,13 @@ msgid "Each"
 msgstr ""
 
 #. TRANSLATORS: the kinds of block a Custom layout region holds, on the Custom layout sheet's block chooser (a
-#. chip's name under its icon, about 230 px at 34 px, two lines at most): an empty region, an embedded paper (any
-#. of the papers), a heading (a date or a title), a checklist, a schedule of hours, a month's calendar, a habit
-#. tracker (a grid of rows and day columns), a planner's tabs and a planner's index of pages.
+#. chip's name under its icon, about 230 px at 34 px, two lines at most): a region that shows the page's
+#. background (a pattern chosen for the whole page, or plain white), an embedded paper (any of the papers), a
+#. heading (a date or a title), a checklist, a schedule of hours, a month's calendar, a habit tracker (a grid of
+#. rows and day columns), a planner's tabs and a planner's index of pages.
 #: rust/src/layout.rs
 msgctxt "layout block"
-msgid "Blank"
+msgid "Background"
 msgstr ""
 
 #: rust/src/layout.rs
@@ -5122,37 +5290,38 @@ msgstr ""
 
 #. TRANSLATORS: the Custom layout sheet's verbs beside the page's preview, on buttons of about 220 px at 44 px
 #. (or two lines at 34 px): split the selected region in two, one part above the other; in two side by side;
-#. join it with the next one; take it away (the others take its room); select the region holding it.
+#. join it with the next part of its split (with the previous one when it is the last); take it away (the
+#. others take its room).
 #: rust/src/layoutbuild.rs
-msgid "Split down"
+msgid "Split into rows"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
-msgid "Split across"
+msgid "Split into columns"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
-msgid "Merge"
+msgid "Join with previous"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Join with next"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
 msgid "Remove"
 msgstr ""
 
-#: rust/src/layoutbuild.rs
-msgid "Parent"
-msgstr ""
-
-#. TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): the selected
-#. region's block and its settings; the region itself (its size, frame, caption); the whole page.
+#. TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): what the selected
+#. region holds and its settings; the region's own box (its size, frame, caption); the whole page.
 #: rust/src/layoutbuild.rs
 msgctxt "layout tab"
-msgid "Block"
+msgid "Contents"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
 msgctxt "layout tab"
-msgid "Region"
+msgid "Size"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
@@ -5179,29 +5348,128 @@ msgstr ""
 msgid "Your custom music"
 msgstr ""
 
-#. TRANSLATORS: the last chip of the Custom layout sheet's block chooser: puts a preset or a saved layout into the
-#. selected region (mix and match; about 230 px at 34 px in bold beside an icon, two lines at most).
+#. TRANSLATORS: the first tile of the Custom layout sheet's Holds panel: puts a preset or a saved layout into the
+#. selected region (mix and match; a tile of about 330 px at 34 px in bold beside an icon, two lines at most).
 #: rust/src/layoutbuild.rs
-msgid "Layout..."
+msgid "Put a layout here..."
 msgstr ""
 
-#. TRANSLATORS: the Custom layout sheet's Block tab for a region a newer Grimoire made, which this one keeps as
-#. it is (one line of about 700 px at 34 px, or two).
+#. TRANSLATORS: the backgrounds of a Custom layout's page (tiles of the background chooser, 192 px at 31 px,
+#. and the Background row's value): none (white), then the papers by their names, then three ornamental
+#. patterns: four-lobed tracery, a wall of stone blocks, small rose windows.
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Plain"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Quatrefoils"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Stonework"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Rosettes"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout holds"
+msgid "Rows (%d)"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout holds"
+msgid "Columns (%d)"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout holds"
+msgid "Repeated (%d)"
+msgstr ""
+
+#. TRANSLATORS: the last line of the Custom layout sheet's Contents tab, on every screen (one line of about 700 px
+#. at 34 px, or two): the pen gesture on the page's preview. A region is one part of the page.
+#: rust/src/layoutbuild.rs
+msgid "Draw a line across a region with the pen to split it."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Contents tab for a region a newer Grimoire made, which this one keeps
+#. as it is (one line of about 700 px at 34 px, or two).
 #: rust/src/layoutbuild.rs
 msgid "Newer block"
 msgstr ""
 
-#. TRANSLATORS: the Custom layout sheet's Block tab when the selected region is smaller than its block needs to
-#. be comfortable to write in (one line of about 700 px at 34 px, or two).
+#. TRANSLATORS: the first row of the Custom layout sheet's Contents tab: what the selected region holds (a paper, a
+#. heading, a checklist...); a tap opens the list to choose from (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Holds"
+msgstr ""
+
+#. TRANSLATORS: the value of the Holds row of the Custom layout sheet's Contents tab for a centered page itself
+#. (its center and margins; a tap goes to the Page tab, where Layout area is; about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout holds"
+msgid "Centered layout"
+msgstr ""
+
+#. TRANSLATORS: under the Holds row of a Custom layout region that shows the page's background (one line
+#. of about 700 px at 34 px, or two); %s is the background's name (Dot grid, Quatrefoils...).
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "Shows the page's background: %s."
+msgstr ""
+
+#. TRANSLATORS: the same, for a page with no background (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Plain white. Choose a background in the Page tab."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Contents tab when the selected region is smaller than its block needs
+#. to be comfortable to write in (one line of about 700 px at 34 px, or two).
 #: rust/src/layoutbuild.rs
 msgid "Too small to write in"
 msgstr ""
 
-#. TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Region tab (chips, about
-#. 280 px at 34 px): a share of its split (1 to 9, against its neighbours' shares), or fixed in mm.
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout size"
+msgid "%d%%"
+msgstr ""
+
+#. TRANSLATORS: a centered Custom layout's center shaped wider than tall, and one sized by hand (chips of the
+#. Page tab, about 280 px at 34 px; also after "Center: " in the Size tab).
 #: rust/src/layoutbuild.rs
 msgctxt "layout size"
-msgid "Share"
+msgid "Landscape"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Custom"
+msgstr ""
+
+#. TRANSLATORS: the Size row of a centered Custom layout's center and margins, which the Page tab sizes
+#. together (a button of about 420 px at 34 px in bold); %s is 80%, Square, Custom...
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "Center: %s"
+msgstr ""
+
+#. TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Size tab (chips, about 280 px
+#. at 34 px): a number of parts of its split, shared with its neighbours' parts as the page grows or shrinks; or
+#. fixed in mm.
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Flexible"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
@@ -5209,14 +5477,106 @@ msgctxt "layout size"
 msgid "Fixed"
 msgstr ""
 
+#. TRANSLATORS: a Flexible region's size between its - and + (about 190 px at 34 px in bold): how many
+#. parts of its split it takes.
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "%d part"
+msgid_plural "%d parts"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: a centered Custom layout's margins beside their - and + in the Page tab (one line of about 420
+#. px at 34 px each): the top and bottom ones together, the two sides together; or each alone (Top, Bottom,
+#. Left, Right) while Keep centered is off.
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Top and bottom"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Sides"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Top"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Bottom"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Left"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Right"
+msgstr ""
+
+#. TRANSLATORS: a switch of the Custom layout sheet's Page tab (about 600 px at 34 px): a centered layout's
+#. opposite margins move together, so it stays in the middle of the page.
+#: rust/src/layoutbuild.rs
+msgid "Keep centered"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: the pattern behind the page's Background regions and
+#. around a centered layout (a picker's label, about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Background"
+msgstr ""
+
+#. TRANSLATORS: the lightest weight of a Custom layout page's background lines (a chip beside Normal and
+#. Strong, about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout choice"
+msgid "Light"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: how far a page's background keeps away from the regions
+#. drawn over it (beside its - and +, one line of about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Space around regions"
+msgstr ""
+
+#. TRANSLATORS: under a Custom layout's Background rows when no region of the page shows it yet (one line of
+#. about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Shows in Background regions and around a centered layout."
+msgstr ""
+
+#. TRANSLATORS: where a Custom layout's regions go (chips beside "Layout area" in the Page tab, about 280 px
+#. at 34 px): the whole page, or a box in its middle with a margin all round.
+#: rust/src/layoutbuild.rs
+msgctxt "layout area"
+msgid "Whole page"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout area"
+msgid "Centered"
+msgstr ""
+
+#. TRANSLATORS: the first row of the Custom layout sheet's Page tab (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Layout area"
+msgstr ""
+
 #. TRANSLATORS: the Custom layout sheet's Page tab, beside their - and + (one line of about 420 px at 34 px each):
-#. the room at the page's sides and bottom; the room kept clear at its top (under the status bar).
+#. the room at the page's sides and bottom; the room kept clear at its top, under the status bar.
 #: rust/src/layoutbuild.rs
 msgid "Margins"
 msgstr ""
 
 #: rust/src/layoutbuild.rs
-msgid "Top band"
+msgid "Space for the status bar"
 msgstr ""
 
 #. TRANSLATORS: the Custom layout sheet's Page tab: the layout's columns the other way round, for writing
@@ -5248,10 +5608,78 @@ msgstr ""
 msgid "Today"
 msgstr ""
 
-#. TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none
-#. or today's (about 420 px at 34 px).
+#. TRANSLATORS: the third chip beside "Date this page": another day, chosen with the day and month
+#. steppers under it (about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Pick a date"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none,
+#. today's or another day's (about 420 px at 34 px).
 #: rust/src/layoutbuild.rs
 msgid "Date this page"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Day"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Month"
+msgstr ""
+
+#. TRANSLATORS: over the Custom layout sheet's preview while the layout is one region (up to three lines of
+#. about 500 px at 34 px in bold, on a white chip): how to begin.
+#: rust/src/layoutbuild.rs
+msgid ""
+"Start from a layout, or draw a line across the page with the pen to split it."
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Page"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Center"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Top margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Bottom margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Left margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Right margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Rows"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Columns"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Repeated"
 msgstr ""
 
 #. TRANSLATORS: on a crossed-out tile of the Custom layout sheet's My layouts: a layout file this Grimoire
@@ -5268,6 +5696,16 @@ msgstr ""
 msgid "Damaged"
 msgstr ""
 
+#: rust/src/layoutbuild.rs
+msgctxt "layout tile"
+msgid "Unsaved"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout tile"
+msgid "Last used"
+msgstr ""
+
 #. TRANSLATORS: the two lists of the Custom layout sheet's Start from... (tabs of about 300 px at 44 px): the
 #. layouts Grimoire comes with, and the ones saved with Save...
 #: rust/src/layoutbuild.rs
@@ -5282,6 +5720,31 @@ msgstr ""
 #. header (about 300 px at 44 px).
 #: rust/src/layoutbuild.rs rust/src/stickersheet.rs
 msgid "Edit"
+msgstr ""
+
+#. TRANSLATORS: the first line of Put a layout here... in the Custom layout sheet (about 1000 px at 34 px): the
+#. region the layout chosen goes into; %s is its name (Left margin, Checklist, Center...).
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "Into: %s"
+msgstr ""
+
+#. TRANSLATORS: Start from... on a centered Custom layout (chips, about 400 px at 34 px each): the layout chosen
+#. goes into the center, the margins and background kept; or it replaces the whole page.
+#: rust/src/layoutbuild.rs
+msgctxt "layout target"
+msgid "Into the center"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout target"
+msgid "Whole page"
+msgstr ""
+
+#. TRANSLATORS: the first line of the Custom layout sheet's Start from... (about 1000 px at 34 px, or two
+#. lines): a tile replaces the whole layout, and Undo brings it back.
+#: rust/src/layoutbuild.rs
+msgid "Replaces the whole page. Undo brings it back."
 msgstr ""
 
 #. TRANSLATORS: the Custom layout sheet's My layouts with nothing saved yet (one line of about 1000 px at
@@ -5348,16 +5811,6 @@ msgstr ""
 
 #: rust/src/layoutbuild.rs
 msgctxt "layout token"
-msgid "Day"
-msgstr ""
-
-#: rust/src/layoutbuild.rs
-msgctxt "layout token"
-msgid "Month"
-msgstr ""
-
-#: rust/src/layoutbuild.rs
-msgctxt "layout token"
 msgid "Year"
 msgstr ""
 
@@ -5366,13 +5819,11 @@ msgctxt "layout token"
 msgid "Week"
 msgstr ""
 
-#. TRANSLATORS: the Custom layout sheet's note under its verbs, on a large screen only (up to five lines of about
-#. 950 px at 34 px): the gestures on the page's preview. A region is one part of the page; a hold selects the
-#. region holding the one under it.
+#. TRANSLATORS: the keyboard's title for Save... on the Custom layout sheet: the name the layout is kept under
+#. in My layouts (about 900 px at 44 px).
 #: rust/src/layoutbuild.rs
-msgid ""
-"Draw a line across a region with the pen to split it there. Drag a line "
-"between regions to resize them. Hold a region to select the one around it."
+msgctxt "keyboard"
+msgid "Name in My layouts"
 msgstr ""
 
 #. TRANSLATORS: toasts of the Custom layout sheet's Save... and of renaming a saved layout (one line of about
@@ -5396,6 +5847,18 @@ msgstr ""
 msgid "Saved to My layouts"
 msgstr ""
 
+#. TRANSLATORS: a toast of the Custom layout sheet when a background (or its spacing or weight) would make the
+#. page more than Grimoire draws on one page (one line of about 1700 px at 44 px in bold, or two).
+#: rust/src/layoutbuild.rs
+msgid "That is too much to draw on one page."
+msgstr ""
+
+#. TRANSLATORS: a toast of the Custom layout sheet after a pen line on the preview too short to
+#. split the region under it (one line of about 1700 px at 44 px in bold, or two).
+#: rust/src/layoutbuild.rs
+msgid "Draw across most of the region to split it."
+msgstr ""
+
 #. TRANSLATORS: the names of the layouts Grimoire comes with, under each one's picture on the Custom layout
 #. sheet's Start from page and in the New planner sheet's page choosers (about 230 px at 31 px, two lines at most).
 #. "Cornell+" is Cornell notes with more; "Time-block day" plans a day in blocks of time; a week spread is a week
@@ -5404,6 +5867,24 @@ msgstr ""
 #: rust/src/layoutpresets.rs
 msgctxt "layout preset"
 msgid "Daily"
+msgstr ""
+
+#. TRANSLATORS: layouts Grimoire comes with (#527): a page of dots with a plain region in a thin frame at its
+#. middle; a plain region in an ornate frame on a pattern of quatrefoils (as an old book's page); a ruled page in a
+#. double frame with white margins.
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Centered on dots"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Folio"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Bordered page"
 msgstr ""
 
 #: rust/src/layoutpresets.rs
@@ -5987,10 +6468,6 @@ msgstr ""
 msgid "No buttons for %s now."
 msgstr ""
 
-#: rust/src/library.rs
-msgid "Couldn't save gestures."
-msgstr ""
-
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): Disable in the record
 #. card removed the action's gestures; %s is the action's name ("Undo", "Next page").
 #: rust/src/library.rs
@@ -6084,10 +6561,6 @@ msgid "Too straight: give it a turn."
 msgstr ""
 
 #: rust/src/library.rs
-msgid "Too straight: give it two turns."
-msgstr ""
-
-#: rust/src/library.rs
 msgid "Too many turns: draw a simpler shape."
 msgstr ""
 
@@ -6124,17 +6597,15 @@ msgstr ""
 msgid "Now for %s. Use moves it here."
 msgstr ""
 
-#. TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
+#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
+#. stroke): lengthen that stroke.
 #: rust/src/library.rs
-#, c-format
-msgid "That is the shape for %s. Use moves it here."
+msgid "Too easy to make by accident."
 msgstr ""
 
-#. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
-#. shape is kept but fires only for a close draw, because a slip of the finger can look like
-#. it (a V, an L, a check mark).
 #: rust/src/library.rs
-msgid "Kept strict: a slip looks like it. Draw it much like this."
+msgid "Make the short stroke longer."
 msgstr ""
 
 #. TRANSLATORS: the record card's status line; %s is the action whose shape is too close.
@@ -6149,26 +6620,17 @@ msgstr ""
 msgid "Checking how near a slip comes..."
 msgstr ""
 
+#. TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
 #: rust/src/library.rs
-msgid "Checking that a slip cannot draw it..."
+#, c-format
+msgid "That is the shape for %s. Use moves it here."
 msgstr ""
 
-#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
-#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
-#. stroke): lengthen that stroke.
+#. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
+#. shape is kept but fires only for a close draw, because a slip of the finger can look like
+#. it (a V, an L, a check mark).
 #: rust/src/library.rs
-msgid "Too easy to make by accident."
-msgstr ""
-
-#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
-#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
-#. stroke): lengthen that stroke.
-#: rust/src/library.rs
-msgid "Make the short stroke longer."
-msgstr ""
-
-#: rust/src/library.rs
-msgid "Give it two turns or a loop."
+msgid "Kept strict: a slip looks like it. Draw it much like this."
 msgstr ""
 
 #: rust/src/library.rs
@@ -6704,10 +7166,6 @@ msgid "One stroke, without lifting. Turns and loops work best."
 msgstr ""
 
 #: rust/src/library.rs
-msgid "One stroke, without lifting. Two turns or a loop."
-msgstr ""
-
-#: rust/src/library.rs
 msgid "Use"
 msgstr ""
 
@@ -6997,6 +7455,20 @@ msgstr ""
 #: rust/src/library.rs
 #, c-format
 msgid "Reload shortcuts.ini (%d, %d refused)"
+msgstr ""
+
+#. TRANSLATORS: (Shortcuts sheet) a switch: the arrow keys, Tab, Enter and Esc, and a controller's
+#. d-pad, A and B, move over the menus and sheets and open what they are on (about 1300 px at 44 px
+#. in bold).
+#: rust/src/library.rs
+msgid "Move with the keys"
+msgstr ""
+
+#. TRANSLATORS: (Shortcuts sheet) one line under Move with the keys, how it goes (two lines of about
+#. 1300 px at 34 px at most).
+#: rust/src/library.rs
+msgid ""
+"Arrows move, Enter opens, Esc goes back. On a page, Tab opens the toolbar."
 msgstr ""
 
 #: rust/src/library.rs

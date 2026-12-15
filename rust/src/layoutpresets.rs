@@ -644,13 +644,91 @@ const PLANNER_NOTES: &str = concat!(
     "n.3=tabs\n",
 );
 
-static PRESETS: [LytPreset; 24] = [
+// The centered pages (#527): a center region in a frame, margins of the page's background around it (DESIGN-2 3.8).
+// "Centered on dots" and "Folio" are 80% both ways (shares 1:8:1); "Bordered page" has fixed 12 mm margins.
+const CENTERED_DOTS: &str = concat!(
+    "grimoire-layout 1\n",
+    "back=10\n",
+    "bottom=0\n",
+    "lang=en\n",
+    "name=Centered on dots\n",
+    "root=1\n",
+    "side=0\n",
+    "n.1=down\n",
+    "n.1.kids=2,3,4\n",
+    "n.1.sizes=*1,*8,*1\n",
+    "n.2=blank\n",
+    "n.3=across\n",
+    "n.3.kids=5,6,7\n",
+    "n.3.sizes=*1,*8,*1\n",
+    "n.4=blank\n",
+    "n.5=blank\n",
+    "n.6=paper\n",
+    "n.6.frame=thin\n",
+    "n.6.kind=4\n",
+    "n.6.role=center\n",
+    "n.7=blank\n",
+);
+const FOLIO: &str = concat!(
+    "grimoire-layout 1\n",
+    "back=quatrefoil\n",
+    "back.weight=light\n",
+    "bottom=0\n",
+    "lang=en\n",
+    "name=Folio\n",
+    "root=1\n",
+    "side=0\n",
+    "n.1=down\n",
+    "n.1.kids=2,3,4\n",
+    "n.1.sizes=*1,*8,*1\n",
+    "n.2=blank\n",
+    "n.3=across\n",
+    "n.3.kids=5,6,7\n",
+    "n.3.sizes=*1,*8,*1\n",
+    "n.4=blank\n",
+    "n.5=blank\n",
+    "n.6=paper\n",
+    "n.6.frame=ornate\n",
+    "n.6.kind=4\n",
+    "n.6.role=center\n",
+    "n.7=blank\n",
+);
+const BORDERED: &str = concat!(
+    "grimoire-layout 1\n",
+    "bottom=0\n",
+    "lang=en\n",
+    "name=Bordered page\n",
+    "root=1\n",
+    "side=0\n",
+    "n.1=down\n",
+    "n.1.kids=2,3,4\n",
+    "n.1.sizes=1200,*1,1200\n",
+    "n.2=blank\n",
+    "n.3=across\n",
+    "n.3.kids=5,6,7\n",
+    "n.3.sizes=1200,*1,1200\n",
+    "n.4=blank\n",
+    "n.5=blank\n",
+    "n.6=paper\n",
+    "n.6.frame=double\n",
+    "n.6.kind=6\n",
+    "n.6.role=center\n",
+    "n.7=blank\n",
+);
+
+static PRESETS: [LytPreset; 27] = [
     // TRANSLATORS: the names of the layouts Grimoire comes with, under each one's picture on the Custom layout
     // sheet's Start from page and in the New planner sheet's page choosers (about 230 px at 31 px, two lines at most).
     // "Cornell+" is Cornell notes with more; "Time-block day" plans a day in blocks of time; a week spread is a week
     // on one half of a page turned sideways and notes on the other. The "Planner ..." ones are made for a planner's
     // index, year, month, week, day and notes pages.
     LytPreset { id: "daily", label: nc_("layout preset", "Daily"), planner: None, text: DAILY },
+    // TRANSLATORS: layouts Grimoire comes with (#527): a page of dots with a plain region in a thin frame at its
+    // middle; a plain region in an ornate frame on a pattern of quatrefoils (as an old book's page); a ruled page in a
+    // double frame with white margins.
+    LytPreset { id: "centered-dots", label: nc_("layout preset", "Centered on dots"), planner: None, text: CENTERED_DOTS },
+    LytPreset { id: "folio", label: nc_("layout preset", "Folio"), planner: None, text: FOLIO },
+    LytPreset { id: "bordered", label: nc_("layout preset", "Bordered page"), planner: None, text: BORDERED },
     LytPreset { id: "timeblock", label: nc_("layout preset", "Time-block day"), planner: None, text: TIMEBLOCK },
     LytPreset { id: "week", label: nc_("layout preset", "Week"), planner: None, text: WEEK },
     LytPreset { id: "week-notes", label: nc_("layout preset", "Week + notes"), planner: None, text: WEEK_NOTES },

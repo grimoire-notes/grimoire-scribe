@@ -453,6 +453,86 @@ pub fn hidkeys_trigger_event(state: &mut HidKeys, t: &HidTriggers, code: i32, va
     0
 }
 
+/// A controller's left stick as the d-pad (issue #526): ABS_X and ABS_Y, each pushed past half its travel from its
+/// centre, a press of the d-pad's code that way (544 to 547), let back to a quarter or under, its release. Only the
+/// axis pushed further presses, so a diagonal never presses two; one direction is held at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HidStick {
+    /// the controller has a left stick (ABS_X and ABS_Y with a range)
+    pub on: bool,
+    pub centre: [i32; 2],
+    /// from the centre to an end
+    pub half: [i32; 2],
+    pub v: [i32; 2],
+    /// the direction held (544 to 547), 0 none
+    pub dir: i32,
+}
+/// The left stick of a controller with ABS_X and ABS_Y (info, by ABS code), at rest.
+pub fn hidkeys_stick(st: &mut HidStick, axes: &[u8; HID_ABS_BYTES], info: &[HidAxis; HIDKEYS_AXES]) {
+    *st = HidStick::default();
+    if !(bit(axes, 0) && bit(axes, 1)) || span(&info[0]) <= 1 || span(&info[1]) <= 1 {
+        return;
+    }
+    st.on = true;
+    for i in 0..2 {
+        let a = &info[i];
+        st.half[i] = (span(a) / 2) as i32;
+        st.centre[i] = (a.minimum as i64 + span(a) / 2) as i32;
+        st.v[i] = st.centre[i];
+    }
+}
+fn stick_dir(axis: usize, d: i32) -> i32 {
+    match (axis, d < 0) {
+        (0, true) => 546,
+        (0, false) => 547,
+        (_, true) => 544,
+        (_, false) => 545,
+    }
+}
+/// An EV_ABS event of the left stick (code 0 or 1): the release of the direction held and the press of a new one in
+/// out, as many as there are (0 to 2: a stick thrown straight across lets go of one way and presses the other).
+/// Any other axis does nothing.
+pub fn hidkeys_stick_event(state: &mut HidKeys, st: &mut HidStick, code: i32, value: i32, out: &mut [HidPress; 2]) -> i32 {
+    if !st.on || !(0..2).contains(&code) {
+        return 0;
+    }
+    st.v[code as usize] = value;
+    if state.dropped {
+        return 0;
+    }
+    let d = [st.v[0] - st.centre[0], st.v[1] - st.centre[1]];
+    let mut n = 0;
+    if st.dir != 0 {
+        let axis = if st.dir >= 546 { 0 } else { 1 };
+        let sign = if st.dir == 544 || st.dir == 546 { -1 } else { 1 };
+        if (d[axis] * sign) as i64 * 4 > st.half[axis] as i64 {
+            return 0;
+        }
+        out[n] = HidPress { code: st.dir, mods: 0, gamepad: true, up: true };
+        n += 1;
+        st.dir = 0;
+    }
+    // (the axis pushed further, by the share of its travel)
+    let share = |i: usize| (d[i].unsigned_abs() as i64 * 1024) / (st.half[i].max(1) as i64);
+    let axis = if share(0) >= share(1) { 0 } else { 1 };
+    if d[axis].unsigned_abs() as i64 * 2 > st.half[axis] as i64 {
+        st.dir = stick_dir(axis, d[axis]);
+        out[n] = HidPress { code: st.dir, mods: 0, gamepad: true, up: false };
+        n += 1;
+    }
+    n as i32
+}
+/// The direction the stick holds, let go (a resync, a lost frame): its release in out, 0 or 1 of them.
+pub fn hidkeys_stick_release(st: &mut HidStick, out: &mut HidPress) -> i32 {
+    if st.dir == 0 {
+        return 0;
+    }
+    *out = HidPress { code: st.dir, mods: 0, gamepad: true, up: true };
+    st.dir = 0;
+    st.v = st.centre;
+    1
+}
+
 /// The scan for keyboards and controllers that come (input_evdev.c's key_scan) runs while shortcuts
 /// are on, every HIDKEYS_SCAN_MS, but never while the pen or a finger is in use (busy: the pen near
 /// or touching, a finger down) nor until the pen has been gone HIDKEYS_SCAN_QUIET_MS: nothing reads

@@ -27,6 +27,16 @@ pub struct LytLink {
     pub rect: Rect,
     pub target: String,
 }
+/// One tab of a Tabs block as the page draws it (#527): its area, the target the layout gives it ("" for none: a
+/// tab of a page outside a planner's span), and the label it prints. On a page that is not part of a generated
+/// planner the editor makes each one without a page to go to an open link slot (its link made as a hand-drawn one,
+/// in links.ini over this area).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LytSlot {
+    pub rect: Rect,
+    pub target: String,
+    pub label: String,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LytCost {
     pub segments: u32,
@@ -43,7 +53,7 @@ pub enum LytPrim {
     Line { x0: i32, y0: i32, x1: i32, y1: i32, w: i32, gray: u8, dash: i32 },
     /// outline, w px inside r
     Frame { r: Rect, w: i32, gray: u8 },
-    /// solid fill: only gray 0 is allowed (1.6)
+    /// solid fill: gray 0 (the active tab), or 255 in the background's run (its knockouts, #527) (1.6)
     Fill { r: Rect, gray: u8 },
     /// anti-aliased circle outline (round checkboxes, tracker circles)
     Circle { cx: i32, cy: i32, r: i32, w: i32, gray: u8 },
@@ -51,6 +61,9 @@ pub enum LytPrim {
     Text { r: Rect, face: FontFace, cap_px: i32, gray: u8, text: String },
     /// an embedded paper drawn as itself in r
     Paper { r: Rect, kind: PaperKind },
+    /// a paper as the page's own paper (its phase that of a page of the canvas's size), shown only inside r: the
+    /// page's background at its own spacing and weight (#527)
+    Back { r: Rect, kind: PaperKind },
 }
 
 // How each primitive is drawn (lyt_render, and the tests that read the list):
@@ -62,6 +75,11 @@ pub enum LytPrim {
 //   clipped to r.
 // - Paper: the paper `kind` with r as its page (paper_render_view at zoom 1 for the papers of rulings, paper_render
 //   on a box-sized canvas for the dots, isometric and hexagon papers), clipped to r.
+// - Back: the paper `kind` as the whole canvas's paper (paper_render_view at zoom 1 over the canvas, or paper_render
+//   straight into it), clipped to r: pixel for pixel the paper as a page of its own draws it there.
+//
+// The list is the page's background first (its pattern, then the white knockouts around every region that hides it:
+// the only fills of 255), then the embedded papers, then everything else the layout draws.
 
 // ---- the palette, the widths, the text sizes ----
 
@@ -200,10 +218,6 @@ fn month_name(doc: &LytDoc, token: &str, m: u8) -> String {
     v.set("mnum", &m.to_string());
     lyt_expand(doc, &v, token)
 }
-// A head word (names.index, names.year...), else its English.
-fn head_word<'a>(doc: &'a LytDoc, key: &str, english: &'a str) -> &'a str {
-    doc.head(key).filter(|s| !s.trim().is_empty()).unwrap_or(english)
-}
 
 // ---- the parameters ----
 
@@ -315,6 +329,10 @@ struct Lay<'a> {
     t3: i32,
     t5: i32,
     mode: Mode,
+    /// the page's background and its knockouts (#527), drawn first
+    back: Vec<LytPrim>,
+    /// what `put` adds goes to `back` (the background pass)
+    in_back: bool,
     papers: Vec<LytPrim>,
     prims: Vec<LytPrim>,
     links: Vec<LytLink>,
@@ -374,6 +392,8 @@ impl<'a> Lay<'a> {
             t3: t(3.0),
             t5: t(5.0),
             mode: Mode::Count,
+            back: Vec::new(),
+            in_back: false,
             papers: Vec::new(),
             prims: Vec::new(),
             links: Vec::new(),
@@ -389,7 +409,9 @@ impl<'a> Lay<'a> {
     fn put(&mut self, p: LytPrim) {
         match self.mode {
             Mode::Draw => {
-                if matches!(p, LytPrim::Paper { .. }) {
+                if self.in_back {
+                    self.back.push(p);
+                } else if matches!(p, LytPrim::Paper { .. }) {
                     self.papers.push(p);
                 } else {
                     self.prims.push(p);
@@ -402,7 +424,7 @@ impl<'a> Lay<'a> {
                     LytPrim::Frame { .. } => c.segments = c.segments.saturating_add(4),
                     LytPrim::Circle { .. } => c.dots = c.dots.saturating_add(1),
                     LytPrim::Text { text, .. } => c.glyphs = c.glyphs.saturating_add(text.chars().count() as u32),
-                    LytPrim::Paper { r, kind } => {
+                    LytPrim::Paper { r, kind } | LytPrim::Back { r, kind } => {
                         let k = paper_cost(*kind, r.w, r.h, self.dpi);
                         c.segments = c.segments.saturating_add(k.segments);
                         c.dots = c.dots.saturating_add(k.dots);
@@ -471,8 +493,144 @@ impl<'a> Lay<'a> {
     // ---- the boxes ----
 
     fn draw_all(&mut self) {
+        self.background();
         for i in 0..self.g.boxes.len() {
             self.draw_box(i);
+        }
+    }
+
+    // ---- the page's background (#527): a pattern over the solved page, then white around every region that hides it ----
+
+    fn background(&mut self) {
+        let Some(bk) = lyt_back(self.doc) else { return };
+        let a = self.g.page;
+        if self.mode == Mode::Links || rect_is_empty(a) || self.g.boxes.is_empty() {
+            return;
+        }
+        self.in_back = true;
+        // The knockouts: every leaf that is not a Background region (a word this build lacks too: it draws white),
+        // every container with a frame or a caption, a Background region's caption strip; each kept `clear` around.
+        let doc = self.doc;
+        let clear = self.px(bk.clear as i64);
+        let mut knock = Vec::new();
+        for i in 0..self.g.boxes.len() {
+            let b = self.g.boxes[i];
+            let Some(n) = doc.node(b.node) else { continue };
+            if rect_is_empty(b.rect) {
+                continue;
+            }
+            let framed = lyt_param(doc, n.id, "frame") != "none";
+            let captioned = !lyt_param(doc, n.id, "caption").is_empty();
+            let r = if n.is_container() {
+                if !framed && !captioned {
+                    continue;
+                }
+                b.rect
+            } else if lyt_block_of(n).is_some_and(|d| d.word == "blank") {
+                if !captioned {
+                    continue;
+                }
+                Rect { x: b.rect.x, y: b.rect.y, w: b.rect.w, h: (b.content.y - b.rect.y).max(0) }
+            } else {
+                b.rect
+            };
+            let k = rect_intersect(rect_inflate(r, clear), a);
+            if !rect_is_empty(k) {
+                knock.push(k);
+            }
+        }
+        match bk.pattern {
+            LytPattern::Paper(kind) => {
+                let native = match kind {
+                    PAPER_NARROW_NM | PAPER_MEDIUM_NM | PAPER_WIDE_NM => Some(Native::Ruled { margin: false }),
+                    PAPER_GRID => Some(Native::Grid),
+                    PAPER_DOTS => Some(Native::Dots),
+                    PAPER_RETICLE => Some(Native::Cross),
+                    PAPER_SEYES => Some(Native::Seyes),
+                    _ => None,
+                };
+                match native {
+                    // a spacing of its own, or a weight other than normal: whole cells over the page
+                    Some(nk) if bk.pitch > 0 || bk.weight != 1 => self.ruling(a, kind, nk, bk.pitch as i64, bk.weight, false),
+                    // else the paper exactly as on a page of its own (isometric, hexagon and the staves always)
+                    _ => self.put(LytPrim::Back { r: a, kind }),
+                }
+            }
+            LytPattern::Motif(m) => self.motif(a, m, bk.pitch, bk.weight, &knock),
+        }
+        for k in knock {
+            self.put(LytPrim::Fill { r: k, gray: G_WHITE });
+        }
+        self.in_back = false;
+    }
+
+    // A motif over a in whole cells at `pitch` hundredths of a mm (0: its own, 10 mm; Stonework 8 mm), the rest split
+    // to both sides: quatrefoils (four rings through each cell's middle), stonework (courses and staggered joints) or
+    // rosettes (a ring and a dot on a half-drop grid). Gray by weight: light 136, normal 119, strong 68. A quatrefoil or
+    // rosette that would reach into one of `knock` (the regions kept white, with their space around) is left out
+    // whole, never cut in half at the white's edge.
+    fn motif(&mut self, a: Rect, m: LytMotif, pitch: u32, weight: u8, knock: &[Rect]) {
+        let clear_of = |cx: i32, cy: i32, e: i32| {
+            let r = Rect { x: cx - e, y: cy - e, w: 2 * e + 1, h: 2 * e + 1 };
+            knock.iter().all(|&k| rect_is_empty(rect_intersect(k, r)))
+        };
+        let own = if m == LytMotif::Stonework { 800 } else { 1000 };
+        let p = self.px(if pitch > 0 { pitch } else { own } as i64).max(8);
+        let w = weight.min(2) as usize;
+        let g = [G_FAINT, G_RULE, G_STRONG][w];
+        let dark = [G_RULE, G_MARGIN, G_HEAD][w];
+        let t = self.t2;
+        let (nx, ny) = (a.w / p, a.h / p);
+        if nx == 0 || ny == 0 {
+            return;
+        }
+        let (x0, y0) = (a.x + (a.w - nx * p) / 2, a.y + (a.h - ny * p) / 2);
+        let cells = Rect { x: x0, y: y0, w: nx * p, h: ny * p };
+        match m {
+            LytMotif::Quatrefoil => {
+                let r = (p * 16 / 100).max(t + 1);
+                for j in 0..ny {
+                    for i in 0..nx {
+                        let (cx, cy) = (x0 + i * p + p / 2, y0 + j * p + p / 2);
+                        if !clear_of(cx, cy, 2 * r + t) {
+                            continue;
+                        }
+                        for (dx, dy) in [(0, -r), (0, r), (-r, 0), (r, 0)] {
+                            self.put(LytPrim::Circle { cx: cx + dx, cy: cy + dy, r, w: t, gray: g });
+                        }
+                    }
+                }
+            }
+            LytMotif::Stonework => {
+                for j in 1..ny {
+                    self.hrule(x0, x0 + nx * p, y0 + j * p, t, g, 0, cells);
+                }
+                for j in 0..ny {
+                    let mut k = 1 + (j % 2);
+                    while k < nx {
+                        self.vrule(x0 + k * p, y0 + j * p, y0 + (j + 1) * p, t, g, 0, cells);
+                        k += 2;
+                    }
+                }
+            }
+            LytMotif::Rosette => {
+                let r = (p * 22 / 100).max(t + 1);
+                let dot = self.px(40).max(2);
+                for i in 0..nx {
+                    let drop = if i % 2 == 1 { p / 2 } else { 0 };
+                    for j in 0..ny {
+                        let (cx, cy) = (x0 + i * p + p / 2, y0 + j * p + p / 2 + drop);
+                        if cy + p / 2 > y0 + ny * p {
+                            break;
+                        }
+                        if !clear_of(cx, cy, r + t) {
+                            continue;
+                        }
+                        self.put(LytPrim::Circle { cx, cy, r, w: t, gray: g });
+                        self.put(LytPrim::Circle { cx, cy, r: dot, w: dot, gray: dark });
+                    }
+                }
+            }
         }
     }
 
@@ -485,25 +643,18 @@ impl<'a> Lay<'a> {
         }
         let bv = lyt_box_vars(doc, self.vars, &b);
         // its frame and caption (every node's)
-        let fw = match lyt_param(doc, n.id, "frame") {
-            "thin" => {
-                self.put(LytPrim::Frame { r: b.rect, w: self.t2, gray: G_RULE });
-                self.t2
-            }
-            "heavy" => {
-                self.put(LytPrim::Frame { r: b.rect, w: self.t5, gray: G_INK });
-                self.t5
-            }
-            _ => 0,
-        };
+        let style = lyt_param(doc, n.id, "frame");
+        self.frame(b.rect, style);
+        let fw = lyt_frame_inset(style, self.dpi);
         let caption = lyt_param(doc, n.id, "caption");
         if !caption.is_empty() {
             let inset = fw + self.px(dec(lyt_param(doc, n.id, "pad")));
             let top = b.rect.y + inset;
             let lead = self.px(100);
             let strip = Rect { x: b.rect.x + inset + lead, y: top, w: b.rect.w - 2 * inset - 2 * lead, h: b.content.y - top };
+            // (trimmed: an undated page's "{date} {week}" prints nothing, not a lone space)
             let t = lyt_expand(doc, &bv, caption);
-            self.text(strip, &t, FontFace::FixedBold, CAP_S, CAP_S, G_LABEL, 0);
+            self.text(strip, t.trim(), FontFace::FixedBold, CAP_S, CAP_S, G_LABEL, 0);
         }
         if n.is_container() {
             if lyt_param(doc, n.id, "lines") == "1" {
@@ -517,6 +668,59 @@ impl<'a> Lay<'a> {
         }
         let Some(def) = lyt_block_of(n) else { return };
         self.block(&b, n, def, &bv);
+    }
+
+    // A region's frame in its style (lyt_frame_inset keeps its content clear of it): thin and heavy outlines, double
+    // (two black outlines 1.2 mm apart), dashed (1.5 mm dashes), corners (black arms of 6 mm, a quarter of a short
+    // side at most) and ornate (the corners with a ring of 1.5 mm inside each).
+    fn frame(&mut self, r: Rect, style: &str) {
+        let (t2, t3) = (self.t2, self.t3);
+        match style {
+            "thin" => self.put(LytPrim::Frame { r, w: t2, gray: G_RULE }),
+            "heavy" => self.put(LytPrim::Frame { r, w: self.t5, gray: G_INK }),
+            "double" => {
+                self.put(LytPrim::Frame { r, w: t2, gray: G_INK });
+                let g = t2 + self.px(120);
+                if r.w > 2 * (g + t2) && r.h > 2 * (g + t2) {
+                    self.put(LytPrim::Frame { r: Rect { x: r.x + g, y: r.y + g, w: r.w - 2 * g, h: r.h - 2 * g }, w: t2, gray: G_INK });
+                }
+            }
+            "dashed" => {
+                if r.w < 2 * t2 || r.h < 2 * t2 {
+                    return;
+                }
+                let dash = self.px(150).max(t2);
+                let (x1, y1) = (r.x + r.w, r.y + r.h);
+                self.put(LytPrim::Line { x0: r.x, y0: r.y, x1, y1: r.y, w: t2, gray: G_RULE, dash });
+                self.put(LytPrim::Line { x0: r.x, y0: y1 - t2, x1, y1: y1 - t2, w: t2, gray: G_RULE, dash });
+                self.put(LytPrim::Line { x0: r.x, y0: r.y, x1: r.x, y1, w: t2, gray: G_RULE, dash });
+                self.put(LytPrim::Line { x0: x1 - t2, y0: r.y, x1: x1 - t2, y1, w: t2, gray: G_RULE, dash });
+            }
+            "corners" | "ornate" => {
+                let (ah, av) = (self.px(600).min(r.w / 4), self.px(600).min(r.h / 4));
+                if ah < t3 || av < t3 {
+                    return;
+                }
+                let (x1, y1) = (r.x + r.w, r.y + r.h);
+                for (top, left) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let hy = if top { r.y } else { y1 - t3 };
+                    let (hx0, hx1) = if left { (r.x, r.x + ah) } else { (x1 - ah, x1) };
+                    self.put(LytPrim::Line { x0: hx0, y0: hy, x1: hx1, y1: hy, w: t3, gray: G_INK, dash: 0 });
+                    let vx = if left { r.x } else { x1 - t3 };
+                    let (vy0, vy1) = if top { (r.y, r.y + av) } else { (y1 - av, y1) };
+                    self.put(LytPrim::Line { x0: vx, y0: vy0, x1: vx, y1: vy1, w: t3, gray: G_INK, dash: 0 });
+                }
+                if style == "ornate" {
+                    let (rad, d) = (self.px(150).max(t2 + 1), t3 + self.px(160));
+                    if r.w > 2 * (d + rad) && r.h > 2 * (d + rad) {
+                        for (cx, cy) in [(r.x + d, r.y + d), (x1 - d, r.y + d), (r.x + d, y1 - d), (x1 - d, y1 - d)] {
+                            self.put(LytPrim::Circle { cx, cy, r: rad, w: t2, gray: G_INK });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     // One block in its box: its drawing in Draw and Count, its link slots in Links (from the same geometry).
@@ -596,6 +800,7 @@ impl<'a> Lay<'a> {
         let fill = bp(n, def, "fit") != "page";
         let pitch = bpi(n, def, "pitch").max(0);
         let strong = bp(n, def, "weight") == "strong";
+        let weight = if strong { 2 } else { 1 };
         let margin = bpon(n, def, "margin");
         let native = match kind {
             PAPER_NARROW | PAPER_MEDIUM | PAPER_WIDE => Some(Native::Ruled { margin: true }),
@@ -608,7 +813,7 @@ impl<'a> Lay<'a> {
         };
         match native {
             // Fill, a spacing of its own or strong lines: the rulings drawn here in whole cells.
-            Some(nk) if fill || pitch > 0 || strong => self.ruling(c, kind, nk, pitch as i64, strong, margin),
+            Some(nk) if fill || pitch > 0 || strong => self.ruling(c, kind, nk, pitch as i64, weight, margin),
             _ => {
                 if kind != PAPER_BLANK && paper_is_known(kind) {
                     self.put(LytPrim::Paper { r: c, kind });
@@ -619,8 +824,10 @@ impl<'a> Lay<'a> {
 
     // A paper's rulings over c in whole cells at its own spacing (or `pitch` hundredths of a mm), the rest split to
     // both sides: rules under each line's cell, a grid's lines (every fifth darker), dots or crosses in the cells'
-    // middles, Seyes's lines every 2 mm (every fourth strong) and its 8 mm columns.
-    fn ruling(&mut self, c: Rect, kind: PaperKind, nk: Native, pitch: i64, strong: bool, margin: bool) {
+    // middles, Seyes's lines every 2 mm (every fourth strong) and its 8 mm columns. `weight` 0 light (a background's:
+    // one palette step lighter than normal, never lighter than 136), 1 normal, 2 strong.
+    fn ruling(&mut self, c: Rect, kind: PaperKind, nk: Native, pitch: i64, weight: u8, margin: bool) {
+        let (strong, light) = (weight >= 2, weight == 0);
         let own = match kind {
             PAPER_NARROW | PAPER_NARROW_NM => 550,
             PAPER_MEDIUM | PAPER_MEDIUM_NM => 710,
@@ -645,7 +852,13 @@ impl<'a> Lay<'a> {
                 // is the first line's top). A last rule within half a pitch of the bottom edge is left out: the edge
                 // (often a divider or a frame) is that line, and a rule beside it would draw a double line with a
                 // sliver too thin to write in.
-                let (t, g) = if strong { (t3, G_STRONG) } else { (t2, G_RULE) };
+                let (t, g) = if strong {
+                    (t3, G_STRONG)
+                } else if light {
+                    (t2, G_FAINT)
+                } else {
+                    (t2, G_RULE)
+                };
                 let mut y = c.y + p;
                 while c.y + c.h - y >= p / 2 {
                     self.hrule(c.x, c.x + c.w, y, t, g, 0, c);
@@ -667,9 +880,15 @@ impl<'a> Lay<'a> {
                     return;
                 }
                 let (x0, y0) = (c.x + (c.w - nx * p) / 2, c.y + (c.h - ny * p) / 2);
-                let (light, fifth) = if strong { (G_LABEL, G_HEAD) } else { (G_FAINT, G_LABEL) };
+                let (thin, fifth) = if strong {
+                    (G_LABEL, G_HEAD)
+                } else if light {
+                    (G_FAINT, G_RULE)
+                } else {
+                    (G_FAINT, G_LABEL)
+                };
                 for five in [false, true] {
-                    let (t, g) = if five { (t3, fifth) } else { (t2, light) };
+                    let (t, g) = if five { (t3, fifth) } else { (t2, thin) };
                     for i in 0..=nx {
                         if (i % 5 == 0) == five {
                             self.vrule(x0 + i * p, y0, y0 + ny * p, t, g, 0, c);
@@ -694,10 +913,23 @@ impl<'a> Lay<'a> {
                         if nk == Native::Dots {
                             // the Dot grid's dots: 2.4 px across at 300 dpi
                             let r = (2.4 * self.dpi / 300.0).round().max(1.0) as i32 + strong as i32;
-                            self.put(LytPrim::Circle { cx, cy, r, w: r, gray: if strong { G_INK } else { G_HEAD } });
+                            let g = if strong {
+                                G_INK
+                            } else if light {
+                                G_LABEL
+                            } else {
+                                G_HEAD
+                            };
+                            self.put(LytPrim::Circle { cx, cy, r, w: r, gray: g });
                         } else {
                             // the Cross grid's crosses: arms of 0.9 mm
-                            let (t, g) = if strong { (t3, G_HEAD) } else { (t2, G_LABEL) };
+                            let (t, g) = if strong {
+                                (t3, G_HEAD)
+                            } else if light {
+                                (t2, G_FAINT)
+                            } else {
+                                (t2, G_LABEL)
+                            };
                             let arm = self.px(90).max(t);
                             self.put(LytPrim::Line { x0: cx - arm, y0: cy - t / 2, x1: cx + arm, y1: cy - t / 2, w: t, gray: g, dash: 0 });
                             self.put(LytPrim::Line { x0: cx - t / 2, y0: cy - arm, x1: cx - t / 2, y1: cy + arm, w: t, gray: g, dash: 0 });
@@ -717,16 +949,17 @@ impl<'a> Lay<'a> {
                     return;
                 }
                 let (x0, y0) = (c.x + (c.w - nx * sq) / 2, c.y + (c.h - ny * sq) / 2);
+                let (cols, lines) = if light { (G_FAINT, G_RULE) } else { (G_RULE, G_STRONG) };
                 for k in 0..=ny * 4 {
                     if k % 4 != 0 {
                         self.hrule(x0, x0 + nx * sq, y0 + k * step, t2, G_FAINT, 0, c);
                     }
                 }
                 for i in 0..=nx {
-                    self.vrule(x0 + i * sq, y0, y0 + ny * sq, t2, G_RULE, 0, c);
+                    self.vrule(x0 + i * sq, y0, y0 + ny * sq, t2, cols, 0, c);
                 }
                 for k in 0..=ny {
-                    self.hrule(x0, x0 + nx * sq, y0 + k * sq, t3, G_STRONG, 0, c);
+                    self.hrule(x0, x0 + nx * sq, y0 + k * sq, t3, lines, 0, c);
                 }
                 if margin {
                     self.vrule(margin_x(x0, sq), y0, y0 + ny * sq, t3, G_MARGIN, 0, c);
@@ -785,7 +1018,8 @@ impl<'a> Lay<'a> {
         if !self.drawing() {
             return;
         }
-        let text = lyt_expand(self.doc, bv, bp(n, def, "text"));
+        // (trimmed: an undated page's "{date} {week}" prints nothing, not a lone space)
+        let text = lyt_expand(self.doc, bv, bp(n, def, "text")).trim().to_string();
         let align = match bp(n, def, "align") {
             "center" => 1,
             "right" => 2,
@@ -1159,16 +1393,28 @@ impl<'a> Lay<'a> {
                 (None, Some(d)) => (Some(d.y), 1),
                 _ => (None, 1),
             };
+            // (the Index and Year tabs' own words, index.text and year.text (#527), their tokens filled in from the
+            // box's bindings: "{year}" prints the page's year)
+            let bv = lyt_box_vars(doc, vars, b);
+            let own = |key: &str| lyt_expand(doc, &bv, n.param(key).map(str::trim).unwrap_or("")).trim().to_string();
             if bpon(n, def, "index") {
-                let name = head_word(doc, "names.index", "Index").to_string();
+                let mut name = own("index.text");
+                if name.is_empty() {
+                    name = lyt_tab_word(doc, 0, "index");
+                }
                 let short = name.chars().take(1).collect();
                 tabs.push(tab(name, short, Some("index".to_string()), unit == "index", true));
             }
             if bpon(n, def, "year") {
+                let word = own("year.text");
                 let (label, short, target) = match year {
-                    Some(y) => (y.to_string(), format!("{:02}", y % 100), Some(t_year(y))),
+                    Some(y) if word.is_empty() => (y.to_string(), format!("{:02}", y % 100), Some(t_year(y))),
+                    Some(y) => {
+                        let s = word.chars().take(2).collect();
+                        (word, s, Some(t_year(y)))
+                    }
                     None => {
-                        let w = head_word(doc, "names.year", "Year").to_string();
+                        let w = if word.is_empty() { lyt_tab_word(doc, 0, "year") } else { word };
                         let s = w.chars().take(1).collect();
                         (w, s, None)
                     }
@@ -1401,8 +1647,9 @@ fn paper_cost(k: PaperKind, w: i32, h: i32, dpi: f32) -> LytCost {
 
 // ---- the list, its cache and its cost ----
 
-/// A layout's drawing for one page size: its primitives (embedded papers first, so each region's paper is under
-/// everything drawn over it), or None when refused (newer, or past LYT_COST_MAX).
+/// A layout's drawing for one page size: its primitives (the page's background and its knockouts first, then the
+/// embedded papers, so each region's paper is under everything drawn over it), or None when refused (newer, or past
+/// LYT_COST_MAX).
 type Drawn = Option<Vec<LytPrim>>;
 
 fn over(c: LytCost) -> bool {
@@ -1421,7 +1668,8 @@ fn build(doc: &LytDoc, vars: &LytVars, w: i32, h: i32, dpi: f32) -> Drawn {
     }
     lay.mode = Mode::Draw;
     lay.draw_all();
-    let mut out = std::mem::take(&mut lay.papers);
+    let mut out = std::mem::take(&mut lay.back);
+    out.append(&mut lay.papers);
     out.append(&mut lay.prims);
     Some(out)
 }
@@ -1487,7 +1735,7 @@ pub fn lyt_prim_rect(p: &LytPrim) -> Rect {
                 Rect { x: x0, y: y0.min(y1), w, h: (y1 - y0).abs() }
             }
         }
-        LytPrim::Frame { r, .. } | LytPrim::Fill { r, .. } | LytPrim::Text { r, .. } | LytPrim::Paper { r, .. } => r,
+        LytPrim::Frame { r, .. } | LytPrim::Fill { r, .. } | LytPrim::Text { r, .. } | LytPrim::Paper { r, .. } | LytPrim::Back { r, .. } => r,
         LytPrim::Circle { cx, cy, r, .. } => Rect { x: cx - r - 1, y: cy - r - 1, w: 2 * r + 2, h: 2 * r + 2 },
     }
 }
@@ -1587,8 +1835,33 @@ fn raster_paper(c: &mut Canvas, kind: PaperKind, r: Rect, dpi: f32) {
     c.clip = saved;
 }
 
+// The page's background paper over r, as a w x h page's own paper (the canvas's origin is the page's): the papers of
+// rulings through a view at zoom 1 over the whole page, the others (dots, isometric, hexagon) by paper_render
+// straight into the canvas when it is the page's size (as page_paper_render draws a page of them), else through a
+// page-sized scratch canvas (raster_paper's, cached). The phase is the page's either way.
+fn raster_back(c: &mut Canvas, kind: PaperKind, r: Rect, w: i32, h: i32, dpi: f32) {
+    let clip = rect_intersect(c.clip, r);
+    if rect_is_empty(clip) {
+        return;
+    }
+    let page = Rect { x: 0, y: 0, w, h };
+    let view = PaperView { zoom: 1.0, ox: 0.0, oy: 0.0, foot: page };
+    if paper_render_view(c, kind, w, h, dpi, view, clip) {
+        return;
+    }
+    if c.w == w && c.h == h {
+        paper_render(c, kind, clip, dpi);
+    } else {
+        // (a canvas of another size: the page's paper drawn on its own and copied over r)
+        let saved = c.clip;
+        c.clip = clip;
+        raster_paper(c, kind, page, dpi);
+        c.clip = saved;
+    }
+}
+
 // The list over c's clip, in its order.
-fn raster(c: &mut Canvas, list: &[LytPrim], dpi: f32) {
+fn raster(c: &mut Canvas, list: &[LytPrim], w: i32, h: i32, dpi: f32) {
     let clip = c.clip;
     for p in list {
         let pr = lyt_prim_rect(p);
@@ -1607,6 +1880,7 @@ fn raster(c: &mut Canvas, list: &[LytPrim], dpi: f32) {
                 c.clip = clip;
             }
             &LytPrim::Paper { r, kind } => raster_paper(c, kind, r, dpi),
+            &LytPrim::Back { r, kind } => raster_back(c, kind, r, w, h, dpi),
         }
     }
 }
@@ -1631,7 +1905,7 @@ pub fn lyt_render(c: &mut Canvas, doc: &LytDoc, vars: &LytVars, w: i32, h: i32, 
         let clip = c.clip;
         canvas_fill(c, clip, 255);
         if let Some(list) = &*d {
-            raster(c, list, dpi);
+            raster(c, list, w, h, dpi);
         }
     }
     c.clip = saved;
@@ -1687,6 +1961,34 @@ pub fn lyt_links(doc: &LytDoc, vars: &LytVars, w: i32, h: i32, dpi: f32) -> Vec<
     out
 }
 
+/// Every tab of every Tabs block on a w x h page, in reading order (as lyt_links reads the blocks), each inside the page:
+/// what the editor offers as link slots on a page outside a planner (#527). Empty when the layout is refused.
+pub fn lyt_slots(doc: &LytDoc, vars: &LytVars, w: i32, h: i32, dpi: f32) -> Vec<LytSlot> {
+    if lyt_newer(doc) {
+        return Vec::new();
+    }
+    let mut lay = Lay::new(doc, vars, w, h, dpi);
+    lay.mode = Mode::Count;
+    lay.draw_all();
+    if over(lay.cost) {
+        return Vec::new();
+    }
+    lay.mode = Mode::Links;
+    let page = Rect { x: 0, y: 0, w: w.max(0), h: h.max(0) };
+    let mut out: Vec<LytSlot> = Vec::new();
+    for b in lyt_leaves(doc).into_iter().flat_map(|id| lay.g.boxes.iter().filter(move |b| b.node == id)) {
+        let Some(n) = doc.node(b.node) else { continue };
+        let Some(def) = lyt_block_of(n).filter(|d| d.word == "tabs") else { continue };
+        for t in lay.tabs_plan(b, n, def) {
+            let rect = rect_intersect(t.r, page);
+            if !rect_is_empty(rect) && !out.iter().any(|o| rect_overlaps(o.rect, rect)) {
+                out.push(LytSlot { rect, target: t.target.unwrap_or_default(), label: t.label });
+            }
+        }
+    }
+    out
+}
+
 pub fn lyt_cost(doc: &LytDoc, vars: &LytVars, w: i32, h: i32, dpi: f32) -> LytCost {
     let mut lay = Lay::new(doc, vars, w, h, dpi);
     lay.mode = Mode::Count;
@@ -1713,7 +2015,7 @@ pub const LYT_SAMPLE_H: i32 = 800;
 // splits and repeats, dated and undated pages, a mirrored layout with a Sunday week, cramped regions, a word this
 // build lacks drawn as its `else` and one with none. "{music}" is a custom music paper's value. No names are baked:
 // a sample prints the English every layout falls back to, the same whatever the language in use.
-const SAMPLES: [(&str, &str); 12] = [
+const SAMPLES: [(&str, &str); 18] = [
     // a day: a dated heading with arrows and a rule, a schedule, a numbered checklist, ruled lines with a margin
     (
         "grimoire-layout 1\nroot=1\ntop=600\nside=200\nbottom=200\nn.1=down\nn.1.kids=2,3,4\nn.1.lines=1\nn.1.sizes=1000,*3,*1\n\
@@ -1823,8 +2125,60 @@ n.7=heading\nn.7.text={wd} {d}\nn.7.size=s\nn.8=paper\nn.8.kind=5\n\
 n.3=tabs\nn.3.items=months\nn.3.index=1\nn.3.year=0\n",
         "date=2027-02-08\nunit=week\nstart=2027-01\nmonths=3\n",
     ),
+    // a page's background (#527): dots, light, behind a centered page whose center (and a split and a repeat in it) has
+    // a double frame
+    (
+        "grimoire-layout 1\nback=10\nback.weight=light\nroot=1\ntop=300\nside=0\nbottom=0\nn.1=down\nn.1.kids=2,3,4\nn.1.sizes=*1,*8,*1\n\
+n.2=blank\nn.4=blank\nn.3=across\nn.3.kids=5,6,7\nn.3.sizes=*1,*8,*1\nn.5=blank\nn.7=blank\n\
+n.6=down\nn.6.role=center\nn.6.frame=double\nn.6.kids=8,9,10\nn.6.sizes=900,*2,*1\nn.6.pad=100\nn.8=heading\nn.8.text={date}\n\
+n.9=across\nn.9.kids=11,12\nn.9.frame=double\nn.11=checklist\nn.12=blank\n\
+n.10=repeat\nn.10.count=3\nn.10.cols=3\nn.10.frame=double\nn.10.kids=13\nn.13=blank\n",
+        "date=2027-04-12\n",
+    ),
+    // stonework, strong, in a Background column and a gap beside dashed frames: a split down, one across, a repeat
+    (
+        "grimoire-layout 1\nback=stonework\nback.weight=strong\nroot=1\ntop=300\nside=200\nbottom=200\n\
+n.1=across\nn.1.kids=8,9\nn.1.sizes=*1,*3\nn.1.gap=500\nn.8=blank\n\
+n.9=down\nn.9.kids=2,3,4\nn.9.sizes=900,*2,*1\nn.9.gap=300\nn.9.frame=dashed\nn.2=heading\nn.2.text=Stone\nn.2.align=center\n\
+n.3=across\nn.3.kids=5,6\nn.3.frame=dashed\nn.3.gap=200\nn.5=checklist\nn.5.rows=4\nn.6=blank\n\
+n.4=repeat\nn.4.count=4\nn.4.cols=4\nn.4.gap=200\nn.4.frame=dashed\nn.4.kids=7\nn.7=blank\nn.7.frame=thin\n",
+        "",
+    ),
+    // quatrefoils around corners and ornate frames: a centered page whose margins are split and repeated, and its
+    // center's split and repeat
+    (
+        "grimoire-layout 1\nback=quatrefoil\nback.pitch=600\nroot=1\ntop=300\nside=0\nbottom=0\nn.1=down\nn.1.kids=2,3,4\nn.1.sizes=*1,*4,*1\n\
+n.2=across\nn.2.kids=20,21\nn.2.frame=ornate\nn.20=blank\nn.21=blank\nn.21.caption=Top\n\
+n.4=repeat\nn.4.count=3\nn.4.cols=3\nn.4.frame=ornate\nn.4.kids=22\nn.22=blank\n\
+n.3=across\nn.3.kids=5,6,7\nn.3.sizes=*1,*4,*1\nn.5=down\nn.5.kids=23,24\nn.5.frame=corners\nn.23=blank\nn.24=blank\nn.7=blank\n\
+n.6=across\nn.6.role=center\nn.6.frame=corners\nn.6.kids=8,9\nn.6.pad=100\n\
+n.8=down\nn.8.kids=10,11\nn.8.sizes=800,*1\nn.8.frame=ornate\nn.10=heading\nn.10.text=Folio\nn.11=paper\nn.11.kind=5\n\
+n.9=repeat\nn.9.count=2\nn.9.frame=corners\nn.9.kids=12\nn.12=blank\nn.12.caption=Part {i}\n",
+        "",
+    ),
+    // isometric, as a page of its own, around a centered dot grid in a thin frame; a captioned Background margin
+    (
+        "grimoire-layout 1\nback=18\nback.clear=400\nroot=1\ntop=300\nside=0\nbottom=0\nn.1=down\nn.1.kids=2,3,4\nn.1.sizes=1500,*1,600\n\
+n.2=blank\nn.2.caption=Margin\nn.4=blank\nn.3=across\nn.3.kids=5,6,7\nn.3.sizes=600,*1,600\nn.5=blank\nn.7=blank\n\
+n.6=paper\nn.6.kind=10\nn.6.role=center\nn.6.frame=thin\n",
+        "",
+    ),
+    // graph paper at 3 mm behind regions apart: a heavy-framed checklist, a Background region, a month, renamed tabs
+    (
+        "grimoire-layout 1\nback=11\nback.pitch=300\nroot=1\ntop=300\nside=200\nbottom=200\n\
+n.1=across\nn.1.kids=2,3\nn.1.sizes=*1,900\nn.1.gap=200\nn.2=down\nn.2.kids=4,5,6\nn.2.gap=300\n\
+n.4=checklist\nn.4.frame=heavy\nn.4.rows=3\nn.5=blank\nn.6=month\nn.6.weeknum=0\n\
+n.3=tabs\nn.3.index.text=Contents\nn.3.year.text=Y {year}\n",
+        "date=2027-09-01\n",
+    ),
+    // rosettes, normal, showing through a plain split's gap between cards (a Background region framed over it)
+    (
+        "grimoire-layout 1\nback=rosette\nroot=1\ntop=300\nside=300\nbottom=300\n\
+n.1=down\nn.1.kids=2,3\nn.1.gap=900\nn.2=heading\nn.2.text=Cards\nn.3=across\nn.3.kids=4,5\nn.3.gap=900\n\
+n.4=paper\nn.4.kind=6\nn.5=blank\nn.5.frame=heavy\n",
+        "",
+    ),
 ];
-
 pub fn lyt_every_drawing() -> Vec<(LytDoc, LytVars)> {
     let music = MusicLayout { systems: 2, n: 3, part: [PART_LYRICS, PART_TREBLE, PART_TAB6, PART_NONE, PART_NONE, PART_NONE] };
     let music = music_encode(&music).0.to_string();

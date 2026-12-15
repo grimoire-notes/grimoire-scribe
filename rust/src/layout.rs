@@ -255,10 +255,15 @@ const CH_TABS: &[(&str, &str)] = &[
     ("path", nc_("layout choice", "Year, month, week")),
 ];
 const CH_FRAME: &[(&str, &str)] = &[
-    // TRANSLATORS: a Custom layout region's frame: none, a thin line or a heavy one (chips, about 280 px at 34 px).
+    // TRANSLATORS: a Custom layout region's frame: none, a thin line, a heavy one, two thin lines, a dashed line,
+    // corners only, or corners with a small ring in each (chips, about 280 px at 34 px).
     ("none", nc_("layout choice", "None")),
     ("thin", nc_("layout choice", "Thin")),
     ("heavy", nc_("layout choice", "Heavy")),
+    ("double", nc_("layout choice", "Double")),
+    ("dashed", nc_("layout choice", "Dashed")),
+    ("corners", nc_("layout choice", "Corners")),
+    ("ornate", nc_("layout choice", "Ornate")),
 ];
 const CH_EACH: &[(&str, &str)] = &[
     // TRANSLATORS: what each cell of a Custom layout's repeated region stands for: nothing, or a day, a week or a
@@ -353,6 +358,11 @@ const P_TABS: &[LytParamDef] = &[
     par("items", nc_("layout param", "Tabs"), LytParamType::Choice(CH_TABS), "months"),
     par("index", nc_("layout param", "Index tab"), SW, "1"),
     par("year", nc_("layout param", "Year tab"), SW, "1"),
+    // (empty: the head's baked names.index and names.year, as before; older builds ignore these keys)
+    // TRANSLATORS: the word the Index tab and the Year tab of a Custom layout's Tabs block print, which the owner may
+    // change (empty: the planner's own word, "Index" and the year or "Year"; one line of about 420 px at 34 px each).
+    par("index.text", nc_("layout param", "Index tab word"), LytParamType::Text, ""),
+    par("year.text", nc_("layout param", "Year tab word"), LytParamType::Text, ""),
 ];
 const P_INDEX: &[LytParamDef] = &[
     // TRANSLATORS: the settings of a planner's index in a Custom layout: how many rows (0 fits as many as there is room
@@ -367,6 +377,10 @@ const P_NODE: &[LytParamDef] = &[
     par("caption", nc_("layout param", "Caption"), LytParamType::Text, ""),
     par("pad", nc_("layout param", "Padding"), mm(0, 1000, 50), "0"),
 ];
+/// A region's keys no sheet row shows (#527): `role=center` marks a centered page's center (lyt_frame_of; the only
+/// role so far). Kept by lyt_set_block, moved by lyt_split_inside.
+const P_STRUCT: &[LytParamDef] = &[par("role", "", LytParamType::Choice(CH_ROLE), "")];
+const CH_ROLE: &[(&str, &str)] = &[("center", "")];
 const P_SPLIT: &[LytParamDef] = &[
     // TRANSLATORS: the settings of a Custom layout region split in parts: lines between the parts and the space between
     // them (one line of about 420 px at 34 px each).
@@ -390,13 +404,15 @@ const fn block(word: &'static str, label: &'static str, icon: IconKind, params: 
     LytBlockDef { word, label, icon, params, min_w, min_h, planner }
 }
 
-/// The blocks, append-only (2.3 of the design). Each label is a msgid in context "layout block".
+/// The blocks, append-only (2.3 of the design). Each label is a msgid in context "layout block". (The word `blank` keeps
+/// its meaning, labelled Background since #527: white where the page has no background.)
 static BLOCKS: [LytBlockDef; 9] = [
     // TRANSLATORS: the kinds of block a Custom layout region holds, on the Custom layout sheet's block chooser (a
-    // chip's name under its icon, about 230 px at 34 px, two lines at most): an empty region, an embedded paper (any
-    // of the papers), a heading (a date or a title), a checklist, a schedule of hours, a month's calendar, a habit
-    // tracker (a grid of rows and day columns), a planner's tabs and a planner's index of pages.
-    block("blank", nc_("layout block", "Blank"), IconKind::None, &[], 500, 500, false),
+    // chip's name under its icon, about 230 px at 34 px, two lines at most): a region that shows the page's
+    // background (a pattern chosen for the whole page, or plain white), an embedded paper (any of the papers), a
+    // heading (a date or a title), a checklist, a schedule of hours, a month's calendar, a habit tracker (a grid of
+    // rows and day columns), a planner's tabs and a planner's index of pages.
+    block("blank", nc_("layout block", "Background"), IconKind::None, &[], 500, 500, false),
     block("paper", nc_("layout block", "Paper"), IconKind::Paper, P_PAPER, 1000, 1000, false),
     block("heading", nc_("layout block", "Heading"), IconKind::Rename, P_HEADING, 2000, 800, false),
     block("checklist", nc_("layout block", "Checklist"), IconKind::Check, P_CHECKLIST, 2500, 1000, false),
@@ -437,7 +453,7 @@ pub fn lyt_param_def(word: &str, key: &str) -> Option<&'static LytParamDef> {
         "repeat" => P_REPEAT,
         _ => &[],
     };
-    own.iter().chain(P_NODE).chain(extra).find(|d| d.key == key)
+    own.iter().chain(P_NODE).chain(P_STRUCT).chain(extra).find(|d| d.key == key)
 }
 
 /// Whether v is a value of type ty (a number in its range, one of its choices, a paper the pickers offer...).
@@ -693,6 +709,10 @@ impl LytDoc {
         }
         let v = clean_value(v, LYT_LINE_MAX - key.len() - 1);
         put(&mut self.head, key, v);
+    }
+    /// Takes a head key away (nothing when it is not there).
+    pub fn remove_head(&mut self, key: &str) {
+        self.head.retain(|(k, _)| k != key);
     }
     pub fn node(&self, id: u16) -> Option<&LytNode> {
         self.nodes.iter().find(|n| n.id == id)
@@ -1352,6 +1372,26 @@ pub fn lyt_new(word: &str) -> LytDoc {
     doc
 }
 
+/// The layout the Custom layout sheet opens on for a page (or a new notebook) on paper k (#527): one region of k, named
+/// by its label, when a region takes k (a fixed paper, Blank too, or a custom music layout); None for any other (a
+/// picture, a template, another layout), when the host starts as before.
+pub fn lyt_start_paper(k: PaperKind) -> Option<LytDoc> {
+    let v = k.0.to_string();
+    if paper_is_image(k) || paper_is_layout(k) || !lyt_param_valid(&LytParamType::Paper, &v) {
+        return None;
+    }
+    let mut d = lyt_new("paper");
+    let root = d.root;
+    d.node_mut(root)?.set_param("kind", &v);
+    d.set_head("name", crate::paper::paper_label(k));
+    lyt_check(&d).ok()?;
+    Some(d)
+}
+
+/// The tokens of a date: a text holding one prints nothing on a page with no date (DESIGN 2.5 of #493). Every page
+/// made from a custom layout has one since #527 (the day it was added).
+pub const LYT_DATE_TOKENS: [&str; 11] = ["date", "weekday", "wd", "w1", "month", "mon", "m", "d", "dd", "year", "week"];
+
 pub fn lyt_parent(doc: &LytDoc, node: u16) -> Option<(u16, usize)> {
     doc.nodes.iter().find_map(|n| n.kids.iter().position(|&k| k == node).map(|i| (n.id, i)))
 }
@@ -1699,6 +1739,338 @@ pub fn lyt_graft(doc: &mut LytDoc, node: u16, other: &LytDoc) -> Option<u16> {
     commit(doc, d, r)
 }
 
+// ---- the page's background and the centered layout (#527) ----
+
+/// An ornamental pattern a page's background may be (drawn by layoutdraw.rs in whole cells, page-wide in phase).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LytMotif {
+    Quatrefoil,
+    Stonework,
+    Rosette,
+}
+/// What a page's background draws: one of the papers (LYT_BACK_PAPERS) or a motif.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LytPattern {
+    Paper(PaperKind),
+    Motif(LytMotif),
+}
+/// A page's background (head keys back, back.pitch, back.weight, back.clear): shown in every Background region (the
+/// block `blank`) and in a centered layout's margins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LytBack {
+    pub pattern: LytPattern,
+    /// hundredths of a mm, 0 = the pattern's own (already clamped to the pattern's range)
+    pub pitch: u32,
+    /// 0 light, 1 normal, 2 strong
+    pub weight: u8,
+    /// hundredths of a mm kept free of the pattern around every region that hides it
+    pub clear: u32,
+}
+/// The papers a background may be: the ruled ones without their margin line (it would cross a centered layout).
+pub const LYT_BACK_PAPERS: [PaperKind; 10] =
+    [PAPER_DOTS, PAPER_GRID, PAPER_RETICLE, PAPER_NARROW_NM, PAPER_MEDIUM_NM, PAPER_WIDE_NM, PAPER_SEYES, PAPER_ISO, PAPER_HEX, PAPER_MUSIC];
+/// The motifs and their words (the `back` key's value).
+pub const LYT_MOTIFS: [(LytMotif, &str); 3] = [(LytMotif::Quatrefoil, "quatrefoil"), (LytMotif::Stonework, "stonework"), (LytMotif::Rosette, "rosette")];
+/// back.clear's default, hundredths of a mm
+pub const LYT_BACK_CLEAR: u32 = 200;
+const BACK_WEIGHTS: [&str; 3] = ["light", "normal", "strong"];
+
+/// The range a background's own spacing may take (hundredths of a mm), None for a pattern that takes none (isometric,
+/// hexagon, sheet music: always drawn as on a page of its own).
+pub fn lyt_back_pitch_range(p: LytPattern) -> Option<(u32, u32)> {
+    match p {
+        LytPattern::Motif(_) => Some((600, 2000)),
+        LytPattern::Paper(k) => match k {
+            PAPER_DOTS | PAPER_GRID | PAPER_RETICLE => Some((300, 1500)),
+            PAPER_NARROW_NM | PAPER_MEDIUM_NM | PAPER_WIDE_NM => Some((500, 1500)),
+            PAPER_SEYES => Some((600, 1200)),
+            _ => None,
+        },
+    }
+}
+
+/// The `back` value of a pattern: a paper's decimal value or a motif's word.
+pub fn lyt_back_word(p: LytPattern) -> String {
+    match p {
+        LytPattern::Paper(k) => k.0.to_string(),
+        LytPattern::Motif(m) => LYT_MOTIFS.iter().find(|(x, _)| *x == m).map_or("", |(_, w)| *w).to_string(),
+    }
+}
+
+/// The pattern a `back` value names, None for none: Blank (4), a paper no background takes, a word this build lacks.
+pub fn lyt_back_pattern(v: &str) -> Option<LytPattern> {
+    if let Some((m, _)) = LYT_MOTIFS.iter().find(|(_, w)| *w == v) {
+        return Some(LytPattern::Motif(*m));
+    }
+    let k = PaperKind(dec_u32(v)?);
+    LYT_BACK_PAPERS.contains(&k).then_some(LytPattern::Paper(k))
+}
+
+/// the page's background; None for none (absent, Blank, or a value this build does not know). A pitch out of its
+/// range reads as the pattern's own (0), a weight this build lacks as normal, a clear out of 0..=1000 as its default.
+pub fn lyt_back(doc: &LytDoc) -> Option<LytBack> {
+    let pattern = lyt_back_pattern(doc.head("back")?)?;
+    let pitch = match (doc.head("back.pitch").and_then(dec_u32), lyt_back_pitch_range(pattern)) {
+        (Some(v), Some((lo, hi))) if (lo..=hi).contains(&v) => v,
+        _ => 0,
+    };
+    let weight = match (doc.head("back.weight"), lyt_back_pitch_range(pattern)) {
+        (Some(w), Some(_)) => BACK_WEIGHTS.iter().position(|x| *x == w).unwrap_or(1) as u8,
+        _ => 1,
+    };
+    let clear = doc.head("back.clear").and_then(dec_u32).filter(|&v| v <= 1000).unwrap_or(LYT_BACK_CLEAR);
+    Some(LytBack { pattern, pitch, weight, clear })
+}
+
+/// writes (or, for None, removes) back, back.pitch, back.weight, back.clear; defaults are not written (a pitch 0, the
+/// weight normal, the clear 2 mm)
+pub fn lyt_set_back(doc: &mut LytDoc, back: Option<LytBack>) {
+    for k in ["back", "back.pitch", "back.weight", "back.clear"] {
+        doc.remove_head(k);
+    }
+    let Some(b) = back else { return };
+    doc.set_head("back", &lyt_back_word(b.pattern));
+    if b.pitch > 0 {
+        doc.set_head("back.pitch", &b.pitch.to_string());
+    }
+    if b.weight != 1 {
+        doc.set_head("back.weight", BACK_WEIGHTS[(b.weight as usize).min(2)]);
+    }
+    if b.clear != LYT_BACK_CLEAR {
+        doc.set_head("back.clear", &b.clear.min(1000).to_string());
+    }
+}
+
+/// The regions of a centered page's skeleton: `root` is `down[top | middle | bottom]`, `middle` is `across[left |
+/// center | right]` (left and right as written: a mirrored page draws them the other way round), `center` carries
+/// role=center.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LytFrame {
+    pub root: u16,
+    pub middle: u16,
+    pub center: u16,
+    pub top: u16,
+    pub bottom: u16,
+    pub left: u16,
+    pub right: u16,
+}
+
+/// The skeleton when doc's root has its shape: a `down` of 3 kids whose kid 1 is an `across` of 3 kids whose kid 1
+/// has role=center. Anything else is not centered (it still draws as it is).
+pub fn lyt_frame_of(doc: &LytDoc) -> Option<LytFrame> {
+    let r = doc.node(doc.root)?;
+    if r.word != "down" || r.kids.len() != 3 {
+        return None;
+    }
+    let m = doc.node(r.kids[1])?;
+    if m.word != "across" || m.kids.len() != 3 {
+        return None;
+    }
+    let c = doc.node(m.kids[1])?;
+    (c.param("role") == Some("center")).then_some(LytFrame {
+        root: r.id,
+        middle: m.id,
+        center: c.id,
+        top: r.kids[0],
+        bottom: r.kids[2],
+        left: m.kids[0],
+        right: m.kids[2],
+    })
+}
+
+/// the root put in the center of a new skeleton (80%: shares 1:8:1 both ways), with frame=thin when it had no frame,
+/// role=center; head side and bottom 0. None (no change) when already centered or when six more nodes pass a cap.
+pub fn lyt_frame_wrap(doc: &mut LytDoc) -> Option<LytFrame> {
+    if lyt_frame_of(doc).is_some() || doc.nodes.len() + 6 > LYT_NODES_MAX {
+        return None;
+    }
+    let mut d = doc.clone();
+    let old = d.root;
+    let mut ids = Vec::with_capacity(6);
+    for i in 1..=LYT_ID_MAX {
+        if ids.len() == 6 {
+            break;
+        }
+        if d.node(i).is_none() {
+            ids.push(i);
+        }
+    }
+    let &[root, middle, top, bottom, left, right] = ids.as_slice() else { return None };
+    let n = d.node_mut(old)?;
+    n.set_param("role", "center");
+    if matches!(n.param("frame"), None | Some("none")) {
+        n.set_param("frame", "thin");
+    }
+    let three = |a, b, c| vec![LytSize::Share(a), LytSize::Share(b), LytSize::Share(c)];
+    let blank = |id| LytNode { id, word: "blank".to_string(), ..Default::default() };
+    d.nodes.push(LytNode { id: root, word: "down".to_string(), kids: vec![top, middle, bottom], sizes: three(1, 8, 1), params: Vec::new() });
+    d.nodes.push(LytNode { id: middle, word: "across".to_string(), kids: vec![left, old, right], sizes: three(1, 8, 1), params: Vec::new() });
+    for id in [top, bottom, left, right] {
+        d.nodes.push(blank(id));
+    }
+    sort_nodes(&mut d);
+    d.root = root;
+    d.set_head("side", "0");
+    d.set_head("bottom", "0");
+    commit(doc, d, root)?;
+    lyt_frame_of(doc)
+}
+
+/// the center becomes the root again (role removed, its frame kept), the skeleton and the margins' contents go;
+/// head side and bottom back to their default (5 mm) when they are 0. False when not centered.
+pub fn lyt_frame_unwrap(doc: &mut LytDoc) -> bool {
+    let Some(f) = lyt_frame_of(doc) else { return false };
+    let mut d = doc.clone();
+    for m in [f.top, f.bottom, f.left, f.right] {
+        remove_subtree(&mut d, m);
+    }
+    d.nodes.retain(|n| n.id != f.root && n.id != f.middle);
+    d.root = f.center;
+    if let Some(n) = d.node_mut(f.center) {
+        n.remove_param("role");
+    }
+    for k in ["side", "bottom"] {
+        if d.head(k) == Some("0") {
+            d.remove_head(k);
+        }
+    }
+    commit(doc, d, f.center).is_some()
+}
+
+/// margins as proportions: the shares (margin, center, margin) of each split, e.g. (1, 8, 1) both ways for 80%
+pub fn lyt_frame_set_shares(doc: &mut LytDoc, down: (u32, u32, u32), across: (u32, u32, u32)) -> bool {
+    let Some(f) = lyt_frame_of(doc) else { return false };
+    let s = |t: (u32, u32, u32)| {
+        let mut v = vec![LytSize::Share(t.0), LytSize::Share(t.1), LytSize::Share(t.2)];
+        reduce_shares(&mut v);
+        v
+    };
+    let mut d = doc.clone();
+    lyt_set_sizes(&mut d, f.root, &s(down)) && lyt_set_sizes(&mut d, f.middle, &s(across)) && commit(doc, d, f.root).is_some()
+}
+
+/// margins in hundredths of a mm (Fixed), the center flexible
+pub fn lyt_frame_set_margins(doc: &mut LytDoc, top: u32, bottom: u32, left: u32, right: u32) -> bool {
+    let Some(f) = lyt_frame_of(doc) else { return false };
+    let s = |a: u32, b: u32| vec![LytSize::Mm(a), LytSize::Share(1), LytSize::Mm(b)];
+    let mut d = doc.clone();
+    lyt_set_sizes(&mut d, f.root, &s(top, bottom)) && lyt_set_sizes(&mut d, f.middle, &s(left, right)) && commit(doc, d, f.root).is_some()
+}
+
+/// The center sized by its shape at a w x h page (the sheet's page): its width 80% of the solved page's, its height
+/// that width times num / den (Square 1 / 1, Landscape 3 / 4), both scaled down to fit 90% of the page's height, the
+/// margins equal either side; written as shares in px (reduced), so the shape is exact at this size and keeps its
+/// proportions on others. False when not centered or for a shape of 0.
+pub fn lyt_frame_set_aspect(doc: &mut LytDoc, w: i32, h: i32, dpi: f32, num: u32, den: u32) -> bool {
+    if lyt_frame_of(doc).is_none() || num == 0 || den == 0 {
+        return false;
+    }
+    let a = lyt_solve(doc, &LytVars::default(), w, h, dpi).page;
+    if a.w < 4 || a.h < 4 {
+        return false;
+    }
+    let mut cw = a.w as i64 * 8 / 10;
+    let mut ch = cw * num as i64 / den as i64;
+    let most = a.h as i64 * 9 / 10;
+    if ch > most {
+        ch = most;
+        cw = ch * den as i64 / num as i64;
+    }
+    let (cw, ch) = (cw.clamp(1, a.w as i64 - 2), ch.clamp(1, a.h as i64 - 2));
+    let (mx, my) = (a.w as i64 - cw, a.h as i64 - ch);
+    let (l, t) = (mx / 2, my / 2);
+    let share = |v: i64| (v.clamp(1, LYT_SHARE_MAX as i64)) as u32;
+    lyt_frame_set_shares(doc, (share(t), share(ch), share(my - t)), (share(l), share(cw), share(mx - l)))
+}
+
+/// What the center's size reads as at a w x h page: "" when not centered; "90%", "80%", "70%" for those shares both
+/// ways; "square" and "landscape" for a center of that shape within 2 px; else "custom".
+pub fn lyt_frame_size_name(doc: &LytDoc, w: i32, h: i32, dpi: f32) -> &'static str {
+    let Some(f) = lyt_frame_of(doc) else { return "" };
+    let shares = |id: u16| -> Option<(u32, u32, u32)> {
+        let n = doc.node(id)?;
+        let mut v = n.sizes.clone();
+        reduce_shares(&mut v);
+        match v.as_slice() {
+            [LytSize::Share(a), LytSize::Share(b), LytSize::Share(c)] => Some((*a, *b, *c)),
+            _ => None,
+        }
+    };
+    let (dn, ac) = (shares(f.root), shares(f.middle));
+    for (t, name) in [((1, 18, 1), "90%"), ((1, 8, 1), "80%"), ((3, 14, 3), "70%")] {
+        if dn == Some(t) && ac == Some(t) {
+            return name;
+        }
+    }
+    let g = lyt_solve(doc, &LytVars::default(), w, h, dpi);
+    if let Some(b) = g.boxes.iter().find(|b| b.node == f.center) {
+        let (cw, ch) = (b.rect.w as i64, b.rect.h as i64);
+        if cw > 0 && (cw - ch).abs() <= 2 {
+            return "square";
+        }
+        if cw > 0 && (cw * 3 - ch * 4).abs() <= 8 {
+            return "landscape";
+        }
+    }
+    "custom"
+}
+
+/// as lyt_split, but always into a new container in node's place, whatever its parent's axis; node's size in its
+/// parent, and its role, frame, caption and pad, go to the new container (a skeleton region split stays one region
+/// of the skeleton). The new part is a copy of node (without those keys). Returns the new part.
+pub fn lyt_split_inside(doc: &mut LytDoc, node: u16, axis: LytAxis, at: u32) -> Option<u16> {
+    if !(1..=9999).contains(&at) {
+        return None;
+    }
+    let mut d = doc.clone();
+    let c = free_id(&d)?;
+    let n = d.node_mut(node)?;
+    let moved: Vec<(String, String)> = n.params.iter().filter(|(k, _)| matches!(k.as_str(), "role" | "frame" | "caption" | "pad")).cloned().collect();
+    n.params.retain(|(k, _)| !matches!(k.as_str(), "role" | "frame" | "caption" | "pad"));
+    // (the container's id is taken before the copy's: the copy takes the lowest id free after it)
+    d.nodes.push(LytNode { id: c, word: "blank".to_string(), ..Default::default() });
+    let src = d.clone();
+    let copy = copy_subtree(&mut d, &src, node, None)?;
+    replace_in_parent(&mut d, node, c);
+    let mut sizes = vec![LytSize::Share(at), LytSize::Share(10_000 - at)];
+    reduce_shares(&mut sizes);
+    let cn = d.node_mut(c)?;
+    cn.word = if axis == LytAxis::Down { "down" } else { "across" }.to_string();
+    cn.kids = vec![node, copy];
+    cn.sizes = sizes;
+    for (k, v) in moved {
+        cn.set_param(&k, &v);
+    }
+    commit(doc, d, copy)
+}
+
+// ---- the tabs' words and a page's own date (#527) ----
+
+/// The word a Tabs block's Index tab (`which` "index") or Year tab ("year") prints when it is not given a date's
+/// year: the node's own word (index.text, year.text) when it has one, else the head's baked word, else the English.
+pub fn lyt_tab_word(doc: &LytDoc, node: u16, which: &str) -> String {
+    let (key, head, english) = if which == "year" { ("year.text", "names.year", "Year") } else { ("index.text", "names.index", "Index") };
+    let own = doc.node(node).and_then(|n| n.param(key)).map(str::trim).unwrap_or("");
+    if !own.is_empty() {
+        return own.to_string();
+    }
+    match doc.head(head).map(str::trim) {
+        Some(w) if !w.is_empty() => w.to_string(),
+        _ => english.to_string(),
+    }
+}
+
+/// A page's bindings with its own date: `vars` with date=`day` (anything else kept), for a page made from a custom
+/// layout (the day it was added) and for the builder's preview (a sample date, so a placeholder shows what it will
+/// print). A date already bound is kept.
+pub fn lyt_vars_dated(vars: &LytVars, day: CivilDate) -> LytVars {
+    let mut v = vars.clone();
+    if v.date().is_none() {
+        v.set("date", &civil_text(day));
+    }
+    v
+}
+
 // ---- geometry ----
 
 /// hundredths of a mm to px: (hmm * dpi_m + 1_270_000) / 2_540_000 (floor) with dpi_m the dpi in thousandths,
@@ -1951,11 +2323,7 @@ impl<'a> Solve<'a> {
     }
     // rect less the frame, the padding and the caption's strip
     fn content(&self, id: u16, r: Rect) -> Rect {
-        let frame = match lyt_param(self.doc, id, "frame") {
-            "thin" => crate::paper::thick(2.0, self.dpi),
-            "heavy" => crate::paper::thick(5.0, self.dpi),
-            _ => 0,
-        };
+        let frame = lyt_frame_inset(lyt_param(self.doc, id, "frame"), self.dpi);
         let inset = frame + self.px(self.num(id, "pad"));
         let mut c = Rect { x: r.x + inset, y: r.y + inset, w: (r.w - 2 * inset).max(0), h: (r.h - 2 * inset).max(0) };
         if !lyt_param(self.doc, id, "caption").is_empty() {
@@ -1973,6 +2341,21 @@ impl<'a> Solve<'a> {
 
 /// a caption's strip, hundredths of a mm
 const CAPTION_HMM: i64 = 600;
+
+/// How far a frame style keeps a region's content in from its edge, px at dpi: thin thick(2), heavy thick(5), double
+/// two thick(2) lines 1.2 mm apart, dashed thick(2), corners thick(3), ornate thick(3) and 3 mm (its corner rings,
+/// 1.5 mm in radius 1.6 mm in from each edge, clear the content); none and a style this build lacks 0.
+pub fn lyt_frame_inset(style: &str, dpi: f32) -> i32 {
+    let t = |p: f32| crate::paper::thick(p, dpi);
+    match style {
+        "thin" | "dashed" => t(2.0),
+        "heavy" => t(5.0),
+        "double" => 2 * t(2.0) + lyt_mm_px(120, dpi),
+        "corners" => t(3.0),
+        "ornate" => t(3.0) + lyt_mm_px(300, dpi),
+        _ => 0,
+    }
+}
 
 struct Job {
     id: u16,

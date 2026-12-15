@@ -4,6 +4,47 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## Custom layouts and planners (2.5, issue #493): what waits, and what is for the owner
+
+Built on branch layout-int (Rust only; docs/DESIGN.md, Custom layouts and planners; docs/FORMAT.md, Page layouts):
+the Custom layout tile, the builder, nine blocks, 24 presets, My layouts, layouts carried in each notebook and in each
+page's `lout` chunk, and New planner. Waiting:
+
+- **The editor's floating panel covers a planner's tabs** at its default place (the right edge, where the Planner
+  presets put the 12 mm tab column): a finger tap there reaches the panel, not the tab. Moving the panel (or Mirror
+  for the left hand, which puts the tabs at the left) works today. For the owner: tabs at the left by default in the
+  Planner presets, the panel kept clear of a planner's tab column, or as it is.
+- **Not run on a Scribe** (docs/TESTING.md, Custom layouts and planners): building with the pen, planner tabs by
+  finger, the 1404 x 1872 fit, a planner PDF in a desktop reader, erasing on two planner day pages.
+- **The Kindle zip's room**: 7,972,073 bytes with this feature, 27,927 under the 8,000,000 guard (D23). Main and the
+  Grimacs work keep growing it: the next feature may need the guard raised, as for 2.4 (#421). The owner's call.
+- **Japanese and Polish** show the new texts, block names, presets and calendar names in English until their
+  translator's text comes.
+- **Blocks for later** (the registry and format leave room): table, a 2 x 2 matrix with axis labels, timeline, chord
+  boxes, a handwriting guide, storyboard frames, a key or legend, mandala, kanban cards, a coordinate plane, chess
+  and go boards.
+- **A crisp zoomed-out view** for layout pages (a `paper_render_view` for layouts): below 100% they are resampled
+  as image papers are.
+- **Planners**: extend by months, quarters, collections with generated index grids, longer spans with thinned tabs,
+  day pages made the first time their link is tapped, a Today action in the editor; relink on open when the device's
+  density differs from the one the planner was made at (link areas are page pixels at `store_dpi()`).
+- **Older versions and other devices**: bake layout pages into image papers; share a layout as a QR code or through
+  the Share page's upload.
+- **`layouts/pages.ini`** to bring back layout pages a 1.0.0-beta re-save made Blank (as `bg/pages.ini` does).
+- **Smart blocks** (a checklist that counts its ticks) need ink awareness: out of the static paper model on purpose.
+- **`root/layouts/` writable in Files** (OWN_WRITABLE and the pinned zone text in test_sec_invariants.rs): a
+  security change that needs the owner's sign-off; until then rename and delete live in the builder's My layouts.
+- **A page copied by an older version** into a notebook whose same layout id is another layout draws right (its
+  chunk), but pages added after it without a chunk take the notebook's file: re-claim such a page when it next
+  changes.
+- **Undo of Date this page** alone (a binding, not a paper value) is not an undo step.
+- **The builder's rework (#527)** is not run on a Scribe or a Manta (docs/TESTING.md, checks 7 to 9). Its Page tab
+  takes two pages on 1860 x 2480 for a centered page (four upright and five sideways on 1404 x 1872): for the owner,
+  whether the centered page's rows (size, margins, Keep centered, frame) want a sheet of their own.
+- **A keyboard focus for the builder's controls** (2.9 of the design): its keys today are the preview's alone (arrows,
+  Shift+arrows, Delete, Ctrl+Z, Escape); Tab through the inspector waits for an app-wide focus model.
+- **A repeat from the builder**: repeats come from presets and grafts; the builder has no verb that makes one.
+
 ## Grimacs (2.5, issue #492): what waits, and what is for the owner
 
 Built on branch 492-grimacs (Rust only; docs/GRIMACS.md): an Emacs-style screen over org-roam's `.org` and md-roam's
@@ -58,42 +99,6 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   the target or the guard, or another cut, is the owner's decision.
 - **Japanese and Polish**: the wave's 72 new texts (listed in the pull request) show in English until they are
   translated.
-
-## Custom layouts and planners (2.5, issue #493): what waits, and what is for the owner
-
-Built on branch layout-int (Rust only; docs/DESIGN.md, Custom layouts and planners; docs/FORMAT.md, Page layouts):
-the Custom layout tile, the builder, nine blocks, 24 presets, My layouts, layouts carried in each notebook and in each
-page's `lout` chunk, and New planner. Waiting:
-
-- **The editor's floating panel covers a planner's tabs** at its default place (the right edge, where the Planner
-  presets put the 12 mm tab column): a finger tap there reaches the panel, not the tab. Moving the panel (or Mirror
-  for the left hand, which puts the tabs at the left) works today. For the owner: tabs at the left by default in the
-  Planner presets, the panel kept clear of a planner's tab column, or as it is.
-- **Not run on a Scribe** (docs/TESTING.md, Custom layouts and planners): building with the pen, planner tabs by
-  finger, the 1404 x 1872 fit, a planner PDF in a desktop reader, erasing on two planner day pages.
-- **The Kindle zip's room**: 7,972,073 bytes with this feature, 27,927 under the 8,000,000 guard (D23). Main and the
-  Grimacs work keep growing it: the next feature may need the guard raised, as for 2.4 (#421). The owner's call.
-- **Japanese and Polish** show the new texts, block names, presets and calendar names in English until their
-  translator's text comes.
-- **Blocks for later** (the registry and format leave room): table, a 2 x 2 matrix with axis labels, timeline, chord
-  boxes, a handwriting guide, storyboard frames, a key or legend, mandala, kanban cards, a coordinate plane, chess
-  and go boards.
-- **A crisp zoomed-out view** for layout pages (a `paper_render_view` for layouts): below 100% they are resampled
-  as image papers are.
-- **Planners**: extend by months, quarters, collections with generated index grids, longer spans with thinned tabs,
-  day pages made the first time their link is tapped, a Today action in the editor; relink on open when the device's
-  density differs from the one the planner was made at (link areas are page pixels at `store_dpi()`).
-- **Older versions and other devices**: bake layout pages into image papers; share a layout as a QR code or through
-  the Share page's upload.
-- **`layouts/pages.ini`** to bring back layout pages a 1.0.0-beta re-save made Blank (as `bg/pages.ini` does).
-- **Smart blocks** (a checklist that counts its ticks) need ink awareness: out of the static paper model on purpose.
-- **`root/layouts/` writable in Files** (OWN_WRITABLE and the pinned zone text in test_sec_invariants.rs): a
-  security change that needs the owner's sign-off; until then rename and delete live in the builder's My layouts.
-- **A page copied by an older version** into a notebook whose same layout id is another layout draws right (its
-  chunk), but pages added after it without a chunk take the notebook's file: re-claim such a page when it next
-  changes.
-- **Undo of Date this page** alone (a binding, not a paper value) is not an undo step.
-- **A repeat from the builder**: repeats come from presets and grafts; the builder has no verb that makes one.
 
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner
 

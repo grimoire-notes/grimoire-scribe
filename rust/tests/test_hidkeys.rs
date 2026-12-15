@@ -631,6 +631,45 @@ fn a_right_stick_is_no_trigger() {
     let none = HidTriggers::default();
     check!(hidkeys_trigger_event(&mut s, &none, 0, 1000, &mut p) == 0 && hidkeys_trigger_event(&mut s, &none, 2, 1000, &mut p) == 0);
 }
+// The left stick as the d-pad (issue #526): past half its travel a press, back to a quarter its release, the axis
+// pushed further alone, straight across a release then a press, a resync a release.
+fn the_left_stick_is_the_dpad() {
+    let mut axes = [0u8; HID_ABS_BYTES];
+    axes[0] = 3; // ABS_X, ABS_Y
+    let mut info = [HidAxis::default(); HIDKEYS_AXES];
+    axis(&mut info, 0, 0, 65535, 32768);
+    axis(&mut info, 1, 0, 65535, 32768);
+    let mut st = HidStick::default();
+    hidkeys_stick(&mut st, &axes, &info);
+    check!(st.on && st.centre == [32767, 32767] && st.half == [32767, 32767] && st.dir == 0);
+    let mut s = HidKeys::default();
+    let mut out = [HidPress::default(); 2];
+    // (a little off the centre: nothing; past half: Down; between a quarter and a half: still held; at a quarter: up)
+    check!(hidkeys_stick_event(&mut s, &mut st, 1, 40000, &mut out) == 0);
+    check!(hidkeys_stick_event(&mut s, &mut st, 1, 60000, &mut out) == 1 && out[0] == HidPress { code: 545, mods: 0, gamepad: true, up: false });
+    check!(hidkeys_stick_event(&mut s, &mut st, 1, 45000, &mut out) == 0 && st.dir == 545);
+    check!(hidkeys_stick_event(&mut s, &mut st, 1, 40000, &mut out) == 1 && out[0].code == 545 && out[0].up && st.dir == 0);
+    // a diagonal: the axis pushed further alone (Left), then the other one pushed further still keeps it
+    check!(hidkeys_stick_event(&mut s, &mut st, 1, 60000, &mut out) == 1 && out[0].code == 545);
+    check!(hidkeys_stick_event(&mut s, &mut st, 1, 32767, &mut out) == 1 && out[0].up);
+    check!(hidkeys_stick_event(&mut s, &mut st, 0, 2000, &mut out) == 1 && out[0].code == 546 && !out[0].up);
+    check!(hidkeys_stick_event(&mut s, &mut st, 1, 64000, &mut out) == 0 && st.dir == 546);
+    // back to the centre: released, nothing pressed (the other axis is still far: Down then)
+    check!(hidkeys_stick_event(&mut s, &mut st, 0, 32767, &mut out) == 2 && out[0].code == 546 && out[0].up && out[1].code == 545 && !out[1].up);
+    check!(hidkeys_stick_event(&mut s, &mut st, 1, 32767, &mut out) == 1 && out[0].code == 545 && out[0].up);
+    // straight across in one report: Left let go, Right pressed
+    check!(hidkeys_stick_event(&mut s, &mut st, 0, 0, &mut out) == 1 && out[0].code == 546);
+    check!(hidkeys_stick_event(&mut s, &mut st, 0, 65535, &mut out) == 2 && out[0] == HidPress { code: 546, mods: 0, gamepad: true, up: true } && out[1] == HidPress { code: 547, mods: 0, gamepad: true, up: false });
+    // a resync lets go of it
+    let mut p = HidPress::default();
+    check!(hidkeys_stick_release(&mut st, &mut p) == 1 && p.code == 547 && p.up && st.dir == 0);
+    check!(hidkeys_stick_release(&mut st, &mut p) == 0);
+    // other axes, and a controller without a stick, do nothing
+    check!(hidkeys_stick_event(&mut s, &mut st, 2, 1023, &mut out) == 0);
+    let mut none = HidStick::default();
+    hidkeys_stick(&mut none, &[0u8; HID_ABS_BYTES], &info);
+    check!(!none.on && hidkeys_stick_event(&mut s, &mut none, 0, 0, &mut out) == 0);
+}
 #[test]
 fn test_hidkeys() {
     run!(capabilities);
@@ -647,5 +686,6 @@ fn test_hidkeys() {
     run!(the_scan_never_opens_what_grimoire_holds_or_knows);
     run!(analog_triggers_are_buttons);
     run!(a_right_stick_is_no_trigger);
+    run!(the_left_stick_is_the_dpad);
     done();
 }

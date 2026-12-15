@@ -289,6 +289,9 @@ struct LinkBoxes {
     /// the page's document links' exact areas, page px (the eye draws them dotted and unnumbered; no row of
     /// the bar stands for one of them: they fold into its "From the PDF" row)
     doc: Vec<Rect>,
+    /// a custom layout's tabs with no link of the user's over them (#527), page px: drawn as the document links are,
+    /// a place a link can go (a tab linked once is that link's box)
+    slots: Vec<Rect>,
     /// how many boxes the eye's last paint drew (the scripts' editor.eye_drawn: 0 when it painted none)
     drawn: usize,
     /// how many document-link boxes it drew (editor.eye_docs)
@@ -297,7 +300,7 @@ struct LinkBoxes {
 // (arrays derive Default only up to 32 elements: EditorState keeps its derive)
 impl Default for LinkBoxes {
     fn default() -> Self {
-        LinkBoxes { n: 0, link: [NavLink::default(); LB_MAX], area: [RECT_EMPTY; LB_MAX], entry: [0; LB_MAX], stale: true, doc: Vec::new(), drawn: 0, doc_drawn: 0,
+        LinkBoxes { n: 0, link: [NavLink::default(); LB_MAX], area: [RECT_EMPTY; LB_MAX], entry: [0; LB_MAX], stale: true, doc: Vec::new(), slots: Vec::new(), drawn: 0, doc_drawn: 0,
         }
     }
 }
@@ -862,6 +865,10 @@ pub struct EditorState {
     layout_prev: Canvas,
     layout_prev_k: u64,
     paper_lk: u64,
+    // Custom layout (#527): the open page's tabs as link slots, page px (lyt_slots; none on a page of a generated
+    // planner, whose tabs are document links), and what they were read for: the page's id and lyt_page_key.
+    slots: Vec<LytSlot>,
+    slots_key: (u32, u64),
 }
 
 // (The C's S, a->ed.)
@@ -1583,8 +1590,8 @@ fn draw_panel(a: &mut App) {
         }, 0,
     );
     ui_icon(c, IconKind::Collapse, col, 0);
-    hits_add(&mut s.hits, grip, P_GRIP, 0);
-    hits_add(&mut s.hits, rect_inflate(col, ui_px(10.0)), P_COLLAPSE, 0);
+    hits_add_as(&mut s.hits, grip, P_GRIP, 0, HitRole::Skip);
+    hits_add_as(&mut s.hits, rect_inflate(col, ui_px(10.0)), P_COLLAPSE, 0, HitRole::Back);
     s.panel_cells.extend([grip, rect_inflate(col, ui_px(10.0))]);
     let mut y = p.y + head_h();
     canvas_hline(c, p.x + ui_px(6.0), p.x + p.w - ui_px(6.0), y - ui_px(4.0), ui_px(3.0), 0,
@@ -1623,7 +1630,7 @@ fn draw_panel(a: &mut App) {
             1.0,
         );
     }
-    hits_add(&mut s.hits, rt, P_TOOLPICK, 0);
+    hits_add_as(&mut s.hits, rt, P_TOOLPICK, 0, if dt_sel || selecting { HitRole::Current } else { HitRole::Button });
     s.panel_cells.push(rt);
     y += btn_h() + gap();
     for i in 0..clampi(st.npins, 0, PANEL_PINS_MAX as i32) {
@@ -1631,7 +1638,7 @@ fn draw_panel(a: &mut App) {
         };
         let t = st.pins[i as usize];
         draw_pen_button(c, st, s, rp, t);
-        hits_add(&mut s.hits, rp, P_TOOL, t.0);
+        hits_add_as(&mut s.hits, rp, P_TOOL, t.0, if !selecting && st.current_tool == t && !saved_pin_in_use(st) { HitRole::Current } else { HitRole::Button });
         s.panel_cells.push(rp);
         y += btn_h() + gap();
     }
@@ -1645,14 +1652,14 @@ fn draw_panel(a: &mut App) {
         if in_use && st.saved[k].white {
             s.white_mark = true;
         }
-        hits_add(&mut s.hits, rp, P_SAVED, id);
+        hits_add_as(&mut s.hits, rp, P_SAVED, id, if in_use { HitRole::Current } else { HitRole::Button });
         s.panel_cells.push(rp);
         y += btn_h() + gap();
     }
     let re = Rect { x, y, w, h: btn_h() ,
     };
     ui_button(c, re, IconKind::Eraser, "", if selecting { ButtonStyle::Plain } else { tool_style(st, TOOL_ERASER) });
-    hits_add(&mut s.hits, re, P_TOOL, TOOL_ERASER.0);
+    hits_add_as(&mut s.hits, re, P_TOOL, TOOL_ERASER.0, if !selecting && st.current_tool == TOOL_ERASER { HitRole::Current } else { HitRole::Button });
     s.panel_cells.push(re);
     y += btn_h() + gap();
     let shapes = Rect { x, y, w, h:btn_h() };
@@ -2161,6 +2168,10 @@ fn draw_paper_sheet(a: &mut App) {
             if layout { P_PICK_LAYOUT } else if custom { P_PICK_CUSTOM } else { P_PICK_PAPER },
             k.0 as i32,
         );
+        // (the keys' ring starts on the page's paper)
+        if sel {
+            hits_mark_last(&mut s.modal_hits, HitRole::Current);
+        }
     }
     // Along the bottom, right to left: Cancel, Photos... (the Templates sheet on the photos) and More
     // layouts... (the Templates sheet), selected while the page is on a picture.
@@ -2172,13 +2183,13 @@ fn draw_paper_sheet(a: &mut App) {
     // TRANSLATORS: the paper sheets' button that opens the Templates sheet, of pictures copied into
     // grimoire/templates to write on as paper (a button: 348 px at 44 px, or two lines at 34 px).
     ui_button(c, more, IconKind::None, tr("More layouts..."), if page_picture { ButtonStyle::Selected } else { ButtonStyle::Plain });
-    hits_add(&mut s.modal_hits, more, P_PICK_MORE, if page_picture { page_k.unwrap().0 as i32 } else { PAPER_BLANK.0 as i32 });
+    hits_add_as(&mut s.modal_hits, more, P_PICK_MORE, if page_picture { page_k.unwrap().0 as i32 } else { PAPER_BLANK.0 as i32 }, if page_picture { HitRole::Current } else { HitRole::Button });
     // TRANSLATORS: the editor's Paper sheet's button that opens the Photos sheet (photos copied into
     // grimoire/photos), beside More layouts... (its room).
     ui_button(c, photos, IconKind::None, tr("Photos..."), ButtonStyle::Plain);
     hits_add(&mut s.modal_hits, photos, P_PICK_PHOTOS, 0);
     ui_button(c, cancel, IconKind::None, tr("Cancel"), ButtonStyle::Plain);
-    hits_add(&mut s.modal_hits, cancel, P_PICK_CANCEL, 0);
+    hits_add_as(&mut s.modal_hits, cancel, P_PICK_CANCEL, 0, HitRole::Back);
 }
 
 /// The tool picker's Stickers (issue #403): the Stickers sheet over the page, on the library as it is now. A read-only
@@ -4058,7 +4069,8 @@ fn draw_tools(a: &mut App) {
         let sel = if s.pin_mode { settings_pinned(st, settings_tool_pen(st, t)) } else { picker_tool(st.current_tool) == t };
         ui_button(c, r, ui_tool_icon(t.0), name, if sel { ButtonStyle::Selected } else { ButtonStyle::Plain },
         );
-        hits_add(&mut s.tools_hits, r, P_PICK_TOOL, t.0);
+        // (the keys' ring starts on the pen in use)
+        hits_add_as(&mut s.tools_hits, r, P_PICK_TOOL, t.0, if sel && !s.pin_mode { HitRole::Current } else { HitRole::Button });
     }
     // The ink row, out of use in Pin mode (the pins are pens, whatever they draw).
     let iy = y + ui_px(100.0) + rows * bh + (rows - 1) * g + g;
@@ -4324,9 +4336,11 @@ fn draw_shape_menu(a: &mut App) {
         if shape_slider_id(id) {
             // (a slider's hit is its row and the gaps beside it, so a finger a little off still drags it)
             let band=Rect{y:r.y-g/2,h:r.h+g,..r};
-            shape_slider_draw(c,id,band,st);hits_add(&mut s.tools_hits,band,id,0);continue;
+            shape_slider_draw(c,id,band,st);
+            // (Left and Right step it for the keys, from where its knob is)
+            let mut sl=shape_slider(id,band,st);sl.r=band;hits_add_slider(&mut s.tools_hits,&sl,id,0);continue;
         }
-        ui_button(c,r,IconKind::None,label,ButtonStyle::Plain);hits_add(&mut s.tools_hits,r,id,0);
+        ui_button(c,r,IconKind::None,label,ButtonStyle::Plain);hits_add_as(&mut s.tools_hits,r,id,0,if id==P_SHAPE_DONE {HitRole::Back} else {HitRole::Button});
     }
 }
 
@@ -4400,7 +4414,13 @@ fn shape_slider_follow(a: &mut App, h: Hit, x: f32) {
 /// The open page's link boxes, made again if anything changed since they were made (LinkBoxes).
 fn boxes_get(a: &mut App) {
     let dpi = a.dpi;
+    // (a custom layout's tabs: their own key, the page's layout and bindings, #527)
+    let was = ed_ref(a).slots_key;
+    slots_get(a);
     let s = ed(a);
+    if s.slots_key != was {
+        s.boxes.stale = true;
+    }
     if !s.boxes.stale {
         return;
     }
@@ -4428,6 +4448,7 @@ fn boxes_get(a: &mut App) {
     let mut numbers = [0u8; LB_MAX];
     linkbar_group(&s.nb, &links[..n], &areas[..n], dpi, &mut entries, &mut numbers,
     );
+    s.boxes.slots = s.slots.iter().map(|t| t.rect).filter(|r| !areas[..n].iter().any(|u| rect_overlaps(*u, *r))).collect();
     s.boxes.link = links;
     s.boxes.area = areas;
     s.boxes.entry = numbers;
@@ -4480,7 +4501,10 @@ fn draw_areas(a: &mut App, r: Rect) {
         let top=status_reserved(a);let (zoom,ox,oy)=peek_view(a.w,a.h-top,s.pgw,s.pgh,a.settings.landscape_fit||top>0);
         (links,areas,n,zoom,ox,oy-top as f32/zoom,docs)
     } else {
-        boxes_get(a);let s=ed_ref(a);(s.boxes.link,s.boxes.area,s.boxes.n,s.zoom,s.ox,s.oy,s.boxes.doc.clone())
+        boxes_get(a);let s=ed_ref(a);
+        // (a custom layout's open tabs drawn as the document links are, #527)
+        let mut docs=s.boxes.doc.clone();docs.extend(s.boxes.slots.iter().copied());
+        (s.boxes.link,s.boxes.area,s.boxes.n,s.zoom,s.ox,s.oy,docs)
     };
     ed(a).boxes.drawn = n;
     ed(a).boxes.doc_drawn = docs.len();
@@ -4522,6 +4546,11 @@ fn eye_bounds(a: &mut App) -> Rect {
     for i in 0..ed_ref(a).boxes.doc.len() {
         let s = ed_ref(a);
         let sr = box_screen(s, s.boxes.doc[i]);
+        u = rect_union(u, eye_reach(a, sr));
+    }
+    for i in 0..ed_ref(a).boxes.slots.len() {
+        let s = ed_ref(a);
+        let sr = box_screen(s, s.boxes.slots[i]);
         u = rect_union(u, eye_reach(a, sr));
     }
     rect_intersect(u, Rect { x: 0, y: 0, w: a.w, h: a.h ,
@@ -10088,6 +10117,24 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
         }
         return true;
     }
+    // Custom layout (#527): the builder's preview keys (arrows, Shift+arrows, Delete, Ctrl+Z, Escape) while it is up
+    // and its own keyboard is not; a key it does nothing with goes on as before
+    if ed_ref(a).open && ed_ref(a).lyb.open && layoutbuild_keyboard_area(&ed_ref(a).lyb).is_none() {
+        // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet; a chooser
+        // or a question over the preview: they bring the ring onto its buttons, #526)
+        if crate::keynav::keynav_ring_arrow(a, ev)
+            || layoutbuild_over_preview(&ed_ref(a).lyb) && crate::library::layout_plain_arrow(a, ev)
+        {
+            crate::keynav::keynav_key(a, ev);
+            return true;
+        }
+        let mut d = RECT_EMPTY;
+        let r = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_key(b, a, ev.value as u32, ev.key_mods, &mut d));
+        if r != LytBuildResult::None {
+            layout_result(a, r, d);
+            return true;
+        }
+    }
     if !ed_ref(a).pv.open {
         return false;
     }
@@ -10230,18 +10277,121 @@ fn web_link_under(a: &App, x: f32, y: f32) -> Option<(WebLink, bool)> {
     weblinks_at(&s.wl, page, s.nb.page_ids[s.index as usize], px, py, NAV_LINK_MIN_MM * a.dpi / 25.4)
 }
 
+// ---- a custom layout's tabs as link slots (#527) ----
+
+// The open page's tabs (lyt_slots) on a page of a custom layout in a notebook that is not a generated planner, for
+// the page and layout `key` (pid, lyt_page_key): none for any other page.
+fn slots_read(a: &App, key: (u32, u64)) -> Vec<LytSlot> {
+    let s = ed_ref(a);
+    if key.0 == 0 || key.1 == 0 || crate::planner::planner_is_planner(s.nb.id.as_str()) {
+        return Vec::new();
+    }
+    match s.open_page().and_then(lyt_of_page) {
+        Some((doc, vars)) => lyt_slots(&doc, &vars, s.pgw, s.pgh, a.dpi),
+        None => Vec::new(),
+    }
+}
+fn slots_key(s: &EditorState) -> (u32, u64) {
+    (s.open_pid(), s.open_page().map_or(0, lyt_page_key))
+}
+// The open page's slots, read again when its page or layout changed.
+fn slots_get(a: &mut App) {
+    let key = slots_key(ed_ref(a));
+    if ed_ref(a).slots_key != key {
+        let v = slots_read(a, key);
+        let s = ed(a);
+        s.slots = v;
+        s.slots_key = key;
+    }
+}
+// The slot under (x, y) on screen, by its own area (a tab is a finger's size already), when no link of the user's
+// is there (a tab linked once is that link), with the link of the user's that covers part of it, if one does (a box
+// drawn by hand over a tab, smaller than it: the tab is that link all over, as the eye shows it, never a second
+// one). A slot the layout gives the Index goes to it; any other is open: a tap gives it a target.
+fn slot_under(a: &App, x: f32, y: f32) -> Option<(LytSlot, Option<NavLink>)> {
+    let s = ed_ref(a);
+    s.open_page()?;
+    let key = slots_key(s);
+    let fresh;
+    let slots = if s.slots_key == key {
+        &s.slots
+    } else {
+        fresh = slots_read(a, key);
+        &fresh
+    };
+    if slots.is_empty() {
+        return None;
+    }
+    let (mut px, mut py) = (0.0, 0.0);
+    to_page(s, x, y, &mut px, &mut py);
+    let at = slots.iter().find(|t| rect_contains(t.rect, px.floor() as i32, py.floor() as i32))?.clone();
+    let mut l = NavLink::default();
+    if link_under(a, x, y, &mut l) {
+        return None;
+    }
+    // (the user's links' areas as the eye's boxes have them: boxes_get)
+    let mut links = [NavLink::default(); LB_MAX];
+    let mut areas = [RECT_EMPTY; LB_MAX];
+    let page = s.open_page()?;
+    let n = nav_link_areas(&s.nav, page, key.0, NAV_LINK_MIN_MM * a.dpi / 25.4, &mut links, &mut areas).max(0) as usize;
+    let over = (0..n).find(|&i| rect_overlaps(areas[i], at.rect)).map(|i| links[i]);
+    Some((at, over))
+}
+// Link to... for a slot (its area the tab's), as Add a link's lasso ends: the same refusals first (a read-only
+// notebook, links that cannot be read, a page at its link limit).
+fn slot_link(a: &mut App, area: Rect) {
+    if refuse_readonly(a) {
+        return;
+    }
+    let s = ed(a);
+    if !s.nav.links_writable {
+        app_toast(a, tr("Couldn't read links in this notebook."), 3000);
+        return;
+    }
+    let pid = s.open_pid();
+    if nav_links_of(&s.nav, pid, &mut 0) >= NAV_LINKS_PER_PAGE {
+        let mut msg = String::new();
+        csnprintf!(&mut msg, 160, tr("Link limit (%d) reached: delete one first."), NAV_LINKS_PER_PAGE);
+        app_toast(a, &msg, 3000);
+        return;
+    }
+    let s = ed(a);
+    s.lm = LinkMaking { state: LmState::Pick, area, strip: RECT_EMPTY, ..Default::default() };
+    let u = area_band(a);
+    compose(a, u);
+    app_invalidate(a, u, RefreshMode::Ui);
+    app_flush(a);
+    lt_open(a);
+}
+
 // A finger's tap at (x, y): a link there goes to its page, or opens the Index. The user's links first (their
 // growth to a finger's 7 mm too), then a document link (a planner's tab, its growth too), then a web link (2.2: its
-// card): Grimoire's own links to pages win over a web link's area wherever they reach.
+// card), then a custom layout's tab (#527: the Index's goes there, any other opens Link to... for it): Grimoire's own
+// links to pages win over a web link's area wherever they reach.
 fn link_follow(a: &mut App, x: f32, y: f32) {
     let mut l = NavLink::default();
     if !link_under(a, x, y, &mut l) {
         if let Some(d) = doc_link_under(a, x, y) {
             follow_target(a, &format!("p{}", d.target));
+            return;
         } else if let Some((w, _)) = web_link_under(a, x, y) {
             card_show_web(a, &w);
+            return;
         }
-        return;
+        match slot_under(a, x, y) {
+            // (a tab a link of the user's covers in part: that link)
+            Some((_, Some(over))) => l = over,
+            Some((t, None)) => {
+                slots_get(a);
+                if t.target == "index" {
+                    follow_target(a, "index");
+                } else {
+                    slot_link(a, t.rect);
+                }
+                return;
+            }
+            None => return,
+        }
     }
     if ed_ref(a).nav.links_writable && nav_target_state(l.target.as_str()).is_some_and(|t| nav_target_broken(&t)) {
         // A link to a page or notebook that was deleted: its card (titled "... / Page gone" or "Notebook
@@ -10486,7 +10636,16 @@ fn card_open_link(a: &mut App) {
     let mut l = NavLink::default();
     let (x0, y0) = (ed(a).link_press.x0, ed(a).link_press.y0);
     if !link_under(a, x0, y0, &mut l) {
-        return;
+        // (a custom layout's tab held: Link to... for it, the Index's too, to send it elsewhere, #527; a tab a link of
+        // the user's covers in part: that link's card)
+        match slot_under(a, x0, y0) {
+            Some((_, Some(over))) => l = over,
+            Some((t, None)) => {
+                slot_link(a, t.rect);
+                return;
+            }
+            None => return,
+        }
     }
     if !ed(a).nav.links_writable {
         return;
@@ -12963,6 +13122,312 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
         .or_else(|| s.lyb.open.then(|| layoutbuild_keyboard_area(&s.lyb)).flatten().filter(|r| !rect_is_empty(*r)))
 }
 
+/// Whether anything is over the page or the toolbar (a sheet, a popup, a keyboard, a link being made): the keys have
+/// no toolbar then (keynav.rs; issue #526's K2 gives these their own fronts).
+fn editor_overlay_open(s: &EditorState) -> bool {
+    sheet_open(s)
+        || s.add_kb.open
+        || s.sp_kb.open
+        || s.map_kb.open
+        || s.lm.kb.open
+        || s.lm.state != LmState::Off
+        || s.lt.open
+        || s.card.kb.open
+}
+
+// The notebook's surfaces for the keys (keynav.rs): each one's sheet code in its surface key (keynav's
+// TOOLBAR_SHEET, 1, is the toolbar's). The ring keeps its place per surface, and comes back to it when a surface
+// over it closes.
+const KF_PAPER: u32 = 2;
+const KF_PICKER: u32 = 3;
+const KF_SHAPES: u32 = 4;
+const KF_WIDGETS: u32 = 5;
+const KF_TEMPLATES: u32 = 6;
+const KF_DISPLAY: u32 = 7;
+const KF_MUSIC: u32 = 8;
+const KF_STICKERS: u32 = 9;
+const KF_STICKERS_ASK: u32 = 10;
+const KF_QUICKSIZE: u32 = 11;
+const KF_PAGES: u32 = 12;
+const KF_PAGES_CARD: u32 = 13;
+const KF_FIND: u32 = 14;
+const KF_LINKS: u32 = 15;
+const KF_LINKTO: u32 = 16;
+const KF_CARD: u32 = 17;
+const KF_GRAPH: u32 = 18;
+const KF_PIXEL: u32 = 19;
+const KF_PIXEL_CARD: u32 = 20;
+const KF_STRIP: u32 = 21;
+const KF_KEYBOARD: u32 = 22;
+const KF_FILES: u32 = 23;
+const KF_DESTINATION: u32 = 24;
+const KF_LAYOUT: u32 = 25;
+/// The notebook's keyboards for a controller (keyboard.rs keyboard_focus_front's owner): each its own number, from
+/// here, so the ring keeps its place on each.
+const KB_OWNER_EDITOR: u32 = 0x10;
+/// The strip's Cancel and a held page's Open anyway, as the keys' fronts list them (no list of the editor's has
+/// them: their contacts are found by their rects).
+const KF_HIT_STRIP_CANCEL: i32 = 1;
+const P_HELD_OPEN: i32 = 91;
+/// The widgets' frames on the page, as the toolbar's front lists them (arg the frame's place in WidgetHost.frames): a
+/// frame's close, its minimize, and a minimized frame's bar (a tap restores it). Their contacts are the frames' own
+/// (widget_down), as a finger's are.
+const P_FRAME_CLOSE: i32 = 92;
+const P_FRAME_MIN: i32 = 93;
+const P_FRAME_BAR: i32 = 94;
+
+/// The notebook for the keys (keynav.rs), in the order its contacts go (editor_event_in): Settings over it is the
+/// Library's front; then whatever is over the page, each sheet, card, popup and bar a Menu over its own hits (a
+/// keyboard's keys type on an open keyboard: Text; a controller has no keys there yet); the Graph a Menu too, whose
+/// plain arrows pan it while the ring is hidden (mapview_focus_front); the strip of a link being made its Cancel; the
+/// toolbar while it has the focus (the `menus` action, Tab or Start), with the widgets' frames on the page (their
+/// close and minimize); the bare page otherwise, whose only key of the engine's is the way into the toolbar.
+pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind, TOOLBAR_SHEET};
+    if crate::library::library_settings_active(a) {
+        return crate::library::library_focus_front(a, pad);
+    }
+    let Some(s) = a.ed.as_deref().filter(|s| s.open) else { return FocusFront::of(FrontKind::Off) };
+    // (a contact under way, or a surface out of the editor's state while it acts, with_pv's and the like, which may
+    // present before it is back: no front then, and the ring stays for the surface's return)
+    if s.owner != Owner::None || s.nb.id.is_empty() {
+        return FocusFront::of(FrontKind::Off);
+    }
+    let key = |sheet: u32, sub: u32| focus_key(ScreenId::Editor, sheet, sub);
+    let menu = |sheet: u32, sub: u32, name: &'static str, hits: &HitList, bounds: Rect| FocusFront::menu(key(sheet, sub), name, hits, bounds);
+    // (an open keyboard: a keyboard's keys type there, app_text_key; a controller walks its keys and A presses the
+    // one under the ring, keyboard.rs keyboard_focus_front, X, Y, Start and B being app.rs's app_pad_text_key)
+    let typing = |kb: &Keyboard, owner: u32| {
+        if pad { crate::keyboard::keyboard_focus_front(kb, ScreenId::Editor, KB_OWNER_EDITOR + owner) } else { FocusFront::of(FrontKind::Text) }
+    };
+    if s.stn.kb.open {
+        return typing(&s.stn.kb, 0);
+    }
+    // (the picture pick and the destination picker: the Library's Files and notebook picker, with their own fronts)
+    if s.files.open {
+        return s.files.focus_front(ScreenId::Editor, KF_FILES, pad);
+    }
+    if s.pix.open {
+        let (hits, bounds, card) = pixel_focus_hits(&s.pix);
+        return menu(if card { KF_PIXEL_CARD } else { KF_PIXEL }, 0, "editor.pixel", &hits, bounds);
+    }
+    if s.destination.open {
+        return s.destination.focus_front(ScreenId::Editor, KF_DESTINATION);
+    }
+    if s.map.open {
+        if s.map_kb.open {
+            return typing(&s.map_kb, 1);
+        }
+        let mut f = mapview_focus_front(&s.map, key(KF_GRAPH, s.map.list as u32), "editor.graph");
+        if f.kind == FrontKind::Menu {
+            f.scroll = Some(graph_scroll);
+        }
+        return f;
+    }
+    if s.add_kb.open {
+        return typing(&s.add_kb, 2);
+    }
+    // Find's keyboard is up while it is: a keyboard types; a controller picks among the pages it found.
+    if s.find.open {
+        if !pad || s.find.n == 0 || rect_is_empty(s.find.rect) {
+            return typing(&s.find.kb, 3);
+        }
+        return menu(KF_FIND, 0, "editor.find", &s.find.hits, s.find.rect);
+    }
+    if s.card.open {
+        if s.card.kb.open {
+            return typing(&s.card.kb, 4);
+        }
+        return menu(KF_CARD, 0, "editor.card", &s.card.hits, s.card.rect);
+    }
+    if s.qs.open {
+        return menu(KF_QUICKSIZE, 0, "editor.quicksize", &s.qs.hits, s.qs.rect);
+    }
+    if s.lm.state == LmState::Naming && s.lm.kb.open {
+        return typing(&s.lm.kb, 5);
+    }
+    if s.lt.open && !s.lt.hidden {
+        return menu(KF_LINKTO, 0, "editor.linkto", &s.lt.hits, s.lt.rect);
+    }
+    if s.lb.open {
+        return menu(KF_LINKS, 0, "editor.links", &s.lb.hits, s.lb.rect);
+    }
+    if s.pv.open {
+        if s.pv.kb.open {
+            return typing(&s.pv.kb, 6);
+        }
+        // (the count pad's overlay: a keyboard's digits type there; a controller's B closes it, a menu with nothing
+        // to walk)
+        if s.pv.overlay {
+            return if pad { menu(KF_KEYBOARD, 0, "editor.keyboard", &HitList::default(), RECT_EMPTY) } else { FocusFront::of(FrontKind::Text) };
+        }
+        return match pagesview_focus(&s.pv, a) {
+            PvFocus::Off => FocusFront::of(FrontKind::Off),
+            PvFocus::Card(bounds) => menu(KF_PAGES_CARD, 0, "editor.pages.card", &s.pv.hits, bounds),
+            PvFocus::Grid { screen, turns } => {
+                let mut f = menu(KF_PAGES, screen as u32, "editor.pages", &s.pv.hits, RECT_EMPTY);
+                if turns {
+                    f.scroll = Some(pages_scroll);
+                }
+                f
+            }
+        };
+    }
+    if s.widgets_open {
+        return menu(KF_WIDGETS, 0, "editor.widgets", &s.widgets_hits, s.widgets_rect);
+    }
+    if s.sp_kb.open {
+        return typing(&s.sp_kb, 7);
+    }
+    if s.tools_open {
+        if s.shapes_menu {
+            return menu(KF_SHAPES, 0, "editor.shapes", &s.tools_hits, s.tools_rect);
+        }
+        let mut f = menu(KF_PICKER, s.pin_mode as u32, "editor.picker", &s.tools_hits, s.tools_rect);
+        // (the saved pens scrolled: the ring scrolls them as it reaches the rows shown's ends)
+        if s.sp_rows.0 < s.sp_rows.1 {
+            f.view = s.sp_view;
+            f.scroll = Some(picker_scroll);
+        }
+        return f;
+    }
+    if s.mb.open {
+        return menu(KF_MUSIC, 0, "editor.music", &s.mb.hits, s.mb.rect);
+    }
+    // (Custom layout over the page: its controls and its preview's regions, layoutbuild.rs)
+    if s.lyb.open {
+        return layoutbuild_focus_front(&s.lyb, ScreenId::Editor, KF_LAYOUT, pad, layout_focus_follow);
+    }
+    if s.dm.open {
+        return menu(KF_DISPLAY, 0, "editor.display", &s.dm.hits, s.dm.rect);
+    }
+    if s.ts.open {
+        return menu(KF_TEMPLATES, 0, "editor.templates", &s.ts.hits, s.ts.rect);
+    }
+    if s.stk.open {
+        if s.stk.kb.open {
+            return typing(&s.stk.kb, 8);
+        }
+        let (hits, bounds, asking) = stickersheet_focus_hits(&s.stk);
+        return menu(if asking { KF_STICKERS_ASK } else { KF_STICKERS }, 0, "editor.stickers", &hits, bounds);
+    }
+    if s.paper_open {
+        return menu(KF_PAPER, 0, "editor.paper", &s.modal_hits, s.paper_rect);
+    }
+    // A link being made: its strip's Cancel (the lasso is the pen's).
+    if matches!(s.lm.state, LmState::Armed | LmState::Lasso) {
+        let mut l = HitList::default();
+        hits_add(&mut l, strip_cancel(s.lm.strip), KF_HIT_STRIP_CANCEL, 0);
+        return menu(KF_STRIP, 0, "editor.strip", &l, s.lm.strip);
+    }
+    if editor_overlay_open(s) {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if crate::keynav::keynav_toolbar_on(a) {
+        let mut f = menu(TOOLBAR_SHEET, s.collapsed as u32, "editor.toolbar", &s.hits, RECT_EMPTY);
+        // (a page held back: its Open anyway, beside the toolbar's buttons)
+        if open_page_held(s) && !s.peek.active {
+            let (_, button) = heavy_note_rects(a, true);
+            hits_add(&mut f.hits, button, P_HELD_OPEN, 0);
+        }
+        frames_focus_hits(s, &mut f.hits);
+        return f;
+    }
+    FocusFront::of(FrontKind::Page)
+}
+
+/// The widgets' frames on the page for the toolbar's front (issue #526): from the lowest to the topmost, each frame's
+/// whole rect (no target: a frame above covers what is under it, as for a finger) and its close and minimize, or a
+/// minimized one's bar. Nothing where the toolbar takes the contact first (editor_event_in's order).
+fn frames_focus_hits(s: &EditorState, l: &mut HitList) {
+    for i in s.widgets.draw_order() {
+        let Some(f) = s.widgets.frames.get(i) else { continue };
+        let r = f.rect();
+        if rect_is_empty(r) {
+            continue;
+        }
+        let clear = !rect_overlaps(r, s.panel);
+        if f.layout.minimized {
+            if clear {
+                hits_add(l, r, P_FRAME_BAR, i as i32);
+            }
+            continue;
+        }
+        if clear {
+            hits_add_as(l, r, P_FRAME_BAR, i as i32, HitRole::Skip);
+        }
+        for (id, b) in [(P_FRAME_MIN, f.minimize_rect()), (P_FRAME_CLOSE, f.close_rect())] {
+            if !rect_is_empty(b) && !rect_overlaps(b, s.panel) {
+                hits_add(l, b, id, i as i32);
+            }
+        }
+    }
+}
+
+/// The tool picker's scroll for the keys (keynav.rs FocusFront.scroll): the ring past the last saved pens' row
+/// shown scrolls a row on, past the first a row back; leaving the rows upwards shows them from the top again.
+fn picker_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    let s = ed(a);
+    let (shown, total) = s.sp_rows;
+    if !s.tools_open || s.shapes_menu || shown >= total {
+        return false;
+    }
+    let view = s.sp_view;
+    let top = match dir {
+        0 if r.y + r.h <= view.y => 0,
+        0 => return false,
+        _ if !rect_contains_rect(view, r) => return false,
+        1 if r.y + r.h + savedpens_row_pitch() / 2 > view.y + view.h => s.sp_top + 1,
+        -1 if r.y < view.y + savedpens_row_pitch() / 2 => s.sp_top - 1,
+        _ => return false,
+    };
+    let top = clampi(top, 0, total - shown);
+    if top == s.sp_top {
+        return false;
+    }
+    s.sp_top = top;
+    draw_tools(a);
+    let r = ed_ref(a).tools_rect;
+    app_invalidate(a, r, RefreshMode::Ui);
+    true
+}
+
+/// The Custom layout sheet's preview: the region the ring goes onto is selected (layoutbuild_focus_front).
+fn layout_focus_follow(a: &mut App, h: &Hit) {
+    if a.scr != ScreenId::Editor || !ed_ref(a).open || !ed_ref(a).lyb.open {
+        return;
+    }
+    let mut d = RECT_EMPTY;
+    let r = with_modal(a, |s| &mut s.lyb, |b, a| layoutbuild_focus_select(b, a, h, &mut d));
+    if r != LytBuildResult::None {
+        layout_result(a, r, d);
+    }
+}
+
+/// The Pages view's screens for the keys (keynav.rs FocusFront.scroll): the ring past a row's end of tiles turns
+/// to the next screen, past a row's start to the previous one (as a flick does; it lands on the new screen's first
+/// place, its surface key's `sub` being the screen).
+fn pages_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    if dir == 0 || !ed_ref(a).pv.open {
+        return false;
+    }
+    let tile = ed_ref(a).pv.hits.h.iter().any(|h| pagesview_is_tile(h) && h.r == r);
+    tile && with_pv(a, |pv, a, nb, nav| pagesview_turn(pv, a, nb, nav, dir > 0))
+}
+
+/// The Graph for the keys: its view follows the ring (mapview_focus_scroll).
+fn graph_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    with_map(a, |map, a, _, nav| mapview_focus_scroll(map, a, nav, r, dir))
+}
+
+/// The toolbar about to take the focus: its hits as the panel shows them (a stroke just ended: Undo and Clear may
+/// have come since the last settle).
+pub fn editor_toolbar_ready(a: &mut App) {
+    if a.ed.as_deref().is_some_and(|s| s.open && s.panel_stale) {
+        settle_now(a);
+    }
+}
+
 /// Where a key pressed on the notebook acts (actions.rs app_place): its Graph, its Pages view, else the page.
 pub fn editor_place(a: &App) -> u8 {
     match a.ed.as_deref() {
@@ -13011,6 +13476,13 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     };
     if !s.open || asleep || action == 0 {
         return false;
+    }
+    // The toolbar's focus for the keys (keynav.rs), on or off again; nothing over the page then.
+    if action == SHORTCUT_MENUS {
+        if editor_overlay_open(s) || editor_busy(a) {
+            return false;
+        }
+        return crate::keynav::keynav_menus_action(a);
     }
     // Save sticker's naming keyboard (2.4): Close menu, Back and Go back are its Cancel (no sticker made); nothing
     // else acts while it is up, over the selection or the pixel editor.
@@ -14136,15 +14608,16 @@ fn modal_act(a: &mut App, h: Hit) {
         return;
     }
     if h.id == P_PICK_LAYOUT {
-        // Custom layout (#493): the builder in the Paper sheet's place, starting from the page's layout (None: its
-        // draft, else the last one used, else "Daily"), for the notebook's page size; `others` is how many other
-        // pages are on that layout (Use layout then asks This page or All pages).
+        // Custom layout (#493): the builder in the Paper sheet's place, starting from the page's layout, else one region
+        // of the page's own paper (#527; None, a picture or a template: its draft, else the last one used, else
+        // "Daily"), for the notebook's page size; `others` is how many other pages are on that layout (Use layout then
+        // asks This page or All pages).
         compose(a, sheet);
         let s = ed(a);
         let (pgw, pgh) = (s.pgw, s.pgh);
         let (start, page_vars) = match s.open_page().and_then(lyt_of_page) {
             Some((d, v)) => (Some((*d).clone()), v),
-            None => (None, LytVars::default()),
+            None => (lyt_start_paper(paper), LytVars::default()),
         };
         // (read from the page files' first bytes: the open page's own may not be written yet, so it is left out by id)
         let pid = s.open_pid();
@@ -14802,7 +15275,7 @@ pub fn editor_control_at(a: &App, x: f32, y: f32) -> bool {
         return doc_link_under(a, x, y).is_some();
     }
     let mut l = NavLink::default();
-    link_under(a, x, y, &mut l) || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some()
+    link_under(a, x, y, &mut l) || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some() || slot_under(a, x, y).is_some()
 }
 
 /// Whether the finger lift being handled was a tap in the corner, which the clock took (status.rs
@@ -16234,7 +16707,8 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
                     // (a press that stayed on the name changed nothing, and gets no refresh)
                     if std::mem::take(&mut s.tools_slider) {
                         settings_save(&a.settings);
-                        shape_slider_draw(&mut a.screen, h.id, h.r, &a.settings);
+                        // (the menu drawn again: its slider's hit holds the value the keys step from)
+                        draw_tools(a);
                         app_invalidate(a, h.r, RefreshMode::Ui);
                     }
                 }
@@ -16719,7 +17193,7 @@ pub fn editor_tick(a: &mut App, now: u32) {
         let (x0, y0) = (ed(a).link_press.x0, ed(a).link_press.y0);
         let mut l = NavLink::default();
         let spoiled = ed_ref(a).link_spoiled || ed_ref(a).pen_near;
-        if link_under(a, x0, y0, &mut l) || spoiled || !sel_finger_arm(a, x0, y0) {
+        if link_under(a, x0, y0, &mut l) || slot_under(a, x0, y0).is_some() || spoiled || !sel_finger_arm(a, x0, y0) {
             card_open_link(a);
         }
     }
@@ -17488,6 +17962,19 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         // The open page's document links, and all of the notebook's: `page notebook`.
         let pid = if has_page { s.nb.page_ids[s.index as usize] } else { 0 };
         csnprintf!(out, cap, "%d %d", if has_page { doclinks_of(&s.dl, pid).len() as i32 } else { 0 }, s.dl.links.len() as i32);
+    } else if key == "layout_slots" {
+        // Custom layout (#527): the open page's tabs as link slots and how many of them no link of the user's is
+        // over: `slots open` (0 0 on a page of no layout and in a generated planner).
+        let key = slots_key(s);
+        let slots = if s.slots_key == key { s.slots.clone() } else { slots_read(a, key) };
+        let mut links = [NavLink::default(); LB_MAX];
+        let mut areas = [RECT_EMPTY; LB_MAX];
+        let n = match s.open_page() {
+            Some(page) if key.0 != 0 => nav_link_areas(&s.nav, page, key.0, NAV_LINK_MIN_MM * a.dpi / 25.4, &mut links, &mut areas) as usize,
+            _ => 0,
+        };
+        let open = slots.iter().filter(|t| !areas[..n].iter().any(|u| rect_overlaps(*u, t.rect))).count();
+        csnprintf!(out, cap, "%d %d", slots.len() as i32, open as i32);
     } else if let Some(n) = key.strip_prefix("doclink.") {
         // The open page's document link N (from 1, annotation order): its target's page number from 1 and its
         // area, `p<number> x y w h`; empty past the last.
@@ -18052,6 +18539,37 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             String::new()
         };
         csnprintf!(out, cap, "%s", &v);
+    } else if key == "page_vars" {
+        // Custom layout (#527): the open page's own bindings (its `lout` chunk's), `key=value` joined by spaces, empty
+        // for none or a page on no layout.
+        let v = if has_page { lyt_of_page(s.open_page().unwrap()).map_or(String::new(), |(_, v)| lyt_vars_write(&v).trim_end().replace('\n', " ")) } else { String::new() };
+        csnprintf!(out, cap, "%s", &v);
+    } else if key == "page_texts" {
+        // Custom layout (#527): every text the open page's layout prints, in drawing order, joined by `|` (empty for
+        // none): what a token printed, never its braces.
+        let v = match has_page.then(|| lyt_of_page(s.open_page().unwrap())).flatten() {
+            Some((d, v)) => lyt_draw_list(&d, &v, s.pgw, s.pgh, a.dpi)
+                .iter()
+                .filter_map(|p| if let LytPrim::Text { text, .. } = p { Some(text.as_str()) } else { None })
+                .collect::<Vec<_>>()
+                .join("|"),
+            None => String::new(),
+        };
+        csnprintf!(out, cap, "%s", &v);
+    } else if let Some(n) = key.strip_prefix("layout_slot.") {
+        // Custom layout (#527): the open page's tab N (from 1, lyt_slots' order) on the screen: its centre, its
+        // target ("-" for none) and its label, `x y target label`; empty past the last.
+        let k = slots_key(s);
+        let slots = if s.slots_key == k { s.slots.clone() } else { slots_read(a, k) };
+        let i = atoi(n) - 1;
+        match (i >= 0).then(|| slots.get(i as usize)).flatten() {
+            Some(t) => {
+                let r = box_screen(s, t.rect);
+                let target = if t.target.is_empty() { "-" } else { t.target.as_str() };
+                csnprintf!(out, cap, "%d %d %s %s", r.x + r.w / 2, r.y + r.h / 2, target, t.label.as_str())
+            }
+            None => csnprintf!(out, cap, "%s", ""),
+        };
     } else if let Some(k) = key.strip_prefix("layout_") {
         // Custom layout (#493): the builder's own keys (sel, tab, name, dirty, cramped, keyboard, asking, undo,
         // redo: layoutbuild_probe), empty while it is closed or for a key it has no value for.

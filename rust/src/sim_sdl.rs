@@ -248,6 +248,7 @@ struct State {
     // "axis": the controller's state and triggers, decided once (the C's statics in script_step).
     axis_keys: HidKeys,
     axis_trig: HidTriggers,
+    axis_stick: HidStick,
 
     // GRIMOIRE_SIM_PRESSURE: the SDL window's mouse pressure (that window is not ported, so
     // nothing reads it; input_open still takes it as the C does).
@@ -350,6 +351,7 @@ impl Default for State {
             power_down_at: 0,
             axis_keys: HidKeys::default(),
             axis_trig: HidTriggers::default(),
+            axis_stick: HidStick::default(),
             pressure: 0.6,
             tg: TouchGest::default(),
             fingers: [None; TG_MAX + 1],
@@ -2213,6 +2215,9 @@ enum Step {
     Strokes(FixedStr<512>,usize,u32,usize),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
     Upload(String, String),
+    /// `expect focus on PLACE NAME`: the control `tap PLACE NAME` taps lies in the focused one (keynav.rs), checked
+    /// in script_step once what is queued ahead was handled, as an expect is
+    FocusOn(FixedStr<16>, FixedStr<96>),
 }
 
 /// What each `upload` line's browser had, in order: its answer, "<status> <last line>", None while it waits; and the
@@ -2564,7 +2569,8 @@ fn script_step_in(st: &mut State) -> Step {
             // axis CODE VALUE: an axis of a controller as Linux's generic driver reports an Xbox One
             // S's (X, Y, RX and RY 0 to 65535, its triggers ABS_Z and ABS_RZ 0 to 1023, the hat),
             // decided and decoded as input_evdev.c does: a trigger pulled past half is LT's (or RT's)
-            // press, let back to a quarter its release. Its other axes do nothing.
+            // press, let back to a quarter its release. The left stick, X and Y, is the d-pad (issue #526):
+            // pushed past half an arrow's press, let back to a quarter its release. Its other axes do nothing.
             if st.axis_trig.axis[0] == 0 {
                 let none = [0u8; HID_KEY_BYTES];
                 let mut axes = [0u8; HID_ABS_BYTES];
@@ -2579,6 +2585,7 @@ fn script_step_in(st: &mut State) -> Step {
                 }
                 axes[2] |= 3; // ABS_HAT0X, ABS_HAT0Y
                 hidkeys_triggers(&mut st.axis_trig, &none, &axes, &info);
+                hidkeys_stick(&mut st.axis_stick, &axes, &info);
                 hidkeys_sync(&mut st.axis_keys, None, 0, 0);
             }
             let mut iv = [-1i32, 0]; // code, value
@@ -2589,7 +2596,18 @@ fn script_step_in(st: &mut State) -> Step {
                 continue;
             }
             let trig = st.axis_trig;
-            if hidkeys_trigger_event(&mut st.axis_keys, &trig, iv[0], iv[1], &mut p) != 0 {
+            let mut presses = [HidPress::default(); 2];
+            let n = if hidkeys_trigger_event(&mut st.axis_keys, &trig, iv[0], iv[1], &mut p) != 0 {
+                presses[0] = p;
+                1
+            } else {
+                // (the left stick, X and Y, as the d-pad: keynav.rs)
+                let mut stick = st.axis_stick;
+                let n = hidkeys_stick_event(&mut st.axis_keys, &mut stick, iv[0], iv[1], &mut presses) as usize;
+                st.axis_stick = stick;
+                n
+            };
+            for p in &presses[..n] {
                 let mut e = InEvent {
                     type_: if p.up { InType::KeyUp } else { InType::Key },
                     value: p.code,
@@ -2875,6 +2893,18 @@ fn script_step_in(st: &mut State) -> Step {
             st.expect_read(s);
             st.touch_at = None; // elapsed time belongs to the real clock, as with waitbg
             return Step::Batch;
+        } else if a == b"expect" && b == b"focus" && s.split(|&c| c == b' ').filter(|w| !w.is_empty()).nth(2) == Some(&b"on"[..]) {
+            if st.qh != st.qt {
+                st.unread = Some(line.clone());
+                st.line_no -= 1;
+                return Step::Batch;
+            }
+            let _ = sc.word(15); // (on)
+            let mut place = FixedStr::new();
+            place.set_bytes(sc.word(15).unwrap_or(b""));
+            let mut name = FixedStr::new();
+            name.set_bytes(sc.word(95).unwrap_or(b""));
+            return Step::FocusOn(place, name);
         } else if a == b"expect" {
             st.expect_read(s);
             // Nothing queued since the last flush: check now and read on (no extra refresh or
@@ -3242,6 +3272,27 @@ fn script_step(mut a: Option<&mut App>) {
                 });
                 break;
             }
+            Step::FocusOn(place, name) => {
+                let at = a.as_deref_mut().and_then(|a| match place.as_str() {
+                    "library" => crate::library::library_control_point(a, name.as_str()),
+                    "panel" | "editor" => editor_panel_point(a, name.as_str()),
+                    "share" => crate::share::share_control_point(a, name.as_str()),
+                    "text" => crate::textnote::textnote_control_point(a, name.as_str()),
+                    "map-node" => crate::editor::editor_map_point(a, name.as_str()),
+                    _ => None,
+                });
+                let got = match (at, a.as_deref_mut()) {
+                    (Some((x, y)), Some(a)) => crate::keynav::keynav_focus_at(a, x, y),
+                    _ => format!("no {} control {}", place.as_str(), name.as_str()),
+                };
+                with(|st| {
+                    st.expect_total += 1;
+                    if got != "yes" {
+                        st.expect_failed += 1;
+                        err(format!("expect failed (line {}): focus on {} {}: {}\n", st.line_no, place.as_str(), name.as_str(), got).as_bytes());
+                    }
+                });
+            }
             Step::Batch => break,
         }
     }
@@ -3547,6 +3598,17 @@ fn poll_in(ev: &mut InEvent, timeout_ms: i32, mut a: Option<&mut App>) -> i32 {
         }
         // A shot requested by the script is taken here, after that flush, so it shows exactly
         // what the panel shows once the batch's refresh went out.
+        // (GRIMOIRE_CHECK_FOCUS=1: on a menu, sheet or dialog, every control the keys can reach, and the focus ring on
+        // the screen, at every shot, as GRIMOIRE_CHECK_FIT checks the texts)
+        if with(|st| !st.pending_shot.is_empty()) && std::env::var_os("GRIMOIRE_CHECK_FOCUS").is_some_and(|v| v == "1") {
+            if let Some(why) = a.as_deref_mut().and_then(crate::keynav::keynav_check) {
+                with(|st| {
+                    err(format!("focus[{}]: {}\n", st.pending_shot.as_str(), why).as_bytes());
+                    st.expect_total += 1;
+                    st.expect_failed += 1;
+                });
+            }
+        }
         with(|st| {
             if !st.pending_shot.is_empty() {
                 let name = st.pending_shot;

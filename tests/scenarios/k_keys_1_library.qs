@@ -54,26 +54,45 @@ expect library.sheet is none
 key 31 1
 wait 100
 expect toast is
-# Into the folder: Left and Right turn the grid's screens (as its arrows); Up and Down do nothing
+# Into the folder. Moving with the keys (issue #526): the first arrow shows the ring on the first card; Right at a
+# row's last card turns the grid's screen (its shortcut, as its arrow), the ring at the new screen's left; Left at a
+# row's first card turns it back, the ring at the right; Up and Down move the ring (keynav_1_library).
 tap library folder.Shelf
 wait 300
 expect library.folder is Shelf
 expect library.pages is 2
 expect library.page is 1
 key 106 0
+keyup 106 0
 wait 100
-expect library.page is 2
+expect library.page is 1
+expect focus on library card.1
 key 106 0
+keyup 106 0
+key 106 0
+keyup 106 0
+key 106 0
+keyup 106 0
+wait 100
+expect focus on library card.4
+key 106 0
+keyup 106 0
 wait 100
 expect library.page is 2
+expect focus on library card.9
 key 103 0
+keyup 103 0
 key 108 0
+keyup 108 0
 wait 100
 expect library.page is 2
 expect library.sheet is none
+expect focus on library card.9
 key 105 0
+keyup 105 0
 wait 100
 expect library.page is 1
+expect focus on library card.4
 # Esc in a folder: up to the top level, as its Back
 key 1 0
 wait 300

@@ -605,7 +605,7 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
 fn draw_wifi(a: &mut App) {
     hits_clear(&mut s(a).hits);
     let page = crate::library::settings_page(&mut a.screen, a.w, a.h, tr("Wi-Fi"), false, false);
-    hits_add(&mut s(a).hits, page.close, H_WIFI_DONE, 0);
+    hits_add_as(&mut s(a).hits, page.close, H_WIFI_DONE, 0, HitRole::Back);
     let in_ = page.content;
     let state = wifi_status();
     let busy = wifi_changing() || (wifi_busy() && state.is_none());
@@ -738,7 +738,7 @@ fn draw(a: &mut App) {
         false,
         false,
     );
-    hits_add(&mut s(a).hits, page.close, H_DONE, 0);
+    hits_add_as(&mut s(a).hits, page.close, H_DONE, 0, HitRole::Back);
     let in_ = page.content;
     let bh = ui_px(150.0);
     let gap = crate::library::settings_gap();
@@ -940,7 +940,7 @@ fn draw_ask(a: &mut App) {
         ui_frame(c, r, ui_px(16.0), 0, false, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
         ui_icon(c, *icon, Rect::new(r.x + ui_px(20.0), r.y + ui_px(15.0), rh - ui_px(30.0), rh - ui_px(30.0)), 0);
         font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + rh + ui_px(10.0), r.y, r.w - rh - ui_px(30.0), r.h), label, 0);
-        hits_add(&mut hits, r, *id, 0);
+        hits_add_as(&mut hits, r, *id, 0, if *id == H_ASK_IMPORT { HitRole::Primary } else { HitRole::Back });
     }
     if let Some(k) = s(a).ask.as_mut() {
         k.rect = rect;
@@ -1470,6 +1470,24 @@ pub fn share_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
         .find(|h| h.id == id)
         .map(|h| ((h.r.x + h.r.w / 2) as f32, (h.r.y + h.r.h / 2) as f32))
 }
+/// Share for the keys (keynav.rs): its X and its row of actions; while it asks about a PDF, the question's rows and
+/// the X, which are all that answer then (ask_event).
+pub fn share_focus_front(a: &App, _pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront};
+    let Some(st) = a.share.as_deref() else { return FocusFront::of(crate::keynav::FrontKind::Off) };
+    if let Some(k) = st.ask.as_ref() {
+        let mut hits = HitList::default();
+        for (i, h) in st.hits.h.iter().enumerate().filter(|(_, h)| h.id == H_DONE) {
+            hits_add_as(&mut hits, h.r, h.id, h.arg, hits_meta(&st.hits, i).role);
+        }
+        for (i, h) in k.hits.h.iter().enumerate() {
+            hits_add_as(&mut hits, h.r, h.id, h.arg, hits_meta(&k.hits, i).role);
+        }
+        return FocusFront::menu(focus_key(ScreenId::Share, 2, 0), "share.ask", &hits, RECT_EMPTY);
+    }
+    FocusFront::menu(focus_key(ScreenId::Share, st.wifi_open as u32, 0), if st.wifi_open { "share.wifi" } else { "share" }, &st.hits, RECT_EMPTY)
+}
+
 pub fn share_wifi_open(a: &App) -> bool {
     crate::library::library_wifi_from_share(a)
 }

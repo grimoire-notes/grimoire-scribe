@@ -181,6 +181,8 @@ const H_KO_ITEM: i32 = 40;
 const H_SHORTCUTS: i32 = 41;
 const H_SHORTCUT_ENABLE: i32 = 42;
 const H_SHORTCUT_RELOAD: i32 = 43;
+/// Settings > Shortcuts' Move with the keys (settings.ini key_nav, keynav.rs, issue #526)
+const H_KEY_NAV: i32 = 5260;
 const H_BUTTONS: i32 = 44;
 const H_BUTTON_GROUP: i32 = 45;
 const H_BUTTON_ROW: i32 = 46;
@@ -701,6 +703,8 @@ pub struct LibraryState {
     pls: PlannerSheet,
     /// the layout New notebook makes its notebook on (None: none), its tile's preview and that preview's key
     new_layout: Option<LytDoc>,
+    /// Custom layout (#527): the date the Custom layout sheet chose for the new notebook's first page (None: none)
+    new_layout_day: Option<CivilDate>,
     layout_prev: Canvas,
     layout_prev_k: u64,
     /// the New planner sheet was opened from New notebook's Custom layout sheet (its Cancel goes back there)
@@ -842,9 +846,9 @@ struct HomeApp {
     arg: i32,
 }
 
-/// The home app row's and the Apps page's launchers, in order (#319): Files, Package Store and Share
-/// first, always, whatever was used last; then the installed app packages, most recently used first
-/// by settings.ini recent_apps' `pkg:` tokens, then the installed packages not used yet, in name
+/// The home app row's and the Apps page's launchers, in order (#319): Files, Package Store, Share and
+/// Grimacs first, always, whatever was used last; then the installed app packages, most recently used
+/// first by settings.ini recent_apps' `pkg:` tokens, then the installed packages not used yet, in name
 /// order. recent_apps' built-in tokens are still written (store.rs settings_app_used) but order
 /// nothing; packages the index no longer has are dropped. Settings is the header's gear, Exit is in
 /// Settings' sidebar, and What's new and About are the Apps page's foot buttons.
@@ -852,25 +856,19 @@ fn home_apps(s: &Settings) -> Vec<HomeApp> {
     home_apps_of(s, &crate::apppkg::app_package_list())
 }
 
-/// The All apps page's launchers: the home row's (home_apps), then Grimacs last (#492, arg 4; its icon the
-/// banner's "G").
-fn apps_page_apps(s: &Settings) -> Vec<HomeApp> {
-    let mut apps = home_apps(s);
-    let px = crate::globalui::gui_app_icon_side().clamp(1, u16::MAX as i32) as u16;
-    let icon = AppIcon { glyph: IconKind::Keyboard, image: Some(crate::grimacsdash::grimacs_icon(px)) };
-    // TRANSLATORS: (the All apps page's launcher, under its square, about 300 px at 36 px) Grimacs, the notes'
-    // editor. Grimacs is its name: keep it as it is.
-    apps.push(HomeApp { icon, label: tr("Grimacs").to_string(), arg: 4 });
-    apps
-}
-
 /// `home_apps` over the installed packages given (app_package_list(): in name order, and the index a
-/// package launcher's arg names).
+/// package launcher's arg names). Grimacs (#492, arg 4) is the fourth built-in (#524): its icon is the
+/// Hungry Tome, drawn at the launcher's icon side.
 fn home_apps_of(s: &Settings, installed: &[crate::widgetpkg::WidgetInstall]) -> Vec<HomeApp> {
+    let px = crate::globalui::gui_app_icon_side().clamp(1, u16::MAX as i32) as u16;
+    let grimacs = AppIcon { glyph: IconKind::Keyboard, image: Some(crate::grimacsdash::grimacs_icon(px)) };
     let mut out = vec![
         HomeApp { icon: AppIcon::glyph(IconKind::Browser), label: tr("Files").to_string(), arg: 0 },
         HomeApp { icon: AppIcon::glyph(IconKind::Package), label: tr("Package Store").to_string(), arg: 3 },
         HomeApp { icon: AppIcon::glyph(IconKind::Share), label: tr("Share").to_string(), arg: 1 },
+        // TRANSLATORS: (the home row's and the All apps page's launcher, under its square, about 300 px at 36 px)
+        // Grimacs, the notes' editor. Grimacs is its name: keep it as it is.
+        HomeApp { icon: grimacs, label: tr("Grimacs").to_string(), arg: 4 },
     ];
     let mut seen_pkg: Vec<usize> = Vec::new();
     for id in settings_package_order(s) {
@@ -2553,8 +2551,8 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
     font_draw_left(c, FontFace::Regular, ls, lr, &line2, 60);
     let mr = Rect::new(r.x + r.w - more, r.y + th + ui_px(20.0), more, ui_px(110.0));
     ui_button(c, mr, IconKind::More, "", ButtonStyle::Plain);
-    hits_add(&mut s.hits, tb, H_CARD, idx as i32);
-    hits_add(&mut s.hits, mr, H_CARD_MORE, idx as i32);
+    hits_add_as(&mut s.hits, tb, H_CARD, idx as i32, HitRole::Primary);
+    hits_add_as(&mut s.hits, mr, H_CARD_MORE, idx as i32, HitRole::Menu);
 }
 
 /// The Files card (2.2): Files' icon where a notebook's page is, its name, the storage's free space as Files' root
@@ -2579,8 +2577,8 @@ fn draw_files_card(c: &mut Canvas, s: &mut LibraryState, r: Rect, idx: usize) {
     }
     let mr = Rect::new(r.x + r.w - more, r.y + th + ui_px(20.0), more, ui_px(110.0));
     ui_button(c, mr, IconKind::More, "", ButtonStyle::Plain);
-    hits_add(&mut s.hits, tb, H_CARD, idx as i32);
-    hits_add(&mut s.hits, mr, H_CARD_MORE, idx as i32);
+    hits_add_as(&mut s.hits, tb, H_CARD, idx as i32, HitRole::Primary);
+    hits_add_as(&mut s.hits, mr, H_CARD_MORE, idx as i32, HitRole::Menu);
 }
 
 // The folder icon sheet (2.3, issue #230): a grid of FOLDER_ICONS, the folder's picture line, and the way to its
@@ -2858,7 +2856,7 @@ fn draw_base(a: &mut App) {
     let (head, actions) = gui_header(c, aw, title, !top_level, &[(IconKind::Search, H_SEARCH), (IconKind::Gear, H_SETTINGS)]);
     let mut drawn = HomeDrawn::default();
     if !rect_is_empty(head.back) {
-        hits_add(&mut s.hits, head.back, H_BACK, 0);
+        hits_add_as(&mut s.hits, head.back, H_BACK, 0, HitRole::Back);
         drawn.header.push(("back", head.back));
     }
     drawn.header.push(("title", head.title));
@@ -2880,8 +2878,8 @@ fn draw_base(a: &mut App) {
     drawn.marks.push(("title", title_rule_y(), gui_title_rule_h(), ex0, ex1));
 
     // The app row (#332): even squares, every one the same size with the same paper between every two
-    // (app_row_slots), the icon in the middle of each and its name under it: Files, Package Store and Share, then
-    // the apps, most recently used first (home_apps). Show All is the row's last square, at the right margin,
+    // (app_row_slots), the icon in the middle of each and its name under it: Files, Package Store, Share and
+    // Grimacs, then the apps, most recently used first (home_apps). Show All is the row's last square, at the right margin,
     // opening the Apps page; the row shows as many apps as fit before it. Each hit is the launcher as drawn, its
     // square and the box its name's lines take (gui_app_square), so a tap on any letter of the name lands on it and
     // a press covers the whole name.
@@ -2964,12 +2962,9 @@ fn draw_base(a: &mut App) {
     let (pr, nr, line) = pager_rects(aw, ah);
     gui_icon_button(c, pr, IconKind::Prev, if s.page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
     gui_icon_button(c, nr, IconKind::Next, if s.page < pages - 1 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-    if s.page > 0 {
-        hits_add(&mut s.hits, pr, H_PREV, 0);
-    }
-    if s.page < pages - 1 {
-        hits_add(&mut s.hits, nr, H_NEXT, 0);
-    }
+    // (for the keys, the grid's pager: Down past its last row turns to the next screen, keynav.rs)
+    let grid = (0..pp).fold(RECT_EMPTY, |u, i| rect_union(u, card_rect(aw, ah, i)));
+    hits_add_pager_at(&mut s.hits, if s.page > 0 { pr } else { RECT_EMPTY }, (H_PREV, 0), if s.page < pages - 1 { nr } else { RECT_EMPTY }, (H_NEXT, 0), grid);
     let mut pl = String::new();
     // TRANSLATORS: between the home's page buttons, as before (1320 px at 44 px).
     csnprintf!(&mut pl, 96, tr("Page %d of %d"), s.page + 1, pages);
@@ -5275,8 +5270,8 @@ fn draw_updates(a: &mut App) {
     let App { screen: c, lib, store, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     let page = settings_page(c, aw, ah, tr("Updates"), true, false);
-    hits_add(&mut s.hits, page.back, H_SETTINGS_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_SETTINGS_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let gap = ui_px(16.0);
     let section_h = ui_px(54.0);
@@ -5461,12 +5456,7 @@ fn draw_updates(a: &mut App) {
         }
     }
     ui_row_pager(c, &list);
-    if list.page > 0 {
-        hits_add(&mut s.hits, list.prev, H_UPD_PKG_PAGE, -1);
-    }
-    if list.page + 1 < list.pages {
-        hits_add(&mut s.hits, list.next, H_UPD_PKG_PAGE, 1);
-    }
+    hits_add_pager(&mut s.hits, &list, (H_UPD_PKG_PAGE, -1), (H_UPD_PKG_PAGE, 1));
 }
 
 /// A Settings submenu's full screen: Back and the title above a rule, the list's rows below (its own
@@ -5480,8 +5470,8 @@ fn draw_settings_menu(a: &mut App, title: &str, rows: &[MenuRow]) {
     } = a;
     let s = lib.as_deref_mut().unwrap();
     let page = settings_page(c, aw, ah, title, true, false);
-    hits_add(&mut s.hits, page.back, H_SETTINGS_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_SETTINGS_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let shown: Vec<&MenuRow> = rows
         .iter()
@@ -5506,12 +5496,7 @@ fn draw_settings_menu(a: &mut App, title: &str, rows: &[MenuRow]) {
         }
     }
     ui_row_pager(c, &list);
-    if list.page > 0 {
-        hits_add(&mut s.hits, list.prev, H_SETTINGS_PAGE, -1);
-    }
-    if list.page + 1 < list.pages {
-        hits_add(&mut s.hits, list.next, H_SETTINGS_PAGE, 1);
-    }
+    hits_add_pager(&mut s.hits, &list, (H_SETTINGS_PAGE, -1), (H_SETTINGS_PAGE, 1));
 }
 
 // A vertical list of full-width buttons inside a sheet.
@@ -5594,7 +5579,8 @@ fn draw_menu(a: &mut App, title: &str, rows: &[MenuRow]) -> Vec<Rect> {
             font_draw_left(c, FontFace::Bold, ui_text_size(), text_rect, &row.label, fg);
         }
         if row.st != ButtonStyle::Disabled {
-            hits_add(&mut s.hits, r, row.id, row.arg);
+            // (the answer highlighted, Exit Grimoire?'s, is where the keys start)
+            hits_add_as(&mut s.hits, r, row.id, row.arg, if row.st == ButtonStyle::Selected { HitRole::Current } else { HitRole::Button });
         }
     }
     rects
@@ -6021,7 +6007,7 @@ fn wifi_clip_hits(hits: &mut HitList, from: usize, clip: Rect) {
     while i < hits.h.len() {
         let r = rect_intersect(hits.h[i].r, clip);
         if rect_is_empty(r) {
-            hits.h.remove(i);
+            hits_remove(hits, i);
         } else {
             hits.h[i].r = r;
             i += 1;
@@ -6138,8 +6124,8 @@ fn draw_wifi_sheet(a: &mut App) {
     let s = lib.as_deref_mut().unwrap();
     // TRANSLATORS: the title of Settings > Wi-Fi.
     let page = settings_page(c, aw, ah, tr("Wi-Fi"), true, false);
-    hits_add(&mut s.hits, page.back, H_SETTINGS_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_SETTINGS_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let status_h = ui_px(110.0);
     let gap = ui_px(16.0);
@@ -6840,8 +6826,8 @@ fn draw_bind_group(a: &mut App, kind: BindKind, group: usize) {
     let (aw, ah) = (a.w, a.h);
     let title = tr(ACTION_GROUPS[group].title);
     let page = settings_page(&mut a.screen, aw, ah, title, true, false);
-    hits_add(&mut lib(a).hits, page.back, bind_done_hit(kind), 0);
-    hits_add(&mut lib(a).hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut lib(a).hits, page.back, bind_done_hit(kind), 0, HitRole::Back);
+    hits_add_as(&mut lib(a).hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let gap = ui_px(14.0);
     let min_h = ui_px(90.0);
@@ -6855,12 +6841,7 @@ fn draw_bind_group(a: &mut App, kind: BindKind, group: usize) {
         let list = ui_row_page(in_, n as usize, lib(a).bind_page, ui_px(140.0), min_h);
         lib(a).bind_page = list.page;
         ui_row_pager(&mut a.screen, &list);
-        if list.page > 0 {
-            hits_add(&mut lib(a).hits, list.prev, H_BIND_PAGE, -1);
-        }
-        if list.page + 1 < list.pages {
-            hits_add(&mut lib(a).hits, list.next, H_BIND_PAGE, 1);
-        }
+        hits_add_pager(&mut lib(a).hits, &list, (H_BIND_PAGE, -1), (H_BIND_PAGE, 1));
         (list.rows, list.first)
     };
     for (k, row_rect) in rects.into_iter().enumerate() {
@@ -7495,18 +7476,13 @@ fn draw_settings(a: &mut App) {
             ..row
         };
         ui_row(c, r, &row);
-        hits_add(&mut s.hits, r, H_SET_CAT, i as i32);
+        hits_add_as(&mut s.hits, r, H_SET_CAT, i as i32, if i as i32 == active { HitRole::Current } else { HitRole::Button });
     }
     ui_row_pager(c, &cat_page);
-    if cat_page.page > 0 {
-        hits_add(&mut s.hits, cat_page.prev, H_SET_CAT_PAGE, -1);
-    }
-    if cat_page.page + 1 < cat_page.pages {
-        hits_add(&mut s.hits, cat_page.next, H_SET_CAT_PAGE, 1);
-    }
+    hits_add_pager(&mut s.hits, &cat_page, (H_SET_CAT_PAGE, -1), (H_SET_CAT_PAGE, 1));
     let exit = Rect::new(pad, content_bottom - exit_h, side_w, exit_h);
     ui_row(c, exit, &UiRow::new(IconKind::Exit, tr("Exit")));
-    hits_add(&mut s.hits, exit, H_SETTINGS_EXIT, 0);
+    hits_add_as(&mut s.hits, exit, H_SETTINGS_EXIT, 0, HitRole::Danger);
     let cat = &cats[active as usize];
     let content_x = pad + side_w + ui_px(48.0);
     let content_w = aw - content_x - pad;
@@ -7673,16 +7649,12 @@ fn draw_settings(a: &mut App) {
             None => UiRow::new(item.icon, label),
         };
         ui_row(c, *r, &row);
-        hits_add(&mut s.hits, *r, setting_hit(item.id), 0);
+        // (the keys start on the category's first row, keynav.rs)
+        hits_add_as(&mut s.hits, *r, setting_hit(item.id), 0, if Some(r) == list.rows.first() { HitRole::Primary } else { HitRole::Button });
     }
     ui_row_pager(c, &list);
-    if list.page > 0 {
-        hits_add(&mut s.hits, list.prev, H_SET_ROWS_PAGE, -1);
-    }
-    if list.page + 1 < list.pages {
-        hits_add(&mut s.hits, list.next, H_SET_ROWS_PAGE, 1);
-    }
-    hits_add(&mut s.hits, page.close, H_CANCEL, 0);
+    hits_add_pager(&mut s.hits, &list, (H_SET_ROWS_PAGE, -1), (H_SET_ROWS_PAGE, 1));
+    hits_add_as(&mut s.hits, page.close, H_CANCEL, 0, HitRole::Back);
 }
 
 /// The Font sheet's third sample line, the same in every language: digits, the punctuation Spanish
@@ -7817,8 +7789,8 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
     let (lh, lh2) = (ui_px(60.0), ui_px(80.0));
     // TRANSLATORS: the title of Settings > Font, the list of fonts Classic can be drawn in.
     let page = settings_page(c, aw, ah, tr("Font"), true, false);
-    hits_add(&mut s.hits, page.back, H_FONT_CANCEL, 0);
-    hits_add(&mut s.hits, page.close, H_FONT_DONE, 0);
+    hits_add_as(&mut s.hits, page.back, H_FONT_CANCEL, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_FONT_DONE, 0, HitRole::Back);
     let in_ = page.content;
     let sample = Rect::new(in_.x, in_.y, in_.w, sample_h);
     ui_frame(c, sample, ui_px(16.0), 0, false, ui_px(3.0));
@@ -8241,12 +8213,12 @@ fn apps_page_square(aw: i32, ah: i32, local: i32) -> Rect {
 }
 
 /// The home's All apps page (2.3, issue #209): every launcher of the home's row, in its order
-/// (home_apps: Files, Package Store and Share, then the apps, most recently used first), over as
+/// (home_apps: Files, Package Store, Share and Grimacs, then the apps, most recently used first), over as
 /// many pages as it takes, then What's new and About as the two foot buttons. Exit is in Settings'
 /// sidebar.
 fn draw_apps(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
-    let apps = apps_page_apps(&a.settings);
+    let apps = home_apps(&a.settings);
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
@@ -8285,8 +8257,8 @@ fn draw_apps(a: &mut App) {
         let next = Rect::new(aw - m - side, by, side, bh);
         ui_button(c, prev, IconKind::Prev, "", if s.apps_page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, next, IconKind::Next, "", if s.apps_page + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-        if s.apps_page > 0 { hits_add(&mut s.hits, prev, H_APPS_PREV, 0); }
-        if s.apps_page + 1 < pages { hits_add(&mut s.hits, next, H_APPS_NEXT, 0); }
+        let grid = (0..per as i32).fold(RECT_EMPTY, |u, i| rect_union(u, apps_page_square(aw, ah, i)));
+        hits_add_pager_at(&mut s.hits, if s.apps_page > 0 { prev } else { RECT_EMPTY }, (H_APPS_PREV, 0), if s.apps_page + 1 < pages { next } else { RECT_EMPTY }, (H_APPS_NEXT, 0), grid);
     }
 }
 
@@ -8346,6 +8318,12 @@ fn planner_open(a: &mut App, from_new: bool) {
     input_touch_context(library_touch_view(a));
 }
 
+/// Custom layout (#527): what New notebook's Custom layout sheet starts from: the layout chosen, else one region of the
+/// paper chosen (lyt_start_paper), else None (a template chosen: the builder's own start).
+fn new_layout_start(s: &LibraryState) -> Option<LytDoc> {
+    s.new_layout.clone().or_else(|| if s.new_tpl.is_empty() { lyt_start_paper(s.new_paper) } else { None })
+}
+
 /// Custom layout (#493): what the Custom layout sheet asked after a contact, Back or its tick (d: where it drew): Use
 /// layout chooses its layout for the new notebook (in a template's or a paper's place) and New notebook is in front
 /// again, as after Cancel; Planner... opens the New planner sheet in its place.
@@ -8354,8 +8332,9 @@ fn layout_result(a: &mut App, r: LytBuildResult, d: Rect) {
         LytBuildResult::Done | LytBuildResult::Cancel => {
             let s = lib(a);
             if r == LytBuildResult::Done {
-                if let Some((doc, _)) = layoutbuild_result(&s.lyb) {
+                if let Some((doc, vars)) = layoutbuild_result(&s.lyb) {
                     lyt_last_set(&doc);
+                    s.new_layout_day = vars.and_then(|v| v.date());
                     s.new_layout = Some(doc);
                     s.new_tpl.clear(); // (a layout takes the place of a template picked before)
                     s.new_tpl_page = None;
@@ -8392,7 +8371,7 @@ fn planner_result(a: &mut App, r: PsResult, d: Rect) {
             if std::mem::take(&mut s.planner_from_new) {
                 // New notebook's Custom layout sheet again, as it was (opened again, from its draft, if it closed)
                 if !s.lyb.open {
-                    let start = s.new_layout.clone();
+                    let start = new_layout_start(s);
                     let (pw, ph) = store_new_page_size(s.new_landscape);
                     let mut b = std::mem::take(&mut s.lyb);
                     layoutbuild_open(&mut b, a, start, pw, ph, true, 0);
@@ -8454,19 +8433,22 @@ fn draw_modal(a: &mut App) {
             s.about_body_px = h.body_px;
             s.about_lead = h.lead;
             s.about_area = h.area;
-            for (r, id, arg) in [
-                (h.close, H_ABOUT_CLOSE, 0),
-                (h.prev, H_ABOUT_PREV, 0),
-                (h.next, H_ABOUT_NEXT, 0),
-                (h.sidebar_prev, H_ABOUT_SIDEBAR, -1),
-                (h.sidebar_next, H_ABOUT_SIDEBAR, 1),
-            ] {
+            for (r, id, arg) in [(h.close, H_ABOUT_CLOSE, 0), (h.prev, H_ABOUT_PREV, 0), (h.next, H_ABOUT_NEXT, 0)] {
                 if !rect_is_empty(r) {
-                    hits_add(&mut s.hits, r, id, arg);
+                    hits_add_as(&mut s.hits, r, id, arg, if id == H_ABOUT_CLOSE { HitRole::Back } else { HitRole::Button });
                 }
             }
-            for (r, i) in &h.rows {
-                hits_add(&mut s.hits, *r, H_ABOUT_ROW, *i as i32);
+            // (the versions' list pages for the keys as for a finger: Down past its last row turns it, keynav.rs)
+            let rows = h.rows.iter().fold(RECT_EMPTY, |u, (r, _)| rect_union(u, *r));
+            hits_add_pager_at(&mut s.hits, h.sidebar_prev, (H_ABOUT_SIDEBAR, -1), h.sidebar_next, (H_ABOUT_SIDEBAR, 1), rows);
+            if h.sidebar_page <= 0 {
+                hits_mark_id(&mut s.hits, H_ABOUT_SIDEBAR, Some(-1), HitRole::Disabled);
+            }
+            if h.sidebar_page + 1 >= h.sidebar_pages {
+                hits_mark_id(&mut s.hits, H_ABOUT_SIDEBAR, Some(1), HitRole::Disabled);
+            }
+            for (k, (r, i)) in h.rows.iter().enumerate() {
+                hits_add_as(&mut s.hits, *r, H_ABOUT_ROW, *i as i32, if h.marked == k as i32 + 1 { HitRole::Current } else { HitRole::Button });
             }
         }
         Modal::Updates => draw_updates(a),
@@ -8678,6 +8660,13 @@ fn draw_modal(a: &mut App) {
                     0,
                     ButtonStyle::Plain,
                 ),
+                // TRANSLATORS: (Shortcuts sheet) a switch: the arrow keys, Tab, Enter and Esc, and a controller's
+                // d-pad, A and B, move over the menus and sheets and open what they are on (about 1300 px at 44 px
+                // in bold).
+                menu_row(if a.settings.key_nav { IconKind::Check } else { IconKind::None }, tr("Move with the keys"), H_KEY_NAV, 0, ButtonStyle::Plain),
+                // TRANSLATORS: (Shortcuts sheet) one line under Move with the keys, how it goes (two lines of about
+                // 1300 px at 34 px at most).
+                menu_row(IconKind::None, tr("Arrows move, Enter opens, Esc goes back. On a page, Tab opens the toolbar."), H_NONE, 0, ButtonStyle::Disabled),
                 MenuRow {
                     name: dev.is_some(),
                     ..menu_row(
@@ -9409,8 +9398,8 @@ fn draw_device(a: &mut App) {
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     let page = settings_page(c, aw, ah, tr("About"), true, false);
-    hits_add(&mut s.hits, page.back, H_DEVICE_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_DEVICE_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let px = ui_text_size();
     let name = device_name();
@@ -9468,8 +9457,15 @@ fn draw_device(a: &mut App) {
     }
     ui_row_pager(c, &list);
     if list.pages > 1 {
-        hits_add(&mut s.hits, list.prev, H_LINK_PAGE, -1);
-        hits_add(&mut s.hits, list.next, H_LINK_PAGE, 1);
+        // (both arrows are hits, as before; the one with no page that way is none for the keys)
+        let area = list.rows.iter().fold(RECT_EMPTY, |u, &r| rect_union(u, r));
+        hits_add_pager_at(&mut s.hits, list.prev, (H_LINK_PAGE, -1), list.next, (H_LINK_PAGE, 1), area);
+        if list.page == 0 {
+            hits_mark_id(&mut s.hits, H_LINK_PAGE, Some(-1), HitRole::Disabled);
+        }
+        if list.page + 1 >= list.pages {
+            hits_mark_id(&mut s.hits, H_LINK_PAGE, Some(1), HitRole::Disabled);
+        }
     }
 }
 
@@ -9482,8 +9478,8 @@ fn draw_link(a: &mut App) {
     let i = (s.device_link.max(0) as usize).min(ABOUT_LINKS.len().saturating_sub(1));
     let link = &ABOUT_LINKS[i];
     let page = settings_page(c, aw, ah, tr(link.name), true, false);
-    hits_add(&mut s.hits, page.back, H_LINK_BACK, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, H_LINK_BACK, 0, HitRole::Back);
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     // TRANSLATORS: Settings > System > About > a link, above the link's QR code.
     font_draw_left(c, FontFace::Regular, ui_text_size(), Rect::new(in_.x, in_.y, in_.w, ui_px(70.0)), tr("Scan with a phone's camera"), 0);
@@ -9507,8 +9503,9 @@ fn draw_pick_cards(a: &mut App, title: &str, rows: &[(String, i32, bool)], pick:
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     let page = settings_page(c, aw, ah, title, true, false);
-    hits_add(&mut s.hits, page.back, back, 0);
-    hits_add(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0);
+    hits_add_as(&mut s.hits, page.back, back, 0, HitRole::Back);
+    let _ = pick;
+    hits_add_as(&mut s.hits, page.close, H_SETTINGS_CLOSE, 0, HitRole::Back);
     let in_ = page.content;
     let gap = ui_px(16.0);
     let n = rows.len() as i32;
@@ -9533,7 +9530,7 @@ fn draw_pick_cards(a: &mut App, title: &str, rows: &[(String, i32, bool)], pick:
             false,
             fg,
         );
-        hits_add(&mut s.hits, r, pick, *arg);
+        hits_add_as(&mut s.hits, r, pick, *arg, if *selected { HitRole::Current } else { HitRole::Button });
     }
 }
 
@@ -9761,7 +9758,8 @@ fn create_notebook(a: &mut App) {
         let tpl_ok = s.new_tpl.is_empty() || start_on_template(&mut nb, s.new_tpl.as_str());
         // Custom layout (#493): a layout chosen starts the notebook on it (its first page and its notebook.ini paper:
         // store_create_oriented refuses a layout value); a failure leaves it on the paper it was made with
-        let lyt_ok = s.new_layout.take().is_none_or(|doc| lyt_start_notebook(&mut nb, &doc) == 0);
+        let day = s.new_layout_day.take();
+        let lyt_ok = s.new_layout.take().is_none_or(|doc| lyt_start_notebook(&mut nb, &doc, day) == 0);
         if !lyt_ok {
             qlog!("library: %s: the new notebook could not start on its layout", nb.id.as_str());
         }
@@ -10279,11 +10277,12 @@ fn act(a: &mut App, h: &Hit) {
             s.new_layout = None; // Custom layout (#493): a paper takes the place of a layout chosen before
             redraw(a, RefreshMode::Ui);
         }
-        // Custom layout (#493): the builder over New notebook, starting from the layout chosen (None: its draft, else
-        // the last one used, else "Daily"), at the new notebook's page size
+        // Custom layout (#493): the builder over New notebook, starting from the layout chosen, else one region of the
+        // paper chosen (#527; None, a template: its draft, else the last one used, else "Daily"), at the new
+        // notebook's page size
         H_PAPER_LAYOUT => {
             let s = lib(a);
-            let start = s.new_layout.clone();
+            let start = new_layout_start(s);
             let (pw, ph) = store_new_page_size(s.new_landscape);
             let mut b = std::mem::take(&mut s.lyb);
             layoutbuild_open(&mut b, a, start, pw, ph, true, 0);
@@ -10411,6 +10410,12 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_SHORTCUT_OWN => toggle_own_shortcuts(a),
+        H_KEY_NAV => {
+            a.settings.key_nav = !a.settings.key_nav;
+            settings_save(&a.settings);
+            qlog!("settings: key_nav %d", a.settings.key_nav as i32);
+            redraw(a, RefreshMode::Ui);
+        }
         H_SHORTCUT_ENABLE | H_SHORTCUT_RELOAD => {
             let mut path = String::new();
             csnprintf!(&mut path, 1024, "%s/shortcuts.ini", &store_root());
@@ -10426,7 +10431,7 @@ fn act(a: &mut App, h: &Hit) {
                     a.settings.shortcuts_enabled,
                     a.settings.controller
                 );
-                input_shortcuts_enable(a.settings.shortcuts_enabled);
+                input_shortcuts_enable(app_keys_read(a));
                 // The Bluetooth helper serves shortcuts alone: it goes with them, and comes back with
                 // them while Bluetooth controller stays on.
                 if !a.settings.shortcuts_enabled {
@@ -11894,6 +11899,19 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         act(a, &Hit { id, ..Default::default() });
         return true;
     }
+    // New planner's list of layouts: the same keys turn its screens, as its arrows (the ring's Page Up and Page Down
+    // come here: they are bound, #526).
+    if lib(a).modal == Modal::Planner && matches!(action, SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE) {
+        let mut d = RECT_EMPTY;
+        let mut p = std::mem::take(&mut lib(a).pls);
+        let r = plannersheet_turn(&mut p, a, if action == SHORTCUT_NEXT_PAGE { 1 } else { -1 }, &mut d);
+        lib(a).pls = p;
+        if r == PsResult::None {
+            return false;
+        }
+        planner_result(a, r, d);
+        return true;
+    }
     if lib(a).modal != Modal::None {
         return false;
     }
@@ -12140,6 +12158,11 @@ pub fn library_back(a: &mut App) -> bool {
         app_switch(a, ScreenId::Share);
         return true;
     }
+    // (the package manager is in front of every sheet, the All apps page's too, issue #526)
+    if a.pkg.open {
+        crate::widgetpkgui::packages_ui_back(a);
+        return true;
+    }
     let tap = |a: &mut App, id: i32| act(a, &Hit { id, ..Default::default() });
     if files_in_front(a) {
         return files_back(a);
@@ -12172,6 +12195,13 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::None => {
             lib(a).exit_no = false;
             open_modal(a, Modal::Exit);
+        }
+        // (From a notebook... over it: its own Back arrow's step, then the Templates sheet again, issue #526)
+        Modal::Templates if lib(a).tpl_picker.open => {
+            let mut p = std::mem::take(&mut lib(a).tpl_picker);
+            let stays = p.back();
+            lib(a).tpl_picker = if stays { p } else { NotebookPicker::default() };
+            redraw(a, if stays { RefreshMode::Ui } else { RefreshMode::Full });
         }
         Modal::Templates => {
             tplsheet_close(&mut lib(a).ts);
@@ -12229,7 +12259,7 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::Gestures => tap(a, H_GESTURES_DONE),
         Modal::FingersPen => tap(a, H_SETTINGS_BACK),
         Modal::ChordPick => tap(a, H_CHORD_PICK_BACK),
-        Modal::Store => crate::packagestore::store_back(a),
+        Modal::Store => crate::packagestore::store_key_back(a),
         Modal::New | Modal::Settings | Modal::More | Modal::FolderMore | Modal::Move | Modal::Delete
         | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort => close_modal(a),
     }
@@ -12239,6 +12269,39 @@ pub fn library_back(a: &mut App) -> bool {
 /// A keyboard's key while a Library dialog takes keys of its own (section 9), before any shortcut: Exit
 /// Grimoire?'s Enter (the highlighted answer), Left and Right (the highlight) and Esc (No), and New notebook's
 /// Enter (Create). True when it took the key; Exit Grimoire? takes every key (nothing behind it acts).
+/// Custom layout (#527): New notebook's Custom layout sheet takes its preview keys (layoutbuild_key: arrows,
+/// Shift+arrows, Delete, Ctrl+Z, Escape) while it is up and its own keyboard is not. False for any key it does
+/// nothing with.
+pub fn library_layout_key(a: &mut App, ev: &InEvent) -> bool {
+    if a.scr != ScreenId::Library || a.lib.as_deref().is_none_or(|s| s.modal != Modal::Layout || !s.lyb.open) {
+        return false;
+    }
+    // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet; a chooser or
+    // a question over the preview: they bring the ring onto its buttons; with the sheet's keyboard up they are the
+    // text's, #526)
+    if layoutbuild_keyboard_area(&lib(a).lyb).is_none()
+        && (crate::keynav::keynav_ring_arrow(a, ev) || layoutbuild_over_preview(&lib(a).lyb) && layout_plain_arrow(a, ev))
+    {
+        crate::keynav::keynav_key(a, ev);
+        return true;
+    }
+    let mut d = RECT_EMPTY;
+    let mut b = std::mem::take(&mut lib(a).lyb);
+    let r = layoutbuild_key(&mut b, a, ev.value as u32, ev.key_mods, &mut d);
+    lib(a).lyb = b;
+    if r == LytBuildResult::None {
+        return false;
+    }
+    layout_result(a, r, d);
+    true
+}
+
+/// A keyboard's plain arrow with Move with the keys on (the Custom layout sheet's hosts, library_layout_key and the
+/// notebook's): the focus ring's while a chooser or a question is over the sheet's preview (layoutbuild_over_preview).
+pub fn layout_plain_arrow(a: &App, ev: &InEvent) -> bool {
+    a.settings.key_nav && !ev.gamepad && ev.key_mods == 0 && matches!(ev.value, 103 | 105 | 106 | 108)
+}
+
 pub fn library_modal_key(a: &mut App, code: i32) -> bool {
     if a.scr != ScreenId::Library || graph_shown(a) || files_in_front(a) || library_record_active(a) {
         return false;
@@ -12271,21 +12334,11 @@ pub fn library_modal_key(a: &mut App, code: i32) -> bool {
             act(a, &Hit { id: H_NEW_CREATE, ..Default::default() });
             true
         }
-        Modal::Store => {
+        // (Esc there is Back, as a controller's B and Esc with no shortcut are, library_back: the Store a page at a
+        // time, the package manager over All apps before the page under it, issue #526)
+        Modal::Store | Modal::About | Modal::Apps | Modal::Add | Modal::Sort => {
             if code == 1 {
-                crate::packagestore::store_back(a);
-            }
-            true
-        }
-        Modal::About => {
-            if code == 1 {
-                about_back(a);
-            }
-            true
-        }
-        Modal::Apps | Modal::Add | Modal::Sort => {
-            if code == 1 {
-                close_modal(a);
+                library_back(a);
             }
             true
         }
@@ -13735,7 +13788,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_UPD_PKG_PAGE => if hit.arg < 0 { "updates.pkg.prev" } else { "updates.pkg.next" },
                 H_UPD_PKG_REFRESH => "updates.pkg.refresh",
                 H_SET_DARK => "dark",
-                H_SET_ROTATE => "rotate", H_SHORTCUT_ENABLE => "shortcuts.enable", H_BT_TOGGLE => "bluetooth",
+                H_SET_ROTATE => "rotate", H_SHORTCUT_ENABLE => "shortcuts.enable", H_KEY_NAV => "shortcuts.keynav", H_BT_TOGGLE => "bluetooth",
                 H_PAIR => "pair", H_BUTTONS => "buttons",
                 H_GESTURES_RESET => "gestures.reset", H_GESTURES_DONE => "done",
                 H_GESTURES_RESET_CONFIRM => "gestures.reset.confirm",
@@ -14021,6 +14074,9 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
             out,
             cap,
         );
+    } else if key == "wifi.scroll" {
+        // How far Settings > Wi-Fi's list is scrolled, in pixels (a drag's or the keys', issue #526).
+        csnprintf!(out, cap, "%d", s.wifi.scroll);
     } else if key == "music" {
         // The layout on the Custom music sheet while it is open, else New notebook's custom paper.
         let mut m = MusicLayout::default();
@@ -14052,6 +14108,32 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Settings > Wi-Fi's list by the keys (issue #526): a row the ring moves to is scrolled into view with half a row
+    // and a gap beyond it, a row already so keeps the scroll, and an arrow at the list's edge scrolls a row; always
+    // within 0 and the list's end.
+    #[test]
+    fn the_wifi_list_scrolls_to_the_rings_row() {
+        let (rh, gap, list_h, max) = (100, 10, 500, 1000);
+        // (rows 110 px apart; the margin beyond a row is 60 px)
+        assert_eq!(wifi_scroll_for(0, 0, 0, max, list_h, rh, gap), 0);
+        assert_eq!(wifi_scroll_for(2, 0, 0, max, list_h, rh, gap), 0, "row 2 (220 to 320) is in view with its margin");
+        // row 4 (440 to 540) needs 540 + 60 - 500 = 100
+        assert_eq!(wifi_scroll_for(4, 0, 0, max, list_h, rh, gap), 100);
+        // back up: row 1 (110 to 210) needs at most 110 - 60 = 50
+        assert_eq!(wifi_scroll_for(1, 0, 300, max, list_h, rh, gap), 50);
+        // the first row: the top
+        assert_eq!(wifi_scroll_for(0, 0, 300, max, list_h, rh, gap), 0);
+        // past the end: the end
+        assert_eq!(wifi_scroll_for(20, 0, 0, max, list_h, rh, gap), max);
+        // a list shorter than a row and its margins: the row in the middle
+        assert_eq!(wifi_scroll_for(3, 0, 0, max, 150, rh, gap), 330 - 25);
+        // at an edge: a row's pitch either way, within 0 and the end
+        assert_eq!(wifi_scroll_for(0, 1, 100, max, list_h, rh, gap), 210);
+        assert_eq!(wifi_scroll_for(0, -1, 50, max, list_h, rh, gap), 0);
+        assert_eq!(wifi_scroll_for(0, 1, 950, max, list_h, rh, gap), max);
+        assert_eq!(wifi_scroll_for(0, 1, 0, -5, list_h, rh, gap), 0, "a list that does not scroll");
+    }
 
     // The Library's cards in memory keep to LIBRARY_THUMB_BUDGET: past it the cards drawn longest ago go (each read
     // again when next drawn), never the one being drawn.
@@ -14396,24 +14478,24 @@ mod tests {
             s.recent_apps.set(recent);
             home_apps_of(&s, &installed).iter().map(|h| h.arg).collect::<Vec<i32>>()
         };
-        assert_eq!(order("files,share,settings,store"), [0, 3, 1, p(0), p(1), p(2), p(3)], "nothing used: the apps by name");
+        assert_eq!(order("files,share,settings,store"), [0, 3, 1, 4, p(0), p(1), p(2), p(3)], "nothing used: the apps by name");
         for recent in ["settings,store,share,files", "share,files,store,settings", "store,settings,files,share"] {
-            assert_eq!(order(recent), [0, 3, 1, p(0), p(1), p(2), p(3)], "{recent}: the three stay first, in order");
+            assert_eq!(order(recent), [0, 3, 1, 4, p(0), p(1), p(2), p(3)], "{recent}: the four stay first, in order");
         }
         assert_eq!(
             order("pkg:com.example.gamma,settings,pkg:com.example.gone,share,pkg:com.example.beta,store,files"),
-            [0, 3, 1, p(3), p(1), p(0), p(2)],
+            [0, 3, 1, 4, p(3), p(1), p(0), p(2)],
             "the apps used, last used first (one no longer installed left out), then the rest by name"
         );
         let mut s = Settings::default();
         settings_default(&mut s);
         let apps = home_apps_of(&s, &[]);
-        assert_eq!(apps.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["Files", "Package Store", "Share"]);
+        assert_eq!(apps.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["Files", "Package Store", "Share", "Grimacs"]);
         assert!(!apps.iter().any(|h| h.arg == 2), "no Settings launcher");
     }
 
-    // The row as the home draws it and the Apps page as Show All draws it follow home_apps (#319): the pinned three,
-    // left to right, and no Settings tile, whatever recent_apps says.
+    // The row as the home draws it and the Apps page as Show All draws it follow home_apps (#319): the pinned four
+    // (Grimacs the fourth since #524), left to right, and no Settings tile, whatever recent_apps says.
     #[test]
     fn the_home_row_and_the_apps_page_draw_the_pinned_three_and_no_settings() {
         let root = std::env::temp_dir().join(format!("grimoire-home-row-{}", std::process::id()));
@@ -14434,13 +14516,13 @@ mod tests {
             lib(&mut a).modal = Modal::None;
             redraw(&mut a, RefreshMode::Ui);
             let row = launchers(&mut a);
-            assert_eq!(row.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1], "{w}x{h}: Files, Package Store, Share");
+            assert_eq!(row.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4], "{w}x{h}: Files, Package Store, Share, Grimacs");
             assert!(row.windows(2).all(|p| p[0].1.x < p[1].1.x && p[0].1.y == p[1].1.y), "{w}x{h}: in a row, left to right");
             act(&mut a, &Hit { id: H_APPS, ..Default::default() });
             assert_eq!(lib(&mut a).modal, Modal::Apps);
             let page = launchers(&mut a);
-            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4, 6, 7], "{w}x{h}: the three, Grimacs, then What's new and About");
-            assert_eq!(page[..3].iter().map(|l| l.1.x).collect::<Vec<_>>(), row.iter().map(|l| l.1.x).collect::<Vec<_>>());
+            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4, 6, 7], "{w}x{h}: the four, then What's new and About (Grimacs once)");
+            assert_eq!(page[..4].iter().map(|l| l.1.x).collect::<Vec<_>>(), row.iter().map(|l| l.1.x).collect::<Vec<_>>());
             close_modal(&mut a);
         }
         library_free(&mut a);
@@ -14448,22 +14530,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // The All apps page (#492): the home row's launchers in their order, then Grimacs last, its icon the banner's
-    // "G" at the launcher's icon side; the home row itself has no Grimacs.
+    // Grimacs on the home row (#524): the fourth built-in, after Share, its icon the Hungry Tome at the launcher's icon
+    // side, and on the All apps page once (the page is the row's launchers). On the smallest display (1404x1872) and
+    // the 1920x2560 one the four fit before Show All, which stays in the last slot, upright and sideways.
     #[test]
-    fn the_apps_page_lists_the_home_row_then_grimacs_last() {
+    fn grimacs_is_on_the_home_row_and_once_on_the_apps_page() {
+        ui_init(300.0);
+        i18n_set("en");
         let mut st = Settings::default();
         settings_default(&mut st);
         st.recent_apps.set("share,files");
-        let row: Vec<i32> = home_apps(&st).iter().map(|a| a.arg).collect();
-        let page = apps_page_apps(&st);
-        assert_eq!(page.len(), row.len() + 1);
-        assert_eq!(page[..row.len()].iter().map(|a| a.arg).collect::<Vec<_>>(), row);
-        let last = page.last().unwrap();
-        assert_eq!((last.arg, last.label.as_str(), last.icon.glyph), (4, "Grimacs", IconKind::Keyboard));
+        let row = home_apps(&st);
+        let args: Vec<i32> = row.iter().map(|a| a.arg).collect();
+        assert_eq!(args[..4], [0, 3, 1, 4]);
+        assert_eq!(args.iter().filter(|&&a| a == 4).count(), 1, "Grimacs once");
+        let g = &row[3];
+        assert_eq!((g.label.as_str(), g.icon.glyph), ("Grimacs", IconKind::Keyboard));
         let side = crate::globalui::gui_app_icon_side() as u16;
-        assert!(last.icon.image.as_ref().is_some_and(|i| i.w == side && i.h == side));
-        assert!(!row.contains(&4));
+        assert!(g.icon.image.as_ref().is_some_and(|i| i.w == side && i.h == side));
+        for (w, h) in [(1404, 1872), (1872, 1404), (1920, 2560), (2560, 1920)] {
+            let (slots, _, _) = app_row_slots(w);
+            let sq = home_row_squares(w, 4);
+            assert!(slots >= 5, "{w}x{h}: {slots} slots");
+            assert_eq!(sq.len(), 5, "{w}x{h}: the four and Show All");
+            assert!(sq.windows(2).all(|p| p[0].x < p[1].x), "{w}x{h}");
+            assert!(sq[4].x + sq[4].w <= w - margin(), "{w}x{h}: Show All inside the margin");
+        }
     }
 
     // The home's header (#332): no bat and nothing that opens What's new, at the top level as in a folder, in Gothic
@@ -17156,7 +17248,7 @@ mod tests {
         assert_eq!((binding_row_count(BUTTONS, GROUP_SELECTION), binding_row_count(GESTURES, GROUP_SELECTION)), (5, 5));
         // the nine pens, Previous / next tool and in the picker, Smaller / larger size (2.2: the size keys)
         assert_eq!(group_row_count(GROUP_TOOLS), TOOL_PENS as usize + 3);
-        assert_eq!(group_row_count(GROUP_TOOLS), GROUP_ROWS_MAX);
+        assert_eq!(group_row_count(GROUP_TOOLS), 12);
         let size = learn_row_at(GROUP_TOOLS, TOOL_PENS as usize + 2).unwrap();
         assert_eq!((size.label, size.act), (Some("Smaller / larger size"), [SHORTCUT_SIZE_SMALLER, SHORTCUT_SIZE_LARGER]));
         assert_eq!((binding_row_count(BUTTONS, GROUP_TOOLS), binding_row_count(GESTURES, GROUP_TOOLS)), (12, 12));
@@ -17180,17 +17272,18 @@ mod tests {
         assert_eq!(learn_row_at(GROUP_PAGES, 2).unwrap().act, [SHORTCUT_ZOOM_OUT, SHORTCUT_ZOOM_IN]);
         assert_eq!(learn_row_at(GROUP_PAGES, 7).unwrap().act, [SHORTCUT_LANDSCAPE_FIT, 0]);
         assert_eq!(learn_row_at(GROUP_PAGES, 8).unwrap().act, [SHORTCUT_GESTURE_NEW_PAGE, 0]);
-        // (Index: Capture note's row last, 2.5, issue #492)
-        assert_eq!(group_row_count(GROUP_INDEX), 8);
+        // (Index: Capture note's row, then Grimacs', 2.5, issue #492: Menus has its twelfth in Open the toolbar's)
+        assert_eq!(group_row_count(GROUP_INDEX), 9);
         assert_eq!(ACTION_GROUPS[GROUP_INDEX].probe, "index");
         assert_eq!(learn_row_at(GROUP_INDEX, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
         assert_eq!(learn_row_at(GROUP_INDEX, 7).unwrap().act, [SHORTCUT_CAPTURE_NOTE, 0]);
-        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4, then Grimacs', 2.5, issue #492: the twelfth,
+        assert_eq!(learn_row_at(GROUP_INDEX, 8).unwrap().act, [SHORTCUT_GRIMACS, 0]);
+        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4, then Open the toolbar's, issue #526: the twelfth,
         // GROUP_ROWS_MAX)
         assert_eq!(group_row_count(GROUP_MENUS), 12);
         assert_eq!(learn_row_at(GROUP_MENUS, 9).unwrap().act, [SHORTCUT_PIXEL, 0]);
         assert_eq!(learn_row_at(GROUP_MENUS, 10).unwrap().act, [SHORTCUT_STICKERS, 0]);
-        assert_eq!(learn_row_at(GROUP_MENUS, 11).unwrap().act, [SHORTCUT_GRIMACS, 0]);
+        assert_eq!(learn_row_at(GROUP_MENUS, 11).unwrap().act, [SHORTCUT_MENUS, 0]);
         assert!(learn_row_at(GROUP_MENUS, 12).is_none());
         assert_eq!(group_row_count(GROUP_SCREEN), 10);
         assert_eq!(group_row_count(GROUP_SYSTEM), 6);
@@ -18836,6 +18929,178 @@ pub fn library_keyboard_area(a: &App) -> Option<Rect> {
         return layoutbuild_keyboard_area(&s.lyb).filter(|r| !rect_is_empty(*r));
     }
     (s.modal == Modal::Kb && s.kb.open && !rect_is_empty(s.kb.area)).then_some(s.kb.area)
+}
+
+/// The Library for the keys (keynav.rs): in the order its contacts go (library_event_in), the surface in front and
+/// its hits. Its sheets and dialogs are Menus over lib.hits (Settings over a notebook too); Files, the Package Store,
+/// Packages and the sheets with lists of their own give theirs; the Graph is a Menu over its dots for a controller and
+/// keeps its own keys for a keyboard; a gesture being recorded and a button being learned take every key.
+pub fn library_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    let Some(s) = a.lib.as_deref() else { return FocusFront::of(FrontKind::Off) };
+    let over_editor = library_settings_active(a);
+    if !over_editor && a.scr != ScreenId::Library {
+        return FocusFront::of(FrontKind::Off);
+    }
+    // (the Package Store and Settings > Packages over it, each with its keyboard: packagestore.rs, widgetpkgui.rs)
+    if a.store.open {
+        return crate::packagestore::store_focus_front(&a.store, pad);
+    }
+    if a.pkg.open {
+        return crate::widgetpkgui::packages_ui_focus_front(&a.pkg, pad);
+    }
+    if library_record_active(a) {
+        return FocusFront::of(FrontKind::Off);
+    }
+    // (Files, its card and its rename keyboard: browser.rs)
+    if files_shown(a) && s.modal != Modal::Exit {
+        return s.files.focus_front(ScreenId::Library, FILES_FOCUS_SHEET, pad);
+    }
+    // The Graph's own front (mapview.rs; the notebooks' picker past its caps passes the keys on, as before).
+    if graph_shown(a) {
+        if s.map_picker.open {
+            return FocusFront::of(FrontKind::Native);
+        }
+        let mut f = crate::mapview::mapview_focus_front(&s.map, focus_key(ScreenId::Library, 0xff00, s.map.list as u32), "library.graph");
+        if f.kind == FrontKind::Menu {
+            f.scroll = Some(|a, r, dir| with_graph(a, |m, a| crate::mapview::mapview_focus_scroll(m, a, &Nav::default(), r, dir)));
+        }
+        return f;
+    }
+    let sheet = |hits: &HitList, sub: u32, bounds: Rect| {
+        FocusFront::menu(focus_key(ScreenId::Library, s.modal as u32, sub), "library.sheet", hits, bounds)
+    };
+    match s.modal {
+        // (a keyboard's keys type on the on-screen keyboard, app_text_key; a controller walks its keys, and its X, Y,
+        // Start and B are Backspace, space, Done and Cancel: app.rs)
+        Modal::Kb => return if pad { keyboard_focus_front(&s.kb, ScreenId::Library, 0) } else { FocusFront::of(FrontKind::Text) },
+        // (From a notebook... over the sheet: notebookpicker.rs)
+        Modal::Templates if s.tpl_picker.open => return s.tpl_picker.focus_front(ScreenId::Library, TPL_PICKER_FOCUS_SHEET),
+        Modal::Templates => return sheet(&s.ts.hits, 0, s.ts.rect),
+        Modal::Display => return sheet(&s.dm.hits, s.dm.page as u32, RECT_EMPTY),
+        Modal::Music => return sheet(&s.mb.hits, 0, s.mb.rect),
+        Modal::Wifi => return wifi_focus_front(s),
+        // (Custom layout and New planner: their own controls, the builder's preview regions among them, #526)
+        Modal::Layout => return layoutbuild_focus_front(&s.lyb, ScreenId::Library, Modal::Layout as u32, pad, layout_focus_follow),
+        Modal::Planner => return plannersheet_focus_front(&s.pls, a, ScreenId::Library, Modal::Planner as u32),
+        Modal::Buttons if s.learn_row >= 0 => return FocusFront::of(FrontKind::Off),
+        _ => {}
+    }
+    let sub = if s.modal == Modal::Settings { s.settings_cat as u32 } else { 0 };
+    let name = if s.modal == Modal::None { "library" } else { "library.sheet" };
+    let mut f = FocusFront::menu(focus_key(ScreenId::Library, s.modal as u32, sub), name, &s.hits, RECT_EMPTY);
+    // The answers' roles by what they are: Keep it first and Delete never first; a sheet's Cancel the way back.
+    match s.modal {
+        Modal::Delete => {
+            hits_mark_id(&mut f.hits, H_DELETE_YES, None, HitRole::Danger);
+            hits_mark_id(&mut f.hits, H_CANCEL, None, HitRole::Primary);
+        }
+        Modal::New => {
+            hits_mark_id(&mut f.hits, H_NEW_CREATE, None, HitRole::Primary);
+            hits_mark_id(&mut f.hits, H_CANCEL, None, HitRole::Back);
+        }
+        Modal::Exit => f.follow = Some(exit_follow),
+        Modal::None => {}
+        _ => hits_mark_id(&mut f.hits, H_CANCEL, None, HitRole::Back),
+    }
+    f
+}
+
+/// Files' surface code for the keys over the Library (keynav.rs focus_key's sheet): its own, apart from the sheets
+/// it is opened over.
+const FILES_FOCUS_SHEET: u32 = 0xfe04;
+/// The Templates sheet's From a notebook... pick's (its own: its places are its folders and a notebook's pages)
+const TPL_PICKER_FOCUS_SHEET: u32 = 0xfe05;
+
+/// Settings > Wi-Fi for the keys (keynav.rs, issue #526): its buttons and its rows, each saved row's trash never where
+/// the ring starts (it forgets the network at once), and the list's scroll hook, which scrolls the row the ring goes to
+/// clear of the list's edges, so the next row shows; Other...'s page as Settings' menus are.
+fn wifi_focus_front(s: &LibraryState) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront};
+    let ws = &s.wifi;
+    let mut f = FocusFront::menu(focus_key(ScreenId::Library, Modal::Wifi as u32, ws.view as u32), "library.sheet", &s.hits, RECT_EMPTY);
+    hits_mark_id(&mut f.hits, H_WIFI_OTHER_CANCEL, None, HitRole::Back);
+    hits_mark_id(&mut f.hits, H_WIFI_DELETE, None, HitRole::Danger);
+    if ws.view != WIFI_VIEW_OTHER && !rect_is_empty(ws.list) {
+        f.view = wifi_focus_view(ws.list);
+        f.scroll = Some(wifi_focus_scroll);
+    }
+    f
+}
+
+/// Where a focused row sits with no scroll needed: the list less half a row and a gap at each end (a list too short
+/// for that: its middle line, so that every row is centred).
+fn wifi_focus_view(list: Rect) -> Rect {
+    let gap = ui_px(14.0);
+    let rh = wifi_row_h(list.h);
+    let m = rh / 2 + gap;
+    if list.h - 2 * m >= rh {
+        Rect::new(list.x, list.y + m, list.w, list.h - 2 * m)
+    } else {
+        Rect::new(list.x, list.y + list.h / 2, list.w, 1)
+    }
+}
+
+/// The scroll hook (keynav.rs FocusFront::scroll): the ring went to `r` (`dir` 0) out of the list's view, or is at
+/// its edge going down (1) or up (-1). True when the list scrolled.
+fn wifi_focus_scroll(a: &mut App, r: Rect, dir: i32) -> bool {
+    let ws = &lib(a).wifi;
+    let list = ws.list;
+    let cy = r.y + r.h / 2;
+    if ws.view == WIFI_VIEW_OTHER || rect_is_empty(list) || cy < list.y || cy >= list.y + list.h {
+        return false;
+    }
+    let gap = ui_px(14.0);
+    let rh = wifi_row_h(list.h);
+    let row = (cy - list.y + ws.scroll).div_euclid(rh + gap);
+    let next = wifi_scroll_for(row, dir, ws.scroll, ws.scroll_max, list.h, rh, gap);
+    if next == ws.scroll {
+        return false;
+    }
+    lib(a).wifi.scroll = next;
+    redraw(a, RefreshMode::Ui);
+    true
+}
+
+/// The list's scroll that shows row `row` (rows `rh` tall, `gap` apart, in a list `list_h` tall) with half a row and a
+/// gap beyond it where the list goes on (where it is already so, the scroll it has); a row on, down or up, for `dir`
+/// 1 or -1. Within 0 and `max`.
+fn wifi_scroll_for(row: i32, dir: i32, scroll: i32, max: i32, list_h: i32, rh: i32, gap: i32) -> i32 {
+    let pitch = rh + gap;
+    if dir != 0 {
+        return (scroll + dir.signum() * pitch).clamp(0, max.max(0));
+    }
+    let top = row * pitch;
+    let m = rh / 2 + gap;
+    let (lo, hi) = (top + rh + m - list_h, top - m);
+    let want = if lo <= hi { scroll.clamp(lo, hi) } else { top - (list_h - rh) / 2 };
+    want.clamp(0, max.max(0))
+}
+
+/// The Custom layout sheet's preview: the region the ring goes onto is selected (layoutbuild_focus_front).
+fn layout_focus_follow(a: &mut App, h: &Hit) {
+    if a.scr != ScreenId::Library || lib(a).modal != Modal::Layout {
+        return;
+    }
+    let mut d = RECT_EMPTY;
+    let mut b = std::mem::take(&mut lib(a).lyb);
+    let r = layoutbuild_focus_select(&mut b, a, h, &mut d);
+    lib(a).lyb = b;
+    if r != LytBuildResult::None {
+        layout_result(a, r, d);
+    }
+}
+
+/// Exit Grimoire?'s highlight follows the focus ring, so Enter answers what the ring is on (keynav.rs).
+fn exit_follow(a: &mut App, h: &Hit) {
+    if lib(a).modal != Modal::Exit || !matches!(h.id, H_EXIT_YES | H_EXIT_NO) {
+        return;
+    }
+    let no = h.id == H_EXIT_NO;
+    if lib(a).exit_no != no {
+        lib(a).exit_no = no;
+        redraw(a, RefreshMode::Ui);
+    }
 }
 
 /// The notebook hosts a settings dialog and all its nested sheets without changing screens.

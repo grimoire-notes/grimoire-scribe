@@ -1,10 +1,10 @@
 # The Custom layout sheet from the editor on a 1404 x 1872 screen upright (#493). Needs lane E's host (the Paper
 # sheet's Custom layout tile paper.layout, editor.modal "layout", editor.layout and editor.layout_* probes, the
 # layout.* names through pentap panel) and lane A's presets; INT installs it. The card is narrow, so the sheet is in
-# its stacked arrangement: the preview at the top left (root region 83,314 423x551) with the verbs beside it, the
-# tabs and the inspector under them. Every control is tapped with the pen: a pen line splits, a pen tap selects.
-# Split across, a block, Parent, Merge, Undo, Redo, each tab, a name typed on the keyboard, Cancel asking before the
-# changes go (Keep editing), then Use layout. Gothic, at the medium status bar (the default).
+# its stacked arrangement: the preview at the top left (root region 83,314 423x551) with the verbs beside it, the tabs
+# and the inspector under them. Every control is tapped with the pen: a pen line splits, a pen tap selects. Split
+# across, a block (the Holds panel), the crumb line, Join, Undo, Redo, each tab, a name typed on the keyboard, Cancel
+# asking before the changes go (Keep editing), then Use layout. Gothic, at the medium status bar (the default).
 # rust-only
 # env: GRIMOIRE_SIM_SIZE=1404x1872
 wait 300
@@ -22,6 +22,9 @@ pentap panel paper.layout
 wait 300
 expect editor.modal is layout
 pentap panel layout.start
+wait 200
+# (Dot grid on the third page of presets: Centered on dots, Folio and Bordered page come after Daily, #527)
+pentap panel layout.sub.next
 wait 200
 pentap panel layout.sub.next
 wait 200
@@ -43,12 +46,15 @@ pentap panel layout.split.across
 wait 100
 pentap panel layout.region.3
 wait 100
+pentap panel layout.holds
+wait 100
 pentap panel layout.block.checklist
 wait 100
 expect editor.layout is down[paper:10 *1 | across[paper:10 *1 | checklist *1] *1]
 expect editor.layout_sel is 3
 expect editor.layout_cramped is 0
-# Parent selects the split around regions 2 and 3; Merge joins it with the region before it
+# The crumb before the selection's (layout.parent, #527) selects the split around regions 2 and 3; Join with previous
+# joins it with the region before it
 pentap panel layout.parent
 wait 100
 expect editor.layout_sel is across:2-3
