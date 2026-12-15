@@ -6,7 +6,7 @@ trained on: the test and validation sets are written with them.
 
 Training sources (SOURCES), mixed in the shares train.py's --mix gives:
 
-    fonts    synthetic ink: training text in a training font (synth.py)
+    fonts    synthetic ink: training text in a training font (synth.py), a share in its joined hand
     uji      words in the separately written characters of the UJI set's 34 training writers
     unipen   the UNIPEN lane's hook: tools/hwr/unipen.py, when present (below)
 
@@ -57,18 +57,22 @@ def load(data, held_fonts, held_text):
 
 
 class Fonts:
-    """Training text in a training font."""
+    """Training text in a training font. A share `joined` of the units is written in synth.py's
+    joined hand (hand 2), the rest in hand 1; at 0 and 1 no extra random draw is made."""
 
-    def __init__(self, data):
+    def __init__(self, data, joined=0.0):
         self.fs, self.corpus = load(data, False, False)
+        self.joined = joined
 
     def sample(self, rng, limit):
         t = text.sample(self.corpus, rng, limit)
         f = synth.pick_font(t, self.fs, rng)
         if f is None:
             return None
+        j = self.joined
+        hand = 2 if j >= 1.0 or (j > 0.0 and rng.random() < j) else 1
         words = []
-        return synth.ink(t, f, rng, words), t, words
+        return synth.ink(t, f, rng, words, hand=hand), t, words
 
 
 class Uji:
@@ -135,6 +139,15 @@ def unipen_validation(data, n, seed):
 SOURCES = {"fonts": Fonts, "uji": Uji, "unipen": _unipen}
 
 
+def source(name, data, unipen_cats=None, joined=0.0):
+    """The training source `name`, with the settings that apply to it."""
+    if name == "unipen":
+        return _unipen(data, unipen_cats)
+    if name == "fonts":
+        return Fonts(data, joined)
+    return SOURCES[name](data)
+
+
 def parse_mix(spec):
     """"fonts=0.7,uji=0.3" to {name: share}, the shares scaled to add up to 1."""
     mix = {}
@@ -153,10 +166,12 @@ def parse_mix(spec):
     return {k: v / total for k, v in mix.items()}
 
 
-def one(fs, corpus, rng, limit=text.MAX_CHARS, writers=None, real=0.0):
+def one(fs, corpus, rng, limit=text.MAX_CHARS, writers=None, real=0.0, joined=0.0):
     """One unit: (feature rows, text). With `writers` (uji.py's), a share `real` of the units is
-    set in a writer's own separately written characters and the rest in a font. The test sets'
-    units; training goes through Stream."""
+    set in a writer's own separately written characters and the rest in a font, a share `joined`
+    of those in synth.py's joined hand (hand 2) and the rest in hand 1. At 0 and 1 no extra
+    random draw is made, so a seed's units are those of hand 1 alone or hand 2 alone. The test
+    sets' units; training goes through Stream."""
     while True:
         t = text.sample(corpus, rng, limit)
         if writers and rng.random() < real:
@@ -168,7 +183,8 @@ def one(fs, corpus, rng, limit=text.MAX_CHARS, writers=None, real=0.0):
             f = synth.pick_font(t, fs, rng)
             if f is None:
                 continue
-            strokes = synth.ink(t, f, rng)
+            hand = 2 if joined >= 1.0 or (joined > 0.0 and rng.random() < joined) else 1
+            strokes = synth.ink(t, f, rng, hand=hand)
         return features.features(strokes), t
 
 
@@ -190,12 +206,13 @@ class Stream(torch.utils.data.IterableDataset):
     mix: {source: share}. aug: augment.py's strengths, and `aug_p` the share of each listed
     source's units (`aug_sources`) that are bent. start: the step a resumed run starts at, so that
     it does not see the units it saw before. unipen_cats: the UNIPEN categories trained on (None:
-    all)."""
+    all). joined: the share of the fonts source's units in synth.py's hand 2."""
 
     def __init__(self, data, batch, seed, mix, pool=8, warm=0, aug=None, aug_p=0.0, aug_sources=(), start=0,
-                 unipen_cats=None):
+                 unipen_cats=None, joined=0.0):
         self.data, self.batch, self.seed, self.pool = data, batch, seed, pool
         self.mix, self.warm, self.start, self.unipen_cats = mix, warm, start, unipen_cats
+        self.joined = joined
         self.aug, self.aug_p, self.aug_sources = aug or {}, aug_p, set(aug_sources)
 
     def unit(self, sources, names, cum, rng, limit):
@@ -215,8 +232,7 @@ class Stream(torch.utils.data.IterableDataset):
         info = torch.utils.data.get_worker_info()
         rng = np.random.default_rng([self.seed, info.id if info else 0, self.start])
         names = sorted(self.mix)
-        sources = {k: _unipen(self.data, self.unipen_cats) if k == "unipen" else SOURCES[k](self.data)
-                   for k in names}
+        sources = {k: source(k, self.data, self.unipen_cats, self.joined) for k in names}
         cum = np.cumsum([self.mix[k] for k in names])
         made, workers = 0, info.num_workers if info else 1
         while True:
@@ -234,11 +250,12 @@ class Stream(torch.utils.data.IterableDataset):
                 yield collate(batches[i])
 
 
-def test_set(data, held_fonts, n, seed):
-    """n units of text from the held-out books, in the held-out fonts or in the training fonts."""
+def test_set(data, held_fonts, n, seed, hand=1):
+    """n units of text from the held-out books, in the held-out fonts or in the training fonts.
+    Training reports measure hand 1, so the numbers stay comparable across runs."""
     fs, corpus = load(data, held_fonts, True)
     rng = np.random.default_rng(seed)
-    return [one(fs, corpus, rng) for _ in range(n)]
+    return [one(fs, corpus, rng, joined=1.0 if hand == 2 else 0.0) for _ in range(n)]
 
 
 def edit_distance(a, b):

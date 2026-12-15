@@ -50,7 +50,7 @@ measured on real handwriting; the depth is one number in the training command.
    - `yr` is the point's height over the middle line in units of `s`, held to -3..3.
 
 A unit of about 13 characters is about 330 rows; a character is about 25 rows, and never fewer
-than 10 in the synthetic set.
+than 10 in the synthetic set's hand 1 (8.7 in hand 2, whose tight writers set words closer).
 
 ## Model
 
@@ -109,6 +109,26 @@ Only data the project may train on and ship the result of, commercial use includ
   drifting and waving baseline, each letter a little off in size, place and angle, lowercase
   letters joined, dots and bars added after the word, rounded corners, the pen's sampling distance
   and noise, a stroke now and then split or drawn backwards.
+- **The joined hand** (`synth.py` hand 2, `cursive.py`; `train.py --joined P` writes a share P of
+  the font units in it). Fonts rarely write
+  like a joined adult hand, so hand 2 adds what they lack, from the common school and adult forms
+  of joined writing and not from anyone's ink. Each choice is made per writer with a probability,
+  holds for the whole unit, and keeps hand 1's choice as one of its outcomes:
+  - about a third of writers keep the font's letters, a third swap a share of their lowercase
+    letters for joined forms, a third swap most of them;
+  - joined forms of all 26 lowercase letters, with variants: looped and stick ascenders (b, d, h,
+    k, l, a narrow loop for l), the looped e, f with two loops or one, looped and hooked
+    descenders (g, j, y, z), the shouldered and the arched r, the pointed and the round s, the
+    looped and the plain z, ovals (a, c, d, g, o, q) reached over the top or cut into;
+  - letters joined more often (most pairs in a joined hand), capitals sometimes joined to the next
+    letter, by curved connecting strokes that leave a letter the way the pen moved and arrive
+    along the next letter's first stroke (straight lines for a fifth of writers, as in hand 1);
+  - entry strokes before a word's first letter and exit strokes after its last;
+  - dots, bars and crosses made at once (the pen lifts and comes back) or after the word;
+  - word gaps measured on the ink between baseline and x-height, from wide down to touching and,
+    rarely, two words in one stroke; for some writers hand 1's gaps by the font's advance.
+  Hand 1 is unchanged: for a seed it writes the same strokes as before hand 2 existed. The test
+  sets in every training report stay in hand 1.
 - **Fonts**: 30 faces from a public collection of single-line SVG fonts at a pinned commit
   (`fetch_data.py` lists them with their SHA-256). 27 name the SIL Open Font License in their
   metadata, each derived from a font the file names; 3 derive from the Hershey fonts, whose notice
@@ -227,6 +247,7 @@ release gives them.
 | `--forget-bias`, `--ortho` | 1, 1 | the LSTMs start with their forget gates leaning open and orthogonal recurrent weights. `--torch-init` is PyTorch's own start, as in a1 and a2. The runtime does not see either. |
 | `--eval-every`, `--test`, `--val`, `--select` | 500, 2000, 2000, auto | when to measure, the units in each test and validation set, and the set best.pt is chosen on (below) |
 | `--mix` | `fonts=0.7,uji=0.3` | the training sources and their shares (below). `--real R`, the first runs' flag, is `--mix fonts=1-R,uji=R`. |
+| `--joined` | 0 | the share of the `fonts` source's units written in `synth.py`'s joined hand (hand 2); at 0 the stream is the one before hand 2 existed |
 | `--aug`, `--aug-sources`, `--aug-*` | 0.5, all | the share of each source's units bent for real pens, and how far (below) |
 | `--resume` | | go on from `last.pt`: the run's own settings from `args.json`, and any flag given again over them (a larger `--steps` makes it longer: the cosine is laid over the new length, so a finished run's rate rises again) |
 | `--init RUN` | | start from another run's `best.pt` (or a `.pt` path), with its sizes: a second stage on other data |
@@ -263,7 +284,8 @@ than 2 points worse than the best run so far is not taken. Donated sheets are te
 `data.py` holds the sources. Each gives one unit at a time as strokes in page pixels, its text, and
 each stroke's word number when it knows it.
 
-- `fonts`: training text in one of the 27 training fonts (`synth.py`).
+- `fonts`: training text in one of the 27 training fonts (`synth.py`), a share (`--joined`) of it in
+  the joined hand.
 - `uji`: training text in the separately written characters of one of the 34 UJI training writers.
 - `unipen`: real writing of the UNIPEN training writers, through `tools/hwr/unipen.py`: either its
   `train_source(data, cats)` and `validation(data, n, seed)`, or its reader (`load`, `sample`,
@@ -384,6 +406,23 @@ seconds against 0.59 to 0.73 alone, the same loop on each stream's batches); a 3
 37 minutes beside another run. The loop itself costs the same as before, and no step waits for data
 (`data_wait` in the log, under 4%).
 
+### The joined hand, a first check
+
+1,500 steps, seed 1, 6 workers, the same test sets (in hand 1), the first runs' trainer. From
+random weights 1,500 steps end inside CTC's blank-only start, near 95% on every set for both hands,
+which compares nothing. From a1's weights (then through a wrapper; `train.py --init a1` does it
+now), 1,500 more steps:
+
+| Font units (`--joined`) | Training fonts | Held-out fonts | Real characters, 20 held-out writers | Held-out fonts in hand 2 |
+|---|---|---|---|---|
+| hand 1 (0) | 3.2% | 14.5% | 16.6% | 18.2% |
+| half and half (0.5) | 3.6% | 14.9% | 14.7% | 12.8% |
+| hand 2 (1) | 4.3% | 16.3% | 15.3% | 12.4% |
+
+The last column is evaluate.py `--hand 2 --n 1000`: the held-out fonts and text written in the
+joined hand. Half and half keeps hand 1's sets within half a point and reads the joined hand as
+well as hand 2 alone does.
+
 ## Running it
 
 The Python environment and all data live outside the repository. `DATA` is any folder outside it.
@@ -397,6 +436,7 @@ $PY fetch_data.py --data DATA                       # fonts, books and the UJI s
 $PY fetch_data.py --data DATA --unipen              # and UNIPEN, about 156 MB (see its terms first)
 $PY unipen.py --data DATA --build                   # UNIPEN's units and the writer split
 $PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes (--aug 1: bent)
+$PY preview.py --data DATA --out /tmp/j.png --hand 2   # the joined hand
 $PY preview.py --data DATA --out /tmp/u.png --unipen cursive --n 12   # or at UNIPEN's units
 $PY cost.py --hidden 128 --layers 3                 # what a size costs on the device
 $PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/; "Training" has the settings
@@ -444,6 +484,7 @@ either all in the test set or all in the training set, never split.
 |---|---|
 | `features.py` | feature spec v1, the reference |
 | `fonts.py`, `text.py`, `synth.py` | glyph paths, the text to write, the synthetic hand |
+| `cursive.py` | joined letter forms and connecting strokes for synth.py's hand 2 |
 | `data.py`, `model.py`, `train.py`, `evaluate.py` | sources and batches, the network, training, measuring |
 | `augment.py` | bending any source's ink the way real pens and hands differ |
 | `cost.py` | parameters and multiply-adds per written character for any sizes |

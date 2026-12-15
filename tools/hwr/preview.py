@@ -1,10 +1,12 @@
 """Draw ink to a PNG, to look at what the recognizer is given (issue #404).
 
-    preview.py --data DIR --out sheet.png [--n 24] [--seed 1] [--font NAME] [--source uji] [--aug 1]
+    preview.py --data DIR --out sheet.png [--n 24] [--seed 1] [--font NAME] [--hand 2] [--text "words"]
+                                          [--source uji] [--aug 1]
     preview.py --data DIR --out sheet.png --unipen CATEGORY|all [--n 12] [--split train] [--aug 1]
 
-The first draws synthetic ink, or with --source uji words in the UJI training writers' characters
-in place of a font; the second real units from UNIPEN (unipen.py --build first), --n of each
+The first draws synthetic ink in synth.py's hand 1 or 2 (--text writes one text in every row, in a
+new writer each time), or with --source uji words in the UJI training writers' characters in place
+of a font; the second real units from UNIPEN (unipen.py --build first), --n of each
 category. --aug P bends that share of the units as training does (augment.py, its default
 strengths). Each unit is drawn twice: its strokes as given (pen-downs in alternating grays, a
 small circle where each starts), and the points features.py resamples it to, rebuilt from the
@@ -61,6 +63,8 @@ def main():
     ap.add_argument("--n", type=int, default=24)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--font")
+    ap.add_argument("--hand", type=int, default=1, choices=synth.HANDS)
+    ap.add_argument("--text", help="write this text in every row, in a new writer each time")
     ap.add_argument("--source", default="fonts", choices=["fonts", "uji"])
     ap.add_argument("--aug", type=float, default=0.0)
     ap.add_argument("--unipen", help="a UNIPEN category, or all")
@@ -91,10 +95,12 @@ def main():
             fs = [f for f in fs if f.name == a.font]
         corpus = text.corpus_from(os.path.join(a.data, "text"))
         for _ in range(a.n):
-            t = text.sample(corpus, rng)
+            t = a.text or text.sample(corpus, rng)
             f = synth.pick_font(t, fs, rng)
+            if f is None:
+                continue
             words = []
-            units.append((synth.ink(t, f, rng, words), t, f.name, words))
+            units.append((synth.ink(t, f, rng, words, hand=a.hand), t, f.name, words))
     row, width = 150, 2000
     img = Image.new("L", (width, row * len(units)), 255)
     d = ImageDraw.Draw(img)

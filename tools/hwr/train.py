@@ -3,7 +3,7 @@
     train.py --data DIR --run NAME [--steps 5000] [--device mps] [--workers 6] [--mix fonts=0.7,uji=0.3]
     train.py --data DIR --run NAME --resume [--steps 20000]   go on from last.pt (a longer run too)
     train.py --data DIR --run NAME --init OTHER               start from another run's best weights
-    train.py ... --mix fonts=0.4,uji=0.2,unipen=0.4 [--unipen-cats cursive,text]
+    train.py ... --mix fonts=0.4,uji=0.2,unipen=0.4 [--unipen-cats cursive,text] [--joined 0.5]
 
 Every --eval-every steps (500) the averaged weights (--ema) are measured by CTC's best path on:
 
@@ -125,6 +125,8 @@ def options():
     g.add_argument("--real", type=float, help="UJI's share of all units, the rest fonts: --mix fonts=1-R,uji=R")
     g.add_argument("--unipen", type=float, help="UNIPEN's share of all units, with --real: --mix fonts=1-R-U,uji=R,unipen=U")
     g.add_argument("--unipen-cats", default="", help="the UNIPEN categories trained on, comma separated (default all)")
+    g.add_argument("--joined", type=float, default=0.0,
+                   help="share of the fonts source's units in synth.py's joined hand (hand 2); 0: hand 1 alone")
     g.add_argument("--warm", type=int, default=0, help="steps over which the longest unit grows to full length")
     g = ap.add_argument_group("augmentation for real pens (augment.py)")
     g.add_argument("--aug", type=float, default=0.5, help="share of units bent; 0 turns it off")
@@ -256,7 +258,7 @@ def main():
 
     stream = D.Stream(a.data, a.batch, a.seed, mix, warm=a.warm, aug=aug, aug_p=a.aug,
                       aug_sources=[s for s in a.aug_sources.split(",") if s], start=step0,
-                      unipen_cats=cats or None)
+                      unipen_cats=cats or None, joined=a.joined)
     loader = torch.utils.data.DataLoader(stream, batch_size=None, num_workers=a.workers,
                                          prefetch_factor=8 if a.workers else None, persistent_workers=a.workers > 0)
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
