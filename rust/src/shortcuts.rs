@@ -63,7 +63,7 @@ pub const SHORTCUT_GESTURE_NEW_PAGE: i32 = 54;
 pub const SHORTCUT_STATUS_MODE: i32 = 55;
 /// The highest action id in use (it follows the highest; ids between with no action have no name, which the
 /// loops over 1..=SHORTCUT_LAST skip).
-pub const SHORTCUT_LAST: i32 = SHORTCUT_NEW_NOTE;
+pub const SHORTCUT_LAST: i32 = SHORTCUT_MENUS;
 /// Where an action came from: a key, a controller's button, a touch gesture (gestures.ini), and
 /// later a finger shape or the pen's button. A page turned by a gesture adds a page on the last one unless settings.ini gesture_new_page is off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,7 +180,7 @@ macro_rules! scheme_size_keys {
 // is `pen5` (scheme_library_and_page): the fineliner when not given, as every starter before 2.3.0-beta.2 had it.
 // Key 7's is `pen7`: the fountain pen when not given, as every starter before 2.4 had it.
 macro_rules! starter_body {
-    (pen5 = $pen5:literal, pen7 = $pen7:literal; $($page:tt)*) => {
+    (pen5 = $pen5:literal, pen7 = $pen7:literal, pad315 = $p315:literal, pads = $pads:literal; $($page:tt)*) => {
         concat!(
             "# key.NAME or key.Ctrl+NAME=ACTION (an Apple keyboard's Cmd is Ctrl here); codeN is a Linux evdev key code;\n",
             "# pad.NUMBER is a Linux evdev gamepad button code.\n",
@@ -192,10 +192,14 @@ macro_rules! starter_body {
             scheme_zoom_pages_graph!(),
             "# Generic evdev gamepad defaults; controllers may report different codes.\n",
             "pad.304=undo\npad.305=tool:eraser\npad.307=redo\npad.308=white\n",
-            "pad.310=previous-tool\npad.311=next-tool\npad.314=previous-page\npad.315=next-page\n",
+            "pad.310=previous-tool\npad.311=next-tool\npad.314=previous-page\npad.315=", $p315, "\n",
+            $pads,
             "# Digital D-pad buttons and standard HAT0 directions share these bindings.\n",
             dpad_lines!(),
         )
+    };
+    (pen5 = $pen5:literal, pen7 = $pen7:literal; $($page:tt)*) => {
+        starter_body!(pen5 = $pen5, pen7 = $pen7, pad315 = "next-page", pads = ""; $($page)*)
     };
     (pen5 = $pen5:literal; $($page:tt)*) => {
         starter_body!(pen5 = $pen5, pen7 = "fountain"; $($page)*)
@@ -210,10 +214,20 @@ macro_rules! starter_head {
         "# Grimoire shortcuts. Enable in Settings > Shortcuts; after editing, Reload shortcuts.ini there.\n"
     };
 }
+// The toolbar's focus on a page (issue #526): Tab, and a controller's Start (which turned the page before; the
+// d-pad's Right still does); its Mode, Guide or Home button goes home, out of an open app too.
+macro_rules! scheme_keynav {
+    () => {
+        "# Tab, and a controller's Start: the toolbar takes the focus (the arrows move over it; Esc gives it back).\nkey.Tab=menus\n"
+    };
+}
 /// The Kindle's starter shortcuts.ini (written when shortcuts are first enabled, and read in memory with no
 /// file): the scheme for a paired keyboard with the size keys (2.2), the Ink pen on key 5 (2.3.0-beta.2), the Spray
-/// on key 7 (2.4), and the controller's lines.
-const DEFAULTS: &str = concat!(starter_head!(), starter_body!(pen5 = "inkpen", pen7 = "spray"; scheme_size_keys!(),));
+/// on key 7 (2.4), the toolbar's focus on Tab and Start and home on Mode (issue #526), and the controller's lines.
+const DEFAULTS: &str = concat!(
+    starter_head!(),
+    starter_body!(pen5 = "inkpen", pen7 = "spray", pad315 = "menus", pads = "pad.316=home\n"; scheme_size_keys!(), scheme_keynav!(),)
+);
 
 /// The starter map: what a missing shortcuts.ini reads as, and what Enable shortcuts writes.
 pub fn shortcuts_starter() -> &'static str {
@@ -224,10 +238,11 @@ pub fn shortcuts_starter() -> &'static str {
 /// and rust/src/shortcuts.rs): the Kindle's of 1.1.0, of 1.2.0 (the D-pad), of 2.0.0 (Settings >
 /// Controller, the picker's order), of the 2.0.0-beta.2 builds before Settings > Shortcuts (the keyboard
 /// scheme, its first line naming "Settings > Controller and keys") and of the builds from then to 2.1 (before
-/// the size keys), of 2.2 to 2.3.0-beta.1 (before the Ink pen) and of 2.3.0-beta.2 to 2.3 (before the Spray). Such a
+/// the size keys), of 2.2 to 2.3.0-beta.1 (before the Ink pen), of 2.3.0-beta.2 to 2.3 (before the Spray) and of 2.4
+/// (before the toolbar's focus on Tab and Start). Such a
 /// file nobody edited is replaced by this build's starter map at the next start (shortcuts_upgrade_starter); any
 /// other is kept.
-const OLD_STARTERS: [&str; 7] = [
+const OLD_STARTERS: [&str; 8] = [
     concat!(
         "# Grimoire shortcuts. Enable in Settings > Shortcuts. Reload there after editing.\n",
         "# key.NAME or key.Ctrl+NAME; pad.NUMBER is a Linux evdev gamepad button code.\n",
@@ -260,7 +275,12 @@ const OLD_STARTERS: [&str; 7] = [
     OLD_KINDLE_STARTER_2_1,
     OLD_KINDLE_STARTER_2_2,
     OLD_KINDLE_STARTER_2_3,
+    OLD_KINDLE_STARTER_2_4,
 ];
+/// The Kindle's starter map of 2.4, the Spray on key 7, before the toolbar's focus (Tab and Start) and home on Mode
+/// (live-keys.ini's starter of those builds came from it).
+pub(crate) const OLD_KINDLE_STARTER_2_4: &str =
+    concat!(starter_head!(), starter_body!(pen5 = "inkpen", pen7 = "spray"; scheme_size_keys!(),));
 /// The Kindle's starter map from Settings > Shortcuts (2.0.0-beta.2) to 2.1, before the size keys (live-keys.ini's
 /// starter of those builds came from it).
 pub(crate) const OLD_KINDLE_STARTER_2_1: &str = concat!(starter_head!(), starter_body!());
@@ -554,8 +574,19 @@ pub fn shortcuts_lookup_at(map: &Shortcuts, src: impl Into<ActionSrc>, code: i32
     if action == SHORTCUT_NONE && src == ActionSrc::Key && mods & KEYMOD_META != 0 {
         return find((mods & !KEYMOD_META) | KEYMOD_CTRL);
     }
+    // A controller's Mode (Guide, Home) button goes home, out of an open app too (issue #526): `pad.316=home` in the
+    // starter, and in memory for a map with lines that binds the button to nothing, as an old file has the D-pad's
+    // (add_dpad). Nothing is added to the map or the file.
+    if action == SHORTCUT_NONE && src == ActionSrc::Pad && code == PAD_HOME && mods == 0 && map.count > 0
+        && action_places(SHORTCUT_HOME) & place != 0
+        && !map.bindings[..map.count as usize].iter().any(|b| b.src == ActionSrc::Pad && b.code == PAD_HOME)
+    {
+        return SHORTCUT_HOME;
+    }
     action
 }
+/// A controller's Mode, Guide or Home button (BTN_MODE).
+pub const PAD_HOME: i32 = 316;
 /// creates only if absent
 pub fn shortcuts_write_defaults(path: &str) -> i32 {
     if access_ok(path) {

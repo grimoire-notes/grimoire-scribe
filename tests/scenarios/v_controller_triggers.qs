@@ -26,8 +26,9 @@ expect library.learning is undo
 axis 2 300
 wait 100
 expect library.learning is undo
+# (the right stick: the left one is the d-pad since issue #526)
 axis 3 65535
-axis 0 0
+axis 4 0
 wait 100
 expect library.learning is undo
 axis 2 700

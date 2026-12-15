@@ -503,6 +503,8 @@ struct KeyDev {
     keys: HidKeys,
     /// its analog triggers, read as LT and RT (none: zeroed)
     trig: HidTriggers,
+    /// its left stick, read as the d-pad (a controller's only; none: off)
+    stick: HidStick,
 }
 
 const POWERD_BUF: usize = 512;
@@ -1979,6 +1981,11 @@ impl State {
         let k = &self.keys[i];
         hidkeys_trigger_sync(&k.keys, &k.trig, &trig, &mut keys);
         self.key_ups(i, Some(&keys), hats[0], hats[1]);
+        // (the stick's direction, if one was held, is let go: its next report presses it again)
+        let mut up = HidPress::default();
+        if hidkeys_stick_release(&mut self.keys[i].stick, &mut up) != 0 {
+            self.key_push(i, &up);
+        }
         true
     }
     // A controller's analog triggers (hidkeys_triggers), from its axes' ranges and where they rest now;
@@ -1993,8 +2000,20 @@ impl State {
                 };
             }
         }
+        // (a direction the stick held before its axes are read again, at the first report, is let go: its next report
+        // presses it again, and the engine's repeat never runs on without a release)
+        let mut up = HidPress::default();
+        if hidkeys_stick_release(&mut self.keys[i].stick, &mut up) != 0 {
+            self.key_push(i, &up);
+        }
         let k = &mut self.keys[i];
         k.trig_wait = !hidkeys_triggers(&mut k.trig, keys, axes, &info);
+        // (the left stick as the d-pad: a controller's X and Y, never a trigger's)
+        if k.kind == HidKind::Gamepad {
+            hidkeys_stick(&mut k.stick, axes, &info);
+        } else {
+            k.stick = HidStick::default();
+        }
         for j in 0..2usize {
             let axis = k.trig.axis[j];
             if axis != 0 {
@@ -2262,6 +2281,14 @@ impl State {
         let mut out = [HidPress::default(); 2];
         let k = &mut self.keys[i];
         let mut n = if ev.type_ == EV_ABS { hidkeys_trigger_event(&mut k.keys, &k.trig, ev.code as i32, ev.value, &mut out[0]) } else { 0 };
+        // (the left stick, as the d-pad)
+        if n == 0 && ev.type_ == EV_ABS && (ev.code == 0 || ev.code == 1) {
+            n = hidkeys_stick_event(&mut k.keys, &mut k.stick, ev.code as i32, ev.value, &mut out);
+            for p in &out[..n as usize] {
+                self.key_push(i, p);
+            }
+            return None;
+        }
         if n == 0 {
             n = hidkeys_event(&mut k.keys, k.kind, ev.type_ as i32, ev.code as i32, ev.value, &mut out,
             );

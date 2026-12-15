@@ -174,7 +174,7 @@ fn every_action_by_name() {
         named += 1;
         check!(shortcut_action(name) == a);
     }
-    check!(named == 10 + 8 + 27 + 22 + 4 + 2 - 1 + 3 + 7 + 1 + 5 + 3 + 2 + 1 + 1 + 1 + 13); // (+13: the 2.4 features' controls, stickers to new-note) (+1: pixel, 2.4's pixel editor, issue #406) (+1: tool:shader, 2.4's Highlighter tip, issue #400) (+1: symmetry, 2.4) (+3: size-smaller, size-larger and quick-size, 2.2) (+2: files and home, 2.2) (+7: save, back, two-finger-up, new-notebook, new-folder, share and settings, 2.0.0-beta.2's keyboard scheme; +1: select-all; +5: the Graph's graph-view and four pans) (+3: select, select-exact and new-pages, 2.0.0-beta.2) the tools, the first actions, and 2.0.0-beta.5 (the clock corner two, the Index five, the swipe-adds-a-page toggle; Rust only); 2.0.0-rc.8 reads "index" only as another name for the Graph (index-map)
+    check!(named == 10 + 8 + 27 + 22 + 4 + 2 - 1 + 3 + 7 + 1 + 5 + 3 + 2 + 1 + 1 + 1 + 13 + 1); // (+1: menus, the toolbar's focus for the keys, issue #526) (+13: the 2.4 features' controls, stickers to new-note) (+1: pixel, 2.4's pixel editor, issue #406) (+1: tool:shader, 2.4's Highlighter tip, issue #400) (+1: symmetry, 2.4) (+3: size-smaller, size-larger and quick-size, 2.2) (+2: files and home, 2.2) (+7: save, back, two-finger-up, new-notebook, new-folder, share and settings, 2.0.0-beta.2's keyboard scheme; +1: select-all; +5: the Graph's graph-view and four pans) (+3: select, select-exact and new-pages, 2.0.0-beta.2) the tools, the first actions, and 2.0.0-beta.5 (the clock corner two, the Index five, the swipe-adds-a-page toggle; Rust only); 2.0.0-rc.8 reads "index" only as another name for the Graph (index-map)
     let path = format!("{}/shortcuts-new.ini", tl_tmp());
     let text = "pad.L2=hold-eraser\npad.R2=eraser-mode\npad.600=clear-page\npad.601=first-page\n\
                 pad.602=last-page\npad.603=new-page\npad.604=fit-page\npad.605=pages\n\
@@ -221,7 +221,7 @@ fn every_action_by_name() {
     );
     check!(
         shortcut_action_name(SHORTCUT_STATUS) == Some("status-toggle")
-            && SHORTCUT_STATUS + 8 == SHORTCUT_STATUS_MODE && SHORTCUT_STATUS_MODE + 31 == SHORTCUT_NEW_PAGES && SHORTCUT_QUICK_SIZE + 2 == SHORTCUT_HOME && SHORTCUT_HOME + 1 == SHORTCUT_SYMMETRY && SHORTCUT_SYMMETRY + 1 == SHORTCUT_PIXEL && SHORTCUT_PIXEL + 13 == SHORTCUT_LAST
+            && SHORTCUT_STATUS + 8 == SHORTCUT_STATUS_MODE && SHORTCUT_STATUS_MODE + 31 == SHORTCUT_NEW_PAGES && SHORTCUT_QUICK_SIZE + 2 == SHORTCUT_HOME && SHORTCUT_HOME + 1 == SHORTCUT_SYMMETRY && SHORTCUT_SYMMETRY + 1 == SHORTCUT_PIXEL && SHORTCUT_PIXEL + 13 == SHORTCUT_NEW_NOTE && SHORTCUT_MENUS == 127 && SHORTCUT_MENUS == SHORTCUT_LAST
     );
     // The Index's actions: by their names, in the files and the Buttons sheet.
     for (name, id) in [
@@ -238,7 +238,7 @@ fn every_action_by_name() {
             && SHORTCUT_LANDSCAPE_FIT + 1 == SHORTCUT_STATUS_CORNER
             && SHORTCUT_STATUS_CORNER + 1 == SHORTCUT_GESTURE_NEW_PAGE
             && SHORTCUT_GESTURE_NEW_PAGE + 1 == SHORTCUT_STATUS_MODE
-            && SHORTCUT_STATUS_MODE + 1 == SHORTCUT_ZOOM_OUT && SHORTCUT_INDEX_MAP == 81 && SHORTCUT_PEN_PAN == 82 && SHORTCUT_PEN_ZOOM + 21 == SHORTCUT_PAN_DOWN && SHORTCUT_PEN_ZOOM + 24 == SHORTCUT_QUICK_SIZE && SHORTCUT_HOME + 15 == SHORTCUT_LAST
+            && SHORTCUT_STATUS_MODE + 1 == SHORTCUT_ZOOM_OUT && SHORTCUT_INDEX_MAP == 81 && SHORTCUT_PEN_PAN == 82 && SHORTCUT_PEN_ZOOM + 21 == SHORTCUT_PAN_DOWN && SHORTCUT_PEN_ZOOM + 24 == SHORTCUT_QUICK_SIZE && SHORTCUT_HOME + 15 == SHORTCUT_NEW_NOTE
     );
     check!(
         shortcut_action("status-mode") == SHORTCUT_STATUS
@@ -584,7 +584,8 @@ fn the_ink_pen_on_key_5() {
     check!(m.rejected == 0 && shortcuts_lookup_at(&m, false, KEY_5, 0, PL_PAGE) == ink);
     check!(shortcuts_lookup_at(&m, false, KEY_5, 0, PL_PENFEEL) == ink);
     let old22 = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/keys-2-2-starter/shortcuts.ini"));
-    check!(old22 == k.replace("key.5=tool:inkpen\n", "key.5=tool:fineliner\n").replace("key.7=tool:spray\n", "key.7=tool:fountain\n") && old22 != k);
+    let old24 = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/keys-2-4-starter/shortcuts.ini"));
+    check!(old22 == old24.replace("key.5=tool:inkpen\n", "key.5=tool:fineliner\n").replace("key.7=tool:spray\n", "key.7=tool:fountain\n") && old22 != k);
     check!(shortcuts_is_starter(old22.as_bytes()));
     let path = format!("{}/shortcuts-ink-pen.ini", tl_tmp());
     let cp = format!("{}/controller-ink-pen.ini", tl_tmp());
@@ -617,7 +618,8 @@ fn the_spray_on_key_7() {
     check!(m.rejected == 0 && shortcuts_lookup_at(&m, false, KEY_7, 0, PL_PAGE) == spray);
     check!(shortcuts_lookup_at(&m, false, KEY_7, 0, PL_PENFEEL) == spray);
     let old23 = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/keys-2-3-starter/shortcuts.ini"));
-    check!(old23 == k.replace("key.7=tool:spray\n", "key.7=tool:fountain\n") && old23 != k);
+    let old24 = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/keys-2-4-starter/shortcuts.ini"));
+    check!(old23 == old24.replace("key.7=tool:spray\n", "key.7=tool:fountain\n") && old23 != k);
     check!(shortcuts_is_starter(old23.as_bytes()));
     let path = format!("{}/shortcuts-spray.ini", tl_tmp());
     let cp = format!("{}/controller-spray.ini", tl_tmp());
@@ -632,6 +634,50 @@ fn the_spray_on_key_7() {
     check!(read_file(&path).as_deref() == Some(edited.as_bytes()));
     shortcuts_load_all(&mut m, &path, &cp);
     check!(m.rejected == 0 && shortcuts_lookup_at(&m, false, KEY_7, 0, PL_PAGE) == calligraphy);
+    unlink(&path);
+}
+
+// The toolbar's focus for the keys (issue #526): Tab and a controller's Start are `menus` on a page in the starter map,
+// and its Mode button `home`; the starter 2.4 wrote (the fixture, byte for byte), unedited, becomes this build's at the
+// start. Edited, it is kept as it is: its Start still turns the page, and Mode goes home all the same (in memory, as
+// long as the file binds that button to nothing).
+fn the_toolbar_on_tab_and_start() {
+    const TAB: i32 = 15;
+    let k = shortcuts_starter();
+    check!(k.contains("key.Tab=menus\n") && k.contains("pad.315=menus\n") && k.contains("pad.316=home\n"));
+    let mut m = Shortcuts::default();
+    shortcuts_load(&mut m, "/nonexistent/grimoire-shortcuts.ini");
+    check!(m.rejected == 0 && shortcuts_lookup_at(&m, false, TAB, 0, PL_PAGE) == SHORTCUT_MENUS);
+    check!(shortcuts_lookup_at(&m, true, 315, 0, PL_PAGE) == SHORTCUT_MENUS && shortcuts_lookup_at(&m, false, TAB, 0, PL_LIBRARY) == SHORTCUT_NONE);
+    check!(shortcuts_lookup_at(&m, true, PAD_HOME, 0, PL_LIBRARY) == SHORTCUT_HOME);
+    let old24 = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/keys-2-4-starter/shortcuts.ini"));
+    let back = k
+        .replace("pad.315=menus\npad.316=home\n", "pad.315=next-page\n")
+        .replace("# Tab, and a controller's Start: the toolbar takes the focus (the arrows move over it; Esc gives it back).\nkey.Tab=menus\n", "");
+    check!(old24 == back && old24 != k);
+    check!(shortcuts_is_starter(old24.as_bytes()));
+    let path = format!("{}/shortcuts-toolbar.ini", tl_tmp());
+    let cp = format!("{}/controller-toolbar.ini", tl_tmp());
+    unlink(&cp);
+    check!(write_file_atomic(&path, old24.as_bytes()) == 0);
+    check!(shortcuts_upgrade_starter(&path));
+    check!(read_file(&path).as_deref() == Some(k.as_bytes()));
+    let edited = format!("{old24}key.q=undo\n");
+    check!(write_file_atomic(&path, edited.as_bytes()) == 0);
+    check!(!shortcuts_upgrade_starter(&path));
+    shortcuts_load_all(&mut m, &path, &cp);
+    check!(m.rejected == 0 && shortcuts_lookup_at(&m, true, 315, 0, PL_PAGE) == SHORTCUT_NEXT_PAGE);
+    check!(shortcuts_lookup_at(&m, false, TAB, 0, PL_PAGE) == SHORTCUT_NONE);
+    // (Mode goes home where home acts, the Library, with no line of its own; a line for it is the file's)
+    check!(shortcuts_lookup_at(&m, true, PAD_HOME, 0, PL_LIBRARY) == SHORTCUT_HOME && shortcuts_lookup_at(&m, true, PAD_HOME, 0, PL_PAGE) == SHORTCUT_NONE);
+    let own = format!("{old24}pad.316=undo\n");
+    check!(write_file_atomic(&path, own.as_bytes()) == 0);
+    shortcuts_load_all(&mut m, &path, &cp);
+    check!(shortcuts_lookup_at(&m, true, PAD_HOME, 0, PL_LIBRARY) == SHORTCUT_NONE && shortcuts_lookup_at(&m, true, PAD_HOME, 0, PL_PAGE) == SHORTCUT_UNDO);
+    // (an empty file keeps nothing, Mode's home too)
+    check!(write_file_atomic(&path, b"") == 0);
+    shortcuts_load_all(&mut m, &path, &cp);
+    check!(m.count == 0 && shortcuts_lookup_at(&m, true, PAD_HOME, 0, PL_LIBRARY) == SHORTCUT_NONE);
     unlink(&path);
 }
 
@@ -699,5 +745,6 @@ fn test_shortcuts() {
     run!(the_size_keys_starter_keys);
     run!(the_ink_pen_on_key_5);
     run!(the_spray_on_key_7);
+    run!(the_toolbar_on_tab_and_start);
     done();
 }

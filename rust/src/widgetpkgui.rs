@@ -1010,6 +1010,18 @@ fn close_or_cancel(a: &mut App) {
     redraw(a);
 }
 
+/// Back by a key or a controller's B (Esc, the device's Back; library.rs library_back): the page's Back arrow, a page
+/// at a time, and a repository name being typed cancelled as its keyboard's Cancel cancels it (issue #526).
+pub fn packages_ui_back(a: &mut App) {
+    if a.pkg.kb.open {
+        keyboard_close(&mut a.pkg.kb);
+        a.pkg.view = PkgView::List;
+        redraw(a);
+        return;
+    }
+    close_or_cancel(a);
+}
+
 fn do_tap(a: &mut App, h: Hit) {
     let mut ui = std::mem::take(&mut a.pkg);
     match h.id {
@@ -1250,13 +1262,21 @@ fn draw_actions(c: &mut Canvas, ui: &mut WidgetPkgUi, area: Rect, start_y: i32, 
         let r = Rect { x: area.x, y, w: area.w, h: bh };
         let row = Row::new(*icon, *label);
         ui_row(c, r, &row);
-        hits_add(&mut ui.hits, r, *id, 0);
+        hits_add_as(&mut ui.hits, r, *id, 0, action_role(*id));
         y += bh + gap;
     }
 }
 
 fn body_text(c: &mut Canvas, r: Rect, text: &str) {
     ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), r, text, 12, false, 0);
+}
+
+/// What an action row is for the keys (keynav.rs): Remove and its two answers are never where the ring starts.
+fn action_role(id: i32) -> HitRole {
+    match id {
+        H_REMOVE | H_REMOVE_YES | H_REMOVE_KEEP => HitRole::Danger,
+        _ => HitRole::Button,
+    }
 }
 
 /// One action row, disabled (and without a hit) when `enabled` is false, as a pager's end arrow.
@@ -1267,7 +1287,7 @@ fn action_row(c: &mut Canvas, ui: &mut WidgetPkgUi, r: Rect, label: &str, icon: 
     }
     ui_row(c, r, &row);
     if enabled {
-        hits_add(&mut ui.hits, r, id, 0);
+        hits_add_as(&mut ui.hits, r, id, 0, action_role(id));
     }
 }
 
@@ -1348,10 +1368,10 @@ pub fn packages_ui_draw(a: &mut App) {
         PkgView::Settings => tr(a.pkg.kind.settings_title()),
     };
     let App { screen: c, pkg: ui, .. } = a;
-    ui.hits.h.clear();
+    hits_clear(&mut ui.hits);
     let page = crate::library::settings_page(c, a.w, a.h, title, true, false);
-    hits_add(&mut ui.hits, page.back, H_BACK, 0);
-    hits_add(&mut ui.hits, page.close, H_CLOSE, 0);
+    hits_add_as(&mut ui.hits, page.back, H_BACK, 0, HitRole::Back);
+    hits_add_as(&mut ui.hits, page.close, H_CLOSE, 0, HitRole::Back);
     ui.rect = Rect { x: 0, y: 0, w: a.w, h: a.h };
     let content = page.content;
     let bottom = if ui.kb.open { ui.kb.area.y - ui_px(12.0) } else { content.y + content.h };
@@ -1384,12 +1404,7 @@ pub fn packages_ui_draw(a: &mut App) {
                 }
             }
             ui_row_pager(c, &list);
-            if list.page > 0 {
-                hits_add(&mut ui.hits, list.prev, H_PREV, 0);
-            }
-            if list.page + 1 < list.pages {
-                hits_add(&mut ui.hits, list.next, H_NEXT, 0);
-            }
+            hits_add_pager(&mut ui.hits, &list, (H_PREV, 0), (H_NEXT, 0));
             if ui.items.is_empty() {
                 // Below both actions: the message used to start inside Install from repository.
                 let y = list.rows.last().map(|r| r.y + r.h + ui_px(24.0)).unwrap_or(content.y);
@@ -1579,12 +1594,7 @@ pub fn packages_ui_draw(a: &mut App) {
                 }
             }
             ui_row_pager(c, &list);
-            if list.page > 0 {
-                hits_add(&mut ui.hits, list.prev, H_SETTINGS_PREV, 0);
-            }
-            if list.page + 1 < list.pages {
-                hits_add(&mut ui.hits, list.next, H_SETTINGS_NEXT, 0);
-            }
+            hits_add_pager(&mut ui.hits, &list, (H_SETTINGS_PREV, 0), (H_SETTINGS_NEXT, 0));
         }
         PkgView::Remove => {
             let name = ui.items.iter().find(|x| Some(&x.id) == ui.selected.as_ref()).map(|x| x.name.clone()).unwrap_or_default();
@@ -1612,6 +1622,29 @@ pub fn packages_ui_draw(a: &mut App) {
         ui.rect = rect_union(ui.rect, kr);
     }
 }
+
+/// The Packages page for the keys and a controller (keynav.rs, issue #526): its rows and actions as last drawn (Back
+/// and X the way back, Remove and its answers never where the ring starts, the lists' pagers), each view a place of
+/// its own; its keyboard's keys for a controller while it types a repository (a keyboard's keys type there).
+pub fn packages_ui_focus_front(ui: &WidgetPkgUi, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    if ui.kb.open {
+        return if pad { keyboard_focus_front(&ui.kb, ScreenId::Library, KB_OWNER_PACKAGES) } else { FocusFront::of(FrontKind::Text) };
+    }
+    // (each view a surface of its own, not kin to the others: back on a view, the ring is where it was on it)
+    let sheet = PACKAGES_FOCUS_SHEET ^ ((ui.view as u32 & 0xf) << 12);
+    let mut f = FocusFront::menu(focus_key(ScreenId::Library, sheet, 0), "packages", &ui.hits, RECT_EMPTY);
+    // (the list's first package, not its Update all: the ring starts on what the page lists)
+    if let Some(i) = f.hits.h.iter().position(|h| h.id == H_ROW) {
+        crate::ui::hits_mark(&mut f.hits, i, crate::ui::HitRole::Primary);
+    }
+    f
+}
+
+/// The Packages page's surface code for the keys (keynav.rs focus_key's sheet), and its keyboard's owner number
+/// (keyboard_focus_front).
+const PACKAGES_FOCUS_SHEET: u32 = 0xfe02;
+const KB_OWNER_PACKAGES: u32 = 2;
 
 /// A named control on the Packages page, for the scenario runner (`tap panel packages.install`).
 pub fn packages_ui_control_point(ui: &WidgetPkgUi, name: &str) -> Option<(f32, f32)> {
