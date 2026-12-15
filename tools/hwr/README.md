@@ -5,8 +5,11 @@ computer. Nothing here runs on the device, and nothing here is built into the ap
 runtime (plain Rust in the core, no new dependency) is a later step; `export.py` and
 `fixtures/tiny/` say exactly what it has to compute.
 
-Status: stage A. The pipeline trains on synthetic ink and exports a package. No weights are
-published: a model trained only on synthetic ink has not been measured on real handwriting yet.
+Status: stage A. The pipeline trains on synthetic ink and on real handwriting (UJI Pen
+Characters, UNIPEN) and exports a package. The recommended model, r3c ("Results"), reads the
+joined writing of UNIPEN writers it never saw at 7.9% character error by CTC's best path, and at
+4.7% by the beam with the language model at constants tuned on other writers (5.2% at `en.lm`'s
+own). No weights are published.
 
 ## Decisions
 
@@ -15,16 +18,19 @@ published: a model trained only on synthetic ink has not been measured on real h
 | What is read at once | A line of ink, or a part of one (a word, a few words) | A line gives a steady measure of the writing's size, and the network finds the spaces itself, so a word joined to or split from its neighbour by the segmenter is still read. Word boxes come from where the network emitted each character. |
 | Input | Pen positions only: 4 numbers per resampled point (`features.py`) | Time is unreliable on moved, pasted and cut strokes (docs/FORMAT.md: only differences matter), and synthetic ink has no true timing or pressure to learn from. |
 | Size and slant | Size from the ink's own spread; slope of the line removed for wide units; slant left in | Training bends the ink's slant, width and size, which costs nothing on the device. A slant estimate can fail; a network that has seen every slant cannot. |
-| Network | 1 strided convolution, 3 bidirectional LSTM layers of 64 cells, a linear layer, CTC | 279,456 weights. The convolution cuts the frames the LSTM runs over to a third, which is where the device's time goes. Sizes are data in the model file, so a deeper or wider model needs no new runtime. |
+| Network | 1 strided convolution, 3 bidirectional LSTM layers of 128 cells (64 in the first runs), a linear layer, CTC | 1,015,712 weights, 8.4 million multiply-adds per written character, under the 10 million set for the device ("Results"). The convolution cuts the frames the LSTM runs over to a third, which is where the device's time goes. Sizes are data in the model file, so a deeper or wider model needs no new runtime. |
 | Alphabet | Printable ASCII (95 characters) and CTC's blank | English first. The alphabet is data in the model file. |
 | Reading | A CTC prefix beam search with a character language model and a word list that prefers but does not require known words (`decode.py`, "Reading" below); CTC best path when there is no language model | Notes are full of names and terms no list has, so the list may never forbid a reading. |
 | Weights on disk | One artifact, `model.bin`, in a package `packages/recognizers/<id>/` | The existing package rules (one artifact, checked by size and SHA-256) apply unchanged. |
 | Training framework | PyTorch | CTC loss and bidirectional LSTMs are built in and well tested, and it runs on Apple's GPU and on any other computer. |
 
 Against the plan in the issue: 3 LSTM layers behind a strided convolution in place of 5 layers at
-the full point rate. That is about a fifth of the arithmetic per written character (2.3 million multiply-adds against 11 million), for a device
-whose processor is the limit. Whether the smaller network gives up accuracy can only be
-measured on real handwriting; the depth is one number in the training command.
+the full point rate. With 64 cells that is about a fifth of the arithmetic per written character
+(2.3 million multiply-adds against 11 million), for a device whose processor is the limit. On real
+handwriting 128 cells (8.4 million) read better than 64 at each of 20 evaluations of the same
+training, so the recommended model has 128. The depth stayed at 3: 5 layers of 96 cells (8.6
+million) took 1.75 times as long a training step as 3 of 128 on the training GPU, and depth at a
+fixed cost was not trained to a result ("Results").
 
 ## Feature spec, version 1
 
@@ -57,7 +63,7 @@ than 10 in the synthetic set's hand 1 (8.7 in hand 2, whose tight writers set wo
 ```
 rows (T, 4)
   -> convolution: 64 filters over 7 rows, stride 3, zero padding 3, ReLU        T' = (T - 1) / 3 + 1
-  -> 3 x bidirectional LSTM, 64 cells each way (gates in the order i, f, g, o)
+  -> 3 x bidirectional LSTM, 128 cells each way, 64 in the first runs (gates i, f, g, o)
   -> linear to 96 outputs, log-softmax                                           output 0 is the blank
 ```
 
@@ -93,8 +99,12 @@ Weights, row-major:
    `b [4 x hidden]` (the two biases of the training framework, added)
 3. the output layer: `[n_out][2 x hidden]`, then its bias `[n_out]`
 
-`export.py`'s `read_model` and `run` are this section as code, without the training framework. At
-32-bit floats the model above is 1.1 MB, at 16-bit 0.56 MB, plus the word list.
+`export.py`'s `read_model` and `run` are this section as code, without the training framework. The
+recommended model's weights are 4.05 MB at 32-bit floats and 2.03 MB at 16-bit (1,012,640 numbers:
+the training framework's two LSTM biases are stored as one); with the header and the word list
+(166,196 bytes) `model.bin` is 4,217,188 bytes at f32 and 2,191,908 at f16. The first runs' model
+was 1.1 MB and 0.56 MB, plus the word list. `package.yaml`'s description names the sources the run
+and the runs it started from (`--init`) trained on, read from their `args.json`.
 
 `fixtures/tiny/` is the runtime's test: a model of random weights (9.8 KB), three units of ink and
 what `run` gives for them (the frame, every feature row, the best output per frame, the first and
@@ -173,6 +183,20 @@ validation and test writers are never trained on. Every report of a training run
 held-out books' text, the training fonts, the held-out fonts and words in the UJI test writers'
 characters, and (once `unipen.py --build` has run) UNIPEN's validation writers' cursive words and
 lines of text. UNIPEN's test writers are measured once a round, with `evaluate.py --unipen test`.
+
+### What a model trained here owes when it ships
+
+The recommended model ("Results") was trained on the first four sources below. SCOWL is the
+language model's word list ("Reading"), and the donated sheets are only measured.
+
+| Source | Used for | Terms | Owed when the model ships |
+|---|---|---|---|
+| 27 single-line fonts (`fetch_data.py`): 24 under the SIL Open Font License, 3 from the Hershey fonts | the synthetic ink; 3 more faces are only measured | the SIL Open Font License, as each face's file states; the Hershey notice allows any use, commercial included | credit to Dr. A. V. Hershey (U.S. National Bureau of Standards) and James Hurt (Cognition, Inc.) for the Hershey font data. Each face's upstream license is confirmed once more before weights are published, and a face that cannot be confirmed is dropped. |
+| 21 books in the public domain in the United States | the text the synthetic ink and the UJI words are written in (19 books); the language model's n-grams (17); `model.bin`'s word list (the 20,000 commonest words of the 19) | public domain | nothing |
+| UJI Pen Characters, version 2 | training (34 writers); validation (6); the 20 test writers are only measured | CC BY 4.0 | credit: F. Prat, M. J. Castro, D. Llorens, A. Marzal and J. M. Vilar, UJI Pen Characters (Version 2), UCI Machine Learning Repository, 2008, https://doi.org/10.24432/C5FG8S |
+| UNIPEN Train-R01/V07 | training (the cursive words and lines of text of 559 writers); the 89 validation and 70 test writers are only measured | its conditions of use (`DATA/unipen/TERMS.txt`): training a commercial recognizer is allowed (II.b); the data itself, its text and its coordinates, is not used commercially or passed on (II.a), so its labels never go into a language model or a word list; no writer or contributing organization is named (II.d) | the UNIPEN logo in the product's documentation (II.c). A publication names the release (UNIPEN Train-R01/V07) and cites I. Guyon, L. Schomaker, R. Plamondon, M. Liberman and S. Janet, UNIPEN project of on-line data exchange and recognizer benchmarks, ICPR 1994, pp. 29-33. |
+| SCOWL 2020.12.07, sizes 10 to 50 | the language model's word list (`en.lm`) | any use, with its notices | its copyright and permission notices and those of WordNet 1.6, VarCon and Ispell in the supporting documentation (`Copyright`, kept by `fetch_data.py`) |
+| Donated sheets (`prompts.py`, `collect.py`) | measured only: writer w01 | CC0 | nothing |
 
 ## First runs
 
@@ -340,7 +364,9 @@ about three quarters as much. `train.py` writes the figure into `args.json` and 
 | 64 | 4 | 128 | 4 | 1,410,976 | 2.81 MB | 8.77 M |
 | 128 | 3 | 256 | 4 | 5,574,368 | 11.13 MB | 46.31 M |
 
-### The grid to try first
+### The grid planned before the rounds
+
+What was run, and where it left this plan, is in "Results".
 
 Error on real writing is first a question of data and then of size: a1 and a2 have the same size
 and differ only in data, and the UJI test writers went from 17.3% to 7.2%. Joined writing in lines,
@@ -498,7 +524,8 @@ when they begin one but are not one. A word of one letter costs nothing, nor doe
 right after a digit (`1st`, `3pm`, `5kg`). "Begins a listed word" is a binary search in the sorted
 list (`lm.py` keeps a set of every beginning, which answers the same).
 
-**Constants**, tuned as below and written into the model file's header, where a reader takes them:
+**Constants**, tuned as below and written into the model file's header, where a reader takes them
+(for networks trained on UNIPEN other values read better: "Results"):
 
 | constant | value | what |
 |---|---|---|
@@ -631,6 +658,172 @@ language model value: at most `order` walks down the trie, each at most `order` 
 among at most 96 children, most of them saved by keeping each context's 96 values once computed,
 as `lm.py` does.
 
+## Results
+
+Three rounds of training on the merged code (commit 61e6ac83), nine runs, each measured as in
+"Measuring, and the checkpoint kept". Every number is a character error rate in percent, by CTC's
+best path and by the beam with `en.lm` at the constants in its header (alpha 0.7, beta 2.5, oov 3)
+on the same output of the network. The primary measure is UNIPEN's 89 validation writers' joined
+writing: 8,417 cursive words and 1,310 lines of text, 107,525 characters. A run was not to be
+taken if its UJI test writers or held-out fonts were more than 2 points worse than the best so
+far; none was. UNIPEN's 70 test writers were read once a round, by that round's best run. w01 is
+one writer's sheets ("Real handwriting"): measured, never trained on, never chosen on.
+
+### The recommended model: r3c
+
+64 filters over 7 rows at stride 3, then 3 bidirectional LSTM layers of 128 cells: 1,015,712
+parameters and 8.41 million multiply-adds per written character at `cost.py`'s 25 rows a
+character (6.1 million at the 18.1 rows of UNIPEN's joined writing), under the 10 million set for
+the device. It was trained in four stages, each started from the stage before's `best.pt`
+(`--init`) with a new seed and a lower rate:
+
+| Stage | Run | Steps | Rate | Mix: fonts, uji, unipen | Bending: `--aug`, strengths | Dropout | Minutes | UNIPEN validation, joined |
+|---|---|---|---|---|---|---|---|---|
+| 1 | r1c | 10,000 | 0.002 | 0.3, 0.2, 0.5 | 0.5, the defaults | 0.2 | 126 | 9.62 / 6.10 |
+| 2 | r2b | 10,000 | 0.001 | 0.25, 0.15, 0.6 | 0.5, the defaults | 0.2 | 140 | 8.39 / 5.27 |
+| 3 | r3b | 12,000 | 0.0007 | 0.25, 0.15, 0.6 | 0.8, 1.5 to 1.7 times the defaults | 0.3 | 192 | 7.75 / 4.99 |
+| 4 | r3c | 12,000, `best.pt` at 9,500 | 0.0005 | 0.25, 0.15, 0.6 | 1.0, 1.9 to 2.1 times the defaults | 0.3 | 114 | 7.35 / 4.81 |
+
+Every stage: `--joined 0.5 --unipen-cats cursive,text --ema 0.9995`, batches of 256, the cosine
+schedule with 300 warmup steps, 6 workers. In all, 44,000 steps, 11.3 million units and 9.5 hours
+on an Apple GPU, more than half of it beside another run. `export.py` writes it as a package of
+4,217,188 bytes (f32) or 2,191,908 (f16); its reference forward pass reads the check units as
+PyTorch does (largest difference in a log-probability 0.0002 at f32 and 0.099 at f16, 20 of 20
+units read the same), and from the package `evaluate.py --model` reads each of w01's 120 lines
+exactly as the PyTorch network does, by best path and by beam, at both widths.
+
+### Shortlisted runs on every set
+
+Best path / beam. "Tuned" is the beam at alpha 0.3, beta 1.0, oov 6, the constants tuned on
+UNIPEN's validation writers (point 6 below). An empty cell was not measured.
+
+| Set | a2 | r1c | r2b | r2c, the largest | **r3c, recommended** |
+|---|---|---|---|---|---|
+| Network: filters; LSTM cells x layers | 64; 64 x 3 | 64; 128 x 3 | 64; 128 x 3 | 128; 256 x 4 | 64; 128 x 3 |
+| Parameters | 279,456 | 1,015,712 | 1,015,712 | 5,574,368 | 1,015,712 |
+| Multiply-adds per character | 2.30 M | 8.41 M | 8.41 M | 46.31 M | 8.41 M |
+| Training steps, all stages | 5,000 | 10,000 | 20,000 | 7,000 | 44,000 |
+| UNIPEN validation writers, joined (the primary) | 33.63 / 22.73 | 9.62 / 6.10 | 8.39 / 5.27 | 8.87 / 5.96 | **7.35 / 4.81** |
+| the same, tuned | | 5.48 | 4.63 | 5.34 | **4.15** |
+| UNIPEN validation writers, every category | 34.91 / 25.85 | 13.28 / 10.36 | 12.31 / 9.64 | 12.78 / 10.51 | 11.48 / 9.32 |
+| UNIPEN test writers, joined (read once a round) | 31.60 / 20.92 | 9.57 / 6.31 | 8.53 / 5.58 | | **7.91 / 5.22** |
+| the same, tuned | | 5.60 (at alpha 0.3, beta 1.5, oov 5) | 5.12 | | **4.69** |
+| UNIPEN test writers, every category | 32.89 / 23.11 | 11.78 / 8.87 | 10.89 / 8.24 | | 10.38 / 7.95 |
+| UJI, 20 held-out writers (a guard) | 7.23 / 3.27 | 4.04 / 2.25 | 3.77 / 1.97 | 3.55 / 2.03 | 3.44 / 1.92 |
+| held-out fonts (a guard) | 15.52 / 6.50 | 9.23 / 3.92 | 8.22 / 3.40 | 8.12 / 4.18 | 7.20 / 3.14 |
+| training fonts, held-out text | 6.61 / 3.28 | 3.25 / 2.14 | 2.61 / 1.73 | 3.24 / 2.22 | 2.25 / 1.71 |
+| held-out fonts in the joined hand (best path) | | 8.60 | 7.38 | 8.16 | 6.63 |
+| UJI, 6 validation writers (best path) | trained on | 3.71 | 3.36 | 3.62 | 3.11 |
+| w01, 120 lines of one writer's sheets | 44.12 / 35.36 | 22.44 / 18.85 | 21.78 / 17.08 | 21.21 / 18.44 | 21.12 / 16.55 |
+
+r3c on the UNIPEN test writers by category, best path / beam at the header's constants / tuned:
+cursive words 8.06 / 4.98 / 4.40, lines of text 7.80 / 5.39 / 4.90, other words 29.09 / 26.63 /
+26.66, isolated capitals 21.40 / 30.70 / 25.03, small letters 40.14 / 38.08 / 38.89, digits 39.43
+/ 33.06 / 35.97, marks 68.73 / 79.65 / 72.06. Tuned, w01 reads at 16.51.
+
+### Every run
+
+128 x 3 is 64 filters and 3 layers of 128 cells (8.41 M). UNIPEN validation joined, the guards
+and w01 are best path / beam at the header's constants.
+
+| Run | Starts from | Network | Mix: fonts, uji, unipen | Bending | Steps | Rate | Dropout | UNIPEN val, joined | UJI test writers | Held-out fonts | w01 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| r1a | random weights | 64 x 3 (2.30 M) | 0.5, 0.2, 0.3 | 0.5, defaults | 10,000 | 0.003 | 0.1 | 13.32 / 8.54 | 4.45 / 2.48 | 10.82 / 4.81 | 28.08 / 21.87 |
+| r1b | random weights | 128 x 3 | 0.5, 0.2, 0.3 | 0.5, defaults | 10,000 | 0.002 | 0.2 | 10.72 / 6.70 | 3.73 / 2.05 | 8.04 / 3.40 | 24.71 / 18.72 |
+| r1c | random weights | 128 x 3 | 0.3, 0.2, 0.5 | 0.5, defaults | 10,000 | 0.002 | 0.2 | 9.62 / 6.10 | 4.04 / 2.25 | 9.23 / 3.92 | 22.44 / 18.85 |
+| r2a | r1c | 128 x 3 | 0.3, 0.2, 0.5 | 0.5, defaults | 10,000 | 0.001 | 0.2 | 8.52 / 5.34 | 3.65 / 1.90 | 7.88 / 3.13 | 21.94 / 17.30 |
+| r2b | r1c | 128 x 3 | 0.25, 0.15, 0.6 | 0.5, defaults | 10,000 | 0.001 | 0.2 | 8.39 / 5.27 | 3.77 / 1.97 | 8.22 / 3.40 | 21.78 / 17.08 |
+| r2c | random weights | 256 x 4, 128 filters (46.31 M) | 0.25, 0.15, 0.6 | 0.5, defaults | 7,000 | 0.001 | 0.2 | 8.87 / 5.96 | 3.55 / 2.03 | 8.12 / 4.18 | 21.21 / 18.44 |
+| r3a | r2b | 128 x 3 | 0.25, 0.15, 0.6 | 0.5, defaults | 12,000 | 0.0007 | 0.2 | 7.92 / 4.91 | 3.59 / 1.91 | 7.48 / 3.23 | 21.24 / 17.21 |
+| r3b | r2b | 128 x 3 | 0.25, 0.15, 0.6 | 0.8, stronger | 12,000 | 0.0007 | 0.3 | 7.75 / 4.99 | 3.57 / 1.96 | 7.48 / 3.29 | 21.56 / 16.86 |
+| r3c | r3b | 128 x 3 | 0.25, 0.15, 0.6 | 1.0, stronger again | 12,000 | 0.0005 | 0.3 | 7.35 / 4.81 | 3.44 / 1.92 | 7.20 / 3.14 | 21.12 / 16.55 |
+
+Every run: `--joined 0.5 --unipen-cats cursive,text`, batches of 256, the cosine schedule with 300
+warmup steps, `--ema 0.9995` (0.999 for r1a), seed 1 from random weights and 2, 3 and 4 for the
+later stages. Every run read best at its last step, or (r3a, r3b, r3c) as well there as at its
+best: none had begun to get worse.
+
+### What the rounds showed
+
+1. **Real joined writing carries most of the gain.** At the first runs' size, r1a (a UNIPEN share
+   of 0.3, with this round's trainer, bending and joined hand, 10,000 steps) read 13.32 / 8.54
+   against a2's 33.63 / 22.73, and both guards improved (UJI test writers 7.23 to 4.45, held-out
+   fonts 15.52 to 10.82). Without UNIPEN, the trainer, the bending and the mix had together taken
+   3,000-step runs only from 43.5 to 38.2 ("Round 2 checks").
+2. **Size pays once real writing is in the mix.** 128 x 3 led 64 x 3 at each of 20 evaluations on
+   the same data (10.72 against 13.32 at step 10,000).
+3. **Training longer, in stages, is the next gain.** A stage restarts the schedule from `best.pt`
+   at a lower rate with a new seed; at step 500 its error was at most 0.30 above where the stage
+   started, and below it by step 2,500 at the latest. Best path by stage: 9.62, 8.39, 7.75,
+   7.35. For the third and fourth stages, a paired bootstrap over the 89 validation writers puts
+   the 95% interval of the gain below zero, by best path and by beam.
+4. **More UNIPEN and more bending help a little.** A UNIPEN share of 0.6 against 0.5 read 8.39 /
+   5.27 against 8.52 / 5.34 (r2b, r2a), for 0.34 points on the held-out fonts; more of it would
+   press that guard. Stronger bending with dropout 0.3 (r3b) led the same stage without them (r3a)
+   by best path at every evaluation from step 1,500 and ended at 7.75 against 7.92 (a 95%
+   interval over writers of -0.32 to +0.02), but not by the beam (4.99 against 4.91), most likely
+   because the language model already mends most of the letters the bending fixes. The fourth
+   stage, every unit bent at about twice the default strengths, lowered both.
+5. **The ceiling is not measured.** 256 x 4 with 128 filters (r2c, 46.31 M), from random weights
+   on r2b's data, read 8.87 / 5.96 after 7,000 steps: better than 128 x 3 after 10,000 (r1c, 9.62
+   / 6.10), not as well as 128 x 3 after 20,000 in two stages (r2b, 8.39 / 5.27), and still
+   improving at its last step. What the 10 M limit costs is open.
+6. **Reading networks trained on UNIPEN.** The header's constants were tuned on synthetic sets
+   for a1 and a2. On UNIPEN's validation writers alpha 0.3, beta 1.0, oov 6 read best for every
+   round-3 run, on a shallow surface (r3c: 4.15 to 4.31 over alpha 0.3 to 0.4, beta 1 to 1.5 and
+   oov 5 to 7), and the gain held on the test writers (r3c: 5.22 to 4.69). A larger language
+   model now gains little: r3c reads 4.15 with `en.lm` (2.1 MB), 4.08 at order 6 (4.2 MB) and
+   4.06 with the 13.3 MB model.
+7. **Where r3c's errors are.** Spaces are 17% of the tuned beam's errors (0.44% of characters
+   missed, 0.28% inserted), case 0.34% (A read as a, S as s), and lines of text carry
+   63% of the beam's errors. By best path the commonest confusions are i, r and n dropped, n read
+   as r or u, m as n, l as t, a as o. A character written alone reads worst, and the beam reads
+   isolated capitals and marks worse than the best path does: alone, a character is not language,
+   and the model pulls it toward a small letter.
+8. **The gap is new hands, not new text.** r2b reads 3,000 of its own training writers' joined
+   units at 3.31% and the validation writers' at 8.39%. Most validation labels were also written
+   by some training writer (92% of the cursive words, 70% of the lines), yet they read no better
+   than labels never seen in training (r3c: 7.34% against 7.36%), and within each category they
+   read worse. So the primary measures reading new hands, not remembered text.
+
+### Reproducing r3c
+
+The units a run trains on are fixed by `--seed` and `--workers`; the GPU's arithmetic is not
+promised to be the same bit for bit, so a rerun reads close to these numbers, not exactly at them.
+
+```sh
+PY=~/Library/Caches/grimoire-hwr-venv/bin/python
+cd tools/hwr
+$PY fetch_data.py --data DATA && $PY fetch_data.py --data DATA --unipen
+$PY unipen.py --data DATA --build
+$PY lm.py --data DATA --out DATA/lm/en.lm
+$PY train.py --data DATA --run r1c --device mps --workers 6 --steps 10000 --hidden 128 --layers 3 \
+    --mix fonts=0.3,uji=0.2,unipen=0.5 --joined 0.5 --unipen-cats cursive,text --aug 0.5 \
+    --lr 0.002 --dropout 0.2 --ema 0.9995
+$PY train.py --data DATA --run r2b --init r1c --seed 2 --device mps --workers 6 --steps 10000 \
+    --mix fonts=0.25,uji=0.15,unipen=0.6 --joined 0.5 --unipen-cats cursive,text --aug 0.5 \
+    --lr 0.001 --dropout 0.2 --ema 0.9995
+$PY train.py --data DATA --run r3b --init r2b --seed 3 --device mps --workers 6 --steps 12000 \
+    --mix fonts=0.25,uji=0.15,unipen=0.6 --joined 0.5 --unipen-cats cursive,text --aug 0.8 \
+    --aug-slant 0.2 --aug-size 0.2 --aug-aspect 0.15 --aug-wander 0.15 --aug-rotate 4 \
+    --lr 0.0007 --dropout 0.3 --ema 0.9995
+$PY train.py --data DATA --run r3c --init r3b --seed 4 --device mps --workers 6 --steps 12000 \
+    --mix fonts=0.25,uji=0.15,unipen=0.6 --joined 0.5 --unipen-cats cursive,text --aug 1.0 \
+    --aug-slant 0.25 --aug-size 0.25 --aug-aspect 0.19 --aug-wander 0.19 --aug-rotate 5 \
+    --lr 0.0005 --dropout 0.3 --ema 0.9995
+$PY evaluate.py --data DATA --run r3c --unipen val --lm DATA/lm/en.lm     # the primary
+$PY evaluate.py --data DATA --run r3c --unipen val --lm DATA/lm/en.lm \
+    --grid "alpha=0.3,0.4;beta=1,1.5;oov=5,6,7"                            # the constants
+$PY evaluate.py --data DATA --run r3c --lm DATA/lm/en.lm                  # guards, fonts
+$PY evaluate.py --data DATA --run r3c --hand 2 --n 1000                   # the joined hand
+$PY uji.py --data DATA --run r3c --split val                              # UJI validation
+$PY evaluate.py --data DATA --run r3c --unipen test --lm DATA/lm/en.lm \
+    --alpha 0.3 --beta 1.0 --oov 6                                        # once a round
+$PY export.py --data DATA --run r3c --out DATA/packages/org.grimoire.hwr.en --version 0.3.0
+$PY export.py --data DATA --run r3c --out DATA/packages/org.grimoire.hwr.en-f16 \
+    --version 0.3.0 --dtype f16
+```
+
 ## Running it
 
 The Python environment and all data live outside the repository. `DATA` is any folder outside it.
@@ -689,8 +882,17 @@ either all in the test set or all in the training set, never split.
 - **The reading**: `decode.py` and `lm.py`'s `LM` as Rust, tested against `fixtures/decode/`, and
   the language model in the package ("Reading" above). Per-character alternates with a confidence,
   for the index, are still open.
+- **The reading's constants**: networks trained on UNIPEN read best at alpha 0.3, beta 1.0 and oov
+  6 (tuned on UNIPEN's validation writers, "Results"). `en.lm`'s header holds the first runs' 0.7,
+  2.5 and 3, and `lm.py` writes its `DECODE` into every file it makes; the file that ships carries
+  the tuned values.
+- **A character alone**: the beam reads isolated capitals and marks worse than the best path
+  does, and digits and small letters better ("Results"). What the runtime does with a unit of one
+  character is open.
 - **The scale of a part of a line**: the caller passes the line's `s` when it reads one word.
-- **Speed**: 16-bit or 8-bit weights and the device's timing decide the last sizes.
+- **Speed**: the recommended model costs 8.4 million multiply-adds per written character, 3.7
+  times the first runs' 2.3 million. 16-bit or 8-bit weights and the device's timing decide the
+  last sizes.
 
 ## Files
 
