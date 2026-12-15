@@ -260,14 +260,21 @@ fn short_text_w(row_w: i32) -> i32 {
     clampi(need + ui_px(8.0), own, (row_w - 2 * ui_px(26.0) - ui_px(300.0)).max(own))
 }
 
-fn draw_slider_row(a: &mut App, i: usize) {
-    let App { screen, settings, ps, .. } = &mut *a;
-    let s = ps.as_deref().expect("Pen feel's state");
+/// Slider row i as it is drawn: its parameter's range and step, the tab's value, laid out in its row.
+fn slider_row(settings: &Settings, s: &PenSetState, i: usize) -> Slider {
     let p = &tool_param_table()[s.slider_param[i] as usize];
     let sl_label = slider_label(p, s.tab);
     let mut sl = Slider { min: p.min, max: p.max, step: p.step, label: sl_label, unit: p.unit, text_w: s.text_w, ..Default::default() };
     sl.value = settings.tools[s.tab.0 as usize].get(p.field);
     ui_slider_layout(&mut sl, s.slider_rows[i]);
+    sl
+}
+
+fn draw_slider_row(a: &mut App, i: usize) {
+    let App { screen, settings, ps, .. } = &mut *a;
+    let s = ps.as_deref().expect("Pen feel's state");
+    let p = &tool_param_table()[s.slider_param[i] as usize];
+    let sl = slider_row(settings, s, i);
     let mut vt = String::new();
     value_text(p, sl.value, &mut vt, 32);
     ui_slider_draw(screen, &sl, Some(&vt));
@@ -1011,15 +1018,52 @@ fn pad_sample(a: &mut App, ev: &InEvent, first: bool) {
 }
 
 /// Pen feel's own button and Close menu: Back
+/// Pen feel for the keys and a controller (keynav.rs, issue #526): Back and the X, Reset, the tool tabs (the one shown
+/// Current), the sliders, which Left and Right move a step at a time as a drag does (their values as they are now),
+/// the eraser's three choices (the one in use Current) and the sliders' page arrows. The test pad is the pen's alone;
+/// its Clear is a button.
+pub fn pensettings_focus_front(a: &App, _pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind};
+    let Some(s) = a.ps.as_deref().filter(|_| a.scr == ScreenId::Penset) else { return FocusFront::of(FrontKind::Off) };
+    let mut hits = HitList::default();
+    let mut rows = RECT_EMPTY;
+    let (mut prev, mut next) = (RECT_EMPTY, RECT_EMPTY);
+    for h in &s.hits.h {
+        let role = match h.id {
+            H_BACK | H_CLOSE => HitRole::Back,
+            H_PAD => HitRole::Skip,
+            H_TAB if picker_tool(s.tab).0 == h.arg => HitRole::Current,
+            H_ERASER_MODE if a.settings.eraser_mode == h.arg => HitRole::Current,
+            // (Reset puts the tab's values back at once: never where the ring starts)
+            H_RESET => HitRole::Danger,
+            H_SLIDER if (h.arg as usize) < s.slider_rows.len() => {
+                // (the ring a little wider than the row, clear of its label, which starts where the row does)
+                let mut sl = slider_row(&a.settings, s, h.arg as usize);
+                sl.r = Rect::new(sl.r.x - ui_px(16.0), sl.r.y, sl.r.w + ui_px(32.0), sl.r.h);
+                hits_add_slider(&mut hits, &sl, H_SLIDER, h.arg);
+                rows = rect_union(rows, h.r);
+                continue;
+            }
+            H_PREV => {
+                prev = h.r;
+                continue;
+            }
+            H_NEXT => {
+                next = h.r;
+                continue;
+            }
+            _ => HitRole::Button,
+        };
+        hits_add_as(&mut hits, h.r, h.id, h.arg, role);
+    }
+    hits_add_pager_at(&mut hits, prev, (H_PREV, 0), next, (H_NEXT, 0), rows);
+    FocusFront::menu(focus_key(ScreenId::Penset, 0, 0), "penset", &hits, RECT_EMPTY)
+}
+
 /// A controller's Pen feel button (the editor's opened it) or Close menu: Back, while nothing is held.
 // A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page (the Highlighter's
 // shows its tip in use; tool:shader, bound by name, the Shader's, 2.4, #400); Esc (back) as Back. Ctrl+S writes the
 // settings now.
-/// Pen feel for the keys (keynav.rs): none yet, so the ring has no place on it (issue #526, K1).
-pub fn pensettings_focus_front(_a: &App, _pad: bool) -> crate::keynav::FocusFront {
-    crate::keynav::FocusFront::of(crate::keynav::FrontKind::Off)
-}
-
 pub fn pensettings_shortcut(a: &mut App, action: i32) -> bool {
     let tool = (SHORTCUT_TOOL_BASE..SHORTCUT_TOOL_BASE + TOOL_COUNT as i32).contains(&action);
     if !tool && !matches!(action, SHORTCUT_PEN_FEEL | SHORTCUT_CLOSE_MENU | SHORTCUT_BACK | SHORTCUT_SAVE) {

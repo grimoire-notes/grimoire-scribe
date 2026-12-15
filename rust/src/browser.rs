@@ -37,6 +37,8 @@ use crate::prelude::*;
 
 // Hit ids.
 const B_BACK: i32 = 1;
+/// Files' keyboard's owner number for the keys (keyboard_focus_front)
+const KB_OWNER_FILES: u32 = 3;
 const B_ROW: i32 = 2;
 const B_MORE: i32 = 3;
 const B_PREV: i32 = 4;
@@ -3670,7 +3672,7 @@ impl Browser {
         let back = !home || selecting;
         let (head, acts) = gui_header(c, aw, self.title, back, &actions);
         if back {
-            hits_add(&mut self.hits, head.back, B_BACK, 0);
+            hits_add_as(&mut self.hits, head.back, B_BACK, 0, HitRole::Back);
         }
         for (r, id) in acts {
             hits_add(&mut self.hits, r, id, 0);
@@ -3747,7 +3749,8 @@ impl Browser {
             // (no "..." while selecting: a tap anywhere on the row selects it)
             if !covers && !selecting && self.has_card(i) {
                 let mr = Rect::new(r.x + r.w - u(130.0), r.y + u(14.0), u(110.0), r.h - u(28.0));
-                hits_add(&mut self.hits, mr, B_MORE, i as i32);
+                // (the row's own menu: the context key opens it, keynav.rs)
+                hits_add_as(&mut self.hits, mr, B_MORE, i as i32, HitRole::Menu);
             }
         }
         // pager
@@ -3759,12 +3762,9 @@ impl Browser {
         let nr = Rect::new(aw - m - u(220.0), pr.y, u(220.0), pr.h);
         ui_button(c, pr, IconKind::Prev, "", if self.screen > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, nr, IconKind::Next, "", if self.screen + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-        if self.screen > 0 {
-            hits_add(&mut self.hits, pr, B_PREV, 0);
-        }
-        if self.screen + 1 < pages {
-            hits_add(&mut self.hits, nr, B_NEXT, 0);
-        }
+        // (the rows' pager for the keys: Down past the last row turns the page, as L1 and R1 do)
+        let (prev, next) = (if self.screen > 0 { pr } else { RECT_EMPTY }, if self.screen + 1 < pages { nr } else { RECT_EMPTY });
+        hits_add_pager_at(&mut self.hits, prev, (B_PREV, 0), next, (B_NEXT, 0), self.list_area);
         // TRANSLATORS: between the Library's page buttons (1320 px at 44 px).
         let pl = cformat!(tr("Page %d of %d"), self.screen as i32 + 1, pages as i32);
         font_draw_centered(c, FontFace::Bold, ui_text_size(), Rect::new(pr.x + pr.w, pr.y, nr.x - pr.x - pr.w, pr.h), &pl, 0);
@@ -3795,6 +3795,41 @@ impl Browser {
             // centred).
             tr("Nothing here to use.")
         })
+    }
+
+    /// Files or a pick for the keys and a controller (keynav.rs, issue #526), over the surface `screen` and `sheet`
+    /// name: the card or the question when one is up (its Delete never where the ring starts: a question starts on
+    /// Cancel, a card's Cancel is its way back), else the rows (each row's "..." its menu, the context key's), the
+    /// header and the path bar's chips, a folder a place of its own; the rename keyboard's keys for a controller while
+    /// it is up (a keyboard's keys type there).
+    pub fn focus_front(&self, screen: ScreenId, sheet: u32, pad: bool) -> crate::keynav::FocusFront {
+        use crate::keynav::{focus_key, FocusFront, FrontKind};
+        if self.kb.open {
+            return if pad { keyboard_focus_front(&self.kb, screen, KB_OWNER_FILES) } else { FocusFront::of(FrontKind::Text) };
+        }
+        // (each folder a surface of its own, not kin to the others: a row's place in one is not a row of another)
+        let depth = match &self.at {
+            None => 0,
+            Some(p) if p.as_bytes().is_empty() => 1,
+            Some(p) => 2 + p.as_bytes().iter().filter(|&&b| b == b'/').count().min(13) as u32,
+        };
+        let sheet = sheet ^ (depth << 12);
+        if let Some(c) = &self.card {
+            let question = c.confirm || c.empty || c.ask != SelAsk::None;
+            let sub = if question { 0xfd } else if c.goto { 0xfe } else { 0xfc };
+            let mut f = FocusFront::menu(focus_key(screen, sheet, sub), "files.card", &c.hits, c.rect);
+            for id in [B_DELETE_YES, B_EMPTY_YES, B_SEL_YES, B_PURGE_YES] {
+                hits_mark_id(&mut f.hits, id, None, HitRole::Danger);
+            }
+            hits_mark_id(&mut f.hits, B_CARD_CANCEL, None, if question { HitRole::Primary } else { HitRole::Back });
+            return f;
+        }
+        let mut f = FocusFront::menu(focus_key(screen, sheet, 0), "files", &self.hits, RECT_EMPTY);
+        // (a folder's first row on screen is where the ring starts, not the header's buttons)
+        if let Some(i) = f.hits.h.iter().position(|h| h.id == B_ROW) {
+            hits_mark(&mut f.hits, i, HitRole::Primary);
+        }
+        f
     }
 
     /// The rename keyboard's area while it is up (where a hardware key's input goes, app_type_text), None otherwise.

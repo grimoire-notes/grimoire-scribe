@@ -390,8 +390,9 @@ pub fn musicbuild_draw(b: &mut MusicBuild, a: &mut App) -> Rect {
     ui_button(c, cancel, IconKind::None, tr("Cancel"), ButtonStyle::Plain);
     // TRANSLATORS: takes the layout built on the Custom music sheet (342 px at 34 px, under a check).
     ui_button(c, done, IconKind::Check, tr("Use layout"), ButtonStyle::Primary);
-    hits_add(&mut b.hits, cancel, B_CANCEL, 0);
-    hits_add(&mut b.hits, done, B_DONE, 0);
+    // (for the keys: Cancel is Back, and the ring starts on Use layout)
+    hits_add_as(&mut b.hits, cancel, B_CANCEL, 0, HitRole::Back);
+    hits_add_as(&mut b.hits, done, B_DONE, 0, HitRole::Primary);
     b.rect
 }
 
