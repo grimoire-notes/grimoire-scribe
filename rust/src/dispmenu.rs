@@ -195,7 +195,10 @@ fn draw_drow(m: &mut DispMenu, a: &mut App, kind: &DRowKind, outer: Rect) {
     match kind {
         DRowKind::Slider(id) => {
             draw_slider_row(m, a, *id, inner);
-            hits_add(&mut m.hits, inner, *id, 0);
+            // (Left and Right move it a step for the keys, keynav.rs)
+            let mut s = Slider::default();
+            slider_for(m, a, *id, inner, &mut s);
+            hits_add_slider(&mut m.hits, &s, *id, 0);
         }
         DRowKind::Check { id, label, on } => {
             // An on/off row of the same design as Settings' own (ui_row).
@@ -262,8 +265,8 @@ pub fn dispmenu_draw(m: &mut DispMenu, a: &mut App) -> Rect {
         DmPage::StatusBar => tr("Status bar"),
     };
     let page = crate::library::settings_page(&mut a.screen, aw, ah, title, true, false);
-    hits_add(&mut m.hits, page.back, D_BACK, 0);
-    hits_add(&mut m.hits, page.close, D_DONE, 0);
+    hits_add_as(&mut m.hits, page.back, D_BACK, 0, HitRole::Back);
+    hits_add_as(&mut m.hits, page.close, D_DONE, 0, HitRole::Back);
     let in_ = page.content;
     let gap = ui_px(16.0);
     let mut rows: Vec<DRowKind> = Vec::new();
