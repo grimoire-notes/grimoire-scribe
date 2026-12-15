@@ -11838,21 +11838,11 @@ pub fn library_modal_key(a: &mut App, code: i32) -> bool {
             act(a, &Hit { id: H_NEW_CREATE, ..Default::default() });
             true
         }
-        Modal::Store => {
+        // (Esc there is Back, as a controller's B and Esc with no shortcut are, library_back: the Store a page at a
+        // time, the package manager over All apps before the page under it, issue #526)
+        Modal::Store | Modal::About | Modal::Apps | Modal::Add | Modal::Sort => {
             if code == 1 {
-                crate::packagestore::store_back(a);
-            }
-            true
-        }
-        Modal::About => {
-            if code == 1 {
-                about_back(a);
-            }
-            true
-        }
-        Modal::Apps | Modal::Add | Modal::Sort => {
-            if code == 1 {
-                close_modal(a);
+                library_back(a);
             }
             true
         }

@@ -1017,7 +1017,6 @@ fn pad_sample(a: &mut App, ev: &InEvent, first: bool) {
     }
 }
 
-/// Pen feel's own button and Close menu: Back
 /// Pen feel for the keys and a controller (keynav.rs, issue #526): Back and the X, Reset, the tool tabs (the one shown
 /// Current), the sliders, which Left and Right move a step at a time as a drag does (their values as they are now),
 /// the eraser's three choices (the one in use Current) and the sliders' page arrows. The test pad is the pen's alone;
@@ -1060,6 +1059,7 @@ pub fn pensettings_focus_front(a: &App, _pad: bool) -> crate::keynav::FocusFront
     FocusFront::menu(focus_key(ScreenId::Penset, 0, 0), "penset", &hits, RECT_EMPTY)
 }
 
+/// Pen feel's own button and Close menu: Back
 /// A controller's Pen feel button (the editor's opened it) or Close menu: Back, while nothing is held.
 // A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page (the Highlighter's
 // shows its tip in use; tool:shader, bound by name, the Shader's, 2.4, #400); Esc (back) as Back. Ctrl+S writes the
