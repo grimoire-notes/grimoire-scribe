@@ -691,15 +691,23 @@ fn draw_sizes(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
 fn draw_history(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
     let st = |on: bool| if on { ButtonStyle::Plain } else { ButtonStyle::Disabled };
     let (u, r, n) = (!p.undo.is_empty(), !p.redo.is_empty(), p.grid.count() > 0);
-    button(p, c, rs[0], IconKind::Undo, "", st(u), H_UNDO, 0);
-    button(p, c, rs[1], IconKind::Redo, "", st(r), H_REDO, 0);
-    button(p, c, rs[2], IconKind::Broom, "", st(n), H_CLEAR, 0);
+    // (a greyed one keeps its hit, which does nothing: the keys' ring passes it by)
+    for (k, (icon, on, id)) in [(IconKind::Undo, u, H_UNDO), (IconKind::Redo, r, H_REDO), (IconKind::Broom, n, H_CLEAR)].into_iter().enumerate() {
+        button(p, c, rs[k], icon, "", st(on), id, 0);
+        if !on {
+            hits_mark_last(&mut p.hits, HitRole::Disabled);
+        }
+    }
 }
 
 fn draw_tools(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
     for (k, r) in rs.iter().enumerate() {
         let t = TOOLS[k];
         button(p, c, *r, IconKind::None, tool_label(t), if p.tool == t { ButtonStyle::Selected } else { ButtonStyle::Plain }, H_TOOL, k as i32);
+        // (the keys' ring starts on the tool in use)
+        if p.tool == t {
+            hits_mark_last(&mut p.hits, HitRole::Current);
+        }
     }
 }
 
@@ -721,6 +729,7 @@ fn draw_outputs(p: &mut PixelEd, c: &mut Canvas, close: Rect, save: Rect, place:
     // TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
     // the editor (the piece is kept, as a draft, for its next opening).
     button(p, c, close, IconKind::None, c_("pixel", "Close"), ButtonStyle::Plain, H_CLOSE, 0);
+    hits_mark_last(&mut p.hits, HitRole::Back);
     // TRANSLATORS: the pixel editor's: saves the piece into the sticker library (the Stickers sheet), as "Pixel art 1".
     button(p, c, save, IconKind::None, c_("pixel", "Save sticker"), ButtonStyle::Plain, H_SAVE, 0);
     // TRANSLATORS: the pixel editor's: puts the piece on the open page, in the middle of the view, selected.
@@ -760,15 +769,20 @@ fn draw_card(p: &mut PixelEd, c: &mut Canvas) {
                     let on = if d < 0 { v > PIX_MIN } else { v < PIX_MAX };
                     let lab = if d < 0 { format!("{d}") } else { format!("+{d}") };
                     button(p, c, r, IconKind::None, &lab, if on { ButtonStyle::Plain } else { ButtonStyle::Disabled }, if on { H_STEP } else { 0 }, k as i32 * 4 + j as i32);
+                    if !on {
+                        hits_mark_last(&mut p.hits, HitRole::Disabled);
+                    }
                 }
                 font_draw_centered(c, FontFace::Bold, ui_title_size(), rs[2], &v.to_string(), 0);
             }
             let by = in_.y + 2 * (bh + gap);
             let rs = row(Rect { x: in_.x, y: by, w: in_.w, h: bh }, 2, gap);
             button(p, c, rs[0], IconKind::None, tr("Cancel"), ButtonStyle::Plain, H_CARD_CANCEL, 0);
+            hits_mark_last(&mut p.hits, HitRole::Back);
             // TRANSLATORS: the Custom grid size card's button that makes the grid the size chosen (about 400 px at
             // 44 px); also the button of the question asked first when cells would be cropped away.
             button(p, c, rs[1], IconKind::None, c_("pixel", "Resize"), ButtonStyle::Primary, H_CARD_OK, 0);
+            hits_mark_last(&mut p.hits, HitRole::Primary);
         }
         Card::Lose(_, _) => {
             // TRANSLATORS: the question before a smaller grid size crops painted cells away (up to three lines of about
@@ -785,7 +799,9 @@ fn draw_card(p: &mut PixelEd, c: &mut Canvas) {
             font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect { x: in_.x, y: in_.y, w: in_.w, h: n * line }, text, 3, line, true, 0);
             let rs = row(Rect { x: in_.x, y: in_.y + in_.h - bh, w: in_.w, h: bh }, 2, gap);
             button(p, c, rs[0], IconKind::None, tr("Cancel"), ButtonStyle::Plain, H_CARD_CANCEL, 0);
+            hits_mark_last(&mut p.hits, HitRole::Back);
             button(p, c, rs[1], IconKind::None, c_("pixel", "Resize"), ButtonStyle::Primary, H_CARD_OK, 0);
+            hits_mark_last(&mut p.hits, HitRole::Primary);
         }
     }
 }
@@ -1130,6 +1146,17 @@ pub fn pixel_pen_ago(p: &mut PixelEd, ms: u32) {
 fn find_hit(p: &PixelEd, x: f32, y: f32) -> Option<&Hit> {
     let card = p.card != Card::None;
     hits_find(&p.hits, x, y).filter(|h| !card || h.id == H_STEP || h.id == H_CARD_OK || h.id == H_CARD_CANCEL)
+}
+
+/// Its controls for the keys (keynav.rs; the grid is the pen's): the controls and where they are, or with a card up
+/// the card's alone, and whether it is the card's.
+pub fn pixel_focus_hits(p: &PixelEd) -> (HitList, Rect, bool) {
+    let mut l = p.hits.clone();
+    if p.card == Card::None {
+        return (l, p.rect, false);
+    }
+    hits_retain(&mut l, |h| matches!(h.id, H_STEP | H_CARD_OK | H_CARD_CANCEL | 0) && rect_overlaps(h.r, p.card_rect));
+    (l, p.card_rect, true)
 }
 
 // A tap let go: what it tapped, done.
