@@ -22,6 +22,7 @@ import text
 
 MAGIC = b"GRMHWR\x00\x01"
 LEXICON_WORDS = 20000
+SOURCE_NAMES = (("fonts", "synthetic ink"), ("uji", "UJI Pen Characters (v2)"), ("unipen", "UNIPEN Train-R01/V07"))
 
 
 def tensors_of(state, cfg):
@@ -139,6 +140,34 @@ def best_path(logp, alphabet):
     return "".join(out)
 
 
+def trained_on(data, run):
+    """The sources a run and the runs it started from (--init) trained on, as SOURCE_NAMES names;
+    None when a run on the way has no args.json (a1 and a2 came before train.py wrote one)."""
+    import data as D
+    found, seen = set(), set()
+    while run and run not in seen:
+        seen.add(run)
+        path = os.path.join(data, "runs", run, "args.json")
+        if not os.path.exists(path):
+            return None
+        rec = json.load(open(path))
+        for mix in (rec["mix"], D.parse_mix(rec["args"]["mix"])):
+            found |= {k for k, v in mix.items() if v > 0}
+        run = rec["args"].get("init")
+        if not run and rec.get("resumed"):                  # a resume keeps the first command line
+            words = rec.get("command", "").replace("--init=", "--init ").split()
+            run = words[words.index("--init") + 1] if "--init" in words[:-1] else None
+    return [name for key, name in SOURCE_NAMES if key in found]
+
+
+def description_of(sources):
+    said = "Reads handwritten English for Find."
+    if sources:
+        said += " Trained on %s." % (sources[0] if len(sources) == 1 else
+                                     "%s and %s" % (", ".join(sources[:-1]), sources[-1]))
+    return said
+
+
 def package_yaml(folder, pid, version, name, description):
     blob = open(os.path.join(folder, "model.bin"), "rb").read()
     with open(os.path.join(folder, "package.yaml"), "w") as f:
@@ -174,8 +203,7 @@ def export(a):
           % (worst, same, len(items)))
     if worst > limit or (a.dtype == "f32" and same != len(items)):
         raise SystemExit("the exported model does not match the trained one")
-    package_yaml(a.out, a.id, a.version, "Handwriting (English)",
-                 "Reads handwritten English for Find. Trained on synthetic ink.")
+    package_yaml(a.out, a.id, a.version, "Handwriting (English)", description_of(trained_on(a.data, a.run)))
     print("%s: %d bytes" % (path, os.path.getsize(path)))
 
 
