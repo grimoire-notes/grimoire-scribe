@@ -81,7 +81,8 @@ key 314 0 1
 wait 80
 expect editor.page is 1
 expect editor.pages is 2
-key 315 0 1
+# (Select is the previous page; Start opens the toolbar since issue #526, keynav_6_page_toolbar)
+key 547 0 1
 wait 80
 expect editor.page is 2
 expect editor.pages is 2
@@ -92,8 +93,8 @@ expect editor.page is 1
 key 547 0 1
 wait 80
 expect editor.page is 2
-# The controller's next page (Start) at the end adds one too.
-key 315 0 1
+# The controller's next page (the d-pad's Right) at the end adds one too.
+key 547 0 1
 wait 120
 expect editor.pages is 3
 expect editor.page is 3

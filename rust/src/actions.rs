@@ -101,6 +101,8 @@ pub const SHORTCUT_SPRAY_PATTERN: i32 = 122;
 pub const SHORTCUT_GRAY_INK: i32 = 123;
 /// A new text note in the Library, as Files' plus button makes one (issue #405).
 pub const SHORTCUT_NEW_NOTE: i32 = 124;
+/// On a page, the toolbar takes the focus for moving with the keys, or gives it back (keynav.rs, issue #526).
+pub const SHORTCUT_MENUS: i32 = 127;
 
 pub const SRC_KEY: u8 = 1;
 pub const SRC_PAD: u8 = 2;
@@ -395,7 +397,7 @@ static K_INDEX: [LearnRow; 7] = [
     lr(None, [SHORTCUT_LINK_AREAS, 0], IconKind::Eye),
 ];
 
-static K_MENUS: [LearnRow; 11] = [
+static K_MENUS: [LearnRow; 12] = [
     lr(None, [SHORTCUT_TOOL_PICKER, 0], IconKind::Grid),
     lr(None, [SHORTCUT_PAPER, 0], IconKind::Paper),
     lr(None, [SHORTCUT_DISPLAY, 0], IconKind::Brightness),
@@ -407,6 +409,8 @@ static K_MENUS: [LearnRow; 11] = [
     lr(None, [SHORTCUT_STATUS_CORNER, 0], IconKind::Clock),
     lr(None, [SHORTCUT_PIXEL, 0], IconKind::Grid),
     lr(None, [SHORTCUT_STICKERS, 0], IconKind::Image),
+    // (last, so the rows before keep their places: issue #526's toolbar focus)
+    lr(None, [SHORTCUT_MENUS, 0], IconKind::Expand),
 ];
 
 static K_SCREEN: [LearnRow; 10] = [
@@ -529,7 +533,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 98] = [
+pub static K_ACTIONS: [(&str, i32); 99] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -625,6 +629,7 @@ pub static K_ACTIONS: [(&str, i32); 98] = [
     ("spray-pattern", SHORTCUT_SPRAY_PATTERN),
     ("gray-ink", SHORTCUT_GRAY_INK),
     ("new-note", SHORTCUT_NEW_NOTE),
+    ("menus", SHORTCUT_MENUS),
 ];
 
 /// The tools offered, by their action names: TOOL_PICKER's and the Shader's, the Highlighter's tip (2.4, #400:
@@ -644,7 +649,7 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER + 1] = [
     ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 109] = [
+static ACTIONS: [ActionInfo; 110] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -931,6 +936,16 @@ static ACTIONS: [ActionInfo; 109] = [
         n_("Pen feel"),
         GROUP_MENUS,
         IconKind::Tune,
+        ActionKind::Menu,
+    ),
+    nm(
+        SHORTCUT_MENUS,
+        "menus",
+        // TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: the toolbar takes the focus, so the
+        // arrow keys move over its buttons (Tab, or a controller's Start, by default); again, the page has it back.
+        n_("Open the toolbar"),
+        GROUP_MENUS,
+        IconKind::Expand,
         ActionKind::Menu,
     ),
     nm(

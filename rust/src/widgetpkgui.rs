@@ -1348,7 +1348,7 @@ pub fn packages_ui_draw(a: &mut App) {
         PkgView::Settings => tr(a.pkg.kind.settings_title()),
     };
     let App { screen: c, pkg: ui, .. } = a;
-    ui.hits.h.clear();
+    hits_clear(&mut ui.hits);
     let page = crate::library::settings_page(c, a.w, a.h, title, true, false);
     hits_add(&mut ui.hits, page.back, H_BACK, 0);
     hits_add(&mut ui.hits, page.close, H_CLOSE, 0);

@@ -470,7 +470,7 @@ pub fn textnote_free(a: &mut App) {
 }
 
 pub fn textnote_enter(a: &mut App) {
-    if !app_shortcuts_on(a) && !st(a).keys_forced {
+    if !app_keys_read(a) && !st(a).keys_forced {
         // (the paired keyboard is read while a note is open, Shortcuts on or off: given back on leaving)
         input_shortcuts_enable(true);
         st(a).keys_forced = true;
@@ -492,7 +492,7 @@ pub fn textnote_leave(a: &mut App) {
         qlog!("text note: an empty new note was removed");
     }
     if std::mem::take(&mut s.keys_forced) {
-        let on = app_shortcuts_on(a);
+        let on = app_keys_read(a);
         input_shortcuts_enable(on);
     }
     let s = st(a);
@@ -505,6 +505,12 @@ pub fn textnote_leave(a: &mut App) {
 }
 
 /// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.
+/// A text note for the keys (keynav.rs): a keyboard's keys type (Text); a controller's do nothing yet (issue #526,
+/// K1).
+pub fn textnote_focus_front(_a: &App, pad: bool) -> crate::keynav::FocusFront {
+    crate::keynav::FocusFront::of(if pad { crate::keynav::FrontKind::Off } else { crate::keynav::FrontKind::Text })
+}
+
 pub fn textnote_keyboard_area(a: &App) -> Option<Rect> {
     a.tn.as_deref().filter(|s| s.open && s.kb.open).map(|s| s.kb.area)
 }

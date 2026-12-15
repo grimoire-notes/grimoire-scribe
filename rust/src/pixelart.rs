@@ -988,7 +988,7 @@ fn grid_up(p: &mut PixelEd, a: &mut App) -> PxResult {
     if rs.len() != 3 {
         return PxResult::None;
     }
-    p.hits.h.retain(|h| h.id != H_UNDO && h.id != H_REDO && h.id != H_CLEAR);
+    hits_retain(&mut p.hits, |h| h.id != H_UNDO && h.id != H_REDO && h.id != H_CLEAR);
     draw_history(p, &mut a.screen, &rs);
     PxResult::Ui(rs.iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r)))
 }

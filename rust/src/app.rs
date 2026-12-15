@@ -190,6 +190,8 @@ pub struct App {
     /// The question on the screen that asks before something is deleted (app_ask), and how far its frame is:
     /// drawn, or on the panel since when. A contact answers it only once it has been shown (app_asked_seen).
     pub asked: Asked,
+    /// Keyboard and controller navigation (keynav.rs): the focus ring, its surface's memory, a held key's repeat.
+    pub keynav: crate::keynav::KeyNav,
 }
 
 /// A question that asks before something is deleted (`Delete "name"?`, Files' and the Library's) must be seen
@@ -747,7 +749,7 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     if std::fs::metadata(&switch).is_ok() {
         input_touch_trace(Some(&cformat!("%s/touch-trace.txt", &store_root())));
     }
-    input_shortcuts_enable(app_shortcuts_on(a));
+    input_shortcuts_enable(app_keys_read(a));
     // The Bluetooth helper (bluetooth.h): the launcher says where its script is; in the simulator a
     // test may stand a helper in. It starts a moment after the first frame, if it is wanted.
     #[cfg(feature = "sim")]
@@ -976,6 +978,18 @@ pub fn app_shortcuts_on(a: &App) -> bool {
     a.settings.shortcuts_enabled
 }
 
+/// Whether keyboards and controllers are read (input_shortcuts_enable): on the Kindle only while the shortcuts are on
+/// (the device scan costs power there); elsewhere always, so moving with the keys (keynav.rs) works with the shortcuts
+/// off, which then turn the bindings off and nothing more.
+pub fn app_keys_read(a: &App) -> bool {
+    keys_read_rule(a.settings.shortcuts_enabled, cfg!(feature = "kindle"))
+}
+
+/// app_keys_read's rule.
+pub fn keys_read_rule(shortcuts_on: bool, kindle: bool) -> bool {
+    shortcuts_on || !kindle
+}
+
 /// The shortcuts a key or button of ev's device uses: the device's own (its profile, while on), else the
 /// default (shortcuts.ini and controller.ini). gestures.ini, the pen's button and finger shapes are not per
 /// device.
@@ -1046,7 +1060,7 @@ pub const APP_LEAVE_ACTIONS: [i32; 2] = [SHORTCUT_BACK, SHORTCUT_HOME];
 /// Shared keyboard/controller/Live view dispatch. Callers own enablement, wake gating and
 /// press/release identity; the editor owns modal/stroke guards. Status actions work on every screen.
 /// While an app is open only the shortcuts that leave it act (APP_LEAVE_ACTIONS).
-fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
+pub(crate) fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
     if crate::apphost::apphost_open(a) {
         if !APP_LEAVE_ACTIONS.contains(&action) {
             return false;
@@ -1069,6 +1083,10 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
     if action == SHORTCUT_STATUS_CORNER {
         status_corner_shortcut(a);
         return true;
+    }
+    if a.scr == ScreenId::Calib {
+        // (Back leaves calibration as its Cancel does, the old calibration kept: Esc, a controller's B; issue #526)
+        return action == SHORTCUT_BACK && crate::calibrate::calibrate_back(a);
     }
     if a.scr == ScreenId::Penset {
         pensettings_shortcut(a, action);
@@ -1121,6 +1139,11 @@ fn live_keys_tick(a: &mut App) {
         editor_hold_eraser(a, a.hold_code != 0 || !a.live_holds.is_empty());
     }
     live_block(false);
+}
+
+/// The back action, as a key bound to `back` does it (keynav.rs: Esc with nothing bound to it, a controller's B).
+pub(crate) fn app_back_action(a: &mut App, src: ActionSrc) -> bool {
+    app_shortcut_action(a, SHORTCUT_BACK, src)
 }
 
 /// A key that, with the shortcuts on, is bound in the open app's place to one of the shortcuts that leave an app
@@ -1188,6 +1211,12 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             }
             return;
         }
+        // Moving with the keys (keynav.rs): the arrows, Tab, Enter, Esc and a controller's d-pad, A and B over the
+        // menu, sheet or dialog in front, and the way into the notebook's toolbar; the rest goes on.
+        if !a.asleep && crate::keynav::keynav_key(a, ev) {
+            note_input(a);
+            return;
+        }
         // A Library dialog with keys of its own (Exit Grimoire?, New notebook's Enter) takes them before any shortcut.
         if !a.asleep && !ev.gamepad && crate::library::library_modal_key(a, ev.value) {
             note_input(a);
@@ -1232,6 +1261,8 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             a.hold_code = 0;
             editor_hold_eraser(a, !a.live_holds.is_empty());
         }
+        // (a held move key stops repeating)
+        crate::keynav::keynav_key_up(a, ev);
         // (a text note's held key repeats until its release)
         if a.scr == ScreenId::Text {
             crate::textnote::textnote_key_up(a, ev);
@@ -1243,6 +1274,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         return;
     }
     if ev.type_ == InType::HidAttach || ev.type_ == InType::HidDetach {
+        if ev.type_ == InType::HidDetach {
+            crate::keynav::keynav_stop(a);
+        }
         if ev.type_ == InType::HidDetach && a.hold_code != 0 {
             // (whichever went, its release cannot come)
             a.hold_code = 0;
@@ -1314,6 +1348,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
     if ev.type_ == InType::Sleep {
         a.power_pressed_at = 0;
         a.power_answered = true;
+        crate::keynav::keynav_sleep(a);
         app_sleep(a);
         return;
     }
@@ -1369,6 +1404,11 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             || ev.type_ == InType::Gesture)
     {
         note_input(a);
+    }
+    // A finger or the pen (not a tap of keynav's own) hides the focus ring and leaves the toolbar's focus; the control
+    // touched is where the ring starts next.
+    if !a.asleep && (app_pointer_phase(ev) == 0 || ev.type_ == InType::PinchBegin || ev.type_ == InType::Gesture) {
+        crate::keynav::keynav_pointer(a, ev);
     }
     // A finger tap in the clock and battery's corner of the notebook page, on no control, turns it on or
     // off; the screen sees the touch as it always does.
@@ -2744,6 +2784,9 @@ fn app_tick_screens(a: &mut App, now: u32) {
         a.pending_rotation = -1;
     }
     (ops(a.scr).tick)(a, now);
+    if !a.asleep {
+        crate::keynav::keynav_tick(a, now);
+    }
     live_tick(a, now);
     status_tick(a, now);
     if a.toast_visible && now.wrapping_sub(a.toast_until) as i32 >= 0 {
@@ -2802,6 +2845,19 @@ fn invalidate_in(a: &mut App, r: Rect, m: RefreshMode) {
     a.changes = a.changes.wrapping_add(1);
 }
 
+/// A part of the screen sent with the next present and nothing more: no change counted (keynav.rs: where the focus
+/// ring moved under an overlay, it goes with the screen's present).
+pub(crate) fn app_dirty_join(a: &mut App, r: Rect, m: RefreshMode) {
+    let r = rect_intersect(r, Rect::new(0, 0, a.w, a.h));
+    if rect_is_empty(r) {
+        return;
+    }
+    if rect_is_empty(a.dirty) || m.strength() > a.dirty_mode.strength() {
+        a.dirty_mode = m;
+    }
+    a.dirty = rect_union(a.dirty, r);
+}
+
 pub fn app_invalidate_all(a: &mut App, m: RefreshMode) {
     app_invalidate(a, Rect { x: 0, y: 0, w: a.w, h: a.h ,
         }, m,
@@ -2828,6 +2884,8 @@ fn app_flush_in(a: &mut App) {
         app_invalidate(a, healed, RefreshMode::Ui);
     }
     live_chip_sync(a);
+    // The focus ring's own presents where it moved or went, before the screen's (keynav.rs).
+    crate::keynav::keynav_flush_own(a);
     if rect_is_empty(a.dirty) && rect_is_empty(with(|s| s.self_dirty)) {
         live_presented(a.live_processed, a.live_processed_ms);
         status_flush(a); // (the clock and battery corner alone: its own small refresh, if one is due)
@@ -2889,6 +2947,14 @@ fn app_flush_in(a: &mut App) {
     if link_covered && m.strength() < RefreshMode::Ui.strength() {
         m = RefreshMode::Ui;
     }
+    // The focus ring over what this present carries of it, after Live view's copy (never streamed), under the chip,
+    // the notice and the toast; its pixels are put back after the present (keynav.rs).
+    let ringed = {
+        let mut d = a.dirty;
+        let covered = crate::keynav::keynav_cover(a, &mut d);
+        a.dirty = d;
+        covered
+    };
     // The chip over what it covers, put back after the present, as the toast is.
     let chip = a.chip_at;
     let mut chipped = !rect_is_empty(chip) && rect_overlaps(a.dirty, chip);
@@ -2946,6 +3012,9 @@ fn app_flush_in(a: &mut App) {
         canvas_blit(&mut a.screen, &a.chip_under, Rect { x: 0, y: 0, w: chip.w, h: chip.h ,
             }, chip.x, chip.y,
         );
+    }
+    if ringed {
+        crate::keynav::keynav_uncover(a);
     }
     if link_covered {
         crate::linkui::linkui_uncover(a);
@@ -3244,6 +3313,12 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     if key == "quick" || key.starts_with("quick.") {
         return crate::quick::quick_probe(a, key, out, cap);
     }
+    if key == "focus" || key.starts_with("focus.") {
+        let mut v = String::new();
+        crate::keynav::keynav_probe(a, key, &mut v);
+        crate::util::strlcpy_q(out, &v, cap);
+        return 0;
+    }
     if let Some(k) = key.strip_prefix("linkui.") {
         return crate::linkui::linkui_probe(a, k, out, cap);
     }
@@ -3325,7 +3400,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     // Settings, under their settings.ini names.
     let st = &a.settings;
-    let nums: [(&str, i32); 41] = [
+    let nums: [(&str, i32); 42] = [
         ("settings.invert", st.invert as i32),
         ("settings.mirror_pdf", st.mirror_pdf as i32),
         ("settings.follow_rotation", st.follow_rotation as i32),
@@ -3358,6 +3433,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         ("settings.gestures", st.gestures as i32),
         ("settings.landscape_fit", st.landscape_fit as i32),
         ("settings.gesture_new_page", st.gesture_new_page as i32),
+        ("settings.key_nav", st.key_nav as i32),
         ("settings.hints", st.hints),
         ("settings.link_areas", st.link_areas as i32),
         ("settings.symmetry", st.symmetry),
@@ -3718,6 +3794,16 @@ pub fn app_probe_tool(t: ToolKind) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keyboards and controllers are read on the Kindle only while the shortcuts are on (its device scan costs
+    /// power); every other build reads them always, so moving with the keys needs no shortcuts (issue #526).
+    #[test]
+    fn keys_are_read_off_the_kindle_with_the_shortcuts_off() {
+        assert!(!keys_read_rule(false, true));
+        assert!(keys_read_rule(true, true));
+        assert!(keys_read_rule(false, false));
+        assert!(keys_read_rule(true, false));
+    }
 
     #[test]
     fn probe_music_writes_as_snprintf_would() {
@@ -4365,7 +4451,7 @@ pub fn app_toggle_shortcuts(a: &mut App) {
     }
     a.settings.shortcuts_enabled = !a.settings.shortcuts_enabled;
     settings_save(&a.settings);
-    input_shortcuts_enable(a.settings.shortcuts_enabled);
+    input_shortcuts_enable(app_keys_read(a));
     if !a.settings.shortcuts_enabled {
         bt_stop();
     } else if a.settings.controller && bt_present() {

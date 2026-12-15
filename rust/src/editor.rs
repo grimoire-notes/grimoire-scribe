@@ -1518,8 +1518,8 @@ fn draw_panel(a: &mut App) {
         }, 0,
     );
     ui_icon(c, IconKind::Collapse, col, 0);
-    hits_add(&mut s.hits, grip, P_GRIP, 0);
-    hits_add(&mut s.hits, rect_inflate(col, ui_px(10.0)), P_COLLAPSE, 0);
+    hits_add_as(&mut s.hits, grip, P_GRIP, 0, HitRole::Skip);
+    hits_add_as(&mut s.hits, rect_inflate(col, ui_px(10.0)), P_COLLAPSE, 0, HitRole::Back);
     s.panel_cells.extend([grip, rect_inflate(col, ui_px(10.0))]);
     let mut y = p.y + head_h();
     canvas_hline(c, p.x + ui_px(6.0), p.x + p.w - ui_px(6.0), y - ui_px(4.0), ui_px(3.0), 0,
@@ -1558,7 +1558,7 @@ fn draw_panel(a: &mut App) {
             1.0,
         );
     }
-    hits_add(&mut s.hits, rt, P_TOOLPICK, 0);
+    hits_add_as(&mut s.hits, rt, P_TOOLPICK, 0, if dt_sel || selecting { HitRole::Current } else { HitRole::Button });
     s.panel_cells.push(rt);
     y += btn_h() + gap();
     for i in 0..clampi(st.npins, 0, PANEL_PINS_MAX as i32) {
@@ -1566,7 +1566,7 @@ fn draw_panel(a: &mut App) {
         };
         let t = st.pins[i as usize];
         draw_pen_button(c, st, s, rp, t);
-        hits_add(&mut s.hits, rp, P_TOOL, t.0);
+        hits_add_as(&mut s.hits, rp, P_TOOL, t.0, if !selecting && st.current_tool == t && !saved_pin_in_use(st) { HitRole::Current } else { HitRole::Button });
         s.panel_cells.push(rp);
         y += btn_h() + gap();
     }
@@ -1580,14 +1580,14 @@ fn draw_panel(a: &mut App) {
         if in_use && st.saved[k].white {
             s.white_mark = true;
         }
-        hits_add(&mut s.hits, rp, P_SAVED, id);
+        hits_add_as(&mut s.hits, rp, P_SAVED, id, if in_use { HitRole::Current } else { HitRole::Button });
         s.panel_cells.push(rp);
         y += btn_h() + gap();
     }
     let re = Rect { x, y, w, h: btn_h() ,
     };
     ui_button(c, re, IconKind::Eraser, "", if selecting { ButtonStyle::Plain } else { tool_style(st, TOOL_ERASER) });
-    hits_add(&mut s.hits, re, P_TOOL, TOOL_ERASER.0);
+    hits_add_as(&mut s.hits, re, P_TOOL, TOOL_ERASER.0, if !selecting && st.current_tool == TOOL_ERASER { HitRole::Current } else { HitRole::Button });
     s.panel_cells.push(re);
     y += btn_h() + gap();
     let shapes = Rect { x, y, w, h:btn_h() };
@@ -12533,6 +12533,45 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
     [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
 }
 
+/// Whether anything is over the page or the toolbar (a sheet, a popup, a keyboard, a link being made): the keys have
+/// no toolbar then (keynav.rs; issue #526's K2 gives these their own fronts).
+fn editor_overlay_open(s: &EditorState) -> bool {
+    sheet_open(s)
+        || s.add_kb.open
+        || s.sp_kb.open
+        || s.map_kb.open
+        || s.lm.kb.open
+        || s.lm.state != LmState::Off
+        || s.lt.open
+        || s.card.kb.open
+}
+
+/// The notebook for the keys (keynav.rs): Settings over it is the Library's front; the toolbar while it has the focus
+/// (the `menus` action, Tab or Start), the bare page otherwise (whose only key of the engine's is the way into the
+/// toolbar); anything over the page has no front yet.
+pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
+    use crate::keynav::{focus_key, FocusFront, FrontKind, TOOLBAR_SHEET};
+    if crate::library::library_settings_active(a) {
+        return crate::library::library_focus_front(a, pad);
+    }
+    let Some(s) = a.ed.as_deref().filter(|s| s.open) else { return FocusFront::of(FrontKind::Off) };
+    if editor_overlay_open(s) {
+        return FocusFront::of(FrontKind::Off);
+    }
+    if crate::keynav::keynav_toolbar_on(a) {
+        return FocusFront::menu(focus_key(ScreenId::Editor, TOOLBAR_SHEET, s.collapsed as u32), "editor.toolbar", &s.hits, RECT_EMPTY);
+    }
+    FocusFront::of(FrontKind::Page)
+}
+
+/// The toolbar about to take the focus: its hits as the panel shows them (a stroke just ended: Undo and Clear may
+/// have come since the last settle).
+pub fn editor_toolbar_ready(a: &mut App) {
+    if a.ed.as_deref().is_some_and(|s| s.open && s.panel_stale) {
+        settle_now(a);
+    }
+}
+
 /// Where a key pressed on the notebook acts (actions.rs app_place): its Graph, its Pages view, else the page.
 pub fn editor_place(a: &App) -> u8 {
     match a.ed.as_deref() {
@@ -12581,6 +12620,13 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     };
     if !s.open || asleep || action == 0 {
         return false;
+    }
+    // The toolbar's focus for the keys (keynav.rs), on or off again; nothing over the page then.
+    if action == SHORTCUT_MENUS {
+        if editor_overlay_open(s) || editor_busy(a) {
+            return false;
+        }
+        return crate::keynav::keynav_menus_action(a);
     }
     // Save sticker's naming keyboard (2.4): Close menu, Back and Go back are its Cancel (no sticker made); nothing
     // else acts while it is up, over the selection or the pixel editor.
