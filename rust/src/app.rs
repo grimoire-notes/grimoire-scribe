@@ -2973,6 +2973,7 @@ fn app_flush_in(a: &mut App) {
     crate::keynav::keynav_flush_own(a);
     if rect_is_empty(a.dirty) && rect_is_empty(with(|s| s.self_dirty)) {
         live_presented(a.live_processed, a.live_processed_ms);
+        crate::keynav::keynav_live(a); // (Live view's ring layer follows the ring's own presents)
         status_flush(a); // (the clock and battery corner alone: its own small refresh, if one is due)
         notice_flush(a); // (the staying notice alone, the same way)
         return;
@@ -3016,11 +3017,24 @@ fn app_flush_in(a: &mut App) {
     if secret {
         live_set_private(true);
     }
+    // (the focus ring too is drawn after this copy and is never in the frame: Live view has it as a layer, keynav_live)
     live_push_screen(a, a.dirty); // (before the toast, the chip and the corner: none is streamed)
     live_presented(a.live_processed, a.live_processed_ms);
     if !secret {
         live_set_private(false);
     }
+    // The focus ring's layer (its box and look: each viewer draws it), told after the password keyboard's decision:
+    // never told while one comes up (keynav.rs keynav_live).
+    crate::keynav::keynav_live(a);
+    // The shared bar's layer kept in step with the screen (status.rs), before the overlays below are drawn into it: a
+    // ring, the chip or a link sheet over the bar is never copied into the bar's layer (a ring there would stay in it
+    // after its own presents, which tell no layer but the ring's, moved it away: issue #545).
+    let corner = {
+        let mut dirty = a.dirty;
+        let c = status_cover(a, &mut dirty);
+        a.dirty = dirty;
+        c
+    };
     // Link to Napture's sheet, overlaid like the quick panel but after Live view's copy: nothing of it is streamed (the
     // pairing card's code above all). Its pixels are put back after the present.
     let link_covered = {
@@ -3032,8 +3046,9 @@ fn app_flush_in(a: &mut App) {
     if link_covered && m.strength() < RefreshMode::Ui.strength() {
         m = RefreshMode::Ui;
     }
-    // The focus ring over what this present carries of it, after Live view's copy (never streamed), under the chip,
-    // the notice and the toast; its pixels are put back after the present (keynav.rs).
+    // The focus ring over what this present carries of it, after Live view's copy (never in the frame: Live view has it
+    // as a layer, keynav_live above), under the chip, the notice and the toast; its pixels are put back after the
+    // present (keynav.rs).
     let ringed = {
         let mut d = a.dirty;
         let covered = crate::keynav::keynav_cover(a, &mut d);
@@ -3054,11 +3069,6 @@ fn app_flush_in(a: &mut App) {
             );
         }
     }
-    // The corner's clock over what it covers, put back after the present like the others (the
-    // toast goes over it).
-    let mut dirty = a.dirty;
-    let corner = status_cover(a, &mut dirty);
-    a.dirty = dirty;
     let noticed = notice_ride(a); // (the staying notice, never with the toast)
     let reached = a.toast_visible && rect_overlaps(a.dirty, a.toast_rect);
     let mut overlay = reached;
@@ -3673,8 +3683,14 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         csnprintf!(out, cap, "%d", live_viewers());
     } else if key == "live.pairing" {
         csnprintf!(out, cap, "%d", if share_live_card_up(a) { 1 } else { 0 });
-    } else if key == "live.panel" || key == "live.toast" {
-        let (r, _) = live_layer_now(if key == "live.panel" { LIVE_LAYER_PANEL } else { LIVE_LAYER_TOAST });
+    } else if key == "live.panel" || key == "live.toast" || key == "live.ring" {
+        // (each layer's rect as the frame holds it: "x y w h", or nothing while it is not on the screen)
+        let i = match key {
+            "live.panel" => LIVE_LAYER_PANEL,
+            "live.toast" => LIVE_LAYER_TOAST,
+            _ => LIVE_LAYER_RING,
+        };
+        let (r, _) = live_layer_now(i);
         if rect_is_empty(r) {
             csnprintf!(out, cap, "%s", "");
         } else {

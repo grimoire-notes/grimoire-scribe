@@ -46,8 +46,11 @@
   refuses what another site's page asks of it, changes nothing on a link, sends the browser security headers with
   every answer, drops requests and downloads that come or go too slowly, and spools a download only when the
   storage has room for it.
-- Live view pauses while a password is typed on the Kindle (the Wi-Fi password keyboard): the browser shows "Paused
-  while a password is typed on the Kindle" and gets nothing of the screen until the keyboard closes (#422).
+- Live view pauses while a password is typed on the Kindle (the Wi-Fi password keyboard, in the Library's Settings or
+  in Settings over a notebook): the browser shows "Paused while a password is typed on the Kindle" and gets nothing of
+  the screen until the keyboard closes (#422).
+- Live view shows the focus ring of the keys and a controller (#545): the browser draws it where the Kindle does and
+  as it does, over the toolbar and the clock and under a toast, moving with it, and never over a password keyboard.
 - The Package Store, widget installs, apps' web requests and the update check start the Kindle's own curl by its
   absolute path, with none of Grimoire's environment, and need TLS 1.2 or later. The Kindle's build reads no
   environment override for the Store's address or the device model, and the Store's picture and license cache keeps

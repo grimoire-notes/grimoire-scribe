@@ -1386,7 +1386,8 @@ fn the_toast_layer_comes_moves_and_goes_only_while_awake() {
     check!(live_take_viewer(sv[0], None));
     close(sv[0]);
     check!(skip_head(sv[1]));
-    // The first batch: the tiles, then the layers in the order of their ids, the toast's last and whole.
+    // The first batch: the tiles, then the layers in the order of their ids (the browser draws them in
+    // LIVE_LAYER_ORDER's, the toast over the others), the toast's whole and the ring's empty.
     let mut layers = Vec::new();
     while let Some((t, body)) = read_frame(sv[1]) {
         if t == LIVE_LAYER as u8 {
@@ -1398,9 +1399,11 @@ fn the_toast_layer_comes_moves_and_goes_only_while_awake() {
     }
     check!(layers.len() == LIVE_LAYERS && layers.iter().all(|l| l.is_some()));
     let ids: Vec<u8> = layers.iter().flatten().map(|l| l.0).collect();
-    check!(ids == [LIVE_LAYER_PANEL as u8, LIVE_LAYER_STATUS as u8, LIVE_LAYER_TOAST as u8]);
-    let last = layers.last().cloned().flatten();
-    check!(matches!(&last, Some((_, r, got)) if *r == toast && *got == px));
+    check!(ids == [LIVE_LAYER_PANEL as u8, LIVE_LAYER_STATUS as u8, LIVE_LAYER_TOAST as u8, LIVE_LAYER_RING as u8]);
+    check!(LIVE_LAYER_ORDER.last() == Some(&LIVE_LAYER_TOAST));
+    let of = |id: usize| layers.iter().flatten().find(|l| l.0 == id as u8).cloned();
+    check!(matches!(&of(LIVE_LAYER_TOAST), Some((_, r, got)) if *r == toast && *got == px));
+    check!(matches!(&of(LIVE_LAYER_RING), Some((_, r, got)) if r.w == 0 && got.is_empty()));
     // Moved (a sheet opened under it): the new rect, the same toast.
     let moved = Rect { x: 20, y: 40, w: 100, h: 24 };
     live_layer_drawn(LIVE_LAYER_TOAST, moved, toast_stand_in);
@@ -1533,6 +1536,243 @@ fn app_flush_gives_the_toast_alone_to_its_layer() {
     check!(rect_is_empty(live_layer_now(LIVE_LAYER_TOAST).0));
     live_stop();
     canvas_free(&mut a.screen);
+}
+
+// A ring's look as keynav packs it (keynav.rs RingLook): bands 3 and 6 px, the controls' radius 16 (Gothic, its
+// cut corners) or 24 (Classic, round), at 300 dpi.
+const RING_GOTHIC: u32 = 3 | 6 << 8 | 16 << 16 | 1 << 24;
+const RING_CLASSIC: u32 = 3 | 6 << 8 | 24 << 16;
+
+// The ring's layer on r as a viewer draws it (gray and alpha).
+fn ring_px(r: Rect, look: u32) -> Vec<u8> {
+    let mut px = vec![0u8; (r.w * r.h * 2) as usize];
+    grimoire::keynav::keynav_ring_px(r.w, r.h, look, &mut px);
+    px
+}
+
+// The layer frames up to the next batch end, read back (layer_frame); None at the end of the stream or for a
+// frame that does not read back.
+fn batch_layers(fd: i32) -> Option<Vec<(u8, Rect, Vec<u8>)>> {
+    let mut v = Vec::new();
+    loop {
+        let (t, body) = read_frame(fd)?;
+        if t == LIVE_LAYER as u8 {
+            v.push(layer_frame(&body)?);
+        } else if t == LIVE_BATCH as u8 {
+            return Some(v);
+        }
+    }
+}
+
+// The batch held the ring's layer alone, at r with these pixels (r empty: w = 0, no PNG).
+fn ring_alone(b: &Option<Vec<(u8, Rect, Vec<u8>)>>, r: Rect, px: &[u8]) -> bool {
+    let empty = rect_is_empty(r);
+    matches!(b, Some(v) if v.len() == 1 && v[0].0 == LIVE_LAYER_RING as u8
+        && (if empty { v[0].1.w == 0 && v[0].2.is_empty() } else { v[0].1 == r && v[0].2 == px }))
+}
+
+// The focus ring of the keys and a controller as a layer of its own (frame 9, LIVE_LAYER_RING; issue #545, the owner:
+// "the new controller highlights don't show in the live view"): only its words are in the frame (its rect and its
+// look, live_focus_ring), and the viewer draws its PNG, gray and alpha, with keynav_ring_px, the panel's ring pixel
+// for pixel. It comes with the batch it changed in and after every hello (w = 0 while there is none); the same words
+// told again send nothing; moved, its new rect; another look, new pixels; gone, w = 0. Nothing of it for a screen of
+// another size (a turn not told yet), and none while the state is not awake (the pairing card, a password keyboard,
+// sleep): the state leaving awake takes it away, one told meanwhile is told as none, and back awake it comes only
+// when it is told again.
+fn the_ring_layer_comes_moves_and_goes_only_while_awake() {
+    let (w, h) = (128, 128);
+    check!(live_start(w, h) == 0);
+    let mut c = Canvas::default();
+    check!(canvas_init(&mut c, w, h) == 0);
+    canvas_fill(&mut c, Rect { x: 0, y: 0, w, h }, 200);
+    live_push(&c, Rect { x: 0, y: 0, w, h });
+    let sv = socket_pair();
+    check!(live_take_viewer(sv[0], None));
+    close(sv[0]);
+    check!(skip_head(sv[1]));
+    // The first batch: every layer, the ring's with w = 0.
+    let first = batch_layers(sv[1]);
+    let ids: Vec<u8> = first.iter().flatten().map(|l| l.0).collect();
+    check!(ids == [LIVE_LAYER_PANEL as u8, LIVE_LAYER_STATUS as u8, LIVE_LAYER_TOAST as u8, LIVE_LAYER_RING as u8]);
+    check!(matches!(first.as_ref().and_then(|v| v.last()), Some((_, r, px)) if r.w == 0 && px.is_empty()));
+    // Told: its rect, and the panel's ring as its pixels (white and black bands opaque, the rest clear).
+    let r = Rect { x: 10, y: 20, w: 80, h: 40 };
+    live_focus_ring(w, h, r, RING_GOTHIC);
+    let px = ring_px(r, RING_GOTHIC);
+    let has = |v: [u8; 2]| px.chunks_exact(2).any(|p| p == v);
+    check!(has([255, 255]) && has([0, 255]) && has([0, 0]));
+    check!(px.chunks_exact(2).all(|p| p == [255, 255] || p == [0, 255] || p == [0, 0]));
+    check!(ring_alone(&batch_layers(sv[1]), r, &px));
+    check!(live_layer_now(LIVE_LAYER_RING) == (r, px.clone()));
+    // The same again (every flush with the ring up tells it): nothing.
+    live_focus_ring(w, h, r, RING_GOTHIC);
+    check!(quiet(sv[1], 100));
+    // Moved: the new rect; another look (the theme changed): the same rect, its pixels.
+    let moved = Rect { x: 60, y: 70, w: 50, h: 30 };
+    live_focus_ring(w, h, moved, RING_GOTHIC);
+    check!(ring_alone(&batch_layers(sv[1]), moved, &ring_px(moved, RING_GOTHIC)));
+    live_focus_ring(w, h, moved, RING_CLASSIC);
+    check!(ring_px(moved, RING_CLASSIC) != ring_px(moved, RING_GOTHIC));
+    check!(ring_alone(&batch_layers(sv[1]), moved, &ring_px(moved, RING_CLASSIC)));
+    // Cut to the screen.
+    live_focus_ring(w, h, Rect { x: 100, y: 90, w: 60, h: 60 }, RING_CLASSIC);
+    let cut = Rect { x: 100, y: 90, w: 28, h: 38 };
+    check!(ring_alone(&batch_layers(sv[1]), cut, &ring_px(cut, RING_CLASSIC)));
+    // Gone: w = 0, and gone again changes nothing.
+    live_focus_ring(w, h, RECT_EMPTY, RING_CLASSIC);
+    check!(ring_alone(&batch_layers(sv[1]), RECT_EMPTY, &[]));
+    live_focus_ring(w, h, RECT_EMPTY, RING_GOTHIC);
+    check!(quiet(sv[1], 100) && rect_is_empty(live_layer_now(LIVE_LAYER_RING).0));
+    // A screen of another size (turned, the frame not yet): nothing.
+    live_focus_ring(w + 1, h, r, RING_GOTHIC);
+    live_focus_ring(h, w + 1, r, RING_GOTHIC);
+    check!(quiet(sv[1], 100) && rect_is_empty(live_layer_now(LIVE_LAYER_RING).0));
+    // The pairing card, a password keyboard and sleep: taken away with the state, none meanwhile, and back awake the
+    // browser is told it is gone (the next flush tells it again if it is still up).
+    for state in [LIVE_PAIRING, LIVE_PRIVATE, LIVE_ASLEEP] {
+        live_focus_ring(w, h, r, RING_GOTHIC);
+        check!(ring_alone(&batch_layers(sv[1]), r, &px));
+        if state == LIVE_PRIVATE {
+            live_set_private(true);
+        } else {
+            live_set_state(state);
+        }
+        let mut st = [0u8; 3];
+        check!(next_state(sv[1], &mut st) && st[0] == state as u8);
+        check!(rect_is_empty(live_layer_now(LIVE_LAYER_RING).0));
+        live_focus_ring(w, h, r, RING_GOTHIC); // (told meanwhile: as none)
+        live_focus_ring(w, h, moved, RING_CLASSIC);
+        check!(rect_is_empty(live_layer_now(LIVE_LAYER_RING).0));
+        check!(quiet(sv[1], 150));
+        if state == LIVE_PRIVATE {
+            live_set_private(false);
+        } else {
+            live_set_state(LIVE_AWAKE);
+        }
+        check!(next_state(sv[1], &mut st) && st[0] == LIVE_AWAKE as u8);
+        check!(ring_alone(&batch_layers(sv[1]), RECT_EMPTY, &[]));
+        check!(quiet(sv[1], 150));
+    }
+    // A viewer that connects with a ring up gets it after its hello.
+    live_focus_ring(w, h, r, RING_GOTHIC);
+    check!(ring_alone(&batch_layers(sv[1]), r, &px));
+    let late = socket_pair();
+    check!(live_take_viewer(late[0], None));
+    close(late[0]);
+    check!(skip_head(late[1]));
+    let mut hello = false;
+    let mut got = None;
+    while let Some((t, body)) = read_frame(late[1]) {
+        hello |= t == LIVE_HELLO as u8;
+        if t == LIVE_LAYER as u8 && body.first() == Some(&(LIVE_LAYER_RING as u8)) {
+            got = layer_frame(&body);
+        }
+        if t == LIVE_BATCH as u8 {
+            break;
+        }
+    }
+    check!(hello && got == Some((LIVE_LAYER_RING as u8, r, px.clone())));
+    // A turn takes it away (the turned screen's flush tells it again).
+    live_resize(w, h);
+    let mut ring = None;
+    while let Some((t, body)) = read_frame(sv[1]) {
+        if t == LIVE_LAYER as u8 && body.first() == Some(&(LIVE_LAYER_RING as u8)) {
+            ring = layer_frame(&body);
+        }
+        if t == LIVE_BATCH as u8 {
+            break;
+        }
+    }
+    check!(matches!(&ring, Some((_, r, px)) if r.w == 0 && px.is_empty()));
+    check!(rect_is_empty(live_layer_now(LIVE_LAYER_RING).0));
+    live_stop();
+    close(sv[1]);
+    close(late[1]);
+    canvas_free(&mut c);
+}
+
+// The ring's layer is its words alone: live_layer and live_layer_drawn, which copy or draw a layer's pixels into its
+// buffer, change nothing of it (it has no buffer), whatever they are given.
+fn the_ring_layer_is_told_by_its_words_alone() {
+    let (w, h) = (128, 128);
+    check!(live_start(w, h) == 0);
+    let mut c = Canvas::default();
+    check!(canvas_init(&mut c, w, h) == 0);
+    canvas_fill(&mut c, Rect { x: 0, y: 0, w, h }, 60);
+    live_push(&c, Rect { x: 0, y: 0, w, h });
+    let r = Rect { x: 10, y: 20, w: 80, h: 40 };
+    live_focus_ring(w, h, r, RING_GOTHIC);
+    let before = live_layer_now(LIVE_LAYER_RING);
+    check!(before.0 == r);
+    let sv = socket_pair();
+    check!(live_take_viewer(sv[0], None));
+    close(sv[0]);
+    check!(skip_head(sv[1]));
+    check!(next_kind(sv[1], LIVE_BATCH).is_some());
+    live_layer(LIVE_LAYER_RING, &c, Rect { x: 0, y: 0, w: 50, h: 50 });
+    live_layer(LIVE_LAYER_RING, &c, RECT_EMPTY);
+    live_layer_drawn(LIVE_LAYER_RING, Rect { x: 20, y: 30, w: 60, h: 20 }, toast_stand_in);
+    live_layer_drawn(LIVE_LAYER_RING, RECT_EMPTY, toast_stand_in);
+    check!(live_layer_now(LIVE_LAYER_RING) == before);
+    check!(quiet(sv[1], 150));
+    live_stop();
+    close(sv[1]);
+    canvas_free(&mut c);
+}
+
+// The browser's picture (live_picture_now, every layer switched on) draws the layers in LIVE_LAYER_ORDER, as the
+// panel shows them: the ring's bands over the panel and the page, and the toast over the ring where they meet.
+fn the_picture_draws_the_ring_over_the_panel_and_under_the_toast() {
+    let (w, h) = (128, 128);
+    check!(live_start(w, h) == 0);
+    let mut c = Canvas::default();
+    check!(canvas_init(&mut c, w, h) == 0);
+    canvas_fill(&mut c, Rect { x: 0, y: 0, w, h }, 200);
+    live_push(&c, Rect { x: 0, y: 0, w, h });
+    let panel = Rect { x: 80, y: 0, w: 48, h: 128 };
+    canvas_fill(&mut c, panel, 90);
+    live_layer(LIVE_LAYER_PANEL, &c, panel);
+    // the ring across the panel's edge, the toast across the ring's foot
+    let ring = Rect { x: 40, y: 10, w: 80, h: 60 };
+    live_focus_ring(w, h, ring, RING_CLASSIC);
+    let toast = Rect { x: 20, y: 50, w: 100, h: 24 };
+    live_layer_drawn(LIVE_LAYER_TOAST, toast, toast_stand_in);
+    let pic = live_picture_now(Rect { x: 0, y: 0, w, h }).unwrap_or_default();
+    let at = |x: i32, y: i32| pic.get((y * w + x) as usize).copied();
+    let px = ring_px(ring, RING_CLASSIC);
+    let (tr, tpx) = live_layer_now(LIVE_LAYER_TOAST);
+    check!(pic.len() == (w * h) as usize && tr == toast && tpx.len() == (toast.w * toast.h * 2) as usize);
+    // (gray, alpha) of the toast at (x, y): (0, 0) off it
+    let toast_at = |x: i32, y: i32| {
+        if !rect_contains(toast, x, y) {
+            return (0, 0);
+        }
+        let t = (((y - toast.y) * toast.w + (x - toast.x)) * 2) as usize;
+        (tpx.get(t).copied().unwrap_or(0), tpx.get(t + 1).copied().unwrap_or(0))
+    };
+    let (mut ok, mut black_over_panel, mut white_over_page, mut toast_over_ring) = (true, 0, 0, 0);
+    for y in ring.y..ring.y + ring.h {
+        for x in ring.x..ring.x + ring.w {
+            let k = (((y - ring.y) * ring.w + (x - ring.x)) * 2) as usize;
+            if px[k + 1] == 0 {
+                continue;
+            }
+            let (tg, ta) = toast_at(x, y);
+            if ta == 255 {
+                ok &= at(x, y) == Some(tg);
+                toast_over_ring += 1;
+            } else if ta == 0 {
+                ok &= at(x, y) == Some(px[k]);
+                black_over_panel += (px[k] == 0 && rect_contains(panel, x, y)) as i32;
+                white_over_page += (px[k] == 255 && !rect_contains(panel, x, y)) as i32;
+            }
+        }
+    }
+    check!(ok && black_over_panel > 0 && white_over_page > 0 && toast_over_ring > 0);
+    // where the ring is clear, what is under it: the panel's gray inside it, the page's outside it
+    check!(at(100, 40) == Some(90) && at(60, 40) == Some(200) && at(60, 5) == Some(200));
+    live_stop();
+    canvas_free(&mut c);
 }
 
 // The parts of a run that changed: whole tiles, each stretch of them one part, the screen's edge
@@ -1766,6 +2006,9 @@ fn test_live() {
     run!(a_matte_tells_the_drawing_from_what_is_under_it);
     run!(the_toast_layer_comes_moves_and_goes_only_while_awake);
     run!(app_flush_gives_the_toast_alone_to_its_layer);
+    run!(the_ring_layer_comes_moves_and_goes_only_while_awake);
+    run!(the_ring_layer_is_told_by_its_words_alone);
+    run!(the_picture_draws_the_ring_over_the_panel_and_under_the_toast);
     run!(a_run_splits_into_the_tiles_that_changed);
     run!(a_wide_redraw_sends_only_the_tiles_that_changed);
     run!(a_slow_browser_gets_the_newest_tiles_and_the_pen_never_waits);

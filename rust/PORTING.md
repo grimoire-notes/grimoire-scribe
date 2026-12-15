@@ -283,7 +283,10 @@ panel and the clock's corner as layers (`live_layer`, `editor_live_panel`,
 tree streams version 2: `make c-check` cannot run tests/live_check.sh. The toast's layer
 (2.0.0-beta.2: `LIVE_LAYER_TOAST`, its gray and alpha (`live_layer_bpp`, `live_layer_drawn`,
 `live_matte`) and its smaller buffer, `frame_layout`, `live_layer_now`, app.rs's `live_toast_sync`,
-ui.rs's `ui_toast_max_h`, the runner's `live.toast` and `live.toast.stale`) is Rust only as well.
+ui.rs's `ui_toast_max_h`, the runner's `live.toast` and `live.toast.stale`) is Rust only as well, and
+so is the focus ring's (2.5, issue #545: `LIVE_LAYER_RING`, `LIVE_LAYER_ORDER`, `live_focus_ring`, its words
+alone in the frame and no buffer; keynav.rs's `RingLook`, `keynav_ring_px` and `keynav_live`; the runner's
+`live.ring` and `live.ring.stale`), as the keys' focus ring itself is.
 
 The Terminess diet's two additions (2.0.0-beta.2, assets/README.md) are Rust only too:
 `koreader_fonts_refresh` in koreader.rs and its call in mainloop.rs's `run` after the first frame
