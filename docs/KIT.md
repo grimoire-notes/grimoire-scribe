@@ -144,10 +144,12 @@ which no screen draws yet, is the kit's own.
 | 43 | GRAY_DISABLED | 170 | a disabled control |
 | 44 | GRAY_RULE | 140 | a field's and a select's outline in Classic |
 | 50 | KEYS_FAST | 1: the pass input owes an app with no contact down is refreshed fast while the app animates ([How a pass follows input](#how-a-pass-follows-input)); -1 before Grimoire 2.5.0 | |
+| 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner; in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
 
-The app host answers one metric of its own: BACK_KEY (51) is 1 in an app whose manifest says `spec.back_key: app`,
-so that the keys bound to Grimoire's `back` (Esc) reach it as keys ([APPS.md](APPS.md#returning-home)), and 0 in one
-that does not. A widget, and a Grimoire before 2.5.0, answer -1: there Esc leaves the app.
+The app host answers two metrics of its own: BACK_KEY (51) and REDRAW_MIN (52, in the table). BACK_KEY is 1 in an
+app whose manifest says `spec.back_key: app`, so that the keys bound to Grimoire's `back` (Esc) reach it as keys
+([APPS.md](APPS.md#returning-home)), and 0 in one that does not. A widget, and a Grimoire before 2.5.0, answer -1 to
+both: there Esc leaves the app.
 
 ## Text
 
@@ -305,6 +307,18 @@ types into it with this.
   `widget_tap`) says nothing of the picture, so it owes one.
 - Only the part of the screen the pass changed is refreshed, none when it changed nothing; a widget's pass refreshes
   its body at most. Every pass of an app's is refreshed so, one it asks for and the status bar's minute too.
+- On a platform whose small fast refreshes are quicker than its large ones (the platform names the panel's pixels
+  under which a fast refresh is of the quick kind), a fast pass of an app whose changes lie far apart, in a box at
+  least that large, is refreshed in parts instead of the one box. The rows that changed are taken in bands, 16 rows
+  the same in a row parting two, each band with the columns of its own changes; neighbours are joined while their box
+  stays under that size, and then the closest are joined until at most four remain. Each part is a refresh of its
+  own, top to bottom. One part, or two or more each at least that size, are refreshed as the one box, as is a pass at
+  full depth, and every pass on a Kindle, whose fast refresh takes its waveform's time whatever its size. What the
+  parts covered is cleaned once, as the box would be.
+- An app's `request_redraw` is given 100 ms at the least on a Kindle. A platform whose panel takes an app's frames
+  sooner gives it a shorter floor, 50 ms at the least; a delay under the floor (0 and a negative one too) is taken as
+  the floor. The metric REDRAW_MIN (52) says the floor where the app runs ([Metrics](#metrics)); a widget's host
+  keeps its 100 ms on every platform, and a widget gets -1 for the metric.
 - A pass that draws the whole body, for whatever reason (a redraw request, Grimoire drawing the notebook again),
   answers what input owed, and a redraw request whose time has come. A widget's pass of part of its body (Grimoire
   drawing a region that holds part of the frame) answers neither: the pass input owes follows, whole. A redraw request
@@ -435,7 +449,8 @@ Settings > Font, and holds each call to its charge and each limit. `tests/scenar
 `tests/scenarios/z_kit_app.qs` open the fixtures' widget and app in both themes, tap their hit regions by name,
 and compare the app's row, given no height, with the row Settings > System draws at the same place.
 `rust/tests/test_kit_input.rs` holds the recogniser (a tap, a press, the slop, a drag, a cancel, a flood of
-samples), the pace of the passes, the part of the screen a pass changed, and `kit_event`, `event_points` and
+samples), the pace of the passes, the part of the screen a pass changed, the parts a fast pass is refreshed in
+apart, the floor of a redraw request and the metric that says it, and `kit_event`, `event_points` and
 `key_char` in both hosts. `tests/scenarios/z_kit_input_app.qs` and `z_kit_input_widget.qs` count the passes and
 refreshes of a tap, a long press, a drag, a flood and a drag that leaves the body in an app and in a frame, and their
 `_half` and `_wrap` copies the same with the app's clock past 2^31 ms and across its wrap at 2^32;
