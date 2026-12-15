@@ -114,7 +114,7 @@ def main():
     for x, t in units(a.data, a.n, 2001, not a.all_writers):
         with torch.no_grad():
             logp, n = net(torch.from_numpy(x)[None], torch.tensor([len(x)]))
-        rows.append((evaluate.kind_of(t), t, text.decode(M.greedy(logp, n)[0])))
+        rows.append((evaluate.kind_of(t), t, text.decode(M.greedy(logp, n)[0]), None))
     evaluate.report(rows, a.show)
 
 

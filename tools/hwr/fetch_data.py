@@ -8,6 +8,8 @@ DIR/fonts/  single-line SVG fonts, from a pinned commit of a public collection. 
 DIR/text/   books in the public domain in the United States, as running English text.
 DIR/uji/    the UJI Pen Characters set, version 2 (CC BY 4.0): separately written characters as
             pen paths, by 60 writers. Used by uji.py.
+DIR/words/  SCOWL 2020.12.07, English word lists under permissive notices (its Copyright file is
+            kept beside them). Used by lm.py for the reading's word list.
 
 Nothing fetched here is part of Grimoire or goes into its repository. A font file is checked
 against its pinned SHA-256 and refused when it differs. A book whose bytes changed at its source
@@ -19,6 +21,7 @@ import hashlib
 import io
 import os
 import sys
+import tarfile
 import time
 import urllib.request
 import zipfile
@@ -29,6 +32,8 @@ BOOK_URL = "https://www.gutenberg.org/cache/epub/%d/pg%d.txt"
 UJI_URL = "https://archive.ics.uci.edu/static/public/177/uji+pen+characters+version+2.zip"
 UJI_ZIP = "0881b522911b99d9922820289441b50fd3d307f71cd7f9cc70e86872424a5f90"
 UJI_TXT = "cc56f72f8477e763dd06a44746ba05a679e9232468aac93b3a7aad46a0300d61"
+SCOWL_URL = "https://downloads.sourceforge.net/project/wordlist/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz"
+SCOWL_TGZ = "5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc"
 
 FONTS = [
     ("EMS/EMSAllure.svg", "EMSAllure.svg", "d9ef1032a2059d3b90189b9cacc26124812962503d6e7bdfe8b09b09904ce379"),
@@ -132,7 +137,22 @@ def main():
             f.write(zipfile.ZipFile(io.BytesIO(body)).read("ujipenchars2.txt"))
     if hashlib.sha256(open(path, "rb").read()).hexdigest() != UJI_TXT:
         sys.exit("%s: not the pinned file; remove it and run again" % path)
-    print("fonts: %d files, books: %d files, UJI characters: 1 file" % (len(FONTS), len(BOOKS)))
+    words = os.path.join(a.data, "words")
+    if not os.path.exists(os.path.join(words, "scowl-2020.12.07", "Copyright")):
+        body = get(SCOWL_URL)
+        if hashlib.sha256(body).hexdigest() != SCOWL_TGZ:
+            sys.exit("the SCOWL archive is not the pinned file, refused")
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
+            for m in tar.getmembers():
+                parts = m.name.split("/")
+                if m.isfile() and len(parts) in (2, 3) and parts[0] == "scowl-2020.12.07" and (
+                        parts[1:] == ["Copyright"] or (len(parts) == 3 and parts[1] == "final")):
+                    path = os.path.join(words, *parts)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "wb") as f:
+                        f.write(tar.extractfile(m).read())
+    print("fonts: %d files, books: %d files, UJI characters: 1 file, SCOWL word lists"
+          % (len(FONTS), len(BOOKS)))
 
 
 if __name__ == "__main__":
