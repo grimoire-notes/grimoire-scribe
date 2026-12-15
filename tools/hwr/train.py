@@ -183,6 +183,13 @@ def main():
     for k, v in augment.DEFAULTS.items():
         got = getattr(a, "aug_" + k)
         aug[k] = tuple(float(x) for x in got.split(",")) if isinstance(v, tuple) else got
+    cats = [c for c in a.unipen_cats.split(",") if c]
+    if cats:
+        bad = sorted(set(cats) - set(D._unipen_module().CATS))
+        if bad:
+            raise SystemExit("--unipen-cats: not categories of unipen.py: %s" % ",".join(bad))
+    if "unipen" in mix:
+        D._unipen(a.data, cats or None)     # here, not first in a worker: no units built stops the run
     if a.device == "auto":
         a.device = "mps" if torch.backends.mps.is_available() else "cpu"
     device = torch.device(a.device)
@@ -211,6 +218,14 @@ def main():
     params = sum(p.numel() for p in net.parameters())
     macs = cost.macs_per_char(net.cfg)
     step0, best, best_step, done_units, done_minutes = 0, None, 0, 0, 0.0
+    sets = eval_sets(a)
+    select = a.select
+    if select == "auto":
+        select = "unipen_val" if "unipen_val" in sets else "uji_val" if "uji_val" in sets else "fonts_seen"
+    if select not in sets:
+        raise SystemExit("--select %s: no such set (%s)" % (select, ", ".join(sets)))
+    print("evaluating %s; best.pt by %s" % (", ".join("%s %d" % (k, len(v)) for k, v in sets.items()), select),
+          flush=True)
     if a.resume:
         ck = torch.load(os.path.join(out, "last.pt"), map_location="cpu")
         net.load_state_dict(ck["raw"])
@@ -239,18 +254,9 @@ def main():
         json.dump(record, f, indent=1)
     print("parameters %d, multiply-adds per character %.2f M, mix %s" % (params, macs / 1e6, mix), flush=True)
 
-    sets = eval_sets(a)
-    select = a.select
-    if select == "auto":
-        select = "unipen_val" if "unipen_val" in sets else "uji_val" if "uji_val" in sets else "fonts_seen"
-    if select not in sets:
-        raise SystemExit("--select %s: no such set (%s)" % (select, ", ".join(sets)))
-    print("evaluating %s; best.pt by %s" % (", ".join("%s %d" % (k, len(v)) for k, v in sets.items()), select),
-          flush=True)
-
     stream = D.Stream(a.data, a.batch, a.seed, mix, warm=a.warm, aug=aug, aug_p=a.aug,
                       aug_sources=[s for s in a.aug_sources.split(",") if s], start=step0,
-                      unipen_cats=[c for c in a.unipen_cats.split(",") if c] or None)
+                      unipen_cats=cats or None)
     loader = torch.utils.data.DataLoader(stream, batch_size=None, num_workers=a.workers,
                                          prefetch_factor=8 if a.workers else None, persistent_workers=a.workers > 0)
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
