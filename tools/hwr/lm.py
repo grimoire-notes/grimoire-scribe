@@ -9,8 +9,9 @@ reading; `LM` below is that description as code, in plain array arithmetic, for 
 
 Sources, and only these (README.md records their licenses):
 - the running text of the training books in DATA/text: never the held-out books (data.HELD_BOOKS),
-  never the validation books (VAL_BOOKS, kept out so the reading's weights are tuned on text the
-  model has not seen), never the handwriting sheets' lines (prompts.py) nor any test set's labels;
+  never the validation books (VAL_BOOKS, kept out so the reading's weights are tuned on text this
+  language model has not seen; the network has, evaluate.py says how), never the handwriting
+  sheets' lines (prompts.py) nor any test set's labels;
 - --generated N units of text.py's sampler over those same books (numbers, dates, list marks, the
   shapes of a notebook line), 400,000 by default, about a third of the text;
 - the word list: SCOWL 2020.12.07 (DATA/words, fetch_data.py), sizes up to --words, the English,
@@ -183,10 +184,15 @@ def build(units, order, keep, kneser_ney=True):
 
 def scowl_words(data, size):
     """The word list: every run of letters in SCOWL's lists up to `size`, lowercase, two letters
-    or more, sorted."""
-    folder = os.path.join(data, "words", SCOWL, "final")
-    if not os.path.isdir(folder):
+    or more, sorted. The lists must be the pinned ones (fetch_data.SCOWL_FILES): a list missing
+    from a partial folder would otherwise only shorten the word list."""
+    import fetch_data
+    top = os.path.join(data, "words", SCOWL)
+    if not os.path.isdir(top):
         raise SystemExit("no SCOWL lists: run fetch_data.py first")
+    if fetch_data.scowl_digest(top) != fetch_data.SCOWL_FILES:
+        raise SystemExit("%s: not the pinned SCOWL lists; remove it and run fetch_data.py" % top)
+    folder = os.path.join(top, "final")
     out = set()
     for sp in SCOWL_SPELLINGS:
         for kind in SCOWL_KINDS:

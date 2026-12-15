@@ -3,8 +3,9 @@
     fetch_data.py --data DIR [--unipen]
 
 DIR/fonts/  single-line SVG fonts, from a pinned commit of a public collection. Each file names its
-            own license in its metadata: the SIL Open Font License 1.1 for the EMS faces (the
-            license text is fetched beside them), and the Hershey faces' own permissive notice.
+            own license in its metadata: the SIL Open Font License for the EMS faces (1.1; the
+            license text is fetched beside them) and for Twin Sans (derived from Hershey Sans),
+            and the two Hershey faces' own permissive notice.
 DIR/text/   books in the public domain in the United States, as running English text.
 DIR/uji/    the UJI Pen Characters set, version 2 (CC BY 4.0): separately written characters as
             pen paths, by 60 writers. Used by uji.py.
@@ -18,13 +19,16 @@ DIR/words/  SCOWL 2020.12.07, English word lists under permissive notices (its C
 
 Nothing fetched here is part of Grimoire or goes into its repository. A font file is checked
 against its pinned SHA-256 and refused when it differs. A book whose bytes changed at its source
-is kept with a warning, since only its words are used.
+is kept with a warning, since only its words are used. The SCOWL archive is checked by its SHA-256,
+unpacked into a folder that takes its name only when complete, and the unpacked lists are checked
+against their own pin (SCOWL_FILES) on every run, as lm.py does before it reads them.
 """
 
 import argparse
 import hashlib
 import io
 import os
+import shutil
 import sys
 import tarfile
 import time
@@ -43,6 +47,9 @@ UNIPEN_TGZ = "unipen-CDROM-train_r01_v07.tgz"
 UNIPEN_SHA = "7be855532b981c73973764e2fec196ffd0b910c0fb672144d8976e8ba9c0c22a"
 SCOWL_URL = "https://downloads.sourceforge.net/project/wordlist/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz"
 SCOWL_TGZ = "5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc"
+SCOWL_DIR = "scowl-2020.12.07"
+# What is kept of the archive (Copyright and final/), as files_digest measures it.
+SCOWL_FILES = "44cc0007abd24befec065fdfee0bb71e04a7a2194ba548f321f889550db8a4f2"
 
 FONTS = [
     ("EMS/EMSAllure.svg", "EMSAllure.svg", "d9ef1032a2059d3b90189b9cacc26124812962503d6e7bdfe8b09b09904ce379"),
@@ -107,6 +114,54 @@ def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "fetch_data.py (a data fetch script)"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read()
+
+
+def files_digest(files):
+    """A SHA-256 over (relative path, bytes) pairs: each path and its bytes' SHA-256, by path."""
+    h = hashlib.sha256()
+    for rel, body in sorted(files):
+        h.update(("%s %s\n" % (rel, hashlib.sha256(body).hexdigest())).encode())
+    return h.hexdigest()
+
+
+def scowl_kept(name):
+    """The path under SCOWL_DIR of an archive member that is kept (Copyright, final/*), or None."""
+    parts = name.split("/")
+    if parts[0] == SCOWL_DIR and (parts[1:] == ["Copyright"] or (len(parts) == 3 and parts[1] == "final")):
+        return "/".join(parts[1:])
+    return None
+
+
+def scowl_digest(folder):
+    """files_digest of every file under the unpacked lists' folder (DATA/words/SCOWL_DIR)."""
+    files = []
+    for d, _, names in os.walk(folder):
+        for n in names:
+            p = os.path.join(d, n)
+            files.append((os.path.relpath(p, folder).replace(os.sep, "/"), open(p, "rb").read()))
+    return files_digest(files)
+
+
+def fetch_scowl(data):
+    """SCOWL's Copyright and lists, unpacked into DATA/words/SCOWL_DIR and checked against the pin."""
+    folder = os.path.join(data, "words", SCOWL_DIR)
+    if not os.path.isdir(folder):
+        body = get(SCOWL_URL)
+        if hashlib.sha256(body).hexdigest() != SCOWL_TGZ:
+            sys.exit("the SCOWL archive is not the pinned file, refused")
+        part = folder + ".part"
+        shutil.rmtree(part, ignore_errors=True)
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
+            for m in tar.getmembers():
+                rel = scowl_kept(m.name) if m.isfile() else None
+                if rel:
+                    path = os.path.join(part, *rel.split("/"))
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "wb") as f:
+                        f.write(tar.extractfile(m).read())
+        os.replace(part, folder)
+    if scowl_digest(folder) != SCOWL_FILES:
+        sys.exit("%s: not the pinned word lists; remove it and run again" % folder)
 
 
 def fetch_unipen(data):
@@ -184,20 +239,7 @@ def main():
             f.write(zipfile.ZipFile(io.BytesIO(body)).read("ujipenchars2.txt"))
     if hashlib.sha256(open(path, "rb").read()).hexdigest() != UJI_TXT:
         sys.exit("%s: not the pinned file; remove it and run again" % path)
-    words = os.path.join(a.data, "words")
-    if not os.path.exists(os.path.join(words, "scowl-2020.12.07", "Copyright")):
-        body = get(SCOWL_URL)
-        if hashlib.sha256(body).hexdigest() != SCOWL_TGZ:
-            sys.exit("the SCOWL archive is not the pinned file, refused")
-        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
-            for m in tar.getmembers():
-                parts = m.name.split("/")
-                if m.isfile() and len(parts) in (2, 3) and parts[0] == "scowl-2020.12.07" and (
-                        parts[1:] == ["Copyright"] or (len(parts) == 3 and parts[1] == "final")):
-                    path = os.path.join(words, *parts)
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    with open(path, "wb") as f:
-                        f.write(tar.extractfile(m).read())
+    fetch_scowl(a.data)
     print("fonts: %d files, books: %d files, UJI characters: 1 file, SCOWL word lists"
           % (len(FONTS), len(BOOKS)))
     if a.unipen:

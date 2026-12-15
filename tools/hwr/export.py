@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import struct
+import sys
 
 import numpy as np
 
@@ -141,23 +142,28 @@ def best_path(logp, alphabet):
 
 
 def trained_on(data, run):
-    """The sources a run and the runs it started from (--init) trained on, as SOURCE_NAMES names;
-    None when a run on the way has no args.json (a1 and a2 came before train.py wrote one)."""
+    """(sources, unknown): the sources a run and the runs it started from (--init) trained on, as
+    SOURCE_NAMES names, and the first run on the way whose sources are not recorded, or None. A run
+    folder without args.json (a1 and a2 came before train.py wrote one) records none; --init with a
+    .pt file is followed to the folder that holds it."""
     import data as D
-    found, seen = set(), set()
-    while run and run not in seen:
-        seen.add(run)
-        path = os.path.join(data, "runs", run, "args.json")
+    found, seen, folder = set(), set(), os.path.join(data, "runs", run)
+    while folder and os.path.abspath(folder) not in seen:
+        seen.add(os.path.abspath(folder))
+        path = os.path.join(folder, "args.json")
         if not os.path.exists(path):
-            return None
+            return [name for key, name in SOURCE_NAMES if key in found], folder
         rec = json.load(open(path))
         for mix in (rec["mix"], D.parse_mix(rec["args"]["mix"])):
             found |= {k for k, v in mix.items() if v > 0}
-        run = rec["args"].get("init")
-        if not run and rec.get("resumed"):                  # a resume keeps the first command line
+        init = rec["args"].get("init")
+        if not init and rec.get("resumed"):                 # a resume keeps the first command line
             words = rec.get("command", "").replace("--init=", "--init ").split()
-            run = words[words.index("--init") + 1] if "--init" in words[:-1] else None
-    return [name for key, name in SOURCE_NAMES if key in found]
+            init = words[words.index("--init") + 1] if "--init" in words[:-1] else None
+        folder = None
+        if init:
+            folder = os.path.dirname(init) if init.endswith(".pt") else os.path.join(data, "runs", init)
+    return [name for key, name in SOURCE_NAMES if key in found], None
 
 
 def description_of(sources):
@@ -203,7 +209,12 @@ def export(a):
           % (worst, same, len(items)))
     if worst > limit or (a.dtype == "f32" and same != len(items)):
         raise SystemExit("the exported model does not match the trained one")
-    package_yaml(a.out, a.id, a.version, "Handwriting (English)", description_of(trained_on(a.data, a.run)))
+    sources, unknown = trained_on(a.data, a.run)
+    if unknown:
+        print("warning: %s records no training sources (no args.json); package.yaml names only those the runs "
+              "after it record: %s. Add the others by hand." % (unknown, ", ".join(sources) or "none"),
+              file=sys.stderr)
+    package_yaml(a.out, a.id, a.version, "Handwriting (English)", description_of(sources))
     print("%s: %d bytes" % (path, os.path.getsize(path)))
 
 

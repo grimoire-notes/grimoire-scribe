@@ -9,6 +9,7 @@ selling or passing on the data itself.
 
     unipen.py --data DIR --build      parse the release once (about a minute): DIR/unipen/units/,
                                       counts.json, and the writer split, split.json, kept once made
+    unipen.py --data DIR --build --resplit   the same, replacing a split.json an older rule made
 
 train.py --unipen SHARE trains on a share of units from the training writers, evaluate.py --unipen
 val|test measures a model on the other writers, preview.py --unipen CATEGORY draws units.
@@ -60,10 +61,21 @@ it can be measured on; the second is not a test for one-stroke cursive words or 
 letters. CHECK marks a source whose first check is not positive, or that has none and fails the
 second.
 
-Writers: the split is by .WRITER_ID (compared without case), so all of a writer's units are in one
-split: about 80% of writers train, 10% validation, 10% test, by the SHA-256 of the id. split.json
-records the assignment and is never made again once it exists. UNIPEN's own test sets are not part
-of this release; the test split here is the one a round looks at once.
+Writers: a .WRITER_ID (compared without case) names a recording session, and some people have more
+than one: one source gives each of a writer's sessions its own id, the session and then the writer
+(rNN-WW), and re-releases a session's characters under another session's id; others put a name or
+initials before a session or registration number (<name>_1 and <name>_2). person_key takes such
+an id to its person: rNN-WW to r*-WW, and an id ending in an underscore and a number to what comes
+before. Different writers can share such a prefix (two such groups in this release hold three and
+five different hands); they are kept together too, which costs only the evenness of the split.
+
+The split (version 2, by person): each id is first given train, val or test by the SHA-256 of the
+id, 80/10/10, and then every id of one person goes to the first of train, val and test that one of
+its ids was given. So all of a person's units are in one split, and no id leaves training: the runs
+trained on version 1, which split by id alone, trained only on people who are still training
+writers. split.json records the assignment and is never made again once it exists; --resplit
+replaces one an older rule made, keeping it beside as split-v1.json. UNIPEN's own test sets are not
+part of this release; the test split here is read to report a model, never to choose one.
 """
 
 import argparse
@@ -82,6 +94,7 @@ RELEASE = os.path.join("unipen", "CDROM", "train_r01_v07")     # inside DATA/uni
 CATS = ("digits", "upper", "lower", "symbols", "cursive", "words", "text")
 JOINED = ("cursive", "text")    # joined real writing, the primary measure on the validation writers
 SPLITS = ("train", "val", "test")
+SPLIT_VERSION = 2       # 1: by writer id; 2: by person (person_key), every id of a person together
 LEVELS = {"CHARACTER", "WORD", "TEXT"}
 ENGLISH_SHARE = 0.35
 LEFT_OUT = ("marked BAD", "no label", "only a ligature", "a character outside the alphabet",
@@ -502,15 +515,40 @@ def writer_key(w):
     return w.strip().lower()
 
 
+def person_key(w):
+    """The person a writer id names, as far as the ids tell (the docstring above): rNN-WW is r*-WW,
+    an id ending in an underscore and a number is what comes before them, any other id itself."""
+    w = writer_key(w)
+    m = re.fullmatch(r"r\d+-(\d+)", w)
+    if m:
+        return "r*-" + m.group(1)
+    m = re.fullmatch(r"(.*[a-z].*)_\d+", w)
+    return m.group(1) if m else w
+
+
 def assign(writer):
-    """train, val or test for a writer id: by the SHA-256 of the id, 80/10/10."""
+    """train, val or test for a writer id: by the SHA-256 of the id, 80/10/10 (version 1's rule)."""
     h = int(hashlib.sha256(writer_key(writer).encode("utf-8")).hexdigest()[:8], 16) % 100
     return "train" if h < 80 else "val" if h < 90 else "test"
 
 
-def save(data, units, every, left, share, check):
+def split_of(ids, first=None):
+    """{id: split} by person: each id as `first` has it (by default assign()), then every id of one
+    person in the first of train, val and test that one of its ids is in."""
+    first = first or {w: assign(w) for w in ids}
+    people = collections.defaultdict(list)
+    for w in ids:
+        people[person_key(w)].append(w)
+    out = {}
+    for ws in people.values():
+        sp = min((first[w] for w in ws), key=SPLITS.index)
+        out.update((w, sp) for w in ws)
+    return out
+
+
+def save(data, units, every, left, share, check, resplit=False):
     """DATA/unipen/units/ (the ink: points.npy, stroke_end.npy, unit_end.npy; meta.json), split.json
-    when there is none, counts.json."""
+    when there is none (with resplit, also when an older rule made the one there), counts.json."""
     folder = os.path.join(data, "unipen")
     out = os.path.join(folder, "units")
     os.makedirs(out, exist_ok=True)
@@ -522,23 +560,58 @@ def save(data, units, every, left, share, check):
         json.dump([{k: v for k, v in u.items() if k != "strokes"} for u in units], f)
     # Every writer of the release is in the split, units or not, so that no later rule moves one.
     split_path = os.path.join(folder, "split.json")
+    split, first, rule, old = None, None, "", None
     if os.path.exists(split_path):
         split = json.load(open(split_path))
         missing = [w for w in every if w not in split["writers"]]
         if missing:
             sys.exit("%d writers are not in %s; it is kept as it is" % (len(missing), split_path))
-    else:
-        split = dict(release="UNIPEN train_r01_v07", rule="sha256(lowercased .WRITER_ID) % 100: "
-                     "0-79 train, 80-89 val, 90-99 test", writers={w: assign(w) for w in every})
-        with open(split_path, "w") as f:
+        old = split.get("version", 1)
+        if old == SPLIT_VERSION:
+            old = None
+        elif not resplit:
+            sys.exit("%s is split by an older rule (version %d: %s); the split is now by person (version %d). "
+                     "--resplit replaces it and keeps it as split-v%d.json" % (split_path, old, split["rule"],
+                                                                              SPLIT_VERSION, old))
+        else:
+            # The old file's assignment, not the rule's, so that no id it trained on leaves training.
+            # Where the two agree (a file this code made), the new file is what a fresh build makes.
+            first, split = split["writers"], None
+            if any(first[w] != assign(w) for w in every):
+                rule = "; the first assignment is version %d's (split-v%d.json)" % (old, old)
+    if split is None:
+        people = collections.defaultdict(list)
+        for w in every:
+            people[person_key(w)].append(w)
+        split = dict(release="UNIPEN train_r01_v07", version=SPLIT_VERSION, writers=split_of(every, first),
+                     rule="by person (unipen.person_key): each lowercased .WRITER_ID by sha256(id) % 100, 0-79 train, "
+                          "80-89 val, 90-99 test, then every id of a person in the first of train, val, test that "
+                          "one of its ids has" + rule,
+                     people={p: sorted(ws) for p, ws in people.items() if len(ws) > 1})
+        with open(split_path + ".new", "w") as f:
             json.dump(split, f, indent=0, sort_keys=True)
+        if old is not None:
+            os.replace(split_path, os.path.join(folder, "split-v%d.json" % old))
+        os.replace(split_path + ".new", split_path)
+    person = {}
+    for w in every:
+        person.setdefault(person_key(w), set()).add(split["writers"][w])
+    if any(len(v) > 1 for v in person.values()):
+        sys.exit("%s puts one person in two splits; person_key changed since it was made: raise SPLIT_VERSION"
+                 % split_path)
     counts = {sp: {c: 0 for c in CATS + ("all",)} for sp in SPLITS}
     for u in units:
         sp = split["writers"][writer_key(u["writer"])]
         counts[sp][u["cat"]] += 1
         counts[sp]["all"] += 1
-    nw = collections.Counter(split["writers"][w] for w in {writer_key(u["writer"]) for u in units})
-    report = dict(units=counts, writers={sp: nw[sp] for sp in SPLITS},
+
+    def per_split(us, key):
+        """How many distinct key(writer) the units have in each split."""
+        where = {key(u["writer"]): split["writers"][writer_key(u["writer"])] for u in us}
+        return {sp: sum(1 for v in where.values() if v == sp) for sp in SPLITS}
+    report = dict(units=counts, writers=per_split(units, person_key),
+                  joined_writers=per_split([u for u in units if u["cat"] in JOINED], person_key),
+                  writer_ids=per_split(units, writer_key),
                   left_out={k: left.get(k, 0) for k in LEFT_OUT},
                   notes={k: v for k, v in left.items() if k not in LEFT_OUT},
                   english_share=share, orientation_checks=check)
@@ -604,16 +677,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--build", action="store_true", required=True)
+    ap.add_argument("--resplit", action="store_true",
+                    help="replace a split.json an older rule made (kept as split-v1.json); a deliberate step")
     ap.add_argument("--workers", type=int, default=6)
     a = ap.parse_args()
-    r = save(a.data, *build(a.data, a.workers))
+    r = save(a.data, *build(a.data, a.workers), resplit=a.resplit)
     print("source  English share  contrast (n up, n down)  travel   (both > 0 when y grows downward)")
     for src, c in r["orientation_checks"].items():
         bad = c["contrast"] <= 0 if c["contrast"] is not None else not c["travel"] or c["travel"] <= 0
         print("%s  %5.2f  %s (%d, %d)  %s%s" % (src, r["english_share"].get(src, 1.0),
               "%+.3f" % c["contrast"] if c["contrast"] is not None else "   -  ", c["n_up"], c["n_down"],
               "%+.2f" % c["travel"] if c["travel"] is not None else "  - ", "  CHECK" if bad else ""))
-    print(json.dumps({k: r[k] for k in ("units", "writers", "left_out", "notes")}, indent=1))
+    print(json.dumps({k: r[k] for k in ("units", "writers", "joined_writers", "writer_ids", "left_out", "notes")},
+                     indent=1))
 
 
 if __name__ == "__main__":

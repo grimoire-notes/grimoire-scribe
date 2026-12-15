@@ -7,9 +7,10 @@ runtime (plain Rust in the core, no new dependency) is a later step; `export.py`
 
 Status: stage A. The pipeline trains on synthetic ink and on real handwriting (UJI Pen
 Characters, UNIPEN) and exports a package. The recommended model, r3c ("Results"), reads the
-joined writing of UNIPEN writers it never saw at 7.9% character error by CTC's best path, and at
-4.7% by the beam with the language model at constants tuned on other writers (5.2% at `en.lm`'s
-own). No weights are published.
+joined writing of UNIPEN's test writers, people it never saw, at 7.88% character error by CTC's
+best path, and at 4.65% by the beam with the language model at constants tuned on other writers
+(5.18% at `en.lm`'s own). The test writers were read more often than planned ("Results" says
+when), so these numbers are not a clean held-out measure. No weights are published.
 
 ## Decisions
 
@@ -104,7 +105,10 @@ recommended model's weights are 4.05 MB at 32-bit floats and 2.03 MB at 16-bit (
 the training framework's two LSTM biases are stored as one); with the header and the word list
 (166,196 bytes) `model.bin` is 4,217,188 bytes at f32 and 2,191,908 at f16. The first runs' model
 was 1.1 MB and 0.56 MB, plus the word list. `package.yaml`'s description names the sources the run
-and the runs it started from (`--init`) trained on, read from their `args.json`.
+and the runs it started from (`--init`, a run's name or a `.pt` file in a run's folder) trained on,
+read from their `args.json`. A run on the way without one (a1 and a2 came before `train.py` wrote
+it) records no sources: `export.py` then names those the later runs record and warns, and the
+others are added by hand.
 
 `fixtures/tiny/` is the runtime's test: a model of random weights (9.8 KB), three units of ink and
 what `run` gives for them (the frame, every feature row, the best output per frame, the first and
@@ -140,13 +144,15 @@ Only data the project may train on and ship the result of, commercial use includ
   Hand 1 is unchanged: for a seed it writes the same strokes as before hand 2 existed. The test
   sets in every training report stay in hand 1.
 - **Fonts**: 30 faces from a public collection of single-line SVG fonts at a pinned commit
-  (`fetch_data.py` lists them with their SHA-256). 27 name the SIL Open Font License in their
-  metadata, each derived from a font the file names; 3 derive from the Hershey fonts, whose notice
-  allows any use, commercial included, and asks that Dr. A. V. Hershey (U.S. National Bureau of
-  Standards) and James Hurt (Cognition, Inc.) be credited with the font data. The fonts are
-  fetched, not copied into this repository. Blackletter and doubled-line faces and a face of
-  unclear origin are left out. Before weights are published, each face's upstream license is to be
-  confirmed once more and a face that cannot be confirmed dropped.
+  (`fetch_data.py` lists them with their SHA-256). 28 name the SIL Open Font License in their
+  metadata, each derived from a font the file names: the 27 EMS faces and Twin Sans (Keith
+  Packard, 2023), which is derived from Hershey Sans. The other 2 are Hershey fonts (Sans and
+  Script, 1-stroke), whose notice allows any use, commercial included, and asks that Dr. A. V.
+  Hershey (U.S. National Bureau of Standards) and James Hurt (Cognition, Inc.) be credited with
+  the font data; Twin Sans carries that data too. The fonts are fetched, not copied into this
+  repository. Blackletter and doubled-line faces and a face of unclear origin are left out. Before
+  weights are published, each face's upstream license is to be confirmed once more and a face that
+  cannot be confirmed dropped.
 - **Text**: 21 books in the public domain in the United States, for running English, a word list
   with counts, and generated numbers, dates, list marks and meaningless strings.
 - **Real characters** (`uji.py`): the UJI Pen Characters set, version 2, under CC BY 4.0: 11,640
@@ -182,7 +188,8 @@ Three fonts (EMSTech, EMSNeato, EMSQwandry), two books, the UJI set's 20 test wr
 validation and test writers are never trained on. Every report of a training run measures, on the
 held-out books' text, the training fonts, the held-out fonts and words in the UJI test writers'
 characters, and (once `unipen.py --build` has run) UNIPEN's validation writers' cursive words and
-lines of text. UNIPEN's test writers are measured once a round, with `evaluate.py --unipen test`.
+lines of text. UNIPEN's test writers are read with `evaluate.py --unipen test`, to report and never
+to choose; "Results" lists each time they were read.
 
 ### What a model trained here owes when it ships
 
@@ -191,10 +198,10 @@ language model's word list ("Reading"), and the donated sheets are only measured
 
 | Source | Used for | Terms | Owed when the model ships |
 |---|---|---|---|
-| 27 single-line fonts (`fetch_data.py`): 24 under the SIL Open Font License, 3 from the Hershey fonts | the synthetic ink; 3 more faces are only measured | the SIL Open Font License, as each face's file states; the Hershey notice allows any use, commercial included | credit to Dr. A. V. Hershey (U.S. National Bureau of Standards) and James Hurt (Cognition, Inc.) for the Hershey font data. Each face's upstream license is confirmed once more before weights are published, and a face that cannot be confirmed is dropped. |
+| 27 single-line fonts (`fetch_data.py`): 25 under the SIL Open Font License (24 EMS faces, and Twin Sans by Keith Packard, derived from Hershey Sans), 2 Hershey fonts | the synthetic ink; 3 more EMS faces are only measured | the SIL Open Font License, as each face's file states with its author; the Hershey notice allows any use, commercial included | credit to Dr. A. V. Hershey (U.S. National Bureau of Standards) and James Hurt (Cognition, Inc.) for the Hershey font data, which the 2 Hershey faces and Twin Sans carry. Each face's upstream license is confirmed once more before weights are published, and a face that cannot be confirmed is dropped. |
 | 21 books in the public domain in the United States | the text the synthetic ink and the UJI words are written in (19 books); the language model's n-grams (17); `model.bin`'s word list (the 20,000 commonest words of the 19) | public domain | nothing |
 | UJI Pen Characters, version 2 | training (34 writers); validation (6); the 20 test writers are only measured | CC BY 4.0 | credit: F. Prat, M. J. Castro, D. Llorens, A. Marzal and J. M. Vilar, UJI Pen Characters (Version 2), UCI Machine Learning Repository, 2008, https://doi.org/10.24432/C5FG8S |
-| UNIPEN Train-R01/V07 | training (the cursive words and lines of text of 559 writers); the 89 validation and 70 test writers are only measured | its conditions of use (`DATA/unipen/TERMS.txt`): training a commercial recognizer is allowed (II.b); the data itself, its text and its coordinates, is not used commercially or passed on (II.a), so its labels never go into a language model or a word list; no writer or contributing organization is named (II.d) | the UNIPEN logo in the product's documentation (II.c). A publication names the release (UNIPEN Train-R01/V07) and cites I. Guyon, L. Schomaker, R. Plamondon, M. Liberman and S. Janet, UNIPEN project of on-line data exchange and recognizer benchmarks, ICPR 1994, pp. 29-33. |
+| UNIPEN Train-R01/V07 | training (the cursive words and lines of text of 418 people); the 86 validation and 65 test people (70 and 50 with joined writing) are only measured | its conditions of use (`DATA/unipen/TERMS.txt`): training a commercial recognizer is allowed (II.b); the data itself, its text and its coordinates, is not used commercially or passed on (II.a), so its labels never go into a language model or a word list; no writer or contributing organization is named (II.d) | the UNIPEN logo in the product's documentation (II.c). A publication names the release (UNIPEN Train-R01/V07) and cites I. Guyon, L. Schomaker, R. Plamondon, M. Liberman and S. Janet, UNIPEN project of on-line data exchange and recognizer benchmarks, ICPR 1994, pp. 29-33. |
 | SCOWL 2020.12.07, sizes 10 to 50 | the language model's word list (`en.lm`) | any use, with its notices | its copyright and permission notices and those of WordNet 1.6, VarCon and Ispell in the supporting documentation (`Copyright`, kept by `fetch_data.py`) |
 | Donated sheets (`prompts.py`, `collect.py`) | measured only: writer w01 | CC0 | nothing |
 
@@ -212,34 +219,54 @@ The real-character words are unjoined, and in a2 the training and test words are
 same way from different people's characters. Both trained on shorter units than they were
 measured on (Round 2 checks, below).
 
-Measured afterwards on UNIPEN's validation writers (89 writers, all 26,449 of their units, best
-path), neither run having seen UNIPEN: joined writing (cursive words and lines of text, 107,525
-characters) a1 39.7%, a2 33.6%; all units a1 41.3%, a2 34.9%.
+Measured afterwards on UNIPEN's validation writers (86 people, all 26,130 of their units, best
+path), neither run having seen UNIPEN: joined writing (cursive words and lines of text of 70
+people, 106,801 characters) a1 39.6%, a2 33.6%; all units a1 41.1%, a2 34.8%.
 
 ## UNIPEN
 
 `unipen.py --build` reads the release once (about a minute) into `DATA/unipen/units/` and fixes the
-writer split in `DATA/unipen/split.json`: every writer id of the release, by the SHA-256 of the id,
-80% training, 10% validation, 10% test. The file is kept once made, so the split is the same every
-time; the build itself gives the same bytes every time. `unipen.py` describes the format as it is
-read and every rule below.
+writer split in `DATA/unipen/split.json`. The release's writer ids name sessions, not people: one
+source gives each session of a writer its own id and releases the same isolated characters again
+under each, and others give a writer's second session a numbered suffix. So the split is by
+person (`unipen.person_key`, version 2): each id is placed by the SHA-256 of the id, 80% training,
+10% validation, 10% test, and a person whose ids fall on different sides goes, with all of them, to
+the first of training, validation and test among them. The rule also joins ids it cannot tell
+from one person's (two such groups in this release hold several hands), which costs only the
+split's evenness. The file is kept once made, so the split is the same every time; the build
+itself gives the same bytes every time. `unipen.py` describes the format as it is read and every
+rule below.
+
+The first split (version 1, by writer id, until 2026-12-15) put 8 ids on another side than other
+ids of the same person. 691 of its validation and test units (404 and 287 isolated characters)
+were the same ink as training units, and 97 validation and 165 test units of joined writing were
+written by 3 people whose other sessions were in training. `unipen.py --build --resplit` turned it
+into version 2 without moving a training id (3 ids went from validation to training, 4 from test
+to training, 1 from test to validation; the old file is kept as `split-v1.json`), so the runs
+trained on version 1 (r1a to r3c, "Results") saw no validation or test person of version 2. The
+same ink on two sides of version 2 is left only in 45 units of 2 to 10 points (dots, commas,
+apostrophes, short strokes, written alike by different people), none of them joined writing.
 
 A unit is one labeled segment: a character, a word or a line of text, its pen-down strokes turned
 so that y grows downward (every source of the release stores y growing upward; `--build` prints two
 checks per source), its late i dots and t bars moved back to the ink they lie on, and its label in
-printable ASCII. Categories and units per split, from 718 writers with units:
+printable ASCII. Categories and units per split (version 2), from 694 people as `person_key`
+groups them (718 writer ids) with units:
 
 | category | what | train | val | test |
 |---|---|---|---|---|
-| digits | an isolated digit | 11,743 | 2,531 | 1,679 |
-| upper | an isolated capital | 23,653 | 2,706 | 1,710 |
-| lower | an isolated small letter | 50,492 | 8,635 | 2,232 |
-| symbols | an isolated mark | 12,527 | 2,093 | 1,081 |
-| cursive | a cursive or mixed word, letters only | 56,133 | 8,417 | 7,718 |
-| words | another word: printed, or with digits or marks | 8,023 | 757 | 776 |
-| text | a line of free text | 8,854 | 1,310 | 1,533 |
-| all | | 171,425 | 26,449 | 16,729 |
-| writers | | 559 | 89 | 70 |
+| digits | an isolated digit | 11,909 | 2,508 | 1,536 |
+| upper | an isolated capital | 24,103 | 2,631 | 1,335 |
+| lower | an isolated small letter | 50,955 | 8,577 | 1,827 |
+| symbols | an isolated mark | 12,745 | 2,042 | 914 |
+| cursive | a cursive or mixed word, letters only | 56,411 | 8,312 | 7,545 |
+| words | another word: printed, or with digits or marks | 8,036 | 755 | 765 |
+| text | a line of free text | 8,861 | 1,305 | 1,531 |
+| all | | 173,020 | 26,130 | 15,453 |
+| people | | 543 | 86 | 65 |
+| people with joined writing (cursive, text) | | 418 | 70 | 50 |
+
+`counts.json` holds these, and the writer ids per split (566, 87 and 65).
 
 Left out, and counted in `DATA/unipen/counts.json`: 802 segments marked BAD (illegible), 1,585
 that are only a ligature (one source's own label for the stroke joining two letters), 2 whose
@@ -348,10 +375,12 @@ for the real characters) draws what it does.
 `cost.py` prints the parameters and the multiply-adds per written character for any sizes:
 per frame, the convolution's `conv * kernel * n_features`, each layer's
 `2 * 4 * hidden * (inputs + hidden)` (inputs `conv` for the first, `2 * hidden` after) and the
-output's `n_out * 2 * hidden`, times 25 rows per character divided by the stride. 25 is the high
-side: `--measure DATA` counts 24.5 for synthetic ink and 21.4 for words in UJI characters, and the
-UNIPEN validation writers' joined writing has 18.1, so on real joined writing each figure below is
-about three quarters as much. `train.py` writes the figure into `args.json` and every checkpoint.
+output's `n_out * 2 * hidden`, times 25 rows per character divided by the stride. 25 is near the
+high side: `--measure DATA` counts 24.5 for synthetic ink and 21.4 for words in UJI characters, and
+UNIPEN's joined writing has 21.0 (the validation writers) to 24.3 (the test writers), so on real
+joined writing each figure below is 84% to 97% as much. (This said 18.1 until 2026-12-15: the
+validation writers' lines of text alone.) `train.py` writes the figure into `args.json` and every
+checkpoint.
 
 | conv | stride | hidden | layers | parameters | f16 model | multiply-adds per character |
 |---|---|---|---|---|---|---|
@@ -400,8 +429,8 @@ by less than their arithmetic, as a small LSTM leaves the GPU partly idle, so ti
 
 Same seed (1), `--workers 6`, two runs sharing an Apple GPU, the 2.3 M size. Character error
 rate by CTC's best path; 2,000 units for each synthetic and UJI set (the same units in the old and
-the new code). UNIPEN: the validation writers' 9,727 joined units (8,417 cursive words, 1,310
-lines), read through the UNIPEN lane's `unipen.py`; no run here trained on UNIPEN.
+the new code). UNIPEN: the validation writers' 9,617 joined units (8,312 cursive words, 1,305
+lines; version 2 of the split, measured again on 2026-12-15); no run here trained on UNIPEN.
 
 1,000 steps, the first runs' defaults (the code before this round) against the new ones: both
 still emit only blanks (error 99.7% to 100% on every set). CTC leaves that start between steps
@@ -410,14 +439,14 @@ So the comparison was run to 3,000 steps, with two steps between:
 
 | Run | What changed | Training fonts | Held-out fonts | UJI test writers | UJI validation writers | UNIPEN validation, joined |
 |---|---|---|---|---|---|---|
-| t3k-old | the code before this round, its defaults (fonts only) | 12.2% | 22.8% | 19.4% | 20.6% | 43.5% |
-| t3k-plain | this code: `--mix fonts=0.7,uji=0.3`, the first runs' trainer (`--sched onecycle --torch-init --ema 0 --aug 0`) | 14.5% | 23.7% | 11.5% | 10.7% | 41.7% |
-| t3k-noaug | and the new trainer: warmup and cosine, open forget gates and orthogonal start, weight averaging (`--aug 0`) | 14.0% | 22.1% | 11.4% | 10.0% | 40.4% |
-| t3k-new | and the augmentation: the new defaults | 13.3% | 20.5% | 11.6% | 9.7% | 38.2% |
-| a2, for reference | 5,000 steps, first runs' trainer, 70/30 mix of 40 UJI writers | 6.6% | 15.5% | 7.2% | trained on | 33.6% |
+| t3k-old | the code before this round, its defaults (fonts only) | 12.2% | 22.8% | 19.4% | 20.6% | 43.47% |
+| t3k-plain | this code: `--mix fonts=0.7,uji=0.3`, the first runs' trainer (`--sched onecycle --torch-init --ema 0 --aug 0`) | 14.5% | 23.7% | 11.5% | 10.7% | 41.65% |
+| t3k-noaug | and the new trainer: warmup and cosine, open forget gates and orthogonal start, weight averaging (`--aug 0`) | 14.0% | 22.1% | 11.4% | 10.0% | 40.30% |
+| t3k-new | and the augmentation: the new defaults | 13.3% | 20.5% | 11.6% | 9.7% | 38.19% |
+| a2, for reference | 5,000 steps, first runs' trainer, 70/30 mix of 40 UJI writers | 6.6% | 15.5% | 7.2% | trained on | 33.60% |
 
-Each change lowers the UNIPEN error, which is real joined writing none of these runs saw:
-the mix by 1.8 points, the trainer by 1.3, the augmentation by 2.1; 5.3 in all at the same step.
+Each change lowers the UNIPEN error, which is real joined writing none of these runs saw: the mix
+by 1.82 points, the trainer by 1.35, the augmentation by 2.11; 5.28 in all at the same step.
 The guards improved too: held-out fonts by 2.4 points, the UJI test writers by 7.9 (that one is the
 mix's, as in a2). t3k-plain cycled the learning rate but not Adam's first beta, which the first
 runs' schedule also cycled; `--sched onecycle` now does both, step for step.
@@ -458,18 +487,19 @@ error rate by CTC's best path and by the beam with `en.lm` at the constants in i
 
 | Set | Units | Characters | Best path | Beam |
 |---|---|---|---|---|
-| UNIPEN validation writers, joined (cursive words and lines of text) | 9,727 | 107,525 | 33.63% | 22.73% |
-| UNIPEN validation writers, every category | 26,449 | 124,970 | 34.91% | 25.85% |
-| UNIPEN test writers, joined (looked at once this round) | 9,251 | 107,546 | 31.60% | 20.92% |
-| UNIPEN test writers, every category | 16,729 | 117,868 | 32.89% | 23.11% |
+| UNIPEN validation writers, joined (cursive words and lines of text) | 9,617 | 106,801 | 33.60% | 22.74% |
+| UNIPEN validation writers, every category | 26,130 | 124,033 | 34.84% | 25.81% |
+| UNIPEN test writers, joined (the first of the reads "Results" lists) | 9,076 | 106,347 | 31.62% | 20.94% |
+| UNIPEN test writers, every category | 15,453 | 115,480 | 32.73% | 22.83% |
 | UJI, 20 held-out writers, held-out text (a guard) | 2,000 | 27,776 | 7.23% | 3.27% |
 | held-out fonts, held-out text (a guard) | 2,000 | 26,394 | 15.52% | 6.50% |
 | training fonts, held-out text | 2,000 | 26,464 | 6.61% | 3.28% |
 
 On UNIPEN's validation writers the beam lowers the error on every kind of unit of more than one
-character (cursive words 36.65% to 24.30%, lines of text 31.12% to 21.43%) and raises it on
-isolated capitals (56.28% to 61.71%) and marks (66.56% to 81.41%): a character on its own is not
-language, and the model and the word list pull it toward a lowercase letter. a2 trained on the
+character (cursive words 36.73% to 24.45%, lines of text 31.01% to 21.32%) and raises it on
+isolated capitals (56.52% to 62.18%) and marks (65.72% to 80.80%): a character on its own is not
+language, and the model and the word list pull it toward a lowercase letter. The UNIPEN numbers
+here are on version 2 of the split (measured again on 2026-12-15; "UNIPEN"). a2 trained on the
 UJI validation writers (`uji.VAL_WRITERS`), so its `uji_val` is not a measure. The smoke run of
 the merged code (`smoke300-all`: `--mix fonts=0.4,uji=0.2,unipen=0.4 --joined 0.5`, 300 steps)
 drew every source and both hands, evaluated, saved, resumed and exported; at 300 steps it is
@@ -572,9 +602,11 @@ own.
 - The n-grams: the running text of 17 of the 21 books (public domain in the United States). Never
   the two held-out books, nor the two validation books (`lm.VAL_BOOKS`: The Time Machine, and The
   Strange Case of Dr Jekyll and Mr Hyde), kept out so that the constants are tuned on text the
-  model has not seen. Added to it, 400,000 units of `text.py`'s sampler over the same 17 books
-  (numbers, dates, times, prices, list marks, meaningless strings), about a third of the text. Never
-  the sheets' lines (`prompts.py`) nor any test set's labels.
+  language model has not seen. The network has seen it: the fonts and UJI training sources write
+  every book but the two held out (`data.load`), the validation books included. Added to it,
+  400,000 units of `text.py`'s sampler over the same 17 books (numbers, dates, times, prices, list
+  marks, meaningless strings), about a third of the text. Never the sheets' lines (`prompts.py`)
+  nor any test set's labels.
 - The word list: SCOWL (Spell Checker Oriented Word Lists) 2020.12.07 by Kevin Atkinson, fetched by
   `fetch_data.py` at a pinned SHA-256: sizes 10 to 50 of its English, American, British and
   Canadian lists of words, capitalized words, proper names, contractions and abbreviations. Its
@@ -588,12 +620,15 @@ own.
   dictionary whose notice must be displayed prominently, are not used.
 
 **Tuning.** The validation sets (`evaluate.py --val`): 1,000 units each of the validation books'
-text in the held-out fonts and in the characters of UJI's 40 training writers. The constants are
-those with the lowest mean character error rate over both sets and runs a1 and a2: first the
-language model's size and sources at fixed constants, then `alpha`, `beta` and `oov` on a grid,
-then `beam` and `prune`. w01 had no part in any choice. On real joined writing the constants are
-tuned again with `evaluate.py --unipen val --lm FILE --grid ...`, which measures UNIPEN's
-validation writers' joined units (cursive words and lines of text) for each combination.
+text in the held-out fonts and in the characters of UJI's 40 training writers. Both networks had
+trained on that text, and a2 on those writers, so the constants below were tuned on network
+output for text it had learned, not on held-out text; the constants tuned on UNIPEN's validation
+writers ("Results") are not. The constants are those with the lowest mean character error rate
+over both sets and runs a1 and a2: first the language model's size and sources at fixed
+constants, then `alpha`, `beta` and `oov` on a grid, then `beam` and `prune`. w01 had no part in
+any choice. On real joined writing the constants are tuned again with `evaluate.py --unipen val
+--lm FILE --grid ...`, which measures UNIPEN's validation writers' joined units (cursive words and
+lines of text) for each combination.
 
 **What each choice gave**, as the mean character error rate over the four validation sets (two
 sets, runs a1 and a2), at `beam` 16, `prune` 0.001, `alpha` 0.5, `beta` 2, `oov` 3 unless said:
@@ -643,10 +678,10 @@ error rate by best path and by the beam. The test sets are 2,000 units each, the
 | test: real characters, 20 held-out writers, held-out text | 17.34% | 7.15% | 7.23% | 3.27% |
 
 With the 13 MB model the beam reads the test sets at 2.28%, 5.34% and 6.44% (a1) and 3.17%, 6.07%
-and 3.10% (a2). a2 was trained on the 40 training writers' characters (not on this text), which
-is why its second validation set reads so well. By kind, on the held-out fonts' test set (a1):
-several words 14.94% to 4.12%, one word 19.05% to 7.56%, units with digits 16.67% to 12.69%,
-other 20.50% to 12.79%.
+and 3.10% (a2). a2 was trained on the 40 training writers' characters, and both runs on the
+validation books' text, which is why a2's second validation set reads so well. By kind, on the
+held-out fonts' test set (a1): several words 14.94% to 4.12%, one word 19.05% to 7.56%, units with
+digits 16.67% to 12.69%, other 20.50% to 12.79%.
 The validation and test sets share the text sampler and the generated units in the language model
 come from it too, so the gain on numbers, dates and marks here is likely more than on real notes.
 
@@ -663,26 +698,47 @@ as `lm.py` does.
 Three rounds of training on the merged code (commit 61e6ac83), nine runs, each measured as in
 "Measuring, and the checkpoint kept". Every number is a character error rate in percent, by CTC's
 best path and by the beam with `en.lm` at the constants in its header (alpha 0.7, beta 2.5, oov 3)
-on the same output of the network. The primary measure is UNIPEN's 89 validation writers' joined
-writing: 8,417 cursive words and 1,310 lines of text, 107,525 characters. A run was not to be
-taken if its UJI test writers or held-out fonts were more than 2 points worse than the best so
-far; none was. UNIPEN's 70 test writers were read once a round, by that round's best run. w01 is
-one writer's sheets ("Real handwriting"): measured, never trained on, never chosen on.
+on the same output of the network. The primary measure is the joined writing of UNIPEN's
+validation writers: 70 people, 8,312 cursive words and 1,305 lines of text, 106,801 characters.
+Their shares are uneven: the two who wrote most hold 34.9% of the characters and the ten who wrote
+most 64.6%, about as concentrated as 12 writers of equal shares, so the measure leans on a few
+hands (the bootstrap below resamples people). A run was not to be taken if its UJI test writers or
+held-out fonts were more than 2 points worse than the best so far; none was. w01 is one writer's
+sheets ("Real handwriting"): measured, never trained on, never chosen on.
+
+**The split.** The runs were trained, their `best.pt` chosen and the reading's constants tuned on
+version 1 of the UNIPEN split ("UNIPEN"), where one validation person (97 units of joined writing)
+and two test people (165) had other sessions in training. The runs trained only on joined writing
+(`--unipen-cats cursive,text`), so of version 1's leaks only those people's joined writing reached
+them, never the re-released isolated characters. Every UNIPEN number in this section was measured
+again on version 2 on 2026-12-15, and nothing was chosen again: the joined writing moved by 0.06
+points or less, every category by up to 0.36, lower on both sets (they hold fewer isolated
+characters, which read worse than joined writing). The training logs (`log.jsonl`) and the
+step-by-step comparisons below are on version 1's validation writers.
+
+**The test writers** were read at four model states in this round of work, where one look was
+planned: a2 at the baseline (2026-12-14), then r1c, r2b and r3c as each stage ended (2026-12-15),
+each of these three at the header's constants and at constants tuned on validation (r3c twice, the
+second a rerun for this report). No run, stage, setting or constant was chosen on them, but each
+stage after the first was planned with the earlier stages' test numbers known, which UNIPEN's
+conditions of use (I.2) count as indirect training on the test set; the test numbers are not a
+clean held-out measure. After the re-split the same four were read once more, at the same
+constants, only to correct the numbers below.
 
 ### The recommended model: r3c
 
 64 filters over 7 rows at stride 3, then 3 bidirectional LSTM layers of 128 cells: 1,015,712
 parameters and 8.41 million multiply-adds per written character at `cost.py`'s 25 rows a
-character (6.1 million at the 18.1 rows of UNIPEN's joined writing), under the 10 million set for
-the device. It was trained in four stages, each started from the stage before's `best.pt`
-(`--init`) with a new seed and a lower rate:
+character (7.07 million at the 21.0 rows of the UNIPEN validation writers' joined writing, 8.17 at
+the test writers' 24.3), under the 10 million set for the device. It was trained in four stages,
+each started from the stage before's `best.pt` (`--init`) with a new seed and a lower rate:
 
 | Stage | Run | Steps | Rate | Mix: fonts, uji, unipen | Bending: `--aug`, strengths | Dropout | Minutes | UNIPEN validation, joined |
 |---|---|---|---|---|---|---|---|---|
-| 1 | r1c | 10,000 | 0.002 | 0.3, 0.2, 0.5 | 0.5, the defaults | 0.2 | 126 | 9.62 / 6.10 |
-| 2 | r2b | 10,000 | 0.001 | 0.25, 0.15, 0.6 | 0.5, the defaults | 0.2 | 140 | 8.39 / 5.27 |
-| 3 | r3b | 12,000 | 0.0007 | 0.25, 0.15, 0.6 | 0.8, 1.5 to 1.7 times the defaults | 0.3 | 192 | 7.75 / 4.99 |
-| 4 | r3c | 12,000, `best.pt` at 9,500 | 0.0005 | 0.25, 0.15, 0.6 | 1.0, 1.9 to 2.1 times the defaults | 0.3 | 114 | 7.35 / 4.81 |
+| 1 | r1c | 10,000 | 0.002 | 0.3, 0.2, 0.5 | 0.5, the defaults | 0.2 | 126 | 9.59 / 6.07 |
+| 2 | r2b | 10,000 | 0.001 | 0.25, 0.15, 0.6 | 0.5, the defaults | 0.2 | 140 | 8.37 / 5.23 |
+| 3 | r3b | 12,000 | 0.0007 | 0.25, 0.15, 0.6 | 0.8, 1.5 to 1.7 times the defaults | 0.3 | 192 | 7.72 / 4.95 |
+| 4 | r3c | 12,000, `best.pt` at 9,500 | 0.0005 | 0.25, 0.15, 0.6 | 1.0, 1.9 to 2.1 times the defaults | 0.3 | 114 | 7.31 / 4.77 |
 
 Every stage: `--joined 0.5 --unipen-cats cursive,text --ema 0.9995`, batches of 256, the cosine
 schedule with 300 warmup steps, 6 workers. In all, 44,000 steps, 11.3 million units and 9.5 hours
@@ -703,12 +759,12 @@ UNIPEN's validation writers (point 6 below). An empty cell was not measured.
 | Parameters | 279,456 | 1,015,712 | 1,015,712 | 5,574,368 | 1,015,712 |
 | Multiply-adds per character | 2.30 M | 8.41 M | 8.41 M | 46.31 M | 8.41 M |
 | Training steps, all stages | 5,000 | 10,000 | 20,000 | 7,000 | 44,000 |
-| UNIPEN validation writers, joined (the primary) | 33.63 / 22.73 | 9.62 / 6.10 | 8.39 / 5.27 | 8.87 / 5.96 | **7.35 / 4.81** |
-| the same, tuned | | 5.48 | 4.63 | 5.34 | **4.15** |
-| UNIPEN validation writers, every category | 34.91 / 25.85 | 13.28 / 10.36 | 12.31 / 9.64 | 12.78 / 10.51 | 11.48 / 9.32 |
-| UNIPEN test writers, joined (read once a round) | 31.60 / 20.92 | 9.57 / 6.31 | 8.53 / 5.58 | | **7.91 / 5.22** |
-| the same, tuned | | 5.60 (at alpha 0.3, beta 1.5, oov 5) | 5.12 | | **4.69** |
-| UNIPEN test writers, every category | 32.89 / 23.11 | 11.78 / 8.87 | 10.89 / 8.24 | | 10.38 / 7.95 |
+| UNIPEN validation writers, joined (the primary) | 33.60 / 22.74 | 9.59 / 6.07 | 8.37 / 5.23 | 8.84 / 5.93 | **7.31 / 4.77** |
+| the same, tuned | | 5.45 | 4.60 | 5.30 | **4.11** |
+| UNIPEN validation writers, every category | 34.84 / 25.81 | 13.23 / 10.29 | 12.24 / 9.57 | 12.73 / 10.50 | 11.42 / 9.24 |
+| UNIPEN test writers, joined (the reads above) | 31.62 / 20.94 | 9.51 / 6.27 | 8.49 / 5.55 | | **7.88 / 5.18** |
+| the same, tuned | | 5.56 (at alpha 0.3, beta 1.5, oov 5) | 5.08 | | **4.65** |
+| UNIPEN test writers, every category | 32.73 / 22.83 | 11.44 / 8.52 | 10.58 / 7.89 | | 10.06 / 7.59 |
 | UJI, 20 held-out writers (a guard) | 7.23 / 3.27 | 4.04 / 2.25 | 3.77 / 1.97 | 3.55 / 2.03 | 3.44 / 1.92 |
 | held-out fonts (a guard) | 15.52 / 6.50 | 9.23 / 3.92 | 8.22 / 3.40 | 8.12 / 4.18 | 7.20 / 3.14 |
 | training fonts, held-out text | 6.61 / 3.28 | 3.25 / 2.14 | 2.61 / 1.73 | 3.24 / 2.22 | 2.25 / 1.71 |
@@ -717,9 +773,9 @@ UNIPEN's validation writers (point 6 below). An empty cell was not measured.
 | w01, 120 lines of one writer's sheets | 44.12 / 35.36 | 22.44 / 18.85 | 21.78 / 17.08 | 21.21 / 18.44 | 21.12 / 16.55 |
 
 r3c on the UNIPEN test writers by category, best path / beam at the header's constants / tuned:
-cursive words 8.06 / 4.98 / 4.40, lines of text 7.80 / 5.39 / 4.90, other words 29.09 / 26.63 /
-26.66, isolated capitals 21.40 / 30.70 / 25.03, small letters 40.14 / 38.08 / 38.89, digits 39.43
-/ 33.06 / 35.97, marks 68.73 / 79.65 / 72.06. Tuned, w01 reads at 16.51.
+cursive words 8.06 / 4.96 / 4.37, lines of text 7.75 / 5.34 / 4.85, other words 29.59 / 27.18 /
+27.18, isolated capitals 20.75 / 30.56 / 24.94, small letters 37.93 / 35.52 / 36.34, digits 40.23
+/ 33.53 / 36.52, marks 67.18 / 78.99 / 71.12. Tuned, w01 reads at 16.51.
 
 ### Every run
 
@@ -728,15 +784,15 @@ and w01 are best path / beam at the header's constants.
 
 | Run | Starts from | Network | Mix: fonts, uji, unipen | Bending | Steps | Rate | Dropout | UNIPEN val, joined | UJI test writers | Held-out fonts | w01 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| r1a | random weights | 64 x 3 (2.30 M) | 0.5, 0.2, 0.3 | 0.5, defaults | 10,000 | 0.003 | 0.1 | 13.32 / 8.54 | 4.45 / 2.48 | 10.82 / 4.81 | 28.08 / 21.87 |
-| r1b | random weights | 128 x 3 | 0.5, 0.2, 0.3 | 0.5, defaults | 10,000 | 0.002 | 0.2 | 10.72 / 6.70 | 3.73 / 2.05 | 8.04 / 3.40 | 24.71 / 18.72 |
-| r1c | random weights | 128 x 3 | 0.3, 0.2, 0.5 | 0.5, defaults | 10,000 | 0.002 | 0.2 | 9.62 / 6.10 | 4.04 / 2.25 | 9.23 / 3.92 | 22.44 / 18.85 |
-| r2a | r1c | 128 x 3 | 0.3, 0.2, 0.5 | 0.5, defaults | 10,000 | 0.001 | 0.2 | 8.52 / 5.34 | 3.65 / 1.90 | 7.88 / 3.13 | 21.94 / 17.30 |
-| r2b | r1c | 128 x 3 | 0.25, 0.15, 0.6 | 0.5, defaults | 10,000 | 0.001 | 0.2 | 8.39 / 5.27 | 3.77 / 1.97 | 8.22 / 3.40 | 21.78 / 17.08 |
-| r2c | random weights | 256 x 4, 128 filters (46.31 M) | 0.25, 0.15, 0.6 | 0.5, defaults | 7,000 | 0.001 | 0.2 | 8.87 / 5.96 | 3.55 / 2.03 | 8.12 / 4.18 | 21.21 / 18.44 |
-| r3a | r2b | 128 x 3 | 0.25, 0.15, 0.6 | 0.5, defaults | 12,000 | 0.0007 | 0.2 | 7.92 / 4.91 | 3.59 / 1.91 | 7.48 / 3.23 | 21.24 / 17.21 |
-| r3b | r2b | 128 x 3 | 0.25, 0.15, 0.6 | 0.8, stronger | 12,000 | 0.0007 | 0.3 | 7.75 / 4.99 | 3.57 / 1.96 | 7.48 / 3.29 | 21.56 / 16.86 |
-| r3c | r3b | 128 x 3 | 0.25, 0.15, 0.6 | 1.0, stronger again | 12,000 | 0.0005 | 0.3 | 7.35 / 4.81 | 3.44 / 1.92 | 7.20 / 3.14 | 21.12 / 16.55 |
+| r1a | random weights | 64 x 3 (2.30 M) | 0.5, 0.2, 0.3 | 0.5, defaults | 10,000 | 0.003 | 0.1 | 13.31 / 8.52 | 4.45 / 2.48 | 10.82 / 4.81 | 28.08 / 21.87 |
+| r1b | random weights | 128 x 3 | 0.5, 0.2, 0.3 | 0.5, defaults | 10,000 | 0.002 | 0.2 | 10.70 / 6.68 | 3.73 / 2.05 | 8.04 / 3.40 | 24.71 / 18.72 |
+| r1c | random weights | 128 x 3 | 0.3, 0.2, 0.5 | 0.5, defaults | 10,000 | 0.002 | 0.2 | 9.59 / 6.07 | 4.04 / 2.25 | 9.23 / 3.92 | 22.44 / 18.85 |
+| r2a | r1c | 128 x 3 | 0.3, 0.2, 0.5 | 0.5, defaults | 10,000 | 0.001 | 0.2 | 8.50 / 5.31 | 3.65 / 1.90 | 7.88 / 3.13 | 21.94 / 17.30 |
+| r2b | r1c | 128 x 3 | 0.25, 0.15, 0.6 | 0.5, defaults | 10,000 | 0.001 | 0.2 | 8.37 / 5.23 | 3.77 / 1.97 | 8.22 / 3.40 | 21.78 / 17.08 |
+| r2c | random weights | 256 x 4, 128 filters (46.31 M) | 0.25, 0.15, 0.6 | 0.5, defaults | 7,000 | 0.001 | 0.2 | 8.84 / 5.93 | 3.55 / 2.03 | 8.12 / 4.18 | 21.21 / 18.44 |
+| r3a | r2b | 128 x 3 | 0.25, 0.15, 0.6 | 0.5, defaults | 12,000 | 0.0007 | 0.2 | 7.88 / 4.87 | 3.59 / 1.91 | 7.48 / 3.23 | 21.24 / 17.21 |
+| r3b | r2b | 128 x 3 | 0.25, 0.15, 0.6 | 0.8, stronger | 12,000 | 0.0007 | 0.3 | 7.72 / 4.95 | 3.57 / 1.96 | 7.48 / 3.29 | 21.56 / 16.86 |
+| r3c | r3b | 128 x 3 | 0.25, 0.15, 0.6 | 1.0, stronger again | 12,000 | 0.0005 | 0.3 | 7.31 / 4.77 | 3.44 / 1.92 | 7.20 / 3.14 | 21.12 / 16.55 |
 
 Every run: `--joined 0.5 --unipen-cats cursive,text`, batches of 256, the cosine schedule with 300
 warmup steps, `--ema 0.9995` (0.999 for r1a), seed 1 from random weights and 2, 3 and 4 for the
@@ -746,50 +802,53 @@ best: none had begun to get worse.
 ### What the rounds showed
 
 1. **Real joined writing carries most of the gain.** At the first runs' size, r1a (a UNIPEN share
-   of 0.3, with this round's trainer, bending and joined hand, 10,000 steps) read 13.32 / 8.54
-   against a2's 33.63 / 22.73, and both guards improved (UJI test writers 7.23 to 4.45, held-out
+   of 0.3, with this round's trainer, bending and joined hand, 10,000 steps) read 13.31 / 8.52
+   against a2's 33.60 / 22.74, and both guards improved (UJI test writers 7.23 to 4.45, held-out
    fonts 15.52 to 10.82). Without UNIPEN, the trainer, the bending and the mix had together taken
    3,000-step runs only from 43.5 to 38.2 ("Round 2 checks").
 2. **Size pays once real writing is in the mix.** 128 x 3 led 64 x 3 at each of 20 evaluations on
-   the same data (10.72 against 13.32 at step 10,000).
+   the same data (the training logs; 10.70 against 13.31 at step 10,000).
 3. **Training longer, in stages, is the next gain.** A stage restarts the schedule from `best.pt`
-   at a lower rate with a new seed; at step 500 its error was at most 0.30 above where the stage
-   started, and below it by step 2,500 at the latest. Best path by stage: 9.62, 8.39, 7.75,
-   7.35. For the third and fourth stages, a paired bootstrap over the 89 validation writers puts
-   the 95% interval of the gain below zero, by best path and by beam.
-4. **More UNIPEN and more bending help a little.** A UNIPEN share of 0.6 against 0.5 read 8.39 /
-   5.27 against 8.52 / 5.34 (r2b, r2a), for 0.34 points on the held-out fonts; more of it would
+   at a lower rate with a new seed; in the training logs, at step 500 its error was at most 0.30
+   above where the stage started, and below it by step 2,500 at the latest. Best path by stage:
+   9.59, 8.37, 7.72, 7.31. For the third and fourth stages, a paired bootstrap over the 70
+   validation people puts the 95% interval of the gain below zero, by best path and by beam.
+4. **More UNIPEN and more bending help a little.** A UNIPEN share of 0.6 against 0.5 read 8.37 /
+   5.23 against 8.50 / 5.31 (r2b, r2a), for 0.34 points on the held-out fonts; more of it would
    press that guard. Stronger bending with dropout 0.3 (r3b) led the same stage without them (r3a)
-   by best path at every evaluation from step 1,500 and ended at 7.75 against 7.92 (a 95%
-   interval over writers of -0.32 to +0.02), but not by the beam (4.99 against 4.91), most likely
+   by best path at every evaluation from step 1,500 and ended at 7.72 against 7.88 (a 95%
+   interval over people of -0.31 to +0.02), but not by the beam (4.95 against 4.87), most likely
    because the language model already mends most of the letters the bending fixes. The fourth
    stage, every unit bent at about twice the default strengths, lowered both.
 5. **The ceiling is not measured.** 256 x 4 with 128 filters (r2c, 46.31 M), from random weights
-   on r2b's data, read 8.87 / 5.96 after 7,000 steps: better than 128 x 3 after 10,000 (r1c, 9.62
-   / 6.10), not as well as 128 x 3 after 20,000 in two stages (r2b, 8.39 / 5.27), and still
+   on r2b's data, read 8.84 / 5.93 after 7,000 steps: better than 128 x 3 after 10,000 (r1c, 9.59
+   / 6.07), not as well as 128 x 3 after 20,000 in two stages (r2b, 8.37 / 5.23), and still
    improving at its last step. What the 10 M limit costs is open.
 6. **Reading networks trained on UNIPEN.** The header's constants were tuned on synthetic sets
    for a1 and a2. On UNIPEN's validation writers alpha 0.3, beta 1.0, oov 6 read best for every
-   round-3 run, on a shallow surface (r3c: 4.15 to 4.31 over alpha 0.3 to 0.4, beta 1 to 1.5 and
-   oov 5 to 7), and the gain held on the test writers (r3c: 5.22 to 4.69). A larger language
-   model now gains little: r3c reads 4.15 with `en.lm` (2.1 MB), 4.08 at order 6 (4.2 MB) and
-   4.06 with the 13.3 MB model.
-7. **Where r3c's errors are.** Spaces are 17% of the tuned beam's errors (0.44% of characters
+   round-3 run, on a shallow surface (r3c: 4.11 to 4.27 over alpha 0.3 to 0.4, beta 1 to 1.5 and
+   oov 5 to 7), and the gain held on the test writers (r3c: 5.18 to 4.65). A larger language
+   model now gains little: r3c reads 4.11 with `en.lm` (2.1 MB), 4.03 at order 6 (4.2 MB) and
+   4.02 with the 13.3 MB model.
+7. **Where r3c's errors are.** Spaces are 17.5% of the tuned beam's errors (0.44% of characters
    missed, 0.28% inserted), case 0.34% (A read as a, S as s), and lines of text carry
-   63% of the beam's errors. By best path the commonest confusions are i, r and n dropped, n read
+   62% of the beam's errors. By best path the commonest confusions are i, r and n dropped, n read
    as r or u, m as n, l as t, a as o. A character written alone reads worst, and the beam reads
    isolated capitals and marks worse than the best path does: alone, a character is not language,
    and the model pulls it toward a small letter.
 8. **The gap is new hands, not new text.** r2b reads 3,000 of its own training writers' joined
-   units at 3.31% and the validation writers' at 8.39%. Most validation labels were also written
+   units at 3.31% and the validation writers' at 8.37%. Most validation labels were also written
    by some training writer (92% of the cursive words, 70% of the lines), yet they read no better
-   than labels never seen in training (r3c: 7.34% against 7.36%), and within each category they
+   than labels never seen in training (r3c: 7.35% against 7.27%), and within each category they
    read worse. So the primary measures reading new hands, not remembered text.
 
 ### Reproducing r3c
 
 The units a run trains on are fixed by `--seed` and `--workers`; the GPU's arithmetic is not
 promised to be the same bit for bit, so a rerun reads close to these numbers, not exactly at them.
+The runs here trained on version 1's training writers; `unipen.py --build` makes version 2, whose
+training side also holds 7 more writer ids grouped with people already in it (285 more units of
+joined writing), so a rerun draws from slightly more of the same people.
 
 ```sh
 PY=~/Library/Caches/grimoire-hwr-venv/bin/python
@@ -818,7 +877,7 @@ $PY evaluate.py --data DATA --run r3c --lm DATA/lm/en.lm                  # guar
 $PY evaluate.py --data DATA --run r3c --hand 2 --n 1000                   # the joined hand
 $PY uji.py --data DATA --run r3c --split val                              # UJI validation
 $PY evaluate.py --data DATA --run r3c --unipen test --lm DATA/lm/en.lm \
-    --alpha 0.3 --beta 1.0 --oov 6                                        # once a round
+    --alpha 0.3 --beta 1.0 --oov 6                        # to report, never to choose
 $PY export.py --data DATA --run r3c --out DATA/packages/org.grimoire.hwr.en --version 0.3.0
 $PY export.py --data DATA --run r3c --out DATA/packages/org.grimoire.hwr.en-f16 \
     --version 0.3.0 --dtype f16
@@ -907,7 +966,7 @@ either all in the test set or all in the training set, never split.
 | `decode.py`, `lm.py` | the reading (best path, beam search), the language model and word list |
 | `export.py` | `model.bin` writer and reader, the reference forward pass, the fixture |
 | `uji.py` | words from a public set of real, separately written characters |
-| `unipen.py` | UNIPEN's real handwriting: the format, the units, the writer split |
+| `unipen.py` | UNIPEN's real handwriting: the format, the units, the split by person |
 | `pages.py`, `prompts.py`, `collect.py` | page files to ink, the sheets, labeled real ink |
 | `fetch_data.py`, `requirements.txt` | the pinned sources and the pinned environment |
 | `preview.py` | a picture of generated or UNIPEN ink |

@@ -21,10 +21,14 @@ share of units read with no error, overall and by kind, and with --show N the fi
 
 The test sets: the training fonts and the held-out fonts on the held-out books' text (--hand 2:
 written in synth.py's joined hand), and words set in the characters of the UJI set's 20 test
-writers (when it was fetched); --n units each (2000). The validation sets, which nothing is
-trained on and which share no text with the language model: the validation books' text
-(lm.VAL_BOOKS) in the held-out fonts and in the characters of the UJI set's 40 training writers.
-Neither a validation set nor a test set is ever written by w01's hand.
+writers (when it was fetched); --n units each (2000). The validation sets: the validation books'
+text (lm.VAL_BOOKS), which the language model does not hold, in the held-out fonts and in the
+characters of the UJI set's 40 training writers. The network is not kept from either: the fonts and
+UJI training sources write every book but the two held out (data.load), the validation books
+included, and the UJI writers are training writers (34 of the 40 since uji.VAL_WRITERS, all 40 for
+a2). So these sets tune the reading on network output for text and hands it was trained on;
+UNIPEN's validation writers (--unipen val) are writers it never saw. Neither a validation set nor a
+test set is ever written by w01's hand.
 
 UNIPEN: every unit of the split's writers, by category, and "joined", the cursive words and the
 lines of text together, the round's primary measure; --n N reads at most N units of each category.
