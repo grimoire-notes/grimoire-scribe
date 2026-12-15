@@ -13092,13 +13092,19 @@ const KB_OWNER_EDITOR: u32 = 0x10;
 /// them: their contacts are found by their rects).
 const KF_HIT_STRIP_CANCEL: i32 = 1;
 const P_HELD_OPEN: i32 = 91;
+/// The widgets' frames on the page, as the toolbar's front lists them (arg the frame's place in WidgetHost.frames): a
+/// frame's close, its minimize, and a minimized frame's bar (a tap restores it). Their contacts are the frames' own
+/// (widget_down), as a finger's are.
+const P_FRAME_CLOSE: i32 = 92;
+const P_FRAME_MIN: i32 = 93;
+const P_FRAME_BAR: i32 = 94;
 
 /// The notebook for the keys (keynav.rs), in the order its contacts go (editor_event_in): Settings over it is the
 /// Library's front; then whatever is over the page, each sheet, card, popup and bar a Menu over its own hits (a
-/// keyboard's keys type on an open keyboard: Text; a controller has no keys there yet); the Graph its own keys with
-/// the shortcuts on (mapview_focus_front); the strip of a link being made its Cancel; the toolbar while it has the
-/// focus (the `menus` action, Tab or Start); the bare page otherwise, whose only key of the engine's is the way into
-/// the toolbar.
+/// keyboard's keys type on an open keyboard: Text; a controller has no keys there yet); the Graph a Menu too, whose
+/// plain arrows pan it while the ring is hidden (mapview_focus_front); the strip of a link being made its Cancel; the
+/// toolbar while it has the focus (the `menus` action, Tab or Start), with the widgets' frames on the page (their
+/// close and minimize); the bare page otherwise, whose only key of the engine's is the way into the toolbar.
 pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
     use crate::keynav::{focus_key, FocusFront, FrontKind, TOOLBAR_SHEET};
     if crate::library::library_settings_active(a) {
@@ -13135,7 +13141,7 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         if s.map_kb.open {
             return typing(&s.map_kb, 1);
         }
-        let mut f = mapview_focus_front(&s.map, pad, app_shortcuts_on(a), key(KF_GRAPH, s.map.list as u32), "editor.graph");
+        let mut f = mapview_focus_front(&s.map, key(KF_GRAPH, s.map.list as u32), "editor.graph");
         if f.kind == FrontKind::Menu {
             f.scroll = Some(graph_scroll);
         }
@@ -13247,9 +13253,38 @@ pub fn editor_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
             let (_, button) = heavy_note_rects(a, true);
             hits_add(&mut f.hits, button, P_HELD_OPEN, 0);
         }
+        frames_focus_hits(s, &mut f.hits);
         return f;
     }
     FocusFront::of(FrontKind::Page)
+}
+
+/// The widgets' frames on the page for the toolbar's front (issue #526): from the lowest to the topmost, each frame's
+/// whole rect (no target: a frame above covers what is under it, as for a finger) and its close and minimize, or a
+/// minimized one's bar. Nothing where the toolbar takes the contact first (editor_event_in's order).
+fn frames_focus_hits(s: &EditorState, l: &mut HitList) {
+    for i in s.widgets.draw_order() {
+        let Some(f) = s.widgets.frames.get(i) else { continue };
+        let r = f.rect();
+        if rect_is_empty(r) {
+            continue;
+        }
+        let clear = !rect_overlaps(r, s.panel);
+        if f.layout.minimized {
+            if clear {
+                hits_add(l, r, P_FRAME_BAR, i as i32);
+            }
+            continue;
+        }
+        if clear {
+            hits_add_as(l, r, P_FRAME_BAR, i as i32, HitRole::Skip);
+        }
+        for (id, b) in [(P_FRAME_MIN, f.minimize_rect()), (P_FRAME_CLOSE, f.close_rect())] {
+            if !rect_is_empty(b) && !rect_overlaps(b, s.panel) {
+                hits_add(l, b, id, i as i32);
+            }
+        }
+    }
 }
 
 /// The tool picker's scroll for the keys (keynav.rs FocusFront.scroll): the ring past the last saved pens' row
