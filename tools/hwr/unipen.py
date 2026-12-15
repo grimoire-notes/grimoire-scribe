@@ -67,7 +67,8 @@ than one: one source gives each of a writer's sessions its own id, the session a
 initials before a session or registration number (<name>_1 and <name>_2). person_key takes such
 an id to its person: rNN-WW to r*-WW, and an id ending in an underscore and a number to what comes
 before. Different writers can share such a prefix (two such groups in this release hold three and
-five different hands); they are kept together too, which costs only the evenness of the split.
+five different hands, and a few more, all on the training side, may join different people); they
+are kept together too, which costs only the evenness of the split.
 
 The split (version 2, by person): each id is first given train, val or test by the SHA-256 of the
 id, 80/10/10, and then every id of one person goes to the first of train, val and test that one of

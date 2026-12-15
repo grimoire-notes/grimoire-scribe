@@ -232,8 +232,8 @@ under each, and others give a writer's second session a numbered suffix. So the 
 person (`unipen.person_key`, version 2): each id is placed by the SHA-256 of the id, 80% training,
 10% validation, 10% test, and a person whose ids fall on different sides goes, with all of them, to
 the first of training, validation and test among them. The rule also joins ids it cannot tell
-from one person's (two such groups in this release hold several hands), which costs only the
-split's evenness. The file is kept once made, so the split is the same every time; the build
+from one person's (at least two such groups in this release hold several hands), which costs only
+the split's evenness. The file is kept once made, so the split is the same every time; the build
 itself gives the same bytes every time. `unipen.py` describes the format as it is read and every
 rule below.
 
