@@ -839,10 +839,14 @@ pub const APP_APART_MAX: usize = 4;
 /// (canvas.rs canvas_changed_bands: APP_APART_GAP_PX unchanged rows part two, neighbours are joined while their box is
 /// under A, and at most APP_APART_MAX remain). One part, or two or more of A or more each (refreshes of the slow kind
 /// either way), is refreshed whole. A UI, Clean or Full pass is refreshed whole.
+///
+/// So is a pass that stopped the module (a trap, its budget used up): what it left, the body white where the module
+/// drew nothing, waits whole for the flush that follows the tick. A pass for input closes the app before that flush
+/// (apphost_failed), and the Library's refresh covers it, so none of it reaches the panel; a part sent at once would.
 fn apphost_apart(a: &App, kept: &Canvas, at: Rect, changed: Rect, mode: RefreshMode) -> Vec<Rect> {
     let under = display_fast_apart_area();
     let area = |r: Rect| r.w as i64 * r.h as i64;
-    if mode != RefreshMode::Fast || under <= 0 || area(changed) < under {
+    if mode != RefreshMode::Fast || under <= 0 || area(changed) < under || a.app_view.last_error().is_some() {
         return Vec::new();
     }
     let parts = canvas_changed_bands(kept, &a.screen, at, changed, APP_APART_GAP_PX, under, APP_APART_MAX);
@@ -852,14 +856,26 @@ fn apphost_apart(a: &App, kept: &Canvas, at: Rect, changed: Rect, mode: RefreshM
     parts
 }
 
+/// Whether what waits to be refreshed from before a pass refreshed apart (`a.dirty`: the last part of a pass before it
+/// that no flush has sent yet, say) goes out alone before the pass's first part `part`: when the part would grow it into
+/// a box of display_fast_apart_area or more, the large refresh that refreshing apart spares. Not when nothing waits,
+/// nor when what waits holds the part already (a Full of the screen): the part joins it then, as a pass refreshed whole
+/// joins what waits.
+fn apphost_waits_alone(a: &App, part: Rect) -> bool {
+    let grown = rect_union(a.dirty, part);
+    let large = grown.w as i64 * grown.h as i64 >= display_fast_apart_area();
+    !rect_is_empty(a.dirty) && !rect_contains_rect(a.dirty, part) && large
+}
+
 /// A drawing pass of the app (the one input owed, one a redraw request brought, or the status bar's minute): the app
 /// drawn once, and only the part of the screen the pass changed refreshed, in `mode` (nothing, when it changed
 /// nothing). Returns that part. Every pass drawn into the screen is refreshed so: a change drawn and not refreshed would
 /// leave the screen ahead of the panel, and the next pass, compared with the screen, would not send it.
 ///
 /// A fast pass whose changes lie far apart, on a platform whose small fast refreshes are quicker (apphost_apart), is
-/// refreshed in parts: each but the last presented at once, in its own refresh (with whatever else waited to be), and
-/// the last left to the flush that follows the tick, as a pass refreshed whole is.
+/// refreshed in parts: each but the last presented at once, in its own refresh, and the last left to the flush that
+/// follows the tick, as a pass refreshed whole is. What waited to be refreshed from before goes out with the first
+/// part, or alone before it where the two together would be a large refresh (apphost_waits_alone).
 fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
     let screen = Rect::new(0, 0, a.w, a.h);
     let kept = kit_keep(&a.screen, screen);
@@ -869,6 +885,9 @@ fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
         let parts = kept.as_ref().map_or_else(Vec::new, |(k, at)| apphost_apart(a, k, *at, changed, mode));
         match parts.split_last() {
             Some((&last, first)) => {
+                if apphost_waits_alone(a, parts[0]) {
+                    app_flush(a);
+                }
                 for &part in first {
                     app_invalidate(a, part, mode);
                     app_flush(a);

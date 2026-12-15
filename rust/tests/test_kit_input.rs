@@ -1424,17 +1424,38 @@ fn the_redraw_min_metric_says_the_apps_floor_and_a_widget_does_not_know_it() {
 /// screen, in the order they went out (the clock set to `t` first).
 #[cfg(feature = "sim")]
 fn presents_of_tick(a: &mut App, t: u32) -> Vec<(RefreshMode, Rect)> {
+    presents_of_tick_after(a, t, &[])
+}
+
+/// `presents_of_tick` with `waits` (parts of the screen, each with its mode) invalidated before the tick, as what was
+/// drawn before it and waits for a flush.
+#[cfg(feature = "sim")]
+fn presents_of_tick_after(a: &mut App, t: u32, waits: &[(Rect, RefreshMode)]) -> Vec<(RefreshMode, Rect)> {
     sim_clock_set(Some(t));
     a.dirty = RECT_EMPTY;
+    for &(r, mode) in waits {
+        app_invalidate(a, r, mode);
+    }
     let _ = grimoire::sim_sdl::sim_present_log(true);
     grimoire::apphost::apphost_tick(a, t);
     app_flush(a);
     grimoire::sim_sdl::sim_present_log(false).into_iter().map(|(_, mode, r)| (mode, r)).collect()
 }
 
+/// The simulator's panel opened, as mainloop opens it (test_sheets_probe.rs's way), so that app_flush presents; and
+/// an eighth of it, the area display_fast_apart_area is set to by these tests.
+#[cfg(feature = "sim")]
+fn apart_panel() -> i64 {
+    std::env::set_var("GRIMOIRE_SCRIPT", "/dev/null");
+    let (mut pw, mut ph, mut dpi) = (0, 0, 0.0f32);
+    assert_eq!(display_open(&mut pw, &mut ph, &mut dpi), 0);
+    assert_eq!((pw, ph), SCREEN);
+    SCREEN.0 as i64 * SCREEN.1 as i64 / 8
+}
+
 /// An app whose every pass fills each of `squares` (x, y and side, in the body) with one gray, 160 on its odd passes
-/// and 96 on its even ones, so that each pass changes them all, and asks for a pass 100 ms after each of its first
-/// `until`.
+/// and 96 on its even ones, so that each pass changes them all, and asks for a pass 100 ms after each while it has
+/// drawn fewer than `until` (so `until` passes in all).
 #[cfg(feature = "sim")]
 fn changing_squares(squares: &[(i32, i32, i32)], until: i32) -> Kit {
     let mut k = Kit::new(Host::App, Vec::new());
@@ -1457,12 +1478,7 @@ fn changing_squares(squares: &[(i32, i32, i32)], until: i32) -> Kit {
 #[test]
 fn a_fast_pass_whose_changes_lie_far_apart_is_refreshed_apart_where_small_refreshes_are_quicker() {
     let root = fresh_root("apart");
-    // (app_flush presents: the panel is opened first, as mainloop opens it, test_sheets_probe.rs's way)
-    std::env::set_var("GRIMOIRE_SCRIPT", "/dev/null");
-    let (mut pw, mut ph, mut dpi) = (0, 0, 0.0f32);
-    assert_eq!(display_open(&mut pw, &mut ph, &mut dpi), 0);
-    assert_eq!((pw, ph), SCREEN);
-    let eighth = SCREEN.0 as i64 * SCREEN.1 as i64 / 8;
+    let eighth = apart_panel();
     let (ui, fast) = (RefreshMode::Ui, RefreshMode::Fast);
     let sq = |x: i32, y: i32, side: i32| Rect { x, y, w: side, h: side };
     let (top, bottom) = (sq(100, 100, 40), sq(1700, 2300, 40));
@@ -1511,6 +1527,98 @@ fn a_fast_pass_whose_changes_lie_far_apart_is_refreshed_apart_where_small_refres
     assert_eq!(presents_of_tick(&mut a, 10_450), vec![(RefreshMode::Clean, both)]);
     sim_clock_set(None);
     app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What waits to be refreshed from before a pass refreshed apart goes out alone before the pass's first part where the
+/// two together would be a box of the area or more, so that each refresh stays of the quick kind: here the last part of
+/// the pass before, drawn with no flush between, as two passes in one tick would be. The first part joins what waits
+/// where their box stays under the area, or where what waits holds it already (a Full of the screen), as a pass
+/// refreshed whole joins what waits.
+#[cfg(feature = "sim")]
+#[test]
+fn what_waits_before_a_pass_refreshed_apart_goes_out_alone_where_its_first_part_would_make_it_large() {
+    let root = fresh_root("apartwaits");
+    sim_fast_apart_set(Some(apart_panel()));
+    let (fast, full) = (RefreshMode::Fast, RefreshMode::Full);
+    let sq = |x: i32, y: i32, side: i32| Rect { x, y, w: side, h: side };
+    let (top, bottom) = (sq(100, 100, 40), sq(1700, 2300, 40));
+    let id = "test.ki.apart.waits";
+    let mut a = asked_open(id, &changing_squares(&[(100, 100, 40), (1700, 2300, 40)], 6).bytes(), 10_000);
+    assert_eq!(presents_of_tick(&mut a, 10_100), vec![(RefreshMode::Ui, rect_union(top, bottom))]);
+    // two passes back to back, fast, and one flush after both: the second's top part does not join the bottom part the
+    // first left waiting, whose box with it is most of the screen
+    sim_clock_set(Some(10_200));
+    a.dirty = RECT_EMPTY;
+    let _ = grimoire::sim_sdl::sim_present_log(true);
+    grimoire::apphost::apphost_tick(&mut a, 10_200);
+    assert_eq!((a.dirty, a.dirty_mode), (bottom, fast), "the first pass's last part waits for the flush");
+    sim_clock_set(Some(10_300));
+    grimoire::apphost::apphost_tick(&mut a, 10_300);
+    app_flush(&mut a);
+    let sent: Vec<(RefreshMode, Rect)> = grimoire::sim_sdl::sim_present_log(false).into_iter().map(|(_, mode, r)| (mode, r)).collect();
+    assert_eq!(sent, vec![(fast, top), (fast, bottom), (fast, top), (fast, bottom)]);
+    // what waits near the top part: their box is under the area, so the part joins it
+    let near = sq(200, 200, 40);
+    assert_eq!(presents_of_tick_after(&mut a, 10_400, &[(near, fast)]), vec![(fast, rect_union(near, top)), (fast, bottom)]);
+    // a Full of the screen waits: it holds the top part, which joins it
+    let screen = Rect::new(0, 0, SCREEN.0, SCREEN.1);
+    assert_eq!(presents_of_tick_after(&mut a, 10_500, &[(screen, full)]), vec![(full, screen), (fast, bottom)]);
+    assert_eq!(presents_of_tick(&mut a, 10_649), vec![]);
+    assert_eq!(presents_of_tick(&mut a, 10_650), vec![(RefreshMode::Clean, rect_union(top, bottom))], "one clean of all they covered");
+    sim_fast_apart_set(None);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// wasm's `unreachable`: a trap, which stops the module.
+#[cfg(feature = "sim")]
+const UNREACHABLE: u8 = 0x00;
+
+/// A fast pass that stops the module (a trap here; a budget used up is the same) is refreshed whole, never apart, as on
+/// a platform that answers 0: what it left (the body white, where the module drew nothing) waits for the flush that
+/// follows the tick. A press's pass closes the app in its own tick, so the Library's Full refresh is all that goes
+/// out; a pass the app asked for goes out as the one box, and the next tick closes the app.
+#[cfg(feature = "sim")]
+#[test]
+fn a_fast_pass_that_stops_the_module_is_refreshed_whole() {
+    let root = fresh_root("apartstop");
+    let eighth = apart_panel();
+    let sq = |x: i32, y: i32, side: i32| Rect { x, y, w: side, h: side };
+    let both = rect_union(sq(100, 100, 40), sq(1700, 2300, 40));
+    let screen = Rect::new(0, 0, SCREEN.0, SCREEN.1);
+    // (the squares at opposite corners; every event owes a pass, and the pass `stop` stops the module)
+    let stopping = |until: i32, stop: i32| {
+        let mut k = changing_squares(&[(100, 100, 40), (1700, 2300, 40)], until);
+        k.event = Some(i(1));
+        k.code[0].extend(when(seq(&[load(R_AT), i(stop), vec![EQ]]), vec![UNREACHABLE]));
+        k.bytes()
+    };
+    for (n, area) in [Some(eighth), None].into_iter().enumerate() {
+        sim_fast_apart_set(area);
+        // a press's pass, fast, the second: it stops the module, and the app closes in that tick
+        let id = format!("test.ki.apart.stop.{n}");
+        let mut a = asked_open(&id, &stopping(1, 2), 10_000);
+        sim_clock_set(Some(10_100));
+        assert!(grimoire::apphost::apphost_event(&mut a, &InEvent { type_: InType::TouchDown, x: 900.0, y: 1200.0, t_ms: 10_100, ..Default::default() }));
+        assert_eq!(presents_of_tick(&mut a, 10_100), vec![], "{area:?}: no pass while the contact may be a tap");
+        assert_eq!(presents_of_tick(&mut a, 10_100 + HOLD_MS), vec![(RefreshMode::Full, screen)], "{area:?}: the Library's refresh alone, none of the white");
+        assert!(!grimoire::apphost::apphost_open(&a), "{area:?}: closed");
+        assert!(a.toast.as_str().starts_with("The app stopped"), "{area:?}: {}", a.toast.as_str());
+        app_done(a, &id);
+        // a pass the app asked for, back to back (fast), the third: the one box; the next tick closes the app
+        let id = format!("test.ki.apart.stopasked.{n}");
+        let mut a = asked_open(&id, &stopping(3, 3), 10_000);
+        assert_eq!(presents_of_tick(&mut a, 10_100), vec![(RefreshMode::Ui, both)], "{area:?}");
+        assert_eq!(presents_of_tick(&mut a, 10_200), vec![(RefreshMode::Fast, both)], "{area:?}: whole");
+        assert!(grimoire::apphost::apphost_open(&a), "{area:?}: open until the next tick");
+        assert_eq!(presents_of_tick(&mut a, 10_300), vec![(RefreshMode::Full, screen)], "{area:?}");
+        assert!(!grimoire::apphost::apphost_open(&a), "{area:?}: closed");
+        app_done(a, &id);
+    }
+    sim_fast_apart_set(None);
+    sim_clock_set(None);
     let _ = std::fs::remove_dir_all(root);
 }
 

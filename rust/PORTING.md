@@ -197,9 +197,10 @@ and the kit's metric REDRAW_MIN answers it (docs/KIT.md, Metrics); the default i
 host keeps its own 100 ms whatever the platform says. `display_fast_apart_area` is the panel's pixels under which a
 fast refresh is of the quick kind: an app's fast pass whose changes lie far apart, in a box at least that large, is
 then sent as up to four presents, one for each part, each with its own rect, top to bottom (apphost.rs
-apphost_pass); the default, 0, sends the one box, as the Kindle needs: its fast refresh takes its waveform's time
-whatever its size. The simulator answers the defaults; its tests set others with `sim_redraw_min_set` and
-`sim_fast_apart_set`.
+apphost_pass). A refresh that already waits is sent with the first part, or alone before it where the two together
+would be at least that large. The default, 0, sends the one box, as the Kindle needs: its fast refresh takes its
+waveform's time whatever its size. The simulator answers the defaults; its tests set others with
+`sim_redraw_min_set` and `sim_fast_apart_set`.
 
 A platform whose data root sits inside a larger storage, one the user's other files are in, sets
 `GRIMOIRE_STORAGE` to that storage: the root of Files' All storage and of every storage path Grimoire keeps
