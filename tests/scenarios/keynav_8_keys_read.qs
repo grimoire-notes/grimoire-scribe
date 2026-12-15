@@ -39,3 +39,26 @@ keyup 304 0 1
 wait 200
 expect library.sheet is none
 expect running is 1
+# On a page, with no shortcut for Tab, Tab is the fixed way into the toolbar: held past the keys' repeat (400 ms) it
+# gives the toolbar the focus once and keeps it there; Tab again gives the page back; Esc goes back to the Library.
+tap library add
+wait 100
+tap library add.new-notebook
+wait 100
+tap library create
+wait 300
+expect screen is editor
+key 15 0
+wait 900
+expect focus.toolbar is 1
+keyup 15 0
+wait 100
+expect focus.toolbar is 1
+key 15 0
+keyup 15 0
+wait 100
+expect focus.toolbar is 0
+key 1 0
+keyup 1 0
+wait 700
+expect screen is library
