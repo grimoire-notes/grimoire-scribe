@@ -1519,8 +1519,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    ink keeps off the panel only while the panel shows. The Kindle's own screen is unchanged.
 
    The toast is the third layer (2.0.0-beta.2, LIVE_LAYER_TOAST; the owner: "Enable toasts on the live
-   view display. they don't show up now."), drawn over the other two and always shown: there is no
-   switch and no setting. As `app_flush` draws it over a present it draws it again for the layer
+   view display. they don't show up now."), drawn over the others (the focus ring's too, below) and always
+   shown: there is no switch and no setting. As `app_flush` draws it over a present it draws it again for the layer
    (`live_toast_sync`, `live_layer_drawn`), so the browser has its place and its look as the panel has
    them. Its pixels have alpha (gray and alpha, two bytes a pixel, and a PNG of color type 4): the
    toast is drawn twice, into a canvas all black and one all white, and where the two agree the layer
@@ -1555,6 +1555,29 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    needs the two canvases for the draws (one byte a pixel each, the toast's size) only while it tells
    the layer. A browser that does not know a layer id leaves it out (`i < layers.length`), so a page
    from before it shows no toast and nothing else changes, and the hello's version stays 3.
+
+   The focus ring of the keys and a controller (issue #526) is the fourth layer (LIVE_LAYER_RING, issue
+   #545; the owner: "the new controller highlights don't show in the live view"), drawn over the toolbar
+   and the corner and under the toast (the browser draws the layers in LIVE_LAYER_ORDER, not in the order
+   of their ids) and always shown, with no switch. keynav.rs draws the ring over a present after Live
+   view's copy (`keynav_cover`) and moves it with presents of its own (`keynav_flush_own`), so it is never
+   in the frame. Its layer holds no pixels in the shared frame, only its words (one Seq<5>, 24 bytes: the
+   ring's box on the screen and its look, `RingLook::pack`: the band widths, the corners' radius and
+   whether they are cut), and each tile viewer draws its PNG from them with the panel's own function
+   (`keynav_ring_px`, gray and alpha: the white and black bands opaque, the rest clear), so a browser
+   draws the pixels the panel shows, Gothic's cut corners and Classic's round ones alike. `keynav_live`
+   tells it from every flush, the early return's included (the ring's own presents end there): the box
+   after a present that drew the ring, none once the ring goes, and nothing while the words are the same
+   (`live_focus_ring` writes only a change). Like the toast it is none while the state is not LIVE_AWAKE
+   (`live_set_state` takes it away as the state leaves it, `live_focus_ring` tells none meanwhile, and
+   the browser drops its own with the state frame) and none over a password keyboard
+   (`library_secret_typed`: where the ring is on the keys says what is typed); a screen of another size
+   than the frame's (a turn not told yet) tells nothing, and a turn takes it away until the turned
+   screen's flush. The cost: 24 bytes of the shared frame, and in a viewer child one draw of the ring's
+   box (two bytes a pixel) per change; nothing while Live view is off. The shared bar's layer is copied
+   before the overlays are drawn into a.screen (`status_cover` before `linkui_cover`, `keynav_cover` and
+   the chip), so none of them is ever copied into it. A page from before the ring's layer leaves it out
+   and shows no ring.
 
    The page works per animation frame: a batch read only unions its rect into what waits, and the
    next frame composes it once (a burst after a Wi-Fi stall is one compose), shows it, draws the
