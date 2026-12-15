@@ -136,6 +136,29 @@ pub trait Platform: Sync {
         let _ = url;
         false
     }
+    /// Where Grimacs may open and save files beyond Notes (docs/GRIMACS.md 2.11). None (the default): Grimacs stays inside
+    /// Notes, `~` is Notes, and its init folder is `grimacs` in Grimoire's folder.
+    fn files_reach(&self) -> Option<&'static dyn crate::gfile::FileReach> {
+        None
+    }
+    /// Emacs's `system-type` here, for an init file's conditions: "gnu/linux" (the default), "darwin" or "windows-nt".
+    fn sys_system_type(&self) -> &'static str {
+        "gnu/linux"
+    }
+    /// The system clipboard's text, on a system whose clipboard other programs share. None (the default): Grimoire's own
+    /// clipboard only.
+    fn sys_clipboard_text(&self) -> Option<String> {
+        None
+    }
+    /// Puts text on the system clipboard (nothing, by default).
+    fn sys_clipboard_set(&self, text: &str) {
+        let _ = text;
+    }
+    /// Whether a click or a tap leaves Grimacs's prompts to the keyboard, with no on-screen keyboard. False (the
+    /// default): a touch opens the touch minibuffer.
+    fn input_keyboard_first(&self) -> bool {
+        false
+    }
 }
 
 /// An in-tree platform: a unit type whose methods are its modules' functions. `$display`, `$input`
@@ -414,6 +437,26 @@ in_tree_platform!(
         fn sys_open_link(&self, url: &str) -> bool {
             crate::sim_sdl::sys_open_link(url)
         }
+        #[inline]
+        fn files_reach(&self) -> Option<&'static dyn crate::gfile::FileReach> {
+            crate::sim_sdl::files_reach()
+        }
+        #[inline]
+        fn sys_system_type(&self) -> &'static str {
+            crate::sim_sdl::sys_system_type()
+        }
+        #[inline]
+        fn sys_clipboard_text(&self) -> Option<String> {
+            crate::sim_sdl::sys_clipboard_text()
+        }
+        #[inline]
+        fn sys_clipboard_set(&self, text: &str) {
+            crate::sim_sdl::sys_clipboard_set(text)
+        }
+        #[inline]
+        fn input_keyboard_first(&self) -> bool {
+            crate::sim_sdl::input_keyboard_first()
+        }
     }
 );
 
@@ -462,5 +505,54 @@ pub(crate) fn active() -> &'static dyn Platform {
     match REGISTERED.get() {
         Some(p) => *p,
         None => &NoPlatform,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The five hooks Grimacs on a computer asks (#544) keep a platform that names none of them as the Kindle is:
+    /// Notes only, gnu/linux, no system clipboard, a tap opens the touch minibuffer.
+    #[cfg(not(any(feature = "kindle", feature = "sim")))]
+    #[test]
+    fn the_hooks_default_to_notes_only() {
+        let p = NoPlatform;
+        assert!(p.files_reach().is_none());
+        assert_eq!(p.sys_system_type(), "gnu/linux");
+        assert_eq!(p.sys_clipboard_text(), None);
+        p.sys_clipboard_set("x");
+        assert_eq!(p.sys_clipboard_text(), None);
+        assert!(!p.input_keyboard_first());
+    }
+
+    /// The forwarders answer a unit test's overrides on its own thread, and the platform's again after.
+    #[test]
+    fn the_forwarders_take_a_tests_answers() {
+        struct Home;
+        impl crate::gfile::FileReach for Home {
+            fn home(&self) -> &str {
+                "/home/test"
+            }
+        }
+        static HOME: Home = Home;
+        let before = crate::light::files_reach().map(|r| r.home().to_string());
+        crate::light::test_files_reach(Some(Some(&HOME)));
+        assert_eq!(crate::light::files_reach().map(|r| r.home()), Some("/home/test"));
+        crate::light::test_files_reach(Some(None));
+        assert!(crate::light::files_reach().is_none());
+        crate::light::test_files_reach(None);
+        assert_eq!(crate::light::files_reach().map(|r| r.home().to_string()), before);
+        crate::light::test_clipboard(Some(Some("old".into())));
+        assert_eq!(crate::light::sys_clipboard_text().as_deref(), Some("old"));
+        crate::light::sys_clipboard_set("new");
+        assert_eq!(crate::light::sys_clipboard_text().as_deref(), Some("new"));
+        crate::light::test_clipboard(Some(None));
+        crate::light::sys_clipboard_set("gone");
+        assert_eq!(crate::light::sys_clipboard_text(), None);
+        crate::light::test_clipboard(None);
+        crate::light::test_keyboard_first(Some(true));
+        assert!(crate::light::input_keyboard_first());
+        crate::light::test_keyboard_first(None);
     }
 }
