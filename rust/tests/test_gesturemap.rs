@@ -484,6 +484,83 @@ fn old_clear_page_defaults_read_as_none() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// ---- fingers and pen (issue #535) ----
+
+fn formatted(m: &GestureMap) -> String {
+    let mut bytes = Vec::new();
+    check!(gesturemap_format(m, &mut bytes));
+    String::from_utf8(bytes).unwrap()
+}
+
+fn chords_built_ins_and_round_trip() {
+    // The built-ins are implicit: two fingers on the page lasso, at the edge erase an area, one finger is off.
+    let (m, n) = parsed("");
+    check!(n == 0 && gesturemap_chord(&m, CHORD_PAGE) == SHORTCUT_SELECT);
+    check!(gesturemap_chord(&m, CHORD_EDGE) == SHORTCUT_HOLD_AREA_ERASER && gesturemap_chord(&m, CHORD_ONE) == 0);
+    check!(!gesturemap_chord_right(&m) && !formatted(&m).contains("Chord"));
+    // Each slot and the side set: written in the table's order after the pen slots, read back the same.
+    let (mut m, _) = parsed("pen.Button.hold=hold-eraser\n");
+    check!(gesturemap_chord_set(&mut m, CHORD_PAGE, SHORTCUT_TOOL_BASE + TOOL_HIGHLIGHTER.0) == 0);
+    check!(gesturemap_chord_set(&mut m, CHORD_EDGE, 0) == 0);
+    check!(gesturemap_chord_set(&mut m, CHORD_ONE, SHORTCUT_SELECT_EXACT) == 0);
+    check!(gesturemap_chord_set_side(&mut m, true) == 0);
+    let text = formatted(&m);
+    check!(text.contains("pen.Button.hold=hold-eraser\npen.Chord2.page=tool:highlighter\npen.Chord2.edge=nothing\npen.Chord1.page=select-exact\npen.Chord.side=right\n"));
+    let (back, n) = parsed(&text);
+    check!(n == 0 && gesturemap_chord(&back, CHORD_PAGE) == SHORTCUT_TOOL_BASE + TOOL_HIGHLIGHTER.0);
+    check!(gesturemap_chord(&back, CHORD_EDGE) == 0 && gesturemap_chord(&back, CHORD_ONE) == SHORTCUT_SELECT_EXACT);
+    check!(gesturemap_chord_right(&back) && formatted(&back) == text);
+    // Keys in any case, and left as the built-in side writes nothing.
+    let (m, n) = parsed("PEN.chord2.PAGE=white\npen.chord.side=left\n");
+    check!(n == 0 && gesturemap_chord(&m, CHORD_PAGE) == SHORTCUT_WHITE && !formatted(&m).contains("Chord.side"));
+    // The same action on several chords, and on another gesture too.
+    let (m, n) = parsed("pen.Chord2.page=hold-eraser\npen.Chord2.edge=hold-eraser\npen.Button.hold=hold-eraser\n");
+    check!(n == 0 && gesturemap_chord(&m, CHORD_PAGE) == gesturemap_chord(&m, CHORD_EDGE));
+    // Reset is the built-ins; clearing an action's gestures leaves the chords.
+    let (mut m, _) = parsed("pen.Chord2.page=tool:marker\n");
+    gesturemap_clear_action(&mut m, SHORTCUT_TOOL_BASE + TOOL_MARKER.0);
+    check!(gesturemap_chord(&m, CHORD_PAGE) == SHORTCUT_TOOL_BASE + TOOL_MARKER.0);
+    gesturemap_defaults(&mut m);
+    check!(gesturemap_chord(&m, CHORD_PAGE) == SHORTCUT_SELECT);
+}
+
+fn chords_carry_and_refuse() {
+    // An action a later version has: carried, the slot keeps its built-in.
+    let (m, n) = parsed("pen.Chord2.page=tool:quill\n");
+    check!(n == 0 && gesturemap_chord(&m, CHORD_PAGE) == SHORTCUT_SELECT);
+    check!(gesturemap_carried(&m) == b"pen.Chord2.page=tool:quill\n" && formatted(&m).ends_with("pen.Chord2.page=tool:quill\n"));
+    // A slot a later version has: carried as any pen slot it does not know.
+    let (m, n) = parsed("pen.Chord3.page=select\npen.Chord2.corner=select\n");
+    check!(n == 0 && gesturemap_carried(&m) == b"pen.Chord3.page=select\npen.Chord2.corner=select\n");
+    // Setting the slot drops what was carried for it.
+    let (mut m, _) = parsed("pen.Chord2.page=tool:quill\n");
+    check!(gesturemap_chord_set(&mut m, CHORD_PAGE, SHORTCUT_WHITE) == 0 && gesturemap_carried(&m).is_empty());
+    // Known but not a chord's: refused and counted; not a name: refused.
+    let (m, n) = parsed("pen.Chord2.page=undo\npen.Chord.side=up!\npen.Chord1.page=\n");
+    check!(n == 3 && gesturemap_chord(&m, CHORD_PAGE) == SHORTCUT_SELECT && !gesturemap_chord_right(&m));
+    let (mut m, _) = parsed("");
+    check!(gesturemap_chord_set(&mut m, CHORD_PAGE, SHORTCUT_UNDO) < 0 && gesturemap_chord_set(&mut m, 9, 0) < 0);
+    // Every chord line this version writes is one 2.0 to 2.4 carry: three parts under pen., a name-like value.
+    let (mut m, _) = parsed("");
+    for (slot, act) in [(CHORD_PAGE, 0), (CHORD_EDGE, SHORTCUT_TOOL_BASE + TOOL_CALLIGRAPHY.0), (CHORD_ONE, SHORTCUT_HOLD_AREA_ERASER)] {
+        gesturemap_chord_set(&mut m, slot, act);
+    }
+    gesturemap_chord_set_side(&mut m, true);
+    for line in formatted(&m).lines().filter(|l| l.contains("Chord")) {
+        let (key, value) = line.split_once('=').unwrap();
+        check!(key.starts_with("pen.") && key.split('.').count() == 3 && !value.is_empty());
+        check!(value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b':' | b'_' | b'-' | b'.')));
+    }
+    // The pen button's hold or drag may be Erase an area while held; its tap may not.
+    let (m, n) = parsed("pen.Button.hold=hold-area-eraser\npen.Button.tap=hold-area-eraser\n");
+    check!(n == 1 && gesturemap_action(&m, pen(PenBtn::Button, PenKind::Hold)) == SHORTCUT_HOLD_AREA_ERASER);
+    check!(gesturemap_action(&m, pen(PenBtn::Button, PenKind::Tap)) == 0);
+    let (m, n) = parsed("pen.Button.drag=hold-area-eraser\n");
+    check!(n == 0 && gesturemap_action(&m, pen(PenBtn::Button, PenKind::Drag)) == SHORTCUT_HOLD_AREA_ERASER);
+    // The sheet's choices are all a chord's.
+    check!(CHORD_CHOICES.iter().all(|&a| gesturemap_chord_valid(a)) && CHORD_CHOICES.len() == 12);
+}
+
 #[test]
 fn test_gesturemap() {
     run!(the_built_ins);
@@ -503,5 +580,7 @@ fn test_gesturemap() {
     run!(pen_hardware_capability_and_raw_carry);
     run!(pen_forward_carry_refusal_is_atomic);
     run!(pen_carry_limits_and_read_failures);
+    run!(chords_built_ins_and_round_trip);
+    run!(chords_carry_and_refuse);
     done();
 }

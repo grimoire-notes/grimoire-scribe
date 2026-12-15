@@ -81,6 +81,46 @@ pub struct GestureMap {
     carried: Vec<u8>,
     /// lines refused, since the last gesturemap_defaults
     pub refused: i32,
+    /// fingers and pen (pen.Chord2.page, pen.Chord2.edge, pen.Chord1.page): the pen's action while they are
+    /// held (0 off), by CHORD_PAGE - 1, CHORD_EDGE - 1, CHORD_ONE - 1
+    chord: [i32; 3],
+    /// pen.Chord.side=right: the fingers' side is the right (a left-handed writer)
+    chord_right: bool,
+}
+
+/// The fingers-and-pen slots' keys in gestures.ini, by CHORD_* - 1. They sit under `pen.` because every
+/// version since 2.0.0 carries a pen slot it does not know unchanged when its value is name-like (checked in
+/// the tags v2.0.0, v2.1.0-beta.2, v2.1.0, v2.3.0 and v2.4.0).
+pub const CHORD_KEYS: [&str; 3] = ["pen.Chord2.page", "pen.Chord2.edge", "pen.Chord1.page"];
+/// The fingers' side's key: `left` (a right-handed writer, the built-in) or `right`.
+pub const CHORD_SIDE_KEY: &str = "pen.Chord.side";
+/// What Settings > Gestures > Fingers and pen offers each slot, in its order (0: Off).
+pub const CHORD_CHOICES: [i32; 12] = [
+    0,
+    SHORTCUT_SELECT,
+    SHORTCUT_SELECT_EXACT,
+    SHORTCUT_HOLD_AREA_ERASER,
+    SHORTCUT_HOLD_ERASER,
+    SHORTCUT_TOOL_BASE + TOOL_HIGHLIGHTER.0,
+    SHORTCUT_WHITE,
+    SHORTCUT_TOOL_BASE + TOOL_MARKER.0,
+    SHORTCUT_TOOL_BASE + TOOL_PENCIL.0,
+    SHORTCUT_TOOL_BASE + TOOL_BALLPOINT.0,
+    SHORTCUT_TOOL_BASE + TOOL_INK_PEN.0,
+    SHORTCUT_TOOL_BASE + TOOL_CALLIGRAPHY.0,
+];
+/// The built-ins: two fingers on the page lasso, two at the edge erase an area, one finger is off.
+const CHORD_BUILT_IN: [i32; 3] = [SHORTCUT_SELECT, SHORTCUT_HOLD_AREA_ERASER, 0];
+
+/// An action a chord may give the pen while the fingers are held: Off, Select or Select exact area, either
+/// eraser while held, White ink, or a tool (tool:eraser acts as Erase while held).
+pub fn gesturemap_chord_valid(action: i32) -> bool {
+    matches!(action, 0 | SHORTCUT_SELECT | SHORTCUT_SELECT_EXACT | SHORTCUT_HOLD_ERASER | SHORTCUT_HOLD_AREA_ERASER | SHORTCUT_WHITE)
+        || ((SHORTCUT_TOOL_BASE..SHORTCUT_TOOL_BASE + TOOL_COUNT as i32).contains(&action) && action_info(action).is_some())
+}
+
+fn chord_ix(slot: i32) -> Option<usize> {
+    (CHORD_PAGE..=CHORD_ONE).contains(&slot).then(|| (slot - CHORD_PAGE) as usize)
 }
 
 fn tk(k: TouchKind) -> usize {
@@ -104,6 +144,7 @@ pub fn gesturemap_defaults(m: &mut GestureMap) {
     m.touch[0][tk(TouchKind::Right)] = SHORTCUT_PREV_PAGE;
     m.touch1[tk(TouchKind::Left)] = SHORTCUT_NEXT_PAGE;
     m.touch1[tk(TouchKind::Right)] = SHORTCUT_PREV_PAGE;
+    m.chord = CHORD_BUILT_IN;
 }
 
 /// Set the hardware capability before loading the map. Reload to activate carried Button2 lines.
@@ -128,7 +169,7 @@ pub fn gesturemap_pen_config(m: &GestureMap) -> PbConfig {
 fn pen_action_valid(kind: PenKind, action: i32) -> bool {
     action == 0 || (action_sources(action) & SRC_PEN != 0 && match action {
         GESTURE_PAN | GESTURE_ZOOM => kind == PenKind::Drag,
-        SHORTCUT_HOLD_ERASER => matches!(kind, PenKind::Hold | PenKind::Drag),
+        SHORTCUT_HOLD_ERASER | SHORTCUT_HOLD_AREA_ERASER => matches!(kind, PenKind::Hold | PenKind::Drag),
         _ => true,
     })
 }
@@ -247,6 +288,50 @@ impl GestureMap {
         self.put_pen(button, kind, action);
     }
 
+    /// A fingers-and-pen line (pen.Chord2.page, pen.Chord2.edge, pen.Chord1.page, pen.Chord.side): Some(false)
+    /// refused, Some(true) taken or carried; None for any other pen line (pen.Chord3.page, pen.Chord2.corner
+    /// and the like go on to the pen slots' rule: carried).
+    fn chord_line(&mut self, a: &str, kind: &str, key: &[u8], line: &[u8], value: &[u8]) -> Option<bool> {
+        if (a, kind) == ("chord", "side") {
+            let right = match value {
+                b"left" => false,
+                b"right" => true,
+                _ if name_like(value) => {
+                    // (a side a later version has: carried, the side stays the built-in)
+                    if !self.carry(key, line) { return Some(false); }
+                    self.chord_right = false;
+                    return Some(true);
+                }
+                _ => return Some(false),
+            };
+            self.chord_right = right;
+            self.uncarry(key);
+            return Some(true);
+        }
+        let slot = match (a, kind) {
+            ("chord2", "page") => CHORD_PAGE,
+            ("chord2", "edge") => CHORD_EDGE,
+            ("chord1", "page") => CHORD_ONE,
+            _ => return None,
+        };
+        let i = chord_ix(slot)?;
+        match value_action(value) {
+            Some(action) if gesturemap_chord_valid(action) => {
+                self.chord[i] = action;
+                self.uncarry(key);
+                Some(true)
+            }
+            Some(_) => Some(false),
+            None if name_like(value) => {
+                // an action a later version has: carried, the slot keeps its built-in
+                if !self.carry(key, line) { return Some(false); }
+                self.chord[i] = CHORD_BUILT_IN[i];
+                Some(true)
+            }
+            None => Some(false),
+        }
+    }
+
     /// One raw `key=value` line: false when refused; trim only the parsed key and value.
     fn line(&mut self, line: &[u8]) -> bool {
         if !self.writable { return false; }
@@ -275,6 +360,9 @@ impl GestureMap {
                 gesturemap_set(self, GestureKey::Touch { fingers, kind}, action)>= 0
             }
             ("pen", Some(kind)) => {
+                if let Some(done) = self.chord_line(&a, &kind, key, line, value) {
+                    return done;
+                }
                 let btn = K_PEN_BTNS.iter().find(|(n, _)| n.eq_ignore_ascii_case(&a)).map(|&(_, b)| b);
                 let kind = K_PEN_KINDS.iter().find(|(n, _)| *n == kind).map(|&(_, k)| k);
                 let (Some(btn), Some(kind)) = (btn, kind) else {
@@ -491,6 +579,38 @@ pub fn gesturemap_key_name(k: GestureKey, out: &mut String) {
             out.push_str(&cformat!("pen.%s.%s", K_PEN_BTNS[button as usize].0, K_PEN_KINDS[kind as usize].0));
         }
     }
+}
+
+/// The pen's action while a chord's fingers are held (CHORD_PAGE, CHORD_EDGE, CHORD_ONE), 0 for off.
+pub fn gesturemap_chord(m: &GestureMap, slot: i32) -> i32 {
+    chord_ix(slot).map_or(0, |i| m.chord[i])
+}
+
+/// The fingers' side is the right (a left-handed writer).
+pub fn gesturemap_chord_right(m: &GestureMap) -> bool {
+    m.chord_right
+}
+
+/// A chord's action set (0: Off). The same action may be on several chords and on any other gesture too.
+/// 0, or -1 refused (the map is not writable, an unknown slot, an action a chord cannot give).
+pub fn gesturemap_chord_set(m: &mut GestureMap, slot: i32, action: i32) -> i32 {
+    let Some(i) = chord_ix(slot) else { return -1 };
+    if !m.writable || !gesturemap_chord_valid(action) {
+        return -1;
+    }
+    m.chord[i] = action;
+    m.uncarry(CHORD_KEYS[i].as_bytes());
+    0
+}
+
+/// The fingers' side set: the right for a left-handed writer.
+pub fn gesturemap_chord_set_side(m: &mut GestureMap, right: bool) -> i32 {
+    if !m.writable {
+        return -1;
+    }
+    m.chord_right = right;
+    m.uncarry(CHORD_SIDE_KEY.as_bytes());
+    0
 }
 
 /// Whether a line of gestures.ini set this gesture (a built-in is never written to the file).
@@ -713,6 +833,16 @@ pub fn gesturemap_format(m: &GestureMap, out: &mut Vec<u8>) -> bool {
             };
             out.extend_from_slice(format!("{key}={value}\n").as_bytes());
         }
+    }
+    // fingers and pen, each slot only when it differs from its built-in, then the side when it is the right
+    for (i, &key) in CHORD_KEYS.iter().enumerate() {
+        if m.chord[i] != built_in.chord[i] {
+            let value = if m.chord[i] == 0 { "nothing" } else { shortcut_action_name(m.chord[i]).unwrap_or("nothing") };
+            out.extend_from_slice(format!("{key}={value}\n").as_bytes());
+        }
+    }
+    if m.chord_right {
+        out.extend_from_slice(format!("{CHORD_SIDE_KEY}=right\n").as_bytes());
     }
     let mut encoded = [0u8; FS_VALUE_MAX];
     for &(action, g) in &m.shapes {

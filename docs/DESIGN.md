@@ -2722,6 +2722,74 @@ never stored in the screen, mirrored to Live view as a layer), so it points at U
 carrying an Undo button. The toolbar's broom, in sight as it is tapped, says nothing (the
 owner, 2026-11-04).
 
+## Fingers and pen (2.5, issue #535)
+
+Fingers held still on the page change what the pen does until they lift: two fingers on the page lasso, two at
+the edge on the fingers' side erase an area, one finger (off as built in) lassoes for one stroke. The keys and
+the geometry are in docs/FORMAT.md (`pen.Chord2.page`, `pen.Chord2.edge`, `pen.Chord1.page`, `pen.Chord.side`).
+
+**Recognition** (touchgest.rs, `Ph::Chord`). A two-finger session that is still pending, whose second finger
+landed within 200 ms of the first, 18 to 55 mm apart, each within 3 mm of its landing, arms 450 ms after the
+second landing, on a frame or on the tick (a still pair sends no frames). The fingers must be fingertips (not
+broad, not a palm), on the ink, alone apart from contacts already resting, with the pen out of range as they
+landed (the fingers first, then the pen: a pen hovering then, however far, is a writing hand's pause, and a hand
+set down in it is no chord) and not near since (the session's `blocked` and `pen_close`), gestures on and the
+slot's bit set in `TgView.chords`. 450 ms is later
+than any two-finger tap can last (400 ms from the first landing) and sooner than the one-finger hold (600 ms).
+At the arm touchgest sends PinchEnd (the editor's pinch ends) and ChordBegin (value: the slot; the fingers'
+places). Moved past the session's commit before the pen comes, the chord ends (ChordEnd, moved) and the
+session opens again as the zoom, pan or swipe it is. No pen within 3 s ends it (expired); a finger turning
+palm ends it (palm); the first finger to lift ends it (lifted); `touchgest_cancel` ends it (cancel). New
+contacts beside an armed chord are locked silently.
+
+**The pen.** Every reader calls `touchgest_pen` where it used to cancel the fingers at the pen's arrival:
+Arrive and Down before the pen's event, Up and Leave after it, Hover on each hover sample. With no chord armed
+and no finger ready for one it cancels as before, so nothing changes with every slot off. With a chord armed
+it keeps the fingers and judges the pen's first place (40 mm from the nearer finger; on the page also past both
+fingers on the writing side, unless they are in a corner on their side); too near ends the chord (near) and
+cancels as before, so that stroke is ink. A leave makes the next arrival judged again.
+
+**The system's cancel.** Where the system takes every contact away as the pen comes near (the port's touch
+cancel), `touchgest_cancel_system` keeps an armed chord loose: its tracks dropped, its places kept for the
+judge, nothing sent. A loose chord ends at the pen's first stroke's end (stroke), the pen leaving before a
+stroke (left), 3 s with no stroke (timeout), or a new touch (touch). Judged too near, it ends with nothing left
+waiting to lift: the next touch is a touch. Once the fingers are no longer reported
+their lift cannot be seen, so the first stroke is the shortest end that completes a lasso or an Area loop and
+keeps an eraser from outliving the hand. With no chord, it is the port's old pair (the cancel, then an empty
+frame), event for event.
+
+**One finger.** A lone finger in `Ph::One` is ready when it is the only contact, a fingertip on the ink at least
+12 mm from every edge, landed with the pen away for 1 s, and still for 600 ms (up to 3.6 s). The pen's first
+place must be 60 mm from it and 20 mm past it on the writing side; then ChordBegin(3) goes out, then the
+finger's stream ends with the off-screen cancel. It lasts one stroke. A ready finger the system takes is kept
+loose: its stream ends with the cancel then, and the same rule at the pen's first place sends ChordBegin(3)
+there, or the stroke is ink.
+
+**The editor** (editor.rs `editor_chord`, editor/select.rs `sel_chord`). ChordBegin is refused, with a log
+line, when the page is not in front (a sheet, the peek, the card, link making, the Pages view, a read-only
+page). `select` and `select-exact` enter Select mode quietly as a held pen button's does (`by_chord`,
+`chord_held`): each pen contact while held is a lasso; at the end a lasso being drawn finishes at the lift, a
+selection made stays for the bar until a tap outside it, and with nothing selected Select mode ends. The other
+actions change only the stroke the plain tip starts (`chord_stroke` in `draw_begin` and `editor_live_style`):
+`hold-area-eraser` the Area loop, `hold-eraser` the eraser, `white` white ink, a tool its pen. The eraser end and
+the pen's buttons keep their meaning, a stroke under way finishes as it began, and Settings are never written.
+The one-finger chord takes over the finger hold's armed lasso before the finger's cancel arrives (no paste),
+and its ring stays as the cue. The cue is a dashed ring at each finger (`dash_ring`, the finger hold's ring),
+drawn away at the end. ChordEnd is handled before anything else in the editor's input, and leaving the page
+(`pb_reset`) ends a chord, so the pen never keeps a chord's tool past it.
+
+**Settings > Gestures > Fingers and pen** (chordsheet.rs, a child module of library.rs): a row per slot and the
+writing hand, each opening a pick sheet (Off, Select (lasso), Select exact area, Erase an area while held,
+Erase while held, Highlighter, White ink, Marker, Pencil, Ballpoint, Ink pen, Calligraphy; Right or Left).
+A pick edits a copy of the map, saves it as every Gestures change does, and returns to the sheet.
+
+**Logs.** touchgest's notes become one line each through `touchgest_note_line` on every reader
+(`touch: chord: armed: two fingers on the page, 31 mm apart, held still 452 ms (0.8 mm at most)`, the pen
+kept, loose, ended with the reason and the strokes, and a near miss for a still pair that did not arm). The
+editor logs `chord: armed (two fingers on the page): select`, each stroke used, and the end. The trace adds
+`E k chord <slot>`, `E k chord-end <reason>`, `C k system` (the system's cancel) and a `far` or `near` word on
+the P line a judge ran on; the replay feeds C lines to `touchgest_cancel_system`.
+
 ## Lasso select and scoped erasing (2.0.0-beta.2)
 
 The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the code.

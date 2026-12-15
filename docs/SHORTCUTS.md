@@ -211,7 +211,9 @@ Actions, in the Buttons sheet's groups:
 - **Editing**: `undo`, `redo`, `tool:eraser` (pressed again, it goes back to the pen used before
   it), `hold-eraser` (Erase while held: while its key or button is down, a stroke the pen starts
   erases as its eraser end does, by the eraser's mode; one under way when it is let go keeps
-  erasing; in the Area mode the stroke is the loop), `eraser-mode` (Whole strokes, Precise and Area
+  erasing; in the Area mode the stroke is the loop), `hold-area-eraser` (Erase an area while held, 2.5: the
+  same, always in the Area mode; only the pen button's hold or drag and a fingers-and-pen place take it),
+  `eraser-mode` (Whole strokes, Precise and Area
   in turn, Area since 2.4, which a toast says: "Eraser: Area"), `white` (white
   ink on and off), `clear-page` (as the toolbar's broom: no question, one undo step; from a key,
   button or gesture a toast says "Page cleared. Undo brings it back."), `symmetry` (2.4: the next
@@ -393,6 +395,31 @@ Each action/source counts once even if several slots use it; paired rows summari
 A two-slot panel skips three-finger bindings. A second button is shown only on hardware that
 reports it; unavailable Button2 and Eraser bindings remain in the file for compatible versions.
 
+### Fingers and pen
+
+Fingers held still on the page change what the pen does until they lift (2.5). With the pen away from the screen,
+rest two fingertips on the page, landed together and about 2 to 5 cm apart, and keep them still: after about half
+a second a dashed ring shows around each finger. Then write with the pen, at least 4 cm from the fingers and past
+them on the writing side. Fingers that land while the pen hovers over the screen are a resting hand, not a chord.
+
+- Two fingers on the page: the pen's stroke is a lasso (Select). Lift the fingers: what the lasso took stays
+  selected, with its bar, until a tap outside it.
+- Two fingers at the edge on the fingers' side (the left edge for a right-handed writer): the pen erases what its
+  loop goes around (Erase an area while held), in one undo step.
+- One finger, held still for about half a second, then the pen at least 6 cm away on the writing side: one stroke.
+  It is off until a choice is made for it.
+
+The pen goes back to its tool when the fingers lift; nothing in Settings changes. Where the system takes the
+fingers away as the pen comes near, the chord lasts for the pen's next stroke instead. A finger that moves before
+the pen comes, a pen that comes too close to the fingers, or no pen within 3 seconds ends the chord, and that
+stroke is ink. A two-finger tap, swipe, pinch or pan does what it did before.
+
+Settings > Gestures > Fingers and pen has a row for each place and for the writing hand. Each place can be Off,
+Select (lasso), Select exact area, Erase an area while held, Erase while held, Highlighter, White ink, Marker,
+Pencil, Ballpoint, Ink pen or Calligraphy. Writing hand: Left moves the edge to the right side and asks the pen to
+come to the fingers' left. With Gestures off, the chords wait until it is on. Erase an area while held can also be
+given to the pen button's hold or drag.
+
 ### gestures.ini by hand
 
 `gestures.ini` sits beside `shortcuts.ini` in `/mnt/us/grimoire/`. Settings > Gestures now
@@ -414,6 +441,10 @@ pen.Button.double=links
 pen.Button.triple=clear-page
 # holding the button while moving the nib pans instead of drawing
 pen.Button.drag=pan
+# fingers and pen: two fingers at the edge give the eraser, one finger lassoes, a left-handed writer
+pen.Chord2.edge=hold-eraser
+pen.Chord1.page=select
+pen.Chord.side=right
 ```
 
 `touch.1.up/down/left/right` are valid; `touch.1.tap` stays reserved for taps and links.
@@ -515,6 +546,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `white` | Toggle | Editing | Key, pad, touch, shape, pen |
 | `index` | Menu | Index (read as `index-map`) | Key, pad, touch, shape, pen |
 | `hold-eraser` | Momentary | Editing | Key, pad, pen (hold/drag) |
+| `hold-area-eraser` | Momentary | Editing | Pen (hold/drag), fingers and pen |
 | `eraser-mode` | Cycle | Editing | Key, pad, touch, shape, pen |
 | `clear-page` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `first-page` | Step | Pages | Key, pad, touch, shape, pen |

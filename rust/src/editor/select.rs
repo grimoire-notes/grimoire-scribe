@@ -170,6 +170,11 @@ pub(super) struct SelMode {
     /// entered by a finger's hold and nothing of the mode drawn yet (the panel still shows the pen): leaving
     /// it so redraws nothing
     quiet: bool,
+    /// Select mode was entered by a fingers-and-pen chord (issue #535), and whether its fingers are still held:
+    /// as a held button's (by_hold, holding); `chord_exact`: its lassoes in exact area (select-exact)
+    pub(super) by_chord: bool,
+    pub(super) chord_held: bool,
+    chord_exact: bool,
     /// borrowed by the eraser's Area loop (issue #399, sel_area_begin): its lasso is the loop, judged in exact
     /// area, and its lift deletes what it encloses instead of selecting it; the mode shows nothing of itself (no
     /// bar, no outline, the panel's pen kept) and ends with the contact
@@ -946,6 +951,7 @@ pub(super) fn sel_hold(a: &mut App, held: bool) {
 /// The pen buttons were reset (sleep, the pen out of range): a held Select is let go.
 pub(super) fn sel_hold_reset(s: &mut EditorState) {
     s.sel.holding = false;
+    s.sel.chord_held = false;
 }
 
 /// Select mode a held button entered ends once it is let go and nothing is selected (a lasso still being
@@ -953,8 +959,70 @@ pub(super) fn sel_hold_reset(s: &mut EditorState) {
 /// eraser's Area loop borrowed, once its loop is done.
 fn sel_settle_hold(a: &mut App) {
     let m = sel_ref(a);
-    if ((m.by_hold && !m.holding) || m.by_finger || m.area) && m.state == SelState::Armed {
+    if ((m.by_hold && !m.holding) || (m.by_chord && !m.chord_held) || m.by_finger || m.area) && m.state == SelState::Armed {
         sel_off(a);
+    }
+}
+
+/// A chord bound to `select` (or `select-exact`) began (held) or ended: Select mode while its fingers are held,
+/// entered quietly (the rings are its cue, the panel is not drawn again), each pen contact a lasso. Ended with
+/// nothing selected, the pen is a pen again; with a selection, Select mode stays for the bar and a drag, until a
+/// tap outside the selection, Done or a pen, as a held button's. False (nothing done) when Select mode was on
+/// already, or at an end with no Select mode a chord entered.
+pub(super) fn sel_chord(a: &mut App, held: bool, exact: bool) -> bool {
+    if held {
+        if sel_ref(a).state != SelState::Off || !ed_ref(a).open {
+            return false;
+        }
+        lm_drop(ed(a));
+        ed(a).sel = SelMode { state: SelState::Armed, by_chord: true, chord_held: true, chord_exact: exact, quiet: true, ..Default::default() };
+        return true;
+    }
+    if !sel_ref(a).by_chord || !sel_ref(a).chord_held {
+        return false;
+    }
+    ed(a).sel.chord_held = false;
+    sel_settle_hold(a);
+    true
+}
+
+/// A one-finger chord began over the finger's hold (issue #535): the lasso the hold armed is taken over before the
+/// finger's cancel comes, so its lift neither pastes nor selects. Its ring stays on the screen as the chord's cue
+/// (its rect returned; empty when no finger lasso was armed). With `select`, the Select mode the hold entered is
+/// the chord's from now on; otherwise it goes, quietly.
+pub(super) fn sel_chord_take_finger(a: &mut App, select: bool, exact: bool) -> Rect {
+    let s = ed(a);
+    if !(s.owner == Owner::Select && s.sel.state == SelState::Lasso && s.sel.finger) {
+        return RECT_EMPTY;
+    }
+    let ring = s.sel.lasso_rect;
+    let entered = s.sel.by_finger;
+    s.sel.pts.clear();
+    s.sel.lasso_rect = RECT_EMPTY;
+    s.sel.finger = false;
+    s.sel.state = SelState::Armed;
+    if entered {
+        s.sel = if select {
+            SelMode { state: SelState::Armed, by_chord: true, chord_held: true, chord_exact: exact, quiet: true, ..Default::default() }
+        } else {
+            SelMode::default()
+        };
+    }
+    s.owner = Owner::None;
+    s.link_held = false;
+    ring
+}
+
+/// The chord's cue: a dashed ring at each finger (screen px), as the finger hold's, one fast refresh each. The
+/// rect they cover, for the chord's end to draw away.
+pub(super) fn chord_cue(a: &mut App, pts: &[(f32, f32)]) -> Rect {
+    pts.iter().fold(RECT_EMPTY, |r, &(x, y)| rect_union(r, dash_ring(a, x, y)))
+}
+
+/// The chord's rings drawn away (what is under them composed again).
+pub(super) fn chord_cue_clear(a: &mut App, r: Rect) {
+    if !rect_is_empty(r) {
+        redraw(a, r, RefreshMode::Ui);
     }
 }
 
@@ -1013,7 +1081,8 @@ pub(super) fn sel_drop(s: &mut EditorState) {
         }
         let keep = !s.sel.by_finger && !s.sel.area;
         let (by_hold, holding) = (s.sel.by_hold, s.sel.holding);
-        s.sel = SelMode { state: if keep { SelState::Armed } else { SelState::Off }, by_hold, holding, ..Default::default() };
+        let (by_chord, chord_held, chord_exact) = (s.sel.by_chord, s.sel.chord_held, s.sel.chord_exact);
+        s.sel = SelMode { state: if keep { SelState::Armed } else { SelState::Off }, by_hold, holding, by_chord, chord_held, chord_exact, ..Default::default() };
     }
 }
 
@@ -1173,8 +1242,11 @@ pub(super) fn sel_down(a: &mut App, ev: &InEvent, pen: bool) {
         ed(a).owner = Owner::Select;
         return;
     }
-    // the lasso begins
+    // the lasso begins (a chord's stroke, when a chord entered Select mode)
     let dpi = a.dpi;
+    if sel_ref(a).by_chord {
+        chord_used(ed(a));
+    }
     lasso_begin_at(ed(a), px, py, false, ev.t_ms, dpi);
 }
 
@@ -1198,6 +1270,7 @@ fn lasso_begin_at(s: &mut EditorState, px: f32, py: f32, finger: bool, t: u32, d
     // Shift held on a paired keyboard as the lasso begins flips the mode for this lasso; Alt (Option on an
     // Apple keyboard) does too
     s.sel.exact = exact_mode() != (hidkeys_mods_held() & (KEYMOD_SHIFT | KEYMOD_ALT) != 0);
+    s.sel.exact |= s.sel.chord_exact; // (a chord bound to select-exact: each of its lassoes)
     s.sel.exact |= s.sel.area; // (the eraser's Area loop always erases exactly what it encloses)
     s.sel.kept.clear();
     s.sel.plan.clear();
@@ -3273,6 +3346,14 @@ pub(super) fn sel_finger_arm(a: &mut App, x: f32, y: f32) -> bool {
 /// The cue that the finger's hold armed the lasso: a small dashed ring around it, one fast refresh. It
 /// joins the lasso's drawn rect, so whatever ends the lasso draws it away with the lasso.
 fn finger_cue(a: &mut App, x: f32, y: f32) {
+    let r = dash_ring(a, x, y);
+    let s = ed(a);
+    s.sel.lasso_rect = rect_union(s.sel.lasso_rect, r);
+}
+
+/// A small dashed ring around screen point (x, y), one fast refresh: the finger hold's cue and a chord's. The
+/// rect it covers.
+fn dash_ring(a: &mut App, x: f32, y: f32) -> Rect {
     let rad = ui_px(40.0) as f32;
     let (thick, halo) = (ui_px(3.0).max(1), ui_px(2.0).max(1));
     let pts: Vec<(f32, f32)> = (0..=24).map(|k| {
@@ -3286,9 +3367,8 @@ fn finger_cue(a: &mut App, x: f32, y: f32) {
     a.screen.clip = keep;
     let m = (rad + (thick + 2 * halo) as f32).ceil() as i32 + 1;
     let r = rect_intersect(Rect { x: x as i32 - m, y: y as i32 - m, w: 2 * m + 1, h: 2 * m + 1 }, clip);
-    let s = ed(a);
-    s.sel.lasso_rect = rect_union(s.sel.lasso_rect, r);
     app_invalidate(a, r, RefreshMode::Fast);
+    r
 }
 
 /// A finger's lasso lifted where it was held: the ring goes, and the clipboard, if there is one, is
