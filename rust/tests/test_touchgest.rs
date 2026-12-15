@@ -1478,8 +1478,9 @@ fn chord_misses() {
     r.step(200);
     check!(!has(&r.tick(300), InType::ChordBegin));
     check!(matches!(miss_at_lift(&mut r), TgNote::Miss(TgMiss::Moved(_))));
-    // the pen hovering 30 mm away; 80 mm away arms (V2's fresh hover far from the fingers)
-    for (away, ok) in [(30.0, false), (80.0, true)] {
+    // The fingers first, then the pen: the pen hovering as they land, near or far (a writing hand's pause, the
+    // other hand set down), arms nothing, and nor does it once the pen has left; out of range, they arm.
+    for (away, leaves) in [(30.0, false), (80.0, false), (300.0, false), (80.0, true)] {
         let mut r = tuned(&TG_TUNE);
         touchgest_set_view(&mut r.g, chord_view(ALL_CHORDS, false));
         r.pen.prox = true;
@@ -1489,10 +1490,19 @@ fn chord_misses() {
         r.down(1, fb().0, fb().1);
         r.pen.hover = Some((FA.0 + mm(away), FA.1, r.k + 20));
         r.step(20);
-        r.pen.hover = Some((FA.0 + mm(away), FA.1, r.k + 450));
-        let o = r.step(450);
-        check!(has(&o, InType::ChordBegin) == ok);
+        if leaves {
+            r.pen = TgPen { left_ms: r.k, last: (FA.0 + mm(away), FA.1), ..Default::default() };
+            r.news(TgPenNews::Leave);
+        } else {
+            r.pen.hover = Some((FA.0 + mm(away), FA.1, r.k + 450));
+        }
+        check!(!has(&r.step(450), InType::ChordBegin) && !has(&r.tick(100), InType::ChordBegin));
+        check!(r.probe("touch.chord").is_empty() && miss_at_lift(&mut r) == TgNote::Miss(TgMiss::Pen));
     }
+    let mut r = tuned(&TG_TUNE);
+    touchgest_set_view(&mut r.g, chord_view(ALL_CHORDS, false));
+    r.pen = TgPen { left_ms: r.k.wrapping_sub(5000), last: (1500.0, 1500.0), ..Default::default() };
+    check!(has(&arm2(&mut r, FA, fb()), InType::ChordBegin));
     // a broad contact, a palm's tool
     for (tool, major) in [(0u8, 400), (2u8, 0)] {
         let mut r = chord_rig(ALL_CHORDS);
@@ -1639,6 +1649,19 @@ fn chord_held_path() {
     let mut r = chord_rig(ALL_CHORDS);
     arm2(&mut r, FA, fb());
     check!(types(&r.cancel()) == [InType::ChordEnd] && r.probe("touch.chord_end") == "cancel");
+    // The log's count of the chord's strokes: a pen tap on the panel (the view's controls) is none of them.
+    let mut r = Rig::new();
+    let mut v = chord_view(ALL_CHORDS, false);
+    v.controls[0] = Rect::new(1500, 100, 300, 800);
+    touchgest_set_view(&mut r.g, v);
+    arm2(&mut r, FA, fb());
+    r.news(TgPenNews::Arrive(TgPenAt::Pos(1300.0, 1400.0)));
+    for (x, y) in [(1600.0, 300.0), (1300.0, 1400.0), (1650.0, 500.0)] {
+        r.news(TgPenNews::Down(TgPenAt::Pos(x, y)));
+        r.news(TgPenNews::Up);
+    }
+    r.up(0);
+    check!(r.step(20).note == TgNote::Ended { reason: CHORD_END_LIFTED, strokes: 1 });
 }
 
 fn chord_moved_before_the_pen() {
@@ -1697,12 +1720,24 @@ fn chord_loose_path() {
     r.down(0, 900.0, 900.0);
     let o = r.step(20);
     check!(types(&evs(&o)) == [InType::ChordEnd, InType::TouchDown] && end_of(&o) == CHORD_END_TOUCH);
-    // The judge runs on the loose path too.
-    let mut r = chord_rig(ALL_CHORDS);
-    arm2(&mut r, FA, fb());
-    r.system();
-    check!(end_of(&r.news(TgPenNews::Down(TgPenAt::Pos(FA.0 + 50.0, FA.1)))) == CHORD_END_NEAR);
-    check!(!touchgest_busy(&r.g));
+    // The judge runs on the loose path too; with the fingers gone, nothing waits to lift after it: the next touch,
+    // however much later, is a touch (a finger's tap on a button), not a contact locked by the end.
+    for wrong_side in [false, true] {
+        let mut r = chord_rig(ALL_CHORDS);
+        arm2(&mut r, FA, fb());
+        r.system();
+        let at = if wrong_side { TgPenAt::Pos(FA.0 - mm(30.0), FA.1 + mm(80.0)) } else { TgPenAt::Pos(FA.0 + 50.0, FA.1) };
+        let o = r.news(TgPenNews::Down(at));
+        check!(types(&evs(&o)) == [InType::ChordEnd] && end_of(&o) == CHORD_END_NEAR);
+        check!(!touchgest_busy(&r.g) && r.probe("touch.chord_end") == "near");
+        r.news(TgPenNews::Up);
+        r.news(TgPenNews::Leave);
+        r.down(2, 900.0, 1900.0);
+        let o = r.step(1100);
+        check!(types(&evs(&o)) == [InType::TouchDown] && r.probe("touch.suppressed") == "0");
+        r.up(2);
+        check!(types(&evs(&r.step(60))) == [InType::TouchUp]);
+    }
     // With no chord, the system's cancel is the port's pair, event for event: the cancel, then an empty frame.
     for chords in [0, ALL_CHORDS] {
         let mut a = chord_rig(chords);
@@ -1781,16 +1816,51 @@ fn chord_one_finger() {
     one(&mut r, 465.0, 1300.0);
     let o = r.news(TgPenNews::Arrive(far));
     check!(o.n == 1 && is_cancel(&o.ev[0]) && o.note == TgNote::None);
-    // the system takes the ready finger: loose, and the chord begins at the pen's place
+    // the system takes the ready finger: loose, and the chord begins at the pen's place (its ChordBegin then, at the
+    // finger), lasting the pen's one stroke
     let mut r = chord_rig(ALL_CHORDS);
     one(&mut r, 465.0, 1300.0);
+    r.k += 40;
     let o = r.system();
     check!(o.n == 1 && is_cancel(&o.ev[0]) && matches!(o.note, TgNote::Loose { .. }));
+    check!(r.probe("touch.chord") == "one loose");
+    r.k += 200;
     let o = r.news(TgPenNews::Arrive(far));
-    check!(o.n == 0 && o.note == TgNote::Kept);
-    r.news(TgPenNews::Down(far));
-    check!(end_of(&r.news(TgPenNews::Up)) == 0); // (its ChordBegin never went out: nothing to end)
-    check!(!touchgest_busy(&r.g));
+    check!(types(&evs(&o)) == [InType::ChordBegin] && o.ev[0].value == CHORD_ONE && o.ev[0].x == 465.0 && o.ev[0].y == 1300.0);
+    check!(o.outcome == TgOutcome::Chord(CHORD_ONE) && matches!(o.note, TgNote::Armed { slot: CHORD_ONE, held_ms: 640, .. }));
+    check!(touchgest_trace_judge(&o) == Some("far"));
+    check!(r.news(TgPenNews::Down(far)).n == 0);
+    let o = r.news(TgPenNews::Up);
+    check!(types(&evs(&o)) == [InType::ChordEnd] && end_of(&o) == CHORD_END_STROKE);
+    check!(o.note == TgNote::Ended { reason: CHORD_END_STROKE, strokes: 1 });
+    check!(!touchgest_busy(&r.g) && r.probe("touch.chord").is_empty());
+    // ... by the one-finger rule, not the two fingers': 50 mm away, or 70 mm away but only 10 mm past it, is ink
+    // (no ChordBegin, the miss said), and nothing waits after it
+    for (at, near) in [((465.0 + mm(50.0), 1300.0), true), ((465.0 + mm(10.0), 1300.0 + mm(70.0)), false)] {
+        let mut r = chord_rig(ALL_CHORDS);
+        one(&mut r, 465.0, 1300.0);
+        r.system();
+        let o = r.news(TgPenNews::Arrive(TgPenAt::Pos(at.0, at.1)));
+        check!(o.n == 0 && o.outcome == TgOutcome::None);
+        check!(if near { matches!(o.note, TgNote::Miss(TgMiss::Near(_))) } else { o.note == TgNote::Miss(TgMiss::Side) });
+        check!(touchgest_trace_judge(&o) == Some("near"));
+        check!(r.probe("touch.chord").is_empty() && !touchgest_busy(&r.g));
+        check!(r.news(TgPenNews::Down(TgPenAt::Pos(at.0, at.1))).n == 0 && r.news(TgPenNews::Up).n == 0);
+        r.down(1, 900.0, 900.0);
+        check!(types(&evs(&r.step(1500))) == [InType::TouchDown] && r.probe("touch.suppressed") == "0");
+    }
+    // the judge waits for a place; a stroke with none never begins it
+    let mut r = chord_rig(ALL_CHORDS);
+    one(&mut r, 465.0, 1300.0);
+    r.system();
+    check!(r.news(TgPenNews::Arrive(TgPenAt::Unknown)).n == 0 && r.probe("touch.chord") == "one loose");
+    check!(has(&r.news(TgPenNews::Hover(far)), InType::ChordBegin));
+    let mut r = chord_rig(ALL_CHORDS);
+    one(&mut r, 465.0, 1300.0);
+    r.system();
+    let o = r.news(TgPenNews::Down(TgPenAt::Unknown));
+    check!(o.n == 0 && r.probe("touch.chord").is_empty() && !touchgest_busy(&r.g));
+    check!(r.news(TgPenNews::Up).n == 0);
 }
 
 /// Every chord slot on: what existed works as it did.

@@ -397,9 +397,10 @@ reports it; unavailable Button2 and Eraser bindings remain in the file for compa
 
 ### Fingers and pen
 
-Fingers held still on the page change what the pen does until they lift (2.5). Rest two fingertips on the page,
-landed together and about 2 to 5 cm apart, and keep them still: after about half a second a dashed ring shows
-around each finger. Then write with the pen, at least 4 cm from the fingers and past them on the writing side.
+Fingers held still on the page change what the pen does until they lift (2.5). With the pen away from the screen,
+rest two fingertips on the page, landed together and about 2 to 5 cm apart, and keep them still: after about half
+a second a dashed ring shows around each finger. Then write with the pen, at least 4 cm from the fingers and past
+them on the writing side. Fingers that land while the pen hovers over the screen are a resting hand, not a chord.
 
 - Two fingers on the page: the pen's stroke is a lasso (Select). Lift the fingers: what the lasso took stays
   selected, with its bar, until a tap outside it.

@@ -2731,8 +2731,10 @@ the geometry are in docs/FORMAT.md (`pen.Chord2.page`, `pen.Chord2.edge`, `pen.C
 **Recognition** (touchgest.rs, `Ph::Chord`). A two-finger session that is still pending, whose second finger
 landed within 200 ms of the first, 18 to 55 mm apart, each within 3 mm of its landing, arms 450 ms after the
 second landing, on a frame or on the tick (a still pair sends no frames). The fingers must be fingertips (not
-broad, not a palm), on the ink, alone apart from contacts already resting, with the pen not near (the
-session's `blocked` and `pen_close`), gestures on and the slot's bit set in `TgView.chords`. 450 ms is later
+broad, not a palm), on the ink, alone apart from contacts already resting, with the pen out of range as they
+landed (the fingers first, then the pen: a pen hovering then, however far, is a writing hand's pause, and a hand
+set down in it is no chord) and not near since (the session's `blocked` and `pen_close`), gestures on and the
+slot's bit set in `TgView.chords`. 450 ms is later
 than any two-finger tap can last (400 ms from the first landing) and sooner than the one-finger hold (600 ms).
 At the arm touchgest sends PinchEnd (the editor's pinch ends) and ChordBegin (value: the slot; the fingers'
 places). Moved past the session's commit before the pen comes, the chord ends (ChordEnd, moved) and the
@@ -2750,7 +2752,8 @@ cancels as before, so that stroke is ink. A leave makes the next arrival judged 
 **The system's cancel.** Where the system takes every contact away as the pen comes near (the port's touch
 cancel), `touchgest_cancel_system` keeps an armed chord loose: its tracks dropped, its places kept for the
 judge, nothing sent. A loose chord ends at the pen's first stroke's end (stroke), the pen leaving before a
-stroke (left), 3 s with no stroke (timeout), or a new touch (touch). Once the fingers are no longer reported
+stroke (left), 3 s with no stroke (timeout), or a new touch (touch). Judged too near, it ends with nothing left
+waiting to lift: the next touch is a touch. Once the fingers are no longer reported
 their lift cannot be seen, so the first stroke is the shortest end that completes a lasso or an Area loop and
 keeps an eraser from outliving the hand. With no chord, it is the port's old pair (the cancel, then an empty
 frame), event for event.
@@ -2758,7 +2761,9 @@ frame), event for event.
 **One finger.** A lone finger in `Ph::One` is ready when it is the only contact, a fingertip on the ink at least
 12 mm from every edge, landed with the pen away for 1 s, and still for 600 ms (up to 3.6 s). The pen's first
 place must be 60 mm from it and 20 mm past it on the writing side; then ChordBegin(3) goes out, then the
-finger's stream ends with the off-screen cancel. It lasts one stroke.
+finger's stream ends with the off-screen cancel. It lasts one stroke. A ready finger the system takes is kept
+loose: its stream ends with the cancel then, and the same rule at the pen's first place sends ChordBegin(3)
+there, or the stroke is ink.
 
 **The editor** (editor.rs `editor_chord`, editor/select.rs `sel_chord`). ChordBegin is refused, with a log
 line, when the page is not in front (a sheet, the peek, the card, link making, the Pages view, a read-only

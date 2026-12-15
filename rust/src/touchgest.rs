@@ -529,6 +529,9 @@ struct ChordSt {
     loose: bool,
     loose_k: u32,
     stroke_begun: bool,
+    /// the pen's contact now came down on the page's ink, off its controls (a tap on the panel or a sheet is
+    /// counted as no stroke of the chord's, in the log)
+    on_page: bool,
     strokes: u16,
 }
 
@@ -2103,7 +2106,9 @@ impl TouchGest {
         if far > self.thr.chord_slop {
             return Some(TgMiss::Moved(self.mm(far)));
         }
-        if self.blocked || self.pen_close {
+        // (the fingers first, then the pen: a pen in range as they landed, however far, is the writing hand's
+        // pause, and a hand set down then is not a chord)
+        if self.blocked || self.pen_close || self.pen_age < 0 {
             return Some(TgMiss::Pen);
         }
         if [a, b].iter().any(|t| t.pen || t.palm || t.broad) {
@@ -2249,6 +2254,9 @@ impl TouchGest {
             TgPenAt::Judged(b) => return Some(b),
             TgPenAt::Unknown => return None,
         };
+        if self.chord.slot == CHORD_ONE {
+            return Some(self.one_rule(self.chord.at[0], x, y).is_ok());
+        }
         let pts = &self.chord.at[..self.chord.n.clamp(1, 2)];
         let near = pts.iter().map(|&(fx, fy)| dist(fx, fy, x, y)).fold(f32::MAX, f32::min);
         if near < self.thr.chord_pen {
@@ -2282,28 +2290,33 @@ impl TouchGest {
         held as i32 >= CHORD1_HOLD_MS as i32 && held <= CHORD1_HOLD_MS + CHORD1_WAIT_MS
     }
 
-    /// The pen's first place against a ready finger: CHORD1_PEN_MM from it and CHORD1_SIDE_MM past it on the
-    /// writing side.
-    fn one_judge(&self, at: TgPenAt) -> Option<Result<(), TgMiss>> {
-        let (x, y) = match at {
-            TgPenAt::Pos(x, y) => (ipx(x), ipx(y)),
-            TgPenAt::Judged(true) => return Some(Ok(())),
-            TgPenAt::Judged(false) => return Some(Err(TgMiss::Side)),
-            TgPenAt::Unknown => return None,
-        };
-        let t = &self.t[self.one];
-        let d = dist(t.ix, t.iy, x, y);
+    /// The one-finger rule, the pen at (x, y) against the finger at f: CHORD1_PEN_MM from it and CHORD1_SIDE_MM
+    /// past it on the writing side.
+    fn one_rule(&self, f: (i32, i32), x: i32, y: i32) -> Result<(), TgMiss> {
+        let d = dist(f.0, f.1, x, y);
         if d < self.thr.chord1_pen {
-            return Some(Err(TgMiss::Near(self.mm(d))));
+            return Err(TgMiss::Near(self.mm(d)));
         }
-        let past = if self.view.chord_right { (t.ix - x) as f32 } else { (x - t.ix) as f32 };
-        Some(if past >= self.thr.chord1_side { Ok(()) } else { Err(TgMiss::Side) })
+        let past = if self.view.chord_right { (f.0 - x) as f32 } else { (x - f.0) as f32 };
+        if past >= self.thr.chord1_side { Ok(()) } else { Err(TgMiss::Side) }
+    }
+
+    /// The pen's first place against one finger at f (the ready finger, or the one the system took): the
+    /// one-finger rule. None with no place to judge.
+    fn one_judge(&self, f: (i32, i32), at: TgPenAt) -> Option<Result<(), TgMiss>> {
+        match at {
+            TgPenAt::Pos(x, y) => Some(self.one_rule(f, ipx(x), ipx(y))),
+            TgPenAt::Judged(true) => Some(Ok(())),
+            TgPenAt::Judged(false) => Some(Err(TgMiss::Side)),
+            TgPenAt::Unknown => None,
+        }
     }
 
     /// The pen meets a ready finger: the one-finger chord begins (ChordBegin, then the finger's stream ends
     /// with the off-screen cancel), or the pen ends the finger as it always did. False: refused.
     fn one_pen(&mut self, k: u32, news: TgPenNews, at: TgPenAt, out: &mut TgOut) -> bool {
-        match self.one_judge(at) {
+        let f = (self.t[self.one].ix, self.t[self.one].iy);
+        match self.one_judge(f, at) {
             None if !matches!(news, TgPenNews::Down(_)) => {
                 self.one_wait = true; // (the next place decides)
                 true
@@ -2330,6 +2343,7 @@ impl TouchGest {
                     judged: true,
                     pen_down: down,
                     stroke_begun: down,
+                    on_page: down && self.pen_on_page(at),
                     ..Default::default()
                 };
                 self.p = [i, 0, 0];
@@ -2344,6 +2358,28 @@ impl TouchGest {
         }
     }
 
+    /// The pen's contact at `at` is on the page's ink, off its controls (a place not known counts as on it).
+    fn pen_on_page(&self, at: TgPenAt) -> bool {
+        match at {
+            TgPenAt::Pos(x, y) => self.view.ink && !self.view.controls.iter().any(|&r| rect_contains(r, ipx(x), ipx(y))),
+            _ => true,
+        }
+    }
+
+    /// A ready finger the system took (a loose one-finger chord) passed the judge at the pen's first place: its
+    /// ChordBegin goes out now, before the pen's own event, at the finger's place.
+    fn one_loose_begin(&mut self, out: &mut TgOut, k: u32) {
+        let (fx, fy) = self.chord.at[0];
+        let e = InEvent { type_: InType::ChordBegin, value: CHORD_ONE, x: fx as f32, y: fy as f32, x2: fx as f32, y2: fy as f32, ..Default::default() };
+        self.push(out, e, k);
+        self.chord.begun = true;
+        self.chord.judged = true;
+        let t = self.t[self.p[0]]; // (the finger's track, kept as the system left it: a new touch ends this first)
+        out.outcome = TgOutcome::Chord(CHORD_ONE);
+        out.note = TgNote::Armed { slot: CHORD_ONE, apart_mm: 0.0, held_ms: self.chord.loose_k.wrapping_sub(t.down_k), far_mm: self.mm(t.far) };
+        self.result = Result_::Chord(CHORD_ONE);
+    }
+
     /// The pen's news with a chord armed: the judge at its first place, its strokes, and the ends a loose or
     /// one-finger chord has at the pen (its stroke's end, its leaving).
     fn chord_pen(&mut self, k: u32, news: TgPenNews, out: &mut TgOut) {
@@ -2353,15 +2389,40 @@ impl TouchGest {
                     return; // (a hover sample once judged: one branch)
                 }
                 self.chord.pen_seen = true;
-                if !self.chord.judged {
+                if !self.chord.begun {
+                    // One finger the system took while it was ready: the chord begins here, at the pen's first
+                    // place, by the one-finger rule, or never (and the stroke is ink).
+                    match self.one_judge(self.chord.at[0], at) {
+                        Some(Ok(())) => self.one_loose_begin(out, k),
+                        Some(Err(m)) => {
+                            out.note = TgNote::Miss(m);
+                            self.chord = ChordSt::default();
+                            self.chord_after_end();
+                            return;
+                        }
+                        None if matches!(news, TgPenNews::Down(_)) => {
+                            self.chord = ChordSt::default(); // (no place before its stroke: never begun)
+                            self.chord_after_end();
+                            return;
+                        }
+                        None => {}
+                    }
+                } else if !self.chord.judged {
                     match self.chord_judge(at) {
                         Some(true) => {
                             self.chord.judged = true;
                             out.note = TgNote::Kept;
                         }
                         Some(false) => {
+                            // (fingers the system took are down no longer: nothing waits to lift, and the next
+                            // touch is a touch)
+                            let loose = self.chord.loose;
                             self.chord_end(out, k, CHORD_END_NEAR);
-                            self.cancel_in(out, k);
+                            if loose {
+                                self.chord_after_end();
+                            } else {
+                                self.cancel_in(out, k);
+                            }
                             return;
                         }
                         None => {}
@@ -2370,12 +2431,15 @@ impl TouchGest {
                 if matches!(news, TgPenNews::Down(_)) && !self.chord.pen_down {
                     self.chord.pen_down = true;
                     self.chord.stroke_begun = true;
+                    self.chord.on_page = self.pen_on_page(at);
                 }
             }
             TgPenNews::Up => {
                 if self.chord.pen_down {
                     self.chord.pen_down = false;
-                    self.chord.strokes = self.chord.strokes.saturating_add(1);
+                    if self.chord.on_page {
+                        self.chord.strokes = self.chord.strokes.saturating_add(1);
+                    }
                     if self.chord.loose || self.chord.slot == CHORD_ONE {
                         self.chord_end(out, k, CHORD_END_STROKE);
                         self.chord_after_end();
@@ -2647,7 +2711,8 @@ pub fn touchgest_cancel_system(g: &mut TouchGest, k_ms: u32, pen: &TgPen, out: &
         return;
     }
     if g.ph == Ph::One && g.one_on && g.one_ready_now(k) {
-        // (the finger's stream ends now; the chord begins only at the pen's place, and then with no stream)
+        // (the finger's stream ends now; the chord begins only at the pen's place if the one-finger rule passes
+        // there, its ChordBegin then, with no stream: one_loose_begin)
         let t = g.t[g.one];
         g.cancel_one(out, k);
         g.chord = ChordSt { slot: CHORD_ONE, armed_k: k, at: [(t.ix, t.iy), (t.ix, t.iy)], n: 1, loose: true, loose_k: k, ..Default::default() };

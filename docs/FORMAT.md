@@ -2388,10 +2388,10 @@ The live keys are:
 
 - `touch.1.<up|down|left|right>` for a one-finger swipe; `touch.1.tap` is refused.
 - `touch.<2|3>.<up|down|left|right|tap>` for two- and (on capable panels) three-finger patterns.
-- `pen.<Button|Button2>.<tap|double|triple|hold|drag>` for pen-button gestures. `Button2` is live
-  only when the pen reports BTN_STYLUS2.
 - `pen.Chord2.page`, `pen.Chord2.edge`, `pen.Chord1.page` and `pen.Chord.side` for fingers and pen
   (2.5, issue #535), below.
+- `pen.<Button|Button2>.<tap|double|triple|hold|drag>` for pen-button gestures. `Button2` is live
+  only when the pen reports BTN_STYLUS2.
 - `shape.<action>=1,N,S1,S2[,S3]` for a recorded shape. `N` is 2 or 3 samples. Each sample
   stores 32 normalized points in drawing order as x then y, two hexadecimal digits per coordinate
   (128 hexadecimal digits per sample). The encoder uses lowercase hex; the decoder accepts either
@@ -2417,12 +2417,12 @@ lines and all `pen.Eraser.*` lines are carried verbatim, never shown or dispatch
 end continues to erase by contact, independently of gestures.
 
 Fingers and pen (2.5, issue #535) are what the pen does while fingers are held still on the page. Two
-fingertips that land within 200 ms of each other, 18 to 55 mm apart, and stay within 3 mm of where they
-landed for 450 ms after the second landed arm a chord. The pen's first place must be at least 40 mm from
-the nearer finger; on the page it must also be past both fingers on the writing side, unless both fingers
-are in a corner on their own side. One finger held still for 600 ms, landed with the pen away for 1 s, at
-least 12 mm from every edge, arms the one-finger slot when the pen then comes at least 60 mm from it and
-20 mm past it on the writing side; that chord lasts one stroke. The keys:
+fingertips that land within 200 ms of each other, 18 to 55 mm apart, with the pen out of range, and stay
+within 3 mm of where they landed for 450 ms after the second landed arm a chord. The pen's first place must
+be at least 40 mm from the nearer finger; on the page it must also be past both fingers on the writing side,
+unless both fingers are in a corner on their own side. One finger held still for 600 ms, landed with the pen
+away for 1 s, at least 12 mm from every edge, arms the one-finger slot when the pen then comes at least 60 mm
+from it and 20 mm past it on the writing side; that chord lasts one stroke. The keys:
 
 - `pen.Chord2.page`: two fingers anywhere else on the page. Built in: `select`.
 - `pen.Chord2.edge`: two fingers both within 20 mm of the fingers' side of the screen. Built in:

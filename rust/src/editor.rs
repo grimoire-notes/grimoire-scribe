@@ -5991,6 +5991,7 @@ fn draw_begin(a: &mut App, ev: &InEvent) {
     let dpi = a.dpi;
     let App { settings: st, ed, .. } = a;
     let s = ed.as_deref_mut().unwrap();
+    chord_used(s);
     let mut ps = chord_stroke(st, s, ev, pen_stroke(st, ev.eraser || s.hold_eraser, ev.side_button));
     // The pen's button drawing white while the eraser is in use: with the pen a tap on the eraser
     // goes back to, a pin too (pen_drawing_tool knows only the tool button's).
@@ -7395,14 +7396,37 @@ fn pb_reset(s: &mut EditorState) {
     s.pb_drag = None;
     s.hold_eraser_key = false;
     s.hold_eraser = false;
-    // (a chord's fingers too: their lift may never come here, the screen or the notebook gone, the Kindle asleep;
-    // the rings go with the screen's next draw)
-    if s.chord.slot != 0 {
-        qlog!("chord: ended (the page was left): %d strokes", s.chord.strokes as i32);
-        s.chord = ChordState::default();
-        s.chord_end = CHORD_END_CANCEL;
-    }
+    // (a chord's fingers too: their lift may never come here, the screen or the notebook gone, the Kindle asleep)
+    chord_drop(s, CHORD_END_CANCEL, "the page was left");
     sel_hold_reset(s);
+}
+
+/// A stroke on the page begins with a chord on (ink, an eraser, an Area loop, or the chord's lasso): counted, for the
+/// log. A pen tap on the panel, a sheet or the selection's bar is none.
+fn chord_used(s: &mut EditorState) {
+    if s.chord.slot == 0 {
+        return;
+    }
+    s.chord.strokes = s.chord.strokes.saturating_add(1);
+    let (n, action) = (s.chord.strokes as i32, s.chord.action);
+    qlog!("chord: used: the pen's stroke %d (%s)", n, shortcut_action_name(action).unwrap_or("?"));
+}
+
+/// A chord ends with its page out of sight (Settings over the notebook, the screen or the notebook left, the Kindle
+/// asleep), where its ChordEnd may never reach the page: the pen is its own again. Nothing is drawn: the rings go
+/// with the screen's next whole draw, and so does Select mode the chord entered with nothing selected (quiet: the
+/// panel was never drawn for it). A selection made stays, as at the fingers' lift. Nothing with no chord on.
+fn chord_drop(s: &mut EditorState, reason: i32, why: &str) {
+    if s.chord.slot == 0 {
+        return;
+    }
+    let n = s.chord.strokes as i32;
+    qlog!("chord: ended (%s): %d stroke%s", why, n, if n == 1 { "" } else { "s" });
+    s.chord = ChordState::default();
+    s.chord_end = reason;
+    if s.sel.by_chord && s.sel.state == SelState::Armed {
+        s.sel = SelMode::default();
+    }
 }
 
 fn pb_dispatch(a: &mut App, action: i32) {
@@ -11083,7 +11107,9 @@ fn widgets_tap(a: &mut App, x: f32, y: f32) {
         }
         Some(h) if h.id == P_WIDGET_MANAGE => {
             close_widgets(a);
-            // The package manager is Settings > Packages > Widgets, over the notebook as Settings is.
+            // The package manager is Settings > Packages > Widgets, over the notebook as Settings is (a chord held
+            // ends with the page out of sight, as the toolbar's Settings ends it).
+            chord_drop(ed(a), CHORD_END_CANCEL, "Settings opened over the page");
             crate::library::library_settings_from_notebook(a);
             packages_ui_open(a, crate::widgetpkgui::PkgKind::Widget);
         }
@@ -13733,6 +13759,7 @@ pub fn editor_settings_open(a: &mut App) -> bool {
         return false;
     }
     close_sheets(a);
+    chord_drop(ed(a), CHORD_END_CANCEL, "Settings opened over the page"); // (as the toolbar's Settings ends it)
     crate::library::library_settings_from_notebook(a);
     true
 }
@@ -14678,6 +14705,14 @@ fn fs_finish_event(a: &mut App, ev: &InEvent) -> bool {
 
 pub fn editor_event(a: &mut App, ev: &InEvent) {
     if crate::library::library_settings_active(a) {
+        // (a chord's end with Settings over the page: the pen must not keep the chord's tool once Settings closes)
+        if ev.type_ == InType::ChordEnd {
+            if let Some(s) = a.ed.as_deref_mut() {
+                chord_drop(s, ev.value, touchgest_chord_end_text(ev.value));
+            }
+            touch_context(a);
+            return;
+        }
         crate::library::library_event(a,ev);touch_context(a);return;
     }
     if !pb_input(a, ev) { editor_event_in(a, ev); }
@@ -14956,11 +14991,6 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
     if ev.type_ == InType::ChordBegin {
         editor_chord(a, ev);
         return;
-    }
-    if ev.type_ == InType::PenDown && s.chord.slot != 0 {
-        s.chord.strokes = s.chord.strokes.saturating_add(1);
-        let (n, action) = (s.chord.strokes as i32, s.chord.action);
-        qlog!("chord: used: the pen's stroke %d (%s)", n, shortcut_action_name(action).unwrap_or("?"));
     }
     if ev.type_ == InType::PenLeave {
         s.pen_near = false;
@@ -23552,6 +23582,69 @@ mod tests {
         editor_suspend(&mut a);
         assert_eq!(chord_probe(&mut a, "chord"), "");
         assert_eq!(chord_probe(&mut a, "chord_end"), "cancel");
+    }
+
+    // Settings over the notebook: a chord's end that comes while it is up reaches the page (the pen is its own once
+    // Settings closes), and so does the end of one the toolbar's Settings left behind; Select mode the chord entered
+    // with nothing selected goes with it. A selection the chord made stays.
+    #[test]
+    fn chord_ends_under_settings() {
+        let mut a = fshape_app();
+        a.lib = Some(Box::default());
+        a.settings.current_tool = TOOL_BALLPOINT;
+        let hl = SHORTCUT_TOOL_BASE + TOOL_HIGHLIGHTER.0;
+        assert_eq!(gesturemap_chord_set(&mut a.gestures, CHORD_PAGE, hl), 0);
+        chord_begin(&mut a, CHORD_PAGE);
+        assert_eq!(chord_probe(&mut a, "chord"), "tool:highlighter page");
+        crate::library::library_settings_from_notebook(&mut a);
+        assert!(crate::library::library_settings_active(&a));
+        chord_ev(&mut a, InType::ChordEnd, CHORD_END_LIFTED, 120.0, 900.0, 120.0, 1250.0);
+        assert_eq!(chord_probe(&mut a, "chord"), "", "the fingers lifted under Settings");
+        assert_eq!(chord_probe(&mut a, "chord_end"), "lifted");
+        // the built-in select: quiet Select mode goes with the chord, under Settings or as the toolbar's opens it
+        assert_eq!(gesturemap_chord_set(&mut a.gestures, CHORD_PAGE, SHORTCUT_SELECT), 0);
+        a.lib = None;
+        for toolbar in [false, true] {
+            chord_begin(&mut a, CHORD_PAGE);
+            assert!(ed_ref(&a).sel.by_chord && ed_ref(&a).sel.state == SelState::Armed);
+            if toolbar {
+                pb_reset(ed(&mut a)); // (P_SETTINGS: the page saved, the pen's buttons reset, then Settings)
+            } else {
+                a.lib = Some(Box::default());
+                crate::library::library_settings_from_notebook(&mut a);
+                chord_ev(&mut a, InType::ChordEnd, CHORD_END_STROKE, 120.0, 900.0, 120.0, 1250.0);
+                a.lib = None;
+            }
+            assert_eq!(chord_probe(&mut a, "chord"), "");
+            assert_eq!(ed_ref(&a).sel.state, SelState::Off, "no lasso waits for the pen after Settings");
+            let n = ed_ref(&a).open_page().unwrap().strokes.len();
+            chord_stroke_at(&mut a, 200.0, 1200.0, 3000);
+            assert_eq!(ed_ref(&a).open_page().unwrap().strokes.len(), n + 1, "the pen draws");
+        }
+        // a selection made stays
+        let (mut px, mut py) = (0.0, 0.0);
+        to_page(ed(&mut a), 400.0, 600.0, &mut px, &mut py);
+        sel_word(&mut a, px, py);
+        chord_begin(&mut a, CHORD_PAGE);
+        sel_lasso(&mut a, 400.0, 600.0, 100.0, false, 4000);
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+        pb_reset(ed(&mut a));
+        assert_eq!(ed_ref(&a).sel.state, SelState::Selected);
+    }
+
+    // The log's count of the chord's strokes is the pen's strokes on the page: a pen tap on the panel is none.
+    #[test]
+    fn chord_counts_page_strokes_only() {
+        let mut a = fshape_app();
+        assert_eq!(gesturemap_chord_set(&mut a.gestures, CHORD_PAGE, SHORTCUT_TOOL_BASE + TOOL_HIGHLIGHTER.0), 0);
+        ed(&mut a).panel = Rect::new(850, 200, 128, 800);
+        chord_begin(&mut a, CHORD_PAGE);
+        let (cx, cy) = (914.0, 600.0);
+        pen_event(&mut a, InType::PenDown, false, cx, cy, 1000);
+        pen_event(&mut a, InType::PenUp, false, cx, cy, 1010);
+        assert_eq!(chord_probe(&mut a, "chord_strokes"), "0", "a tap on the panel");
+        chord_stroke_at(&mut a, 200.0, 1200.0, 2000);
+        assert_eq!(chord_probe(&mut a, "chord_strokes"), "1");
     }
 
     // One finger's chord over its hold: the hold's armed lasso is taken over before the finger's cancel, so its lift

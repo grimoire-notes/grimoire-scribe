@@ -1242,8 +1242,11 @@ pub(super) fn sel_down(a: &mut App, ev: &InEvent, pen: bool) {
         ed(a).owner = Owner::Select;
         return;
     }
-    // the lasso begins
+    // the lasso begins (a chord's stroke, when a chord entered Select mode)
     let dpi = a.dpi;
+    if sel_ref(a).by_chord {
+        chord_used(ed(a));
+    }
     lasso_begin_at(ed(a), px, py, false, ev.t_ms, dpi);
 }
 

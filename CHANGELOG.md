@@ -59,7 +59,7 @@
   English until their translations come.
 
 - **Fingers and pen** (#535). Fingers held still on the page change what the pen does until they lift. Two fingers
-  held still on the page, then the pen: the pen's stroke is a lasso, and the selection stays for the bar after the
+  held still on the page with the pen away, then the pen: the pen's stroke is a lasso, and the selection stays for the bar after the
   fingers lift. Two fingers held still at the left edge (the right edge for a left-handed writer): the pen erases what
   its loop goes around. One finger held still, then the pen well away from it, gives one stroke; it is off as built
   in. Dashed rings around the fingers show that the chord is armed. Settings > Gestures > Fingers and pen picks what
