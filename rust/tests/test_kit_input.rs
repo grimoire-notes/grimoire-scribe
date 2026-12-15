@@ -2308,3 +2308,35 @@ fn a_request_made_in_a_keys_pass_is_not_due_in_the_same_tick() {
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The pass a key owes an app that animates is refreshed fast (#515), and so, on a platform whose small fast refreshes
+/// are quicker than its large ones, in parts apart where its changes lie far apart, as the app's own fast frames are
+/// (#542); what they all covered is cleaned once, after the last. After a rest the key's pass is at full depth, whole.
+#[cfg(feature = "sim")]
+#[test]
+fn a_keys_fast_pass_whose_changes_lie_far_apart_is_refreshed_apart_as_the_frames_are() {
+    let root = fresh_root("keyapart");
+    sim_fast_apart_set(Some(apart_panel()));
+    let (ui, fast) = (RefreshMode::Ui, RefreshMode::Fast);
+    let sq = |x: i32, y: i32, side: i32| Rect { x, y, w: side, h: side };
+    let (top, bottom) = (sq(100, 100, 40), sq(1700, 2300, 40));
+    let (both, apart) = (rect_union(top, bottom), vec![(fast, top), (fast, bottom)]);
+    // (passes 100 ms apart while it has drawn fewer than five, each changing both squares: the launch's, 10_100,
+    // 10_200, the key's, 10_300, the last asking for none; then the pass of a key after a rest)
+    let id = "test.ki.keyapart";
+    let mut a = asked_open(id, &changing_squares(&[(100, 100, 40), (1700, 2300, 40)], 5).bytes(), 10_000);
+    assert_eq!(presents_of_tick(&mut a, 10_100), vec![(ui, both)], "after a rest, at full depth: whole");
+    assert_eq!(presents_of_tick(&mut a, 10_200), apart, "back to back, fast: apart");
+    key_at(&mut a, 30, 10_240);
+    assert_eq!(presents_of_tick(&mut a, 10_240), apart, "the key's pass, 40 ms after a frame: fast, and apart");
+    assert_eq!(presents_of_tick(&mut a, 10_300), apart);
+    assert_eq!(presents_of_tick(&mut a, 10_449), vec![]);
+    assert_eq!(presents_of_tick(&mut a, 10_450), vec![(RefreshMode::Clean, both)], "one clean of all they covered");
+    key_at(&mut a, 30, 11_000);
+    assert_eq!(presents_of_tick(&mut a, 11_000), vec![(ui, both)], "after a rest the key's pass is at full depth: whole");
+    assert_eq!(presents_of_tick(&mut a, 11_500), vec![], "nothing owed a clean");
+    sim_fast_apart_set(None);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
