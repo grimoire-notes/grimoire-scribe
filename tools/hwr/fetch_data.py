@@ -1,6 +1,6 @@
 """Fetch what the synthetic ink is made from, into a data folder outside the repository (issue #404).
 
-    fetch_data.py --data DIR
+    fetch_data.py --data DIR [--unipen]
 
 DIR/fonts/  single-line SVG fonts, from a pinned commit of a public collection. Each file names its
             own license in its metadata: the SIL Open Font License 1.1 for the EMS faces (the
@@ -8,6 +8,11 @@ DIR/fonts/  single-line SVG fonts, from a pinned commit of a public collection. 
 DIR/text/   books in the public domain in the United States, as running English text.
 DIR/uji/    the UJI Pen Characters set, version 2 (CC BY 4.0): separately written characters as
             pen paths, by 60 writers. Used by uji.py.
+DIR/unipen/ with --unipen only: UNIPEN train_r01_v07, online handwriting of characters, words and
+            lines of text (about 156 MB, 570 MB unpacked), and TERMS.txt, its conditions of use
+            as the release states them. The training of a recognizer that is sold is allowed; the
+            data itself may not be sold or passed on, and the UNIPEN logo goes in the
+            documentation of such a product. Used by unipen.py.
 
 Nothing fetched here is part of Grimoire or goes into its repository. A font file is checked
 against its pinned SHA-256 and refused when it differs. A book whose bytes changed at its source
@@ -29,6 +34,10 @@ BOOK_URL = "https://www.gutenberg.org/cache/epub/%d/pg%d.txt"
 UJI_URL = "https://archive.ics.uci.edu/static/public/177/uji+pen+characters+version+2.zip"
 UJI_ZIP = "0881b522911b99d9922820289441b50fd3d307f71cd7f9cc70e86872424a5f90"
 UJI_TXT = "cc56f72f8477e763dd06a44746ba05a679e9232468aac93b3a7aad46a0300d61"
+# Zenodo record 1195803 (DOI 10.5281/zenodo.1195803); Zenodo lists its MD5 as 1f9037c57b92592a79caa2c34ab82fdc.
+UNIPEN_URL = "https://zenodo.org/api/records/1195803/files/unipen-CDROM-train_r01_v07.tgz/content"
+UNIPEN_TGZ = "unipen-CDROM-train_r01_v07.tgz"
+UNIPEN_SHA = "7be855532b981c73973764e2fec196ffd0b910c0fb672144d8976e8ba9c0c22a"
 
 FONTS = [
     ("EMS/EMSAllure.svg", "EMSAllure.svg", "d9ef1032a2059d3b90189b9cacc26124812962503d6e7bdfe8b09b09904ce379"),
@@ -95,9 +104,47 @@ def get(url):
         return r.read()
 
 
+def fetch_unipen(data):
+    """The UNIPEN release, unpacked into DATA/unipen/unipen/, and TERMS.txt beside it."""
+    import re
+    import tarfile
+    folder = os.path.join(data, "unipen")
+    os.makedirs(folder, exist_ok=True)
+    tgz = os.path.join(folder, UNIPEN_TGZ)
+    if not os.path.exists(tgz):
+        body = get(UNIPEN_URL)
+        if hashlib.sha256(body).hexdigest() != UNIPEN_SHA:
+            sys.exit("the UNIPEN archive is not the pinned file, refused")
+        with open(tgz, "wb") as f:
+            f.write(body)
+    h = hashlib.sha256()
+    with open(tgz, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    if h.hexdigest() != UNIPEN_SHA:
+        sys.exit("%s: not the pinned file; remove it and run again" % tgz)
+    cdrom = os.path.join(folder, "unipen", "CDROM")
+    if not os.path.isdir(os.path.join(cdrom, "train_r01_v07")):
+        with tarfile.open(tgz) as t:
+            t.extractall(folder, filter="data")
+    readme = open(os.path.join(cdrom, "CDROM-README"), encoding="latin-1").read()
+    conditions = open(os.path.join(cdrom, "unipen-conditions-of-use.html"), encoding="latin-1").read()
+    conditions = re.sub(r"<[^>]+>", "", conditions)
+    conditions = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", conditions).strip()
+    with open(os.path.join(folder, "TERMS.txt"), "w") as f:
+        f.write("UNIPEN train_r01_v07, the International Unipen Foundation, December 1999.\n"
+                "Fetched from %s\n(Zenodo record 1195803, DOI 10.5281/zenodo.1195803. The record's license "
+                "field reads cc-by-4.0; the release carries its own notice and conditions of use, below.)\n"
+                "SHA-256 of the archive: %s\n\n"
+                "== The release's notice (unipen/CDROM/CDROM-README) ==\n\n%s\n\n"
+                "== The release's conditions of use (unipen/CDROM/unipen-conditions-of-use.html) ==\n\n%s\n"
+                % (UNIPEN_URL, UNIPEN_SHA, readme.split("Contents of the CDROM")[0].strip(), conditions))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
+    ap.add_argument("--unipen", action="store_true", help="also UNIPEN train_r01_v07 (about 156 MB)")
     a = ap.parse_args()
     fonts, books = os.path.join(a.data, "fonts"), os.path.join(a.data, "text")
     os.makedirs(fonts, exist_ok=True)
@@ -133,6 +180,9 @@ def main():
     if hashlib.sha256(open(path, "rb").read()).hexdigest() != UJI_TXT:
         sys.exit("%s: not the pinned file; remove it and run again" % path)
     print("fonts: %d files, books: %d files, UJI characters: 1 file" % (len(FONTS), len(BOOKS)))
+    if a.unipen:
+        fetch_unipen(a.data)
+        print("UNIPEN train_r01_v07: %s, terms in TERMS.txt" % os.path.join(a.data, "unipen"))
 
 
 if __name__ == "__main__":

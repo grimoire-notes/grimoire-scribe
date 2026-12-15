@@ -1,13 +1,18 @@
-"""Train the recognizer on synthetic ink (issue #404).
+"""Train the recognizer on synthetic and real ink (issue #404).
 
     train.py --data DIR --run NAME [--steps 5000] [--batch 256] [--workers 10] [--device mps]
-             [--real 0.3] [--warm 1500]
+             [--real 0.3] [--warm 1500] [--unipen 0.3 [--unipen-cats cursive,text]] [--select unipen]
 
-Each report measures three test sets: the training fonts and the held-out fonts, both on held-out
-text, and (when the UJI set was fetched) words set in the characters of its 20 test writers.
+Each report measures the training fonts and the held-out fonts, both on held-out text; (when the
+UJI set was fetched) words set in the characters of its 20 test writers; and (when unipen.py
+--build has run) UNIPEN's validation writers' joined writing, every cursive word and line of text.
+
+--unipen SHARE draws that share of the training units from UNIPEN's training writers (unipen.py),
+lines of up to 48 characters as the synthetic text is.
 
 Writes DIR/runs/NAME/: log.jsonl (one line per report), last.pt and best.pt (the weights with the
-lowest character error rate on the held-out fonts). Nothing is written inside the repository.
+lowest character error rate on the held-out fonts, or with --select unipen on UNIPEN's validation
+writers). Nothing is written inside the repository.
 """
 
 import argparse
@@ -55,6 +60,10 @@ def main():
     ap.add_argument("--test", type=int, default=2000)
     ap.add_argument("--warm", type=int, default=0, help="steps over which the longest unit grows to full length")
     ap.add_argument("--real", type=float, default=0.0, help="share of units set in real separately written characters (uji.py)")
+    ap.add_argument("--unipen", type=float, default=0.0, help="share of units of real handwriting from UNIPEN's training writers")
+    ap.add_argument("--unipen-cats", default="", help="the UNIPEN categories to train on, comma separated (default all)")
+    ap.add_argument("--select", default="held", choices=("held", "unipen"),
+                    help="what best.pt is chosen by: the held-out fonts, or UNIPEN's validation writers")
     for k, v in M.DEFAULTS.items():
         if k not in ("n_features", "n_out"):
             ap.add_argument("--" + k, type=type(v), default=v)
@@ -75,7 +84,18 @@ def main():
     if os.path.exists(os.path.join(a.data, "uji", "ujipenchars2.txt")):
         import uji
         real = uji.units(a.data, a.test, 2001)
-    loader = torch.utils.data.DataLoader(D.Stream(a.data, a.batch, a.seed, warm=a.warm, real=a.real), batch_size=None,
+    import unipen
+    upen = None
+    if os.path.exists(os.path.join(a.data, "unipen", "units", "meta.json")):
+        import features
+        upen = [(features.features(s), t) for s, t, _ in unipen.sample(a.data, "val", unipen.JOINED)]
+    elif a.select == "unipen" or a.unipen > 0.0:
+        raise SystemExit("no UNIPEN units: run unipen.py --data DATA --build first")
+    cats = tuple(a.unipen_cats.split(",")) if a.unipen_cats else None
+    if cats and not set(cats) <= set(unipen.CATS):
+        raise SystemExit("--unipen-cats: not categories of unipen.py: %s" % ",".join(sorted(set(cats) - set(unipen.CATS))))
+    loader = torch.utils.data.DataLoader(D.Stream(a.data, a.batch, a.seed, warm=a.warm, real=a.real,
+                                                  unipen=a.unipen, unipen_cats=cats), batch_size=None,
                                          num_workers=a.workers, prefetch_factor=8 if a.workers else None,
                                          persistent_workers=a.workers > 0)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -102,14 +122,18 @@ def main():
             if real:
                 cr, er = evaluate(net, real, device)
                 row.update(cer_real_chars=round(cr, 4), exact_real_chars=round(er, 4))
+            if upen:
+                cu, eu = evaluate(net, upen, device)
+                row.update(cer_unipen_val=round(cu, 4), exact_unipen_val=round(eu, 4))
             print(json.dumps(row), flush=True)
             log.write(json.dumps(row) + "\n")
             log.flush()
             run_loss = 0.0
             state = dict(cfg=net.cfg, state=net.state_dict(), step=step, row=row, params=params)
             torch.save(state, os.path.join(out, "last.pt"))
-            if ch < best:
-                best = ch
+            score = row["cer_unipen_val"] if a.select == "unipen" else ch
+            if score < best:
+                best = score
                 torch.save(state, os.path.join(out, "best.pt"))
         if step >= a.steps:
             break
