@@ -1353,6 +1353,167 @@ fn the_rest_before_a_pass_an_app_asks_for_and_its_clean_hold_across_the_clocks_w
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// `request_redraw`'s shortest delay is the platform's floor (display.rs app_redraw_min_ms) held to 50..=100 ms
+/// (apphost.rs app_redraw_floor_ms): 100 where the platform says nothing shorter, as the Kindle and the simulator do.
+/// A delay under the floor, 0 and a negative one among them, is taken as the floor; one from it up is kept.
+#[cfg(feature = "sim")]
+#[test]
+fn request_redraw_is_given_the_platforms_floor_held_to_50_to_100_ms() {
+    let root = fresh_root("floor");
+    let cases: [(Option<i32>, i32, &[(i32, i32)]); 5] = [
+        (None, 100, &[(i32::MIN, 100), (-5, 100), (0, 100), (30, 100), (99, 100), (100, 100), (101, 101)]),
+        (Some(50), 50, &[(i32::MIN, 50), (-5, 50), (0, 50), (30, 50), (49, 50), (50, 50), (51, 51), (75, 75), (99, 99), (100, 100), (5000, 5000)]),
+        (Some(70), 70, &[(30, 70), (69, 70), (70, 70), (71, 71)]),
+        (Some(10), 50, &[(0, 50), (30, 50), (51, 51)]),
+        (Some(250), 100, &[(30, 100), (99, 100), (150, 150)]),
+    ];
+    assert_eq!((APP_REDRAW_FLOOR_MS, APP_REDRAW_MIN_MS), (50, 100));
+    for (k, (platform, floor, pairs)) in cases.into_iter().enumerate() {
+        sim_redraw_min_set(platform);
+        assert_eq!(app_redraw_floor_ms(), floor, "{platform:?}");
+        for (n, &(asked, given)) in pairs.iter().enumerate() {
+            let mut kit = Kit::new(Host::App, Vec::new());
+            kit.imports.push(("grimoire", "request_redraw", "i", 'v'));
+            kit.code[0] = extra(&kit, 0, &[asked]);
+            let mut rt = loaded(&format!("test.ki.floor.{k}.{n}"), &kit);
+            sim_clock_set(Some(50_000));
+            rt.draw();
+            let Rt::A(r) = &rt else { unreachable!("an app") };
+            assert!(!r.redraw_due(50_000 + given as u32 - 1), "{platform:?}: request_redraw({asked}) is not due before {given} ms");
+            assert!(r.redraw_due(50_000 + given as u32), "{platform:?}: request_redraw({asked}) is due after {given} ms");
+        }
+    }
+    sim_redraw_min_set(None);
+    sim_clock_set(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The kit's metric REDRAW_MIN (52) is the app host's floor for `request_redraw` (app_redraw_floor_ms): 100 where the
+/// platform says nothing shorter, the platform's own held to 50..=100 ms where it does. A widget, whose host has a
+/// floor of its own that no metric says, answers -1, as for a metric it does not know. The probe says the metric plus
+/// one.
+#[test]
+fn the_redraw_min_metric_says_the_apps_floor_and_a_widget_does_not_know_it() {
+    let root = fresh_root("redrawmin");
+    let probe = |host: Host| {
+        let mut k = Kit::new(host, seq(&[i(M_REDRAW_MIN), invoke("metric"), i(1), vec![ADD], digits_of(SAID_AT + 1, 3), host_status(SAID_AT, 4)]));
+        k.data = vec![(SAID_AT as u32, b"r000".to_vec())];
+        k
+    };
+    let answer = |host: Host, n: usize| {
+        let mut rt = loaded(&format!("test.ki.redrawmin.{}.{n}", tag(host)), &probe(host));
+        rt.draw();
+        rt.status()
+    };
+    assert_eq!(M_REDRAW_MIN, 52);
+    assert_eq!(answer(Host::App, 0), "r101", "the app host's floor: 100");
+    assert_eq!(answer(Host::Widget, 0), "r000", "a widget's: -1");
+    #[cfg(feature = "sim")]
+    {
+        for (k, (platform, says)) in [(Some(50), "r051"), (Some(75), "r076"), (Some(10), "r051"), (Some(500), "r101")].into_iter().enumerate() {
+            sim_redraw_min_set(platform);
+            assert_eq!(answer(Host::App, k + 1), says, "{platform:?}");
+            assert_eq!(answer(Host::Widget, k + 1), "r000", "{platform:?}");
+        }
+        sim_redraw_min_set(None);
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The refreshes an app's tick sends, with the flush the main loop makes after it, each its mode and its part of the
+/// screen, in the order they went out (the clock set to `t` first).
+#[cfg(feature = "sim")]
+fn presents_of_tick(a: &mut App, t: u32) -> Vec<(RefreshMode, Rect)> {
+    sim_clock_set(Some(t));
+    a.dirty = RECT_EMPTY;
+    let _ = grimoire::sim_sdl::sim_present_log(true);
+    grimoire::apphost::apphost_tick(a, t);
+    app_flush(a);
+    grimoire::sim_sdl::sim_present_log(false).into_iter().map(|(_, mode, r)| (mode, r)).collect()
+}
+
+/// An app whose every pass fills each of `squares` (x, y and side, in the body) with one gray, 160 on its odd passes
+/// and 96 on its even ones, so that each pass changes them all, and asks for a pass 100 ms after each of its first
+/// `until`.
+#[cfg(feature = "sim")]
+fn changing_squares(squares: &[(i32, i32, i32)], until: i32) -> Kit {
+    let mut k = Kit::new(Host::App, Vec::new());
+    k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+    let mut draw = bump(R_AT, i(1));
+    for &(x, y, side) in squares {
+        draw.extend(seq(&[i(x), i(y), i(side), i(side), gray_of(load(R_AT)), invoke("fill")]));
+    }
+    draw.extend(when(seq(&[load(R_AT), i(until), vec![LT_U]]), extra(&k, 0, &[100])));
+    k.code[0] = draw;
+    k
+}
+
+/// A fast pass of an app whose changes lie far apart, on a platform whose small fast refreshes are quicker than its
+/// large ones (display_fast_apart_area: here an eighth of the panel), is refreshed in parts, each its own present, top
+/// to bottom; what all the parts covered is cleaned once, as a pass refreshed whole is. Changes close together are one
+/// part while their box is under that area. A pass at full depth is refreshed whole; so is a fast one with one part,
+/// or with two parts each as large as that area, and every pass where the platform answers 0 (the Kindle).
+#[cfg(feature = "sim")]
+#[test]
+fn a_fast_pass_whose_changes_lie_far_apart_is_refreshed_apart_where_small_refreshes_are_quicker() {
+    let root = fresh_root("apart");
+    // (app_flush presents: the panel is opened first, as mainloop opens it, test_sheets_probe.rs's way)
+    std::env::set_var("GRIMOIRE_SCRIPT", "/dev/null");
+    let (mut pw, mut ph, mut dpi) = (0, 0, 0.0f32);
+    assert_eq!(display_open(&mut pw, &mut ph, &mut dpi), 0);
+    assert_eq!((pw, ph), SCREEN);
+    let eighth = SCREEN.0 as i64 * SCREEN.1 as i64 / 8;
+    let (ui, fast) = (RefreshMode::Ui, RefreshMode::Fast);
+    let sq = |x: i32, y: i32, side: i32| Rect { x, y, w: side, h: side };
+    let (top, bottom) = (sq(100, 100, 40), sq(1700, 2300, 40));
+    let both = rect_union(top, bottom);
+    let corners = changing_squares(&[(100, 100, 40), (1700, 2300, 40)], 4).bytes();
+    sim_fast_apart_set(Some(eighth));
+    assert_eq!(display_fast_apart_area(), eighth);
+    let id = "test.ki.apart";
+    let mut a = asked_open(id, &corners, 10_000);
+    assert_eq!(presents_of_tick(&mut a, 10_100), vec![(ui, both)], "after a rest, at full depth: whole");
+    let apart = vec![(fast, top), (fast, bottom)];
+    assert_eq!(presents_of_tick(&mut a, 10_200), apart, "back to back, fast: each corner its own refresh");
+    assert_eq!(presents_of_tick(&mut a, 10_300), apart);
+    assert_eq!(presents_of_tick(&mut a, 10_449), vec![]);
+    assert_eq!(presents_of_tick(&mut a, 10_450), vec![(RefreshMode::Clean, both)], "one clean of all they covered");
+    app_done(a, id);
+    // three: the two near the top one part (their box of 240 x 240 is under the area), the far one another
+    let id = "test.ki.apart.three";
+    let mut a = asked_open(id, &changing_squares(&[(100, 100, 40), (300, 300, 40), (1700, 2300, 40)], 3).bytes(), 10_000);
+    assert_eq!(presents_of_tick(&mut a, 10_100), vec![(ui, rect_union(top, bottom))]);
+    assert_eq!(presents_of_tick(&mut a, 10_200), vec![(fast, Rect { x: 100, y: 100, w: 240, h: 240 }), (fast, bottom)]);
+    app_done(a, id);
+    // one large part and a small one far from it: apart, the large one first
+    let id = "test.ki.apart.large";
+    let mut a = asked_open(id, &changing_squares(&[(0, 0, 800), (1700, 2300, 40)], 3).bytes(), 10_000);
+    assert_eq!(presents_of_tick(&mut a, 10_100), vec![(ui, rect_union(sq(0, 0, 800), bottom))]);
+    assert_eq!(presents_of_tick(&mut a, 10_200), vec![(fast, sq(0, 0, 800)), (fast, bottom)]);
+    app_done(a, id);
+    // whole: one change, small or as large as the area; two far apart each as large as it; a pass at full depth
+    for (k, squares) in [vec![(100, 100, 40)], vec![(0, 0, 800)], vec![(0, 0, 800), (1000, 1600, 800)]].into_iter().enumerate() {
+        let id = format!("test.ki.apart.whole.{k}");
+        let mut a = asked_open(&id, &changing_squares(&squares, 3).bytes(), 10_000);
+        let whole = squares.iter().fold(RECT_EMPTY, |r, &(x, y, side)| rect_union(r, sq(x, y, side)));
+        assert_eq!(presents_of_tick(&mut a, 10_100), vec![(ui, whole)], "{squares:?}");
+        assert_eq!(presents_of_tick(&mut a, 10_200), vec![(fast, whole)], "{squares:?}");
+        app_done(a, &id);
+    }
+    // where the platform answers 0, as the Kindle and the simulator do: whole
+    sim_fast_apart_set(None);
+    assert_eq!(display_fast_apart_area(), 0);
+    let id = "test.ki.apart.none";
+    let mut a = asked_open(id, &corners, 10_000);
+    assert_eq!(presents_of_tick(&mut a, 10_100), vec![(ui, both)]);
+    assert_eq!(presents_of_tick(&mut a, 10_200), vec![(fast, both)], "back to back, fast: whole");
+    assert_eq!(presents_of_tick(&mut a, 10_300), vec![(fast, both)]);
+    assert_eq!(presents_of_tick(&mut a, 10_450), vec![(RefreshMode::Clean, both)]);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A pass an app asks for while what fast refreshes covered still waits for its clean is refreshed fast, however long
 /// since the last: here a held contact's paced pass refreshed fast, and the request comes 300 ms later with the finger
 /// still down. Once the clean has gone out, the next request after a rest is at full depth again.

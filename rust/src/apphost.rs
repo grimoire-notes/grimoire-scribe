@@ -109,8 +109,16 @@ pub const APP_STATUS_MAX: usize = 256;
 pub const APP_TOAST_MAX: usize = 256;
 /// The bytes of the connected network's name that `wifi_ssid` writes: the longest a network's name is.
 pub const APP_SSID_MAX: usize = 32;
-/// The delay `request_redraw` may name, in milliseconds; one outside is taken as the nearer end. The shortest
-/// is how often an app can have itself drawn again, and the screen refreshed, by asking.
+/// The shortest delay `request_redraw` is given on a platform whose panel takes an app's frames sooner than the
+/// Kindle's (display.rs app_redraw_min_ms): a platform's floor is held to this..=APP_REDRAW_MIN_MS
+/// (app_redraw_floor_ms).
+pub const APP_REDRAW_FLOOR_MS: i32 = 50;
+/// The kit's metric REDRAW_MIN (docs/KIT.md, Metrics), the app host's own: the shortest delay `request_redraw` is given
+/// here, in ms (app_redraw_floor_ms). A widget, and a Grimoire before 2.5.0, answer -1.
+pub const M_REDRAW_MIN: i32 = 52;
+/// The delay `request_redraw` may name, in milliseconds; one outside is taken as the nearer end. The shortest is how
+/// often an app can have itself drawn again, and the screen refreshed, by asking: this one, or the platform's shorter
+/// floor (app_redraw_floor_ms).
 pub const APP_REDRAW_MIN_MS: i32 = 100;
 pub const APP_REDRAW_MAX_MS: i32 = 86_400_000;
 /// A text is drawn and measured at most this many pixels high; a larger height is taken as this one. Five
@@ -298,6 +306,12 @@ impl KitHost for HostState {
             gui_status_h()
         } else {
             0
+        }
+    }
+    fn kit_host_metric(&self, id: i32) -> Option<i32> {
+        match id {
+            M_REDRAW_MIN => Some(app_redraw_floor_ms()),
+            _ => None,
         }
     }
 }
@@ -804,17 +818,65 @@ fn apphost_after_input(a: &mut App) -> bool {
     false
 }
 
+/// The shortest delay an app's `request_redraw` is given, in ms, and what the kit's metric REDRAW_MIN answers: the
+/// platform's (display.rs app_redraw_min_ms) held to APP_REDRAW_FLOOR_MS..=APP_REDRAW_MIN_MS. 100 on the Kindle.
+pub fn app_redraw_floor_ms() -> i32 {
+    app_redraw_min_ms().clamp(APP_REDRAW_FLOOR_MS, APP_REDRAW_MIN_MS)
+}
+
+/// Rows the same before and after a fast pass, this many in a row, part its changes into bands refreshed apart
+/// (apphost_apart). Fewer lie between the lines of one text, or between the cells of one board, which are one change
+/// and better one refresh; and two bands this close, refreshed as one, cost no more than this many rows of their width.
+pub const APP_APART_GAP_PX: i32 = 16;
+/// The most parts one fast pass is refreshed in, apart (past it the closest are joined): each part is a present of its
+/// own, and more of them would cost more than they spare.
+pub const APP_APART_MAX: usize = 4;
+
+/// The parts a fast pass's change is refreshed in, apart, top to bottom; none when it is refreshed whole, as one. Only
+/// on a platform whose small fast refreshes are quicker than its large ones (display.rs display_fast_apart_area: A
+/// pixels, 0 where they are not), and only a fast pass whose change (`changed`, the box of what differs from `kept`,
+/// the copy of the screen's part `at` made before the pass) is A or more: its rows are taken in bands of what changed
+/// (canvas.rs canvas_changed_bands: APP_APART_GAP_PX unchanged rows part two, neighbours are joined while their box is
+/// under A, and at most APP_APART_MAX remain). One part, or two or more of A or more each (refreshes of the slow kind
+/// either way), is refreshed whole. A UI, Clean or Full pass is refreshed whole.
+fn apphost_apart(a: &App, kept: &Canvas, at: Rect, changed: Rect, mode: RefreshMode) -> Vec<Rect> {
+    let under = display_fast_apart_area();
+    let area = |r: Rect| r.w as i64 * r.h as i64;
+    if mode != RefreshMode::Fast || under <= 0 || area(changed) < under {
+        return Vec::new();
+    }
+    let parts = canvas_changed_bands(kept, &a.screen, at, changed, APP_APART_GAP_PX, under, APP_APART_MAX);
+    if parts.len() < 2 || parts.iter().filter(|&&p| area(p) >= under).count() >= 2 {
+        return Vec::new();
+    }
+    parts
+}
+
 /// A drawing pass of the app (the one input owed, one a redraw request brought, or the status bar's minute): the app
 /// drawn once, and only the part of the screen the pass changed refreshed, in `mode` (nothing, when it changed
 /// nothing). Returns that part. Every pass drawn into the screen is refreshed so: a change drawn and not refreshed would
 /// leave the screen ahead of the panel, and the next pass, compared with the screen, would not send it.
+///
+/// A fast pass whose changes lie far apart, on a platform whose small fast refreshes are quicker (apphost_apart), is
+/// refreshed in parts: each but the last presented at once, in its own refresh (with whatever else waited to be), and
+/// the last left to the flush that follows the tick, as a pass refreshed whole is.
 fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
     let screen = Rect::new(0, 0, a.w, a.h);
     let kept = kit_keep(&a.screen, screen);
     apphost_draw(a);
-    let changed = kept.map_or(screen, |(k, at)| canvas_changed_rect(&k, &a.screen, at));
+    let changed = kept.as_ref().map_or(screen, |(k, at)| canvas_changed_rect(k, &a.screen, *at));
     if !rect_is_empty(changed) {
-        app_invalidate(a, changed, mode);
+        let parts = kept.as_ref().map_or_else(Vec::new, |(k, at)| apphost_apart(a, k, *at, changed, mode));
+        match parts.split_last() {
+            Some((&last, first)) => {
+                for &part in first {
+                    app_invalidate(a, part, mode);
+                    app_flush(a);
+                }
+                app_invalidate(a, last, mode);
+            }
+            None => app_invalidate(a, changed, mode),
+        }
     }
     changed
 }
@@ -905,7 +967,7 @@ pub fn apphost_tick(a: &mut App, now: u32) {
     // refreshed fast, owed the same clean: an animation's frames. A pass that changed nothing refreshes nothing and
     // does not move `quick_at`; back to back, it holds an owed clean back as a frame that changed would, so a frame
     // that does not change in the middle of an animation does not let the clean out. A pass that wants another asks
-    // again, and gets it no sooner than APP_REDRAW_MIN_MS later; while no request is due nothing is drawn and nothing
+    // again, and gets it no sooner than app_redraw_floor_ms later; while no request is due nothing is drawn and nothing
     // is refreshed.
     if a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
         let pause = apphost_pause(a);
@@ -1620,7 +1682,7 @@ fn install_imports(linker: &mut Linker<HostState>) -> Result<(), String> {
     }).map_err(e)?;
     linker.func_wrap(ABI, "request_redraw", |mut caller: Caller<'_, HostState>, after_ms: i32| -> Result<(), wasmi::Error> {
         called(&mut caller)?;
-        let after = after_ms.clamp(APP_REDRAW_MIN_MS, APP_REDRAW_MAX_MS) as u32;
+        let after = after_ms.clamp(app_redraw_floor_ms(), APP_REDRAW_MAX_MS) as u32;
         let st = caller.data_mut();
         // (one request stands, the soonest asked for: a later call does not put an earlier one off)
         st.redraw_at = Some(Redraw::asked(st.redraw_at, now_ms(), after));

@@ -191,6 +191,16 @@ Scribe" as a whole (i18n.rs, the device's name). No string changes for it. Setti
 About shows the name as its title, as it is, where the host build says This computer. The simulator's
 `GRIMOIRE_SIM_DEVICE_NAME` is that name for the scenarios.
 
+A platform whose panel shows a fast refresh sooner than the Kindle's can say two things of it (display.rs).
+`app_redraw_min_ms` is the shortest delay an app's `request_redraw` is given: the app host holds it to 50..=100 ms,
+and the kit's metric REDRAW_MIN answers it (docs/KIT.md, Metrics); the default is the Kindle's 100, and a widget's
+host keeps its own 100 ms whatever the platform says. `display_fast_apart_area` is the panel's pixels under which a
+fast refresh is of the quick kind: an app's fast pass whose changes lie far apart, in a box at least that large, is
+then sent as up to four presents, one for each part, each with its own rect, top to bottom (apphost.rs
+apphost_pass); the default, 0, sends the one box, as the Kindle needs: its fast refresh takes its waveform's time
+whatever its size. The simulator answers the defaults; its tests set others with `sim_redraw_min_set` and
+`sim_fast_apart_set`.
+
 A platform whose data root sits inside a larger storage, one the user's other files are in, sets
 `GRIMOIRE_STORAGE` to that storage: the root of Files' All storage and of every storage path Grimoire keeps
 (fsview.rs, docs/SIM.md). Files' places at that root have the Kindle's folder names unless the platform names its

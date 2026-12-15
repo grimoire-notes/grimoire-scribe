@@ -43,6 +43,12 @@
   and the update's signature refusals; Downloading..., Downloading and verifying the update..., Couldn't download
   the update. and the mismatch; %d need your approval; Spanish, Polish and Japanese show them in English until their
   translator's text comes.
+- **Apps: a platform's shorter redraw floor, and far-apart changes refreshed apart** (#542). The shortest delay an
+  app's `request_redraw` is given comes from the platform: 100 ms on the Kindle, as before, and down to 50 ms where the
+  panel takes an app's frames sooner. The kit's metric REDRAW_MIN (52) says it in an app; a widget and an older
+  Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
+  whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
+  each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
 
 - **Hardening: bounded cost for received content** (#423). A page's drawing cost is bounded before it is drawn: a
   page past what Grimoire can draw (a file over 16 MB, more than 20,000 strokes or about a million points, or more
