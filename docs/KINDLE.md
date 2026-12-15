@@ -1003,7 +1003,8 @@ lists acceptance targets and decision rules; synthetic fixtures cannot satisfy t
    a screen change. Report any two-finger try that still needs care and repeat the study if asked.
 
 A two-contact Kindle has no three-finger bindings in its rows. Pen-button learning is covered
-by the Phase 6 checks below; one-turn shapes remain refused. These are checks to perform,
+by the Phase 6 checks below; one-turn shapes record since issue #534, except a hook like a
+swipe's (a short foot or tail), which is refused. These are checks to perform,
 not recorded device results.
 
 ## Phase 6 owner checks (pending on a Kindle)

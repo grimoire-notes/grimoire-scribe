@@ -2632,22 +2632,32 @@ checks run before saving, with progress/refusal text in the line's own rectangle
 
 - Consistency: each later sample within FS_CONSIST_MAX (75 per mille) of every earlier one. A
   sample that is not is shown dotted in the next slot, and the line asks again ("Not like the
-  first one", "Not like the first two").
+  first one", or "Not like the first two: draw it again, or Use.", as the two kept samples can
+  still be used).
+- Hooks: a shape of one turn under 120 degrees made in the first or last third of the stroke (a
+  line with a short foot, a check mark with a very short first stroke) is refused at the first
+  sample, and at Use when its samples are such on the whole ("Too easy to make by accident. Make
+  the short stroke longer."). A swipe that hooks as the finger lifts draws that very shape: kept,
+  such shapes fired on 4-6% of synthetic swipes, every other one-turn shape on at most 1 in 1000.
 - Separation: the new shape is the shape of another action when its distance to it is within that
   shape's threshold (Use moves it here), and too close when within the larger of the two
-  thresholds, with no pad (it was 20). A closed shape (the ends a seventh of the diagonal apart or
-  nearer) and an open one are never compared, at recording or at runtime; a shape whose samples
-  differ, or a draw whose ends are between a seventh and a fifth apart, meets both.
+  thresholds, with no pad (it was 20). A closed shape (every sample's ends a seventh of the
+  diagonal apart or nearer) and an open one (every sample's ends more than a quarter apart) are
+  never compared, at recording or at runtime; any other shape, or a draw whose ends are between a
+  seventh and a fifth apart, meets both. (An arc of 335 degrees, its ends under a fifth apart,
+  read open at first, and over a third of its draws closed and fired a recorded circle's action.)
 - The slip check refuses nothing. It measures the slip distance, the least distance from the
   shape to 1764 synthetic slips of the finger, once, before Use ("Checking how near a slip
   comes..."), and saves it with the shape (gestures.ini format 2, docs/FORMAT.md). At runtime it
-  caps the shape's threshold: a shape that is one open turn of 15 to 300 degrees (a V, an L, a
-  check mark, a C) fires within 35 per mille, and only for a draw of one turn within 30 degrees of
-  its own; any other within the slip distance less 11, but never under 35 nor over its threshold.
-  A draw within the threshold but past the cap is refused as a slip. A shape kept strict says so
-  ("Kept strict: a slip looks like it. Draw it much like this."). Before issue #534 the check
-  refused any shape a slip came within its threshold plus 10 of, and the first sample alone when
-  it was one open turn: most simple shapes could not be recorded.
+  caps the shape's threshold at the slip distance less 11, but never under 35 nor over the
+  threshold: a shape no slip comes near keeps its threshold, and the one-turn shapes a slip comes
+  near (a V, an L, a check mark, a U) fire within 35 per mille. A shape that is one open turn of
+  15 to 300 degrees fires only for a draw of one turn within 30 degrees of its own (a recorded
+  sample counts as one turn with a reverse turn of up to 25 degrees, as a draw does). A draw
+  within the threshold but past the cap is refused as a slip. A shape kept strict says so ("Kept
+  strict: a slip looks like it. Draw it much like this."). Before issue #534 the check refused any
+  shape a slip came within its threshold plus 10 of, and the first sample alone when it was one
+  open turn: most simple shapes could not be recorded.
 
 grimoire.log has a line for each record check (`shape record: ACTION ...`: refused and why, a
 sample unlike the earlier ones with its distance, same as or too close to another action with the

@@ -568,8 +568,12 @@ fn v_and_caret() {
     // One-turn shapes record since issue #534 and fire under the strict rule: a one-turn candidate
     // of about the same total turn, within FS_STRICT_T. Noisy draws (turned at most 8 degrees)
     // fire their own shape or nothing, never the other.
-    let gv = rec("V", 21);
-    let gc = rec("caret", 22);
+    let mut gv = rec("V", 21);
+    let mut gc = rec("caret", 22);
+    // (their slip distances measured, as the record card does: read without one, from a format 1
+    // line, a gesture keeps T_g)
+    gv.slip = fs_slip_distance(&gv, &mut none).0;
+    gc.slip = fs_slip_distance(&gc, &mut none).0;
     eprintln!("  V: spread {} thr {} ratio {} turn {}; caret: spread {} thr {} ratio {} turn {}", gv.spread, gv.thr, gv.ratio, gv.turn, gc.spread, gc.thr, gc.ratio, gc.turn);
     check!(gv.turn > 0 && gc.turn > 0 && fs_cap(&gv) == FS_STRICT_T && fs_cap(&gc) == FS_STRICT_T);
     let gs = [gv, gc];
@@ -931,9 +935,9 @@ const ONE_TURN_CLASS: [(i32, i32, u8, [(i32, i32, bool); 3]); 12] = [
 ];
 
 fn slip_distance() {
-    // The walk before Use: the least D_g of any bank path, and that path. It refuses nothing; the
-    // one-turn shapes are capped at FS_STRICT_T, the others at their slip distance - 11 (floor 35),
-    // which leaves T_g wherever the bank check before issue #534 passed.
+    // The walk before Use: the least D_g of any bank path, and that path. It refuses nothing; every
+    // shape is capped at its slip distance - 11 (floor 35), which leaves T_g wherever the bank
+    // check before issue #534 passed: the one-turn shapes near a slip at 35, the C (66) at 55.
     let mut got = Vec::new();
     let mut hits = Vec::new();
     let mut p = [FsPt::default(); FS_BANK_PTS];
@@ -986,7 +990,7 @@ const SLIP_DISTANCES: [(i32, usize, i32); 12] = [
     (28, 937, 35),
     (38, 477, 35),
     (14, 1611, 35),
-    (66, 1615, 35),
+    (66, 1615, 55),
     (106, M, 70),
     (104, 1689, 85),
     (90, 1686, 77),
@@ -1597,6 +1601,370 @@ fn near_closed_hairpin_is_not_an_s() {
     check!(m.d1 <= m.thr && m.fired.is_none() && m.why == FsReason::Structure);
 }
 
+/// A shape drawn the way rec draws a named one, from a path in the synth's 0-1000 box: three
+/// recording-like draws through the real capture and gates (each must be a shape), then fs_prepare.
+fn rec_path(path: &[(i32, i32)], seed: u32) -> FsGesture {
+    let mut r = Rng::new(seed);
+    let mut ss = Vec::new();
+    for k in 0..3 {
+        let dv = vary_record(&mut r, seed * 10 + k);
+        let mut s = FsSample::default();
+        let l = capture(&frames_of(&place(path, false, &dv), &dv), 1000, FsMode::Record, &mut s);
+        check!(l == FsLift::Shape);
+        ss.push(s);
+    }
+    let mut g = FsGesture::default();
+    fs_prepare(&mut g, &ss);
+    g
+}
+
+/// An arc of `sweep` degrees round the box's centre, a point every 5 degrees.
+fn arc_path(sweep: i32) -> Vec<(i32, i32)> {
+    (0..=sweep / 5)
+        .map(|k| (500 + 500 * fs_cos_q14(5 * k) / 16384, 500 + 500 * fs_sin_q14(5 * k) / 16384))
+        .collect()
+}
+
+/// One-turn shapes that turn near an end of the path: a line with a foot a sixth as long, an L
+/// whose foot is 30% of its leg, a check mark whose first stroke is a quarter of its second, a line
+/// ending in a rounded quarter turn. A swipe that hooks as the finger lifts draws each of them.
+const HOOK_PATHS: [(&str, &[(i32, i32)]); 4] = [
+    ("foot", &[(0, 0), (0, 1000), (170, 1000)]),
+    ("short L", &[(0, 0), (0, 1000), (300, 1000)]),
+    ("short check", &[(0, 750), (200, 1000), (1000, 0)]),
+    ("round hook", &[(0, 1000), (0, 250), (17, 158), (73, 73), (158, 17), (250, 0)]),
+];
+
+fn hook() {
+    // Where an ideal shape turns (per mille of the path from the nearer end), and its six-chord
+    // total: a V at the middle, a check mark at about 370, a hook near an end.
+    let d = Draw::default();
+    let mut ideals = Vec::new();
+    for name in ["V", "caret", "check", "L", "U", "C", "seven", "Z", "circle"] {
+        let s = ideal(name, &d);
+        ideals.push((fs_turn_place(&s), fs_one_turn(&s, FS_ONE_TURN_REC_REV)));
+    }
+    for (_, path) in HOOK_PATHS {
+        let pts: Vec<FsPt> = place(path, false, &d).iter().map(|&(x, y)| FsPt { x, y }).collect();
+        let mut s = FsSample::default();
+        fs_sample_of(&pts, &mut s);
+        ideals.push((fs_turn_place(&s), fs_one_turn(&s, FS_ONE_TURN_REC_REV)));
+    }
+    eprintln!("  ideal (place, one turn): {ideals:?}");
+    check!(ideals == HOOK_IDEALS);
+    // Recorded: the one-turn shapes of the record card's tests are no hooks, the hook paths are.
+    let mut got = Vec::new();
+    for (k, name) in CLASS_NAMES[..8].iter().chain(["seven"].iter()).enumerate() {
+        let g = rec(name, 90 + k as u32);
+        let places: Vec<i32> = g.samples[..g.n].iter().map(fs_turn_place).collect();
+        eprintln!("  {name}: turn {} places {places:?} hook {}", g.turn, fs_hook(&g));
+        got.push((g.turn, fs_hook(&g)));
+    }
+    for (k, (name, path)) in HOOK_PATHS.iter().enumerate() {
+        let g = rec_path(path, 120 + k as u32);
+        let places: Vec<i32> = g.samples[..g.n].iter().map(fs_turn_place).collect();
+        eprintln!("  {name}: turn {} places {places:?} hook {}", g.turn, fs_hook(&g));
+        got.push((g.turn, fs_hook(&g)));
+    }
+    check!(got == HOOK_RECORDED);
+    // Not one turn, or one turn of 120 or more: never a hook, wherever it turns.
+    check!(!fs_hook(&rec("Z", 99)) && !fs_hook(&rec("circle", 101)));
+    let mut wide = rec_path(HOOK_PATHS[0].1, 120);
+    wide.turn = FS_HOOK_TURN;
+    check!(!fs_hook(&wide));
+    // The swipes of the slip corpus that the gates pass as one turn are hooks: the refused region
+    // is where the swipe draws. Each read as a one-sample gesture, as the card's first sample is.
+    let mut r = Rng::new(77);
+    let (mut one, mut hooks) = (0, 0);
+    for k in 0..200u32 {
+        let path = slip_path("swipe", &mut r);
+        let mut dv = vary_use(&mut r, 1000 + k);
+        dv.rot = r.range(0, 359);
+        dv.ms = r.range(250, 900) as u32;
+        let mut s = FsSample::default();
+        if capture(&frames_of(&place(&path, false, &dv), &dv), 1000, FsMode::Record, &mut s) != FsLift::Shape {
+            continue;
+        }
+        let mut g = FsGesture::default();
+        fs_prepare(&mut g, &[s]);
+        if g.turn > 0 {
+            one += 1;
+            hooks += fs_hook(&g) as i32;
+        }
+    }
+    eprintln!("  swipes past the record gates, one turn: {one}, hooks: {hooks}");
+    check!((one, hooks) == SWIPE_HOOKS);
+}
+const HOOK_IDEALS: [(i32, Option<i32>); 13] = [
+    (493, Some(127)),
+    (493, Some(127)),
+    (347, Some(108)),
+    (394, Some(90)),
+    (485, Some(174)),
+    (493, Some(222)),
+    (485, Some(123)),
+    (319, None),
+    (493, None),
+    (136, Some(71)),
+    (229, Some(90)),
+    (234, Some(103)),
+    (211, Some(64)),
+];
+const HOOK_RECORDED: [(i32, bool); 13] = [
+    (129, false),
+    (127, false),
+    (111, false),
+    (128, false),
+    (129, false),
+    (93, false),
+    (176, false),
+    (228, false),
+    (124, false),
+    (85, true),
+    (91, true),
+    (102, true),
+    (67, true),
+];
+const SWIPE_HOOKS: (i32, i32) = (44, 37);
+
+/// The slip corpus against each one-turn shape alone (the record card's test recordings, their slip
+/// distances measured) and against the hooks, had they been kept: per kind, (past the gates,
+/// fired). The one-turn shapes near a slip fire for some slides and palm drifts (the trade issue
+/// #534 makes); none fires for a swipe, a thumb arc or a scrub. The hooks fire for swipes and thumb
+/// arcs, which is why the card refuses them.
+fn one_turn_slips(per_kind: u32) -> Vec<(&'static str, Vec<(&'static str, u32, u32)>)> {
+    let mut out = Vec::new();
+    for (k, name) in CLASS_NAMES[..8].iter().enumerate() {
+        let mut g = rec(name, 90 + k as u32);
+        g.slip = fs_slip_distance(&g, &mut none).0;
+        check!(!fs_hook(&g));
+        out.push((*name, slip_fires(&[g], per_kind, &mut Rng::new(302))));
+    }
+    for (k, (name, path)) in HOOK_PATHS.iter().enumerate() {
+        let mut g = rec_path(path, 120 + k as u32);
+        g.slip = fs_slip_distance(&g, &mut none).0;
+        check!(fs_hook(&g));
+        out.push((*name, slip_fires(&[g], per_kind, &mut Rng::new(302))));
+    }
+    out
+}
+
+/// The gates of one_turn_slips. Swipes, thumb arcs and scrubs (the strokes of scrolling) fire a
+/// one-turn shape the card keeps at most once per 1000, and (with enough slips to tell, `full`)
+/// every hook it refuses at least 10 times per 1000. Slides, hairpins and palm drifts fire a kept
+/// one-turn shape at most 10 times per 1000 of each: the trade issue #534 makes (a deliberate V
+/// and a slip that turns once like it are one shape), measured at up to 6.5 per 1000 drifts (a U).
+fn one_turn_slip_gates(runs: &[(&'static str, Vec<(&'static str, u32, u32)>)], full: bool) {
+    for (name, kinds) in runs {
+        let quick = kinds.iter().filter(|(k, _, _)| matches!(*k, "swipe" | "thumbarc" | "scrub"));
+        let (n, fired) = quick.fold((0, 0), |(n, f), (_, kn, kf)| (n + kn, f + kf));
+        if HOOK_PATHS.iter().any(|(h, _)| h == name) {
+            check!(fired * 1000 >= 10 * n || !full);
+        } else {
+            check!(fired * 1000 <= n);
+            for &(kind, kn, kf) in kinds {
+                if matches!(kind, "slide" | "hairpin" | "drift") {
+                    check!(kf * 1000 <= 10 * kn);
+                }
+            }
+        }
+    }
+}
+
+fn corpus_one_turn() {
+    // Reduced to what a debug test run affords; corpus_one_turn_full runs 12,000 per kind.
+    let runs = one_turn_slips(150);
+    for (name, kinds) in &runs {
+        eprintln!("  {name}: {kinds:?}");
+    }
+    let fired: Vec<(&str, [u32; 7])> = runs.iter().map(|(n, k)| (*n, core::array::from_fn(|i| k[i].2))).collect();
+    check!(fired == CORPUS_ONE_TURN);
+    one_turn_slip_gates(&runs, false);
+}
+const CORPUS_ONE_TURN: [(&str, [u32; 7]); 12] = [
+    ("V", [0; 7]),
+    ("caret", [0; 7]),
+    ("check", [0; 7]),
+    ("lt", [0; 7]),
+    ("gt", [0; 7]),
+    ("L", [0, 0, 1, 0, 0, 0, 0]),
+    ("U", [0; 7]),
+    ("C", [0; 7]),
+    ("foot", [2, 0, 1, 0, 0, 0, 0]),
+    ("short L", [0, 0, 2, 0, 0, 0, 0]),
+    ("short check", [6, 0, 0, 0, 0, 0, 0]),
+    ("round hook", [4, 3, 1, 0, 2, 0, 0]),
+];
+
+/// one_turn_slips at the design's 12,000 slips per kind. Too slow for the debug run:
+///   cargo test --release --test test_fingershape -- --ignored corpus_one_turn_full
+#[test]
+#[ignore]
+fn corpus_one_turn_full() {
+    let runs = one_turn_slips(12_000);
+    eprintln!();
+    for (name, kinds) in &runs {
+        eprintln!("{name}: {kinds:?}");
+    }
+    let fired: Vec<(&str, [u32; 7])> = runs.iter().map(|(n, k)| (*n, core::array::from_fn(|i| k[i].2))).collect();
+    check!(fired == CORPUS_ONE_TURN_FULL);
+    one_turn_slip_gates(&runs, true);
+    done();
+}
+/// (past the gates, of 12,000: swipe 3321, thumb arc 5913, slide 9488, hairpin 11673, drift 6727,
+/// scrub 185, scribble 11253)
+const CORPUS_ONE_TURN_FULL: [(&str, [u32; 7]); 12] = [
+    ("V", [0, 0, 8, 0, 0, 0, 1]),
+    ("caret", [0, 0, 3, 0, 0, 0, 0]),
+    ("check", [1, 0, 36, 0, 0, 0, 0]),
+    ("lt", [0, 0, 6, 0, 0, 0, 0]),
+    ("gt", [0, 0, 8, 0, 0, 0, 0]),
+    ("L", [0, 0, 24, 0, 2, 0, 0]),
+    ("U", [0, 0, 0, 0, 44, 0, 0]),
+    ("C", [0, 0, 0, 0, 4, 0, 0]),
+    ("foot", [196, 2, 61, 0, 16, 0, 0]),
+    ("short L", [122, 0, 72, 0, 13, 0, 0]),
+    ("short check", [124, 1, 49, 0, 5, 0, 1]),
+    ("round hook", [133, 439, 109, 0, 152, 0, 0]),
+];
+
+fn closure_band() {
+    // A recorded sample whose ends are within a quarter of its diagonal makes its shape mixed: an
+    // arc of 335 degrees (ends under a fifth apart, open as a candidate) is compared with a
+    // circle at recording and at runtime. An arc of 300 (ends about a third apart) stays open.
+    let a335 = rec_path(&arc_path(335), 140);
+    let a300 = rec_path(&arc_path(300), 141);
+    let circle = rec("circle", 101);
+    let classes: Vec<Vec<u8>> = [a335, a300].iter().map(|g| g.samples[..g.n].iter().map(fs_closure_of).collect()).collect();
+    eprintln!("  arc 335: closure {} samples {:?}; arc 300: closure {} samples {:?}", a335.closure, classes[0], a300.closure, classes[1]);
+    check!(a335.closure == FS_MIXED && a300.closure == FS_OPEN && circle.closure == FS_CLOSED);
+    check!(classes == ARC_SAMPLE_CLASSES);
+    // At recording it is the circle's shape, either way round; as an open shape (before) the pair
+    // was never compared.
+    let sep = (fs_record_separation(&a335, &[circle]), fs_record_separation(&circle, &[a335]));
+    let mut open = a335;
+    open.closure = FS_OPEN;
+    let before = (fs_record_separation(&open, &[circle]), fs_record_separation(&circle, &[open]));
+    eprintln!("  arc 335 and the circle: {sep:?} (as an open shape: {before:?})");
+    check!(sep == ARC_SEPARATION && before == (FsSeparation::Clear, FsSeparation::Clear));
+    // Kept anyway (a file written by hand): draws of the arc that close meet both, and the margin
+    // decides; as an open shape they met only the circle and fired its action.
+    let mut r = Rng::new(31);
+    let (mut n, mut wrong, mut wrong_before) = (0, 0, 0);
+    for k in 0..200u32 {
+        let dv = vary_use(&mut r, k);
+        let mut s = FsSample::default();
+        if capture(&frames_of(&place(&arc_path(335), false, &dv), &dv), 1000, FsMode::Runtime, &mut s) != FsLift::Shape {
+            continue;
+        }
+        n += 1;
+        wrong += (fs_match(&s, &[circle, a335], &mut none).fired == Some(0)) as i32;
+        wrong_before += (fs_match(&s, &[circle, open], &mut none).fired == Some(0)) as i32;
+    }
+    eprintln!("  arc 335 draws: {n}, the circle's action fired {wrong} (as an open shape: {wrong_before})");
+    check!((n, wrong, wrong_before) == ARC_WRONG);
+}
+const ARC_SAMPLE_CLASSES: [[u8; 3]; 2] = [[FS_NEAR; 3], [FS_OPEN; 3]];
+const ARC_SEPARATION: (FsSeparation, FsSeparation) = (FsSeparation::SameAs(0), FsSeparation::SameAs(0));
+const ARC_WRONG: (i32, i32, i32) = (200, 0, 77);
+
+fn one_turn_with_hooks() {
+    // A one-turn shape recorded with a small lift hook (2-4.5 mm at 90 degrees) on its samples:
+    // their reverse turn is 13 to 25 degrees, within a candidate's limit. Read as one turn, its
+    // clean draws fire; read as not one turn (the recording limit was 12 before), the open
+    // single-turn guard refused them as Structure.
+    let mut got = Vec::new();
+    for (k, name) in ["V", "L", "check", "caret"].iter().enumerate() {
+        for seed in 0..6u32 {
+            let mut r = Rng::new(3000 + 10 * k as u32 + seed);
+            let mut ss = Vec::new();
+            for j in 0..3u32 {
+                let mut dv = vary_record(&mut r, seed * 10 + j);
+                dv.hook = 20 + 5 * seed as i32;
+                dv.hook_turn = if seed % 2 == 0 { 90 } else { -90 };
+                let mut s = FsSample::default();
+                check!(capture(&shape_frames(name, &dv), 1000, FsMode::Record, &mut s) == FsLift::Shape);
+                ss.push(s);
+            }
+            let reverse: Vec<i32> = ss.iter().map(|s| fs_turn_sig(s).0.min(fs_turn_sig(s).1)).collect();
+            if reverse.iter().filter(|&&v| v > 12).count() < 2 {
+                continue;
+            }
+            // (a recording the limit of 12 read as not one turn)
+            let mut g = FsGesture::default();
+            fs_prepare(&mut g, &ss);
+            g.slip = fs_slip_distance(&g, &mut none).0;
+            let mut old = g;
+            old.turn = 0;
+            let mut r2 = Rng::new(4000 + seed);
+            let (mut n, mut fired, mut fired_before) = (0, 0, 0);
+            for j in 0..40u32 {
+                let dv = vary_record(&mut r2, j);
+                let mut s = FsSample::default();
+                if capture(&shape_frames(name, &dv), 1000, FsMode::Runtime, &mut s) != FsLift::Shape {
+                    continue;
+                }
+                n += 1;
+                fired += fs_match(&s, &[g], &mut none).fired.is_some() as i32;
+                fired_before += fs_match(&s, &[old], &mut none).fired.is_some() as i32;
+            }
+            eprintln!("  {name} seed {seed}: reverse {reverse:?} turn {} clean draws {n}: fired {fired} (read as not one turn: {fired_before})", g.turn);
+            check!(g.turn > 0);
+            got.push((*name, seed, n, fired, fired_before));
+        }
+    }
+    check!(got == HOOKED_RECORDINGS);
+}
+const HOOKED_RECORDINGS: [(&str, u32, i32, i32, i32); 6] =
+    [("V", 4, 40, 38, 1), ("L", 2, 40, 40, 3), ("L", 4, 40, 40, 4), ("check", 4, 40, 40, 6), ("caret", 3, 40, 39, 0), ("caret", 5, 40, 35, 3)];
+
+fn format1_one_turn() {
+    // A one-turn shape the record card accepted before issue #534 (no slip within T_g + 10: a
+    // bracket, an arc of 300 degrees) is written as format 1 and read back with the slip not known.
+    // It keeps T_g, as every format 1 line does, and fires for a one-turn draw of about its total
+    // turn (before, the open single-turn guard refused most of its own draws).
+    let mut got = Vec::new();
+    let bracket = [(0, 0), (1000, 0), (1000, 1000), (0, 1000)];
+    for (k, path) in [bracket.to_vec(), arc_path(300)].iter().enumerate() {
+        let mut g = rec_path(path, 150 + k as u32);
+        let (slip, _) = fs_slip_distance(&g, &mut none);
+        check!(fs_bank_hit(&g, g.thr, &mut none).is_none() && slip > g.thr + FS_BANK_PAD);
+        g.slip = slip;
+        check!(fs_format_of(&g) == FS_FORMAT);
+        let mut buf = [0u8; FS_VALUE_MAX];
+        let mut out = [FsSample::default(); FS_SAMPLES_MAX];
+        let (n, read) = fs_decode(fs_encode(&g, &mut buf).unwrap(), &mut out).unwrap();
+        let mut f1 = FsGesture::default();
+        fs_prepare(&mut f1, &out[..n]);
+        f1.slip = read;
+        check!(f1.turn > 0 && f1.slip == FS_SLIP_FAR && fs_cap(&f1) == f1.thr);
+        let mut r = Rng::new(160 + k as u32);
+        let (mut draws, mut fired, mut fired_before) = (0, 0, 0);
+        for j in 0..60u32 {
+            let dv = vary_use(&mut r, j);
+            let mut s = FsSample::default();
+            if capture(&frames_of(&place(path, false, &dv), &dv), 1000, FsMode::Runtime, &mut s) != FsLift::Shape {
+                continue;
+            }
+            draws += 1;
+            let m = fs_match(&s, &[f1], &mut none);
+            check!(m.why != FsReason::Slip);
+            fired += m.fired.is_some() as i32;
+            // the decision before issue #534
+            let d1 = fs_gesture_distance(&f1, &s).min(FS_FAR + 1);
+            let mut old = fs_decide(d1, f1.thr, FS_FAR + 1, fs_ratio(&s), f1.ratio);
+            if old == FsReason::None && fs_open_single_turn(&s) {
+                old = FsReason::Structure;
+            }
+            fired_before += (old == FsReason::None) as i32;
+        }
+        eprintln!("  format 1 one turn {k}: thr {} turn {} slip {slip}; draws {draws}: fired {fired} (before: {fired_before})", f1.thr, f1.turn);
+        got.push((f1.thr, f1.turn, draws, fired, fired_before));
+    }
+    check!(got == FORMAT1_ONE_TURN);
+}
+const FORMAT1_ONE_TURN: [(i32, i32, i32, i32, i32); 2] = [(73, 179, 60, 55, 7), (70, 254, 60, 54, 12)];
+
 // ---- the corpus (10.2) ----
 
 /// What one corpus run measured.
@@ -1662,13 +2030,19 @@ fn corpus_run(per_shape: u32, per_kind: u32, quiet: bool) -> Corpus {
             }
         }
     }
-    // Slips at any orientation, quick or slow, with the finger model's noise, rounding and hooks.
-    let mut r = Rng::new(301);
-    for kind in SLIPS {
+    c.slips = slip_fires(&gs, per_kind, &mut Rng::new(301));
+    c
+}
+
+/// Slips at any orientation, quick or slow, with the finger model's noise, rounding and hooks,
+/// against a set of gestures: per kind, how many passed the gates and how many fired.
+fn slip_fires(gs: &[FsGesture], per_kind: u32, r: &mut Rng) -> Vec<(&'static str, u32, u32)> {
+    let mut out = Vec::new();
+    for &kind in SLIPS {
         let (mut shapes, mut fired) = (0, 0);
         for k in 0..per_kind {
-            let path = slip_path(kind, &mut r);
-            let mut dv = vary_use(&mut r, 1000 + k);
+            let path = slip_path(kind, r);
+            let mut dv = vary_use(r, 1000 + k);
             dv.rot = r.range(0, 359);
             dv.reverse = false;
             dv.ms = r.range(250, 900) as u32;
@@ -1677,13 +2051,13 @@ fn corpus_run(per_shape: u32, per_kind: u32, quiet: bool) -> Corpus {
                 continue;
             }
             shapes += 1;
-            if fs_match(&s, &gs, &mut none).fired.is_some() {
+            if fs_match(&s, gs, &mut none).fired.is_some() {
                 fired += 1;
             }
         }
-        c.slips.push((kind, shapes, fired));
+        out.push((kind, shapes, fired));
     }
-    c
+    out
 }
 
 /// The design's acceptance gates for a corpus run (10.2): >= 92% under use (its harsh regime) and
@@ -1866,7 +2240,12 @@ fn test_fingershape() {
     run!(record_separation);
     run!(codec);
     run!(format1_fires_as_before);
+    run!(hook);
+    run!(closure_band);
+    run!(one_turn_with_hooks);
+    run!(format1_one_turn);
     run!(corpus);
+    run!(corpus_one_turn);
     run!(bench);
     done();
 }

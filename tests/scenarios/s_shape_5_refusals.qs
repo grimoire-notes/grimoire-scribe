@@ -42,6 +42,21 @@ expect library.record is shape 1
 shape S 930 1150 45 600
 expect library.record.line is Not like the first one: draw it again.
 expect library.record is shape 1
+# A third sample unlike the first two leaves them, and Use with them.
+shape Z 930 1150 45 600
+expect library.record is ready
+shape S 930 1150 45 600
+expect library.record.line is Not like the first two: draw it again, or Use.
+expect library.record is ready
+tap library record.retry
+wait 100
+expect library.record is wait
+# A hook (one turn near an end of the stroke, the shape a swipe draws as it hooks) is refused at
+# the first sample.
+fpath 930 850 930 1450 1110 1450 600
+expect library.record is wait
+expect library.record.line has Too easy to make by accident.
+expect library.record.line has Make the short stroke longer.
 tap library record.retry
 wait 100
 expect library.record is wait

@@ -4189,8 +4189,17 @@ msgid "Checking that a slip cannot draw it..."
 msgstr ""
 
 #. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
+#. stroke): lengthen that stroke.
 #: rust/src/library.rs
 msgid "Too easy to make by accident."
+msgstr ""
+
+#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
+#. stroke): lengthen that stroke.
+#: rust/src/library.rs
+msgid "Make the short stroke longer."
 msgstr ""
 
 #: rust/src/library.rs
@@ -4202,9 +4211,9 @@ msgid "Good. Draw it again (2 of 3)."
 msgstr ""
 
 #. TRANSLATORS: the record card's status line when the third sample is not like the
-#. first two (1320 px at 44 px or two lines at 34 px).
+#. first two, which Use still saves (1320 px at 44 px or two lines at 34 px).
 #: rust/src/library.rs
-msgid "Not like the first two: draw it again."
+msgid "Not like the first two: draw it again, or Use."
 msgstr ""
 
 #: rust/src/library.rs

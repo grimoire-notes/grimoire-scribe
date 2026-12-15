@@ -70,30 +70,49 @@ pub const FS_BANK_PUMP: usize = 64;
 /// margin the record card's bank refusal kept before issue #534: a shape whose slip distance is
 /// over T_g + this keeps T_g exactly, and is written as format 1.
 pub const FS_BANK_PAD: i32 = 10;
-/// A one-turn shape's threshold, and the least a slip-capped threshold falls to (issue #534).
-/// Measured on synthetic writers: one-turn shapes recognized 94.8% of the time at about 3
-/// accidental fires per 10,000 accidental strokes per shape; the floor lifted a near-bank
-/// multi-turn shape (p) from 67% to 99% recognition.
+/// The least a slip-capped threshold falls to (issue #534): a shape whose slip distance is 46 or
+/// less fires within this. Measured on synthetic writers: the one-turn shapes near a slip (V, L,
+/// check mark, U) recognized 94.8% of the time at about 3 accidental fires per 10,000 accidental
+/// strokes per shape; the floor lifted a near-bank multi-turn shape (p) from 67% to 99%.
 pub const FS_STRICT_T: i32 = 35;
 /// A slip distance that caps nothing: no bank path within FS_T_MAX + FS_BANK_PAD. Format 1 shape
 /// lines read as this (today's rule, cap = T_g).
 pub const FS_SLIP_FAR: i32 = FS_T_MAX + FS_BANK_PAD + 1;
-/// A recorded sample is one turn when its reverse turn is at most this (degrees, six chords).
-pub const FS_ONE_TURN_REC_REV: i32 = 12;
 /// A candidate for a one-turn shape: its reverse turn at most this...
 pub const FS_ONE_TURN_REV: i32 = 25;
+/// A recorded sample is one turn when its reverse turn is at most this (degrees, six chords): the
+/// candidate's limit, so every recorded sample of a one-turn shape is a draw the shape accepts. (At
+/// 12, a V or an L recorded with a small lift hook on two samples read as not one turn, and the
+/// open single-turn guard then refused its own clean draws.)
+pub const FS_ONE_TURN_REC_REV: i32 = FS_ONE_TURN_REV;
 /// ...and its total turn within this of the shape's.
 pub const FS_ONE_TURN_DT: i32 = 30;
 /// A one-turn path's total turn lies within these (degrees).
 pub const FS_ONE_TURN_MIN: i32 = 15;
 pub const FS_ONE_TURN_MAX: i32 = 300;
+/// A hook: a one-turn shape that turns less than this (degrees)...
+pub const FS_HOOK_TURN: i32 = 120;
+/// ...within this of an end of its path (per mille of the path, fs_turn_place, the mean over its
+/// one-turn samples). A swipe that hooks as the finger lifts draws that very shape (measured: 70 to
+/// 120 degrees, 200 to 320 per mille from the end), so the record card refuses it (FsReason::Hook).
+/// Measured on synthetic slips: kept, such shapes fired on 4-6% of swipes (a rounded hook on 7% of
+/// thumb arcs too), every other one-turn shape on at most 1 in 1000.
+pub const FS_HOOK_PLACE: i32 = 333;
 /// Closure classes. A sample is FS_CLOSED when its ends meet within a seventh of its box diagonal,
-/// FS_NEAR (a candidate only) within a fifth, else FS_OPEN. A gesture is FS_OPEN when no sample
-/// closes, FS_CLOSED when every one does, else FS_MIXED.
+/// FS_NEAR (a candidate only) within a fifth, else FS_OPEN. A gesture is FS_CLOSED when every
+/// sample closes, FS_OPEN when every sample's ends are more than FS_OPEN_GAP of its diagonal apart,
+/// else FS_MIXED.
 pub const FS_OPEN: u8 = 0;
 pub const FS_CLOSED: u8 = 1;
 pub const FS_MIXED: u8 = 2;
 pub const FS_NEAR: u8 = 3;
+/// A recorded sample keeps its gesture FS_OPEN only when its ends are more than a quarter of its
+/// box diagonal apart (1/this). A draw's ends move from its recording's by more than the candidate's
+/// band (a seventh to a fifth): an arc of 335 degrees recorded open (its ends under a fifth of the
+/// diagonal apart) was drawn closed on over a third of its draws, which met only a recorded circle
+/// and fired the circle's action. A gesture with a sample nearer than a quarter is FS_MIXED,
+/// compared with every candidate and every shape.
+pub const FS_OPEN_GAP: i64 = 4;
 /// fs_match calls its pump after this many comparisons of a recorded sample with one try of the
 /// candidate (the work_pump rhythm, section 4).
 pub const FS_MATCH_PUMP: usize = 4;
@@ -234,6 +253,9 @@ pub enum FsReason {
     Full,
     /// recording: a straight stroke and another right after it ("One stroke, without lifting.")
     TwoStrokes,
+    /// recording: one turn of under 120 degrees near an end of the path (fs_hook), the shape a
+    /// swipe draws as it hooks ("Too easy to make by accident. Make the short stroke longer.")
+    Hook,
 }
 
 /// A reason's name, as the touch trace, the fshape.last probe and grimoire.log write it.
@@ -259,6 +281,7 @@ pub fn fs_reason_name(r: FsReason) -> &'static str {
         FsReason::Slip => "Slip",
         FsReason::Full => "Full",
         FsReason::TwoStrokes => "TwoStrokes",
+        FsReason::Hook => "Hook",
     }
 }
 
@@ -1026,6 +1049,57 @@ pub fn fs_one_turn(s: &FsSample, rev_max: i32) -> Option<i32> {
     Some(total)
 }
 
+/// Where a sample turns, per mille of its path from the nearer end (0..=500): the place of each
+/// joint between eight equal chords, weighted by the turn there (in the sample's main direction;
+/// turns under 3 degrees are wobble and do not count, as in fs_turn_sig). A V turns at 500, a check
+/// mark at about 370, a line with a hook at its end under 333. 500 for a sample that does not turn.
+pub fn fs_turn_place(s: &FsSample) -> i32 {
+    const K: usize = 8;
+    let mut chords = [(0i32, 0i32); K];
+    for (k, chord) in chords.iter_mut().enumerate() {
+        let (a, b) = (k * (FS_N - 1) / K, (k + 1) * (FS_N - 1) / K);
+        *chord = (
+            s.xy[2 * b] as i32 - s.xy[2 * a] as i32,
+            s.xy[2 * b + 1] as i32 - s.xy[2 * a + 1] as i32,
+        );
+    }
+    // (turn, turn x joint) each way
+    let (mut cw, mut ccw) = ((0i64, 0i64), (0i64, 0i64));
+    for j in 1..K {
+        let turn = signed_turn_deg(chords[j - 1].0, chords[j - 1].1, chords[j].0, chords[j].1) as i64;
+        if turn >= 3 {
+            cw = (cw.0 + turn, cw.1 + turn * j as i64);
+        } else if turn <= -3 {
+            ccw = (ccw.0 - turn, ccw.1 - turn * j as i64);
+        }
+    }
+    let (total, weighted) = if cw.0 >= ccw.0 { cw } else { ccw };
+    if total == 0 {
+        return 500;
+    }
+    let place = div_round(1000 * weighted, K as i64 * total) as i32;
+    place.min(1000 - place)
+}
+
+/// Whether a gesture is a hook (FS_HOOK_TURN, FS_HOOK_PLACE): one turn of under 120 degrees, made
+/// in the first or last third of the path on average over its one-turn samples. A swipe that
+/// hooks as the finger lifts is that very shape, so no threshold keeps it apart from a deliberate
+/// one (measured: such shapes fired on 4-6% of swipes at a cap of 35), and the record card
+/// refuses it. A V, a caret, a check mark, an L, a U, a C, a 7 or a J is not a hook.
+pub fn fs_hook(g: &FsGesture) -> bool {
+    if g.turn == 0 || g.turn >= FS_HOOK_TURN {
+        return false;
+    }
+    let (mut sum, mut k) = (0i32, 0i32);
+    for s in &g.samples[..g.n] {
+        if fs_one_turn(s, FS_ONE_TURN_REC_REV).is_some() {
+            sum += fs_turn_place(s);
+            k += 1;
+        }
+    }
+    k > 0 && sum < FS_HOOK_PLACE * k
+}
+
 /// A candidate's closure class: FS_CLOSED with its ends within a seventh of its box diagonal (as
 /// fs_turn_sig closes), FS_NEAR within a fifth, else FS_OPEN.
 pub fn fs_closure_of(s: &FsSample) -> u8 {
@@ -1050,7 +1124,8 @@ pub fn fs_closure_meets(cand: u8, g: u8) -> bool {
 
 /// Whether separation leaves two recorded shapes alone: one open, the other closed. Only a
 /// candidate drawn near the closure boundary (FS_NEAR) meets both, and the matcher's margin keeps
-/// them apart there.
+/// them apart there. A shape with a sample whose ends are within a quarter of its diagonal is
+/// mixed (FS_OPEN_GAP), never apart from another.
 fn closure_apart(a: u8, b: u8) -> bool {
     (a == FS_OPEN && b == FS_CLOSED) || (a == FS_CLOSED && b == FS_OPEN)
 }
@@ -1214,7 +1289,8 @@ pub struct FsGesture {
     /// 0, or the mean total turn of the samples when most are one open turn (fs_one_turn at
     /// FS_ONE_TURN_REC_REV): such a gesture fires only for a one-turn candidate (fs_match)
     pub turn: i32,
-    /// FS_OPEN, FS_CLOSED or FS_MIXED, from the samples' closure (fs_turn_sig)
+    /// FS_OPEN, FS_CLOSED or FS_MIXED, from the samples' closure (fs_turn_sig closes within a
+    /// seventh; FS_OPEN only when every sample's ends are over FS_OPEN_GAP apart)
     pub closure: u8,
 }
 
@@ -1247,7 +1323,7 @@ pub fn fs_prepare(g: &mut FsGesture, samples: &[FsSample]) {
     *g = FsGesture::default();
     g.n = samples.len().min(FS_SAMPLES_MAX);
     let mut rsum = 0i64;
-    let (mut ones, mut tsum, mut closed) = (0usize, 0i32, 0usize);
+    let (mut ones, mut tsum, mut closed, mut open) = (0usize, 0i32, 0usize, 0usize);
     for i in 0..g.n {
         g.samples[i] = samples[i];
         g.clouds[i] = cloud_of(&samples[i], 0);
@@ -1256,8 +1332,11 @@ pub fn fs_prepare(g: &mut FsGesture, samples: &[FsSample]) {
             ones += 1;
             tsum += t;
         }
+        let (gap2, diag2) = gap_diag2(&samples[i]);
         if fs_turn_sig(&samples[i]).2 {
             closed += 1;
+        } else if gap2 * FS_OPEN_GAP * FS_OPEN_GAP > diag2 {
+            open += 1;
         }
     }
     for i in 0..g.n {
@@ -1272,25 +1351,25 @@ pub fn fs_prepare(g: &mut FsGesture, samples: &[FsSample]) {
     if ones * 2 > g.n {
         g.turn = tsum / ones as i32;
     }
-    g.closure = if closed == 0 {
-        FS_OPEN
-    } else if closed == g.n {
+    g.closure = if g.n > 0 && closed == g.n {
         FS_CLOSED
+    } else if open == g.n {
+        FS_OPEN
     } else {
         FS_MIXED
     };
 }
 
-/// The distance within which a gesture fires (fs_match), at most its threshold T_g:
-/// - a one-turn gesture (turn > 0): min(T_g, FS_STRICT_T). A slip of the finger draws one turn as
-///   readily as a hand that means it, so only a close draw counts;
-/// - any other: min(T_g, max(slip - FS_BANK_PAD - 1, FS_STRICT_T)). A shape that no slip-bank path
-///   comes within T_g + FS_BANK_PAD of (every shape the record card accepted before issue #534,
-///   and every format 1 line) keeps T_g.
+/// The distance within which a gesture fires (fs_match): min(T_g, max(slip - FS_BANK_PAD - 1,
+/// FS_STRICT_T)). A shape that no slip-bank path comes within T_g + FS_BANK_PAD of (every shape
+/// the record card accepted before issue #534, and every format 1 line) keeps T_g; a shape a slip
+/// comes within 46 of fires within FS_STRICT_T, only for a close draw. The one-turn shapes near a
+/// slip (a V, an L, a check mark, a U: slip distances 11 to 40 measured) are all capped at
+/// FS_STRICT_T; one far from every slip (a C, a bracket, an arc of 300 degrees) keeps more, as any
+/// other shape does (measured: at most 2 accidental fires per 10,000 accidental strokes, and
+/// recognition 95-99% against 70-86% at FS_STRICT_T). A one-turn gesture fires only for a one-turn
+/// draw (fs_match).
 pub fn fs_cap(g: &FsGesture) -> i32 {
-    if g.turn > 0 {
-        return g.thr.min(FS_STRICT_T);
-    }
     g.thr.min((g.slip - FS_BANK_PAD - 1).max(FS_STRICT_T))
 }
 

@@ -35,11 +35,23 @@ wait 50
 shape Z 702 870 40 600
 shape Z 702 870 40 600 0 2
 shape circle 702 870 40 600
-expect library.record is shape 2
-expect library.record.line is No se parece a las dos primeras: otra vez.
+expect library.record is ready
+expect library.record.line is No se parece a las dos primeras: otra vez, o Usar.
 shot es-unlike
 rotate 1
 wait 100
 shot es-unlike-sideways
+rotate 0
+wait 100
+tap library record.retry
+wait 50
+fpath 702 650 702 1090 832 1090 600
+expect library.record is wait
+expect library.record.line has Demasiado fácil de hacer sin querer.
+expect library.record.line has Alarga el trazo corto.
+shot es-hook
+rotate 1
+wait 100
+shot es-hook-sideways
 rotate 0
 wait 100

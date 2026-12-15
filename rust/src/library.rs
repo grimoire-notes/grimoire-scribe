@@ -4165,6 +4165,23 @@ fn record_pattern(a: &mut App, key: GestureKey) {
     redraw_record_card(a);
 }
 
+/// The record card's two lines for a hook (fs_hook): one turn near an end, as a swipe hooks.
+fn hook_refusal_line() -> String {
+    // TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+    // The second says how to make it unlike a swipe that hooks at its end (a short last or first
+    // stroke): lengthen that stroke.
+    cformat!("%s\n%s", tr("Too easy to make by accident."), tr("Make the short stroke longer."))
+}
+
+fn log_hook(a: &mut App, g: &FsGesture) {
+    let name = record_action_name(a);
+    let mut place = 0;
+    for s in &g.samples[..g.n] {
+        place = place.max(fs_turn_place(s));
+    }
+    qlog!("shape record: %s refused Hook (one turn %d, turn place %d at most)", name, g.turn, place);
+}
+
 fn check_shape_candidate(a: &mut App) -> bool {
     let (action, n, samples) = {
         let s = lib(a);
@@ -4176,6 +4193,18 @@ fn check_shape_candidate(a: &mut App) -> bool {
     let name = shortcut_action_name(action).unwrap_or("unknown");
     let mut candidate = FsGesture::default();
     fs_prepare(&mut candidate, &samples[..n]);
+    if fs_hook(&candidate) {
+        log_hook(a, &candidate);
+        let s = lib(a);
+        s.record_sample_count = 0;
+        s.record_samples = [FsSample::default(); FS_SAMPLES_MAX];
+        s.record_checks_done = false;
+        s.record_slip = FS_SLIP_FAR;
+        s.record_phase = RecordPhase::Wait;
+        s.record_line = hook_refusal_line();
+        redraw_record_card(a);
+        return false;
+    }
     let mut others = [FsGesture::default(); FS_SHAPES_MAX];
     let mut other_actions = [0i32; FS_SHAPES_MAX];
     let mut no = 0;
@@ -4288,6 +4317,17 @@ fn record_shape_sample(a: &mut App, sample: FsSample) {
             redraw_record_card(a);
             return;
         }
+        let mut first = FsGesture::default();
+        fs_prepare(&mut first, &[sample]);
+        if fs_hook(&first) {
+            log_hook(a, &first);
+            let s = lib(a);
+            s.record_phase = RecordPhase::Wait;
+            s.record_unlike = Some(sample);
+            s.record_line = hook_refusal_line();
+            redraw_record_card(a);
+            return;
+        }
         let s = lib(a);
         s.record_samples[0] = sample;
         s.record_sample_count = 1;
@@ -4304,14 +4344,16 @@ fn record_shape_sample(a: &mut App, sample: FsSample) {
         let name = record_action_name(a);
         qlog!("shape record: %s sample %d unlike (d %d > %d)", name, count as i32 + 1, d, FS_CONSIST_MAX);
         let s = lib(a);
-        s.record_phase = RecordPhase::Shape;
+        // Two consistent samples stay, and Use with them, as after any other refusal of a third
+        // sample (record_refusal).
+        s.record_phase = if count == 1 { RecordPhase::Shape } else { RecordPhase::Ready };
         s.record_unlike = Some(sample);
         s.record_line = if count == 1 {
             tr("Not like the first one: draw it again.").to_string()
         } else {
             // TRANSLATORS: the record card's status line when the third sample is not like the
-            // first two (1320 px at 44 px or two lines at 34 px).
-            tr("Not like the first two: draw it again.").to_string()
+            // first two, which Use still saves (1320 px at 44 px or two lines at 34 px).
+            tr("Not like the first two: draw it again, or Use.").to_string()
         };
         redraw_record_card(a);
         return;
@@ -16085,9 +16127,10 @@ mod tests {
     #[test]
     fn record_card_keeps_one_turn_shapes_strict() {
         // Issue #534: a one-turn shape records (kept strict, its slip distance saved in format 2),
-        // a shape no slip comes near records with an empty line (format 1), and a sample unlike the
-        // earlier ones is shown and asked for again.
-        use crate::fingershape_synth::{capture, ideal, shape_frames, vary_record, Draw, Rng};
+        // a shape no slip comes near records with an empty line (format 1), a sample unlike the
+        // earlier ones is shown and asked for again (Use keeps the first two), and a hook is
+        // refused.
+        use crate::fingershape_synth::{capture, frames_of, ideal, place, shape_frames, vary_record, Draw, Rng};
         let recorded = |name: &str, seed: u32| -> [FsSample; 3] {
             let mut r = Rng::new(seed);
             let mut ss = [FsSample::default(); 3];
@@ -16158,8 +16201,10 @@ mod tests {
         assert_eq!(lib(&mut a).record_unlike.map(|u| u.xy), Some(circle.xy));
         record_shape_sample(&mut a, z[1]);
         record_shape_sample(&mut a, circle);
-        assert_eq!(probe(&mut a, "record.line"), "Not like the first two: draw it again.");
-        assert_eq!(probe(&mut a, "record"), "shape 2");
+        // the two consistent samples stay, and Use with them, as after any refusal of a third
+        assert_eq!(probe(&mut a, "record.line"), "Not like the first two: draw it again, or Use.");
+        assert_eq!(probe(&mut a, "record"), "ready");
+        assert_eq!(lib(&mut a).record_sample_count, 2);
         assert!(lib(&mut a).record_unlike.is_some());
         // (a third sample like the first two is kept)
         record_shape_sample(&mut a, z[2]);
@@ -16168,6 +16213,54 @@ mod tests {
         open_record_card(&mut a, SHORTCUT_PAGES);
         assert!(lib(&mut a).record_unlike.is_none());
         assert_eq!(lib(&mut a).record_slip, FS_SLIP_FAR);
+        // Use after an unlike third sample saves the first two.
+        let c = recorded("C", 97);
+        record_shape_sample(&mut a, c[0]);
+        record_shape_sample(&mut a, c[1]);
+        record_shape_sample(&mut a, circle);
+        assert_eq!(probe(&mut a, "record"), "ready");
+        use_recording(&mut a);
+        let g = gesturemap_shape_of(&a.gestures, SHORTCUT_PAGES).copied().unwrap();
+        assert_eq!(g.n, 2);
+        assert_eq!(g.samples[..2].iter().map(|s| s.xy).collect::<Vec<_>>(), [c[0].xy, c[1].xy]);
+
+        // A hook (one turn of under 120 degrees near an end, as a swipe hooks): refused at the
+        // first sample, shown dotted, and nothing kept.
+        // (a line with a foot a sixth as long; the first seed from `seed` whose draw the gates
+        // pass, as a short foot is sometimes Straight)
+        let hooked = |seed: u32| -> FsSample {
+            (seed..seed + 20)
+                .find_map(|k| {
+                    let mut r = Rng::new(k);
+                    let dv = vary_record(&mut r, k);
+                    let mut out = FsSample::default();
+                    let path = [(0, 0), (0, 1000), (170, 1000)];
+                    let lift = capture(&frames_of(&place(&path, false, &dv), &dv), 1000, FsMode::Record, &mut out);
+                    (lift == FsLift::Shape).then_some(out)
+                })
+                .unwrap()
+        };
+        open_record_card(&mut a, SHORTCUT_PAGES);
+        let hook = hooked(5);
+        record_shape_sample(&mut a, hook);
+        assert_eq!(probe(&mut a, "record.line"), "Too easy to make by accident.\nMake the short stroke longer.");
+        assert_eq!(probe(&mut a, "record"), "wait");
+        assert_eq!(lib(&mut a).record_sample_count, 0);
+        assert_eq!(lib(&mut a).record_unlike.map(|u| u.xy), Some(hook.xy));
+        // The same at Use when the samples are hooks on the whole (the first sample checked alone
+        // passes when it is not one): every sample discarded.
+        {
+            let s = lib(&mut a);
+            s.record_samples = [hooked(30), hooked(60), FsSample::default()];
+            s.record_sample_count = 2;
+            s.record_checks_done = false;
+            s.record_phase = RecordPhase::Ready;
+        }
+        use_recording(&mut a);
+        assert_eq!(probe(&mut a, "record.line"), "Too easy to make by accident.\nMake the short stroke longer.");
+        assert_eq!(probe(&mut a, "record"), "wait");
+        assert_eq!(lib(&mut a).record_sample_count, 0);
+        assert_eq!(gesturemap_shape_of(&a.gestures, SHORTCUT_PAGES).map(|g| g.n), Some(2));
         close_record_card(&mut a);
         library_free(&mut a);
         canvas_free(&mut a.screen);

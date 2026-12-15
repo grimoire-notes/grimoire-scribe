@@ -2406,10 +2406,13 @@ The live keys are:
   of the shape's size, from the shape to any of the 1764 synthetic slips of the finger (slides,
   arcs, hairpins) that fingershape.rs generates. It is 1 to 3 decimal digits, 0 to 106; any other
   value makes the line malformed. The matcher caps the shape's threshold with it at runtime
-  (fs_cap): a shape that is one open turn (a V, an L, a check mark) fires within 35, any other
-  within `min(T, max(SLIP - 11, 35))`. The writer uses format 2 only when `SLIP <= T + 10`, where
-  `T` is the shape's threshold from its samples; any other shape is written in format 1, byte for
-  byte as before, and a format 1 line reads as SLIP 106 (not known), whose cap is `T`. A stored
+  (fs_cap): every shape fires within `min(T, max(SLIP - 11, 35))`, and a shape that is one open
+  turn (a V, an L, a check mark, a bracket) only for a draw of one turn too. The writer uses
+  format 2 only when `SLIP <= T + 10`, where `T` is the shape's threshold from its samples; any
+  other shape is written in format 1, byte for byte as before, and a format 1 line reads as SLIP
+  106 (not known), whose cap is `T`, whatever the shape. (A format 1 shape of one open turn was
+  refused before issue #534 for most draws of one open turn, by the guard that keeps such draws
+  from firing a shape of several turns; it now fires for them.) A stored
   SLIP is a distance to the slips of the version that measured it: a change to the generated slips
   must bump the format (3) or measure the shapes again when they load.
 

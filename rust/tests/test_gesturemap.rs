@@ -390,7 +390,8 @@ fn fixture_shapes_under_the_new_rules() {
         for (action, g) in gesturemap_shapes(&m) {
             eprintln!("  {dir} {}: thr {} turn {} closure {} cap {} slip {}", shortcut_action_name(*action).unwrap_or("?"), g.thr, g.turn, g.closure, fs_cap(g), g.slip);
             check!(g.slip == FS_SLIP_FAR);
-            check!(fs_cap(g) == if g.turn > 0 { FS_STRICT_T } else { g.thr });
+            // (a format 1 line keeps its threshold, one turn or not)
+            check!(fs_cap(g) == g.thr);
             one_turn += (g.turn > 0) as i32;
             closed += (g.closure == FS_CLOSED) as i32;
             mixed += (g.closure == FS_MIXED) as i32;
