@@ -266,6 +266,509 @@ pub fn same_file(a: &str, b: &str, reach: &dyn FileReach) -> bool {
     }
 }
 
+// ---- reading ----
+
+/// At most this many entries of a folder are read (dread's DREAD_LIST_MAX).
+pub const LIST_MAX: usize = 2000;
+
+/// A file's stamp: its size, its modification time in ns, and on Unix its inode (0 elsewhere); all zero when it is
+/// not there. Links are not followed: the real path has none.
+pub fn stamp(real: &str) -> (u64, i128, u64) {
+    match std::fs::symlink_metadata(real) {
+        Ok(m) => stamp_of_meta(&m),
+        Err(_) => (0, 0, 0),
+    }
+}
+
+fn stamp_of_meta(m: &std::fs::Metadata) -> (u64, i128, u64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (m.size(), m.mtime() as i128 * 1_000_000_000 + m.mtime_nsec() as i128, m.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i128);
+        (m.len(), t, 0)
+    }
+}
+
+/// A folder's entries, at most LIST_MAX, as (name, whether it is a folder; a link to a folder is one): names that
+/// are not UTF-8 left out. None when it cannot be read.
+pub fn list_dir(dir: &str) -> Option<Vec<(String, bool)>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).ok()?.take(LIST_MAX) {
+        let Ok(e) = e else { continue };
+        let Ok(name) = e.file_name().into_string() else { continue };
+        let is_dir = std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir());
+        out.push((name, is_dir));
+    }
+    Some(out)
+}
+
+/// Why a computer file opens read only, or that it is new (docs/GRIMACS.md 2.11, the checks in order).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenNote {
+    #[default]
+    None,
+    /// not there: an empty buffer, written at its first save
+    New,
+    /// not there, and its folder may not be written: read only
+    NewDirWriteProtected,
+    /// more than one name (hard links): read only
+    HardLinks,
+    /// another user's: read only
+    OtherOwner,
+    /// the account may not write it: read only
+    WriteProtected,
+}
+
+/// Why a computer file does not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenRefused {
+    /// a cloud file not on this computer yet (`reach.online_only`)
+    OnlineOnly,
+    /// a FIFO, a socket, a device, a folder
+    NotRegular,
+    /// over TEXT_MAX
+    TooLarge,
+    /// there, and the open or the read failed (permission, the system's privacy rules)
+    Unreadable,
+    /// a NUL byte in its first 8 KiB
+    NotText,
+}
+
+/// One entry of a computer folder as dread lists it: its name, whether it is a folder (a link to one is), its size
+/// and its modification time (seconds).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LongEntry {
+    pub name: String,
+    pub dir: bool,
+    pub size: u64,
+    pub mtime: i64,
+}
+
+/// A computer folder's entries for dread (dired's `-a`: dot names too), at most LIST_MAX: names that are not UTF-8,
+/// and links to nothing, left out. None when it cannot be read.
+pub fn list_long(dir: &str) -> Option<Vec<LongEntry>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).ok()?.take(LIST_MAX) {
+        let Ok(e) = e else { continue };
+        let Ok(name) = e.file_name().into_string() else { continue };
+        let Ok(m) = std::fs::metadata(e.path()) else { continue };
+        let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+        out.push(LongEntry { name, dir: m.is_dir(), size: if m.is_dir() { 0 } else { m.len() }, mtime });
+    }
+    Some(out)
+}
+
+/// The data folder made canonical (dread's `/` on a computer).
+pub fn data_dir_real(reach: &dyn FileReach) -> String {
+    data_real(reach)
+}
+
+/// A computer file read for a buffer: its bytes (none for a new one), its stamp, and why it is read only (or new).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextFile {
+    pub bytes: Vec<u8>,
+    pub stamp: (u64, i128, u64),
+    pub note: OpenNote,
+}
+
+/// Whether the account may write `p` (access(2) on Unix; elsewhere the read-only flag).
+fn may_write(p: &str) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(c) = std::ffi::CString::new(p) else { return false };
+        // SAFETY: a NUL-terminated path this function owns; access reads it and keeps nothing.
+        unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly())
+    }
+}
+
+/// The folder `p` is in (its parent; the root for the root).
+pub fn parent_of(p: &str) -> &str {
+    match p.rfind('/') {
+        Some(0) => "/",
+        Some(k) => &p[..k],
+        None => p,
+    }
+}
+
+/// A computer file at `real` (a canonical path, or one whose folders are missing: `missing` of them) read for a
+/// buffer, after the checks of docs/GRIMACS.md 2.11 in order: online only; not a regular file; over TEXT_MAX; the
+/// open (O_NONBLOCK, O_NOCTTY and O_NOFOLLOW on Unix, then fstat again); a NUL in the first 8 KiB. A file that is
+/// there opens read only when it has other names, is another user's or may not be written; one that is not there is
+/// new (read only when its folder is there and may not be written).
+pub fn open_text(real: &str, missing: usize, reach: &dyn FileReach) -> Result<TextFile, OpenRefused> {
+    use crate::textedit::TEXT_MAX;
+    if reach.online_only(real) {
+        return Err(OpenRefused::OnlineOnly);
+    }
+    let md = match std::fs::symlink_metadata(real) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let note = if missing == 0 && !may_write(parent_of(real)) { OpenNote::NewDirWriteProtected } else { OpenNote::New };
+            return Ok(TextFile { bytes: Vec::new(), stamp: (0, 0, 0), note });
+        }
+        Err(_) => return Err(OpenRefused::Unreadable),
+    };
+    if !md.file_type().is_file() {
+        return Err(OpenRefused::NotRegular);
+    }
+    if md.len() > TEXT_MAX as u64 {
+        return Err(OpenRefused::TooLarge);
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_NOFOLLOW);
+    }
+    let f = o.open(real).map_err(|_| OpenRefused::Unreadable)?;
+    let md = f.metadata().map_err(|_| OpenRefused::Unreadable)?;
+    if !md.file_type().is_file() {
+        return Err(OpenRefused::NotRegular);
+    }
+    if md.len() > TEXT_MAX as u64 {
+        return Err(OpenRefused::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    {
+        use std::io::Read;
+        f.take(TEXT_MAX as u64 + 1).read_to_end(&mut bytes).map_err(|_| OpenRefused::Unreadable)?;
+    }
+    if bytes.len() > TEXT_MAX {
+        return Err(OpenRefused::TooLarge);
+    }
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return Err(OpenRefused::NotText);
+    }
+    let mut note = OpenNote::None;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no arguments and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        if md.nlink() > 1 {
+            note = OpenNote::HardLinks;
+        } else if md.uid() != me {
+            note = OpenNote::OtherOwner;
+        }
+    }
+    if note == OpenNote::None && !may_write(real) {
+        note = OpenNote::WriteProtected;
+    }
+    Ok(TextFile { bytes, stamp: stamp_of_meta(&md), note })
+}
+
+/// A computer file's major mode and dialect by its name (Emacs's auto-mode-alist): `.org` Org, `.md` and
+/// `.markdown` Markdown, `.el` Emacs-Lisp, `.txt` Text, anything else Fundamental; only Org and Markdown are read
+/// as their markup (org-pretty hides nothing in a file it does not know).
+pub fn mode_of(name: &str) -> (&'static str, crate::textview::Dialect) {
+    use crate::textview::Dialect;
+    let lower = name.to_ascii_lowercase();
+    let ends = |e: &str| lower.len() > e.len() && lower.ends_with(e);
+    if ends(".org") {
+        ("Org", Dialect::Org)
+    } else if ends(".md") || ends(".markdown") {
+        ("Markdown", Dialect::Md)
+    } else if ends(".el") {
+        ("Emacs-Lisp", Dialect::Fixed)
+    } else if ends(".txt") {
+        ("Text", Dialect::Fixed)
+    } else {
+        ("Fundamental", Dialect::Fixed)
+    }
+}
+
+// ---- writing ----
+
+/// Why a write failed, as the echo says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteErr {
+    Denied,
+    Full,
+    /// the system's words
+    Other(String),
+}
+
+impl WriteErr {
+    pub fn of(e: &std::io::Error) -> WriteErr {
+        if e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(libc::EROFS) {
+            return WriteErr::Denied;
+        }
+        if e.raw_os_error() == Some(libc::ENOSPC) {
+            return WriteErr::Full;
+        }
+        let t = e.to_string();
+        // (the system's words without Rust's " (os error N)")
+        let t = match t.find(" (os error ") {
+            Some(k) => t[..k].to_string(),
+            None => t,
+        };
+        WriteErr::Other(t)
+    }
+}
+
+/// A temporary file made beside `real` for a write: `<folder>/.<name>.grimacs-<pid>-<n>`, made with create_new
+/// (O_EXCL: never an existing name, never Emacs's `.#name`), mode 0600 on Unix (`private`) or as a new file's mode
+/// (0666 less the umask) when it is a new file's; up to 16 tries. Its path, the file, and its device and inode.
+pub fn tmp_beside(real: &str, private: bool) -> std::io::Result<(String, std::fs::File, (u64, u64))> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = parent_of(real);
+    let name = &real[real.rfind('/').map_or(0, |k| k + 1)..];
+    let mut last = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+    for _ in 0..16 {
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let tmp = format!("{}/.{name}.grimacs-{}-{n}", dir.trim_end_matches('/'), std::process::id());
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(if private { 0o600 } else { 0o666 });
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        match o.open(&tmp) {
+            Ok(f) => {
+                let id = file_id(&f.metadata()?);
+                return Ok((tmp, f, id));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last)
+}
+
+/// A file's device and inode (0, 0 off Unix).
+fn file_id(m: &std::fs::Metadata) -> (u64, u64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (m.dev(), m.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        (0, 0)
+    }
+}
+
+/// The temporary removed while it is still the one made (same device and inode).
+fn tmp_drop(tmp: &str, id: (u64, u64)) {
+    if std::fs::symlink_metadata(tmp).is_ok_and(|m| m.file_type().is_file() && file_id(&m) == id) {
+        let _ = std::fs::remove_file(tmp);
+    }
+}
+
+/// `bytes` put at `real` in one step (docs/GRIMACS.md 2.11, a save's steps 5 to 9): a temporary beside it
+/// (tmp_beside), written whole and synced; the permission bits `mode` (the original's, `& 0o777`; None: a new file's,
+/// 0666 less the umask) set on it, a refused chmod logged and let go; `reach.keep_metadata` when `real` is there;
+/// `reach.replace` (rename onto the real path: a link to it stays a link); the folder synced. On any failure the
+/// temporary is removed and `real` is as it was.
+pub fn write_beside(real: &str, bytes: &[u8], mode: Option<u32>, reach: &dyn FileReach) -> std::io::Result<()> {
+    use std::io::Write;
+    let (tmp, mut f, id) = tmp_beside(real, mode.is_some())?;
+    let fail = |e: std::io::Error| {
+        tmp_drop(&tmp, id);
+        e
+    };
+    f.write_all(bytes).map_err(fail)?;
+    f.sync_all().map_err(fail)?;
+    drop(f);
+    #[cfg(unix)]
+    if let Some(m) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(m & 0o777)) {
+            crate::qlog!("grimacs: chmod %s: %s", &tmp, &e.to_string());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    if std::fs::symlink_metadata(real).is_ok() {
+        reach.keep_metadata(real, &tmp);
+    }
+    reach.replace(&tmp, real).map_err(fail)?;
+    if let Ok(d) = std::fs::File::open(parent_of(real)) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+/// The permission bits of the file at `real` (`& 0o777`), None when it is not there (or off Unix).
+pub fn mode_bits(real: &str) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::symlink_metadata(real).ok().map(|m| m.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = real;
+        None
+    }
+}
+
+/// The folders of `real`'s path that are missing made one at a time (at most 8 new levels): each name `name_ok`,
+/// each create_dir, then each checked to be a folder. The first folder that could not be made, on failure.
+pub fn mkdirs(dir: &str, reach: &dyn FileReach) -> Result<(), String> {
+    let (root, rest) = reach.split_root(dir).ok_or_else(|| dir.to_string())?;
+    let names: Vec<&str> = rest.split('/').filter(|n| !n.is_empty()).collect();
+    let mut made = 0;
+    for k in 0..names.len() {
+        let at = joined(root, &names[..=k]);
+        match std::fs::metadata(&at) {
+            Ok(m) if m.is_dir() => continue,
+            Ok(_) => return Err(at),
+            Err(_) => {}
+        }
+        if made >= 8 || !reach.name_ok(names[k]) {
+            return Err(at);
+        }
+        let _ = std::fs::create_dir(&at);
+        if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_dir()) {
+            return Err(at);
+        }
+        made += 1;
+    }
+    Ok(())
+}
+
+/// Whether a backup `name~` may be written where `bak` is: not there, or a regular file of this user's with one name
+/// (never a folder, a link, a hard-linked file or another user's).
+pub fn backup_ok(bak: &str) -> bool {
+    match std::fs::symlink_metadata(bak) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(m) => {
+            if !m.file_type().is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                // SAFETY: geteuid has no arguments and cannot fail.
+                m.nlink() == 1 && m.uid() == unsafe { libc::geteuid() }
+            }
+            #[cfg(not(unix))]
+            true
+        }
+    }
+}
+
+/// A path written as one name, Emacs's way for a folder of auto-saves and backups: `!` doubled, `/` and `:` made
+/// `!` (`/Users/me/plan.txt` is `!Users!me!plan.txt`).
+pub fn encode_path(real: &str) -> String {
+    let mut out = String::with_capacity(real.len() + 8);
+    for c in real.chars() {
+        match c {
+            '!' => out.push_str("!!"),
+            '/' | ':' => out.push('!'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The largest file a backup copies (a file grown past it since it was opened keeps no backup).
+pub const BACKUP_MAX: usize = 64 << 20;
+
+/// A computer file's backup (Emacs's make-backup-files): `name~` beside it; with backup-directory-alist naming a
+/// folder `dir`, `dir/<encoded>~` (encode_path).
+pub fn backup_path(real: &str, dir: Option<&str>) -> String {
+    match dir {
+        Some(d) => format!("{}/{}~", d.trim_end_matches('/'), encode_path(real)),
+        None => format!("{real}~"),
+    }
+}
+
+/// FNV-1a, 64 bits.
+fn fnv1a(b: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &x in b {
+        h ^= x as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// A computer file's auto-save copy (docs/GRIMACS.md 2.11): `<data>/grimacs/auto-save/#<encoded>#`, its real path
+/// encoded (encode_path); a name over 200 bytes keeps the last 150 bytes of it and a 16-hex FNV-1a of the whole real
+/// path.
+pub fn autosave_path(real: &str) -> String {
+    let mut name = encode_path(real);
+    if name.len() + 2 > 200 {
+        let mut k = name.len() - 150;
+        while !name.is_char_boundary(k) {
+            k += 1;
+        }
+        name = format!("{}{:016x}", &name[k..], fnv1a(real.as_bytes()));
+    }
+    format!("{}/#{name}#", autosave_dir())
+}
+
+/// Grimacs's folder of auto-save copies in the data folder.
+pub fn autosave_dir() -> String {
+    format!("{}/grimacs/auto-save", crate::store::store_root().trim_end_matches('/'))
+}
+
+/// The auto-save copy of `real` written (mode 0600), its folders made first (real folders, never through a link).
+pub fn autosave_write(real: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let root = crate::store::store_root();
+    let mut p = root.trim_end_matches('/').to_string();
+    for d in ["grimacs", "auto-save"] {
+        p.push('/');
+        p.push_str(d);
+        if std::fs::symlink_metadata(&p).is_err() {
+            let _ = std::fs::create_dir(&p);
+        }
+        if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_dir()) {
+            return Err(std::io::ErrorKind::NotADirectory.into());
+        }
+    }
+    write_beside_plain(&autosave_path(real), bytes)
+}
+
+/// write_beside for Grimacs's own files (auto-save copies, mode 0600): a plain rename inside the data folder.
+fn write_beside_plain(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let (tmp, mut f, id) = tmp_beside(path, true)?;
+    let fail = |e: std::io::Error| {
+        tmp_drop(&tmp, id);
+        e
+    };
+    f.write_all(bytes).map_err(fail)?;
+    f.sync_all().map_err(fail)?;
+    drop(f);
+    std::fs::rename(&tmp, path).map_err(fail)
+}
+
+/// The auto-save copy of `real` taken away (after a save, or a kill of a clean buffer).
+pub fn autosave_remove(real: &str) {
+    let p = autosave_path(real);
+    if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file()) {
+        let _ = std::fs::remove_file(&p);
+    }
+}
+
+/// Emacs's lock beside `real` (`.#name`, a link to `user@host.pid:boot`), when another Emacs holds the file: its
+/// owner's part (`user@host`).
+pub fn lock_owner(real: &str) -> Option<String> {
+    let k = real.rfind('/')?;
+    let lock = format!("{}/.#{}", &real[..k], &real[k + 1..]);
+    let t = std::fs::read_link(&lock).ok()?.into_os_string().into_string().ok()?;
+    let t = t.split(':').next().unwrap_or(&t);
+    let who = t.rsplit_once('.').map_or(t, |(w, _)| w);
+    (!who.is_empty()).then(|| who.to_string())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -388,6 +891,205 @@ pub(crate) mod tests {
         }
         let f = TestReach { home: home.clone(), fold: true };
         assert!(same_file("/A/b", "/a/B", &f) && !same_file("/A/b", "/a/B", &r));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A reach whose online-only file is `cloud.txt`.
+    struct CloudReach(String);
+    impl FileReach for CloudReach {
+        fn home(&self) -> &str {
+            &self.0
+        }
+        fn online_only(&self, real: &str) -> bool {
+            real.ends_with("/cloud.txt")
+        }
+    }
+
+    /// open_text's checks in order: online only, not a regular file (a FIFO is never opened), over TEXT_MAX, a NUL;
+    /// read only for a file that may not be written, a hard link; new files, with a folder that may not be written.
+    #[test]
+    fn open_text_checks_in_order() {
+        let home = scratch("open");
+        let r = CloudReach(home.clone());
+        let at = |n: &str| format!("{home}/{n}");
+        std::fs::write(at("plain.txt"), "hello\n").unwrap();
+        let got = open_text(&at("plain.txt"), 0, &r).unwrap();
+        assert_eq!((got.bytes.as_slice(), got.note), (&b"hello\n"[..], OpenNote::None));
+        assert_eq!(got.stamp, stamp(&at("plain.txt")));
+        std::fs::write(at("cloud.txt"), "x").unwrap();
+        assert_eq!(open_text(&at("cloud.txt"), 0, &r), Err(OpenRefused::OnlineOnly));
+        std::fs::write(at("nul.txt"), b"a\0b").unwrap();
+        assert_eq!(open_text(&at("nul.txt"), 0, &r), Err(OpenRefused::NotText));
+        std::fs::write(at("big.txt"), vec![b'x'; crate::textedit::TEXT_MAX + 1]).unwrap();
+        assert_eq!(open_text(&at("big.txt"), 0, &r), Err(OpenRefused::TooLarge));
+        std::fs::create_dir(at("dir")).unwrap();
+        assert_eq!(open_text(&at("dir"), 0, &r), Err(OpenRefused::NotRegular));
+        assert_eq!(open_text(&at("new.txt"), 0, &r).map(|t| t.note), Ok(OpenNote::New));
+        assert_eq!(open_text(&at("a/b/new.txt"), 2, &r).map(|t| t.note), Ok(OpenNote::New));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let fifo = std::ffi::CString::new(at("fifo")).unwrap();
+            // SAFETY: a NUL-terminated path the test owns.
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+            assert_eq!(open_text(&at("fifo"), 0, &r), Err(OpenRefused::NotRegular));
+            std::fs::hard_link(at("plain.txt"), at("twin.txt")).unwrap();
+            assert_eq!(open_text(&at("plain.txt"), 0, &r).map(|t| t.note), Ok(OpenNote::HardLinks));
+            std::fs::write(at("ro.txt"), "x").unwrap();
+            std::fs::set_permissions(at("ro.txt"), std::fs::Permissions::from_mode(0o444)).unwrap();
+            // SAFETY: getuid has no arguments and cannot fail.
+            let root = unsafe { libc::geteuid() } == 0;
+            if !root {
+                assert_eq!(open_text(&at("ro.txt"), 0, &r).map(|t| t.note), Ok(OpenNote::WriteProtected));
+                std::fs::set_permissions(at("dir"), std::fs::Permissions::from_mode(0o555)).unwrap();
+                assert_eq!(open_text(&at("dir/new.txt"), 0, &r).map(|t| t.note), Ok(OpenNote::NewDirWriteProtected));
+                std::fs::set_permissions(at("dir"), std::fs::Permissions::from_mode(0o755)).unwrap();
+                std::fs::write(at("secret.txt"), "x").unwrap();
+                std::fs::set_permissions(at("secret.txt"), std::fs::Permissions::from_mode(0o000)).unwrap();
+                assert_eq!(open_text(&at("secret.txt"), 0, &r), Err(OpenRefused::Unreadable));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// write_beside keeps the permission bits (0600, 0755), writes a link's target (the link stays one), never
+    /// touches a neighbour (`x.txt.tmp`, a `.x.txt.grimacs-*` there already), leaves no temporary; refused, it leaves
+    /// the file byte for byte.
+    #[test]
+    fn write_beside_changes_the_bytes_only() {
+        let home = scratch("write");
+        let r = TestReach { home: home.clone(), fold: false };
+        let at = |n: &str| format!("{home}/{n}");
+        std::fs::write(at("x.txt"), "old\n").unwrap();
+        std::fs::write(at("x.txt.tmp"), "neighbour").unwrap();
+        let planted = at(&format!(".x.txt.grimacs-{}-0", std::process::id()));
+        std::fs::write(&planted, "other").unwrap();
+        write_beside(&at("x.txt"), b"new\n", mode_bits(&at("x.txt")), &r).unwrap();
+        assert_eq!(std::fs::read(at("x.txt")).unwrap(), b"new\n");
+        assert_eq!(std::fs::read(at("x.txt.tmp")).unwrap(), b"neighbour");
+        assert_eq!(std::fs::read(&planted).unwrap(), b"other");
+        let temps = |home: &str| std::fs::read_dir(home).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".x.txt.grimacs-")).count();
+        assert_eq!(temps(&home), 1, "only the one planted");
+        // a new file: written whole
+        write_beside(&at("n.txt"), b"n", None, &r).unwrap();
+        assert_eq!(std::fs::read(at("n.txt")).unwrap(), b"n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for m in [0o600, 0o755] {
+                std::fs::set_permissions(at("x.txt"), std::fs::Permissions::from_mode(m)).unwrap();
+                write_beside(&at("x.txt"), b"m\n", mode_bits(&at("x.txt")), &r).unwrap();
+                assert_eq!(mode_bits(&at("x.txt")), Some(m));
+            }
+            std::os::unix::fs::symlink(at("x.txt"), at("link.txt")).unwrap();
+            let (real, _) = real_of(&at("link.txt"), &r).unwrap();
+            write_beside(&real, b"through\n", mode_bits(&real), &r).unwrap();
+            assert!(std::fs::symlink_metadata(at("link.txt")).unwrap().file_type().is_symlink());
+            assert_eq!(std::fs::read(at("link.txt")).unwrap(), b"through\n");
+            // SAFETY: geteuid has no arguments and cannot fail.
+            if unsafe { libc::geteuid() } != 0 {
+                std::fs::create_dir(at("ro")).unwrap();
+                std::fs::write(at("ro/y.txt"), "kept\n").unwrap();
+                std::fs::set_permissions(at("ro"), std::fs::Permissions::from_mode(0o555)).unwrap();
+                let e = write_beside(&at("ro/y.txt"), b"lost", mode_bits(&at("ro/y.txt")), &r).unwrap_err();
+                assert_eq!(WriteErr::of(&e), WriteErr::Denied);
+                assert_eq!(std::fs::read(at("ro/y.txt")).unwrap(), b"kept\n");
+                std::fs::set_permissions(at("ro"), std::fs::Permissions::from_mode(0o755)).unwrap();
+                assert_eq!(std::fs::read_dir(at("ro")).unwrap().count(), 1, "no temporary left");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The names of backups and auto-save copies: `name~` beside the file or in backup-directory-alist's folder,
+    /// Emacs's `!` encoding, long names cut and hashed; backup_ok takes a new name or the account's own plain file.
+    #[test]
+    fn backup_and_auto_save_names() {
+        assert_eq!(backup_path("/home/me/plan.txt", None), "/home/me/plan.txt~");
+        assert_eq!(backup_path("/home/me/plan.txt", Some("/home/me/.bak/")), "/home/me/.bak/!home!me!plan.txt~");
+        assert_eq!(encode_path("/a!b/c:d"), "!a!!b!c!d");
+        let home = scratch("names");
+        assert_eq!(crate::store::store_init(&format!("{home}/grimoire")), 0);
+        let dir = autosave_dir();
+        assert_eq!(dir, format!("{home}/grimoire/grimacs/auto-save"));
+        assert_eq!(autosave_path("/Users/me/Documents/plan.txt"), format!("{dir}/#!Users!me!Documents!plan.txt#"));
+        let long = format!("/{}/x.txt", "d".repeat(300));
+        let name = autosave_path(&long)[dir.len() + 1..].to_string();
+        assert!(name.len() <= 200 && name.starts_with('#') && name.ends_with('#'), "{name}");
+        assert!(name.contains("x.txt") && name.ends_with(&format!("{:016x}#", fnv1a(long.as_bytes()))), "{name}");
+        assert_ne!(autosave_path(&long), autosave_path(&format!("/e{}", &long[2..])));
+        // the copy written (its folders made) and taken away
+        autosave_write("/Users/me/plan.txt", b"edits").unwrap();
+        assert_eq!(std::fs::read(autosave_path("/Users/me/plan.txt")).unwrap(), b"edits");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(autosave_path("/Users/me/plan.txt")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        autosave_remove("/Users/me/plan.txt");
+        assert!(std::fs::symlink_metadata(autosave_path("/Users/me/plan.txt")).is_err());
+        let at = |n: &str| format!("{home}/{n}");
+        assert!(backup_ok(&at("new~")));
+        std::fs::write(at("old~"), "x").unwrap();
+        assert!(backup_ok(&at("old~")));
+        std::fs::create_dir(at("dir~")).unwrap();
+        assert!(!backup_ok(&at("dir~")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(at("old~"), at("link~")).unwrap();
+            assert!(!backup_ok(&at("link~")));
+            std::fs::hard_link(at("old~"), at("twin~")).unwrap();
+            assert!(!backup_ok(&at("twin~")));
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// mkdirs makes the missing folders one at a time (at most 8 new), stops at a file in the way; lock_owner reads
+    /// Emacs's `.#name` link.
+    #[test]
+    fn folders_made_and_another_emacs_seen() {
+        let home = scratch("mkdirs");
+        let r = TestReach { home: home.clone(), fold: false };
+        assert_eq!(mkdirs(&format!("{home}/a/b/c"), &r), Ok(()));
+        assert!(std::fs::metadata(format!("{home}/a/b/c")).unwrap().is_dir());
+        assert_eq!(mkdirs(&format!("{home}/a/b/c"), &r), Ok(()), "there already");
+        std::fs::write(format!("{home}/f"), "x").unwrap();
+        assert_eq!(mkdirs(&format!("{home}/f/g"), &r), Err(format!("{home}/f")));
+        let nine = (1..=9).map(|k| k.to_string()).collect::<Vec<_>>().join("/");
+        assert!(mkdirs(&format!("{home}/deep/{nine}"), &r).is_err(), "at most 8 new levels");
+        #[cfg(unix)]
+        {
+            std::fs::write(format!("{home}/plan.txt"), "x").unwrap();
+            std::os::unix::fs::symlink("me@host.1234:1700000000", format!("{home}/.#plan.txt")).unwrap();
+            assert_eq!(lock_owner(&format!("{home}/plan.txt")), Some("me@host".to_string()));
+        }
+        assert_eq!(lock_owner(&format!("{home}/f")), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn list_dir_and_modes() {
+        let home = scratch("list");
+        std::fs::create_dir(format!("{home}/sub")).unwrap();
+        std::fs::write(format!("{home}/a.txt"), "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(format!("{home}/sub"), format!("{home}/sublink")).unwrap();
+        let mut l = list_dir(&home).unwrap();
+        l.sort();
+        let mut want = vec![("a.txt".to_string(), false), ("sub".to_string(), true)];
+        #[cfg(unix)]
+        want.push(("sublink".to_string(), true));
+        assert_eq!(l, want);
+        assert_eq!(list_dir(&format!("{home}/a.txt")), None);
+        use crate::textview::Dialect;
+        assert_eq!(mode_of("x.ORG"), ("Org", Dialect::Org));
+        assert_eq!(mode_of("r.markdown"), ("Markdown", Dialect::Md));
+        assert_eq!(mode_of("init.el"), ("Emacs-Lisp", Dialect::Fixed));
+        assert_eq!(mode_of("plan.txt"), ("Text", Dialect::Fixed));
+        assert_eq!(mode_of("Makefile"), ("Fundamental", Dialect::Fixed));
+        assert_eq!(mode_of(".org"), ("Fundamental", Dialect::Fixed));
+        assert_eq!(parent_of("/a/b"), "/a");
+        assert_eq!(parent_of("/a"), "/");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

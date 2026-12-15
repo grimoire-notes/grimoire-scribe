@@ -510,13 +510,12 @@ pub(crate) fn active() -> &'static dyn Platform {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     /// The five hooks Grimacs on a computer asks (#544) keep a platform that names none of them as the Kindle is:
     /// Notes only, gnu/linux, no system clipboard, a tap opens the touch minibuffer.
     #[cfg(not(any(feature = "kindle", feature = "sim")))]
     #[test]
     fn the_hooks_default_to_notes_only() {
+        use super::*;
         let p = NoPlatform;
         assert!(p.files_reach().is_none());
         assert_eq!(p.sys_system_type(), "gnu/linux");

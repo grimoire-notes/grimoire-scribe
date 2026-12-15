@@ -11,12 +11,19 @@
 //! - Keys: typing filters at once; C-n, C-p and the arrows move; C-v, M-v and the page keys page; Tab completes the
 //!   common prefix; RET takes the selected row (the input when there is none); M-RET takes the input as typed; C-g
 //!   and Esc quit. A y-or-n question answers only to y, n and C-g.
+//! - A file prompt on a computer (`path`, docs/GRIMACS.md 2.11) is plain Vertico's: the rows are the input's folder's
+//!   entries that start with its name part (grimacspath.rs), the prompt line can be selected, RET takes the row's
+//!   path (the input as typed on the prompt line), TAB puts the row's path in the input, M-DEL climbs a folder, M-p
+//!   and M-n step through file-name-history, a restart (`~/` or `/` after a `/`) shades what is before it; its input
+//!   holds PATH_INPUT_MAX bytes.
 
 use crate::prelude::*;
 use crate::textedit::TextBuf;
 
 /// The input's longest, in bytes.
 pub const MINI_INPUT_MAX: usize = 256;
+/// A file prompt's input's longest, in bytes.
+pub const PATH_INPUT_MAX: usize = 1024;
 /// The rows shown with a paired keyboard (vertico's count).
 pub const MINI_ROWS: usize = 10;
 /// The rows of the touch card, upright and sideways.
@@ -54,6 +61,38 @@ pub struct Mini {
     /// opened by touch: the on-screen keyboard holds the input
     pub touch: bool,
     pub kb: Keyboard,
+    /// a file prompt on a computer
+    pub path: Option<PathMode>,
+}
+
+/// A file prompt's state on a computer (C-x C-f, C-x C-w, M-x make-directory).
+pub struct PathMode {
+    pub reach: &'static dyn crate::gfile::FileReach,
+    /// the default folder (absolute) a relative input is joined to
+    pub dir: String,
+    /// file-name-history, most recent first, as shown (`~/...`)
+    pub hist: Vec<String>,
+    /// the folder last listed (absolute) and its entries (None: it could not be read)
+    pub listed: Option<String>,
+    pub listing: Option<Vec<(String, bool)>>,
+    /// the prompt line selected, not a row (vertico's allow-prompt)
+    pub prompt_sel: bool,
+    /// the bytes of the input before a restart (drawn gray, ignored)
+    pub shadow: usize,
+    /// M-p and M-n's place in hist (None: the input typed), and that input
+    pub hist_at: Option<usize>,
+    pub hist_saved: String,
+}
+
+impl Mini {
+    /// The input's longest, in bytes: a file prompt's, or every other's.
+    pub fn input_max(&self) -> usize {
+        if self.path.is_some() {
+            PATH_INPUT_MAX
+        } else {
+            MINI_INPUT_MAX
+        }
+    }
 }
 
 /// What the minibuffer was left with.
@@ -97,6 +136,153 @@ pub fn mini_open(m: &mut Mini, prompt: &str, initial: &str, cands: Vec<Cand>, cr
     mini_filter(m);
 }
 
+/// Opens a file prompt on a computer: `initial` (a folder, `~/...`), relative input joined to `dir`, the rows found
+/// in the input's folder (docs/GRIMACS.md 2.11).
+#[allow(clippy::too_many_arguments)]
+pub fn mini_open_path(m: &mut Mini, prompt: &str, initial: &str, dir: &str, reach: &'static dyn crate::gfile::FileReach, hist: Vec<String>, touch: bool) {
+    mini_open(m, prompt, "", Vec::new(), false, touch);
+    m.path = Some(PathMode { reach, dir: dir.to_string(), hist, listed: None, listing: None, prompt_sel: false, shadow: 0, hist_at: None, hist_saved: String::new() });
+    m.input = TextBuf::new("");
+    let t = initial[..floor_char_boundary(initial, PATH_INPUT_MAX)].to_string();
+    set_text(m, &t);
+    if m.touch {
+        keyboard_close(&mut m.kb);
+        let mut title = String::from(prompt.trim_end());
+        if let Some(t) = title.strip_suffix(':') {
+            title = t.to_string();
+        }
+        keyboard_open(&mut m.kb, &title, m.input.text().as_bytes());
+    }
+}
+
+/// The input made `t` (the caret at its end) and the rows found again.
+fn set_text(m: &mut Mini, t: &str) {
+    m.input = TextBuf::new(t);
+    let n = m.input.len();
+    m.input.set_caret(n, false);
+    mini_filter(m);
+}
+
+/// A file prompt's rows found again: the input's folder listed (once while it stays the same), its entries that
+/// start with the name part, in grimacspath's order; the prompt line selected as vertico-preselect 'directory has it.
+fn path_filter(m: &mut Mini) {
+    use crate::grimacspath as gp;
+    let Some(p) = m.path.as_mut() else { return };
+    let input = m.input.text().to_string();
+    let (shadow, folder, name) = gp::parse_input(&input, p.reach);
+    p.shadow = shadow;
+    let abs = if folder.is_empty() { Some(p.dir.clone()) } else { crate::gfile::expand(folder, &p.dir, p.reach).ok() };
+    if p.listed != abs || p.listing.is_none() {
+        p.listing = abs.as_deref().and_then(crate::gfile::list_dir);
+        p.listed = abs.clone();
+    }
+    let fold = p.reach.fold_case();
+    let hist_abs: Vec<String> = p.hist.iter().filter_map(|h| crate::gfile::expand(h, &p.dir, p.reach).ok()).collect();
+    let hist = abs.as_deref().map(|f| gp::hist_names(&hist_abs, f, fold)).unwrap_or_default();
+    let rows = p.listing.as_deref().map(|l| gp::rows(l, name, fold, &hist)).unwrap_or_default();
+    p.prompt_sel = gp::preselect_prompt(rows.is_empty(), name.is_empty(), p.listing.is_some());
+    m.cands = rows.into_iter().enumerate().map(|(i, t)| Cand { text: t, note: String::new(), arg: i }).collect();
+    m.shown = (0..m.cands.len()).collect();
+    m.create_row = false;
+    m.sel = 0;
+    m.top = 0;
+}
+
+/// A file prompt's row `i` as a path: the input's folder part (after any restart) and the row.
+pub fn path_of_row(m: &Mini, i: usize) -> Option<String> {
+    let p = m.path.as_ref()?;
+    let row = &m.cands[*m.shown.get(i)?].text;
+    let (_, folder, _) = crate::grimacspath::parse_input(m.input.text(), p.reach);
+    Some(format!("{folder}{row}"))
+}
+
+/// TAB in a file prompt: the selected row's path (the first row's with the prompt line selected) in the input.
+fn path_insert(m: &mut Mini) -> bool {
+    let prompt = m.path.as_ref().is_some_and(|p| p.prompt_sel);
+    let i = if prompt { 0 } else { m.sel };
+    let Some(t) = path_of_row(m, i) else { return false };
+    set_text(m, &t);
+    true
+}
+
+/// M-p (`back`) and M-n in a file prompt: file-name-history's entries in the input, the typed input again after
+/// the newest.
+fn path_history(m: &mut Mini, back: bool) -> bool {
+    let Some(p) = m.path.as_mut() else { return false };
+    let at = match (p.hist_at, back) {
+        (None, true) if !p.hist.is_empty() => Some(0),
+        (Some(k), true) if k + 1 < p.hist.len() => Some(k + 1),
+        (Some(0), false) => None,
+        (Some(k), false) => Some(k - 1),
+        _ => return false,
+    };
+    if p.hist_at.is_none() {
+        p.hist_saved = m.input.text().to_string();
+    }
+    p.hist_at = at;
+    let t = match at {
+        Some(k) => p.hist[k].clone(),
+        None => p.hist_saved.clone(),
+    };
+    set_text(m, &t);
+    if let Some(p) = m.path.as_mut() {
+        p.hist_at = at;
+    }
+    true
+}
+
+/// A file prompt's own keys (None: the minibuffer's keys go on).
+fn path_key(m: &mut Mini, chord: &str, rows: usize) -> Option<MiniDid> {
+    let prompt = m.path.as_ref()?.prompt_sel;
+    let n = mini_rows(m);
+    Some(match chord {
+        "RET" => MiniDid::End(mini_ret(m)),
+        "M-RET" => MiniDid::End(MiniEnd::Input(m.input.text().to_string())),
+        "TAB" => {
+            if path_insert(m) {
+                MiniDid::Edited
+            } else {
+                MiniDid::Nothing
+            }
+        }
+        "C-p" | "<up>" if !prompt && m.sel == 0 && n > 0 => {
+            m.path.as_mut()?.prompt_sel = true;
+            MiniDid::Moved
+        }
+        "C-p" | "<up>" if prompt => MiniDid::Nothing,
+        "C-n" | "<down>" if prompt => {
+            if n == 0 {
+                return Some(MiniDid::Nothing);
+            }
+            m.path.as_mut()?.prompt_sel = false;
+            m.sel = 0;
+            mini_scroll(m, rows);
+            MiniDid::Moved
+        }
+        "C-v" | "<next>" if prompt && n > 0 => {
+            m.path.as_mut()?.prompt_sel = false;
+            mini_move(m, rows as i32, rows);
+            MiniDid::Moved
+        }
+        "M-DEL" => {
+            let t = crate::grimacspath::climb(m.input.text()).to_string();
+            if t == m.input.text() {
+                return Some(MiniDid::Nothing);
+            }
+            set_text(m, &t);
+            MiniDid::Edited
+        }
+        "M-p" | "M-n" => {
+            if path_history(m, chord == "M-p") {
+                MiniDid::Edited
+            } else {
+                MiniDid::Nothing
+            }
+        }
+        _ => return None,
+    })
+}
+
 /// A y-or-n question as a minibuffer: its two rows `y` and `n`.
 pub fn mini_open_yn(m: &mut Mini, prompt: &str, touch: bool) {
     let cands = vec![Cand { text: "y".into(), note: String::new(), arg: 1 }, Cand { text: "n".into(), note: String::new(), arg: 0 }];
@@ -121,6 +307,10 @@ pub fn mini_rows(m: &Mini) -> usize {
 /// The candidates found again for the input: ranked by i18n_name_match, ties in the caller's order; an empty input
 /// lists them all. The selection goes to the first row.
 pub fn mini_filter(m: &mut Mini) {
+    if m.path.is_some() {
+        path_filter(m);
+        return;
+    }
     let q = m.input.text().trim();
     if q.is_empty() {
         m.shown = (0..m.cands.len()).collect();
@@ -137,7 +327,7 @@ pub fn mini_filter(m: &mut Mini) {
 
 /// The input set to `text` (the on-screen keyboard's line), the rows found again.
 pub fn mini_set_input(m: &mut Mini, text: &str) {
-    let t = &text[..floor_char_boundary(text, MINI_INPUT_MAX)];
+    let t = &text[..floor_char_boundary(text, m.input_max())];
     if t == m.input.text() {
         return;
     }
@@ -195,6 +385,13 @@ pub fn mini_complete(m: &mut Mini) -> bool {
 /// RET: the selected row, or the [Create] row, or (nothing found) the input: as Create for a command that creates.
 /// A yes-or-no question with something typed: the input, as typed.
 pub fn mini_ret(m: &Mini) -> MiniEnd {
+    if let Some(p) = &m.path {
+        // (a row: its path; the prompt line, or no row: the input as typed)
+        return match (p.prompt_sel, path_of_row(m, m.sel)) {
+            (false, Some(t)) => MiniEnd::Input(t),
+            _ => MiniEnd::Input(m.input.text().to_string()),
+        };
+    }
     let input = m.input.text().trim().to_string();
     if m.yes_no && !input.is_empty() {
         return MiniEnd::Input(input);
@@ -212,6 +409,10 @@ pub fn mini_ret(m: &Mini) -> MiniEnd {
 /// `n/N`: the selected row's number from 1 and how many rows there are (`0/0` for none).
 pub fn mini_count(m: &Mini) -> String {
     let n = mini_rows(m);
+    if m.path.as_ref().is_some_and(|p| p.prompt_sel) {
+        // (vertico's count with the prompt line selected)
+        return format!("*/{n}");
+    }
     format!("{}/{}", if n == 0 { 0 } else { m.sel + 1 }, n)
 }
 
@@ -236,6 +437,11 @@ pub fn mini_key(m: &mut Mini, chord: Option<&str>, code: i32, mods: u32, rows: u
             _ => MiniDid::Nothing,
         };
     }
+    if m.path.is_some() {
+        if let Some(did) = path_key(m, chord.unwrap_or(""), rows) {
+            return did;
+        }
+    }
     match chord.unwrap_or("") {
         "C-g" | "ESC" => return MiniDid::End(MiniEnd::Quit),
         "RET" => return MiniDid::End(mini_ret(m)),
@@ -247,6 +453,7 @@ pub fn mini_key(m: &mut Mini, chord: Option<&str>, code: i32, mods: u32, rows: u
         "M-v" | "<prior>" => return did(mini_move(m, -(rows as i32), rows)),
         _ => {}
     }
+    let max = m.input_max();
     let b = &mut m.input;
     match chord.unwrap_or("") {
         "C-f" | "<right>" => return did(b.move_char(false, false, false)),
@@ -267,9 +474,9 @@ pub fn mini_key(m: &mut Mini, chord: Option<&str>, code: i32, mods: u32, rows: u
             b.set_caret(n, true);
             b.replace_selection("")
         }
-        "C-y" => insert(b, &keyboard_clipboard()),
+        "C-y" => insert(b, &keyboard_clipboard(), max),
         _ => match keyboard_hw_char(code, mods) {
-            Some(ch) => char::from_u32(ch).is_some_and(|c| insert(b, c.encode_utf8(&mut [0u8; 4]))),
+            Some(ch) => char::from_u32(ch).is_some_and(|c| insert(b, c.encode_utf8(&mut [0u8; 4]), max)),
             None => return MiniDid::Nothing,
         },
     };
@@ -281,10 +488,10 @@ pub fn mini_key(m: &mut Mini, chord: Option<&str>, code: i32, mods: u32, rows: u
     }
 }
 
-/// `s` (its first line) typed at the input's caret while it fits MINI_INPUT_MAX.
-fn insert(b: &mut TextBuf, s: &str) -> bool {
+/// `s` (its first line) typed at the input's caret while it fits `max` bytes.
+fn insert(b: &mut TextBuf, s: &str, max: usize) -> bool {
     let line = s.split('\n').next().unwrap_or("");
-    let room = MINI_INPUT_MAX.saturating_sub(b.len() - (b.selection().1 - b.selection().0));
+    let room = max.saturating_sub(b.len() - (b.selection().1 - b.selection().0));
     b.replace_selection(&line[..floor_char_boundary(line, room)])
 }
 
@@ -300,10 +507,17 @@ pub fn mini_draw_line(c: &mut Canvas, r: Rect, m: &Mini) {
     canvas_set_clip(c, r);
     let x = r.x + font_draw(c, FontFace::FixedBold, px, r.x, base, &m.prompt, 0);
     let t = m.input.text();
-    font_draw(c, FontFace::Fixed, px, x, base, t, 0);
+    // (a file prompt's text before a restart in the marker gray: file-name-shadow-mode)
+    let shadow = m.path.as_ref().map_or(0, |p| p.shadow.min(t.len()));
+    let x2 = x + font_draw(c, FontFace::Fixed, px, x, base, &t[..shadow], 0x80);
+    font_draw(c, FontFace::Fixed, px, x2, base, &t[shadow..], 0);
     let cx = x + font_measure(FontFace::Fixed, px, &t[..m.input.caret()]);
     canvas_fill(c, Rect::new(cx, base - asc, ui_px(4.0).max(2), asc + desc), 0);
     canvas_reset_clip(c);
+    if m.path.as_ref().is_some_and(|p| p.prompt_sel) && !m.shown.is_empty() {
+        // (the prompt line selected, as vertico draws it in its current row's face)
+        canvas_invert(c, r);
+    }
 }
 
 /// The rows of candidates from the first drawn, at most `max`, each `row_h` tall, into `r` (cleared first, a rule
@@ -332,7 +546,7 @@ pub fn mini_draw_rows(c: &mut Canvas, r: Rect, m: &Mini, max: usize, row_h: i32)
         if !note.is_empty() {
             font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + row.w - pad - nw + pad, row.y, nw - pad, row.h), note, 0x70);
         }
-        if i == m.sel {
+        if i == m.sel && !m.path.as_ref().is_some_and(|p| p.prompt_sel) {
             canvas_invert(c, row);
         }
         rects.push(row);
@@ -349,14 +563,66 @@ mod tests {
     }
 
     fn typed(m: &mut Mini, s: &str) {
+        let max = m.input_max();
         for ch in s.chars() {
-            insert(&mut m.input, ch.encode_utf8(&mut [0u8; 4]));
+            insert(&mut m.input, ch.encode_utf8(&mut [0u8; 4]), max);
         }
         mini_filter(m);
     }
 
     fn rows(m: &Mini) -> Vec<String> {
         (0..mini_rows(m)).filter_map(|i| mini_row_text(m, i)).collect()
+    }
+
+    /// The file prompt on a computer (docs/GRIMACS.md 2.11): its rows are the input's folder's; RET, M-RET and TAB on
+    /// a file row, a folder row and the prompt line; C-p up to the prompt line; M-DEL climbing; a restart's shadow;
+    /// the 1024-byte input.
+    #[test]
+    fn the_file_prompt_keys() {
+        let home = crate::gfile::tests::scratch("minipath");
+        std::fs::create_dir(format!("{home}/Documents")).unwrap();
+        std::fs::write(format!("{home}/Documents/plan.txt"), "").unwrap();
+        std::fs::write(format!("{home}/Documents/planner.org"), "").unwrap();
+        std::fs::write(format!("{home}/notes.txt"), "").unwrap();
+        let r = crate::gfile::tests::reach_at(&home, false);
+        let mut m = Mini::default();
+        let key = |m: &mut Mini, chord: &str| mini_key(m, Some(chord), 0, 0, 10);
+        let prompt = |m: &Mini| m.path.as_ref().unwrap().prompt_sel;
+        mini_open_path(&mut m, "Find file: ", "~/", &home, r, Vec::new(), false);
+        assert_eq!((m.input.text(), prompt(&m), mini_count(&m)), ("~/", true, "*/2".to_string()), "a folder, no name: the prompt line");
+        assert_eq!(rows(&m), ["notes.txt", "Documents/"]);
+        assert_eq!(key(&mut m, "RET"), MiniDid::End(MiniEnd::Input("~/".into())), "the prompt: the input as typed");
+        typed(&mut m, "Doc");
+        assert_eq!((rows(&m), prompt(&m)), (vec!["Documents/".to_string()], false));
+        assert_eq!(key(&mut m, "RET"), MiniDid::End(MiniEnd::Input("~/Documents/".into())), "a folder row: its path");
+        assert_eq!(key(&mut m, "TAB"), MiniDid::Edited);
+        assert_eq!((m.input.text(), prompt(&m)), ("~/Documents/", true), "TAB went in: the prompt line again");
+        assert_eq!(rows(&m), ["plan.txt", "planner.org"]);
+        assert_eq!(key(&mut m, "C-n"), MiniDid::Moved);
+        assert!(!prompt(&m) && m.sel == 0);
+        assert_eq!(key(&mut m, "C-p"), MiniDid::Moved);
+        assert!(prompt(&m), "C-p from the first row: the prompt line");
+        assert_eq!(key(&mut m, "TAB"), MiniDid::Edited);
+        assert_eq!(m.input.text(), "~/Documents/plan.txt", "TAB on the prompt line: the first row");
+        mini_set_input(&mut m, "~/Documents/plan");
+        assert_eq!(key(&mut m, "RET"), MiniDid::End(MiniEnd::Input("~/Documents/plan.txt".into())), "a file row: its path");
+        assert_eq!(key(&mut m, "M-RET"), MiniDid::End(MiniEnd::Input("~/Documents/plan".into())), "M-RET: as typed");
+        mini_set_input(&mut m, "~/Documents/plan.md");
+        assert!(rows(&m).is_empty() && prompt(&m));
+        assert_eq!(key(&mut m, "RET"), MiniDid::End(MiniEnd::Input("~/Documents/plan.md".into())), "no row: a new file");
+        assert_eq!(key(&mut m, "M-DEL"), MiniDid::Edited);
+        assert_eq!(m.input.text(), "~/Documents/");
+        assert_eq!(key(&mut m, "M-DEL"), MiniDid::Edited);
+        assert_eq!(m.input.text(), "~/");
+        mini_set_input(&mut m, "~/Documents//etc/");
+        assert_eq!(m.path.as_ref().unwrap().shadow, 12, "the restart: what is before it is the shadow");
+        mini_set_input(&mut m, &"a".repeat(2000));
+        assert_eq!(m.input.text().len(), PATH_INPUT_MAX);
+        let mut plain = Mini::default();
+        mini_open(&mut plain, "M-x ", "", Vec::new(), false, false);
+        mini_set_input(&mut plain, &"a".repeat(2000));
+        assert_eq!(plain.input.text().len(), MINI_INPUT_MAX, "every other prompt keeps its length");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     // An empty input (or only spaces) lists every candidate in the caller's order; it never finds nothing.

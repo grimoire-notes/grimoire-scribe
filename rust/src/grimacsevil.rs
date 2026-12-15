@@ -1696,7 +1696,7 @@ fn with_doc(a: &mut App, f: impl FnOnce(&mut Evil, &mut TextDoc) -> Out) -> Out 
     let i = s.cur.min(s.bufs.len().saturating_sub(1));
     let out = f(&mut s.evil, &mut s.bufs[i].doc);
     if let Some(c) = st(a).evil.clip_out.take() {
-        keyboard_clipboard_set(&c);
+        cmd::interprogram_cut(a, &c);
     }
     match out {
         Out::Moved => g::after(a, Did::Moved),
@@ -1792,6 +1792,7 @@ pub(crate) fn evil_run(a: &mut App, c: Command, t: u32) {
         }
     }
     if matches!(c.act, Act::Paste(_) | Act::Repeat) {
+        cmd::interprogram_paste(a);
         st(a).evil.clip = keyboard_clipboard();
     }
     let s = st(a);

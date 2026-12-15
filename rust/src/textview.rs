@@ -500,6 +500,16 @@ pub enum ReadOnlyWhy {
     NotUtf8,
     Controls,
     MixedEndings,
+    /// Grimacs on a computer (docs/GRIMACS.md 2.11): a file of Grimoire's data folder that is not in Notes
+    Grimoire,
+    /// a file in Notes that is not a note
+    NotANote,
+    /// a file with more than one name (hard links)
+    HardLinks,
+    /// another user's file
+    OtherOwner,
+    /// a file the account may not write (or a new one in a folder it may not write)
+    WriteProtected,
 }
 
 /// Whether c may be in a text as TextBuf keeps it: every character but the controls, with the line break and the
