@@ -12100,8 +12100,9 @@ pub fn library_layout_key(a: &mut App, ev: &InEvent) -> bool {
     if a.scr != ScreenId::Library || a.lib.as_deref().is_none_or(|s| s.modal != Modal::Layout || !s.lyb.open) {
         return false;
     }
-    // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet, #526)
-    if crate::keynav::keynav_ring_arrow(a, ev) {
+    // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet; with the
+    // sheet's keyboard up they are the text's, #526)
+    if layoutbuild_keyboard_area(&lib(a).lyb).is_none() && crate::keynav::keynav_ring_arrow(a, ev) {
         crate::keynav::keynav_key(a, ev);
         return true;
     }
