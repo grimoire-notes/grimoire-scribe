@@ -722,6 +722,24 @@ pub fn plannersheet_pointer(s: &mut PlannerSheet, a: &mut App, phase: i32, ev: &
     PsResult::Redraw
 }
 
+/// The page keys (Left and Right, Page Up and Page Down, issue #526): a kind's list of layouts turns a screen that way,
+/// as its arrows; None with no list up or no screen that way.
+pub fn plannersheet_turn(s: &mut PlannerSheet, a: &mut App, dir: i32, dirty: &mut Rect) -> PsResult {
+    *dirty = RECT_EMPTY;
+    if !s.open || s.making || s.chooser.is_none() || dir == 0 {
+        return PsResult::None;
+    }
+    let p = list_page(s, &geo(a));
+    let to = s.page + dir.signum();
+    if to < 0 || to >= p.pages {
+        return PsResult::None;
+    }
+    s.page = to;
+    plannersheet_draw(s, a);
+    *dirty = s.rect;
+    PsResult::Redraw
+}
+
 /// Back: the list of layouts closes (the main rows again), else the sheet does, as Cancel.
 pub fn plannersheet_back(s: &mut PlannerSheet, a: &mut App, dirty: &mut Rect) -> PsResult {
     *dirty = RECT_EMPTY;

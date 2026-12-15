@@ -4461,6 +4461,13 @@ pub fn layoutbuild_keyboard_area(b: &LayoutBuild) -> Option<Rect> {
     (b.open && b.kb.open).then_some(b.kb.area)
 }
 
+/// Whether a chooser, a question or the newer file's notice is over the preview, no contact down, its own keyboard
+/// shut: layoutbuild_key takes the preview's arrows then and does nothing with them, so the hosts give a keyboard's
+/// plain arrow to the focus ring instead, which shows on the chooser's or the question's buttons (issue #526).
+pub fn layoutbuild_over_preview(b: &LayoutBuild) -> bool {
+    b.open && !b.kb.open && !b.press.down && (b.newer || b.ask != Ask::None || b.sub != Sub::None)
+}
+
 // ---- the keys and a controller (issue #526) ----
 
 /// The hit id of the sheet's controls for the keys (keynav.rs): the arg is a hash of the control's scenario name, so

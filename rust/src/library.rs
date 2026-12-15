@@ -11738,6 +11738,19 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         act(a, &Hit { id, ..Default::default() });
         return true;
     }
+    // New planner's list of layouts: the same keys turn its screens, as its arrows (the ring's Page Up and Page Down
+    // come here: they are bound, #526).
+    if lib(a).modal == Modal::Planner && matches!(action, SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE) {
+        let mut d = RECT_EMPTY;
+        let mut p = std::mem::take(&mut lib(a).pls);
+        let r = plannersheet_turn(&mut p, a, if action == SHORTCUT_NEXT_PAGE { 1 } else { -1 }, &mut d);
+        lib(a).pls = p;
+        if r == PsResult::None {
+            return false;
+        }
+        planner_result(a, r, d);
+        return true;
+    }
     if lib(a).modal != Modal::None {
         return false;
     }
@@ -12100,9 +12113,12 @@ pub fn library_layout_key(a: &mut App, ev: &InEvent) -> bool {
     if a.scr != ScreenId::Library || a.lib.as_deref().is_none_or(|s| s.modal != Modal::Layout || !s.lyb.open) {
         return false;
     }
-    // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet; with the
-    // sheet's keyboard up they are the text's, #526)
-    if layoutbuild_keyboard_area(&lib(a).lyb).is_none() && crate::keynav::keynav_ring_arrow(a, ev) {
+    // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet; a chooser or
+    // a question over the preview: they bring the ring onto its buttons; with the sheet's keyboard up they are the
+    // text's, #526)
+    if layoutbuild_keyboard_area(&lib(a).lyb).is_none()
+        && (crate::keynav::keynav_ring_arrow(a, ev) || layoutbuild_over_preview(&lib(a).lyb) && layout_plain_arrow(a, ev))
+    {
         crate::keynav::keynav_key(a, ev);
         return true;
     }
@@ -12115,6 +12131,12 @@ pub fn library_layout_key(a: &mut App, ev: &InEvent) -> bool {
     }
     layout_result(a, r, d);
     true
+}
+
+/// A keyboard's plain arrow with Move with the keys on (the Custom layout sheet's hosts, library_layout_key and the
+/// notebook's): the focus ring's while a chooser or a question is over the sheet's preview (layoutbuild_over_preview).
+pub fn layout_plain_arrow(a: &App, ev: &InEvent) -> bool {
+    a.settings.key_nav && !ev.gamepad && ev.key_mods == 0 && matches!(ev.value, 103 | 105 | 106 | 108)
 }
 
 pub fn library_modal_key(a: &mut App, code: i32) -> bool {

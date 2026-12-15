@@ -10048,8 +10048,11 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
     // Custom layout (#527): the builder's preview keys (arrows, Shift+arrows, Delete, Ctrl+Z, Escape) while it is up
     // and its own keyboard is not; a key it does nothing with goes on as before
     if ed_ref(a).open && ed_ref(a).lyb.open && layoutbuild_keyboard_area(&ed_ref(a).lyb).is_none() {
-        // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet, #526)
-        if crate::keynav::keynav_ring_arrow(a, ev) {
+        // (the focus ring up: the arrows walk it, over the preview's regions too, and never past the sheet; a chooser
+        // or a question over the preview: they bring the ring onto its buttons, #526)
+        if crate::keynav::keynav_ring_arrow(a, ev)
+            || layoutbuild_over_preview(&ed_ref(a).lyb) && crate::library::layout_plain_arrow(a, ev)
+        {
             crate::keynav::keynav_key(a, ev);
             return true;
         }

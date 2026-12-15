@@ -179,11 +179,12 @@ the layout sheet the ring starts on the selected region of the preview, and the 
 selected, so the arrows walk the regions and go on to the inspector, the verbs and the bar at the preview's edge;
 the sheet's edges are walls, so no arrow turns a page or the Library's screen under it. With the ring hidden the
 preview keeps its own arrows (the nearest region), Shift+arrows still move a divider, and Esc, Ctrl+Z and Delete do
-what they did; Tab shows the ring. A question starts on Keep editing (Keep it), Use layout's on This page and Save...'s
+what they did; Tab shows the ring, and so does an arrow while a chooser or a question is up (the preview's keys
+wait then). A question starts on Keep editing (Keep it), Use layout's on This page and Save...'s
 on Save, a Discard or Delete never; a chooser (Start from..., the Holds panel, Background, a paper) starts on what
 is chosen. On New planner the ring starts on
 Create planner; a kind's list of layouts starts on the one the kind has, and Down past a screen's last row turns to
-the next. Grimacs keeps a keyboard's keys (they are Emacs's); a controller walks the header, the start screen's
+the next (Page Up and Page Down turn its screens too). Grimacs keeps a keyboard's keys (they are Emacs's); a controller walks the header, the start screen's
 items, the echo row's chips, dread's entries (point follows the ring) and a note's links and task boxes, Down past
 the last row shown scrolling the buffer. A on a chip shows which-key's sheet, whose rows take the ring; the
 minibuffer's rows and its on-screen keyboard do too, Start its Done. B closes which-key's sheet or the minibuffer
