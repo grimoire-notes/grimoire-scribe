@@ -1,7 +1,7 @@
 """Train the recognizer on synthetic ink (issue #404).
 
     train.py --data DIR --run NAME [--steps 5000] [--batch 256] [--workers 10] [--device mps]
-             [--real 0.3] [--warm 1500] [--hand 2]
+             [--real 0.3] [--warm 1500] [--joined 1]
 
 Each report measures three test sets: the training fonts and the held-out fonts, both on held-out
 text, and (when the UJI set was fetched) words set in the characters of its 20 test writers.
@@ -19,7 +19,6 @@ import torch
 
 import data as D
 import model as M
-import synth as S
 import text
 
 
@@ -56,7 +55,7 @@ def main():
     ap.add_argument("--test", type=int, default=2000)
     ap.add_argument("--warm", type=int, default=0, help="steps over which the longest unit grows to full length")
     ap.add_argument("--real", type=float, default=0.0, help="share of units set in real separately written characters (uji.py)")
-    ap.add_argument("--hand", type=int, default=1, choices=S.HANDS, help="synth.py's hand for the font units: 1 the first, 2 the joined hand")
+    ap.add_argument("--joined", type=float, default=0.0, help="share of font units written in synth.py's joined hand (hand 2); 0 is hand 1 alone")
     for k, v in M.DEFAULTS.items():
         if k not in ("n_features", "n_out"):
             ap.add_argument("--" + k, type=type(v), default=v)
@@ -77,7 +76,7 @@ def main():
     if os.path.exists(os.path.join(a.data, "uji", "ujipenchars2.txt")):
         import uji
         real = uji.units(a.data, a.test, 2001)
-    loader = torch.utils.data.DataLoader(D.Stream(a.data, a.batch, a.seed, warm=a.warm, real=a.real, hand=a.hand), batch_size=None,
+    loader = torch.utils.data.DataLoader(D.Stream(a.data, a.batch, a.seed, warm=a.warm, real=a.real, joined=a.joined), batch_size=None,
                                          num_workers=a.workers, prefetch_factor=8 if a.workers else None,
                                          persistent_workers=a.workers > 0)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)

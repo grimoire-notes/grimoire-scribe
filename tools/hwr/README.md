@@ -108,7 +108,8 @@ Only data the project may train on and ship the result of, commercial use includ
   drifting and waving baseline, each letter a little off in size, place and angle, lowercase
   letters joined, dots and bars added after the word, rounded corners, the pen's sampling distance
   and noise, a stroke now and then split or drawn backwards.
-- **The joined hand** (`synth.py` hand 2, `cursive.py`, `train.py --hand 2`). Fonts rarely write
+- **The joined hand** (`synth.py` hand 2, `cursive.py`; `train.py --joined P` writes a share P of
+  the font units in it). Fonts rarely write
   like a joined adult hand, so hand 2 adds what they lack, from the common school and adult forms
   of joined writing and not from anyone's ink. Each choice is made per writer with a probability,
   holds for the whole unit, and keeps hand 1's choice as one of its outcomes:
@@ -167,6 +168,20 @@ The real-character words are unjoined, and in a2 the training and test words are
 same way from different people's characters. Neither run has been measured on handwriting written
 in lines.
 
+The joined hand, a first check: 1,500 steps, seed 1, 6 workers, the same test sets (in hand 1). From
+random weights 1,500 steps end inside CTC's blank-only start, near 95% on every set for both hands,
+which compares nothing. From a1's weights, 1,500 more steps:
+
+| Font units (`--joined`) | Training fonts | Held-out fonts | Real characters, 20 held-out writers | Held-out fonts in hand 2 |
+|---|---|---|---|---|
+| hand 1 (0) | 3.2% | 14.5% | 16.6% | 18.2% |
+| half and half (0.5) | 3.6% | 14.9% | 14.7% | 12.8% |
+| hand 2 (1) | 4.3% | 16.3% | 15.3% | 12.4% |
+
+The last column is evaluate.py `--hand 2 --n 1000`: the held-out fonts and text written in the
+joined hand. Half and half keeps hand 1's sets within half a point and reads the joined hand as
+well as hand 2 alone does.
+
 ## Running it
 
 The Python environment and all data live outside the repository. `DATA` is any folder outside it.
@@ -179,6 +194,7 @@ cd tools/hwr
 $PY fetch_data.py --data DATA                       # fonts, books and the UJI set, about 22 MB
 $PY preview.py --data DATA --out /tmp/ink.png       # look at what the generator writes; --hand 2 the joined hand
 $PY train.py --data DATA --run a1 --device mps      # DATA/runs/a1/; add --real 0.3 for run a2's mix
+                                                    # and --joined 0.5 for half the font units in hand 2
 $PY evaluate.py --data DATA --run a1 --show 20
 $PY uji.py --data DATA --run a1 --show 20           # words in real, separately written characters
 $PY export.py --data DATA --run a1 --out DATA/packages/org.grimoire.hwr.en

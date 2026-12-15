@@ -22,7 +22,7 @@ VARIANTS = {
     "r": ["r_shoulder", "r_arch"], "s": ["s_point", "s_round"], "t": ["t"], "u": ["u"],
     "v": ["v"], "w": ["w"], "x": ["x"], "y": ["y_loop", "y_hook"], "z": ["z_loop", "z_plain"],
 }
-# The forms a hand that keeps print letters still most often loops.
+# Letters whose loops a mostly print hand keeps most often.
 COMMON = "elbhkfdg"
 # Forms that end under the line on the left: the pen lifts after them.
 ENDS_LOW = {"f_loop1", "g_hook", "y_hook"}
@@ -158,7 +158,6 @@ def form(name, p):
         else:
             pieces = [top + [(0.11, 0.6 * p.D), (0.1, 0.9 * p.D)]]
             late = [[(-0.1, -1.0), (0.45, -1.02)]]
-            # A single-loop f ends low under the line; it is not joined from there.
     elif name == "g_loop" or name == "g_hook":
         bowl = _bowl(0.0, p)
         x = bowl[-1][0]
