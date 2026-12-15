@@ -339,7 +339,8 @@ Actions, in the Buttons sheet's groups:
   `pixel` (2.4, issue #406) opens the pixel editor over a notebook page, as the Stickers sheet's New pixel art
   does (docs/DESIGN.md, Pixel art); it has its own row in the Buttons sheet's Menus group, and does nothing
   without a notebook page in front. `stickers` (2.4) opens the Stickers sheet over a notebook page, as the tool
-  picker's Stickers does, and closes it pressed again, as a menu's own button; its row is the Menus group's last.
+  picker's Stickers does, and closes it pressed again, as a menu's own button; its row follows Pixel art's, and
+  Open the toolbar's (`menus`, 2.5, issue #526) is the group's last, its twelfth.
   Placing a sticker is a tap on its tile in the sheet: no action.
 
 `previous-tool` and `next-tool` step through the pens on the editor's toolbar alone: the tool button's
@@ -650,7 +651,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `spray-pattern` | Cycle | Pens | Key, pad, touch, shape, pen |
 | `gray-ink` | Toggle | Pens | Key, pad, touch, shape, pen |
 | `new-note` | OneShot | Menus (no Buttons row; Library) | Key, pad, touch, shape, pen |
-| `grimacs` | OneShot | Menus (its 12th row; Library and Page; bound to nothing by default): opens Grimacs, whose Back returns where it was opened | Key, pad, touch, shape, pen |
+| `grimacs` | OneShot | Index (its 9th row, after Capture note; Library and Page; bound to nothing by default): opens Grimacs, whose Back returns where it was opened | Key, pad, touch, shape, pen |
 | `capture-note` | OneShot | Index (its 8th row; Page): asks for a title and makes a note of Grimacs's whose body links back to the page, opened in Grimacs | Key, pad, touch, shape, pen |
 
 ### The Graph's keys

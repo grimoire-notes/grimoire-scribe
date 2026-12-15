@@ -129,8 +129,7 @@ pub const GROUP_SYSTEM: usize = 6;
 pub const GROUP_SELECTION: usize = 7;
 pub const GROUP_PENS: usize = 8;
 pub const N_GROUPS: usize = 9;
-/// The most rows a group has (the Buttons and Gestures sheets page a group's rows where they do not fit).
-pub const GROUP_ROWS_MAX: usize = 13;
+pub const GROUP_ROWS_MAX: usize = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActionKind {
@@ -252,7 +251,7 @@ static K_EDITING: [LearnRow; 12] = [
     lr(None,[SHORTCUT_SHAPE_HOLD,0],IconKind::Clock),
     lr(None,[SHORTCUT_SHAPE_LAST,0],IconKind::Grid),
     lr(None, [SHORTCUT_SELECT, 0], IconKind::Lasso),
-    // (2.4, #401: the group's twelfth row)
+    // (2.4, #401: the group's twelfth row, GROUP_ROWS_MAX)
     lr(None, [SHORTCUT_SYMMETRY, 0], IconKind::Copy),
 ];
 
@@ -351,7 +350,7 @@ static K_TOOLS: [LearnRow; 12] = [
         [SHORTCUT_PICKER_PREV, SHORTCUT_PICKER_NEXT],
         IconKind::Grid,
     ),
-    // (2.2: the group's twelfth row; quick-size has none, it is bound by name)
+    // (2.2: the group's twelfth row, GROUP_ROWS_MAX; quick-size has none, it is bound by name)
     lr(
         // TRANSLATORS: (Buttons and Gestures sheets, a row as Previous / next tool, about 1100 px at 44 px in bold
         // with the buttons' names) the buttons or gestures that take the pen in use to the next smaller and the next
@@ -392,7 +391,7 @@ static K_PAGES: [LearnRow; 11] = [
     lr(None, [SHORTCUT_PEN_ZOOM, 0], IconKind::Expand),
 ];
 
-static K_INDEX: [LearnRow; 8] = [
+static K_INDEX: [LearnRow; 9] = [
     lr(None, [SHORTCUT_LINKS, 0], IconKind::Link),
     lr(None,[SHORTCUT_INDEX_MAP,0],IconKind::Grid),
     lr(None, [SHORTCUT_GO_TO_PAGE, 0], IconKind::Search),
@@ -401,9 +400,11 @@ static K_INDEX: [LearnRow; 8] = [
     lr(None, [SHORTCUT_NAME_PAGE, 0], IconKind::Rename),
     lr(None, [SHORTCUT_LINK_AREAS, 0], IconKind::Eye),
     lr(None, [SHORTCUT_CAPTURE_NOTE, 0], IconKind::LinkPlus),
+    // (beside Capture note: Menus has its twelfth row, GROUP_ROWS_MAX, in Open the toolbar's, issue #526)
+    lr(None, [SHORTCUT_GRIMACS, 0], IconKind::Keyboard),
 ];
 
-static K_MENUS: [LearnRow; 13] = [
+static K_MENUS: [LearnRow; 12] = [
     lr(None, [SHORTCUT_TOOL_PICKER, 0], IconKind::Grid),
     lr(None, [SHORTCUT_PAPER, 0], IconKind::Paper),
     lr(None, [SHORTCUT_DISPLAY, 0], IconKind::Brightness),
@@ -415,7 +416,6 @@ static K_MENUS: [LearnRow; 13] = [
     lr(None, [SHORTCUT_STATUS_CORNER, 0], IconKind::Clock),
     lr(None, [SHORTCUT_PIXEL, 0], IconKind::Grid),
     lr(None, [SHORTCUT_STICKERS, 0], IconKind::Image),
-    lr(None, [SHORTCUT_GRIMACS, 0], IconKind::Keyboard),
     // (last, so the rows before keep their places: issue #526's toolbar focus)
     lr(None, [SHORTCUT_MENUS, 0], IconKind::Expand),
 ];
@@ -1517,7 +1517,7 @@ static ACTIONS: [ActionInfo; 112] = [
         // page: opens Grimacs, the notes' editor (on a page, the page saved first). Grimacs is its name: keep it as
         // it is.
         SHORTCUT_GRIMACS, "grimacs", n_("Grimacs"), None, IconKind::Keyboard,
-        GROUP_MENUS, 0, ActionKind::OneShot, SRC_ALL,
+        GROUP_INDEX, 0, ActionKind::OneShot, SRC_ALL,
     ),
     ai(
         // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) on a page: makes a new

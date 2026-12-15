@@ -45,7 +45,7 @@ fn registry_names_groups_and_labels() {
     ];
     // (Editing: Symmetry, 2.4; Menus: Pixel art and Stickers, 2.4; 2.4's Selection and Pens groups, last; Index:
     // Capture note and Menus: Grimacs, 2.5; Menus: Open the toolbar, issue #526)
-    let expected_group_rows = [12usize, 12, 11, 8, 13, 10, 6, 5, 5];
+    let expected_group_rows = [12usize, 12, 11, 9, 12, 10, 6, 5, 5];
     check!(ACTION_GROUPS.len() == N_GROUPS && N_GROUPS == expected_group_rows.len());
     check!(SHORTCUT_LAST == SHORTCUT_MENUS && SHORTCUT_MENUS == 127 && SHORTCUT_CAPTURE_NOTE == 126 && SHORTCUT_GRIMACS == 125 && SHORTCUT_NEW_NOTE == 124 && SHORTCUT_STICKERS == 112 && SHORTCUT_PIXEL == 111 && SHORTCUT_SYMMETRY == 110 && SHORTCUT_HOME == 109 && SHORTCUT_FILES == 108 && SHORTCUT_QUICK_SIZE == 107 && SHORTCUT_SIZE_LARGER == 106 && SHORTCUT_SIZE_SMALLER == 105 && SHORTCUT_PAN_DOWN == 104 && SHORTCUT_GRAPH_VIEW == 100 && SHORTCUT_SELECT_ALL == 95 && SHORTCUT_SAVE == 87 && SHORTCUT_BACK == 88 && SHORTCUT_TWO_FINGER_UP == 89 && SHORTCUT_NEW_NOTEBOOK == 90 && SHORTCUT_NEW_FOLDER == 91 && SHORTCUT_SHARE == 92 && SHORTCUT_SETTINGS == 93 && SHORTCUT_SELECT == 84 && SHORTCUT_SELECT_EXACT == 85 && SHORTCUT_NEW_PAGES == 86 && SHORTCUT_GESTURE_NEW_PAGE == 54 && SHORTCUT_STATUS_MODE == 55);
     let mut ids = HashSet::new();
