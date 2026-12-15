@@ -406,6 +406,17 @@ pub fn calibrate_event(a: &mut App, ev: &InEvent) {
 
 pub fn calibrate_tick(_a: &mut App, _now: u32) {}
 
+/// Back (Esc, a controller's B: app_shortcut_action): its Cancel, the old calibration kept. False with no
+/// calibration up.
+pub fn calibrate_back(a: &mut App) -> bool {
+    if a.cal.is_none() || a.scr != ScreenId::Calib {
+        return false;
+    }
+    restore_old(a);
+    leave_to(a);
+    true
+}
+
 /// Calibration for the keys (keynav.rs): its buttons. While touch is calibrated a finger's tap is a target, so the
 /// keys tap the buttons with the pen there, as the screen asks.
 pub fn calibrate_focus_front(a: &App, _pad: bool) -> crate::keynav::FocusFront {

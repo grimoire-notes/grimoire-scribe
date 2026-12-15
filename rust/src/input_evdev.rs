@@ -2000,6 +2000,12 @@ impl State {
                 };
             }
         }
+        // (a direction the stick held before its axes are read again, at the first report, is let go: its next report
+        // presses it again, and the engine's repeat never runs on without a release)
+        let mut up = HidPress::default();
+        if hidkeys_stick_release(&mut self.keys[i].stick, &mut up) != 0 {
+            self.key_push(i, &up);
+        }
         let k = &mut self.keys[i];
         k.trig_wait = !hidkeys_triggers(&mut k.trig, keys, axes, &info);
         // (the left stick as the d-pad: a controller's X and Y, never a trigger's)
