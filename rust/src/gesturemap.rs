@@ -324,7 +324,7 @@ impl GestureMap {
                         true
                     }
                     Ok(_) if action == 0 => self.carry(key, line),
-            Ok(n) => {
+                    Ok((n, slip)) => {
                         let at = self.shapes.binary_search_by_key(&action, |(a, _)| *a);
                         if at.is_err()
                             && (self.shapes.len() >= FS_SHAPES_MAX
@@ -334,6 +334,7 @@ impl GestureMap {
                         }
                         let mut g = FsGesture::default();
                         fs_prepare(&mut g, &samples[..n]);
+                        g.slip = slip;
                         self.uncarry(key);
                         match at {
                             Ok(i) => self.shapes[i].1 = g,
@@ -514,7 +515,7 @@ pub const GM_SHAPES_MAX: usize = FS_SHAPES_MAX;
 const HEADER: &str = concat!(
     "# Grimoire: gestures (Settings > Gestures). Built in unless a line says otherwise:\n",
     "# touch.2.down=index-map, touch.2.up=links, touch.2.left=next-page, touch.2.right=previous-page\n",
-    "# shape.ACTION=1,N,S1,S2[,S3]: a finger shape you drew; format 1, N samples; each sample is 32 points in drawing order, x then y as two hex digits, the larger side spanning 00-ff.\n",
+    "# shape.ACTION=1,N,S1,S2[,S3] or 2,N,SLIP,S1,S2[,S3]: a finger shape you drew; N samples, each 32 points in drawing order, x then y as two hex digits, the larger side spanning 00-ff; SLIP (format 2): how near a slip of the finger comes to it, per mille.\n",
 );
 
 pub fn gesturemap_path() -> String {
@@ -625,16 +626,19 @@ pub fn gesturemap_has_onefinger(m: &GestureMap) -> bool {
 }
 
 /// Install a checked recording; an existing action's same shape moves here, leaving touch alone.
-pub fn gesturemap_shape_set(m: &mut GestureMap, action: i32, samples: &[FsSample]) -> i32 {
-    let mut encoded = [0u8; FS_VALUE_MAX];
-    if !m.writable
-        || action_sources(action) & SRC_SHAPE == 0
-        || fs_encode(samples, &mut encoded).is_err()
-    {
+/// slip is its slip distance (fs_slip_distance; FS_SLIP_FAR when not measured), which decides the
+/// line's format (fs_encode) and caps its threshold (fs_cap).
+pub fn gesturemap_shape_set(m: &mut GestureMap, action: i32, samples: &[FsSample], slip: i32) -> i32 {
+    if !m.writable || action_sources(action) & SRC_SHAPE == 0 || !(2..=FS_SAMPLES_MAX).contains(&samples.len()) {
         return -1;
     }
     let mut g = FsGesture::default();
     fs_prepare(&mut g, samples);
+    g.slip = slip;
+    let mut encoded = [0u8; FS_VALUE_MAX];
+    if fs_encode(&g, &mut encoded).is_err() {
+        return -1;
+    }
     let mut bank = [FsGesture::default(); FS_SHAPES_MAX];
     let mut actions = [0; FS_SHAPES_MAX];
     let mut n = 0;
@@ -716,7 +720,7 @@ pub fn gesturemap_format(m: &GestureMap, out: &mut Vec<u8>) -> bool {
     }
     let mut encoded = [0u8; FS_VALUE_MAX];
     for &(action, g) in &m.shapes {
-        let Ok(value) = fs_encode(&g.samples[..g.n], &mut encoded) else {
+        let Ok(value) = fs_encode(&g, &mut encoded) else {
             return false;
         };
         out.extend_from_slice(

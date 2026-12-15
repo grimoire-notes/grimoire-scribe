@@ -792,6 +792,8 @@ pub struct EditorState {
     fs_last_d1: i32,
     fs_last_thr: i32,
     fs_last_d2: i32,
+    /// the nearest shape's cap (fs_cap), the distance it fires within
+    fs_last_cap: i32,
     fs_fired: u32,
 
     // Paper sheet
@@ -14283,32 +14285,7 @@ fn fs_thin_trail(a: &mut App) {
     app_flush(a);
 }
 
-fn fs_reason_name(r: FsReason) -> &'static str {
-    match r {
-        FsReason::None => "None",
-        FsReason::Frames => "Frames",
-        FsReason::TooSmall => "TooSmall",
-        FsReason::TooSlow => "TooSlow",
-        FsReason::LateStart => "LateStart",
-        FsReason::Paused => "Paused",
-        FsReason::Straight => "Straight",
-        FsReason::Tangled => "Tangled",
-        FsReason::Broad => "Broad",
-        FsReason::Held => "Held",
-        FsReason::Cancelled => "Cancelled",
-        FsReason::NoMatch => "NoMatch",
-        FsReason::Unclear => "Unclear",
-        FsReason::Structure => "Structure",
-        FsReason::Inconsistent => "Inconsistent",
-        FsReason::SameAs => "SameAs",
-        FsReason::TooClose => "TooClose",
-        FsReason::Slip => "Slip",
-        FsReason::Full => "Full",
-        FsReason::TwoStrokes => "TwoStrokes",
-    }
-}
-
-fn fs_set_probe(a: &mut App, kind: i32, action: i32, why: FsReason, d1: i32, thr: i32, d2: i32) {
+fn fs_set_probe(a: &mut App, kind: i32, action: i32, why: FsReason, d1: i32, thr: i32, d2: i32, cap: i32) {
     let s = ed(a);
     s.fs_last_kind = kind;
     s.fs_last_action = action;
@@ -14316,27 +14293,48 @@ fn fs_set_probe(a: &mut App, kind: i32, action: i32, why: FsReason, d1: i32, thr
     s.fs_last_d1 = d1;
     s.fs_last_thr = thr;
     s.fs_last_d2 = d2;
+    s.fs_last_cap = cap;
     if kind == FS_OUT_FIRED {
         s.fs_fired = s.fs_fired.saturating_add(1);
     }
 }
 
-fn fs_trace(_a: &App, outcome: &str, name: &str, d1: i32, thr: i32, d2: i32) {
+fn fs_trace(_a: &App, outcome: &str, name: &str, d1: i32, thr: i32, d2: i32, cap: i32) {
     let line = if outcome == "reject" {
         cformat!("shape reject %s", name)
     } else {
-        cformat!("shape %s %s %d %d %d", outcome, name, d1, thr, d2)
+        cformat!("shape %s %s %d %d %d %d", outcome, name, d1, thr, d2, cap)
     };
     input_touch_trace_event(&line);
+}
+
+/// grimoire.log's line for a matched shape (issue #534): every fire, and every refusal that came
+/// near a recorded shape (d1 within its threshold plus the margin), with the distances, so a week
+/// of the log shows how near real slips come and which shapes they come near. Far strokes and pans
+/// are not logged.
+fn fs_log_match(a: &App, m: &FsMatch, ran: Option<bool>) {
+    let shapes = gesturemap_shapes(&a.gestures);
+    let Some(&(action, _)) = usize::try_from(m.best).ok().and_then(|i| shapes.get(i)) else { return };
+    let name = shortcut_action_name(action).unwrap_or("unknown");
+    match ran {
+        Some(true) => qlog!("shape: fired %s d1 %d cap %d thr %d d2 %d", name, m.d1, m.cap, m.thr, m.d2),
+        Some(false) => qlog!("shape: no %s (not here) d1 %d cap %d thr %d d2 %d", name, m.d1, m.cap, m.thr, m.d2),
+        None if m.d1 <= m.thr + FS_MARGIN_MIN => {
+            qlog!("shape: no %s (%s) d1 %d cap %d thr %d d2 %d", name, fs_reason_name(m.why), m.d1, m.cap, m.thr, m.d2)
+        }
+        None => {}
+    }
 }
 
 /// A shape reject's sparse Fast trail is allowed to sit until this deadline. The one-time tip is
 /// shown only after the rect has had its non-flashing Ui cleanup.
 fn fs_reject(a: &mut App, t: u32, why: FsReason, match_: Option<FsMatch>) {
-    let (d1, thr, d2) = match_ .map_or((0, 0, 0), |m| (m.d1, m.thr, m.d2));
-    let kind = if why == FsReason::NoMatch || why == FsReason::Unclear || why == FsReason::Structure { FS_OUT_REJECT } else { FS_OUT_REFUSED };
-    fs_set_probe(a, kind, 0, why, d1, thr, d2);
-    fs_trace(a, "reject", fs_reason_name(why), d1, thr, d2);
+    let (d1, thr, d2, cap) = match_ .map_or((0, 0, 0, 0), |m| (m.d1, m.thr, m.d2, m.cap));
+    // (Slip, a draw within a shape's threshold but past its cap, is a reject like NoMatch: the
+    // trail fades; the one-time tip stays NoMatch's alone, so a near slip never raises a toast)
+    let kind = if matches!(why, FsReason::NoMatch | FsReason::Unclear | FsReason::Structure | FsReason::Slip) { FS_OUT_REJECT } else { FS_OUT_REFUSED };
+    fs_set_probe(a, kind, 0, why, d1, thr, d2, cap);
+    fs_trace(a, "reject", fs_reason_name(why), d1, thr, d2, cap);
     if !rect_is_empty(ed_ref(a).fs_trail) {
         fs_thin_trail(a);
         let tip = a.settings.hints & HINT_FSHAPE == 0;
@@ -14390,7 +14388,7 @@ fn fs_abort_view(a: &mut App, view: FsAbortView) {
     s.fs_reject_pending = false;
     s.fs_tip_pending = false;
     if active {
-        fs_set_probe(a, FS_OUT_CANCEL, 0, FsReason::Cancelled, 0, 0, 0);
+        fs_set_probe(a, FS_OUT_CANCEL, 0, FsReason::Cancelled, 0, 0, 0, 0);
     }
     match view {
         FsAbortView::Pen => {
@@ -14535,9 +14533,9 @@ fn fs_fire(a: &mut App, action: i32, anchor: (f32, f32), m: FsMatch, t: u32) -> 
         (a.dirty, a.dirty_mode) = pending;
         return false;
     }
-    fs_set_probe(a, FS_OUT_FIRED, action, FsReason::None, m.d1, m.thr, m.d2);
+    fs_set_probe(a, FS_OUT_FIRED, action, FsReason::None, m.d1, m.thr, m.d2, m.cap);
     let name = shortcut_action_name(action).unwrap_or("unknown");
-    fs_trace(a, "fired", name, m.d1, m.thr, m.d2);
+    fs_trace(a, "fired", name, m.d1, m.thr, m.d2, m.cap);
     let full_view = a.scr != screen_before || a.asleep || (!pages_before && a.ed.as_deref().is_some_and(|s| s.pv.open));
     let did = a.changes != changes || a.settings != settings;
     if did && !full_view && a.toast_until == toast_before {
@@ -14584,12 +14582,12 @@ fn fs_finish_event(a: &mut App, ev: &InEvent) -> bool {
                 fs_fire_cleanup(a, trail);
                 let ran = editor_shortcut_at(a, action, anchor.0, anchor.1, ActionSrc::Touch);
                 if ran {
-                    fs_set_probe(a, FS_OUT_FIRED, action, FsReason::None, 0, 0, 0);
+                    fs_set_probe(a, FS_OUT_FIRED, action, FsReason::None, 0, 0, 0, 0);
                     ed(a).fs_trail = RECT_EMPTY;
                     ed(a).fs_reject_pending = false;
                     ed(a).fs_tip_pending = false;
                     fs_reset_capture(ed(a));
-                    fs_trace(a, "fired", shortcut_action_name(action).unwrap_or("unknown"), 0, 0, 0);
+                    fs_trace(a, "fired", shortcut_action_name(action).unwrap_or("unknown"), 0, 0, 0, 0);
                     app_flush(a);
                 } else if !rect_is_empty(ed_ref(a).fs_trail) {
                     (a.dirty, a.dirty_mode) = pending;
@@ -14605,13 +14603,14 @@ fn fs_finish_event(a: &mut App, ev: &InEvent) -> bool {
             let (m, action) = fs_shape_match(a, &sample);
             if let Some(i) = m.fired {
                 let action = gesturemap_shapes(&a.gestures).get(i).map_or(action, |p| p.0);
-                if fs_fire(a, action, anchor, m, t) {
-                    true
-                } else {
+                let ran = fs_fire(a, action, anchor, m, t);
+                fs_log_match(a, &m, Some(ran));
+                if !ran {
                     fs_reject(a, t, FsReason::NoMatch, Some(m));
-                    true
                 }
+                true
             } else {
+                fs_log_match(a, &m, None);
                 fs_reject(a, t, m.why, Some(m));
                 true
             }
@@ -14621,8 +14620,8 @@ fn fs_finish_event(a: &mut App, ev: &InEvent) -> bool {
                 fs_reject(a, t, why, None);
                 true
             } else {
-                fs_set_probe(a, FS_OUT_REFUSED, 0, why, 0, 0, 0);
-                fs_trace(a, "reject", fs_reason_name(why), 0, 0, 0);
+                fs_set_probe(a, FS_OUT_REFUSED, 0, why, 0, 0, 0, 0);
+                fs_trace(a, "reject", fs_reason_name(why), 0, 0, 0, 0);
                 fs_reset_capture(ed(a));
                 was_dead
             }
@@ -16212,7 +16211,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
                     } else {
                         fs_reason_name(s.fs_last_reason)
                     };
-                    csnprintf!(out, cap, "%s %s %d %d %d", kind, name, s.fs_last_d1, s.fs_last_thr, s.fs_last_d2);
+                    csnprintf!(out, cap, "%s %s %d %d %d %d", kind, name, s.fs_last_d1, s.fs_last_thr, s.fs_last_d2, s.fs_last_cap);
                 }
             }
             "fired" => {
@@ -20593,7 +20592,7 @@ mod tests {
         assert_eq!(ed_ref(&a).page_canvas.px, ink);
         let mut out = String::new();
         assert_eq!(editor_probe(&mut a, "fshape.last", &mut out, 128), 0);
-        assert_eq!(out, "fired zoom-in 0 0 0");
+        assert_eq!(out, "fired zoom-in 0 0 0 0");
         editor_probe(&mut a, "fshape.fired", &mut out, 128);
         assert_eq!(out, "1");
         editor_probe(&mut a, "fshape.fired", &mut out, 128);
@@ -20702,7 +20701,7 @@ mod tests {
         let pts: Vec<FsPt> = path.iter().map(|&(x, y)| FsPt { x, y }).collect();
         let mut sample = FsSample::default();
         fs_sample_of(&pts, &mut sample);
-        assert_eq!(gesturemap_shape_set(&mut a.gestures, SHORTCUT_ZOOM_IN, &[sample; 3]), 0);
+        assert_eq!(gesturemap_shape_set(&mut a.gestures, SHORTCUT_ZOOM_IN, &[sample; 3], FS_SLIP_FAR), 0);
         let draw = |a: &mut App, base: u32| {
             fshape_event(a, InType::TouchDown, 250.0, 400.0, base);
             for (i, &(x, y)) in path.iter().enumerate().skip(1) {
@@ -20719,7 +20718,7 @@ mod tests {
         assert!(ed_ref(&a).lb.open);
         assert_eq!(ed_ref(&a).fs_last_kind, FS_OUT_REJECT);
         assert!(ed_ref(&a).fs_reject_pending);
-        assert_eq!(gesturemap_shape_set(&mut a.gestures, SHORTCUT_LINKS, &[sample; 3]), SHORTCUT_ZOOM_IN);
+        assert_eq!(gesturemap_shape_set(&mut a.gestures, SHORTCUT_LINKS, &[sample; 3], FS_SLIP_FAR), SHORTCUT_ZOOM_IN);
         draw(&mut a, 3000);
         assert_eq!(ed_ref(&a).fs_last_kind, FS_OUT_FIRED);
         assert_eq!(ed_ref(&a).fs_last_action, SHORTCUT_LINKS);
@@ -20748,7 +20747,7 @@ mod tests {
         let clock = Cell::new(1000u32);
         // (the square drawn with a finger, bound to `action` alone; the toast it leaves, None for none)
         let fire = |a: &mut App, action: i32| -> Option<String> {
-            assert!(gesturemap_shape_set(&mut a.gestures, action, &[sample; 3]) >= 0);
+            assert!(gesturemap_shape_set(&mut a.gestures, action, &[sample; 3], FS_SLIP_FAR) >= 0);
             app_toast_dismiss(a);
             let t = clock.get();
             fshape_event(a, InType::TouchDown, 250.0, 400.0, t);
