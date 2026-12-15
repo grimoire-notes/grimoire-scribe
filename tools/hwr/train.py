@@ -270,13 +270,13 @@ def main():
                 with torch.no_grad():
                     torch._foreach_lerp_(ema_params, net_params, 1.0 - d)
             run_loss += loss.item()
-            run_norm += float(norm)
+            run_norm = run_norm + norm.detach()      # on the device: no wait for the GPU each step
             counted += 1
         units += len(n)
         if step % a.eval_every == 0 or step == a.steps:
             judged = ema if ema is not None else net
             row = dict(step=step, minutes=round(done_minutes + (time.time() - t0) / 60, 2), units=units, lr=round(lr, 6),
-                       loss=round(run_loss / max(counted, 1), 4), grad_norm=round(run_norm / max(counted, 1), 3))
+                       loss=round(run_loss / max(counted, 1), 4), grad_norm=round(float(run_norm) / max(counted, 1), 3))
             if skipped:
                 row["skipped"] = skipped
             for name, items in sets.items():
