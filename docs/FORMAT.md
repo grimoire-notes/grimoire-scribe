@@ -2455,8 +2455,12 @@ these three comment lines, byte for byte:
 ```ini
 # Grimoire: gestures (Settings > Gestures). Built in unless a line says otherwise:
 # touch.2.down=index-map, touch.2.up=links, touch.2.left=next-page, touch.2.right=previous-page
-# shape.ACTION=1,N,S1,S2[,S3]: a finger shape you drew; format 1, N samples; each sample is 32 points in drawing order, x then y as two hex digits, the larger side spanning 00-ff.
+# shape.ACTION=1,N,S1,S2[,S3] or 2,N,SLIP,S1,S2[,S3]: a finger shape you drew; N samples, each 32 points in drawing order, x then y as two hex digits, the larger side spanning 00-ff; SLIP (format 2): how near a slip of the finger comes to it, per mille.
 ```
+
+(Before issue #534 the third line read `# shape.ACTION=1,N,S1,S2[,S3]: a finger shape you drew;
+format 1, N samples; each sample is 32 points in drawing order, x then y as two hex digits, the
+larger side spanning 00-ff.`)
 
 The live keys are:
 
@@ -2466,12 +2470,27 @@ The live keys are:
   (2.5, issue #535), below.
 - `pen.<Button|Button2>.<tap|double|triple|hold|drag>` for pen-button gestures. `Button2` is live
   only when the pen reports BTN_STYLUS2.
-- `shape.<action>=1,N,S1,S2[,S3]` for a recorded shape. `N` is 2 or 3 samples. Each sample
-  stores 32 normalized points in drawing order as x then y, two hexadecimal digits per coordinate
-  (128 hexadecimal digits per sample). The encoder uses lowercase hex; the decoder accepts either
-  case. A value has exactly 261 bytes for two samples or 390 for three, without whitespace or an
-  ending newline; each sample's larger side spans 00..ff. Degenerate samples (both extents under
-  32 units) are refused. The line's action must allow the SHAPE source.
+- `shape.<action>=1,N,S1,S2[,S3]` (format 1) or `shape.<action>=2,N,SLIP,S1,S2[,S3]` (format 2,
+  since issue #534) for a recorded shape. `N` is 2 or 3 samples. Each sample stores 32 normalized
+  points in drawing order as x then y, two hexadecimal digits per coordinate (128 hexadecimal
+  digits per sample). The encoder uses lowercase hex; the decoder accepts either case. A format 1
+  value has exactly 261 bytes for two samples or 390 for three; a format 2 value adds the SLIP
+  field and its comma, 264 to 394 bytes; no whitespace, no ending newline. Each sample's larger
+  side spans 00..ff. Degenerate samples (both extents under 32 units) are refused. The line's
+  action must allow the SHAPE source.
+- `SLIP` is the slip distance measured when the shape was recorded: the least distance, per mille
+  of the shape's size, from the shape to any of the 1764 synthetic slips of the finger (slides,
+  arcs, hairpins) that fingershape.rs generates. It is 1 to 3 decimal digits, 0 to 106; any other
+  value makes the line malformed. The matcher caps the shape's threshold with it at runtime
+  (fs_cap): every shape fires within `min(T, max(SLIP - 11, 35))`, and a shape that is one open
+  turn (a V, an L, a check mark, a bracket) only for a draw of one turn too. The writer uses
+  format 2 only when `SLIP <= T + 10`, where `T` is the shape's threshold from its samples; any
+  other shape is written in format 1, byte for byte as before, and a format 1 line reads as SLIP
+  106 (not known), whose cap is `T`, whatever the shape. (A format 1 shape of one open turn was
+  refused before issue #534 for most draws of one open turn, by the guard that keeps such draws
+  from firing a shape of several turns; it now fires for them.) A stored
+  SLIP is a distance to the slips of the version that measured it: a change to the generated slips
+  must bump the format (3) or measure the shapes again when they load.
 
 Touch and shape bindings accept registered actions that allow the matching source, or `nothing` for
 a cleared built-in touch slot. `hold-eraser` is refused for touch and shapes because it needs a
@@ -2528,8 +2547,9 @@ then changed live pen slots (Button before Button2, tap/double/triple/hold/drag)
 lines, shape lines, and carried lines in their read order. Line endings are
 LF. Unknown or newer-format lines are carried byte-for-byte, up to 1 KiB per line and 16 KiB total;
 the file itself is bounded to 64 KiB. A `shape.<action>` value with a nonzero unsupported format
-version is carried verbatim and shown as "finger shape (newer version)"; recording a replacement
-warns before discarding it. Malformed or unsupported touch/shape lines are refused and
+version (3 and up; before issue #534, 2 and up) is carried verbatim and shown as "finger shape
+(newer version)"; recording a replacement warns before discarding it. So a version before issue
+#534 carries a format 2 shape without firing it, and keeps format 1 shapes working. Malformed or unsupported touch/shape lines are refused and
 counted (`gestures: N line(s) of gestures.ini not used`). When the overlay has no changes, saving
 removes `gestures.ini`.
 

@@ -6163,6 +6163,10 @@ msgid "You held still, so it stopped."
 msgstr "Te detuviste y se canceló."
 
 #: rust/src/library.rs
+msgid "Too straight: give it a turn."
+msgstr "Muy recta: dale un giro."
+
+#: rust/src/library.rs
 msgid "Too straight: give it two turns."
 msgstr "Muy recta: dale dos giros."
 
@@ -6211,20 +6215,42 @@ msgstr "Ahora es para %s. Usar lo trae aquí."
 msgid "That is the shape for %s. Use moves it here."
 msgstr "Es la figura de %s. Usar la trae aquí."
 
+#. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
+#. shape is kept but fires only for a close draw, because a slip of the finger can look like
+#. it (a V, an L, a check mark).
+#: rust/src/library.rs
+msgid "Kept strict: a slip looks like it. Draw it much like this."
+msgstr "Queda estricta: un roce se le parece. Dibújala muy parecida."
+
 #. TRANSLATORS: the record card's status line; %s is the action whose shape is too close.
 #: rust/src/library.rs
 #, c-format
 msgid "Too close to the shape for %s."
 msgstr "Muy parecida a la figura de %s."
 
+#. TRANSLATORS: the record card's status line while it measures how near a slip of the
+#. finger comes to the new shape (about a second on the Kindle).
+#: rust/src/library.rs
+msgid "Checking how near a slip comes..."
+msgstr "Comprobando cuánto se acerca un roce..."
+
 #: rust/src/library.rs
 msgid "Checking that a slip cannot draw it..."
 msgstr "Comprobando que un roce no la trace..."
 
 #. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
+#. stroke): lengthen that stroke.
 #: rust/src/library.rs
 msgid "Too easy to make by accident."
 msgstr "Demasiado fácil de hacer sin querer."
+
+#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
+#. stroke): lengthen that stroke.
+#: rust/src/library.rs
+msgid "Make the short stroke longer."
+msgstr "Alarga el trazo corto."
 
 #: rust/src/library.rs
 msgid "Give it two turns or a loop."
@@ -6233,6 +6259,12 @@ msgstr "Dale dos giros o un bucle."
 #: rust/src/library.rs
 msgid "Good. Draw it again (2 of 3)."
 msgstr "Bien. Dibújala otra vez (2 de 3)."
+
+#. TRANSLATORS: the record card's status line when the third sample is not like the
+#. first two, which Use still saves (1320 px at 44 px or two lines at 34 px).
+#: rust/src/library.rs
+msgid "Not like the first two: draw it again, or Use."
+msgstr "No se parece a las dos primeras: otra vez, o Usar."
 
 #: rust/src/library.rs
 msgid "Once more makes it surer, or Use."
@@ -6762,6 +6794,10 @@ msgid ""
 msgstr ""
 "Dibuja una figura con un dedo, desliza o toca con dos dedos, o usa el botón "
 "del lápiz."
+
+#: rust/src/library.rs
+msgid "One stroke, without lifting. Turns and loops work best."
+msgstr "De un trazo, sin levantar el dedo. Mejor con giros y bucles."
 
 #: rust/src/library.rs
 msgid "One stroke, without lifting. Two turns or a loop."
