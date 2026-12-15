@@ -3,6 +3,7 @@
     train.py --data DIR --run NAME [--steps 5000] [--device mps] [--workers 6] [--mix fonts=0.7,uji=0.3]
     train.py --data DIR --run NAME --resume [--steps 20000]   go on from last.pt (a longer run too)
     train.py --data DIR --run NAME --init OTHER               start from another run's best weights
+    train.py ... --mix fonts=0.4,uji=0.2,unipen=0.4 [--unipen-cats cursive,text]
 
 Every --eval-every steps (500) the averaged weights (--ema) are measured by CTC's best path on:
 
@@ -92,8 +93,7 @@ def eval_sets(a):
         sets["uji_test"] = uji.units(a.data, a.test, 2001, "test")
         sets["uji_val"] = uji.units(a.data, a.val, 2003, "val")
     if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "unipen.py")):
-        import unipen
-        val = [(features.features(s), t) for s, t in unipen.validation(a.data, a.val, 2005)]
+        val = [(features.features(s), t) for s, t in D.unipen_validation(a.data, a.val, 2005)]
         val = [(x, t) for x, t in val if len(x) and t]
         if val:
             sets["unipen_val"] = val
@@ -113,7 +113,9 @@ def options():
     ap.add_argument("--seed", type=int, default=1)
     g = ap.add_argument_group("data")
     g.add_argument("--mix", default="fonts=0.7,uji=0.3", help="sources and their shares: fonts, uji, unipen")
-    g.add_argument("--real", type=float, help="the first runs' flag: the same as --mix fonts=1-R,uji=R")
+    g.add_argument("--real", type=float, help="UJI's share of all units, the rest fonts: --mix fonts=1-R,uji=R")
+    g.add_argument("--unipen", type=float, help="UNIPEN's share of all units, with --real: --mix fonts=1-R-U,uji=R,unipen=U")
+    g.add_argument("--unipen-cats", default="", help="the UNIPEN categories trained on, comma separated (default all)")
     g.add_argument("--warm", type=int, default=0, help="steps over which the longest unit grows to full length")
     g = ap.add_argument_group("augmentation for real pens (augment.py)")
     g.add_argument("--aug", type=float, default=0.5, help="share of units bent; 0 turns it off")
@@ -157,9 +159,11 @@ def parse():
         a = ap.parse_args()
     elif os.path.exists(out):
         raise SystemExit("%s exists: choose another --run, or --resume it" % out)
-    if a.real is not None:
-        a.mix = "fonts=%g,uji=%g" % (1.0 - a.real, a.real) if a.real > 0 else "fonts=1"
-        a.real = None
+    if a.real is not None or a.unipen is not None:
+        r, u = a.real or 0.0, a.unipen or 0.0
+        a.mix = "fonts=%g,uji=%g,unipen=%g" % (1.0 - r - u, r, u)
+        a.real = a.unipen = None
+    a.select = {"held": "fonts_held", "unipen": "unipen_val"}.get(a.select, a.select)
     return a, out
 
 
@@ -236,7 +240,8 @@ def main():
           flush=True)
 
     stream = D.Stream(a.data, a.batch, a.seed, mix, warm=a.warm, aug=aug, aug_p=a.aug,
-                      aug_sources=[s for s in a.aug_sources.split(",") if s], start=step0)
+                      aug_sources=[s for s in a.aug_sources.split(",") if s], start=step0,
+                      unipen_cats=[c for c in a.unipen_cats.split(",") if c] or None)
     loader = torch.utils.data.DataLoader(stream, batch_size=None, num_workers=a.workers,
                                          prefetch_factor=8 if a.workers else None, persistent_workers=a.workers > 0)
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)

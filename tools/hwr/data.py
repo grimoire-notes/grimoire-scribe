@@ -16,12 +16,20 @@ text.ALPHABET with at most `limit` characters when the source can choose its len
 cannot, and may be longer); words is each stroke's word number, or None when the source does not
 know it.
 
-The UNIPEN hook. unipen.py provides:
+The UNIPEN hook. unipen.py provides either
 
-    train_source(data)        a source as above, on the training writers of the split file in DATA
+    train_source(data, cats)  a source as above, on the training writers of the split file in DATA
     validation(data, n, seed) up to n units of the validation writers: [(strokes, text), ...]
 
-train.py evaluates validation() every report as "unipen_val" and, when it is there, keeps the
+or the reader the UNIPEN lane wrote, which this file adapts:
+
+    load(data, splits, cats)  [(strokes, text, category, writer), ...] of those splits
+    sample(data, split, cats) [(strokes, text, category), ...]
+    bend(strokes, rng)        its own small slant, width and slope for training (used when there)
+    JOINED, CATS              the cursive and free-text categories, and all of them
+
+train.py evaluates the validation writers every report as "unipen_val" (with the second reader:
+every validation unit of JOINED, the round's primary measure) and, when it is there, keeps the
 checkpoint with the lowest error on it. The test writers are not read here.
 """
 
@@ -80,12 +88,48 @@ class Uji:
         return None if strokes is None else (strokes, t, words)
 
 
-def _unipen(data):
+class UnipenUnits:
+    """The UNIPEN training writers' units, through unipen.load. A real unit cannot be cut, so a
+    unit longer than the limit is passed over."""
+
+    def __init__(self, unipen, data, cats):
+        self.unipen = unipen
+        self.units = unipen.load(data, ("train",), tuple(cats or unipen.CATS))
+        if not self.units:
+            raise SystemExit("no UNIPEN training units of %s" % (cats or "any category"))
+
+    def sample(self, rng, limit):
+        strokes, t = self.units[rng.integers(0, len(self.units))][:2]
+        if len(t) > limit:
+            return None
+        if hasattr(self.unipen, "bend"):
+            strokes = self.unipen.bend(strokes, rng)
+        return strokes, t, None
+
+
+def _unipen_module():
     try:
         import unipen
     except ImportError:
         raise SystemExit("--mix names unipen, and tools/hwr/unipen.py (the UNIPEN lane) is not here")
-    return unipen.train_source(data)
+    return unipen
+
+
+def _unipen(data, cats=None):
+    unipen = _unipen_module()
+    if hasattr(unipen, "train_source"):
+        return unipen.train_source(data, cats)
+    return UnipenUnits(unipen, data, cats)
+
+
+def unipen_validation(data, n, seed):
+    """[(strokes, text)] of the UNIPEN validation writers, or [] when DATA has none built."""
+    unipen = _unipen_module()
+    if hasattr(unipen, "validation"):
+        return unipen.validation(data, n, seed)
+    if not os.path.exists(os.path.join(data, "unipen", "units", "meta.json")):
+        return []
+    return [(s, t) for s, t, _ in unipen.sample(data, "val", getattr(unipen, "JOINED", unipen.CATS))]
 
 
 SOURCES = {"fonts": Fonts, "uji": Uji, "unipen": _unipen}
@@ -145,11 +189,13 @@ class Stream(torch.utils.data.IterableDataset):
 
     mix: {source: share}. aug: augment.py's strengths, and `aug_p` the share of each listed
     source's units (`aug_sources`) that are bent. start: the step a resumed run starts at, so that
-    it does not see the units it saw before."""
+    it does not see the units it saw before. unipen_cats: the UNIPEN categories trained on (None:
+    all)."""
 
-    def __init__(self, data, batch, seed, mix, pool=8, warm=0, aug=None, aug_p=0.0, aug_sources=(), start=0):
+    def __init__(self, data, batch, seed, mix, pool=8, warm=0, aug=None, aug_p=0.0, aug_sources=(), start=0,
+                 unipen_cats=None):
         self.data, self.batch, self.seed, self.pool = data, batch, seed, pool
-        self.mix, self.warm, self.start = mix, warm, start
+        self.mix, self.warm, self.start, self.unipen_cats = mix, warm, start, unipen_cats
         self.aug, self.aug_p, self.aug_sources = aug or {}, aug_p, set(aug_sources)
 
     def unit(self, sources, names, cum, rng, limit):
@@ -169,7 +215,8 @@ class Stream(torch.utils.data.IterableDataset):
         info = torch.utils.data.get_worker_info()
         rng = np.random.default_rng([self.seed, info.id if info else 0, self.start])
         names = sorted(self.mix)
-        sources = {k: SOURCES[k](self.data) for k in names}
+        sources = {k: _unipen(self.data, self.unipen_cats) if k == "unipen" else SOURCES[k](self.data)
+                   for k in names}
         cum = np.cumsum([self.mix[k] for k in names])
         made, workers = 0, info.num_workers if info else 1
         while True:
