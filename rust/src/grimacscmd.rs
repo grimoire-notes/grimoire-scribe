@@ -1025,7 +1025,7 @@ pub(crate) fn prompt_dir(a: &mut App, r: &'static dyn gfile::FileReach) -> (Stri
     (shown, real)
 }
 
-/// A file prompt opened at the folder in front (C-x C-f, C-x C-w, M-x make-directory, C-x d on a computer), M-p
+/// A file prompt opened at the folder in front (C-x C-f, M-x make-directory, C-x d on a computer), M-p
 /// and M-n going through the computer files visited lately.
 pub(crate) fn open_path_mini(a: &mut App, ask: Ask, prompt: &str, r: &'static dyn gfile::FileReach) {
     let (shown, real) = prompt_dir(a, r);
@@ -1227,9 +1227,9 @@ fn save_file_asking(a: &mut App, i: usize, then: Then) -> Option<bool> {
     let now = gfile::expand(&shown, r.home(), r).ok().and_then(|l| gfile::real_of(&l, r)).map(|(p, _)| p);
     if !now.is_some_and(|p| gfile::same_file(&p, &real, r)) {
         // TRANSLATORS: Grimacs's echo area on a computer when a file's path leads somewhere else since it was opened
-        // (a link changed): %s is the path; C-x C-w (write-file) saves it under a path given anew. One line of about
-        // 1500 px at 44 px.
-        echo(a, &cformat!(tr("%s now names another file: save it with C-x C-w."), shown.as_str()));
+        // (a link changed), so the save writes nothing: %s is the path. The edits stay in the buffer. One line of
+        // about 1500 px at 44 px.
+        echo(a, &cformat!(tr("%s now names another file: not saved."), shown.as_str()));
         write_autosave(a, i);
         return Some(false);
     }

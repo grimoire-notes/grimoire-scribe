@@ -537,10 +537,14 @@ pub fn tmp_beside(real: &str, private: bool) -> std::io::Result<(String, std::fs
         #[cfg(not(unix))]
         let _ = private;
         match o.open(&tmp) {
-            Ok(f) => {
-                let id = file_id(&f.metadata()?);
-                return Ok((tmp, f, id));
-            }
+            Ok(f) => match f.metadata() {
+                Ok(m) => return Ok((tmp, f, file_id(&m))),
+                Err(e) => {
+                    drop(f);
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
+                }
+            },
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e,
             Err(e) => return Err(e),
         }
@@ -573,9 +577,14 @@ fn tmp_drop(tmp: &str, id: (u64, u64)) {
 /// (tmp_beside), written whole and synced; the permission bits `mode` (the original's, `& 0o777`; None: a new file's,
 /// 0666 less the umask) set on it, a refused chmod logged and let go; `reach.keep_metadata` when `real` is there;
 /// `reach.replace` (rename onto the real path: a link to it stays a link); the folder synced. On any failure the
-/// temporary is removed and `real` is as it was.
+/// temporary is removed and `real` is as it was. Inside Grimoire's data folder it writes only in Grimacs's own
+/// `grimacs` folder (a backup kept there); anywhere else there it is refused, as permission denied.
 pub fn write_beside(real: &str, bytes: &[u8], mode: Option<u32>, reach: &dyn FileReach) -> std::io::Result<()> {
     use std::io::Write;
+    let dir = reach.canonical(parent_of(real)).unwrap_or_else(|| parent_of(real).to_string());
+    if inside_data(&dir, reach) && strip_folder(&dir, &format!("{}/grimacs", data_real(reach)), reach.fold_case()).is_none() {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
     let (tmp, mut f, id) = tmp_beside(real, mode.is_some())?;
     let fail = |e: std::io::Error| {
         tmp_drop(&tmp, id);
@@ -960,6 +969,16 @@ pub(crate) mod tests {
         let home = scratch("write");
         let r = TestReach { home: home.clone(), fold: false };
         let at = |n: &str| format!("{home}/{n}");
+        assert_eq!(crate::store::store_init(&at("grimoire")), 0);
+        // inside the data folder: only Grimacs's own folder takes a write
+        std::fs::create_dir_all(at("grimoire/notes")).unwrap();
+        std::fs::create_dir_all(at("grimoire/grimacs")).unwrap();
+        for refused in ["grimoire/settings.ini", "grimoire/notes/x.org", "grimoire/notes/x.org~"] {
+            let e = write_beside(&at(refused), b"x", None, &r).unwrap_err();
+            assert_eq!(WriteErr::of(&e), WriteErr::Denied, "{refused}");
+            assert!(std::fs::symlink_metadata(at(refused)).is_err(), "{refused}");
+        }
+        write_beside(&at("grimoire/grimacs/!home!x.txt~"), b"kept", None, &r).unwrap();
         std::fs::write(at("x.txt"), "old\n").unwrap();
         std::fs::write(at("x.txt.tmp"), "neighbour").unwrap();
         let planted = at(&format!(".x.txt.grimacs-{}-0", std::process::id()));

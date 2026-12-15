@@ -77,6 +77,8 @@ const APPPKG: File = ("rust/src/apppkg.rs", include_str!("../src/apppkg.rs"));
 const APPHOST: File = ("rust/src/apphost.rs", include_str!("../src/apphost.rs"));
 const PACKAGESTORE: File = ("rust/src/packagestore.rs", include_str!("../src/packagestore.rs"));
 const WIDGETPKGUI: File = ("rust/src/widgetpkgui.rs", include_str!("../src/widgetpkgui.rs"));
+const PLATFORM: File = ("rust/src/platform.rs", include_str!("../src/platform.rs"));
+const GFILE: File = ("rust/src/gfile.rs", include_str!("../src/gfile.rs"));
 
 /// A file's text with every run of white space (a line's end too) made one space. In a file that is no document
 /// the mark that opens a comment's line is left out first (`//`, `///` and `//!` in Rust, `#` elsewhere), so a
@@ -880,6 +882,41 @@ fn grimacs_files_inside_notes_are_told_as_they_are() {
     told_on_code(&mut fails, DESIGN, handed, TEXTNOTE, "pub(crate) fn note_file_target(", NOTE_FILE);
     told_on(&mut fails, DESIGN, handed, TEXTNOTE, "LinkTo::File(p, search) => match note_file_target(&path, &crate::roam::roam_dir(), p, search.as_deref()) {");
     none_failed(&fails, "Grimacs's files inside Notes");
+}
+
+// Grimacs on a computer (2.5, issue #544): DESIGN.md's paragraphs on where Grimacs reaches. On a device whose platform
+// names no files reach, the Notes-only rules above hold: the trait's default answers None, and the Kindle's platform
+// never names the hook, so its answer is that default; a note in folders not made yet is joined and its folders made
+// under the same rules. On a computer, the data folder keeps the storage layer's writable folders (fsview.rs,
+// unchanged) and gfile's own rule: inside it only notes and Grimacs's own folder are written. A save writes a
+// temporary made with O_EXCL beside the file, then puts it in the file's place. A change to any of them fails here
+// until the paragraph is read again and follows.
+#[test]
+fn grimacs_on_a_computer_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    let reach = "On a device whose platform names no files reach (`files_reach` answers None, its default)";
+    told_on_code(&mut fails, DESIGN, reach, PLATFORM, "fn files_reach(&self)", "fn files_reach(&self) -> Option<&'static dyn crate::gfile::FileReach> { None }");
+    let kindle = PLATFORM.1.split("#[cfg(feature = \"kindle\")]\nin_tree_platform!(").nth(1).and_then(|b| b.split("\n);").next());
+    match kindle {
+        None => fails.push(format!("{} has no Kindle in_tree_platform! block", PLATFORM.0)),
+        Some(b) if b.contains("files_reach") => fails.push(format!("{}'s Kindle block names files_reach, and DESIGN.md says \"{reach}\"", PLATFORM.0)),
+        Some(_) => {}
+    }
+    let planned = "A note in folders not made yet is joined by `roam_abs_planned`";
+    const ABS_PLANNED: &str = r#"pub fn roam_abs_planned(rel: &str) -> Option<(String, usize)> { if !roam_rel_ok(rel, true) { return None; } let parts: Vec<&str> = rel.split('/').collect(); let (name, dirs) = parts.split_last()?; let mut p = roam_dir(); if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_dir()) { return None; } for (k, d) in dirs.iter().enumerate() { p.push('/'); p.push_str(d); match std::fs::symlink_metadata(&p) { Ok(m) if m.file_type().is_dir() => {} Err(e) if e.kind() == std::io::ErrorKind::NotFound => { for rest in &dirs[k + 1..] { p.push('/'); p.push_str(rest); } p.push('/'); p.push_str(name); return Some((p, dirs.len() - k)); } _ => return None, } } roam_abs_of(rel).map(|p| (p, 0)) }"#;
+    const MKDIRS: &str = r#"pub fn roam_mkdirs(rel_dir: &str) -> Result<(), ()> { if !roam_rel_ok(rel_dir, false) { return Err(()); } let real_dir = |p: &str| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir()); let mut p = roam_dir(); if !real_dir(&p) { return Err(()); } for d in rel_dir.split('/').take(PATH_DEPTH_MAX) { p.push('/'); p.push_str(d); if std::fs::symlink_metadata(&p).is_err() { let _ = std::fs::create_dir(&p); } if !real_dir(&p) { return Err(()); } } Ok(()) }"#;
+    told_on_code(&mut fails, DESIGN, planned, ROAM, "pub fn roam_abs_planned(", ABS_PLANNED);
+    told_on_code(&mut fails, DESIGN, planned, ROAM, "pub fn roam_mkdirs(", MKDIRS);
+    let own = "Inside Grimoire's data folder it still writes only notes and its own files";
+    const INSIDE_DATA: &str = r#"pub fn inside_data(real: &str, reach: &dyn FileReach) -> bool { strip_folder(real, &data_real(reach), reach.fold_case()).is_some() }"#;
+    told_on_code(&mut fails, DESIGN, own, GFILE, "pub fn inside_data(", INSIDE_DATA);
+    told_on(&mut fails, DESIGN, own, FSVIEW, r#"const OWN_WRITABLE: [&[u8]; 6] = [b"import", b"templates", b"photos", b"fonts", b"stickers", b"notes"];"#);
+    told_on(&mut fails, DESIGN, own, GFILE, r#"if inside_data(&dir, reach) && strip_folder(&dir, &format!("{}/grimacs", data_real(reach)), reach.fold_case()).is_none() { return Err(std::io::ErrorKind::PermissionDenied.into()); }"#);
+    let excl = "the new text goes to a new name beside it, made with O_EXCL";
+    const TMP_BESIDE: &str = r#"pub fn tmp_beside(real: &str, private: bool) -> std::io::Result<(String, std::fs::File, (u64, u64))> { use std::sync::atomic::{AtomicU32, Ordering}; static N: AtomicU32 = AtomicU32::new(0); let dir = parent_of(real); let name = &real[real.rfind('/').map_or(0, |k| k + 1)..]; let mut last = std::io::Error::from(std::io::ErrorKind::AlreadyExists); for _ in 0..16 { let n = N.fetch_add(1, Ordering::Relaxed); let tmp = format!("{}/.{name}.grimacs-{}-{n}", dir.trim_end_matches('/'), std::process::id()); let mut o = std::fs::OpenOptions::new(); o.write(true).create_new(true); #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(if private { 0o600 } else { 0o666 }); } #[cfg(not(unix))] let _ = private; match o.open(&tmp) { Ok(f) => match f.metadata() { Ok(m) => return Ok((tmp, f, file_id(&m))), Err(e) => { drop(f); let _ = std::fs::remove_file(&tmp); return Err(e); } }, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e, Err(e) => return Err(e), } } Err(last) }"#;
+    told_on_code(&mut fails, DESIGN, excl, GFILE, "pub fn tmp_beside(", TMP_BESIDE);
+    told_on(&mut fails, DESIGN, "which then takes the file's place in one step, so a failed save leaves the file as it was", GFILE, "reach.replace(&tmp, real).map_err(fail)?;");
+    none_failed(&fails, "Grimacs on a computer");
 }
 
 // Add a font... and Add to fonts (2.2, issue #161): a font file copied into grimoire/fonts by the copy job is no

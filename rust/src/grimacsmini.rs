@@ -65,7 +65,7 @@ pub struct Mini {
     pub path: Option<PathMode>,
 }
 
-/// A file prompt's state on a computer (C-x C-f, C-x C-w, M-x make-directory).
+/// A file prompt's state on a computer (C-x C-f, C-x d, M-x make-directory).
 pub struct PathMode {
     pub reach: &'static dyn crate::gfile::FileReach,
     /// the default folder (absolute) a relative input is joined to
@@ -497,21 +497,35 @@ fn insert(b: &mut TextBuf, s: &str, max: usize) -> bool {
 
 // ---- drawing ----
 
+/// Where the minibuffer's line puts its input in `r`: the input's left end (left of the prompt's end when a long
+/// input is scrolled so that its caret stays on the line, as Emacs's minibuffer keeps point in sight) and the
+/// caret's x.
+pub fn mini_line_layout(r: Rect, m: &Mini) -> (i32, i32, i32) {
+    let px = ui_text_size();
+    let x = r.x + font_measure(FontFace::FixedBold, px, &m.prompt);
+    let t = m.input.text();
+    let caret = font_measure(FontFace::Fixed, px, &t[..m.input.caret()]);
+    let room = (r.x + r.w - ui_px(24.0) - x).max(0);
+    let left = x - (caret - room).max(0);
+    (x, left, left + caret)
+}
+
 /// The minibuffer's line (a paired keyboard's): the prompt in bold, then the input with its caret, in the fixed
-/// face, into `r` (cleared first).
+/// face, into `r` (cleared first). A long input is scrolled left past the prompt's end (mini_line_layout).
 pub fn mini_draw_line(c: &mut Canvas, r: Rect, m: &Mini) {
     canvas_fill(c, r, 255);
     let px = ui_text_size();
     let (asc, desc) = (font_ascent(FontFace::Fixed, px), font_descent(FontFace::Fixed, px));
     let base = r.y + (r.h - asc - desc) / 2 + asc;
     canvas_set_clip(c, r);
-    let x = r.x + font_draw(c, FontFace::FixedBold, px, r.x, base, &m.prompt, 0);
+    font_draw(c, FontFace::FixedBold, px, r.x, base, &m.prompt, 0);
+    let (x, left, cx) = mini_line_layout(r, m);
+    canvas_set_clip(c, Rect::new(x, r.y, (r.x + r.w - x).max(0), r.h));
     let t = m.input.text();
     // (a file prompt's text before a restart in the marker gray: file-name-shadow-mode)
     let shadow = m.path.as_ref().map_or(0, |p| p.shadow.min(t.len()));
-    let x2 = x + font_draw(c, FontFace::Fixed, px, x, base, &t[..shadow], 0x80);
+    let x2 = left + font_draw(c, FontFace::Fixed, px, left, base, &t[..shadow], 0x80);
     font_draw(c, FontFace::Fixed, px, x2, base, &t[shadow..], 0);
-    let cx = x + font_measure(FontFace::Fixed, px, &t[..m.input.caret()]);
     canvas_fill(c, Rect::new(cx, base - asc, ui_px(4.0).max(2), asc + desc), 0);
     canvas_reset_clip(c);
     if m.path.as_ref().is_some_and(|p| p.prompt_sel) && !m.shown.is_empty() {

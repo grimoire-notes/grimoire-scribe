@@ -2341,6 +2341,54 @@ mod tests {
         }
     }
 
+    /// The file prompt on a computer at the smallest size, upright and sideways: with a paired keyboard its rows
+    /// above the mode line and a long path's caret kept on the echo row (the input scrolled past the prompt); after a
+    /// tap, on the on-screen keyboard's card as every touch minibuffer is.
+    #[test]
+    fn the_file_prompt_fits_the_smallest_display_both_ways() {
+        for (w, h) in [(1404, 1872), (1872, 1404)] {
+            let (mut a, home) = front_computer(&format!("fit{w}"));
+            for k in 0..40 {
+                std::fs::write(format!("{home}/{}{k:02}.txt", "n".repeat(k * 5)), "x").unwrap();
+            }
+            a.w = w;
+            a.h = h;
+            assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+            draw_all(&mut a);
+            let screen = Rect::new(0, 0, w, h);
+            key(&mut a, 45, C);
+            key(&mut a, 33, C);
+            assert_eq!((probe(&mut a, "mini"), probe(&mut a, "mini.input"), probe(&mut a, "mini.touch")), ("Find file: ".into(), "~/".into(), "0".into()));
+            draw_all(&mut a);
+            let f = st(&mut a).frame;
+            let m = st(&mut a).mini_rect;
+            assert!(rect_contains_rect(screen, m) && m.y >= f.body.y && m.y + m.h <= f.mode.y + ui_px(8.0), "{w}x{h}: {m:?} {f:?}");
+            assert!(mini_rows_max(&mut a) >= 3, "{w}x{h}");
+            for typed in ["", &"d/".repeat(200)] {
+                typ(&mut a, typed);
+                draw_all(&mut a);
+                let (x, left, cx) = crate::grimacsmini::mini_line_layout(f.echo, &st(&mut a).mini);
+                assert!(x > f.echo.x && left <= x && cx >= x && cx + ui_px(4.0) <= f.echo.x + f.echo.w, "{w}x{h} {}: {x} {left} {cx} in {:?}", typed.len(), f.echo);
+                assert_eq!(left < x, !typed.is_empty(), "{w}x{h}: scrolled only when long");
+            }
+            assert_eq!(probe(&mut a, "mini.input").len(), 2 + 400);
+            key(&mut a, 34, C);
+            tap(&mut a, H_CHIP, 0);
+            let wk = st(&mut a).wk.clone().unwrap();
+            let k = wk.rows.iter().position(|r| r.key == "C-f").unwrap();
+            tap(&mut a, H_WK, k as i32);
+            assert_eq!((probe(&mut a, "mini"), probe(&mut a, "mini.touch")), ("Find file: ".into(), "1".into()), "{w}x{h}");
+            let f = st(&mut a).frame;
+            let m = st(&mut a).mini_rect;
+            let kb = kb_area(&mut a).unwrap();
+            assert!(!rect_is_empty(m) && m.y >= f.body.y && m.y + m.h <= f.mode.y + ui_px(8.0), "{w}x{h}: {m:?} {f:?}");
+            assert!(f.echo.y + f.echo.h <= kb.y && rect_contains_rect(screen, kb), "{w}x{h}: {f:?} {kb:?}");
+            key(&mut a, 34, C);
+            crate::light::test_files_reach(None);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
     /// C-x C-f visits a note; keys move and edit it; C-x C-s writes it ("Wrote %s"); the mode line's flag follows.
     #[test]
     fn a_note_visited_edited_and_written() {
