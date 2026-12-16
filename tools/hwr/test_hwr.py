@@ -498,6 +498,47 @@ class TestFlags(unittest.TestCase):
             self.assertEqual(export.trained_on(d, "a")[0], ["synthetic ink", "UNIPEN Train-R01/V07"])
             self.assertEqual(export.trained_on(d, "b")[0], ["synthetic ink", "UJI Pen Characters (v2)"])
             self.assertEqual(export.trained_on(d, "c")[0], ["synthetic ink", "UNIPEN Train-R01/V07"])
+            # A weight average names its parts' sources, and its parts' starts.
+            os.makedirs(os.path.join(d, "runs", "ab"))
+            with open(os.path.join(d, "runs", "ab", "args.json"), "w") as f:
+                json.dump(dict(mix={}, args=dict(mix="unipen_chars=1", chars_uji=0.0, init="a"),
+                               average=[dict(run="c", weight=1, step=1), dict(run="b", weight=1, step=1)]), f)
+            self.assertEqual(export.trained_on(d, "ab")[0],
+                             ["synthetic ink", "UJI Pen Characters (v2)", "UNIPEN Train-R01/V07"])
+
+
+class TestAverage(unittest.TestCase):
+    def test_average(self):
+        import tempfile
+        import torch
+        import average
+        import model as M
+        cfg = dict(n_features=4, conv=4, kernel=3, stride=3, hidden=4, layers=1, n_out=96, dropout=0.1)
+        with tempfile.TemporaryDirectory() as d:
+            states = []
+            for i, (run, c) in enumerate((("p", cfg), ("q", dict(cfg, dropout=0.3)), ("r", dict(cfg, hidden=8)))):
+                torch.manual_seed(i)
+                state = M.Recognizer(**c).state_dict()
+                states.append(state)
+                os.makedirs(os.path.join(d, "runs", run))
+                torch.save(dict(cfg=c, state=state, step=10 * (i + 1), row={"x": 1}, params=1),
+                           os.path.join(d, "runs", run, "best.pt"))
+                with open(os.path.join(d, "runs", run, "args.json"), "w") as f:
+                    json.dump(dict(mix={}, args=dict(mix="fonts=1"), run=run), f)
+            self.assertEqual(average.average(d, "pq", [("p", 1.0), ("q", 3.0)]), [10, 20])
+            ck = torch.load(os.path.join(d, "runs", "pq", "best.pt"), map_location="cpu")
+            for k, v in ck["state"].items():
+                self.assertTrue(torch.allclose(v, 0.25 * states[0][k] + 0.75 * states[1][k], atol=1e-6))
+            self.assertEqual((ck["cfg"], ck["step"], ck["row"]), (cfg, 20, {}))
+            with open(os.path.join(d, "runs", "pq", "args.json")) as f:
+                args = json.load(f)
+            self.assertEqual((args["run"], [p["run"] for p in args["average"]]), ("p", ["p", "q"]))
+            with self.assertRaises(SystemExit):            # the name exists
+                average.average(d, "pq", [("p", 1.0), ("q", 1.0)])
+            with self.assertRaises(SystemExit):            # another size
+                average.average(d, "pr", [("p", 1.0), ("r", 1.0)])
+            self.assertEqual(average.parse_part("r3-2a"), ("r3-2a", 1.0))
+            self.assertEqual(average.parse_part("r3-2b:0.5"), ("r3-2b", 0.5))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """The reading's language model (issue #404): a character n-gram model and a word list.
 
     lm.py --data DIR --out FILE [--order 5] [--keep 2,3,5,10] [--words 50] [--generated 400000]
-                                [--starts S]
+                                [--starts S] [--constants beta=0.5,oov=5]
     lm.py --data DIR --lm FILE --check          bits per symbol on the validation books
 
 decode.py reads with it: the model scores each next character, the word list marks a word it does
@@ -54,9 +54,11 @@ SCOWL_SPELLINGS = ("english", "american", "british", "canadian")
 
 # The reading's constants (README.md, "Reading"), written into the file's header; a reader takes
 # them from there. alpha, beta and oov were tuned on UNIPEN's validation writers' joined writing
-# read by the recommended network; beam and prune on the first runs' validation sets; those of
-# reading a unit as characters (decode.CHARS) on the same writers' characters written alone. The
-# first files carried alpha 0.7, beta 2.5 and oov 3, tuned on synthetic ink for the first runs.
+# read by r3c, round 2's recommended network; beam and prune on the first runs' validation sets;
+# those of reading a unit as characters (decode.CHARS) on the same writers' characters written
+# alone. The first files carried alpha 0.7, beta 2.5 and oov 3, tuned on synthetic ink for the
+# first runs. The file shipped beside a package carries the constants tuned for its network
+# (--constants).
 DECODE = dict(beam=64, alpha=0.3, beta=1.0, oov=6.0, prune=0.0001, **_decode.CHARS)
 
 # The chance that a unit of running text ends where a sentence begins inside it (units_of): always.
@@ -279,6 +281,18 @@ def words_in(s):
     return out
 
 
+def constants(text):
+    """DECODE with the `key=value,...` of `text` over it (`--constants`), each value of its key's
+    type in DECODE; an unknown key is refused."""
+    out = dict(DECODE)
+    for kv in filter(None, text.split(",")):
+        k, _, v = kv.partition("=")
+        if k not in DECODE:
+            raise SystemExit("%s is not one of the constants: %s" % (k, ", ".join(DECODE)))
+        out[k] = type(DECODE[k])(v)
+    return out
+
+
 def write(path, levels, words, sources, decode=None):
     order = len(levels)
     lex = "".join(w + "\n" for w in words).encode("ascii")
@@ -435,6 +449,9 @@ def main():
                     help="lower orders: Kneser-Ney's continuation counts, or occurrences")
     ap.add_argument("--starts", type=float, default=STARTS,
                     help="the chance that a unit of running text ends where a sentence begins (0: at any word)")
+    ap.add_argument("--constants", default="",
+                    help="key=value,... written into the header over DECODE: the reading's constants "
+                         "tuned for a network (alpha, beta, oov, ...)")
     ap.add_argument("--lm")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
@@ -448,7 +465,7 @@ def main():
     sources = "books:%s;starts:%g;generated:%d;counts:%s;keep:%s;scowl:%s" % (
         "+".join(f[:-4] for f in names), a.starts, a.generated, a.counts, a.keep,
         "%s/%d" % (SCOWL, a.words) if a.words else "none")
-    write(a.out, levels, words, sources)
+    write(a.out, levels, words, sources, constants(a.constants))
     m = LM(a.out)
     print("%s: %d bytes (n-grams by order %s; %d words in %d bytes), %d units, %d characters of text"
           % (a.out, os.path.getsize(a.out), m.head["counts"], len(m.words), int(m.head["words"]),

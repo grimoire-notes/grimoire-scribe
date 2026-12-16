@@ -112,6 +112,20 @@ class Constants(unittest.TestCase):
                               lm.DECODE["oov"]))
             self.assertEqual(decode.reader_for(os.path.join(tmp, "m.lm"), alpha=0.1).alpha, 0.1)
 
+    def test_constants_over_the_defaults(self):
+        self.assertEqual(lm.constants(""), lm.DECODE)
+        got = lm.constants("beta=0.5,oov=5,chars_frames=12")
+        self.assertEqual((got["beta"], got["oov"], got["chars_frames"], got["alpha"]),
+                         (0.5, 5.0, 12, lm.DECODE["alpha"]))
+        self.assertIsInstance(got["chars_frames"], int)
+        with self.assertRaises(SystemExit):
+            lm.constants("gamma=1")
+        with tempfile.TemporaryDirectory() as tmp:
+            m = model_of(["the rain fell", "the rain"], tmp, got)
+            self.assertEqual(m.decode, {k: float(v) for k, v in got.items()})
+            r = decode.reader_for(os.path.join(tmp, "m.lm"))
+            self.assertEqual((r.beta, r.oov), (0.5, 5.0))
+
     def test_the_decode_fixture_keeps_its_own_constants(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             decode.fixture(tmp)

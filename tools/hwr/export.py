@@ -146,10 +146,14 @@ def trained_on(data, run):
     """(sources, unknown): the sources a run and the runs it started from (--init) trained on, as
     SOURCE_NAMES names, and the first run on the way whose sources are not recorded, or None. A run
     folder without args.json (a1 and a2 came before train.py wrote one) records none; --init with a
-    .pt file is followed to the folder that holds it."""
+    .pt file is followed to the folder that holds it, and a weight average (average.py) to each of
+    its parts."""
     import data as D
-    found, seen, folder = set(), set(), os.path.join(data, "runs", run)
-    while folder and os.path.abspath(folder) not in seen:
+    found, seen, todo = set(), set(), [os.path.join(data, "runs", run)]
+    while todo:
+        folder = todo.pop(0)
+        if os.path.abspath(folder) in seen:
+            continue
         seen.add(os.path.abspath(folder))
         path = os.path.join(folder, "args.json")
         if not os.path.exists(path):
@@ -165,13 +169,13 @@ def trained_on(data, run):
         if "unipen_chars" in here:
             here.add("unipen")
         found |= here
+        todo += [os.path.join(data, "runs", part["run"]) for part in rec.get("average", ())]
         init = rec["args"].get("init")
         if not init and rec.get("resumed"):                 # a resume keeps the first command line
             words = rec.get("command", "").replace("--init=", "--init ").split()
             init = words[words.index("--init") + 1] if "--init" in words[:-1] else None
-        folder = None
         if init:
-            folder = os.path.dirname(init) if init.endswith(".pt") else os.path.join(data, "runs", init)
+            todo.append(os.path.dirname(init) if init.endswith(".pt") else os.path.join(data, "runs", init))
     return [name for key, name in SOURCE_NAMES if key in found], None
 
 
