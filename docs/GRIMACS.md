@@ -485,7 +485,8 @@ loaded by a unit test.
 **Opening it:** `C-c I`, `M-x find-user-init-file` (`crux-find-user-init-file`), `SPC f P`, and the start screen's
 fourth item, "Open private configuration". A missing init.el opens as the starter (grimacsinit.rs's `STARTER`),
 marked modified, with "A starter init file. C-c C-e applies it." On a reader, dread lists `/grimacs/` and RET on an
-`.el` file there visits it the same way. Grimacs never writes the file itself.
+`.el` file there visits it the same way. Only saves of its buffer write it (on a reader, the 2-second write, as for a
+note; on a computer, C-x C-s): Grimacs has no Customize, and M-x evil-mode and org-pretty write grimacs.ini.
 
 **When it applies:** at Grimacs's first open in a run (after grimacs.ini, then `after-init-hook` and
 `emacs-startup-hook`, then `initial-buffer-choice`); when Grimacs opens again and a file it read has a new stamp (no
@@ -1000,12 +1001,14 @@ The zip guard is 8,000,000 bytes (tests/package_check.sh); the wave keeps under 
 | after the review's fixes | 15,552,432 | 7,973,784 |
 | #525's head (12fed0bd) | 15,682,824 | 8,043,232 |
 | #544, files on a computer | 15,733,416 | 8,070,448 |
+| #548, the init file | 15,954,408 | 8,189,091 |
 
 The cuts, in DESIGN 8's order: the `*Help*` buffer (3,411 bytes of zip), `*Buffer List*` (932), the dailies
 beyond d, y, t and n (2,892), the agenda (5,897) and writing a `.md` node's aliases, tags and refs (2,935). The
 review's fixes added 3,102. The zip is 23,784 bytes over 7,950,000 and 26,216 under the guard: what comes next is
 the owner's call (docs/BACKLOG.md). Files on a computer (#544) add 50,592 bytes to the binary and 27,216 to the
-zip over #525's head; main's guards are now 18,000,000 and 9,000,000.
+zip over #525's head; main's guards are now 18,000,000 and 9,000,000. The init file (#548) adds 220,992 bytes to the
+binary and 118,643 to the zip over #544: 2,045,592 and 810,909 under main's guards.
 
 ### 7.3 On the Kindle
 
