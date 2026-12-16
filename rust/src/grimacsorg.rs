@@ -624,6 +624,8 @@ pub(crate) fn org_key(a: &mut App, ch: &str) -> bool {
     match ch {
         "TAB" => cycle(a),
         "<backtab>" => global_cycle(a),
+        // (on a timestamp the shifted arrows change it, before a heading's priority or keyword: grimacsagenda.rs)
+        "S-<up>" | "S-<down>" | "S-<left>" | "S-<right>" if crate::grimacsagenda::stamp_shift(a, ch) => true,
         "S-<up>" => priority(a, true),
         "S-<down>" => priority(a, false),
         "S-<left>" => todo_shift(a, true),

@@ -2057,6 +2057,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         Ask::NodeFind(md) => node_find_answer(a, &e, md),
         Ask::NodeInsert(s0, s1) => node_insert_answer(a, &e, s0, s1),
         Ask::Edit(q) => crate::grimacsedit::answer(a, q, &text),
+        Ask::Date(q) => crate::grimacsagenda::answer(a, q, &text),
         Ask::BookmarkSet => bookmark_set(a, text.trim()),
         Ask::BookmarkJump => {
             let bm = st(a).ini.bookmarks.iter().find(|b| b.2 == text).cloned();
@@ -2251,7 +2252,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
-    if crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) {
+    if crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
         return;
     }
     match c {
@@ -2383,6 +2384,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         // (grimacsorg.rs's, run above)
         Cmd::OrgCycle | Cmd::GlobalCycle | Cmd::ShowAll | Cmd::MetaUp | Cmd::MetaDown | Cmd::PromoteSubtree | Cmd::DemoteSubtree | Cmd::PriorityUp
         | Cmd::PriorityDown | Cmd::TodoPrev | Cmd::TodoNext | Cmd::UpdateCookies | Cmd::NarrowSubtree | Cmd::NarrowRegion | Cmd::Widen => {}
+        // (grimacsagenda.rs's, run above)
+        Cmd::Agenda | Cmd::AgendaWeek | Cmd::TodoList | Cmd::TimeStamp | Cmd::TimeStampInactive | Cmd::Schedule | Cmd::Deadline => {}
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),
@@ -2868,7 +2871,7 @@ fn recentf(a: &mut App) {
 }
 
 /// A recent entry or a bookmark visited: a note's path in Notes, or (on a computer) a file's path as shown.
-fn visit_entry(a: &mut App, v: &str, place: Place) -> bool {
+pub(crate) fn visit_entry(a: &mut App, v: &str, place: Place) -> bool {
     if roam_rel_ok(v, true) {
         return visit(a, v, place);
     }

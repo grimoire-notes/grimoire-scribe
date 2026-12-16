@@ -3335,7 +3335,7 @@ mod tests {
 
     #[test]
     fn reserved_keys_prefixes_and_the_insert_rule() {
-        let (c, w) = ld("(keymap-global-set \"C-g\" #'undo)\n(global-unset-key (kbd \"ESC\"))\n(keymap-global-set \"M-x\" #'find-file)\n(keymap-global-set \"C-x\" #'find-file)\n(keymap-global-set \"C-c n\" #'find-file)\n(evil-define-key 'normal 'global (kbd \"SPC\") #'find-file)\n(keymap-global-set \"C-x C-f x\" #'undo)\n(keymap-global-set \"C-c C-g\" #'undo)\n(define-key evil-insert-state-map \"jk\" #'evil-normal-state)\n(define-key evil-insert-state-map (kbd \"C-c a\") #'undo)\n(keymap-global-set \"C-c a b\" #'undo)\n(keymap-global-set \"C-c a\" #'undo)\n(keymap-global-set \"C-c 1 2 3 4 5 6 7\" #'undo)\n(keymap-global-set \"C-c <mouse-1>\" #'undo)\n(keymap-global-set \"C-M-x\" #'undo)");
+        let (c, w) = ld("(keymap-global-set \"C-g\" #'undo)\n(global-unset-key (kbd \"ESC\"))\n(keymap-global-set \"M-x\" #'find-file)\n(keymap-global-set \"C-x\" #'find-file)\n(keymap-global-set \"C-c n\" #'find-file)\n(evil-define-key 'normal 'global (kbd \"SPC\") #'find-file)\n(keymap-global-set \"C-x C-f x\" #'undo)\n(keymap-global-set \"C-c C-g\" #'undo)\n(define-key evil-insert-state-map \"jk\" #'evil-normal-state)\n(define-key evil-insert-state-map (kbd \"C-c a\") #'undo)\n(keymap-global-set \"C-c z b\" #'undo)\n(keymap-global-set \"C-c z\" #'undo)\n(keymap-global-set \"C-c 1 2 3 4 5 6 7\" #'undo)\n(keymap-global-set \"C-c <mouse-1>\" #'undo)\n(keymap-global-set \"C-M-x\" #'undo)");
         assert_eq!(
             w,
             vec![
@@ -3348,7 +3348,7 @@ mod tests {
                 "E7: C-x C-f x can't be bound",
                 "E8: C-c C-g can't be bound",
                 "9: j k: keys in insert state start with C-, M- or a named key",
-                "E12: C-c a has keys under it: bind a key under it instead",
+                "E12: C-c z has keys under it: bind a key under it instead",
                 "E13: Not a key: C-c 1 2 3 4 5 6 7",
                 "E14: Not a key: <mouse-1>",
                 "15: Grimacs can't read C-M-x (no C-M- chords, F11 or F12): skipped",
@@ -3356,7 +3356,7 @@ mod tests {
         );
         assert_eq!(lookup(&c, Ctx { state: State::Insert, mode: Mode::Org }, "C-c a").0, Found::Cmd(Cmd::Undo));
         assert_eq!(lookup(&c, EMACS_ORG, "C-g").0, Found::Cmd(Cmd::Quit));
-        assert_eq!(lookup(&c, EMACS_ORG, "C-c a b").0, Found::Cmd(Cmd::Undo));
+        assert_eq!(lookup(&c, EMACS_ORG, "C-c z b").0, Found::Cmd(Cmd::Undo));
     }
 
     #[test]
@@ -3403,13 +3403,13 @@ mod tests {
 
     #[test]
     fn which_key_labels_and_describe_key_with_lines() {
-        let (c, w) = ld("(which-key-add-key-based-replacements \"C-c n\" \"notes\")\n(which-key-add-keymap-based-replacements org-mode-map \"C-c t\" \"todo\")\n(keymap-set org-mode-map \"C-c t\" #'org-todo)\n(keymap-global-set \"C-c a b\" #'undo)\n(which-key-add-key-based-replacements \"C-c a\" \"+apps\")");
+        let (c, w) = ld("(which-key-add-key-based-replacements \"C-c n\" \"notes\")\n(which-key-add-keymap-based-replacements org-mode-map \"C-c t\" \"todo\")\n(keymap-set org-mode-map \"C-c t\" #'org-todo)\n(keymap-global-set \"C-c z b\" #'undo)\n(which-key-add-key-based-replacements \"C-c z\" \"+apps\")");
         assert!(w.is_empty(), "{w:?}");
         let rows = which_key_rows(&c, EMACS_ORG, "C-c");
         let desc = |k: &str| rows.iter().find(|r| r.key == k).map(|r| (r.desc.clone(), r.group));
         assert_eq!(desc("n"), Some(("+notes".into(), true)));
         assert_eq!(desc("t"), Some(("todo".into(), false)));
-        assert_eq!(desc("a"), Some(("+apps".into(), true)));
+        assert_eq!(desc("z"), Some(("+apps".into(), true)));
         assert_eq!(desc("d"), Some(("dashboard-open".into(), false)));
         let md = which_key_rows(&c, EMACS_MD, "C-c");
         assert_eq!(md.iter().find(|r| r.key == "n").map(|r| r.desc.as_str()), Some("+notes"));
@@ -3549,18 +3549,19 @@ mod tests {
     /// the local leader are notes (emacs-F4, emacs-F5).
     #[test]
     fn names_grimacs_lacks_are_notes_and_say_what_it_takes() {
-        let (c, w) = ld("(use-package org-roam :bind ((\"C-c n g\" . org-roam-graph)))\n(add-hook 'before-save-hook #'delete-trailing-whitespace)\n(global-set-key (kbd \"C-c a\") 'org-agenda)\n(keymap-global-set \"C-c f\" #'org-roam-node-fnd)\n(global-set-key (kbd \"C-c b\") 'org-agenda)");
+        let (c, w) = ld("(use-package org-roam :bind ((\"C-c n g\" . org-roam-graph)))\n(add-hook 'before-save-hook #'delete-trailing-whitespace)\n(global-set-key (kbd \"C-c a\") 'org-clock-in)\n(keymap-global-set \"C-c f\" #'org-roam-node-fnd)\n(global-set-key (kbd \"C-c b\") 'org-clock-in)");
         assert_eq!(
             w,
             vec![
                 "1: Not in Grimacs: org-roam-graph",
                 "2: Not in Grimacs: delete-trailing-whitespace",
-                "3: Not in Grimacs: org-agenda",
+                "3: Not in Grimacs: org-clock-in",
                 "E4: Not a command: org-roam-node-fnd. Did you mean org-roam-node-find?",
             ]
         );
         assert_eq!(c.errors(), 1);
-        assert_eq!(lookup(&c, EMACS_ORG, "C-c a").0, Found::Undefined);
+        // (a binding skipped leaves the key's own: org-agenda)
+        assert_eq!(lookup(&c, EMACS_ORG, "C-c a").0, Found::Cmd(Cmd::Agenda));
         let (c, w) = ld("(setq my-inbox \"~/inbox.org\")\n(keymap-global-set \"C-c o\" (lambda () (interactive) (find-file my-inbox)))\n(setq my-list '(1 2))");
         assert_eq!(w, vec!["1: Not in Grimacs: my-inbox", "3: Not in Grimacs: my-list"]);
         assert_eq!(var_value(&c, "my-inbox"), Some(Val::Str("~/inbox.org".into())));

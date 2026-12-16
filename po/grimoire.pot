@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-16 16:35-0600\n"
+"POT-Creation-Date: 2026-12-16 16:48-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3356,6 +3356,37 @@ msgstr ""
 msgid "Grimoire %s"
 msgstr ""
 
+#. TRANSLATORS: Grimacs's prompt for a date (org-read-date's words): %s the date taken when nothing is typed
+#. (YYYY-MM-DD). About 600 px at 44 px.
+#: rust/src/grimacsagenda.rs
+#, c-format
+msgid "Date+time [%s]: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for a subtree command above the first heading. About
+#. 700 px at 44 px.
+#: rust/src/grimacsagenda.rs rust/src/grimacsorg.rs
+msgid "Before first headline"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a date typed cannot be read: %s what was typed. About 700 px at 44 px.
+#: rust/src/grimacsagenda.rs
+#, c-format
+msgid "Not a date: %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
+#. TRANSLATORS: (also) Grimacs's echo area after C-g.
+#: rust/src/grimacsagenda.rs rust/src/grimacscmd.rs rust/src/grimacsedit.rs
+msgid "Quit"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c a (org-agenda's dispatcher): `a` and `t` are keys (keep
+#. them). About 900 px at 44 px.
+#: rust/src/grimacsagenda.rs
+msgid "Agenda: a for the week, t for the TODO list"
+msgstr ""
+
 #. TRANSLATORS: Grimacs's echo area when a note with no edits was changed by another program and is
 #. read again. One line of about 1000 px at 44 px.
 #: rust/src/grimacscmd.rs
@@ -3695,12 +3726,6 @@ msgstr ""
 #. about 700 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "Org-pretty mode disabled"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
-#. TRANSLATORS: (also) Grimacs's echo area after C-g.
-#: rust/src/grimacscmd.rs rust/src/grimacsedit.rs
-msgid "Quit"
 msgstr ""
 
 #. TRANSLATORS: (also) when a search finds nothing.
@@ -4479,12 +4504,6 @@ msgstr ""
 #. 44 px.
 #: rust/src/grimacsorg.rs
 msgid "Cannot move past superior level or buffer limit"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's echo area (Org's own words) for a subtree command above the first heading. About
-#. 700 px at 44 px.
-#: rust/src/grimacsorg.rs
-msgid "Before first headline"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area (Org's own words) for M-S-Left on a top heading. About 700 px at 44 px.

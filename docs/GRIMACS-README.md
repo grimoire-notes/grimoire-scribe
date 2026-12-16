@@ -130,6 +130,24 @@ headings under it are done. A cookie in a list item counts the boxes of the item
 `M-x org-pretty` turns the drawn symbols (flowers for headings, hidden markup) off and on. `M-x evil-mode` turns on
 vim's keys.
 
+## Dates and the agenda
+
+| Keys | What they do |
+|---|---|
+| C-c . | put in a date (`<2026-12-16 Wed>`); on one, change it |
+| C-c ! | the same, a date the agenda leaves out (`[2026-12-16 Wed]`) |
+| C-c C-s, C-c C-d | schedule the heading, give it a deadline (a line under it) |
+| S-Up, S-Down on a date | the year, month, day, hour or minutes under the caret later or earlier |
+| S-Right, S-Left on a date | a day later or earlier |
+| C-c a a | the agenda: this week's scheduled headings, deadlines and dates |
+| C-c a t | every TODO that is not done, in every note |
+
+When a date is asked: RET alone is today (or the date it had); `2026-12-24`, `12-24` or `24`; `+3` days on, `-2`,
+`+2w`, `+1m`; a weekday's name (`fri`); a time (`14:30`) with any of them.
+
+In the agenda: RET goes to the heading, `n` and `p` move, `f` and `b` a week on and back, `.` this week, `g` again,
+`q` closes it. Today also shows what was scheduled before and is not done, and the deadlines of the next 14 days.
+
 ## The init file
 
 Grimacs reads an init file as Emacs does: `C-c I` opens it (on a computer `~/.grimacs.d/init.el`). It is read as

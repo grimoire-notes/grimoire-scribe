@@ -14,11 +14,14 @@ keyup 46 1
 expect grimacs.prefix is C-c
 wait 1200
 expect grimacs.whichkey is C-c
-expect grimacs.whichkey.row.1 is # → org-update-statistics-cook…
-expect grimacs.whichkey.row.2 is & → org-mark-ring-goto
-expect grimacs.whichkey.row.3 is d → dashboard-open
-expect grimacs.whichkey.row.4 is I → find-user-init-file
-expect grimacs.whichkey.row.5 is n → +roam
+expect grimacs.whichkey.row.1 is ! → org-time-stamp-inactive
+expect grimacs.whichkey.row.2 is # → org-update-statistics-cook…
+expect grimacs.whichkey.row.3 is & → org-mark-ring-goto
+expect grimacs.whichkey.row.4 is . → org-time-stamp
+expect grimacs.whichkey.row.5 is a → org-agenda
+expect grimacs.whichkey.row.6 is d → dashboard-open
+expect grimacs.whichkey.row.7 is I → find-user-init-file
+expect grimacs.whichkey.row.8 is n → +roam
 key 34 1
 keyup 34 1
 wait 200
@@ -43,7 +46,7 @@ wait 200
 tap grimacs chip.C-c
 wait 200
 expect grimacs.whichkey is C-c
-tap grimacs wk.5
+tap grimacs wk.8
 wait 200
 expect grimacs.whichkey is C-c n
 tap grimacs wk.3
