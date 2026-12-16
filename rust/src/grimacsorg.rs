@@ -121,6 +121,68 @@ impl Outline {
     }
 }
 
+/// The subtree at or above `at` in `t`: its bytes (its heading's line start to its last line's end, with the line
+/// break after it when there is one) and its level. None above the first heading.
+pub(crate) fn subtree_at(t: &str, d: Dialect, at: usize) -> Option<(usize, usize, usize)> {
+    let o = Outline::of(t, d);
+    let i = o.head_above(o.line_at(at))?;
+    let (s, e) = o.span(i, o.end_of(i))?;
+    Some((s, if e < t.len() { e + 1 } else { e }, o.lev[i]))
+}
+
+/// A heading as the refile and archive commands see it: where its line starts, its level, its subtree's end (as
+/// subtree_at), its title (no stars, TODO keyword, priority or tags) and its outline path (the titles from the top,
+/// `/` between).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Head {
+    pub at: usize,
+    pub level: usize,
+    pub end: usize,
+    pub title: String,
+    pub path: String,
+}
+
+/// A heading line's title: the stars, a TODO keyword (`kw`: it has one), a priority cookie and the tags left out.
+pub(crate) fn title_of(line: &str, kw: bool) -> String {
+    let mut r = line.trim_start_matches(['*', '#']).trim();
+    if kw {
+        r = r.split_once(' ').map_or("", |x| x.1).trim_start();
+    }
+    if r.starts_with("[#") && r.as_bytes().get(3) == Some(&b']') {
+        r = r[4..].trim_start();
+    }
+    if let Some((head, last)) = r.rsplit_once([' ', '\t']) {
+        if last.len() > 1 && last.starts_with(':') && last.ends_with(':') && !last.contains(' ') {
+            r = head.trim_end();
+        }
+    }
+    r.to_string()
+}
+
+/// Every heading of `t`, in order.
+pub(crate) fn headings(t: &str, d: Dialect) -> Vec<Head> {
+    let o = Outline::of(t, d);
+    let kw: std::collections::HashMap<usize, Option<bool>> = if d == Dialect::Org { crate::roamfile::heads_todo(t).into_iter().collect() } else { Default::default() };
+    let mut out: Vec<Head> = Vec::new();
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    for i in 0..o.last {
+        let l = o.lev[i];
+        if l == 0 {
+            continue;
+        }
+        let (s, e) = o.ls[i];
+        let title = title_of(&t[s..e], kw.get(&s).is_some_and(|k| k.is_some()));
+        while stack.last().is_some_and(|x| x.0 >= l) {
+            stack.pop();
+        }
+        stack.push((l, title.clone()));
+        let path = stack.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join("/");
+        let (_, se) = o.span(i, o.end_of(i)).unwrap_or((s, e));
+        out.push(Head { at: s, level: l, end: if se < t.len() { se + 1 } else { se }, title, path });
+    }
+    out
+}
+
 /// The buffer in front: its text, dialect and caret.
 fn here(a: &mut App) -> (String, Dialect, usize) {
     let d = &cur(a).doc;

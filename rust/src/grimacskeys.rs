@@ -156,6 +156,12 @@ pub enum Cmd {
     CtrlCMinus,
     ShiftMetaUp,
     ShiftMetaDown,
+    // (grimacsrefile.rs, #555)
+    Refile,
+    RefileCopy,
+    ArchiveSubtree,
+    ArchiveTag,
+    ArchiveSibling,
 }
 
 /// Every key sequence Grimacs binds (DESIGN 1.13, 1.11's dailies), keys as Emacs writes them, space-separated.
@@ -223,6 +229,12 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("C-c -", Cmd::CtrlCMinus),
     ("M-S-<up>", Cmd::ShiftMetaUp),
     ("M-S-<down>", Cmd::ShiftMetaDown),
+    ("C-c C-w", Cmd::Refile),
+    ("C-c M-w", Cmd::RefileCopy),
+    ("C-c $", Cmd::ArchiveSubtree),
+    ("C-c C-x C-s", Cmd::ArchiveSubtree),
+    ("C-c C-x a", Cmd::ArchiveTag),
+    ("C-c C-x A", Cmd::ArchiveSibling),
     ("C-x p p", Cmd::Project),
     ("C-x 1", Cmd::OneWindow),
     ("C-x 2", Cmd::OneWindow),
@@ -397,6 +409,9 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("open-rectangle", Cmd::OpenRectangle),
     ("org-agenda", Cmd::Agenda),
     ("org-agenda-list", Cmd::AgendaWeek),
+    ("org-archive-subtree", Cmd::ArchiveSubtree),
+    ("org-archive-subtree-default", Cmd::ArchiveSubtree),
+    ("org-archive-to-archive-sibling", Cmd::ArchiveSibling),
     ("org-capture-kill", Cmd::CaptureKill),
     ("org-ctrl-c-ctrl-c", Cmd::CtrlCCtrlC),
     ("org-ctrl-c-minus", Cmd::CtrlCMinus),
@@ -420,6 +435,8 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("org-priority-down", Cmd::PriorityDown),
     ("org-priority-up", Cmd::PriorityUp),
     ("org-promote-subtree", Cmd::PromoteSubtree),
+    ("org-refile", Cmd::Refile),
+    ("org-refile-copy", Cmd::RefileCopy),
     ("org-roam-alias-add", Cmd::AliasAdd),
     ("org-roam-alias-remove", Cmd::AliasRemove),
     ("org-roam-buffer-toggle", Cmd::RoamBuffer),
@@ -448,6 +465,7 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("org-time-stamp-inactive", Cmd::TimeStampInactive),
     ("org-todo", Cmd::Todo),
     ("org-todo-list", Cmd::TodoList),
+    ("org-toggle-archive-tag", Cmd::ArchiveTag),
     ("org-update-statistics-cookies", Cmd::UpdateCookies),
     ("other-window", Cmd::OneWindow),
     ("outline-show-all", Cmd::ShowAll),
@@ -490,6 +508,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("C-c n d", "+dailies"),
     ("C-x r", "+registers"),
     ("C-x n", "+narrow"),
+    ("C-c C-x", "+org"),
     ("C-x p", "+project"),
     ("C-h", "+help"),
     ("SPC f", "+file"),
@@ -734,6 +753,12 @@ mod tests {
             ("C-c -", "org-ctrl-c-minus"),
             ("M-S-<up>", "org-shiftmetaup"),
             ("M-S-<down>", "org-shiftmetadown"),
+            ("C-c C-w", "org-refile"),
+            ("C-c M-w", "org-refile-copy"),
+            ("C-c $", "org-archive-subtree"),
+            ("C-c C-x C-s", "org-archive-subtree"),
+            ("C-c C-x a", "org-toggle-archive-tag"),
+            ("C-c C-x A", "org-archive-to-archive-sibling"),
             ("C-x p p", "project-switch-project"),
             ("C-h k", "describe-key"),
             ("C-h e", "view-echo-area-messages"),
@@ -791,7 +816,7 @@ mod tests {
         for p in ["C-x", "C-c", "C-c n", "C-c n d", "C-x r", "C-x p", "C-h"] {
             assert_eq!(lookup(p), Lookup::Prefix, "{p}");
         }
-        for u in ["C-q", "C-x C-q", "C-c n z", "a", "C-c C-x"] {
+        for u in ["C-q", "C-x C-q", "C-c n z", "a", "C-c C-z"] {
             assert_eq!(lookup(u), Lookup::Undefined, "{u}");
         }
         // the M-x-only commands of DESIGN 1.13 are in M-x's table
