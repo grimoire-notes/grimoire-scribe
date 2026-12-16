@@ -500,7 +500,10 @@ defaults; on `C-c C-e` in another Emacs-Lisp buffer, `C-x C-e` (eval-last-sexp) 
 "Eval: "), on top. The echo says `Loaded %s`, or `=> VALUE` for one form; a form that is none of the init file's
 keeps "Grimacs has no Lisp. Try the pen." `C-x C-s` in the init folder says `Wrote %s (C-c C-e applies it)`.
 
-**Errors:** a top-level form is applied whole or skipped whole. `*Warnings*` (Special mode) lists `Errors in %s` then
+**Errors:** a top-level form is applied whole or skipped whole, and so is each form of a block (`progn`, `when`,
+`with-eval-after-load`, a use-package's `:init` and `:config`, each `:bind` pair and `:custom` entry), so a mistake
+never takes the block's other forms with it. A command Grimacs does not have is a note; a near misspelling is an
+error that names the command meant. `*Warnings*` (Special mode) lists `Errors in %s` then
 `Not in Grimacs (skipped)`, a line each, `FILE:LINE: text`; RET visits the line, `g` reads the files again, `n` and
 `p` move, `q` leaves; at most 200 lines, then how many more. At a start the echo says `%s has errors (C-x b
 *Warnings*)` only when there are errors. A file that cannot be read (over 256 KiB, not UTF-8, a link on a reader) is
