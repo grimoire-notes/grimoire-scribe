@@ -140,7 +140,8 @@ pub mod grimacspath; // Grimacs's file prompt on a computer: the input's parts, 
 pub mod grimacsdash; // Grimacs's start screen and its icon (Rust only, Grimacs)
 pub mod grimacscmd; // Grimacs's commands: files, buffers, nodes, capture, dailies (Rust only, Grimacs)
 pub mod grimacsagenda; // Grimacs's dates and agenda: timestamps, schedule, deadline, the week and the TODO list
-pub mod grimacsorg; // Grimacs's Org structure: folding, subtree moves and levels, priorities, cookies, narrowing
+pub mod grimacsorg;
+pub mod grimacstable; // Grimacs's Org tables: align, cells, rows and columns // Grimacs's Org structure: folding, subtree moves and levels, priorities, cookies, narrowing
 pub mod grimacsedit; // Grimacs's editing commands: query-replace, fill, transpose, case, occur, macros, registers, rectangles
 pub mod grimacsevil; // Grimacs's evil mode: vim's keys on a toggle (Rust only, Grimacs)
 pub mod grimacsread; // Grimacs's init file read as data: the reader, pure (Rust only, Grimacs)

@@ -27,7 +27,7 @@ key 46 1
 keyup 46 1
 wait 1300
 expect grimacs.whichkey is C-c
-expect grimacs.whichkey.row.8 is n → +notes
+expect grimacs.whichkey.row.9 is n → +notes
 key 34 1
 keyup 34 1
 wait 200

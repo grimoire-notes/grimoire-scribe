@@ -304,12 +304,13 @@ fn cannot(a: &mut App) {
 /// M-Up and M-Down (org-metaup, org-metadown; markdown-move-up, markdown-move-down): a heading's subtree moved past
 /// the subtree of the same level before or after it; elsewhere the line moved past the line before or after it. The
 /// caret and the folds go with their lines; one undo step.
-pub(crate) fn move_block(a: &mut App, up: bool) {
+/// With `line_only` (M-S-Up, M-S-Down outside a table: org-drag-line-backward, -forward) the line, on a heading too.
+pub(crate) fn move_block(a: &mut App, up: bool, line_only: bool) {
     let (t, d, at) = here(a);
     let o = Outline::of(&t, d);
     let i = o.line_at(at);
     // (two blocks of lines swapped: p..q and q..r)
-    let (p, q, r) = if o.lev[i] > 0 && i < o.last {
+    let (p, q, r) = if o.lev[i] > 0 && i < o.last && !line_only {
         let l = o.lev[i];
         let j = o.end_of(i);
         if up {
@@ -590,8 +591,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) -> bool {
             global_cycle(a);
         }
         Cmd::ShowAll => show_all(a),
-        Cmd::MetaUp => move_block(a, true),
-        Cmd::MetaDown => move_block(a, false),
+        Cmd::MetaUp => move_block(a, true, false),
+        Cmd::MetaDown => move_block(a, false, false),
         Cmd::PromoteSubtree => subtree_level(a, true),
         Cmd::DemoteSubtree => subtree_level(a, false),
         Cmd::PriorityUp => {
@@ -620,6 +621,10 @@ pub(crate) fn run(a: &mut App, c: Cmd) -> bool {
 pub(crate) fn org_key(a: &mut App, ch: &str) -> bool {
     if cur(a).doc.dialect == Dialect::Fixed || cur(a).kind == Kind::Dashboard {
         return false;
+    }
+    // (on a table's line TAB, S-TAB and RET go between its cells: grimacstable.rs)
+    if crate::grimacstable::table_key(a, ch) {
+        return true;
     }
     match ch {
         "TAB" => cycle(a),

@@ -258,6 +258,8 @@ pub(crate) enum Ask {
     Edit(crate::grimacsedit::EditAsk),
     /// a date for a timestamp, SCHEDULED or DEADLINE (grimacsagenda.rs)
     Date(crate::grimacsagenda::DateAsk),
+    /// C-c |'s table size (grimacstable.rs)
+    Table,
     /// C-h v (describe-variable)
     DescribeVar,
 }
@@ -2272,7 +2274,8 @@ mod tests {
         grimacs_key_up(a, &ev);
     }
 
-    /// Text typed (lower case letters, digits, '.', '_', '-', '/', '*', ':', '+' and spaces; upper case with Shift).
+    /// Text typed (lower case letters, digits, '.', '_', '-', '/', '*', ':', '+', '|' and spaces; upper case with
+    /// Shift).
     fn typ(a: &mut App, text: &str) {
         const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
         for c in text.chars() {
@@ -2288,6 +2291,7 @@ mod tests {
                 '*' => (9, KEYMOD_SHIFT),
                 ':' => (39, KEYMOD_SHIFT),
                 '+' => (13, KEYMOD_SHIFT),
+                '|' => (43, KEYMOD_SHIFT),
                 ' ' => (57, 0),
                 _ => panic!("{c}"),
             };
@@ -2611,8 +2615,8 @@ mod tests {
         assert_eq!(probe(&mut a, "whichkey"), "");
         grimacs_tick(&mut a, at.wrapping_add(WK_DELAY_MS + 50));
         assert_eq!(probe(&mut a, "whichkey"), "C-c");
-        assert_eq!(probe(&mut a, "whichkey.row.5"), "a → org-agenda");
-        assert_eq!(probe(&mut a, "whichkey.row.8"), "n → +roam");
+        assert_eq!(probe(&mut a, "whichkey.row.6"), "a → org-agenda");
+        assert_eq!(probe(&mut a, "whichkey.row.9"), "n → +roam");
         key(&mut a, 34, C);
         assert_eq!((probe(&mut a, "whichkey"), probe(&mut a, "prefix")), (String::new(), String::new()));
         key(&mut a, 16, C);
@@ -3540,6 +3544,59 @@ mod tests {
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "echo"), "Searched 1 buffer; no matches for ‘zz’");
         assert_eq!(probe(&mut a, "buffer"), "o.org");
+    }
+
+    /// #555: a table typed with TAB between its cells (a new row past the last), aligned by C-c C-c (numbers to the
+    /// right), a rule by C-c -, a column moved by M-Right, S-TAB back to the first cell; C-c | makes one.
+    #[test]
+    fn tables_typed_aligned_and_changed() {
+        let (mut a, _r) = front("table", &[("t.org", "\n\nend\n")]);
+        find_file(&mut a, "t.org");
+        typ(&mut a, "|Name|Qty");
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "text"), "| Name | Qty |\\n|      |     |\\n\\nend\\n");
+        typ(&mut a, "apple");
+        key(&mut a, 15, 0);
+        typ(&mut a, "3");
+        key(&mut a, 15, 0);
+        typ(&mut a, "kiwi");
+        key(&mut a, 15, 0);
+        typ(&mut a, "12");
+        key(&mut a, 46, C);
+        key(&mut a, 46, C);
+        assert_eq!(probe(&mut a, "text"), "| Name  | Qty |\\n| apple |   3 |\\n| kiwi  |  12 |\\n\\nend\\n");
+        key(&mut a, 25, C);
+        key(&mut a, 25, C);
+        key(&mut a, 30, C);
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        key(&mut a, 106, M);
+        assert_eq!(probe(&mut a, "text"), "| Qty | Name  |\\n|-----+-------|\\n|   3 | apple |\\n|  12 | kiwi  |\\n\\nend\\n");
+        key(&mut a, 15, S);
+        assert_eq!(probe(&mut a, "caret"), "2");
+        key(&mut a, 15, S);
+        assert_eq!(probe(&mut a, "echo"), "Cannot move to previous table field");
+        // (RET goes down a row in the same column; past a rule a new row comes first)
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.1"), "|     |       |");
+        key(&mut a, 103, M | S);
+        assert_eq!(probe(&mut a, "text"), "| Qty | Name  |\\n|-----+-------|\\n|   3 | apple |\\n|  12 | kiwi  |\\n\\nend\\n");
+        // (C-c | on the empty last line: a 3x2 table)
+        key(&mut a, 52, M | S);
+        key(&mut a, 46, C);
+        key(&mut a, 43, S);
+        assert_eq!(probe(&mut a, "mini"), "Table size Columns x Rows [e.g. 5x2]: ");
+        typ(&mut a, "3x2");
+        key(&mut a, RET, 0);
+        assert!(probe(&mut a, "text").ends_with("end\\n|   |   |   |\\n|---+---+---|\\n|   |   |   |"), "{}", probe(&mut a, "text"));
+        // (C-c - off a table: the line a list item, and back)
+        key(&mut a, 25, C);
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        assert_eq!(probe(&mut a, "line.5"), "- end");
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        assert_eq!(probe(&mut a, "line.5"), "end");
     }
 
     /// #554: C-c C-s and C-c C-d put the heading's planning line in (one line for both), again on it change the date

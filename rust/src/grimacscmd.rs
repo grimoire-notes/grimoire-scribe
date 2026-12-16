@@ -2058,6 +2058,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         Ask::NodeInsert(s0, s1) => node_insert_answer(a, &e, s0, s1),
         Ask::Edit(q) => crate::grimacsedit::answer(a, q, &text),
         Ask::Date(q) => crate::grimacsagenda::answer(a, q, &text),
+        Ask::Table => crate::grimacstable::answer(a, &text),
         Ask::BookmarkSet => bookmark_set(a, text.trim()),
         Ask::BookmarkJump => {
             let bm = st(a).ini.bookmarks.iter().find(|b| b.2 == text).cloned();
@@ -2252,7 +2253,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
-    if crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
+    if crate::grimacstable::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
         return;
     }
     match c {
@@ -2386,6 +2387,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         | Cmd::PriorityDown | Cmd::TodoPrev | Cmd::TodoNext | Cmd::UpdateCookies | Cmd::NarrowSubtree | Cmd::NarrowRegion | Cmd::Widen => {}
         // (grimacsagenda.rs's, run above)
         Cmd::Agenda | Cmd::AgendaWeek | Cmd::TodoList | Cmd::TimeStamp | Cmd::TimeStampInactive | Cmd::Schedule | Cmd::Deadline => {}
+        // (grimacstable.rs's, run above)
+        Cmd::TableCreate | Cmd::TableAlign | Cmd::CtrlCMinus | Cmd::ShiftMetaUp | Cmd::ShiftMetaDown => {}
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),
