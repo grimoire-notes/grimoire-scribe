@@ -472,6 +472,8 @@ pub struct Vars {
     pub initial: Initial,
     pub inhibit_startup: bool,
     pub recentf_max: usize,
+    /// fill-paragraph's line length (fill-column, 70 by default)
+    pub fill_column: usize,
     pub short_answers: bool,
     pub command_mod: CmdMod,
     /// grimacs-file-reach 'notes
@@ -499,6 +501,7 @@ impl Default for Vars {
             initial: Initial::Dashboard,
             inhibit_startup: false,
             recentf_max: 20,
+            fill_column: 70,
             short_answers: false,
             command_mod: CmdMod::Super,
             notes_only: false,
@@ -1398,6 +1401,14 @@ impl<'e> Ld<'e> {
                     return Err(warn(line, cformat!(tr("%s wants a number."), name)));
                 }
                 self.vars.recentf_max = n as usize;
+                Ok(())
+            }
+            "fill-column" => {
+                let n = num(self, 1.0, 1000.0)?;
+                if n.fract() != 0.0 {
+                    return Err(warn(line, cformat!(tr("%s wants a number."), name)));
+                }
+                self.vars.fill_column = n as usize;
                 Ok(())
             }
             "use-short-answers" => {
@@ -2552,10 +2563,15 @@ fn mode_by_major(name: &str) -> Option<Mode> {
     })
 }
 
+/// fill-paragraph's line length: the init file's fill-column.
+pub fn fill_column(cfg: &Config) -> usize {
+    cfg.vars.fill_column
+}
+
 /// The variables of design 4.6.A (and the quiet ones): defvar leaves them, boundp is t for them.
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
-    "default-directory", "evil-mode", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
+    "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
     "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
@@ -2606,6 +2622,7 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         },
         "inhibit-startup-screen" | "inhibit-startup-message" | "inhibit-splash-screen" => b(v.inhibit_startup),
         "recentf-max-saved-items" => Val::Int(v.recentf_max as i64),
+        "fill-column" => Val::Int(v.fill_column as i64),
         "use-short-answers" => b(v.short_answers),
         "mac-command-modifier" | "ns-command-modifier" => Val::Sym(
             match v.command_mod {

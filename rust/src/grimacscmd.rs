@@ -2056,6 +2056,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         }
         Ask::NodeFind(md) => node_find_answer(a, &e, md),
         Ask::NodeInsert(s0, s1) => node_insert_answer(a, &e, s0, s1),
+        Ask::Edit(q) => crate::grimacsedit::answer(a, q, &text),
         Ask::BookmarkSet => bookmark_set(a, text.trim()),
         Ask::BookmarkJump => {
             let bm = st(a).ini.bookmarks.iter().find(|b| b.2 == text).cloned();
@@ -2250,6 +2251,9 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
+    if crate::grimacsedit::run(a, c) {
+        return;
+    }
     match c {
         Cmd::Quit => quit(a),
         Cmd::Mx => {
@@ -2371,6 +2375,11 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::TextScaleUp => text_scale(a, 1),
         Cmd::TextScaleDown => text_scale(a, -1),
         Cmd::TextScaleSet => text_scale(a, 0),
+        // (grimacsedit.rs's, run above)
+        Cmd::QueryReplace | Cmd::ReplaceString | Cmd::FillParagraph | Cmd::TransposeChars | Cmd::TransposeWords | Cmd::UpcaseWord | Cmd::DowncaseWord
+        | Cmd::CapitalizeWord | Cmd::Occur | Cmd::KmacroStart | Cmd::KmacroEnd | Cmd::KmacroEndAndCall | Cmd::KmacroStartOrCounter | Cmd::KmacroEndOrCall
+        | Cmd::CopyToRegister | Cmd::InsertRegister | Cmd::PointToRegister | Cmd::JumpToRegister | Cmd::KillRectangle | Cmd::YankRectangle
+        | Cmd::OpenRectangle | Cmd::StringRectangle => {}
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),

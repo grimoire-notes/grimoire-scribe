@@ -92,6 +92,7 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `initial-buffer-choice` | nil: the start screen | nil, t (`*scratch*`), a path | the buffer shown at the first open |
 | `inhibit-startup-screen` | nil | t, nil | t: `*scratch*` when initial-buffer-choice is nil |
 | `recentf-max-saved-items` | 20 | 0 to 100 | recent files kept |
+| `fill-column` | 70 | 1 to 1000 | M-q's line length (#551) |
 | `use-short-answers` | nil | t, nil | t: yes-or-no questions take y or n |
 | `mac-command-modifier` (or `ns-command-modifier`) | `'super` | `'super`, `'control`, `'meta` | the Command key, on a Mac |
 | `grimacs-file-reach` | `'home` on a computer | `'notes` only | narrows C-x C-f and C-x d to Notes |
