@@ -25,6 +25,9 @@ pub const CMDS_MAX: usize = 500;
 pub const STEPS_MAX: usize = 64;
 pub const MACRO_KEYS_MAX: usize = 256;
 pub const HOOK_MAX: usize = 64;
+/// The init file's own variables: the most settings of them, and the most bytes their names and values hold.
+pub const VARS_MAX: usize = 1000;
+pub const VAR_BYTES_MAX: usize = 256 * 1024;
 /// The most keys in one sequence, and the most times `(COMMAND N)` runs a command.
 pub const KEYS_MAX: usize = 6;
 pub const COUNT_MAX: i64 = 1000;
@@ -42,11 +45,14 @@ pub const PACKAGES: &[&str] = &[
 
 /// Calls accepted quietly: Grimacs already behaves so, or has nothing to set (design 4.6.F).
 const QUIET_CALLS: &[&str] = &[
-    "delete-selection-mode", "dashboard-setup-startup-hook", "evil-collection-init", "evil-set-leader", "global-auto-revert-mode", "global-visual-line-mode", "menu-bar-mode",
+    "delete-selection-mode", "dashboard-setup-startup-hook", "evil-collection-init", "global-auto-revert-mode", "global-visual-line-mode", "menu-bar-mode",
     "org-roam-db-autosync-mode", "org-roam-setup", "package-initialize", "package-install", "package-refresh-contents", "prefer-coding-system", "provide", "put", "recentf-mode",
-    "require", "save-place-mode", "savehist-mode", "scroll-bar-mode", "server-start", "set-default-coding-systems", "set-language-environment", "straight-use-package",
+    "save-place-mode", "savehist-mode", "scroll-bar-mode", "server-start", "set-default-coding-systems", "set-language-environment", "straight-use-package",
     "tool-bar-mode", "vertico-mode", "visual-line-mode",
 ];
+
+/// Features `require` takes quietly besides PACKAGES: Emacs's own libraries, which have nothing to set here.
+const QUIET_FEATURES: &[&str] = &["bind-key", "cl-lib", "package", "seq", "server", "subr-x", "use-package"];
 
 /// Variables accepted quietly.
 const QUIET_VARS: &[&str] = &["custom-file", "gc-cons-threshold", "load-path", "package-archives"];
@@ -638,7 +644,7 @@ fn chord(ctrl: bool, alt: bool, sup: bool, shift: bool, key: &str) -> String {
     }
 }
 
-/// Whether a chord can be typed here: chord_of never names Ctrl with Alt, nor F11 and F12.
+/// Whether a chord can reach Grimacs: chord_of never names Ctrl with Alt (AltGr, which types), nor F11 and F12.
 fn typeable(ch: &str) -> bool {
     !ch.contains("C-M-") && !ch.ends_with("<f11>") && !ch.ends_with("<f12>")
 }
@@ -833,10 +839,11 @@ struct Draft {
     uvars: Vec<(String, Val)>,
 }
 
-/// A form's undo point: the variables as they were and every list's length.
+/// A form's undo point: the variables as they were, every list's length and the user variables' bytes.
 struct Mark {
     vars: Vars,
     lens: [usize; 9],
+    ubytes: usize,
 }
 
 /// The loader: the config being made, the file being read, the warnings so far.
@@ -854,12 +861,14 @@ struct Ld<'e> {
     depth: u32,
     /// the commands whose definition was an error (a key bound to one makes no second error)
     failed: Vec<String>,
+    /// the bytes the user variables hold (uvar_push)
+    ubytes: usize,
 }
 
 /// The init file read and applied over the defaults: `text` in place of init.el's own (eval-buffer of its buffer),
 /// or None to read it. Never fails: what cannot be read or applied is a warning.
 pub fn load(env: &Env, text: Option<&str>) -> Config {
-    let mut ld = Ld { env, vars: Vars::default(), d: Draft::default(), files: Vec::new(), file: 0, bytes: 0, warnings: Vec::new(), said: Vec::new(), depth: 0, failed: Vec::new() };
+    let mut ld = Ld { env, vars: Vars::default(), d: Draft::default(), files: Vec::new(), file: 0, bytes: 0, warnings: Vec::new(), said: Vec::new(), depth: 0, failed: Vec::new(), ubytes: 0 };
     let found = match text {
         Some(t) => {
             let real = init_path(&env.dir, "init.el").unwrap_or_default();
@@ -927,7 +936,8 @@ impl<'e> Ld<'e> {
         }
         d.modes = base.modes.clone();
         d.uvars = base.uvars.clone();
-        Ld { env: &base.env, vars: base.vars.clone(), d, files: base.files.clone(), file: 0, bytes: 0, warnings: base.warnings.clone(), said: Vec::new(), depth: 0, failed: Vec::new() }
+        let ubytes = d.uvars.iter().map(|(n, v)| n.len() + if let Val::Str(s) = v { s.len() } else { 8 }).sum();
+        Ld { env: &base.env, vars: base.vars.clone(), d, files: base.files.clone(), file: 0, bytes: 0, warnings: base.warnings.clone(), said: Vec::new(), depth: 0, failed: Vec::new(), ubytes }
     }
 
     fn src(&self, line: u32) -> Src {
@@ -976,11 +986,12 @@ impl<'e> Ld<'e> {
 
     fn mark(&self) -> Mark {
         let d = &self.d;
-        Mark { vars: self.vars.clone(), lens: [d.binds.len(), d.remaps.len(), d.wk.len(), d.cmds.len(), d.macros.len(), d.hooks.len(), d.modes.len(), d.uvars.len(), self.files.len()] }
+        Mark { vars: self.vars.clone(), lens: [d.binds.len(), d.remaps.len(), d.wk.len(), d.cmds.len(), d.macros.len(), d.hooks.len(), d.modes.len(), d.uvars.len(), self.files.len()], ubytes: self.ubytes }
     }
 
     fn undo(&mut self, m: Mark) {
         self.vars = m.vars;
+        self.ubytes = m.ubytes;
         let d = &mut self.d;
         d.binds.truncate(m.lens[0]);
         d.remaps.truncate(m.lens[1]);
@@ -1045,8 +1056,13 @@ impl<'e> Ld<'e> {
 
     /// One top-level form, applied whole or skipped whole.
     fn top(&mut self, x: &Sexp) {
+        self.one(x, true);
+    }
+
+    /// One form applied whole or skipped whole: on a mistake, what it did is undone and the mistake listed.
+    fn one(&mut self, x: &Sexp, top: bool) {
         let m = self.mark();
-        if let Err(w) = self.form(x, true) {
+        if let Err(w) = self.form(x, top) {
             self.undo(m);
             if matches!(x.head(), Some("defun" | "defalias" | "fset")) {
                 if let Some(n) = x.items().and_then(|v| v.get(1)).map(Sexp::unquoted).and_then(Sexp::sym) {
@@ -1059,12 +1075,26 @@ impl<'e> Ld<'e> {
         }
     }
 
-    /// The forms of a body (progn's, a use-package's :config), in order.
+    /// The forms of a body (progn's, when's, with-eval-after-load's, a use-package's :init and :config), in order,
+    /// each applied whole or skipped whole on its own: one mistake skips that form only, the forms before it stay
+    /// applied (as in Emacs) and the ones after it still apply.
     fn forms(&mut self, xs: &[Sexp]) -> R {
         for x in xs {
-            self.form(x, false)?;
+            self.one(x, false);
         }
         Ok(())
+    }
+
+    /// One part of a form (a use-package keyword's, one :bind pair, one :custom entry) applied whole or skipped whole
+    /// on its own, as forms() applies a body's forms.
+    fn part(&mut self, f: impl FnOnce(&mut Self) -> R) {
+        let m = self.mark();
+        if let Err(w) = f(self) {
+            self.undo(m);
+            if !w.text.is_empty() {
+                self.error(w);
+            }
+        }
     }
 
     /// One form.
@@ -1204,6 +1234,26 @@ impl<'e> Ld<'e> {
                 self.note(line, t);
                 Ok(())
             }
+            "evil-set-leader" => {
+                // (Grimacs's leader is SPC, and it has no local leader: any other is a note)
+                let local = args.get(2).is_some_and(|x| !x.is_nil());
+                let spc = args.get(1).is_some_and(|k| matches!(self.keys_of(k, KeyStyle::Kbd, false, line), Ok(Ok(ref v)) if v.len() == 1 && v[0] == "SPC"));
+                if local {
+                    self.not_here(line, "<localleader>");
+                } else if !spc {
+                    self.not_here(line, "evil-set-leader (Grimacs's leader is SPC)");
+                }
+                Ok(())
+            }
+            "require" => {
+                // (a package Grimacs has is there already; a file of the init folder loads with `load`)
+                let f = args.first().map(Sexp::unquoted).and_then(Sexp::sym).unwrap_or("");
+                if f != "grimacs" && !PACKAGES.contains(&f) && !QUIET_FEATURES.contains(&f) {
+                    let t = format!("(require '{f}); (load \"{f}\") loads a file of the init folder");
+                    self.not_here(line, &t);
+                }
+                Ok(())
+            }
             h if QUIET_CALLS.contains(&h) => Ok(()),
             h => {
                 self.not_here(line, h);
@@ -1230,6 +1280,12 @@ impl<'e> Ld<'e> {
         // TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a condition (when, if, cond) the init file uses
         // that Grimacs cannot work out as it loads, such as one on the buffer's state. Keep %s as it is.
         warn(line, cformat!(tr("Not a condition Grimacs knows: %s"), &x.print(60)))
+    }
+
+    fn takes_one_of(&self, line: u32, name: &str, values: &str) -> Warn {
+        // TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is a variable's name, the second the values
+        // it takes, as Lisp writes them ('super, 'control, 'meta). Keep each %s as it is.
+        warn(line, cformat!(tr("%s takes one of: %s"), name, values))
     }
 
     fn cant_bind(&self, line: u32, keys: &str) -> Warn {
@@ -1353,7 +1409,7 @@ impl<'e> Ld<'e> {
                     Val::Sym(s) if s == "super" => CmdMod::Super,
                     Val::Sym(s) if s == "control" => CmdMod::Control,
                     Val::Sym(s) if s == "meta" => CmdMod::Meta,
-                    Val::Sym(_) => return Err(warn(line, cformat!(tr("%s is out of range (%s to %s)."), name, "'super", "'meta"))),
+                    Val::Sym(_) => return Err(self.takes_one_of(line, name, "'super, 'control, 'meta")),
                     _ => return Err(self.wants_symbol(line, name)),
                 };
                 Ok(())
@@ -1365,7 +1421,7 @@ impl<'e> Ld<'e> {
                 }
                 // (home: what a computer has until it is narrowed; it can never widen again)
                 Val::Sym(s) if s == "home" && !self.vars.notes_only => Ok(()),
-                Val::Sym(_) => Err(warn(line, cformat!(tr("%s is out of range (%s to %s)."), name, "'notes", "'notes"))),
+                Val::Sym(_) => Err(self.takes_one_of(line, name, "'notes")),
                 _ => Err(self.wants_symbol(line, name)),
             },
             "org-roam-dailies-directory" => {
@@ -1391,8 +1447,7 @@ impl<'e> Ld<'e> {
                 let Val::Data(x) = val else { return Err(self.wants_list(line, name)) };
                 let items = x.items().ok_or_else(|| self.wants_list(line, name))?.to_vec();
                 for e in &items {
-                    let m = self.mode_entry(e, line)?;
-                    self.d.modes.push(m);
+                    self.mode_add(e, line)?;
                 }
                 Ok(())
             }
@@ -1415,11 +1470,17 @@ impl<'e> Ld<'e> {
             n if self.d.uvars.iter().any(|(u, _)| u == n) => {
                 let val = self.eval(v)?;
                 let val = self.uvar_value(n, val, line)?;
-                self.d.uvars.push((n.to_string(), val));
-                Ok(())
+                self.uvar_push(n, val, line)
             }
             n => {
                 let _ = computer;
+                // (Emacs's setq makes the variable: a string, number, t or nil is kept, so the forms after it can
+                // read it; Grimacs has nothing that uses it, which the note says)
+                if let Ok(val) = self.eval(v) {
+                    if !matches!(val, Val::Data(_)) {
+                        self.uvar_push(n, val, line)?;
+                    }
+                }
                 self.not_here(line, n);
                 Ok(())
             }
@@ -1454,7 +1515,17 @@ impl<'e> Ld<'e> {
         if head == "defvar" && self.d.uvars.iter().any(|(u, _)| *u == name) {
             return Ok(());
         }
-        self.d.uvars.push((name, val));
+        self.uvar_push(&name, val, line)
+    }
+
+    /// A user variable's value kept (the last one read wins), within VARS_MAX settings and VAR_BYTES_MAX bytes.
+    fn uvar_push(&mut self, name: &str, val: Val, line: u32) -> R {
+        let size = name.len() + if let Val::Str(s) = &val { s.len() } else { 8 };
+        if self.d.uvars.len() >= VARS_MAX || self.ubytes + size > VAR_BYTES_MAX {
+            return Err(self.limit(line, "256 KiB of variables"));
+        }
+        self.ubytes += size;
+        self.d.uvars.push((name.to_string(), val));
         Ok(())
     }
 
@@ -1464,9 +1535,7 @@ impl<'e> Ld<'e> {
         match list.as_str() {
             "auto-mode-alist" => {
                 let e = args.get(1).map(Sexp::unquoted).ok_or_else(|| self.wants_list(line, "auto-mode-alist"))?.clone();
-                let m = self.mode_entry(&e, line)?;
-                self.d.modes.push(m);
-                Ok(())
+                self.mode_add(&e, line)
             }
             "load-path" | "package-archives" | "custom-theme-load-path" => Ok(()),
             l => {
@@ -1476,14 +1545,15 @@ impl<'e> Ld<'e> {
         }
     }
 
-    /// One auto-mode-alist entry: `("\\.EXT\\'" . MODE)`, MODE one of five.
-    fn mode_entry(&self, e: &Sexp, line: u32) -> R<(String, &'static str)> {
+    /// One auto-mode-alist entry added: `("\\.EXT\\'" . MODE)`, MODE one of five (another mode is a note, the
+    /// entry skipped).
+    fn mode_add(&mut self, e: &Sexp, line: u32) -> R {
         let bad = || warn(line, cformat!(tr("%s wants a list."), "auto-mode-alist"));
         let Sexp::Dotted(_, a, m) = e else { return Err(bad()) };
         let (Some(re), Some(mode)) = (a.first().and_then(Sexp::str).filter(|_| a.len() == 1), m.unquoted().sym()) else { return Err(bad()) };
         let ext = re.strip_prefix("\\.").and_then(|r| r.strip_suffix("\\'")).filter(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
         let Some(ext) = ext else {
-            return Err(warn(line, cformat!(tr("%s is out of range (%s to %s)."), "auto-mode-alist", "\"\\\\.txt\\\\'\"", "\"\\\\.org\\\\'\"")));
+            return Err(self.takes_one_of(line, "auto-mode-alist", "\"\\\\.EXT\\\\'\""));
         };
         let mode = match mode {
             "org-mode" => "Org",
@@ -1491,9 +1561,13 @@ impl<'e> Ld<'e> {
             "text-mode" => "Text",
             "emacs-lisp-mode" | "lisp-interaction-mode" => "Emacs-Lisp",
             "fundamental-mode" => "Fundamental",
-            _ => return Err(warn(line, cformat!(tr("%s is out of range (%s to %s)."), "auto-mode-alist", "org-mode", "fundamental-mode"))),
+            other => {
+                self.not_here(line, other);
+                return Ok(());
+            }
         };
-        Ok((format!(".{}", ext.to_ascii_lowercase()), mode))
+        self.d.modes.push((format!(".{}", ext.to_ascii_lowercase()), mode));
+        Ok(())
     }
 
     /// A mode's argument as Emacs takes it from Lisp: none, nil, t or a positive number turn it on; zero or a
@@ -1649,16 +1723,7 @@ impl<'e> Ld<'e> {
     }
 
     fn not_command(&self, line: u32, name: &str) -> Warn {
-        // TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a name the init file binds or runs that is no
-        // command Grimacs has. Keep %s as it is.
-        let mut t = cformat!(tr("Not a command: %s"), name);
-        if let Some(near) = did_you_mean(name) {
-            t.push(' ');
-            // TRANSLATORS: added after "Not a command: %s" in *Warnings*: %s is the name of a command Grimacs has
-            // that is spelled nearly so. Keep %s as it is.
-            t.push_str(&cformat!(tr("Did you mean %s?"), near));
-        }
-        warn(line, t)
+        warn(line, Ld::not_command_text(name))
     }
 
     /// What a binding runs, as a form writes it.
@@ -1758,10 +1823,12 @@ impl<'e> Ld<'e> {
             return Err(self.limit(line, "1000 key bindings"));
         }
         if let Some(k) = keys.iter().find(|k| !typeable(k)) {
-            // TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key (such as s-k, Command+K on a Mac) this
-            // machine's keyboard cannot type; the binding is kept for a machine that can. Keep %s as it is.
-            let t = cformat!(tr("%s is not a key here; kept for a machine that has it"), k.as_str());
+            // TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key the init file binds that no keyboard
+            // gives Grimacs (C-M-x: Ctrl with Alt is AltGr, which types characters; F11 and F12); the binding is
+            // skipped. Keep %s and C-M- as they are.
+            let t = cformat!(tr("Grimacs can't read %s (no C-M- chords, F11 or F12): skipped"), k.as_str());
             self.note(line, t);
+            return Ok(());
         }
         let src = self.src(line);
         self.d.binds.push((Some(map), seq, def, src));
@@ -2117,6 +2184,7 @@ impl<'e> Ld<'e> {
                 return Ok(());
             }
         }
+        // (each keyword's entries apply on their own: one mistake skips that entry only, as forms() does)
         let order = [":init", ":custom", ":mode", ":bind", ":bind*", ":hook", ":config"];
         for key in order {
             for (_, a) in kw.iter().filter(|(k, _)| *k == key) {
@@ -2124,12 +2192,18 @@ impl<'e> Ld<'e> {
                     ":init" | ":config" => self.forms(a)?,
                     ":custom" => {
                         for e in *a {
-                            let items = e.items().ok_or_else(|| self.wants_list(line, ":custom"))?;
+                            let Some(items) = e.items() else {
+                                let w = self.wants_list(line, ":custom");
+                                self.error(w);
+                                continue;
+                            };
                             for entry in if items.first().and_then(Sexp::sym).is_some() { std::slice::from_ref(e) } else { items } {
-                                let v = entry.items().ok_or_else(|| self.wants_list(line, ":custom"))?;
-                                let n = v.first().and_then(Sexp::sym).ok_or_else(|| self.wants_symbol(line, ":custom"))?.to_string();
-                                let nil = Sexp::Sym(line, "nil".into());
-                                self.set(&n, v.get(1).unwrap_or(&nil), line)?;
+                                self.part(|ld| {
+                                    let v = entry.items().ok_or_else(|| ld.wants_list(line, ":custom"))?;
+                                    let n = v.first().and_then(Sexp::sym).ok_or_else(|| ld.wants_symbol(line, ":custom"))?.to_string();
+                                    let nil = Sexp::Sym(line, "nil".into());
+                                    ld.set(&n, v.get(1).unwrap_or(&nil), line)
+                                });
                             }
                         }
                     }
@@ -2137,14 +2211,13 @@ impl<'e> Ld<'e> {
                         for e in *a {
                             for m in std::iter::once(e).chain(e.items().unwrap_or(&[]).iter()) {
                                 if matches!(m, Sexp::Dotted(..)) {
-                                    let entry = self.mode_entry(m, line)?;
-                                    self.d.modes.push(entry);
+                                    self.part(|ld| ld.mode_add(m, line));
                                 }
                             }
                         }
                     }
                     ":bind" | ":bind*" => self.use_bind(a, line)?,
-                    ":hook" => self.use_hook(&name, a, line)?,
+                    ":hook" => self.part(|ld| ld.use_hook(&name, a, line)),
                     _ => {}
                 }
             }
@@ -2167,26 +2240,34 @@ impl<'e> Ld<'e> {
                 _ => flat.push(x),
             }
         }
-        let mut map = (State::Emacs, Mode::Global);
+        // (each pair on its own; a :map Grimacs lacks skips its pairs, up to the next :map)
+        let mut map = Some((State::Emacs, Mode::Global));
         let mut k = 0;
         while k < flat.len() {
             let x = flat[k];
             if x.sym() == Some(":map") {
-                let m = self.map_of(flat.get(k + 1).copied(), line)?;
-                match m {
-                    Some(m) => map = m,
-                    None => return Ok(()),
-                }
+                map = match self.map_of(flat.get(k + 1).copied(), line) {
+                    Ok(m) => m,
+                    Err(w) => {
+                        self.error(w);
+                        None
+                    }
+                };
                 k += 2;
                 continue;
             }
             match x {
                 Sexp::Dotted(_, a, b) if a.len() == 1 => {
-                    let def = Sexp::Quote(line, b.clone());
-                    self.bind_form(map, Some(&a[0]), Some(&def), KeyStyle::Kbd, line)?;
+                    if let Some(map) = map {
+                        let def = Sexp::Quote(line, b.clone());
+                        self.part(|ld| ld.bind_form(map, Some(&a[0]), Some(&def), KeyStyle::Kbd, line));
+                    }
                 }
                 _ if x.sym().is_some_and(|s| s.starts_with(':')) => {}
-                _ => return Err(self.wants_list(line, ":bind")),
+                _ => {
+                    let w = self.wants_list(line, ":bind");
+                    self.error(w);
+                }
             }
             k += 1;
         }
@@ -2280,7 +2361,7 @@ impl<'e> Ld<'e> {
         let mut cmds = std::mem::take(&mut self.d.cmds);
         let names: Vec<(String, bool)> = cmds.iter().map(|c| (c.name.clone(), c.interactive)).collect();
         let user_of = |n: &str| names.iter().rposition(|(m, _)| m == n);
-        let mut errs: Vec<(Src, String)> = Vec::new();
+        let mut errs: Vec<(Src, String, bool)> = Vec::new();
         for c in cmds.iter_mut() {
             for s in &mut c.body {
                 if let Step::Call(n) = s {
@@ -2290,7 +2371,7 @@ impl<'e> Ld<'e> {
                         *s = Step::Cmd(cmd, 1);
                     } else {
                         let x = Sexp::List(c.src.line, vec![Sexp::Sym(c.src.line, n.clone())]);
-                        errs.push((c.src, cformat!(tr("In %s: not a step Grimacs runs: %s"), &c.name, &x.print(60))));
+                        errs.push((c.src, cformat!(tr("In %s: not a step Grimacs runs: %s"), &c.name, &x.print(60)), true));
                         c.broken = true;
                     }
                 }
@@ -2299,7 +2380,7 @@ impl<'e> Ld<'e> {
         cfg.cmds = cmds;
         cfg.macros = std::mem::take(&mut self.d.macros);
         let failed = std::mem::take(&mut self.failed);
-        let resolve = |cfg: &Config, def: &Def, line: u32, errs: &mut Vec<(Src, String)>, src: Src| -> Option<Binding> {
+        let resolve = |cfg: &Config, def: &Def, line: u32, errs: &mut Vec<(Src, String, bool)>, src: Src| -> Option<Binding> {
             match def {
                 Def::Nil => Some(Binding::Unbound),
                 Def::Macro(_) | Def::Lambda(_) => None,
@@ -2315,13 +2396,16 @@ impl<'e> Ld<'e> {
                         Some(_) => {
                             // TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s names a function of the init
                             // file's without (interactive), which a key cannot run. Keep %s as it is.
-                            errs.push((src, cformat!(tr("%s is not a command (no (interactive))"), n.as_str())));
+                            errs.push((src, cformat!(tr("%s is not a command (no (interactive))"), n.as_str()), true));
                             None
                         }
                         None if cfg.cmds.iter().any(|c| c.name == *n) || failed.contains(n) => None,
                         None => {
-                            let w = Ld::not_command_text(n);
-                            errs.push((src, w));
+                            // (a near name: a misspelling, an error; else a command Grimacs lacks, a note, its
+                            // binding or hook skipped)
+                            let near = did_you_mean(n).is_some();
+                            let w = if near { Ld::not_command_text(n) } else { cformat!(tr("Not in Grimacs: %s"), n.as_str()) };
+                            errs.push((src, w, near));
                             let _ = line;
                             None
                         }
@@ -2375,7 +2459,7 @@ impl<'e> Ld<'e> {
                 _ => match &def {
                     Def::Name(n) => match cfg.cmds.iter().rposition(|c| c.name == *n && !c.broken) {
                         Some(i) => {
-                            errs.retain(|(s, t)| !(*s == src && t.contains(n.as_str())));
+                            errs.retain(|(s, t, _)| !(*s == src && t.contains(n.as_str())));
                             Run::User(i as u16)
                         }
                         None => continue,
@@ -2400,9 +2484,13 @@ impl<'e> Ld<'e> {
         cfg.uvars = std::mem::take(&mut self.d.uvars);
         cfg.files = std::mem::take(&mut self.files);
         let mut warnings = std::mem::take(&mut self.warnings);
-        for (src, text) in errs {
+        for (src, text, error) in errs {
             let file = cfg.file_name(src).to_string();
-            warnings.push(Warning { file, line: src.line, error: true, text });
+            // (a note once per file and text, as Ld::note says it)
+            if !error && warnings.iter().any(|w| !w.error && w.file == file && w.text == text) {
+                continue;
+            }
+            warnings.push(Warning { file, line: src.line, error, text });
         }
         // (by file, as they were read, and by line)
         let order = |w: &Warning| cfg.files.iter().position(|f| f.name == w.file).unwrap_or(usize::MAX);
@@ -2412,12 +2500,15 @@ impl<'e> Ld<'e> {
     }
 
     fn not_command_text(name: &str) -> String {
-        let mut t = cformat!(tr("Not a command: %s"), name);
-        if let Some(near) = did_you_mean(name) {
-            t.push(' ');
-            t.push_str(&cformat!(tr("Did you mean %s?"), near));
+        match did_you_mean(name) {
+            // TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is a name the init file binds or runs
+            // that is no command Grimacs has, the second a command Grimacs has that is spelled nearly so. Keep each
+            // %s as it is.
+            Some(near) => cformat!(tr("Not a command: %s. Did you mean %s?"), name, near),
+            // TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a name the init file binds or runs that is no
+            // command Grimacs has. Keep %s as it is.
+            None => cformat!(tr("Not a command: %s"), name),
         }
-        t
     }
 }
 
@@ -2553,6 +2644,13 @@ fn eval_in(v: &Vars, uvars: &[(String, Val)], env: &Env, x: &Sexp, depth: u32) -
             _ => Err(warn(line, cformat!(tr("%s wants a string."), &x.print(40)))),
         }
     };
+    // (no value grows past a literal's limit: a string built from strings is checked as it grows)
+    let too_long = || {
+        // TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a form of the init file whose string would be
+        // longer than Grimacs takes (16 KiB). Keep %s as it is.
+        warn(line, cformat!(tr("%s is too long"), &x.print(40)))
+    };
+    let capped = |s: String| if s.len() > crate::grimacsread::STRING_MAX { Err(too_long()) } else { Ok(Val::Str(s)) };
     Ok(match x {
         Sexp::Str(_, s) => Val::Str(s.clone()),
         Sexp::Int(_, n) | Sexp::Char(_, n) => Val::Int(*n),
@@ -2587,13 +2685,17 @@ fn eval_in(v: &Vars, uvars: &[(String, Val)], env: &Env, x: &Sexp, depth: u32) -
                 "concat" => {
                     let mut s = String::new();
                     for a in args {
-                        s.push_str(&string(a)?);
+                        let p = string(a)?;
+                        if s.len() + p.len() > crate::grimacsread::STRING_MAX {
+                            return Err(too_long());
+                        }
+                        s.push_str(&p);
                     }
                     Val::Str(s)
                 }
                 "format-time-string" => {
                     let f = string(args.first().ok_or_else(|| no(h))?)?;
-                    Val::Str(format_time(&f, crate::light::sys_wall_clock()))
+                    capped(format_time(&f, crate::light::sys_wall_clock()))?
                 }
                 "expand-file-name" => {
                     let name = string(args.first().ok_or_else(|| no(h))?)?;
@@ -2604,7 +2706,7 @@ fn eval_in(v: &Vars, uvars: &[(String, Val)], env: &Env, x: &Sexp, depth: u32) -
                             _ => String::new(),
                         },
                     };
-                    Val::Str(expand_name(&name, &dir))
+                    capped(expand_name(&name, &dir))?
                 }
                 "file-name-concat" => {
                     let mut s = String::new();
@@ -2612,6 +2714,9 @@ fn eval_in(v: &Vars, uvars: &[(String, Val)], env: &Env, x: &Sexp, depth: u32) -
                         let p = string(a)?;
                         if p.is_empty() {
                             continue;
+                        }
+                        if s.len() + p.len() + 1 > crate::grimacsread::STRING_MAX {
+                            return Err(too_long());
                         }
                         if !s.is_empty() && !s.ends_with('/') {
                             s.push('/');
@@ -3127,7 +3232,7 @@ mod tests {
                 "E2: recentf-max-saved-items wants a number.",
                 "E3: make-backup-files wants t or nil.",
                 "E4: user-full-name wants a string.",
-                "E5: mac-command-modifier is out of range ('super to 'meta).",
+                "E5: mac-command-modifier takes one of: 'super, 'control, 'meta",
                 "E6: system-type can't be bound",
                 "7: Grimacs keeps its notes in /notes/",
                 "8: Not in Grimacs: dashboard settings",
@@ -3140,7 +3245,7 @@ mod tests {
         assert_eq!(c.vars.wk_delay_ms, 1000);
         // backups, the initial buffer, the reach and the dailies
         let (c, w) = ld("(setq backup-directory-alist '((\".\" . \"~/.backups\")))\n(setq initial-buffer-choice t)\n(setq grimacs-file-reach 'notes)\n(setq org-roam-dailies-directory \"journal/\")\n(setq grimacs-file-reach 'home)\n(setq org-roam-dailies-directory \"../x/\")");
-        assert_eq!(w, vec!["E5: grimacs-file-reach is out of range ('notes to 'notes).", "E6: org-roam-dailies-directory is out of range (\"daily/\" to \"a/b/c/\")."]);
+        assert_eq!(w, vec!["E5: grimacs-file-reach takes one of: 'notes", "E6: org-roam-dailies-directory is out of range (\"daily/\" to \"a/b/c/\")."]);
         assert_eq!(c.vars.backup_dir.as_deref(), Some("~/.backups"));
         assert_eq!((c.vars.initial.clone(), c.vars.notes_only, c.vars.dailies_dir.as_str()), (Initial::Scratch, true, "journal"));
         // a mode's arguments, as Emacs takes them from Lisp
@@ -3229,7 +3334,7 @@ mod tests {
                 "E12: C-c a has keys under it: bind a key under it instead",
                 "E13: Not a key: C-c 1 2 3 4 5 6 7",
                 "E14: Not a key: <mouse-1>",
-                "15: C-M-x is not a key here; kept for a machine that has it",
+                "15: Grimacs can't read C-M-x (no C-M- chords, F11 or F12): skipped",
             ]
         );
         assert_eq!(lookup(&c, Ctx { state: State::Insert, mode: Mode::Org }, "C-c a").0, Found::Cmd(Cmd::Undo));
@@ -3307,8 +3412,8 @@ mod tests {
                 "E18: save-buffer is a built-in command",
                 "E19: In my/bad: not a step Grimacs runs: (let ((a 1)) a)",
                 "E20: In my/args: not a step Grimacs runs: (x)",
-                "E21: Not a command: org-todoo Did you mean org-todo?",
-                "E22: Not a command: magit-status",
+                "E21: Not a command: org-todoo. Did you mean org-todo?",
+                "22: Not in Grimacs: magit-status",
             ]
         );
         let i = c.cmd("my/inbox").unwrap();
@@ -3400,6 +3505,83 @@ mod tests {
         assert_eq!(w, vec!["E1: Unbalanced parentheses: skipped to line 2", "E3: String not closed: skipped to line 4", "E5: Unbalanced parentheses: skipped to line 6"]);
         assert_eq!((c.vars.recentf_max, c.vars.auto_save_timeout_ms, c.vars.evil), (30, 40_000, Some(true)));
         assert_eq!(c.vars.wk_delay_ms, 1000);
+    }
+
+    /// Inside a block each form counts on its own (emacs-F1): a refused key in use-package's :config skips that form,
+    /// and (evil-mode 1) before it and the forms after it still apply; one :bind pair or :custom entry likewise; a
+    /// :map Grimacs lacks skips its pairs only up to the next :map (emacs-F6).
+    #[test]
+    fn a_mistake_in_a_block_skips_that_form_only() {
+        let (c, w) = ld("(use-package evil\n  :init (setq evil-want-keybinding nil)\n  :config (evil-mode 1)\n  (define-key evil-insert-state-map (kbd \"C-g\") 'evil-normal-state)\n  (setq which-key-idle-delay 3))\n(progn (setq recentf-max-saved-items 30)\n (setq recentf-max-saved-items 500)\n (setq auto-save-timeout 40))\n(with-eval-after-load 'org (keymap-global-set \"C-x\" #'undo) (keymap-global-set \"C-c u\" #'undo))");
+        assert_eq!((c.vars.evil, c.vars.wk_delay_ms, c.vars.recentf_max, c.vars.auto_save_timeout_ms), (Some(true), 3000, 30, 40_000));
+        assert_eq!(lookup(&c, EMACS_ORG, "C-c u").0, Found::Cmd(Cmd::Undo));
+        let errors: Vec<&String> = w.iter().filter(|l| l.starts_with('E')).collect();
+        assert_eq!(errors, vec!["E4: C-g can't be bound", "E7: recentf-max-saved-items is out of range (0 to 100).", "E9: C-x has keys under it: bind a key under it instead"], "{w:?}");
+        let (c, w) = ld("(use-package org-roam\n  :custom ((recentf-max-saved-items 500) (which-key-idle-delay 2))\n  :bind ((\"C-c n z\" . org-roam-buffer-toggle)\n         :map vertico-map (\"C-j\" . vertico-next)\n         :map org-mode-map (\"C-g\" . org-todo) (\"C-c n a\" . org-roam-alias-add)))");
+        assert_eq!(w, vec!["E1: recentf-max-saved-items is out of range (0 to 100).", "1: Not in Grimacs: vertico-map", "E1: C-g can't be bound"]);
+        assert_eq!((c.vars.wk_delay_ms, c.vars.recentf_max), (2000, 20));
+        assert_eq!(found_name(&c, &lookup(&c, EMACS_ORG, "C-c n z").0), "org-roam-buffer-toggle");
+        assert_eq!(found_name(&c, &lookup(&c, EMACS_ORG, "C-c n a").0), "org-roam-alias-add");
+        assert_eq!(lookup(&c, EMACS_MD, "C-c n a").0, Found::Undefined);
+        assert_eq!(lookup(&c, EMACS_ORG, "C-j").0, lookup(&ld("").0, EMACS_ORG, "C-j").0);
+    }
+
+    /// A command Grimacs does not have is a note, its binding or hook skipped, and the file has no errors; a near
+    /// name is an error that says what was meant (emacs-F2). A user's setq'd variable is kept for the forms after it
+    /// (emacs-F9); a mode or value Grimacs lacks says what it takes (emacs-F7); require, a leader other than SPC and
+    /// the local leader are notes (emacs-F4, emacs-F5).
+    #[test]
+    fn names_grimacs_lacks_are_notes_and_say_what_it_takes() {
+        let (c, w) = ld("(use-package org-roam :bind ((\"C-c n g\" . org-roam-graph)))\n(add-hook 'before-save-hook #'delete-trailing-whitespace)\n(global-set-key (kbd \"C-c a\") 'org-agenda)\n(keymap-global-set \"C-c f\" #'org-roam-node-fnd)\n(global-set-key (kbd \"C-c b\") 'org-agenda)");
+        assert_eq!(
+            w,
+            vec![
+                "1: Not in Grimacs: org-roam-graph",
+                "2: Not in Grimacs: delete-trailing-whitespace",
+                "3: Not in Grimacs: org-agenda",
+                "E4: Not a command: org-roam-node-fnd. Did you mean org-roam-node-find?",
+            ]
+        );
+        assert_eq!(c.errors(), 1);
+        assert_eq!(lookup(&c, EMACS_ORG, "C-c a").0, Found::Undefined);
+        let (c, w) = ld("(setq my-inbox \"~/inbox.org\")\n(keymap-global-set \"C-c o\" (lambda () (interactive) (find-file my-inbox)))\n(setq my-list '(1 2))");
+        assert_eq!(w, vec!["1: Not in Grimacs: my-inbox", "3: Not in Grimacs: my-list"]);
+        assert_eq!(var_value(&c, "my-inbox"), Some(Val::Str("~/inbox.org".into())));
+        assert_eq!(c.errors(), 0);
+        assert!(matches!(lookup(&c, EMACS_ORG, "C-c o").0, Found::User(_)), "{:?}", lookup(&c, EMACS_ORG, "C-c o").0);
+        let (c, w) = ld("(add-to-list 'auto-mode-alist '(\"\\\\.py\\\\'\" . python-mode))\n(add-to-list 'auto-mode-alist '(\"\\\\.\\\\(md\\\\|txt\\\\)\\\\'\" . org-mode))\n(add-to-list 'auto-mode-alist '(\"\\\\.text\\\\'\" . text-mode))");
+        assert_eq!(w, vec!["1: Not in Grimacs: python-mode", "E2: auto-mode-alist takes one of: \"\\\\.EXT\\\\'\""]);
+        assert_eq!((c.mode_by_name("a.py"), c.mode_by_name("a.text")), (None, Some("Text")));
+        let (_, w) = ld("(require 'org-roam)\n(require 'cl-lib)\n(require 'grimacs)\n(require 'init-evil)\n(evil-set-leader 'normal (kbd \"SPC\"))\n(evil-set-leader 'normal (kbd \",\"))\n(evil-set-leader 'normal (kbd \"SPC m\") t)");
+        assert_eq!(
+            w,
+            vec![
+                "4: Not in Grimacs: (require 'init-evil); (load \"init-evil\") loads a file of the init folder",
+                "6: Not in Grimacs: evil-set-leader (Grimacs's leader is SPC)",
+                "7: Not in Grimacs: <localleader>",
+            ]
+        );
+    }
+
+    /// No value grows past a literal's 16 KiB as the file is read, and the user variables hold at most 256 KiB, so
+    /// a short file cannot ask for gigabytes (safety-platform-F1); each is one error and Grimacs still opens.
+    #[test]
+    fn values_and_variables_stay_within_their_limits() {
+        let x = "x".repeat(16_000);
+        let many = vec!["a"; 4095].join(" ");
+        let days = "%A".repeat(8000);
+        let text = format!("(defvar a \"{x}\")\n(defvar b (concat {many}))\n(defvar d (file-name-concat a a))\n(defvar e (expand-file-name a a))\n(defvar f (format-time-string \"{days}\"))");
+        let (c, w) = ld(&text);
+        assert_eq!(w.len(), 4, "{w:?}");
+        assert!(w.iter().all(|l| l.starts_with('E') && l.ends_with("is too long")), "{w:?}");
+        assert_eq!(var_value(&c, "a").map(|v| matches!(v, Val::Str(s) if s.len() == 16_000)), Some(true));
+        assert_eq!(var_value(&c, "b"), None);
+        // the variables' bytes: sixteen values of 16 KiB fit, the seventeenth is the limit, said once
+        let text: String = (0..20).map(|i| format!("(setq v{i} \"{x}\")\n")).collect();
+        let (c, w) = ld(&text);
+        assert!(w.iter().any(|l| l == "E17: Limit reached: 256 KiB of variables"), "{w:?}");
+        assert_eq!(w.iter().filter(|l| l.starts_with('E')).count(), 1, "{w:?}");
+        assert!(var_value(&c, "v15").is_some() && var_value(&c, "v16").is_none());
     }
 
     #[test]

@@ -19,8 +19,9 @@ use crate::textview::*;
 
 /// grimacs.ini's largest (read and written).
 pub(crate) const INI_MAX: usize = 64 * 1024;
-/// The recent files and notebooks kept.
-pub(crate) const RECENT_MAX: usize = 20;
+/// The recent files and notebooks kept at most (recentf-max-saved-items's largest; the init file's value, 20 by
+/// default, is the list's length).
+pub(crate) const RECENT_MAX: usize = 100;
 /// The mark ring's places kept.
 const MARKS_MAX: usize = 16;
 
@@ -166,7 +167,12 @@ pub(crate) fn ini_text(ini: &Ini) -> String {
     // (a note or a page as `recent=`, a computer file as `file-recent=`, in one order)
     for r in &ini.recent {
         let key = if recent_ok(r) { "recent" } else { "file-recent" };
-        out.push_str(&format!("{key}={r}\n"));
+        let line = format!("{key}={r}\n");
+        // (the oldest left out past half the file's size: a hundred long paths would pass it)
+        if out.len() + line.len() > INI_MAX / 2 {
+            break;
+        }
+        out.push_str(&line);
     }
     let marks: Vec<String> = ini
         .bookmarks
@@ -257,10 +263,11 @@ fn recent_push(a: &mut App, v: &str) {
     if !recent_ok(v) {
         return;
     }
+    let max = st(a).config.vars.recentf_max.min(RECENT_MAX);
     let r = &mut st(a).ini.recent;
     r.retain(|x| x != v);
     r.insert(0, v.to_string());
-    r.truncate(RECENT_MAX);
+    r.truncate(max);
 }
 
 // ---- buffers ----
@@ -1329,10 +1336,11 @@ fn recent_push_file(a: &mut App, shown: &str) {
     if !line_ok(shown) || shown.is_empty() {
         return;
     }
+    let max = st(a).config.vars.recentf_max.min(RECENT_MAX);
     let r = &mut st(a).ini.recent;
     r.retain(|x| x != shown);
     r.insert(0, shown.to_string());
-    r.truncate(RECENT_MAX);
+    r.truncate(max);
 }
 
 /// A computer file's save (docs/GRIMACS.md 2.11, steps 1 and 2): its path looked up again, the file looked at;
@@ -1443,6 +1451,17 @@ fn backup_once(a: &mut App, i: usize) -> bool {
     }
     let real = real.clone();
     let dir = backups.dir;
+    // (backup-directory-alist's folder made when it is missing, mode 0700, as Emacs makes it; never inside the data
+    // folder)
+    if let Some(d) = dir.as_deref().filter(|d| std::fs::symlink_metadata(d).is_err()) {
+        if gfile::real_of(d, r).is_some_and(|(rd, _)| !gfile::inside_data(&rd, r)) && gfile::mkdirs(d, r).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
     let bak = gfile::backup_path(&real, dir.as_deref());
     let kept = gfile::backup_ok(&bak) && read_file_max(&real, gfile::BACKUP_MAX).is_some_and(|bytes| gfile::write_beside(&bak, &bytes, gfile::mode_bits(&real), r).is_ok());
     if kept {
@@ -1757,6 +1776,19 @@ pub(crate) fn tick(a: &mut App, now: u32) {
         });
         if let Some(i) = due {
             st(a).bufs[i].edited_at = 0;
+            // (a timed save never asks: when the backup cannot be kept, the file waits for C-x C-s, which asks)
+            if !backup_once(a, i) {
+                write_autosave(a, i);
+                let shown = match &st(a).bufs[i].loc {
+                    Loc::File { shown, .. } => shown.clone(),
+                    _ => String::new(),
+                };
+                // TRANSLATORS: Grimacs's echo area when auto-save-visited-mode would write a file outside Notes but
+                // the copy of it from before (name~) cannot be kept: %s is the file's path; C-x C-s asks whether to
+                // save it anyway (keep C-x C-s as it is). One line of about 1700 px at 44 px.
+                echo(a, &cformat!(tr("Couldn't keep a backup of %s: not saved (C-x C-s asks)"), shown.as_str()));
+                return;
+            }
             if save_asking(a, i, Then::Nothing) == Some(true) {
                 g::sync_mode_now(a);
             }
@@ -3433,17 +3465,17 @@ mod tests {
         let mut again = ini_parse(&out);
         again.written.clear();
         assert_eq!(again, Ini { written: String::new(), ..ini.clone() });
-        let many: String = (0..15).map(|i| format!("recent=n{i}.org\nfile-recent=~/f{i}.txt\n")).collect();
+        let many: String = (0..60).map(|i| format!("recent=n{i}.org\nfile-recent=~/f{i}.txt\n")).collect();
         assert_eq!(ini_parse(&many).recent.len(), RECENT_MAX, "both kinds together");
         light::test_files_reach(None);
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Twenty recent entries at most, each once; a bookmark with no name takes its path; past 64 KiB the oldest
+    // A hundred recent entries at most, each once; a bookmark with no name takes its path; past 64 KiB the oldest
     // bookmarks are left out of what is written.
     #[test]
     fn grimacs_ini_limits() {
-        let text: String = (0..30).map(|i| format!("recent=n{i}.org\nrecent=n{i}.org\n")).collect();
+        let text: String = (0..120).map(|i| format!("recent=n{i}.org\nrecent=n{i}.org\n")).collect();
         let ini = ini_parse(&text);
         assert_eq!(ini.recent.len(), RECENT_MAX);
         assert_eq!(ini.recent[0], "n0.org");

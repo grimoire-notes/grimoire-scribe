@@ -57,7 +57,7 @@ wait 200
 expect grimacs.buffer is *Warnings*
 expect grimacs.mode is Special
 expect grimacs.line.0 is Errors in /grimacs/init.el
-expect grimacs.line.1 is init.el:3: Not a command: org-todoo Did you mean org-todo?
+expect grimacs.line.1 is init.el:3: Not a command: org-todoo. Did you mean org-todo?
 expect grimacs.line.2 is init.el:4: C-x has keys under it: bind a key under it instead
 expect grimacs.line.3 is init.el:8: Unbalanced parentheses: skipped to line 9
 expect grimacs.line.4 is

@@ -3455,7 +3455,7 @@ mod tests {
         assert_eq!(probe(&mut a, "buffer"), "*Warnings*");
         assert_eq!(
             probe(&mut a, "text"),
-            "Errors in /grimacs/init.el\\ninit.el:2: Not a command: org-todoo Did you mean org-todo?\\n\\nNot in Grimacs (skipped)\\ninit.el:1: Not in Grimacs: a\\ninit.el:3: Package magit is not in Grimacs; its block is skipped\\n"
+            "Errors in /grimacs/init.el\\ninit.el:2: Not a command: org-todoo. Did you mean org-todo?\\n\\nNot in Grimacs (skipped)\\ninit.el:1: Not in Grimacs: a\\ninit.el:3: Package magit is not in Grimacs; its block is skipped\\n"
         );
         key(&mut a, 108, 0);
         key(&mut a, RET, 0);
@@ -3680,5 +3680,47 @@ mod tests {
         key(&mut a, 32, 0);
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "dread.dir"), "/notes");
+    }
+
+    /// recentf-max-saved-items is the recent list's length, past 20 too, and holds as files are visited (emacs-F3).
+    #[test]
+    fn recentf_max_saved_items_is_the_recent_lists_length() {
+        let files: Vec<(String, String)> = (0..25).map(|i| (format!("n{i}.org"), "x\n".to_string())).collect();
+        let refs: Vec<(&str, &str)> = files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+        for (max, want) in [(3, 3), (30, 25)] {
+            let (mut a, r) = front_init(&format!("recentf{max}"), &format!("(setq recentf-max-saved-items {max})\n"), &refs);
+            for (n, _) in &files {
+                find_file(&mut a, n);
+            }
+            assert_eq!(st(&mut a).ini.recent.len(), want, "{max}");
+            let _ = std::fs::remove_dir_all(&r);
+        }
+    }
+
+    /// backup-directory-alist naming a folder that is not there: the timed save of auto-save-visited-mode makes it
+    /// (mode 0700) and keeps the backup in it, and never opens a question (safety-platform-F3).
+    #[test]
+    fn a_missing_backup_folder_is_made_and_the_timed_save_never_asks() {
+        let home = crate::gfile::tests::scratch("grimacs-bakdir");
+        crate::light::test_files_reach(Some(Some(crate::gfile::tests::reach_at(&home, false))));
+        std::fs::create_dir_all(format!("{home}/.grimacs.d")).unwrap();
+        std::fs::write(format!("{home}/.grimacs.d/init.el"), "(setq backup-directory-alist '((\".\" . \"~/.grimacs.d/backups\")))\n(auto-save-visited-mode 1)\n").unwrap();
+        std::fs::create_dir(format!("{home}/docs")).unwrap();
+        std::fs::write(format!("{home}/docs/plan.txt"), "old\n").unwrap();
+        let (mut a, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        assert_eq!(probe(&mut a, "init.errors"), "0");
+        find_path(&mut a, "docs/plan.txt");
+        typ(&mut a, "x");
+        grimacs_tick(&mut a, now_ms().wrapping_add(6000));
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "dirty")), (String::new(), "0".to_string()));
+        assert_eq!(std::fs::read_to_string(format!("{home}/docs/plan.txt")).unwrap(), "xold\n");
+        assert_eq!(probe(&mut a, "backup"), "old\\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(format!("{home}/.grimacs.d/backups")).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        crate::light::test_files_reach(None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -818,9 +818,13 @@ fn step(a: &mut App, s: Step) -> VecDeque<Item> {
             return exec(a, items);
         }
         Step::Insert(xs) => {
+            // (at most a literal's limit inserted by one step)
             let mut text = String::new();
             for x in &xs {
                 if let Ok(Val::Str(s)) = value(a, x) {
+                    if text.len() + s.len() > crate::grimacsread::STRING_MAX {
+                        break;
+                    }
                     text.push_str(&s);
                 }
             }
@@ -922,10 +926,10 @@ fn insert_text(a: &mut App, text: &str) {
     if text.is_empty() || !g::may_edit(a) {
         return;
     }
-    let t = now_ms();
-    for c in text.chars() {
-        let key = if c == '\n' { EditKey::Kb(KbInput::Done) } else { EditKey::Kb(KbInput::Char(c as u32)) };
-        g::edit(a, key, t);
+    // (one edit, drawn once: Emacs's insert puts the text at point and leaves the region as it is)
+    let at = cur(a).doc.buf.caret();
+    if crate::textview::textdoc_replace(&mut cur(a).doc, at, at, text, now_ms()) {
+        g::after(a, crate::textview::Did::Edited);
     }
 }
 
@@ -935,6 +939,10 @@ fn message_format(f: &str, vals: &[Val]) -> String {
     let mut it = f.chars();
     let mut k = 0;
     while let Some(c) = it.next() {
+        // (an echo of at most a literal's limit)
+        if out.len() > crate::grimacsread::STRING_MAX {
+            break;
+        }
         if c != '%' {
             out.push(c);
             continue;

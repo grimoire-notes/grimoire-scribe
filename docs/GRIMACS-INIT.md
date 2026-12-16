@@ -12,7 +12,7 @@ Grimacs say the same.
 
 | Machine | The file | Shown in Grimacs as |
 |---|---|---|
-| A computer | `~/.grimacs.d/init.el`. When `~/.grimacs.d/` is not there and `~/.config/grimacs/` is (`$XDG_CONFIG_HOME/grimacs/` when that is set), that folder instead | `~/.grimacs.d/init.el` |
+| A computer | `~/.grimacs.d/init.el`. When `~/.grimacs.d/` is not there and `~/.config/grimacs/` is (`$XDG_CONFIG_HOME/grimacs/` when that is set), that folder instead | `~/.grimacs.d/init.el` (or `~/.config/grimacs/init.el`) |
 | A reader (Kindle) | `grimoire/grimacs/init.el` in the data folder (USB: `grimoire/grimacs/init.el`) | `/grimacs/init.el` |
 
 There is one init folder. `(load "keys")` reads `keys.el` beside init.el; nothing outside the folder is read.
@@ -42,7 +42,11 @@ the 2-second write puts it in the data folder, as it writes a note.
 **Errors.** A form is applied whole or skipped whole. A mistake (a key Grimacs cannot read, a value out of range, a
 command misspelled, a string or list not closed) skips that form only, and lists it in `*Warnings*` (`C-x b
 *Warnings*`) as `init.el:LINE: what`, under `Errors in ...`; at a start the echo says `... has errors (C-x b
-*Warnings*)`. Forms Grimacs does not have are listed under `Not in Grimacs (skipped)`, without an echo. In
+*Warnings*)`. Inside a block (`progn`, `when`, `with-eval-after-load`, a use-package's `:init` and `:config`, each
+`:bind` pair and `:custom` entry) every form counts on its own, so a mistake skips that form and the rest of the
+block still applies. Forms Grimacs does not have are listed under `Not in Grimacs (skipped)`, without an echo; so
+is a command Grimacs does not have (`Not in Grimacs: org-roam-graph`), while a name spelled nearly as one of its
+commands is an error (`Not a command: org-todoo. Did you mean org-todo?`). In
 `*Warnings*`, RET visits the line, `g` reads the files again, `n` and `p` move, `q` leaves. Grimacs always opens,
 whatever the file holds.
 
@@ -60,14 +64,17 @@ one a toggle just changed, the echo says so: `(your init file sets it again at t
 (custom-set-variables '(make-backup-files nil))  ; the block Customize writes
 (defvar my/journal "journal/")               ; a variable of your own: a string, number, t or nil
 (add-to-list 'auto-mode-alist '("\\.txt\\'" . org-mode))
+(defalias 'yes-or-no-p 'y-or-n-p)            ; the same as (setq use-short-answers t)
 (evil-mode 1)                                ; a mode: 1 or no argument turns it on, -1 or 0 off
 (which-key-mode -1)
 (auto-save-visited-mode 1)
 (org-pretty -1)                              ; Grimacs's Org display (M-x org-pretty)
 ```
 
-A value of the wrong type, or out of range, is an error that names the range; nothing is changed to fit. A
-variable that only a computer uses is taken quietly on a reader, so one file serves every machine.
+A value of the wrong type, or out of range, is an error that names the range or the values the variable takes;
+nothing is changed to fit. A variable that only a computer uses is taken quietly on a reader, so one file serves
+every machine. Setting a variable Grimacs does not have is a note (`Not in Grimacs: my-inbox`), but a string,
+number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the forms after it can read it.
 
 | Variable | Default | Takes | Does |
 |---|---|---|---|
@@ -75,12 +82,12 @@ variable that only a computer uses is taken quietly on a reader, so one file ser
 | `which-key-mode` (a mode) | on | on, off | the keys that can follow a prefix |
 | `which-key-idle-delay` | 1.0 | 0 to 10 | seconds before that list |
 | `org-pretty` (a mode, Grimacs's own) | on, or what M-x left | on, off | Grimacs's Org display |
-| `auto-save-visited-mode` (a mode) | off | on, off | on a computer, files outside Notes are written after the interval too (notes always are) |
+| `auto-save-visited-mode` (a mode) | off | on, off | on a computer, files outside Notes are written after the interval too (notes always are); it never asks, so a file whose backup cannot be kept waits for C-x C-s |
 | `auto-save-visited-interval` | 5 | 1 to 3600 | seconds after the last edit |
 | `auto-save-default` | t | t, nil | auto-save copies `#name#` of computer files |
 | `auto-save-timeout` | 30 | 5 to 3600 | seconds of idle before an auto-save copy |
 | `make-backup-files` | t | t, nil | `name~` before a run's first save of a computer file |
-| `backup-directory-alist` | nil | `(("." . "DIR"))` only | backups in DIR instead of beside the file |
+| `backup-directory-alist` | nil | `(("." . "DIR"))` only | backups in DIR instead of beside the file (DIR made, mode 0700, when missing) |
 | `default-directory` | `"~/"` | a folder | where C-x C-f starts in a buffer with no file |
 | `initial-buffer-choice` | nil: the start screen | nil, t (`*scratch*`), a path | the buffer shown at the first open |
 | `inhibit-startup-screen` | nil | t, nil | t: `*scratch*` when initial-buffer-choice is nil |
@@ -89,7 +96,7 @@ variable that only a computer uses is taken quietly on a reader, so one file ser
 | `mac-command-modifier` (or `ns-command-modifier`) | `'super` | `'super`, `'control`, `'meta` | the Command key, on a Mac |
 | `grimacs-file-reach` | `'home` on a computer | `'notes` only | narrows C-x C-f and C-x d to Notes |
 | `org-roam-dailies-directory` | `"daily/"` | a folder in Notes | the dailies' folder |
-| `auto-mode-alist` | Grimacs's modes by name | `("\\.EXT\\'" . MODE)`, MODE one of org-mode, markdown-mode, text-mode, emacs-lisp-mode, fundamental-mode | modes by extension |
+| `auto-mode-alist` | Grimacs's modes by name | `("\\.EXT\\'" . MODE)`, MODE one of org-mode, markdown-mode, text-mode, emacs-lisp-mode, fundamental-mode (another mode is a note) | modes by extension |
 | `user-full-name`, `user-mail-address` | `""` | strings | kept |
 | `create-lockfiles` | | t, nil | taken; Grimacs makes none |
 
@@ -126,9 +133,10 @@ evil-define-key.
 string or `(kmacro "...")`, which plays those keys; or `(lambda () (interactive) STEPS...)`.
 
 **Key syntax** is kbd's: the modifiers `C-`, `M-`, `S-` and `s-`; `RET`, `TAB`, `SPC`, `DEL`, `ESC`; `<f1>` to
-`<f12>`; `<up>`, `<down>`, `<left>`, `<right>`, `<home>`, `<end>`, `<prior>`, `<next>`, `<delete>`, `<backspace>`,
-`<return>`, `<tab>`, `<escape>`; `<leader>` in evil's maps (SPC); and `<remap> <command>`. At most 6 keys in a
-sequence. A key this machine cannot type (`s-` on a reader) is kept, with a note.
+`<f10>`; `<up>`, `<down>`, `<left>`, `<right>`, `<home>`, `<end>`, `<prior>`, `<next>`, `<delete>`, `<backspace>`,
+`<return>`, `<tab>`, `<escape>`; `<leader>` in evil's maps (SPC, Grimacs's only leader); and `<remap> <command>`.
+At most 6 keys in a sequence. No keyboard gives Grimacs a `C-M-` chord (Ctrl with Alt is AltGr, which types) or
+`<f11>` and `<f12>`: a binding with one is skipped, with a note.
 
 **Which binding wins,** the first of: the evil state's map for the buffer's mode; the evil state's global map; the
 mode's map; the global map; Grimacs's own keys for the mode; Grimacs's keys. C-h k and which-key look in the same
@@ -268,7 +276,6 @@ Taken quietly, because Grimacs already behaves so or has nothing to set:
 (setq custom-file (expand-file-name "custom.el" user-emacs-directory))
 (setq gc-cons-threshold 100000000)
 (set-language-environment "UTF-8")
-(defalias 'yes-or-no-p 'y-or-n-p)
 (global-visual-line-mode 1)
 (menu-bar-mode -1)
 (tool-bar-mode -1)
@@ -294,6 +301,8 @@ Listed under `Not in Grimacs (skipped)`, one line each:
 (setq org-roam-directory "~/org/roam/")   ; Grimacs keeps its notes in Notes
 (let ((x 1)) (message "%d" x))
 (shell-command "make")
+(require 'init-evil)                  ; a file of the init folder loads with (load "init-evil")
+(evil-set-leader 'normal (kbd ","))   ; Grimacs's leader is SPC
 ```
 
 ## Limits, and what an init file never does

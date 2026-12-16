@@ -197,8 +197,9 @@ In Grimoire's data folder beside settings.ini, written atomically and only when 
     evil=1
     pretty=0
 
-`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. Twenty recent entries at most,
-newest first. It is read strictly: a line whose path leaves Notes (or whose page
+`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. Recent entries newest first:
+`recentf-max-saved-items` of them (20 unless the init file sets it, at most 100), written up to half the file's
+64 KiB. It is read strictly: a line whose path leaves Notes (or whose page
 form is not a page's) is dropped, an unknown key is carried as it is, and a file there but unreadable is never
 written over. The buffers come back at the next start unread, each read when it is first shown.
 
@@ -206,7 +207,7 @@ The `file-` keys hold files outside Notes on a computer (section 2.11), by their
 `bookmark=` and `buffer=` stay Notes only. Where there is no files reach the `file-` keys are unknown keys, carried as
 they are, so a grimacs.ini copied to a reader reads as before. On a computer a `file-` line whose path cannot be
 read as one is dropped; a path that no longer opens (a disk not plugged in) is kept, and refused only when opened.
-The twenty recent entries are of both kinds.
+The recent entries are of both kinds.
 
 ### 2.8 Probes and taps
 
