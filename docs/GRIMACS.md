@@ -114,6 +114,13 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-l | the screen cleaned (a flash) | |
 | C-x C-+, C-x C-=, C-x C--, C-x C-0 | text-scale-increase, text-scale-decrease, text-scale-set: every buffer's text a step of 1.2 larger or smaller, or back to the default 85% of the body's size; right after one, `+`, `=`, `-` or `0` alone again (text-scale-adjust's repeat). grimacs.ini keeps it (#550) | |
 | C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list | `C-x` chip, `r` |
+| M-%, M-x replace-string | query-replace (`y`/SPC replace, `n`/DEL skip, `!` the rest, `.` this one and stop, `q`/RET/Esc stop, C-g quit, `?` the keys; another key stops and does its own), replace-string: the text as typed, not a regexp; a search with no capital matches any case and the replacement then follows the case it replaces (case-fold-search, case-replace); in the region, else from the caret to the end; nothing typed: the last pair again ("Replaced %d occurrences"). `!` and replace-string are one undo step (#551) | |
+| M-q | fill-paragraph: the paragraph at the caret to fill-column (70; the init file's `(setq fill-column N)`), a list item's hang kept; a heading, keyword, drawer, table or comment line is no paragraph (#551) | |
+| C-t, M-t, M-u, M-l, M-c | transpose-chars, transpose-words, upcase-word, downcase-word, capitalize-word (#551) | |
+| M-s o | occur: *Occur* lists the lines with the text (as typed), RET or `o` goes to one, `n` `p` move, `q` leaves (#551) | |
+| C-x ( C-x ) C-x e, F3 F4 | kmacro-start-macro, kmacro-end-macro, kmacro-end-and-call-macro (then `e` alone again), kmacro-start-macro-or-insert-counter, kmacro-end-or-call-macro: the keyboard's keys recorded as Grimacs takes them, Def in the mode line meanwhile; F3 in a macro puts in its counter (#551) | |
+| C-x r s (x), C-x r i (g), C-x r SPC, C-x r j | copy-to-register, insert-register, point-to-register, jump-to-register: the next key names the register (a run's; not kept) (#551) | `C-x` chip, `r` |
+| C-x r k, C-x r y, C-x r o, C-x r t | kill-rectangle, yank-rectangle, open-rectangle, string-rectangle: the rectangle between the mark and the caret, a column a character (a tab counts one) (#551) | `C-x` chip, `r` |
 | C-x p p | project-switch-project: a notebook | dashboard's Open project |
 | C-x 1, 2, 3, 0, o | "One window: this is paper." | |
 | C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
@@ -129,6 +136,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | M-RET, M-Left, M-Right | a new item or heading; a heading's level | |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." | |
 
+A function key bound by Grimacs or the init file runs its command; one bound to nothing types nothing (#551).
 M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart, the alias, ref and tag
 add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
 recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6) and dread. A key

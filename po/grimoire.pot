@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-16 15:56-0600\n"
+"POT-Creation-Date: 2026-12-16 16:13-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3704,7 +3704,8 @@ msgid "Org-pretty mode disabled"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
-#: rust/src/grimacscmd.rs
+#. TRANSLATORS: (also) Grimacs's echo area after C-g.
+#: rust/src/grimacscmd.rs rust/src/grimacsedit.rs
 msgid "Quit"
 msgstr ""
 
@@ -3998,6 +3999,186 @@ msgid "%d package installed. Grimacs started in %s seconds."
 msgid_plural "%d packages installed. Grimacs started in %s seconds."
 msgstr[0] ""
 msgstr[1] ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a command needs a region and none is selected. One
+#. line of about 1300 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "The mark is not set now, so there is no region"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's string-rectangle prompt (Emacs's words): the text that replaces each line's part
+#. of the rectangle. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "String rectangle: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's query-replace prompt (Emacs's words): %s what is replaced. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replace %s with: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's replace-string prompt (Emacs's words): %s what is replaced. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replace string %s with: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's query-replace prompt with the last replacement as its default (Emacs's words): %s
+#. what was replaced, %s with what. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replace (default %s → %s): "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's replace-string prompt with the last replacement as its default (Emacs's words): %s
+#. what was replaced, %s with what. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replace string (default %s → %s): "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's query-replace prompt (Emacs's words, M-%). About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Query replace: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's replace-string prompt (Emacs's words). About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Replace string: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after query-replace or replace-string (Emacs's words): %d how many. About 700 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replaced %d occurrence"
+msgid_plural "Replaced %d occurrences"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: Grimacs's echo area while query-replace asks about a match (Emacs's words): %s what is
+#. replaced, %s with what; `?` is a key (keep it). About 1300 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replacing %s with %s: (? for help)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's query-replace help (Emacs's keys): y, SPC, n, DEL, !, ., q and RET are keys (keep
+#. them). One line of about 1700 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid ""
+"y or SPC: replace, n or DEL: skip, !: all the rest, .: this one and stop, q "
+"or RET: stop"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-t at the buffer's start. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Beginning of buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for M-t with fewer than two words. About 800 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Don't have two things to transpose"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's occur prompt: the text whose lines are listed (as typed, not a regexp). About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "List lines matching: "
+msgstr ""
+
+#. TRANSLATORS: *Occur*'s first line (Emacs's words): %d how many lines, %s the text looked for, %s the buffer's
+#. name. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "%d match for “%s” in buffer: %s"
+msgid_plural "%d matches for “%s” in buffer: %s"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when occur finds nothing: %s the text looked for. About
+#. 1000 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Searched 1 buffer; no matches for ‘%s’"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x ( while a macro is recorded already. About 800 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Already defining keyboard macro"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a keyboard macro begins to be recorded. About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Defining kbd macro..."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x ) with no macro being recorded. About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Not defining kbd macro"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a keyboard macro has been recorded. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Keyboard macro defined"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x e before any macro is recorded. About 800 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "No kbd macro has been defined"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register the region is copied to.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Copy to register: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register whose text is inserted.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Insert register: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register the caret's place is
+#. kept in. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Point to register: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register whose place is gone to.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Jump to register: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r i on a register holding a place. About 700 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Register does not contain text"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r j when the register's buffer was killed.
+#. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "That register's buffer no longer exists"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r j on a register holding text. About 1000 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Register doesn't contain a buffer position"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): %s the register's name, one character. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Register ‘%s’ is empty"
+msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area when an evil mode key that changes text is typed in a buffer that
 #. cannot change (Emacs's words). One line of about 700 px at 44 px.

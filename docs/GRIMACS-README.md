@@ -61,6 +61,33 @@ Windows, Grimacs works inside Notes. On a Mac or Linux, C-x C-f and dread also r
 | M-d, M-DEL | kill a word forward, back |
 | C-d | delete a character |
 | C-x C-+, C-x C--, C-x C-0 | text larger, smaller, back to the default (then `+`, `-`, `0` alone repeat) |
+| C-t, M-t | swap two characters, two words |
+| M-u, M-l, M-c | a word in capitals, small letters, capitalized |
+| M-q | fill the paragraph to 70 columns (`(setq fill-column N)` in the init file to change it) |
+
+## Search and replace
+
+| Keys | What they do |
+|---|---|
+| C-s, C-r | search forward, back |
+| M-% | replace, asking at each match: `y` or SPC replaces, `n` skips, `!` does the rest, `q` stops |
+| M-x replace-string | replace every match at once |
+| M-s o | list the lines that match in *Occur*; RET there goes to the line |
+
+A search with no capital letter matches any case, and the replacement follows the case of what it replaces. In a
+region, a replace works only there; otherwise from the caret to the end.
+
+## Macros, registers, rectangles
+
+| Keys | What they do |
+|---|---|
+| C-x (, C-x ) | start, stop recording a keyboard macro (Def shows in the mode line) |
+| C-x e | play it (then `e` alone plays it again) |
+| F3, F4 | start recording, stop or play; F3 while recording puts in a counter (0, 1, 2...) |
+| C-x r s, C-x r i | copy the region to a register, insert a register (then a key names it: `a`, `b`...) |
+| C-x r SPC, C-x r j | keep the caret's place in a register, jump back to it |
+| C-x r k, C-x r y | kill the rectangle between the mark and the caret, put it back |
+| C-x r o, C-x r t | open a rectangle of spaces, put a text on each of its lines |
 
 ## Notes (org-roam)
 
