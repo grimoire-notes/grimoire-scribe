@@ -29,7 +29,7 @@
 use crate::notelink::{links_in_line, NoteLink};
 use crate::notemd::{md_emphasis, md_enter, md_indent_by, md_line_after, md_toggle, Block, Carry, Edits, Enter, Span, INDENT};
 use crate::orgline::{org_emphasis, org_enter, org_line_after, org_spans, org_toggle, ORG_INDENT};
-use crate::orgpretty::{glyph_draw, glyph_w, lean, pretty_looks, Pretty};
+use crate::orgpretty::{glyph_draw, glyph_w, heading_looks, lean, pretty_looks, Pretty};
 use crate::prelude::*;
 use crate::textedit::{move_home_end, move_line, EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
 
@@ -94,8 +94,17 @@ fn px_of(scale: f32) -> f32 {
 }
 
 /// A paragraph's scale: Markdown's headings 1.6, 1.3, 1.15 (levels 4 to 6 the body's size, bold); Org's title 1.5 and
-/// headings 1.25, 1.12 (level 3 and deeper the body's size, bold).
-fn scale_of(d: Dialect, b: Block) -> f32 {
+/// headings 1.25, 1.12 (level 3 and deeper the body's size, bold). Grimacs's look (`look`, the body's scale; #550) is
+/// subtler: the title and Markdown's level 1 at 1.25, then 1.15 and 1.07, each times the body's scale.
+fn scale_of(d: Dialect, b: Block, look: Option<f32>) -> f32 {
+    if let Some(z) = look {
+        return z * match (d, b) {
+            (Dialect::Md, Block::Heading(1)) | (Dialect::Org, Block::Title) => 1.25,
+            (Dialect::Md, Block::Heading(2)) | (Dialect::Org, Block::Heading(1)) => 1.15,
+            (Dialect::Md, Block::Heading(3)) | (Dialect::Org, Block::Heading(2)) => 1.07,
+            _ => 1.0,
+        };
+    }
     match (d, b) {
         (Dialect::Md, Block::Heading(1)) => 1.6,
         (Dialect::Md, Block::Heading(2)) => 1.3,
@@ -265,6 +274,8 @@ struct ViewShaper {
     pretty: bool,
     /// what the text's first paragraph is read with: Carry::Top when it may open Markdown's front matter (front_top)
     top: Carry,
+    /// Grimacs's look: the body's scale, headings subtler (TextDoc.look); None for a text note's
+    look: Option<f32>,
 }
 
 impl ViewShaper {
@@ -273,7 +284,7 @@ impl ViewShaper {
     fn shape(&self, para: &str, start: Option<usize>, prev: Option<&ViewFmt>) -> ViewFmt {
         if self.dialect == Dialect::Fixed {
             let spans = vec![Span { start: 0, end: para.len(), code: true, ..Default::default() }];
-            return ViewFmt { block: Block::Code, level: 0, scale: 1.0, spans, hang: 0, task: None, carry: Carry::None, links: Vec::new(), collapsible: false, reveal: false };
+            return ViewFmt { block: Block::Code, level: 0, scale: self.look.unwrap_or(1.0), spans, hang: 0, task: None, carry: Carry::None, links: Vec::new(), collapsible: false, reveal: false };
         }
         let org = self.dialect == Dialect::Org;
         let carried = match prev {
@@ -313,6 +324,14 @@ impl ViewShaper {
         } else {
             // (slanted only while pretty)
             spans.iter_mut().for_each(|sp| sp.italic = false);
+            // (a heading's flower stays on the caret's line, as org-bullets draws it; its stars take no room, #550)
+            if self.pretty && reveal {
+                let head: Vec<(usize, usize, Look)> = heading_looks(para, &m, self.dialect)
+                    .into_iter()
+                    .map(|(a, b, p)| (a, b, if let Pretty::Glyph(g) = p { Look::Glyph(g) } else { Look::Hidden }))
+                    .collect();
+                spans = overlay(spans, &head);
+            }
             if !links.is_empty() {
                 spans = overlay(spans, &link_looks(para, &links, reveal));
             }
@@ -324,7 +343,7 @@ impl ViewShaper {
         ViewFmt {
             block: m.block,
             level,
-            scale: scale_of(self.dialect, m.block),
+            scale: scale_of(self.dialect, m.block, self.look),
             spans,
             hang,
             task,
@@ -372,7 +391,13 @@ impl Shaper for ViewShaper {
 
 /// The shaper of a document's dialect, with its caret when the caret is shown (a writable document).
 fn shaper_of(d: &TextDoc) -> ViewShaper {
-    ViewShaper { dialect: d.dialect, caret: (!d.readonly).then(|| d.buf.caret()), pretty: d.pretty && d.dialect != Dialect::Fixed, top: front_top(d.buf.text(), d.dialect) }
+    ViewShaper {
+        dialect: d.dialect,
+        caret: (!d.readonly).then(|| d.buf.caret()),
+        pretty: d.pretty && d.dialect != Dialect::Fixed,
+        top: front_top(d.buf.text(), d.dialect),
+        look: d.look,
+    }
 }
 
 /// The most lines after a Markdown text's first `---` line its closing `---` may come in, for front matter.
@@ -412,9 +437,10 @@ fn relayout(d: &mut TextDoc) {
             d.buf.damage_range(0, e);
         }
     }
-    // (org-pretty turned on or off: every paragraph read again)
-    if d.view.pretty != sh.pretty {
+    // (org-pretty turned on or off, or Grimacs's look changed: every paragraph read again)
+    if d.view.pretty != sh.pretty || d.view.look != sh.look {
         d.view.pretty = sh.pretty;
+        d.view.look = sh.look;
         let n = d.buf.len();
         d.buf.damage_range(0, n);
     }
@@ -467,10 +493,13 @@ pub struct TextView {
     top: Carry,
     /// whether the layout was made with org-pretty on
     pretty: bool,
+    /// the look the layout was made with (TextDoc.look)
+    look: Option<f32>,
 }
 
 /// One document on screen. `crlf`: the file's line endings were all \r\n; textdoc_bytes writes them back. `pretty`:
-/// drawn with org-pretty (orgpretty.rs; Grimacs's buffers, while it is on), the caret's line as it is.
+/// drawn with org-pretty (orgpretty.rs; Grimacs's buffers, while it is on), the caret's line as it is but for a
+/// heading's flower. `look`: Grimacs's look, the body's scale with headings subtler (scale_of); None for a text note.
 #[derive(Default)]
 pub struct TextDoc {
     pub buf: TextBuf,
@@ -479,6 +508,7 @@ pub struct TextDoc {
     pub readonly: bool,
     pub crlf: bool,
     pub pretty: bool,
+    pub look: Option<f32>,
     pub view: TextView,
 }
 
@@ -1641,7 +1671,7 @@ mod tests {
     #[test]
     fn a_long_paragraph_lays_out_in_bounded_time() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None, look: None };
         let n = TEXT_MAX - 64;
         let bold = "**bo** ".repeat(n / 7);
         let word = "a".repeat(n);
@@ -1729,7 +1759,7 @@ mod tests {
     #[test]
     fn a_fence_typed_and_taken_away_lays_out_as_a_fresh_layout() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None, look: None };
         let mut b = TextBuf::new("# Head\n- item\n**bold** `x`\n* * *\nend");
         let mut l = TextLayout::default();
         l.sync(&mut b, &sh, 1200, 1);

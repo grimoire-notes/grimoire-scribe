@@ -127,7 +127,8 @@ keyup 27 0
 key 27 0
 keyup 27 0
 wait 2600
-expect grimacs.disk is [[file:~/Documents/plan.txt]]
+expect grimacs.disk has \n#+title: links\n#+date:
+expect grimacs.disk has \n\n[[file:~/Documents/plan.txt]]
 expect grimacs.backup is -
 key 30 1
 keyup 30 1

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-16 09:12-0600\n"
+"POT-Creation-Date: 2026-12-16 15:56-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3682,6 +3682,13 @@ msgstr ""
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "Couldn't keep a backup of %s: not saved (C-x C-s asks)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-x C-+, C-x C-- or C-x C-0 (text-scale-adjust): %d the text's size in
+#. percent (keep %d%%); +, - and 0 are keys (keep them). One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Text size %d%%. Use +,-,0 for further adjustment"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are

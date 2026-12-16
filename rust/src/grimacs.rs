@@ -377,6 +377,8 @@ pub struct GrimacsState {
     pub(crate) config_read: bool,
     /// org-pretty off this session (grimacs.ini's toggle, or the init file's)
     pub(crate) plain: bool,
+    /// a text-scale key was the last one: `+`, `=`, `-` or `0` alone adjusts again (text-scale-adjust's repeat)
+    pub(crate) scale_more: bool,
     /// the steps, macros and hooks running or waiting (grimacsrun.rs)
     pub(crate) run: crate::grimacsrun::Runner,
     /// keys of a prefix in the user's evil maps, typed so far
@@ -593,9 +595,11 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
     let s = gm.as_deref_mut().unwrap();
     let i = s.cur;
     let pretty = !s.plain;
+    let look = look_of(s);
     let b = &mut s.bufs[i];
     b.doc.view.body = body;
     b.doc.pretty = pretty;
+    b.doc.look = look;
     let rects = textview_paint(screen, &mut b.doc, full, follow);
     if full {
         return;
@@ -1098,6 +1102,20 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
     }
     if !st(a).echo.is_empty() && st(a).prefix.is_empty() && st(a).user_keys.is_empty() {
         st(a).echo.clear();
+    }
+    // (right after C-x C-+, C-x C-- or C-x C-0: `+`, `=`, `-` or `0` alone adjusts again; any other key ends that)
+    if std::mem::take(&mut st(a).scale_more) && st(a).prefix.is_empty() {
+        let step = match chord.as_deref() {
+            Some("+") | Some("=") => Some(1),
+            Some("-") => Some(-1),
+            Some("0") => Some(0),
+            _ => None,
+        };
+        if let Some(step) = step {
+            cmd::text_scale(a, step);
+            sync_echo(a);
+            return;
+        }
     }
     let chord = crate::grimacsevil::evil_chord(&st(a).evil, chord);
     if let Some(ch) = chord.as_deref() {
@@ -1882,6 +1900,12 @@ pub fn grimacs_keyboard_area(a: &App) -> Option<Rect> {
     }
 }
 
+/// Grimacs's look for its buffers: the text's size (C-x C-+ and C-x C--, grimacs.ini's `zoom=`) and headings subtler
+/// than a text note's (textview.rs's scale_of, #550).
+fn look_of(s: &GrimacsState) -> Option<f32> {
+    Some(cmd::text_scale_pct(&s.ini) as f32 / 100.0)
+}
+
 // ---- the runner's ----
 
 /// What the runner's `grimacs.*` checks read (docs/SIM.md, docs/GRIMACS.md section 2). -1 for any other.
@@ -1890,6 +1914,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
     let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
     let i = s.cur.min(s.bufs.len().saturating_sub(1));
     s.bufs[i].doc.pretty = !s.plain;
+    s.bufs[i].doc.look = look_of(s);
     if s.open && s.bufs[i].doc.view.body.w > 0 {
         textview_sync(&mut s.bufs[i].doc);
     }
@@ -1985,6 +2010,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "dash.sel" => s.dash_sel.map_or(0, |i| i + 1).to_string(),
         "prefix" => s.prefix.clone(),
         "pretty" => (!s.plain as i32).to_string(),
+        "zoom" => cmd::text_scale_pct(&s.ini).to_string(),
         "mode" => mode_name(b).to_string(),
         // (the init file: its errors and notes counted, its bindings, the files it read, and the echo's lines so far)
         "init.errors" => s.config.errors().to_string(),
@@ -2193,7 +2219,7 @@ mod tests {
         grimacs_key_up(a, &ev);
     }
 
-    /// Text typed (lower case letters, digits, '.', '_', '-', '/' and spaces; upper case with Shift).
+    /// Text typed (lower case letters, digits, '.', '_', '-', '/', '*' and spaces; upper case with Shift).
     fn typ(a: &mut App, text: &str) {
         const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
         for c in text.chars() {
@@ -2206,6 +2232,7 @@ mod tests {
                 '/' => (53, 0),
                 '-' => (12, 0),
                 '_' => (12, KEYMOD_SHIFT),
+                '*' => (9, KEYMOD_SHIFT),
                 ' ' => (57, 0),
                 _ => panic!("{c}"),
             };
@@ -2735,14 +2762,17 @@ mod tests {
         key(&mut a, 45, C);
         key(&mut a, 31, C);
         assert_eq!(probe(&mut a, "echo"), "Wrote foo.org");
-        assert_eq!(std::fs::read(r.join("notes/foo.org")).unwrap(), b"hi");
+        // (a new note starts with a node's header, #550; what was typed after it)
+        let foo = std::fs::read_to_string(r.join("notes/foo.org")).unwrap();
+        assert!(foo.starts_with(":PROPERTIES:\n:ID:") && foo.contains("#+title: foo\n") && foo.ends_with("\n\nhi"), "{foo}");
         // (a new note's first write makes Notes again when it went)
         find_file(&mut a, "bar.org");
         typ(&mut a, "b");
         std::fs::remove_dir_all(r.join("notes")).unwrap();
         key(&mut a, 45, C);
         key(&mut a, 31, C);
-        assert_eq!(std::fs::read(r.join("notes/bar.org")).unwrap(), b"b");
+        let t = std::fs::read_to_string(r.join("notes/bar.org")).unwrap();
+        assert!(t.starts_with(":PROPERTIES:\n") && t.contains("#+title: bar\n") && t.ends_with("\n\nb"), "{t}");
         std::fs::remove_dir_all(r.join("notes")).unwrap();
         std::fs::write(r.join("notes"), b"x").unwrap();
         let said = format!("Notes ({}) is not a folder Grimacs can use.", crate::roam::roam_dir());
@@ -2818,7 +2848,8 @@ mod tests {
         key(&mut a, 31, C);
         key(&mut a, 21, 0);
         assert_eq!(probe(&mut a, "echo"), "Wrote ideas/2026/x.org");
-        assert_eq!(std::fs::read(r.join("notes/ideas/2026/x.org")).unwrap(), b"idea");
+        let x = std::fs::read_to_string(r.join("notes/ideas/2026/x.org")).unwrap();
+        assert!(x.starts_with(":PROPERTIES:\n") && x.contains("#+title: x\n") && x.ends_with("\n\nidea"), "{x}");
         assert_eq!((probe(&mut a, "dirty"), probe(&mut a, "saves")), ("0".into(), "1".into()));
         // Back: asked; n stays in Grimacs with the edits
         find_file(&mut a, "more/y.org");
@@ -2834,7 +2865,8 @@ mod tests {
         key(&mut a, 45, C);
         key(&mut a, 31, C);
         assert_eq!(probe(&mut a, "echo"), "Wrote more/y.org");
-        assert_eq!(std::fs::read(r.join("notes/more/y.org")).unwrap(), b"y");
+        let t = std::fs::read_to_string(r.join("notes/more/y.org")).unwrap();
+        assert!(t.starts_with(":PROPERTIES:\n") && t.contains("#+title: y\n") && t.ends_with("\n\ny"), "{t}");
         let _ = std::fs::remove_dir_all(&r);
     }
 
@@ -3231,7 +3263,7 @@ mod tests {
     }
 
     /// org-pretty, on by default: flowers for the headings' stars, emphasis without its markers, a link as its
-    /// description, a bullet, `#+title:` gone, an entity; the caret's line as it is. M-x org-pretty turns it off (kept
+    /// description, a bullet, `#+title:` gone, an entity; the caret's line as it is but its flower. M-x org-pretty turns it off (kept
     /// in grimacs.ini) and on again. Markdown the same.
     #[test]
     fn org_pretty_shows_flowers_away_from_the_caret() {
@@ -3243,7 +3275,8 @@ mod tests {
         assert_eq!(seen(&mut a), ["#+title: Waves", "\u{273F} One", "\u{2740} Two it and b", "\u{2013} item Desc", "\u{3B1} \u{2192} x"]);
         assert_eq!(probe(&mut a, "line.2"), "** Two /it/ and *b*", "the text itself is untouched");
         key(&mut a, 49, C);
-        assert_eq!(seen(&mut a)[..2], ["Waves", "* One"]);
+        assert_eq!(seen(&mut a)[..2], ["Waves", "\u{273F} One"], "the caret's heading keeps its flower (#550)");
+        assert_eq!(probe(&mut a, "line.1"), "* One");
         key(&mut a, 45, M);
         typ(&mut a, "org-pretty");
         key(&mut a, RET, 0);
@@ -3261,6 +3294,86 @@ mod tests {
         key(&mut a, 49, C);
         let md: Vec<String> = (0..3).map(|n| probe(&mut a, &format!("line.{n}.seen"))).collect();
         assert_eq!(md, ["\u{2740} Head", "bold code d", "- a"], "the caret's line (the last) as it is");
+    }
+
+    /// #550: a heading typed by hand shows its flower at once, the caret on its line, where emphasis still shows its
+    /// markers. A new `.org` note opened by C-x C-f starts with a node's header (its id drawer, its title from its
+    /// name, today's date), modified, typing after it; a new `.md` one with front matter; an existing note as it is.
+    #[test]
+    fn a_typed_heading_flowers_at_once_and_a_new_note_has_its_header() {
+        let (mut a, _r) = front("look", &[("p.org", "#+title: P\n")]);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "text"), "#+title: P\\n", "an existing note as it is");
+        key(&mut a, 45, C);
+        key(&mut a, 33, C);
+        typ(&mut a, "brand.org");
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "echo")), ("brand.org".into(), "(New file)".into()));
+        let text = probe(&mut a, "text");
+        assert!(text.starts_with(":PROPERTIES:\\n:ID:       ") && text.contains(":END:\\n#+title: brand\\n#+date: "), "{text}");
+        assert!(probe(&mut a, "modeline").contains("**"), "modified");
+        let at = text.matches("\\n").count();
+        typ(&mut a, "* Head /it/");
+        assert_eq!(probe(&mut a, &format!("line.{at}")), "* Head /it/");
+        assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head /it/", "the flower at once; emphasis as typed");
+        key(&mut a, RET, 0);
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head it");
+        key(&mut a, 45, C);
+        key(&mut a, 33, C);
+        typ(&mut a, "mark.md");
+        key(&mut a, RET, 0);
+        let md = probe(&mut a, "text");
+        assert!(md.starts_with("---\\n") && md.contains("title: mark"), "{md}");
+    }
+
+    /// #550: C-c n i where there is no text to link from (the start screen) asks for a node by name and opens it, a
+    /// new one made, as C-c n f does.
+    #[test]
+    fn node_insert_on_the_start_screen_opens_the_node() {
+        let (mut a, _r) = front("ninsert", &[("p.org", "#+title: P\n")]);
+        key(&mut a, 46, C);
+        typ(&mut a, "d");
+        assert_eq!(probe(&mut a, "mode"), "Dashboard");
+        key(&mut a, 46, C);
+        typ(&mut a, "ni");
+        assert_eq!(probe(&mut a, "mini"), "Node: ");
+        typ(&mut a, "brand new");
+        key(&mut a, RET, 0);
+        assert!(probe(&mut a, "buffer").ends_with("-brand_new.org"), "{}", probe(&mut a, "buffer"));
+        assert!(probe(&mut a, "text").contains("#+title: brand new\\n"));
+    }
+
+    /// #550: Grimacs's text at 85% by default; C-x C-+ a step of 1.2 larger, then `-` alone a step smaller again,
+    /// `-` once more smaller still, another key ends the repeat, C-x C-0 back to the default; grimacs.ini keeps a size
+    /// that is not the default; the bounds hold.
+    #[test]
+    fn text_scale_keys_change_the_size_and_the_ini_keeps_it() {
+        let (mut a, r) = front("tscale", &[("p.org", "* Head\nbody\n")]);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "zoom"), "85");
+        key(&mut a, 45, C);
+        key(&mut a, 13, C | KEYMOD_SHIFT);
+        assert_eq!((probe(&mut a, "zoom"), probe(&mut a, "echo")), ("102".into(), "Text size 102%. Use +,-,0 for further adjustment".into()));
+        assert!(std::fs::read_to_string(r.join("grimacs.ini")).unwrap().contains("zoom=102\n"));
+        typ(&mut a, "-");
+        assert_eq!(probe(&mut a, "zoom"), "85");
+        assert!(!std::fs::read_to_string(r.join("grimacs.ini")).unwrap().contains("zoom="));
+        typ(&mut a, "-");
+        assert_eq!(probe(&mut a, "zoom"), "71");
+        // (another key ends the repeat: it types)
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "zoom"), "71");
+        assert_eq!(probe(&mut a, "line.0"), "x* Head");
+        key(&mut a, 45, C);
+        key(&mut a, 11, C);
+        assert_eq!(probe(&mut a, "zoom"), "85");
+        // (the bounds)
+        for _ in 0..12 {
+            key(&mut a, 45, C);
+            key(&mut a, 12, C);
+        }
+        assert_eq!(probe(&mut a, "zoom"), "50");
     }
 
     /// dread on C-x d: Notes listed (its folders first, `..` above them), point moved with n, p and M->, a note

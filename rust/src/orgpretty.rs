@@ -36,6 +36,17 @@ pub enum Pretty {
     Label,
 }
 
+/// A heading's looks alone: its stars but the last hidden, the last drawn as its level's flower. Empty for any other
+/// line. What the caret's line keeps (#550): a heading typed by hand shows its flower at once, as org-bullets draws it.
+pub fn heading_looks(s: &str, m: &MdLine, d: Dialect) -> Vec<(usize, usize, Pretty)> {
+    let Block::Heading(n) = m.block else { return Vec::new() };
+    let (at, n) = (if d == Dialect::Org { 0 } else { m.marker_start }, n as usize);
+    if n == 0 || at + n > s.len() {
+        return Vec::new();
+    }
+    vec![(at, at + n - 1, Pretty::Hide), (at + n - 1, at + n, Pretty::Glyph(flower_of(n)))]
+}
+
 /// Org's entities org-pretty draws (org-entities.el's names and characters; those every face can draw), sorted by
 /// name.
 pub const ENTITIES: &[(&str, &str)] = &[
@@ -208,13 +219,7 @@ pub fn pretty_looks(s: &str, m: &MdLine, links: &[NoteLink], d: Dialect) -> Vec<
     let b = s.as_bytes();
     let mut v: Vec<(usize, usize, Pretty)> = Vec::new();
     match m.block {
-        Block::Heading(n) => {
-            let (at, n) = (if org { 0 } else { m.marker_start }, n as usize);
-            if at + n <= s.len() {
-                v.push((at, at + n - 1, Pretty::Hide));
-                v.push((at + n - 1, at + n, Pretty::Glyph(flower_of(n))));
-            }
-        }
+        Block::Heading(_) => v.extend(heading_looks(s, m, d)),
         Block::Title => v.push((m.marker_start, m.marker_end, Pretty::Hide)),
         Block::Item | Block::Task(_) | Block::Partial => {
             if let Some(g) = b.get(m.marker_start).and_then(|&c| bullet_of(c)) {

@@ -1,5 +1,7 @@
 # Grimacs
 
+For the keys as a user's guide, see [GRIMACS-README.md](GRIMACS-README.md).
+
 Grimacs (2.5, issue #492; Rust only) is a screen of Grimoire for notes kept as text: an Emacs-style editor over
 the `.org` and `.md` files in Grimoire's own Notes folder, read and written in org-roam's file format so the same
 files open unchanged in Emacs on a computer.
@@ -78,7 +80,9 @@ The feather under the start screen's items says Grimoire's version.
 
 At most eight file buffers: opening a ninth kills the saved one shown least recently ("Killed buffer %s to make
 room"); with every one edited, that one is written first. The three Grimacs starts with cannot be killed. A file
-that is not there yet opens as an empty buffer and is made at its first save.
+that is not there yet opens as an empty buffer and is made at its first save; a new `.org` or `.md` note in Notes
+starts with the header a node made by C-c n f has (its id drawer or front matter, its title from the file's name,
+today's date), modified, typing after it (#550). A computer file outside Notes starts empty, as in Emacs.
 
 The start screen's items are Open project (a notebook, opened at its first page), Jump to bookmark and
 Recently opened files, each with its keys in gray. The arrows,
@@ -108,12 +112,13 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-f C-b C-n C-p C-a C-e, M-f M-b, M-< M->, C-v M-v | moves (the arrows, Home, End and the page keys too) | a finger's swipe turns a screen |
 | C-s, C-r | isearch (C-s and C-r again: the next; RET stays; C-g goes back) | |
 | C-l | the screen cleaned (a flash) | |
+| C-x C-+, C-x C-=, C-x C--, C-x C-0 | text-scale-increase, text-scale-decrease, text-scale-set: every buffer's text a step of 1.2 larger or smaller, or back to the default 85% of the body's size; right after one, `+`, `=`, `-` or `0` alone again (text-scale-adjust's repeat). grimacs.ini keeps it (#550) | |
 | C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list | `C-x` chip, `r` |
 | C-x p p | project-switch-project: a notebook | dashboard's Open project |
 | C-x 1, 2, 3, 0, o | "One window: this is paper." | |
 | C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
 | C-c d | the start screen | |
-| C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert | header's Search, Insert link |
+| C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert (where no link can go, as on the start screen, it opens the node asked for, as C-c n f does: #550) | header's Search, Insert link |
 | C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |
 | C-c n d d y t n | the dailies: today, yesterday, tomorrow, a capture today | `C-c` chip, `n`, `d` |
 | RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message) | a tap on the link |
@@ -196,8 +201,10 @@ In Grimoire's data folder beside settings.ini, written atomically and only when 
     transcriber=<name>
     evil=1
     pretty=0
+    zoom=71
 
-`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. Recent entries newest first:
+`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. `zoom=` is the text's size in
+percent of the body's, 50 to 200, written when it is not the default 85 (section 2.3's C-x C-+, #550). Recent entries newest first:
 `recentf-max-saved-items` of them (20 unless the init file sets it, at most 100), written up to half the file's
 64 KiB. It is read strictly: a line whose path leaves Notes (or whose page
 form is not a page's) is dropped, an unknown key is carried as it is, and a file there but unreadable is never
@@ -545,8 +552,8 @@ line is read with only what the line above it left open, so a key lays out again
 
 | Kind | Read as | Drawn as |
 |---|---|---|
-| Heading | one or more `*` at the line's start, then a space (`*bold*` is not one) | bold; level 1 at 1.25 times the text, level 2 at 1.12, deeper at the text's size; the stars gray |
-| Title | `#+title:` | bold at 1.5 times the text, `#+title:` gray |
+| Heading | one or more `*` at the line's start, then a space (`*bold*` is not one) | bold; level 1 at 1.15 times the text, level 2 at 1.07, deeper at the text's size; the stars gray. (Grimacs's sizes, #550: its text is 85% of the body's by default; a text note in Files keeps 1.25 and 1.12 at the body's size) |
+| Title | `#+title:` | bold at 1.25 times the text (a text note's: 1.5), `#+title:` gray |
 | TODO keyword | `TODO` or `DONE` right after a heading's stars | TODO white on a black badge; DONE gray |
 | Priority, tags | `[#A]` after the keyword; `:a:b:` as a heading's last word | gray |
 | Keyword line | any other `#+key:` line, and any other line starting `#+` | gray |
@@ -629,7 +636,9 @@ In Grimacs, org-pretty draws a note with its markup out of sight (orgpretty.rs, 
 org-hide-emphasis-markers and org-appear do together. It is on at first; `M-x org-pretty` turns it off and on ("Org-
 pretty mode enabled", "Org-pretty mode disabled") and grimacs.ini keeps it (`pretty=0`). The text note in Files
 draws as before. The text is never changed: the line the caret is on (its paragraph) shows every marker again, so
-what is edited is what is seen, and only the lines the caret leaves and enters are drawn again.
+what is edited is what is seen, and only the lines the caret leaves and enters are drawn again. A heading keeps its
+flower there too, as org-bullets draws it (#550): a heading typed by hand shows its flower as soon as its space is
+typed, its stars taking no room, the caret before the flower at the line's start.
 
 | Kind | Drawn as |
 |---|---|

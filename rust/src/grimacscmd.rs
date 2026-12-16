@@ -45,6 +45,8 @@ pub(crate) struct Ini {
     pub evil: bool,
     /// org-pretty off (`pretty=0`; on is the default)
     pub plain: bool,
+    /// the text's size in percent of the body's (`zoom=`, TEXT_SCALE_MIN to TEXT_SCALE_MAX); 0 for the default
+    pub zoom: u16,
     pub unknown: Vec<String>,
     /// the text last read or written, and whether the file may be written (not when it could not be read whole)
     pub written: String,
@@ -135,6 +137,11 @@ pub(crate) fn ini_parse(text: &str) -> Ini {
             "evil" => {}
             "pretty" if v == "1" || v == "0" => ini.plain = v == "0",
             "pretty" => {}
+            "zoom" => {
+                if let Ok(z) = v.parse::<u16>() {
+                    ini.zoom = if (TEXT_SCALE_MIN..=TEXT_SCALE_MAX).contains(&z) && z != TEXT_SCALE_DEFAULT { z } else { 0 };
+                }
+            }
             _ => ini.unknown.push(line.to_string()),
         }
     }
@@ -158,6 +165,9 @@ pub(crate) fn ini_text(ini: &Ini) -> String {
     }
     if ini.plain {
         rest.push_str("pretty=0\n");
+    }
+    if ini.zoom != 0 {
+        rest.push_str(&format!("zoom={}\n", ini.zoom));
     }
     for u in &ini.unknown {
         rest.push_str(u);
@@ -483,6 +493,28 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp, bool
     Some((d, why, stamp, false))
 }
 
+/// A new `.org` or `.md` note opened by name (C-x C-f, a link to a file in Notes) starts with the header a node made by
+/// C-c n f has: its id drawer (or front matter) and its title, the file's name without its extension, the caret
+/// where typing starts. The buffer is modified, so the note is written as one typed in (#550).
+fn new_note_header(a: &mut App, i: usize, rel: &str) {
+    let name = base_name(rel);
+    let (title, md) = match name.rsplit_once('.') {
+        Some((t, "org")) => (t, false),
+        Some((t, "md")) => (t, true),
+        _ => return,
+    };
+    if title.is_empty() || !st(a).bufs[i].doc.buf.text().is_empty() {
+        return;
+    }
+    let Some((text, caret)) = crate::roam::roam_new_file_text(title, md) else { return };
+    let b = &mut st(a).bufs[i];
+    if textdoc_replace(&mut b.doc, 0, 0, &text, now_ms()) {
+        b.doc.buf.set_caret(caret.min(text.len()), false);
+        b.dirty = true;
+        b.edited_at = now_ms() | 1;
+    }
+}
+
 /// What a file buffer says as it opens: read only, or an auto-save file newer than the file.
 fn open_notices(a: &mut App, i: usize) {
     if matches!(st(a).bufs[i].loc, Loc::File { .. }) {
@@ -494,6 +526,7 @@ fn open_notices(a: &mut App, i: usize) {
         (b.name.clone(), b.rel().to_string(), b.doc.readonly, b.stamp, b.dirs_missing)
     };
     if stamp == (0, 0, 0) && !ro {
+        new_note_header(a, i, &rel);
         // TRANSLATORS: Grimacs's echo area (Emacs's words) when C-x C-f names a file that is not there yet: an empty
         // buffer, the file written at its first save. Keep the parentheses. One line of about 500 px at 44 px.
         echo(a, tr("(New file)"));
@@ -1824,6 +1857,43 @@ pub(crate) fn tick(a: &mut App, now: u32) {
     }
 }
 
+// ---- the text's size ----
+
+/// Grimacs's text size by default, in percent of the body's (smaller than a text note's: #550), and its bounds.
+pub(crate) const TEXT_SCALE_DEFAULT: u16 = 85;
+pub(crate) const TEXT_SCALE_MIN: u16 = 50;
+pub(crate) const TEXT_SCALE_MAX: u16 = 200;
+
+/// The text's size now, in percent (grimacs.ini's `zoom=`, else the default).
+pub(crate) fn text_scale_pct(ini: &Ini) -> u16 {
+    if ini.zoom == 0 {
+        TEXT_SCALE_DEFAULT
+    } else {
+        ini.zoom
+    }
+}
+
+/// C-x C-+, C-x C--, C-x C-0 (text-scale-adjust's keys; `step` 1, -1 or 0) and, right after one of them, `+`, `=`,
+/// `-` or `0` alone again: the text a step of 1.2 larger or smaller (Emacs's text-scale-mode-step), or back to the
+/// default, every buffer at once, grimacs.ini keeping it.
+pub(crate) fn text_scale(a: &mut App, step: i32) {
+    let now = text_scale_pct(&st(a).ini) as f32;
+    let want = match step {
+        0 => TEXT_SCALE_DEFAULT as f32,
+        s if s > 0 => now * 1.2,
+        _ => now / 1.2,
+    };
+    let pct = (want.round() as u16).clamp(TEXT_SCALE_MIN, TEXT_SCALE_MAX);
+    let s = st(a);
+    s.ini.zoom = if pct == TEXT_SCALE_DEFAULT { 0 } else { pct };
+    s.scale_more = true;
+    ini_save(a);
+    g::redraw(a);
+    // TRANSLATORS: Grimacs's echo area after C-x C-+, C-x C-- or C-x C-0 (text-scale-adjust): %d the text's size in
+    // percent (keep %d%%); +, - and 0 are keys (keep them). One line of about 1300 px at 44 px.
+    echo(a, &cformat!(tr("Text size %d%%. Use +,-,0 for further adjustment"), pct as i32));
+}
+
 // ---- org-pretty ----
 
 /// M-x org-pretty: org-pretty off or on in every buffer (kept in grimacs.ini as `pretty=0` while off), the screen
@@ -2298,6 +2368,9 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::NodeFind | Cmd::Capture => node_find(a, false),
         Cmd::CaptureMarkdown => node_find(a, true),
         Cmd::NodeInsert => node_insert(a),
+        Cmd::TextScaleUp => text_scale(a, 1),
+        Cmd::TextScaleDown => text_scale(a, -1),
+        Cmd::TextScaleSet => text_scale(a, 0),
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),
@@ -3080,10 +3153,13 @@ fn node_find(a: &mut App, md: bool) {
     node_cands(a);
 }
 
-/// C-c n i: "Node: " with the selection as the input (and the link's description).
+/// C-c n i: "Node: " with the selection as the input (and the link's description). Where there is no text to put a
+/// link in (the start screen, dread, the backlinks buffer...), the node asked for by name is opened, a new one made,
+/// as C-c n f does (#550).
 fn node_insert(a: &mut App) {
     let k = cur(a).kind;
     if k != Kind::File && k != Kind::Scratch {
+        node_find(a, false);
         return;
     }
     let (s0, s1) = cur(a).doc.buf.selection();

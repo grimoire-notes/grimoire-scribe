@@ -103,4 +103,5 @@ wait 200
 expect grimacs.echo is Wrote ideas/2026/x.org
 expect grimacs.saves is 1
 expect grimacs.dirty is 0
-expect grimacs.disk is idea
+expect grimacs.disk has \n#+title: x\n#+date:
+expect grimacs.disk has \n\nidea

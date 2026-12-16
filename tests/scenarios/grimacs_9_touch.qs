@@ -15,8 +15,8 @@ expect grimacs.from is apps
 tap grimacs chip.C-x
 wait 200
 expect grimacs.whichkey is C-x
-expect grimacs.whichkey.row.17 is C-f → find-file
-tap grimacs wk.17
+expect grimacs.whichkey.row.21 is C-f → find-file
+tap grimacs wk.21
 wait 300
 expect grimacs.whichkey is
 expect grimacs.mini has Find file
@@ -65,7 +65,7 @@ expect grimacs.buffer has .org
 tap grimacs chip.M-x
 wait 200
 expect grimacs.mini has M-x
-expect grimacs.mini.count is 1/91
+expect grimacs.mini.count is 1/94
 tap grimacs chip.C-g
 wait 200
 expect grimacs.mini is
