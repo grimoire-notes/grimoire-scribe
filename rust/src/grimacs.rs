@@ -3334,7 +3334,7 @@ mod tests {
         let (mut a, _r) = front("ninsert", &[("p.org", "#+title: P\n")]);
         key(&mut a, 46, C);
         typ(&mut a, "d");
-        assert_eq!(probe(&mut a, "mode"), "dashboard");
+        assert_eq!(probe(&mut a, "mode"), "Dashboard");
         key(&mut a, 46, C);
         typ(&mut a, "ni");
         assert_eq!(probe(&mut a, "mini"), "Node: ");
