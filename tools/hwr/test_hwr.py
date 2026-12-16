@@ -394,16 +394,19 @@ class TestReadingAsChars(unittest.TestCase):
 
     def test_which_units(self):
         rd = self.reader(chars_frames=0, chars_spaced=1)
-        self.assertTrue(rd.as_chars(_logp(["C"])))
-        self.assertTrue(rd.as_chars(_logp(["a", " ", "B", " ", "c"])))
-        self.assertFalse(rd.as_chars(_logp(["o", "n"])))
-        self.assertFalse(rd.as_chars(_logp(["a", " ", "b", "c"])))
-        self.assertFalse(rd.as_chars(np.log(np.full((6, 96), 1e-6)) * 0 + np.log([1.0] + [1e-9] * 95)))
-        self.assertFalse(self.reader(chars_frames=0, chars_spaced=0).as_chars(_logp(["C"])))
+        self.assertEqual(rd.as_chars(_logp(["C"])), decode.ALONE)
+        self.assertEqual(rd.as_chars(_logp(["a", " ", "B", " ", "c"])), decode.APART)
+        self.assertEqual(rd.as_chars(_logp(["o", "n"])), 0)
+        self.assertEqual(rd.as_chars(_logp(["a", " ", "b", "c"])), 0)
+        self.assertEqual(rd.as_chars(_logp(["a", " ", " ", "b"])), 0)               # two spaces
+        self.assertEqual(rd.as_chars(np.log(np.tile([1.0] + [1e-9] * 95, (6, 1)))), 0)   # blanks only
+        self.assertEqual(self.reader(chars_frames=0, chars_spaced=0).as_chars(_logp(["C"])), 0)
         by_length = self.reader(chars_frames=4, chars_spaced=0)
-        self.assertTrue(by_length.as_chars(_logp(["o", "n"])))           # 4 frames
-        self.assertFalse(by_length.as_chars(_logp(["o", "n", "e"])))     # 6
-        self.assertFalse(decode.Reader(None, chars_frames=99).as_chars(_logp(["C"])))
+        self.assertEqual(by_length.as_chars(_logp(["o", "n"])), decode.ALONE)       # 4 frames
+        self.assertEqual(by_length.as_chars(_logp(["o", "n", "e"])), 0)             # 6
+        self.assertEqual(self.reader(chars_frames=4, chars_spaced=1).as_chars(_logp(["a", " ", "b"])),
+                         decode.APART)                                              # 6 frames, apart
+        self.assertEqual(decode.Reader(None, chars_frames=99).as_chars(_logp(["C"])), 0)
 
     def test_lone_capital_not_pulled(self):
         """A capital the network reads a little better than its small letter: the model, whose
@@ -424,15 +427,22 @@ class TestReadingAsChars(unittest.TestCase):
         self.assertEqual(rd.read(unit), "the bay")
 
     def test_chars_beta(self):
-        """chars_beta weighs each character of a unit read as characters, as beta does."""
+        """chars_beta weighs each character of a character alone, chars_spaced_beta each of
+        characters apart, as beta does."""
         unit = _logp([{"x": 0.9, ".": 0.05}])
-        read0, s0 = self.reader(chars_alpha=0.0, chars_beta=0.0).search(unit, True)
-        read1, s1 = self.reader(chars_alpha=0.0, chars_beta=-1.0).search(unit, True)
+        read0, s0 = self.reader(chars_alpha=0.0, chars_beta=0.0).search(unit, decode.ALONE)
+        read1, s1 = self.reader(chars_alpha=0.0, chars_beta=-1.0).search(unit, decode.ALONE)
         self.assertEqual((read0, read1), ("x", "x"))
         self.assertAlmostEqual(s0 - s1, 1.0, places=9)
+        apart = _logp(["x", " ", "y"])
+        k = dict(chars_alpha=0.0, chars_beta=5.0)
+        read2, s2 = self.reader(chars_spaced_beta=0.0, **k).search(apart, decode.APART)
+        read3, s3 = self.reader(chars_spaced_beta=-1.0, **k).search(apart, decode.APART)
+        self.assertEqual((read2, read3), ("x y", "x y"))
+        self.assertAlmostEqual(s2 - s3, 3.0, places=9)
         # At chars_alpha 0 and chars_beta 0 the score is the network's alone: every path of the
         # two frames that gives "x" (x then blank, x held, blank then x), and no word-list penalty.
-        self.assertEqual(self.reader(chars_alpha=0.0, chars_beta=0.0).chars_weights, (0.0, 0.0, 0.0))
+        self.assertEqual(self.reader(chars_alpha=0.0, chars_beta=0.0).chars_weights[decode.ALONE], (0.0, 0.0, 0.0))
         p, x = np.exp(unit), text.INDEX["x"]
         self.assertAlmostEqual(s0, float(np.log(p[0, x] * p[1, 0] + p[0, x] * p[1, x] + p[0, 0] * p[1, x])), places=6)
 

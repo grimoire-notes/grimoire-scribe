@@ -278,13 +278,15 @@ def main():
     ap.add_argument("--chars-frames", type=int, help="read a unit of at most this many frames as characters (0: never)")
     ap.add_argument("--chars-spaced", type=int, help="1: read a unit whose best path is characters alone as characters")
     ap.add_argument("--chars-alpha", type=float, help="alpha when reading as characters")
-    ap.add_argument("--chars-beta", type=float, help="beta when reading as characters")
+    ap.add_argument("--chars-beta", type=float, help="beta when reading a character alone")
+    ap.add_argument("--chars-spaced-beta", type=float, help="beta when reading characters apart")
     ap.add_argument("--grid")
     ap.add_argument("--by-kind", action="store_true", help="with --grid: read every unit, report each kind")
     ap.add_argument("--workers", type=int, default=6)
     a = ap.parse_args()
     k = dict(beam=a.beam, alpha=a.alpha, beta=a.beta, oov=a.oov, prune=a.prune, chars_frames=a.chars_frames,
-             chars_spaced=a.chars_spaced, chars_alpha=a.chars_alpha, chars_beta=a.chars_beta)
+             chars_spaced=a.chars_spaced, chars_alpha=a.chars_alpha, chars_beta=a.chars_beta,
+             chars_spaced_beta=a.chars_spaced_beta)
     beam = bool(a.lm or a.beam or a.grid)
 
     if a.model:

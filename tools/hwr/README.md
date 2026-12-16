@@ -588,12 +588,14 @@ list (`lm.py` keeps a set of every beginning, which answers the same).
 **Reading as characters.** A character written alone, or a row of characters written apart (`a B
 7`), is not language: weighed by the model and the list, a capital is pulled toward its small
 letter, a mark toward a letter, a rare letter toward a common one. Such a unit is read with other
-weights (`Reader.as_chars`): a unit of at most `chars_frames` frames, or, when `chars_spaced` is 1,
-one whose best path is a single character or single characters each followed by one space, is
-searched as above with `chars_alpha` in place of `alpha`, `chars_beta` in place of `beta`, and no
-word-list cost. At the defaults the model has no say in such a unit; `chars_beta` below 0 is a
-cost for each character, which keeps a lone character from gaining a second. The test is on the
-network's output, so a unit read as a word by the best path is read as a word.
+weights (`Reader.as_chars`). When `chars_spaced` is 1, a unit whose best path is two or more
+characters each alone between single spaces is read as characters apart, and one whose best path is
+a single character as a character alone; a unit of at most `chars_frames` frames is read as a
+character alone too. Either is searched as above with `chars_alpha` in place of `alpha`, no
+word-list cost, and in place of `beta` `chars_beta` (alone) or `chars_spaced_beta` (apart). At the
+defaults the model has no say in such a unit; a beta below 0 is a cost for each character, which
+keeps a lone character from gaining a second. The test is on the network's output, so a unit read
+as a word by the best path is read as a word.
 
 **Constants**, tuned as below and written into the model file's header, where a reader takes them
 (for networks trained on UNIPEN other values read better: "Results"):
@@ -607,7 +609,8 @@ network's output, so a unit read as a word by the best path is read as a word.
 | `oov` | 3 | the cost of a word the list does not hold |
 | `chars_frames` | 14 | a unit of at most this many frames (about two characters at stride 3) is read as characters; 0: never by length |
 | `chars_spaced` | 1 | 1: a unit whose best path is single characters apart is read as characters |
-| `chars_alpha`, `chars_beta` | 0, -2 | `alpha` and `beta` for a unit read as characters (no word-list cost) |
+| `chars_alpha`, `chars_beta` | 0, -2 | `alpha` for a unit read as characters, and `beta` for a character alone (no word-list cost) |
+| `chars_spaced_beta` | -2 | `beta` for characters apart |
 | `order`, `keep` | 5; 2, 3, 5, 10 | n-gram length; smallest count kept for orders 2 to 5 |
 
 **The file** (`lm.py`'s `write` and `LM`), little-endian:
@@ -623,7 +626,7 @@ network's output, so a unit read as a word by the best path is read as a word.
 Header keys: `format` (1), `order`, `counts` (n-grams per level, separated by commas; level 1 is 96),
 `scale` (a stored value over `scale` is a natural log; 1024), `alphabet` (as in `model.bin`), `words`
 (the word list's length in bytes), the constants above, and `sources`. A file written before the
-four `chars_` constants existed (`en.lm` of round 2) has none, and a reader takes the values above.
+five `chars_` constants existed (`en.lm` of round 2) has none, and a reader takes the values above.
 A level's n-grams are sorted by context, then by last symbol; node `i`'s children are the next
 level's nodes `child[i]` to `child[i + 1] - 1`, sorted by symbol; level 1's node `i` is symbol `i`.
 A reader refuses a file whose size is not what the header implies.
@@ -632,8 +635,8 @@ A reader refuses a file whose size is not what the header implies.
 seven lines written for it (3 KB, with a word list of 25 words and the constants above but
 `chars_frames` 3, as its units have 2 frames a character), and `expected.json` with the model's 96
 values after six contexts (`\n` is the edge) and eight units of network output made by hand (each
-frame: every output at `rest` but those listed), each with its best path, whether it is read as
-characters, its beam reading and that reading's score. In three of them the model and the list
+frame: every output at `rest` but those listed), each with its best path, how it is read (0 as
+words, 1 a character alone, 2 characters apart), its beam reading and that reading's score. In three of them the model and the list
 mend a letter (`roin`, `nap`, `thc`); a doubled letter, a word no list holds (`zork`) and letters
 after a digit (`3pm`) are read as written; a lone capital (`A`) and a capital among letters apart
 (`t B a`), which the model would read small, are read as characters.
@@ -737,7 +740,8 @@ with `en.lm` at the constants tuned for UNIPEN-trained networks (`alpha` 0.3, `b
 The measure was the mean of the four categories written alone (digits, capitals, small letters,
 marks), each counted the same, so a shift of errors from the commoner classes to the rarer does
 not count as a gain, with joined writing not to get worse. The grid: `chars_frames` 0, 12, 14 and
-16, `chars_spaced` 0 and 1, `chars_alpha` 0 to 0.2, `chars_beta` -4 to 0.5. Character error rate:
+16, `chars_spaced` 0 and 1, `chars_alpha` 0 to 0.2, `chars_beta` -4 to 0.5, one beta for both
+readings (`chars_spaced_beta` equal to `chars_beta`). Character error rate:
 
 | Reading | digits | upper | lower | symbols | mean of the four | words | joined | all |
 |---|---|---|---|---|---|---|---|---|
@@ -757,6 +761,15 @@ spaces is read as one word: r3c, which never trained on characters apart, gives 
 spaces in the held-out fonts' 799 spaced units (`chars_held`), and 320 steps on from it with the
 `chars` and `unipen_chars` sources (`smoke300-chars`) gave 2,156, so for those the training
 sources do the work, not the reading.
+
+`chars_spaced_beta` is not settled by the validation writers: 21 of their units have a best path
+of characters apart (171 characters; several labels have none of the spaces, `12345` written
+`1 2 3 4 5`), and on them -2 reads 57.31%, 0 58.48% and 1 59.65%. On the held-out fonts' units of
+characters apart (`chars_held`, a guard, not chosen on) the smoke run's output reads the other
+way: on its 19 units read as characters apart, 53.49% at -2, 41.09% at 0, 38.76% at 1 and 37.98%
+at 2, against 44.96% read as words; a cost per character drops the spaces the network is not sure
+of. The default stays at the validation writers' -2 until a set of real characters apart can
+choose it.
 
 **Cost.** The network is unchanged (2.3 million multiply-adds per written character). The beam, in
 Python on the Mac, one core: 13.6 ms a unit at `beam` 64 against 3.3 ms at 16 and 25 ms at 128

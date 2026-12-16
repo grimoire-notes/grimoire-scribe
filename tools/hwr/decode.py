@@ -25,7 +25,8 @@ NEG = -1e30                     # log of zero
 # Reading as characters (Reader), tuned on UNIPEN's validation writers (README.md, "Reading").
 # Written into a language model file's header with lm.DECODE; a file made before them has none,
 # and a reader then takes these. chars_frames counts frames of a network at stride 3.
-CHARS = dict(chars_frames=14, chars_spaced=1, chars_alpha=0.0, chars_beta=-2.0)
+CHARS = dict(chars_frames=14, chars_spaced=1, chars_alpha=0.0, chars_beta=-2.0, chars_spaced_beta=-2.0)
+ALONE, APART = 1, 2             # Reader.as_chars: a character alone, characters written apart
 
 
 def best_path(logp):
@@ -62,26 +63,32 @@ class Reader:
 
     Reading as characters (as_chars), with a language model:
 
-    chars_frames  a unit of at most this many frames is read as characters; 0: never by length
-    chars_spaced  1: a unit whose best path is one character, or characters each alone between
-                  single spaces, is read as characters
+    chars_frames  a unit of at most this many frames is read as a character alone; 0: never
+                  by length
+    chars_spaced  1: a unit whose best path is one character is read as a character alone, and
+                  one whose best path is two or more characters each alone between single
+                  spaces as characters apart
     chars_alpha   alpha for a unit read as characters (0: the language model is not weighed)
-    chars_beta    beta for a unit read as characters
+    chars_beta    beta for a character alone
+    chars_spaced_beta   beta for characters apart
 
     and no word-list penalty: a unit read as characters is weighed against the network by
-    chars_alpha and chars_beta alone.
+    chars_alpha and its beta alone.
     """
 
     def __init__(self, lm=None, beam=64, prune=0.0001, alpha=0.7, beta=2.5, oov=3.0, chars_frames=None,
-                 chars_spaced=None, chars_alpha=None, chars_beta=None):
+                 chars_spaced=None, chars_alpha=None, chars_beta=None, chars_spaced_beta=None):
         self.lm, self.beam, self.prune = lm, int(beam), prune
         self.alpha, self.beta, self.oov = (alpha, beta, oov) if lm else (0.0, 0.0, 0.0)
         self.order = lm.order if lm else 1
         c = dict(CHARS)
         c.update({k: v for k, v in dict(chars_frames=chars_frames, chars_spaced=chars_spaced,
-                                         chars_alpha=chars_alpha, chars_beta=chars_beta).items() if v is not None})
+                                         chars_alpha=chars_alpha, chars_beta=chars_beta,
+                                         chars_spaced_beta=chars_spaced_beta).items() if v is not None})
         self.chars_frames, self.chars_spaced = int(c["chars_frames"]), bool(c["chars_spaced"])
-        self.chars_weights = (c["chars_alpha"], c["chars_beta"], 0.0) if lm else (0.0, 0.0, 0.0)
+        none = (0.0, 0.0, 0.0)
+        self.chars_weights = {ALONE: (c["chars_alpha"], c["chars_beta"], 0.0) if lm else none,
+                              APART: (c["chars_alpha"], c["chars_spaced_beta"], 0.0) if lm else none}
 
     # -- the word list --------------------------------------------------------------------------
     # A word is a run of ASCII letters, compared in lowercase. Its state while it is being read:
@@ -119,22 +126,24 @@ class Reader:
         return self.search(logp, self.as_chars(logp))[0]
 
     def as_chars(self, logp):
-        """Whether a unit is read as characters: it has at most chars_frames frames, or (with
-        chars_spaced) its best path is one character, or characters each alone between single
-        spaces. Only with a language model; without one the two readings are the same."""
+        """How a unit is read: APART (characters apart) when chars_spaced is on and its best path
+        is two or more characters each alone between single spaces; ALONE (a character alone)
+        when it has at most chars_frames frames, or chars_spaced is on and its best path is one
+        character; else 0, as words. Only with a language model; without one the readings are
+        the same."""
         if self.lm is None:
-            return False
+            return 0
+        b = best_path(logp) if self.chars_spaced else ""
+        if b and all(len(w) == 1 for w in b.split(" ")):
+            return APART if len(b) > 1 else ALONE
         if self.chars_frames and len(logp) <= self.chars_frames:
-            return True
-        if self.chars_spaced:
-            b = best_path(logp)
-            return bool(b) and all(len(w) == 1 for w in b.split(" "))
-        return False
+            return ALONE
+        return 0
 
-    def search(self, logp, chars=False):
-        """The beam search: (the reading, its score). chars: read as characters, with chars_alpha
-        and chars_beta and no word-list penalty."""
-        alpha, beta, oov = self.chars_weights if chars else (self.alpha, self.beta, self.oov)
+    def search(self, logp, chars=0):
+        """The beam search: (the reading, its score). chars: 0 as words; ALONE or APART as
+        characters, with chars_alpha, chars_beta or chars_spaced_beta, and no word-list penalty."""
+        alpha, beta, oov = self.chars_weights[chars] if chars else (self.alpha, self.beta, self.oov)
         floor = math.log(self.prune)
         # Each prefix (the text read so far): [blank, char, prior, run, state]. blank and char are
         # the log-probabilities of the network's paths that give the prefix and end in a blank or
@@ -238,8 +247,8 @@ def fixture(folder):
     """fixtures/decode/: lm.bin (a language model file of order 3 from FIXTURE_LINES, with the word
     list FIXTURE_WORDS and lm.DECODE's constants, chars_frames FIXTURE_CHARS_FRAMES), and
     expected.json: the model's 96 values after a few contexts, and for each unit its frames (every
-    output at `rest` but those listed), its best path, whether it is read as characters, and its
-    beam reading and score."""
+    output at `rest` but those listed), its best path, how it is read (as_chars: 0 as words, 1 a
+    character alone, 2 characters apart), and its beam reading and score."""
     import os
     import json
     import numpy as np
@@ -268,7 +277,7 @@ def fixture(folder):
         f.write("\n")
     for u in units:
         print("best path %r, beam %r (%.3f)%s" % (u["best_path"], u["beam"], u["score"],
-                                                  ", as characters" if u["chars"] else ""))
+                                                  ["", ", alone", ", apart"][u["chars"]]))
     print("fixture: %d bytes of language model, %d units" % (os.path.getsize(path), len(units)))
 
 
