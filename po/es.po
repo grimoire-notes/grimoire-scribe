@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-16 16:13-0600\n"
+"POT-Creation-Date: 2026-12-16 16:35-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3399,12 +3399,6 @@ msgstr ";; Para crear una nota, usa C-c n f y escribe un título."
 msgid "Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’."
 msgstr "Búfer de captura. Terminar ‘C-c C-c’, cancelar ‘C-c C-k’."
 
-#. TRANSLATORS: Grimacs's echo area when Tab is typed on an Org heading (org-cycle's folding is not made yet).
-#. One line of about 800 px at 44 px.
-#: rust/src/grimacs.rs
-msgid "Folding comes later."
-msgstr "El plegado llegará más adelante."
-
 #. TRANSLATORS: (also) the label at the left of the on-screen keyboard's text line on a text note.
 #. TRANSLATORS: the label at the left of the on-screen keyboard's text line on a text note: the line typed there
 #. goes into the note at the caret when Done is tapped (keep it short: about 200 px at 44 px in bold).
@@ -4065,7 +4059,7 @@ msgstr[1] "%d paquetes instalados. Grimacs arrancó en %s segundos."
 
 #. TRANSLATORS: Grimacs's echo area (Emacs's words) when a command needs a region and none is selected. One
 #. line of about 1300 px at 44 px.
-#: rust/src/grimacsedit.rs
+#: rust/src/grimacsedit.rs rust/src/grimacsorg.rs
 msgid "The mark is not set now, so there is no region"
 msgstr "La marca no está puesta, así que no hay región"
 
@@ -4133,7 +4127,9 @@ msgstr "Reemplazando %s por %s: (? para ayuda)"
 msgid ""
 "y or SPC: replace, n or DEL: skip, !: all the rest, .: this one and stop, q "
 "or RET: stop"
-msgstr "y o SPC: reemplazar, n o DEL: saltar, !: todo lo demás, .: este y parar, q o RET: parar"
+msgstr ""
+"y o SPC: reemplazar, n o DEL: saltar, !: todo lo demás, .: este y parar, q o "
+"RET: parar"
 
 #. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-t at the buffer's start. About 600 px at 44 px.
 #: rust/src/grimacsedit.rs
@@ -4504,6 +4500,70 @@ msgstr "%s ejecuta el comando %s"
 #, c-format
 msgid "[Create] %s"
 msgstr "[Crear] %s"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals) for TAB on a heading with nothing under it.
+#. About 400 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "EMPTY ENTRY"
+msgstr "ENTRADA VACÍA"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's children shown, each
+#. folded. About 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "CHILDREN"
+msgstr "HIJOS"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's whole subtree shown. About
+#. 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "SUBTREE"
+msgstr "SUBÁRBOL"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's subtree folded. About 300 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "FOLDED"
+msgstr "PLEGADO"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals): every heading shown, their text folded.
+#. About 400 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "CONTENTS..."
+msgstr "CONTENIDO..."
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals): everything shown. About 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "SHOW ALL"
+msgstr "MOSTRAR TODO"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): only the top headings shown. About 300 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "OVERVIEW"
+msgstr "RESUMEN"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Up or M-Down with nothing to move past. About 1200 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot move past superior level or buffer limit"
+msgstr "No se puede mover más allá del nivel superior ni del límite del búfer"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for a subtree command above the first heading. About
+#. 700 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Before first headline"
+msgstr "Antes del primer encabezado"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-S-Left on a top heading. About 700 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot promote to level 0"
+msgstr "No se puede subir al nivel 0"
+
+#. TRANSLATORS: Grimacs's echo area for M-S-Right on Markdown headings already at its deepest level (######).
+#. About 700 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot demote past level 6"
+msgstr "No se puede bajar más allá del nivel 6"
 
 #. TRANSLATORS: Grimacs's echo area when the init file has errors (the forms with them were skipped): %s is the
 #. init file's path; C-x b *Warnings* is how to see them (keep it as it is). One line of about 1700 px at 44 px.
@@ -11519,6 +11579,9 @@ msgstr "Seleccionado: usa Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Copiado"
+
+#~ msgid "Folding comes later."
+#~ msgstr "El plegado llegará más adelante."
 
 #, c-format
 #~ msgid "Did you mean %s?"

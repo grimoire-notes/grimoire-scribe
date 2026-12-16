@@ -112,8 +112,20 @@ region, a replace works only there; otherwise from the caret to the end.
 | C-c C-k | abort a capture |
 | M-RET | a new item or heading |
 | M-Left, M-Right | a heading's level |
+| TAB on a heading | fold it, then show its children, then all of it (a folded heading ends in `...`) |
+| S-TAB | fold the whole note: top headings, every heading, everything |
+| M-Up, M-Down | move a heading with everything under it past the one before or after (elsewhere: the line) |
+| M-S-Left, M-S-Right | a heading and everything under it a level up or down |
+| S-Up, S-Down on a heading | its priority: `[#B]`, then `[#A]` or `[#C]`, then none |
+| S-Right, S-Left on a heading | its TODO keyword forward, back |
+| C-c # | count `[/]` and `[%]` cookies again (C-c C-c and C-c C-t do it too) |
+| C-x n s, C-x n w | show only the heading at the caret and what is under it; show all again |
+| C-x n n | show only the lines of the region |
 
 A `#+TODO: TODO WAITING | DONE CANCELLED` line in a note sets its own TODO keywords (those after `|` are done).
+
+A cookie in a heading (`* Shopping [/]` or `[%]`) counts the checkboxes in its list, or, with none, how many of the
+headings under it are done. A cookie in a list item counts the boxes of the items under it.
 
 `M-x org-pretty` turns the drawn symbols (flowers for headings, hidden markup) off and on. `M-x evil-mode` turns on
 vim's keys.
