@@ -4246,3 +4246,25 @@ Each item is a question; only what the owner reports is a result.
    anyway? (yes or no)", and does `no` stay with the edits?
 7. **Another Emacs**: with the file open in Emacs and edited there unsaved, does the first edit in Grimacs say it is
    locked by Emacs? After Emacs saves, does Grimacs ask before writing over it?
+
+## 2.6, Grimacs's init file (issue #548): device checks
+
+Not run on a device. The Mac's tests: grimacsread.rs's, grimacsinit.rs's, grimacsrun.rs's and grimacs.rs's unit tests
+(docs/GRIMACS-INIT.md's `elisp` blocks among them), test_sec_invariants (DESIGN.md's paragraph on the init file), and
+the `# rust-only` scenarios grimacs_24 to grimacs_29 (grimacs_25 with `GRIMOIRE_SIM_COMPUTER=1`). Each item is a
+question; only what the owner reports is a result.
+
+1. **The Kindle, the starter**: on a Kindle with no `grimoire/grimacs` folder, does C-c I open init.el with the
+   starter and "A starter init file. C-c C-e applies it."? After C-c C-e, does the echo say "Loaded /grimacs/init.el",
+   and C-c j open today's daily? Does the start screen's fourth item, "Open private configuration", open the same file?
+2. **The Kindle, an edit over USB**: with init.el changed on a computer over USB (a key or which-key's delay), does the
+   next entry into Grimacs apply it with no restart?
+3. **Errors**: with a line of init.el misspelled (a command that does not exist), does Grimacs open, say
+   "/grimacs/init.el has errors (C-x b *Warnings*)", and does RET on the line in `*Warnings*` visit it?
+4. **A computer, the init folder**: once the computer's platform names its files reach, does C-c I open
+   `~/.grimacs.d/init.el`, and does its first C-x C-s make `~/.grimacs.d` (mode 0700) and say "Wrote
+   ~/.grimacs.d/init.el (C-c C-e applies it)"? Edited in Emacs and saved there, does C-c C-e in Grimacs apply it?
+5. **Linux, the config folder**: with `~/.grimacs.d` absent and `~/.config/grimacs/init.el` there, does C-c I open the
+   latter?
+6. **Command**: on a Mac, with `(setq mac-command-modifier 'control)`, does Command+N move down a line, and C-h k on it
+   name C-n?

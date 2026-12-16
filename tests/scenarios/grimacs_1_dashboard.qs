@@ -1,10 +1,10 @@
 # settings: status_mode=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
-# Grimacs (#492): the start screen. Its three items (no agenda: DESIGN 8's fourth cut), the selection moved by the
-# arrows, j and k, C-n and C-p, and Tab (round past either end); RET on "Recently opened files" opens recentf's
-# minibuffer, C-g quits it; a tap on an item does it; g draws it again; q shows the last buffer (none: it stays);
-# C-c d comes back to it; the feather says the version; plain keys type nothing on it.
+# Grimacs (#492): the start screen. Its four items (no agenda: DESIGN 8's fourth cut; the fourth opens the init file,
+# C-c I, #548), the selection moved by the arrows, j and k, C-n and C-p, and Tab (round past either end); RET on
+# "Recently opened files" opens recentf's minibuffer, C-g quits it; a tap on an item does it; g draws it again; q shows
+# the last buffer (none: it stays); C-c d comes back to it; the feather says the version; plain keys type nothing on it.
 wait 300
 action grimacs
 wait 300
@@ -15,7 +15,8 @@ expect grimacs.modeline has (Dashboard)
 expect grimacs.dash.row.1 is Open project
 expect grimacs.dash.row.2 is Jump to bookmark
 expect grimacs.dash.row.3 is Recently opened files
-expect grimacs.dash.row.4 is
+expect grimacs.dash.row.4 is Open private configuration
+expect grimacs.dash.row.5 is
 expect grimacs.dash.sel is 0
 key 108 0
 keyup 108 0
@@ -34,7 +35,7 @@ keyup 25 1
 expect grimacs.dash.sel is 1
 key 103 0
 keyup 103 0
-expect grimacs.dash.sel is 3
+expect grimacs.dash.sel is 4
 key 15 0
 keyup 15 0
 expect grimacs.dash.sel is 1

@@ -4689,9 +4689,10 @@ starting with `.` or `#` (so no `.` or `..`), at most 8 parts. A link's path is 
 `roam_abs_of` or `roam_autosave_of`, which give nothing when a folder on the way is not a real directory (a link is
 not one) or the file itself is there and is not a regular file. A note in folders not made yet is joined by
 `roam_abs_planned` under the same rules, and its folders are made by `roam_mkdirs`, one real folder at a time, only
-after the person says yes. Outside Notes Grimacs writes only its own `grimacs.ini` and the `roam-index.ini` cache at
-the data root, and reads only the notebooks' `links.ini`. A text note opened from outside Notes hands no `file:`
-target to Grimacs.
+after the person says yes. Outside Notes Grimacs writes only its own `grimacs.ini`, the `roam-index.ini` cache at
+the data root and the `.el` files of the data root's `grimacs` folder, its init files, which `config_abs_of` and
+`config_autosave_of` join as `roam_abs_of` and `roam_autosave_of` join a note; it reads only those and the
+notebooks' `links.ini`. A text note opened from outside Notes hands no `file:` target to Grimacs.
 
 On a computer, whose platform names a files reach, Grimacs opens what the person's account may open, as Emacs does:
 `~` is the home folder, and a path whose real place is inside Notes and that the rules above take is a note. Inside
@@ -4700,6 +4701,10 @@ Grimoire's data folder it still writes only notes and its own files (`grimacs.in
 only when the person saves it, and a save replaces nothing but the file itself: the new text goes to a new name
 beside it, made with O_EXCL, which then takes the file's place in one step, so a failed save leaves the file as it
 was. Hard-linked files and other users' files open read only, and files not on the computer yet do not open.
+
+Grimacs's init file is read as data, never run as Lisp: a fixed set of forms, each doing what keys can do. It runs
+no program, opens no connection and reads no file but those of its own folder; it cannot bind C-g, ESC or M-x,
+cannot answer a question Grimacs asks, and can only narrow what Grimacs reaches.
 
 ## Darker lines in imported PDFs (2.2, issue #173)
 

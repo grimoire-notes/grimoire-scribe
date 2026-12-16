@@ -79,6 +79,9 @@ const PACKAGESTORE: File = ("rust/src/packagestore.rs", include_str!("../src/pac
 const WIDGETPKGUI: File = ("rust/src/widgetpkgui.rs", include_str!("../src/widgetpkgui.rs"));
 const PLATFORM: File = ("rust/src/platform.rs", include_str!("../src/platform.rs"));
 const GFILE: File = ("rust/src/gfile.rs", include_str!("../src/gfile.rs"));
+const GRIMACSINIT: File = ("rust/src/grimacsinit.rs", include_str!("../src/grimacsinit.rs"));
+const GRIMACSREAD: File = ("rust/src/grimacsread.rs", include_str!("../src/grimacsread.rs"));
+const GRIMACSRUN: File = ("rust/src/grimacsrun.rs", include_str!("../src/grimacsrun.rs"));
 
 /// A file's text with every run of white space (a line's end too) made one space. In a file that is no document
 /// the mark that opens a comment's line is left out first (`//`, `///` and `//!` in Rust, `#` elsewhere), so a
@@ -917,6 +920,44 @@ fn grimacs_on_a_computer_is_told_as_it_is() {
     told_on_code(&mut fails, DESIGN, excl, GFILE, "pub fn tmp_beside(", TMP_BESIDE);
     told_on(&mut fails, DESIGN, "which then takes the file's place in one step, so a failed save leaves the file as it was", GFILE, "reach.replace(&tmp, real).map_err(fail)?;");
     none_failed(&fails, "Grimacs on a computer");
+}
+
+// Grimacs's init file (2.5, issue #548): DESIGN.md's words on it. On a reader the init files are the `.el` files of
+// the data root's `grimacs` folder, joined by config_abs_of and config_autosave_of as a note is joined (both held
+// whole, with what they call). The file is read as data: the three modules that read and run it name no program and
+// no connection, the reader reads no file, and the loader's one file read is init_read's. The keys it can never bind
+// are the RESERVED line. A change to any of them fails here until the paragraph is read again and follows.
+#[test]
+fn grimacs_init_file_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    let joined = "which `config_abs_of` and `config_autosave_of` join as `roam_abs_of` and `roam_autosave_of` join a note";
+    const CONFIG_ABS_OF: &str = r#"pub fn config_abs_of(name: &str) -> Option<String> { if !config_name_ok(name) { return None; } config_checked(name) }"#;
+    const CONFIG_AUTOSAVE_OF: &str = r##"pub fn config_autosave_of(name: &str) -> Option<String> { if !config_name_ok(name) { return None; } config_checked(&format!("#{name}#")) }"##;
+    const CONFIG_NAME_OK: &str = r#"fn config_name_ok(name: &str) -> bool { name.len() > 3 && name.len() <= CONFIG_NAME_MAX && name.ends_with(".el") && !name.starts_with('.') && !name.starts_with('#') && !name.chars().any(|c| c == '/' || c == '\\' || c == ':' || c.is_control()) }"#;
+    const CONFIG_CHECKED: &str = r#"fn config_checked(file: &str) -> Option<String> { let dir = config_dir(); match std::fs::symlink_metadata(&dir) { Ok(m) if m.file_type().is_dir() => {} Err(e) if e.kind() == std::io::ErrorKind::NotFound => {} _ => return None, } let p = format!("{dir}/{file}"); match std::fs::symlink_metadata(&p) { Ok(m) if m.file_type().is_file() => Some(p), Ok(_) => None, Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(p), Err(_) => None, } }"#;
+    told_on_code(&mut fails, DESIGN, joined, ROAM, "pub fn config_abs_of(", CONFIG_ABS_OF);
+    told_on_code(&mut fails, DESIGN, joined, ROAM, "pub fn config_autosave_of(", CONFIG_AUTOSAVE_OF);
+    told_on_code(&mut fails, DESIGN, joined, ROAM, "fn config_name_ok(", CONFIG_NAME_OK);
+    told_on_code(&mut fails, DESIGN, joined, ROAM, "fn config_checked(", CONFIG_CHECKED);
+    told_on(&mut fails, DESIGN, joined, ROAM, "const CONFIG_NAME_MAX: usize = 64;");
+    told_on(&mut fails, DESIGN, joined, ROAM, "format!(\"{}/grimacs\", store_root().trim_end_matches('/'))");
+    let data = "It runs no program, opens no connection and reads no file but those of its own folder";
+    present(&mut fails, DESIGN, data);
+    for f in [GRIMACSINIT, GRIMACSREAD, GRIMACSRUN] {
+        gone(&mut fails, f, "std::process");
+        gone(&mut fails, f, "std::net");
+    }
+    gone(&mut fails, GRIMACSREAD, "std::fs");
+    let n = flat(GRIMACSINIT).matches("std::fs").count();
+    if n != 1 {
+        fails.push(format!("{} names std::fs {n} times, and DESIGN.md says \"{data}\": its one file read is init_read's", GRIMACSINIT.0));
+    }
+    match code_of(GRIMACSINIT, "pub fn init_read(") {
+        Some(c) if c.contains("std::fs::File::open(&real)") => {}
+        _ => fails.push(format!("{}'s init_read no longer holds its file read (std::fs::File::open(&real))", GRIMACSINIT.0)),
+    }
+    told_on(&mut fails, DESIGN, "it cannot bind C-g, ESC or M-x", GRIMACSINIT, r#"pub const RESERVED: [&str; 3] = ["C-g", "ESC", "M-x"];"#);
+    none_failed(&fails, "Grimacs's init file");
 }
 
 // Add a font... and Add to fonts (2.2, issue #161): a font file copied into grimoire/fonts by the copy job is no

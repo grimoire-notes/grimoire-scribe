@@ -495,7 +495,7 @@ fn dir_cands(root: &str) -> Vec<String> {
 /// (Notes from any other buffer; the folder listed from dread's), and every folder below the data folder among the
 /// rows, as vertico would.
 pub(crate) fn dread_ask(a: &mut App) {
-    if let Some(r) = light::files_reach() {
+    if let Some(r) = crate::grimacsrun::far() {
         // (a computer: the path prompt, at the folder in front)
         cmd::open_path_mini(a, Ask::Dread(DreadAsk::Dir), tr("Dread (directory): "), r);
         return;
@@ -589,6 +589,11 @@ fn open_entry(a: &mut App) {
         Some(r) if !r.is_empty() && crate::roam::roam_rel_ok(r, true) => {
             let r = r.to_string();
             cmd::visit(a, &r, cmd::Place::Keep);
+        }
+        // (an init file in the data folder's `grimacs` folder: visited as one, through config_abs_of)
+        _ if rel.strip_prefix("grimacs/").is_some_and(|n| crate::roam::config_abs_of(n).is_some()) => {
+            let n = rel["grimacs/".len()..].to_string();
+            cmd::visit_config(a, &n, cmd::Place::Keep);
         }
         _ => echo(a, tr("Grimacs visits files in Notes only.")),
     }
@@ -742,20 +747,29 @@ fn ask_delete(a: &mut App) {
         echo(a, tr("(No deletions requested)"));
         return;
     }
-    let p = if names.len() == 1 {
-        // TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name): it goes to Grimoire's trash, from
-        // where Files puts it back. Keep "(yes or no)" and the answers yes and no as they are. About 1200 px at 44 px.
-        cformat!(tr("Move %s to the trash? (yes or no) "), names[0].as_str())
+    let (p, short) = if names.len() == 1 {
+        (
+            // TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name): it goes to Grimoire's trash, from
+            // where Files puts it back. Keep "(yes or no)" and the answers yes and no as they are. About 1200 px at 44 px.
+            cformat!(tr("Move %s to the trash? (yes or no) "), names[0].as_str()),
+            // TRANSLATORS: as "Move %s to the trash? (yes or no) ", asked when the init file sets use-short-answers:
+            // keep "(y or n)" and the answers y and n as they are.
+            cformat!(tr("Move %s to the trash? (y or n) "), names[0].as_str()),
+        )
     } else {
-        // TRANSLATORS: as "Move %s to the trash? (yes or no) ", for %d entries.
-        cformat!(ng_("Move %d file to the trash? (yes or no) ", "Move %d files to the trash? (yes or no) ", names.len() as i64), names.len() as i32)
+        (
+            // TRANSLATORS: as "Move %s to the trash? (yes or no) ", for %d entries.
+            cformat!(ng_("Move %d file to the trash? (yes or no) ", "Move %d files to the trash? (yes or no) ", names.len() as i64), names.len() as i32),
+            // TRANSLATORS: as "Move %s to the trash? (y or n) ", for %d entries.
+            cformat!(ng_("Move %d file to the trash? (y or n) ", "Move %d files to the trash? (y or n) ", names.len() as i64), names.len() as i32),
+        )
     };
-    cmd::open_yes_or_no(a, Ask::Dread(DreadAsk::Delete(names)), &p);
+    cmd::open_yes_or_no(a, Ask::Dread(DreadAsk::Delete(names)), &p, &short);
 }
 
 /// A dread question's answer (grimacscmd's answer).
 pub(crate) fn dread_answer(a: &mut App, q: DreadAsk, text: &str) {
-    if let (DreadAsk::Dir, Some(r)) = (&q, light::files_reach()) {
+    if let (DreadAsk::Dir, Some(r)) = (&q, crate::grimacsrun::far()) {
         real_dir_answer(a, text, r);
         return;
     }

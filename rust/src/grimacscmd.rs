@@ -19,8 +19,9 @@ use crate::textview::*;
 
 /// grimacs.ini's largest (read and written).
 pub(crate) const INI_MAX: usize = 64 * 1024;
-/// The recent files and notebooks kept.
-pub(crate) const RECENT_MAX: usize = 20;
+/// The recent files and notebooks kept at most (recentf-max-saved-items's largest; the init file's value, 20 by
+/// default, is the list's length).
+pub(crate) const RECENT_MAX: usize = 100;
 /// The mark ring's places kept.
 const MARKS_MAX: usize = 16;
 
@@ -166,7 +167,12 @@ pub(crate) fn ini_text(ini: &Ini) -> String {
     // (a note or a page as `recent=`, a computer file as `file-recent=`, in one order)
     for r in &ini.recent {
         let key = if recent_ok(r) { "recent" } else { "file-recent" };
-        out.push_str(&format!("{key}={r}\n"));
+        let line = format!("{key}={r}\n");
+        // (the oldest left out past half the file's size: a hundred long paths would pass it)
+        if out.len() + line.len() > INI_MAX / 2 {
+            break;
+        }
+        out.push_str(&line);
     }
     let marks: Vec<String> = ini
         .bookmarks
@@ -204,6 +210,7 @@ pub(crate) fn ini_load(a: &mut App) {
     s.ini.locked = locked;
     s.ini.written = if locked { String::new() } else { ini_text(&s.ini) };
     s.evil.on = s.ini.evil;
+    s.plain = s.ini.plain;
     let bufs = s.ini.buffers.clone();
     let files = s.ini.file_buffers.clone();
     for (caret, rel) in bufs {
@@ -256,10 +263,11 @@ fn recent_push(a: &mut App, v: &str) {
     if !recent_ok(v) {
         return;
     }
+    let max = st(a).config.vars.recentf_max.min(RECENT_MAX);
     let r = &mut st(a).ini.recent;
     r.retain(|x| x != v);
     r.insert(0, v.to_string());
-    r.truncate(RECENT_MAX);
+    r.truncate(max);
 }
 
 // ---- buffers ----
@@ -602,6 +610,7 @@ pub(crate) fn visit(a: &mut App, rel: &str, place: Place) -> bool {
         echo(a, note_refusal(rel));
         return false;
     }
+    let fresh = buffer_of_rel(a, rel).is_none();
     let i = match buffer_of_rel(a, rel) {
         Some(i) => i,
         None => {
@@ -618,7 +627,22 @@ pub(crate) fn visit(a: &mut App, rel: &str, place: Place) -> bool {
         }
     };
     recent_push(a, rel);
-    place_and_show(a, i, place)
+    made_and_shown(a, i, fresh, place)
+}
+
+/// A visited buffer shown; one just made runs its mode's hooks and find-file-hook (grimacsrun.rs) once it is in
+/// front.
+fn made_and_shown(a: &mut App, i: usize, fresh: bool, place: Place) -> bool {
+    let name = st(a).bufs[i].name.clone();
+    if !place_and_show(a, i, place) {
+        return false;
+    }
+    if fresh {
+        if let Some(i) = g::buf_index(a, &name) {
+            crate::grimacsrun::visited(a, i);
+        }
+    }
+    true
 }
 
 /// Buffer `i` (just visited) read when grimacs.ini put it back, its caret put as `place` says, and shown.
@@ -826,6 +850,7 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
     }
     let stamp = stamp_of(&abs);
     let rel = b.rel().to_string();
+    let config = if let Loc::Config(n) = &b.loc { Some(n.clone()) } else { None };
     let b = &mut st(a).bufs[i];
     b.stamp = stamp;
     b.dirty = false;
@@ -835,6 +860,14 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
     b.dirs_missing = false;
     b.saves += 1;
     b.doc.hist.mark_saved();
+    if let Some(n) = config {
+        if let Some(auto) = config_autosave_of(&n) {
+            if std::fs::symlink_metadata(&auto).is_ok_and(|m| m.file_type().is_file()) {
+                let _ = std::fs::remove_file(&auto);
+            }
+        }
+        return true;
+    }
     roam_note_saved(&rel, b.doc.buf.text());
     if let Some(auto) = roam_autosave_of(&rel) {
         if std::fs::symlink_metadata(&auto).is_ok_and(|m| m.file_type().is_file()) {
@@ -851,6 +884,10 @@ fn write_autosave(a: &mut App, i: usize) -> Option<String> {
         let r = light::files_reach()?;
         gfile::autosave_write(real, &textdoc_bytes(&b.doc)).ok()?;
         return Some(gfile::abbreviate(&gfile::autosave_path(real), r));
+    }
+    if let Loc::Config(n) = &b.loc {
+        let auto = config_autosave_of(n)?;
+        return (write_file_atomic(&auto, &textdoc_bytes(&b.doc)) == 0).then(|| format!("#{n}#"));
     }
     let auto = roam_autosave_of(b.rel())?;
     (write_file_atomic(&auto, &textdoc_bytes(&b.doc)) == 0).then(|| format!("#{}#", base_name(b.rel())))
@@ -915,6 +952,14 @@ pub(crate) fn save_asking(a: &mut App, i: usize, then: Then) -> Option<bool> {
 
 /// Buffer `i`'s file as a save writes it; a new note's first write makes Notes first when it has gone.
 fn save_abs(a: &mut App, i: usize) -> Option<String> {
+    if let Loc::Config(name) = &st(a).bufs[i].loc {
+        // (the init folder made at its first file's first write)
+        let name = name.clone();
+        if config_dir_ensure().is_err() {
+            return None;
+        }
+        return config_abs_of(&name);
+    }
     if st(a).bufs[i].stamp == (0, 0, 0) && roam_dir_ensure().is_err() {
         return None;
     }
@@ -926,6 +971,8 @@ fn dirs_still_missing(a: &mut App, i: usize) -> bool {
     let b = &mut st(a).bufs[i];
     let there = match &b.loc {
         Loc::File { real, .. } => std::fs::metadata(gfile::parent_of(real)).is_ok_and(|m| m.is_dir()),
+        // (the readers' init folder is made at the write)
+        Loc::Config(_) => true,
         _ => roam_abs_of(b.rel()).is_some(),
     };
     if b.dirs_missing && there {
@@ -1019,7 +1066,18 @@ pub(crate) fn prompt_dir(a: &mut App, r: &'static dyn gfile::FileReach) -> (Stri
                 None => notes,
             }
         }
-        _ => crate::dread::dread_real_dir(b, r).unwrap_or_else(|| r.home().to_string()),
+        _ => match crate::dread::dread_real_dir(b, r) {
+            Some(d) => d,
+            // (no file in front: the init file's default-directory when it is a folder there, else home)
+            None => st(a)
+                .config
+                .vars
+                .default_directory
+                .clone()
+                .and_then(|d| gfile::expand(&d, r.home(), r).ok())
+                .filter(|p| gfile::is_dir(p))
+                .unwrap_or_else(|| r.home().to_string()),
+        },
     };
     let shown = gfile::abbreviate(&real, r);
     let shown = if shown.ends_with('/') { shown } else { format!("{shown}/") };
@@ -1072,6 +1130,7 @@ fn buffer_of_real(a: &mut App, real: &str, r: &dyn gfile::FileReach) -> Option<u
 /// with `forced` (a file of the data folder). False, with the echo saying why, when it does not open.
 fn visit_file(a: &mut App, shown: &str, real: &str, missing: usize, forced: Option<ReadOnlyWhy>, place: Place) -> bool {
     let Some(r) = light::files_reach() else { return false };
+    let fresh = buffer_of_real(a, real, r).is_none();
     let i = match buffer_of_real(a, real, r) {
         Some(i) => i,
         None => {
@@ -1080,7 +1139,7 @@ fn visit_file(a: &mut App, shown: &str, real: &str, missing: usize, forced: Opti
                 return false;
             }
             let name = file_buffer_name(a, shown);
-            let (mode, _) = gfile::mode_of(base_name(shown));
+            let (mode, _) = crate::grimacsrun::mode_of(a, base_name(shown));
             let loc = Loc::File { shown: shown.to_string(), real: real.to_string() };
             st(a).bufs.push(Buffer { name, loc, doc: d, why, stamp, dirs_missing: missing > 0, mode, ..Default::default() });
             let i = st(a).bufs.len() - 1;
@@ -1091,7 +1150,72 @@ fn visit_file(a: &mut App, shown: &str, real: &str, missing: usize, forced: Opti
     if forced.is_none() {
         recent_push_file(a, shown);
     }
-    place_and_show(a, i, place)
+    made_and_shown(a, i, fresh, place)
+}
+
+/// A file of the init folder visited on a computer (C-c I, a *Warnings* line): as C-x C-f visits it, whatever
+/// grimacs-file-reach says; a missing init folder is made, mode 0700, at the file's first save.
+pub(crate) fn visit_init_file(a: &mut App, shown: &str, place: Place) -> bool {
+    let Some(r) = light::files_reach() else { return false };
+    visit_path(a, shown, r.home(), r, place)
+}
+
+/// A file of the init folder visited on a machine without a files reach (`/grimacs/init.el`): read through
+/// config_abs_of; a missing one is an empty buffer, written by the 2 s write as a note is (config_dir_ensure making
+/// the folder).
+pub(crate) fn visit_config(a: &mut App, file: &str, place: Place) -> bool {
+    let existing = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.loc == Loc::Config(file.to_string()));
+    let i = match existing {
+        Some(i) => i,
+        None => {
+            let Some(abs) = config_abs_of(file) else {
+                echo(a, tr("Couldn't open file."));
+                return false;
+            };
+            let stamp = stamp_of(&abs);
+            let (mode, dialect) = gfile::mode_of(file);
+            let doc = if stamp == (0, 0, 0) {
+                textdoc_open(b"", dialect, true)
+            } else if stamp.0 > TEXT_MAX as u64 {
+                echo(a, tr("File too large to open."));
+                return false;
+            } else {
+                let Some(bytes) = read_file_max(&abs, TEXT_MAX) else {
+                    echo(a, tr("Couldn't open file."));
+                    return false;
+                };
+                textdoc_open(&bytes, dialect, true)
+            };
+            let Some((d, why)) = doc else {
+                echo(a, tr("File too large to open."));
+                return false;
+            };
+            if !make_room(a) {
+                return false;
+            }
+            let name = unique_name(a, file);
+            st(a).bufs.push(Buffer { name, loc: Loc::Config(file.to_string()), doc: d, why, stamp, mode, ..Default::default() });
+            st(a).bufs.len() - 1
+        }
+    };
+    made_and_shown(a, i, existing.is_none(), place)
+}
+
+/// A bookmark jumped to by its name (bookmark-jump's step): false when there is none.
+pub(crate) fn bookmark_jump_named(a: &mut App, name: &str) -> bool {
+    let bm = st(a).ini.bookmarks.iter().find(|b| b.2 == name).cloned();
+    match bm {
+        Some((off, rel, _)) => {
+            visit_entry(a, &rel, Place::At(off));
+            true
+        }
+        None => {
+            // TRANSLATORS: Grimacs's echo area (Emacs's words) when a bookmark named by a command of the init file's
+            // is not there: %s is its name. One line of about 900 px at 44 px.
+            echo(a, &cformat!(tr("Invalid bookmark %s"), name));
+            false
+        }
+    }
 }
 
 /// A computer file's buffer name: the file's name; when a buffer has it already, `name<folder>` (uniquify's style),
@@ -1213,10 +1337,11 @@ fn recent_push_file(a: &mut App, shown: &str) {
     if !line_ok(shown) || shown.is_empty() {
         return;
     }
+    let max = st(a).config.vars.recentf_max.min(RECENT_MAX);
     let r = &mut st(a).ini.recent;
     r.retain(|x| x != shown);
     r.insert(0, shown.to_string());
-    r.truncate(RECENT_MAX);
+    r.truncate(max);
 }
 
 /// A computer file's save (docs/GRIMACS.md 2.11, steps 1 and 2): its path looked up again, the file looked at;
@@ -1247,9 +1372,23 @@ fn save_file_asking(a: &mut App, i: usize, then: Then) -> Option<bool> {
     file_save_steps(a, i, then)
 }
 
+/// The init folder (`~/.grimacs.d`) made, mode 0700, at the first save of a file in it (C-c I's starter): no
+/// question, as Emacs makes its own folder.
+fn init_folder_made(a: &mut App, i: usize) {
+    let Some(r) = light::files_reach() else { return };
+    let s = st(a);
+    let (Loc::File { real, .. }, crate::grimacsinit::InitDir::Home(d)) = (s.bufs[i].loc.clone(), s.config.env.dir.clone()) else { return };
+    let d = d.trim_end_matches('/');
+    let canon = format!("{}/{}", r.canonical(gfile::parent_of(d)).unwrap_or_else(|| gfile::parent_of(d).to_string()).trim_end_matches('/'), base_name(d));
+    if gfile::parent_of(&real) == canon && !gfile::exists(&canon) && gfile::mkdir_private(&canon).is_ok() {
+        st(a).bufs[i].dirs_missing = false;
+    }
+}
+
 /// A computer file's save from step 3: its missing folders asked about, its backup kept (or asked about), then it
 /// is written.
 fn file_save_steps(a: &mut App, i: usize, then: Then) -> Option<bool> {
+    init_folder_made(a, i);
     if dirs_still_missing(a, i) {
         if !may_ask(a) {
             write_autosave(a, i);
@@ -1313,6 +1452,17 @@ fn backup_once(a: &mut App, i: usize) -> bool {
     }
     let real = real.clone();
     let dir = backups.dir;
+    // (backup-directory-alist's folder made when it is missing, mode 0700, as Emacs makes it; never inside the data
+    // folder)
+    if let Some(d) = dir.as_deref().filter(|d| std::fs::symlink_metadata(d).is_err()) {
+        if gfile::real_of(d, r).is_some_and(|(rd, _)| !gfile::inside_data(&rd, r)) && gfile::mkdirs(d, r).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
     let bak = gfile::backup_path(&real, dir.as_deref());
     let kept = gfile::backup_ok(&bak) && read_file_max(&real, gfile::BACKUP_MAX).is_some_and(|bytes| gfile::write_beside(&bak, &bytes, gfile::mode_bits(&real), r).is_ok());
     if kept {
@@ -1427,7 +1577,15 @@ pub(crate) fn ask_quit_anyway(a: &mut App) {
     if st(a).mini.open {
         mini_finish(a, MiniEnd::Quit);
     }
-    open_yes_or_no(a, Ask::QuitAnyway, tr("Modified buffers exist; exit anyway? (yes or no) "));
+    open_yes_or_no(a, Ask::QuitAnyway, tr("Modified buffers exist; exit anyway? (yes or no) "), exit_yn());
+}
+
+/// The same question with use-short-answers (the init file's): y or n.
+fn exit_yn() -> &'static str {
+    // TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits, as "Modified buffers exist; exit
+    // anyway? (yes or no) " is, when the init file sets use-short-answers: y leaves, n stays. Keep "(y or n)" and the
+    // answers y and n as they are. One line of about 1700 px at 44 px.
+    tr("Modified buffers exist; exit anyway? (y or n) ")
 }
 
 /// Every buffer with edits saved (a changed file asked about, one at a time). True when nothing waits on a
@@ -1557,12 +1715,18 @@ fn kill_next(a: &mut App) {
     // TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits (Emacs's words): yes leaves
     // Grimacs and the edits are lost, no stays. Keep "(yes or no)" and the answers yes and no as they are. One line of
     // about 1700 px at 44 px.
-    open_yes_or_no(a, Ask::KillAnyway, tr("Modified buffers exist; exit anyway? (yes or no) "));
+    open_yes_or_no(a, Ask::KillAnyway, tr("Modified buffers exist; exit anyway? (yes or no) "), exit_yn());
 }
 
 /// A yes-or-no question (Emacs's yes-or-no-p): its rows `no` (first, so RET alone answers no) and `yes`, and what is
-/// typed taken as it is, so only `yes` typed whole (or its row picked) answers yes; `y` is asked again.
-pub(crate) fn open_yes_or_no(a: &mut App, ask: Ask, prompt: &str) {
+/// typed taken as it is, so only `yes` typed whole (or its row picked) answers yes; `y` is asked again. With the init
+/// file's use-short-answers, a y-or-n asking `short` instead, its y taken as yes and its n as no.
+pub(crate) fn open_yes_or_no(a: &mut App, ask: Ask, prompt: &str, short: &str) {
+    if st(a).config.vars.short_answers {
+        open_yn(a, ask, short);
+        st(a).mini.short = true;
+        return;
+    }
     let cands = vec![Cand { text: "no".into(), note: String::new(), arg: 0 }, Cand { text: "yes".into(), note: String::new(), arg: 1 }];
     open_mini(a, ask, prompt, "", cands, false);
     st(a).mini.yes_no = true;
@@ -1604,9 +1768,39 @@ pub(crate) fn tick(a: &mut App, now: u32) {
     }
     // (a computer file's edits go to its auto-save copy AUTOSAVE_COPY_MS after typing paused, one buffer a tick:
     // the file itself is written only when a save is asked for)
-    let copy = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && b.loc.rel().is_none() && b.edited_at != 0 && now.wrapping_sub(b.edited_at) >= AUTOSAVE_COPY_MS && (now.wrapping_sub(b.edited_at) as i32) >= 0);
+    let v = st(a).config.vars.clone();
+    let idle = |b: &Buffer, ms: u32| b.edited_at != 0 && now.wrapping_sub(b.edited_at) >= ms && (now.wrapping_sub(b.edited_at) as i32) >= 0;
+    // (auto-save-visited-mode: a computer file written after the interval too, unless it would ask something)
+    if v.auto_save_visited && !st(a).mini.open {
+        let due = st(a).bufs.iter().position(|b| {
+            b.kind == Kind::File && b.dirty && !b.conflict && !b.dirs_missing && !b.doc.readonly && idle(b, v.auto_save_visited_ms) && matches!(&b.loc, Loc::File { real, .. } if gfile::stamp(real) == b.stamp)
+        });
+        if let Some(i) = due {
+            st(a).bufs[i].edited_at = 0;
+            // (a timed save never asks: when the backup cannot be kept, the file waits for C-x C-s, which asks)
+            if !backup_once(a, i) {
+                write_autosave(a, i);
+                let shown = match &st(a).bufs[i].loc {
+                    Loc::File { shown, .. } => shown.clone(),
+                    _ => String::new(),
+                };
+                // TRANSLATORS: Grimacs's echo area when auto-save-visited-mode would write a file outside Notes but
+                // the copy of it from before (name~) cannot be kept: %s is the file's path; C-x C-s asks whether to
+                // save it anyway (keep C-x C-s as it is). One line of about 1700 px at 44 px.
+                echo(a, &cformat!(tr("Couldn't keep a backup of %s: not saved (C-x C-s asks)"), shown.as_str()));
+                return;
+            }
+            if save_asking(a, i, Then::Nothing) == Some(true) {
+                g::sync_mode_now(a);
+            }
+            return;
+        }
+    }
+    let copy = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && matches!(b.loc, Loc::File { .. }) && idle(b, v.auto_save_timeout_ms));
     if let Some(i) = copy {
-        write_autosave(a, i);
+        if v.auto_save_default {
+            write_autosave(a, i);
+        }
         st(a).bufs[i].edited_at = 0;
         return;
     }
@@ -1614,7 +1808,7 @@ pub(crate) fn tick(a: &mut App, now: u32) {
     if st(a).mini.open {
         return;
     }
-    let due = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && !b.dirs_missing && b.loc.rel().is_some() && b.edited_at != 0 && now.wrapping_sub(b.edited_at) >= SAVE_IDLE_MS && (now.wrapping_sub(b.edited_at) as i32) >= 0);
+    let due = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && !b.dirs_missing && matches!(b.loc, Loc::Note(_) | Loc::Config(_)) && idle(b, SAVE_IDLE_MS));
     let Some(i) = due else { return };
     let b = &st(a).bufs[i];
     if b.conflict && b.asked {
@@ -1636,20 +1830,32 @@ pub(crate) fn tick(a: &mut App, now: u32) {
 /// drawn again.
 fn org_pretty(a: &mut App) {
     let s = st(a);
-    s.ini.plain = !s.ini.plain;
-    let on = !s.ini.plain;
-    for b in &mut s.bufs {
-        b.doc.pretty = on;
-    }
+    let on = s.plain;
+    s.ini.plain = !on;
     ini_save(a);
-    g::redraw(a);
+    pretty_set(a, on);
     // TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are
     // drawn with their markup out of sight. One line of about 700 px at 44 px.
     let on_msg = tr("Org-pretty mode enabled");
     // TRANSLATORS: Grimacs's echo area after M-x org-pretty again: the notes' markup shown as it is. One line of
     // about 700 px at 44 px.
     let off_msg = tr("Org-pretty mode disabled");
-    echo(a, if on { on_msg } else { off_msg });
+    let again = crate::grimacsrun::sets_again(a, "org-pretty");
+    echo(a, &format!("{}{again}", if on { on_msg } else { off_msg }));
+}
+
+/// Org's display set for the session (M-x org-pretty, or the init file's `(org-pretty -1)`): every buffer's, drawn
+/// again when it changed.
+pub(crate) fn pretty_set(a: &mut App, on: bool) {
+    let s = st(a);
+    if s.plain != on {
+        return;
+    }
+    s.plain = !on;
+    for b in &mut s.bufs {
+        b.doc.pretty = on;
+    }
+    g::redraw(a);
 }
 
 // ---- the minibuffer's questions ----
@@ -1687,11 +1893,14 @@ pub(crate) fn mini_finish(a: &mut App, e: MiniEnd) {
     s.mini.open = false;
     keyboard_close(&mut s.mini.kb);
     let r0 = s.redraws;
-    if e == MiniEnd::Quit {
+    let quit = e == MiniEnd::Quit;
+    if quit {
         quit_ask(a, ask);
     } else {
         answer(a, ask, e);
     }
+    // (steps of the init file's commands waiting for this answer go on; C-g drops them)
+    crate::grimacsrun::after_mini(a, quit);
     if st(a).redraws == r0 {
         g::redraw(a);
     }
@@ -1745,15 +1954,22 @@ fn answer_text(e: &MiniEnd) -> String {
 }
 
 fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
-    let text = answer_text(&e);
+    let mut text = answer_text(&e);
     let pick = if let MiniEnd::Pick(i, _) = e { Some(i) } else { None };
     let yes = pick == Some(1);
+    // (a yes-or-no asked as a y-or-n, use-short-answers: its answer read as the long one)
+    if st(a).mini.short {
+        text = if yes { "yes" } else { "no" }.to_string();
+    }
     match ask {
         Ask::None => {}
         Ask::Mx => match pick.and_then(|i| COMMANDS.get(i)).map(|c| c.1).or_else(|| cmd_by_name(text.trim())) {
             Some(c) => run(a, c),
-            // TRANSLATORS: (also) when a search finds nothing.
-            None => echo(a, tr("No matches")),
+            None => match st(a).config.cmd(text.trim()) {
+                Some(i) => crate::grimacsrun::run_top(a, crate::grimacsinit::Step::User(i)),
+                // TRANSLATORS: (also) when a search finds nothing.
+                None => echo(a, tr("No matches")),
+            },
         },
         Ask::FindFile => find_file_answer(a, &text),
         Ask::SwitchBuffer => {
@@ -1891,6 +2107,8 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
             go_on(a, Then::SaveAll);
         }
         Ask::MakeDirectory => make_directory_answer(a, &text),
+        Ask::Eval => crate::grimacsrun::eval_answer(a, &text),
+        Ask::DescribeVar => crate::grimacsrun::describe_variable_answer(a, &text),
         Ask::QuitAnyway => match text.trim() {
             "yes" => a.running = false,
             "no" => {}
@@ -1965,10 +2183,23 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
     match c {
         Cmd::Quit => quit(a),
         Cmd::Mx => {
-            let cands = COMMANDS.iter().enumerate().map(|(i, (n, _))| Cand { text: n.to_string(), note: String::new(), arg: i }).collect();
+            let mut cands: Vec<Cand> = COMMANDS.iter().enumerate().map(|(i, (n, _))| Cand { text: n.to_string(), note: String::new(), arg: i }).collect();
+            // (the init file's commands, their docstrings as the notes)
+            for (k, (n, doc)) in st(a).config.mx().into_iter().enumerate() {
+                if cmd_by_name(&n).is_none() {
+                    cands.push(Cand { text: n, note: doc, arg: COMMANDS.len() + k });
+                }
+            }
+            cands.sort_by(|x, y| x.text.cmp(&y.text));
             open_mini(a, Ask::Mx, "M-x ", "", cands, false);
         }
-        Cmd::FindFile => find_file(a, ""),
+        Cmd::FindFile => {
+            // (on a reader, the init file's default-directory, a folder in Notes, when the buffer in front has none)
+            let b = cur(a);
+            let in_note = matches!((&b.loc, b.kind), (Loc::Note(_), Kind::File));
+            let dir = if in_note { String::new() } else { reader_default_dir(a) };
+            find_file(a, &dir)
+        }
         Cmd::Save => save_cmd(a),
         Cmd::SaveSome => {
             st(a).kill_skip.clear();
@@ -2199,11 +2430,11 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
                 apply_edits(a, &e, None);
             }
         }
-        Cmd::Eval => {
-            // TRANSLATORS: Grimacs's echo area for C-x C-e and M-: (Emacs's eval keys): Grimacs has no Lisp, and a
-            // joke on writing by hand. One line of about 1000 px at 44 px.
-            echo(a, tr("Grimacs has no Lisp. Try the pen."));
-        }
+        Cmd::Eval => crate::grimacsrun::eval_last_sexp(a),
+        Cmd::EvalBuffer => crate::grimacsrun::eval_buffer(a),
+        Cmd::EvalExpression => crate::grimacsrun::eval_expression(a),
+        Cmd::FindInit => crate::grimacsrun::find_init(a),
+        Cmd::DescribeVariable => crate::grimacsrun::describe_variable(a),
         Cmd::IdGetCreate => {
             let (text, d, at) = here(a);
             let (e, id) = roam_ensure_id(&text, d, at);
@@ -2349,12 +2580,20 @@ fn save_cmd(a: &mut App) {
     }
     let rel = match &b.loc {
         Loc::File { shown, .. } => shown.clone(),
+        Loc::Config(n) => format!("/grimacs/{n}"),
         _ => b.rel().to_string(),
     };
+    let name = b.name.clone();
+    crate::grimacsrun::save_hook(a, false);
+    let Some(i) = g::buf_index(a, &name).filter(|&i| st(a).bufs[i].dirty) else { return };
+    let ours = crate::grimacsrun::wrote_text(a, i, &rel);
     match save_asking(a, i, Then::Nothing) {
-        // TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes (a computer
-        // file's, with ~ for home). One line of about 1200 px at 44 px.
-        Some(true) => echo(a, &cformat!(tr("Wrote %s"), rel.as_str())),
+        Some(true) => {
+            // TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes (a
+            // computer file's, with ~ for home). One line of about 1200 px at 44 px.
+            echo(a, &ours.unwrap_or_else(|| cformat!(tr("Wrote %s"), rel.as_str())));
+            crate::grimacsrun::save_hook(a, true);
+        }
         // (a computer file's failure has said why)
         Some(false) if file => {}
         Some(false) => echo(a, tr("Not saved")),
@@ -2386,7 +2625,10 @@ fn kill_buffer(a: &mut App, i: usize) {
         // the buffer's name; yes closes it (its edits stay only in its auto-save copy), no keeps it. Keep "(yes or
         // no)" and the answers yes and no as they are. One line of about 1700 px at 44 px.
         let q = cformat!(tr("Buffer %s modified; kill anyway? (yes or no) "), name.as_str());
-        open_yes_or_no(a, Ask::KillModified(name), &q);
+        // TRANSLATORS: as "Buffer %s modified; kill anyway? (yes or no) ", when the init file sets use-short-answers:
+        // y closes it, n keeps it. Keep "(y or n)" and the answers y and n as they are.
+        let short = cformat!(tr("Buffer %s modified; kill anyway? (y or n) "), name.as_str());
+        open_yes_or_no(a, Ask::KillModified(name), &q, &short);
         return;
     }
     kill_now(a, i);
@@ -2453,7 +2695,7 @@ fn buffer_title(a: &mut App) -> String {
 
 /// C-x C-f: files and folders under notes, from `dir` (`daily/` for C-c n d .).
 fn find_file(a: &mut App, dir: &str) {
-    if let Some(r) = light::files_reach() {
+    if let Some(r) = crate::grimacsrun::far() {
         // TRANSLATORS: Grimacs's C-x C-f prompt on a computer (find-file): a path follows it, starting with the
         // folder (~ the home folder). About 400 px at 44 px.
         open_path_mini(a, Ask::FindFile, tr("Find file: "), r);
@@ -2479,10 +2721,22 @@ fn find_file(a: &mut App, dir: &str) {
     open_mini(a, Ask::FindFile, tr("Find file: ~/"), dir, cands, true);
 }
 
+/// The init file's default-directory on a reader as the flat list's input (`~/journal/` gives `journal/`, which the
+/// rows are narrowed by): a folder name Notes may hold, else none. It reads nothing.
+fn reader_default_dir(a: &mut App) -> String {
+    let Some(d) = st(a).config.vars.default_directory.clone() else { return String::new() };
+    let notes = st(a).config.env.notes_shown.clone();
+    let rel = d.strip_prefix(notes.as_str()).or_else(|| d.strip_prefix("~/")).unwrap_or(&d).trim_matches('/').to_string();
+    if rel.is_empty() || !roam_rel_ok(&rel, false) {
+        return String::new();
+    }
+    format!("{rel}/")
+}
+
 /// find-file's answer: a folder goes on into it; a note's path inside notes is visited (a new one made at its first
 /// save); anything else is refused.
 pub(crate) fn find_file_answer(a: &mut App, text: &str) {
-    if let Some(r) = light::files_reach() {
+    if let Some(r) = crate::grimacsrun::far() {
         let (_, dir) = prompt_dir(a, r);
         visit_path(a, text, &dir, r, Place::Keep);
         return;
@@ -3062,7 +3316,8 @@ fn ymd_of(days: i64) -> (i32, i32, i32) {
 
 /// A daily note visited (made when missing); with `capture` an entry `\n* ` added at its end, the caret after it.
 fn daily_open(a: &mut App, ymd: (i32, i32, i32), capture: bool) {
-    let c = match roam_daily(ymd, true) {
+    let dir = st(a).config.vars.dailies_dir.clone();
+    let c = match crate::roam::roam_daily_in(&dir, ymd, true) {
         Ok(c) => c,
         Err(_) => {
             echo(a, tr("Couldn't make note."));
@@ -3085,7 +3340,8 @@ pub(crate) fn dash_item(a: &mut App, i: usize) {
     match i {
         0 => project(a),
         1 => run(a, Cmd::BookmarkJump),
-        _ => recentf(a),
+        2 => recentf(a),
+        _ => run(a, Cmd::FindInit),
     }
 }
 
@@ -3238,17 +3494,17 @@ mod tests {
         let mut again = ini_parse(&out);
         again.written.clear();
         assert_eq!(again, Ini { written: String::new(), ..ini.clone() });
-        let many: String = (0..15).map(|i| format!("recent=n{i}.org\nfile-recent=~/f{i}.txt\n")).collect();
+        let many: String = (0..60).map(|i| format!("recent=n{i}.org\nfile-recent=~/f{i}.txt\n")).collect();
         assert_eq!(ini_parse(&many).recent.len(), RECENT_MAX, "both kinds together");
         light::test_files_reach(None);
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Twenty recent entries at most, each once; a bookmark with no name takes its path; past 64 KiB the oldest
+    // A hundred recent entries at most, each once; a bookmark with no name takes its path; past 64 KiB the oldest
     // bookmarks are left out of what is written.
     #[test]
     fn grimacs_ini_limits() {
-        let text: String = (0..30).map(|i| format!("recent=n{i}.org\nrecent=n{i}.org\n")).collect();
+        let text: String = (0..120).map(|i| format!("recent=n{i}.org\nrecent=n{i}.org\n")).collect();
         let ini = ini_parse(&text);
         assert_eq!(ini.recent.len(), RECENT_MAX);
         assert_eq!(ini.recent[0], "n0.org");

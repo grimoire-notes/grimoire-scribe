@@ -95,6 +95,10 @@ pub enum Cmd {
     OrgPretty,
     Dread,
     MakeDirectory,
+    EvalBuffer,
+    EvalExpression,
+    FindInit,
+    DescribeVariable,
 }
 
 /// Every key sequence Grimacs binds (DESIGN 1.13, 1.11's dailies), keys as Emacs writes them, space-separated.
@@ -169,7 +173,9 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("M-<left>", Cmd::MetaLeft),
     ("M-<right>", Cmd::MetaRight),
     ("C-x C-e", Cmd::Eval),
-    ("M-:", Cmd::Eval),
+    ("M-:", Cmd::EvalExpression),
+    ("C-c I", Cmd::FindInit),
+    ("C-h v", Cmd::DescribeVariable),
     // Command on a Mac keyboard (Super, the Windows key, elsewhere) is `s-`, as Emacs.app binds it (ns-win.el)
     ("s-a", Cmd::MarkWhole),
     ("s-c", Cmd::CopyRegion),
@@ -196,6 +202,7 @@ pub const LEADER: &[(&str, Cmd)] = &[
     ("SPC f f", Cmd::FindFile),
     ("SPC f s", Cmd::Save),
     ("SPC f r", Cmd::Recentf),
+    ("SPC f P", Cmd::FindInit),
     ("SPC b b", Cmd::SwitchBuffer),
     ("SPC b k", Cmd::KillBuffer),
     ("SPC b s", Cmd::Save),
@@ -203,6 +210,7 @@ pub const LEADER: &[(&str, Cmd)] = &[
     ("SPC ,", Cmd::SwitchBuffer),
     ("SPC :", Cmd::Mx),
     ("SPC h k", Cmd::DescribeKey),
+    ("SPC h v", Cmd::DescribeVariable),
     ("SPC q q", Cmd::SaveKill),
     ("SPC n r f", Cmd::NodeFind),
     ("SPC n r i", Cmd::NodeInsert),
@@ -236,19 +244,23 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("bookmark-jump", Cmd::BookmarkJump),
     ("bookmark-set", Cmd::BookmarkSet),
     ("butterfly", Cmd::Butterfly),
+    ("crux-find-user-init-file", Cmd::FindInit),
     ("dashboard-open", Cmd::Dashboard),
     ("delete-char", Cmd::DeleteChar),
     ("delete-other-windows", Cmd::OneWindow),
     ("delete-window", Cmd::OneWindow),
     ("describe-key", Cmd::DescribeKey),
+    ("describe-variable", Cmd::DescribeVariable),
     ("dread", Cmd::Dread),
     ("end-of-buffer", Cmd::BufEnd),
-    ("eval-expression", Cmd::Eval),
+    ("eval-buffer", Cmd::EvalBuffer),
+    ("eval-expression", Cmd::EvalExpression),
     ("eval-last-sexp", Cmd::Eval),
     ("evil-mode", Cmd::EvilMode),
     ("exchange-point-and-mark", Cmd::ExchangeMark),
     ("execute-extended-command", Cmd::Mx),
     ("find-file", Cmd::FindFile),
+    ("find-user-init-file", Cmd::FindInit),
     ("forward-char", Cmd::CharFwd),
     ("forward-word", Cmd::WordFwd),
     ("grimacs-capture-markdown", Cmd::CaptureMarkdown),
@@ -343,6 +355,7 @@ pub fn cmd_name(c: Cmd) -> &'static str {
     match c {
         Cmd::OneWindow => "delete-other-windows",
         Cmd::Eval => "eval-last-sexp",
+        Cmd::FindInit => "find-user-init-file",
         _ => COMMANDS.iter().find(|(_, k)| *k == c).map_or("", |(n, _)| n),
     }
 }
@@ -576,7 +589,7 @@ mod tests {
         for k in ["C-x 1", "C-x 2", "C-x 3", "C-x 0", "C-x o"] {
             assert_eq!(lookup(k), Lookup::Cmd(Cmd::OneWindow), "{k}");
         }
-        assert_eq!(lookup("M-:"), Lookup::Cmd(Cmd::Eval));
+        assert_eq!(lookup("M-:"), Lookup::Cmd(Cmd::EvalExpression));
         for p in ["C-x", "C-c", "C-c n", "C-c n d", "C-x r", "C-x p", "C-h"] {
             assert_eq!(lookup(p), Lookup::Prefix, "{p}");
         }

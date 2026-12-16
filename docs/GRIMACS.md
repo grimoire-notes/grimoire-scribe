@@ -16,7 +16,8 @@ and built again. A node can link to a notebook's page and a page can link to a n
 backlinks, and the Graph of all notebooks shows the notes as one more island. Everything a key does has a touch
 route, because a Kindle without a keyboard has no Ctrl key.
 
-It is a copy in spirit. No Lisp, no evaluation, one window at a time, completion ranked by prefix with substring
+It is a copy in spirit. No Lisp evaluation: the init file is read as data, a fixed set of forms, each doing what keys
+can do (section 2.12). One window at a time, completion ranked by prefix with substring
 matches after them, and e-ink rules first: no flash except on entering, `C-l`, and one easter egg.
 
 ### 1.2 How Grimacs is opened
@@ -196,8 +197,9 @@ In Grimoire's data folder beside settings.ini, written atomically and only when 
     evil=1
     pretty=0
 
-`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. Twenty recent entries at most,
-newest first. It is read strictly: a line whose path leaves Notes (or whose page
+`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. Recent entries newest first:
+`recentf-max-saved-items` of them (20 unless the init file sets it, at most 100), written up to half the file's
+64 KiB. It is read strictly: a line whose path leaves Notes (or whose page
 form is not a page's) is dropped, an unknown key is carried as it is, and a file there but unreadable is never
 written over. The buffers come back at the next start unread, each read when it is first shown.
 
@@ -205,7 +207,7 @@ The `file-` keys hold files outside Notes on a computer (section 2.11), by their
 `bookmark=` and `buffer=` stay Notes only. Where there is no files reach the `file-` keys are unknown keys, carried as
 they are, so a grimacs.ini copied to a reader reads as before. On a computer a `file-` line whose path cannot be
 read as one is dropped; a path that no longer opens (a disk not plugged in) is kept, and refused only when opened.
-The twenty recent entries are of both kinds.
+The recent entries are of both kinds.
 
 ### 2.8 Probes and taps
 
@@ -469,6 +471,67 @@ sim's are in docs/SIM.md.
 
 Not yet (docs/BACKLOG.md): C-x C-w, dread's writes outside the data folder, a held key repeated by Grimacs itself,
 `$VAR`, numbered backups, other keyboard layouts.
+
+### 2.12 The init file
+
+Grimacs reads an init file when it opens, as Emacs does (#548): settings, keys in every map, commands and keyboard
+macros of one's own, hooks, use-package blocks and conditions on the machine. It is read as data, never run as Lisp:
+grimacsread.rs reads the text into lists (no file, no evaluation), grimacsinit.rs turns the forms it knows into a
+config (one `Rc<Config>`, built aside and put in place whole), and grimacsrun.rs runs a config's commands, macros and
+hooks through the keys Grimacs already has. docs/GRIMACS-INIT.md is the reference, every one of its `elisp` blocks
+loaded by a unit test.
+
+| | A reader | A computer |
+|---|---|---|
+| The folder | `grimacs/` in the data folder, shown as `/grimacs/` (roam.rs's `config_abs_of`, `config_autosave_of`, `config_dir_ensure`: plain `.el` names, no links) | `~/.grimacs.d/`; `<config_home>/grimacs/` when `.grimacs.d` is not there and it is, as Emacs picks |
+| The buffer | `Loc::Config`, written by the 2-second write, as a note | a computer file, written on `C-x C-s`; the folder made at that save, mode 0700 |
+| Reached from outside | USB, `grimoire/grimacs/init.el` | any editor |
+
+**Opening it:** `C-c I`, `M-x find-user-init-file` (`crux-find-user-init-file`), `SPC f P`, and the start screen's
+fourth item, "Open private configuration". A missing init.el opens as the starter (grimacsinit.rs's `STARTER`),
+marked modified, with "A starter init file. C-c C-e applies it." On a reader, dread lists `/grimacs/` and RET on an
+`.el` file there visits it the same way. Only saves of its buffer write it (on a reader, the 2-second write, as for a
+note; on a computer, C-x C-s): Grimacs has no Customize, and M-x evil-mode and org-pretty write grimacs.ini.
+
+**When it applies:** at Grimacs's first open in a run (after grimacs.ini, then `after-init-hook` and
+`emacs-startup-hook`, then `initial-buffer-choice`); when Grimacs opens again and a file it read has a new stamp (no
+startup hooks); on `C-c C-e` (eval-buffer, Emacs-Lisp mode's key only: Org keeps `C-c C-e`) in init.el, from the
+defaults; on `C-c C-e` in another Emacs-Lisp buffer, `C-x C-e` (eval-last-sexp) and `M-:` (eval-expression,
+"Eval: "), on top. The echo says `Loaded %s`, or `=> VALUE` for one form; a form that is none of the init file's
+keeps "Grimacs has no Lisp. Try the pen." `C-x C-s` in the init folder says `Wrote %s (C-c C-e applies it)`.
+
+**Errors:** a top-level form is applied whole or skipped whole, and so is each form of a block (`progn`, `when`,
+`with-eval-after-load`, a use-package's `:init` and `:config`, each `:bind` pair and `:custom` entry), so a mistake
+never takes the block's other forms with it. A command Grimacs does not have is a note; a near misspelling is an
+error that names the command meant. `*Warnings*` (Special mode) lists `Errors in %s` then
+`Not in Grimacs (skipped)`, a line each, `FILE:LINE: text`; RET visits the line, `g` reads the files again, `n` and
+`p` move, `q` leaves; at most 200 lines, then how many more. At a start the echo says `%s has errors (C-x b
+*Warnings*)` only when there are errors. A file that cannot be read (over 256 KiB, not UTF-8, a link on a reader) is
+one error; Grimacs always opens.
+
+**Keys** are looked up in six levels, the same for a key, which-key and C-h k: the evil state's map for the mode, the
+evil state's global map, the mode's map, the global map, Grimacs's per-mode keys (`C-c C-e` in Emacs-Lisp), then
+Grimacs's own keys (`[remap]` applied to them). C-h k names the line, `(init.el:LINE)`. `C-g`, `ESC` and `M-x` can
+never be bound (grimacsinit.rs's `RESERVED`), nor a key with keys under it. A keyboard macro is played through the
+keys' own dispatch (a chord to its key code and back) and stops at a y-or-n or yes-or-no: no macro or step answers a
+question. `mac-command-modifier` turns Command into Ctrl or Meta where system-type is darwin.
+
+**Bounds:** 256 KiB a file, 8 files and 1 MiB in all; 1000 bindings, 500 commands, 64 steps a command, 256 keys a
+macro; commands calling commands 16 deep and 10,000 steps a run; 64 functions a hook. A load is timed in the log
+("grimacs: init file read in %.1f ms").
+
+**The init file and grimacs.ini:** grimacs.ini keeps the app's state (recent files, bookmarks, buffers, `evil=`,
+`pretty=`). At a start, a variable init.el sets wins over grimacs.ini's toggle; one it does not set keeps grimacs.ini's.
+M-x evil-mode and M-x org-pretty still toggle and write grimacs.ini, and add `(your init file sets it again at the
+next start)` when init.el sets the same.
+
+**What an init file never does** (docs/DESIGN.md, held by rust/tests/test_sec_invariants.rs): run a program, open a
+connection or read a file outside its folder (grimacsinit.rs has one `std::fs` use, in `init_read`; grimacsread.rs
+none; none of the three names `std::process` or `std::net`); write a file by itself; widen what Grimacs reaches
+(`grimacs-file-reach` only narrows to `'notes`); take the way back (C-g, ESC, M-x, Back, `C-c I`; startup hooks
+cannot leave); answer a question; change anything outside Grimacs; stop Grimacs from opening.
+
+Not yet (docs/BACKLOG.md): capture templates of one's own, snippets and org-tempo, `vertico-map`.
 
 ## 3. Org styling and links in text
 
@@ -895,15 +958,24 @@ notebooks also starts a new pass of the node index over the notes' files.
   they share, on `roam_dir`, and on the text note's `note_file_target`: a change to any of them fails there until the
   sentence is read again. Its paragraph on a computer is held on platform.rs's default `files_reach` (and the Kindle's
   platform never naming it), `roam_abs_planned` and `roam_mkdirs`, gfile's `inside_data`, `tmp_beside` and the guard
-  in `write_beside`, and fsview.rs's writable folders.
+  in `write_beside`, and fsview.rs's writable folders. Its words on the init file are held on `config_abs_of` and
+  `config_autosave_of` (and what they call), on the three init modules naming no `std::process` or `std::net`,
+  grimacsread.rs no `std::fs` and grimacsinit.rs one, in `init_read`, and on the `RESERVED` line.
 - gfile.rs's tests (expand, abbreviate, locate, open_text's checks in order, listings, the save's write beside the
   file, backups and auto-save names, folders made, another Emacs's lock), grimacspath.rs's (the prompt's rows, order
   and restarts) and grimacs.rs's on a computer (a file written only when saved, a refused save leaving the file as it
   was, the system's clipboard, a click keeping the keys, the file prompt at 1404x1872 upright and sideways).
+- grimacsread.rs's tests (every form of the reader, its bounds, a fuzz of random bytes), grimacsinit.rs's (settings
+  and their ranges, keys in every map and the lookup's order, commands and macros, hooks, use-package and conditions,
+  each bound one error, the starter with no warnings on either machine) and grimacsrun.rs's (the init folder found as
+  Emacs finds its own; docs/GRIMACS-INIT.md's `elisp` blocks loaded); grimacs.rs's (the init file at the first open,
+  `*Warnings*`, the starter and C-c C-e, steps waiting at a prompt, a macro at a question, the run's bounds, a
+  hostile file changing nothing).
 - Scenarios (all `# rust-only`): `grimacs_0_open` to `grimacs_16_notes_new_folder` (the screen on a reader),
   `grimacs_17_find_home` to `grimacs_23_keys_computer` (on a computer: `# storage: 1` and
   `GRIMOIRE_SIM_COMPUTER=1`: the file prompt, saving, missing folders, read-only reasons, notes by path and links,
-  dread, the `s-` keys and the clipboard), `grimacs_evil_1_keys`,
+  dread, the `s-` keys and the clipboard), `grimacs_24_init_starter` to `grimacs_29_init_reload` (the init file: the
+  starter, a computer's `~/.grimacs.d`, `*Warnings*`, keys, commands and hooks, applying again), `grimacs_evil_1_keys`,
   `grimacs_evil_2_touch` (1404x1872, upright and sideways) and `grimacs_evil_3_leader_ex` (evil mode), `roam_1_index` (the
   index), `text_8_org` and `text_9_links` (Org and links in text notes), `roam_page_1_link` to `roam_page_3` (pages
   and notes), `roam_graph_1` (the Graph), and end to end across all of them:
@@ -937,16 +1009,20 @@ The zip guard is 8,000,000 bytes (tests/package_check.sh); the wave keeps under 
 | after the review's fixes | 15,552,432 | 7,973,784 |
 | #525's head (12fed0bd) | 15,682,824 | 8,043,232 |
 | #544, files on a computer | 15,733,416 | 8,070,448 |
+| #548, the init file | 15,954,408 | 8,189,091 |
 
 The cuts, in DESIGN 8's order: the `*Help*` buffer (3,411 bytes of zip), `*Buffer List*` (932), the dailies
 beyond d, y, t and n (2,892), the agenda (5,897) and writing a `.md` node's aliases, tags and refs (2,935). The
 review's fixes added 3,102. The zip is 23,784 bytes over 7,950,000 and 26,216 under the guard: what comes next is
 the owner's call (docs/BACKLOG.md). Files on a computer (#544) add 50,592 bytes to the binary and 27,216 to the
-zip over #525's head; main's guards are now 18,000,000 and 9,000,000.
+zip over #525's head; main's guards are now 18,000,000 and 9,000,000. The init file (#548) adds 220,992 bytes to the
+binary and 118,643 to the zip over #544: 2,045,592 and 810,909 under main's guards.
 
 ### 7.3 On the Kindle
 
 docs/TESTING.md, "2.5, Grimacs (issue #492): device checks", asks them on the Scribe's new firmware with and without
 a paired keyboard: the start screen's grays, typing in a large note, capture from a page, a page's link to a note
 and Back, the Graph's island, and the owner's notes copied in, edited, copied back and synced in Emacs with only
-the edits changed. None is reported yet. The Manta gets Grimacs through a later core sync of its own port.
+the edits changed. None is reported yet. The Manta gets Grimacs through a later core sync of its own port. Its
+section "2.6, Grimacs's init file (issue #548)" asks for the starter, C-c C-e, an edit over USB and `*Warnings*` on
+the Kindle, and the init folder on a computer.

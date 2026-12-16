@@ -19,7 +19,8 @@
 use crate::fsview::StoragePath;
 use crate::grimacscmd as cmd;
 use crate::grimacsdash::{dash_draw, dash_draw_item, dash_layout, DASH_ITEMS};
-use crate::grimacskeys::{chord_held, chord_of, lookup, which_key_rows, Cmd, Lookup, WkRow};
+use crate::grimacsinit::Found;
+use crate::grimacskeys::{chord_held, chord_of, Cmd, WkRow};
 use crate::grimacsmini::*;
 use crate::prelude::*;
 use crate::textview::*;
@@ -30,7 +31,9 @@ pub const GRIMACS_BUFFERS_MAX: usize = 8;
 pub(crate) const SAVE_IDLE_MS: u32 = 2000;
 /// A save that failed is tried again this long after.
 pub(crate) const SAVE_RETRY_MS: u32 = 10000;
-/// A prefix typed and no key for this long: which-key's sheet.
+/// A prefix typed and no key for this long: which-key's sheet (which-key-idle-delay's default; the init file's
+/// value is GrimacsState.config's).
+#[cfg(test)]
 const WK_DELAY_MS: u32 = 1000;
 /// Typing paused this long: the grayscale refresh of what the fast ones drew.
 const SETTLE_MS: u32 = 900;
@@ -78,6 +81,8 @@ pub(crate) enum Kind {
     BufferList,
     /// dread's directory listing (dread.rs)
     Dread,
+    /// the init file's errors and notes (grimacsrun.rs)
+    Warnings,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -241,6 +246,10 @@ pub(crate) enum Ask {
     KillModified(String),
     /// M-x make-directory
     MakeDirectory,
+    /// M-: (eval-expression)
+    Eval,
+    /// C-h v (describe-variable)
+    DescribeVar,
 }
 
 /// Emacs's make-backup-files and backup-directory-alist (`(("." . "DIR"))`): whether a computer file's bytes from
@@ -363,6 +372,15 @@ pub struct GrimacsState {
     /// evil mode (grimacsevil.rs), and the echo row's chips as drawn
     pub(crate) evil: crate::grimacsevil::Evil,
     pub(crate) chips: Vec<String>,
+    /// the init file's config in effect (grimacsinit.rs), put in place whole; read at the first open
+    pub(crate) config: std::rc::Rc<crate::grimacsinit::Config>,
+    pub(crate) config_read: bool,
+    /// org-pretty off this session (grimacs.ini's toggle, or the init file's)
+    pub(crate) plain: bool,
+    /// the steps, macros and hooks running or waiting (grimacsrun.rs)
+    pub(crate) run: crate::grimacsrun::Runner,
+    /// keys of a prefix in the user's evil maps, typed so far
+    pub(crate) user_keys: Vec<String>,
 }
 
 pub(crate) fn st(a: &mut App) -> &mut GrimacsState {
@@ -429,6 +447,7 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::BufferList => "Buffer Menu",
         Kind::Scratch | Kind::Messages => "Fundamental",
         Kind::Dread => "dread",
+        Kind::Warnings => "Special",
     }
 }
 
@@ -573,7 +592,7 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
     let App { screen, gm, .. } = a;
     let s = gm.as_deref_mut().unwrap();
     let i = s.cur;
-    let pretty = !s.ini.plain;
+    let pretty = !s.plain;
     let b = &mut s.bufs[i];
     b.doc.view.body = body;
     b.doc.pretty = pretty;
@@ -877,6 +896,8 @@ pub fn grimacs_enter(a: &mut App) {
         if notes.is_err() {
             cmd::notes_unusable(a);
         }
+        // (the init file at the first open, after grimacs.ini; at a later one, when a file of it changed)
+        crate::grimacsrun::config_enter(a);
     }
     if !app_shortcuts_on(a) && !st(a).keys_forced {
         // (the paired keyboard is read while Grimacs is in front, Shortcuts on or off: given back on leaving)
@@ -1055,43 +1076,65 @@ pub fn grimacs_key(a: &mut App, ev: &InEvent) -> bool {
         // (AltGr: never a binding)
         return false;
     }
+    // (mac-command-modifier: Command as Ctrl or Meta, on a Mac)
+    let mods = crate::grimacsrun::command_mods(a, mods);
+    if mods & (KEYMOD_CTRL | KEYMOD_ALT) as u32 == (KEYMOD_CTRL | KEYMOD_ALT) as u32 {
+        return true;
+    }
     let chord = chord_of(code, mods);
+    let t = if ev.t_ms != 0 { ev.t_ms } else { now_ms() };
+    key_chord(a, chord, code, mods, t);
+    true
+}
+
+/// A chord through Grimacs's keys, as a paired keyboard's key goes (a keyboard macro's keys come here too, `code` 0
+/// for a character no key types): the minibuffer, describe-key, the user's evil keys, evil, *Warnings* and dread's
+/// own keys, the keymaps, then typing.
+pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32, t: u32) {
     if st(a).mini.open {
         mini_hw_key(a, chord.as_deref(), code, mods);
         sync_echo(a);
-        return true;
+        return;
     }
-    if !st(a).echo.is_empty() && st(a).prefix.is_empty() {
+    if !st(a).echo.is_empty() && st(a).prefix.is_empty() && st(a).user_keys.is_empty() {
         st(a).echo.clear();
     }
-    let t = if ev.t_ms != 0 { ev.t_ms } else { now_ms() };
     let chord = crate::grimacsevil::evil_chord(&st(a).evil, chord);
     if let Some(ch) = chord.as_deref() {
         if st(a).describe {
             describe_key(a, ch);
             sync_echo(a);
-            return true;
+            return;
+        }
+        if crate::grimacsrun::user_evil_key(a, ch, t) {
+            sync_echo(a);
+            return;
         }
         if crate::grimacsevil::evil_key(a, ch, t) {
             if let Some(c) = st(a).evil.repeat.take() {
                 st(a).evil_hold = Some((code, c, now_ms().wrapping_add(KB_HOLD_MS).max(1)));
             }
             sync_echo(a);
-            return true;
+            return;
+        }
+        let idle = st(a).prefix.is_empty() && st(a).wk.is_none();
+        // (*Warnings*' own keys, with nothing pending: RET, g, n, p)
+        if cur(a).kind == Kind::Warnings && idle && crate::grimacsrun::warnings_key(a, ch) {
+            sync_echo(a);
+            return;
         }
         // (dread's own keys, with nothing pending: n, p, RET, d, x...; the rest go on to the keymap)
-        if cur(a).kind == Kind::Dread && st(a).prefix.is_empty() && st(a).wk.is_none() && crate::dread::dread_key(a, ch) {
+        if cur(a).kind == Kind::Dread && idle && crate::dread::dread_key(a, ch) {
             sync_echo(a);
-            return true;
+            return;
         }
         if seq_key(a, ch) {
             sync_echo(a);
-            return true;
+            return;
         }
     }
     plain_key(a, chord.as_deref(), code, mods, t);
     sync_echo(a);
-    true
 }
 
 /// A chord as part of a key sequence: a command run, a prefix held (which-key due after a pause, or at once while
@@ -1105,16 +1148,13 @@ fn seq_key(a: &mut App, ch: &str) -> bool {
         }
         return false;
     }
-    if !pending && !chord_held(ch) {
+    // (a plain key with nothing pending types, unless the init file binds it)
+    if !pending && !chord_held(ch) && !crate::grimacsrun::user_plain(a, ch) {
         return false;
     }
     let seq = if pending { format!("{} {ch}", st(a).prefix) } else { ch.to_string() };
-    match lookup(&seq) {
-        Lookup::Cmd(c) => {
-            end_prefix(a);
-            cmd::run(a, c);
-        }
-        Lookup::Prefix => {
+    match crate::grimacsrun::lookup(a, &seq) {
+        Found::Prefix => {
             let s = st(a);
             s.prefix = seq.clone();
             s.prefix_at = now_ms() | 1;
@@ -1122,17 +1162,29 @@ fn seq_key(a: &mut App, ch: &str) -> bool {
                 show_wk(a, &seq);
             }
         }
-        Lookup::Undefined => {
+        Found::Undefined => {
             // (Ctrl or Alt with an arrow, Home, End or a delete key: the text note's, as Emacs binds them too; an
-            // `s-` key the tables leave out: the text note's Command keys)
-            if !pending && (special_held(ch) || ch.starts_with("s-")) {
+            // `s-` key the tables leave out: the text note's Command keys; a plain key the init file unbound: it types)
+            if !pending && (special_held(ch) || ch.starts_with("s-") || !chord_held(ch)) {
                 return false;
             }
             end_prefix(a);
-            echo(a, &crate::grimacskeys::describe_key_text(&seq));
+            st(a).run.failed = true;
+            let text = describe_text(a, &seq);
+            echo(a, &text);
+        }
+        f => {
+            end_prefix(a);
+            crate::grimacsrun::run_found(a, f);
         }
     }
     true
+}
+
+/// describe-key's text for `seq` through the six levels, with `(init.el:LINE)` for the user's bindings.
+fn describe_text(a: &mut App, seq: &str) -> String {
+    let ctx = crate::grimacsrun::ctx_of(a);
+    crate::grimacsinit::describe_key_text(&st(a).config, ctx, seq)
 }
 
 /// A held chord of a key Emacs binds to a move or a delete the text note has (C-<left>, M-<up>, C-DEL...).
@@ -1153,7 +1205,8 @@ pub(crate) fn end_prefix(a: &mut App) {
 
 /// which-key's sheet shown for `prefix` (from a pause, or a chip at once).
 pub(crate) fn show_wk(a: &mut App, prefix: &str) {
-    let rows = which_key_rows(prefix);
+    let ctx = crate::grimacsrun::ctx_of(a);
+    let rows = crate::grimacsinit::which_key_rows(&st(a).config, ctx, prefix);
     let s = st(a);
     s.prefix = prefix.to_string();
     s.prefix_at = 0;
@@ -1166,13 +1219,14 @@ pub(crate) fn show_wk(a: &mut App, prefix: &str) {
 /// *Help* buffer: DESIGN 8's first cut, for the zip).
 fn describe_key(a: &mut App, ch: &str) {
     let seq = if st(a).prefix.is_empty() { ch.to_string() } else { format!("{} {ch}", st(a).prefix) };
-    if lookup(&seq) == Lookup::Prefix {
+    if crate::grimacsrun::lookup(a, &seq) == Found::Prefix {
         st(a).prefix = seq;
         return;
     }
     st(a).describe = false;
     st(a).prefix.clear();
-    echo(a, &crate::grimacskeys::describe_key_text(&seq));
+    let text = describe_text(a, &seq);
+    echo(a, &text);
 }
 
 /// A key with nothing pending that no binding took: the dashboard's and the generated buffers' own keys, RET on a
@@ -1189,7 +1243,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -1204,7 +1258,9 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         echo(a, tr("Folding comes later."));
         return;
     }
-    let Some(key) = edit_key_of(code, mods) else { return };
+    // (a keyboard macro's character that no key types here: typed as text)
+    let typed = || chord.filter(|c| code == 0 && c.chars().count() == 1).and_then(|c| c.chars().next()).map(|c| EditKey::Kb(KbInput::Char(c as u32)));
+    let Some(key) = edit_key_of(code, mods).or_else(typed) else { return };
     if key == EditKey::Kb(KbInput::Cancel) {
         return;
     }
@@ -1575,13 +1631,13 @@ fn tap(a: &mut App, id: i32, arg: i32) {
             let Some(wk) = st(a).wk.clone() else { return };
             let Some(row) = wk.rows.get(arg as usize) else { return };
             let seq = format!("{} {}", wk.prefix, row.key);
-            match lookup(&seq) {
-                Lookup::Prefix => show_wk(a, &seq),
-                Lookup::Cmd(c) => {
+            match crate::grimacsrun::lookup(a, &seq) {
+                Found::Prefix => show_wk(a, &seq),
+                Found::Undefined => end_prefix(a),
+                f => {
                     end_prefix(a);
-                    cmd::run(a, c);
+                    crate::grimacsrun::run_found(a, f);
                 }
-                Lookup::Undefined => end_prefix(a),
             }
         }
         H_MINI => {
@@ -1697,9 +1753,10 @@ pub fn grimacs_tick(a: &mut App, now: u32) {
             st(a).kb = kb;
         }
     }
-    // which-key after a pause in a prefix
+    // which-key after a pause in a prefix (which-key-mode on: the init file's which-key-idle-delay)
     let s = st(a);
-    if s.prefix_at != 0 && s.wk.is_none() && now.wrapping_sub(s.prefix_at) >= WK_DELAY_MS && !s.describe {
+    let (wk_on, delay) = (s.config.vars.which_key, s.config.vars.wk_delay_ms);
+    if wk_on && s.prefix_at != 0 && s.wk.is_none() && now.wrapping_sub(s.prefix_at) >= delay && !s.describe {
         let p = s.prefix.clone();
         show_wk(a, &p);
     }
@@ -1832,7 +1889,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
     let Some(s) = a.gm.as_deref_mut() else { return -1 };
     let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
     let i = s.cur.min(s.bufs.len().saturating_sub(1));
-    s.bufs[i].doc.pretty = !s.ini.plain;
+    s.bufs[i].doc.pretty = !s.plain;
     if s.open && s.bufs[i].doc.view.body.w > 0 {
         textview_sync(&mut s.bufs[i].doc);
     }
@@ -1866,6 +1923,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "disk" | "disk.bytes" => {
             let bytes = match &b.loc {
                 Loc::File { real, .. } => std::fs::read(real).ok(),
+                Loc::Config(n) => crate::roam::config_abs_of(n).and_then(|p| std::fs::read(p).ok()),
                 _ => crate::roam::roam_abs_of(b.rel()).and_then(|p| std::fs::read(p).ok()),
             };
             match (key, bytes) {
@@ -1916,6 +1974,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         },
         "autosave" => match &b.loc {
             Loc::File { real, .. } => std::fs::symlink_metadata(crate::gfile::autosave_path(real)).is_ok(),
+            Loc::Config(n) => crate::roam::config_autosave_of(n).is_some_and(|p| std::fs::symlink_metadata(p).is_ok()),
             _ => crate::roam::roam_autosave_of(b.rel()).is_some_and(|p| std::fs::symlink_metadata(p).is_ok()),
         }
         .then_some("1")
@@ -1925,8 +1984,14 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "keyboard" => (s.kb.open as i32).to_string(),
         "dash.sel" => s.dash_sel.map_or(0, |i| i + 1).to_string(),
         "prefix" => s.prefix.clone(),
-        "pretty" => (!s.ini.plain as i32).to_string(),
+        "pretty" => (!s.plain as i32).to_string(),
         "mode" => mode_name(b).to_string(),
+        // (the init file: its errors and notes counted, its bindings, the files it read, and the echo's lines so far)
+        "init.errors" => s.config.errors().to_string(),
+        "init.notes" => (s.config.warnings.len() - s.config.errors()).to_string(),
+        "init.binds" => s.config.binds.len().to_string(),
+        "init.files" => s.config.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(" "),
+        "messages" => s.messages.iter().rev().take(8).rev().cloned().collect::<Vec<_>>().join(" | "),
         _ => {
             if let Some(n) = key.strip_prefix("mini.row.") {
                 rows(n.parse().unwrap_or(0)).unwrap_or_default()
@@ -2463,7 +2528,7 @@ mod tests {
         assert_eq!(probe(&mut a, "whichkey"), "");
         grimacs_tick(&mut a, at.wrapping_add(WK_DELAY_MS + 50));
         assert_eq!(probe(&mut a, "whichkey"), "C-c");
-        assert_eq!(probe(&mut a, "whichkey.row.3"), "n → +roam");
+        assert_eq!(probe(&mut a, "whichkey.row.4"), "n → +roam");
         key(&mut a, 34, C);
         assert_eq!((probe(&mut a, "whichkey"), probe(&mut a, "prefix")), (String::new(), String::new()));
         key(&mut a, 16, C);
@@ -3320,5 +3385,344 @@ mod tests {
         assert_eq!(probe(&mut a, "mini.input"), "/notes/posts/");
         key(&mut a, RET, 0);
         assert_eq!((probe(&mut a, "dread.dir"), probe(&mut a, "dread.sel")), ("/notes/posts".into(), "b.md".into()));
+    }
+
+    // ---- the init file (grimacsinit.rs, grimacsrun.rs) ----
+
+    /// Grimacs in front over a data folder of its own whose `grimacs/init.el` is `init` (before the first open).
+    fn front_init(tag: &str, init: &str, files: &[(&str, &str)]) -> (App, std::path::PathBuf) {
+        let r = std::env::temp_dir().join(format!("grimoire-grimacs-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        std::fs::create_dir_all(r.join("grimacs")).unwrap();
+        std::fs::write(r.join("grimacs/init.el"), init).unwrap();
+        front_in(&r, files)
+    }
+
+    fn mx(a: &mut App, name: &str) {
+        key(a, 45, M);
+        typ(a, name);
+        key(a, RET, 0);
+    }
+
+    /// The init file at the first open: its key runs its command (steps as if typed), a macro plays its keys, the
+    /// reserved key stays, the errors are echoed and listed in *Warnings* with their headers.
+    #[test]
+    fn the_init_file_applies_at_the_first_open() {
+        let init = "(setq which-key-idle-delay 0.5)\n(defun my/hi ()\n  \"Say hi.\"\n  (interactive)\n  (insert \"hi \")\n  (message \"done %s\" user-full-name))\n(setq user-full-name \"Ann\")\n(keymap-global-set \"C-c j\" #'my/hi)\n(keymap-global-set \"C-c k\" (kmacro \"C-a C-k\"))\n(keymap-global-set \"C-g\" #'undo)\n(doom-modeline-mode 1)\n";
+        let (mut a, _r) = front_init("init-first", init, &[("w.md", "x\n")]);
+        assert_eq!(probe(&mut a, "echo"), "/grimacs/init.el has errors (C-x b *Warnings*)");
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("1".into(), "1".into()));
+        find_file(&mut a, "w.md");
+        key(&mut a, 46, C);
+        key(&mut a, 36, 0);
+        assert_eq!((probe(&mut a, "text"), probe(&mut a, "echo")), ("hi x\\n".into(), "done Ann".into()));
+        key(&mut a, 46, C);
+        key(&mut a, 37, 0);
+        assert_eq!(probe(&mut a, "text"), "\\n");
+        key(&mut a, 34, C);
+        assert_eq!(probe(&mut a, "echo"), "Quit");
+        // C-h k tells it as it is, with the line
+        key(&mut a, 35, C);
+        key(&mut a, 37, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 36, 0);
+        assert_eq!(probe(&mut a, "echo"), "C-c j runs the command my/hi (init.el:8)");
+        // which-key after the init file's delay
+        key(&mut a, 46, C);
+        let at = st(&mut a).prefix_at;
+        grimacs_tick(&mut a, at.wrapping_add(600));
+        assert_eq!(probe(&mut a, "whichkey"), "C-c");
+        key(&mut a, 34, C);
+        // M-x lists the command with its docstring
+        mx(&mut a, "my/hi");
+        assert_eq!(probe(&mut a, "text"), "hi \\n");
+        // *Warnings* is there, for C-x b
+        key(&mut a, 45, C);
+        key(&mut a, 48, 0);
+        key(&mut a, 9, KEYMOD_SHIFT);
+        key(&mut a, 17, KEYMOD_SHIFT);
+        typ(&mut a, "arnings");
+        key(&mut a, 9, KEYMOD_SHIFT);
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "mode")), ("*Warnings*".into(), "Special".into()));
+        assert!(probe(&mut a, "text").starts_with("Errors in /grimacs/init.el\\ninit.el:10: C-g can't be bound"), "{}", probe(&mut a, "text"));
+    }
+
+    /// *Warnings*: its headers and lines, RET visits the line, g reads the init file again.
+    #[test]
+    fn warnings_list_the_errors_and_visit_their_lines() {
+        let init = "(setq a 1)\n(keymap-global-set \"C-c j\" #'org-todoo)\n(use-package magit)\n";
+        let (mut a, r) = front_init("init-warn", init, &[]);
+        crate::grimacsrun::warnings_show(&mut a);
+        assert_eq!(probe(&mut a, "buffer"), "*Warnings*");
+        assert_eq!(
+            probe(&mut a, "text"),
+            "Errors in /grimacs/init.el\\ninit.el:2: Not a command: org-todoo. Did you mean org-todo?\\n\\nNot in Grimacs (skipped)\\ninit.el:1: Not in Grimacs: a\\ninit.el:3: Package magit is not in Grimacs; its block is skipped\\n"
+        );
+        key(&mut a, 108, 0);
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "loc")), ("init.el".into(), "config:init.el".into()));
+        assert_eq!(probe(&mut a, "caret"), "11");
+        std::fs::write(r.join("grimacs/init.el"), "(setq which-key-idle-delay 2)\n").unwrap();
+        key(&mut a, 45, C);
+        key(&mut a, 48, 0);
+        key(&mut a, 17, KEYMOD_SHIFT);
+        key(&mut a, RET, 0);
+        let _ = probe(&mut a, "buffer");
+        crate::grimacsrun::warnings_show(&mut a);
+        key(&mut a, 34, 0);
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "init.errors")), ("Loaded /grimacs/init.el".into(), "0".into()));
+    }
+
+    /// C-c I with no init file: the starter, unsaved, written by the 2 s write; C-c C-e applies it; C-x C-e applies
+    /// one form; a form that is none of the init file's keeps the no-Lisp line.
+    #[test]
+    fn the_starter_and_applying_it() {
+        let (mut a, r) = front("init-starter", &[]);
+        key(&mut a, 46, C);
+        key(&mut a, 23, KEYMOD_SHIFT);
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "mode"), probe(&mut a, "dirty")), ("init.el".into(), "Emacs-Lisp".into(), "1".into()));
+        assert_eq!(probe(&mut a, "echo"), "A starter init file. C-c C-e applies it.");
+        grimacs_tick(&mut a, now_ms().wrapping_add(SAVE_IDLE_MS + 500));
+        assert_eq!(std::fs::read_to_string(r.join("grimacs/init.el")).unwrap(), crate::grimacsinit::STARTER);
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        assert_eq!(probe(&mut a, "echo"), "Loaded /grimacs/init.el");
+        assert_eq!(probe(&mut a, "init.binds"), "3");
+        // C-x C-e after a form
+        key(&mut a, 103, M);
+        let n = probe(&mut a, "text").len();
+        let _ = n;
+        let b = cur(&mut a);
+        let end = b.doc.buf.len();
+        b.doc.buf.set_caret(end, false);
+        typ(&mut a, "x");
+        key(&mut a, 14, 0);
+        let b = cur(&mut a);
+        let at = b.doc.buf.len();
+        b.doc.buf.set_caret(at, false);
+        b.doc.buf.replace_selection("(setq which-key-idle-delay 0.5)");
+        key(&mut a, 45, C);
+        key(&mut a, 18, C);
+        assert_eq!(probe(&mut a, "echo"), "=> 0.5");
+        let b = cur(&mut a);
+        b.doc.buf.replace_selection("\n(+ 1 2)");
+        key(&mut a, 45, C);
+        key(&mut a, 18, C);
+        assert_eq!(probe(&mut a, "echo"), "Grimacs has no Lisp. Try the pen.");
+        // M-:
+        key(&mut a, 39, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "mini"), "Eval: ");
+        typ(&mut a, "user-full-name");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "=> \"\"");
+        // C-c C-e is Emacs-Lisp's only: in a note it is undefined
+        find_file(&mut a, "n.org");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        assert_eq!(probe(&mut a, "echo"), "C-c C-e is undefined");
+    }
+
+    /// Steps after a prompt wait for its answer and C-g drops them; a macro stops at a y-or-n; a command calling
+    /// itself stops at the depth bound; startup hooks refuse to leave; save hooks run on C-x C-s, not the 2 s write.
+    #[test]
+    fn steps_prompts_macros_hooks_and_bounds() {
+        let init = "(defun my/find () (interactive) (switch-to-buffer \"*scratch*\") (org-roam-node-find) (insert \"after\"))\n(defun my/loop () (interactive) (my/loop))\n(defun my/quit () (save-buffers-kill-terminal))\n(add-hook 'emacs-startup-hook #'my/quit)\n(add-hook 'before-save-hook (lambda () (message \"saving\")))\n(add-hook 'find-file-hook (lambda () (message \"visited\")))\n(keymap-global-set \"C-c q\" (kmacro \"C-x C-c y\"))\n";
+        let (mut a, _r) = front_init("init-run", init, &[("w.md", "x\n")]);
+        assert!(probe(&mut a, "messages").contains("save-buffers-kill-terminal can't run at start"), "{}", probe(&mut a, "messages"));
+        assert!(st(&mut a).open);
+        find_file(&mut a, "w.md");
+        assert!(probe(&mut a, "messages").ends_with("visited"), "{}", probe(&mut a, "messages"));
+        mx(&mut a, "my/find");
+        assert_eq!(probe(&mut a, "mini"), "Node: ");
+        key(&mut a, 34, C);
+        assert_eq!(probe(&mut a, "mini"), "");
+        assert!(!probe(&mut a, "text").contains("after"));
+        mx(&mut a, "my/loop");
+        assert_eq!(probe(&mut a, "echo"), "Limit reached: 16 levels of commands");
+        // the save hooks: not on the 2 s write
+        find_file(&mut a, "w.md");
+        typ(&mut a, "y");
+        grimacs_tick(&mut a, now_ms().wrapping_add(SAVE_IDLE_MS + 500));
+        assert_eq!(probe(&mut a, "dirty"), "0");
+        assert!(!probe(&mut a, "messages").contains("saving"));
+        typ(&mut a, "z");
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert!(probe(&mut a, "messages").contains("saving"));
+        // a macro never answers a question: C-x C-c asks about the unsaved buffer, and the y is not played
+        typ(&mut a, "q");
+        key(&mut a, 46, C);
+        key(&mut a, 16, 0);
+        assert!(probe(&mut a, "mini").starts_with("Save file"), "{}", probe(&mut a, "mini"));
+        assert!(st(&mut a).open);
+        key(&mut a, 34, C);
+    }
+
+    /// A hook never runs inside itself: a find-file-hook that visits a file does not run again for that file, and
+    /// runs at the next visit.
+    #[test]
+    fn a_hook_never_runs_inside_itself() {
+        let init = "(add-hook 'find-file-hook (lambda () (message \"hooked\") (find-file \"b.md\")))\n";
+        let (mut a, _r) = front_init("init-hook-self", init, &[("a.md", "a\n"), ("b.md", "b\n"), ("c.md", "c\n")]);
+        find_file(&mut a, "a.md");
+        assert_eq!(probe(&mut a, "buffer"), "b.md");
+        assert_eq!(probe(&mut a, "messages").matches("hooked").count(), 1, "{}", probe(&mut a, "messages"));
+        find_file(&mut a, "c.md");
+        assert_eq!(probe(&mut a, "buffer"), "b.md");
+        assert_eq!(probe(&mut a, "messages").matches("hooked").count(), 2, "{}", probe(&mut a, "messages"));
+    }
+
+    /// The bounds of a run: 10,000 steps.
+    #[test]
+    fn a_run_stops_at_its_step_bound() {
+        let a64 = "(undo) ".repeat(60);
+        let b64 = "(my/a) ".repeat(60);
+        let c64 = "(my/b) ".repeat(60);
+        let init = format!("(defun my/a () (interactive) {a64})\n(defun my/b () (interactive) {b64})\n(defun my/c () (interactive) {c64})\n");
+        let (mut a, _r) = front_init("init-bound", &init, &[("w.md", "x\n")]);
+        find_file(&mut a, "w.md");
+        mx(&mut a, "my/c");
+        assert_eq!(probe(&mut a, "echo"), "Limit reached: 10000 steps");
+    }
+
+    /// A load of a hostile file changes no file in the data folder, and reads none outside the init folder.
+    #[test]
+    fn a_hostile_init_file_changes_nothing() {
+        let init = "(load \"/etc/passwd\")\n(load \"../grimacs.ini\")\n(load-file \"~/x.el\")\n(shell-command \"touch /tmp/x\")\n(call-process \"rm\")\n(write-region \"x\" nil \"/tmp/y\")\n(find-file \"/etc/hosts\")\n(add-hook 'emacs-startup-hook #'kill-emacs)\n(keymap-global-set \"ESC\" #'undo)\n(setq grimacs-file-reach 'home)\n(defun x () (interactive) (delete-file \"a\"))\n(url-retrieve \"http://example.com\")\n";
+        let r = std::env::temp_dir().join(format!("grimoire-grimacs-init-hostile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        std::fs::create_dir_all(r.join("grimacs")).unwrap();
+        std::fs::create_dir_all(r.join("notes")).unwrap();
+        std::fs::write(r.join("grimacs/init.el"), init).unwrap();
+        std::fs::write(r.join("notes/a.org"), "keep\n").unwrap();
+        fn listing(p: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {
+            let Ok(rd) = std::fs::read_dir(p) else { return };
+            for e in rd.flatten() {
+                let q = e.path();
+                if q.is_dir() {
+                    listing(&q, out);
+                } else {
+                    out.push((q.display().to_string(), std::fs::read(&q).unwrap_or_default()));
+                }
+            }
+        }
+        assert_eq!(store_init(r.to_str().unwrap()), 0);
+        let mut before = Vec::new();
+        listing(&r, &mut before);
+        let cfg = crate::grimacsinit::load(&crate::grimacsinit::Env { computer: false, system_type: "gnu/linux", dir: crate::grimacsinit::InitDir::Data, dir_shown: "/grimacs/".into(), notes_shown: "/notes/".into() }, None);
+        let mut after = Vec::new();
+        listing(&r, &mut after);
+        assert_eq!(before, after);
+        assert_eq!(cfg.files.len(), 1);
+        assert!(cfg.errors() >= 5, "{:?}", cfg.warnings);
+        assert!(cfg.warnings.iter().any(|w| w.text == "Not a file Grimacs can load: /etc/passwd"), "{:?}", cfg.warnings);
+    }
+
+    /// On a computer: `~/.grimacs.d/init.el` applied at the first open; evil mode from it.
+    #[test]
+    fn a_computers_init_file_is_in_its_home() {
+        let home = crate::gfile::tests::scratch("grimacs-init-home");
+        std::fs::create_dir_all(format!("{home}/.grimacs.d")).unwrap();
+        std::fs::write(format!("{home}/.grimacs.d/init.el"), "(evil-mode 1)\n(load \"keys\")\n").unwrap();
+        std::fs::write(format!("{home}/.grimacs.d/keys.el"), "(keymap-global-set \"C-c j\" #'undo)\n").unwrap();
+        crate::light::test_files_reach(Some(Some(crate::gfile::tests::reach_at(&home, false))));
+        let (mut a, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        assert_eq!((probe(&mut a, "init.files"), probe(&mut a, "init.errors")), ("init.el keys.el".into(), "0".into()));
+        assert!(st(&mut a).evil.on);
+        key(&mut a, 46, C);
+        key(&mut a, 23, KEYMOD_SHIFT);
+        assert_eq!((probe(&mut a, "loc"), probe(&mut a, "mode")), ("file:~/.grimacs.d/init.el".into(), "Emacs-Lisp".into()));
+        crate::light::test_files_reach(None);
+    }
+
+    /// On a computer with no init folder: C-c I gives the starter; C-x C-s makes ~/.grimacs.d (mode 0700) and
+    /// writes it, `Wrote %s (C-c C-e applies it)`.
+    #[test]
+    fn a_computers_starter_makes_its_folder_at_the_save() {
+        let (mut a, home) = front_computer("init-starter");
+        key(&mut a, 46, C);
+        key(&mut a, 23, KEYMOD_SHIFT);
+        assert_eq!((probe(&mut a, "loc"), probe(&mut a, "dirty")), ("file:~/.grimacs.d/init.el".into(), "1".into()));
+        save(&mut a);
+        assert_eq!(probe(&mut a, "echo"), "Wrote ~/.grimacs.d/init.el (C-c C-e applies it)");
+        assert_eq!(std::fs::read_to_string(format!("{home}/.grimacs.d/init.el")).unwrap(), crate::grimacsinit::STARTER);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(format!("{home}/.grimacs.d")).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        crate::light::test_files_reach(None);
+    }
+
+    /// On a reader, dread lists the data folder's `grimacs/`, and RET on an init file there visits it as the init
+    /// file (Emacs-Lisp, its own place); another file there is no note.
+    #[test]
+    fn dread_visits_an_init_file_on_a_reader() {
+        let (mut a, r) = front_init("init-dread", "(setq which-key-idle-delay 0.5)\n", &[("a.org", "x\n")]);
+        std::fs::write(r.join("grimacs/notes.txt"), "x").unwrap();
+        key(&mut a, 45, C);
+        key(&mut a, 32, 0);
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "dread.dir"), "/notes");
+        key(&mut a, 7, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "dread.dir"), "/");
+        assert_eq!((probe(&mut a, "dread.entries"), probe(&mut a, "dread.sel")), ("grimacs, notes, trash".into(), "notes".into()));
+        key(&mut a, 25, 0);
+        assert_eq!(probe(&mut a, "dread.sel"), "grimacs");
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "dread.dir"), probe(&mut a, "dread.entries"), probe(&mut a, "dread.sel")), ("/grimacs".into(), ".., init.el, notes.txt".into(), "init.el".into()));
+        key(&mut a, 49, 0);
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Grimacs visits files in Notes only.");
+        key(&mut a, 25, 0);
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "loc"), probe(&mut a, "mode")), ("init.el".into(), "config:init.el".into(), "Emacs-Lisp".into()));
+        key(&mut a, 45, C);
+        key(&mut a, 32, 0);
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "dread.dir"), "/notes");
+    }
+
+    /// recentf-max-saved-items is the recent list's length, past 20 too, and holds as files are visited (emacs-F3).
+    #[test]
+    fn recentf_max_saved_items_is_the_recent_lists_length() {
+        let files: Vec<(String, String)> = (0..25).map(|i| (format!("n{i}.org"), "x\n".to_string())).collect();
+        let refs: Vec<(&str, &str)> = files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+        for (max, want) in [(3, 3), (30, 25)] {
+            let (mut a, r) = front_init(&format!("recentf{max}"), &format!("(setq recentf-max-saved-items {max})\n"), &refs);
+            for (n, _) in &files {
+                find_file(&mut a, n);
+            }
+            assert_eq!(st(&mut a).ini.recent.len(), want, "{max}");
+            let _ = std::fs::remove_dir_all(&r);
+        }
+    }
+
+    /// backup-directory-alist naming a folder that is not there: the timed save of auto-save-visited-mode makes it
+    /// (mode 0700) and keeps the backup in it, and never opens a question (safety-platform-F3).
+    #[test]
+    fn a_missing_backup_folder_is_made_and_the_timed_save_never_asks() {
+        let home = crate::gfile::tests::scratch("grimacs-bakdir");
+        crate::light::test_files_reach(Some(Some(crate::gfile::tests::reach_at(&home, false))));
+        std::fs::create_dir_all(format!("{home}/.grimacs.d")).unwrap();
+        std::fs::write(format!("{home}/.grimacs.d/init.el"), "(setq backup-directory-alist '((\".\" . \"~/.grimacs.d/backups\")))\n(auto-save-visited-mode 1)\n").unwrap();
+        std::fs::create_dir(format!("{home}/docs")).unwrap();
+        std::fs::write(format!("{home}/docs/plan.txt"), "old\n").unwrap();
+        let (mut a, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        assert_eq!(probe(&mut a, "init.errors"), "0");
+        find_path(&mut a, "docs/plan.txt");
+        typ(&mut a, "x");
+        grimacs_tick(&mut a, now_ms().wrapping_add(6000));
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "dirty")), (String::new(), "0".to_string()));
+        assert_eq!(std::fs::read_to_string(format!("{home}/docs/plan.txt")).unwrap(), "xold\n");
+        assert_eq!(probe(&mut a, "backup"), "old\\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(format!("{home}/.grimacs.d/backups")).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        crate::light::test_files_reach(None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
