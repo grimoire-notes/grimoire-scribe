@@ -2,7 +2,8 @@
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs's org-pretty (#524), on by default: a heading's stars drawn as a flower (by level), #+title: as the title
-# alone, a link as its description, a list's dash as a bullet; the line the caret is on shows its markup. M-x
+# alone, a link as its description, a list's dash as a bullet; the line the caret is on shows its markup, but a
+# heading keeps its flower (#550). M-x
 # org-pretty turns it off (grimacs.ini keeps pretty=0) and on again.
 wait 300
 action grimacs
@@ -31,7 +32,7 @@ expect grimacs.line.7.seen is ✿ Tides
 expect grimacs.line.8.seen is See Tide tables and spring tides.
 expect grimacs.line.9.seen has –
 expect grimacs.line.9.seen has a task
-# the caret's line shows its markup: C-n down to the heading
+# the caret's line shows its markup, but a heading keeps its flower (#550): C-n down to the heading
 key 49 1
 keyup 49 1
 key 49 1
@@ -47,7 +48,8 @@ keyup 49 1
 key 49 1
 keyup 49 1
 wait 200
-expect grimacs.line.7.seen is * Tides
+expect grimacs.line.7.seen is ✿ Tides
+expect grimacs.line.7 is * Tides
 expect grimacs.line.3.seen is Waves
 # M-x org-pretty: off, then on
 key 45 4

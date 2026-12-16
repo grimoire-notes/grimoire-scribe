@@ -99,6 +99,10 @@ pub enum Cmd {
     EvalExpression,
     FindInit,
     DescribeVariable,
+    /// text-scale-increase, -decrease, -set: Grimacs's text size (#550)
+    TextScaleUp,
+    TextScaleDown,
+    TextScaleSet,
 }
 
 /// Every key sequence Grimacs binds (DESIGN 1.13, 1.11's dailies), keys as Emacs writes them, space-separated.
@@ -114,6 +118,10 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("C-x C-c", Cmd::SaveKill),
     ("C-x d", Cmd::Dread),
     ("C-x u", Cmd::Undo),
+    ("C-x C-+", Cmd::TextScaleUp),
+    ("C-x C-=", Cmd::TextScaleUp),
+    ("C-x C--", Cmd::TextScaleDown),
+    ("C-x C-0", Cmd::TextScaleSet),
     ("C-/", Cmd::Undo),
     ("C-_", Cmd::Undo),
     ("C-x h", Cmd::MarkWhole),
@@ -323,6 +331,9 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("split-window-below", Cmd::OneWindow),
     ("split-window-right", Cmd::OneWindow),
     ("switch-to-buffer", Cmd::SwitchBuffer),
+    ("text-scale-decrease", Cmd::TextScaleDown),
+    ("text-scale-increase", Cmd::TextScaleUp),
+    ("text-scale-set", Cmd::TextScaleSet),
     ("undo", Cmd::Undo),
     ("undo-redo", Cmd::Redo),
     ("view-echo-area-messages", Cmd::Messages),
@@ -528,6 +539,10 @@ mod tests {
             ("C-x k", "kill-buffer"),
             ("C-x C-c", "save-buffers-kill-terminal"),
             ("C-x u", "undo"),
+            ("C-x C-+", "text-scale-increase"),
+            ("C-x C-=", "text-scale-increase"),
+            ("C-x C--", "text-scale-decrease"),
+            ("C-x C-0", "text-scale-set"),
             ("C-/", "undo"),
             ("C-_", "undo"),
             ("C-x h", "mark-whole-buffer"),
@@ -728,7 +743,7 @@ mod tests {
         assert!(!n[2].group);
         let x = which_key_rows("C-x");
         let keys: Vec<&str> = x.iter().map(|r| r.key.as_str()).collect();
-        assert_eq!(keys, ["0", "1", "2", "3", "b", "d", "h", "k", "o", "p", "r", "s", "u", "C-b", "C-c", "C-e", "C-f", "C-s", "C-x"]);
+        assert_eq!(keys, ["0", "1", "2", "3", "b", "d", "h", "k", "o", "p", "r", "s", "u", "C-+", "C--", "C-0", "C-=", "C-b", "C-c", "C-e", "C-f", "C-s", "C-x"]);
         assert_eq!(x.iter().find(|r| r.key == "d").unwrap().desc, "dread");
         assert_eq!(x.iter().find(|r| r.key == "C-c").unwrap().desc, "save-buffers-kill-terminal");
         assert_eq!(x.iter().find(|r| r.key == "r").unwrap().desc, "+bookmarks");

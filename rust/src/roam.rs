@@ -580,6 +580,15 @@ pub fn roam_create(n: &NewNode) -> Result<Created, RoamErr> {
     Ok(Created { path, rel, id, text, caret })
 }
 
+/// The header a new note opened by name starts with (Grimacs's C-x C-f in Notes, #550): a node's template text for
+/// `title` (`.org`'s, or Markdown's front matter when `md`), with a new id and today's date, and where typing starts.
+/// None for a title the template refuses.
+pub fn roam_new_file_text(title: &str, md: bool) -> Option<(String, usize)> {
+    let n = NewNode { title: title.to_string(), template: if md { Template::Markdown } else { Template::Default }, ..Default::default() };
+    let id = roamid::new_id();
+    roamfile::template(&n, &id, &roamid::ymd_of(sys_wall_clock())).ok().map(|(text, caret, _, _)| (text, caret))
+}
+
 /// `YYYY-MM-DD` read as a date.
 fn ymd_of_title(s: &str) -> Option<(i32, i32, i32)> {
     let b = s.as_bytes();

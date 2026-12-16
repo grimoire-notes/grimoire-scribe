@@ -1,0 +1,97 @@
+# Grimacs: a README
+
+Grimacs is Grimoire's built-in Emacs: an editor for notes, with org-roam's keys. Open it from the home row's
+Grimacs tile. Every key below also has a touch route: the chips at the foot of the screen (C-x, C-c, M-x, C-g)
+open a list of what comes next.
+
+How keys are written:
+
+- `C-` is Ctrl (the real Control key, on a Mac too).
+- `M-` is Alt (Option on a Mac).
+- `s-` is Cmd on a Mac, the Windows key on Windows.
+- `C-x C-f` means Ctrl+X, then Ctrl+F.
+
+Where files are: your notes are in the Notes folder of Grimoire's data folder. On a reader (Kindle, Supernote) and on
+Windows, Grimacs works inside Notes. On a Mac or Linux, C-x C-f and dread also reach your home folder.
+
+## Getting around
+
+| Keys | What they do |
+|---|---|
+| C-g, Esc | quit what is pending (a prefix, a question, the mark) |
+| M-x | run any command by name (type to filter, Tab completes) |
+| C-x C-c | save and leave Grimacs (asks about unsaved files) |
+| C-c d | the start screen |
+| C-h k | say what a key runs |
+| (pause 1 s after C-x or C-c) | which-key lists what can come next |
+
+## Files and buffers
+
+| Keys | What they do |
+|---|---|
+| C-x C-f | find a file (a new `.org` or `.md` note starts with its header) |
+| C-x C-s | save |
+| C-x s | save every buffer |
+| C-x b, C-x C-b | switch buffer |
+| C-x k | kill buffer |
+| C-x d | dread: a folder's listing |
+| C-x r m, C-x r b | set a bookmark, jump to one |
+
+## Moving
+
+| Keys | What they do |
+|---|---|
+| C-f, C-b, C-n, C-p | forward, back, next line, previous line (the arrows too) |
+| C-a, C-e | start and end of the line |
+| M-f, M-b | a word forward and back |
+| M-<, M-> | start and end of the buffer |
+| C-v, M-v | a screen down and up |
+| C-s, C-r | search forward and back (again for the next; RET stays; C-g goes back) |
+| C-l | clean the screen |
+
+## Editing
+
+| Keys | What they do |
+|---|---|
+| C-/, C-_, C-x u | undo |
+| C-SPC | set the mark (then moving selects) |
+| C-x h | select all |
+| C-w, M-w, C-y | cut, copy, paste |
+| C-k | kill to the end of the line |
+| M-d, M-DEL | kill a word forward, back |
+| C-d | delete a character |
+| C-x C-+, C-x C--, C-x C-0 | text larger, smaller, back to the default (then `+`, `-`, `0` alone repeat) |
+
+## Notes (org-roam)
+
+| Keys | What they do |
+|---|---|
+| C-c n f | find a note by name (a new name makes one) |
+| C-c n i | insert a link to a note (elsewhere: open it) |
+| C-c n l | backlinks |
+| C-c n g | the Graph |
+| C-c n d d, C-c n d y, C-c n d t | today's, yesterday's, tomorrow's daily note |
+| RET, C-c C-o | follow the link at the caret |
+| C-c C-l | insert or edit a link |
+
+## Org
+
+| Keys | What they do |
+|---|---|
+| `* ` at a line's start | a heading (`** ` a level deeper) |
+| C-c C-t | cycle a heading's TODO keyword: TODO, DONE, none |
+| C-c C-q | a heading's tags |
+| C-c C-c | tick a checkbox (`- [ ] item`); finish a capture |
+| C-c C-k | abort a capture |
+| M-RET | a new item or heading |
+| M-Left, M-Right | a heading's level |
+
+A `#+TODO: TODO WAITING | DONE CANCELLED` line in a note sets its own TODO keywords (those after `|` are done).
+
+`M-x org-pretty` turns the drawn symbols (flowers for headings, hidden markup) off and on. `M-x evil-mode` turns on
+vim's keys.
+
+## The init file
+
+Grimacs reads an init file as Emacs does: `C-c I` opens it (on a computer `~/.grimacs.d/init.el`). It is read as
+settings and key bindings, never run as code; `C-c C-e` in it applies it.
