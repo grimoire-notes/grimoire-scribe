@@ -155,8 +155,16 @@ def trained_on(data, run):
         if not os.path.exists(path):
             return [name for key, name in SOURCE_NAMES if key in found], folder
         rec = json.load(open(path))
+        here = set()
         for mix in (rec["mix"], D.parse_mix(rec["args"]["mix"])):
-            found |= {k for k, v in mix.items() if v > 0}
+            here |= {k for k, v in mix.items() if v > 0}
+        # The sources two sources write with: chars in the fonts and (--chars-uji) in UJI's
+        # characters, unipen_chars in UNIPEN's.
+        if "chars" in here:
+            here |= {"fonts"} | ({"uji"} if rec["args"].get("chars_uji", 0) > 0 else set())
+        if "unipen_chars" in here:
+            here.add("unipen")
+        found |= here
         init = rec["args"].get("init")
         if not init and rec.get("resumed"):                 # a resume keeps the first command line
             words = rec.get("command", "").replace("--init=", "--init ").split()

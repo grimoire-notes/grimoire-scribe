@@ -66,21 +66,25 @@ def load(path):
     return out
 
 
-def compose(text, glyphs, rng, px=None, bend=False, words=None):
+def compose(text, glyphs, rng, px=None, bend=False, words=None, space=None):
     """`text` in one writer's characters, as strokes in page pixels, or None when a character is
     missing. `bend` (for training) also varies the slant, the width, the line's slope and each
     character's size, as synth.py does for a font. A list passed as `words` is filled with each
-    stroke's word number (augment.py joins strokes only inside a word)."""
+    stroke's word number (augment.py joins strokes only inside a word). `space` (low, high), in
+    x-heights: a space's width for the unit, drawn between the two (evenly on a log scale) in
+    place of 0.7 to 1.4, for a tight writer's characters written apart; None adds no draw."""
     px = px or rng.uniform(22.0, 60.0)
-    gap, space = rng.uniform(0.08, 0.3), rng.uniform(0.7, 1.4)
+    gap, space_w = rng.uniform(0.08, 0.3), rng.uniform(0.7, 1.4)
     slant, wide, slope, size = 0.0, 1.0, 0.0, 0.0
     if bend:
         slant, wide = rng.normal(0.0, 0.15), rng.uniform(0.85, 1.2)
         slope, size, gap = rng.normal(0.0, 0.02), rng.uniform(0.0, 0.08), rng.uniform(0.0, 0.35)
+    if space:
+        space_w = float(np.exp(rng.uniform(np.log(space[0]), np.log(space[1]))))
     x, out, word, ids = 0.0, [], 0, []
     for ch in text:
         if ch == " ":
-            x += space
+            x += space_w
             word += 1
             continue
         if ch not in glyphs:

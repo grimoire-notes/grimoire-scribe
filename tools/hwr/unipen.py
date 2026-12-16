@@ -12,7 +12,7 @@ selling or passing on the data itself.
     unipen.py --data DIR --build --resplit   the same, replacing a split.json an older rule made
 
 train.py --unipen SHARE trains on a share of units from the training writers, evaluate.py --unipen
-val|test measures a model on the other writers, preview.py --unipen CATEGORY draws units.
+val measures a model on the validation writers, preview.py --unipen CATEGORY draws units.
 
 The format, as this file reads it (its definition, unipen.def, ships with the data):
 
@@ -76,7 +76,14 @@ its ids was given. So all of a person's units are in one split, and no id leaves
 trained on version 1, which split by id alone, trained only on people who are still training
 writers. split.json records the assignment and is never made again once it exists; --resplit
 replaces one an older rule made, keeping it beside as split-v1.json. UNIPEN's own test sets are not
-part of this release; the test split here is read to report a model, never to choose one.
+part of this release. The test split here was read to report models in round 2, at several model
+states, and was retired by the owner on 2026-12-15: load() refuses it, and its people stay out of
+training and validation, so the split stays as it is.
+
+train.py --mix ...,unipen_chars=SHARE trains on the training people's characters written alone
+(ISOLATED: digits, capitals, small letters, marks; data.py leaves out a unit whose ink is also a
+validation unit's, ink_key), and evaluate.py --unipen val reports the validation writers by kind
+(KINDS) as well as by category.
 """
 
 import argparse
@@ -94,7 +101,15 @@ import text
 RELEASE = os.path.join("unipen", "CDROM", "train_r01_v07")     # inside DATA/unipen/
 CATS = ("digits", "upper", "lower", "symbols", "cursive", "words", "text")
 JOINED = ("cursive", "text")    # joined real writing, the primary measure on the validation writers
+ISOLATED = ("digits", "upper", "lower", "symbols")      # a character written alone
+# The kinds the validation writers are reported by: characters written alone (capitals, small
+# letters, marks), digits written alone, words (cursive and other), lines of free text.
+KINDS = {"characters": ("upper", "lower", "symbols"), "digits": ("digits",), "words": ("cursive", "words"),
+         "lines": ("text",)}
 SPLITS = ("train", "val", "test")
+# The test writers were read at several model states in round 2 and retired by the owner on
+# 2026-12-15: load() refuses them. They stay in split.json, so that no later rule moves a person.
+RETIRED = ("test",)
 SPLIT_VERSION = 2       # 1: by writer id; 2: by person (person_key), every id of a person together
 LEVELS = {"CHARACTER", "WORD", "TEXT"}
 ENGLISH_SHARE = 0.35
@@ -624,10 +639,14 @@ def save(data, units, every, left, share, check, resplit=False):
 # ---------------------------------------------------------------------------------------------
 # Reading the built units
 
-def load(data, splits=SPLITS, cats=CATS):
+def load(data, splits=("train", "val"), cats=CATS):
     """[(strokes, label, category, writer)] of the given splits and categories, in a fixed order.
     Strokes are float32 (n, 2) arrays of x, y (y down), views of one memory-mapped file, so the
-    workers of a training run share it."""
+    workers of a training run share it. A retired split (RETIRED) is refused."""
+    gone = [sp for sp in splits if sp in RETIRED]
+    if gone:
+        sys.exit("UNIPEN %s: retired by the owner on 2026-12-15 after round 2 read it at several model states; "
+                 "it is not read again (README, UNIPEN)" % ", ".join(gone))
     folder = os.path.join(data, "unipen", "units")
     if not os.path.exists(os.path.join(folder, "meta.json")):
         sys.exit("no %s: run unipen.py --data DATA --build first" % folder)
@@ -658,6 +677,15 @@ def sample(data, split, cats=CATS, n_per_cat=0, seed=3001):
             v = by.get(c, [])
             rows.extend(v[i] for i in sorted(rng.permutation(len(v))[:n_per_cat]))
     return [(s, t, c) for s, t, c, _ in rows]
+
+
+def ink_key(strokes):
+    """The same ink gives the same key: a digest of the points, stroke by stroke."""
+    h = hashlib.sha256()
+    for st in strokes:
+        h.update(np.ascontiguousarray(st, dtype=np.float32).tobytes())
+        h.update(b"|")
+    return h.digest()
 
 
 def bend(strokes, rng):

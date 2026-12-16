@@ -190,8 +190,9 @@ Three fonts (EMSTech, EMSNeato, EMSQwandry), two books, the UJI set's 20 test wr
 validation and test writers are never trained on. Every report of a training run measures, on the
 held-out books' text, the training fonts, the held-out fonts and words in the UJI test writers'
 characters, and (once `unipen.py --build` has run) UNIPEN's validation writers' cursive words and
-lines of text. UNIPEN's test writers are read with `evaluate.py --unipen test`, to report and never
-to choose; "Results" lists each time they were read.
+lines of text. UNIPEN's test writers were read in round 2, to report and never to choose ("Results"
+lists each time); the owner retired the set on 2026-12-15, and `unipen.py` refuses to load it. Its
+people stay out of training and validation, so the split stays as it was.
 
 ### What a model trained here owes when it ships
 
@@ -282,9 +283,10 @@ writers (lines of up to 48 characters, as the synthetic text, each a little slan
 turned; `--unipen U` is the short form, Training below), `--unipen-cats` limits the categories, and
 `best.pt` is the step with the lowest error on the validation writers' joined writing (`--select
 auto`, the default, once the units are built). `evaluate.py --unipen val` prints every category,
-`joined` and `all`. Some labels do not match their ink (a lowercase b labeled B, a $ of which only
-the bar was segmented): many character segments are of unchecked quality, and they are kept as the
-release gives them.
+`joined`, `all` and each kind of writing: `kind:characters` (upper, lower, symbols), `kind:digits`,
+`kind:words` (cursive, words) and `kind:lines` (text). Some labels do not match their ink (a
+lowercase b labeled B, a $ of which only the bar was segmented): many character segments are of
+unchecked quality, and they are kept as the release gives them.
 
 ## Training
 
@@ -301,6 +303,9 @@ release gives them.
 | `--eval-every`, `--test`, `--val`, `--select` | 500, 2000, 2000, auto | when to measure, the units in each test and validation set, and the set best.pt is chosen on (below) |
 | `--mix` | `fonts=0.7,uji=0.3` | the training sources and their shares (below). `--real R`, the first runs' flag, is `--mix fonts=1-R,uji=R`. |
 | `--joined` | 0 | the share of the `fonts` source's units written in `synth.py`'s joined hand (hand 2); at 0 the stream is the one before hand 2 existed |
+| `--chars-kinds`, `--chars-gap`, `--chars-uji` | `lone=0.25,spaced=0.4,digits=0.35`, `0.15,0.8`, 0.3 | the `chars` source's kinds of unit and their shares, its spaces (x-heights beyond the writer's gap between letters) and its share in UJI writers' characters (Sources below) |
+| `--unipen-chars-cats`, `--unipen-chars-even` | all four, 0 | the `unipen_chars` source's categories (`digits`, `upper`, `lower`, `symbols`), and 1 to draw each category as often as the others in place of as the release holds them |
+| `--donated` | `w02` | the writers whose donated sheets the `donated` source trains on, comma separated; their held-out rows are `donated_val`, and a test writer (w01) is refused |
 | `--aug`, `--aug-sources`, `--aug-*` | 0.5, all | the share of each source's units bent for real pens, and how far (below) |
 | `--resume` | | go on from `last.pt`: the run's own settings from `args.json`, and any flag given again over them (a larger `--steps` makes it longer: the cosine is laid over the new length, so a finished run's rate rises again) |
 | `--init RUN` | | start from another run's `best.pt` (or a `.pt` path), with its sizes: a second stage on other data |
@@ -324,14 +329,17 @@ Every `--eval-every` steps the averaged weights are measured by CTC's best path 
 | `uji_test` | words in the characters of the UJI set's 20 test writers | a guard |
 | `uji_val` | words in the characters of its 6 validation writers | chooses `best.pt` when there is no UNIPEN |
 | `unipen_val` | the UNIPEN validation writers (`unipen.py`) | chooses `best.pt` |
+| `chars_held` | the `chars` source's units in the three held-out fonts: characters alone and apart, numbers | reported |
+| `unipen_val_chars`, `unipen_val_digits` | the UNIPEN validation writers' characters written alone: capitals, small letters and marks in equal parts, and digits | reported |
 | `donated_val` | the held-out rows of the `--donated` writers' sheets, when the mix names `donated` | personal validation |
 
 `best.pt` is the step with the lowest error on `--select`: `auto` is `unipen_val` when `unipen.py`
 gives one, else `uji_val`. The guards are reported at every step and never chosen on (the first
-runs chose on the held-out fonts, a test set). Between runs, the measure is the UNIPEN validation
-writers' error, by best path and by beam; a run whose held-out fonts or UJI test writers are more
-than 2 points worse than the best run so far is not taken. w01's sheets are a test: `train.py`
-does not read them (the `donated` source refuses w01), and runs are not chosen on them.
+runs chose on the held-out fonts, a test set), nor are the three sets of characters (`--kinds 0`
+leaves them out). Between runs, the measure is the UNIPEN validation writers' error, by best path
+and by beam; a run whose held-out fonts or UJI test writers are more than 2 points worse than the
+best run so far is not taken. w01's sheets are a test: `train.py` does not read them (the
+`donated` source refuses w01), and runs are not chosen on them.
 
 ### Sources
 
@@ -347,6 +355,26 @@ each stroke's word number when it knows it.
   over, not cut. `--unipen-cats cursive,text` keeps to some categories. The validation set is
   every unit of the validation writers' joined writing (cursive words and lines of free text); the
   test writers are not read by training.
+- `chars`: characters written alone or apart, and numbers (`text.chars_sample`, `data.Chars`), in
+  a training font or, for a share `--chars-uji` (0.3), in the characters of a UJI training writer.
+  Three kinds of unit (`--chars-kinds`): `lone`, one character; `spaced`, 2 to 16 characters each
+  written apart (`a B 7`, `3 1 4`), half the units of one class; `digits`, one to three numbers
+  (dates, times, prices, decimals, counts, measures, sums) joined by a space, a comma, a dash or a
+  slash. Characters are drawn by class: small letters 0.3, capitals 0.3, digits 0.25, marks 0.15.
+  A space is the writer's own gap between letters and a width drawn for the unit between the two
+  values of `--chars-gap` (evenly on a log scale): the tight spacing of a hand writing characters
+  apart, closer than the word spaces of the other sources. A font's gap between letters is
+  measured (`synth._spacing`: the median ink gap between pairs of small letters, capitals and
+  digits set by the font's advance) and the unit is written with the joined hand's spacing
+  (`synth.ink(..., gap=)`, hand 2) on all of the ink, no letters touching; a UJI unit's space
+  is the writer's gap between letters and that width (`uji.compose(..., space=)`).
+- `unipen_chars`: the UNIPEN training writers' characters written alone, one a unit, bent as the
+  `unipen` units are; `--unipen-chars-cats` keeps to some of `digits`, `upper`, `lower` and
+  `symbols`. A unit whose ink is a validation unit's (`unipen.ink_key`) is left out, and `train.py`
+  prints how many. The release holds 99,611 such units after that (small letters 51%, capitals
+  24%, marks 13%, digits 12%); they are drawn in those shares, or with `--unipen-chars-even 1`
+  each category as often as the others. None of its labels goes into a language model or word
+  list.
 - `donated`: the rows of donated sheets (`collect.py`'s `DATA/real/WRITER.jsonl`) of the writers
   `--donated` names (w02 by default), but the held-out slice ("Real handwriting"), which is
   `donated_val`. A test writer (w01, `data.TEST_WRITERS`), a row of set 1 and a row whose text is
@@ -357,13 +385,17 @@ each stroke's word number when it knows it.
   a line of the sheets (at most 32 characters) and the source is too small to spare its longest
   rows. Its own bound is 2,400 points: a row over it is left out, and `train.py` prints how many.
 
-The shares in `--mix` are scaled to add up to 1: `--mix fonts=0.4,uji=0.2,unipen=0.4`. The flags
+The `chars` and `unipen_chars` sources' dots are never left out by the bending (`--aug-drop`): a
+lone i without its dot is not an i, nor a colon without its upper dot.
+
+The shares in `--mix` are scaled to add up to 1: `--mix fonts=0.4,uji=0.2,unipen=0.4`, or with
+the characters `--mix fonts=0.2,uji=0.1,unipen=0.55,chars=0.1,unipen_chars=0.05`. The flags
 `--real R` and `--unipen U` give the same as `--mix fonts=1-R-U,uji=R,unipen=U`, and `--select
 unipen` the same as `--select unipen_val`.
 
 ### Augmentation for real pens
 
-`augment.py` bends a share (`--aug`, 0.5) of the units of the sources in `--aug-sources` (all four)
+`augment.py` bends a share (`--aug`, 0.5) of the units of the sources in `--aug-sources` (all six)
 before `features.py` reads them, so the feature spec and the runtime do not change. Lengths are in
 the unit's scale s; each unit draws its own amount of each change between none and the strength,
 as a writer would; a strength of 0 turns that change off. `preview.py --aug 1` (with `--source uji`
@@ -518,7 +550,7 @@ drew every source and both hands, evaluated, saved, resumed and exported; at 300
 still in CTC's blank-only start, as every run is before step 1,000.
 
 Commands: `evaluate.py --data DATA --run a2 --lm DATA/lm/en.lm` (the three test sets),
-`--unipen val` and `--unipen test` added to it for UNIPEN.
+`--unipen val` and (until it was retired on 2026-12-15) `--unipen test` added to it for UNIPEN.
 
 ## Reading
 
@@ -566,6 +598,18 @@ when they begin one but are not one. A word of one letter costs nothing, nor doe
 right after a digit (`1st`, `3pm`, `5kg`). "Begins a listed word" is a binary search in the sorted
 list (`lm.py` keeps a set of every beginning, which answers the same).
 
+**Reading as characters.** A character written alone, or a row of characters written apart (`a B
+7`), is not language: weighed by the model and the list, a capital is pulled toward its small
+letter, a mark toward a letter, a rare letter toward a common one. Such a unit is read with other
+weights (`Reader.as_chars`). When `chars_spaced` is 1, a unit whose best path is two or more
+characters each alone between single spaces is read as characters apart, and one whose best path is
+a single character as a character alone; a unit of at most `chars_frames` frames is read as a
+character alone too. Either is searched as above with `chars_alpha` in place of `alpha`, no
+word-list cost, and in place of `beta` `chars_beta` (alone) or `chars_spaced_beta` (apart). At the
+defaults the model has no say in such a unit; a beta below 0 is a cost for each character, which
+keeps a lone character from gaining a second. The test is on the network's output, so a unit read
+as a word by the best path is read as a word.
+
 **Constants**, tuned as below and written into the model file's header, where a reader takes them
 (for networks trained on UNIPEN other values read better: "Results"):
 
@@ -576,6 +620,10 @@ list (`lm.py` keeps a set of every beginning, which answers the same).
 | `alpha` | 0.7 | weight of the language model's log-probability of each character and of the end |
 | `beta` | 2.5 | added for each character read |
 | `oov` | 3 | the cost of a word the list does not hold |
+| `chars_frames` | 14 | a unit of at most this many frames (about two characters at stride 3) is read as characters; 0: never by length |
+| `chars_spaced` | 1 | 1: a unit whose best path is single characters apart is read as characters |
+| `chars_alpha`, `chars_beta` | 0, -2 | `alpha` for a unit read as characters, and `beta` for a character alone (no word-list cost) |
+| `chars_spaced_beta` | -2 | `beta` for characters apart |
 | `order`, `keep` | 5; 2, 3, 5, 10 | n-gram length; smallest count kept for orders 2 to 5 |
 
 **The file** (`lm.py`'s `write` and `LM`), little-endian:
@@ -590,18 +638,21 @@ list (`lm.py` keeps a set of every beginning, which answers the same).
 
 Header keys: `format` (1), `order`, `counts` (n-grams per level, separated by commas; level 1 is 96),
 `scale` (a stored value over `scale` is a natural log; 1024), `alphabet` (as in `model.bin`), `words`
-(the word list's length in bytes), the constants above, and `sources`. A level's n-grams are sorted
-by context, then by last symbol; node `i`'s children are the next level's nodes `child[i]` to
-`child[i + 1] - 1`, sorted by symbol; level 1's node `i` is symbol `i`. A reader refuses a file
-whose size is not what the header implies.
+(the word list's length in bytes), the constants above, and `sources`. A file written before the
+five `chars_` constants existed (`en.lm` of round 2) has none, and a reader takes the values above.
+A level's n-grams are sorted by context, then by last symbol; node `i`'s children are the next
+level's nodes `child[i]` to `child[i + 1] - 1`, sorted by symbol; level 1's node `i` is symbol `i`.
+A reader refuses a file whose size is not what the header implies.
 
 `fixtures/decode/` is the runtime's test of the reading: a language model file of order 3 made from
-seven lines written for it (3 KB, with a word list of 25 words and the constants above), and
-`expected.json` with the model's 96 values after six contexts (`\n` is the edge) and six units of
-network output made by hand (each frame: every output at `rest` but those listed), each with its
-best path, its beam reading and that reading's score. In three of them the model and the list
+seven lines written for it (3 KB, with a word list of 25 words and the constants above but
+`chars_frames` 3, as its units have 2 frames a character), and `expected.json` with the model's 96
+values after six contexts (`\n` is the edge) and eight units of network output made by hand (each
+frame: every output at `rest` but those listed), each with its best path, how it is read (0 as
+words, 1 a character alone, 2 characters apart), its beam reading and that reading's score. In three of them the model and the list
 mend a letter (`roin`, `nap`, `thc`); a doubled letter, a word no list holds (`zork`) and letters
-after a digit (`3pm`) are read as written.
+after a digit (`3pm`) are read as written; a lone capital (`A`) and a capital among letters apart
+(`t B a`), which the model would read small, are read as characters.
 
 The model as built (`en.lm`): 2,128,694 bytes, of which 1,457,736 are n-grams (96, 9,101, 34,773,
 80,269 and 113,181 by order), 670,346 the word list (73,230 words) and 612 the header. For stage B
@@ -707,6 +758,42 @@ held-out fonts' test set (a1): several words 14.94% to 4.12%, one word 19.05% to
 digits 16.67% to 12.69%, other 20.50% to 12.79%.
 The validation and test sets share the text sampler and the generated units in the language model
 come from it too, so the gain on numbers, dates and marks here is likely more than on real notes.
+
+**Reading as characters, tuned** on UNIPEN's validation writers alone (2026-12-15), on r3c's output
+with `en.lm` at the constants tuned for UNIPEN-trained networks (`alpha` 0.3, `beta` 1.0, `oov` 6).
+The measure was the mean of the four categories written alone (digits, capitals, small letters,
+marks), each counted the same, so a shift of errors from the commoner classes to the rarer does
+not count as a gain, with joined writing not to get worse. The grid: `chars_frames` 0, 12, 14 and
+16, `chars_spaced` 0 and 1, `chars_alpha` 0 to 0.2, `chars_beta` -4 to 0.5, one beta for both
+readings (`chars_spaced_beta` equal to `chars_beta`). Character error rate:
+
+| Reading | digits | upper | lower | symbols | mean of the four | words | joined | all |
+|---|---|---|---|---|---|---|---|---|
+| best path | 24.20 | 26.26 | 38.93 | 56.27 | 36.41 | 38.33 | 7.31 | 11.42 |
+| beam, no reading as characters | 21.69 | 29.15 | 37.23 | 59.75 | 36.95 | 37.72 | 4.11 | 8.60 |
+| **beam, the defaults (14, 1, 0, -2)** | 23.76 | 25.24 | 38.56 | 55.04 | **35.65** | 37.18 | 4.12 | 8.58 |
+| spaced units only (0, 1, 0, -2) | 24.12 | 25.96 | 38.80 | 55.68 | 36.14 | 37.31 | 4.12 | 8.63 |
+| a little of the model (14, 1, 0.05, -3) | 23.29 | 25.62 | 38.07 | 55.29 | 35.57 | 36.50 | 4.13 | 8.55 |
+
+The model's pull is a trade between classes: it reads digits and small letters better because they
+are common, and capitals and marks worse. Reading as characters gives back all of the capitals'
+and marks' loss (both read better than by best path) and keeps a fifth of the digits' and small
+letters' gain. Most of what is left is shape: a
+character alone has no size to go by (features spec 1), so o, O and 0, s and S, 1, l and I are
+one shape apart from context, which no reading supplies. A spaced row the network reads without its
+spaces is read as one word: r3c, which never trained on characters apart, gives 127 of the 6,646
+spaces in the held-out fonts' 799 spaced units (`chars_held`), and 320 steps on from it with the
+`chars` and `unipen_chars` sources (`smoke300-chars`) gave 2,156, so for those the training
+sources do the work, not the reading.
+
+`chars_spaced_beta` is not settled by the validation writers: 21 of their units have a best path
+of characters apart (171 characters; several labels have none of the spaces, `12345` written
+`1 2 3 4 5`), and on them -2 reads 57.31%, 0 58.48% and 1 59.65%. On the held-out fonts' units of
+characters apart (`chars_held`, a guard, not chosen on) the smoke run's output reads the other
+way: on its 19 units read as characters apart, 53.49% at -2, 41.09% at 0, 38.76% at 1 and 37.98%
+at 2, against 44.96% read as words; a cost per character drops the spaces the network is not sure
+of. The default stays at the validation writers' -2 until a set of real characters apart can
+choose it.
 
 **Cost.** The network is unchanged (2.3 million multiply-adds per written character). The beam, in
 Python on the Mac, one core: 13.6 ms a unit at `beam` 64 against 3.3 ms at 16 and 25 ms at 128
@@ -899,8 +986,8 @@ $PY evaluate.py --data DATA --run r3c --unipen val --lm DATA/lm/en.lm \
 $PY evaluate.py --data DATA --run r3c --lm DATA/lm/en.lm                  # guards, fonts
 $PY evaluate.py --data DATA --run r3c --hand 2 --n 1000                   # the joined hand
 $PY uji.py --data DATA --run r3c --split val                              # UJI validation
-$PY evaluate.py --data DATA --run r3c --unipen test --lm DATA/lm/en.lm \
-    --alpha 0.3 --beta 1.0 --oov 6                        # to report, never to choose
+$PY evaluate.py --data DATA --run r3c --unipen val --lm DATA/lm/en.lm --alpha 0.3 --beta 1.0 \
+    --oov 6 --grid "chars_frames=0,14;chars_beta=-2,0" --by-kind   # reading as characters, by kind
 $PY export.py --data DATA --run r3c --out DATA/packages/org.grimoire.hwr.en --version 0.3.0
 $PY export.py --data DATA --run r3c --out DATA/packages/org.grimoire.hwr.en-f16 \
     --version 0.3.0 --dtype f16

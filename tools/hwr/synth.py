@@ -73,6 +73,25 @@ def _metrics(font):
     return m
 
 
+def _spacing(font):
+    """The font's own gap between the letters of a word, in x-heights: the median, over every pair
+    of small letters, of capitals and of digits, of the gap its advance leaves between their ink;
+    at least 0 (a script face's letters touch)."""
+    v = getattr(font, "_hand_spacing", None)
+    if v is None:
+        gaps = []
+        for chars in ("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789"):
+            ext = []
+            for c in chars:
+                strokes, adv = font.glyphs.get(c, ([], 0.0))
+                if strokes:
+                    lo, hi = _extent(strokes)
+                    ext.append((lo, hi, adv))
+            gaps += [a[2] - a[1] + b[0] for a in ext for b in ext]
+        v = font._hand_spacing = max(0.0, float(np.median(gaps))) if gaps else 0.3
+    return v
+
+
 class Style:
     """One writer for one unit."""
 
@@ -306,11 +325,19 @@ def _band(strokes):
     return float(band[:, 0].min()), float(band[:, 0].max())
 
 
+def _extent(strokes):
+    """The left and right edge of all of a word's ink."""
+    pts = np.concatenate(strokes)
+    return float(pts[:, 0].min()), float(pts[:, 0].max())
+
+
 def _line2(text, st, rng, space):
     """Hand 2: the strokes of a line of words, and each stroke's word number (a run-on stroke
-    takes its first word's)."""
+    takes its first word's). A writer with `whole` (ink's gap) measures its gaps on all of the
+    ink, not only between baseline and x-height."""
     strokes, held, ids, held_ids = [], [], [], []
     x, right, open_end = 0.0, None, False
+    edges = _extent if getattr(st, "whole", False) else _band
     for i, word in enumerate(text.split(" ")):
         w, after, adv, end = _word2(word, st, rng)
         ink_ = w + after
@@ -319,7 +346,7 @@ def _line2(text, st, rng, space):
             continue
         run_on = (i and open_end and word[0].islower() and rng.random() < st.run_on)
         if st.ink_gap or right is None:
-            lo, hi = _band(ink_)
+            lo, hi = edges(ink_)
             if right is None:
                 dx = -lo
             else:
@@ -333,7 +360,7 @@ def _line2(text, st, rng, space):
         else:
             x += max(0.35, space * st.space * (1.0 + rng.normal(0.0, 0.2)))
             dx = x
-            right = _band(ink_)[1] + dx
+            right = edges(ink_)[1] + dx
         x = dx + adv
         w = [s + (dx, 0.0) for s in w]
         after = [s + (dx, 0.0) for s in after]
@@ -355,14 +382,25 @@ def _line2(text, st, rng, space):
     return strokes + held, ids + held_ids
 
 
-def ink(text, font, rng, words=None, hand=1):
+def ink(text, font, rng, words=None, hand=1, gap=None):
     """The strokes of `text` written once. The font must have every character of it. `hand` is
     1 or 2 (the module's notes). A list passed as `words` is filled with each stroke's word
-    number; it changes nothing else, the random draws included."""
-    st = Style(font, rng, hand)
+    number; it changes nothing else, the random draws included.
+
+    `gap` (low, high), in x-heights: the writer is hand 2's, with gaps between words of its own
+    for the unit, measured on all of the ink: the font's own gap between the letters of a word
+    (_spacing) and more, drawn between low and high (evenly on a log scale), varying a little from
+    gap to gap, never touching and never run on. For characters written apart on a line ("a b c")
+    and numbers ("3:45 pm"), where the gap is all that tells "a b" from "ab", at a tight writer's
+    gaps. Without it (None) no draw is added."""
+    st = Style(font, rng, 2 if gap else hand)
+    if gap:
+        st.ink_gap, st.whole, st.touch, st.run_on = True, True, 0.0, 0.0
+        st.gap = _spacing(font) + float(np.exp(rng.uniform(np.log(gap[0]), np.log(gap[1]))))
+        st.gap_sd = rng.uniform(0.05, 0.2)
     strokes, x, ids = [], 0.0, []
     space = font.glyphs[" "][1] if " " in font.glyphs else 1.0
-    if hand >= 2:
+    if st.hand >= 2:
         strokes, ids = _line2(text, st, rng, space)
     else:
         for i, word in enumerate(text.split(" ")):
