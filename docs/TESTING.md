@@ -4188,6 +4188,87 @@ on the device's own library:
    opening the Graph twice without changing a link: they stay. In Classic (Settings, theme) the tags have Classic's
    rounded button frame.
 
+## 2.5, Grimacs (issue #492): device checks
+
+Not run on a device. The Mac's tests: the unit tests of textview.rs, orgline.rs, notelink.rs, roam.rs, roamid.rs,
+roamfile.rs, roamindex.rs, roamgraph.rs, grimacs*.rs, nodepick.rs, nav.rs, linkbar.rs, linkcard.rs, libindex.rs and
+mapview.rs, rust/tests/test_roam.rs and test_nav_node_links.rs, test_sec_invariants (Grimacs opens and writes files
+inside Notes only), and the `# rust-only` scenarios grimacs_0 to grimacs_11, grimacs_e2e_1 to _8, roam_1_index,
+roam_page_1 to _3, roam_graph_1, text_8_org and text_9_links, with tests/l10n/grimacs.qs fitting every text in every
+language and style. `tools/roam_emacs_check.sh` compares the index with org-roam's own for the `.org` fixtures.
+
+On the Kindle Scribe on its new firmware, once with a paired keyboard and once with none paired (the touch-only
+run: the chips, which-key's sheet, the on-screen minibuffer). Each item is a question; only what the owner reports
+is a result.
+
+1. **Opening**: does the All apps page show Grimacs last, after the packages, with the banner's "G" as its icon, and
+   is the home row as it was? Does the start screen's banner show its grays (no black smears) after the full
+   refresh of entering?
+2. **Touch only**: with no keyboard, can every command be reached through the `C-x`, `C-c`, `M-x` and `C-g` chips and
+   which-key's rows? Does the on-screen minibuffer list rows that a tap picks?
+3. **Typing speed**: in a 200 KiB `.org` file, does typing keep up (the changed lines fast, the grays settling about a
+   second after a pause)? Does anything flash besides entering, `C-l` and M-x butterfly?
+4. **Your notes**: with the `.org` files of `~/notes` copied in (docs/GRIMACS.md section 4.8: the `.org` files only,
+   after the sync service has them downloaded), does `M-x org-roam-db-sync` index them, and do `C-c n f`, `C-c n i`
+   and `C-c n l` find what Emacs finds? After a few edits, copied back and synced in Emacs, does a `git diff` (or a
+   byte compare) show only the edits made?
+5. **Capture from a page**: does `capture-note` (bound in Settings > Buttons or Gestures, Index group) ask for a
+   title, make the note with its link back to the page, and does Back return to the page as it was? Does the page's
+   Links bar then list the note under Linked from?
+6. **A page's link to a note**: made with Link to... > Note..., tapped, does it open Grimacs at the note, and does
+   Back return to the page? Does an older 2.4 build, opening that notebook, keep the link (back in 2.5 it is still
+   there)?
+7. **The Graph**: does the Graph of all notebooks show the Notes island with the notes' titles? Does a note's Open
+   go to Grimacs, and Back to the Graph? Does `C-c n g` open the Graph at the node and its Back (and two fingers
+   up) return to Grimacs?
+8. **A changed file**: with a buffer edited and not saved, the Kindle put to sleep and the note replaced over USB,
+   does Grimacs ask on waking, and are the edits in `#name#` beside the note whatever the answer?
+
+## 2.5, Grimacs on a computer (issue #544): device checks
+
+Not run on a device. The Mac's tests: gfile.rs's, grimacspath.rs's, grimacsmini.rs's and grimacs*.rs's unit tests
+(on a test reach), test_sec_invariants (DESIGN.md's paragraph on a computer), and the `# rust-only` scenarios
+grimacs_15 to grimacs_23 (grimacs_17 to grimacs_23 with `GRIMOIRE_SIM_COMPUTER=1`, home being the run's folder).
+Each item is a question; only what the owner reports is a result.
+
+1. **The Kindle, without `notes/`**: on a fresh install with no `grimoire/notes` folder, does entering Grimacs and
+   C-x C-f `foo.org` RET open "(New file)", and C-x C-s write it? Is C-x C-f still "Find file: ~/" with the notes in
+   one list, and does C-x C-f `ideas/x.org` ask before making `ideas/` on the save?
+2. **A computer, a file on the desktop**: once the computer's platform names its files reach, does C-x C-f
+   `~/Desktop/x.txt` RET say "(New file)", and after typing does C-x C-s say "Wrote ~/Desktop/x.txt", the file there
+   with what was typed? Does a second C-x C-s say "(No changes need to be saved)"?
+3. **The prompt's keys**: does TAB enter a folder, M-DEL climb one, `~/` typed after a folder start again at home,
+   and RET on a folder row list it in dread? Does M-p bring back a file visited earlier?
+4. **Clipboard and Command**: does C-y paste text copied in a browser, and `s-v` text copied in the file manager?
+   Does M-w then paste in another program? Does `s-s` save, and C-h k `s-s` say "s-s runs the command save-buffer"?
+5. **A click, then typing**: after a click on the buffer or a row, does typing go on with no on-screen keyboard?
+6. **Leaving with an unsaved file**: does closing the window (or quitting the app) ask "Modified buffers exist; exit
+   anyway? (yes or no)", and does `no` stay with the edits?
+7. **Another Emacs**: with the file open in Emacs and edited there unsaved, does the first edit in Grimacs say it is
+   locked by Emacs? After Emacs saves, does Grimacs ask before writing over it?
+
+## 2.6, Grimacs's init file (issue #548): device checks
+
+Not run on a device. The Mac's tests: grimacsread.rs's, grimacsinit.rs's, grimacsrun.rs's and grimacs.rs's unit tests
+(docs/GRIMACS-INIT.md's `elisp` blocks among them), test_sec_invariants (DESIGN.md's paragraph on the init file), and
+the `# rust-only` scenarios grimacs_24 to grimacs_29 (grimacs_25 with `GRIMOIRE_SIM_COMPUTER=1`). Each item is a
+question; only what the owner reports is a result.
+
+1. **The Kindle, the starter**: on a Kindle with no `grimoire/grimacs` folder, does C-c I open init.el with the
+   starter and "A starter init file. C-c C-e applies it."? After C-c C-e, does the echo say "Loaded /grimacs/init.el",
+   and C-c j open today's daily? Does the start screen's fourth item, "Open private configuration", open the same file?
+2. **The Kindle, an edit over USB**: with init.el changed on a computer over USB (a key or which-key's delay), does the
+   next entry into Grimacs apply it with no restart?
+3. **Errors**: with a line of init.el misspelled (a command that does not exist), does Grimacs open, say
+   "/grimacs/init.el has errors (C-x b *Warnings*)", and does RET on the line in `*Warnings*` visit it?
+4. **A computer, the init folder**: once the computer's platform names its files reach, does C-c I open
+   `~/.grimacs.d/init.el`, and does its first C-x C-s make `~/.grimacs.d` (mode 0700) and say "Wrote
+   ~/.grimacs.d/init.el (C-c C-e applies it)"? Edited in Emacs and saved there, does C-c C-e in Grimacs apply it?
+5. **Linux, the config folder**: with `~/.grimacs.d` absent and `~/.config/grimacs/init.el` there, does C-c I open the
+   latter?
+6. **Command**: on a Mac, with `(setq mac-command-modifier 'control)`, does Command+N move down a line, and C-h k on it
+   name C-n?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x

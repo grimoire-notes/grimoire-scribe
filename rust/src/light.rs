@@ -315,6 +315,91 @@ pub fn sys_open_link(url: &str) -> bool {
     active().sys_open_link(url)
 }
 
+/// Where Grimacs may open and save files beyond Notes (gfile.rs, docs/GRIMACS.md 2.11); None: Notes only (the
+/// Kindle, whose answer is the trait's default, so every branch behind Some is compiled out there).
+#[inline]
+pub fn files_reach() -> Option<&'static dyn crate::gfile::FileReach> {
+    #[cfg(test)]
+    if let Some(r) = TEST_FILES_REACH.get() {
+        return r;
+    }
+    active().files_reach()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A unit test's reach in place of the platform's, on that test's thread alone (`test_files_reach`).
+    static TEST_FILES_REACH: Cell<Option<Option<&'static dyn crate::gfile::FileReach>>> = const { Cell::new(None) };
+}
+
+/// Unit tests: `files_reach` answers `r` on this thread until it is called again with None (the platform's answer
+/// again), as `test_release_feed` does for `sys_release_feed`.
+#[cfg(test)]
+pub fn test_files_reach(r: Option<Option<&'static dyn crate::gfile::FileReach>>) {
+    TEST_FILES_REACH.set(r);
+}
+
+/// Emacs's `system-type` on this system: "gnu/linux", "darwin" or "windows-nt".
+#[inline]
+pub fn sys_system_type() -> &'static str {
+    active().sys_system_type()
+}
+
+/// The system clipboard's text where other programs share it; None: Grimoire's own clipboard only.
+#[inline]
+pub fn sys_clipboard_text() -> Option<String> {
+    #[cfg(test)]
+    if let Some(c) = TEST_CLIPBOARD.with_borrow(|c| c.clone()) {
+        return c;
+    }
+    active().sys_clipboard_text()
+}
+
+/// Puts text on the system clipboard (nothing where there is none).
+#[inline]
+pub fn sys_clipboard_set(text: &str) {
+    #[cfg(test)]
+    if TEST_CLIPBOARD.with_borrow_mut(|c| c.as_mut().map(|c| c.iter_mut().for_each(|c| *c = text.to_string()))).is_some() {
+        return;
+    }
+    active().sys_clipboard_set(text)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A unit test's system clipboard in place of the platform's, on that test's thread alone (`test_clipboard`).
+    static TEST_CLIPBOARD: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Unit tests: a system clipboard on this thread holding `c` (Some(None): a system with no clipboard), which
+/// sys_clipboard_set then replaces, until it is called again with None (the platform's again).
+#[cfg(test)]
+pub fn test_clipboard(c: Option<Option<String>>) {
+    TEST_CLIPBOARD.with_borrow_mut(|t| *t = c);
+}
+
+/// Whether a click or a tap leaves Grimacs's prompts to the keyboard (a computer), with no on-screen keyboard.
+#[inline]
+pub fn input_keyboard_first() -> bool {
+    #[cfg(test)]
+    if let Some(k) = TEST_KEYBOARD_FIRST.get() {
+        return k;
+    }
+    active().input_keyboard_first()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A unit test's answer in place of the platform's, on that test's thread alone (`test_keyboard_first`).
+    static TEST_KEYBOARD_FIRST: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Unit tests: `input_keyboard_first` answers `k` on this thread until it is called again with None.
+#[cfg(test)]
+pub fn test_keyboard_first(k: Option<bool>) {
+    TEST_KEYBOARD_FIRST.set(k);
+}
+
 /// What the device is called in Grimoire's text: "Kindle" on the Kindle, as the English and every
 /// translation say. Another name is put in its place wherever a text is looked up (i18n.rs, the
 /// device's name).

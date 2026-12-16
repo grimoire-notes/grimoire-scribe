@@ -512,7 +512,8 @@ pub fn sticker_read(file: &str) -> Result<Group, StickerErr> {
 /// The storage layer Files writes with, opened on the storage that holds the data root (the Kindle's /mnt/us; off the
 /// Kindle GRIMOIRE_STORAGE, or the folder around the data root when that is not inside it), so a sticker renamed or
 /// trashed here is renamed or trashed as Files would, its trash record naming the path Files' Restore reads.
-fn sticker_storage() -> Option<FsStorage> {
+/// The storage Grimoire's data folder is on, opened as Files opens it (also dread's trash, dread.rs).
+pub(crate) fn sticker_storage() -> Option<FsStorage> {
     let g = store_root();
     let root = crate::pdfimport::grimoire_rel()
         .and_then(|_| crate::pdfimport::storage_root())

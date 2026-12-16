@@ -1378,6 +1378,107 @@ pub fn sys_open_link(url: &str) -> bool {
     G_LINK_OPENED.with(|l| *l.borrow_mut() = url.to_string());
     true
 }
+/// The simulated computer's files reach (GRIMOIRE_SIM_COMPUTER=1, docs/SIM.md): home is the run's storage root
+/// (GRIMOIRE_STORAGE, made canonical), so Grimoire's data folder is inside it as on a computer; the names
+/// GRIMOIRE_SIM_ONLINE_ONLY lists are online only; the trash moves an entry into `<home>/.Trash/` under a name not
+/// taken there. A replace or a trash outside home is refused, so a run never writes beyond its own root.
+struct SimReach {
+    home: String,
+    online: Vec<String>,
+}
+impl SimReach {
+    fn inside(&self, p: &str) -> bool {
+        p.strip_prefix(self.home.as_str()).is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+impl crate::gfile::FileReach for SimReach {
+    fn home(&self) -> &str {
+        &self.home
+    }
+    fn online_only(&self, real: &str) -> bool {
+        let name = real.rsplit('/').next().unwrap_or(real);
+        self.online.iter().any(|n| n == name)
+    }
+    fn replace(&self, tmp: &str, real: &str) -> std::io::Result<()> {
+        if !self.inside(tmp) || !self.inside(real) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        std::fs::rename(tmp, real)
+    }
+    fn trash(&self, real: &str) -> std::io::Result<()> {
+        if !self.inside(real) {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        let dir = format!("{}/.Trash", self.home);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(m) if m.file_type().is_dir() => {}
+            Ok(_) => return Err(std::io::ErrorKind::Unsupported.into()),
+            Err(_) => std::fs::create_dir(&dir)?,
+        }
+        let name = real.rsplit('/').next().unwrap_or(real);
+        for n in 0..1000 {
+            let to = if n == 0 { format!("{dir}/{name}") } else { format!("{dir}/{name} {n}") };
+            if std::fs::symlink_metadata(&to).is_err() {
+                return std::fs::rename(real, &to);
+            }
+        }
+        Err(std::io::ErrorKind::AlreadyExists.into())
+    }
+}
+/// GRIMOIRE_SIM_COMPUTER=1 (docs/SIM.md): a files reach whose home is the run's storage root; unset, or no storage
+/// root that is a folder: None, Notes only, as on the Kindle.
+pub fn files_reach() -> Option<&'static dyn crate::gfile::FileReach> {
+    static REACH: std::sync::OnceLock<Option<SimReach>> = std::sync::OnceLock::new();
+    let r = REACH.get_or_init(|| {
+        if std::env::var("GRIMOIRE_SIM_COMPUTER").ok().as_deref() != Some("1") {
+            return None;
+        }
+        let root = std::env::var("GRIMOIRE_STORAGE").ok().filter(|s| !s.is_empty())?;
+        let home = std::fs::canonicalize(&root).ok()?.into_os_string().into_string().ok()?;
+        if home == "/" || !std::fs::metadata(&home).is_ok_and(|m| m.is_dir()) {
+            return None;
+        }
+        let online = std::env::var("GRIMOIRE_SIM_ONLINE_ONLY").unwrap_or_default().split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
+        Some(SimReach { home, online })
+    });
+    r.as_ref().map(|r| r as &'static dyn crate::gfile::FileReach)
+}
+/// GRIMOIRE_SIM_SYSTEM_TYPE (docs/SIM.md): Emacs's system-type; unset: "gnu/linux", the default.
+pub fn sys_system_type() -> &'static str {
+    static TYPE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    TYPE.get_or_init(|| match std::env::var("GRIMOIRE_SIM_SYSTEM_TYPE") {
+        Ok(t) if !t.is_empty() => Box::leak(t.into_boxed_str()),
+        _ => "gnu/linux",
+    })
+}
+thread_local! {
+    /// The simulated system clipboard (GRIMOIRE_SIM_CLIPBOARD; "clipboard.system"): None when the variable is unset.
+    static G_SYS_CLIPBOARD: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+}
+fn sys_clipboard_with<T>(f: impl FnOnce(&mut Option<String>) -> T) -> T {
+    G_SYS_CLIPBOARD.with(|c| {
+        let mut c = c.borrow_mut();
+        let clip = c.get_or_insert_with(|| std::env::var("GRIMOIRE_SIM_CLIPBOARD").ok());
+        f(clip)
+    })
+}
+/// GRIMOIRE_SIM_CLIPBOARD (docs/SIM.md): a system clipboard that starts with the variable's text (empty allowed);
+/// unset: none, Grimoire's own clipboard only.
+pub fn sys_clipboard_text() -> Option<String> {
+    sys_clipboard_with(|c| c.clone())
+}
+pub fn sys_clipboard_set(text: &str) {
+    sys_clipboard_with(|c| {
+        if let Some(c) = c {
+            *c = text.to_string();
+        }
+    })
+}
+/// GRIMOIRE_SIM_KEYBOARD_FIRST=1 (docs/SIM.md): a click or a tap leaves Grimacs's prompts to the keyboard.
+pub fn input_keyboard_first() -> bool {
+    static FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FIRST.get_or_init(|| std::env::var("GRIMOIRE_SIM_KEYBOARD_FIRST").ok().as_deref() == Some("1"))
+}
 pub fn display_broken() -> bool {
     false
 }
@@ -1578,6 +1679,7 @@ impl State {
 // (keyboard_draw, keyboard.h) since this key was last checked, the same way. "keyboard.clipboard": what the
 // keyboard's Cut or Copy took last (keyboard_clipboard), empty before the first. "link.opened": the last
 // address the app handed the simulated system to open (sys_open_link), empty before the first.
+// "clipboard.system": the simulated system clipboard's text (GRIMOIRE_SIM_CLIPBOARD), empty when there is none.
 fn power_probe(key: &[u8], out: &mut String, cap: usize) -> bool {
     if key.starts_with(b"touch.") {
         // touchgest's: what the contact lines' fingers are doing (touchgest_probe)
@@ -1614,6 +1716,10 @@ fn power_probe(key: &[u8], out: &mut String, cap: usize) -> bool {
     }
     if key == b"link.opened" {
         csnprintf!(out, cap, "%s", &G_LINK_OPENED.with(|l| l.borrow().clone()));
+        return true;
+    }
+    if key == b"clipboard.system" {
+        csnprintf!(out, cap, "%s", &sys_clipboard_text().unwrap_or_default());
         return true;
     }
     if key != b"power.pokes" {
@@ -2098,6 +2204,8 @@ enum Step {
     Share(FixedStr<96>,bool),
     /// `tap text NAME` / `pentap text NAME`: a text note's control (textnote_control_point, #405)
     Text(FixedStr<96>, bool),
+    /// `tap grimacs NAME` / `pentap grimacs NAME`: a control of Grimacs's (grimacs_control_point, #492)
+    Grimacs(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
     Strokes(FixedStr<512>,usize,u32,usize),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
@@ -2619,6 +2727,16 @@ fn script_step_in(st: &mut State) -> Step {
                 name.set_bytes(sc.word(95).unwrap_or(b""));
                 return Step::Text(name, a == b"pentap");
             }
+            if b == b"grimacs" {
+                if st.qh != st.qt {
+                    st.unread = Some(line.clone());
+                    st.line_no -= 1;
+                    return Step::Batch;
+                }
+                let mut name = FixedStr::new();
+                name.set_bytes(sc.word(95).unwrap_or(b""));
+                return Step::Grimacs(name, a == b"pentap");
+            }
             if b==b"library" {
                 if st.qh!=st.qt {st.unread=Some(line.clone());st.line_no-=1;return Step::Batch;}
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Library(name,a==b"pentap");
@@ -2986,7 +3104,9 @@ fn script_step(mut a: Option<&mut App>) {
                 // The App fires it as a key press would; a name that is no action fails the run like a failed check.
                 let ok = a.as_deref_mut().and_then(|a| {
                     let action = shortcut_action(name.as_str());
-                    (action >= 0 && crate::editor::editor_shortcut(a, action)).then_some(())
+                    // (in the Library, where no notebook takes it, as a key press there: library_shortcut, #492)
+                    let library = |a: &mut App| a.scr == ScreenId::Library && crate::library::library_shortcut(a, action);
+                    (action >= 0 && (crate::editor::editor_shortcut(a, action) || library(a))).then_some(())
                 });
                 with(|st| if ok.is_none() {
                     err(&bformat("expect failed (line %d): no action %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
@@ -3057,6 +3177,18 @@ fn script_step(mut a: Option<&mut App>) {
                     Some((x, y)) => st.tap_events(x, y, pen),
                     None => {
                         err(format!("expect failed (line {}): no text note control {}\n", st.line_no, name.as_str()).as_bytes());
+                        st.expect_total += 1;
+                        st.expect_failed += 1;
+                    }
+                });
+                break;
+            }
+            Step::Grimacs(name, pen) => {
+                let at = a.as_deref().and_then(|a| crate::grimacs::grimacs_control_point(a, name.as_str()));
+                with(|st| match at {
+                    Some((x, y)) => st.tap_events(x, y, pen),
+                    None => {
+                        err(format!("expect failed (line {}): no grimacs control {}\n", st.line_no, name.as_str()).as_bytes());
                         st.expect_total += 1;
                         st.expect_failed += 1;
                     }

@@ -93,6 +93,44 @@
   vulnerability privately. New texts: Too heavy to show, Not opened, Open anyway and three messages; they show in
   English until their translations come.
 
+- **Grimacs** (#492). A new screen, opened from the All apps page's last tile or the `grimacs` action: an
+  Emacs-style editor over the notes in `grimoire/notes`, written in org-roam's `.org` format (and md-roam's `.md`), so
+  the same files open unchanged in Emacs on a computer. A start screen, buffers, a mode line, an echo area, a
+  minibuffer with completion, which-key, and org-roam's keys: find a note (`C-c n f`), insert a link (`C-c n i`), its
+  backlinks (`C-c n l`), dailies and capture. Every key has a touch route through the echo row's chips. A note can
+  link to a notebook's page and a page to a note (Link to... > Note...), each shown in the other's backlinks; the
+  Graph of all notebooks shows the notes as an island named Notes; the `capture-note` action makes a note from a page
+  that links back to it. Files opens `.org` files as text notes, styled as Org, and a finger's tap follows a link in
+  a text note. A note changed on the storage while Grimacs has edits in it is never written over without a yes.
+- New texts: Grimacs's prompts, questions and messages, its start screen, Capture note, the Note... picker and its
+  toasts, and the Graph's note card (71 in all); Spanish has them, Polish and Japanese show them in English until
+  their translator's text comes.
+- **Grimacs on a computer** (#544). Where Grimoire runs on a computer, C-x C-f asks "Find file: " at the folder in
+  front and completes paths as Emacs with Vertico does (TAB enters a folder, M-DEL climbs, `~/` starts again at
+  home), and opens any text file the account may read; a path into Notes is a note. A file outside Notes is written
+  only when it is saved (C-x C-s, `s-s`, C-x s, C-x C-c): through a new file beside it that then takes its place, a
+  backup `name~` kept before the first save, and the edits kept in an auto-save copy until then. Grimoire's own files
+  and files that are hard-linked or another user's open read only, and each says why. dread (C-x d) lists the
+  computer's folders, Command is `s-` as in Emacs.app, and kills and yanks go through the system's clipboard. On
+  every device a note can go in folders not made yet: M-x make-directory, or a yes to the save's question, makes
+  them; and the Notes folder is made when it is missing.
+- New texts: Grimacs's file prompt (Find file:, Make directory:), the reasons a file opens read only or does not open,
+  the save's questions and failures, and the Notes refusals (33 in all); Spanish has them, Polish and Japanese show
+  them in English until their translator's text comes.
+- **Grimacs's init file** (#548). Grimacs reads an init file when it opens, as Emacs does: `~/.grimacs.d/init.el` on
+  a computer, `grimoire/grimacs/init.el` on the Kindle. It takes settings (which-key's delay, evil mode, auto-save,
+  backups, where C-x C-f starts, the first buffer), keys in every map and evil state, commands of your own (defun,
+  defalias, keyboard macros, lambdas), hooks (startup, find-file, mode and save hooks), use-package blocks,
+  conditions on the machine and `load` of files beside it. It is read as data, never run as Lisp: a form Grimacs does
+  not have is skipped and listed in `*Warnings*` with its line, and Grimacs always opens. C-c I, M-x
+  find-user-init-file, SPC f P and the start screen's new fourth item, "Open private configuration", open it (a
+  starter when there is none); C-c C-e applies it, C-x C-e one form, M-: a form typed. docs/GRIMACS-INIT.md lists
+  every form.
+- New texts: the start screen's "Open private configuration", the `*Warnings*` lines (Errors in %s, Not in Grimacs
+  (skipped), the errors and notes of a load), the echo's Loaded %s and %s has errors, Eval:, Describe variable:, the
+  starter's line, and the y-or-n forms of two questions (43 in all); Spanish has them, Polish and Japanese show them
+  in English until their translator's text comes.
+
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
 ## 2.4.0-beta.1 (2026-12-10)
