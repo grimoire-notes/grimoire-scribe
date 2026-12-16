@@ -959,19 +959,25 @@ characters, enough to tell a character error rate of 10% from one of 13%. A writ
 either all in the test set or all for training, never split between the two. w01 wrote set 1 and
 is the test, and only the test: no run trains on w01 nor is chosen on it.
 
-**Set 2** has the same page, rows and kinds as set 1, in other lines: sheets 1 to 3 sentences, 4
-to 6 words, 7 to 9 numbers and marks, 10 to 12 characters, 30 lines of each, 3,018 characters.
-Every page's header names the set. No line is one of set 1's or close to one (`test_sheets.py`
-says what close is), none comes from a book, and all are CC0. The lines lean on what the first
-runs read worst in w01's sheets: e beside i, c and l (niece, ceiling, kettle, little), l against
-t, I and 1, short words whose spaces are easy to lose, joined letters (ell, ett, ice), numbers with
-their marks (dates, times, prices, fractions, codes), and characters written apart. Against set 1's
-6, 2, 2 and 2 sheets of each kind this trades joined writing for characters and numbers: set 2's
-sentence and word rows hold 1,607 characters and 224 spaces between words, set 1's 2,266 and 329.
-Those rows still hold more of e, l, t, i and c (246, 141, 173, 111 and 89, against 234, 72, 133, 96
-and 43). The rows of characters are printed in Courier, where l, I and 1 differ (in Helvetica l and
-I are one glyph); the PDF import (hayro) draws Courier with the fixed-pitch face it carries, as it
-draws Helvetica with its sans face.
+**Set 2** has the same page, rows and kinds as set 1, in other lines: sheets 1 to 4 sentences, 5
+to 7 words, 8 to 10 numbers and marks, 11 and 12 characters (40, 30, 30 and 20 lines), 3,091
+characters. Every page's header names the set. No line is one of set 1's or close to one
+(`test_sheets.py` says what close is), none comes from a book, and all are CC0. The lines lean on
+what the first runs read worst in w01's sheets: e beside i, c and l (niece, ceiling, kettle,
+little), l against t, I and 1, short words whose spaces are easy to lose (the fourth sheet's
+sentences have 6 or 7 gaps a line), joined letters (ell, ett, ice), numbers with their marks
+(dates, times, prices, fractions, codes), and characters written apart. Against set 1's 6, 2, 2
+and 2 sheets of each kind, set 2 has 4, 3, 3 and 2: fewer rows of sentences, more of words and
+numbers. Its sentence and word rows, the joined writing, hold 1,912 characters and 288 spaces
+between words, set 1's 2,266 and 329; outside the held-out slice (below) that is 1,623 and 245,
+against set 1's 1,915 and 278 with the same slice out. Spaces are 15.1% of those rows' characters
+(set 1: 14.5%), and the rows hold more of e, l, t, i and c (280, 160, 206, 134 and 100, against
+234, 72, 133, 96 and 43). The 20 rows of characters set the confusable shapes apart
+(e i c, l t I 1, a o u, n m h, r v, 0 O, 5 S, 2 Z), each written alone at least 3 times, and every
+digit at least twice; b, d, g, k, p, x and the capitals A, F, J, K, P, X and Y are not written
+alone in set 2. The rows of characters are printed in Courier, where l, I and 1 differ (in
+Helvetica l and I are one glyph); the PDF import (hayro) draws Courier with the fixed-pitch face it
+carries, as it draws Helvetica with its sans face.
 
 ```sh
 $PY collect.py --notebook DATA/donated/<id> --set 2 --writer w02 --out DATA/real/w02.jsonl
@@ -987,8 +993,9 @@ w02 is w01's hand again, so a model trained on w02 and measured on w01 shows wha
 sheets do for their reading, not how it reads a new writer. w02's sheets split by row, not by
 writer: every 6th row, counted from the first sheet's first row (`(sheet * 10 + row) % 6 == 5`,
 `data.held_out`), is held out as `donated_val`, personal validation that is never trained on. In
-set 2 that is 20 rows, 5 of each kind, one on each odd-numbered row of a page (1, 3, 5, 7 and 9,
-counting from 0). The `donated` source refuses w01 by name (`data.TEST_WRITERS`), every row of
+set 2 that is 20 rows of 493 characters (6 of sentences, 5 of words, 5 of numbers and 4 of
+characters), each on an odd-numbered row of a page (1, 3, 5, 7 or 9, counting from 0), and 100
+rows to train on. The `donated` source refuses w01 by name (`data.TEST_WRITERS`), every row of
 set 1 under any name, and a row whose text is not its set's.
 
 ## Left for the runtime (stage B)

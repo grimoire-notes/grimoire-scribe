@@ -40,8 +40,8 @@ DATA = os.environ.get("HWR_DATA")
 SET1_ROWS = "3fa64c3fd0e3cc9fb0cfc2626b534ebde1fa71415266726dff7946b52b5f37a3"
 SET1_PDF = "b3a2c1a6ddeaf466c265712d0c1b75e650aafd42e002d2bd98968097b8d9cdb0"
 # Set 2, pinned when its PDF went to a device to be written on.
-SET2_ROWS = "b29f018cb2b957f3e99f407f29388394a2e1ca36a54266db2abb2757b23d1c04"
-SET2_PDF = "f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c"
+SET2_ROWS = "54edb0acfcfc914b448328417ed66849b1e1f6b7755a1f1679e2370f2faf0cf7"
+SET2_PDF = "0d93e2ffd3832b7310a54408bb00f52c08ff4e460abfdfacb7eacdbc727d8982"
 
 
 def rows_digest(rows):
@@ -199,18 +199,24 @@ class Sets(unittest.TestCase):
 
     def test_set2_kinds(self):
         counts = {kind: len(lines) for kind, lines in prompts.SETS[2]}
-        self.assertEqual(counts, {"sentence": 30, "words": 30, "numbers": 30, "chars": 30})
+        self.assertEqual(counts, {"sentence": 40, "words": 30, "numbers": 30, "chars": 20})
 
     def test_joined_writing_in_each_set(self):
-        # README.md, "Real handwriting": set 2 trades joined writing for characters and numbers. Its
-        # sentence and word rows hold fewer characters and gaps between words than set 1's, and
-        # more of the letters read worst (e, l, t, i, c).
-        def joined(s):
-            got = [t for _, _, kind, t in prompts.rows(s) if kind in ("sentence", "words")]
+        # README.md, "Real handwriting": set 2's sentence and word rows, the joined writing, hold
+        # fewer characters and gaps between words than set 1's, a larger share of gaps, and more of
+        # the letters read worst (e, l, t, i, c). (characters, gaps, e l t i c), all rows and then
+        # outside the held-out slice.
+        def joined(s, train=False):
+            got = [t for sh, r, kind, t in prompts.rows(s)
+                   if kind in ("sentence", "words") and not (train and D.held_out(sh, r))]
             return (sum(map(len, got)), sum(t.count(" ") for t in got),
                     tuple(sum(t.count(c) for t in got) for c in "eltic"))
         self.assertEqual(joined(1), (2266, 329, (234, 72, 133, 96, 43)))
-        self.assertEqual(joined(2), (1607, 224, (246, 141, 173, 111, 89)))
+        self.assertEqual(joined(1, True), (1915, 278, (195, 62, 114, 82, 37)))
+        self.assertEqual(joined(2), (1912, 288, (280, 160, 206, 134, 100)))
+        self.assertEqual(joined(2, True), (1623, 245, (230, 139, 171, 113, 91)))
+        # The fourth sheet's sentences are of short words: 6 or 7 gaps a line.
+        self.assertEqual([t.count(" ") for t in prompts.SENTENCES_2[30:]], [7, 7, 7, 7, 6, 6, 6, 6, 6, 6])
 
     def test_headers_name_the_set(self):
         self.assertEqual(prompts.header(0, 12, 1), "Handwriting sheet 1 of 12. Write each line once, on the rule "
@@ -251,9 +257,15 @@ class Sets(unittest.TestCase):
         self.assertIsNone(near("Let the kettle cool a little.", "Call the bank before noon."))
 
     def test_set2_aims(self):
+        # The rows of characters set the confusable shapes apart; b, d, g, k, p, x and the capitals
+        # A, F, J, K, P, X and Y are not written alone in set 2.
         chars = [c for line in prompts.CHARS_2 for c in line.split() if len(c) == 1 and c.isalnum()]
-        for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+        for c in "eicltI1aounmhrv0O5S2Z":
             self.assertGreaterEqual(chars.count(c), 3, c)
+        for c in "0123456789":
+            self.assertGreaterEqual(chars.count(c), 2, c)
+        self.assertEqual("".join(c for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" if c not in chars),
+                         "bdgkpxAFJKPXY")
         for pair in ("e i", "l t", "0 O", "5 S", "2 Z", "1 l"):
             self.assertTrue(any(pair in line for line in prompts.CHARS_2), pair)
         digits = sum(any(c.isdigit() for c in line) for line in prompts.NUMBERS_2)
@@ -266,13 +278,16 @@ class HeldOut(unittest.TestCase):
         held = [(sh, r) for sh, r, _, _ in prompts.rows(2) if D.held_out(sh, r)]
         self.assertEqual(held, [(i // 10, i % 10) for i in range(5, 120, 6)])
 
-    def test_five_of_each_kind_in_set2_one_on_each_odd_row(self):
+    def test_set2_held_out_by_kind_on_odd_rows(self):
+        # 40, 30, 30 and 20 rows of the four kinds: 6 sentences, 5 rows of words, 5 of numbers and
+        # 4 of characters, each on an odd-numbered row of its page.
         by = {}
         for sh, r, kind, _ in prompts.rows(2):
             if D.held_out(sh, r):
                 by.setdefault(kind, []).append(r)
-        self.assertEqual({k: sorted(v) for k, v in by.items()}, {k: [1, 3, 5, 7, 9] for k in by})
-        self.assertEqual(sorted(by), ["chars", "numbers", "sentence", "words"])
+        self.assertEqual({k: sorted(v) for k, v in by.items()},
+                         {"sentence": [1, 3, 5, 5, 7, 9], "words": [1, 3, 5, 7, 9], "numbers": [1, 3, 5, 7, 9],
+                          "chars": [1, 3, 7, 9]})
 
 
 class Guard(unittest.TestCase):
