@@ -2,11 +2,11 @@
 
     collect.py --notebook FOLDER --writer NAME --out FILE.jsonl [--set N]
 
-FOLDER is a notebook's own folder as the device keeps it (notebook.ini and its p<id>.qpg files),
-copied to this computer: the notebook the PDF of prompts.py became. --set names the set of lines
-that PDF was made from (prompts.py --set; 1 by default). Each row of each sheet becomes one line of
-JSON: the text the row asked for and the strokes written in it, in the order they were written.
-The output holds a person's handwriting: keep it outside the repository.
+FOLDER is a notebook's own folder as the device keeps it (notebook.ini, source.ini and its p<id>.qpg
+files), copied to this computer: the notebook the PDF of prompts.py became. --set names the set of
+lines that PDF was made from (prompts.py --set; 1 by default). Each row of each sheet becomes one
+line of JSON: the text the row asked for and the strokes written in it, in the order they were
+written. The output holds a person's handwriting: keep it outside the repository.
 
     {"writer": "...", "sheet": 0, "row": 3, "kind": "sentence", "text": "...", "page": [w, h],
      "strokes": [[[x, y, pressure, t_ms], ...], ...], "flags": ["erased"]}
@@ -16,8 +16,12 @@ was. Flags: "erased" when an erase stroke crosses the row (ink may show that is 
 page), "empty" when nothing was written.
 
 A notebook made from a PDF names that file's SHA-256 in its source.ini (docs/FORMAT.md, the file
-record). When it is the PDF prompts.py makes for another set, the notebook is refused: its rows
-would be labeled with the wrong lines.
+record). Its rows are labeled only when that is the PDF prompts.py makes for --set. Any other PDF
+is refused, with nothing written, as its pages may print other lines than the rows it would be
+labeled with: another set's PDF ("give --set N"), a build prompts.py made once and makes no longer
+(RETIRED says which and why), or a PDF this copy of prompts.py does not make (collect the notebook
+with the prompts.py that made its PDF; test_sheets.py pins each set's). A notebook with no record
+of its PDF is labeled as --set, with a warning.
 """
 
 import argparse
@@ -43,16 +47,35 @@ def made_from(folder):
     return None
 
 
+# The PDFs of the sheets that prompts.py made once and makes no longer, by SHA-256, and what each
+# was. A notebook made from one is refused: its pages print other lines than the rows it would be
+# labeled with. When a set's lines or pages change, the PDF it made before goes here.
+RETIRED = {
+    "f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c":
+        "set 2 as first built, 3 sheets of each kind (hwr-sheets2 at c758d19e, 18,084 bytes), whose sheets 4 to "
+        "12 print other lines than set 2's rows now",
+}
+
+
 def check_set(folder, wanted):
-    """Refuses a notebook made from another set's PDF; warns about one made from no set's."""
+    """Refuses (SystemExit) a notebook made from a PDF that is not set `wanted`'s as prompts.py makes
+    it: a retired build's (RETIRED), one prompts.py does not make, or another set's. Warns when the
+    notebook has no record of its PDF."""
     digest = made_from(folder)
     if digest is None:
+        print("warning: %s has no record of the PDF it was made from (source.ini); its rows are labeled as set %d "
+              "unchecked" % (folder, wanted), file=sys.stderr)
         return
+    if digest in RETIRED:
+        raise SystemExit("%s was made from a retired PDF of the sheets: %s. Nothing was written."
+                         % (folder, RETIRED[digest]))
     sets = {hashlib.sha256(prompts.pdf_bytes(s)).hexdigest(): s for s in prompts.SETS}
     if digest not in sets:
-        print("warning: %s was made from a PDF prompts.py does not make; its rows are labeled as set %d"
-              % (folder, wanted), file=sys.stderr)
-    elif sets[digest] != wanted:
+        raise SystemExit("%s was made from a PDF this prompts.py does not make (sha256 %s; set %d's is %s), so its "
+                         "pages may print other lines than set %d's rows. Nothing was written: collect it with the "
+                         "prompts.py that made that PDF."
+                         % (folder, digest, wanted, hashlib.sha256(prompts.pdf_bytes(wanted)).hexdigest(), wanted))
+    if sets[digest] != wanted:
         raise SystemExit("%s was made from the sheets of set %d: give --set %d" % (folder, sets[digest], sets[digest]))
 
 

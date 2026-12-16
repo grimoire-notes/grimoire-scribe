@@ -44,9 +44,10 @@ checkpoint with the lowest error on it; and reports their characters and digits 
 Donated sheets. A writer copies the sheets of prompts.py and collect.py turns the notebook into
 DATA/real/WRITER.jsonl, one row of a sheet a line. Every 6th row of a writer's sheets, counted from
 the first sheet's first row (held_out), is held out: personal validation, never trained on. In set 2
-that is 20 rows, 5 of each kind, one on each odd-numbered row of a page (rows 1, 3, 5, 7 and 9,
-counting from 0). The test writers (TEST_WRITERS: w01, who wrote set 1) are refused outright, and so
-is every row of set 1: its lines are the test's text.
+that is 20 rows (6 of sentences, 5 of words, 5 of numbers and 4 of characters), each on an
+odd-numbered row of a page (rows 1, 3, 5, 7 or 9, counting from 0). The test writers (TEST_WRITERS:
+w01, who wrote set 1) are refused outright, and so is every row of set 1: its lines are the test's
+text.
 """
 
 import json

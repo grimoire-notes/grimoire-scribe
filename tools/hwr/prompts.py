@@ -11,9 +11,9 @@ Two sets of lines, each 12 sheets of 10 rows on the same pages and rows. Set 1 i
 w01's sheets were written on it, so its lines, their order and its PDF stay as they are, byte for
 byte (test_sheets.py pins them), and a notebook made from it is still labeled right. Set 2 is for
 a writer's second sheets, to train on: it shares no line with set 1, nor one that differs from a
-line of set 1 by a word or two, and has fewer sentences and more separately written characters and
-numbers. Its rows are pinned too, from the day its PDF went to a device. Its rows of characters
-are printed in Courier (CHARS_FACE), in which l, I and 1 differ; everything else is Helvetica.
+line of set 1 by a word or two, and has fewer sentences and more rows of words and of numbers. Its
+rows are pinned too, from the day its PDF went to a device. Its rows of characters are printed in
+Courier (CHARS_FACE), in which l, I and 1 differ; everything else is Helvetica.
 
 The lines below were written for this file and are dedicated to the public domain (CC0 1.0), so a
 set of handwriting copied from them can be given away with its labels.
@@ -148,15 +148,21 @@ CHARS = (_triples("abcdefghijklmnopqrstuvwxyz") + _triples("ABCDEFGHIJKLMNOPQRST
          + _triples("0123456789") + _triples(".,;:!?'\"-()/&@#$%+=*")
          + ["th he in er an re on at", "ing tion ough ight ould"])
 
-# Set 2: 3 sheets of each kind, where set 1 has 6 of sentences and 2 of each other kind: more
-# characters written apart and numbers, so less joined writing and fewer gaps between words in all
-# (README.md, "Real handwriting", has the counts; test_sheets.py pins them). Aimed at what reads
-# worst in a joined hand: a looped e beside i and c, l beside t, the gaps between words (short
-# words), characters written apart, and numbers. The sentences are short and start with a capital;
-# the word rows set the confusable joins side by side; the number rows hold dates, times, prices,
-# phone-like numbers, decimals and a few lines of common marks; the character rows set the
-# confusable shapes apart (e i c, l t I 1, a o u, n m h, r v, 0 O, 5 S, 2 Z, a capital beside its
-# small letter), every letter of both cases and every digit at least 3 times.
+# Set 2: 4 sheets of sentences, 3 of words, 3 of numbers and 2 of characters, where set 1 has 6, 2,
+# 2 and 2: 40, 30, 30 and 20 rows, of which the held-out slice (data.held_out, every 6th row) takes
+# 6, 5, 5 and 4, leaving 34, 25, 25 and 16 to train on. The sentence and word rows, the joined
+# writing, hold 288 gaps between words in 1,912 characters (245 in 1,623 outside the slice); set
+# 1's hold 329 in 2,266 (278 in 1,915 with the same slice out). README.md, "Real handwriting", has
+# the counts; test_sheets.py pins them. Aimed at what reads worst in a joined hand: a looped e
+# beside i and c, l beside t, the gaps between words (short words), characters written apart, and
+# numbers. The sentences are short and start with a capital, the fourth sheet's of short common
+# words with 6 or 7 gaps a line; the word rows set the confusable joins side by side; the number
+# rows hold dates, times, prices, phone-like numbers, decimals and a few lines of common marks; the
+# character rows set the confusable shapes apart (e i c, l t I 1, a o u, n m h, r v, 0 O, 5 S, 2 Z,
+# a capital beside its small letter) and hold every digit at least twice. b, d, g, k, p, x and the
+# capitals A, F, J, K, P, X and Y are not written alone in set 2. Those counts are over all 20
+# character rows: in the 16 outside the held-out slice, the ones trained on, the digits 3 and 4
+# are written alone once each, v twice and y not at all (test_sheets.py pins it).
 SENTENCES_2 = """Let the kettle cool a little.
 Tell Neil the ceiling leaks.
 Slice the celery thin.
@@ -186,7 +192,17 @@ A receipt fell behind the desk.
 Neither key fits the lock.
 Put the lentils in to soak.
 It is up to us now.
-We met at the old inn.""".split("\n")
+We met at the old inn.
+Buy a belt and a tie for Friday.
+A bit of salt will melt the ice.
+I felt a chill once the sun set.
+Use a felt tip on the nice card.
+Give it a nice title, then post.
+Tie a little knot at the end.
+The deck was built in a week.
+Each adult gets a slice of pie.
+Oil the bolt once it is dry.
+Just let the ice melt a bit.""".split("\n")
 
 WORDS_2 = """piece field niece chief
 receive ceiling deceit seize
@@ -259,24 +275,14 @@ a o u s a u o e a o c u
 n m h n h m u n m r h w
 r v r n v u r v y r w v
 0 O o 0 O o Q D 0 o O C
-s S 5 F f E 3 J j T 7 Y
 5 S s 5 2 Z z 2 S 5 z Z
-8 B 3 6 b G 9 g q 4 A 8
-B D F G H J K M N P R U
-V W X Y Z A C E L O Q S T
-x q z d k h b y g p f j
-g q y j p f t k h b d l
 c C o O s S u U v V w W
-x X z Z k K p P y Y j J
-a A b B d D e E f F g G
 h H i I l L m M n N q Q
 r R t T u U v V e E c C
 7 4 1 0 8 5 2 9 6 3 7 0
 3 8 0 6 9 1 4 7 2 5 9 1
 2 Z 5 S 0 O 1 l 6 G 8 B
-k . p , w ; j : x ! q ?
 ( m ) [ n ] / h - u ' r
-W Y F X K R H S N J M P
 el le et te lt tl il li it ti
 ei ie ec ce ic ci ee ll tt
 ell ett ice ile ite tle ele""".split("\n")

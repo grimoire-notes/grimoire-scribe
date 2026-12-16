@@ -39,9 +39,11 @@ DATA = os.environ.get("HWR_DATA")
 # w01's notebook records (source.ini). Neither may ever change.
 SET1_ROWS = "3fa64c3fd0e3cc9fb0cfc2626b534ebde1fa71415266726dff7946b52b5f37a3"
 SET1_PDF = "b3a2c1a6ddeaf466c265712d0c1b75e650aafd42e002d2bd98968097b8d9cdb0"
-# Set 2, pinned when its PDF went to a device to be written on.
-SET2_ROWS = "b29f018cb2b957f3e99f407f29388394a2e1ca36a54266db2abb2757b23d1c04"
-SET2_PDF = "f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c"
+# Set 2, pinned when its PDF went to a device to be written on. collect.py --set 2 refuses a notebook
+# whose source.ini names another PDF; when set 2's PDF changes, the one before goes into
+# collect.RETIRED, so a notebook made from it is refused with the reason.
+SET2_ROWS = "54edb0acfcfc914b448328417ed66849b1e1f6b7755a1f1679e2370f2faf0cf7"
+SET2_PDF = "0d93e2ffd3832b7310a54408bb00f52c08ff4e460abfdfacb7eacdbc727d8982"
 
 
 def rows_digest(rows):
@@ -126,6 +128,12 @@ def write_notebook(folder, set_no, empty=(), erased=(), waves=None):
     return folder
 
 
+def name_pdf(folder, digest, size):
+    """Rewrites a notebook's record of the PDF it was made from (source.ini's file line)."""
+    with open(os.path.join(folder, "source.ini"), "w") as f:
+        f.write("kind=paged\nfile=sha256:%s:%d:%s\n" % (digest, size, "0" * 32))
+
+
 def read_jsonl(path):
     with open(path) as f:
         return [json.loads(line) for line in f]
@@ -172,6 +180,16 @@ class Sets(unittest.TestCase):
         self.assertEqual(rows_digest(prompts.rows(2)), SET2_ROWS)
         self.assertEqual(hashlib.sha256(prompts.pdf_bytes(2)).hexdigest(), SET2_PDF)
 
+    def test_retired_pdfs_are_made_no_longer(self):
+        # collect.py refuses a notebook made from a retired PDF whatever --set says, so none may be a
+        # PDF prompts.py makes now. Set 2's first build (3 sheets of each kind) is one.
+        import collect as C
+        made = {hashlib.sha256(prompts.pdf_bytes(s)).hexdigest() for s in prompts.SETS}
+        self.assertEqual(made, {SET1_PDF, SET2_PDF})
+        self.assertEqual(set(C.RETIRED) & made, set())
+        self.assertTrue(all(re.fullmatch("[0-9a-f]{64}", d) for d in C.RETIRED), list(C.RETIRED))
+        self.assertIn("f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c", C.RETIRED)
+
     def test_the_page_and_rows_are_the_first_sheets(self):
         # A change here would move the rows under the ink of the notebooks already written.
         self.assertEqual((prompts.ROWS, prompts.PAGE_W, prompts.PAGE_H, prompts.TOP, prompts.BOTTOM, prompts.RULE,
@@ -199,18 +217,24 @@ class Sets(unittest.TestCase):
 
     def test_set2_kinds(self):
         counts = {kind: len(lines) for kind, lines in prompts.SETS[2]}
-        self.assertEqual(counts, {"sentence": 30, "words": 30, "numbers": 30, "chars": 30})
+        self.assertEqual(counts, {"sentence": 40, "words": 30, "numbers": 30, "chars": 20})
 
     def test_joined_writing_in_each_set(self):
-        # README.md, "Real handwriting": set 2 trades joined writing for characters and numbers. Its
-        # sentence and word rows hold fewer characters and gaps between words than set 1's, and
-        # more of the letters read worst (e, l, t, i, c).
-        def joined(s):
-            got = [t for _, _, kind, t in prompts.rows(s) if kind in ("sentence", "words")]
+        # README.md, "Real handwriting": set 2's sentence and word rows, the joined writing, hold
+        # fewer characters and gaps between words than set 1's, a larger share of gaps, and more of
+        # the letters read worst (e, l, t, i, c). (characters, gaps, e l t i c), all rows and then
+        # outside the held-out slice.
+        def joined(s, train=False):
+            got = [t for sh, r, kind, t in prompts.rows(s)
+                   if kind in ("sentence", "words") and not (train and D.held_out(sh, r))]
             return (sum(map(len, got)), sum(t.count(" ") for t in got),
                     tuple(sum(t.count(c) for t in got) for c in "eltic"))
         self.assertEqual(joined(1), (2266, 329, (234, 72, 133, 96, 43)))
-        self.assertEqual(joined(2), (1607, 224, (246, 141, 173, 111, 89)))
+        self.assertEqual(joined(1, True), (1915, 278, (195, 62, 114, 82, 37)))
+        self.assertEqual(joined(2), (1912, 288, (280, 160, 206, 134, 100)))
+        self.assertEqual(joined(2, True), (1623, 245, (230, 139, 171, 113, 91)))
+        # The fourth sheet's sentences are of short words: 6 or 7 gaps a line.
+        self.assertEqual([t.count(" ") for t in prompts.SENTENCES_2[30:]], [7, 7, 7, 7, 6, 6, 6, 6, 6, 6])
 
     def test_headers_name_the_set(self):
         self.assertEqual(prompts.header(0, 12, 1), "Handwriting sheet 1 of 12. Write each line once, on the rule "
@@ -251,9 +275,25 @@ class Sets(unittest.TestCase):
         self.assertIsNone(near("Let the kettle cool a little.", "Call the bank before noon."))
 
     def test_set2_aims(self):
+        # The rows of characters set the confusable shapes apart; b, d, g, k, p, x and the capitals
+        # A, F, J, K, P, X and Y are not written alone in set 2.
         chars = [c for line in prompts.CHARS_2 for c in line.split() if len(c) == 1 and c.isalnum()]
-        for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+        for c in "eicltI1aounmhrv0O5S2Z":
             self.assertGreaterEqual(chars.count(c), 3, c)
+        for c in "0123456789":
+            self.assertGreaterEqual(chars.count(c), 2, c)
+        self.assertEqual("".join(c for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" if c not in chars),
+                         "bdgkpxAFJKPXY")
+        # The counts above are over all 20 rows. In the 16 outside the held-out slice, the rows a
+        # model trains on, v is written alone twice, the digits 3 and 4 once each (one of the two rows
+        # of digits alone is held out) and y not at all (its one row is held out). README.md says so.
+        train = [c for sh, r, kind, line in prompts.rows(2) if kind == "chars" and not D.held_out(sh, r)
+                 for c in line.split() if len(c) == 1 and c.isalnum()]
+        self.assertEqual(sum(kind == "chars" and not D.held_out(sh, r) for sh, r, kind, _ in prompts.rows(2)), 16)
+        self.assertEqual({c: train.count(c) for c in "0123456789"},
+                         {"0": 5, "1": 7, "2": 4, "3": 1, "4": 1, "5": 5, "6": 2, "7": 2, "8": 2, "9": 2})
+        self.assertEqual({c: train.count(c) for c in "eicltI1aounmhrv0O5S2Z" if train.count(c) < 3}, {"v": 2})
+        self.assertEqual((chars.count("y"), train.count("y")), (1, 0))
         for pair in ("e i", "l t", "0 O", "5 S", "2 Z", "1 l"):
             self.assertTrue(any(pair in line for line in prompts.CHARS_2), pair)
         digits = sum(any(c.isdigit() for c in line) for line in prompts.NUMBERS_2)
@@ -266,13 +306,16 @@ class HeldOut(unittest.TestCase):
         held = [(sh, r) for sh, r, _, _ in prompts.rows(2) if D.held_out(sh, r)]
         self.assertEqual(held, [(i // 10, i % 10) for i in range(5, 120, 6)])
 
-    def test_five_of_each_kind_in_set2_one_on_each_odd_row(self):
+    def test_set2_held_out_by_kind_on_odd_rows(self):
+        # 40, 30, 30 and 20 rows of the four kinds: 6 sentences, 5 rows of words, 5 of numbers and
+        # 4 of characters, each on an odd-numbered row of its page.
         by = {}
         for sh, r, kind, _ in prompts.rows(2):
             if D.held_out(sh, r):
                 by.setdefault(kind, []).append(r)
-        self.assertEqual({k: sorted(v) for k, v in by.items()}, {k: [1, 3, 5, 7, 9] for k in by})
-        self.assertEqual(sorted(by), ["chars", "numbers", "sentence", "words"])
+        self.assertEqual({k: sorted(v) for k, v in by.items()},
+                         {"sentence": [1, 3, 5, 5, 7, 9], "words": [1, 3, 5, 7, 9], "numbers": [1, 3, 5, 7, 9],
+                          "chars": [1, 3, 7, 9]})
 
 
 class Guard(unittest.TestCase):
@@ -376,6 +419,44 @@ class Donated(unittest.TestCase):
         self.assertNotEqual(got.returncode, 0)
         self.assertIn("give --set 2", got.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.data, "x.jsonl")))
+
+    def test_collect_refuses_a_retired_pdfs_notebook(self):
+        # Set 2 as first built, 3 sheets of each kind: its sheets 4 to 12 printed other lines than
+        # set 2's rows now (87 of 120 rows), so its rows would be labeled with lines it never showed.
+        nb = write_notebook(os.path.join(self.data, "nb"), 2)
+        name_pdf(nb, "f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c", 18084)
+        for set_no in (2, 1, None):
+            out = os.path.join(self.data, "real", "x.jsonl")
+            got = collect(nb, "w02", out, set_no)
+            self.assertNotEqual(got.returncode, 0, set_no)
+            self.assertIn("retired PDF of the sheets: set 2 as first built", got.stderr)
+            self.assertFalse(os.path.exists(out))
+        # A file a collection wrote before stays as it was.
+        path = self.collected()
+        before = read_bytes(path)
+        got = collect(nb, "w02", path, 2)
+        self.assertNotEqual(got.returncode, 0)
+        self.assertEqual(read_bytes(path), before)
+
+    def test_collect_refuses_a_pdf_prompts_does_not_make(self):
+        nb = write_notebook(os.path.join(self.data, "nb"), 2)
+        other = hashlib.sha256(b"a PDF of other lines").hexdigest()
+        name_pdf(nb, other, 18147)
+        for set_no in (2, 1, None):
+            out = os.path.join(self.data, "real", "x.jsonl")
+            got = collect(nb, "w02", out, set_no)
+            self.assertNotEqual(got.returncode, 0, set_no)
+            self.assertIn("does not make (sha256 %s; set %d's is " % (other, set_no or 1), got.stderr)
+            self.assertFalse(os.path.exists(out))
+
+    def test_collect_warns_about_a_notebook_with_no_record_of_its_pdf(self):
+        nb = write_notebook(os.path.join(self.data, "nb"), 2)
+        os.remove(os.path.join(nb, "source.ini"))
+        out = os.path.join(self.data, "real", "w02.jsonl")
+        got = collect(nb, "w02", out, 2)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertIn("no record of the PDF it was made from", got.stderr)
+        self.assertEqual([(u["sheet"], u["row"], u["kind"], u["text"]) for u in read_jsonl(out)], prompts.rows(2))
 
     def test_split(self):
         self.collected(empty={(0, 2)}, erased={(4, 7)})
