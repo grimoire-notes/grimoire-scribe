@@ -23,7 +23,9 @@ rebuild of the language model and every training run reads the same text: a book
 changed at its source is not written, and the run stops, naming it and saying how it differs (its
 size and SHA-256, and whether its own text changed or only the header or license around it). The
 books in DATA/text are checked on every run, a file there that is not a pinned book included, and
-lm.py checks them before it reads them. The SCOWL archive is checked by its SHA-256, unpacked into
+whatever reads them checks them first: lm.py, and data.py for the training sources and the test
+sets that write them (data.pinned_books), so a book changed or added after a fetch stops train.py,
+evaluate.py and lm.py alike. The SCOWL archive is checked by its SHA-256, unpacked into
 a folder that takes its name only when complete, and the unpacked lists are checked against their
 own pin (SCOWL_FILES) on every run, as lm.py does before it reads them.
 """

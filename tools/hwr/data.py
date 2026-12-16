@@ -69,6 +69,11 @@ MAX_T = 1200          # training leaves out the few units longer than this many 
 TEST_WRITERS = ("w01",)       # donated sheets that are a test: never trained on, never validated on
 DONATED_WRITERS = ("w02",)    # the donated source's writers when train.py --donated names none
 HELD_OUT = 6                  # every 6th row of a writer's sheets is held out (held_out)
+# A donated row's bound, per character of the sheets' longest line (Donated.max_t): three times
+# cost.py's 25 rows a character. UNIPEN's training writers' lines of text of 15 characters or more
+# (5,514) take 19.2 a character on average and 46.2 at the most. Set from those and not from a
+# test writer's rows.
+DONATED_POINTS_PER_CHAR = 75
 CHARS_GAP = (0.15, 0.8)   # x-heights beyond a writer's gap between letters: the chars source's spaces
 KEEP_DOTS = {"chars", "unipen_chars"}   # their dots are never dropped (augment.py): a lone i is not a word
 
@@ -77,9 +82,20 @@ def load_fonts(data, held_fonts):
     return [f for f in fonts.load_fonts(os.path.join(data, "fonts")) if (f.name in HELD_FONTS) == held_fonts]
 
 
+def pinned_books(folder):
+    """Refuses (SystemExit) a book folder that is not exactly the pinned books (fetch_data.BOOKS):
+    a book missing, changed or not pinned would change what a run trains and is measured on
+    without a word. lm.py refuses such a folder the same way."""
+    import fetch_data
+    wrong = fetch_data.check_books(folder)
+    if wrong:
+        raise SystemExit("\n".join(wrong.values()) + "\nnot the pinned books: run fetch_data.py first")
+
+
 def load(data, held_fonts, held_text):
-    fs = load_fonts(data, held_fonts)
     folder = os.path.join(data, "text")
+    pinned_books(folder)
+    fs = load_fonts(data, held_fonts)
     names = {f for f in os.listdir(folder) if f.endswith(".txt") and (f in HELD_BOOKS) == held_text}
     return fs, text.corpus_from(folder, names)
 
@@ -202,10 +218,11 @@ class Donated:
     units (Stream refuses it). Nor is a row held to MAX_T, as the other sources' units are: a
     sheet's line is at most 32 characters (prompts.MAX_CHARS), a joined hand can take more than
     MAX_T points to write one, and a source of about 100 rows cannot spare its longest ones. Its own
-    bound, max_t, is twice MAX_T; a row over it is left out here, and `too_long` counts those.
-    `points` is each row's length in points, without bending."""
+    bound, max_t, is DONATED_POINTS_PER_CHAR points a character for the longest line: 2,400. A row
+    over it is left out here, and `too_long` counts those. `points` is each row's length in points,
+    without bending."""
 
-    max_t = 2 * MAX_T
+    max_t = DONATED_POINTS_PER_CHAR * prompts.MAX_CHARS
 
     def __init__(self, data, writers=DONATED_WRITERS):
         rows = [u[:2] for w in _writers(writers) for u in donated_units(data, w, "train")]

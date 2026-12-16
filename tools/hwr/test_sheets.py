@@ -4,11 +4,14 @@ out of every language model, word list and training text.
 
     cd tools/hwr && $PY -m unittest -v test_sheets
     HWR_DATA=DATA $PY -m unittest -v test_sheets       and the checks on the private data
+    HWR_DATA=DATA HWR_W01=1 $PY -m unittest -v test_sheets   and collect.py on w01's notebook
 
 No test trains, builds or reads a model (the one that calls train.py's main stubs the network out,
 in case its check lets the run through). Without HWR_DATA every test runs on files it makes in a
-temporary folder; with it, the books, the first sheets' notebook and DATA/real/w01.jsonl are read,
-and nothing in DATA is written.
+temporary folder; with it, the books are read, and nothing in DATA is written. w01's notebook and
+DATA/real/w01.jsonl, the test writer's ink, are opened only with HWR_W01 set as well: that test
+compares collect.py's output with the file byte for byte, and no model reads the ink, but it is
+run only when collect.py or the sheets change, never as a routine check.
 """
 
 import difflib
@@ -604,6 +607,7 @@ class Donated(unittest.TestCase):
 
 @unittest.skipUnless(DATA, "HWR_DATA is not set")
 class PrivateData(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("HWR_W01"), "HWR_W01 is not set: the test writer's ink is opened only when asked")
     def test_w01_collects_as_it_did(self):
         # w01's notebook: the one notebook under DATA/donated made from set 1's PDF (its source.ini).
         import collect as C

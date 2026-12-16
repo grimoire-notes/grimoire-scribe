@@ -2,9 +2,9 @@
 
     cd tools/hwr && $PY -m unittest test_hwr -v
 
-Tests that read the private data folder (fonts, books, the UJI set, UNIPEN's built units) take it
-from HWR_DATA (default ~/KindleLab/hwr) and are skipped when it is not there. None reads UNIPEN's
-retired test writers.
+Tests that read the private data folder (fonts, books, the UJI set, UNIPEN's built units, the runs
+r3-2a, r3-2b and r3-2ab) take it from HWR_DATA (default ~/KindleLab/hwr) and are skipped when it is
+not there. None reads UNIPEN's retired test writers or a donated test writer's ink.
 
 The DIGESTS pin what the samplers draw for a seed: text.sample, synth.ink in hands 1 and 2, the
 held-out fonts' test set and uji.compose, as the code before the chars source drew them (commit
@@ -539,6 +539,48 @@ class TestAverage(unittest.TestCase):
                 average.average(d, "pr", [("p", 1.0), ("r", 1.0)])
             self.assertEqual(average.parse_part("r3-2a"), ("r3-2a", 1.0))
             self.assertEqual(average.parse_part("r3-2b:0.5"), ("r3-2b", 0.5))
+
+    @unittest.skipUnless(os.path.exists(os.path.join(DATA, "runs", "r3-2ab", "best.pt")), "no run r3-2ab")
+    def test_r3_2ab_is_what_average_py_writes(self):
+        # The recommended run is average.py's output from its parts, weights and args.json, so
+        # export.py follows both parts ("average") to the sources it names.
+        import tempfile
+        import torch
+        import average
+        runs = os.path.join(DATA, "runs")
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "runs"))
+            for run in ("r3-2a", "r3-2b"):
+                os.symlink(os.path.join(runs, run), os.path.join(d, "runs", run))
+            average.average(d, "ab", [("r3-2a", 1.0), ("r3-2b", 1.0)])
+            with open(os.path.join(d, "runs", "ab", "args.json")) as a, \
+                    open(os.path.join(runs, "r3-2ab", "args.json")) as b:
+                self.assertEqual(a.read(), b.read())
+            got = torch.load(os.path.join(d, "runs", "ab", "best.pt"), map_location="cpu")
+        want = torch.load(os.path.join(runs, "r3-2ab", "best.pt"), map_location="cpu")
+        self.assertEqual(list(got["state"]), list(want["state"]))
+        for k, v in want["state"].items():
+            self.assertTrue(torch.equal(got["state"][k], v), k)
+
+
+class TestDonatedBound(unittest.TestCase):
+    def test_the_bound_is_per_character_of_the_longest_line(self):
+        import data as D
+        import prompts
+        self.assertEqual(D.Donated.max_t, D.DONATED_POINTS_PER_CHAR * prompts.MAX_CHARS)
+        self.assertEqual(D.Donated.max_t, 2400)
+
+    @unittest.skipUnless(HAS_UNIPEN, "no UNIPEN units built")
+    def test_no_training_line_comes_near_the_bound(self):
+        # The bound's premise, on training writers only: no UNIPEN training line of text of 15
+        # characters or more takes as many points a character (46.2 at the most).
+        import data as D
+        import features
+        import unipen
+        rates = [len(features.features(s)) / len(t) for s, t, _, _ in unipen.load(DATA, ("train",), ("text",))
+                 if len(t) >= 15]
+        self.assertEqual(len(rates), 5514)
+        self.assertLess(max(rates), 0.7 * D.DONATED_POINTS_PER_CHAR)
 
 
 if __name__ == "__main__":

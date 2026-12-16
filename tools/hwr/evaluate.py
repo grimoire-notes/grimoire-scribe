@@ -192,6 +192,7 @@ def val_sets(data, n):
     import lm
     import uji
     folder = os.path.join(data, "text")
+    D.pinned_books(folder)
     corpus = text.Corpus([os.path.join(folder, f) for f in sorted(lm.VAL_BOOKS)])
     fs = [f for f in F.load_fonts(os.path.join(data, "fonts")) if f.name in D.HELD_FONTS]
     rng = np.random.default_rng(3002)

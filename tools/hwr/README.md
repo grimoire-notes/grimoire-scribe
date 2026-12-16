@@ -22,7 +22,7 @@ read once at round 3's end: 16.86% by best path and 12.86% by the beam. No weigh
 | What is read at once | A line of ink, or a part of one (a word, a few words) | A line gives a steady measure of the writing's size, and the network finds the spaces itself, so a word joined to or split from its neighbour by the segmenter is still read. Word boxes come from where the network emitted each character. |
 | Input | Pen positions only: 4 numbers per resampled point (`features.py`) | Time is unreliable on moved, pasted and cut strokes (docs/FORMAT.md: only differences matter), and synthetic ink has no true timing or pressure to learn from. |
 | Size and slant | Size from the ink's own spread; slope of the line removed for wide units; slant left in | Training bends the ink's slant, width and size, which costs nothing on the device. A slant estimate can fail; a network that has seen every slant cannot. |
-| Network | 1 strided convolution, 3 bidirectional LSTM layers of 128 cells (64 in the first runs), a linear layer, CTC | 1,015,712 weights, 8.4 million multiply-adds per written character, under the 10 million set for the device ("Results"). The convolution cuts the frames the LSTM runs over to a third, which is where the device's time goes. Sizes are data in the model file, so a deeper or wider model needs no new runtime. A network 5.5 times as large (46 million) reads joined writing no better after the language model ("The ceiling"). |
+| Network | 1 strided convolution, 3 bidirectional LSTM layers of 128 cells (64 in the first runs), a linear layer, CTC | 1,015,712 weights, 8.4 million multiply-adds per written character, under the 10 million set for the device ("Results"). The convolution cuts the frames the LSTM runs over to a third, which is where the device's time goes. Sizes are data in the model file, so a deeper or wider model needs no new runtime. A network 5.5 times as large (46 million), trained for half the steps planned, reads joined writing no better after the language model ("The ceiling"). |
 | Alphabet | Printable ASCII (95 characters) and CTC's blank | English first. The alphabet is data in the model file. |
 | Reading | A CTC prefix beam search with a character language model and a word list that prefers but does not require known words (`decode.py`, "Reading" below); CTC best path when there is no language model | Notes are full of names and terms no list has, so the list may never forbid a reading. |
 | Weights on disk | One artifact, `model.bin`, in a package `packages/recognizers/<id>/` | The existing package rules (one artifact, checked by size and SHA-256) apply unchanged. |
@@ -161,7 +161,9 @@ Only data the project may train on and ship the result of, commercial use includ
   pinned in `fetch_data.py` by its size and SHA-256, as the fonts are: a book whose bytes changed
   at Project Gutenberg is refused, not written, and the fetch stops, naming it and saying whether
   its own text changed or only the header or license around it, so every training run and every
-  rebuild of the language model reads the same text. The pins are the copies every model so far
+  rebuild of the language model reads the same text. A book changed or added after the fetch is
+  refused too: `data.py` (the training sources and the test sets) and `lm.py` check the folder
+  against the pins before they read it. The pins are the copies every model so far
   trained on (fetched on 2026-12-11; Project Gutenberg served the same bytes on 2026-12-15).
 - **Real characters** (`uji.py`): the UJI Pen Characters set, version 2, under CC BY 4.0: 11,640
   characters written one at a time by 60 people, as pen paths with a baseline. A writer's
@@ -391,7 +393,10 @@ each stroke's word number when it knows it.
   refused (the stream would wait for a unit of 6 characters forever). The other sources' units are
   held to 1,200 points (`data.MAX_T`); a donated row is not, as a joined hand can take more to write
   a line of the sheets (at most 32 characters) and the source is too small to spare its longest
-  rows. Its own bound is 2,400 points: a row over it is left out, and `train.py` prints how many.
+  rows. Its own bound is 2,400 points, 75 a character for the sheets' longest line (32
+  characters): three times `cost.py`'s 25, where UNIPEN's training writers' lines of text of 15
+  characters or more take 46.2 at the most. A row over it is left out, and `train.py` prints how
+  many.
 
 The `chars` and `unipen_chars` sources' dots are never left out by the bending (`--aug-drop`): a
 lone i without its dot is not an i, nor a colon without its upper dot.
@@ -429,9 +434,9 @@ per frame, the convolution's `conv * kernel * n_features`, each layer's
 `2 * 4 * hidden * (inputs + hidden)` (inputs `conv` for the first, `2 * hidden` after) and the
 output's `n_out * 2 * hidden`, times 25 rows per character divided by the stride. 25 is near the
 high side: `--measure DATA` counts 24.5 for synthetic ink and 21.4 for words in UJI characters, and
-UNIPEN's joined writing has 21.0 (the validation writers) to 24.3 (the test writers), so on real
-joined writing each figure below is 84% to 97% as much. (This said 18.1 until 2026-12-15: the
-validation writers' lines of text alone.) `train.py` writes the figure into `args.json` and every
+UNIPEN's validation writers' joined writing has 21.0, so on real joined writing each figure below
+is about 84% as much. (This said 18.1 until 2026-12-15: the validation writers' lines of text
+alone.) `train.py` writes the figure into `args.json` and every
 checkpoint.
 
 | conv | stride | hidden | layers | parameters | f16 model | multiply-adds per character |
@@ -832,9 +837,10 @@ come from it too, so the gain on numbers, dates and marks here is likely more th
 with `en.lm` at the constants tuned for UNIPEN-trained networks (`alpha` 0.3, `beta` 1.0, `oov` 6).
 The measure was the mean of the four categories written alone (digits, capitals, small letters,
 marks), each counted the same, so a shift of errors from the commoner classes to the rarer does
-not count as a gain, with joined writing not to get worse. The grid: `chars_frames` 0, 12, 14 and
-16, `chars_spaced` 0 and 1, `chars_alpha` 0 to 0.2, `chars_beta` -4 to 0.5, one beta for both
-readings (`chars_spaced_beta` equal to `chars_beta`). Character error rate:
+not count as a gain, with joined writing not to get worse. The grid (not every combination of it):
+`chars_frames` 0, 6, 8, 10, 12, 14, 16, 20 and 24, `chars_spaced` 0 and 1, `chars_alpha` 0, 0.05,
+0.1 and 0.2, `chars_beta` -4, -3, -2, -1.5, -1, -0.5, 0 and 0.5, one beta for both readings
+(`chars_spaced_beta` equal to `chars_beta`). Character error rate:
 
 | Reading | digits | upper | lower | symbols | mean of the four | words | joined | all |
 |---|---|---|---|---|---|---|---|---|
@@ -843,6 +849,18 @@ readings (`chars_spaced_beta` equal to `chars_beta`). Character error rate:
 | **beam, the defaults (14, 1, 0, -2)** | 23.76 | 25.24 | 38.56 | 55.04 | **35.65** | 37.18 | 4.12 | 8.58 |
 | spaced units only (0, 1, 0, -2) | 24.12 | 25.96 | 38.80 | 55.68 | 36.14 | 37.31 | 4.12 | 8.63 |
 | a little of the model (14, 1, 0.05, -3) | 23.29 | 25.62 | 38.07 | 55.29 | 35.57 | 36.50 | 4.13 | 8.55 |
+| the rule's pick (14, 0, 0, -4) | 23.68 | 25.28 | 38.14 | 55.19 | 35.57 | 37.86 | 4.11 | 8.55 |
+| longer units as characters (24, 1, 0, -3) | 23.72 | 24.71 | 37.87 | 53.97 | 35.07 | 37.38 | 4.21 | 8.58 |
+
+The defaults are not what the rule, as stated, picks. Of the points where joined writing reads no
+worse than with no reading as characters (4.11), the lowest mean of the four is (14, 0, 0, -4),
+0.08 lower than the defaults' 35.65, on joined writing 0.01 lower (as rounded) and on every unit
+0.03 lower; its `chars_beta` is the grid's edge, and nothing below -4 was tried. Units of up to 20
+or 24 frames read as characters lower the mean further and make joined writing worse (4.16 to
+4.25). The defaults were kept by decision, within those differences, which were not
+tested against chance: `chars_spaced` 1 reads a row of characters written apart (`a B 7`) as
+characters, the kind the sheets' rows of characters and the `chars` source hold, of which the
+validation writers have too few to weigh it (21 units, below), and -2 lies inside the grid.
 
 The model's pull is a trade between classes: it reads digits and small letters better because they
 are common, and capitals and marks worse. Reading as characters gives back all of the capitals'
@@ -899,8 +917,8 @@ network of the same size.
 
 | Stage | Run | Starts from | Steps | Rate | Mix: fonts, uji, unipen, chars, unipen_chars | Also | UNIPEN val, joined |
 |---|---|---|---|---|---|---|---|
-| 5 | r3-1a | r3c | 10,000 | 0.00035 | 0.2, 0.1, 0.55, 0.1, 0.05 | | 7.33 / 4.19 |
-| 6 | r3-1b | r3-1a | 9,000 | 0.00025 | 0.15, 0.1, 0.55, 0.08, 0.12 | | 7.24 / 4.13 |
+| 5 | r3-1a | r3c | 10,000, `best.pt` at 8,000 | 0.00035 | 0.2, 0.1, 0.55, 0.1, 0.05 | | 7.33 / 4.19 |
+| 6 | r3-1b | r3-1a | 9,000, `best.pt` at 4,500 | 0.00025 | 0.15, 0.1, 0.55, 0.08, 0.12 | | 7.24 / 4.13 |
 | 7a | r3-2a | r3-1b | 8,000, `best.pt` at 4,500 | 0.0002 | 0.12, 0.08, 0.6, 0.08, 0.12 | UNIPEN's other words too (`--unipen-cats cursive,text,words`) | 7.18 / 4.14 |
 | 7b | r3-2b | r3-1b | 8,000, `best.pt` at 6,500 | 0.00025 | 0.12, 0.08, 0.5, 0.1, 0.2 | each character class of `unipen_chars` as often as the others (`--unipen-chars-even 1`) | 7.18 / 4.12 |
 | 8 | r3-2ab | the average of 7a and 7b | | | | | 7.15 / 4.13 |
@@ -916,11 +934,14 @@ Apple GPU).
 the constants tuned for each, and every paired interval between them includes zero: on joined
 writing round 3 is a tie with r3c. r3-2ab reads it lowest, 4.10 at alpha 0.3, beta 0.5 and oov 5
 (r3c 4.11 at its own 0.3, 1 and 6; at oov 5 for both, -0.02, interval -0.10 to +0.13), and it is
-taken by that number, as the rule says. Beside the tie it reads better than r3c by best path
-(7.15 against 7.31, -0.16, interval -0.26 to -0.02, the lowest of any run of this size), on every
-kind written alone (the mean of the four kinds 22.77 against 35.65; digits 9.85 against 23.76),
-on other words (24.49 against 37.31) and on every unit together (7.26 against 8.57). Both guards
-hold: UJI's held-out writers 2.18 by the beam (best so far 1.80) and the held-out fonts 3.65 (best
+taken by that number, as the rule says. The two next lowest were read past their grids' edges too
+(alpha 0.3, oov 4, 4.5 and 5, at beta 0.5 and 1 for r3-1b and at beta 0, 0.25, 0.5 and 1 for
+r3-2a): neither read lower than at its grid's best, r3-1b 4.11 at oov 5 (4.12 at 4.5, 4.15 at 4)
+and r3-2a 4.14 (at oov 4.5 too). Beside the tie it reads better than r3c by best path (7.15
+against 7.31, -0.16, interval -0.26 to -0.00 over 10,000 resamples: a borderline gain; the lowest
+of any run of this size), on every kind written alone (the mean of the four kinds 22.77 against
+35.65; digits 9.85 against 23.76), on other words (24.49 against 37.31) and on every unit together
+(7.26 against 8.57). Both guards hold: UJI's held-out writers 2.18 by the beam (best so far 1.80) and the held-out fonts 3.65 (best
 so far 3.14).
 
 **The alternative**, r3-2a (stage 7a, a trained run and no average), reads joined writing at 4.14
@@ -945,8 +966,10 @@ path and by the beam, in every category and at both widths. w01 was not read for
 
 ### Round 3 against r3c and the ceiling
 
-Best path / beam. Each column reads at its own tuned constants, which for r3c and r2c-s3 are
-`en.lm`'s header. The ceiling is r2c-s3 ("The ceiling" below).
+Best path / beam. Each column reads UNIPEN's validation writers at its own tuned constants (r3c's
+are `en.lm`'s header). r2c-s3's were tuned after the round's end, as the others' were (below); its
+guards, fonts and w01 rows are at `en.lm`'s header, which are r3c's constants and not its own, and
+w01 was not read again. The ceiling is r2c-s3 ("The ceiling" below).
 
 | Set | r3c, round 2's model | **r3-2ab, recommended** | r2c-s3, the ceiling |
 |---|---|---|---|
@@ -954,17 +977,17 @@ Best path / beam. Each column reads at its own tuned constants, which for r3c an
 | Parameters | 1,015,712 | 1,015,712 | 5,574,368 |
 | Multiply-adds per character | 8.41 M | 8.41 M | 46.31 M |
 | Training steps, all stages | 44,000 | 63,000, then 2 x 8,000, averaged | 17,000 |
-| Constants: alpha, beta, oov | 0.3, 1, 6 | 0.3, 0.5, 5 | 0.3, 1, 6 |
-| **UNIPEN validation writers, joined (the primary)** | 7.31 / 4.11 | **7.15 / 4.10** | 6.97 / 4.23 |
-| cursive words | 6.91 / 3.44 | 6.85 / 3.56 | 6.62 / 3.60 |
+| Constants: alpha, beta, oov | 0.3, 1, 6 | 0.3, 0.5, 5 | 0.4, 1.5, 6 (UNIPEN rows); 0.3, 1, 6 (the rest) |
+| **UNIPEN validation writers, joined (the primary)** | 7.31 / 4.11 | **7.15 / 4.10** | 6.97 / 4.19 |
+| cursive words | 6.91 / 3.44 | 6.85 / 3.56 | 6.62 / 3.54 |
 | lines of text | 7.64 / 4.67 | 7.40 / 4.54 | 7.26 / 4.74 |
 | other words: printed, or with digits or marks | 38.33 / 37.31 | 27.20 / 24.49 | 36.97 / 34.26 |
 | capitals alone | 26.26 / 25.28 | 25.31 / 25.20 | 26.45 / 25.81 |
-| small letters alone | 38.93 / 38.53 | 33.99 / 33.87 | 39.07 / 38.58 |
-| marks alone | 56.27 / 55.04 | 22.38 / 22.18 | 54.60 / 53.62 |
+| small letters alone | 38.93 / 38.53 | 33.99 / 33.87 | 39.07 / 38.66 |
+| marks alone | 56.27 / 55.04 | 22.38 / 22.18 | 54.60 / 53.72 |
 | digits alone | 24.20 / 23.76 | 9.85 / 9.85 | 24.20 / 24.12 |
-| the four kinds alone, each counted the same | 36.41 / 35.65 | 22.88 / 22.77 | 36.08 / 35.53 |
-| every unit together | 11.42 / 8.57 | 9.94 / 7.26 | 11.09 / 8.63 |
+| the four kinds alone, each counted the same | 36.41 / 35.65 | 22.88 / 22.77 | 36.08 / 35.58 |
+| every unit together | 11.42 / 8.57 | 9.94 / 7.26 | 11.09 / 8.61 |
 | UJI, 20 held-out writers (a guard) | 3.44 / 1.89 | 3.94 / 2.18 | 3.19 / 1.80 |
 | held-out fonts (a guard) | 7.20 / 3.38 | 6.95 / 3.65 | 5.84 / 3.31 |
 | training fonts, held-out text | 2.25 / 1.57 | 2.73 / 1.78 | 2.01 / 1.53 |
@@ -998,13 +1021,18 @@ on the validation writers' joined writing. The guards are by the beam.
 | r3-2b | 128 x 3 | 7.18 / 4.12 | 4.12 (0.3, 1, 6) | 22.35 / 22.32 | 8.29 / 8.29 | 33.24 / 31.75 | 10.18 / 7.52 | 2.34 | 3.52 |
 | **r3-2ab** | 128 x 3 | 7.15 / 4.13 | **4.10 (0.3, 0.5, 5)** | 22.88 / 22.77 | 9.85 / 9.85 | 27.20 / 25.71 | 9.94 / 7.30 | 2.26 | 3.57 |
 | r2c-s2 | 256 x 4, 128 filters | 7.64 / 4.46 | | | | | | 1.79 | 3.45 |
-| r2c-s3 | 256 x 4, 128 filters | 6.97 / 4.23 | 4.23 (0.3, 1, 6) | 36.08 / 35.53 | 24.20 / 24.12 | 36.97 / 34.26 | 11.09 / 8.63 | 1.80 | 3.31 |
+| r2c-s3 | 256 x 4, 128 filters | 6.97 / 4.23 | 4.19 (0.4, 1.5, 6) | 36.08 / 35.53 | 24.20 / 24.12 | 36.97 / 34.26 | 11.09 / 8.63 | 1.80 | 3.31 |
 
 r3-2ab at its own constants: joined 4.10, other words 24.49, every unit 7.26, UJI test writers
 2.18, held-out fonts 3.65. Read with beam 128 in place of 64, r3-1b gains 0.02 (4.13 to 4.11), and
 a prune of 0.00001 nothing. r2c-s2 was read with round 3's starting code, which had no reading as
 characters, so only its joined writing and guards are given; r2c-s3's UNIPEN numbers are from
-today's code.
+today's code. r2c-s3 was tuned after the round's end: over alpha 0.2, 0.3 and 0.4, beta 0.5, 1 and
+1.5 and oov 5, 6 and 7 it read best at 0.4, 1.5 and 6, on two edges, then over alpha 0.4, 0.5 and
+0.6 and beta 1.5, 2 and 2.5 (oov 5 to 7) best at the same point, 4.19, inside the grid on every
+axis (alpha 0.3 reads 4.25 and 0.5 4.23, beta 1 4.21 and 2 4.23, oov 5 and 7 4.21). Its own
+optimum lies at a higher alpha and beta than the small networks', which read best at 0.3 and 0.5
+to 1. Until then it had been read at r3c's constants, 4.23.
 
 ### The ceiling
 
@@ -1013,18 +1041,23 @@ went on in two more stages on round 2's data, the mix r3c trained on (`--mix
 fonts=0.25,uji=0.15,unipen=0.6`, `--unipen-cats cursive,text`), with r3c's later bending and
 rates: r2c-s2 (5,000 steps, rate 0.0007, `--aug 0.8` at 1.5 to 1.7 times the defaults, dropout
 0.3, seed 2) and r2c-s3 (5,000 steps, rate 0.0005, `--aug 1.0` at about twice the defaults,
-seed 3): 17,000 steps in all, 532 minutes. s3 read best at its last step, so the ceiling is not
-yet reached.
+seed 3): 17,000 steps in all, 532 minutes. The round planned about 20,000 steps more than r2c's
+7,000 (about 8 hours of the GPU alone); 10,000 were run, about 3.8 hours alone (500 steps of this
+size take about 11.5 minutes alone, about 29 beside another run), and the two further stages
+planned, r2c-s4 and r2c-s5 (5,000 steps each, rates 0.00035 and 0.00025), were dropped for the
+round's time and usage budget. s3 read best at its last step, so the ceiling is not yet reached.
 
-At this training the 10 M limit costs nothing on the primary: r2c-s3 reads joined writing at 6.97
-by best path, 0.18 better than r3-2ab and 0.34 better than r3c, but at 4.23 by the beam, 0.13
-worse than either; the language model wins back the large network's lead. By best path alone the
-limit costs about 0.2 to 0.3 points. The large network holds both guards better (UJI's held-out
-writers 1.80 against 2.18, held-out fonts 3.31 against 3.65) and reads w01's words better (4.82
-against 7.76 by the beam); r3-2ab reads w01 better overall (12.86 against 16.10), most of it in the
-rows of numbers and of characters, which r3-2ab's sources cover and the ceiling's mix did not. The comparison is
-not at equal training: r2c-s3 had 17,000 steps, r3c 44,000 and r3-2ab more, and a longer run of
-the large network could open a gap that has not been measured.
+So what the 10 M limit costs is not settled; at this training, half the planned run, it is not
+measured on the primary. Each at its own tuned constants, r2c-s3 reads joined writing at 4.19 by
+the beam, 0.10 worse than r3-2ab (95% interval over the 70 people -0.22 to +0.28) and 0.08 worse
+than r3c (-0.10 to +0.21): no difference is measured either way. By best path it reads 6.97, 0.18
+better than r3-2ab (-0.48 to +0.03) and 0.34 better than r3c (-0.58 to -0.16), and the language
+model takes that lead back. The large network holds both guards better (UJI's held-out writers
+1.80 against 2.18, held-out fonts 3.31 against 3.65) and reads w01's words better (4.82 against
+7.76 by the beam, at r3c's constants); r3-2ab reads w01 better overall (12.86 against 16.10), most
+of it in the rows of numbers and of characters, which r3-2ab's sources cover and the ceiling's mix
+did not. The comparison is not at equal training: r2c-s3 had 17,000 steps, r3c 44,000 and r3-2ab
+more. r2c-s4 and r2c-s5, in a later round, say whether the large network opens a gap.
 
 ### What round 3 showed
 
@@ -1045,9 +1078,10 @@ the large network could open a gap that has not been measured.
    37.75, and with case ignored both kinds of letter read worse. The mean of the four kinds
    rewards an even guess; pooled over every unit written alone, 7b reads worst of the round.
 4. **Averaging two stages from one start works.** r3-2ab lost nothing on joined writing against
-   either part, read the lowest best path so far, and landed between its parts on every kind
-   written alone.
-5. **The large network leads by best path and not by the beam** ("The ceiling").
+   either part, read the lowest best path of any run of this size, and landed between its parts
+   on every kind written alone.
+5. **The large network leads by best path and not by the beam**, at half its planned training
+   ("The ceiling").
 
 ### Round 2: the runs to r3c
 
@@ -1075,8 +1109,8 @@ longer reported.
 
 64 filters over 7 rows at stride 3, then 3 bidirectional LSTM layers of 128 cells: 1,015,712
 parameters and 8.41 million multiply-adds per written character at `cost.py`'s 25 rows a
-character (7.07 million at the 21.0 rows of the UNIPEN validation writers' joined writing, 8.17 at
-the test writers' 24.3), under the 10 million set for the device. It was trained in four stages,
+character (7.07 million at the 21.0 rows of the UNIPEN validation writers' joined writing), under
+the 10 million set for the device. It was trained in four stages,
 each started from the stage before's `best.pt` (`--init`) with a new seed and a lower rate:
 
 | Stage | Run | Steps | Rate | Mix: fonts, uji, unipen | Bending: `--aug`, strengths | Dropout | Minutes | UNIPEN validation, joined |
@@ -1270,7 +1304,9 @@ $PY export.py --data DATA --run a1 --out DATA/packages/org.grimoire.hwr.en
 $PY export.py --fixture fixtures/tiny               # only when the format or the spec changes
 $PY decode.py --fixture fixtures/decode             # only when the reading or its file changes
 $PY -m unittest -v test_sheets                      # the sheets, collect.py, the donated source, the guard
-HWR_DATA=DATA $PY -m unittest -v test_sheets        # and the checks on the books and w01's sheets
+HWR_DATA=DATA $PY -m unittest -v test_sheets        # and the checks on the books
+HWR_DATA=DATA HWR_W01=1 $PY -m unittest test_sheets.PrivateData.test_w01_collects_as_it_did
+                                                    # collect.py on w01's notebook ("Real handwriting")
 $PY -m unittest test_fetch_data test_lm             # the pinned books, the language model's text and constants
 $PY -m unittest -v test_hwr                         # characters and numbers, the samplers' pinned draws, reading as characters
 HWR_DATA=DATA $PY -m unittest test_fetch_data test_lm  # and DATA's books against the pins, en.lm against a rebuild
@@ -1298,7 +1334,11 @@ characters three times each. Sheets 1 to 10 are the test of a model: 100 lines, 
 characters, enough to tell a character error rate of 10% from one of 13%. A writer's sheets are
 either all in the test set or all for training, never split between the two. w01 wrote set 1 and
 is the test, and only the test: no run trains on w01 nor is chosen on it. From round 3 it is
-read once a round, at the round's end, for the recommended model and the ceiling only.
+read once a round, at the round's end, for the recommended model and the ceiling only. One test
+opens its ink otherwise, and only with `HWR_W01=1`: `test_sheets.PrivateData.test_w01_collects_as_it_did`
+collects w01's notebook again and compares the result with `DATA/real/w01.jsonl` byte for byte. No model reads the ink
+and nothing is measured; it is run only when `collect.py` or the sheets change, and a round's
+report records each time it ran.
 
 **Set 2** has the same page, rows and kinds as set 1, in other lines: sheets 1 to 4 sentences, 5
 to 7 words, 8 to 10 numbers and marks, 11 and 12 characters (40, 30, 30 and 20 lines), 3,091
@@ -1384,8 +1424,8 @@ set 1 under any name, and a row whose text is not its set's.
 | `cost.py` | parameters and multiply-adds per written character for any sizes |
 | `average.py` | the weight average of runs of one size, as a new run |
 | `decode.py`, `lm.py` | the reading (best path, beam search), the language model and word list |
-| `test_fetch_data.py`, `test_lm.py` | tests: the pinned books, the language model's training text, book check and constants |
-| `test_hwr.py` | tests: the characters' sampler and sources, the samplers' pinned draws, UNIPEN's retired split, reading as characters, the decode fixture |
+| `test_fetch_data.py`, `test_lm.py` | tests: the pinned books (and their check before training and test sets read them), the language model's training text, book check and constants |
+| `test_hwr.py` | tests: the characters' sampler and sources, the samplers' pinned draws, UNIPEN's retired split, reading as characters, the decode fixture, `average.py` (and r3-2ab as its output), the donated source's bound |
 | `export.py` | `model.bin` writer and reader, the reference forward pass, the fixture |
 | `uji.py` | words from a public set of real, separately written characters |
 | `unipen.py` | UNIPEN's real handwriting: the format, the units, the split by person |

@@ -79,11 +79,10 @@ def symbol(ch):
 
 def pinned_books(folder):
     """Refuses (SystemExit) a book folder that is not exactly the pinned books (fetch_data.BOOKS):
-    a book missing, changed or not pinned would change the model without a word."""
-    import fetch_data
-    wrong = fetch_data.check_books(folder)
-    if wrong:
-        raise SystemExit("\n".join(wrong.values()) + "\nnot the pinned books: run fetch_data.py first")
+    a book missing, changed or not pinned would change the model without a word. The training
+    sources and test sets refuse it the same way (data.pinned_books)."""
+    import data as D
+    D.pinned_books(folder)
 
 
 def lm_books(data):

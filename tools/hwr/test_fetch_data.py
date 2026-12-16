@@ -111,6 +111,29 @@ class PinnedBooks(unittest.TestCase):
         self.assertEqual(list(wrong), ["pg1.txt"])
         self.assertIn("missing", wrong["pg1.txt"])
 
+    def test_training_and_test_sets_refuse_a_book_that_is_not_its_pin(self):
+        # data.py reads DATA/text for the training sources and the test sets, after a fetch too:
+        # a book swapped for another edition, or one dropped in, stops it before a font is read.
+        import data as D
+        os.makedirs(self.folder)
+        for num, body in self.bodies.items():
+            with open(os.path.join(self.folder, "pg%d.txt" % num), "wb") as f:
+                f.write(body)
+        D.pinned_books(self.folder)                         # every book its pin: no word
+        data = os.path.dirname(self.folder)
+        with open(os.path.join(self.folder, "pg9.txt"), "wb") as f:
+            f.write(self.bodies[1])
+        with self.assertRaises(SystemExit) as e:
+            D.load(data, False, False)
+        self.assertIn("pg9.txt is not a pinned book", str(e.exception.code))
+        os.remove(os.path.join(self.folder, "pg9.txt"))
+        with open(os.path.join(self.folder, "pg2.txt"), "wb") as f:
+            f.write(self.bodies[1])
+        for call in (lambda: D.load(data, False, True), lambda: D.pinned_books(self.folder)):
+            with self.assertRaises(SystemExit) as e:
+                call()
+            self.assertIn("pg2.txt is not the pinned book", str(e.exception.code))
+
 
 class BookText(unittest.TestCase):
     def test_book_text_is_what_text_py_reads(self):
