@@ -86,7 +86,14 @@ struct ViewFmt {
     links: Vec<(usize, usize)>,
     collapsible: bool,
     reveal: bool,
+    /// left out (a folded subtree's, or outside the narrowing): no visual line
+    hidden: bool,
+    /// a folded subtree's heading: what follows it is left out, and its last line ends in FOLD_DOTS
+    dots: bool,
 }
+
+/// What a folded heading's last line ends with (Emacs's org-ellipsis by default).
+pub const FOLD_DOTS: &str = "...";
 
 /// The size of a paragraph's text: the body text's times its scale.
 fn px_of(scale: f32) -> f32 {
@@ -276,6 +283,9 @@ struct ViewShaper {
     top: Carry,
     /// Grimacs's look: the body's scale, headings subtler (TextDoc.look); None for a text note's
     look: Option<f32>,
+    /// the paragraphs left out, and the narrowing (TextBuf::hidden, TextBuf::narrow)
+    hidden: Vec<(usize, usize)>,
+    narrow: Option<(usize, usize)>,
 }
 
 impl ViewShaper {
@@ -284,7 +294,7 @@ impl ViewShaper {
     fn shape(&self, para: &str, start: Option<usize>, prev: Option<&ViewFmt>) -> ViewFmt {
         if self.dialect == Dialect::Fixed {
             let spans = vec![Span { start: 0, end: para.len(), code: true, ..Default::default() }];
-            return ViewFmt { block: Block::Code, level: 0, scale: self.look.unwrap_or(1.0), spans, hang: 0, task: None, carry: Carry::None, links: Vec::new(), collapsible: false, reveal: false };
+            return ViewFmt { block: Block::Code, level: 0, scale: self.look.unwrap_or(1.0), spans, hang: 0, task: None, carry: Carry::None, links: Vec::new(), collapsible: false, reveal: false, hidden: false, dots: false };
         }
         let org = self.dialect == Dialect::Org;
         let carried = match prev {
@@ -351,7 +361,18 @@ impl ViewShaper {
             links: links.iter().map(|l| (l.start, l.end)).collect(),
             collapsible,
             reveal,
+            hidden: false,
+            dots: false,
         }
+    }
+
+    /// Whether the paragraph start..end (its line break, or the text's end) is left out, and whether it is a folded
+    /// heading (what follows it is left out by a fold).
+    fn shown(&self, start: usize, end: usize) -> (bool, bool) {
+        let narrowed_out = self.narrow.is_some_and(|(a, b)| end < a || start > b);
+        let folded = self.hidden.iter().any(|&(a, b)| a <= start && end <= b);
+        let dots = !narrowed_out && !folded && self.hidden.iter().any(|&(a, _)| a == end + 1);
+        (narrowed_out || folded, dots)
     }
 }
 
@@ -361,7 +382,14 @@ impl Shaper for ViewShaper {
         self.shape(para, None, prev)
     }
     fn format_at(&self, para: &str, start: usize, prev: Option<&ViewFmt>) -> ViewFmt {
-        self.shape(para, Some(start), prev)
+        let mut f = self.shape(para, Some(start), prev);
+        if !self.hidden.is_empty() || self.narrow.is_some() {
+            (f.hidden, f.dots) = self.shown(start, start + para.len());
+        }
+        f
+    }
+    fn hidden(&self, f: &ViewFmt) -> bool {
+        f.hidden
     }
     fn same_after(&self, a: &ViewFmt, b: &ViewFmt) -> bool {
         a.carry == b.carry
@@ -397,6 +425,8 @@ fn shaper_of(d: &TextDoc) -> ViewShaper {
         pretty: d.pretty && d.dialect != Dialect::Fixed,
         top: front_top(d.buf.text(), d.dialect),
         look: d.look,
+        hidden: d.buf.hidden().to_vec(),
+        narrow: d.buf.narrow(),
     }
 }
 
@@ -437,10 +467,11 @@ fn relayout(d: &mut TextDoc) {
             d.buf.damage_range(0, e);
         }
     }
-    // (org-pretty turned on or off, or Grimacs's look changed: every paragraph read again)
-    if d.view.pretty != sh.pretty || d.view.look != sh.look {
+    // (org-pretty turned on or off, Grimacs's look changed, or a fold or the narrowing: every paragraph read again)
+    if d.view.pretty != sh.pretty || d.view.look != sh.look || d.view.shown_gen != d.buf.shown_gen {
         d.view.pretty = sh.pretty;
         d.view.look = sh.look;
+        d.view.shown_gen = d.buf.shown_gen;
         let n = d.buf.len();
         d.buf.damage_range(0, n);
     }
@@ -495,6 +526,8 @@ pub struct TextView {
     pretty: bool,
     /// the look the layout was made with (TextDoc.look)
     look: Option<f32>,
+    /// the TextBuf::shown_gen the layout was made with (a fold or the narrowing changed: all of it again)
+    shown_gen: u64,
 }
 
 /// One document on screen. `crlf`: the file's line endings were all \r\n; textdoc_bytes writes them back. `pretty`:
@@ -689,7 +722,13 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
                 links.push((Rect::new(body.x + x0, body.y + l.y - y0, x1 - x0, l.h), p.start + a));
             }
         }
-        let row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel };
+        let mut row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel };
+        // (a folded heading's last line: the dots after its text, gray)
+        if p.fmt.dots && l.last {
+            let n = row.text.len();
+            row.text.push_str(FOLD_DOTS);
+            row.spans.push(Span { start: n, end: n + FOLD_DOTS.len(), marker: true, ..Default::default() });
+        }
         want.push((row, l));
     }
     s.boxes = boxes;
@@ -714,7 +753,7 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
             continue;
         }
         let r = row_rect(body, l, y0);
-        draw_row(c, r, row, &text[l.start..l.end]);
+        draw_row(c, r, row, &row.text);
         dirty.push((r.y, r.y + r.h));
     }
     // (rows drawn before below the last now: cleared)
@@ -983,6 +1022,9 @@ pub fn textview_line_seen(d: &TextDoc, n: usize) -> String {
             }),
             _ => {}
         }
+    }
+    if p.fmt.dots && i + 1 == p.lines() {
+        out.push_str(FOLD_DOTS);
     }
     out
 }
@@ -1671,7 +1713,7 @@ mod tests {
     #[test]
     fn a_long_paragraph_lays_out_in_bounded_time() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None, look: None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None, look: None, hidden: Vec::new(), narrow: None };
         let n = TEXT_MAX - 64;
         let bold = "**bo** ".repeat(n / 7);
         let word = "a".repeat(n);
@@ -1759,7 +1801,7 @@ mod tests {
     #[test]
     fn a_fence_typed_and_taken_away_lays_out_as_a_fresh_layout() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None, look: None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None, look: None, hidden: Vec::new(), narrow: None };
         let mut b = TextBuf::new("# Head\n- item\n**bold** `x`\n* * *\nend");
         let mut l = TextLayout::default();
         l.sync(&mut b, &sh, 1200, 1);

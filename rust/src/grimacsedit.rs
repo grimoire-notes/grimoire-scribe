@@ -120,7 +120,7 @@ fn here(a: &mut App) -> (String, usize) {
 
 /// The text from `from` to `to` replaced by `with`, the caret put at `caret`: one undo step. False when the buffer may
 /// not be edited (may_edit says why).
-fn replace(a: &mut App, from: usize, to: usize, with: &str, caret: usize) -> bool {
+pub(crate) fn replace(a: &mut App, from: usize, to: usize, with: &str, caret: usize) -> bool {
     if !g::may_edit(a) {
         return false;
     }
@@ -244,7 +244,9 @@ pub(crate) fn answer(a: &mut App, q: EditAsk, text: &str) {
 fn replace_ask(a: &mut App, query: bool) {
     let (s0, s1) = cur(a).doc.buf.selection();
     let n = cur(a).doc.buf.len();
-    es(a).range = if s0 < s1 { (s0, s1) } else { (s1, n) };
+    // (narrowed: inside the narrowing only)
+    let (lo, hi) = cur(a).doc.buf.narrow().unwrap_or((0, n));
+    es(a).range = if s0 < s1 { (s0.max(lo), s1.min(hi)) } else { (s1.max(lo), hi) };
     let p = match (es(a).last.clone(), query) {
         // TRANSLATORS: Grimacs's query-replace prompt with the last replacement as its default (Emacs's words): %s
         // what was replaced, %s with what. About 1200 px at 44 px.
@@ -627,11 +629,18 @@ fn occur_ask(a: &mut App) {
 
 /// *Occur*'s text for `what` in `text` (named `name`): its first line says how many, then each matching line with its
 /// number. None when no line matches.
-pub(crate) fn occur_text(text: &str, what: &str, name: &str) -> Option<String> {
+pub(crate) fn occur_text(text: &str, what: &str, name: &str, within: Option<(usize, usize)>) -> Option<String> {
     let fold = !what.chars().any(char::is_uppercase);
     let mut rows = String::new();
     let mut n = 0;
+    let mut at = 0;
     for (i, line) in text.split('\n').enumerate() {
+        let start = at;
+        at += line.len() + 1;
+        // (narrowed: the lines inside the narrowing only)
+        if within.is_some_and(|(x, y)| start < x || start > y) {
+            continue;
+        }
         if find(line, what, 0, line.len(), fold).is_some() {
             n += 1;
             rows.push_str(&format!("{:>7}:{line}\n", i + 1));
@@ -652,7 +661,8 @@ fn occur(a: &mut App, what: &str) {
     }
     let (text, _) = here(a);
     let name = cur(a).name.clone();
-    match occur_text(&text, what, &name) {
+    let within = cur(a).doc.buf.narrow();
+    match occur_text(&text, what, &name, within) {
         Some(t) => {
             es(a).occur_src = name;
             crate::grimacscmd::special(a, Kind::Occur, "*Occur*", &t, Dialect::Fixed);
@@ -1026,9 +1036,11 @@ mod tests {
 
     #[test]
     fn occur_lists_matching_lines_with_their_numbers() {
-        let t = occur_text("alpha\nbeta\nAlphabet\n", "alpha", "n.org").unwrap();
+        let t = occur_text("alpha\nbeta\nAlphabet\n", "alpha", "n.org", None).unwrap();
         assert_eq!(t, "2 matches for “alpha” in buffer: n.org\n      1:alpha\n      3:Alphabet\n");
-        assert_eq!(occur_text("a\n", "zz", "n.org"), None);
+        assert_eq!(occur_text("a\n", "zz", "n.org", None), None);
+        let t = occur_text("alpha\nbeta\nAlphabet\n", "alpha", "n.org", Some((6, 19))).unwrap();
+        assert_eq!(t, "1 match for “alpha” in buffer: n.org\n      3:Alphabet\n", "narrowed: its lines only");
     }
 
     #[test]
