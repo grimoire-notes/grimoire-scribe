@@ -16,7 +16,9 @@ A source is an object with `sample(rng, limit)`: one unit as (strokes, text, wor
 asked again. strokes are (n, 2) arrays of x, y in page pixels, y down, in writing order; text is in
 text.ALPHABET with at most `limit` characters when the source can choose its length (a real line
 cannot, and may be longer); words is each stroke's word number, or None when the source does not
-know it.
+know it. A source may also have `shortest`, the fewest characters of any unit it gives (1 when it
+has none: it writes text of any length), and `max_t`, the most points a unit of it may have once
+features.py has read it (MAX_T when it has none).
 
 The UNIPEN hook. unipen.py provides either
 
@@ -181,13 +183,28 @@ def donated_validation(data, writers=DONATED_WRITERS):
 
 
 class Donated:
-    """The rows of donated sheets that are not held out, by writers who are not test writers. A real
-    line cannot be cut, so a row longer than the limit is passed over."""
+    """The rows of donated sheets that are not held out, by writers who are not test writers.
+
+    A real line cannot be cut: a row longer than the limit is passed over, and `shortest` is the
+    fewest characters of any row, so a stream of this source alone cannot give --warm's first, short
+    units (Stream refuses it). Nor is a row held to MAX_T, as the other sources' units are: a
+    sheet's line is at most 32 characters (prompts.MAX_CHARS), a joined hand can take more than
+    MAX_T points to write one, and a source of about 100 rows cannot spare its longest ones. Its own
+    bound, max_t, is twice MAX_T; a row over it is left out here, and `too_long` counts those.
+    `points` is each row's length in points, without bending."""
+
+    max_t = 2 * MAX_T
 
     def __init__(self, data, writers=DONATED_WRITERS):
-        self.units = [u[:2] for w in _writers(writers) for u in donated_units(data, w, "train")]
+        rows = [u[:2] for w in _writers(writers) for u in donated_units(data, w, "train")]
+        points = [len(features.features(strokes)) for strokes, _ in rows]
+        self.units = [u for u, n in zip(rows, points) if n <= self.max_t]
+        self.points = [n for n in points if n <= self.max_t]
+        self.too_long = len(rows) - len(self.units)
         if not self.units:
-            raise SystemExit("no donated rows to train on (%s)" % ", ".join(writers))
+            raise SystemExit("no donated rows to train on (%s)%s" % (
+                ", ".join(writers), ": %d over %d points" % (self.too_long, self.max_t) if self.too_long else ""))
+        self.shortest = min(len(t) for _, t in self.units)
 
     def sample(self, rng, limit):
         strokes, t = self.units[rng.integers(0, len(self.units))]
@@ -286,6 +303,14 @@ def collate(items):
             torch.tensor([v for row in ids for v in row]), torch.tensor([len(row) for row in ids]))
 
 
+def limit_at(step, warm):
+    """The most characters a training unit may have at a step: 6 at step 0, growing to
+    text.MAX_CHARS over the first `warm` steps (train.py --warm), and text.MAX_CHARS without it."""
+    if step < warm:
+        return 6 + int((text.MAX_CHARS - 6) * step / warm)
+    return text.MAX_CHARS
+
+
 class Stream(torch.utils.data.IterableDataset):
     """An endless stream of training batches. Each worker writes its own units from its own seed; a
     worker makes a pool of units, sorts it by length and cuts it into batches, so a batch pads little.
@@ -313,7 +338,7 @@ class Stream(torch.utils.data.IterableDataset):
             if name in self.aug_sources and rng.random() < self.aug_p:
                 strokes = augment.apply(strokes, rng, words, **self.aug)
             x = features.features(strokes)
-            if 0 < len(x) <= MAX_T and t and all(c in text.INDEX for c in t):
+            if 0 < len(x) <= getattr(sources[name], "max_t", MAX_T) and t and all(c in text.INDEX for c in t):
                 return x, t
 
     def __iter__(self):
@@ -321,15 +346,19 @@ class Stream(torch.utils.data.IterableDataset):
         rng = np.random.default_rng([self.seed, info.id if info else 0, self.start])
         names = sorted(self.mix)
         sources = {k: source(k, self.data, self.unipen_cats, self.joined, self.donated) for k in names}
+        shortest = min(getattr(sources[k], "shortest", 1) for k in names)
         cum = np.cumsum([self.mix[k] for k in names])
         made, workers = 0, info.num_workers if info else 1
         while True:
             # Short units first: CTC finds its alignments on single words long before it does on
             # lines. The longest unit grows from 6 characters to the full length over `warm` steps.
+            # A mix whose every source has only longer units would wait for one forever.
             step = self.start + made * workers
-            limit = text.MAX_CHARS
-            if step < self.warm:
-                limit = 6 + int((text.MAX_CHARS - 6) * step / self.warm)
+            limit = limit_at(step, self.warm)
+            if limit < shortest:
+                raise ValueError("step %d: --warm allows units of up to %d characters, and the mix (%s) has none "
+                                 "shorter than %d: a real line cannot be cut. Leave out --warm, or mix in fonts or uji."
+                                 % (step, limit, ", ".join(names), shortest))
             made += self.pool
             items = [self.unit(sources, names, cum, rng, limit) for _ in range(self.batch * self.pool)]
             items.sort(key=lambda it: len(it[0]))

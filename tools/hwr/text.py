@@ -42,8 +42,9 @@ def clean(text):
 
 def read_book(path):
     """A book's own text: what lies between the publisher's start and end markers, if it has them,
-    less any line of the handwriting sheets (prompts.py, every set) it holds. Every text the
-    training sources, the language model and the word lists read comes through here."""
+    less any line of the handwriting sheets (prompts.py, every set) it holds. Every book's text the
+    training sources, the language model and model.bin's word list read comes through here (en.lm's
+    word list is SCOWL alone, read by lm.scowl_words)."""
     text = open(path, encoding="utf-8", errors="replace").read()
     a, b = _START.search(text), _END.search(text)
     if a and b:

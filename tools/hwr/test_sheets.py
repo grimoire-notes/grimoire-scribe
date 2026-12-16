@@ -1,17 +1,19 @@
 """Tests of the handwriting sheets and what reads them (issue #404): prompts.py's two sets, collect.py,
-the donated source (data.py) and the guard that keeps the sheets' lines out of every language model,
-word list and training text.
+the donated source (data.py, and train.py's check of it) and the guard that keeps the sheets' lines
+out of every language model, word list and training text.
 
     cd tools/hwr && $PY -m unittest -v test_sheets
     HWR_DATA=DATA $PY -m unittest -v test_sheets       and the checks on the private data
 
-No test trains or reads a model. Without HWR_DATA every test runs on files it makes in a temporary
-folder; with it, the books, the first sheets' notebook and DATA/real/w01.jsonl are read, and
-nothing in DATA is written.
+No test trains, builds or reads a model (the one that calls train.py's main stubs the network out,
+in case its check lets the run through). Without HWR_DATA every test runs on files it makes in a
+temporary folder; with it, the books, the first sheets' notebook and DATA/real/w01.jsonl are read,
+and nothing in DATA is written.
 """
 
 import difflib
 import hashlib
+import io
 import json
 import os
 import re
@@ -102,9 +104,10 @@ def row_ink(row, wiggle=1.0):
     return [(float(x), float(yc + 22.0 * wiggle * np.sin(x / 14.0))) for x in xs]
 
 
-def write_notebook(folder, set_no, empty=(), erased=()):
+def write_notebook(folder, set_no, empty=(), erased=(), waves=None):
     """A notebook made from a set's PDF, every row written but the (sheet, row) pairs in `empty`; an
-    erase stroke across those in `erased`. Returns the folder."""
+    erase stroke across those in `erased`. A row is one wave across the page (about 200 points), or
+    as many as `waves` {(sheet, row): n} gives it. Returns the folder."""
     os.makedirs(folder)
     sheets = len(prompts.rows(set_no)) // prompts.ROWS
     with open(os.path.join(folder, "notebook.ini"), "w") as f:
@@ -114,7 +117,8 @@ def write_notebook(folder, set_no, empty=(), erased=()):
     with open(os.path.join(folder, "source.ini"), "w") as f:
         f.write("kind=paged\nfile=sha256:%s:%d:%s\n" % (hashlib.sha256(blob).hexdigest(), len(blob), "0" * 32))
     for s in range(sheets):
-        strokes = [stroke_record(2, row_ink(r, 1.0 + 0.05 * s)) for r in range(prompts.ROWS) if (s, r) not in empty]
+        strokes = [stroke_record(2, row_ink(r, 1.0 + 0.05 * s)) for r in range(prompts.ROWS) if (s, r) not in empty
+                   for _ in range((waves or {}).get((s, r), 1))]
         strokes += [stroke_record(3, row_ink(r, 0.3)) for r in range(prompts.ROWS) if (s, r) in erased]
         page = b"QPG1" + struct.pack("<HHII", 1, 0, PAGE_W_PX, PAGE_H_PX) + struct.pack("<I", len(strokes))
         with open(os.path.join(folder, "p%d.qpg" % (s + 1)), "wb") as f:
@@ -130,6 +134,16 @@ def read_jsonl(path):
 def read_bytes(path):
     with open(path, "rb") as f:
         return f.read()
+
+
+def batch_texts(batch):
+    """The texts of a batch Stream gives, in its order."""
+    _, _, y, yn = batch
+    ids, texts, at = y.tolist(), [], 0
+    for k in yn.tolist():
+        texts.append(text.decode(ids[at:at + k]))
+        at += k
+    return texts
 
 
 def collect(notebook, writer, out, set_no=None):
@@ -186,6 +200,17 @@ class Sets(unittest.TestCase):
     def test_set2_kinds(self):
         counts = {kind: len(lines) for kind, lines in prompts.SETS[2]}
         self.assertEqual(counts, {"sentence": 30, "words": 30, "numbers": 30, "chars": 30})
+
+    def test_joined_writing_in_each_set(self):
+        # README.md, "Real handwriting": set 2 trades joined writing for characters and numbers. Its
+        # sentence and word rows hold fewer characters and gaps between words than set 1's, and
+        # more of the letters read worst (e, l, t, i, c).
+        def joined(s):
+            got = [t for _, _, kind, t in prompts.rows(s) if kind in ("sentence", "words")]
+            return (sum(map(len, got)), sum(t.count(" ") for t in got),
+                    tuple(sum(t.count(c) for t in got) for c in "eltic"))
+        self.assertEqual(joined(1), (2266, 329, (234, 72, 133, 96, 43)))
+        self.assertEqual(joined(2), (1607, 224, (246, 141, 173, 111, 89)))
 
     def test_headers_name_the_set(self):
         self.assertEqual(prompts.header(0, 12, 1), "Handwriting sheet 1 of 12. Write each line once, on the rule "
@@ -419,14 +444,81 @@ class Donated(unittest.TestCase):
         self.assertFalse(seen & held)
         self.assertGreater(len(seen), 80)
         stream = D.Stream(self.data, 8, 1, {"donated": 1.0}, pool=1)
-        x, n, y, yn = next(iter(stream))
-        ids = y.tolist()
-        texts, at = [], 0
-        for k in yn.tolist():
-            texts.append(text.decode(ids[at:at + k]))
-            at += k
+        texts = batch_texts(next(iter(stream)))
         self.assertEqual(len(texts), 8)
         self.assertTrue(all(t in {t for _, _, _, t in prompts.rows(2)} and t not in held for t in texts), texts)
+
+    def test_limit_at(self):
+        self.assertEqual([D.limit_at(s, 1000) for s in (0, 500, 999, 1000, 5000)], [6, 27, 47, 48, 48])
+        self.assertEqual(D.limit_at(0, 0), text.MAX_CHARS)
+
+    def test_warm_with_donated_alone_is_refused_not_waited_on(self):
+        # A row cannot be cut, and none of set 2 is as short as the 6 characters --warm starts at:
+        # the stream would ask the source for a unit forever.
+        self.collected()
+        self.assertEqual(D.Donated(self.data).shortest,
+                         min(len(t) for sh, r, _, t in prompts.rows(2) if not D.held_out(sh, r)))
+        asked = []
+        sample = D.Donated.sample
+
+        def counted(src, rng, limit):
+            asked.append(limit)
+            if len(asked) > 10000:
+                raise AssertionError("still asking for a unit of %d characters" % limit)
+            return sample(src, rng, limit)
+
+        with mock.patch.object(D.Donated, "sample", counted):
+            with self.assertRaises(ValueError) as e:
+                next(iter(D.Stream(self.data, 8, 1, {"donated": 1.0}, pool=1, warm=1000)))
+            self.assertIn("none shorter than 15", str(e.exception))
+            self.assertEqual(asked, [])
+            # Where the limit has passed the shortest row (a resumed run), the stream runs, in the limit.
+            texts = batch_texts(next(iter(D.Stream(self.data, 8, 1, {"donated": 1.0}, pool=1, warm=1000,
+                                                   start=500))))
+        self.assertEqual(len(texts), 8)
+        self.assertTrue(all(len(t) <= D.limit_at(500, 1000) for t in texts), texts)
+
+    def test_train_refuses_warm_with_donated_alone(self):
+        # Before anything is made: no run folder, no network (the stub stops main if it gets that far).
+        import train
+        self.collected()
+        argv = ["train.py", "--data", self.data, "--run", "r", "--device", "cpu", "--mix", "donated=1", "--warm", "100"]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(train.M, "Recognizer", side_effect=AssertionError("got as far as the network")):
+            with self.assertRaises(SystemExit) as e:
+                train.main()
+        self.assertIn("--warm starts at units of 6 characters", str(e.exception))
+        self.assertIn("the shortest is 15", str(e.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "runs")))
+        # Without --warm, with a source that writes text of any length, or resumed, the check passes.
+        for args in (["--mix", "donated=1"], ["--mix", "donated=1,fonts=1", "--warm", "100"],
+                     ["--mix", "donated=1", "--warm", "100", "--resume"]):
+            a = train.options().parse_args(["--data", self.data, "--run", "r"] + args)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                src = train.check_donated(a, D.parse_mix(a.mix))
+            self.assertEqual(len(src.units), 100)
+            self.assertRegex(out.getvalue(), r"^donated: 100 rows of w02 to train on, \d+ to \d+ points\n$")
+
+    def test_a_row_of_more_points_than_max_t_is_trained_on(self):
+        # A sheet's line is at most 32 characters, which a joined hand can write in more points than
+        # MAX_T. Such a row is trained on; only a row over the source's own bound is left out.
+        written = {(0, 0), (0, 1), (0, 2)}
+        self.collected(empty={(s, r) for s in range(12) for r in range(10)} - written, waves={(0, 1): 6, (0, 2): 12})
+        rows = prompts.rows(2)
+        src = D.Donated(self.data)
+        points = dict(zip([t for _, t in src.units], src.points))
+        self.assertEqual(sorted(points), sorted([rows[0][3], rows[1][3]]))
+        self.assertLess(points[rows[0][3]], D.MAX_T)
+        self.assertGreater(points[rows[1][3]], D.MAX_T)
+        self.assertLessEqual(points[rows[1][3]], D.Donated.max_t)
+        self.assertEqual(src.too_long, 1)                           # (0, 2): 12 waves
+        texts = batch_texts(next(iter(D.Stream(self.data, 32, 1, {"donated": 1.0}, pool=1))))
+        self.assertEqual(sorted(set(texts)), sorted([rows[0][3], rows[1][3]]))
+        # A row over the bound alone is no row to train on.
+        self.collected("w03", empty={(s, r) for s in range(12) for r in range(10)} - {(0, 2)}, waves={(0, 2): 12})
+        with self.assertRaises(SystemExit) as e:
+            D.Donated(self.data, ("w03",))
+        self.assertIn("(w03): 1 over 2400 points", str(e.exception))
 
 
 @unittest.skipUnless(DATA, "HWR_DATA is not set")

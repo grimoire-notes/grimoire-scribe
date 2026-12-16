@@ -120,6 +120,22 @@ def donated_writers(a):
     return tuple(w for w in a.donated.split(",") if w) or D.DONATED_WRITERS
 
 
+def check_donated(a, mix):
+    """The donated source as the workers will make it, before the run's folder is: a test writer, a
+    missing file, no row to train on, or --warm with donated alone in the mix stops the run (no row
+    is as short as the 6 characters --warm starts at, and a row cannot be cut; a resumed run is
+    checked by the stream). Prints the rows trained on."""
+    src = D.Donated(a.data, donated_writers(a))
+    first = D.limit_at(0, a.warm)
+    if len(mix) == 1 and not a.resume and first < src.shortest:
+        raise SystemExit("--warm starts at units of %d characters, and the donated rows cannot be cut: the "
+                         "shortest is %d. Leave out --warm, or mix in fonts or uji." % (first, src.shortest))
+    print("donated: %d rows of %s to train on, %d to %d points%s" % (
+        len(src.units), ", ".join(donated_writers(a)), min(src.points), max(src.points),
+        "; %d left out, over %d points" % (src.too_long, src.max_t) if src.too_long else ""), flush=True)
+    return src
+
+
 def options():
     ap = argparse.ArgumentParser(description="Train the handwriting recognizer. README.md, Training.")
     ap.add_argument("--data", required=True)
@@ -207,7 +223,7 @@ def main():
     if "unipen" in mix:
         D._unipen(a.data, cats or None)     # here, not first in a worker: no units built stops the run
     if "donated" in mix:
-        D.Donated(a.data, donated_writers(a))   # and a test writer or a missing file
+        check_donated(a, mix)
     if a.device == "auto":
         a.device = "mps" if torch.backends.mps.is_available() else "cpu"
     device = torch.device(a.device)

@@ -148,13 +148,15 @@ CHARS = (_triples("abcdefghijklmnopqrstuvwxyz") + _triples("ABCDEFGHIJKLMNOPQRST
          + _triples("0123456789") + _triples(".,;:!?'\"-()/&@#$%+=*")
          + ["th he in er an re on at", "ing tion ough ight ould"])
 
-# Set 2: 3 sheets of each kind. Aimed at what reads worst in a joined hand: a looped e beside i and
-# c, l beside t, the gaps between words, characters written apart, and numbers. The sentences are
-# short and start with a capital; the word rows set the confusable joins side by side; the
-# number rows hold dates, times, prices, phone-like numbers, decimals and a few lines of common
-# marks; the character rows set the confusable shapes apart (e i c, l t I 1, a o u, n m h, r v,
-# 0 O, 5 S, 2 Z, a capital beside its small letter), every letter of both cases and every digit at
-# least 3 times.
+# Set 2: 3 sheets of each kind, where set 1 has 6 of sentences and 2 of each other kind: more
+# characters written apart and numbers, so less joined writing and fewer gaps between words in all
+# (README.md, "Real handwriting", has the counts; test_sheets.py pins them). Aimed at what reads
+# worst in a joined hand: a looped e beside i and c, l beside t, the gaps between words (short
+# words), characters written apart, and numbers. The sentences are short and start with a capital;
+# the word rows set the confusable joins side by side; the number rows hold dates, times, prices,
+# phone-like numbers, decimals and a few lines of common marks; the character rows set the
+# confusable shapes apart (e i c, l t I 1, a o u, n m h, r v, 0 O, 5 S, 2 Z, a capital beside its
+# small letter), every letter of both cases and every digit at least 3 times.
 SENTENCES_2 = """Let the kettle cool a little.
 Tell Neil the ceiling leaks.
 Slice the celery thin.

@@ -350,7 +350,12 @@ each stroke's word number when it knows it.
 - `donated`: the rows of donated sheets (`collect.py`'s `DATA/real/WRITER.jsonl`) of the writers
   `--donated` names (w02 by default), but the held-out slice ("Real handwriting"), which is
   `donated_val`. A test writer (w01, `data.TEST_WRITERS`), a row of set 1 and a row whose text is
-  not its set's row in `prompts.py` are refused. A row longer than the current limit is passed over.
+  not its set's row in `prompts.py` are refused. A row longer than the current limit is passed over,
+  and as no row of set 2 is shorter than 15 characters, `--warm` with `donated` alone in the mix is
+  refused (the stream would wait for a unit of 6 characters forever). The other sources' units are
+  held to 1,200 points (`data.MAX_T`); a donated row is not, as a joined hand can take more to write
+  a line of the sheets (at most 32 characters) and the source is too small to spare its longest
+  rows. Its own bound is 2,400 points: a row over it is left out, and `train.py` prints how many.
 
 The shares in `--mix` are scaled to add up to 1: `--mix fonts=0.4,uji=0.2,unipen=0.4`. The flags
 `--real R` and `--unipen U` give the same as `--mix fonts=1-R-U,uji=R,unipen=U`, and `--select
@@ -628,13 +633,14 @@ own.
 
 **The sheets' lines** are kept out of every text a model learns from, not only by the choice of
 sources: `text.read_book`, through which every book's text reaches the training sources, the
-language model and the word lists (`model.bin`'s and `en.lm`'s), takes out each line of either set
-it finds (`prompts.cut_lines`: lines of 3 words or more, compared in lowercase with marks and
-spaces aside), and `lm.lm_units` leaves out a unit that holds one (`prompts.drop_units`). Their
-words stay in the word lists when SCOWL or the books hold them, as any English word does. Neither
-takes anything out of the 21 books or the 400,000 generated units, so `en.lm` and the training
-text are what they were; `test_sheets.py` checks both, and that a set-2 line put into a book
-reaches neither the language model, the corpus, the word list nor the sampler.
+language model's text and `model.bin`'s word list (`en.lm`'s word list is SCOWL alone), takes out
+each line of either set it finds (`prompts.cut_lines`: lines of 3 words or more, compared in
+lowercase with marks and spaces aside), and `lm.lm_units` leaves out a unit that holds one
+(`prompts.drop_units`). Their words stay in the word lists when SCOWL or the books hold them, as
+any English word does. Neither takes anything out of the 21 books or the 400,000 generated units,
+so `en.lm` and the training text are what they were; `test_sheets.py` checks both, and that a
+set-2 line put into a book reaches none of the language model's text, the corpus, `model.bin`'s
+word list and the sampler.
 
 **Tuning.** The validation sets (`evaluate.py --val`): 1,000 units each of the validation books'
 text in the held-out fonts and in the characters of UJI's 40 training writers. Both networks had
@@ -959,10 +965,13 @@ Every page's header names the set. No line is one of set 1's or close to one (`t
 says what close is), none comes from a book, and all are CC0. The lines lean on what the first
 runs read worst in w01's sheets: e beside i, c and l (niece, ceiling, kettle, little), l against
 t, I and 1, short words whose spaces are easy to lose, joined letters (ell, ett, ice), numbers with
-their marks (dates, times, prices, fractions, codes), and characters written apart. The rows of
-characters are printed in Courier, where l, I and 1 differ (in Helvetica l and I are one glyph);
-the PDF import (hayro) draws Courier with the fixed-pitch face it carries, as it draws Helvetica
-with its sans face.
+their marks (dates, times, prices, fractions, codes), and characters written apart. Against set 1's
+6, 2, 2 and 2 sheets of each kind this trades joined writing for characters and numbers: set 2's
+sentence and word rows hold 1,607 characters and 224 spaces between words, set 1's 2,266 and 329.
+Those rows still hold more of e, l, t, i and c (246, 141, 173, 111 and 89, against 234, 72, 133, 96
+and 43). The rows of characters are printed in Courier, where l, I and 1 differ (in Helvetica l and
+I are one glyph); the PDF import (hayro) draws Courier with the fixed-pitch face it carries, as it
+draws Helvetica with its sans face.
 
 ```sh
 $PY collect.py --notebook DATA/donated/<id> --set 2 --writer w02 --out DATA/real/w02.jsonl
