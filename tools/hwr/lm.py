@@ -10,8 +10,9 @@ reading; `LM` below is that description as code, in plain array arithmetic, for 
 Sources, and only these (README.md records their licenses):
 - the running text of the training books in DATA/text: never the held-out books (data.HELD_BOOKS),
   never the validation books (VAL_BOOKS, kept out so the reading's weights are tuned on text this
-  language model has not seen; the network has, evaluate.py says how), never the handwriting
-  sheets' lines (prompts.py) nor any test set's labels;
+  language model has not seen; the network has, evaluate.py says how), never a line of the
+  handwriting sheets, of either set (prompts.py: text.read_book takes them out of a book, and
+  lm_units leaves out a unit that holds one), nor any test set's labels;
 - --generated N units of text.py's sampler over those same books (numbers, dates, list marks, the
   shapes of a notebook line), 400,000 by default, about a third of the text;
 - the word list: SCOWL 2020.12.07 (DATA/words, fetch_data.py), sizes up to --words, the English,
@@ -27,9 +28,11 @@ import argparse
 import math
 import os
 import struct
+import sys
 
 import numpy as np
 
+import prompts
 import text
 
 MAGIC = b"GRMHLM\x00\x01"
@@ -74,7 +77,8 @@ def units_of(s, rng, most=8):
 
 def lm_units(data, generated=0, seed=7):
     """The training text: (book names, units). Each book's running text is cut into units; with
-    `generated`, that many units of text.py's sampler over the same books are added."""
+    `generated`, that many units of text.py's sampler over the same books are added. A unit that
+    holds a line of the handwriting sheets (prompts.py, every set) is left out."""
     folder = os.path.join(data, "text")
     names = lm_books(data)
     rng = np.random.default_rng(seed)
@@ -84,6 +88,9 @@ def lm_units(data, generated=0, seed=7):
     if generated:
         corpus = text.Corpus([os.path.join(folder, f) for f in names])
         units += [text.sample(corpus, rng) for _ in range(generated)]
+    units, dropped = prompts.drop_units(units)
+    if dropped:
+        print("%d unit(s) holding a line of the handwriting sheets left out" % dropped, file=sys.stderr)
     return names, units
 
 

@@ -1,0 +1,560 @@
+"""Tests of the handwriting sheets and what reads them (issue #404): prompts.py's two sets, collect.py,
+the donated source (data.py, and train.py's check of it) and the guard that keeps the sheets' lines
+out of every language model, word list and training text.
+
+    cd tools/hwr && $PY -m unittest -v test_sheets
+    HWR_DATA=DATA $PY -m unittest -v test_sheets       and the checks on the private data
+
+No test trains, builds or reads a model (the one that calls train.py's main stubs the network out,
+in case its check lets the run through). Without HWR_DATA every test runs on files it makes in a
+temporary folder; with it, the books, the first sheets' notebook and DATA/real/w01.jsonl are read,
+and nothing in DATA is written.
+"""
+
+import difflib
+import hashlib
+import io
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+import data as D
+import decode
+import lm
+import prompts
+import text
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.environ.get("HWR_DATA")
+
+# Set 1 as w01 wrote it. Its rows, as "sheet<TAB>row<TAB>kind<TAB>text" lines, and its PDF, the file
+# w01's notebook records (source.ini). Neither may ever change.
+SET1_ROWS = "3fa64c3fd0e3cc9fb0cfc2626b534ebde1fa71415266726dff7946b52b5f37a3"
+SET1_PDF = "b3a2c1a6ddeaf466c265712d0c1b75e650aafd42e002d2bd98968097b8d9cdb0"
+# Set 2, pinned when its PDF went to a device to be written on.
+SET2_ROWS = "b29f018cb2b957f3e99f407f29388394a2e1ca36a54266db2abb2757b23d1c04"
+SET2_PDF = "f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c"
+
+
+def rows_digest(rows):
+    return hashlib.sha256("".join("%d\t%d\t%s\t%s\n" % r for r in rows).encode()).hexdigest()
+
+
+def words_apart(a, b):
+    """Edit distance between two lists of words."""
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def near(a, b):
+    """Why two lines are the same line or nearly, or None. Lines are compared in normal form (case,
+    marks and spaces ignored; a line of marks alone as it is, spaces left out): equal; apart by a
+    word or two (at most 2 words, and at most a third of the longer line's words); the same words of
+    two letters or more in another order (at least 3 each, 60% of them shared); or alike letter
+    for letter (difflib's ratio 0.8 or more, spaces left out)."""
+    ka, kb = prompts.normal(a) or a.replace(" ", ""), prompts.normal(b) or b.replace(" ", "")
+    if ka == kb:
+        return "equal in normal form"
+    ta, tb = ka.split(), kb.split()
+    d = words_apart(ta, tb)
+    if d <= 2 and d <= max(len(ta), len(tb)) // 3:
+        return "%d word(s) apart" % d
+    wa, wb = {w for w in ta if len(w) >= 2}, {w for w in tb if len(w) >= 2}
+    if min(len(wa), len(wb)) >= 3 and len(wa & wb) >= 0.6 * len(wa | wb):
+        return "the same words"
+    r = difflib.SequenceMatcher(None, ka.replace(" ", ""), kb.replace(" ", "")).ratio()
+    if r >= 0.8:
+        return "alike letter for letter (%.2f)" % r
+    return None
+
+
+# ---------------------------------------------------------------------------------------------
+# A notebook as the device keeps it, made here: page files of format version 1 (pages.py reads them)
+
+PAGE_W_PX, PAGE_H_PX = 1920, 2560
+
+
+def stroke_record(tool, points):
+    """One stroke of a page file: a 64-byte record (tool, tip variant 0, the point count at 60) and
+    its points (x, y as f32, pressure u16, tilt, t_ms u32)."""
+    head = bytearray(64)
+    head[0] = tool
+    struct.pack_into("<I", head, 60, len(points))
+    body = b"".join(struct.pack("<ffHhhI", x, y, 40000, 0, 0, 10 * i) for i, (x, y) in enumerate(points))
+    return bytes(head) + body
+
+
+def row_ink(row, wiggle=1.0):
+    """A written line's worth of ink in a row: a wave across the page, by the row's middle."""
+    yc = (prompts.TOP + prompts.BAND + (row + 0.5) * prompts.PITCH) / prompts.PAGE_H * PAGE_H_PX
+    xs = np.linspace(150.0, 900.0, 160)
+    return [(float(x), float(yc + 22.0 * wiggle * np.sin(x / 14.0))) for x in xs]
+
+
+def write_notebook(folder, set_no, empty=(), erased=(), waves=None):
+    """A notebook made from a set's PDF, every row written but the (sheet, row) pairs in `empty`; an
+    erase stroke across those in `erased`. A row is one wave across the page (about 200 points), or
+    as many as `waves` {(sheet, row): n} gives it. Returns the folder."""
+    os.makedirs(folder)
+    sheets = len(prompts.rows(set_no)) // prompts.ROWS
+    with open(os.path.join(folder, "notebook.ini"), "w") as f:
+        f.write("# Grimoire notebook\nname=Handwriting sheets %d\npages=%s\n"
+                % (set_no, ",".join(str(i + 1) for i in range(sheets))))
+    blob = prompts.pdf_bytes(set_no)
+    with open(os.path.join(folder, "source.ini"), "w") as f:
+        f.write("kind=paged\nfile=sha256:%s:%d:%s\n" % (hashlib.sha256(blob).hexdigest(), len(blob), "0" * 32))
+    for s in range(sheets):
+        strokes = [stroke_record(2, row_ink(r, 1.0 + 0.05 * s)) for r in range(prompts.ROWS) if (s, r) not in empty
+                   for _ in range((waves or {}).get((s, r), 1))]
+        strokes += [stroke_record(3, row_ink(r, 0.3)) for r in range(prompts.ROWS) if (s, r) in erased]
+        page = b"QPG1" + struct.pack("<HHII", 1, 0, PAGE_W_PX, PAGE_H_PX) + struct.pack("<I", len(strokes))
+        with open(os.path.join(folder, "p%d.qpg" % (s + 1)), "wb") as f:
+            f.write(page + b"".join(strokes))
+    return folder
+
+
+def read_jsonl(path):
+    with open(path) as f:
+        return [json.loads(line) for line in f]
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def batch_texts(batch):
+    """The texts of a batch Stream gives, in its order."""
+    _, _, y, yn = batch
+    ids, texts, at = y.tolist(), [], 0
+    for k in yn.tolist():
+        texts.append(text.decode(ids[at:at + k]))
+        at += k
+    return texts
+
+
+def collect(notebook, writer, out, set_no=None):
+    args = [sys.executable, os.path.join(HERE, "collect.py"), "--notebook", notebook, "--writer", writer, "--out", out]
+    if set_no is not None:
+        args += ["--set", str(set_no)]
+    return subprocess.run(args, cwd=HERE, capture_output=True, text=True)
+
+
+# ---------------------------------------------------------------------------------------------
+
+class Sets(unittest.TestCase):
+    def test_set1_rows_never_change(self):
+        self.assertEqual(rows_digest(prompts.rows(1)), SET1_ROWS)
+        self.assertEqual(prompts.rows(), prompts.rows(1))
+
+    def test_set1_pdf_never_changes(self):
+        self.assertEqual(hashlib.sha256(prompts.pdf_bytes(1)).hexdigest(), SET1_PDF)
+        self.assertEqual(prompts.pdf_bytes(), prompts.pdf_bytes(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "s.pdf")
+            self.assertEqual(prompts.pdf(path), 12)
+            self.assertEqual(read_bytes(path), prompts.pdf_bytes(1))
+
+    def test_set2_pinned(self):
+        self.assertEqual(rows_digest(prompts.rows(2)), SET2_ROWS)
+        self.assertEqual(hashlib.sha256(prompts.pdf_bytes(2)).hexdigest(), SET2_PDF)
+
+    def test_the_page_and_rows_are_the_first_sheets(self):
+        # A change here would move the rows under the ink of the notebooks already written.
+        self.assertEqual((prompts.ROWS, prompts.PAGE_W, prompts.PAGE_H, prompts.TOP, prompts.BOTTOM, prompts.RULE,
+                          prompts.BAND, prompts.MAX_CHARS), (10, 446.4, 595.2, 30.0, 12.0, 46.0, 10.0, 32))
+        self.assertAlmostEqual(prompts.PITCH, 55.32)
+        for r in range(prompts.ROWS):
+            for f in (0.01, 0.5, 0.99):
+                y = prompts.TOP + prompts.BAND + (r + f) * prompts.PITCH
+                self.assertEqual(prompts.row_at(y / prompts.PAGE_H), r)
+        self.assertIsNone(prompts.row_at((prompts.TOP + prompts.BAND - 1) / prompts.PAGE_H))
+
+    def test_every_set_has_12_sheets_of_whole_kinds(self):
+        for s in prompts.SETS:
+            rows = prompts.rows(s)
+            self.assertEqual(len(rows), 120)
+            self.assertEqual([(sh, r) for sh, r, _, _ in rows], [(i // 10, i % 10) for i in range(120)])
+            kinds = [k for k, _ in prompts.SETS[s]]
+            self.assertEqual(kinds, ["sentence", "words", "numbers", "chars"])
+            for kind, lines in prompts.SETS[s]:
+                self.assertEqual(len(lines) % prompts.ROWS, 0)
+                for line in lines:
+                    self.assertLessEqual(len(line), prompts.MAX_CHARS, line)
+                    self.assertTrue(all(32 <= ord(c) < 127 for c in line), line)
+                    self.assertEqual(line, " ".join(line.split()), line)
+
+    def test_set2_kinds(self):
+        counts = {kind: len(lines) for kind, lines in prompts.SETS[2]}
+        self.assertEqual(counts, {"sentence": 30, "words": 30, "numbers": 30, "chars": 30})
+
+    def test_joined_writing_in_each_set(self):
+        # README.md, "Real handwriting": set 2 trades joined writing for characters and numbers. Its
+        # sentence and word rows hold fewer characters and gaps between words than set 1's, and
+        # more of the letters read worst (e, l, t, i, c).
+        def joined(s):
+            got = [t for _, _, kind, t in prompts.rows(s) if kind in ("sentence", "words")]
+            return (sum(map(len, got)), sum(t.count(" ") for t in got),
+                    tuple(sum(t.count(c) for t in got) for c in "eltic"))
+        self.assertEqual(joined(1), (2266, 329, (234, 72, 133, 96, 43)))
+        self.assertEqual(joined(2), (1607, 224, (246, 141, 173, 111, 89)))
+
+    def test_headers_name_the_set(self):
+        self.assertEqual(prompts.header(0, 12, 1), "Handwriting sheet 1 of 12. Write each line once, on the rule "
+                         "under it, at your usual size and speed.")
+        self.assertEqual(prompts.header(2, 12, 2), "Handwriting sheet 3 of 12, set 2. Write each line once, on the "
+                         "rule under it, at your usual size and speed.")
+        blob = prompts.pdf_bytes(2)
+        for s in range(12):
+            self.assertIn(("(Handwriting sheet %d of 12, set 2. " % (s + 1)).encode(), blob)
+        self.assertEqual(blob.count(b"/Type /Page "), 12)
+        self.assertIn(b"/Count 12 ", blob)
+        self.assertEqual(blob.count(b"/MediaBox [0 0 446.4 595.2]"), 12)
+
+    def test_set2_prints_its_characters_in_courier(self):
+        # In Helvetica l and I are one glyph; set 1 stays as it was written.
+        self.assertNotIn(b"Courier", prompts.pdf_bytes(1))
+        blob = prompts.pdf_bytes(2)
+        self.assertEqual(blob.count(b"/BaseFont /Courier "), 1)
+        for _, _, kind, line in prompts.rows(2):
+            font = b"/F2 10 Tf" if kind == "chars" else b"/F1 9 Tf"
+            self.assertRegex(blob, re.escape(font) + rb" 20 [0-9.]+ Td \(" + re.escape(prompts._esc(line).encode()) + rb"\) Tj")
+        self.assertEqual(blob.count(b"/F2 10 Tf"), len(prompts.CHARS_2))
+
+    def test_set2_shares_no_line_with_set1(self):
+        found = [(a, b, why) for a in prompts.lines([2]) for b in prompts.lines([1]) for why in [near(a, b)] if why]
+        self.assertEqual(found, [])
+
+    def test_set2_lines_are_not_near_each_other(self):
+        lines = prompts.lines([2])
+        found = [(a, b, why) for i, a in enumerate(lines) for b in lines[i + 1:] for why in [near(a, b)] if why]
+        self.assertEqual(found, [])
+
+    def test_near_finds_what_it_should(self):
+        self.assertTrue(near("Call the bank before noon.", "call the bank, before noon"))
+        self.assertTrue(near("Call the bank before noon.", "Call the shop before noon."))
+        self.assertTrue(near("from form farm firm", "firm farm form from"))
+        self.assertTrue(near("Fix the squeaky hinge on door 2.", "Fix the squeaky hinges on door 2."))
+        self.assertIsNone(near("Let the kettle cool a little.", "Call the bank before noon."))
+
+    def test_set2_aims(self):
+        chars = [c for line in prompts.CHARS_2 for c in line.split() if len(c) == 1 and c.isalnum()]
+        for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+            self.assertGreaterEqual(chars.count(c), 3, c)
+        for pair in ("e i", "l t", "0 O", "5 S", "2 Z", "1 l"):
+            self.assertTrue(any(pair in line for line in prompts.CHARS_2), pair)
+        digits = sum(any(c.isdigit() for c in line) for line in prompts.NUMBERS_2)
+        self.assertGreaterEqual(digits, 26)
+        self.assertTrue(all(line[0].isupper() for line in prompts.SENTENCES_2))
+
+
+class HeldOut(unittest.TestCase):
+    def test_every_sixth_row(self):
+        held = [(sh, r) for sh, r, _, _ in prompts.rows(2) if D.held_out(sh, r)]
+        self.assertEqual(held, [(i // 10, i % 10) for i in range(5, 120, 6)])
+
+    def test_five_of_each_kind_in_set2_one_on_each_odd_row(self):
+        by = {}
+        for sh, r, kind, _ in prompts.rows(2):
+            if D.held_out(sh, r):
+                by.setdefault(kind, []).append(r)
+        self.assertEqual({k: sorted(v) for k, v in by.items()}, {k: [1, 3, 5, 7, 9] for k in by})
+        self.assertEqual(sorted(by), ["chars", "numbers", "sentence", "words"])
+
+
+class Guard(unittest.TestCase):
+    def test_every_set2_line_is_looked_for(self):
+        guarded = set(prompts.guarded())
+        for line in prompts.lines([2]):
+            self.assertIn(prompts.normal(line), guarded, line)
+
+    def test_cut_lines(self):
+        a, b = prompts.SENTENCES_2[0], prompts.SENTENCES[0]
+        s = "It was late. %s Then rain fell; %s, and so on." % (a.upper(), b.replace(" ", "  "))
+        got, found = prompts.cut_lines(s)
+        self.assertEqual(sorted(found), sorted([prompts.normal(a), prompts.normal(b)]))
+        self.assertEqual(got, "It was late. Then rain fell; and so on.")
+        plain = "Nothing here is a line of the sheets."
+        self.assertIs(prompts.cut_lines(plain)[0], plain)
+        self.assertEqual(prompts.find_lines("recall the kettle cool a littler"), [])
+
+    def test_drop_units(self):
+        units = ["a unit", "so %s it said" % prompts.WORDS_2[3], prompts.NUMBERS_2[0], "an other unit"]
+        self.assertEqual(prompts.drop_units(units), (["a unit", "an other unit"], 2))
+        self.assertEqual(prompts.drop_units(units[:1]), (units[:1], 0))
+
+    def test_no_line_in_the_decode_fixture(self):
+        for line in decode.FIXTURE_LINES:
+            self.assertEqual(prompts.find_lines(line), [], line)
+
+    def fake_data(self, tmp):
+        """DATA/text with two books, the first holding a line of set 2 and one of set 1, 40 times each
+        between bits of other text. 'kettle' and 'okafor' are in the books only inside those lines."""
+        folder = os.path.join(tmp, "text")
+        os.makedirs(folder)
+        bits = ["we went home", "the cat sat by the door", "and then", "it was late, so"]
+        with open(os.path.join(folder, "a.txt"), "w") as f:
+            for i in range(40):
+                f.write("%s %s %s %s\n" % (bits[i % 4], prompts.SENTENCES_2[0], bits[(i + 1) % 4], prompts.SENTENCES[12]))
+        with open(os.path.join(folder, "b.txt"), "w") as f:
+            f.write(" ".join(bits * 50) + "\n")
+        return tmp
+
+    def leaks(self, data):
+        """Where a set-2 or set-1 line, or a word only those lines bring, is found: the language
+        model's units, the books' corpus (the training text and the exported word list) and units
+        of text.py's sampler."""
+        out = []
+        _, units = lm.lm_units(data, generated=3000)
+        joined = " " + prompts.normal(" \n ".join(units)) + " "
+        line2, line1 = prompts.normal(prompts.SENTENCES_2[0]), prompts.normal(prompts.SENTENCES[12])
+        out += ["lm units: %s" % n for n in (line2, line1) if " %s " % n in joined]
+        out += ["lm unit word: kettle" for u in units if "kettle" in u.lower()][:1]
+        corpus = text.corpus_from(os.path.join(data, "text"))
+        flat = " " + prompts.normal(" ".join(corpus.tokens)) + " "
+        out += ["corpus: %s" % n for n in (line2, line1) if " %s " % n in flat]
+        out += ["word list: %s" % w for w in ("kettle", "okafor") if w in corpus.words]
+        rng = np.random.default_rng(5)
+        out += ["sampler: %s" % t for t in (text.sample(corpus, rng) for _ in range(20000)) if prompts.find_lines(t)][:1]
+        return out
+
+    def test_a_set2_line_never_reaches_a_language_model_or_word_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self.fake_data(tmp)
+            with mock.patch("sys.stderr"):
+                self.assertEqual(self.leaks(data), [])
+
+    def test_without_the_guard_it_would(self):
+        # The same check with the guard turned off finds the lines: the test above can fail.
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self.fake_data(tmp)
+            with mock.patch.object(prompts, "cut_lines", lambda s: (s, [])), \
+                    mock.patch.object(prompts, "drop_units", lambda u: (u, 0)):
+                got = self.leaks(data)
+        for what in ("lm units", "corpus", "word list: kettle", "word list: okafor", "sampler"):
+            self.assertTrue(any(g.startswith(what) for g in got), (what, got))
+
+
+class Donated(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = self.tmp.name
+        os.makedirs(os.path.join(self.data, "real"))
+
+    def collected(self, writer="w02", set_no=2, **kw):
+        nb = write_notebook(os.path.join(self.data, "nb-%s-%d" % (writer, set_no)), set_no, **kw)
+        out = os.path.join(self.data, "real", writer + ".jsonl")
+        got = collect(nb, writer, out, set_no)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        return out
+
+    def test_collect_set2(self):
+        path = self.collected(empty={(0, 2)}, erased={(1, 1)})
+        rows = read_jsonl(path)
+        self.assertEqual([(u["sheet"], u["row"], u["kind"], u["text"]) for u in rows], prompts.rows(2))
+        self.assertTrue(all(u["set"] == 2 and list(u)[:2] == ["writer", "set"] for u in rows))
+        self.assertEqual(rows[2]["flags"], ["empty"])
+        self.assertEqual(rows[11]["flags"], ["erased"])
+
+    def test_collect_refuses_another_sets_notebook(self):
+        nb = write_notebook(os.path.join(self.data, "nb"), 2)
+        got = collect(nb, "w02", os.path.join(self.data, "x.jsonl"))         # --set 1, the default
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("give --set 2", got.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "x.jsonl")))
+
+    def test_split(self):
+        self.collected(empty={(0, 2)}, erased={(4, 7)})
+        train = D.donated_units(self.data, "w02", "train")
+        val = D.donated_units(self.data, "w02", "val")
+        self.assertEqual(len(train), 100 - 1)                     # (0, 2) is empty
+        self.assertEqual(len(val), 20 - 1)                        # (4, 7), the 48th row, is held out and erased
+        held = {t for sh, r, _, t in prompts.rows(2) if D.held_out(sh, r)}
+        self.assertTrue(all(t in held for _, t, _ in val))
+        self.assertFalse(any(t in held for _, t, _ in train))
+        self.assertEqual(sorted({kind for _, _, kind in val}), ["chars", "numbers", "sentence", "words"])
+        same = lambda a, b: len(a) == len(b) and all(
+            u[1:] == v[1:] and len(u[0]) == len(v[0]) and all(np.array_equal(s, t) for s, t in zip(u[0], v[0]))
+            for u, v in zip(a, b))
+        self.assertTrue(same(D.donated_validation(self.data, ("w02",)), [u[:2] for u in val]))
+        self.assertTrue(same(D.donated_units(self.data, "w02", "val"), val))     # the same every time
+
+    def test_w01_is_refused(self):
+        for call in (lambda: D.donated_units(self.data, "w01", "train"),
+                     lambda: D.donated_units(self.data, "w01", "val"),
+                     lambda: D.Donated(self.data, ("w01",)),
+                     lambda: D.Donated(self.data, ("w02", "w01")),
+                     lambda: D.source("donated", self.data, donated=("w01",))):
+            with self.assertRaises(SystemExit) as e:
+                call()
+            self.assertIn("w01", str(e.exception))
+        self.assertIn("w01", D.TEST_WRITERS)
+
+    def test_w01s_rows_under_another_name_are_refused(self):
+        path = self.collected()
+        rows = read_jsonl(path)
+        with open(path, "w") as f:
+            for u in rows:
+                f.write(json.dumps(dict(u, writer="w01")) + "\n")
+        with self.assertRaises(SystemExit):
+            D.Donated(self.data, ("w02",))
+
+    def test_set1_rows_are_refused(self):
+        # The first sheets' lines are the test's text, whoever wrote them.
+        nb = write_notebook(os.path.join(self.data, "nb1"), 1)
+        got = collect(nb, "w03", os.path.join(self.data, "real", "w03.jsonl"), 1)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        with self.assertRaises(SystemExit) as e:
+            D.donated_units(self.data, "w03", "train")
+        self.assertIn("set 1", str(e.exception))
+
+    def test_rows_that_are_not_their_sets_rows_are_refused(self):
+        path = self.collected()
+        rows = read_jsonl(path)
+        rows[7]["text"] = prompts.rows(2)[8][3]
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(u) + "\n" for u in rows))
+        with self.assertRaises(SystemExit):
+            D.donated_units(self.data, "w02", "train")
+
+    def test_the_source_trains_on_training_rows_only(self):
+        self.collected()
+        held = {t for sh, r, _, t in prompts.rows(2) if D.held_out(sh, r)}
+        src = D.source("donated", self.data)                              # w02 by default
+        rng = np.random.default_rng(1)
+        seen = set()
+        for _ in range(400):
+            got = src.sample(rng, text.MAX_CHARS)
+            self.assertIsNotNone(got)
+            seen.add(got[1])
+        self.assertFalse(seen & held)
+        self.assertGreater(len(seen), 80)
+        stream = D.Stream(self.data, 8, 1, {"donated": 1.0}, pool=1)
+        texts = batch_texts(next(iter(stream)))
+        self.assertEqual(len(texts), 8)
+        self.assertTrue(all(t in {t for _, _, _, t in prompts.rows(2)} and t not in held for t in texts), texts)
+
+    def test_limit_at(self):
+        self.assertEqual([D.limit_at(s, 1000) for s in (0, 500, 999, 1000, 5000)], [6, 27, 47, 48, 48])
+        self.assertEqual(D.limit_at(0, 0), text.MAX_CHARS)
+
+    def test_warm_with_donated_alone_is_refused_not_waited_on(self):
+        # A row cannot be cut, and none of set 2 is as short as the 6 characters --warm starts at:
+        # the stream would ask the source for a unit forever.
+        self.collected()
+        self.assertEqual(D.Donated(self.data).shortest,
+                         min(len(t) for sh, r, _, t in prompts.rows(2) if not D.held_out(sh, r)))
+        asked = []
+        sample = D.Donated.sample
+
+        def counted(src, rng, limit):
+            asked.append(limit)
+            if len(asked) > 10000:
+                raise AssertionError("still asking for a unit of %d characters" % limit)
+            return sample(src, rng, limit)
+
+        with mock.patch.object(D.Donated, "sample", counted):
+            with self.assertRaises(ValueError) as e:
+                next(iter(D.Stream(self.data, 8, 1, {"donated": 1.0}, pool=1, warm=1000)))
+            self.assertIn("none shorter than 15", str(e.exception))
+            self.assertEqual(asked, [])
+            # Where the limit has passed the shortest row (a resumed run), the stream runs, in the limit.
+            texts = batch_texts(next(iter(D.Stream(self.data, 8, 1, {"donated": 1.0}, pool=1, warm=1000,
+                                                   start=500))))
+        self.assertEqual(len(texts), 8)
+        self.assertTrue(all(len(t) <= D.limit_at(500, 1000) for t in texts), texts)
+
+    def test_train_refuses_warm_with_donated_alone(self):
+        # Before anything is made: no run folder, no network (the stub stops main if it gets that far).
+        import train
+        self.collected()
+        argv = ["train.py", "--data", self.data, "--run", "r", "--device", "cpu", "--mix", "donated=1", "--warm", "100"]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(train.M, "Recognizer", side_effect=AssertionError("got as far as the network")):
+            with self.assertRaises(SystemExit) as e:
+                train.main()
+        self.assertIn("--warm starts at units of 6 characters", str(e.exception))
+        self.assertIn("the shortest is 15", str(e.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "runs")))
+        # Without --warm, with a source that writes text of any length, or resumed, the check passes.
+        for args in (["--mix", "donated=1"], ["--mix", "donated=1,fonts=1", "--warm", "100"],
+                     ["--mix", "donated=1", "--warm", "100", "--resume"]):
+            a = train.options().parse_args(["--data", self.data, "--run", "r"] + args)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                src = train.check_donated(a, D.parse_mix(a.mix))
+            self.assertEqual(len(src.units), 100)
+            self.assertRegex(out.getvalue(), r"^donated: 100 rows of w02 to train on, \d+ to \d+ points\n$")
+
+    def test_a_row_of_more_points_than_max_t_is_trained_on(self):
+        # A sheet's line is at most 32 characters, which a joined hand can write in more points than
+        # MAX_T. Such a row is trained on; only a row over the source's own bound is left out.
+        written = {(0, 0), (0, 1), (0, 2)}
+        self.collected(empty={(s, r) for s in range(12) for r in range(10)} - written, waves={(0, 1): 6, (0, 2): 12})
+        rows = prompts.rows(2)
+        src = D.Donated(self.data)
+        points = dict(zip([t for _, t in src.units], src.points))
+        self.assertEqual(sorted(points), sorted([rows[0][3], rows[1][3]]))
+        self.assertLess(points[rows[0][3]], D.MAX_T)
+        self.assertGreater(points[rows[1][3]], D.MAX_T)
+        self.assertLessEqual(points[rows[1][3]], D.Donated.max_t)
+        self.assertEqual(src.too_long, 1)                           # (0, 2): 12 waves
+        texts = batch_texts(next(iter(D.Stream(self.data, 32, 1, {"donated": 1.0}, pool=1))))
+        self.assertEqual(sorted(set(texts)), sorted([rows[0][3], rows[1][3]]))
+        # A row over the bound alone is no row to train on.
+        self.collected("w03", empty={(s, r) for s in range(12) for r in range(10)} - {(0, 2)}, waves={(0, 2): 12})
+        with self.assertRaises(SystemExit) as e:
+            D.Donated(self.data, ("w03",))
+        self.assertIn("(w03): 1 over 2400 points", str(e.exception))
+
+
+@unittest.skipUnless(DATA, "HWR_DATA is not set")
+class PrivateData(unittest.TestCase):
+    def test_w01_collects_as_it_did(self):
+        # w01's notebook: the one notebook under DATA/donated made from set 1's PDF (its source.ini).
+        import collect as C
+        found = [root for root, _, files in os.walk(os.path.join(DATA, "donated"))
+                 if "notebook.ini" in files and C.made_from(root) == SET1_PDF]
+        self.assertEqual(len(found), 1, found)
+        nb = found[0]
+        want = read_bytes(os.path.join(DATA, "real", "w01.jsonl"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for set_no in (1, None):
+                out = os.path.join(tmp, "w01.jsonl")
+                got = collect(nb, "w01", out, set_no)
+                self.assertEqual(got.returncode, 0, got.stderr)
+                self.assertEqual(read_bytes(out), want)
+            got = collect(nb, "w01", os.path.join(tmp, "two.jsonl"), 2)
+            self.assertNotEqual(got.returncode, 0)
+
+    def test_no_book_holds_a_line(self):
+        folder = os.path.join(DATA, "text")
+        with mock.patch.object(prompts, "cut_lines", lambda s: (s, [])):
+            for f in sorted(os.listdir(folder)):
+                if f.endswith(".txt"):
+                    self.assertEqual(prompts.find_lines(text.read_book(os.path.join(folder, f))), [], f)
+
+    def test_the_language_models_text_holds_no_line(self):
+        # As lm.py builds it (400,000 generated units), and without the guard: it takes nothing out.
+        drop_units = prompts.drop_units
+        with mock.patch.object(prompts, "cut_lines", lambda s: (s, [])), \
+                mock.patch.object(prompts, "drop_units", lambda u: (u, 0)):
+            _, units = lm.lm_units(DATA, generated=400000)
+        self.assertEqual(drop_units(units)[1], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

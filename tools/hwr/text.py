@@ -6,7 +6,10 @@ strings with no meaning (so the network reads letters and does not only guess wo
 import collections
 import os
 import re
+import sys
 import unicodedata
+
+import prompts
 
 # Output 0 is CTC's blank; output i + 1 is ALPHABET[i]. Printable ASCII, the space included.
 ALPHABET = [chr(c) for c in range(32, 127)]
@@ -38,12 +41,19 @@ def clean(text):
 
 
 def read_book(path):
-    """A book's own text: what lies between the publisher's start and end markers, if it has them."""
+    """A book's own text: what lies between the publisher's start and end markers, if it has them,
+    less any line of the handwriting sheets (prompts.py, every set) it holds. Every book's text the
+    training sources, the language model and model.bin's word list read comes through here (en.lm's
+    word list is SCOWL alone, read by lm.scowl_words)."""
     text = open(path, encoding="utf-8", errors="replace").read()
     a, b = _START.search(text), _END.search(text)
     if a and b:
         text = text[a.end():b.start()]
-    return clean(text)
+    text, cut = prompts.cut_lines(clean(text))
+    if cut:
+        print("%s: %d line(s) of the handwriting sheets taken out" % (os.path.basename(path), len(cut)),
+              file=sys.stderr)
+    return text
 
 
 class Corpus:

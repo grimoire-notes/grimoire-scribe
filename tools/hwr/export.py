@@ -23,7 +23,8 @@ import text
 
 MAGIC = b"GRMHWR\x00\x01"
 LEXICON_WORDS = 20000
-SOURCE_NAMES = (("fonts", "synthetic ink"), ("uji", "UJI Pen Characters (v2)"), ("unipen", "UNIPEN Train-R01/V07"))
+SOURCE_NAMES = (("fonts", "synthetic ink"), ("uji", "UJI Pen Characters (v2)"), ("unipen", "UNIPEN Train-R01/V07"),
+                ("donated", "handwriting donated under CC0"))
 
 
 def tensors_of(state, cfg):
