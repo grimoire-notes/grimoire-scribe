@@ -1,0 +1,3 @@
+#+title: Escape
+
+[[file:../../x.org][outside]]

@@ -51,6 +51,9 @@ pub struct Nav {
     pub links_file: bool,
     /// Orphan area lines, logged only after a successful save.
     pub areas_dropped: i32,
+    /// links.ini held links to notes as last read or written: the notes' index hears of every save after, so
+    /// the last one deleted is heard of too
+    pub links_nodes: bool,
 }
 
 pub fn nav_init(nav: &mut Nav) {
@@ -336,10 +339,85 @@ pub(crate) fn link_parse(line: &[u8]) -> Option<(u32, u32, &str)> {
     if target.iter().any(|&c| !(b'!'..=b'~').contains(&c)) {
         return None;
     }
-    // Expanded targets are recognized only for notebook links; future unknown lines stay byte-exact.
+    // Expanded targets are recognized only for notebook links and notes; future unknown lines stay byte-exact.
     let text=std::str::from_utf8(target).ok()?;
-    if target.len()>=16 && nav_external_target(text).is_none(){return None;}
+    if target.len()>=16 && nav_external_target(text).is_none() && nav_node_target(text).is_none(){return None;}
     Some((pid, seed, text))
+}
+
+/// The bytes a notebook's links to notes may take in links.ini (their link, area and outline lines, line ends
+/// included): every older 2.x version carries them inside its 16 KiB of lines it does not read (NAV_UNKNOWN_MAX).
+pub const NODE_CARRY_BUDGET: usize = 12 * 1024;
+
+/// A link target that names a note of Grimacs's (`id:` and 13 to 60 bytes from `!` to `~`): the note's id, or None.
+pub fn nav_node_target(t: &str) -> Option<&str> {
+    let id = t.strip_prefix("id:")?;
+    ((13..=60).contains(&id.len()) && id.bytes().all(|c| (b'!'..=b'~').contains(&c))).then_some(id)
+}
+
+fn outline_line(l: &NavLink) -> String {
+    format!("outline.{}={:08x},{}", l.pid, l.seed, l.outline.text())
+}
+
+// A link to a note keeps an outline line an older version carries (its 255-byte limit for a line it does not read):
+// the point whose loss changes the shape least goes, one at a time, until the line fits (any 3 points do).
+fn node_outline_fit(l: &mut NavLink) {
+    if nav_node_target(l.target.as_str()).is_none() {
+        return;
+    }
+    let o = &mut l.outline;
+    let least = if o.closed { 3 } else { 2 };
+    while o.n > 0 && outline_line(&NavLink { outline: *o, ..*l }).len() > 255 {
+        let n = o.n as usize;
+        if n <= least {
+            *o = LinkOutline::default();
+            return;
+        }
+        // (twice the triangle each point makes with its neighbours: an open line keeps its two ends)
+        let (lo, hi) = if o.closed { (0, n) } else { (1, n - 1) };
+        let k = (lo..hi).min_by_key(|&k| {
+            let (a, b, c) = (o.xy[(k + n - 1) % n], o.xy[k], o.xy[(k + 1) % n]);
+            ((b.0 as i64 - a.0 as i64) * (c.1 as i64 - a.1 as i64) - (c.0 as i64 - a.0 as i64) * (b.1 as i64 - a.1 as i64)).abs()
+        });
+        let Some(k) = k else { return };
+        o.xy.copy_within(k + 1..n, k);
+        o.n -= 1;
+    }
+}
+
+// The bytes links.ini gives link l: its link line, and its area and outline lines when it has them.
+fn link_bytes(l: &NavLink) -> usize {
+    let r = l.area;
+    let mut n = format!("link.{}={:08x},{}\n", l.pid, l.seed, l.target.as_str()).len();
+    if l.has_area {
+        n += format!("area.{}={:08x},{},{},{},{}\n", l.pid, l.seed, r.x, r.y, r.w, r.h).len();
+        if l.outline.n > 0 {
+            n += outline_line(l).len() + 1;
+        }
+    }
+    n
+}
+
+/// The bytes the notebook's links to notes take in links.ini: their link, area and outline lines.
+pub fn nav_node_carry_bytes(nav: &Nav) -> usize {
+    nav.links.iter().filter(|l| nav_node_target(l.target.as_str()).is_some()).map(link_bytes).sum()
+}
+
+/// Whether links `ls`, each made or put in place of the link with its page and seed (seeds apart), keep the
+/// notebook's links to notes within NODE_CARRY_BUDGET (their outlines as a link to a note keeps them). True when
+/// they add no bytes of links to notes.
+pub fn nav_node_fits(nav: &Nav, ls: &[NavLink]) -> bool {
+    let node = |l: &NavLink| {
+        if nav_node_target(l.target.as_str()).is_none() {
+            return 0;
+        }
+        let mut l = *l;
+        node_outline_fit(&mut l);
+        link_bytes(&l)
+    };
+    let new: usize = ls.iter().map(node).sum();
+    let old: usize = ls.iter().filter_map(|l| nav_link_get(nav, l.pid, l.seed)).map(|o| node(&o)).sum();
+    new <= old || nav_node_carry_bytes(nav) + new - old <= NODE_CARRY_BUDGET
 }
 
 // Parse the shared id/seed grammar through link_parse, then require four bounded decimals.
@@ -514,6 +592,7 @@ fn links_into(id: &str, fresh: &mut Nav) -> bool {
         fresh.links_file = true;
         qlog!("index: links could not be read; left unchanged");
     }
+    fresh.links_nodes = fresh.links.iter().any(|l| nav_node_target(l.target.as_str()).is_some());
     links_ok
 }
 
@@ -914,10 +993,12 @@ pub fn nav_target_label(target: &str) -> Option<String> {
     nav_target_state(target).map(|t| nav_target_state_label(&t))
 }
 
-/// Adds the link of the strokes with `seed` on page pid, or changes its target. target: "index" or
-/// "p<page id>". -1 when it cannot (not writable, a bad target, the limits above).
+/// Adds the link of the strokes with `seed` on page pid, or changes its target. target: "index",
+/// "p<page id>", another notebook's page or a note (nav_node_target). -1 when it cannot (not writable, a bad
+/// target, the limits above, a note past NODE_CARRY_BUDGET).
 pub fn nav_link_set(nav: &mut Nav, pid: u32, seed: u32, target: &str) -> i32 {
-    if !nav.links_writable || (target != "index" && target_page(target.as_bytes()) == 0 && nav_external_target(target).is_none()) {
+    if !nav.links_writable || (target != "index" && target_page(target.as_bytes()) == 0 && nav_external_target(target).is_none()
+        && nav_node_target(target).is_none()) {
         return -1;
     }
     let mut first = 0;
@@ -929,7 +1010,14 @@ pub fn nav_link_set(nav: &mut Nav, pid: u32, seed: u32, target: &str) -> i32 {
     if !found && count >= NAV_LINKS_PER_PAGE {
         return -1;
     }
-    link_put(nav, pid, seed, target)
+    let mut l = nav_link_get(nav, pid, seed).unwrap_or(NavLink { pid, seed, ..Default::default() });
+    l.target.set(target);
+    if !nav_node_fits(nav, &[l]) || link_put(nav, pid, seed, target) != 0 {
+        return -1;
+    }
+    let at = link_slot(nav, pid, seed);
+    node_outline_fit(&mut nav.links[at]);
+    0
 }
 
 /// Returns the complete link, including a target from a newer version.
@@ -942,21 +1030,29 @@ pub fn nav_link_set_area(nav: &mut Nav, pid: u32, seed: u32, area: Option<Rect>)
         return -1;
     }
     let at = link_slot(nav, pid, seed);
-    let Some(l) = nav.links.get_mut(at).filter(|l| l.pid == pid && l.seed == seed) else { return -1 };
+    let Some(mut l) = nav.links.get(at).copied().filter(|l| l.pid == pid && l.seed == seed) else { return -1 };
     l.area = area.unwrap_or(RECT_EMPTY);
     l.has_area = area.is_some();
     l.outline=LinkOutline::default();
+    if !nav_node_fits(nav, &[l]) {
+        return -1;
+    }
+    nav.links[at] = l;
     0
 }
 
+/// A link to a note gets the outline simplified to a line older versions carry (255 bytes), within the budget.
 pub fn nav_link_set_outline(nav:&mut Nav,pid:u32,seed:u32,outline:LinkOutline)->i32 {
     if !nav.links_writable || !outline.valid(){return -1;}
     let at=link_slot(nav,pid,seed);
-    let Some(link)=nav.links.get_mut(at).filter(|l|l.pid==pid && l.seed==seed && l.has_area)else{return -1;};
-    if !outline.within(link.area){return -1;}link.outline=outline;0
+    let Some(mut link)=nav.links.get(at).copied().filter(|l|l.pid==pid && l.seed==seed && l.has_area)else{return -1;};
+    if !outline.within(link.area){return -1;}link.outline=outline;node_outline_fit(&mut link);
+    if !nav_node_fits(nav,&[link]){return -1;}
+    nav.links[at]=link;0
 }
 
-/// Restores an exact record. Unknown targets must survive undo as they survive a load.
+/// Restores an exact record. Unknown targets must survive undo as they survive a load. A link to a note keeps
+/// NODE_CARRY_BUDGET and an outline line older versions carry.
 pub fn nav_link_put(nav: &mut Nav, l: &NavLink) -> i32 {
     if !nav.links_writable || (l.has_area && !area_valid(l.area)) || !l.outline.within(l.area) || (l.outline.n>0 && !l.has_area)
         || l.target.is_empty() || !l.target.as_bytes().iter().all(|c| (b'!'..=b'~').contains(c)) {
@@ -965,11 +1061,12 @@ pub fn nav_link_put(nav: &mut Nav, l: &NavLink) -> i32 {
     if nav_link_get(nav, l.pid, l.seed).is_none() && nav_links_of(nav, l.pid, &mut 0) >= NAV_LINKS_PER_PAGE {
         return -1;
     }
-    if link_put(nav, l.pid, l.seed, l.target.as_str()) != 0 {
+    if !nav_node_fits(nav, std::slice::from_ref(l)) || link_put(nav, l.pid, l.seed, l.target.as_str()) != 0 {
         return -1;
     }
     let at = link_slot(nav, l.pid, l.seed);
     nav.links[at] = *l;
+    node_outline_fit(&mut nav.links[at]);
     0
 }
 
@@ -1231,6 +1328,11 @@ pub fn nav_link_copy(nav: &mut Nav, from: u32, to: u32) -> i32 {
     if have + new > NAV_LINKS_PER_PAGE.max(have) || nav.links.len() as i32 + new > NAV_LINKS_MAX {
         return -1;
     }
+    // (the copies of links to notes, less what the links they replace took, within the budget)
+    let copies: Vec<NavLink> = src.iter().map(|l| NavLink { pid: to, ..*l }).collect();
+    if !nav_node_fits(nav, &copies) {
+        return -1;
+    }
     for l in src {
         let copy = NavLink { pid: to, ..l };
         if link_put(nav, to, l.seed, l.target.as_str()) != 0 {
@@ -1329,6 +1431,12 @@ pub fn nav_save_links(id: &str, nav: &mut Nav, nb: &NotebookInfo) -> i32 {
         nav.links.retain(|l| link_kept(l, nb));
         backlinks_note_saved(id, &nav.links);
         libindex_note_links(id, &nav.links);
+        // The notes' index (Grimacs): this notebook's links to notes as saved, when it has or had any.
+        let nodes: Vec<(u32, String)> = nav.links.iter().filter(|l| nav_node_target(l.target.as_str()).is_some()).map(|l| (l.pid, l.target.as_str().to_string())).collect();
+        if !nodes.is_empty() || nav.links_nodes {
+            crate::roam::roam_page_links_saved(id, &nodes);
+        }
+        nav.links_nodes = !nodes.is_empty();
     }
     rc
 }

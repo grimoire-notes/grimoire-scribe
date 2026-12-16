@@ -4187,3 +4187,39 @@ on the device's own library:
 5. **Nothing written**: note graph-all.ini's size and time (`ls -l --full-time /mnt/us/grimoire/graph-all.ini`) before
    opening the Graph twice without changing a link: they stay. In Classic (Settings, theme) the tags have Classic's
    rounded button frame.
+
+## 2.5, Grimacs (issue #492): device checks
+
+Not run on a device. The Mac's tests: the unit tests of textview.rs, orgline.rs, notelink.rs, roam.rs, roamid.rs,
+roamfile.rs, roamindex.rs, roamgraph.rs, grimacs*.rs, nodepick.rs, nav.rs, linkbar.rs, linkcard.rs, libindex.rs and
+mapview.rs, rust/tests/test_roam.rs and test_nav_node_links.rs, test_sec_invariants (Grimacs opens and writes files
+inside Notes only), and the `# rust-only` scenarios grimacs_0 to grimacs_11, grimacs_e2e_1 to _8, roam_1_index,
+roam_page_1 to _3, roam_graph_1, text_8_org and text_9_links, with tests/l10n/grimacs.qs fitting every text in every
+language and style. `tools/roam_emacs_check.sh` compares the index with org-roam's own for the `.org` fixtures.
+
+On the Kindle Scribe on its new firmware, once with a paired keyboard and once with none paired (the touch-only
+run: the chips, which-key's sheet, the on-screen minibuffer). Each item is a question; only what the owner reports
+is a result.
+
+1. **Opening**: does the All apps page show Grimacs last, after the packages, with the banner's "G" as its icon, and
+   is the home row as it was? Does the start screen's banner show its grays (no black smears) after the full
+   refresh of entering?
+2. **Touch only**: with no keyboard, can every command be reached through the `C-x`, `C-c`, `M-x` and `C-g` chips and
+   which-key's rows? Does the on-screen minibuffer list rows that a tap picks?
+3. **Typing speed**: in a 200 KiB `.org` file, does typing keep up (the changed lines fast, the grays settling about a
+   second after a pause)? Does anything flash besides entering, `C-l` and M-x butterfly?
+4. **Your notes**: with the `.org` files of `~/notes` copied in (docs/GRIMACS.md section 4.8: the `.org` files only,
+   after the sync service has them downloaded), does `M-x org-roam-db-sync` index them, and do `C-c n f`, `C-c n i`
+   and `C-c n l` find what Emacs finds? After a few edits, copied back and synced in Emacs, does a `git diff` (or a
+   byte compare) show only the edits made?
+5. **Capture from a page**: does `capture-note` (bound in Settings > Buttons or Gestures, Index group) ask for a
+   title, make the note with its link back to the page, and does Back return to the page as it was? Does the page's
+   Links bar then list the note under Linked from?
+6. **A page's link to a note**: made with Link to... > Note..., tapped, does it open Grimacs at the note, and does
+   Back return to the page? Does an older 2.4 build, opening that notebook, keep the link (back in 2.5 it is still
+   there)?
+7. **The Graph**: does the Graph of all notebooks show the Notes island with the notes' titles? Does a note's Open
+   go to Grimacs, and Back to the Graph? Does `C-c n g` open the Graph at the node and its Back (and two fingers
+   up) return to Grimacs?
+8. **A changed file**: with a buffer edited and not saved, the Kindle put to sleep and the note replaced over USB,
+   does Grimacs ask on waking, and are the edits in `#name#` beside the note whatever the answer?

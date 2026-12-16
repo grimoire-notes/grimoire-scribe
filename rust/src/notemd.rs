@@ -25,8 +25,63 @@ pub enum Block {
     /// a code fence's line: the one that opens a fence (three or more backticks or tildes, then its info string) or
     /// the one that closes it
     Fence,
-    /// a line inside a code fence: code, no markdown
+    /// a line inside a code fence: code, no markdown (Org: a line inside a src, example, export or comment block, or
+    /// a fixed-width line `: text`)
     Code,
+    // ---- Org's kinds (orgline.rs), and Markdown's front matter ----
+    /// `#+title: ...`: the document's title
+    Title,
+    /// `#+key: value` (Org), or a line of Markdown's front matter (its `---` lines too)
+    Keyword,
+    /// a drawer's line: `:PROPERTIES:`, `:END:`, a property, or any line between them
+    Drawer,
+    /// `# a comment`
+    Comment,
+    /// a table's row: `| a | b |`
+    Table,
+    /// a list item whose box is `[-]` (some of its items done)
+    Partial,
+}
+
+/// An Org block open (`#+begin_<kind>` until `#+end_<kind>`, any case): its kind in lower case (up to 12 bytes kept,
+/// with its whole length), and whether nothing in it is read as Org (src, example, export and comment blocks).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OrgBlock {
+    pub kind: [u8; 12],
+    pub len: u8,
+    pub verbatim: bool,
+}
+
+impl OrgBlock {
+    /// The block `#+begin_<kind>` opens.
+    pub fn of(kind: &str) -> OrgBlock {
+        let mut k = [0u8; 12];
+        for (d, c) in k.iter_mut().zip(kind.bytes()) {
+            *d = c.to_ascii_lowercase();
+        }
+        let verbatim = ["src", "example", "export", "comment"].iter().any(|v| kind.eq_ignore_ascii_case(v));
+        OrgBlock { kind: k, len: kind.len().min(255) as u8, verbatim }
+    }
+
+    /// Whether `#+end_<kind>` closes it.
+    pub fn closed_by(&self, kind: &str) -> bool {
+        let n = kind.len().min(12);
+        kind.len().min(255) as u8 == self.len && kind.as_bytes()[..n].iter().zip(&self.kind[..n]).all(|(a, b)| a.to_ascii_lowercase() == *b)
+    }
+}
+
+/// What a line leaves open for the line after it: nothing, a code fence (Markdown), the front matter (Markdown: a
+/// `---` first line until the next `---`), an Org block, or an Org drawer. `Top` is what the first line of a text is
+/// read with (Markdown's front matter opens only there); no line leaves it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Carry {
+    #[default]
+    None,
+    Top,
+    Fence(Fence),
+    Front,
+    Block(OrgBlock),
+    Drawer,
 }
 
 /// A code fence open: its character (a backtick or a tilde) and how many of it opened it (a line of at least as many
@@ -37,10 +92,14 @@ pub struct Fence {
     pub len: usize,
 }
 
-/// A line read as markdown: what it is, where its marker starts (after the leading white space) and ends (where the
-/// line's own text starts, its space included), a task's box (`[`'s place), its bold parts, each the place of its
-/// opening `**` and of its closing one, its code parts, each its opening run of backticks (where it starts, how
-/// many) and the place of its closing run, and the code fence open after it (None outside any).
+/// A line read as markdown (or as Org, by orgline.rs): what it is, where its marker starts (after the leading white
+/// space) and ends (where the line's own text starts, its space included), a task's box (`[`'s place), its bold
+/// parts, each the place of its opening `**` and of its closing one, its code parts, each its opening run of
+/// backticks (where it starts, how many) and the place of its closing run, and what it leaves open for the line after
+/// it (a code fence, the front matter, an Org block or drawer). Org's own: its emphasis (each the place of its opening
+/// marker, of its closing one, and the marker: `*` bold, `/` italic, `_` underline, `+` strike, `=` verbatim, `~`
+/// code; an inner one after the one that holds it), a heading's TODO keyword (its bytes, and whether it is DONE)
+/// and where its tags start (0 for none).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MdLine {
     pub block: Block,
@@ -49,11 +108,17 @@ pub struct MdLine {
     pub box_at: usize,
     pub bold: Vec<(usize, usize)>,
     pub code: Vec<(usize, usize, usize)>,
-    pub fence: Option<Fence>,
+    pub carry: Carry,
+    pub emph: Vec<(usize, usize, u8)>,
+    pub todo: Option<(usize, usize, bool)>,
+    pub tags: usize,
 }
 
 /// A part of a line as drawn: plain or bold, a marker (drawn lighter) or a task's box (drawn as a box, its three
-/// characters' width), code (in the fixed face, bold where what holds it is).
+/// characters' width), code (in the fixed face, bold where what holds it is). And what links and Org add: a link's
+/// shown part (black, underlined), underlined and struck text (Org's `_u_` and `+s+`), a TODO keyword (an inverse
+/// badge) and a DONE one (gray), a part that takes no room and draws nothing (`hidden`: a link's target away from the
+/// caret, a zero-width character), and the one character a hidden target shows as an ellipsis (`stub`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
@@ -62,6 +127,13 @@ pub struct Span {
     pub marker: bool,
     pub boxed: bool,
     pub code: bool,
+    pub link: bool,
+    pub underline: bool,
+    pub strike: bool,
+    pub todo: bool,
+    pub done: bool,
+    pub hidden: bool,
+    pub stub: bool,
 }
 
 /// One replacement in a text: at a byte, so many bytes taken out and this put in.
@@ -208,19 +280,37 @@ fn is_rule(s: &str, lead: usize) -> bool {
     n >= 3
 }
 
-/// What a line (no line break in it) is, as markdown, with no code fence open above it.
+/// What a line (no line break in it) is, as markdown, with nothing open above it.
 pub fn md_line(s: &str) -> MdLine {
-    md_line_after(s, None)
+    md_line_after(s, Carry::None)
 }
 
-/// What a line (no line break in it) is, as markdown, the code fence `open` above it (None for none): inside a fence
-/// a line is code, or the fence that closes it, and nothing in it is markdown.
-pub fn md_line_after(s: &str, open: Option<Fence>) -> MdLine {
-    if let Some(f) = open {
-        // a closing fence: as many of the fence's character or more, no more than three in, and nothing after
-        let closes = fence_run(s, Some(f.ch)).is_some_and(|(_, lead, n)| n >= f.len && s[lead + n..].trim().is_empty());
-        let block = if closes { Block::Fence } else { Block::Code };
-        return MdLine { block, marker_end: s.len(), fence: (!closes).then_some(f), ..Default::default() };
+/// Whether a line inside Markdown's front matter reads as YAML: empty, indented, a list's `- ` or a `#` comment, or
+/// a key (no white space in it) and a colon before a space or the line's end.
+fn yaml_like(s: &str) -> bool {
+    if s.trim().is_empty() || s.starts_with([' ', '\t', '-', '#']) {
+        return true;
+    }
+    s.find(':').is_some_and(|c| c > 0 && !s[..c].contains(char::is_whitespace) && matches!(s.as_bytes().get(c + 1), None | Some(b' ' | b'\t')))
+}
+
+/// What a line (no line break in it) is, as markdown, with what the line above it left `open`: inside a code fence a
+/// line is code, or the fence that closes it, and nothing in it is markdown. The front matter opens only on the
+/// text's first line (`Top`): a `---` line, then lines that read as YAML (one that does not ends it, read as
+/// markdown), until the next `---`; each of its lines, the two `---` too, is a gray keyword line, not a rule. Org's
+/// blocks and drawers mean nothing here.
+pub fn md_line_after(s: &str, open: Carry) -> MdLine {
+    let whole = |block: Block, carry: Carry| MdLine { block, marker_end: s.len(), carry, ..Default::default() };
+    match open {
+        Carry::Fence(f) => {
+            // a closing fence: as many of the fence's character or more, no more than three in, and nothing after
+            let closes = fence_run(s, Some(f.ch)).is_some_and(|(_, lead, n)| n >= f.len && s[lead + n..].trim().is_empty());
+            return if closes { whole(Block::Fence, Carry::None) } else { whole(Block::Code, open) };
+        }
+        Carry::Front if s.trim_end() == "---" => return whole(Block::Keyword, Carry::None),
+        Carry::Front if yaml_like(s) => return whole(Block::Keyword, Carry::Front),
+        Carry::Top if s.trim_end() == "---" => return whole(Block::Keyword, Carry::Front),
+        _ => {}
     }
     let lead = s.len() - s.trim_start_matches([' ', '\t']).len();
     let b = s.as_bytes();
@@ -228,7 +318,7 @@ pub fn md_line_after(s: &str, open: Option<Fence>) -> MdLine {
     // a fence that opens: its info string (what follows its run) holds no backtick when its run is of backticks
     if let Some((ch, lead, n)) = fence_run(s, None) {
         if ch == b'~' || !s[lead + n..].contains('`') {
-            return MdLine { block: Block::Fence, marker_end: s.len(), fence: Some(Fence { ch, len: n }), ..Default::default() };
+            return whole(Block::Fence, Carry::Fence(Fence { ch, len: n }));
         }
     }
     // a heading: one to six #, then a space or the line's end, no more than three spaces in
@@ -267,7 +357,7 @@ impl MdLine {
         let mut out = Vec::new();
         let mut push = |start: usize, end: usize, bold: bool, marker: bool, boxed: bool, code: bool| {
             if end > start {
-                out.push(Span { start, end, bold, marker, boxed, code });
+                out.push(Span { start, end, bold, marker, boxed, code, ..Default::default() });
             }
         };
         match self.block {
@@ -277,6 +367,10 @@ impl MdLine {
             }
             Block::Code => {
                 push(0, len, false, false, false, true);
+                return out;
+            }
+            Block::Keyword => {
+                push(0, len, false, true, false, false);
                 return out;
             }
             _ => {}
@@ -326,10 +420,10 @@ pub enum Enter {
     End,
 }
 
-/// What Enter does at byte `caret` of line s, the code fence `open` above it: on a list item or a task with the caret
-/// after its marker, the next line starts with the same marker (a number one more, a box unchecked); on an item that
-/// holds nothing but its marker, the marker goes. Anywhere else, inside a code fence too, a plain line break.
-pub fn md_enter(s: &str, caret: usize, open: Option<Fence>) -> Enter {
+/// What Enter does at byte `caret` of line s, with what the line above left `open`: on a list item or a task with the
+/// caret after its marker, the next line starts with the same marker (a number one more, a box unchecked); on an item
+/// that holds nothing but its marker, the marker goes. Anywhere else, inside a code fence too, a plain line break.
+pub fn md_enter(s: &str, caret: usize, open: Carry) -> Enter {
     let m = md_line_after(s, open);
     if !matches!(m.block, Block::Item | Block::Task(_)) || caret < m.marker_end {
         return Enter::Plain;
@@ -362,7 +456,7 @@ pub fn md_toggle(s: &str) -> Option<(usize, &'static str)> {
 
 /// The lines of text that the selection anchor..caret touches: each line's start and end (its line break not in it).
 /// A selection that ends at a line's start leaves that line out; a caret alone touches its own line.
-fn lines_touched(text: &str, anchor: usize, caret: usize) -> Vec<(usize, usize)> {
+pub(crate) fn lines_touched(text: &str, anchor: usize, caret: usize) -> Vec<(usize, usize)> {
     let (s, e) = (anchor.min(caret), anchor.max(caret));
     let e = if e > s && text[..e].ends_with('\n') { e - 1 } else { e };
     let mut out = Vec::new();
@@ -382,13 +476,18 @@ fn lines_touched(text: &str, anchor: usize, caret: usize) -> Vec<(usize, usize)>
 /// nothing selected): Tab puts INDENT at the start of each that is not empty, Shift+Tab takes from each a tab or up to
 /// INDENT's spaces at its start. The selection follows its text. None when nothing changes.
 pub fn md_indent(text: &str, anchor: usize, caret: usize, out: bool) -> Option<Edits> {
+    md_indent_by(text, anchor, caret, out, INDENT)
+}
+
+/// md_indent with a level of `unit` (spaces): Org's lists indent by two.
+pub fn md_indent_by(text: &str, anchor: usize, caret: usize, out: bool, unit: &'static str) -> Option<Edits> {
     let mut edits = Vec::new();
     for (ls, le) in lines_touched(text, anchor, caret) {
         let line = &text[ls..le];
         if !out && !line.is_empty() {
-            edits.push(Edit { at: ls, del: 0, ins: INDENT });
+            edits.push(Edit { at: ls, del: 0, ins: unit });
         } else if out {
-            let n = if line.starts_with('\t') { 1 } else { line.bytes().take(INDENT.len()).take_while(|&c| c == b' ').count() };
+            let n = if line.starts_with('\t') { 1 } else { line.bytes().take(unit.len()).take_while(|&c| c == b' ').count() };
             if n > 0 {
                 edits.push(Edit { at: ls, del: n, ins: "" });
             }
@@ -596,21 +695,21 @@ mod tests {
 
     #[test]
     fn enter_carries_the_marker_on_and_ends_an_empty_item() {
-        assert_eq!(md_enter("- one", 5, None), Enter::Continue("- ".into()));
-        assert_eq!(md_enter("  * one", 7, None), Enter::Continue("  * ".into()));
-        assert_eq!(md_enter("9. nine", 7, None), Enter::Continue("10. ".into()));
-        assert_eq!(md_enter("3) c", 4, None), Enter::Continue("4) ".into()));
-        assert_eq!(md_enter("- [x] done", 10, None), Enter::Continue("- [ ] ".into()));
-        assert_eq!(md_enter("- ", 2, None), Enter::End);
-        assert_eq!(md_enter("- [ ] ", 6, None), Enter::End);
-        assert_eq!(md_enter("plain", 5, None), Enter::Plain);
-        assert_eq!(md_enter("# Head", 6, None), Enter::Plain);
+        assert_eq!(md_enter("- one", 5, Carry::None), Enter::Continue("- ".into()));
+        assert_eq!(md_enter("  * one", 7, Carry::None), Enter::Continue("  * ".into()));
+        assert_eq!(md_enter("9. nine", 7, Carry::None), Enter::Continue("10. ".into()));
+        assert_eq!(md_enter("3) c", 4, Carry::None), Enter::Continue("4) ".into()));
+        assert_eq!(md_enter("- [x] done", 10, Carry::None), Enter::Continue("- [ ] ".into()));
+        assert_eq!(md_enter("- ", 2, Carry::None), Enter::End);
+        assert_eq!(md_enter("- [ ] ", 6, Carry::None), Enter::End);
+        assert_eq!(md_enter("plain", 5, Carry::None), Enter::Plain);
+        assert_eq!(md_enter("# Head", 6, Carry::None), Enter::Plain);
         // the caret inside the marker: a plain break
-        assert_eq!(md_enter("- one", 1, None), Enter::Plain);
+        assert_eq!(md_enter("- one", 1, Carry::None), Enter::Plain);
         // inside a code fence, and on a fence, a plain break
-        let open = Some(Fence { ch: b'`', len: 3 });
+        let open = Carry::Fence(Fence { ch: b'`', len: 3 });
         assert_eq!(md_enter("- one", 5, open), Enter::Plain);
-        assert_eq!(md_enter("```", 3, None), Enter::Plain);
+        assert_eq!(md_enter("```", 3, Carry::None), Enter::Plain);
     }
 
     #[test]
@@ -656,26 +755,26 @@ mod tests {
     fn a_code_fence_holds_lines_that_are_not_markdown() {
         // each line read with the fence open above it, as the layout reads them
         let lines = ["# Title", "```rust", "# not a heading", "- not an item", "**not bold** `x`", "``", "````", "- [ ] a task", "~~~~ py", "~~~", "~~~~", "- after"];
-        let mut open = None;
+        let mut open = Carry::None;
         let mut got = Vec::new();
         for l in lines {
             let m = md_line_after(l, open);
-            open = m.fence;
+            open = m.carry;
             got.push(m.block);
         }
         use Block::*;
         assert_eq!(got, [Heading(1), Fence, Code, Code, Code, Code, Fence, Task(false), Fence, Code, Fence, Item]);
         // a closing fence: as many of the same mark or more, nothing after it, no more than three in
-        let f = Some(super::Fence { ch: b'`', len: 4 });
+        let f = Carry::Fence(super::Fence { ch: b'`', len: 4 });
         assert_eq!(md_line_after("```", f).block, Code);
         assert_eq!(md_line_after("   `````  ", f).block, Fence);
         assert_eq!(md_line_after("```` x", f).block, Code);
         assert_eq!(md_line_after("~~~~", f).block, Code);
         assert_eq!(md_line_after("    ````", f).block, Code);
-        assert_eq!(md_line_after("````", f).fence, None);
-        assert_eq!(md_line_after("x", f).fence, f);
+        assert_eq!(md_line_after("````", f).carry, Carry::None);
+        assert_eq!(md_line_after("x", f).carry, f);
         // an opening fence: three or more, its info string free of backticks when its run is of them
-        assert_eq!(md_line("```").fence, Some(super::Fence { ch: b'`', len: 3 }));
+        assert_eq!(md_line("```").carry, Carry::Fence(super::Fence { ch: b'`', len: 3 }));
         assert_eq!(md_line("``` a`b").block, Plain);
         assert_eq!(md_line("~~~ a`b").block, Fence);
         assert_eq!(md_line("``").block, Plain);
@@ -683,9 +782,9 @@ mod tests {
         // drawn: a fence a marker in the fixed face, code in the fixed face, nothing else in either
         let sp = md_line("```js").spans(5);
         assert_eq!(sp, [Span { start: 0, end: 5, marker: true, code: true, ..Default::default() }]);
-        let sp = md_line_after("  # x", Some(super::Fence { ch: b'~', len: 3 })).spans(5);
+        let sp = md_line_after("  # x", Carry::Fence(super::Fence { ch: b'~', len: 3 })).spans(5);
         assert_eq!(sp, [Span { start: 0, end: 5, code: true, ..Default::default() }]);
-        assert_eq!(md_line_after("", Some(super::Fence { ch: b'~', len: 3 })).spans(0), []);
+        assert_eq!(md_line_after("", Carry::Fence(super::Fence { ch: b'~', len: 3 })).spans(0), []);
     }
 
     #[test]
@@ -806,5 +905,70 @@ mod tests {
         assert_eq!(applied("a****b", &e), "a******b");
         // only white space selected: nothing
         assert_eq!(md_emphasis("a   b", 1, 4, "**"), None);
+    }
+
+    /// Each line read with what the line above left open, the first with `Top`, as the layout reads a text.
+    fn blocks_of(lines: &[&str]) -> Vec<Block> {
+        let mut open = Carry::Top;
+        lines
+            .iter()
+            .map(|l| {
+                let m = md_line_after(l, open);
+                open = m.carry;
+                m.block
+            })
+            .collect()
+    }
+
+    // Front matter (md-roam's): a `---` first line through the next `---`, each line a gray keyword line (not a rule,
+    // not a heading, no bold), and what follows markdown again.
+    #[test]
+    fn front_matter_is_keyword_lines_from_the_first_line_only() {
+        use Block::*;
+        let note = ["---", "id: F1E2", "title: Waves", "roam_aliases: [\"Wave\", \"Swell\"]", "tags: #physics", "---", "# Waves", "**bold**"];
+        assert_eq!(blocks_of(&note), [Keyword, Keyword, Keyword, Keyword, Keyword, Keyword, Heading(1), Plain]);
+        // a keyword line is a marker throughout (drawn gray)
+        let m = md_line_after("title: **x**", Carry::Front);
+        assert!(m.bold.is_empty());
+        assert_eq!(m.spans(12), [Span { start: 0, end: 12, marker: true, ..Default::default() }]);
+        // only on the first line: a `---` later is a rule
+        assert_eq!(blocks_of(&["text", "---", "id: x", "---"]), [Plain, Rule, Plain, Rule]);
+        // trailing spaces after the dashes are allowed, more dashes are a rule
+        assert_eq!(blocks_of(&["---  ", "a: b", "--- "]), [Keyword, Keyword, Keyword]);
+        assert_eq!(blocks_of(&["----", "a: b"]), [Rule, Plain]);
+        // a line that is not YAML ends it (read as markdown), so a note that opens with a rule loses one line at most
+        assert_eq!(blocks_of(&["---", "Some paragraph here", "- item"]), [Keyword, Plain, Item]);
+        assert_eq!(blocks_of(&["---", "", "  nested: 1", "- a", "# note", "k:", "---", "x"]), [Keyword, Keyword, Keyword, Keyword, Keyword, Keyword, Keyword, Plain]);
+        // after it nothing is open
+        let mut open = Carry::Top;
+        for l in ["---", "id: x", "---"] {
+            open = md_line_after(l, open).carry;
+        }
+        assert_eq!(open, Carry::None);
+        // Enter on a front matter line: a plain break, and md_line (no carry) never reads front matter
+        assert_eq!(md_enter("- a: b", 6, Carry::Front), Enter::Plain);
+        assert_eq!(md_line("---").block, Rule);
+        // Org's blocks and drawers carried in mean nothing to markdown
+        assert_eq!(md_line_after("# h", Carry::Drawer).block, Heading(1));
+        assert_eq!(md_line_after("- a", Carry::Block(OrgBlock::of("src"))).block, Item);
+    }
+
+    // A task's box toggled in markdown stays lower case `x`; an Org block's kind is matched in any case, its
+    // verbatim kinds known.
+    #[test]
+    fn toggles_stay_lowercase_and_org_blocks_match_in_any_case() {
+        assert_eq!(md_toggle("- [ ] a"), Some((3, "x")));
+        assert_eq!(md_toggle("- [X] a"), Some((3, " ")));
+        let b = OrgBlock::of("SRC");
+        assert!(b.verbatim && b.closed_by("src") && b.closed_by("Src") && !b.closed_by("srcx") && !b.closed_by("example"));
+        let q = OrgBlock::of("quote");
+        assert!(!q.verbatim && q.closed_by("QUOTE"));
+        let long = OrgBlock::of("averyverylongblockname");
+        assert!(long.closed_by("AVERYVERYLONGBLOCKNAME") && !long.closed_by("averyverylong"));
+        // Org's tab: two spaces a level
+        let e = md_indent_by("- a", 0, 0, false, "  ").unwrap();
+        assert_eq!(applied("- a", &e), "  - a");
+        let e = md_indent_by("   - a", 0, 0, true, "  ").unwrap();
+        assert_eq!(applied("   - a", &e), " - a");
     }
 }
