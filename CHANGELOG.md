@@ -122,6 +122,31 @@
 - New texts: Grimacs's prompts, questions and messages, its start screen, Capture note, the Note... picker and its
   toasts, and the Graph's note card (71 in all); Spanish has them, Polish and Japanese show them in English until
   their translator's text comes.
+- **Grimacs on a computer** (#544). Where Grimoire runs on a computer, C-x C-f asks "Find file: " at the folder in
+  front and completes paths as Emacs with Vertico does (TAB enters a folder, M-DEL climbs, `~/` starts again at
+  home), and opens any text file the account may read; a path into Notes is a note. A file outside Notes is written
+  only when it is saved (C-x C-s, `s-s`, C-x s, C-x C-c): through a new file beside it that then takes its place, a
+  backup `name~` kept before the first save, and the edits kept in an auto-save copy until then. Grimoire's own files
+  and files that are hard-linked or another user's open read only, and each says why. dread (C-x d) lists the
+  computer's folders, Command is `s-` as in Emacs.app, and kills and yanks go through the system's clipboard. On
+  every device a note can go in folders not made yet: M-x make-directory, or a yes to the save's question, makes
+  them; and the Notes folder is made when it is missing.
+- New texts: Grimacs's file prompt (Find file:, Make directory:), the reasons a file opens read only or does not open,
+  the save's questions and failures, and the Notes refusals (33 in all); Spanish has them, Polish and Japanese show
+  them in English until their translator's text comes.
+- **Grimacs's init file** (#548). Grimacs reads an init file when it opens, as Emacs does: `~/.grimacs.d/init.el` on
+  a computer, `grimoire/grimacs/init.el` on the Kindle. It takes settings (which-key's delay, evil mode, auto-save,
+  backups, where C-x C-f starts, the first buffer), keys in every map and evil state, commands of your own (defun,
+  defalias, keyboard macros, lambdas), hooks (startup, find-file, mode and save hooks), use-package blocks,
+  conditions on the machine and `load` of files beside it. It is read as data, never run as Lisp: a form Grimacs does
+  not have is skipped and listed in `*Warnings*` with its line, and Grimacs always opens. C-c I, M-x
+  find-user-init-file, SPC f P and the start screen's new fourth item, "Open private configuration", open it (a
+  starter when there is none); C-c C-e applies it, C-x C-e one form, M-: a form typed. docs/GRIMACS-INIT.md lists
+  every form.
+- New texts: the start screen's "Open private configuration", the `*Warnings*` lines (Errors in %s, Not in Grimacs
+  (skipped), the errors and notes of a load), the echo's Loaded %s and %s has errors, Eval:, Describe variable:, the
+  starter's line, and the y-or-n forms of two questions (43 in all); Spanish has them, Polish and Japanese show them
+  in English until their translator's text comes.
 
 - **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
   open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app

@@ -185,6 +185,16 @@ and no links, as on the Kindle; the simulator's `GRIMOIRE_SIM_RELEASE_FEED` with
 `GRIMOIRE_SIM_RELEASE_PAGES` (both, or there is no feed), and `GRIMOIRE_SIM_OPENS_LINKS`, are those answers
 for the scenarios.
 
+A computer tells Grimacs about its files and keys (docs/GRIMACS.md 2.11). `files_reach` hands out the files
+reach (gfile.rs, `FileReach`: the home folder, the path rules, how a save replaces a file and how the trash
+takes one); with it Grimacs's C-x C-f, dread and saves reach any file the account may read or write, and
+without it (the default, as on the Kindle) Grimacs stays inside Notes. `sys_system_type` is Emacs's
+`system-type` (default "gnu/linux"). `sys_clipboard_text` and `sys_clipboard_set` are the system clipboard
+other programs share (default: none, Grimoire's own only). `input_keyboard_first` says a click or a tap leaves
+Grimacs's prompts to the keyboard, with no on-screen keyboard (default false). The simulator's
+`GRIMOIRE_SIM_COMPUTER`, `GRIMOIRE_SIM_ONLINE_ONLY`, `GRIMOIRE_SIM_SYSTEM_TYPE`, `GRIMOIRE_SIM_CLIPBOARD` and
+`GRIMOIRE_SIM_KEYBOARD_FIRST` are those answers for the scenarios (docs/SIM.md).
+
 And it says what the device is called (`sys_device_name`). The English and the translations say
 Kindle; on a platform with another name every looked-up text has that name in its place, "Kindle
 Scribe" as a whole (i18n.rs, the device's name). No string changes for it. Settings > System >

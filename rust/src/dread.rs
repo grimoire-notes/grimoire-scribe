@@ -20,7 +20,8 @@
 //!   is never renamed or trashed. Grimacs opens
 //!   `.org` and `.md` notes in Notes only; anything else listed is looked at, and may be copied into Notes.
 
-use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Kind};
+use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Kind, Loc};
+use crate::light;
 use crate::grimacscmd as cmd;
 use crate::grimacsmini::Cand;
 use crate::prelude::*;
@@ -51,12 +52,14 @@ pub struct DEntry {
 }
 
 /// A dread buffer's state: its folder (relative to the data folder, "" for the data folder itself), its entries in
-/// the order shown (`..` first below the top), and the entry at point.
+/// the order shown (`..` first below the top), and the entry at point. On a computer, a folder outside the data
+/// folder has its real path in `real`, and `dir` holds it as shown (with `~`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Dread {
     pub dir: String,
     pub entries: Vec<DEntry>,
     pub sel: usize,
+    pub real: Option<String>,
 }
 
 /// What a dread question asks for: the folder (`C-x d`), a new folder's name, where entries go (rename, copy), and
@@ -215,11 +218,16 @@ pub fn dread_list(root: &str, rel: &str) -> Option<Vec<DEntry>> {
             break;
         }
     }
-    out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.name.cmp(&b.name)));
+    sort_entries(&mut out);
     if !rel.is_empty() {
         out.insert(0, DEntry { name: "..".into(), dir: true, size: 0, mtime: 0, mark: b' ' });
     }
     Some(out)
+}
+
+/// Entries in dread's order: folders first, then files, each by name (case folded).
+fn sort_entries(out: &mut [DEntry]) {
+    out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.name.cmp(&b.name)));
 }
 
 /// A size as `ls -h` writes it: bytes up to 1023, then one decimal under 10 and none after, with K, M or G.
@@ -265,9 +273,10 @@ pub fn dread_line(e: &DEntry, now: i64) -> (String, usize) {
     (format!("{head}{}{}", e.name, if e.dir { "/" } else { "" }), at)
 }
 
-/// The listing's text: its folder's line (`  /notes:`), then one line an entry.
+/// The listing's text: its folder's line (`  /notes:`; a computer folder's as shown, `  ~/Documents:`), then one
+/// line an entry.
 pub fn dread_text(d: &Dread, now: i64) -> String {
-    let mut t = format!("  /{}:", d.dir);
+    let mut t = if d.real.is_some() { format!("  {}:", d.dir) } else { format!("  /{}:", d.dir) };
     for e in &d.entries {
         t.push('\n');
         t.push_str(&dread_line(e, now).0);
@@ -328,9 +337,14 @@ fn open_dir(a: &mut App, rel: &str, at: Option<&str>) -> bool {
         return false;
     };
     let sel = at.and_then(|n| entries.iter().position(|e| e.name == n)).unwrap_or(if rel.is_empty() || entries.len() < 2 { 0 } else { 1 });
-    let d = Dread { dir: rel.to_string(), entries, sel };
-    let text = dread_text(&d, sys_wall_clock());
+    let d = Dread { dir: rel.to_string(), entries, sel, real: None };
     let name = if rel.is_empty() { "/".to_string() } else { format!("{}/", rel.rsplit('/').next().unwrap_or(rel)) };
+    show_dread(a, d, name)
+}
+
+/// A listing put in the dread buffer (made, or the one there filled again) and shown.
+fn show_dread(a: &mut App, d: Dread, name: String) -> bool {
+    let text = dread_text(&d, sys_wall_clock());
     let back = cur(a).name.clone();
     let doc = TextDoc::new(&text, Dialect::Fixed, true);
     let was = st(a).cur;
@@ -357,6 +371,80 @@ fn open_dir(a: &mut App, rel: &str, at: Option<&str>) -> bool {
         g::redraw(a);
     }
     true
+}
+
+// ---- folders of a computer (docs/GRIMACS.md 2.11) ----
+
+/// The folder a dread buffer lists as a real path (inside the data folder, made canonical): the file prompts'
+/// default folder. None for any other buffer.
+pub(crate) fn dread_real_dir(b: &Buffer, r: &dyn crate::gfile::FileReach) -> Option<String> {
+    let d = b.dread.as_deref().filter(|_| b.kind == Kind::Dread)?;
+    if let Some(real) = &d.real {
+        return Some(real.clone());
+    }
+    let root = crate::gfile::data_dir_real(r);
+    Some(if d.dir.is_empty() { root } else { format!("{root}/{}", d.dir) })
+}
+
+/// A computer folder listed in dread (C-x d, RET on a folder in a file prompt or in dread): inside the data folder,
+/// dread as it is over it; elsewhere its entries through gfile (dot names too, links to folders followed). False,
+/// with the echo saying why, when it cannot be listed.
+pub(crate) fn dread_open_real(a: &mut App, real: &str) -> bool {
+    open_real(a, real, None)
+}
+
+/// A computer folder listed, point on the entry named `at` when there is one.
+fn open_real(a: &mut App, real: &str, at: Option<&str>) -> bool {
+    let Some(r) = light::files_reach() else { return false };
+    let data = crate::gfile::data_dir_real(r);
+    if let Some(rel) = crate::gfile::strip_folder(real, &data, r.fold_case()) {
+        if !dread_rel_ok(rel) {
+            echo(a, tr("dread stays inside Grimoire's data folder."));
+            return false;
+        }
+        let rel = rel.to_string();
+        return open_dir(a, &rel, at);
+    }
+    let shown = crate::gfile::abbreviate(real, r);
+    let Some(list) = crate::gfile::list_long(real) else {
+        echo(a, &cformat!(tr("Can't list %s"), shown.as_str()));
+        return false;
+    };
+    let mut entries: Vec<DEntry> = list.into_iter().map(|e| DEntry { name: e.name, dir: e.dir, size: e.size, mtime: e.mtime, mark: b' ' }).collect();
+    sort_entries(&mut entries);
+    let top = r.split_root(real).is_some_and(|(_, rest)| rest.is_empty());
+    if !top {
+        entries.insert(0, DEntry { name: "..".into(), dir: true, size: 0, mtime: 0, mark: b' ' });
+    }
+    let sel = at.and_then(|n| entries.iter().position(|e| e.name == n)).unwrap_or(if top || entries.len() < 2 { 0 } else { 1 });
+    let name = if top { shown.clone() } else { format!("{}/", real.rsplit('/').next().unwrap_or(real)) };
+    show_dread(a, Dread { dir: shown, entries, sel, real: Some(real.to_string()) }, name)
+}
+
+/// C-x d's answer on a computer: a folder listed; a file's folder listed with point on it.
+fn real_dir_answer(a: &mut App, text: &str, r: &'static dyn crate::gfile::FileReach) {
+    let (_, dir) = cmd::prompt_dir(a, r);
+    let lexical = match crate::gfile::expand(text, &dir, r) {
+        Ok(l) => l,
+        Err(crate::gfile::Refusal::OtherUser(u)) => {
+            echo(a, &cformat!(tr("~%s: other users' folders are not opened."), u.as_str()));
+            return;
+        }
+        Err(_) => {
+            echo(a, &cformat!(tr("Can't list %s"), text));
+            return;
+        }
+    };
+    match crate::gfile::real_of(&lexical, r) {
+        Some((real, 0)) if std::fs::metadata(&real).is_ok_and(|m| m.is_dir()) => {
+            open_real(a, &real, None);
+        }
+        Some((real, 0)) => {
+            let name = real.rsplit('/').next().unwrap_or("").to_string();
+            open_real(a, crate::gfile::parent_of(&real), Some(&name));
+        }
+        _ => echo(a, &cformat!(tr("Can't list %s"), crate::gfile::abbreviate(&lexical, r).as_str())),
+    }
 }
 
 /// The folders in folder `rel` dread would list, by the directory entries' own types (no stat for a file: a
@@ -407,12 +495,17 @@ fn dir_cands(root: &str) -> Vec<String> {
 /// (Notes from any other buffer; the folder listed from dread's), and every folder below the data folder among the
 /// rows, as vertico would.
 pub(crate) fn dread_ask(a: &mut App) {
+    if let Some(r) = crate::grimacsrun::far() {
+        // (a computer: the path prompt, at the folder in front)
+        cmd::open_path_mini(a, Ask::Dread(DreadAsk::Dir), tr("Dread (directory): "), r);
+        return;
+    }
     let cands = dir_cands(&store_root()).into_iter().enumerate().map(|(i, t)| Cand { text: t, note: String::new(), arg: i }).collect();
     let dir = match here(a) {
         Some(d) => format!("/{}/", d.dir).replace("//", "/"),
         None => {
             let b = cur(a);
-            match b.rel.rsplit_once('/') {
+            match b.rel().rsplit_once('/') {
                 Some((f, _)) if b.kind == Kind::File && !f.is_empty() => format!("/notes/{f}/"),
                 _ => "/notes/".into(),
             }
@@ -478,6 +571,15 @@ fn open_entry(a: &mut App) {
         up(a);
         return;
     }
+    if let (Some(real), Some(r)) = (d.real.clone(), light::files_reach()) {
+        let p = format!("{}/{}", real.trim_end_matches('/'), e.name);
+        if e.dir {
+            open_real(a, &p, None);
+        } else {
+            cmd::visit_path(a, &p, &real, r, cmd::Place::Keep);
+        }
+        return;
+    }
     let rel = join(&dir, &e.name);
     if e.dir {
         open_dir(a, &rel, None);
@@ -488,6 +590,11 @@ fn open_entry(a: &mut App) {
             let r = r.to_string();
             cmd::visit(a, &r, cmd::Place::Keep);
         }
+        // (an init file in the data folder's `grimacs` folder: visited as one, through config_abs_of)
+        _ if rel.strip_prefix("grimacs/").is_some_and(|n| crate::roam::config_abs_of(n).is_some()) => {
+            let n = rel["grimacs/".len()..].to_string();
+            cmd::visit_config(a, &n, cmd::Place::Keep);
+        }
         _ => echo(a, tr("Grimacs visits files in Notes only.")),
     }
 }
@@ -495,6 +602,14 @@ fn open_entry(a: &mut App) {
 /// `^`: the folder above, point on the one left.
 fn up(a: &mut App) {
     let Some(d) = here(a) else { return };
+    if let (Some(real), Some(r)) = (d.real.clone(), light::files_reach()) {
+        if r.split_root(&real).is_none_or(|(_, rest)| rest.is_empty()) {
+            return;
+        }
+        let name = real.rsplit('/').next().unwrap_or("").to_string();
+        open_real(a, crate::gfile::parent_of(&real), Some(&name));
+        return;
+    }
     if d.dir.is_empty() {
         return;
     }
@@ -506,9 +621,13 @@ fn up(a: &mut App) {
 /// `g`: the folder listed again, point kept on its entry, the marks kept on the names still there.
 fn refresh(a: &mut App) {
     let Some(d) = here(a) else { return };
-    let (dir, at) = (d.dir.clone(), d.entries.get(d.sel).map(|e| e.name.clone()));
+    let (dir, at, real) = (d.dir.clone(), d.entries.get(d.sel).map(|e| e.name.clone()), d.real.clone());
     let marks: Vec<(String, u8)> = d.entries.iter().filter(|e| e.mark != b' ').map(|e| (e.name.clone(), e.mark)).collect();
-    if !open_dir(a, &dir, at.as_deref()) || marks.is_empty() {
+    let listed = match &real {
+        Some(p) => open_real(a, p, at.as_deref()),
+        None => open_dir(a, &dir, at.as_deref()),
+    };
+    if !listed || marks.is_empty() {
         return;
     }
     let Some(d) = here(a) else { return };
@@ -584,6 +703,8 @@ pub(crate) fn dread_key(a: &mut App, ch: &str) -> bool {
             put_point(a);
             g::after(a, Did::Moved);
         }
+        // (a computer's folder outside the data folder: listed and visited; its writes are a later lane)
+        "+" | "R" | "C" | "x" if here(a).is_some_and(|d| d.real.is_some()) => echo(a, tr("dread writes inside Notes only.")),
         "+" => {
             // TRANSLATORS: Grimacs's dread (Emacs's dired), the `+` prompt: a new folder's name, made in the folder
             // listed. About 600 px at 44 px.
@@ -626,27 +747,40 @@ fn ask_delete(a: &mut App) {
         echo(a, tr("(No deletions requested)"));
         return;
     }
-    let p = if names.len() == 1 {
-        // TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name): it goes to Grimoire's trash, from
-        // where Files puts it back. Keep "(yes or no)" and the answers yes and no as they are. About 1200 px at 44 px.
-        cformat!(tr("Move %s to the trash? (yes or no) "), names[0].as_str())
+    let (p, short) = if names.len() == 1 {
+        (
+            // TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name): it goes to Grimoire's trash, from
+            // where Files puts it back. Keep "(yes or no)" and the answers yes and no as they are. About 1200 px at 44 px.
+            cformat!(tr("Move %s to the trash? (yes or no) "), names[0].as_str()),
+            // TRANSLATORS: as "Move %s to the trash? (yes or no) ", asked when the init file sets use-short-answers:
+            // keep "(y or n)" and the answers y and n as they are.
+            cformat!(tr("Move %s to the trash? (y or n) "), names[0].as_str()),
+        )
     } else {
-        // TRANSLATORS: as "Move %s to the trash? (yes or no) ", for %d entries.
-        cformat!(ng_("Move %d file to the trash? (yes or no) ", "Move %d files to the trash? (yes or no) ", names.len() as i64), names.len() as i32)
+        (
+            // TRANSLATORS: as "Move %s to the trash? (yes or no) ", for %d entries.
+            cformat!(ng_("Move %d file to the trash? (yes or no) ", "Move %d files to the trash? (yes or no) ", names.len() as i64), names.len() as i32),
+            // TRANSLATORS: as "Move %s to the trash? (y or n) ", for %d entries.
+            cformat!(ng_("Move %d file to the trash? (y or n) ", "Move %d files to the trash? (y or n) ", names.len() as i64), names.len() as i32),
+        )
     };
-    cmd::open_yes_or_no(a, Ask::Dread(DreadAsk::Delete(names)), &p);
+    cmd::open_yes_or_no(a, Ask::Dread(DreadAsk::Delete(names)), &p, &short);
 }
 
 /// A dread question's answer (grimacscmd's answer).
 pub(crate) fn dread_answer(a: &mut App, q: DreadAsk, text: &str) {
+    if let (DreadAsk::Dir, Some(r)) = (&q, crate::grimacsrun::far()) {
+        real_dir_answer(a, text, r);
+        return;
+    }
     if let DreadAsk::Dir = q {
         let t = if text.trim().is_empty() { "/notes/" } else { text };
         match dread_resolve("", t) {
             Some(rel) => {
                 // (point on the note dread was asked from, when it is in that folder, as dired-jump would)
                 let b = cur(a);
-                let from = (b.kind == Kind::File && format!("notes/{}", b.rel).rsplit_once('/').map(|(d, _)| d) == Some(rel.as_str()))
-                    .then(|| cmd::base_name(&b.rel).to_string());
+                let from = (b.kind == Kind::File && format!("notes/{}", b.rel()).rsplit_once('/').map(|(d, _)| d) == Some(rel.as_str()))
+                    .then(|| cmd::base_name(b.rel()).to_string());
                 open_dir(a, &rel, from.as_deref());
             }
             // TRANSLATORS: Grimacs's dread (Emacs's dired) when the folder typed at C-x d is above Grimoire's data
@@ -656,6 +790,10 @@ pub(crate) fn dread_answer(a: &mut App, q: DreadAsk, text: &str) {
         return;
     }
     let Some(i) = dread_buf(a) else { return };
+    if st(a).bufs[i].dread.as_ref().is_some_and(|d| d.real.is_some()) {
+        echo(a, tr("dread writes inside Notes only."));
+        return;
+    }
     let dir = st(a).bufs[i].dread.as_ref().map_or(String::new(), |d| d.dir.clone());
     if matches!(q, DreadAsk::Rename(_) | DreadAsk::Copy(_)) && text.trim().is_empty() {
         return;
@@ -781,18 +919,18 @@ fn rename_entry(a: &mut App, root: &str, from: &str, to: &str) -> bool {
         if b.kind != Kind::File {
             continue;
         }
-        let new = if b.rel == fr {
+        let new = if b.rel() == fr {
             tr_.clone()
-        } else if let Some(rest) = b.rel.strip_prefix(&format!("{fr}/")) {
+        } else if let Some(rest) = b.rel().strip_prefix(&format!("{fr}/")) {
             format!("{tr_}/{rest}")
         } else {
             continue;
         };
         let base = cmd::base_name(&new).to_string();
-        let name = if base == cmd::base_name(&st(a).bufs[k].rel) { st(a).bufs[k].name.clone() } else { cmd::unique_name(a, &base) };
+        let name = if base == cmd::base_name(st(a).bufs[k].rel()) { st(a).bufs[k].name.clone() } else { cmd::unique_name(a, &base) };
         let b = &mut st(a).bufs[k];
         b.folder = parent(&new).to_string();
-        b.rel = new;
+        b.loc = Loc::Note(new);
         b.name = name;
     }
     true
@@ -849,7 +987,7 @@ fn trash_entry(a: &mut App, root: &str, rel: &str) -> bool {
         let r = in_notes(rel).unwrap_or("").to_string();
         let inside = format!("{r}/");
         let gone: Vec<usize> =
-            st(a).bufs.iter().enumerate().filter(|(_, b)| b.kind == Kind::File && (b.rel == r || b.rel.starts_with(&inside)) && !b.dirty).map(|(i, _)| i).collect();
+            st(a).bufs.iter().enumerate().filter(|(_, b)| b.kind == Kind::File && (b.rel() == r || b.rel().starts_with(&inside)) && !b.dirty).map(|(i, _)| i).collect();
         for i in gone.into_iter().rev() {
             cmd::kill_at(a, i);
         }
@@ -935,6 +1073,7 @@ fn entry_shown(b: &Buffer, k: usize) -> bool {
 pub(crate) fn dread_probe(b: &Buffer, key: &str) -> Option<String> {
     let d = b.dread.as_deref().filter(|_| b.kind == Kind::Dread)?;
     Some(match key {
+        "dir" if d.real.is_some() => d.dir.clone(),
         "dir" => format!("/{}", d.dir),
         "sel" => d.entries.get(d.sel).map_or(String::new(), |e| e.name.clone()),
         "count" => d.entries.len().to_string(),
@@ -1013,7 +1152,7 @@ mod tests {
         assert!(l.starts_with("* -     12  ") && l.ends_with("a.org") && &l[at..] == "a.org", "{l}");
         let d = DEntry { name: "posts".into(), dir: true, size: 0, mtime: now, mark: b' ' };
         assert!(dread_line(&d, now).0.ends_with(" posts/"));
-        let all = dread_text(&Dread { dir: "notes".into(), entries: vec![e, d], sel: 0 }, now);
+        let all = dread_text(&Dread { dir: "notes".into(), entries: vec![e, d], sel: 0, real: None }, now);
         assert_eq!(all.lines().count(), 3);
         assert_eq!(all.lines().next(), Some("  /notes:"));
     }

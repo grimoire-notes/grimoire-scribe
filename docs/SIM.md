@@ -434,6 +434,17 @@ script's `clock`. `GRIMOIRE_SIM_OPENS_LINKS=1` makes its system one with a brows
 `sys_open_link`): the card's Open hands it the release's page, which `link.opened` then says; `fail`, one
 that says it has a browser and opens nothing. Without it the system opens no links, as the Kindle's, and
 the card shows the page's address and its QR code. The scenario harness clears all three between runs.
+
+Grimacs on a computer (#544, docs/GRIMACS.md 2.11) has five hooks; the scenario harness clears them between runs,
+and unset they leave the sim as the Kindle is. `GRIMOIRE_SIM_COMPUTER=1` gives a files reach (`files_reach`) whose
+home, `~`, is the run's storage root (`GRIMOIRE_STORAGE`, a `# storage: 1` run's root, made canonical), so
+Grimoire's data folder is the `grimoire` folder inside home, as on a computer; its trash moves an entry into
+`<home>/.Trash/` under a name not taken there, and a save's replace or a trash outside home is refused.
+`GRIMOIRE_SIM_ONLINE_ONLY=a.txt,b.md` makes the files with those names online only (a cloud file not on the
+computer yet). `GRIMOIRE_SIM_SYSTEM_TYPE=darwin` sets Emacs's `system-type` (unset: `gnu/linux`).
+`GRIMOIRE_SIM_CLIPBOARD=<text>` gives a system clipboard that starts with that text (empty allowed), which Grimacs's
+kills replace and the probe `clipboard.system` reads; unset, there is none. `GRIMOIRE_SIM_KEYBOARD_FIRST=1` makes a
+click or a tap leave Grimacs's prompts to the keyboard, with no on-screen keyboard (`input_keyboard_first`).
 `GRIMOIRE_TOUCH_TUNE=v1` selects the old tuning table; otherwise the simulator and runner use
 the provisional `TG_TUNE`. The scenario harness clears both hooks between runs. Synthetic
 shapes and `tests/fixtures/touch/synthetic.txt` are regression inputs, not owner evidence.
@@ -640,6 +651,7 @@ shows what the app holds.
 | `keyboard.draws` | how many times an on-screen keyboard was drawn whole (`keyboard_draw`, keyboard.h) since this key was last checked, counted the same way (the runner answers this one too) |
 | `keyboard.clipboard` | what the keyboard's Cut or Copy took last (`keyboard_clipboard`: typed text, never the lasso's ink), empty before the first (the runner answers this one too; 2.1.0-beta.2) |
 | `link.opened` | the last address the app handed the simulated system to open (`sys_open_link`, with `GRIMOIRE_SIM_OPENS_LINKS=1`), empty before the first (the runner answers this one) |
+| `clipboard.system` | the simulated system clipboard's text (`GRIMOIRE_SIM_CLIPBOARD`, which Grimacs's kills replace), empty when there is none (the runner answers this one) |
 | `screen` | `library`, `editor`, `penset` (pen feel), `calib`, `share` or `text` (a text note, 2.4) |
 | `toast` | the toast showing, empty if none |
 | `focus` | (issue #526, rust/src/keynav.rs) the focus: `shown` or `hidden` (whether the ring shows), then, with a target in focus (the one the next key shows), the surface's name, its hit `ID:ARG` and its rect, as `shown library.settings 41:0 120 300 1100 96` |

@@ -94,6 +94,11 @@ pub enum Cmd {
     EvilMode,
     OrgPretty,
     Dread,
+    MakeDirectory,
+    EvalBuffer,
+    EvalExpression,
+    FindInit,
+    DescribeVariable,
 }
 
 /// Every key sequence Grimacs binds (DESIGN 1.13, 1.11's dailies), keys as Emacs writes them, space-separated.
@@ -168,7 +173,27 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("M-<left>", Cmd::MetaLeft),
     ("M-<right>", Cmd::MetaRight),
     ("C-x C-e", Cmd::Eval),
-    ("M-:", Cmd::Eval),
+    ("M-:", Cmd::EvalExpression),
+    ("C-c I", Cmd::FindInit),
+    ("C-h v", Cmd::DescribeVariable),
+    // Command on a Mac keyboard (Super, the Windows key, elsewhere) is `s-`, as Emacs.app binds it (ns-win.el)
+    ("s-a", Cmd::MarkWhole),
+    ("s-c", Cmd::CopyRegion),
+    ("s-x", Cmd::KillRegion),
+    ("s-v", Cmd::Yank),
+    ("s-z", Cmd::Undo),
+    ("s-S-z", Cmd::Redo),
+    ("s-s", Cmd::Save),
+    ("s-f", Cmd::SearchFwd),
+    ("s-k", Cmd::KillBuffer),
+    ("s-u", Cmd::Revert),
+    ("s-j", Cmd::ExchangeMark),
+    ("s-o", Cmd::FindFile),
+    ("s-S-d", Cmd::Dread),
+    ("s-<left>", Cmd::LineStart),
+    ("s-<right>", Cmd::LineEnd),
+    ("s-<up>", Cmd::BufStart),
+    ("s-<down>", Cmd::BufEnd),
 ];
 
 /// Evil mode's leader (SPC in normal and visual state), as Doom Emacs binds it: looked up and listed by which-key as
@@ -177,6 +202,7 @@ pub const LEADER: &[(&str, Cmd)] = &[
     ("SPC f f", Cmd::FindFile),
     ("SPC f s", Cmd::Save),
     ("SPC f r", Cmd::Recentf),
+    ("SPC f P", Cmd::FindInit),
     ("SPC b b", Cmd::SwitchBuffer),
     ("SPC b k", Cmd::KillBuffer),
     ("SPC b s", Cmd::Save),
@@ -184,6 +210,7 @@ pub const LEADER: &[(&str, Cmd)] = &[
     ("SPC ,", Cmd::SwitchBuffer),
     ("SPC :", Cmd::Mx),
     ("SPC h k", Cmd::DescribeKey),
+    ("SPC h v", Cmd::DescribeVariable),
     ("SPC q q", Cmd::SaveKill),
     ("SPC n r f", Cmd::NodeFind),
     ("SPC n r i", Cmd::NodeInsert),
@@ -217,19 +244,23 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("bookmark-jump", Cmd::BookmarkJump),
     ("bookmark-set", Cmd::BookmarkSet),
     ("butterfly", Cmd::Butterfly),
+    ("crux-find-user-init-file", Cmd::FindInit),
     ("dashboard-open", Cmd::Dashboard),
     ("delete-char", Cmd::DeleteChar),
     ("delete-other-windows", Cmd::OneWindow),
     ("delete-window", Cmd::OneWindow),
     ("describe-key", Cmd::DescribeKey),
+    ("describe-variable", Cmd::DescribeVariable),
     ("dread", Cmd::Dread),
     ("end-of-buffer", Cmd::BufEnd),
-    ("eval-expression", Cmd::Eval),
+    ("eval-buffer", Cmd::EvalBuffer),
+    ("eval-expression", Cmd::EvalExpression),
     ("eval-last-sexp", Cmd::Eval),
     ("evil-mode", Cmd::EvilMode),
     ("exchange-point-and-mark", Cmd::ExchangeMark),
     ("execute-extended-command", Cmd::Mx),
     ("find-file", Cmd::FindFile),
+    ("find-user-init-file", Cmd::FindInit),
     ("forward-char", Cmd::CharFwd),
     ("forward-word", Cmd::WordFwd),
     ("grimacs-capture-markdown", Cmd::CaptureMarkdown),
@@ -243,6 +274,7 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("kill-region", Cmd::KillRegion),
     ("kill-ring-save", Cmd::CopyRegion),
     ("kill-word", Cmd::KillWord),
+    ("make-directory", Cmd::MakeDirectory),
     ("mark-whole-buffer", Cmd::MarkWhole),
     ("move-beginning-of-line", Cmd::LineStart),
     ("move-end-of-line", Cmd::LineEnd),
@@ -323,6 +355,7 @@ pub fn cmd_name(c: Cmd) -> &'static str {
     match c {
         Cmd::OneWindow => "delete-other-windows",
         Cmd::Eval => "eval-last-sexp",
+        Cmd::FindInit => "find-user-init-file",
         _ => COMMANDS.iter().find(|(_, k)| *k == c).map_or("", |(n, _)| n),
     }
 }
@@ -332,21 +365,22 @@ pub fn cmd_by_name(name: &str) -> Option<Cmd> {
     COMMANDS.binary_search_by(|(n, _)| n.cmp(&name)).ok().map(|i| COMMANDS[i].1)
 }
 
-/// The chord a paired keyboard's key (Linux evdev code, KEYMOD_* bits) is, as Emacs names it. None for Meta (Cmd)
-/// held, which is the text note's CUA keys (edit_key_of), for Ctrl with Alt (AltGr: never a binding), and for a key
-/// that has no name here.
+/// The chord a paired keyboard's key (Linux evdev code, KEYMOD_* bits) is, as Emacs names it: Meta (Command, Super)
+/// is `s-`, as in Emacs.app. None for Ctrl with Alt (AltGr: never a binding) and for a key that has no name here.
 pub fn chord_of(code: i32, mods: u32) -> Option<String> {
     let has = |m: i32| mods & m as u32 != 0;
     let (shift, ctrl, alt, meta) = (has(KEYMOD_SHIFT), has(KEYMOD_CTRL), has(KEYMOD_ALT), has(KEYMOD_META));
-    if meta || (ctrl && alt) {
+    if ctrl && alt {
         return None;
     }
-    let pre = if ctrl {
-        "C-"
-    } else if alt {
-        "M-"
-    } else {
-        ""
+    // (META is Command on a Mac, Super or the Windows key elsewhere: Emacs's `s-`, after C- or M-)
+    let pre = match (ctrl, alt, meta) {
+        (true, _, true) => "C-s-",
+        (_, true, true) => "M-s-",
+        (_, _, true) => "s-",
+        (true, _, _) => "C-",
+        (_, true, _) => "M-",
+        _ => "",
     };
     let special = match code {
         1 => "ESC",
@@ -380,7 +414,7 @@ pub fn chord_of(code: i32, mods: u32) -> Option<String> {
 
 /// Whether a chord names a key with Ctrl or Alt held (a command's, never typing).
 pub fn chord_held(chord: &str) -> bool {
-    chord.starts_with("C-") || chord.starts_with("M-")
+    chord.starts_with("C-") || chord.starts_with("M-") || chord.starts_with("s-")
 }
 
 /// What a key sequence is.
@@ -555,7 +589,7 @@ mod tests {
         for k in ["C-x 1", "C-x 2", "C-x 3", "C-x 0", "C-x o"] {
             assert_eq!(lookup(k), Lookup::Cmd(Cmd::OneWindow), "{k}");
         }
-        assert_eq!(lookup("M-:"), Lookup::Cmd(Cmd::Eval));
+        assert_eq!(lookup("M-:"), Lookup::Cmd(Cmd::EvalExpression));
         for p in ["C-x", "C-c", "C-c n", "C-c n d", "C-x r", "C-x p", "C-h"] {
             assert_eq!(lookup(p), Lookup::Prefix, "{p}");
         }
@@ -566,7 +600,7 @@ mod tests {
         for n in [
             "org-id-get-create", "org-roam-alias-add", "org-roam-alias-remove", "org-roam-tag-add", "org-roam-tag-remove", "org-roam-ref-add",
             "org-roam-ref-remove", "org-roam-node-random", "org-roam-db-sync", "org-roam-capture", "grimacs-capture-markdown", "grimacs-chord-chart",
-            "recentf", "revert-buffer", "recover-this-file", "butterfly", "undo-redo",
+            "recentf", "revert-buffer", "recover-this-file", "butterfly", "undo-redo", "make-directory",
         ] {
             assert!(cmd_by_name(n).is_some(), "{n}");
         }
@@ -633,15 +667,54 @@ mod tests {
         assert_eq!(chord_of(1, 0).as_deref(), Some("ESC"));
         assert_eq!(chord_of(2, 0).as_deref(), Some("1"));
         assert_eq!(chord_of(30, C | S).as_deref(), Some("C-S-a"));
-        // Meta is the CUA keys; Ctrl+Alt is never a binding
-        assert_eq!(chord_of(45, M), None);
-        assert_eq!(chord_of(31, M | S), None);
+        // Meta (Command, Super) is Emacs's `s-`, Shift with a letter written as for C- and M-; Ctrl+Alt is never a
+        // binding
+        assert_eq!(chord_of(45, M).as_deref(), Some("s-x"));
+        assert_eq!(chord_of(44, M | S).as_deref(), Some("s-S-z"));
+        assert_eq!(chord_of(105, M).as_deref(), Some("s-<left>"));
+        assert_eq!(chord_of(31, M | C).as_deref(), Some("C-s-s"));
+        assert_eq!(chord_of(31, M | A).as_deref(), Some("M-s-s"));
         assert_eq!(chord_of(45, C | A), None);
         assert_eq!(chord_of(16, C | A | S), None);
         // what Ctrl+X then C+F types resolves
         let seq = format!("{} {}", chord_of(45, C).unwrap(), chord_of(33, C).unwrap());
         assert_eq!(lookup(&seq), Lookup::Cmd(Cmd::FindFile));
-        assert!(chord_held("C-x") && chord_held("M-f") && !chord_held("x") && !chord_held("RET"));
+        assert!(chord_held("C-x") && chord_held("M-f") && chord_held("s-s") && !chord_held("x") && !chord_held("RET"));
+    }
+
+    // The `s-` keys of Emacs.app (docs/GRIMACS.md 2.11) run their commands, and describe-key says so.
+    #[test]
+    fn the_s_keys_run_emacs_apps_commands() {
+        for (keys, name) in [
+            ("s-a", "mark-whole-buffer"),
+            ("s-c", "kill-ring-save"),
+            ("s-x", "kill-region"),
+            ("s-v", "yank"),
+            ("s-z", "undo"),
+            ("s-S-z", "undo-redo"),
+            ("s-s", "save-buffer"),
+            ("s-f", "isearch-forward"),
+            ("s-k", "kill-buffer"),
+            ("s-u", "revert-buffer"),
+            ("s-j", "exchange-point-and-mark"),
+            ("s-o", "find-file"),
+            ("s-S-d", "dread"),
+            ("s-<left>", "move-beginning-of-line"),
+            ("s-<right>", "move-end-of-line"),
+            ("s-<up>", "beginning-of-buffer"),
+            ("s-<down>", "end-of-buffer"),
+        ] {
+            match lookup(keys) {
+                Lookup::Cmd(c) => assert_eq!(cmd_name(c), name, "{keys}"),
+                other => panic!("{keys}: {other:?}"),
+            }
+        }
+        assert_eq!(describe_key_text("s-s"), "s-s runs the command save-buffer");
+        // the system's own (quit, close, hide, minimise, the app switcher) stay unbound
+        for k in ["s-q", "s-w", "s-h", "s-m", "s-TAB"] {
+            assert_eq!(lookup(k), Lookup::Undefined, "{k}");
+        }
+        assert_eq!(lookup(&chord_of(31, M).unwrap()), Lookup::Cmd(Cmd::Save));
     }
 
     // which-key's rows for C-c n and C-x: sorted by key, the deeper prefixes as +groups, descriptions cut at 27.

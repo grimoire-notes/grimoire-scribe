@@ -3,7 +3,7 @@
 //!
 //! - The banner: BANNER's 9 rows of 63 cells drawn as pixel cells (never font glyphs: the block characters are not in
 //!   the embedded font), a cell `min(24 px, width / 63)` wide and twice as tall, centred; then "G R I M A C S" in
-//!   bold, the three items (the label in bold padded to 30 columns, its keys in gray, the fixed face), the line with
+//!   bold, the four items (the label in bold padded to 30 columns, its keys in gray, the fixed face), the line with
 //!   the packages installed and the time Grimacs took to start, and the feather at the foot.
 //! - The layout is one function of the area (dash_layout), so drawing, taps and the fit test agree. Gaps shrink
 //!   before anything is cut; the whole is centred both ways.
@@ -14,7 +14,7 @@ use crate::appicon::IconImage;
 use crate::prelude::*;
 
 /// How many items the dashboard lists.
-pub const DASH_ITEMS: usize = 3;
+pub const DASH_ITEMS: usize = 4;
 /// The feather (md-feather), the footer's glyph.
 pub const FEATHER: u32 = 0xF06D3;
 /// The items' labels are padded to this many columns before their keys.
@@ -127,7 +127,10 @@ pub fn dash_item(i: usize) -> (&'static str, &'static str) {
         1 => (tr("Jump to bookmark"), "C-x r b"),
         // TRANSLATORS: an item of Grimacs's start screen: the notes and notebooks opened last. Keep it under 30
         // characters (31 fit, a key's room after it).
-        _ => (tr("Recently opened files"), "M-x recentf"),
+        2 => (tr("Recently opened files"), "M-x recentf"),
+        // TRANSLATORS: an item of Grimacs's start screen (Emacs starter kits' words): opens Grimacs's init file, its
+        // configuration. Keep it under 30 characters.
+        _ => (tr("Open private configuration"), "C-c I"),
     }
 }
 
