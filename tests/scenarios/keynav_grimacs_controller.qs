@@ -31,6 +31,11 @@ key 545 0 1
 keyup 545 0 1
 wait 200
 expect focus.id is 11:2
+# (the fourth item, Open private configuration, #548)
+key 545 0 1
+keyup 545 0 1
+wait 200
+expect focus.id is 11:3
 key 545 0 1
 keyup 545 0 1
 wait 200
