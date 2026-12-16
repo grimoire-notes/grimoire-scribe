@@ -1,6 +1,7 @@
 """The reading's language model (issue #404): a character n-gram model and a word list.
 
     lm.py --data DIR --out FILE [--order 5] [--keep 2,3,5,10] [--words 50] [--generated 400000]
+                                [--starts S]
     lm.py --data DIR --lm FILE --check          bits per symbol on the validation books
 
 decode.py reads with it: the model scores each next character, the word list marks a word it does
@@ -12,7 +13,11 @@ Sources, and only these (README.md records their licenses):
   never the validation books (VAL_BOOKS, kept out so the reading's weights are tuned on text this
   language model has not seen; the network has, evaluate.py says how), never a line of the
   handwriting sheets, of either set (prompts.py: text.read_book takes them out of a book, and
-  lm_units leaves out a unit that holds one), nor any test set's labels;
+  lm_units leaves out a unit that holds one), nor any test set's labels. The books must be the
+  pinned files (fetch_data.BOOKS), so that every rebuild gives the same model: lm.py refuses to
+  build or check from any others. The text is cut into units of 1 to 8 words, each read from edge
+  to edge like a line of notes, and a unit ends where a sentence begins at the chance --starts
+  (units_of), so that a line's first capital is expected;
 - --generated N units of text.py's sampler over those same books (numbers, dates, list marks, the
   shapes of a notebook line), 400,000 by default, about a third of the text;
 - the word list: SCOWL 2020.12.07 (DATA/words, fetch_data.py), sizes up to --words, the English,
@@ -27,6 +32,7 @@ arithmetic) as a trie of sorted arrays.
 import argparse
 import math
 import os
+import re
 import struct
 import sys
 
@@ -45,9 +51,19 @@ SCOWL_SIZES = (10, 20, 35, 40, 50, 55, 60, 70)
 SCOWL_KINDS = ("words", "upper", "proper-names", "contractions", "abbreviations")
 SCOWL_SPELLINGS = ("english", "american", "british", "canadian")
 
-# The reading's constants, tuned on the validation sets (README.md, "Reading"). They are written
-# into the file's header; a reader takes them from there.
-DECODE = dict(beam=64, alpha=0.7, beta=2.5, oov=3.0, prune=0.0001)
+# The reading's constants (README.md, "Reading"), written into the file's header; a reader takes
+# them from there. alpha, beta and oov were tuned on UNIPEN's validation writers' joined writing
+# read by the recommended network; beam and prune on the first runs' validation sets. The first
+# files carried alpha 0.7, beta 2.5 and oov 3, tuned on synthetic ink for the first runs.
+DECODE = dict(beam=64, alpha=0.3, beta=1.0, oov=6.0, prune=0.0001)
+
+# The chance that a unit of running text ends where a sentence begins inside it (units_of): always.
+STARTS = 1.0
+# Words a sentence does not end at although a period follows them: titles, and Monsieur (M.).
+# One capital letter other than I is an initial, and does not end one either.
+NOT_ENDS = {"Mr", "Mrs", "Messrs", "Ms", "Dr", "St", "Mt", "Jr", "Sr", "Mme", "Mlle", "M"}
+_CLOSE = re.compile(r"[.!?][\"')\]]*$")
+_OPEN = re.compile(r"^[\"'(\[]*")
 
 
 def symbol(ch):
@@ -57,6 +73,15 @@ def symbol(ch):
 # ---------------------------------------------------------------------------------------------
 # Building (on a computer)
 
+def pinned_books(folder):
+    """Refuses (SystemExit) a book folder that is not exactly the pinned books (fetch_data.BOOKS):
+    a book missing, changed or not pinned would change the model without a word."""
+    import fetch_data
+    wrong = fetch_data.check_books(folder)
+    if wrong:
+        raise SystemExit("\n".join(wrong.values()) + "\nnot the pinned books: run fetch_data.py first")
+
+
 def lm_books(data):
     """The books the model may learn from, by file name."""
     import data as D
@@ -65,26 +90,52 @@ def lm_books(data):
     return [f for f in names if f not in D.HELD_BOOKS and f not in VAL_BOOKS]
 
 
-def units_of(s, rng, most=8):
-    """Running text cut into units of 1 to `most` words, the way a line of notes cuts a sentence."""
+def sentence_starts(words):
+    """Where sentences begin in running text split at spaces: the first word, and a word whose
+    first letter (after any opening quotes or brackets) is a capital, after a word that ends with
+    . ! or ? (closing quotes or brackets after it allowed) and is not a title or an initial."""
+    out = [0] if words else []
+    for j in range(1, len(words)):
+        m = _CLOSE.search(words[j - 1])
+        if not m:
+            continue
+        core = _OPEN.sub("", words[j - 1][:m.start()])
+        if core in NOT_ENDS or (len(core) == 1 and core.isupper() and core != "I"):
+            continue
+        if _OPEN.sub("", words[j])[:1].isupper():
+            out.append(j)
+    return out
+
+
+def units_of(s, rng, most=8, starts=0.0):
+    """Running text cut into units of 1 to `most` words, the way a line of notes cuts a sentence.
+    A unit that would run on past the first word of a sentence ends before it at the chance
+    `starts`, so that the next unit begins with the sentence and its capital, as a line of notes
+    often does. At 0 the units are those cut before `starts` existed, draw for draw."""
     words, out, i = s.split(), [], 0
+    begins, k = (sentence_starts(words) if starts else []), 0
     while i < len(words):
         n = int(rng.integers(1, most + 1))
+        while k < len(begins) and begins[k] <= i:
+            k += 1
+        if k < len(begins) and begins[k] < i + n and rng.random() < starts:
+            n = begins[k] - i
         out.append(" ".join(words[i:i + n]))
         i += n
     return out
 
 
-def lm_units(data, generated=0, seed=7):
-    """The training text: (book names, units). Each book's running text is cut into units; with
-    `generated`, that many units of text.py's sampler over the same books are added. A unit that
-    holds a line of the handwriting sheets (prompts.py, every set) is left out."""
+def lm_units(data, generated=0, seed=7, starts=STARTS):
+    """The training text: (book names, units). Each book's running text is cut into units
+    (units_of, at the chance `starts`); with `generated`, that many units of text.py's sampler
+    over the same books are added. A unit that holds a line of the handwriting sheets (prompts.py,
+    every set) is left out."""
     folder = os.path.join(data, "text")
     names = lm_books(data)
     rng = np.random.default_rng(seed)
     units = []
     for f in names:
-        units += units_of(text.read_book(os.path.join(folder, f)), rng)
+        units += units_of(text.read_book(os.path.join(folder, f)), rng, starts=starts)
     if generated:
         corpus = text.Corpus([os.path.join(folder, f) for f in names])
         units += [text.sample(corpus, rng) for _ in range(generated)]
@@ -337,25 +388,37 @@ class LM:
         self.cache[ctx] = v
         return v
 
-    def bits(self, units):
-        """Bits per symbol of the units, each read from an edge to an edge, as the reading does."""
+    def bits(self, units, first=False):
+        """Bits per symbol of the units, each read from an edge to an edge, as the reading does;
+        with `first`, of each unit's first character only."""
         total, count = 0.0, 0
         for u in units:
             s = EDGE + u + EDGE
-            for i in range(1, len(s)):
+            last = 2 if first else len(s)
+            for i in range(1, last):
                 total -= self.vector(s[max(0, i - self.order + 1):i])[symbol(s[i])]
-            count += len(s) - 1
+            count += last - 1
         return total / math.log(2.0) / max(count, 1)
 
 
-def val_units(data, n=4000, seed=11):
-    """Units of the validation books' running text, cut as the training text is."""
+def val_units(data, n=4000, seed=11, starts=0.0):
+    """Units of the validation books' running text, cut as the training text is: at any word (0, as
+    every check before `starts` measured) or, with `starts`, where sentences begin."""
     folder = os.path.join(data, "text")
     rng = np.random.default_rng(seed)
     out = []
     for f in sorted(VAL_BOOKS):
-        out += units_of(text.read_book(os.path.join(folder, f)), rng)[:n // len(VAL_BOOKS)]
+        out += units_of(text.read_book(os.path.join(folder, f)), rng, starts=starts)[:n // len(VAL_BOOKS)]
     return out
+
+
+def check(m, data):
+    """The model's bits per symbol on the validation books, cut at any word and where sentences
+    begin, and on a unit's first character alone."""
+    anywhere, starts = val_units(data), val_units(data, starts=1.0)
+    print("validation books, bits per symbol: %.3f cut at any word, %.3f cut where sentences begin; "
+          "a unit's first character: %.3f and %.3f" % (m.bits(anywhere), m.bits(starts),
+                                                       m.bits(anywhere, True), m.bits(starts, True)))
 
 
 def main():
@@ -368,24 +431,27 @@ def main():
     ap.add_argument("--generated", type=int, default=400000, help="units of text.py's sampler added")
     ap.add_argument("--counts", default="kn", choices=["kn", "raw"],
                     help="lower orders: Kneser-Ney's continuation counts, or occurrences")
+    ap.add_argument("--starts", type=float, default=STARTS,
+                    help="the chance that a unit of running text ends where a sentence begins (0: at any word)")
     ap.add_argument("--lm")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
+    pinned_books(os.path.join(a.data, "text"))
     if a.check:
-        print("%.3f bits per symbol on the validation books" % LM(a.lm).bits(val_units(a.data)))
+        check(LM(a.lm), a.data)
         return
-    names, units = lm_units(a.data, a.generated)
+    names, units = lm_units(a.data, a.generated, starts=a.starts)
     levels = build(units, a.order, [int(v) for v in a.keep.split(",")], a.counts == "kn")
     words = scowl_words(a.data, a.words) if a.words else []
-    sources = "books:%s;generated:%d;counts:%s;keep:%s;scowl:%s" % (
-        "+".join(f[:-4] for f in names), a.generated, a.counts, a.keep,
+    sources = "books:%s;starts:%g;generated:%d;counts:%s;keep:%s;scowl:%s" % (
+        "+".join(f[:-4] for f in names), a.starts, a.generated, a.counts, a.keep,
         "%s/%d" % (SCOWL, a.words) if a.words else "none")
     write(a.out, levels, words, sources)
     m = LM(a.out)
     print("%s: %d bytes (n-grams by order %s; %d words in %d bytes), %d units, %d characters of text"
           % (a.out, os.path.getsize(a.out), m.head["counts"], len(m.words), int(m.head["words"]),
              len(units), sum(len(u) + 1 for u in units)))
-    print("%.3f bits per symbol on the validation books" % m.bits(val_units(a.data)))
+    check(m, a.data)
 
 
 if __name__ == "__main__":

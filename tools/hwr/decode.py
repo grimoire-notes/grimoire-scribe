@@ -170,6 +170,8 @@ FIXTURE_UNITS = [
     ["t", "h", {"e": 0.45, "c": 0.5}, " ", "b", "a", {"y": 0.6, " ": 0.3}],
 ]
 FIXTURE_CONTEXTS = ["\n", "\nth", "the r", "bay a", "zzzz", "3"]
+# The fixture's own constants, the first ones lm.py wrote; they do not follow lm.DECODE.
+FIXTURE_DECODE = dict(beam=64, alpha=0.7, beta=2.5, oov=3.0, prune=0.0001)
 
 
 def _frames(unit):
@@ -189,16 +191,16 @@ def _frames(unit):
 
 def fixture(folder):
     """fixtures/decode/: lm.bin (a language model file of order 3 from FIXTURE_LINES, with the word
-    list FIXTURE_WORDS and this file's constants), and expected.json: the model's 96 values after
-    a few contexts, and for each unit its frames (every output at `rest` but those listed), its
-    best path, and its beam reading and score."""
+    list FIXTURE_WORDS and the constants FIXTURE_DECODE), and expected.json: the model's 96 values
+    after a few contexts, and for each unit its frames (every output at `rest` but those listed),
+    its best path, and its beam reading and score."""
     import os
     import json
     import numpy as np
     import lm as L
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "lm.bin")
-    L.write(path, L.build(FIXTURE_LINES, 3, [1, 1]), sorted(FIXTURE_WORDS), "fixture")
+    L.write(path, L.build(FIXTURE_LINES, 3, [1, 1]), sorted(FIXTURE_WORDS), "fixture", FIXTURE_DECODE)
     model = L.LM(path)
     rd = Reader(model, **model.decode)
     units = []
