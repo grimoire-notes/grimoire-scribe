@@ -404,8 +404,7 @@ expect grimacs.buffer is plan.txt
 expect grimacs.dirty is 0
 expect grimacs.autosave is 1
 expect grimacs.echo has has auto save data
-expect grimacs.disk is xyzwuA plan.
-
+expect grimacs.disk is xyzwuA plan.\n
 # a file visited through a linked folder (Docs, a link to Documents): the prompt starts at the folder as typed,
 # as Emacs's default-directory
 key 45 1
