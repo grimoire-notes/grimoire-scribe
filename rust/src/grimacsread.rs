@@ -789,6 +789,11 @@ pub fn read_all(text: &str) -> (Vec<(Sexp, u32)>, Vec<ReadErr>) {
             Ok(x) => forms.push((x, line)),
             Err(kind) => {
                 let (pos, l) = resync(t, start, line);
+                // (a string open from past the next column-0 paren is a later form's: this one's list is not closed)
+                let kind = match kind {
+                    ReadErrKind::StringOpen if r.open_from.is_some_and(|p| p >= pos) => ReadErrKind::Unbalanced,
+                    k => k,
+                };
                 r.pos = pos;
                 r.line = l;
                 if let ReadErrKind::Limit(lim) = kind {
